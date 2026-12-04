@@ -1,4 +1,5 @@
 import Concrete.Memory.SSARenamingResidual
+import Concrete.Memory.SSARenamingSim.Parameters
 
 namespace Concrete.Memory.SSARenaming
 
@@ -67,6 +68,7 @@ inductive CallStack (source : Memory lang profile) (ssa : SSA lang profile) :
         (SSA.baseOf (language := language) ssa p.frame) before p q)
       (coverage : LinearRegisterCoverage (ssa.regView (language := language)).metaView
         (SSA.baseOf (language := language) ssa p.frame) q)
+      (declared : RhoDeclared (language := language) source p.frame before)
       (destination : CallDestRenames (language := language) before src dest after)
       (tail : CallStack source ssa p.callers q.callers) :
       CallStack source ssa
@@ -91,10 +93,11 @@ theorem CallStack.resume
         (Memory.ReturnAt.resume caller rest endedP) (Memory.ReturnAt.resume targetCaller targetRest endedQ) ∧
       LinearRegisterCoverage (ssa.regView (language := language)).metaView base
         (Memory.ReturnAt.resume targetCaller targetRest endedQ) ∧
+      RhoDeclared (language := language) source caller.caller.frame before ∧
       CallStack source ssa rest targetRest := by
   cases stack with
-  | push point coverage dest tail =>
-    exact ⟨_, _, _, dest, rfl, point.resume bytes ownership addressSupply bounded, coverage, tail⟩
+  | push point coverage declared dest tail =>
+    exact ⟨_, _, _, dest, rfl, point.resume bytes ownership addressSupply bounded, coverage, declared, tail⟩
 
 /-- Each checked frame retains its environment and temporary-register vacancy. -/
 structure StackedInstructionPoint (source : Memory lang profile) (ssa : SSA lang profile)
@@ -104,6 +107,7 @@ structure StackedInstructionPoint (source : Memory lang profile) (ssa : SSA lang
     (SSA.baseOf (language := language) ssa p.frame) rho p q
   coverage : LinearRegisterCoverage (ssa.regView (language := language)).metaView
     (SSA.baseOf (language := language) ssa p.frame) q
+  declared : RhoDeclared (language := language) source p.frame rho
   handoff : source.HandoffWF (language := language)
   callers : CallStack source ssa p.callers q.callers
 
@@ -117,9 +121,11 @@ theorem initialStackedInstructionPoint {slice : Slice}
       (memory.entryState (language := sliceLanguage slice))
       (ssa.regView (language := sliceLanguage slice)).entryState :=
   by
-    refine ⟨(initialInstructionPoint static entry).1, ?_, handoff, .nil⟩
-    unfold LinearRegisterCoverage
-    intros
-    rfl
+    refine ⟨(initialInstructionPoint static entry).1, ?_, ?_, handoff, .nil⟩
+    · unfold LinearRegisterCoverage
+      intros
+      rfl
+    · intro _ _ _ impossible
+      cases impossible
 
 end Concrete.Memory.SSARenaming

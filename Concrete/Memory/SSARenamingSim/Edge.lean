@@ -1,10 +1,10 @@
-import Concrete.Memory.SSARenamingResidual
+import Concrete.Memory.SSARenamingSim.Operands
 import Concrete.Memory.SSARenamingSim.Parameters
 
 namespace Concrete.Memory.SSARenaming
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open SSARenamingCheck
+open _root_.Concrete.Memory.SSARenamingCheck ReferenceSSA ReferenceSSA.Register
 
 section Transport
 
@@ -283,5 +283,102 @@ theorem EdgeRenames.literalPhysicalJump {slice : Slice} {profile : Profile}
   have environment : witness.entryRho src.target = ReferenceSSA.Register.Env.empty :=
     entry.trans (congrArg (fun slots => ReferenceSSA.Register.envFromSlots slots head.params) noHeadSlots)
   exact ⟨targetNext, forwarded, environment.symm ▸ finalPoint⟩
+
+private theorem declaredParameters {slice : Slice} {profile : Profile}
+    {memory : EarlyMem slice profile} {fn graph header}
+    (handoff : memory.HandoffWF (language := sliceLanguage slice))
+    (found : memory.graphAt fn = some graph)
+    (headerMem : header ∈ graph.blocks.toList) :
+    ∀ row ∈ header.params, PlaceChecked memory fn row.2 := by
+  obtain ⟨⟨locals, actual⟩, lookup, equal⟩ := Option.map_eq_some_iff.mp found
+  change actual = graph at equal
+  subst actual
+  have function := AList.lookup_mem lookup
+  intro row member
+  have placeMem : row ∈ MemoryBlock.promotionPlaces header := List.mem_append_left _ (List.mem_append_left _ member)
+  have whole := handoff.promotion.2.2.2.1.1 _ function header headerMem row placeMem
+  have storage := (handoff.promotion.2.2.2.1.2.2 _ function header headerMem row placeMem).1
+  have valid := (handoff.promotion.1 _ function header headerMem).1 row member
+  simp only [placeValid] at valid
+  cases declaration : AList.lookup locals row.2.logical.root with
+  | none => simp [declaration] at valid
+  | some rootTy =>
+    refine ⟨rootTy, ?_, ?_, ?_, whole⟩
+    · unfold Memory.rootType
+      rw [lookup]
+      exact declaration
+    · unfold Memory.classAt
+      cases storageTable : AList.lookup memory.storage fn with
+      | none => simp [storageTable, AList.lookup] at storage
+      | some classes => simpa [storageTable] using storage
+    · intro flat
+      simpa [declaration, flat] using valid
+
+theorem EdgeRenames.declared {slice : Slice} {profile : Profile}
+    {memory : EarlyMem slice profile} {fn graph witness site argSite before src dst}
+    (edge : EdgeRenames memory fn graph witness site argSite before src dst)
+    (handoff : memory.HandoffWF (language := sliceLanguage slice))
+    (prior : RhoDeclared memory fn before) :
+    RhoDeclared memory fn (witness.entryRho src.target) := by
+  obtain ⟨srcGraph, header, glue, head, _, carried, _, _, afterReads, _, _, _, glueSlots, headSlots,
+    srcFound, headerFound, _, _, _, _, _, glueTypes, headTypes, intoGlue, glueEnv, _, reads, params,
+    _, intoHead, _, _, headEnv⟩ := edge.route
+  have inGlue : RhoDeclared memory fn carried :=
+    glueEnv.symm ▸ SlotsRead.declared intoGlue prior glue.params glueTypes
+  have after : RhoDeclared memory fn afterReads := by
+    intro root ty operand bound
+    exact inGlue root ty operand (reads.lookupBefore bound)
+  have headerMem : header ∈ srcGraph.blocks.toList := by
+    simpa using Array.mem_of_find?_eq_some headerFound
+  rw [headEnv]
+  exact SlotsRead.declared intoHead
+    (ParamsRename.declared params after (declaredParameters handoff srcFound headerMem))
+    head.params headTypes
+
+private theorem ParamsRename.noncopyArgument {slice : Slice} {profile : Profile}
+    {source : EarlyMem slice profile} {fn before after params args dests values}
+    (rename : ParamsRename (slice := slice) before params args after dests values)
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (checked : ∀ row ∈ params, PlaceChecked source fn row.2)
+    {arg} (member : arg ∈ args) (linear : (sliceLanguage slice).operands.isCopy arg.1 = false) :
+    arg ∈ values := by
+  induction rename with
+  | nil => cases member
+  | virtual tail ih =>
+    rcases List.mem_cons.mp member with rfl | later
+    · obtain ⟨_, declared, cls, typed, _⟩ := checked _ (.head _)
+      have copy := Concrete.Memory.virtualRootType_copy handoff cls declared
+      rw [typed rfl] at copy
+      cases linear.symm.trans copy
+    · exact ih (fun row present => checked row (.tail _ present)) later
+  | materialized tail ih =>
+    rcases List.mem_cons.mp member with rfl | later
+    · exact .head _
+    · exact .tail _ (ih (fun row present => checked row (.tail _ present)) later)
+
+/-- A non-Copy parameter register supplies a materialized destination. The
+decoded transfer consumes that whole register before writing its destination. -/
+theorem ParamsRename.noncopyRegisterVacant {slice : Slice} {profile : Profile}
+    {source target : EarlyMem slice profile} {fn before after params args dests values}
+    (rename : ParamsRename (slice := slice) before params args after dests values)
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (checked : ∀ row ∈ params, PlaceChecked source fn row.2)
+    {ty} {reg : SSAValue EarlyTy ty} (member : ⟨ty, .value reg⟩ ∈ args)
+    (linear : (sliceLanguage slice).operands.isCopy ty = false)
+    {base p next runtimeValues} (unique : p.initialized.Nodup)
+    (read : target.readOperands (language := sliceLanguage slice)
+      (values.map (BIR.operand (language := sliceLanguage slice) (lang := EarlyLowering slice) base)) p = some (runtimeValues, next)) :
+    (BIR.register (language := sliceLanguage slice) base reg).logical.root ∉ next.initialized := by
+  have used := ParamsRename.noncopyArgument rename handoff checked member linear
+  have decoded := List.mem_map_of_mem (f := BIR.operand (language := sliceLanguage slice) (lang := EarlyLowering slice) base) used
+  have decodedMove :
+      BIR.operand (language := sliceLanguage slice) (lang := EarlyLowering slice) base ⟨ty, .value reg⟩ =
+        ⟨ty, .move (BIR.register (language := sliceLanguage slice) base (ty := ty) reg)⟩ := by
+    simp only [BIR.operand, BIR.registerRead, linear, Bool.false_eq_true, ↓reduceIte]
+  have moved := Eq.mp (congrArg (fun operand =>
+    operand ∈ values.map (BIR.operand (language := sliceLanguage slice) (lang := EarlyLowering slice) base))
+    decodedMove) decoded
+  exact readOperands_move_vacant rfl unique moved read
+
 
 end Concrete.Memory.SSARenaming

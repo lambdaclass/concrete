@@ -153,4 +153,81 @@ theorem InstructionPoint.materializedParamOutcome {source target : Memory lang p
     exact ⟨targetNext, ⟨failure, ⟨ceiling ▸ checkpoint', hypothetical, ceiling ▸ successful⟩,
       fun can => noSpace (fit.mpr can)⟩, related⟩
 
+open ReferenceSSA ReferenceSSA.Register _root_.Concrete.Memory.SSARenamingCheck
+
+/-- An environment binding names a declared virtual root of the indicated type. -/
+def RhoDeclared (memory : Memory lang profile)
+    (fn : FnId) (rho : Rho language.operands.Ty lang.literal) : Prop :=
+  ∀ root ty operand, rho root = some ⟨ty, operand⟩ →
+    memory.rootType fn root = some ty ∧ memory.classAt fn root = some .virtual
+
+theorem RhoDeclared.copy {memory : Memory lang profile} {fn rho}
+    (declared : RhoDeclared (language := language) memory fn rho)
+    (handoff : memory.HandoffWF (language := language))
+    {root ty operand} (bound : rho root = some ⟨ty, operand⟩) :
+    language.operands.isCopy ty = true :=
+  let facts := declared root ty operand bound
+  Concrete.Memory.virtualRootType_copy handoff facts.2 facts.1
+
+private theorem RhoDeclared.insert
+    {memory : Memory lang profile} {fn} {rho : Rho language.operands.Ty lang.literal} {root ty operand}
+    (prior : RhoDeclared memory fn rho)
+    (typed : memory.rootType fn root = some ty ∧ memory.classAt fn root = some .virtual) :
+    RhoDeclared memory fn (updateRho rho root (some ⟨ty, operand⟩)) := by
+  intro key tp read bound
+  unfold updateRho at bound
+  split at bound
+  · rename_i same
+    subst key
+    cases Option.some.inj bound
+    exact typed
+  · exact prior key tp read bound
+
+theorem ParamsRename.declared {slice : Slice} {profile : Profile}
+    {memory : EarlyMem slice profile} {fn} {before after : Env slice} {places args dests values}
+    (rename : ParamsRename before places args after dests values)
+    (prior : RhoDeclared memory fn before)
+    (checked : ∀ row ∈ places, PlaceChecked memory fn row.2) :
+    RhoDeclared memory fn after := by
+  revert prior checked
+  induction rename with
+  | nil => intro prior _; exact prior
+  | virtual tail ih =>
+    intro prior checked
+    obtain ⟨declared, typed, virtual, flat, _⟩ := checked _ (.head _)
+    have same := flat rfl
+    exact (ih prior (fun row member => checked row (.tail _ member))).insert
+      ⟨typed.trans (congrArg some same), virtual⟩
+  | materialized _ ih =>
+    intro prior checked
+    exact ih prior (fun row member => checked row (.tail _ member))
+
+theorem SlotsRead.declared {slice : Slice} {profile : Profile}
+    {memory : EarlyMem slice profile} {fn} {before : Env slice} {slots args}
+    (reads : SlotsRead before slots args) (prior : RhoDeclared memory fn before)
+    (params : List (Sigma (SSAValue EarlyTy))) (types : slots.map Prod.snd = params.map Sigma.fst) :
+    RhoDeclared memory fn (envFromSlots slots params) := by
+  induction reads generalizing params with
+  | nil => intro _ _ _ impossible; cases impossible
+  | cons bound rest ih =>
+    cases params with
+    | nil => cases types
+    | cons parameter params =>
+      obtain ⟨ty, reg⟩ := parameter
+      obtain ⟨rfl, tailTypes⟩ := List.cons.inj types
+      exact (ih params tailTypes).insert (prior _ _ _ bound)
+
+theorem EntryRenames.declared {slice : Slice} {profile : Profile}
+    {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile} {fn witness}
+    (entry : EntryRenames memory ssa fn witness)
+    {graph} (source : memory.graphAt fn = some graph) :
+    RhoDeclared memory fn (witness.entryRho graph.entry) := by
+  obtain ⟨_, actual, _, _, _, head, _, _, _, _, _, lookup, _, _, _, _, _, checked, _, _, _, rename, _, _, _,
+    types, reads, eq⟩ := entry
+  cases Option.some.inj (lookup.symm.trans source)
+  rw [eq]
+  exact SlotsRead.declared reads (ParamsRename.declared rename (by intro _ _ _ impossible; cases impossible) checked) head.params types
+
+
+
 end Concrete.Memory.SSARenaming

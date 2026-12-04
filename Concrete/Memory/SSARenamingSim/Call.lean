@@ -85,6 +85,7 @@ theorem StoredInstRenaming.parameterlessCall {slice : Slice} {profile : Profile}
   rw [noParams] at params
   change source.WriteParams [] [] _ next false at params
   cases params
+  have declared := EntryRenames.declared entry sourceFn
   obtain ⟨locals, graph, targetGraph, sourceEntry, prologue, head, outgoing, updated, dests, values, slots,
     sourceLookup, targetLookup, sourceEntryFound, prologueFound, headFound, _, _, _, _, _,
     plan, prologueBody, _, prologueEnding, slotTypes, outgoingReads, entryRho⟩ := entry
@@ -151,12 +152,12 @@ theorem StoredInstRenaming.parameterlessCall {slice : Slice} {profile : Profile}
     (dstDest := targetDest) point
   have arrived := related.relocate srcGraph.entry outgoing.target 0 0
   refine ⟨entered, final, call, prologueTick, rfl, rfl, ?_⟩
-  refine ⟨rho.symm ▸ arrived, ?_, stacked.handoff, ?_⟩
+  refine ⟨rho.symm ▸ arrived, ?_, declared, stacked.handoff, ?_⟩
   · unfold LinearRegisterCoverage
     intros
     rfl
   · have saved := CallStack.push (p := p.advance) (q := q.advance)
-      stacked.active.advanceSource.advanceTarget stacked.coverage destination stacked.callers
+      stacked.active.advanceSource.advanceTarget stacked.coverage stacked.declared destination stacked.callers
     change CallStack source ssa
       (⟨p.advance.toMemoryFrame, srcDest⟩ :: p.callers)
       (⟨q.advance.toMemoryFrame, dest.map (fun d => ⟨d.1, decodeDest base d.2⟩)⟩ :: q.callers)
@@ -198,7 +199,7 @@ theorem StackedInstructionPoint.immediateVoidReturn {slice : Slice} {profile : P
   have resumed := advanced.resume (endedP := p) (endedQ := q) (src := none) (dst := none)
     point.active.sharedBytes point.active.sharedIdentity.1 point.active.sharedIdentity.2
     point.active.targetOwnershipBounded
-  refine ⟨returnEmpty p source sourceBlock, ?_, ⟨resumed, point.coverage, point.handoff, point.callers⟩⟩
+  refine ⟨returnEmpty p source sourceBlock, ?_, ⟨resumed, point.coverage, point.declared, point.handoff, point.callers⟩⟩
   have ending : targetBlock.ending = .ret none := by
     cases h : targetBlock.ending with
     | ret value =>

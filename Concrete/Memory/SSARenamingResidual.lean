@@ -14,6 +14,15 @@ import ConcreteSpec.Proofs.Scalar
 -- together at each checked boundary. Non-Copy registers are local temporaries:
 -- decoded move operands consume loads and materialized parameters. Establish
 -- boundary vacancy after each operand batch and each parameter transfer.
+-- StoredLoadInterval.coverageAfterOperands and ParamsRename.noncopyRegisterVacant
+-- give the local move facts. EntryRenames.declared and EdgeRenames.declared
+-- establish the source declaration for every binding in the entry environment.
+-- To run a checked SlotsRead transfer, establish at its starting boundary
+-- `∀ root ty operand, rho root = some ⟨ty, operand⟩ →
+--   ∃ value, operandValue target base q operand = some value` for the
+-- bindings the transfer uses. VirtualEnvironment equates the two option
+-- values. Derive definedness from source DefinitelyBound and the reached
+-- instruction point, then pass each equality to registerRead_of_value.
 -- StoredLoadInterval.runOperands constructs OperandLoadRun for fetched operations
 -- and terminator operand intervals. Replay target operand consumption before
 -- writes or control transfer. For CallStack.resume, derive the store and

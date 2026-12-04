@@ -75,7 +75,7 @@ theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
   obtain ⟨_, _, _, _, finalFrame, finalBlock, finalIndex, finalBacking, _⟩ :=
     atOp.interval.simulateLoadPrefix formed point.toInstructionBacking run
   obtain ⟨preparedValues, preparedSource, targetRead, evaluatedSource, replayed, prepared⟩ :=
-    atOp.interval.consumeOperands formed rename.operands point stacked.handoff checked.2.1 fresh run
+    atOp.interval.consumeOperands formed rename.operands point stacked.handoff (callerFrame ▸ stacked.declared) fresh run
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (reads.symm.trans evaluatedSource))
   have argsRead : target.readArgs (decodeArgs base operands) final = some (values, targetRead) :=
     (readArgs_eq_readOperands (decodeArgs base operands) final).trans
@@ -172,7 +172,7 @@ theorem StoredInstRenaming.operationTrap {slice : Slice} {profile : Profile}
     point fresh checked.2.1 coverage evaluation
   obtain ⟨_, _, _, _, finalFrame, finalBlock, finalIndex, _⟩ := atOp.interval.simulateLoadPrefix formed point.toInstructionBacking run
   obtain ⟨preparedValues, preparedSource, targetState, evaluated, replayed, _⟩ :=
-    atOp.interval.consumeOperands formed rename.operands point stacked.handoff checked.2.1 fresh run
+    atOp.interval.consumeOperands formed rename.operands point stacked.handoff (callerFrame ▸ stacked.declared) fresh run
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluation.symm.trans evaluated))
   have targetRead : view.metaView.readArgs (decodeArgs base operands) final = some (values, targetState) :=
     (readArgs_eq_readOperands (decodeArgs base operands) final).trans

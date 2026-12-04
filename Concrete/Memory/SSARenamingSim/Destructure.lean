@@ -11,7 +11,8 @@ private theorem InstructionPoint.replayAggregate
     {before after : Rho language.operands.Ty lang.literal}
     (point : InstructionPoint source target base before p q)
     (rename : AggregateRenames (language := language) before src aggregate after)
-    (copyVirtual : src.storage = .virtual → language.operands.isCopy ty = true)
+    (copyBindings : ∀ {root tp read}, before root = some ⟨tp, read⟩ →
+      language.operands.isCopy tp = true)
     (site : CFGSite)
     (sourceRead : source.readValue p (aggregateRead src) = some (value, pRead)) :
     ∃ qRead, target.readValue q (aggregateRead (aggregatePlace base aggregate)) = some (value, qRead) ∧
@@ -24,7 +25,7 @@ private theorem InstructionPoint.replayAggregate
     · simp only [aggregateRead, copy, aggregatePlace] at sourceRead ⊢
       exact point.afterMaterializedRead (mode := .move) sourceRead
   | @virtual root reg binding =>
-    have copy := copyVirtual rfl
+    have copy := copyBindings binding
     simp only [aggregateRead, copy, ite_true, aggregatePlace] at sourceRead ⊢
     have rename : ReadRenames (language := language) site before
         (.copy ⟨⟨root, []⟩, .virtual⟩) [] (.value reg) before := .virtualCopy binding
@@ -62,8 +63,7 @@ register. A nonempty field projection cannot step in the slice semantics. -/
 theorem StoredInstRenaming.destructure {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx origin ty fields} {src : MemoryPlace EarlyTy ty}
-    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .destructure src fields⟩)
-    (checked : SSARenamingCheck.PlaceChecked source fn src) :
+    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .destructure src fields⟩) :
     let view := ssa.regView (language := sliceLanguage slice)
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
     ∃ before after targetBlock start,
@@ -87,7 +87,7 @@ theorem StoredInstRenaming.destructure {slice : Slice} {profile : Profile}
   have point := stacked.active
   rw [stacked.active.frame.trans frame] at point
   obtain ⟨read, ran, related⟩ := point.replayAggregate aggregateRename
-    (SSARenamingCheck.PlaceChecked.virtualCopy checked stacked.handoff)
+    (stacked.declared.copy stacked.handoff)
     (.instOperand fn block idx 0) evaluated
   refine ⟨read.advance, (atOp.atOperation frame atBlock pc).mpr ?_, related.advanceSource.advanceTarget⟩
   exact ⟨value, read, [], read, ran, point.metadata.declarations ▸ valid, projected, .nil _, rfl⟩

@@ -217,24 +217,13 @@ theorem StoredLoadInterval.runOperands {slice : Slice} {profile : Profile}
     (by simpa only [List.length_nil, Nat.add_zero] using pc) point fresh checked
     (fun _ _ => coverage.available) evaluated
 
-theorem SSARenamingCheck.PlaceChecked.virtualCopy
-    {slice : Slice} {profile : Profile} {source : ReferenceSSA.EarlyMem slice profile}
-    {fn ty} {place : MemoryPlace EarlyTy ty}
-    (checked : SSARenamingCheck.PlaceChecked source fn place)
-    (handoff : source.HandoffWF (language := sliceLanguage slice))
-    (virtual : place.storage = .virtual) :
-    (sliceLanguage slice).operands.isCopy ty = true := by
-  obtain ⟨rootTy, declared, cls, typed, flat⟩ := checked
-  rw [← typed (flat virtual)]
-  exact Concrete.Memory.virtualRootType_copy handoff (virtual ▸ cls) declared
-
 theorem ReadRenames.moveApart
     {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {site ty} {before after : Rho language.operands.Ty lang.literal}
     {src : MemoryRead _ lang.literal ty} {operand loads}
     (rename : ReadRenames (language := language) site before src loads operand after)
-    (copyVirtual : ∀ place, src = .copy place ∨ src = .move place →
-      place.storage = .virtual → language.operands.isCopy ty = true)
+    (copyBindings : ∀ {root tp read}, before root = some ⟨tp, read⟩ →
+      language.operands.isCopy tp = true)
     (fresh : ∀ {root otherTy} {other : SSAValue _ otherTy},
       before root = some ⟨otherTy, .value other⟩ →
       ∀ {reg mode place}, loads = [.synthetic site (.load mode (ty := ty) reg place)] → reg.id ≠ other.id)
@@ -253,21 +242,9 @@ theorem ReadRenames.moveApart
       cases moved
       have sameId := Nat.add_left_cancel (congrArg PlaceId.id same)
       cases rename with
-      | virtualCopy _ => exact copy (copyVirtual _ (.inl rfl) rfl)
-      | virtualMove _ => exact copy (copyVirtual _ (.inr rfl) rfl)
+      | virtualCopy binding | virtualMove binding => exact copy (copyBindings binding)
       | materializedCopy => exact fresh bound rfl sameId
       | materializedMove => exact fresh bound rfl sameId
-
-theorem checkedRead_virtualCopy
-    {slice : Slice} {profile : Profile} {source : ReferenceSSA.EarlyMem slice profile}
-    {fn ty} {src : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ty}
-    (handoff : source.HandoffWF (language := sliceLanguage slice))
-    (checked : SSARenamingCheck.ReadChecked source fn src)
-    (place : MemoryPlace EarlyTy ty) (reads : src = .copy place ∨ src = .move place)
-    (virtual : place.storage = .virtual) :
-    (sliceLanguage slice).operands.isCopy ty = true := by
-  rcases reads with rfl | rfl <;>
-    exact SSARenamingCheck.PlaceChecked.virtualCopy checked handoff virtual
 
 /-- Consume a prepared operand through the decoded register view. A move
 must leave every name in the remaining environment readable as before. -/
@@ -363,12 +340,11 @@ section
 variable {slice : Slice} {profile : Profile}
 
 private theorem ReadRenames.orderedWithName
-    {source : EarlyMem slice profile}
-    {fn site ty before after loads operand}
+    {site ty before after loads operand}
     {src : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ty}
     (rename : ReadRenames (language := sliceLanguage slice) site before src loads operand after)
-    (handoff : source.HandoffWF (language := sliceLanguage slice))
-    (checked : SSARenamingCheck.ReadChecked source fn src)
+    (copyBindings : ∀ {root tp read}, before root = some ⟨tp, read⟩ →
+      (sliceLanguage slice).operands.isCopy tp = true)
     (fresh : Env.AvoidsDefs (slice := slice) before loads)
     {root otherTy} {other : SSAValue EarlyTy otherTy}
     (bound : after root = some ⟨otherTy, .value other⟩) :
@@ -381,17 +357,16 @@ private theorem ReadRenames.orderedWithName
       (lang := sliceLoweringLanguage slice) 0 operand = .move (BIR.register 0 used) := by
     rw [asReg]
     simp only [BIR.registerRead, linear, Bool.false_eq_true, ↓reduceIte]
-  exact rename.moveApart (checkedRead_virtualCopy handoff checked) (fun {name tp reg} slot {temp mode place} load =>
+  exact rename.moveApart copyBindings (fun {name tp reg} slot {temp mode place} load =>
     (fresh name tp reg slot _ (show .synthetic site (.load mode temp place) ∈ loads from load.symm ▸ .head _)
       ⟨ty, temp⟩ (.head _)).symm) bound _ moves
       (congrArg PlaceId.mk (by simpa using eq))
 
 private theorem OperandsRename.checkedTargetReads
-    {source : EarlyMem slice profile}
-    {fn site i before after reads loads operands}
+    {site i before after reads loads operands}
     (rename : OperandsRename (language := sliceLanguage slice) site i before reads loads operands after)
-    (handoff : source.HandoffWF (language := sliceLanguage slice))
-    (checked : ∀ arg ∈ reads, SSARenamingCheck.ReadChecked source fn arg.2)
+    (copyBindings : ∀ {root tp read}, before root = some ⟨tp, read⟩ →
+      (sliceLanguage slice).operands.isCopy tp = true)
     (fresh : Env.AvoidsDefs (slice := slice) before loads)
     (distinct : (loads.flatMap fun op => (opDefs op).map fun reg => reg.2.id).Nodup) :
     operands.Pairwise (OrderedRegisterReads (language := sliceLanguage slice)) ∧
@@ -401,28 +376,26 @@ private theorem OperandsRename.checkedTargetReads
   induction rename with
   | nil => exact ⟨.nil, fun _ h => nomatch h⟩
   | @cons position before middle after firstLoads tailLoads reads operands ty read operand head tail ih =>
-    have first := checked _ (.head _)
-    have rest := fun arg mem => checked arg (.tail _ mem)
     have headFresh : Env.AvoidsDefs (slice := slice) before firstLoads :=
       fun root ty r slot op mem => fresh root ty r slot op (List.mem_append_left _ mem)
     have tailFresh : Env.AvoidsDefs (slice := slice) middle tailLoads := fun root ty r slot op mem =>
       fresh root ty r (head.lookupBefore slot) op (List.mem_append_right _ mem)
     rw [List.flatMap_append, List.nodup_append] at distinct
-    obtain ⟨validTail, preservedTail⟩ := ih rest tailFresh distinct.2.1
+    obtain ⟨validTail, preservedTail⟩ := ih (fun bound => copyBindings (head.lookupBefore bound)) tailFresh distinct.2.1
     refine ⟨.cons ?_ validTail, ?_⟩
     · rintro ⟨argTy, arg⟩ member used other same renamed copy collision
       change arg = .value other at renamed
       change operand = .value used at same
       have refers : ⟨argTy, .value other⟩ ∈ operands := (congrArg (Sigma.mk argTy) renamed) ▸ member
       rcases tail.registerOrigin refers with ⟨root, bound⟩ | ⟨op, found, defined⟩
-      · exact head.orderedWithName handoff first headFresh bound same rfl copy collision
+      · exact head.orderedWithName copyBindings headFresh bound same rfl copy collision
       · rcases head.registerOrigin same with ⟨root, bound⟩ | ⟨headOp, usedAt, usedDef⟩
         · exact fresh root ty used bound op (List.mem_append_right _ found) ⟨_, other⟩ defined collision
         · exact distinct.2.2 _ (List.mem_flatMap.mpr ⟨headOp, usedAt, List.mem_map_of_mem usedDef⟩)
             _ (List.mem_flatMap.mpr ⟨op, found, List.mem_map_of_mem defined⟩) collision
     · intro arg member root ty reg binding
       rcases List.mem_cons.mp member with rfl | later
-      · exact head.orderedWithName handoff first headFresh (tail.lookupBefore binding)
+      · exact head.orderedWithName copyBindings headFresh (tail.lookupBefore binding)
       · exact preservedTail _ later binding
 
 end
@@ -599,7 +572,7 @@ theorem StoredLoadInterval.consumeOperands {slice : Slice} {profile : Profile}
     (point : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
       (SSA.baseOf (language := sliceLanguage slice) ssa fn) before p q)
     (handoff : source.HandoffWF (language := sliceLanguage slice))
-    (checked : ∀ arg ∈ reads, SSARenamingCheck.ReadChecked source fn arg.2)
+    (declared : RhoDeclared (language := sliceLanguage slice) source fn before)
     (fresh : Env.AvoidsDefs before (loads ++ tail))
     (run : OperandLoadRun source ssa fn block loads idx 0 (indexedOperandReads 0 reads) p q final) :
     let target := (ssa.regView (language := sliceLanguage slice)).metaView
@@ -610,7 +583,7 @@ theorem StoredLoadInterval.consumeOperands {slice : Slice} {profile : Profile}
   obtain ⟨values, sourceRead, evaluated, available, related⟩ := stored.prepareOperands formed rename point fresh run
   have loadFresh : Env.AvoidsDefs before loads :=
     fun root ty reg slot op mem => fresh root ty reg slot op (List.mem_append_left _ mem)
-  obtain ⟨ordered, names⟩ := rename.checkedTargetReads handoff checked loadFresh (stored.loadDefinitionsNodup formed)
+  obtain ⟨ordered, names⟩ := rename.checkedTargetReads (declared.copy handoff) loadFresh (stored.loadDefinitionsNodup formed)
   obtain ⟨targetRead, replay, consumed⟩ := related.consumeOrdered available ordered names
   exact ⟨values, sourceRead, targetRead, evaluated, replay, consumed⟩
 

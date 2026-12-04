@@ -87,7 +87,7 @@ theorem destructureMaterializedEmpty :
     (graph := graph) (block := block) (idx := 2) (inst := ⟨origin, .destructure emptyPlace []⟩)
     rfl (.head _) rfl
   cases evidence.2 with
-  | ordinary stored => exact stored.destructure evidence.1.1
+  | ordinary stored => exact stored.destructure
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
@@ -767,10 +767,28 @@ private theorem revisitTarget : ∃ q : MemoryRegisters L profile,
   · with_unfolding_all rfl
   · apply revisitTargetBlocked <;> with_unfolding_all rfl
 
+private theorem dormantRevisitFormerAdmission :
+    dormantRevisitInput.ViewWF (language := L) ∧
+    dormantRevisitInput.InstructionsFormed L ∧
+    dormantRevisitInput.VirtualParamsWF ∧
+    dormantRevisitInput.DefinitelyBound (language := L) ∧
+    dormantRevisitInput.PromotionPlacesWF L := by
+  letI := L.typeDecidableEq
+  exact ⟨(Concrete.Memory.checkView_iff _).mp (by decide +kernel),
+    (Memory.checkInstructionsFormed_iff ..).mp (by decide +kernel),
+    (Memory.checkVirtualParams_iff _).mp (by decide +kernel),
+    (Memory.checkDefinitelyBound_iff _).mp (by decide +kernel),
+    (Memory.checkPromotionPlaces_iff ..).mp (by decide +kernel)⟩
+
 /-- The Memory program can execute the constructor again after moving its
 first result. The producer image under the former admission domain
 reaches the same loop head with the constructor's register still occupied. -/
 theorem loop_definition_occupied_reachable :
+    dormantRevisitInput.ViewWF (language := L) ∧
+    dormantRevisitInput.InstructionsFormed L ∧
+    dormantRevisitInput.VirtualParamsWF ∧
+    dormantRevisitInput.DefinitelyBound (language := L) ∧
+    dormantRevisitInput.PromotionPlacesWF L ∧
     edge.run dormantRevisitInput = .error promotionRefusal ∧
     buildSSAImage dormantRevisitInput = .ok dormantRevisitOutput ∧
     Nonempty (Concrete.Memory.SSARenamingCheck.CheckedRenaming dormantRevisitInput dormantRevisitOutput
@@ -791,7 +809,8 @@ theorem loop_definition_occupied_reachable :
     revisitSource
   obtain ⟨q, targetPath, targetFrame, targetBlock, targetPC, occupied, noResult, blocked⟩ :=
     revisitTarget
-  exact ⟨dormantRevisitRefused, dormantRevisitBuilt, ⟨checked⟩, p, q, pNext,
+  obtain ⟨view, formed, params, bound, places⟩ := dormantRevisitFormerAdmission
+  exact ⟨view, formed, params, bound, places, dormantRevisitRefused, dormantRevisitBuilt, ⟨checked⟩, p, q, pNext,
     sourcePath, targetPath, sourceFrame, targetFrame, sourceBlock, targetBlock, sourcePC, targetPC,
     owner, vacant, occupied, sourceStep, noResult, blocked⟩
 

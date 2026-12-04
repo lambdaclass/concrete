@@ -98,7 +98,7 @@ theorem StoredInstRenaming.transfer {slice : Slice} {profile : Profile}
   rcases dest.shape with ⟨place, dstEq, opsEq, afterEq⟩ | ⟨root, dstEq, afterEq⟩
   · subst dst ops after
     obtain ⟨targetRead, ran, afterRead⟩ := prepared.consumeOperand available
-      (fun bound => rename.moveApart (checkedRead_virtualCopy stacked.handoff checked) (fun {name otherTy other} slot {temp mode place} eq =>
+      (fun bound => rename.moveApart (stacked.declared.copy stacked.handoff) (fun {name otherTy other} slot {temp mode place} eq =>
         (fresh name otherTy other slot _ (List.mem_append_left _
           (show .synthetic (.instOperand fn block idx 0) (.load mode temp place) ∈ loads from
             eq.symm ▸ .head _)) ⟨ty, temp⟩ (by simp [opDefs])).symm) bound)
