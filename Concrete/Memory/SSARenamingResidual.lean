@@ -1601,30 +1601,28 @@ theorem StoredInstRenaming.materializedBeginStep {slice : Slice}
     let view := ssa.regView (language := sliceLanguage slice)
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
     ∃ before targetBlock start,
-      ∀ p q next : SliceState slice profile,
+      ∀ p q : SliceState slice profile,
         q.frame = fn → q.block = targetBlock → q.instruction = start →
         InstructionPoint source view.metaView base before p q →
-        source.InstructionStep p next false (.beginLifetime root) false →
-        ∃ qNext, view.StepOutcome q qNext false ∧
-          InstructionPoint source view.metaView base before next qNext := by
+        (∀ next, source.InstructionStep p next false (.beginLifetime root) false →
+          ∃ qNext, view.StepOutcome q qNext false ∧
+            InstructionPoint source view.metaView base before next qNext) ∧
+        (∀ next, source.InstructionStep p next false (.beginLifetime root) true →
+          view.StepOutcome q q true) := by
   obtain ⟨locals, graph, image, prelude, ops, tail, origins, before, after,
     lookup, found, body, rename, _⟩ := stored
   cases rename with
   | beginVirtual classified => cases physical.symm.trans classified
   | beginMaterialized =>
     refine ⟨before, image.id, prelude.length, ?_⟩
-    intro p q next frame targetBlock pc point sourceStep
-    obtain ⟨started, begin, rfl⟩ := sourceStep
+    intro p q frame targetBlock pc point
     have sourceFrame := point.frame.trans frame
     have tracked : ∃ ty, source.rootType (language := sliceLanguage slice) p.frame root = some ty ∧
         source.classAt (language := sliceLanguage slice) p.frame root = some .materialized := by
       rw [sourceFrame]
       exact ⟨checked.1.choose, checked.1.choose_spec, physical⟩
-    obtain ⟨targetStarted, targetBegin, related⟩ := point.afterMaterializedBegin tracked begin
     obtain ⟨fetched, metadata⟩ := registerBlock (ssa := ssa) (q := q)
       (frame.symm ▸ lookup) (targetBlock.symm ▸ found)
-    refine ⟨targetStarted.advance, (viewOutcome fetched metadata).mpr ?_,
-      related.advanceSource.advanceTarget⟩
     let op : SSAOp (ReferenceSSA.EarlyLowering slice) := .located origin (.beginLifetime root)
     have wholeBody : image.body = List.append prelude (op :: tail) :=
       body.trans (List.append_assoc prelude [op] tail)
@@ -1639,8 +1637,20 @@ theorem StoredInstRenaming.materializedBeginStep {slice : Slice}
       (lang := sliceLoweringLanguage slice) (graphBase (language := sliceLanguage slice) locals graph)
     have decoded : (image.body.map decode)[q.instruction]? = some (decode op) :=
       List.getElem?_map.trans (congrArg (Option.map decode) fetchedPC)
-    exact decoded.symm ▸ (show (ssa.regView (language := sliceLanguage slice)).opStep
-      q targetStarted.advance (decode op) false from ⟨targetStarted, targetBegin, rfl⟩)
+    let view := ssa.regView (language := sliceLanguage slice)
+    have tick {qNext : SliceState slice profile} {exhausting}
+        (ran : view.opStep q qNext (decode op) exhausting) :
+        view.StepOutcome q qNext exhausting :=
+      (viewOutcome fetched metadata).mpr (decoded.symm ▸ ran)
+    constructor
+    · intro next sourceStep
+      obtain ⟨started, begin, rfl⟩ := sourceStep
+      obtain ⟨targetStarted, targetBegin, related⟩ := point.afterMaterializedBegin tracked begin
+      exact ⟨targetStarted.advance, tick ⟨targetStarted, targetBegin, rfl⟩,
+        related.advanceSource.advanceTarget⟩
+    · intro _ sourceStep
+      exact tick (point.materializedBeginExhausted
+        ⟨tracked.choose, tracked.choose_spec.1⟩ sourceStep)
 
 /-- A transfer emits at most one operand load and at most one assignment.
 A virtual transfer can end a block without emitting a located instruction,

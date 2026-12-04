@@ -36,6 +36,31 @@ theorem destructureSuccess : edge.inputInvariant destructureInput ∧
   ⟨destructureAdmitted, destructureBuilt.1, destructureBuilt.2,
     fixtureSuccess .destructure destructureBuilt.1⟩
 
+/-- The registered zero-sized materialized lifetime start uses the
+instruction and target location recovered by the checker. -/
+theorem destructureMaterializedBegin :
+    let view := destructureOutput.regView (language := sliceLanguage slice0)
+    let base := SSA.baseOf (language := sliceLanguage slice0) destructureOutput mainFn
+    ∃ before targetBlock start, ∀ p q next,
+      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
+      InstructionPoint destructureInput view.metaView base before p q →
+      destructureInput.InstructionStep p next false (.beginLifetime ⟨0⟩) false →
+      ∃ qNext, view.StepOutcome q qNext false ∧
+        InstructionPoint destructureInput view.metaView base before next qNext := by
+  let graph := (destructureInput.functions[0]'(by decide)).2.2
+  let block := graph.blocks[0]'(by decide)
+  have evidence := buildSSA_instruction destructureBuilt.1 (fn := mainFn)
+    (graph := graph) (block := block) (idx := 0) (inst := ⟨origin, .beginLifetime ⟨0⟩⟩)
+    rfl (.head _) rfl
+  cases evidence.2 with
+  | ordinary stored =>
+    obtain ⟨before, targetBlock, start, simulate⟩ := stored.materializedBeginStep evidence.1 rfl
+    exact ⟨before, targetBlock, start, fun p q next frame block pc point =>
+      (simulate p q frame block pc point).1 next⟩
+  | residual rename _ =>
+    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
+    cases impossible
+
 theorem residualInitialPoint :
     InstructionPoint residualInput
       (residualOutput.regView (language := sliceLanguage slice0)).metaView

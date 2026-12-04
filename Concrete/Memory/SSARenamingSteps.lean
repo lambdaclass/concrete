@@ -1783,6 +1783,37 @@ theorem InstructionPoint.afterMaterializedBegin {source target : Memory lang pro
       .inr ⟨size, space, start, block, bytes, point.sharedBytes ▸ alloc, rfl⟩⟩⟩,
       preserve bytes bytes _ _ (congrArg (_ :: ·) point.sharedRanges) rfl⟩
 
+/-- Replay an infeasible materialized reservation with the same widened
+ceiling and rule out an ordinary target reservation by reflecting it. -/
+theorem InstructionPoint.materializedBeginExhausted {source target : Memory lang profile}
+    {base p q root}
+    {rho : Rho language.operands.Ty lang.literal}
+    (point : InstructionPoint source target base rho p q)
+    (declared : ∃ ty, source.rootType p.frame root = some ty)
+    (step : source.BeginExhausted p root) :
+    target.BeginExhausted q root := by
+  have tracked : ∃ ty, source.rootType p.frame root = some ty ∧
+      source.classAt p.frame root = some .materialized := ⟨declared.choose, declared.choose_spec, step.materialized⟩
+  have backing := point.backing root tracked
+  have targetTracked : ∃ ty, source.rootType q.frame root = some ty ∧
+      source.classAt q.frame root = some .materialized := point.frame ▸ tracked
+  have targetClass : target.classAt q.frame root = some .materialized :=
+    (point.metadata.classes _ _ targetTracked).trans targetTracked.choose_spec.2
+  have targetFresh : root ∉ q.live := fun member =>
+    step.fresh (List.contains_iff_mem.mp (backing.live.trans (List.contains_iff_mem.mpr member)))
+  have layout : target.layoutAt q.frame root = source.layoutAt p.frame root := by
+    rw [← point.frame, point.metadata.layoutAt]
+  have ceiling : source.transferCeiling p [root] = target.transferCeiling q [root] := by
+    unfold Memory.transferCeiling Memory.freshLayouts
+    simp [Memory.freshLayoutsFrom, step.fresh, targetFresh, step.materialized, targetClass, layout]
+  refine ⟨?_, ?_⟩
+  · obtain ⟨opened, widened⟩ := step.valid
+    obtain ⟨matched, reservation, _⟩ := backing.begins point.metadata.symm tracked widened
+    exact ⟨matched, ceiling ▸ reservation⟩
+  · rintro ⟨opened, reservation⟩
+    obtain ⟨matched, reflected, _⟩ := backing.symm.begins point.metadata targetTracked reservation
+    exact step.unavailable ⟨matched, reflected⟩
+
 theorem InstructionPoint.ends {source target : Memory lang profile}
     {base p q pNext root}
     {rho : Rho language.operands.Ty lang.literal}
