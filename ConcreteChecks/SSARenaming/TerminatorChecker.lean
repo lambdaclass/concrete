@@ -117,6 +117,30 @@ private def aliasedGlue : Output → Output :=
         { b with params := [first, first], ending := .jump ⟨target, [arg, arg]⟩ }
       | _, _ => b
 
+private def editSuccessorHead (edit : List (Sigma (SSAValue EarlyTy)) →
+    List (Sigma (SSAValue EarlyTy))) : Output → Output :=
+  editBlock helper (fun _ block => block.id == ⟨1⟩) fun b => { b with params := edit b.params }
+
+/-- Alias the retained head's parameters and mirror that alias in the
+allocation witness. Both transfers retain their original argument lists. -/
+private def aliasedHead : Output → Output :=
+  editSuccessorHead fun
+    | [first, _] => [first, first]
+    | params => params
+
+private def aliasedHeadWitness : WitnessEdit := fun fn witness =>
+  if fn = helper then
+    { entries := AList.update witness.entries ⟨1⟩ fun (id, env) =>
+      match env.bindings with
+      | [first, (root, _)] => (id, ⟨[first, (root, first.2)]⟩)
+      | _ => (id, env) }
+  else witness
+
+private def wrongHeadType : Output → Output :=
+  editSuccessorHead fun
+    | first :: rest => ⟨.scalar .bool, ⟨first.2.id⟩⟩ :: rest
+    | [] => []
+
 example : checkBuilt virtualEdge = some (.ok ()) := by with_unfolding_all rfl
 
 private def physicalReturn : Mem :=
@@ -163,5 +187,14 @@ example : checkBuilt residualInput wrongContinuation =
 
 example : checkBuilt virtualEdge aliasedGlue =
     some (.error ⟨⟨``EdgeRenames, 2⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by with_unfolding_all rfl
+
+example : checkBuilt virtualEdge aliasedHead aliasedHeadWitness =
+    some (.error ⟨⟨``EdgeRenames, 3⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by with_unfolding_all rfl
+
+example : checkBuilt virtualEdge wrongHeadType =
+    some (.error ⟨⟨``SlotsRead, 4⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by with_unfolding_all rfl
+
+example : checkBuilt virtualEdge (editSuccessorHead List.dropLast) =
+    some (.error ⟨⟨``SlotsRead, 5⟩, ⟨helper, ⟨0⟩, .instruction 0⟩⟩) := by with_unfolding_all rfl
 
 end ConcreteChecks.SSARenaming.TerminatorChecker

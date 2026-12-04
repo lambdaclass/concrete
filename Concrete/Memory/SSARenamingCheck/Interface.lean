@@ -312,6 +312,7 @@ structure EdgeRenames (memory : EarlyMem slice profile) (fn : FnId)
     (headSlots.map Prod.snd) = List.map Sigma.fst head.params ∧
     SlotsRead before glueSlots target.arguments ∧
     carried = envFromSlots glueSlots glue.params ∧
+    (∀ read ∈ source.arguments, ReadChecked memory fn read.2) ∧
     OperandsRename (language := sliceLanguage slice) argSite 0 carried source.arguments loads args afterReads ∧
     ParamsRename afterReads sourceTarget.params args updated dests values ∧
     glue.body = List.append loads (transferOps site dests values) ∧
@@ -330,6 +331,7 @@ def TermRenames (memory : EarlyMem slice profile) (fn : FnId) (source : BlockId)
         (fun index => .jumpArg fn source src.target index) before src dst
   | .branch read yes no, .branch test yes' no' =>
       ∃ after,
+        ReadChecked memory fn read ∧
         ReadRenames (language := sliceLanguage slice) (.branchCond fn source) before read suffix test after ∧
         EdgeRenames memory fn graph witness (.branchYes fn source yes.target)
           (fun index => .branchYesArg fn source yes.target index) after yes yes' ∧
@@ -338,6 +340,7 @@ def TermRenames (memory : EarlyMem slice profile) (fn : FnId) (source : BlockId)
   | .ret none, .ret none => suffix = []
   | .ret (some ⟨ty, read⟩), .ret (some ⟨ty', value⟩) =>
       ∃ (same : ty' = ty) (after : Env slice),
+        ReadChecked memory fn read ∧
         ReadRenames (language := sliceLanguage slice) (.returnVal fn source) before read suffix
           (same ▸ value) after
   | .trap kind origin, .trap kind' origin' => suffix = [] ∧ kind = kind' ∧ origin = origin'

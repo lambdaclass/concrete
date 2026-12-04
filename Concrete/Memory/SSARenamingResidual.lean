@@ -8,6 +8,9 @@ import ConcreteSpec.Proofs.Scalar
 -- at entry and the checked `TermRenames memory fn source graph witness before suffix ending target`
 -- at segment exit. Its `EdgeRenames.route` supplies the stored glue block, both slot
 -- transfers, and the retained successor's entry environment for the edge simulation.
+-- Use the branch and value-return cases of `TermRenames` for `ReadChecked memory fn read`
+-- and `EdgeRenames.route` for `∀ read ∈ source.arguments, ReadChecked memory fn read.2`.
+-- For copies and moves, these give PlaceChecked for OperandLoadRun.cons.
 -- At a reached, running source point
 -- with fetched instruction inst and `source.instructionTrap p inst = none`, derive from ProgramSafe
 -- the progress premise `∃ next, source.InstructionStep p next false inst false`
