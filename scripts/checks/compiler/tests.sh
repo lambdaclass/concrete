@@ -117,37 +117,51 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   build stage-end-to-end-audit "$work/stage-end-to-end-audit.log" bounded 60 \
     lake lean scripts/checks/compiler/stage_end_to_end_audit.lean -- -DwarningAsError=true -DautoImplicit=false
   metering="$work/ssa-metering.lean"
-  for source in Concrete/Memory/SSAStaticCheck.lean Concrete/Memory/SSARenamingCheck/*.lean; do
-    module=${source%.lean}
-    printf 'import %s\n' "${module//\//.}"
-  done >"$metering"
+  metering_helper="$work/SSAMeteringFixture.lean"
+  cat >"$metering_helper" <<'LEAN'
+def SSAMeteringFixture.traverse (rows : List Nat) := rows.map Nat.succ
+LEAN
+  build ssa-metering-helper "$work/ssa-metering-helper.log" bounded 60 \
+    lake env lean --root="$work" -o "$work/SSAMeteringFixture.olean" "$metering_helper"
+  printf '%s\n' 'import Concrete.Memory.SSARenamingCheck.Program' 'import SSAMeteringFixture' >"$metering"
   cat scripts/checks/compiler/ssa_metering.lean >>"$metering"
   cat >>"$metering" <<'LEAN'
 
 def meteredControl (site : Concrete.Interfaces.Occurrence) (rows : List Nat) :=
-  Concrete.Memory.SSARenamingCheck.meteredMap site Nat.succ (fun n => pure ⟨n.succ, rfl⟩) rows
+  Concrete.Memory.SSARenamingCheck.mapRows site Nat.succ rows
 
-#ssa_metering_plant meteredControl
+def directTraversal (rows : List Nat) := rows.map Nat.succ
+def traversalWrapper (rows : List Nat) := SSAMeteringFixture.traverse rows
+def indirectTraversal (rows : List Nat) := traversalWrapper rows
+def structuralEquality (left right : List Nat) := decide (left = right)
+
 LEAN
-  build ssa-metering "$work/ssa-metering.log" bounded 60 \
-    lake lean "$metering" -- -DwarningAsError=true -DautoImplicit=false
-  cat >>"$metering" <<'LEAN'
-
-def unmeteredControl (rows : List Nat) := rows.map Nat.succ
-
-#ssa_metering_plant unmeteredControl
-LEAN
-  metering_rc=0
-  bounded 60 lake lean "$metering" -- -DwarningAsError=true -DautoImplicit=false \
-    >"$work/ssa-metering-plant.log" 2>&1 || metering_rc=$?
-  if [[ $metering_rc != 1 ]] ||
-      [[ $(awk '/error:/ { count++ } END { print count + 0 }' "$work/ssa-metering-plant.log") != 1 ]] ||
-      ! has_match -F 'unmetered SSA traversal in unmeteredControl: List.map' <"$work/ssa-metering-plant.log"; then
-    cat "$work/ssa-metering-plant.log" >&2
-    echo "FAIL SSA metering control: expected only the planted List.map diagnostic" >&2
-    exit 1
-  fi
-  echo "ok   SSA metering audit rejects the planted unmetered traversal"
+  metering_positive="$work/ssa-metering-positive.lean"
+  cp "$metering" "$metering_positive"
+  printf '%s\n' '#ssa_metering' '#ssa_metering_plant meteredControl' >>"$metering_positive"
+  metering_lean=(lake env bash -c
+    'LEAN_PATH="$1:$LEAN_PATH" lean -DwarningAsError=true -DautoImplicit=false "$2"' _ "$work")
+  build ssa-metering "$work/ssa-metering.log" bounded 60 "${metering_lean[@]}" "$metering_positive"
+  metering_plant() {
+    local root=$1 operations=$2
+    local file="$work/ssa-metering-$root.lean"
+    local log="$work/ssa-metering-$root.log"
+    local rc=0
+    cp "$metering" "$file"
+    printf '#ssa_metering_plant %s\n' "$root" >>"$file"
+    bounded 60 "${metering_lean[@]}" "$file" >"$log" 2>&1 || rc=$?
+    if [[ $rc != 1 ]] ||
+        [[ $(awk '/error:/ { count++ } END { print count + 0 }' "$log") != 1 ]] ||
+        ! has_match -E "unmetered SSA traversal in $root: $operations" <"$log"; then
+      cat "$log" >&2
+      echo "FAIL SSA metering control $root: expected only the planted diagnostic" >&2
+      exit 1
+    fi
+  }
+  metering_plant directTraversal 'List\.map'
+  metering_plant indirectTraversal 'traversalWrapper → SSAMeteringFixture\.traverse → List\.map'
+  metering_plant structuralEquality '.*List\.(hasDecEq|beq|decEq)'
+  echo "ok   SSA metering rejects direct traversal, cross-module traversal and structural equality"
   # The specification and interface mutation controls run no native code: they are the Linux-only
   # legs of scripts/checks/compiler/mutation_controls.sh (CI job "Mutation controls (Lean)").
   missing_import="$work/missing_import.lean"
