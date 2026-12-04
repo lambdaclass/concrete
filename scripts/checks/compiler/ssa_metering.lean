@@ -198,17 +198,19 @@ private def toolchainPrimitive (name : Name) : Bool :=
 /-- The recursive definitions below pay per step, including loops paid by
 their callees. Literal operands are reserved later in checkOperands.
 Generated case projections are listed separately in boundedDependency. -/
-private def reviewedRecursion (name : Name) : Bool :=
+private def reviewedRecursion (parent name : Name) : Bool :=
   let check := `Concrete.Memory.SSARenamingCheck
   let static := `Concrete.Memory.SSAStaticCheck
-  let terminal := check ++ `Terminal
-  let name := privateToUserName name
-  [ static ++ `matchFunctionAdds, static ++ `equalLayout, static ++ `equalFields,
-    static ++ `checkFrameRows, check ++ `flood, check ++ `checkBlocks,
-    check ++ `checkFunctions, check ++ `checkPlanRows, check ++ `walk,
-    check ++ `argumentEvents, check ++ `indexClosureRows, check ++ `CheckEnv.checkBindings, check ++ `CheckEnv.ofSlotsMetered, check ++ `checkOperands,
-    terminal ++ `checkParams, terminal ++ `checkSlots, terminal ++ `checkPlaces
-  ].contains name
+  let parent := privateToUserName parent
+  (name == `List.brecOn &&
+    ([static ++ `matchFunctionAdds, static ++ `checkFrameRows].contains parent ||
+      [`checkBlocks, `checkFunctions, `checkPlanRows, `walk, `indexClosureRows,
+       `CheckEnv.checkBindings, `CheckEnv.ofSlotsMetered, `checkOperands,
+       `Terminal.checkParams, `Terminal.checkSlots, `Terminal.checkPlaces
+      ].any (fun op => parent == check ++ op))) ||
+  (parent == static ++ `equalLayout && name == `ConcreteSpec.StageInterface.Layout.brecOn) ||
+  (parent == check ++ `flood && name == `Nat.brecOn) ||
+  (parent == check ++ `argumentEvents && name == `Concrete.Interfaces.Args.brecOn)
 
 /-- Generated case projections consume one constructor. Plain-add
 classification uses a fixed pattern of two Args constructors and a list shape
@@ -228,13 +230,17 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
     ([`Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_1,
       `Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_2].contains parent &&
       name == `ConcreteSpec.StageInterface.LayoutFields.rec) ||
-    ([`Terminal.checkParams._sparseCasesOn_3, `Terminal.checkParams._sparseCasesOn_4].any
-      (fun op => parent == check ++ op) && name == `List.rec) ||
-    ([`Concrete.Memory.ReferenceSSA.classifyPlainAdd, check ++ `checkLoad, check ++ `supportedInstruction].any (·.isPrefixOf parent) &&
-      (parent.toString.splitOn "." |>.getLast!).startsWith "_sparseCasesOn_" &&
-      [`Concrete.Interfaces.Args.rec, `List.rec].contains name) ||
+    (name == `List.rec &&
+      ([`Terminal.checkParams._sparseCasesOn_3, `Terminal.checkParams._sparseCasesOn_4,
+        `checkLoad._sparseCasesOn_1, `supportedInstruction._sparseCasesOn_1,
+        `supportedInstruction._sparseCasesOn_4].any (fun op => parent == check ++ op) ||
+       [`Concrete.Memory.ReferenceSSA.classifyPlainAdd._sparseCasesOn_3,
+        `Concrete.Memory.ReferenceSSA.classifyPlainAdd._sparseCasesOn_6].contains parent)) ||
+    (name == `Concrete.Interfaces.Args.rec &&
+      [`Concrete.Memory.ReferenceSSA.classifyPlainAdd._sparseCasesOn_7,
+       `Concrete.Memory.ReferenceSSA.classifyPlainAdd._sparseCasesOn_8].contains parent) ||
     (name == `List.append &&
-      [check ++ `instructionEvents, check ++ `argumentEvents].any (·.isPrefixOf parent)) ||
+      [check ++ `instructionEvents, check ++ `argumentEvents._f].contains parent) ||
     (name == `List.flatMap && [check ++ `instructionEvents, check ++ `terminatorEvents].contains parent)
 
 private partial def traversals (names : List Name) (seen : NameSet := {}) (path : List Name := []) :
@@ -244,7 +250,7 @@ private partial def traversals (names : List Name) (seen : NameSet := {}) (path 
   let mut findings := []
   for name in names do
     if boundedDependency env (path.head?.getD .anonymous) name ||
-        (recursiveEliminator env name && path.head?.any reviewedRecursion) then continue
+        (path.head?.any (fun parent => reviewedRecursion parent name)) then continue
     if privateToUserName name == `Concrete.Memory.SSARenamingCheck.evaluateBindingRequirements then
       if path.head? != some `Concrete.Memory.SSARenamingCheck.bindingRequirementsMetered then
         findings := (name :: path).reverse :: findings
