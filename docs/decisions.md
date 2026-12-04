@@ -14,6 +14,26 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-04-merge-rule"></a>
+## Decided 2026-12-04 — Proof steps merge when their theorems are true; derivable premises go to the next step's list
+
+Status: decided
+Source: owner
+
+Context: asked how to make development faster, the coordinator reported that slice 0's step-4
+review rounds had blocked on premises a lemma takes from its caller although they are derivable,
+which is stricter than the [2026-11-22 blocking rule](#decided-2026-11-22-roadmap-reordering),
+and proposed merging once the theorems are true with each deferred premise stated exactly on the
+next step's obligation list.
+
+Owner's answer (2026-12-04), verbatim:
+
+> yes do 3
+
+Decided: a proof step merges when its theorems are true and the build and checks pass; a derivable
+premise left to callers is non-blocking if it is stated exactly on the next step's obligation list.
+A vague, open-ended or possibly undischargeable premise still blocks.
+
 <a id="decided-2026-12-03-without-agy"></a>
 ## Decided 2026-12-03 — Slices 0–1: while agy is unavailable, Claude and Codex decide
 
@@ -603,6 +623,140 @@ The coordinator withdrew the backend size-limit diagnostics question. The
 [November 6 diagnostics decision](#decided-project-diagnostics-2026-11-06) already answer it.
 The [November 22 direction](#decided-2026-11-22-direction) delegates diagnostic formatting.
 Implementation is tracked separately on `wip/slice0-exit-codes`.
+
+<a id="decided-2026-11-25-slice1-delegated"></a>
+## Decided 2026-11-25: Owner delegation and Slice 1
+
+Status: decided
+Source: owner delegation and unanimous agreement of Claude, Codex and agy (Gemini 4 Neon); grammar-difference rulings by Claude and Codex under the [December 3 rule](#decided-2026-12-03-without-agy)
+
+The writer summarizes the Slice 1 grammar and recommendations that the coordinator
+presented under answer 2a of the
+[November 25 grammar decision](#decided-2026-11-25-freeze-and-grammar). The writer records
+the owner’s 2026-11-25 reply as follows.
+
+~~~text
+yeah move ahead if the other LLMS tell you yes to everything
+you odn't need me, jsut speak with them
+~~~
+
+Item 7 of the [November 25 decision](#decided-2026-11-25-freeze-and-grammar) records the
+owner's clarification that the delegation covers Slices 0 and 1 and calls for recording
+all three verdicts. The presented delta and the verdicts below come from the writer’s
+summary in the unreviewed snapshot at `a089cdf24`. The coordinator’s verbatim message
+and the raw reviewer replies are absent from the repository.
+
+### Decided
+
+#### 1. Slice 1 grammar
+
+The delegation approves the Slice 1 projection of the shared grammar, including
+the rulings below. The per-slice approval requirement supersedes the full-grammar prerequisite
+in the [November 8 written grammar decision](#decided-2026-11-08-written-grammar). The writer
+summarized the presented productions as follows.
+
+~~~text
+  program  := decls fn NAME ( ) -> u8 { body }
+  decls    := struct NAME { } decls | (nothing)
+  body     := let NAME letTail = expr ; body | return expr ; body | NAME ( ) ; body | (nothing)
+  letTail  := : TYPE | { }
+  TYPE     := u8 | NAME   (must resolve to a declared struct)
+  expr     := atom more
+  more     := + atom more | (nothing)
+  atom     := INTEGER | NAME nameTail | ( expr ) | move NAME
+  nameTail := { } | (nothing)
+~~~
+
+`struct` and `move` are keyword terminals. `abort` remains a reserved builtin identifier
+that lexes as `NAME`. Shadowing it remains a `CORE-CHECK` refusal under [OD153](#od153)
+and the [November 24 builtin clarification](#decided-2026-11-24-builtin-names). In Slice 1 the
+`NAME ( ) ;` branch admits only a name resolving to intrinsic `abort`. The branch
+generalizes to later statement calls. The decided treatment of `_` follows
+[Q8.2](#decided-2026-11-05-core) and [OD62](#od62). The combined grammar keeps
+`headExpr` without bare struct literals under [OD16](#od16) and [OD34](#od34) and
+gets its own LL(1) check.
+
+#### 2. Reads of named linear locals
+
+Write a read of a named linear local as `move t`,
+as in `let u: S = move t;` or `let S {} = move t;`. This reserves `move`.
+Destructuring itself consumes its scrutinee, so a fresh value can be destructured directly
+with `let S {} = S {};`. Field reads, rvalues and generic cases get their own review when
+their slices introduce them. This resolves the [November 9 reopening](#decided-2026-11-09-older-proposals)
+of [29-list item 7](#recovered-29-7).
+
+#### 3. Abort statement
+
+Write `abort();` as a standalone statement. This resolves the
+[November 9 reopening](#decided-2026-11-09-older-proposals) of [29-list item 8](#recovered-29-8)
+and supersedes its earlier `return abort();` spelling.
+
+#### 4. Language-rules version
+
+A project must pin its language-rules version in `Concrete.toml`.
+Refuse a missing or unsupported pin. A single-file build without a project file uses and
+reports the only supported version. Review the exact TOML keys and schema before implementation.
+This extends the [project manifest decision](#decided-project-concrete-toml) and complements
+the [runtime and `spec_version` decision](#decided-project-runtime-2026-11-06).
+
+#### 5. Always-aborts fact
+
+Move R-0600 from Slice 1 to Slice 5, functions and calls. This
+resolves the [November 9 reopening](#decided-2026-11-09-older-proposals) of
+[29-list item 10](#recovered-29-10).
+
+#### 6. Console output
+
+Console output stays in Slice 11 under the
+[November 22 roadmap reordering](#decided-2026-11-22-roadmap-reordering).
+Any future change to the slice order requires an explicit revision.
+
+#### 7. Execution observation
+
+Drop the proposed runner or launcher display. The trap line
+and exit status are the observation under the [runtime decision](#decided-project-runtime-2026-11-06)
+and the [CLI decision without a `run` command](#decided-2026-11-08-help).
+
+### Verdicts
+
+In round 1, Codex answered NO on items 1, 2 and 6 and YES on the rest. agy answered NO on
+items 1, 6 and 7 and YES on the rest. Both required `abort` to remain a reserved builtin
+identifier. Codex required explicit `move` only for reads of named linear locals because
+destructuring consumes its scrutinee. The proposed console schedule conflicted with the
+November 22 slice order and depended on features from Slices 8 and 9. agy found that the
+runner display conflicted with the decision against a `run` command.
+
+The coordinator revised items 1, 2, 6 and 7 to preserve the lexical class of `abort`, limit
+the `move` rule to named linear local reads, keep console output in Slice 11 and drop the
+runner display. In round 2, Claude recommended all seven resulting items (YES on each),
+and the writer summarizes the verdicts from Codex and agy as `ALL-YES` on those seven items.
+
+### Rulings on differences from the summarized grammar delta
+
+Claude and Codex agree on the following rulings under the
+[December 3 rule while agy is unavailable](#decided-2026-12-03-without-agy). These rulings
+complete approval of the Slice 1 delta.
+
+- **Typed wildcard let.** Keep `LetHead = WILDCARD : @Type`. This production adds the form
+  `let _: TYPE = expr;` to the summarized grammar. Q8.2, OD62 and token ballot item 7
+  already cover the addition. The ballot lists `let _: u8 = x;` as the decided Slice 1 form.
+  [Q8.2](#decided-2026-11-05-core) · [OD62](#od62) · [Token ballot decision](#decided-2026-11-27-token-ballot) · [Ballot example](grammar/TOKEN-BALLOT.md#decided-forms) · [Lean production](../ConcreteSpec/Spec/Surface0.lean#L436) · [Generated table](grammar/slices-0-11.grammar#L36)
+- **Wildcard token.** Keep `_` reserved as its own `WILDCARD` token. The writer’s summary
+  uses `NAME` for ordinary identifiers and refers to the wildcard rule in prose. The
+  November 27 ballot specifies the separate token. [Token ballot decision](#decided-2026-11-27-token-ballot) · [Token spelling](grammar/TOKEN-BALLOT.md#reservation-at-the-pre-slice-2-lock)
+- **Declarations and result type.** Accept `Structs` and `ReturnType = u8` as non-semantic
+  refactors. Renaming `Structs` to `decls` and inlining `ReturnType` recover the summarized
+  program and declaration productions. [Lean productions](../ConcreteSpec/Spec/Surface0.lean#L427) · [Generated table](grammar/slices-0-11.grammar#L25)
+- **Named let head.** Accept `LetHead = IDENT @LetTail` as a non-semantic refactor. Inlining
+  the named head gives the summarized binding and destructuring forms, with `IDENT` for
+  `NAME` and `Type` for `TYPE`. [Lean production](../ConcreteSpec/Spec/Surface0.lean#L435) · [Generated table](grammar/slices-0-11.grammar#L35)
+- **Expression productions.** Accept `Product`, `ProductTail` and `SumTail` as non-semantic
+  refactors. `SumTail` names the summarized `more` production. With an epsilon-only
+  `ProductTail`, each `Product` reduces to the summarized `atom`.
+  [Lean expression productions](../ConcreteSpec/Spec/Surface0.lean#L446) · [Lean product productions](../ConcreteSpec/Spec/Surface0.lean#L470) · [Generated table](grammar/slices-0-11.grammar#L39)
+- **Head expressions.** `headExpr` belongs to the shared grammar view only and introduces
+  no Slice 1 difference. The shared `headAtom` admits a bare identifier and allows a
+  parenthesized full expression. [Lean shared productions](../ConcreteSpec/Spec/Surface0.lean#L463) · [Generated Slice 1 section](grammar/slices-0-11.grammar#L24)
 
 <a id="decided-2026-11-23-slice0-and-roadmap-answers"></a>
 ## Decided 2026-11-23: Slice 0 and roadmap answers

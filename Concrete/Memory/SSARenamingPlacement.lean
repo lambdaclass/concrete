@@ -57,6 +57,212 @@ theorem registerClass_of_def {ssa : SSA lang profile} {fn locals graph}
   rw [registerType]
   rfl
 
+theorem registerClass_of_local {ssa : SSA lang profile} {fn locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph))
+    {root ty} (localType : AList.lookup locals root = some ty) :
+    (ssa.regView (language := language)).metaView.classAt fn root = some .materialized := by
+  rw [registerClass_at found, AList.lookup_append, AList.lookup_map, localType]
+  rfl
+
+theorem registerType_of_local {ssa : SSA lang profile} {fn locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph))
+    {root ty} (localType : AList.lookup locals root = some ty) :
+    (ssa.regView (language := language)).metaView.rootType fn root = some ty := by
+  unfold Memory.rootType SSA.regView registerView
+  dsimp only
+  rw [List.map_map]
+  change ((AList.lookup (AList.map (fun (entry : LocalTypes _ × SSAGraph lang) =>
+    let (locals, graph) := entry
+    let base := graphBase locals graph
+    (locals ++ registerDecls base graph,
+      (⟨graph.entry, graph.blocks.map fun (block : SSABlock lang) =>
+        ⟨block.id, block.params.map (fun (p : Sigma (SSAValue language.operands.Ty)) => ⟨p.1, BIR.register (language := language) base p.2⟩),
+          [], lowerSSATerm base block.ending, block.boundaryOrigins⟩⟩ : MemoryGraph lang)))
+    ssa.functions) fn).bind fun (locals, _) => AList.lookup locals root) = _
+  rw [AList.lookup_map, found]
+  exact AList.lookup_append_some localType
+
+private theorem lookup_filter_key {Ty : Type} {locals : LocalTypes Ty} {root ty}
+    (keep : PlaceId → Bool) (kept : keep root = true) (found : AList.lookup locals root = some ty) :
+    AList.lookup (locals.filter fun p => keep p.1) root = some ty := by
+  induction locals with
+  | nil => cases found
+  | cons head tail ih =>
+    obtain ⟨key, value⟩ := head
+    by_cases same : key = root
+    · subst key
+      simpa [List.filter_cons, kept, AList.lookup] using found
+    · have later := ih (by simpa [AList.lookup, same] using found)
+      cases keyKept : keep key <;> simp [keyKept, AList.lookup, same, later]
+
+open ReferenceSSA in
+/-- A declaration classified as materialized keeps its root, type and
+storage class in the register view produced by a successful build. -/
+theorem buildSSA_materializedSlot {slice : Slice}
+    {memory : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    (built : buildSSA memory = .ok ssa) {fn root} {ty : EarlyTy}
+    (declared : memory.rootType (language := sliceLanguage slice) fn root = some ty)
+    (materialized : memory.classAt (language := sliceLanguage slice) fn root = some .materialized) :
+    let view := (ssa.regView (language := sliceLanguage slice)).metaView
+    view.rootType fn root = some ty ∧ view.classAt fn root = some .materialized := by
+  change ((AList.lookup memory.functions fn).bind (fun row => AList.lookup row.1 root)) = some ty at declared
+  cases source : AList.lookup memory.functions fn with
+  | none => rw [source] at declared; cases declared
+  | some row =>
+    obtain ⟨locals, graph⟩ := row
+    rw [source] at declared
+    change AList.lookup locals root = some ty at declared
+    obtain ⟨physical, stored, found, lowered⟩ := buildSSA_function_lookup built source
+    have physicalEq := (Register.lowerFunction_metadata lowered).2
+    change physical = physicalLocals memory.storage fn locals at physicalEq
+    have classified : AList.lookup ((AList.lookup memory.storage fn).getD []) root = some .materialized := by
+      unfold Memory.classAt at materialized
+      cases classes : AList.lookup memory.storage fn with
+      | none => simp [classes] at materialized
+      | some row => simpa [classes, Option.bind] using materialized
+    have preserved : AList.lookup physical root = some ty := by
+      rw [physicalEq]
+      exact lookup_filter_key (fun key => AList.lookup ((AList.lookup memory.storage fn).getD []) key ==
+        some .materialized) (by rw [classified]; rfl) declared
+    exact ⟨registerType_of_local found preserved, registerClass_of_local found preserved⟩
+
+private theorem mutableRegisterRows {scopeTy : Type} {fn : FnId} {root : PlaceId}
+    (table : AList FnId (List PlaceId)) (rows : List (FnId × LocalTypes scopeTy))
+    (physical : ∀ registers, (fn, registers) ∈ rows → root ∉ List.map Prod.fst registers) :
+    let extended := rows.foldl (fun table (key, registers) =>
+      if registers.isEmpty then table
+      else (key, List.map Prod.fst registers ++ (AList.lookup table key).getD []) :: AList.erase table key) table
+    ((AList.lookup extended fn).getD []).contains root = ((AList.lookup table fn).getD []).contains root := by
+  induction rows generalizing table with
+  | nil => rfl
+  | cons row tail ih =>
+    obtain ⟨key, registers⟩ := row
+    dsimp only [List.foldl_cons]
+    rw [ih _ (fun registers member => physical registers (.tail _ member))]
+    split
+    · rfl
+    · by_cases same : key = fn
+      · subst key
+        have absent : (List.map Prod.fst registers).contains root = false := by
+          simpa using physical registers (.head _)
+        rw [AList.lookup_cons, ite_eq_left rfl]
+        change (List.map Prod.fst registers ++ ((AList.lookup table fn).getD [])).contains root = _
+        rw [List.contains_append, absent]
+        rfl
+      · simp [AList.lookup_cons, same, AList.lookup_erase, Ne.symm same]
+
+theorem registerMutable_of_local {ssa : SSA lang profile} {fn locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph))
+    (formed : (List.map Prod.fst ssa.functions).Nodup)
+    {root ty} (localType : AList.lookup locals root = some ty) :
+    ((AList.lookup (ssa.regView (language := language)).metaView.mutableLocals fn).getD []).contains root =
+      ((AList.lookup ssa.mutableLocals fn).getD []).contains root := by
+  let rows := List.map (fun (key, locals, graph) =>
+    (key, registerDecls (graphBase locals graph) graph)) ssa.functions
+  have physical : ∀ registers, (fn, registers) ∈ rows → root ∉ List.map Prod.fst registers := by
+    intro registers member
+    obtain ⟨⟨key, rowLocals, rowGraph⟩, inSSA, eq⟩ := List.mem_map.mp member
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
+    have ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj ((AList.lookup_of_mem formed inSSA).symm.trans found))
+    intro register
+    obtain ⟨entry, inRegs, expected⟩ := List.mem_map.mp register
+    obtain ⟨reg, _, rfl⟩ := List.mem_map.mp inRegs
+    have below := local_lt_graphBase (g := rowGraph) (AList.lookup_mem localType)
+    change root.id < graphBase rowLocals rowGraph at below
+    have idEq := congrArg PlaceId.id expected
+    change graphBase rowLocals rowGraph + reg.2.id = root.id at idEq
+    omega
+  have folded := mutableRegisterRows ssa.mutableLocals rows physical
+  unfold SSA.regView registerView
+  dsimp only
+  rw [List.foldl_map]
+  dsimp only
+  dsimp only [rows] at folded
+  rw [List.foldl_map] at folded
+  dsimp only at folded
+  with_unfolding_all exact folded
+
+private theorem filterMutable_classified {slice : Slice} (memory : ReferenceSSA.EarlyMem slice profile)
+    (fn : FnId) (root : PlaceId)
+    (materialized : memory.classAt (language := sliceLanguage slice) fn root = some .materialized) :
+    ((AList.lookup memory.materializedMutableLocals fn).getD []).contains root =
+      ((AList.lookup memory.mutableLocals fn).getD []).contains root := by
+  have classified : AList.lookup ((AList.lookup memory.storage fn).getD []) root = some .materialized := by
+    unfold Memory.classAt at materialized
+    cases classes : AList.lookup memory.storage fn with
+    | none => simp [classes] at materialized
+    | some row => simpa [classes, Option.bind] using materialized
+  unfold Memory.materializedMutableLocals
+  generalize tableEq : memory.mutableLocals = table
+  clear tableEq
+  induction table with
+  | nil => rfl
+  | cons head tail ih =>
+    obtain ⟨key, roots⟩ := head
+    by_cases same : key = fn
+    · subst key
+      simp only [List.map_cons, AList.lookup_cons, ite_true, Option.getD_some]
+      rw [Bool.eq_iff_iff, List.contains_iff_mem, List.contains_iff_mem, List.mem_filter]
+      simp [classified]
+    · rw [List.map_cons, AList.lookup_cons, AList.lookup_cons, ite_eq_right same, ite_eq_right same]
+      exact ih
+
+open ReferenceSSA in
+theorem buildSSA_materializedMutable {slice : Slice}
+    {memory : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    (built : buildSSA memory = .ok ssa) {fn root} {ty : EarlyTy}
+    (declared : memory.rootType (language := sliceLanguage slice) fn root = some ty)
+    (materialized : memory.classAt (language := sliceLanguage slice) fn root = some .materialized) :
+    let view := (ssa.regView (language := sliceLanguage slice)).metaView
+    ((AList.lookup view.mutableLocals fn).getD []).contains root =
+      ((AList.lookup memory.mutableLocals fn).getD []).contains root := by
+  change ((AList.lookup memory.functions fn).bind (fun row => AList.lookup row.1 root)) = some ty at declared
+  cases source : AList.lookup memory.functions fn with
+  | none => rw [source] at declared; cases declared
+  | some row =>
+    obtain ⟨locals, graph⟩ := row
+    rw [source] at declared
+    change AList.lookup locals root = some ty at declared
+    obtain ⟨physical, target, found, lowered⟩ := buildSSA_function_lookup built source
+    have physicalEq := (Register.lowerFunction_metadata lowered).2
+    change physical = physicalLocals memory.storage fn locals at physicalEq
+    have classified : AList.lookup ((AList.lookup memory.storage fn).getD []) root = some .materialized := by
+      unfold Memory.classAt at materialized
+      cases classes : AList.lookup memory.storage fn with
+      | none => simp [classes] at materialized
+      | some row => simpa [classes, Option.bind] using materialized
+    have preserved : AList.lookup physical root = some ty := by
+      rw [physicalEq]
+      exact lookup_filter_key (fun key => AList.lookup ((AList.lookup memory.storage fn).getD []) key ==
+        some .materialized) (by rw [classified]; rfl) declared
+    have equal := registerMutable_of_local found (buildSSA_wf built).1.formed.functionsNodup preserved
+    obtain ⟨_, _, rfl⟩ := buildSSA_lowered built
+    exact equal.trans (filterMutable_classified memory fn root materialized)
+
+open ReferenceSSA in
+theorem buildSSA_frameCompat {slice : Slice}
+    {memory : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    (built : buildSSA memory = .ok ssa) (fn : FnId) :
+    FrameCompat (language := sliceLanguage slice) memory ssa fn := by
+  refine ⟨fun _ _ declared materialized => (buildSSA_materializedSlot built declared materialized).1,
+    fun _ _ declared materialized => (buildSSA_materializedSlot built declared materialized).2, ?_,
+    fun _ _ declared materialized => buildSSA_materializedMutable built declared materialized⟩
+  intro root
+  obtain ⟨_, _, rfl⟩ := buildSSA_lowered built
+  rfl
+
+private theorem lookupIsSome_keys {κ α : Type} [DecidableEq κ] [BEq κ] [LawfulBEq κ]
+    (table : AList κ α) (key : κ) :
+    (AList.lookup table key).isSome = (List.map Prod.fst table).contains key := by
+  induction table with
+  | nil => rfl
+  | cons row rest ih =>
+    obtain ⟨head, value⟩ := row
+    by_cases same : head = key
+    · subst head
+      simp [AList.lookup]
+    · simp [AList.lookup, same, Ne.symm same, ih]
+
 open ReferenceSSA ReferenceSSA.Register in
 /-- The body head of each source block, with the actual entry environment and
 segment lowering used by the producer. -/
@@ -423,8 +629,12 @@ theorem buildSSA_programRenaming {slice : Slice}
       match AList.lookup memory.functions fn with
       | none => Env.empty
       | some (_, graph) => ((lookupPlan (computeBlockPlans graph).1 block).map BlockPlan.env).getD Env.empty⟩
-  have static := buildSSA_static built
-  refine ⟨⟨witness, static.header, static.compat, static.defined, ?_⟩⟩
+  refine ⟨⟨witness, ?_, fun fn _ => buildSSA_frameCompat built fn, ?_, ?_⟩⟩
+  · obtain ⟨_, _, rfl⟩ := buildSSA_lowered built
+    exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  · intro fn
+    change ((AList.lookup memory.functions fn).map Prod.snd).isSome = (AList.lookup ssa.functions fn).isSome
+    simp only [Option.isSome_map, lookupIsSome_keys, buildSSA_functionKeys built]
   · intro fn graph found block member
     change (AList.lookup memory.functions fn).map Prod.snd = some graph at found
     obtain ⟨⟨locals, storedGraph⟩, lookup, same⟩ := Option.map_eq_some_iff.mp found

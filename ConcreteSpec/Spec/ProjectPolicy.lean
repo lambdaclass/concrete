@@ -26,9 +26,8 @@ inductive LanguageSelection where
 
 /-- A single-file invocation selects the sole supported rules version. A manifest must supply
 that same version explicitly. The slice's compiler supplies its supported identity.
-Item 4, “Language-rules version”, records the selection behavior in
-`a089cdf2444b236b8e24940eceea9e910d2ddbd8:docs/decisions.md` on
-`origin/wip/record-2026-11-25-slice1`, under `decided-2026-11-25-slice1-delegated`.
+Item 4, “Language-rules version”, in
+docs/decisions.md#decided-2026-11-25-slice1-delegated records the selection behavior.
 R-0603 and docs/decisions.md#decided-project-concrete-toml track the remaining schema work. -/
 def LanguagePinAccepted (request : LanguageRulesVersion × LanguageSelection) : Prop :=
   match request.2 with

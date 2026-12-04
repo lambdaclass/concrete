@@ -782,10 +782,11 @@ theorem virtualLoad_afterVirtualParams {memory : Memory lang profile}
         exact wrote)
   | exhausted => rfl
 
-private theorem loadValue_class {memory : Memory lang profile} {q : MemoryRegisters language profile}
+private theorem loadValue_tracked {memory : Memory lang profile} {q : MemoryRegisters language profile}
     {ty : language.operands.Ty} {place : MemoryPlace _ ty} {value}
     (loaded : memory.loadValue q place = some value) :
-    memory.classAt q.frame place.logical.root = some place.storage := by
+    ∃ rootTy, memory.rootType q.frame place.logical.root = some rootTy ∧
+      memory.classAt q.frame place.logical.root = some place.storage := by
   unfold Memory.loadValue at loaded
   split at loaded
   · unfold Memory.loadBacking at loaded
@@ -796,8 +797,18 @@ private theorem loadValue_class {memory : Memory lang profile} {q : MemoryRegist
         cases h : memory.validPlace q place <;> simp_all
       letI := language.typeDecidableEq
       unfold Memory.validPlace at validPlace
-      exact (of_decide_eq_true validPlace).1
+      obtain ⟨classified, typed⟩ := of_decide_eq_true validPlace
+      cases declared : memory.rootType q.frame place.logical.root with
+      | none => rw [declared] at typed; cases typed
+      | some rootTy => exact ⟨rootTy, rfl, classified⟩
   · cases loaded
+
+private theorem loadValue_class {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {value}
+    (loaded : memory.loadValue q place = some value) :
+    memory.classAt q.frame place.logical.root = some place.storage := by
+  obtain ⟨_, _, classified⟩ := loadValue_tracked loaded
+  exact classified
 
 /-- A stored synthetic load executes its original physical read, leaves a
 readable backing value in the fresh register, and uses no byte allocation. -/
@@ -1565,6 +1576,43 @@ private theorem write_declared {memory : Memory lang profile} {p next : MemoryRe
   | none => rw [defined] at typed; cases typed
   | some rootTy => exact ⟨rootTy, rfl⟩
 
+private theorem write_class {memory : Memory lang profile} {p next : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
+    (write : memory.Writes p dst value next ceiling) :
+    memory.classAt p.frame dst.logical.root = some dst.storage := by
+  letI := language.typeDecidableEq
+  exact (of_decide_eq_true write.1.1).1
+
+theorem write_tracked {memory : Memory lang profile} {p next : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
+    (write : memory.Writes p dst value next ceiling) :
+    ∃ rootTy, memory.rootType p.frame dst.logical.root = some rootTy ∧
+      memory.classAt p.frame dst.logical.root = some dst.storage := by
+  obtain ⟨rootTy, declared⟩ := write_declared write
+  exact ⟨rootTy, declared, write_class write⟩
+
+theorem read_tracked {memory : Memory lang profile} {p next : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {mode : ReadMode} {value}
+    (read : memory.readValue p (mode.toMemoryRead place) = some (value, next)) :
+    ∃ rootTy, memory.rootType p.frame place.logical.root = some rootTy ∧
+      memory.classAt p.frame place.logical.root = some place.storage := by
+  cases mode with
+  | copy => exact loadValue_tracked ((Memory.copyRead_iff ..).mp read).2.2.1
+  | move => exact loadValue_tracked (moveValue read)
+
+/-- Physical source binds and assignments both read before writing an existing destination. -/
+def transferInstruction {ty : language.operands.Ty} (bind : Bool) (dst : MemoryPlace _ ty)
+    (read : MemoryRead _ lang.literal ty) : MemoryInst lang :=
+  if bind then .bind dst read else .assign dst read
+
+theorem transfer_read_write {source : Memory lang profile}
+    {p next : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {dst : MemoryPlace _ ty} {read : MemoryRead _ lang.literal ty} {bind : Bool}
+    (step : source.InstructionStep p next false (transferInstruction bind dst read) false) :
+    ∃ value afterRead stored, source.readValue p read = some (value, afterRead) ∧
+      source.Writes afterRead dst value stored ∧ next = stored.advance := by
+  cases bind <;> exact step
+
 /-- The physical destination is tracked by its declaration and classification. -/
 theorem InstructionBacking.materializedDestination {source target : Memory lang profile}
     {p q : MemoryRegisters language profile} {ty : language.operands.Ty} {place : Place _ ty}
@@ -1605,11 +1653,11 @@ theorem InstructionPoint.ends {source target : Memory lang profile}
     {base p q pNext root}
     {rho : Rho language.operands.Ty lang.literal}
     (point : InstructionPoint source target base rho p q)
-    (declared : ∃ ty, source.rootType p.frame root = some ty)
     (classified : source.classAt p.frame root = some .materialized)
     (step : source.Ends p root pNext) :
     ∃ qNext, target.Ends q root qNext := by
-  obtain ⟨ty, typed⟩ := declared
+  obtain ⟨_, view, _⟩ := (source.canEnd_iff p root).mp step.1.2
+  obtain ⟨ty, typed, _⟩ := Option.map_eq_some_iff.mp view
   exact (point.backing _ ⟨ty, typed, classified⟩).ends point.metadata.symm ⟨ty, typed, classified⟩ classified step
 
 theorem InstructionPoint.aggregateState {source target : Memory lang profile}
@@ -1617,16 +1665,20 @@ theorem InstructionPoint.aggregateState {source target : Memory lang profile}
     {rho after : Rho language.operands.Ty lang.literal}
     (point : InstructionPoint source target base rho p q) (site : CFGSite)
     (rename : AggregateRenames rho (ty := ty) src agg after)
-    (declared : src.storage = .materialized →
-      (∃ rootTy, source.rootType p.frame src.logical.root = some rootTy) ∧
-      source.classAt p.frame src.logical.root = some .materialized)
     (evaluated : source.readValue p (aggregateRead src) = some (v, sourceRead))
     (keep : ∀ value ps qs, source.readValue p (aggregateRead src) = some (value, ps) →
        target.readValue q (aggregateRead (aggregatePlace base agg)) = some (value, qs) → related ps qs) :
     AggregateState source target base p q related src agg := by
+  have tracked : ∃ rootTy, source.rootType p.frame src.logical.root = some rootTy ∧
+      source.classAt p.frame src.logical.root = some src.storage := by
+    by_cases copy : language.operands.isCopy ty = true
+    · apply read_tracked (mode := .copy)
+      simpa [aggregateRead, copy, ReadMode.toMemoryRead] using evaluated
+    · apply read_tracked (mode := .move)
+      simpa [aggregateRead, copy, ReadMode.toMemoryRead] using evaluated
   cases rename with
   | materialized =>
-    obtain ⟨⟨rootTy, typed⟩, classified⟩ := declared rfl
+    obtain ⟨rootTy, typed, classified⟩ := tracked
     refine ⟨point.metadata.restrict ?_, (point.backing _ ⟨rootTy, typed, classified⟩).symm, keep⟩
     rintro _ _ ⟨rfl, rfl⟩
     exact ⟨rootTy, point.frame ▸ typed, point.frame ▸ classified⟩
@@ -1642,20 +1694,18 @@ theorem InstructionPoint.aggregateState {source target : Memory lang profile}
 virtual, transfers no destinations. The read preserves the shared
 allocation and therefore supplies the checkpoint at the empty batch. -/
 theorem InstructionPoint.destructureEmpty {source target : Memory lang profile}
-    {base p q q' ty origin fn block idx exhausting value sourceRead}
+    {base p q q' ty origin fn block idx exhausting}
     {src : MemoryPlace language.operands.Ty ty} {aggregate : SSAAggregate _ ty}
     {rho after : Rho language.operands.Ty lang.literal}
     (point : InstructionPoint source target base rho p q)
-    (tracked : src.storage = .materialized →
-      (∃ rootTy, source.rootType p.frame src.logical.root = some rootTy) ∧
-      source.classAt p.frame src.logical.root = some .materialized)
-    (evaluated : source.readValue p (aggregateRead src) = some (value, sourceRead))
+    (progress : ∃ next, source.InstructionStep p next false (.destructure src []) false)
     (rename : InstRenames source fn block idx rho ⟨origin, .destructure src []⟩
       [.located origin (.destructure aggregate [])] [] after)
     (step : target.InstructionStepWith q q' false true
       (decodeInst base (.destructure aggregate [])) exhausting) :
     ∃ p', source.InstructionStep p p' false (.destructure src []) exhausting ∧
       (p'.frame = q'.frame ∧ p'.materialized = q'.materialized ∧ p'.bytes = q'.bytes) := by
+  obtain ⟨_, _, _, _, _, evaluated, _, _, _, _⟩ := progress
   let related := fun (ps qs : MemoryRegisters language profile) =>
     ps.frame = qs.frame ∧ ps.materialized = qs.materialized ∧ ps.bytes = qs.bytes
   have parameters : ParameterState source target base related [] [] :=
@@ -1671,7 +1721,7 @@ theorem InstructionPoint.destructureEmpty {source target : Memory lang profile}
       exact ⟨sourceFrame.frame.trans (point.frame.trans targetFrame.frame.symm),
         sourceFrame.materialized.trans (point.sharedRanges.trans targetFrame.materialized.symm),
         (read_preserves_bytes left).trans (point.sharedBytes.trans (read_preserves_bytes right).symm)⟩
-    have state := point.aggregateState (.instOperand fn block idx 0) read tracked evaluated keep
+    have state := point.aggregateState (.instOperand fn block idx 0) read evaluated keep
     exact destructure_step (fn := fn) (block := block) (idx := idx) (origin := origin) (.destructure read fields) point.metadata.declarations.symm state parameters
       (fun _ _ shared => shared) step
 
@@ -1679,33 +1729,25 @@ theorem InstructionPoint.destructureEmpty {source target : Memory lang profile}
 correspondence. When an assignment is stored, the write uses the backing
 at the source state after that read. -/
 theorem InstructionPoint.transferWithoutLoad {source target : Memory lang profile}
-    {base p q sourceRead ty site origin read val dst ops origins value}
+    {base p q ty site origin read val dst ops origins bind}
     {rho afterRead after : Rho language.operands.Ty lang.literal}
     (point : InstructionPoint source target base rho p q)
     (readRename : ReadRenames (language := language) site rho (ty := ty) read [] val afterRead)
     (destRename : TransferDestRenames afterRead origin dst val ops origins after)
-    (evaluated : source.readValue p read = some (value, sourceRead))
-    (tracked : dst.storage = .materialized →
-      ∃ rootTy, source.rootType p.frame dst.logical.root = some rootTy ∧
-        source.classAt p.frame dst.logical.root = some .materialized) :
-    OperandState source target base p q read val ∧
-    match dst.storage with
-    | .virtual => True
-    | .materialized => ExistingDestinationState source target sourceRead q dst (.place dst.logical) := by
-  refine ⟨point.virtualOperandState readRename rfl evaluated, ?_⟩
+    (progress : ∃ next, source.InstructionStep p next false (transferInstruction bind dst read) false) :
+    ∃ value sourceRead, source.readValue p read = some (value, sourceRead) ∧
+      OperandState source target base p q read val ∧
+      match dst.storage with
+      | .virtual => True
+      | .materialized => ExistingDestinationState source target sourceRead q dst (.place dst.logical) := by
+  obtain ⟨next, step⟩ := progress
+  obtain ⟨value, sourceRead, _, evaluated, written, _⟩ := transfer_read_write step
+  refine ⟨value, sourceRead, evaluated, point.virtualOperandState readRename rfl evaluated, ?_⟩
   cases destRename with
   | virtual => trivial
   | materialized =>
-    have frame := (Memory.readValue_frame evaluated).frame
     exact (point.afterVirtualRead readRename evaluated).toInstructionBacking.materializedDestination
-      (frame.symm ▸ tracked rfl)
-
-private theorem write_class {memory : Memory lang profile} {p next : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value}
-    (write : memory.Writes p dst value next) :
-    memory.classAt p.frame dst.logical.root = some dst.storage := by
-  letI := language.typeDecidableEq
-  exact (of_decide_eq_true write.1.1).1
+      (write_tracked written)
 
 private theorem write_live {memory : Memory lang profile} {p next : MemoryRegisters language profile}
     {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value}
