@@ -1,3 +1,4 @@
+import Concrete.Memory.SSARenamingSim.Edge
 import Concrete.Memory.SSARenamingSim.Transfer
 import Concrete.Memory.SSARenamingSim.Operation
 import Concrete.Memory.SSARenamingSim.Lifetime
@@ -297,5 +298,78 @@ theorem edgeSuccess : edge.inputInvariant edgeInput ∧
   ⟨edgeAdmitted, edgeBuilt.1, edgeBuilt.2,
     fixtureSuccess .reconciledEdge edgeBuilt.1⟩
 
+
+private theorem edgeSegmentKeepsHead {source : Mem} {target : Output} {fn block idx before}
+    {head ending prelude body origins after endingPrelude suffix root}
+    (segment : Concrete.Memory.SSARenamingCheck.SegmentRenames source target fn block idx before
+      [⟨origin, .beginLifetime root⟩] head prelude body origins after ending endingPrelude suffix) :
+    ending = head := by
+  cases segment with
+  | ordinary _ _ tail => cases tail; rfl
+  | residual rename _ _ _ =>
+    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
+    cases impossible
+
+/-- Exercise the checked glue route with both literal arguments, including
+the physical batch and its possible resource refusal. -/
+theorem registeredLiteralPhysicalEdge :
+    let view := edgeOutput.regView (language := sliceLanguage slice0)
+    let registerBase := SSA.baseOf (language := sliceLanguage slice0) edgeOutput mainFn
+    let sourceEdge : CFGEdge (Sigma (MemoryRead EarlyTy low.literal)) :=
+      ⟨⟨1⟩, [⟨u8, literalByte 7⟩, ⟨u8, literalByte 9⟩]⟩
+    ∃ (before after : Register.Env slice0), ∀ p q next mode,
+      q.frame = mainFn → q.block = ⟨0⟩ → q.instruction = 1 →
+      InstructionPoint edgeInput view.metaView registerBase before p q →
+      edgeInput.Transfer sourceEdge p next mode →
+      ∃ glueArrival glueExit, view.StepOutcome q glueArrival false ∧ view.StepOutcome glueArrival glueExit mode ∧
+        (mode = false → ∃ targetNext, view.StepOutcome glueExit targetNext false ∧
+          InstructionPoint edgeInput view.metaView registerBase after next targetNext) := by
+  obtain ⟨checked⟩ := buildSSA_renaming edgeBuilt.1
+  let sourceGraph := (edgeInput.functions[0]'(by decide)).2.2
+  let sourceHead := sourceGraph.blocks[0]'(by decide)
+  let retained := ((edgeOutput.functions[0]'(by decide)).2.2).blocks[1]'(by decide)
+  obtain ⟨locals, graph, head, before, ending, _, _, _, ⟨lookup, headFound⟩, _, segment, term, _⟩ :=
+    checked.program.renamingOf mainFn sourceGraph rfl sourceHead (.head _)
+  have retainedEq : head = retained := by
+    have known : AList.lookup edgeOutput.functions mainFn =
+        some ((edgeOutput.functions[0]'(by decide)).2) := rfl
+    have parts := Prod.mk.inj (Option.some.inj (lookup.symm.trans known))
+    rw [parts.2, checked.witnessEq] at headFound
+    exact Option.some.inj (headFound.symm.trans (by with_unfolding_all rfl))
+  have sameEnd : ending = head := edgeSegmentKeepsHead segment
+  subst ending
+  rw [retainedEq] at term
+  let sourceEdge : CFGEdge (Sigma (MemoryRead EarlyTy low.literal)) :=
+    ⟨⟨1⟩, [⟨u8, literalByte 7⟩, ⟨u8, literalByte 9⟩]⟩
+  let targetEdge : CFGEdge (Register.TypedRead slice0) := ⟨⟨2⟩, []⟩
+  change Concrete.Memory.SSARenamingCheck.TermRenames edgeInput mainFn sourceHead.id graph
+    (checked.program.witnessOf mainFn) before _ (.jump sourceEdge) (.jump targetEdge) at term
+  refine ⟨before, (checked.program.witnessOf mainFn).entryRho ⟨1⟩, ?_⟩
+  intro p q next mode frame atBlock pc point ran
+  have found : graph.blocks.find? (·.id == q.block) = some retained := by
+    have known : AList.lookup edgeOutput.functions mainFn =
+        some ((edgeOutput.functions[0]'(by decide)).2) := rfl
+    have parts := Prod.mk.inj (Option.some.inj (lookup.symm.trans known))
+    rw [parts.2, atBlock]
+    rfl
+  refine EdgeRenames.literalPhysicalJump term.2 lookup rfl ?_ found rfl frame pc point ?_ (by decide) ran
+  · intro operand member
+    rcases List.mem_cons.mp member with rfl | tail
+    · exact ⟨_, rfl⟩
+    · rcases List.mem_singleton.mp tail with rfl
+      exact ⟨_, rfl⟩
+  · intro header actual
+    have sourceFrame := point.frame.trans frame
+    have known : edgeInput.blockAt {p with block := sourceEdge.target} =
+        some (sourceGraph.blocks[1]'(by decide)) := by
+      change (edgeInput.graphAt p.frame).bind _ = _
+      rw [sourceFrame]
+      rfl
+    cases Option.some.inj (actual.symm.trans known)
+    intro parameter member
+    rcases List.mem_cons.mp member with rfl | tail
+    · rfl
+    · rcases List.mem_singleton.mp tail with rfl
+      rfl
 
 end ConcreteChecks.SSARenaming

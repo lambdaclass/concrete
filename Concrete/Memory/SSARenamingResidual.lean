@@ -75,7 +75,7 @@ section Fetch
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
-private def decodedHeader (base : Nat) (block : SSABlock lang) : MemoryBlock lang :=
+def decodedHeader (base : Nat) (block : SSABlock lang) : MemoryBlock lang :=
   ⟨block.id, block.params.map (fun p => ⟨p.1, BIR.register base p.2⟩), [],
     lowerSSATerm base block.ending, block.boundaryOrigins⟩
 
@@ -93,7 +93,7 @@ private theorem registerGraph {ssa : SSA lang profile} {fn locals graph}
   rw [AList.lookup_map, function]
   rfl
 
-private theorem registerBlock {ssa : SSA lang profile} {q : MemoryRegisters language profile}
+theorem registerBlock {ssa : SSA lang profile} {q : MemoryRegisters language profile}
     {locals graph block}
     (function : AList.lookup ssa.functions q.frame = some (locals, graph))
     (found : graph.blocks.find? (·.id == q.block) = some block) :
