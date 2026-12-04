@@ -841,4 +841,11 @@ def get (site : Occurrence) (rows : List α) (index : Nat) :
 
 end WorkPlan
 
+#guard_msgs (drop info) in #print axioms allocatedParams.eq_1
+#guard_msgs (drop info) in #print axioms allocatedParams.eq_2
+#guard_msgs (drop info) in #print axioms allocatedParams.eq_def
+#guard_msgs (drop info) in #print axioms argsRows.eq_1
+#guard_msgs (drop info) in #print axioms argsRows.eq_2
+#guard_msgs (drop info) in #print axioms argsRows.eq_def
+
 end Concrete.Memory.SSARenamingCheck
