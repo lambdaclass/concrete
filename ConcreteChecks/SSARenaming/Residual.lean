@@ -621,7 +621,7 @@ theorem residualTwoLoadedOperands :
     retained _ _ (.tail _ (.head _)) ⟨1⟩ rfl rfl, pc⟩
 
 private abbrev mixedBinding : MemoryInst low :=
-  .addWithOverflow .u8 (virtualByte 2) (overflowSlot 3) (literalByte 128) (literalByte 2)
+  .addWithOverflow .u8 (virtualByte 2) (overflowSlot 3) (literalByte 127) (literalByte 2)
 
 private abbrev mixedLoadedAdd : MemoryInst low :=
   checkedAdd (bytePlace 0) (.copy (bytePlace 1)) (.copy (virtualByte 2))
@@ -650,7 +650,7 @@ private abbrev mixedTargetBlock : SSABlock low := mixedTargetGraph.blocks[1]'(by
 private abbrev mixedLoadedEnv : Register.Env slice0 :=
   Register.Env.set (Register.Env.set (slice := slice0) emptyRho ⟨2⟩ ⟨u8, .value ⟨0⟩⟩) ⟨3⟩ ⟨.scalar .bool, .value ⟨1⟩⟩
 
-private def mixedTargetBound : State := defineVirtual (defineVirtual loadedSource 2 (byte 130)) 3 (bool false)
+private def mixedTargetBound : State := defineVirtual (defineVirtual loadedSource 2 (byte 129)) 3 (bool false)
 private def mixedLoadStart : State := mixedTargetBound.advance
 private def mixedSourceRead : State := {mixedTargetBound with instruction := 6}
 private def mixedAtAdd : State := (defineVirtual mixedLoadStart 4 (byte 130)).advance
@@ -659,8 +659,8 @@ private theorem mixedBindingTick : mixedLoadedView.StepOutcome loadedSource mixe
   with_unfolding_all
     apply (viewOutcome (rv := mixedLoadedView) (q := loadedSource) (n := mixedLoadStart) (mode := false) rfl rfl).mpr
     apply (virtualAddTick (m := mixedLoadedView.metaView)
-      (q := loadedSource) (n := mixedLoadStart) (x := 128) (y := 2) (r := 2) (flag := 3)
-      (lhs := literalByte 128) (rhs := literalByte 2) (stored := mixedTargetBound)
+      (q := loadedSource) (n := mixedLoadStart) (x := 127) (y := 2) (r := 2) (flag := 3)
+      (lhs := literalByte 127) (rhs := literalByte 2) (stored := mixedTargetBound)
       (.inl (by decide)) rfl rfl ?_ (by trivial)).mpr ⟨rfl, rfl⟩
     exact definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl)
       (definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl) (.nil _))
@@ -770,7 +770,7 @@ theorem residualLoadedWithLiveVirtual :
     ssaSem.finite mixedLoadedOutput mixedAtAdd ∧
     mixedAtAdd.instruction = 5 ∧
     mixedLoadedView.metaView.loadValue mixedAtAdd (virtualByte 4) = some (byte 130) ∧
-    mixedLoadedView.metaView.loadValue mixedAtAdd (virtualByte 2) = some (byte 130) := by
+    mixedLoadedView.metaView.loadValue mixedAtAdd (virtualByte 2) = some (byte 129) := by
   obtain ⟨loads, lhs, rhs, sum, flag, occurrence, edge, next, param, resume, rename, location⟩ :=
     mixedLoadedRenaming
   obtain ⟨l, r, middle, leftLoads, rightLoads, shape, left, right, split⟩ := rename.operands
@@ -802,7 +802,7 @@ theorem residualLoadedWithLiveVirtual :
   have lhsRead : mixedLoadedInput.readValue (language := L) mixedSourceRead
       (.copy (bytePlace 1)) = some (byte 130, mixedSourceRead) := rfl
   have rhsRead : mixedLoadedInput.readValue (language := L) mixedSourceRead
-      (.copy (virtualByte 2)) = some (byte 130, mixedSourceRead) := rfl
+      (.copy (virtualByte 2)) = some (byte 129, mixedSourceRead) := rfl
   have replay := (rename.storedLoadPrefix (by rfl)).twoOperands (buildSSA_wf mixedLoadedBuilt)
     left right rfl mixedLoadedPoint rename.fresh run lhsRead rhsRead
   have prefixLoads := rename.storedLoadPrefix (by rfl)

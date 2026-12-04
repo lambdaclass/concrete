@@ -148,6 +148,10 @@ def typedArgs {Ty : Type} {Read : Ty → Type} {types : List Ty} :
   | .nil => []
   | .cons head tail => ⟨_, head⟩ :: typedArgs tail
 
+#guard_msgs (drop info) in #print axioms typedArgs.eq_1
+#guard_msgs (drop info) in #print axioms typedArgs.eq_2
+#guard_msgs (drop info) in #print axioms typedArgs.eq_def
+
 theorem ArgsRename.operands {site : Nat → CFGSite} {types : List language.operands.Ty}
     {src : Args (MemoryRead _ lang.literal) types} {dst : Args (SSARead _ lang.literal) types}
     {index before after loads}

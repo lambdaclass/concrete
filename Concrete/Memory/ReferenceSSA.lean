@@ -610,6 +610,9 @@ def checkAdds {slice : Slice} {profile : Profile} (memory : EarlyMem slice profi
             if remaining.contains key then some (remaining.erase key) else none) guards).isSome
 
 #guard_msgs (drop info) in #print axioms Env.set.eq_1
+#guard_msgs (drop info) in #print axioms Env.afterRead.eq_1
+#guard_msgs (drop info) in #print axioms Env.afterRead.eq_2
+#guard_msgs (drop info) in #print axioms Env.afterRead._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms continuationPlan.eq_1
 #guard_msgs (drop info) in #print axioms allocFreshParams.eq_1
 #guard_msgs (drop info) in #print axioms lowerParams.eq_1
@@ -623,6 +626,7 @@ def checkAdds {slice : Slice} {profile : Profile} (memory : EarlyMem slice profi
 #guard_msgs (drop info) in #print axioms lowerDestructureBindings.eq_1
 #guard_msgs (drop info) in #print axioms lowerDestructureBindings.eq_2
 #guard_msgs (drop info) in #print axioms lowerDestructureBindings.eq_def
+#guard_msgs (drop info) in #print axioms lowerTerm.eq_def
 #guard_msgs (drop info) in #print axioms lowerInsts.eq_def
 #guard_msgs (drop info) in #print axioms lowerInsts.eq_3
 #guard_msgs (drop info) in #print axioms lowerInsts.eq_7
