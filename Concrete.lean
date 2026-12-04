@@ -21,6 +21,7 @@ import Concrete.Admission
 import Concrete.MIR
 import Concrete.Memory
 import Concrete.Memory.StepChoice
+import Concrete.Memory.DefinitelyBound
 import Concrete.Memory.SSARenaming
 import Concrete.Memory.SSARenamingSteps
 import Concrete.Memory.SSARenamingResidual
