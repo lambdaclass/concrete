@@ -4,7 +4,11 @@ import ConcreteSpec.Proofs.Scalar
 
 -- Step 6 obligations
 -- Establish InstructionPoint at function entry and preserve it across every
--- instruction, edge, call and return. At a reached, running source point
+-- instruction, edge, call and return. Use the checked `EntryRenames memory ssa fn witness`
+-- at entry and the checked `TermRenames memory fn source graph witness before suffix ending target`
+-- at segment exit. Its `EdgeRenames.route` supplies the stored glue block, both slot
+-- transfers, and the retained successor's entry environment for the edge simulation.
+-- At a reached, running source point
 -- with fetched instruction inst and `source.instructionTrap p inst = none`, derive from ProgramSafe
 -- the progress premise `∃ next, source.InstructionStep p next false inst false`
 -- for bind, assign, destructure, calls and ordinary operations when a local lemma needs it.

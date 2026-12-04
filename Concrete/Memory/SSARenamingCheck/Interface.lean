@@ -190,12 +190,24 @@ instance {ty : EarlyTy} : DecidableEq (SSARead EarlyTy (Lang slice).literal ty) 
     else isFalse (fun eq => by cases eq; exact h rfl)
   | .value _, .literal _ | .literal _, .value _ => isFalse (by intro eq; cases eq)
 
-/-- Compare the visible bindings regardless of representation order. Charge
-each comparison before either lookup, including keys missing on one side. -/
+private def CheckEnv.checkBindings (site : Occurrence) (left right : CheckEnv slice) :
+    (keys : List PlaceId) → CheckM (PLift (∀ key ∈ keys, left.lookup key = right.lookup key))
+  | [] => pure ⟨fun _ member => nomatch member⟩
+  | key :: rest => do
+    tick site
+    tick site
+    let equal ← require ⟨``CheckEnv.rho_eq_of_comparison, 1⟩ site (left.lookup key = right.lookup key)
+    let tail ← checkBindings site left right rest
+    return ⟨fun root member => by
+      rcases List.mem_cons.mp member with rfl | inTail
+      · exact equal.down
+      · exact tail.down root inTail⟩
+
+/-- Compare visible bindings regardless of representation order. Charge both
+lookups and the comparison for each key, including missing bindings. -/
 def CheckEnv.checkEqual (site : Occurrence) (left right : CheckEnv slice) :
     CheckM (PLift (left.rho = right.rho)) := do
-  let checked ← requireAll (p := fun key => left.lookup key = right.lookup key)
-    ⟨``CheckEnv.rho_eq_of_comparison, 1⟩ site (left.comparisonKeys right)
+  let checked ← left.checkBindings site right (left.comparisonKeys right)
   return ⟨rho_eq_of_comparison checked.down⟩
 
 /-- The target cursor is local to its stored block. The definition inventory
@@ -364,3 +376,6 @@ abbrev CheckedProgramRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA 
   ProgramRenaming (language := sliceLanguage slice) memory ssa (CheckedBlockRenames memory ssa)
 
 end Concrete.Memory.SSARenamingCheck
+
+#guard_msgs (drop info) in
+#print axioms Concrete.Memory.SSARenamingCheck.CheckWitness.toRenamingWitness.eq_1
