@@ -398,13 +398,11 @@ private theorem InstructionBacking.writeRegisterParams
       q.initialized.contains (BIR.register (language := language) base row.2).logical.root = true →
       language.operands.isCopy row.1 = true) :
     ∃ done, target.WriteParams (params.map fun row => ⟨row.1, BIR.register base row.2⟩)
-      values q done false ∧ InstructionBacking source target p done ∧
-      ∀ root ∈ done.initialized, root ∈ q.initialized ∨
-        ∃ row ∈ params, root = (BIR.register (language := language) base row.2).logical.root := by
+      values q done false ∧ InstructionBacking source target p done := by
   induction params generalizing q values with
   | nil =>
     cases values with
-    | nil => exact ⟨q, .nil _, point, fun _ member => .inl member⟩
+    | nil => exact ⟨q, .nil _, point⟩
     | cons _ _ => cases types
   | cons row rest ih =>
     cases values with
@@ -420,28 +418,21 @@ private theorem InstructionBacking.writeRegisterParams
           saved.initialized.contains (BIR.register (language := language) base row.2).logical.root = true →
           language.operands.isCopy row.1 = true := by
         intro next member initialized
-        rcases registerParam_initialized_subset virtual write _
-          (List.contains_iff_mem.mp initialized) with old | new
+        rcases writeParams_initialized_origins write _
+          (List.contains_iff_mem.mp initialized) with old | ⟨row, only, new⟩
         · exact available next (.tail _ member) (List.contains_iff_mem.mpr old)
-        · have ids := Nat.add_left_cancel (congrArg PlaceId.id new)
+        · cases List.mem_singleton.mp only
+          have ids := Nat.add_left_cancel (congrArg PlaceId.id new)
           have inTail : next.2.id ∈ rest.map (·.2.id) := List.mem_map_of_mem member
           rw [ids] at inTail
           exact ((List.nodup_cons.mp unique).1 inTail).elim
-      obtain ⟨done, tail, related, initializes⟩ := ih backing (Nat.succ.inj types)
+      obtain ⟨done, tail, related⟩ := ih backing (Nat.succ.inj types)
         (List.nodup_cons.mp unique).2
         (fun item mem => frame.symm ▸ declarations item (.tail _ mem)) remaining
-      have initialized (root) (member : root ∈ done.initialized) :
-          root ∈ q.initialized ∨ ∃ row ∈ ⟨ty, reg⟩ :: rest,
-            root = (BIR.register (language := language) base row.2).logical.root := by
-        rcases initializes root member with old | ⟨item, inRest, eq⟩
-        · rcases registerParam_initialized_subset virtual write root old with prior | head
-          · exact .inl prior
-          · exact .inr ⟨_, .head _, head⟩
-        · exact .inr ⟨item, .tail _ inRest, eq⟩
       cases write with
       | cons begin wrote endWrite =>
         cases endWrite
-        exact ⟨done, .cons begin wrote tail, related, initialized⟩
+        exact ⟨done, .cons begin wrote tail, related⟩
 
 /-- A stored header accepts matching values whenever its non-Copy registers are
 vacant. Its written registers, classes and types come from SSA formation. -/
@@ -480,21 +471,12 @@ theorem registerParams_of_coverage
     exact ⟨frame.symm ▸ registerType_of_def found unique defn,
       frame.symm ▸ registerClass_of_def found defn,
       frame.symm ▸ registerMutable_of_def found defn⟩
-  obtain ⟨done, writes, related, initializes⟩ := point.writeRegisterParams size distinct ready
+  obtain ⟨done, writes, related⟩ := point.writeRegisterParams size distinct ready
     (fun row member initialized => coverage.available (ready row member).1 initialized)
-  refine ⟨done, writes, related, ?_⟩
-  intro allCopy ty reg declared linear
-  apply Bool.eq_false_iff.mpr
-  intro occupied
-  have sameFrame := related.frame.symm.trans point.frame
-  rcases initializes _ (List.contains_iff_mem.mp occupied) with old | ⟨row, member, rootEq⟩
-  · have vacant := coverage ty reg (sameFrame ▸ declared) linear
-    have impossible := (List.contains_iff_mem.mpr old).symm.trans vacant
-    cases impossible
-  · have typed := (ready row member).1
-    rw [sameFrame, rootEq] at declared
-    cases Option.some.inj (declared.symm.trans typed)
-    cases linear.symm.trans (allCopy row member)
+  refine ⟨done, writes, related, fun allCopy => coverage.afterWrites writes ?_⟩
+  intro dst member
+  obtain ⟨row, inHeader, rfl⟩ := List.mem_map.mp member
+  exact .inr ⟨(ready row inHeader).1, allCopy row inHeader⟩
 
 private theorem readOperands_resultLength
     {target : Memory lang profile} {q read : MemoryRegisters language profile} {operands values}

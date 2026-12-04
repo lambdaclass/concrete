@@ -63,6 +63,17 @@ theorem registerClass_of_local {ssa : SSA lang profile} {fn locals graph}
   rw [registerClass_at found, AList.lookup_append, AList.lookup_map, localType]
   rfl
 
+theorem materialized_lt_graphBase {ssa : SSA lang profile} {fn locals graph root}
+    (found : AList.lookup ssa.functions fn = some (locals, graph))
+    (physical : (ssa.regView (language := language)).metaView.classAt fn root = some .materialized) :
+    root.id < graphBase (language := language) locals graph := by
+  rw [registerClass_at found, AList.lookup_append, AList.lookup_map, AList.lookup_map] at physical
+  cases localType : AList.lookup locals root with
+  | none =>
+    cases missing : AList.lookup (registerDecls (graphBase (language := language) locals graph) graph) root <;>
+      simp [localType, missing] at physical
+  | some ty => exact local_lt_graphBase (AList.lookup_mem localType)
+
 theorem registerType_at {ssa : SSA lang profile} {fn locals graph}
     (found : AList.lookup ssa.functions fn = some (locals, graph))
     (root : PlaceId) :

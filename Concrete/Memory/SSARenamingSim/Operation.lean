@@ -51,7 +51,8 @@ theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
         source.InstructionStep p next false (.op dst op args checks addresses) false →
         ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
           view.StepOutcome final targetNext false ∧
-          InstructionPoint source view.metaView base after next targetNext := by
+          InstructionPoint source view.metaView base after next targetNext ∧
+          LinearRegisterCoverage (language := sliceLanguage slice) view.metaView base targetNext := by
   obtain ⟨before, afterReads, after, loads, operands, dest, targetBlock, atIndex, rename, destination, atOp, fresh⟩ :=
     stored.operationParts
   refine ⟨before, after, targetBlock, atIndex - loads.length, ?_⟩
@@ -88,18 +89,26 @@ theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
   have readFrame : targetRead.frame = fn := (Memory.readOperands_frame replayed).frame.trans finalFrame
   have afterReadsCoverage := atOp.interval.coverageAfterOperands formed rename.operands
     frame finalFrame finalBacking.targetUnique coverage initializes replayed
-  obtain ⟨targetSaved, writes, resultPoint⟩ : ∃ targetSaved,
+  obtain ⟨targetSaved, writes, resultPoint, vacant⟩ : ∃ targetSaved,
       target.WriteParams [⟨ty, decodeDest base dest⟩] [result] targetRead targetSaved false ∧
-      InstructionPoint source target base after pSaved targetSaved := by
+      InstructionPoint source target base after pSaved targetSaved ∧
+      LinearRegisterCoverage (language := sliceLanguage slice) target base targetSaved := by
     rcases destination.resultShape with ⟨place, dstEq, destEq, envEq⟩ | ⟨root, reg, dstEq, destEq, envEq⟩
     · subst dst dest after
       have tracked := write_tracked sourceWrite
       have live := (prepared.backing place.root tracked).live.symm.trans (write_live sourceWrite)
       obtain ⟨saved, write, related⟩ := prepared.afterMaterializedWrite sourceWrite
-      refine ⟨saved, .cons ?_ write (.nil _), related⟩
-      change (if targetRead.live.contains place.root then targetRead = targetRead
-        else target.Begins targetRead place.root targetRead)
-      rw [ite_eq_left live]
+      have begun : if targetRead.live.contains place.root then targetRead = targetRead
+          else target.Begins targetRead place.root targetRead := by
+        rw [ite_eq_left live]
+      have writes : target.WriteParams [⟨ty, ⟨place, .materialized⟩⟩] [result] targetRead saved false :=
+        .cons begun write (.nil _)
+      obtain ⟨_, _, _, fnLookup, _, _, _⟩ := atOp.stored
+      have below := materialized_lt_graphBase fnLookup (readFrame ▸ (write_tracked write).choose_spec.2)
+      refine ⟨saved, writes, related, afterReadsCoverage.afterWrites writes ?_⟩
+      intro row member
+      cases List.mem_singleton.mp member
+      exact .inl ((SSA.baseOf_of_lookup (language := sliceLanguage slice) fnLookup).symm ▸ below)
     · subst dst dest after
       let place := BIR.register (language := sliceLanguage slice) base reg
       have defined : ⟨ty, reg⟩ ∈ opDefs (.located origin (.op (.reg reg) op operands checks [])) := by
@@ -110,7 +119,15 @@ theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
       obtain ⟨saved, write⟩ := registerParam_of_available (readFrame.symm ▸ declared) targetClass
         (readFrame.symm ▸ mutable) (prepared.targetDetached _ targetClass) prepared.targetOwnershipBounded
         (afterReadsCoverage.available (readFrame.symm ▸ declared))
-      refine ⟨saved, write, prepared.afterVirtualResult sourceWrite targetClass write ?_⟩
+      have copy : (sliceLanguage slice).operands.isCopy ty = true := by
+        obtain ⟨rootTy, sourceDeclared, sourceClass, typed, _⟩ := checked.1
+        have copied := Concrete.Memory.virtualRootType_copy stacked.handoff sourceClass sourceDeclared
+        exact typed rfl ▸ copied
+      have vacant := afterReadsCoverage.afterWrites write (by
+        intro row member
+        cases List.mem_singleton.mp member
+        exact .inr ⟨readFrame.symm ▸ declared, copy⟩)
+      refine ⟨saved, write, prepared.afterVirtualResult sourceWrite targetClass write ?_, vacant⟩
       intro name argTy other slot
       exact fresh name argTy other (rename.operands.lookupBefore slot) _
         (List.mem_append_right _ (.head _)) ⟨_, reg⟩ defined
@@ -122,7 +139,7 @@ theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
     cases state
     simp [MemoryRegisters.advance]
   refine ⟨final, targetSaved.advance, steps, (atOp.atOperation finalFrame finalBlock finalIndex).mpr ?_,
-    (advanceEffects pSaved).symm ▸ resultPoint.advanceSource.advanceTarget⟩
+    (advanceEffects pSaved).symm ▸ resultPoint.advanceSource.advanceTarget, vacant⟩
   refine ⟨values, targetRead, [], result, [], Memory.operationStore targetRead false, targetSaved,
     argsRead, normal, rfl, targetCompute, rfl, ?_, (advanceEffects targetSaved).symm⟩
   change target.WriteParams [⟨ty, decodeDest base dest⟩] [result]

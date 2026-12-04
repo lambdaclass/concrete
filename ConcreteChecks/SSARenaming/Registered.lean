@@ -105,7 +105,8 @@ theorem destructureConstructEmpty :
       destructureInput.InstructionStep p next false inst false →
       ∃ final qNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
         view.StepOutcome final qNext false ∧
-        InstructionPoint destructureInput view.metaView registerBase after next qNext := by
+        InstructionPoint destructureInput view.metaView registerBase after next qNext ∧
+        LinearRegisterCoverage (language := sliceLanguage slice0) view.metaView registerBase qNext := by
   let graph := (destructureInput.functions[0]'(by decide)).2.2
   let block := graph.blocks[0]'(by decide)
   let inst : MemoryInst low := .op (opcode := .named ⟨"constructEmpty"⟩)
@@ -152,7 +153,8 @@ theorem registeredLinearOperation :
       consumeEmptyInput.InstructionStep p next false consumeEmptyOperation false →
       ∃ final qNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
         view.StepOutcome final qNext false ∧
-        InstructionPoint consumeEmptyInput view.metaView registerBase after next qNext := by
+        InstructionPoint consumeEmptyInput view.metaView registerBase after next qNext ∧
+        LinearRegisterCoverage (language := sliceLanguage slice0) view.metaView registerBase qNext := by
   let graph := (consumeEmptyInput.functions[0]'(by decide)).2.2
   let block := graph.blocks[0]'(by decide)
   have evidence := buildSSA_instruction (memory := consumeEmptyInput) (ssa := consumeEmptyOutput) consumeEmptyBuilt (fn := mainFn)
@@ -214,7 +216,8 @@ theorem registeredPhysicalCopyAssignment :
       StackedInstructionPoint copyLoadInput copyLoadOutput before p q →
       copyLoadInput.InstructionStep p next false (.assign (bytePlace 1) (.copy (bytePlace 0))) false →
       ∃ qNext, Steps (fun a b => view.StepOutcome a b false) q qNext ∧
-        InstructionPoint copyLoadInput view.metaView registerBase after next qNext := by
+        InstructionPoint copyLoadInput view.metaView registerBase after next qNext ∧
+        LinearRegisterCoverage (language := sliceLanguage slice0) view.metaView registerBase qNext := by
   let graph := (copyLoadInput.functions[0]'(by decide)).2.2
   let block := graph.blocks[0]'(by decide)
   have evidence := buildSSA_instruction (memory := copyLoadInput) (ssa := copyLoadOutput) copyLoadBuilt (fn := mainFn)
@@ -222,7 +225,7 @@ theorem registeredPhysicalCopyAssignment :
     rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored =>
-    exact StoredInstRenaming.transfer (bind := false) stored (buildSSA_wf (memory := copyLoadInput) (ssa := copyLoadOutput) copyLoadBuilt) evidence.1.2
+    exact StoredInstRenaming.transfer (bind := false) stored (buildSSA_wf (memory := copyLoadInput) (ssa := copyLoadOutput) copyLoadBuilt) evidence.1
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
@@ -282,7 +285,8 @@ theorem registeredCopyOperation :
       copyOperationInput.InstructionStep p next false copyOperation false →
       ∃ final qNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
         view.StepOutcome final qNext false ∧
-        InstructionPoint copyOperationInput view.metaView registerBase after next qNext := by
+        InstructionPoint copyOperationInput view.metaView registerBase after next qNext ∧
+        LinearRegisterCoverage (language := sliceLanguage slice0) view.metaView registerBase qNext := by
   let graph := (copyOperationInput.functions[0]'(by decide)).2.2
   let block := graph.blocks[0]'(by decide)
   have evidence := buildSSA_instruction (memory := copyOperationInput) (ssa := copyOperationOutput) copyOperationBuilt (fn := mainFn)
@@ -330,7 +334,8 @@ theorem residualVirtualBind :
       StackedInstructionPoint memory ssa before p q →
       memory.InstructionStep p next false (.bind (virtualByte 0) (literalByte 7)) false →
       ∃ targetNext, Steps (fun a b => view.StepOutcome a b false) q targetNext ∧
-        InstructionPoint memory view.metaView base after next targetNext := by
+        InstructionPoint memory view.metaView base after next targetNext ∧
+        LinearRegisterCoverage (language := sliceLanguage slice0) view.metaView base targetNext := by
   let memory := residualInputWith 255 2 true
   let ssa := residualOutputWith 255 2 true
   let graph := (memory.functions[0]'(by decide)).2.2
@@ -340,7 +345,7 @@ theorem residualVirtualBind :
     rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored =>
-    exact StoredInstRenaming.transfer (bind := true) stored (buildSSA_wf initializedResidualBuilt) evidence.1.2
+    exact StoredInstRenaming.transfer (bind := true) stored (buildSSA_wf initializedResidualBuilt) evidence.1
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible

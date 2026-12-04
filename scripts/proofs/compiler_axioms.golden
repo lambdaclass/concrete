@@ -4441,6 +4441,8 @@ Concrete.Memory.SSARenaming.InstructionPoint.virtual	Quot.sound propext
 Concrete.Memory.SSARenaming.InstructionPoint.virtualOperand	Quot.sound propext
 Concrete.Memory.SSARenaming.InstructionPoint.virtualOperandState	Quot.sound propext
 Concrete.Memory.SSARenaming.InstsRename.brecOn	Quot.sound propext
+Concrete.Memory.SSARenaming.LinearRegisterCoverage.afterWrites	Quot.sound propext
+Concrete.Memory.SSARenaming.LinearRegisterCoverage.afterWrites._proof_1_1	Quot.sound propext
 Concrete.Memory.SSARenaming.LinearRegisterCoverage.available	Quot.sound propext
 Concrete.Memory.SSARenaming.MaterializedState.addressIds	propext
 Concrete.Memory.SSARenaming.MaterializedState.afterSharedRead	Classical.choice Quot.sound propext
@@ -4659,6 +4661,7 @@ Concrete.Memory.SSARenaming.loadValue_advance	Quot.sound propext
 Concrete.Memory.SSARenaming.mapM_nil_of_result_nil	Quot.sound propext
 Concrete.Memory.SSARenaming.mapVirtualLookup	Quot.sound propext
 Concrete.Memory.SSARenaming.materializedWriteTable	Quot.sound propext
+Concrete.Memory.SSARenaming.materialized_lt_graphBase	Quot.sound propext
 Concrete.Memory.SSARenaming.memoryEndOutcome	Quot.sound propext
 Concrete.Memory.SSARenaming.memoryOutcome	Quot.sound propext
 Concrete.Memory.SSARenaming.operandLoadIndex.eq_1	
@@ -4685,7 +4688,6 @@ Concrete.Memory.SSARenaming.registerGraph	Quot.sound propext
 Concrete.Memory.SSARenaming.registerJump_of_reads	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.registerMutable_of_def	Quot.sound propext
 Concrete.Memory.SSARenaming.registerOperandValues_of_readOperands	Classical.choice Quot.sound propext
-Concrete.Memory.SSARenaming.registerParam_initialized_subset	Quot.sound propext
 Concrete.Memory.SSARenaming.registerParam_of_available	Quot.sound propext
 Concrete.Memory.SSARenaming.registerParams_of_coverage	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.Memory.SSARenaming.registerRead_of_value	Quot.sound propext
@@ -4729,6 +4731,7 @@ Concrete.Memory.SSARenaming.virtualParamValues	Quot.sound propext
 Concrete.Memory.SSARenaming.virtualRootReady_of_register	Quot.sound propext
 Concrete.Memory.SSARenaming.virtualWriteTable	Quot.sound propext
 Concrete.Memory.SSARenaming.writeParamsPoint	Quot.sound propext
+Concrete.Memory.SSARenaming.writeParams_initialized_origins	Quot.sound propext
 Concrete.Memory.SSARenaming.write_initialized	Quot.sound propext
 Concrete.Memory.SSARenaming.write_live	Quot.sound propext
 Concrete.Memory.SSARenaming.write_tracked	Quot.sound propext

@@ -314,29 +314,52 @@ theorem StoredLoadPrefix.definitionReady {slice : Slice} {profile : Profile}
   rw [SSA.baseOf_of_lookup lookup]
   exact ⟨registerType_of_def lookup unique defs, registerClass_of_def lookup defs, registerMutable_of_def lookup defs⟩
 
-theorem registerParam_initialized_subset
-    {target : Memory lang profile} {q saved : MemoryRegisters language profile}
-    {base ty value} {reg : SSAValue _ ty}
-    (virtual : target.classAt q.frame (BIR.register (language := language) base reg).logical.root = some .virtual)
-    (writes : target.WriteParams [⟨ty, BIR.register base reg⟩] [value] q saved false) :
-    ∀ root ∈ saved.initialized, root ∈ q.initialized ∨
-      root = (BIR.register (language := language) base reg).logical.root := by
-  cases writes with
-  | cons begin wrote tail =>
-    cases tail
-    rename_i opened
-    have initial : opened.initialized = q.initialized := by
-      split at begin
-      · cases begin
+theorem writeParams_initialized_origins {target : Memory lang profile}
+    {q done : MemoryRegisters language profile} {params values mode ceiling}
+    (writes : target.WriteParams params values q done mode ceiling) :
+    ∀ root ∈ done.initialized, root ∈ q.initialized ∨
+      ∃ row ∈ params, root = row.2.logical.root := by
+  induction writes with
+  | nil => exact fun _ member => .inl member
+  | exhausted => exact fun _ member => .inl member
+  | @cons ty dst params value values before opened saved last mode ceiling start wrote rest ih =>
+    have openedInitialized : opened.initialized = before.initialized := by
+      split at start
+      · cases start
         rfl
-      · rcases begin.2 with ⟨_, rfl⟩ | ⟨physical, _⟩
-        · rfl
-        · cases virtual.symm.trans physical
+      · rcases start.2 with ⟨_, rfl⟩ | ⟨_, _, _, ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩
+        all_goals rfl
     intro root member
-    rw [write_initialized wrote, initial] at member
-    split at member
-    · exact .inl member
-    · exact (List.mem_cons.mp member).symm
+    rcases ih root member with fromWrite | ⟨row, later, eq⟩
+    · rw [write_initialized wrote, openedInitialized] at fromWrite
+      split at fromWrite
+      · exact .inl fromWrite
+      · rcases List.mem_cons.mp fromWrite with rfl | old
+        · exact .inr ⟨_, .head _, rfl⟩
+        · exact .inl old
+    · exact .inr ⟨row, .tail _ later, eq⟩
+
+theorem LinearRegisterCoverage.afterWrites
+    {target : Memory lang profile} {base q done params values mode ceiling}
+    (coverage : LinearRegisterCoverage (language := language) target base q)
+    (writes : target.WriteParams params values q done mode ceiling)
+    (safe : ∀ row ∈ params, row.2.logical.root.id < base ∨
+      target.rootType q.frame row.2.logical.root = some row.1 ∧ language.operands.isCopy row.1 = true) :
+    LinearRegisterCoverage (language := language) target base done := by
+  intro ty reg declared linear
+  apply Bool.eq_false_iff.mpr
+  intro occupied
+  have frame := (writeParamsPoint writes).2.2.1
+  rcases writeParams_initialized_origins writes _ (List.contains_iff_mem.mp occupied) with old | ⟨row, atRow, same⟩
+  · have vacant := coverage ty reg (frame ▸ declared) linear
+    cases (List.contains_iff_mem.mpr old).symm.trans vacant
+  · rcases safe row atRow with below | ⟨actual, copy⟩
+    · have rootId := congrArg PlaceId.id same
+      change base + reg.id = row.2.logical.root.id at rootId
+      omega
+    · rw [frame, same] at declared
+      cases Option.some.inj (declared.symm.trans actual)
+      cases linear.symm.trans copy
 
 theorem StoredLoadPrefix.stepLoad {slice : Slice}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
@@ -373,7 +396,7 @@ theorem StoredLoadPrefix.stepLoad {slice : Slice}
     (control.frame.symm ▸ mutable) (related.targetDetached root cls') related.targetOwnershipBounded
     (fun present => available declared (List.contains_iff_mem.mpr
       (initialized _ (List.contains_iff_mem.mp present))))
-  have afterWrite := registerParam_initialized_subset cls' writes
+  have afterWrite := writeParams_initialized_origins writes
   refine ⟨saved.advance, (stored.atOperation frame atBlock pc).mpr
     ⟨value, readTarget, saved, evaluated, writes, rfl⟩, ?_⟩
   cases writes with
@@ -393,7 +416,10 @@ theorem StoredLoadPrefix.stepLoad {slice : Slice}
       congrArg (· + 1) (pcEq.trans (started.2.1.trans (control.instruction.trans pc))),
       resource.trans (started.2.2.2.trans control.resourceExhausted), ?_⟩
     intro r member
-    exact (afterWrite r member).symm.imp_right (initialized r)
+    rcases afterWrite r member with old | ⟨row, only, eq⟩
+    · exact .inr (initialized r old)
+    · cases List.mem_singleton.mp only
+      exact .inl eq
 
 /-- Execute a checked materialized operand load in either read mode.
 Boundary coverage rules out a stale non-Copy
