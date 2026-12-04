@@ -353,7 +353,8 @@ theorem candidateOk : buildSSA input = .ok candidate := by
   have pre : preflightResidualChecks input = .ok () := rfl
   have lower : Register.lowerFunctions input.storage input.functions = .ok lowered := okGet _ _
   have formation : Concrete.SSA.checkHandoff (language := L) (Register.candidate input lowered) = true := by decide +kernel
-  have adds : Register.checkAdds input (Register.candidate input lowered) = true := by decide +kernel
+  have adds : Concrete.Memory.SSAStaticCheck.checkAdds input (Register.candidate input lowered) = true := by decide +kernel
+  have static : Concrete.Memory.SSAStaticCheck.checkStatic input candidate = true := by decide +kernel
   rw [buildSSA.eq_1, pre]
   change (do
     let functions ← (Register.lowerFunctions input.storage input.functions).mapError
@@ -361,11 +362,14 @@ theorem candidateOk : buildSSA input = .ok candidate := by
     let out := Register.candidate input functions
     unless Concrete.SSA.checkHandoff (language := L) out do
       throw (StageFailure.validationFailed ⟨``Concrete.Interfaces.SSA.WF, 1⟩ .program)
-    unless Register.checkAdds input out do
+    unless Concrete.Memory.SSAStaticCheck.checkAdds input out do
       throw (StageFailure.validationFailed ⟨``Concrete.Interfaces.ResidualAddsMatch, 1⟩ .program)
+    unless Concrete.Memory.SSAStaticCheck.checkStatic input out do
+      throw staticRefusal
     return out) = .ok candidate
   rw [lower]
-  with_unfolding_all simp only [Except.mapError, bind, Except.bind, formation, adds, ite_true]
+  with_unfolding_all simp only [Except.mapError, bind, Except.bind, formation, adds, show Concrete.Memory.SSAStaticCheck.checkStatic input
+    (Register.candidate input lowered) = true from static, ite_true]
   rfl
 
 set_option maxHeartbeats 2000000 in

@@ -1,8 +1,12 @@
 import Concrete.Memory.SSARenamingSteps
+import Concrete.Memory.SSARenamingStatic
 import Concrete.Memory.Lowering
 import ConcreteSpec.Proofs.Scalar
 
 -- Step 6 obligations
+-- Consume buildSSA_simStatic in the ports of ProgRel.liftStep and ssaRenaming_refines.
+-- Retire destructureRefines, residualRefines and edgeRefines once the general
+-- refinement theorem discharges their registered fixture obligations.
 -- Establish InstructionPoint at function entry and preserve it across every
 -- instruction, edge, call and return. Use the checked `EntryRenames memory ssa fn witness`
 -- at entry and the checked `TermRenames memory fn source graph witness before suffix ending target`
@@ -42,6 +46,12 @@ import ConcreteSpec.Proofs.Scalar
 -- ResidualAddEntry.ofOperandAgreement.
 -- Resume at the checked continuation after its leading materialized assignment,
 -- when present, and use the segment's ending cursor to start the terminator.
+-- Complete BuildsSSA (language := sliceLanguage slice) memory ssa by passing
+-- BehaviorRefinement (Memory.Execution (language := sliceLanguage slice))
+--   (SSA.Execution (language := sliceLanguage slice))
+--   (Memory.Execution (language := sliceLanguage slice)).result
+--   (SSA.Execution (language := sliceLanguage slice)).result memory ssa
+-- to (buildSSA_static built).buildsSSAWith.
 -- Compose these simulations into whole-program refinement and derive the
 -- general source-trap observation lemma.
 

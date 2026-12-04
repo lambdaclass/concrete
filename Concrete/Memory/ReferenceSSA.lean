@@ -1,6 +1,6 @@
 import Concrete.Memory.ReferenceSSAAnalysis
 import Concrete.Memory.SSALifetimes
-import Concrete.Validation.RegisterFormation
+import Concrete.Memory.SSAStaticCheck
 
 /-! The reference Memory-to-SSA producer uses typed destinations, synthetic operand
 loads and simultaneous parameter transfers. Calls enter a fresh prologue. -/
@@ -542,73 +542,6 @@ def candidate {slice : Slice} {profile : Profile} (m : EarlyMem slice profile)
     (functions : AList FnId (LocalTypes EarlyTy × EarlySSAGraph slice)) : EarlySSA slice profile :=
   ⟨m.project, m.entry, m.signatures, functions, m.layouts, m.materializedMutableLocals, m.declarations⟩
 
-/-- Source additions are counted by origin and type inside their own function.
-A residual plain add also requires a guard, while an existing checked add only
-requires a checked destination pair. -/
-private inductive AddKind where
-  | plain (ty : EarlyTy)
-  | checked (width : IntTy)
-  deriving BEq
-
-private def sourceAdd {slice : Slice} (inst : MemoryInst (EarlyLowering slice)) :
-    Option (Option (AddKind × Bool)) :=
-  match classifyResidualAdd inst with
-  | .residual t .. => some (some (.checked t, true))
-  | .malformed _ => none
-  | .other _ =>
-    match inst with
-    | .op (opcode := .arithmetic (.plain .add)) (ty := ty) _ _ _ checks _ =>
-      if checks.all (·.disposition != .residual) then some (some (.plain ty, false)) else none
-    | .addWithOverflow t .. => some (some (.checked t, false))
-    | _ => some none
-
-private def targetAdd {slice : Slice} : SSAInst (EarlyLowering slice) → Option AddKind
-  | .op (opcode := .arithmetic (.plain .add)) (ty := ty) .. => some (.plain ty)
-  | .addWithOverflow t .. => some (.checked t)
-  | _ => none
-
-private def readsReg {slice : Slice} {ty : EarlyTy} (reg : Nat) :
-    SSARead EarlyTy (EarlyLowering slice).literal ty → Bool
-  | .value value => value.id == reg
-  | .literal _ => false
-
-private def guardKey {slice : Slice} (graph : EarlySSAGraph slice) (block : EarlySSABlock slice) :
-    Option (Origin × AddKind) := do
-  let .located origin (.addWithOverflow t (.reg dst) (.reg flag) ..) ← block.body.getLast?
-    | none
-  let .branch test yes no := block.ending | none
-  let trap ← graph.blocks.find? (·.id == yes.target)
-  let cont ← graph.blocks.find? (·.id == no.target)
-  let .trap .overflow trapOrigin := trap.ending | none
-  if dst.id != flag.id && readsReg flag.id test && yes.arguments.isEmpty &&
-      trap.params.isEmpty && trap.body.isEmpty && decide (trapOrigin = origin) &&
-      cont.id != trap.id && no.arguments.map Sigma.fst == cont.params.map Sigma.fst &&
-      no.arguments.any (fun arg => arg.1 == (EarlyLowering slice).intTy t && readsReg dst.id arg.2) then
-    return (origin, .checked t)
-  else none
-
-/-- Count a distinct stored target operation for each source addition in formed SSA. Reserve distinct
-guards for residual adds first, including when several additions share one origin. -/
-def checkAdds {slice : Slice} {profile : Profile} (memory : EarlyMem slice profile)
-    (ssa : EarlySSA slice profile) : Bool :=
-  letI : BEq Origin := ⟨fun a b => decide (a = b)⟩
-  memory.functions.length == ssa.functions.length &&
-    (memory.functions.zip ssa.functions).all fun ((sourceFn, _, source), (targetFn, _, target)) =>
-      let keys := (source.blocks.toList.flatMap Block.body).filterMapM fun op =>
-        (sourceAdd op.instruction).map (Option.map fun (kind, guard) => ((op.origin, kind), guard))
-      match keys with
-      | none => false
-      | some sourceKeys =>
-        let targetKeys := target.blocks.toList.flatMap fun block =>
-          block.body.filterMap fun
-            | .located origin op => (targetAdd op).map (origin, ·)
-            | .synthetic .. => none
-        let guards := target.blocks.toList.filterMap (guardKey target)
-        let requested := sourceKeys.filterMap fun (key, guard) => if guard then some key else none
-        sourceFn == targetFn && (sourceKeys.map Prod.fst).isPerm targetKeys &&
-          (requested.foldlM (m := Option) (fun remaining key =>
-            if remaining.contains key then some (remaining.erase key) else none) guards).isSome
-
 #guard_msgs (drop info) in #print axioms Env.set.eq_1
 #guard_msgs (drop info) in #print axioms Env.afterRead.eq_1
 #guard_msgs (drop info) in #print axioms Env.afterRead.eq_2
@@ -669,6 +602,9 @@ theorem preflightLifetimes_refuses_iff {slice : Slice} {profile : Profile}
     preflightLifetimes memory = .error lifetimeRefusal ↔ SSALifetimes.check memory = false := by
   cases verdict : SSALifetimes.check memory <;> simp [preflightLifetimes, verdict]
 
+def staticRefusal : StageFailure :=
+  .validationFailed ⟨``SSAStaticCheck.checkStatic, 1⟩ .program
+
 /-- Construct SSA and validate formation and checked-add accounting. -/
 def buildSSA {slice : Slice} {profile : Profile}
     (memory : EarlyMem slice profile) : Except StageFailure (Register.EarlySSA slice profile) := do
@@ -679,12 +615,15 @@ def buildSSA {slice : Slice} {profile : Profile}
   let ssa := Register.candidate memory functions
   unless Concrete.SSA.checkHandoff (language := EarlyLang slice) ssa do
     throw (.validationFailed ⟨``SSA.WF, 1⟩ .program)
-  unless Register.checkAdds memory ssa do
+  unless SSAStaticCheck.checkAdds memory ssa do
     throw (.validationFailed ⟨``ResidualAddsMatch, 1⟩ .program)
+  unless SSAStaticCheck.checkStatic memory ssa do
+    throw staticRefusal
   return ssa
 
 #guard_msgs (drop info) in #print axioms residualCheckRefusal.eq_1
 #guard_msgs (drop info) in #print axioms lifetimeRefusal.eq_1
+#guard_msgs (drop info) in #print axioms staticRefusal.eq_1
 #guard_msgs (drop info) in #print axioms buildSSA.eq_1
 
 end Concrete.Memory.ReferenceSSA
