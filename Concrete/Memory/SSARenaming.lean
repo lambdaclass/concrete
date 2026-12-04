@@ -425,11 +425,11 @@ inductive InstRenames (memory : Memory lang profile) (fn : FnId) (block : BlockI
 
 theorem InstRenames.emptyMaterializedDestructure
     {memory : Memory lang profile} {fn block idx origin ty} {place : Place _ ty}
-    {before after : Rho language.operands.Ty lang.literal} {ops origins}
+    {before after entry : Rho language.operands.Ty lang.literal} {ops origins}
     (rename : InstRenames memory fn block idx before
       ⟨origin, .destructure ⟨place, .materialized⟩ []⟩ ops origins after) :
-    InstRenames memory fn block idx before ⟨origin, .destructure ⟨place, .materialized⟩ []⟩
-      [.located origin (.destructure (.materialized place) [])] [] before := by
+    InstRenames memory fn block idx entry ⟨origin, .destructure ⟨place, .materialized⟩ []⟩
+      [.located origin (.destructure (.materialized place) [])] [] entry := by
   cases rename with
   | destructure read fields =>
     cases read

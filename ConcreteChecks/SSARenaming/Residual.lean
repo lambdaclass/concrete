@@ -799,13 +799,24 @@ theorem residualLoadedWithLiveVirtual :
     change some (byte 130, mixedSourceRead) = some (value, read) at evaluated
     cases (Prod.mk.inj (Option.some.inj evaluated)).2
     exact .skip right rfl (.nil rfl rfl rfl)
-  have lhsRead : mixedLoadedInput.readValue (language := L) mixedSourceRead
-      (.copy (bytePlace 1)) = some (byte 130, mixedSourceRead) := rfl
-  have rhsRead : mixedLoadedInput.readValue (language := L) mixedSourceRead
-      (.copy (virtualByte 2)) = some (byte 129, mixedSourceRead) := rfl
-  have replay := (rename.storedLoadPrefix (by rfl)).twoOperands (buildSSA_wf mixedLoadedBuilt)
-    left right rfl mixedLoadedPoint rename.fresh run lhsRead rhsRead
+  have operands : OperandsRename (language := L) (.instOperand mainFn ⟨0⟩ 6) 0 mixedLoadedEnv
+      [⟨u8, .copy (bytePlace 1)⟩, ⟨u8, .copy (virtualByte 2)⟩]
+      [.synthetic (.instOperand mainFn ⟨0⟩ 6 0) (.load .copy temp (bytePlace 1).logical)]
+      [⟨u8, .value temp⟩, ⟨u8, .value ⟨0⟩⟩] mixedLoadedEnv :=
+    .cons left (.cons right .nil)
   have prefixLoads := rename.storedLoadPrefix (by rfl)
+  obtain ⟨values, read, sourceReads, replay, _⟩ := prefixLoads.prepareOperands
+    (buildSSA_wf mixedLoadedBuilt) operands mixedLoadedPoint rename.fresh run
+  have expectedReads : mixedLoadedInput.readOperands
+      [⟨u8, .copy (bytePlace 1)⟩, ⟨u8, .copy (virtualByte 2)⟩] mixedSourceRead =
+        some ([byte 130, byte 129], mixedSourceRead) := by with_unfolding_all rfl
+  have sameValues := (Prod.mk.inj (Option.some.inj (sourceReads.symm.trans expectedReads))).1
+  subst values
+  obtain ⟨leftValue, leftLoaded, rest⟩ := Option.bind_eq_some_iff.mp replay
+  obtain ⟨rightValue, rightLoaded, valuesEq⟩ := Option.bind_eq_some_iff.mp rest
+  change some [leftValue, rightValue] = some [byte 130, byte 129] at valuesEq
+  obtain ⟨rfl, tailEq⟩ := List.cons.inj (Option.some.inj valuesEq)
+  cases (List.cons.inj tailEq).1
   obtain ⟨locals, graph, image, lookup, found, interval, _⟩ := prefixLoads.stored
   have same := Option.some.inj (lookup.symm.trans (show AList.lookup mixedLoadedOutput.functions mainFn =
     some ([(⟨0⟩, u8), (⟨1⟩, u8)], mixedTargetGraph) from by with_unfolding_all rfl))
@@ -823,7 +834,7 @@ theorem residualLoadedWithLiveVirtual :
   have loadStep : ssaSem.step mixedLoadedOutput mixedLoadStart mixedAtAdd :=
     SSA.execution_step_iff.mpr (by with_unfolding_all exact mixedLoadTick)
   have reached := Concrete.Memory.finite_next (Concrete.Memory.finite_next mixedLoadPrefix_reached bindStep) loadStep
-  with_unfolding_all exact ⟨mixedLoadedBuilt, buildSSA_wf mixedLoadedBuilt, reached, rfl, replay.1, replay.2.1⟩
+  with_unfolding_all exact ⟨mixedLoadedBuilt, buildSSA_wf mixedLoadedBuilt, reached, rfl, leftLoaded, rightLoaded⟩
 
 #guard_msgs (drop info) in #print axioms residualLoadedWithLiveVirtual
 

@@ -160,11 +160,9 @@ private abbrev inputBlock : MemoryBlock low := inputGraph.blocks[0]
 private abbrev outputGraph : SSAGraph low := (output.functions[0]'(by decide)).2.2
 private abbrev outputBlock : SSABlock low := outputGraph.blocks[1]
 
-private theorem mixedRenaming : ∃ afterSum after,
+private theorem mixedRenaming : ∃ after,
     InstRenames (language := L) input mainFn ⟨0⟩ 2 emptyRho
       ⟨origin, sourceAdd⟩ [.located origin targetAdd] [] after ∧
-    DestRenames (language := L) emptyRho (bytePlace 0) sumDest afterSum ∧
-    DestRenames (language := L) afterSum flag flagDest after ∧
     Register.Env.AvoidsDefs (slice := slice0) emptyRho [.located origin targetAdd] := by
   let segment : Register.LoweredSegment slice0 :=
     ⟨outputBlock.body.drop 1, outputBlock.ending, [], [], 2, 1⟩
@@ -193,7 +191,7 @@ private theorem mixedRenaming : ∃ afterSum after,
     cases head
     cases left.literalEnvironment
     cases right.literalEnvironment
-    exact ⟨_, _, .addWithOverflow left right sum overflow disjoint, sum, overflow, avoids⟩
+    exact ⟨_, .addWithOverflow left right sum overflow disjoint, avoids⟩
 
 /-- The registered mixed-storage output reaches the checked add, and the
 local simulation matches its materialized sum and virtual overflow flag. -/
@@ -205,14 +203,61 @@ theorem mixedOverflowTick :
     refine .cons rfl sumWrite (.cons (started := targetFlagOpen) ?_ ?_ (.nil _))
     · exact ⟨by decide, .inl ⟨rfl, rfl⟩⟩
     · exact ⟨⟨rfl, fun _ => rfl⟩, nofun, rfl, rfl, nofun⟩
-  obtain ⟨_, _, rename, sum, overflow, fresh⟩ := mixedRenaming
-  have prefixLoads : StoredLoadPrefix output mainFn ⟨0⟩ 1 [] (.located origin targetAdd) :=
-    ⟨⟨_, outputGraph, outputBlock, rfl, rfl, ⟨by decide, rfl⟩, rfl⟩⟩
+  obtain ⟨after, rename, fresh⟩ := mixedRenaming
+  obtain ⟨middle, afterReads, afterSum, finalEnv, leftLoads, rightLoads, lhs, rhs, dst, flag',
+      targetBlock, targetIdx, left, right, sum, overflow, prefixLoads, fresh⟩ :=
+    StoredInstRenaming.checkedPartsAt (source := input) (ssa := output) (fn := mainFn)
+      (block := ⟨0⟩) (idx := 2) (origin := origin) (t := .u8) (dst := bytePlace 0)
+      (flag := flag) (lhs := literalByte 1) (rhs := literalByte 2) (before := emptyRho)
+      ⟨_, outputGraph, outputBlock, [.located origin (.beginLifetime ⟨0⟩)], _, _, [], after,
+        rfl, rfl, rfl, rename, fresh⟩
+  have leftOps := left.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)
+  have rightOps := right.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)
+  have leftValue := left.literalOperand
+  have rightValue := right.literalOperand
+  have leftEnv := left.literalEnvironment
+  have rightEnv := right.literalEnvironment
+  subst leftLoads
+  subst rightLoads
+  subst lhs
+  subst rhs
+  subst middle
+  subst afterReads
+  obtain ⟨locals, graph, image, lookup, found, _, fetched⟩ := prefixLoads.stored
+  have expected : AList.lookup output.functions mainFn = some ([(⟨0⟩, u8)], outputGraph) := rfl
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (lookup.symm.trans expected))
+  have member := Array.mem_of_find?_eq_some found
+  have alternatives : image ∈ [outputGraph.blocks[0], outputBlock] := by
+    have listed := Array.mem_toList_iff.mpr member
+    with_unfolding_all exact listed
+  have imageEq : image = outputBlock := by
+    rcases List.mem_cons.mp alternatives with h | h
+    · have inside := (List.getElem?_eq_some_iff.mp fetched).1
+      rw [h] at inside
+      change targetIdx < 0 at inside
+      omega
+    · exact List.mem_singleton.mp h
+  subst image
+  have sameBlock : (⟨0⟩ : BlockId) = targetBlock := eq_of_beq (Array.find?_some (p := fun block : SSABlock low => block.id == targetBlock) found)
+  subst targetBlock
+  have inside := (List.getElem?_eq_some_iff.mp fetched).1
+  change targetIdx < 3 at inside
+  have idxEq : targetIdx = 1 := by
+    have alternatives : targetIdx = 0 ∨ targetIdx = 1 ∨ targetIdx = 2 := by omega
+    rcases alternatives with rfl | h | rfl
+    · cases fetched
+    · exact h
+    · cases fetched
+  subst targetIdx
+  have opEq : (RegOp.located origin targetAdd : SSAOp low) = .located origin
+      (.addWithOverflow .u8 dst flag' (.literal ⟨[1]⟩) (.literal ⟨[2]⟩)) := by
+    exact Option.some.inj fetched
+  cases opEq
   obtain ⟨_, sourceStep⟩ := mixedSourceStep
   have run : OperandLoadRun input output mainFn ⟨0⟩ [] 1
       0 [(⟨u8, literalByte 1⟩, none), (⟨u8, literalByte 2⟩, none)] p q q :=
-    .skip (.literal (site := .instOperand mainFn ⟨0⟩ 2 0) (rho := emptyRho)) rfl
-      (.skip (.literal (site := .instOperand mainFn ⟨0⟩ 2 1) (rho := emptyRho)) rfl
+    .skip left rfl
+      (.skip right rfl
         (.nil rfl rfl (by with_unfolding_all rfl)))
   have premises : OverflowState input target 1 p q .u8 (bytePlace 0) flag (literalByte 1) (literalByte 2)
       sumDest flagDest (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) mixedRelated := by
@@ -221,8 +266,7 @@ theorem mixedOverflowTick :
     with_unfolding_all
       refine OverflowState.ofLoadPrefix (fn := mainFn) (leftLoads := []) (rightLoads := [])
         mixedOverflowBuilt prefixLoads point
-        (.literal (site := .instOperand mainFn ⟨0⟩ 2 0)) (.literal (site := .instOperand mainFn ⟨0⟩ 2 1))
-        sum overflow run fresh sourceStep ?_
+        left right sum overflow run fresh sourceStep ?_
     dsimp only
     intro ps sumValue mid overflowValue saved qs qm qf qn _ flagWrite _ flagTarget
     exact (loadValue_advance (m := input) saved flag).trans

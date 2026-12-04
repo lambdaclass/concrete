@@ -183,15 +183,12 @@ private theorem destructureSource : Steps (memSem.step destructureInput)
         ⟨origin, .destructure emptyPlace []⟩ :=
       buildSSA_destructureRenaming destructureBuilt.1 (fn := mainFn) (graph := graph) (block := block)
         rfl (.head _) rfl
-    have structural : ∃ rho, InstRenames (language := L) destructureInput mainFn ⟨0⟩ 2 rho
-        ⟨origin, .destructure emptyPlace []⟩ [.located origin (.destructure (.materialized emptyPlace.logical) [])] [] rho := by
-      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, derivation, _⟩ := stored
-      exact ⟨_, derivation.emptyMaterializedDestructure⟩
-    obtain ⟨_, structural⟩ := structural
-    obtain ⟨p, simulated, _⟩ := point.destructureEmpty (by
-      intro impossible
-      change StorageClass.materialized = .virtual at impossible
-      cases impossible)
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, derivation, _⟩ := stored
+    have structural : InstRenames (language := L) destructureInput mainFn ⟨0⟩ 2 emptyRho
+        ⟨origin, .destructure emptyPlace []⟩
+        [.located origin (.destructure (.materialized emptyPlace.logical) [])] [] emptyRho :=
+      derivation.emptyMaterializedDestructure
+    obtain ⟨p, simulated, _⟩ := point.destructureEmpty
       (fun _ => ⟨⟨emptyTy, rfl⟩, rfl⟩) (show _ = some (dValue, dMoved) from rfl) structural tick
     have same : p = dSplit := by
       obtain ⟨value, read, fields, stored, readEq, _, extracted, writes, rfl⟩ := simulated
