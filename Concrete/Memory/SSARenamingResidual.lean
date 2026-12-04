@@ -857,6 +857,28 @@ structure ResidualTrapAt (rv : RegView (sliceLoweringLanguage slice) profile)
   header : ∃ block, rv.metaView.blockAt q = some block ∧
     block.params = [] ∧ block.ending = .trap .overflow origin
 
+theorem registerTermTrapObservation
+    {view : RegView (sliceLoweringLanguage slice) profile} {q : MemoryRegisters (sliceLanguage slice) profile}
+    {body : List (MemoryViewOp (sliceLoweringLanguage slice))} {header : MemoryBlock (sliceLoweringLanguage slice)}
+    {kind origin}
+    (fetched : view.bodyAt q.frame q.block = some body)
+    (found : view.metaView.blockAt q = some header)
+    (pc : q.instruction = body.length)
+    (ending : header.ending = .trap kind origin)
+    (running : q.resourceExhausted = false) :
+    view.terminalObservation q =
+      (do
+        let .trapped status kind _ ← (sliceLanguage slice).hostedResult (.trapped kind origin.operation) | none
+        return .trapped status kind origin.lexical
+          (trapDiagnostic view.metaView.project kind origin.operation origin.lexical)) := by
+  have noOperation : body[q.instruction]? = none := List.getElem?_eq_none_iff.mpr (by omega)
+  unfold RegView.terminalObservation
+  rw [running, fetched, found]
+  simp only [Bool.false_eq_true, ↓reduceIte, bind, Option.bind]
+  rw [noOperation, pc, ending]
+  rw [show (body.length != body.length) = false by simp]
+  rfl
+
 theorem ResidualTrapAt.terminalObservation {rv : RegView (sliceLoweringLanguage slice) profile}
     {q : SliceState slice profile} {origin : Origin}
     (trap : ResidualTrapAt rv q origin) (running : q.resourceExhausted = false) :
@@ -866,7 +888,7 @@ theorem ResidualTrapAt.terminalObservation {rv : RegView (sliceLoweringLanguage 
         return .trapped status kind origin.lexical
           (trapDiagnostic rv.metaView.project kind origin.operation origin.lexical)) := by
   obtain ⟨pc, body, _, found, _, ending⟩ := trap
-  simp [RegView.terminalObservation, running, body, found, pc, ending] <;> rfl
+  exact registerTermTrapObservation body found pc ending running
 
 /-- The decoded block fetches the ordered operand loads at the stored
 positions before the add. -/
@@ -974,6 +996,7 @@ theorem _root_.Concrete.Memory.SSARenamingCheck.CheckedBlockRenames.terminatorIn
     ∃ (locals : LocalTypes EarlyTy) (graph : EarlySSAGraph slice) (target : EarlySSABlock slice)
       (consumed suffix : Body slice) (env : Env slice),
       AList.lookup ssa.functions fn = some (locals, graph) ∧
+      graph.blocks.find? (·.id == target.id) = some target ∧
       StoredLoadInterval ssa fn target.id target.body.length suffix ∧
       target.body = consumed ++ suffix ∧
       TermRenames memory fn source.id graph witness env suffix source.ending target.ending := by
@@ -984,12 +1007,62 @@ theorem _root_.Concrete.Memory.SSARenamingCheck.CheckedBlockRenames.terminatorIn
     rw [← mapped] at found
     exact found
   obtain ⟨ending, body⟩ := SegmentRenames.storedEnding segment function foundHead (List.nil_append _).symm
-  refine ⟨locals, graph, target, consumed, suffix, env, function,
+  refine ⟨locals, graph, target, consumed, suffix, env, function, ending,
     ⟨locals, graph, target, function, ending, ?_⟩, body, term⟩
   have interval := residualLoadInterval_split (slice := slice) consumed suffix []
   rw [List.append_nil] at interval
   rw [body, List.length_append]
   exact interval
+
+/-- The checked exit matches an explicit source trap at the same origin,
+even when the source and target instruction counters differ. -/
+theorem TermRenames.trapObservation
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {locals graph witness fn before suffix target sourceBlock kind origin}
+    {p q : MemoryRegisters (sliceLanguage slice) profile}
+    (renamed : TermRenames source fn sourceBlock.id graph witness before suffix sourceBlock.ending target.ending)
+    (sourceExit : sourceBlock.ending = .trap kind origin)
+    (sourceFound : source.blockAt p = some sourceBlock)
+    (sourcePC : p.instruction = sourceBlock.body.length)
+    (lookup : AList.lookup ssa.functions q.frame = some (locals, graph))
+    (targetFound : graph.blocks.find? (·.id == q.block) = some target)
+    (targetPC : q.instruction = target.body.length)
+    (sourceRunning : p.resourceExhausted = false)
+    (targetRunning : q.resourceExhausted = false)
+    (static : SSAStaticCheck.StaticFacts source ssa) :
+    source.terminalObservation p = (ssa.regView (language := sliceLanguage slice)).terminalObservation q := by
+  have targetExit : target.ending = .trap kind origin := by
+    rw [sourceExit] at renamed
+    cases exit : target.ending with
+    | trap other site =>
+      rw [exit] at renamed
+      obtain ⟨_, rfl, rfl⟩ := renamed
+      rfl
+    | jump _ | branch _ _ _ | ret _ | invalid =>
+      rw [exit] at renamed
+      exact False.elim renamed
+  obtain ⟨body, header⟩ := registerBlock lookup targetFound
+  let base := graphBase (language := sliceLanguage slice) locals graph
+  let ops := target.body.map (decodeRegOp (language := sliceLanguage slice) base)
+  have targetPosition : q.instruction = ops.length := targetPC.trans (List.length_map _).symm
+  have endDecoded : (decodedHeader (language := sliceLanguage slice) base target).ending = .trap kind origin := by
+    change lowerSSATerm (language := sliceLanguage slice) base target.ending = _
+    rw [targetExit]
+    rfl
+  have observation := registerTermTrapObservation body header targetPosition endDecoded targetRunning
+  have noOperation : sourceBlock.body[p.instruction]? = none := List.getElem?_eq_none_iff.mpr (by omega)
+  refine Eq.trans ?_ observation.symm
+  unfold Memory.terminalObservation
+  rw [sourceRunning, sourceFound]
+  simp only [Bool.false_eq_true, ↓reduceIte, bind, Option.bind]
+  rw [noOperation, sourcePC, sourceExit]
+  change (if sourceBlock.body.length != sourceBlock.body.length then none else _) = _
+  rw [show (sourceBlock.body.length != sourceBlock.body.length) = false by simp]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  let render project : Option Observation := do
+    let .trapped status kind _ ← (sliceLanguage slice).hostedResult (.trapped kind origin.operation) | none
+    return .trapped status kind origin.lexical (trapDiagnostic project kind origin.operation origin.lexical)
+  exact congrArg render static.header.1.symm
 
 end SegmentExit
 

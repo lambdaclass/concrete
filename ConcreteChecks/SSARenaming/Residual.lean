@@ -1053,7 +1053,7 @@ theorem registeredResidualReturnInterval :
       StoredLoadInterval mixedLoadedOutput mainFn target.id target.body.length
         [.synthetic (.returnVal mainFn mixedLoadedBlock.id) (.load .copy reg (bytePlace 0).logical)] := by
   obtain ⟨checked⟩ := buildSSA_renaming mixedLoadedBuilt
-  obtain ⟨_, graph, target, _, suffix, env, _, interval, _, term⟩ :=
+  obtain ⟨_, graph, target, _, suffix, env, _, _, interval, _, term⟩ :=
     (checked.program.renamingOf mainFn mixedLoadedGraph rfl mixedLoadedBlock (.head _)).terminatorInterval
   change Concrete.Memory.SSARenamingCheck.TermRenames mixedLoadedInput mainFn mixedLoadedBlock.id graph
     (checked.program.witnessOf mainFn) env suffix (.ret (some ⟨u8, .copy (bytePlace 0)⟩)) target.ending at term
