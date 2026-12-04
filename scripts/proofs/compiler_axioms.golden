@@ -4668,7 +4668,6 @@ Concrete.Memory.SSARenamingCheck.CheckFailure.resource_spec	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.CheckWitness.mk.inj	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.CheckWitness.mk.injEq	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.CheckWitness.mk.sizeOf_spec	Quot.sound propext
-Concrete.Memory.SSARenamingCheck.CheckWitness.ofPlans.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.CheckWitness.toRenamingWitness.eq_1	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.CheckedAdd.consumed	Quot.sound propext
 Concrete.Memory.SSARenamingCheck.CheckedAdd.disjoint	Quot.sound propext
