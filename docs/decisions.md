@@ -608,7 +608,7 @@ Implementation is tracked separately on `wip/slice0-exit-codes`.
 ## Decided 2026-11-25: Owner delegation and Slice 1
 
 Status: decided
-Source: owner delegation and unanimous agreement of Claude, Codex and agy (Gemini 4 Neon)
+Source: owner delegation and unanimous agreement of Claude, Codex and agy (Gemini 4 Neon); grammar-difference rulings by Claude and Codex under the [December 3 rule](#decided-2026-12-03-without-agy)
 
 The writer summarizes the Slice 1 grammar and recommendations that the coordinator
 presented under answer 2a of the
@@ -736,7 +736,7 @@ complete approval of the Slice 1 delta.
   [Lean expression productions](../ConcreteSpec/Spec/Surface0.lean#L446) · [Lean product productions](../ConcreteSpec/Spec/Surface0.lean#L470) · [Generated table](grammar/slices-0-11.grammar#L39)
 - **Head expressions.** `headExpr` belongs to the shared grammar view only and introduces
   no Slice 1 difference. The shared `headAtom` admits a bare identifier and allows a
-  parenthesized full expression. [Lean shared productions](../ConcreteSpec/Spec/Surface0.lean#L458) · [Generated Slice 1 section](grammar/slices-0-11.grammar#L24)
+  parenthesized full expression. [Lean shared productions](../ConcreteSpec/Spec/Surface0.lean#L463) · [Generated Slice 1 section](grammar/slices-0-11.grammar#L24)
 
 <a id="decided-2026-11-23-slice0-and-roadmap-answers"></a>
 ## Decided 2026-11-23: Slice 0 and roadmap answers
