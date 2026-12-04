@@ -1,3 +1,7 @@
+import ConcreteSpec.Spec.Basics
+import ConcreteSpec.Spec.Slice1Semantics
+import ConcreteSpec.Spec.Slice1Syntax
+import ConcreteSpec.Spec.Surface0
 import ConcreteSpec.Surface1
 
 /-! Slice 1 source execution (STMT-4, STMT-7, ARITH-3 and Q9.1).

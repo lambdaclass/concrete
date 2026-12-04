@@ -1,3 +1,10 @@
+import ConcreteSpec.Admission.Types
+import ConcreteSpec.Spec.Basics
+import ConcreteSpec.Spec.Ident
+import ConcreteSpec.Spec.Slice1Semantics
+import ConcreteSpec.Spec.Slice1Syntax
+import ConcreteSpec.Spec.Surface0
+import ConcreteSpec.Surface1
 import ConcreteSpec.Spec.Authority
 import ConcreteSpec.Spec.Exec
 import ConcreteSpec.Spec.Slice1Checker

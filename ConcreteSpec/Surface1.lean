@@ -1,3 +1,9 @@
+import ConcreteSpec.Spec.Basics
+import ConcreteSpec.Spec.GrammarVocab
+import ConcreteSpec.Spec.Ident
+import ConcreteSpec.Spec.Slice1Ownership
+import ConcreteSpec.Spec.Slice1Semantics
+import ConcreteSpec.Spec.Slice1Syntax
 import ConcreteSpec.Spec.Surface0
 import ConcreteSpec.Spec.Slice1Checker
 

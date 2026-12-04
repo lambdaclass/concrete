@@ -1,3 +1,35 @@
+import Concrete.BIR
+import Concrete.Interfaces.Carriers
+import Concrete.Interfaces.Contracts
+import Concrete.Interfaces.Pipeline
+import Concrete.Lex
+import Concrete.Parse
+import Concrete.Refusal
+import ConcreteSpec.Admission.Types
+import ConcreteSpec.Proofs.Checker
+import ConcreteSpec.Proofs.SliceGrammar
+import ConcreteSpec.Proofs.StageParser
+import ConcreteSpec.Spec.Authority
+import ConcreteSpec.Spec.Basics
+import ConcreteSpec.Spec.Borrow
+import ConcreteSpec.Spec.Exec
+import ConcreteSpec.Spec.GrammarData
+import ConcreteSpec.Spec.Ident
+import ConcreteSpec.Spec.Manifest
+import ConcreteSpec.Spec.Observation
+import ConcreteSpec.Spec.Outcome
+import ConcreteSpec.Spec.ProjectPolicy
+import ConcreteSpec.Spec.Slice1Checker
+import ConcreteSpec.Spec.Slice1Ownership
+import ConcreteSpec.Spec.Slice1Semantics
+import ConcreteSpec.Spec.Slice1SourceSemantics
+import ConcreteSpec.Spec.Slice1Syntax
+import ConcreteSpec.Spec.SliceGrammar
+import ConcreteSpec.Spec.Surface0
+import ConcreteSpec.StageGrammar
+import ConcreteSpec.StageGrammarCore
+import ConcreteSpec.StageInterface
+import ConcreteSpec.Surface1
 import Concrete.Driver.Launcher
 import Concrete.Driver.Project
 import Concrete.Driver.Reference
@@ -73,7 +105,7 @@ private def requireRefusal (clause : Clause) (bad : FunctionFacts) (source : Evi
     (decide (selectLanguage supported (.project (some other)) = .error (.unsupported other supported)))
 
 #eval show IO Unit from do
-  let source := "fn main() -> u8 { return 42; }"
+  let source := r"fn main() -> u8 { return 42; }"
   let .ok input := Concrete.Stages.Input.load "answer.con" source.toUTF8
     | throw (IO.userError "fixture source did not load")
   let .ok out := Concrete.Stages.compile input
@@ -87,7 +119,7 @@ private def requireRefusal (clause : Clause) (bad : FunctionFacts) (source : Evi
 
 open Concrete.Stages in
 example :
-    let input := Input.load "main.con" "fn main() -> u8 { return '!x'; }".toUTF8
+    let input := Input.load "main.con" r"fn main() -> u8 { return '!x'; }".toUTF8
     let cause := ConcreteSpec.StageInterface.RefusalCause.lexical (.byte .unterminated) ⟨27, 28, 1, 28, ⟨0⟩⟩
     input.bind compile = .error (.source cause) ∧ input.bind unchecked = .error (.source cause) := by
   with_unfolding_all exact ⟨rfl, rfl⟩
@@ -156,11 +188,11 @@ private def manifestRule (text : String) :=
   expect "combined header and dotted path at limit" (Project.parseManifest (nested 8)).isOk
   expect "combined header and dotted path exceeds limit"
     (decide (manifestRule (nested 9) = some Manifest.depthRule))
-  let inlineAt := fun n => "[" ++ segments 8 ++ "]\nx = {" ++ segments n ++ " = true}\n"
+  let inlineAt := fun n => "[" ++ segments 8 ++ "]\nx = " ++ r"{" ++ segments n ++ " = true}\n"
   expect "combined inline table path at limit" (Project.parseManifest (inlineAt 6)).isOk
   expect "depth includes inline table keys"
     (decide (manifestRule (inlineAt 7) = some Manifest.depthRule))
-  for (table, cost) in [("{}", 1), ("{ y = true }", 2)] do
+  for (table, cost) in [(r"{}", 1), (r"{ y = true }", 2)] do
     for extra in [0, 1] do
       let n := Project.manifestDepthLimit - cost + extra
       let arrays := n - 1
