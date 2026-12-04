@@ -4586,6 +4586,7 @@ Concrete.Memory.SSARenaming.destructure_step	Quot.sound propext
 Concrete.Memory.SSARenaming.indexedOperandReads.eq_1	Quot.sound propext
 Concrete.Memory.SSARenaming.indexedOperandReads.eq_2	Quot.sound propext
 Concrete.Memory.SSARenaming.indexedOperandReads.eq_def	Quot.sound propext
+Concrete.Memory.SSARenaming.initialInstructionPoint	Quot.sound propext
 Concrete.Memory.SSARenaming.loadValue_advance	Quot.sound propext
 Concrete.Memory.SSARenaming.mapVirtualLookup	Quot.sound propext
 Concrete.Memory.SSARenaming.materializedWriteTable	Quot.sound propext
@@ -4598,6 +4599,7 @@ Concrete.Memory.SSARenaming.operandValue_beforeRegisterRead	Classical.choice Quo
 Concrete.Memory.SSARenaming.operandValue_read	Quot.sound propext
 Concrete.Memory.SSARenaming.paramOutcomePoint	Quot.sound propext
 Concrete.Memory.SSARenaming.paramSpace_of_live_or_virtual	Quot.sound propext
+Concrete.Memory.SSARenaming.placementMetadata_of_static	Quot.sound propext
 Concrete.Memory.SSARenaming.read_tracked	Quot.sound propext
 Concrete.Memory.SSARenaming.registerClass_of_def	Quot.sound propext
 Concrete.Memory.SSARenaming.registerClass_of_def._proof_1_1	Quot.sound propext
@@ -9254,6 +9256,7 @@ _private.Concrete.Memory.SSARenamingResidual.0.Concrete.Memory.SSARenaming.readA
 _private.Concrete.Memory.SSARenamingResidual.0.Concrete.Memory.SSARenaming.registerBlock	Quot.sound propext
 _private.Concrete.Memory.SSARenamingResidual.0.Concrete.Memory.SSARenaming.registerClass	Quot.sound propext
 _private.Concrete.Memory.SSARenamingResidual.0.Concrete.Memory.SSARenaming.registerClass._proof_1_3	Quot.sound propext
+_private.Concrete.Memory.SSARenamingResidual.0.Concrete.Memory.SSARenaming.registerGraph	Quot.sound propext
 _private.Concrete.Memory.SSARenamingResidual.0.Concrete.Memory.SSARenaming.registerTransfer_normal	Quot.sound propext
 _private.Concrete.Memory.SSARenamingResidual.0.Concrete.Memory.SSARenaming.residual_firstTrap	Quot.sound propext
 _private.Concrete.Memory.SSARenamingResidual.0.Concrete.Memory.SSARenaming.residual_write_from_safe	Classical.choice Quot.sound propext

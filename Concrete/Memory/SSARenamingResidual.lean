@@ -71,6 +71,20 @@ private def decodedHeader (base : Nat) (block : SSABlock lang) : MemoryBlock lan
   ⟨block.id, block.params.map (fun p => ⟨p.1, BIR.register base p.2⟩), [],
     lowerSSATerm base block.ending, block.boundaryOrigins⟩
 
+private theorem registerGraph {ssa : SSA lang profile} {fn locals graph}
+    (function : AList.lookup ssa.functions fn = some (locals, graph)) :
+    (ssa.regView (language := language)).metaView.graphAt fn =
+      some ⟨graph.entry, graph.blocks.map (decodedHeader (graphBase locals graph))⟩ := by
+  unfold SSA.regView registerView Memory.graphAt
+  simp only [List.map_map, Function.comp_def]
+  let decode (row : LocalTypes language.operands.Ty × SSAGraph lang) :
+      LocalTypes language.operands.Ty × MemoryGraph lang :=
+    let base := graphBase row.1 row.2
+    (row.1 ++ registerDecls base row.2, ⟨row.2.entry, row.2.blocks.map (decodedHeader base)⟩)
+  change (AList.lookup (AList.map decode ssa.functions) fn).map Prod.snd = _
+  rw [AList.lookup_map, function]
+  rfl
+
 private theorem registerBlock {ssa : SSA lang profile} {q : MemoryRegisters language profile}
     {locals graph block}
     (function : AList.lookup ssa.functions q.frame = some (locals, graph))
@@ -106,15 +120,8 @@ private theorem registerBlock {ssa : SSA lang profile} {q : MemoryRegisters lang
           simp [eq, no, ih]
     rw [lookup, found]
     rfl
-  · unfold SSA.regView registerView Memory.blockAt Memory.graphAt
-    simp only [List.map_map, Function.comp_def]
-    let decode (pair : LocalTypes language.operands.Ty × SSAGraph lang) :
-        LocalTypes language.operands.Ty × MemoryGraph lang :=
-      let base := graphBase pair.1 pair.2
-      (pair.1 ++ registerDecls base pair.2, ⟨pair.2.entry, pair.2.blocks.map (decodedHeader base)⟩)
-    change ((AList.lookup (AList.map decode ssa.functions) q.frame).map Prod.snd).bind
-      (fun graph => graph.blocks.find? (·.id == q.block)) = _
-    rw [AList.lookup_map, function]
+  · unfold Memory.blockAt
+    rw [registerGraph function]
     change (graph.blocks.map (decodedHeader (graphBase locals graph))).find?
       (·.id == q.block) = _
     rw [Array.find?_map]
@@ -175,6 +182,48 @@ private theorem registerTransfer_normal {ssa : SSA lang profile} {locals graph n
     rw [show after.frame = q.frame from (Memory.readOperands_frame reads).frame]
     exact registerClass lookup reg (List.mem_flatMap.mpr
       ⟨next, by simpa using Array.mem_of_find?_eq_some found, List.mem_append_left _ mem⟩)
+
+/-- Before the entry prologue, the two initial frames are empty. The checked
+entry supplies the stored prologue, in addition to the initial state relation. -/
+theorem initialInstructionPoint {slice : Slice}
+    {memory : Memory (sliceLoweringLanguage slice) profile}
+    {ssa : SSA (sliceLoweringLanguage slice) profile} {witness}
+    (static : SSAStaticCheck.StaticFacts memory ssa)
+    (entry : SSARenamingCheck.EntryRenames memory ssa memory.entry witness) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    InstructionPoint memory view.metaView (SSA.baseOf (language := sliceLanguage slice) ssa memory.entry)
+      (SSARenamingCheck.CheckEnv.empty : SSARenamingCheck.CheckEnv slice).rho
+      memory.entryState view.entryState ∧
+    ∃ prologue : SSABlock (sliceLoweringLanguage slice),
+      view.bodyAt view.entryState.frame view.entryState.block =
+        some (prologue.body.map (decodeRegOp (SSA.baseOf (language := sliceLanguage slice) ssa memory.entry))) ∧
+      view.metaView.blockAt view.entryState =
+        some (decodedHeader (SSA.baseOf (language := sliceLanguage slice) ssa memory.entry) prologue) := by
+  obtain ⟨locals, src, dst, sourceEntry, prologue, _, _, _, _, _, _, _, lookup,
+    _, found, _⟩ := entry
+  let view := ssa.regView (language := sliceLanguage slice)
+  have fn : view.entryState.frame = memory.entry := static.header.2.1
+  have graph := registerGraph (language := sliceLanguage slice) lookup
+  have block : view.entryState.block = dst.entry := by
+    change ((view.metaView.graphAt ssa.entry).map CFG.entry).getD ⟨0⟩ = _
+    rw [static.header.2.1, graph]
+    rfl
+  have fetched := registerBlock (ssa := ssa) (q := view.entryState)
+    (fn.symm ▸ lookup) (block.symm ▸ found)
+  constructor
+  · refine ⟨⟨fn.symm, placementMetadata_of_static static, ?_, ?_, ?_,
+        by exact List.nodup_nil, by exact List.nodup_nil, ?_, rfl, rfl⟩, ?_⟩
+    · intro root _
+      exact ⟨fn.symm, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    · intro root _
+      exact ⟨rfl, rfl, by simp [Memory.entryState]⟩
+    · intro root _
+      exact ⟨rfl, rfl, by simp [RegView.entryState]⟩
+    · exact ⟨rfl, by simp [Memory.entryState]⟩
+    · intro _ _ _ impossible
+      cases impossible
+  · rw [SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup]
+    exact ⟨prologue, fetched⟩
 
 end Fetch
 

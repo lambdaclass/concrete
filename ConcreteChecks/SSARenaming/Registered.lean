@@ -36,6 +36,16 @@ theorem destructureSuccess : edge.inputInvariant destructureInput ∧
   ⟨destructureAdmitted, destructureBuilt.1, destructureBuilt.2,
     fixtureSuccess .destructure destructureBuilt.1⟩
 
+theorem residualInitialPoint :
+    InstructionPoint residualInput
+      (residualOutput.regView (language := sliceLanguage slice0)).metaView
+      (SSA.baseOf (language := sliceLanguage slice0) residualOutput residualInput.entry)
+      (Concrete.Memory.SSARenamingCheck.CheckEnv.empty :
+        Concrete.Memory.SSARenamingCheck.CheckEnv slice0).rho
+      residualInput.entryState (residualOutput.regView (language := sliceLanguage slice0)).entryState := by
+  obtain ⟨checked⟩ := buildSSA_renaming residualBuilt.1
+  exact (initialInstructionPoint checked.static (checked.entry residualInput.entry (by decide))).1
+
 theorem residualSuccess : edge.inputInvariant residualInput ∧
     edge.run residualInput = .ok residualOutput ∧ edge.outputInvariant residualOutput ∧
     edge.success residualInput residualOutput :=

@@ -134,13 +134,12 @@ theorem PlacementMetadata.restrict {m s : Memory lang profile} {large small : Fn
     fun fn root tracked => metadata.mutable fn root (included fn root tracked), metadata.declarations⟩
 
 open ReferenceSSA in
-theorem buildSSA_placementMetadata {slice : Slice}
+theorem placementMetadata_of_static {slice : Slice}
     {memory : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
-    (built : buildSSA memory = .ok ssa) :
+    (static : SSAStaticCheck.StaticFacts memory ssa) :
     PlacementMetadata (ssa.regView (language := sliceLanguage slice)).metaView memory
       (fun fn root => ∃ ty, memory.rootType (language := sliceLanguage slice) fn root = some ty ∧
         memory.classAt (language := sliceLanguage slice) fn root = some .materialized) := by
-  have static := buildSSA_static built
   have frame fn root ty (declared : memory.rootType (language := sliceLanguage slice) fn root = some ty) :=
     static.compat fn (by
       change ((AList.lookup memory.functions fn).bind (fun row => AList.lookup row.1 root)) =
@@ -156,6 +155,15 @@ theorem buildSSA_placementMetadata {slice : Slice}
     exact ((frame fn root ty declared).classes root ty declared materialized).trans materialized.symm
   · rintro fn root ⟨ty, declared, materialized⟩
     exact (frame fn root ty declared).mutable root ty declared materialized
+
+open ReferenceSSA in
+theorem buildSSA_placementMetadata {slice : Slice}
+    {memory : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    (built : buildSSA memory = .ok ssa) :
+    PlacementMetadata (ssa.regView (language := sliceLanguage slice)).metaView memory
+      (fun fn root => ∃ ty, memory.rootType (language := sliceLanguage slice) fn root = some ty ∧
+        memory.classAt (language := sliceLanguage slice) fn root = some .materialized) :=
+  placementMetadata_of_static (buildSSA_static built)
 
 variable {scope : FnId → PlaceId → Prop}
 
