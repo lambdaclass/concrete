@@ -8,46 +8,186 @@ open ReferenceSSA
 
 variable {slice : Slice} {α : Type}
 
-private def expand [DecidableEq α] (site : Occurrence) (nodes : List α)
-    (edges : List (α × α)) (reached : List α) :
-    CheckM { result : List α // result = expandGraph nodes edges none reached } :=
-  meteredFilter site _ (fun node => do
-    let known ← meteredContains site reached node
-    if h : known.val = true then
-      return ⟨true, by
-        change true = (reached.contains node || _)
-        rw [← known.property, h, Bool.true_or]⟩
-    else
-      let pred ← meteredAny site (fun e => reached.contains e.1 && e.2 == node) (fun e => do
-        let found ← meteredContains site reached e.1
-        return ⟨found.val && e.2 == node, by rw [found.property]⟩) edges
-      return ⟨pred.val, by
-        change pred.val = (reached.contains node || _)
-        rw [← known.property, Bool.eq_false_iff.mpr h, Bool.false_or, pred.property]⟩) nodes
+private def successors [DecidableEq α] (edges : List (α × α)) (node : α) : List α :=
+  (edges.filter fun edge => edge.1 == node).map Prod.snd
 
-private def reachLoop [DecidableEq α] (site : Occurrence) (nodes : List α)
-    (edges : List (α × α)) :
-    (fuel : Nat) → (reached : List α) →
-      CheckM { result : List α // result = reachGraphLoop nodes edges none fuel reached }
-  | 0, reached => pure ⟨reached, rfl⟩
-  | fuel + 1, reached => do
-    let next ← expand site nodes edges reached
-    chargeRows site next.val
-    if h : (next.val == reached) = true then
-      return ⟨reached, by simp [reachGraphLoop, ← next.property, h]⟩
+private theorem mem_successors [DecidableEq α] {edges : List (α × α)} {node next : α} :
+    next ∈ successors edges node ↔ (node, next) ∈ edges := by
+  simp only [successors, List.mem_map, List.mem_filter, beq_iff_eq]
+  constructor
+  · rintro ⟨⟨src, dst⟩, ⟨edge, rfl⟩, rfl⟩
+    exact edge
+  · intro edge
+    exact ⟨(node, next), ⟨edge, rfl⟩, rfl⟩
+
+private def adjacency [DecidableEq α] (site : Occurrence)
+    (nodes : List α) (edges : List (α × α)) :
+    CheckM { table : AList α (List α) // table = nodes.map fun n => (n, successors edges n) } :=
+  meteredMap site _ (fun node => do
+    let outgoing ← meteredFilter site (fun edge => edge.1 == node)
+      (fun _ => pure ⟨_, rfl⟩) edges
+    let targets ← meteredMap site Prod.snd (fun _ => pure ⟨_, rfl⟩) outgoing.val
+    return ⟨(node, targets.val), by rw [targets.property, outgoing.property]; rfl⟩) nodes
+
+private theorem lookup_adjacency [DecidableEq α] {nodes : List α} (edges : List (α × α))
+    {node : α} (member : node ∈ nodes) :
+    AList.lookup (nodes.map fun n => (n, successors edges n)) node =
+      some (successors edges node) := by
+  induction nodes with
+  | nil => cases member
+  | cons head rest ih =>
+    by_cases same : head = node
+    · simp [same, AList.lookup]
+    · simp [AList.lookup, same, ih ((List.mem_cons.mp member).resolve_left (Ne.symm same))]
+
+private structure FloodResult (nodes : List α) (edges : List (α × α)) (entry : α) where
+  visited : List α
+  sound : ∀ x ∈ visited, Reachable nodes edges entry x
+  complete : ∀ x, Reachable nodes edges entry x → x ∈ visited
+
+/-- The pending list contains the entry or a successor of a visited node.
+Remaining nodes bound the number of expansions, even when a cycle enqueues
+a vertex more than once. -/
+private def flood [DecidableEq α] (site : Occurrence) (nodes : List α) (edges : List (α × α))
+    (entry : α) (table : AList α (List α))
+    (tableEq : table = nodes.map fun n => (n, successors edges n))
+    (fuel : Nat) (remaining pending visited : List α)
+    (budget : remaining.length * (edges.length + 1) + pending.length ≤ fuel)
+    (available : ∀ x ∈ nodes, x ∈ remaining ∨ x ∈ visited)
+    (remainingNodes : ∀ x ∈ remaining, x ∈ nodes)
+    (sound : ∀ x ∈ visited, Reachable nodes edges entry x)
+    (pendingSound : ∀ x ∈ pending, x ∈ nodes → Reachable nodes edges entry x)
+    (root : entry ∈ nodes → entry ∈ visited ∨ entry ∈ pending)
+    (closed : ∀ a ∈ visited, ∀ b ∈ nodes, (a, b) ∈ edges → b ∈ visited ∨ b ∈ pending) :
+    CheckM (FloodResult nodes edges entry) :=
+  match fuel, pending with
+  | _, [] => pure ⟨visited, sound, fun _ path => by
+      induction path with
+      | refl member _ => exact (root member).resolve_right (by simp)
+      | snoc _ edge member _ ih => exact (closed _ ih _ member edge).resolve_right (by simp)⟩
+  | 0, _ :: _ => False.elim (by simp only [List.length_cons] at budget; omega)
+  | fuel + 1, node :: rest => do
+    tick site
+    let present ← meteredContains site remaining node
+    if found : present.val = true then
+      have member := List.contains_iff_mem.mp (present.property.symm.trans found)
+      have inNodes := remainingNodes node member
+      have reachable := pendingSound node List.mem_cons_self inNodes
+      let row ← meteredLookup site node table
+      let outgoing := row.val.getD []
+      have outgoingEq : outgoing = successors edges node := by
+        simp [outgoing, row.property, tableEq, lookup_adjacency edges inNodes]
+      let unseen ← meteredEraseFirst site node remaining
+      chargeRows site outgoing
+      flood site nodes edges entry table tableEq fuel unseen.val (outgoing ++ rest) (node :: visited)
+        (by
+          have bound : outgoing.length ≤ edges.length := by
+            rw [outgoingEq, successors, List.length_map]
+            exact List.length_filter_le ..
+          have positive := List.length_pos_of_mem member
+          rw [unseen.property, List.length_erase_of_mem member, List.length_append]
+          have factor : remaining.length = (remaining.length - 1) + 1 := by omega
+          have expanded : remaining.length * (edges.length + 1) =
+              (remaining.length - 1) * (edges.length + 1) + (edges.length + 1) := by
+            conv => lhs; rw [factor, Nat.add_mul, Nat.one_mul]
+          simp only [List.length_cons, expanded] at budget
+          omega)
+        (by
+          intro x hx
+          by_cases same : x = node
+          · exact .inr (same ▸ List.mem_cons_self)
+          · rcases available x hx with left | right
+            · apply Or.inl
+              rw [unseen.property]
+              exact (List.mem_erase_of_ne same).mpr left
+            · exact .inr (List.mem_cons_of_mem node right))
+        (fun x hx => remainingNodes x (List.mem_of_mem_erase (unseen.property ▸ hx)))
+        (by
+          intro x hx
+          rcases List.mem_cons.mp hx with rfl | prior
+          · exact reachable
+          · exact sound x prior)
+        (by
+          intro x hx valid
+          rcases List.mem_append.mp hx with edge | queued
+          · exact .snoc reachable (mem_successors.mp (outgoingEq ▸ edge)) valid (by simp)
+          · exact pendingSound x (List.mem_cons_of_mem _ queued) valid)
+        (by
+          intro valid
+          rcases root valid with done | queued
+          · exact .inl (List.mem_cons_of_mem _ done)
+          · rcases List.mem_cons.mp queued with same | later
+            · exact .inl (List.mem_cons.mpr (.inl same))
+            · exact .inr (List.mem_append_right _ later))
+        (by
+          intro a ha b hb edge
+          rcases List.mem_cons.mp ha with rfl | old
+          · exact .inr (List.mem_append_left _ (outgoingEq.symm ▸ mem_successors.mpr edge))
+          · rcases closed a old b hb edge with done | queued
+            · exact .inl (List.mem_cons_of_mem _ done)
+            · rcases List.mem_cons.mp queued with same | later
+              · exact .inl (List.mem_cons.mpr (.inl same))
+              · exact .inr (List.mem_append_right _ later))
     else
-      let tail ← reachLoop site nodes edges fuel next.val
-      return ⟨tail.val, by simp [reachGraphLoop, ← next.property, h, tail.property]⟩
+      have absent : node ∉ remaining := by
+        intro member
+        exact found (present.property.trans (List.contains_iff_mem.mpr member))
+      have stay : ∀ x ∈ nodes, x ∈ visited ∨ x ∈ node :: rest → x ∈ visited ∨ x ∈ rest := by
+        intro x valid covered
+        rcases covered with done | queued
+        · exact .inl done
+        · rcases List.mem_cons.mp queued with rfl | later
+          · exact .inl ((available _ valid).resolve_left absent)
+          · exact .inr later
+      flood site nodes edges entry table tableEq fuel remaining rest visited
+        (by simp only [List.length_cons] at budget; omega) available remainingNodes sound
+        (fun x hx => pendingSound x (List.mem_cons_of_mem _ hx))
+        (fun valid => stay entry valid (root valid))
+        (fun a ha b hb edge => stay b hb (closed a ha b hb edge))
+termination_by structural fuel
+
+private theorem reachLoop_filter [DecidableEq α] (nodes : List α) (edges : List (α × α))
+    (fuel : Nat) (p : α → Bool) :
+    ∃ q, reachGraphLoop nodes edges none fuel (nodes.filter p) = nodes.filter q := by
+  induction fuel generalizing p with
+  | zero => exact ⟨p, rfl⟩
+  | succ fuel ih =>
+    rw [reachGraphLoop]
+    split
+    · exact ⟨p, rfl⟩
+    · exact ih _
+
+private def reachUsing [DecidableEq α] (site : Occurrence) (nodes : List α)
+    (edges : List (α × α)) (entry : α)
+    (table : { rows : AList α (List α) // rows = nodes.map fun n => (n, successors edges n) }) :
+    CheckM { result : List α // result = reachGraph nodes edges none entry } := do
+  let result ← flood site nodes edges entry table.val table.property
+    (nodes.length * (edges.length + 1) + 1) nodes [entry] [] (Nat.le_refl _)
+    (fun _ h => .inl h) (fun _ h => h) (by simp)
+    (by intro x hx valid; obtain rfl : x = entry := List.mem_singleton.mp hx; exact .refl valid (by simp))
+    (fun _ => .inr List.mem_cons_self) (by simp)
+  let ordered ← meteredFilter site result.visited.contains
+    (fun node => meteredContains site result.visited node) nodes
+  return ⟨ordered.val, by
+    obtain ⟨q, projection⟩ := reachLoop_filter nodes edges nodes.length
+      (fun v => v == entry && notAvoided none v)
+    have spec : reachGraph nodes edges none entry = nodes.filter q := projection
+    rw [ordered.property, spec]
+    apply List.filter_congr
+    intro x hx
+    apply Bool.eq_iff_iff.mpr
+    rw [List.contains_iff_mem, ← and_iff_right (b := q x = true) hx, ← List.mem_filter, ← spec, mem_reachGraph_iff]
+    exact ⟨result.sound x, result.complete x⟩⟩
 
 private def reach [DecidableEq α] (site : Occurrence) (nodes : List α)
     (edges : List (α × α)) (entry : α) :
     CheckM { result : List α // result = reachGraph nodes edges none entry } := do
-  chargeRows site nodes
-  reachLoop site nodes edges nodes.length (nodes.filter fun v => v == entry && notAvoided none v)
+  reachUsing site nodes edges entry (← adjacency site nodes edges)
 
 private def starts (site : Occurrence) (nodes : List BlockId) (edges : List (BlockId × BlockId))
     (entry : BlockId) : CheckM { result : List BlockId // result = cfgBindingStarts nodes edges entry } := do
-  let fromEntry ← reach site nodes edges entry
+  let table ← adjacency site nodes edges
+  let fromEntry ← reachUsing site nodes edges entry table
   let missing ← meteredAny site (fun id => !(fromEntry.val.contains id)) (fun id => do
     let found ← meteredContains site fromEntry.val id
     return ⟨!found.val, by rw [found.property]⟩) nodes
@@ -57,7 +197,7 @@ private def starts (site : Occurrence) (nodes : List BlockId) (edges : List (Blo
     return ⟨[entry], by simp [cfgBindingStarts, ← fromEntry.property, ← allEq, h]⟩
   else
     let paths ← meteredMap site (fun id => (id, reachGraph nodes edges none id)) (fun id => do
-      let reachable ← reach site nodes edges id
+      let reachable ← reachUsing site nodes edges id table
       return ⟨(id, reachable.val), by rw [reachable.property]⟩) nodes
     let selected ← meteredFilter site (fun id => id == entry ||
       (!fromEntry.val.contains id && paths.val.all fun (other, seen) =>
@@ -72,8 +212,8 @@ private def starts (site : Occurrence) (nodes : List BlockId) (edges : List (Blo
             simp only [← reachable.property, present, Bool.not_true, Bool.false_and, Bool.or_false]
             exact (Bool.eq_false_iff.mpr same).symm⟩
         else
-          chargeRows site paths.val
-          let successors := (AList.lookup paths.val id).getD []
+          let path ← meteredLookup site id paths.val
+          let successors := path.val.getD []
           let excluded ← meteredAny site
             (fun (other, seen) => !(!seen.contains id ||
               (successors.contains other && decide (id.id ≤ other.id))))
@@ -88,7 +228,7 @@ private def starts (site : Occurrence) (nodes : List BlockId) (edges : List (Blo
           return ⟨!excluded.val, by
             simp only [Bool.eq_false_iff.mpr same, ← reachable.property, Bool.eq_false_iff.mpr present,
               Bool.not_false, Bool.true_and, Bool.false_or, excluded.property, List.all_eq_not_any_not,
-              successors]⟩) nodes
+              successors, path.property]⟩) nodes
     return ⟨selected.val, by
       simp [cfgBindingStarts, ← fromEntry.property, ← allEq, h, ← paths.property, selected.property]⟩
 

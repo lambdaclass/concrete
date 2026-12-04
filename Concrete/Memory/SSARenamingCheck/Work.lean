@@ -121,6 +121,25 @@ def checkDistinct {α : Type} [DecidableEq α] (rule : RuleId) (site : Occurrenc
     let distinct ← checkDistinct rule site keys
     return ⟨List.nodup_cons.mpr ⟨fun h => different.down key h rfl, distinct.down⟩⟩
 
+def requireListEqual (rule : RuleId) (site : Occurrence)
+    (compare : (a b : α) → CheckM (PLift (a = b))) :
+    (left right : List α) → CheckM (PLift (left = right))
+  | [], [] => pure ⟨rfl⟩
+  | a :: as, b :: bs => do
+    tick site
+    let head ← compare a b
+    let tail ← requireListEqual rule site compare as bs
+    return ⟨by rw [head.down, tail.down]⟩
+  | _, _ => reject rule site
+
+def requireRowEqual
+    (key : (a b : α) → CheckM (PLift (a = b)))
+    (value : (a b : β) → CheckM (PLift (a = b))) (left right : α × β) :
+    CheckM (PLift (left = right)) := do
+  let keys ← key left.1 right.1
+  let values ← value left.2 right.2
+  return ⟨Prod.ext keys.down values.down⟩
+
 def meteredAny (site : Occurrence) (p : α → Bool)
     (test : (a : α) → CheckM { result : Bool // result = p a }) :
     (rows : List α) → CheckM { result : Bool // result = rows.any p }
@@ -149,6 +168,17 @@ def meteredFilter (site : Occurrence) (p : α → Bool)
     let tail ← meteredFilter site p test rest
     return ⟨if keep.val then a :: tail.val else tail.val, by
       simp [List.filter_cons, ← keep.property, ← tail.property]⟩
+
+def meteredEraseFirst [DecidableEq α] (site : Occurrence) (key : α) :
+    (rows : List α) → CheckM { result : List α // result = rows.erase key }
+  | [] => pure ⟨[], rfl⟩
+  | row :: rest => do
+    tick site
+    if h : row = key then
+      return ⟨rest, by simp [h]⟩
+    else
+      let tail ← meteredEraseFirst site key rest
+      return ⟨row :: tail.val, by simp [h, tail.property]⟩
 
 def meteredMap (site : Occurrence) (f : α → β)
     (visit : (a : α) → CheckM { result : β // result = f a }) :

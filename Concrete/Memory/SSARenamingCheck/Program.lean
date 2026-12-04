@@ -175,9 +175,10 @@ private def checkProgram (memory : EarlyMem slice profile) (ssa : EarlySSA slice
   let _ ← checkDistinct ⟨``Memory.functions, 1⟩ site functions
   let checked ← checkFunctions memory ssa witness provide supported functions
   chargeStaticSearches memory ssa site
-  let static ← require ⟨``SSAStaticCheck.checkStatic, 1⟩ site (SSAStaticCheck.checkStatic memory ssa = true)
+  let header ← SSAStaticCheck.checkHeaderMetered memory ssa site
+  let body ← require ⟨``SSAStaticCheck.checkStatic, 1⟩ site (SSAStaticCheck.checkStaticBody memory ssa = true)
   let adds ← SSAStaticCheck.checkAddsMetered memory ssa site
-  let facts := SSAStaticCheck.checkStatic_sound static.down adds.down
+  let facts := SSAStaticCheck.checkStatic_sound (Bool.and_eq_true_iff.mpr ⟨header.down, body.down⟩) adds.down
   return ⟨facts, ⟨fun fn => (witness fn).toRenamingWitness, facts.header, facts.compat, facts.defined,
     fun fn graph found =>
       let member := functionMember (memory := memory) (congrArg Option.isSome found)

@@ -676,6 +676,71 @@ theorem checkHeader_iff (m : Mem slice profile) (s : Reg slice profile) :
         s.signatures = m.signatures ∧ s.declarations = m.declarations := by
   simp [checkHeader, and_assoc]
 
+private def equalValue {A : Type} [DecidableEq A] (site : Occurrence) (a b : A) :
+    CheckM (PLift (a = b)) :=
+  require ⟨``checkHeader, 1⟩ site (a = b)
+
+private def equalTable {A : Type} (site : Occurrence) (value : (a b : A) → CheckM (PLift (a = b))) :
+    (a b : List A) → CheckM (PLift (a = b)) :=
+  requireListEqual ⟨``checkHeader, 1⟩ site value
+
+private def equalFile (site : Occurrence) (a b : File) : CheckM (PLift (a = b)) := do
+  let path ← equalTable site (equalValue site) a.path.raw.bytes b.path.raw.bytes
+  let source ← equalTable site (equalValue site) a.source.bytes b.source.bytes
+  return ⟨by
+    have samePath := path.down
+    have sameSource := source.down
+    obtain ⟨⟨⟨aPath, _⟩, _⟩, ⟨aSource, _⟩, _, rfl⟩ := a
+    obtain ⟨⟨⟨bPath, _⟩, _⟩, ⟨bSource, _⟩, _, rfl⟩ := b
+    change aPath = bPath at samePath
+    change aSource = bSource at sameSource
+    cases samePath
+    cases sameSource
+    rfl⟩
+
+mutual
+private def equalLayout (site : Occurrence) : (a b : Layout) → CheckM (PLift (a = b))
+  | ⟨size, align, fields⟩, ⟨size', align', fields'⟩ => do
+    let sizes ← equalValue site size size'
+    let aligns ← equalValue site align align'
+    let children ← equalFields site fields fields'
+    return ⟨by rw [sizes.down, aligns.down, children.down]⟩
+termination_by structural a => a
+
+private def equalFields (site : Occurrence) :
+    (a b : LayoutFields) → CheckM (PLift (a = b))
+  | .nil, .nil => pure ⟨rfl⟩
+  | .cons name offset child rest, .cons name' offset' child' rest' => do
+    let names ← equalValue site name name'
+    let offsets ← equalValue site offset offset'
+    let children ← equalLayout site child child'
+    let tails ← equalFields site rest rest'
+    return ⟨by rw [names.down, offsets.down, children.down, tails.down]⟩
+  | _, _ => reject ⟨``checkHeader, 1⟩ site
+termination_by structural a => a
+end
+
+def checkHeaderMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence) :
+    CheckM (PLift (checkHeader m s = true)) := do
+  for _ in s.project.entries do tick site
+  for _ in m.project.entries do tick site
+  let files ← equalTable site (equalFile site) s.project.entries.toList m.project.entries.toList
+  let entry ← equalValue site s.entry m.entry
+  let layouts ← equalTable site
+    (requireRowEqual (equalValue site) (equalTable site (requireRowEqual (equalValue site) (equalLayout site))))
+    s.layouts m.layouts
+  let signatures ← equalTable site (requireRowEqual (equalValue site) (fun a b => do
+    let params ← equalTable site (equalValue (A := EarlyTy) site) a.parameters b.parameters
+    let result ← equalValue (A := Option EarlyTy) site a.result b.result
+    return ⟨by cases a; cases b; exact FunctionSignature.mk.injEq .. |>.mpr ⟨params.down, result.down⟩⟩)) s.signatures m.signatures
+  let declarations ← equalTable site (requireRowEqual (equalValue site) (fun a b => do
+    let name ← equalValue site a.name b.name
+    let copy ← equalValue site a.copy b.copy
+    let fields ← equalTable site (requireRowEqual (equalValue site) (equalValue site)) a.fields b.fields
+    return ⟨by cases a; cases b; exact ConcreteSpec.StructDecl.mk.injEq .. |>.mpr ⟨name.down, copy.down, fields.down⟩⟩)) s.declarations m.declarations
+  return ⟨(checkHeader_iff m s).mpr ⟨project_entries_injective (Array.toList_inj.mp files.down),
+    entry.down, layouts.down, signatures.down, declarations.down⟩⟩
+
 def checkDefined (m : Mem slice profile) (s : Reg slice profile) : Bool :=
   let keys := List.map Prod.fst m.functions ++ List.map Prod.fst s.functions
   keys.all fun fn => (m.graphAt fn).isSome == (AList.lookup s.functions fn).isSome
@@ -735,10 +800,13 @@ theorem checkFrameCompat_sound {m : Mem slice profile} {s : Reg slice profile} {
   change (AList.lookup s.layouts fn >>= fun table => AList.lookup table p) = _
   rw [(checkHeader_iff m s).mp header |>.2.2.1]
 
-def checkStatic (m : Mem slice profile) (s : Reg slice profile) : Bool :=
-  checkHeader m s && checkOrigins m s && checkDefined m s &&
+def checkStaticBody (m : Mem slice profile) (s : Reg slice profile) : Bool :=
+  checkOrigins m s && checkDefined m s &&
     m.functions.all (fun row => checkFrameCompat m s row.1) &&
     decide (s.mutableLocals = m.materializedMutableLocals)
+
+def checkStatic (m : Mem slice profile) (s : Reg slice profile) : Bool :=
+  checkHeader m s && checkStaticBody m s
 
 structure StaticFacts (m : Mem slice profile) (s : Reg slice profile) : Prop where
   header : s.project = m.project ∧ s.entry = m.entry ∧ s.layouts = m.layouts ∧
@@ -757,8 +825,8 @@ theorem StaticFacts.buildsSSAWith {m : Mem slice profile} {s : Reg slice profile
 
 theorem checkStatic_sound {m : Mem slice profile} {s : Reg slice profile}
     (checked : checkStatic m s = true) (adds : checkAdds m s = true) : StaticFacts m s := by
-  simp only [checkStatic, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at checked
-  obtain ⟨⟨⟨⟨header, origins⟩, defined⟩, compat⟩, mutable⟩ := checked
+  simp only [checkStatic, checkStaticBody, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at checked
+  obtain ⟨header, ⟨⟨⟨origins, defined⟩, compat⟩, mutable⟩⟩ := checked
   refine ⟨(checkHeader_iff m s).mp header, (checkOrigins_iff m s).mp origins,
     (checkDefined_iff m s).mp defined, ?_, mutable, checkAdds_sound adds⟩
   intro fn present
