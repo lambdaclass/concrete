@@ -203,14 +203,18 @@ theorem BindingsRename.values {before after : Rho language.operands.Ty lang.lite
     simp only [List.mapM_cons, ih]
 
 /-- The value used to destructure is read using the aggregate's ownership mode. -/
-private def aggregateRead {ty : language.operands.Ty} (place : MemoryPlace _ ty) :
+def aggregateRead {ty : language.operands.Ty} (place : MemoryPlace _ ty) :
     MemoryRead _ lang.literal ty :=
   if language.operands.isCopy ty then .copy place else .move place
 
-private def aggregatePlace {ty : language.operands.Ty} (base : Nat) :
+def aggregatePlace {ty : language.operands.Ty} (base : Nat) :
     SSAAggregate language.operands.Ty ty → MemoryPlace _ ty
   | .register r => BIR.register base r
   | .materialized place => ⟨place, .materialized⟩
+
+#guard_msgs (drop info) in #print axioms aggregateRead.eq_1
+#guard_msgs (drop info) in #print axioms aggregatePlace.eq_1
+#guard_msgs (drop info) in #print axioms aggregatePlace.eq_2
 
 /-- Materialized aggregates refer to the same backing place. A register
 aggregate uses the value correspondence at its renamed virtual root. -/

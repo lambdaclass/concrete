@@ -71,19 +71,19 @@ instruction of the registered compiler output. -/
 theorem destructureMaterializedEmpty :
     let view := destructureOutput.regView (language := sliceLanguage slice0)
     let registerBase := SSA.baseOf (language := sliceLanguage slice0) destructureOutput mainFn
-    ∃ before targetBlock start, ∀ p q next,
+    ∃ before after targetBlock start, ∀ p q next,
       q.frame = mainFn → q.block = targetBlock → q.instruction = start →
-      InstructionPoint destructureInput view.metaView registerBase before p q →
+      StackedInstructionPoint destructureInput destructureOutput before p q →
       destructureInput.InstructionStep p next false (.destructure emptyPlace []) false →
       ∃ qNext, view.StepOutcome q qNext false ∧
-        InstructionPoint destructureInput view.metaView registerBase before next qNext := by
+        InstructionPoint destructureInput view.metaView registerBase after next qNext := by
   let graph := (destructureInput.functions[0]'(by decide)).2.2
   let block := graph.blocks[0]'(by decide)
   have evidence := buildSSA_instruction destructureBuilt.1 (fn := mainFn)
     (graph := graph) (block := block) (idx := 2) (inst := ⟨origin, .destructure emptyPlace []⟩)
     rfl (.head _) rfl
   cases evidence.2 with
-  | ordinary stored => exact stored.materializedEmptyDestructure
+  | ordinary stored => exact stored.destructure
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
