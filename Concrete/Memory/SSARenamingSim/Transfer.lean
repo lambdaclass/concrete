@@ -186,7 +186,7 @@ theorem StoredInstRenaming.materializedTransferWithCopyLoad {slice : Slice} {pro
   intro p q next frame atBlock pc point step
   obtain ⟨value, ps, saved, evaluated, sourceWrite, rfl⟩ := transfer_read_write step
   let load := atLoad _ rfl
-  obtain ⟨loaded, ran, loadedFrame, loadedBlock, loadedPC⟩ :=
+  obtain ⟨loaded, ran, loadedFrame, loadedBlock, loadedPC, _⟩ :=
     load.copyLoadStep formed frame atBlock pc point evaluated
   have tick := (load.atOperation frame atBlock pc).mp ran
   have tracked := read_tracked (mode := .copy) evaluated

@@ -190,6 +190,50 @@ theorem residualVirtualBegin :
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
 
+private def copyOperation : MemoryInst low :=
+  .op (opcode := .arithmetic (.plain .add)) (bytePlace 1) ()
+    (.cons (.copy (bytePlace 0)) (.cons (literalByte 3) .nil)) [] []
+
+private def copyOperationInput : Mem :=
+  let body : List (LocatedOp (MemoryInst low)) :=
+    [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, .bind (bytePlace 0) (literalByte 7)⟩,
+      ⟨origin, .beginLifetime ⟨1⟩⟩, ⟨origin, copyOperation⟩,
+      ⟨origin, .endLifetime ⟨1⟩⟩, ⟨origin, .endLifetime ⟨0⟩⟩]
+  {edgeInput with functions := [(mainFn, [(⟨0⟩, u8), (⟨1⟩, u8)],
+    ⟨⟨0⟩, #[⟨⟨0⟩, [], body, ret42, []⟩]⟩)]}
+
+private def copyOperationOutput : Output := (buildSSA copyOperationInput).toOption.getD edgeOutput
+
+private theorem copyOperationBuilt : buildSSA copyOperationInput = .ok copyOperationOutput := by
+  with_unfolding_all rfl
+
+theorem registeredCopyOperation :
+    let view := copyOperationOutput.regView (language := sliceLanguage slice0)
+    let registerBase := SSA.baseOf (language := sliceLanguage slice0) copyOperationOutput mainFn
+    ∃ before after targetBlock start, ∀ p q next,
+      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
+      InstructionPoint copyOperationInput view.metaView registerBase before p q →
+      copyOperationInput.InstructionStep p next false copyOperation false →
+      ∃ final qNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
+        view.StepOutcome final qNext false ∧
+        InstructionPoint copyOperationInput view.metaView registerBase after next qNext := by
+  let graph := (copyOperationInput.functions[0]'(by decide)).2.2
+  let block := graph.blocks[0]'(by decide)
+  have evidence := buildSSA_instruction copyOperationBuilt (fn := mainFn)
+    (graph := graph) (block := block) (idx := 3) (inst := ⟨origin, copyOperation⟩) rfl (.head _) rfl
+  cases evidence.2 with
+  | ordinary stored =>
+    exact stored.materializedCopyOperation evidence.1 (buildSSA_wf copyOperationBuilt) (by
+      intro ty member
+      rcases List.mem_cons.mp member with rfl | tail
+      · rfl
+      · rcases List.mem_singleton.mp tail with rfl
+        rfl)
+  | residual rename _ =>
+    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
+    obtain ⟨_, member, _⟩ := impossible.hasResidualAdd
+    cases member
+
 theorem residualInitialPoint :
     InstructionPoint residualInput
       (residualOutput.regView (language := sliceLanguage slice0)).metaView

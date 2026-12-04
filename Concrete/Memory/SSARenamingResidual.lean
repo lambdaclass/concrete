@@ -1227,7 +1227,7 @@ private theorem indexedOperandReads_source {slice : Slice} (start : Nat)
   | nil => rfl
   | cons head tail ih => simp only [indexedOperandReads, List.map_cons, ih]
 
-private theorem ReadRenames.loadIndex {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+theorem ReadRenames.loadIndex {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {site start before after ty loads operand}
     {read : MemoryRead _ lang.literal ty}
     (rename : ReadRenames (language := language) site before read loads operand after) :
@@ -1359,7 +1359,7 @@ theorem StoredLoadPrefix.prepareOperands
       loaded row value member reg (by simpa only [Nat.zero_add] using position) defined)
   exact ⟨values, read, evaluated, agreement, ⟨backing, finalEnvironment⟩⟩
 
-private theorem readArgs_eq_readOperands {language : CoreLanguage}
+theorem readArgs_eq_readOperands {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {memory : Memory lang profile}
     {types : List language.operands.Ty} (args : Args (MemoryRead _ lang.literal) types)
     (q : MemoryRegisters language profile) :
@@ -1373,7 +1373,7 @@ private theorem readArgs_eq_readOperands {language : CoreLanguage}
     obtain ⟨value, read⟩ := pair
     rw [ih]
 
-private theorem typedArgs_decode {language : CoreLanguage}
+theorem typedArgs_decode {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {types : List language.operands.Ty}
     (base : Nat) (operands : Args (SSARead _ lang.literal) types) :
     typedArgs (decodeArgs base operands) = (typedArgs operands).map (BIR.operand base) := by
@@ -1383,7 +1383,7 @@ private theorem typedArgs_decode {language : CoreLanguage}
     simp only [decodeArgs, typedArgs, List.map_cons, ih]
     rfl
 
-private theorem mapM_nil_of_result_nil {α β : Type} {f : α → Option β} {xs : List α}
+theorem mapM_nil_of_result_nil {α β : Type} {f : α → Option β} {xs : List α}
     (run : xs.mapM f = some []) : xs = [] := by
   cases xs with
   | nil => rfl
@@ -1762,7 +1762,7 @@ theorem StoredInstRenaming.virtualLiteralTransfer {slice : Slice}
       exact (point.virtualTransferWithoutLoad (site := .instOperand fn block idx 0)
         (origin := origin) .literal .virtual step).2
 
-private theorem StoredLoadPrefix.atLoad
+theorem StoredLoadPrefix.atLoad
     {ssa : ReferenceSSA.Register.EarlySSA slice profile} {fn block idx loads op} {i : Nat}
     (stored : StoredLoadPrefix ssa fn block idx loads op)
     {load : SSAOp (sliceLoweringLanguage slice)} (position : loads[i]? = some load) :

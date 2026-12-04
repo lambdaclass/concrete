@@ -283,7 +283,8 @@ theorem StoredLoadPrefix.copyLoadStep {slice : Slice}
       (SSA.baseOf (language := sliceLanguage slice) ssa fn) rho p q)
     (read : source.readValue p (.copy ⟨place, .materialized⟩) = some (value, ps)) :
     ∃ next, (ssa.regView (language := sliceLanguage slice)).StepOutcome q next false ∧
-      next.frame = fn ∧ next.block = block ∧ next.instruction = idx + 1 := by
+      next.frame = fn ∧ next.block = block ∧ next.instruction = idx + 1 ∧
+      next.resourceExhausted = q.resourceExhausted := by
   obtain ⟨locals, graph, image, lookup, found, _, fetched⟩ := stored.stored
   have defs : ⟨ty, reg⟩ ∈ graphDefs graph :=
     List.mem_flatMap.mpr ⟨image, by simpa using Array.mem_of_find?_eq_some found,
@@ -317,14 +318,15 @@ theorem StoredLoadPrefix.copyLoadStep {slice : Slice}
   | cons begin write tail =>
     cases tail
     rename_i opened
-    have started : opened.block = q.block ∧ opened.instruction = q.instruction ∧ opened.frame = q.frame := by
+    have started : opened.block = q.block ∧ opened.instruction = q.instruction ∧ opened.frame = q.frame ∧
+        opened.resourceExhausted = q.resourceExhausted := by
       split at begin
       · cases begin
-        exact ⟨rfl, rfl, rfl⟩
-      · obtain ⟨blockEq, pcEq, frameEq, _⟩ := beginsPoint begin
-        exact ⟨blockEq, pcEq, frameEq⟩
-    obtain ⟨blockEq, pcEq, frameEq, _⟩ := writesPoint write
-    exact ⟨frameEq.trans (started.2.2.trans frame), blockEq.trans (started.1.trans atBlock),
-      congrArg (· + 1) (pcEq.trans (started.2.1.trans pc))⟩
+        exact ⟨rfl, rfl, rfl, rfl⟩
+      · obtain ⟨blockEq, pcEq, frameEq, _, _, resource⟩ := beginsPoint begin
+        exact ⟨blockEq, pcEq, frameEq, resource⟩
+    obtain ⟨blockEq, pcEq, frameEq, _, _, resource⟩ := writesPoint write
+    exact ⟨frameEq.trans (started.2.2.1.trans frame), blockEq.trans (started.1.trans atBlock),
+      congrArg (· + 1) (pcEq.trans (started.2.1.trans pc)), resource.trans started.2.2.2⟩
 
 end Concrete.Memory.SSARenaming
