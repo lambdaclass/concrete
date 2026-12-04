@@ -45,6 +45,26 @@ Decided by Claude and Codex:
   only if the validator is smaller in dependency-closure Lean lines and meets a replay budget set
   before the run. Core → MIR is re-decided at slice 2.
 - Size budgets stay until step 5 is measured, then steps 5–6 and both slice totals are re-estimated.
+||||||| afbbbe74b
+<a id="decided-2026-12-04-merge-rule"></a>
+## Decided 2026-12-04 — Proof steps merge when their theorems are true; derivable premises go to the next step's list
+
+Status: decided
+Source: owner
+
+Context: asked how to make development faster, the coordinator reported that slice 0's step-4
+review rounds had blocked on premises a lemma takes from its caller although they are derivable,
+which is stricter than the [2026-11-22 blocking rule](#decided-2026-11-22-roadmap-reordering),
+and proposed merging once the theorems are true with each deferred premise stated exactly on the
+next step's obligation list.
+
+Owner's answer (2026-12-04), verbatim:
+
+> yes do 3
+
+Decided: a proof step merges when its theorems are true and the build and checks pass; a derivable
+premise left to callers is non-blocking if it is stated exactly on the next step's obligation list.
+A vague, open-ended or possibly undischargeable premise still blocks.
 
 <a id="decided-2026-12-03-without-agy"></a>
 ## Decided 2026-12-03 — Slices 0–1: while agy is unavailable, Claude and Codex decide
