@@ -46,6 +46,21 @@ theorem residualInitialPoint :
   obtain ⟨checked⟩ := buildSSA_renaming residualBuilt.1
   exact (initialInstructionPoint checked.static (checked.entry residualInput.entry (by decide))).1
 
+theorem residualEntryPrologue
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice0)) residualInput) :
+    let view := residualOutput.regView (language := sliceLanguage slice0)
+    ∃ witness : RenamingWitness EarlyTy low.literal, ∃ q,
+      view.Step view.entryState q ∧
+      witness.blockMap (residualInput.entryState (language := sliceLanguage slice0)).block =
+        some q.block ∧ q.instruction = 0 ∧
+      InstructionPoint residualInput view.metaView
+        (SSA.baseOf (language := sliceLanguage slice0) residualOutput residualInput.entry)
+        (witness.entryRho (residualInput.entryState (language := sliceLanguage slice0)).block)
+        residualInput.entryState q := by
+  obtain ⟨checked⟩ := buildSSA_renaming residualBuilt.1
+  exact ⟨checked.program.witnessOf residualInput.entry,
+    entryPrologueStep checked.static (checked.entry residualInput.entry (by decide)) safe⟩
+
 theorem residualSuccess : edge.inputInvariant residualInput ∧
     edge.run residualInput = .ok residualOutput ∧ edge.outputInvariant residualOutput ∧
     edge.success residualInput residualOutput :=

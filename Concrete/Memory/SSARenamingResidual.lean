@@ -225,6 +225,165 @@ theorem initialInstructionPoint {slice : Slice}
   · rw [SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup]
     exact ⟨prologue, fetched⟩
 
+private theorem sourceEntryFetch {memory : Memory lang profile} {graph block}
+    (lookup : memory.graphAt memory.entry = some graph)
+    (found : graph.blocks.find? (·.id == graph.entry) = some block) :
+    (memory.entryState (language := language)).block = graph.entry ∧
+      memory.blockAt memory.entryState = some block := by
+  have entry : (memory.entryState (language := language)).block = graph.entry := by
+    change ((memory.graphAt memory.entry).map CFG.entry).getD ⟨0⟩ = _
+    rw [lookup]
+    rfl
+  refine ⟨entry, ?_⟩
+  unfold Memory.blockAt
+  change (memory.graphAt memory.entry).bind (fun g =>
+    g.blocks.find? (·.id == (memory.entryState (language := language)).block)) = _
+  rw [lookup, entry]
+  exact found
+
+private theorem sourceEntryHasNoParams {memory : Memory lang profile} {graph block}
+    (lookup : memory.graphAt memory.entry = some graph)
+    (found : graph.blocks.find? (·.id == graph.entry) = some block)
+    (safe : ProgramSafe (Memory.Execution (language := language)) memory) :
+    block.params = [] := by
+  have fetched := (sourceEntryFetch lookup found).2
+  have position : (memory.entryState (language := language)).instruction =
+      if block.params = [] then 0 else block.body.length + 1 := by
+    simp [Memory.entryState, lookup, found]
+  by_cases empty : block.params = []
+  · exact empty
+  · have past : block.body.length < (memory.entryState (language := language)).instruction := by
+      simp [position, empty]
+    have noOp := List.getElem?_eq_none (Nat.le_of_lt past)
+    have pc : (memory.entryState (language := language)).instruction ≠ block.body.length :=
+      Nat.ne_of_gt past
+    have impossible {next exhausting}
+        (step : memory.StepOutcome (memory.entryState (language := language)) next exhausting) :
+        False := by
+      obtain ⟨actual, actualAt, tick⟩ := step
+      cases Option.some.inj (actualAt.symm.trans fetched)
+      rw [noOp] at tick
+      exact pc tick.1
+    apply False.elim
+    apply safe (memory.entryState (language := language))
+    refine ⟨⟨_, Memory.execution_initial_iff.mpr rfl, .nil _⟩, ?_, ?_⟩
+    · intro next step
+      have moved := Memory.execution_step_iff.mp step
+      unfold Memory.Step at moved
+      change (if next.resourceExhausted then _ else _) at moved
+      split at moved
+      · obtain ⟨_, _, exhausted⟩ := moved
+        exact impossible exhausted
+      · exact impossible moved
+    · intro result observed
+      have none : memory.terminalObservation (memory.entryState (language := language)) = none := by
+        have running : (memory.entryState (language := language)).resourceExhausted = false := rfl
+        simp [Memory.terminalObservation, running, fetched, noOp, pc]
+      have hosted := Memory.execution_result_iff.mp observed
+      simp [Memory.hostedResult, none] at hosted
+
+private theorem registerEntryPC {ssa : SSA lang profile} {locals graph block}
+    (lookup : AList.lookup ssa.functions ssa.entry = some (locals, graph))
+    (found : graph.blocks.find? (·.id == graph.entry) = some block)
+    (empty : block.params = []) :
+    (ssa.regView (language := language)).entryState.instruction = 0 := by
+  unfold RegView.entryState
+  dsimp only
+  rw [show (ssa.regView (language := language)).metaView.entry = ssa.entry from rfl,
+    registerGraph lookup]
+  simp [Array.find?_map, Function.comp_def, found, decodedHeader, empty]
+
+private theorem paramsRenameEmpty {slice : Slice}
+    {env updated : ReferenceSSA.Register.Env slice} {reads dests args}
+    (params : SSARenamingCheck.ParamsRename env [] reads updated dests args) :
+    reads = [] ∧ updated = env ∧ dests = [] ∧ args = [] := by
+  cases params
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- With an empty source entry header, the checked prologue is a single
+jump without parameters. It establishes the point at the retained head. -/
+theorem entryPrologueStep {slice : Slice}
+    {memory : Memory (sliceLoweringLanguage slice) profile}
+    {ssa : SSA (sliceLoweringLanguage slice) profile} {witness}
+    (static : SSAStaticCheck.StaticFacts memory ssa)
+    (entry : SSARenamingCheck.EntryRenames memory ssa memory.entry witness)
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) memory) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    ∃ q, view.Step view.entryState q ∧
+      witness.blockMap memory.entryState.block = some q.block ∧ q.instruction = 0 ∧
+      InstructionPoint memory view.metaView
+        (SSA.baseOf (language := sliceLanguage slice) ssa memory.entry)
+        (witness.entryRho memory.entryState.block) memory.entryState q := by
+  have point := (initialInstructionPoint static entry).1
+  obtain ⟨locals, src, dst, sourceEntry, prologue, head, edge, updated, dests, args, slots,
+    sourceGraph, targetGraph, sourceFound, prologueFound, headFound, retained, _, _, _, _,
+    params, prologueBody, _, prologueEnd, slotTypes, slotReads, renamed⟩ := entry
+  let view := ssa.regView (language := sliceLanguage slice)
+  have sourceBlock := (sourceEntryFetch (language := sliceLanguage slice) sourceGraph sourceFound).1
+  have noParams := sourceEntryHasNoParams sourceGraph sourceFound safe
+  rw [noParams] at params
+  obtain ⟨reads, rfl, rfl, rfl⟩ := paramsRenameEmpty params
+  have emptyParams : prologue.params = [] := List.map_eq_nil_iff.mp reads
+  have body : prologue.body = [] := prologueBody
+  obtain ⟨target, arguments⟩ := edge
+  cases slotReads with
+  | cons read _ => cases read
+  | nil =>
+    have headParams : head.params = [] := List.map_eq_nil_iff.mp slotTypes.symm
+    have rho : witness.entryRho src.entry = (SSARenamingCheck.CheckEnv.empty :
+        SSARenamingCheck.CheckEnv slice).rho := renamed
+    have targetFrame : view.entryState.frame = memory.entry := static.header.2.1
+    have graph := registerGraph (language := sliceLanguage slice) targetGraph
+    have targetBlock : view.entryState.block = dst.entry := by
+      change ((view.metaView.graphAt ssa.entry).map CFG.entry).getD ⟨0⟩ = _
+      rw [static.header.2.1, graph]
+      rfl
+    have fetched := registerBlock (ssa := ssa) (q := view.entryState)
+      (targetFrame.symm ▸ targetGraph) (targetBlock.symm ▸ prologueFound)
+    let q : MemoryRegisters (sliceLanguage slice) profile :=
+      {view.entryState with block := target, instruction := 0}
+    have emptyHeader : (decodedHeader (language := sliceLanguage slice)
+        (lang := sliceLoweringLanguage slice) (graphBase (language := sliceLanguage slice) locals dst)
+        head).params = [] := by
+      exact congrArg (List.map fun p =>
+        (⟨p.1, BIR.register (language := sliceLanguage slice)
+          (graphBase (language := sliceLanguage slice) locals dst) p.2⟩ :
+          Sigma (MemoryPlace (sliceLanguage slice).operands.Ty))) headParams
+    have next := (registerBlock (ssa := ssa) (q := q) (targetFrame.symm ▸ targetGraph) headFound).2
+    have zero := registerEntryPC (language := sliceLanguage slice)
+      (static.header.2.1.symm ▸ targetGraph) prologueFound emptyParams
+    refine ⟨q, ?_, sourceBlock.symm ▸ retained, rfl, ?_⟩
+    · change view.StepOutcome view.entryState q false
+      refine ⟨[], _, ?_, fetched.2, ?_⟩
+      · have foundBody := congrArg (fun ops => some (ops.map
+            (decodeRegOp (graphBase (language := sliceLanguage slice) locals dst)))) body
+        exact fetched.1.trans foundBody
+      · refine ⟨zero, ?_⟩
+        change view.metaView.ControlStep view.entryState q
+          (lowerSSATerm (graphBase (language := sliceLanguage slice) locals dst) prologue.ending) false
+        rw [prologueEnd]
+        refine ⟨[], view.entryState, _, ?_, next, ?_, ?_⟩
+        · rfl
+        · exact (congrArg (List.map Sigma.fst) emptyHeader).symm
+        · exact emptyHeader.symm ▸ (show view.metaView.ParamOutcome [] [] q q false from
+            Memory.WriteParams.nil q)
+    · have same := (congrArg witness.entryRho sourceBlock).trans rho
+      apply Eq.mp (congrArg (fun env => InstructionPoint memory view.metaView
+        (SSA.baseOf (language := sliceLanguage slice) ssa memory.entry)
+        env memory.entryState q) same.symm)
+      rcases point with ⟨⟨frame, metadata, backing, sourceDetached, targetDetached,
+        sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes⟩, virtual⟩
+      refine ⟨⟨frame, metadata, ?_, sourceDetached, ?_, sourceUnique, targetUnique,
+        sourceUnaddressed, sharedRanges, sharedBytes⟩, virtual⟩
+      · intro root tracked
+        rcases backing root tracked with ⟨frame, live, initialized, moved, materialized,
+          zeroValues, bytes, addresses, nextId, ownership⟩
+        exact ⟨frame, live, initialized, moved, materialized, zeroValues, bytes, addresses,
+          nextId, ownership⟩
+      · intro root cls
+        obtain ⟨zero, address, fields⟩ := targetDetached root cls
+        exact ⟨zero, address, fields⟩
+
 end Fetch
 
 section Support
