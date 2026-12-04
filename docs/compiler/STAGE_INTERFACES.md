@@ -229,7 +229,7 @@ Step 6 uses this evidence to prove whole-program behavior refinement.
 excess attempt as `measured = limit + 1`. The work-limit fixture uses the
 registered producer and changes only the profile limit. This budget counts
 validator checks and traversed rows, including graph reachability, candidate
-comparisons in checked-add matching, and pairwise duplicate checks. The
+comparisons in checked-add matching, and key uniqueness checks. The
 checker computes the ordered read facts and their binding closures once per
 function. Block projections equal the sealed `incomingBindings` definition.
 Entry checks, edge slots, and edge captures all use that table. The registered
@@ -255,55 +255,49 @@ The controls plant a direct list traversal, a traversal reached through a
 wrapper in another module, and structural list equality.
 [Audit](../../scripts/checks/compiler/ssa_metering.lean)
 
-The default is 16,777,216 steps, 2.51 times the largest measured budget use
-(6,684,157 steps). The registered entry re-entry fixture accepts at 4,908 steps
-and reports the first excess attempt when limited to 4,907. Measurements use
-`LEAN_NUM_THREADS=4` in `nix develop`, with the cases and timing code from
-`scripts/proofs/ssa-cert-bench.sh 4`. The benchmark was run with only the
-fixture input definitions loaded after the fixture proof module exhausted its
-40 GiB virtual-memory limit. Compiled time includes candidate construction, formation, and
-validation. Checker time is a second validation of the emitted SSA through
-the producer checker.
+The default is 4,500,000 steps, 2.00 times the largest measured budget use
+of 2,249,920 steps. The registered entry re-entry fixture accepts at 4,382
+steps and reports the first excess attempt when limited to 4,381.
+Function-local operands reuse the resolved local and storage tables.
+Larger function tables and sets of unique keys use a binary path index with
+one charged step per visited bit. At most eight entries use the bounded
+list implementation.
+
+Measurements use `LEAN_NUM_THREADS=4` in `nix develop` with
+`scripts/proofs/ssa-cert-bench.sh 4`. Compiled time includes candidate
+construction, formation and validation. Checker time measures a separate
+validation of the emitted SSA.
 
 | Family | Size | Checker steps | Compiled time (ms) | Checker time (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| Functions, two diamonds and four live roots each | 4 functions | 225,997 | 125.5 | 92.4 |
-| Functions, two diamonds and four live roots each | 32 functions | 6,684,157 | 1,676.1 | 1,138.0 |
-| One CFG, chain | 4 blocks | 2,691 | 6.1 | 2.0 |
-| One CFG, chain | 32 blocks | 26,827 | 70.9 | 19.9 |
-| One CFG, chain | 64 blocks | 92,811 | 405.8 | 68.6 |
-| One function, two diamonds | 4 live roots | 40,531 | 30.9 | 15.2 |
-| One function, two diamonds | 32 live roots | 948,571 | 428.9 | 227.9 |
-| One function, 22 diamonds and four live roots | 68 blocks | 886,471 | 799.1 | 361.7 |
+| Functions, two diamonds and four live roots each | 4 functions | 180,911 | 114.8 | 76.1 |
+| Functions, two diamonds and four live roots each | 32 functions | 2,249,920 | 1,050.2 | 928.2 |
+| One CFG, chain | 4 blocks | 2,346 | 5.9 | 1.2 |
+| One CFG, chain | 32 blocks | 23,800 | 52.8 | 27.3 |
+| One CFG, chain | 64 blocks | 77,624 | 463.0 | 63.1 |
+| One function, two diamonds | 4 live roots | 35,409 | 40.6 | 24.2 |
+| One function, two diamonds | 32 live roots | 924,235 | 341.1 | 238.5 |
+| One function, 22 diamonds and four live roots | 68 blocks | 693,412 | 703.6 | 343.4 |
+| Registered destructure | fixture | 1,706 | 5.3 | 0.6 |
+| Registered residual adds | fixture | 2,404 | 6.5 | 1.3 |
+| Registered reconciled edge | fixture | 1,235 | 6.2 | 0.8 |
+| Registered entry re-entry | fixture | 4,382 | 6.8 | 1.6 |
 
-The chain adds empty jump blocks to a graph with one virtual live-in.
-The worklist uses one adjacency table per graph and projects its visited set
-in specification node order. The 68-block fixture reads the live roots in
-each diamond and carries them across its edges.
+The chain adds empty jump blocks to a graph with one virtual live-in. The
+68-block fixture reads the four live roots in each diamond and carries them
+across its edges.
 
-The `--kernel 1` cases measure kernel admission of a reflexivity proof of
-producer success, starting immediately before declaration admission. The
-smallest chain has two blocks.
-
-| Family | Kernel time at smallest size (ms) | Kernel time at size 8 (ms) |
-| --- | ---: | ---: |
-| Functions, two diamonds and four live roots each | 16,963.5 | Incomplete at 130 s |
-| One CFG, chain blocks | 440.5 | 3,133.3 |
-| One function, two diamonds, live roots | 18,374.4 | 76,390.5 |
-
-Before the add-shape metering change, the 64-block chain certificate took 47,280.8 ms in the kernel. Kernel timing
-for the 68-block, four-live-root case was incomplete after 120- and 240-second
-attempts. The compiled checker accepted that case in the table above.
-
-The registered runs below use the fixture inputs and the registry’s SSA entry
-point. Kernel time measures admission of the closed producer-success certificate.
-
-| Registered fixture | Checker steps | Compiled time (ms) | Checker time (ms) | Kernel time (ms) |
-| --- | ---: | ---: | ---: | ---: |
-| Destructure | 1,986 | 3.8 | 0.6 | 269.3 |
-| Residual adds | 2,833 | 6.6 | 2.2 | 454.5 |
-| Reconciled edge | 1,264 | 4.2 | 0.9 | 356.0 |
-| Entry re-entry | 4,908 | 9.0 | 3.5 | 1,250.8 |
+The 32-function benchmark used 480,361 steps at `1b28f92fe` and 6,684,157
+at `64ca89b95`. The latter charged 5,826,930 steps for identifier bytes. Of
+those, 3,265,548 came from association-list lookups, 1,628,968 from pairwise
+uniqueness comparisons, 520,448 from membership comparisons, 353,600 from
+checked-add matching, and 58,366 from other equality checks. Repeated
+function-table visits and pairwise occurrence comparisons grew faster than
+the function count. Caching locals and storage lowered the total to
+3,631,657 before key indexing lowered it to the current figure. The
+68-block case used 334,931, 886,471 and 693,412 steps at the same three
+revisions. Origin membership, checked-add candidate matching and repeated
+CFG scans still depend on the sizes of the lists they search.
 
 [Benchmark](../../scripts/proofs/ssa-cert-bench.sh)
 
