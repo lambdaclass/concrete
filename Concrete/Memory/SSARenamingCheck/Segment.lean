@@ -96,10 +96,12 @@ private def carryMetered (site : Occurrence) (classes : AList PlaceId StorageCla
   meteredFilterMapWith site (fun (root, _) =>
       if skip == some root then none else (env.rho root).map (root, ·))
     (fun (root, _) => do
-      EqualityWork.charge site (skip, some root)
-      if same : (skip == some root) = true then
+      let equal ← meteredBEq site skip (some root)
+      if hit : equal.val = true then
+        have same := equal.property.symm.trans hit
         return ⟨none, by simp [same]⟩
       else
+        have same : ¬(skip == some root) = true := fun eq => hit (equal.property.trans eq)
         let read ← meteredLookup site root env.bindings
         return ⟨read.val.map (root, ·), by simp [same, CheckEnv.rho, CheckEnv.lookup, read.property]⟩)
     classes
@@ -618,7 +620,12 @@ private def checkSupportedInstruction (site : Occurrence) :
         | _, _ => false)
       let eligible := plainAddOpcode opcode && addresses.isEmpty && signature
       if valid : eligible = true then
-        let overflow ← meteredAll site _ (fun _ => pure ⟨_, rfl⟩) checks
+        let overflow ← meteredAll site
+          (fun check => discharged check || (check.trap == .overflow && check.discriminator == 0))
+          (fun check => do
+            let zero ← meteredBEq site check.discriminator 0
+            return ⟨discharged check || (check.trap == .overflow && zero.val), by rw [zero.property]⟩)
+          checks
         return ⟨overflow.val, by
           have inactiveFalse := Bool.eq_false_iff.mpr h
           simp only [supportedInstruction, ← inactive.property, inactiveFalse, Bool.false_or]

@@ -185,6 +185,13 @@ def meteredEq [DecidableEq α] [EqualityWork α] (site : Occurrence) (a b : α) 
   EqualityWork.charge site b
   return inferInstance
 
+/-- Run the metered decision procedure and retain the Boolean equality equation. -/
+def meteredBEq [BEq α] [LawfulBEq α] [DecidableEq α] [EqualityWork α]
+    (site : Occurrence) (a b : α) : CheckM { result : Bool // result = (a == b) } := do
+  match ← meteredEq site a b with
+  | .isTrue same => return ⟨true, by simp [same]⟩
+  | .isFalse different => return ⟨false, by simp [beq_eq_false_iff_ne, different]⟩
+
 def requireEq [DecidableEq α] [EqualityWork α] (rule : RuleId) (site : Occurrence)
     (a b : α) : CheckM (PLift (a = b)) := do
   match ← meteredEq site a b with
