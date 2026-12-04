@@ -1,5 +1,5 @@
 import ConcreteChecks.SSARenaming.Registered
-import Concrete.Memory.SSARenamingCheck.Segment
+import Concrete.Memory.SSARenamingCheck.Program
 
 namespace ConcreteChecks.SSARenaming
 
@@ -130,6 +130,11 @@ private def reusedTrap : Output → Output :=
 
 example : checkBuilt residualInput reusedTrap =
     some (.error ⟨⟨``ResidualGuard, 1⟩, ⟨mainFn, ⟨1⟩, .trap⟩⟩) := by with_unfolding_all rfl
+
+example :
+    (checkRenaming residualInput (reusedTrap residualOutput) (producerWitness residualInput)).map (fun _ => ()) =
+      .error ⟨⟨``ResidualGuard, 1⟩, ⟨mainFn, ⟨1⟩, .trap⟩⟩ := by
+  with_unfolding_all rfl
 
 private def wrongTrapOrigin : Output → Output :=
   updateBlock ⟨3⟩ fun b => match b.ending with

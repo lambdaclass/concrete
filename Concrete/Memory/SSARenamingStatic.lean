@@ -1,3 +1,4 @@
+import Concrete.Memory.ReferenceSSAValidation
 import Concrete.Memory.SSARenaming
 
 namespace Concrete.Memory.SSARenaming

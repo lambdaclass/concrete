@@ -1,3 +1,4 @@
+import Concrete.Memory.SSARenamingCheck.Segment
 import Concrete.Memory.SSARenamingCheck.Operands
 
 namespace Concrete.Memory.SSARenamingCheck.Terminal
@@ -247,18 +248,39 @@ terminator pass, even when the segment ends in a residual continuation. -/
 theorem checkedBlock_of_segment_and_term
     {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile} {fn : FnId}
     {source : EarlyMemBlock slice} {witness : CheckWitness slice}
-    {locals graph head consumed suffix} {exit : SegmentExit slice}
+    {locals graph head consumed suffix origins} {exit : SegmentExit slice}
     (stored : AList.lookup ssa.functions fn = some (locals, graph) ∧
       graph.blocks.find? (fun b => some b.id == witness.toRenamingWitness.blockMap source.id) = some head)
+    (boundary : head.boundaryOrigins = source.boundaryOrigins ++ origins)
     (segment : SegmentRenames memory ssa fn source.id 0 (witness.toRenamingWitness.entryRho source.id)
-      source.body head [] head.body head.boundaryOrigins exit.env.rho exit.target consumed suffix)
+      source.body head [] head.body origins exit.env.rho exit.target consumed suffix)
     (offset : consumed.length = exit.offset)
+    (instructions : ∀ idx inst, source.body[idx]? = some inst → InstructionEvidence memory ssa fn source.id idx inst)
     (ending : TermRenames memory fn source.id graph witness.toRenamingWitness
       exit.env.rho (exit.target.body.drop exit.offset) source.ending exit.target.ending) :
     CheckedBlockRenames memory ssa fn source witness.toRenamingWitness := by
   have body := segmentEndBody segment (by simp)
   simp only [body, ← offset, List.drop_left] at ending
-  exact ⟨locals, graph, head, exit.env.rho, exit.target, consumed, suffix, stored, segment, ending⟩
+  exact ⟨locals, graph, head, exit.env.rho, exit.target, consumed, suffix, origins, stored, boundary, segment, ending, instructions⟩
+
+theorem _root_.Concrete.Memory.SSARenamingCheck.CheckedSegment.checkedBlock
+    {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile} {fn : FnId}
+    {source : EarlyMemBlock slice} {witness : CheckWitness slice} {sourceLocals sourceGraph locals graph}
+    (segment : CheckedSegment memory ssa fn source.id witness)
+    (sourceAt : AList.lookup memory.functions fn = some (sourceLocals, sourceGraph))
+    (targetAt : AList.lookup ssa.functions fn = some (locals, graph))
+    (found : sourceGraph.blocks.find? (·.id == source.id) = some source)
+    (ending : TermRenames memory fn source.id graph witness.toRenamingWitness segment.exit.env.rho
+      (segment.exit.target.body.drop segment.exit.offset) source.ending segment.exit.target.ending) :
+    CheckedBlockRenames memory ssa fn source witness.toRenamingWitness := by
+  obtain ⟨src, block, _, dst, head, _, _, srcAt, blockAt, dstAt, headAt, _, _, offset, boundary, renamed, evidence⟩ :=
+    segment.stored
+  have known : memory.graphAt fn = some sourceGraph := congrArg (Option.map Prod.snd) sourceAt
+  have sameSrc := Option.some.inj (known.symm.trans srcAt)
+  subst src
+  cases Option.some.inj (found.symm.trans blockAt)
+  cases Option.some.inj (targetAt.symm.trans dstAt)
+  exact checkedBlock_of_segment_and_term ⟨targetAt, headAt⟩ boundary renamed offset evidence ending
 
 private def checkPlaces (memory : EarlyMem slice profile) (site : Occurrence) :
     (params : List (Sigma (MemoryPlace EarlyTy))) →

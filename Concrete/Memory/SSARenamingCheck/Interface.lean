@@ -1,4 +1,4 @@
-import Concrete.Memory.SSARenamingPlacement
+import Concrete.Memory.SSARenaming
 import Concrete.Validation.Checker
 
 namespace Concrete.Memory.SSARenamingCheck
@@ -367,15 +367,59 @@ def EntryRenames (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile
     slots.map Prod.snd = List.map Sigma.fst head.params ∧ SlotsRead updated slots edge.arguments ∧
     witness.entryRho src.entry = envFromSlots slots head.params
 
+def ArgsChecked (memory : EarlyMem slice profile) (fn : FnId) {types : List EarlyTy}
+    (args : Args (MemoryRead EarlyTy (Lang slice).literal) types) : Prop :=
+  ∀ read ∈ typedArgs args, ReadChecked memory fn read.2
+
+def InstructionChecked (memory : EarlyMem slice profile) (fn : FnId) :
+    MemoryInst (EarlyLowering slice) → Prop
+  | .bind dst read | .assign dst read => PlaceChecked memory fn dst ∧ ReadChecked memory fn read
+  | .op dst _ args _ addresses =>
+    PlaceChecked memory fn dst ∧ ArgsChecked memory fn args ∧
+      (∀ address ∈ addresses, PlaceChecked memory fn address.2)
+  | .addWithOverflow _ dst flag lhs rhs =>
+    PlaceChecked memory fn dst ∧ PlaceChecked memory fn flag ∧
+      ReadChecked memory fn lhs ∧ ReadChecked memory fn rhs
+  | .beginLifetime root | .endLifetime root =>
+    (∃ ty, memory.rootType fn root = some ty) ∧
+      (memory.classAt fn root = some .materialized ∨ memory.classAt fn root = some .virtual)
+  | .destructure src bindings =>
+    PlaceChecked memory fn src ∧ (∀ binding ∈ bindings, PlaceChecked memory fn binding.2.2)
+  | .call callee dst reads _ =>
+    (∀ dest ∈ dst, PlaceChecked memory fn dest.2) ∧ CallResultChecked memory callee dst ∧
+      (∀ read ∈ reads, ReadChecked memory fn read.2)
+
+/-- The checker retains the target index of a residual add in its renaming
+witness and returns the ordered loads fetched immediately before it. -/
+inductive CheckedInstructionRenames (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+    (fn : FnId) (block : BlockId) (idx : Nat)
+    (inst : LocatedOp (MemoryInst (EarlyLowering slice))) : Prop where
+  | ordinary : StoredInstRenaming memory ssa fn block idx inst →
+      CheckedInstructionRenames memory ssa fn block idx inst
+  | residual {before after loads t dst sum flag lhs rhs targetBlock addIdx edge next param resume} :
+      InstRenames.ResidualAdd memory ssa fn block idx before after inst loads t dst sum flag lhs rhs
+        ⟨fn, targetBlock, .instruction addIdx⟩ edge next param resume →
+      StoredLoadPrefix ssa fn targetBlock addIdx loads
+        (.located inst.origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)) →
+      CheckedInstructionRenames memory ssa fn block idx inst
+
+/-- Static and stored-image evidence for a fetched source instruction. The
+ordinary and residual witnesses both refer to the actual target graph. -/
+def InstructionEvidence (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+    (fn : FnId) (block : BlockId) (idx : Nat) (inst : LocatedOp (MemoryInst (EarlyLowering slice))) : Prop :=
+  InstructionChecked memory fn inst.instruction ∧ CheckedInstructionRenames memory ssa fn block idx inst
+
 def CheckedBlockRenames (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (fn : FnId) (source : EarlyMemBlock slice)
     (witness : RenamingWitness EarlyTy (Lang slice).literal) : Prop :=
-  ∃ locals graph head env target consumed suffix,
+  ∃ locals graph head env target consumed suffix origins,
     (AList.lookup ssa.functions fn = some (locals, graph) ∧
       graph.blocks.find? (fun b => some b.id == witness.blockMap source.id) = some head) ∧
+    head.boundaryOrigins = source.boundaryOrigins ++ origins ∧
     SegmentRenames memory ssa fn source.id 0 (witness.entryRho source.id) source.body
-      head [] head.body head.boundaryOrigins env target consumed suffix ∧
-    TermRenames memory fn source.id graph witness env suffix source.ending target.ending
+      head [] head.body origins env target consumed suffix ∧
+    TermRenames memory fn source.id graph witness env suffix source.ending target.ending ∧
+    (∀ idx inst, source.body[idx]? = some inst → InstructionEvidence memory ssa fn source.id idx inst)
 
 abbrev CheckedProgramRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile) :=
   ProgramRenaming (language := sliceLanguage slice) memory ssa (CheckedBlockRenames memory ssa)

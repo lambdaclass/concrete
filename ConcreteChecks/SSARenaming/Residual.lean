@@ -353,6 +353,71 @@ private theorem explicitOverflowState :
       (flag.2.2.2.1.trans (flagTarget.2.2.2.1.symm.trans
         (loadValue_advance (m := rView.metaView) qn (overflowSlot 1)).symm))
 
+private theorem explicitOverflowRenaming :
+    InstRenames (language := L) explicitOverflowInput mainFn ⟨0⟩ 2 emptyRho
+      ⟨origin, .addWithOverflow .u8 (virtualByte 0) (overflowSlot 1) (literalByte 1) (literalByte 2)⟩
+      [.located origin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))]
+      [] (updateRho (updateRho emptyRho ⟨0⟩ (some ⟨u8, .value ⟨0⟩⟩)) ⟨1⟩
+        (some ⟨.scalar .bool, .value ⟨1⟩⟩)) := by
+  let output := (edge.run explicitOverflowInput).toOption.getD residualOutput
+  let sourceGraph := (explicitOverflowInput.functions[0]'(by decide)).2.2
+  let source := sourceGraph.blocks[0]'(by decide)
+  let graph := (output.functions[0]'(by with_unfolding_all decide)).2.2
+  let head := graph.blocks[1]'(by with_unfolding_all decide)
+  have built : edge.run explicitOverflowInput = .ok output := by with_unfolding_all rfl
+  obtain ⟨checked⟩ := buildSSA_renaming built
+  have renamed := checked.program.renamingOf mainFn sourceGraph rfl source (.head _)
+  rw [checked.witnessEq] at renamed
+  obtain ⟨locals, targetGraph, targetHead, _, _, _, _, _, found, _, segment, _, _⟩ := renamed
+  have equalRow : (locals, targetGraph) = ([], graph) :=
+    Option.some.inj (found.1.symm.trans (by with_unfolding_all rfl))
+  obtain ⟨localsEq, graphEq⟩ := Prod.mk.inj equalRow
+  subst locals targetGraph
+  have equalHead : targetHead = head := Option.some.inj (found.2.symm.trans (by with_unfolding_all rfl))
+  subst targetHead
+  have initial : (Concrete.Memory.SSARenamingCheck.producerWitness explicitOverflowInput mainFn).toRenamingWitness.entryRho
+      source.id = emptyRho := by with_unfolding_all rfl
+  rw [initial] at segment
+  generalize bodyEq : head.body = body at segment
+  cases segment with
+  | residual impossible _ _ _ =>
+    obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
+    cases incompatible
+  | ordinary first _ tail =>
+    cases first with
+    | beginMaterialized wrong => cases wrong
+    | beginVirtual _ =>
+      cases tail with
+      | residual impossible _ _ _ =>
+        obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
+        cases incompatible
+      | ordinary second _ tail =>
+        cases second with
+        | beginMaterialized wrong => cases wrong
+        | beginVirtual _ =>
+          cases tail with
+          | residual impossible _ _ _ =>
+            obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
+            cases incompatible
+          | ordinary add _ _ =>
+            cases add with
+            | addWithOverflow left right sum overflow disjoint =>
+              cases left.literalEnvironment
+              cases right.literalEnvironment
+              cases left.literalOperand
+              cases right.literalOperand
+              cases left.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)
+              cases right.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)
+              obtain ⟨sumReg, rfl, rfl⟩ := sum.virtualParts
+              obtain ⟨flagReg, rfl, rfl⟩ := overflow.virtualParts
+              have emitted : (some (.located origin (.addWithOverflow .u8
+                  (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))) : Option (SSAOp low)) =
+                  some (.located origin (.addWithOverflow .u8 (.reg sumReg) (.reg flagReg)
+                    (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))) :=
+                by with_unfolding_all exact congrArg (fun ops : Register.Body slice0 => ops[0]?) bodyEq
+              cases emitted
+              exact .addWithOverflow left right sum overflow disjoint
+
 /-- A target add with two SSA results simulates an existing source instruction
 whose sum and overflow destinations were already live. -/
 theorem explicitOverflowTick :
@@ -362,13 +427,7 @@ theorem explicitOverflowTick :
     have fetched := (viewOutcome (rv := rView) (q := rHead) (n := rGuard₁) (mode := false)
       (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mp ((rAdd₁ _ _).mpr ⟨rfl, rfl⟩)
     exact fetched
-  have rename : InstRenames (language := L) explicitOverflowInput mainFn ⟨0⟩ 2 emptyRho
-      ⟨origin, .addWithOverflow .u8 (virtualByte 0) (overflowSlot 1) (literalByte 1) (literalByte 2)⟩
-      [.located origin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))]
-      [] (updateRho (updateRho emptyRho ⟨0⟩ (some ⟨u8, .value ⟨0⟩⟩)) ⟨1⟩
-        (some ⟨.scalar .bool, .value ⟨1⟩⟩)) :=
-    .addWithOverflow .literal .literal .virtual .virtual (by change (0 : Nat) ≠ 1; decide)
-  obtain ⟨_, p, sourceStep, related⟩ := addWithOverflow_step rename rfl explicitOverflowState step
+  obtain ⟨_, p, sourceStep, related⟩ := addWithOverflow_step explicitOverflowRenaming rfl explicitOverflowState step
   refine ⟨p, ?_, related⟩
   with_unfolding_all exact ⟨_, rfl, sourceStep⟩
 
@@ -435,7 +494,8 @@ theorem residualTrueEdge :
     with_unfolding_all
       apply (viewOutcome (rv := trapView) (q := trapGuard) (n := trapEnd) (mode := false) rfl rfl).mpr
       exact ⟨rfl, bool true, trapGuard, true, rfl, rfl, [], trapGuard, _, rfl, rfl, rfl, .nil _⟩
-  have traced := (firstRenamesWith 255 2 true).step trapState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ add branch
+  obtain ⟨_, _, _, _, rename⟩ := initializedTrapRenaming
+  have traced := rename.step trapState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ add branch
   refine ⟨?_, by with_unfolding_all rfl, trapSourceReachable, rfl, rfl, add, branch, ?_⟩
   · letI := L.typeDecidableEq
     exact (Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel)
@@ -561,11 +621,67 @@ private def loadedSource : State :=
 private def loadedOnce : State := (defineVirtual loadedSource 2 (byte 130)).advance
 private def loadedTwice : State := (defineVirtual loadedOnce 3 (byte 130)).advance
 
-private theorem loadedPrefix : StoredLoadPrefix loadedTrapOutput mainFn ⟨0⟩ 5 loadedOperands loadedAdd :=
-  by
-    let graph := (loadedTrapOutput.functions[0]'(by with_unfolding_all decide)).2.2
-    let body := graph.blocks[1]'(by with_unfolding_all decide)
-    with_unfolding_all exact ⟨⟨[(⟨0⟩, u8), (⟨1⟩, u8)], graph, body, rfl, rfl, ⟨by decide, rfl⟩, rfl⟩⟩
+private theorem loadedPrefix : StoredLoadPrefix loadedTrapOutput mainFn ⟨0⟩ 5 loadedOperands loadedAdd := by
+  let sourceGraph := (loadedTrapInput.functions[0]'(by decide)).2.2
+  let source := sourceGraph.blocks[0]'(by decide)
+  have evidence := buildSSA_instruction loadedTrapBuilt (fn := mainFn) (graph := sourceGraph)
+    (block := source) (idx := 3) (inst := ⟨origin, loadedTrapAdd⟩) rfl (.head _) rfl
+  cases evidence.2 with
+  | ordinary stored =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, rename, _⟩ := stored
+    cases rename with
+    | operation plain _ _ => exact (plain ⟨_, .head _, rfl, rfl⟩).elim
+  | residual rename checkedLoads =>
+    obtain ⟨_, _, _, _, _, shape, left, right, split⟩ := rename.operands
+    cases shape
+    have count : _ := congrArg List.length split
+    obtain ⟨_, leftOps, _, _⟩ := left.materializedCopyLoad
+    obtain ⟨_, rightOps, _, _⟩ := right.materializedCopyLoad
+    rw [leftOps, rightOps] at count
+    obtain ⟨locals, graph, block, targetIndex, lookup, _, found, member, id, slot, last, fetched, _, _, paired⟩ :=
+      rename.guard.stored
+    let actualGraph := (loadedTrapOutput.functions[0]'(by with_unfolding_all decide)).2.2
+    let guardBlock := actualGraph.blocks[1]'(by with_unfolding_all decide)
+    have sameRow : (locals, graph) = ([(⟨0⟩, u8), (⟨1⟩, u8)], actualGraph) :=
+      Option.some.inj (lookup.symm.trans (by with_unfolding_all rfl))
+    obtain ⟨localEq, graphEq⟩ := Prod.mk.inj sameRow
+    subst locals graph
+    have possibilities : block ∈ [actualGraph.blocks[0]'(by with_unfolding_all decide), guardBlock,
+        actualGraph.blocks[2]'(by with_unfolding_all decide), actualGraph.blocks[3]'(by with_unfolding_all decide)] := by
+      with_unfolding_all exact member
+    have sameBlock : block = guardBlock := by
+      rcases List.mem_cons.mp possibilities with rfl | tail
+      · with_unfolding_all cases fetched
+      rcases List.mem_cons.mp tail with same | tail
+      · exact same
+      rcases List.mem_cons.mp tail with rfl | lastBlock
+      · with_unfolding_all cases fetched
+      · cases List.mem_singleton.mp lastBlock
+        cases targetIndex with
+        | zero => with_unfolding_all cases fetched
+        | succ idx => cases idx <;> with_unfolding_all cases fetched
+    subst block
+    have sameIndex : targetIndex = 5 := by
+      have length : guardBlock.body.length = 6 := by with_unfolding_all rfl
+      have indexed : targetIndex + 1 = 6 := last.trans length
+      omega
+    subst targetIndex
+    have targetBlock : _ = (⟨0⟩ : BlockId) := id.symm.trans (by with_unfolding_all rfl)
+    have targetSlot := OccurrenceSlot.instruction.inj slot
+    subst_vars
+    obtain ⟨_, _, storedBlock, rowAt, blockAt, interval, operation⟩ := checkedLoads.stored
+    have eqRow := Option.some.inj (lookup.symm.trans rowAt)
+    cases eqRow
+    have eqBlock := Option.some.inj (found.symm.trans blockAt)
+    subst storedBlock
+    have len := count.trans (show _ = 2 from rfl)
+    unfold ResidualLoadInterval at interval
+    rw [len] at interval
+    have loadsEq := interval.2.symm
+    have expected : guardBlock.body[5]? = some loadedAdd := by with_unfolding_all rfl
+    have addEq := Option.some.inj (operation.symm.trans expected)
+    rw [loadsEq, addEq] at checkedLoads
+    with_unfolding_all exact checkedLoads
 
 private theorem loadedBacking : InstructionBacking loadedTrapInput loadedTrapView.metaView loadedSource loadedSource := by
   refine ⟨rfl, buildSSA_placementMetadata loadedTrapBuilt, ?_, ?_, ?_, by decide, by decide, ⟨rfl, nofun⟩, rfl, rfl⟩
@@ -734,33 +850,93 @@ private theorem mixedLoadedRenaming :
       InstRenames.ResidualAdd mixedLoadedInput mixedLoadedOutput mainFn ⟨0⟩ 6 mixedLoadedEnv mixedLoadedEnv
         ⟨origin, mixedLoadedAdd⟩ loads .u8 (bytePlace 0) sum flag lhs rhs occurrence edge next param resume ∧
       occurrence = ⟨mainFn, ⟨0⟩, .instruction (4 + loads.length)⟩ := by
-  let lead := mixedTargetBlock.body.take 4
-  let extras := mixedTargetGraph.blocks.toList.drop 2
-  let segment : Register.LoweredSegment slice0 :=
-    ⟨mixedTargetBlock.body.drop 4, mixedTargetBlock.ending, [], extras, 9, 3⟩
-  have lowered : Register.lowerInsts ((AList.lookup mixedLoadedInput.storage mainFn).getD [])
-      mixedLoadedGraph (Register.computeBlockPlans mixedLoadedGraph).1 mainFn ⟨0⟩ 6
-      mixedLoadedEnv (mixedLoadedBlock.body.drop 6) mixedLoadedBlock.ending 2 1 = .ok segment :=
-    by with_unfolding_all rfl
-  have bounded : Register.Env.Below (slice := slice0) mixedLoadedEnv 2 := by
-    intro root ty reg binding
-    change (if root = ⟨3⟩ then some (⟨.scalar .bool, .value ⟨1⟩⟩ : Sigma (SSARead EarlyTy low.literal))
-      else if root = ⟨2⟩ then some ⟨u8, .value ⟨0⟩⟩ else none) = _ at binding
-    split at binding
-    · cases binding
-      decide
-    · split at binding
-      · cases binding
-        decide
-      · cases binding
-  with_unfolding_all
-    obtain ⟨loads, lhs, rhs, sum, flag, occurrence, edge, next, param, resume, rename, location⟩ :=
-      buildSSA_residualRenamingAt mixedLoadedBuilt
-        (graph := mixedLoadedGraph) (block := mixedLoadedBlock) (offset := 6)
-        (guard := mixedTargetBlock) (prelude := lead) (t := .u8)
-        rfl (.head _) rfl ⟨_, .head _, rfl, rfl⟩ lowered bounded rfl rfl rfl rfl
-        (fun _ member => List.mem_of_mem_drop member)
-    exact ⟨loads, lhs, rhs, sum, flag, occurrence, edge, next, param, resume, rename, location⟩
+  obtain ⟨checked⟩ := buildSSA_renaming mixedLoadedBuilt
+  have renamed := checked.program.renamingOf mainFn mixedLoadedGraph rfl mixedLoadedBlock (.head _)
+  rw [checked.witnessEq] at renamed
+  obtain ⟨locals, graph, head, _, _, _, _, _, found, _, segment, _, _⟩ := renamed
+  have sameGraph : (locals, graph) = ([(⟨0⟩, u8), (⟨1⟩, u8)], mixedTargetGraph) :=
+    Option.some.inj (found.1.symm.trans (by with_unfolding_all rfl))
+  cases sameGraph
+  have sameHead : head = mixedTargetBlock := Option.some.inj (found.2.symm.trans (by with_unfolding_all rfl))
+  subst head
+  have initial : (Concrete.Memory.SSARenamingCheck.producerWitness mixedLoadedInput mainFn).toRenamingWitness.entryRho
+      mixedLoadedBlock.id = emptyRho := by with_unfolding_all rfl
+  rw [initial] at segment
+  generalize bodyEq : mixedTargetBlock.body = body at segment
+  cases segment with
+  | residual impossible _ _ _ =>
+    obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
+    cases incompatible
+  | ordinary inst0 _ tail0 =>
+    cases inst0 with
+    | beginVirtual wrong => cases wrong
+    | beginMaterialized _ =>
+      cases tail0 with
+      | residual impossible _ _ _ =>
+        obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
+        cases incompatible
+      | ordinary inst1 _ tail1 =>
+        cases inst1 with
+        | beginVirtual wrong => cases wrong
+        | beginMaterialized _ =>
+          cases tail1 with
+          | residual impossible _ _ _ =>
+            obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
+            cases incompatible
+          | ordinary inst2 _ tail2 =>
+            cases inst2 with
+            | bind read dest =>
+              cases read.literalEnvironment
+              cases read.literalOperand
+              cases read.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)
+              obtain ⟨rfl, rfl, rfl⟩ := dest.materializedParts
+              cases tail2 with
+              | residual impossible _ _ _ =>
+                obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
+                cases incompatible
+              | ordinary inst3 _ tail3 =>
+                cases inst3 with
+                | beginMaterialized wrong => cases wrong
+                | beginVirtual _ =>
+                  cases tail3 with
+                  | residual impossible _ _ _ =>
+                    obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
+                    cases incompatible
+                  | ordinary inst4 _ tail4 =>
+                    cases inst4 with
+                    | beginMaterialized wrong => cases wrong
+                    | beginVirtual _ =>
+                      cases tail4 with
+                      | residual impossible _ _ _ =>
+                        obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
+                        cases incompatible
+                      | ordinary inst5 _ tail5 =>
+                        cases inst5 with
+                        | addWithOverflow left right sum flag _ =>
+                          cases left.literalEnvironment
+                          cases right.literalEnvironment
+                          cases left.literalOperand
+                          cases right.literalOperand
+                          cases left.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)
+                          cases right.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)
+                          obtain ⟨sumReg, rfl, rfl⟩ := sum.virtualParts
+                          obtain ⟨flagReg, rfl, rfl⟩ := flag.virtualParts
+                          have emitted : (some (.located origin (.addWithOverflow .u8
+                              (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[127]⟩) (.literal ⟨[2]⟩))) : Option (SSAOp low)) =
+                              some (.located origin (.addWithOverflow .u8
+                                (.reg sumReg) (.reg flagReg) (.literal ⟨[127]⟩) (.literal ⟨[2]⟩))) :=
+                            by with_unfolding_all exact congrArg (fun ops : Register.Body slice0 => ops[3]?) bodyEq
+                          cases emitted
+                          cases tail5 with
+                          | ordinary notResidual _ _ =>
+                            cases notResidual with
+                            | operation plain _ _ => exact (plain ⟨_, .head _, rfl, rfl⟩).elim
+                          | residual add _ _ _ =>
+                            obtain ⟨_, _, _, _, _, shape, left, right, _⟩ := add.operands
+                            cases shape
+                            obtain ⟨_, _, _, rfl⟩ := left.materializedCopyLoad
+                            cases right.virtualCopyEnvironment
+                            exact ⟨_, _, _, _, _, _, _, _, _, _, add, by with_unfolding_all rfl⟩
 
 /-- The registered producer places a materialized load between a virtual
 register definition and the checked add. At the add the right operand still

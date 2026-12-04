@@ -4,7 +4,9 @@ import Concrete.Memory.Lowering
 import ConcreteSpec.Proofs.Scalar
 
 -- Step 6 obligations
--- Consume buildSSA_simStatic in the ports of ProgRel.liftStep and ssaRenaming_refines.
+-- Use buildSSA_renaming, from checkRenaming_sound, for CheckedProgramRenaming,
+-- EntryRenames and StaticFacts. Combine buildSSA_simStatic with the source
+-- handoff in the ports of ProgRel.liftStep and ssaRenaming_refines.
 -- Retire destructureRefines, residualRefines and edgeRefines once the general
 -- refinement theorem discharges their registered fixture obligations.
 -- Establish InstructionPoint at function entry and preserve it across every
@@ -37,12 +39,14 @@ import ConcreteSpec.Proofs.Scalar
 -- to relate `Memory.ParamOutcome caller.destination.toList values restored next exhausting`
 -- on the two restored caller states and reestablish InstructionPoint there,
 -- including an empty destination list when the result is discarded.
--- Consume CheckedSegment.stored for SegmentRenames and InstructionEvidence.
+-- Take SegmentRenames and TermRenames from the checked block of
+-- ProgramRenaming.renamingOf and use CheckedRenaming.instruction to obtain
+-- InstructionEvidence at the fetched source instruction.
 -- The ordinary cases carry StoredInstRenaming and its freshness; use
 -- transferParts, checkedParts, operationParts and callParts to obtain
 -- StoredLoadPrefix at the checked target indices. The split case carries
 -- InstRenames.ResidualAdd and StoredLoadPrefix at the checked target index
--- through CheckedSegment.instruction. Use the indexed renaming directly with
+-- from that evidence. Use the indexed renaming directly with
 -- ResidualAddEntry.ofOperandAgreement.
 -- Resume at the checked continuation after its leading materialized assignment,
 -- when present, and use the segment's ending cursor to start the terminator.
@@ -685,29 +689,6 @@ theorem InstRenames.ResidualAdd.fetchLoads
   refine ⟨_, addIdx, slot, interval.1, body, ?_⟩
   intro i inside
   rw [List.getElem?_map, interval.fetch inside, SSA.baseOf_of_lookup lookup]
-
-/-- The ordered synthetic loads immediately preceding a fetched instruction.
-This is shared by ordinary and residual lowering. -/
-structure StoredLoadPrefix {slice : Slice}
-    (ssa : SSA (sliceLoweringLanguage slice) profile)
-    (fn : FnId) (block : BlockId) (addIdx : Nat)
-    (loads : List (SSAOp (sliceLoweringLanguage slice))) (op : SSAOp (sliceLoweringLanguage slice)) : Prop where
-  stored : ∃ locals graph image,
-    AList.lookup ssa.functions fn = some (locals, graph) ∧
-    graph.blocks.find? (·.id == block) = some image ∧
-    ResidualLoadInterval image.body loads addIdx ∧ image.body[addIdx]? = some op
-
-theorem InstRenames.ResidualAdd.storedLoadPrefix
-    {source : Memory (sliceLoweringLanguage slice) profile} {ssa : SSA (sliceLoweringLanguage slice) profile}
-    {fn block idx before afterReads inst loads t dst sum flag lhs rhs targetBlock addIdx edge next param resume}
-    (rename : InstRenames.ResidualAdd source ssa fn block idx before afterReads inst loads
-      t dst sum flag lhs rhs ⟨fn, targetBlock, .instruction addIdx⟩ edge next param resume) :
-    StoredLoadPrefix ssa fn targetBlock addIdx loads
-      (.located inst.origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)) := by
-  obtain ⟨locals, graph, stored, actual, lookup, _, found, _, _, slot, _, fetched, _, _, _⟩ := rename.guard.stored
-  cases OccurrenceSlot.instruction.inj slot
-  exact ⟨⟨locals, graph, stored, lookup, found,
-    rename.loadInterval locals graph stored _ (rename.guard.function.symm ▸ lookup) found slot, fetched⟩⟩
 
 private theorem StoredLoadPrefix.loadStep
     {ssa : SSA (sliceLoweringLanguage slice) profile} {fn block addIdx loads op}

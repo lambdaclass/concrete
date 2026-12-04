@@ -210,14 +210,55 @@ Step 2 seals the `buildSSA` resource refusal clause. It requires
 `Profile.maxSSAWork` revision 1, the profile limit and a measurement above
 that limit. The outcome is `.incomplete`, exit 2.
 
-The unsealed counting fixture charges one step per stored function,
-block (including its terminator) and instruction. At the fixture's
-registered `buildSSA.run`, `registered_work_resource_iff` proves that
-the exact resource refusal occurs if and only if the count exceeds the
-profile limit. Its `measured` is limit + 1, the first excess attempt.
-The step-2 reference producer runs without a work budget. Production
-enforcement begins with the step-5 checker.
-[Refusal clause](../../Concrete/Interfaces/Pipeline.lean) · [Fixture equivalence](../../ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean) · [Stage failure outcomes](../../Concrete/Interfaces/Carriers.lean)
+The reference producer runs the renaming checker on its emitted SSA using
+entry witnesses from its allocation plans. A successful `checkRenaming`
+supplies `StaticFacts`, `ProgramRenaming` for the checked blocks, and the
+checked prologue for each source function. The block evidence covers
+preserved boundary origins, instruction segments, terminators and edges.
+The checker checks source and target block IDs once per function and
+threads a duplicate-free list of overflow trap blocks through its walk.
+Step 6 uses this evidence to prove whole-program behavior refinement.
+[Checker and soundness](../../Concrete/Memory/SSARenamingCheck/Program.lean) · [Producer connection](../../Concrete/Memory/ReferenceSSAValidation.lean)
+
+`buildSSA` spends `Profile.maxSSAWork` on the checker and reports the first
+excess attempt as `measured = limit + 1`. The work-limit fixture uses the
+registered producer and changes only the profile limit. This budget counts
+validator checks and traversed rows. Candidate construction and register
+formation run before renaming validation.
+[Refusal clause](../../Concrete/Interfaces/Pipeline.lean) · [Registered budget control](../../ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean)
+
+The default is 131,072 steps, 2.69 times the largest measured budget use.
+The registered destructure, residual, reconciled-edge and entry re-entry
+fixtures used 82, 151, 78 and 226 steps respectively. The following
+measurements use `LEAN_NUM_THREADS=4` and
+`bash scripts/proofs/ssa-cert-bench.sh 4` inside `nix develop`.
+Compiled time includes the reference producer and its validation. The
+single-CFG family adds a chain of empty jump blocks to a graph with
+one virtual live-in. The other families use diamonds with residual adds.
+
+| Family | Size | Checker steps | Compiled time (ms) |
+| --- | ---: | ---: | ---: |
+| Functions, two diamonds and four live roots each | 4 | 6,084 | 136.4 |
+| Functions, two diamonds and four live roots each | 32 | 48,644 | 1,689.7 |
+| One CFG, chain blocks | 4 | 271 | 5.9 |
+| One CFG, chain blocks | 32 | 1,335 | 3,738.0 |
+| One function, two diamonds, live roots | 4 | 1,524 | 34.1 |
+| One function, two diamonds, live roots | 32 | 14,628 | 376.8 |
+
+For a kernel comparison on the registered fixtures, the same Lean
+declaration checked producer success against the previous formation and
+static checks, then against the composed checker. Times are milliseconds.
+
+| Registered fixture | Previous checks | Composed checker |
+| --- | ---: | ---: |
+| Destructure | 44.4 | 77.1 |
+| Residual adds | 75.3 | 138.3 |
+| Reconciled edge | 38.8 | 67.8 |
+| Entry re-entry | 102.8 | 200.0 |
+
+The chain grows faster in runtime than in checker steps. Both lowering and
+edge validation use the source graph's incoming-binding analysis.
+[Benchmark](../../scripts/proofs/ssa-cert-bench.sh) · [Live-in analysis](../../Concrete/Interfaces/Contracts.lean)
 
 The reference producer runs `Memory.SSAResidualChecksSupported` across
 all stored blocks. A residual check is supported only on a plain add with same-width integer
@@ -367,6 +408,7 @@ The trusted base for the frozen interfaces contains the following obligations.
 
 | Premise | Scope |
 | --- | --- |
+| Memory → SSA behavior refinement | The checker supplies static and renaming evidence. R-0743 step 6 proves that this evidence gives execution refinement, including the bridge from MIR → Memory. |
 | `P_print` | If the originating BIR program is `ProgramSafe`, behaviors of the exact rendered bytes of both LLVM modules (component and launcher) under the fixed opaque `llvmBehaviors` interpretation refine it. |
 
 The revised D5 asks for a reachable whole-program witness and a rejected

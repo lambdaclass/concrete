@@ -1,6 +1,6 @@
 import ConcreteChecks.SSARenaming.Registered
 import Concrete.Memory.SSARenamingCheck.Segment
-import Concrete.Memory.SSARenamingCheck.Terminator
+import Concrete.Memory.SSARenamingCheck.Program
 import ConcreteChecks.StageInterfaces.Memory.EntryReentryTerminating
 
 namespace ConcreteChecks.SSARenaming.TerminatorChecker
@@ -170,6 +170,14 @@ example : checkBuilt carriedIncoming = some (.ok ()) := by with_unfolding_all rf
 
 example : checkBuilt virtualEdge wrongReturn =
     some (.error ⟨⟨``TermRenames, 2⟩, ⟨mainFn, ⟨0⟩, .instruction 0⟩⟩) := by with_unfolding_all rfl
+
+example :
+    (match edge.run virtualEdge with
+    | .error _ => none
+    | .ok output =>
+      some ((checkRenaming virtualEdge (wrongReturn output) (producerWitness virtualEdge)).map (fun _ => ()))) =
+      some (.error ⟨⟨``TermRenames, 2⟩, ⟨mainFn, ⟨0⟩, .instruction 0⟩⟩) := by
+  with_unfolding_all rfl
 
 example : checkBuilt virtualEdge wrongParameter =
     some (.error ⟨⟨``SlotsRead, 1⟩, ⟨helper, ⟨3⟩, .boundary 0⟩⟩) := by with_unfolding_all rfl

@@ -108,10 +108,6 @@ def checkRead (memory : EarlyMem slice profile) (site : Occurrence) (operandSite
   | .copy place => checkPlaceRead memory site operandSite env place .copy body
   | .move place => checkPlaceRead memory site operandSite env place .move body
 
-def ArgsChecked (memory : EarlyMem slice profile) (fn : FnId) {types : List EarlyTy}
-    (args : Args (SourceRead slice) types) : Prop :=
-  ∀ read ∈ typedArgs args, ReadChecked memory fn read.2
-
 structure CheckedArgs (memory : EarlyMem slice profile) (site : Occurrence) (operandSite : Nat → CFGSite)
     (index : Nat) (env : CheckEnv slice) {types : List EarlyTy} (args : Args (SourceRead slice) types)
     (body : Body slice) where

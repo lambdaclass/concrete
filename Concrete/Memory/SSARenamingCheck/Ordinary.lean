@@ -1,5 +1,4 @@
 import Concrete.Memory.SSARenamingCheck.Operands
-import Concrete.Memory.SSARenamingResidual
 
 namespace Concrete.Memory.SSARenamingCheck
 
@@ -7,24 +6,6 @@ open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 open ReferenceSSA ReferenceSSA.Register SSARenaming
 
 variable {slice : Slice} {profile : Profile}
-
-def InstructionChecked (memory : EarlyMem slice profile) (fn : FnId) :
-    MemoryInst (EarlyLowering slice) → Prop
-  | .bind dst read | .assign dst read => PlaceChecked memory fn dst ∧ ReadChecked memory fn read
-  | .op dst _ args _ addresses =>
-    PlaceChecked memory fn dst ∧ ArgsChecked memory fn args ∧
-      (∀ address ∈ addresses, PlaceChecked memory fn address.2)
-  | .addWithOverflow _ dst flag lhs rhs =>
-    PlaceChecked memory fn dst ∧ PlaceChecked memory fn flag ∧
-      ReadChecked memory fn lhs ∧ ReadChecked memory fn rhs
-  | .beginLifetime root | .endLifetime root =>
-    (∃ ty, memory.rootType fn root = some ty) ∧
-      (memory.classAt fn root = some .materialized ∨ memory.classAt fn root = some .virtual)
-  | .destructure src bindings =>
-    PlaceChecked memory fn src ∧ (∀ binding ∈ bindings, PlaceChecked memory fn binding.2.2)
-  | .call callee dst reads _ =>
-    (∀ dest ∈ dst, PlaceChecked memory fn dest.2) ∧ CallResultChecked memory callee dst ∧
-      (∀ read ∈ reads, ReadChecked memory fn read.2)
 
 private def readRegister (binding : TypedRead slice) : Option Nat :=
   match binding.2 with

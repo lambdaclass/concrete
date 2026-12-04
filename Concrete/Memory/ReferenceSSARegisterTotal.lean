@@ -1,4 +1,4 @@
-import Concrete.Memory.ReferenceSSA
+import Concrete.Memory.ReferenceSSALowering
 import Concrete.Memory.Lowering
 
 namespace Concrete.Memory.ReferenceSSA.Register

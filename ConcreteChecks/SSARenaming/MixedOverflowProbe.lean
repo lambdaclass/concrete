@@ -164,34 +164,55 @@ private theorem mixedRenaming : ∃ after,
     InstRenames (language := L) input mainFn ⟨0⟩ 2 emptyRho
       ⟨origin, sourceAdd⟩ [.located origin targetAdd] [] after ∧
     Register.Env.AvoidsDefs (slice := slice0) emptyRho [.located origin targetAdd] := by
-  let segment : Register.LoweredSegment slice0 :=
-    ⟨outputBlock.body.drop 1, outputBlock.ending, [], [], 2, 1⟩
-  have lowered : Register.lowerInsts ((AList.lookup input.storage mainFn).getD []) inputGraph
-      (Register.computeBlockPlans inputGraph).1 mainFn ⟨0⟩ 2 emptyRho
-      (inputBlock.body.drop 2) inputBlock.ending 0 1 = .ok segment := by with_unfolding_all rfl
-  have form : ∀ sum flag lhs rhs,
-      (RegOp.located origin (.addWithOverflow .u8 sum flag lhs rhs) : SSAOp low) ∈ segment.body →
-      SharedDestinationsDisjoint sum flag := by
-    intro sum overflow lhs rhs member
-    change _ ∈ ([.located origin targetAdd,
-      .synthetic (.returnVal mainFn ⟨0⟩) (.load .copy (⟨1⟩ : SSAValue EarlyTy u8) (bytePlace 0).logical)] :
-        List (SSAOp low)) at member
-    rcases List.mem_cons.mp member with eq | member
-    · cases eq
-      trivial
-    · cases List.mem_singleton.mp member
-  obtain ⟨ops, tail, after, rename, emitted, avoids⟩ :=
-    lowerChecked_renames (memory := input) (l := literalByte 1) (r := literalByte 2)
-      lowered (by intro _ _ _ h; cases h) form
-  cases rename with
-  | addWithOverflow left right sum overflow disjoint =>
-    rcases left.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩) with rfl
-    rcases right.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩) with rfl
-    have head := (List.cons.inj emitted).1
-    cases head
-    cases left.literalEnvironment
-    cases right.literalEnvironment
-    exact ⟨_, .addWithOverflow left right sum overflow disjoint, avoids⟩
+  obtain ⟨checked⟩ := buildSSA_renaming mixedOverflowBuilt
+  have renamed := checked.program.renamingOf mainFn inputGraph rfl inputBlock (.head _)
+  rw [checked.witnessEq] at renamed
+  obtain ⟨locals, graph, head, _, _, _, _, _, found, _, segment, _, _⟩ := renamed
+  have sameGraph : (locals, graph) = ([(⟨0⟩, u8)], outputGraph) :=
+    Option.some.inj (found.1.symm.trans rfl)
+  cases sameGraph
+  have sameHead : head = outputBlock := Option.some.inj (found.2.symm.trans (by with_unfolding_all rfl))
+  subst head
+  have initial : (Concrete.Memory.SSARenamingCheck.producerWitness input mainFn).toRenamingWitness.entryRho
+      inputBlock.id = emptyRho := by with_unfolding_all rfl
+  rw [initial] at segment
+  generalize bodyEq : outputBlock.body = body at segment
+  cases segment with
+  | residual impossible _ _ _ =>
+    obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
+    cases incompatible
+  | ordinary start _ tail =>
+    cases start with
+    | beginVirtual wrong => cases wrong
+    | beginMaterialized _ =>
+      cases tail with
+      | residual impossible _ _ _ =>
+        obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
+        cases incompatible
+      | ordinary startFlag _ tail =>
+        cases startFlag with
+        | beginMaterialized wrong => cases wrong
+        | beginVirtual _ =>
+          cases tail with
+          | residual impossible _ _ _ =>
+            obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
+            cases incompatible
+          | ordinary add fresh _ =>
+            cases add with
+            | addWithOverflow left right sum overflow disjoint =>
+              cases left.literalEnvironment
+              cases right.literalEnvironment
+              cases left.literalOperand
+              cases right.literalOperand
+              cases left.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)
+              cases right.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)
+              rename_i actualFlag afterSum actualSum _ _
+              have emitted := congrArg (fun ops : Register.Body slice0 => ops[1]?) bodyEq
+              change (some (.located origin targetAdd) : Option (SSAOp low)) =
+                some (.located origin (.addWithOverflow .u8 actualSum actualFlag
+                  (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))) at emitted
+              cases emitted
+              exact ⟨_, .addWithOverflow left right sum overflow disjoint, fresh⟩
 
 /-- The registered mixed-storage output reaches the checked add, and the
 local simulation matches its materialized sum and virtual overflow flag. -/

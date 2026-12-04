@@ -1,0 +1,104 @@
+import Lean
+import Concrete.Memory.ReferenceSSA
+import Concrete.Profile
+import Concrete.Memory.Lowering
+
+namespace Concrete.Validation.SSACertBench
+
+open Lean ConcreteSpec.Core ConcreteSpec.StageInterface Concrete.Interfaces
+open Concrete.Memory.ReferenceSSA Concrete.Memory.ReferenceSSA.Register
+open Concrete.Memory.SSARenamingCheck
+
+private abbrev L := EarlyLowering slice0
+private abbrev ty := EarlyTy.scalar (.int .u8)
+private abbrev benchProfile : Profile := ⟨.lcb, .x86_64Linux, 0, 4096, Profile.defaultMaxSSAWork⟩
+
+private def fixture (functions diamonds width : Nat) : Option (EarlyMem slice0 benchProfile) := do
+  let base := Concrete.Memory.bindReturnControl slice0
+  let (_, _, graph) ← base.functions[0]?
+  let block ← graph.blocks[0]?
+  let op ← block.body[0]?
+  let origin := op.origin
+  let second := {origin with operation := ⟨origin.operation.id + 1⟩}
+  let entries := (List.range functions).map fun i =>
+    let fn := if i == 0 then base.entry else {base.entry with name := ⟨s!"bench{i}"⟩}
+    -- Distinct roots and blocks prevent conversion-cache reuse of identical function terms.
+    let root := fun (slot : Nat) => (⟨i * (width + 2) + slot⟩ : PlaceId)
+    let physical : MemoryPlace EarlyTy ty := ⟨⟨root width, []⟩, .materialized⟩
+    let virtual := fun (slot : Nat) => (⟨⟨root slot, []⟩, .virtual⟩ : MemoryPlace EarlyTy ty)
+    let flag : MemoryPlace EarlyTy (.scalar .bool) := ⟨⟨root (width + 1), []⟩, .virtual⟩
+    let branchAdd : MemoryInst L :=
+      .addWithOverflow .u8 (virtual 0) flag (.copy (virtual 0)) (.literal ⟨[0]⟩)
+    let init : List (LocatedOp (MemoryInst L)) := (List.range width).flatMap fun slot =>
+      [⟨origin, .beginLifetime (root slot)⟩, ⟨origin, .bind (virtual slot) (.literal ⟨[0]⟩)⟩]
+    let add : MemoryInst L := .op (opcode := .arithmetic (.plain .add)) (types := [ty, ty])
+      (virtual 0) () (.cons (.copy physical) (.cons (.copy (virtual 0)) .nil))
+      [⟨0, .overflow, .residual⟩] []
+    let arm : List (LocatedOp (MemoryInst L)) :=
+      (List.range width).map (fun root => ⟨second, .assign physical (.copy (virtual root))⟩) ++
+        [⟨origin, add⟩]
+    let blockId := fun (slot : Nat) => (⟨i * (3 * diamonds + 2) + slot⟩ : BlockId)
+    let entry : EarlyMemBlock slice0 :=
+      ⟨blockId 0, [], init ++ [⟨origin, .beginLifetime (root width)⟩, ⟨origin, .beginLifetime (root (width + 1))⟩], .jump ⟨blockId 1, []⟩, []⟩
+    let cells : List (EarlyMemBlock slice0) := (List.range diamonds).flatMap fun i =>
+      let head := i * 3 + 1
+      [⟨blockId head, [], [⟨second, branchAdd⟩], .branch (.copy flag) ⟨blockId (head + 1), []⟩ ⟨blockId (head + 2), []⟩, []⟩,
+       ⟨blockId (head + 1), [], arm, .jump ⟨blockId (head + 3), []⟩, []⟩,
+       ⟨blockId (head + 2), [], arm, .jump ⟨blockId (head + 3), []⟩, []⟩]
+    let last : EarlyMemBlock slice0 :=
+      ⟨blockId (diamonds * 3 + 1), [], [], .ret (some ⟨ty, .copy (virtual 0)⟩), []⟩
+    let graph : EarlyMemGraph slice0 := ⟨blockId 0, (entry :: cells ++ [last]).toArray⟩
+    let locals : LocalTypes EarlyTy := (List.range (width + 1)).map (fun slot => (root slot, ty)) ++
+      [(root (width + 1), .scalar .bool)]
+    let classes := (List.range width).map (fun slot => (root slot, StorageClass.virtual)) ++
+      [(root width, .materialized), (root (width + 1), .virtual)]
+    (fn, locals, graph, classes, root)
+  let memory : EarlyMem slice0 benchProfile := {base.logicalView with
+    functions := entries.map fun (fn, locals, graph, _, _) => (fn, locals, graph)
+    signatures := entries.map fun (fn, _, _, _, _) => (fn, ⟨[], some ty⟩)
+    storage := entries.map fun (fn, _, _, classes, _) => (fn, classes)
+    layouts := entries.map fun (fn, _, _, _, root) => (fn, [(root width, .scalar 1 1)])
+    mutableLocals := entries.map fun (fn, _, _, _, root) => (fn, [root 0, root width, root (width + 1)]) }
+  return memory
+
+
+private def chainFixture (length : Nat) : Option (EarlyMem slice0 benchProfile) := do
+  let memory ← fixture 1 0 1
+  let (fn, locals, graph) ← memory.functions.head?
+  let entry ← graph.blocks[0]?
+  let last ← graph.blocks[1]?
+  let middle : List (EarlyMemBlock slice0) := (List.range length).map fun i =>
+    ⟨⟨i + 1⟩, [], [], .jump ⟨⟨i + 2⟩, []⟩, []⟩
+  return { memory with functions := [(fn, locals, { graph with
+    blocks := (entry :: middle ++ [{ last with id := ⟨length + 1⟩ }]).toArray })] }
+
+private def benchInput (family : String) (functions diamonds width : Nat) : Option (EarlyMem slice0 benchProfile) :=
+  if family == "cfg" then chainFixture diamonds else fixture functions diamonds width
+
+def accepted (family : String) (functions diamonds width : Nat) : Bool :=
+  ((benchInput family functions diamonds width).map fun memory => (buildSSA memory).isOk).getD false
+
+def bench (family : String) (functions diamonds width : Nat) (kernel : Bool) : Elab.Command.CommandElabM Unit := do
+  let some memory := benchInput family functions diamonds width
+    | throwError "could not construct {family} benchmark memory"
+  let start ← IO.monoNanosNow
+  let .ok ssa := buildSSA memory
+    | throwError "registered SSA producer refused {family}"
+  let compiled ← IO.monoNanosNow
+  let .ok (_, remaining) := checkRenaming memory ssa (producerWitness memory)
+    | throwError "renaming checker refused {family}"
+  let spent := benchProfile.maxSSAWork - remaining
+  if !kernel then
+    IO.println s!"{family},{functions},{diamonds},{width},{spent},{compiled - start},"
+    return
+  let verdict := mkApp4 (mkConst ``accepted) (toExpr family) (toExpr functions) (toExpr diamonds) (toExpr width)
+  let type := mkApp3 (mkConst ``Eq [.succ .zero]) (mkConst ``Bool) verdict (toExpr true)
+  let value := mkApp2 (mkConst ``Eq.refl [.succ .zero]) (mkConst ``Bool) (toExpr true)
+  let decl := Declaration.thmDecl {name := `benchCertificate, levelParams := [], type, value}
+  match (← getEnv).addDeclCore 0 100000 decl none with
+  | .error _ => throwError "Lean kernel refused benchmark certificate for {family}"
+  | .ok _ =>
+    let finished ← IO.monoNanosNow
+    IO.println s!"{family},{functions},{diamonds},{width},{spent},{compiled - start},{finished - compiled}"
+
+end Concrete.Validation.SSACertBench
