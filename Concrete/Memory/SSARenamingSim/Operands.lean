@@ -26,7 +26,8 @@ private def LoadAvailability {slice : Slice} {profile : Profile}
 
 private theorem prependLoads {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx fullLoads op} (stored : StoredLoadPrefix ssa fn block idx fullLoads op)
+    {fn block idx fullLoads} (stored : StoredLoadInterval ssa fn block idx fullLoads)
+    {tailOps : List (SSAOp (sliceLoweringLanguage slice))}
     (formed : ssa.WF (language := sliceLanguage slice))
     {site position before after reads loads operands}
     (rename : OperandsRename (language := sliceLanguage slice) site position before reads loads operands after)
@@ -36,7 +37,7 @@ private theorem prependLoads {slice : Slice} {profile : Profile}
     (pc : q.instruction = idx - fullLoads.length + done.length)
     (point : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
       (SSA.baseOf (language := sliceLanguage slice) ssa fn) before p q)
-    (fresh : ReferenceSSA.Register.Env.AvoidsDefs before (List.append loads [op]))
+    (fresh : ReferenceSSA.Register.Env.AvoidsDefs before (List.append loads tailOps))
     (checked : ∀ arg ∈ reads, SSARenamingCheck.ReadChecked source fn arg.2)
     (available : LoadAvailability (ssa.regView (language := sliceLanguage slice)).metaView
       (SSA.baseOf ssa fn) q loads)
@@ -51,7 +52,7 @@ private theorem prependLoads {slice : Slice} {profile : Profile}
   | nil =>
     have length : done.length = fullLoads.length := congrArg List.length
       ((interval.trans (List.append_nil done)).symm)
-    obtain ⟨_, _, _, _, _, ⟨inside, _⟩, _⟩ := stored.stored
+    obtain ⟨_, _, _, _, _, ⟨inside, _⟩⟩ := stored
     rw [length] at pc ⊢
     exact ⟨q, .nil q, rfl, .nil frame atBlock (pc.trans (Nat.sub_add_cancel inside))⟩
   | @cons n before middle after loads tail reads operands ty read operand first rest ih =>
@@ -68,7 +69,7 @@ private theorem prependLoads {slice : Slice} {profile : Profile}
         noLoads ▸ first
       have intervalTail : fullLoads = done ++ tail :=
         interval.trans (congrArg (done ++ ·) ((congrArg (· ++ tail) noLoads).trans (List.nil_append tail)))
-      have freshTail : ReferenceSSA.Register.Env.AvoidsDefs middle (List.append tail [op]) := by
+      have freshTail : ReferenceSSA.Register.Env.AvoidsDefs middle (List.append tail tailOps) := by
         intro root ty reg binding operation member defined inDefs
         exact fresh root ty reg (logical.lookupBefore binding) operation
           (by simpa [noLoads] using member) defined inDefs
@@ -116,7 +117,7 @@ private theorem prependLoads {slice : Slice} {profile : Profile}
         (frame.symm ▸ registerClass) tick evaluatedFirst (materializedLoadFresh fresh)
       have targetInterval : fullLoads = List.append (List.append done [load]) tail :=
         interval.trans (List.append_assoc done [load] tail).symm
-      have freshTail : ReferenceSSA.Register.Env.AvoidsDefs before (List.append tail [op]) := by
+      have freshTail : ReferenceSSA.Register.Env.AvoidsDefs before (List.append tail tailOps) := by
         intro root ty current binding operation member defined inDefs
         exact fresh root ty current binding operation (.tail _ member) defined inDefs
       have lengthEq : (List.append done [load]).length = done.length + 1 := List.length_append
@@ -174,9 +175,10 @@ private theorem prependLoads {slice : Slice} {profile : Profile}
     | materializedMove => exact materialized (mode := .move) rfl rfl rfl
 
 /-- Replay the checked prefix in source operand order, including moves. -/
-theorem StoredLoadPrefix.runOperands {slice : Slice} {profile : Profile}
+theorem StoredLoadInterval.runOperands {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx loads op} (stored : StoredLoadPrefix ssa fn block idx loads op)
+    {fn block idx loads} (stored : StoredLoadInterval ssa fn block idx loads)
+    {tailOps : List (SSAOp (sliceLoweringLanguage slice))}
     (formed : ssa.WF (language := sliceLanguage slice))
     {site position before after reads operands}
     (rename : OperandsRename (language := sliceLanguage slice) site position before reads loads operands after)
@@ -184,7 +186,7 @@ theorem StoredLoadPrefix.runOperands {slice : Slice} {profile : Profile}
     (frame : q.frame = fn) (atBlock : q.block = block) (pc : q.instruction = idx - loads.length)
     (point : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
       (SSA.baseOf (language := sliceLanguage slice) ssa fn) before p q)
-    (fresh : ReferenceSSA.Register.Env.AvoidsDefs before (List.append loads [op]))
+    (fresh : ReferenceSSA.Register.Env.AvoidsDefs before (List.append loads tailOps))
     (checked : ∀ arg ∈ reads, SSARenamingCheck.ReadChecked source fn arg.2)
     (coverage : LinearRegisterCoverage (language := sliceLanguage slice)
       (ssa.regView (language := sliceLanguage slice)).metaView (SSA.baseOf ssa fn) before q)

@@ -63,12 +63,12 @@ theorem StoredInstRenaming.materializedCopyOperation {slice : Slice} {profile : 
   let target := view.metaView
   have reads : source.readOperands (typedArgs args) p = some (values, ps) :=
     (readArgs_eq_readOperands args p).symm.trans evaluated
-  obtain ⟨final, steps, _, run⟩ := atOp.runOperands formed rename.operands frame atBlock pc point fresh
+  obtain ⟨final, steps, _, run⟩ := atOp.interval.runOperands formed rename.operands frame atBlock pc point fresh
     checked.2.1 coverage reads
   obtain ⟨_, _, _, _, finalFrame, finalBlock, finalIndex, _⟩ :=
-    atOp.simulateLoadPrefix formed point.toInstructionBacking run
+    atOp.interval.simulateLoadPrefix formed point.toInstructionBacking run
   obtain ⟨preparedValues, preparedSource, evaluatedSource, agreement, prepared⟩ :=
-    atOp.prepareOperands formed rename.operands point fresh run
+    atOp.interval.prepareOperands formed rename.operands point fresh run
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (reads.symm.trans evaluatedSource))
   have evaluatedTarget := readCopyOperands_of_values prepared.targetUnaddressed.1 prepared.targetOwnershipBounded
     (fun arg member => copies arg.1 (typedArgs_typeIn operands arg member)) agreement
@@ -138,11 +138,11 @@ theorem StoredInstRenaming.copyOperationTrap {slice : Slice} {profile : Profile}
   obtain ⟨⟨values, ps⟩, sourceRead, first⟩ := Option.bind_eq_some_iff.mp trapped
   have evaluation : source.readOperands (typedArgs args) p = some (values, ps) :=
     (readArgs_eq_readOperands args p).symm.trans sourceRead
-  obtain ⟨final, steps, running, run⟩ := atOp.runOperands formed rename.operands frame atBlock pc
+  obtain ⟨final, steps, running, run⟩ := atOp.interval.runOperands formed rename.operands frame atBlock pc
     point fresh checked.2.1 coverage evaluation
-  obtain ⟨_, _, _, _, finalFrame, finalBlock, finalIndex, _⟩ := atOp.simulateLoadPrefix formed point.toInstructionBacking run
+  obtain ⟨_, _, _, _, finalFrame, finalBlock, finalIndex, _⟩ := atOp.interval.simulateLoadPrefix formed point.toInstructionBacking run
   obtain ⟨preparedValues, preparedSource, evaluated, agreement, prepared⟩ :=
-    atOp.prepareOperands formed rename.operands point fresh run
+    atOp.interval.prepareOperands formed rename.operands point fresh run
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluation.symm.trans evaluated))
   have copied := readCopyOperands_of_values prepared.targetUnaddressed.1 prepared.targetOwnershipBounded
     (fun arg member => copies arg.1 (typedArgs_typeIn operands arg member)) agreement

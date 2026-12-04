@@ -743,7 +743,7 @@ theorem residualTwoLoadedOperands :
     intro value read evaluated
     exact .nil rfl rfl rfl
   obtain ⟨_, values, read, evaluated, _, _, pc, _, retained⟩ :=
-    loadedPrefix.simulateLoadPrefix (buildSSA_wf loadedTrapBuilt) loadedBacking run
+    loadedPrefix.interval.simulateLoadPrefix (buildSSA_wf loadedTrapBuilt) loadedBacking run
   change some ([byte 130, byte 130], loadedSource) = some (values, read) at evaluated
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj evaluated)
   with_unfolding_all exact ⟨retained _ _ (.head _) ⟨0⟩ rfl rfl,
@@ -1007,7 +1007,7 @@ theorem residualLoadedWithLiveVirtual :
       [⟨u8, .value temp⟩, ⟨u8, .value ⟨0⟩⟩] mixedLoadedEnv :=
     .cons left (.cons right .nil)
   have prefixLoads := rename.storedLoadPrefix
-  obtain ⟨values, read, sourceReads, replay, _⟩ := prefixLoads.prepareOperands
+  obtain ⟨values, read, sourceReads, replay, _⟩ := prefixLoads.interval.prepareOperands
     (buildSSA_wf mixedLoadedBuilt) operands mixedLoadedPoint rename.fresh run
   have expectedReads : mixedLoadedInput.readOperands
       [⟨u8, .copy (bytePlace 1)⟩, ⟨u8, .copy (virtualByte 2)⟩] mixedSourceRead =
@@ -1039,5 +1039,30 @@ theorem residualLoadedWithLiveVirtual :
   with_unfolding_all exact ⟨mixedLoadedBuilt, buildSSA_wf mixedLoadedBuilt, reached, rfl, leftLoaded, rightLoaded⟩
 
 #guard_msgs (drop info) in #print axioms residualLoadedWithLiveVirtual
+
+/-- The materialized return load belongs to the stored continuation of the
+source segment, after its residual split. -/
+theorem registeredResidualReturnInterval :
+    ∃ (target : SSABlock low) (reg : SSAValue EarlyTy u8),
+      StoredLoadInterval mixedLoadedOutput mainFn target.id target.body.length
+        [.synthetic (.returnVal mainFn mixedLoadedBlock.id) (.load .copy reg (bytePlace 0).logical)] := by
+  obtain ⟨checked⟩ := buildSSA_renaming mixedLoadedBuilt
+  obtain ⟨_, graph, target, _, suffix, env, _, interval, _, term⟩ :=
+    (checked.program.renamingOf mainFn mixedLoadedGraph rfl mixedLoadedBlock (.head _)).terminatorInterval
+  change Concrete.Memory.SSARenamingCheck.TermRenames mixedLoadedInput mainFn mixedLoadedBlock.id graph
+    (checked.program.witnessOf mainFn) env suffix (.ret (some ⟨u8, .copy (bytePlace 0)⟩)) target.ending at term
+  cases exit : target.ending with
+  | ret value =>
+    cases value with
+    | none => rw [exit] at term; cases term
+    | some value =>
+      obtain ⟨ty, operand⟩ := value
+      rw [exit] at term
+      obtain ⟨same, after, _, renamed⟩ := term
+      obtain ⟨reg, emitted, _, _⟩ := ReadRenames.materializedLoad (mode := .copy) renamed
+      exact ⟨target, reg, emitted ▸ interval⟩
+  | branch _ _ _ | jump _ | trap _ _ | invalid =>
+    rw [exit] at term
+    cases term
 
 end ConcreteChecks.SSARenaming
