@@ -1,4 +1,4 @@
-import Concrete.Memory.ReferenceSSAAnalysis
+import Concrete.Memory.SSARenamingCheck.Incoming
 
 /-! The reference Memory-to-SSA producer uses typed destinations, synthetic operand
 loads and simultaneous parameter transfers. Calls enter a fresh prologue. -/
@@ -74,23 +74,39 @@ def envFromSlots {slice : Slice} :
   | (root, _) :: rRest, ⟨ty, v⟩ :: vRest =>
     (envFromSlots rRest vRest).set root ⟨ty, .value v⟩
 
-def makePlan {slice : Slice} (graph : EarlyMemGraph slice) (b : EarlyMemBlock slice)
-    (nextReg : Nat) : BlockPlan slice × Nat :=
-  let incoming := graph.incomingBindings (sliceLanguage slice).operands.isCopy b.id
-  let slots := incomingSlots graph b
+def makePlanFromSlots {slice : Slice} (b : EarlyMemBlock slice)
+    (incoming slots : List (PlaceId × EarlyTy)) (nextReg : Nat) : BlockPlan slice × Nat :=
   let (params, nr) := allocFreshParams (slots.map Prod.snd) nextReg
   (⟨b.id, params, slots, envFromSlots slots params, incoming.map Prod.fst⟩, nr)
 
-def buildBlockPlansAux {slice : Slice} (graph : EarlyMemGraph slice) :
+def makePlan {slice : Slice} (graph : EarlyMemGraph slice) (b : EarlyMemBlock slice)
+    (nextReg : Nat) : BlockPlan slice × Nat :=
+  let incoming := graph.incomingBindings (sliceLanguage slice).operands.isCopy b.id
+  makePlanFromSlots b incoming (mergeIncomingSlots (virtualParamsOf b.params) incoming) nextReg
+
+def buildBlockPlansWith {slice : Slice} (plan : EarlyMemBlock slice → Nat → BlockPlan slice × Nat) :
     List (EarlyMemBlock slice) → Nat → List (BlockPlan slice) × Nat
   | [], nextReg => ([], nextReg)
   | blk :: rest, nextReg =>
-    let plan := makePlan graph blk nextReg
-    let tail := buildBlockPlansAux graph rest plan.2
-    (plan.1 :: tail.1, tail.2)
+    let here := plan blk nextReg
+    let tail := buildBlockPlansWith plan rest here.2
+    (here.1 :: tail.1, tail.2)
+
+def buildBlockPlansAux {slice : Slice} (graph : EarlyMemGraph slice) :
+    List (EarlyMemBlock slice) → Nat → List (BlockPlan slice) × Nat :=
+  buildBlockPlansWith (makePlan graph)
 
 def computeBlockPlans {slice : Slice} (graph : EarlyMemGraph slice) : List (BlockPlan slice) × Nat :=
-  buildBlockPlansAux graph graph.blocks.toList 0
+  let analysis := SSARenamingCheck.incomingAnalysis graph
+  buildBlockPlansWith (fun b reg =>
+    let incoming := analysis.bindings b.id
+    makePlanFromSlots b incoming (mergeIncomingSlots (virtualParamsOf b.params) incoming) reg)
+    graph.blocks.toList 0
+
+theorem computeBlockPlans_eq {slice : Slice} (graph : EarlyMemGraph slice) :
+    computeBlockPlans graph = buildBlockPlansAux graph graph.blocks.toList 0 := by
+  simp only [computeBlockPlans, buildBlockPlansAux, SSARenamingCheck.IncomingAnalysis.bindings_eq]
+  rfl
 
 def lookupPlan {slice : Slice} (plans : List (BlockPlan slice)) (id : BlockId) :
     Option (BlockPlan slice) :=
@@ -538,7 +554,7 @@ def candidate {slice : Slice} {profile : Profile} (m : EarlyMem slice profile)
 #guard_msgs (drop info) in #print axioms lowerParams.eq_1
 #guard_msgs (drop info) in #print axioms lowerPrologue.eq_1
 #guard_msgs (drop info) in #print axioms lookupPlan.eq_1
-#guard_msgs (drop info) in #print axioms buildBlockPlansAux.eq_1
+#guard_msgs (drop info) in #print axioms buildBlockPlansWith.eq_1
 #guard_msgs (drop info) in #print axioms lowerRead.eq_1
 #guard_msgs (drop info) in #print axioms lowerRead.eq_2
 #guard_msgs (drop info) in #print axioms lowerRead.eq_3

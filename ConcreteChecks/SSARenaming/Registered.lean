@@ -7,10 +7,22 @@ namespace ConcreteChecks.SSARenaming
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Contracts (Steps)
 open Concrete.Memory.ReferenceSSA Concrete.Memory.SSARenaming
+open Concrete.Memory.SSARenamingCheck
 open StageInterfaceControls.EntryReentry (profile low L base origin u8)
 
 set_option maxRecDepth 8000
 set_option maxHeartbeats 4000000
+
+/-- Produce the unmodified input through the registry, then validate the
+perturbed artifact with the same checker used by the registered producer. -/
+def checkProduced (memory : Mem) (mutate : Output → Output := id)
+    (editWitness : FnId → CheckWitness slice0 → CheckWitness slice0 := fun _ => id)
+    (mutateMemory : Mem → Mem := id) : Option (Except CheckFailure Unit) :=
+  match edge.run memory with
+  | .error _ => none
+  | .ok output =>
+    some ((checkRenaming (mutateMemory memory) (mutate output)
+      (fun fn => editWitness fn (producerWitness memory fn))).map (fun _ => ()))
 
 private inductive Fixture : Mem → Output → Prop where
   | destructure : Fixture destructureInput destructureOutput

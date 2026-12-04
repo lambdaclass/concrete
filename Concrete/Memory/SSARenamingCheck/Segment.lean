@@ -11,6 +11,7 @@ variable {slice : Slice} {profile : Profile}
 private def blockAt (site : Occurrence) (graph : EarlySSAGraph slice) (id : BlockId) :
     CheckM { block : EarlySSABlock slice // graph.blocks.find? (·.id == id) = some block } := do
   tick site
+  chargeFind site (·.id == id) graph.blocks
   match found : graph.blocks.find? (·.id == id) with
   | none => reject ⟨``SegmentRenames, 1⟩ site
   | some block => pure ⟨block, found⟩
@@ -66,6 +67,10 @@ private def checkOverflowTrap (site : Occurrence) (graph : EarlySSAGraph slice) 
       trap.params = [] ∧ trap.body = [] ∧ trap.ending = .trap .overflow origin ∧
       edge.target ∉ seen } := do
   let trapSite : Occurrence := ⟨site.fn, edge.target, .trap⟩
+  -- Each guard is proved from its own fetched branch and trap shape.
+  -- The seen list separately enforces the producer's one-trap-per-guard allocation,
+  -- including two guards with the same lexical origin.
+  chargeRows trapSite seen
   let fresh ← require ⟨``ResidualGuard, 1⟩ trapSite (edge.target ∉ seen)
   let trap ← blockAt trapSite graph edge.target
   let args ← require ⟨``ResidualGuard, 1⟩ trapSite edge.arguments.isEmpty
@@ -108,16 +113,20 @@ private def checkContinuation (memory : EarlyMem slice profile) (site : Occurren
     if ht : firstTy = (EarlyLowering slice).intTy t then
       let param : SSAValue EarlyTy ((EarlyLowering slice).intTy t) := ht ▸ first
       tick site
+      chargeLookup site site.fn memory.storage
       let classes := (AList.lookup memory.storage site.fn).getD []
-      for _ in classes do tick site
+      for _ in classes do
+        tick site
+        chargeRows site after.bindings
       let skip := if dst.storage = .virtual then some dst.logical.root else none
       let carried := carryBindings classes after.rho skip
       let slots := carried.map fun (root, value) => (root, value.1)
       let plan := continuationPlan classes after.rho dst sum param.id
       let args ← require ⟨``ResidualAddContinuation, 1⟩ site (edge.arguments = plan.arguments)
       let ps ← require ⟨``ResidualAddContinuation, 1⟩ site (paramKeys next.params = paramKeys plan.params)
-      let unique ← require ⟨``ResidualAddContinuation, 1⟩ site
-        ((List.map (fun (p : Sigma (SSAValue EarlyTy)) => p.2.id) next.params).Nodup)
+      let unique ← checkDistinct ⟨``ResidualAddContinuation, 1⟩ site
+        (next.params.map fun (p : Sigma (SSAValue EarlyTy)) => p.2.id)
+      CheckEnv.chargeSlotBindings site slots
       let base := CheckEnv.ofSlots slots rest
       have paramsEqual := paramKeys_injective ps.down
       have restEq : rest = (allocFreshParams (slots.map Prod.snd) (param.id + 1)).1 := by
@@ -505,8 +514,12 @@ def checkSegmentSupport (memory : EarlyMem slice profile) (site : Occurrence) :
     CheckM (PLift (memory.SSAResidualChecksSupported = true)) := do
   for (fn, _, graph) in memory.functions do
     for block in graph.blocks.toList do
-      for (_, idx) in block.body.zipIdx do
-        tick ⟨fn, block.id, .instruction idx⟩
+      for (op, idx) in block.body.zipIdx do
+        let site : Occurrence := ⟨fn, block.id, .instruction idx⟩
+        tick site
+        if let .op _ _ _ checks addresses := op.instruction then
+          chargeRows site checks
+          chargeRows site addresses
   require ⟨``Memory.SSAResidualChecksSupported, 1⟩ site (memory.SSAResidualChecksSupported = true)
 
 /-- Walk a source block using the graph and its checked uniqueness proof. -/
@@ -524,6 +537,7 @@ def checkStoredSegment (memory : EarlyMem slice profile) (ssa : EarlySSA slice p
   let source := sourceBlock.id
   let site : Occurrence := ⟨fn, source, .boundary 0⟩
   tick site
+  chargeLookup site source witness.entries
   match entryFound : AList.lookup witness.entries source with
   | none => reject ⟨``SegmentRenames, 1⟩ site
   | some (headId, env) =>
@@ -558,42 +572,5 @@ def checkStoredSegment (memory : EarlyMem slice profile) (ssa : EarlySSA slice p
         intro idx inst found
         rw [← Nat.zero_add idx]
         exact result.instructions idx inst found⟩⟩
-
-/-- Inspect the stored image of one source block using the result of
-`checkSegmentSupport`. Thread seen traps across all blocks of the function. -/
-def checkSegmentWithSupport (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
-    (fn : FnId) (source : BlockId) (witness : CheckWitness slice)
-    (supported : PLift (memory.SSAResidualChecksSupported = true)) (seen : List BlockId := []) :
-    CheckM (CheckedSegment memory ssa fn source witness) := do
-  let site : Occurrence := ⟨fn, source, .boundary 0⟩
-  tick site
-  match sourceFound : AList.lookup memory.functions fn with
-  | none => reject ⟨``SegmentRenames, 1⟩ site
-  | some (sourceLocals, sourceGraph) =>
-    tick site
-    match sourceBlockAt : sourceGraph.blocks.find? (·.id == source) with
-    | none => reject ⟨``SegmentRenames, 1⟩ site
-    | some sourceBlock =>
-      tick site
-      match targetFound : AList.lookup ssa.functions fn with
-      | none => reject ⟨``SegmentRenames, 1⟩ site
-      | some (locals, graph) =>
-        for _ in graph.blocks do tick site
-        let unique ← require ⟨``SegmentRenames, 1⟩ site ((List.map Block.id graph.blocks.toList).Nodup)
-        let traps ← require ⟨``ResidualGuard, 1⟩ site seen.Nodup
-        have idEq : sourceBlock.id = source :=
-          eq_of_beq (Array.find?_some (p := fun (b : EarlyMemBlock slice) => b.id == source) sourceBlockAt)
-        have member : sourceBlock ∈ sourceGraph.blocks.toList := by
-          simpa using Array.mem_of_find?_eq_some sourceBlockAt
-        let checked ← checkStoredSegment memory ssa fn sourceFound targetFound unique.down sourceBlock
-          member (idEq.symm ▸ sourceBlockAt) witness supported ⟨seen, traps.down⟩
-        return idEq ▸ checked
-
-/-- Check a single block independently, including the residual policy. -/
-def checkSegment (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
-    (fn : FnId) (source : BlockId) (witness : CheckWitness slice) (seen : List BlockId := []) :
-    CheckM (CheckedSegment memory ssa fn source witness) := do
-  let supported ← checkSegmentSupport memory ⟨fn, source, .boundary 0⟩
-  checkSegmentWithSupport memory ssa fn source witness supported seen
 
 end Concrete.Memory.SSARenamingCheck

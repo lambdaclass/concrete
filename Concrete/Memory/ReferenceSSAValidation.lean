@@ -22,7 +22,7 @@ theorem buildSSA_resource {slice : Slice} {profile : Profile} {memory : EarlyMem
             (Register.candidate memory functions) with
         | false => simp [lowered, formed, Except.mapError, throw, throwThe, MonadExceptOf.throw] at refused
         | true =>
-          cases checked : checkRenaming memory (Register.candidate memory functions) (producerWitness memory) with
+          cases checked : checkProducerRenaming memory (Register.candidate memory functions) with
           | ok => simp [lowered, formed, checked, Except.mapError, pure, Except.pure] at refused
           | error failure =>
             exact failure.resource_spec (by simpa [lowered, formed, checked, Except.mapError] using refused)
@@ -50,15 +50,15 @@ private theorem buildSSA_result {slice : Slice} {profile : Profile} {memory : Ea
           simp [candidate] at formed
           simp [pre, lifetimes, lowered, formed, Except.mapError, bind, Except.bind, throw] at built
         | true =>
-          cases checked : checkRenaming memory candidate (producerWitness memory) with
+          cases checked : checkProducerRenaming memory candidate with
           | error =>
             simp [candidate] at formed checked
             simp [pre, lifetimes, lowered, formed, checked, Except.mapError, bind, Except.bind] at built
-          | ok =>
+          | ok result =>
             simp [candidate] at formed checked
             simp [pre, lifetimes, lowered, formed, checked, Except.mapError, bind, Except.bind, pure, Except.pure] at built
             subst ssa
-            exact ⟨(Concrete.SSA.checkHandoff_iff _).mp formed, checkRenaming_sound checked⟩
+            exact ⟨(Concrete.SSA.checkHandoff_iff _).mp formed, ⟨result.1⟩⟩
 
 theorem buildSSA_renaming {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :

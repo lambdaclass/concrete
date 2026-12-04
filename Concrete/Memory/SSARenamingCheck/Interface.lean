@@ -1,5 +1,5 @@
 import Concrete.Memory.SSARenaming
-import Concrete.Validation.Checker
+import Concrete.Memory.SSARenamingCheck.Work
 
 namespace Concrete.Memory.SSARenamingCheck
 
@@ -117,6 +117,10 @@ def ofSlots : List (PlaceId × EarlyTy) → List (Sigma (SSAValue EarlyTy)) → 
   | (root, _) :: slots, ⟨ty, reg⟩ :: params => (ofSlots slots params).insert root ⟨ty, .value reg⟩
   | _, _ => empty
 
+/-- Bound the list scans performed by insertion while constructing a slot environment. -/
+def chargeSlotBindings (site : Occurrence) (slots : List (PlaceId × EarlyTy)) : CheckM Unit := do
+  for _ in slots do chargeRows site slots
+
 theorem rho_ofSlots (slots : List (PlaceId × EarlyTy)) (params : List (Sigma (SSAValue EarlyTy))) :
     (ofSlots (slice := slice) slots params).rho = envFromSlots slots params := by
   induction slots generalizing params with
@@ -149,37 +153,6 @@ still validates the witness against the stored function. -/
 def CheckWitness.ofPlans (plans : List (BlockPlan slice)) : CheckWitness slice :=
   ⟨plans.map fun plan => (plan.blockId, plan.blockId, CheckEnv.ofSlots plan.virtSlots plan.params)⟩
 
-structure CheckFailure where
-  rule : RuleId
-  site : Occurrence
-
-abbrev CheckM := StateT Nat (Except CheckFailure)
-
-def tick (site : Occurrence) : CheckM Unit :=
-  Validation.Checker.tick ⟨⟨``Validation.Checker.tick, 1⟩, site⟩
-
-def reject {α : Type} (rule : RuleId) (site : Occurrence) : CheckM α :=
-  throw ⟨rule, site⟩
-
-/-- Test a decidable obligation after spending its budget unit. The evidence
-is erased at runtime and is available directly to callers' soundness proofs. -/
-def require (rule : RuleId) (site : Occurrence) (p : Prop) [Decidable p] :
-    CheckM (PLift p) := do
-  tick site
-  if h : p then pure ⟨h⟩ else reject rule site
-
-def requireAll {α : Type} {p : α → Prop} (rule : RuleId) (site : Occurrence)
-    [∀ a, Decidable (p a)] :
-    (values : List α) → CheckM (PLift (∀ a ∈ values, p a))
-  | [] => pure ⟨fun _ member => nomatch member⟩
-  | a :: rest => do
-    let first ← require rule site (p a)
-    let tail ← requireAll rule site rest
-    return ⟨fun value member => by
-      rcases List.mem_cons.mp member with rfl | inTail
-      · exact first.down
-      · exact tail.down value inTail⟩
-
 instance {ty : EarlyTy} : DecidableEq (SSARead EarlyTy (Lang slice).literal ty) := fun a b =>
   match a, b with
   | .value r, .value s =>
@@ -194,8 +167,8 @@ private def CheckEnv.checkBindings (site : Occurrence) (left right : CheckEnv sl
     (keys : List PlaceId) → CheckM (PLift (∀ key ∈ keys, left.lookup key = right.lookup key))
   | [] => pure ⟨fun _ member => nomatch member⟩
   | key :: rest => do
-    tick site
-    tick site
+    chargeRows site left.bindings
+    chargeRows site right.bindings
     let equal ← require ⟨``CheckEnv.rho_eq_of_comparison, 1⟩ site (left.lookup key = right.lookup key)
     let tail ← checkBindings site left right rest
     return ⟨fun root member => by

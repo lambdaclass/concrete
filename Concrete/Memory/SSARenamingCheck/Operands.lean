@@ -14,10 +14,16 @@ def checkPlace (memory : EarlyMem slice profile) (site : Occurrence) {ty : Early
     (place : MemoryPlace EarlyTy ty) : CheckM (PLift (PlaceChecked memory site.fn place)) := do
   letI : DecidableEq (sliceLanguage slice).operands.Ty := inferInstanceAs (DecidableEq EarlyTy)
   tick site
+  chargeLookup site site.fn memory.functions
+  if let some (locals, _) := AList.lookup memory.functions site.fn then
+    chargeLookup site place.logical.root locals
   match typed : memory.rootType site.fn place.logical.root with
   | none => reject ⟨``Memory.rootType, 1⟩ site
   | some rootTy =>
     let declared : EarlyTy := rootTy
+    chargeLookup site site.fn memory.storage
+    if let some classes := AList.lookup memory.storage site.fn then
+      chargeLookup site place.logical.root classes
     let classified ← require ⟨``Memory.classAt, 1⟩ site
       (memory.classAt site.fn place.logical.root = some place.storage)
     let whole ← require ⟨``PlaceChecked, 1⟩ site (place.logical.path ≠ [] ∨ declared = ty)
@@ -81,6 +87,7 @@ private def checkPlaceRead (memory : EarlyMem slice profile) (site : Occurrence)
         · exact .materializedMove⟩
   | .virtual =>
     tick site
+    chargeRows site env.bindings
     match found : env.lookupTyped place.logical.root ty with
     | none => reject ⟨``ReadRenames, 1⟩ site
     | some value =>

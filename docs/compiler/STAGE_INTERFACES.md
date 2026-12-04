@@ -217,57 +217,69 @@ checked prologue for each source function. The block evidence covers
 preserved boundary origins, instruction segments, terminators and edges.
 The checker checks source and target block IDs once per function and
 threads a duplicate-free list of overflow trap blocks through its walk.
+The overflow proof follows the branch to its fetched trap and checks the
+trap kind, origin, and empty parameters and body. Those local facts suffice
+for the semantics of that branch. The seen list also enforces the producer's
+one-trap-per-guard allocation. The reused-trap control keeps the same origin
+and fails at the second guard's freshness check.
 Step 6 uses this evidence to prove whole-program behavior refinement.
 [Checker and soundness](../../Concrete/Memory/SSARenamingCheck/Program.lean) · [Producer connection](../../Concrete/Memory/ReferenceSSAValidation.lean)
 
 `buildSSA` spends `Profile.maxSSAWork` on the checker and reports the first
 excess attempt as `measured = limit + 1`. The work-limit fixture uses the
 registered producer and changes only the profile limit. This budget counts
-validator checks and traversed rows. Candidate construction and register
-formation run before renaming validation.
-[Refusal clause](../../Concrete/Interfaces/Pipeline.lean) · [Registered budget control](../../ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean)
+validator checks and traversed rows, including graph reachability, candidate
+comparisons in checked-add matching, and pairwise duplicate checks. The
+checker computes the ordered read facts and their binding closures once per
+function. Block projections equal the sealed `incomingBindings` definition.
+Entry checks, edge slots, and edge captures all use that table. The registered
+checker also uses it to reconstruct the producer's allocation witness.
+Candidate construction shares its own table before register formation.
+[Refusal clause](../../Concrete/Interfaces/Pipeline.lean) · [Registered budget control](../../ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean) · [Metered binding analysis](../../Concrete/Memory/SSARenamingCheck/Incoming.lean)
 
-The default is 131,072 steps, 2.69 times the largest measured budget use.
-The registered destructure, residual, reconciled-edge and entry re-entry
-fixtures used 82, 151, 78 and 226 steps respectively. The following
-measurements use `LEAN_NUM_THREADS=4` and
-`bash scripts/proofs/ssa-cert-bench.sh 4` inside `nix develop`.
-Compiled time includes the reference producer and its validation. The
-single-CFG family adds a chain of empty jump blocks to a graph with
-one virtual live-in. The other families use diamonds with residual adds.
+The default is 2,097,152 steps, 3.49 times the largest measured budget use
+(600,642 steps). The registered entry re-entry fixture accepts at 608 steps
+and reports the first excess attempt when limited to 607. Measurements use
+`LEAN_NUM_THREADS=4` and `bash scripts/proofs/ssa-cert-bench.sh 4` in
+`nix develop`. Compiled time includes candidate construction, formation, and
+validation. Checker time is a second independent validation of the output
+using the registered checker's entry point.
 
-| Family | Size | Checker steps | Compiled time (ms) |
-| --- | ---: | ---: | ---: |
-| Functions, two diamonds and four live roots each | 4 | 6,084 | 137.3 |
-| Functions, two diamonds and four live roots each | 32 | 48,644 | 1,683.0 |
-| One CFG, chain blocks | 4 | 271 | 5.6 |
-| One CFG, chain blocks | 32 | 1,335 | 3,697.7 |
-| One function, two diamonds, live roots | 4 | 1,524 | 34.1 |
-| One function, two diamonds, live roots | 32 | 14,628 | 375.6 |
+| Family | Size | Checker steps | Compiled time (ms) | Checker time (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Functions, two diamonds and four live roots each | 4 | 48,090 | 67.5 | 51.3 |
+| Functions, two diamonds and four live roots each | 32 | 600,642 | 1,326.1 | 1,208.0 |
+| One CFG, chain blocks | 4 | 1,979 | 5.6 | 1.9 |
+| One CFG, chain blocks | 32 | 433,123 | 340.1 | 309.8 |
+| One function, two diamonds, live roots | 4 | 11,301 | 17.2 | 10.3 |
+| One function, two diamonds, live roots | 32 | 195,513 | 206.2 | 132.8 |
+
+The chain adds empty jump blocks to a graph with one virtual live-in.
+From 4 to 32 blocks, checker steps grow about 219 times and checker time
+about 164 times. The graph traversals now contribute to the count even
+when the carried slot list is small.
 
 Running the same families with `--kernel 1` measures kernel admission of
-a reflexivity proof of producer success.
+a reflexivity proof of producer success, timed from immediately before
+declaration admission.
 
 | Family | Kernel time at size 1 (ms) | Kernel time at size 8 (ms) |
 | --- | ---: | ---: |
-| Functions, two diamonds and four live roots each | 3,627.1 | 31,668.8 |
-| One CFG, chain blocks | 144.0 | 1,402.6 |
-| One function, two diamonds, live roots | 1,278.9 | 8,233.9 |
+| Functions, two diamonds and four live roots each | 5,980.9 | 57,498.2 |
+| One CFG, chain blocks | 308.7 | 3,078.0 |
+| One function, two diamonds, live roots | 2,494.4 | 14,310.7 |
 
-For a kernel comparison on the registered fixtures, the same Lean
-declaration checked producer success against the previous formation and
-static checks, then against the composed checker. Times are milliseconds.
+The registered fixtures also use kernel admission of a reflexivity proof of
+producer success.
 
-| Registered fixture | Previous checks | Composed checker |
+| Registered fixture | Checker steps | Kernel time (ms) |
 | --- | ---: | ---: |
-| Destructure | 44.4 | 77.1 |
-| Residual adds | 75.3 | 138.3 |
-| Reconciled edge | 38.8 | 67.8 |
-| Entry re-entry | 102.8 | 200.0 |
+| Destructure | 154 | 99.9 |
+| Residual adds | 439 | 213.9 |
+| Reconciled edge | 200 | 109.7 |
+| Entry re-entry | 608 | 325.3 |
 
-The chain grows faster in runtime than in checker steps. Both lowering and
-edge validation use the source graph's incoming-binding analysis.
-[Benchmark](../../scripts/proofs/ssa-cert-bench.sh) · [Live-in analysis](../../Concrete/Interfaces/Contracts.lean)
+[Benchmark](../../scripts/proofs/ssa-cert-bench.sh)
 
 The reference producer runs `Memory.SSAResidualChecksSupported` across
 all stored blocks. A residual check is supported only on a plain add with same-width integer

@@ -1,3 +1,4 @@
+import Concrete.Memory.SSARenamingCheck.Work
 import Concrete.Memory.ReferenceSSAAnalysis
 import Concrete.Interfaces.Pipeline
 import Concrete.Validation.RegisterFormation
@@ -26,6 +27,7 @@ namespace Concrete.Memory.SSAStaticCheck
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
 open Concrete.Memory.SSARenaming (FrameCompat)
+open Concrete.Memory.SSARenamingCheck
 
 abbrev Mem (slice : Slice) (profile : Profile) := Memory (sliceLoweringLanguage slice) profile
 abbrev Reg (slice : Slice) (profile : Profile) := SSA (sliceLoweringLanguage slice) profile
@@ -361,6 +363,33 @@ private def matchAll (eligible : A → B → Bool) :
     let (b, rest) ← takeMatch (eligible a) bs
     return (a, b) :: (← matchAll eligible as rest)
 
+private def takeMatchMetered {B : Type} (site : Occurrence) (eligible : B → Bool) :
+    (rows : List B) → CheckM { hit : Option (B × List B) // hit = takeMatch eligible rows }
+  | [] => pure ⟨none, rfl⟩
+  | row :: rest => do
+    tick site
+    if h : eligible row = true then
+      return ⟨some (row, rest), by simp [takeMatch, h]⟩
+    else
+      let tail ← takeMatchMetered site eligible rest
+      return ⟨tail.val.map (fun (found, remaining) => (found, row :: remaining)), by
+        simp [takeMatch, h, tail.property]⟩
+
+private def matchAllMetered {A B : Type} (site : Occurrence) (eligible : A → B → Bool) :
+    (sources : List A) → (targets : List B) →
+    CheckM { pairs : Option (List (A × B)) // pairs = matchAll eligible sources targets }
+  | [], [] => pure ⟨some [], rfl⟩
+  | [], _ :: _ => pure ⟨none, rfl⟩
+  | src :: sources, targets => do
+    tick site
+    let selected ← takeMatchMetered site (eligible src) targets
+    match hit : selected.val with
+    | none => return ⟨none, by simp [matchAll, ← selected.property, hit]⟩
+    | some (dst, remaining) =>
+      let tail ← matchAllMetered site eligible sources remaining
+      return ⟨tail.val.bind (fun rest => some ((src, dst) :: rest)), by
+        simp [matchAll, ← selected.property, hit, ← tail.property]⟩
+
 private theorem matchAll_spec {eligible : A → B → Bool} {sources : List A} {targets : List B}
     {pairs : List (A × B)} (matched : matchAll eligible sources targets = some pairs) :
     pairs.map Prod.fst = sources ∧ targets.Perm (pairs.map Prod.snd) ∧
@@ -416,6 +445,64 @@ def addPairs (m : Mem slice profile) (s : Reg slice profile) :
 
 def checkAdds (m : Mem slice profile) (s : Reg slice profile) : Bool :=
   (addPairs m s).isSome
+
+private def chargeTargetEntry (row : TargetRow slice) : CheckM Unit := do
+  match row.op with
+  | .located _ (.addWithOverflow _ (.reg _) (.reg _) _ _) =>
+    chargeRows row.occ row.block.body
+    if row.index + 1 = row.block.body.length then
+      if let .branch _ _ no := row.block.ending then
+        for _ in row.graph.blocks do tick row.occ
+        chargeRows row.occ no.arguments
+        if let some cont := row.graph.blocks.find? (fun block => block.id == no.target) then
+          chargeRows row.occ cont.params
+  | _ => pure ()
+
+private def chargeSourceEntry (row : SourceRow slice) : CheckM Unit := do
+  if let .op _ _ _ checks addresses := row.op.instruction then
+    chargeRows row.occ checks
+    chargeRows row.occ addresses
+
+/-- Check add pairing with the same stored-order matching rule as addPairs.
+Every candidate examined by the matcher spends a unit. -/
+def checkAddsMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence) :
+    CheckM (PLift (checkAdds m s = true)) := do
+  let rule : RuleId := ⟨``ResidualAddsMatch, 1⟩
+  let sourceRows := instructionRows m.functions
+  let targetRows := instructionRows s.functions
+  for row in sourceRows do
+    tick row.occ
+    chargeSourceEntry row
+  for row in targetRows do
+    tick row.occ
+    chargeTargetEntry row
+  match hs : sourceRows.attach.filterMapM sourceEntry with
+  | none => reject rule site
+  | some sources =>
+    match ht : targetRows.attach.filterMapM targetEntry with
+    | none => reject rule site
+    | some targets =>
+      chargeRows site sources
+      let paired ← matchAllMetered site eligible (reserveResidualFirst sources) targets
+      match hp : paired.val with
+      | none => reject rule site
+      | some rows =>
+        let pairs := locatePairs rows
+        chargeRows site pairs
+        let left ← checkDistinct rule site (pairs.map Prod.fst)
+        let right ← checkDistinct rule site (pairs.map Prod.snd)
+        return ⟨by
+          have matched := paired.property.symm.trans hp
+          unfold checkAdds addPairs
+          change (do
+            let src ← sourceRows.attach.filterMapM sourceEntry
+            let dst ← targetRows.attach.filterMapM targetEntry
+            let matched ← matchAll eligible (reserveResidualFirst src) dst
+            let located := locatePairs matched
+            if (located.map Prod.fst).Nodup ∧ (located.map Prod.snd).Nodup
+              then some located else none).isSome = true
+          simp [hs, ht, matched, show (pairs.map Prod.fst).Nodup ∧ (pairs.map Prod.snd).Nodup
+            from ⟨left.down, right.down⟩, ← show pairs = locatePairs rows from rfl]⟩
 
 private theorem row_of_instructionAt {functions : AList FnId (LocalTypes EarlyTy × CFG P I T)}
     {occ : Occurrence} {op : I}

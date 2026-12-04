@@ -11,24 +11,10 @@ open StageInterfaceControls.EntryReentry (profile low L origin u8 helper src)
 set_option maxRecDepth 10000
 set_option maxHeartbeats 6000000
 
-private def checkBuilt (memory : Mem) (mutate : Output → Output := id)
-    (budget : Nat := 50000) (mutateMemory : Mem → Mem := id) : Option (Except CheckFailure Unit) :=
-  match edge.run memory with
-  | .error _ => none
-  | .ok output => some <| (do
-    let memory := mutateMemory memory
-    let supported ← checkSegmentSupport memory ⟨memory.entry, ⟨0⟩, .boundary 0⟩
-    for (fn, _, graph) in memory.functions do
-      let witness := CheckWitness.ofPlans (computeBlockPlans graph).1
-      let _ ← graph.blocks.toList.foldlM (fun traps block => do
-        let result ← checkSegmentWithSupport memory (mutate output) fn block.id witness supported traps
-        pure result.traps) []
-    pure () : CheckM Unit).run' budget
-
-example : checkBuilt destructureInput = some (.ok ()) := by with_unfolding_all rfl
-example : checkBuilt residualInput = some (.ok ()) := by with_unfolding_all rfl
-example : checkBuilt edgeInput = some (.ok ()) := by with_unfolding_all rfl
-example : checkBuilt src = some (.ok ()) := by with_unfolding_all rfl
+example : checkProduced destructureInput = some (.ok ()) := by with_unfolding_all rfl
+example : checkProduced residualInput = some (.ok ()) := by with_unfolding_all rfl
+example : checkProduced edgeInput = some (.ok ()) := by with_unfolding_all rfl
+example : checkProduced src = some (.ok ()) := by with_unfolding_all rfl
 
 private def callFixture : Mem :=
   let call : MemoryInst low := .call helper (some ⟨u8, virtualByte 0⟩) [] []
@@ -41,7 +27,7 @@ private def callFixture : Mem :=
     storage := [(mainFn, [(⟨0⟩, .virtual)]), (helper, [])]
     mutableLocals := [(mainFn, [⟨0⟩])] }
 
-example : checkBuilt callFixture = some (.ok ()) := by with_unfolding_all rfl
+example : checkProduced callFixture = some (.ok ()) := by with_unfolding_all rfl
 
 private def updateBlock (id : BlockId) (edit : SSABlock low → SSABlock low) (output : Output) : Output :=
   { output with functions := AList.update output.functions mainFn fun (locals, graph) =>
@@ -72,9 +58,9 @@ private def loadedFixture (residual : Bool) : Mem :=
       ⟨⟨0⟩, #[⟨⟨0⟩, [], body, ret42, []⟩]⟩)]
     storage := [(mainFn, [(⟨0⟩, .materialized), (⟨1⟩, .materialized), (⟨2⟩, .virtual)])] }
 
-example : checkBuilt (loadedFixture false) = some (.ok ()) := by with_unfolding_all rfl
-example : checkBuilt (loadedFixture true) = some (.ok ()) := by with_unfolding_all rfl
-example : checkBuilt (residualInputWith 1 2 true) = some (.ok ()) := by with_unfolding_all rfl
+example : checkProduced (loadedFixture false) = some (.ok ()) := by with_unfolding_all rfl
+example : checkProduced (loadedFixture true) = some (.ok ()) := by with_unfolding_all rfl
+example : checkProduced (residualInputWith 1 2 true) = some (.ok ()) := by with_unfolding_all rfl
 
 private def wrongRead : Output → Output :=
   updateInstruction ⟨0⟩ 6 fun
@@ -82,7 +68,7 @@ private def wrongRead : Output → Output :=
       .addWithOverflow t dst flag (.value left) (.value left)
     | inst => inst
 
-example : checkBuilt (loadedFixture false) wrongRead =
+example : checkProduced (loadedFixture false) wrongRead =
     some (.error ⟨⟨``InstRenames.addWithOverflow, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 5⟩⟩) := by
   with_unfolding_all rfl
 
@@ -91,7 +77,7 @@ private def wrongClass : Output → Output :=
     | .op (.place _) op args checks addresses => .op (.reg ⟨0⟩) op args checks addresses
     | inst => inst
 
-example : checkBuilt destructureInput wrongClass =
+example : checkProduced destructureInput wrongClass =
     some (.error ⟨⟨``DestRenames, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by with_unfolding_all rfl
 
 private def reusedDefinition : Output → Output :=
@@ -100,7 +86,7 @@ private def reusedDefinition : Output → Output :=
       .call callee (some ⟨ty, .reg ⟨reg.id - 1⟩⟩) args checks
     | inst => inst
 
-example : checkBuilt callFixture reusedDefinition =
+example : checkProduced callFixture reusedDefinition =
     some (.error ⟨⟨``Env.AvoidsDefs, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 2⟩⟩) := by with_unfolding_all rfl
 
 private def wrongResultType : Output → Output :=
@@ -109,7 +95,7 @@ private def wrongResultType : Output → Output :=
       .call callee (some ⟨.scalar .bool, .reg ⟨reg.id⟩⟩) args checks
     | inst => inst
 
-example : checkBuilt callFixture wrongResultType =
+example : checkProduced callFixture wrongResultType =
     some (.error ⟨⟨``CallDestRenames, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by with_unfolding_all rfl
 
 private def wrongCalleeResult (memory : Mem) : Mem :=
@@ -117,7 +103,7 @@ private def wrongCalleeResult (memory : Mem) : Mem :=
       { signature with result := some (.scalar .bool) } }
 
 -- Build with the original signature, then change only the callee declaration.
-example : checkBuilt callFixture (mutateMemory := wrongCalleeResult) =
+example : checkProduced callFixture (mutateMemory := wrongCalleeResult) =
     some (.error ⟨⟨``CallResultChecked, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by
   with_unfolding_all rfl
 
@@ -128,23 +114,16 @@ private def reusedTrap : Output → Output :=
     | .branch test yes no => { b with ending := .branch test { yes with target := ⟨1⟩ } no }
     | _ => b
 
-example : checkBuilt residualInput reusedTrap =
+example : checkProduced residualInput reusedTrap =
     some (.error ⟨⟨``ResidualGuard, 1⟩, ⟨mainFn, ⟨1⟩, .trap⟩⟩) := by with_unfolding_all rfl
-
-example :
-    (checkRenaming residualInput (reusedTrap residualOutput) (producerWitness residualInput)).map (fun _ => ()) =
-      .error ⟨⟨``ResidualGuard, 1⟩, ⟨mainFn, ⟨1⟩, .trap⟩⟩ := by
-  with_unfolding_all rfl
 
 private def wrongTrapOrigin : Output → Output :=
   updateBlock ⟨3⟩ fun b => match b.ending with
     | .trap kind site => { b with ending := .trap kind { site with operation := ⟨99⟩ } }
     | _ => b
 
-example : checkBuilt residualInput wrongTrapOrigin =
+example : checkProduced residualInput wrongTrapOrigin =
     some (.error ⟨⟨``ResidualGuard, 1⟩, ⟨mainFn, ⟨3⟩, .trap⟩⟩) := by with_unfolding_all rfl
 
-example : checkBuilt residualInput id 0 =
-    some (.error ⟨⟨``Concrete.Validation.Checker.tick, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 0⟩⟩) := by with_unfolding_all rfl
 
 end ConcreteChecks.SSARenaming

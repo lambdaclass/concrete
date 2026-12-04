@@ -85,20 +85,23 @@ def bench (family : String) (functions diamonds width : Nat) (kernel : Bool) : E
   let .ok ssa := buildSSA memory
     | throwError "registered SSA producer refused {family}"
   let compiled ← IO.monoNanosNow
-  let .ok (_, remaining) := checkRenaming memory ssa (producerWitness memory)
+  let .ok (_, remaining) := checkProducerRenaming memory ssa
     | throwError "renaming checker refused {family}"
+  let checked ← IO.monoNanosNow
   let spent := benchProfile.maxSSAWork - remaining
   if !kernel then
-    IO.println s!"{family},{functions},{diamonds},{width},{spent},{compiled - start},"
+    IO.println s!"{family},{functions},{diamonds},{width},{spent},{compiled - start},{checked - compiled},"
     return
   let verdict := mkApp4 (mkConst ``accepted) (toExpr family) (toExpr functions) (toExpr diamonds) (toExpr width)
   let type := mkApp3 (mkConst ``Eq [.succ .zero]) (mkConst ``Bool) verdict (toExpr true)
   let value := mkApp2 (mkConst ``Eq.refl [.succ .zero]) (mkConst ``Bool) (toExpr true)
   let decl := Declaration.thmDecl {name := `benchCertificate, levelParams := [], type, value}
-  match (← getEnv).addDeclCore 0 100000 decl none with
+  let env ← getEnv
+  let kernelStart ← IO.monoNanosNow
+  match env.addDeclCore 0 100000 decl none with
   | .error _ => throwError "Lean kernel refused benchmark certificate for {family}"
   | .ok _ =>
     let finished ← IO.monoNanosNow
-    IO.println s!"{family},{functions},{diamonds},{width},{spent},{compiled - start},{finished - compiled}"
+    IO.println s!"{family},{functions},{diamonds},{width},{spent},{compiled - start},{checked - compiled},{finished - kernelStart}"
 
 end Concrete.Validation.SSACertBench

@@ -24,7 +24,10 @@ def checkFresh (site : Occurrence) (env : CheckEnv slice) (defined : List Nat) (
       Env.AvoidsDefs env.rho ops } := do
   let new := ops.flatMap fun op => (opDefs op).map fun dst => dst.2.id
   let used := registerIds env
-  let _ ← require ⟨``Env.AvoidsDefs, 1⟩ site new.Nodup
+  let _ ← checkDistinct ⟨``Env.AvoidsDefs, 1⟩ site new
+  for _ in new do
+    chargeRows site used
+    chargeRows site defined
   let fresh ← requireAll (p := fun id => id ∉ used ∧ id ∉ defined) ⟨``Env.AvoidsDefs, 1⟩ site new
   return ⟨new ++ defined, rfl, by
     intro root ty reg bound op member dst definedHere eq

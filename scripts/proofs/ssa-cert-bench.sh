@@ -19,7 +19,7 @@ source scripts/checks/lib/bounded.sh
 export LEAN_NUM_THREADS=4
 
 bounded_run 180 -- lake build +Concrete.Memory.ReferenceSSA +Concrete.Memory.Lowering +Concrete.Profile
-printf '%s\n' 'family,functions,diamonds_or_chain_blocks,live_root_width,checker_steps,compiled_ns,kernel_ns'
+printf '%s\n' 'family,functions,diamonds_or_chain_blocks,live_root_width,checker_steps,compiled_ns,checker_ns,kernel_ns'
 sample() {
   local family=$1
   local functions=$2

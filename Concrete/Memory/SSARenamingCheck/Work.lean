@@ -1,0 +1,122 @@
+import Concrete.Interfaces.Carriers
+import Concrete.Validation.Checker
+
+namespace Concrete.Memory.SSARenamingCheck
+
+open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+
+variable {α β : Type}
+
+structure CheckFailure where
+  rule : RuleId
+  site : Occurrence
+
+abbrev CheckM := StateT Nat (Except CheckFailure)
+
+def tick (site : Occurrence) : CheckM Unit :=
+  Validation.Checker.tick ⟨⟨``Validation.Checker.tick, 1⟩, site⟩
+
+def reject {α : Type} (rule : RuleId) (site : Occurrence) : CheckM α :=
+  throw ⟨rule, site⟩
+
+/-- Test a decidable obligation after spending its budget unit. The evidence
+is erased at runtime and is available directly to callers' soundness proofs. -/
+def require (rule : RuleId) (site : Occurrence) (p : Prop) [Decidable p] :
+    CheckM (PLift p) := do
+  tick site
+  if h : p then pure ⟨h⟩ else reject rule site
+
+def requireAll {α : Type} {p : α → Prop} (rule : RuleId) (site : Occurrence)
+    [∀ a, Decidable (p a)] :
+    (values : List α) → CheckM (PLift (∀ a ∈ values, p a))
+  | [] => pure ⟨fun _ member => nomatch member⟩
+  | a :: rest => do
+    let first ← require rule site (p a)
+    let tail ← requireAll rule site rest
+    return ⟨fun value member => by
+      rcases List.mem_cons.mp member with rfl | inTail
+      · exact first.down
+      · exact tail.down value inTail⟩
+
+/-- Reserve one unit per row before an opaque linear traversal. -/
+def chargeRows (site : Occurrence) (rows : List α) : CheckM Unit := do
+  for _ in rows do tick site
+
+/-- Reserve the work of a short-circuiting search before a dependent lookup. -/
+def chargeLookup {κ : Type} [DecidableEq κ] (site : Occurrence) (key : κ) (rows : AList κ α) : CheckM Unit := do
+  for (candidate, _) in rows do
+    tick site
+    if candidate = key then return
+
+def chargeFind (site : Occurrence) (accepts : α → Bool) (rows : Array α) : CheckM Unit := do
+  for row in rows do
+    tick site
+    if accepts row then return
+
+/-- Check each pair of keys at most once. -/
+def checkDistinct {α : Type} [DecidableEq α] (rule : RuleId) (site : Occurrence) :
+    (keys : List α) → CheckM (PLift keys.Nodup)
+  | [] => pure ⟨List.nodup_nil⟩
+  | key :: keys => do
+    let different ← requireAll (p := fun other => key ≠ other) rule site keys
+    let distinct ← checkDistinct rule site keys
+    return ⟨List.nodup_cons.mpr ⟨fun h => different.down key h rfl, distinct.down⟩⟩
+
+def meteredAny (site : Occurrence) (p : α → Bool)
+    (test : (a : α) → CheckM { result : Bool // result = p a }) :
+    (rows : List α) → CheckM { result : Bool // result = rows.any p }
+  | [] => pure ⟨false, rfl⟩
+  | a :: rest => do
+    tick site
+    let found ← test a
+    if h : found.val = true then
+      return ⟨true, by simp [← found.property, h]⟩
+    else
+      let tail ← meteredAny site p test rest
+      return ⟨tail.val, by simp [← found.property, Bool.eq_false_iff.mpr h, tail.property]⟩
+
+def meteredContains [BEq α] (site : Occurrence) (rows : List α) (key : α) :
+    CheckM { result : Bool // result = rows.contains key } := do
+  let result ← meteredAny site (key == ·) (fun _ => pure ⟨_, rfl⟩) rows
+  return ⟨result.val, result.property.trans List.contains_eq_any_beq.symm⟩
+
+def meteredFilter (site : Occurrence) (p : α → Bool)
+    (test : (a : α) → CheckM { result : Bool // result = p a }) :
+    (rows : List α) → CheckM { result : List α // result = rows.filter p }
+  | [] => pure ⟨[], rfl⟩
+  | a :: rest => do
+    tick site
+    let keep ← test a
+    let tail ← meteredFilter site p test rest
+    return ⟨if keep.val then a :: tail.val else tail.val, by
+      simp [List.filter_cons, ← keep.property, ← tail.property]⟩
+
+def meteredMap (site : Occurrence) (f : α → β)
+    (visit : (a : α) → CheckM { result : β // result = f a }) :
+    (rows : List α) → CheckM { result : List β // result = rows.map f }
+  | [] => pure ⟨[], rfl⟩
+  | a :: rest => do
+    tick site
+    let head ← visit a
+    let tail ← meteredMap site f visit rest
+    return ⟨head.val :: tail.val, by simp [head.property, tail.property]⟩
+
+private def meteredDedupLoop [BEq α] (site : Occurrence) :
+    (rows seen : List α) → CheckM { result : List α //
+      result = List.eraseDupsBy.loop (· == ·) rows seen }
+  | [], seen => do
+    chargeRows site seen
+    return ⟨seen.reverse, rfl⟩
+  | row :: rest, seen => do
+    tick site
+    let duplicate ← meteredContains site seen row
+    let tail ← meteredDedupLoop site rest (if duplicate.val then seen else row :: seen)
+    return ⟨tail.val, by
+      simp only [tail.property, List.eraseDupsBy.loop, ← List.contains_eq_any_beq, ← duplicate.property]
+      cases duplicate.val <;> rfl⟩
+
+def meteredDedup [BEq α] (site : Occurrence) (rows : List α) :
+    CheckM { result : List α // result = rows.eraseDups } :=
+  meteredDedupLoop site rows []
+
+end Concrete.Memory.SSARenamingCheck

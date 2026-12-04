@@ -148,7 +148,7 @@ def virtualParamsOf (params : List (Sigma (MemoryPlace EarlyTy))) :
     | .virtual => some (p.logical.root, ty)
     | .materialized => none
 
-private def mergeIncomingSlots (params live : List (PlaceId × EarlyTy)) : List (PlaceId × EarlyTy) :=
+def mergeIncomingSlots (params live : List (PlaceId × EarlyTy)) : List (PlaceId × EarlyTy) :=
   params ++ live.filter fun fact => !(params.any (·.1 == fact.1))
 
 /-- Inline the slot projection so planning shares the live-in analysis with the root list. -/
