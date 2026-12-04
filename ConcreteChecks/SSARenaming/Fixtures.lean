@@ -131,28 +131,46 @@ theorem edgeBuilt :
     edge.run edgeInput = .ok edgeOutput ∧ edge.outputInvariant edgeOutput := by
   refine ⟨?_, registered (m := edgeInput) ?_⟩ <;> with_unfolding_all rfl
 
-private theorem sameOrigins {xs ys : List Origin} (origin : Origin)
-    (hx : xs.eraseDups = [origin]) (hy : ys.eraseDups = [origin]) : PreservesOrigins xs ys := by
-  unfold PreservesOrigins
-  constructor
-  · intro o hm
-    have h : o ∈ ys.eraseDups := List.mem_eraseDups.mpr hm
-    rw [hy, ← hx] at h
-    exact List.mem_eraseDups.mp h
-  · intro o hm
-    have h : o ∈ xs.eraseDups := List.mem_eraseDups.mpr hm
-    rw [hx, ← hy] at h
-    exact List.mem_eraseDups.mp h
+private def checkedEdgeOutput : Output :=
+  (edge.run edgeInput).toOption.get (by rw [edgeBuilt.1]; rfl)
+
+private def withoutOrigin (output : Output) : Output :=
+  let functions := AList.map (fun (locals, graph) =>
+    let blocks := graph.blocks.map fun block =>
+      if block.id = ⟨0⟩ then {block with body := []} else block
+    (locals, {graph with blocks})) output.functions
+  {output with functions}
+
+private def withRetypedLocal (output : Output) : Output :=
+  let functions := AList.map (fun (locals, graph) =>
+    let retyped := List.map (fun (root, ty) =>
+      (root, if root = ⟨0⟩ then EarlyTy.scalar .bool else ty)) locals
+    (retyped, graph)) output.functions
+  {output with functions}
+
+open Concrete.Memory.SSAStaticCheck in
+theorem registeredStaticControls :
+    checkStatic edgeInput checkedEdgeOutput = true ∧
+    checkStatic edgeInput (withoutOrigin checkedEdgeOutput) = false ∧
+    checkStatic edgeInput {checkedEdgeOutput with entry := ⟨mainFn.module, ⟨"other"⟩⟩} = false ∧
+    checkStatic edgeInput (withRetypedLocal checkedEdgeOutput) = false ∧
+    checkStatic edgeInput {checkedEdgeOutput with mutableLocals := []} = false ∧
+    edge.refusal edgeInput staticRefusal := by
+  refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
+    by decide +kernel, Or.inr (Or.inl ⟨_, _, rfl⟩)⟩
+
+#guard_msgs (drop info) in #print axioms checkedEdgeOutput.eq_1
+#guard_msgs (drop info) in #print axioms withoutOrigin.eq_1
+#guard_msgs (drop info) in #print axioms withRetypedLocal.eq_1
 
 theorem destructureOrigins : PreservesOrigins destructureInput.origins destructureOutput.origins :=
-  sameOrigins origin (by decide +kernel) (by decide +kernel)
+  (buildSSA_static destructureBuilt.1).origins
 
 theorem residualOrigins : PreservesOrigins residualInput.origins residualOutput.origins :=
-  sameOrigins origin (by decide +kernel) (by decide +kernel)
+  (buildSSA_static residualBuilt.1).origins
 
 theorem edgeOrigins : PreservesOrigins edgeInput.origins edgeOutput.origins :=
-  sameOrigins origin (by decide +kernel) (by decide +kernel)
-
+  (buildSSA_static edgeBuilt.1).origins
 
 private abbrev atInst (block idx : Nat) : Occurrence := ⟨mainFn, ⟨block⟩, .instruction idx⟩
 
@@ -418,7 +436,8 @@ theorem edgeAdds : ResidualAddsMatch edgeInput edgeOutput := by
 
 
 -- The cross-pair uses the first guard from another producer run. Both
--- continuations bind the same sum register and carry no other values.
+-- continuations bind the same sum register and carry no other values. Static
+-- accounting cannot establish that the guard operands are the renamed source operands.
 private abbrev wrongOutput := residualOutputWith 4 2
 private abbrev wrongNext : SSABlock low := (residualGraphWith 4 2).blocks[3]
 private abbrev wrongSource : LocatedOp (MemoryInst low) :=

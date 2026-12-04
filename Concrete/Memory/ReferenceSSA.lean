@@ -1,6 +1,6 @@
 import Concrete.Memory.ReferenceSSAAnalysis
 import Concrete.Memory.SSALifetimes
-import Concrete.Validation.RegisterFormation
+import Concrete.Memory.SSAStaticCheck
 
 /-! The reference Memory-to-SSA producer uses typed destinations, synthetic operand
 loads and simultaneous parameter transfers. Calls enter a fresh prologue. -/
@@ -669,6 +669,9 @@ theorem preflightLifetimes_refuses_iff {slice : Slice} {profile : Profile}
     preflightLifetimes memory = .error lifetimeRefusal ↔ SSALifetimes.check memory = false := by
   cases verdict : SSALifetimes.check memory <;> simp [preflightLifetimes, verdict]
 
+def staticRefusal : StageFailure :=
+  .validationFailed ⟨``SSAStaticCheck.checkStatic, 1⟩ .program
+
 /-- Construct SSA and validate formation and checked-add accounting. -/
 def buildSSA {slice : Slice} {profile : Profile}
     (memory : EarlyMem slice profile) : Except StageFailure (Register.EarlySSA slice profile) := do
@@ -681,10 +684,13 @@ def buildSSA {slice : Slice} {profile : Profile}
     throw (.validationFailed ⟨``SSA.WF, 1⟩ .program)
   unless Register.checkAdds memory ssa do
     throw (.validationFailed ⟨``ResidualAddsMatch, 1⟩ .program)
+  unless SSAStaticCheck.checkStatic memory ssa do
+    throw staticRefusal
   return ssa
 
 #guard_msgs (drop info) in #print axioms residualCheckRefusal.eq_1
 #guard_msgs (drop info) in #print axioms lifetimeRefusal.eq_1
+#guard_msgs (drop info) in #print axioms staticRefusal.eq_1
 #guard_msgs (drop info) in #print axioms buildSSA.eq_1
 
 end Concrete.Memory.ReferenceSSA

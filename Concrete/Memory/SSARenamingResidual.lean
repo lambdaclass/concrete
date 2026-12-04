@@ -1,8 +1,12 @@
 import Concrete.Memory.SSARenamingSteps
+import Concrete.Memory.SSARenamingStatic
 import Concrete.Memory.Lowering
 import ConcreteSpec.Proofs.Scalar
 
 -- Step 6 obligations
+-- Consume buildSSA_simStatic in the ports of ProgRel.liftStep and ssaRenaming_refines.
+-- Retire destructureRefines, residualRefines and edgeRefines once the general
+-- refinement theorem discharges their registered fixture obligations.
 -- Establish InstructionPoint at function entry and preserve it across every
 -- instruction, edge, call and return. At a reached, running source point
 -- whose fetched instruction inst has no source trap, derive from ProgramSafe
