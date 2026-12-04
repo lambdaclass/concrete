@@ -294,6 +294,14 @@ inductive SlotsRead (env : Env slice) : List (PlaceId × EarlyTy) → List (Type
   | cons {root ty value slots args} : env root = some ⟨ty, value⟩ → SlotsRead env slots args →
       SlotsRead env ((root, ty) :: slots) (⟨ty, value⟩ :: args)
 
+def EdgeCaptureRoots (graph : EarlyMemGraph slice)
+    (edge : CFGEdge (Sigma (MemoryRead EarlyTy (Lang slice).literal))) : List PlaceId :=
+  letI : DecidableEq (sliceLanguage slice).operands.Ty := inferInstanceAs (DecidableEq EarlyTy)
+  let reads := edge.arguments.flatMap fun a => a.2.bindingEvents
+  let readRoots := reads.filterMap fun e => match e with | .read r _ => some r | _ => none
+  let live := graph.incomingBindings (sliceLanguage slice).operands.isCopy edge.target
+  (readRoots ++ live.map Prod.fst).eraseDups
+
 structure EdgeRenames (memory : EarlyMem slice profile) (fn : FnId)
     (graph : EarlySSAGraph slice) (witness : RenamingWitness EarlyTy (Lang slice).literal)
     (site : CFGSite) (argSite : Nat → CFGSite) (before : Env slice)
@@ -319,7 +327,9 @@ structure EdgeRenames (memory : EarlyMem slice profile) (fn : FnId)
     SlotsRead updated headSlots outgoing.arguments ∧
     (glue.params.map fun p => p.2.id).Nodup ∧
     (head.params.map fun p => p.2.id).Nodup ∧
-    witness.entryRho source.target = envFromSlots headSlots head.params
+    witness.entryRho source.target = envFromSlots headSlots head.params ∧
+    (∀ slot ∈ glueSlots, slot.1 ∈ EdgeCaptureRoots sourceGraph source) ∧
+    headSlots = incomingSlots sourceGraph sourceTarget
 
 def TermRenames (memory : EarlyMem slice profile) (fn : FnId) (source : BlockId)
     (graph : EarlySSAGraph slice) (witness : RenamingWitness EarlyTy (Lang slice).literal)

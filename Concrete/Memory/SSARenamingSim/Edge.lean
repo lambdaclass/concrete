@@ -160,7 +160,7 @@ theorem EdgeRenames.literalPhysicalJump {slice : Slice} {profile : Profile}
   obtain ⟨sourceGraph, sourceTarget, glue, head, outgoing, carried, loads, args, afterReads, updated,
     dests, values, glueSlots, headSlots, sourceFunction, sourceFound, glueFound, headFound, _, _,
     glueEnding, glueTypes, headTypes, incoming, carries, _, operands, parameters, glueBody,
-    outgoingReads, _, _, entry⟩ := rename.route
+    outgoingReads, _, _, entry, _, _⟩ := rename.route
   let view := ssa.regView (language := sliceLanguage slice)
   let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
   have baseEq : base = graphBase (language := sliceLanguage slice) locals graph := SSA.baseOf_of_lookup (language := sliceLanguage slice) function
@@ -322,7 +322,7 @@ theorem EdgeRenames.declared {slice : Slice} {profile : Profile}
     RhoDeclared memory fn (witness.entryRho src.target) := by
   obtain ⟨srcGraph, header, glue, head, _, carried, _, _, afterReads, _, _, _, glueSlots, headSlots,
     srcFound, headerFound, _, _, _, _, _, glueTypes, headTypes, intoGlue, glueEnv, _, reads, params,
-    _, intoHead, _, _, headEnv⟩ := edge.route
+    _, intoHead, _, _, headEnv, _, _⟩ := edge.route
   have inGlue : RhoDeclared memory fn carried :=
     glueEnv.symm ▸ SlotsRead.declared intoGlue prior glue.params glueTypes
   have after : RhoDeclared memory fn afterReads := by

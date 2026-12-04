@@ -89,14 +89,19 @@ private def checkSlots (site : Occurrence) (env : CheckEnv slice) :
       exact .cons found.down rest.down⟩
   | _, _ => reject ⟨``SlotsRead, 3⟩ site
 
-private def captureSlots (site : Occurrence) (env : CheckEnv slice) : List PlaceId → CheckM Slots
-  | [] => pure []
+private def captureSlots (site : Occurrence) (env : CheckEnv slice) :
+    (roots : List PlaceId) → CheckM { slots : Slots // ∀ slot ∈ slots, slot.1 ∈ roots }
+  | [] => pure ⟨[], by simp⟩
   | root :: roots => do
     tick site
     let remaining ← captureSlots site env roots
     match env.lookup root with
-    | none => pure remaining
-    | some value => pure ((root, value.1) :: remaining)
+    | none => pure ⟨remaining.val, fun slot member => .tail _ (remaining.property slot member)⟩
+    | some value => pure ⟨(root, value.1) :: remaining.val, by
+        intro slot member
+        rcases List.mem_cons.mp member with rfl | tail
+        · exact .head _
+        · exact .tail _ (remaining.property slot tail)⟩
 
 private def graphBlock {α : Type} (site : Occurrence) (find : Option α) :
     CheckM { value : α // find = some value } := do
@@ -130,13 +135,6 @@ private def checkHead (site : Occurrence) (graph : EarlySSAGraph slice)
 
 private abbrev SourceEdge (slice : Slice) := CFGEdge (Sigma (SourceRead slice))
 
-private def captureRoots (graph : EarlyMemGraph slice) (edge : SourceEdge slice) : List PlaceId :=
-  letI : DecidableEq (sliceLanguage slice).operands.Ty := inferInstanceAs (DecidableEq EarlyTy)
-  let reads := edge.arguments.flatMap fun a => a.2.bindingEvents
-  let readRoots := reads.filterMap fun e => match e with | .read r _ => some r | _ => none
-  let live := graph.incomingBindings (sliceLanguage slice).operands.isCopy edge.target
-  (readRoots ++ live.map Prod.fst).eraseDups
-
 private def checkDistinct {α : Type} [DecidableEq α] (rule : RuleId) (site : Occurrence) :
     (keys : List α) → CheckM (PLift keys.Nodup)
   | [] => pure ⟨List.nodup_nil⟩
@@ -158,8 +156,9 @@ private def checkEdge (memory : EarlyMem slice profile) (site : Occurrence) (gra
   match ending : glue.val.ending with
   | .jump outgoing => do
     let headSlots := incomingSlots sourceGraph.val sourceTarget.val
-    let roots := captureRoots sourceGraph.val source
-    let glueSlots ← captureSlots site env roots
+    let roots := EdgeCaptureRoots sourceGraph.val source
+    let captured ← captureSlots site env roots
+    let glueSlots := captured.val
     let types ← checkListEqual ⟨``SlotsRead, 4⟩ ⟨``SlotsRead, 5⟩ site (glueSlots.map Prod.snd) (glue.val.params.map Sigma.fst)
     let incoming ← checkSlots site env glueSlots target.arguments
     let carried := CheckEnv.ofSlots glueSlots glue.val.params
@@ -175,7 +174,7 @@ private def checkEdge (memory : EarlyMem slice profile) (site : Occurrence) (gra
       head.found, head.mapped, boundary.down, ending, types.down, head.types, incoming.down,
       CheckEnv.rho_ofSlots .., args.static, args.renamed, bound.renamed,
       args.consumed.trans (congrArg (List.append args.loads) transfer.down), head.supplied,
-      uniqueGlue.down, uniqueHead.down, head.entry⟩⟩⟩
+      uniqueGlue.down, uniqueHead.down, head.entry, captured.property, rfl⟩⟩⟩
   | _ => reject ⟨``EdgeRenames, 1⟩ site
 
 private def checkEnding (memory : EarlyMem slice profile) (site : Occurrence) (source : BlockId)
