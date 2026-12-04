@@ -4,9 +4,14 @@ import Concrete.Memory.Lowering
 import ConcreteSpec.Proofs.Scalar
 
 -- Step 6 obligations
--- Preserve the active InstructionPoint, LinearRegisterCoverage and CallStack
--- together at each checked boundary. StoredLoadInterval.runOperands constructs
--- OperandLoadRun for fetched operations and terminator operand intervals. Replay target operand consumption before
+-- Preserve the active InstructionPoint, register correspondence and CallStack
+-- together at each checked boundary. LinearRegisterCoverage needs a replacement
+-- across edges. The admitted registeredDormantLinearCoverage fixture reaches a
+-- checked successor whose entry environment omits an initialized non-Copy
+-- target register. An edge proof must account for this register and establish
+-- availability at later definitions using checked evidence and source steps.
+-- StoredLoadInterval.runOperands constructs OperandLoadRun for fetched operations
+-- and terminator operand intervals. Replay target operand consumption before
 -- writes or control transfer. For CallStack.resume, derive the store and
 -- ownership equalities from the two EndLocals runs before the result write.
 -- Use buildSSA_renaming, from checkRenaming_sound, for CheckedProgramRenaming,
@@ -28,8 +33,10 @@ import ConcreteSpec.Proofs.Scalar
 -- `source.instructionTrap p inst = none`, instructionOutcome_of_safe derives
 -- `∃ next exhausting, source.InstructionStep p next false inst exhausting`.
 -- Use transfer_steppable_of_safe where the bind or assign lemmas require
--- `∃ next, source.InstructionStep p next false inst false`. For other instructions
--- that cannot exhaust, rule out the exhausting outcome from the instruction's
+-- `∃ next, source.InstructionStep p next false inst false`. Use
+-- operation_steppable_of_safe for the progress implication consumed by
+-- ResidualAddEntry.ofOperandAgreement. For other instructions that cannot
+-- exhaust, rule out the exhausting outcome from the instruction's
 -- semantics. Call simulation must also handle the exhausting outcome.
 -- When building `OperandLoadRun.cons`, obtain the successful source read
 -- `source.readValue (language := sliceLanguage slice) p
@@ -69,8 +76,19 @@ import ConcreteSpec.Proofs.Scalar
 --   (Memory.Execution (language := sliceLanguage slice)).result
 --   (SSA.Execution (language := sliceLanguage slice)).result memory ssa
 -- to (buildSSA_static built).buildsSSAWith.
--- Compose these simulations into whole-program refinement and derive the
--- general source-trap observation lemma.
+-- Finish the ranked local simulation and general source-trap observation
+-- agreement before composing them into whole-program refinement.
+--
+-- Step 6b uses the completed local simulation and
+-- `ProgramSafe (Memory.Execution (language := sliceLanguage slice)) memory`
+-- to discharge the reached-source progress and return typing obligations above.
+-- For R-0747, compose LowersMemory with BuildsSSA. Use
+-- Memory.matchingResult_result to turn `memory.MatchingResult q observation`
+-- into `(Memory.Execution (language := sliceLanguage slice)).result memory q observation`.
+-- In the reverse direction, Memory.result_cases supplies
+-- `memory.MatchingResult q observation ∨ observation = .resourceExhausted`.
+-- Apply the MIR → Memory matching theorem to the first case and carry the
+-- second through the sealed result relation for resource exhaustion.
 
 namespace Concrete.Memory.SSARenaming
 

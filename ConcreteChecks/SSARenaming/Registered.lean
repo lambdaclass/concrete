@@ -432,4 +432,143 @@ theorem registeredLiteralPhysicalEdge :
     · rcases List.mem_singleton.mp tail with rfl
       rfl
 
+private def dormantLinearRoot : MemoryPlace EarlyTy emptyTy := ⟨⟨⟨0⟩, []⟩, .virtual⟩
+
+private def dormantLinearInput : Mem :=
+  let body : List (LocatedOp (MemoryInst low)) :=
+    [⟨origin, .beginLifetime ⟨0⟩⟩,
+     ⟨origin, .op (opcode := .named ⟨"constructEmpty"⟩) dormantLinearRoot () .nil [] []⟩]
+  let entry : MemoryBlock low := ⟨⟨0⟩, [], body, .jump ⟨⟨1⟩, []⟩, []⟩
+  let loop : MemoryBlock low := ⟨⟨1⟩, [], [], .jump ⟨⟨1⟩, []⟩, []⟩
+  { destructureInput with
+    functions := [(mainFn, [(⟨0⟩, emptyTy)], ⟨⟨0⟩, #[entry, loop]⟩)]
+    layouts := [(mainFn, [])]
+    storage := [(mainFn, [(⟨0⟩, .virtual)])] }
+
+set_option maxRecDepth 8000
+set_option maxHeartbeats 4000000
+private def dormantLinearOutput : Output := (buildSSA dormantLinearInput).toOption.getD destructureOutput
+
+private abbrev dormantLinearView := dormantLinearOutput.regView (language := sliceLanguage slice0)
+
+private theorem dormantLinearBuilt : buildSSA dormantLinearInput = .ok dormantLinearOutput := by with_unfolding_all rfl
+
+private theorem dormantLinearRegisterType : dormantLinearView.metaView.rootType (language := sliceLanguage slice0) mainFn
+    (BIR.register (language := sliceLanguage slice0) (SSA.baseOf dormantLinearOutput mainFn)
+      (⟨0⟩ : SSAValue EarlyTy emptyTy)).logical.root = some emptyTy := by
+  with_unfolding_all rfl
+
+private theorem dormantLinearJumps {q : MemoryRegisters (sliceLanguage slice0) profile} :
+    q.frame = mainFn → q.block = ⟨0⟩ → q.instruction = 1 →
+    ∃ next, Concrete.Contracts.Steps (fun a b => dormantLinearView.StepOutcome a b false) q next ∧
+      next.frame = q.frame ∧ next.block = ⟨1⟩ ∧ next.initialized = q.initialized := by
+  intro frame block pc
+  let glue : MemoryRegisters (sliceLanguage slice0) profile := {q with block := ⟨2⟩, instruction := 0}
+  let head : MemoryRegisters (sliceLanguage slice0) profile := {q with block := ⟨1⟩, instruction := 0}
+  have glueFound : dormantLinearView.metaView.blockAt glue = some ⟨⟨2⟩, [], [], .jump ⟨⟨1⟩, []⟩, []⟩ := by
+    simp only [glue, Memory.blockAt, frame]
+    with_unfolding_all rfl
+  have headFound : dormantLinearView.metaView.blockAt head = some ⟨⟨1⟩, [], [], .jump ⟨⟨3⟩, []⟩, []⟩ := by
+    simp only [head, Memory.blockAt, frame]
+    with_unfolding_all rfl
+  have startFound : dormantLinearView.metaView.blockAt q = some ⟨⟨0⟩, [], [], .jump ⟨⟨2⟩, []⟩, [origin]⟩ := by
+    simp only [Memory.blockAt, frame, block]
+    with_unfolding_all rfl
+  have startSize : ∃ body, dormantLinearView.bodyAt q.frame q.block = some body ∧ body.length = 1 := by
+    rw [frame, block]
+    with_unfolding_all exact ⟨_, rfl, rfl⟩
+  obtain ⟨body, bodyFound, size⟩ := startSize
+  have tick₁ : dormantLinearView.StepOutcome q glue false := by
+    refine ⟨body, _, bodyFound, startFound, ?_⟩
+    have atEnd : q.instruction = body.length := pc.trans size.symm
+    rw [List.getElem?_eq_none_iff.mpr (by omega)]
+    exact ⟨atEnd, Concrete.Memory.SSARenaming.emptyJump glueFound rfl⟩
+  have tick₂ : dormantLinearView.StepOutcome glue head false := by
+    refine ⟨[], _, ?_, glueFound, ⟨rfl, Concrete.Memory.SSARenaming.emptyJump headFound rfl⟩⟩
+    simp only [glue, frame]
+    with_unfolding_all rfl
+  exact ⟨head, .cons tick₁ (.cons tick₂ (.nil _)), rfl, rfl, rfl⟩
+
+/-- The register in the dormant-name probe is initialized by the producer's
+located operation on an actual path from the target entry. -/
+private theorem dormantLinearInitialized :
+    ∃ q : MemoryRegisters (sliceLanguage slice0) profile,
+      Concrete.Contracts.Steps (fun a b => dormantLinearView.StepOutcome a b false) dormantLinearView.entryState q ∧
+      q.frame = mainFn ∧ q.block = ⟨0⟩ ∧ q.instruction = 1 ∧
+      q.initialized.contains
+        (BIR.register (language := sliceLanguage slice0) (SSA.baseOf dormantLinearOutput mainFn)
+          (⟨0⟩ : SSAValue EarlyTy emptyTy)).logical.root = true := by
+  let ready := atPoint dormantLinearView.entryState ⟨0⟩ 0
+  let place := BIR.register (language := sliceLanguage slice0) (SSA.baseOf dormantLinearOutput mainFn)
+    (⟨0⟩ : SSAValue EarlyTy emptyTy)
+  let construct : MemoryViewOp low :=
+    .located origin (.op (opcode := .named ⟨"constructEmpty"⟩) (types := []) place () .nil [] [])
+  have atHead : dormantLinearView.metaView.blockAt ready = some ⟨⟨0⟩, [], [], .jump ⟨⟨2⟩, []⟩, [origin]⟩ := by
+    with_unfolding_all rfl
+  have entryTick : dormantLinearView.StepOutcome dormantLinearView.entryState ready false := by
+    refine ⟨[], ⟨⟨4⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩, ?_, ?_, ?_⟩
+    · with_unfolding_all rfl
+    · with_unfolding_all rfl
+    · exact ⟨by with_unfolding_all rfl, Concrete.Memory.SSARenaming.emptyJump atHead rfl⟩
+  obtain ⟨saved, write⟩ := registerParam_of_available (target := dormantLinearView.metaView)
+    (q := ready) (root := place.logical.root) (value := .other emptyId)
+    (show dormantLinearView.metaView.rootType ready.frame place.logical.root = some emptyTy from by with_unfolding_all rfl)
+    (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    ⟨rfl, rfl, nofun⟩ ⟨nofun, nofun⟩ (by intro impossible; cases impossible)
+  have tick : dormantLinearView.StepOutcome ready saved.advance false := by
+    refine ⟨[construct], _, ?_, atHead, ?_⟩
+    · with_unfolding_all rfl
+    · change dormantLinearView.opStep ready saved.advance construct false
+      refine ⟨[], ready, [], .other emptyId, [], Memory.operationStore ready false, saved,
+        rfl, rfl, rfl, ⟨rfl, by with_unfolding_all rfl, rfl, rfl⟩, rfl, ?_, ?_⟩
+      · with_unfolding_all exact write
+      · cases saved
+        simp [MemoryRegisters.advance]
+  have readyFrame : ready.frame = mainFn := by with_unfolding_all rfl
+  have readyInit : ready.initialized = [] := rfl
+  have frames : saved.frame = mainFn ∧ saved.block = ⟨0⟩ ∧ saved.instruction = 0 ∧
+      saved.initialized.contains place.logical.root = true := by
+    cases write with
+    | cons begin wrote tail =>
+      cases tail
+      have opened := writesPoint wrote
+      rw [write_initialized wrote]
+      obtain ⟨atBlock, atPC, atFrame, _⟩ := opened
+      split at begin
+      · cases begin
+        exact ⟨atFrame.trans readyFrame, atBlock, atPC, by simp [readyInit]⟩
+      · rcases begin.2 with ⟨_, rfl⟩ | ⟨physical, _⟩
+        · exact ⟨atFrame.trans readyFrame, atBlock, atPC, by simp [readyInit]⟩
+        · have virtual : dormantLinearView.metaView.classAt ready.frame place.logical.root = some .virtual := by with_unfolding_all rfl
+          cases virtual.symm.trans physical
+  exact ⟨saved.advance, .cons entryTick (.cons tick (.nil _)), frames.1, frames.2.1,
+    congrArg (· + 1) frames.2.2.1, frames.2.2.2⟩
+
+
+/-- The checked loop drops its unused source name, and the empty transfers
+keep the non-Copy target register initialized across the edge. -/
+theorem registeredDormantLinearCoverage :
+    edge.inputInvariant dormantLinearInput ∧
+    ∃ checked : Concrete.Memory.SSARenamingCheck.CheckedRenaming dormantLinearInput dormantLinearOutput
+        (Concrete.Memory.SSARenamingCheck.producerWitness dormantLinearInput),
+      ∃ targetNext : MemoryRegisters (sliceLanguage slice0) profile,
+        targetNext.block = ⟨1⟩ ∧
+        Concrete.Contracts.Steps (fun a b => dormantLinearView.StepOutcome a b false) dormantLinearView.entryState targetNext ∧
+        ¬ LinearRegisterCoverage (language := sliceLanguage slice0) dormantLinearView.metaView
+          (SSA.baseOf dormantLinearOutput mainFn) ((checked.program.witnessOf mainFn).entryRho ⟨1⟩) targetNext := by
+  obtain ⟨checked⟩ := buildSSA_renaming dormantLinearBuilt
+  obtain ⟨q, prefixSteps, frame, block, pc, initialized⟩ := dormantLinearInitialized
+  obtain ⟨targetNext, route, nextFrame, atLoop, same⟩ := dormantLinearJumps frame block pc
+  refine ⟨?_, checked, targetNext, atLoop, prefixSteps.append route, ?_⟩
+  · letI := (sliceLanguage slice0).typeDecidableEq
+    exact (Concrete.Memory.checkHandoff_iff (language := sliceLanguage slice0) _).mp (by decide +kernel)
+  · intro covered
+    have declared : dormantLinearView.metaView.rootType targetNext.frame
+        (BIR.register (language := sliceLanguage slice0) (SSA.baseOf dormantLinearOutput mainFn)
+          (⟨0⟩ : SSAValue EarlyTy emptyTy)).logical.root = some emptyTy :=
+      (nextFrame.trans frame).symm ▸ dormantLinearRegisterType
+    obtain ⟨_, bound⟩ := covered emptyTy ⟨0⟩ declared rfl (same.symm ▸ initialized)
+    rw [checked.witnessEq] at bound
+    with_unfolding_all cases bound
+
 end ConcreteChecks.SSARenaming
