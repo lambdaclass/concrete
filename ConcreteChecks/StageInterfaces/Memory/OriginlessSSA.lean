@@ -1,10 +1,12 @@
-import Concrete.Memory.ReferenceSSA
+import Concrete.Memory.ReferenceSSAValidation
+import ConcreteChecks.KernelRefl
 import Concrete.Validation.RegisterFormation
 import Concrete.Memory.Lowering
 
 namespace StageInterfaceControls.OriginlessSSA
 
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete.Memory.ReferenceSSA
 
 private abbrev L := sliceLanguage slice0
 private abbrev lang := sliceLoweringLanguage slice0
@@ -40,7 +42,13 @@ theorem forwards_materialized_argument :
     Concrete.Memory.ReferenceSSA.buildSSA (slice := slice0) memory = .ok expected ∧
     expected.WF (language := L) ∧ expected.origins = [] := by
   letI := L.typeDecidableEq
-  exact ⟨(Concrete.Memory.checkHandoff_iff _).mp (by decide +kernel), rfl, by with_unfolding_all rfl,
-    (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel), rfl⟩
+  have lowered : Register.lowerFunctions memory.storage memory.functions = .ok expected.functions := by
+    kernel_rfl
+  have accepted : (buildSSA (slice := slice0) memory).isOk = true := by decide +kernel
+  have built := buildSSA_eq_candidate (memory := memory) (functions := expected.functions) lowered accepted
+  have shape : Register.candidate memory expected.functions = expected := by kernel_rfl
+  rw [shape] at built
+  exact ⟨(Concrete.Memory.checkHandoff_iff _).mp (by decide +kernel), rfl, built,
+    buildSSA_wf built, rfl⟩
 
 end StageInterfaceControls.OriginlessSSA
