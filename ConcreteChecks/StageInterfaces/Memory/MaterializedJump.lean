@@ -25,7 +25,19 @@ theorem admitted : input.HandoffWF (language := L) := by
   letI := L.typeDecidableEq
   exact (Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel)
 
-def newOutput := ((registry referencePasses).buildSSA.run input).toOption.get (by with_unfolding_all decide)
+private def loweredRun := Register.lowerFunctions input.storage input.functions
+
+private theorem loweredOk : loweredRun.toOption.isSome = true := by decide +kernel
+
+private def lowered := loweredRun.toOption.get loweredOk
+
+def newOutput := Register.candidate input lowered
+
+private theorem ssaAccepted : (buildSSA input).isOk = true := by decide +kernel
+
+theorem newOutputBuilt : (registry referencePasses).buildSSA.run input = .ok newOutput :=
+  buildSSA_eq_candidate (memory := input) (functions := lowered)
+    (except_eq_ok_get loweredRun loweredOk) ssaAccepted
 def atBlock (n : Nat) : S := {s0 with block := ⟨n⟩}
 abbrev newView := newOutput.regView (language := L)
 abbrev newExec := Interfaces.SSA.Execution (language := L) (lang := low) (profile := profile)
@@ -82,12 +94,26 @@ theorem source_traps :
   refine ⟨atBlock 0, by with_unfolding_all rfl, .cons ?_ (.nil _)⟩
   with_unfolding_all exact ⟨rfl, ⟨_, rfl, rfl, _, _, _, rfl, rfl, rfl, .cons opens writes (.nil _)⟩,
     sem.trace input sourceWritten, rfl⟩
-def newBIR := ((registry referencePasses).buildBIR.run newOutput).toOption.get (by with_unfolding_all decide)
+private def birRun := (registry referencePasses).buildBIR.run newOutput
+
+private theorem birAccepted : birRun.toOption.isSome = true := by decide +kernel
+
+def newBIR := birRun.toOption.get birAccepted
+
+private theorem birView : newBIR.regView (language := L) = newView :=
+  (Concrete.BIR.Build.build_regView_eq (ssa := newOutput) (bir := newBIR)
+    (except_eq_ok_get birRun birAccepted)).symm
+
 abbrev newBIRExec := Interfaces.BIR.Execution (language := L) (lang := low) (profile := profile)
+abbrev regExec := registerExecution (language := L) (lang := low) (profile := profile)
+
 theorem registered_bir_traps :
     ∃ status site bytes, newBIRExec.finite newBIR finalState ∧
       newBIRExec.result newBIR finalState (.trapped status .abort site bytes) := by
-  with_unfolding_all exact final_traps
+  change ∃ status site bytes, regExec.finite (newBIR.regView (language := L)) finalState ∧
+    regExec.result (newBIR.regView (language := L)) finalState (.trapped status .abort site bytes)
+  rw [birView]
+  exact final_traps
 
 /-- A jump parameter opens its materialized destination before an ordinary
 write to that root. This path exercises the lifetime check at the target. -/
@@ -98,15 +124,17 @@ private def writesAfterJump : EarlyMem slice0 profile :=
 theorem materialized_jump_opens_for_write :
     Memory.SSALifetimes.check writesAfterJump = true ∧
       ((registry referencePasses).buildSSA.run writesAfterJump).isOk = true := by
-  with_unfolding_all exact ⟨rfl, rfl⟩
+  exact ⟨by decide +kernel, by decide +kernel⟩
 
 /-- The registered BIR observes precisely the abort reached by the source jump. -/
 theorem registered_bir_matches_source_abort :
     ∃ observation, sem.observes input observation ∧ newBIRExec.observes newBIR observation := by
   obtain ⟨status, site, bytes, sourcePath, sourceResult⟩ := source_traps
-  obtain ⟨_, _, _, targetPath, _⟩ := registered_bir_traps
-  exact ⟨.trapped status .abort site bytes, ⟨sourceWritten, sourcePath, sourceResult⟩,
-    ⟨finalState, targetPath, by with_unfolding_all exact sourceResult⟩⟩
+  obtain ⟨_, _, _, targetPath, _⟩ := final_traps
+  refine ⟨.trapped status .abort site bytes, ⟨sourceWritten, sourcePath, sourceResult⟩, ?_⟩
+  change regExec.observes (newBIR.regView (language := L)) _
+  rw [birView]
+  exact ⟨finalState, targetPath, by with_unfolding_all exact sourceResult⟩
 
 end StageInterfaceControls.MaterializedJump
 
