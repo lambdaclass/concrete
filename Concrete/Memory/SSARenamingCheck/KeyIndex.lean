@@ -425,6 +425,8 @@ end KeyTrie
 def bucketValues {κ α : Type} [DecidableEq κ] (rows : List (κ × α)) (key : κ) : List α :=
   (rows.filter fun row => row.1 == key).map Prod.snd
 
+#guard_msgs (drop info) in #print axioms bucketValues.congr_simp
+
 structure KeyBuckets {κ α : Type} [DecidableEq κ] [DistinctKey κ] (rows : List (κ × α)) where
   private trie : KeyTrie (List α)
   private lookup_eq : ∀ key, (trie.lookup (DistinctKey.path key)).getD [] = bucketValues rows key

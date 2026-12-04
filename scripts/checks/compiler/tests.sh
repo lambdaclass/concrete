@@ -167,7 +167,8 @@ LEAN
     'LEAN_PATH="$1:$LEAN_PATH" lean -DwarningAsError=true -DautoImplicit=false "$2"' _ "$work")
   build ssa-metering "$work/ssa-metering.log" bounded 60 "${metering_lean[@]}" "$metering_positive"
   metering_plant() {
-    local root=$1 operations=$2
+    local root=$1
+    local operations=$2
     local file="$work/ssa-metering-$root.lean"
     local log="$work/ssa-metering-$root.log"
     local rc=0

@@ -200,13 +200,16 @@ private partial def traversals (names : List Name) (seen : NameSet := {}) (path 
   for name in names do
     if boundedDependency env (path.head?.getD .anonymous) name ||
         (recursiveEliminator env name && path.head?.any reviewedRecursion) then continue
+    if privateToUserName name == `Concrete.Memory.SSARenamingCheck.evaluateBindingRequirements then
+      if path.head? != some `Concrete.Memory.SSARenamingCheck.bindingRequirementsMetered then
+        findings := (name :: path).reverse :: findings
+      continue
     if seen.contains name then continue
     seen := seen.insert name
     if denied name || recursiveEliminator env name || equalityDictionary env name then
       findings := (name :: path).reverse :: findings
       continue
-    if inWork env name || isToolchain env name ||
-        privateToUserName name == `Concrete.Memory.SSARenamingCheck.evaluateBindingRequirements then continue
+    if inWork env name || isToolchain env name then continue
     let (visited, found) ← traversals (← dependencies name) seen (name :: path)
     seen := visited
     findings := found ++ findings
