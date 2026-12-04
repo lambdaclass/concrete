@@ -40,4 +40,33 @@ theorem StoredInstRenaming.materializedLiteralTransfer {slice : Slice} {profile 
     (ssa.regView (language := sliceLanguage slice)).metaView q literal).trans
     (congrArg (Option.map (fun v => (v, q))) codec)
 
+/-- A virtual-to-virtual transfer changes the checked environment without
+emitting a load, an assignment, or a target step. -/
+theorem StoredInstRenaming.virtualRegisterTransfer {slice : Slice} {profile : Profile}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx origin bind ty root operandRoot} {mode : ReadMode}
+    (stored : StoredInstRenaming source ssa fn block idx
+      ⟨origin, transferInstruction bind (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace EarlyTy ty)
+        (mode.toMemoryRead ⟨⟨operandRoot, []⟩, .virtual⟩)⟩) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    ∃ before after targetBlock start,
+      ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
+        q.frame = fn → q.block = targetBlock → q.instruction = start →
+        InstructionPoint source view.metaView base before p q →
+        source.InstructionStep p next false
+          (transferInstruction bind (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace EarlyTy ty)
+            (mode.toMemoryRead ⟨⟨operandRoot, []⟩, .virtual⟩)) false →
+        next.instruction = p.instruction + 1 ∧
+          InstructionPoint source view.metaView base after next q := by
+  obtain ⟨before, _, after, loads, _, _, _, targetBlock, start, read, destination, _, _, _⟩ :=
+    stored.transferParts
+  have noLoads : loads = [] := read.loads_eq_nil (by
+    intro place
+    cases mode <;> constructor <;> intro impossible <;> cases impossible)
+  subst loads
+  refine ⟨before, after, targetBlock, start, ?_⟩
+  intro p q next _ _ _ point step
+  exact (point.virtualTransferWithoutLoad read destination step).2
+
 end Concrete.Memory.SSARenaming

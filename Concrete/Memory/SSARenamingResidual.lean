@@ -221,7 +221,7 @@ theorem initialInstructionPoint {slice : Slice}
   constructor
   · refine ⟨⟨fn.symm, placementMetadata_of_static static, ?_, ?_, ?_,
         by exact List.nodup_nil, by exact List.nodup_nil, ?_, rfl, rfl,
-        by exact List.nodup_nil, by exact List.nodup_nil, fun _ _ => rfl⟩, ?_⟩
+        by exact List.nodup_nil, by exact List.nodup_nil, fun _ _ => rfl, ⟨rfl, nofun⟩⟩, ?_⟩
     · intro root _
       exact ⟨fn.symm, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     · intro root _
@@ -381,9 +381,9 @@ theorem entryPrologueStep {slice : Slice}
         (SSA.baseOf (language := sliceLanguage slice) ssa memory.entry)
         env memory.entryState q) same.symm)
       rcases point with ⟨⟨frame, metadata, backing, sourceDetached, targetDetached,
-        sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated⟩, virtual⟩
+        sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed⟩, virtual⟩
       refine ⟨⟨frame, metadata, ?_, sourceDetached, ?_, sourceUnique, targetUnique,
-        sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated⟩, virtual⟩
+        sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed⟩, virtual⟩
       · intro root tracked
         rcases backing root tracked with ⟨frame, live, initialized, moved, materialized,
           zeroValues, bytes, addresses, nextId, ownership⟩

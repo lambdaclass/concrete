@@ -1,3 +1,4 @@
+import Concrete.Memory.SSARenamingSim.Operation
 import Concrete.Memory.SSARenamingSim.Lifetime
 import Concrete.Memory.SSARenamingSim.Destructure
 import ConcreteChecks.SSARenaming.Destructure
@@ -81,6 +82,31 @@ theorem destructureMaterializedEmpty :
     rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored => exact stored.materializedEmptyDestructure
+  | residual rename _ =>
+    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
+    cases impossible
+
+/-- The registered aggregate construction uses the checked operation
+and the actual store update from the forward simulation. -/
+theorem destructureConstructEmpty :
+    let view := destructureOutput.regView (language := sliceLanguage slice0)
+    let registerBase := SSA.baseOf (language := sliceLanguage slice0) destructureOutput mainFn
+    let inst : MemoryInst low := .op (opcode := .named ⟨"constructEmpty"⟩)
+      (types := []) emptyPlace () .nil [] []
+    ∃ before targetBlock start, ∀ p q next,
+      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
+      InstructionPoint destructureInput view.metaView registerBase before p q →
+      destructureInput.InstructionStep p next false inst false →
+      ∃ qNext, view.StepOutcome q qNext false ∧
+        InstructionPoint destructureInput view.metaView registerBase before next qNext := by
+  let graph := (destructureInput.functions[0]'(by decide)).2.2
+  let block := graph.blocks[0]'(by decide)
+  let inst : MemoryInst low := .op (opcode := .named ⟨"constructEmpty"⟩)
+    (types := []) emptyPlace () .nil [] []
+  have evidence := buildSSA_instruction destructureBuilt.1 (fn := mainFn)
+    (graph := graph) (block := block) (idx := 1) (inst := ⟨origin, inst⟩) rfl (.head _) rfl
+  cases evidence.2 with
+  | ordinary stored => exact stored.materializedNullaryOperation
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
