@@ -59,9 +59,13 @@ theorem destructureMaterializedBegin :
     rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored =>
-    obtain ⟨before, targetBlock, start, simulate⟩ := stored.materializedBeginStep evidence.1 rfl
-    exact ⟨before, targetBlock, start, fun p q next frame block pc point =>
-      (simulate p q frame block pc point).1 next⟩
+    obtain ⟨before, targetBlock, start, simulate⟩ := stored.beginStep evidence.1
+    refine ⟨before, targetBlock, start, ?_⟩
+    intro p q next frame block pc point step
+    obtain ⟨targetNext, motion, _, related⟩ := (simulate p q frame block pc point).1 next step
+    rcases motion with ⟨virtual, _⟩ | ⟨_, tick⟩
+    · cases (show destructureInput.classAt (language := sliceLanguage slice0) mainFn ⟨0⟩ = some .materialized from rfl).symm.trans virtual
+    · exact ⟨targetNext, tick, related⟩
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
@@ -177,7 +181,14 @@ theorem destructureMaterializedEnd :
     (graph := graph) (block := block) (idx := 3) (inst := ⟨origin, .endLifetime ⟨0⟩⟩)
     rfl (.head _) rfl
   cases evidence.2 with
-  | ordinary stored => exact stored.materializedEndStep evidence.1 rfl
+  | ordinary stored =>
+    obtain ⟨before, targetBlock, start, simulate⟩ := stored.endStep evidence.1
+    refine ⟨before, targetBlock, start, ?_⟩
+    intro p q next frame block pc point step
+    obtain ⟨targetNext, motion, _, related⟩ := simulate p q next frame block pc point step
+    rcases motion with ⟨virtual, _⟩ | ⟨_, tick⟩
+    · cases (show destructureInput.classAt (language := sliceLanguage slice0) mainFn ⟨0⟩ = some .materialized from rfl).symm.trans virtual
+    · exact ⟨targetNext, tick, related⟩
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
@@ -234,7 +245,15 @@ theorem residualVirtualBegin :
     (graph := graph) (block := block) (idx := 0) (inst := ⟨origin, .beginLifetime ⟨0⟩⟩)
     rfl (.head _) rfl
   cases evidence.2 with
-  | ordinary stored => exact stored.virtualBeginStep rfl
+  | ordinary stored =>
+    obtain ⟨before, targetBlock, start, simulate⟩ := stored.beginStep evidence.1
+    refine ⟨before, targetBlock, start, ?_⟩
+    intro p q next frame block pc point step
+    obtain ⟨targetNext, motion, advanced, related⟩ := (simulate p q frame block pc point).1 next step
+    rcases motion with ⟨_, rfl⟩ | ⟨physical, _⟩
+    · obtain ⟨opened, begins, _⟩ := step
+      exact ⟨⟨advanced, related⟩, fun exhausted => exhausted.unavailable ⟨opened, begins⟩⟩
+    · cases (show residualInput.classAt (language := sliceLanguage slice0) mainFn ⟨0⟩ = some .virtual from rfl).symm.trans physical
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible

@@ -250,45 +250,69 @@ theorem InstructionPoint.afterVirtualBegin {source target : Memory lang profile}
 
 end Backing
 
-theorem StoredInstRenaming.materializedEndStep {slice : Slice} {profile : Profile}
+/-- A checked lifetime start either advances through the stored operation or
+stutters on the target when the root has no target storage. -/
+theorem StoredInstRenaming.beginStep {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx origin root}
-    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .endLifetime root⟩)
-    (checked : SSARenamingCheck.InstructionChecked source fn (.endLifetime root))
-    (physical : source.classAt (language := sliceLanguage slice) fn root = some .materialized) :
+    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .beginLifetime root⟩)
+    (checked : SSARenamingCheck.InstructionChecked source fn (.beginLifetime root)) :
     let view := ssa.regView (language := sliceLanguage slice)
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
     ∃ before targetBlock start,
-      ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
+      ∀ p q : MemoryRegisters (sliceLanguage slice) profile,
         q.frame = fn → q.block = targetBlock → q.instruction = start →
         InstructionPoint source view.metaView base before p q →
-        source.InstructionStep p next false (.endLifetime root) false →
-        ∃ targetNext, view.StepOutcome q targetNext false ∧
-          InstructionPoint source view.metaView base (updateRho before root none) next targetNext := by
+        (∀ next, source.InstructionStep p next false (.beginLifetime root) false →
+          ∃ targetNext, ((source.classAt (language := sliceLanguage slice) fn root = some .virtual ∧ targetNext = q) ∨
+            (source.classAt (language := sliceLanguage slice) fn root = some .materialized ∧
+              view.StepOutcome q targetNext false)) ∧
+          next.instruction = p.instruction + 1 ∧
+          InstructionPoint source view.metaView base before next targetNext) ∧
+        (∀ next, source.InstructionStep p next false (.beginLifetime root) true →
+          view.StepOutcome q q true) := by
   obtain ⟨_, _, image, prelude, _, _, _, before, _, lookup, found, body, rename, _⟩ := stored
+  refine ⟨before, image.id, prelude.length, ?_⟩
+  intro p q frame atBlock pc point
+  have sourceFrame := point.frame.trans frame
   cases rename with
-  | endVirtual classified => cases physical.symm.trans classified
-  | endMaterialized _ =>
+  | beginVirtual virtual =>
+    have classAtP : source.classAt (language := sliceLanguage slice) p.frame root = some .virtual :=
+      sourceFrame.symm ▸ virtual
+    constructor
+    · intro next step
+      obtain ⟨opened, begins, rfl⟩ := step
+      exact ⟨q, .inl ⟨virtual, rfl⟩, congrArg (· + 1) (beginsPoint begins).2.1,
+        (point.afterVirtualBegin classAtP begins).advanceSource⟩
+    · intro next exhausted
+      change source.BeginExhausted p root at exhausted
+      cases classAtP.symm.trans exhausted.materialized
+  | beginMaterialized physical =>
     have atOp : StoredLoadPrefix ssa fn image.id (prelude.length + [].length) []
-        (.located origin (.endLifetime root)) :=
-      StoredLoadPrefix.ofBody lookup found body
-    refine ⟨before, image.id, prelude.length, ?_⟩
-    intro p q next frame atBlock pc point step
-    have sourceFrame := point.frame.trans frame
+        (.located origin (.beginLifetime root)) := StoredLoadPrefix.ofBody lookup found body
     have tracked : ∃ ty, source.rootType (language := sliceLanguage slice) p.frame root = some ty ∧
         source.classAt (language := sliceLanguage slice) p.frame root = some .materialized := by
       rw [sourceFrame]
       exact ⟨checked.1.choose, checked.1.choose_spec, physical⟩
-    obtain ⟨ended, ends, rfl⟩ := step
-    obtain ⟨saved, targetEnd, related⟩ := point.afterMaterializedEnd tracked ends
-    exact ⟨saved.advance, (atOp.atOperation frame atBlock pc).mpr ⟨saved, targetEnd, rfl⟩,
-      related.advanceSource.advanceTarget⟩
+    constructor
+    · intro next step
+      obtain ⟨opened, begins, rfl⟩ := step
+      obtain ⟨saved, targetBegin, related⟩ := point.afterMaterializedBegin tracked begins
+      have tick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q saved.advance false :=
+        (atOp.atOperation frame atBlock pc).mpr ⟨saved, targetBegin, rfl⟩
+      exact ⟨saved.advance, .inr ⟨physical, tick⟩, congrArg (· + 1) (beginsPoint begins).2.1,
+        related.advanceSource.advanceTarget⟩
+    · intro _ exhausted
+      exact (atOp.atOperation frame atBlock pc).mpr
+        (point.materializedBeginExhausted ⟨tracked.choose, tracked.choose_spec.1⟩ exhausted)
 
-theorem StoredInstRenaming.virtualEndStep {slice : Slice} {profile : Profile}
+/-- A checked lifetime end erases the source binding. Materialized roots
+also end in the target at the checked operation. -/
+theorem StoredInstRenaming.endStep {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx origin root}
     (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .endLifetime root⟩)
-    (virtual : source.classAt (language := sliceLanguage slice) fn root = some .virtual) :
+    (checked : SSARenamingCheck.InstructionChecked source fn (.endLifetime root)) :
     let view := ssa.regView (language := sliceLanguage slice)
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
     ∃ before targetBlock start,
@@ -296,49 +320,32 @@ theorem StoredInstRenaming.virtualEndStep {slice : Slice} {profile : Profile}
         q.frame = fn → q.block = targetBlock → q.instruction = start →
         InstructionPoint source view.metaView base before p q →
         source.InstructionStep p next false (.endLifetime root) false →
-        next.instruction = p.instruction + 1 ∧
-          InstructionPoint source view.metaView base (updateRho before root none) next q := by
-  obtain ⟨_, _, image, prelude, _, _, _, before, _, _, _, _, rename, _⟩ := stored
+        ∃ targetNext, ((source.classAt (language := sliceLanguage slice) fn root = some .virtual ∧ targetNext = q) ∨
+          (source.classAt (language := sliceLanguage slice) fn root = some .materialized ∧
+            view.StepOutcome q targetNext false)) ∧ next.instruction = p.instruction + 1 ∧
+          InstructionPoint source view.metaView base (updateRho before root none) next targetNext := by
+  obtain ⟨_, _, image, prelude, _, _, _, before, _, lookup, found, body, rename, _⟩ := stored
+  refine ⟨before, image.id, prelude.length, ?_⟩
+  intro p q next frame atBlock pc point step
+  have sourceFrame := point.frame.trans frame
+  obtain ⟨ended, ends, rfl⟩ := step
+  have sourcePC : ended.advance.instruction = p.instruction + 1 := by
+    rcases ends.2 with ⟨_, rfl⟩ | ⟨_, ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩ <;> rfl
   cases rename with
-  | endMaterialized classified => cases virtual.symm.trans classified
-  | endVirtual _ =>
-    refine ⟨before, image.id, prelude.length, ?_⟩
-    intro p q next frame _ _ point step
-    have sourceFrame := point.frame.trans frame
+  | endVirtual virtual =>
     have classAtP : source.classAt (language := sliceLanguage slice) p.frame root = some .virtual :=
       sourceFrame.symm ▸ virtual
-    obtain ⟨ended, ends, rfl⟩ := step
-    have related := (point.afterVirtualEnd classAtP ends).advanceSource
-    refine ⟨?_, related⟩
-    rcases ends.2 with ⟨_, rfl⟩ | ⟨classified, _⟩
-    · rfl
-    · cases classAtP.symm.trans classified
-
-theorem StoredInstRenaming.virtualBeginStep {slice : Slice} {profile : Profile}
-    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx origin root}
-    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .beginLifetime root⟩)
-    (virtual : source.classAt (language := sliceLanguage slice) fn root = some .virtual) :
-    let view := ssa.regView (language := sliceLanguage slice)
-    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-    ∃ before targetBlock start,
-      ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
-        q.frame = fn → q.block = targetBlock → q.instruction = start →
-        InstructionPoint source view.metaView base before p q →
-        source.InstructionStep p next false (.beginLifetime root) false →
-        (next.instruction = p.instruction + 1 ∧ InstructionPoint source view.metaView base before next q) ∧
-          ¬ source.BeginExhausted p root := by
-  obtain ⟨_, _, image, prelude, _, _, _, before, _, _, _, _, rename, _⟩ := stored
-  cases rename with
-  | beginMaterialized classified => cases virtual.symm.trans classified
-  | beginVirtual _ =>
-    refine ⟨before, image.id, prelude.length, ?_⟩
-    intro p q next frame _ _ point step
-    have classAtP : source.classAt (language := sliceLanguage slice) p.frame root = some .virtual :=
-      (point.frame.trans frame).symm ▸ virtual
-    obtain ⟨opened, begins, rfl⟩ := step
-    exact ⟨⟨congrArg (· + 1) (beginsPoint begins).2.1,
-      (point.afterVirtualBegin classAtP begins).advanceSource⟩, fun exhausted =>
-        exhausted.unavailable ⟨opened, begins⟩⟩
+    exact ⟨q, .inl ⟨virtual, rfl⟩, sourcePC, (point.afterVirtualEnd classAtP ends).advanceSource⟩
+  | endMaterialized physical =>
+    have atOp : StoredLoadPrefix ssa fn image.id (prelude.length + [].length) []
+        (.located origin (.endLifetime root)) := StoredLoadPrefix.ofBody lookup found body
+    have tracked : ∃ ty, source.rootType (language := sliceLanguage slice) p.frame root = some ty ∧
+        source.classAt (language := sliceLanguage slice) p.frame root = some .materialized := by
+      rw [sourceFrame]
+      exact ⟨checked.1.choose, checked.1.choose_spec, physical⟩
+    obtain ⟨saved, targetEnd, related⟩ := point.afterMaterializedEnd tracked ends
+    have tick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q saved.advance false :=
+      (atOp.atOperation frame atBlock pc).mpr ⟨saved, targetEnd, rfl⟩
+    exact ⟨saved.advance, .inr ⟨physical, tick⟩, sourcePC, related.advanceSource.advanceTarget⟩
 
 end Concrete.Memory.SSARenaming

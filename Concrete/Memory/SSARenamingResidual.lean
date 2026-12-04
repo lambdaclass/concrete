@@ -1607,68 +1607,6 @@ theorem StoredLoadPrefix.ofBody {slice : Slice}
   · rw [← List.length_append, allOps, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]
     rfl
 
-/-- Replay a materialized lifetime start at the instruction stored by the
-checker, and maintain the point relation after both instruction counters advance. -/
-theorem StoredInstRenaming.materializedBeginStep {slice : Slice}
-    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx origin root}
-    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .beginLifetime root⟩)
-    (checked : SSARenamingCheck.InstructionChecked source fn (.beginLifetime root))
-    (physical : source.classAt (language := sliceLanguage slice) fn root = some .materialized) :
-    let view := ssa.regView (language := sliceLanguage slice)
-    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-    ∃ before targetBlock start,
-      ∀ p q : SliceState slice profile,
-        q.frame = fn → q.block = targetBlock → q.instruction = start →
-        InstructionPoint source view.metaView base before p q →
-        (∀ next, source.InstructionStep p next false (.beginLifetime root) false →
-          ∃ qNext, view.StepOutcome q qNext false ∧
-            InstructionPoint source view.metaView base before next qNext) ∧
-        (∀ next, source.InstructionStep p next false (.beginLifetime root) true →
-          view.StepOutcome q q true) := by
-  obtain ⟨locals, graph, image, prelude, ops, tail, origins, before, after,
-    lookup, found, body, rename, _⟩ := stored
-  cases rename with
-  | beginVirtual classified => cases physical.symm.trans classified
-  | beginMaterialized =>
-    refine ⟨before, image.id, prelude.length, ?_⟩
-    intro p q frame targetBlock pc point
-    have sourceFrame := point.frame.trans frame
-    have tracked : ∃ ty, source.rootType (language := sliceLanguage slice) p.frame root = some ty ∧
-        source.classAt (language := sliceLanguage slice) p.frame root = some .materialized := by
-      rw [sourceFrame]
-      exact ⟨checked.1.choose, checked.1.choose_spec, physical⟩
-    obtain ⟨fetched, metadata⟩ := registerBlock (ssa := ssa) (q := q)
-      (frame.symm ▸ lookup) (targetBlock.symm ▸ found)
-    let op : SSAOp (ReferenceSSA.EarlyLowering slice) := .located origin (.beginLifetime root)
-    have wholeBody : image.body = List.append prelude (op :: tail) :=
-      body.trans (List.append_assoc prelude [op] tail)
-    have suffix : (prelude ++ (op :: tail))[prelude.length]? = some op :=
-      (List.getElem?_append_right (l₁ := prelude) (l₂ := op :: tail) (Nat.le_refl _)).trans
-        (by rw [Nat.sub_self]; rfl)
-    have operation : image.body[prelude.length]? = some op :=
-      (congrArg (fun ops : ReferenceSSA.Register.Body slice => ops[prelude.length]?) wholeBody).trans suffix
-    have fetchedPC : image.body[q.instruction]? = some op :=
-      (congrArg (fun position => image.body[position]?) pc).trans operation
-    let decode := decodeRegOp (language := sliceLanguage slice)
-      (lang := sliceLoweringLanguage slice) (graphBase (language := sliceLanguage slice) locals graph)
-    have decoded : (image.body.map decode)[q.instruction]? = some (decode op) :=
-      List.getElem?_map.trans (congrArg (Option.map decode) fetchedPC)
-    let view := ssa.regView (language := sliceLanguage slice)
-    have tick {qNext : SliceState slice profile} {exhausting}
-        (ran : view.opStep q qNext (decode op) exhausting) :
-        view.StepOutcome q qNext exhausting :=
-      (viewOutcome fetched metadata).mpr (decoded.symm ▸ ran)
-    constructor
-    · intro next sourceStep
-      obtain ⟨started, begin, rfl⟩ := sourceStep
-      obtain ⟨targetStarted, targetBegin, related⟩ := point.afterMaterializedBegin tracked begin
-      exact ⟨targetStarted.advance, tick ⟨targetStarted, targetBegin, rfl⟩,
-        related.advanceSource.advanceTarget⟩
-    · intro _ sourceStep
-      exact tick (point.materializedBeginExhausted
-        ⟨tracked.choose, tracked.choose_spec.1⟩ sourceStep)
-
 theorem StoredLoadInterval.atLoad
     {ssa : ReferenceSSA.Register.EarlySSA slice profile} {fn block idx loads} {i : Nat}
     (stored : StoredLoadInterval ssa fn block idx loads)
