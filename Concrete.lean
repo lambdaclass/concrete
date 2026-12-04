@@ -24,6 +24,7 @@ import Concrete.Memory.StepChoice
 import Concrete.Memory.SSARenaming
 import Concrete.Memory.SSARenamingSteps
 import Concrete.Memory.SSARenamingResidual
+import Concrete.Memory.SSARenamingSim.Transfer
 import Concrete.Memory.SSARenamingPlacement
 import Concrete.Memory.SSARenamingCheck.Segment
 import Concrete.Memory.SSARenamingCheck.Terminator

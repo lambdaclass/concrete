@@ -906,6 +906,21 @@ theorem InstRenames.ResidualAdd.fetchLoads
   intro i inside
   rw [List.getElem?_map, interval.fetch inside, SSA.baseOf_of_lookup lookup]
 
+theorem StoredLoadPrefix.atOperation
+    {ssa : SSA (sliceLoweringLanguage slice) profile} {fn block idx loads op}
+    (stored : StoredLoadPrefix ssa fn block idx loads op)
+    {q next : SliceState slice profile} {exhausting}
+    (frame : q.frame = fn) (atBlock : q.block = block) (pc : q.instruction = idx) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    view.StepOutcome q next exhausting ↔
+      view.opStep q next (decodeRegOp (SSA.baseOf ssa fn) op) exhausting := by
+  obtain ⟨locals, graph, image, lookup, found, _, fetched⟩ := stored.stored
+  obtain ⟨body, header⟩ := registerBlock (ssa := ssa) (q := q)
+    (frame.symm ▸ lookup) (atBlock.symm ▸ found)
+  apply (viewOutcome body header).trans
+  rw [List.getElem?_map, pc, fetched, SSA.baseOf_of_lookup lookup]
+  rfl
+
 private theorem StoredLoadPrefix.loadStep
     {ssa : SSA (sliceLoweringLanguage slice) profile} {fn block addIdx loads op}
     (prefixLoads : StoredLoadPrefix ssa fn block addIdx loads op)
