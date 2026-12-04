@@ -274,10 +274,9 @@ declaration admission. The smallest chain has two blocks.
 | One CFG, chain blocks | 216.7 | 937.0 |
 | One function, two diamonds, live roots | 2,390.7 | 12,053.8 |
 
-The 64-block chain certificate took 47,280.8 ms in the kernel. On the previous
-revision, kernel timing for the 68-block, four-live-root case was incomplete
-after 120- and 240-second attempts. The compiled checker accepted that case
-in the table above.
+The 64-block chain certificate took 47,280.8 ms in the kernel. Kernel timing
+for the 68-block, four-live-root case was incomplete after 120- and 240-second
+attempts. The compiled checker accepted that case in the table above.
 
 The registered fixtures also use kernel admission of a reflexivity proof of
 producer success.
