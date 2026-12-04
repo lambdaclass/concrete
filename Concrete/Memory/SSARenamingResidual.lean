@@ -221,7 +221,7 @@ theorem initialInstructionPoint {slice : Slice}
   constructor
   · refine ⟨⟨fn.symm, placementMetadata_of_static static, ?_, ?_, ?_,
         by exact List.nodup_nil, by exact List.nodup_nil, ?_, rfl, rfl,
-        by exact List.nodup_nil, by exact List.nodup_nil, fun _ _ => rfl, ⟨rfl, nofun⟩⟩, ?_⟩
+        by exact List.nodup_nil, by exact List.nodup_nil, fun _ _ => rfl, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty⟩, ?_⟩
     · intro root _
       exact ⟨fn.symm, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     · intro root _
@@ -381,9 +381,9 @@ theorem entryPrologueStep {slice : Slice}
         (SSA.baseOf (language := sliceLanguage slice) ssa memory.entry)
         env memory.entryState q) same.symm)
       rcases point with ⟨⟨frame, metadata, backing, sourceDetached, targetDetached,
-        sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed⟩, virtual⟩
+        sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded⟩, virtual⟩
       refine ⟨⟨frame, metadata, ?_, sourceDetached, ?_, sourceUnique, targetUnique,
-        sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed⟩, virtual⟩
+        sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded⟩, virtual⟩
       · intro root tracked
         rcases backing root tracked with ⟨frame, live, initialized, moved, materialized,
           zeroValues, bytes, addresses, nextId, ownership⟩
@@ -1799,7 +1799,7 @@ theorem InstructionPoint.transferWithLoad
 the register defined by the emitted load. -/
 theorem InstructionPoint.virtualTransferWithLoad
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx p q loaded ty site mode exhausting root bind}
+    {fn block idx p q next loaded ty site mode exhausting root bind}
     {rho : ReferenceSSA.Register.Env slice}
     {src : Place EarlyTy ty} {temp : SSAValue EarlyTy ty}
     (point : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
@@ -1810,18 +1810,14 @@ theorem InstructionPoint.virtualTransferWithLoad
     (tick : (ssa.regView (language := sliceLanguage slice)).opStep q loaded
       (decodeRegOp (SSA.baseOf (language := sliceLanguage slice) ssa fn)
         (.synthetic site (.load mode temp src))) exhausting)
-    (progress : ∃ next, source.InstructionStep p next false
+    (sourceStep : source.InstructionStep p next false
       (transferInstruction bind ⟨⟨root, []⟩, .virtual⟩
         (mode.toMemoryRead ⟨src, .materialized⟩)) false) :
     let machine := (ssa.regView (language := sliceLanguage slice)).metaView
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-    ∃ next, source.InstructionStep p next false
-        (transferInstruction bind ⟨⟨root, []⟩, .virtual⟩
-          (mode.toMemoryRead ⟨src, .materialized⟩)) false ∧
-      exhausting = false ∧
+    exhausting = false ∧
       OperandState source machine base p loaded (mode.toMemoryRead ⟨src, .materialized⟩) (.value temp) ∧
       InstructionPoint source machine base (updateRho rho root (some ⟨ty, .value temp⟩)) next loaded := by
-  obtain ⟨next, sourceStep⟩ := progress
   obtain ⟨actualValue, actualRead, saved, actual, written, advanced⟩ := transfer_read_write sourceStep
   have tracked := read_tracked actual
   have registerClass : (ssa.regView (language := sliceLanguage slice)).metaView.classAt q.frame
@@ -1834,7 +1830,7 @@ theorem InstructionPoint.virtualTransferWithLoad
       (SSA.baseOf (language := sliceLanguage slice) ssa fn) loaded (.value temp) = some value := agreement
   have after := point.afterSyntheticLoad tracked registerClass tick evaluated
     (fun root ty reg slot => fresh root ty reg slot _ (.head _) ⟨_, temp⟩ (by simp [opDefs]))
-  refine ⟨next, sourceStep, normal, OperandState.of_readValue evaluated agreement, ?_⟩
+  refine ⟨normal, OperandState.of_readValue evaluated agreement, ?_⟩
   obtain ⟨equalValue, equalRead⟩ := Prod.mk.inj (Option.some.inj (actual.symm.trans evaluated))
   subst actualRead
   subst actualValue

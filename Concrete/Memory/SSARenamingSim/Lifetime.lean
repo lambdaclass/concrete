@@ -70,7 +70,7 @@ private theorem endPoint {source target : Memory lang profile}
       fun row member => old.fields row (List.mem_filter.mp member).1⟩
   refine ⟨⟨point.frame, point.metadata, ?_, fun other cls => detach (point.sourceDetached other cls),
     fun other cls => detach (point.targetDetached other cls), point.sourceUnique.erase _, point.targetUnique.erase _,
-    ?_, ?_, heaps, point.sourceLiveUnique.erase _, point.targetLiveUnique.erase _, ?_, ?_⟩, ?_⟩
+    ?_, ?_, heaps, point.sourceLiveUnique.erase _, point.targetLiveUnique.erase _, ?_, ?_, ?_⟩, ?_⟩
   · intro other tracked
     have old := point.backing other tracked
     refine ⟨old.frame, ?_, ?_, ?_, ?_, ?_, heaps, ?_, old.nextAddressId, ?_⟩
@@ -94,6 +94,7 @@ private theorem endPoint {source target : Memory lang profile}
   · intro other cls
     simp [endedState, AList.lookup_erase, point.sourceVirtualUnallocated other cls]
   · exact ⟨by simp [endedState, point.targetUnaddressed.1, AList.erase], point.targetUnaddressed.2⟩
+  · simpa only [endedState, point.targetUnaddressed.1, AList.lookup] using point.targetOwnershipBounded
   · intro other ty operand binding
     have distinct : other ≠ root := by
       intro eq
@@ -153,7 +154,7 @@ theorem InstructionPoint.afterVirtualEnd {source target : Memory lang profile}
       rfl
     refine ⟨⟨point.frame, point.metadata, ?_, ?_, point.targetDetached, point.sourceUnique.erase _,
       point.targetUnique, ?_, ?_, point.sharedBytes, point.sourceLiveUnique.erase _,
-      point.targetLiveUnique, ?_, point.targetUnaddressed⟩, ?_⟩
+      point.targetLiveUnique, ?_, point.targetUnaddressed, point.targetOwnershipBounded⟩, ?_⟩
     · intro other tracked
       have different : other ≠ root := by
         intro eq

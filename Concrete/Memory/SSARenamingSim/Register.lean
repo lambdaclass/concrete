@@ -1,0 +1,330 @@
+import Concrete.Memory.SSARenamingResidual
+import ConcreteSpec.Proofs.Own
+
+namespace Concrete.Memory.SSARenaming
+
+open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+private theorem freshOwnerView {memory : Memory lang profile}
+    {q : MemoryRegisters language profile} {root : PlaceId} {ty : language.operands.Ty} {status}
+    (detached : AList.lookup q.addressIds root = none) (bounded : Own.OwnIdsBounded q.ownership) :
+    let view := memory.ownerView q root ty status
+    ∃ x, Own.slot view.1 view.2 = some x ∧ x.status = status ∧
+      x.desc.copy = language.operands.isCopy ty ∧
+      x.desc.mutable = ((AList.lookup memory.mutableLocals q.frame).getD []).contains root ∧
+      ∀ loan ∈ view.1.loans, loan.root ≠ view.2 := by
+  let id : Hybrid.Place := ⟨max q.nextAddressId q.ownership.nextPlace⟩
+  have fresh : Own.slot q.ownership id = none := by
+    apply List.find?_eq_none.mpr
+    intro x member
+    intro equal
+    have eq := eq_of_beq equal
+    have lt := bounded.1 x member
+    rw [eq] at lt
+    exact (Nat.not_lt_of_ge (Nat.le_max_right _ _)) lt
+  dsimp only
+  unfold Memory.ownerView
+  rw [detached]
+  dsimp only [Option.getD_none]
+  rw [show Own.slot q.ownership ⟨max q.nextAddressId q.ownership.nextPlace⟩ = none from fresh]
+  change ∃ x, Own.slot _ id = some x ∧ _
+  let x : Own.Slot := ⟨id, 0, ⟨(language.scalarType ty).getD .unit,
+    language.operands.isCopy ty, ((AList.lookup memory.mutableLocals q.frame).getD []).contains root⟩,
+    status⟩
+  refine ⟨x, ?_, rfl, rfl, rfl, ?_⟩
+  · simp [Own.slot, x, id]
+  · intro loan member eq
+    have lt := bounded.2 loan member
+    rw [eq] at lt
+    exact (Nat.not_lt_of_ge (Nat.le_max_right _ _)) lt
+
+/-- A value at a virtual, unaddressed register can be read using its
+implicit owner slot. The owner identity comes from the bounded supply. -/
+theorem registerRead_of_value {target : Memory lang profile} {base q ty value}
+    {operand : SSARead language.operands.Ty lang.literal ty}
+    (plain : q.addressIds = []) (bounded : Own.OwnIdsBounded q.ownership)
+    (haveValue : operandValue target base q operand = some value) :
+    ∃ next, target.readValue q (BIR.registerRead base operand) = some (value, next) := by
+  cases operand with
+  | literal literal =>
+    exact ⟨q, (Memory.readLiteral_eq target q literal).trans
+      (congrArg (Option.map (fun v => (v, q))) haveValue)⟩
+  | value reg =>
+    let dst := BIR.register (language := language) base reg
+    let view := target.ownerView q dst.logical.root ty .owned
+    obtain ⟨slot, existsSlot, status, copyType, _, noLoans⟩ :=
+      freshOwnerView (memory := target) (q := q) (root := dst.logical.root) (ty := ty)
+        (status := .owned) (by rw [plain]; rfl) bounded
+    change target.loadValue q dst = some value at haveValue
+    unfold BIR.registerRead
+    split
+    · rename_i copy
+      have access : Own.ownerAccess view.1 view.2 .shared = true := by
+        unfold Own.ownerAccess
+        change (Own.slot view.1 view.2).any _ = true
+        rw [existsSlot]
+        simp only [Option.any_some, status, beq_self_eq_true, Bool.true_or, Bool.true_and]
+        apply List.all_eq_true.mpr
+        intro loan member
+        exact by
+          have different : loan.root ≠ view.2 := noLoans loan member
+          simp [different]
+      exact ⟨q, (Memory.copyRead_iff ..).mpr ⟨copy, access, haveValue, rfl⟩⟩
+    · rename_i noncopy
+      have loans : view.1.loans.any (·.root == view.2) = false := by
+        apply List.any_eq_false.mpr
+        intro loan member
+        exact fun equal => noLoans loan member (eq_of_beq equal)
+      have move : (Own.move view.1 view.2).isSome = true := by
+        unfold Own.move
+        change ((Own.slot view.1 view.2).bind _).isSome = true
+        rw [existsSlot]
+        simp [status, copyType, noncopy, loans]
+      obtain ⟨⟨actual, next⟩, read⟩ := Option.isSome_iff_exists.mp
+        ((Memory.moveRead_iff target q dst).mpr ⟨move, by rw [haveValue]; rfl⟩)
+      have actualValue := operandValue_read (m := target) (base := base)
+        (arg := .value reg) (show target.readValue q (BIR.registerRead base (.value reg)) =
+          some (actual, next) from by simpa [BIR.registerRead, noncopy] using read)
+      exact ⟨next, (Option.some.inj (actualValue.symm.trans (show operandValue target base q (.value reg) = some value from haveValue))) ▸ read⟩
+
+/-- A virtual definition needs an existing declared register at the write,
+and any previous value must have been consumed or be Copy. -/
+theorem virtualRootReady_of_register {target : Memory lang profile}
+    {q : MemoryRegisters language profile} {ty : language.operands.Ty} {root : PlaceId}
+    (declared : target.rootType q.frame root = some ty)
+    (classified : target.classAt q.frame root = some .virtual)
+    (mutable : ((AList.lookup target.mutableLocals q.frame).getD []).contains root = true)
+    (live : q.live.contains root = true)
+    (detached : VirtualRootDetached q root)
+    (bounded : Own.OwnIdsBounded q.ownership)
+    (available : q.initialized.contains root = true → language.operands.isCopy ty = true) :
+    ∃ owners, VirtualRootReady target q (ty := ty) root owners := by
+  let place : MemoryPlace language.operands.Ty ty := ⟨⟨root, []⟩, .virtual⟩
+  have noMoved : ∀ predicate : List FieldId → Bool,
+      (q.movedFields.any fun row => row.1 == root && predicate row.2) = false := by
+    intro predicate
+    apply List.any_eq_false.mpr
+    intro row member
+    simp [beq_false_of_ne (detached.fields row member)]
+  have unmarked : Memory.initializedAt q root [] = q.initialized.contains root := by
+    simp only [Memory.initializedAt, noMoved, Bool.not_false, Bool.and_true]
+  have noRemainder (allowCopy : Bool) :
+      target.discardRemainder q place allowCopy profile.memoryTarget.addressCeiling = false := by
+    unfold Memory.discardRemainder
+    have empty : (q.movedFields.filterMap fun row =>
+        if row.1 == root && ([] : List FieldId).isPrefixOf row.2 then some row.2 else none) = [] := by
+      apply List.filterMap_eq_nil_iff.mpr
+      intro row member
+      simp [beq_false_of_ne (detached.fields row member)]
+    change Bool.and (!(q.movedFields.filterMap fun row =>
+      if row.1 == root && ([] : List FieldId).isPrefixOf row.2 then some row.2 else none).isEmpty) _ = false
+    rw [empty]
+    rfl
+  let status := if !q.initialized.contains root then Own.Status.moved else Own.Status.owned
+  have viewEq : target.writeOwnerView q place = target.ownerView q root ty status := by
+    unfold Memory.writeOwnerView
+    rw [noRemainder false]
+    change target.ownerView q root ty
+      (if (!q.initialized.contains root || (q.movedFields.any fun row => row.1 == root && row.2.isPrefixOf []) ||
+        false) then .moved else .owned) = _
+    rw [noMoved (fun path => path.isPrefixOf []), Bool.or_false, Bool.or_false]
+  obtain ⟨slot, selected, stat, copy, writable, noLoans⟩ :=
+    freshOwnerView (memory := target) (ty := ty) (status := status) detached.address bounded
+  have accept : slot.status = .moved ∨ (slot.desc.copy = true ∧ slot.desc.mutable = true) := by
+    rw [stat, copy, writable, mutable]
+    by_cases initialized : q.initialized.contains root = true
+    · exact .inr ⟨available initialized, rfl⟩
+    · left
+      simp only [status, Bool.eq_false_iff.mpr initialized, Bool.not_false, ite_true]
+  obtain ⟨owners, authorization⟩ := Own.reinitialize_progress _ _ slot selected accept noLoans
+  refine ⟨owners, ⟨?_, live, ?_, ?_, ?_⟩⟩
+  · simp [Memory.validPlace, classified, declared]
+  · unfold Memory.mayInitialize
+    change (if !q.initialized.contains root then true else if Memory.initializedAt q root [] then true else _) = true
+    rw [unmarked]
+    cases q.initialized.contains root <;> rfl
+  · unfold Memory.authorizeWrite
+    rw [viewEq, noRemainder]
+    exact authorization
+  · rw [unmarked]
+    exact available
+
+theorem registerType_of_def {ssa : SSA lang profile} {fn locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph))
+    (unique : ((graphDefs graph).map (·.2.id)).Nodup)
+    {ty : language.operands.Ty} {reg : SSAValue _ ty}
+    (defined : ⟨ty, reg⟩ ∈ graphDefs graph) :
+    (ssa.regView (language := language)).metaView.rootType fn
+      (BIR.register (graphBase locals graph) reg).logical.root = some ty := by
+  let base := graphBase locals graph
+  let root := (BIR.register (language := language) base reg).logical.root
+  have keyUnique : (List.map Prod.fst (registerDecls base graph)).Nodup := by
+    have other : (((graphDefs graph).map (·.2.id)).map (fun i => (⟨base + i⟩ : PlaceId))).Nodup :=
+      List.Pairwise.map (fun i => (⟨base + i⟩ : PlaceId))
+      (fun a b neq eq => neq (Nat.add_left_cancel (PlaceId.mk.inj eq))) unique
+    rw [List.map_map] at other
+    rw [registerDecls, List.map_map]
+    exact other
+  rw [registerType_at found, AList.lookup_append]
+  have noLocal : AList.lookup locals root = none := by
+    cases e : AList.lookup locals root with
+    | none => rfl
+    | some t =>
+      have lt := local_lt_graphBase (g := graph) (AList.lookup_mem e)
+      change base + reg.id < base at lt
+      omega
+  rw [noLocal]
+  exact AList.lookup_of_mem keyUnique (List.mem_map_of_mem defined)
+
+private def extendMutable (table : AList FnId (List PlaceId)) (fn : FnId)
+    (registers : LocalTypes language.operands.Ty) : AList FnId (List PlaceId) :=
+  if registers.isEmpty then table
+  else (fn, List.map Prod.fst registers ++ (AList.lookup table fn).getD []) :: AList.erase table fn
+
+private theorem mem_extendMutable {table : AList FnId (List PlaceId)}
+    {fn entry : FnId} {registers : LocalTypes language.operands.Ty} {root : PlaceId}
+    (existing : root ∈ (AList.lookup table fn).getD [] ∨
+      (entry = fn ∧ root ∈ List.map Prod.fst registers)) :
+    root ∈ (AList.lookup (extendMutable table entry registers) fn).getD [] := by
+  rcases existing with old | ⟨rfl, added⟩
+  · unfold extendMutable
+    split
+    · exact old
+    · by_cases same : entry = fn
+      · subst entry
+        simp [AList.lookup_cons, old]
+      · simpa [AList.lookup_cons, AList.lookup_erase, same, Ne.symm same] using old
+  · have nonempty : registers.isEmpty = false := by
+      cases registers with
+      | nil => cases added
+      | cons => rfl
+    simp [extendMutable, nonempty, AList.lookup_cons, added]
+
+theorem registerMutable_of_def {ssa : SSA lang profile} {fn locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph))
+    {ty : language.operands.Ty} {reg : SSAValue _ ty}
+    (defined : ⟨ty, reg⟩ ∈ graphDefs graph) :
+    (((ssa.regView (language := language)).metaView.mutableLocals.lookup fn).getD []).contains
+      (BIR.register (graphBase locals graph) reg).logical.root = true := by
+  let root := (BIR.register (language := language) (graphBase locals graph) reg).logical.root
+  let registerRow (row : FnId × (LocalTypes language.operands.Ty × SSAGraph lang)) :=
+    (row.1, registerDecls (graphBase row.2.1 row.2.2) row.2.2)
+  let step := fun (table : AList FnId (List PlaceId)) (entry : FnId × LocalTypes language.operands.Ty) =>
+    extendMutable table entry.1 entry.2
+  have preserves (entries : List (FnId × LocalTypes language.operands.Ty))
+      (table : AList FnId (List PlaceId)) (old : root ∈ (AList.lookup table fn).getD []) :
+      root ∈ (AList.lookup (entries.foldl step table) fn).getD [] := by
+    induction entries generalizing table with
+    | nil => exact old
+    | cons row rest ih => exact ih _ (mem_extendMutable (.inl old))
+  have inserted (entries : List (FnId × LocalTypes language.operands.Ty))
+      (table : AList FnId (List PlaceId)) (registers : LocalTypes language.operands.Ty)
+      (entry : (fn, registers) ∈ entries) (member : root ∈ List.map Prod.fst registers) :
+      root ∈ (AList.lookup (entries.foldl step table) fn).getD [] := by
+    induction entries generalizing table with
+    | nil => cases entry
+    | cons row rest ih =>
+      rcases List.mem_cons.mp entry with rfl | inRest
+      · exact preserves rest _ (mem_extendMutable (.inr ⟨rfl, member⟩))
+      · exact ih _ inRest
+  have row : (fn, registerDecls (graphBase locals graph) graph) ∈ List.map registerRow ssa.functions :=
+    List.mem_map_of_mem (f := registerRow) (AList.lookup_mem found)
+  have member : root ∈ List.map Prod.fst (registerDecls (graphBase locals graph) graph) :=
+    List.mem_map.mpr ⟨(root, ty), List.mem_map_of_mem defined, rfl⟩
+  have same : (ssa.regView (language := language)).metaView.mutableLocals =
+      ssa.functions.foldl (fun table entry => step table (registerRow entry)) ssa.mutableLocals := by
+    change List.foldl _ _ _ = _
+    rw [List.foldl_map]
+    congr 1
+  apply List.contains_iff_mem.mpr
+  rw [same, ← List.foldl_map]
+  exact inserted (List.map registerRow ssa.functions) ssa.mutableLocals _ row member
+
+/-- Writing a register requires no byte reservation, whether its virtual
+lifetime began earlier or is opened by this definition. -/
+theorem registerParam_of_available {target : Memory lang profile}
+    {q : MemoryRegisters language profile} {ty : language.operands.Ty} {root : PlaceId} {value}
+    (declared : target.rootType q.frame root = some ty)
+    (classified : target.classAt q.frame root = some .virtual)
+    (mutable : ((AList.lookup target.mutableLocals q.frame).getD []).contains root = true)
+    (detached : VirtualRootDetached q root)
+    (bounded : Own.OwnIdsBounded q.ownership)
+    (available : q.initialized.contains root = true → language.operands.isCopy ty = true) :
+    ∃ stored, target.WriteParams [⟨ty, ⟨⟨root, []⟩, .virtual⟩⟩] [value] q stored false := by
+  have save (opened : MemoryRegisters language profile)
+      (frame : opened.frame = q.frame) (initialized : opened.initialized = q.initialized)
+      (unique : VirtualRootDetached opened root) (own : Own.OwnIdsBounded opened.ownership)
+      (live : opened.live.contains root = true)
+      (started : if q.live.contains root then opened = q else target.Begins q root opened) :
+      ∃ stored, target.WriteParams [⟨ty, ⟨⟨root, []⟩, .virtual⟩⟩] [value] q stored false := by
+    obtain ⟨owners, ready⟩ := virtualRootReady_of_register
+      (frame.symm ▸ declared) (frame.symm ▸ classified) (frame.symm ▸ mutable)
+      live unique own (fun h => available (initialized ▸ h))
+    exact ⟨_, .cons started (ready.writes value) (.nil _)⟩
+  by_cases openAlready : q.live.contains root = true
+  · exact save q rfl rfl detached bounded openAlready (by rw [ite_eq_left openAlready])
+  · let opened : MemoryRegisters language profile := {q with live := root :: q.live}
+    have fresh : root ∉ q.live := fun h => openAlready (List.contains_iff_mem.mpr h)
+    have begun : target.Begins q root opened := ⟨fresh, .inl ⟨classified, rfl⟩⟩
+    exact save opened rfl rfl ⟨detached.zero, detached.address, detached.fields⟩ bounded
+      (by simp [opened]) (by rw [ite_eq_right openAlready]; exact begun)
+
+/-- A physical copy can execute its checked load, even when a loop has
+already used the same Copy register in an earlier iteration. -/
+theorem StoredLoadPrefix.copyLoadStep {slice : Slice}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx site p q ps value ty rho} {place : Place EarlyTy ty} {reg : SSAValue EarlyTy ty}
+    (stored : StoredLoadPrefix ssa fn block idx [] (.synthetic site (.load .copy reg place)))
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (frame : q.frame = fn) (atBlock : q.block = block) (pc : q.instruction = idx)
+    (point : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
+      (SSA.baseOf (language := sliceLanguage slice) ssa fn) rho p q)
+    (read : source.readValue p (.copy ⟨place, .materialized⟩) = some (value, ps)) :
+    ∃ next, (ssa.regView (language := sliceLanguage slice)).StepOutcome q next false ∧
+      next.frame = fn ∧ next.block = block ∧ next.instruction = idx + 1 := by
+  obtain ⟨locals, graph, image, lookup, found, _, fetched⟩ := stored.stored
+  have defs : ⟨ty, reg⟩ ∈ graphDefs graph :=
+    List.mem_flatMap.mpr ⟨image, by simpa using Array.mem_of_find?_eq_some found,
+      List.mem_append_right _ (List.mem_flatMap.mpr ⟨_, List.mem_of_getElem? fetched, .head _⟩)⟩
+  have unique := formed.1.formed.defsNodup _ (AList.lookup_mem lookup)
+  let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+  let target := (ssa.regView (language := sliceLanguage slice)).metaView
+  let root := (BIR.register (language := sliceLanguage slice) base reg).logical.root
+  have baseEq : base = graphBase locals graph := SSA.baseOf_of_lookup lookup
+  have cls : target.classAt q.frame root = some .virtual := by
+    change target.classAt q.frame (BIR.register (language := sliceLanguage slice) base reg).logical.root = _
+    rw [frame, baseEq]
+    exact registerClass_of_def lookup defs
+  have declared : target.rootType q.frame root = some ty := by
+    change target.rootType q.frame (BIR.register (language := sliceLanguage slice) base reg).logical.root = _
+    rw [frame, baseEq]
+    exact registerType_of_def lookup unique defs
+  have mutable : ((AList.lookup target.mutableLocals q.frame).getD []).contains root = true := by
+    change ((AList.lookup target.mutableLocals q.frame).getD []).contains (BIR.register (language := sliceLanguage slice) base reg).logical.root = _
+    rw [frame, baseEq]
+    exact registerMutable_of_def lookup defs
+  obtain ⟨readTarget, copied, _⟩ := point.afterMaterializedRead (mode := .copy) read
+  have copied : target.readValue q (.copy ⟨place, .materialized⟩) = some (value, readTarget) := copied
+  have same : readTarget = q := ((Memory.copyRead_iff ..).mp copied).2.2.2
+  subst readTarget
+  have copyType := ((Memory.copyRead_iff ..).mp read).1
+  obtain ⟨saved, writes⟩ := registerParam_of_available declared cls mutable
+    (point.targetDetached root cls) point.targetOwnershipBounded (fun _ => copyType)
+  refine ⟨saved.advance, (stored.atOperation frame atBlock pc).mpr ⟨value, q, saved, copied, writes, rfl⟩, ?_⟩
+  cases writes with
+  | cons begin write tail =>
+    cases tail
+    rename_i opened
+    have started : opened.block = q.block ∧ opened.instruction = q.instruction ∧ opened.frame = q.frame := by
+      split at begin
+      · cases begin
+        exact ⟨rfl, rfl, rfl⟩
+      · obtain ⟨blockEq, pcEq, frameEq, _⟩ := beginsPoint begin
+        exact ⟨blockEq, pcEq, frameEq⟩
+    obtain ⟨blockEq, pcEq, frameEq, _⟩ := writesPoint write
+    exact ⟨frameEq.trans (started.2.2.trans frame), blockEq.trans (started.1.trans atBlock),
+      congrArg (· + 1) (pcEq.trans (started.2.1.trans pc))⟩
+
+end Concrete.Memory.SSARenaming

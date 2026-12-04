@@ -1,3 +1,4 @@
+import Concrete.Memory.SSARenamingSim.Transfer
 import Concrete.Memory.SSARenamingSim.Operation
 import Concrete.Memory.SSARenamingSim.Lifetime
 import Concrete.Memory.SSARenamingSim.Destructure
@@ -128,6 +129,42 @@ theorem destructureMaterializedEnd :
     rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored => exact stored.materializedEndStep evidence.1 rfl
+  | residual rename _ =>
+    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
+    cases impossible
+
+private def copyLoadInput : Mem :=
+  let body : List (LocatedOp (MemoryInst low)) :=
+    [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, .bind (bytePlace 0) (literalByte 7)⟩,
+      ⟨origin, .beginLifetime ⟨1⟩⟩, ⟨origin, .assign (bytePlace 1) (.copy (bytePlace 0))⟩,
+      ⟨origin, .endLifetime ⟨1⟩⟩, ⟨origin, .endLifetime ⟨0⟩⟩]
+  {edgeInput with functions := [(mainFn, [(⟨0⟩, u8), (⟨1⟩, u8)],
+    ⟨⟨0⟩, #[⟨⟨0⟩, [], body, ret42, []⟩]⟩)]}
+
+private def copyLoadOutput : Output := (buildSSA copyLoadInput).toOption.getD edgeOutput
+
+private theorem copyLoadBuilt : buildSSA copyLoadInput = .ok copyLoadOutput := by
+  with_unfolding_all rfl
+
+/-- Validate the two-step physical assignment against the actual checked
+load and assignment emitted by the reference producer. -/
+theorem registeredPhysicalCopyAssignment :
+    let view := copyLoadOutput.regView (language := sliceLanguage slice0)
+    let registerBase := SSA.baseOf (language := sliceLanguage slice0) copyLoadOutput mainFn
+    ∃ before targetBlock start, ∀ p q next,
+      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
+      InstructionPoint copyLoadInput view.metaView registerBase before p q →
+      copyLoadInput.InstructionStep p next false (.assign (bytePlace 1) (.copy (bytePlace 0))) false →
+      ∃ loaded qNext, view.StepOutcome q loaded false ∧ view.StepOutcome loaded qNext false ∧
+        InstructionPoint copyLoadInput view.metaView registerBase before next qNext := by
+  let graph := (copyLoadInput.functions[0]'(by decide)).2.2
+  let block := graph.blocks[0]'(by decide)
+  have evidence := buildSSA_instruction copyLoadBuilt (fn := mainFn)
+    (graph := graph) (block := block) (idx := 3) (inst := ⟨origin, .assign (bytePlace 1) (.copy (bytePlace 0))⟩)
+    rfl (.head _) rfl
+  cases evidence.2 with
+  | ordinary stored =>
+    exact StoredInstRenaming.materializedTransferWithCopyLoad (bind := false) stored (buildSSA_wf copyLoadBuilt)
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible

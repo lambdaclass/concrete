@@ -63,10 +63,11 @@ theorem registerClass_of_local {ssa : SSA lang profile} {fn locals graph}
   rw [registerClass_at found, AList.lookup_append, AList.lookup_map, localType]
   rfl
 
-theorem registerType_of_local {ssa : SSA lang profile} {fn locals graph}
+theorem registerType_at {ssa : SSA lang profile} {fn locals graph}
     (found : AList.lookup ssa.functions fn = some (locals, graph))
-    {root ty} (localType : AList.lookup locals root = some ty) :
-    (ssa.regView (language := language)).metaView.rootType fn root = some ty := by
+    (root : PlaceId) :
+    (ssa.regView (language := language)).metaView.rootType fn root =
+      AList.lookup (locals ++ registerDecls (graphBase locals graph) graph) root := by
   unfold Memory.rootType SSA.regView registerView
   dsimp only
   rw [List.map_map]
@@ -79,7 +80,13 @@ theorem registerType_of_local {ssa : SSA lang profile} {fn locals graph}
           [], lowerSSATerm base block.ending, block.boundaryOrigins⟩⟩ : MemoryGraph lang)))
     ssa.functions) fn).bind fun (locals, _) => AList.lookup locals root) = _
   rw [AList.lookup_map, found]
-  exact AList.lookup_append_some localType
+  rfl
+
+theorem registerType_of_local {ssa : SSA lang profile} {fn locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph))
+    {root ty} (localType : AList.lookup locals root = some ty) :
+    (ssa.regView (language := language)).metaView.rootType fn root = some ty :=
+  (registerType_at found root).trans (AList.lookup_append_some localType)
 
 open ReferenceSSA ReferenceSSA.Register in
 theorem buildSSA_destructureRenaming {slice : Slice}
