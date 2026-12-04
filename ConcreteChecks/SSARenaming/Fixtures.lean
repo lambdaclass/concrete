@@ -376,6 +376,10 @@ theorem secondProducedRenaming :
     obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
     cases incompatible
 
+theorem initializedResidualBuilt :
+    edge.run (residualInputWith 255 2 true) = .ok (residualOutputWith 255 2 true) := by
+  with_unfolding_all rfl
+
 set_option maxHeartbeats 1200000 in
 theorem initializedTrapRenaming :
     ∃ edge next param resume, InstRenames.ResidualAdd (residualInputWith 255 2 true) (residualOutputWith 255 2 true)
@@ -387,9 +391,7 @@ theorem initializedTrapRenaming :
   let source := sourceGraph.blocks[0]'(by decide)
   let targetGraph := residualGraphWith 255 2 true
   let guard := targetGraph.blocks[1]'(by decide)
-  have built : edge.run (residualInputWith 255 2 true) = .ok (residualOutputWith 255 2 true) :=
-    by with_unfolding_all rfl
-  obtain ⟨checked⟩ := buildSSA_renaming built
+  obtain ⟨checked⟩ := buildSSA_renaming initializedResidualBuilt
   have renamed := checked.program.renamingOf mainFn sourceGraph rfl source (.head _)
   rw [checked.witnessEq] at renamed
   obtain ⟨locals, graph, head, _, _, _, _, _, found, _, segment, _, _⟩ := renamed

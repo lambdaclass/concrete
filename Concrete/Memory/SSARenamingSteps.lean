@@ -501,6 +501,33 @@ theorem slice_destructure_stuck {slice : Slice} {profile : Profile}
     have result := Memory.execution_result_iff.mp observed
     simp [Memory.hostedResult, absent] at result
 
+/-- A safe running source instruction with no trap has an instruction
+outcome. Its resource mode is determined by the execution. -/
+theorem instructionOutcome_of_safe {memory : Memory lang profile}
+    {p : MemoryRegisters language profile} {block : MemoryBlock lang} {op}
+    (safe : ProgramSafe (Memory.Execution (language := language)) memory)
+    (reached : (Memory.Execution (language := language)).finite memory p)
+    (running : p.resourceExhausted = false)
+    (found : memory.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some op)
+    (noTrap : memory.instructionTrap p op.instruction = none) :
+    ∃ next exhausting, memory.InstructionStep p next false op.instruction exhausting := by
+  have absent : memory.terminalObservation p = none := by
+    unfold Memory.terminalObservation
+    rw [running]
+    simp only [Bool.false_eq_true, ite_false, found, bind, Option.bind, fetched, noTrap]
+  have progresses : ∃ next, (Memory.Execution (language := language)).step memory p next := by
+    by_cases existsStep : ∃ next, (Memory.Execution (language := language)).step memory p next
+    · exact existsStep
+    · refine (safe p ⟨reached, fun next step => existsStep ⟨next, step⟩, ?_⟩).elim
+      intro obs result
+      have impossible := Memory.execution_result_iff.mp result
+      simp [Memory.hostedResult, absent] at impossible
+  obtain ⟨next, step⟩ := progresses
+  obtain ⟨_, mode, outcome⟩ := (Memory.execution_step_iff.mp step).exists_outcome
+  have executed := outcome.instructionAt found fetched
+  exact ⟨_, mode, executed⟩
+
 /-- At a safe source checked add, both existing destinations have a
 successful source write. The checked add itself has no terminal trap or
 allocation choice. -/
@@ -513,20 +540,8 @@ theorem addWithOverflow_steppable_of_safe {memory : Memory lang profile}
     (found : memory.blockAt p = some block)
     (fetched : block.body[p.instruction]? = some ⟨origin, .addWithOverflow t dst flag lhs rhs⟩) :
     ∃ next, memory.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs) := by
-  have absent : memory.terminalObservation p = none := by
-    unfold Memory.terminalObservation
-    rw [running]
-    simp only [Bool.false_eq_true, ite_false, found, bind, Option.bind, fetched, Memory.instructionTrap]
-  have progresses : ∃ next, (Memory.Execution (language := language)).step memory p next := by
-    by_cases existsStep : ∃ next, (Memory.Execution (language := language)).step memory p next
-    · exact existsStep
-    · refine (safe p ⟨reached, fun next step => existsStep ⟨next, step⟩, ?_⟩).elim
-      intro obs result
-      have impossible := Memory.execution_result_iff.mp result
-      simp [Memory.hostedResult, absent] at impossible
-  obtain ⟨next, step⟩ := progresses
-  obtain ⟨_, mode, outcome⟩ := (Memory.execution_step_iff.mp step).exists_outcome
-  have executed := outcome.instructionAt found fetched
+  obtain ⟨_, mode, executed⟩ :=
+    instructionOutcome_of_safe safe reached running found fetched rfl
   cases mode
   · exact ⟨_, executed⟩
   · exact (Memory.addWithOverflow_cannot_exhaust executed).elim
@@ -1605,6 +1620,29 @@ def transferInstruction {ty : language.operands.Ty} (bind : Bool) (dst : MemoryP
     (read : MemoryRead _ lang.literal ty) : MemoryInst lang :=
   if bind then .bind dst read else .assign dst read
 
+/-- Physical binds and assignments write an existing destination. Their
+source outcomes have no reservation and therefore no exhausting case. -/
+theorem transfer_steppable_of_safe {source : Memory lang profile}
+    {p : MemoryRegisters language profile} {block : MemoryBlock lang} {origin}
+    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {read : MemoryRead _ lang.literal ty} {bind}
+    (safe : ProgramSafe (Memory.Execution (language := language)) source)
+    (reached : (Memory.Execution (language := language)).finite source p)
+    (running : p.resourceExhausted = false)
+    (found : source.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some ⟨origin, transferInstruction bind dst read⟩) :
+    ∃ next, source.InstructionStep p next false (transferInstruction bind dst read) false := by
+  have noTrap : source.instructionTrap p (transferInstruction bind dst read) = none := by
+    cases bind <;> rfl
+  obtain ⟨next, mode, executed⟩ := instructionOutcome_of_safe safe reached running found fetched noTrap
+  cases mode with
+  | false => exact ⟨next, executed⟩
+  | true =>
+    exfalso
+    cases bind
+    · exact executed
+    · obtain ⟨_, _, _, _, impossible, _⟩ := executed
+      exact impossible
+
 theorem transfer_read_write {source : Memory lang profile}
     {p next : MemoryRegisters language profile} {ty : language.operands.Ty}
     {dst : MemoryPlace _ ty} {read : MemoryRead _ lang.literal ty} {bind : Bool}
@@ -1783,6 +1821,82 @@ theorem VirtualEnvironment.afterTransfer {source target : Memory lang profile}
     exact (virtualLoad_afterDefinition equal (write_class written)
       (q := p) (opened := p) (by rw [write_live written]; rfl) written).trans
       (environment _ _ _ original)
+
+private theorem InstructionBacking.afterVirtualWrite {source target : Memory lang profile}
+    {p q saved ty root value}
+    (point : InstructionBacking source target p q)
+    (write : source.Writes p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value saved) :
+    InstructionBacking source target saved q := by
+  have cls := write_class write
+  have evaluated := write.2.2.1
+  simp only [Memory.writeValue] at evaluated
+  split at evaluated
+  · cases evaluated
+  · obtain ⟨owners, _, equation⟩ := Option.bind_eq_some_iff.mp evaluated
+    change some (storeVirtualRoot p root ty value owners) = some saved at equation
+    cases Option.some.inj equation
+    refine ⟨point.frame, point.metadata, ?_, ?_, point.targetDetached,
+      write_preserves_initialized_unique point.sourceUnique write, point.targetUnique,
+      point.sourceUnaddressed, point.sharedRanges, point.sharedBytes⟩
+    · intro tracked trackedClass
+      have apart : tracked ≠ root := by
+        intro eq
+        subst tracked
+        cases trackedClass.choose_spec.2.symm.trans cls
+      exact MaterializedState.afterVirtualWrite (point.backing tracked trackedClass)
+        apart (point.sourceDetached _ cls) write
+    · intro other classified
+      exact virtualWrite_preserves_detached (point.sourceDetached other classified) write
+
+private theorem InstructionPoint.advanceSource {source target : Memory lang profile}
+    {base p q rho} (point : InstructionPoint source target base rho p q) :
+    InstructionPoint source target base rho p.advance q := by
+  rcases point with ⟨⟨frame, metadata, backing, sourceDetached, targetDetached,
+    sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes⟩, virtual⟩
+  refine ⟨⟨frame, metadata, ?_, ?_, targetDetached, sourceUnique, targetUnique,
+    sourceUnaddressed, sharedRanges, sharedBytes⟩, ?_⟩
+  · intro root tracked
+    rcases backing root tracked with ⟨frame, live, initialized, moved, ranges,
+      values, bytes, addresses, nextId, ownership⟩
+    exact ⟨frame, live, initialized, moved, ranges, values, bytes, addresses, nextId, ownership⟩
+  · intro root cls
+    obtain ⟨zero, address, fields⟩ := sourceDetached root cls
+    exact ⟨zero, address, fields⟩
+  · intro root ty operand bound
+    exact (loadValue_advance (m := source) p _).trans (virtual root ty operand bound)
+
+/-- A virtual transfer with no synthetic operand load stutters on the
+target. The source write updates the environment and advances the source PC. -/
+theorem InstructionPoint.virtualTransferWithoutLoad
+    {source target : Memory lang profile}
+    {base p q next ty site origin read operand root bind ops origins}
+    {before afterRead after : Rho language.operands.Ty lang.literal}
+    (point : InstructionPoint source target base before p q)
+    (readRename : ReadRenames (language := language) site before (ty := ty) read [] operand afterRead)
+    (destRename : TransferDestRenames (language := language) afterRead origin
+      (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) operand ops origins after)
+    (step : source.InstructionStep p next false
+      (transferInstruction bind (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) read) false) :
+    ops = [] ∧ next.instruction = p.instruction + 1 ∧
+      InstructionPoint source target base after next q := by
+  cases destRename
+  obtain ⟨value, evaluated, saved, read, write, rfl⟩ := transfer_read_write step
+  have agreement := point.virtualOperand readRename rfl read
+  have evaluatedPoint := point.afterVirtualRead readRename read
+  have savedPoint : InstructionPoint source target base _ saved q :=
+    ⟨evaluatedPoint.toInstructionBacking.afterVirtualWrite write,
+      evaluatedPoint.virtual.afterTransfer agreement write⟩
+  have readPC := (Memory.readValue_frame read).instruction
+  have writePC : saved.instruction = evaluated.instruction := by
+    have ran := write.2.2.1
+    simp only [Memory.writeValue] at ran
+    split at ran
+    · cases ran
+    · obtain ⟨owners, _, equation⟩ := Option.bind_eq_some_iff.mp ran
+      change some (storeVirtualRoot evaluated root ty value owners) = some saved at equation
+      cases Option.some.inj equation
+      rfl
+  exact ⟨rfl, congrArg (· + 1) (writePC.trans readPC), savedPoint.advanceSource⟩
 
 theorem InstructionBacking.afterFirstWriteBacking {source target : Memory lang profile}
     {base p q opened mid saved flagOpen}

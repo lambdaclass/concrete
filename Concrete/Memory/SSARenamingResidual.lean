@@ -9,18 +9,23 @@ import ConcreteSpec.Proofs.Scalar
 -- handoff in the ports of ProgRel.liftStep and ssaRenaming_refines.
 -- Retire destructureRefines, residualRefines and edgeRefines once the general
 -- refinement theorem discharges their registered fixture obligations.
--- Establish InstructionPoint at function entry and preserve it across every
--- instruction, edge, call and return. Use the checked `EntryRenames memory ssa fn witness`
+-- entryPrologueStep establishes the hosted initial InstructionPoint.
+-- Establish InstructionPoint at callee entry and preserve it across every
+-- instruction, edge, call and return. StoredInstRenaming.virtualLiteralTransfer
+-- handles the virtual literal bind and assign cases. Use the checked `EntryRenames memory ssa fn witness`
 -- at entry and the checked `TermRenames memory fn source graph witness before suffix ending target`
 -- at segment exit. Its `EdgeRenames.route` supplies the stored glue block, both slot
 -- transfers, and the retained successor's entry environment for the edge simulation.
 -- Use the branch and value-return cases of `TermRenames` for `ReadChecked memory fn read`
 -- and `EdgeRenames.route` for `∀ read ∈ source.arguments, ReadChecked memory fn read.2`.
 -- For copies and moves, these give PlaceChecked for OperandLoadRun.cons.
--- At a reached, running source point
--- with fetched instruction inst and `source.instructionTrap p inst = none`, derive from ProgramSafe
--- the progress premise `∃ next, source.InstructionStep p next false inst false`
--- for bind, assign, destructure, calls and ordinary operations when a local lemma needs it.
+-- At a reached, running source point with fetched instruction inst and
+-- `source.instructionTrap p inst = none`, instructionOutcome_of_safe derives
+-- `∃ next exhausting, source.InstructionStep p next false inst exhausting`.
+-- Use transfer_steppable_of_safe where the bind or assign lemmas require
+-- `∃ next, source.InstructionStep p next false inst false`. For other instructions
+-- that cannot exhaust, rule out the exhausting outcome from the instruction's
+-- semantics. Call simulation must also handle the exhausting outcome.
 -- When building `OperandLoadRun.cons`, obtain the successful source read
 -- `source.readValue (language := sliceLanguage slice) p
 --   (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, read)`
@@ -1614,6 +1619,45 @@ theorem StoredInstRenaming.transferParts {slice : Slice}
     · intro op singleton
       subst ops
       exact StoredLoadPrefix.ofBody lookup found body
+
+/-- A stored virtual literal transfer has an empty target interval.
+The source step updates the checked environment at that same target cursor. -/
+theorem StoredInstRenaming.virtualLiteralTransfer {slice : Slice}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx origin bind ty root} {literal : (sliceLoweringLanguage slice).literal ty}
+    (stored : StoredInstRenaming source ssa fn block idx
+      ⟨origin, transferInstruction bind (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace EarlyTy ty)
+        (.literal literal)⟩) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    ∃ before after targetBlock start,
+      (∃ body, view.bodyAt fn targetBlock = some body ∧ start ≤ body.length) ∧
+      ∀ p q next : SliceState slice profile,
+        InstructionPoint source view.metaView base before p q →
+        source.InstructionStep p next false
+          (transferInstruction bind (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace EarlyTy ty) (.literal literal)) false →
+        next.instruction = p.instruction + 1 ∧ InstructionPoint source view.metaView base after next q := by
+  obtain ⟨locals, graph, image, prelude, ops, tail, origins, before, after,
+    lookup, found, body, rename, _⟩ := stored
+  cases bind <;> cases rename
+  all_goals
+    rename_i afterRead loads produced operand readRename _ destinationRename
+    cases readRename
+    cases destinationRename
+    let view := ssa.regView (language := sliceLanguage slice)
+    let q : SliceState slice profile := {view.entryState with frame := fn, block := image.id}
+    have fetched := (registerBlock (ssa := ssa) (q := q) lookup found).1
+    refine ⟨before, updateRho before root (some ⟨ty, .literal literal⟩),
+      image.id, prelude.length, ⟨_, fetched, ?_⟩, ?_⟩
+    · have bare : image.body = prelude ++ tail :=
+        body.trans (congrArg (· ++ tail) (List.append_nil prelude))
+      rw [List.length_map]
+      calc
+        prelude.length ≤ prelude.length + tail.length := Nat.le_add_right _ _
+        _ = image.body.length := List.length_append.symm.trans (congrArg List.length bare.symm)
+    · intro p q next point step
+      exact (point.virtualTransferWithoutLoad (site := .instOperand fn block idx 0)
+        (origin := origin) .literal .virtual step).2
 
 private theorem StoredLoadPrefix.atLoad
     {ssa : ReferenceSSA.Register.EarlySSA slice profile} {fn block idx loads op} {i : Nat}
