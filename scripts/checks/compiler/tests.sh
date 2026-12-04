@@ -134,11 +134,18 @@ def meteredControl (site : Concrete.Interfaces.Occurrence) (rows : List Nat) :=
 def directTraversal (rows : List Nat) := rows.map Nat.succ
 def traversalWrapper (rows : List Nat) := SSAMeteringFixture.traverse rows
 def indirectTraversal (rows : List Nat) := traversalWrapper rows
-def structuralEquality (left right : List Nat) := decide (left = right)
+def structuralEquality (left right : List Bool) := decide (left = right)
 def listSum (rows : List Nat) := rows.sum
-def listPermutation (left right : List Nat) := left.isPerm right
+def listPermutation (left right : List Bool) := left.isPerm right
 def natFold (n : Nat) := n.fold (fun i _ sum => sum + i) 0
 def rawNatEquality (left right : Nat) := left == right
+def natEqualityDictionary (left right : Nat) : Decidable (left = right) := inferInstance
+def directNatDecision (left right : Nat) : Decidable (left = right) := Nat.decEq left right
+def intEqualityDictionary (left right : Int) : Decidable (left = right) := inferInstance
+def nameEquality (left right : Lean.Name) := left == right
+def substringEquality (left right : Substring.Raw) := Substring.Raw.beq left right
+def byteArrayDecision (left right : ByteArray) : Decidable (left = right) := ByteArray.decEq left right
+def byteArrayEquality (left right : ByteArray) := ByteArray.beq left right
 def stringEquality (left right : String) := left == right
 
 def Concrete.Memory.SSARenamingCheck.walk.unmetered : List Nat → Nat
@@ -152,7 +159,9 @@ def listRecursion : List Nat → Nat
 
 def wellFoundedRecursion (n : Nat) : Nat :=
   WellFounded.fix Nat.lt_wfRel.wf
-    (fun k again => if h : k = 0 then 0 else 1 + again (k - 1) (by change k - 1 < k; omega)) n
+    (fun k again => match k with
+      | 0 => 0
+      | k + 1 => 1 + again k (Nat.lt_succ_self k)) n
 
 namespace Concrete.SSAMeteringFixture
 
@@ -204,6 +213,13 @@ LEAN
   metering_plant listPermutation 'List\.isPerm'
   metering_plant natFold 'Nat\.fold'
   metering_plant rawNatEquality 'Nat\.beq'
+  metering_plant natEqualityDictionary 'instDecidableEqNat → Nat\.decEq'
+  metering_plant directNatDecision 'Nat\.decEq'
+  metering_plant intEqualityDictionary 'Int\.instDecidableEq → Int\.decEq'
+  metering_plant nameEquality '.*Lean\.Name\.beq'
+  metering_plant substringEquality 'Substring\.Raw\.beq'
+  metering_plant byteArrayDecision 'ByteArray\.decEq'
+  metering_plant byteArrayEquality 'ByteArray\.beq'
   metering_plant stringEquality 'instDecidableEqString → String\.decEq'
   metering_plant Concrete.Memory.SSARenamingCheck.walk.unmetered 'List\.brecOn'
   # Compile the helper in the actual Work module so a module-wide exemption

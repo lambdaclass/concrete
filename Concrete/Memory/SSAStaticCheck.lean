@@ -446,8 +446,13 @@ private def eligibleMetered (site : Occurrence) (src : SourceEntry m) (dst : Tar
   | .isTrue same =>
     have fields := Prod.mk.inj same
     have rest := Prod.mk.inj fields.2
-    return ⟨src.priority != 0 || dst.isGuard, by
-      simp [eligible, fields.1, rest.1, rest.2]⟩
+    let needsGuard := match src.priority with
+      | 0 => true
+      | _ + 1 => false
+    return ⟨!needsGuard || dst.isGuard, by
+      simp only [eligible, fields.1, rest.1, rest.2, bne, true_and]
+      dsimp only [needsGuard]
+      cases src.priority <;> simp⟩
   | .isFalse different =>
     return ⟨false, by
       have h : ¬(src.occ.fn = dst.occ.fn ∧ src.op.origin = dst.origin ∧ src.kind = dst.kind) := fun h =>

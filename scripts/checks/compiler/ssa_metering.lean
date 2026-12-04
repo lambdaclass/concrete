@@ -16,7 +16,8 @@ private def denied (name : Name) : Bool :=
   name == `Concrete.Memory.SSARenamingCheck.WorkPlan.spec ||
   name == `Concrete.Memory.SSARenamingCheck.DistinctKey.path ||
   name == `Concrete.Memory.SSARenamingCheck.PathCodec.prepend ||
-  [`List.sum, `List.isPerm, `Nat.fold, `Nat.beq, `String.beq, `String.decEq].contains name ||
+  [`List.sum, `List.isPerm, `Nat.fold, `Nat.decEq, `Nat.beq, `Int.decEq, `String.beq, `String.decEq,
+   `Substring.Raw.beq, `Lean.Name.beq, `ByteArray.decEq, `ByteArray.beq].contains name ||
   collections.any fun ns =>
     [`find?, `findSome?, `lookup, `filter, `filterMap, `filterMapM, `map, `mapM, `flatMap,
      `foldl, `foldr, `foldlM, `foldrM, `any, `all, `elem, `contains, `erase, `eraseAll,
@@ -130,7 +131,8 @@ private def metersEquality (env : Environment) (name : Name) : Bool :=
   let ns := `Concrete.Memory.SSARenamingCheck
   reviewedPrimitive env name ||
     ([`KeyIndex.build, `KeyIndex.buildUnique, `KeyIndex.find, `TrieIndex.buildWith,
-      `checkDistinctIndexed, `KeySet.build, `KeySet.insert, `KeySet.requireMember].any fun op => privateToUserName name == ns ++ op)
+      `checkDistinctIndexed, `KeySet.build, `KeySet.insert, `KeySet.requireMember,
+      `reach, `reachUsing, `flood].any fun op => privateToUserName name == ns ++ op)
 
 private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Name) := do
   if (← isProof term) || (← isType term) then return seen
@@ -223,8 +225,19 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
     match env.find? name.getPrefix with
     | some (.inductInfo _) => true
     | _ => false
-  singleCase ||
-    (parent == `Nat.decEq && name == `Nat.beq) ||
+  -- These derived enum decisions compare constructor tags. The payload
+  -- comparisons in the guard plan and incoming slots are reserved at their
+  -- call sites before the decisions execute.
+  let tagEquality := [`Concrete.Interfaces.instDecidableEqCheckDisposition,
+    `Concrete.Interfaces.instDecidableEqStorageClass, `Concrete.Interfaces.instDecidableEqReadMode,
+    `ConcreteSpec.Core.instDecidableEqIntTy, `ConcreteSpec.Core.instDecidableEqTrapKind].contains parent
+  let paidEquality :=
+    (parent == `Concrete.Memory.SSAStaticCheck.readsValue && name == `instDecidableEqNat) ||
+    ([`Concrete.Memory.SSAStaticCheck.guardShapePlan, `Concrete.Memory.SSAStaticCheck.targetGuardPlan].contains parent &&
+      [`instDecidableEqNat, `ConcreteSpec.Core.instDecidableEqBlockId].contains name) ||
+    (parent == check ++ `checkIncomingSlots && name == `ConcreteSpec.Core.instDecidableEqPlaceId) ||
+    (parent == check ++ `starts && name == `ConcreteSpec.Core.instDecidableEqBlockId)
+  singleCase || paidEquality || (tagEquality && name == `instDecidableEqNat) ||
     (parent == `Concrete.Memory.SSAStaticCheck.orderSources && name == `Nat.beq) ||
     (parent == check ++ `reachUsing && name == `Nat.mul) ||
     ([`Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_1,
