@@ -2455,6 +2455,8 @@ Concrete.Interfaces.Memory.BeginExhausted.nonemptyLayout	Quot.sound propext
 Concrete.Interfaces.Memory.BeginExhausted.unavailable	Quot.sound propext
 Concrete.Interfaces.Memory.BeginExhausted.valid	Quot.sound propext
 Concrete.Interfaces.Memory.BeginsAt.begins	Quot.sound propext
+Concrete.Interfaces.Memory.BindingsBacked.readOperands	Classical.choice Quot.sound propext
+Concrete.Interfaces.Memory.BindingsBacked.readValue	Classical.choice Quot.sound propext
 Concrete.Interfaces.Memory.BranchAt.checkpoint	Quot.sound propext
 Concrete.Interfaces.Memory.BranchAt.cond	Quot.sound propext
 Concrete.Interfaces.Memory.BranchAt.exhausted_iff	Quot.sound propext
@@ -2634,6 +2636,12 @@ Concrete.Interfaces.Memory.ViewWF.opSignaturesWF	Quot.sound propext
 Concrete.Interfaces.Memory.ViewWF.origins_bind	Quot.sound propext
 Concrete.Interfaces.Memory.ViewWF.tablesFormed	Quot.sound propext
 Concrete.Interfaces.Memory.ViewWF.tablesWF	Quot.sound propext
+Concrete.Interfaces.Memory.VirtualBacking.advance	propext
+Concrete.Interfaces.Memory.VirtualBacking.begins	Quot.sound propext
+Concrete.Interfaces.Memory.VirtualBacking.ends_other	Classical.choice Quot.sound propext
+Concrete.Interfaces.Memory.VirtualBacking.eq_1	propext
+Concrete.Interfaces.Memory.VirtualBacking.load	Quot.sound propext
+Concrete.Interfaces.Memory.VirtualBacking.of_load	Quot.sound propext
 Concrete.Interfaces.Memory.VirtualParamsWF.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.VirtualPlacesWhole.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.WriteParams.brecOn	Quot.sound propext
@@ -2737,6 +2745,7 @@ Concrete.Interfaces.Memory.readOperands_frame	Quot.sound propext
 Concrete.Interfaces.Memory.readValue.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.readValue.eq_2	Quot.sound propext
 Concrete.Interfaces.Memory.readValue.eq_3	Quot.sound propext
+Concrete.Interfaces.Memory.readValue_bindingBacking	Classical.choice Quot.sound propext
 Concrete.Interfaces.Memory.readValue_frame	Quot.sound propext
 Concrete.Interfaces.Memory.replaceLocal.eq_1	propext
 Concrete.Interfaces.Memory.resident.eq_1	Quot.sound propext
@@ -2763,6 +2772,7 @@ Concrete.Interfaces.Memory.writeOwnerView.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.writeParams_iff	Quot.sound propext
 Concrete.Interfaces.Memory.writeValue.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.write_authorized	Quot.sound propext
+Concrete.Interfaces.Memory.writes_bindingBacking	Quot.sound propext
 Concrete.Interfaces.Memory.zeroRoot.eq_1	Quot.sound propext
 Concrete.Interfaces.MemoryBlock.bindingRoutes.eq_1	
 Concrete.Interfaces.MemoryBlock.promotionPlaces.eq_1	
@@ -2776,6 +2786,7 @@ Concrete.Interfaces.MemoryFrame.mk.sizeOf_spec
 Concrete.Interfaces.MemoryGraph.BindingProjection.blocks	
 Concrete.Interfaces.MemoryGraph.BindingProjection.definitelyBound	Quot.sound propext	+3 simp auxiliaries
 Concrete.Interfaces.MemoryGraph.BindingProjection.starts	
+Concrete.Interfaces.MemoryGraph.DefinitelyBound.beforeEdge	Classical.choice Quot.sound propext
 Concrete.Interfaces.MemoryGraph.DefinitelyBound.congr_simp	Quot.sound propext
 Concrete.Interfaces.MemoryGraph.DefinitelyBound.eq_1	propext
 Concrete.Interfaces.MemoryGraph.DefinitelyBound.route	Classical.choice Quot.sound propext	+1 simp auxiliaries
@@ -8487,6 +8498,27 @@ _private.Concrete.Memory.Controls.0.Concrete.Memory.BindReturn.source_cases	Quot
 _private.Concrete.Memory.Controls.0.Concrete.Memory.BindReturn.starts_before_bind	Quot.sound propext
 _private.Concrete.Memory.Controls.0.Concrete.Memory.BindReturn.target_cases	Quot.sound propext
 _private.Concrete.Memory.Controls.0.Concrete.Memory.BindReturn.writes	Quot.sound propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.BindingEvent.after_readOnly	Quot.sound propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.BindingEvent.ready_readOnly	Quot.sound propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.BindingsBacked.begins	Quot.sound propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.BindingsBacked.ends	Classical.choice Quot.sound propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.BindingsBacked.writes	Quot.sound propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.SameCursor.refl	propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.SameCursor.trans	propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.VirtualBacking.erase_other	Classical.choice Quot.sound propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.VirtualBacking.markWritten_other	propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.VirtualBacking.read_other	Classical.choice Quot.sound propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.VirtualBacking.writes_other	Quot.sound propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.begins_cursor	Quot.sound propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.ends_cursor	Quot.sound propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_1	
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_2	
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.load_class	Quot.sound propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.operandBindingEvents.eq_1	propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.readArgs_backed	Classical.choice Quot.sound propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.writeParams_backed	Quot.sound propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.Memory.writes_cursor	Quot.sound propext
+_private.Concrete.Memory.DefinitelyBound.0.Concrete.Interfaces.MemoryRead.bindingEvents_noWrite	propext
 _private.Concrete.Memory.Execution.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_1	
 _private.Concrete.Memory.Execution.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_2	
 _private.Concrete.Memory.Execution.0.Concrete.Interfaces.Memory.terminalObservation.match_1.eq_1	propext
