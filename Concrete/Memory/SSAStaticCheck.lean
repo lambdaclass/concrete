@@ -65,6 +65,8 @@ end Concrete.Memory.SSARenaming
 
 namespace Concrete.Memory.SSAStaticCheck
 
+section SSAChecker
+
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
 open Concrete.Memory.SSARenaming (FrameCompat)
 open Concrete.Memory.SSARenamingCheck
@@ -121,24 +123,48 @@ private inductive SourceAdd (inst : MemoryInst (EarlyLowering slice)) : Type whe
       (valid : ∃ dst flag lhs rhs, inst = .addWithOverflow t dst flag lhs rhs)
   | residual (t : IntTy) (valid : inst.IsResidualPlainAdd t)
 
-private def sourceAdd (inst : MemoryInst (EarlyLowering slice)) : Option (Option (SourceAdd inst)) :=
-  match classifyResidualAdd inst with
-  | .residual t dst lhs rhs _ _ _ active => some (some (.residual t ⟨dst, lhs, rhs, .mk active⟩))
-  | .malformed _ => none
-  | .other _ =>
-    match inst with
-    | .op (opcode := .arithmetic (.plain .add)) (ty := ty) _ _ _ checks _ =>
-      if h : checks.all (·.disposition != .residual) = true then
-        some (some (.plain ty ⟨rfl, rfl, h⟩))
-      else none
-    | .addWithOverflow t dst flag lhs rhs => some (some (.checked t ⟨dst, flag, lhs, rhs, rfl⟩))
-    | _ => some none
+private def sourceViewPlan (site : Occurrence) (inst : MemoryInst (EarlyLowering slice)) :
+    WorkPlan (ReferenceSSA.ResidualPlainAddView slice inst) :=
+  match inst with
+  | .op (opcode := .arithmetic (.plain .add)) dst op args checks addresses => do
+    let residual ← WorkPlan.any site (fun c : OperationCheck =>
+      c.disposition == .residual && c.trap == .overflow) checks
+    return ReferenceSSA.classifyPlainAdd dst op args checks addresses residual
+  | inst => pure (classifyResidualAdd inst)
 
-private theorem sourceAdd_residual {inst : MemoryInst (EarlyLowering slice)} {result : Option (SourceAdd inst)}
-    (residual : inst.HasResidualAdd) (accepted : sourceAdd inst = some result) :
+private def sourceOrdinaryPlan (site : Occurrence) :
+    (inst : MemoryInst (EarlyLowering slice)) → WorkPlan (Option (Option (SourceAdd inst)))
+  | .op (opcode := .arithmetic (.plain .add)) (ty := ty) _ _ _ checks _ => do
+    let clean ← WorkPlan.all site (fun c : OperationCheck => c.disposition != .residual) checks
+    if h : clean.val = true then
+      return some (some (.plain ty ⟨rfl, rfl, clean.property.symm.trans h⟩))
+    else return none
+  | .addWithOverflow t dst flag lhs rhs => pure (some (some (.checked t ⟨dst, flag, lhs, rhs, rfl⟩)))
+  | _ => pure (some none)
+
+private def sourceAddViewPlan (site : Occurrence) :
+    (inst : MemoryInst (EarlyLowering slice)) → ReferenceSSA.ResidualPlainAddView slice inst →
+      WorkPlan (Option (Option (SourceAdd inst)))
+  | _, .residual t dst lhs rhs _ _ _ active =>
+    pure (some (some (.residual t ⟨dst, lhs, rhs, .mk active⟩)))
+  | _, .malformed _ => pure none
+  | inst, .other _ => sourceOrdinaryPlan site inst
+
+private def sourceAddPlan (site : Occurrence) (inst : MemoryInst (EarlyLowering slice)) :
+    WorkPlan (Option (Option (SourceAdd inst))) := do
+  let view ← sourceViewPlan site inst
+  sourceAddViewPlan site inst view
+
+private def sourceAdd (site : Occurrence) (inst : MemoryInst (EarlyLowering slice)) :
+    Option (Option (SourceAdd inst)) := (sourceAddPlan site inst).spec ()
+
+private theorem sourceAdd_residual {inst : MemoryInst (EarlyLowering slice)}
+    {result : Option (SourceAdd inst)} {site : Occurrence}
+    (residual : inst.HasResidualAdd) (accepted : sourceAdd site inst = some result) :
     ∃ t valid, result = some (SourceAdd.residual t valid) := by
-  unfold sourceAdd at accepted
-  generalize classifyResidualAdd inst = view at accepted
+  change (sourceAddViewPlan site inst ((sourceViewPlan site inst).spec ())).spec () =
+    some result at accepted
+  generalize (sourceViewPlan site inst).spec () = view at accepted
   cases view with
   | residual => cases accepted; exact ⟨_, _, rfl⟩
   | malformed => contradiction
@@ -163,39 +189,52 @@ private def argReadsValue {ty : EarlyTy} (val : SSAValue EarlyTy ty)
     exact decidable_of_iff (read = .value val) (by simp)
   else exact isFalse (fun eq => h (congrArg Sigma.fst eq))
 
-private def guardShape (graph : SSAGraph (EarlyLowering slice))
+private def guardShapePlan (site : Occurrence) (graph : SSAGraph (EarlyLowering slice))
     (block : SSABlock (EarlyLowering slice)) (idx : Nat) (origin : Origin) (t : IntTy)
     (dst : SSAValue EarlyTy ((EarlyLowering slice).intTy t))
     (flag : SSAValue EarlyTy (EarlyLowering slice).bool) (lhs rhs)
     (fetched : block.body[idx]? = some (.located origin (.addWithOverflow t (.reg dst) (.reg flag) lhs rhs))) :
-    Option (PLift (idx + 1 = block.body.length ∧ ∃ no cont param,
+    OptionT WorkPlan (PLift (idx + 1 = block.body.length ∧ ∃ no cont param,
       graph.BlockGuardsAddWithOverflow block t origin dst flag lhs rhs no cont param)) := do
-  if h : idx + 1 = block.body.length ∧ dst.id ≠ flag.id then
+  let length ← OptionT.lift (WorkPlan.length site block.body)
+  if bound : idx + 1 = length.val ∧ dst.id ≠ flag.id then
+    have h : idx + 1 = block.body.length ∧ dst.id ≠ flag.id :=
+      ⟨bound.1.trans length.property, bound.2⟩
     match ending : block.ending with
     | .branch test yes no => do
       let _ : Decidable (test = .value flag) := readsValue (slice := slice) flag test
-      let trap ← (graph.blocks.toList.find? (fun b => b.id == yes.target)).attach
-      let cont ← (graph.blocks.toList.find? (fun b => b.id == no.target)).attach
-      have trapSpec := List.find?_some trap.property
-      have contSpec := List.find?_some cont.property
+      let trap ← WorkPlan.observe (WorkPlan.arrayFind site (fun b => b.id == yes.target) graph.blocks)
+      have trapFound := (Array.find?_toList (p := fun b => b.id == yes.target) (xs := graph.blocks)).trans trap.property
+      let cont ← WorkPlan.observe (WorkPlan.arrayFind site (fun b => b.id == no.target) graph.blocks)
+      have contFound := (Array.find?_toList (p := fun b => b.id == no.target) (xs := graph.blocks)).trans cont.property
+      have trapSpec := List.find?_some trapFound
+      have contSpec := List.find?_some contFound
       match trapEnd : trap.val.ending with
       | .trap .overflow trapOrigin => do
+        let argTypes ← OptionT.lift (WorkPlan.map site Sigma.fst no.arguments)
+        let paramTypes ← OptionT.lift (WorkPlan.map site Sigma.fst cont.val.params)
+        let typeMatch ← OptionT.lift (WorkPlan.listEq site argTypes.val paramTypes.val)
         if shape : test = .value flag ∧ yes.arguments.isEmpty = true ∧
             trap.val.params.isEmpty = true ∧ trap.val.body.isEmpty = true ∧ trapOrigin = origin ∧
-            cont.val.id ≠ trap.val.id ∧ no.arguments.map Sigma.fst = cont.val.params.map Sigma.fst then do
-          let arg ← (no.arguments.zipIdx.find? fun (arg, _) =>
+            cont.val.id ≠ trap.val.id ∧ typeMatch.val = true then do
+          have typesMatch : no.arguments.map Sigma.fst = cont.val.params.map Sigma.fst :=
+            argTypes.property ▸ paramTypes.property ▸ of_decide_eq_true (typeMatch.property.symm.trans shape.2.2.2.2.2.2)
+          let indexed ← OptionT.lift (WorkPlan.zipIdx site no.arguments)
+          let accepts := fun (arg, _) =>
             letI := argReadsValue (slice := slice) dst arg
-            decide (arg = ⟨_, .value dst⟩)).attach
-          let param ← (cont.val.params[arg.val.2]?).attach
+            decide (arg = ⟨_, .value dst⟩)
+          let arg ← WorkPlan.observe (WorkPlan.find site accepts indexed.val)
+          have argFound := (congrArg (List.find? accepts) indexed.property).symm.trans arg.property
+          let param ← WorkPlan.observe (WorkPlan.get site cont.val.params arg.val.2)
           have argEq : arg.val.1 = ⟨_, .value dst⟩ := by
-            have found := List.find?_some arg.property
+            have found := List.find?_some argFound
             let _ := argReadsValue (slice := slice) dst arg.val.1
             exact of_decide_eq_true found
           have argAt : no.arguments[arg.val.2]? = some ⟨_, .value dst⟩ := by
-            have member := List.mem_zipIdx_iff_getElem?.mp (List.mem_of_find?_eq_some arg.property)
+            have member := List.mem_zipIdx_iff_getElem?.mp (List.mem_of_find?_eq_some argFound)
             simpa [argEq] using member
           return ⟨by
-            have types := congrArg (fun types : List EarlyTy => types[arg.val.2]?) shape.2.2.2.2.2.2
+            have types := congrArg (fun types : List EarlyTy => types[arg.val.2]?) typesMatch
             simp [List.getElem?_map, argAt, param.property] at types
             generalize paramEq : param.val = value at types
             obtain ⟨ty, val⟩ := value
@@ -207,15 +246,15 @@ private def guardShape (graph : SSAGraph (EarlyLowering slice))
               exact fetched
             exact ⟨h.1, no, cont.val, val, h.2, last, yes, trap.val,
               shape.1 ▸ ending, List.isEmpty_iff.mp shape.2.1,
-              List.mem_of_find?_eq_some trap.property, eq_of_beq trapSpec,
+              List.mem_of_find?_eq_some trapFound, eq_of_beq trapSpec,
               List.isEmpty_iff.mp shape.2.2.1, List.isEmpty_iff.mp shape.2.2.2.1,
-              shape.2.2.2.2.1 ▸ trapEnd, List.mem_of_find?_eq_some cont.property,
-              eq_of_beq contSpec, shape.2.2.2.2.2.1, shape.2.2.2.2.2.2,
+              shape.2.2.2.2.1 ▸ trapEnd, List.mem_of_find?_eq_some contFound,
+              eq_of_beq contSpec, shape.2.2.2.2.2.1, typesMatch,
               arg.val.2, argAt, param.property.trans (congrArg some paramEq)⟩⟩
-        else none
-      | _ => none
-    | _ => none
-  else none
+        else failure
+      | _ => failure
+    | _ => failure
+  else failure
 
 private theorem filterMapM_spec {f : A → Option (Option B)} {rows : List A} {out : List B}
     (accepted : rows.filterMapM f = some out) :
@@ -269,7 +308,7 @@ variable {m : Mem slice profile} {s : Reg slice profile}
 private def sourceEntry {m : Mem slice profile}
     (row : {r : SourceRow slice // r ∈ instructionRows m.functions}) :
     Option (Option (SourceEntry m)) := do
-  let classification ← sourceAdd row.val.op.instruction
+  let classification ← sourceAdd row.val.occ row.val.op.instruction
   let ⟨fn, block, fetched⟩ := mem_instructionRows.mp row.property
   return classification.map fun add =>
     ⟨row.val.occ, row.val.op, ⟨_, _, _, _, fn, block, rfl, rfl, fetched⟩, add⟩
@@ -302,32 +341,48 @@ private def TargetEntry.isGuard (entry : TargetEntry s) : Bool :=
   | ⟨_, _, .checked _, _, guard⟩ => guard.isSome
   | ⟨_, _, .plain _, _, _⟩ => false
 
+private def targetGuardPlan {s : Reg slice profile} (site : Occurrence) (row : TargetRow slice)
+    (inFunction : (row.fn, row.locals, row.graph) ∈ s.functions)
+    (inGraph : row.block ∈ row.graph.blocks.toList) (origin : Origin) (t : IntTy)
+    (lhs rhs : SSARead EarlyTy (EarlyLowering slice).literal ((EarlyLowering slice).intTy t)) :
+    (dst : SSADest EarlyTy ((EarlyLowering slice).intTy t)) →
+    (flag : SSADest EarlyTy (EarlyLowering slice).bool) →
+    row.block.body[row.index]? = some (.located origin (.addWithOverflow t dst flag lhs rhs)) →
+    WorkPlan (Option (PLift (s.GuardAt row.occ t origin)))
+  | .reg sum, .reg overflow, fetched =>
+    Functor.map (Option.map fun proof => ⟨by
+      obtain ⟨last, no, cont, param, guarded⟩ := proof.down
+      exact ⟨_, _, _, _, _, _, _, _, no, cont, param, inFunction, inGraph, rfl, rfl, last, fetched, guarded⟩⟩)
+      (guardShapePlan site row.graph row.block row.index origin t sum overflow lhs rhs fetched).run
+  | _, _, _ => pure none
+
+private def targetEntryPlan {s : Reg slice profile} (site : Occurrence) (row : TargetRow slice)
+    (inFunction : (row.fn, row.locals, row.graph) ∈ s.functions)
+    (inGraph : row.block ∈ row.graph.blocks.toList) (op : SSAOp (EarlyLowering slice))
+    (fetched : row.block.body[row.index]? = some op) :
+    WorkPlan (Option (Option (TargetEntry s))) :=
+  match op with
+  | .located origin (.op (opcode := opcode) (ty := ty) dst operation args checks addresses) =>
+    if plain : opcode = .arithmetic (.plain .add) then
+      pure (some (some ⟨row.occ, origin, .plain ty,
+        ⟨.op dst operation args checks addresses,
+          ⟨_, _, _, _, inFunction, inGraph, rfl, rfl, fetched⟩, plain, rfl⟩, ()⟩))
+    else pure (some none)
+  | .located origin (.addWithOverflow t dst flag lhs rhs) =>
+    letI := destDisjoint dst flag
+    if valid : dst.Disjoint flag then do
+      let guard ← targetGuardPlan site row inFunction inGraph origin t lhs rhs dst flag fetched
+      return some (some ⟨row.occ, origin, .checked t,
+        ⟨dst, flag, lhs, rhs, ⟨_, _, _, _, inFunction, inGraph, rfl, rfl, fetched⟩, valid⟩, guard⟩)
+    else pure none
+  | _ => pure (some none)
+
 private def targetEntryAt {s : Reg slice profile} (row : TargetRow slice)
     (inFunction : (row.fn, row.locals, row.graph) ∈ s.functions)
     (inGraph : row.block ∈ row.graph.blocks.toList) (op : SSAOp (EarlyLowering slice))
     (fetched : row.block.body[row.index]? = some op) :
     Option (Option (TargetEntry s)) :=
-  match op with
-  | .located origin (.op (opcode := opcode) (ty := ty) dst operation args checks addresses) =>
-    if plain : opcode = .arithmetic (.plain .add) then
-      some (some ⟨row.occ, origin, .plain ty,
-        ⟨.op dst operation args checks addresses,
-          ⟨_, _, _, _, inFunction, inGraph, rfl, rfl, fetched⟩, plain, rfl⟩, ()⟩)
-    else some none
-  | .located origin (.addWithOverflow t dst flag lhs rhs) =>
-    letI := destDisjoint dst flag
-    if valid : dst.Disjoint flag then
-      let guard := match dst, flag with
-        | .reg sum, .reg overflow =>
-          (guardShape row.graph row.block row.index origin t sum overflow lhs rhs fetched).map
-            (fun proof => ⟨by
-              obtain ⟨last, no, cont, param, guarded⟩ := proof.down
-              exact ⟨_, _, _, _, _, _, _, _, no, cont, param, inFunction, inGraph, rfl, rfl, last, fetched, guarded⟩⟩)
-        | _, _ => none
-      some (some ⟨row.occ, origin, .checked t,
-        ⟨dst, flag, lhs, rhs, ⟨_, _, _, _, inFunction, inGraph, rfl, rfl, fetched⟩, valid⟩, guard⟩)
-    else none
-  | _ => some none
+  (targetEntryPlan row.occ row inFunction inGraph op fetched).spec ()
 
 private def targetEntry {s : Reg slice profile}
     (row : {r : TargetRow slice // r ∈ instructionRows s.functions}) :
@@ -436,22 +491,35 @@ def addPairs (m : Mem slice profile) (s : Reg slice profile) :
 def checkAdds (m : Mem slice profile) (s : Reg slice profile) : Bool :=
   (addPairs m s).isSome
 
-private def chargeTargetEntry (row : TargetRow slice) : CheckM Unit := do
-  match row.op with
-  | .located _ (.addWithOverflow _ (.reg _) (.reg _) _ _) =>
-    chargeRows row.occ row.block.body
-    if row.index + 1 = row.block.body.length then
-      if let .branch _ _ no := row.block.ending then
-        for _ in row.graph.blocks do tick row.occ
-        chargeRows row.occ no.arguments
-        if let some cont := row.graph.blocks.find? (fun block => block.id == no.target) then
-          chargeRows row.occ cont.params
-  | _ => pure ()
+private def instructionRowsMetered (site : Occurrence)
+    (functions : AList FnId (LocalTypes EarlyTy × CFG P I T)) :
+    CheckM { rows : List (InstructionRow P I T) // rows = instructionRows functions } :=
+  meteredFlatMap site _ (fun (fn, locals, graph) => do
+    let blocks ← meteredArrayRows site graph.blocks
+    let rows ← meteredFlatMap site
+      (fun block => block.body.zipIdx.map fun (op, idx) => ⟨fn, locals, graph, block, idx, op⟩)
+      (fun block => do
+        let indexed ← meteredZipIdx site block.body 0
+        let rows ← meteredMap site _ (fun (op, idx) =>
+          pure ⟨⟨fn, locals, graph, block, idx, op⟩, rfl⟩) indexed.val
+        return ⟨rows.val, by rw [rows.property, indexed.property]⟩) blocks.val
+    return ⟨rows.val, by rw [rows.property, blocks.property]⟩) functions
 
-private def chargeSourceEntry (row : SourceRow slice) : CheckM Unit := do
-  if let .op _ _ _ checks addresses := row.op.instruction then
-    chargeRows row.occ checks
-    chargeRows row.occ addresses
+private def sourceEntryMetered {m : Mem slice profile}
+    (row : {r : SourceRow slice // r ∈ instructionRows m.functions}) :
+    CheckM { result // result = sourceEntry row } := do
+  let classification ← (sourceAddPlan row.val.occ row.val.op.instruction).run
+  let ⟨fn, block, fetched⟩ := mem_instructionRows.mp row.property
+  return ⟨classification.val.map (Option.map fun add =>
+    ⟨row.val.occ, row.val.op, ⟨_, _, _, _, fn, block, rfl, rfl, fetched⟩, add⟩), by
+      unfold sourceEntry
+      cases eq : classification.val <;> simp [sourceAdd, ← classification.property, eq]⟩
+
+private def targetEntryMetered {s : Reg slice profile}
+    (row : {r : TargetRow slice // r ∈ instructionRows s.functions}) :
+    CheckM { result // result = targetEntry row } :=
+  let facts := mem_instructionRows.mp row.property
+  (targetEntryPlan row.val.occ row.val facts.1 facts.2.1 row.val.op facts.2.2).run
 
 private theorem row_of_instructionAt {functions : AList FnId (LocalTypes EarlyTy × CFG P I T)}
     {occ : Occurrence} {op : I}
@@ -470,7 +538,7 @@ private theorem sourceEntry_covers {m : Mem slice profile}
     {row : {r : SourceRow slice // r ∈ instructionRows m.functions}} {result}
     (accepted : sourceEntry row = some result) (residual : row.val.op.instruction.HasResidualAdd) :
     ∃ entry, result = some entry ∧ entry.occ = row.val.occ ∧ entry.priority = 0 := by
-  cases classified : sourceAdd row.val.op.instruction with
+  cases classified : sourceAdd row.val.occ row.val.op.instruction with
   | none => simp [sourceEntry, classified] at accepted
   | some add =>
     obtain ⟨_, _, rfl⟩ := sourceAdd_residual residual classified
@@ -484,7 +552,7 @@ private theorem targetEntry_checked {s : Reg slice profile} (row : TargetRow sli
     (fetched : row.block.body[row.index]? = some (.located origin (.addWithOverflow t dst flag lhs rhs)))
     {result} (accepted : targetEntryAt row fn block _ fetched = some result) :
     ∃ entry, result = some entry ∧ entry.occ = row.occ ∧ entry.kind = .checked t := by
-  simp only [targetEntryAt] at accepted
+  simp only [targetEntryAt, targetEntryPlan] at accepted
   split at accepted
   next => cases accepted; exact ⟨_, rfl, rfl, rfl⟩
   next => contradiction
@@ -499,7 +567,9 @@ private theorem targetEntry_plain {s : Reg slice profile} (row : TargetRow slice
   case op opcode _ resultTy =>
     simp only [SSAInst.IsPlainAddAt] at plain
     obtain ⟨sameOpcode, sameType⟩ := plain
-    simp [targetEntryAt, sameOpcode] at accepted
+    simp [targetEntryAt, targetEntryPlan, sameOpcode] at accepted
+    change some (some _) = some result at accepted
+    have sameResult := Option.some.inj accepted
     subst result
     subst_vars
     exact ⟨_, rfl, rfl, rfl⟩
@@ -601,30 +671,38 @@ Every candidate examined by the matcher spends a unit. -/
 def checkAddsMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence) :
     CheckM (PLift (ResidualAddsMatch (language := sliceLanguage slice) m s)) := do
   let rule : RuleId := ⟨``ResidualAddsMatch, 1⟩
-  let sourceRows := instructionRows m.functions
-  let targetRows := instructionRows s.functions
-  for row in sourceRows do
-    tick row.occ
-    chargeSourceEntry row
-  for row in targetRows do
-    tick row.occ
-    chargeTargetEntry row
-  match hs : sourceRows.attach.filterMapM sourceEntry with
-  | none => reject rule site
-  | some sources =>
-    match ht : targetRows.attach.filterMapM targetEntry with
+  let sourceRows ← instructionRowsMetered site m.functions
+  let targetRows ← instructionRowsMetered site s.functions
+  let sources ← meteredFilterMapOption site sourceEntry sourceEntryMetered
+    (sourceRows.property ▸ sourceRows.val.attach : List { row // row ∈ instructionRows m.functions })
+  let targets ← meteredFilterMapOption site targetEntry targetEntryMetered
+    (targetRows.property ▸ targetRows.val.attach : List { row // row ∈ instructionRows s.functions })
+  match hs : sources.val, ht : targets.val with
+  | some src, some dst =>
+    let first ← meteredFilter site (·.priority == 0) (fun _ => pure ⟨_, rfl⟩) src
+    let second ← meteredFilter site (·.priority == 1) (fun _ => pure ⟨_, rfl⟩) src
+    let third ← meteredFilter site (·.priority == 2) (fun _ => pure ⟨_, rfl⟩) src
+    let tail ← meteredAppend site third.val second.val
+    let ordered ← meteredAppend site tail.val first.val
+    have orderEq : ordered.val = reserveResidualFirst src := by
+      rw [ordered.property, tail.property, first.property, second.property, third.property]
+      simp [reserveResidualFirst, List.append_assoc]
+    let paired ← matchAllWith (tick site) eligible ordered.val dst
+    match paired with
     | none => reject rule site
-    | some targets =>
-      chargeRows site sources
-      let paired ← matchAllWith (tick site) eligible (reserveResidualFirst sources) targets
-      match paired with
-      | none => reject rule site
-      | some rows =>
-        let pairs := locatePairs rows.val
-        chargeRows site pairs
-        let left ← checkDistinct rule site (pairs.map Prod.fst)
-        let right ← checkDistinct rule site (pairs.map Prod.snd)
-        return ⟨matching_sound hs ht rows.property ⟨left.down, right.down⟩⟩
+    | some rows =>
+      let pairs ← meteredMap site (fun (a, b) => (a.occ, b.occ))
+        (fun _ => pure ⟨_, rfl⟩) rows.val
+      let sourceKeys ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) pairs.val
+      let into ← meteredMap site Prod.snd (fun _ => pure ⟨_, rfl⟩) pairs.val
+      let left ← checkDistinct rule site sourceKeys.val
+      let right ← checkDistinct rule site into.val
+      return ⟨matching_sound (by simpa only [sources.property, transportAttach sourceRows.property] using hs)
+        (by simpa only [targets.property, transportAttach targetRows.property] using ht)
+        ⟨rows.property.1.trans orderEq, rows.property.2⟩
+        ⟨by simpa [sourceKeys.property, pairs.property, locatePairs] using left.down,
+         by simpa [into.property, pairs.property, locatePairs] using right.down⟩⟩
+  | _, _ => reject rule site
 
 def checkOrigins (m : Mem slice profile) (s : Reg slice profile) : Bool :=
   s.origins.all (fun origin => decide (origin ∈ m.origins)) &&
@@ -986,5 +1064,7 @@ theorem checkStatic_sound {m : Mem slice profile} {s : Reg slice profile}
 #guard_msgs (drop info) in #print axioms checkDefined.eq_1
 #guard_msgs (drop info) in #print axioms checkFrameCompat.eq_1
 #guard_msgs (drop info) in #print axioms checkStatic.eq_1
+
+end SSAChecker
 
 end Concrete.Memory.SSAStaticCheck

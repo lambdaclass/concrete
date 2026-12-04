@@ -236,13 +236,15 @@ Entry checks, edge slots, and edge captures all use that table. The registered
 checker also uses it to reconstruct the producer's allocation witness.
 Candidate construction shares its own table before register formation.
 The checker meters the worklist, binding-event collection, and residual-support
-preflight. Add-shape extraction still reserves work before invoking the
-specification traversal.
+preflight. Add-shape extraction meters instruction enumeration, source
+classification, guard searches and type comparisons, and pair projections.
+Its metered interpretation carries an equality to the specification result.
 [Refusal clause](../../Concrete/Interfaces/Pipeline.lean) · [Registered budget control](../../ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean) · [Metered binding analysis](../../Concrete/Memory/SSARenamingCheck/Incoming.lean)
 
-The default is 1,048,576 steps, 2.24 times the largest measured budget use
-(468,329 steps). The registered entry re-entry fixture accepts at 763 steps
-and reports the first excess attempt when limited to 762. Measurements use
+
+The default is 1,048,576 steps, 2.18 times the largest measured budget use
+(480,361 steps). The registered entry re-entry fixture accepts at 864 steps
+and reports the first excess attempt when limited to 863. Measurements use
 `LEAN_NUM_THREADS=4` and `bash scripts/proofs/ssa-cert-bench.sh 4` in
 `nix develop`. Compiled time includes candidate construction, formation, and
 validation. Checker time is a second validation of the emitted SSA through
@@ -250,14 +252,14 @@ the producer checker.
 
 | Family | Size | Checker steps | Compiled time (ms) | Checker time (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| Functions, two diamonds and four live roots each | 4 functions | 41,819 | 50.8 | 33.9 |
-| Functions, two diamonds and four live roots each | 32 functions | 468,329 | 532.3 | 402.0 |
-| One CFG, chain | 4 blocks | 864 | 4.3 | 0.9 |
-| One CFG, chain | 32 blocks | 20,366 | 42.6 | 14.2 |
-| One CFG, chain | 64 blocks | 74,334 | 370.2 | 50.9 |
-| One function, two diamonds | 4 live roots | 10,025 | 15.2 | 8.1 |
-| One function, two diamonds | 32 live roots | 156,143 | 181.0 | 105.1 |
-| One function, 22 diamonds and four live roots | 68 blocks | 331,375 | 582.0 | 275.7 |
+| Functions, two diamonds and four live roots each | 4 functions | 43,323 | 52.2 | 34.9 |
+| Functions, two diamonds and four live roots each | 32 functions | 480,361 | 536.4 | 404.8 |
+| One CFG, chain | 4 blocks | 910 | 4.3 | 0.9 |
+| One CFG, chain | 32 blocks | 20,580 | 44.3 | 14.5 |
+| One CFG, chain | 64 blocks | 74,740 | 368.1 | 50.0 |
+| One function, two diamonds | 4 live roots | 10,401 | 16.0 | 8.6 |
+| One function, two diamonds | 32 live roots | 157,751 | 182.7 | 106.3 |
+| One function, 22 diamonds and four live roots | 68 blocks | 334,931 | 574.0 | 241.1 |
 
 The chain adds empty jump blocks to a graph with one virtual live-in.
 The worklist uses one adjacency table per graph and projects its visited set
@@ -270,11 +272,11 @@ declaration admission. The smallest chain has two blocks.
 
 | Family | Kernel time at smallest size (ms) | Kernel time at size 8 (ms) |
 | --- | ---: | ---: |
-| Functions, two diamonds and four live roots each | 6,249.0 | 47,620.3 |
-| One CFG, chain blocks | 216.7 | 937.0 |
-| One function, two diamonds, live roots | 2,390.7 | 12,053.8 |
+| Functions, two diamonds and four live roots each | 5,776.1 | 48,595.8 |
+| One CFG, chain blocks | 218.3 | 1,000.2 |
+| One function, two diamonds, live roots | 2,277.4 | 12,327.0 |
 
-The 64-block chain certificate took 47,280.8 ms in the kernel. Kernel timing
+Before the add-shape metering change, the 64-block chain certificate took 47,280.8 ms in the kernel. Kernel timing
 for the 68-block, four-live-root case was incomplete after 120- and 240-second
 attempts. The compiled checker accepted that case in the table above.
 
@@ -283,10 +285,10 @@ producer success.
 
 | Registered fixture | Checker steps | Kernel time (ms) |
 | --- | ---: | ---: |
-| Destructure | 236 | 123.4 |
-| Residual adds | 578 | 237.4 |
-| Reconciled edge | 272 | 116.2 |
-| Entry re-entry | 763 | 345.4 |
+| Destructure | 276 | 133.1 |
+| Residual adds | 644 | 259.3 |
+| Reconciled edge | 298 | 136.8 |
+| Entry re-entry | 864 | 437.3 |
 
 [Benchmark](../../scripts/proofs/ssa-cert-bench.sh)
 

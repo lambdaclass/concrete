@@ -259,6 +259,74 @@ def meteredFlatMap (site : Occurrence) (f : α → List β)
     let joined ← meteredAppend site tail.val head.val
     return ⟨joined.val, by simp [joined.property, head.property, tail.property]⟩
 
+def meteredLength (site : Occurrence) :
+    (rows : List α) → CheckM { result : Nat // result = rows.length }
+  | [] => pure ⟨0, rfl⟩
+  | _ :: rest => do
+    tick site
+    let tail ← meteredLength site rest
+    return ⟨tail.val + 1, by simp [tail.property]⟩
+
+def meteredGet (site : Occurrence) :
+    (rows : List α) → (index : Nat) → CheckM { result : Option α // result = rows[index]? }
+  | [], _ => pure ⟨none, by simp⟩
+  | row :: _, 0 => do tick site; return ⟨some row, rfl⟩
+  | _ :: rest, index + 1 => do
+    tick site
+    let tail ← meteredGet site rest index
+    return ⟨tail.val, by simp [tail.property]⟩
+
+def meteredFind (site : Occurrence) (accepts : α → Bool) :
+    (rows : List α) → CheckM { result : Option α // result = rows.find? accepts }
+  | [] => pure ⟨none, rfl⟩
+  | row :: rest => do
+    tick site
+    if found : accepts row then
+      return ⟨some row, by simp [found]⟩
+    else
+      let tail ← meteredFind site accepts rest
+      return ⟨tail.val, by simp [found, tail.property]⟩
+
+def meteredListEq [DecidableEq α] (site : Occurrence) :
+    (left right : List α) → CheckM { result : Bool // result = decide (left = right) }
+  | [], [] => pure ⟨true, rfl⟩
+  | [], _ :: _ | _ :: _, [] => pure ⟨false, rfl⟩
+  | a :: as, b :: bs => do
+    tick site
+    if same : a = b then
+      let tail ← meteredListEq site as bs
+      return ⟨tail.val, by simp [tail.property, same]⟩
+    else return ⟨false, by simp [same]⟩
+
+theorem transportAttach {left right : List α} (eq : left = right) :
+    (eq ▸ left.attach : List {row // row ∈ right}) = right.attach := by
+  cases eq
+  rfl
+
+def meteredZipIdx (site : Occurrence) :
+    (rows : List α) → (index : Nat) →
+      CheckM { result : List (α × Nat) // result = rows.zipIdx index }
+  | [], _ => pure ⟨[], rfl⟩
+  | row :: rest, index => do
+    tick site
+    let tail ← meteredZipIdx site rest (index + 1)
+    return ⟨(row, index) :: tail.val, by simp [tail.property]⟩
+
+def meteredFilterMapOption (site : Occurrence) (f : α → Option (Option β))
+    (visit : (a : α) → CheckM { result : Option (Option β) // result = f a }) :
+    (rows : List α) → CheckM { result : Option (List β) // result = rows.filterMapM f }
+  | [] => pure ⟨some [], rfl⟩
+  | row :: rest => do
+    tick site
+    let head ← visit row
+    match found : head.val with
+    | none => return ⟨none, by simp [List.filterMapM_cons, ← head.property, found]⟩
+    | some entry =>
+      let tail ← meteredFilterMapOption site f visit rest
+      return ⟨tail.val.map (fun rows => entry.elim rows (· :: rows)), by
+        simp only [List.filterMapM_cons, ← head.property, found, ← tail.property]
+        cases entry <;> cases tail.val <;> rfl⟩
+
 def requireAbsent [DecidableEq α] (rule : RuleId) (site : Occurrence)
     (key : α) (rows : List α) : CheckM (PLift (key ∉ rows)) := do
   let present ← meteredContains site rows key
@@ -283,5 +351,87 @@ private def meteredDedupLoop [BEq α] (site : Occurrence) :
 def meteredDedup [BEq α] (site : Occurrence) (rows : List α) :
     CheckM { result : List α // result = rows.eraseDups } :=
   meteredDedupLoop site rows []
+
+/-- Two interpretations of one checker. The specification is delayed, so
+running the budgeted interpretation only executes the metered callbacks. -/
+structure WorkPlan (α : Type) where
+  spec : Unit → α
+  run : CheckM { result : α // result = spec () }
+
+namespace WorkPlan
+
+private def purePlan (a : α) : WorkPlan α :=
+  ⟨fun () => a, pure ⟨a, rfl⟩⟩
+
+private def bindPlan (first : WorkPlan α) (next : α → WorkPlan β) : WorkPlan β :=
+  ⟨fun () => (next (first.spec ())).spec (), do
+    let a ← first.run
+    let b ← (next a.val).run
+    return ⟨b.val, b.property.trans (congrArg (fun v => (next v).spec ()) a.property)⟩⟩
+
+instance : Monad WorkPlan where
+  pure := purePlan
+  bind := bindPlan
+
+def observe {expected : Option α}
+    (plan : WorkPlan { result : Option α // result = expected }) :
+    OptionT WorkPlan { result : α // expected = some result } :=
+  OptionT.mk (Functor.map (fun observed =>
+    observed.val.attach.map fun hit => ⟨hit.val, observed.property.symm.trans hit.property⟩) plan)
+
+def length (site : Occurrence) (rows : List α) : WorkPlan { result : Nat // result = rows.length } :=
+  ⟨fun () => ⟨_, rfl⟩, do
+    let found ← meteredLength site rows
+    return ⟨found, Subtype.ext found.property⟩⟩
+
+def arrayFind (site : Occurrence) (accepts : α → Bool) (rows : Array α) :
+    WorkPlan { result : Option α // result = rows.find? accepts } :=
+  ⟨fun () => ⟨_, rfl⟩, do
+    let found ← meteredArrayFind site accepts rows
+    return ⟨found, Subtype.ext found.property⟩⟩
+
+def map (site : Occurrence) (f : α → β) (rows : List α) :
+    WorkPlan { result : List β // result = rows.map f } :=
+  ⟨fun () => ⟨_, rfl⟩, do
+    let found ← meteredMap site f (fun a => pure ⟨f a, rfl⟩) rows
+    return ⟨found, Subtype.ext found.property⟩⟩
+
+def any (site : Occurrence) (p : α → Bool) (rows : List α) :
+    WorkPlan { result : Bool // result = rows.any p } :=
+  ⟨fun () => ⟨_, rfl⟩, do
+    let found ← meteredAny site p (fun a => pure ⟨p a, rfl⟩) rows
+    return ⟨found, Subtype.ext found.property⟩⟩
+
+def all (site : Occurrence) (p : α → Bool) (rows : List α) :
+    WorkPlan { result : Bool // result = rows.all p } :=
+  ⟨fun () => ⟨_, rfl⟩, do
+    let found ← meteredAll site p (fun a => pure ⟨p a, rfl⟩) rows
+    return ⟨found, Subtype.ext found.property⟩⟩
+
+def listEq [DecidableEq α] (site : Occurrence) (left right : List α) :
+    WorkPlan { result : Bool // result = decide (left = right) } :=
+  ⟨fun () => ⟨_, rfl⟩, do
+    let found ← meteredListEq site left right
+    return ⟨found, Subtype.ext found.property⟩⟩
+
+def zipIdx (site : Occurrence) (rows : List α) :
+    WorkPlan { result : List (α × Nat) // result = rows.zipIdx } :=
+  ⟨fun () => ⟨_, rfl⟩, do
+    let found ← meteredZipIdx site rows 0
+    return ⟨found, Subtype.ext found.property⟩⟩
+
+def find (site : Occurrence) (accepts : α → Bool) (rows : List α) :
+    WorkPlan { result : Option α // result = rows.find? accepts } :=
+  ⟨fun () => ⟨_, rfl⟩, do
+    let found ← meteredFind site accepts rows
+    return ⟨found, Subtype.ext found.property⟩⟩
+
+def get (site : Occurrence) (rows : List α) (index : Nat) :
+    WorkPlan { result : Option α // result = rows[index]? } :=
+  ⟨fun () => ⟨_, rfl⟩, do
+    let found ← meteredGet site rows index
+    return ⟨found, Subtype.ext found.property⟩⟩
+
+end WorkPlan
 
 end Concrete.Memory.SSARenamingCheck
