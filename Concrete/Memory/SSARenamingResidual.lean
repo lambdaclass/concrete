@@ -3,13 +3,17 @@ import Concrete.Memory.SSARenamingStatic
 import Concrete.Memory.Lowering
 import ConcreteSpec.Proofs.Scalar
 
+-- ISS-0145 scopes early promotion to Copy roots in Memory.PromotionWF.
+-- The first slice with a non-Copy scalar stops proving slice_scalar_copy in
+-- Concrete/Memory/Lowering.lean. That slice must add join-consistent linear
+-- ownership to PromotionWF, checked owner-carrying edges, and intra-block
+-- coalescing for linear moves before admitting non-Copy virtual roots.
+--
 -- Step 6 obligations
 -- Preserve the active InstructionPoint, register correspondence and CallStack
--- together at each checked boundary. LinearRegisterCoverage needs a replacement
--- across edges. The admitted registeredDormantLinearCoverage fixture reaches a
--- checked successor whose entry environment omits an initialized non-Copy
--- target register. An edge proof must account for this register and establish
--- availability at later definitions using checked evidence and source steps.
+-- together at each checked boundary. Non-Copy registers are local temporaries:
+-- decoded move operands consume loads and materialized parameters. Establish
+-- boundary vacancy after each operand batch and each parameter transfer.
 -- StoredLoadInterval.runOperands constructs OperandLoadRun for fetched operations
 -- and terminator operand intervals. Replay target operand consumption before
 -- writes or control transfer. For CallStack.resume, derive the store and

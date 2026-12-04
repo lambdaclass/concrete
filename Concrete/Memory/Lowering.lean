@@ -21,7 +21,9 @@ theorem slice_promotionView_virtual_copy {slice : Slice} {profile : Profile}
     (mir : MIR (sliceLoweringLanguage slice) profile) {fn : FnId} {classes} {root : PlaceId}
     (table : (fn, classes) ∈ (mir.promotionView (language := sliceLanguage slice)).storage)
     (virtual : (root, .virtual) ∈ classes) :
-    ∃ locals graph ty, (fn, locals, graph) ∈ mir.functions ∧ (root, ty) ∈ locals ∧
+    ∃ locals graph ty,
+      (fn, locals, graph) ∈ (mir.promotionView (language := sliceLanguage slice)).functions ∧
+      (root, ty) ∈ locals ∧
       (sliceLanguage slice).operands.isCopy ty = true := by
   simp only [MIR.promotionView, MIR.logicalView, AList.map, List.map_map, List.mem_map] at table
   obtain ⟨⟨sourceFn, locals, graph⟩, member, same⟩ := table
@@ -30,7 +32,13 @@ theorem slice_promotionView_virtual_copy {slice : Slice} {profile : Profile}
   obtain ⟨⟨place, ty⟩, declared, same⟩ := List.mem_map.mp virtual
   simp only [Prod.mk.injEq] at same
   obtain ⟨rfl, classified⟩ := same
-  exact ⟨locals, graph, ty, member, declared,
+  have logicalMember : ∃ logicalGraph, (sourceFn, locals, logicalGraph) ∈ mir.logicalView.functions := by
+    unfold Interfaces.MIR.logicalView
+    rw [AList.map]
+    exact ⟨_, List.mem_map_of_mem member⟩
+  obtain ⟨logicalGraph, logicalMember⟩ := logicalMember
+  exact ⟨locals, classifyGraph (classifyLocals mir sourceFn locals) logicalGraph, ty,
+    List.mem_map_of_mem logicalMember, declared,
     slice_scalar_copy ((storageClass_virtual_iff mir _ _ ty).mp classified).1⟩
 
 /-- The same Copy restriction holds for the Memory inventory certified by the producer. -/

@@ -169,7 +169,7 @@ private theorem mixedRenaming : ∃ after,
     InstRenames (language := L) input mainFn ⟨0⟩ 2 emptyRho
       ⟨origin, sourceAdd⟩ [.located origin targetAdd] [] after ∧
     Register.Env.AvoidsDefs (slice := slice0) emptyRho [.located origin targetAdd] := by
-  obtain ⟨checked⟩ := buildSSA_renaming mixedOverflowBuilt
+  obtain ⟨checked⟩ := buildSSA_renaming (memory := input) (ssa := output) mixedOverflowBuilt
   have renamed := checked.program.renamingOf mainFn inputGraph rfl inputBlock (.head _)
   rw [checked.witnessEq] at renamed
   obtain ⟨locals, graph, head, _, _, _, _, _, found, _, segment, _, _⟩ := renamed

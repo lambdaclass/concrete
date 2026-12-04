@@ -55,7 +55,10 @@ theorem registeredStackedEntry :
       (callFixture.entryState (language := sliceLanguage slice0))
       (callFixtureOutput.regView (language := sliceLanguage slice0)).entryState := by
   obtain ⟨checked⟩ := buildSSA_renaming callFixtureBuilt
-  exact initialStackedInstructionPoint checked.static (checked.entry callFixture.entry (by decide))
+  letI := (sliceLanguage slice0).typeDecidableEq
+  have handoff := (Concrete.Memory.checkHandoff_iff (language := sliceLanguage slice0) callFixture).mp
+    (by decide +kernel)
+  exact initialStackedInstructionPoint handoff checked.static (checked.entry callFixture.entry (by decide))
 
 /-- Instantiate the local parameterless call simulation on the retained
 result case from the checked producer. -/

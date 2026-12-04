@@ -121,19 +121,22 @@ private theorem registered {m : Mem} {s : Output} (run : edge.run m = .ok s) :
     s.WF (language := L) := buildSSA_wf run
 
 theorem destructureBuilt :
-    edge.run destructureInput = .ok destructureOutput ∧ edge.outputInvariant destructureOutput := by
+    buildSSA destructureInput = .ok destructureOutput ∧ edge.outputInvariant destructureOutput := by
   refine ⟨?_, registered (m := destructureInput) ?_⟩ <;> with_unfolding_all rfl
 
 theorem residualBuilt :
-    edge.run residualInput = .ok residualOutput ∧ edge.outputInvariant residualOutput := by
+    buildSSA residualInput = .ok residualOutput ∧ edge.outputInvariant residualOutput := by
   refine ⟨?_, registered (m := residualInput) ?_⟩ <;> with_unfolding_all rfl
 
 theorem edgeBuilt :
-    edge.run edgeInput = .ok edgeOutput ∧ edge.outputInvariant edgeOutput := by
+    buildSSA edgeInput = .ok edgeOutput ∧ edge.outputInvariant edgeOutput := by
   refine ⟨?_, registered (m := edgeInput) ?_⟩ <;> with_unfolding_all rfl
 
 private def checkedEdgeOutput : Output :=
-  (edge.run edgeInput).toOption.get (by rw [edgeBuilt.1]; rfl)
+  (edge.run edgeInput).toOption.get (by
+    change (buildSSA edgeInput).toOption.isSome = true
+    rw [edgeBuilt.1]
+    rfl)
 
 private def boundaryOrigin : Origin :=
   { origin with operation := ⟨origin.operation.id + 1⟩ }
@@ -377,7 +380,7 @@ theorem secondProducedRenaming :
     cases incompatible
 
 theorem initializedResidualBuilt :
-    edge.run (residualInputWith 255 2 true) = .ok (residualOutputWith 255 2 true) := by
+    buildSSA (residualInputWith 255 2 true) = .ok (residualOutputWith 255 2 true) := by
   with_unfolding_all rfl
 
 set_option maxHeartbeats 1200000 in

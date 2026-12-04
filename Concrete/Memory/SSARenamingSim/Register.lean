@@ -382,7 +382,7 @@ theorem StoredLoadPrefix.stepLoad {slice : Slice}
     · exact (List.mem_cons.mp member).imp_right (started.2.2.2.2 ▸ ·)
 
 /-- Execute a checked materialized operand load in either read mode.
-Coverage and the checked freshness evidence rule out a stale non-Copy
+Boundary coverage rules out a stale non-Copy
 value in the destination register. -/
 theorem StoredLoadPrefix.checkedLoadStep {slice : Slice}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
@@ -393,17 +393,14 @@ theorem StoredLoadPrefix.checkedLoadStep {slice : Slice}
     (point : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
       (SSA.baseOf (language := sliceLanguage slice) ssa fn) rho p q)
     (coverage : LinearRegisterCoverage (language := sliceLanguage slice)
-      (ssa.regView (language := sliceLanguage slice)).metaView (SSA.baseOf ssa fn) rho q)
-    {ops}
-    (fresh : ReferenceSSA.Register.Env.AvoidsDefs rho ops)
-    (member : .synthetic site (.load mode reg place) ∈ ops)
+      (ssa.regView (language := sliceLanguage slice)).metaView (SSA.baseOf ssa fn) q)
     (read : source.readValue p (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, ps)) :
     ∃ next, (ssa.regView (language := sliceLanguage slice)).StepOutcome q next false ∧
       next.frame = fn ∧ next.block = block ∧ next.instruction = idx + 1 ∧
       next.resourceExhausted = q.resourceExhausted := by
   obtain ⟨next, step, frame, block, pc, resource, _⟩ :=
     stored.stepLoad formed frame atBlock pc point
-      (coverage.available fresh member (by simp [opDefs])) read
+      coverage.available read
   exact ⟨next, step, frame, block, pc, resource⟩
 
 end Concrete.Memory.SSARenaming

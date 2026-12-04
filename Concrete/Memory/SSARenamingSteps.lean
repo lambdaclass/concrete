@@ -1188,7 +1188,7 @@ private theorem read_preserves_detached {memory : Memory lang profile}
     · cases (Prod.mk.inj (Option.some.inj after)).2
       exact ⟨by simp [AList.lookup_erase, detached.zero], detached.address, detached.fields⟩
 
-private theorem read_preserves_initialized_unique {memory : Memory lang profile}
+theorem read_preserves_initialized_unique {memory : Memory lang profile}
     {q read : MemoryRegisters language profile} {ty : language.operands.Ty} {value}
     {operand : MemoryRead _ lang.literal ty}
     (unique : q.initialized.Nodup)

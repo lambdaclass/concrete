@@ -377,7 +377,7 @@ private theorem explicitOverflowRenaming :
   let graph := (output.functions[0]'(by with_unfolding_all decide)).2.2
   let head := graph.blocks[1]'(by with_unfolding_all decide)
   have built : edge.run explicitOverflowInput = .ok output := by with_unfolding_all rfl
-  obtain ⟨checked⟩ := buildSSA_renaming built
+  obtain ⟨checked⟩ := buildSSA_renaming (memory := explicitOverflowInput) (ssa := output) built
   have renamed := checked.program.renamingOf mainFn sourceGraph rfl source (.head _)
   rw [checked.witnessEq] at renamed
   obtain ⟨locals, targetGraph, targetHead, _, _, _, _, _, found, _, segment, _, _⟩ := renamed
@@ -636,7 +636,7 @@ private def loadedTwice : State := (defineVirtual loadedOnce 3 (byte 130)).advan
 private theorem loadedPrefix : StoredLoadPrefix loadedTrapOutput mainFn ⟨0⟩ 5 loadedOperands loadedAdd := by
   let sourceGraph := (loadedTrapInput.functions[0]'(by decide)).2.2
   let source := sourceGraph.blocks[0]'(by decide)
-  have evidence := buildSSA_instruction loadedTrapBuilt (fn := mainFn) (graph := sourceGraph)
+  have evidence := buildSSA_instruction (memory := loadedTrapInput) (ssa := loadedTrapOutput) loadedTrapBuilt (fn := mainFn) (graph := sourceGraph)
     (block := source) (idx := 3) (inst := ⟨origin, loadedTrapAdd⟩) rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored =>
@@ -749,7 +749,7 @@ theorem residualTwoLoadedOperands :
     intro value read evaluated
     exact .nil rfl rfl rfl
   obtain ⟨_, values, read, evaluated, _, _, pc, _, retained⟩ :=
-    loadedPrefix.interval.simulateLoadPrefix (buildSSA_wf loadedTrapBuilt) loadedBacking run
+    loadedPrefix.interval.simulateLoadPrefix (buildSSA_wf (memory := loadedTrapInput) (ssa := loadedTrapOutput) loadedTrapBuilt) loadedBacking run
   change some ([byte 130, byte 130], loadedSource) = some (values, read) at evaluated
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj evaluated)
   with_unfolding_all exact ⟨retained _ _ (.head _) ⟨0⟩ rfl rfl,
@@ -882,7 +882,7 @@ private theorem mixedLoadedRenaming :
       InstRenames.ResidualAdd mixedLoadedInput mixedLoadedOutput mainFn ⟨0⟩ 6 mixedLoadedEnv mixedLoadedEnv
         ⟨origin, mixedLoadedAdd⟩ loads .u8 (bytePlace 0) sum flag lhs rhs occurrence edge next param resume ∧
       occurrence = ⟨mainFn, ⟨0⟩, .instruction (4 + loads.length)⟩ := by
-  obtain ⟨checked⟩ := buildSSA_renaming mixedLoadedBuilt
+  obtain ⟨checked⟩ := buildSSA_renaming (memory := mixedLoadedInput) (ssa := mixedLoadedOutput) mixedLoadedBuilt
   have renamed := checked.program.renamingOf mainFn mixedLoadedGraph rfl mixedLoadedBlock (.head _)
   rw [checked.witnessEq] at renamed
   obtain ⟨locals, graph, head, _, _, _, _, _, found, _, segment, _, _⟩ := renamed
@@ -1014,7 +1014,7 @@ theorem residualLoadedWithLiveVirtual :
     .cons left (.cons right .nil)
   have prefixLoads := rename.storedLoadPrefix
   obtain ⟨values, read, sourceReads, replay, _⟩ := prefixLoads.interval.prepareOperands
-    (buildSSA_wf mixedLoadedBuilt) operands mixedLoadedPoint rename.fresh run
+    (buildSSA_wf (memory := mixedLoadedInput) (ssa := mixedLoadedOutput) mixedLoadedBuilt) operands mixedLoadedPoint rename.fresh run
   have expectedReads : mixedLoadedInput.readOperands
       [⟨u8, .copy (bytePlace 1)⟩, ⟨u8, .copy (virtualByte 2)⟩] mixedSourceRead =
         some ([byte 130, byte 129], mixedSourceRead) := by with_unfolding_all rfl
@@ -1042,7 +1042,7 @@ theorem residualLoadedWithLiveVirtual :
   have loadStep : ssaSem.step mixedLoadedOutput mixedLoadStart mixedAtAdd :=
     SSA.execution_step_iff.mpr (by with_unfolding_all exact mixedLoadTick)
   have reached := Concrete.Memory.finite_next (Concrete.Memory.finite_next mixedLoadPrefix_reached bindStep) loadStep
-  with_unfolding_all exact ⟨mixedLoadedBuilt, buildSSA_wf mixedLoadedBuilt, reached, rfl, leftLoaded, rightLoaded⟩
+  with_unfolding_all exact ⟨mixedLoadedBuilt, buildSSA_wf (memory := mixedLoadedInput) (ssa := mixedLoadedOutput) mixedLoadedBuilt, reached, rfl, leftLoaded, rightLoaded⟩
 
 #guard_msgs (drop info) in #print axioms residualLoadedWithLiveVirtual
 
@@ -1052,7 +1052,7 @@ theorem registeredResidualReturnInterval :
     ∃ (target : SSABlock low) (reg : SSAValue EarlyTy u8),
       StoredLoadInterval mixedLoadedOutput mainFn target.id target.body.length
         [.synthetic (.returnVal mainFn mixedLoadedBlock.id) (.load .copy reg (bytePlace 0).logical)] := by
-  obtain ⟨checked⟩ := buildSSA_renaming mixedLoadedBuilt
+  obtain ⟨checked⟩ := buildSSA_renaming (memory := mixedLoadedInput) (ssa := mixedLoadedOutput) mixedLoadedBuilt
   obtain ⟨_, graph, target, _, suffix, env, _, _, interval, _, term⟩ :=
     (checked.program.renamingOf mainFn mixedLoadedGraph rfl mixedLoadedBlock (.head _)).terminatorInterval
   change Concrete.Memory.SSARenamingCheck.TermRenames mixedLoadedInput mainFn mixedLoadedBlock.id graph

@@ -31,22 +31,6 @@ private theorem StoredLoadPrefix.throughOperation {slice : Slice} {profile : Pro
   rw [List.length_take, Nat.min_eq_left (by omega)]
   exact Nat.sub_le ..
 
-theorem readOperands_initialized_subset {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {memory : Memory lang profile} {p next : MemoryRegisters language profile}
-    {reads : List (Sigma (MemoryRead _ lang.literal))} {values}
-    (evaluated : memory.readOperands reads p = some (values, next)) :
-    ∀ root ∈ next.initialized, root ∈ p.initialized := by
-  induction reads generalizing p values with
-  | nil =>
-    cases evaluated
-    exact fun _ h => h
-  | cons head tail ih =>
-    obtain ⟨⟨_, mid⟩, first, pending⟩ := Option.bind_eq_some_iff.mp evaluated
-    obtain ⟨⟨_, done⟩, rest, finish⟩ := Option.bind_eq_some_iff.mp pending
-    cases (Prod.mk.inj (Option.some.inj finish)).2
-    exact fun root mem => readValue_initialized_subset first root (ih rest root mem)
-
 /-- A checked operation consumes its decoded operands and writes the result
 through its materialized destination or a definition of the renamed register. -/
 theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
@@ -88,10 +72,10 @@ theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
     (readArgs_eq_readOperands args p).symm.trans evaluated
   obtain ⟨final, steps, _, run, initializes⟩ := atOp.interval.runOperands formed rename.operands frame atBlock pc point fresh
     checked.2.1 coverage reads
-  obtain ⟨_, _, _, _, finalFrame, finalBlock, finalIndex, _⟩ :=
+  obtain ⟨_, _, _, _, finalFrame, finalBlock, finalIndex, finalBacking, _⟩ :=
     atOp.interval.simulateLoadPrefix formed point.toInstructionBacking run
   obtain ⟨preparedValues, preparedSource, targetRead, evaluatedSource, replayed, prepared⟩ :=
-    atOp.interval.consumeOperands formed rename.operands point stacked.names fresh run
+    atOp.interval.consumeOperands formed rename.operands point stacked.handoff checked.2.1 fresh run
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (reads.symm.trans evaluatedSource))
   have argsRead : target.readArgs (decodeArgs base operands) final = some (values, targetRead) :=
     (readArgs_eq_readOperands (decodeArgs base operands) final).trans
@@ -102,6 +86,8 @@ theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
   have targetStore := Memory.operationStore_addressed_nil
     (logical := false) prepared.targetUnaddressed.1 prepared.targetUnaddressed.2
   have readFrame : targetRead.frame = fn := (Memory.readOperands_frame replayed).frame.trans finalFrame
+  have afterReadsCoverage := atOp.interval.coverageAfterOperands formed rename.operands
+    frame finalFrame finalBacking.targetUnique coverage initializes replayed
   obtain ⟨targetSaved, writes, resultPoint⟩ : ∃ targetSaved,
       target.WriteParams [⟨ty, decodeDest base dest⟩] [result] targetRead targetSaved false ∧
       InstructionPoint source target base after pSaved targetSaved := by
@@ -121,24 +107,9 @@ theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
       obtain ⟨declared, virtual, mutable⟩ := atOp.definitionReady formed defined
       have targetClass : target.classAt targetRead.frame place.logical.root = some .virtual :=
         readFrame.symm ▸ virtual
-      have available : targetRead.initialized.contains place.logical.root = true →
-          (sliceLanguage slice).operands.isCopy ty = true := by
-        intro present
-        have inFinal := readOperands_initialized_subset replayed _ (List.contains_iff_mem.mp present)
-        rcases initializes _ inFinal with old | ⟨defOp, member, other, otherDef, same⟩
-        · exact coverage.available fresh (List.mem_append_right _ (.head _)) defined
-            (frame.symm ▸ declared) (List.contains_iff_mem.mpr old)
-        · have distinct := atOp.throughOperation.loadDefinitionsNodup formed
-          rw [List.flatMap_append, List.nodup_append] at distinct
-          have oldId : other.2.id ∈ loads.flatMap (fun op => (opDefs op).map fun reg => reg.2.id) :=
-            List.mem_flatMap.mpr ⟨defOp, member, List.mem_map_of_mem otherDef⟩
-          have newId : reg.id ∈ ([.located origin (.op (.reg reg) op operands checks [])] :
-              List (SSAOp (sliceLoweringLanguage slice))).flatMap (fun op => (opDefs op).map fun reg => reg.2.id) :=
-            List.mem_flatMap.mpr ⟨_, .head _, List.mem_map_of_mem defined⟩
-          have eq : reg.id = other.2.id := Nat.add_left_cancel same
-          exact (distinct.2.2 _ oldId _ newId eq.symm).elim
       obtain ⟨saved, write⟩ := registerParam_of_available (readFrame.symm ▸ declared) targetClass
-        (readFrame.symm ▸ mutable) (prepared.targetDetached _ targetClass) prepared.targetOwnershipBounded available
+        (readFrame.symm ▸ mutable) (prepared.targetDetached _ targetClass) prepared.targetOwnershipBounded
+        (afterReadsCoverage.available (readFrame.symm ▸ declared))
       refine ⟨saved, write, prepared.afterVirtualResult sourceWrite targetClass write ?_⟩
       intro name argTy other slot
       exact fresh name argTy other (rename.operands.lookupBefore slot) _
@@ -201,7 +172,7 @@ theorem StoredInstRenaming.operationTrap {slice : Slice} {profile : Profile}
     point fresh checked.2.1 coverage evaluation
   obtain ⟨_, _, _, _, finalFrame, finalBlock, finalIndex, _⟩ := atOp.interval.simulateLoadPrefix formed point.toInstructionBacking run
   obtain ⟨preparedValues, preparedSource, targetState, evaluated, replayed, _⟩ :=
-    atOp.interval.consumeOperands formed rename.operands point stacked.names fresh run
+    atOp.interval.consumeOperands formed rename.operands point stacked.handoff checked.2.1 fresh run
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluation.symm.trans evaluated))
   have targetRead : view.metaView.readArgs (decodeArgs base operands) final = some (values, targetState) :=
     (readArgs_eq_readOperands (decodeArgs base operands) final).trans

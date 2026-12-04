@@ -291,18 +291,73 @@ theorem checkView_iff {language : CoreLanguage} [DecidableEq language.operands.T
       fun fn table member root layout slot => geometry (fn, table) member (root, layout) slot⟩,
       decls⟩, muts, layoutMatch, tablesFormed, opSignatures⟩
 
+/-- Check the declared type of each virtual root in the storage inventory. -/
+def checkVirtualRootsCopy {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} (memory : Interfaces.Memory lang profile) : Bool :=
+  memory.storage.all fun (fn, classes) =>
+    classes.all fun (root, cls) =>
+      match cls with
+      | .materialized => true
+      | .virtual => memory.functions.any fun (declFn, locals, _) =>
+        declFn == fn && locals.any fun (declRoot, ty) =>
+          declRoot == root && language.operands.isCopy ty
+
+theorem checkVirtualRootsCopy_iff {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    (memory : Interfaces.Memory lang profile) :
+    checkVirtualRootsCopy (language := language) memory = true ↔
+      memory.VirtualRootsCopy (language := language) := by
+  unfold checkVirtualRootsCopy Interfaces.Memory.VirtualRootsCopy
+  constructor
+  · intro checked fn classes root table virtual
+    have matched := List.all_eq_true.mp (List.all_eq_true.mp checked _ table) _ virtual
+    simp only [List.any_eq_true, Bool.and_eq_true, beq_iff_eq, Prod.exists] at matched
+    obtain ⟨_, locals, graph, member, rfl, _, ty, declared, rfl, copy⟩ := matched
+    exact ⟨locals, graph, ty, member, declared, copy⟩
+  · intro copy
+    apply List.all_eq_true.mpr
+    rintro ⟨fn, classes⟩ table
+    apply List.all_eq_true.mpr
+    rintro ⟨root, cls⟩ member
+    cases cls with
+    | materialized => rfl
+    | virtual =>
+      obtain ⟨locals, graph, ty, declared, localMember, copied⟩ := copy fn classes root table member
+      exact List.any_eq_true.mpr ⟨(fn, locals, graph), declared, by
+        simp only [beq_self_eq_true, Bool.true_and]
+        exact List.any_eq_true.mpr ⟨(root, ty), localMember, by simpa using copied⟩⟩
+
+/-- A checked virtual root's looked-up declaration has a Copy type. -/
+theorem virtualRootType_copy {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {memory : Interfaces.Memory lang profile}
+    (handoff : memory.HandoffWF (language := language)) {fn root ty}
+    (virtual : memory.classAt fn root = some .virtual)
+    (declared : memory.rootType fn root = some ty) :
+    language.operands.isCopy ty = true := by
+  obtain ⟨classes, table, member⟩ := Option.bind_eq_some_iff.mp virtual
+  obtain ⟨locals, graph, copyTy, row, localMember, copy⟩ :=
+    handoff.promotion.2.2.2.2 fn classes root (AList.lookup_mem table) (AList.lookup_mem member)
+  unfold Interfaces.Memory.rootType at declared
+  rw [AList.lookup_of_mem handoff.tablesWF.1 row] at declared
+  change AList.lookup locals root = some ty at declared
+  rw [AList.lookup_of_mem (handoff.tablesWF.2.2.2.2.2.2 fn locals graph row).1 localMember] at declared
+  cases declared
+  exact copy
+
 /-- Check the obligations specific to the input to SSA promotion. -/
 def checkPromotion {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (memory : Interfaces.Memory lang profile) : Bool :=
   memory.checkInstructionsFormed language && (memory.checkVirtualParams &&
-    (memory.checkDefinitelyBound (language := language) && memory.checkPromotionPlaces language))
+    (memory.checkDefinitelyBound (language := language) &&
+      (memory.checkPromotionPlaces language && checkVirtualRootsCopy (language := language) memory)))
 
 theorem checkPromotion_iff {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} (memory : Interfaces.Memory lang profile) :
     checkPromotion (language := language) memory = true ↔ memory.PromotionWF (language := language) := by
   simp only [checkPromotion, Interfaces.Memory.PromotionWF, Bool.and_eq_true,
     Interfaces.Memory.checkInstructionsFormed_iff, Interfaces.Memory.checkVirtualParams_iff,
-    Interfaces.Memory.checkDefinitelyBound_iff, Interfaces.Memory.checkPromotionPlaces_iff]
+    Interfaces.Memory.checkDefinitelyBound_iff, Interfaces.Memory.checkPromotionPlaces_iff,
+    checkVirtualRootsCopy_iff]
 
 def checkHandoff {language : CoreLanguage} [DecidableEq language.operands.Ty]
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}

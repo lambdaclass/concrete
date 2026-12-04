@@ -37,42 +37,23 @@ theorem InstructionPoint.resume
   · intro root ty operand bound
     cases operand <;> exact point.virtual root ty _ bound
 
-/-- At a checked boundary, an initialized non-Copy register owns a
-value in the checked environment. Copy registers can retain old values
-across loop iterations. -/
+/-- Every non-Copy register is vacant at a checked boundary. -/
 def LinearRegisterCoverage (target : Memory lang profile) (base : Nat)
-    (rho : Rho language.operands.Ty lang.literal) (q : MemoryRegisters language profile) : Prop :=
+    (q : MemoryRegisters language profile) : Prop :=
   ∀ (ty : language.operands.Ty) (reg : SSAValue _ ty),
     target.rootType q.frame (BIR.register base reg).logical.root = some ty →
     language.operands.isCopy ty = false →
-    q.initialized.contains (BIR.register base reg).logical.root = true →
-    ∃ root, rho root = some ⟨ty, .value reg⟩
+    q.initialized.contains (BIR.register base reg).logical.root = false
 
-theorem LinearRegisterCoverage.available {slice : Slice}
-    {target : Memory (sliceLoweringLanguage slice) profile} {base q}
-    {rho : ReferenceSSA.Register.Env slice} {ops op ty} {reg : SSAValue EarlyTy ty}
-    (coverage : LinearRegisterCoverage (language := sliceLanguage slice) target base rho q)
-    (fresh : ReferenceSSA.Register.Env.AvoidsDefs rho ops)
-    (member : op ∈ ops) (defined : ⟨ty, reg⟩ ∈ opDefs op)
-    (declared : target.rootType q.frame (BIR.register (language := sliceLanguage slice) base reg).logical.root = some ty) :
-    q.initialized.contains (BIR.register (language := sliceLanguage slice) base reg).logical.root = true →
-      (sliceLanguage slice).operands.isCopy ty = true := by
-  intro initialized
-  cases copy : (sliceLanguage slice).operands.isCopy ty with
+theorem LinearRegisterCoverage.available
+    {target : Memory lang profile} {base q ty} {reg : SSAValue _ ty}
+    (coverage : LinearRegisterCoverage (language := language) target base q)
+    (declared : target.rootType q.frame (BIR.register (language := language) base reg).logical.root = some ty)
+    (initialized : q.initialized.contains (BIR.register (language := language) base reg).logical.root = true) :
+    language.operands.isCopy ty = true := by
+  cases copy : language.operands.isCopy ty with
   | true => rfl
-  | false =>
-    obtain ⟨root, bound⟩ := coverage ty reg declared copy initialized
-    exact (fresh root ty reg bound op member ⟨ty, reg⟩ defined rfl).elim
-
-/-- A linear register can name only one root in the checked environment.
-The same Copy register can name multiple roots. -/
-def LinearRegisterNames {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    (rho : Rho language.operands.Ty lang.literal) : Prop :=
-  ∀ {root other ty otherTy} {reg : SSAValue _ ty} {otherReg : SSAValue _ otherTy},
-    language.operands.isCopy ty = false →
-    rho root = some ⟨ty, .value reg⟩ →
-    rho other = some ⟨otherTy, .value otherReg⟩ →
-    reg.id = otherReg.id → root = other
+  | false => cases initialized.symm.trans (coverage ty reg declared copy)
 
 /-- A suspended pair saves the caller's register environment before the
 result write, together with the checked destination and the environment
@@ -85,8 +66,7 @@ inductive CallStack (source : Memory lang profile) (ssa : SSA lang profile) :
       (point : InstructionPoint source (ssa.regView (language := language)).metaView
         (SSA.baseOf (language := language) ssa p.frame) before p q)
       (coverage : LinearRegisterCoverage (ssa.regView (language := language)).metaView
-        (SSA.baseOf (language := language) ssa p.frame) before q)
-      (names : LinearRegisterNames (language := language) before)
+        (SSA.baseOf (language := language) ssa p.frame) q)
       (destination : CallDestRenames (language := language) before src dest after)
       (tail : CallStack source ssa p.callers q.callers) :
       CallStack source ssa
@@ -109,37 +89,37 @@ theorem CallStack.resume
       targetCaller.destination = dest.map (fun d => ⟨d.1, decodeDest base d.2⟩) ∧
       InstructionPoint source (ssa.regView (language := language)).metaView base before
         (Memory.ReturnAt.resume caller rest endedP) (Memory.ReturnAt.resume targetCaller targetRest endedQ) ∧
-      LinearRegisterCoverage (ssa.regView (language := language)).metaView base before
+      LinearRegisterCoverage (ssa.regView (language := language)).metaView base
         (Memory.ReturnAt.resume targetCaller targetRest endedQ) ∧
-      LinearRegisterNames (language := language) before ∧
       CallStack source ssa rest targetRest := by
   cases stack with
-  | push point coverage names dest tail =>
-    exact ⟨_, _, _, dest, rfl, point.resume bytes ownership addressSupply bounded, coverage, names, tail⟩
+  | push point coverage dest tail =>
+    exact ⟨_, _, _, dest, rfl, point.resume bytes ownership addressSupply bounded, coverage, tail⟩
 
-/-- The active checked environment describes both Copy and non-Copy
-register values. Each suspended frame keeps its own environment. -/
+/-- Each checked frame retains its environment and temporary-register vacancy. -/
 structure StackedInstructionPoint (source : Memory lang profile) (ssa : SSA lang profile)
     (rho : Rho language.operands.Ty lang.literal)
     (p q : MemoryRegisters language profile) : Prop where
   active : InstructionPoint source (ssa.regView (language := language)).metaView
     (SSA.baseOf (language := language) ssa p.frame) rho p q
   coverage : LinearRegisterCoverage (ssa.regView (language := language)).metaView
-    (SSA.baseOf (language := language) ssa p.frame) rho q
-  names : LinearRegisterNames (language := language) rho
+    (SSA.baseOf (language := language) ssa p.frame) q
+  handoff : source.HandoffWF (language := language)
   callers : CallStack source ssa p.callers q.callers
 
 theorem initialStackedInstructionPoint {slice : Slice}
     {memory : Memory (sliceLoweringLanguage slice) profile}
     {ssa : SSA (sliceLoweringLanguage slice) profile} {witness}
+    (handoff : memory.HandoffWF (language := sliceLanguage slice))
     (static : SSAStaticCheck.StaticFacts memory ssa)
     (entry : SSARenamingCheck.EntryRenames memory ssa memory.entry witness) :
     StackedInstructionPoint memory ssa (SSARenamingCheck.CheckEnv.empty (slice := slice)).rho
       (memory.entryState (language := sliceLanguage slice))
       (ssa.regView (language := sliceLanguage slice)).entryState :=
   by
-    refine ⟨(initialInstructionPoint static entry).1, ?_, nofun, .nil⟩
-    intro _ _ _ _ impossible
-    cases impossible
+    refine ⟨(initialInstructionPoint static entry).1, ?_, handoff, .nil⟩
+    unfold LinearRegisterCoverage
+    intros
+    rfl
 
 end Concrete.Memory.SSARenaming

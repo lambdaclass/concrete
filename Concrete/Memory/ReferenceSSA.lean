@@ -33,8 +33,8 @@ theorem preflightLifetimes_refuses_iff {slice : Slice} {profile : Profile}
 def staticRefusal : StageFailure :=
   .validationFailed ⟨``SSAStaticCheck.checkStatic, 1⟩ .program
 
-/-- Construct SSA and validate formation and checked-add accounting. -/
-def buildSSA {slice : Slice} {profile : Profile}
+/-- Construct and validate the SSA image of a promotion input. -/
+def buildSSAImage {slice : Slice} {profile : Profile}
     (memory : EarlyMem slice profile) : Except StageFailure (Register.EarlySSA slice profile) := do
   preflightResidualChecks memory
   preflightLifetimes memory
@@ -46,6 +46,16 @@ def buildSSA {slice : Slice} {profile : Profile}
   let _ ← (SSARenamingCheck.checkRenaming memory ssa (SSARenamingCheck.producerWitness memory)).mapError
     (fun failure => failure.toStageFailure profile)
   return ssa
+
+def promotionRefusal : StageFailure :=
+  .validationFailed ⟨``Memory.VirtualRootsCopy, 1⟩ .program
+
+/-- Admit Copy-only promotion before constructing the validated SSA image. -/
+def buildSSA {slice : Slice} {profile : Profile}
+    (memory : EarlyMem slice profile) : Except StageFailure (Register.EarlySSA slice profile) :=
+  if Concrete.Memory.checkVirtualRootsCopy (language := EarlyLang slice) memory then
+    buildSSAImage memory
+  else .error promotionRefusal
 
 #guard_msgs (drop info) in #print axioms residualCheckRefusal.eq_1
 #guard_msgs (drop info) in #print axioms lifetimeRefusal.eq_1

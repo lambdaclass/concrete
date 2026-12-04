@@ -4506,7 +4506,7 @@ theorem lowerMemory_promotionPlacesWF {slice : Slice} {profile : Profile}
     memory.PromotionPlacesWF (sliceLanguage slice) := by
   unfold lowerMemory at ok
   split at ok
-  · cases ok; exact lowerGraph_promotionPlacesWF ‹_› wf.promotionWF.2.2.2
+  · cases ok; exact lowerGraph_promotionPlacesWF ‹_› wf.promotionWF.2.2.2.1
   · split at ok
     · cases ok
       obtain ⟨_, cover⟩ := MIRCovering.of_handoffWF wf
@@ -4545,36 +4545,6 @@ theorem lowerMemory_error_impossible_of_wf {slice : Slice} {profile : Profile}
   rw [hOk] at hErr
   cases hErr
 
-/-- Handoff invariants for `lowerMemory`: frozen `Memory.HandoffWF`, `RetainsTypedRoots`,
-and `mutableLocals` preservation on every `MIR.HandoffWF` input. -/
-theorem lowerMemory_handoff {slice : Slice} {profile : Profile}
-    {mir : MIR (sliceLoweringLanguage slice) profile}
-    {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
-    (hWF : mir.HandoffWF (language := sliceLanguage slice))
-    (ok : lowerMemory mir = .ok memory) :
-    memory.HandoffWF (language := sliceLanguage slice) ∧ RetainsTypedRoots mir memory ∧ memory.mutableLocals = mir.mutableLocals := by
-  have promotion : memory.PromotionWF (language := sliceLanguage slice) :=
-    ⟨lowerMemory_instructionsFormed hWF hWF.promotionWF.1 ok,
-     lowerMemory_virtualParamsWF hWF hWF.promotionWF.2.1 ok,
-     lowerMemory_definitelyBound hWF hWF.promotionWF.2.2.1 ok, lowerMemory_promotionPlacesWF hWF ok⟩
-  unfold lowerMemory at ok
-  cases hFast : lowerGraph (language := sliceLanguage slice) mir with
-  | ok mFast =>
-    rw [hFast] at ok
-    cases Except.ok.inj ok
-    have hGH := lowerGraph_formation hFast hWF.1
-    exact ⟨⟨hGH.viewWF, promotion⟩, hGH.retainedRoots, hGH.mutability⟩
-  | error _ =>
-    rw [hFast] at ok
-    cases hSpec : lowerGraph (language := sliceLanguage slice) (specializeMIR mir) with
-    | error _ => rw [hSpec] at ok; cases ok
-    | ok mSpec =>
-      rw [hSpec] at ok
-      cases Except.ok.inj ok
-      obtain ⟨proj, hCov⟩ := MIRCovering.of_handoffWF hWF
-      obtain ⟨view, roots, muts⟩ := hCov.compose_formation hWF.1 hSpec
-      exact ⟨⟨view, promotion⟩, roots, muts⟩
-
 /-- Full `LowersMemory` refinement and step-correspondence contract (`ISS-0119`, `ISS-0125`)
 for every `MIR.HandoffWF` program lowered by `lowerMemory`. -/
 theorem lowerMemory_lowersMemory {slice : Slice} {profile : Profile}
@@ -4598,6 +4568,38 @@ theorem lowerMemory_lowersMemory {slice : Slice} {profile : Profile}
       cases Except.ok.inj ok
       obtain ⟨proj, hCov⟩ := MIRCovering.of_handoffWF hWF
       exact hCov.compose_lowersMemory hWF.1 hSpec
+
+/-- Handoff invariants for `lowerMemory`: frozen `Memory.HandoffWF`, `RetainsTypedRoots`,
+and `mutableLocals` preservation on every `MIR.HandoffWF` input. -/
+theorem lowerMemory_handoff {slice : Slice} {profile : Profile}
+    {mir : MIR (sliceLoweringLanguage slice) profile}
+    {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
+    (hWF : mir.HandoffWF (language := sliceLanguage slice))
+    (ok : lowerMemory mir = .ok memory) :
+    memory.HandoffWF (language := sliceLanguage slice) ∧ RetainsTypedRoots mir memory ∧ memory.mutableLocals = mir.mutableLocals := by
+  have promotion : memory.PromotionWF (language := sliceLanguage slice) :=
+    ⟨lowerMemory_instructionsFormed hWF hWF.promotionWF.1 ok,
+     lowerMemory_virtualParamsWF hWF hWF.promotionWF.2.1 ok,
+     lowerMemory_definitelyBound hWF hWF.promotionWF.2.2.1 ok, lowerMemory_promotionPlacesWF hWF ok,
+     fun _ _ _ table virtual =>
+       slice_promotionSound_virtual_copy (lowerMemory_lowersMemory hWF ok).2.2.2.2.2.1 table virtual⟩
+  unfold lowerMemory at ok
+  cases hFast : lowerGraph (language := sliceLanguage slice) mir with
+  | ok mFast =>
+    rw [hFast] at ok
+    cases Except.ok.inj ok
+    have hGH := lowerGraph_formation hFast hWF.1
+    exact ⟨⟨hGH.viewWF, promotion⟩, hGH.retainedRoots, hGH.mutability⟩
+  | error _ =>
+    rw [hFast] at ok
+    cases hSpec : lowerGraph (language := sliceLanguage slice) (specializeMIR mir) with
+    | error _ => rw [hSpec] at ok; cases ok
+    | ok mSpec =>
+      rw [hSpec] at ok
+      cases Except.ok.inj ok
+      obtain ⟨proj, hCov⟩ := MIRCovering.of_handoffWF hWF
+      obtain ⟨view, roots, muts⟩ := hCov.compose_formation hWF.1 hSpec
+      exact ⟨⟨view, promotion⟩, roots, muts⟩
 
 /-- Universal validation of the registered `lowerMemory` stage for any slice, any profile,
 and any pass bundle wired to `Concrete.Memory.Validate.lowerMemory`. -/

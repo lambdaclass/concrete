@@ -50,7 +50,7 @@ theorem SimStatic.vp (h : SimStatic (language := language) m s) :
 
 theorem SimStatic.pp (h : SimStatic (language := language) m s) :
     m.PromotionPlacesWF language :=
-  h.handoff.promotion.2.2.2
+  h.handoff.promotion.2.2.2.1
 
 theorem SimStatic.layouts (h : SimStatic (language := language) m s) :
     m.LayoutsWF :=

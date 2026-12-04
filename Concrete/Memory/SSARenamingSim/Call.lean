@@ -151,13 +151,12 @@ theorem StoredInstRenaming.parameterlessCall {slice : Slice} {profile : Profile}
     (dstDest := targetDest) point
   have arrived := related.relocate srcGraph.entry outgoing.target 0 0
   refine ⟨entered, final, call, prologueTick, rfl, rfl, ?_⟩
-  refine ⟨rho.symm ▸ arrived, ?_, ?_, ?_⟩
-  · intro _ _ _ _ impossible
-    cases impossible
-  · rw [rho]
-    exact nofun
+  refine ⟨rho.symm ▸ arrived, ?_, stacked.handoff, ?_⟩
+  · unfold LinearRegisterCoverage
+    intros
+    rfl
   · have saved := CallStack.push (p := p.advance) (q := q.advance)
-      stacked.active.advanceSource.advanceTarget stacked.coverage stacked.names destination stacked.callers
+      stacked.active.advanceSource.advanceTarget stacked.coverage destination stacked.callers
     change CallStack source ssa
       (⟨p.advance.toMemoryFrame, srcDest⟩ :: p.callers)
       (⟨q.advance.toMemoryFrame, dest.map (fun d => ⟨d.1, decodeDest base d.2⟩)⟩ :: q.callers)
@@ -199,7 +198,7 @@ theorem StackedInstructionPoint.immediateVoidReturn {slice : Slice} {profile : P
   have resumed := advanced.resume (endedP := p) (endedQ := q) (src := none) (dst := none)
     point.active.sharedBytes point.active.sharedIdentity.1 point.active.sharedIdentity.2
     point.active.targetOwnershipBounded
-  refine ⟨returnEmpty p source sourceBlock, ?_, ⟨resumed, point.coverage, point.names, point.callers⟩⟩
+  refine ⟨returnEmpty p source sourceBlock, ?_, ⟨resumed, point.coverage, point.handoff, point.callers⟩⟩
   have ending : targetBlock.ending = .ret none := by
     cases h : targetBlock.ending with
     | ret value =>

@@ -11,7 +11,7 @@ private theorem InstructionPoint.replayAggregate
     {before after : Rho language.operands.Ty lang.literal}
     (point : InstructionPoint source target base before p q)
     (rename : AggregateRenames (language := language) before src aggregate after)
-    (unique : LinearRegisterNames (language := language) before)
+    (copyVirtual : src.storage = .virtual → language.operands.isCopy ty = true)
     (site : CFGSite)
     (sourceRead : source.readValue p (aggregateRead src) = some (value, pRead)) :
     ∃ qRead, target.readValue q (aggregateRead (aggregatePlace base aggregate)) = some (value, qRead) ∧
@@ -24,22 +24,17 @@ private theorem InstructionPoint.replayAggregate
     · simp only [aggregateRead, copy, aggregatePlace] at sourceRead ⊢
       exact point.afterMaterializedRead (mode := .move) sourceRead
   | @virtual root reg binding =>
-    have replay {read : MemoryRead _ lang.literal ty} {after}
-        (rename : ReadRenames (language := language) site
-          before read [] (.value reg) after)
-        (evaluated : source.readValue p read = some (value, pRead)) :
-        ∃ qRead, target.readValue q (BIR.registerRead base (.value reg)) = some (value, qRead) ∧
-          InstructionPoint source target base after pRead qRead := by
-      have available := point.virtualOperand rename rfl evaluated
-      have afterRead := point.afterVirtualRead rename evaluated
-      exact afterRead.consumeOperand available (fun bound =>
-        rename.consumePreservesNames evaluated unique (fun {_ _ _} _ {_ _ _} eq => by cases eq) bound)
-    change ∃ qRead, target.readValue q (BIR.registerRead base (.value reg)) = some (value, qRead) ∧ _
-    by_cases copy : language.operands.isCopy ty = true
-    · simp only [aggregateRead, copy, ite_true] at sourceRead
-      simpa only [copy, ite_true] using replay (.virtualCopy binding) sourceRead
-    · simp only [aggregateRead, copy] at sourceRead
-      simpa only [copy, Bool.false_eq_true, ite_false] using replay (.virtualMove binding) sourceRead
+    have copy := copyVirtual rfl
+    simp only [aggregateRead, copy, ite_true, aggregatePlace] at sourceRead ⊢
+    have rename : ReadRenames (language := language) site before
+        (.copy ⟨⟨root, []⟩, .virtual⟩) [] (.value reg) before := .virtualCopy binding
+    have available := point.virtualOperand rename rfl sourceRead
+    have afterRead := point.afterVirtualRead rename sourceRead
+    obtain ⟨next, read, related⟩ := afterRead.consumeOperand available (by
+      intro _ _ _ _ _ moved
+      simp [BIR.registerRead, copy] at moved)
+    simp only [BIR.registerRead, copy, ite_true] at read
+    exact ⟨next, read, related⟩
 
 private theorem InstRenames.destructureParts
     {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -67,7 +62,8 @@ register. A nonempty field projection cannot step in the slice semantics. -/
 theorem StoredInstRenaming.destructure {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx origin ty fields} {src : MemoryPlace EarlyTy ty}
-    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .destructure src fields⟩) :
+    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .destructure src fields⟩)
+    (checked : SSARenamingCheck.PlaceChecked source fn src) :
     let view := ssa.regView (language := sliceLanguage slice)
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
     ∃ before after targetBlock start,
@@ -90,7 +86,9 @@ theorem StoredInstRenaming.destructure {slice : Slice} {profile : Profile}
   cases writes
   have point := stacked.active
   rw [stacked.active.frame.trans frame] at point
-  obtain ⟨read, ran, related⟩ := point.replayAggregate aggregateRename stacked.names (.instOperand fn block idx 0) evaluated
+  obtain ⟨read, ran, related⟩ := point.replayAggregate aggregateRename
+    (SSARenamingCheck.PlaceChecked.virtualCopy checked stacked.handoff)
+    (.instOperand fn block idx 0) evaluated
   refine ⟨read.advance, (atOp.atOperation frame atBlock pc).mpr ?_, related.advanceSource.advanceTarget⟩
   exact ⟨value, read, [], read, ran, point.metadata.declarations ▸ valid, projected, .nil _, rfl⟩
 

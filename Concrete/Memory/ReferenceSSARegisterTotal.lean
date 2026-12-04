@@ -95,7 +95,7 @@ private theorem lowerFunction_total {memory : EarlyMem slice profile}
   obtain ⟨b, hb, entry⟩ := cfg.2.1
   have lookup : graph.blocks.find? (·.id == graph.entry) = some b := entry ▸ findBlock_of_mem cfg.1 hb
   have whole : WholeVirtual b.params :=
-    fun p hp => wf.promotion.2.2.2.1 _ member b hb p (List.mem_append_left _ (List.mem_append_left _ hp))
+    fun p hp => wf.promotion.2.2.2.1.1 _ member b hb p (List.mem_append_left _ (List.mem_append_left _ hp))
   obtain ⟨⟨blocks, nr, nb⟩, ran⟩ := lowerBlocks_total wf bodies member graph.blocks.toList (fun _ => id)
     (computeBlockPlans graph).2 (freshEdgeId graph 0).id
   obtain ⟨pro, proRan⟩ := lowerPrologue_total fn b nr nb whole
