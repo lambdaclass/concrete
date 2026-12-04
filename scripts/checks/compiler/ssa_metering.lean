@@ -13,6 +13,7 @@ private def collections : List Name := [`List, `Array, `ConcreteSpec.Core.AList]
 audit checks using their Lean declaration names. -/
 private def denied (name : Name) : Bool :=
   let name := privateToUserName name
+  name == `Concrete.Memory.SSARenamingCheck.WorkPlan.spec ||
   name == `Concrete.Memory.SSARenamingCheck.DistinctKey.path ||
   name == `Concrete.Memory.SSARenamingCheck.PathCodec.prepend ||
   collections.any fun ns =>
@@ -31,11 +32,41 @@ private def denied (name : Name) : Bool :=
         !(name.components.drop operation.components.length).any
           (fun part => part.toString.startsWith "match_")
 
+/-- Structural recursion elaborates to a recursive inductive's eliminator.
+Well-founded recursion has a separate kernel entry point. -/
+private def recursiveEliminator (env : Environment) (name : Name) : Bool :=
+  name == `WellFounded.fix ||
+  ((name.toString.splitOn "." |>.getLast!).startsWith "brecOn" || name.toString.endsWith ".recOn") &&
+    (match env.find? name.getPrefix with
+    | some (.inductInfo info) => info.isRec
+    | _ => false) ||
+  match env.find? name with
+  | some (.recInfo info) =>
+    info.all.any fun family =>
+      match env.find? family with
+      | some (.inductInfo familyInfo) => familyInfo.isRec
+      | _ => false
+  | _ => false
+
+private def equalityDictionary (env : Environment) (name : Name) : Bool :=
+  match env.find? name with
+  | none => false
+  | some info =>
+    let type := info.type.getForallBody
+    (type.isAppOf `DecidableEq || type.isAppOf `BEq) &&
+      match type.getAppArgs[0]?.bind (·.getAppFn.constName?) with
+      | some family =>
+        match env.find? family with
+        | some (.inductInfo info) => info.isRec && family != `Nat
+        | _ => false
+      | none => false
+
 /-- These parameters index erased evidence or a delayed witness returned to
 the caller. A higher-order primitive's executable callback is scanned. -/
 private def specificationArgument (name : Name) (binder : Name) : Bool :=
   let ns := `Concrete.Memory.SSARenamingCheck
-  ((name == ns ++ `requireSome || name == ns ++ `WorkPlan.observe) && binder == `expected) ||
+  (name == ns ++ `WorkPlan.mk && binder == `spec) ||
+    ((name == ns ++ `requireSome || name == ns ++ `WorkPlan.observe) && binder == `expected) ||
     (privateToUserName name == ns ++ `checkProgram && binder == `witness) ||
     (name == `Concrete.Memory.SSARenaming.ProgramRenaming.mk && binder == `witnessOf) ||
     (name == ns ++ `matchAllWith && binder == `eligible) ||
@@ -57,7 +88,8 @@ private def transportValue (name : Name) : Option (Nat × Nat) :=
 private def workModule := `Concrete.Memory.SSARenamingCheck.Work
 
 private def inWork (env : Environment) (name : Name) : Bool :=
-  (env.getModuleIdxFor? name).bind (fun i => env.header.moduleNames[i.toNat]?) == some workModule
+  let owner := (env.getModuleIdxFor? name).bind (fun i => env.header.moduleNames[i.toNat]?)
+  owner == some workModule || owner == some `Concrete.Memory.SSARenamingCheck.KeyIndex
 
 private def metersEquality (env : Environment) (name : Name) : Bool :=
   let ns := `Concrete.Memory.SSARenamingCheck
@@ -121,18 +153,60 @@ private def dependencies (name : Name) : MetaM (List Name) := do
   | .opaqueInfo defn => scan defn.value runtime
   | _ => pure runtime
 
+private def isToolchain (env : Environment) (name : Name) : Bool :=
+  match (env.getModuleIdxFor? name).bind (fun i => env.header.moduleNames[i.toNat]?) with
+  | some mod => [`Init, `Lean, `Std].any (·.isPrefixOf mod)
+  | none => false
+
+/-- These checker loops spend a tick or invoke a metered comparison for each
+recursive step. Only their eliminator use is exempt. Their callbacks and other
+dependencies are still scanned. -/
+private def reviewedRecursion (name : Name) : Bool :=
+  let check := `Concrete.Memory.SSARenamingCheck
+  let static := `Concrete.Memory.SSAStaticCheck
+  let terminal := check ++ `Terminal
+  let name := privateToUserName name
+  [ static ++ `matchFunctionAdds, static ++ `equalLayout, static ++ `equalFields,
+    static ++ `checkFrameRows, check ++ `flood, check ++ `checkBlocks,
+    check ++ `checkFunctions, check ++ `checkPlanRows, check ++ `walk,
+    check ++ `argumentEvents, check ++ `indexClosureRows, check ++ `CheckEnv.checkBindings, check ++ `CheckEnv.ofSlotsMetered, check ++ `checkOperands,
+    terminal ++ `checkParams, terminal ++ `checkSlots, terminal ++ `checkPlaces
+  ].any (·.isPrefixOf name)
+
+/-- Generated case projections consume one constructor. Plain-add
+classification uses a fixed pattern of two Args constructors and a list shape
+test. Load matching inspects a single body head. Binding event append prefixes contain at most two events each, and
+the call and return cases traverse at most one optional destination or read. -/
+private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
+  let parent := privateToUserName parent
+  let check := `Concrete.Memory.SSARenamingCheck
+  let singleCase := name.toString.endsWith ".casesOn" &&
+    match env.find? name.getPrefix with
+    | some (.inductInfo _) => true
+    | _ => false
+  singleCase ||
+    ([`Concrete.Memory.ReferenceSSA.classifyPlainAdd, check ++ `checkLoad, check ++ `supportedInstruction].any (·.isPrefixOf parent) &&
+      (parent.toString.splitOn "." |>.getLast!).startsWith "_sparseCasesOn_" &&
+      [`Concrete.Interfaces.Args.rec, `List.rec].contains name) ||
+    (name == `List.append &&
+      [check ++ `instructionEvents, check ++ `argumentEvents].any (·.isPrefixOf parent)) ||
+    (name == `List.flatMap && [check ++ `instructionEvents, check ++ `terminatorEvents].contains parent)
+
 private partial def traversals (names : List Name) (seen : NameSet := {}) (path : List Name := []) :
     MetaM (NameSet × List (List Name)) := do
   let env ← getEnv
   let mut seen := seen
   let mut findings := []
   for name in names do
+    if boundedDependency env (path.head?.getD .anonymous) name ||
+        (recursiveEliminator env name && path.head?.any reviewedRecursion) then continue
     if seen.contains name then continue
     seen := seen.insert name
-    if denied name then
+    if denied name || recursiveEliminator env name || equalityDictionary env name then
       findings := (name :: path).reverse :: findings
       continue
-    if inWork env name then continue
+    if inWork env name || isToolchain env name ||
+        privateToUserName name == `Concrete.Memory.SSARenamingCheck.evaluateBindingRequirements then continue
     let (visited, found) ← traversals (← dependencies name) seen (name :: path)
     seen := visited
     findings := found ++ findings
@@ -141,15 +215,19 @@ private partial def traversals (names : List Name) (seen : NameSet := {}) (path 
 private def audit (plant : Option Name) : MetaM Unit := do
   let ns := `Concrete.Memory.SSARenamingCheck
   let roots := plant.elim [ns ++ `checkRenaming, ns ++ `checkProducerRenaming] (fun name => [name])
+  let mut seen : NameSet := {}
   for root in roots do
-    for operation in (← traversals [root]).2.reverse do
+    let (visited, operations) ← traversals [root] seen
+    seen := visited
+    for operation in operations.reverse do
       logError m!"unmetered SSA traversal in {root}: {String.intercalate " → " (operation.drop 1 |>.map toString)}"
 
-set_option maxHeartbeats 0 in
-elab "#ssa_metering" : command => liftTermElabM (audit none)
+private def runAudit (plant : Option Name) : MetaM Unit :=
+  withTheReader Core.Context (fun ctx => {ctx with maxHeartbeats := 0}) (audit plant)
 
-set_option maxHeartbeats 0 in
+elab "#ssa_metering" : command => liftTermElabM (runAudit none)
+
 elab "#ssa_metering_plant" name:ident : command =>
-  liftTermElabM (audit (some name.getId))
+  liftTermElabM (runAudit (some name.getId))
 
 end SSAMetering

@@ -242,63 +242,54 @@ Its metered interpretation carries an equality to the specification result.
 [Refusal clause](../../Concrete/Interfaces/Pipeline.lean) · [Registered budget control](../../ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean) · [Metered binding analysis](../../Concrete/Memory/SSARenamingCheck/Incoming.lean)
 
 
-The checker charges structural comparisons for list rows and variable-size
-fields, including projections, identifier paths, literal encodings, and
-origins. Each visit to a retained target head charges its parameter
-projections and checks the source boundary-origin prefix. Repeated use of one
-head therefore spends budget on every visit.
+Structural comparisons charge list rows, identifier paths, literal encodings,
+origins, and the bit widths of natural-number fields. The binary key encoder
+charges each emitted bit and reserves the operand width before dividing a
+multiword natural. The numeric control places the same 6,001-bit layout size
+in both headers of a registered producer pair and checks the exact additional
+charge.
 
-The compiler CI gate follows executable dependencies from both renaming
-checker entry points across module boundaries. It checks callbacks supplied to
-`Work.lean` primitives and skips erased proofs and specification indices.
-The controls plant a direct list traversal, a traversal reached through a
-wrapper in another module, and structural list equality.
+The metering audit follows project dependencies from both checker entry
+points and inspects executable callbacks supplied to the metered primitives.
+It reports named collection operations, recursive eliminators, and equality
+dictionaries for recursive data encountered on those paths. Its exceptions
+cover the metered primitives, the listed checker loops and bounded constructor
+matches, and the sealed binding-requirement evaluator after its separate
+reservation. It checks calls into the Lean toolchain for the named operations
+and eliminators, without following arbitrary toolchain implementations. The
+plants exercise direct and cross-module collection calls, list equality,
+list and project-container recursion, well-founded recursion, and derived
+project-container equality.
 [Audit](../../scripts/checks/compiler/ssa_metering.lean)
 
-The default is 3,620,000 steps, 2.00 times the largest measured budget use
-of 1,806,962 steps. The registered entry re-entry fixture accepts at 4,374
-steps and reports the first excess attempt when limited to 4,373.
-Function-local operands reuse the resolved local and storage tables.
-Larger function tables and sets of unique keys use a binary path index with
-one charged step per visited bit. At most eight entries use the bounded
-list implementation.
+The default is a fixed 24,000,000 ticks. The two-diamond benchmark with 128
+functions uses 20,987,732 ticks, leaving about 14% headroom at that size.
+A fixed default bounds checker work even when the input is large. Callers
+can supply an explicit limit through the profile. The registered entry
+re-entry fixture accepts at 12,208 ticks and reports the first excess
+attempt when limited to 12,207.
 
-Measurements use `LEAN_NUM_THREADS=4` in `nix develop` with
-`scripts/proofs/ssa-cert-bench.sh 4`. Compiled time includes candidate
-construction, formation and validation. Checker time measures a separate
-validation of the emitted SSA.
+The checker groups checked adds by function. It indexes per-local frame
+lookups, CFG block lookups, and adjacency. Reachability follows indexed
+outgoing edges and uses an indexed set to expand each visited node once.
+The disconnected-CFG fallback skips nodes reachable from the entry. It
+still computes reachability separately from unreachable nodes to recognize
+the start of a disconnected strongly connected component.
 
-| Family | Size | Checker steps | Compiled time (ms) | Checker time (ms) |
-| --- | ---: | ---: | ---: | ---: |
-| Functions, two diamonds and four live roots each | 4 functions | 125,585 | 88.6 | 69.3 |
-| Functions, two diamonds and four live roots each | 32 functions | 1,806,962 | 975.4 | 829.9 |
-| One CFG, chain | 4 blocks | 2,342 | 7.4 | 1.4 |
-| One CFG, chain | 32 blocks | 23,796 | 77.8 | 28.7 |
-| One CFG, chain | 64 blocks | 77,620 | 405.7 | 56.2 |
-| One function, two diamonds | 4 live roots | 21,615 | 31.9 | 18.3 |
-| One function, two diamonds | 32 live roots | 209,209 | 322.1 | 219.4 |
-| One function, 22 diamonds and four live roots | 68 blocks | 532,978 | 805.7 | 430.5 |
-| Registered destructure | fixture | 1,702 | 5.2 | 0.5 |
-| Registered residual adds | fixture | 2,398 | 8.5 | 1.9 |
-| Registered reconciled edge | fixture | 1,237 | 4.6 | 0.5 |
-| Registered entry re-entry | fixture | 4,374 | 7.3 | 1.5 |
+The registered producer benchmark uses two diamonds and four live roots
+per function. Chain measurements use one function with a live root.
 
-The chain adds empty jump blocks to a graph with one virtual live-in. The
-68-block fixture reads the four live roots in each diamond and carries them
-across its edges.
+| Family | Size | Checker ticks |
+| --- | ---: | ---: |
+| Functions | 4 | 355,538 |
+| Functions | 32 | 4,353,790 |
+| Functions | 64 | 9,499,071 |
+| Functions | 128 | 20,987,732 |
+| CFG chain | 32 | 36,623 |
+| CFG chain | 64 | 78,273 |
+| CFG chain | 128 | 171,507 |
+| CFG chain | 256 | 378,277 |
 
-The 32-function benchmark used 480,361 steps at `1b28f92fe` and 6,684,157
-at `64ca89b95`. The latter charged 5,826,930 steps for identifier bytes. Of
-those, 3,265,548 came from association-list lookups, 1,628,968 from pairwise
-uniqueness comparisons, 520,448 from membership comparisons, 353,600 from
-checked-add matching, and 58,366 from other equality checks. Repeated
-function-table visits and pairwise occurrence comparisons grew faster than
-the function count. Caching locals and storage lowered the total to
-3,631,657 before key indexing lowered it to 2,249,920. Comparing each
-unique origin once reduced it to the current figure. The
-68-block case used 334,931, 886,471 and 532,978 steps at the same three
-revisions. Checked-add candidate matching and repeated
-CFG scans still depend on the sizes of the lists they search.
 
 [Benchmark](../../scripts/proofs/ssa-cert-bench.sh)
 

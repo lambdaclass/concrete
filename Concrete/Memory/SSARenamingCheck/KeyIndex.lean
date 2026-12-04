@@ -1,4 +1,4 @@
-import Concrete.Memory.SSARenamingCheck.Work
+import Concrete.Memory.SSARenamingCheck.BindingWork
 import ConcreteSpec.Proofs.Basics
 
 namespace Concrete.Memory.SSARenamingCheck
@@ -41,7 +41,9 @@ private def natKeyM (site : Occurrence) (n : Nat) (tail : List Bool) :
   if h : n = 0 then
     return ⟨false :: tail, by rw [natKey.eq_1, ite_eq_left h]⟩
   else
-    tick site
+    -- The per-bit tick covers one-word division. Larger inputs reserve the
+    -- operand width before each division, whose cost depends on that width.
+    if n >= 2 ^ 30 then chargeNat site n else tick site
     let rest ← natKeyM site (n / 2) tail
     return ⟨true :: (n % 2 == 1) :: rest.val, by rw [rest.property]; exact (ite_eq_right h).symm.trans (natKey.eq_1 n tail).symm⟩
 termination_by n
@@ -322,6 +324,23 @@ private def originCodec : PathCodec Origin :=
 
 instance : DistinctKey Origin := originCodec.complete
 
+private def bindingNodeCode (node : BindingNode) : Sum Bool Nat := by
+  cases node with
+  | start => exact .inl false
+  | failure => exact .inl true
+  | block id => exact .inr id.id
+
+instance : DistinctKey BindingNode :=
+  (( (natCodec.project (fun b : Bool => b.toNat) (by
+      intro a b eq
+      cases a <;> cases b <;> simp_all)).sum natCodec).project bindingNodeCode (by
+    intro a b eq
+    cases a <;> cases b <;> first | rfl | simp_all [bindingNodeCode]
+    rename_i a b
+    cases a
+    cases b
+    simp_all <;> rfl)).complete
+
 /-- Binary paths give a deterministic index whose work depends on key size.
 A branch examines one key bit, even when many rows have the same prefix. -/
 inductive KeyTrie (α : Type) where
@@ -401,6 +420,40 @@ private def put (site : Occurrence) (trie : KeyTrie α) (value : α) :
         · simp [same]⟩
 
 end KeyTrie
+
+/-- Group values by key, retaining their input order within each group. -/
+def bucketValues {κ α : Type} [DecidableEq κ] (rows : List (κ × α)) (key : κ) : List α :=
+  (rows.filter fun row => row.1 == key).map Prod.snd
+
+structure KeyBuckets {κ α : Type} [DecidableEq κ] [DistinctKey κ] (rows : List (κ × α)) where
+  private trie : KeyTrie (List α)
+  private lookup_eq : ∀ key, (trie.lookup (DistinctKey.path key)).getD [] = bucketValues rows key
+
+def KeyBuckets.build {κ α : Type} [DecidableEq κ] [DistinctKey κ] (site : Occurrence) :
+    (rows : List (κ × α)) → CheckM (KeyBuckets rows)
+  | [] => pure ⟨.empty, fun key => by simp [KeyTrie.lookup_empty, bucketValues]⟩
+  | (key, value) :: rows => do
+    tick site
+    let tail ← KeyBuckets.build site rows
+    let path ← DistinctKey.pathM site key
+    let old ← tail.trie.find site path.val
+    let added ← tail.trie.put site (value :: old.val.getD []) path.val
+    return ⟨added.result, fun query => by
+      rw [added.lookup_eq]
+      by_cases same : key = query
+      · subst query
+        have previous := old.property.trans (congrArg tail.trie.lookup path.property)
+        simp [bucketValues, previous, path.property, tail.lookup_eq]
+      · have different : path.val ≠ DistinctKey.path query :=
+          fun eq => same (DistinctKey.path_injective (path.property.symm.trans eq))
+        simp [bucketValues, same, different, tail.lookup_eq, beq_iff_eq]⟩
+
+def KeyBuckets.find {κ α : Type} [DecidableEq κ] [DistinctKey κ] (site : Occurrence)
+    {rows : List (κ × α)} (buckets : KeyBuckets rows) (key : κ) :
+    CheckM { result // result = bucketValues rows key } := do
+  let path ← DistinctKey.pathM site key
+  let hit ← buckets.trie.find site path.val
+  return ⟨hit.val.getD [], by rw [hit.property, path.property, buckets.lookup_eq]⟩
 
 /-- A first-match association list indexed by the encodings of its keys. -/
 private structure TrieIndex {κ α : Type} [DecidableEq κ] [DistinctKey κ] (rows : AList κ α) where
@@ -489,6 +542,33 @@ def KeyIndex.find {κ α : Type} [DecidableEq κ] [DistinctKey κ] [EqualityWork
     let found ← table.trie.find site path.val
     return ⟨found.val, by rw [found.property, path.property, table.lookup_eq]⟩
 
+/-- A CFG block table preserves the first match in storage order. -/
+abbrev BlockIndex {P I T : Type} (blocks : Array (Block P I T)) :=
+  KeyIndex (blocks.toList.map fun b => (b.id, b))
+
+def BlockIndex.build {P I T : Type} (site : Occurrence) (blocks : Array (Block P I T)) :
+    CheckM (BlockIndex blocks) := do
+  let rows ← meteredArrayRows site blocks
+  let keyed ← mapRows site (fun b => (b.id, b)) rows.val
+  let table ← KeyIndex.build site keyed.val
+  return cast (congrArg (fun entries => KeyIndex entries)
+    (keyed.property.trans (congrArg (List.map fun b => (b.id, b)) rows.property))) table
+
+private theorem lookup_block {P I T : Type} (blocks : List (Block P I T)) (id : BlockId) :
+    AList.lookup (blocks.map fun b => (b.id, b)) id = blocks.find? (·.id == id) := by
+  induction blocks with
+  | nil => rfl
+  | cons b rest ih =>
+    by_cases h : b.id = id
+    · simp [AList.lookup, List.find?, h]
+    · simp [AList.lookup, List.find?, h, ih, Bool.eq_false_iff.mpr (fun eq => h (eq_of_beq eq))]
+
+def BlockIndex.find {P I T : Type} (site : Occurrence) {blocks : Array (Block P I T)}
+    (table : BlockIndex blocks) (id : BlockId) :
+    CheckM { result // result = blocks.find? (·.id == id) } := do
+  let hit ← KeyIndex.find site table id
+  return ⟨hit.val, by rw [hit.property, lookup_block, Array.find?_toList]⟩
+
 /-- Check all keys by following their paths once, retaining list uniqueness
 evidence for the checker. -/
 def checkDistinctIndexed {α : Type} [DecidableEq α] [DistinctKey α] [EqualityWork α]
@@ -526,7 +606,7 @@ def KeySet.keys {α : Type} [DistinctKey α] {rows : List α} (set : KeySet rows
 theorem KeySet.mem_keys {α : Type} [DistinctKey α] {rows : List α}
     (set : KeySet rows) (key : α) : key ∈ set.keys ↔ key ∈ rows := set.listed key
 
-private def KeySet.insert {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
+def KeySet.insert {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
     [DistinctKey α] [EqualityWork α] (site : Occurrence) {rows : List α}
     (set : KeySet rows) (key : α) : CheckM (KeySet (key :: rows)) :=
   match saved : set.stored with
@@ -617,14 +697,66 @@ private def KeySet.insert {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
           fun same => eq (DistinctKey.path_injective same)
         simp [different, spec, Ne.symm eq], listed, unique⟩
 
+def KeySet.empty {α : Type} [DistinctKey α] : KeySet ([] : List α) :=
+  ⟨.small [] 8 rfl, fun _ => Iff.rfl, fun _ => Iff.rfl, .nil⟩
+
 def KeySet.build {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
     [DistinctKey α] [EqualityWork α] (site : Occurrence) :
     (rows : List α) → CheckM (KeySet rows)
-  | [] => pure ⟨.small [] 8 rfl, fun _ => Iff.rfl, fun _ => Iff.rfl, .nil⟩
+  | [] => pure KeySet.empty
   | key :: rest => do
     tick site
     let tail ← KeySet.build site rest
     tail.insert site key
+
+def KeySet.contains {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
+    [DistinctKey α] [EqualityWork α] (site : Occurrence)
+    {rows : List α} (set : KeySet rows) (key : α) :
+    CheckM { found : Bool // found = rows.contains key } := do
+  have characterize (found : Bool) (hit : found = true ↔ set.stored.Has key) :
+      found = rows.contains key :=
+    Bool.eq_iff_iff.mpr (hit.trans ((set.members key).trans List.contains_iff_mem.symm))
+  match saved : set.stored with
+  | .small keys _ _ =>
+    let hit ← meteredContains site keys key
+    return ⟨hit.val, characterize hit.val (by
+      rw [saved, KeyMembers.Has, hit.property, List.contains_iff_mem])⟩
+  | .paths trie _ =>
+    let path ← DistinctKey.pathM site key
+    let hit ← trie.find site path.val
+    return ⟨hit.val.isSome, characterize hit.val.isSome (by
+      rw [saved, KeyMembers.Has, ← (hit.property.trans (congrArg trie.lookup path.property))]
+      cases hit.val with
+      | none => simp
+      | some value => cases value; simp)⟩
+
+private def dedupIndexedLoop {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
+    [DistinctKey α] [EqualityWork α] (site : Occurrence) :
+    (rows : List α) → {seen : List α} → KeySet seen →
+    CheckM { result : List α // result = List.eraseDupsBy.loop (· == ·) rows seen }
+  | [], seen, _ => do
+    let result ← reverseRows site seen
+    return ⟨result.val, result.property⟩
+  | a :: rest, seen, index => do
+    tick site
+    let hit ← index.contains site a
+    match h : hit.val with
+    | true =>
+      let tail ← dedupIndexedLoop site rest index
+      return ⟨tail.val, by
+        simp only [tail.property, List.eraseDupsBy.loop, ← List.contains_eq_any_beq,
+          ← hit.property, h]⟩
+    | false =>
+      let added ← index.insert site a
+      let tail ← dedupIndexedLoop site rest added
+      return ⟨tail.val, by
+        simp only [tail.property, List.eraseDupsBy.loop, ← List.contains_eq_any_beq,
+          ← hit.property, h]⟩
+
+def dedupIndexed {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
+    [DistinctKey α] [EqualityWork α] (site : Occurrence) (rows : List α) :
+    CheckM { result : List α // result = rows.eraseDups } :=
+  dedupIndexedLoop site rows KeySet.empty
 
 def KeySet.requireMember {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
     [DistinctKey α] [EqualityWork α] (site : Occurrence) (rule : RuleId)
@@ -641,7 +773,7 @@ def KeySet.requireMember {α : Type} [DecidableEq α] [BEq α] [LawfulBEq α]
     let hit ← trie.find site path.val
     let accepted ← require rule site hit.val.isSome
     return ⟨(set.members key).mp (by
-      rw [saved, KeyMembers.Has, ← path.property, ← hit.property]
+      rw [saved, KeyMembers.Has, ← (hit.property.trans (congrArg trie.lookup path.property))]
       obtain ⟨⟨⟩, found⟩ := Option.isSome_iff_exists.mp accepted.down
       exact found)⟩
 

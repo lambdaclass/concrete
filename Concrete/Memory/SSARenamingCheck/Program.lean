@@ -15,7 +15,9 @@ private def checkBlocks (memory : EarlyMem slice profile) (ssa : EarlySSA slice 
     (targetAt : AList.lookup ssa.functions fn = some (physical, target))
     (sourceUnique : (graph.blocks.toList.map Block.id).Nodup)
     (targetUnique : (target.blocks.toList.map Block.id).Nodup)
-    (analysis : IncomingAnalysis graph) (witness : CheckWitness slice) (supported : PLift (memory.SSAResidualChecksSupported = true)) :
+    (analysis : IncomingAnalysis graph) (sourceBlocks : BlockIndex graph.blocks)
+    (targetBlocks : BlockIndex target.blocks)
+    (witness : CheckWitness slice) (witnessIndex : KeyIndex witness.entries) (supported : PLift (memory.SSAResidualChecksSupported = true)) :
     (blocks : List (EarlyMemBlock slice)) →
     (∀ block ∈ blocks, block ∈ graph.blocks.toList) →
     (seen : { traps : List BlockId // traps.Nodup }) →
@@ -24,10 +26,10 @@ private def checkBlocks (memory : EarlyMem slice profile) (ssa : EarlySSA slice 
   | block :: rest, members, seen => do
     let inGraph := members block (List.mem_cons_self ..)
     let found := Concrete.Memory.findBlock_of_mem sourceUnique inGraph
-    let segment ← checkStoredSegment memory ssa fn tables sourceAt targetAt targetUnique
-      block inGraph found witness supported seen
-    let ending ← checkTerminator memory fn tables block.id target (congrArg (Option.map Prod.snd) sourceAt) analysis witness segment.exit block.ending
-    let tail ← checkBlocks memory ssa fn tables sourceAt targetAt sourceUnique targetUnique analysis witness supported
+    let segment ← checkStoredSegment memory ssa fn tables sourceAt targetAt targetBlocks targetUnique
+      block inGraph found witness witnessIndex supported seen
+    let ending ← checkTerminator memory fn tables block.id target (congrArg (Option.map Prod.snd) sourceAt) analysis sourceBlocks targetBlocks witness witnessIndex segment.exit block.ending
+    let tail ← checkBlocks memory ssa fn tables sourceAt targetAt sourceUnique targetUnique analysis sourceBlocks targetBlocks witness witnessIndex supported
       rest (fun b member => members b (List.mem_cons_of_mem _ member)) ⟨segment.traps, segment.trapsNodup⟩
     return ⟨fun b member => by
       rcases List.mem_cons.mp member with rfl | member
@@ -81,10 +83,14 @@ private def checkFunction (memory : EarlyMem slice profile) (ssa : EarlySSA slic
       let targetUnique ← checkDistinctBlocks site target.blocks
       let analysis ← checkIncoming site graph
       let ⟨localWitness, witnessEq⟩ ← provide fn graph (congrArg (Option.map Prod.snd) sourceAt) analysis
-      let entry ← checkEntry memory ssa fn tables (congrArg (Option.map Prod.snd) sourceAt) analysis localWitness
+      let sourceBlocks ← BlockIndex.build site graph.blocks
+      let targetBlocks ← BlockIndex.build site target.blocks
+      let witnessIndex ← KeyIndex.build site localWitness.entries
+      let entry ← checkEntry memory ssa fn tables (congrArg (Option.map Prod.snd) sourceAt)
+        analysis targetAt sourceBlocks targetBlocks localWitness witnessIndex
       let sourceRows ← meteredArrayRows site graph.blocks
       let blocks ← checkBlocks memory ssa fn tables sourceAt targetAt sourceUnique.down targetUnique.down
-        analysis localWitness supported sourceRows.val
+        analysis sourceBlocks targetBlocks localWitness witnessIndex supported sourceRows.val
         (fun _ h => sourceRows.property ▸ h) ⟨[], .nil⟩
       return ⟨⟨fun _ => witnessEq ▸ entry.down, by
         intro actual found

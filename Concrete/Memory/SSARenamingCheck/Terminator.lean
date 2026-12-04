@@ -80,15 +80,14 @@ private def checkSlots (site : Occurrence) (env : CheckEnv slice) :
       exact .cons (binding.property.symm.trans found.down) rest.down⟩
   | _, _ => reject ⟨``SlotsRead, 3⟩ site
 
-private def captureSlots (site : Occurrence) (env : CheckEnv slice) : List PlaceId → CheckM Slots
-  | [] => pure []
-  | root :: roots => do
-    tick site
-    let binding ← meteredLookup site root env.bindings
-    let remaining ← captureSlots site env roots
-    match binding.val with
-    | none => pure remaining
-    | some value => pure ((root, value.1) :: remaining)
+private def captureSlots (site : Occurrence) (env : CheckEnv slice) (roots : List PlaceId) :
+    CheckM Slots := do
+  let slots ← meteredFilterMapWith site
+    (fun root => (AList.lookup env.bindings root).map fun value => (root, value.1))
+    (fun root => do
+      let binding ← meteredLookup site root env.bindings
+      return ⟨binding.val.map (fun value => (root, value.1)), by rw [binding.property]⟩) roots
+  return slots.val
 
 private structure CheckedHead (graph : EarlySSAGraph slice) (witness : CheckWitness slice)
     (source : BlockId) (edge : CFGEdge (TypedRead slice)) (slots : Slots) (env : CheckEnv slice) where
@@ -100,12 +99,13 @@ private structure CheckedHead (graph : EarlySSAGraph slice) (witness : CheckWitn
   entry : witness.toRenamingWitness.entryRho source = envFromSlots slots block.params
 
 private def checkHead (site : Occurrence) (graph : EarlySSAGraph slice)
-    (witness : CheckWitness slice) (source : BlockId) (edge : CFGEdge (TypedRead slice))
+    (blocks : BlockIndex graph.blocks) (witness : CheckWitness slice)
+    (witnessIndex : KeyIndex witness.entries) (source : BlockId) (edge : CFGEdge (TypedRead slice))
     (slots : Slots) (env : CheckEnv slice) : CheckM (CheckedHead graph witness source edge slots env) := do
   let rule : RuleId := ⟨``Array.find?, 1⟩
-  let head ← requireSome rule site (← meteredArrayFind site (·.id == edge.target) graph.blocks)
-  let row ← requireSome rule site (← meteredLookup site source witness.entries)
-  let mapped ← require ⟨``CheckWitness.toRenamingWitness, 1⟩ site (row.val.1 = edge.target)
+  let head ← requireSome rule site (← blocks.find site edge.target)
+  let row ← requireSome rule site (← witnessIndex.find site source)
+  let mapped ← requireEq ⟨``CheckWitness.toRenamingWitness, 1⟩ site row.val.1 edge.target
   let expected ← mapRows site Prod.snd slots
   let actual ← mapRows site Sigma.fst head.val.params
   let types ← requireColumnsEqual ⟨``SlotsRead, 4⟩ ⟨``SlotsRead, 5⟩ site expected.val actual.val
@@ -132,14 +132,15 @@ private def captureRoots (site : Occurrence) (live : Slots) (edge : SourceEdge s
 private def checkEdge (memory : EarlyMem slice profile) (site : Occurrence)
     (tables : FunctionTables memory site.fn) (graph : EarlySSAGraph slice)
     {sourceGraph : EarlyMemGraph slice} (sourceAt : memory.graphAt site.fn = some sourceGraph)
-    (analysis : IncomingAnalysis sourceGraph)
-    (witness : CheckWitness slice) (edgeSite : CFGSite) (argSite : Nat → CFGSite) (env : CheckEnv slice)
+    (analysis : IncomingAnalysis sourceGraph) (sourceBlocks : BlockIndex sourceGraph.blocks)
+    (targetBlocks : BlockIndex graph.blocks)
+    (witness : CheckWitness slice) (witnessIndex : KeyIndex witness.entries) (edgeSite : CFGSite) (argSite : Nat → CFGSite) (env : CheckEnv slice)
     (source : SourceEdge slice) (target : CFGEdge (TypedRead slice)) :
     CheckM (PLift (EdgeRenames memory site.fn graph witness.toRenamingWitness
       edgeSite argSite env.rho source target)) := do
   let rule : RuleId := ⟨``Array.find?, 1⟩
-  let sourceTarget ← requireSome rule site (← meteredArrayFind site (fun (b : EarlyMemBlock slice) => b.id == source.target) sourceGraph.blocks)
-  let glue ← requireSome rule site (← meteredArrayFind site (·.id == target.target) graph.blocks)
+  let sourceTarget ← requireSome rule site (← sourceBlocks.find site source.target)
+  let glue ← requireSome rule site (← targetBlocks.find site target.target)
   let boundary ← requireEmpty ⟨``EdgeRenames, 1⟩ site glue.val.boundaryOrigins
   tick site
   match ending : glue.val.ending with
@@ -157,7 +158,7 @@ private def checkEdge (memory : EarlyMem slice profile) (site : Occurrence)
     let args ← checkOperands memory site tables argSite source.arguments 0 carried glue.val.body
     let bound ← checkParams site args.envAfter sourceTarget.val.params args.values
     let transfer ← checkTransfer site edgeSite bound.dests bound.values args.remaining
-    let head ← checkHead site graph witness source.target outgoing headSlots.val bound.after
+    let head ← checkHead site graph targetBlocks witness witnessIndex source.target outgoing headSlots.val bound.after
     let uniqueGlueIds ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) glue.val.params
     let uniqueGlue ← checkDistinctIndexed ⟨``EdgeRenames, 2⟩ site uniqueGlueIds.val
     let uniqueHeadIds ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) head.block.params
@@ -175,22 +176,24 @@ private def checkEnding (memory : EarlyMem slice profile) (site : Occurrence)
     (tables : FunctionTables memory site.fn) (source : BlockId)
     (graph : EarlySSAGraph slice) (witness : CheckWitness slice) (env : CheckEnv slice)
     {sourceGraph : EarlyMemGraph slice} (sourceAt : memory.graphAt site.fn = some sourceGraph)
-    (analysis : IncomingAnalysis sourceGraph) (suffix : Body slice) :
+    (analysis : IncomingAnalysis sourceGraph) (sourceBlocks : BlockIndex sourceGraph.blocks)
+    (targetBlocks : BlockIndex graph.blocks) (witnessIndex : KeyIndex witness.entries)
+    (suffix : Body slice) :
     (ending : MemoryTerm (EarlyLowering slice)) → (target : EarlySSATerm slice) →
     CheckM (PLift (TermRenames memory site.fn source graph witness.toRenamingWitness
       env.rho suffix ending target))
   | .jump src, .jump dst => do
     let empty ← requireEmpty ⟨``TermRenames, 1⟩ site suffix
-    let edge ← checkEdge memory site tables graph sourceAt analysis witness (.jumpEdge site.fn source src.target)
+    let edge ← checkEdge memory site tables graph sourceAt analysis sourceBlocks targetBlocks witness witnessIndex (.jumpEdge site.fn source src.target)
       (fun i => .jumpArg site.fn source src.target i) env src dst
     return ⟨⟨empty.down, edge.down⟩⟩
   | .branch read yes no, .branch test yes' no' => do
     let cond ← checkRead memory site tables (.branchCond site.fn source) env read suffix
     let empty ← requireEmpty ⟨``TermRenames, 1⟩ site cond.remaining
     let same ← requireEq ⟨``TermRenames, 2⟩ site cond.value test
-    let onTrue ← checkEdge memory site tables graph sourceAt analysis witness (.branchYes site.fn source yes.target)
+    let onTrue ← checkEdge memory site tables graph sourceAt analysis sourceBlocks targetBlocks witness witnessIndex (.branchYes site.fn source yes.target)
       (fun i => .branchYesArg site.fn source yes.target i) cond.envAfter yes yes'
-    let onFalse ← checkEdge memory site tables graph sourceAt analysis witness (.branchNo site.fn source no.target)
+    let onFalse ← checkEdge memory site tables graph sourceAt analysis sourceBlocks targetBlocks witness witnessIndex (.branchNo site.fn source no.target)
       (fun i => .branchNoArg site.fn source no.target i) cond.envAfter no no'
     return ⟨⟨cond.envAfter.rho, cond.static, by
       have body := cond.consumed
@@ -220,14 +223,15 @@ stored block where the segment ended. A split changes that block and cursor. -/
 def checkTerminator (memory : EarlyMem slice profile) (fn : FnId) (tables : FunctionTables memory fn) (source : BlockId)
     (graph : EarlySSAGraph slice) {sourceGraph : EarlyMemGraph slice}
     (sourceAt : memory.graphAt fn = some sourceGraph) (analysis : IncomingAnalysis sourceGraph)
-    (witness : CheckWitness slice) (exit : SegmentExit slice)
+    (sourceBlocks : BlockIndex sourceGraph.blocks) (targetBlocks : BlockIndex graph.blocks)
+    (witness : CheckWitness slice) (witnessIndex : KeyIndex witness.entries) (exit : SegmentExit slice)
     (ending : MemoryTerm (EarlyLowering slice)) :
     CheckM (PLift (TermRenames memory fn source graph witness.toRenamingWitness
       exit.env.rho (exit.target.body.drop exit.offset) ending exit.target.ending)) := do
   let site : Occurrence := ⟨fn, exit.target.id, .instruction exit.offset⟩
   tick site
   let suffix ← dropRows site exit.target.body exit.offset
-  let checked ← checkEnding memory site tables source graph witness exit.env sourceAt analysis suffix.val
+  let checked ← checkEnding memory site tables source graph witness exit.env sourceAt analysis sourceBlocks targetBlocks witnessIndex suffix.val
     ending exit.target.ending
   return ⟨suffix.property ▸ checked.down⟩
 
@@ -299,14 +303,14 @@ before following the prologue's jump to the source entry's retained head. -/
 def checkEntry (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (fn : FnId) (tables : FunctionTables memory fn) {sourceGraph : EarlyMemGraph slice}
     (sourceAt : memory.graphAt fn = some sourceGraph) (analysis : IncomingAnalysis sourceGraph)
-    (witness : CheckWitness slice) :
+    {physical target} (targetAt : AList.lookup ssa.functions fn = some (physical, target))
+    (sourceBlocks : BlockIndex sourceGraph.blocks) (targetBlocks : BlockIndex target.blocks)
+    (witness : CheckWitness slice) (witnessIndex : KeyIndex witness.entries) :
     CheckM (PLift (EntryRenames memory ssa fn witness.toRenamingWitness)) := do
-  let site : Occurrence := ⟨fn, ⟨0⟩, .boundary 0⟩
   let rule : RuleId := ⟨``Array.find?, 1⟩
-  let dst ← requireSome rule site (← meteredLookup site fn ssa.functions)
-  let site : Occurrence := ⟨fn, dst.val.2.entry, .boundary 0⟩
-  let entry ← requireSome rule site (← meteredArrayFind site (fun (b : EarlyMemBlock slice) => b.id == sourceGraph.entry) sourceGraph.blocks)
-  let prologue ← requireSome rule site (← meteredArrayFind site (·.id == dst.val.2.entry) dst.val.2.blocks)
+  let site : Occurrence := ⟨fn, target.entry, .boundary 0⟩
+  let entry ← requireSome rule site (← sourceBlocks.find site sourceGraph.entry)
+  let prologue ← requireSome rule site (← targetBlocks.find site target.entry)
   let places ← checkPlaces memory site tables entry.val.params
   let roots ← mapRows site (fun slot : Sigma (MemoryPlace EarlyTy) => slot.2.logical.root) entry.val.params
   let distinct ← checkDistinctIndexed ⟨``EntryRenames, 1⟩ site roots.val
@@ -322,12 +326,11 @@ def checkEntry (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
   | .jump edge =>
     let incoming ← analysis.atBlock site sourceGraph.entry
     let slots ← checkIncomingSlots site entry.val.params incoming.val
-    let head ← checkHead site dst.val.2 witness sourceGraph.entry edge slots.val bound.after
+    let head ← checkHead site target targetBlocks witness witnessIndex sourceGraph.entry edge slots.val bound.after
     let uniqueHeadIds ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) head.block.params
     let uniqueHead ← checkDistinctIndexed ⟨``EntryRenames, 4⟩ site uniqueHeadIds.val
-    return ⟨⟨dst.val.1, sourceGraph, dst.val.2, entry.val, prologue.val, head.block, edge,
-      bound.after.rho, bound.dests, bound.values, slots.val, sourceAt, by
-        simpa only [Prod.eta] using dst.property,
+    return ⟨⟨physical, sourceGraph, target, entry.val, prologue.val, head.block, edge,
+      bound.after.rho, bound.dests, bound.values, slots.val, sourceAt, targetAt,
       entry.property, prologue.property, head.found, head.mapped, places.down, roots.property ▸ distinct.down,
       uniqueIds.property ▸ unique.down, uniqueHeadIds.property ▸ uniqueHead.down, (show reads.val = paramReads prologue.val.params from reads.property) ▸ bound.renamed, transfer.down, boundary.down, ending,
       head.types, head.supplied, head.entry⟩⟩

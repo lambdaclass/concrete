@@ -79,12 +79,17 @@ instance {κ : Type} {value : κ → Type} [EqualityWork κ] [∀ k, EqualityWor
     EqualityWork.charge site row.1
     EqualityWork.charge site row.2
 
-instance : EqualityWork Nat := ⟨fun _ _ => pure ()⟩
+/-- Reserve the bit width before running a potentially multiword Nat operation.
+The executable Nat.log2 obtains the width of the runtime integer. -/
+def chargeNat (site : Occurrence) (n : Nat) : CheckM Unit :=
+  chargeCount site (n.log2 + 1)
+
+instance : EqualityWork Nat := ⟨chargeNat⟩
 instance : EqualityWork UInt8 := ⟨fun _ _ => pure ()⟩
 instance : EqualityWork Bool := ⟨fun _ _ => pure ()⟩
-instance : EqualityWork PlaceId := ⟨fun _ _ => pure ()⟩
-instance : EqualityWork BlockId := ⟨fun _ _ => pure ()⟩
-instance : EqualityWork OperationCheck := ⟨fun _ _ => pure ()⟩
+instance : EqualityWork PlaceId := ⟨fun site p => chargeNat site p.id⟩
+instance : EqualityWork BlockId := ⟨fun site b => chargeNat site b.id⟩
+instance : EqualityWork OperationCheck := ⟨fun site c => chargeNat site c.discriminator⟩
 
 instance : EqualityWork ConcreteSpec.Name :=
   ⟨fun site name => chargeCount site name.text.utf8ByteSize⟩
@@ -112,18 +117,30 @@ instance : EqualityWork KeySegment where
   charge site segment :=
     match segment.name with
     | .named name | .pinned name => EqualityWork.charge site name
-    | .ordinal _ => pure ()
+    | .ordinal index => chargeNat site index
 
 instance : EqualityWork Origin where
   charge site origin := do
+    let span := origin.lexical
+    chargeNat site origin.operation.id
+    chargeNat site span.file.index
+    chargeNat site span.startOffset
+    chargeNat site span.endOffset
+    chargeNat site span.line
+    chargeNat site span.col
     EqualityWork.charge site origin.evidenceKey.relative.path
     match origin.evidenceKey.owner with
     | .function f => EqualityWork.charge site f
     | .declaration d => EqualityWork.charge site d
     | .constant c => EqualityWork.charge site (c.module, c.name)
 
-instance : EqualityWork Occurrence :=
-  ⟨fun site occ => EqualityWork.charge site occ.fn⟩
+instance : EqualityWork Occurrence where
+  charge site occ := do
+    EqualityWork.charge site occ.fn
+    EqualityWork.charge site occ.block
+    match occ.slot with
+    | .instruction index | .boundary index => chargeNat site index
+    | .trap => pure ()
 
 instance : EqualityWork Operator where
   charge site
@@ -132,9 +149,13 @@ instance : EqualityWork Operator where
 
 instance : EqualityWork CFGSite where
   charge site
-    | .entryPrologue fn | .jumpEdge fn .. | .jumpArg fn .. | .branchCond fn ..
-    | .branchYes fn .. | .branchYesArg fn .. | .branchNo fn .. | .branchNoArg fn ..
-    | .returnVal fn .. | .instOperand fn .. => EqualityWork.charge site fn
+    | .entryPrologue fn => EqualityWork.charge site fn
+    | .branchCond fn source | .returnVal fn source => EqualityWork.charge site (fn, source)
+    | .jumpEdge fn source target | .branchYes fn source target | .branchNo fn source target =>
+      EqualityWork.charge site (fn, source, target)
+    | .jumpArg fn source target index | .branchYesArg fn source target index
+    | .branchNoArg fn source target index => EqualityWork.charge site (fn, source, target, index)
+    | .instOperand fn source inst operand => EqualityWork.charge site (fn, source, inst, operand)
 
 instance : EqualityWork ConcreteSpec.STy := ⟨fun _ _ => pure ()⟩
 
@@ -144,17 +165,17 @@ instance : EqualityWork EarlyTy where
     | .nominal d => EqualityWork.charge site d
 
 instance {Ty : Type} {ty : Ty} : EqualityWork (SSAValue Ty ty) :=
-  ⟨fun _ _ => pure ()⟩
+  ⟨fun site v => chargeNat site v.id⟩
 
 instance {Ty : Type} {ty : Ty} : EqualityWork (Place Ty ty) :=
-  ⟨fun site p => EqualityWork.charge site p.path⟩
+  ⟨fun site p => EqualityWork.charge site (p.root, p.path)⟩
 
 instance {Ty : Type} {ty : Ty} : EqualityWork (Literal Ty ty) :=
   ⟨fun site literal => EqualityWork.charge site literal.encoding⟩
 
 instance {Ty : Type} {ty : Ty} : EqualityWork (SSARead Ty (Literal Ty) ty) where
   charge site
-    | .value _ => pure ()
+    | .value value => EqualityWork.charge site value
     | .literal literal => EqualityWork.charge site literal
 
 def meteredEq [DecidableEq α] [EqualityWork α] (site : Occurrence) (a b : α) :
@@ -191,7 +212,7 @@ def prependReversed (site : Occurrence) (rows tail : List α) :
   return ⟨rows.reverseAux tail, rfl⟩
 
 def chargeDest (site : Occurrence) {Ty : Type} {ty : Ty} : SSADest Ty ty → CheckM Unit
-  | .reg _ => pure ()
+  | .reg value => EqualityWork.charge site value
   | .place place => EqualityWork.charge site place
 
 def decideDisjoint {Ty : Type} {a b : Ty} (left : SSADest Ty a) (right : SSADest Ty b) :
@@ -226,25 +247,27 @@ def meteredErase {κ : Type} [DecidableEq κ] [EqualityWork κ] (site : Occurren
     | .isTrue h => return ⟨tail.val, by simp [AList.erase, h, tail.property]⟩
     | .isFalse h => return ⟨(candidate, value) :: tail.val, by simp [AList.erase, h, tail.property]⟩
 
-private def findArrayFrom (site : Occurrence) (accepts : α → Bool) (rows : Array α)
-    (index : Nat) :
+private def findArrayFrom (site : Occurrence) (accepts : α → Bool)
+    (test : (a : α) → CheckM { ok // ok = accepts a }) (rows : Array α) (index : Nat) :
     CheckM { result : Option α // result = (rows.toList.drop index).find? accepts } := do
   if h : index < rows.size then
     tick site
     have split : rows.toList.drop index = rows[index] :: rows.toList.drop (index + 1) :=
       List.drop_eq_getElem_cons h
-    if found : accepts rows[index] then
-      return ⟨some rows[index], by simp [split, found]⟩
+    let tested ← test rows[index]
+    if found : tested.val = true then
+      return ⟨some rows[index], by simp [split, ← tested.property, found]⟩
     else
-      let tail ← findArrayFrom site accepts rows (index + 1)
-      return ⟨tail.val, by simp [split, found, tail.property]⟩
+      let tail ← findArrayFrom site accepts test rows (index + 1)
+      return ⟨tail.val, by simp [split, ← tested.property, found, tail.property]⟩
   else
     return ⟨none, by rw [List.drop_eq_nil_iff.mpr (Nat.le_of_not_gt h)]; rfl⟩
 termination_by rows.size - index
 
-def meteredArrayFind (site : Occurrence) (accepts : α → Bool) (rows : Array α) :
+def meteredArrayFind (site : Occurrence) (accepts : α → Bool)
+    (test : (a : α) → CheckM { ok // ok = accepts a }) (rows : Array α) :
     CheckM { result : Option α // result = rows.find? accepts } := do
-  let result ← findArrayFrom site accepts rows 0
+  let result ← findArrayFrom site accepts test rows 0
   return ⟨result.val, by simpa only [List.drop_zero, Array.find?_toList] using result.property⟩
 
 private def arrayRowsFrom (site : Occurrence) (rows : Array α) (index : Nat) :
@@ -621,122 +644,6 @@ def meteredDedupFacts {Ty : Type} [DecidableEq Ty] [EqualityWork Ty]
     CheckM { result : List (PlaceId × Ty) // result = rows.eraseDups } :=
   meteredDedup site rows
 
-private def argumentEventsSpec {Ty : Type} {Lit : Ty → Type} :
-    {types : List Ty} → Args (MemoryRead Ty Lit) types → List (BindingEvent Ty)
-  | _, .nil => []
-  | _, .cons read rest => read.bindingEvents ++ argumentEventsSpec rest
-
-private def argumentEvents {Ty : Type} {Lit : Ty → Type}
-    (site : Occurrence) : {types : List Ty} → (args : Args (MemoryRead Ty Lit) types) →
-    CheckM { events : List (BindingEvent Ty) // events = argumentEventsSpec args }
-  | _, .nil => pure ⟨[], rfl⟩
-  | _, .cons read rest => do
-    tick site
-    let tail ← argumentEvents site rest
-    return ⟨read.bindingEvents ++ tail.val, by rw [tail.property]; rfl⟩
-
-def instructionEvents {Ty : Type} {lang : LoweringLanguage Ty}
-    (site : Occurrence) (isCopy : Ty → Bool) : (inst : MemoryInst lang) →
-    CheckM { events : List (BindingEvent Ty) // events = inst.bindingEvents isCopy }
-  | .op dst _ args _ _ => do
-    let reads ← argumentEvents site args
-    let events ← meteredAppend site (MemoryPlace.bindingWrites dst) reads.val
-    return ⟨events.val, by
-      rw [events.property, reads.property]
-      simp only [MemoryInst.bindingEvents]
-      congr 1
-      rename_i opcode types ty operation checks addresses
-      clear events reads operation checks addresses dst
-      induction args with
-      | nil => rfl
-      | cons read rest ih =>
-        change read.bindingEvents ++ argumentEventsSpec rest = _
-        rw [ih]
-        rfl⟩
-  | .call _ dst args _ => do
-    let reads ← meteredFlatMap site (fun p => p.2.bindingEvents) (fun _ => pure ⟨_, rfl⟩) args
-    let events ← meteredAppend site (dst.toList.flatMap fun d => MemoryPlace.bindingWrites d.2) reads.val
-    return ⟨events.val, by rw [events.property, reads.property]; rfl⟩
-  | .destructure (ty := ty) src bindings => do
-    let writes ← meteredFlatMap site (fun binding => MemoryPlace.bindingWrites binding.2.2)
-      (fun _ => pure ⟨_, rfl⟩) bindings
-    let read : MemoryRead Ty lang.literal ty := if isCopy ty then .copy src else .move src
-    return ⟨read.bindingEvents ++ writes.val, by rw [writes.property]; rfl⟩
-  | .bind dst src => pure ⟨src.bindingEvents ++ MemoryPlace.bindingWrites dst, rfl⟩
-  | .assign dst src => pure ⟨src.bindingEvents ++ MemoryPlace.bindingWrites dst, rfl⟩
-  | .addWithOverflow _ dst flag lhs rhs =>
-    pure ⟨lhs.bindingEvents ++ rhs.bindingEvents ++
-      MemoryPlace.bindingWrites dst ++ MemoryPlace.bindingWrites flag, rfl⟩
-  | .beginLifetime _ => pure ⟨[], rfl⟩
-  | .endLifetime root => pure ⟨[.forget root], rfl⟩
-
-def terminatorEvents {Ty : Type} {lang : LoweringLanguage Ty} :
-    MemoryTerm lang → List (BindingEvent Ty)
-  | .ret arg => arg.toList.flatMap (fun p => p.2.bindingEvents)
-  | .branch test _ _ => test.bindingEvents
-  | _ => []
-
--- Recover the components of the sealed specification by definitional equality.
--- The equations pin the decomposition without depending on generated private names.
-structure BindingSpec (Ty : Type) (lang : LoweringLanguage Ty) where
-  Node : Type
-  nodeEq : DecidableEq Node
-  block : BlockId → Node
-  closure : List BindingRequirement → List Node
-  reqs : MemoryGraph lang → (Ty → Bool) → List BlockId → PlaceId → Ty → List BindingRequirement
-  facts : MemoryGraph lang → (Ty → Bool) → List (PlaceId × Ty)
-
-def bindingSpec {Ty : Type} [DecidableEq Ty] {lang : LoweringLanguage Ty} :
-    { spec : BindingSpec Ty lang // ∀ graph isCopy id,
-      graph.incomingBindings isCopy id = (spec.facts graph isCopy).filter fun fact =>
-        @List.contains spec.Node (@instBEqOfDecidableEq _ spec.nodeEq)
-          (spec.closure (spec.reqs graph isCopy graph.bindingStarts fact.1 fact.2)) (spec.block id) } := by
-  refine' ⟨⟨_, _, _, _, _, _⟩, _⟩
-  rotate_left 6
-  intro graph isCopy id
-  dsimp [MemoryGraph.incomingBindings]
-  rfl
-abbrev BindingNode :=
-  (bindingSpec (Ty := EarlyTy) (lang := sliceLoweringLanguage slice0)).val.Node
-
-instance : DecidableEq BindingNode :=
-  (bindingSpec (Ty := EarlyTy) (lang := sliceLoweringLanguage slice0)).val.nodeEq
-
-instance : EqualityWork BindingNode := ⟨fun _ _ => pure ()⟩
-
-def bindingBlock (id : BlockId) : BindingNode :=
-  (bindingSpec (Ty := EarlyTy) (lang := sliceLoweringLanguage slice0)).val.block id
-
-private def chargeBindingEvent (site : Occurrence) (target : EarlyTy) :
-    BindingEvent EarlyTy → CheckM Unit
-  | .read _ ty | .write _ ty => do
-    EqualityWork.charge site ty
-    EqualityWork.charge site target
-  | .forget _ => pure ()
-
-private def chargeBlock {lang : LoweringLanguage EarlyTy} (site : Occurrence) (isCopy : EarlyTy → Bool)
-    (target : EarlyTy) (block : MemoryBlock lang) : CheckM Unit := do
-  eachRow site (fun (p : Sigma (MemoryPlace EarlyTy)) =>
-    eachRow site (chargeBindingEvent site target) (MemoryPlace.bindingWrites p.2)) block.params
-  eachRow site (fun op => do
-    let events ← instructionEvents site isCopy op.instruction
-    eachRow site (chargeBindingEvent site target) events.val) block.body
-  eachRow site (chargeBindingEvent site target) (terminatorEvents block.ending)
-  eachRow site (fun edge => eachRow site (fun (arg : Sigma (MemoryRead EarlyTy lang.literal)) =>
-    eachRow site (chargeBindingEvent site target) arg.2.bindingEvents) edge.arguments) block.ending.successors
-
-/-- Each scanned parameter or operand emits a bounded number of events.
-Charge the fact and event types at the sites where binding scans compare them. -/
-def bindingRequirementsMetered {lang : LoweringLanguage EarlyTy} (site : Occurrence)
-    (graph : MemoryGraph lang) (isCopy : EarlyTy → Bool) (roots : List BlockId)
-    (root : PlaceId) (ty : EarlyTy) :
-    CheckM { result : List BindingRequirement //
-      result = (bindingSpec (lang := lang)).val.reqs graph isCopy roots root ty } := do
-  chargeRows site roots
-  let blocks ← meteredArrayRows site graph.blocks
-  eachRow site (fun block => chargeBlock site isCopy ty block) blocks.val
-  return ⟨(bindingSpec (lang := lang)).val.reqs graph isCopy roots root ty, rfl⟩
-
 /-- Two interpretations of one checker. The specification is delayed, so
 running the budgeted interpretation only executes the metered callbacks. -/
 structure WorkPlan (α : Type) where
@@ -769,6 +676,11 @@ def observe {expected : Option α}
   OptionT.mk (Functor.map (fun observed =>
     observed.val.attach.map fun hit => ⟨hit.val, observed.property.symm.trans hit.property⟩) plan)
 
+def reserve (cost : CheckM Unit) : WorkPlan Unit :=
+  ⟨fun () => (), do
+    cost
+    return ⟨(), rfl⟩⟩
+
 def equal [d : DecidableEq α] [EqualityWork α] (site : Occurrence) (a b : α) :
     WorkPlan (Decidable (a = b)) :=
   ⟨fun () => d a b, do
@@ -790,10 +702,11 @@ def length (site : Occurrence) (rows : List α) : WorkPlan { result : Nat // res
     let found ← meteredLength site rows
     return ⟨found, Subtype.ext found.property⟩⟩
 
-def arrayFind (site : Occurrence) (accepts : α → Bool) (rows : Array α) :
+def arrayFind (site : Occurrence) (accepts : α → Bool)
+    (test : (a : α) → CheckM { ok // ok = accepts a }) (rows : Array α) :
     WorkPlan { result : Option α // result = rows.find? accepts } :=
   ⟨fun () => ⟨_, rfl⟩, do
-    let found ← meteredArrayFind site accepts rows
+    let found ← meteredArrayFind site accepts test rows
     return ⟨found, Subtype.ext found.property⟩⟩
 
 def map (site : Occurrence) (f : α → β) (rows : List α) :

@@ -135,6 +135,30 @@ def traversalWrapper (rows : List Nat) := SSAMeteringFixture.traverse rows
 def indirectTraversal (rows : List Nat) := traversalWrapper rows
 def structuralEquality (left right : List Nat) := decide (left = right)
 
+
+def listRecursion : List Nat → Nat
+  | [] => 0
+  | _ :: rest => listRecursion rest + 1
+
+def wellFoundedRecursion (n : Nat) : Nat :=
+  WellFounded.fix Nat.lt_wfRel.wf
+    (fun k again => if h : k = 0 then 0 else 1 + again (k - 1) (by change k - 1 < k; omega)) n
+
+namespace Concrete.SSAMeteringFixture
+
+inductive Rows where
+  | nil
+  | cons (head : Nat) (rest : Rows)
+  deriving DecidableEq
+
+def projectRecursion : Rows → Nat
+  | .nil => 0
+  | .cons _ rest => 1 + projectRecursion rest
+
+def projectEquality (left right : Rows) := decide (left = right)
+
+end Concrete.SSAMeteringFixture
+
 LEAN
   metering_positive="$work/ssa-metering-positive.lean"
   cp "$metering" "$metering_positive"
@@ -160,8 +184,12 @@ LEAN
   }
   metering_plant directTraversal 'List\.map'
   metering_plant indirectTraversal 'traversalWrapper → SSAMeteringFixture\.traverse → List\.map'
-  metering_plant structuralEquality '.*List\.(hasDecEq|beq|decEq)'
-  echo "ok   SSA metering rejects direct traversal, cross-module traversal and structural equality"
+  metering_plant structuralEquality '(instDecidableEqList|.*List\.(hasDecEq|beq|decEq))'
+  metering_plant listRecursion '.*List\.(brecOn|rec)'
+  metering_plant wellFoundedRecursion '.*WellFounded\.fix'
+  metering_plant Concrete.SSAMeteringFixture.projectRecursion '.*Rows\.(brecOn|rec)'
+  metering_plant Concrete.SSAMeteringFixture.projectEquality '.*instDecidableEqRows'
+  echo "ok   SSA metering rejects planted traversals, recursive eliminators and structural equality"
   # The specification and interface mutation controls run no native code: they are the Linux-only
   # legs of scripts/checks/compiler/mutation_controls.sh (CI job "Mutation controls (Lean)").
   missing_import="$work/missing_import.lean"

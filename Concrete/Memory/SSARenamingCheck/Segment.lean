@@ -9,9 +9,10 @@ open ReferenceSSA ReferenceSSA.Register SSARenaming
 
 variable {slice : Slice} {profile : Profile}
 
-private def blockAt (site : Occurrence) (graph : EarlySSAGraph slice) (id : BlockId) :
+private def blockAt (site : Occurrence) {graph : EarlySSAGraph slice}
+    (blocks : BlockIndex graph.blocks) (id : BlockId) :
     CheckM { block : EarlySSABlock slice // graph.blocks.find? (·.id == id) = some block } := do
-  requireSome ⟨``SegmentRenames, 1⟩ site (← meteredArrayFind site (·.id == id) graph.blocks)
+  requireSome ⟨``SegmentRenames, 1⟩ site (← blocks.find site id)
 
 private theorem blockId {graph : EarlySSAGraph slice} {id block}
     (found : graph.blocks.find? (·.id == id) = some block) : block.id = id :=
@@ -49,7 +50,7 @@ private theorem Cursor.offset_eq_prelude {ssa : EarlySSA slice profile} {fn grap
     (cursor : Cursor ssa fn graph) : cursor.offset = cursor.prelude.length := by
   simp [Cursor.prelude, cursor.offsetEq]
 
-private def checkOverflowTrap (site : Occurrence) (graph : EarlySSAGraph slice) (origin : Origin)
+private def checkOverflowTrap (site : Occurrence) (graph : EarlySSAGraph slice) (blocks : BlockIndex graph.blocks) (origin : Origin)
     (edge : CFGEdge (TypedRead slice)) (seen : List BlockId) :
     CheckM { trap : EarlySSABlock slice //
       graph.blocks.find? (·.id == edge.target) = some trap ∧ edge.arguments = [] ∧
@@ -60,7 +61,7 @@ private def checkOverflowTrap (site : Occurrence) (graph : EarlySSAGraph slice) 
   -- The seen list separately enforces the producer's one-trap-per-guard allocation,
   -- including two guards with the same lexical origin.
   let fresh ← requireAbsent ⟨``ResidualGuard, 1⟩ trapSite edge.target seen
-  let trap ← blockAt trapSite graph edge.target
+  let trap ← blockAt trapSite blocks edge.target
   let args ← require ⟨``ResidualGuard, 1⟩ trapSite edge.arguments.isEmpty
   let params ← require ⟨``ResidualGuard, 1⟩ trapSite trap.val.params.isEmpty
   let body ← require ⟨``ResidualGuard, 1⟩ trapSite trap.val.body.isEmpty
@@ -239,7 +240,7 @@ private structure GuardCheck (memory : EarlyMem slice profile) (site : Occurrenc
   paired : graph.BlockGuardsAddWithOverflow stored t origin sum flag lhs rhs edge next cont.param
 
 private def checkGuard (memory : EarlyMem slice profile) (site : Occurrence)
-    (graph : EarlySSAGraph slice) (stored : EarlySSABlock slice)
+    (graph : EarlySSAGraph slice) (blocks : BlockIndex graph.blocks) (stored : EarlySSABlock slice)
     (origin : Origin) {t : IntTy} (dst : MemoryPlace EarlyTy ((EarlyLowering slice).intTy t))
     (classified : PlaceChecked memory site.fn dst)
     (sum : SSAValue EarlyTy ((EarlyLowering slice).intTy t)) (flag : SSAValue EarlyTy (EarlyLowering slice).bool)
@@ -252,8 +253,9 @@ private def checkGuard (memory : EarlyMem slice profile) (site : Occurrence)
   match ending : stored.ending with
   | .branch test yes no =>
     let same ← requireEq ⟨``ResidualGuard, 1⟩ site test (.value flag)
-    let trap ← checkOverflowTrap site graph origin yes seen
-    let next ← blockAt site graph no.target
+    let trap ← checkOverflowTrap site graph blocks origin yes seen
+    let next ← blockAt site blocks no.target
+    EqualityWork.charge site (no.target, yes.target)
     let split ← require ⟨``ResidualGuard, 1⟩ site (no.target ≠ yes.target)
     let cont ← checkContinuation memory site origin dst classified sum after no next.val
     have nextId := blockId next.property
@@ -294,6 +296,7 @@ private structure ResidualCheck (memory : EarlyMem slice profile) (ssa : EarlySS
 private def checkResidual (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (fn : FnId) (tables : FunctionTables memory fn) (source : BlockId) (idx : Nat) {locals graph}
     (functionAt : AList.lookup ssa.functions fn = some (locals, graph))
+    (blocks : BlockIndex graph.blocks)
     (unique : (graph.blocks.toList.map Block.id).Nodup)
     (supported : memory.SSAResidualChecksSupported = true)
     (cursor : Cursor ssa fn graph) (origin : Origin) (t : IntTy)
@@ -339,7 +342,7 @@ private def checkResidual (memory : EarlyMem slice profile) (ssa : EarlySSA slic
       have separated := add.disjoint
       rw [sumEq, flagEq] at separated
       exact separated
-    let guard ← checkGuard memory site graph cursor.block origin dst destination.down sum flag
+    let guard ← checkGuard memory site graph blocks cursor.block origin dst destination.down sum flag
       left.value right.value distinct last right.envAfter cursor.traps
     let fresh ← checkFresh site cursor.env cursor.defined ops
     let params ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) guard.next.params
@@ -449,6 +452,7 @@ private structure CheckedStep (memory : EarlyMem slice profile) (ssa : EarlySSA 
 private def checkStep (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (fn : FnId) (tables : FunctionTables memory fn) (source : BlockId) (idx : Nat) {locals graph}
     (functionAt : AList.lookup ssa.functions fn = some (locals, graph))
+    (blocks : BlockIndex graph.blocks)
     (unique : (graph.blocks.toList.map Block.id).Nodup)
     (supported : memory.SSAResidualChecksSupported = true)
     (cursor : Cursor ssa fn graph) (origin : Origin) (inst : MemoryInst (EarlyLowering slice)) :
@@ -493,7 +497,7 @@ private def checkStep (memory : EarlyMem slice profile) (ssa : EarlySSA slice pr
           (⟨origin, inst⟩ :: tail) cursor.block cursor.prelude split.1 split.2 after ending prelude suffix)
           eq) renamed⟩
     | _, .residual t dst lhs rhs op checks addresses active => fun sourceAt => do
-      let checked ← checkResidual memory ssa fn tables source idx functionAt unique supported
+      let checked ← checkResidual memory ssa fn tables source idx functionAt blocks unique supported
         cursor origin t dst lhs rhs op checks addresses active sourceAt
       return ⟨checked.next, ⟨checked.checked, .residual checked.renamed checked.renamed.storedLoadPrefix⟩, by
         intro tail after ending prelude suffix rest
@@ -514,6 +518,7 @@ private def walk (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile
     (fn : FnId) (tables : FunctionTables memory fn) {sourceLocals sourceGraph} {locals graph}
     (sourceAt : AList.lookup memory.functions fn = some (sourceLocals, sourceGraph))
     (functionAt : AList.lookup ssa.functions fn = some (locals, graph))
+    (blocks : BlockIndex graph.blocks)
     (unique : (graph.blocks.toList.map Block.id).Nodup)
     (supported : memory.SSAResidualChecksSupported = true)
     (source : EarlyMemBlock slice) (member : source ∈ sourceGraph.blocks.toList)
@@ -527,9 +532,9 @@ private def walk (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile
     return ⟨cursor, by rw [List.isEmpty_iff.mp empty.down]; exact .done, (fun _ _ h => by cases h)⟩
   | ⟨origin, inst⟩ :: tail => do
     tick ⟨fn, source.id, .instruction idx⟩
-    let checked ← checkStep memory ssa fn tables source.id idx functionAt unique supported cursor origin inst
+    let checked ← checkStep memory ssa fn tables source.id idx functionAt blocks unique supported cursor origin inst
       (instructionAt sourceAt member suffix)
-    let result ← walk memory ssa fn tables sourceAt functionAt unique supported source member (idx + 1)
+    let result ← walk memory ssa fn tables sourceAt functionAt blocks unique supported source member (idx + 1)
       checked.next tail (advanceSource suffix)
     return ⟨result.final, checked.prepend result.renamed, instructionsCons checked.evidence result.instructions⟩
 termination_by structural body
@@ -665,22 +670,23 @@ def checkStoredSegment (memory : EarlyMem slice profile) (ssa : EarlySSA slice p
     (fn : FnId) (tables : FunctionTables memory fn) {sourceLocals sourceGraph locals graph}
     (sourceFound : AList.lookup memory.functions fn = some (sourceLocals, sourceGraph))
     (targetFound : AList.lookup ssa.functions fn = some (locals, graph))
+    (blocks : BlockIndex graph.blocks)
     (unique : (graph.blocks.toList.map Block.id).Nodup)
     (sourceBlock : EarlyMemBlock slice) (member : sourceBlock ∈ sourceGraph.blocks.toList)
     (sourceBlockAt : sourceGraph.blocks.find? (·.id == sourceBlock.id) = some sourceBlock)
-    (witness : CheckWitness slice)
+    (witness : CheckWitness slice) (witnessIndex : KeyIndex witness.entries)
     (supported : PLift (memory.SSAResidualChecksSupported = true))
     (seen : { traps : List BlockId // traps.Nodup }) :
     CheckM (CheckedSegment memory ssa fn sourceBlock.id witness) := do
   let source := sourceBlock.id
   let site : Occurrence := ⟨fn, source, .boundary 0⟩
   tick site
-  let entry ← meteredLookup site source witness.entries
+  let entry ← witnessIndex.find site source
   match found : entry.val with
   | none => reject ⟨``SegmentRenames, 1⟩ site
   | some (headId, env) =>
     have entryFound := entry.property.symm.trans found
-    let head ← blockAt site graph headId
+    let head ← blockAt site blocks headId
     let headIdEq := blockId head.property
     let boundary ← stripPrefix ⟨``SegmentRenames, 1⟩ site
       sourceBlock.boundaryOrigins head.val.boundaryOrigins
@@ -688,7 +694,7 @@ def checkStoredSegment (memory : EarlyMem slice profile) (ssa : EarlySSA slice p
     let params ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) head.val.params
     let cursor : Cursor ssa fn graph := ⟨head.val, headIdEq.symm ▸ head.property, [], 0, rfl, head.val.body,
       origins, rfl, env, params.val, env, seen.val, seen.property⟩
-    let result ← walk memory ssa fn tables sourceFound targetFound unique supported.down sourceBlock
+    let result ← walk memory ssa fn tables sourceFound targetFound blocks unique supported.down sourceBlock
       member 0 cursor sourceBlock.body rfl
     let final := result.final
     let prelude ← reverseRows site final.reversed

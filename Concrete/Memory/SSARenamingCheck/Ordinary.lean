@@ -72,10 +72,10 @@ private def checkLifetimeInst (site : Occurrence) (root : PlaceId) (beginning : 
     CheckM (PLift (instruction = if beginning then .beginLifetime root else .endLifetime root)) :=
   match beginning, instruction with
   | true, .beginLifetime place => do
-    let same ← require ⟨``InstRenames, 1⟩ site (place = root)
+    let same ← requireEq ⟨``InstRenames, 1⟩ site place root
     return ⟨congrArg SSAInst.beginLifetime same.down⟩
   | false, .endLifetime place => do
-    let same ← require ⟨``InstRenames, 1⟩ site (place = root)
+    let same ← requireEq ⟨``InstRenames, 1⟩ site place root
     return ⟨congrArg SSAInst.endLifetime same.down⟩
   | _, _ => reject ⟨``InstRenames, 1⟩ site
 

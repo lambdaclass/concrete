@@ -16,27 +16,45 @@ private def registeredWork (limit : Nat) :=
   (registry passes).buildSSA.run (workFixture limit)
 
 theorem work_fixture_succeeds_under_budget :
-    (registeredWork 4374).isOk = true := by decide +kernel
+    (registeredWork 12208).isOk = true := by decide +kernel
 
 theorem work_fixture_reports_first_excess_attempt :
-    registeredWork 4373 =
-      .error (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, 4374, 4373⟩) := by
-  let reportsBoundary (result : Except StageFailure (Register.EarlySSA slice0 { profile with maxSSAWork := 4373 })) :=
+    registeredWork 12207 =
+      .error (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, 12208, 12207⟩) := by
+  let reportsBoundary (result : Except StageFailure (Register.EarlySSA slice0 { profile with maxSSAWork := 12207 })) :=
     match result with
     | .error (.resource refusal) =>
       decide (refusal.rule = (⟨``Profile.maxSSAWork, 1⟩ : RuleId) ∧
-        refusal.measured = 4374 ∧ refusal.limit = 4373)
+        refusal.measured = 12208 ∧ refusal.limit = 12207)
     | _ => false
-  have reported : reportsBoundary (registeredWork 4373) = true := by decide +kernel
-  generalize registeredWork 4373 = result at reported ⊢
+  have reported : reportsBoundary (registeredWork 12207) = true := by decide +kernel
+  generalize registeredWork 12207 = result at reported ⊢
   match result with
   | .error (.resource ⟨rule, measured, limit⟩) =>
-    have exactFields : rule = ⟨``Profile.maxSSAWork, 1⟩ ∧ measured = 4374 ∧ limit = 4373 :=
+    have exactFields : rule = ⟨``Profile.maxSSAWork, 1⟩ ∧ measured = 12208 ∧ limit = 12207 :=
       of_decide_eq_true reported
     obtain ⟨rfl, rfl, rfl⟩ := exactFields
     rfl
   | .ok _ | .error (.admission _) | .error (.unsupportedProfile _)
   | .error (.unsupportedFeature ..) | .error (.invalidInput _) | .error (.validationFailed ..)
   | .error .lcbLinkingUnavailable | .error (.invalidLCBJob _) => contradiction
+
+private def numericHeaderCost (size : Nat) : Option Nat := do
+  let limit := 40000
+  let memory := workFixture limit
+  let output ← (registeredWork limit).toOption
+  -- Plant the same size in both headers of the producer pair. The checker is
+  -- called directly to exercise its accounting independently of handoff WF.
+  let layouts := [(base.entry, []), (helper, [(⟨0⟩, ⟨size, 1, .nil⟩)])]
+  let result ← (SSARenamingCheck.checkProducerRenaming (slice := slice0)
+    (profile := { profile with maxSSAWork := limit })
+    { memory with layouts } { output with layouts }).toOption
+  return limit - result.2
+
+/-- Two equal oversized fields add their full bit widths to the same check. -/
+theorem oversized_layout_uses_numeric_budget :
+    numericHeaderCost 1 = some 12208 ∧
+    numericHeaderCost (2 ^ 6000) = some (12208 + 12000) := by
+  exact ⟨by decide +kernel, by decide +kernel⟩
 
 end StageInterfaceControls.WorkLimit
