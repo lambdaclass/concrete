@@ -206,6 +206,16 @@ and its correspondence theorem live in the unsealed validation module.
 
 ### SSA preflights and refusals
 
+For ISS-0145, the sealed `Concrete/Interfaces/Pipeline.lean` defines
+`Memory.VirtualRootsCopy` and adds it as the final conjunct of
+`Memory.PromotionWF`. This applies to the MIR promotion view and the
+Memory-to-SSA input invariant. Early MIR and Memory producers establish
+the conjunct from their scalar classification. The SSA entry point uses
+the same executable check as `checkPromotion` and reports a program
+validation failure for a non-Copy virtual root. Materialized destinations
+can still use non-Copy registers as temporary operands and parameters.
+[Promotion judgment](../../Concrete/Interfaces/Pipeline.lean#L493) · [Executable admission](../../Concrete/Memory.lean#L294)
+
 Step 2 seals the `buildSSA` resource refusal clause. It requires
 `Profile.maxSSAWork` revision 1, the profile limit and a measurement above
 that limit. The outcome is `.incomplete`, exit 2.
