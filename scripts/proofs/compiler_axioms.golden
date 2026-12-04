@@ -4687,6 +4687,42 @@ Concrete.Memory.SSARenaming.virtualWriteTable	Quot.sound propext
 Concrete.Memory.SSARenaming.writeParamsPoint	Quot.sound propext
 Concrete.Memory.SSARenaming.write_tracked	Quot.sound propext
 Concrete.Memory.SSARenaming.writesPoint	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckEnv.checkEqual._proof_1	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckEnv.erase.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckEnv.insert.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckEnv.lookup.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckEnv.lookupTyped_sound	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckEnv.mk.inj	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckEnv.mk.injEq	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckEnv.mk.sizeOf_spec	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckEnv.rho.eq_1	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckEnv.rho_empty	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckEnv.rho_eq_of_comparison	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckEnv.rho_erase	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckEnv.rho_insert	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckEnv.rho_lookup	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckEnv.rho_ofSlots	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckFailure.mk.inj	
+Concrete.Memory.SSARenamingCheck.CheckFailure.mk.injEq	propext
+Concrete.Memory.SSARenamingCheck.CheckFailure.mk.sizeOf_spec	
+Concrete.Memory.SSARenamingCheck.CheckWitness.mk.inj	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckWitness.mk.injEq	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.CheckWitness.mk.sizeOf_spec	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.EdgeRenames.route	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.ParamsRename.brecOn	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.SegmentExit.mk.inj	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.SegmentExit.mk.injEq	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.SegmentExit.mk.sizeOf_spec	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.SegmentRenames.brecOn	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.SlotsRead.brecOn	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.instDecidableEqSSAReadEarlyTyLiteralLang._proof_1	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.instDecidableEqSSAReadEarlyTyLiteralLang._proof_2	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.instDecidableEqSSAReadEarlyTyLiteralLang._proof_3	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.instDecidableEqSSAReadEarlyTyLiteralLang._proof_4	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.instDecidableEqSSAReadEarlyTyLiteralLang._proof_5	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.instDecidableEqSSAReadEarlyTyLiteralLang._proof_6	Quot.sound propext
+Concrete.Memory.SSARenamingCheck.requireAll._proof_1	
+Concrete.Memory.SSARenamingCheck.requireAll._proof_2	propext
 Concrete.Memory.SliceValidVal._sparseCasesOn_1.else_eq	propext
 Concrete.Memory.SliceValidVal._sparseCasesOn_2.else_eq	propext
 Concrete.Memory.SliceValidVal._sparseCasesOn_6.else_eq	propext
@@ -8954,6 +8990,8 @@ _private.Concrete.Memory.SSARenaming.0.Except.map.match_1.eq_1
 _private.Concrete.Memory.SSARenaming.0.Except.map.match_1.eq_2	
 _private.Concrete.Memory.SSARenaming.0.List.getLast?.match_1.eq_1	
 _private.Concrete.Memory.SSARenaming.0.List.getLast?.match_1.eq_2	
+_private.Concrete.Memory.SSARenamingCheck.Interface.0.Concrete.Memory.SSARenamingCheck.CheckEnv.lookup_erase_eq	Quot.sound propext
+_private.Concrete.Memory.SSARenamingCheck.Interface.0.Concrete.Memory.SSARenamingCheck.CheckEnv.lookup_erase_ne	Quot.sound propext
 _private.Concrete.Memory.SSARenamingPlacement.0.Concrete.Interfaces.Memory.freshLayoutsFrom.match_1.eq_1	
 _private.Concrete.Memory.SSARenamingPlacement.0.Concrete.Interfaces.Memory.freshLayoutsFrom.match_1.eq_2	
 _private.Concrete.Memory.SSARenamingPlacement.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_1	
