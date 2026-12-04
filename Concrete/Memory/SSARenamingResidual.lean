@@ -4,6 +4,12 @@ import Concrete.Memory.Lowering
 import ConcreteSpec.Proofs.Scalar
 
 -- Step 6 obligations
+-- Preserve the active InstructionPoint, LinearRegisterCoverage and CallStack
+-- together at each checked boundary. StoredLoadPrefix.runOperands constructs
+-- OperandLoadRun for fetched operations. Segment exits still need a checked
+-- interval ending at the terminator. Replay target operand consumption before
+-- writes or control transfer. For CallStack.resume, derive the store and
+-- ownership equalities from the two EndLocals runs before the result write.
 -- Use buildSSA_renaming, from checkRenaming_sound, for CheckedProgramRenaming,
 -- EntryRenames and StaticFacts. Combine buildSSA_simStatic with the source
 -- handoff in the ports of ProgRel.liftStep and ssaRenaming_refines.
@@ -1774,48 +1780,6 @@ theorem StoredLoadPrefix.atLoad
   apply List.drop_eq_nil_iff.mpr
   simp only [List.length_take]
   exact Nat.min_le_left _ _
-
-/-- A physical load prepares the saved operand and preserves the backing
-of the validated materialized destination. -/
-theorem InstructionPoint.transferWithLoad
-    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx p q loaded ty site mode exhausting origin bind}
-    {rho : ReferenceSSA.Register.Env slice}
-    {src dst : Place EarlyTy ty} {temp : SSAValue EarlyTy ty}
-    (point : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
-      (SSA.baseOf (language := sliceLanguage slice) ssa fn) rho p q)
-    (stored : StoredLoadPrefix ssa fn block idx [.synthetic site (.load mode temp src)]
-      (.located origin (.assign dst (.value temp))))
-    (fresh : ReferenceSSA.Register.Env.AvoidsDefs rho
-      ([.synthetic site (.load mode temp src)] ++ [.located origin (.assign dst (.value temp))]))
-    (frame : q.frame = fn)
-    (progress : ∃ next, source.InstructionStep p next false
-      (transferInstruction bind ⟨dst, .materialized⟩
-        (mode.toMemoryRead ⟨src, .materialized⟩)) false)
-    (tick : (ssa.regView (language := sliceLanguage slice)).opStep q loaded
-      (decodeRegOp (SSA.baseOf (language := sliceLanguage slice) ssa fn)
-        (.synthetic site (.load mode temp src))) exhausting) :
-    let machine := (ssa.regView (language := sliceLanguage slice)).metaView
-    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-    ∃ value read, exhausting = false ∧
-      source.readValue p (mode.toMemoryRead ⟨src, .materialized⟩) = some (value, read) ∧
-      OperandState source machine base p loaded (mode.toMemoryRead ⟨src, .materialized⟩) (.value temp) ∧
-      ExistingDestinationState source machine read loaded ⟨dst, .materialized⟩ (.place dst) := by
-  obtain ⟨next, step⟩ := progress
-  obtain ⟨actualValue, actualRead, _, actual, written, _⟩ := transfer_read_write step
-  have tracked := read_tracked actual
-  have registerClass : (ssa.regView (language := sliceLanguage slice)).metaView.classAt q.frame
-      (BIR.register (language := sliceLanguage slice) (SSA.baseOf ssa fn) temp).logical.root = some .virtual := by
-    rw [frame]
-    exact (stored.atLoad (i := 0) rfl).registerClass (by simp [opDefs])
-  obtain ⟨normal, value, read, evaluated, agreement, _⟩ := syntheticLoad_simulates
-    point.metadata (point.frame ▸ tracked) (point.backing _ tracked).symm registerClass tick
-  have after := point.afterSyntheticLoad tracked registerClass tick evaluated
-    (fun _ _ _ slot => loadFresh fresh slot (j := 0) rfl)
-  obtain ⟨_, sameRead⟩ := Prod.mk.inj (Option.some.inj (actual.symm.trans evaluated))
-  subst actualRead
-  exact ⟨value, read, normal, evaluated, OperandState.of_readValue evaluated agreement,
-    after.toInstructionBacking.materializedDestination (write_tracked written)⟩
 
 /-- A virtual transfer uses the binding defined by its source step and
 the register defined by the emitted load. -/

@@ -80,12 +80,11 @@ theorem ReadRenames.literalEnvironment {site : CFGSite} {ty : language.operands.
   cases rename
   rfl
 
-theorem ReadRenames.materializedCopyLoad {site : CFGSite} {ty : language.operands.Ty}
-    {rho after : Rho _ lang.literal} {place : Place _ ty} {ops operand}
-    (rename : ReadRenames (language := language) site rho (.copy ⟨place, .materialized⟩) ops operand after) :
-    ∃ reg, ops = [.synthetic site (.load .copy reg place)] ∧ operand = .value reg ∧ after = rho := by
-  cases rename
-  exact ⟨_, rfl, rfl, rfl⟩
+theorem ReadRenames.materializedLoad {site : CFGSite} {ty : language.operands.Ty}
+    {rho after : Rho _ lang.literal} {mode : ReadMode} {place : Place _ ty} {ops operand}
+    (rename : ReadRenames (language := language) site rho (mode.toMemoryRead ⟨place, .materialized⟩) ops operand after) :
+    ∃ reg, ops = [.synthetic site (.load mode reg place)] ∧ operand = .value reg ∧ after = rho := by
+  cases mode <;> cases rename <;> exact ⟨_, rfl, rfl, rfl⟩
 
 theorem ReadRenames.virtualCopyOperand {site : CFGSite} {ty : language.operands.Ty}
     {rho after : Rho _ lang.literal} {root : PlaceId} {ops operand}

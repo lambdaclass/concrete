@@ -1,5 +1,4 @@
 import Concrete.Memory.SSARenamingSim.Operands
-import Concrete.Memory.SSARenamingResidual
 
 namespace Concrete.Memory.SSARenaming
 

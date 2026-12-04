@@ -387,22 +387,4 @@ theorem StoredLoadPrefix.checkedLoadStep {slice : Slice}
       (coverage.available fresh member (by simp [opDefs])) read
   exact ⟨next, step, frame, block, pc, resource⟩
 
-/-- Copy loads can also be used at points where no linear coverage has
-yet been established. -/
-theorem StoredLoadPrefix.copyLoadStep {slice : Slice}
-    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx site p q ps value ty rho} {place : Place EarlyTy ty} {reg : SSAValue EarlyTy ty}
-    (stored : StoredLoadPrefix ssa fn block idx [] (.synthetic site (.load .copy reg place)))
-    (formed : ssa.WF (language := sliceLanguage slice))
-    (frame : q.frame = fn) (atBlock : q.block = block) (pc : q.instruction = idx)
-    (point : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
-      (SSA.baseOf (language := sliceLanguage slice) ssa fn) rho p q)
-    (read : source.readValue p (.copy ⟨place, .materialized⟩) = some (value, ps)) :
-    ∃ next, (ssa.regView (language := sliceLanguage slice)).StepOutcome q next false ∧
-      next.frame = fn ∧ next.block = block ∧ next.instruction = idx + 1 ∧
-      next.resourceExhausted = q.resourceExhausted := by
-  obtain ⟨next, step, frame, block, pc, resource, _⟩ :=
-    stored.stepLoad formed frame atBlock pc point (fun _ _ => ((Memory.copyRead_iff ..).mp read).1) read
-  exact ⟨next, step, frame, block, pc, resource⟩
-
 end Concrete.Memory.SSARenaming

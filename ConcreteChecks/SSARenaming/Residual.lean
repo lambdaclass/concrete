@@ -641,8 +641,8 @@ private theorem loadedPrefix : StoredLoadPrefix loadedTrapOutput mainFn ⟨0⟩ 
     obtain ⟨_, _, _, _, _, shape, left, right, split⟩ := rename.operands
     cases shape
     have count : _ := congrArg List.length split
-    obtain ⟨_, leftOps, _, _⟩ := left.materializedCopyLoad
-    obtain ⟨_, rightOps, _, _⟩ := right.materializedCopyLoad
+    obtain ⟨_, leftOps, _, _⟩ := left.materializedLoad (mode := .copy)
+    obtain ⟨_, rightOps, _, _⟩ := right.materializedLoad (mode := .copy)
     rw [leftOps, rightOps] at count
     obtain ⟨locals, graph, block, targetIndex, lookup, _, found, member, id, slot, last, fetched, _, _, paired⟩ :=
       rename.guard.stored
@@ -960,7 +960,7 @@ private theorem mixedLoadedRenaming :
                           | residual add _ _ _ =>
                             obtain ⟨_, _, _, _, _, shape, left, right, _⟩ := add.operands
                             cases shape
-                            obtain ⟨_, _, _, rfl⟩ := left.materializedCopyLoad
+                            obtain ⟨_, _, _, rfl⟩ := left.materializedLoad (mode := .copy)
                             cases right.virtualCopyEnvironment
                             exact ⟨_, _, _, _, _, _, _, _, _, _, add, by with_unfolding_all rfl⟩
 
@@ -977,7 +977,7 @@ theorem residualLoadedWithLiveVirtual :
     mixedLoadedRenaming
   obtain ⟨l, r, middle, leftLoads, rightLoads, shape, left, right, split⟩ := rename.operands
   cases shape
-  obtain ⟨temp, leftOps, leftReg, env⟩ := left.materializedCopyLoad
+  obtain ⟨temp, leftOps, leftReg, env⟩ := left.materializedLoad (mode := .copy)
   have rightOps := right.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)
   have rightReg := right.virtualCopyOperand
   subst middle

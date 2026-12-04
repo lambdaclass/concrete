@@ -120,98 +120,121 @@ theorem StoredInstRenaming.materializedCopyTransfer {slice : Slice} {profile : P
   exact ⟨targetSaved.advance, ((atOp _ ops).atOperation frame atBlock pc).mpr
     ⟨value, q, targetSaved, ran, targetWrite, rfl⟩, related.advanceSource.advanceTarget⟩
 
-/-- A Copy load into a virtual binding executes the assigned temporary
+/-- A load into a virtual binding executes the assigned temporary
 definition and advances the source to its actual stored state. -/
-theorem StoredInstRenaming.virtualTransferMaterializedCopy {slice : Slice} {profile : Profile}
+theorem StoredInstRenaming.virtualTransferMaterializedLoad {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx origin bind ty root} {src : Place EarlyTy ty}
+    {fn block idx origin bind ty root} {mode : ReadMode} {src : Place EarlyTy ty}
     (stored : StoredInstRenaming source ssa fn block idx
       ⟨origin, transferInstruction bind (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace EarlyTy ty)
-        (.copy ⟨src, .materialized⟩)⟩)
+        (mode.toMemoryRead ⟨src, .materialized⟩)⟩)
     (formed : ssa.WF (language := sliceLanguage slice)) :
     let view := ssa.regView (language := sliceLanguage slice)
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
     ∃ before after targetBlock start,
       ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
         q.frame = fn → q.block = targetBlock → q.instruction = start →
-        InstructionPoint source view.metaView base before p q →
+        StackedInstructionPoint source ssa before p q →
         source.InstructionStep p next false
           (transferInstruction bind (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace EarlyTy ty)
-            (.copy ⟨src, .materialized⟩)) false →
+            (mode.toMemoryRead ⟨src, .materialized⟩)) false →
         ∃ targetNext, view.StepOutcome q targetNext false ∧
           InstructionPoint source view.metaView base after next targetNext := by
   obtain ⟨before, _, after, loads, operand, ops, _, targetBlock, start, read, destination, atLoad, _, fresh⟩ :=
     stored.transferParts
-  obtain ⟨reg, loadsEq, operandEq, middleEq⟩ := read.materializedCopyLoad
+  obtain ⟨reg, loadsEq, operandEq, middleEq⟩ := read.materializedLoad
   obtain ⟨opsEq, _, afterEq⟩ := destination.virtualParts
   subst loads operand ops
   rw [middleEq] at afterEq
   subst after
   refine ⟨before, updateRho before root (some ⟨ty, .value reg⟩), targetBlock, start, ?_⟩
-  intro p q next frame atBlock pc point step
+  intro p q next frame atBlock pc stacked step
+  have sameFrame := stacked.active.frame.trans frame
+  have point := stacked.active
+  have coverage := stacked.coverage
+  rw [sameFrame] at point coverage
   obtain ⟨value, ps, _, evaluated, _, _⟩ := transfer_read_write step
   let load := atLoad _ rfl
-  obtain ⟨targetNext, ran, _⟩ := load.copyLoadStep formed frame atBlock pc point evaluated
+  obtain ⟨targetNext, ran, _⟩ := load.checkedLoadStep formed frame atBlock pc point coverage fresh (.head _) evaluated
   have freshLoad : ReferenceSSA.Register.Env.AvoidsDefs before
-      [.synthetic (.instOperand fn block idx 0) (.load .copy reg src)] := fresh
-  have simulation := point.virtualTransferWithLoad (mode := .copy) load freshLoad frame
+      [.synthetic (.instOperand fn block idx 0) (.load mode reg src)] := fresh
+  have simulation := point.virtualTransferWithLoad (mode := mode) load freshLoad frame
     ((load.atOperation frame atBlock pc).mp ran) step
   exact ⟨targetNext, ran, simulation.2.2⟩
 
-/-- A physical-to-physical Copy transfer runs the checked load before
+/-- A physical-to-physical transfer runs the checked load before
 the assignment and preserves the point at both actual stores. -/
-theorem StoredInstRenaming.materializedTransferWithCopyLoad {slice : Slice} {profile : Profile}
+theorem StoredInstRenaming.materializedTransferWithLoad {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx origin bind ty} {src dst : Place EarlyTy ty}
+    {fn block idx origin bind ty} {mode : ReadMode} {src dst : Place EarlyTy ty}
     (stored : StoredInstRenaming source ssa fn block idx
-      ⟨origin, transferInstruction bind ⟨dst, .materialized⟩ (.copy ⟨src, .materialized⟩)⟩)
+      ⟨origin, transferInstruction bind ⟨dst, .materialized⟩ (mode.toMemoryRead ⟨src, .materialized⟩)⟩)
     (formed : ssa.WF (language := sliceLanguage slice)) :
     let view := ssa.regView (language := sliceLanguage slice)
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
     ∃ rho targetBlock start,
       ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
         q.frame = fn → q.block = targetBlock → q.instruction = start →
-        InstructionPoint source view.metaView base rho p q →
+        StackedInstructionPoint source ssa rho p q →
         source.InstructionStep p next false
-          (transferInstruction bind ⟨dst, .materialized⟩ (.copy ⟨src, .materialized⟩)) false →
+          (transferInstruction bind ⟨dst, .materialized⟩ (mode.toMemoryRead ⟨src, .materialized⟩)) false →
         ∃ afterLoad targetNext, view.StepOutcome q afterLoad false ∧
           view.StepOutcome afterLoad targetNext false ∧
           InstructionPoint source view.metaView base rho next targetNext := by
   obtain ⟨before, _, _, loads, operand, _, _, targetBlock, start, read, dest, atLoad, atAssign, fresh⟩ :=
     stored.transferParts
-  obtain ⟨reg, loadsEq, operandEq, _⟩ := read.materializedCopyLoad
+  obtain ⟨reg, loadsEq, operandEq, _⟩ := read.materializedLoad
   subst loads operand
   obtain ⟨assignEq, _, _⟩ := dest.materializedParts
   refine ⟨before, targetBlock, start, ?_⟩
-  intro p q next frame atBlock pc point step
+  intro p q next frame atBlock pc stacked step
+  have sameFrame := stacked.active.frame.trans frame
+  have point := stacked.active
+  have coverage := stacked.coverage
+  rw [sameFrame] at point coverage
   obtain ⟨value, ps, saved, evaluated, sourceWrite, rfl⟩ := transfer_read_write step
   let load := atLoad _ rfl
   obtain ⟨loaded, ran, loadedFrame, loadedBlock, loadedPC, _⟩ :=
-    load.copyLoadStep formed frame atBlock pc point evaluated
+    load.checkedLoadStep formed frame atBlock pc point coverage fresh (.head _) evaluated
   have tick := (load.atOperation frame atBlock pc).mp ran
-  have tracked := read_tracked (mode := .copy) evaluated
+  have tracked := read_tracked (mode := mode) evaluated
   have regClass := load.registerClass (reg := reg) (by simp [opDefs])
   have atFrame : (ssa.regView (language := sliceLanguage slice)).metaView.classAt q.frame
       (BIR.register (language := sliceLanguage slice) (SSA.baseOf ssa fn) reg).logical.root = some .virtual :=
     frame.symm ▸ regClass
-  have related := point.afterSyntheticLoad (mode := .copy) tracked atFrame tick evaluated
+  have related := point.afterSyntheticLoad (mode := mode) tracked atFrame tick evaluated
     (fun root ty active slot => fresh root ty active slot _
       (.head _) ⟨_, reg⟩ (by simp [opDefs]))
   obtain ⟨_, loadedValue, readFromSource, sourceRead, registerValue, _⟩ :=
-    syntheticLoad_simulates (mode := .copy) point.metadata (point.frame ▸ tracked)
+    syntheticLoad_simulates (mode := mode) point.metadata (point.frame ▸ tracked)
       (point.backing _ tracked).symm atFrame tick
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluated.symm.trans sourceRead))
-  have copyType := (Memory.copyRead_iff (language := sliceLanguage slice) ..).mp evaluated |>.1
   obtain ⟨loadedRead, registerRead⟩ := registerRead_of_value (operand := .value reg)
     related.targetUnaddressed.1 related.targetOwnershipBounded registerValue
-  have copied := (Memory.copyRead_iff (language := sliceLanguage slice) ..).mp
-    (by simpa only [BIR.registerRead, copyType, ite_true] using registerRead)
-  have unchanged : loadedRead = loaded := copied.2.2.2
-  subst loadedRead
-  obtain ⟨targetStored, targetWrite, result⟩ := related.afterMaterializedWrite sourceWrite
+  have afterRead : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
+      (SSA.baseOf ssa fn) before ps loadedRead := by
+    refine ⟨related.toInstructionBacking.afterTargetOperand registerRead, ?_⟩
+    intro root localTy argument binding
+    rw [related.virtual root localTy argument binding]
+    cases argument with
+    | literal => rfl
+    | value other =>
+      have distinct := fresh root localTy other binding _ (.head _) ⟨ty, reg⟩ (by simp [opDefs])
+      exact (virtualLoad_afterRead (ty := localTy) (fun place isMove => by
+        change (if (sliceLanguage slice).operands.isCopy ty then
+          .copy (BIR.register (language := sliceLanguage slice) (SSA.baseOf ssa fn) reg) else
+          .move (BIR.register (language := sliceLanguage slice) (SSA.baseOf ssa fn) reg)) =
+          MemoryRead.move place at isMove
+        split at isMove
+        · cases isMove
+        · cases isMove
+          intro same
+          have ids := congrArg PlaceId.id same
+          exact distinct (Nat.add_left_cancel ids).symm) registerRead).symm
+  obtain ⟨targetStored, targetWrite, result⟩ := afterRead.afterMaterializedWrite sourceWrite
   exact ⟨loaded, targetStored.advance, ran,
     ((atAssign _ assignEq).atOperation loadedFrame loadedBlock loadedPC).mpr
-      ⟨value, loaded, targetStored, registerRead, targetWrite, rfl⟩,
+      ⟨value, loadedRead, targetStored, registerRead, targetWrite, rfl⟩,
     result.advanceSource.advanceTarget⟩
 
 end Concrete.Memory.SSARenaming

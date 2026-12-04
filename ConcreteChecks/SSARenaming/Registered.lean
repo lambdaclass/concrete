@@ -157,7 +157,7 @@ theorem registeredPhysicalCopyAssignment :
     let registerBase := SSA.baseOf (language := sliceLanguage slice0) copyLoadOutput mainFn
     ∃ before targetBlock start, ∀ p q next,
       q.frame = mainFn → q.block = targetBlock → q.instruction = start →
-      InstructionPoint copyLoadInput view.metaView registerBase before p q →
+      StackedInstructionPoint copyLoadInput copyLoadOutput before p q →
       copyLoadInput.InstructionStep p next false (.assign (bytePlace 1) (.copy (bytePlace 0))) false →
       ∃ loaded qNext, view.StepOutcome q loaded false ∧ view.StepOutcome loaded qNext false ∧
         InstructionPoint copyLoadInput view.metaView registerBase before next qNext := by
@@ -168,7 +168,7 @@ theorem registeredPhysicalCopyAssignment :
     rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored =>
-    exact StoredInstRenaming.materializedTransferWithCopyLoad (bind := false) stored (buildSSA_wf copyLoadBuilt)
+    exact StoredInstRenaming.materializedTransferWithLoad (mode := .copy) (bind := false) stored (buildSSA_wf copyLoadBuilt)
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
