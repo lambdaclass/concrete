@@ -209,8 +209,12 @@ theorem InstructionPoint.immediateVoidReturn {slice : Slice} {profile : Profile}
     | ret value =>
       cases value with
       | none => rfl
-      | some value => simp only [h, TermRenames] at term
-    | jump _ | branch _ _ _ | trap _ _ | invalid => simp only [h, TermRenames] at term
+      | some value =>
+        rw [h] at term
+        exact False.elim term
+    | jump _ | branch _ _ _ | trap _ _ | invalid =>
+      rw [h] at term
+      exact False.elim term
   have fetched := registerBlock (ssa := ssa) (q := entered) function found
   have emptyBody : view.bodyAt entered.frame entered.block = some [] :=
     fetched.1.trans (congrArg (fun ops => some (ops.map (decodeRegOp
