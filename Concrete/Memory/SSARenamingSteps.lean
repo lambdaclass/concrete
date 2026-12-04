@@ -1367,10 +1367,10 @@ private theorem write_declared {memory : Memory lang profile} {p next : MemoryRe
 
 /-- A destination write supplies the source typing and permissions. The
 point relation provides the backing for materialized writes. -/
-theorem InstructionPoint.existingDestination {source target : Memory lang profile}
-    {base p q after ty dst reg value next ceiling}
+theorem InstructionBacking.existingDestination {source target : Memory lang profile}
+    {p q after ty dst reg value next ceiling}
     {rho : Rho language.operands.Ty lang.literal}
-    (point : InstructionPoint source target base rho p q)
+    (point : InstructionBacking source target p q)
     (rename : DestRenames (language := language) rho (ty := ty) dst reg after)
     (written : source.Writes p dst value next ceiling) :
     ExistingDestinationState source target p q dst reg ceiling := by
@@ -1383,6 +1383,15 @@ theorem InstructionPoint.existingDestination {source target : Memory lang profil
     unfold Memory.validPlace at valid
     obtain ⟨rootTy, typed⟩ := write_declared written
     exact (point.backing _ ⟨rootTy, typed, (of_decide_eq_true valid).1⟩).symm
+
+theorem InstructionPoint.existingDestination {source target : Memory lang profile}
+    {base p q after ty dst reg value next ceiling}
+    {rho : Rho language.operands.Ty lang.literal}
+    (point : InstructionPoint source target base rho p q)
+    (rename : DestRenames (language := language) rho (ty := ty) dst reg after)
+    (written : source.Writes p dst value next ceiling) :
+    ExistingDestinationState source target p q dst reg ceiling :=
+  point.toInstructionBacking.existingDestination rename written
 
 theorem InstructionPoint.materializedCapacity {slice : Slice}
     {source target : Memory (sliceLoweringLanguage slice) profile}
@@ -1446,6 +1455,47 @@ theorem InstructionPoint.aggregateState {source target : Memory lang profile}
     · simp only [aggregateRead, copy, Bool.false_eq_true, ite_false] at evaluated ⊢
       exact point.virtualOperandState (site := site) (.virtualMove slot) rfl evaluated
 
+/-- Empty destructure transfers no parameters. The aggregate read preserves
+the shared ranges and heap used to reflect the transfer checkpoint. -/
+theorem InstructionPoint.destructureEmpty {source target : Memory lang profile}
+    {base p q q' ty origin fn block idx exhausting}
+    {place : Place language.operands.Ty ty} {rho : Rho language.operands.Ty lang.literal}
+    (point : InstructionPoint source target base rho p q)
+    (tracked : ∃ rootTy, source.rootType p.frame place.root = some rootTy ∧
+      source.classAt p.frame place.root = some .materialized)
+    {before : Rho language.operands.Ty lang.literal}
+    (rename : InstRenames source fn block idx before
+      ⟨origin, .destructure ⟨place, .materialized⟩ []⟩
+      [.located origin (.destructure (.materialized place) [])] [] before)
+    (step : target.InstructionStepWith q q' false true
+      (decodeInst base (.destructure (.materialized place) [])) exhausting) :
+    ∃ p', source.InstructionStep p p' false (.destructure ⟨place, .materialized⟩ []) exhausting ∧
+      MaterializedState p' q' place.root := by
+  have backing := point.backing place.root tracked
+  have targetTracked := point.frame ▸ tracked
+  have aggregate : AggregateState source target base p q
+      (fun ps qs => MaterializedState ps qs place.root) ⟨place, .materialized⟩
+      (.materialized place) := by
+    refine ⟨point.metadata.restrict ?_, backing.symm, ?_⟩
+    · rintro _ _ ⟨rfl, rfl⟩
+      exact targetTracked
+    · intro value ps qs left right
+      by_cases copy : language.operands.isCopy ty = true
+      · simp only [aggregateRead, copy, ite_true] at left right
+        exact (backing.afterSharedRead backing point.metadata.symm tracked
+          point.sourceUnique point.targetUnique (mode := .copy) left right).1
+      · simp only [aggregateRead, Bool.eq_false_iff.mpr copy, Bool.false_eq_true, ite_false] at left right
+        exact (backing.afterSharedRead backing point.metadata.symm tracked
+          point.sourceUnique point.targetUnique (mode := .move) left right).1
+  have parameters : ParameterState source target base
+      (fun ps qs => MaterializedState ps qs place.root) [] [] :=
+    ParameterState.empty (fun _ _ _ => rfl) fun _ _ _ shared checkpoint =>
+      (point.metadata.sharedCheckpoint shared.frame.symm shared.materialized.symm shared.bytes.symm).mp checkpoint
+  exact destructure_step rename point.metadata.declarations.symm aggregate parameters
+    (fun _ _ shared => ⟨shared.frame, shared.live, shared.initialized, shared.moved,
+      shared.materialized, shared.zeroValues, shared.bytes, shared.addressIds,
+      shared.nextAddressId, shared.ownership⟩) step
+
 /-- A dropped binding or a stored assignment uses the same read
 correspondence. When an assignment is stored, the write uses the backing
 at the source state after that read. -/
@@ -1466,6 +1516,31 @@ theorem InstructionPoint.transferWithoutLoad {source target : Memory lang profil
   | virtual => trivial
   | materialized =>
     exact (point.afterVirtualRead readRename evaluated).existingDestination .materialized written
+
+/-- A materialized transfer uses the value saved by its synthetic load
+and the destination backing after the logical source read. -/
+theorem InstructionPoint.transferWithLoad {rv : RegView lang profile} {source : Memory lang profile}
+    {base p q loaded sourceRead saved ty site mode value exhausting}
+    {rho : Rho language.operands.Ty lang.literal}
+    {src dst : Place language.operands.Ty ty} {temp : SSAValue _ ty}
+    (point : InstructionPoint source rv.metaView base rho p q)
+    (tracked : ∃ rootTy, source.rootType p.frame src.root = some rootTy ∧
+      source.classAt p.frame src.root = some .materialized)
+    (registerClass : rv.metaView.classAt q.frame (BIR.register base temp).logical.root = some .virtual)
+    (tick : rv.opStep q loaded (decodeRegOp base (.synthetic site (.load mode temp src))) exhausting)
+    (evaluated : source.readValue p (mode.toMemoryRead ⟨src, .materialized⟩) = some (value, sourceRead))
+    (written : source.Writes sourceRead ⟨dst, .materialized⟩ value saved) :
+    exhausting = false ∧
+      OperandState source rv.metaView base p loaded (mode.toMemoryRead ⟨src, .materialized⟩) (.value temp) ∧
+      ExistingDestinationState source rv.metaView sourceRead loaded ⟨dst, .materialized⟩ (.place dst) := by
+  obtain ⟨normal, found, read, evaluated', operand, _⟩ := syntheticLoad_simulates
+    point.metadata (point.frame ▸ tracked) (point.backing _ tracked).symm registerClass tick
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluated'.symm.trans evaluated))
+  obtain ⟨_, found', read', evaluated'', backing⟩ :=
+    point.toInstructionBacking.afterSyntheticLoad tracked registerClass tick
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluated''.symm.trans evaluated))
+  exact ⟨normal, OperandState.of_readValue evaluated operand,
+    backing.existingDestination (.materialized (rho := rho)) written⟩
 
 private theorem write_class {memory : Memory lang profile} {p next : MemoryRegisters language profile}
     {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value}

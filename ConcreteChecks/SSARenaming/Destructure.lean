@@ -157,19 +157,6 @@ private theorem destructureSource : Steps (memSem.step destructureInput)
     with_unfolding_all exact ⟨_, rfl, [], dOpen, [], dValue, [], Memory.operationStore dOpen false,
       dStored, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, dWrite, rfl⟩
   have splitAggregate : memSem.step destructureInput dBuilt dSplit := by
-    let related : State → State → Prop := fun p q => atPoint q p.block p.instruction = p
-    have metadata : PlacementMetadata dView.metaView destructureInput
-        (fun fn root => fn = dBuilt.frame ∧ root = emptyPlace.logical.root) := by
-      apply (buildSSA_placementMetadata destructureBuilt.1).restrict
-      rintro _ _ ⟨rfl, rfl⟩
-      with_unfolding_all exact ⟨emptyTy, rfl, rfl⟩
-    have placement : ParameterState destructureInput dView.metaView 1 related [] [] := by
-      apply ParameterState.empty (fun _ _ _ => rfl)
-      intro p q ceiling rel checkpoint
-      change atPoint q p.block p.instruction = p at rel
-      exact (metadata.sharedCheckpoint
-        (congrArg (fun state : State => state.frame) rel) (congrArg (fun state : State => state.materialized) rel)
-        (congrArg (fun state : State => state.bytes) rel)).mp checkpoint
     have tick : dView.metaView.InstructionStepWith dBuilt dSplit false true
         (decodeInst 1 (.destructure (.materialized emptyPlace.logical) [])) false :=
       ⟨dValue, dMoved, [], dMoved, rfl, ⟨.nil, [], rfl, nofun, nofun⟩, rfl, .nil _, rfl⟩
@@ -190,14 +177,6 @@ private theorem destructureSource : Steps (memSem.step destructureInput)
         · refine ⟨?_, rfl, nofun⟩
           change AList.lookup [(⟨0⟩, dValue)] root = none
           simp [AList.lookup, Ne.symm same]
-    have aggregate : AggregateState destructureInput dView.metaView 1 dBuilt dBuilt related
-        emptyPlace (.materialized emptyPlace.logical) := by
-      refine point.aggregateState (.instOperand mainFn ⟨0⟩ 2 0) .materialized
-        (fun _ => ⟨⟨emptyTy, rfl⟩, rfl⟩) (show _ = some (dValue, dMoved) from rfl) ?_
-      intro value ps qs sourceRead targetRead
-      have same := sourceRead.symm.trans (show _ = some (value, qs) from targetRead)
-      cases (Prod.mk.inj (Option.some.inj same)).2
-      exact atPoint_self _
     let graph := (destructureInput.functions[0]'(by decide)).2.2
     let block := graph.blocks[0]'(by change 0 < 1; decide)
     have stored : StoredInstRenaming destructureInput destructureOutput mainFn ⟨0⟩ 2
@@ -208,13 +187,9 @@ private theorem destructureSource : Steps (memSem.step destructureInput)
         ⟨origin, .destructure emptyPlace []⟩ [.located origin (.destructure (.materialized emptyPlace.logical) [])] [] rho := by
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, derivation⟩ := stored
       exact ⟨_, derivation.emptyMaterializedDestructure⟩
-    obtain ⟨rho, structural⟩ := structural
-    obtain ⟨p, simulated, _⟩ := destructure_step (source := destructureInput) (target := dView.metaView)
-      (p := dBuilt) (q := dBuilt) (q' := dSplit) (src := emptyPlace)
-      (base := 1) (exhausting := false) (related := related)
-      (before := rho) (fields := []) (fn := mainFn) (block := ⟨0⟩) (idx := 2) (origin := origin)
-      structural rfl aggregate placement
-      (fun _ _ rel => congrArg MemoryRegisters.advance rel) tick
+    obtain ⟨_, structural⟩ := structural
+    obtain ⟨p, simulated, _⟩ := point.destructureEmpty
+      ⟨emptyTy, rfl, rfl⟩ structural tick
     have same : p = dSplit := by
       obtain ⟨value, read, fields, stored, readEq, _, extracted, writes, rfl⟩ := simulated
       change some (dValue, dMoved) = some (value, read) at readEq
