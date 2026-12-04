@@ -1,3 +1,4 @@
+import ConcreteChecks.KernelRefl
 import ConcreteChecks.StageInterfaces.Memory.EntryReentry
 import Concrete.Memory.Execution
 
@@ -58,7 +59,7 @@ example : (input.readValue (language := L) bound.advance (.move holder)).isSome 
 set_option maxHeartbeats 1000000 in
 example : (input.writeValue (language := L) sumOpen.advance sum (.scalar (.int .u8 42))).isSome = true := by decide +kernel
 set_option maxHeartbeats 1000000 in
-example : (buildSSA input).isOk = true := by decide +kernel
+private theorem ssaAccepted : (buildSSA input).isOk = true := by decide +kernel
 set_option maxHeartbeats 1000000 in
 example : L.activeFields input.declarations token (.other decl) = some [] := by decide +kernel
 
@@ -291,21 +292,33 @@ theorem sourceSafe : ProgramSafe src input := by
     exact noResult o ho
 
 
-set_option maxHeartbeats 1000000 in
-def ssa := (route.buildSSA.run input).toOption.get (by decide +kernel)
-set_option maxHeartbeats 1000000 in
-def bir := (route.buildBIR.run ssa).toOption.get (by decide +kernel)
-abbrev actualView := bir.regView (language := L)
-theorem okGet {ε α : Type} (r : Except ε α) (h : r.toOption.isSome = true) :
-    r = .ok (r.toOption.get h) := by
-  cases r with
-  | error e => cases h
-  | ok a => rfl
+private def loweredRun := Register.lowerFunctions input.storage input.functions
 
 set_option maxHeartbeats 1000000 in
+private theorem loweredOk : loweredRun.toOption.isSome = true := by decide +kernel
+
+def lowered := loweredRun.toOption.get loweredOk
+def ssa := Register.candidate input lowered
+
+private def birRun := Concrete.BIR.Build.build ssa
+
+set_option maxHeartbeats 1000000 in
+private theorem birOk : birRun.toOption.isSome = true := by decide +kernel
+
+def bir := birRun.toOption.get birOk
+abbrev actualView := bir.regView (language := L)
+
+private theorem ssaRoute_eq :
+    route.buildSSA.run = (buildSSA : EarlyMem slice0 P → _) := rfl
+
+private theorem birRoute_eq :
+    route.buildBIR.run = (Concrete.BIR.Build.build : Register.EarlySSA slice0 P → _) := rfl
+
 theorem registeredAccepts :
-    route.buildSSA.run input = .ok ssa ∧ route.buildBIR.run ssa = .ok bir :=
-  ⟨okGet _ _, okGet _ _⟩
+    route.buildSSA.run input = .ok ssa ∧ route.buildBIR.run ssa = .ok bir := by
+  rw [ssaRoute_eq, birRoute_eq]
+  exact ⟨buildSSA_eq_candidate (memory := input) (functions := lowered)
+    (except_eq_ok_get loweredRun loweredOk) ssaAccepted, except_eq_ok_get birRun birOk⟩
 
 def t0 : S := {start with block := ⟨3⟩}
 def t1 : S := start
@@ -344,25 +357,25 @@ def metadata : Interfaces.Memory low P :=
    mutableLocals := [(input.entry, List.map Prod.fst regs)]}
 def view : RegView low P := ⟨metadata, [(input.entry, [(⟨3⟩, []), (⟨0⟩, branchOps), (⟨1⟩, []), (⟨2⟩, [])])]⟩
 
-set_option maxHeartbeats 1000000 in
-def lowered := (Register.lowerFunctions input.storage input.functions).toOption.get (by decide +kernel)
-def candidate := Register.candidate input lowered
+private theorem view_ext {a b : RegView low P} (metadata : a.metaView = b.metaView)
+    (bodies : a.bodies = b.bodies) : a = b := by
+  cases a
+  cases b
+  cases metadata
+  cases bodies
+  rfl
 
-set_option maxHeartbeats 1000000 in
-theorem candidateOk : buildSSA input = .ok candidate := by
-  with_unfolding_all rfl
+private theorem candidateMetadata : (ssa.regView (language := L)).metaView = view.metaView := by
+  kernel_rfl
 
-set_option maxHeartbeats 2000000 in
+private theorem candidateBodies : (ssa.regView (language := L)).bodies = view.bodies := by
+  kernel_rfl
+
 theorem viewEq : actualView = view := by
-  have built : Concrete.BIR.Build.build ssa = .ok bir := registeredAccepts.2
-  have made : buildSSA input = .ok ssa := registeredAccepts.1
-  have same : ssa = candidate := Option.some.inj (congrArg Except.toOption (made.symm.trans candidateOk))
-  have first : actualView = ssa.regView (language := L) :=
-    (Concrete.BIR.Build.build_regView_eq built).symm
-  have second : ssa.regView (language := L) = candidate.regView (language := L) :=
-    congrArg (fun s => s.regView (language := L)) same
-  have last : candidate.regView (language := L) = view := by with_unfolding_all rfl
-  exact first.trans (second.trans last)
+  have same := Concrete.BIR.Build.build_regView_eq (language := L) (ssa := ssa) (bir := bir)
+    (except_eq_ok_get birRun birOk)
+  exact same.symm.trans (view_ext (a := ssa.regView (language := L)) (b := view)
+    candidateMetadata candidateBodies)
 
 set_option maxHeartbeats 2000000 in
 theorem t01 : view.Step (language := L) t0 t1 := by
@@ -407,11 +420,25 @@ private def guardArguments (ssa : Register.EarlySSA slice0 P) :
           (ty, match read with | .value value => some value.id | .literal _ => none))
       | _ => none
 
+private def retainedLoweredRun :=
+  Register.lowerFunctions retainedInput.storage retainedInput.functions
+
+private theorem retainedLoweredOk : retainedLoweredRun.toOption.isSome = true := by decide +kernel
+
+private def retainedSSA :=
+  Register.candidate retainedInput (retainedLoweredRun.toOption.get retainedLoweredOk)
+
+private theorem retainedAccepted : (buildSSA retainedInput).isOk = true := by decide +kernel
+
 set_option maxHeartbeats 2000000 in
 theorem retainedTokenCarried :
     (match route.buildSSA.run retainedInput with
     | .error _ => false
     | .ok ssa => (route.buildBIR.run ssa).isOk && guardArguments ssa == [[(u8, some 1), (token, some 0)]]) = true := by
+  have built : buildSSA retainedInput = .ok retainedSSA :=
+    buildSSA_eq_candidate (memory := retainedInput)
+      (except_eq_ok_get retainedLoweredRun retainedLoweredOk) retainedAccepted
+  rw [ssaRoute_eq, birRoute_eq, built]
   decide +kernel
 
 abbrev regExec := registerExecution (language := L) (lang := low) (profile := P)
