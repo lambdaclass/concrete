@@ -1,11 +1,12 @@
 import Concrete.Stages
+import Concrete.Premises
 import Concrete.Driver.Project
 import Concrete.Driver.Launcher
 
 open Concrete Concrete.Backend
 
 private def usage : String :=
-  "usage: concrete build SOURCE.con -o OUTPUT-DIRECTORY [--backend llvm|lcb] | concrete help"
+  "usage: concrete build SOURCE.con -o OUTPUT-DIRECTORY [--backend llvm|lcb] | concrete facts | concrete help"
 
 private def toolIO {α : Type} (operation : String) (action : IO α) : ExceptT Refusal IO α :=
   ExceptT.mk do
@@ -124,6 +125,8 @@ def main (args : List String) : IO UInt32 := do
   let result ← try
     match args with
       | ["help"] | ["--help"] => (writeOutput "stdout" IO.getStdout (usage.push '\n')).run
+      | ["facts"] =>
+        (writeOutput "stdout" IO.getStdout ("\n".intercalate Premises.trustedBaseLines ++ "\n")).run
       | ["build", source, "-o", dir] => (build source dir none).run
       | ["build", source, "-o", dir, "--backend", backend] =>
         if backend == "llvm" || backend == "lcb" then (build source dir (some backend)).run

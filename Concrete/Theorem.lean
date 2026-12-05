@@ -1,4 +1,5 @@
 import Concrete.Stages
+import Concrete.Driver.Launcher
 import Concrete.Backend.ProvisionalRuntime
 import Concrete.Backend.ProvisionalObservation
 import LeanCompilerBackend.Verified.BuildIdentity
@@ -391,7 +392,7 @@ def lcbPath : LCB.Target → LoweringPath
 
 /-- Tool slots distinguish invocations even when the same binary serves several roles. -/
 inductive ToolRole where
-  | llvmObject | runtimeLowering | bodyAssembler | runtimeAssembler | linker
+  | llvmComponentObject | llvmLauncherObject | runtimeLowering | bodyAssembler | runtimeAssembler | linker
   deriving DecidableEq, Repr
 
 structure ToolInvocation where
@@ -416,10 +417,11 @@ def pinnedLCBRevision : Option String :=
 def Profile.invocation (profile : Profile) (role : ToolRole) (pin : ToolInvocation) : Prop :=
   profile.tools.filter (·.role == role) = [pin]
 
-/-- Actual LLVM artifacts, from the full module input through the linked image. -/
+/-- Actual LLVM artifacts, in component then launcher order. -/
 structure LLVMBuild where
-  moduleBytes : ByteArray
-  objectBytes : ByteArray
+  modules : ByteArray × ByteArray
+  componentObject : ByteArray
+  launcherObject : ByteArray
   linkInputs : List ByteArray
   image : ByteArray
 
@@ -451,11 +453,13 @@ structure NativeTools where
 def LLVMHandoffs (profile : Profile) (tools : NativeTools) (resolve : ToolResolver)
     (bir : BIR.Program)
     (build : LLVMBuild) : Prop :=
-  build.moduleBytes = (LLVM.module bir).toUTF8 ∧
-  (∃ pin binary, profile.invocation .llvmObject pin ∧ resolve pin = some binary ∧
-    tools.llvmObject pin binary build.moduleBytes build.objectBytes) ∧
+  build.modules = Driver.Launcher.renderedBytes bir ∧
+  (∃ pin binary, profile.invocation .llvmComponentObject pin ∧ resolve pin = some binary ∧
+    tools.llvmObject pin binary build.modules.1 build.componentObject) ∧
+  (∃ pin binary, profile.invocation .llvmLauncherObject pin ∧ resolve pin = some binary ∧
+    tools.llvmObject pin binary build.modules.2 build.launcherObject) ∧
   (∃ pin binary, profile.invocation .linker pin ∧ resolve pin = some binary ∧
-    tools.link pin binary [build.objectBytes] build.linkInputs build.image)
+    tools.link pin binary [build.componentObject, build.launcherObject] build.linkInputs build.image)
 
 def LCBHandoffs (profile : Profile) (tools : NativeTools) (resolve : ToolResolver)
     (bir : BIR.Program)
@@ -514,8 +518,8 @@ intermediate views let linker, loader, runtime and trap rendering discharge dist
 Each view projects to the common observation at its boundary. -/
 structure NativeModels (Env : Type) (profile : Profile)
     (platform : TargetReference Env profile.target) where
-  llvmModule : Semantics ByteArray
-  llvmWellFormed : ByteArray → Prop
+  llvmModule : Semantics (ByteArray × ByteArray)
+  llvmWellFormed : ByteArray × ByteArray → Prop
   lcbBodyAssembly : Semantics (ByteArray × ByteArray)
   lcbAssembly : Semantics (ByteArray × ByteArray)
   objectOperands : Semantics (List ByteArray)
@@ -580,10 +584,10 @@ structure ImagePremises {Env : Type} {profile : Profile} {platform : TargetRefer
     (¬ ∃ run, platform.decodedProcess.diverges (image, env) run) →
     ∃ o, platform.decodedProcess.observes (image, env) o
 
-/-- The LLVM printer edge targets the complete module as written to the tool input. -/
+/-- The LLVM printer edge targets the exact component and launcher inputs. -/
 def LLVMEmissionContract {Env : Type} {profile : Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform) :
-    EdgeContract (TotalGraph (fun bir => (LLVM.module bir).toUTF8)) where
+    EdgeContract (TotalGraph Driver.Launcher.renderedBytes) where
   kind := .namedPremise "LLVM printer"
   inputInvariant := BIR.WF
   outputInvariant := n.llvmWellFormed
@@ -592,11 +596,11 @@ def LLVMEmissionContract {Env : Type} {profile : Profile}
 /-- LLVM's unverified printer and toolchain premises for this exact artifact. -/
 structure LLVMPremises {Env : Type} {profile : Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform) (bir : BIR.Program) (build : LLVMBuild) : Prop where
-  printer : (LLVMEmissionContract n).outputInvariant build.moduleBytes ∧
-    (LLVMEmissionContract n).correspondence bir build.moduleBytes
-  toolchain : n.llvmWellFormed build.moduleBytes →
-    Refines n.llvmModule n.objectOperands build.moduleBytes [build.objectBytes]
-  resolveLinkInputs : Refines n.objectOperands n.objects [build.objectBytes] build.linkInputs
+  printer : (LLVMEmissionContract n).outputInvariant build.modules ∧
+    (LLVMEmissionContract n).correspondence bir build.modules
+  toolchain : n.llvmWellFormed build.modules →
+    Refines n.llvmModule n.objectOperands build.modules [build.componentObject, build.launcherObject]
+  resolveLinkInputs : Refines n.objectOperands n.objects [build.componentObject, build.launcherObject] build.linkInputs
   image : ImagePremises n build.linkInputs build.image
 
 /-- LCB's residual native premises for this exact artifact. The adapter has its own proof
@@ -1287,7 +1291,7 @@ process observations projected from the two BIR runs, still agree. -/
 example : ∃ a b,
     Stages.unchecked (overflowInput "// x") = .ok a ∧
     Stages.unchecked (overflowInput "// longer") = .ok b ∧
-    a.sites ≠ b.sites ∧ LLVM.module a = LLVM.module b ∧
+    a.sites ≠ b.sites ∧ Driver.Launcher.renderedBytes a = Driver.Launcher.renderedBytes b ∧
     birObservation a.sites (BIR.run a 2) = some (overflowObservation "src/a.con") ∧
     birObservation b.sites (BIR.run b 2) = some (overflowObservation "src/a.con") :=
   ⟨trapBIR, trapBIRLonger, trapUnchecked, trapLongerUnchecked, by decide, rfl, rfl, rfl⟩
@@ -1304,7 +1308,10 @@ example : ¬ SameInfiniteTrace (E := Event) (fun _ => []) (fun _ => [ProcessEven
     cases impossible
 
 private def samplePin : ToolInvocation :=
-  ⟨.llvmObject, "test-clang", "pinned", ["-c", "llvm.ll", "-o", "llvm.o"]⟩
+  ⟨.llvmComponentObject, "test-clang", "pinned", ["-c", "component.ll", "-o", "component.o"]⟩
+
+private def launcherPin : ToolInvocation :=
+  ⟨.llvmLauncherObject, "test-clang", "pinned", ["-c", "launcher.ll", "-o", "launcher.o"]⟩
 
 private def runtimePin : ToolInvocation :=
   ⟨.runtimeLowering, "test-qbe", "pinned", ["-o", "rt.s", "rt.ssa"]⟩
@@ -1319,18 +1326,18 @@ private def linkerPin : ToolInvocation :=
   ⟨.linker, "test-ld", "pinned", ["-o", "image"]⟩
 
 def sampleProfile : Profile :=
-  ⟨.aarch64Macos, 64, 4096, [samplePin, runtimePin, bodyAssemblerPin, runtimeAssemblerPin, linkerPin]⟩
+  ⟨.aarch64Macos, 64, 4096, [samplePin, launcherPin, runtimePin, bodyAssemblerPin, runtimeAssemblerPin, linkerPin]⟩
 
-example : sampleProfile.invocation .llvmObject samplePin := by rfl
+example : sampleProfile.invocation .llvmComponentObject samplePin := by rfl
 
-example : ¬ sampleProfile.invocation .llvmObject { samplePin with arguments := ["-S"] } := by
+example : ¬ sampleProfile.invocation .llvmComponentObject { samplePin with arguments := ["-S"] } := by
   unfold Profile.invocation
   decide
 
 def testResolve : ToolResolver := fun pin => some pin.tool.toUTF8
 
 def testTools : NativeTools where
-  llvmObject p binary _ _ := binary = p.tool.toUTF8 ∧ p = samplePin
+  llvmObject p binary _ _ := binary = p.tool.toUTF8 ∧ (p = samplePin ∨ p = launcherPin)
   runtimeLowering p binary input output :=
     binary = p.tool.toUTF8 ∧ p = runtimePin ∧ output = input
   assemble p binary _ output := binary = p.tool.toUTF8 ∧
@@ -1446,7 +1453,7 @@ def testRegistry : NativeReferenceRegistry :=
 proofs below check those bytes against the actual printer and runtime inputs. -/
 def testNative : NativeModels Unit sampleProfile testReference where
   llvmModule := instant fun bytes =>
-    trapBytecodeObservation (if bytes.data[0]? = some 10 then answerImage else trapImage)
+    trapBytecodeObservation (if bytes.1.data[0]? = some 10 then answerImage else trapImage)
   llvmWellFormed _ := True
   lcbBodyAssembly := instant fun (_, runtime) =>
     trapBytecodeObservation (if runtime.data[6]? = some 98 then answerImage else trapImage)
@@ -1486,11 +1493,11 @@ private theorem testImagePremises (image : ByteArray) (rest : List ByteArray) :
   liveness env _ _ _ := ⟨_, instantObserves _ (image, env)⟩
 
 def testLLVMBuild (bir : BIR.Program) (image : ByteArray) : LLVMBuild :=
-  ⟨(LLVM.module bir).toUTF8, image, [image], image⟩
+  ⟨Driver.Launcher.renderedBytes bir, image, ByteArray.empty, [image, ByteArray.empty], image⟩
 
 private theorem testLLVMPremises (bir : BIR.Program) (image : ByteArray)
     (route : trapBytecodeObservation
-      (if (LLVM.module bir).toUTF8.data[0]? = some 10 then answerImage else trapImage) =
+      (if (LLVM.print bir).toUTF8.data[0]? = some 10 then answerImage else trapImage) =
       trapBytecodeObservation image)
     (h : birSemantics.observes bir (trapBytecodeObservation image)) :
     LLVMPremises testNative bir (testLLVMBuild bir image) where
@@ -1573,7 +1580,8 @@ private theorem testLCBPremises (bir : BIR.Program) (image : ByteArray) (assembl
 
 theorem testLLVMHandoffs (bir : BIR.Program) (image : ByteArray) :
     LLVMHandoffs sampleProfile testTools testResolve bir (testLLVMBuild bir image) :=
-  ⟨rfl, ⟨samplePin, _, rfl, rfl, rfl, rfl⟩, ⟨linkerPin, _, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
+  ⟨rfl, ⟨samplePin, _, rfl, rfl, rfl, .inl rfl⟩,
+    ⟨launcherPin, _, rfl, rfl, rfl, .inr rfl⟩, ⟨linkerPin, _, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
 
 private theorem assembleMacOS {f : Source.Function} {stack : StackMIR.Function}
     {asm : TypedA64.Function} (jobOK : validateJob (LCB.job f) = .ok ())
@@ -1677,21 +1685,21 @@ private theorem trapBIRAssembly : ∃ text, LCB.assemble .aarch64Macos (testLCBB
     decide +kernel
 
 private theorem firstLLVMByte (bir : BIR.Program) (first : String) (rest : List String)
-    (pieces : ((LLVM.moduleItems bir).flatMap LLVM.Item.pieces).map LLVM.Piece.render = first :: rest)
+    (pieces : ((LLVM.body bir).flatMap LLVM.Item.pieces).map LLVM.Piece.render = first :: rest)
     (nonempty : 0 < first.toUTF8.data.size) :
-    (LLVM.module bir).toUTF8.data[0]? = first.toUTF8.data[0]? := by
-  unfold LLVM.module LLVM.render LLVM.renderPieces
+    (LLVM.print bir).toUTF8.data[0]? = first.toUTF8.data[0]? := by
+  unfold LLVM.print LLVM.render LLVM.renderPieces
   rw [pieces, String.join_cons]
   change (first.toUTF8 ++ (String.join rest).toUTF8).data[0]? = _
   rw [ByteArray.data_append, Array.getElem?_append_left nonempty]
 
 private theorem testLLVMAnswerMarker :
-    (LLVM.module answerBIR).toUTF8.data[0]? = some 10 :=
+    (LLVM.print answerBIR).toUTF8.data[0]? = some 10 :=
   firstLLVMByte answerBIR "\n" _ rfl (by decide)
 
 private theorem testLLVMTrapMarker :
-    (LLVM.module trapBIR).toUTF8.data[0]? ≠ some 10 := by
-  have byte : (LLVM.module trapBIR).toUTF8.data[0]? = some 100 :=
+    (LLVM.print trapBIR).toUTF8.data[0]? ≠ some 10 := by
+  have byte : (LLVM.print trapBIR).toUTF8.data[0]? = some 100 :=
     firstLLVMByte trapBIR "declare " _ rfl (by decide)
   exact fun h => (by decide : (some 100 : Option UInt8) ≠ some 10) (byte.symm.trans h)
 

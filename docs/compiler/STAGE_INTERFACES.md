@@ -363,18 +363,79 @@ The planned `StateWF` is an invariant of the physical Memory step. MIR's logical
 The guarded `registeredLCBEndToEnd` theorem takes only validation, readiness and a successful run.
 `Stage.Sound` includes the named behavior-preservation obligations on the
 exact successful invocations, separately from structural checks and refusals.
-The trusted base for the frozen interfaces contains the following obligations.
+### Slice 0 trusted base
 
-| Premise | Scope |
-| --- | --- |
-| `P_print` | If the originating BIR program is `ProgramSafe`, behaviors of the exact rendered bytes of both LLVM modules (component and launcher) under the fixed opaque `llvmBehaviors` interpretation refine it. |
+`Concrete.Premises.all` supplies both this table and `concrete facts`.
+`P_source_core` tracks the registered behavioral refinement still due under R-0745.
+The existing scalar preparation theorem preserves the returned value and first trap.
+The registered pipeline still takes Core as the starting point for execution.
+`P_memory_ssa` names the behavioral conjunct of `BuildsSSA`. The structural proof
+and validator establish separate obligations. The intra-IR pipelines compose
+certified passes through `foldPasses_validated_iff`, which requires validation of
+each supplied pass. The MIR-to-Memory theorem admits a resource-exhausted outcome,
+with strict refinement available from `LowersMemory.refines_of_bound` given an
+exhaustion-free execution guarantee.
 
-The revised D5 asks for a reachable whole-program witness and a rejected
-wrong-compiler mutant on each verified edge. Existing edge proofs count toward
-that requirement. Trusted edges are exempt. Any control on the LLVM behavior
-claim is necessarily conditional on `P_print` and the opaque `llvmBehaviors`
-interpretation. Native-image and launch assumptions remain at the production
-theorem boundary.
+| Premise | Trust class | Lean boundary | Retired by |
+|---|---|---|---|
+| `P_source_core` | implementation | Concrete.Interfaces.registry (elaborator); Concrete.Admission.prepareParsed_preservesLocated | R-0745 |
+| `P_memory_ssa` | implementation | Concrete.Premises.P_memory_ssa; Concrete.Interfaces.BuildsSSA | R-0743 step 6 |
+| `P_print` | implementation | Concrete.Interfaces.P_print; Concrete.ImageTheorem.LLVMPremises.printer | Continuing LLVM premise |
+| `P_toolchain[llvm]` | toolchain | Concrete.ImageTheorem.LLVMPremises.toolchain | Continuing LLVM premise |
+| `P_lcb_native` | toolchain | Concrete.ImageTheorem.LCBPremises.nativeLowering | LP0 / R-0505 |
+| `P_lcb_compatibility` | toolchain | Concrete.ImageTheorem.LCBPremises.compatibilityLowering | Continuing Linux compatibility premise |
+| `P_lcb_runtime_lowering` | toolchain | Concrete.ImageTheorem.LCBPremises.runtimeLowering | R-0621 |
+| `P_assembler` | toolchain | Concrete.ImageTheorem.LCBPremises.assembler | R-0517 / R-0505 |
+| `P_link_inputs` | toolchain | Concrete.ImageTheorem.LLVMPremises.resolveLinkInputs; Concrete.ImageTheorem.LCBPremises.resolveLinkInputs | R-0517 / R-0505 |
+| `P_linker` | toolchain | Concrete.ImageTheorem.ImagePremises.linker | R-0517 / R-0505 |
+| `P_loader` | environment | Concrete.ImageTheorem.ImagePremises.loader | R-0505 |
+| `P_image_decode` | implementation | Concrete.ImageTheorem.ImagePremises.decoder, decodedExecution, decodedLiveness | R-0505 |
+| `P_rt` | implementation | Concrete.ImageTheorem.ImagePremises.runtimeSafety, runtime | R-0621 |
+| `P_trap_site` | implementation | Concrete.ImageTheorem.ImagePremises.trapRenderingSafety, trapRendering | R-0621 |
+| `P_image_stack` | environment | Concrete.ImageTheorem.LaunchReady | R-0505 |
+| `P_launch` | environment | Concrete.ImageTheorem.LaunchReady | Continuing environment premise |
+| `P_live` | environment | Concrete.ImageTheorem.RunReady; Concrete.ImageTheorem.ImagePremises.liveness | Continuing environment premise |
+| `P_stderr_exit` | environment | Concrete.ImageTheorem.RunReady | Continuing environment premise |
+| `P_isa` | environment | Concrete.ImageTheorem.TargetReference.machine | R-0746 |
+| `P_lean_kernel` | implementation | Lean kernel; Concrete.Premises.report records theorem axiom closure | Continuing proof-checking trust |
+| `P_lean_compiler` | toolchain | Concrete.Premises.all (execution assumption) | R-0521 / R-0552 (artifact correspondence) |
+| `P_lean_runtime` | environment | Concrete.Premises.all (execution assumption) | R-0521 / R-0552 (artifact correspondence) |
+
+The production platform reference registry is empty. The image proposition
+requires a registered reference and joint non-vacuity witnesses for that profile,
+policy, models and tools (LP0 / R-0505). The Lean kernel, Lean compiler, and Lean
+runtime assumptions apply to checking proofs and executing the distributed tool.
+Per-compilation correspondence evidence can reduce execution trust for the
+artifacts it binds.
+
+The LLVM image handoff and certificate bind both rendered modules, both pinned
+object compilation invocations, and the ordered linker operands. The frozen
+`Interfaces.P_print` uses `LLVMInput.packageBytes` and its fixed opaque
+`llvmBehaviors` interpretation. The scalar image model uses
+`ImageTheorem.LLVMPremises.printer` over the pair emitted by `Driver.Launcher`.
+LLVM remains an unproven backend.
+
+### Composition after R-0743 steps 6 and 7
+
+Instantiate the refinement theorems on values from the same successful
+`Registry.pipeline` run. At the shared Memory state `q` and observation `o`,
+the finite-result arm of `BuildsSSA` yields
+`(Memory.Execution (language := language)).result memory q o`.
+Use `Concrete.Interfaces.Memory.result_cases` to obtain `memory.MatchingResult q o`
+or `o = .resourceExhausted`. For the exhaustion-free claim, derive
+`¬ (SSA.Execution (language := language)).observes ssa .resourceExhausted`
+for the selected execution from the profile's resource guarantees. The shared
+observation `o` then excludes the exhaustion case. If the claim allows
+exhaustion, carry that case explicitly as in `LowersMemory.result_or_exhausted`.
+Feed the ordinary result and the same reachability witness into the finite-result
+arm of `LowersMemory`. Preserve equality of traces
+and compose its divergence arm with the SSA divergence arm. Derive the
+intermediate `ProgramSafe` required by the next refinement from the preceding
+stage and its execution invariants. Use the Step 7 SSA-to-BIR and BIR-to-backend
+results on the same registered output, including trap origins and divergence.
+Once R-0745 supplies the source edge, the composition can start at the original
+source semantics. Keep the named LLVM and native-image obligations at the
+corresponding target boundaries.
 
 ## Writer ownership
 

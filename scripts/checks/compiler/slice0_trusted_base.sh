@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # Slice-0 trusted-base golden (PROVISIONAL, Concrete/README.md gate 9). The trusted base, printed
-# by scripts/checks/compiler/slice0_trusted_base.lean (until `concrete facts` exists): the premise registry
+# by scripts/checks/compiler/slice0_trusted_base.lean: the premise registry
 # Concrete/Premises.lean (the one list of open premises), each headline theorem's axioms and each
 # axiom's type, followed by the Lean toolchain and every Lake pin, must equal
 # tests/golden/slice0_trusted_base.txt byte for byte. A premise added, removed or reworded (id,
 # trust class, what retires it, statement), a headline theorem gaining an axiom (sorryAx
 # included), an axiom restated, or a toolchain or pin change fails until the golden is updated.
-# The README's open-premise table is a generated view: it must equal the registry's rendering
+# The stage-interface trusted-base table is a generated view: it must equal the registry's rendering
 # (scripts/checks/compiler/slice0_premise_table.lean).
 #
 # Controls: the comparison must reject the golden with a premise line removed, reworded, or with an
 # extra axiom; the printer must fail on a Lean file that prints and then errors; the report must
 # list a theorem's own axiom with its type (a control file declaring one); the table check must
-# reject a drifted table.
+# reject a drifted table. The public facts command must print the same open trust boundaries.
 #
 # usage: slice0_trusted_base.sh [update]. Run inside the nix devshell, from the repository root;
 # `update` rewrites the golden (review the diff before committing it).
@@ -64,23 +64,38 @@ else
   fail=1
 fi
 
-# The README's open-premise table: the rows after its header and separator, up to the first line
-# that is not a row; fails when the table is missing.
-readme_rows() {
-  awk '/^\*\*The open premises for slice 0\*\*/{h=1; next}
-       h==1 && /^\| Premise \| Trust class \| Retired by \|$/{h=2; next}
-       h==2 && /^\|---\|---\|---\|$/{h=3; next}
-       h==3 && /^\|/{print; n++; next}
-       h==3{exit}
+# The stage-interface table must match the Lean registry's generated projection.
+table_rows() {
+  awk '/^\| Premise \| Trust class \| Lean boundary \| Retired by \|$/{h=1; next}
+       h==1 && /^\|---\|---\|---\|---\|$/{h=2; next}
+       h==2 && /^\|/{print; n++; next}
+       h==2{exit}
        END{if (n == 0) exit 1}' "$1"
 }
+stage_interfaces=docs/compiler/STAGE_INTERFACES.md
+if ! print_lean scripts/checks/compiler/stage_coverage.lean "$work/coverage"; then
+  echo "FAIL checking registry stage coverage"; fail=1
+else
+  cat "$work/coverage"
+fi
 if ! print_lean scripts/checks/compiler/slice0_premise_table.lean "$work/rows"; then
   echo "FAIL printing the registry's table rows"; fail=1
-elif readme_rows Concrete/README.md >"$work/readme_rows" && cmp -s "$work/rows" "$work/readme_rows"; then
-  echo "ok   README's open-premise table equals the registry"
+elif table_rows "$stage_interfaces" >"$work/doc_rows" && cmp -s "$work/rows" "$work/doc_rows"; then
+  echo "ok   stage-interface trusted-base table equals the registry"
 else
-  echo "FAIL README's open-premise table differs from the registry (Concrete/Premises.lean):"
-  diff "$work/readme_rows" "$work/rows" | head -c 20000 || true
+  echo "FAIL stage-interface trusted-base table differs from the registry:"
+  diff "$work/doc_rows" "$work/rows" | head -c 20000 || true
+  fail=1
+fi
+
+# The public command and the golden must expose the same registry entries.
+sed '/^theorem /,$d' "$work/current.lean" >"$work/facts.expected"
+if bounded_run -i /dev/null 120 -- "${capped[@]}" lake env lean --run Main.lean facts >"$work/facts" &&
+   cmp -s "$work/facts.expected" "$work/facts"; then
+  echo "ok   concrete facts reports the Lean trusted base"
+else
+  echo "FAIL concrete facts differs from the Lean trusted base"
+  diff "$work/facts.expected" "$work/facts" | head -c 20000 || true
   fail=1
 fi
 
@@ -114,8 +129,8 @@ if print_lean "$work/ctl/axiom.lean" "$work/ctl/axiom.out" &&
   echo "ok   control: the report lists a theorem's axiom with its type"
 else echo "FAIL control: the report misses a theorem's axiom: $(head -c 2000 "$work/ctl/axiom.out" 2>/dev/null)"; fail=1; fi
 
-sed 's/^| P_rt | implementation | /| P_rt | toolchain | /' Concrete/README.md >"$work/ctl/readme"
-if readme_rows "$work/ctl/readme" >"$work/ctl/rows" && cmp -s "$work/rows" "$work/ctl/rows"; then
+sed 's/^| `P_rt` | implementation | /| `P_rt` | toolchain | /' "$stage_interfaces" >"$work/ctl/table"
+if table_rows "$work/ctl/table" >"$work/ctl/rows" && cmp -s "$work/rows" "$work/ctl/rows"; then
   echo "FAIL control: the table check accepts a drifted table"; fail=1
 else echo "ok   control: the table check rejects a drifted table"; fi
 

@@ -1680,6 +1680,7 @@ Concrete.Core.LowerMIR.lowerWith_observes_iff	Quot.sound propext
 Concrete.Core.LowerMIR.lowerWith_residualCoverage	Quot.sound propext	+2 simp auxiliaries
 Concrete.Core.LowerMIR.lowerWith_spec	Quot.sound propext
 Concrete.Core.LowerMIR.validDischarges_nil_of_uncheckedWF	Quot.sound propext
+Concrete.Driver.Launcher.prepareLLVM_bytes	Classical.choice Quot.sound propext
 Concrete.Driver.Project.Coverage.mk.inj	
 Concrete.Driver.Project.Coverage.mk.injEq	propext
 Concrete.Driver.Project.Coverage.mk.sizeOf_spec	
@@ -1864,7 +1865,8 @@ Concrete.ImageTheorem.ToolInvocation.mk.injEq	propext
 Concrete.ImageTheorem.ToolInvocation.mk.sizeOf_spec	
 Concrete.ImageTheorem.ToolRole.bodyAssembler.sizeOf_spec	
 Concrete.ImageTheorem.ToolRole.linker.sizeOf_spec	
-Concrete.ImageTheorem.ToolRole.llvmObject.sizeOf_spec	
+Concrete.ImageTheorem.ToolRole.llvmComponentObject.sizeOf_spec	
+Concrete.ImageTheorem.ToolRole.llvmLauncherObject.sizeOf_spec	
 Concrete.ImageTheorem.ToolRole.ofNat_ctorIdx	
 Concrete.ImageTheorem.ToolRole.runtimeAssembler.sizeOf_spec	
 Concrete.ImageTheorem.ToolRole.runtimeLowering.sizeOf_spec	
@@ -5101,20 +5103,6 @@ Concrete.Memory.walkEntries.match_1.congr_eq_2
 Concrete.Memory.walkEntries_closed	Quot.sound propext
 Concrete.Memory.walkEntries_invariant	Quot.sound propext
 Concrete.Memory.write_refused_under_loan	Quot.sound propext
-Concrete.Native.BackendModel.mk.inj	
-Concrete.Native.BackendModel.mk.injEq	propext
-Concrete.Native.BackendModel.mk.sizeOf_spec	
-Concrete.Native.LLVMPremises.print	Classical.choice Quot.sound propext
-Concrete.Native.Premises.launch	Classical.choice Quot.sound propext
-Concrete.Native.Premises.live	Classical.choice Quot.sound propext
-Concrete.Native.Premises.runtime	Classical.choice Quot.sound propext
-Concrete.Native.Premises.toolchain	Classical.choice Quot.sound propext
-Concrete.Native.Premises.trapSite	Classical.choice Quot.sound propext
-Concrete.Native.World.mk.inj	
-Concrete.Native.World.mk.injEq	propext
-Concrete.Native.World.mk.sizeOf_spec	
-Concrete.Native.lcb_emit_correct	Classical.choice Quot.sound propext
-Concrete.Native.observed_behaviour	Classical.choice Quot.sound propext
 Concrete.Origins.appendTrap.eq_1	
 Concrete.Origins.appendTrap_binds	Quot.sound propext
 Concrete.Origins.appendTrap_preserves_lookup	Classical.choice Quot.sound propext
@@ -5182,6 +5170,9 @@ Concrete.Parse.parserEngine_run_error_of_wf	Quot.sound propext
 Concrete.Premises.Premise.mk.inj	
 Concrete.Premises.Premise.mk.injEq	propext
 Concrete.Premises.Premise.mk.sizeOf_spec	
+Concrete.Premises.StageCoverage.mk.inj	
+Concrete.Premises.StageCoverage.mk.injEq	propext
+Concrete.Premises.StageCoverage.mk.sizeOf_spec	
 Concrete.Premises.Trust.environment.sizeOf_spec	
 Concrete.Premises.Trust.implementation.sizeOf_spec	
 Concrete.Premises.Trust.ofNat_ctorIdx	

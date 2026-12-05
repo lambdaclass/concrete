@@ -56,11 +56,13 @@ structure EvidenceNode where
   evidence : EdgeEvidence
   dependencies : List Nat
 
-/-- LLVM evidence refers to the full input module, including its runtime, never just the body. -/
+/-- LLVM evidence binds both tool inputs and their respective objects. -/
 structure LLVMInputs where
-  llvmModule : Digest .llvmModule
+  componentModule : Digest .llvmModule
+  launcherModule : Digest .llvmModule
   checkedCorrespondence : Digest .evidence
-  objectFile : Digest .objectFile
+  componentObject : Digest .objectFile
+  launcherObject : Digest .objectFile
 
 /-- LCB evidence refers to the actual in-process input and profile job, plus the precise
 runtime, site table, assembly and object inputs used by downstream tools. -/
@@ -225,8 +227,10 @@ def ToolPinsMatch (codec : Codec) (ctx : ReplayContext) (c : PreLinkCertificate)
 
 def InputsMatch (codec : Codec) : BackendInputs → ExactBuild → Prop
   | .llvm input, .llvm b =>
-    input.llvmModule = codec.hash .llvmModule b.moduleBytes ∧
-    input.objectFile = codec.hash .objectFile b.objectBytes
+    input.componentModule = codec.hash .llvmModule b.modules.1 ∧
+    input.launcherModule = codec.hash .llvmModule b.modules.2 ∧
+    input.componentObject = codec.hash .objectFile b.componentObject ∧
+    input.launcherObject = codec.hash .objectFile b.launcherObject
   | .lcb input, .lcb b =>
     input.revision = b.revision ∧ input.compilerIdentity = b.compilerIdentity ∧
     input.function = codec.hash .lcbFunction (codec.lcbFunction b.source) ∧
@@ -266,7 +270,7 @@ def BackendEvidence (codec : Codec) (bir : Concrete.BIR.Program) (c : PreLinkCer
     ExactBuild → Prop
   | .llvm b => ∃ i, c.inputs = .llvm i ∧
     HasEvidence c.evidenceGraph .llvmPrint (.kernelChecked i.checkedCorrespondence) ∧
-    Checked codec i.checkedCorrespondence (b.moduleBytes = (Concrete.Backend.LLVM.module bir).toUTF8)
+    Checked codec i.checkedCorrespondence (b.modules = Concrete.Driver.Launcher.renderedBytes bir)
   | .lcb b => ∃ i, c.inputs = .lcb i ∧
     HasEvidence c.evidenceGraph .lcbAdapter (.kernelChecked i.checkedAdapter) ∧
     Checked codec i.checkedAdapter (Concrete.Backend.LCB.emit bir = .ok (b.source, b.sites)) ∧
@@ -600,7 +604,7 @@ private def testPreLink (image : ByteArray) : PreLinkCertificate :=
   let b := testLLVMBuild answerOutput.bir image
   ⟨1, ⟨⟨answerInput.source⟩, ⟨testContext.compiler⟩, ⟨testContext.spec⟩, answerInput.path⟩,
     sampleProfile, .llvm, ⟨testCodec.bir answerOutput.bir⟩,
-    .llvm ⟨⟨b.moduleBytes⟩, testEvidence, ⟨b.objectBytes⟩⟩,
+    .llvm ⟨⟨b.modules.1⟩, ⟨b.modules.2⟩, testEvidence, ⟨b.componentObject⟩, ⟨b.launcherObject⟩⟩,
     b.linkInputs.map (testCodec.hash .linkInput),
     sampleProfile.tools.map (fun pin => ⟨pin, ⟨pin.tool.toUTF8⟩⟩),
     [⟨0, .frontend, .kernelChecked testEvidence, []⟩,
@@ -611,7 +615,7 @@ private def testPreLink (image : ByteArray) : PreLinkCertificate :=
 private theorem testPreLinkValid (image : ByteArray) : PreLinkValid testCodec testContext testTools
     answerInput answerOutput (testBuild image) (testPreLink image) := by
   with_unfolding_all
-    refine ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ⟨rfl, rfl⟩, rfl, ⟨rfl, ?_⟩, rfl,
+    refine ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ⟨rfl, ?_⟩, rfl,
       ?_, ⟨testEvidence, ⟨_, List.Mem.head _, rfl, rfl⟩, answerFrontend, trivial⟩,
       ⟨testEvidence, ⟨_, List.Mem.tail _ (List.Mem.head _), rfl, rfl⟩,
         ⟨answerHandoffs, ?_, SSA.lower_wf answerHandoffs.2.2.2.2.2, answerOrigins⟩, trivial⟩,
@@ -650,8 +654,8 @@ example : ¬ PreLinkValid testCodec substitutedContext testTools
   obtain ⟨_, ⟨pin, binary, _, resolved, attested, invocation⟩, _⟩ := handoffs
   have sameBinary : substitutedBinary = pin.tool.toUTF8 :=
     (Option.some.inj resolved).trans attested
-  rw [invocation] at sameBinary
-  exact (by decide : substitutedBinary ≠ "test-clang".toUTF8) sameBinary
+  rcases invocation with rfl | rfl <;>
+    exact (by decide : substitutedBinary ≠ "test-clang".toUTF8) sameBinary
 
 private def testNoteFormat (linked : ByteArray) : NoteFormat where
   read exe note := exe = (note.map (linked ++ ·)).getD linked

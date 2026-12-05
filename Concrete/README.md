@@ -144,7 +144,7 @@ The adapter's output is handed to LCB **in process**, as the value: on `aarch64-
 
 Two refactors make layers 2–4 tractable, and both are done: `runBlock` names blocks by index (as LCB's state does), and the numbering is a closed function of position (`blockBase`, `instBase`, `regId`), which LCB's canonical-form check accepts for every example.
 
-LCB's own lowering, assembler and linker are LCB's named trust boundaries, carried as `P_toolchain[lcb]` until LCB's preservation theorem covers the slice-0 domain.
+LCB lowering, runtime lowering, assembly and linking have distinct entries in the [trusted base](../docs/compiler/STAGE_INTERFACES.md#slice-0-trusted-base).
 
 LCB is a pinned lake dependency (`require` with an exact rev, LCB's upstream lock recorded). Concrete builds it as a Lake dependency with Lean v4.35.0 and no Mathlib. The pinned upstream revision declares v4.34.1 for standalone builds; its sources also build under Concrete’s v4.35.0 toolchain.
 
@@ -212,113 +212,12 @@ Scalar Core, MIR and Memory are compared on outcomes. BIR's `behaviour` distingu
 
 ## Premises and target profile
 
-The live definitions in `Concrete/Premises.lean` are `FrontendPremises.parse_discharged` and, under `Concrete.Native`, `BackendModel`, `LLVMPremises`, `World` and `Premises`. The original Slice 0 design sketch below uses earlier names. The current theorems are `Native.lcb_emit_correct` and `Native.observed_behaviour`.
-
-```lean
-/-- The target profile: the pinned triple, the toolchain store paths, the stack budget, and
-    `maxSlots`, the largest BIR frame the profile vouches for under that budget. `compile` refuses
-    a program whose frame exceeds `maxSlots` ("unsupported: exceeds the profile's frame bound").
-    An LCB artifact also requires `Stages.prepareLCB` to pass the LCB admission profile. -/
-structure TargetProfile where
-  triple : String; toolchain : String; stackBytes : Nat; maxSlots : Nat
-
-/-- What the body function produces: a 32-bit result word, or divergence. -/
-inductive BodyResult | returns (w : BitVec 32) | diverges | stuck
-
-/-- The encoding, parameterized by the program's trap-site table `tbl` (one definition, shared by
-    both backends and the runtime). `exited c` (c < 256) ↦ c; a trap at site index i ↦ 256 + i.
-    `tbl` is emitted by Runtime.lean and maps i to (kind, `SiteId`, span); i < tbl.size < 2^31 − 256.
-    `decode tbl` maps a word below 256 to `exited`, a word 256 + i with i < tbl.size to
-    `trapped (tbl.kind i)`, and every other word to `stuck` (invalid). Proved: `decode_encode` for
-    every encodable behaviour, and `emit_encodes`: the body of a WF BIR returns only valid words. -/
-def encode (tbl : SiteTable) : BIR.Outcome → Option (BitVec 32) := ...
-def decode (tbl : SiteTable) : BitVec 32 → Behaviour := ...
-def BodyResult.behaviour (tbl : SiteTable) : BodyResult → Behaviour
-  | .returns w => decode tbl w | .diverges => .diverges | .stuck => .stuck
--- Everywhere below, `r.behaviour` abbreviates `r.behaviour b.sites` for the BIR `b` concerned.
-
-/-- A backend: the Lean function from BIR to the body text a native toolchain consumes, or its
-    refusal (then no artifact exists), and what that text means as a `BodyResult`. For LCB,
-    `Means` is DEFINED from LCB's imported semantics, so the emit obligation is a theorem
-    (`emit_correct`). For LLVM it is a parameter (a premise). -/
-structure Backend where
-  Text : Type
-  emit : BIR.Program → Except Refusal Text
-  Means : Text → BodyResult → Prop
-
-/-- `LLVM.module` emits the complete module, including runtime and site table.
-    Signed and unsigned types of equal width share a type spelling.
-    `P_print` is the premise about the meaning of the exact emitted text. -/
-def llvm (M : String → BodyResult → Prop) : Backend := ⟨String, fun b => .ok (LLVM.module b), M⟩
-/-- LCB emits the adapted body paired with its site table for decoding the result. -/
-def lcb : Backend := ⟨LCB.Source.Function × SiteTable, LCB.emit,
-  fun (f, _) r => LCB.bodyResult f r⟩
-/-- From LCB's own source semantics (`LeanCompilerBackend.Verified.Source`, imported, never
-    restated), with no arguments: `returns w` iff `Source.HasBehavior f #[] (.returned (.word w))`,
-    `diverges` iff `Source.HasBehavior f #[] .diverges`, and `stuck` otherwise. "Otherwise" covers
-    an `initial` fault, a `.long` return and a stuck fault. It is covered by the digest gate. -/
-def LCB.bodyResult (f : LCB.Source.Function) (r : BodyResult) : Prop := ...
-
-/-- The native world for one backend, a parameter so its consistency is witnessable. -/
-structure Native (B : Backend) where
-  Image : Type
-  Built : TargetProfile → B.Text → Image → Prop        -- image: body + runtime entry, pinned toolchain
-  BodyRuns : TargetProfile → Image → BodyResult → Prop -- what the linked body returns in a launch
-  Runs : TargetProfile → Image → Behaviour → Prop      -- the whole launch's behaviour
-
-/-- `Behaviour` gains the native-only `refused` (startup refusal, status 125) and `killed`.
-    No model program has either: slice 0 has no grants. An ADMITTED launch (`T`) excludes
-    signals, ptrace and rlimits below `stackBytes`, and requires fd 2 to be open, writable and
-    not to block forever. -/
-structure NativePremises (B : Backend) (N : Native B) (T : TargetProfile) : Prop where
-  /-- emit (implementation): an emitted body text means at most the BIR behaviour, encoded.
-      LLVM: premise P_print. LCB: filled by `emit_correct` (no premise). -/
-  emit : ∀ b, b.WF → ∀ t r, B.emit b = .ok t → B.Means t r → r.behaviour = BIR.behaviour b
-  /-- P_toolchain[B] (toolchain): every result the linked body produces is one its text means.
-      LCB: LCB's own importer, lowering, assembler and linker, i.e. its named trust boundaries
-      (`docs/SEMANTICS.md`, "Target and environment assumptions"). -/
-  toolchain : ∀ b t img r, b.WF → B.emit b = .ok t → N.Built T t img → N.BodyRuns T img r → B.Means t r
-  /-- P_rt (implementation): relate the observed behaviour to the decoded body result. -/
-  rt : ∀ b t img β, b.WF → B.emit b = .ok t → N.Built T t img → N.Runs T img β → β ≠ .killed →
-    ∃ r, N.BodyRuns T img r ∧ β = r.behaviour
-  /-- P_launch (environment, resources): exclude a killed launch within the frame bound. -/
-  launch : ∀ b t img β, b.WF → b.frameSlots ≤ T.maxSlots →
-    B.emit b = .ok t → N.Built T t img → N.Runs T img β → β ≠ .killed
-  /-- P_live (environment): an admitted launch happens and has a behaviour (maximal: a run that
-      never ends has behaviour `diverges`). -/
-  live : ∀ b t img, b.WF → B.emit b = .ok t → N.Built T t img → ∃ β, N.Runs T img β
-```
-
-For a well-formed BIR within the frame bound, `Native.observed_behaviour` requires successful emission, a built image, emission correctness and the native premises. Liveness supplies an admitted launch, and the launch, runtime and toolchain premises relate its observed behaviour to BIR.
-
-The native helper recognizes x86-64 Linux, AArch64 Linux and AArch64 macOS. The CI matrix exercises x86-64 Linux and AArch64 macOS. Production LCB toolchain correctness remains a named premise.
-
-**The open premises for slice 0** (a generated view of the registry `Concrete/Premises.lean`, `Premises.all`, which also states each premise; gate 9 fails when this table drifts from it):
-
-| Premise | Trust class | Retired by |
-|---|---|---|
-| P_print | implementation | an LLVM-IR semantics; not planned for slice 0 |
-| P_toolchain[llvm] | toolchain | not planned |
-| P_toolchain[lcb] | toolchain | LCB's own proofs (C01–C03 and beyond) |
-| P_rt | implementation | a proof of the decoding entry against a libc model; not planned for slice 0 |
-| P_trap_site | implementation | the same runtime-entry proof (owner, 2026-11-06: a premise now) |
-| P_launch | environment | not planned |
-| P_live | environment | not planned |
-
-**Launch and trap reporting.** The registry prose mentions fd 2 under `P_launch`. The Lean field `Native.Premises.launch` concludes only `output ≠ .killed`. The exact bytes on fd 2 come from `Native.Premises.trapSite`, when that same admitted, observed launch returns the trap word and the table lookup succeeds. Native conformance compares the observed stderr bytes. The two field types are quoted from [Premises.lean](Premises.lean).
-
-```lean
-  launch : ∀ p artifact image launch output stderr, BIR.WF p → p.frameSlots ≤ maxSlots →
-    backend.emit p = .ok artifact → world.built artifact image → world.launches image launch →
-    world.admitted launch → world.observes launch output stderr → output ≠ .killed
-  trapSite : ∀ p artifact image launch output stderr i entry, BIR.WF p →
-    backend.emit p = .ok artifact → world.built artifact image → world.launches image launch →
-    world.admitted launch → world.observes launch output stderr →
-    world.bodyRuns launch (.returns (BitVec.ofNat 32 (256 + i))) → p.sites[i]? = some entry →
-    stderr = Runtime.trapLine entry ++ "\n"
-```
-
-The certificate proposal would check parsing per compilation. The CLI currently checks the emitted LLVM link inputs (`component.ll` and `launcher.ll`) and replays the native build before publication. LCB receives its adapted function in process.
+The Slice 0 trusted base is registered in [Premises.lean](Premises.lean)
+and listed with its Lean boundaries in the [stage interfaces](../docs/compiler/STAGE_INTERFACES.md).
+Run `concrete facts` to report these assumptions. LLVM builds are unproven.
+The native helper recognizes x86-64 Linux, AArch64 Linux and AArch64 macOS.
+LCB adapter correctness uses the imported source semantics. Native image correctness
+still requires a production platform reference and the named image premises.
 
 ## The end-to-end theorem (`Concrete/Theorem.lean`)
 
@@ -327,10 +226,9 @@ It binds the exact input bytes to declarative lexing, parsing and name-parametri
 Both binding rules and the compiler use the spec’s named-binder judgment. It excludes the
 wildcard, the entry point, intrinsic and builtin type names, and earlier locals.
 The conclusion includes the shared stage obligations and the directly proved LCB adapter obligation.
-The scalar image proposition models `LLVM.module` as one complete module. The CLI instead compiles
-`component.ll` and `launcher.ll` and links their objects. The cutover must bind the theorem to that
-exact ordered pair and the resulting image. LCB adaptation has a proof for accepted bodies.
-Toolchain, runtime and launch premises remain open.
+The LLVM handoff binds the exact `component.ll` and `launcher.ll` bytes to two
+pinned compilation invocations and their ordered object pair to the linked image.
+The conditional image proposition keeps toolchain, runtime and launch premises.
 
 [`Concrete/Contracts.lean`](Contracts.lean) derives reachable prefixes, terminal and stuck
 states, and infinite runs from initialized transition systems. The lowering simulations
@@ -375,7 +273,7 @@ Memory and BIR programs. Forward edges give the validator's block-count fuel bou
 ### Supporting theorems
 
 - `BIR.binOvf_spec` gives the wrapped result and the exact out-of-range flag when the operands resolve to the two integer arguments.
-- `LCB.Proof.adapter_correct` and `emit_correct` apply to accepted well-formed BIR against LCB's imported `Source.Function` semantics. `Native.lcb_emit_correct` lifts the result to `Native.EmitCorrect`.
+- `LCB.Proof.adapter_correct` and `emit_correct` apply to accepted well-formed BIR against LCB's imported `Source.Function` semantics.
 - `Stages.prepareLCB_of_edges` composes successful emission of the function and its site table with job validation.
 - The full statement is `theorem answerCompiles : Stages.compile answerInput = .ok answerOutput`. It has no hypotheses. `ImageTheorem.Sanity.answerInput` loads the literal `r#"fn main() -> u8 { return 20 + 22; }"#.toUTF8` with the fixture's path as its name. The native test reads the file from disk, including its trailing newline. Editing the file does not change the theorem's input. [Theorem and embedded input](Theorem.lean) · [Native fixture](../tests/slice0/answer.con).
 
@@ -501,7 +399,7 @@ Changing what a premise means therefore fails CI, just like adding one: holes on
 
 ## Facts query (planned)
 
-**Proposed facts query under R-0575.** The following table specifies intended report contents. The public driver supports build and help. `Concrete/Driver/Project.lean` has an initial `mirFacts` helper.
+**Proposed facts query under R-0575.** The following table specifies intended report contents. The public driver supports build, help and the Slice 0 trusted-base query `concrete facts`. `Concrete/Driver/Project.lean` has an initial `mirFacts` helper.
 
 **One derivation.** `derive : Accepted → FnId → Report` runs over the whole lowered bundle, so BIR slot counts are visible to it. Here `Accepted := { out // ∃ T src, compile T src = .ok out }`: facts are derived only for compiler-accepted outputs, never for arbitrary data. Each fact is a typed judgment `Fact.Holds`. `derive_sound` covers **every** status:
 - `established` → `Holds`;
@@ -528,7 +426,7 @@ Human output, JSON and future policies all render the same `Report`.
 | Trusted / FFI / opaque (source) | `established`: none. |
 | Trusted / FFI / opaque (artifact) | `notEstablished`: no link-map or symbol-inventory evidence yet. Behavioural premises can't establish this, because an observationally equal image may still contain foreign code. |
 | Termination (source) | `established` (`slice0_exits`). |
-| Termination (artifact) | `conditional`, on the backend's own premises: LLVM `P_print, P_toolchain[llvm], P_rt, P_launch, P_live`; LCB `P_toolchain[lcb], P_rt, P_launch, P_live` (`emit` proved: `emit_correct`). |
+| Termination (artifact) | `conditional`, on the backend's own premises: LLVM `P_print, P_toolchain[llvm], P_rt, P_launch, P_live`; LCB the native premises listed in the [trusted base](../docs/compiler/STAGE_INTERFACES.md#slice-0-trusted-base) (`emit` proved: `emit_correct`). |
 | Recursion depth bound | `established`: 0, since there are no calls. |
 | May block | `established`: no. |
 | BIR frame slots (IR) | `established`: *n*. Reported as slots, never as bytes. |
@@ -541,7 +439,7 @@ Human output, JSON and future policies all render the same `Report`.
 - the digests of the compiler, spec, target, backend (LLVM or LCB, with the pinned LCB rev) and artifact. Artifact facts are per backend artifact, and their premise identities are per backend;
 - the replay command.
 
-R-0575 would expose these reports per file or function through a facts subcommand.
+R-0575 extends the facts command with per-file and per-function reports.
 
 ## Gates
 
@@ -610,7 +508,7 @@ R-0575 would expose these reports per file or function through a facts subcomman
 6. **Unchecked differential.** The conformance gate compares the manifest trap observations, including stderr, with both backends on x86-64 Linux and AArch64 macOS.
 7. **Certificates.** General acceptance and refusal certificate emission is a roadmap obligation.
 8. **Reproducibility.** CI compares the emitted fixture artifacts from independent builds and compares the manifests from two Linux runners. See [Reproducible builds](#reproducible-builds-owner-2026-11-07).
-9. **Trusted base.** `Concrete/Premises.lean` defines `Native.Premises` and inventories the remaining assumptions. The gate prints `Premises.report`, including the prose premise registry, theorem axioms and their types. It compares the report and toolchain pins with `tests/golden/slice0_trusted_base.txt` and the README's open-premise table with `Premises.tableRow`.
+9. **Trusted base.** The gate checks registry stage coverage, the stage-interface table, and `Premises.report` with the theorem axiom closure and toolchain pins against `tests/golden/slice0_trusted_base.txt`.
 10. **Sanitizers** (owner, 2026-11-07; UBSan dropped by the owner, 2026-11-08; implemented in `scripts/checks/compiler/slice0_artifacts.sh`): each paired executable fixture also runs built with LLVM ASan in CI, and must give the same observation with no sanitizer report. ASan instruments only functions marked `sanitize_address`, which clang's C front end adds and the printed IR lacks, so the sanitizer build adds it to every definition (the native helper's sanitizer mode); a control body with an out-of-bounds load must be reported. There is no UBSan leg: UBSan's checks are inserted by clang's C front end, so on LLVM IR input it checks nothing. No C is compiled in slice 0, and the LLVM-level undefined behaviour of the printed IR (poison, `unreachable`) stays P_print's.
 11. **Binary size** (owner, 2026-11-07; implemented, same script): the size of each paired fixture's executable (bytes and text size, pinned `llvm-size`), per backend and target, is recorded per run in `sizes.tsv`, uploaded with the job. Report-only: it never fails a run. **Compile time** (owner, 2026-11-08; same script, report-only): each example's emit step (the Lean emitter, Lean start-up included) and native step (clang and LCB's command line) in wall-clock milliseconds, next to its budget (the step's time bound), in `compile_times.tsv`.
 12. **Stack bound** (owner, 2026-11-07; implemented in the same script and `lib/stack_bound.py`; the `aarch64-macos` run check with LLDB, 2026-11-08): a stack bound for the analyzed Concrete code in each paired fixture's linked executables, checked against a run on the two CI targets. The analysis follows every path of the Concrete-owned code, instruction by instruction from an explicit set of modelled instructions, (`main`, `concrete_rt_write_all`, `concrete_body`) over the disassembly's control-flow graph, tracking the stack and frame pointers' depth below `main`'s entry and every byte addressed relative to them (so the red zone), refusing an access deeper than the target's red zone below the stack pointer (128 bytes on x86-64 System V and on Apple arm64, none under AAPCS64 on Linux: deeper bytes may be overwritten by a signal handler), and fails closed on anything it does not model (an instruction outside the set, another stack-pointer write, frame- or link-register writeback, an indirect branch or call, a stack pointer copied out, an indexed stack address, a stack read of bytes the function has not itself written on every path since its last call (so no stale saved frame pointer is ever loaded), a saved slot read other than by the modelled restore, two depths meeting, recursion, a call to a function neither owned nor a PLT/stub). The external calls (`write`, `_exit`, `abort`) are listed with the depth at their entry; their own use, and that `_exit` and `abort` do not return, are the libc premise. On x86-64 Linux the run check single-steps the owned code under the pinned gdb and requires the measured depth to be within the bound, for a complete run only (stopped first at `main`, back at each external call's return address, no signal, the expected exit status). The measured depth is the lowest of the stack pointer and every stack byte a stepped instruction addresses (`lib/stack_access.py` evaluates each memory operand), so a red-zone access is counted, and one deeper than the red zone is an error. A control links a `main` that stores at the red zone's edge without moving the stack pointer and requires bound 128 and measured 128 (on AArch64 it first allocates and frees a 144-byte frame with a pre-indexed store, judged against the new stack pointer, so 144); with a 120-byte red zone the same run gives no measurement. On Mach-O each stub entry's imported symbol comes from the indirect symbol table (the Mach-O indirect-symbol view of `llvm-objdump`), since the disassembly names only the `__stubs` section. On `aarch64-macos` the run check is the same, under Apple's LLDB (`/usr/bin/lldb`, `lib/stack_measure_lldb.py`; an external call's return address is the link register); LLDB is not pinned (Apple's signed debugserver is the only one allowed to attach), so its version is printed in the gate log. `stack.tsv` records bound, measurement and externals.
@@ -664,7 +562,7 @@ These follow-ups record the earlier design. The roadmap governs staging.
 - **Retire premises:**
   - parser soundness (P_parse), using the enforced `CheckedGrammar` and `CheckedTable`;
   - a proof of the decoding entry against a libc model (P_rt).
-- **P_toolchain[lcb].** Production LCB toolchain correctness remains a named premise on all three hosts recognized by the native helper.
+- Production LCB toolchain correctness remains conditional on the premises for the native or compatibility path selected by the host.
 - **Encoded result.** It works while LCB's verified profile has no calls, memory or traps. When it gains them, revisit the encoding: an external trap call, or a multi-function encoding.
 - **SSA:** extend the slot-to-register relation and edge witnesses to joins, back edges, and
   call/return states as those constructs arrive. The slice-0 proof uses forward edges to bound
@@ -724,7 +622,7 @@ needs a verified path that supports them, before the adapter can lower slice 2's
 
 - Mono Core.
 - Grants, the launcher's startup refusal (125) and events.
-- The LP0 proven path: LCB's own theorems composed with `adapter_correct`, replacing `P_toolchain[lcb]`. It comes right after the functions-and-calls slice (slice 4 in the earlier numbering, slice 5 now). In slice 0 LCB already runs, unverified, with the adapter proof first.
+- The LP0 proven path: LCB's own theorems composed with `adapter_correct`, discharging the verified path's native lowering premise. It comes right after the functions-and-calls slice (slice 4 in the earlier numbering, slice 5 now). In slice 0 LCB already runs, unverified, with the adapter proof first.
 - An LLVM-IR semantics. The LLVM meaning `M` stays a premise parameter until one exists, and then `P_print` becomes a theorem.
 - Information flow and constant time are deferred to [after 1.0](../ROADMAP.md#after-10).
 
@@ -737,7 +635,7 @@ the working-tree content of every tracked input with `source_tree=clean|dirty` (
 reports a committed identity), Lean, clang/LLVM, the Nix inputs, the LCB revision and the target. It
 fails unless every dependency checkout is at the revision `lake-manifest.json` pins with no
 modified or untracked (not ignored) file. The
-planned `concrete facts` command will print this identity.
+per-artifact facts report is planned to include this identity.
 
 The reproducibility gate (`scripts/checks/compiler/slice0_repro.sh`) makes two independent builds from different source paths and TMPDIRs. Each compiles its dependencies and the LCB executable with the Lake artifact cache disabled. Each build checks the hand-written BIR inventory. For `pending-refusal` rows, each build checks only the exit status and refusal class. For `refuse` rows, it also checks the expected rule and source span. The gate excludes both kinds of refusal from the cross-build comparison. It builds the executable rows natively, skipping CLI and backend-limit cases. For each executable `bir:` or `con:` row, the gate compares SHA-256 digests across builds for the listed BIR and LCB dumps, emitted text, assembly, objects and executables. Negative controls cover a flipped byte, a missing artifact and a differing inventory. The separate conformance gate also exercises the source front end.
 
