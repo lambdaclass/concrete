@@ -1,5 +1,4 @@
 import Concrete.Validation.RegisterFormation
-import Concrete.Memory.StepChoice
 
 /-! Shared final-carrier fixtures for SSA validation, pass accounting and BIR formation. -/
 

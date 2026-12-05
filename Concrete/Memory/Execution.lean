@@ -279,69 +279,6 @@ theorem EndLocals.unique {memory : Memory lang profile} {places} {q a b : Memory
       obtain rfl := stepA.unique unbacked stepB
       exact ih (stepA.zeroUnbacked unbacked) restB
 
-private theorem writeValue_live {memory : Memory lang profile} {q next : MemoryRegisters language profile}
-    {ty} {p : MemoryPlace _ ty} {v c} (h : memory.writeValue q p v c = some next) :
-    q.live.contains p.logical.root = true := by
-  unfold writeValue at h
-  cases hlive : q.live.contains p.logical.root
-  · simp only [hlive, Bool.not_false, Bool.true_or, ite_true] at h
-    cases h
-  · rfl
-
-theorem StepOutcome.startDefinitions_of_false {memory : Memory lang profile}
-    {q next : MemoryRegisters language profile} {exhausting}
-    (h : memory.StepOutcome q next exhausting false) :
-    memory.StepOutcome q next exhausting true := by
-  obtain ⟨block, lookup, body⟩ := h
-  refine ⟨block, lookup, ?_⟩
-  cases pc : block.body[q.instruction]? with
-  | none =>
-    rw [pc] at body
-    exact body
-  | some op =>
-    rw [pc] at body
-    dsimp only at body ⊢
-    obtain ⟨_, inst⟩ := op
-    cases inst with
-    | bind dst src =>
-      obtain ⟨value, afterRead, stored, read, write, eq⟩ := body
-      cases exhausting
-      · refine ⟨value, afterRead, stored, read, ?_, eq⟩
-        exact .cons (ite_eq_left (writeValue_live write.2.2.1) ▸ rfl) write (.nil _)
-      · exact write.elim
-    | assign dst src => exact body
-    | op dst opcode args checks addresses =>
-      obtain ⟨values, afterReads, operands, result, effects, changed, stored,
-        hargs, htrap, haddr, hop, hkeys, write, eq⟩ := body
-      cases exhausting
-      · refine ⟨values, afterReads, operands, result, effects, changed, stored,
-          hargs, htrap, haddr, hop, hkeys, ?_, eq⟩
-        exact .cons (ite_eq_left (writeValue_live write.2.2.1) ▸ rfl) write (.nil _)
-      · exact write.elim
-    | addWithOverflow t dst flag lhs rhs =>
-      obtain ⟨ht, hbool, hdisj, lv, afterLhs, rv, afterReads, x, y, stored,
-        hread1, hread2, hlv, hrv, hwrite, heq⟩ := body
-      cases exhausting
-      · obtain ⟨mid, w1, w2⟩ := hwrite
-        refine ⟨ht, hbool, hdisj, lv, afterLhs, rv, afterReads, x, y, stored,
-          hread1, hread2, hlv, hrv, ?_, heq⟩
-        exact .cons (ite_eq_left (writeValue_live w1.2.2.1) ▸ rfl) w1
-          (.cons (ite_eq_left (writeValue_live w2.2.2.1) ▸ rfl) w2 (.nil _))
-      · exact hwrite.elim
-    | beginLifetime place => exact body
-    | endLifetime place => exact body
-    | destructure src bindings => exact body
-    | call callee dst args checks => exact body
-
-theorem Step.startDefinitions_of_false {memory : Memory lang profile}
-    {q next : MemoryRegisters language profile}
-    (h : memory.Step q next false) : memory.Step q next true := by
-  cases hq : q.resourceExhausted <;> cases hn : next.resourceExhausted <;>
-    simp only [Step, hq, hn, Bool.false_eq_true, ite_false, ite_true] at h ⊢
-  · exact h.startDefinitions_of_false
-  · obtain ⟨eq, s, raw⟩ := h
-    exact ⟨eq, s, raw.startDefinitions_of_false⟩
-
 /-- Exhaustion at the parameter checkpoint characterizes unlimited validity
 together with the absence of a physical placement. -/
 theorem ParamOutcome.exhausted_iff {memory : Memory lang profile} (wf : memory.LayoutsWF)

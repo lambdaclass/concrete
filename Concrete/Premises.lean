@@ -18,6 +18,7 @@ import Concrete.Memory.Refinement
 import Concrete.Memory.Validate
 import Concrete.BIR.Build
 import Concrete.Backend.ValidateEmit
+import Concrete.SourceCoreRefinement
 
 namespace Concrete
 
@@ -45,18 +46,20 @@ namespace Concrete.Premises
 
 open ImageTheorem Interfaces ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
-/-- This contract is parametric in source semantics. R-0745 must define the
-normative Slice 0 source semantics and prove this contract for that definition.
-Once R-0745 lands, cite its definition here and in the premise catalog. -/
-def P_source_core {slice : Slice} {profile : Concrete.Interfaces.Profile}
-    (passes : Passes slice profile) (source : Concrete.Contracts.Semantics
-      (Parsed ((sliceGrammar slice).value (sliceGrammar slice).start))
-      (sliceLanguage slice).operands.Event) : Prop :=
-  ∀ ast pending core, Parsed.ElaborationDomain slice ast →
-    (registry passes).elaborator.run ast = .ok pending →
-    pending.prepare = .ok core →
-    BehaviorRefinement source (CoreInput.Execution (language := sliceLanguage slice))
-      source.result (CoreInput.Execution (language := sliceLanguage slice)).result ast core
+/-- Source safety and hosted refinement for the exact registered Slice 0
+eligibility and typing outputs, using `ConcreteSpec.Slice0Source.Execution`. -/
+abbrev P_source_core {profile : Concrete.Interfaces.Profile} (passes : Passes slice0 profile) : Prop :=
+  ∀ {project : ConcreteSpec.Core.SourcePathSpan.Project} {ast : ConcreteSpec.Surface0.Program}
+    {prepared core : Concrete.Slice0Core},
+    (AdmissionInput.pending project (.zero ast) rfl :
+      AdmissionInput (sliceLanguage slice0)).Ready slice0 →
+    (registry passes).eligibility.run (.pending project (.zero ast) rfl) = .ok prepared →
+    (registry passes).typing.run prepared = .ok core →
+    Concrete.PreparedSlice0Refines project ast core
+
+example {profile : Concrete.Interfaces.Profile} (passes : Passes slice0 profile) :
+    P_source_core passes :=
+  Concrete.registeredSlice0Frontend_refines passes
 
 /-- The frozen printer premise on the exact successful output of the LLVM edge. -/
 def P_registered_print {slice : Slice} {target : Backend.LCB.Target}
@@ -142,7 +145,7 @@ structure StageCoverage where
 def stageCoverage : List StageCoverage := [
   ⟨`lexer, [``Concrete.Frontend.Validate.lexer_sound], none⟩,
   ⟨`parser, [``Concrete.Frontend.Validate.parser_sound], none⟩,
-  ⟨`elaborator, [], some "P_source_core"⟩,
+  ⟨`elaborator, [sourceCoreDischarge.2], none⟩,
   ⟨`eligibility, [``registeredEligibility_validated], none⟩,
   ⟨`typing, [``registeredTyping_validated], none⟩,
   ⟨`admission, [``Concrete.IntegratedCore.admission_sound], none⟩,
@@ -178,7 +181,9 @@ def theorems : List Lean.Name := [
   ``Concrete.Parse.parseStreamWithRefusal_ne_error_none,
   ``Concrete.Parse.parseStream_exhaustive,
   ``Concrete.FrontendPremises.parse_discharged,
-  ``Concrete.Admission.prepareParsed_preservesExecution,
+  ``Concrete.Admission.prepareParsed_preservesLocated,
+  ``Concrete.prepareSurface0_refines,
+  ``Concrete.registeredSlice0Frontend_refines,
   ``Concrete.ImageTheorem.ElaborationContract.sound,
   ``Concrete.ImageTheorem.sourceTrap_coreObservation,
   ``ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesLocated,
@@ -368,7 +373,8 @@ def buildRoute : String :=
 
  /-- Shared output for the runtime facts command and the build-time golden. -/
 def trustedBaseLines : List String :=
-  all.map Premise.line ++ [buildRoute, imageObligation] ++ imageDischargeLines imageDischarges
+  all.map Premise.line ++
+    [s!"premise {sourceCoreDischarge.1} discharged by {sourceCoreDischarge.2}", buildRoute, imageObligation] ++ imageDischargeLines imageDischarges
 
 open Lean in
 /-- The trusted-base report: one line per premise, then for each theorem its sorted axioms, then

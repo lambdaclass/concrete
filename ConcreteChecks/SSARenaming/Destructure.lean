@@ -138,7 +138,11 @@ private theorem dFinishLifetime : ∀ n mode, dView.StepOutcome dSplit n mode �
         .inr ⟨rfl, .inl ⟨.scalar 0 1, rfl, rfl, rfl⟩⟩⟩, rfl⟩
   · exact ⟨False.elim, fun h => nomatch h.1⟩
 
-private theorem destructureRun : ClosedRun ssaSem destructureOutput dView.entryState dEnd (returned 42) := by
+/-- The registered destructure output has a closed run returning 42. -/
+theorem destructureRun :
+    ∃ output last, edge.run destructureInput = .ok output ∧
+      ClosedRun ssaSem output (output.regView (language := L)).entryState last (returned 42) := by
+  refine ⟨destructureOutput, dEnd, destructureBuilt.1, ?_⟩
   have step₀ := closedTick (s := destructureOutput) rfl rfl dPrologue
   have step₁ := closedTick (s := destructureOutput) rfl rfl dStart
   have step₂ := closedTick (s := destructureOutput) rfl rfl dConstruct
@@ -146,94 +150,5 @@ private theorem destructureRun : ClosedRun ssaSem destructureOutput dView.entryS
   have step₄ := closedTick (s := destructureOutput) rfl rfl dFinishLifetime
   exact .next step₀.1 step₀.2 (.next step₁.1 step₁.2 (.next step₂.1 step₂.2
     (.next step₃.1 step₃.2 (.next step₄.1 step₄.2 (.finish (SSA.execution_result_iff.mpr (by with_unfolding_all rfl)))))))
-
-private theorem destructureSource (safe : ProgramSafe memSem destructureInput) : Steps (memSem.step destructureInput)
-    (destructureInput.entryState (language := L)) dEnd := by
-  have start : memSem.step destructureInput dHead dOpen := by
-    apply Memory.execution_step_iff.mpr
-    with_unfolding_all exact ⟨_, rfl, _, dBegins.mpr rfl, rfl⟩
-  have construct : memSem.step destructureInput dOpen dBuilt := by
-    apply Memory.execution_step_iff.mpr
-    with_unfolding_all exact ⟨_, rfl, [], dOpen, [], dValue, [], Memory.operationStore dOpen false,
-      dStored, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, dWrite, rfl⟩
-  have splitAggregate : memSem.step destructureInput dBuilt dSplit := by
-    have tick : dView.metaView.InstructionStepWith dBuilt dSplit false true
-        (decodeInst 1 (.destructure (.materialized emptyPlace.logical) [])) false := by
-      with_unfolding_all exact (viewOutcome (rv := dView) (q := dBuilt) (n := dSplit)
-        (mode := false) rfl rfl).mp ((dDestructure _ _).mpr ⟨rfl, rfl⟩)
-    have point : InstructionPoint destructureInput dView.metaView 1 emptyRho dBuilt dBuilt := by
-      refine ⟨⟨rfl, buildSSA_placementMetadata destructureBuilt.1, ?_, ?_, ?_,
-        by decide, by decide, ⟨rfl, nofun⟩, rfl, rfl⟩, nofun⟩
-      · exact fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-      · intro root classified
-        by_cases same : root = ⟨0⟩
-        · subst root
-          cases (show some StorageClass.materialized = some StorageClass.virtual from classified)
-        · change AList.lookup [(⟨0⟩, StorageClass.materialized)] root = some StorageClass.virtual at classified
-          simp [AList.lookup, Ne.symm same] at classified
-      · intro root classified
-        by_cases same : root = ⟨0⟩
-        · subst root
-          cases (show some StorageClass.materialized = some StorageClass.virtual from classified)
-        · refine ⟨?_, rfl, nofun⟩
-          change AList.lookup [(⟨0⟩, dValue)] root = none
-          simp [AList.lookup, Ne.symm same]
-    let graph := (destructureInput.functions[0]'(by decide)).2.2
-    let block := graph.blocks[0]'(by change 0 < 1; decide)
-    have stored : StoredInstRenaming destructureInput destructureOutput mainFn ⟨0⟩ 2
-        ⟨origin, .destructure emptyPlace []⟩ :=
-      buildSSA_destructureRenaming destructureBuilt.1 (fn := mainFn) (graph := graph) (block := block)
-        rfl (.head _) rfl
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, derivation, _⟩ := stored
-    have structural : InstRenames (language := L) destructureInput mainFn ⟨0⟩ 2 emptyRho
-        ⟨origin, .destructure emptyPlace []⟩
-        [.located origin (.destructure (.materialized emptyPlace.logical) [])] [] emptyRho :=
-      derivation.emptyMaterializedDestructure
-    have reached : memSem.finite destructureInput dBuilt := by
-      exact ⟨_, Memory.execution_initial_iff.mpr rfl, .cons start (.cons construct (.nil _))⟩
-    have progresses : ∃ next, memSem.step destructureInput dBuilt next := by
-      by_cases advances : ∃ next, memSem.step destructureInput dBuilt next
-      · exact advances
-      · refine (safe dBuilt ⟨reached, fun next step => advances ⟨next, step⟩, ?_⟩).elim
-        intro obs result
-        have absent : destructureInput.hostedResult (language := L) dBuilt = none := by
-          with_unfolding_all rfl
-        have observed := Memory.execution_result_iff.mp result
-        rw [absent] at observed
-        cases observed
-    obtain ⟨next, step⟩ := progresses
-    obtain ⟨_, mode, outcome⟩ := (Memory.execution_step_iff.mp step).exists_outcome
-    have executed : destructureInput.InstructionStep dBuilt _ false (.destructure emptyPlace []) mode :=
-      outcome.instructionAt (block := block) rfl rfl
-    have progress : ∃ next, destructureInput.InstructionStep dBuilt next false (.destructure emptyPlace []) false := by
-      cases mode
-      · exact ⟨_, executed⟩
-      · obtain ⟨_, _, fields, _, _, _, extracted, writes, _⟩ := executed
-        change some [] = some fields at extracted
-        cases Option.some.inj extracted
-        have impossible : true = false := (Memory.ParamOutcome.empty writes).2
-        cases impossible
-    obtain ⟨p, simulated, _⟩ := point.destructureEmpty progress structural tick
-    have same : p = dSplit := by
-      obtain ⟨value, read, fields, stored, readEq, _, extracted, writes, rfl⟩ := simulated
-      change some (dValue, dMoved) = some (value, read) at readEq
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj readEq)
-      change some [] = some fields at extracted
-      cases Option.some.inj extracted
-      exact congrArg MemoryRegisters.advance (Memory.ParamOutcome.empty writes).1
-    subst p
-    apply Memory.execution_step_iff.mpr
-    with_unfolding_all exact ⟨_, rfl, simulated⟩
-  have finishLifetime : memSem.step destructureInput dSplit dEnd := by
-    apply Memory.execution_step_iff.mpr
-    with_unfolding_all exact ⟨_, rfl, {dSplit with live := []},
-      ⟨⟨.head _, rfl⟩, .inr ⟨rfl, .inl ⟨.scalar 0 1, rfl, rfl, rfl⟩⟩⟩, rfl⟩
-  exact .cons start (.cons construct (.cons splitAggregate (.cons finishLifetime (.nil _))))
-
-theorem destructureRefines : Refinement destructureInput destructureOutput := by
-  intro safe
-  exact closedFixture (destructureSource safe) (by with_unfolding_all rfl)
-    destructureRun (by with_unfolding_all rfl) rfl safe
-
 
 end ConcreteChecks.SSARenaming

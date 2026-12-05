@@ -1,4 +1,3 @@
-premise P_source_core [implementation] retired-by: R-0745 :: R-0745 defines the normative Slice 0 source semantics and proves refinement of it by the exact registered elaboration and Core preparation; the current proposition is parametric in the source semantics (Concrete.Premises.P_source_core; Concrete.Admission.prepareParsed_preservesLocated)
 premise P_memory_ssa [implementation] retired-by: R-0743 step 6 :: the exact successful registered SSA output behaviorally refines its Memory input (Concrete.Premises.P_memory_ssa; Concrete.Interfaces.BuildsSSA)
 premise P_print [implementation] retired-by: Continuing LLVM premise :: for ProgramSafe BIR, the opaque llvmBehaviors on LLVMInput.packageBytes (both modules with profile target headers) match terminating observations and divergent traces and exclude wrong behavior (Concrete.Interfaces.P_print; Concrete.Premises.P_registered_print; Concrete.Premises.registered_print_iff_emit)
 premise P_print_scalar [implementation] retired-by: Continuing LLVM premise :: on the checked BIR.WF scalar build, Driver.Launcher.renderedBytes (component then launcher) is well formed in the supplied LLVM model and Refines BIR, including safety of every finite initial segment of the run and maximal refinement (Concrete.ImageTheorem.LLVMPremises.printer) [image receipt: not needed for the checked final-image claim]
@@ -23,6 +22,7 @@ premise P_digest_binding [implementation] retired-by: Continuing artifact identi
 premise P_lean_kernel [implementation] retired-by: Continuing proof-checking trust :: the Lean kernel checks the stated theorems correctly (external)
 premise P_lean_compiler [toolchain] retired-by: R-0521 / R-0552 (artifact correspondence) :: the pinned Lean compiler and its native toolchain faithfully build the concrete executable (external)
 premise P_lean_runtime [environment] retired-by: R-0521 / R-0552 (artifact correspondence) :: the Lean runtime faithfully runs concrete, including its IO (external)
+premise P_source_core discharged by Concrete.registeredSlice0Frontend_refines
 build route: concrete build runs Stages.compile; the interfaces registry cutover is pending R-0743 step 6 / CLI integration
 image claim open [LP0 / R-0505]: production reference registration and joint backend non-vacuity witnesses for the same profile, reference, policy, models and tools
 theorem ConcreteSpec.Surface0.grammar0_ll1 axioms: propext
@@ -40,7 +40,9 @@ theorem Concrete.Parse.parseStream_parity axioms: propext, Quot.sound
 theorem Concrete.Parse.parseStreamWithRefusal_ne_error_none axioms: propext, Quot.sound
 theorem Concrete.Parse.parseStream_exhaustive axioms: propext, Quot.sound
 theorem Concrete.FrontendPremises.parse_discharged axioms: propext, Quot.sound
-theorem Concrete.Admission.prepareParsed_preservesExecution axioms: propext, Classical.choice, Quot.sound
+theorem Concrete.Admission.prepareParsed_preservesLocated axioms: propext, Classical.choice, Quot.sound
+theorem Concrete.prepareSurface0_refines axioms: propext, Classical.choice, Quot.sound
+theorem Concrete.registeredSlice0Frontend_refines axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.ImageTheorem.ElaborationContract.sound axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.ImageTheorem.sourceTrap_coreObservation axioms: propext, Classical.choice, Quot.sound
 theorem ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesLocated axioms: propext, Classical.choice, Quot.sound

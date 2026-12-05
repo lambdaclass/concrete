@@ -714,11 +714,38 @@ structure GraphHandoff (mir : MIR lowering profile) (memory : Interfaces.Memory 
 theorem lowerGraph_handoff {mir : MIR lowering profile} {memory : Interfaces.Memory lowering profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
     (source : mir.logicalView.ViewWF (language := language))
-    (promotion : mir.promotionView.PromotionWF (language := language)) : GraphHandoff (language := language) mir memory :=
+    (promotion : mir.promotionView.PromotionWF (language := language)) : GraphHandoff (language := language) mir memory := by
   let formed := lowerGraph_formation ok source
-  { formed with handoff := ⟨formed.viewWF, lowerGraph_instructionsFormed ok promotion.1,
-      lowerGraph_virtualParamsWF ok promotion.2.1, lowerGraph_definitelyBound ok promotion.2.2.1,
-      lowerGraph_promotionPlacesWF ok promotion.2.2.2⟩ }
+  refine { formed with handoff := ⟨formed.viewWF, lowerGraph_instructionsFormed ok promotion.1,
+    lowerGraph_virtualParamsWF ok promotion.2.1, lowerGraph_definitelyBound ok promotion.2.2.1,
+    lowerGraph_promotionPlacesWF ok promotion.2.2.2.1, ?_⟩ }
+  intro fn classes root table virtual
+  obtain ⟨ty, locals, graph, targetLocals, targetGraph, member, declared, targetMember, targetDeclared, scalar, noEscape⟩ :=
+    formed.promotion.2 fn classes root table virtual
+  have logicalMember : ∃ logicalGraph, (fn, locals, logicalGraph) ∈ mir.logicalView.functions := by
+    unfold MIR.logicalView
+    rw [AList.map]
+    exact ⟨_, List.mem_map_of_mem member⟩
+  obtain ⟨logicalGraph, logicalMember⟩ := logicalMember
+  let classified := classifyLocals (language := language) mir fn locals
+  have tableMember : (fn, classified) ∈ mir.promotionView.storage :=
+    List.mem_map_of_mem logicalMember
+  have inClass : (root, .virtual) ∈ classified :=
+    List.mem_map.mpr ⟨(root, ty), declared, by
+      exact congrArg (root, ·) ((storageClass_virtual_iff mir fn root ty).mpr ⟨scalar, noEscape⟩)⟩
+  obtain ⟨copyLocals, copyGraph, copyTy, copyMember, copyDeclared, copy⟩ :=
+    promotion.2.2.2.2 fn classified root tableMember inClass
+  change (fn, copyLocals, copyGraph) ∈ List.map _ mir.logicalView.functions at copyMember
+  obtain ⟨⟨_, _, _⟩, copyLogicalMember, mapped⟩ := List.mem_map.mp copyMember
+  simp only [Prod.mk.injEq] at mapped
+  obtain ⟨rfl, rfl, _⟩ := mapped
+  have same := Option.some.inj ((AList.lookup_of_mem source.tablesWF.1 logicalMember).symm.trans
+    (AList.lookup_of_mem source.tablesWF.1 copyLogicalMember))
+  obtain ⟨rfl, _⟩ := Prod.mk.inj same
+  have unique := (source.tablesWF.2.2.2.2.2.2 _ _ _ logicalMember).1
+  have sameTy := Option.some.inj ((AList.lookup_of_mem unique declared).symm.trans
+    (AList.lookup_of_mem unique copyDeclared))
+  exact ⟨targetLocals, targetGraph, ty, targetMember, targetDeclared, sameTy.symm ▸ copy⟩
 
 section UnambiguousPlacement
 

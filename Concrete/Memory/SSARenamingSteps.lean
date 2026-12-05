@@ -25,29 +25,6 @@ theorem viewOutcome {rv : RegView lang profile} {q n : (MemoryRegisters language
     refine ⟨body, block, fetched, metadata, ?_⟩
     cases hi : body[q.instruction]? <;> simpa only [hi] using h
 
-theorem memoryOutcome {memory : Memory lang profile} {q n : (MemoryRegisters language profile)} {mode : Bool}
-    {block : MemoryBlock lang} (found : memory.blockAt q = some block) :
-    memory.StepOutcome q n mode ↔
-      match block.body[q.instruction]? with
-      | some op => memory.InstructionStepWith q n false false op.instruction mode
-      | none => q.instruction = block.body.length ∧ memory.ControlStep q n block.ending mode := by
-  unfold Memory.StepOutcome
-  constructor
-  · rintro ⟨blk, other, step⟩
-    cases Option.some.inj (other.symm.trans found)
-    cases hi : block.body[q.instruction]? <;> simpa only [hi] using step
-  · intro step
-    refine ⟨block, found, ?_⟩
-    cases hi : block.body[q.instruction]? <;> simpa only [hi] using step
-
-theorem memoryEndOutcome {memory : Memory lang profile} {q n : (MemoryRegisters language profile)} {mode : Bool}
-    {block : MemoryBlock lang} (found : memory.blockAt q = some block)
-    (pc : block.body[q.instruction]? = none) :
-    memory.StepOutcome q n mode ↔
-      q.instruction = block.body.length ∧ memory.ControlStep q n block.ending mode := by
-  apply (memoryOutcome found).trans
-  rw [pc]
-
 def operandValue (target : Memory lang profile) (base : Nat) (q : MemoryRegisters language profile)
     {ty : language.operands.Ty} : SSARead _ lang.literal ty → Option language.operands.Val
   | .literal value => language.literal ty value.encoding
@@ -191,93 +168,19 @@ theorem BindingsRename.fields {before after : Rho language.operands.Ty lang.lite
   | nil => rfl
   | cons _ _ ih => exact congrArg (List.cons _) ih
 
-/-- The two reads have already been aligned by operand simulation. This lemma
-aligns field extraction independently of how the destinations are written. -/
-theorem BindingsRename.values {before after : Rho language.operands.Ty lang.literal}
-    {source target} (rename : BindingsRename before source target after) (value : language.operands.Val) :
-    source.mapM (fun b => language.field value [b.1]) =
-      target.mapM (fun b => language.field value [b.1]) := by
-  induction rename with
-  | nil => rfl
-  | cons _ _ ih =>
-    simp only [List.mapM_cons, ih]
-
 /-- The value used to destructure is read using the aggregate's ownership mode. -/
-private def aggregateRead {ty : language.operands.Ty} (place : MemoryPlace _ ty) :
+def aggregateRead {ty : language.operands.Ty} (place : MemoryPlace _ ty) :
     MemoryRead _ lang.literal ty :=
   if language.operands.isCopy ty then .copy place else .move place
 
-private def aggregatePlace {ty : language.operands.Ty} (base : Nat) :
+def aggregatePlace {ty : language.operands.Ty} (base : Nat) :
     SSAAggregate language.operands.Ty ty → MemoryPlace _ ty
   | .register r => BIR.register base r
   | .materialized place => ⟨place, .materialized⟩
 
-/-- Materialized aggregates refer to the same backing place. A register
-aggregate uses the value correspondence at its renamed virtual root. -/
-def AggregateState (source target : Memory lang profile)
-    (base : Nat) (p q : MemoryRegisters language profile)
-    (related : MemoryRegisters language profile → MemoryRegisters language profile → Prop)
-    {ty : language.operands.Ty} (src : MemoryPlace _ ty) (agg : SSAAggregate _ ty) : Prop :=
-  match agg with
-  | .materialized _ =>
-    PlacementMetadata target source (fun fn root => fn = q.frame ∧ root = src.logical.root) ∧
-      MaterializedState q p src.logical.root ∧
-      ∀ v ps qs, source.readValue p (aggregateRead src) = some (v, ps) →
-        target.readValue q (aggregateRead (aggregatePlace base agg)) = some (v, qs) → related ps qs
-  | .register r =>
-    OperandState source target base p q (aggregateRead src) (.value r) ∧
-    ∀ v ps qs, source.readValue p (aggregateRead src) = some (v, ps) →
-      target.readValue q (aggregateRead (aggregatePlace base agg)) = some (v, qs) → related ps qs
-
-private theorem AggregateRenames.eval {source target : Memory lang profile} {base p q related ty src agg}
-    {before readEnv : Rho language.operands.Ty lang.literal}
-    (rename : AggregateRenames before (ty := ty) src agg readEnv)
-    (state : AggregateState source target base p q related src agg)
-    {v qt} (read : target.readValue q (aggregateRead (aggregatePlace base agg)) = some (v, qt)) :
-    ∃ pt, source.readValue p (aggregateRead src) = some (v, pt) ∧ related pt qt := by
-  cases rename with
-  | materialized =>
-    rename_i place
-    simp only [aggregatePlace] at read
-    obtain ⟨metaEq, backing, rel⟩ := state
-    let mode := if language.operands.isCopy ty then ReadMode.copy else .move
-    have same : mode.toMemoryRead (Literal := lang.literal) (⟨place, .materialized⟩ : MemoryPlace _ ty) =
-        aggregateRead (lang := lang) ⟨place, .materialized⟩ := by
-      by_cases copy : language.operands.isCopy ty = true <;> simp [mode, aggregateRead, copy, ReadMode.toMemoryRead]
-    obtain ⟨pt, evaluated⟩ := backing.read metaEq ⟨rfl, rfl⟩ (same.symm ▸ read)
-    exact ⟨pt, same ▸ evaluated, rel _ _ _ (same ▸ evaluated) read⟩
-  | virtual slot =>
-    obtain ⟨ready, rel⟩ := state
-    have targetValue := operandValue_read (show target.readValue q (BIR.registerRead base (.value _)) =
-      some (v, qt) from read)
-    by_cases copy : language.operands.isCopy ty = true
-    · simp only [aggregateRead, copy, ite_true] at ready rel read ⊢
-      obtain ⟨pt, sourceRead⟩ := ready.1.read (ready.2.trans targetValue)
-      exact ⟨pt, sourceRead, rel _ _ _ sourceRead read⟩
-    · simp only [aggregateRead, copy, Bool.false_eq_true, ite_false] at ready rel read ⊢
-      obtain ⟨pt, sourceRead⟩ := ready.1.read (ready.2.trans targetValue)
-      exact ⟨pt, sourceRead, rel _ _ _ sourceRead read⟩
-
-/-- The ordered field list induces an ordered parameter list with the same values. -/
-inductive ParameterRenames : Rho language.operands.Ty lang.literal →
-    List (Sigma (MemoryPlace language.operands.Ty)) → List (Sigma (SSADest language.operands.Ty)) →
-    Rho language.operands.Ty lang.literal → Prop where
-  | nil {rho : Rho language.operands.Ty lang.literal} : ParameterRenames rho [] [] rho
-  | cons {before middle after : Rho language.operands.Ty lang.literal} {ty}
-      {dst : MemoryPlace _ ty} {reg : SSADest _ ty} {source target} :
-      DestRenames before dst reg middle → ParameterRenames middle source target after →
-      ParameterRenames before (⟨ty, dst⟩ :: source) (⟨ty, reg⟩ :: target) after
-
-theorem BindingsRename.parameters {before after : Rho language.operands.Ty lang.literal}
-    {fields bindings} (rename : BindingsRename before fields bindings after) :
-    ParameterRenames before (fields.map Prod.snd) (bindings.map Prod.snd) after := by
-  induction rename with
-  | nil => exact .nil
-  | cons head _ ih => exact .cons head ih
-
-private def decodeParameter (base : Nat) (parameter : Sigma (SSADest language.operands.Ty)) :
-    Sigma (MemoryPlace language.operands.Ty) :=
-  ⟨parameter.1, decodeDest base parameter.2⟩
+#guard_msgs (drop info) in #print axioms aggregateRead.eq_1
+#guard_msgs (drop info) in #print axioms aggregatePlace.eq_1
+#guard_msgs (drop info) in #print axioms aggregatePlace.eq_2
 
 /-- An existing source destination either shares the target's backing storage
 or is a virtual root with permission to accept a value. -/
@@ -344,125 +247,6 @@ private theorem DestRenames.writeExisting {source target : Memory lang profile}
     obtain ⟨owners, ready⟩ := state
     exact ⟨_, ready.writes value⟩
 
-/-- Placement correspondence at one parameter batch. The slot rule is applied
-at each prefix, while the capacity rules also account for rollback. -/
-structure ParameterState (source target : Memory lang profile) (base : Nat)
-    (related : MemoryRegisters language profile → MemoryRegisters language profile → Prop)
-    (src : List (Sigma (MemoryPlace language.operands.Ty)))
-    (dst : List (Sigma (SSADest language.operands.Ty))) : Prop where
-  slot : ∀ {ty} {a : MemoryPlace _ ty} {b : SSADest _ ty} {before after : Rho _ lang.literal},
-    DestRenames before a b after → ⟨ty, a⟩ ∈ src → ⟨ty, b⟩ ∈ dst →
-    ∀ p q opened saved v ceiling, related p q →
-      (if q.live.contains (decodeDest base b).logical.root then opened = q
-        else target.Begins q (decodeDest base b).logical.root opened ceiling) →
-      ∃ pOpen, (if p.live.contains a.logical.root then pOpen = p
-        else source.Begins p a.logical.root pOpen ceiling) ∧
-        ExistingDestinationState source target pOpen opened a b ceiling ∧
-        ∀ pSaved, source.Writes pOpen a v pSaved ceiling →
-          target.Writes opened (decodeDest base b) v saved ceiling → related pSaved saved
-  space : ∀ {before after : Rho _ lang.literal} {as bs},
-    ParameterRenames before as bs after → (∀ a ∈ as, a ∈ src) → (∀ b ∈ bs, b ∈ dst) →
-    ∀ p q, related p q →
-      (source.ParamSpaceFits as p ↔ target.ParamSpaceFits (bs.map (decodeParameter base)) q)
-  ceiling : ∀ p q, related p q →
-    source.transferCeiling p (src.map fun a => a.2.logical.root) =
-      target.transferCeiling q (dst.map fun b => (decodeDest base b.2).logical.root)
-  checkpoint : ∀ p q ceiling, related p q → target.TransferCheckpoint q ceiling →
-    source.TransferCheckpoint p ceiling
-
-theorem ParameterState.empty {source target : Memory lang profile} {base related}
-    (ceiling : ∀ p q, related p q → source.transferCeiling p [] = target.transferCeiling q [])
-    (checkpoint : ∀ p q limit, related p q → target.TransferCheckpoint q limit →
-      source.TransferCheckpoint p limit) :
-    ParameterState source target base related [] [] := by
-  refine ⟨?_, ?_, ceiling, checkpoint⟩
-  · intro _ _ _ _ _ _ member
-    cases member
-  · intro _ _ as bs _ subA subB p q _
-    have empty : ∀ {α : Type} (xs : List α), (∀ a ∈ xs, a ∈ ([] : List α)) → xs = [] := by
-      intro _ xs contained
-      cases xs with
-      | nil => rfl
-      | cons a rest => exact (List.not_mem_nil (contained a (.head _))).elim
-    rw [empty as subA, empty bs subB]
-    exact Iff.rfl
-
-private theorem ParameterRenames.writeParams {source target : Memory lang profile}
-    {base related src dst before after}
-    (state : ParameterState source target base related src dst)
-    {as bs} (rename : ParameterRenames (language := language) (lang := lang) before as bs after)
-    (subA : ∀ a ∈ as, a ∈ src) (subB : ∀ b ∈ bs, b ∈ dst)
-    {values p q next mode ceiling} (rel : related p q)
-    (writes : target.WriteParams (bs.map (decodeParameter base)) values q next mode ceiling) :
-    ∃ stored, source.WriteParams as values p stored mode ceiling ∧ related stored next := by
-  induction rename generalizing values p q next mode ceiling with
-  | nil =>
-    cases writes
-    exact ⟨p, .nil _, rel⟩
-  | @cons before middle after ty a b as bs head tail ih =>
-    cases writes with
-    | cons openTarget write rest =>
-      obtain ⟨opened, openSource, writeState, preserve⟩ :=
-        state.slot head (subA _ (.head _)) (subB _ (.head _)) _ _ _ _ _ _ rel openTarget
-      obtain ⟨saved, writeSource⟩ := head.writeExisting writeState write
-      have relSaved := preserve _ writeSource write
-      obtain ⟨stored, tailWrites, relEnd⟩ :=
-        ih (fun a h => subA a (.tail _ h)) (fun b h => subB b (.tail _ h)) relSaved rest
-      exact ⟨stored, .cons openSource writeSource tailWrites, relEnd⟩
-    | exhausted unavailable =>
-      have capacity := state.space (.cons head tail) subA subB _ _ rel
-      exact ⟨p, .exhausted (fun fits => unavailable (capacity.mp fits)), rel⟩
-
-private theorem ParameterRenames.outcome {source target : Memory lang profile}
-    {base related before after src dst values p q next mode}
-    (rename : ParameterRenames (language := language) (lang := lang) before src dst after)
-    (state : ParameterState source target base related src dst) (rel : related p q)
-    (writes : target.ParamOutcome (dst.map (decodeParameter base)) values q next mode) :
-    ∃ stored, source.ParamOutcome src values p stored mode ∧ related stored next := by
-  cases mode
-  · exact rename.writeParams state (fun _ h => h) (fun _ h => h) rel writes
-  · obtain ⟨failed, ⟨checkpoint, validNext, valid⟩, cannotFit⟩ := writes
-    obtain ⟨stored, failed', rel'⟩ := rename.writeParams state (fun _ h => h) (fun _ h => h) rel failed
-    have equal := state.ceiling p q rel
-    have equal' : source.transferCeiling p (src.map fun a => a.2.logical.root) =
-        target.transferCeiling q ((dst.map (decodeParameter base)).map fun a => a.2.logical.root) := by
-      simpa only [List.map_map, Function.comp_def, decodeParameter] using equal
-    obtain ⟨validSource, writesSource, _⟩ := rename.writeParams state (fun _ h => h) (fun _ h => h) rel valid
-    refine ⟨stored, ⟨failed', ⟨?_, validSource, ?_⟩, ?_⟩, rel'⟩
-    · rw [equal']
-      exact state.checkpoint _ _ _ rel checkpoint
-    · rw [equal']
-      exact writesSource
-    · exact fun fit => cannotFit ((state.space rename (fun _ h => h) (fun _ h => h) _ _ rel).mp fit)
-
-/-- Local backward simulation for destructure, with the field values and
-the source write sequence derived in binding order. -/
-theorem destructure_step {source target : Memory lang profile} {p q q' : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {src : MemoryPlace _ ty} {aggregate : SSAAggregate _ ty}
-    {fn block idx origin fields bindings} {before after : Rho language.operands.Ty lang.literal}
-    {base : Nat} {exhausting : Bool} {related : MemoryRegisters language profile → MemoryRegisters language profile → Prop}
-    (rename : InstRenames source fn block idx before ⟨origin, .destructure src fields⟩
-      [.located origin (.destructure aggregate bindings)] [] after)
-    (declarations : source.declarations = target.declarations)
-    (readState : AggregateState source target base p q related src aggregate)
-    (writeState : ParameterState source target base related (fields.map Prod.snd) (bindings.map Prod.snd))
-    (advance : ∀ p q, related p q → related p.advance q.advance)
-    (step : target.InstructionStepWith q q' false true
-      (decodeInst base (.destructure aggregate bindings)) exhausting) :
-    ∃ p', source.InstructionStep p p' false (.destructure src fields) exhausting ∧ related p' q' := by
-  cases rename with
-  | destructure rename destinations =>
-    obtain ⟨value, qt, values, qs, hread, hfields, hvalues, hwrites, rfl⟩ := step
-    have read : target.readValue q (aggregateRead (aggregatePlace base aggregate)) = some (value, qt) := hread
-    obtain ⟨pt, hread', hrel⟩ := rename.eval readState read
-    obtain ⟨ps, hwrites', hrel'⟩ := destinations.parameters.outcome writeState hrel
-      (by simpa only [List.map_map, Function.comp_def, decodeParameter] using hwrites)
-    refine ⟨ps.advance, ⟨value, pt, values, ps, hread', ?_, ?_, hwrites', rfl⟩, advance _ _ hrel'⟩
-    · rw [declarations, destinations.fields]
-      simpa only [List.map_map, Function.comp_def] using hfields
-    · rw [destinations.values]
-      simpa only [List.mapM_map, Function.comp_def] using hvalues
-
 /-- Slice execution has no field projection, so a nonempty destructure
 cannot extract the values required by its instruction step. -/
 theorem slice_destructure_no_step {slice : Slice} {profile : Profile}
@@ -477,29 +261,32 @@ theorem slice_destructure_no_step {slice : Slice} {profile : Profile}
     change (none : Option (List EarlyValue)) = some fields at extracted
     cases extracted
 
-/-- A running, reachable state that fetches a nonempty slice destructure is
-stuck. It therefore rules out the safe-source premise of behavior refinement. -/
-theorem slice_destructure_stuck {slice : Slice} {profile : Profile}
-    {memory : Memory (sliceLoweringLanguage slice) profile}
-    {q : MemoryRegisters (sliceLanguage slice) profile} {ty : EarlyTy}
-    {src : MemoryPlace EarlyTy ty} {bindings : List (FieldId × Sigma (MemoryPlace EarlyTy))}
-    {block : MemoryBlock (sliceLoweringLanguage slice)} {origin : Origin}
-    (reached : (Memory.Execution (language := sliceLanguage slice)).finite memory q)
-    (running : q.resourceExhausted = false) (blockAt : memory.blockAt q = some block)
-    (fetched : block.body[q.instruction]? = some ⟨origin, .destructure src bindings⟩)
-    (nonempty : bindings ≠ []) :
-    (Memory.Execution (language := sliceLanguage slice)).stuck memory q := by
-  refine ⟨reached, ?_, ?_⟩
-  · intro next step
-    obtain ⟨_, _, outcome⟩ := (Memory.execution_step_iff.mp step).exists_outcome
-    exact slice_destructure_no_step nonempty (outcome.instructionAt blockAt fetched)
-  · intro o observed
-    have absent : memory.terminalObservation q = none := by
-      unfold Memory.terminalObservation
-      rw [running]
-      simp only [Bool.false_eq_true, ite_false, blockAt, bind, Option.bind, fetched, Memory.instructionTrap]
-    have result := Memory.execution_result_iff.mp observed
-    simp [Memory.hostedResult, absent] at result
+/-- A safe running source instruction with no trap has an instruction
+outcome. Its resource mode is determined by the execution. -/
+theorem instructionOutcome_of_safe {memory : Memory lang profile}
+    {p : MemoryRegisters language profile} {block : MemoryBlock lang} {op}
+    (safe : ProgramSafe (Memory.Execution (language := language)) memory)
+    (reached : (Memory.Execution (language := language)).finite memory p)
+    (running : p.resourceExhausted = false)
+    (found : memory.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some op)
+    (noTrap : memory.instructionTrap p op.instruction = none) :
+    ∃ next exhausting, memory.InstructionStep p next false op.instruction exhausting := by
+  have absent : memory.terminalObservation p = none := by
+    unfold Memory.terminalObservation
+    rw [running]
+    simp only [Bool.false_eq_true, ite_false, found, bind, Option.bind, fetched, noTrap]
+  have progresses : ∃ next, (Memory.Execution (language := language)).step memory p next := by
+    by_cases existsStep : ∃ next, (Memory.Execution (language := language)).step memory p next
+    · exact existsStep
+    · refine (safe p ⟨reached, fun next step => existsStep ⟨next, step⟩, ?_⟩).elim
+      intro obs result
+      have impossible := Memory.execution_result_iff.mp result
+      simp [Memory.hostedResult, absent] at impossible
+  obtain ⟨next, step⟩ := progresses
+  obtain ⟨_, mode, outcome⟩ := (Memory.execution_step_iff.mp step).exists_outcome
+  have executed := outcome.instructionAt found fetched
+  exact ⟨_, mode, executed⟩
 
 /-- At a safe source checked add, both existing destinations have a
 successful source write. The checked add itself has no terminal trap or
@@ -513,20 +300,8 @@ theorem addWithOverflow_steppable_of_safe {memory : Memory lang profile}
     (found : memory.blockAt p = some block)
     (fetched : block.body[p.instruction]? = some ⟨origin, .addWithOverflow t dst flag lhs rhs⟩) :
     ∃ next, memory.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs) := by
-  have absent : memory.terminalObservation p = none := by
-    unfold Memory.terminalObservation
-    rw [running]
-    simp only [Bool.false_eq_true, ite_false, found, bind, Option.bind, fetched, Memory.instructionTrap]
-  have progresses : ∃ next, (Memory.Execution (language := language)).step memory p next := by
-    by_cases existsStep : ∃ next, (Memory.Execution (language := language)).step memory p next
-    · exact existsStep
-    · refine (safe p ⟨reached, fun next step => existsStep ⟨next, step⟩, ?_⟩).elim
-      intro obs result
-      have impossible := Memory.execution_result_iff.mp result
-      simp [Memory.hostedResult, absent] at impossible
-  obtain ⟨next, step⟩ := progresses
-  obtain ⟨_, mode, outcome⟩ := (Memory.execution_step_iff.mp step).exists_outcome
-  have executed := outcome.instructionAt found fetched
+  obtain ⟨_, mode, executed⟩ :=
+    instructionOutcome_of_safe safe reached running found fetched rfl
   cases mode
   · exact ⟨_, executed⟩
   · exact (Memory.addWithOverflow_cannot_exhaust executed).elim
@@ -544,62 +319,12 @@ theorem sourceBlockStored {memory : Memory lang profile} {p : MemoryRegisters la
     exact ⟨locals, graph, rfl, by simpa using Array.mem_of_find?_eq_some found,
       eq_of_beq (Array.find?_some (p := fun b : MemoryBlock lang => b.id == p.block) found)⟩
 
-open ReferenceSSA in
-theorem buildSSA_checkedAt {slice : Slice}
-    {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
-    (built : buildSSA source = .ok ssa) {p : MemoryRegisters (sliceLanguage slice) profile}
-    {block : EarlyMemBlock slice} {origin t dst flag lhs rhs}
-    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
-    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
-    (running : p.resourceExhausted = false)
-    (found : source.blockAt p = some block)
-    (fetched : block.body[p.instruction]? = some ⟨origin, .addWithOverflow t dst flag lhs rhs⟩) :
-    StoredInstRenaming source ssa p.frame p.block p.instruction ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∧
-      ∃ next, source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs) := by
-  obtain ⟨_, _, lookup, inGraph, id⟩ := sourceBlockStored found
-  obtain ⟨next, ticks⟩ := addWithOverflow_steppable_of_safe safe reached running found fetched
-  exact ⟨id ▸ buildSSA_checkedRenaming built lookup inGraph fetched, next, ticks⟩
-
-open ReferenceSSA in
-theorem buildSSA_destructureAt {slice : Slice}
-    {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
-    (built : buildSSA source = .ok ssa) {p : MemoryRegisters (sliceLanguage slice) profile}
-    {block : EarlyMemBlock slice} {origin ty} {place : MemoryPlace EarlyTy ty} {fields}
-    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
-    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
-    (running : p.resourceExhausted = false)
-    (found : source.blockAt p = some block)
-    (fetched : block.body[p.instruction]? = some ⟨origin, .destructure place fields⟩) :
-    fields = [] ∧
-      StoredInstRenaming source ssa p.frame p.block p.instruction ⟨origin, .destructure place fields⟩ := by
-  obtain ⟨_, _, lookup, inGraph, id⟩ := sourceBlockStored found
-  refine ⟨?_, id ▸ buildSSA_destructureRenaming built lookup inGraph fetched⟩
-  cases fields with
-  | nil => rfl
-  | cons _ _ => exact (safe p (slice_destructure_stuck reached running found fetched (by simp))).elim
-
 /-- A live destination or a virtual definition requires no fresh byte reservation.
 For materialized destinations, source lifetime checking and shared backing provide liveness. -/
 structure OverflowDestinationCapacity (target : Memory lang profile)
     (q : MemoryRegisters language profile) {ty : language.operands.Ty}
     (dest : MemoryPlace language.operands.Ty ty) : Prop where
   available : dest.logical.root ∈ q.live ∨ target.classAt q.frame dest.logical.root = some .virtual
-
-/-- Source lifetime checking supplies the live root. The materialized part
-of the state relation transfers its liveness to the decoded destination. -/
-theorem OverflowDestinationCapacity.ofMaterialized {slice : Slice}
-    {source target : Memory (sliceLoweringLanguage slice) profile}
-    {p q : MemoryRegisters (sliceLanguage slice) profile}
-    {ty : EarlyTy} {place : Place EarlyTy ty} {block op}
-    (checked : SSALifetimes.check source = true)
-    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
-    (fetchedBlock : source.blockAt p = some block)
-    (fetchedOp : block.body[p.instruction]? = some op)
-    (needed : place.root ∈ SSALifetimes.needsLive op.instruction)
-    (backing : MaterializedState p q place.root) :
-    OverflowDestinationCapacity target q ⟨place, .materialized⟩ := by
-  have live := SSALifetimes.check_execution_sound checked reached fetchedBlock fetchedOp needed
-  exact ⟨.inl (List.contains_iff_mem.mp (backing.live.symm.trans (List.contains_iff_mem.mpr live)))⟩
 
 theorem OverflowDestinationCapacity.afterRead {target : Memory lang profile}
     {q next : MemoryRegisters language profile} {ty argTy : language.operands.Ty}
@@ -921,7 +646,7 @@ structure VirtualRootDetached (q : MemoryRegisters language profile) (root : Pla
   address : AList.lookup q.addressIds root = none
   fields : ∀ row ∈ q.movedFields, row.1 ≠ root
 
-private theorem erase_of_lookup_none {α : Type} (table : AList PlaceId α) (root : PlaceId)
+theorem erase_of_lookup_none {α : Type} (table : AList PlaceId α) (root : PlaceId)
     (absent : AList.lookup table root = none) : AList.erase table root = table := by
   induction table with
   | nil => rfl
@@ -996,11 +721,11 @@ private theorem MaterializedState.afterVirtualBegin {memory : Memory lang profil
     · cases virtual.symm.trans cls
 
 private theorem MaterializedState.afterVirtualWrite {memory : Memory lang profile}
-    {p q saved : MemoryRegisters language profile} {ty : language.operands.Ty} {root tracked : PlaceId} {value}
+    {p q saved : MemoryRegisters language profile} {ty : language.operands.Ty} {root tracked : PlaceId} {value ceiling}
     (backing : MaterializedState p q tracked)
     (distinct : tracked ≠ root)
     (detached : VirtualRootDetached p root)
-    (write : memory.Writes p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value saved) :
+    (write : memory.Writes p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value saved ceiling) :
     MaterializedState saved q tracked := by
   have evaluated := write.2.2.1
   simp only [Memory.writeValue] at evaluated
@@ -1023,8 +748,8 @@ private theorem MaterializedState.afterVirtualWrite {memory : Memory lang profil
       exact backing.ownership
 
 private theorem memoryWrite_live_initialized {memory : Memory lang profile}
-    {p next : MemoryRegisters language profile} {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value}
-    (write : memory.Writes p dst value next) :
+    {p next : MemoryRegisters language profile} {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
+    (write : memory.Writes p dst value next ceiling) :
     next.live = p.live ∧
       next.initialized = if p.initialized.contains dst.logical.root then p.initialized
         else dst.logical.root :: p.initialized := by
@@ -1050,14 +775,56 @@ private theorem memoryWrite_live_initialized {memory : Memory lang profile}
         cases Option.some.inj eq
         exact ⟨rfl, rfl⟩
 
+theorem write_initialized {memory : Memory lang profile}
+    {p next : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {dst : MemoryPlace _ ty} {value ceiling}
+    (write : memory.Writes p dst value next ceiling) :
+    next.initialized = if p.initialized.contains dst.logical.root then p.initialized
+      else dst.logical.root :: p.initialized :=
+  (memoryWrite_live_initialized write).2
+
+theorem writes_preserve_live {memory : Memory lang profile}
+    {p next : MemoryRegisters language profile} {ty dst value ceiling}
+    (write : memory.Writes p (ty := ty) dst value next ceiling) : next.live = p.live :=
+  (memoryWrite_live_initialized write).1
+
+theorem write_live {memory : Memory lang profile} {p next : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
+    (write : memory.Writes p dst value next ceiling) :
+    p.live.contains dst.logical.root = true := by
+  cases live : p.live.contains dst.logical.root with
+  | true => rfl
+  | false =>
+    have evaluated := write.2.2.1
+    simp [Memory.writeValue] at evaluated
+    have contradiction := List.contains_iff_mem.mpr evaluated.1.1
+    rw [live] at contradiction
+    cases contradiction
+
+
+private theorem initializedLive_afterWrite {memory : Memory lang profile}
+    {p saved : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {dst : MemoryPlace _ ty} {value ceiling}
+    (initializedLive : ∀ root ∈ p.initialized, root ∈ p.live)
+    (write : memory.Writes p dst value saved ceiling) :
+    ∀ root ∈ saved.initialized, root ∈ saved.live := by
+  intro root initialized
+  rw [(memoryWrite_live_initialized write).1]
+  rw [(memoryWrite_live_initialized write).2] at initialized
+  split at initialized
+  · exact initializedLive root initialized
+  · rcases List.mem_cons.mp initialized with rfl | member
+    · exact List.contains_iff_mem.mp (write_live write)
+    · exact initializedLive root member
+
 private theorem MaterializedState.afterSharedWrite {source target : Memory lang profile}
     {p q ps qs : MemoryRegisters language profile} {ty : language.operands.Ty} {place : Place _ ty}
-    {root : PlaceId} {value scope}
+    {root : PlaceId} {value scope ceiling}
     (sum : MaterializedState p q place.root) (other : MaterializedState p q root)
     (metadata : PlacementMetadata source target scope)
     (tracked : scope p.frame place.root)
-    (left : source.Writes p ⟨place, .materialized⟩ value ps)
-    (right : target.Writes q ⟨place, .materialized⟩ value qs) :
+    (left : source.Writes p ⟨place, .materialized⟩ value ps ceiling)
+    (right : target.Writes q ⟨place, .materialized⟩ value qs ceiling) :
     MaterializedState ps qs root := by
   obtain ⟨matching, written, after⟩ := sum.writes metadata tracked left
   have equal := Option.some.inj (written.2.2.1.symm.trans right.2.2.1)
@@ -1103,7 +870,7 @@ private theorem read_preserves_detached {memory : Memory lang profile}
     · cases (Prod.mk.inj (Option.some.inj after)).2
       exact ⟨by simp [AList.lookup_erase, detached.zero], detached.address, detached.fields⟩
 
-private theorem read_preserves_initialized_unique {memory : Memory lang profile}
+theorem read_preserves_initialized_unique {memory : Memory lang profile}
     {q read : MemoryRegisters language profile} {ty : language.operands.Ty} {value}
     {operand : MemoryRead _ lang.literal ty}
     (unique : q.initialized.Nodup)
@@ -1124,9 +891,9 @@ private theorem read_preserves_initialized_unique {memory : Memory lang profile}
     · exact unique.erase _
 
 private theorem virtualWrite_preserves_detached {memory : Memory lang profile}
-    {q next : MemoryRegisters language profile} {ty : language.operands.Ty} {written root value}
+    {q next : MemoryRegisters language profile} {ty : language.operands.Ty} {written root value ceiling}
     (detached : VirtualRootDetached q root)
-    (write : memory.Writes q (⟨⟨written, []⟩, .virtual⟩ : MemoryPlace _ ty) value next) :
+    (write : memory.Writes q (⟨⟨written, []⟩, .virtual⟩ : MemoryPlace _ ty) value next ceiling) :
     VirtualRootDetached next root := by
   have evaluated := write.2.2.1
   simp only [Memory.writeValue] at evaluated
@@ -1138,14 +905,31 @@ private theorem virtualWrite_preserves_detached {memory : Memory lang profile}
     exact ⟨detached.zero, detached.address, fun row member => detached.fields row (List.mem_filter.mp member).1⟩
 
 private theorem write_preserves_initialized_unique {memory : Memory lang profile}
-    {q next : MemoryRegisters language profile} {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value}
-    (unique : q.initialized.Nodup) (write : memory.Writes q dst value next) :
+    {q next : MemoryRegisters language profile} {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
+    (unique : q.initialized.Nodup) (write : memory.Writes q dst value next ceiling) :
     next.initialized.Nodup := by
   rw [(memoryWrite_live_initialized write).2]
   split
   · exact unique
   · rename_i absent
     exact List.nodup_cons.mpr ⟨fun member => absent (List.contains_iff_mem.mpr member), unique⟩
+
+private theorem read_preserves_nextAddressId {memory : Memory lang profile}
+    {q read : MemoryRegisters language profile} {ty : language.operands.Ty} {value}
+    {operand : MemoryRead _ lang.literal ty}
+    (evaluated : memory.readValue q operand = some (value, read)) :
+    read.nextAddressId = q.nextAddressId := by
+  cases operand with
+  | literal lit =>
+    rw [Memory.readLiteral_eq] at evaluated
+    obtain ⟨_, _, same⟩ := Option.map_eq_some_iff.mp evaluated
+    exact (Prod.mk.inj same).2 ▸ rfl
+  | copy place => rw [((Memory.copyRead_iff ..).mp evaluated).2.2.2]
+  | move place =>
+    simp only [Memory.readValue] at evaluated
+    obtain ⟨_, _, rest⟩ := Option.bind_eq_some_iff.mp evaluated
+    obtain ⟨_, _, after⟩ := Option.bind_eq_some_iff.mp rest
+    split at after <;> cases (Prod.mk.inj (Option.some.inj after)).2 <;> rfl
 
 private theorem read_preserves_addressIds {memory : Memory lang profile}
     {q read : MemoryRegisters language profile} {ty : language.operands.Ty} {value}
@@ -1172,6 +956,48 @@ private theorem read_preserves_unaddressed {memory : Memory lang profile}
     read.addressIds = [] ∧ ∀ c ∈ read.callers, c.caller.addressIds = [] := by
   rw [read_preserves_addressIds evaluated, (Memory.readValue_frame evaluated).callers]
   exact plain
+
+private theorem initializedLive_afterRead {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {ty : language.operands.Ty} {value}
+    {operand : MemoryRead _ lang.literal ty}
+    (initializedLive : ∀ root ∈ q.initialized, root ∈ q.live)
+    (evaluated : memory.readValue q operand = some (value, next)) :
+    ∀ root ∈ next.initialized, root ∈ next.live := by
+  cases operand with
+  | literal lit =>
+    rw [Memory.readLiteral_eq] at evaluated
+    obtain ⟨_, _, eq⟩ := Option.map_eq_some_iff.mp evaluated
+    exact (Prod.mk.inj eq).2 ▸ initializedLive
+  | copy place => exact ((Memory.copyRead_iff ..).mp evaluated).2.2.2 ▸ initializedLive
+  | move place =>
+    simp only [Memory.readValue] at evaluated
+    obtain ⟨_, _, rest⟩ := Option.bind_eq_some_iff.mp evaluated
+    obtain ⟨_, _, after⟩ := Option.bind_eq_some_iff.mp rest
+    split at after <;> cases (Prod.mk.inj (Option.some.inj after)).2
+    · exact initializedLive
+    · exact fun root member => initializedLive root (List.mem_of_mem_erase member)
+
+private theorem read_preserves_ownership_unaddressed {memory : Memory lang profile}
+    {q read : MemoryRegisters language profile} {ty : language.operands.Ty} {value}
+    {operand : MemoryRead _ lang.literal ty}
+    (plain : q.addressIds = [])
+    (evaluated : memory.readValue q operand = some (value, read)) :
+    read.ownership = q.ownership := by
+  cases operand with
+  | literal lit =>
+    rw [Memory.readLiteral_eq] at evaluated
+    obtain ⟨_, _, eq⟩ := Option.map_eq_some_iff.mp evaluated
+    exact (Prod.mk.inj eq).2 ▸ rfl
+  | copy place => exact ((Memory.copyRead_iff ..).mp evaluated).2.2.2 ▸ rfl
+  | move place =>
+    simp only [Memory.readValue] at evaluated
+    obtain ⟨_, _, rest⟩ := Option.bind_eq_some_iff.mp evaluated
+    obtain ⟨_, _, after⟩ := Option.bind_eq_some_iff.mp rest
+    split at after <;> cases (Prod.mk.inj (Option.some.inj after)).2
+    · rfl
+    · obtain ⟨⟨_, _, _, _, _, _, _, _, _, _⟩, _, _, _, _, _, _⟩ := q
+      cases plain
+      rfl
 
 /-- Agreement on the materialized part of a point, also used at the
 intermediate states of a synthetic operand-load prefix. -/
@@ -1205,6 +1031,19 @@ structure InstructionBacking (source target : Memory lang profile)
   sourceUnaddressed : p.addressIds = [] ∧ ∀ c ∈ p.callers, c.caller.addressIds = []
   sharedRanges : p.materialized = q.materialized
   sharedBytes : p.bytes = q.bytes
+  sourceLiveUnique : p.live.Nodup
+  targetLiveUnique : q.live.Nodup
+  sourceVirtualUnallocated : ∀ root, source.classAt p.frame root = some .virtual →
+    AList.lookup p.materialized root = none
+  targetUnaddressed : q.addressIds = [] ∧ ∀ c ∈ q.callers, c.caller.addressIds = []
+  targetOwnershipBounded : Own.OwnIdsBounded q.ownership
+  sourceInitializedLive : ∀ root ∈ p.initialized, root ∈ p.live
+  sharedIdentity : p.ownership = q.ownership ∧ p.nextAddressId = q.nextAddressId
+  sharedLiveOrder : p.live.filter (fun root => source.classAt p.frame root == some .materialized) =
+    q.live.filter (fun root => target.classAt q.frame root == some .materialized)
+  targetLiveDeclared : ∀ root ∈ q.live,
+    (∃ ty, target.rootType q.frame root = some ty ∧ target.classAt q.frame root = some .virtual) ∨
+    (∃ ty, source.rootType p.frame root = some ty ∧ source.classAt p.frame root = some .materialized)
 
 theorem InstructionBacking.noAddressesAfterArgs {source target : Memory lang profile}
     {p q read : MemoryRegisters language profile} {types : List language.operands.Ty}
@@ -1268,15 +1107,6 @@ theorem InstructionPoint.virtualOperand {source target : Memory lang profile}
     operandValue target base q operand = some v :=
   point.virtual.operand rename skipped evaluated
 
-theorem InstructionPoint.virtualOperandState {source target : Memory lang profile}
-    {base p q site ty read ops operand rho after v next}
-    (point : InstructionPoint source target base rho p q)
-    (rename : ReadRenames (language := language) site rho (ty := ty) read ops operand after)
-    (skipped : ops = [])
-    (evaluated : source.readValue p read = some (v, next)) :
-    OperandState source target base p q read operand :=
-  OperandState.of_readValue evaluated (point.virtualOperand rename skipped evaluated)
-
 theorem InstructionBacking.afterVirtualRead {source target : Memory lang profile}
     {p q site ty read operand rho after v next}
     (point : InstructionBacking source target p q)
@@ -1288,7 +1118,14 @@ theorem InstructionBacking.afterVirtualRead {source target : Memory lang profile
     read_preserves_initialized_unique point.sourceUnique evaluated, point.targetUnique,
     read_preserves_unaddressed point.sourceUnaddressed evaluated,
     (Memory.readValue_frame evaluated).materialized.trans point.sharedRanges,
-    (read_preserves_bytes evaluated).trans point.sharedBytes⟩
+    (read_preserves_bytes evaluated).trans point.sharedBytes,
+    (Concrete.Memory.readValue_live source p next read evaluated).symm ▸ point.sourceLiveUnique,
+    point.targetLiveUnique, ?_, point.targetUnaddressed, point.targetOwnershipBounded,
+    initializedLive_afterRead point.sourceInitializedLive evaluated,
+    ⟨(read_preserves_ownership_unaddressed point.sourceUnaddressed.1 evaluated).trans point.sharedIdentity.1,
+      (read_preserves_nextAddressId evaluated).trans point.sharedIdentity.2⟩,
+    frame.symm ▸ (Concrete.Memory.readValue_live source p next read evaluated).symm ▸ point.sharedLiveOrder,
+    frame.symm ▸ point.targetLiveDeclared⟩
   · intro root tracked
     rw [frame] at tracked
     exact virtualRead_preservesBacking rename evaluated point.sourceDetached tracked.choose_spec.2
@@ -1312,6 +1149,10 @@ theorem InstructionBacking.afterVirtualRead {source target : Memory lang profile
       change AList.lookup (AList.erase p.zeroValues _) root = none
       rw [erase_of_lookup_none _ _ moved.zero]
       exact original.zero
+
+  · intro root cls
+    rw [(Memory.readValue_frame evaluated).materialized]
+    exact point.sourceVirtualUnallocated root (frame ▸ cls)
 
 /-- Reading a decoded target operand does not change materialized
 backing. A whole-register move leaves other roots and shared ownership intact. -/
@@ -1337,7 +1178,15 @@ theorem InstructionBacking.afterTargetOperand {source target : Memory lang profi
         point.sourceUnique, read_preserves_initialized_unique point.targetUnique evaluated,
         point.sourceUnaddressed,
         point.sharedRanges.trans (Memory.readValue_frame evaluated).materialized.symm,
-        point.sharedBytes.trans (read_preserves_bytes evaluated).symm⟩
+        point.sharedBytes.trans (read_preserves_bytes evaluated).symm, point.sourceLiveUnique,
+        (Concrete.Memory.readValue_live target q next _ evaluated).symm ▸ point.targetLiveUnique, point.sourceVirtualUnallocated,
+        read_preserves_unaddressed point.targetUnaddressed evaluated,
+        (read_preserves_ownership_unaddressed point.targetUnaddressed.1 evaluated).symm ▸
+          point.targetOwnershipBounded, point.sourceInitializedLive,
+        ⟨point.sharedIdentity.1.trans (read_preserves_ownership_unaddressed point.targetUnaddressed.1 evaluated).symm,
+          point.sharedIdentity.2.trans (read_preserves_nextAddressId evaluated).symm⟩,
+        frame.symm ▸ (Concrete.Memory.readValue_live target q next _ evaluated).symm ▸ point.sharedLiveOrder,
+        frame.symm ▸ (Concrete.Memory.readValue_live target q next _ evaluated).symm ▸ point.targetLiveDeclared⟩
       · intro root tracked
         have targetTracked : ∃ rootTy, source.rootType q.frame root = some rootTy ∧
             source.classAt q.frame root = some .materialized := point.frame ▸ tracked
@@ -1422,6 +1271,194 @@ theorem InstructionPoint.physicalLoad {rv : RegView lang profile} {source : Memo
     syntheticLoad_simulates point.metadata tracked (point.backing _ ⟨ty, typed, classified⟩).symm registerClass step
   exact ⟨normal, value, read, evaluated, loaded⟩
 
+theorem InstructionBacking.advanceTarget {source target : Memory lang profile}
+    {p q} (point : InstructionBacking source target p q) :
+    InstructionBacking source target p q.advance := by
+  refine ⟨point.frame, point.metadata, ?_, point.sourceDetached, ?_,
+    point.sourceUnique, point.targetUnique, point.sourceUnaddressed,
+    point.sharedRanges, point.sharedBytes, point.sourceLiveUnique, point.targetLiveUnique, point.sourceVirtualUnallocated, point.targetUnaddressed, point.targetOwnershipBounded, point.sourceInitializedLive, point.sharedIdentity, point.sharedLiveOrder, point.targetLiveDeclared⟩
+  · intro root tracked
+    rcases point.backing root tracked with ⟨frame, live, initialized, moved, ranges,
+      values, bytes, addresses, nextId, ownership⟩
+    exact ⟨frame, live, initialized, moved, ranges, values, bytes, addresses, nextId, ownership⟩
+  · intro root cls
+    obtain ⟨zero, address, fields⟩ := point.targetDetached root cls
+    exact ⟨zero, address, fields⟩
+
+private theorem InstructionBacking.afterSharedRead {source target : Memory lang profile}
+    {p q ps qs : MemoryRegisters language profile} {ty : language.operands.Ty} {place : Place _ ty}
+    {value} {mode : ReadMode}
+    (point : InstructionBacking source target p q)
+    (tracked : ∃ rootTy, source.rootType p.frame place.root = some rootTy ∧
+      source.classAt p.frame place.root = some .materialized)
+    (read : source.readValue p (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, ps))
+    (targetRead : target.readValue q (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, qs)) :
+    InstructionBacking source target ps qs := by
+  have physical := point.backing _ tracked
+  have sourceFrame := Memory.readValue_frame read
+  have targetFrame := Memory.readValue_frame targetRead
+  have classified := tracked.choose_spec.2
+  have targetClassified : target.classAt q.frame place.root = some .materialized := by
+    rw [← point.frame, point.metadata.classes _ _ tracked]
+    exact classified
+  have preserved (root) (old : MaterializedState p q root) :=
+    physical.afterSharedRead old point.metadata.symm tracked point.sourceUnique point.targetUnique read targetRead
+  have ⟨shared, sourceUnique, targetUnique⟩ := preserved _ physical
+  have detached {memory : Memory lang profile} {state next : MemoryRegisters language profile}
+      (tick : memory.readValue state (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, next))
+      (materialized : memory.classAt state.frame place.root = some .materialized)
+      {root} (virtual : memory.classAt state.frame root = some .virtual)
+      (old : VirtualRootDetached state root) : VirtualRootDetached next root := by
+    apply read_preserves_detached old _ tick
+    intro moved eq
+    cases mode with
+    | copy => cases eq
+    | move =>
+      cases eq
+      right
+      intro same
+      rw [same] at materialized
+      cases virtual.symm.trans materialized
+  refine ⟨shared.frame, point.metadata, ?_, ?_, ?_, sourceUnique, targetUnique,
+    read_preserves_unaddressed point.sourceUnaddressed read, shared.materialized, shared.bytes,
+    (Concrete.Memory.readValue_live source p ps _ read).symm ▸ point.sourceLiveUnique,
+    (Concrete.Memory.readValue_live target q qs _ targetRead).symm ▸ point.targetLiveUnique, ?_,
+    read_preserves_unaddressed point.targetUnaddressed targetRead,
+    (read_preserves_ownership_unaddressed point.targetUnaddressed.1 targetRead).symm ▸
+      point.targetOwnershipBounded,
+    initializedLive_afterRead point.sourceInitializedLive read,
+    ⟨shared.ownership, shared.nextAddressId⟩,
+    sourceFrame.frame.symm ▸ targetFrame.frame.symm ▸
+      (Concrete.Memory.readValue_live source p ps _ read).symm ▸
+      (Concrete.Memory.readValue_live target q qs _ targetRead).symm ▸ point.sharedLiveOrder,
+    sourceFrame.frame.symm ▸ targetFrame.frame.symm ▸
+      (Concrete.Memory.readValue_live target q qs _ targetRead).symm ▸ point.targetLiveDeclared⟩
+  · intro root declared
+    rw [sourceFrame.frame] at declared
+    exact (preserved root (point.backing root declared)).1
+  · intro root cls
+    rw [sourceFrame.frame] at cls
+    exact detached read classified cls (point.sourceDetached root cls)
+  · intro root cls
+    rw [targetFrame.frame] at cls
+    exact detached targetRead targetClassified cls (point.targetDetached root cls)
+  · intro root cls
+    rw [sourceFrame.materialized]
+    exact point.sourceVirtualUnallocated root (sourceFrame.frame ▸ cls)
+
+private theorem write_declared {memory : Memory lang profile} {p next : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
+    (write : memory.Writes p dst value next ceiling) :
+    ∃ rootTy, memory.rootType p.frame dst.logical.root = some rootTy := by
+  letI := language.typeDecidableEq
+  have typed := (of_decide_eq_true write.1.1).2
+  cases defined : memory.rootType p.frame dst.logical.root with
+  | none => rw [defined] at typed; cases typed
+  | some rootTy => exact ⟨rootTy, rfl⟩
+
+private theorem write_class {memory : Memory lang profile} {p next : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
+    (write : memory.Writes p dst value next ceiling) :
+    memory.classAt p.frame dst.logical.root = some dst.storage := by
+  letI := language.typeDecidableEq
+  exact (of_decide_eq_true write.1.1).1
+
+theorem write_tracked {memory : Memory lang profile} {p next : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
+    (write : memory.Writes p dst value next ceiling) :
+    ∃ rootTy, memory.rootType p.frame dst.logical.root = some rootTy ∧
+      memory.classAt p.frame dst.logical.root = some dst.storage := by
+  obtain ⟨rootTy, declared⟩ := write_declared write
+  exact ⟨rootTy, declared, write_class write⟩
+
+/-- A decoded virtual definition only changes the target's private frame. -/
+theorem InstructionBacking.afterTargetDefinition {source target : Memory lang profile}
+    {p q saved : MemoryRegisters language profile} {base ty value} {reg : SSAValue _ ty}
+    (point : InstructionBacking source target p q)
+    (virtual : target.classAt q.frame (BIR.register (language := language) base reg).logical.root = some .virtual)
+    (writes : target.WriteParams [⟨ty, BIR.register base reg⟩] [value] q saved false) :
+    InstructionBacking source target p saved := by
+  let root := (BIR.register (language := language) base reg).logical.root
+  cases writes with
+  | cons began wrote tail =>
+    cases tail
+    rename_i opened
+    have openedPoint : opened.frame = q.frame ∧ opened.initialized = q.initialized ∧
+        opened.live.Nodup ∧ opened.addressIds = q.addressIds ∧ opened.callers = q.callers ∧
+        opened.ownership = q.ownership ∧ opened.nextAddressId = q.nextAddressId ∧
+        opened.bytes = q.bytes ∧ opened.materialized = q.materialized := by
+      split at began
+      · cases began
+        exact ⟨rfl, rfl, point.targetLiveUnique, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      · rcases began.2 with ⟨_, rfl⟩ | ⟨physical, _⟩
+        · exact ⟨rfl, rfl, List.nodup_cons.mpr ⟨began.1, point.targetLiveUnique⟩, rfl, rfl, rfl, rfl, rfl, rfl⟩
+        · cases virtual.symm.trans physical
+    have openedDetached (other) (detached : VirtualRootDetached q other) : VirtualRootDetached opened other := by
+      split at began
+      · rwa [began]
+      · rcases began.2 with ⟨_, rfl⟩ | ⟨physical, _⟩
+        · exact ⟨detached.zero, detached.address, detached.fields⟩
+        · cases virtual.symm.trans physical
+    have wroteFrame := (writesPoint wrote).2.2.1.trans openedPoint.1
+    have savedDetached (other) (classified : target.classAt saved.frame other = some .virtual) :
+        VirtualRootDetached saved other :=
+      virtualWrite_preserves_detached (openedDetached _ (point.targetDetached _ (wroteFrame ▸ classified))) wrote
+    have savedBacking (tracked) (trackedClass : ∃ rootTy, source.rootType p.frame tracked = some rootTy ∧
+        source.classAt p.frame tracked = some .materialized) : MaterializedState p saved tracked := by
+      have physical := (point.metadata.classes _ _ (point.frame ▸ trackedClass)).trans trackedClass.choose_spec.2
+      have apart : tracked ≠ root := by
+        intro same
+        rw [same] at physical
+        cases virtual.symm.trans (point.frame ▸ physical)
+      have openedBacking := ((point.backing _ trackedClass).symm.afterVirtualBegin apart virtual began).1
+      exact (openedBacking.afterVirtualWrite apart (openedDetached _ (point.targetDetached _ virtual)) wrote).symm
+    have declared : ∀ other ∈ opened.live,
+        (∃ ty, target.rootType opened.frame other = some ty ∧ target.classAt opened.frame other = some .virtual) ∨
+        (∃ ty, source.rootType p.frame other = some ty ∧ source.classAt p.frame other = some .materialized) := by
+      split at began
+      · cases began
+        exact point.targetLiveDeclared
+      · rcases began.2 with ⟨_, rfl⟩ | ⟨physical, _⟩
+        · intro other member
+          rcases List.mem_cons.mp member with same | old
+          · subst other
+            obtain ⟨rootTy, typed, _⟩ := write_tracked wrote
+            exact .inl ⟨rootTy, typed, virtual⟩
+          · exact point.targetLiveDeclared other old
+        · cases virtual.symm.trans physical
+    have openedOrder : p.live.filter (fun other => source.classAt p.frame other == some .materialized) =
+        opened.live.filter (fun other => target.classAt opened.frame other == some .materialized) := by
+      split at began
+      · cases began
+        exact point.sharedLiveOrder
+      · rcases began.2 with ⟨_, rfl⟩ | ⟨physical, _⟩
+        · simpa [List.filter_cons, virtual] using point.sharedLiveOrder
+        · cases virtual.symm.trans physical
+    have savedOrder := (writesPoint wrote).2.2.1.symm ▸
+      (memoryWrite_live_initialized wrote).1.symm ▸ openedOrder
+    have savedDeclared := (writesPoint wrote).2.2.1.symm ▸
+      (memoryWrite_live_initialized wrote).1.symm ▸ declared
+    have init := write_preserves_initialized_unique (openedPoint.2.1.symm ▸ point.targetUnique) wrote
+    have live := (memoryWrite_live_initialized wrote).1.symm ▸ openedPoint.2.2.1
+    have plain : opened.addressIds = [] := openedPoint.2.2.2.1.trans point.targetUnaddressed.1
+    obtain ⟨_, _, _, _, callers, ownersEq, address, bytes, space⟩ := openedPoint
+    have written := wrote.2.2.1
+    simp only [Memory.writeValue] at written
+    split at written
+    · cases written
+    · obtain ⟨owners, _, equation⟩ := Option.bind_eq_some_iff.mp written
+      change some (storeVirtualRoot opened root ty value owners) = some saved at equation
+      cases Option.some.inj equation
+      have ownership : (storeVirtualRoot opened root ty value owners).ownership = q.ownership := by
+        change (Memory.markWritten opened (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) owners).ownership = _
+        exact (Memory.markWritten_ownership_of_unaddressed plain).trans ownersEq
+      exact ⟨point.frame.trans wroteFrame.symm, point.metadata, savedBacking, point.sourceDetached, savedDetached,
+        point.sourceUnique, init, point.sourceUnaddressed, point.sharedRanges.trans space.symm,
+        point.sharedBytes.trans bytes.symm, point.sourceLiveUnique, live, point.sourceVirtualUnallocated,
+        ⟨plain, fun c member => point.targetUnaddressed.2 c (callers ▸ member)⟩,
+        ownership.symm ▸ point.targetOwnershipBounded, point.sourceInitializedLive,
+        ⟨point.sharedIdentity.1.trans ownership.symm, point.sharedIdentity.2.trans address.symm⟩, savedOrder, savedDeclared⟩
+
 /-- Replay one physical read and its temporary definition while maintaining
 backing for every declared materialized source root. -/
 theorem InstructionBacking.afterSyntheticLoad {rv : RegView lang profile} {source : Memory lang profile}
@@ -1442,99 +1479,9 @@ theorem InstructionBacking.afterSyntheticLoad {rv : RegView lang profile} {sourc
   subst exhausting
   obtain ⟨value, read, stored, evaluated, writes, rfl⟩ := step
   obtain ⟨sourceRead, sourceValue⟩ := physical.symm.read point.metadata trackedTarget evaluated
-  refine ⟨rfl, value, sourceRead, sourceValue, ?_⟩
-  have sourceFrame := (Memory.readValue_frame sourceValue).frame
-  have targetFrame := (Memory.readValue_frame evaluated).frame
-  let regRoot := (BIR.register (language := language) base dst).logical.root
-  have regClass : rv.metaView.classAt read.frame regRoot = some .virtual := targetFrame.symm ▸ registerClass
-  cases writes with
-  | cons began wrote tail =>
-    cases tail
-    rename_i opened
-    have openedFrame : opened.frame = read.frame := by
-      split at began
-      · rw [began]
-      · rcases began.2 with ⟨_, rfl⟩ | ⟨classified, _⟩
-        · rfl
-        · cases regClass.symm.trans classified
-    have openedInit : opened.initialized = read.initialized := by
-      split at began
-      · rw [began]
-      · rcases began.2 with ⟨_, rfl⟩ | ⟨classified, _⟩
-        · rfl
-        · cases regClass.symm.trans classified
-    have openedDetach (root) (detached : VirtualRootDetached read root) : VirtualRootDetached opened root := by
-      split at began
-      · rwa [began]
-      · rcases began.2 with ⟨_, rfl⟩ | ⟨classified, _⟩
-        · exact ⟨detached.zero, detached.address, detached.fields⟩
-        · cases regClass.symm.trans classified
-    have storedFrame := (writesPoint wrote).2.2.1.trans (openedFrame.trans targetFrame)
-    have targetPhysical : rv.metaView.classAt q.frame place.root = some .materialized :=
-      (point.metadata.classes _ _ trackedTarget).trans trackedTarget.choose_spec.2
-    have shared (root : PlaceId) (sourceTracked : ∃ rootTy,
-        source.rootType sourceRead.frame root = some rootTy ∧
-        source.classAt sourceRead.frame root = some .materialized) :
-        MaterializedState sourceRead stored.advance root := by
-      rw [sourceFrame] at sourceTracked
-      obtain ⟨rootBacking, _, _⟩ := physical.afterSharedRead (point.backing _ sourceTracked)
-        point.metadata.symm tracked point.sourceUnique point.targetUnique sourceValue evaluated
-      have targetTracked : ∃ rootTy, source.rootType q.frame root = some rootTy ∧
-          source.classAt q.frame root = some .materialized := point.frame ▸ sourceTracked
-      have targetClassified : rv.metaView.classAt q.frame root = some .materialized :=
-        (point.metadata.classes _ _ targetTracked).trans targetTracked.choose_spec.2
-      have different : root ≠ regRoot := by
-        intro equal
-        rw [equal] at targetClassified
-        cases targetClassified.symm.trans registerClass
-      obtain ⟨backed, _⟩ := MaterializedState.afterVirtualBegin rootBacking.symm different regClass began
-      have tempDetached := read_preserves_detached (point.targetDetached regRoot registerClass)
-        (fun moved movedEq => by
-          cases mode with
-          | copy => cases movedEq
-          | move =>
-            cases movedEq
-            right
-            intro equal
-            rw [equal] at targetPhysical
-            cases targetPhysical.symm.trans registerClass) evaluated
-      have saved := (MaterializedState.afterVirtualWrite backed different (openedDetach _ tempDetached) wrote).symm
-      exact ⟨saved.frame, saved.live, saved.initialized, saved.moved, saved.materialized, saved.zeroValues,
-        saved.bytes, saved.addressIds, saved.nextAddressId, saved.ownership⟩
-    have placed := shared place.root (sourceFrame.symm ▸ tracked)
-    refine ⟨sourceFrame.trans (point.frame.trans storedFrame.symm), point.metadata, shared, ?_, ?_,
-      read_preserves_initialized_unique point.sourceUnique sourceValue, ?_,
-      read_preserves_unaddressed point.sourceUnaddressed sourceValue, placed.materialized, placed.bytes⟩
-    · intro root classified
-      rw [sourceFrame] at classified
-      exact read_preserves_detached (point.sourceDetached root classified) (fun moved movedEq => by
-        cases mode with
-        | copy => cases movedEq
-        | move =>
-          cases movedEq
-          right
-          intro same
-          rw [← same] at classified
-          cases classified.symm.trans tracked.choose_spec.2) sourceValue
-    · intro root classified
-      change rv.metaView.classAt stored.frame root = some .virtual at classified
-      rw [storedFrame] at classified
-      have detached := read_preserves_detached (point.targetDetached root classified)
-        (fun moved movedEq => by
-          cases mode with
-          | copy => cases movedEq
-          | move =>
-            cases movedEq
-            right
-            intro equal
-            rw [equal] at targetPhysical
-            cases targetPhysical.symm.trans classified) evaluated
-      have saved := virtualWrite_preserves_detached (openedDetach _ detached) wrote
-      exact ⟨saved.zero, saved.address, saved.fields⟩
-    · change stored.initialized.Nodup
-      exact write_preserves_initialized_unique
-        (openedInit.symm ▸ read_preserves_initialized_unique point.targetUnique evaluated) wrote
-
+  have readBacking := point.afterSharedRead tracked sourceValue evaluated
+  have classAfter := (Memory.readValue_frame evaluated).frame.symm ▸ registerClass
+  exact ⟨rfl, value, sourceRead, sourceValue, (readBacking.afterTargetDefinition classAfter writes).advanceTarget⟩
 
 /-- The target load and the corresponding physical source read preserve
 bindings whose registers are distinct from the load's destination. -/
@@ -1566,31 +1513,6 @@ theorem InstructionPoint.afterSyntheticLoad {rv : RegView lang profile} {source 
   | value reg =>
     exact (syntheticLoad_preserves_register physical registerClass (distinct _ _ reg slot) step).symm
 
-private theorem write_declared {memory : Memory lang profile} {p next : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
-    (write : memory.Writes p dst value next ceiling) :
-    ∃ rootTy, memory.rootType p.frame dst.logical.root = some rootTy := by
-  letI := language.typeDecidableEq
-  have typed := (of_decide_eq_true write.1.1).2
-  cases defined : memory.rootType p.frame dst.logical.root with
-  | none => rw [defined] at typed; cases typed
-  | some rootTy => exact ⟨rootTy, rfl⟩
-
-private theorem write_class {memory : Memory lang profile} {p next : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
-    (write : memory.Writes p dst value next ceiling) :
-    memory.classAt p.frame dst.logical.root = some dst.storage := by
-  letI := language.typeDecidableEq
-  exact (of_decide_eq_true write.1.1).1
-
-theorem write_tracked {memory : Memory lang profile} {p next : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
-    (write : memory.Writes p dst value next ceiling) :
-    ∃ rootTy, memory.rootType p.frame dst.logical.root = some rootTy ∧
-      memory.classAt p.frame dst.logical.root = some dst.storage := by
-  obtain ⟨rootTy, declared⟩ := write_declared write
-  exact ⟨rootTy, declared, write_class write⟩
-
 theorem read_tracked {memory : Memory lang profile} {p next : MemoryRegisters language profile}
     {ty : language.operands.Ty} {place : MemoryPlace _ ty} {mode : ReadMode} {value}
     (read : memory.readValue p (mode.toMemoryRead place) = some (value, next)) :
@@ -1600,10 +1522,55 @@ theorem read_tracked {memory : Memory lang profile} {p next : MemoryRegisters la
   | copy => exact loadValue_tracked ((Memory.copyRead_iff ..).mp read).2.2.1
   | move => exact loadValue_tracked (moveValue read)
 
+/-- Replay a physical operand read, carrying the ownership update and the
+shared backing at the two post-read states. -/
+theorem InstructionPoint.afterMaterializedRead {source target : Memory lang profile}
+    {base rho p q ps} {ty : language.operands.Ty} {place : Place _ ty} {value} {mode : ReadMode}
+    (point : InstructionPoint source target base rho p q)
+    (read : source.readValue p (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, ps)) :
+    ∃ qs, target.readValue q (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, qs) ∧
+      InstructionPoint source target base rho ps qs := by
+  have tracked := read_tracked read
+  have physical := point.backing _ tracked
+  obtain ⟨qs, targetRead⟩ := physical.read point.metadata.symm tracked read
+  have sourceClass := tracked.choose_spec.2
+  have targetClass : target.classAt q.frame place.root = some .materialized := by
+    rw [← point.frame, point.metadata.classes _ _ tracked]
+    exact sourceClass
+  refine ⟨qs, targetRead, ⟨point.toInstructionBacking.afterSharedRead tracked read targetRead, ?_⟩⟩
+  intro root ty operand slot
+  rw [virtualLoad_afterMaterializedRead sourceClass read, point.virtual root ty operand slot]
+  cases operand with
+  | literal => rfl
+  | value reg => exact (virtualLoad_afterMaterializedRead targetClass targetRead).symm
+
 /-- Physical source binds and assignments both read before writing an existing destination. -/
 def transferInstruction {ty : language.operands.Ty} (bind : Bool) (dst : MemoryPlace _ ty)
     (read : MemoryRead _ lang.literal ty) : MemoryInst lang :=
   if bind then .bind dst read else .assign dst read
+
+/-- Physical binds and assignments write an existing destination. Their
+source outcomes have no reservation and therefore no exhausting case. -/
+theorem transfer_steppable_of_safe {source : Memory lang profile}
+    {p : MemoryRegisters language profile} {block : MemoryBlock lang} {origin}
+    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {read : MemoryRead _ lang.literal ty} {bind}
+    (safe : ProgramSafe (Memory.Execution (language := language)) source)
+    (reached : (Memory.Execution (language := language)).finite source p)
+    (running : p.resourceExhausted = false)
+    (found : source.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some ⟨origin, transferInstruction bind dst read⟩) :
+    ∃ next, source.InstructionStep p next false (transferInstruction bind dst read) false := by
+  have noTrap : source.instructionTrap p (transferInstruction bind dst read) = none := by
+    cases bind <;> rfl
+  obtain ⟨next, mode, executed⟩ := instructionOutcome_of_safe safe reached running found fetched noTrap
+  cases mode with
+  | false => exact ⟨next, executed⟩
+  | true =>
+    exfalso
+    cases bind
+    · exact executed
+    · obtain ⟨_, _, _, _, impossible, _⟩ := executed
+      exact impossible
 
 theorem transfer_read_write {source : Memory lang profile}
     {p next : MemoryRegisters language profile} {ty : language.operands.Ty}
@@ -1613,164 +1580,127 @@ theorem transfer_read_write {source : Memory lang profile}
       source.Writes afterRead dst value stored ∧ next = stored.advance := by
   cases bind <;> exact step
 
-/-- The physical destination is tracked by its declaration and classification. -/
-theorem InstructionBacking.materializedDestination {source target : Memory lang profile}
-    {p q : MemoryRegisters language profile} {ty : language.operands.Ty} {place : Place _ ty}
-    (point : InstructionBacking source target p q)
-    (tracked : ∃ rootTy, source.rootType p.frame place.root = some rootTy ∧
-      source.classAt p.frame place.root = some .materialized) :
-    ExistingDestinationState source target p q ⟨place, .materialized⟩ (.place place) := by
-  refine ⟨point.metadata.restrict ?_, (point.backing _ tracked).symm⟩
-  rintro _ _ ⟨rfl, rfl⟩
-  exact point.frame ▸ tracked
-
-theorem InstructionPoint.materializedCapacity {slice : Slice}
-    {source target : Memory (sliceLoweringLanguage slice) profile}
-    {base rho p q ty} {place : Place EarlyTy ty} {block op}
-    (point : InstructionPoint source target base rho p q)
-    (checked : SSALifetimes.check source = true)
-    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
-    (fetchedBlock : source.blockAt p = some block)
-    (fetchedOp : block.body[p.instruction]? = some op)
-    (needed : place.root ∈ SSALifetimes.needsLive op.instruction)
-    (tracked : ∃ rootTy, source.rootType p.frame place.root = some rootTy ∧
-      source.classAt p.frame place.root = some .materialized) :
-    OverflowDestinationCapacity target q ⟨place, .materialized⟩ :=
-  OverflowDestinationCapacity.ofMaterialized checked reached fetchedBlock fetchedOp needed (point.backing _ tracked)
-
-theorem InstructionPoint.begins {source target : Memory lang profile}
+/-- Starting a materialized lifetime changes shared backing and leaves
+every virtual operand untouched. Replay the same reservation on the target. -/
+theorem InstructionPoint.afterMaterializedBegin {source target : Memory lang profile}
     {base p q pNext root ceiling}
     {rho : Rho language.operands.Ty lang.literal}
     (point : InstructionPoint source target base rho p q)
-    (declared : ∃ ty, source.rootType p.frame root = some ty)
-    (classified : source.classAt p.frame root = some .materialized)
+    (tracked : ∃ ty, source.rootType p.frame root = some ty ∧
+      source.classAt p.frame root = some .materialized)
     (step : source.Begins p root pNext ceiling) :
-    ∃ qNext, target.Begins q root qNext ceiling ∧ MaterializedState pNext qNext root := by
-  obtain ⟨ty, typed⟩ := declared
-  exact (point.backing _ ⟨ty, typed, classified⟩).begins point.metadata.symm ⟨ty, typed, classified⟩ step
+    ∃ qNext, target.Begins q root qNext ceiling ∧
+      InstructionPoint source target base rho pNext qNext := by
+  have sourceClass := tracked.choose_spec.2
+  have targetClass : target.classAt q.frame root = some .materialized := by
+    rw [← point.frame, point.metadata.classes _ _ tracked]
+    exact sourceClass
+  have fresh : root ∉ q.live := by
+    intro member
+    exact step.1 (List.contains_iff_mem.mp ((point.backing root tracked).live.trans
+      (List.contains_iff_mem.mpr member)))
+  have preserve (leftBytes rightBytes : Mem.Memory) (left right : AList PlaceId Hybrid.Range)
+      (ranges : left = right) (heaps : leftBytes = rightBytes)
+      (unallocated : ∀ other, source.classAt p.frame other = some .virtual →
+        AList.lookup left other = none) :
+      InstructionPoint source target base rho
+        {p with live := root :: p.live, bytes := leftBytes, materialized := left}
+        {q with live := root :: q.live, bytes := rightBytes, materialized := right} := by
+    refine ⟨⟨point.frame, point.metadata, ?_, ?_, ?_, point.sourceUnique, point.targetUnique,
+      point.sourceUnaddressed, ranges, heaps,
+      List.nodup_cons.mpr ⟨step.1, point.sourceLiveUnique⟩,
+      List.nodup_cons.mpr ⟨fresh, point.targetLiveUnique⟩, unallocated, point.targetUnaddressed, point.targetOwnershipBounded,
+      (fun other member => List.mem_cons_of_mem _ (point.sourceInitializedLive other member)), point.sharedIdentity,
+      by simp [tracked.choose_spec.2, targetClass, point.sharedLiveOrder],
+      fun other member => (List.mem_cons.mp member).elim
+        (fun eq => .inr (eq.symm ▸ tracked)) (point.targetLiveDeclared other)⟩, ?_⟩
+    · intro other declared
+      have old := point.backing other declared
+      exact ⟨old.frame, by simp only [List.contains_cons, old.live], old.initialized, old.moved, ranges,
+        old.zeroValues, heaps, old.addressIds, old.nextAddressId, old.ownership⟩
+    · intro other cls
+      obtain ⟨zero, address, fields⟩ := point.sourceDetached other cls
+      exact ⟨zero, address, fields⟩
+    · intro other cls
+      obtain ⟨zero, address, fields⟩ := point.targetDetached other cls
+      exact ⟨zero, address, fields⟩
+    · intro other ty operand slot
+      have virtualLoad (memory : Memory lang profile) (state : MemoryRegisters language profile)
+          (bytes : Mem.Memory) (table : AList PlaceId Hybrid.Range) (place : PlaceId)
+          (cls : memory.classAt state.frame root = some .materialized) :
+          memory.loadValue (ty := ty)
+            {state with live := root :: state.live, bytes := bytes, materialized := table}
+            ⟨⟨place, []⟩, .virtual⟩ = memory.loadValue (ty := ty) state ⟨⟨place, []⟩, .virtual⟩ := by
+        by_cases same : place = root
+        · subst place
+          simp [Memory.loadValue, Memory.loadBacking, Memory.validPlace, cls]
+        · simp [Memory.loadValue, Memory.initializedAt, Memory.loadBacking, Memory.validPlace, same, ite_not] <;> rfl
+      rw [virtualLoad source p leftBytes left other sourceClass, point.virtual _ _ _ slot]
+      cases operand with
+      | literal => rfl
+      | value reg =>
+        exact (virtualLoad target q rightBytes right (BIR.register (language := language) base reg).logical.root
+          targetClass).symm
+  have targetLayout {layout} (found : source.layoutAt p.frame root = some layout) :
+      target.layoutAt q.frame root = some layout := by
+    rw [← point.frame, point.metadata.layoutAt]
+    exact found
+  rcases step.2 with ⟨virtual, _⟩ | ⟨_, layout, found, empty | allocated⟩
+  · cases sourceClass.symm.trans virtual
+  · obtain ⟨size, rfl⟩ := empty
+    exact ⟨_, ⟨fresh, .inr ⟨targetClass, layout, targetLayout found, .inl ⟨size, rfl⟩⟩⟩,
+      preserve p.bytes q.bytes p.materialized q.materialized point.sharedRanges point.sharedBytes point.sourceVirtualUnallocated⟩
+  · obtain ⟨size, space, start, block, bytes, alloc, rfl⟩ := allocated
+    exact ⟨_, ⟨fresh, .inr ⟨targetClass, layout, targetLayout found,
+      .inr ⟨size, space, start, block, bytes, point.sharedBytes ▸ alloc, rfl⟩⟩⟩,
+      preserve bytes bytes _ _ (congrArg (_ :: ·) point.sharedRanges) rfl (by
+        intro other cls
+        have distinct : root ≠ other := by
+          intro eq
+          subst other
+          cases sourceClass.symm.trans cls
+        simpa only [AList.lookup_cons, ite_eq_right distinct] using
+          point.sourceVirtualUnallocated other cls)⟩
 
-theorem InstructionPoint.ends {source target : Memory lang profile}
-    {base p q pNext root}
+/-- Replay an infeasible materialized reservation with the same widened
+ceiling and rule out an ordinary target reservation by reflecting it. -/
+theorem InstructionPoint.materializedBeginExhausted {source target : Memory lang profile}
+    {base p q root}
     {rho : Rho language.operands.Ty lang.literal}
     (point : InstructionPoint source target base rho p q)
-    (classified : source.classAt p.frame root = some .materialized)
-    (step : source.Ends p root pNext) :
-    ∃ qNext, target.Ends q root qNext := by
-  obtain ⟨_, view, _⟩ := (source.canEnd_iff p root).mp step.1.2
-  obtain ⟨ty, typed, _⟩ := Option.map_eq_some_iff.mp view
-  exact (point.backing _ ⟨ty, typed, classified⟩).ends point.metadata.symm ⟨ty, typed, classified⟩ classified step
-
-theorem InstructionPoint.aggregateState {source target : Memory lang profile}
-    {base p q related ty src agg v sourceRead}
-    {rho after : Rho language.operands.Ty lang.literal}
-    (point : InstructionPoint source target base rho p q) (site : CFGSite)
-    (rename : AggregateRenames rho (ty := ty) src agg after)
-    (evaluated : source.readValue p (aggregateRead src) = some (v, sourceRead))
-    (keep : ∀ value ps qs, source.readValue p (aggregateRead src) = some (value, ps) →
-       target.readValue q (aggregateRead (aggregatePlace base agg)) = some (value, qs) → related ps qs) :
-    AggregateState source target base p q related src agg := by
-  have tracked : ∃ rootTy, source.rootType p.frame src.logical.root = some rootTy ∧
-      source.classAt p.frame src.logical.root = some src.storage := by
-    by_cases copy : language.operands.isCopy ty = true
-    · apply read_tracked (mode := .copy)
-      simpa [aggregateRead, copy, ReadMode.toMemoryRead] using evaluated
-    · apply read_tracked (mode := .move)
-      simpa [aggregateRead, copy, ReadMode.toMemoryRead] using evaluated
-  cases rename with
-  | materialized =>
-    obtain ⟨rootTy, typed, classified⟩ := tracked
-    refine ⟨point.metadata.restrict ?_, (point.backing _ ⟨rootTy, typed, classified⟩).symm, keep⟩
-    rintro _ _ ⟨rfl, rfl⟩
-    exact ⟨rootTy, point.frame ▸ typed, point.frame ▸ classified⟩
-  | virtual slot =>
-    refine ⟨?_, keep⟩
-    by_cases copy : language.operands.isCopy ty = true
-    · simp only [aggregateRead, copy, ite_true] at evaluated ⊢
-      exact point.virtualOperandState (site := site) (.virtualCopy slot) rfl evaluated
-    · simp only [aggregateRead, copy, Bool.false_eq_true, ite_false] at evaluated ⊢
-      exact point.virtualOperandState (site := site) (.virtualMove slot) rfl evaluated
-
-/-- An empty destructure, whether its aggregate is materialized or
-virtual, transfers no destinations. The read preserves the shared
-allocation and therefore supplies the checkpoint at the empty batch. -/
-theorem InstructionPoint.destructureEmpty {source target : Memory lang profile}
-    {base p q q' ty origin fn block idx exhausting}
-    {src : MemoryPlace language.operands.Ty ty} {aggregate : SSAAggregate _ ty}
-    {rho after : Rho language.operands.Ty lang.literal}
-    (point : InstructionPoint source target base rho p q)
-    (progress : ∃ next, source.InstructionStep p next false (.destructure src []) false)
-    (rename : InstRenames source fn block idx rho ⟨origin, .destructure src []⟩
-      [.located origin (.destructure aggregate [])] [] after)
-    (step : target.InstructionStepWith q q' false true
-      (decodeInst base (.destructure aggregate [])) exhausting) :
-    ∃ p', source.InstructionStep p p' false (.destructure src []) exhausting ∧
-      (p'.frame = q'.frame ∧ p'.materialized = q'.materialized ∧ p'.bytes = q'.bytes) := by
-  obtain ⟨_, _, _, _, _, evaluated, _, _, _, _⟩ := progress
-  let related := fun (ps qs : MemoryRegisters language profile) =>
-    ps.frame = qs.frame ∧ ps.materialized = qs.materialized ∧ ps.bytes = qs.bytes
-  have parameters : ParameterState source target base related [] [] :=
-    ParameterState.empty (fun _ _ _ => rfl) fun _ _ _ shared checkpoint =>
-      (point.metadata.sharedCheckpoint shared.1.symm shared.2.1.symm shared.2.2.symm).mp checkpoint
-  cases rename with
-  | destructure read fields =>
-    have keep : ∀ v ps qs, source.readValue p (aggregateRead src) = some (v, ps) →
-        target.readValue q (aggregateRead (aggregatePlace base aggregate)) = some (v, qs) → related ps qs := by
-      intro v ps qs left right
-      have sourceFrame := Memory.readValue_frame left
-      have targetFrame := Memory.readValue_frame right
-      exact ⟨sourceFrame.frame.trans (point.frame.trans targetFrame.frame.symm),
-        sourceFrame.materialized.trans (point.sharedRanges.trans targetFrame.materialized.symm),
-        (read_preserves_bytes left).trans (point.sharedBytes.trans (read_preserves_bytes right).symm)⟩
-    have state := point.aggregateState (.instOperand fn block idx 0) read evaluated keep
-    exact destructure_step (fn := fn) (block := block) (idx := idx) (origin := origin) (.destructure read fields) point.metadata.declarations.symm state parameters
-      (fun _ _ shared => shared) step
-
-/-- A dropped binding or a stored assignment uses the same read
-correspondence. When an assignment is stored, the write uses the backing
-at the source state after that read. -/
-theorem InstructionPoint.transferWithoutLoad {source target : Memory lang profile}
-    {base p q ty site origin read val dst ops origins bind}
-    {rho afterRead after : Rho language.operands.Ty lang.literal}
-    (point : InstructionPoint source target base rho p q)
-    (readRename : ReadRenames (language := language) site rho (ty := ty) read [] val afterRead)
-    (destRename : TransferDestRenames afterRead origin dst val ops origins after)
-    (progress : ∃ next, source.InstructionStep p next false (transferInstruction bind dst read) false) :
-    ∃ value sourceRead, source.readValue p read = some (value, sourceRead) ∧
-      OperandState source target base p q read val ∧
-      match dst.storage with
-      | .virtual => True
-      | .materialized => ExistingDestinationState source target sourceRead q dst (.place dst.logical) := by
-  obtain ⟨next, step⟩ := progress
-  obtain ⟨value, sourceRead, _, evaluated, written, _⟩ := transfer_read_write step
-  refine ⟨value, sourceRead, evaluated, point.virtualOperandState readRename rfl evaluated, ?_⟩
-  cases destRename with
-  | virtual => trivial
-  | materialized =>
-    exact (point.afterVirtualRead readRename evaluated).toInstructionBacking.materializedDestination
-      (write_tracked written)
-
-private theorem write_live {memory : Memory lang profile} {p next : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value}
-    (write : memory.Writes p dst value next) :
-    p.live.contains dst.logical.root = true := by
-  cases live : p.live.contains dst.logical.root with
-  | true => rfl
-  | false =>
-    have evaluated := write.2.2.1
-    simp [Memory.writeValue] at evaluated
-    have contradiction := List.contains_iff_mem.mpr evaluated.1.1
-    rw [live] at contradiction
-    cases contradiction
-
+    (declared : ∃ ty, source.rootType p.frame root = some ty)
+    (step : source.BeginExhausted p root) :
+    target.BeginExhausted q root := by
+  have tracked : ∃ ty, source.rootType p.frame root = some ty ∧
+      source.classAt p.frame root = some .materialized := ⟨declared.choose, declared.choose_spec, step.materialized⟩
+  have backing := point.backing root tracked
+  have targetTracked : ∃ ty, source.rootType q.frame root = some ty ∧
+      source.classAt q.frame root = some .materialized := point.frame ▸ tracked
+  have targetClass : target.classAt q.frame root = some .materialized :=
+    (point.metadata.classes _ _ targetTracked).trans targetTracked.choose_spec.2
+  have targetFresh : root ∉ q.live := fun member =>
+    step.fresh (List.contains_iff_mem.mp (backing.live.trans (List.contains_iff_mem.mpr member)))
+  have layout : target.layoutAt q.frame root = source.layoutAt p.frame root := by
+    rw [← point.frame, point.metadata.layoutAt]
+  have ceiling : source.transferCeiling p [root] = target.transferCeiling q [root] := by
+    unfold Memory.transferCeiling Memory.freshLayouts
+    simp [Memory.freshLayoutsFrom, step.fresh, targetFresh, step.materialized, targetClass, layout]
+  refine ⟨?_, ?_⟩
+  · obtain ⟨opened, widened⟩ := step.valid
+    obtain ⟨matched, reservation, _⟩ := backing.begins point.metadata.symm tracked widened
+    exact ⟨matched, ceiling ▸ reservation⟩
+  · rintro ⟨opened, reservation⟩
+    obtain ⟨matched, reflected, _⟩ := backing.symm.begins point.metadata targetTracked reservation
+    exact step.unavailable ⟨matched, reflected⟩
 
 /-- A virtual bind or assignment changes the name in the source
 environment and uses the already prepared target operand as its value. -/
 theorem VirtualEnvironment.afterTransfer {source target : Memory lang profile}
-    {base p q saved ty root value}
+    {base p q saved ty root value ceiling}
     {rho : Rho language.operands.Ty lang.literal} {operand : SSARead _ lang.literal ty}
     (environment : VirtualEnvironment source target base rho p q)
     (agreement : operandValue target base q operand = some value)
-    (written : source.Writes p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value saved) :
+    (written : source.Writes p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value saved ceiling) :
     VirtualEnvironment source target base (updateRho rho root (some ⟨ty, operand⟩)) saved q := by
   intro other argTy arg bound
   by_cases equal : other = root
@@ -1783,6 +1713,238 @@ theorem VirtualEnvironment.afterTransfer {source target : Memory lang profile}
     exact (virtualLoad_afterDefinition equal (write_class written)
       (q := p) (opened := p) (by rw [write_live written]; rfl) written).trans
       (environment _ _ _ original)
+
+theorem InstructionBacking.afterVirtualWrite {source target : Memory lang profile}
+    {p q saved ty root value ceiling}
+    (point : InstructionBacking source target p q)
+    (write : source.Writes p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value saved ceiling) :
+    InstructionBacking source target saved q := by
+  have cls := write_class write
+  have evaluated := write.2.2.1
+  simp only [Memory.writeValue] at evaluated
+  split at evaluated
+  · cases evaluated
+  · obtain ⟨owners, _, equation⟩ := Option.bind_eq_some_iff.mp evaluated
+    change some (storeVirtualRoot p root ty value owners) = some saved at equation
+    cases Option.some.inj equation
+    refine ⟨point.frame, point.metadata, ?_, ?_, point.targetDetached,
+      write_preserves_initialized_unique point.sourceUnique write, point.targetUnique,
+      point.sourceUnaddressed, point.sharedRanges, point.sharedBytes, point.sourceLiveUnique, point.targetLiveUnique, point.sourceVirtualUnallocated, point.targetUnaddressed, point.targetOwnershipBounded,
+      initializedLive_afterWrite point.sourceInitializedLive write, ?_, point.sharedLiveOrder, point.targetLiveDeclared⟩
+    · intro tracked trackedClass
+      have apart : tracked ≠ root := by
+        intro eq
+        subst tracked
+        cases trackedClass.choose_spec.2.symm.trans cls
+      exact MaterializedState.afterVirtualWrite (point.backing tracked trackedClass)
+        apart (point.sourceDetached _ cls) write
+    · intro other classified
+      exact virtualWrite_preserves_detached (point.sourceDetached other classified) write
+    · refine ⟨?_, point.sharedIdentity.2⟩
+      change (Memory.markWritten p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) owners).ownership = q.ownership
+      rw [Memory.markWritten_ownership_of_unaddressed point.sourceUnaddressed.1]
+      exact point.sharedIdentity.1
+
+/-- Relate a source virtual write to a definition of its renamed register. -/
+theorem InstructionPoint.afterVirtualResult {source target : Memory lang profile}
+    {base p q saved targetSaved ty root value} {reg : SSAValue _ ty}
+    {before : Rho language.operands.Ty lang.literal}
+    (point : InstructionPoint source target base before p q)
+    (sourceWrite : source.Writes p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value saved)
+    (virtual : target.classAt q.frame (BIR.register (language := language) base reg).logical.root = some .virtual)
+    (targetWrite : target.WriteParams [⟨ty, BIR.register base reg⟩] [value] q targetSaved false)
+    (fresh : ∀ {name argTy} {other : SSAValue _ argTy},
+      before name = some ⟨argTy, .value other⟩ → other.id ≠ reg.id) :
+    InstructionPoint source target base (updateRho before root (some ⟨ty, .value reg⟩)) saved targetSaved := by
+  have available : operandValue target base targetSaved (.value reg) = some value := by
+    cases targetWrite with
+    | cons _ wrote tail => cases tail; exact wrote.2.2.2.1
+  have intact : VirtualEnvironment source target base before p targetSaved := by
+    intro name argTy operand slot
+    rw [point.virtual name argTy operand slot]
+    cases operand with
+    | literal => rfl
+    | value other =>
+      exact (virtualLoad_afterVirtualParams (ty := argTy) targetWrite
+        (fun _ member => by cases List.mem_singleton.mp member; exact ⟨rfl, virtual⟩)
+        (fun _ member same => by
+          cases List.mem_singleton.mp member
+          exact fresh slot (Nat.add_left_cancel (congrArg PlaceId.id same)))).symm
+  exact ⟨(point.toInstructionBacking.afterVirtualWrite sourceWrite).afterTargetDefinition virtual targetWrite,
+    intact.afterTransfer available sourceWrite⟩
+
+private theorem materializedWrite_shape {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {place : Place _ ty} {value ceiling}
+    (write : memory.Writes q ⟨place, .materialized⟩ value next ceiling) :
+    ∃ owners zero bytes,
+      next = {Memory.markWritten q ⟨place, .materialized⟩ owners with
+        zeroValues := zero, bytes} ∧
+      (∀ root, root ≠ place.root → AList.lookup zero root = AList.lookup q.zeroValues root) := by
+  have run := write.2.2.1
+  simp only [Memory.writeValue] at run
+  split at run
+  · cases run
+  · obtain ⟨owners, _, run⟩ := Option.bind_eq_some_iff.mp run
+    split at run
+    · obtain ⟨zero, update, eq⟩ := Option.bind_eq_some_iff.mp run
+      cases Option.some.inj eq
+      refine ⟨owners, zero, q.bytes, rfl, ?_⟩
+      unfold Memory.replaceLocal at update
+      have table : ∃ stored, zero = (place.root, stored) :: AList.erase q.zeroValues place.root := by
+        split at update
+        · exact ⟨value, (Option.some.inj update).symm⟩
+        · obtain ⟨_, _, rest⟩ := Option.bind_eq_some_iff.mp update
+          obtain ⟨stored, _, eq⟩ := Option.bind_eq_some_iff.mp rest
+          exact ⟨stored, (Option.some.inj eq).symm⟩
+      obtain ⟨stored, rfl⟩ := table
+      intro root other
+      simp [AList.lookup_cons, AList.lookup_erase, other, Ne.symm other]
+    · obtain ⟨_, _, run⟩ := Option.bind_eq_some_iff.mp run
+      obtain ⟨_, _, run⟩ := Option.bind_eq_some_iff.mp run
+      obtain ⟨bytes, _, eq⟩ := Option.bind_eq_some_iff.mp run
+      cases Option.some.inj eq
+      exact ⟨owners, q.zeroValues, bytes, rfl, fun _ _ => rfl⟩
+
+/-- The bookkeeping fields that are independent of the backing chosen
+for a whole-virtual or materialized parameter write. -/
+theorem Writes.parameterBookkeeping {memory : Memory lang profile}
+    {p next : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {dst : MemoryPlace _ ty} {value ceiling}
+    (written : memory.Writes p dst value next ceiling)
+    (whole : dst.storage = .virtual → dst.logical.path = [])
+    (unaddressed : p.addressIds = []) :
+    next.addressIds = [] ∧ next.nextAddressId = p.nextAddressId ∧ next.ownership = p.ownership ∧
+      next.movedFields = p.movedFields.filter
+        (fun (owner, moved) => owner != dst.logical.root || !dst.logical.path.isPrefixOf moved) := by
+  obtain ⟨⟨root, path⟩, storage⟩ := dst
+  cases storage with
+  | virtual =>
+    have empty : path = [] := whole rfl
+    subst path
+    obtain ⟨owners, ready⟩ := VirtualRootReady.ofWrites written
+    have same := Option.some.inj ((ready.writes value).2.2.1.symm.trans written.2.2.1)
+    rw [← same]
+    exact ⟨unaddressed, rfl, Memory.markWritten_ownership_of_unaddressed (place := (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty)) (owners := owners) unaddressed, rfl⟩
+  | materialized =>
+    obtain ⟨_, _, _, rfl, _⟩ := materializedWrite_shape written
+    exact ⟨unaddressed, rfl, Memory.markWritten_ownership_of_unaddressed unaddressed, rfl⟩
+
+theorem virtualLoad_afterMaterializedWrite {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {ty readTy : language.operands.Ty}
+    {place : Place _ ty} {root : PlaceId} {value ceiling}
+    (write : memory.Writes q ⟨place, .materialized⟩ value next ceiling) :
+    memory.loadValue (ty := readTy) next ⟨⟨root, []⟩, .virtual⟩ =
+      memory.loadValue (ty := readTy) q ⟨⟨root, []⟩, .virtual⟩ := by
+  obtain ⟨owners, zero, bytes, rfl, _⟩ := materializedWrite_shape write
+  by_cases same : root = place.root
+  · subst root
+    simp [Memory.loadValue, Memory.loadBacking, Memory.validPlace, Memory.markWritten, write_class write]
+  · have moved :
+        ((q.movedFields.filter fun row => row.1 != place.root || !place.path.isPrefixOf row.2).any fun row =>
+          row.1 == root && pathsOverlap [] row.2) =
+        (q.movedFields.any fun row => row.1 == root && pathsOverlap [] row.2) := by
+      rw [List.any_filter]
+      congr 1
+      funext row
+      by_cases eq : row.1 = root
+      · simp [eq, same]
+      · simp [beq_false_of_ne eq]
+    simp only [Memory.loadValue, Memory.initializedAt, Memory.loadBacking, Memory.markWritten, moved]
+    split
+    · rfl
+    · rw [List.contains_cons, beq_false_of_ne same, Bool.false_or]
+      rfl
+
+/-- Replaying a physical write preserves all bindings, including those
+unrelated to the destination, at the actual stored states. -/
+theorem InstructionPoint.afterMaterializedWrite {source target : Memory lang profile}
+    {base rho p q saved} {ty : language.operands.Ty} {place : Place _ ty} {value ceiling}
+    (point : InstructionPoint source target base rho p q)
+    (write : source.Writes p ⟨place, .materialized⟩ value saved ceiling) :
+    ∃ targetSaved, target.Writes q ⟨place, .materialized⟩ value targetSaved ceiling ∧
+      InstructionPoint source target base rho saved targetSaved := by
+  have tracked := write_tracked write
+  have original := point.backing _ tracked
+  obtain ⟨targetSaved, targetWrite, updated⟩ := original.writes point.metadata.symm tracked write
+  have leftFrame := (writesPoint write).2.2.1
+  have rightFrame := (writesPoint targetWrite).2.2.1
+  have preserveDetached {memory : Memory lang profile} {state next : MemoryRegisters language profile}
+      (tick : memory.Writes state ⟨place, .materialized⟩ value next ceiling) {root}
+      (cls : memory.classAt state.frame root = some .virtual)
+      (old : VirtualRootDetached state root) : VirtualRootDetached next root := by
+    have apart : root ≠ place.root := by
+      intro eq
+      subst root
+      cases cls.symm.trans (write_class tick)
+    obtain ⟨_, _, _, rfl, zero⟩ := materializedWrite_shape tick
+    exact ⟨(zero root apart).trans old.zero, old.address, fun row member =>
+      old.fields row (List.mem_filter.mp member).1⟩
+  refine ⟨targetSaved, targetWrite, ⟨⟨updated.frame, point.metadata, ?_, ?_, ?_,
+    write_preserves_initialized_unique point.sourceUnique write,
+    write_preserves_initialized_unique point.targetUnique targetWrite, ?_,
+    updated.materialized, updated.bytes,
+    (memoryWrite_live_initialized write).1.symm ▸ point.sourceLiveUnique,
+    (memoryWrite_live_initialized targetWrite).1.symm ▸ point.targetLiveUnique, ?_, ?_, ?_, initializedLive_afterWrite point.sourceInitializedLive write,
+    ⟨updated.ownership, updated.nextAddressId⟩,
+    leftFrame.symm ▸ rightFrame.symm ▸ (memoryWrite_live_initialized write).1.symm ▸
+      (memoryWrite_live_initialized targetWrite).1.symm ▸ point.sharedLiveOrder,
+    leftFrame.symm ▸ rightFrame.symm ▸ (memoryWrite_live_initialized targetWrite).1.symm ▸
+      point.targetLiveDeclared⟩, ?_⟩⟩
+  · intro root declared
+    rw [leftFrame] at declared
+    exact MaterializedState.afterSharedWrite original (point.backing root declared)
+      point.metadata.symm tracked write targetWrite
+  · intro root cls
+    rw [leftFrame] at cls
+    exact preserveDetached write cls (point.sourceDetached root cls)
+  · intro root cls
+    rw [rightFrame] at cls
+    exact preserveDetached targetWrite cls (point.targetDetached root cls)
+  · obtain ⟨_, _, _, eq, _⟩ := materializedWrite_shape write
+    simpa [eq, Memory.markWritten] using point.sourceUnaddressed
+  · intro root cls
+    obtain ⟨_, _, _, eq, _⟩ := materializedWrite_shape write
+    exact eq ▸ point.sourceVirtualUnallocated root (leftFrame ▸ cls)
+  · obtain ⟨_, _, _, eq, _⟩ := materializedWrite_shape targetWrite
+    simpa [eq, Memory.markWritten] using point.targetUnaddressed
+  · obtain ⟨owners, _, _, eq, _⟩ := materializedWrite_shape targetWrite
+    rw [eq]
+    change Own.OwnIdsBounded (Memory.markWritten q _ owners).ownership
+    rw [Memory.markWritten_ownership_of_unaddressed point.targetUnaddressed.1]
+    exact point.targetOwnershipBounded
+  · intro root readTy operand slot
+    rw [virtualLoad_afterMaterializedWrite write, point.virtual root readTy operand slot]
+    cases operand with
+    | literal => rfl
+    | value register => exact (virtualLoad_afterMaterializedWrite targetWrite).symm
+
+theorem InstructionPoint.advanceSource {source target : Memory lang profile}
+    {base p q rho} (point : InstructionPoint source target base rho p q) :
+    InstructionPoint source target base rho p.advance q := by
+  rcases point with ⟨⟨frame, metadata, backing, sourceDetached, targetDetached,
+    sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive, sharedIdentity, sharedLiveOrder, targetLiveDeclared⟩, virtual⟩
+  refine ⟨⟨frame, metadata, ?_, ?_, targetDetached, sourceUnique, targetUnique,
+    sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive, sharedIdentity, sharedLiveOrder, targetLiveDeclared⟩, ?_⟩
+  · intro root tracked
+    rcases backing root tracked with ⟨frame, live, initialized, moved, ranges,
+      values, bytes, addresses, nextId, ownership⟩
+    exact ⟨frame, live, initialized, moved, ranges, values, bytes, addresses, nextId, ownership⟩
+  · intro root cls
+    obtain ⟨zero, address, fields⟩ := sourceDetached root cls
+    exact ⟨zero, address, fields⟩
+  · intro root ty operand bound
+    exact (loadValue_advance (m := source) p _).trans (virtual root ty operand bound)
+
+theorem InstructionPoint.advanceTarget {source target : Memory lang profile}
+    {base p q rho} (point : InstructionPoint source target base rho p q) :
+    InstructionPoint source target base rho p q.advance := by
+  refine ⟨point.toInstructionBacking.advanceTarget, ?_⟩
+  · intro root ty operand slot
+    rw [point.virtual _ _ _ slot]
+    cases operand with
+    | literal => rfl
+    | value reg => exact (loadValue_advance (m := target) q (BIR.register base reg)).symm
 
 theorem InstructionBacking.afterFirstWriteBacking {source target : Memory lang profile}
     {base p q opened mid saved flagOpen}
@@ -2071,36 +2233,6 @@ theorem OverflowState.ofPreparedOperands {slice : Slice}
     have sameRight := scalarRegisterRead_same rtarget
     subst rq
     exact afterBoth.afterFirstWriteBacking sumRename flagRename sumRegister written flagFacts begin writtenTarget beginFlag
-
-/-- The ordinary checked instruction with no synthetic operand loads uses
-one instruction point. The actual source reads preserve its materialized
-backing, and the first write determines the backing seen by the flag write. -/
-theorem OverflowState.ofVirtualOperands {slice : Slice}
-    {source target : Memory (sliceLoweringLanguage slice) profile}
-    {p q next : MemoryRegisters (sliceLanguage slice) profile}
-    {base fn block idx t dst flag lhs rhs dst' flag' lhs' rhs' related}
-    {rho middle afterReads afterSum afterFlag : Rho EarlyTy (sliceLoweringLanguage slice).literal}
-    (point : InstructionPoint source target base rho p q)
-    (left : ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 0) rho lhs [] lhs' middle)
-    (right : ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 1) middle rhs [] rhs' afterReads)
-    (sumRename : DestRenames (language := sliceLanguage slice) afterReads dst dst' afterSum)
-    (flagRename : DestRenames (language := sliceLanguage slice) afterSum flag flag' afterFlag)
-    (sumRegister : ∀ reg, dst' = .reg reg →
-      target.classAt q.frame (BIR.register (language := sliceLanguage slice) base reg).logical.root = some .virtual)
-    (flagRegister : ∀ reg, flag' = .reg reg →
-      target.classAt q.frame (BIR.register (language := sliceLanguage slice) base reg).logical.root = some .virtual)
-    (sourceStep : source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs))
-    (finish : ∀ ps sum mid overflow stored qs qm qf qn,
-      source.Writes ps dst sum mid → source.Writes mid flag overflow stored →
-      target.Writes qs (decodeDest base dst') sum qm →
-      target.Writes qf (decodeDest base flag') overflow qn → related stored.advance qn.advance) :
-    OverflowState source target base p q t dst flag lhs rhs dst' flag' lhs' rhs' related := by
-  refine OverflowState.ofPreparedOperands ?_ sumRename flagRename sumRegister flagRegister sourceStep finish
-  intro lv pt rv ps readLeft readRight
-  have afterLeft := point.afterVirtualRead left readLeft
-  have afterBoth := afterLeft.afterVirtualRead right readRight
-  exact ⟨point.virtualOperand left rfl readLeft, afterLeft.virtualOperand right rfl readRight,
-    afterBoth.toInstructionBacking⟩
 
 /-- Both destinations are written in sum-then-flag order, as specified by the
 instruction renaming. The source's existing destinations need no allocation. -/

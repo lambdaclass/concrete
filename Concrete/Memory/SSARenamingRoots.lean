@@ -226,31 +226,4 @@ theorem virtualLoad_lookup {memory : Memory lang profile} {q : MemoryRegisters l
         | none => rw [valueAt] at loaded; cases loaded
         | some found => rw [valueAt] at loaded; exact loaded
   · cases loaded
-
-/-- A copy from a live and initialized virtual root reads its table entry. -/
-structure VirtualCopyReady (memory : Memory lang profile) (q : MemoryRegisters language profile)
-    {ty : language.operands.Ty} (root : PlaceId) : Prop where
-  valid : memory.validPlace q (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) = true
-  live : q.live.contains root = true
-  initialized : Memory.initializedAt q root [] = true
-  shared : let view := memory.ownerView q root ty .owned
-    Own.ownerAccess view.1 view.2 .shared = true
-
-theorem VirtualCopyReady.copyRead {memory : Memory lang profile} {q : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {root value}
-    (ready : VirtualCopyReady memory q (ty := ty) root)
-    (copy : language.operands.isCopy ty = true)
-    (lookup : AList.lookup q.virtualValues root = some value) :
-    memory.readValue q (.copy (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty)) = some (value, q) := by
-  apply (Memory.copyRead_iff ..).mpr
-  refine ⟨copy, ready.shared, ?_, rfl⟩
-  have valid := ready.valid
-  have live := ready.live
-  change (if Memory.initializedAt q root [] then _ else none) = _
-  rw [ite_eq_left ready.initialized]
-  simp only [Memory.loadBacking, valid, live, Bool.not_true, Bool.false_eq_true, ite_false]
-  change (AList.lookup q.virtualValues root >>= some) = _
-  rw [lookup]
-  rfl
-
 end Concrete.Memory.SSARenaming

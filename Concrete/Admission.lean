@@ -16,7 +16,7 @@ theorem prepareParsed_purpose_indep
 
 open ConcreteSpec.StageInterface (EarlyProgram)
 open ConcreteSpec.StageInterface.SurfacePreparation
-  (Purpose prepareSurface0 prepareSurface0_elaborates prepareSurface0_hasReturn
+  (Purpose prepareSurface0 prepareSurface0_elaborates
     prepareSurface0_preservesExecution prepareSurface0_preservesLocated runLocated)
 
 theorem prepareParsed_payload {purpose : Purpose} {ast : ConcreteSpec.Surface0.Program}
@@ -43,16 +43,6 @@ theorem prepareParsed_preservesLocated {purpose : Purpose} {ast : ConcreteSpec.S
     ConcreteSpec.Slice0Source.run ast = runLocated out.located := by
   obtain ⟨located, ok, rfl⟩ := prepareParsed_payload prepared
   exact prepareSurface0_preservesLocated ast purpose ok
-
-/-- The former scalar frontend premise follows from the source-to-Core proof. -/
-theorem prepareParsed_preservesExecution {purpose : Purpose} {ast : ConcreteSpec.Surface0.Program}
-    {out : Elab.Output} (prepared : prepareParsed purpose ast = .ok out) :
-    let core := Core.toCore out.program
-    Elab.eval ast = Core.run core (core.body.length + 1) := by
-  obtain ⟨located, ok, rfl⟩ := prepareParsed_payload prepared
-  obtain ⟨shape, body⟩ := prepareSurface0_hasReturn ast purpose ok
-  simpa only [Elab.eval, body, Elab.Output.program, Elab.LocatedOutput.erase] using
-    prepareSurface0_preservesExecution ast purpose ok
 
 /-- The statically known result of an addition, indexed by the Core binder for that operation. -/
 structure Token where

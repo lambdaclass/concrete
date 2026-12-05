@@ -30,11 +30,11 @@ def unresolved(path: Path, line: bytes, allowed: set[bytes]) -> set[bytes]:
 
 
 def main(catalog: Path) -> int:
-    active, retired = set(), set()
+    active, discharged, retired = set(), set(), set()
     for line in catalog.read_bytes().splitlines():
         status, name = line.split()
-        {b"active": active, b"retired": retired}[status].add(name)
-    if not active or active & retired:
+        {b"active": active, b"discharged": discharged, b"retired": retired}[status].add(name)
+    if not active or active & discharged or (active | discharged) & retired:
         raise ValueError("invalid premise catalog inventory")
 
     for name in (b"P_print_scalar", b"P_toolchain[llvm]"):
@@ -57,7 +57,9 @@ def main(catalog: Path) -> int:
             and path != Path("ISSUES.tsv")
         ):
             continue
-        allowed = active | retired if historical(path) else active
+        allowed = active | discharged
+        if historical(path):
+            allowed |= retired
         for number, line in enumerate(path.read_bytes().splitlines(), 1):
             for name in sorted(unresolved(path, line, allowed)):
                 print(f"{path}:{number}: unknown or retired premise {name.decode()}", file=sys.stderr)

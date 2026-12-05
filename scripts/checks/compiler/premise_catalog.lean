@@ -59,7 +59,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let .inductInfo info ← getConstInfo ``ExternalPremise | throwError "expected an inductive"
   unless external.length == info.ctors.length && external.eraseDups == external do
     throwError "the catalog must classify each ExternalPremise constructor exactly once"
-  let ids := all.map (·.id) ++ retiredIds
+  let ids := all.map (·.id) ++ [sourceCoreDischarge.1] ++ retiredIds
   unless ids.eraseDups == ids do
     throwError "duplicate premise ID"
   for p in all do
@@ -109,5 +109,6 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     if let some proposition := p.stageProposition then
       if let .str _ short := proposition then
         if short != p.id then IO.println s!"active {short}"
+  IO.println s!"discharged {sourceCoreDischarge.1}"
   for id in retiredIds do
     IO.println s!"retired {id}"

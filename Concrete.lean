@@ -18,15 +18,29 @@ import Concrete.Parse
 import Concrete.Core
 import Concrete.Elab
 import Concrete.Admission
+import Concrete.SourceCoreRefinement
 import Concrete.MIR
 import Concrete.Memory
-import Concrete.Memory.StepChoice
+import Concrete.Memory.DefinitelyBound
 import Concrete.Memory.SSARenaming
 import Concrete.Memory.SSARenamingSteps
 import Concrete.Memory.SSARenamingResidual
+import Concrete.Memory.SSARenamingSim.Destructure
+import Concrete.Memory.SSARenamingSim.Lifetime
+import Concrete.Memory.SSARenamingSim.Operation
+import Concrete.Memory.SSARenamingSim.Edge
+import Concrete.Memory.SSARenamingSim.Call
+import Concrete.Memory.SSARenamingSim.Residual
+import Concrete.Memory.SSARenamingSim.Rank
+import Concrete.Memory.SSARenamingSim.Result
+import Concrete.Memory.SSARenamingSim.ControlCursor
+import Concrete.Memory.SSARenamingSim.ResidualCursor
+import Concrete.Memory.SSARenamingSim.CheckedAddCursor
+import Concrete.Memory.SSARenamingSim.Program
 import Concrete.Memory.SSARenamingPlacement
 import Concrete.Memory.SSARenamingCheck.Segment
 import Concrete.Memory.SSARenamingCheck.Terminator
+import Concrete.Memory.SSARenamingCheck.Program
 import Concrete.CFG
 import Concrete.Memory.Lowering
 import Concrete.Memory.Lifetimes
@@ -56,7 +70,7 @@ import Concrete.IntegratedCore
 import Concrete.IntegratedCore.Controls
 
 import Concrete.Memory.ReferenceSSAValidation
-import Concrete.Memory.ReferenceSSAOrigins
+import Concrete.Memory.ReferenceSSAStage
 
 import Concrete.Validation.Trie
 import Concrete.Validation.Lockstep

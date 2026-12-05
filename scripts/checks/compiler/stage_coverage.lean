@@ -58,14 +58,28 @@ private def llvmWitness : Prop :=
       P_print (language := sliceLanguage s) bir output) →
     Stage.Sound passes .emit
 
-private def sourceContract {s : Slice} {p : Concrete.Interfaces.Profile}
-    (passes : Passes s p) (source : Concrete.Contracts.Semantics
-      (Parsed ((sliceGrammar s).value (sliceGrammar s).start))
-      (sliceLanguage s).operands.Event) : Prop :=
-  ∀ ast pending core, Parsed.ElaborationDomain s ast →
-    (registry passes).elaborator.run ast = .ok pending → pending.prepare = .ok core →
-    BehaviorRefinement source (CoreInput.Execution (language := sliceLanguage s))
-      source.result (CoreInput.Execution (language := sliceLanguage s)).result ast core
+private def sourceWitness : Prop :=
+  ∀ {p : Concrete.Interfaces.Profile} (passes : Passes slice0 p)
+    {project : ConcreteSpec.Core.SourcePathSpan.Project} {ast : ConcreteSpec.Surface0.Program}
+    {prepared core : CoreInput (sliceLanguage slice0)},
+    (AdmissionInput.pending project (.zero ast) rfl :
+      AdmissionInput (sliceLanguage slice0)).Ready slice0 →
+    (registry passes).eligibility.run (.pending project (.zero ast) rfl) = .ok prepared →
+    (registry passes).typing.run prepared = .ok core →
+    let src := ConcreteSpec.Slice0Source.Execution
+    let dst := CoreInput.Execution (language := sliceLanguage slice0)
+    ProgramSafe src (project, ast) ∧
+      BehaviorRefinement src dst src.result dst.result (project, ast) core
+
+private theorem sourceSafetyOnly {p : Concrete.Interfaces.Profile} (passes : Passes slice0 p)
+    {project : ConcreteSpec.Core.SourcePathSpan.Project} {ast : ConcreteSpec.Surface0.Program}
+    {prepared core : CoreInput (sliceLanguage slice0)}
+    (ready : (AdmissionInput.pending project (.zero ast) rfl :
+      AdmissionInput (sliceLanguage slice0)).Ready slice0)
+    (eligible : (registry passes).eligibility.run (.pending project (.zero ast) rfl) = .ok prepared)
+    (typed : (registry passes).typing.run prepared = .ok core) :
+    ProgramSafe ConcreteSpec.Slice0Source.Execution (project, ast) :=
+  (Concrete.registeredSlice0Frontend_refines passes ready eligible typed).1
 
 private def ssaContract {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p) : Prop :=
   ∀ memory ssa, memory.HandoffWF (language := sliceLanguage s) →
@@ -82,7 +96,7 @@ private def printContract {s : Slice} {t : Concrete.Backend.LCB.Target} {slots s
 
 private def expected : List (Name × List Name × Option Name) := [
   (`lexer, [``lexerWitness], none), (`parser, [``parserWitness], none),
-  (`elaborator, [], some ``sourceContract), (`eligibility, [``eligibilityWitness], none),
+  (`elaborator, [``sourceWitness], none), (`eligibility, [``eligibilityWitness], none),
   (`typing, [``typingWitness], none), (`admission, [``admissionWitness], none),
   (`lowerCore, [``lowerCoreWitness], none), (`lowerUnchecked, [``lowerUncheckedWitness], none),
   (`mirPasses, [``mirWitness], none), (`lowerMemory, [``lowerMemoryWitness], none),
@@ -92,7 +106,7 @@ private def expected : List (Name × List Name × Option Name) := [
 ]
 
 private def sameContract (actual expected : Expr) : MetaM Bool := do
-  let unfoldWiring := fun name => name == ``soundEdge || name == ``passCertified ||
+  let unfoldWiring := fun name => name == ``soundEdge || name == ``passCertified || name == ``Concrete.PreparedSlice0Refines ||
     name == ``Concrete.Backend.ValidateEmit.LLVMPrintContract ||
     privateToUserName? name == some `Concrete.Premises.PassesCertified
   let actual ← deltaExpand actual unfoldWiring
@@ -164,6 +178,8 @@ private def falseMemory {s : Slice} {p : Concrete.Interfaces.Profile} (passes : 
       [(lexer ``Concrete.Frontend.Validate.parser_sound, all, "lexer: expected exactly one theorem"),
        (lexer ``falseLexer, all, "lexer: expected exactly one theorem"),
        (lexer ``circularLexer, all, "lexer: expected exactly one theorem"),
+       (changeEntry `elaborator (fun e => {e with theoremNames := [``sourceSafetyOnly]}), all,
+         "elaborator: expected exactly one theorem"),
        (stageCoverage, falsePremise, "buildSSA: P_memory_ssa has the wrong proposition"),
        (unknown, all, "buildSSA:"),
        (duplicate, all, "lexer: expected exactly one coverage entry"),
