@@ -21,8 +21,8 @@ helpers and LCB relative to its own installation. After verification, the CLI wr
 flushes the selected standalone language-rules version before attempting publication.
 Use exit status 0 to confirm publication.
 Each backend retains a SHA-256 inventory of its inputs, objects and image. The build receipt
-`runtime-premises.txt` identifies the runtime loader and system libraries as unbound environment
-premises.
+`runtime-premises.txt` lists the open environment premises for loading, launch admission,
+OS liveness, stderr and exit progress, and agreement with the target ISA.
 
 ### Slice 1 driver follow-ups
 

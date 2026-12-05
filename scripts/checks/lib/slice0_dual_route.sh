@@ -36,6 +36,7 @@ dual_route_init() {
     return 2
   }
   DUAL_ROUTE_TARGET=$(bash "$DUAL_ROUTE_NATIVE" target)
+  DUAL_ROUTE_RUNTIME_PREMISES="$DUAL_ROUTE_WORK/runtime-premises.expected"
 
   # Small POSIX waitpid observer: runs one target executable with RLIMIT_CORE=0
   # and optional RLIMIT_AS, waits on the child directly, and records normal exit
@@ -1051,9 +1052,7 @@ dual_route_check_inventory() {
   local actual_list
   local expected_list
   if [ ! -f "$stage/runtime-premises.txt" ] || [ -L "$stage/runtime-premises.txt" ] ||
-      ! dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
-        "$DUAL_ROUTE_ROOT/.lake/build/bin/concrete" facts --runtime-premises |
-        cmp -s - "$stage/runtime-premises.txt"; then
+      ! cmp -s -- "$DUAL_ROUTE_RUNTIME_PREMISES" "$stage/runtime-premises.txt"; then
     echo "slice0_dual_route: missing or mismatched runtime-premises.txt" >&2
     return 1
   fi
@@ -1093,6 +1092,7 @@ dual_route_bound_build() {
   if [ "$backend" != both ]; then
     backend_args=("$backend")
   fi
+  cp -- "$DUAL_ROUTE_RUNTIME_PREMISES" "$stage/runtime-premises.txt" || return
   CONCRETE_SLICE0_CLANG="$candidate_clang" \
     dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
     bash "$DUAL_ROUTE_NATIVE" bound "$stage" "$lcb_arg" \
@@ -1113,6 +1113,7 @@ dual_route_verify_build() {
     backend_args=("$backend")
   fi
   dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+    bash -c 'receipt=$1; shift; exec "$@" <"$receipt"' _ "$DUAL_ROUTE_RUNTIME_PREMISES" \
     bash "$DUAL_ROUTE_NATIVE" verify "$stage" "$lcb_arg" \
     ${backend_args[@]+"${backend_args[@]}"} >"$log_file" 2>&1
 }

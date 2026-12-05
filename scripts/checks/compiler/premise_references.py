@@ -20,7 +20,7 @@ def historical(path: Path) -> bool:
 
 def unresolved(path: Path, line: bytes, allowed: set[bytes]) -> set[bytes]:
     references = set(REFERENCE.findall(line))
-    # These two historical records quote the Concrete method-name collision.
+    # These two records quote a Concrete method name, which the premise regex also matches.
     if (path == Path("docs/decisions.md") and line.startswith(b"| OD135 |")) or (
         path == Path("docs/archive/bugs-2026-11/bug_disposition.tsv")
         and line.startswith(b"239\t")

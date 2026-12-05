@@ -642,7 +642,8 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ]; then
       build answer.con -o "$dest/" "$@"
     has_match -Fx 'language-rules version 0.1' <"$project_dir/$dest.log"
   }
-  bounded "$native_secs" "$cli_bin" facts --runtime-premises >"$project_dir/runtime-premises.expected"
+  bounded "$emit_secs" lake lean scripts/checks/compiler/runtime_premises.lean \
+    >"$project_dir/runtime-premises.expected"
   check_bound_image() {
     local dest=$1
     local backend=$2

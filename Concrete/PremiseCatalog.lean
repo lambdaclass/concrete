@@ -173,6 +173,14 @@ def all : List Premise :=
     "the Lean runtime faithfully runs concrete, including its IO", none⟩
 ]
 
+/-- The environment assumptions left open even after image validation and stack proof. -/
+def runtimePremises : List Premise :=
+  external.filterMap fun key =>
+    let entry := image key
+    if entry.dischargedBy == .residual && entry.premise.trust == .environment then
+      some entry.premise
+    else none
+
 /-- Retired identifiers retained for historical changelog and proposal references. -/
 def retiredIds : List String :=
   ["P_adapter", "P_lex", "P_lower", "P_parse"]

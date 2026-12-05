@@ -4,7 +4,7 @@ import Concrete.Premises
 
 open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate
 
-private def locationExists (env : Environment) : Location → IO Bool
+private def locationExists (env : Environment) (id : String) : Location → IO Bool
   | .declaration name => pure (env.contains name)
   | .privateDeclaration mod name => do
     -- Lean's declaration index includes private definitions in the defining
@@ -15,7 +15,7 @@ private def locationExists (env : Environment) : Location → IO Bool
     let declaration := toString (mkPrivateNameCore mod name)
     return ((Json.parse data).bind (·.getObjVal? "decls") |>.bind (·.getObjVal? declaration)).isOk
   | .file path => System.FilePath.pathExists path
-  | .external => pure true
+  | .external => pure (["P_lean_kernel", "P_lean_compiler", "P_lean_runtime"].contains id)
 
 private def commonValidated : List ExternalPremise :=
   [.loader, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding]
@@ -43,12 +43,18 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     if p.locations.isEmpty then
       throwError "{p.id}: missing boundary citation"
     for location in p.locations do
-      unless ← locationExists env location do
+      unless ← locationExists env p.id location do
         throwError "{p.id}: unresolved citation {location.render}"
   for location in [Location.declaration `Concrete.ImageTheorem.ImagePremises.missing,
       .privateDeclaration `Main `missing, .privateDeclaration `Concrete.Premises `buildNative] do
-    if ← locationExists env location then
+    if ← locationExists env (image .loader).premise.id location then
       throwError "catalog location control accepted {location.render}"
+  if ← locationExists env (image .loader).premise.id .external then
+    throwError "external citation control accepted a runtime environment premise"
+  unless runtimePremises.map Premise.id ==
+      ([.loader, .launch, .osLiveness, .stderrProgress, .isa] : List ExternalPremise).map
+        (fun key => (image key).premise.id) do
+    throwError "wrong runtime receipt premise inventory"
   for key in external do
     let entry := image key
     unless !entry.paths.isEmpty && entry.paths.eraseDups == entry.paths do

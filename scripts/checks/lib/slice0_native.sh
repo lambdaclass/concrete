@@ -29,7 +29,10 @@ if [ "${3:-}" = sanitize ] && { [ "$bound" = 1 ] || [ "$verify" = 1 ]; }; then
   exit 2
 fi
 lcb=$2
+lib=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+writer="$lib/slice0_write.py"
 if [ "$verify" = 1 ]; then
+  # The caller supplies the catalog receipt on stdin for the exact directory comparison.
   # Replay the complete retained build with the independently configured, pinned compiler.
   # Compare fixed inventories and their contents. A successful exit from the candidate
   # linker confers no authority to add an image to the publication.
@@ -38,6 +41,7 @@ if [ "$verify" = 1 ]; then
   stage=$(cd -- "$1" && pwd -P)
   replay=$(mktemp -d "$(dirname -- "$stage")/.concrete-replay.XXXXXXXX")
   trap 'rm -rf -- "$replay"' EXIT
+  python3 "$writer" "$replay/runtime-premises.txt"
   backends=()
   if [ "${3:-}" != lcb ]; then
     cp -- "$stage/component.ll" "$stage/launcher.ll" "$replay/"
@@ -66,8 +70,6 @@ if [ "$verify" = 1 ]; then
   diff -qr --no-dereference -- "$replay" "$stage" >&2
   exit
 fi
-lib=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-writer="$lib/slice0_write.py"
 cd -- "$1"
 # Fixed epoch rather than wall clock or caller environment. No debug data is requested, and
 # prefix maps also cover future debug additions. Separate objects avoid random linker temp names.
@@ -127,8 +129,4 @@ if [ "${3:-}" != llvm ]; then
     sha256sum --quiet -c lcb.link.sha256
     sha256sum lcb.exe >>lcb.link.sha256
   fi
-fi
-if [ "$bound" = 1 ]; then
-  "$lib/../../../.lake/build/bin/concrete" facts --runtime-premises |
-    python3 "$writer" runtime-premises.txt
 fi
