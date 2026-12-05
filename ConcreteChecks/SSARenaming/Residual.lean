@@ -83,11 +83,46 @@ private theorem virtualAddTick {m : Mem} {q n stored : State} {mode : Bool} {r f
     exact ⟨rfl, rfl, disjoint, byte x, q, byte y, q, x, y, stored, left, right, rfl, rfl,
       write.fixed.mpr rfl, rfl⟩
 
+private theorem falseBranchTick {m : Mem} {q n stored : State} {mode : Bool}
+    {test : MemoryRead EarlyTy low.literal (.scalar .bool)} {yes no} {values} {block : MemoryBlock low}
+    (evaluated : m.readValue (language := L) q test = some (bool false, q))
+    (args : m.readOperands no.arguments q = some (values, q))
+    (found : m.blockAt {q with block := no.target} = some block)
+    (tys : no.arguments.map Sigma.fst = block.params.map Sigma.fst)
+    (plan : VirtualWrites (language := L) m block.params values
+      {q with block := no.target, instruction := 0} stored)
+    (fits : m.ParamSpaceFits block.params {q with block := no.target, instruction := 0}) :
+    m.ControlStep q n (.branch test yes no) mode ↔ mode = false ∧ n = stored := by
+  constructor
+  · rintro ⟨value, afterTest, flag, htest, hflag, vals, read, dest, hread, hdest, _, transfer⟩
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluated.symm.trans htest))
+    have noOverflow : false = flag := Option.some.inj hflag
+    subst flag
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (args.symm.trans hread))
+    cases Option.some.inj (found.symm.trans hdest)
+    exact (plan.outcome fits).mp transfer
+  · rintro ⟨rfl, rfl⟩
+    exact ⟨bool false, q, false, evaluated, rfl, values, q, block, args, found, tys, plan.fixed.mpr rfl⟩
+
 private abbrev rView := residualOutput.regView (language := L)
 private def rHead : State := fixturePoint rView.entryState 0 0
 private def rSum₁ : State := defineVirtual rHead 0 (byte 3)
 private def rFlag₁ : State := defineVirtual rSum₁ 1 (bool false)
 private def rGuard₁ : State := rFlag₁.advance
+private def rCont₁ : State := defineVirtual (fixturePoint rGuard₁ 2 0) 2 (byte 3)
+private def rSum₂ : State := defineVirtual rCont₁ 3 (byte 6)
+private def rFlag₂ : State := defineVirtual rSum₂ 4 (bool false)
+private def rGuard₂ : State := rFlag₂.advance
+private def rCont₂ : State := defineVirtual (fixturePoint rGuard₂ 4 0) 5 (byte 6)
+private def rEnd : State := defineVirtual rCont₂ 6 (byte 3)
+
+private theorem rPrologue : ∀ n mode, rView.StepOutcome rView.entryState n mode ↔ mode = false ∧ n = rHead := by
+  intro n mode
+  with_unfolding_all
+    refine (viewOutcome (rv := rView) (q := rView.entryState) (n := n) (mode := mode) rfl rfl).trans ?_
+    exact (and_iff_right (by rfl : rView.entryState.instruction = ([] : List (MemoryViewOp low)).length)).trans
+      (emptyJump (m := rView.metaView) (q := rView.entryState) rfl rfl)
+
 private theorem rAdd₁ : ∀ n mode, rView.StepOutcome rHead n mode ↔ mode = false ∧ n = rGuard₁ := by
   intro n mode
   with_unfolding_all
@@ -96,6 +131,46 @@ private theorem rAdd₁ : ∀ n mode, rView.StepOutcome rHead n mode ↔ mode = 
       (.inl (by decide)) rfl rfl ?_ trivial
     exact definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl)
       (definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl) (.nil _))
+
+private theorem rBranch₁ : ∀ n mode, rView.StepOutcome rGuard₁ n mode ↔ mode = false ∧ n = rCont₁ := by
+  intro n mode
+  with_unfolding_all
+    refine (viewOutcome (rv := rView) (q := rGuard₁) (n := n) (mode := mode) rfl rfl).trans ?_
+    refine (and_iff_right (by rfl : rGuard₁.instruction = 1)).trans ?_
+    refine falseBranchTick (q := rGuard₁) (stored := rCont₁) (values := [byte 3]) rfl rfl rfl rfl ?_ trivial
+    exact definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl) (.nil _)
+
+private theorem rAdd₂ : ∀ n mode, rView.StepOutcome rCont₁ n mode ↔ mode = false ∧ n = rGuard₂ := by
+  intro n mode
+  with_unfolding_all
+    refine (viewOutcome (rv := rView) (q := rCont₁) (n := n) (mode := mode) rfl rfl).trans ?_
+    refine virtualAddTick (q := rCont₁) (r := 3) (flag := 4) (x := 3) (y := 3) (stored := rFlag₂)
+      (.inl (by decide)) rfl rfl ?_ trivial
+    exact definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl)
+      (definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl) (.nil _))
+
+private theorem rBranch₂ : ∀ n mode, rView.StepOutcome rGuard₂ n mode ↔ mode = false ∧ n = rEnd := by
+  intro n mode
+  with_unfolding_all
+    refine (viewOutcome (rv := rView) (q := rGuard₂) (n := n) (mode := mode) rfl rfl).trans ?_
+    refine (and_iff_right (by rfl : rGuard₂.instruction = 1)).trans ?_
+    refine falseBranchTick (q := rGuard₂) (stored := rEnd) (values := [byte 6, byte 3]) rfl rfl rfl rfl ?_ trivial
+    exact definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl)
+      (definingVirtual (by decide) rfl (virtualWrite rfl rfl rfl rfl) (.nil _))
+
+/-- The registered residual-add output has a closed run returning 6. -/
+theorem residualRun :
+    ∃ output last, edge.run residualInput = .ok output ∧
+      ClosedRun ssaSem output (output.regView (language := L)).entryState last (returned 6) := by
+  refine ⟨residualOutput, rEnd, residualBuilt.1, ?_⟩
+  have step₀ := closedTick (s := residualOutput) rfl rfl rPrologue
+  have step₁ := closedTick (s := residualOutput) rfl rfl rAdd₁
+  have step₂ := closedTick (s := residualOutput) rfl rfl rBranch₁
+  have step₃ := closedTick (s := residualOutput) rfl rfl rAdd₂
+  have step₄ := closedTick (s := residualOutput) rfl rfl rBranch₂
+  exact .next step₀.1 step₀.2 (.next step₁.1 step₁.2 (.next step₂.1 step₂.2
+    (.next step₃.1 step₃.2 (.next step₄.1 step₄.2 (.finish (SSA.execution_result_iff.mpr
+      (by with_unfolding_all rfl)))))))
 
 private theorem bareRootReady {m : Mem} {q : State} {r : Nat}
     (valid : m.validPlace (language := L) q (virtualByte r) = true)
