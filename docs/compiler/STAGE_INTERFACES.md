@@ -35,7 +35,7 @@ Fix (f) owns the lossless scanner. `Source` carries the admitted project, entry-
 
 The registry selects the grammar, verification inputs, parser, language and elaborator from the slice through the closed selector family (`sliceGrammar`, `sliceVerifierInputs`, `sliceParser`, `sliceLanguage`, `elaborate`). `sliceVerifierInputs` bundles the verifier, the proposal and the checked engine that `sliceParser` runs. The 78-production shared early grammar (`EarlyProposal`, `SliceGrammar`, `TableVerifier`, `VerifyMachine`, `StageGrammarCore`, `StageGrammar`) replaces the bootstrap table with a fixed word-machine verifier and kernel proofs of acceptance and exact row identity. The AST is indexed by the start symbol, and first-order actions construct the shared syntax tree from retained token payloads and coordinates. The verifier runs a closed word machine over proposal memory and certifies the exact dense prediction table used by the parser, with word-operation and memory budgets bounded by a fixed multiplier of grammar positions times the exact number of lookahead columns. The boundary validates file IDs, ranges and exact starting coordinates in one pass over project bytes and tokens (`ParserView.validateCoordinates` / `invalidLocation`), refusing coordinate-invalid streams with `.invalidStream` before grammar execution.
 
-The parser executes the frozen cursor machine with indexed lookups and first-order typed constructor actions, counting visits and action constructors on the same execution that returns the result and anchoring EOF diagnostics at `eofFileSpan`. A stage proof establishes completion within the linear token budget, including on refusal. `ParseCursor` tracks the whole-stream least admitting slice (`required`) separately from the write-once `firstUnsupportedHit` span and cause: malformed syntax, unexpected end and trailing tokens fail under `Parsed@1` ahead of slice eligibility, while a syntactically complete stream outside the active slice fails at `firstUnsupportedHit` under `AdmittedProduction@3` or `DecimalLiteral@1` (first violation in source order within the parser stage) while reporting the least slice admitting the full stream. Authoritative single-pass CST decoders (`decodeSurface0` / `Elab.surfaceProgram` and `decodeSurface1`) decode the start-symbol tree directly into located surface syntax, including `Surface0.Program.closeBrace`, retiring handwritten tables and secondary refusal parsers. Both compiler driver routes (`Concrete/Stages.lean` `compile` and `unchecked`) parse strictly through `Lex.lexStream` → `sliceParser slice0` → `Elab.surfaceProgram` (`Concrete/Parse.lean`), with `Parse.driver_registry_parse_parity` and `Parse.parseStream_derives` proving exact driver-to-registry agreement (including rule revision alignment in `Concrete/Refusal.lean`) and `Surface0.Derives` soundness. The registered output and elaborator input share `Parsed.ElaborationDomain`, and every successful handoff satisfies `AdmissionInput.Ready` in the issuing project.
+The parser executes the frozen cursor machine with indexed lookups and first-order typed constructor actions, counting visits and action constructors on the same execution that returns the result and anchoring EOF diagnostics at `eofFileSpan`. A stage proof establishes completion within the linear token budget, including on refusal. `ParseCursor` tracks the whole-stream least admitting slice (`required`) separately from the write-once `firstUnsupportedHit` span and cause: malformed syntax, unexpected end and trailing tokens fail under `Parsed@1` ahead of slice eligibility, while a syntactically complete stream outside the active slice fails at `firstUnsupportedHit` under `AdmittedProduction@3` or `DecimalLiteral@1` (first violation in source order within the parser stage) while reporting the least slice admitting the full stream. Authoritative single-pass CST decoders (`decodeSurface0` / `Elab.surfaceProgram` and `decodeSurface1`) decode the start-symbol tree directly into located surface syntax, including `Surface0.Program.closeBrace`, retiring handwritten tables and secondary refusal parsers. The scalar driver parser `Parse.parseForDriver` parses strictly through `Lex.lexStream` → `sliceParser slice0` → `Elab.surfaceProgram` (`Concrete/Parse.lean`), with `Parse.driver_registry_parse_parity` and `Parse.parseStream_derives` proving exact driver-to-registry agreement (including rule revision alignment in `Concrete/Refusal.lean`) and `Surface0.Derives` soundness. The registered output and elaborator input share `Parsed.ElaborationDomain`, and every successful handoff satisfies `AdmissionInput.Ready` in the issuing project.
 
 ## AST → Core → admitted Core
 
@@ -520,14 +520,28 @@ pre-cutover counterpart, so `productionProfile` sets them to 8 MiB and
 owner for production values).
 
 Retired with the cutover: `Stages.Output`, `Stages.compile`, `Stages.compileFile`,
-`Stages.prepareLCB` and their theorems, `Driver.Launcher`, and the image layer stated
-over them in `Concrete.ImageTheorem` (`Compiled`, `LLVMCorrect`, `LCBCorrect`,
-`UncheckedCorrect`, their handoffs and premises, the non-vacuity statements,
-`compile_correct` and `ProductionDischarge`) and in `Concrete.Certificate`. The
-catalog drops `P_print_scalar`, whose bytes no shipped path produces. The LCB
-image premises keep their identifiers and are stated at the registered output in
-`Concrete.Premises.RegistryLCBPremises`. Checks that ran the old path run the
-registry instead.
+`Stages.unchecked`, `Stages.prepareLCB` and their theorems (`Stages` keeps only the
+input loader), `Driver.Launcher`, and the image layer stated over them in
+`Concrete.ImageTheorem` (`Frontend`, `Compiled`, `LLVMCorrect`, `LCBCorrect`, the
+`Unchecked` family, their builds, handoffs and premises, the non-vacuity statements,
+`compile_correct`, `ProductionDischarge`, and the `SharedModels` contracts of the
+scalar MIR, Memory and SSA lowering), together with the receipt propositions of
+`Concrete.Certificate` indexed by that run (`PreLinkValid`, `RefusalValid`,
+`ImageReplay`, `ReceiptValid` and their helpers). The certificate schema, the
+evidence graph and `ImageClaim` stay. The catalog drops `P_print_scalar`, whose
+bytes no shipped path produces: the LLVM printer premise of the image catalog is
+`P_print`, stated at the bytes the driver writes. The native premises keep their
+identifiers and are stated at the registered output, in
+`Concrete.Premises.RegistryLCBPremises` for LCB and the new
+`Concrete.Premises.RegistryLLVMPremises` for LLVM (`P_toolchain[llvm]`,
+`P_link_inputs` and the image premises at `output.bytesAt`). Checks that ran the old
+path run the registry instead: `Driver.loadRun` and its sparse kernel evaluator
+replace `Stages.KernelEval`, and the `con:` rows of the test manifest emit the
+registered link inputs. Their unchecked-route trap expectations print the
+registered trap table's typed site ids (`renderTrapLine`): `trap.con` reports
+`(site 2)` and `legal_binder_trap.con` `(site 1)` where the scalar route numbered
+residual sites from zero. The CLI's checked route emits no trap sites on any
+fixture.
 
 Observable changes:
 
@@ -572,7 +586,7 @@ validated lowering.
 | Parse tree → Core | `Concrete.registeredSlice0Parsed_refines` (unchecked), `Concrete.registeredSlice0ParsedAdmitted_refines` (checked) | Composed by `Concrete.Slice0EndToEnd.registered_refines`. |
 | Core → MIR | the `LowersUnchecked` and `LowersCore` contracts | Composed by `registered_refines`. |
 | MIR → Memory → SSA | `ReferenceSSA.lowerMemory_buildSSA_refines` | `registered_refines` does not assume `ReferenceSSA.NoMemoryResourceExhaustion`. `Slice0EndToEnd.LowersMemory.refines_through` matches every Memory result whose target result is not `.resourceExhausted`, and the LCB runtime convention never yields that observation. This excludes exhaustion only in the Memory execution matched to a terminating LCB execution; `ReferenceSSA.NoMemoryResourceExhaustion` is not established for the intermediate Memory program. |
-| SSA → BIR → LCB | the `BuildsBIR` and `EmitsLCB` contracts | Composed by `registered_refines` for the reference registry bundle. The shipped `concrete build` runs `Stages.compile` and `Stages.prepareLCB` instead, pending the CLI cutover. |
+| SSA → BIR → LCB | the `BuildsBIR` and `EmitsLCB` contracts | Composed by `registered_refines` for the reference registry bundle, which `concrete build` runs (`Driver.production_eq`, `Driver.run_refines`). |
 
 ### Slice 0 trusted base
 
@@ -580,7 +594,7 @@ validated lowering.
 
 | Command | Active route | Registry cutover |
 |---|---|---|
-| `concrete build` | `Stages.compile` | R-0743 step 7 / CLI integration |
+| `concrete build` | `Concrete.Driver.build`: the checked route of `Concrete.Driver.production` | R-0743 step 7c |
 
 `Concrete.Frontend.Validate.elaborator_sound` covers the registered elaborator
 under the `passes.elaborate = Concrete.IntegratedCore.elaborate slice` wiring.
@@ -604,14 +618,13 @@ intermediate Memory program
 
 | Premise | Trust class | Lean boundary | Statement | Retired by | Image-validated receipt |
 |---|---|---|---|---|---|
-| `P_print` | implementation | Concrete.Interfaces.P_print; Concrete.Premises.P_registered_print; Concrete.Premises.registered_print_iff_emit | for ProgramSafe BIR, the opaque llvmBehaviors on LLVMInput.packageBytes (both modules with profile target headers) match terminating observations and divergent traces and exclude wrong behavior | Continuing LLVM premise | — |
-| `P_print_scalar` | implementation | Concrete.ImageTheorem.LLVMPremises.printer | on the checked BIR.WF scalar build, Driver.Launcher.renderedBytes (component then launcher) is well formed in the supplied LLVM model and Refines BIR, including safety of every finite initial segment of the run and maximal refinement | Continuing LLVM premise | not needed for the checked final-image claim |
-| `P_toolchain[llvm]` | toolchain | Concrete.ImageTheorem.LLVMPremises.toolchain | compiling both LLVM inputs preserves behavior in their ordered object pair | Continuing LLVM premise | not needed for the checked final-image claim |
-| `P_lcb_native` | toolchain | Concrete.ImageTheorem.LCBPremises.nativeLowering | LCB native lowering including MIR-to-assembly preserves behavior | LP0 / R-0505 | not needed for the checked final-image claim |
-| `P_lcb_compatibility` | toolchain | Concrete.ImageTheorem.LCBPremises.compatibilityLowering | the Linux compatibility path preserves behavior | Continuing Linux compatibility premise | not needed for the checked final-image claim |
-| `P_lcb_runtime_lowering` | toolchain | Concrete.ImageTheorem.LCBPremises.runtimeLowering | lowering the LCB runtime input to assembly preserves behavior | R-0621 | not needed for the checked final-image claim |
-| `P_assembler` | toolchain | Concrete.ImageTheorem.LCBPremises.assembler | assembling the LCB body and runtime preserves behavior | R-0517 / R-0505 | not needed for the checked final-image claim |
-| `P_link_inputs` | toolchain | Concrete.ImageTheorem.LLVMPremises.resolveLinkInputs; Concrete.ImageTheorem.LCBPremises.resolveLinkInputs | the driver-resolved link inputs preserve the behavior of the backend objects | R-0517 / R-0505 | not needed for the checked final-image claim |
+| `P_print` | implementation | Concrete.Interfaces.P_print; Concrete.Premises.P_registered_print; Concrete.Premises.registered_print_iff_emit | for ProgramSafe BIR, the opaque llvmBehaviors on LLVMInput.packageBytes (both modules with profile target headers) match terminating observations and divergent traces and exclude wrong behavior | Continuing LLVM premise | not needed for the checked final-image claim |
+| `P_toolchain[llvm]` | toolchain | Concrete.Premises.RegistryLLVMPremises | compiling both LLVM inputs preserves behavior in their ordered object pair | Continuing LLVM premise | not needed for the checked final-image claim |
+| `P_lcb_native` | toolchain | Concrete.Premises.RegistryLCBPremises | LCB native lowering including MIR-to-assembly preserves behavior | LP0 / R-0505 | not needed for the checked final-image claim |
+| `P_lcb_compatibility` | toolchain | Concrete.Premises.RegistryLCBPremises | the Linux compatibility path preserves behavior | Continuing Linux compatibility premise | not needed for the checked final-image claim |
+| `P_lcb_runtime_lowering` | toolchain | Concrete.Premises.RegistryLCBPremises | lowering the LCB runtime input to assembly preserves behavior | R-0621 | not needed for the checked final-image claim |
+| `P_assembler` | toolchain | Concrete.Premises.RegistryLCBPremises | assembling the LCB body and runtime preserves behavior | R-0517 / R-0505 | not needed for the checked final-image claim |
+| `P_link_inputs` | toolchain | Concrete.Premises.RegistryLLVMPremises; Concrete.Premises.RegistryLCBPremises | the driver-resolved link inputs preserve the behavior of the backend objects | R-0517 / R-0505 | not needed for the checked final-image claim |
 | `P_linker` | toolchain | Concrete.ImageTheorem.ImagePremises.linker | linking the resolved inputs into the exact image preserves behavior | R-0517 / R-0505 | not needed for the checked final-image claim |
 | `P_image_decode` | implementation | Concrete.ImageTheorem.ImagePremises.decoder; Concrete.ImageTheorem.ImagePremises.decodedExecution; Concrete.ImageTheorem.ImagePremises.decodedLiveness | decoding the final image succeeds and the process follows the decoded execution with liveness | R-0505 | not needed for the checked final-image claim |
 | `P_loader` | environment | Concrete.ImageTheorem.ImagePremises.loader | loading the exact image for an admitted launch with adequate stack preserves behavior | R-0505 | open on image-validated receipts |
@@ -622,15 +635,13 @@ intermediate Memory program
 | `P_live` | environment | Concrete.ImageTheorem.RunReady; Concrete.ImageTheorem.ImagePremises.liveness | the OS schedules the launch and a safe nondiverging execution reaches an observation | Continuing environment premise | open on image-validated receipts |
 | `P_stderr_exit` | environment | Concrete.ImageTheorem.RunReady | stderr writes and exit can make progress | Continuing environment premise | open on image-validated receipts |
 | `P_isa` | environment | Concrete.ImageTheorem.TargetReference.machine | the selected machine model agrees with the target ISA and hardware | R-0746 | open on image-validated receipts |
-| `P_build_orchestration` | implementation | Main.lean#buildNative; scripts/checks/lib/slice0_native.sh; Concrete.ImageTheorem.ToolResolver | the driver, Bash helper and tool resolution bind the actual invocations and retained inputs to the exact build handoffs | R-0743 step 7 / CLI integration | open on image-validated receipts |
+| `P_build_orchestration` | implementation | Main.lean#buildNative; scripts/checks/lib/slice0_native.sh; Concrete.ImageTheorem.ToolResolver | the driver, Bash helper and tool resolution bind the actual invocations and retained inputs to the exact build handoffs | LP0 / R-0505 | open on image-validated receipts |
 | `P_digest_binding` | implementation | Concrete.Certificate.Codec.hash; scripts/checks/lib/slice0_native.sh | digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs | Continuing artifact identity premise | open on image-validated receipts |
 | `P_lean_kernel` | implementation | external | the Lean kernel checks the stated theorems correctly | Continuing proof-checking trust | — |
 | `P_lean_compiler` | toolchain | external | the pinned Lean compiler and its native toolchain faithfully build the concrete executable | R-0521 / R-0552 (artifact correspondence) | — |
 | `P_lean_runtime` | environment | external | the Lean runtime faithfully runs concrete, including its IO | R-0521 / R-0552 (artifact correspondence) | — |
 
-The production platform reference registry is empty. The image proposition
-requires a registered reference and joint non-vacuity witnesses for that profile,
-policy, models and tools (LP0 / R-0505). The Lean kernel, Lean compiler, and Lean
+The production platform reference registry is empty (LP0 / R-0505). The Lean kernel, Lean compiler, and Lean
 runtime assumptions apply to checking proofs and executing the distributed tool.
 Per-compilation correspondence evidence can reduce execution trust for the
 artifacts it binds. A driver-attested receipt carries the image premises for
@@ -645,16 +656,13 @@ admitted launch of the exact executable. The trusted-base gate checks the
 catalog's cited theorem against that proposition and its exact replay
 hypothesis. Residual entries stay open on both kinds of image-validated receipt.
 
-The LLVM image handoff and certificate bind both rendered modules, both pinned
-object compilation invocations, and the ordered linker operands. The frozen
-`Interfaces.P_print` uses `LLVMInput.packageBytes` and its fixed opaque
+The frozen `Interfaces.P_print` uses `LLVMInput.packageBytes` and its fixed opaque
 `llvmBehaviors` interpretation. For the registered production emitter,
 `registered_print_iff_emit` identifies the catalog's printer proposition with
-the hypothesis of `emit_sound_llvm_of_print`. The scalar image model uses
-`P_print_scalar` (`ImageTheorem.LLVMPremises.printer`) over the exact pair from
-`Driver.Launcher.renderedBytes`. The pre-link certificate checks equality to
-that pair. The image theorem assumes the supplied model’s well-formedness and
-`Refines` on it.
+the hypothesis of `emit_sound_llvm_of_print`. `concrete build` writes exactly those
+bytes. `Concrete.Premises.RegistryLLVMPremises` states the object compilation of
+both modules, the link inputs and the image premises at them. No theorem composes
+the LLVM route from source to its output under `P_print` (ISS-XXXX).
 LLVM remains an unproven backend.
 
 ### Composition after R-0743 steps 6 and 7
@@ -665,10 +673,11 @@ reference registry bundle from source to the emitted LCB output
 `(Registry.pipeline (Slice0EndToEnd.passes profile) route).run input = .ok output`
 on either route and any LCB profile. `Slice0EndToEnd.passes` is the reference
 registry bundle: it wires every registry field to the stage implementation that its
-validation theorem covers, with no intra-IR passes. The shipped `concrete build` does
-not run this bundle. It calls `Stages.compile` (`Main.lean`), whose lowering sequence
-differs, and then `Stages.prepareLCB`. The theorem therefore covers the reference
-registry bundle pending the CLI cutover, not the shipped CLI. The theorem states the exact lexer and parser runs, their `Lexes` and
+validation theorem covers, with no intra-IR passes. `concrete build` runs this
+bundle: `Driver.production = Slice0EndToEnd.passes` holds by `rfl`
+(`Driver.production_eq`), and `Driver.run_refines` gives the theorem's conclusion for
+every successful `Driver.run` of it on an LCB profile, which is the run whose output
+the CLI writes ([driver adoption](#driver-adoption-r-0743-step-7c)). The theorem states the exact lexer and parser runs, their `Lexes` and
 `ParsesWith` judgments, the decoded surface program, source safety under
 `ConcreteSpec.Slice0Source.Execution`, and `BehaviorRefinement` from that program to
 `LCBInput.Execution` on the input's project.
@@ -703,17 +712,13 @@ empty stderr. The trusted-base gate compares the catalog proposition
 independently assembled bundle. It rejects a safety-only conclusion, an added
 Memory exhaustion premise and a stubbed emitter.
 
-The theorem stops at the registered LCB output. `Concrete.ImageTheorem.LCBCorrect`
-and the image-claim certificate are stated for `Stages.compile`, which
-`concrete build` runs: `LCBCorrect` requires a successful `Stages.compile` run and
-applies `Concrete.ImageTheorem.ImageCorrect` to its output. No theorem yet relates the
-registered LCB output to a native image. `Concrete.Premises.Slice0LCBImageGap` states
-the missing step in the shape of `LCBCorrect`, with the registry run in place of
-`Stages.compile` and the conclusion of `ImageCorrect`. It quantifies over successful runs of the reference registry bundle
+The theorem stops at the registered LCB output, which `concrete build` writes. No
+theorem yet relates it to a native image. `Concrete.Premises.Slice0LCBImageGap` states
+the missing step with the conclusion of `Concrete.ImageTheorem.ImageCorrect`. It
+quantifies over successful runs of the reference registry bundle
 on the LCB profile that a native profile selects. For each, it takes builds whose
-handoff `Concrete.Premises.RegistryLCBHandoffs` consumes that exact output. As
-`ImageTheorem.LCBHandoffs` does for the scalar route, the handoff binds the pinned
-LCB revision and compiler identity. It also binds the in-process assembly of the
+handoff `Concrete.Premises.RegistryLCBHandoffs` consumes that exact output. The
+handoff binds the pinned LCB revision and compiler identity. It also binds the in-process assembly of the
 output's body (`EmitLCB.assemble`) and the pinned runtime lowering of the output's
 own runtime input, whose sites the emit contract's `LCBInput.RuntimeMatches` fixes.
 Finally it binds both pinned assembler invocations and the ordered link of the two
@@ -729,8 +734,10 @@ rejects a control that drops the handoff and one whose handoff consumes a differ
 output from the registry's. A proof of the step owes, from the registry run,
 `output.additionalJobs = []`, because `EmitLCB.assemble` assembles only the body,
 and the job validation of the body from `EmitsLCB`. Composing it with
-`registered_refines` also needs a bridge from `BehaviorRefinement` to those forms. The registry cutover of `concrete build`
-(R-0743 step 7 / CLI integration) must prove the step or name it as a premise.
+`registered_refines` also needs a bridge from `BehaviorRefinement` to those forms. The
+cutover of `concrete build` (R-0743 step 7c) leaves the step open: the CLI hands the
+exact output to `EmitLCB.assemble` and the native helper, under
+`P_build_orchestration`.
 The image premises of the LCB paths and the Lean kernel, compiler
 and runtime premises stay open beyond the theorem, as the catalog's
 `composed` entry lists. The LLVM profiles are outside the theorem. Their emitter
