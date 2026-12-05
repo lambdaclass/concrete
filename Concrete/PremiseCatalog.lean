@@ -235,29 +235,56 @@ def retiredIds : List String :=
   ["P_adapter", "P_lex", "P_lower", "P_parse"]
 
 /-- A spelling that matches the premise-identifier pattern but is not a catalog premise,
-exempted only inside one exact quoted span of one tracked non-Lean file: a Concrete
+exempted only inside one exact quoted span of one tracked Markdown or TSV file: a Concrete
 identifier in a language record, or a legacy-pipeline name cited by a historical record. -/
 structure QuotedName where
   name : String
   path : String
-  /-- The exact span, opening and closing quote (a backtick, `'` or `"`) included, that
-  contains `name`. Only occurrences of `name` inside an occurrence of this span are exempt. -/
+  /-- The exact text of one Markdown code span, its backtick delimiters included, that
+  contains `name`. Only occurrences of `name` inside a real code span of `path` whose text is
+  exactly this are exempt. -/
   context : String
-  /-- The exact number of times `context` occurs in `path`. -/
+  /-- The exact number of real code spans in `path` whose text is `context`. -/
   count : Nat
   reason : String
 
-/-- The reference scanner (scripts/checks/compiler/premise_references.py) exempts each
-name only inside its quoted span, and only in its file as tracked by git. It refuses an
-entry whose span occurs in the tracked file a number of times other than `count`, so a
-second copy, a removed quotation or an untracked file fails. A new unquoted use of the
-same spelling in the same file is not inside the span and fails as an unknown premise.
-Lean files take no entry: a premise spelling in Lean source must be a catalog ID. The
-premise catalog check refuses entries that break these shape rules. -/
+/-- The file types whose quoted spans the reference scanner can find: CommonMark code spans
+(with GFM table cells) in Markdown, and the same code spans within each field of a TSV line.
+Any other file type, Lean included, takes no entry: a premise spelling in Lean source must be a
+catalog ID. -/
+def quotedSpanSuffixes : List String := [".md", ".tsv"]
+
+/-- The lengths of the maximal backtick runs in `chars`, last run first. -/
+def backtickRuns (chars : List Char) : List Nat :=
+  let (runs, open_) := chars.foldl (init := ([], 0)) fun (runs, current) c =>
+    if c == '`' then (runs, current + 1)
+    else if current > 0 then (current :: runs, 0) else (runs, 0)
+  if open_ > 0 then open_ :: runs else runs
+
+/-- Whether `s` has the shape of one CommonMark code span on one line: it opens and closes
+with maximal backtick runs of the same length `n`, its interior is nonempty, and no backtick
+run of length exactly `n` lies inside it. -/
+def isCodeSpan (s : String) : Bool :=
+  let chars := s.toList
+  let n := (chars.takeWhile (· == '`')).length
+  let interior := (chars.drop n).take (chars.length - 2 * n)
+  n > 0 && chars.length > 2 * n && (chars.reverse.takeWhile (· == '`')).length == n &&
+    interior.head? != some '`' && interior.getLast? != some '`' &&
+    !(backtickRuns interior).contains n && !chars.any (fun c => c == '\t' || c == '\n' || c == '\r')
+
+/-- The reference scanner (scripts/checks/compiler/premise_references.py) tokenizes each file
+an entry names into its real quoted spans and exempts the name only inside a span whose exact
+text is `context`, in that file as tracked by git. It refuses an entry whose `context` also
+occurs there other than as a whole real span (across a span boundary, inside a longer span or
+outside any span), and an entry whose span occurs a number of times other than `count`, so a
+second copy, a removed quotation or an untracked file fails. A use of the same spelling outside
+the span fails as an unknown premise. The premise catalog check refuses entries whose shape
+breaks these rules. -/
 def quotedNames : List QuotedName := [
   ⟨"P_get", "docs/decisions.md", "`fn P_get(a: Int) -> Int`", 1,
     "OD135 quotes a free function named like the method get of type P"⟩,
-  ⟨"P_get", "docs/decisions.md", "'P_get'", 1,
+  ⟨"P_get", "docs/decisions.md",
+    "`a function named 'P_get' is also declared in this module as an impl method`", 1,
     "OD135 quotes the E0299 message for that free function"⟩,
   ⟨"P_get", "docs/archive/bugs-2026-11/bug_disposition.tsv", "`P_get`", 1,
     "bug 239 quotes a free function named like the method get of type P"⟩

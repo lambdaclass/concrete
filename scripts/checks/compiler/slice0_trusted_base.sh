@@ -122,11 +122,11 @@ scanner="$root/scripts/checks/compiler/premise_references.py"
 grep -v "^quoted$(printf '\t')" "$work/catalog" >"$work/ctl/catalog-base"
 span="\`fn $quoted()\`"
 # quoted_case NAME PATH EXPECTED [git-add]: write the control catalog (one entry for PATH, one
-# occurrence of the span), run the scan in the scratch checkout, and require EXPECTED as its
-# whole output (empty EXPECTED: the scan must pass).
+# occurrence of the span ${entry:-$span}), run the scan in the scratch checkout, and require
+# EXPECTED as its whole output (empty EXPECTED: the scan must pass).
 quoted_case() {
   local dir="$work/ctl/repo-$1" rc=0
-  { cat "$work/ctl/catalog-base"; printf 'quoted\t%s\t%s\t1\t%s\n' "$quoted" "$2" "$span"; } \
+  { cat "$work/ctl/catalog-base"; printf 'quoted\t%s\t%s\t1\t%s\n' "$quoted" "$2" "${entry:-$span}"; } \
     >"$work/ctl/catalog-$1"
   [ "${4:-}" = git-add ] && git -C "$dir" add -- "$2"
   (cd "$dir" && bounded 120 python3 -I "$scanner" "$work/ctl/catalog-$1") \
@@ -139,7 +139,7 @@ quoted_case() {
 }
 new_repo() { # new_repo NAME LINE...: a scratch checkout holding docs/q.md with the given lines
   local dir="$work/ctl/repo-$1"
-  mkdir -p "$dir/docs"
+  mkdir -p "$dir/docs" "$dir/scripts"
   git -C "$dir" -c init.defaultBranch=main init -q
   shift
   printf '%s\n' "$@" >"$dir/docs/q.md"
@@ -161,10 +161,23 @@ new_repo untracked "a quoted $span here"
 control "rejects an entry whose file is untracked" quoted_case untracked docs/q.md "$(stale 0)"
 new_repo removed "the span was edited away"
 control "rejects an entry whose span no longer occurs" quoted_case removed docs/q.md "$(stale 0)" git-add
-new_repo lean "a quoted $span here"
-cp "$work/ctl/repo-lean/docs/q.md" "$work/ctl/repo-lean/docs/q.lean"
-control "refuses an entry for a Lean file" quoted_case lean docs/q.lean \
-  "Concrete/PremiseCatalog.lean: a quoted name must exempt a scanned non-Lean file, not docs/q.lean" git-add
+new_repo sameline "a quoted $span and the premise $quoted on one line"
+control "rejects an unquoted use beside its real span on the same line" \
+  quoted_case sameline docs/q.md "docs/q.md:1: unknown or retired premise $quoted" git-add
+# Codex's case: the entry pairs the closing delimiter of one code span with the opening
+# delimiter of the next, so its text occurs once, at its count, but is no code span.
+new_repo crosses "The \`checker\` assumes premise $quoted on \`Linux\`."
+entry="\` assumes premise $quoted on \`" control "refuses an entry whose text crosses code span boundaries" \
+  quoted_case crosses docs/q.md "Concrete/PremiseCatalog.lean: quoted span \` assumes premise $quoted on \` is not a whole .md quoted span in docs/q.md (line 1)" git-add
+new_repo inner "a longer span \`\`x $span y\`\` here"
+control "refuses an entry whose text lies inside a longer code span" quoted_case inner docs/q.md \
+  "Concrete/PremiseCatalog.lean: quoted span $span is not a whole .md quoted span in docs/q.md (line 1)" git-add
+for suffix in lean py; do
+  new_repo "$suffix" "a quoted $span here"
+  cp "$work/ctl/repo-$suffix/docs/q.md" "$work/ctl/repo-$suffix/scripts/q.$suffix"
+  control "refuses an entry for a .$suffix file, which has no quoted-span grammar" quoted_case "$suffix" "scripts/q.$suffix" \
+    "Concrete/PremiseCatalog.lean: a quoted name must exempt a scanned file with a quoted-span grammar, not scripts/q.$suffix" git-add
+done
 
 # Controls.
 differs() { # differs NAME FILE: FILE must not equal the current trusted base
