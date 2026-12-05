@@ -127,28 +127,45 @@ theorem LowersMemory.refines_through {slice : Slice} {profile : Profile} {C : Ty
     obtain ⟨src, divergesMIR, traceMIR⟩ := leftDiv mid divergesMemory
     exact ⟨src, divergesMIR, fun events => (traceMIR events).trans (traceMemory events)⟩
 
-theorem validated {profile : Profile} (hLCB : profile.backend = .lcb) :
-    (Registry.pipeline (passes profile) .unchecked).Validated ∧
-      (Registry.pipeline (passes profile) .unchecked).Trusted := by
-  refine ⟨Registry.pipeline_validated_unchecked (passes profile)
-    (Frontend.Validate.lexer_validated _ rfl)
-    (Frontend.Validate.parser_validated _)
-    (Frontend.Validate.elaborator_validated _ rfl)
-    (eligibilityEntry_validated (sliceLanguage slice0) slice0)
-    (IntegratedCore.typingEntry_validated (sliceLanguage slice0) slice0)
-    (IntegratedCore.lowerUnchecked_validated _ rfl)
-    (fun _ member => nomatch member)
-    (Memory.Validate.lowerMemory_validated _ rfl)
-    (fun _ member => nomatch member)
-    (Memory.ReferenceSSA.buildSSA_validated _ rfl)
-    (fun _ member => nomatch member)
-    (BIR.Build.build_registered_validated _ rfl)
-    (fun _ member => nomatch member)
-    (Backend.ValidateEmit.emit_validated _ rfl),
-    Registry.pipeline_trusted_of_lcb _ _ hLCB⟩
+/-- The production bundle validates every edge of both registered routes. On LCB profiles
+every edge has trivial trust. -/
+theorem validated {profile : Profile} (route : Route) (hLCB : profile.backend = .lcb) :
+    (Registry.pipeline (passes profile) route).Validated ∧
+      (Registry.pipeline (passes profile) route).Trusted := by
+  refine ⟨?_, Registry.pipeline_trusted_of_lcb _ _ hLCB⟩
+  cases route with
+  | checked =>
+    exact Registry.pipeline_validated_checked (passes profile)
+      (Frontend.Validate.lexer_validated _ rfl)
+      (Frontend.Validate.parser_validated _)
+      (Frontend.Validate.elaborator_validated _ rfl)
+      (IntegratedCore.admission_validated _ rfl)
+      (IntegratedCore.lowerCore_validated _ rfl)
+      (fun _ member => nomatch member)
+      (Memory.Validate.lowerMemory_validated _ rfl)
+      (fun _ member => nomatch member)
+      (Memory.ReferenceSSA.buildSSA_validated _ rfl)
+      (fun _ member => nomatch member)
+      (BIR.Build.build_registered_validated _ rfl)
+      (fun _ member => nomatch member)
+      (Backend.ValidateEmit.emit_validated _ rfl)
+  | unchecked =>
+    exact Registry.pipeline_validated_unchecked (passes profile)
+      (Frontend.Validate.lexer_validated _ rfl)
+      (Frontend.Validate.parser_validated _)
+      (Frontend.Validate.elaborator_validated _ rfl)
+      (eligibilityEntry_validated (sliceLanguage slice0) slice0)
+      (IntegratedCore.typingEntry_validated (sliceLanguage slice0) slice0)
+      (IntegratedCore.lowerUnchecked_validated _ rfl)
+      (fun _ member => nomatch member)
+      (Memory.Validate.lowerMemory_validated _ rfl)
+      (fun _ member => nomatch member)
+      (Memory.ReferenceSSA.buildSSA_validated _ rfl)
+      (fun _ member => nomatch member)
+      (BIR.Build.build_registered_validated _ rfl)
+      (fun _ member => nomatch member)
+      (Backend.ValidateEmit.emit_validated _ rfl)
 
-/-- A successful run lexes an existing entry file and elaborates a tree for the
-selected slice, so the input satisfies the registered pipeline's entry invariant. -/
 private theorem run_next_ok {A R B C : Type} {stage : Stage A R B} {rest : Pipeline B C}
     {input : A} {output : C} (ran : (Pipeline.next stage rest).run input = .ok output) :
     ∃ middle, stage.run input = .ok middle ∧ rest.run middle = .ok output := by
@@ -159,9 +176,9 @@ private theorem run_next_ok {A R B C : Type} {stage : Stage A R B} {rest : Pipel
 
 /-- A successful run lexes an existing entry file and elaborates a tree for the
 selected slice, so the input satisfies the registered pipeline's entry invariant. -/
-theorem ready {profile : Profile} {input : Source} {output : BackendOutput profile}
-    (ran : (Registry.pipeline (passes profile) .unchecked).run input = .ok output) :
-    (Registry.pipeline (passes profile) .unchecked).Ready input := by
+theorem ready {profile : Profile} {route : Route} {input : Source} {output : BackendOutput profile}
+    (ran : (Registry.pipeline (passes profile) route).run input = .ok output) :
+    (Registry.pipeline (passes profile) route).Ready input := by
   change (Pipeline.next (registry (passes profile)).lexer
     (.next (registry (passes profile)).parser
       (.next (registry (passes profile)).elaborator _))).run input = _ at ran
@@ -187,16 +204,42 @@ theorem ready {profile : Profile} {input : Source} {output : BackendOutput profi
   · rw [ite_eq_right sliced] at elaborated
     cases elaborated
 
-/-- **Slice 0 source-to-LCB theorem.** A successful run of the registered unchecked
-Slice 0 pipeline, wired to the production stages on an LCB profile, lexes and parses its
-input into a surface program by the registered lexical and grammar judgments. That source
-program is safe, and the emitted LCB output behaviorally refines it: every terminating
-LCB execution has a source execution with the same observation and trace, every divergent
+/-- Compose a source-to-Core refinement with the registered contracts from Core to LCB. -/
+theorem compose {profile : Profile} {project : Project} {program : ConcreteSpec.Surface0.Program}
+    {core : Slice0Core} {mir : MIR (sliceLoweringLanguage slice0) profile}
+    {memory : Memory (sliceLoweringLanguage slice0) profile}
+    {ssa : SSA (sliceLoweringLanguage slice0) profile}
+    {bir : BIR (sliceLoweringLanguage slice0) profile} {output : LCBInput profile}
+    (sourceCore : PreparedSlice0Refines project program core)
+    (coreProject : core.project = project) (mirProject : mir.project = core.project)
+    (coreMIR : BehaviorRefinement CoreInput.Execution (MIR.Execution (language := sliceLanguage slice0))
+      CoreInput.Execution.result (MIR.Execution (language := sliceLanguage slice0)).result core mir)
+    (lowersMemory : LowersMemory (language := sliceLanguage slice0) mir memory)
+    (buildsSSA : BuildsSSA (language := sliceLanguage slice0) memory ssa)
+    (buildsBIR : BuildsBIR (language := sliceLanguage slice0) ssa bir)
+    (emitsLCB : EmitsLCB (sliceLanguage slice0) bir output) :
+    SourceLCBRefines project program output := by
+  have birProject : bir.project = project := by
+    rw [buildsBIR.1, buildsSSA.1, lowersMemory.1, mirProject, coreProject]
+  have birLCB := emitsLCB.2.2.2.2.2.2.1
+  rw [birProject] at birLCB
+  have memoryLCB := behaviorTrans buildsSSA.2.2.2.2.2.2
+    (behaviorTrans buildsBIR.refines birLCB)
+  have mirLCB := LowersMemory.refines_through lowersMemory memoryLCB
+    (fun _ _ _ result => lcbResult_ne_resourceExhausted result)
+  exact ⟨sourceCore.1, behaviorTrans sourceCore.2 (behaviorTrans coreMIR mirLCB)⟩
+
+/-- **Slice 0 source-to-LCB theorem.** A successful run of either registered Slice 0
+route, wired to the production stages on an LCB profile, lexes and parses its input into
+a surface program by the registered lexical and grammar judgments. That source program
+is safe, and the emitted LCB output behaviorally refines it: every terminating LCB
+execution has a source execution with the same observation and trace, every divergent
 LCB execution has a divergent source execution with the same visible trace, and the LCB
 output is safe. Observations use the LCB runtime convention in the input's project. -/
 theorem registered_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
-    {input : Source} {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
-    (ran : (Registry.pipeline (passes (LCBProfile target maxSlots maxStack maxWork)) .unchecked).run
+    (route : Route) {input : Source}
+    {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
+    (ran : (Registry.pipeline (passes (LCBProfile target maxSlots maxStack maxWork)) route).run
       input = .ok output) :
     ∃ stream ast tree program,
       Lexes input stream ∧ ParsesWith (sliceParser slice0) stream.parserView ast ∧
@@ -204,38 +247,50 @@ theorem registered_refines {target : Backend.LCB.Target} {maxSlots maxStack maxW
       Concrete.Elab.surfaceProgram tree = some program ∧
       SourceLCBRefines input.project program output := by
   let profile := LCBProfile target maxSlots maxStack maxWork
-  obtain ⟨hValidated, hTrusted⟩ := validated (profile := profile) rfl
+  obtain ⟨hValidated, hTrusted⟩ := validated (profile := profile) route rfl
   have corresponds :=
-    Pipeline.endToEnd (passes profile) .unchecked hValidated hTrusted (ready ran) ran
-  obtain ⟨stream, _, ⟨_, lexes, _⟩,
-    ast, _, ⟨domain, ⟨_, parses, _⟩, _⟩,
-    pending, elaborated, _,
-    prepared, eligible, _,
-    core, typed, _,
-    mir, _, ⟨_, ⟨_, lowersCore⟩, _⟩,
-    memory, _, ⟨_, ⟨lowersMemory, _⟩, _⟩,
-    ssa, _, ⟨_, ⟨buildsSSA, _⟩, _⟩,
-    bir, _, ⟨_, ⟨buildsBIR, _⟩, _⟩,
-    emitted, _, ⟨_, ⟨_, emitsLCB⟩, _⟩, last⟩ := corresponds
-  change emitted = output at last
-  subst emitted
-  obtain ⟨tree, program, shape, decoded, sourceCore⟩ :=
-    registeredSlice0Parsed_refines (passes profile) rfl domain elaborated eligible typed
-  have coreProject :=
-    registeredSlice0Parsed_project (passes profile) rfl domain elaborated eligible typed
-  have astSource : ast.source = input := parses.1.trans lexes.1
-  have birProject : bir.project = input.project := by
-    rw [buildsBIR.1, buildsSSA.1, lowersMemory.1, lowersCore.1]
-    exact coreProject.trans (congrArg Source.project astSource)
-  have coreMIR := lowersCore.2.2.2.2.2
-  have birLCB := emitsLCB.2.2.2.2.2.2.1
-  rw [birProject] at birLCB
-  have memoryLCB := behaviorTrans buildsSSA.2.2.2.2.2.2
-    (behaviorTrans buildsBIR.refines birLCB)
-  have mirLCB := LowersMemory.refines_through lowersMemory memoryLCB
-    (fun _ _ _ result => lcbResult_ne_resourceExhausted result)
-  rw [astSource] at sourceCore
-  exact ⟨stream, ast, tree, program, lexes, parses, shape, decoded, sourceCore.1,
-    behaviorTrans sourceCore.2 (behaviorTrans coreMIR mirLCB)⟩
+    Pipeline.endToEnd (passes profile) route hValidated hTrusted (ready ran) ran
+  cases route with
+  | checked =>
+    obtain ⟨stream, _, ⟨_, lexes, _⟩,
+      ast, _, ⟨domain, ⟨_, parses, _⟩, _⟩,
+      pending, elaborated, _,
+      admitted, accepted, _,
+      mir, _, ⟨_, lowersCore, _⟩,
+      memory, _, ⟨_, ⟨lowersMemory, _⟩, _⟩,
+      ssa, _, ⟨_, ⟨buildsSSA, _⟩, _⟩,
+      bir, _, ⟨_, ⟨buildsBIR, _⟩, _⟩,
+      emitted, _, ⟨_, ⟨_, emitsLCB⟩, _⟩, last⟩ := corresponds
+    change emitted = output at last
+    subst emitted
+    obtain ⟨tree, program, shape, decoded, sourceCore, coreProject⟩ :=
+      registeredSlice0ParsedAdmitted_refines (passes profile) rfl rfl domain elaborated accepted
+    have astSource : ast.source = input := parses.1.trans lexes.1
+    rw [astSource] at sourceCore coreProject
+    exact ⟨stream, ast, tree, program, lexes, parses, shape, decoded,
+      compose sourceCore coreProject lowersCore.1 lowersCore.2.2.2.2.2
+        lowersMemory buildsSSA buildsBIR emitsLCB⟩
+  | unchecked =>
+    obtain ⟨stream, _, ⟨_, lexes, _⟩,
+      ast, _, ⟨domain, ⟨_, parses, _⟩, _⟩,
+      pending, elaborated, _,
+      prepared, eligible, _,
+      core, typed, _,
+      mir, _, ⟨_, ⟨_, lowersCore⟩, _⟩,
+      memory, _, ⟨_, ⟨lowersMemory, _⟩, _⟩,
+      ssa, _, ⟨_, ⟨buildsSSA, _⟩, _⟩,
+      bir, _, ⟨_, ⟨buildsBIR, _⟩, _⟩,
+      emitted, _, ⟨_, ⟨_, emitsLCB⟩, _⟩, last⟩ := corresponds
+    change emitted = output at last
+    subst emitted
+    obtain ⟨tree, program, shape, decoded, sourceCore⟩ :=
+      registeredSlice0Parsed_refines (passes profile) rfl domain elaborated eligible typed
+    have coreProject :=
+      registeredSlice0Parsed_project (passes profile) rfl domain elaborated eligible typed
+    have astSource : ast.source = input := parses.1.trans lexes.1
+    rw [astSource] at sourceCore coreProject
+    exact ⟨stream, ast, tree, program, lexes, parses, shape, decoded,
+      compose sourceCore coreProject lowersCore.1 lowersCore.2.2.2.2.2
+        lowersMemory buildsSSA buildsBIR emitsLCB⟩
 
 end Concrete.Slice0EndToEnd

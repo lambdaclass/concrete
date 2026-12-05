@@ -277,4 +277,40 @@ theorem registeredSlice0Parsed_project
     cases Except.ok.inj same
     exact registeredSlice0Frontend_project passes ready eligible typed
 
+/-- The checked registered route: the Core accepted by registered admission refines the
+source program decoded from the registered parse tree, and keeps its project. -/
+theorem registeredSlice0ParsedAdmitted_refines
+    {profile : Profile} (passes : Passes slice0 profile)
+    {ast : Parsed ((StageGrammar.sliceGrammar slice0).value (StageGrammar.sliceGrammar slice0).start)}
+    {pending : AdmissionInput (sliceLanguage slice0)} {admitted : Admitted (sliceLanguage slice0)}
+    (wiring : passes.elaborate = IntegratedCore.elaborate slice0)
+    (checker : passes.checkCore = ConcreteSpec.Admission.checkInput)
+    (domain : Parsed.ElaborationDomain slice0 ast)
+    (elaborated : (registry passes).elaborator.run ast = .ok pending)
+    (accepted : (registry passes).admission.toStage.run pending = .ok admitted) :
+    ∃ tree program,
+      cast (StageGrammar.sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Elab.surfaceProgram tree = some program ∧
+      PreparedSlice0Refines ast.source.project program admitted.core ∧
+      admitted.core.project = ast.source.project := by
+  obtain ⟨ready, exactElaboration⟩ :=
+    (Frontend.Validate.elaborator_sound passes wiring).1.1 _ _ domain elaborated
+  change SliceElaboration slice0 ast.source.project
+    (cast (StageGrammar.sliceGrammarStartShape slice0) ast.tree) (.ok pending) at exactElaboration
+  unfold SliceElaboration at exactElaboration
+  cases treeShape : cast (StageGrammar.sliceGrammarStartShape slice0) ast.tree with
+  | inr _ =>
+    rw [treeShape] at exactElaboration
+    exact exactElaboration.elim
+  | inl tree =>
+    rw [treeShape] at exactElaboration
+    obtain ⟨program, decoded, same⟩ := exactElaboration
+    cases Except.ok.inj same
+    obtain ⟨_, _, prepared, exactPreparation, sameCore, valid⟩ :=
+      (IntegratedCore.admission_validated passes checker).1 _ _ ready accepted
+    rw [sameCore]
+    exact ⟨tree, program, rfl, decoded,
+      prepareSurface0_refines exactPreparation (sameCore ▸ valid.1.1),
+      prepareSurface0_project exactPreparation⟩
+
 end Concrete
