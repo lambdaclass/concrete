@@ -231,18 +231,31 @@ def retiredIds : List String :=
   ["P_adapter", "P_lex", "P_lower", "P_parse"]
 
 /-- A spelling that matches the premise-identifier pattern but is not a catalog premise,
-accepted only in the one tracked file that quotes it: a Concrete identifier in a language
-record, or a legacy-pipeline premise name cited by a historical record. -/
+exempted only inside one exact quoted span of one tracked non-Lean file: a Concrete
+identifier in a language record, or a legacy-pipeline name cited by a historical record. -/
 structure QuotedName where
   name : String
   path : String
+  /-- The exact span, opening and closing quote (a backtick, `'` or `"`) included, that
+  contains `name`. Only occurrences of `name` inside an occurrence of this span are exempt. -/
+  context : String
+  /-- The exact number of times `context` occurs in `path`. -/
+  count : Nat
   reason : String
 
-/-- The reference scanner (scripts/checks/compiler/premise_references.py) accepts each
-name only in its file, and refuses an entry its file no longer contains. -/
+/-- The reference scanner (scripts/checks/compiler/premise_references.py) exempts each
+name only inside its quoted span, and only in its file as tracked by git. It refuses an
+entry whose span occurs in the tracked file a number of times other than `count`, so a
+second copy, a removed quotation or an untracked file fails. A new unquoted use of the
+same spelling in the same file is not inside the span and fails as an unknown premise.
+Lean files take no entry: a premise spelling in Lean source must be a catalog ID. The
+premise catalog check refuses entries that break these shape rules. -/
 def quotedNames : List QuotedName := [
-  ⟨"P_get", "docs/decisions.md", "OD135 quotes a free function named like the method get of type P"⟩,
-  ⟨"P_get", "docs/archive/bugs-2026-11/bug_disposition.tsv",
+  ⟨"P_get", "docs/decisions.md", "`fn P_get(a: Int) -> Int`", 1,
+    "OD135 quotes a free function named like the method get of type P"⟩,
+  ⟨"P_get", "docs/decisions.md", "'P_get'", 1,
+    "OD135 quotes the E0299 message for that free function"⟩,
+  ⟨"P_get", "docs/archive/bugs-2026-11/bug_disposition.tsv", "`P_get`", 1,
     "bug 239 quotes a free function named like the method get of type P"⟩
 ]
 

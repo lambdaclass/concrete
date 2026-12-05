@@ -13,6 +13,9 @@
 # extra axiom; the printer must fail on a Lean file that prints and then errors; the report must
 # list a theorem's own axiom with its type (a control file declaring one); the table check must
 # reject a drifted table. The public facts command must print the same open trust boundaries.
+# The premise reference scan must accept a quoted-name span at its count in a tracked file and
+# reject a new unquoted use of the spelling, an extra copy of the span, an untracked file, a
+# removed span and an entry for a Lean file.
 #
 # usage: slice0_trusted_base.sh [update]. Run inside the nix devshell, from the repository root;
 # `update` rewrites the golden (review the diff before committing it).
@@ -110,17 +113,58 @@ if ! print_lean scripts/checks/compiler/premise_catalog.lean "$work/catalog" ||
    ! bounded 120 python3 -I scripts/checks/compiler/premise_references.py "$work/catalog"; then
   echo "FAIL checking premise catalog locations or references"; fail=1
 fi
-# A quoted-name entry whose file no longer quotes it is stale inventory.
+# Quoted-name controls. Each runs the same scanner and catalog inventory, with the quoted
+# entries replaced, over a scratch git checkout, and requires exactly the one diagnostic its
+# case targets. (The name is split so this script does not quote it.)
 mkdir -p "$work/ctl"
-# (The name is split so this script does not quote it.)
 quoted=P_'get'
-{ cat "$work/catalog"; echo "quoted $quoted docs/README.md"; } >"$work/ctl/catalog-stale"
-if bounded 120 python3 -I scripts/checks/compiler/premise_references.py "$work/ctl/catalog-stale" \
-    >"$work/ctl/stale.log" 2>&1 ||
-   ! grep -Fqx "Concrete/PremiseCatalog.lean: quoted name $quoted no longer occurs in docs/README.md" \
-    "$work/ctl/stale.log"; then
-  echo "FAIL control: the reference scan accepts a stale quoted name"; fail=1
-else echo "ok   control: the reference scan rejects a stale quoted name"; fi
+scanner="$root/scripts/checks/compiler/premise_references.py"
+grep -v "^quoted$(printf '\t')" "$work/catalog" >"$work/ctl/catalog-base"
+span="\`fn $quoted()\`"
+# quoted_case NAME PATH EXPECTED [git-add]: write the control catalog (one entry for PATH, one
+# occurrence of the span), run the scan in the scratch checkout, and require EXPECTED as its
+# whole output (empty EXPECTED: the scan must pass).
+quoted_case() {
+  local dir="$work/ctl/repo-$1" rc=0
+  { cat "$work/ctl/catalog-base"; printf 'quoted\t%s\t%s\t1\t%s\n' "$quoted" "$2" "$span"; } \
+    >"$work/ctl/catalog-$1"
+  [ "${4:-}" = git-add ] && git -C "$dir" add -- "$2"
+  (cd "$dir" && bounded 120 python3 -I "$scanner" "$work/ctl/catalog-$1") \
+    >"$work/ctl/$1.out" 2>"$work/ctl/$1.err" || rc=$?
+  if [ -z "$3" ]; then
+    [ "$rc" = 0 ] && [ ! -s "$work/ctl/$1.err" ]
+  else
+    [ "$rc" = 1 ] && [ ! -s "$work/ctl/$1.out" ] && [ "$(cat "$work/ctl/$1.err")" = "$3" ]
+  fi
+}
+new_repo() { # new_repo NAME LINE...: a scratch checkout holding docs/q.md with the given lines
+  local dir="$work/ctl/repo-$1"
+  mkdir -p "$dir/docs"
+  git -C "$dir" -c init.defaultBranch=main init -q
+  shift
+  printf '%s\n' "$@" >"$dir/docs/q.md"
+}
+control() { # control DESCRIPTION CASE...: CASE must hold
+  local what=$1; shift
+  if "$@"; then echo "ok   control: the reference scan $what"
+  else echo "FAIL control: the reference scan does not $what"; cat "$work/ctl/$2.err"; fail=1; fi
+}
+stale() { echo "Concrete/PremiseCatalog.lean: quoted name $quoted span $span occurs $1 times in tracked docs/q.md, not 1"; }
+new_repo pass "a quoted $span here"
+control "accepts a tracked span at its count" quoted_case pass docs/q.md "" git-add
+new_repo unquoted "a quoted $span here" "the premise $quoted is assumed"
+control "rejects a new unquoted use of an inventoried spelling in its file" \
+  quoted_case unquoted docs/q.md "docs/q.md:2: unknown or retired premise $quoted" git-add
+new_repo extra "a quoted $span here" "and again $span"
+control "rejects an occurrence of the span beyond its count" quoted_case extra docs/q.md "$(stale 2)" git-add
+new_repo untracked "a quoted $span here"
+control "rejects an entry whose file is untracked" quoted_case untracked docs/q.md "$(stale 0)"
+new_repo removed "the span was edited away"
+control "rejects an entry whose span no longer occurs" quoted_case removed docs/q.md "$(stale 0)" git-add
+new_repo lean "a quoted $span here"
+cp "$work/ctl/repo-lean/docs/q.md" "$work/ctl/repo-lean/docs/q.lean"
+control "refuses an entry for a Lean file" quoted_case lean docs/q.lean \
+  "Concrete/PremiseCatalog.lean: a quoted name must exempt a scanned non-Lean file, not docs/q.lean" git-add
 
 # Controls.
 differs() { # differs NAME FILE: FILE must not equal the current trusted base

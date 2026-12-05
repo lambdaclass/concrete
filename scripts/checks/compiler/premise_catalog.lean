@@ -289,9 +289,19 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   for quoted in quotedNames do
     if ids.contains quoted.name then
       throwError "{quoted.name}: a quoted name must not be a catalog or retired premise ID"
-    if quoted.reason.isEmpty || quoted.path.any (· == ' ') then
+    if quoted.reason.isEmpty || quoted.path.any (fun c => c == ' ' || c == '\t') then
       throwError "{quoted.name}: a quoted name needs a reason and a path without spaces"
-  let quotedKeys := quotedNames.map fun quoted => (quoted.name, quoted.path)
+    if quoted.path.endsWith ".lean" then
+      throwError "{quoted.name}: a Lean file takes no quoted name; cite a catalog ID"
+    -- The span is quoted on both sides, holds the name, and stays on one tab-free line.
+    let quotes := ['`', '\'', '"']
+    let delimited := match quoted.context.toList with
+      | first :: rest@(_ :: _) => quotes.contains first && rest.getLast? == some first
+      | _ => false
+    unless delimited && (quoted.context.splitOn quoted.name).length > 1 &&
+        !quoted.context.any (fun c => c == '\t' || c == '\n') && quoted.count > 0 do
+      throwError "{quoted.name}: a quoted name needs a quoted one-line span holding it and a positive count"
+  let quotedKeys := quotedNames.map fun quoted => (quoted.name, quoted.path, quoted.context)
   unless quotedKeys.eraseDups == quotedKeys do
     throwError "duplicate quoted name entry"
   let .defnInfo source ← getConstInfo ``P_source_core | throwError "expected P_source_core definition"
@@ -412,4 +422,4 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   for id in retiredIds do
     IO.println s!"retired {id}"
   for quoted in quotedNames do
-    IO.println s!"quoted {quoted.name} {quoted.path}"
+    IO.println s!"quoted\t{quoted.name}\t{quoted.path}\t{quoted.count}\t{quoted.context}"
