@@ -485,7 +485,7 @@ validated lowering.
 
 | Slice 0 edge | Registered behavioral refinement | Use in the source-to-LCB theorem |
 | --- | --- | --- |
-| Source → Core | `Concrete.registeredSlice0Parsed_refines` (unchecked), `Concrete.registeredSlice0ParsedAdmitted_refines` (checked) | Composed by `Concrete.Slice0EndToEnd.registered_refines`. |
+| Parse tree → Core | `Concrete.registeredSlice0Parsed_refines` (unchecked), `Concrete.registeredSlice0ParsedAdmitted_refines` (checked) | Composed by `Concrete.Slice0EndToEnd.registered_refines`. |
 | Core → MIR | the `LowersUnchecked` and `LowersCore` contracts | Composed by `registered_refines`. |
 | MIR → Memory → SSA | `ReferenceSSA.lowerMemory_buildSSA_refines` | `registered_refines` does not assume `ReferenceSSA.NoMemoryResourceExhaustion`. `Slice0EndToEnd.LowersMemory.refines_through` matches every Memory result whose target result is not `.resourceExhausted`, and the LCB runtime convention never yields that observation. This excludes exhaustion only in the Memory execution matched to a terminating LCB execution; `ReferenceSSA.NoMemoryResourceExhaustion` is not established for the intermediate Memory program. |
 | SSA → BIR → LCB | the `BuildsBIR` and `EmitsLCB` contracts | Composed by `registered_refines` for the reference registry bundle. The shipped `concrete build` runs `Stages.compile` and `Stages.prepareLCB` instead, pending the CLI cutover. |
