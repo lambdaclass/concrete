@@ -13,6 +13,7 @@ revisions as positional arguments to the same command.
 """
 
 from pathlib import Path
+import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -474,25 +475,47 @@ def residual_add_injectivity_cases():
 
 
 def work_limit_cases():
-    producer = Path("ConcreteChecks/StageInterfaces/Memory/WorkLimitProducer.lean")
-    observer = "Memory/WorkLimit"
-    fixture = ("ConcreteChecks.StageInterfaces.Memory.EntryReentrySource",)
-    namespaces = ("StageInterfaceControls.WorkLimit", "StageInterfaceControls.EntryReentry")
+    producer = Path("Concrete/Memory/ReferenceSSA.lean")
+    control = Path("ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean")
+    roots = [control]
+    graph = module_graph(roots)
+    source = producer.read_text()
+    checked = """  let _ ← (SSARenamingCheck.checkRenaming memory ssa (SSARenamingCheck.producerWitness memory)).mapError
+    (fun failure => failure.toStageFailure profile)
+  return ssa"""
     bound = "⟨⟨``Profile.maxSSAWork, 1⟩, profile.maxSSAWork + 1, profile.maxSSAWork⟩"
+    cases = [
+        ("registered SSA work pristine", checked, None),
+        ("SSA work refusal under budget", checked.replace("return ssa", f"throw (.resource {bound})"),
+         "work_fixture_succeeds_under_budget"),
+        ("SSA work reports the wrong attempted step",
+         checked.replace("fun failure => failure.toStageFailure profile",
+                         "fun failure => match failure.toStageFailure profile with\n"
+                         "      | .resource bound => .resource {bound with measured := bound.measured + 1}\n"
+                         "      | other => other"),
+         "work_fixture_reports_first_excess_attempt"),
+    ]
+    lines = control.read_text().splitlines()
+
+    def judge(result, label, theorem):
+        if theorem is None and result.returncode == 0:
+            print("ok   registered SSA work boundary: pristine proofs compile", flush=True)
+            return
+        if theorem is not None:
+            declaration = next(i for i, line in enumerate(lines) if line.startswith(f"theorem {theorem} :"))
+            target = next(i for i in range(declaration, len(lines)) if "with_unfolding_all rfl" in lines[i]) + 1
+            found = errors(result.stdout)
+            if (result.returncode == 1 and len(found) == 1 and found[0][0] == target
+                    and found[0][1].startswith("Tactic `rfl` failed")):
+                print(f"ok   {label}: {theorem} rejected at line {target}", flush=True)
+                return
+        raise HarnessError(f"{label}: unexpected work boundary verdict\n{result.stdout}{result.stderr}")
+
     return [
-        *pinned_proof_case(
-            "SSA work refusal under budget", producer,
-            "  | .ok _ => .ok ()\n  | .error _ => .error (.resource",
-            f"  | .ok _ => .error (.resource {bound})\n  | .error _ => .error (.resource",
-            observer, "work_fixture_succeeds_under_budget", "  with_unfolding_all rfl",
-            ("Tactic `rfl` failed", "workFixture 12", "true"), imports=fixture, opens=namespaces,
-        ),
-        *pinned_proof_case(
-            "SSA work reports the wrong attempted step", producer, bound,
-            bound.replace("+ 1", "+ 2"),
-            observer, "work_fixture_reports_first_excess_attempt", "  with_unfolding_all rfl",
-            ("Tactic `rfl` failed", "StageFailure.resource"), imports=fixture, opens=namespaces,
-        ),
+        Case(variant(label, roots, graph, producer, source, checked, replacement),
+             built(lambda v: check(control, v.env)),
+             lambda result, label=label, theorem=theorem: judge(result, label, theorem))
+        for label, replacement, theorem in cases
     ]
 
 
@@ -502,12 +525,16 @@ def build_ssa_reachability_cases():
     roots = ["Concrete.Memory.ReferenceSSA", "ConcreteChecks.StageInterfaces.Memory.EntryReentrySource"]
     graph = module_graph(roots)
     source = producer.read_text()
-    definition = source.index("def buildSSA ")
-    start = source.index(" := do\n", definition) + len(" := ")
-    end = source.index("\n\n#guard_msgs", start)
-    header = source[definition:start].replace("(memory :", "(_memory :", 1)
-    mutant = (source[:definition] + header
-              + ".error (.validationFailed ⟨`Concrete.Interfaces.SSA.WF, 1⟩ .program)" + source[end:])
+    declaration = re.search(r"^def buildSSA\b[^\n]*(?:\n[ \t]+[^\n]*)*", source, re.MULTILINE)
+    if declaration is None:
+        raise HarnessError(f"{producer}: missing buildSSA declaration")
+    signature, assignment, _ = declaration.group().partition(":=")
+    if not assignment:
+        raise HarnessError(f"{producer}: missing buildSSA body")
+    header = signature.replace("(memory :", "(_memory :", 1)
+    mutant = (source[:declaration.start()] + header + ":=\n"
+              + "  .error (.validationFailed ⟨`Concrete.Interfaces.SSA.WF, 1⟩ .program)"
+              + source[declaration.end():])
     observer = """import Concrete.Memory.ReferenceSSA
 import ConcreteChecks.StageInterfaces.Memory.EntryReentrySource
 

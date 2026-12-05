@@ -1,4 +1,4 @@
-import Concrete.Memory.ReferenceSSAValidation
+import Concrete.Memory.ReferenceSSA
 import ConcreteChecks.StageInterfaces.Memory.EntryReentrySource
 import ConcreteChecks.StageInterfaces.D5Core
 
