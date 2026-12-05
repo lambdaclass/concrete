@@ -1105,8 +1105,8 @@ noncomputable def CheckedRenaming.programRel
   have segments := CheckedRenaming.dispatch checked static safe
   refine ProgRel.ofPlans (ProgramBoundary source ssa checked.program) (fun p _ => sourceSegmentRank source p)
     ?_ ?_ ?_ ?_
-    (fun _ _ _ rp rq ps qs => resultTrace_agree rp rq ps qs)
-    (fun _ _ _ _ rp rq ps qs => runningTrace_agree rp rq ps qs)
+    (fun _ _ _ rp rq _ ps qs => resultTrace_agree rp rq ps qs)
+    (fun _ _ _ _ _ rp rq _ ps qs => runningTrace_agree rp rq ps qs)
   · intro q initial
     change q = (ssa.regView (language := sliceLanguage slice)).entryState at initial
     cases initial

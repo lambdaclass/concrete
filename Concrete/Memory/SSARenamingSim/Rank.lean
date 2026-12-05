@@ -149,16 +149,17 @@ private theorem PhasePlan.finish {A B E : Type} {source : Semantics A E} {target
     (disjoint : ∀ q next o, target.step ssa q next → ¬ target.result ssa q o)
     (unique : ∀ q a b, target.result ssa q a → target.result ssa q b → a = b)
     (done : target.result ssa q observation) :
-    ∃ last, Steps (source.step memory) p last ∧ source.result memory last observation := by
+    ∃ last, Steps (source.step memory) p last ∧ source.result memory last observation ∧
+      PhasePlan source target memory ssa boundary sourceRank 0 last q := by
   induction plan with
   | paired step _ =>
     obtain ⟨next, tick⟩ := step
     exact (disjoint _ next _ tick done).elim
   | result sourceResult targetResult =>
-    exact ⟨_, .nil _, unique _ _ _ targetResult done ▸ sourceResult⟩
+    exact ⟨_, .nil _, unique _ _ _ targetResult done ▸ sourceResult, .result sourceResult targetResult⟩
   | sourceOnly tick _ _ ih =>
-    obtain ⟨last, path, result⟩ := ih done
-    exact ⟨last, .cons tick path, result⟩
+    obtain ⟨last, path, result, terminal⟩ := ih done
+    exact ⟨last, .cons tick path, result, terminal⟩
   | targetOnly tick _ _ _ => exact (disjoint _ _ _ tick done).elim
 
 /-- Close the program simulation using the same finite plans at entry,
@@ -172,12 +173,14 @@ noncomputable def ProgRel.ofPlans {A B E : Type} {source : Semantics A E} {targe
     (disjoint : ∀ q next o, target.step ssa q next → ¬ target.result ssa q o)
     (unique : ∀ q a b, target.result ssa q a → target.result ssa q b → a = b)
     (finishTrace : ∀ p q o, source.finite memory p → target.finite ssa q →
+      PhasePlan source target memory ssa boundary sourceRank 0 p q →
       source.result memory p o → target.result ssa q o → source.trace memory p = target.trace ssa q)
-    (runningTrace : ∀ p q p' q', source.finite memory p → target.finite ssa q →
+    (runningTrace : ∀ p q p' q' n, source.finite memory p → target.finite ssa q →
+      PhasePlan source target memory ssa boundary sourceRank n p q →
       source.step memory p p' → target.step ssa q q' → source.trace memory p = target.trace ssa q) :
     ProgRel source target memory ssa := by
   refine ProgRel.ofPhases (PhasePlan source target memory ssa boundary sourceRank) sourceRank
-    ?_ ?_ ?_ (fun _ _ _ _ _ plan => plan.progress) (fun _ _ _ _ _ rp rq _ => runningTrace _ _ _ _ rp rq)
+    ?_ ?_ ?_ (fun _ _ _ _ _ plan => plan.progress) (fun _ _ _ _ _ rp rq plan => runningTrace _ _ _ _ _ rp rq plan)
   · intro q targetEntry
     obtain ⟨p, sourceEntry, point⟩ := initial q targetEntry
     obtain ⟨n, plan⟩ := prepare p q ⟨p, sourceEntry, .nil _⟩ ⟨q, targetEntry, .nil _⟩ point
@@ -192,13 +195,13 @@ noncomputable def ProgRel.ofPlans {A B E : Type} {source : Semantics A E} {targe
     | sourceOnly move less rest => exact .sourceOnly move rest less
     | targetOnly _ only rest => exact .targetOnly (only actual tick ▸ rest) (Nat.lt_succ_self _)
   · intro p q o _ rp rq plan observed
-    obtain ⟨last, path, done⟩ := plan.finish disjoint unique observed
+    obtain ⟨last, path, done, terminal⟩ := plan.finish disjoint unique observed
     have reached : source.finite memory last := by
-      clear plan done
+      clear plan done terminal
       induction path with
       | nil => exact rp
       | cons tick _ ih => exact ih (finite_next rp tick)
-    exact ⟨last, path, done, finishTrace _ _ _ reached rq done observed⟩
+    exact ⟨last, path, done, finishTrace _ _ _ reached rq terminal done observed⟩
 
 theorem ProgRel.liftStep {A B E : Type} {source : Semantics A E} {target : Semantics B E}
     {memory ssa} (relation : ProgRel source target memory ssa)
