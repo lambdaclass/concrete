@@ -252,7 +252,13 @@ the checked destination and shared backing for its writes.
 
 `buildSSA` spends `Profile.maxSSAWork` on the checker and reports the first
 excess attempt as `measured = limit + 1`. The work-limit fixture uses the
-registered producer and changes only the profile limit. This budget counts
+registered producer and changes only the profile limit. Only the renaming
+checker (`checkProducerRenaming`) is metered. The steps that run before it are
+outside the budget and the metering audit: the Copy-only admission
+(`checkVirtualRootsCopy`, ISS-0147), the residual-check and lifetime preflights
+(`preflightResidualChecks`, `preflightLifetimes`), lowering
+(`Register.lowerFunctions`, `Register.candidate`) and the `SSA.checkHandoff`
+formation check (ISS-XXXX). This budget counts
 validator checks and traversed rows, including graph reachability, candidate
 comparisons in checked-add matching, and key uniqueness checks. The
 checker computes the ordered read facts and their binding closures once per
