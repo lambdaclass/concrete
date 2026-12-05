@@ -528,7 +528,7 @@ input loader), `Driver.Launcher`, and the image layer stated over them in
 scalar MIR, Memory and SSA lowering), together with the receipt propositions of
 `Concrete.Certificate` indexed by that run (`PreLinkValid`, `RefusalValid`,
 `ImageReplay`, `ReceiptValid` and their helpers). The certificate schema, the
-evidence graph and `ImageClaim` stay. The catalog drops `P_print_scalar`, whose
+evidence graph and `ImageClaim` stay. The catalog retires the scalar-module LLVM printer premise, whose
 bytes no shipped path produces: the LLVM printer premise of the image catalog is
 `P_print`, stated at the bytes the driver writes. The native premises keep their
 identifiers and are stated at the registered output, in

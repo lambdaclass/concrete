@@ -415,7 +415,10 @@ private theorem lowerMemory_ne_control {profile : Profile}
   · simp
   · split
     · simp
-    · simp [Memory.Validate.invalidMIRRule]
+    · intro same
+      injection same with same
+      injection same with same
+      exact absurd same (by decide)
 
 /-- An input at which the two memory passes differ. -/
 private def controlMIR (profile : Profile) : MIR (sliceLoweringLanguage slice0) profile :=
