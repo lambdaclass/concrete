@@ -282,7 +282,6 @@ def ResidualLoaded.guardObligation
     (Memory.Execution (language := sliceLanguage slice)).finite source p →
     p.resourceExhausted = false →
     ∀ guard, relatedGuard guard →
-      (∃ finish, target.step ssa guard finish ∧ view.StepOutcome guard finish false) ∨
-      (∃ observation, target.result ssa guard observation))
+      ∃ finish, target.step ssa guard finish ∧ view.StepOutcome guard finish false)
 
 end Concrete.Memory.SSARenaming

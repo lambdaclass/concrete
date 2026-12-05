@@ -493,6 +493,19 @@ def PhysicalTransferReady (source : EarlyMem slice profile) (ssa : Register.Earl
           (ssa.regView (language := sliceLanguage slice)).metaView.blockAt write = some header ∧
           write.instruction = body.length ∧ header.ending = .ret (some targetOperand)
 
+/-- The post-write jump uses one pending tick in the glue or prologue block. -/
+def physicalPostWriteRank (write q : MemoryRegisters (sliceLanguage slice) profile) : Nat :=
+  if q.frame = write.frame ∧ q.block = write.block then 1 else 0
+
+/-- Each suspended caller retains the checked segment at the saved PCs,
+using the environment that the return write establishes. -/
+abbrev ReturnSegments (source : EarlyMem slice profile) (ssa : Register.EarlySSA slice profile)
+    (program : CheckedProgramRenaming source ssa)
+    (p q : MemoryRegisters (sliceLanguage slice) profile) : Prop :=
+  CheckedCallStack source ssa
+    (fun savedP savedQ after => SegmentRoute source ssa program savedP savedQ (· = after))
+    p.callers q.callers
+
 /-- Consumed by `ProgRel.step`. Reflect every actual physical write tick,
 including the choice of allocation in a successful target outcome. The glue
 and prologue have one remaining jump to their retained head after the write. -/
@@ -503,8 +516,12 @@ def physicalTransferReflectionObligation
     ssa.WF (language := sliceLanguage slice) →
     ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source →
     (Memory.Execution (language := sliceLanguage slice)).finite source p →
+    (SSA.Execution (language := sliceLanguage slice)).finite ssa start →
     p.resourceExhausted = false →
     SegmentPoint source ssa program p start →
+    (match phase with
+      | .returnWrite => ReturnSegments source ssa program p start
+      | _ => True) →
     PhysicalTransferReady source ssa phase p start write →
     (SSA.Execution (language := sliceLanguage slice)).step ssa write actual →
     ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
@@ -514,11 +531,17 @@ def physicalTransferReflectionObligation
         (SSA.Execution (language := sliceLanguage slice)).result ssa actual .resourceExhausted
       else
         InstructionBacking source (ssa.regView (language := sliceLanguage slice)).metaView next actual ∧
+        actual.effects = next.effects ∧
+        (∀ next' actual', (Memory.Execution (language := sliceLanguage slice)).step source next next' →
+          (SSA.Execution (language := sliceLanguage slice)).step ssa actual actual' →
+          (Memory.Execution (language := sliceLanguage slice)).trace source next =
+            (SSA.Execution (language := sliceLanguage slice)).trace ssa actual) ∧
         match phase with
         | .edge | .callPrologue =>
             ∃ head, (SSA.Execution (language := sliceLanguage slice)).step ssa actual head ∧
               (∀ other, (SSA.Execution (language := sliceLanguage slice)).step ssa actual other →
-                other = head) ∧ SegmentPoint source ssa program next head
+                other = head) ∧ physicalPostWriteRank actual head < physicalPostWriteRank actual actual ∧
+              SegmentPoint source ssa program next head
         | .returnWrite => SegmentPoint source ssa program next actual)
 
 end Concrete.Memory.SSARenaming

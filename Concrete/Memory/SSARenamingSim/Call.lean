@@ -138,10 +138,16 @@ theorem InstRenames.runCallOperands {slice : Slice} {profile : Profile}
       exact ⟨typed, virtual, mutable, fun name argTy other bound =>
         fresh name argTy other (renamed.lookupBefore bound) _
           (List.mem_append_right _ (.head _)) ⟨ty, reg⟩ member⟩
-    obtain ⟨locals, graph, _, stored, _, _, _⟩ := atOp.stored
-    have push := CallStack.push (p := sourceRead.advance) (q := qs.advance)
+    obtain ⟨locals, graph, block, stored, found, _, fetched⟩ := atOp.stored
+    have targetRead := Memory.readOperands_frame replay
+    have continuation : SavedCallPosition ssa qs.advance.toMemoryFrame dest := by
+      exact ⟨locals, graph, block, targetIndex, origin, callee, operands, checks,
+        (targetRead.frame.trans finalFrame).symm ▸ stored,
+        (targetRead.block.trans finalBlock).symm ▸ found, fetched,
+        congrArg (· + 1) (targetRead.instruction.trans finalPC)⟩
+    have push := CheckedCallStack.push (segment := fun _ _ _ => True) (p := sourceRead.advance) (q := qs.advance)
       (baseEq.symm ▸ advanced) (baseEq.symm ▸ vacant) (srcFrame.symm ▸ declared) destination
-      (srcFrame.symm ▸ ready) ⟨locals, graph, srcFrame.symm ▸ stored⟩ keep
+      (srcFrame.symm ▸ ready) continuation trivial keep
     exact baseEq ▸ push
   have typesEq := callOperandTypes renamed
   have trapFree : Memory.firstTrap (language := sliceLanguage slice) (.call callee) runtime checks = none := by
@@ -709,8 +715,8 @@ private theorem CallStack.targetCaller {slice : Slice} {profile : Profile}
     (stack : CallStack (language := sliceLanguage slice) source ssa (caller :: rest) callers) :
     ∃ saved tail, callers = saved :: tail ∧ CallStack source ssa (caller :: rest) (saved :: tail) := by
   cases stack with
-  | push point coverage declared destination ready stored stack =>
-    exact ⟨_, _, rfl, .push point coverage declared destination ready stored stack⟩
+  | push point coverage declared destination ready continuation segment stack =>
+    exact ⟨_, _, rfl, .push point coverage declared destination ready continuation segment stack⟩
 
 /-- Replay the stored return operand, release the actual callee lifetimes,
 restore the suspended caller and perform the checked destination transfer. -/
@@ -763,11 +769,11 @@ theorem TermRenames.valueReturn {slice : Slice} {profile : Profile}
   obtain ⟨endedQ, cleanup⟩ := liveStack.targetCleanup related.toInstructionBacking stacked.handoff handles
     (qsFrame.symm ▸ lookup) (qsFrame ▸ vacant) release
   obtain ⟨callerEnv, returnedEnv, dest, destination, destEq, resumed, resumedCoverage,
-      resumedDeclared, ready, stored, tail⟩ :=
+      resumedDeclared, ready, continuation, _, tail⟩ :=
     saved.resumeAfterCleanup related.toInstructionBacking release cleanup stacked.handoff handles psStack qsStack
   obtain ⟨targetNext, wrote, committed⟩ := writeRenamedReturn (ssa := ssa)
     (p := Memory.ReturnAt.resume caller rest endedP) destination stacked.handoff resumed
-    resumedCoverage resumedDeclared ready stored writes
+    resumedCoverage resumedDeclared ready (continuation.sourceFunction resumed.frame) writes
   let view := ssa.regView (language := sliceLanguage slice)
   let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
   have targetTypes : [ty] = targetCaller.destination.toList.map Sigma.fst := by
@@ -849,12 +855,12 @@ theorem TermRenames.voidReturn {slice : Slice} {profile : Profile}
     pFrame ▸ stacked.coverage
   obtain ⟨endedQ, cleanup⟩ := stacked.callers.targetCleanup stacked.active.toInstructionBacking
     stacked.handoff (reachable_residentHandles reached) (frame.symm ▸ lookup) (frame ▸ vacant) released
-  obtain ⟨callerEnv, after, dest, destination, destEq, resumed, resumedCoverage, resumedDeclared, ready, stored, tail⟩ :=
+  obtain ⟨callerEnv, after, dest, destination, destEq, resumed, resumedCoverage, resumedDeclared, ready, continuation, _, tail⟩ :=
     saved.resumeAfterCleanup stacked.active.toInstructionBacking released cleanup stacked.handoff
       (reachable_residentHandles reached) callers targetCallers
   obtain ⟨targetNext, write, committed⟩ := writeRenamedReturn (ssa := ssa)
     (p := Memory.ReturnAt.resume caller rest endedP) destination stacked.handoff resumed
-    resumedCoverage resumedDeclared ready stored wrote
+    resumedCoverage resumedDeclared ready (continuation.sourceFunction resumed.frame) wrote
   have sameTypes : [] = targetCaller.destination.toList.map Sigma.fst := by
     refine types.trans ?_
     rw [destEq]

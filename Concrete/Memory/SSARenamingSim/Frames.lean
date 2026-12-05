@@ -207,13 +207,31 @@ def ReturnRegisterReady (ssa : SSA lang profile) (fn : FnId)
       ((AList.lookup target.mutableLocals fn).getD []).contains root = true ∧
       ∀ name argTy (other : SSAValue _ argTy), before name = some ⟨argTy, .value other⟩ → other.id ≠ reg.id
 
+/-- The saved target PC is immediately after the checked call in the stored block. -/
+def SavedCallPosition (ssa : SSA lang profile) (frame : MemoryFrame language.operands.Val)
+    (dest : Option (Sigma (SSADest language.operands.Ty))) : Prop :=
+  ∃ locals graph block pc origin callee args checks,
+    AList.lookup ssa.functions frame.frame = some (locals, graph) ∧
+    graph.blocks.find? (·.id == frame.block) = some block ∧
+    block.body[pc]? = some (.located origin (.call callee dest args checks)) ∧
+    frame.instruction = pc + 1
+
+theorem SavedCallPosition.sourceFunction {ssa : SSA lang profile}
+    {frame : MemoryFrame language.operands.Val} {dest fn}
+    (position : SavedCallPosition ssa frame dest) (same : fn = frame.frame) :
+    ∃ locals graph, AList.lookup ssa.functions fn = some (locals, graph) := by
+  obtain ⟨locals, graph, _, _, _, _, _, _, lookup, _⟩ := position
+  exact ⟨locals, graph, same.symm ▸ lookup⟩
+
 /-- A suspended pair saves the caller's register environment before the
-result write, together with the checked destination and the environment
+result write, together with the checked continuation, destination and environment
 that the write will establish. -/
-inductive CallStack (source : Memory lang profile) (ssa : SSA lang profile) :
+inductive CheckedCallStack (source : Memory lang profile) (ssa : SSA lang profile)
+    (segment : MemoryFrame language.operands.Val → MemoryFrame language.operands.Val →
+      Rho language.operands.Ty lang.literal → Prop) :
     List (MemoryContinuation language.operands.Ty language.operands.Val) →
     List (MemoryContinuation language.operands.Ty language.operands.Val) → Prop where
-  | nil : CallStack source ssa [] []
+  | nil : CheckedCallStack source ssa segment [] []
   | push {p q : MemoryRegisters language profile} {before after src dest}
       (point : InstructionPoint source (ssa.regView (language := language)).metaView
         (SSA.baseOf (language := language) ssa p.frame) before p q)
@@ -222,18 +240,23 @@ inductive CallStack (source : Memory lang profile) (ssa : SSA lang profile) :
       (declared : RhoDeclared (language := language) source p.frame before)
       (destination : CallDestRenames (language := language) before src dest after)
       (ready : ReturnRegisterReady ssa p.frame before dest)
-      (stored : ∃ locals graph, AList.lookup ssa.functions p.frame = some (locals, graph))
-      (tail : CallStack source ssa p.callers q.callers) :
-      CallStack source ssa
+      (continuation : SavedCallPosition ssa q.toMemoryFrame dest)
+      (savedSegment : segment p.toMemoryFrame q.toMemoryFrame after)
+      (tail : CheckedCallStack source ssa segment p.callers q.callers) :
+      CheckedCallStack source ssa segment
         (⟨p.toMemoryFrame, src⟩ :: p.callers)
         (⟨q.toMemoryFrame, dest.map (fun d =>
           ⟨d.1, decodeDest (SSA.baseOf (language := language) ssa p.frame) d.2⟩)⟩ :: q.callers)
 
+abbrev CallStack (source : Memory lang profile) (ssa : SSA lang profile) :=
+  CheckedCallStack source ssa (fun _ _ _ => True)
+
 /-- Return recovers the suspended point at the saved continuations, before
 writing the result. The resumed states use the callee's final shared store. -/
-theorem CallStack.resume
+theorem CheckedCallStack.resume
     {source : Memory lang profile} {ssa : SSA lang profile} {caller targetCaller rest targetRest}
-    (stack : CallStack (language := language) source ssa (caller :: rest) (targetCaller :: targetRest))
+    {segment}
+    (stack : CheckedCallStack (language := language) source ssa segment (caller :: rest) (targetCaller :: targetRest))
     {endedP endedQ : MemoryRegisters language profile}
     (bytes : endedP.bytes = endedQ.bytes)
     (ownership : endedP.ownership = endedQ.ownership)
@@ -248,11 +271,12 @@ theorem CallStack.resume
         (Memory.ReturnAt.resume targetCaller targetRest endedQ) ∧
       RhoDeclared (language := language) source caller.caller.frame before ∧
       ReturnRegisterReady ssa caller.caller.frame before dest ∧
-      (∃ locals graph, AList.lookup ssa.functions caller.caller.frame = some (locals, graph)) ∧
-      CallStack source ssa rest targetRest := by
+      SavedCallPosition ssa targetCaller.caller dest ∧
+      segment caller.caller targetCaller.caller after ∧
+      CheckedCallStack source ssa segment rest targetRest := by
   cases stack with
-  | push point coverage declared dest ready stored tail =>
-    exact ⟨_, _, _, dest, rfl, point.resume bytes ownership addressSupply bounded, coverage, declared, ready, stored, tail⟩
+  | push point coverage declared dest ready continuation savedSegment tail =>
+    exact ⟨_, _, _, dest, rfl, point.resume bytes ownership addressSupply bounded, coverage, declared, ready, continuation, savedSegment, tail⟩
 
 private theorem releasedIdentity {memory : Memory lang profile}
     {p done : MemoryRegisters language profile} {roots}
@@ -314,9 +338,10 @@ private theorem InstructionBacking.frameResident
     exact ⟨point.frame ▸ (point.metadata.classes _ _ tracked).trans tracked.choose_spec.2,
       (resident.physical root range sourceMember).2⟩
 
-private theorem CallStack.frameResidents
+private theorem CheckedCallStack.frameResidents
     {source : Memory lang profile} {ssa : SSA lang profile} {callers targets heap}
-    (stack : CallStack (language := language) source ssa callers targets)
+    {segment}
+    (stack : CheckedCallStack (language := language) source ssa segment callers targets)
     (handoff : source.HandoffWF (language := language))
     (resident : ∀ c ∈ callers, FrameResident source c.caller heap) :
     (∀ c ∈ targets, FrameResident ssa.regView.metaView c.caller heap) ∧
@@ -324,7 +349,7 @@ private theorem CallStack.frameResidents
         callers.flatMap (fun c => residentFrameProvIds c.caller) := by
   induction stack with
   | nil => exact ⟨nofun, rfl⟩
-  | push point _ _ _ _ _ _ ih =>
+  | push point _ _ _ _ _ _ _ ih =>
     obtain ⟨tail, same⟩ := ih (fun c member => resident c (.tail _ member))
     refine ⟨?_, ?_⟩
     · intro c member
@@ -335,9 +360,10 @@ private theorem CallStack.frameResidents
       unfold residentFrameProvIds
       rw [point.sharedRanges]
 
-theorem CallStack.residentHandles
+theorem CheckedCallStack.residentHandles
     {source : Memory lang profile} {ssa : SSA lang profile} {p q : MemoryRegisters language profile}
-    (stack : CallStack (language := language) source ssa p.callers q.callers)
+    {segment}
+    (stack : CheckedCallStack (language := language) source ssa segment p.callers q.callers)
     (point : InstructionBacking source ssa.regView.metaView p q)
     (handoff : source.HandoffWF (language := language))
     (resident : ResidentHandles source p) :
@@ -354,9 +380,10 @@ theorem CallStack.residentHandles
 
 /-- Related frames retire the same physical allocations after reading the
 return operand, even when their live virtual roots differ. -/
-theorem CallStack.releasedBytes
+theorem CheckedCallStack.releasedBytes
     {source : Memory lang profile} {ssa : SSA lang profile} {p q endedP endedQ}
-    (stack : CallStack (language := language) source ssa p.callers q.callers)
+    {segment}
+    (stack : CheckedCallStack (language := language) source ssa segment p.callers q.callers)
     (point : InstructionBacking source ssa.regView.metaView p q)
     (handoff : source.HandoffWF (language := language))
     (resident : ResidentHandles source p)
@@ -374,9 +401,10 @@ theorem CallStack.releasedBytes
 /-- Restore the saved caller after the two actual callee cleanups.
 The activation relation gives the shared ownership and address supply
 that these unaddressed cleanups preserve. -/
-theorem CallStack.resumeAfterCleanup
+theorem CheckedCallStack.resumeAfterCleanup
     {source : Memory lang profile} {ssa : SSA lang profile} {caller targetCaller rest targetRest}
-    (stack : CallStack (language := language) source ssa (caller :: rest) (targetCaller :: targetRest))
+    {segment}
+    (stack : CheckedCallStack (language := language) source ssa segment (caller :: rest) (targetCaller :: targetRest))
     {p q endedP endedQ : MemoryRegisters language profile}
     (point : InstructionBacking source (ssa.regView (language := language)).metaView p q)
     (releaseP : source.EndLocals p.live p endedP)
@@ -394,9 +422,10 @@ theorem CallStack.resumeAfterCleanup
         (Memory.ReturnAt.resume targetCaller targetRest endedQ) ∧
       RhoDeclared (language := language) source caller.caller.frame before ∧
       ReturnRegisterReady ssa caller.caller.frame before dest ∧
-      (∃ locals graph, AList.lookup ssa.functions caller.caller.frame = some (locals, graph)) ∧
-      CallStack source ssa rest targetRest := by
-  have activeStack : CallStack source ssa p.callers q.callers :=
+      SavedCallPosition ssa targetCaller.caller dest ∧
+      segment caller.caller targetCaller.caller after ∧
+      CheckedCallStack source ssa segment rest targetRest := by
+  have activeStack : CheckedCallStack source ssa segment p.callers q.callers :=
     sourceStack.symm ▸ targetStack.symm ▸ stack
   have bytes := activeStack.releasedBytes point handoff resident releaseP releaseQ
   obtain ⟨_, ownsP, supplyP⟩ := releasedIdentity releaseP point.sourceUnaddressed.1

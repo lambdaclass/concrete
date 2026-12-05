@@ -120,15 +120,15 @@ theorem StackedInstructionPoint.skipVirtualEnd {slice : Slice} {profile : Profil
 
 variable {slice : Slice} {profile : Profile}
 
-/-- A checked boundary between source instructions. The target prefix is
-the portion already executed in the current stored block. The checked
-segment leads to its own terminator, possibly through residual splits. -/
-structure SegmentPoint (source : ReferenceSSA.EarlyMem slice profile)
+/-- The static checked route from a pair of instruction cursors. -/
+abbrev SegmentRoute (source : ReferenceSSA.EarlyMem slice profile)
     (ssa : ReferenceSSA.Register.EarlySSA slice profile)
     (program : CheckedProgramRenaming source ssa)
-    (p q : MemoryRegisters (sliceLanguage slice) profile) : Prop where
-  route : ∃ sourceBlock locals graph stored rho prelude suffix origins finalRho finalBlock consumed tail,
-    source.blockAt p = some sourceBlock ∧ sourceBlock.id = p.block ∧
+    (p q : MemoryFrame (sliceLanguage slice).operands.Val)
+    (related : Rho _ (sliceLoweringLanguage slice).literal → Prop) : Prop :=
+  ∃ sourceBlock locals graph stored rho prelude suffix origins finalRho finalBlock consumed tail,
+    (source.graphAt p.frame >>= fun graph => graph.blocks.find? (·.id == p.block)) = some sourceBlock ∧
+    sourceBlock.id = p.block ∧
     AList.lookup ssa.functions p.frame = some (locals, graph) ∧
     graph.blocks.find? (·.id == q.block) = some stored ∧
     stored.body = prelude ++ suffix ∧ q.instruction = prelude.length ∧
@@ -137,7 +137,16 @@ structure SegmentPoint (source : ReferenceSSA.EarlyMem slice profile)
     TermRenames source p.frame sourceBlock.id graph (program.witnessOf p.frame)
       finalRho tail sourceBlock.ending finalBlock.ending ∧
     (∀ idx inst, sourceBlock.body[idx]? = some inst → InstructionEvidence source ssa p.frame sourceBlock.id idx inst) ∧
-    StackedInstructionPoint source ssa rho p q
+    related rho
+
+/-- A checked boundary between source instructions. The target prefix is
+the portion already executed in the current stored block. The checked
+segment leads to its own terminator, possibly through residual splits. -/
+structure SegmentPoint (source : ReferenceSSA.EarlyMem slice profile)
+    (ssa : ReferenceSSA.Register.EarlySSA slice profile)
+    (program : CheckedProgramRenaming source ssa)
+    (p q : MemoryRegisters (sliceLanguage slice) profile) : Prop where
+  route : SegmentRoute source ssa program p.toMemoryFrame q.toMemoryFrame (fun rho => StackedInstructionPoint source ssa rho p q)
 
 theorem SegmentRenames.skipVirtualBegin
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}

@@ -31,7 +31,7 @@ import ConcreteSpec.Proofs.Scalar
 -- TermRenames.valueReturn replays the operand, transports source residency
 -- to the post-read state and constructs CallStack.targetCleanup. The ordered
 -- physical projection and target register vacancy justify the two releases.
--- CallStack.resumeAfterCleanup restores the checked caller and value
+-- CheckedCallStack.resumeAfterCleanup restores the checked caller and value
 -- destination. Compose the saved-caller position with the ranked relation.
 -- buildSSA_renaming, from checkRenaming_sound, supplies CheckedProgramRenaming,
 -- EntryRenames and StaticFacts. buildSSA_simStatic supplies the static handoff.
@@ -108,8 +108,20 @@ import ConcreteSpec.Proofs.Scalar
 -- Step 6a open obligations for the stacked branch
 -- * physicalTransferReflectionObligation (SSARenamingSim/ControlCursor.lean)
 --   supplies ProgRel.step with reflection for the actual physical write tick.
---   liveOrVirtualParamOutcome_unique requires live or virtual destinations
---   and cannot choose the endpoint of a fresh physical allocation.
+--   Reflect the actual pre-write steps against the forward edge, call and
+--   return intervals with liveOrVirtualParamOutcome_unique and
+--   virtualParamOutcome_unique (SSARenamingSim/EdgeParameters.lean). These
+--   lemmas require live or virtual destinations; the fresh physical write
+--   uses the allocation of the actual target tick.
+--   For .returnWrite, supply ReturnSegments source ssa program p start
+--   to physicalTransferReflectionObligation. At InstRenames.runCallOperands,
+--   establish the CheckedCallStack.push premise
+--     SegmentRoute source ssa program ps.advance.toMemoryFrame
+--       qs.advance.toMemoryFrame (· = after)
+--   from the caller's SegmentRenames.ordinary tail, TermRenames and
+--   InstructionEvidence, with after from CallDestRenames. Preserve it
+--   during the callee interval. CheckedCallStack.resumeAfterCleanup
+--   recovers that route for constructing SegmentPoint after the write.
 -- * ResidualLoaded.guardObligation (SSARenamingSim/ResidualCursor.lean)
 --   supplies ProgRel.step at the add tick and ProgRel.progress at the guard.
 -- * ssaRenaming_refines is the stacked branch's whole-program theorem.
