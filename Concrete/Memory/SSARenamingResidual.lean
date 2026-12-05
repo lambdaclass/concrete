@@ -17,16 +17,27 @@ import ConcreteSpec.Proofs.Scalar
 -- StoredLoadInterval.coverageAfterOperands and ParamsRename.noncopyRegisterVacant
 -- give the local move facts. EntryRenames.declared and EdgeRenames.declared
 -- establish the source declaration for every binding in the entry environment.
--- To run a checked SlotsRead transfer, establish at its starting boundary
--- `∀ root ty operand, rho root = some ⟨ty, operand⟩ →
---   ∃ value, operandValue target base q operand = some value` for the
--- bindings the transfer uses. VirtualEnvironment equates the two option
--- values. Derive definedness from source DefinitelyBound and the reached
--- instruction point, then pass each equality to registerRead_of_value.
+-- Memory.definitelyBound_reached realizes typed analysis facts at the
+-- reached cursor. EdgeRenames.jumpNormal and EdgeRenames.jumpExhausted
+-- use it to run both slot transfers or reproduce the physical refusal.
+-- StoredInstRenaming.enterParameterizedCall runs the decoded operands,
+-- saves the checked continuation and executes the callee prologue through
+-- its retained head or physical refusal. The hosted path lemmas
+-- normalOutcomes_hosted and exhaustedInterval_hosted commit these steps.
+-- Supply the running flag and rank when composing the simulation.
+-- For a conditional edge, EdgeRenames.branchCaptureLoads supplies the
+-- post-test source loads. Replay the checked test first. The test interval
+-- needs `Env.AvoidsDefs before suffix` from the checked segment exit for
+-- StoredLoadInterval.runOperands and StoredLoadInterval.consumeOperands.
+-- Use registerBranch_of_reads for the selected receiving transfer and
+-- reuse the glue argument and parameter replay for the selected arm.
 -- StoredLoadInterval.runOperands constructs OperandLoadRun for fetched operations
 -- and terminator operand intervals. Replay target operand consumption before
--- writes or control transfer. For CallStack.resume, derive the store and
--- ownership equalities from the two EndLocals runs before the result write.
+-- writes or control transfer. For CallStack.resumeAfterCleanup, derive
+-- `endedP.bytes = endedQ.bytes` from the actual
+-- `source.EndLocals ps.live ps endedP` and
+-- `view.metaView.EndLocals qs.live qs endedQ` at the related post-read
+-- states. The helper derives the ownership and address-supply equalities.
 -- Use buildSSA_renaming, from checkRenaming_sound, for CheckedProgramRenaming,
 -- EntryRenames and StaticFacts. Combine buildSSA_simStatic with the source
 -- handoff in the ports of ProgRel.liftStep and ssaRenaming_refines.
@@ -50,7 +61,7 @@ import ConcreteSpec.Proofs.Scalar
 -- operation_steppable_of_safe for the progress implication consumed by
 -- ResidualAddEntry.ofOperandAgreement. For other instructions that cannot
 -- exhaust, rule out the exhausting outcome from the instruction's
--- semantics. Call simulation must also handle the exhausting outcome.
+-- semantics. The call prologue exposes exhaustion at its physical transfer.
 -- When building `OperandLoadRun.cons`, obtain the successful source read
 -- `source.readValue (language := sliceLanguage slice) p
 --   (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, read)`
@@ -1362,7 +1373,7 @@ def indexedOperandReads {slice : Slice} (start : Nat)
     let idx := operandReadIndex start read
     (read, idx) :: indexedOperandReads (slice := slice) (if idx.isSome then start + 1 else start) tail
 
-private theorem indexedOperandReads_source {slice : Slice} (start : Nat)
+theorem indexedOperandReads_source {slice : Slice} (start : Nat)
     (reads : List (Sigma (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal))) :
     (indexedOperandReads (slice := slice) start reads).map Prod.fst = reads := by
   induction reads generalizing start with
@@ -1683,6 +1694,30 @@ theorem StoredLoadInterval.atLoad
   apply List.drop_eq_nil_iff.mpr
   simp only [List.length_take]
   exact Nat.min_le_left _ _
+
+/-- Executing a stored operand interval preserves suspended activations.
+Only the active state advances through the synthetic loads. -/
+theorem OperandLoadRun.callers
+    {slice : Slice} {profile : Profile} {source : Memory (sliceLoweringLanguage slice) profile}
+    {ssa : SSA (sliceLoweringLanguage slice) profile} {fn block loads idx i reads p q final values read}
+    (stored : StoredLoadInterval ssa fn block idx loads)
+    (run : OperandLoadRun source ssa fn block loads idx i reads p q final)
+    (evaluated : source.readOperands (language := sliceLanguage slice) (reads.map Prod.fst) p =
+      some (values, read)) : final.callers = q.callers := by
+  induction run generalizing values read with
+  | nil => rfl
+  | skip _ head _ ih =>
+    obtain ⟨⟨_, _⟩, first, rest⟩ := Option.bind_eq_some_iff.mp evaluated
+    cases Option.some.inj (head.symm.trans first)
+    obtain ⟨⟨_, _⟩, tail, _⟩ := Option.bind_eq_some_iff.mp rest
+    exact ih tail
+  | cons frame label pc load _ tick _ ih =>
+    have operation := ((stored.atLoad load).atOperation frame label pc).mp tick
+    obtain ⟨_, targetRead, saved, targetEval, writes, rfl⟩ := operation
+    obtain ⟨⟨_, _⟩, first, pending⟩ := Option.bind_eq_some_iff.mp evaluated
+    obtain ⟨⟨_, _⟩, tail, _⟩ := Option.bind_eq_some_iff.mp pending
+    have position := paramOutcomePoint writes
+    exact (ih _ _ first tail).trans (position.2.2.2.1.trans (Memory.readValue_frame targetEval).callers)
 
 /-- An ordinary checked-add derivation supplies its exact load interval
 and the destination definitions of the instruction fetched after it. -/

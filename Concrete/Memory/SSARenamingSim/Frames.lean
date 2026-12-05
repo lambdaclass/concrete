@@ -4,8 +4,146 @@ import Concrete.Memory.SSARenamingSim.Parameters
 namespace Concrete.Memory.SSARenaming
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete.Contracts (Steps)
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+private theorem prepareAddresses_running (q : MemoryRegisters language profile)
+    (addresses : List (Sigma (MemoryPlace language.operands.Ty))) :
+    (Memory.prepareAddresses q addresses).resourceExhausted = q.resourceExhausted := by
+  induction addresses generalizing q with
+  | nil => rfl
+  | cons address rest ih =>
+    unfold Memory.prepareAddresses
+    rw [List.foldl_cons]
+    dsimp only
+    by_cases present : (q.addressIds.lookup address.2.logical.root).isSome = true
+    · rw [ite_eq_left present]
+      exact ih q
+    · rw [ite_eq_right present]
+      exact ih _
+
+private theorem locatedOutcome_running {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {instruction}
+    (running : q.resourceExhausted = false)
+    (step : memory.InstructionStepWith q next false true instruction false) :
+    next.resourceExhausted = false := by
+  cases instruction with
+  | bind dst src =>
+    obtain ⟨_, _, _, eval, writes, rfl⟩ := step
+    exact (paramOutcomePoint (mode := false) writes).2.2.2.2.2.trans
+      ((Memory.readValue_frame eval).resourceExhausted.trans running)
+  | assign dst src =>
+    obtain ⟨_, _, _, eval, writes, rfl⟩ := step
+    exact (writesPoint writes).2.2.2.2.2.trans ((Memory.readValue_frame eval).resourceExhausted.trans running)
+  | op dst op args checks addresses =>
+    obtain ⟨_, _, _, _, _, changed, stored, eval, _, _, _, _, writes, rfl⟩ := step
+    have evaluated := (readArgs_eq_readOperands args q).symm.trans eval
+    exact (paramOutcomePoint (mode := false) writes).2.2.2.2.2.trans
+      ((prepareAddresses_running _ addresses).trans ((Memory.readOperands_frame evaluated).resourceExhausted.trans running))
+  | addWithOverflow t dst flag lhs rhs =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, left, right, _, _, writes, rfl⟩ := step
+    exact (paramOutcomePoint (mode := false) writes).2.2.2.2.2.trans
+      ((Memory.readValue_frame right).resourceExhausted.trans ((Memory.readValue_frame left).resourceExhausted.trans running))
+  | beginLifetime root =>
+    obtain ⟨_, began, rfl⟩ := step
+    exact (beginsPoint began).2.2.2.2.2.trans running
+  | endLifetime root =>
+    obtain ⟨_, ended, rfl⟩ := step
+    exact ended.frame.2.2.2.2.2.trans running
+  | destructure src binds =>
+    obtain ⟨_, _, _, _, eval, _, _, writes, rfl⟩ := step
+    exact (paramOutcomePoint (mode := false) writes).2.2.2.2.2.trans
+      ((Memory.readValue_frame eval).resourceExhausted.trans running)
+  | call callee dst args checks =>
+    obtain ⟨_, _, _, _, _, _, _, _, writes⟩ := step
+    exact (paramOutcomePoint (mode := false) writes.2).2.2.2.2.2
+
+private theorem transferOutcome_running {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {edge}
+    (running : q.resourceExhausted = false) (step : memory.Transfer edge q next false) :
+    next.resourceExhausted = false := by
+  obtain ⟨_, _, _, eval, _, _, writes⟩ := step
+  exact (paramOutcomePoint (mode := false) writes).2.2.2.2.2.trans
+    ((Memory.readOperands_frame eval).resourceExhausted.trans running)
+
+/-- A normal decoded step from a running state leaves the machine running. -/
+theorem normalOutcome_running {view : RegView lang profile}
+    {q next : MemoryRegisters language profile}
+    (running : q.resourceExhausted = false) (step : view.StepOutcome q next false) :
+    next.resourceExhausted = false := by
+  obtain ⟨body, header, _, _, raw⟩ := step
+  cases fetched : body[q.instruction]? with
+  | some op =>
+    rw [fetched] at raw
+    cases op with
+    | located _ inst => exact locatedOutcome_running running raw
+    | synthetic site inst =>
+      cases inst with
+      | transfer dests args =>
+        obtain ⟨_, _, _, evaluated, _, writes, rfl⟩ := raw
+        exact (paramOutcomePoint (mode := false) writes).2.2.2.2.2.trans
+          ((Memory.readOperands_frame evaluated).resourceExhausted.trans running)
+      | load mode dst src =>
+        obtain ⟨_, _, _, evaluated, writes, rfl⟩ := raw
+        exact (paramOutcomePoint (mode := false) writes).2.2.2.2.2.trans
+          ((Memory.readValue_frame evaluated).resourceExhausted.trans running)
+  | none =>
+    rw [fetched] at raw
+    have control := raw.2
+    cases ending : header.ending <;> rw [ending] at control
+    case jump => exact transferOutcome_running running control
+    case branch =>
+      obtain ⟨_, _, _, evaluated, _, taken⟩ := control
+      exact transferOutcome_running ((Memory.readValue_frame evaluated).resourceExhausted.trans running) taken
+    case ret =>
+      obtain ⟨_, _, _, _, _, _, _, _, _, writes⟩ := control
+      exact (paramOutcomePoint (mode := false) writes).2.2.2.2.2
+    case trap => exact control.elim
+    case invalid => exact control.elim
+
+/-- Embed a checked normal interval into hosted SSA execution. -/
+theorem normalOutcomes_hosted {ssa : SSA lang profile}
+    {q next : MemoryRegisters language profile}
+    (running : q.resourceExhausted = false)
+    (steps : Steps (fun a b => (ssa.regView (language := language)).StepOutcome a b false) q next) :
+    Steps ((SSA.Execution (language := language)).step ssa) q next ∧ next.resourceExhausted = false := by
+  induction steps with
+  | nil => exact ⟨.nil _, running⟩
+  | @cons start mid last tick _ ih =>
+    have normal := normalOutcome_running running tick
+    have hosted := SSA.execution_step_iff.mpr (show ssa.regView.Step start mid from by
+      simpa only [RegView.Step, running, normal, Bool.false_eq_true, ↓reduceIte] using tick)
+    obtain ⟨remaining, atEnd⟩ := ih normal
+    exact ⟨.cons hosted remaining, atEnd⟩
+
+/-- A checked reservation refusal commits exhaustion at the original target
+checkpoint and yields the hosted resource observation. -/
+theorem exhaustedOutcome_hosted {ssa : SSA lang profile}
+    {q failed : MemoryRegisters language profile}
+    (running : q.resourceExhausted = false)
+    (refusal : (ssa.regView (language := language)).StepOutcome q failed true) :
+    let next := {q with resourceExhausted := true}
+    (SSA.Execution (language := language)).step ssa q next ∧
+    (SSA.Execution (language := language)).result ssa next .resourceExhausted := by
+  dsimp only
+  refine ⟨SSA.execution_step_iff.mpr ?_, SSA.execution_result_iff.mpr ?_⟩
+  · simp only [RegView.Step, running, Bool.false_eq_true, ↓reduceIte, true_and]
+    exact ⟨failed, refusal⟩
+  · rfl
+
+/-- Follow a checked normal prefix to the reservation that refuses. -/
+theorem exhaustedInterval_hosted {ssa : SSA lang profile}
+    {q checkpoint failed : MemoryRegisters language profile}
+    (running : q.resourceExhausted = false)
+    (prefixSteps : Steps (fun a b => (ssa.regView (language := language)).StepOutcome a b false) q checkpoint)
+    (refusal : (ssa.regView (language := language)).StepOutcome checkpoint failed true) :
+    let next := {checkpoint with resourceExhausted := true}
+    Steps ((SSA.Execution (language := language)).step ssa) q next ∧
+    (SSA.Execution (language := language)).result ssa next .resourceExhausted := by
+  obtain ⟨steps, ready⟩ := normalOutcomes_hosted running prefixSteps
+  obtain ⟨abort, observation⟩ := exhaustedOutcome_hosted ready refusal
+  exact ⟨steps.append (.cons abort (.nil _)), observation⟩
 
 /-- Restore a suspended frame using the runtime state after the callee has
 released its locals. Register values belong to the frame. The byte store
@@ -98,6 +236,45 @@ theorem CallStack.resume
   cases stack with
   | push point coverage declared dest tail =>
     exact ⟨_, _, _, dest, rfl, point.resume bytes ownership addressSupply bounded, coverage, declared, tail⟩
+
+private theorem releasedIdentity {memory : Memory lang profile}
+    {p done : MemoryRegisters language profile} {roots}
+    (released : memory.EndLocals roots p done)
+    (unaddressed : p.addressIds = []) :
+    done.addressIds = [] ∧ done.ownership = p.ownership ∧ done.nextAddressId = p.nextAddressId := by
+  induction released with
+  | nil => exact ⟨unaddressed, rfl, rfl⟩
+  | cons ended _ ih =>
+    obtain ⟨_, ⟨_, rfl⟩ | ⟨_, ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩⟩ := ended
+    all_goals
+      have tail := ih (show AList.erase _ _ = [] by rw [unaddressed]; rfl)
+      simpa only [unaddressed, AList.lookup] using tail
+
+/-- Restore the saved caller after the two actual callee cleanups.
+The activation relation gives the shared ownership and address supply
+that these unaddressed cleanups preserve. -/
+theorem CallStack.resumeAfterCleanup
+    {source : Memory lang profile} {ssa : SSA lang profile} {caller targetCaller rest targetRest}
+    (stack : CallStack (language := language) source ssa (caller :: rest) (targetCaller :: targetRest))
+    {p q endedP endedQ : MemoryRegisters language profile}
+    (point : InstructionBacking source (ssa.regView (language := language)).metaView p q)
+    (releaseP : source.EndLocals p.live p endedP)
+    (releaseQ : (ssa.regView (language := language)).metaView.EndLocals q.live q endedQ)
+    (bytes : endedP.bytes = endedQ.bytes) :
+    let base := SSA.baseOf (language := language) ssa caller.caller.frame
+    ∃ before after dest, CallDestRenames (language := language) before caller.destination dest after ∧
+      targetCaller.destination = dest.map (fun d => ⟨d.1, decodeDest base d.2⟩) ∧
+      InstructionPoint source (ssa.regView (language := language)).metaView base before
+        (Memory.ReturnAt.resume caller rest endedP) (Memory.ReturnAt.resume targetCaller targetRest endedQ) ∧
+      LinearRegisterCoverage (ssa.regView (language := language)).metaView base
+        (Memory.ReturnAt.resume targetCaller targetRest endedQ) ∧
+      RhoDeclared (language := language) source caller.caller.frame before ∧
+      CallStack source ssa rest targetRest := by
+  obtain ⟨_, ownsP, supplyP⟩ := releasedIdentity releaseP point.sourceUnaddressed.1
+  obtain ⟨_, ownsQ, supplyQ⟩ := releasedIdentity releaseQ point.targetUnaddressed.1
+  exact stack.resume bytes (ownsP.trans (point.sharedIdentity.1.trans ownsQ.symm))
+    (supplyP.trans (point.sharedIdentity.2.trans supplyQ.symm))
+    (ownsQ.symm ▸ point.targetOwnershipBounded)
 
 /-- Each checked frame retains its environment and temporary-register vacancy. -/
 structure StackedInstructionPoint (source : Memory lang profile) (ssa : SSA lang profile)

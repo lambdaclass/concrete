@@ -260,7 +260,7 @@ private theorem virtualParam_tail {ty root params}
   intro param member cls same
   exact distinct.1 (List.mem_map.mpr ⟨param, List.mem_filter.mpr ⟨member, by simp [cls]⟩, same⟩)
 
-private theorem normalParameterCons {memory : Memory lang profile}
+theorem normalParameterCons {memory : Memory lang profile}
     {q next : MemoryRegisters language profile} {ty} {place : MemoryPlace _ ty}
     {params value values ceiling}
     (writes : memory.WriteParams (⟨ty, place⟩ :: params) (value :: values) q next false ceiling) :
@@ -270,7 +270,7 @@ private theorem normalParameterCons {memory : Memory lang profile}
   cases writes with
   | cons began wrote later => exact ⟨_, _, began, wrote, later⟩
 
-private theorem normalParameterNil {memory : Memory lang profile}
+theorem normalParameterNil {memory : Memory lang profile}
     {q next : MemoryRegisters language profile} {ceiling}
     (writes : memory.WriteParams [] [] q next false ceiling) : next = q := by
   cases writes

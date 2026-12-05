@@ -5,6 +5,7 @@ import Concrete.Memory.SSARenamingCheck.Program
 namespace ConcreteChecks.SSARenaming
 
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete.Contracts (Steps)
 open Concrete.Memory.ReferenceSSA Concrete.Memory.ReferenceSSA.Register
 open Concrete.Memory.SSARenaming Concrete.Memory.SSARenamingCheck
 open StageInterfaceControls.EntryReentry (profile low L origin u8 helper src)
@@ -32,14 +33,14 @@ example : checkBuilt edgeInput = some (.ok ()) := by with_unfolding_all rfl
 example : checkBuilt src = some (.ok ()) := by with_unfolding_all rfl
 
 private def callFixture : Mem :=
-  let call : MemoryInst low := .call helper (some ⟨u8, virtualByte 0⟩) [] []
+  let call : MemoryInst low := .call helper (some ⟨u8, virtualByte 0⟩) [⟨u8, literalByte 7⟩] []
   let main : EarlyMemBlock slice0 := ⟨⟨0⟩, [],
     [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, call⟩, ⟨origin, call⟩], ret42, []⟩
-  let called : EarlyMemBlock slice0 := ⟨⟨0⟩, [], [], ret42, []⟩
+  let called : EarlyMemBlock slice0 := ⟨⟨0⟩, [⟨u8, virtualByte 0⟩], [], .ret (some ⟨u8, .copy (virtualByte 0)⟩), []⟩
   { residualInput with
-    signatures := [(mainFn, ⟨[], some u8⟩), (helper, ⟨[], some u8⟩)]
-    functions := [(mainFn, [(⟨0⟩, u8)], ⟨⟨0⟩, #[main]⟩), (helper, [], ⟨⟨0⟩, #[called]⟩)]
-    storage := [(mainFn, [(⟨0⟩, .virtual)]), (helper, [])]
+    signatures := [(mainFn, ⟨[], some u8⟩), (helper, ⟨[u8], some u8⟩)]
+    functions := [(mainFn, [(⟨0⟩, u8)], ⟨⟨0⟩, #[main]⟩), (helper, [(⟨0⟩, u8)], ⟨⟨0⟩, #[called]⟩)]
+    storage := [(mainFn, [(⟨0⟩, .virtual)]), (helper, [(⟨0⟩, .virtual)])]
     mutableLocals := [(mainFn, [⟨0⟩])] }
 
 example : checkBuilt callFixture = some (.ok ()) := by with_unfolding_all rfl
@@ -60,34 +61,34 @@ theorem registeredStackedEntry :
     (by decide +kernel)
   exact initialStackedInstructionPoint handoff checked.static (checked.entry callFixture.entry (by decide))
 
-/-- Instantiate the local parameterless call simulation on the retained
-result case from the checked producer. -/
-theorem registeredParameterlessCall :
+/-- The registered call producer builds a prologue that forwards the
+copied virtual parameter and saves the checked caller continuation. -/
+theorem registeredParameterizedCall :
     let view := callFixtureOutput.regView (language := sliceLanguage slice0)
-    let registerBase := SSA.baseOf (language := sliceLanguage slice0) callFixtureOutput mainFn
     let destination := some (⟨u8, virtualByte 0⟩ : Sigma (MemoryPlace EarlyTy))
-    ∃ before after targetBlock start targetDest, ∃ calleeWitness : RenamingWitness EarlyTy low.literal,
-      CallDestRenames (language := sliceLanguage slice0) before destination targetDest after ∧
+    ∃ before targetBlock start, ∃ calleeWitness : RenamingWitness EarlyTy low.literal,
       ∀ p q next, q.frame = mainFn → q.block = targetBlock → q.instruction = start →
         StackedInstructionPoint callFixture callFixtureOutput before p q →
-        callFixture.InstructionStep p next false (.call helper destination [] []) false →
-        ∃ entered targetNext, view.StepOutcome q entered false ∧ view.StepOutcome entered targetNext false ∧
-          next.callers.head? = some ⟨p.advance.toMemoryFrame, destination⟩ ∧
-          targetNext.callers.head? = some ⟨q.advance.toMemoryFrame,
-            targetDest.map (fun d => ⟨d.1, decodeDest registerBase d.2⟩)⟩ ∧
+        callFixture.InstructionStep p next false (.call helper destination [⟨u8, literalByte 7⟩] []) false →
+        ∃ entered targetNext, Steps (fun a b => view.StepOutcome a b false) q entered ∧
+          Steps (fun a b => view.StepOutcome a b false) entered targetNext ∧
           StackedInstructionPoint callFixture callFixtureOutput
             (calleeWitness.entryRho next.block) next targetNext := by
   let graph := (callFixture.functions[0]'(by decide)).2.2
   let block := graph.blocks[0]'(by decide)
   obtain ⟨checked⟩ := buildSSA_renaming callFixtureBuilt
   have evidence := checked.instruction (fn := mainFn) (graph := graph) (block := block)
-    (idx := 1) (inst := ⟨origin, .call helper (some ⟨u8, virtualByte 0⟩) [] []⟩)
+    (idx := 1) (inst := ⟨origin, .call helper (some ⟨u8, virtualByte 0⟩) [⟨u8, literalByte 7⟩] []⟩)
     rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored =>
-    obtain ⟨before, after, targetBlock, start, dest, destination, simulate⟩ :=
-      stored.parameterlessCall (checked.entry helper (by decide)) (buildSSA_wf callFixtureBuilt)
-    exact ⟨before, after, targetBlock, start, dest, checked.program.witnessOf helper, destination, simulate⟩
+    obtain ⟨before, targetBlock, start, simulate⟩ := stored.enterParameterizedCall evidence.1
+      (checked.entry helper (by decide)) (buildSSA_wf callFixtureBuilt)
+    refine ⟨before, targetBlock, start, checked.program.witnessOf helper, ?_⟩
+    intro p q next frame block pc point step
+    obtain ⟨entered, called, committed, _⟩ := simulate p q next false frame block pc point step
+    obtain ⟨targetNext, forward, stacked⟩ := committed rfl
+    exact ⟨entered, targetNext, called, forward, stacked⟩
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible

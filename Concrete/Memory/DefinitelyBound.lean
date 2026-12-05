@@ -770,6 +770,21 @@ theorem pointBindings_param {graph : MemoryGraph lang} {block : MemoryBlock lang
   simp only [List.take_zero, List.flatMap_nil, List.append_nil, paramWrites_reverse unique]
   exact paramWrites_defines unique member virtual _
 
+/-- A successful parameter batch provides a load for each virtual destination.
+The checked uniqueness prevents a later parameter from replacing its value. -/
+theorem loadVirtualParam {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {params values ceiling}
+    (writes : memory.WriteParams params values q next false ceiling)
+    (whole : WholeVirtual params) (unique : VirtualParamDestinations params)
+    {param} (member : param ∈ params) (virtual : param.2.storage = .virtual) :
+    ∃ value, memory.loadValue next (ty := param.1) ⟨⟨param.2.logical.root, []⟩, .virtual⟩ = some value := by
+  letI := language.typeDecidableEq
+  have empty : BindingsBacked memory q (fun _ _ => False) := fun _ _ h => h.elim
+  obtain ⟨_, post⟩ := writeParams_backed writes whole empty
+  obtain ⟨declared, classified, backing⟩ := post param.2.logical.root param.1
+    (paramWrites_defines unique member virtual _)
+  exact backing.load declared classified
+
 private theorem pointBindings_succ {graph : MemoryGraph lang} {block : MemoryBlock lang}
     {pc op} (fetch : block.body[pc]? = some op) :
     letI := language.typeDecidableEq
@@ -1184,6 +1199,43 @@ theorem definitelyBound_jump {memory : Memory lang profile} {q : MemoryRegisters
   obtain ⟨declared, storage, backing⟩ := (binding_reached wf reached).1 graph block function found
     (Nat.le_of_eq pc) root ty bound
   exact ⟨declared, storage, backing.load declared storage⟩
+
+/-- The selected branch's captures are available after the actual test
+read, including when the test consumes a distinct virtual binding. -/
+theorem definitelyBound_branch {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {mode}
+    (wf : memory.PromotionWF (language := language))
+    (reached : (Memory.Execution (language := language)).finite memory q)
+    {graph test yes no} {block : MemoryBlock lang} (function : memory.graphAt q.frame = some graph)
+    (found : graph.blocks.find? (·.id == q.block) = some block)
+    (pc : q.instruction = block.body.length)
+    (branch : block.ending = .branch test yes no)
+    (step : memory.ControlStep q next block.ending mode) :
+    ∃ value read flag, memory.readValue q test = some (value, read) ∧
+      language.operands.test value = some flag ∧ memory.Transfer (if flag then yes else no) read next mode ∧
+      letI := language.typeDecidableEq
+      let edge := if flag then yes else no
+      ∀ root ty, ((root, ty) ∈ graph.incomingBindings language.operands.isCopy edge.target ∨
+        .read root ty ∈ edge.arguments.flatMap (fun a => a.2.bindingEvents)) →
+        memory.rootType read.frame root = some ty ∧ memory.classAt read.frame root = some .virtual ∧
+        ∃ actual, memory.loadValue read (ty := ty) ⟨⟨root, []⟩, .virtual⟩ = some actual := by
+  letI := language.typeDecidableEq
+  rw [branch] at step
+  obtain ⟨value, read, flag, eval, tested, transfer⟩ := step
+  refine ⟨value, read, flag, eval, tested, transfer, ?_⟩
+  dsimp only
+  intro root ty need
+  let prior := blockBindingPrefix (language := language) block q.instruction
+  have declared := graph_binding wf.2.2.1 function
+  have route : ((prior ++ test.bindingEvents) ++
+      (if flag then yes else no).arguments.flatMap (fun a => a.2.bindingEvents),
+      some (if flag then yes else no).target) ∈ block.bindingRoutes language.operands.isCopy := by
+    cases flag <;> simp [prior, pc, blockBindingPrefix, MemoryBlock.bindingRoutes, branch]
+  have available := declared.beforeEdge (foundBlock_mem found).1 route need
+  rw [BindingEvent.after_append] at available
+  have old := (binding_reached wf reached).1 graph block function found (Nat.le_of_eq pc)
+  obtain ⟨tyAt, classAt, initialized⟩ := (old.readValue eval) root ty available
+  exact ⟨tyAt, classAt, initialized.load tyAt classAt⟩
 
 end Memory
 end Concrete.Interfaces

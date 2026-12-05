@@ -39,14 +39,6 @@ theorem InstructionPoint.relocate {source target : Memory lang profile}
 
 end Transport
 
-theorem emptySlots {slice : Slice}
-    {slots : List (PlaceId × EarlyTy)} {args}
-    (reads : SlotsRead (ReferenceSSA.Register.Env.empty (slice := slice)) slots args) :
-    slots = [] ∧ args = [] := by
-  cases reads with
-  | nil => exact ⟨rfl, rfl⟩
-  | cons bound _ => cases bound
-
 private theorem declaredParameters {slice : Slice} {profile : Profile}
     {memory : EarlyMem slice profile} {fn graph header}
     (handoff : memory.HandoffWF (language := sliceLanguage slice))
@@ -241,7 +233,7 @@ theorem registerParams_of_coverage
   obtain ⟨row, inHeader, rfl⟩ := List.mem_map.mp member
   exact .inr ⟨(ready row inHeader).1, allCopy row inHeader⟩
 
-private theorem readOperands_resultLength
+theorem readOperands_resultLength
     {target : Memory lang profile} {q read : MemoryRegisters language profile} {operands values}
     (evaluated : target.readOperands operands q = some (values, read)) :
     operands.length = values.length := by
@@ -363,6 +355,52 @@ theorem registerJump_of_reads
   rw [jump]
   exact transfer
 
+/-- The stored branch takes the same arm selected by its decoded test.
+Its receiving transfer begins after the test read, so it retains any
+operand consumption performed by the condition. -/
+theorem registerBranch_of_reads
+    {source : Memory lang profile} {ssa : SSA lang profile} {fn locals graph parent test yes no}
+    {p q tested read : MemoryRegisters language profile} {flag value values}
+    (formed : ssa.WF (language := language))
+    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (frame : q.frame = fn)
+    (fetched : graph.blocks.find? (·.id == q.block) = some parent)
+    (pc : q.instruction = parent.body.length)
+    (branch : parent.ending = .branch test yes no)
+    (condition : (ssa.regView (language := language)).metaView.readValue q
+      (BIR.registerRead (graphBase locals graph) test) = some (value, tested))
+    (choice : language.operands.test value = some flag)
+    (evaluated : (ssa.regView (language := language)).metaView.readOperands
+      ((if flag then yes else no).arguments.map (BIR.operand (graphBase locals graph))) tested = some (values, read))
+    (point : InstructionBacking source (ssa.regView (language := language)).metaView p read)
+    (coverage : LinearRegisterCoverage (ssa.regView (language := language)).metaView (graphBase locals graph) read) :
+    ∃ next, (ssa.regView (language := language)).StepOutcome q next false ∧
+      (ssa.regView (language := language)).metaView.Transfer
+        (lowerEdge (graphBase locals graph) (if flag then yes else no)) tested next false ∧
+      InstructionBacking source (ssa.regView (language := language)).metaView p next ∧
+      ((∀ operand ∈ (if flag then yes else no).arguments, language.operands.isCopy operand.1 = true) →
+        LinearRegisterCoverage (ssa.regView (language := language)).metaView (graphBase locals graph) next) := by
+  have parentMem : parent ∈ graph.blocks.toList :=
+    Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some fetched)
+  have taken : (if flag then yes else no) ∈ Terminator.successors parent.ending := by
+    rw [branch]
+    cases flag <;> simp [Terminator.successors]
+  have testFrame := (Memory.readValue_frame condition).frame.trans frame
+  obtain ⟨next, transfer, related, vacant⟩ := registerTransfer_of_reads formed lookup testFrame parentMem
+    taken evaluated point coverage
+  obtain ⟨bodyAt, headerAt⟩ := registerBlock (ssa := ssa) (frame.symm ▸ lookup) fetched
+  have finished : (parent.body.map (decodeRegOp (graphBase locals graph)))[q.instruction]? = none := by
+    rw [pc]
+    exact List.getElem?_eq_none (by simp)
+  refine ⟨next, (viewOutcome bodyAt headerAt).mpr ?_, transfer, related, vacant⟩
+  rw [finished]
+  refine ⟨by simpa using pc, ?_⟩
+  change (ssa.regView (language := language)).metaView.ControlStep q next
+    (lowerSSATerm (graphBase locals graph) parent.ending) false
+  rw [branch]
+  refine ⟨value, tested, flag, condition, choice, ?_⟩
+  cases flag <;> exact transfer
+
 private theorem edgeCapture_typed {slice : Slice} {sourceGraph : EarlyMemGraph slice}
     {src root} (member : root ∈ EdgeCaptureRoots sourceGraph src) :
     ∃ ty, (root, ty) ∈ sourceGraph.incomingBindings (sliceLanguage slice).operands.isCopy src.target ∨
@@ -380,7 +418,7 @@ private theorem edgeCapture_typed {slice : Slice} {sourceGraph : EarlyMemGraph s
     cases eq
     exact ⟨ty, .inl found⟩
 
-private theorem SlotsRead.runCopies
+theorem SlotsRead.runCopies
     {slice : Slice} {profile : Profile} {source target : EarlyMem slice profile}
     {base p q before slots args}
     (reads : SlotsRead (slice := slice) before slots args)
@@ -430,7 +468,7 @@ private theorem SlotsRead.runCopies
       rfl
     · simp [List.mapM_cons, loaded, loadedTail]
 
-private theorem slotsRead_lookup {slice : Slice} {before : Env slice} {slots args}
+theorem slotsRead_lookup {slice : Slice} {before : Env slice} {slots args}
     (reads : SlotsRead before slots args) :
     ∀ slot ∈ slots, ∃ operand, before slot.1 = some ⟨slot.2, operand⟩ := by
   induction reads with
@@ -440,6 +478,63 @@ private theorem slotsRead_lookup {slice : Slice} {before : Env slice} {slots arg
     rcases List.mem_cons.mp member with rfl | later
     · exact ⟨_, lookup⟩
     · exact ih _ later
+
+/-- Select the checked arm using the source branch's actual test read.
+Every captured root has a concrete load at the post-test checkpoint. -/
+theorem EdgeRenames.branchCaptureLoads
+    {slice : Slice} {profile : Profile} {source : EarlyMem slice profile}
+    {fn graph witness before yesSite noSite yesArg noArg yes no yesTarget noTarget test mode}
+    {block : EarlyMemBlock slice} {p next : MemoryRegisters (sliceLanguage slice) profile}
+    (left : EdgeRenames source fn graph witness yesSite yesArg before yes yesTarget)
+    (right : EdgeRenames source fn graph witness noSite noArg before no noTarget)
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (frame : p.frame = fn)
+    (fetched : source.blockAt (language := sliceLanguage slice) p = some block)
+    (pc : p.instruction = block.body.length)
+    (ending : block.ending = .branch test yes no)
+    (declared : RhoDeclared source fn before)
+    (step : source.ControlStep (language := sliceLanguage slice) p next block.ending mode) :
+    ∃ value read flag slots,
+      source.readValue (language := sliceLanguage slice) p test = some (value, read) ∧
+      (sliceLanguage slice).operands.test value = some flag ∧
+      source.Transfer (language := sliceLanguage slice) (if flag then yes else no) read next mode ∧
+      SlotsRead before slots (if flag then yesTarget else noTarget).arguments ∧
+      ∀ slot ∈ slots, ∃ val, source.loadValue (language := sliceLanguage slice)
+        read (ty := slot.2) ⟨⟨slot.1, []⟩, .virtual⟩ = some val := by
+  obtain ⟨sourceGraph, _, _, _, _, _, _, _, _, _, _, _, _, _, sourceFound, _⟩ := left.route
+  have fnFound : source.graphAt p.frame = some sourceGraph := frame.symm ▸ sourceFound
+  have found : sourceGraph.blocks.find? (fun b : EarlyMemBlock slice => b.id == p.block) = some block :=
+    (congrArg (fun (g : Option (EarlyMemGraph slice)) =>
+      g.bind (fun blocks => blocks.blocks.find? (fun b : EarlyMemBlock slice => b.id == p.block))) fnFound).symm.trans fetched
+  obtain ⟨value, read, flag, evaluated, tested, transfer, available⟩ :=
+    Memory.definitelyBound_branch handoff.promotion reached fnFound found pc ending step
+  have afterFrame : read.frame = fn := (Memory.readValue_frame evaluated).frame.trans frame
+  have resolve {site argSite src dst}
+      (rename : EdgeRenames source fn graph witness site argSite before src dst)
+      (same : src = (if flag then yes else no)) :
+      ∃ slots, SlotsRead before slots dst.arguments ∧
+        ∀ slot ∈ slots, ∃ val, source.loadValue (language := sliceLanguage slice)
+          read (ty := slot.2) ⟨⟨slot.1, []⟩, .virtual⟩ = some val := by
+    obtain ⟨actualGraph, _, _, _, _, _, _, _, _, _, _, _, slots, _, actualFound,
+      _, _, _, _, _, _, _, _, incoming, _, _, _, _, _, _, _, _, _, captured, _⟩ := rename.route
+    have graphEq := Option.some.inj (actualFound.symm.trans sourceFound)
+    subst actualGraph
+    refine ⟨slots, incoming, ?_⟩
+    intro slot member
+    obtain ⟨ty, need⟩ := edgeCapture_typed (captured slot member)
+    obtain ⟨typed, _, backed⟩ := available slot.1 ty (same ▸ need)
+    obtain ⟨operand, binding⟩ := slotsRead_lookup incoming slot member
+    have static := (declared _ _ _ binding).1
+    have typedAt : source.rootType (language := sliceLanguage slice) fn slot.1 = some ty := afterFrame ▸ typed
+    cases Option.some.inj (static.symm.trans typedAt)
+    exact backed
+  refine ⟨value, read, flag, ?_⟩
+  cases flag
+  · obtain ⟨slots, incoming, loads⟩ := resolve right rfl
+    exact ⟨slots, evaluated, tested, transfer, incoming, loads⟩
+  · obtain ⟨slots, incoming, loads⟩ := resolve left rfl
+    exact ⟨slots, evaluated, tested, transfer, incoming, loads⟩
 
 /-- Evaluate the checked incoming SSA jump arguments using the concrete
 bindings proved at the reached Memory jump. Copy captures leave the target
@@ -478,7 +573,7 @@ private theorem readJumpCaptures
     exact load
   exact SlotsRead.runCopies incoming point (fun _ _ _ bound => declared.copy handoff bound) ready
 
-private theorem slotsRead_copy {slice : Slice} {profile : Profile}
+theorem slotsRead_copy {slice : Slice} {profile : Profile}
     {source : EarlyMem slice profile} {fn before slots args}
     (reads : SlotsRead (slice := slice) before slots args)
     (handoff : source.HandoffWF (language := sliceLanguage slice))
@@ -548,7 +643,7 @@ private theorem receivedSlots {slice : Slice} {profile : Profile}
           exact head.trans (preserved.trans wrote.2.2.2.1).symm
         · exact tailEnv other t operand bound
 
-private theorem receiveJumpSlots
+theorem receiveJumpSlots
     {slice : Slice} {profile : Profile}
     {source : EarlyMem slice profile} {ssa : EarlySSA slice profile}
     {fn locals graph p q dst slots values} {parent glue : EarlySSABlock slice}
@@ -574,6 +669,7 @@ private theorem receiveJumpSlots
     let base := graphBase (language := sliceLanguage slice) locals graph
     ∃ arrived,
       view.StepOutcome q arrived false ∧ arrived.block = dst.target ∧ arrived.instruction = 0 ∧
+      arrived.callers = q.callers ∧
       InstructionPoint (language := sliceLanguage slice) source view.metaView base
         (ReferenceSSA.Register.envFromSlots slots glue.params) p arrived ∧
       LinearRegisterCoverage (language := sliceLanguage slice) view.metaView base arrived := by
@@ -604,7 +700,7 @@ private theorem receiveJumpSlots
       by simpa using Array.mem_of_find?_eq_some glueFound, List.mem_append_left _ member⟩
     exact frame.symm ▸ registerClass_of_def (language := sliceLanguage slice) lookup defn
   have virtual := receivedSlots glueTypes distinct classes params loaded
-  exact ⟨arrived, entered, position.1, position.2.1, ⟨backing, virtual⟩, vacant copies⟩
+  exact ⟨arrived, entered, position.1, position.2.1, position.2.2.2.1, ⟨backing, virtual⟩, vacant copies⟩
 
 private theorem slotRegister_mem {slice : Slice} {slots : List (PlaceId × EarlyTy)}
     {params : List (Sigma (SSAValue EarlyTy))} {root ty} {reg : SSAValue EarlyTy ty}
@@ -641,32 +737,6 @@ private theorem slotEnv_fresh {slice : Slice} {profile : Profile}
   have inDefs : dst.2.id ∈ (block.body.flatMap opDefs).map (·.2.id) :=
     List.mem_map_of_mem (List.mem_flatMap.mpr ⟨op, inBody, defined⟩)
   exact unique.2.1.1.2.2 reg.id (List.mem_map_of_mem regParam) dst.2.id inDefs same
-
-private theorem indexedReads_source {slice : Slice} (start : Nat)
-    (reads : List (Sigma (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal))) :
-    (indexedOperandReads (slice := slice) start reads).map Prod.fst = reads := by
-  induction reads generalizing start with
-  | nil => rfl
-  | cons head tail ih => simp only [indexedOperandReads, List.map_cons, ih]
-
-private theorem OperandLoadRun.finalPosition
-    {slice : Slice} {profile : Profile} {source : EarlyMem slice profile} {ssa : EarlySSA slice profile}
-    {fn block loads idx i reads p q final values sourceRead}
-    (run : OperandLoadRun source ssa fn block loads idx i reads p q final)
-    (eval : source.readOperands (language := sliceLanguage slice) (reads.map Prod.fst) p =
-      some (values, sourceRead)) :
-    final.frame = fn ∧ final.block = block ∧ final.instruction = idx := by
-  induction run generalizing values sourceRead with
-  | nil frame label pc => exact ⟨frame, label, pc⟩
-  | skip _ evaluated _ ih =>
-    obtain ⟨⟨_, _⟩, first, pending⟩ := Option.bind_eq_some_iff.mp eval
-    cases Option.some.inj (evaluated.symm.trans first)
-    obtain ⟨⟨_, _⟩, tail, _⟩ := Option.bind_eq_some_iff.mp pending
-    exact ih tail
-  | cons _ _ _ _ _ _ _ ih =>
-    obtain ⟨⟨_, _⟩, first, pending⟩ := Option.bind_eq_some_iff.mp eval
-    obtain ⟨⟨_, _⟩, tail, _⟩ := Option.bind_eq_some_iff.mp pending
-    exact ih _ _ first tail
 
 /-- Run the checked receiving jump and the stored glue loads, and relate
 operand evaluation to the actual Memory transfer checkpoint. -/
@@ -730,7 +800,7 @@ theorem EdgeRenames.runJumpGlueOperands
   have incomingCoverage : LinearRegisterCoverage view.metaView base q := baseEq ▸ coverage
   obtain ⟨captures, capturedValues, sourceLoads⟩ := readJumpCaptures incoming captured sourceFound handoff
     reached (point.frame.trans frame) sourceFetch sourcePC sourceJump declared incomingPoint
-  obtain ⟨arrived, entered, label, index, related, vacant⟩ := receiveJumpSlots formed lookup frame
+  obtain ⟨arrived, entered, label, index, _, related, vacant⟩ := receiveJumpSlots formed lookup frame
     targetFetch targetPC targetJump glueFound glueTypes distinct (slotsRead_copy incoming handoff declared)
     incomingPoint.toInstructionBacking incomingCoverage capturedValues sourceLoads
   have glueFrame := related.frame.symm.trans (point.frame.trans frame)
@@ -762,10 +832,8 @@ theorem EdgeRenames.runJumpGlueOperands
   obtain ⟨actualValues, actualRead, targetRead, evaluated', replay, consumed⟩ :=
     stored.consumeOperands formed renamed arrivedPoint handoff declaredGlue fresh run
   cases Option.some.inj (evaluated'.symm.trans evaluated)
-  obtain ⟨finalFrame, finalLabel, finalPC⟩ := OperandLoadRun.finalPosition run
-    ((congrArg (fun reads => source.readOperands (language := sliceLanguage slice) reads p)
-      (indexedReads_source (slice := slice) 0 src.arguments)).trans evaluated)
-  obtain ⟨_, _, _, _, prepared⟩ := stored.prepareOperands formed renamed arrivedPoint fresh run
+  obtain ⟨_, _, _, _, finalFrame, finalLabel, finalPC, prepared, _⟩ :=
+    stored.simulateLoadPrefix formed arrivedPoint.toInstructionBacking run
   have afterCoverage := stored.coverageAfterOperands formed renamed glueFrame finalFrame
     prepared.targetUnique arrivedCoverage initializes replay
   exact ⟨arrived, loaded, targetRead, sourceRead, glue, header, head, sourceGraph, outgoing, loads, args, afterReads,
@@ -806,7 +874,7 @@ private theorem incomingSlot_bound {slice : Slice} {graph : EarlyMemGraph slice}
       List.any_eq_true.mpr ⟨_, projected, by simp [same]⟩
     simp only [shadow, Bool.not_true, Bool.false_eq_true] at unshadowed
 
-private theorem ParamsRename.transferTypes {slice : Slice} {before params args after dests values}
+theorem ParamsRename.transferTypes {slice : Slice} {before params args after dests values}
     (rename : ParamsRename (slice := slice) before params args after dests values) :
     values.map Sigma.fst = dests.map Sigma.fst := by
   induction rename with
@@ -814,7 +882,7 @@ private theorem ParamsRename.transferTypes {slice : Slice} {before params args a
   | virtual _ ih => exact ih
   | materialized _ ih => exact congrArg (_ :: ·) ih
 
-private theorem writtenParamClass {memory : Memory lang profile}
+theorem writtenParamClass {memory : Memory lang profile}
     {p next : MemoryRegisters language profile} {params values ceiling mode}
     (writes : memory.WriteParams params values p next mode ceiling) (normal : mode = false) :
     ∀ row ∈ params, memory.classAt p.frame row.2.logical.root = some row.2.storage := by
@@ -832,7 +900,7 @@ private theorem writtenParamClass {memory : Memory lang profile}
       exact frame ▸ ih normal row later
   | exhausted => cases normal
 
-private theorem fetchedViewOp {rv : RegView lang profile}
+theorem fetchedViewOp {rv : RegView lang profile}
     {q next : MemoryRegisters language profile} {body block op mode}
     (fetched : rv.bodyAt q.frame q.block = some body)
     (metadata : rv.metaView.blockAt q = some block)
@@ -980,7 +1048,7 @@ theorem EdgeRenames.jumpNormal
   have exitCover : LinearRegisterCoverage view.metaView graphBase' exit := baseEq ▸ exitCoverage
   have headEval' := (baseEq ▸ headEval :
     view.metaView.readOperands (outgoing.arguments.map (BIR.operand graphBase')) exit = some (headValues, exit))
-  obtain ⟨targetNext, forwarded, _, _, targetFinal, targetCoverage⟩ :=
+  obtain ⟨targetNext, forwarded, _, _, _, targetFinal, targetCoverage⟩ :=
     receiveJumpSlots formed lookup exitFrame (exitBlock.symm ▸ glueFound) exitPC glueEnding
       headFound headTypes headDistinct (slotsRead_copy onward handoff finalDeclarations)
       targetPoint exitCover headEval' headLoaded
