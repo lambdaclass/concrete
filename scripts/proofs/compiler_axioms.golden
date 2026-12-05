@@ -4438,6 +4438,7 @@ Concrete.Memory.SSARenaming.InstructionBacking.sourceUnaddressed	Quot.sound prop
 Concrete.Memory.SSARenaming.InstructionBacking.sourceUnique	Quot.sound propext
 Concrete.Memory.SSARenaming.InstructionBacking.sourceVirtualUnallocated	Quot.sound propext
 Concrete.Memory.SSARenaming.InstructionBacking.targetDetached	Quot.sound propext
+Concrete.Memory.SSARenaming.InstructionBacking.targetLiveDeclared	Quot.sound propext
 Concrete.Memory.SSARenaming.InstructionBacking.targetLiveUnique	Quot.sound propext
 Concrete.Memory.SSARenaming.InstructionBacking.targetOwnershipBounded	Quot.sound propext
 Concrete.Memory.SSARenaming.InstructionBacking.targetUnaddressed	Quot.sound propext

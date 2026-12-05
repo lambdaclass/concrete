@@ -34,13 +34,10 @@ import ConcreteSpec.Proofs.Scalar
 -- CallStack.resumeAfterCleanup derives the store and ownership equalities
 -- from the two releases and restores the saved continuation.
 -- The return case must establish `∃ endedQ, view.metaView.EndLocals qs.live qs endedQ`
--- for CallStack.resumeAfterCleanup. In particular, Memory.canEnd_iff at
--- each EndLocals.cons needs `∃ ty, view.metaView.rootType qs.frame root = some ty`
--- for every `root ∈ qs.live`. StackedInstructionPoint alone permits an
--- undeclared live target root, as registeredStackedPointDoesNotImplyCleanup
--- shows using the registered call fixture. Carry a reached target live-root
--- invariant in the ranked simulation and transport it through the operand
--- loads and read before constructing the cleanup.
+-- for CallStack.resumeAfterCleanup. InstructionBacking.targetLiveDeclared
+-- supplies a declaration for each live target root. Replay physical cleanup
+-- against the actual source cleanup and use post-read register vacancy to
+-- discharge non-Copy virtual roots.
 -- Use buildSSA_renaming, from checkRenaming_sound, for CheckedProgramRenaming,
 -- EntryRenames and StaticFacts. Combine buildSSA_simStatic with the source
 -- handoff in the ports of ProgRel.liftStep and ssaRenaming_refines.
@@ -271,7 +268,7 @@ theorem initialInstructionPoint {slice : Slice}
   constructor
   · refine ⟨⟨fn.symm, placementMetadata_of_static static, ?_, ?_, ?_,
         by exact List.nodup_nil, by exact List.nodup_nil, ?_, rfl, rfl,
-        by exact List.nodup_nil, by exact List.nodup_nil, fun _ _ => rfl, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty, nofun, ⟨rfl, rfl⟩⟩, ?_⟩
+        by exact List.nodup_nil, by exact List.nodup_nil, fun _ _ => rfl, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty, nofun, ⟨rfl, rfl⟩, nofun⟩, ?_⟩
     · intro root _
       exact ⟨fn.symm, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     · intro root _
@@ -431,9 +428,9 @@ theorem entryPrologueStep {slice : Slice}
         (SSA.baseOf (language := sliceLanguage slice) ssa memory.entry)
         env memory.entryState q) same.symm)
       rcases point with ⟨⟨frame, metadata, backing, sourceDetached, targetDetached,
-        sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive, sharedIdentity⟩, virtual⟩
+        sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive, sharedIdentity, targetLiveDeclared⟩, virtual⟩
       refine ⟨⟨frame, metadata, ?_, sourceDetached, ?_, sourceUnique, targetUnique,
-        sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive, sharedIdentity⟩, virtual⟩
+        sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive, sharedIdentity, targetLiveDeclared⟩, virtual⟩
       · intro root tracked
         rcases backing root tracked with ⟨frame, live, initialized, moved, materialized,
           zeroValues, bytes, addresses, nextId, ownership⟩

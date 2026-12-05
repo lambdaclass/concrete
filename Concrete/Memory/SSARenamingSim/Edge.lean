@@ -23,7 +23,7 @@ theorem InstructionPoint.relocate {source target : Memory lang profile}
   refine ⟨⟨point.frame, point.metadata, ?_, ?_, ?_, point.sourceUnique, point.targetUnique,
     point.sourceUnaddressed, point.sharedRanges, point.sharedBytes, point.sourceLiveUnique,
     point.targetLiveUnique, point.sourceVirtualUnallocated, point.targetUnaddressed,
-    point.targetOwnershipBounded, point.sourceInitializedLive, point.sharedIdentity⟩, ?_⟩
+    point.targetOwnershipBounded, point.sourceInitializedLive, point.sharedIdentity, point.targetLiveDeclared⟩, ?_⟩
   · intro root tracked
     rcases point.backing root tracked with ⟨frame, live, initialized, moved, ranges,
       zero, bytes, addresses, next, own⟩

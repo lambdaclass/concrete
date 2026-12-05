@@ -33,7 +33,7 @@ private theorem calleeInstructionPoint {slice : Slice} {profile : Profile}
   refine ⟨⟨rfl, point.metadata, ?_, ?_, ?_, .nil, .nil,
     ⟨rfl, callerAddresses point.sourceUnaddressed⟩, rfl, point.sharedBytes, .nil, .nil,
     fun _ _ => rfl, ⟨rfl, callerAddresses point.targetUnaddressed⟩,
-    point.targetOwnershipBounded, nofun, point.sharedIdentity⟩, nofun⟩
+    point.targetOwnershipBounded, nofun, point.sharedIdentity, nofun⟩, nofun⟩
   · intro _ _
     exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, point.sharedBytes, rfl,
       point.sharedIdentity.2, point.sharedIdentity.1⟩

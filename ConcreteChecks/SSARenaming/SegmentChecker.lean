@@ -61,59 +61,24 @@ theorem registeredStackedEntry :
     (by decide +kernel)
   exact initialStackedInstructionPoint handoff checked.static (checked.entry callFixture.entry (by decide))
 
-/-- The same registered entry relation tolerates an undeclared live target
-root. Only the target live list changes, and cleanup rejects that root. -/
+/-- The registered entry accepts the actual target state and rejects an
+undeclared root inserted into its live list. -/
 theorem registeredStackedPointDoesNotImplyCleanup :
     let p := callFixture.entryState (language := L)
     let view := callFixtureOutput.regView (language := L)
     let q := view.entryState
-    ∃ altered, StackedInstructionPoint callFixture callFixtureOutput
-        (CheckEnv.empty (slice := slice0)).rho p altered ∧
-      StackedInstructionPoint callFixture callFixtureOutput (CheckEnv.empty (slice := slice0)).rho p q ∧
-      p.live = [] ∧ q.live = [] ∧
-      ¬ ∃ ended, view.metaView.EndLocals altered.live altered ended := by
+    StackedInstructionPoint callFixture callFixtureOutput (CheckEnv.empty (slice := slice0)).rho p q ∧
+      ¬ StackedInstructionPoint callFixture callFixtureOutput (CheckEnv.empty (slice := slice0)).rho p
+        {q with live := [⟨10000⟩]} := by
   dsimp only
-  let p := callFixture.entryState (language := L)
-  let view := callFixtureOutput.regView (language := L)
-  let q := view.entryState
-  let root : PlaceId := ⟨10000⟩
-  let altered : MemoryRegisters L profile := { q with live := [root] }
-  have absent : view.metaView.rootType q.frame root = none := by with_unfolding_all rfl
-  have point := registeredStackedEntry
-  have active := point.active.toInstructionBacking
-  have backing : InstructionBacking callFixture view.metaView p altered := by
-    refine { active with
-      backing := ?_
-      targetDetached := by
-        intro other classified
-        obtain ⟨zero, address, fields⟩ := active.targetDetached other classified
-        exact ⟨zero, address, fields⟩
-      targetLiveUnique := by simp [altered] }
-    intro other tracked
-    have different : root ≠ other := by
-      intro equal
-      have named : ∃ ty, callFixture.rootType p.frame root = some ty ∧
-          callFixture.classAt p.frame root = some .materialized := equal.symm ▸ tracked
-      have targetType : view.metaView.rootType q.frame root = some named.choose :=
-        active.frame ▸ (active.metadata.types p.frame root named).trans named.choose_spec.1
-      cases absent.symm.trans targetType
-    have old := active.backing other tracked
-    refine { old with live := ?_ }
-    change p.live.contains other = [root].contains other
-    have empty : q.live = [] := rfl
-    have same : p.live.contains other = q.live.contains other := old.live
-    rw [same, empty]
-    simp [Ne.symm different]
-  refine ⟨altered, ⟨⟨backing, nofun⟩, point.coverage, point.declared, point.handoff, point.callers⟩,
-    point, rfl, rfl, ?_⟩
-  rintro ⟨ended, release⟩
-  change view.metaView.EndLocals [root] altered ended at release
-  cases release with
-  | cons step _ =>
-    have permission := step.1.2
-    unfold Memory.canEnd Memory.endOwnerView at permission
-    change ((view.metaView.rootType q.frame root).map _).any _ = true at permission
-    simp [absent] at permission
+  refine ⟨registeredStackedEntry, ?_⟩
+  intro altered
+  have absent : (callFixtureOutput.regView (language := L)).metaView.rootType callFixture.entry
+      ⟨10000⟩ = none := by with_unfolding_all rfl
+  rcases altered.active.targetLiveDeclared ⟨10000⟩ (.head _) with ⟨ty, found, _⟩ | tracked
+  · cases absent.symm.trans (altered.active.frame.symm ▸ found)
+  · have found := (altered.active.metadata.types _ _ tracked).trans tracked.choose_spec.1
+    cases absent.symm.trans found
 
 /-- The registered call producer builds a prologue that forwards the
 copied virtual parameter and saves the checked caller continuation. -/

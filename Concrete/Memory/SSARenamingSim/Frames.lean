@@ -163,7 +163,7 @@ theorem InstructionPoint.resume
   refine ⟨⟨point.frame, point.metadata, ?_, ?_, ?_, point.sourceUnique, point.targetUnique,
     point.sourceUnaddressed, point.sharedRanges, bytes, point.sourceLiveUnique,
     point.targetLiveUnique, point.sourceVirtualUnallocated, point.targetUnaddressed,
-    bounded, point.sourceInitializedLive, ⟨ownership, addressSupply⟩⟩, ?_⟩
+    bounded, point.sourceInitializedLive, ⟨ownership, addressSupply⟩, point.targetLiveDeclared⟩, ?_⟩
   · intro root tracked
     have old := point.backing root tracked
     exact ⟨old.frame, old.live, old.initialized, old.moved, old.materialized,

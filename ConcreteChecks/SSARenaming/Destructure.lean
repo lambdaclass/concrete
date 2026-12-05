@@ -163,7 +163,7 @@ private theorem destructureSource (safe : ProgramSafe memSem destructureInput) :
         (mode := false) rfl rfl).mp ((dDestructure _ _).mpr ⟨rfl, rfl⟩)
     have point : InstructionPoint destructureInput dView.metaView 1 emptyRho dBuilt dBuilt := by
       refine ⟨⟨rfl, buildSSA_placementMetadata destructureBuilt.1, ?_, ?_, ?_,
-        by decide, by decide, ⟨rfl, nofun⟩, rfl, rfl, by decide, by decide, ?_, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty, (fun _ member => member), ⟨rfl, rfl⟩⟩, nofun⟩
+        by decide, by decide, ⟨rfl, nofun⟩, rfl, rfl, by decide, by decide, ?_, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty, (fun _ member => member), ⟨rfl, rfl⟩, ?_⟩, nofun⟩
       · exact fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       · intro root classified
         by_cases same : root = ⟨0⟩
@@ -180,6 +180,9 @@ private theorem destructureSource (safe : ProgramSafe memSem destructureInput) :
           simp [AList.lookup, Ne.symm same]
       · intro _ _
         rfl
+      · intro root member
+        cases List.mem_singleton.mp member
+        exact .inr ⟨_, rfl, rfl⟩
     let graph := (destructureInput.functions[0]'(by decide)).2.2
     let block := graph.blocks[0]'(by change 0 < 1; decide)
     have stored : StoredInstRenaming destructureInput destructureOutput mainFn ⟨0⟩ 2
