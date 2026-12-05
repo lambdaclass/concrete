@@ -353,31 +353,6 @@ theorem SegmentPoint.initial
   obtain ⟨q, tick, only, retained, _, position, started, empty, active⟩ := entryProloguePositioned static entry safe
   exact ⟨q, tick, SegmentPoint.atEntry handoff entry retained position started empty active, only⟩
 
-/-- A successful producer contributes the actual entry witness and the
-first target tick. Formation supplies the entry function lookup. -/
-theorem SegmentPoint.producerInitial {slice : Slice} {profile : Profile}
-    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
-    {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
-    (built : buildSSA source = .ok ssa)
-    (handoff : source.HandoffWF (language := sliceLanguage slice))
-    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source) :
-    ∃ program : CheckedProgramRenaming source ssa, ∃ q,
-      (SSA.Execution (language := sliceLanguage slice)).step ssa
-        (ssa.regView (language := sliceLanguage slice)).entryState q ∧
-      SegmentPoint source ssa program (continuation := continuation) source.entryState q ∧
-      ∀ actual, (SSA.Execution (language := sliceLanguage slice)).step ssa
-        (ssa.regView (language := sliceLanguage slice)).entryState actual → actual = q := by
-  obtain ⟨checked⟩ := buildSSA_renaming built
-  obtain ⟨⟨fn, locals, graph⟩, member, key⟩ := List.mem_map.mp handoff.entry_mem
-  dsimp only at key
-  subst fn
-  obtain ⟨row, accessed⟩ := AList.lookup_isSome_of_mem member
-  have graphPresent : (source.graphAt source.entry).isSome := by
-    exact congrArg (fun result => (result.map Prod.snd).isSome) accessed
-  obtain ⟨q, tick, point, only⟩ := SegmentPoint.initial handoff checked.static
-    (checked.entry source.entry graphPresent) safe
-  exact ⟨checked.program, q, SSA.execution_step_iff.mpr tick, point, fun actual step => only actual (SSA.execution_step_iff.mp step)⟩
-
 /-- With the source body consumed, the stored segment ends in the
 terminator certified for this same stored block and suffix. -/
 theorem SegmentPoint.terminator

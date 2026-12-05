@@ -40,6 +40,13 @@ abbrev ProgramPlan (source : EarlyMem slice profile) (ssa : Register.EarlySSA sl
   PhasePlan (Memory.Execution (language := sliceLanguage slice)) (SSA.Execution (language := sliceLanguage slice))
     source ssa (ProgramBoundary source ssa program) (fun p _ => sourceSegmentRank source p)
 
+private theorem plannedResult {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    {program p q observation}
+    (sourceResult : (Memory.Execution (language := sliceLanguage slice)).result source p observation)
+    (targetResult : (SSA.Execution (language := sliceLanguage slice)).result ssa q observation) :
+    ProgramPlan source ssa program 0 p q :=
+  .result sourceResult targetResult (fun rp rq => resultTrace_agree rp rq sourceResult targetResult)
+
 private theorem hostedOfNormal {ssa : Register.EarlySSA slice profile} {p q : Runtime slice profile}
     (running : p.resourceExhausted = false)
     (tick : (ssa.regView (language := sliceLanguage slice)).StepOutcome p q false) :
@@ -556,7 +563,7 @@ theorem SegmentPoint.planTrap {source : EarlyMem slice profile} {ssa : Register.
     exact raw
   obtain ⟨o, done⟩ := resultOfNoStep safe reached noStep
   have same := point.reflectTrap found endPC ending static sourceRunning targetRunning
-  exact ⟨0, .result done (SSA.execution_result_iff.mpr (same.symm.trans (Memory.execution_result_iff.mp done)))⟩
+  exact ⟨0, plannedResult done (SSA.execution_result_iff.mpr (same.symm.trans (Memory.execution_result_iff.mp done)))⟩
 
 private theorem SegmentPoint.noInvalid {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
     {program} {p q : Runtime slice profile} {block : EarlyMemBlock slice}
@@ -578,7 +585,10 @@ theorem SegmentPoint.planBegin {source : EarlyMem slice profile} {ssa : Register
     (kept : ¬ ErasedInstruction source p)
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
-    ∃ ticks, ProgramPlan source ssa program ticks p q := by
+    (∃ actual, (SSA.Execution (language := sliceLanguage slice)).step ssa q actual) ∧
+    (∀ actual, (SSA.Execution (language := sliceLanguage slice)).step ssa q actual →
+      ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
+        ProgramBoundary source ssa program next actual) := by
   rcases point.ordinaryOrResidual found fetched with
     ⟨_, _, _, _, checked, stacked, rename, _, image, _⟩ | ⟨_, _, _, _, impossible⟩
   · cases rename with
@@ -594,7 +604,7 @@ theorem SegmentPoint.planBegin {source : EarlyMem slice profile} {ssa : Register
         source.classAt p.frame root = some .materialized from ⟨checked.1.choose, checked.1.choose_spec, cls⟩
       have atTick := fun {next mode} => atOp.atOperation (next := next) (exhausting := mode)
         stacked.active.frame.symm id.symm pc
-      refine ⟨0, .paired ?_ ?_⟩
+      refine ⟨?_, ?_⟩
       · obtain ⟨_, mode, raw⟩ :=
           instructionOutcome_of_safe safe reached sourceRunning found fetched rfl
         cases mode with
@@ -626,7 +636,10 @@ theorem SegmentPoint.planEnd {source : EarlyMem slice profile} {ssa : Register.E
     (kept : ¬ ErasedInstruction source p)
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
-    ∃ ticks, ProgramPlan source ssa program ticks p q := by
+    (∃ actual, (SSA.Execution (language := sliceLanguage slice)).step ssa q actual) ∧
+    (∀ actual, (SSA.Execution (language := sliceLanguage slice)).step ssa q actual →
+      ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
+        ProgramBoundary source ssa program next actual) := by
   rcases point.ordinaryOrResidual found fetched with
     ⟨_, _, _, _, checked, stacked, rename, _, image, _⟩ | ⟨_, _, _, _, impossible⟩
   · cases rename with
@@ -642,7 +655,7 @@ theorem SegmentPoint.planEnd {source : EarlyMem slice profile} {ssa : Register.E
         stacked.active.frame.symm id.symm pc
       have tracked := show ∃ ty, source.rootType p.frame root = some ty ∧
         source.classAt p.frame root = some .materialized from ⟨checked.1.choose, checked.1.choose_spec, cls⟩
-      refine ⟨0, .paired ?_ ?_⟩
+      refine ⟨?_, ?_⟩
       · obtain ⟨_, mode, raw⟩ :=
           instructionOutcome_of_safe safe reached sourceRunning found fetched rfl
         cases mode with
@@ -710,7 +723,7 @@ theorem SegmentPoint.planEntryReturn {source : EarlyMem slice profile} {ssa : Re
           (hosted_of_returnObservation found endPC ending sourceRunning
             (observed.trans observedTarget.symm) targetHosted)
         have targetDone := SSA.execution_result_iff.mpr targetHosted
-        exact schedule.prependPlan targetRunning (n := 0) (.result sourceDone targetDone)
+        exact schedule.prependPlan targetRunning (n := 0) (plannedResult sourceDone targetDone)
     | jump _ | branch _ _ _ | trap _ _ | invalid =>
       rw [targetEnding] at rename
       cases rename
@@ -921,7 +934,7 @@ theorem SegmentPoint.planOrdinaryOperation {source : EarlyMem slice profile} {ss
       have same := hostedAgreement static.header.1.symm result
         ((sourceTrapOrigin_atOperation found fetched).trans targetOrigin.symm)
       obtain ⟨o, done⟩ := resultOfNoStep safe reached (operationTrap_noStep found fetched trapped)
-      exact schedule.prependPlan targetRunning (n := 0) (.result done
+      exact schedule.prependPlan targetRunning (n := 0) (plannedResult done
         (SSA.execution_result_iff.mpr (same.symm.trans (Memory.execution_result_iff.mp done))))
   · exact (ordinary residual.hasResidualAdd).elim
 
@@ -994,7 +1007,7 @@ private theorem SegmentPoint.planResidual {source : EarlyMem slice profile} {ssa
     exact schedule.prependPlan targetRunning (n := 2)
       (.targetOnly (hostedOfNormal loadedRunning add) (fun _ tick => hostedUnique loadedRunning onlyAdd tick)
         (.targetOnly (hostedOfNormal guardRunning branch) (fun _ tick => hostedUnique guardRunning onlyBranch tick)
-          (.result done (SSA.execution_result_iff.mpr (same.symm.trans (Memory.execution_result_iff.mp done))))))
+          (plannedResult done (SSA.execution_result_iff.mpr (same.symm.trans (Memory.execution_result_iff.mp done))))))
   · have after : ProgramBoundary source ssa program successor finish := by
       cases storage : dst.storage
       · rw [storage] at assignment
@@ -1077,8 +1090,12 @@ private theorem CheckedRenaming.dispatch
   | some inst =>
     obtain ⟨origin, instruction⟩ := inst
     cases instruction with
-    | beginLifetime root => exact point.planBegin found fetched sourceRunning targetRunning nonerased safe reached
-    | endLifetime root => exact point.planEnd found fetched sourceRunning targetRunning nonerased safe reached
+    | beginLifetime root =>
+      obtain ⟨progress, reflect⟩ := point.planBegin found fetched sourceRunning targetRunning nonerased safe reached
+      exact ⟨0, .paired progress reflect⟩
+    | endLifetime root =>
+      obtain ⟨progress, reflect⟩ := point.planEnd found fetched sourceRunning targetRunning nonerased safe reached
+      exact ⟨0, .paired progress reflect⟩
     | destructure src bindings => exact point.planDestructure found fetched sourceRunning targetRunning safe reached
     | bind dst read => exact point.planTransfer (bind := true) found fetched static.wf sourceRunning targetRunning safe reached nonerased
     | assign dst read => exact point.planTransfer (bind := false) found fetched static.wf sourceRunning targetRunning safe reached nonerased
@@ -1105,8 +1122,7 @@ noncomputable def CheckedRenaming.programRel
   have segments := CheckedRenaming.dispatch checked static safe
   refine ProgRel.ofPlans (ProgramBoundary source ssa checked.program) (fun p _ => sourceSegmentRank source p)
     ?_ ?_ ?_ ?_
-    (fun _ _ _ rp rq ps qs => resultTrace_agree rp rq ps qs)
-    (fun _ _ _ _ rp rq ps qs => runningTrace_agree rp rq ps qs)
+    (fun _ _ _ _ _ rp rq _ ps qs => runningTrace_agree rp rq ps qs)
   · intro q initial
     change q = (ssa.regView (language := sliceLanguage slice)).entryState at initial
     cases initial
@@ -1137,7 +1153,7 @@ noncomputable def CheckedRenaming.programRel
         sourceRunning (normalOutcome_running targetRunning raw)
       exact ⟨ticks + 1, .targetOnly step (fun _ actual => hostedUnique targetRunning only actual) tail⟩
     | exhausted sourceExhausted targetExhausted =>
-      refine ⟨0, .result (source.exhausted_result sourceExhausted) (SSA.execution_result_iff.mpr ?_)⟩
+      refine ⟨0, plannedResult (source.exhausted_result sourceExhausted) (SSA.execution_result_iff.mpr ?_)⟩
       unfold RegView.hostedResult RegView.terminalObservation
       rw [targetExhausted]
       rfl
