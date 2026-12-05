@@ -307,6 +307,37 @@ private def VirtualCleanupReady (target : Memory lang profile)
     target.classAt q.frame root = some .virtual →
     q.initialized.contains root = true → language.operands.isCopy ty = true
 
+private theorem VirtualCleanupReady.ofCoverage {ssa : SSA lang profile}
+    {q : MemoryRegisters language profile} {locals graph}
+    (lookup : AList.lookup ssa.functions q.frame = some (locals, graph))
+    (coverage : LinearRegisterCoverage ssa.regView.metaView (SSA.baseOf (language := language) ssa q.frame) q) :
+    VirtualCleanupReady ssa.regView.metaView q := by
+  intro root ty typed virtual initialized
+  obtain ⟨regTy, reg, rootEq⟩ := registerRoot_of_virtual lookup virtual
+  let sameReg : SSAValue language.operands.Ty ty := ⟨reg.id⟩
+  have sameRoot : (BIR.register (language := language) (SSA.baseOf ssa q.frame) sameReg).logical.root = root := by
+    rw [SSA.baseOf_of_lookup (language := language) lookup]
+    exact rootEq
+  exact coverage.available (sameRoot.symm ▸ typed) (sameRoot.symm ▸ initialized)
+
+theorem InstructionBacking.canEndAll_of_source {source : Memory lang profile} {ssa : SSA lang profile}
+    {p q : MemoryRegisters language profile} {locals graph}
+    (point : InstructionBacking source ssa.regView.metaView p q)
+    (lookup : AList.lookup ssa.functions q.frame = some (locals, graph))
+    (coverage : LinearRegisterCoverage ssa.regView.metaView (SSA.baseOf (language := language) ssa q.frame) q)
+    (sourceCanEnd : p.live.all (source.canEnd p) = true) :
+    q.live.all (ssa.regView.metaView.canEnd q) = true := by
+  have ready := VirtualCleanupReady.ofCoverage lookup coverage
+  apply List.all_eq_true.mpr
+  intro root member
+  rcases point.targetLiveDeclared root member with ⟨ty, typed, virtual⟩ | tracked
+  · exact canEnd_unaddressed typed point.targetUnaddressed.1 point.targetOwnershipBounded
+      (ready root ty typed virtual)
+  · have backing := point.backing root tracked
+    have live := List.contains_iff_mem.mp (backing.live.trans (List.contains_iff_mem.mpr member))
+    exact (backing.canEnd point.metadata.symm tracked tracked.choose_spec.2) ▸
+      List.all_eq_true.mp sourceCanEnd root live
+
 private theorem VirtualCleanupReady.afterErase {target : Memory lang profile} {q : MemoryRegisters language profile}
     {root bytes} (ready : VirtualCleanupReady target q) :
     VirtualCleanupReady target (endedState q root bytes) := by
@@ -450,15 +481,9 @@ theorem CallStack.targetCleanup {source : Memory lang profile} {ssa : SSA lang p
     (release : source.EndLocals p.live p endedP) :
     ∃ endedQ, ssa.regView.metaView.EndLocals q.live q endedQ := by
   have targetResident := stack.residentHandles point handoff resident
-  refine targetCleanup_aux _ point release rfl rfl (Nat.le_refl _) ?_ (fun row member =>
-    (targetResident.active.physical row.1 row.2 member).1)
-  intro root ty typed virtual initialized
-  obtain ⟨regTy, reg, rootEq⟩ := registerRoot_of_virtual lookup virtual
-  let sameReg : SSAValue language.operands.Ty ty := ⟨reg.id⟩
-  have sameRoot : (BIR.register (language := language) (SSA.baseOf ssa q.frame) sameReg).logical.root = root := by
-    rw [SSA.baseOf_of_lookup (language := language) lookup]
-    exact rootEq
-  exact coverage.available (sameRoot.symm ▸ typed) (sameRoot.symm ▸ initialized)
+  exact targetCleanup_aux _ point release rfl rfl (Nat.le_refl _)
+    (VirtualCleanupReady.ofCoverage lookup coverage)
+    (fun row member => (targetResident.active.physical row.1 row.2 member).1)
 
 end Backing
 

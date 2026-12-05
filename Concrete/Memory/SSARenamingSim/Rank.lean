@@ -1,0 +1,176 @@
+import Concrete.Memory.RunLemmas
+
+namespace Concrete.Memory.SSARenaming
+
+open Concrete.Contracts (Semantics Steps SameInfiniteTrace)
+open Concrete.Interfaces
+open Concrete.Memory (finite_next run_finite run_trace_mono tracePrefix_trans)
+
+/-- One scheduling decision for an actual target tick. A source-only
+decision keeps the same pending tick. Each side has a rank for steps
+that leave the other side in place. -/
+inductive SimStep {P Q : Type}
+    (source : P → P → Prop) (related : P → Q → Prop)
+    (sourceRank targetRank : P → Q → Nat) (p : P) (q next : Q) : Prop
+  | paired (p' : P) (tick : source p p') (point : related p' next)
+  | sourceOnly (p' : P) (tick : source p p') (point : related p' q)
+      (decreases : sourceRank p' q < sourceRank p q)
+  | targetOnly (point : related p next) (decreases : targetRank p next < targetRank p q)
+
+/-- Local simulation obligations for two programs. Source-only steps expose
+the source instruction boundary paired with the next actual target tick. -/
+structure ProgRel {A B E : Type} (source : Semantics A E) (target : Semantics B E)
+    (memory : A) (ssa : B) where
+  related : source.State → target.State → Prop
+  sourceRank : source.State → target.State → Nat
+  targetRank : source.State → target.State → Nat
+  initial : ∀ q, target.initial ssa q → ∃ p, source.initial memory p ∧ related p q
+  step : ∀ p q next, source.finite memory p → target.finite ssa q →
+    related p q → target.step ssa q next →
+    SimStep (source.step memory) related sourceRank targetRank p q next
+  finish : ∀ p q o, source.finite memory p → target.finite ssa q → related p q →
+    target.result ssa q o → ∃ p', Steps (source.step memory) p p' ∧
+      source.result memory p' o ∧ source.trace memory p' = target.trace ssa q
+  progress : ∀ p q, source.finite memory p → target.finite ssa q → related p q →
+    (∃ next, target.step ssa q next) ∨ (∃ o, target.result ssa q o)
+  runningTrace : ∀ p q p' q', related p q → source.step memory p p' → target.step ssa q q' →
+    source.trace memory p = target.trace ssa q
+
+theorem ProgRel.liftStep {A B E : Type} {source : Semantics A E} {target : Semantics B E}
+    {memory ssa} (relation : ProgRel source target memory ssa)
+    {p q next} (reachedP : source.finite memory p) (reachedQ : target.finite ssa q)
+    (point : relation.related p q) (targetTick : target.step ssa q next) :
+    (∃ before after,
+      Steps (fun a b => source.step memory a b ∧ relation.related b q) p before ∧
+      source.step memory before after ∧ relation.related after next) ∨
+    (∃ after, Steps (fun a b => source.step memory a b ∧ relation.related b q) p after ∧
+      relation.related after next ∧ relation.targetRank after next < relation.targetRank after q) := by
+  generalize rankEq : relation.sourceRank p q = rank
+  induction rank using Nat.strongRecOn generalizing p with
+  | ind rank recurse =>
+    cases relation.step _ _ _ reachedP reachedQ point targetTick with
+    | paired after tick matched => exact .inl ⟨p, after, .nil _, tick, matched⟩
+    | targetOnly matched lower => exact .inr ⟨p, .nil _, matched, lower⟩
+    | sourceOnly mid tick matched lower =>
+      rcases recurse _ (rankEq ▸ lower) (finite_next reachedP tick) matched rfl with
+        ⟨before, after, lead, last, endPoint⟩ | ⟨after, lead, endPoint, smaller⟩
+      · exact .inl ⟨before, after, .cons ⟨tick, matched⟩ lead, last, endPoint⟩
+      · exact .inr ⟨after, .cons ⟨tick, matched⟩ lead, endPoint, smaller⟩
+
+private theorem reachedAfter {A E : Type} {s : Semantics A E} {a p q}
+    {advance : s.State → s.State → Prop} (reached : s.finite a p) (path : Steps advance p q)
+    (sound : ∀ {before after}, advance before after → s.step a before after) :
+    s.finite a q := by
+  induction path with
+  | nil => exact reached
+  | cons tick _ ih => exact ih (finite_next reached (sound tick))
+
+theorem ProgRel.reached {A B E : Type} {source : Semantics A E} {target : Semantics B E}
+    {memory ssa} (relation : ProgRel source target memory ssa)
+    {q} (reached : target.finite ssa q) :
+    ∃ p, source.finite memory p ∧ relation.related p q := by
+  obtain ⟨entry, initial, path⟩ := reached
+  have follow {p q next} (path : Steps (target.step ssa) q next)
+      (reached : target.finite ssa q) (reachedP : source.finite memory p)
+      (point : relation.related p q) :
+      ∃ p', source.finite memory p' ∧ relation.related p' next := by
+    induction path generalizing p with
+    | nil => exact ⟨p, reachedP, point⟩
+    | cons tick _ ih =>
+      rcases relation.liftStep reachedP reached point tick with
+        ⟨before, after, lead, last, matched⟩ | ⟨after, lead, matched, _⟩
+      · exact ih (finite_next reached tick) (finite_next (reachedAfter reachedP lead And.left) last) matched
+      · exact ih (finite_next reached tick) (reachedAfter reachedP lead And.left) matched
+  obtain ⟨p, atEntry, atTarget⟩ := relation.initial entry initial
+  exact follow path ⟨entry, initial, .nil _⟩ ⟨p, atEntry, .nil _⟩ atTarget
+
+private structure RunPoint {A B E : Type} {source : Semantics A E} {target : Semantics B E}
+    {memory ssa} (relation : ProgRel source target memory ssa) (run : Nat → target.State) where
+  time : Nat
+  state : source.State
+  reached : source.finite memory state
+  related : relation.related state (run time)
+
+private theorem ProgRel.nextRunPoint {A B E : Type} {source : Semantics A E} {target : Semantics B E}
+    {memory ssa} (relation : ProgRel source target memory ssa) {run}
+    (infinite : target.diverges ssa run) (current : RunPoint relation run) :
+    ∃ next : RunPoint relation run, source.step memory current.state next.state ∧ current.time ≤ next.time ∧
+      (current.time = next.time → relation.sourceRank next.state (run next.time) <
+        relation.sourceRank current.state (run current.time)) := by
+  generalize rankEq : relation.targetRank current.state (run current.time) = rank
+  induction rank using Nat.strongRecOn generalizing current with
+  | ind rank recurse =>
+    cases relation.step _ _ _ current.reached (run_finite infinite current.time) current.related (infinite.2 current.time) with
+    | paired state tick point =>
+      exact ⟨⟨current.time + 1, state, finite_next current.reached tick, point⟩, tick, Nat.le_succ _,
+        fun eq => (Nat.succ_ne_self _ eq.symm).elim⟩
+    | sourceOnly state tick point lower =>
+      exact ⟨⟨current.time, state, finite_next current.reached tick, point⟩, tick, Nat.le_refl _, fun _ => lower⟩
+    | targetOnly point lower =>
+      let later : RunPoint relation run := ⟨current.time + 1, current.state, current.reached, point⟩
+      obtain ⟨next, tick, timeOrder, _⟩ := recurse _ (rankEq ▸ lower) later rfl
+      have forward : current.time < next.time := Nat.lt_of_lt_of_le (Nat.lt_succ_self _) timeOrder
+      exact ⟨next, tick, Nat.le_of_lt forward, fun eq => (Nat.ne_of_lt forward eq).elim⟩
+
+theorem ProgRel.divergence {A B E : Type} {source : Semantics A E} {target : Semantics B E}
+    {memory ssa} (relation : ProgRel source target memory ssa)
+    {run} (infinite : target.diverges ssa run) :
+    ∃ matching, source.diverges memory matching ∧ SameInfiniteTrace
+      (fun i => source.trace memory (matching i)) (fun i => target.trace ssa (run i)) := by
+  obtain ⟨start, initial, related⟩ := relation.initial _ infinite.1
+  let first : RunPoint relation run := ⟨0, start, ⟨start, initial, .nil _⟩, related⟩
+  let points : Nat → RunPoint relation run := Nat.rec first (fun _ point => (relation.nextRunPoint infinite point).choose)
+  have advances (n : Nat) : source.step memory (points n).state (points (n + 1)).state ∧
+      (points n).time ≤ (points (n + 1)).time ∧
+      ((points n).time = (points (n + 1)).time →
+        relation.sourceRank (points (n + 1)).state (run (points (n + 1)).time) <
+          relation.sourceRank (points n).state (run (points n).time)) :=
+    (relation.nextRunPoint infinite (points n)).choose_spec
+  have later (n : Nat) : ∃ m, (points n).time < (points m).time := by
+    generalize rankEq : relation.sourceRank (points n).state (run (points n).time) = rank
+    induction rank using Nat.strongRecOn generalizing n with
+    | ind rank recurse =>
+      rcases Nat.eq_or_lt_of_le (advances n).2.1 with same | higher
+      · obtain ⟨m, reached⟩ := recurse _ (rankEq ▸ (advances n).2.2 same) (n + 1) rfl
+        exact ⟨m, same ▸ reached⟩
+      · exact ⟨n + 1, higher⟩
+  have cofinal (n : Nat) : ∃ m, n ≤ (points m).time := by
+    induction n with
+    | zero => exact ⟨0, Nat.zero_le _⟩
+    | succ n ih =>
+      obtain ⟨m, reached⟩ := ih
+      obtain ⟨k, higher⟩ := later m
+      exact ⟨k, Nat.lt_of_le_of_lt reached higher⟩
+  have traces (n : Nat) : source.trace memory (points n).state = target.trace ssa (run (points n).time) :=
+    relation.runningTrace _ _ _ _ (points n).related (advances n).1 (infinite.2 (points n).time)
+  refine ⟨fun n => (points n).state, ⟨initial, fun n => (advances n).1⟩, ?_⟩
+  intro events
+  constructor
+  · rintro ⟨n, before⟩
+    refine ⟨(points n).time, ?_⟩
+    change Concrete.Contracts.TracePrefix events (target.trace ssa (run (points n).time))
+    exact traces n ▸ before
+  · rintro ⟨n, before⟩
+    obtain ⟨m, order⟩ := cofinal n
+    refine ⟨m, ?_⟩
+    change Concrete.Contracts.TracePrefix events (source.trace memory (points m).state)
+    exact (traces m).symm ▸ tracePrefix_trans before (run_trace_mono infinite order)
+
+/-- A ranked local proof gives finite result reflection, infinite trace
+reflection, and target safety on the same registered programs. -/
+theorem ProgRel.refines {A B E : Type} {source : Semantics A E} {target : Semantics B E}
+    {memory ssa} (relation : ProgRel source target memory ssa) :
+    BehaviorRefinement source target source.result target.result memory ssa := by
+  intro _
+  refine ⟨?_, fun _ => relation.divergence, ?_⟩
+  · intro q o reached done
+    obtain ⟨p, sourceReached, point⟩ := relation.reached reached
+    obtain ⟨last, path, done, trace⟩ := relation.finish p q o sourceReached reached point done
+    exact ⟨last, reachedAfter sourceReached path id, done, trace⟩
+  · intro q stuck
+    obtain ⟨p, reached, point⟩ := relation.reached stuck.1
+    rcases relation.progress p q reached stuck.1 point with ⟨next, tick⟩ | ⟨o, done⟩
+    · exact stuck.2.1 next tick
+    · exact stuck.2.2 o done
+
+end Concrete.Memory.SSARenaming

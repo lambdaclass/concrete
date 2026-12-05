@@ -1,4 +1,5 @@
 import Concrete.Memory.SSARenamingSim.Call
+import Concrete.Memory.SSARenamingSim.Rank
 import ConcreteChecks.SSARenaming.Registered
 import Concrete.Memory.SSARenamingCheck.Program
 
@@ -200,6 +201,170 @@ theorem registeredImmediateVoidReturn :
       rw [← mapped] at headFound
       simpa using headFound
     exact ⟨head, fun _ _ _ point => point.immediateVoidReturn lookup found body term⟩
+
+private def progressBlock (hasValue : Bool) : EarlyMemBlock slice0 :=
+  ⟨⟨0⟩, [], [], .ret (if hasValue then some ⟨u8, literalByte 42⟩ else none), []⟩
+
+private def progressFixture (hasValue : Bool) : Mem :=
+  { edgeInput with
+    signatures := [(mainFn, ⟨[], if hasValue then some u8 else none⟩)]
+    functions := [(mainFn, [], ⟨⟨0⟩, #[progressBlock hasValue]⟩)]
+    storage := [(mainFn, [])]
+    layouts := [(mainFn, [])]
+    mutableLocals := [] }
+
+
+private def progressOutput (hasValue : Bool) : Output :=
+  (edge.run (progressFixture hasValue)).toOption.getD edgeOutput
+
+private theorem progressBuilt (hasValue : Bool) :
+    buildSSA (progressFixture hasValue) = .ok (progressOutput hasValue) := by
+  cases hasValue <;> with_unfolding_all rfl
+
+private theorem progressNoStep (hasValue : Bool) (next : State) :
+    ¬ memSem.step (progressFixture hasValue) ((progressFixture hasValue).entryState (language := L)) next := by
+  intro step
+  let source := progressFixture hasValue
+  let q := source.entryState (language := L)
+  let block := progressBlock hasValue
+  have fetched : source.blockAt q = some block := rfl
+  have noneAt : block.body[q.instruction]? = none := rfl
+  have noRaw (stopped : State) (mode : Bool) (raw : source.StepOutcome q stopped mode) : False := by
+    have control := raw.terminatorAt fetched noneAt
+    have returned : source.Return (if hasValue then some ⟨u8, literalByte 42⟩ else none)
+        q stopped mode := control
+    obtain ⟨_, _, _, _, _, callers, _⟩ := returned
+    change [] = _ at callers
+    cases callers
+  have raw : source.Step q next := Memory.execution_step_iff.mp step
+  change (if next.resourceExhausted then _ else _) at raw
+  split at raw
+  · obtain ⟨_, stopped, tick⟩ := raw
+    exact noRaw stopped true tick
+  · exact noRaw next false raw
+
+private theorem progressOK : ProgramSafe memSem (progressFixture true) := by
+  intro q stuck
+  obtain ⟨first, initial, path⟩ := stuck.1
+  have firstEq := Memory.execution_initial_iff.mp initial
+  subst first
+  cases path with
+  | nil => exact stuck.2.2 (.returned 42 ByteArray.empty) (by
+      with_unfolding_all exact Memory.execution_result_iff.mpr rfl)
+  | cons tick _ => exact progressNoStep true _ tick
+
+private theorem progressStuck :
+    memSem.stuck (progressFixture false) ((progressFixture false).entryState (language := L)) := by
+  refine ⟨⟨_, Memory.execution_initial_iff.mpr rfl, .nil _⟩, progressNoStep false, ?_⟩
+  intro obs got
+  have result := Memory.execution_result_iff.mp got
+  change none = some obs at result
+  cases result
+
+/-- Both variants are accepted by the registered producer. The void
+entry's source execution is stuck even though its renaming checks pass. -/
+theorem registeredStuckProgress (hasValue : Bool) :
+    ∃ output, edge.run (progressFixture hasValue) = .ok output ∧
+      StackedInstructionPoint (progressFixture hasValue) output (CheckEnv.empty (slice := slice0)).rho
+        ((progressFixture hasValue).entryState (language := L))
+        (output.regView (language := L)).entryState ∧
+      (ProgramSafe memSem (progressFixture hasValue) ↔ hasValue = true) := by
+  have built := progressBuilt hasValue
+  obtain ⟨checked⟩ := buildSSA_renaming built
+  letI := L.typeDecidableEq
+  have handoff := (Concrete.Memory.checkHandoff_iff (language := L) (progressFixture hasValue)).mp
+    (by cases hasValue <;> decide +kernel)
+  refine ⟨progressOutput hasValue, built, initialStackedInstructionPoint handoff checked.static
+    (checked.entry mainFn (by cases hasValue <;> decide)), ?_⟩
+  cases hasValue with
+  | false => exact ⟨fun safe => False.elim (safe _ progressStuck), nofun⟩
+  | true => exact ⟨fun _ => rfl, fun _ => progressOK⟩
+
+private abbrev progressView := (progressOutput true).regView (language := L)
+
+private def progressHead : State := { progressView.entryState with block := ⟨0⟩, instruction := 0 }
+
+private theorem progressPrologueRaw (next : State) (mode : Bool) :
+    progressView.StepOutcome progressView.entryState next mode ↔ mode = false ∧ next = progressHead := by
+  with_unfolding_all refine (viewOutcome (rv := progressView) (q := progressView.entryState)
+    (n := next) (mode := mode) rfl rfl).trans ?_
+  with_unfolding_all
+    exact (and_iff_right rfl).trans (emptyJump (m := progressView.metaView) (q := progressView.entryState) rfl rfl)
+
+private theorem progressPrologueOnly {next : State}
+    (tick : ssaSem.step (progressOutput true) progressView.entryState next) :
+    next = progressHead := by
+  have raw := SSA.execution_step_iff.mp tick
+  change (if next.resourceExhausted then _ else _) at raw
+  split at raw
+  · obtain ⟨_, stopped, ran⟩ := raw
+    exact Bool.noConfusion ((progressPrologueRaw stopped true).mp ran).1
+  · exact ((progressPrologueRaw next false).mp raw).2
+
+private theorem progressPrologueChecked :
+    ssaSem.step (progressOutput true) progressView.entryState progressHead := by
+  obtain ⟨checked⟩ := buildSSA_renaming (progressBuilt true)
+  obtain ⟨next, tick, _, _, _⟩ := entryPrologueStep checked.static
+    (checked.entry mainFn (by decide)) progressOK
+  have hosted := SSA.execution_step_iff.mpr tick
+  exact progressPrologueOnly hosted ▸ hosted
+
+/-- The safe registered control takes one ranked target-only prologue
+step, then reflects the source's hosted result. -/
+theorem registeredProgressRanked :
+    Nonempty (ProgRel memSem ssaSem (progressFixture true) (progressOutput true)) := by
+  let src := progressFixture true
+  let output := progressOutput true
+  let p := src.entryState (language := L)
+  let q := progressView.entryState
+  let rel := fun s t => s = p ∧ (t = q ∨ t = progressHead)
+  let rank := fun (_ : State) (t : State) => if t.block = q.block then 1 else 0
+  have initial : ssaSem.initial output q := SSA.execution_initial_iff.mpr rfl
+  have finished : ssaSem.result output progressHead (.returned 42 ByteArray.empty) :=
+    SSA.execution_result_iff.mpr (by with_unfolding_all rfl)
+  have sourceFinished : memSem.result src p (.returned 42 ByteArray.empty) :=
+    Memory.execution_result_iff.mpr (by with_unfolding_all rfl)
+  refine ⟨{
+    related := rel
+    sourceRank := fun _ _ => 0
+    targetRank := rank
+    initial := ?_
+    step := ?_
+    finish := ?_
+    progress := ?_
+    runningTrace := ?_ }⟩
+  · intro t begins
+    have same := SSA.execution_initial_iff.mp begins
+    exact ⟨p, Memory.execution_initial_iff.mpr rfl, rfl, .inl same⟩
+  · intro s t next _ _ point tick
+    rcases point with ⟨same, atStart | atEnd⟩
+    · subst s t
+      have last := progressPrologueOnly tick
+      subst next
+      exact .targetOnly ⟨rfl, .inr rfl⟩ (by with_unfolding_all decide)
+    · subst t
+      exact False.elim (ssaSem.terminal _ _ _ finished _ tick)
+  · intro s t obs _ _ point done
+    rcases point with ⟨same, atStart | atEnd⟩
+    · subst t
+      exact False.elim (ssaSem.terminal _ _ _ done _ progressPrologueChecked)
+    · subst s t
+      have sameObs := Option.some.inj ((SSA.execution_result_iff.mp finished).symm.trans
+        (SSA.execution_result_iff.mp done))
+      subst obs
+      exact ⟨p, .nil _, sourceFinished, by with_unfolding_all rfl⟩
+  · intro _ t _ _ point
+    rcases point with ⟨_, atStart | atEnd⟩
+    · exact .inl ⟨progressHead, atStart.symm ▸ progressPrologueChecked⟩
+    · exact .inr ⟨_, atEnd.symm ▸ finished⟩
+  · intro s _ next _ ⟨same, _⟩ step _
+    subst s
+    exact False.elim (progressNoStep true next step)
+
+theorem registeredProgressRefines :
+    BehaviorRefinement memSem ssaSem memSem.result ssaSem.result (progressFixture true) (progressOutput true) := by
+  obtain ⟨simulation⟩ := registeredProgressRanked
+  exact simulation.refines
 
 private def updateBlock (id : BlockId) (edit : SSABlock low → SSABlock low) (output : Output) : Output :=
   { output with functions := AList.update output.functions mainFn fun (locals, graph) =>
