@@ -525,16 +525,17 @@ def build_ssa_reachability_cases():
     roots = ["Concrete.Memory.ReferenceSSA", "ConcreteChecks.StageInterfaces.Memory.EntryReentrySource"]
     graph = module_graph(roots)
     source = producer.read_text()
-    declaration = re.search(r"^def buildSSA\b[^\n]*(?:\n[ \t]+[^\n]*)*", source, re.MULTILINE)
+    declaration = re.search(r"^def buildSSA\b.*?(?=\n\S|\Z)", source, re.MULTILINE | re.DOTALL)
     if declaration is None:
         raise HarnessError(f"{producer}: missing buildSSA declaration")
-    signature, assignment, _ = declaration.group().partition(":=")
+    text = declaration.group().rstrip()
+    signature, assignment, _ = text.partition(":=")
     if not assignment:
         raise HarnessError(f"{producer}: missing buildSSA body")
     header = signature.replace("(memory :", "(_memory :", 1)
     mutant = (source[:declaration.start()] + header + ":=\n"
               + "  .error (.validationFailed ⟨`Concrete.Interfaces.SSA.WF, 1⟩ .program)"
-              + source[declaration.end():])
+              + source[declaration.start() + len(text):])
     observer = """import Concrete.Memory.ReferenceSSA
 import ConcreteChecks.StageInterfaces.Memory.EntryReentrySource
 
