@@ -92,10 +92,10 @@ theorem consumedBeforeGuard :
 set_option maxRecDepth 8000 in
 set_option maxHeartbeats 4000000 in
 /-- The former promotion domain carried the virtual token through the guard.
-The Copy-only condition of the registered input invariant excludes this input. -/
+The registered admission now rejects this same input before lowering. -/
 theorem retainedTokenRefused :
-    Concrete.Memory.checkVirtualRootsCopy (language := L) retainedInput = false ∧
-    (route.buildSSA.run retainedInput).toOption.map guardArguments = some [[u8, token]] := by
+    route.buildSSA.run retainedInput = .error promotionRefusal ∧
+    (buildSSAImage retainedInput).toOption.map guardArguments = some [[u8, token]] := by
   exact ⟨by kernel_rfl, by kernel_rfl⟩
 
 private abbrev sourceExecution := Memory.Execution (language := L) (lang := low) (profile := P)

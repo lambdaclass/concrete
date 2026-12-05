@@ -217,8 +217,10 @@ For ISS-0145, the sealed `Concrete/Interfaces/Pipeline.lean` defines
 Memory-to-SSA input invariant. Early MIR and Memory producers establish
 the conjunct from their scalar classification. The SSA entry point uses
 the same executable check as `checkPromotion` and reports a program
-validation failure for a non-Copy virtual root. Materialized destinations
-can still use non-Copy registers as temporary operands and parameters.
+validation failure for a non-Copy virtual root. The guard also applies to raw
+registered runs. ISS-0147 tracks metering the guard under `Profile.maxSSAWork`.
+Materialized destinations can still use non-Copy registers as temporary
+operands and parameters.
 [Promotion judgment](../../Concrete/Interfaces/Pipeline.lean#L493) · [Executable admission](../../Concrete/Memory.lean#L294)
 
 Step 2 seals the `buildSSA` resource refusal clause. It requires
