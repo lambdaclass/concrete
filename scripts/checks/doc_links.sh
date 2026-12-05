@@ -134,8 +134,8 @@ expect freeform 0 'DOC-LINKS: PASS' "a free-form fragment's link to a sibling fr
 tree misnamed
 printf '# Changelog\n' > "$TMP/misnamed/CHANGELOG.md"
 printf 'Notes.\n' > "$TMP/misnamed/changelog.d/notes.md"
-printf '[log](/CHANGELOG.md#changelog)\n' > "$TMP/misnamed/docs/LINKS.md"
-expect misnamed 1 'a fragment is named YYYY-MM-DD-<slug>.md' "a misnamed changelog fragment fails instead of skipping the fold"
+expect misnamed 1 'FAIL changelog.d/notes.md: a fragment is named YYYY-MM-DD-<slug>.md' \
+  "a misnamed changelog fragment fails even when no link reaches the changelog"
 
 echo "=== the repository ==="
 out="$(bounded_run -i /dev/null 60 -- python3 -I "$CHECK" 2>&1)"; rc=$?
