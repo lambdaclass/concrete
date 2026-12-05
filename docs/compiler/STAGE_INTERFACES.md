@@ -508,9 +508,10 @@ current source grammar cannot produce.
 - **(b), lowering and SSA.** The Core and Memory producers establish their
   registered handoffs. The reference SSA builder preserves the designated
   entry and project-bound origins and excludes invalid terminators.
-  For Slice 0, `ssaRenaming_refines` proves behavior refinement from a
-  safe Memory input on the checked compiler output. Whole-root loan
-  exclusion remains a proof obligation when later slices add loans.
+  For Slice 0, `ssaRenaming_refines` takes `Memory.HandoffWF` and a
+  successful SSA producer result. Its behavior refinement applies when the
+  source Memory program is `ProgramSafe`. Whole-root loan exclusion remains
+  a proof obligation when later slices add loans.
   [Renaming proof](../../Concrete/Memory/SSARenamingSim/Program.lean)
 - **(a), BIR formation and LCB emission.** Accept well-formed SSA within
   the frame-slot budget, including a one-block self-loop with zero frame

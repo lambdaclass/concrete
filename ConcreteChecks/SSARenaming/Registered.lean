@@ -50,7 +50,7 @@ theorem destructureMaterializedBegin :
         SegmentPoint destructureInput destructureOutput program
           (continuation := CheckedContinuation destructureInput destructureOutput program) p q →
         destructureInput.blockAt p = some block → p.instruction = 0 → p.frame = mainFn →
-        p.resourceExhausted = false → 
+        p.resourceExhausted = false →
         view.StepOutcome q next false →
         ∃ sourceNext, memSem.step destructureInput p sourceNext ∧ sourceNext.resourceExhausted = false ∧
           SegmentPoint destructureInput destructureOutput program
@@ -164,7 +164,7 @@ theorem destructureMaterializedEnd :
         SegmentPoint destructureInput destructureOutput program
           (continuation := CheckedContinuation destructureInput destructureOutput program) p q →
         destructureInput.blockAt p = some block → p.instruction = 3 → p.frame = mainFn →
-        p.resourceExhausted = false → memSem.finite destructureInput p → 
+        p.resourceExhausted = false → memSem.finite destructureInput p →
         view.StepOutcome q next false →
         ∃ sourceNext, memSem.step destructureInput p sourceNext ∧ sourceNext.resourceExhausted = false ∧
           SegmentPoint destructureInput destructureOutput program
