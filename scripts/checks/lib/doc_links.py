@@ -149,7 +149,7 @@ def anchors(text):
     return slugs, ids
 
 
-FRAGMENT_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-([a-z0-9][a-z0-9-]*)\.md$")
+FRAGMENT_NAME = re.compile(r"(\d{4}-\d{2}-\d{2})-([a-z0-9][a-z0-9-]*)\.md")
 
 
 def changelog_fragments(root):
@@ -162,7 +162,7 @@ def changelog_fragments(root):
     for p in sorted(directory.iterdir()) if directory.is_dir() else []:
         if p.name == "README.md" or not p.is_file():
             continue
-        m = FRAGMENT_NAME.match(p.name)
+        m = FRAGMENT_NAME.fullmatch(p.name)  # the whole name: no trailing newline after .md
         if m:
             pending.append((m.group(1), m.group(2), p))
         else:
@@ -211,7 +211,11 @@ def main():
             cache[p] = anchors(text if text is not None else p.read_text(errors="replace"))
         return cache[p]
 
-    failures = [f"{rel}: a fragment is named YYYY-MM-DD-<slug>.md" for rel in misnamed]
+    # Escape the name so a control character in it (a trailing newline) shows in the diagnostic.
+    failures = [
+        f"{str(rel).encode('unicode_escape').decode()}: a fragment is named YYYY-MM-DD-<slug>.md"
+        for rel in misnamed
+    ]
     links, frags = 0, 0
     for path in markdown_files(root):
         rel = path.relative_to(root)

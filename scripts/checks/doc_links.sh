@@ -136,6 +136,13 @@ printf '# Changelog\n' > "$TMP/misnamed/CHANGELOG.md"
 printf 'Notes.\n' > "$TMP/misnamed/changelog.d/notes.md"
 expect misnamed 1 'FAIL changelog.d/notes.md: a fragment is named YYYY-MM-DD-<slug>.md' \
   "a misnamed changelog fragment fails even when no link reaches the changelog"
+# The whole name must match: a newline after .md ends the name in a line-anchored match.
+tree newline
+printf '# Changelog\n' > "$TMP/newline/CHANGELOG.md"
+printf 'Notes.\n' > "$TMP/newline/changelog.d/2099-01-01-control.md
+"
+expect newline 1 'FAIL changelog.d/2099-01-01-control\.md\\n: a fragment is named YYYY-MM-DD-<slug>\.md' \
+  "a fragment name with a trailing newline after .md fails"
 
 echo "=== the repository ==="
 out="$(bounded_run -i /dev/null 60 -- python3 -I "$CHECK" 2>&1)"; rc=$?
