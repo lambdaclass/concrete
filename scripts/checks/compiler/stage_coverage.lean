@@ -7,6 +7,7 @@ open Concrete.Interfaces ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
 -- Independent contracts for the registered edges. In particular the only
 -- permitted hypotheses are production wiring, pass certification and printer trust.
+-- The SSA edge is proved for the reference producer (R-0743 step 6); P_memory_ssa is discharged.
 private def soundEdge (edge : Edge)
     (wiring : ∀ {slice : Slice} {profile : Concrete.Interfaces.Profile},
       Passes slice profile → Prop) : Prop :=
@@ -33,6 +34,8 @@ private def admissionWitness := soundEdge .admission (fun p => p.checkCore = Con
 private def lowerCoreWitness := soundEdge .lowerCore (fun p => p.lowerCore = Concrete.Core.LowerMIR.lowerCore)
 private def lowerUncheckedWitness := soundEdge .lowerUnchecked (fun p => p.lowerUnchecked = Concrete.Core.LowerMIR.lowerUnchecked)
 private def lowerMemoryWitness := soundEdge .lowerMemory (fun p => p.lowerMemory = Concrete.Memory.Validate.lowerMemory)
+private def buildSSAWitness :=
+  soundEdge .buildSSA (fun p => p.buildSSA = Concrete.Memory.ReferenceSSA.buildSSA)
 private def buildBIRWitness := soundEdge .buildBIR (fun p => p.buildBIR = Concrete.BIR.Build.build)
 private def mirWitness : Prop :=
   ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p),
@@ -60,14 +63,6 @@ private def llvmWitness : Prop :=
       P_print (language := sliceLanguage s) bir output) →
     Stage.Sound passes .emit
 
-private def ssaContract {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p) : Prop :=
-  ∀ memory ssa, memory.HandoffWF (language := sliceLanguage s) →
-    (registry passes).buildSSA.run memory = .ok ssa →
-    BehaviorRefinement (Memory.Execution (language := sliceLanguage s))
-      (SSA.Execution (language := sliceLanguage s))
-      (Memory.Execution (language := sliceLanguage s)).result
-      (SSA.Execution (language := sliceLanguage s)).result memory ssa
-
 private def printContract {s : Slice} {t : Concrete.Backend.LCB.Target} {slots stack work : Nat}
     (passes : Passes s ⟨.llvm, t, slots, stack, work⟩) : Prop :=
   ∀ bir output, BIR.WF (language := sliceLanguage s) bir →
@@ -79,7 +74,7 @@ private def expected : List (Name × List Name × Option Name) := [
   (`typing, [``typingWitness], none), (`admission, [``admissionWitness], none),
   (`lowerCore, [``lowerCoreWitness], none), (`lowerUnchecked, [``lowerUncheckedWitness], none),
   (`mirPasses, [``mirWitness], none), (`lowerMemory, [``lowerMemoryWitness], none),
-  (`memoryPasses, [``memoryWitness], none), (`buildSSA, [], some ``ssaContract),
+  (`memoryPasses, [``memoryWitness], none), (`buildSSA, [``buildSSAWitness], none),
   (`ssaPasses, [``ssaWitness], none), (`buildBIR, [``buildBIRWitness], none),
   (`birPasses, [``birWitness], none), (`emit, [``lcbWitness, ``llvmWitness], some ``printContract)
 ]
@@ -139,8 +134,9 @@ private theorem circularElaborator {s : Slice} {p : Concrete.Interfaces.Profile}
     (passes : Passes s p) (h : Stage.Sound passes .elaborator) :
     Stage.Sound passes .elaborator := h
 
-private def falseMemory {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p) : Prop :=
-  False → P_memory_ssa passes
+private def falsePrint {s : Slice} {t : Concrete.Backend.LCB.Target} {slots stack work : Nat}
+    (passes : Passes s ⟨.llvm, t, slots, stack, work⟩) : Prop :=
+  False → P_registered_print passes
 
 #eval show CommandElabM Unit from liftTermElabM do
   let fields := getStructureFields (← getEnv) ``Registry
@@ -149,8 +145,9 @@ private def falseMemory {s : Slice} {p : Concrete.Interfaces.Profile} (passes : 
   let changeEntry := fun field edit => stageCoverage.map fun e =>
     if e.field == field then edit e else e
   let lexer := fun name => changeEntry `lexer (fun e => {e with theoremNames := [name]})
-  let falsePremise := all.map fun p => if p.id == "P_memory_ssa" then
-    {p with stageProposition := some ``falseMemory} else p
+  let falsePremise := all.map fun p => if p.id == "P_print" then
+    {p with stageProposition := some ``falsePrint} else p
+  let unprovedSSA := changeEntry `buildSSA (fun e => {e with theoremNames := []})
   let unknown := changeEntry `buildSSA (fun e => {e with premise := some ("P_" ++ "unknown")})
   let duplicate := stageCoverage ++ stageCoverage.take 1
   let extra := stageCoverage ++ [{field := `planted}]
@@ -162,7 +159,8 @@ private def falseMemory {s : Slice} {p : Concrete.Interfaces.Profile} (passes : 
        (lexer ``circularLexer, all, "lexer: expected exactly one theorem"),
        (changeEntry `elaborator (fun e => {e with theoremNames := [``circularElaborator]}), all,
          "elaborator: expected exactly one theorem"),
-       (stageCoverage, falsePremise, "buildSSA: P_memory_ssa has the wrong proposition"),
+       (stageCoverage, falsePremise, "emit: P_print has the wrong proposition"),
+       (unprovedSSA, all, "buildSSA: wrong number of theorems"),
        (unknown, all, "buildSSA:"),
        (duplicate, all, "lexer: expected exactly one coverage entry"),
        (extra, all, "planted: no such registry field"),

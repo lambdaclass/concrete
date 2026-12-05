@@ -160,15 +160,39 @@ structure PremiseDischarge where
   theoremName : Lean.Name
 
 def discharges : List PremiseDischarge := [
-  ⟨"P_source_core", `Concrete.Premises.P_source_core, `Concrete.registeredSlice0Parsed_refines⟩
+  ⟨"P_source_core", `Concrete.Premises.P_source_core, `Concrete.registeredSlice0Parsed_refines⟩,
+  ⟨"P_memory_ssa", `Concrete.Premises.P_memory_ssa, `Concrete.Premises.registeredMemorySSA_refines⟩
 ]
+
+/-- A theorem composed from registered edge theorems, the proposition it proves, and
+the trust boundaries that remain open beyond its conclusion. -/
+structure ComposedTheorem where
+  id : String
+  proposition : Lean.Name
+  theoremName : Lean.Name
+  scope : String
+  /-- The step between the theorem's conclusion and the artifact a user runs. -/
+  gap : String
+  /-- Catalog premises that stay open between the conclusion and the running image. -/
+  openBeyond : List String
+
+def composed : List ComposedTheorem := [
+  ⟨"slice0_source_to_lcb", `Concrete.Premises.Slice0SourceToLCB,
+    `Concrete.Slice0EndToEnd.registered_refines,
+    "both registered Slice 0 routes, production-wired, on LCB profiles: source safety and behavioral refinement by the emitted LCB output (no premise; Memory exhaustion excluded by the LCB runtime convention)",
+    "no theorem yet relates the registered LCB output to a native image: Concrete.ImageTheorem.ImageCorrect is stated for Stages.compile, and concrete build does not run the registry (R-0743 step 7 / CLI integration)",
+    ["P_lcb_native", "P_lcb_compatibility", "P_lcb_runtime_lowering", "P_assembler", "P_link_inputs",
+      "P_linker", "P_image_decode", "P_loader", "P_rt", "P_trap_site", "P_image_stack", "P_launch",
+      "P_live", "P_stderr_exit", "P_isa", "P_build_orchestration", "P_digest_binding",
+      "P_lean_kernel", "P_lean_compiler", "P_lean_runtime"]⟩
+]
+
+def ComposedTheorem.line (entry : ComposedTheorem) : String :=
+  s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope}; gap: {entry.gap}; open beyond its conclusion: {", ".intercalate entry.openBeyond}"
 
 /-- Open trust boundaries for both Slice 0 build paths and the distributed tool. -/
 def all : List Premise :=
-  [⟨"P_memory_ssa", .implementation, "R-0743 step 6",
-    [.declaration `Concrete.Premises.P_memory_ssa, .declaration `Concrete.Interfaces.BuildsSSA],
-    "the exact successful registered SSA output behaviorally refines its Memory input", some `Concrete.Premises.P_memory_ssa⟩,
-  ⟨"P_print", .implementation, "Continuing LLVM premise",
+  [⟨"P_print", .implementation, "Continuing LLVM premise",
     [.declaration `Concrete.Interfaces.P_print,
       .declaration `Concrete.Premises.P_registered_print,
       .declaration `Concrete.Premises.registered_print_iff_emit],

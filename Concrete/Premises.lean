@@ -19,6 +19,8 @@ import Concrete.Memory.Validate
 import Concrete.BIR.Build
 import Concrete.Backend.ValidateEmit
 import Concrete.SourceCoreRefinement
+import Concrete.Memory.ReferenceSSAStage
+import Concrete.Slice0EndToEnd
 
 namespace Concrete
 
@@ -94,15 +96,55 @@ theorem registered_print_iff_emit {slice : Slice} {target : Backend.LCB.Target}
   · intro h bir output wf run
     exact h bir output wf ((sameRun bir).symm.trans run)
 
-/-- The behavior part of the registered Memory-to-SSA success contract. -/
-def P_memory_ssa {slice : Slice} {profile : Concrete.Interfaces.Profile}
+/-- The behavior part of the registered Memory-to-SSA success contract, on the SSA
+edge wired to the reference producer. -/
+abbrev P_memory_ssa {slice : Slice} {profile : Concrete.Interfaces.Profile}
     (passes : Passes slice profile) : Prop :=
+  passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSA →
   ∀ memory ssa, memory.HandoffWF (language := sliceLanguage slice) →
     (registry passes).buildSSA.run memory = .ok ssa →
     BehaviorRefinement (Interfaces.Memory.Execution (language := sliceLanguage slice))
       (Interfaces.SSA.Execution (language := sliceLanguage slice))
       (Interfaces.Memory.Execution (language := sliceLanguage slice)).result
       (Interfaces.SSA.Execution (language := sliceLanguage slice)).result memory ssa
+
+/-- The reference SSA producer's validation supplies the behavior conjunct of `BuildsSSA`. -/
+theorem registeredMemorySSA_refines {slice : Slice} {profile : Concrete.Interfaces.Profile}
+    (passes : Passes slice profile) :
+    passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSA →
+    ∀ memory ssa, memory.HandoffWF (language := sliceLanguage slice) →
+      (registry passes).buildSSA.run memory = .ok ssa →
+      BehaviorRefinement (Interfaces.Memory.Execution (language := sliceLanguage slice))
+        (Interfaces.SSA.Execution (language := sliceLanguage slice))
+        (Interfaces.Memory.Execution (language := sliceLanguage slice)).result
+        (Interfaces.SSA.Execution (language := sliceLanguage slice)).result memory ssa :=
+  fun producer memory ssa handoff ran =>
+    ((Concrete.Memory.ReferenceSSA.buildSSA_validated passes producer).1 memory ssa handoff ran).2.1.2.2.2.2.2.2
+
+/-- Source safety and behavioral refinement by the emitted LCB output for every
+successful run of either registered Slice 0 route wired to the production stages on an
+LCB profile, with the exact lexer and parser runs that produce the source program. -/
+abbrev Slice0SourceToLCB : Prop :=
+  ∀ {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
+    {input : Source}
+    {output : LCBInput (Concrete.Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork)},
+    (Registry.pipeline (Concrete.Slice0EndToEnd.passes
+      (Concrete.Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork)) route).run input =
+        .ok output →
+    ∃ stream ast tree program,
+      (registry (Concrete.Slice0EndToEnd.passes
+        (Concrete.Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork))).lexer.run input =
+          .ok stream ∧
+      Lexes input stream ∧
+      (registry (Concrete.Slice0EndToEnd.passes
+        (Concrete.Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork))).parser.run stream =
+          .ok ast ∧
+      ParsesWith (sliceParser slice0) stream.parserView ast ∧
+      cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Concrete.Elab.surfaceProgram tree = some program ∧
+      Concrete.Slice0EndToEnd.SourceLCBRefines input.project program output
+
+example : Slice0SourceToLCB := Concrete.Slice0EndToEnd.registered_refines
 
 theorem registeredEligibility_validated {slice : Slice} {profile : Concrete.Interfaces.Profile}
     (passes : Passes slice profile) : (registry passes).eligibility.Validated :=
@@ -158,7 +200,7 @@ def stageCoverage : List StageCoverage := [
   ⟨`mirPasses, [``registeredMirPasses_validated], none⟩,
   ⟨`lowerMemory, [``Concrete.Memory.Validate.lowerMemory_sound], none⟩,
   ⟨`memoryPasses, [``registeredMemoryPasses_validated], none⟩,
-  ⟨`buildSSA, [], some "P_memory_ssa"⟩,
+  ⟨`buildSSA, [``Concrete.Memory.ReferenceSSA.buildSSA_sound], none⟩,
   ⟨`ssaPasses, [``registeredSsaPasses_validated], none⟩,
   ⟨`buildBIR, [``Concrete.BIR.Build.build_registered_sound], none⟩,
   ⟨`birPasses, [``registeredBirPasses_validated], none⟩,
@@ -189,6 +231,12 @@ def theorems : List Lean.Name := [
   ``Concrete.prepareSurface0_refines,
   ``Concrete.registeredSlice0Frontend_refines,
   ``Concrete.registeredSlice0Parsed_refines,
+  ``Concrete.registeredSlice0ParsedAdmitted_refines,
+  ``Concrete.Premises.registeredMemorySSA_refines,
+  -- The composed Slice 0 source-to-LCB theorem and its non-exhaustion bridge.
+  ``Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted,
+  ``Concrete.Slice0EndToEnd.LowersMemory.refines_through,
+  ``Concrete.Slice0EndToEnd.registered_refines,
   ``Concrete.ImageTheorem.ElaborationContract.sound,
   ``Concrete.ImageTheorem.sourceTrap_coreObservation,
   ``ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesLocated,
@@ -380,6 +428,7 @@ def buildRoute : String :=
 def trustedBaseLines : List String :=
   all.map Premise.line ++
     discharges.map (fun entry => s!"premise {entry.id} discharged by {entry.theoremName}") ++
+    composed.map ComposedTheorem.line ++
     [buildRoute, imageObligation] ++ imageDischargeLines imageDischarges
 
 open Lean in

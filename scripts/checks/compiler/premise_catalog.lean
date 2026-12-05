@@ -87,6 +87,88 @@ private def stageDischargeMatches (proposition theoremName : Name) : MetaM Bool 
     let expected ← Meta.mkForallFVars args (contract.value.beta args)
     Meta.withReducible <| Meta.isDefEq proof.type expected
 
+-- The SSA edge discharge: the behavior conjunct of BuildsSSA on the reference producer.
+private def memoryContract : Prop :=
+  ∀ {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile),
+    passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSA →
+    ∀ memory ssa, memory.HandoffWF (language := sliceLanguage slice) →
+      (registry passes).buildSSA.run memory = .ok ssa →
+      BehaviorRefinement (Memory.Execution (language := sliceLanguage slice))
+        (SSA.Execution (language := sliceLanguage slice))
+        (Memory.Execution (language := sliceLanguage slice)).result
+        (SSA.Execution (language := sliceLanguage slice)).result memory ssa
+
+-- The composed Slice 0 theorem, written against an independently assembled production bundle.
+private def checkerPasses (profile : Concrete.Interfaces.Profile) : Passes slice0 profile where
+  lex := Concrete.Lex.lexStream
+  elaborate := Concrete.IntegratedCore.elaborate slice0
+  checkCore := ConcreteSpec.Admission.checkInput
+  lowerCore := Concrete.Core.LowerMIR.lowerCore
+  lowerUnchecked := Concrete.Core.LowerMIR.lowerUnchecked
+  lowerMemory := Concrete.Memory.Validate.lowerMemory
+  buildSSA := Concrete.Memory.ReferenceSSA.buildSSA
+  buildBIR := Concrete.BIR.Build.build
+  emit := Concrete.Backend.ValidateEmit.emit (language := sliceLanguage slice0)
+
+private def stubEmitPasses (profile : Concrete.Interfaces.Profile) : Passes slice0 profile :=
+  { checkerPasses profile with emit := fun _ => .error (.invalidInput ⟨`stub, 1⟩) }
+
+private def sourceToLCBWith (bundle : (profile : Concrete.Interfaces.Profile) → Passes slice0 profile)
+    (post : ∀ {profile : Concrete.Interfaces.Profile}, ConcreteSpec.Core.SourcePathSpan.Project →
+      ConcreteSpec.Surface0.Program → LCBInput profile → Prop) : Prop :=
+  ∀ {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
+    {input : Source} {output : LCBInput ⟨.lcb, target, maxSlots, maxStack, maxWork⟩},
+    (Registry.pipeline (bundle ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) route).run input =
+      .ok output →
+    ∃ stream ast tree program,
+      (registry (bundle ⟨.lcb, target, maxSlots, maxStack, maxWork⟩)).lexer.run input = .ok stream ∧
+      Lexes input stream ∧
+      (registry (bundle ⟨.lcb, target, maxSlots, maxStack, maxWork⟩)).parser.run stream = .ok ast ∧
+      ParsesWith (sliceParser slice0) stream.parserView ast ∧
+      cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Concrete.Elab.surfaceProgram tree = some program ∧
+      post input.project program output
+
+private def lcbRefines {profile : Concrete.Interfaces.Profile}
+    (project : ConcreteSpec.Core.SourcePathSpan.Project) (program : ConcreteSpec.Surface0.Program)
+    (output : LCBInput profile) : Prop :=
+  let src := ConcreteSpec.Slice0Source.Execution
+  let dst := LCBInput.Execution Empty project
+  ProgramSafe src (project, program) ∧
+    BehaviorRefinement src dst src.result dst.result (project, program) output
+
+private def sourceToLCBContract : Prop := sourceToLCBWith checkerPasses lcbRefines
+
+-- Controls: a safety-only conclusion, an added exhaustion premise, and a stubbed emitter.
+private theorem safetyOnlyToLCB :
+    sourceToLCBWith checkerPasses (fun project program _ =>
+      ProgramSafe ConcreteSpec.Slice0Source.Execution (project, program)) := by
+  intro target maxSlots maxStack maxWork route input output ran
+  obtain ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, safe, _⟩ :=
+    Concrete.Slice0EndToEnd.registered_refines route ran
+  exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, safe⟩
+
+private theorem boundedToLCB :
+    ∀ {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat},
+      (∀ memory : Memory (sliceLoweringLanguage slice0) ⟨.lcb, target, maxSlots, maxStack, maxWork⟩,
+        Concrete.Memory.ReferenceSSA.NoMemoryResourceExhaustion memory) →
+      ∀ (route : Route) {input : Source} {output : LCBInput ⟨.lcb, target, maxSlots, maxStack, maxWork⟩},
+      (Registry.pipeline (checkerPasses ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) route).run input =
+        .ok output →
+      ∃ stream ast tree program,
+        (registry (checkerPasses ⟨.lcb, target, maxSlots, maxStack, maxWork⟩)).lexer.run input =
+          .ok stream ∧
+        Lexes input stream ∧
+        (registry (checkerPasses ⟨.lcb, target, maxSlots, maxStack, maxWork⟩)).parser.run stream =
+          .ok ast ∧
+        ParsesWith (sliceParser slice0) stream.parserView ast ∧
+        cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+        Concrete.Elab.surfaceProgram tree = some program ∧ lcbRefines input.project program output :=
+  fun _ route _ _ ran => Concrete.Slice0EndToEnd.registered_refines route ran
+
+private def matchesContract (type contract : Expr) : MetaM Bool :=
+  Meta.withDefault <| Meta.isDefEq type contract
+
 private def commonValidated : List ExternalPremise :=
   [.loader, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding]
 
@@ -117,6 +199,39 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let safetyOnly ← getConstInfo ``sourceSafetyOnly
   if (← liftTermElabM <| matchesIndependentSourceContract safetyOnly.type) then
     throwError "source contract control accepted safety without behavioral refinement"
+  let .defnInfo memory ← getConstInfo ``P_memory_ssa | throwError "expected P_memory_ssa definition"
+  let memoryType ← liftTermElabM <| Meta.forallTelescope memory.type fun args _ =>
+    Meta.mkForallFVars args (memory.value.beta args)
+  unless (← liftTermElabM <| matchesContract memoryType (mkConst ``memoryContract)) do
+    throwError "P_memory_ssa: expected the independent wired Memory-to-SSA refinement contract"
+  unless (← liftTermElabM <| matchesContract (mkConst ``memoryContract) (mkConst ``sourceContract)) == false do
+    throwError "contract control: distinct contracts compared equal"
+  let lcbPremises := (external.filter fun key =>
+      (image key).paths.contains .lcbVerified || (image key).paths.contains .lcbCompatibility).map
+    (fun key => (image key).premise.id) ++ ["P_lean_kernel", "P_lean_compiler", "P_lean_runtime"]
+  unless composed.map (·.id) == ["slice0_source_to_lcb"] do
+    throwError "composed theorem inventory: expected exactly slice0_source_to_lcb"
+  for entry in composed do
+    let some (.defnInfo proposition) := env.find? entry.proposition
+      | throwError "{entry.id}: {entry.proposition} is not a definition"
+    unless (← liftTermElabM <| matchesContract proposition.value (mkConst ``sourceToLCBContract)) do
+      throwError "{entry.id}: expected the independent source-to-LCB contract"
+    unless (← liftTermElabM <| stageDischargeMatches entry.proposition entry.theoremName) do
+      throwError "{entry.id}: {entry.theoremName} does not establish {entry.proposition}"
+    unless entry.openBeyond == lcbPremises do
+      throwError "{entry.id}: open premises must be exactly the catalog's LCB-path and Lean premises"
+    for id in entry.openBeyond do
+      unless all.any (·.id == id) do
+        throwError "{entry.id}: {id} is not an active premise"
+    if entry.gap.isEmpty then
+      throwError "{entry.id}: missing statement of the remaining gap"
+  for control in [``safetyOnlyToLCB, ``boundedToLCB] do
+    let .thmInfo info ← getConstInfo control | throwError "expected control theorem"
+    if (← liftTermElabM <| matchesContract info.type (mkConst ``sourceToLCBContract)) then
+      throwError "source-to-LCB contract accepted control {control}"
+  if (← liftTermElabM <| matchesContract (mkConst ``sourceToLCBContract)
+      (mkApp2 (mkConst ``sourceToLCBWith) (mkConst ``stubEmitPasses) (mkConst ``lcbRefines))) then
+    throwError "source-to-LCB contract accepted a stubbed emitter bundle"
   for entry in discharges do
     unless (← liftTermElabM <| stageDischargeMatches entry.proposition entry.theoremName) do
       throwError "{entry.id}: {entry.theoremName} does not establish {entry.proposition}"
@@ -172,5 +287,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
         if short != p.id then IO.println s!"active {short}"
   for entry in discharges do
     IO.println s!"discharged {entry.id}"
+  for entry in composed do
+    IO.println s!"composed {entry.id}"
   for id in retiredIds do
     IO.println s!"retired {id}"

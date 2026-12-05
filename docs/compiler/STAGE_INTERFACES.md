@@ -512,7 +512,6 @@ a resource-exhausted outcome. The strict composition requires the
 
 | Premise | Trust class | Lean boundary | Statement | Retired by | Image-validated receipt |
 |---|---|---|---|---|---|
-| `P_memory_ssa` | implementation | Concrete.Premises.P_memory_ssa; Concrete.Interfaces.BuildsSSA | the exact successful registered SSA output behaviorally refines its Memory input | R-0743 step 6 | — |
 | `P_print` | implementation | Concrete.Interfaces.P_print; Concrete.Premises.P_registered_print; Concrete.Premises.registered_print_iff_emit | for ProgramSafe BIR, the opaque llvmBehaviors on LLVMInput.packageBytes (both modules with profile target headers) match terminating observations and divergent traces and exclude wrong behavior | Continuing LLVM premise | — |
 | `P_print_scalar` | implementation | Concrete.ImageTheorem.LLVMPremises.printer | on the checked BIR.WF scalar build, Driver.Launcher.renderedBytes (component then launcher) is well formed in the supplied LLVM model and Refines BIR, including safety of every finite initial segment of the run and maximal refinement | Continuing LLVM premise | not needed for the checked final-image claim |
 | `P_toolchain[llvm]` | toolchain | Concrete.ImageTheorem.LLVMPremises.toolchain | compiling both LLVM inputs preserves behavior in their ordered object pair | Continuing LLVM premise | not needed for the checked final-image claim |
