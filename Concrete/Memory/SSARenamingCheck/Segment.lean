@@ -1,5 +1,5 @@
 import Concrete.Memory.SSARenamingCheck.Ordinary
-import Concrete.Memory.ReferenceSSARegisterTotal
+import Concrete.Memory.ReferenceSSALowering
 import Concrete.Memory.SSAStaticCheck
 
 namespace Concrete.Memory.SSARenamingCheck
@@ -562,19 +562,6 @@ structure CheckedSegment (memory : EarlyMem slice profile) (ssa : EarlySSA slice
     SegmentRenames memory ssa fn source 0 (witness.toRenamingWitness.entryRho source)
       sourceBlock.body head [] head.body origins exit.env.rho exit.target consumed suffix ∧
     (∀ idx inst, sourceBlock.body[idx]? = some inst → InstructionEvidence memory ssa fn source idx inst)
-
-/-- Extract the static and store-backed facts at a fetched source point. -/
-theorem CheckedSegment.instruction {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}
-    {fn source witness sourceGraph sourceBlock idx inst}
-    (checked : CheckedSegment memory ssa fn source witness)
-    (graphAt : memory.graphAt fn = some sourceGraph)
-    (blockAt : sourceGraph.blocks.find? (·.id == source) = some sourceBlock)
-    (fetched : sourceBlock.body[idx]? = some inst) :
-    InstructionEvidence memory ssa fn source idx inst := by
-  obtain ⟨_, block, _, _, _, _, _, graphFound, blockFound, _, _, _, _, _, _, _, instructions⟩ := checked.stored
-  cases Option.some.inj (graphAt.symm.trans graphFound)
-  cases Option.some.inj (blockAt.symm.trans blockFound)
-  exact instructions idx inst fetched
 
 private def discharged (check : OperationCheck) : Bool :=
   check.disposition != .residual

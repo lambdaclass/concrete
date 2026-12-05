@@ -29,11 +29,6 @@ def erase (env : CheckEnv slice) (root : PlaceId) : CheckEnv slice :=
 def insert (env : CheckEnv slice) (root : PlaceId) (value : TypedRead slice) : CheckEnv slice :=
   ⟨(root, value) :: (env.erase root).bindings⟩
 
-@[simp] theorem rho_empty : (empty : CheckEnv slice).rho = fun _ => none := rfl
-
-@[simp] theorem rho_lookup (env : CheckEnv slice) (root : PlaceId) :
-    env.rho root = env.lookup root := rfl
-
 private theorem lookup_erase_eq (bindings : AList PlaceId (TypedRead slice)) (root : PlaceId) :
     AList.lookup (AList.erase bindings root) root = none := by
   induction bindings with

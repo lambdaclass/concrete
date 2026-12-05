@@ -668,35 +668,6 @@ private theorem matching_sound {m : Mem slice profile} {s : Reg slice profile}
     rw [kind] at proof
     exact ⟨_, entryOcc.trans same ▸ locate src entry inside, entryOcc.trans same ▸ proof⟩
 
-/-- Every returned certificate is injective, valid, and covers the required adds. -/
-theorem addPairs_sound {m : Mem slice profile} {s : Reg slice profile}
-    {pairs : List (Occurrence × Occurrence)} (accepted : addPairs m s = some pairs) :
-    ResidualAddsMatch (language := sliceLanguage slice) m s := by
-  unfold addPairs at accepted
-  cases hs : (instructionRows m.functions).attach.filterMapM sourceEntry with
-  | none => simp [hs] at accepted
-  | some sources =>
-    cases ht : (instructionRows s.functions).attach.filterMapM targetEntry with
-    | none => simp [hs, ht] at accepted
-    | some targets =>
-      cases hm : Id.run (matchAllWith (pure ()) eligible (fun a b => pure ⟨eligible a b, rfl⟩) (reserveResidualFirst sources) targets) with
-      | none => simp [hs, ht, hm] at accepted
-      | some paired =>
-        simp only [hs, ht, Option.bind_some, bind] at accepted
-        rw [hm] at accepted
-        simp only [Option.bind_some] at accepted
-        split at accepted
-        next unique =>
-          exact matching_sound hs ht
-            ⟨fun _ member => by rw [paired.property.1]; exact mem_reserveResidualFirst member,
-              fun _ member => paired.property.2.1.mem_iff.mp member, paired.property.2.2⟩ unique
-        next => contradiction
-
-theorem checkAdds_sound {m : Mem slice profile} {s : Reg slice profile}
-    (checked : checkAdds m s = true) : ResidualAddsMatch (language := sliceLanguage slice) m s := by
-  obtain ⟨_, certificate⟩ := Option.isSome_iff_exists.mp checked
-  exact addPairs_sound certificate
-
 private def orderSources (site : Occurrence) (src : List (SourceEntry m)) :
     CheckM { ordered // ordered = reserveResidualFirst src } := do
   let first ← meteredFilter site (·.priority == 0) (fun _ => pure ⟨_, rfl⟩) src
@@ -805,10 +776,6 @@ def checkAddsMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occ
 def checkOrigins (m : Mem slice profile) (s : Reg slice profile) : Bool :=
   s.origins.all (fun origin => decide (origin ∈ m.origins)) &&
     m.origins.all (fun origin => decide (origin ∈ s.origins))
-
-theorem checkOrigins_iff (m : Mem slice profile) (s : Reg slice profile) :
-    checkOrigins m s = true ↔ PreservesOrigins m.origins s.origins := by
-  simp [checkOrigins, PreservesOrigins]
 
 private def originRows {I P T : Type} (site : Occurrence)
     (functions : AList FnId (LocalTypes EarlyTy × CFG P I T))
@@ -1024,31 +991,6 @@ def checkFrameCompat (m : Mem slice profile) (s : Reg slice profile) (fn : FnId)
           ((AList.lookup m.mutableLocals fn).getD []).contains root)
     else true
 
-theorem checkFrameCompat_sound {m : Mem slice profile} {s : Reg slice profile} {fn : FnId}
-    (header : checkHeader m s = true) (checked : checkFrameCompat m s fn = true) :
-    FrameCompat (language := sliceLanguage slice) m s fn := by
-  have facts root ty (declared : m.rootType fn root = some ty)
-      (materialized : m.classAt fn root = some .materialized) :
-      let view := (s.regView (language := sliceLanguage slice)).metaView
-      view.rootType fn root = some ty ∧ view.classAt fn root = some .materialized ∧
-        ((AList.lookup view.mutableLocals fn).getD []).contains root =
-          ((AList.lookup m.mutableLocals fn).getD []).contains root := by
-    have member : (root, ty) ∈ ((AList.lookup m.functions fn).map Prod.fst).getD [] := by
-      unfold Memory.rootType at declared
-      cases h : AList.lookup m.functions fn with
-      | none => simp [h] at declared
-      | some row =>
-        simp only [h] at declared
-        exact AList.lookup_mem declared
-    have row := List.all_eq_true.mp checked (root, ty) member
-    simpa [materialized, declared, and_assoc] using row
-  refine ⟨fun p ty d c => (facts p ty d c).1, fun p ty d c => (facts p ty d c).2.1, ?_,
-    fun p ty d c => (facts p ty d c).2.2⟩
-  intro p
-  unfold Memory.layoutAt
-  change (AList.lookup s.layouts fn >>= fun table => AList.lookup table p) = _
-  rw [(checkHeader_iff m s).mp header |>.2.2.1]
-
 private theorem lookup_fold_registers (fn : FnId) (root : PlaceId) :
     ∀ (rows : AList FnId (List PlaceId)) (table : AList FnId (List PlaceId)),
       (∀ regs, (fn, regs) ∈ rows → root ∉ regs) →
@@ -1191,17 +1133,6 @@ theorem StaticFacts.buildsSSAWith {m : Mem slice profile} {s : Reg slice profile
     BuildsSSAWith (language := sliceLanguage slice) m s post :=
   ⟨facts.header.1, facts.header.2.1, facts.header.2.2.1, facts.header.2.2.2,
     facts.origins, facts.adds, proved⟩
-
-theorem checkStatic_sound {m : Mem slice profile} {s : Reg slice profile}
-    (checked : checkStatic m s = true) (adds : checkAdds m s = true) : StaticFacts m s := by
-  simp only [checkStatic, checkStaticBody, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at checked
-  obtain ⟨header, ⟨⟨⟨origins, defined⟩, compat⟩, mutable⟩⟩ := checked
-  refine ⟨(checkHeader_iff m s).mp header, (checkOrigins_iff m s).mp origins,
-    (checkDefined_iff m s).mp defined, ?_, mutable, checkAdds_sound adds⟩
-  intro fn present
-  cases found : AList.lookup m.functions fn with
-  | none => simp [Memory.graphAt, found] at present
-  | some row => exact checkFrameCompat_sound header (compat (fn, row) (AList.lookup_mem found))
 
 #guard_msgs (drop info) in #print axioms addPairs.eq_1
 #guard_msgs (drop info) in #print axioms checkAdds.eq_1

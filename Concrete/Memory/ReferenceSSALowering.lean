@@ -26,13 +26,6 @@ def Env.afterRead {slice : Slice} (env : Env slice) {ty : EarlyTy}
   | .move place => if place.storage = .virtual then env.erase place.logical.root else env
   | _ => env
 
-@[simp] theorem Env.erase_self {slice : Slice} (env : Env slice) (root : PlaceId) :
-    env.erase root root = none := by simp [Env.erase]
-
-theorem Env.erase_other {slice : Slice} (env : Env slice) {root key : PlaceId}
-    (different : key ≠ root) : env.erase root key = env key := by
-  simp [Env.erase, different]
-
 abbrev EarlySSA (slice : Slice) (profile : Profile) := SSA (EarlyLowering slice) profile
 abbrev EarlySSABlock (slice : Slice) := SSABlock (EarlyLowering slice)
 abbrev EarlySSAGraph (slice : Slice) := SSAGraph (EarlyLowering slice)
@@ -66,6 +59,12 @@ def allocFreshParams (types : List EarlyTy) (nextReg : Nat) :
   | ty :: rest =>
     let (tail, next') := allocFreshParams rest (nextReg + 1)
     (⟨ty, ⟨nextReg⟩⟩ :: tail, next')
+
+theorem allocFreshParams_types (types : List EarlyTy) (next : Nat) :
+    (allocFreshParams types next).1.map Sigma.fst = types := by
+  induction types generalizing next with
+  | nil => rfl
+  | cons ty rest ih => simp [allocFreshParams, ih]
 
 theorem allocatedParams_eq (types : List EarlyTy) (next : Nat) :
     SSARenamingCheck.allocatedParams types next = allocFreshParams types next := by

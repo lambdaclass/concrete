@@ -16,29 +16,6 @@ private theorem buildSSAImage_of_result {slice : Slice} {profile : Profile}
   · exact ran
   · exact (ordinary ran.symm).elim
 
-/-- A registered resource refusal comes from exhausting the checker fuel. -/
-theorem buildSSA_resource {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
-    {bound : ResourceRefusal} (refused : buildSSA memory = .error (.resource bound)) :
-    bound.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧ bound.limit = profile.maxSSAWork ∧ bound.limit < bound.measured := by
-  have refused := buildSSAImage_of_result refused (by intro impossible; cases impossible)
-  unfold buildSSAImage at refused
-  by_cases policy : memory.SSAResidualChecksSupported
-  · by_cases live : SSALifetimes.check memory
-    · simp only [bind, Except.bind, preflightResidualChecks, policy, preflightLifetimes, live, ↓reduceIte] at refused
-      cases lowered : Register.lowerFunctions memory.storage memory.functions with
-      | error => simp [lowered, Except.mapError] at refused
-      | ok functions =>
-        cases formed : Concrete.SSA.checkHandoff (language := EarlyLang slice)
-            (Register.candidate memory functions) with
-        | false => simp [lowered, formed, Except.mapError, throw, throwThe, MonadExceptOf.throw] at refused
-        | true =>
-          cases checked : checkProducerRenaming memory (Register.candidate memory functions) with
-          | ok => simp [lowered, formed, checked, Except.mapError, pure, Except.pure] at refused
-          | error failure =>
-            exact failure.resource_spec (by simpa [lowered, formed, checked, Except.mapError] using refused)
-    · simp [preflightResidualChecks, policy, preflightLifetimes, live, lifetimeRefusal, bind, Except.bind] at refused
-  · simp [preflightResidualChecks, policy, residualCheckRefusal, bind, Except.bind] at refused
-
 /-- The lowerer determines the payload of any accepted producer run. This lets
 a closed acceptance check use the Boolean verdict while payload observations
 reduce only the lowerer. -/

@@ -12,7 +12,6 @@ variable {slice : Slice} {profile : Profile}
 private abbrev SourceRead (slice : Slice) := MemoryRead EarlyTy (EarlyLowering slice).literal
 
 private abbrev Slots := List (PlaceId × EarlyTy)
-private abbrev Params := List (Sigma (SSAValue EarlyTy))
 private abbrev Destinations := List (Sigma (Place EarlyTy))
 
 private structure CheckedParams (env : CheckEnv slice) (params : List (Sigma (MemoryPlace EarlyTy)))

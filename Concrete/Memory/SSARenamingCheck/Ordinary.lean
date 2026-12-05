@@ -315,13 +315,6 @@ private def checkOperation (memory : EarlyMem slice profile) (site : Occurrence)
         exact .operation ordinary inputs.renamed checked.renamed⟩
   | _ => reject ⟨``InstRenames.operation, 1⟩ site
 
-instance {a b : EarlyTy} (left : SSADest EarlyTy a) (right : SSADest EarlyTy b) :
-    Decidable (left.Disjoint right) :=
-  match left, right with
-  | .reg l, .reg r => inferInstanceAs (Decidable (l.id ≠ r.id))
-  | .place l, .place r => inferInstanceAs (Decidable (placesDisjoint l r))
-  | .reg _, .place _ | .place _, .reg _ => isTrue trivial
-
 structure CheckedAdd (slice : Slice) (origin : Origin) (t : IntTy)
     (lhs rhs : SSARead EarlyTy (EarlyLowering slice).literal ((EarlyLowering slice).intTy t))
     (body : Body slice) where

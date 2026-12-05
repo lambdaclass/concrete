@@ -225,18 +225,4 @@ def CheckFailure.toStageFailure (failure : CheckFailure) (profile : Profile) : S
     .resource ⟨⟨``Profile.maxSSAWork, 1⟩, profile.maxSSAWork + 1, profile.maxSSAWork⟩
   else .validationFailed failure.rule .program
 
-theorem CheckFailure.resource_spec {failure : CheckFailure} {profile : Profile} {bound : ResourceRefusal}
-    (refused : failure.toStageFailure profile = .resource bound) :
-    bound.rule = ⟨``Profile.maxSSAWork, 1⟩ ∧ bound.limit = profile.maxSSAWork ∧ bound.limit < bound.measured := by
-  unfold CheckFailure.toStageFailure at refused
-  split at refused
-  · cases refused
-    exact ⟨rfl, rfl, Nat.lt_succ_self _⟩
-  · cases refused
-
-theorem checkRenaming_sound {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}
-    {witness result} (_checked : checkRenaming memory ssa witness = .ok result) :
-    Nonempty (CheckedRenaming memory ssa witness) :=
-  ⟨result.1⟩
-
 end Concrete.Memory.SSARenamingCheck

@@ -501,9 +501,10 @@ current source grammar cannot produce.
 - **(b), lowering and SSA.** The Core and Memory producers establish their
   registered handoffs. The reference SSA builder preserves the designated
   entry and project-bound origins and excludes invalid terminators.
-  The remaining SSA obligation is behavioral refinement on safe inputs,
-  including whole-root loan exclusion for owner writes and for owner
-  copies under a mutable loan.
+  For Slice 0, `ssaRenaming_refines` proves behavior refinement from a
+  safe Memory input on the checked compiler output. Whole-root loan
+  exclusion remains a proof obligation when later slices add loans.
+  [Renaming proof](../../Concrete/Memory/SSARenamingSim/Program.lean)
 - **(a), BIR formation and LCB emission.** Accept well-formed SSA within
   the frame-slot budget, including a one-block self-loop with zero frame
   slots, and preserve its entry graph. Establish unique BIR function IDs,

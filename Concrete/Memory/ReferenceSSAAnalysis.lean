@@ -40,31 +40,6 @@ theorem hasResidualOverflow_eq_true_iff (checks : List OperationCheck) :
   · rintro ⟨c, hc, hd, ht⟩
     exact ⟨c, hc, by simp [hd, ht]⟩
 
-/-- Boolean test matching `MemoryInst.HasResidualAdd`. -/
-def hasResidualAddBool {slice : Slice} : MemoryInst (EarlyLowering slice) → Bool
-  | @MemoryInst.op _ _ (.arithmetic (.plain .add)) _ _ _ _ _ checks _ =>
-    hasResidualOverflow checks
-  | _ => false
-
-theorem hasResidualAddBool_eq_true_iff {slice : Slice} (inst : MemoryInst (EarlyLowering slice)) :
-    hasResidualAddBool inst = true ↔ inst.HasResidualAdd := by
-  cases inst with
-  | @op opcode _ _ _ _ _ checks _ =>
-    cases opcode with
-    | read => simp [hasResidualAddBool, MemoryInst.HasResidualAdd]
-    | named _ => simp [hasResidualAddBool, MemoryInst.HasResidualAdd]
-    | arithmetic mop =>
-      cases mop with
-      | wrapping _ => simp [hasResidualAddBool, MemoryInst.HasResidualAdd]
-      | saturating _ => simp [hasResidualAddBool, MemoryInst.HasResidualAdd]
-      | plain aop =>
-        cases aop with
-        | add => exact hasResidualOverflow_eq_true_iff checks
-        | sub | mul | div | rem | shl | shr => simp [hasResidualAddBool, MemoryInst.HasResidualAdd]
-  | bind _ _ | assign _ _ | addWithOverflow _ _ _ _ _ | beginLifetime _ | endLifetime _
-  | destructure _ _ | call _ _ _ _ =>
-    simp [hasResidualAddBool, MemoryInst.HasResidualAdd]
-
 /-- Classify residual checks by the opcode and operand signature. The malformed branch covers off-domain operation signatures. -/
 inductive ResidualPlainAddView (slice : Slice) :
     MemoryInst (EarlyLowering slice) → Type where
@@ -136,19 +111,6 @@ def classifyResidualAdd {slice : Slice} :
   | .endLifetime .. => .other (by intro h; exact h)
   | .destructure .. => .other (by intro h; exact h)
   | .call .. => .other (by intro h; exact h)
-
-theorem classifyResidualAdd_plain {slice : Slice}
-    {t : IntTy} {dst : MemoryPlace EarlyTy ((EarlyLowering slice).intTy t)}
-    {l r : MemoryRead EarlyTy (EarlyLowering slice).literal ((EarlyLowering slice).intTy t)}
-    {op checks addresses}
-    (active : ∃ c ∈ checks, c.disposition = .residual ∧ c.trap = .overflow) :
-    classifyResidualAdd (.op dst op (.cons l (.cons r .nil)) checks addresses) =
-      .residual t dst l r op checks addresses active := by
-  have residual := (hasResidualOverflow_eq_true_iff checks).mpr active
-  unfold classifyResidualAdd classifyPlainAdd
-  dsimp only
-  rw [dite_eq_left residual]
-  cases t <;> with_unfolding_all rfl
 
 def virtualParamsOf (params : List (Sigma (MemoryPlace EarlyTy))) :
     List (PlaceId × EarlyTy) :=

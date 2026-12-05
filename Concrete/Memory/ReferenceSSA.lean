@@ -12,23 +12,12 @@ def preflightResidualChecks {slice : Slice} {profile : Profile}
     (memory : EarlyMem slice profile) : Except StageFailure Unit :=
   if memory.SSAResidualChecksSupported then .ok () else .error residualCheckRefusal
 
-theorem preflightResidualChecks_refuses_iff {slice : Slice} {profile : Profile}
-    (memory : EarlyMem slice profile) :
-    preflightResidualChecks memory = .error residualCheckRefusal ↔
-      memory.SSAResidualChecksSupported = false := by
-  cases h : memory.SSAResidualChecksSupported <;> simp [preflightResidualChecks, h]
-
 def lifetimeRefusal : StageFailure :=
   .validationFailed ⟨``SSALifetimes.check, 1⟩ .program
 
 def preflightLifetimes {slice : Slice} {profile : Profile}
     (memory : EarlyMem slice profile) : Except StageFailure Unit :=
   if SSALifetimes.check memory then .ok () else .error lifetimeRefusal
-
-theorem preflightLifetimes_refuses_iff {slice : Slice} {profile : Profile}
-    (memory : EarlyMem slice profile) :
-    preflightLifetimes memory = .error lifetimeRefusal ↔ SSALifetimes.check memory = false := by
-  cases verdict : SSALifetimes.check memory <;> simp [preflightLifetimes, verdict]
 
 def staticRefusal : StageFailure :=
   .validationFailed ⟨``SSAStaticCheck.checkStatic, 1⟩ .program

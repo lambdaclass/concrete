@@ -688,8 +688,6 @@ instance : Monad WorkPlan where
 theorem spec_bind (first : WorkPlan α) (next : α → WorkPlan β) :
     ((first >>= next).spec ()) = (next (first.spec ())).spec () := rfl
 
-theorem spec_pure (value : α) : ((pure value : WorkPlan α).spec ()) = value := rfl
-
 def observe {expected : Option α}
     (plan : WorkPlan { result : Option α // result = expected }) :
     OptionT WorkPlan { result : α // expected = some result } :=
