@@ -733,6 +733,86 @@ theorem TermRenames.valueReturn {slice : Slice} {profile : Profile}
     exact ⟨returnedEnv, ⟨srcFrame.symm ▸ related, srcFrame.symm ▸ covers, srcFrame.symm ▸ bound,
       stacked.handoff, srcCallers.symm ▸ dstCallers.symm ▸ tail⟩⟩
 
+/-- A checked void return retires the active frame, including register
+lifetimes introduced by the callee, then resumes the saved caller. -/
+theorem TermRenames.voidReturn {slice : Slice} {profile : Profile}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn locals graph witness before suffix sourceBlock}
+    {parent : ReferenceSSA.Register.EarlySSABlock slice}
+    {p q next : MemoryRegisters (sliceLanguage slice) profile} {mode}
+    (rename : TermRenames source fn sourceBlock graph witness before suffix (.ret none) parent.ending)
+    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (targetFetch : graph.blocks.find? (·.id == q.block) = some parent)
+    (pc : q.instruction = parent.body.length - suffix.length)
+    (frame : q.frame = fn)
+    (stacked : StackedInstructionPoint source ssa before p q)
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (step : source.Return none p next mode) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    mode = false ∧ ∃ targetNext, view.StepOutcome q targetNext false ∧
+      ∃ after, StackedInstructionPoint source ssa after next targetNext := by
+  dsimp only
+  have shape : parent.ending = .ret none ∧ suffix = [] := by
+    cases ending : parent.ending with
+    | ret operand =>
+      cases operand with
+      | none =>
+        rw [ending] at rename
+        exact ⟨rfl, rename⟩
+      | some _ =>
+        rw [ending] at rename
+        cases rename
+    | jump _ | branch _ _ _ | trap _ _ | invalid =>
+      rw [ending] at rename
+      cases rename
+  obtain ⟨ending, rfl⟩ := shape
+  obtain ⟨caller, rest, values, ps, endedP, callers, evaluated, released, types, wrote⟩ := step
+  change some ([], p) = some (values, ps) at evaluated
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj evaluated)
+  have noDest : caller.destination = none := by
+    cases h : caller.destination with
+    | none => rfl
+    | some row => simp [h] at types
+  have sourceWrites : source.ParamOutcome [] [] (Memory.ReturnAt.resume caller rest endedP) next mode :=
+    (congrArg (fun dest => source.ParamOutcome dest.toList [] (Memory.ReturnAt.resume caller rest endedP) next mode) noDest).mp wrote
+  obtain ⟨_, rfl⟩ := Memory.ParamOutcome.empty sourceWrites
+  obtain ⟨targetCaller, targetRest, targetCallers, saved⟩ :=
+    CallStack.targetCaller (callers ▸ stacked.callers)
+  have pFrame := stacked.active.frame.trans frame
+  have vacant : LinearRegisterCoverage ssa.regView.metaView (SSA.baseOf (language := sliceLanguage slice) ssa fn) q :=
+    pFrame ▸ stacked.coverage
+  obtain ⟨endedQ, cleanup⟩ := stacked.callers.targetCleanup stacked.active.toInstructionBacking
+    stacked.handoff (reachable_residentHandles reached) (frame.symm ▸ lookup) (frame ▸ vacant) released
+  obtain ⟨callerEnv, after, dest, destination, destEq, resumed, resumedCoverage, resumedDeclared, ready, stored, tail⟩ :=
+    saved.resumeAfterCleanup stacked.active.toInstructionBacking released cleanup stacked.handoff
+      (reachable_residentHandles reached) callers targetCallers
+  obtain ⟨targetNext, write, committed⟩ := writeRenamedReturn (ssa := ssa)
+    (p := Memory.ReturnAt.resume caller rest endedP) destination stacked.handoff resumed
+    resumedCoverage resumedDeclared ready stored wrote
+  have sameTypes : [] = targetCaller.destination.toList.map Sigma.fst := by
+    refine types.trans ?_
+    rw [destEq]
+    exact callDestinationTypes destination
+  let view := ssa.regView (language := sliceLanguage slice)
+  have raw : view.metaView.Return none q targetNext false :=
+    ⟨targetCaller, targetRest, [], q, endedQ, targetCallers, rfl, cleanup, sameTypes, destEq.symm ▸ write⟩
+  obtain ⟨body, header⟩ := registerBlock (ssa := ssa) (q := q) (frame.symm ▸ lookup) targetFetch
+  refine ⟨rfl, targetNext, (viewOutcome (rv := view) body header).mpr ?_, ?_⟩
+  · have length : q.instruction = parent.body.length := by simpa using pc
+    split
+    · rename_i op fetched
+      have inside := (List.getElem?_eq_some_iff.mp fetched).1
+      rw [List.length_map, length] at inside
+      exact (Nat.lt_irrefl _ inside).elim
+    · refine ⟨length.trans (List.length_map ..).symm, ?_⟩
+      change view.metaView.ControlStep q targetNext
+        (lowerSSATerm (graphBase (language := sliceLanguage slice) locals graph) parent.ending) false
+      with_unfolding_all rw [ending]
+      exact raw
+  · obtain ⟨srcFrame, srcCallers, dstCallers, related, covers, bound⟩ := committed rfl
+    exact ⟨after, ⟨srcFrame.symm ▸ related, srcFrame.symm ▸ covers, srcFrame.symm ▸ bound,
+      stacked.handoff, srcCallers.symm ▸ dstCallers.symm ▸ tail⟩⟩
+
 def restoredCaller {language : CoreLanguage} {profile : Profile}
     (state : MemoryRegisters language profile) : MemoryRegisters language profile :=
   {state.advance with resourceExhausted := false}
