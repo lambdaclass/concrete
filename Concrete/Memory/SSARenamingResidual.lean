@@ -1596,53 +1596,6 @@ theorem OperandLoadRun.callers
     have position := paramOutcomePoint writes
     exact (ih _ _ first tail).trans (position.2.2.2.1.trans (Memory.readValue_frame targetEval).callers)
 
-/-- Derive the local simulation premises of an ordinary checked add from
-its decoded operand prefix and the source-authorized pair of writes. -/
-theorem OverflowState.ofLoadPrefix {slice : Slice}
-    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block addIdx origin t dst flag lhs rhs dst' flag' lhs' rhs' related lhsSite rhsSite}
-    {p q loadStart next : SliceState slice profile}
-    {before middle afterReads afterSum after : ReferenceSSA.Register.Env slice}
-    {leftLoads rightLoads : ReferenceSSA.Register.Body slice}
-    (built : ReferenceSSA.buildSSA source = .ok ssa)
-    (prefixLoads : StoredLoadPrefix ssa fn block addIdx (leftLoads ++ rightLoads)
-      (.located origin (.addWithOverflow t dst' flag' lhs' rhs')))
-    (initial : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
-      (SSA.baseOf (language := sliceLanguage slice) ssa fn) before p loadStart)
-    (left : ReadRenames (language := sliceLanguage slice) lhsSite before lhs leftLoads lhs' middle)
-    (right : ReadRenames (language := sliceLanguage slice) rhsSite middle rhs rightLoads rhs' afterReads)
-    (sumRename : DestRenames (language := sliceLanguage slice) afterReads dst dst' afterSum)
-    (flagRename : DestRenames (language := sliceLanguage slice) afterSum flag flag' after)
-    (run : OperandLoadRun source ssa fn block (leftLoads ++ rightLoads) addIdx
-      0 [(⟨_, lhs⟩, operandLoadIndex 0 leftLoads), (⟨_, rhs⟩, operandLoadIndex leftLoads.length rightLoads)]
-      p loadStart q)
-    (fresh : ReferenceSSA.Register.Env.AvoidsDefs before
-      ((leftLoads ++ rightLoads) ++ [.located origin (.addWithOverflow t dst' flag' lhs' rhs')]))
-    (sourceStep : source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs))
-    (finish : let target := (ssa.regView (language := sliceLanguage slice)).metaView
-      let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-      ∀ ps sum mid overflow stored qs qm qf qn,
-        source.Writes ps dst sum mid → source.Writes mid flag overflow stored →
-        target.Writes qs (decodeDest base dst') sum qm →
-        target.Writes qf (decodeDest base flag') overflow qn → related stored.advance qn.advance) :
-    OverflowState source (ssa.regView (language := sliceLanguage slice)).metaView
-      (SSA.baseOf (language := sliceLanguage slice) ssa fn) p q t dst flag lhs rhs dst' flag' lhs' rhs' related := by
-  obtain ⟨lv, pt, rv, ps, first, second, agreeLeft, agreeRight, backing, qFrame⟩ :=
-    prefixLoads.twoOperands (ReferenceSSA.buildSSA_wf built) left right rfl initial fresh run
-  refine OverflowState.ofPreparedOperands ?_ sumRename flagRename ?_ ?_ sourceStep finish
-  · intro l a r b hl hr
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (first.symm.trans hl))
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (second.symm.trans hr))
-    exact ⟨agreeLeft, agreeRight, backing.toInstructionBacking⟩
-  · intro reg eq
-    subst dst'
-    rw [qFrame]
-    exact prefixLoads.registerClass (by simp [opDefs, destDefs])
-  · intro reg eq
-    subst flag'
-    rw [qFrame]
-    exact prefixLoads.registerClass (by simp [opDefs, destDefs])
-
 theorem scalarRegisterRead_state {slice : Slice} {target : Memory (sliceLoweringLanguage slice) profile}
     {base q next value t}
     {operand : SSARead EarlyTy (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t)}

@@ -8,6 +8,229 @@ import Concrete.Memory.SSARenamingSim.Destructure
 import Concrete.Memory.SSARenamingSim.Program
 import ConcreteChecks.SSARenaming.Residual
 
+namespace Concrete.Memory.SSARenaming
+
+open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete.Contracts (Steps)
+open SSARenamingCheck ReferenceSSA
+
+private theorem transferLoadInterval {slice : Slice}
+    (prelude loads ops tail : List (SSAOp (sliceLoweringLanguage slice))) :
+    ResidualLoadInterval (prelude ++ (loads ++ ops) ++ tail) loads (prelude.length + loads.length) := by
+  rw [List.append_assoc prelude, List.append_assoc loads, ← List.append_assoc prelude]
+  exact residualLoadInterval_split prelude loads (ops ++ tail)
+
+private theorem StoredInstRenaming.transferInterval {slice : Slice} {profile : Profile}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx origin bind ty} {dst : MemoryPlace EarlyTy ty} {read}
+    (stored : StoredInstRenaming source ssa fn block idx
+      ⟨origin, transferInstruction bind dst read⟩) :
+    ∃ before afterRead after loads operand ops origins targetBlock start,
+      ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 0)
+        before read loads operand afterRead ∧
+      TransferDestRenames (language := sliceLanguage slice) afterRead origin dst operand ops origins after ∧
+      StoredLoadInterval ssa fn targetBlock (start + loads.length) loads ∧
+      (∀ op, ops = [op] → StoredLoadPrefix ssa fn targetBlock (start + loads.length) loads op) ∧
+      ReferenceSSA.Register.Env.AvoidsDefs before (loads ++ ops) := by
+  obtain ⟨locals, graph, image, prelude, _, tail, origins, before, after, lookup, found, body, rename, fresh⟩ := stored
+  cases bind <;> cases rename
+  all_goals
+    rename_i middle loads ops operand readRename destRename
+    refine ⟨before, middle, after, loads, operand, ops, origins, image.id, prelude.length,
+      readRename, destRename, ?_, ?_, fresh⟩
+    · exact ⟨locals, graph, image, lookup, found,
+        body.symm ▸ transferLoadInterval (slice := slice) prelude loads ops tail⟩
+    · intro op singleton
+      subst ops
+      exact StoredLoadPrefix.ofBody lookup found body
+
+private theorem TransferDestRenames.shape
+    {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {before after : Rho language.operands.Ty lang.literal}
+    {origin ty} {dst : MemoryPlace _ ty} {operand ops origins}
+    (rename : TransferDestRenames (language := language) before origin dst operand ops origins after) :
+    (∃ place, dst = ⟨place, .materialized⟩ ∧ ops = [.located origin (.assign place operand)] ∧ after = before) ∨
+    (∃ root, dst = ⟨⟨root, []⟩, .virtual⟩ ∧ after = updateRho before root (some ⟨ty, operand⟩)) := by
+  cases rename with
+  | materialized => exact .inl ⟨_, rfl, rfl, rfl⟩
+  | virtual => exact .inr ⟨_, rfl, rfl⟩
+
+/-- A checked bind or assignment reads its operand once on each side.
+Virtual destinations bind the prepared SSA name. Materialized destinations
+consume the prepared operand and perform the checked store. -/
+theorem StoredInstRenaming.transfer {slice : Slice} {profile : Profile}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx origin bind ty} {dst : MemoryPlace EarlyTy ty}
+    {src : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ty}
+    (stored : StoredInstRenaming source ssa fn block idx
+      ⟨origin, transferInstruction bind dst src⟩)
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (checked : SSARenamingCheck.InstructionChecked source fn (transferInstruction bind dst src)) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    ∃ before after targetBlock start,
+      ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
+        q.frame = fn → q.block = targetBlock → q.instruction = start →
+        StackedInstructionPoint source ssa (continuation := continuation) before p q →
+        source.InstructionStep p next false (transferInstruction bind dst src) false →
+        ∃ targetNext, Steps (fun a b => view.StepOutcome a b false) q targetNext ∧
+          InstructionPoint source view.metaView base after next targetNext ∧
+          LinearRegisterCoverage (language := sliceLanguage slice) view.metaView base targetNext := by
+  have checkedPlaces : SSARenamingCheck.PlaceChecked source fn dst ∧
+      SSARenamingCheck.ReadChecked source fn src := by
+    cases bind <;> exact checked
+  obtain ⟨before, middle, after, loads, operand, ops, _, targetBlock, start, rename, dest, interval,
+    atAssign, fresh⟩ := stored.transferInterval
+  let view := ssa.regView (language := sliceLanguage slice)
+  let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+  refine ⟨before, after, targetBlock, start, ?_⟩
+  intro p q next frame atBlock pc stacked step
+  have point := stacked.active
+  have coverage := stacked.coverage
+  have callerFrame := stacked.active.frame.trans frame
+  rw [callerFrame] at point coverage
+  obtain ⟨value, ps, saved, evaluated, written, rfl⟩ := transfer_read_write step
+  let renamed : OperandsRename (language := sliceLanguage slice) (.instOperand fn block idx) 0 before
+      [⟨ty, src⟩] loads [⟨ty, operand⟩] middle :=
+    (List.append_nil loads) ▸ OperandsRename.cons rename .nil
+  have reads : source.readOperands [⟨ty, src⟩] p = some ([value], ps) := by
+    change (source.readValue p src >>= _) = _
+    rw [evaluated]
+    rfl
+  have startPC : q.instruction = start + loads.length - loads.length := by omega
+  obtain ⟨final, steps, _, run, initializes⟩ := interval.runOperands formed renamed frame atBlock
+    startPC point fresh
+    (by intro arg member; cases List.mem_singleton.mp member; exact checkedPlaces.2) coverage reads
+  obtain ⟨_, _, _, _, finalFrame, finalBlock, finalPC, finalBacking, _⟩ :=
+    interval.simulateLoadPrefix formed point.toInstructionBacking run
+  obtain ⟨_, _, targetRead, sourceRead, replay, consumed⟩ :=
+    interval.consumeOperands formed renamed point stacked.handoff (callerFrame ▸ stacked.declared) fresh run
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (reads.symm.trans sourceRead))
+  have afterReadCoverage := interval.coverageAfterOperands formed renamed frame finalFrame
+    finalBacking.targetUnique coverage initializes replay
+  change (view.metaView.readValue final (BIR.registerRead base operand) >>= fun (v, state) =>
+    some ([v], state)) = some ([value], targetRead) at replay
+  obtain ⟨⟨loaded, state⟩, ran, outcome⟩ := Option.bind_eq_some_iff.mp replay
+  simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, and_true] at outcome
+  obtain ⟨loadedEq, stateEq⟩ := outcome
+  subst loaded state
+  rcases dest.shape with ⟨place, dstEq, opsEq, afterEq⟩ | ⟨root, dstEq, afterEq⟩
+  · subst dst ops after
+    obtain ⟨targetSaved, targetWrite, related⟩ := consumed.afterMaterializedWrite written
+    have inserted := atAssign _ rfl
+    have tick : view.StepOutcome final targetSaved.advance false :=
+      (inserted.atOperation finalFrame finalBlock finalPC).mpr
+      ⟨value, targetRead, targetSaved, ran, targetWrite, rfl⟩
+    have live := write_live targetWrite
+    have params : view.metaView.WriteParams [⟨ty, ⟨place, .materialized⟩⟩] [value]
+        targetRead targetSaved false := .cons (by rw [ite_eq_left live]) targetWrite (.nil _)
+    obtain ⟨locals, graph, _, lookup, _, _, _⟩ := inserted.stored
+    have readFrame := (Memory.readValue_frame ran).frame.trans finalFrame
+    have below := materialized_lt_graphBase lookup (readFrame ▸ (write_tracked targetWrite).choose_spec.2)
+    have vacant := afterReadCoverage.afterWrites params (by
+      intro row member
+      cases List.mem_singleton.mp member
+      exact .inl ((SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup).symm ▸ below))
+    exact ⟨targetSaved.advance, steps.append (.cons tick (.nil _)),
+      related.advanceSource.advanceTarget, vacant⟩
+  · subst dst after
+    have copy : (sliceLanguage slice).operands.isCopy ty = true := by
+      obtain ⟨_, declared, cls, typed, _⟩ := checkedPlaces.1
+      have copied := Concrete.Memory.virtualRootType_copy stacked.handoff cls declared
+      exact typed rfl ▸ copied
+    have unchanged : targetRead = final := by
+      cases operand with
+      | literal literal =>
+        change view.metaView.readValue final (.literal literal) = some (value, targetRead) at ran
+        have eval := (Memory.readLiteral_eq (language := sliceLanguage slice)
+          (lang := sliceLoweringLanguage slice) view.metaView final literal).symm.trans ran
+        obtain ⟨_, _, eq⟩ := Option.map_eq_some_iff.mp eval
+        exact (Prod.mk.inj eq).2.symm
+      | value reg =>
+        simp only [BIR.registerRead, copy, ↓reduceIte] at ran
+        exact (Memory.copyRead_iff ..).mp ran |>.2.2.2
+    have available := operandValue_read ran
+    subst targetRead
+    have savedPoint : InstructionPoint source view.metaView base _ saved final :=
+      ⟨consumed.toInstructionBacking.afterVirtualWrite written, consumed.virtual.afterTransfer available written⟩
+    exact ⟨final, steps, savedPoint.advanceSource, afterReadCoverage⟩
+
+theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx origin opcode types ty checks addresses} {dst : MemoryPlace EarlyTy ty}
+    {args : Args (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) types}
+    {op : (sliceLoweringLanguage slice).operation opcode types ty}
+    (stored : StoredInstRenaming source ssa fn block idx
+      ⟨origin, .op dst op args checks addresses⟩)
+    (checked : SSARenamingCheck.InstructionChecked source fn (.op dst op args checks addresses))
+    (formed : ssa.WF (language := sliceLanguage slice)) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    ∃ before after targetBlock start,
+      ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
+        q.frame = fn → q.block = targetBlock → q.instruction = start →
+        StackedInstructionPoint source ssa (continuation := continuation) before p q →
+        source.InstructionStep p next false (.op dst op args checks addresses) false →
+        ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
+          view.StepOutcome final targetNext false ∧
+          InstructionPoint source view.metaView base after next targetNext ∧
+          LinearRegisterCoverage (language := sliceLanguage slice) view.metaView base targetNext := by
+  obtain ⟨_, _, image, prelude, _, _, _, before, after, lookup, found, body, rename, fresh⟩ := stored
+  cases rename with
+  | operation _ rename destination =>
+    have atOp := StoredLoadPrefix.ofBody lookup found body
+    refine ⟨before, after, image.id, prelude.length, ?_⟩
+    intro p q next frame atBlock pc stacked step
+    obtain ⟨final, targetNext, steps, _, executes, aligned, position, _⟩ :=
+      atOp.operation rename destination fresh checked formed frame atBlock
+        (pc.trans (Nat.add_sub_cancel _ _).symm) stacked step
+    have same := position.sourceFrame.trans (stacked.active.frame.trans frame)
+    exact ⟨final, targetNext, steps, executes, same ▸ aligned.active, same ▸ aligned.coverage⟩
+
+/-- Empty-field destructures can consume either a physical aggregate or a
+register. A nonempty field projection cannot step in the slice semantics. -/
+theorem StoredInstRenaming.destructure {slice : Slice} {profile : Profile}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx origin ty fields} {src : MemoryPlace EarlyTy ty}
+    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .destructure src fields⟩) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    ∃ before after targetBlock start,
+      ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
+        q.frame = fn → q.block = targetBlock → q.instruction = start →
+        StackedInstructionPoint source ssa (continuation := continuation) before p q →
+        source.InstructionStep p next false (.destructure src fields) false →
+        ∃ targetNext, view.StepOutcome q targetNext false ∧
+          InstructionPoint source view.metaView base after next targetNext ∧
+          LinearRegisterCoverage view.metaView base targetNext := by
+  obtain ⟨_, _, image, prelude, ops, tail, _, before, after, lookup, found, body, rename, _⟩ := stored
+  obtain ⟨aggregate, dests, middle, rfl, aggregateRename, destinations⟩ := rename.destructureParts
+  have atOp : StoredLoadPrefix ssa fn image.id (prelude.length + [].length) []
+      (.located origin (.destructure aggregate dests)) := StoredLoadPrefix.ofBody lookup found body
+  refine ⟨before, after, image.id, prelude.length, ?_⟩
+  intro p q next frame atBlock pc stacked step
+  have empty : fields = [] := Classical.byContradiction fun nonempty => slice_destructure_no_step nonempty step
+  subst fields
+  obtain ⟨rfl, rfl⟩ := destinations.noDestinations
+  obtain ⟨value, ps, values, saved, evaluated, valid, projected, writes, rfl⟩ := step
+  cases writes
+  have point := stacked.active
+  rw [stacked.active.frame.trans frame] at point
+  obtain ⟨read, ran, related⟩ := point.replayAggregate aggregateRename
+    (stacked.declared.copy stacked.handoff)
+    (.instOperand fn block idx 0) evaluated
+  refine ⟨read.advance, (atOp.atOperation frame atBlock pc).mpr ?_, related.advanceSource.advanceTarget, ?_⟩
+  · exact ⟨value, read, [], read, ran, point.metadata.declarations ▸ valid, projected, .nil _, rfl⟩
+  · have coverage := stacked.coverage
+    rw [stacked.active.frame.trans frame] at coverage
+    have vacant := coverage.afterRead ran
+    exact vacant
+
+end Concrete.Memory.SSARenaming
+
 namespace ConcreteChecks.SSARenaming
 
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
