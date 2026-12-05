@@ -1,5 +1,5 @@
 import Concrete.Admission
-import Concrete.IntegratedCore
+import Concrete.Frontend.Validate
 import Concrete.SourceExecution
 
 namespace Concrete
@@ -180,5 +180,36 @@ theorem registeredSlice0Frontend_refines
   change prepared = core at same
   subst prepared
   exact prepareSurface0_refines exactPreparation typedInvariant.2
+
+/-- The Core result refines the source program decoded from the registered
+parser's tree, using the exact outputs of elaboration, eligibility and typing. -/
+theorem registeredSlice0Parsed_refines
+    {profile : Profile} (passes : Passes slice0 profile)
+    {ast : Parsed ((StageGrammar.sliceGrammar slice0).value (StageGrammar.sliceGrammar slice0).start)}
+    {pending : AdmissionInput (sliceLanguage slice0)} {prepared core : Slice0Core}
+    (wiring : passes.elaborate = IntegratedCore.elaborate slice0)
+    (domain : Parsed.ElaborationDomain slice0 ast)
+    (elaborated : (registry passes).elaborator.run ast = .ok pending)
+    (eligible : (registry passes).eligibility.run pending = .ok prepared)
+    (typed : (registry passes).typing.run prepared = .ok core) :
+    ∃ tree program,
+      cast (StageGrammar.sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Elab.surfaceProgram tree = some program ∧
+      PreparedSlice0Refines ast.source.project program core := by
+  obtain ⟨ready, exactElaboration⟩ :=
+    (Frontend.Validate.elaborator_sound passes wiring).1.1 _ _ domain elaborated
+  change SliceElaboration slice0 ast.source.project
+    (cast (StageGrammar.sliceGrammarStartShape slice0) ast.tree) (.ok pending) at exactElaboration
+  unfold SliceElaboration at exactElaboration
+  cases treeShape : cast (StageGrammar.sliceGrammarStartShape slice0) ast.tree with
+  | inr _ =>
+    rw [treeShape] at exactElaboration
+    exact exactElaboration.elim
+  | inl tree =>
+    rw [treeShape] at exactElaboration
+    obtain ⟨program, decoded, same⟩ := exactElaboration
+    cases Except.ok.inj same
+    exact ⟨tree, program, rfl, decoded,
+      registeredSlice0Frontend_refines passes ready eligible typed⟩
 
 end Concrete

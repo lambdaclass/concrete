@@ -46,20 +46,20 @@ namespace Concrete.Premises
 
 open ImageTheorem Interfaces ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
-/-- Source safety and hosted refinement for the exact registered Slice 0
-eligibility and typing outputs, using `ConcreteSpec.Slice0Source.Execution`. -/
+/-- Source safety and hosted refinement from the registered parse tree through
+the exact successful elaboration, eligibility and typing outputs. -/
 abbrev P_source_core {profile : Concrete.Interfaces.Profile} (passes : Passes slice0 profile) : Prop :=
-  ∀ {project : ConcreteSpec.Core.SourcePathSpan.Project} {ast : ConcreteSpec.Surface0.Program}
-    {prepared core : Concrete.Slice0Core},
-    (AdmissionInput.pending project (.zero ast) rfl :
-      AdmissionInput (sliceLanguage slice0)).Ready slice0 →
-    (registry passes).eligibility.run (.pending project (.zero ast) rfl) = .ok prepared →
+  ∀ {ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start)}
+    {pending : AdmissionInput (sliceLanguage slice0)} {prepared core : Concrete.Slice0Core},
+    passes.elaborate = Concrete.IntegratedCore.elaborate slice0 →
+    Parsed.ElaborationDomain slice0 ast →
+    (registry passes).elaborator.run ast = .ok pending →
+    (registry passes).eligibility.run pending = .ok prepared →
     (registry passes).typing.run prepared = .ok core →
-    Concrete.PreparedSlice0Refines project ast core
-
-example {profile : Concrete.Interfaces.Profile} (passes : Passes slice0 profile) :
-    P_source_core passes :=
-  Concrete.registeredSlice0Frontend_refines passes
+    ∃ tree program,
+      cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Concrete.Elab.surfaceProgram tree = some program ∧
+      Concrete.PreparedSlice0Refines ast.source.project program core
 
 /-- The frozen printer premise on the exact successful output of the LLVM edge. -/
 def P_registered_print {slice : Slice} {target : Backend.LCB.Target}
@@ -145,7 +145,7 @@ structure StageCoverage where
 def stageCoverage : List StageCoverage := [
   ⟨`lexer, [``Concrete.Frontend.Validate.lexer_sound], none⟩,
   ⟨`parser, [``Concrete.Frontend.Validate.parser_sound], none⟩,
-  ⟨`elaborator, [sourceCoreDischarge.2], none⟩,
+  ⟨`elaborator, [``Concrete.Frontend.Validate.elaborator_sound], none⟩,
   ⟨`eligibility, [``registeredEligibility_validated], none⟩,
   ⟨`typing, [``registeredTyping_validated], none⟩,
   ⟨`admission, [``Concrete.IntegratedCore.admission_sound], none⟩,
@@ -184,6 +184,7 @@ def theorems : List Lean.Name := [
   ``Concrete.Admission.prepareParsed_preservesLocated,
   ``Concrete.prepareSurface0_refines,
   ``Concrete.registeredSlice0Frontend_refines,
+  ``Concrete.registeredSlice0Parsed_refines,
   ``Concrete.ImageTheorem.ElaborationContract.sound,
   ``Concrete.ImageTheorem.sourceTrap_coreObservation,
   ``ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesLocated,
@@ -374,7 +375,8 @@ def buildRoute : String :=
  /-- Shared output for the runtime facts command and the build-time golden. -/
 def trustedBaseLines : List String :=
   all.map Premise.line ++
-    [s!"premise {sourceCoreDischarge.1} discharged by {sourceCoreDischarge.2}", buildRoute, imageObligation] ++ imageDischargeLines imageDischarges
+    discharges.map (fun entry => s!"premise {entry.id} discharged by {entry.theoremName}") ++
+    [buildRoute, imageObligation] ++ imageDischargeLines imageDischarges
 
 open Lean in
 /-- The trusted-base report: one line per premise, then for each theorem its sorted axioms, then

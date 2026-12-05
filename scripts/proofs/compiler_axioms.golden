@@ -5650,10 +5650,12 @@ Concrete.Premises.Location.file.sizeOf_spec
 Concrete.Premises.Location.privateDeclaration.inj	
 Concrete.Premises.Location.privateDeclaration.injEq	propext
 Concrete.Premises.Location.privateDeclaration.sizeOf_spec	
-Concrete.Premises.P_source_core._proof_1	Quot.sound propext
 Concrete.Premises.Premise.mk.inj	
 Concrete.Premises.Premise.mk.injEq	propext
 Concrete.Premises.Premise.mk.sizeOf_spec	
+Concrete.Premises.PremiseDischarge.mk.inj	
+Concrete.Premises.PremiseDischarge.mk.injEq	propext
+Concrete.Premises.PremiseDischarge.mk.sizeOf_spec	
 Concrete.Premises.StageCoverage.mk.inj	
 Concrete.Premises.StageCoverage.mk.injEq	propext
 Concrete.Premises.StageCoverage.mk.sizeOf_spec	
@@ -5965,6 +5967,7 @@ Concrete.instDecidableEqRefusal.decEq._proof_93
 Concrete.instDecidableEqRefusal.decEq._proof_94	
 Concrete.prepareSurface0_refines	Classical.choice Quot.sound propext
 Concrete.registeredSlice0Frontend_refines	Classical.choice Quot.sound propext
+Concrete.registeredSlice0Parsed_refines	Classical.choice Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_1	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_2	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_3	Quot.sound propext

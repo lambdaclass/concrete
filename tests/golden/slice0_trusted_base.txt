@@ -22,7 +22,7 @@ premise P_digest_binding [implementation] retired-by: Continuing artifact identi
 premise P_lean_kernel [implementation] retired-by: Continuing proof-checking trust :: the Lean kernel checks the stated theorems correctly (external)
 premise P_lean_compiler [toolchain] retired-by: R-0521 / R-0552 (artifact correspondence) :: the pinned Lean compiler and its native toolchain faithfully build the concrete executable (external)
 premise P_lean_runtime [environment] retired-by: R-0521 / R-0552 (artifact correspondence) :: the Lean runtime faithfully runs concrete, including its IO (external)
-premise P_source_core discharged by Concrete.registeredSlice0Frontend_refines
+premise P_source_core discharged by Concrete.registeredSlice0Parsed_refines
 build route: concrete build runs Stages.compile; the interfaces registry cutover is pending R-0743 step 6 / CLI integration
 image claim open [LP0 / R-0505]: production reference registration and joint backend non-vacuity witnesses for the same profile, reference, policy, models and tools
 theorem ConcreteSpec.Surface0.grammar0_ll1 axioms: propext
@@ -43,6 +43,7 @@ theorem Concrete.FrontendPremises.parse_discharged axioms: propext, Quot.sound
 theorem Concrete.Admission.prepareParsed_preservesLocated axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.prepareSurface0_refines axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.registeredSlice0Frontend_refines axioms: propext, Classical.choice, Quot.sound
+theorem Concrete.registeredSlice0Parsed_refines axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.ImageTheorem.ElaborationContract.sound axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.ImageTheorem.sourceTrap_coreObservation axioms: propext, Classical.choice, Quot.sound
 theorem ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesLocated axioms: propext, Classical.choice, Quot.sound

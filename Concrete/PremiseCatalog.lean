@@ -153,9 +153,15 @@ gate checks the upper bound against the inductive declaration. -/
 def external : List ExternalPremise :=
   (List.range (ExternalPremise.digestBinding.ctorIdx + 1)).map ExternalPremise.ofNat
 
-/-- A former stage premise now proved for the registered Slice 0 frontend. -/
-def sourceCoreDischarge : String × Lean.Name :=
-  ("P_source_core", `Concrete.registeredSlice0Frontend_refines)
+/-- A discharged premise and the theorem establishing its full proposition. -/
+structure PremiseDischarge where
+  id : String
+  proposition : Lean.Name
+  theoremName : Lean.Name
+
+def discharges : List PremiseDischarge := [
+  ⟨"P_source_core", `Concrete.Premises.P_source_core, `Concrete.registeredSlice0Parsed_refines⟩
+]
 
 /-- Open trust boundaries for both Slice 0 build paths and the distributed tool. -/
 def all : List Premise :=

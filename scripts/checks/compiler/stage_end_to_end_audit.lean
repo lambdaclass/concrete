@@ -3,8 +3,9 @@ import Lean.Elab.Command
 import Lean.Meta
 
 -- The Slice 0 source-to-Core edge is proved outside the sealed import closure.
--- R-0747 composes Concrete.registeredSlice0Frontend_refines via behaviorTrans.
--- ConcreteChecks.StageInterfaces.Frontend.SourceCore exercises that exact theorem.
+-- Concrete.registeredSlice0Parsed_refines links the parse tree to Core through
+-- elaboration, eligibility and typing. Composition via behaviorTrans remains open.
+-- ConcreteChecks.StageInterfaces.Frontend.SourceCore exercises the Core refinement.
 
 namespace EndToEndAudit
 open Concrete.Interfaces ConcreteSpec.StageInterface ConcreteSpec.StageGrammar

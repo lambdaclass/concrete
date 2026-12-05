@@ -471,10 +471,14 @@ corollaries wire in that producer and discharge SSA validation directly.
 |---|---|---|
 | `concrete build` | `Stages.compile` | R-0743 step 6 / CLI integration |
 
-R-0745 discharged `P_source_core` via `Concrete.registeredSlice0Frontend_refines`.
-Its contract uses `ConcreteSpec.Slice0Source.Execution`, which connects the
-normative small steps and hosted observation to the exact successful eligibility
-and typing outputs. The registered end-to-end composition still starts at Core.
+`Concrete.Frontend.Validate.elaborator_sound` covers the registered elaborator
+under the `passes.elaborate = Concrete.IntegratedCore.elaborate slice` wiring.
+`Concrete.registeredSlice0Parsed_refines` discharges `P_source_core` by deriving
+the source program from the registered parse tree and proving safety and hosted
+refinement through the exact successful elaboration, eligibility and typing
+outputs, using `ConcreteSpec.Slice0Source.Execution`. This is the eligibility and
+typing route. The checked registry route takes the elaborator output to
+admission, and the registered end-to-end composition still starts at Core.
 
 `P_memory_ssa` names the behavioral conjunct of `BuildsSSA`. The structural proof
 and validator establish separate obligations. The intra-IR pipelines compose

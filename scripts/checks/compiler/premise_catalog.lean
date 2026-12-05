@@ -40,6 +40,15 @@ private def dischargeMatches (key : ExternalPremise) (name : Name) : CommandElab
   let some (.thmInfo info) := (← getEnv).find? name | return false
   liftTermElabM <| Meta.isDefEq info.type (mkConst ``stackDischargeType)
 
+private def stageDischargeMatches (proposition theoremName : Name) : MetaM Bool := do
+  let env ← getEnv
+  let some (.defnInfo contract) := env.find? proposition | return false
+  let some (.thmInfo proof) := env.find? theoremName | return false
+  Meta.forallTelescope contract.type fun args result => do
+    unless result.isProp do return false
+    let expected ← Meta.mkForallFVars args (contract.value.beta args)
+    Meta.withReducible <| Meta.isDefEq proof.type expected
+
 private def commonValidated : List ExternalPremise :=
   [.loader, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding]
 
@@ -59,9 +68,15 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let .inductInfo info ← getConstInfo ``ExternalPremise | throwError "expected an inductive"
   unless external.length == info.ctors.length && external.eraseDups == external do
     throwError "the catalog must classify each ExternalPremise constructor exactly once"
-  let ids := all.map (·.id) ++ [sourceCoreDischarge.1] ++ retiredIds
+  let ids := all.map (·.id) ++ discharges.map (·.id) ++ retiredIds
   unless ids.eraseDups == ids do
     throwError "duplicate premise ID"
+  for entry in discharges do
+    unless (← liftTermElabM <| stageDischargeMatches entry.proposition entry.theoremName) do
+      throwError "{entry.id}: {entry.theoremName} does not establish {entry.proposition}"
+  if (← liftTermElabM <| stageDischargeMatches ``P_source_core
+      ``Concrete.registeredSlice0Frontend_refines) then
+    throwError "discharge control accepted refinement starting after elaboration"
   for p in all do
     if p.locations.isEmpty then
       throwError "{p.id}: missing boundary citation"
@@ -109,6 +124,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     if let some proposition := p.stageProposition then
       if let .str _ short := proposition then
         if short != p.id then IO.println s!"active {short}"
-  IO.println s!"discharged {sourceCoreDischarge.1}"
+  for entry in discharges do
+    IO.println s!"discharged {entry.id}"
   for id in retiredIds do
     IO.println s!"retired {id}"
