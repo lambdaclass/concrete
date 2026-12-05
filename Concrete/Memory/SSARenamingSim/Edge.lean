@@ -1,9 +1,11 @@
+import Concrete.Memory.DefinitelyBound
 import Concrete.Memory.SSARenamingSim.Operands
 import Concrete.Memory.SSARenamingSim.Parameters
 
 namespace Concrete.Memory.SSARenaming
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete.Contracts (Steps)
 open _root_.Concrete.Memory.SSARenamingCheck ReferenceSSA ReferenceSSA.Register
 
 section Transport
@@ -599,5 +601,412 @@ theorem registerJump_of_reads
     (lowerSSATerm (graphBase locals graph) parent.ending) false
   rw [jump]
   exact transfer
+
+private theorem edgeCapture_typed {slice : Slice} {sourceGraph : EarlyMemGraph slice}
+    {src root} (member : root ∈ EdgeCaptureRoots sourceGraph src) :
+    ∃ ty, (root, ty) ∈ sourceGraph.incomingBindings (sliceLanguage slice).operands.isCopy src.target ∨
+      BindingEvent.read root ty ∈ src.arguments.flatMap (fun a => a.2.bindingEvents) := by
+  unfold EdgeCaptureRoots at member
+  dsimp only at member
+  rcases List.mem_append.mp (List.mem_eraseDups.mp member) with argument | incoming
+  · obtain ⟨event, found, eq⟩ := List.mem_filterMap.mp argument
+    cases event with
+    | read key ty =>
+      cases Option.some.inj eq
+      exact ⟨ty, .inr found⟩
+    | write | forget => cases eq
+  · obtain ⟨⟨key, ty⟩, found, eq⟩ := List.mem_map.mp incoming
+    cases eq
+    exact ⟨ty, .inl found⟩
+
+private theorem SlotsRead.runCopies
+    {slice : Slice} {profile : Profile} {source target : EarlyMem slice profile}
+    {base p q before slots args}
+    (reads : SlotsRead (slice := slice) before slots args)
+    (point : InstructionPoint (language := sliceLanguage slice) source target base before p q)
+    (copy : ∀ root ty operand, before root = some ⟨ty, operand⟩ →
+      (sliceLanguage slice).operands.isCopy ty = true)
+    (available : ∀ slot ∈ slots, ∃ value, source.loadValue (language := sliceLanguage slice)
+      p (ty := slot.2) ⟨⟨slot.1, []⟩, .virtual⟩ = some value) :
+    ∃ values, target.readOperands (language := sliceLanguage slice) (args.map (BIR.operand base)) q =
+      some (values, q) ∧
+      slots.mapM (fun slot => source.loadValue (language := sliceLanguage slice)
+        p (ty := slot.2) ⟨⟨slot.1, []⟩, .virtual⟩) = some values := by
+  induction reads with
+  | nil => exact ⟨[], rfl, rfl⟩
+  | @cons root ty operand slots args lookup tail ih =>
+    obtain ⟨value, loaded⟩ := available _ (.head _)
+    have valueAt := (point.virtual _ _ _ lookup).symm.trans loaded
+    obtain ⟨read, evaluated⟩ := registerRead_of_value point.targetUnaddressed.1
+      point.targetOwnershipBounded valueAt
+    have same : read = q := by
+      cases operand with
+      | literal literal =>
+        change target.readValue (language := sliceLanguage slice) q (.literal literal) = _ at evaluated
+        have mapped := (Memory.readLiteral_eq (language := sliceLanguage slice)
+          target q literal).symm.trans evaluated
+        obtain ⟨_, _, eq⟩ := Option.map_eq_some_iff.mp mapped
+        exact (Prod.mk.inj eq).2.symm
+      | value reg =>
+        have copied := copy root ty (.value reg) lookup
+        change target.readValue (language := sliceLanguage slice) q
+          (if (sliceLanguage slice).operands.isCopy ty then .copy (BIR.register base reg)
+            else .move (BIR.register base reg)) = _ at evaluated
+        rw [ite_eq_left copied] at evaluated
+        exact ((Memory.copyRead_iff ..).mp evaluated).2.2.2
+    subst read
+    obtain ⟨values, readTail, loadedTail⟩ := ih (fun slot member => available slot (.tail _ member))
+    refine ⟨value :: values, ?_, ?_⟩
+    · change (do
+        let (v, read) ← target.readValue (language := sliceLanguage slice) q (BIR.registerRead base operand)
+        let (vs, done) ← target.readOperands (language := sliceLanguage slice) (args.map (BIR.operand base)) read
+        pure (v :: vs, done)) = _
+      with_unfolding_all rw [evaluated]
+      change (do
+        let (vs, done) ← target.readOperands (language := sliceLanguage slice) (args.map (BIR.operand base)) q
+        pure (value :: vs, done)) = _
+      with_unfolding_all rw [readTail]
+      rfl
+    · simp [List.mapM_cons, loaded, loadedTail]
+
+private theorem slotsRead_lookup {slice : Slice} {before : Env slice} {slots args}
+    (reads : SlotsRead before slots args) :
+    ∀ slot ∈ slots, ∃ operand, before slot.1 = some ⟨slot.2, operand⟩ := by
+  induction reads with
+  | nil => intro _ member; cases member
+  | cons lookup tail ih =>
+    intro slot member
+    rcases List.mem_cons.mp member with rfl | later
+    · exact ⟨_, lookup⟩
+    · exact ih _ later
+
+/-- Evaluate the checked incoming SSA jump arguments using the concrete
+bindings proved at the reached Memory jump. Copy captures leave the target
+state intact for the subsequent receiving transfer. -/
+private theorem readJumpCaptures
+    {slice : Slice} {profile : Profile} {source : EarlyMem slice profile}
+    {target : EarlyMem slice profile} {p q base before fn sourceGraph src slots args}
+    {block : EarlyMemBlock slice}
+    (incoming : SlotsRead before slots args)
+    (captured : ∀ slot ∈ slots, slot.1 ∈ EdgeCaptureRoots sourceGraph src)
+    (sourceFound : source.graphAt fn = some sourceGraph)
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (frame : p.frame = fn)
+    (fetched : source.blockAt (language := sliceLanguage slice) p = some block)
+    (pc : p.instruction = block.body.length)
+    (jump : block.ending = .jump src)
+    (declared : RhoDeclared (language := sliceLanguage slice) source fn before)
+    (point : InstructionPoint (language := sliceLanguage slice) source target base before p q) :
+    ∃ values, target.readOperands (language := sliceLanguage slice) (args.map (BIR.operand base)) q = some (values, q) ∧
+      slots.mapM (fun slot => source.loadValue (language := sliceLanguage slice)
+        p (ty := slot.2) ⟨⟨slot.1, []⟩, .virtual⟩) = some values := by
+  have fn : source.graphAt p.frame = some sourceGraph := frame.symm ▸ sourceFound
+  have found : sourceGraph.blocks.find? (·.id == p.block) = some block := by
+    exact (congrArg (fun (g : Option (EarlyMemGraph slice)) =>
+      g.bind (fun blocks => blocks.blocks.find? (fun b : EarlyMemBlock slice => b.id == p.block))) fn).symm.trans fetched
+  have ready : ∀ slot ∈ slots, ∃ value, source.loadValue (language := sliceLanguage slice)
+      p (ty := slot.2) ⟨⟨slot.1, []⟩, .virtual⟩ = some value := by
+    intro slot member
+    obtain ⟨ty, needed⟩ := edgeCapture_typed (captured slot member)
+    obtain ⟨rootTy, _, load⟩ := Memory.definitelyBound_jump handoff.promotion reached fn found pc jump needed
+    obtain ⟨operand, bound⟩ := slotsRead_lookup incoming slot member
+    have rhoTy := (declared _ _ _ bound).1
+    rw [frame, rhoTy] at rootTy
+    cases Option.some.inj rootTy
+    exact load
+  exact SlotsRead.runCopies incoming point (fun _ _ _ bound => declared.copy handoff bound) ready
+
+private theorem slotsRead_copy {slice : Slice} {profile : Profile}
+    {source : EarlyMem slice profile} {fn before slots args}
+    (reads : SlotsRead (slice := slice) before slots args)
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (declared : RhoDeclared (language := sliceLanguage slice) source fn before) :
+    ∀ arg ∈ args, (sliceLanguage slice).operands.isCopy arg.1 = true := by
+  induction reads with
+  | nil => intro _ member; cases member
+  | cons bound rest ih =>
+    intro arg member
+    rcases List.mem_cons.mp member with rfl | later
+    · exact declared.copy handoff bound
+    · exact ih _ later
+
+private theorem receivedSlots {slice : Slice} {profile : Profile}
+    {source target : EarlyMem slice profile} {p q next base}
+    {slots : List (PlaceId × EarlyTy)} {params : List (Sigma (SSAValue EarlyTy))} {values}
+    (types : slots.map Prod.snd = params.map Sigma.fst)
+    (distinct : (params.map (·.2.id)).Nodup)
+    (classes : ∀ param ∈ params, target.classAt (language := sliceLanguage slice)
+      q.frame (BIR.register (language := sliceLanguage slice) base param.2).logical.root = some .virtual)
+    (writes : target.WriteParams (language := sliceLanguage slice)
+      (params.map (fun row => ⟨row.1, BIR.register base row.2⟩)) values q next false)
+    (loaded : slots.mapM (fun slot => source.loadValue (language := sliceLanguage slice)
+      p (ty := slot.2) ⟨⟨slot.1, []⟩, .virtual⟩) = some values) :
+    VirtualEnvironment (language := sliceLanguage slice) source target base
+      (ReferenceSSA.Register.envFromSlots slots params) p next := by
+  induction slots generalizing params values q with
+  | nil => intro _ _ _ impossible; cases impossible
+  | cons slot rest ih =>
+    obtain ⟨root, ty⟩ := slot
+    cases params with
+    | nil => cases types
+    | cons param params =>
+      obtain ⟨paramTy, reg⟩ := param
+      obtain ⟨rfl, tailTypes⟩ := List.cons.inj types
+      rw [List.mapM_cons] at loaded
+      obtain ⟨value, head, pending⟩ := Option.bind_eq_some_iff.mp loaded
+      obtain ⟨vals, tail, eq⟩ := Option.bind_eq_some_iff.mp pending
+      cases Option.some.inj eq
+      cases writes with
+      | cons began wrote later =>
+        rename_i started stored
+        have frame : started.frame = q.frame := by
+          split at began
+          · exact congrArg (fun state : MemoryRegisters (sliceLanguage slice) profile => state.frame) began
+          · exact (beginsPoint began).2.2.1
+        have sameFrame := (writesPoint wrote).2.2.1.trans frame
+        have tailClasses := fun row member => sameFrame.symm ▸ classes row (.tail _ member)
+        have tailDistinct := List.nodup_cons.mp distinct
+        have tailEnv := ih tailTypes tailDistinct.2 tailClasses later tail
+        intro other t operand bound
+        change (if other = root then some ⟨ty, SSARead.value reg⟩
+          else ReferenceSSA.Register.envFromSlots rest params other) = _ at bound
+        split at bound
+        · rename_i eqRoot
+          subst other
+          cases Option.some.inj bound
+          have preserved := virtualLoad_afterVirtualParams (language := sliceLanguage slice)
+            (ty := ty) (root := (BIR.register (language := sliceLanguage slice) base reg).logical.root)
+            later (fun dst member => by
+              obtain ⟨row, found, rfl⟩ := List.mem_map.mp member
+              exact ⟨rfl, tailClasses row found⟩)
+            (fun dst member eq => by
+              obtain ⟨row, found, rfl⟩ := List.mem_map.mp member
+              exact tailDistinct.1 (List.mem_map.mpr ⟨row, found,
+                (Nat.add_left_cancel (congrArg PlaceId.id eq)).symm⟩))
+          exact head.trans (preserved.trans wrote.2.2.2.1).symm
+        · exact tailEnv other t operand bound
+
+private theorem receiveJumpSlots
+    {slice : Slice} {profile : Profile}
+    {source : EarlyMem slice profile} {ssa : EarlySSA slice profile}
+    {fn locals graph p q dst slots values} {parent glue : EarlySSABlock slice}
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (frame : q.frame = fn)
+    (targetFetch : graph.blocks.find? (·.id == q.block) = some parent)
+    (targetPC : q.instruction = parent.body.length)
+    (targetJump : parent.ending = .jump dst)
+    (glueFound : graph.blocks.find? (·.id == dst.target) = some glue)
+    (glueTypes : slots.map Prod.snd = glue.params.map Sigma.fst)
+    (distinct : (glue.params.map (·.2.id)).Nodup)
+    (copies : ∀ arg ∈ dst.arguments, (sliceLanguage slice).operands.isCopy arg.1 = true)
+    (point : InstructionBacking (language := sliceLanguage slice) source ssa.regView.metaView p q)
+    (coverage : LinearRegisterCoverage (language := sliceLanguage slice) ssa.regView.metaView
+      (graphBase (language := sliceLanguage slice) locals graph) q)
+    (evaluated : ssa.regView.metaView.readOperands (language := sliceLanguage slice)
+      (dst.arguments.map (BIR.operand (graphBase (language := sliceLanguage slice) locals graph))) q =
+        some (values, q))
+    (loaded : slots.mapM (fun slot => source.loadValue (language := sliceLanguage slice)
+      p (ty := slot.2) ⟨⟨slot.1, []⟩, .virtual⟩) = some values) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    let base := graphBase (language := sliceLanguage slice) locals graph
+    ∃ arrived,
+      view.StepOutcome q arrived false ∧ arrived.block = dst.target ∧ arrived.instruction = 0 ∧
+      InstructionPoint (language := sliceLanguage slice) source view.metaView base
+        (ReferenceSSA.Register.envFromSlots slots glue.params) p arrived ∧
+      LinearRegisterCoverage (language := sliceLanguage slice) view.metaView base arrived := by
+  dsimp only
+  let view := ssa.regView (language := sliceLanguage slice)
+  let base := graphBase (language := sliceLanguage slice) locals graph
+  obtain ⟨arrived, entered, transfer, backing, vacant⟩ := registerJump_of_reads
+    (language := sliceLanguage slice) formed lookup frame targetFetch targetPC targetJump
+    evaluated point coverage
+  obtain ⟨actual, read, header, eval, found, _, writes⟩ := transfer
+  have same : (values, q) = (actual, read) := Option.some.inj (evaluated.symm.trans eval)
+  cases same
+  have glueHeader := (registerBlock (ssa := ssa) (q := atPoint q dst.target 0)
+    (language := sliceLanguage slice) (frame.symm ▸ lookup) glueFound).2
+  have headerEq : header = decodedHeader (language := sliceLanguage slice) base glue :=
+    Option.some.inj (found.symm.trans glueHeader)
+  subst header
+  let opened := atPoint q dst.target 0
+  have params : view.metaView.WriteParams
+      (glue.params.map (fun row => ⟨row.1, BIR.register (language := sliceLanguage slice) base row.2⟩))
+      values opened arrived false := writes
+  have position := writeParamsPoint params
+  have classes : ∀ row ∈ glue.params, view.metaView.classAt (language := sliceLanguage slice)
+      opened.frame (BIR.register (language := sliceLanguage slice) base row.2).logical.root =
+          some .virtual := by
+    intro row member
+    have defn : row ∈ graphDefs graph := List.mem_flatMap.mpr ⟨glue,
+      by simpa using Array.mem_of_find?_eq_some glueFound, List.mem_append_left _ member⟩
+    exact frame.symm ▸ registerClass_of_def (language := sliceLanguage slice) lookup defn
+  have virtual := receivedSlots glueTypes distinct classes params loaded
+  exact ⟨arrived, entered, position.1, position.2.1, ⟨backing, virtual⟩, vacant copies⟩
+
+private theorem slotRegister_mem {slice : Slice} {slots : List (PlaceId × EarlyTy)}
+    {params : List (Sigma (SSAValue EarlyTy))} {root ty} {reg : SSAValue EarlyTy ty}
+    (bound : ReferenceSSA.Register.envFromSlots (slice := slice) slots params root = some ⟨ty, .value reg⟩) :
+    ⟨ty, reg⟩ ∈ params := by
+  induction slots generalizing params with
+  | nil => cases bound
+  | cons slot rest ih =>
+    cases params with
+    | nil => cases bound
+    | cons row rows =>
+      obtain ⟨rowTy, rowReg⟩ := row
+      change (if root = slot.1 then some ⟨rowTy, SSARead.value rowReg⟩
+        else ReferenceSSA.Register.envFromSlots rest rows root) = _ at bound
+      split at bound
+      · cases Option.some.inj bound
+        exact .head _
+      · exact .tail _ (ih bound)
+
+private theorem slotEnv_fresh {slice : Slice} {profile : Profile}
+    {ssa : EarlySSA slice profile} {fn locals} {graph : EarlySSAGraph slice}
+    {block : EarlySSABlock slice} {slots}
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (member : block ∈ graph.blocks.toList) :
+    ReferenceSSA.Register.Env.AvoidsDefs (ReferenceSSA.Register.envFromSlots slots block.params) block.body := by
+  intro root ty reg bound op inBody dst defined same
+  have regParam := slotRegister_mem bound
+  have unique : ((graphDefs graph).map (·.2.id)).Nodup :=
+    formed.1.formed.defsNodup _ (AList.lookup_mem lookup)
+  obtain ⟨prefixBlocks, suffixBlocks, split⟩ := List.append_of_mem member
+  simp only [graphDefs, split, List.flatMap_append, List.flatMap_cons, blockDefs, List.map_append,
+    List.nodup_append] at unique
+  have inDefs : dst.2.id ∈ (block.body.flatMap opDefs).map (·.2.id) :=
+    List.mem_map_of_mem (List.mem_flatMap.mpr ⟨op, inBody, defined⟩)
+  exact unique.2.1.1.2.2 reg.id (List.mem_map_of_mem regParam) dst.2.id inDefs same
+
+private theorem indexedReads_source {slice : Slice} (start : Nat)
+    (reads : List (Sigma (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal))) :
+    (indexedOperandReads (slice := slice) start reads).map Prod.fst = reads := by
+  induction reads generalizing start with
+  | nil => rfl
+  | cons head tail ih => simp only [indexedOperandReads, List.map_cons, ih]
+
+private theorem OperandLoadRun.finalPosition
+    {slice : Slice} {profile : Profile} {source : EarlyMem slice profile} {ssa : EarlySSA slice profile}
+    {fn block loads idx i reads p q final values sourceRead}
+    (run : OperandLoadRun source ssa fn block loads idx i reads p q final)
+    (eval : source.readOperands (language := sliceLanguage slice) (reads.map Prod.fst) p =
+      some (values, sourceRead)) :
+    final.frame = fn ∧ final.block = block ∧ final.instruction = idx := by
+  induction run generalizing values sourceRead with
+  | nil frame label pc => exact ⟨frame, label, pc⟩
+  | skip _ evaluated _ ih =>
+    obtain ⟨⟨_, _⟩, first, pending⟩ := Option.bind_eq_some_iff.mp eval
+    cases Option.some.inj (evaluated.symm.trans first)
+    obtain ⟨⟨_, _⟩, tail, _⟩ := Option.bind_eq_some_iff.mp pending
+    exact ih tail
+  | cons _ _ _ _ _ _ _ ih =>
+    obtain ⟨⟨_, _⟩, first, pending⟩ := Option.bind_eq_some_iff.mp eval
+    obtain ⟨⟨_, _⟩, tail, _⟩ := Option.bind_eq_some_iff.mp pending
+    exact ih _ _ first tail
+
+/-- Run the checked receiving jump and the stored glue loads, and relate
+operand evaluation to the actual Memory transfer checkpoint. -/
+theorem EdgeRenames.runJumpGlueOperands
+    {slice : Slice} {profile : Profile}
+    {source : EarlyMem slice profile} {ssa : EarlySSA slice profile}
+    {fn locals graph witness site argSite before p q next src dst mode}
+    {sourceBlock : EarlyMemBlock slice} {parent : EarlySSABlock slice}
+    (edge : EdgeRenames source fn graph witness site argSite before src dst)
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (frame : q.frame = fn)
+    (sourceFetch : source.blockAt (language := sliceLanguage slice) p = some sourceBlock)
+    (sourcePC : p.instruction = sourceBlock.body.length)
+    (sourceJump : sourceBlock.ending = .jump src)
+    (targetFetch : graph.blocks.find? (·.id == q.block) = some parent)
+    (targetPC : q.instruction = parent.body.length)
+    (targetJump : parent.ending = .jump dst)
+    (declared : RhoDeclared (language := sliceLanguage slice) source fn before)
+    (point : InstructionPoint (language := sliceLanguage slice) source ssa.regView.metaView
+      (SSA.baseOf (language := sliceLanguage slice) ssa fn) before p q)
+    (coverage : LinearRegisterCoverage (language := sliceLanguage slice) ssa.regView.metaView
+      (SSA.baseOf (language := sliceLanguage slice) ssa fn) q)
+    (step : source.Transfer (language := sliceLanguage slice) src p next mode) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    ∃ (arrived loaded targetRead sourceRead : MemoryRegisters (sliceLanguage slice) profile) (glue : EarlySSABlock slice) (header : EarlyMemBlock slice)
+        (head : EarlySSABlock slice),
+    ∃ outgoing loads args afterReads updated dests values headSlots runtimeValues,
+      view.StepOutcome q arrived false ∧
+      Steps (fun a b => view.StepOutcome a b false) arrived loaded ∧
+      graph.blocks.find? (·.id == dst.target) = some glue ∧
+      graph.blocks.find? (·.id == outgoing.target) = some head ∧
+      glue.body = List.append loads (transferOps (slice := slice) site dests values) ∧ glue.ending = .jump outgoing ∧
+      loaded.frame = fn ∧ loaded.block = dst.target ∧ loaded.instruction = loads.length ∧
+      source.readOperands src.arguments p = some (runtimeValues, sourceRead) ∧
+      view.metaView.readOperands (args.map (BIR.operand base)) loaded = some (runtimeValues, targetRead) ∧
+      InstructionPoint source view.metaView base afterReads sourceRead targetRead ∧
+      LinearRegisterCoverage view.metaView base targetRead ∧
+      ParamsRename afterReads header.params args updated dests values ∧
+      source.ParamOutcome header.params runtimeValues
+        {sourceRead with block := src.target, instruction := 0} next mode ∧
+      SlotsRead updated headSlots outgoing.arguments ∧
+      headSlots.map Prod.snd = head.params.map Sigma.fst ∧
+      witness.entryRho src.target = ReferenceSSA.Register.envFromSlots headSlots head.params := by
+  dsimp only
+  obtain ⟨sourceGraph, header, glue, head, outgoing, carried, loads, args, afterReads, updated,
+    dests, values, glueSlots, headSlots, sourceFound, sourceHeader, glueFound, headFound, _, _,
+    glueEnding, glueTypes, headTypes, incoming, carriedEnv, checked, renamed, params, glueBody,
+    onward, distinct, _, entry, captured, _⟩ := edge.route
+  let view := ssa.regView (language := sliceLanguage slice)
+  let base := graphBase (language := sliceLanguage slice) locals graph
+  have baseEq : SSA.baseOf (language := sliceLanguage slice) ssa fn = base :=
+    SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup
+  have incomingPoint : InstructionPoint source view.metaView base before p q := baseEq ▸ point
+  have incomingCoverage : LinearRegisterCoverage view.metaView base q := baseEq ▸ coverage
+  obtain ⟨captures, capturedValues, sourceLoads⟩ := readJumpCaptures incoming captured sourceFound handoff
+    reached (point.frame.trans frame) sourceFetch sourcePC sourceJump declared incomingPoint
+  obtain ⟨arrived, entered, label, index, related, vacant⟩ := receiveJumpSlots formed lookup frame
+    targetFetch targetPC targetJump glueFound glueTypes distinct (slotsRead_copy incoming handoff declared)
+    incomingPoint.toInstructionBacking incomingCoverage capturedValues sourceLoads
+  have glueFrame := related.frame.symm.trans (point.frame.trans frame)
+  have arrivedPoint : InstructionPoint source view.metaView (SSA.baseOf ssa fn) carried p arrived :=
+    baseEq.symm ▸ carriedEnv.symm ▸ related
+  have arrivedCoverage : LinearRegisterCoverage view.metaView (SSA.baseOf ssa fn) arrived :=
+    baseEq.symm ▸ vacant
+  have stored : StoredLoadInterval ssa fn dst.target loads.length loads := by
+    refine ⟨locals, graph, glue, lookup, glueFound, ?_⟩
+    have interval := residualLoadInterval_split (slice := slice) [] loads (transferOps site dests values)
+    simp only [List.nil_append, List.length_nil, Nat.zero_add] at interval
+    exact glueBody.symm ▸ interval
+  have glueMem : glue ∈ graph.blocks.toList := by
+    simpa using Array.mem_of_find?_eq_some glueFound
+  have fresh : ReferenceSSA.Register.Env.AvoidsDefs carried (List.append loads (transferOps (slice := slice) site dests values)) :=
+    glueBody ▸ carriedEnv.symm ▸ slotEnv_fresh formed lookup glueMem
+  have declaredGlue : RhoDeclared source fn carried :=
+    carriedEnv.symm ▸ SlotsRead.declared incoming declared glue.params glueTypes
+  obtain ⟨runtime, sourceRead, actual, evaluated, found, _, writes⟩ := step
+  have srcGraph : source.graphAt p.frame = some sourceGraph := (point.frame.trans frame).symm ▸ sourceFound
+  have actualHeader : actual = header := by
+    have found' : source.blockAt (language := sliceLanguage slice) {p with block := src.target} = some header :=
+      (congrArg (fun (g : Option (EarlyMemGraph slice)) => g.bind
+        (fun g => g.blocks.find? (fun b : EarlyMemBlock slice => b.id == src.target))) srcGraph).trans sourceHeader
+    exact Option.some.inj (found.symm.trans found')
+  subst actual
+  obtain ⟨loaded, steps, _, run, initializes⟩ := stored.runOperands formed renamed glueFrame label
+    (by simpa using index) arrivedPoint fresh checked arrivedCoverage evaluated
+  obtain ⟨actualValues, actualRead, targetRead, evaluated', replay, consumed⟩ :=
+    stored.consumeOperands formed renamed arrivedPoint handoff declaredGlue fresh run
+  cases Option.some.inj (evaluated'.symm.trans evaluated)
+  obtain ⟨finalFrame, finalLabel, finalPC⟩ := OperandLoadRun.finalPosition run
+    ((congrArg (fun reads => source.readOperands (language := sliceLanguage slice) reads p)
+      (indexedReads_source (slice := slice) 0 src.arguments)).trans evaluated)
+  obtain ⟨_, _, _, _, prepared⟩ := stored.prepareOperands formed renamed arrivedPoint fresh run
+  have afterCoverage := stored.coverageAfterOperands formed renamed glueFrame finalFrame
+    prepared.targetUnique arrivedCoverage initializes replay
+  exact ⟨arrived, loaded, targetRead, sourceRead, glue, header, head, outgoing, loads, args, afterReads,
+    updated, dests, values, headSlots, runtime, entered, steps, glueFound, headFound, glueBody,
+    glueEnding, finalFrame, finalLabel, finalPC, evaluated, replay, consumed, afterCoverage,
+    params, writes, onward, headTypes, entry⟩
 
 end Concrete.Memory.SSARenaming
