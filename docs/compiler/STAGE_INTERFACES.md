@@ -469,9 +469,11 @@ Slice 0 uses Copy-only virtual roots (ISS-0145).
 [Registered SSA validation](../../Concrete/Memory/ReferenceSSAStage.lean)
 
 `ReferenceSSA.lowerMemory_buildSSA_refines` composes the registered MIR → Memory
-and Memory → SSA results. Its inputs are a validated MIR → Memory edge, MIR
-handoff well-formedness, the two successful runs, and wiring of the SSA edge to
-the reference producer. The runtime resource obligation is
+and Memory → SSA results when the lowered Memory goes directly into SSA
+construction. Its inputs are a validated MIR → Memory edge, MIR handoff
+well-formedness, the two successful runs, and wiring of the SSA edge to the
+reference producer. The `lowerMemory_buildSSA_refines_production` corollary
+derives the edge validation from the production MIR lowerer. The runtime resource obligation is
 `ReferenceSSA.NoMemoryResourceExhaustion memory`, which excludes
 `Memory.Execution.observes memory .resourceExhausted` for the exact lowered
 Memory program. The adapter derives the Memory handoff invariant from the

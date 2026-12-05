@@ -1,6 +1,7 @@
 import Concrete.Memory.SSARenamingSim.Program
 import Concrete.Interfaces.Pipeline
 import Concrete.Memory.Refinement
+import Concrete.Memory.Validate
 
 namespace Concrete.Memory.ReferenceSSA
 
@@ -86,6 +87,23 @@ theorem lowerMemory_buildSSA_refines {slice : Slice} {profile : Profile}
   rw [hProducer] at built
   exact behaviorTrans (Concrete.Memory.LowersMemory.refines_of_bound contract bound)
     (SSARenaming.ssaRenaming_refines memoryWF built)
+
+/-- The production MIR lowerer supplies its registered validation certificate. -/
+theorem lowerMemory_buildSSA_refines_production {slice : Slice} {profile : Profile}
+    (passes : Passes slice profile) (hLower : passes.lowerMemory = Validate.lowerMemory)
+    (hProducer : passes.buildSSA = buildSSA)
+    {mir memory ssa}
+    (mirWF : (registry passes).lowerMemory.inputInvariant mir)
+    (lowered : (registry passes).lowerMemory.run mir = .ok memory)
+    (built : (registry passes).buildSSA.run memory = .ok ssa)
+    (bound : NoMemoryResourceExhaustion (slice := slice) memory) :
+    BehaviorRefinement
+      (MIR.Execution (language := sliceLanguage slice))
+      (SSA.Execution (language := sliceLanguage slice))
+      (MIR.Execution (language := sliceLanguage slice)).result
+      (SSA.Execution (language := sliceLanguage slice)).result mir ssa :=
+  lowerMemory_buildSSA_refines passes hProducer (Validate.lowerMemory_validated passes hLower)
+    mirWF lowered built bound
 
 /-- Compose the checked route with validation supplied by the reference SSA producer. -/
 theorem pipeline_validated_checked {slice : Slice} {profile : Profile}
