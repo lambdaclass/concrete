@@ -367,7 +367,7 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
     unless stderr.isEmpty do return 16
     unless Concrete.Core.run p (p.body.length + 1) == .exit n do
       IO.eprintln s!"{path}: Core evaluator did not exit with {n}"; return 10
-    unless Concrete.Elab.eval out.ast == .exit n && Concrete.Memory.run out.memory == .exit n do
+    unless ConcreteSpec.Slice0Source.outcome (ConcreteSpec.Slice0Source.run out.ast) == .exit n && Concrete.Memory.run out.memory == .exit n do
       IO.eprintln s!"{path}: AST or memory evaluator did not exit with {n}"; return 10
     unless out.bir.sites.isEmpty do
       IO.eprintln s!"{path}: admitted slice-0 additions retained trap sites"; return 1

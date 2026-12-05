@@ -18,6 +18,7 @@ import Concrete.Parse
 import Concrete.Core
 import Concrete.Elab
 import Concrete.Admission
+import Concrete.SourceCoreRefinement
 import Concrete.MIR
 import Concrete.Memory
 import Concrete.Memory.StepChoice

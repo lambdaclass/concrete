@@ -108,7 +108,7 @@ The compiler imports `Slice0.Program` and `Slice0.toCore` through `Concrete/Core
 |---|---|
 | Lexer | Successful lexing implies the lexical judgment (`Lex.lex_correct`). |
 | Parser | Proved directly by the certified `sliceParser slice0` + frozen `Elab.surfaceProgram` cutover (`Parse.parseStream_derives`, `Parse.parseStream_parity`, `Parse.parseStreamWithRefusal_ne_error_none`, `FrontendPremises.parse_discharged`). `P_parse` is retired. |
-| Elaboration | `Admission.prepareParsed_preservesExecution` proves preservation of evaluation by elaboration for both modes. The source proof also identifies the first trapping operator. |
+| Elaboration | `registeredSlice0Frontend_refines` proves source safety and hosted refinement through registered eligibility and typing. |
 | Admission, MIR and Memory | `MIR.lower_correct` uses `Admission.admit_never_traps`. Successful compilation preserves the Core outcome through Memory (`Stages.compile_core_correct`). |
 | SSA | The SSA validator proves BIR well-formedness and the return value or trap kind on the recorded Memory/BIR pair. `SSA.lower_wf` and `Stages.compile_ssa_correct` give the two results. Exact source provenance is a separate obligation. |
 | BIR → LCB adapter | The LCB adapter theorem applies to well-formed BIR that the adapter accepts. |
@@ -176,7 +176,7 @@ Main.lean at the repository root implements the CLI. Concrete/Stages.lean implem
 | Files under `Concrete/` | Purpose |
 |---|---|
 | `Lex.lean`, `Parse.lean`, `LL1.lean` | Lexer, table parser, and compatibility re-export of the spec's LL(1) definitions. |
-| `Core.lean`, `Elab.lean`, `Admission.lean`, `Refusal.lean` | Core embedding, surface sites and reference AST evaluator, preparation and admission, and diagnostics. |
+| `Core.lean`, `Elab.lean`, `Admission.lean`, `Refusal.lean` | Core embedding, surface sites, preparation and admission, and diagnostics. |
 | `MIR.lean`, `Memory.lean`, `SSA.lean` | Scalar lowering and validation. Memory proves `lower_correct`, `lower_admitted_correct` and `lower_unchecked_correct`. |
 | `BIR.lean`, `BIR/Progress.lean` | Backend IR, `binOvf_spec`, and progress for well-formed BIR. |
 | `CFG.lean`, `Origins.lean`, `Memory/Lowering.lean`, `Memory/Placement.lean`, `Memory/Refinement.lean`, `Memory/RunLemmas.lean`, `IntegratedCore.lean`, `IntegratedCore/` | CFGs, provenance, indexed Memory lowering, placement and exhaustion proofs, generic run lemmas, and the integrated Core bridge. |
@@ -203,7 +203,7 @@ The root inventory (`scripts/checks/root_inventory.txt`) lists each new root ent
   `Parse.parseStream_parity`, `Parse.parseStreamWithRefusal_ne_error_none`).
   Later slices extend the shared surface grammar and must pass the same LL(1) check.
 - **`Derives : List Token → Surface0.Program → Prop`** binds token payloads as well as token kinds.
-- **Elaboration.** `ConcreteSpec/Spec/Surface0.lean` defines `Lexes`, `Derives` and `checkBody`. `Concrete/SourcePreparationProof.lean` proves the declarative `Elaborates` relation and execution preservation. `Slice0Source.run` defines source execution and `prepareSurface0_preservesExecution` proves it agrees with prepared Core.
+- **Elaboration.** `ConcreteSpec/Spec/Surface0.lean` defines `Lexes`, `Derives` and `checkBody`. `Concrete/SourcePreparationProof.lean` proves the declarative `Elaborates` relation and execution preservation. `Slice0Source.Execution` uses the surface small-step rules. `Concrete/SourceCoreRefinement.lean` connects them to the hosted Core execution after static checking.
 - **Refusals.** The driver distinguishes syntax errors, decided forms outside the supported grammar, and checker refusals. The manifest exercises each class.
 
 ## Behaviours: the fuel-free semantic interface

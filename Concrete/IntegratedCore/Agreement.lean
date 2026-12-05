@@ -760,7 +760,7 @@ private theorem located_agreement (v : AdmissionView) (project : Project)
     (same : i = ⟨project, v.slice, .straightLine v rfl⟩)
     (wf : i.WF) (decls : DeclsOk v.program.decls)
     (body : BodyOkWith ArithmeticPolicy.runtime.permits v.program.decls [] v.program.body v.program.ending) :
-    ProgramSafe CoreInput.Execution i ∧ ∃ o,
+    ProgramSafe CoreInput.Execution i ∧ (¬ ∃ run, CoreInput.Execution.diverges i run) ∧ ∃ o,
       Observable i v.program (ConcreteSpec.run v.program (v.program.body.length + 1)) o ∧
       ∀ result, CoreInput.Execution.observes i result ↔ result = o := by
   subst i
@@ -783,7 +783,8 @@ private theorem located_agreement (v : AdmissionView) (project : Project)
     exact ⟨.trapped 134 k ⟨⟨site.id⟩, ⟨file.path.render.text, org.lexical.line, org.lexical.col⟩⟩
       (coreTrapDiagnostic core k site), by simp [CoreInput.observeHosted, runtimeSite, found, fileAt]⟩
   have finish {f : Core.Exec.Final EarlyValue} {o : Outcome} (m : Matches (firstTrapSite v.program.decls [] 0 v.program.body) o f) (fin : q.final? = some f) :
-      ProgramSafe CoreInput.Execution core ∧ ∃ obs, Observable core v.program o obs ∧
+      ProgramSafe CoreInput.Execution core ∧ (¬ ∃ run, CoreInput.Execution.diverges core run) ∧
+        ∃ obs, Observable core v.program o obs ∧
         ∀ result, CoreInput.Execution.observes core result ↔ result = obs := by
     cases m with
     | returned range =>
@@ -795,22 +796,23 @@ private theorem located_agreement (v : AdmissionView) (project : Project)
           some (.returned (UInt8.ofNat n.toNat)) := by
         simp [CoreLanguage.hostedResult, bounds, Observe.Observation.status]
       obtain ⟨safe, observed⟩ := CoreInput.safe_of_silent_path (core := core) path fin hosted rfl
-      exact ⟨safe, _, rfl, observed⟩
+      exact ⟨safe, CoreInput.noDivergesOfSilentPath path fin hosted rfl, _, rfl, observed⟩
     | overflow located =>
       obtain ⟨obs, render⟩ := trap fin
       obtain ⟨safe, observed⟩ := CoreInput.safe_of_silent_path (core := core) path fin rfl render
-      exact ⟨safe, obs, by simpa [Observable, located] using render, observed⟩
+      exact ⟨safe, CoreInput.noDivergesOfSilentPath path fin rfl render,
+        obs, by simpa [Observable, located] using render, observed⟩
     | abort site =>
       obtain ⟨obs, render⟩ := trap fin
       obtain ⟨safe, observed⟩ := CoreInput.safe_of_silent_path (core := core) path fin rfl render
-      exact ⟨safe, obs, render, observed⟩
+      exact ⟨safe, CoreInput.noDivergesOfSilentPath path fin rfl render, obs, render, observed⟩
   exact finish matched final
 
 /-- Every eligible Core has a unique hosted observation, agrees with the
 straight-line evaluator at sufficient fuel, and has no reachable stuck state. -/
-theorem unchecked_agreement {language : CoreLanguage} {i : CoreInput language} (eligible : i.UncheckedWF)
+theorem unchecked_finite_agreement {language : CoreLanguage} {i : CoreInput language} (eligible : i.UncheckedWF)
     (v : AdmissionView) (represents : v.Represents i) :
-    ProgramSafe CoreInput.Execution i ∧ ∃ o,
+    ProgramSafe CoreInput.Execution i ∧ (¬ ∃ run, CoreInput.Execution.diverges i run) ∧ ∃ o,
       Observable i v.program (ConcreteSpec.run v.program (v.program.body.length + 1)) o ∧
       ∀ result, CoreInput.Execution.observes i result ↔ result = o := by
   obtain ⟨wf, ⟨t, ht, decls, _⟩, w, hw, body⟩ := eligible
@@ -819,6 +821,14 @@ theorem unchecked_agreement {language : CoreLanguage} {i : CoreInput language} (
   obtain ⟨project, slice, payload⟩ := i
   obtain ⟨rfl, rfl, rfl⟩ := represents
   exact located_agreement _ project _ rfl wf decls body
+
+theorem unchecked_agreement {language : CoreLanguage} {i : CoreInput language}
+    (eligible : i.UncheckedWF) (v : AdmissionView) (represents : v.Represents i) :
+    ProgramSafe CoreInput.Execution i ∧ ∃ o,
+      Observable i v.program (ConcreteSpec.run v.program (v.program.body.length + 1)) o ∧
+      ∀ result, CoreInput.Execution.observes i result ↔ result = o := by
+  obtain ⟨safe, _, outcome⟩ := unchecked_finite_agreement eligible v represents
+  exact ⟨safe, outcome⟩
 
 theorem unchecked_programSafe {language : CoreLanguage} {i : CoreInput language} (eligible : i.UncheckedWF) :
     ProgramSafe CoreInput.Execution i :=

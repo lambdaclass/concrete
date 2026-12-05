@@ -7,6 +7,7 @@ import ConcreteSpec.Proofs.Memory
 -- The rules and their examples: ConcreteSpec/Spec.lean. The proofs: ConcreteSpec/Proofs/.
 import ConcreteSpec.Spec
 import ConcreteSpec.Spec.Slice0SmallStep
+import ConcreteSpec.Spec.Slice0Diagnostics
 import ConcreteSpec.Tactics
 import ConcreteSpec.Proofs.Examples
 import ConcreteSpec.Proofs.Authority
