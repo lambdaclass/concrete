@@ -45,15 +45,18 @@ For Slice 0, the registered elaborator decodes the grammar tree directly into th
 
 `SurfacePreparation.prepareSurface0` resolves local names to fresh IDs and preserves locations during A-normalization. Both routes need a supported entry, a straight-line body with a final return, named destinations, resolvable reads and operands representable in Slice 0 Core. Both routes enforce source binder availability, uniqueness and the expected-type literal rule before elaboration erases the spelling. Preparation and the registered `Slice0Rules.UnreservedLocal` rule (revision 2) share the ballot’s `Surface0.UnreservedLocalName` predicate for the entry point, builtin types and intrinsics.
 
-For either Slice 0 preparation mode, `SurfacePreparation.prepareSurface0_preservesExecution`
-equates the independently defined `Slice0Source.run` outcome with `Core.run` on the embedded
-prepared payload at body length plus one fuel. `prepareSurface0_preservesLocated` preserves the
-first trap's operator span. `prepareSurface0_firstTrap` identifies the addition binding at the
-least trapping Core fuel and proves that its operation span is the source operator's span.
-`ImageTheorem.sourceTrap_coreObservation` proves that the unchecked diagnostic lookup renders
-that span and its coordinates. `AdmissionInput.prepare_preservesSourceExecution` lifts the
-located theorem to the carrier shared by the registry's preparation modes. These execution
-theorems apply after successful surface preparation, before Core admission.
+Slice 0 source execution takes small steps over the surface AST. Evaluation contexts order
+the two operands, extend the environment after a successful binding RHS, and carry execution
+to the first trap or return. The adequacy theorem relates this execution to `Slice0Source.run`.
+`Concrete.prepareSurface0_refines` proves source safety and hosted behavioral refinement for the
+exact prepared payload once it satisfies `CoreInput.UncheckedWF`. Source diagnostic slots are
+defined on the AST and realized by preparation. The proof preserves the trap's exact site ID,
+file, line, column and cumulative stderr bytes through the shared renderer.
+
+`Concrete.registeredSlice0Frontend_refines` derives that guarantee from the registered
+eligibility and typing successes. R-0747 composes it with the next stage's refinement using
+`behaviorTrans`. The registered contracts and seal are unchanged.
+[Source-to-Core refinement](../../Concrete/SourceCoreRefinement.lean)
 
 Every successful preparation of pending Slice 0 source produces an in-fragment Core payload in either mode. The eligibility proof uses this preparation theorem. For pending source, readiness requires well-formed prepared Core on success and project-bound diagnostic spans on refusal. Callers supplying Core directly must provide well-formed, in-fragment Core. The surface allocator proves that each binder it issues differs from every variable below its current counter.
 
