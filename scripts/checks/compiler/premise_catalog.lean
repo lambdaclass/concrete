@@ -40,6 +40,44 @@ private def dischargeMatches (key : ExternalPremise) (name : Name) : CommandElab
   let some (.thmInfo info) := (← getEnv).find? name | return false
   liftTermElabM <| Meta.isDefEq info.type (mkConst ``stackDischargeType)
 
+open Concrete.Interfaces ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
+
+private def sourceContractWith
+    (post : ConcreteSpec.Core.SourcePathSpan.Project → ConcreteSpec.Surface0.Program →
+      Concrete.Slice0Core → Prop)
+    {profile : Concrete.Interfaces.Profile} (passes : Passes slice0 profile) : Prop :=
+  ∀ {ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start)}
+    {pending : AdmissionInput (sliceLanguage slice0)} {prepared core : Concrete.Slice0Core},
+    passes.elaborate = Concrete.IntegratedCore.elaborate slice0 →
+    Parsed.ElaborationDomain slice0 ast →
+    (registry passes).elaborator.run ast = .ok pending →
+    (registry passes).eligibility.run pending = .ok prepared →
+    (registry passes).typing.run prepared = .ok core →
+    ∃ tree program,
+      cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Concrete.Elab.surfaceProgram tree = some program ∧
+      post ast.source.project program core
+
+private def sourceContract : Prop :=
+  ∀ {profile : Concrete.Interfaces.Profile} (passes : Passes slice0 profile),
+    sourceContractWith (fun project program core =>
+      let src := ConcreteSpec.Slice0Source.Execution
+      let dst := CoreInput.Execution (language := sliceLanguage slice0)
+      ProgramSafe src (project, program) ∧
+        BehaviorRefinement src dst src.result dst.result (project, program) core) passes
+
+private theorem sourceSafetyOnly {profile : Concrete.Interfaces.Profile}
+    (passes : Passes slice0 profile) :
+    sourceContractWith (fun project program _ =>
+      ProgramSafe ConcreteSpec.Slice0Source.Execution (project, program)) passes := by
+  intro ast pending prepared core wiring domain elaborated eligible typed
+  obtain ⟨tree, program, shape, decoded, safe, _⟩ :=
+    Concrete.registeredSlice0Parsed_refines passes wiring domain elaborated eligible typed
+  exact ⟨tree, program, shape, decoded, safe⟩
+
+private def matchesIndependentSourceContract (type : Expr) : MetaM Bool :=
+  Meta.withDefault <| Meta.isDefEq type (mkConst ``sourceContract)
+
 private def stageDischargeMatches (proposition theoremName : Name) : MetaM Bool := do
   let env ← getEnv
   let some (.defnInfo contract) := env.find? proposition | return false
@@ -71,6 +109,14 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let ids := all.map (·.id) ++ discharges.map (·.id) ++ retiredIds
   unless ids.eraseDups == ids do
     throwError "duplicate premise ID"
+  let .defnInfo source ← getConstInfo ``P_source_core | throwError "expected P_source_core definition"
+  let sourceType ← liftTermElabM <| Meta.forallTelescope source.type fun args _ =>
+    Meta.mkForallFVars args (source.value.beta args)
+  unless (← liftTermElabM <| matchesIndependentSourceContract sourceType) do
+    throwError "P_source_core: expected the independent parse-to-Core safety and refinement contract"
+  let safetyOnly ← getConstInfo ``sourceSafetyOnly
+  if (← liftTermElabM <| matchesIndependentSourceContract safetyOnly.type) then
+    throwError "source contract control accepted safety without behavioral refinement"
   for entry in discharges do
     unless (← liftTermElabM <| stageDischargeMatches entry.proposition entry.theoremName) do
       throwError "{entry.id}: {entry.theoremName} does not establish {entry.proposition}"

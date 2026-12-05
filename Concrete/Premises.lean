@@ -61,6 +61,10 @@ abbrev P_source_core {profile : Concrete.Interfaces.Profile} (passes : Passes sl
       Concrete.Elab.surfaceProgram tree = some program ∧
       Concrete.PreparedSlice0Refines ast.source.project program core
 
+example {profile : Concrete.Interfaces.Profile} (passes : Passes slice0 profile) :
+    P_source_core passes :=
+  Concrete.registeredSlice0Parsed_refines passes
+
 /-- The frozen printer premise on the exact successful output of the LLVM edge. -/
 def P_registered_print {slice : Slice} {target : Backend.LCB.Target}
     {maxSlots maxStack maxWork : Nat}

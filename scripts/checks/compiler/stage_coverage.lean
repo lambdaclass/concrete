@@ -135,6 +135,10 @@ private theorem circularLexer {s : Slice} {p : Concrete.Interfaces.Profile}
     (passes : Passes s p) (_ : passes.lex = Concrete.Lex.lexStream)
     (h : Stage.Sound passes .lexer) : Stage.Sound passes .lexer := h
 
+private theorem circularElaborator {s : Slice} {p : Concrete.Interfaces.Profile}
+    (passes : Passes s p) (h : Stage.Sound passes .elaborator) :
+    Stage.Sound passes .elaborator := h
+
 private def falseMemory {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p) : Prop :=
   False → P_memory_ssa passes
 
@@ -156,7 +160,7 @@ private def falseMemory {s : Slice} {p : Concrete.Interfaces.Profile} (passes : 
       [(lexer ``Concrete.Frontend.Validate.parser_sound, all, "lexer: expected exactly one theorem"),
        (lexer ``falseLexer, all, "lexer: expected exactly one theorem"),
        (lexer ``circularLexer, all, "lexer: expected exactly one theorem"),
-       (changeEntry `elaborator (fun e => {e with theoremNames := [``Concrete.registeredSlice0Frontend_refines]}), all,
+       (changeEntry `elaborator (fun e => {e with theoremNames := [``circularElaborator]}), all,
          "elaborator: expected exactly one theorem"),
        (stageCoverage, falsePremise, "buildSSA: P_memory_ssa has the wrong proposition"),
        (unknown, all, "buildSSA:"),

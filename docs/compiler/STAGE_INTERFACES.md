@@ -53,10 +53,11 @@ exact prepared payload once it satisfies `CoreInput.UncheckedWF`. Source diagnos
 defined on the AST and realized by preparation. The proof preserves the trap's exact site ID,
 file, line, column and cumulative stderr bytes through the shared renderer.
 
-`Concrete.registeredSlice0Frontend_refines` derives that guarantee from the registered
-eligibility and typing successes. R-0747 composes it with the next stage's refinement using
-`behaviorTrans`. The registered controls cover static refusal, reversed operands,
-and an overflow check removed from produced Core.
+`Concrete.registeredSlice0Parsed_refines` derives that guarantee from the registered
+parse tree and the successful elaboration, eligibility and typing outputs.
+R-0747 composition with the next stage via `behaviorTrans` is pending. The registered
+controls cover static refusal, reversed operands, an overflow check removed from
+produced Core and a miswired elaborator.
 [Source-to-Core refinement](../../Concrete/SourceCoreRefinement.lean) ·
 [Frontend controls](../../ConcreteChecks/StageInterfaces/Frontend/SourceCore.lean)
 
@@ -568,11 +569,14 @@ and compose its divergence arm with the SSA divergence arm. Derive the
 intermediate `ProgramSafe` required by the next refinement from the preceding
 stage and its execution invariants. Use the Step 7 SSA-to-BIR and BIR-to-backend
 results on the same registered output, including trap origins and divergence.
-Use the `BehaviorRefinement` conjunct of `Concrete.registeredSlice0Frontend_refines`
-with `behaviorTrans` once the next refinement starts at the same typed Core output.
-Carry the registered pending source's readiness and the successful eligibility and
-typing equations from the frontend run. Keep the named LLVM and native-image
-obligations at the corresponding target boundaries.
+Apply `Concrete.registeredSlice0Parsed_refines` to the parser's
+`Parsed.ElaborationDomain slice0 ast`, the wiring equation
+`passes.elaborate = Concrete.IntegratedCore.elaborate slice0`, and the exact
+success equation `(registry passes).elaborator.run ast = .ok pending`.
+Pass the eligibility equation on that `pending` and the typing equation on the
+resulting `prepared`. Use the returned `BehaviorRefinement` with `behaviorTrans`
+once the next refinement starts at that same typed Core output. Keep the named
+LLVM and native-image obligations at the corresponding target boundaries.
 
 ## Writer ownership
 
