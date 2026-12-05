@@ -132,6 +132,27 @@ steps, not time. A valid program that exceeds it ends as "incomplete: limit reac
 code 2, like the other size limits; it is not rejected as wrong, and the limit can be raised.
 Programs under the limit are unaffected.
 
+### Decided 2026-12-05 — Slice 0 SSA work budget
+
+The owner delegated the choice to Codex, which chose option 1, in agreement with Claude.
+The fixed, caller-raiseable SSA limit starts at 64,000,000 ticks. The regression gate
+requires the 160-function checked-add benchmark (two diamonds and four live roots
+per function) to validate within 48,000,000 ticks, leaving at least 25% of the default.
+Function count alone does not bound CFG work. Larger programs can raise the caller
+budget. A linear scaled allowance cannot track superlinear work, and a ceiling on
+that allowance would still refuse larger programs.
+
+<a id="decided-2026-12-05-r0745-landing-order"></a>
+## Decided 2026-12-05 — R-0745 landing order
+
+Status: decided
+Source: owner delegation to Codex 6.2
+
+R-0745 lands before Slice 0 closes, after R-0743 steps 5, 6, and 6b land.
+The source-to-Core refinement uses the registered eligibility and typing stages
+without resealing their interfaces. It has no technical dependency on R-0743
+step 7. R-0747 composes it with the downstream refinement using `behaviorTrans`.
+
 <a id="decided-2026-12-02-internal-failure"></a>
 ## Decided 2026-12-02 — Validated compiler stages may fail internally
 

@@ -1,5 +1,5 @@
-import Concrete.Memory.SSARenamingPlacement
-import Concrete.Validation.Checker
+import Concrete.Memory.SSARenaming
+import Concrete.Memory.SSARenamingCheck.Work
 
 namespace Concrete.Memory.SSARenamingCheck
 
@@ -28,11 +28,6 @@ def erase (env : CheckEnv slice) (root : PlaceId) : CheckEnv slice :=
 
 def insert (env : CheckEnv slice) (root : PlaceId) (value : TypedRead slice) : CheckEnv slice :=
   ⟨(root, value) :: (env.erase root).bindings⟩
-
-@[simp] theorem rho_empty : (empty : CheckEnv slice).rho = fun _ => none := rfl
-
-@[simp] theorem rho_lookup (env : CheckEnv slice) (root : PlaceId) :
-    env.rho root = env.lookup root := rfl
 
 private theorem lookup_erase_eq (bindings : AList PlaceId (TypedRead slice)) (root : PlaceId) :
     AList.lookup (AList.erase bindings root) root = none := by
@@ -74,6 +69,43 @@ private theorem lookup_erase_ne (bindings : AList PlaceId (TypedRead slice))
 def lookupTyped (env : CheckEnv slice) (root : PlaceId) (ty : EarlyTy) :
     Option (SSARead EarlyTy (Lang slice).literal ty) :=
   ReferenceSSA.Register.lookupTyped env.rho root ty
+
+def eraseMetered (site : Occurrence) (env : CheckEnv slice) (root : PlaceId) :
+    CheckM { result : CheckEnv slice // result = env.erase root } := do
+  let rows ← meteredErase site root env.bindings
+  return ⟨⟨rows.val⟩, congrArg CheckEnv.mk rows.property⟩
+
+def insertMetered (site : Occurrence) (env : CheckEnv slice) (root : PlaceId)
+    (value : TypedRead slice) : CheckM { result : CheckEnv slice // result = env.insert root value } := do
+  tick site
+  let rows ← meteredErase site root env.bindings
+  return ⟨⟨(root, value) :: rows.val⟩, congrArg (fun tail => CheckEnv.mk (slice := slice) ((root, value) :: tail)) rows.property⟩
+
+def eraseWhenMetered (site : Occurrence) (env : CheckEnv slice) (root : PlaceId)
+    (erase : Bool) : CheckM { result : CheckEnv slice // result = if erase then env.erase root else env } := do
+  if h : erase then
+    let result ← env.eraseMetered site root
+    return ⟨result.val, by simpa [h] using result.property⟩
+  else return ⟨env, by simp [h]⟩
+
+def lookupTypedMetered (site : Occurrence) (env : CheckEnv slice) (root : PlaceId)
+    (ty : EarlyTy) : CheckM { result // result = env.lookupTyped root ty } := do
+  let row ← meteredLookup site root env.bindings
+  let read := fun (value : Option (TypedRead slice)) =>
+    match value with
+    | some ⟨actual, operand⟩ => if h : actual = ty then some (h ▸ operand) else none
+    | none => none
+  have observed : read row.val = env.lookupTyped root ty := congrArg read row.property
+  match found : row.val with
+  | none => return ⟨none, by rw [← observed, found]⟩
+  | some ⟨actual, operand⟩ =>
+    match ← meteredEq site actual ty with
+    | .isTrue same => return ⟨some (same ▸ operand), by
+        rw [← observed, found]
+        simp [read, same]⟩
+    | .isFalse different => return ⟨none, by
+        rw [← observed, found]
+        simp [read, different]⟩
 
 theorem lookupTyped_sound {env : CheckEnv slice} {root ty value}
     (found : env.lookupTyped root ty = some value) : env.rho root = some ⟨ty, value⟩ := by
@@ -117,6 +149,16 @@ def ofSlots : List (PlaceId × EarlyTy) → List (Sigma (SSAValue EarlyTy)) → 
   | (root, _) :: slots, ⟨ty, reg⟩ :: params => (ofSlots slots params).insert root ⟨ty, .value reg⟩
   | _, _ => empty
 
+def ofSlotsMetered (site : Occurrence) :
+    (slots : List (PlaceId × EarlyTy)) → (params : List (Sigma (SSAValue EarlyTy))) →
+    CheckM { result : CheckEnv slice // result = ofSlots slots params }
+  | (root, _) :: slots, ⟨ty, reg⟩ :: params => do
+    let tail ← ofSlotsMetered site slots params
+    let inserted ← tail.val.insertMetered site root ⟨ty, .value reg⟩
+    return ⟨inserted.val, by rw [inserted.property, tail.property]; rfl⟩
+  | [], _ => pure ⟨empty, rfl⟩
+  | _ :: _, [] => pure ⟨empty, rfl⟩
+
 theorem rho_ofSlots (slots : List (PlaceId × EarlyTy)) (params : List (Sigma (SSAValue EarlyTy))) :
     (ofSlots (slice := slice) slots params).rho = envFromSlots slots params := by
   induction slots generalizing params with
@@ -149,37 +191,6 @@ still validates the witness against the stored function. -/
 def CheckWitness.ofPlans (plans : List (BlockPlan slice)) : CheckWitness slice :=
   ⟨plans.map fun plan => (plan.blockId, plan.blockId, CheckEnv.ofSlots plan.virtSlots plan.params)⟩
 
-structure CheckFailure where
-  rule : RuleId
-  site : Occurrence
-
-abbrev CheckM := StateT Nat (Except CheckFailure)
-
-def tick (site : Occurrence) : CheckM Unit :=
-  Validation.Checker.tick ⟨⟨``Validation.Checker.tick, 1⟩, site⟩
-
-def reject {α : Type} (rule : RuleId) (site : Occurrence) : CheckM α :=
-  throw ⟨rule, site⟩
-
-/-- Test a decidable obligation after spending its budget unit. The evidence
-is erased at runtime and is available directly to callers' soundness proofs. -/
-def require (rule : RuleId) (site : Occurrence) (p : Prop) [Decidable p] :
-    CheckM (PLift p) := do
-  tick site
-  if h : p then pure ⟨h⟩ else reject rule site
-
-def requireAll {α : Type} {p : α → Prop} (rule : RuleId) (site : Occurrence)
-    [∀ a, Decidable (p a)] :
-    (values : List α) → CheckM (PLift (∀ a ∈ values, p a))
-  | [] => pure ⟨fun _ member => nomatch member⟩
-  | a :: rest => do
-    let first ← require rule site (p a)
-    let tail ← requireAll rule site rest
-    return ⟨fun value member => by
-      rcases List.mem_cons.mp member with rfl | inTail
-      · exact first.down
-      · exact tail.down value inTail⟩
-
 instance {ty : EarlyTy} : DecidableEq (SSARead EarlyTy (Lang slice).literal ty) := fun a b =>
   match a, b with
   | .value r, .value s =>
@@ -194,21 +205,26 @@ private def CheckEnv.checkBindings (site : Occurrence) (left right : CheckEnv sl
     (keys : List PlaceId) → CheckM (PLift (∀ key ∈ keys, left.lookup key = right.lookup key))
   | [] => pure ⟨fun _ member => nomatch member⟩
   | key :: rest => do
-    tick site
-    tick site
-    let equal ← require ⟨``CheckEnv.rho_eq_of_comparison, 1⟩ site (left.lookup key = right.lookup key)
+    let lhs ← meteredLookup site key left.bindings
+    let rhs ← meteredLookup site key right.bindings
+    let equal ← requireEq ⟨``CheckEnv.rho_eq_of_comparison, 1⟩ site lhs.val rhs.val
     let tail ← checkBindings site left right rest
     return ⟨fun root member => by
       rcases List.mem_cons.mp member with rfl | inTail
-      · exact equal.down
+      · exact lhs.property.symm.trans (equal.down.trans rhs.property)
       · exact tail.down root inTail⟩
 
 /-- Compare visible bindings regardless of representation order. Charge both
 lookups and the comparison for each key, including missing bindings. -/
 def CheckEnv.checkEqual (site : Occurrence) (left right : CheckEnv slice) :
     CheckM (PLift (left.rho = right.rho)) := do
-  let checked ← left.checkBindings site right (left.comparisonKeys right)
-  return ⟨rho_eq_of_comparison checked.down⟩
+  let lhs ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) left.bindings
+  let rhs ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) right.bindings
+  let keys ← meteredAppend site rhs.val lhs.val
+  let checked ← left.checkBindings site right keys.val
+  return ⟨rho_eq_of_comparison (fun key member => checked.down key (by
+    rw [keys.property, lhs.property, rhs.property]
+    exact member))⟩
 
 /-- The target cursor is local to its stored block. The definition inventory
 is carried across splits, while the resume environment is bound to the
@@ -294,6 +310,14 @@ inductive SlotsRead (env : Env slice) : List (PlaceId × EarlyTy) → List (Type
   | cons {root ty value slots args} : env root = some ⟨ty, value⟩ → SlotsRead env slots args →
       SlotsRead env ((root, ty) :: slots) (⟨ty, value⟩ :: args)
 
+def EdgeCaptureRoots (graph : EarlyMemGraph slice)
+    (edge : CFGEdge (Sigma (MemoryRead EarlyTy (Lang slice).literal))) : List PlaceId :=
+  letI : DecidableEq (sliceLanguage slice).operands.Ty := inferInstanceAs (DecidableEq EarlyTy)
+  let reads := edge.arguments.flatMap fun a => a.2.bindingEvents
+  let readRoots := reads.filterMap fun e => match e with | .read r _ => some r | _ => none
+  let live := graph.incomingBindings (sliceLanguage slice).operands.isCopy edge.target
+  (readRoots ++ live.map Prod.fst).eraseDups
+
 structure EdgeRenames (memory : EarlyMem slice profile) (fn : FnId)
     (graph : EarlySSAGraph slice) (witness : RenamingWitness EarlyTy (Lang slice).literal)
     (site : CFGSite) (argSite : Nat → CFGSite) (before : Env slice)
@@ -319,7 +343,9 @@ structure EdgeRenames (memory : EarlyMem slice profile) (fn : FnId)
     SlotsRead updated headSlots outgoing.arguments ∧
     (glue.params.map fun p => p.2.id).Nodup ∧
     (head.params.map fun p => p.2.id).Nodup ∧
-    witness.entryRho source.target = envFromSlots headSlots head.params
+    witness.entryRho source.target = envFromSlots headSlots head.params ∧
+    (∀ slot ∈ glueSlots, slot.1 ∈ EdgeCaptureRoots sourceGraph source) ∧
+    headSlots = incomingSlots sourceGraph sourceTarget
 
 def TermRenames (memory : EarlyMem slice profile) (fn : FnId) (source : BlockId)
     (graph : EarlySSAGraph slice) (witness : RenamingWitness EarlyTy (Lang slice).literal)
@@ -331,6 +357,7 @@ def TermRenames (memory : EarlyMem slice profile) (fn : FnId) (source : BlockId)
         (fun index => .jumpArg fn source src.target index) before src dst
   | .branch read yes no, .branch test yes' no' =>
       ∃ after,
+        Env.AvoidsDefs before suffix ∧
         ReadChecked memory fn read ∧
         ReadRenames (language := sliceLanguage slice) (.branchCond fn source) before read suffix test after ∧
         EdgeRenames memory fn graph witness (.branchYes fn source yes.target)
@@ -340,6 +367,7 @@ def TermRenames (memory : EarlyMem slice profile) (fn : FnId) (source : BlockId)
   | .ret none, .ret none => suffix = []
   | .ret (some ⟨ty, read⟩), .ret (some ⟨ty', value⟩) =>
       ∃ (same : ty' = ty) (after : Env slice),
+        Env.AvoidsDefs before suffix ∧
         ReadChecked memory fn read ∧
         ReadRenames (language := sliceLanguage slice) (.returnVal fn source) before read suffix
           (same ▸ value) after
@@ -367,15 +395,59 @@ def EntryRenames (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile
     slots.map Prod.snd = List.map Sigma.fst head.params ∧ SlotsRead updated slots edge.arguments ∧
     witness.entryRho src.entry = envFromSlots slots head.params
 
+def ArgsChecked (memory : EarlyMem slice profile) (fn : FnId) {types : List EarlyTy}
+    (args : Args (MemoryRead EarlyTy (Lang slice).literal) types) : Prop :=
+  ∀ read ∈ typedArgs args, ReadChecked memory fn read.2
+
+def InstructionChecked (memory : EarlyMem slice profile) (fn : FnId) :
+    MemoryInst (EarlyLowering slice) → Prop
+  | .bind dst read | .assign dst read => PlaceChecked memory fn dst ∧ ReadChecked memory fn read
+  | .op dst _ args _ addresses =>
+    PlaceChecked memory fn dst ∧ ArgsChecked memory fn args ∧
+      (∀ address ∈ addresses, PlaceChecked memory fn address.2)
+  | .addWithOverflow _ dst flag lhs rhs =>
+    PlaceChecked memory fn dst ∧ PlaceChecked memory fn flag ∧
+      ReadChecked memory fn lhs ∧ ReadChecked memory fn rhs
+  | .beginLifetime root | .endLifetime root =>
+    (∃ ty, memory.rootType fn root = some ty) ∧
+      (memory.classAt fn root = some .materialized ∨ memory.classAt fn root = some .virtual)
+  | .destructure src bindings =>
+    PlaceChecked memory fn src ∧ (∀ binding ∈ bindings, PlaceChecked memory fn binding.2.2)
+  | .call callee dst reads _ =>
+    (∀ dest ∈ dst, PlaceChecked memory fn dest.2) ∧ CallResultChecked memory callee dst ∧
+      (∀ read ∈ reads, ReadChecked memory fn read.2)
+
+/-- The checker retains the target index of a residual add in its renaming
+witness and returns the ordered loads fetched immediately before it. -/
+inductive CheckedInstructionRenames (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+    (fn : FnId) (block : BlockId) (idx : Nat)
+    (inst : LocatedOp (MemoryInst (EarlyLowering slice))) : Prop where
+  | ordinary : StoredInstRenaming memory ssa fn block idx inst →
+      CheckedInstructionRenames memory ssa fn block idx inst
+  | residual {before after loads t dst sum flag lhs rhs targetBlock addIdx edge next param resume} :
+      InstRenames.ResidualAdd memory ssa fn block idx before after inst loads t dst sum flag lhs rhs
+        ⟨fn, targetBlock, .instruction addIdx⟩ edge next param resume →
+      StoredLoadPrefix ssa fn targetBlock addIdx loads
+        (.located inst.origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)) →
+      CheckedInstructionRenames memory ssa fn block idx inst
+
+/-- Static and stored-image evidence for a fetched source instruction. The
+ordinary and residual witnesses both refer to the actual target graph. -/
+def InstructionEvidence (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
+    (fn : FnId) (block : BlockId) (idx : Nat) (inst : LocatedOp (MemoryInst (EarlyLowering slice))) : Prop :=
+  InstructionChecked memory fn inst.instruction ∧ CheckedInstructionRenames memory ssa fn block idx inst
+
 def CheckedBlockRenames (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
     (fn : FnId) (source : EarlyMemBlock slice)
     (witness : RenamingWitness EarlyTy (Lang slice).literal) : Prop :=
-  ∃ locals graph head env target consumed suffix,
+  ∃ locals graph head env target consumed suffix origins,
     (AList.lookup ssa.functions fn = some (locals, graph) ∧
       graph.blocks.find? (fun b => some b.id == witness.blockMap source.id) = some head) ∧
+    head.boundaryOrigins = source.boundaryOrigins ++ origins ∧
     SegmentRenames memory ssa fn source.id 0 (witness.entryRho source.id) source.body
-      head [] head.body head.boundaryOrigins env target consumed suffix ∧
-    TermRenames memory fn source.id graph witness env suffix source.ending target.ending
+      head [] head.body origins env target consumed suffix ∧
+    TermRenames memory fn source.id graph witness env suffix source.ending target.ending ∧
+    (∀ idx inst, source.body[idx]? = some inst → InstructionEvidence memory ssa fn source.id idx inst)
 
 abbrev CheckedProgramRenaming (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile) :=
   ProgramRenaming (language := sliceLanguage slice) memory ssa (CheckedBlockRenames memory ssa)

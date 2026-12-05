@@ -110,7 +110,8 @@ The compiler imports `Slice0.Program` and `Slice0.toCore` through `Concrete/Core
 | Parser | Proved directly by the certified `sliceParser slice0` + frozen `Elab.surfaceProgram` cutover (`Parse.parseStream_derives`, `Parse.parseStream_parity`, `Parse.parseStreamWithRefusal_ne_error_none`, `FrontendPremises.parse_discharged`). `P_parse` is retired. |
 | Elaboration | `registeredSlice0Frontend_refines` proves source safety and hosted refinement through registered eligibility and typing. |
 | Admission, MIR and Memory | `MIR.lower_correct` uses `Admission.admit_never_traps`. Successful compilation preserves the Core outcome through Memory (`Stages.compile_core_correct`). |
-| SSA | The SSA validator proves BIR well-formedness and the return value or trap kind on the recorded Memory/BIR pair. `SSA.lower_wf` and `Stages.compile_ssa_correct` give the two results. Exact source provenance is a separate obligation. |
+| Registered Memory → SSA | `ssaRenaming_refines` proves whole-program behavioral refinement from the renaming check and Memory handoff invariant. `ReferenceSSA.buildSSA_validated` discharges the registry’s SSA validation premise for the reference producer. |
+| Scalar SSA → BIR | The SSA validator proves BIR well-formedness and the return value or trap kind on the recorded Memory/BIR pair. `SSA.lower_wf` and `Stages.compile_ssa_correct` give the two results. Exact source provenance is a separate obligation. |
 | BIR → LCB adapter | The LCB adapter theorem applies to well-formed BIR that the adapter accepts. |
 | Native | `Sanity.answerCompiles` witnesses shared compilation of the embedded answer example. The native conformance test builds the checked-in file. Production native correctness requires the registered reference and named native premises. |
 

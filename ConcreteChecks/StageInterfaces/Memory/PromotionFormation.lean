@@ -136,7 +136,7 @@ theorem physical_read_of_virtual_root_rejected :
     (Interfaces.Memory.checkDefinitelyBound_iff _).mp (by decide +kernel), ?_⟩
   intro h
   have bad : m.checkPromotionPlaces language = false := by decide +kernel
-  rw [(Interfaces.Memory.checkPromotionPlaces_iff ..).mpr h.promotion.2.2.2] at bad
+  rw [(Interfaces.Memory.checkPromotionPlaces_iff ..).mpr h.promotion.2.2.2.1] at bad
   contradiction
 
 private def orphanParam (ty : EarlyTy) : Interfaces.Memory low profile :=
@@ -161,7 +161,7 @@ theorem undeclared_orphan_register_rejected :
     (checkHandoff_iff (language := language) _).mp (by decide +kernel)⟩
   intro h
   have bad : m.checkPromotionPlaces language = false := by decide +kernel
-  rw [(Interfaces.Memory.checkPromotionPlaces_iff ..).mpr h.promotion.2.2.2] at bad
+  rw [(Interfaces.Memory.checkPromotionPlaces_iff ..).mpr h.promotion.2.2.2.1] at bad
   contradiction
 
 open ReferenceSSA.Register

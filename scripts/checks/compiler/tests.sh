@@ -116,6 +116,142 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   echo "ok   stage-interface inventory detects omissions with a warm cache"
   build stage-end-to-end-audit "$work/stage-end-to-end-audit.log" bounded 60 \
     lake lean scripts/checks/compiler/stage_end_to_end_audit.lean -- -DwarningAsError=true -DautoImplicit=false
+  metering="$work/ssa-metering.lean"
+  metering_helper="$work/SSAMeteringFixture.lean"
+  cat >"$metering_helper" <<'LEAN'
+def SSAMeteringFixture.traverse (rows : List Nat) := rows.map Nat.succ
+LEAN
+  build ssa-metering-helper "$work/ssa-metering-helper.log" bounded 60 \
+    lake env lean --root="$work" -o "$work/SSAMeteringFixture.olean" "$metering_helper"
+  printf '%s\n' 'import Concrete.Memory.SSARenamingCheck.Program' 'import SSAMeteringFixture' >"$metering"
+  cat scripts/checks/compiler/ssa_metering.lean >>"$metering"
+  cat >>"$metering" <<'LEAN'
+
+def meteredControl (site : Concrete.Interfaces.Occurrence) (rows : List Nat) :=
+  Concrete.Memory.SSARenamingCheck.meteredMap site Nat.succ
+    (Concrete.Memory.SSARenamingCheck.meteredSucc site) rows
+
+def directTraversal (rows : List Nat) := rows.map Nat.succ
+def traversalWrapper (rows : List Nat) := SSAMeteringFixture.traverse rows
+def indirectTraversal (rows : List Nat) := traversalWrapper rows
+def structuralEquality (left right : List Bool) := decide (left = right)
+def listSum (rows : List Nat) := rows.sum
+def listPermutation (left right : List Bool) := left.isPerm right
+def natFold (n : Nat) := n.fold (fun i _ sum => sum + i) 0
+def rawNatEquality (left right : Nat) := left == right
+def natEqualityDictionary (left right : Nat) : Decidable (left = right) := inferInstance
+def directNatDecision (left right : Nat) : Decidable (left = right) := Nat.decEq left right
+def intEqualityDictionary (left right : Int) : Decidable (left = right) := inferInstance
+def nameEquality (left right : Lean.Name) := left == right
+def substringEquality (left right : Substring.Raw) := Substring.Raw.beq left right
+def byteArrayDecision (left right : ByteArray) : Decidable (left = right) := ByteArray.decEq left right
+def byteArrayEquality (left right : ByteArray) := ByteArray.beq left right
+def stringEquality (left right : String) := left == right
+
+def Concrete.Memory.SSARenamingCheck.walk.unmetered : List Nat → Nat
+  | [] => 0
+  | _ :: rest => 1 + Concrete.Memory.SSARenamingCheck.walk.unmetered rest
+
+
+def listRecursion : List Nat → Nat
+  | [] => 0
+  | _ :: rest => listRecursion rest + 1
+
+def wellFoundedRecursion (n : Nat) : Nat :=
+  WellFounded.fix Nat.lt_wfRel.wf
+    (fun k again => match k with
+      | 0 => 0
+      | k + 1 => 1 + again k (Nat.lt_succ_self k)) n
+
+namespace Concrete.SSAMeteringFixture
+
+inductive Rows where
+  | nil
+  | cons (head : Nat) (rest : Rows)
+  deriving DecidableEq
+
+def projectRecursion : Rows → Nat
+  | .nil => 0
+  | .cons _ rest => 1 + projectRecursion rest
+
+def projectEquality (left right : Rows) := decide (left = right)
+
+end Concrete.SSAMeteringFixture
+
+LEAN
+  metering_positive="$work/ssa-metering-positive.lean"
+  cp "$metering" "$metering_positive"
+  printf '%s\n' '#ssa_metering' '#ssa_metering_plant meteredControl' >>"$metering_positive"
+  metering_lean=(lake env bash -c
+    'LEAN_PATH="$1:$LEAN_PATH" lean -DwarningAsError=true -DautoImplicit=false "$2"' _ "$work")
+  build ssa-metering "$work/ssa-metering.log" bounded 60 "${metering_lean[@]}" "$metering_positive"
+  metering_plant() {
+    local root=$1
+    local operations=$2
+    local file="$work/ssa-metering-$root.lean"
+    local log="$work/ssa-metering-$root.log"
+    local rc=0
+    cp "$metering" "$file"
+    printf '#ssa_metering_plant %s\n' "$root" >>"$file"
+    bounded 60 "${metering_lean[@]}" "$file" >"$log" 2>&1 || rc=$?
+    if [[ $rc != 1 ]] ||
+        [[ $(awk '/error:/ { count++ } END { print count + 0 }' "$log") != 1 ]] ||
+        ! has_match -E "unmetered SSA traversal in $root: $operations" <"$log"; then
+      cat "$log" >&2
+      echo "FAIL SSA metering control $root: expected only the planted diagnostic" >&2
+      exit 1
+    fi
+  }
+  metering_plant directTraversal 'List\.map'
+  metering_plant indirectTraversal 'traversalWrapper → SSAMeteringFixture\.traverse → List\.map'
+  metering_plant structuralEquality '(instDecidableEqList|.*List\.(hasDecEq|beq|decEq))'
+  metering_plant listRecursion '.*List\.(brecOn|rec)'
+  metering_plant wellFoundedRecursion '.*WellFounded\.fix'
+  metering_plant Concrete.SSAMeteringFixture.projectRecursion '.*Rows\.(brecOn|rec)'
+  metering_plant Concrete.SSAMeteringFixture.projectEquality '.*instDecidableEqRows'
+  metering_plant listSum 'List\.sum'
+  metering_plant listPermutation 'List\.isPerm'
+  metering_plant natFold 'Nat\.fold'
+  metering_plant rawNatEquality 'Nat\.beq'
+  metering_plant natEqualityDictionary 'instDecidableEqNat → Nat\.decEq'
+  metering_plant directNatDecision 'Nat\.decEq'
+  metering_plant intEqualityDictionary 'Int\.instDecidableEq → Int\.decEq'
+  metering_plant nameEquality '.*Lean\.Name\.beq'
+  metering_plant substringEquality 'Substring\.Raw\.beq'
+  metering_plant byteArrayDecision 'ByteArray\.decEq'
+  metering_plant byteArrayEquality 'ByteArray\.beq'
+  metering_plant stringEquality 'instDecidableEqString → String\.decEq'
+  metering_plant Concrete.Memory.SSARenamingCheck.walk.unmetered 'List\.brecOn'
+  # Compile the helper in the actual Work module so a module-wide exemption
+  # would swallow the planted traversal. Keep the altered olean off the
+  # positive checker's import path.
+  work_plant="$work/work-plant"
+  work_module=Concrete/Memory/SSARenamingCheck/Work
+  mkdir -p "$work_plant"
+  cp -as "$PWD/.lake/build/lib/lean/Concrete" "$work_plant/"
+  rm -f "$work_plant/$work_module.olean" "$work_plant/$work_module.olean.private" \
+    "$work_plant/$work_module.olean.server"
+  cp "$work_module.lean" "$work_plant/$work_module.lean"
+  cat >>"$work_plant/$work_module.lean" <<'LEAN'
+
+def Concrete.Memory.SSARenamingCheck.underchargedHelper (rows : List Nat) :=
+  rows.map Nat.succ
+LEAN
+  build ssa-metering-work-plant "$work/ssa-metering-work-plant.log" bounded 60 \
+    lake env lean --root="$work_plant" -o "$work_plant/$work_module.olean" "$work_plant/$work_module.lean"
+  metering="$work/ssa-metering-work.lean"
+  printf '%s\n' 'import Concrete.Memory.SSARenamingCheck.Work' >"$metering"
+  cat scripts/checks/compiler/ssa_metering.lean >>"$metering"
+  cat >>"$metering" <<'LEAN'
+
+def workWrapper (rows : List Nat) :=
+  Concrete.Memory.SSARenamingCheck.underchargedHelper rows
+LEAN
+  metering_lean=(lake env bash -c
+    'LEAN_PATH="$1:$LEAN_PATH" lean -DwarningAsError=true -DautoImplicit=false "$2"' _ "$work_plant")
+  metering_plant workWrapper 'Concrete\.Memory\.SSARenamingCheck\.underchargedHelper → List\.map'
+  echo "ok   SSA metering rejects planted traversals, recursive eliminators and structural equality"
+  bash scripts/checks/compiler/ssa_work_budget.sh
   # The specification and interface mutation controls run no native code: they are the Linux-only
   # legs of scripts/checks/compiler/mutation_controls.sh (CI job "Mutation controls (Lean)").
   missing_import="$work/missing_import.lean"

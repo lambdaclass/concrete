@@ -1,3 +1,4 @@
+import ConcreteChecks.KernelRefl
 import Concrete.Memory.Execution
 import Concrete.Memory.Lowering
 import ConcreteChecks.StageInterfaces.Memory.EntryReentry
@@ -70,7 +71,7 @@ private theorem admitted (b : Bool) : (sourceProgram b).HandoffWF (language := L
   apply (Concrete.Memory.checkHandoff_iff (language := L) _).mp
   cases b <;> decide +kernel
 
-private theorem constructed (b : Bool) : buildSSA (sourceProgram b) = .ok (referenceProgram b) := by cases b <;> with_unfolding_all rfl
+private theorem constructed (b : Bool) : buildSSA (sourceProgram b) = .ok (referenceProgram b) := by cases b <;> kernel_rfl
 
 private abbrev source := Interfaces.Memory.Execution (lang := low) (language := L) (profile := profile)
 private abbrev target := SSA.Execution (lang := low) (language := L) (profile := profile)
@@ -368,7 +369,7 @@ private theorem control (b : Bool) : ReferenceRefines b := by
   have start : ∀ s, target.initial (referenceProgram b) s → s = callEntry b := by cases b <;> with_unfolding_all exact fun _ h => h
   refine ⟨admitted b,constructed b,⟨p,hp,result⟩,⟨q,⟨callEntry b,?_,chain.toSteps⟩,finish⟩,
     chain.safe start finish,DetChain.refines hp result start chain only ?_⟩
-  · cases b <;> with_unfolding_all rfl
+  · cases b <;> kernel_rfl
   · cases b <;> with_unfolding_all rfl
 
 /-- The original untaken materialized read never executes. -/

@@ -1,3 +1,4 @@
+import ConcreteChecks.KernelRefl
 import ConcreteChecks.StageInterfaces.Memory.EntryReentry
 
 namespace StageInterfaceControls.DeadVirtualWrite
@@ -78,6 +79,6 @@ theorem registered_requires_both_paired_destinations :
     edge.run (paired [⟨0⟩]) = .error lifetimeRefusal ∧
       edge.run (paired [⟨1⟩]) = .error lifetimeRefusal ∧
       (edge.run (paired [⟨0⟩, ⟨1⟩])).isOk = true := by
-  with_unfolding_all exact ⟨rfl, rfl, rfl⟩
+  exact ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
 
 end StageInterfaceControls.DeadVirtualWrite
