@@ -633,22 +633,6 @@ structure OverflowDestinationCapacity (target : Memory lang profile)
     (dest : MemoryPlace language.operands.Ty ty) : Prop where
   available : dest.logical.root ∈ q.live ∨ target.classAt q.frame dest.logical.root = some .virtual
 
-/-- Source lifetime checking supplies the live root. The materialized part
-of the state relation transfers its liveness to the decoded destination. -/
-theorem OverflowDestinationCapacity.ofMaterialized {slice : Slice}
-    {source target : Memory (sliceLoweringLanguage slice) profile}
-    {p q : MemoryRegisters (sliceLanguage slice) profile}
-    {ty : EarlyTy} {place : Place EarlyTy ty} {block op}
-    (checked : SSALifetimes.check source = true)
-    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
-    (fetchedBlock : source.blockAt p = some block)
-    (fetchedOp : block.body[p.instruction]? = some op)
-    (needed : place.root ∈ SSALifetimes.needsLive op.instruction)
-    (backing : MaterializedState p q place.root) :
-    OverflowDestinationCapacity target q ⟨place, .materialized⟩ := by
-  have live := SSALifetimes.check_execution_sound checked reached fetchedBlock fetchedOp needed
-  exact ⟨.inl (List.contains_iff_mem.mp (backing.live.symm.trans (List.contains_iff_mem.mpr live)))⟩
-
 theorem OverflowDestinationCapacity.afterRead {target : Memory lang profile}
     {q next : MemoryRegisters language profile} {ty argTy : language.operands.Ty}
     {dest : MemoryPlace _ ty} {operand : MemoryRead _ lang.literal argTy} {value}
@@ -1922,20 +1906,6 @@ theorem InstructionBacking.materializedDestination {source target : Memory lang 
   refine ⟨point.metadata.restrict ?_, (point.backing _ tracked).symm⟩
   rintro _ _ ⟨rfl, rfl⟩
   exact point.frame ▸ tracked
-
-theorem InstructionPoint.materializedCapacity {slice : Slice}
-    {source target : Memory (sliceLoweringLanguage slice) profile}
-    {base rho p q ty} {place : Place EarlyTy ty} {block op}
-    (point : InstructionPoint source target base rho p q)
-    (checked : SSALifetimes.check source = true)
-    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
-    (fetchedBlock : source.blockAt p = some block)
-    (fetchedOp : block.body[p.instruction]? = some op)
-    (needed : place.root ∈ SSALifetimes.needsLive op.instruction)
-    (tracked : ∃ rootTy, source.rootType p.frame place.root = some rootTy ∧
-      source.classAt p.frame place.root = some .materialized) :
-    OverflowDestinationCapacity target q ⟨place, .materialized⟩ :=
-  OverflowDestinationCapacity.ofMaterialized checked reached fetchedBlock fetchedOp needed (point.backing _ tracked)
 
 theorem InstructionPoint.begins {source target : Memory lang profile}
     {base p q pNext root ceiling}

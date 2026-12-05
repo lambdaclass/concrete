@@ -232,7 +232,11 @@ trap kind, origin, and empty parameters and body. Those local facts suffice
 for the semantics of that branch. The seen list also enforces the producer's
 one-trap-per-guard allocation. The reused-trap control keeps the same origin
 and fails at the second guard's freshness check.
-Step 6 uses this evidence to prove whole-program behavior refinement.
+`ssaRenaming_refines` uses the checked evidence and the Memory handoff
+invariant to prove whole-program behavior refinement for a successful
+`buildSSA` result. The simulation replays the source instruction and uses
+the checked destination and shared backing for its writes.
+[Whole-program proof](../../Concrete/Memory/SSARenamingSim/Program.lean)
 [Checker and soundness](../../Concrete/Memory/SSARenamingCheck/Program.lean) · [Producer connection](../../Concrete/Memory/ReferenceSSAValidation.lean)
 
 `buildSSA` spends `Profile.maxSSAWork` on the checker and reports the first
@@ -451,7 +455,6 @@ The trusted base for the frozen interfaces contains the following obligations.
 
 | Premise | Scope |
 | --- | --- |
-| Memory → SSA behavior refinement | The checker supplies static and renaming evidence. R-0743 step 6 proves that this evidence gives execution refinement, including the bridge from MIR → Memory. |
 | `P_print` | If the originating BIR program is `ProgramSafe`, behaviors of the exact rendered bytes of both LLVM modules (component and launcher) under the fixed opaque `llvmBehaviors` interpretation refine it. |
 
 The revised D5 asks for a reachable whole-program witness and a rejected
