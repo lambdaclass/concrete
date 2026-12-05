@@ -15,6 +15,7 @@ import Concrete.Theorem
 import Concrete.Frontend.Validate
 import Concrete.IntegratedCore
 import Concrete.Memory.Refinement
+import Concrete.Memory.Validate
 import Concrete.BIR.Build
 import Concrete.Backend.ValidateEmit
 
@@ -42,23 +43,27 @@ end Concrete
 
 namespace Concrete.Premises
 
-inductive Trust where
-  | implementation | toolchain | environment
-  deriving Repr, DecidableEq
-
-def Trust.name : Trust → String
-  | .implementation => "implementation"
-  | .toolchain => "toolchain"
-  | .environment => "environment"
-
-structure Premise where
-  id : String
-  trust : Trust
-  retiredBy : String
-  location : String
-  statement : String
-
 open ImageTheorem Interfaces ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
+
+/-- R-0745 supplies the source semantics and proves refinement for the exact
+registered elaboration and preparation results. -/
+def P_source_core {slice : Slice} {profile : Concrete.Interfaces.Profile}
+    (passes : Passes slice profile) (source : Concrete.Contracts.Semantics
+      (Parsed ((sliceGrammar slice).value (sliceGrammar slice).start))
+      (sliceLanguage slice).operands.Event) : Prop :=
+  ∀ ast pending core, Parsed.ElaborationDomain slice ast →
+    (registry passes).elaborator.run ast = .ok pending →
+    pending.prepare = .ok core →
+    BehaviorRefinement source (CoreInput.Execution (language := sliceLanguage slice))
+      source.result (CoreInput.Execution (language := sliceLanguage slice)).result ast core
+
+/-- The frozen printer premise on the exact successful output of the LLVM edge. -/
+def P_registered_print {slice : Slice} {target : Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) : Prop :=
+  ∀ bir output, Interfaces.BIR.WF (language := sliceLanguage slice) bir →
+    (registry passes).emit.run bir = .ok output →
+    P_print (language := sliceLanguage slice) bir output
 
 /-- The behavior part of the registered Memory-to-SSA success contract. -/
 def P_memory_ssa {slice : Slice} {profile : Concrete.Interfaces.Profile}
@@ -70,101 +75,66 @@ def P_memory_ssa {slice : Slice} {profile : Concrete.Interfaces.Profile}
       (Interfaces.Memory.Execution (language := sliceLanguage slice)).result
       (Interfaces.SSA.Execution (language := sliceLanguage slice)).result memory ssa
 
-/-- Open trust boundaries for the two Slice 0 build paths. Execution-base entries
-name assumptions about the tools running Lean, outside the object-language theorem. -/
-def all : List Premise := [
-  ⟨"P_source_core", .implementation, "R-0745",
-    "Concrete.Interfaces.registry (elaborator); Concrete.Admission.prepareParsed_preservesLocated",
-    "lift the existing located scalar preparation proof to BehaviorRefinement for the registered source-to-Core edge"⟩,
-  ⟨"P_memory_ssa", .implementation, "R-0743 step 6",
-    "Concrete.Premises.P_memory_ssa; Concrete.Interfaces.BuildsSSA",
-    "the exact successful registered SSA output behaviorally refines its Memory input"⟩,
-  ⟨"P_print", .implementation, "Continuing LLVM premise",
-    "Concrete.Interfaces.P_print; Concrete.ImageTheorem.LLVMPremises.printer",
-    "the exact component and launcher LLVM inputs refine BIR; LLVM builds are unproven"⟩,
-  ⟨"P_toolchain[llvm]", .toolchain, "Continuing LLVM premise",
-    "Concrete.ImageTheorem.LLVMPremises.toolchain",
-    "compiling both LLVM inputs preserves behavior in their ordered object pair"⟩,
-  ⟨"P_lcb_native", .toolchain, "LP0 / R-0505",
-    "Concrete.ImageTheorem.LCBPremises.nativeLowering",
-    "LCB native lowering including MIR-to-assembly preserves behavior"⟩,
-  ⟨"P_lcb_compatibility", .toolchain, "Continuing Linux compatibility premise",
-    "Concrete.ImageTheorem.LCBPremises.compatibilityLowering",
-    "the Linux compatibility path preserves behavior"⟩,
-  ⟨"P_lcb_runtime_lowering", .toolchain, "R-0621",
-    "Concrete.ImageTheorem.LCBPremises.runtimeLowering",
-    "lowering the LCB runtime input to assembly preserves behavior"⟩,
-  ⟨"P_assembler", .toolchain, "R-0517 / R-0505",
-    "Concrete.ImageTheorem.LCBPremises.assembler",
-    "assembling the LCB body and runtime preserves behavior"⟩,
-  ⟨"P_link_inputs", .toolchain, "R-0517 / R-0505",
-    "Concrete.ImageTheorem.LLVMPremises.resolveLinkInputs; Concrete.ImageTheorem.LCBPremises.resolveLinkInputs",
-    "the driver-resolved link inputs preserve the behavior of the backend objects"⟩,
-  ⟨"P_linker", .toolchain, "R-0517 / R-0505",
-    "Concrete.ImageTheorem.ImagePremises.linker",
-    "linking the resolved inputs into the exact image preserves behavior"⟩,
-  ⟨"P_loader", .environment, "R-0505",
-    "Concrete.ImageTheorem.ImagePremises.loader",
-    "loading the exact image for an admitted launch with adequate stack preserves behavior"⟩,
-  ⟨"P_image_decode", .implementation, "R-0505",
-    "Concrete.ImageTheorem.ImagePremises.decoder, decodedExecution, decodedLiveness",
-    "decoding the final image succeeds and the process follows the decoded execution with liveness"⟩,
-  ⟨"P_rt", .implementation, "R-0621",
-    "Concrete.ImageTheorem.ImagePremises.runtimeSafety, runtime",
-    "the runtime entry preserves behavior for finite prefixes and maximal runs"⟩,
-  ⟨"P_trap_site", .implementation, "R-0621",
-    "Concrete.ImageTheorem.ImagePremises.trapRenderingSafety, trapRendering",
-    "the runtime renders the specified trap and stderr observation"⟩,
-  ⟨"P_image_stack", .environment, "R-0505",
-    "Concrete.ImageTheorem.LaunchReady",
-    "the launched image has adequate stack for its target profile"⟩,
-  ⟨"P_launch", .environment, "Continuing environment premise",
-    "Concrete.ImageTheorem.LaunchReady",
-    "the OS admits the launch of the exact image"⟩,
-  ⟨"P_live", .environment, "Continuing environment premise",
-    "Concrete.ImageTheorem.RunReady; Concrete.ImageTheorem.ImagePremises.liveness",
-    "the OS schedules the launch and a safe nondiverging execution reaches an observation"⟩,
-  ⟨"P_stderr_exit", .environment, "Continuing environment premise",
-    "Concrete.ImageTheorem.RunReady",
-    "stderr writes and exit can make progress"⟩,
-  ⟨"P_isa", .environment, "R-0746",
-    "Concrete.ImageTheorem.TargetReference.machine",
-    "the selected machine model agrees with the target ISA and hardware"⟩,
-  ⟨"P_lean_kernel", .implementation, "Continuing proof-checking trust",
-    "Lean kernel; Concrete.Premises.report records theorem axiom closure",
-    "the Lean kernel checks the stated theorems correctly"⟩,
-  ⟨"P_lean_compiler", .toolchain, "R-0521 / R-0552 (artifact correspondence)",
-    "Concrete.Premises.all (execution assumption)",
-    "the pinned Lean compiler and its native toolchain faithfully build the concrete executable"⟩,
-  ⟨"P_lean_runtime", .environment, "R-0521 / R-0552 (artifact correspondence)",
-    "Concrete.Premises.all (execution assumption)",
-    "the Lean runtime faithfully runs concrete, including its IO"⟩
-]
+theorem registeredEligibility_validated {slice : Slice} {profile : Concrete.Interfaces.Profile}
+    (passes : Passes slice profile) : (registry passes).eligibility.Validated :=
+  eligibilityEntry_validated (sliceLanguage slice) slice
+
+theorem registeredTyping_validated {slice : Slice} {profile : Concrete.Interfaces.Profile}
+    (passes : Passes slice profile) : (registry passes).typing.Validated :=
+  Concrete.IntegratedCore.typingEntry_validated (sliceLanguage slice) slice
+
+private def PassesCertified {slice : Slice} {profile : Concrete.Interfaces.Profile} {k : IRPoint}
+    (passes : Passes slice profile) : Prop :=
+  ∀ pass ∈ passes.passesAt k, ∀ input candidate account,
+    AtLang.WF (language := sliceLanguage slice) input →
+    pass input = some (candidate, account) →
+    ∃ acc, PassPostLang (language := sliceLanguage slice) input candidate acc
+
+theorem registeredMirPasses_validated
+    {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile)
+    (certified : PassesCertified (k := .mir) passes) : (registry passes).mirPasses.Validated :=
+  (foldPasses_validated_iff (language := sliceLanguage slice) _).mpr certified
+
+theorem registeredMemoryPasses_validated
+    {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile)
+    (certified : PassesCertified (k := .memory) passes) : (registry passes).memoryPasses.Validated :=
+  (foldPasses_validated_iff (language := sliceLanguage slice) _).mpr certified
+
+theorem registeredSsaPasses_validated
+    {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile)
+    (certified : PassesCertified (k := .ssa) passes) : (registry passes).ssaPasses.Validated :=
+  (foldPasses_validated_iff (language := sliceLanguage slice) _).mpr certified
+
+theorem registeredBirPasses_validated
+    {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile)
+    (certified : PassesCertified (k := .bir) passes) : (registry passes).birPasses.Validated :=
+  (foldPasses_validated_iff (language := sliceLanguage slice) _).mpr certified
 
 /-- Coverage is indexed by projection name so the gate can compare it with
 every field of the sealed Registry, including the intra-IR pipelines. -/
 structure StageCoverage where
   field : Lean.Name
-  theoremName : Option Lean.Name := none
+  theoremNames : List Lean.Name := []
   premise : Option String := none
 
 def stageCoverage : List StageCoverage := [
-  ⟨`lexer, some ``Concrete.Frontend.Validate.lexer_sound, none⟩,
-  ⟨`parser, some ``Concrete.Frontend.Validate.parser_sound, none⟩,
-  ⟨`elaborator, none, some "P_source_core"⟩,
-  ⟨`eligibility, some ``Interfaces.eligibilityEntry_validated, none⟩,
-  ⟨`typing, some ``Concrete.IntegratedCore.typingEntry_validated, none⟩,
-  ⟨`admission, some ``Concrete.IntegratedCore.admission_sound, none⟩,
-  ⟨`lowerCore, some ``Concrete.Core.LowerMIR.lowerCore_sound, none⟩,
-  ⟨`lowerUnchecked, some ``Concrete.Core.LowerMIR.lowerUnchecked_sound, none⟩,
-  ⟨`mirPasses, some ``Interfaces.foldPasses_validated_iff, none⟩,
-  ⟨`lowerMemory, some ``Concrete.Memory.LowersMemory.refines_of_bound, none⟩,
-  ⟨`memoryPasses, some ``Interfaces.foldPasses_validated_iff, none⟩,
-  ⟨`buildSSA, none, some "P_memory_ssa"⟩,
-  ⟨`ssaPasses, some ``Interfaces.foldPasses_validated_iff, none⟩,
-  ⟨`buildBIR, some ``Concrete.BIR.Build.build_registered_sound, none⟩,
-  ⟨`birPasses, some ``Interfaces.foldPasses_validated_iff, none⟩,
-  ⟨`emit, some ``Concrete.Backend.ValidateEmit.emit_sound_lcb, some "P_print"⟩
+  ⟨`lexer, [``Concrete.Frontend.Validate.lexer_sound], none⟩,
+  ⟨`parser, [``Concrete.Frontend.Validate.parser_sound], none⟩,
+  ⟨`elaborator, [], some "P_source_core"⟩,
+  ⟨`eligibility, [``registeredEligibility_validated], none⟩,
+  ⟨`typing, [``registeredTyping_validated], none⟩,
+  ⟨`admission, [``Concrete.IntegratedCore.admission_sound], none⟩,
+  ⟨`lowerCore, [``Concrete.Core.LowerMIR.lowerCore_sound], none⟩,
+  ⟨`lowerUnchecked, [``Concrete.Core.LowerMIR.lowerUnchecked_sound], none⟩,
+  ⟨`mirPasses, [``registeredMirPasses_validated], none⟩,
+  ⟨`lowerMemory, [``Concrete.Memory.Validate.lowerMemory_sound], none⟩,
+  ⟨`memoryPasses, [``registeredMemoryPasses_validated], none⟩,
+  ⟨`buildSSA, [], some "P_memory_ssa"⟩,
+  ⟨`ssaPasses, [``registeredSsaPasses_validated], none⟩,
+  ⟨`buildBIR, [``Concrete.BIR.Build.build_registered_sound], none⟩,
+  ⟨`birPasses, [``registeredBirPasses_validated], none⟩,
+  ⟨`emit, [``Concrete.Backend.ValidateEmit.emit_sound_lcb,
+    ``Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print], some "P_print"⟩
 ]
 
 /-- The headline theorems, whose axioms the golden records. -/
@@ -329,7 +299,7 @@ def theorems : List Lean.Name := [
 
 /-- The generated row in the stage interface trusted-base table. -/
 def Premise.tableRow (p : Premise) : String :=
-  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.retiredBy} |"
+  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement} | {p.retiredBy} |"
 
 def Premise.line (p : Premise) : String :=
   s!"premise {p.id} [{p.trust.name}] retired-by: {p.retiredBy} :: {p.statement} ({p.location})"
@@ -359,9 +329,12 @@ example (entries : List ImageDischarge) : imageDischargeLines entries = [] := by
     rw [missing] at registered
     cases registered
 
-/-- Shared output for the runtime facts command and the build-time golden. -/
+def buildRoute : String :=
+  "build route: concrete build runs Stages.compile; the interfaces registry cutover is pending R-0743 step 6 / CLI integration"
+
+ /-- Shared output for the runtime facts command and the build-time golden. -/
 def trustedBaseLines : List String :=
-  all.map Premise.line ++ [imageObligation] ++ imageDischargeLines imageDischarges
+  all.map Premise.line ++ [buildRoute, imageObligation] ++ imageDischargeLines imageDischarges
 
 open Lean in
 /-- The trusted-base report: one line per premise, then for each theorem its sorted axioms, then

@@ -1,3 +1,4 @@
+import Concrete.PremiseCatalog
 import Concrete.Stages
 import Concrete.Driver.Launcher
 import Concrete.Backend.ProvisionalRuntime
@@ -334,56 +335,6 @@ def SharedHandoffs (input : Stages.Input) (out : Stages.Output) : Prop :=
   (∃ admitted, Admission.check out.core = .ok admitted ∧ admitted.tokens = out.evidence ∧
     MIR.lower admitted = .ok out.mir) ∧
   Memory.lower out.mir = out.memory ∧ SSA.lower input.path out.memory = .ok out.bir
-
-/-- Native lowering paths, with the LLVM fast path and both LCB path classes visible. -/
-inductive LoweringPath where
-  | llvm
-  | lcbVerified
-  | lcbCompatibility
-
-/-- The residual assumptions of the image claim. Keep their planned dispositions
-with the statement until step 4(a) derives the inventory from the composed proof. -/
-inductive ExternalPremise where
-  | llvmPrinter | llvmObject | lcbNative | lcbCompatibility | runtimeLowering
-  | assembler | linkInputs | linker | decoder | loader | runtime | trapRendering
-  | imageStack | launch | osLiveness | stderrProgress
-  deriving DecidableEq, Repr
-
-def ExternalPremise.name : ExternalPremise → String
-  | .llvmPrinter => "LLVM printer"
-  | .llvmObject => "LLVM object compilation"
-  | .lcbNative => "LCB verified native lowering"
-  | .lcbCompatibility => "LCB Linux compatibility lowering"
-  | .runtimeLowering => "LCB runtime lowering"
-  | .assembler => "assembler"
-  | .linkInputs => "driver-resolved linker inputs"
-  | .linker => "linker"
-  | .decoder => "exact image decoding"
-  | .loader => "loader"
-  | .runtime => "runtime"
-  | .trapRendering => "trap rendering"
-  | .imageStack => "image stack budget"
-  | .launch => "launch admission"
-  | .osLiveness => "OS liveness"
-  | .stderrProgress => "stderr and exit progress"
-
-def ExternalPremise.disposition : ExternalPremise → String
-  | .llvmPrinter | .llvmObject => "LLVM fast-path premise"
-  | .lcbNative => "LP0"
-  | .lcbCompatibility => "Linux compatibility premise"
-  | .runtimeLowering | .runtime | .trapRendering => "R-0621"
-  | .assembler | .linkInputs | .linker => "R-0517 / R-0505"
-  | .decoder | .loader => "R-0505"
-  | .imageStack => "B0a LLVM / B0b LCB measurement; R-0505 proof"
-  | .launch | .osLiveness | .stderrProgress => "continuing environment premise"
-
-def LoweringPath.premises (path : LoweringPath) : List ExternalPremise :=
-  (match path with
-    | .llvm => [.llvmPrinter, .llvmObject]
-    | .lcbVerified => [.lcbNative, .runtimeLowering, .assembler]
-    | .lcbCompatibility => [.lcbCompatibility, .runtimeLowering, .assembler]) ++
-  [.linkInputs, .linker, .decoder, .loader, .runtime, .trapRendering,
-    .imageStack, .launch, .osLiveness, .stderrProgress]
 
 /-- The in-process LCB dispatcher selects its lowering path by target. -/
 def lcbPath : LCB.Target → LoweringPath

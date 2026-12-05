@@ -1755,6 +1755,7 @@ Concrete.ImageTheorem.ExecutionPolicy.mk.sizeOf_spec
 Concrete.ImageTheorem.ExternalPremise.assembler.sizeOf_spec	
 Concrete.ImageTheorem.ExternalPremise.decoder.sizeOf_spec	
 Concrete.ImageTheorem.ExternalPremise.imageStack.sizeOf_spec	
+Concrete.ImageTheorem.ExternalPremise.isa.sizeOf_spec	
 Concrete.ImageTheorem.ExternalPremise.launch.sizeOf_spec	
 Concrete.ImageTheorem.ExternalPremise.lcbCompatibility.sizeOf_spec	
 Concrete.ImageTheorem.ExternalPremise.lcbNative.sizeOf_spec	
@@ -1798,6 +1799,7 @@ Concrete.ImageTheorem.LLVMPremises.toolchain	Classical.choice Quot.sound propext
 Concrete.ImageTheorem.LoweringPath.lcbCompatibility.sizeOf_spec	
 Concrete.ImageTheorem.LoweringPath.lcbVerified.sizeOf_spec	
 Concrete.ImageTheorem.LoweringPath.llvm.sizeOf_spec	
+Concrete.ImageTheorem.LoweringPath.ofNat_ctorIdx	
 Concrete.ImageTheorem.NativeModels.mk.inj	
 Concrete.ImageTheorem.NativeModels.mk.injEq	propext
 Concrete.ImageTheorem.NativeModels.mk.sizeOf_spec	
@@ -1873,6 +1875,8 @@ Concrete.ImageTheorem.ToolRole.runtimeLowering.sizeOf_spec
 Concrete.ImageTheorem.additionBinders.eq_1	
 Concrete.ImageTheorem.instDecidableEqExternalPremise._proof_1	
 Concrete.ImageTheorem.instDecidableEqExternalPremise._proof_2	
+Concrete.ImageTheorem.instDecidableEqLoweringPath._proof_1	
+Concrete.ImageTheorem.instDecidableEqLoweringPath._proof_2	
 Concrete.ImageTheorem.instDecidableEqToolInvocation.decEq._proof_1	
 Concrete.ImageTheorem.instDecidableEqToolInvocation.decEq._proof_2	
 Concrete.ImageTheorem.instDecidableEqToolInvocation.decEq._proof_3	
@@ -5167,6 +5171,9 @@ Concrete.Parse.parseStream_parity	Quot.sound propext
 Concrete.Parse.parseWith_derives	Quot.sound propext
 Concrete.Parse.parseWith_parity	Quot.sound propext
 Concrete.Parse.parserEngine_run_error_of_wf	Quot.sound propext
+Concrete.Premises.ImagePremise.mk.inj	
+Concrete.Premises.ImagePremise.mk.injEq	propext
+Concrete.Premises.ImagePremise.mk.sizeOf_spec	
 Concrete.Premises.Premise.mk.inj	
 Concrete.Premises.Premise.mk.injEq	propext
 Concrete.Premises.Premise.mk.sizeOf_spec	
@@ -5179,6 +5186,12 @@ Concrete.Premises.Trust.ofNat_ctorIdx
 Concrete.Premises.Trust.toolchain.sizeOf_spec	
 Concrete.Premises.instDecidableEqTrust._proof_1	
 Concrete.Premises.instDecidableEqTrust._proof_2	
+Concrete.Premises.registeredBirPasses_validated	Classical.choice Quot.sound propext
+Concrete.Premises.registeredEligibility_validated	Classical.choice Quot.sound propext
+Concrete.Premises.registeredMemoryPasses_validated	Classical.choice Quot.sound propext
+Concrete.Premises.registeredMirPasses_validated	Classical.choice Quot.sound propext
+Concrete.Premises.registeredSsaPasses_validated	Classical.choice Quot.sound propext
+Concrete.Premises.registeredTyping_validated	Classical.choice Quot.sound propext
 Concrete.Refusal.backendProfile.inj	
 Concrete.Refusal.backendProfile.injEq	propext
 Concrete.Refusal.backendProfile.sizeOf_spec	

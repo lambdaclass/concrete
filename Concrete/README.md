@@ -125,7 +125,7 @@ The LLVM emitter uses overflow intrinsics. For supported widths the LCB adapter 
 
 **Both backends run in slice 0.**
 
-The **LLVM printer** is unverified and stays a premise (`P_print`) until an LLVM-IR semantics exists.
+The **LLVM printer** is unverified. The registered interfaces use `P_print`, and the scalar image claim uses `P_print_scalar` for the bytes emitted by the CLI.
 
 The **BIR → LCB-IR adapter** is the first backend proof target. `adapter_correct` states that the adapter's output, under **LCB's own semantics** (`LeanCompilerBackend.Verified.Source`, the `ssa-int-v2` profile, imported and never restated), has the BIR behaviour. It is proved (`Proof.adapter_correct`) for every WF program the adapter accepts (`adapt p = .ok f`). The backend contract is complete (owner, 2026-11-08): `LCB.emit : Program → Except Refusal (Source.Function × SiteTable)` represents adaptation failure, `LCB.artifact` builds only from a successful `emit`, and `Proof.emit_correct` (success implies correctness), `Proof.artifact_of_emit_error` (a refusal produces no artifact, for every target) and `Proof.artifact_correct` (every artifact comes from a correct `emit`) state it. `P_adapter` is retired; the trusted-base golden (gate 9) records it.
 
@@ -166,7 +166,7 @@ Both launchers call `concrete_body` and decode its word using the runtime emitte
 | `256 + i`, with an entry at index `i` | Attempt to write the entry's trap line and a newline to fd 2, then exit 134 even if the write returns zero or an error. |
 | `256 + i`, with no entry at index `i` | Attempt to write `concrete: runtime: invalid result word` and a newline to fd 2, then call `abort()`. The Lean decoder gives `.stuck`. |
 
-The scalar native premise `P_rt` relates the observed behaviour of a non-killed launch to a result of the body on that launch. For an admitted, observed launch whose body returns a trap word with a matching table entry, `P_trap_site` supplies the exact bytes on fd 2. [Native premise fields](Premises.lean) · [BIR decoder](BIR.lean).
+The scalar image theorem uses `ImagePremises.runtimeSafety` and `runtime` for runtime refinement, and `trapRenderingSafety` and `trapRendering` for the specified trap and stderr observation. Launch admission, stack adequacy, and run readiness qualify the final image claim. [Generated trusted-base table](../docs/compiler/STAGE_INTERFACES.md#slice-0-trusted-base).
 
 
 ## Layout (lean root, few cohesive folders)
@@ -212,7 +212,7 @@ Scalar Core, MIR and Memory are compared on outcomes. BIR's `behaviour` distingu
 
 ## Premises and target profile
 
-The Slice 0 trusted base is registered in [Premises.lean](Premises.lean)
+The Slice 0 trusted base is registered in [PremiseCatalog.lean](PremiseCatalog.lean)
 and listed with its Lean boundaries in the [stage interfaces](../docs/compiler/STAGE_INTERFACES.md).
 Run `concrete facts` to report these assumptions. LLVM builds are unproven.
 The native helper recognizes x86-64 Linux, AArch64 Linux and AArch64 macOS.
@@ -426,7 +426,7 @@ Human output, JSON and future policies all render the same `Report`.
 | Trusted / FFI / opaque (source) | `established`: none. |
 | Trusted / FFI / opaque (artifact) | `notEstablished`: no link-map or symbol-inventory evidence yet. Behavioural premises can't establish this, because an observationally equal image may still contain foreign code. |
 | Termination (source) | `established` (`slice0_exits`). |
-| Termination (artifact) | `conditional`, on the backend's own premises: LLVM `P_print, P_toolchain[llvm], P_rt, P_launch, P_live`; LCB the native premises listed in the [trusted base](../docs/compiler/STAGE_INTERFACES.md#slice-0-trusted-base) (`emit` proved: `emit_correct`). |
+| Termination (artifact) | Conditional on the selected backend's image and environment premises in the [generated trusted-base table](../docs/compiler/STAGE_INTERFACES.md#slice-0-trusted-base). |
 | Recursion depth bound | `established`: 0, since there are no calls. |
 | May block | `established`: no. |
 | BIR frame slots (IR) | `established`: *n*. Reported as slots, never as bytes. |
@@ -509,7 +509,7 @@ R-0575 extends the facts command with per-file and per-function reports.
 7. **Certificates.** General acceptance and refusal certificate emission is a roadmap obligation.
 8. **Reproducibility.** CI compares the emitted fixture artifacts from independent builds and compares the manifests from two Linux runners. See [Reproducible builds](#reproducible-builds-owner-2026-11-07).
 9. **Trusted base.** The gate checks registry stage coverage, the stage-interface table, and `Premises.report` with the theorem axiom closure and toolchain pins against `tests/golden/slice0_trusted_base.txt`.
-10. **Sanitizers** (owner, 2026-11-07; UBSan dropped by the owner, 2026-11-08; implemented in `scripts/checks/compiler/slice0_artifacts.sh`): each paired executable fixture also runs built with LLVM ASan in CI, and must give the same observation with no sanitizer report. ASan instruments only functions marked `sanitize_address`, which clang's C front end adds and the printed IR lacks, so the sanitizer build adds it to every definition (the native helper's sanitizer mode); a control body with an out-of-bounds load must be reported. There is no UBSan leg: UBSan's checks are inserted by clang's C front end, so on LLVM IR input it checks nothing. No C is compiled in slice 0, and the LLVM-level undefined behaviour of the printed IR (poison, `unreachable`) stays P_print's.
+10. **Sanitizers** (owner, 2026-11-07; UBSan dropped by the owner, 2026-11-08; implemented in `scripts/checks/compiler/slice0_artifacts.sh`): each paired executable fixture also runs built with LLVM ASan in CI, and must give the same observation with no sanitizer report. ASan instruments only functions marked `sanitize_address`, which clang's C front end adds and the printed IR lacks, so the sanitizer build adds it to every definition (the native helper's sanitizer mode); a control body with an out-of-bounds load must be reported. There is no UBSan leg: UBSan's checks are inserted by clang's C front end, so on LLVM IR input it checks nothing. No C is compiled in slice 0, and the scalar printer premise `P_print_scalar` covers LLVM-level undefined behaviour in the printed IR, including poison and `unreachable`.
 11. **Binary size** (owner, 2026-11-07; implemented, same script): the size of each paired fixture's executable (bytes and text size, pinned `llvm-size`), per backend and target, is recorded per run in `sizes.tsv`, uploaded with the job. Report-only: it never fails a run. **Compile time** (owner, 2026-11-08; same script, report-only): each example's emit step (the Lean emitter, Lean start-up included) and native step (clang and LCB's command line) in wall-clock milliseconds, next to its budget (the step's time bound), in `compile_times.tsv`.
 12. **Stack bound** (owner, 2026-11-07; implemented in the same script and `lib/stack_bound.py`; the `aarch64-macos` run check with LLDB, 2026-11-08): a stack bound for the analyzed Concrete code in each paired fixture's linked executables, checked against a run on the two CI targets. The analysis follows every path of the Concrete-owned code, instruction by instruction from an explicit set of modelled instructions, (`main`, `concrete_rt_write_all`, `concrete_body`) over the disassembly's control-flow graph, tracking the stack and frame pointers' depth below `main`'s entry and every byte addressed relative to them (so the red zone), refusing an access deeper than the target's red zone below the stack pointer (128 bytes on x86-64 System V and on Apple arm64, none under AAPCS64 on Linux: deeper bytes may be overwritten by a signal handler), and fails closed on anything it does not model (an instruction outside the set, another stack-pointer write, frame- or link-register writeback, an indirect branch or call, a stack pointer copied out, an indexed stack address, a stack read of bytes the function has not itself written on every path since its last call (so no stale saved frame pointer is ever loaded), a saved slot read other than by the modelled restore, two depths meeting, recursion, a call to a function neither owned nor a PLT/stub). The external calls (`write`, `_exit`, `abort`) are listed with the depth at their entry; their own use, and that `_exit` and `abort` do not return, are the libc premise. On x86-64 Linux the run check single-steps the owned code under the pinned gdb and requires the measured depth to be within the bound, for a complete run only (stopped first at `main`, back at each external call's return address, no signal, the expected exit status). The measured depth is the lowest of the stack pointer and every stack byte a stepped instruction addresses (`lib/stack_access.py` evaluates each memory operand), so a red-zone access is counted, and one deeper than the red zone is an error. A control links a `main` that stores at the red zone's edge without moving the stack pointer and requires bound 128 and measured 128 (on AArch64 it first allocates and frees a 144-byte frame with a pre-indexed store, judged against the new stack pointer, so 144); with a 120-byte red zone the same run gives no measurement. On Mach-O each stub entry's imported symbol comes from the indirect symbol table (the Mach-O indirect-symbol view of `llvm-objdump`), since the disassembly names only the `__stubs` section. On `aarch64-macos` the run check is the same, under Apple's LLDB (`/usr/bin/lldb`, `lib/stack_measure_lldb.py`; an external call's return address is the link register); LLDB is not pinned (Apple's signed debugserver is the only one allowed to attach), so its version is printed in the gate log. `stack.tsv` records bound, measurement and externals.
 
@@ -623,7 +623,7 @@ needs a verified path that supports them, before the adapter can lower slice 2's
 - Mono Core.
 - Grants, the launcher's startup refusal (125) and events.
 - The LP0 proven path: LCB's own theorems composed with `adapter_correct`, discharging the verified path's native lowering premise. It comes right after the functions-and-calls slice (slice 4 in the earlier numbering, slice 5 now). In slice 0 LCB already runs, unverified, with the adapter proof first.
-- An LLVM-IR semantics. The LLVM meaning `M` stays a premise parameter until one exists, and then `P_print` becomes a theorem.
+- An LLVM-IR semantics. An LLVM-IR model and proofs for the exact emitted bytes are needed to discharge `P_print` and `P_print_scalar`.
 - Information flow and constant time are deferred to [after 1.0](../ROADMAP.md#after-10).
 
 ## Reproducible builds (owner, 2026-11-07)

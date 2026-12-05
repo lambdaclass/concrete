@@ -66,8 +66,8 @@ fi
 
 # The stage-interface table must match the Lean registry's generated projection.
 table_rows() {
-  awk '/^\| Premise \| Trust class \| Lean boundary \| Retired by \|$/{h=1; next}
-       h==1 && /^\|---\|---\|---\|---\|$/{h=2; next}
+  awk '/^\| Premise \| Trust class \| Lean boundary \| Statement \| Retired by \|$/{h=1; next}
+       h==1 && /^\|---\|---\|---\|---\|---\|$/{h=2; next}
        h==2 && /^\|/{print; n++; next}
        h==2{exit}
        END{if (n == 0) exit 1}' "$1"
@@ -90,12 +90,17 @@ fi
 
 # The public command and the golden must expose the same registry entries.
 sed '/^theorem /,$d' "$work/current.lean" >"$work/facts.expected"
-if bounded_run -i /dev/null 120 -- "${capped[@]}" lake env lean --run Main.lean facts >"$work/facts" &&
+if bounded 1800 lake build concrete >"$work/concrete-build.log" 2>&1 &&
+   bounded 120 "$root/.lake/build/bin/concrete" facts >"$work/facts" &&
    cmp -s "$work/facts.expected" "$work/facts"; then
   echo "ok   concrete facts reports the Lean trusted base"
 else
   echo "FAIL concrete facts differs from the Lean trusted base"
-  diff "$work/facts.expected" "$work/facts" | head -c 20000 || true
+  if [ -f "$work/facts" ]; then
+    diff "$work/facts.expected" "$work/facts" | head -c 20000 || true
+  else
+    tail -n 200 "$work/concrete-build.log"
+  fi
   fail=1
 fi
 
