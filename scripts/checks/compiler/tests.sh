@@ -827,8 +827,11 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" = 1 ]; then exit "$fail"; fi
 help_rc=0
 bounded "$native_secs" "$cli_bin" help >"$work/ctl/help.stdout" 2>"$work/ctl/help.stderr" || help_rc=$?
 count=$((count + 1))
-printf '%s\n' 'usage: concrete build SOURCE.con -o OUTPUT-DIRECTORY [--backend llvm|lcb] | concrete help' \
-  >"$work/ctl/help.expected"
+# The canonical invalid-backend row also specifies the successful help text.
+awk -F '\t' '$2 == "cli:invalid-backend" {
+  sub(/^diagnostic 3 USAGE /, "", $3)
+  print $3
+}' "$root/tests/manifest.tsv" >"$work/ctl/help.expected"
 if [ "$help_rc" = 0 ] && [ ! -s "$work/ctl/help.stderr" ] &&
     cmp -s "$work/ctl/help.expected" "$work/ctl/help.stdout"; then
   echo "ok   CLI help: status 0"
