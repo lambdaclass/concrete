@@ -5642,6 +5642,9 @@ Concrete.Premises.Premise.mk.sizeOf_spec
 Concrete.Premises.PremiseDischarge.mk.inj	
 Concrete.Premises.PremiseDischarge.mk.injEq	propext
 Concrete.Premises.PremiseDischarge.mk.sizeOf_spec	
+Concrete.Premises.RegistryLCBBuild.mk.inj	
+Concrete.Premises.RegistryLCBBuild.mk.injEq	propext
+Concrete.Premises.RegistryLCBBuild.mk.sizeOf_spec	
 Concrete.Premises.StageCoverage.mk.inj	
 Concrete.Premises.StageCoverage.mk.injEq	propext
 Concrete.Premises.StageCoverage.mk.sizeOf_spec	
