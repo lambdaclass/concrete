@@ -1,0 +1,4 @@
+fn main() -> u8 {
+  let _: u8 = 1 + 2;
+  abort();
+}

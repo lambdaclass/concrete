@@ -242,7 +242,7 @@ private def returned (expression : List Piece) : List Piece :=
 
 private def close : List Piece := [punct "\n" r#"}"# .rbrace]
 
-private inductive Fixture where
+inductive Fixture where
   | component | consumedAbort | unusedAbort | ordinary134
 
 private def pieces : Fixture → List Piece
@@ -336,7 +336,7 @@ private def location (f : Fixture) (i : Nat) : Span :=
 private def bindingAst (span : Span) : Statement := .bind "t" (.typed sTy) (.construct "S") span
 private def consumeAst (name : String) (span : Span) : Statement := .bind "S" .destructure (.move name) span
 
-private def ast : Fixture → SourceProgram
+def ast : Fixture → SourceProgram
   | .component => ⟨["S"], "main",
       [bindingAst (location .component 12),
        .bind "u" (.typed sTy) (.move "t") (location .component 21),
@@ -385,7 +385,7 @@ private theorem parsed (f : Fixture) : Derives (tokens {} (pieces f)) (ast f) :=
       .nil (.ret (sp 7) (sp 9) (.expr (.integer 134 none (sp 8)) (.nil _)) .nil)
 
 private def result (f : Fixture) : Elaborated :=
-  (elaborate (ast f)).getD ⟨⟨[], [], .ret (.int .u8 0)⟩, []⟩
+  (elaborate (ast f)).getD ⟨⟨[], [], .ret (.int .u8 0)⟩, [], []⟩
 
 private theorem derived (f : Fixture) :
     Lexes (bytes (pieces f)) (tokens {} (pieces f)) ∧
@@ -451,44 +451,79 @@ private def takeS : Statement := consumeAst "t" span
 private def ret : Statement := .ret (.integer 0 none)
 private def callAbort : Statement := .call "abort" span
 
-theorem consumeThenAbort : SourcePermitted ⟨["S"], "main", [bindingAst span, takeS, callAbort]⟩ := by decide
+def consumeThenAbortInput : SourceProgram :=
+  ⟨["S"], "main", [bindingAst span, takeS, callAbort]⟩
 
-theorem freshDestructuring : SourcePermitted
-    ⟨["S"], "main", [.bind "S" .destructure (.construct "S") span, ret]⟩ := by decide
+theorem consumeThenAbort : SourcePermitted consumeThenAbortInput := by decide
 
-theorem wildcardCopy : SourcePermitted
-    ⟨[], "main", [.bind "_" (.typed u8) (.integer 1 none) span, ret]⟩ := by decide
+def freshDestructuringInput : SourceProgram :=
+  ⟨["S"], "main", [.bind "S" .destructure (.construct "S") span, ret]⟩
 
-theorem overflow : ¬ SourcePermitted
-    ⟨[], "main", [.ret (.add (.integer 200 none) (.integer 56 none) span)]⟩ := by decide
+theorem freshDestructuring : SourcePermitted freshDestructuringInput := by decide
 
-theorem liveLinearAtReturn : ¬ SourcePermitted ⟨["S"], "main", [bindingAst span, ret]⟩ := by decide
+def wildcardCopyInput : SourceProgram :=
+  ⟨[], "main", [.bind "_" (.typed u8) (.integer 1 none) span, ret]⟩
 
-theorem codeAfterAbort : ¬ SourcePermitted ⟨[], "main", [callAbort, ret]⟩ := by decide
+theorem wildcardCopy : SourcePermitted wildcardCopyInput := by decide
 
-theorem useAfterMove : ¬ SourcePermitted ⟨["S"], "main", [bindingAst span, takeS, takeS, ret]⟩ := by decide
+def overflowInput : SourceProgram :=
+  ⟨[], "main", [.ret (.add (.integer 200 none) (.integer 56 none) span)]⟩
 
-theorem otherCall : ¬ SourcePermitted ⟨[], "main", [.call "other" span]⟩ := by decide
+theorem overflow : ¬ SourcePermitted overflowInput := by decide
 
-theorem reservedAbort : ¬ SourcePermitted
-    ⟨[], "main", [.bind "abort" (.typed u8) (.integer 1 none) span, .ret (.local "abort")]⟩ := by decide
+def liveLinearAtReturnInput : SourceProgram :=
+  ⟨["S"], "main", [bindingAst span, ret]⟩
 
-theorem localCannotShadowStruct : ¬ SourcePermitted
-    ⟨["S"], "main", [.bind "S" (.typed u8) (.integer 1 none) span, .ret (.local "S")]⟩ := by decide
+theorem liveLinearAtReturn : ¬ SourcePermitted liveLinearAtReturnInput := by decide
 
-theorem nominalMismatch : ¬ SourcePermitted
-    ⟨["S", "T"], "main", [.bind "T" .destructure (.construct "S") span, ret]⟩ := by decide
+def codeAfterAbortInput : SourceProgram :=
+  ⟨[], "main", [callAbort, ret]⟩
 
-theorem wildcardLinear : ¬ SourcePermitted
-    ⟨["S"], "main", [.bind "_" (.typed sTy) (.construct "S") span, ret]⟩ := by decide
+theorem codeAfterAbort : ¬ SourcePermitted codeAfterAbortInput := by decide
 
-theorem bareLinearRead : ¬ SourcePermitted
-    ⟨["S"], "main", [bindingAst span, .bind "S" .destructure (.local "t") span, ret]⟩ := by decide
+def useAfterMoveInput : SourceProgram :=
+  ⟨["S"], "main", [bindingAst span, takeS, takeS, ret]⟩
 
-theorem moveCopy : ¬ SourcePermitted
-    ⟨[], "main", [.bind "t" (.typed u8) (.integer 1 none) span, .ret (.move "t")]⟩ := by decide
+theorem useAfterMove : ¬ SourcePermitted useAfterMoveInput := by decide
 
-theorem nonSliceType : ¬ SourcePermitted
-    ⟨[], "main", [.bind "_" (.typed (.scalar (.int .u16))) (.integer 1 none) span, ret]⟩ := by decide
+def otherCallInput : SourceProgram :=
+  ⟨[], "main", [.call "other" span]⟩
+
+theorem otherCall : ¬ SourcePermitted otherCallInput := by decide
+
+def reservedAbortInput : SourceProgram :=
+  ⟨[], "main", [.bind "abort" (.typed u8) (.integer 1 none) span, .ret (.local "abort")]⟩
+
+theorem reservedAbort : ¬ SourcePermitted reservedAbortInput := by decide
+
+def localCannotShadowStructInput : SourceProgram :=
+  ⟨["S"], "main", [.bind "S" (.typed u8) (.integer 1 none) span, .ret (.local "S")]⟩
+
+theorem localCannotShadowStruct : ¬ SourcePermitted localCannotShadowStructInput := by decide
+
+def nominalMismatchInput : SourceProgram :=
+  ⟨["S", "T"], "main", [.bind "T" .destructure (.construct "S") span, ret]⟩
+
+theorem nominalMismatch : ¬ SourcePermitted nominalMismatchInput := by decide
+
+def wildcardLinearInput : SourceProgram :=
+  ⟨["S"], "main", [.bind "_" (.typed sTy) (.construct "S") span, ret]⟩
+
+theorem wildcardLinear : ¬ SourcePermitted wildcardLinearInput := by decide
+
+def bareLinearReadInput : SourceProgram :=
+  ⟨["S"], "main", [bindingAst span, .bind "S" .destructure (.local "t") span, ret]⟩
+
+theorem bareLinearRead : ¬ SourcePermitted bareLinearReadInput := by decide
+
+def moveCopyInput : SourceProgram :=
+  ⟨[], "main", [.bind "t" (.typed u8) (.integer 1 none) span, .ret (.move "t")]⟩
+
+theorem moveCopy : ¬ SourcePermitted moveCopyInput := by decide
+
+def nonSliceTypeInput : SourceProgram :=
+  ⟨[], "main", [.bind "_" (.typed (.scalar (.int .u16))) (.integer 1 none) span, ret]⟩
+
+theorem nonSliceType : ¬ SourcePermitted nonSliceTypeInput := by decide
 
 end ConcreteSpec.Surface1.Witness

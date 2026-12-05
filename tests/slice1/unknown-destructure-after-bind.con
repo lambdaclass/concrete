@@ -1,0 +1,5 @@
+fn main() -> u8 {
+  let _: u8 = 0;
+  let T {} = T {};
+  return 0;
+}
