@@ -352,22 +352,6 @@ theorem StoredInstRenaming.checkedAdd {slice : Slice} {profile : Profile}
   have frameEq := position.sourceFrame.trans (stacked.active.frame.trans frame)
   exact ⟨final, targetNext, loads, operation, frameEq ▸ aligned.active, frameEq ▸ aligned.coverage⟩
 
-private theorem StoredLoadPrefix.throughOperation {slice : Slice} {profile : Profile}
-    {ssa : SSA (sliceLoweringLanguage slice) profile} {fn block idx loads op}
-    (stored : StoredLoadPrefix ssa fn block idx loads op) :
-    StoredLoadInterval ssa fn block (idx + 1) (loads ++ [op]) := by
-  obtain ⟨locals, graph, image, lookup, found, interval, fetched⟩ := stored.stored
-  obtain ⟨inside, foundOp⟩ := List.getElem?_eq_some_iff.mp fetched
-  refine ⟨locals, graph, image, lookup, found, ?_⟩
-  obtain ⟨bounded, layout⟩ := interval
-  refine ⟨by simp only [List.length_append, List.length_cons, List.length_nil, Nat.zero_add]; omega, ?_⟩
-  rw [List.take_succ_eq_append_getElem inside, foundOp]
-  have offset : idx + 1 - (loads ++ [op]).length = idx - loads.length := by
-    simp
-  rw [offset, List.drop_append_of_le_length, layout]
-  rw [List.length_take, Nat.min_eq_left (by omega)]
-  exact Nat.sub_le ..
-
 /-- A checked operation consumes its decoded operands and writes the result
 through its materialized destination or a definition of the renamed register. -/
 theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}

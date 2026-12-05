@@ -9,7 +9,7 @@ import ConcreteSpec.Proofs.Scalar
 -- ownership to PromotionWF, checked owner-carrying edges, and intra-block
 -- coalescing for linear moves before admitting non-Copy virtual roots.
 --
--- Step 6 obligations
+-- Step 6a proved, available lemmas
 -- Preserve the active InstructionPoint, register correspondence and CallStack
 -- together at each checked boundary. Non-Copy registers are local temporaries:
 -- decoded move operands consume loads and materialized parameters. Establish
@@ -21,7 +21,7 @@ import ConcreteSpec.Proofs.Scalar
 -- reached cursor. EdgeRenames.jumpNormal and EdgeRenames.jumpExhausted
 -- use it to run both slot transfers or reproduce the physical refusal.
 -- EdgeRenames.jumpHosted also matches the hosted resource observation.
--- StoredInstRenaming.enterParameterizedCall runs the decoded operands,
+-- InstRenames.enterParameterizedCallAtHead runs the decoded operands,
 -- saves the checked continuation and executes the callee prologue through
 -- its retained head or physical refusal. The hosted path lemmas
 -- normalOutcomes_hosted and exhaustedInterval_hosted commit these steps.
@@ -33,14 +33,12 @@ import ConcreteSpec.Proofs.Scalar
 -- physical projection and target register vacancy justify the two releases.
 -- CallStack.resumeAfterCleanup restores the checked caller and value
 -- destination. Compose the saved-caller position with the ranked relation.
--- Use buildSSA_renaming, from checkRenaming_sound, for CheckedProgramRenaming,
--- EntryRenames and StaticFacts. Combine buildSSA_simStatic with the source
--- handoff in the ports of ProgRel.liftStep and ssaRenaming_refines.
--- Retire destructureRefines, residualRefines and edgeRefines once the general
--- refinement theorem discharges their registered fixture obligations.
+-- buildSSA_renaming, from checkRenaming_sound, supplies CheckedProgramRenaming,
+-- EntryRenames and StaticFacts. buildSSA_simStatic supplies the static handoff.
 -- SegmentPoint.initial establishes the checked cursor after the hosted
--- entry prologue. SegmentPoint.skipVirtualBegin and skipVirtualEnd
+-- entry prologue. SegmentPoint.skipVirtualBegin and SegmentPoint.skipVirtualEnd
 -- advance that cursor with strictly decreasing sourceSegmentRank.
+-- Step 6b composition with the proved lemmas
 -- Establish InstructionPoint at callee entry and preserve it across every
 -- instruction, edge, call and return. StoredInstRenaming.transfer
 -- handles bind and assign. Use the checked `EntryRenames memory ssa fn witness`
@@ -99,20 +97,24 @@ import ConcreteSpec.Proofs.Scalar
 --   (Memory.Execution (language := sliceLanguage slice)).result
 --   (SSA.Execution (language := sliceLanguage slice)).result memory ssa
 -- to (buildSSA_static built).buildsSSAWith.
--- Supply ProgRel.step with each actual target tick at its checked phase.
--- SegmentPoint consumes erased instructions and carries the checked suffix.
--- TransferCursor and CheckedAddSchedule decide their actual target ticks.
--- OperandLoadRun.schedule decides actual ticks within operand prefixes.
--- ResidualLoaded.commitHosted matches the actual guard and continuation.
--- SegmentPoint.safeControl establishes the complete forward edge interval.
--- Reflect the target's choices at physical glue and call parameter batches.
--- Preserve the checked continuation in the suspended caller and consume it
--- after SegmentPoint.returnForward restores the caller's execution state.
--- Supply ProgRel.finish with result agreement for every pending phase.
--- SegmentPoint.finishTerminator covers checked terminators. The hosted
--- trap proofs cover the source operation and the selected overflow block.
--- Supply ProgRel.progress from ProgramSafe and the same phase witnesses.
--- Use runningTrace_agree and resultTrace_agree for the two trace obligations.
+-- ProgRel.step uses SegmentPoint for erased instructions, TransferCursor and
+-- CheckedAddSchedule for actual target ticks, and OperandLoadRun.schedule
+-- for operand prefixes. ResidualLoaded.commitHosted matches the actual guard
+-- branch and continuation. SegmentPoint.safeControl supplies the forward
+-- edge interval, and SegmentPoint.returnForward restores the caller.
+-- ProgRel.finish uses SegmentPoint.finishTerminator and the hosted trap proofs.
+-- Use runningTrace_agree and resultTrace_agree for the trace obligations.
+--
+-- Step 6a open obligations for the stacked branch
+-- * physicalTransferReflectionObligation (SSARenamingSim/ControlCursor.lean)
+--   supplies ProgRel.step with reflection for the actual physical write tick.
+--   liveOrVirtualParamOutcome_unique requires live or virtual destinations
+--   and cannot choose the endpoint of a fresh physical allocation.
+-- * ResidualLoaded.guardObligation (SSARenamingSim/ResidualCursor.lean)
+--   supplies ProgRel.step at the add tick and ProgRel.progress at the guard.
+-- * ssaRenaming_refines is the stacked branch's whole-program theorem.
+--   Retire destructureRefines, residualRefines and edgeRefines once it
+--   discharges their registered fixture obligations.
 --
 -- Step 6b uses the completed local simulation and
 -- `ProgramSafe (Memory.Execution (language := sliceLanguage slice)) memory`

@@ -435,4 +435,90 @@ theorem CallHead.segmentPoint
   exact SegmentPoint.atHead found head.sourcePC head.targetPC image
     (Eq.mp (congrArg (fun env => StackedInstructionPoint source ssa env p q) rho.symm) stacked)
 
+/-- The three checked intervals whose physical writes must reflect the
+allocation chosen by the target. -/
+inductive PhysicalTransferPhase where
+  | edge
+  | callPrologue
+  | returnWrite
+
+def PhysicalTransferPhase.LocalSteps (ssa : Register.EarlySSA slice profile)
+    (start finish : MemoryRegisters (sliceLanguage slice) profile) : Prop :=
+  Steps (fun a b => (SSA.Execution (language := sliceLanguage slice)).step ssa a b ∧
+    b.resourceExhausted = false ∧ b.frame = a.frame ∧ b.block = a.block ∧
+    b.instruction = a.instruction + 1) start finish
+
+def PhysicalTransferPhase.TransferFetch (ssa : Register.EarlySSA slice profile)
+    (q : MemoryRegisters (sliceLanguage slice) profile) (site : CFGSite) : Prop :=
+  ∃ locals graph block dests args,
+    AList.lookup ssa.functions q.frame = some (locals, graph) ∧
+    graph.blocks.find? (·.id == q.block) = some block ∧
+    block.body[q.instruction]? = some (.synthetic site (.transfer dests args))
+
+/-- A phase reaches its physical write through the actual target prefix.
+Local ticks advance within the stored block. Only the edge dispatch or the
+call can cross into the glue block or prologue. -/
+def PhysicalTransferReady (source : EarlyMem slice profile) (ssa : Register.EarlySSA slice profile)
+    (phase : PhysicalTransferPhase) (p start write : MemoryRegisters (sliceLanguage slice) profile) : Prop :=
+  ∃ block, source.blockAt p = some block ∧
+    match phase with
+    | .edge =>
+        p.instruction = block.body.length ∧
+        ∃ site dispatch glue body,
+          (match block.ending with
+            | .jump edge => site = .jumpEdge p.frame block.id edge.target
+            | .branch _ yes no =>
+                site = .branchYes p.frame block.id yes.target ∨ site = .branchNo p.frame block.id no.target
+            | _ => False) ∧
+          PhysicalTransferPhase.LocalSteps ssa start dispatch ∧
+          (ssa.regView (language := sliceLanguage slice)).bodyAt dispatch.frame dispatch.block = some body ∧
+          dispatch.instruction = body.length ∧
+          (SSA.Execution (language := sliceLanguage slice)).step ssa dispatch glue ∧
+          glue.resourceExhausted = false ∧
+          PhysicalTransferPhase.LocalSteps ssa glue write ∧ PhysicalTransferPhase.TransferFetch ssa write site
+    | .callPrologue =>
+        ∃ origin callee dst args checks call locals graph image targetDst targetArgs,
+          block.body[p.instruction]? = some ⟨origin, .call callee dst args checks⟩ ∧
+          PhysicalTransferPhase.LocalSteps ssa start call ∧
+          AList.lookup ssa.functions call.frame = some (locals, graph) ∧
+          graph.blocks.find? (·.id == call.block) = some image ∧
+          image.body[call.instruction]? = some (.located origin (.call callee targetDst targetArgs checks)) ∧
+          (SSA.Execution (language := sliceLanguage slice)).step ssa call write ∧
+          write.resourceExhausted = false ∧ PhysicalTransferPhase.TransferFetch ssa write (.entryPrologue callee)
+    | .returnWrite =>
+        p.instruction = block.body.length ∧
+        ∃ operand body header targetOperand,
+          block.ending = .ret (some operand) ∧ PhysicalTransferPhase.LocalSteps ssa start write ∧
+          (ssa.regView (language := sliceLanguage slice)).bodyAt write.frame write.block = some body ∧
+          (ssa.regView (language := sliceLanguage slice)).metaView.blockAt write = some header ∧
+          write.instruction = body.length ∧ header.ending = .ret (some targetOperand)
+
+/-- Consumed by `ProgRel.step`. Reflect every actual physical write tick,
+including the choice of allocation in a successful target outcome. The glue
+and prologue have one remaining jump to their retained head after the write. -/
+def physicalTransferReflectionObligation
+    (source : EarlyMem slice profile) (ssa : Register.EarlySSA slice profile)
+    (program : CheckedProgramRenaming source ssa) : Prop :=
+  ∀ (phase : PhysicalTransferPhase) p start write actual,
+    ssa.WF (language := sliceLanguage slice) →
+    ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source →
+    (Memory.Execution (language := sliceLanguage slice)).finite source p →
+    p.resourceExhausted = false →
+    SegmentPoint source ssa program p start →
+    PhysicalTransferReady source ssa phase p start write →
+    (SSA.Execution (language := sliceLanguage slice)).step ssa write actual →
+    ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
+      next.resourceExhausted = actual.resourceExhausted ∧
+      (if actual.resourceExhausted then
+        (Memory.Execution (language := sliceLanguage slice)).result source next .resourceExhausted ∧
+        (SSA.Execution (language := sliceLanguage slice)).result ssa actual .resourceExhausted
+      else
+        InstructionBacking source (ssa.regView (language := sliceLanguage slice)).metaView next actual ∧
+        match phase with
+        | .edge | .callPrologue =>
+            ∃ head, (SSA.Execution (language := sliceLanguage slice)).step ssa actual head ∧
+              (∀ other, (SSA.Execution (language := sliceLanguage slice)).step ssa actual other →
+                other = head) ∧ SegmentPoint source ssa program next head
+        | .returnWrite => SegmentPoint source ssa program next actual)
+
 end Concrete.Memory.SSARenaming

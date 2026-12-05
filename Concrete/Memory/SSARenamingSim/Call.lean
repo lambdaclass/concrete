@@ -53,25 +53,31 @@ private theorem callOperandTypes {slice : Slice}
 
 /-- A checked parameterized call runs the stored load interval and consumes
 its decoded operands before saving the caller's frame and destination. -/
-theorem StoredInstRenaming.runCallOperands {slice : Slice} {profile : Profile}
+theorem InstRenames.runCallOperands {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx origin callee srcDest args checks}
-    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .call callee srcDest args checks⟩)
+    {fn block idx origin callee srcDest args checks rho after ops origins locals graph}
+    {image : ReferenceSSA.Register.EarlySSABlock slice}
+    {prelude tail : ReferenceSSA.Register.Body slice}
+    (rename : InstRenames (language := sliceLanguage slice) source fn block idx rho
+      ⟨origin, .call callee srcDest args checks⟩ ops origins after)
+    (fresh : StoredInstFresh (.call callee srcDest args checks) rho ops)
+    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (found : graph.blocks.find? (·.id == image.id) = some image)
+    (body : image.body = List.append (List.append prelude ops) tail)
     (checked : InstructionChecked source fn (.call callee srcDest args checks))
     (formed : ssa.WF (language := sliceLanguage slice)) :
     let view := ssa.regView (language := sliceLanguage slice)
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-    ∃ before targetBlock start,
-      ∀ (p q next : MemoryRegisters (sliceLanguage slice) profile) mode,
-        q.frame = fn → q.block = targetBlock → q.instruction = start →
-        StackedInstructionPoint source ssa before p q →
+    ∀ (p q next : MemoryRegisters (sliceLanguage slice) profile) mode,
+        q.frame = fn → q.block = image.id → q.instruction = prelude.length →
+        StackedInstructionPoint source ssa rho p q →
         source.InstructionStep p next false (.call callee srcDest args checks) mode →
         ∃ (loaded ps qs : MemoryRegisters (sliceLanguage slice) profile)
           (graph : ReferenceSSA.EarlyMemGraph slice) (entry : ReferenceSSA.EarlyMemBlock slice),
         ∃ values targetArgs dest targetIndex loads,
           Steps (fun a b => view.StepOutcome a b false) q loaded ∧
-          loaded.frame = fn ∧ loaded.block = targetBlock ∧ loaded.instruction = targetIndex ∧
-          StoredLoadPrefix ssa fn targetBlock targetIndex loads
+          loaded.frame = fn ∧ loaded.block = image.id ∧ loaded.instruction = targetIndex ∧
+          StoredLoadPrefix ssa fn image.id targetIndex loads
             (.located origin (.call callee dest targetArgs checks)) ∧
           source.readOperands args p = some (values, ps) ∧
           view.metaView.readOperands (targetArgs.map (BIR.operand base)) loaded = some (values, qs) ∧
@@ -84,28 +90,33 @@ theorem StoredInstRenaming.runCallOperands {slice : Slice} {profile : Profile}
           targetArgs.map Sigma.fst = args.map Sigma.fst ∧
           Memory.firstTrap (.call callee) values checks = none ∧
           source.ParamOutcome entry.params values (enterCallee ps callee graph.entry srcDest) next mode := by
-  obtain ⟨before, afterReads, after, loads, operands, dest, targetBlock, idx,
-    rename, destination, atOp, fresh⟩ := stored.callParts
-  refine ⟨before, targetBlock, idx - loads.length, ?_⟩
+  dsimp only
+  cases rename
+  rename_i afterReads loads operands dest renamed destination
+  let targetIndex := prelude.length + loads.length
+  have atOp : StoredLoadPrefix ssa fn image.id targetIndex loads
+      (.located origin (.call callee dest operands checks)) :=
+    StoredLoadPrefix.ofBody lookup found body
+  have startEq : targetIndex - loads.length = prelude.length := Nat.add_sub_cancel _ _
   intro p q next mode frame label pc stacked step
   have pFrame := stacked.active.frame.trans frame
   have point := stacked.active
   have coverage := stacked.coverage
   rw [pFrame] at point coverage
   obtain ⟨noTrap, runtime, sourceRead, srcGraph, srcEntry, evaluated, sourceFn, sourceFound, types, bound⟩ := step
-  obtain ⟨loaded, ticks, _, run, initializes⟩ := atOp.interval.runOperands formed rename frame label pc
+  obtain ⟨loaded, ticks, _, run, initializes⟩ := atOp.interval.runOperands formed renamed frame label (pc.trans startEq.symm)
     point fresh checked.2.2 coverage evaluated
   obtain ⟨_, _, _, _, finalFrame, finalBlock, finalPC, finalBacking, _⟩ :=
     atOp.interval.simulateLoadPrefix formed point.toInstructionBacking run
   obtain ⟨actual, ps, qs, evaluated', replay, consumed⟩ :=
-    atOp.interval.consumeOperands formed rename point stacked.handoff (pFrame ▸ stacked.declared) fresh run
+    atOp.interval.consumeOperands formed renamed point stacked.handoff (pFrame ▸ stacked.declared) fresh run
   cases Option.some.inj (evaluated'.symm.trans evaluated)
-  have vacant := atOp.interval.coverageAfterOperands formed rename frame finalFrame
+  have vacant := atOp.interval.coverageAfterOperands formed renamed frame finalFrame
     finalBacking.targetUnique coverage initializes replay
   have srcFrame := (Memory.readOperands_frame evaluated).frame.trans pFrame
   have declared : RhoDeclared source fn afterReads :=
-    fun root ty operand bound => (pFrame ▸ stacked.declared : RhoDeclared source fn before)
-      root ty operand (rename.lookupBefore bound)
+    fun root ty operand bound => (pFrame ▸ stacked.declared : RhoDeclared source fn rho)
+      root ty operand (renamed.lookupBefore bound)
   have saved : CallStack source ssa
       (⟨sourceRead.advance.toMemoryFrame, srcDest⟩ :: sourceRead.callers)
       (⟨qs.advance.toMemoryFrame, dest.map (fun d => ⟨d.1, decodeDest (SSA.baseOf ssa fn) d.2⟩)⟩ :: qs.callers) := by
@@ -125,21 +136,21 @@ theorem StoredInstRenaming.runCallOperands {slice : Slice} {profile : Profile}
         simp [opDefs, destDefs]
       obtain ⟨typed, virtual, mutable⟩ := atOp.definitionReady formed member
       exact ⟨typed, virtual, mutable, fun name argTy other bound =>
-        fresh name argTy other (rename.lookupBefore bound) _
+        fresh name argTy other (renamed.lookupBefore bound) _
           (List.mem_append_right _ (.head _)) ⟨ty, reg⟩ member⟩
     obtain ⟨locals, graph, _, stored, _, _, _⟩ := atOp.stored
     have push := CallStack.push (p := sourceRead.advance) (q := qs.advance)
       (baseEq.symm ▸ advanced) (baseEq.symm ▸ vacant) (srcFrame.symm ▸ declared) destination
       (srcFrame.symm ▸ ready) ⟨locals, graph, srcFrame.symm ▸ stored⟩ keep
     exact baseEq ▸ push
-  have typesEq := callOperandTypes rename
+  have typesEq := callOperandTypes renamed
   have trapFree : Memory.firstTrap (language := sliceLanguage slice) (.call callee) runtime checks = none := by
     have trapEq := congrArg (fun outcome : Option (List (sliceLanguage slice).operands.Val ×
         MemoryRegisters (sliceLanguage slice) profile) =>
       outcome.bind fun result => Memory.firstTrap (language := sliceLanguage slice) (.call callee) result.1 checks)
       evaluated
     exact trapEq.symm.trans noTrap
-  exact ⟨loaded, sourceRead, qs, srcGraph, srcEntry, runtime, operands, dest, idx, loads,
+  exact ⟨loaded, sourceRead, qs, srcGraph, srcEntry, runtime, operands, dest, targetIndex, loads,
     ticks, finalFrame, finalBlock, finalPC, atOp, evaluated, replay, consumed.toInstructionBacking,
     vacant, saved, sourceFn, sourceFound, types, typesEq, trapFree, bound⟩
 
@@ -280,26 +291,33 @@ structure CallHead {slice : Slice} {profile : Profile}
 
 /-- Enter the stored prologue with the actual decoded arguments. The call
 writes virtual prologue registers before any physical reservation. -/
-theorem StoredInstRenaming.enterParameterizedCallAtHead {slice : Slice} {profile : Profile}
+theorem InstRenames.enterParameterizedCallAtHead {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx origin callee srcDest args checks witness}
-    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .call callee srcDest args checks⟩)
+    {fn block idx origin callee srcDest args checks rho after ops origins locals graph}
+    {image : ReferenceSSA.Register.EarlySSABlock slice}
+    {prelude tail : ReferenceSSA.Register.Body slice}
+    (rename : InstRenames (language := sliceLanguage slice) source fn block idx rho
+      ⟨origin, .call callee srcDest args checks⟩ ops origins after)
+    (fresh : StoredInstFresh (.call callee srcDest args checks) rho ops)
+    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (found : graph.blocks.find? (·.id == image.id) = some image)
+    (body : image.body = List.append (List.append prelude ops) tail)
+    {witness}
     (checked : InstructionChecked source fn (.call callee srcDest args checks))
     (entryPlan : EntryRenames source ssa callee witness)
     (formed : ssa.WF (language := sliceLanguage slice)) :
     let view := ssa.regView (language := sliceLanguage slice)
-    ∃ before targetBlock start,
-      ∀ (p q next : MemoryRegisters (sliceLanguage slice) profile) mode,
-        q.frame = fn → q.block = targetBlock → q.instruction = start →
-        StackedInstructionPoint source ssa before p q →
+    ∀ (p q next : MemoryRegisters (sliceLanguage slice) profile) mode,
+        q.frame = fn → q.block = image.id → q.instruction = prelude.length →
+        StackedInstructionPoint source ssa rho p q →
         source.InstructionStep p next false (.call callee srcDest args checks) mode →
         ∃ entered, Steps (fun a b => view.StepOutcome a b false) q entered ∧
           (mode = false → ∃ arrived, Steps (fun a b => view.StepOutcome a b false) entered arrived ∧
             StackedInstructionPoint source ssa (witness.entryRho next.block) next arrived ∧
             CallHead source callee witness next arrived) ∧
           (mode = true → ∃ failed, view.StepOutcome entered failed true) := by
-  obtain ⟨before, targetBlock, start, run⟩ := stored.runCallOperands checked formed
-  refine ⟨before, targetBlock, start, ?_⟩
+  have run := rename.runCallOperands fresh lookup found body checked formed
+  dsimp only
   intro p q next mode frame label pc stacked step
   obtain ⟨loaded, ps, qs, sourceGraph, sourceEntry, runtime, operands, dest, atIdx, loads, ticks,
     loadFrame, loadBlock, loadPC, atOp, sourceRead, replay, consumed, vacant, saved, srcFound,
@@ -334,8 +352,8 @@ theorem StoredInstRenaming.enterParameterizedCallAtHead {slice : Slice} {profile
     prologueTypes.symm.trans (paramReadTypes plan)
   have arity : prologue.params.length = runtime.length := by
     have lengths := congrArg List.length (pTypes.trans srcTypes.symm)
-    simp only [List.length_map] at lengths
-    exact lengths.trans (readOperands_resultLength sourceRead)
+    exact (List.length_map _).symm.trans
+      (lengths.trans ((List.length_map _).trans (readOperands_resultLength sourceRead)))
   obtain ⟨entered, bound, related, _⟩ := registerParams_of_coverage (language := sliceLanguage slice)
     formed targetLookup prologueMem (q := targetStart) rfl newFrame.toInstructionBacking startCoverage arity
   have positioned := writeParamsPoint bound
@@ -548,9 +566,9 @@ theorem StoredInstRenaming.enterParameterizedCall {slice : Slice} {profile : Pro
           (mode = false → ∃ arrived, Steps (fun a b => view.StepOutcome a b false) entered arrived ∧
             StackedInstructionPoint source ssa (witness.entryRho next.block) next arrived) ∧
           (mode = true → ∃ failed, view.StepOutcome entered failed true) := by
-  obtain ⟨before, targetBlock, start, replay⟩ :=
-    StoredInstRenaming.enterParameterizedCallAtHead stored checked entryPlan formed
-  refine ⟨before, targetBlock, start, ?_⟩
+  obtain ⟨_, _, image, prelude, _, _, _, before, _, lookup, found, body, rename, fresh⟩ := stored
+  have replay := rename.enterParameterizedCallAtHead fresh lookup found body checked entryPlan formed
+  refine ⟨before, image.id, prelude.length, ?_⟩
   intro p q next mode frame label pc point tick
   obtain ⟨entered, steps, committed, exhausted⟩ := replay p q next mode frame label pc point tick
   refine ⟨entered, steps, ?_, exhausted⟩

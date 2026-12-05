@@ -260,4 +260,29 @@ theorem ResidualLoaded.commitHosted
     exact .inl ⟨atTrap, atTrap.reflectHosted static found fetched traps running finishRunning⟩
   · exact .inr continues
 
+/-- Consumed by `ProgRel.step` at the add and `ProgRel.progress` at its
+guard. With the loaded cursor, the guard relation retains the actual add
+outcome for `ResidualLoaded.commitHosted`. The rank counts ticks through the branch. -/
+def ResidualLoaded.guardObligation
+    {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile} {program}
+    {p start loaded : MemoryRegisters (sliceLanguage slice) profile}
+    {inst before afterReads loads t dst sum flag lhs rhs label pc edge next param resume}
+    (_point : ResidualLoaded source ssa program p start loaded inst before afterReads loads t dst sum flag lhs rhs
+      label pc edge next param resume) : Prop :=
+  let view := ssa.regView (language := sliceLanguage slice)
+  let target := SSA.Execution (language := sliceLanguage slice)
+  let relatedGuard := fun guard =>
+    GuardPoints loaded guard ⟨p.frame, label, .instruction pc⟩ ∧
+      target.step ssa loaded guard ∧ view.StepOutcome loaded guard false ∧
+      guard.resourceExhausted = false
+  ssa.WF (language := sliceLanguage slice) →
+  (∀ guard, target.step ssa loaded guard →
+    relatedGuard guard ∧ pc + 2 - guard.instruction < pc + 2 - loaded.instruction) ∧
+  (ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source →
+    (Memory.Execution (language := sliceLanguage slice)).finite source p →
+    p.resourceExhausted = false →
+    ∀ guard, relatedGuard guard →
+      (∃ finish, target.step ssa guard finish ∧ view.StepOutcome guard finish false) ∨
+      (∃ observation, target.result ssa guard observation))
+
 end Concrete.Memory.SSARenaming
