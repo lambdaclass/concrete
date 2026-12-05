@@ -55,7 +55,10 @@ file, line, column and cumulative stderr bytes through the shared renderer.
 
 `Concrete.registeredSlice0Parsed_refines` derives that guarantee from the registered
 parse tree and the successful elaboration, eligibility and typing outputs.
-R-0747 composition with the next stage via `behaviorTrans` is pending. The registered
+`Concrete.registeredSlice0ParsedAdmitted_refines` gives the same guarantee on the
+checked route for the Core that registered admission accepts.
+`Concrete.Slice0EndToEnd.registered_refines` composes both routes with the downstream
+stages ([composition](#composition-after-r-0743-steps-6-and-7)). The registered
 controls cover static refusal, reversed operands, an overflow check removed from
 produced Core and a miswired elaborator.
 [Source-to-Core refinement](../../Concrete/SourceCoreRefinement.lean) ·
@@ -480,10 +483,12 @@ derives the edge validation from the production MIR lowerer. The runtime resourc
 Memory program. The adapter derives the Memory handoff invariant from the
 validated lowering.
 
-| Slice 0 edge | Registered behavioral refinement | Remaining composition obligation |
+| Slice 0 edge | Registered behavioral refinement | Use in the source-to-LCB theorem |
 | --- | --- | --- |
-| Source → Core | `Concrete.registeredSlice0Parsed_refines` | Use `behaviorTrans` to compose the frontend theorem with the registered pipeline (R-0747). |
-| MIR → Memory → SSA | `ReferenceSSA.lowerMemory_buildSSA_refines` | Discharge `ReferenceSSA.NoMemoryResourceExhaustion memory` for the exact lowered program when composing the complete chain. |
+| Source → Core | `Concrete.registeredSlice0Parsed_refines` (unchecked), `Concrete.registeredSlice0ParsedAdmitted_refines` (checked) | Composed by `Concrete.Slice0EndToEnd.registered_refines`. |
+| Core → MIR | the `LowersUnchecked` and `LowersCore` contracts | Composed by `registered_refines`. |
+| MIR → Memory → SSA | `ReferenceSSA.lowerMemory_buildSSA_refines` | `registered_refines` does not assume `ReferenceSSA.NoMemoryResourceExhaustion`. `Slice0EndToEnd.LowersMemory.refines_through` matches every Memory result whose target result is not `.resourceExhausted`, and the LCB runtime convention never yields that observation. |
+| SSA → BIR → LCB | the `BuildsBIR` and `EmitsLCB` contracts | Composed by `registered_refines`. |
 
 ### Slice 0 trusted base
 
@@ -499,16 +504,18 @@ under the `passes.elaborate = Concrete.IntegratedCore.elaborate slice` wiring.
 the source program from the registered parse tree and proving safety and hosted
 refinement through the exact successful elaboration, eligibility and typing
 outputs, using `ConcreteSpec.Slice0Source.Execution`. This is the eligibility and
-typing route. The checked registry route takes the elaborator output to
-admission, and the registered end-to-end composition still starts at Core.
+typing route. `Concrete.registeredSlice0ParsedAdmitted_refines` covers the checked
+route, which takes the elaborator output to admission.
 
-`P_memory_ssa` names the behavioral conjunct of `BuildsSSA`. The structural proof
-and validator establish separate obligations. The intra-IR pipelines compose
-certified passes through `foldPasses_validated_iff`, which requires validation of
-each supplied pass. R-0743 step 6 supplies `ssaRenaming_refines` and
-`buildSSA_validated` for the registered passes. The MIR-to-Memory theorem admits
-a resource-exhausted outcome. The strict composition requires the
-[no-exhaustion obligation](#composition-after-r-0743-steps-6-and-7).
+`P_memory_ssa` names the behavioral conjunct of `BuildsSSA` on the SSA edge wired
+to the reference producer. `Concrete.Premises.registeredMemorySSA_refines`
+discharges it from `buildSSA_validated` (R-0743 step 6), and
+`ReferenceSSA.buildSSA_sound` covers the registered SSA edge in the stage coverage
+gate. The intra-IR pipelines compose certified passes through
+`foldPasses_validated_iff`, which requires validation of each supplied pass.
+The MIR-to-Memory theorem admits a resource-exhausted outcome. The source-to-LCB
+theorem excludes it without a premise
+([composition](#composition-after-r-0743-steps-6-and-7)).
 
 | Premise | Trust class | Lean boundary | Statement | Retired by | Image-validated receipt |
 |---|---|---|---|---|---|
@@ -567,36 +574,55 @@ LLVM remains an unproven backend.
 
 ### Composition after R-0743 steps 6 and 7
 
-Instantiate the refinement theorems on values from the same successful
-`Registry.pipeline` run. Let `memoryBefore` be the output of `lowerMemory`
-and `memoryAfter` the output of the registered `memoryPasses` on that value.
-Let `ssa` be the output of `buildSSA` on `memoryAfter`. Use `foldPasses_validated_iff` with
-the supplied pass certificates to obtain validation of that exact pipeline.
-Compose the certified passes’ `PassPostLang` behavior refinements along its run to transport
-Memory results, traces and divergence on `memoryAfter` back to `memoryBefore`.
-In particular, transport the finite result from `BuildsSSA` to a reachable
-state `q` of `memoryBefore` with the same observation `o`.
-Use `Concrete.Interfaces.Memory.result_cases` to obtain `memoryBefore.MatchingResult q o`
-or `o = .resourceExhausted`. The no-exhaustion obligation for the strict claim is to derive
-`¬ (SSA.Execution (language := language)).observes ssa .resourceExhausted`
-for the selected execution from the profile's resource guarantees. The shared
-observation `o` then excludes the exhaustion case. If the claim allows
-exhaustion, carry that case explicitly as in `LowersMemory.result_or_exhausted`.
-Feed the ordinary result and the same reachability witness into the finite-result
-arm of `LowersMemory`. To apply `LowersMemory.refines_of_bound` as a standalone
-strict refinement, discharge its no-exhaustion hypothesis on `memoryBefore`. Preserve equality of traces
-and compose its divergence arm with the SSA divergence arm. Derive the
-intermediate `ProgramSafe` required by the next refinement from the preceding
-stage and its execution invariants. Use the Step 7 SSA-to-BIR and BIR-to-backend
-results on the same registered output, including trap origins and divergence.
-Apply `Concrete.registeredSlice0Parsed_refines` to the parser's
-`Parsed.ElaborationDomain slice0 ast`, the wiring equation
-`passes.elaborate = Concrete.IntegratedCore.elaborate slice0`, and the exact
-success equation `(registry passes).elaborator.run ast = .ok pending`.
-Pass the eligibility equation on that `pending` and the typing equation on the
-resulting `prepared`. Use the returned `BehaviorRefinement` with `behaviorTrans`
-once the next refinement starts at that same typed Core output. Keep the named
-LLVM and native-image obligations at the corresponding target boundaries.
+`Concrete.Slice0EndToEnd.registered_refines` composes the registered Slice 0
+pipeline from source to the emitted LCB output
+([source-to-LCB theorem](../../Concrete/Slice0EndToEnd.lean)). Its only hypothesis is
+`(Registry.pipeline (Slice0EndToEnd.passes profile) route).run input = .ok output`
+on either route and any LCB profile. `Slice0EndToEnd.passes` wires every registry
+field to the production stage that its validation theorem covers, with no intra-IR
+passes. The theorem states the exact lexer and parser runs, their `Lexes` and
+`ParsesWith` judgments, the decoded surface program, source safety under
+`ConcreteSpec.Slice0Source.Execution`, and `BehaviorRefinement` from that program to
+`LCBInput.Execution` on the input's project.
+
+The proof derives the pipeline's entry invariant from the run: the lexer succeeds
+only on an existing entry file, and elaboration succeeds only for the selected
+slice. `Pipeline.endToEnd` then exposes every stage's exact output and success
+contract. `registeredSlice0Parsed_refines` (unchecked) or
+`registeredSlice0ParsedAdmitted_refines` (checked) supplies source to Core.
+`LowersUnchecked` or `LowersCore` supplies Core to MIR. `BuildsSSA`, `BuildsBIR` and
+`EmitsLCB` supply Memory to LCB, composed by `behaviorTrans`. The MIR-to-Memory
+contract relates MIR results to `Memory.MatchingResult` only. An LCB result is a
+return or a trap (`Slice0EndToEnd.lcbResult_ne_resourceExhausted`). The
+corresponding Memory result is therefore not `.resourceExhausted`, and
+`Memory.result_cases` gives the matching result
+(`Slice0EndToEnd.LowersMemory.refines_through`). The composition does not need
+`ReferenceSSA.NoMemoryResourceExhaustion`. The project equalities in the stage
+contracts connect the LCB semantics on the BIR project to the input's project.
+
+`ConcreteChecks.StageInterfaces.Slice0EndToEnd` instantiates the theorem on
+`fn main() -> u8 { return 20 + 22; }` on both routes. The kernel evaluates the
+lexer and the stages after the parser. The certified sparse engine supplies the
+parser run. Every terminating LCB execution of the emitted output returns 42 with
+empty stderr. The trusted-base gate compares the catalog proposition
+`Concrete.Premises.Slice0SourceToLCB` with an independently written contract over an
+independently assembled bundle. It rejects a safety-only conclusion, an added
+Memory exhaustion premise and a stubbed emitter.
+
+The theorem stops at the registered LCB output. `Concrete.ImageTheorem.ImageCorrect`
+and the image-claim certificate are stated for `Stages.compile`, which
+`concrete build` runs. No theorem yet relates the registered LCB output to a native
+image. `Concrete.Premises.Slice0LCBImageGap` states the missing step in the shape of
+`ImageCorrect`: `PrefixSafety` under `LaunchReady`, `MaximalRefinement` under
+`RunReady`, and an observation for a terminating output, from
+`LCBInput.Execution Empty project` on the registered output to the native process of
+the image built from it. Composing it with `registered_refines` also needs a bridge
+from `BehaviorRefinement` to those forms. The registry cutover of `concrete build`
+(R-0743 step 7 / CLI integration) must prove the step or name it as a premise.
+The image premises of the LCB paths and the Lean kernel, compiler
+and runtime premises stay open beyond the theorem, as the catalog's
+`composed` entry lists. The LLVM profiles are outside the theorem. Their emitter
+edge remains under `P_print`.
 
 ## Writer ownership
 

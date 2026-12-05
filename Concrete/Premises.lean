@@ -146,6 +146,23 @@ abbrev Slice0SourceToLCB : Prop :=
 
 example : Slice0SourceToLCB := Concrete.Slice0EndToEnd.registered_refines
 
+/-- The open step after `Slice0SourceToLCB`, in the shape of `ImageTheorem.ImageCorrect`:
+the native image `exe` built from the registered LCB `output` refines the output's LCB
+semantics. Neither a theorem nor a catalog premise states it yet, because the image
+theorem and certificate cover `Stages.compile`. The registry cutover of `concrete build`
+(R-0743 step 7 / CLI integration) must prove it or name it as a premise. Composing it with
+`Slice0EndToEnd.registered_refines` also needs a bridge from `BehaviorRefinement` to
+`PrefixSafety` and `MaximalRefinement`. -/
+def Slice0LCBImageGap {Env : Type} {profile : ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    {maxWork : Nat} (project : ConcreteSpec.Core.SourcePathSpan.Project)
+    (output : LCBInput ⟨.lcb, profile.target, profile.maxBIRSlots, profile.maxImageStackBytes, maxWork⟩)
+    (exe : ByteArray) : Prop :=
+  let source := LCBInput.Execution Empty project
+  (∀ env, LaunchReady n exe env → Contracts.PrefixSafety source n.process output (exe, env)) ∧
+  (∀ env, RunReady n exe env → Contracts.MaximalRefinement source n.process output (exe, env)) ∧
+  ((∃ o, source.observes output o) → ∀ env, RunReady n exe env → ∃ o, n.process.observes (exe, env) o)
+
 theorem registeredEligibility_validated {slice : Slice} {profile : Concrete.Interfaces.Profile}
     (passes : Passes slice profile) : (registry passes).eligibility.Validated :=
   eligibilityEntry_validated (sliceLanguage slice) slice

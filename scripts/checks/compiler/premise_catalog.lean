@@ -223,7 +223,11 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     for id in entry.openBeyond do
       unless all.any (·.id == id) do
         throwError "{entry.id}: {id} is not an active premise"
-    if entry.gap.isEmpty then
+    let some (.defnInfo gap) := env.find? entry.gapStatement
+      | throwError "{entry.id}: {entry.gapStatement} is not a definition"
+    let gapIsProp ← liftTermElabM <| Meta.forallTelescope gap.type fun _ result =>
+      return result.isProp
+    if entry.gap.isEmpty || !gapIsProp then
       throwError "{entry.id}: missing statement of the remaining gap"
   for control in [``safetyOnlyToLCB, ``boundedToLCB] do
     let .thmInfo info ← getConstInfo control | throwError "expected control theorem"

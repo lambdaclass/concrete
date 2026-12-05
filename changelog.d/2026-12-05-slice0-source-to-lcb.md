@@ -1,0 +1,3 @@
+### Slice 0: the registered pipeline is proved from source to its LCB output (R-0747)
+
+`Concrete.Slice0EndToEnd.registered_refines` composes the registered Slice 0 edge theorems with `behaviorTrans`. On both routes, wired to the production stages on LCB profiles, a successful run gives a safe source program that the emitted LCB output behaviorally refines. The theorem has no premise. The Memory exhaustion case is excluded through the LCB runtime convention. `P_memory_ssa` is discharged. The native image of the registered output (`Concrete.Premises.Slice0LCBImageGap`) remains open until `concrete build` runs the registry.
