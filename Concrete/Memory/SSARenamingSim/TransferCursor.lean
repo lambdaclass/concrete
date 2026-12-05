@@ -1,4 +1,5 @@
 import Concrete.Memory.SSARenamingSim.Cursor
+import Concrete.Memory.SSARenamingSim.OperandSchedule
 
 namespace Concrete.Memory.SSARenaming
 
@@ -548,52 +549,6 @@ private theorem splitRead {ty} (read : MemoryRead EarlyTy (sliceLoweringLanguage
       case materialized => exact .inr ⟨.move, logical, rfl⟩
       case virtual => exact .inl (fun _ equal => by rcases equal with h | h <;> cases h; rfl)
 
-/-- A running bind or assignment is either erased, paired with a target
-operation, or awaiting the assignment after its actual operand load. -/
-theorem SegmentPoint.decideTransfer
-    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {program} {p q next : MemoryRegisters (sliceLanguage slice) profile} {origin ty bind}
-    {dst : MemoryPlace EarlyTy ty} {read : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ty}
-    {block : ReferenceSSA.EarlyMemBlock slice}
-    (point : SegmentPoint source ssa program (continuation := continuation) p q)
-    (found : source.blockAt p = some block)
-    (fetched : block.body[p.instruction]? = some ⟨origin, transferInstruction bind dst read⟩)
-    (running : p.resourceExhausted = false)
-    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
-    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
-    (formed : ssa.WF (language := sliceLanguage slice))
-    (targetTick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q next false) :
-    SimStep ((Memory.Execution (language := sliceLanguage slice)).step source)
-      (TransferCursor source ssa program (continuation := continuation)) (fun p _ => sourceSegmentRank source p)
-      (fun _ q => targetBlockRank ssa q) p q next := by
-  cases dst with
-  | mk location storage =>
-    cases storage with
-    | materialized =>
-      rcases splitRead read with direct | ⟨mode, input, rfl⟩
-      · obtain ⟨done, tick, cursor⟩ := point.reflectDirectAssignment found fetched direct running safe reached targetTick
-        exact .paired done tick (.boundary cursor)
-      · obtain ⟨_, _, _, _, _, decreases, _⟩ :=
-          point.loadedAssignmentReady found fetched running safe reached formed targetTick
-        exact .targetOnly (.pending point found fetched targetTick) decreases
-    | virtual =>
-      have full : location.path = [] := by
-        rcases point.ordinaryOrResidual found fetched with
-          ⟨_, _, _, _, checked, _, _, _, _, _⟩ | ⟨_, _, _, _, plain⟩
-        · have checked : PlaceChecked source p.frame (⟨location, .virtual⟩ : MemoryPlace EarlyTy ty) := by
-            cases bind <;> exact checked.1
-          exact checked.choose_spec.2.2.2 rfl
-        · cases bind <;> cases plain
-      obtain ⟨root, path⟩ := location
-      change path = [] at full
-      subst path
-      rcases splitRead read with direct | ⟨mode, input, rfl⟩
-      · obtain ⟨done, tick, cursor, _, decreases⟩ := point.skipErasedTransfer found fetched direct running safe reached
-        exact .sourceOnly done tick (.boundary cursor) decreases
-      · obtain ⟨done, tick, cursor⟩ :=
-          point.reflectLoadToVirtual found fetched running safe reached formed targetTick
-        exact .paired done tick (.boundary cursor)
-
 /-- The pending assignment is enabled and its actual successor pairs with
 the complete source transfer. -/
 theorem TransferCursor.finishPending
@@ -639,6 +594,168 @@ inductive ErasedInstruction (source : ReferenceSSA.EarlyMem slice profile)
       block.body[p.instruction]? = some ⟨origin, transferInstruction bind ⟨⟨root, []⟩, .virtual⟩ read⟩ →
       (∀ place, read = .copy place ∨ read = .move place → place.storage = .virtual) →
       ErasedInstruction source p
+
+/-- A running bind or assignment is either erased, paired with a target
+operation, or awaiting the assignment after its actual operand load. -/
+theorem SegmentPoint.decideTransfer
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {program} {p q next : MemoryRegisters (sliceLanguage slice) profile} {origin ty bind}
+    {dst : MemoryPlace EarlyTy ty} {read : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ty}
+    {block : ReferenceSSA.EarlyMemBlock slice}
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
+    (found : source.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some ⟨origin, transferInstruction bind dst read⟩)
+    (running : p.resourceExhausted = false)
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (nonerased : ¬ ErasedInstruction source p)
+    (targetTick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q next false) :
+    (∃ done, (Memory.Execution (language := sliceLanguage slice)).step source p done ∧
+      SegmentPoint source ssa program (continuation := continuation) done next) ∨
+    (∃ (ty : EarlyTy) (readMode : ReadMode) (inputPlace into : Place EarlyTy ty)
+        (block : ReferenceSSA.EarlyMemBlock slice) (origin : Origin) (bind : Bool),
+      source.blockAt p = some block ∧
+      block.body[p.instruction]? = some ⟨origin, transferInstruction bind ⟨into, .materialized⟩
+        (readMode.toMemoryRead ⟨inputPlace, .materialized⟩)⟩) := by
+  cases dst with
+  | mk location storage =>
+    cases storage with
+    | materialized =>
+      rcases splitRead read with direct | ⟨mode, input, rfl⟩
+      · obtain ⟨done, tick, cursor⟩ := point.reflectDirectAssignment found fetched direct running safe reached targetTick
+        exact .inl ⟨done, tick, cursor⟩
+      · exact .inr ⟨_, mode, input, location, block, origin, bind, found, fetched⟩
+    | virtual =>
+      have full : location.path = [] := by
+        rcases point.ordinaryOrResidual found fetched with
+          ⟨_, _, _, _, checked, _, _, _, _, _⟩ | ⟨_, _, _, _, plain⟩
+        · have checked : PlaceChecked source p.frame (⟨location, .virtual⟩ : MemoryPlace EarlyTy ty) := by
+            cases bind <;> exact checked.1
+          exact checked.choose_spec.2.2.2 rfl
+        · cases bind <;> cases plain
+      obtain ⟨root, path⟩ := location
+      change path = [] at full
+      subst path
+      rcases splitRead read with direct | ⟨mode, input, rfl⟩
+      · exact (nonerased (.transfer found fetched direct)).elim
+      · obtain ⟨done, tick, cursor⟩ :=
+          point.reflectLoadToVirtual found fetched running safe reached formed targetTick
+        exact .inl ⟨done, tick, cursor⟩
+
+private theorem ReadRenames.virtualOnly {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {site before after ty} {operand : SSARead language.operands.Ty lang.literal ty}
+    {read : MemoryRead language.operands.Ty lang.literal ty}
+    (rename : ReadRenames (language := language) site before read [] operand after) :
+    ∀ place, read = .copy place ∨ read = .move place → place.storage = .virtual := by
+  cases rename <;> intro place eq <;> rcases eq with h | h <;> cases h <;> rfl
+
+private theorem TransferDestRenames.transferShape
+    {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {before after : Rho language.operands.Ty lang.literal}
+    {origin ty} {dst : MemoryPlace _ ty} {operand writes origins}
+    (rename : TransferDestRenames (language := language) before origin dst operand writes origins after) :
+    (∃ place, dst = ⟨place, .materialized⟩ ∧ writes = [.located origin (.assign place operand)]) ∨
+      ∃ root, dst = ⟨⟨root, []⟩, .virtual⟩ := by
+  cases rename with
+  | materialized => exact .inl ⟨_, rfl, rfl⟩
+  | virtual => exact .inr ⟨_, rfl⟩
+
+/-- A non-erased transfer has a first target tick, uniquely determined by
+its checked operand load or by its already-live assignment destination. -/
+theorem SegmentPoint.transferProgress
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {program} {p q : MemoryRegisters (sliceLanguage slice) profile} {origin ty bind}
+    {dst : MemoryPlace EarlyTy ty} {read : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ty}
+    {block : ReferenceSSA.EarlyMemBlock slice}
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
+    (found : source.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some ⟨origin, transferInstruction bind dst read⟩)
+    (running : p.resourceExhausted = false)
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (nonerased : ¬ ErasedInstruction source p) :
+    ∃ next, (ssa.regView (language := sliceLanguage slice)).StepOutcome q next false ∧
+      ∀ actual mode, (ssa.regView (language := sliceLanguage slice)).StepOutcome q actual mode →
+        mode = false ∧ actual = next := by
+  rcases point.ordinaryOrResidual found fetched with
+    ⟨before, after, ops, origins, checked, stacked, rename, fresh, image, _⟩ |
+    ⟨_, _, _, _, impossible⟩
+  · obtain ⟨next, sourceStep⟩ := transfer_steppable_of_safe safe reached running found fetched
+    obtain ⟨value, ps, saved, evaluated, wrote, _⟩ := transfer_read_write sourceStep
+    have parts : ∃ (middle : ReferenceSSA.Register.Env slice) (loads writes : ReferenceSSA.Register.Body slice) (operand : SSARead EarlyTy (sliceLoweringLanguage slice).literal ty),
+        ReadRenames (language := sliceLanguage slice) (.instOperand p.frame block.id p.instruction 0)
+          before read loads operand middle ∧
+        TransferDestRenames (language := sliceLanguage slice) middle origin dst operand writes origins after ∧
+        ops = loads ++ writes := by
+      cases bind <;> cases rename <;> exact ⟨_, _, _, _, ‹_›, ‹_›, rfl⟩
+    obtain ⟨middle, loads, writes, operand, readRename, dstRename, rfl⟩ := parts
+    obtain ⟨locals, graph, stored, prelude, tail, lookup, targetAt, pc, allOps⟩ := image
+    have id := eq_of_beq (Array.find?_some
+      (p := fun b : ReferenceSSA.Register.EarlySSABlock slice => b.id == q.block) targetAt)
+    have body : stored.body = prelude ++ loads ++ (writes ++ tail) := by
+      refine allOps.trans ?_
+      change List.append (List.append prelude (List.append loads writes)) tail =
+        List.append (List.append prelude loads) (List.append writes tail)
+      exact (List.append_assoc prelude (loads ++ writes) tail).trans
+        ((congrArg (List.append prelude) (List.append_assoc loads writes tail)).trans
+          (List.append_assoc prelude loads (writes ++ tail)).symm)
+    have interval : StoredLoadInterval ssa p.frame stored.id (prelude.length + loads.length) loads :=
+      ⟨locals, graph, stored, lookup, id ▸ targetAt,
+        body.symm ▸ residualLoadInterval_split prelude loads (writes ++ tail)⟩
+    have frame := stacked.active.frame.symm
+    have start : q.instruction = prelude.length + loads.length - loads.length := by omega
+    have readChecked : ReadChecked source p.frame read := by cases bind <;> exact checked.2
+    have avoids : ReferenceSSA.Register.Env.AvoidsDefs before (loads ++ writes) := by cases bind <;> exact fresh
+    let operands : OperandsRename (language := sliceLanguage slice)
+        (.instOperand p.frame block.id p.instruction) 0 before [⟨ty, read⟩] loads [⟨ty, operand⟩] middle :=
+      List.append_nil loads ▸ OperandsRename.cons readRename .nil
+    obtain ⟨final, _, _, run, _⟩ := interval.runOperands formed operands frame id.symm start
+      stacked.active avoids (by intro arg mem; cases List.mem_singleton.mp mem; exact readChecked)
+      stacked.coverage (readSingleton evaluated)
+    let view := ssa.regView (language := sliceLanguage slice)
+    have scheduled : Nonempty (OperandSchedule view q final loads.length) :=
+      Eq.mp (congrArg (fun count => Nonempty (OperandSchedule view q final count)) (Nat.sub_zero _))
+        (run.schedule interval formed stacked.active.toInstructionBacking)
+    obtain ⟨schedule⟩ := scheduled
+    by_cases empty : loads = []
+    · subst loads
+      rcases dstRename.transferShape with ⟨place, rfl, rfl⟩ | ⟨root, rfl⟩
+      · have same : final = q := schedule.last.symm.trans schedule.first
+        subst final
+        obtain ⟨vals, readSource, readTarget, sourceRead, replay, consumed⟩ :=
+          interval.consumeOperands formed operands stacked.active stacked.handoff stacked.declared avoids run
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj ((readSingleton evaluated).symm.trans sourceRead))
+        let base := SSA.baseOf (language := sliceLanguage slice) ssa p.frame
+        change (view.metaView.readValue q (BIR.registerRead base operand) >>= fun (v, state) =>
+          some ([v], state)) = some ([value], readTarget) at replay
+        obtain ⟨⟨v, state⟩, ran, eq⟩ := Option.bind_eq_some_iff.mp replay
+        simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, and_true] at eq
+        obtain ⟨rfl, rfl⟩ := eq
+        obtain ⟨targetSaved, write, _⟩ := consumed.afterMaterializedWrite wrote
+        have atOp : StoredLoadPrefix ssa p.frame stored.id (prelude.length + [].length) []
+            (.located origin (.assign place operand)) :=
+          StoredLoadPrefix.ofBody lookup (id ▸ targetAt) allOps
+        have tick : view.StepOutcome q targetSaved.advance false :=
+          (atOp.atOperation frame id.symm pc).mpr ⟨v, state, targetSaved, ran, write, rfl⟩
+        refine ⟨targetSaved.advance, tick, ?_⟩
+        intro actual mode actualTick
+        cases mode with
+        | true => exact ((atOp.atOperation frame id.symm pc).mp actualTick).elim
+        | false =>
+          obtain ⟨_, _, saved', read', write', rfl⟩ := (atOp.atOperation frame id.symm pc).mp actualTick
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (ran.symm.trans read'))
+          have same := Option.some.inj (write'.2.2.1.symm.trans write.2.2.1)
+          exact ⟨rfl, congrArg MemoryRegisters.advance same⟩
+      · exact (nonerased (.transfer found fetched readRename.virtualOnly)).elim
+    · have inside : 0 < loads.length := List.length_pos_iff.mpr empty
+      have tick := schedule.tick 0 inside
+      refine ⟨schedule.checkpoint 1, Eq.mp (congrArg
+        (fun start => view.StepOutcome start (schedule.checkpoint 1) false) schedule.first) tick, ?_⟩
+      intro actual mode actualTick
+      exact schedule.unique 0 inside actual mode (Eq.mp (congrArg (fun start => view.StepOutcome start actual mode) schedule.first.symm) actualTick)
+  · cases bind <;> cases impossible
 
 /-- The checked erasure advances the source segment without a target tick. -/
 theorem SegmentPoint.eraseOnce

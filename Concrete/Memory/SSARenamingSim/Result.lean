@@ -334,7 +334,7 @@ private theorem sourceHostedOf (memory : Memory lang profile) (p : MemoryRegiste
           simp only [op, bind, Option.bind]
           cases block.ending <;> rfl
 
-private theorem hostedAgreement {source : Memory lang profile} {view : RegView lang profile}
+theorem hostedAgreement {source : Memory lang profile} {view : RegView lang profile}
     {p q : MemoryRegisters language profile}
     (project : source.project = view.metaView.project)
     (observation : source.terminalObservation p = view.terminalObservation q)
@@ -342,7 +342,7 @@ private theorem hostedAgreement {source : Memory lang profile} {view : RegView l
     source.hostedResult p = view.hostedResult q := by
   rw [sourceHostedOf, RegView.hostedResult, project, observation, origin]
 
-private theorem sourceTrapOrigin_atOperation {source : Memory lang profile}
+theorem sourceTrapOrigin_atOperation {source : Memory lang profile}
     {p : MemoryRegisters language profile} {block inst}
     (sourceFetch : source.blockAt p = some block)
     (sourceOp : block.body[p.instruction]? = some inst) :

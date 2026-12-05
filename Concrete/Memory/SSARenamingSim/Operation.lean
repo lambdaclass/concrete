@@ -372,31 +372,30 @@ private theorem StoredLoadPrefix.throughOperation {slice : Slice} {profile : Pro
 
 /-- A checked operation consumes its decoded operands and writes the result
 through its materialized destination or a definition of the renamed register. -/
-theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
+theorem StoredLoadPrefix.operation {slice : Slice} {profile : Profile}
     {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx origin opcode types ty checks addresses} {dst : MemoryPlace EarlyTy ty}
+    {fn block idx origin opcode types ty checks addresses before afterReads after loads operands dest targetBlock atIndex} {dst : MemoryPlace EarlyTy ty}
     {args : Args (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) types}
     {op : (sliceLoweringLanguage slice).operation opcode types ty}
-    (stored : StoredInstRenaming source ssa fn block idx
-      ⟨origin, .op dst op args checks addresses⟩)
+    {p q next : MemoryRegisters (sliceLanguage slice) profile}
+    (rename : ArgsRename (language := sliceLanguage slice) (.instOperand fn block idx) 0 before args loads operands afterReads)
+    (destination : DestRenames (language := sliceLanguage slice) afterReads dst dest after)
+    (atOp : StoredLoadPrefix ssa fn targetBlock atIndex loads
+      (.located origin (.op dest op operands checks (addresses.map fun arg => ⟨arg.1, arg.2.logical⟩))))
+    (fresh : ReferenceSSA.Register.Env.AvoidsDefs before
+      (loads ++ [.located origin (.op dest op operands checks (addresses.map fun arg => ⟨arg.1, arg.2.logical⟩))]))
     (checked : SSARenamingCheck.InstructionChecked source fn (.op dst op args checks addresses))
-    (formed : ssa.WF (language := sliceLanguage slice)) :
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (frame : q.frame = fn) (atBlock : q.block = targetBlock) (pc : q.instruction = atIndex - loads.length)
+    (stacked : StackedInstructionPoint source ssa (continuation := continuation) before p q)
+    (step : source.InstructionStep p next false (.op dst op args checks addresses) false) :
     let view := ssa.regView (language := sliceLanguage slice)
-    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-    ∃ before after targetBlock start,
-      ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
-        q.frame = fn → q.block = targetBlock → q.instruction = start →
-        StackedInstructionPoint source ssa (continuation := continuation) before p q →
-        source.InstructionStep p next false (.op dst op args checks addresses) false →
-        ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
-          view.StepOutcome final targetNext false ∧
-          InstructionPoint source view.metaView base after next targetNext ∧
-          LinearRegisterCoverage (language := sliceLanguage slice) view.metaView base targetNext := by
-  obtain ⟨before, afterReads, after, loads, operands, dest, targetBlock, atIndex, rename, destination, atOp, fresh⟩ :=
-    stored.operationParts
-  refine ⟨before, after, targetBlock, atIndex - loads.length, ?_⟩
-  intro p q next frame atBlock pc stacked step
+    ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
+      Nonempty (OperandSchedule view q final loads.length) ∧ view.StepOutcome final targetNext false ∧
+      StackedInstructionPoint source ssa (continuation := continuation) after next targetNext ∧
+      CheckedAddPosition p q next targetNext loads.length ∧
+      ∀ actual mode, view.StepOutcome final actual mode → mode = false ∧ actual = targetNext := by
   have callerFrame := stacked.active.frame.trans frame
   have point := stacked.active
   have coverage := stacked.coverage
@@ -434,7 +433,7 @@ theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
     intro reg eq
     rw [eq]
     simp [opDefs, destDefs]
-  obtain ⟨targetSaved, writes, resultPoint, vacant, _, _⟩ :=
+  obtain ⟨targetSaved, writes, resultPoint, vacant, _, available⟩ :=
     atOp.writeDestination formed stacked.handoff destination prepared afterReadsCoverage readFrame checked.1
       defined (fun reg eq name argTy other slot =>
         fresh name argTy other (rename.operands.lookupBefore slot) _
@@ -446,14 +445,87 @@ theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
       {state.advance with effects := state.effects ++ []} = state.advance := by
     cases state
     simp [MemoryRegisters.advance]
-  refine ⟨final, targetSaved.advance, steps, (atOp.atOperation finalFrame finalBlock finalIndex).mpr ?_,
-    (advanceEffects pSaved).symm ▸ resultPoint.advanceSource.advanceTarget, vacant⟩
-  refine ⟨values, targetRead, [], result, [], Memory.operationStore targetRead false, targetSaved,
-    argsRead, normal, rfl, targetCompute, rfl, ?_, (advanceEffects targetSaved).symm⟩
-  change target.WriteParams [⟨ty, decodeDest base dest⟩] [result]
-    (Memory.applyOperation targetRead false (Memory.operationStore targetRead false)) targetSaved false
-  rw [Memory.applyOperation_id targetStore]
-  exact writes
+  have writesFromOp : target.WriteParams [⟨ty, decodeDest base dest⟩] [result]
+      (Memory.applyOperation targetRead false (Memory.operationStore targetRead false)) targetSaved false := by
+    rw [Memory.applyOperation_id targetStore]
+    exact writes
+  have executed := (atOp.atOperation (next := targetSaved.advance) (exhausting := false)
+    finalFrame finalBlock finalIndex).mpr
+    ⟨values, targetRead, [], result, [], Memory.operationStore targetRead false, targetSaved,
+      argsRead, normal, rfl, targetCompute, rfl, writesFromOp, (advanceEffects targetSaved).symm⟩
+  have unique : ∀ actual mode, view.StepOutcome final actual mode →
+      mode = false ∧ actual = targetSaved.advance := by
+    intro actual mode tick
+    obtain ⟨_, _, _, actualResult, _, _, actualSaved, read, _, resolved, operation, _, batch, rfl⟩ :=
+      (atOp.atOperation finalFrame finalBlock finalIndex).mp tick
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (argsRead.symm.trans read))
+    obtain ⟨rfl, computed', rfl, rfl⟩ := operation
+    have equal : result = actualResult := Res.ok.inj ((prepared.metadata.declarations ▸ computed).symm.trans computed')
+    subst actualResult
+    change target.ParamOutcome [⟨ty, decodeDest base dest⟩] [result]
+      (Memory.applyOperation targetRead false (Memory.operationStore targetRead false)) actualSaved mode at batch
+    rw [Memory.applyOperation_id targetStore] at batch
+    have ready : ∀ row ∈ ([⟨ty, decodeDest base dest⟩] : List (Sigma (MemoryPlace EarlyTy))),
+        targetRead.live.contains row.2.logical.root = true ∨
+          target.classAt targetRead.frame row.2.logical.root = some .virtual := by
+      intro row member
+      cases List.mem_singleton.mp member
+      exact available
+    obtain ⟨ordinary, same⟩ := liveOrVirtualParamOutcome_unique ready writes batch
+    exact ⟨ordinary, (advanceEffects actualSaved).trans (congrArg MemoryRegisters.advance same.symm)⟩
+  have pRead := Memory.readOperands_frame reads
+  have qRead := Memory.readOperands_frame replayed
+  have ps := writesPoint sourceWrite
+  have qs := writeParamsPoint writes
+  have pFrame := ps.2.2.1.trans pRead.frame
+  have indexed := Eq.mp (congrArg (fun args => source.readOperands (language := sliceLanguage slice)
+    args p = some (values, _)) (indexedOperandReads_source (slice := slice) 0 (typedArgs args)).symm) reads
+  have loadCallers := OperandLoadRun.callers atOp.interval run indexed
+  have declaredRead : RhoDeclared source fn afterReads := fun root typ arg bound =>
+    (callerFrame ▸ stacked.declared : RhoDeclared source fn before) _ _ _ (rename.operands.lookupBefore bound)
+  have declared := destination.resultDeclared checked.1 declaredRead
+  have qPC := congrArg (· + 1) (qs.2.1.trans (qRead.instruction.trans finalIndex))
+  obtain ⟨_, _, _, _, _, fits, _⟩ := atOp.interval
+  have position : CheckedAddPosition p q pSaved.advance targetSaved.advance loads.length :=
+    ⟨pFrame, ps.1.trans pRead.block, congrArg (· + 1) (ps.2.1.trans pRead.instruction),
+      ps.2.2.2.2.2.trans pRead.resourceExhausted, qs.1.trans (qRead.block.trans (finalBlock.trans atBlock.symm)),
+      qPC.trans (congrArg (· + 1) ((congrArg (· + loads.length) pc).trans (Nat.sub_add_cancel fits)).symm)⟩
+  have align : StackedInstructionPoint source ssa (continuation := continuation) after pSaved.advance targetSaved.advance :=
+    ⟨(pFrame.trans callerFrame).symm ▸ resultPoint.advanceSource.advanceTarget,
+      (pFrame.trans callerFrame).symm ▸ vacant, (pFrame.trans callerFrame).symm ▸ declared, stacked.handoff,
+      (ps.2.2.2.1.trans pRead.callers).symm ▸ (qs.2.2.2.1.trans (qRead.callers.trans loadCallers)).symm ▸ stacked.callers⟩
+  exact ⟨final, targetSaved.advance, steps, (by simpa using run.schedule atOp.interval formed point.toInstructionBacking),
+    executed, (advanceEffects pSaved).symm ▸ align, (advanceEffects pSaved).symm ▸ position, unique⟩
+
+theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx origin opcode types ty checks addresses} {dst : MemoryPlace EarlyTy ty}
+    {args : Args (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) types}
+    {op : (sliceLoweringLanguage slice).operation opcode types ty}
+    (stored : StoredInstRenaming source ssa fn block idx
+      ⟨origin, .op dst op args checks addresses⟩)
+    (checked : SSARenamingCheck.InstructionChecked source fn (.op dst op args checks addresses))
+    (formed : ssa.WF (language := sliceLanguage slice)) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    ∃ before after targetBlock start,
+      ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
+        q.frame = fn → q.block = targetBlock → q.instruction = start →
+        StackedInstructionPoint source ssa (continuation := continuation) before p q →
+        source.InstructionStep p next false (.op dst op args checks addresses) false →
+        ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
+          view.StepOutcome final targetNext false ∧
+          InstructionPoint source view.metaView base after next targetNext ∧
+          LinearRegisterCoverage (language := sliceLanguage slice) view.metaView base targetNext := by
+  obtain ⟨before, afterReads, after, loads, operands, dest, targetBlock, atIndex, rename, destination, atOp, fresh⟩ :=
+    stored.operationParts
+  refine ⟨before, after, targetBlock, atIndex - loads.length, ?_⟩
+  intro p q next frame atBlock pc stacked step
+  obtain ⟨final, targetNext, steps, _, executes, aligned, position, _⟩ :=
+    atOp.operation rename destination fresh checked formed frame atBlock pc stacked step
+  have same := position.sourceFrame.trans (stacked.active.frame.trans frame)
+  exact ⟨final, targetNext, steps, executes, same ▸ aligned.active, same ▸ aligned.coverage⟩
 
 private theorem registerOriginAtLocated {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {view : RegView lang profile}
@@ -484,32 +556,32 @@ private theorem StoredLoadPrefix.locatedOrigin {slice : Slice} {profile : Profil
 
 /-- A trapping operation executes the checked load prefix and
 observes the source trap at the corresponding located operation. -/
-theorem StoredInstRenaming.operationTrap {slice : Slice} {profile : Profile}
+theorem StoredLoadPrefix.operationTrap {slice : Slice} {profile : Profile}
     {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx origin opcode types ty checks addresses} {dst : MemoryPlace EarlyTy ty}
+    {fn block idx origin opcode types ty checks addresses before afterReads loads operands dest targetBlock atIndex} {dst : MemoryPlace EarlyTy ty}
     {args : Args (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) types}
     {op : (sliceLoweringLanguage slice).operation opcode types ty}
-    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .op dst op args checks addresses⟩)
+    {p q : MemoryRegisters (sliceLanguage slice) profile} {sourceBlock kind}
+    (rename : ArgsRename (language := sliceLanguage slice) (.instOperand fn block idx) 0 before args loads operands afterReads)
+    (atOp : StoredLoadPrefix ssa fn targetBlock atIndex loads
+      (.located origin (.op dest op operands checks (addresses.map fun arg => ⟨arg.1, arg.2.logical⟩))))
+    (fresh : ReferenceSSA.Register.Env.AvoidsDefs before
+      (loads ++ [.located origin (.op dest op operands checks (addresses.map fun arg => ⟨arg.1, arg.2.logical⟩))]))
     (checked : SSARenamingCheck.InstructionChecked source fn (.op dst op args checks addresses))
     (formed : ssa.WF (language := sliceLanguage slice))
-    (static : SSAStaticCheck.StaticFacts source ssa) :
+    (static : SSAStaticCheck.StaticFacts source ssa)
+    (sourceFound : source.blockAt p = some sourceBlock)
+    (sourceOp : sourceBlock.body[p.instruction]? = some ⟨origin, .op dst op args checks addresses⟩)
+    (frame : q.frame = fn) (atBlock : q.block = targetBlock) (pc : q.instruction = atIndex - loads.length)
+    (sourceRunning : p.resourceExhausted = false) (targetRunning : q.resourceExhausted = false)
+    (stacked : StackedInstructionPoint source ssa (continuation := continuation) before p q)
+    (trap : source.instructionTrap p (.op dst op args checks addresses) = some kind) :
     let view := ssa.regView (language := sliceLanguage slice)
-    ∃ before targetBlock start,
-      ∀ (p q : MemoryRegisters (sliceLanguage slice) profile) sourceBlock kind,
-        source.blockAt p = some sourceBlock →
-        sourceBlock.body[p.instruction]? = some ⟨origin, .op dst op args checks addresses⟩ →
-        q.frame = fn → q.block = targetBlock → q.instruction = start →
-        p.resourceExhausted = false → q.resourceExhausted = false →
-        StackedInstructionPoint source ssa (continuation := continuation) before p q →
-        source.instructionTrap p (.op dst op args checks addresses) = some kind →
-        ∃ final, Steps (fun a b => view.StepOutcome a b false) q final ∧
-          source.terminalObservation p = view.terminalObservation final ∧
-          view.trapOrigin final = some origin := by
-  obtain ⟨before, _, _, loads, operands, dest, targetBlock, atIndex, rename, _, atOp, fresh⟩ :=
-    stored.operationParts
-  refine ⟨before, targetBlock, atIndex - loads.length, ?_⟩
-  intro p q sourceBlock kind sourceFound sourceOp frame atBlock pc sourceRunning targetRunning stacked trap
+    ∃ final, Steps (fun a b => view.StepOutcome a b false) q final ∧
+      Nonempty (OperandSchedule view q final loads.length) ∧
+      source.terminalObservation p = view.terminalObservation final ∧
+      view.trapOrigin final = some origin := by
   have callerFrame := stacked.active.frame.trans frame
   have point := stacked.active
   have coverage := stacked.coverage
@@ -538,7 +610,8 @@ theorem StoredInstRenaming.operationTrap {slice : Slice} {profile : Profile}
         (fun out => Memory.firstTrap (.operator opcode) out.1 checks) = some kind :=
       targetRead.symm ▸ first
     exact congrArg (Option.map (·, origin)) evaluated
-  refine ⟨final, steps, ?_, atOp.locatedOrigin finalFrame finalBlock finalIndex⟩
+  refine ⟨final, steps, (by simpa using run.schedule atOp.interval formed point.toInstructionBacking),
+    ?_, atOp.locatedOrigin finalFrame finalBlock finalIndex⟩
   have targetObs := atOp.observationAtOperation finalFrame finalBlock finalIndex (running.trans targetRunning)
   refine Eq.trans ?_ targetObs.symm
   let render (selected : Option (TrapKind × Origin)) (project : _) : Option Observation := do
@@ -552,5 +625,35 @@ theorem StoredInstRenaming.operationTrap {slice : Slice} {profile : Profile}
   simp only [Bool.false_eq_true, ↓reduceIte, bind, Option.bind]
   rw [sourceOp]
   exact congrArg (fun selected => selected.bind fun t => render (some (t, origin)) source.project) trap
+
+theorem StoredInstRenaming.operationTrap {slice : Slice} {profile : Profile}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx origin opcode types ty checks addresses} {dst : MemoryPlace EarlyTy ty}
+    {args : Args (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) types}
+    {op : (sliceLoweringLanguage slice).operation opcode types ty}
+    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .op dst op args checks addresses⟩)
+    (checked : SSARenamingCheck.InstructionChecked source fn (.op dst op args checks addresses))
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (static : SSAStaticCheck.StaticFacts source ssa) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    ∃ before targetBlock start,
+      ∀ (p q : MemoryRegisters (sliceLanguage slice) profile) sourceBlock kind,
+        source.blockAt p = some sourceBlock →
+        sourceBlock.body[p.instruction]? = some ⟨origin, .op dst op args checks addresses⟩ →
+        q.frame = fn → q.block = targetBlock → q.instruction = start →
+        p.resourceExhausted = false → q.resourceExhausted = false →
+        StackedInstructionPoint source ssa (continuation := continuation) before p q →
+        source.instructionTrap p (.op dst op args checks addresses) = some kind →
+        ∃ final, Steps (fun a b => view.StepOutcome a b false) q final ∧
+          source.terminalObservation p = view.terminalObservation final ∧
+          view.trapOrigin final = some origin := by
+  obtain ⟨before, _, _, loads, operands, dest, targetBlock, atIndex, rename, _, atOp, fresh⟩ :=
+    stored.operationParts
+  refine ⟨before, targetBlock, atIndex - loads.length, ?_⟩
+  intro p q sourceBlock kind sourceFound sourceOp frame atBlock pc sourceRunning targetRunning stacked trap
+  obtain ⟨final, steps, _, result, origin⟩ := atOp.operationTrap rename fresh checked formed static sourceFound
+    sourceOp frame atBlock pc sourceRunning targetRunning stacked trap
+  exact ⟨final, steps, result, origin⟩
 
 end Concrete.Memory.SSARenaming

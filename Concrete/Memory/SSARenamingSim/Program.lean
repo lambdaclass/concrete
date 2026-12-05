@@ -790,6 +790,146 @@ theorem SegmentPoint.planDestructure {source : EarlyMem slice profile} {ssa : Re
       (normalOutcome_running targetRunning normal)⟩
   · cases impossible
 
+private theorem transferStepRunning {source : EarlyMem slice profile} {p next : Runtime slice profile}
+    {block : EarlyMemBlock slice} {origin ty bind} {dst : MemoryPlace EarlyTy ty} {read}
+    (found : source.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some ⟨origin, transferInstruction bind dst read⟩)
+    (running : p.resourceExhausted = false)
+    (step : (Memory.Execution (language := sliceLanguage slice)).step source p next) :
+    next.resourceExhausted = false := by
+  cases failed : next.resourceExhausted with
+  | false => rfl
+  | true =>
+    have outcome := Memory.execution_step_iff.mp step
+    unfold Memory.Step at outcome
+    simp only [running, failed, Bool.false_eq_true, ite_false, ite_true] at outcome
+    obtain ⟨_, _, raw⟩ := outcome
+    have impossible := raw.instructionAt found fetched
+    cases bind
+    · exact impossible.elim
+    · obtain ⟨_, _, _, _, impossible, _⟩ := impossible
+      exact impossible.elim
+
+theorem SegmentPoint.planTransfer {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    {program} {p q : Runtime slice profile} {block : EarlyMemBlock slice} {origin ty bind}
+    {dst : MemoryPlace EarlyTy ty} {read}
+    (point : SegmentPoint source ssa program (continuation := CheckedContinuation source ssa program) p q)
+    (found : source.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some ⟨origin, transferInstruction bind dst read⟩)
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (sourceRunning : p.resourceExhausted = false) (targetRunning : q.resourceExhausted = false)
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (nonerased : ¬ ErasedInstruction source p) :
+    ∃ ticks, ProgramPlan source ssa program ticks p q := by
+  obtain ⟨first, tick, unique⟩ := point.transferProgress found fetched sourceRunning safe reached formed nonerased
+  have started := hostedOfNormal targetRunning tick
+  have firstRunning := normalOutcome_running targetRunning tick
+  rcases point.decideTransfer found fetched sourceRunning safe reached formed nonerased tick with
+    ⟨next, sourceStep, aligned⟩ | ⟨_, _, _, _, _, _, _, located, load⟩
+  · refine ⟨0, .paired ⟨first, started⟩ ?_⟩
+    intro actual actualTick
+    cases hostedUnique targetRunning unique actualTick
+    exact ⟨next, sourceStep, .segment aligned (transferStepRunning found fetched sourceRunning sourceStep) firstRunning⟩
+  · obtain ⟨next, finish, sourceStep, assignment, aligned, _, finalOnly⟩ :=
+      point.loadedAssignmentReady located load sourceRunning safe reached formed tick
+    refine ⟨1, .targetOnly started (fun _ actual => hostedUnique targetRunning unique actual)
+      (.paired ⟨finish, hostedOfNormal firstRunning assignment⟩ ?_)⟩
+    intro actual actualTick
+    cases hostedUnique firstRunning finalOnly actualTick
+    exact ⟨next, sourceStep, .segment aligned (transferStepRunning located load sourceRunning sourceStep)
+      (normalOutcome_running firstRunning assignment)⟩
+
+private theorem OperandSchedule.finishRunning
+    {view : RegView (sliceLoweringLanguage slice) profile} {start finish : Runtime slice profile} {count}
+    (schedule : OperandSchedule view start finish count) (running : start.resourceExhausted = false) :
+    finish.resourceExhausted = false := by
+  have live {j} (within : j ≤ count) : (schedule.checkpoint j).resourceExhausted = false := by
+    induction j with
+    | zero => exact schedule.first.symm ▸ running
+    | succ j ih =>
+      exact normalOutcome_running (ih (Nat.le_of_succ_le within)) (schedule.tick j (Nat.lt_of_succ_le within))
+  exact schedule.last ▸ live (Nat.le_refl _)
+
+private theorem operationTrap_noStep {source : EarlyMem slice profile} {p : Runtime slice profile}
+    {block : EarlyMemBlock slice} {origin opcode types ty checks addresses} {dst : MemoryPlace EarlyTy ty}
+    {args : Args (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) types}
+    {op : (sliceLoweringLanguage slice).operation opcode types ty} {kind}
+    (found : source.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some ⟨origin, .op dst op args checks addresses⟩)
+    (trap : source.instructionTrap p (.op dst op args checks addresses) = some kind)
+    (next : Runtime slice profile) (step : (Memory.Execution (language := sliceLanguage slice)).step source p next) :
+    False := by
+  obtain ⟨_, _, raw⟩ := (Memory.execution_step_iff.mp step).exists_outcome
+  obtain ⟨_, _, _, _, _, _, _, read, normal, _⟩ := raw.instructionAt found fetched
+  have absent := (congrArg (fun result => result.bind
+    (fun out => Memory.firstTrap (language := sliceLanguage slice) (.operator opcode) out.1 checks)) read).trans normal
+  have impossible := absent.symm.trans trap
+  cases impossible
+
+theorem SegmentPoint.planOrdinaryOperation {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    {program} {p q : Runtime slice profile} {block : EarlyMemBlock slice} {origin opcode types ty checks addresses}
+    {dst : MemoryPlace EarlyTy ty}
+    {args : Args (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) types}
+    {op : (sliceLoweringLanguage slice).operation opcode types ty}
+    (point : SegmentPoint source ssa program (continuation := CheckedContinuation source ssa program) p q)
+    (found : source.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some ⟨origin, .op dst op args checks addresses⟩)
+    (ordinary : ¬ (MemoryInst.op dst op args checks addresses).HasResidualAdd)
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (static : SSAStaticCheck.StaticFacts source ssa)
+    (sourceRunning : p.resourceExhausted = false) (targetRunning : q.resourceExhausted = false)
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
+    ∃ ticks, ProgramPlan source ssa program ticks p q := by
+  rcases point.ordinaryOrResidual found fetched with
+    ⟨before, after, ops, _, checked, stacked, rename, fresh, image, resume⟩ | ⟨t, dst, lhs, rhs, residual⟩
+  · obtain ⟨afterReads, loads, operands, dest, argRename, destRename, shape⟩ :
+        ∃ (afterReads : Register.Env slice) (loads : Register.Body slice) (operands : Args (SSARead EarlyTy (sliceLoweringLanguage slice).literal) types)
+          (dest : SSADest EarlyTy ty),
+          ArgsRename (language := sliceLanguage slice) (.instOperand p.frame block.id p.instruction) 0
+            before args loads operands afterReads ∧ DestRenames (language := sliceLanguage slice) afterReads dst dest after ∧
+          ops = loads ++ [.located origin (.op dest op operands checks (addresses.map fun arg => ⟨arg.1, arg.2.logical⟩))] := by
+      cases rename with
+      | operation _ args dest => exact ⟨_, _, _, _, args, dest, rfl⟩
+    subst ops
+    obtain ⟨_, _, stored, prelude, _, lookup, targetAt, pc, body⟩ := image
+    have id := eq_of_beq (Array.find?_some
+      (p := fun b : Register.EarlySSABlock slice => b.id == q.block) targetAt)
+    have atOp := StoredLoadPrefix.ofBody lookup (id ▸ targetAt) body
+    have startPC : q.instruction = prelude.length + loads.length - loads.length := by omega
+    cases trapped : source.instructionTrap p (.op dst op args checks addresses) with
+    | none =>
+      obtain ⟨next, step⟩ := operation_steppable_of_safe safe reached sourceRunning found fetched trapped
+      obtain ⟨final, targetNext, _, ⟨schedule⟩, tick, aligned, position, unique⟩ :=
+        atOp.operation argRename destRename fresh checked formed stacked.active.frame.symm id.symm startPC stacked step
+      have live := schedule.finishRunning targetRunning
+      have running := position.sourceRunning.trans sourceRunning
+      have afterFetch := Memory.blockAt_congr (memory := source) position.sourceFrame position.sourceBlock
+      have count : (List.append loads [(.located origin (.op dest op operands checks
+          (addresses.map fun (arg : Sigma (MemoryPlace EarlyTy)) => ⟨arg.1, arg.2.logical⟩)) :
+          SSAOp (sliceLoweringLanguage slice))]).length = loads.length + 1 :=
+        List.length_append
+      have resumed := resume next targetNext position.sourceFrame (afterFetch.trans found) position.sourceBlock
+        position.sourcePC position.targetBlock (position.targetPC.trans (congrArg (q.instruction + ·) count.symm)) aligned
+      have tail : ProgramPlan source ssa program 0 p final := by
+        refine .paired ⟨targetNext, hostedOfNormal live tick⟩ ?_
+        intro actual actualTick
+        cases hostedUnique live unique actualTick
+        exact ⟨next, instructionStep_hosted sourceRunning running found fetched step,
+          .segment resumed running (normalOutcome_running live tick)⟩
+      exact schedule.prependPlan targetRunning tail
+    | some kind =>
+      obtain ⟨final, _, ⟨schedule⟩, result, targetOrigin⟩ :=
+        atOp.operationTrap argRename fresh checked formed static found fetched stacked.active.frame.symm
+          id.symm startPC sourceRunning targetRunning stacked trapped
+      have same := hostedAgreement static.header.1.symm result
+        ((sourceTrapOrigin_atOperation found fetched).trans targetOrigin.symm)
+      obtain ⟨o, done⟩ := resultOfNoStep safe reached (operationTrap_noStep found fetched trapped)
+      exact schedule.prependPlan targetRunning (n := 0) (.result done
+        (SSA.execution_result_iff.mpr (same.symm.trans (Memory.execution_result_iff.mp done))))
+  · exact (ordinary residual.hasResidualAdd).elim
+
 /-- The remaining cases are dispatched at a reached, non-erased
 instruction boundary. Entry and receiving jumps use the same dispatcher
 after their certified target-only tick. -/
