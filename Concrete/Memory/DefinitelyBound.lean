@@ -866,13 +866,6 @@ private theorem graph_binding {memory : Memory lang profile} {fn graph}
   obtain ⟨_, member⟩ := function_at found
   exact checked _ member
 
-private theorem blockAt_of_find {memory : Memory lang profile} {q : MemoryRegisters language profile}
-    {graph} {block : MemoryBlock lang}
-    (fn : memory.graphAt q.frame = some graph)
-    (found : graph.blocks.find? (·.id == q.block) = some block) :
-    memory.blockAt q = some block := by
-  simp [blockAt, fn, found]
-
 private theorem transfer_binding {memory : Memory lang profile}
     {q next : MemoryRegisters language profile} {graph} {block : MemoryBlock lang}
     {edge : CFGEdge (Sigma (MemoryRead _ lang.literal))} {priorEvents}

@@ -73,6 +73,13 @@ theorem ReadRenames.literalOperand {site : CFGSite} {ty : language.operands.Ty}
   cases renames
   rfl
 
+theorem ReadRenames.literalLoads {site : CFGSite} {ty : language.operands.Ty}
+    {rho after : Rho _ lang.literal} {lit : lang.literal ty} {ops operand}
+    (rename : ReadRenames (language := language) site rho (.literal lit) ops operand after) :
+    ops = [] := by
+  cases rename
+  rfl
+
 theorem ReadRenames.literalEnvironment {site : CFGSite} {ty : language.operands.Ty}
     {rho after : Rho _ lang.literal} {lit : lang.literal ty} {ops operand}
     (rename : ReadRenames (language := language) site rho (.literal lit) ops operand after) :

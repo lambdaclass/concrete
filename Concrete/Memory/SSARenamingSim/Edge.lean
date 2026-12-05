@@ -1850,44 +1850,4 @@ theorem TermRenames.branchHostedPositioned
       fun impossible => Bool.noConfusion impossible,
       fun _ => ⟨source.exhausted_result mode, observation⟩⟩
 
-theorem TermRenames.branchHosted
-    {slice : Slice} {profile : Profile}
-    {source : EarlyMem slice profile} {ssa : EarlySSA slice profile}
-    {fn locals graph witness before suffix p q next read test yes no yes' no'}
-    {sourceBlock : EarlyMemBlock slice} {parent : EarlySSABlock slice}
-    (rename : TermRenames source fn sourceBlock.id graph witness before suffix
-      sourceBlock.ending parent.ending)
-    (handoff : source.HandoffWF (language := sliceLanguage slice))
-    (formed : ssa.WF (language := sliceLanguage slice))
-    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
-    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
-    (sourceFetch : source.blockAt (language := sliceLanguage slice) p = some sourceBlock)
-    (sourcePC : p.instruction = sourceBlock.body.length)
-    (sourceBranch : sourceBlock.ending = .branch read yes no)
-    (targetFetch : graph.blocks.find? (·.id == q.block) = some parent)
-    (targetBranch : parent.ending = .branch test yes' no')
-    (interval : StoredLoadInterval ssa fn q.block parent.body.length suffix)
-    (pc : q.instruction = parent.body.length - suffix.length)
-    (frame : q.frame = fn)
-    (declared : RhoDeclared source fn before)
-    (point : InstructionPoint source ssa.regView.metaView (SSA.baseOf ssa fn) before p q)
-    (coverage : LinearRegisterCoverage ssa.regView.metaView (SSA.baseOf ssa fn) q)
-    (running : q.resourceExhausted = false)
-    (step : (Memory.Execution (language := sliceLanguage slice)).step source p next) :
-    let target := (ssa.regView (language := sliceLanguage slice)).metaView
-    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-    let semantics := SSA.Execution (language := sliceLanguage slice)
-    ∃ targetNext, Steps (semantics.step ssa) q targetNext ∧
-      targetNext.resourceExhausted = next.resourceExhausted ∧
-      (next.resourceExhausted = false →
-        InstructionPoint source target base (witness.entryRho next.block) next targetNext ∧
-        LinearRegisterCoverage target base targetNext) ∧
-      (next.resourceExhausted = true →
-        (Memory.Execution (language := sliceLanguage slice)).result source next .resourceExhausted ∧
-        semantics.result ssa targetNext .resourceExhausted) := by
-  obtain ⟨targetNext, ticks, flags, normal, exhausted⟩ :=
-    TermRenames.branchHostedPositioned rename handoff formed lookup reached sourceFetch sourcePC sourceBranch
-      targetFetch targetBranch interval pc frame declared point coverage running step
-  exact ⟨targetNext, ticks, flags, fun running => ⟨(normal running).1, (normal running).2.1⟩, exhausted⟩
-
 end Concrete.Memory.SSARenaming

@@ -223,24 +223,22 @@ abbrev firstAddRho (withInit : Bool) : Rho EarlyTy low.literal :=
 
 -- The cross-pair control needs both guards to have the same destination
 -- and continuation shape so it can exercise just the operand check.
-private theorem firstGuardForControl (x y : UInt8) :
-    InstRenames.ResidualAdd (residualInputWith x y) (residualOutputWith x y)
+private theorem alteredGuardForControl :
+    InstRenames.ResidualAdd (residualInputWith 4 2) (residualOutputWith 4 2)
       mainFn ⟨0⟩ 1 emptyRho emptyRho
-      ⟨origin, checkedAdd (virtualByte 0) (literalByte x) (literalByte y)⟩ [] .u8 (virtualByte 0)
-      ⟨0⟩ ⟨1⟩ (.literal ⟨[x]⟩) (.literal ⟨[y]⟩) (atInst 0 0) firstEdge firstNext ⟨2⟩ continuationRho := by
+      ⟨origin, checkedAdd (virtualByte 0) (literalByte 4) (literalByte 2)⟩ [] .u8 (virtualByte 0)
+      ⟨0⟩ ⟨1⟩ (.literal ⟨[4]⟩) (.literal ⟨[2]⟩) (atInst 0 0) firstEdge firstNext ⟨2⟩ continuationRho := by
   refine ⟨⟨_, _, _, _, .head _, .head _, rfl, rfl, rfl⟩,
     ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩,
     rfl, ⟨rfl, ?_⟩, (by intro _ _ _ _ _ _ slot; cases slot; exact ⟨Nat.le_refl _, rfl⟩),
     ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl, by decide⟩, (by intro _ _ _ impossible; cases impossible)⟩
-  refine ⟨[], residualGraphWith x y, (residualGraphWith x y).blocks[1]'(by simp [residualGraphWith]), 0, rfl, .head _, rfl,
+  refine ⟨[], residualGraphWith 4 2, (residualGraphWith 4 2).blocks[1]'(by simp [residualGraphWith]), 0, rfl, .head _, rfl,
     .tail _ (.head _), rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩
   · change ([⟨5⟩, ⟨0⟩, ⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩] : List BlockId).Nodup
     decide
-  exact ⟨by decide, rfl, ⟨⟨1⟩, []⟩, (residualGraphWith x y).blocks[2]'(by simp [residualGraphWith]), rfl, rfl,
+  exact ⟨by decide, rfl, ⟨⟨1⟩, []⟩, (residualGraphWith 4 2).blocks[2]'(by simp [residualGraphWith]), rfl, rfl,
     .tail _ (.tail _ (.head _)), rfl, rfl, rfl, rfl,
     .tail _ (.tail _ (.tail _ (.head _))), rfl, by change (⟨2⟩ : BlockId) ≠ ⟨1⟩; decide, rfl, 0, rfl, rfl⟩
-
-private abbrev firstRenames := firstGuardForControl 1 2
 
 private abbrev residualMemoryGraph : MemoryGraph low := (residualInput.functions[0]'(by decide)).2.2
 private abbrev residualMemoryBlock : MemoryBlock low := residualMemoryGraph.blocks[0]
@@ -477,18 +475,19 @@ theorem wrongGuardCheckerRefusal :
 
 theorem wrongGuardStillHasPairShape :
     CheckedAddPair residualInput wrongOutput (atInst 0 1) (atInst 0 0) := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, firstRenames, _⟩ := firstProducedRenaming
   obtain ⟨_, _, _, _, _, source, _, _, _⟩ := firstRenames.operands
   exact ⟨rfl, origin, .u8, .inl ⟨_, firstRenames.sourceAt, source.isResidualPlainAdd,
-    (firstGuardForControl 4 2).guard.guardAt⟩⟩
+    alteredGuardForControl.guard.guardAt⟩⟩
 
 theorem wrongGuardDestination :
     ResidualDestination (language := L) (lang := low) origin (t := .u8) (virtualByte 0) wrongNext ⟨2⟩ continuationRho :=
-  (firstGuardForControl 4 2).destination
+  alteredGuardForControl.destination
 
 theorem wrongGuardContinuation :
     ResidualAddContinuation residualInput mainFn emptyRho (t := .u8) (virtualByte 0)
       ⟨0⟩ ⟨2⟩ firstEdge wrongNext continuationRho :=
-  (firstGuardForControl 4 2).continuation
+  alteredGuardForControl.continuation
 
 /-- Keep every field of the full relation, allowing independent operands
 in the source read derivation and the fetched target guard. -/
@@ -504,9 +503,20 @@ def UnlinkedResidualAdd (lhs rhs : SSARead EarlyTy low.literal u8) : Prop :=
     ⟨0⟩ ⟨2⟩ firstEdge wrongNext continuationRho
 
 theorem wrongGuardAdmittedWithoutLink :
-    UnlinkedResidualAdd (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) :=
-  ⟨firstRenames.sourceAt, firstRenames.operands, firstRenames.checks,
-    ⟨_, _, (firstGuardForControl 4 2).guard⟩, wrongGuardDestination, wrongGuardContinuation⟩
+    UnlinkedResidualAdd (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, firstRenames, _⟩ := firstProducedRenaming
+  obtain ⟨l, r, _, _, _, shape, left, right, split⟩ := firstRenames.operands
+  cases shape
+  change ReadRenames _ _ (.literal _) _ _ _ at left
+  change ReadRenames _ _ (.literal _) _ _ _ at right
+  have leftValue := left.literalOperand
+  have rightValue := right.literalOperand
+  have noLoads := split
+  rw [left.literalLoads, right.literalLoads] at noLoads
+  have operands := firstRenames.operands
+  rw [noLoads, leftValue, rightValue] at operands
+  exact ⟨firstRenames.sourceAt, operands, firstRenames.checks,
+    ⟨_, _, alteredGuardForControl.guard⟩, wrongGuardDestination, wrongGuardContinuation⟩
 
 theorem wrongGuardRefused (lhs rhs : SSARead EarlyTy low.literal u8) :
     ¬ InstRenames.ResidualAdd residualInput wrongOutput mainFn ⟨0⟩ 1 emptyRho emptyRho

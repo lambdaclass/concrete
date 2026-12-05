@@ -118,7 +118,7 @@ structure CheckedCallAt {slice : Slice} {profile : Profile}
 
 /-- A checked parameterized call runs the stored load interval and consumes
 its decoded operands before saving the caller's frame and destination. -/
-theorem CheckedCallAt.runOperands {slice : Slice} {profile : Profile}
+private theorem CheckedCallAt.runOperands {slice : Slice} {profile : Profile}
     {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx origin callee srcDest args checks before after targetBlock start callPC}
@@ -145,7 +145,7 @@ theorem CheckedCallAt.runOperands {slice : Slice} {profile : Profile}
           view.metaView.readOperands (targetArgs.map (BIR.operand base)) loaded = some (values, qs) ∧
           InstructionBacking source view.metaView ps qs ∧
           LinearRegisterCoverage view.metaView base qs ∧
-          CallStack source ssa (continuation := continuation) (⟨ps.advance.toMemoryFrame, srcDest⟩ :: ps.callers)
+          CheckedCallStack source ssa (continuation := continuation) (⟨ps.advance.toMemoryFrame, srcDest⟩ :: ps.callers)
             (⟨qs.advance.toMemoryFrame, dest.map (fun d => ⟨d.1, decodeDest base d.2⟩)⟩ :: qs.callers) ∧
           source.graphAt callee = some graph ∧ graph.blocks.find? (·.id == graph.entry) = some entry ∧
           args.map Sigma.fst = entry.params.map Sigma.fst ∧
@@ -174,13 +174,13 @@ theorem CheckedCallAt.runOperands {slice : Slice} {profile : Profile}
   have declared : RhoDeclared source fn afterReads :=
     fun root ty operand bound => (pFrame ▸ stacked.declared : RhoDeclared source fn before)
       root ty operand (rename.lookupBefore bound)
-  have saved : CallStack source ssa (continuation := continuation)
+  have saved : CheckedCallStack source ssa (continuation := continuation)
       (⟨sourceRead.advance.toMemoryFrame, srcDest⟩ :: sourceRead.callers)
       (⟨qs.advance.toMemoryFrame, dest.map (fun d => ⟨d.1, decodeDest (SSA.baseOf ssa fn) d.2⟩)⟩ :: qs.callers) := by
     have sameCallers := OperandLoadRun.callers atOp.interval run
       ((congrArg (fun reads => source.readOperands (language := sliceLanguage slice) reads p)
         (indexedOperandReads_source (slice := slice) 0 args)).trans evaluated)
-    have keep : CallStack source ssa (continuation := continuation) sourceRead.callers qs.callers := by
+    have keep : CheckedCallStack source ssa (continuation := continuation) sourceRead.callers qs.callers := by
       rw [(Memory.readOperands_frame evaluated).callers, (Memory.readOperands_frame replay).callers, sameCallers]
       exact stacked.callers
     have baseEq : SSA.baseOf (language := sliceLanguage slice) ssa sourceRead.frame = SSA.baseOf ssa fn :=
@@ -195,7 +195,13 @@ theorem CheckedCallAt.runOperands {slice : Slice} {profile : Profile}
       exact ⟨typed, virtual, mutable, fun name argTy other bound =>
         fresh name argTy other (rename.lookupBefore bound) _
           (List.mem_append_right _ (.head _)) ⟨ty, reg⟩ member⟩
-    obtain ⟨locals, graph, _, stored, _, _, _⟩ := atOp.stored
+    obtain ⟨locals, graph, image, stored, found, _, fetched⟩ := atOp.stored
+    have position : SavedCallPosition ssa qs.advance.toMemoryFrame dest := by
+      have readPosition := Memory.readOperands_frame replay
+      exact ⟨locals, graph, image, callPC, origin, callee, operands, checks,
+        (readPosition.frame.trans finalFrame).symm ▸ stored,
+        (readPosition.block.trans finalBlock).symm ▸ found, fetched,
+        congrArg (· + 1) (readPosition.instruction.trans finalPC)⟩
     have static : continuation sourceRead.advance.frame sourceRead.advance.block
         sourceRead.advance.instruction qs.advance.block qs.advance.instruction after := by
       have srcPosition := Memory.readOperands_frame evaluated
@@ -205,9 +211,9 @@ theorem CheckedCallAt.runOperands {slice : Slice} {profile : Profile}
       rw [srcPosition.frame, srcPosition.block, srcPosition.instruction, dstPosition.block,
         dstPosition.instruction, finalBlock, finalPC]
       exact checkpoint
-    have push := CallStack.push (p := sourceRead.advance) (q := qs.advance)
+    have push := CheckedCallStack.push (p := sourceRead.advance) (q := qs.advance)
       (baseEq.symm ▸ advanced) (baseEq.symm ▸ vacant) (srcFrame.symm ▸ declared) destination
-      (srcFrame.symm ▸ ready) ⟨locals, graph, srcFrame.symm ▸ stored⟩ static keep
+      (srcFrame.symm ▸ ready) position static keep
     exact baseEq ▸ push
   have typesEq := callOperandTypes rename
   have trapFree : Memory.firstTrap (language := sliceLanguage slice) (.call callee) runtime checks = none := by
@@ -481,7 +487,7 @@ theorem CheckedCallAt.enterParameterizedCallAtHead {slice : Slice} {profile : Pr
       exact List.map_map.trans (operandTypes.trans (srcTypes.trans (pTypes.symm.trans decodedTypes.symm)))
   have baseEq : entryBase = graphBase (language := sliceLanguage slice) locals targetGraph :=
     SSA.baseOf_of_lookup (language := sliceLanguage slice) targetLookup
-  have savedStack : CallStack source ssa (continuation := continuation) (enterCallee ps callee sourceGraph.entry srcDest).callers entered.callers :=
+  have savedStack : CheckedCallStack source ssa (continuation := continuation) (enterCallee ps callee sourceGraph.entry srcDest).callers entered.callers :=
     positioned.2.2.2.1.symm ▸ saved
   have classes : ∀ param ∈ prologue.params, view.metaView.classAt targetStart.frame
       (BIR.register (language := sliceLanguage slice) (graphBase (language := sliceLanguage slice) locals targetGraph)
@@ -980,15 +986,15 @@ private theorem callDestinationTypes {language : CoreLanguage} {lang : LoweringL
     src.toList.map Sigma.fst = (dest.map (fun d => ⟨d.1, decodeDest base d.2⟩)).toList.map Sigma.fst := by
   cases rename <;> rfl
 
-private theorem CallStack.targetCaller {slice : Slice} {profile : Profile}
+private theorem CheckedCallStack.targetCaller {slice : Slice} {profile : Profile}
     {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {caller rest callers}
-    (stack : CallStack (language := sliceLanguage slice) source ssa (continuation := continuation) (caller :: rest) callers) :
-    ∃ saved tail, callers = saved :: tail ∧ CallStack source ssa (continuation := continuation) (caller :: rest) (saved :: tail) := by
+    (stack : CheckedCallStack (language := sliceLanguage slice) source ssa (continuation := continuation) (caller :: rest) callers) :
+    ∃ saved tail, callers = saved :: tail ∧ CheckedCallStack source ssa (continuation := continuation) (caller :: rest) (saved :: tail) := by
   cases stack with
-  | push point coverage declared destination ready stored checked stack =>
-    exact ⟨_, _, rfl, .push point coverage declared destination ready stored checked stack⟩
+  | push point coverage declared destination ready position checked stack =>
+    exact ⟨_, _, rfl, .push point coverage declared destination ready position checked stack⟩
 
 /-- Replay the stored return operand, release the actual callee lifetimes,
 restore the suspended caller and perform the checked destination transfer. -/
@@ -1040,20 +1046,20 @@ theorem TermRenames.valueReturn {slice : Slice} {profile : Profile}
   have psStack := (Memory.readValue_frame evaluated).callers.trans callers
   have qsCallers := (Memory.readValue_frame replay).callers.trans finalCallers
   obtain ⟨targetCaller, targetRest, targetCallers, saved⟩ :=
-    CallStack.targetCaller (callers ▸ stacked.callers)
+    CheckedCallStack.targetCaller (callers ▸ stacked.callers)
   have qsStack := qsCallers.trans targetCallers
-  have liveStack : CallStack source ssa (continuation := continuation) ps.callers qs.callers :=
+  have liveStack : CheckedCallStack source ssa (continuation := continuation) ps.callers qs.callers :=
     psStack.symm ▸ qsStack.symm ▸ saved
   have qsFrame := (Memory.readValue_frame replay).frame.trans finalFrame
   have handles := (reachable_residentHandles reached).afterReadValue evaluated
   obtain ⟨endedQ, cleanup⟩ := liveStack.targetCleanup related.toInstructionBacking stacked.handoff handles
     (qsFrame.symm ▸ lookup) (qsFrame ▸ vacant) release
   obtain ⟨callerEnv, returnedEnv, dest, destination, destEq, resumed, resumedCoverage,
-      resumedDeclared, ready, stored, checkpoint, tail⟩ :=
+      resumedDeclared, ready, position, checkpoint, tail⟩ :=
     saved.resumeAfterCleanup related.toInstructionBacking release cleanup stacked.handoff handles psStack qsStack
   obtain ⟨targetNext, wrote, committed⟩ := writeRenamedReturn (ssa := ssa)
     (p := Memory.ReturnAt.resume caller rest endedP) destination stacked.handoff resumed
-    resumedCoverage resumedDeclared ready stored writes
+    resumedCoverage resumedDeclared ready (position.sourceFunction resumed.frame) writes
   let view := ssa.regView (language := sliceLanguage slice)
   let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
   have targetTypes : [ty] = targetCaller.destination.toList.map Sigma.fst := by
@@ -1118,7 +1124,7 @@ theorem TermRenames.valueReturn {slice : Slice} {profile : Profile}
         [value] (Memory.ReturnAt.resume targetCaller targetRest endedQ) actual actualMode := destEq ▸ write'
     obtain ⟨sourceNext, sourceWrite, updated⟩ :=
       reflectReturnWrite (ssa := ssa) (p := Memory.ReturnAt.resume caller rest endedP)
-        destination resumed resumedCoverage resumedDeclared ready stored writes wrote
+        destination resumed resumedCoverage resumedDeclared ready (position.sourceFunction resumed.frame) writes wrote
         (fun normal => (committed normal).2.2.2) actualWrite
     have sourceReads : source.readOperands [⟨ty, read⟩] p = some ([value], ps) := by
       change (source.readValue p read >>= _) = _
@@ -1182,18 +1188,18 @@ theorem TermRenames.voidReturn {slice : Slice} {profile : Profile}
     (congrArg (fun dest => source.ParamOutcome dest.toList [] (Memory.ReturnAt.resume caller rest endedP) next mode) noDest).mp wrote
   obtain ⟨_, rfl⟩ := Memory.ParamOutcome.empty sourceWrites
   obtain ⟨targetCaller, targetRest, targetCallers, saved⟩ :=
-    CallStack.targetCaller (callers ▸ stacked.callers)
+    CheckedCallStack.targetCaller (callers ▸ stacked.callers)
   have pFrame := stacked.active.frame.trans frame
   have vacant : LinearRegisterCoverage ssa.regView.metaView (SSA.baseOf (language := sliceLanguage slice) ssa fn) q :=
     pFrame ▸ stacked.coverage
   obtain ⟨endedQ, cleanup⟩ := stacked.callers.targetCleanup stacked.active.toInstructionBacking
     stacked.handoff (reachable_residentHandles reached) (frame.symm ▸ lookup) (frame ▸ vacant) released
-  obtain ⟨callerEnv, after, dest, destination, destEq, resumed, resumedCoverage, resumedDeclared, ready, stored, checkpoint, tail⟩ :=
+  obtain ⟨callerEnv, after, dest, destination, destEq, resumed, resumedCoverage, resumedDeclared, ready, position, checkpoint, tail⟩ :=
     saved.resumeAfterCleanup stacked.active.toInstructionBacking released cleanup stacked.handoff
       (reachable_residentHandles reached) callers targetCallers
   obtain ⟨targetNext, write, committed⟩ := writeRenamedReturn (ssa := ssa)
     (p := Memory.ReturnAt.resume caller rest endedP) destination stacked.handoff resumed
-    resumedCoverage resumedDeclared ready stored wrote
+    resumedCoverage resumedDeclared ready (position.sourceFunction resumed.frame) wrote
   have sameTypes : [] = targetCaller.destination.toList.map Sigma.fst := by
     refine types.trans ?_
     rw [destEq]

@@ -3,32 +3,17 @@ import Concrete.Memory.SSARenamingStatic
 import Concrete.Memory.Lowering
 import ConcreteSpec.Proofs.Scalar
 
--- ISS-0145 scopes early promotion to Copy roots in Memory.PromotionWF.
--- The first slice with a non-Copy scalar stops proving slice_scalar_copy in
--- Concrete/Memory/Lowering.lean. That slice must add join-consistent linear
--- ownership to PromotionWF, checked owner-carrying edges, and intra-block
--- coalescing for linear moves before admitting non-Copy virtual roots.
---
--- Step 6 composes the checked producer witness from buildSSA_renaming
--- with the source handoff and target formation from buildSSA_simStatic.
--- ssaRenaming_refines proves the behavior part of BuildsSSA from those
--- inputs. BehaviorRefinement supplies ProgramSafe for reached source progress.
--- BindingRoute retains the checked source bindings through a segment.
--- IntegerState.reached supplies the operand widths at the residual guard.
--- The actual target outcomes determine the edge and call parameter placements.
--- CheckedContinuation retains the suspended caller's suffix and its binding
--- facts until the return restores the caller and writes the destination.
--- ProgRel.ofPlans composes the operand, transfer, control, and result phases.
--- ProgRel.liftStep uses the ranks of the checked target schedule and source
--- erasures. The registered fixture successes use the same general theorem.
---
--- For R-0747, compose LowersMemory with BuildsSSA. Use
--- Memory.matchingResult_result to turn `memory.MatchingResult q observation`
--- into `(Memory.Execution (language := sliceLanguage slice)).result memory q observation`.
--- In the reverse direction, Memory.result_cases supplies
--- `memory.MatchingResult q observation ∨ observation = .resourceExhausted`.
--- Apply the MIR → Memory matching theorem to the first case and carry the
--- second through the sealed result relation for resource exhaustion.
+-- Step 7 (R-0747), MIR → SSA composition. The result adapter for the
+-- composition of LowersMemory with BuildsSSA consumes these two implications
+-- at a shared Memory checkpoint q and observation o:
+--   memory.MatchingResult (language := sliceLanguage slice) q o →
+--     (Memory.Execution (language := sliceLanguage slice)).result memory q o
+--   (Memory.Execution (language := sliceLanguage slice)).result memory q o →
+--     memory.MatchingResult (language := sliceLanguage slice) q o ∨
+--       o = .resourceExhausted
+-- Memory.matchingResult_result and Memory.result_cases supply them. The
+-- adapter uses the MIR → Memory matching relation in the MatchingResult case
+-- and the sealed exhaustion result relation in the .resourceExhausted case.
 
 namespace Concrete.Memory.SSARenaming
 

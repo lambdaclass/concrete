@@ -470,10 +470,10 @@ termination_by fuel
 
 /-- Replay the source's actual physical releases at the corresponding
 positions in the target live list, retiring the intervening registers. -/
-theorem CallStack.targetCleanup {source : Memory lang profile} {ssa : SSA lang profile}
+theorem CheckedCallStack.targetCleanup {source : Memory lang profile} {ssa : SSA lang profile}
     {continuation : SavedContinuation language lang}
     {p q endedP : MemoryRegisters language profile} {locals graph}
-    (stack : CallStack (language := language) source ssa (continuation := continuation) p.callers q.callers)
+    (stack : CheckedCallStack (language := language) source ssa (continuation := continuation) p.callers q.callers)
     (point : InstructionBacking source ssa.regView.metaView p q)
     (handoff : source.HandoffWF (language := language))
     (resident : ResidentHandles source p)

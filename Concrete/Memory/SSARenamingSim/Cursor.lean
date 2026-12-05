@@ -329,7 +329,7 @@ theorem SegmentPoint.atEntry
     intro root ty operand bound
     have impossible := (congrFun empty root).symm.trans bound
     cases impossible
-  have stack : CallStack source ssa (continuation := continuation) p.callers q.callers := by
+  have stack : CheckedCallStack source ssa (continuation := continuation) p.callers q.callers := by
     rw [position]
     exact .nil
   have binding : BindingRoute source p block rho := by

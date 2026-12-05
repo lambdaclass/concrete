@@ -46,9 +46,9 @@ private theorem registerReturnObservation {view : RegView lang profile}
   simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
   rfl
 
-private theorem CallStack.nilSource {source : Memory lang profile} {ssa : SSA lang profile}
+private theorem CheckedCallStack.nilSource {source : Memory lang profile} {ssa : SSA lang profile}
     {continuation : SavedContinuation language lang} {targetStack}
-    (stack : CallStack (language := language) source ssa (continuation := continuation) [] targetStack) : targetStack = [] := by
+    (stack : CheckedCallStack (language := language) source ssa (continuation := continuation) [] targetStack) : targetStack = [] := by
   cases stack
   rfl
 
@@ -114,7 +114,7 @@ theorem TermRenames.entryReturnObservation {slice : Slice} {profile : Profile}
     cases stack : p.callers with
     | nil => rfl
     | cons caller tail => simp [stack] at result
-  have quiet : q.callers = [] := CallStack.nilSource (empty ▸ stacked.callers)
+  have quiet : q.callers = [] := CheckedCallStack.nilSource (empty ▸ stacked.callers)
   simp only [entry, empty, List.isEmpty_nil, Bool.not_true, bne_self_eq_false, Bool.or_self,
     Bool.false_eq_true, ↓reduceIte] at result
   obtain ⟨⟨value, ps⟩, evaluated, rendered⟩ := Option.bind_eq_some_iff.mp result
@@ -160,9 +160,9 @@ theorem TermRenames.entryReturnObservation {slice : Slice} {profile : Profile}
       rfl)
     finalRunning).trans (baseEq ▸ renderTarget), schedule, returned⟩
 
-private theorem CallStack.nilTarget {source : Memory lang profile} {ssa : SSA lang profile}
+private theorem CheckedCallStack.nilTarget {source : Memory lang profile} {ssa : SSA lang profile}
     {continuation : SavedContinuation language lang} {sourceStack}
-    (stack : CallStack (language := language) source ssa (continuation := continuation) sourceStack []) : sourceStack = [] := by
+    (stack : CheckedCallStack (language := language) source ssa (continuation := continuation) sourceStack []) : sourceStack = [] := by
   cases stack
   rfl
 
@@ -294,7 +294,7 @@ theorem TermRenames.reflectEntryReturn {slice : Slice} {profile : Profile}
     cases callers : q.callers with
     | nil => rfl
     | cons caller rest => simp [callers] at raw
-  have sourceEmpty := CallStack.nilTarget (targetEmpty ▸ stacked.callers)
+  have sourceEmpty := CheckedCallStack.nilTarget (targetEmpty ▸ stacked.callers)
   obtain ⟨sourceObs, observedP⟩ := sourceObservation_of_returnProgress safe reached
     (sourceReturnDoesNotStep sourceRunning sourceEmpty sourceFetch sourcePC sourceEnding)
   obtain ⟨final, ticks, observedQ, _, _⟩ := entryReturnObservation full formed static lookup

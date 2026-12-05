@@ -20,10 +20,11 @@ private def checkBuilt (memory : Mem) (mutate : Output → Output := id)
   match edge.run memory with
   | .error _ => none
   | .ok output => some <| (do
+    let witnesses := producerWitness memory
     let memory := mutateMemory memory
     let supported ← checkSegmentSupport memory ⟨memory.entry, ⟨0⟩, .boundary 0⟩
     for (fn, _, graph) in memory.functions do
-      let witness := CheckWitness.ofPlans (computeBlockPlans graph).1
+      let witness := witnesses fn
       let _ ← graph.blocks.toList.foldlM (fun traps block => do
         let result ← checkSegmentWithSupport memory (mutate output) fn block.id witness supported traps
         pure result.traps) []
