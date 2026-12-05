@@ -1,7 +1,7 @@
 import Concrete.Stages
 import Concrete.Premises
 import Concrete.Driver.Project
-import Concrete.Driver.Launcher
+import Concrete.Driver.Registry
 
 open Concrete Concrete.Backend
 
@@ -22,11 +22,23 @@ private def writeOutput (name : String) (getStream : BaseIO IO.FS.Stream) (text 
     stream.putStr text
     stream.flush
 
-private def writeBuildInput (lib path : System.FilePath) (text : String) : ExceptT Refusal IO Unit :=
+/-- Write the exact bytes through the checked writer, which reads them on stdin. -/
+private def writeBuildInput (lib path : System.FilePath) (bytes : ByteArray) : ExceptT Refusal IO Unit :=
   toolIO s!"write {path}" do
-    let result ← IO.Process.output { cmd := "python3", args := #[(lib / "slice0_write.py").toString, path.toString] } (some text)
-    if result.exitCode != 0 then
-      throw (IO.userError s!"checked writer exited with status {result.exitCode}: {result.stderr.trimAscii}")
+    let child ← IO.Process.spawn {
+      cmd := "python3", args := #[(lib / "slice0_write.py").toString, path.toString]
+      stdin := .piped, stdout := .piped, stderr := .piped }
+    let child ← do
+      let (stdin, child) ← child.takeStdin
+      stdin.write bytes
+      stdin.flush
+      pure child
+    let stdout ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
+    let stderr ← child.stderr.readToEnd
+    let exitCode ← child.wait
+    discard <| IO.ofExcept stdout.get
+    if exitCode != 0 then
+      throw (IO.userError s!"checked writer exited with status {exitCode}: {stderr.trimAscii}")
 
 private def outputTransaction (lib : System.FilePath) (operation : String) (args : Array String) :
     ExceptT Refusal IO String :=
@@ -38,16 +50,16 @@ private def outputTransaction (lib : System.FilePath) (operation : String) (args
     return result.stdout
 
 private def buildNative (lib dir : System.FilePath) (backend : Option String)
-    (lcb : String) (inputs : Array (String × String)) (artifacts : Array String)
+    (lcb : String) (inputs : Array (String × ByteArray)) (artifacts : Array String)
     (version : ConcreteSpec.Project.LanguageRulesVersion) : ExceptT Refusal IO Unit := do
   let receipt := "\n".intercalate (Premises.runtimePremises.map Premises.Premise.line) ++ "\n"
-  let inputs := inputs.push ("runtime-premises.txt", receipt)
+  let inputs := inputs.push ("runtime-premises.txt", receipt.toUTF8)
   let names := inputs.map Prod.fst ++ artifacts
   let path ← outputTransaction lib "prepare build outputs" (#["prepare", dir.toString] ++ names)
   let staging := System.FilePath.mk (path.dropEnd 1 |>.toString)
   try
-    for (name, text) in inputs do
-      writeBuildInput lib (staging / name) text
+    for (name, bytes) in inputs do
+      writeBuildInput lib (staging / name) bytes
     let helper := (lib / "slice0_native.sh").toString
     let args := #[staging.toString, lcb] ++ backend.toArray
     let child ← toolIO "run native build helper"
@@ -57,9 +69,9 @@ private def buildNative (lib dir : System.FilePath) (backend : Option String)
       throw (.toolFailure s!"native build helper exited with status {child.exitCode}{if detail.isEmpty then "" else s!": {detail}"}")
     if !child.stdout.isEmpty then writeOutput "stdout" IO.getStdout child.stdout
     if !child.stderr.isEmpty then writeOutput "stderr" IO.getStderr child.stderr
-    for (name, text) in inputs do
+    for (name, bytes) in inputs do
       let retained ← toolIO s!"read staged input {name}" (IO.FS.readBinFile (staging / name))
-      unless text.toUTF8 == retained do
+      unless bytes == retained do
         throw (.toolFailure s!"staged link input changed during native build: {name}")
     let verified ← toolIO "verify native build"
       (IO.Process.output { cmd := "bash", args := #[helper, "verify"] ++ args } (some receipt))
@@ -95,31 +107,33 @@ private def build (source dir : System.FilePath) (backend : Option String) :
     Refusal.manifest
   let bytes ← toolIO "read source" (IO.FS.readBinFile path)
   let input ← liftExcept (Stages.Input.ofPath sourcePath bytes)
-  let out ← liftExcept (Stages.compile input)
   let executable ← toolIO "resolve compiler installation" (IO.appPath >>= IO.FS.realPath)
   let some installation := executable.parent >>= (·.parent) >>= (·.parent) >>= (·.parent)
     | throw (.internal "cannot locate the compiler installation")
   let lib := installation / "scripts/checks/lib"
   let helper := (lib / "slice0_native.sh").toString
-  let (lcb, asm) ← if backend == some "llvm" then pure ("-", none) else do
-    let f ← liftExcept (Stages.prepareLCB out.bir)
+  -- The registered output carries the target, so both backends need it before the run.
+  let host ← toolIO "detect native target" (IO.Process.run { cmd := "bash", args := #[helper, "target"] })
+  let host := host.trimAscii.toString
+  let some target := LCB.Target.ofName host
+    | throw (.internal s!"native helper returned an unknown target: {host}")
+  -- Each backend writes the bytes of its registered output (Concrete.Driver.build).
+  let (lcb, lcbInputs) ← if backend == some "llvm" then pure ("-", #[]) else do
+    let output : Interfaces.LCBInput (Driver.productionProfile .lcb target) ←
+      liftExcept (Driver.build .lcb target input.stageSource)
     let lcb ← toolIO "locate LCB"
       (IO.FS.realPath (installation / ".lake/packages/lean-compiler-backend/.lake/build/bin/lcb"))
-    let host ← toolIO "detect native target" (IO.Process.run { cmd := "bash", args := #[helper, "target"] })
-    let host := host.trimAscii.toString
-    let some target := LCB.Target.ofName host
-      | throw (.internal s!"native helper returned an unknown target: {host}")
-    let text ← liftExcept (LCB.assemble target f)
-    pure (lcb.toString, some text)
+    let assembly ← liftExcept ((EmitLCB.assemble output).mapError LCB.assembleRefusal)
+    pure (lcb.toString, #[("lcb_body.s", assembly.toUTF8), ("lcb_rt.ssa", output.runtimeInput)])
   let mut inputs := #[]
   let mut artifacts := #[]
   if backend != some "lcb" then
-    let some pair := Driver.Launcher.prepareLLVM out.bir
-      | throw (.internal "invalid LLVM link inputs")
-    inputs := #[("component.ll", pair.component), ("launcher.ll", pair.launcher)]
+    let output : Interfaces.LLVMInput (Driver.productionProfile .llvm target) ←
+      liftExcept (Driver.build .llvm target input.stageSource)
+    inputs := #[("component.ll", output.bytesAt .component), ("launcher.ll", output.bytesAt .launcher)]
     artifacts := #["component.o", "launcher.o", "llvm.exe", "llvm.link.sha256"]
-  if let some text := asm then
-    inputs := inputs ++ #[("lcb_body.s", text), ("lcb_rt.ssa", Runtime.qbe out.bir.sites)]
+  if !lcbInputs.isEmpty then
+    inputs := inputs ++ lcbInputs
     artifacts := artifacts ++ #["lcb_body.o", "lcb_rt.s", "lcb_rt.o", "lcb.exe", "lcb.link.sha256"]
   buildNative lib dir backend lcb inputs artifacts version
 

@@ -429,7 +429,8 @@ check_cli_case() {
         local device=/dev/full
         if [ ! -c "$device" ]; then device=/dev/null; fi
         ln -s "$device" "$d/out/component.ll"
-        printf '%s\n' ': > helper-invoked' >"$helper"
+        # The LLVM output carries the target header, so the build queries the target first.
+        printf '%s\n' "if [ \"\$1\" = target ]; then echo '$target'; exit; fi" ': > helper-invoked' >"$helper"
       else
         printf '%s\n' "if [ \"\$1\" = target ]; then echo '$target'; exit; fi" \
           'printf partial >"$2/lcb.exe"' 'echo "native helper control" >&2' 'exit 17' >"$helper"
