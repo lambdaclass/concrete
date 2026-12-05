@@ -1,0 +1,74 @@
+import Lean.Elab.Command
+import Concrete.Certificate
+import Concrete.Premises
+
+open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate
+
+private def locationExists (env : Environment) : Location → IO Bool
+  | .declaration name => pure (env.contains name)
+  | .privateDeclaration mod name => do
+    -- Lean's declaration index includes private definitions in the defining
+    -- module even when the imported elaborator environment hides them.
+    -- Use the workspace artifact: dependencies can also have a module named Main.
+    let index : System.FilePath := ".lake/build/lib/lean" / (mod.toString.replace "." "/" ++ ".ilean")
+    let data ← IO.FS.readFile index
+    let declaration := toString (mkPrivateNameCore mod name)
+    return ((Json.parse data).bind (·.getObjVal? "decls") |>.bind (·.getObjVal? declaration)).isOk
+  | .file path => System.FilePath.pathExists path
+
+private def commonValidated : List ExternalPremise :=
+  [.loader, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding]
+
+private def driverOnly : LoweringPath → List ExternalPremise
+  | .llvm => [.llvmPrinter, .llvmObject]
+  | .lcbVerified => [.lcbNative, .runtimeLowering, .assembler]
+  | .lcbCompatibility => [.lcbCompatibility, .runtimeLowering, .assembler]
+
+private def sameInventory (actual expected : List ExternalPremise) : Bool :=
+  actual.length == expected.length && actual.eraseDups == actual && expected.all actual.contains
+
+example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
+    (ImageBinding.imageValidated claim digest).openPremises path = claim.openPremises path := rfl
+
+#eval show CommandElabM Unit from do
+  let env ← getEnv
+  let .inductInfo info ← getConstInfo ``ExternalPremise | throwError "expected an inductive"
+  unless external.length == info.ctors.length && external.eraseDups == external do
+    throwError "the catalog must classify each ExternalPremise constructor exactly once"
+  let ids := all.map (·.id) ++ retiredIds
+  unless ids.eraseDups == ids do
+    throwError "duplicate premise ID"
+  for p in all do
+    if p.locations.isEmpty then
+      throwError "{p.id}: missing boundary citation"
+    for location in p.locations do
+      unless ← locationExists env location do
+        throwError "{p.id}: unresolved citation {location.render}"
+  for location in [Location.declaration `Concrete.ImageTheorem.ImagePremises.missing,
+      .privateDeclaration `Main `missing, .privateDeclaration `Concrete.Premises `buildNative] do
+    if ← locationExists env location then
+      throwError "catalog location control accepted {location.render}"
+  for key in external do
+    let entry := image key
+    unless !entry.paths.isEmpty && entry.paths.eraseDups == entry.paths do
+      throwError "invalid image path classification for {entry.premise.id}"
+  for path in [LoweringPath.llvm, .lcbVerified, .lcbCompatibility] do
+    let driverExpected := driverOnly path ++ [.linkInputs, .linker, .decoder, .runtime,
+      .trapRendering, .imageStack] ++ commonValidated
+    unless sameInventory (ImageBinding.openPremises path .driverAttested) driverExpected do
+      throwError "wrong driver-attested receipt premises"
+    for (claim, expected) in [(ImageClaim.conditionalStack, .imageStack :: commonValidated),
+        (.provedStack, commonValidated)] do
+      unless sameInventory (claim.openPremises path) expected do
+        throwError "wrong image-validated receipt premises"
+  let proved := ImageClaim.openPremises .llvm .provedStack
+  unless !sameInventory (proved.filter (· != .loader)) commonValidated &&
+      !sameInventory (.imageStack :: proved) commonValidated do
+    throwError "receipt inventory controls accepted an omitted or extra premise"
+  for p in all do
+    IO.println s!"active {p.id}"
+    if let some proposition := p.stageProposition then
+      if let .str _ short := proposition then
+        if short != p.id then IO.println s!"active {short}"
+  for id in retiredIds do
+    IO.println s!"retired {id}"

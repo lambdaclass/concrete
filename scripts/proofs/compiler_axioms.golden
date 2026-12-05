@@ -1409,8 +1409,6 @@ Concrete.Certificate.ImageBinding.imageValidated.sizeOf_spec
 Concrete.Certificate.ImageBinding.openPremises.eq_1	
 Concrete.Certificate.ImageBinding.openPremises.eq_2	
 Concrete.Certificate.ImageClaim.conditionalStack.sizeOf_spec	
-Concrete.Certificate.ImageClaim.openPremises.eq_1	
-Concrete.Certificate.ImageClaim.openPremises.eq_2	
 Concrete.Certificate.ImageClaim.provedStack.sizeOf_spec	
 Concrete.Certificate.ImageDependencies.eq_1	
 Concrete.Certificate.ImageDependencies.eq_2	
@@ -1461,7 +1459,6 @@ Concrete.Certificate.ReplayContext.mk.inj
 Concrete.Certificate.ReplayContext.mk.injEq	propext
 Concrete.Certificate.ReplayContext.mk.sizeOf_spec	
 Concrete.Certificate.StillAccepted.brecOn	
-Concrete.Certificate.environmentPremises.eq_1	
 Concrete.Certificate.instDecidableEqBackend._proof_1	
 Concrete.Certificate.instDecidableEqBackend._proof_2	
 Concrete.Certificate.instDecidableEqDigest.decEq._proof_1	
@@ -1753,7 +1750,9 @@ Concrete.ImageTheorem.ExecutionPolicy.mk.inj
 Concrete.ImageTheorem.ExecutionPolicy.mk.injEq	propext
 Concrete.ImageTheorem.ExecutionPolicy.mk.sizeOf_spec	
 Concrete.ImageTheorem.ExternalPremise.assembler.sizeOf_spec	
+Concrete.ImageTheorem.ExternalPremise.buildOrchestration.sizeOf_spec	
 Concrete.ImageTheorem.ExternalPremise.decoder.sizeOf_spec	
+Concrete.ImageTheorem.ExternalPremise.digestBinding.sizeOf_spec	
 Concrete.ImageTheorem.ExternalPremise.imageStack.sizeOf_spec	
 Concrete.ImageTheorem.ExternalPremise.isa.sizeOf_spec	
 Concrete.ImageTheorem.ExternalPremise.launch.sizeOf_spec	
@@ -5171,9 +5170,22 @@ Concrete.Parse.parseStream_parity	Quot.sound propext
 Concrete.Parse.parseWith_derives	Quot.sound propext
 Concrete.Parse.parseWith_parity	Quot.sound propext
 Concrete.Parse.parserEngine_run_error_of_wf	Quot.sound propext
+Concrete.Premises.DischargedBy.imageValidation.sizeOf_spec	
+Concrete.Premises.DischargedBy.ofNat_ctorIdx	
+Concrete.Premises.DischargedBy.residual.sizeOf_spec	
+Concrete.Premises.DischargedBy.stackProof.sizeOf_spec	
 Concrete.Premises.ImagePremise.mk.inj	
 Concrete.Premises.ImagePremise.mk.injEq	propext
 Concrete.Premises.ImagePremise.mk.sizeOf_spec	
+Concrete.Premises.Location.declaration.inj	
+Concrete.Premises.Location.declaration.injEq	propext
+Concrete.Premises.Location.declaration.sizeOf_spec	
+Concrete.Premises.Location.file.inj	
+Concrete.Premises.Location.file.injEq	propext
+Concrete.Premises.Location.file.sizeOf_spec	
+Concrete.Premises.Location.privateDeclaration.inj	
+Concrete.Premises.Location.privateDeclaration.injEq	propext
+Concrete.Premises.Location.privateDeclaration.sizeOf_spec	
 Concrete.Premises.Premise.mk.inj	
 Concrete.Premises.Premise.mk.injEq	propext
 Concrete.Premises.Premise.mk.sizeOf_spec	
@@ -5184,6 +5196,8 @@ Concrete.Premises.Trust.environment.sizeOf_spec
 Concrete.Premises.Trust.implementation.sizeOf_spec	
 Concrete.Premises.Trust.ofNat_ctorIdx	
 Concrete.Premises.Trust.toolchain.sizeOf_spec	
+Concrete.Premises.instDecidableEqDischargedBy._proof_1	
+Concrete.Premises.instDecidableEqDischargedBy._proof_2	
 Concrete.Premises.instDecidableEqTrust._proof_1	
 Concrete.Premises.instDecidableEqTrust._proof_2	
 Concrete.Premises.registeredBirPasses_validated	Classical.choice Quot.sound propext
@@ -5192,6 +5206,7 @@ Concrete.Premises.registeredMemoryPasses_validated	Classical.choice Quot.sound p
 Concrete.Premises.registeredMirPasses_validated	Classical.choice Quot.sound propext
 Concrete.Premises.registeredSsaPasses_validated	Classical.choice Quot.sound propext
 Concrete.Premises.registeredTyping_validated	Classical.choice Quot.sound propext
+Concrete.Premises.registered_print_iff_emit	Classical.choice Quot.sound propext
 Concrete.Refusal.backendProfile.inj	
 Concrete.Refusal.backendProfile.injEq	propext
 Concrete.Refusal.backendProfile.sizeOf_spec	
@@ -6675,8 +6690,6 @@ _private.Concrete.CFG.0.Concrete.CFG.checkSpan.match_1.eq_1	Quot.sound propext
 _private.Concrete.CFG.0.Concrete.CFG.checkSpan.match_1.eq_2	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.ImageBinding.openPremises.match_1.eq_1	
 _private.Concrete.Certificate.0.Concrete.Certificate.ImageBinding.openPremises.match_1.eq_2	
-_private.Concrete.Certificate.0.Concrete.Certificate.ImageClaim.openPremises.match_1.eq_1	
-_private.Concrete.Certificate.0.Concrete.Certificate.ImageClaim.openPremises.match_1.eq_2	
 _private.Concrete.Certificate.0.Concrete.Certificate.ImagePreserved.admission	
 _private.Concrete.Certificate.0.Concrete.Certificate.ImagePreserved.decoding	
 _private.Concrete.Certificate.0.Concrete.Certificate.ImagePreserved.launchReady	
@@ -6686,10 +6699,13 @@ _private.Concrete.Certificate.0.Concrete.Certificate.ImagePreserved.runReady
 _private.Concrete.Certificate.0.Concrete.Certificate.acceptedNode	
 _private.Concrete.Certificate.0.Concrete.Certificate.answerFrameSlots	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.testBuild.eq_1	Classical.choice Quot.sound propext
+_private.Concrete.Certificate.0.Concrete.Certificate.testConditionalPremises	
 _private.Concrete.Certificate.0.Concrete.Certificate.testImageGraph.eq_1	
 _private.Concrete.Certificate.0.Concrete.Certificate.testImageReplay	Classical.choice Quot.sound propext
+_private.Concrete.Certificate.0.Concrete.Certificate.testOpenNodes_eq	
 _private.Concrete.Certificate.0.Concrete.Certificate.testPreLink.eq_1	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.testPreLinkValid	Classical.choice Quot.sound propext
+_private.Concrete.Certificate.0.Concrete.Certificate.testProvedPremises	
 _private.Concrete.Certificate.0.Concrete.Certificate.testReceipt.eq_1	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.testReceiptChecks	Classical.choice Quot.sound propext
 _private.Concrete.Contracts.0.Concrete.Contracts.Evaluation.events.match_1.eq_1	propext

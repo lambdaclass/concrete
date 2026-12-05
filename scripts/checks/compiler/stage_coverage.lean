@@ -1,11 +1,9 @@
 import Lean.Elab.Command
 import Lean.Meta.Tactic.Delta
 import Concrete.Premises
-import Concrete.Certificate
 
 open Lean Meta Elab Command Concrete.Premises
 open Concrete.Interfaces ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
-open Concrete.ImageTheorem
 
 -- Independent contracts for the registered edges. In particular the only
 -- permitted hypotheses are production wiring, pass certification and printer trust.
@@ -95,6 +93,7 @@ private def expected : List (Name × List Name × Option Name) := [
 
 private def sameContract (actual expected : Expr) : MetaM Bool := do
   let unfoldWiring := fun name => name == ``soundEdge || name == ``passCertified ||
+    name == ``Concrete.Backend.ValidateEmit.LLVMPrintContract ||
     privateToUserName? name == some `Concrete.Premises.PassesCertified
   let actual ← deltaExpand actual unfoldWiring
   let expected ← deltaExpand expected unfoldWiring
@@ -136,27 +135,6 @@ private def checkCoverage (fields : Array Name) (entries : List StageCoverage)
       return .error s!"{p.id}: expected exactly one registry field"
   return .ok ()
 
-private def checkExternalCatalog : MetaM Unit := do
-  let constructors := (← getConstInfoInduct ``ExternalPremise).ctors
-  unless external.length == constructors.length && external.eraseDups == external do
-    throwError "the catalog must classify each ExternalPremise constructor exactly once"
-  unless (all.map (·.id)).eraseDups == all.map (·.id) do
-    throwError "duplicate premise ID"
-  for key in external do
-    let entry := image key
-    unless !entry.paths.isEmpty && entry.paths.eraseDups == entry.paths do
-      throwError "invalid image path classification for {entry.premise.id}"
-  for path in [LoweringPath.llvm, .lcbVerified, .lcbCompatibility] do
-    let receipt := Concrete.Certificate.ImageBinding.openPremises path .driverAttested
-    let catalog := external.filter fun p => (image p).paths.contains path
-    unless receipt == catalog && receipt.contains .isa do
-      throwError "driver-attested certificate and premise catalog disagree"
-  for claim in [Concrete.Certificate.ImageClaim.conditionalStack, .provedStack] do
-    let receipt := claim.openPremises
-    unless receipt.contains .isa && receipt.eraseDups == receipt &&
-        receipt.all external.contains do
-      throwError "validated image certificate has an invalid external premise inventory"
-
 private theorem falseLexer {s : Slice} {p : Concrete.Interfaces.Profile}
     (passes : Passes s p) (_ : passes.lex = Concrete.Lex.lexStream) (h : False) :
     Stage.Sound passes .lexer := h.elim
@@ -169,7 +147,6 @@ private def falseMemory {s : Slice} {p : Concrete.Interfaces.Profile} (passes : 
   False → P_memory_ssa passes
 
 #eval show CommandElabM Unit from liftTermElabM do
-  checkExternalCatalog
   let fields := getStructureFields (← getEnv) ``Registry
   if let .error message ← checkCoverage fields stageCoverage all then
     throwError message

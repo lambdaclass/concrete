@@ -107,7 +107,7 @@ The compiler imports `Slice0.Program` and `Slice0.toCore` through `Concrete/Core
 | Pass | Current evidence |
 |---|---|
 | Lexer | Successful lexing implies the lexical judgment (`Lex.lex_correct`). |
-| Parser | Proved directly by the certified `sliceParser slice0` + frozen `Elab.surfaceProgram` cutover (`Parse.parseStream_derives`, `Parse.parseStream_parity`, `Parse.parseStreamWithRefusal_ne_error_none`, `FrontendPremises.parse_discharged`). `P_parse` is retired. |
+| Parser | Proved directly by the certified `sliceParser slice0` + frozen `Elab.surfaceProgram` cutover (`Parse.parseStream_derives`, `Parse.parseStream_parity`, `Parse.parseStreamWithRefusal_ne_error_none`, `FrontendPremises.parse_discharged`). |
 | Elaboration | `Admission.prepareParsed_preservesExecution` proves preservation of evaluation by elaboration for both modes. The source proof also identifies the first trapping operator. |
 | Admission, MIR and Memory | `MIR.lower_correct` uses `Admission.admit_never_traps`. Successful compilation preserves the Core outcome through Memory (`Stages.compile_core_correct`). |
 | SSA | The SSA validator proves BIR well-formedness and the return value or trap kind on the recorded Memory/BIR pair. `SSA.lower_wf` and `Stages.compile_ssa_correct` give the two results. Exact source provenance is a separate obligation. |
@@ -127,7 +127,7 @@ The LLVM emitter uses overflow intrinsics. For supported widths the LCB adapter 
 
 The **LLVM printer** is unverified. The registered interfaces use `P_print`, and the scalar image claim uses `P_print_scalar` for the bytes emitted by the CLI.
 
-The **BIR → LCB-IR adapter** is the first backend proof target. `adapter_correct` states that the adapter's output, under **LCB's own semantics** (`LeanCompilerBackend.Verified.Source`, the `ssa-int-v2` profile, imported and never restated), has the BIR behaviour. It is proved (`Proof.adapter_correct`) for every WF program the adapter accepts (`adapt p = .ok f`). The backend contract is complete (owner, 2026-11-08): `LCB.emit : Program → Except Refusal (Source.Function × SiteTable)` represents adaptation failure, `LCB.artifact` builds only from a successful `emit`, and `Proof.emit_correct` (success implies correctness), `Proof.artifact_of_emit_error` (a refusal produces no artifact, for every target) and `Proof.artifact_correct` (every artifact comes from a correct `emit`) state it. `P_adapter` is retired; the trusted-base golden (gate 9) records it.
+The **BIR → LCB-IR adapter** is the first backend proof target. `adapter_correct` states that the adapter's output, under **LCB's own semantics** (`LeanCompilerBackend.Verified.Source`, the `ssa-int-v2` profile, imported and never restated), has the BIR behaviour. It is proved (`Proof.adapter_correct`) for every WF program the adapter accepts (`adapt p = .ok f`). The backend contract is complete (owner, 2026-11-08): `LCB.emit : Program → Except Refusal (Source.Function × SiteTable)` represents adaptation failure, `LCB.artifact` builds only from a successful `emit`, and `Proof.emit_correct` (success implies correctness), `Proof.artifact_of_emit_error` (a refusal produces no artifact, for every target) and `Proof.artifact_correct` (every artifact comes from a correct `emit`) state it.
 
 The adapter's output is handed to LCB **in process**, as the value: on `aarch64-macos` through LCB's verified first path (`Verified.compileFunction`), on the Linux targets through LCB's compatibility backends (`Verified.reify`, then `AMD64`/`AArch64.emitModuleValidated`). No printer or importer sits between the adapter and LCB. The QBE text of the body is a debug dump only. The conformance gate checks the LCB job profile for paired executable fixtures on the two CI hosts.
 
@@ -171,7 +171,7 @@ The scalar image theorem uses `ImagePremises.runtimeSafety` and `runtime` for ru
 
 ## Layout (lean root, few cohesive folders)
 
-Main.lean at the repository root implements the CLI. Concrete/Stages.lean implements scalar compilation, Concrete/Premises.lean lists its premises, Concrete/Theorem.lean states the image claim, and Concrete/Certificate.lean defines certificate validation propositions. The general facts reporter and per-build Lean certificate emitter are planned.
+Main.lean at the repository root implements the CLI. Concrete/Stages.lean implements scalar compilation, Concrete/PremiseCatalog.lean lists its premises, which `concrete facts` reports. Concrete/Theorem.lean states the image claim, and Concrete/Certificate.lean defines receipt validation and its open premises. The per-build Lean certificate emitter is planned.
 
 | Files under `Concrete/` | Purpose |
 |---|---|
@@ -560,7 +560,6 @@ Heavy runs (native builds, differentials, certificates) run on concrete-ci-2 or 
 These follow-ups record the earlier design. The roadmap governs staging.
 
 - **Retire premises:**
-  - parser soundness (P_parse), using the enforced `CheckedGrammar` and `CheckedTable`;
   - a proof of the decoding entry against a libc model (P_rt).
 - Production LCB toolchain correctness remains conditional on the premises for the native or compatibility path selected by the host.
 - **Encoded result.** It works while LCB's verified profile has no calls, memory or traps. When it gains them, revisit the encoding: an external trap call, or a multi-function encoding.

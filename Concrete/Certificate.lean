@@ -380,15 +380,18 @@ def factsFromEvidence (graph : List EvidenceNode) : List Fact :=
     | .finalImage => fact .imageCorrespondence .conditional
     | .external _ | .refusal => none
 
-def environmentPremises : List ExternalPremise := [.launch, .osLiveness, .stderrProgress, .isa]
-
-def ImageClaim.openPremises : ImageClaim → List ExternalPremise
-  | .conditionalStack => .imageStack :: environmentPremises
-  | .provedStack => environmentPremises
+def ImageClaim.openPremises (path : LoweringPath) (claim : ImageClaim) : List ExternalPremise :=
+  path.premises.filter fun p =>
+    match (Premises.image p).dischargedBy with
+    | .imageValidation => false
+    | .stackProof => match claim with
+      | .conditionalStack => true
+      | .provedStack => false
+    | .residual => true
 
 def ImageBinding.openPremises (path : LoweringPath) : ImageBinding → List ExternalPremise
   | .driverAttested => path.premises
-  | .imageValidated claim _ => claim.openPremises
+  | .imageValidated claim _ => claim.openPremises path
 
 def ImageDependencies (path : LoweringPath) (binding : ImageBinding) : List Obligation :=
   (match binding with
@@ -671,18 +674,33 @@ example : ¬ NoteMatches testCodec (testNoteFormat answerImage) (testPreLink ans
   have bytes := congrArg Digest.bytes h.1
   exact (by decide : "substituted note".toUTF8 ≠ "test note".toUTF8) bytes
 
+private def testOpenNodes : List EvidenceNode :=
+  ((ImageClaim.openPremises .llvm .provedStack).zipIdx 4).map fun (p, id) =>
+    ⟨id, .external p, .openPremise p.name, []⟩
+
+private theorem testOpenNodes_eq : testOpenNodes =
+    [⟨4, .external .loader, .openPremise ExternalPremise.loader.name, []⟩,
+     ⟨5, .external .launch, .openPremise ExternalPremise.launch.name, []⟩,
+     ⟨6, .external .osLiveness, .openPremise ExternalPremise.osLiveness.name, []⟩,
+     ⟨7, .external .stderrProgress, .openPremise ExternalPremise.stderrProgress.name, []⟩,
+     ⟨8, .external .isa, .openPremise ExternalPremise.isa.name, []⟩,
+     ⟨9, .external .buildOrchestration, .openPremise ExternalPremise.buildOrchestration.name, []⟩,
+     ⟨10, .external .digestBinding, .openPremise ExternalPremise.digestBinding.name, []⟩] := rfl
+
+private theorem testProvedPremises : ImageClaim.openPremises .llvm .provedStack =
+    [.loader, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding] := rfl
+
+private theorem testConditionalPremises : ImageClaim.openPremises .llvm .conditionalStack =
+    [.loader, .imageStack, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding] := rfl
+
 private def testImageGraph : List EvidenceNode :=
-  [⟨4, .external .launch, .openPremise ExternalPremise.launch.name, []⟩,
-   ⟨5, .external .osLiveness, .openPremise ExternalPremise.osLiveness.name, []⟩,
-   ⟨6, .external .stderrProgress, .openPremise ExternalPremise.stderrProgress.name, []⟩,
-   ⟨7, .external .isa, .openPremise ExternalPremise.isa.name, []⟩,
-   ⟨8, .finalImage, .kernelChecked testEvidence, [0, 4, 5, 6, 7]⟩]
+  testOpenNodes ++ [⟨11, .finalImage, .kernelChecked testEvidence, [0, 4, 5, 6, 7, 8, 9, 10]⟩]
 
 private def testReceipt (image : ByteArray) : Receipt :=
   let preLink := testPreLink image
   ⟨1, ⟨image⟩, none, preLink, ⟨testCodec.certificate preLink⟩,
     .imageValidated .provedStack testEvidence, testImageGraph, factsFromEvidence (preLink.evidenceGraph ++ testImageGraph),
-    environmentPremises, [], []⟩
+    ImageClaim.openPremises .llvm .provedStack, [], []⟩
 
 private theorem testImageReplay (binding : ImageBinding) :
     ImageReplay testExecutionPolicy testCodec answerInput answerOutput (testBuild answerImage) answerImage
@@ -708,57 +726,57 @@ private theorem testReceiptChecks (image : ByteArray) :
       answerInput answerOutput (testBuild image) image (testReceipt image) := by
   with_unfolding_all
     refine ⟨rfl, testPreLinkValid image, rfl, rfl, ⟨rfl, rfl⟩, ?_, rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
-    · simp [OrderedGraph, testReceipt, testImageGraph, testPreLink]
+    · simp [OrderedGraph, testReceipt, testImageGraph, testOpenNodes_eq, testPreLink]
     · intro p
-      cases p <;> simp [testReceipt, testImageGraph, environmentPremises, HasEvidence]
-    · simp [testReceipt, testImageGraph, environmentPremises]
-    · simp [testReceipt, testImageGraph, testPreLink, HasDependencies]
-    · simp [testReceipt, testImageGraph, testPreLink, HasDependencies, ImageDependencies,
-        ImageBinding.openPremises, ImageClaim.openPremises, environmentPremises]
-    · exact ⟨⟨8, .finalImage, .kernelChecked testEvidence, [0, 4, 5, 6, 7]⟩,
-        by simp [testReceipt, testImageGraph], rfl, rfl⟩
+      cases p <;> simp [testReceipt, testImageGraph, testOpenNodes_eq, testProvedPremises, HasEvidence]
+    · simp [testReceipt, testImageGraph, testOpenNodes_eq, testProvedPremises]
+    · simp [testReceipt, testImageGraph, testOpenNodes_eq, testPreLink, HasDependencies]
+    · simp [testReceipt, testImageGraph, testOpenNodes_eq, testPreLink, HasDependencies, ImageDependencies,
+        ImageBinding.openPremises, testProvedPremises]
+    · exact ⟨⟨11, .finalImage, .kernelChecked testEvidence, [0, 4, 5, 6, 7, 8, 9, 10]⟩,
+        by simp [testReceipt, testImageGraph, testOpenNodes_eq], rfl, rfl⟩
 
 private def conditionalGraph (deps : List Nat) : List EvidenceNode :=
-  testImageGraph.take 4 ++
-    [⟨8, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩,
-     ⟨9, .finalImage, .kernelChecked testEvidence, deps⟩]
+  testOpenNodes ++
+    [⟨11, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩,
+     ⟨12, .finalImage, .kernelChecked testEvidence, deps⟩]
 
 private def conditionalReceipt (deps : List Nat) : Receipt :=
   { testReceipt answerImage with
     binding := .imageValidated .conditionalStack testEvidence
     evidenceGraph := conditionalGraph deps
     facts := factsFromEvidence ((testPreLink answerImage).evidenceGraph ++ conditionalGraph deps)
-    openPremises := .imageStack :: environmentPremises }
+    openPremises := ImageClaim.openPremises .llvm .conditionalStack }
 
 private def conditionalReceiptValid (deps : List Nat) : Prop :=
   ReceiptValidWith testRegistry testCodec testContext (testNoteFormat answerImage) testTools
     answerInput answerOutput (testBuild answerImage) answerImage (conditionalReceipt deps)
     (fun _ => testExecutionPolicy)
 
-example : conditionalReceiptValid [0, 4, 5, 6, 7, 8] := by
+example : conditionalReceiptValid [0, 4, 5, 6, 7, 8, 9, 10, 11] := by
   refine ⟨?_, ⟨rfl, testNative, testImageReplay _⟩⟩
   with_unfolding_all
     refine ⟨rfl, testPreLinkValid answerImage, rfl, rfl, ⟨rfl, rfl⟩, ?_, rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
-    · simp [OrderedGraph, conditionalReceipt, conditionalGraph, testImageGraph, testReceipt, testPreLink]
+    · simp [OrderedGraph, conditionalReceipt, conditionalGraph, testOpenNodes_eq, testReceipt, testPreLink]
     · intro p
-      cases p <;> simp [conditionalReceipt, conditionalGraph, testImageGraph, environmentPremises, HasEvidence]
-    · simp [conditionalReceipt, conditionalGraph, testImageGraph, environmentPremises]
-    · simp [conditionalReceipt, conditionalGraph, testImageGraph, testReceipt, testPreLink, HasDependencies]
-    · simp [conditionalReceipt, conditionalGraph, testImageGraph, testReceipt, testPreLink, HasDependencies,
-        ImageDependencies, ImageBinding.openPremises, ImageClaim.openPremises, environmentPremises]
-    · simp [conditionalReceipt, conditionalGraph, testImageGraph, HasEvidence]
+      cases p <;> simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq, testConditionalPremises, HasEvidence]
+    · simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq, testConditionalPremises]
+    · simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq, testReceipt, testPreLink, HasDependencies]
+    · simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq, testReceipt, testPreLink, HasDependencies,
+        ImageDependencies, ImageBinding.openPremises, testConditionalPremises]
+    · simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq, HasEvidence]
 
 
 /-- The stack premise is present and the only omitted dependency is its edge. -/
-example : ¬ conditionalReceiptValid [0, 4, 5, 6, 7] := by
+example : ¬ conditionalReceiptValid [0, 4, 5, 6, 7, 8, 9, 10] := by
   intro valid
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, deps, _⟩ := valid.1
-  have missing : 8 ∈ ([0, 4, 5, 6, 7] : List Nat) :=
-    (deps ⟨9, .finalImage, .kernelChecked testEvidence, [0, 4, 5, 6, 7]⟩ (by simp [conditionalReceipt, conditionalGraph, testImageGraph]) rfl
-      ⟨8, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩ (by
-        simp [conditionalReceipt, conditionalGraph, testImageGraph])).mpr
+  have missing : 11 ∈ ([0, 4, 5, 6, 7, 8, 9, 10] : List Nat) :=
+    (deps ⟨12, .finalImage, .kernelChecked testEvidence, [0, 4, 5, 6, 7, 8, 9, 10]⟩ (by simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq]) rfl
+      ⟨11, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩ (by
+        simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq])).mpr
       (by decide)
-  exact (by decide : 8 ∉ ([0, 4, 5, 6, 7] : List Nat)) missing
+  exact (by decide : 11 ∉ ([0, 4, 5, 6, 7, 8, 9, 10] : List Nat)) missing
 
 private def noteBytes := answerImage ++ "test note".toUTF8
 

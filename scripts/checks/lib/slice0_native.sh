@@ -128,5 +128,5 @@ if [ "${3:-}" != llvm ]; then
   fi
 fi
 if [ "$bound" = 1 ]; then
-  printf '%s\n' 'Runtime loader and system libraries are unbound environment premises.' >runtime-premises.txt
+  printf '%s\n' 'P_loader: loading the native image and its runtime libraries remains an environment premise.' >runtime-premises.txt
 fi

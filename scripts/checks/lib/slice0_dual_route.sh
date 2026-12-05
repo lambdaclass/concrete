@@ -1048,7 +1048,7 @@ dual_route_check_inputs() {
 dual_route_check_inventory() {
   local stage=$1
   local backend=$2
-  local expected_premises='Runtime loader and system libraries are unbound environment premises.'
+  local expected_premises='P_loader: loading the native image and its runtime libraries remains an environment premise.'
   local actual_list
   local expected_list
   if [ ! -f "$stage/runtime-premises.txt" ] || [ -L "$stage/runtime-premises.txt" ] ||

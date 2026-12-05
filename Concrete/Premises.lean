@@ -28,7 +28,7 @@ theorem Backend.LLVM.Width.ofCore_bits (t : ConcreteSpec.Core.IntTy) :
     (Backend.LLVM.Width.ofCore t).bits = t.bits := by
   cases t <;> rfl
 
-/-- The retired Slice 0 parser obligation (`P_parse`), proved directly from the
+/-- The Slice 0 parser obligation, proved directly from the
 certified `sliceParser slice0` and frozen `Elab.surfaceProgram` cutover
 (`Parse.parseStream_derives`). -/
 theorem FrontendPremises.parse_discharged
@@ -45,8 +45,9 @@ namespace Concrete.Premises
 
 open ImageTheorem Interfaces ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
-/-- R-0745 supplies the source semantics and proves refinement for the exact
-registered elaboration and preparation results. -/
+/-- This contract is parametric in source semantics. R-0745 must define the
+normative Slice 0 source semantics and prove this contract for that definition.
+Once R-0745 lands, cite its definition here and in the premise catalog. -/
 def P_source_core {slice : Slice} {profile : Concrete.Interfaces.Profile}
     (passes : Passes slice profile) (source : Concrete.Contracts.Semantics
       (Parsed ((sliceGrammar slice).value (sliceGrammar slice).start))
@@ -64,6 +65,27 @@ def P_registered_print {slice : Slice} {target : Backend.LCB.Target}
   ∀ bir output, Interfaces.BIR.WF (language := sliceLanguage slice) bir →
     (registry passes).emit.run bir = .ok output →
     P_print (language := sliceLanguage slice) bir output
+
+/-- Wiring the registered emitter to production gives exactly the printer
+hypothesis of `emit_sound_llvm_of_print`. -/
+theorem registered_print_iff_emit {slice : Slice} {target : Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
+    (hEmit : passes.emit = Backend.ValidateEmit.emit (language := sliceLanguage slice)) :
+    P_registered_print passes ↔ Backend.ValidateEmit.LLVMPrintContract (slice := slice)
+      (target := target) (maxSlots := maxSlots) (maxStack := maxStack) (maxWork := maxWork) := by
+  unfold P_registered_print Backend.ValidateEmit.LLVMPrintContract
+  have sameRun (bir : Interfaces.BIR (sliceLoweringLanguage slice)
+      ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) :
+      (registry passes).emit.run bir =
+        Backend.EmitLLVM.emitBIR (language := sliceLanguage slice) bir := by
+    change emitGuarded (language := sliceLanguage slice) passes.emit bir = _
+    rw [hEmit, Backend.ValidateEmit.emitGuarded_emit_llvm]
+  constructor
+  · intro h bir output wf run
+    exact h bir output wf ((sameRun bir).trans run)
+  · intro h bir output wf run
+    exact h bir output wf ((sameRun bir).symm.trans run)
 
 /-- The behavior part of the registered Memory-to-SSA success contract. -/
 def P_memory_ssa {slice : Slice} {profile : Concrete.Interfaces.Profile}
@@ -296,6 +318,9 @@ def theorems : List Lean.Name := [
   ``Concrete.Backend.LCB.Proof.artifact_of_emit_error,
   ``Concrete.Backend.LCB.Proof.artifact_correct
 ]
+
+def Premise.location (p : Premise) : String :=
+  "; ".intercalate (p.locations.map Location.render)
 
 /-- The generated row in the stage interface trusted-base table. -/
 def Premise.tableRow (p : Premise) : String :=

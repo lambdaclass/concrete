@@ -646,7 +646,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ]; then
     local dest=$1
     local backend=$2
     (cd "$project_dir/$dest" && sha256sum -c "$backend.link.sha256")
-    has_match -Fx 'Runtime loader and system libraries are unbound environment premises.' \
+    has_match -Fx 'P_loader: loading the native image and its runtime libraries remains an environment premise.' \
       <"$project_dir/$dest/runtime-premises.txt"
     observe "$project_dir/$dest/$backend.exe" "$project_dir/native" 10 20
     test "$(cat "$project_dir/native.status")" = 42

@@ -104,6 +104,13 @@ else
   fail=1
 fi
 
+# The catalog resolves declarations against Lean (including the CLI's private
+# boundary) and supplies the identifier inventory for the tracked-source scan.
+if ! print_lean scripts/checks/compiler/premise_catalog.lean "$work/catalog" ||
+   ! bounded 120 python3 -I scripts/checks/compiler/premise_references.py "$work/catalog"; then
+  echo "FAIL checking premise catalog locations or references"; fail=1
+fi
+
 # Controls.
 differs() { # differs NAME FILE: FILE must not equal the current trusted base
   if cmp -s "$2" "$work/current"; then echo "FAIL control: comparison accepts $1"; fail=1
