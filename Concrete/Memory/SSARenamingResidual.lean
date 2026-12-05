@@ -259,12 +259,13 @@ theorem paramsRenameEmpty {slice : Slice}
 
 /-- With an empty source entry header, the checked prologue is a single
 jump without parameters. It establishes the point at the retained head. -/
-theorem entryProloguePositioned {slice : Slice}
+theorem entryProloguePositioned_of_empty {slice : Slice}
     {memory : Memory (sliceLoweringLanguage slice) profile}
     {ssa : SSA (sliceLoweringLanguage slice) profile} {witness}
     (static : SSAStaticCheck.StaticFacts memory ssa)
     (entry : SSARenamingCheck.EntryRenames memory ssa memory.entry witness)
-    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) memory) :
+    (emptyEntry : ∀ block, memory.blockAt (memory.entryState (language := sliceLanguage slice)) = some block →
+      block.params = []) :
     let view := ssa.regView (language := sliceLanguage slice)
     ∃ q, view.Step view.entryState q ∧ (∀ actual, view.Step view.entryState actual → actual = q) ∧
       witness.blockMap memory.entryState.block = some q.block ∧ q.instruction = 0 ∧
@@ -280,7 +281,7 @@ theorem entryProloguePositioned {slice : Slice}
     params, prologueBody, _, prologueEnd, slotTypes, slotReads, renamed⟩ := entry
   let view := ssa.regView (language := sliceLanguage slice)
   have sourceBlock := (sourceEntryFetch (language := sliceLanguage slice) sourceGraph sourceFound).1
-  have noParams := sourceEntryHasNoParams sourceGraph sourceFound safe
+  have noParams := emptyEntry sourceEntry (sourceEntryFetch sourceGraph sourceFound).2
   have sourcePC : (memory.entryState (language := sliceLanguage slice)).instruction = 0 := by
     let pcOf (b : MemoryBlock (sliceLoweringLanguage slice)) :=
       if b.params.length = 0 then 0 else b.body.length + 1
@@ -371,6 +372,28 @@ theorem entryProloguePositioned {slice : Slice}
       · intro root cls
         obtain ⟨zero, address, fields⟩ := targetDetached root cls
         exact ⟨zero, address, fields⟩
+
+theorem entryProloguePositioned {slice : Slice}
+    {memory : Memory (sliceLoweringLanguage slice) profile}
+    {ssa : SSA (sliceLoweringLanguage slice) profile} {witness}
+    (static : SSAStaticCheck.StaticFacts memory ssa)
+    (entry : SSARenamingCheck.EntryRenames memory ssa memory.entry witness)
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) memory) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    ∃ q, view.Step view.entryState q ∧ (∀ actual, view.Step view.entryState actual → actual = q) ∧
+      witness.blockMap memory.entryState.block = some q.block ∧ q.instruction = 0 ∧
+      q = atPoint view.entryState q.block 0 ∧
+      (memory.entryState (language := sliceLanguage slice)).instruction = 0 ∧
+      witness.entryRho memory.entryState.block = (SSARenamingCheck.CheckEnv.empty (slice := slice)).rho ∧
+      InstructionPoint memory view.metaView
+        (SSA.baseOf (language := sliceLanguage slice) ssa memory.entry)
+        (witness.entryRho memory.entryState.block) memory.entryState q := by
+
+  apply entryProloguePositioned_of_empty static entry
+  intro block found
+  obtain ⟨_, _, _, sourceEntry, _, _, _, _, _, _, _, graphAt, _, entryAt, _⟩ := entry
+  cases Option.some.inj (((sourceEntryFetch graphAt entryAt).2).symm.trans found)
+  exact sourceEntryHasNoParams graphAt entryAt safe
 
 theorem entryPrologueStep {slice : Slice}
     {memory : Memory (sliceLoweringLanguage slice) profile}

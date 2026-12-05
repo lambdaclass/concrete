@@ -454,6 +454,39 @@ theorem StoredLoadPrefix.operation {slice : Slice} {profile : Profile}
   exact ⟨final, targetSaved.advance, steps, (by simpa using run.schedule atOp.interval formed point.toInstructionBacking),
     executed, (advanceEffects pSaved).symm ▸ align, (advanceEffects pSaved).symm ▸ position, unique⟩
 
+theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx origin opcode types ty checks addresses} {dst : MemoryPlace EarlyTy ty}
+    {args : Args (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) types}
+    {op : (sliceLoweringLanguage slice).operation opcode types ty}
+    (stored : StoredInstRenaming source ssa fn block idx
+      ⟨origin, .op dst op args checks addresses⟩)
+    (checked : SSARenamingCheck.InstructionChecked source fn (.op dst op args checks addresses))
+    (formed : ssa.WF (language := sliceLanguage slice)) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    ∃ before after targetBlock start,
+      ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
+        q.frame = fn → q.block = targetBlock → q.instruction = start →
+        StackedInstructionPoint source ssa (continuation := continuation) before p q →
+        source.InstructionStep p next false (.op dst op args checks addresses) false →
+        ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
+          view.StepOutcome final targetNext false ∧
+          InstructionPoint source view.metaView base after next targetNext ∧
+          LinearRegisterCoverage (language := sliceLanguage slice) view.metaView base targetNext := by
+  obtain ⟨_, _, image, prelude, _, _, _, before, after, lookup, found, body, rename, fresh⟩ := stored
+  cases rename with
+  | operation _ rename destination =>
+    have atOp := StoredLoadPrefix.ofBody lookup found body
+    refine ⟨before, after, image.id, prelude.length, ?_⟩
+    intro p q next frame atBlock pc stacked step
+    obtain ⟨final, targetNext, steps, _, executes, aligned, position, _⟩ :=
+      atOp.operation rename destination fresh checked formed frame atBlock
+        (pc.trans (Nat.add_sub_cancel _ _).symm) stacked step
+    have same := position.sourceFrame.trans (stacked.active.frame.trans frame)
+    exact ⟨final, targetNext, steps, executes, same ▸ aligned.active, same ▸ aligned.coverage⟩
+
 private theorem registerOriginAtLocated {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {view : RegView lang profile}
     {q : MemoryRegisters language profile} {body header origin inst}

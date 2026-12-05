@@ -384,6 +384,19 @@ theorem writeParams_initialized_origins {target : Memory lang profile}
         · exact .inl old
     · exact .inr ⟨row, .tail _ later, eq⟩
 
+theorem LinearRegisterCoverage.afterRead {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {target : Memory lang profile} {base q read ty value} {operand : MemoryRead _ lang.literal ty}
+    (coverage : LinearRegisterCoverage target base q)
+    (evaluated : target.readValue q operand = some (value, read)) :
+    LinearRegisterCoverage target base read := by
+  intro argTy reg declared linear
+  apply Bool.eq_false_iff.mpr
+  intro occupied
+  have previous := coverage argTy reg ((Memory.readValue_frame evaluated).frame ▸ declared) linear
+  have member := readValue_initialized_subset evaluated _ (List.contains_iff_mem.mp occupied)
+  exact Bool.noConfusion (previous.symm.trans (List.contains_iff_mem.mpr member))
+
 theorem LinearRegisterCoverage.afterWrites
     {target : Memory lang profile} {base q done params values mode ceiling}
     (coverage : LinearRegisterCoverage (language := language) target base q)

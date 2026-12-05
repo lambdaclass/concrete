@@ -20,6 +20,9 @@ structure CheckedAddSchedule (source : EarlyMem slice profile) (ssa : Register.E
   targetNext : MemoryRegisters (sliceLanguage slice) profile
   sourceStep : (Memory.Execution (language := sliceLanguage slice)).step source p sourceNext
   sourceRunning : sourceNext.resourceExhausted = false
+  located : ∃ body origin t dst flag lhs rhs,
+    (ssa.regView (language := sliceLanguage slice)).bodyAt loaded.frame loaded.block = some body ∧
+    body[loaded.instruction]? = some (.located origin (.addWithOverflow t dst flag lhs rhs))
   operation : (ssa.regView (language := sliceLanguage slice)).StepOutcome loaded targetNext false
   unique : ∀ actual mode, (ssa.regView (language := sliceLanguage slice)).StepOutcome loaded actual mode →
     mode = false ∧ actual = targetNext
@@ -37,7 +40,8 @@ theorem SegmentPoint.prepareCheckedAddOfStep
     (formed : ssa.WF (language := sliceLanguage slice))
     (running : p.resourceExhausted = false)
     (raw : source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs) false) :
-    Nonempty (CheckedAddSchedule source ssa program (continuation := continuation) p q) := by
+    ∃ schedule : CheckedAddSchedule source ssa program (continuation := continuation) p q,
+      schedule.sourceNext = next := by
   rcases point.ordinaryOrResidual found fetched with
     ⟨before, after, ops, origins, checked, stacked, rename, fresh, image, resume⟩ |
     ⟨_, _, _, _, plain⟩
@@ -65,10 +69,26 @@ theorem SegmentPoint.prepareCheckedAddOfStep
           (List.append (List.append leftLoads rightLoads) [op]).length := by
         have last := List.length_append (as := leftLoads ++ rightLoads) (bs := [op])
         exact position.targetPC.trans ((Nat.add_assoc _ _ _).trans (congrArg (q.instruction + ·) last.symm))
-      exact ⟨⟨_, loaded, plan, next, targetNext,
+      have atLoaded := plan.frame _ (Nat.le_refl _)
+      rw [plan.last] at atLoaded
+      have loadedPC := plan.position _ (Nat.le_refl _)
+      rw [plan.last] at loadedPC
+      have ⟨storedLocals, storedGraph, storedBlock, storedLookup, storedFind, _, storedFetch⟩ := atOp.stored
+      have loadedFrame := atLoaded.1.trans stacked.active.frame.symm
+      have loadedBlock := atLoaded.2.trans storedId.symm
+      obtain ⟨bodyAt, _⟩ := registerBlock (ssa := ssa) (q := loaded)
+        (loadedFrame.symm ▸ storedLookup) (loadedBlock.symm ▸ storedFind)
+      refine ⟨⟨_, loaded, plan, next, targetNext,
         instructionStep_hosted running (position.sourceRunning.trans running) found fetched raw,
-        position.sourceRunning.trans running, operation, unique, resume next targetNext position.sourceFrame nextFetch position.sourceBlock
-          position.sourcePC position.targetBlock targetPC aligned⟩⟩
+        position.sourceRunning.trans running, ?_, operation, unique, resume next targetNext position.sourceFrame nextFetch position.sourceBlock
+          position.sourcePC position.targetBlock targetPC aligned⟩, rfl⟩
+      let base := graphBase (language := sliceLanguage slice) storedLocals storedGraph
+      refine ⟨_, origin, t, decodeDest base sumDest, decodeDest base flagDest,
+        BIR.registerRead base leftArg, BIR.registerRead base rightArg, bodyAt, ?_⟩
+      have pcEq : loaded.instruction = prelude.length + (leftLoads ++ rightLoads).length := by
+        exact loadedPC.trans (congrArg (· + (leftLoads ++ rightLoads).length) pc)
+      rw [pcEq, List.getElem?_map]
+      exact congrArg (Option.map (decodeRegOp base)) storedFetch
   · cases plain
 
 theorem SegmentPoint.prepareCheckedAdd
@@ -84,7 +104,8 @@ theorem SegmentPoint.prepareCheckedAdd
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
     Nonempty (CheckedAddSchedule source ssa program (continuation := continuation) p q) := by
   obtain ⟨_, raw⟩ := addWithOverflow_steppable_of_safe safe reached running found fetched
-  exact point.prepareCheckedAddOfStep found fetched formed running raw
+  obtain ⟨schedule, _⟩ := point.prepareCheckedAddOfStep found fetched formed running raw
+  exact ⟨schedule⟩
 
 /-- A related checkpoint is either an instruction boundary or within the
 loads of this checked addition. -/

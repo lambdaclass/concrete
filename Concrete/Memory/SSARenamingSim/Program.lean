@@ -757,13 +757,7 @@ theorem SegmentPoint.planDestructure {source : EarlyMem slice profile} {ssa : Re
       atTick.mpr ⟨value, read, [], read, ran, stacked.active.metadata.declarations ▸ valid, rfl, .nil _, rfl⟩
     have pFields := Memory.readValue_frame evaluated
     have qFields := Memory.readValue_frame ran
-    have available : LinearRegisterCoverage view.metaView base read := by
-      intro ty reg typed linear
-      apply Bool.eq_false_iff.mpr
-      intro occupied
-      have prior := readValue_initialized_subset ran _ (List.contains_iff_mem.mp occupied)
-      exact Bool.noConfusion ((stacked.coverage ty reg (qFields.frame ▸ typed) linear).symm.trans
-        (List.contains_iff_mem.mpr prior))
+    have available := stacked.coverage.afterRead ran
     have sourceTick := instructionStep_hosted (next := ps.advance) sourceRunning
       (pFields.resourceExhausted.trans sourceRunning) found fetched
       (show source.InstructionStep p ps.advance false (.destructure src []) false from

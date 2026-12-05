@@ -69,4 +69,44 @@ theorem BindingsRename.noDestinations
   cases rename
   exact ⟨rfl, rfl⟩
 
+/-- Empty-field destructures can consume either a physical aggregate or a
+register. A nonempty field projection cannot step in the slice semantics. -/
+theorem StoredInstRenaming.destructure {slice : Slice} {profile : Profile}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx origin ty fields} {src : MemoryPlace EarlyTy ty}
+    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .destructure src fields⟩) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    ∃ before after targetBlock start,
+      ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
+        q.frame = fn → q.block = targetBlock → q.instruction = start →
+        StackedInstructionPoint source ssa (continuation := continuation) before p q →
+        source.InstructionStep p next false (.destructure src fields) false →
+        ∃ targetNext, view.StepOutcome q targetNext false ∧
+          InstructionPoint source view.metaView base after next targetNext ∧
+          LinearRegisterCoverage view.metaView base targetNext := by
+  obtain ⟨_, _, image, prelude, ops, tail, _, before, after, lookup, found, body, rename, _⟩ := stored
+  obtain ⟨aggregate, dests, middle, rfl, aggregateRename, destinations⟩ := rename.destructureParts
+  have atOp : StoredLoadPrefix ssa fn image.id (prelude.length + [].length) []
+      (.located origin (.destructure aggregate dests)) := StoredLoadPrefix.ofBody lookup found body
+  refine ⟨before, after, image.id, prelude.length, ?_⟩
+  intro p q next frame atBlock pc stacked step
+  have empty : fields = [] := Classical.byContradiction fun nonempty => slice_destructure_no_step nonempty step
+  subst fields
+  obtain ⟨rfl, rfl⟩ := destinations.noDestinations
+  obtain ⟨value, ps, values, saved, evaluated, valid, projected, writes, rfl⟩ := step
+  cases writes
+  have point := stacked.active
+  rw [stacked.active.frame.trans frame] at point
+  obtain ⟨read, ran, related⟩ := point.replayAggregate aggregateRename
+    (stacked.declared.copy stacked.handoff)
+    (.instOperand fn block idx 0) evaluated
+  refine ⟨read.advance, (atOp.atOperation frame atBlock pc).mpr ?_, related.advanceSource.advanceTarget, ?_⟩
+  · exact ⟨value, read, [], read, ran, point.metadata.declarations ▸ valid, projected, .nil _, rfl⟩
+  · have coverage := stacked.coverage
+    rw [stacked.active.frame.trans frame] at coverage
+    have vacant := coverage.afterRead ran
+    exact vacant
+
 end Concrete.Memory.SSARenaming

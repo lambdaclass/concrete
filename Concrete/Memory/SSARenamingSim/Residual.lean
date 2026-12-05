@@ -56,19 +56,6 @@ private theorem InstructionBacking.afterRegisterTransfer {language : CoreLanguag
     readFrame.symm ▸ registerClass_of_def lookup (List.mem_flatMap.mpr
       ⟨header, headerMember, List.mem_append_left _ member⟩)) writes
 
-private theorem LinearRegisterCoverage.afterRead {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    {target : Memory lang profile} {base q read ty value} {operand : MemoryRead _ lang.literal ty}
-    (coverage : LinearRegisterCoverage target base q)
-    (evaluated : target.readValue q operand = some (value, read)) :
-    LinearRegisterCoverage target base read := by
-  intro argTy reg declared linear
-  apply Bool.eq_false_iff.mpr
-  intro occupied
-  have previous := coverage argTy reg ((Memory.readValue_frame evaluated).frame ▸ declared) linear
-  have member := readValue_initialized_subset evaluated _ (List.contains_iff_mem.mp occupied)
-  exact Bool.noConfusion (previous.symm.trans (List.contains_iff_mem.mpr member))
-
 theorem OperandLoadRun.coverageCopies {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx loads index reads p q final}
