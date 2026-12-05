@@ -27,6 +27,7 @@ diff -u "$work/legal-binder-trap.con" "$fixture_dir/slice0/legal_binder_trap.con
 # Lean also needs the file as the argument to --run.
 # Emit-only runs validate fixture expectations without building native executables.
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
+  build "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
   # Exercise the standalone certificate before the census builds the full spec.
   build grammar-certificate "$work/grammar-certificate.log" bounded 240 \
     lake lean scripts/spec/grammar_certificate.lean -- --run scripts/spec/grammar_certificate.lean
@@ -545,7 +546,6 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
 fi
 
 if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ]; then
-  build "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
   bounded 60 python3 -B scripts/checks/compiler/refusal_cli.py
   echo "ok   CLI refusal causes, revisions and byte spans"
   project_dir="$work/project-control"
@@ -642,12 +642,12 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ]; then
       build answer.con -o "$dest/" "$@"
     has_match -Fx 'language-rules version 0.1' <"$project_dir/$dest.log"
   }
+  bounded "$native_secs" "$cli_bin" facts --runtime-premises >"$project_dir/runtime-premises.expected"
   check_bound_image() {
     local dest=$1
     local backend=$2
     (cd "$project_dir/$dest" && sha256sum -c "$backend.link.sha256")
-    has_match -Fx 'P_loader: loading the native image and its runtime libraries remains an environment premise.' \
-      <"$project_dir/$dest/runtime-premises.txt"
+    cmp "$project_dir/runtime-premises.expected" "$project_dir/$dest/runtime-premises.txt"
     observe "$project_dir/$dest/$backend.exe" "$project_dir/native" 10 20
     test "$(cat "$project_dir/native.status")" = 42
     test ! -s "$project_dir/native.stdout"
@@ -828,10 +828,12 @@ help_rc=0
 bounded "$native_secs" "$cli_bin" help >"$work/ctl/help.stdout" 2>"$work/ctl/help.stderr" || help_rc=$?
 count=$((count + 1))
 # The canonical invalid-backend row also specifies the successful help text.
-awk -F '\t' '$2 == "cli:invalid-backend" {
-  sub(/^diagnostic 3 USAGE /, "", $3)
+awk -F '\t' '$2 == "cli:invalid-backend" && sub(/^diagnostic 3 USAGE /, "", $3) {
   print $3
-}' "$root/tests/manifest.tsv" >"$work/ctl/help.expected"
+  count++
+}
+END { if (count != 1) exit 1 }
+' "$root/tests/manifest.tsv" >"$work/ctl/help.expected"
 if [ "$help_rc" = 0 ] && [ ! -s "$work/ctl/help.stderr" ] &&
     cmp -s "$work/ctl/help.expected" "$work/ctl/help.stdout"; then
   echo "ok   CLI help: status 0"

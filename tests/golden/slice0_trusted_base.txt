@@ -20,9 +20,9 @@ premise P_stderr_exit [environment] retired-by: Continuing environment premise :
 premise P_isa [environment] retired-by: R-0746 :: the selected machine model agrees with the target ISA and hardware (Concrete.ImageTheorem.TargetReference.machine)
 premise P_build_orchestration [implementation] retired-by: R-0743 step 6 / CLI integration :: the driver, Bash helper and tool resolution bind the actual invocations and retained inputs to the exact build handoffs (Main.lean#buildNative; scripts/checks/lib/slice0_native.sh; Concrete.ImageTheorem.ToolResolver)
 premise P_digest_binding [implementation] retired-by: Continuing artifact identity premise :: digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs (Concrete.Certificate.Codec.hash; scripts/checks/lib/slice0_native.sh)
-premise P_lean_kernel [implementation] retired-by: Continuing proof-checking trust :: the Lean kernel checks the stated theorems correctly (Concrete.Premises.report)
-premise P_lean_compiler [toolchain] retired-by: R-0521 / R-0552 (artifact correspondence) :: the pinned Lean compiler and its native toolchain faithfully build the concrete executable (Concrete.Premises.all)
-premise P_lean_runtime [environment] retired-by: R-0521 / R-0552 (artifact correspondence) :: the Lean runtime faithfully runs concrete, including its IO (Concrete.Premises.all)
+premise P_lean_kernel [implementation] retired-by: Continuing proof-checking trust :: the Lean kernel checks the stated theorems correctly (external)
+premise P_lean_compiler [toolchain] retired-by: R-0521 / R-0552 (artifact correspondence) :: the pinned Lean compiler and its native toolchain faithfully build the concrete executable (external)
+premise P_lean_runtime [environment] retired-by: R-0521 / R-0552 (artifact correspondence) :: the Lean runtime faithfully runs concrete, including its IO (external)
 build route: concrete build runs Stages.compile; the interfaces registry cutover is pending R-0743 step 6 / CLI integration
 image claim open [LP0 / R-0505]: production reference registration and joint backend non-vacuity witnesses for the same profile, reference, policy, models and tools
 theorem ConcreteSpec.Surface0.grammar0_ll1 axioms: propext

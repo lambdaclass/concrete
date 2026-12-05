@@ -5180,6 +5180,7 @@ Concrete.Premises.ImagePremise.mk.sizeOf_spec
 Concrete.Premises.Location.declaration.inj	
 Concrete.Premises.Location.declaration.injEq	propext
 Concrete.Premises.Location.declaration.sizeOf_spec	
+Concrete.Premises.Location.external.sizeOf_spec	
 Concrete.Premises.Location.file.inj	
 Concrete.Premises.Location.file.injEq	propext
 Concrete.Premises.Location.file.sizeOf_spec	

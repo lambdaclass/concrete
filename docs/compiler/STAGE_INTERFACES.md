@@ -408,9 +408,9 @@ a resource-exhausted outcome. The strict composition requires the
 | `P_isa` | environment | Concrete.ImageTheorem.TargetReference.machine | the selected machine model agrees with the target ISA and hardware | R-0746 |
 | `P_build_orchestration` | implementation | Main.lean#buildNative; scripts/checks/lib/slice0_native.sh; Concrete.ImageTheorem.ToolResolver | the driver, Bash helper and tool resolution bind the actual invocations and retained inputs to the exact build handoffs | R-0743 step 6 / CLI integration |
 | `P_digest_binding` | implementation | Concrete.Certificate.Codec.hash; scripts/checks/lib/slice0_native.sh | digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs | Continuing artifact identity premise |
-| `P_lean_kernel` | implementation | Concrete.Premises.report | the Lean kernel checks the stated theorems correctly | Continuing proof-checking trust |
-| `P_lean_compiler` | toolchain | Concrete.Premises.all | the pinned Lean compiler and its native toolchain faithfully build the concrete executable | R-0521 / R-0552 (artifact correspondence) |
-| `P_lean_runtime` | environment | Concrete.Premises.all | the Lean runtime faithfully runs concrete, including its IO | R-0521 / R-0552 (artifact correspondence) |
+| `P_lean_kernel` | implementation | external | the Lean kernel checks the stated theorems correctly | Continuing proof-checking trust |
+| `P_lean_compiler` | toolchain | external | the pinned Lean compiler and its native toolchain faithfully build the concrete executable | R-0521 / R-0552 (artifact correspondence) |
+| `P_lean_runtime` | environment | external | the Lean runtime faithfully runs concrete, including its IO | R-0521 / R-0552 (artifact correspondence) |
 
 The production platform reference registry is empty. The image proposition
 requires a registered reference and joint non-vacuity witnesses for that profile,

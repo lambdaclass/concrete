@@ -51,7 +51,11 @@ def main(catalog: Path) -> int:
         path = Path(filename.decode())
         if path.parts[0] == "legacy":
             continue
-        if path.suffix not in {".lean", ".md"} and path.parts[0] not in {"docs", "scripts"}:
+        if (
+            path.suffix not in {".lean", ".md"}
+            and path.parts[0] not in {"docs", "scripts", "tests"}
+            and path != Path("ISSUES.tsv")
+        ):
             continue
         allowed = active | retired if historical(path) else active
         for number, line in enumerate(path.read_bytes().splitlines(), 1):

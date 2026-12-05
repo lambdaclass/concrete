@@ -125,6 +125,8 @@ def main (args : List String) : IO UInt32 := do
   let result ← try
     match args with
       | ["help"] | ["--help"] => (writeOutput "stdout" IO.getStdout (usage.push '\n')).run
+      | ["facts", "--runtime-premises"] =>
+        (writeOutput "stdout" IO.getStdout ((Premises.image .loader).premise.line.push '\n')).run
       | ["facts"] =>
         (writeOutput "stdout" IO.getStdout ("\n".intercalate Premises.trustedBaseLines ++ "\n")).run
       | ["build", source, "-o", dir] => (build source dir none).run

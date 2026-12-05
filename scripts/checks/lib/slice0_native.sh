@@ -66,7 +66,8 @@ if [ "$verify" = 1 ]; then
   diff -qr --no-dereference -- "$replay" "$stage" >&2
   exit
 fi
-writer="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/slice0_write.py"
+lib=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+writer="$lib/slice0_write.py"
 cd -- "$1"
 # Fixed epoch rather than wall clock or caller environment. No debug data is requested, and
 # prefix maps also cover future debug additions. Separate objects avoid random linker temp names.
@@ -128,5 +129,6 @@ if [ "${3:-}" != llvm ]; then
   fi
 fi
 if [ "$bound" = 1 ]; then
-  printf '%s\n' 'P_loader: loading the native image and its runtime libraries remains an environment premise.' >runtime-premises.txt
+  "$lib/../../../.lake/build/bin/concrete" facts --runtime-premises |
+    python3 "$writer" runtime-premises.txt
 fi

@@ -1048,11 +1048,12 @@ dual_route_check_inputs() {
 dual_route_check_inventory() {
   local stage=$1
   local backend=$2
-  local expected_premises='P_loader: loading the native image and its runtime libraries remains an environment premise.'
   local actual_list
   local expected_list
   if [ ! -f "$stage/runtime-premises.txt" ] || [ -L "$stage/runtime-premises.txt" ] ||
-      ! printf '%s\n' "$expected_premises" | cmp -s - "$stage/runtime-premises.txt"; then
+      ! dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
+        "$DUAL_ROUTE_ROOT/.lake/build/bin/concrete" facts --runtime-premises |
+        cmp -s - "$stage/runtime-premises.txt"; then
     echo "slice0_dual_route: missing or mismatched runtime-premises.txt" >&2
     return 1
   fi

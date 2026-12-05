@@ -15,6 +15,7 @@ private def locationExists (env : Environment) : Location → IO Bool
     let declaration := toString (mkPrivateNameCore mod name)
     return ((Json.parse data).bind (·.getObjVal? "decls") |>.bind (·.getObjVal? declaration)).isOk
   | .file path => System.FilePath.pathExists path
+  | .external => pure true
 
 private def commonValidated : List ExternalPremise :=
   [.loader, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding]

@@ -33,11 +33,13 @@ inductive Location where
   | declaration (name : Lean.Name)
   | privateDeclaration (moduleName name : Lean.Name)
   | file (path : String)
+  | external
 
 def Location.render : Location → String
   | .declaration name => toString name
   | .privateDeclaration mod name => s!"{mod}.lean#{name}"
   | .file path => path
+  | .external => "external"
 
 structure Premise where
   id : String
@@ -161,13 +163,13 @@ def all : List Premise :=
     "for ProgramSafe BIR, the opaque llvmBehaviors on LLVMInput.packageBytes (both modules with profile target headers) match terminating observations and divergent traces and exclude wrong behavior", some `Concrete.Premises.P_registered_print⟩] ++
   external.map (fun p => (image p).premise) ++ [
   ⟨"P_lean_kernel", .implementation, "Continuing proof-checking trust",
-    [.declaration `Concrete.Premises.report],
+    [.external],
     "the Lean kernel checks the stated theorems correctly", none⟩,
   ⟨"P_lean_compiler", .toolchain, "R-0521 / R-0552 (artifact correspondence)",
-    [.declaration `Concrete.Premises.all],
+    [.external],
     "the pinned Lean compiler and its native toolchain faithfully build the concrete executable", none⟩,
   ⟨"P_lean_runtime", .environment, "R-0521 / R-0552 (artifact correspondence)",
-    [.declaration `Concrete.Premises.all],
+    [.external],
     "the Lean runtime faithfully runs concrete, including its IO", none⟩
 ]
 
