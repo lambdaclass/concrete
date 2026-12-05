@@ -1,4 +1,6 @@
+import ConcreteChecks.KernelRefl
 import ConcreteChecks.StageInterfaces.Memory.EntryReentry
+import Concrete.Memory.ReferenceSSAValidation
 
 namespace StageInterfaceControls.ConsumedCarryStop
 
@@ -48,9 +50,11 @@ private def passes : Passes slice0 P :=
 
 private abbrev route := registry passes
 
-set_option maxRecDepth 8000 in
-set_option maxHeartbeats 2000000 in
-private def ssa := (route.buildSSA.run input).toOption.get (by decide +kernel)
+private def lowered := Register.lowerFunctions input.storage input.functions
+
+private theorem loweredOk : lowered.toOption.isSome = true := by decide +kernel
+
+private def ssa := Register.candidate input (lowered.toOption.get loweredOk)
 
 private def guardArguments (out : Register.EarlySSA slice0 P) : List (List EarlyTy) :=
   out.functions.flatMap fun (_, _, graph) =>
@@ -77,9 +81,11 @@ theorem consumedBeforeGuard :
     moveLoadRegisters ssa = [0] ∧ guardArguments ssa = [[u8]] ∧
     (route.buildBIR.run ssa).isOk = true := by
   letI := L.typeDecidableEq
+  have built : route.buildSSA.run input = .ok ssa := by
+    change buildSSA input = .ok ssa
+    exact buildSSA_eq_candidate (except_eq_ok_get lowered loweredOk) (by kernel_rfl)
   exact ⟨(Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel),
-    by with_unfolding_all rfl, by with_unfolding_all rfl, by with_unfolding_all rfl,
-    by decide +kernel⟩
+    built, by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
 
 set_option maxRecDepth 8000 in
 set_option maxHeartbeats 4000000 in
@@ -88,6 +94,6 @@ The registered admission now rejects this same input before lowering. -/
 theorem retainedTokenRefused :
     route.buildSSA.run retainedInput = .error promotionRefusal ∧
     (buildSSAImage retainedInput).toOption.map guardArguments = some [[u8, token]] := by
-  with_unfolding_all exact ⟨rfl, rfl⟩
+  exact ⟨by kernel_rfl, by kernel_rfl⟩
 
 end StageInterfaceControls.ConsumedCarryStop

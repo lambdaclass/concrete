@@ -311,9 +311,10 @@ def backend_policy_cases():
     return cases
 
 
-def pinned_proof_case(label, changed, old, new, control, theorem, site, diagnostic,
-                      context=(), adapt=lambda source: source, imports=(), opens=()):
-    """Replay the named repository proof against a consistent variant library."""
+def pinned_proof_case(label, changed, old, new, control, theorem, site=None, diagnostic=(),
+                      context=(), adapt=lambda source: source, imports=(), opens=(),
+                      counterexample=None):
+    """Replay the repository proof and check rejection or an incompatible result."""
     roots = [changed.with_suffix("").as_posix().replace("/", "."), *imports]
     graph = module_graph(roots)
     source = changed.read_text()
@@ -332,14 +333,21 @@ def pinned_proof_case(label, changed, old, new, control, theorem, site, diagnost
     ]
     lines += ["", f"theorem {theorem}{proof}"]
     text = "\n".join(lines) + "\n"
-    sites = [number for number, line in enumerate(text.splitlines(), 1) if line.startswith(site)]
-    if len(sites) != 1:
-        raise HarnessError(f"{theorem}: expected exactly one proof site {site!r}")
-    target, = sites
+    if counterexample is None:
+        sites = [number for number, line in enumerate(text.splitlines(), 1) if line.startswith(site)]
+        if len(sites) != 1:
+            raise HarnessError(f"{theorem}: expected exactly one proof site {site!r}")
+        target, = sites
+        mutant_text = text
+    else:
+        original, replacement = counterexample
+        if original not in proof:
+            raise HarnessError(f"{theorem}: missing counterexample anchor {original!r}")
+        mutant_text = text.replace(proof, proof.replace(original, replacement), 1)
 
-    def observe(variant):
+    def observe(variant, mutated=False):
         probe = variant.directory / "StageContractProbe.lean"
-        probe.write_text(text)
+        probe.write_text(mutant_text if mutated else text)
         return check(probe, variant.env)
 
     def judge(result, expected):
@@ -347,6 +355,11 @@ def pinned_proof_case(label, changed, old, new, control, theorem, site, diagnost
             if result.returncode != 0:
                 raise HarnessError(f"{label}: pristine proof failed\n{result.stdout}{result.stderr}")
             print(f"ok   {label}: pristine proof compiles", flush=True)
+            return
+        if counterexample is not None:
+            if result.returncode != 0:
+                raise HarnessError(f"{label}: counterexample proof failed\n{result.stdout}{result.stderr}")
+            print(f"ok   {label}: kernel verified the conflicting result", flush=True)
             return
         found = errors(result.stdout)
         if (result.returncode != 1 or len(found) != 1 or found[0][0] != target
@@ -362,7 +375,7 @@ def pinned_proof_case(label, changed, old, new, control, theorem, site, diagnost
     return [
         Case(Variant(f"{label} pristine", roots, {}, graph), built(observe),
              lambda result: judge(result, 0)),
-        Case(mutant, built(observe),
+        Case(mutant, built(lambda variant: observe(variant, mutated=True)),
              lambda result: judge(result, 1)),
     ]
 
@@ -476,46 +489,40 @@ def residual_add_injectivity_cases():
 
 def work_limit_cases():
     producer = Path("Concrete/Memory/ReferenceSSA.lean")
-    control = Path("ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean")
-    roots = [control]
-    graph = module_graph(roots)
-    source = producer.read_text()
-    checked = """  let _ ← (SSARenamingCheck.checkRenaming memory ssa (SSARenamingCheck.producerWitness memory)).mapError
-    (fun failure => failure.toStageFailure profile)
-  return ssa"""
-    bound = "⟨⟨``Profile.maxSSAWork, 1⟩, profile.maxSSAWork + 1, profile.maxSSAWork⟩"
-    cases = [
-        ("registered SSA work pristine", checked, None),
-        ("SSA work refusal under budget", checked.replace("return ssa", f"throw (.resource {bound})"),
-         "work_fixture_succeeds_under_budget"),
-        ("SSA work reports the wrong attempted step",
-         checked.replace("fun failure => failure.toStageFailure profile",
-                         "fun failure => match failure.toStageFailure profile with\n"
-                         "      | .resource bound => .resource {bound with measured := bound.measured + 1}\n"
-                         "      | other => other"),
-         "work_fixture_reports_first_excess_attempt"),
-    ]
-    lines = control.read_text().splitlines()
-
-    def judge(result, label, theorem):
-        if theorem is None and result.returncode == 0:
-            print("ok   registered SSA work boundary: pristine proofs compile", flush=True)
-            return
-        if theorem is not None:
-            declaration = next(i for i, line in enumerate(lines) if line.startswith(f"theorem {theorem} :"))
-            target = next(i for i in range(declaration, len(lines)) if "with_unfolding_all rfl" in lines[i]) + 1
-            found = errors(result.stdout)
-            if (result.returncode == 1 and len(found) == 1 and found[0][0] == target
-                    and found[0][1].startswith("Tactic `rfl` failed")):
-                print(f"ok   {label}: {theorem} rejected at line {target}", flush=True)
-                return
-        raise HarnessError(f"{label}: unexpected work boundary verdict\n{result.stdout}{result.stderr}")
-
+    observer = "Memory/WorkLimit"
+    fixture = (
+        "ConcreteChecks.StageInterfaces.Memory.EntryReentrySource",
+        "ConcreteChecks.StageInterfaces.D5Core",
+    )
+    namespaces = (
+        "Concrete.Memory", "Concrete.Memory.ReferenceSSA", "StageInterfaceControls.EntryReentry",
+    )
+    # Replay the registered fixture against the variant without loading its compiled proofs.
+    context = (
+        "set_option maxRecDepth ", "set_option maxHeartbeats ",
+        "private def registeredWork ", "  let passes := { ConcreteChecks.",
+        "    { profile with maxSSAWork := limit }", "  (registry passes).buildSSA.run ",
+    )
+    finish = "  return ssa"
+    report = "    (fun failure => failure.toStageFailure profile)"
     return [
-        Case(variant(label, roots, graph, producer, source, checked, replacement),
-             built(lambda v: check(control, v.env)),
-             lambda result, label=label, theorem=theorem: judge(result, label, theorem))
-        for label, replacement, theorem in cases
+        *pinned_proof_case(
+            "SSA work refusal under budget", producer, finish,
+            "  throw (.resource ⟨⟨``Profile.maxSSAWork, 1⟩, "
+            "profile.maxSSAWork + 1, profile.maxSSAWork⟩)",
+            observer, "work_fixture_succeeds_under_budget",
+            context=context, imports=fixture, opens=namespaces,
+            counterexample=(".isOk = true", ".isOk = false"),
+        ),
+        *pinned_proof_case(
+            "SSA work reports the wrong attempted step", producer, report,
+            "    (fun failure => match failure.toStageFailure profile with\n"
+            "      | .resource bound => .resource { bound with measured := bound.measured + 1 }\n"
+            "      | other => other)",
+            observer, "work_fixture_reports_first_excess_attempt",
+            context=context, imports=fixture, opens=namespaces,
+            counterexample=("12809", "12810"),
+        ),
     ]
 
 
@@ -541,35 +548,31 @@ import ConcreteChecks.StageInterfaces.Memory.EntryReentrySource
 
 open Concrete.Memory.ReferenceSSA StageInterfaceControls.EntryReentry
 
+set_option maxRecDepth 8000
+set_option maxHeartbeats 4000000
+
 theorem entry_reentry_reachable :
     (match buildSSA src with
      | .ok _ => true
-     | .error _ => false) = true := by
-  with_unfolding_all rfl
+     | .error _ => false) = EXPECTED := by decide +kernel
 """
-    target = next(i for i, line in enumerate(observer.splitlines(), 1) if line == "  with_unfolding_all rfl")
 
-    def observe(variant):
+    def observe(variant, mutated=False):
         probe = variant.directory / "BuildSSAReachability.lean"
-        probe.write_text(observer)
+        probe.write_text(observer.replace("EXPECTED", "false" if mutated else "true"))
         return check(probe, variant.env)
 
     def judge(result, mutated):
-        if not mutated and result.returncode == 0:
-            print("ok   entry_reentry_reachable: pristine proof compiles", flush=True)
-            return
-        found = errors(result.stdout)
-        if mutated and result.returncode == 1 and found and all(
-                line == target and "rfl" in error for line, error in found):
-            print("ok   entry_reentry_reachable: rejects the always-failing builder", flush=True)
-            return
-        raise HarnessError(f"entry_reentry_reachable: unexpected verdict\n{result.stdout}{result.stderr}")
+        if result.returncode != 0:
+            raise HarnessError(f"entry_reentry_reachable: unexpected verdict\n{result.stdout}{result.stderr}")
+        verdict = "rejects the always-failing builder" if mutated else "pristine proof compiles"
+        print(f"ok   entry_reentry_reachable: {verdict}", flush=True)
 
     return [
         Case(Variant("buildSSA reachability pristine", roots, {}, graph), built(observe),
              lambda result: judge(result, False)),
-        Case(Variant("always fail buildSSA validation", roots, {producer: mutant}, graph), built(observe),
-             lambda result: judge(result, True)),
+        Case(Variant("always fail buildSSA validation", roots, {producer: mutant}, graph),
+             built(lambda variant: observe(variant, mutated=True)), lambda result: judge(result, True)),
     ]
 
 

@@ -1,8 +1,9 @@
+import ConcreteChecks.KernelRefl
+import ConcreteChecks.SSARenaming.Registered
+import Concrete.Memory.SSARenamingCheck.Program
 import Concrete.Memory.SSARenamingSim.Call
 import Concrete.Memory.SSARenamingSim.Rank
 import Concrete.Memory.SSARenamingSim.ControlCursor
-import ConcreteChecks.SSARenaming.Registered
-import Concrete.Memory.SSARenamingCheck.Program
 
 namespace ConcreteChecks.SSARenaming
 
@@ -15,27 +16,25 @@ open StageInterfaceControls.EntryReentry (profile low L origin u8 helper src)
 set_option maxRecDepth 10000
 set_option maxHeartbeats 6000000
 
-private def checkBuilt (memory : Mem) (mutate : Output → Output := id)
-    (budget : Nat := 50000) (mutateMemory : Mem → Mem := id) : Option (Except CheckFailure Unit) :=
-  match edge.run memory with
-  | .error _ => none
-  | .ok output => some <| (do
-    let witnesses := producerWitness memory
-    let memory := mutateMemory memory
-    let supported ← checkSegmentSupport memory ⟨memory.entry, ⟨0⟩, .boundary 0⟩
-    for (fn, _, graph) in memory.functions do
-      let witness := witnesses fn
-      let _ ← graph.blocks.toList.foldlM (fun traps block => do
-        let result ← checkSegmentWithSupport memory (mutate output) fn block.id witness supported traps
-        pure result.traps) []
-    pure () : CheckM Unit).run' budget
-
-example : checkBuilt destructureInput = some (.ok ()) := by with_unfolding_all rfl
-example : checkBuilt residualInput = some (.ok ()) := by with_unfolding_all rfl
-example : checkBuilt edgeInput = some (.ok ()) := by with_unfolding_all rfl
-example : checkBuilt src = some (.ok ()) := by with_unfolding_all rfl
+example : checkProduced destructureInput = some (.ok ()) := by kernel_rfl
+example : checkProduced residualInput = some (.ok ()) := by kernel_rfl
+example : checkProduced edgeInput = some (.ok ()) := by kernel_rfl
+example : checkProduced src = some (.ok ()) := by kernel_rfl
 
 private def callFixture : Mem :=
+  let call : MemoryInst low := .call helper (some ⟨u8, virtualByte 0⟩) [] []
+  let main : EarlyMemBlock slice0 := ⟨⟨0⟩, [],
+    [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, call⟩, ⟨origin, call⟩], ret42, []⟩
+  let called : EarlyMemBlock slice0 := ⟨⟨0⟩, [], [], ret42, []⟩
+  { residualInput with
+    signatures := [(mainFn, ⟨[], some u8⟩), (helper, ⟨[], some u8⟩)]
+    functions := [(mainFn, [(⟨0⟩, u8)], ⟨⟨0⟩, #[main]⟩), (helper, [], ⟨⟨0⟩, #[called]⟩)]
+    storage := [(mainFn, [(⟨0⟩, .virtual)]), (helper, [])]
+    mutableLocals := [(mainFn, [⟨0⟩])] }
+
+example : checkProduced callFixture = some (.ok ()) := by kernel_rfl
+
+private def parameterizedCallFixture : Mem :=
   let call : MemoryInst low := .call helper (some ⟨u8, virtualByte 0⟩) [⟨u8, literalByte 7⟩] []
   let main : EarlyMemBlock slice0 := ⟨⟨0⟩, [],
     [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, call⟩, ⟨origin, call⟩], ret42, []⟩
@@ -46,37 +45,39 @@ private def callFixture : Mem :=
     storage := [(mainFn, [(⟨0⟩, .virtual)]), (helper, [(⟨0⟩, .virtual)])]
     mutableLocals := [(mainFn, [⟨0⟩])] }
 
-example : checkBuilt callFixture = some (.ok ()) := by with_unfolding_all rfl
+private theorem parameterizedCallFixtureLowered :
+    (Register.lowerFunctions parameterizedCallFixture.storage parameterizedCallFixture.functions).toOption.isSome = true := by
+  decide +kernel
 
-private def callFixtureOutput : Output := (buildSSA callFixture).toOption.getD edgeOutput
+private def parameterizedCallFixtureOutput : Output := loweredFixtureOutput parameterizedCallFixture parameterizedCallFixtureLowered
 
-private theorem callFixtureBuilt : buildSSA callFixture = .ok callFixtureOutput := by
-  with_unfolding_all rfl
+private theorem parameterizedCallFixtureBuilt : buildSSA parameterizedCallFixture = .ok parameterizedCallFixtureOutput :=
+  loweredFixtureOutput_built parameterizedCallFixture parameterizedCallFixtureLowered (by kernel_rfl)
 
 theorem registeredStackedEntry :
-    StackedInstructionPoint callFixture callFixtureOutput
+    StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput
       (CheckEnv.empty (slice := slice0)).rho
-      (callFixture.entryState (language := sliceLanguage slice0))
-      (callFixtureOutput.regView (language := sliceLanguage slice0)).entryState := by
-  obtain ⟨checked⟩ := buildSSA_renaming callFixtureBuilt
+      (parameterizedCallFixture.entryState (language := sliceLanguage slice0))
+      (parameterizedCallFixtureOutput.regView (language := sliceLanguage slice0)).entryState := by
+  obtain ⟨checked⟩ := buildSSA_renaming parameterizedCallFixtureBuilt
   letI := (sliceLanguage slice0).typeDecidableEq
-  have handoff := (Concrete.Memory.checkHandoff_iff (language := sliceLanguage slice0) callFixture).mp
+  have handoff := (Concrete.Memory.checkHandoff_iff (language := sliceLanguage slice0) parameterizedCallFixture).mp
     (by decide +kernel)
-  exact initialStackedInstructionPoint handoff checked.static (checked.entry callFixture.entry (by decide))
+  exact initialStackedInstructionPoint handoff checked.static (checked.entry parameterizedCallFixture.entry (by decide))
 
 /-- The registered entry accepts the actual target state and rejects an
 undeclared root inserted into its live list. -/
 theorem registeredStackedPointDoesNotImplyCleanup :
-    let p := callFixture.entryState (language := L)
-    let view := callFixtureOutput.regView (language := L)
+    let p := parameterizedCallFixture.entryState (language := L)
+    let view := parameterizedCallFixtureOutput.regView (language := L)
     let q := view.entryState
-    StackedInstructionPoint callFixture callFixtureOutput (CheckEnv.empty (slice := slice0)).rho p q ∧
-      ¬ StackedInstructionPoint callFixture callFixtureOutput (CheckEnv.empty (slice := slice0)).rho p
+    StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput (CheckEnv.empty (slice := slice0)).rho p q ∧
+      ¬ StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput (CheckEnv.empty (slice := slice0)).rho p
         {q with live := [⟨10000⟩]} := by
   dsimp only
   refine ⟨registeredStackedEntry, ?_⟩
   intro altered
-  have absent : (callFixtureOutput.regView (language := L)).metaView.rootType callFixture.entry
+  have absent : (parameterizedCallFixtureOutput.regView (language := L)).metaView.rootType parameterizedCallFixture.entry
       ⟨10000⟩ = none := by with_unfolding_all rfl
   rcases altered.active.targetLiveDeclared ⟨10000⟩ (.head _) with ⟨ty, found, _⟩ | tracked
   · cases absent.symm.trans (altered.active.frame.symm ▸ found)
@@ -86,26 +87,26 @@ theorem registeredStackedPointDoesNotImplyCleanup :
 /-- The registered call producer builds a prologue that forwards the
 copied virtual parameter and saves the checked caller continuation. -/
 theorem registeredParameterizedCall :
-    let view := callFixtureOutput.regView (language := sliceLanguage slice0)
+    let view := parameterizedCallFixtureOutput.regView (language := sliceLanguage slice0)
     let destination := some (⟨u8, virtualByte 0⟩ : Sigma (MemoryPlace EarlyTy))
     ∃ before targetBlock start, ∃ calleeWitness : RenamingWitness EarlyTy low.literal,
       ∀ p q next, q.frame = mainFn → q.block = targetBlock → q.instruction = start →
-        StackedInstructionPoint callFixture callFixtureOutput before p q →
-        callFixture.InstructionStep p next false (.call helper destination [⟨u8, literalByte 7⟩] []) false →
+        StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput before p q →
+        parameterizedCallFixture.InstructionStep p next false (.call helper destination [⟨u8, literalByte 7⟩] []) false →
         ∃ entered targetNext, Steps (fun a b => view.StepOutcome a b false) q entered ∧
           Steps (fun a b => view.StepOutcome a b false) entered targetNext ∧
-          StackedInstructionPoint callFixture callFixtureOutput
+          StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput
             (calleeWitness.entryRho next.block) next targetNext := by
-  let graph := (callFixture.functions[0]'(by decide)).2.2
+  let graph := (parameterizedCallFixture.functions[0]'(by decide)).2.2
   let block := graph.blocks[0]'(by decide)
-  obtain ⟨checked⟩ := buildSSA_renaming callFixtureBuilt
+  obtain ⟨checked⟩ := buildSSA_renaming parameterizedCallFixtureBuilt
   have evidence := checked.instruction (fn := mainFn) (graph := graph) (block := block)
     (idx := 1) (inst := ⟨origin, .call helper (some ⟨u8, virtualByte 0⟩) [⟨u8, literalByte 7⟩] []⟩)
     rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored =>
     obtain ⟨before, targetBlock, start, simulate⟩ := stored.enterParameterizedCall evidence.1
-      (checked.entry helper (by decide)) (buildSSA_wf callFixtureBuilt)
+      (checked.entry helper (by decide)) (buildSSA_wf parameterizedCallFixtureBuilt)
     refine ⟨before, targetBlock, start, checked.program.witnessOf helper, ?_⟩
     intro p q next frame block pc point step
     obtain ⟨entered, called, committed, _⟩ := simulate p q next false frame block pc point step
@@ -118,21 +119,21 @@ theorem registeredParameterizedCall :
 /-- Run the checked value-return theorem at the terminator selected by the
 registered call fixture's producer. -/
 theorem registeredValueReturn :
-    let view := callFixtureOutput.regView (language := L)
+    let view := parameterizedCallFixtureOutput.regView (language := L)
     ∃ before target start, ∀ (p q next : State) mode,
       q.frame = helper → q.block = target → q.instruction = start →
-      StackedInstructionPoint callFixture callFixtureOutput before p q →
-      memSem.finite callFixture p →
-      callFixture.Return (some ⟨u8, .copy (virtualByte 0)⟩) p next mode →
+      StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput before p q →
+      memSem.finite parameterizedCallFixture p →
+      parameterizedCallFixture.Return (some ⟨u8, .copy (virtualByte 0)⟩) p next mode →
       ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
         view.StepOutcome final targetNext mode ∧
-        (mode = false → ∃ after, StackedInstructionPoint callFixture callFixtureOutput after next targetNext) := by
-  obtain ⟨checked⟩ := buildSSA_renaming callFixtureBuilt
-  let source := (callFixture.functions[1]'(by decide)).2.2
+        (mode = false → ∃ after, StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput after next targetNext) := by
+  obtain ⟨checked⟩ := buildSSA_renaming parameterizedCallFixtureBuilt
+  let source := (parameterizedCallFixture.functions[1]'(by decide)).2.2
   let block := source.blocks[0]'(by decide)
   obtain ⟨locals, graph, target, consumed, suffix, before, lookup, found, interval, _, term⟩ :=
     (checked.program.renamingOf helper source rfl block (.head _)).terminatorInterval
-  change TermRenames callFixture helper block.id graph (checked.program.witnessOf helper) before suffix
+  change TermRenames parameterizedCallFixture helper block.id graph (checked.program.witnessOf helper) before suffix
     (.ret (some ⟨u8, .copy (virtualByte 0)⟩)) target.ending at term
   cases ending : target.ending with
   | ret option =>
@@ -146,7 +147,7 @@ theorem registeredValueReturn :
       refine ⟨before, target.id, target.body.length - suffix.length, ?_⟩
       intro p q next mode frame label pc point reached step
       obtain ⟨last, targetNext, loads, returned, resumed, _, _⟩ :=
-        TermRenames.valueReturn term (buildSSA_wf callFixtureBuilt) lookup (label.symm ▸ found) ending
+        TermRenames.valueReturn term (buildSSA_wf parameterizedCallFixtureBuilt) lookup (label.symm ▸ found) ending
           (label.symm ▸ interval) pc frame point reached step
       refine ⟨last, targetNext, loads, returned, ?_⟩
       intro normal
@@ -165,10 +166,14 @@ private def voidCallFixture : Mem :=
     storage := [(mainFn, []), (helper, [])]
     mutableLocals := [] }
 
-private def voidCallOutput : Output := (buildSSA voidCallFixture).toOption.getD edgeOutput
+private theorem voidCallLowered :
+    (Register.lowerFunctions voidCallFixture.storage voidCallFixture.functions).toOption.isSome = true := by
+  decide +kernel
 
-private theorem voidCallBuilt : buildSSA voidCallFixture = .ok voidCallOutput := by
-  with_unfolding_all rfl
+private def voidCallOutput : Output := loweredFixtureOutput voidCallFixture voidCallLowered
+
+private theorem voidCallBuilt : buildSSA voidCallFixture = .ok voidCallOutput :=
+  loweredFixtureOutput_built voidCallFixture voidCallLowered (by kernel_rfl)
 
 /-- The return with an empty destination list uses the checked terminator
 of the retained callee block. -/
@@ -221,12 +226,18 @@ private def progressFixture (hasValue : Bool) : Mem :=
     mutableLocals := [] }
 
 
+private theorem progressLowered (hasValue : Bool) :
+    (Register.lowerFunctions (progressFixture hasValue).storage
+      (progressFixture hasValue).functions).toOption.isSome = true := by
+  cases hasValue <;> kernel_rfl
+
 private def progressOutput (hasValue : Bool) : Output :=
-  (edge.run (progressFixture hasValue)).toOption.getD edgeOutput
+  loweredFixtureOutput (progressFixture hasValue) (progressLowered hasValue)
 
 private theorem progressBuilt (hasValue : Bool) :
     buildSSA (progressFixture hasValue) = .ok (progressOutput hasValue) := by
-  cases hasValue <;> with_unfolding_all rfl
+  refine loweredFixtureOutput_built _ (progressLowered hasValue) ?_
+  cases hasValue <;> kernel_rfl
 
 private theorem progressNoStep (hasValue : Bool) (next : State) :
     ¬ memSem.step (progressFixture hasValue) ((progressFixture hasValue).entryState (language := L)) next := by
@@ -418,9 +429,9 @@ private def loadedFixture (residual : Bool) : Mem :=
       ⟨⟨0⟩, #[⟨⟨0⟩, [], body, ret42, []⟩]⟩)]
     storage := [(mainFn, [(⟨0⟩, .materialized), (⟨1⟩, .materialized), (⟨2⟩, .virtual)])] }
 
-example : checkBuilt (loadedFixture false) = some (.ok ()) := by with_unfolding_all rfl
-example : checkBuilt (loadedFixture true) = some (.ok ()) := by with_unfolding_all rfl
-example : checkBuilt (residualInputWith 1 2 true) = some (.ok ()) := by with_unfolding_all rfl
+example : checkProduced (loadedFixture false) = some (.ok ()) := by kernel_rfl
+example : checkProduced (loadedFixture true) = some (.ok ()) := by kernel_rfl
+example : checkProduced (residualInputWith 1 2 true) = some (.ok ()) := by kernel_rfl
 
 private def wrongRead : Output → Output :=
   updateInstruction ⟨0⟩ 6 fun
@@ -428,17 +439,17 @@ private def wrongRead : Output → Output :=
       .addWithOverflow t dst flag (.value left) (.value left)
     | inst => inst
 
-example : checkBuilt (loadedFixture false) wrongRead =
+example : checkProduced (loadedFixture false) wrongRead =
     some (.error ⟨⟨``InstRenames.addWithOverflow, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 5⟩⟩) := by
-  with_unfolding_all rfl
+  kernel_rfl
 
 private def wrongClass : Output → Output :=
   updateInstruction ⟨0⟩ 1 fun
     | .op (.place _) op args checks addresses => .op (.reg ⟨0⟩) op args checks addresses
     | inst => inst
 
-example : checkBuilt destructureInput wrongClass =
-    some (.error ⟨⟨``DestRenames, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by with_unfolding_all rfl
+example : checkProduced destructureInput wrongClass =
+    some (.error ⟨⟨``DestRenames, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by kernel_rfl
 
 private def reusedDefinition : Output → Output :=
   updateInstruction ⟨0⟩ 1 fun
@@ -446,8 +457,8 @@ private def reusedDefinition : Output → Output :=
       .call callee (some ⟨ty, .reg ⟨reg.id - 1⟩⟩) args checks
     | inst => inst
 
-example : checkBuilt callFixture reusedDefinition =
-    some (.error ⟨⟨``Env.AvoidsDefs, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 2⟩⟩) := by with_unfolding_all rfl
+example : checkProduced callFixture reusedDefinition =
+    some (.error ⟨⟨``Env.AvoidsDefs, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 2⟩⟩) := by kernel_rfl
 
 private def wrongResultType : Output → Output :=
   updateInstruction ⟨0⟩ 0 fun
@@ -455,17 +466,17 @@ private def wrongResultType : Output → Output :=
       .call callee (some ⟨.scalar .bool, .reg ⟨reg.id⟩⟩) args checks
     | inst => inst
 
-example : checkBuilt callFixture wrongResultType =
-    some (.error ⟨⟨``CallDestRenames, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by with_unfolding_all rfl
+example : checkProduced callFixture wrongResultType =
+    some (.error ⟨⟨``CallDestRenames, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by kernel_rfl
 
 private def wrongCalleeResult (memory : Mem) : Mem :=
   { memory with signatures := AList.update memory.signatures helper fun signature =>
       { signature with result := some (.scalar .bool) } }
 
 -- Build with the original signature, then change only the callee declaration.
-example : checkBuilt callFixture (mutateMemory := wrongCalleeResult) =
+example : checkProduced callFixture (mutateMemory := wrongCalleeResult) =
     some (.error ⟨⟨``CallResultChecked, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩) := by
-  with_unfolding_all rfl
+  kernel_rfl
 
 /-- Both guards have the same lexical origin. Redirecting the second guard
 to the first trap preserves that origin and must still fail. -/
@@ -474,23 +485,16 @@ private def reusedTrap : Output → Output :=
     | .branch test yes no => { b with ending := .branch test { yes with target := ⟨1⟩ } no }
     | _ => b
 
-example : checkBuilt residualInput reusedTrap =
-    some (.error ⟨⟨``ResidualGuard, 1⟩, ⟨mainFn, ⟨1⟩, .trap⟩⟩) := by with_unfolding_all rfl
-
-example :
-    (checkRenaming residualInput (reusedTrap residualOutput) (producerWitness residualInput)).map (fun _ => ()) =
-      .error ⟨⟨``ResidualGuard, 1⟩, ⟨mainFn, ⟨1⟩, .trap⟩⟩ := by
-  with_unfolding_all rfl
+example : checkProduced residualInput reusedTrap =
+    some (.error ⟨⟨``ResidualGuard, 1⟩, ⟨mainFn, ⟨1⟩, .trap⟩⟩) := by kernel_rfl
 
 private def wrongTrapOrigin : Output → Output :=
   updateBlock ⟨3⟩ fun b => match b.ending with
     | .trap kind site => { b with ending := .trap kind { site with operation := ⟨99⟩ } }
     | _ => b
 
-example : checkBuilt residualInput wrongTrapOrigin =
-    some (.error ⟨⟨``ResidualGuard, 1⟩, ⟨mainFn, ⟨3⟩, .trap⟩⟩) := by with_unfolding_all rfl
+example : checkProduced residualInput wrongTrapOrigin =
+    some (.error ⟨⟨``ResidualGuard, 1⟩, ⟨mainFn, ⟨3⟩, .trap⟩⟩) := by kernel_rfl
 
-example : checkBuilt residualInput id 0 =
-    some (.error ⟨⟨``Concrete.Validation.Checker.tick, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 0⟩⟩) := by with_unfolding_all rfl
 
 end ConcreteChecks.SSARenaming

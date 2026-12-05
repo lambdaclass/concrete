@@ -1,3 +1,4 @@
+import Concrete.Memory.SSARenamingCheck.Incoming
 import Concrete.Memory.SSARenamingCheck.Segment
 import Concrete.Memory.SSARenamingCheck.Operands
 
@@ -26,22 +27,22 @@ private def checkParams (site : Occurrence) (env : CheckEnv slice) :
     CheckM (CheckedParams env params args)
   | [], [] => pure ⟨env, [], [], .nil⟩
   | ⟨ty, place, storage⟩ :: params, ⟨actual, read⟩ :: args => do
-    let same ← require ⟨``ParamsRename, 1⟩ site (actual = ty)
+    let same ← requireEq ⟨``ParamsRename, 1⟩ site actual ty
     let value := same.down ▸ read
     let tail ← checkParams site env params args
     match storageEq : storage with
     | .virtual =>
-      let whole ← require ⟨``ParamsRename, 2⟩ site (place.path = [])
-      let after := tail.after.insert place.root ⟨ty, value⟩
-      return ⟨after, tail.dests, tail.values, by
+      let whole ← requireEmpty ⟨``ParamsRename, 2⟩ site place.path
+      let after ← tail.after.insertMetered site place.root ⟨ty, value⟩
+      return ⟨after.val, tail.dests, tail.values, by
         have ht := same.down
         subst actual
         cases storageEq
         obtain ⟨root, path⟩ := place
         have hp : path = [] := whole.down
         subst path
-        change ParamsRename env.rho _ _ (tail.after.insert root ⟨ty, value⟩).rho _ _
-        rw [CheckEnv.rho_insert]
+        change ParamsRename env.rho _ _ after.val.rho _ _
+        rw [after.property, CheckEnv.rho_insert]
         exact .virtual tail.renamed⟩
     | .materialized =>
       return ⟨tail.after, ⟨ty, place⟩ :: tail.dests, ⟨ty, value⟩ :: tail.values, by
@@ -51,16 +52,6 @@ private def checkParams (site : Occurrence) (env : CheckEnv slice) :
         exact .materialized tail.renamed⟩
   | _, _ => reject ⟨``ParamsRename, 1⟩ site
 
-/-- Check the two columns of a transfer one element at a time. -/
-private def checkListEqual {α : Type} [DecidableEq α] (elementRule lengthRule : RuleId) (site : Occurrence) :
-    (expected actual : List α) → CheckM (PLift (expected = actual))
-  | [], [] => pure ⟨rfl⟩
-  | x :: xs, y :: ys => do
-    let head ← require elementRule site (x = y)
-    let tail ← checkListEqual elementRule lengthRule site xs ys
-    return ⟨by rw [head.down, tail.down]⟩
-  | _, _ => reject lengthRule site
-
 private def checkTransfer (site : Occurrence) (edgeSite : CFGSite) (dests : Destinations)
     (values : List (TypedRead slice)) (body : Body slice) :
     CheckM (PLift (body = transferOps edgeSite dests values)) := do
@@ -68,9 +59,9 @@ private def checkTransfer (site : Occurrence) (edgeSite : CFGSite) (dests : Dest
   match hd : dests, hb : body with
   | [], [] => pure ⟨by rw [hd, hb]; rfl⟩
   | _ :: _, [.synthetic actualSite (.transfer actualDests actualValues)] => do
-    let location ← require ⟨``transferOps, 1⟩ site (actualSite = edgeSite)
-    let places ← checkListEqual ⟨``transferOps, 2⟩ ⟨``transferOps, 4⟩ site dests actualDests
-    let reads ← checkListEqual ⟨``transferOps, 3⟩ ⟨``transferOps, 5⟩ site values actualValues
+    let location ← requireEq ⟨``transferOps, 1⟩ site actualSite edgeSite
+    let places ← requireColumnsEqual ⟨``transferOps, 2⟩ ⟨``transferOps, 4⟩ site dests actualDests
+    let reads ← requireColumnsEqual ⟨``transferOps, 3⟩ ⟨``transferOps, 5⟩ site values actualValues
     return ⟨by rw [hb, location.down, ← reads.down, ← places.down, hd]; rfl⟩
   | _, _ => reject ⟨``transferOps, 1⟩ site
 
@@ -78,37 +69,33 @@ private def checkSlots (site : Occurrence) (env : CheckEnv slice) :
     (slots : Slots) → (args : List (TypedRead slice)) → CheckM (PLift (SlotsRead env.rho slots args))
   | [], [] => pure ⟨.nil⟩
   | (root, ty) :: slots, arg :: args => do
-    tick site
-    let found ← require ⟨``SlotsRead, 1⟩ site (env.lookup root = some arg)
-    let typed ← require ⟨``SlotsRead, 2⟩ site (arg.1 = ty)
+    let binding ← meteredLookup site root env.bindings
+    let found ← requireEq ⟨``SlotsRead, 1⟩ site binding.val (some arg)
+    let typed ← requireEq ⟨``SlotsRead, 2⟩ site arg.1 ty
     let rest ← checkSlots site env slots args
     return ⟨by
       obtain ⟨actual, read⟩ := arg
       have same : actual = ty := typed.down
       subst actual
-      exact .cons found.down rest.down⟩
+      exact .cons (binding.property.symm.trans found.down) rest.down⟩
   | _, _ => reject ⟨``SlotsRead, 3⟩ site
 
-private def captureSlots (site : Occurrence) (env : CheckEnv slice) :
-    (roots : List PlaceId) → CheckM { slots : Slots // ∀ slot ∈ slots, slot.1 ∈ roots }
-  | [] => pure ⟨[], by simp⟩
-  | root :: roots => do
-    tick site
-    let remaining ← captureSlots site env roots
-    match env.lookup root with
-    | none => pure ⟨remaining.val, fun slot member => .tail _ (remaining.property slot member)⟩
-    | some value => pure ⟨(root, value.1) :: remaining.val, by
-        intro slot member
-        rcases List.mem_cons.mp member with rfl | tail
-        · exact .head _
-        · exact .tail _ (remaining.property slot tail)⟩
-
-private def graphBlock {α : Type} (site : Occurrence) (find : Option α) :
-    CheckM { value : α // find = some value } := do
-  tick site
-  match h : find with
-  | none => reject ⟨``Array.find?, 1⟩ site
-  | some value => pure ⟨value, h⟩
+private def captureSlots (site : Occurrence) (env : CheckEnv slice) (roots : List PlaceId) :
+    CheckM { slots : Slots // ∀ slot ∈ slots, slot.1 ∈ roots } := do
+  let slots ← meteredFilterMapWith site
+    (fun root => (AList.lookup env.bindings root).map fun value => (root, value.1))
+    (fun root => do
+      let binding ← meteredLookup site root env.bindings
+      return ⟨binding.val.map (fun value => (root, value.1)), by rw [binding.property]⟩) roots
+  return ⟨slots.val, by
+    intro slot member
+    rw [slots.property] at member
+    obtain ⟨root, inRoots, found⟩ := List.mem_filterMap.mp member
+    cases binding : AList.lookup env.bindings root with
+    | none => simp [binding] at found
+    | some value =>
+      have eq : (root, value.1) = slot := by simpa [binding] using found
+      exact eq ▸ inRoots⟩
 
 private structure CheckedHead (graph : EarlySSAGraph slice) (witness : CheckWitness slice)
     (source : BlockId) (edge : CFGEdge (TypedRead slice)) (slots : Slots) (env : CheckEnv slice) where
@@ -120,61 +107,86 @@ private structure CheckedHead (graph : EarlySSAGraph slice) (witness : CheckWitn
   entry : witness.toRenamingWitness.entryRho source = envFromSlots slots block.params
 
 private def checkHead (site : Occurrence) (graph : EarlySSAGraph slice)
-    (witness : CheckWitness slice) (source : BlockId) (edge : CFGEdge (TypedRead slice))
+    (blocks : BlockIndex graph.blocks) (witness : CheckWitness slice)
+    (witnessIndex : KeyIndex witness.entries) (source : BlockId) (edge : CFGEdge (TypedRead slice))
     (slots : Slots) (env : CheckEnv slice) : CheckM (CheckedHead graph witness source edge slots env) := do
-  let head ← graphBlock site (graph.blocks.find? (·.id == edge.target))
-  let row ← graphBlock site (AList.lookup witness.entries source)
-  let mapped ← require ⟨``CheckWitness.toRenamingWitness, 1⟩ site (row.val.1 = edge.target)
-  let types ← checkListEqual ⟨``SlotsRead, 4⟩ ⟨``SlotsRead, 5⟩ site (slots.map Prod.snd) (head.val.params.map Sigma.fst)
+  let rule : RuleId := ⟨``Array.find?, 1⟩
+  let head ← requireSome rule site (← blocks.find site edge.target)
+  let row ← requireSome rule site (← witnessIndex.find site source)
+  let mapped ← requireEq ⟨``CheckWitness.toRenamingWitness, 1⟩ site row.val.1 edge.target
+  let expected ← mapRows site Prod.snd slots
+  let actual ← mapRows site Sigma.fst head.val.params
+  let types ← requireColumnsEqual ⟨``SlotsRead, 4⟩ ⟨``SlotsRead, 5⟩ site expected.val actual.val
   let supplied ← checkSlots site env slots edge.arguments
-  let equal ← row.val.2.checkEqual site (CheckEnv.ofSlots slots head.val.params)
+  let bindings ← CheckEnv.ofSlotsMetered site slots head.val.params
+  let equal ← row.val.2.checkEqual site bindings.val
   return ⟨head.val, head.property, by
     simp [CheckWitness.toRenamingWitness, row.property, mapped.down],
-    types.down, supplied.down, by
-      simpa [CheckWitness.toRenamingWitness, row.property, CheckEnv.rho_ofSlots] using equal.down⟩
+    expected.property.symm.trans (types.down.trans actual.property), supplied.down, by
+      simpa [CheckWitness.toRenamingWitness, row.property, bindings.property, CheckEnv.rho_ofSlots] using equal.down⟩
 
 private abbrev SourceEdge (slice : Slice) := CFGEdge (Sigma (SourceRead slice))
 
-private def checkDistinct {α : Type} [DecidableEq α] (rule : RuleId) (site : Occurrence) :
-    (keys : List α) → CheckM (PLift keys.Nodup)
-  | [] => pure ⟨List.nodup_nil⟩
-  | key :: keys => do
-    let different ← requireAll (p := fun other => key ≠ other) rule site keys
-    let distinct ← checkDistinct rule site keys
-    return ⟨List.nodup_cons.mpr ⟨fun h => different.down key h rfl, distinct.down⟩⟩
+private def captureRoots (site : Occurrence) {graph : EarlyMemGraph slice} (edge : SourceEdge slice)
+    (live : { facts : Slots // facts = graph.incomingBindings (sliceLanguage slice).operands.isCopy edge.target }) :
+    CheckM { roots : List PlaceId // roots = EdgeCaptureRoots graph edge } := do
+  let reads ← meteredFlatMap site (fun (a : Sigma (SourceRead slice)) => a.2.bindingEvents)
+    (fun _ => pure ⟨_, rfl⟩) edge.arguments
+  let readRoots ← meteredFilterMap site (fun e => match e with | .read r _ => some r | _ => none) reads.val
+  let liveRoots ← mapRows site Prod.fst live.val
+  let combined ← meteredAppend site liveRoots.val readRoots.val
+  let roots ← meteredDedup site combined.val
+  return ⟨roots.val, by
+    rw [roots.property, combined.property, liveRoots.property, live.property,
+      readRoots.property, reads.property]
+    rfl⟩
 
-private def checkEdge (memory : EarlyMem slice profile) (site : Occurrence) (graph : EarlySSAGraph slice)
-    (witness : CheckWitness slice) (edgeSite : CFGSite) (argSite : Nat → CFGSite) (env : CheckEnv slice)
+private def checkEdge (memory : EarlyMem slice profile) (site : Occurrence)
+    (tables : FunctionTables memory site.fn) (graph : EarlySSAGraph slice)
+    {sourceGraph : EarlyMemGraph slice} (sourceAt : memory.graphAt site.fn = some sourceGraph)
+    (analysis : IncomingAnalysis sourceGraph) (sourceBlocks : BlockIndex sourceGraph.blocks)
+    (targetBlocks : BlockIndex graph.blocks)
+    (witness : CheckWitness slice) (witnessIndex : KeyIndex witness.entries) (edgeSite : CFGSite) (argSite : Nat → CFGSite) (env : CheckEnv slice)
     (source : SourceEdge slice) (target : CFGEdge (TypedRead slice)) :
     CheckM (PLift (EdgeRenames memory site.fn graph witness.toRenamingWitness
       edgeSite argSite env.rho source target)) := do
-  let sourceGraph ← graphBlock site (memory.graphAt site.fn)
-  let sourceTarget ← graphBlock site (sourceGraph.val.blocks.find? (·.id == source.target))
-  let glue ← graphBlock site (graph.blocks.find? (·.id == target.target))
-  let boundary ← require ⟨``EdgeRenames, 1⟩ site (glue.val.boundaryOrigins = [])
+  let rule : RuleId := ⟨``Array.find?, 1⟩
+  let sourceTarget ← requireSome rule site (← sourceBlocks.find site source.target)
+  let glue ← requireSome rule site (← targetBlocks.find site target.target)
+  let boundary ← requireEmpty ⟨``EdgeRenames, 1⟩ site glue.val.boundaryOrigins
   tick site
   match ending : glue.val.ending with
   | .jump outgoing => do
-    let headSlots := incomingSlots sourceGraph.val sourceTarget.val
-    let roots := EdgeCaptureRoots sourceGraph.val source
-    let captured ← captureSlots site env roots
+    let live ← analysis.atBlock site source.target
+    let headSlots ← checkIncomingSlots site sourceTarget.val.params live.val
+    let roots ← captureRoots site source live
+    let captured ← captureSlots site env roots.val
     let glueSlots := captured.val
-    let types ← checkListEqual ⟨``SlotsRead, 4⟩ ⟨``SlotsRead, 5⟩ site (glueSlots.map Prod.snd) (glue.val.params.map Sigma.fst)
+    let expected ← mapRows site Prod.snd glueSlots
+    let actual ← mapRows site Sigma.fst glue.val.params
+    let types ← requireColumnsEqual ⟨``SlotsRead, 4⟩ ⟨``SlotsRead, 5⟩ site expected.val actual.val
     let incoming ← checkSlots site env glueSlots target.arguments
-    let carried := CheckEnv.ofSlots glueSlots glue.val.params
-    let args ← checkOperands memory site argSite source.arguments 0 carried glue.val.body
+    let bindings ← CheckEnv.ofSlotsMetered site glueSlots glue.val.params
+    let carried := bindings.val
+    let args ← checkOperands memory site tables argSite source.arguments 0 carried glue.val.body
     let bound ← checkParams site args.envAfter sourceTarget.val.params args.values
     let transfer ← checkTransfer site edgeSite bound.dests bound.values args.remaining
-    let head ← checkHead site graph witness source.target outgoing headSlots bound.after
-    let uniqueGlue ← checkDistinct ⟨``EdgeRenames, 2⟩ site (glue.val.params.map (·.2.id))
-    let uniqueHead ← checkDistinct ⟨``EdgeRenames, 3⟩ site (head.block.params.map (·.2.id))
-    return ⟨⟨⟨sourceGraph.val, sourceTarget.val, glue.val, head.block, outgoing, carried.rho,
+    let head ← checkHead site graph targetBlocks witness witnessIndex source.target outgoing headSlots.val bound.after
+    let uniqueGlueIds ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) glue.val.params
+    let uniqueGlue ← checkDistinctIndexed ⟨``EdgeRenames, 2⟩ site uniqueGlueIds.val
+    let uniqueHeadIds ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) head.block.params
+    let uniqueHead ← checkDistinctIndexed ⟨``EdgeRenames, 3⟩ site uniqueHeadIds.val
+    return ⟨⟨⟨sourceGraph, sourceTarget.val, glue.val, head.block, outgoing, carried.rho,
       args.loads, args.values, args.envAfter.rho, bound.after.rho, bound.dests, bound.values,
-      glueSlots, headSlots, sourceGraph.property, sourceTarget.property, glue.property,
-      head.found, head.mapped, boundary.down, ending, types.down, head.types, incoming.down,
-      CheckEnv.rho_ofSlots .., args.static, args.renamed, bound.renamed,
+      glueSlots, headSlots.val, sourceAt, sourceTarget.property, glue.property,
+      head.found, head.mapped, boundary.down, ending, expected.property.symm.trans (types.down.trans actual.property), head.types, incoming.down,
+      (congrArg CheckEnv.rho bindings.property).trans (CheckEnv.rho_ofSlots ..), args.static, args.renamed, bound.renamed,
       args.consumed.trans (congrArg (List.append args.loads) transfer.down), head.supplied,
-      uniqueGlue.down, uniqueHead.down, head.entry, captured.property, rfl⟩⟩⟩
+      uniqueGlueIds.property ▸ uniqueGlue.down, uniqueHeadIds.property ▸ uniqueHead.down, head.entry,
+      fun slot member => roots.property ▸ captured.property slot member, by
+        have targetId : sourceTarget.val.id = source.target := eq_of_beq
+          (Array.find?_some (p := fun b : EarlyMemBlock slice => b.id == source.target) sourceTarget.property)
+        simp only [headSlots.property, live.property, incomingSlots, targetId]⟩⟩⟩
   | _ => reject ⟨``EdgeRenames, 1⟩ site
 
 private def checkTermFresh (site : Occurrence) (env : CheckEnv slice) :
@@ -184,37 +196,41 @@ private def checkTermFresh (site : Occurrence) (env : CheckEnv slice) :
     let checked ← checkFresh site env [] (op :: rest)
     return ⟨checked.property.2⟩
 
-private def checkEnding (memory : EarlyMem slice profile) (site : Occurrence) (source : BlockId)
+private def checkEnding (memory : EarlyMem slice profile) (site : Occurrence)
+    (tables : FunctionTables memory site.fn) (source : BlockId)
     (graph : EarlySSAGraph slice) (witness : CheckWitness slice) (env : CheckEnv slice)
+    {sourceGraph : EarlyMemGraph slice} (sourceAt : memory.graphAt site.fn = some sourceGraph)
+    (analysis : IncomingAnalysis sourceGraph) (sourceBlocks : BlockIndex sourceGraph.blocks)
+    (targetBlocks : BlockIndex graph.blocks) (witnessIndex : KeyIndex witness.entries)
     (suffix : Body slice) :
     (ending : MemoryTerm (EarlyLowering slice)) → (target : EarlySSATerm slice) →
     CheckM (PLift (TermRenames memory site.fn source graph witness.toRenamingWitness
       env.rho suffix ending target))
   | .jump src, .jump dst => do
-    let empty ← require ⟨``TermRenames, 1⟩ site (suffix = [])
-    let edge ← checkEdge memory site graph witness (.jumpEdge site.fn source src.target)
+    let empty ← requireEmpty ⟨``TermRenames, 1⟩ site suffix
+    let edge ← checkEdge memory site tables graph sourceAt analysis sourceBlocks targetBlocks witness witnessIndex (.jumpEdge site.fn source src.target)
       (fun i => .jumpArg site.fn source src.target i) env src dst
     return ⟨⟨empty.down, edge.down⟩⟩
   | .branch read yes no, .branch test yes' no' => do
     let fresh ← checkTermFresh site env suffix
-    let cond ← checkRead memory site (.branchCond site.fn source) env read suffix
-    let empty ← require ⟨``TermRenames, 1⟩ site (cond.remaining = [])
-    let same ← require ⟨``TermRenames, 2⟩ site (cond.value = test)
-    let onTrue ← checkEdge memory site graph witness (.branchYes site.fn source yes.target)
+    let cond ← checkRead memory site tables (.branchCond site.fn source) env read suffix
+    let empty ← requireEmpty ⟨``TermRenames, 1⟩ site cond.remaining
+    let same ← requireEq ⟨``TermRenames, 2⟩ site cond.value test
+    let onTrue ← checkEdge memory site tables graph sourceAt analysis sourceBlocks targetBlocks witness witnessIndex (.branchYes site.fn source yes.target)
       (fun i => .branchYesArg site.fn source yes.target i) cond.envAfter yes yes'
-    let onFalse ← checkEdge memory site graph witness (.branchNo site.fn source no.target)
+    let onFalse ← checkEdge memory site tables graph sourceAt analysis sourceBlocks targetBlocks witness witnessIndex (.branchNo site.fn source no.target)
       (fun i => .branchNoArg site.fn source no.target i) cond.envAfter no no'
     return ⟨⟨cond.envAfter.rho, fresh.down, cond.static, by
       have body := cond.consumed
       rw [empty.down, List.append_nil] at body
       simpa only [← body, same.down] using cond.renamed, onTrue.down, onFalse.down⟩⟩
-  | .ret none, .ret none => require ⟨``TermRenames, 1⟩ site (suffix = [])
+  | .ret none, .ret none => requireEmpty ⟨``TermRenames, 1⟩ site suffix
   | .ret (some ⟨ty, read⟩), .ret (some ⟨actual, value⟩) => do
     let fresh ← checkTermFresh site env suffix
-    let checked ← checkRead memory site (.returnVal site.fn source) env read suffix
-    let empty ← require ⟨``TermRenames, 1⟩ site (checked.remaining = [])
-    let type ← require ⟨``TermRenames, 2⟩ site (actual = ty)
-    let same ← require ⟨``TermRenames, 2⟩ site (checked.value = (type.down ▸ value))
+    let checked ← checkRead memory site tables (.returnVal site.fn source) env read suffix
+    let empty ← requireEmpty ⟨``TermRenames, 1⟩ site checked.remaining
+    let type ← requireEq ⟨``TermRenames, 2⟩ site actual ty
+    let same ← requireEq ⟨``TermRenames, 2⟩ site checked.value (type.down ▸ value)
     return ⟨⟨type.down, checked.envAfter.rho, fresh.down, checked.static, by
       have ht := type.down
       subst actual
@@ -222,23 +238,28 @@ private def checkEnding (memory : EarlyMem slice profile) (site : Occurrence) (s
       rw [empty.down, List.append_nil] at body
       simpa only [← body, same.down] using checked.renamed⟩⟩
   | .trap kind origin, .trap kind' origin' => do
-    let empty ← require ⟨``TermRenames, 1⟩ site (suffix = [])
+    let empty ← requireEmpty ⟨``TermRenames, 1⟩ site suffix
     let sameKind ← require ⟨``TermRenames, 3⟩ site (kind = kind')
-    let sameOrigin ← require ⟨``TermRenames, 3⟩ site (origin = origin')
+    let sameOrigin ← requireEq ⟨``TermRenames, 3⟩ site origin origin'
     return ⟨⟨empty.down, sameKind.down, sameOrigin.down⟩⟩
   | _, _ => reject ⟨``TermRenames, 4⟩ site
 
 /-- Consume precisely the body suffix reserved by the segment checker, in the
 stored block where the segment ended. A split changes that block and cursor. -/
-def checkTerminator (memory : EarlyMem slice profile) (fn : FnId) (source : BlockId)
-    (graph : EarlySSAGraph slice) (witness : CheckWitness slice) (exit : SegmentExit slice)
+def checkTerminator (memory : EarlyMem slice profile) (fn : FnId) (tables : FunctionTables memory fn) (source : BlockId)
+    (graph : EarlySSAGraph slice) {sourceGraph : EarlyMemGraph slice}
+    (sourceAt : memory.graphAt fn = some sourceGraph) (analysis : IncomingAnalysis sourceGraph)
+    (sourceBlocks : BlockIndex sourceGraph.blocks) (targetBlocks : BlockIndex graph.blocks)
+    (witness : CheckWitness slice) (witnessIndex : KeyIndex witness.entries) (exit : SegmentExit slice)
     (ending : MemoryTerm (EarlyLowering slice)) :
     CheckM (PLift (TermRenames memory fn source graph witness.toRenamingWitness
       exit.env.rho (exit.target.body.drop exit.offset) ending exit.target.ending)) := do
   let site : Occurrence := ⟨fn, exit.target.id, .instruction exit.offset⟩
   tick site
-  checkEnding memory site source graph witness exit.env (exit.target.body.drop exit.offset)
+  let suffix ← dropRows site exit.target.body exit.offset
+  let checked ← checkEnding memory site tables source graph witness exit.env sourceAt analysis sourceBlocks targetBlocks witnessIndex suffix.val
     ending exit.target.ending
+  return ⟨suffix.property ▸ checked.down⟩
 
 private theorem segmentEndBody
     {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile} {fn source index}
@@ -290,13 +311,14 @@ theorem _root_.Concrete.Memory.SSARenamingCheck.CheckedSegment.checkedBlock
   cases Option.some.inj (targetAt.symm.trans dstAt)
   exact checkedBlock_of_segment_and_term ⟨targetAt, headAt⟩ boundary renamed offset evidence ending
 
-private def checkPlaces (memory : EarlyMem slice profile) (site : Occurrence) :
+private def checkPlaces (memory : EarlyMem slice profile) (site : Occurrence)
+    (tables : FunctionTables memory site.fn) :
     (params : List (Sigma (MemoryPlace EarlyTy))) →
     CheckM (PLift (∀ slot ∈ params, PlaceChecked memory site.fn slot.2))
   | [] => pure ⟨fun _ h => nomatch h⟩
   | p :: ps => do
-    let here ← checkPlace memory site p.2
-    let rest ← checkPlaces memory site ps
+    let here ← checkPlace memory site tables p.2
+    let rest ← checkPlaces memory site tables ps
     return ⟨fun slot member => by
       rcases List.mem_cons.mp member with rfl | member
       · exact here.down
@@ -305,31 +327,38 @@ private def checkPlaces (memory : EarlyMem slice profile) (site : Occurrence) :
 /-- Check the stored function entry and the simultaneous parameter transfer
 before following the prologue's jump to the source entry's retained head. -/
 def checkEntry (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
-    (fn : FnId) (witness : CheckWitness slice) :
+    (fn : FnId) (tables : FunctionTables memory fn) {sourceGraph : EarlyMemGraph slice}
+    (sourceAt : memory.graphAt fn = some sourceGraph) (analysis : IncomingAnalysis sourceGraph)
+    {physical target} (targetAt : AList.lookup ssa.functions fn = some (physical, target))
+    (sourceBlocks : BlockIndex sourceGraph.blocks) (targetBlocks : BlockIndex target.blocks)
+    (witness : CheckWitness slice) (witnessIndex : KeyIndex witness.entries) :
     CheckM (PLift (EntryRenames memory ssa fn witness.toRenamingWitness)) := do
-  let site : Occurrence := ⟨fn, ⟨0⟩, .boundary 0⟩
-  let src ← graphBlock site (memory.graphAt fn)
-  let dst ← graphBlock site (AList.lookup ssa.functions fn)
-  let site : Occurrence := ⟨fn, dst.val.2.entry, .boundary 0⟩
-  let entry ← graphBlock site (src.val.blocks.find? (·.id == src.val.entry))
-  let prologue ← graphBlock site (dst.val.2.blocks.find? (·.id == dst.val.2.entry))
-  let places ← checkPlaces memory site entry.val.params
-  let distinct ← checkDistinct ⟨``EntryRenames, 1⟩ site (entry.val.params.map (·.2.logical.root))
-  let unique ← checkDistinct ⟨``EntryRenames, 3⟩ site (prologue.val.params.map (·.2.id))
-  let boundary ← require ⟨``EntryRenames, 2⟩ site (prologue.val.boundaryOrigins = [])
-  let bound ← checkParams site CheckEnv.empty entry.val.params (paramReads prologue.val.params)
+  let rule : RuleId := ⟨``Array.find?, 1⟩
+  let site : Occurrence := ⟨fn, target.entry, .boundary 0⟩
+  let entry ← requireSome rule site (← sourceBlocks.find site sourceGraph.entry)
+  let prologue ← requireSome rule site (← targetBlocks.find site target.entry)
+  let places ← checkPlaces memory site tables entry.val.params
+  let roots ← mapRows site (fun slot : Sigma (MemoryPlace EarlyTy) => slot.2.logical.root) entry.val.params
+  let distinct ← checkDistinctIndexed ⟨``EntryRenames, 1⟩ site roots.val
+  let uniqueIds ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) prologue.val.params
+  let unique ← checkDistinctIndexed ⟨``EntryRenames, 3⟩ site uniqueIds.val
+  let boundary ← requireEmpty ⟨``EntryRenames, 2⟩ site prologue.val.boundaryOrigins
+  let reads ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => (⟨p.1, .value p.2⟩ : TypedRead slice))
+    prologue.val.params
+  let bound ← checkParams site CheckEnv.empty entry.val.params reads.val
   let transfer ← checkTransfer site (.entryPrologue fn) bound.dests bound.values prologue.val.body
   tick site
   match ending : prologue.val.ending with
   | .jump edge =>
-    let slots := incomingSlots src.val entry.val
-    let head ← checkHead site dst.val.2 witness src.val.entry edge slots bound.after
-    let uniqueHead ← checkDistinct ⟨``EntryRenames, 4⟩ site (head.block.params.map (·.2.id))
-    return ⟨⟨dst.val.1, src.val, dst.val.2, entry.val, prologue.val, head.block, edge,
-      bound.after.rho, bound.dests, bound.values, slots, src.property, by
-        simpa only [Prod.eta] using dst.property,
-      entry.property, prologue.property, head.found, head.mapped, places.down, distinct.down,
-      unique.down, uniqueHead.down, bound.renamed, transfer.down, boundary.down, ending,
+    let incoming ← analysis.atBlock site sourceGraph.entry
+    let slots ← checkIncomingSlots site entry.val.params incoming.val
+    let head ← checkHead site target targetBlocks witness witnessIndex sourceGraph.entry edge slots.val bound.after
+    let uniqueHeadIds ← mapRows site (fun p : Sigma (SSAValue EarlyTy) => p.2.id) head.block.params
+    let uniqueHead ← checkDistinctIndexed ⟨``EntryRenames, 4⟩ site uniqueHeadIds.val
+    return ⟨⟨physical, sourceGraph, target, entry.val, prologue.val, head.block, edge,
+      bound.after.rho, bound.dests, bound.values, slots.val, sourceAt, targetAt,
+      entry.property, prologue.property, head.found, head.mapped, places.down, roots.property ▸ distinct.down,
+      uniqueIds.property ▸ unique.down, uniqueHeadIds.property ▸ uniqueHead.down, (show reads.val = paramReads prologue.val.params from reads.property) ▸ bound.renamed, transfer.down, boundary.down, ending,
       head.types, head.supplied, head.entry⟩⟩
   | _ => reject ⟨``EntryRenames, 2⟩ site
 
@@ -337,5 +366,7 @@ def checkEntry (memory : EarlyMem slice profile) (ssa : EarlySSA slice profile)
 uses to allocate retained block parameters. -/
 def buildWitness (graph : EarlyMemGraph slice) : CheckWitness slice :=
   CheckWitness.ofPlans (computeBlockPlans graph).1
+
+#guard_msgs (drop info) in #print axioms buildWitness.eq_1
 
 end Concrete.Memory.SSARenamingCheck.Terminal

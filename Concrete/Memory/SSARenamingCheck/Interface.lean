@@ -1,5 +1,5 @@
 import Concrete.Memory.SSARenaming
-import Concrete.Validation.Checker
+import Concrete.Memory.SSARenamingCheck.Work
 
 namespace Concrete.Memory.SSARenamingCheck
 
@@ -75,6 +75,43 @@ def lookupTyped (env : CheckEnv slice) (root : PlaceId) (ty : EarlyTy) :
     Option (SSARead EarlyTy (Lang slice).literal ty) :=
   ReferenceSSA.Register.lookupTyped env.rho root ty
 
+def eraseMetered (site : Occurrence) (env : CheckEnv slice) (root : PlaceId) :
+    CheckM { result : CheckEnv slice // result = env.erase root } := do
+  let rows ← meteredErase site root env.bindings
+  return ⟨⟨rows.val⟩, congrArg CheckEnv.mk rows.property⟩
+
+def insertMetered (site : Occurrence) (env : CheckEnv slice) (root : PlaceId)
+    (value : TypedRead slice) : CheckM { result : CheckEnv slice // result = env.insert root value } := do
+  tick site
+  let rows ← meteredErase site root env.bindings
+  return ⟨⟨(root, value) :: rows.val⟩, congrArg (fun tail => CheckEnv.mk (slice := slice) ((root, value) :: tail)) rows.property⟩
+
+def eraseWhenMetered (site : Occurrence) (env : CheckEnv slice) (root : PlaceId)
+    (erase : Bool) : CheckM { result : CheckEnv slice // result = if erase then env.erase root else env } := do
+  if h : erase then
+    let result ← env.eraseMetered site root
+    return ⟨result.val, by simpa [h] using result.property⟩
+  else return ⟨env, by simp [h]⟩
+
+def lookupTypedMetered (site : Occurrence) (env : CheckEnv slice) (root : PlaceId)
+    (ty : EarlyTy) : CheckM { result // result = env.lookupTyped root ty } := do
+  let row ← meteredLookup site root env.bindings
+  let read := fun (value : Option (TypedRead slice)) =>
+    match value with
+    | some ⟨actual, operand⟩ => if h : actual = ty then some (h ▸ operand) else none
+    | none => none
+  have observed : read row.val = env.lookupTyped root ty := congrArg read row.property
+  match found : row.val with
+  | none => return ⟨none, by rw [← observed, found]⟩
+  | some ⟨actual, operand⟩ =>
+    match ← meteredEq site actual ty with
+    | .isTrue same => return ⟨some (same ▸ operand), by
+        rw [← observed, found]
+        simp [read, same]⟩
+    | .isFalse different => return ⟨none, by
+        rw [← observed, found]
+        simp [read, different]⟩
+
 theorem lookupTyped_sound {env : CheckEnv slice} {root ty value}
     (found : env.lookupTyped root ty = some value) : env.rho root = some ⟨ty, value⟩ := by
   unfold lookupTyped ReferenceSSA.Register.lookupTyped at found
@@ -117,6 +154,16 @@ def ofSlots : List (PlaceId × EarlyTy) → List (Sigma (SSAValue EarlyTy)) → 
   | (root, _) :: slots, ⟨ty, reg⟩ :: params => (ofSlots slots params).insert root ⟨ty, .value reg⟩
   | _, _ => empty
 
+def ofSlotsMetered (site : Occurrence) :
+    (slots : List (PlaceId × EarlyTy)) → (params : List (Sigma (SSAValue EarlyTy))) →
+    CheckM { result : CheckEnv slice // result = ofSlots slots params }
+  | (root, _) :: slots, ⟨ty, reg⟩ :: params => do
+    let tail ← ofSlotsMetered site slots params
+    let inserted ← tail.val.insertMetered site root ⟨ty, .value reg⟩
+    return ⟨inserted.val, by rw [inserted.property, tail.property]; rfl⟩
+  | [], _ => pure ⟨empty, rfl⟩
+  | _ :: _, [] => pure ⟨empty, rfl⟩
+
 theorem rho_ofSlots (slots : List (PlaceId × EarlyTy)) (params : List (Sigma (SSAValue EarlyTy))) :
     (ofSlots (slice := slice) slots params).rho = envFromSlots slots params := by
   induction slots generalizing params with
@@ -149,37 +196,6 @@ still validates the witness against the stored function. -/
 def CheckWitness.ofPlans (plans : List (BlockPlan slice)) : CheckWitness slice :=
   ⟨plans.map fun plan => (plan.blockId, plan.blockId, CheckEnv.ofSlots plan.virtSlots plan.params)⟩
 
-structure CheckFailure where
-  rule : RuleId
-  site : Occurrence
-
-abbrev CheckM := StateT Nat (Except CheckFailure)
-
-def tick (site : Occurrence) : CheckM Unit :=
-  Validation.Checker.tick ⟨⟨``Validation.Checker.tick, 1⟩, site⟩
-
-def reject {α : Type} (rule : RuleId) (site : Occurrence) : CheckM α :=
-  throw ⟨rule, site⟩
-
-/-- Test a decidable obligation after spending its budget unit. The evidence
-is erased at runtime and is available directly to callers' soundness proofs. -/
-def require (rule : RuleId) (site : Occurrence) (p : Prop) [Decidable p] :
-    CheckM (PLift p) := do
-  tick site
-  if h : p then pure ⟨h⟩ else reject rule site
-
-def requireAll {α : Type} {p : α → Prop} (rule : RuleId) (site : Occurrence)
-    [∀ a, Decidable (p a)] :
-    (values : List α) → CheckM (PLift (∀ a ∈ values, p a))
-  | [] => pure ⟨fun _ member => nomatch member⟩
-  | a :: rest => do
-    let first ← require rule site (p a)
-    let tail ← requireAll rule site rest
-    return ⟨fun value member => by
-      rcases List.mem_cons.mp member with rfl | inTail
-      · exact first.down
-      · exact tail.down value inTail⟩
-
 instance {ty : EarlyTy} : DecidableEq (SSARead EarlyTy (Lang slice).literal ty) := fun a b =>
   match a, b with
   | .value r, .value s =>
@@ -194,21 +210,26 @@ private def CheckEnv.checkBindings (site : Occurrence) (left right : CheckEnv sl
     (keys : List PlaceId) → CheckM (PLift (∀ key ∈ keys, left.lookup key = right.lookup key))
   | [] => pure ⟨fun _ member => nomatch member⟩
   | key :: rest => do
-    tick site
-    tick site
-    let equal ← require ⟨``CheckEnv.rho_eq_of_comparison, 1⟩ site (left.lookup key = right.lookup key)
+    let lhs ← meteredLookup site key left.bindings
+    let rhs ← meteredLookup site key right.bindings
+    let equal ← requireEq ⟨``CheckEnv.rho_eq_of_comparison, 1⟩ site lhs.val rhs.val
     let tail ← checkBindings site left right rest
     return ⟨fun root member => by
       rcases List.mem_cons.mp member with rfl | inTail
-      · exact equal.down
+      · exact lhs.property.symm.trans (equal.down.trans rhs.property)
       · exact tail.down root inTail⟩
 
 /-- Compare visible bindings regardless of representation order. Charge both
 lookups and the comparison for each key, including missing bindings. -/
 def CheckEnv.checkEqual (site : Occurrence) (left right : CheckEnv slice) :
     CheckM (PLift (left.rho = right.rho)) := do
-  let checked ← left.checkBindings site right (left.comparisonKeys right)
-  return ⟨rho_eq_of_comparison checked.down⟩
+  let lhs ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) left.bindings
+  let rhs ← meteredMap site Prod.fst (fun _ => pure ⟨_, rfl⟩) right.bindings
+  let keys ← meteredAppend site rhs.val lhs.val
+  let checked ← left.checkBindings site right keys.val
+  return ⟨rho_eq_of_comparison (fun key member => checked.down key (by
+    rw [keys.property, lhs.property, rhs.property]
+    exact member))⟩
 
 /-- The target cursor is local to its stored block. The definition inventory
 is carried across splits, while the resume environment is bound to the

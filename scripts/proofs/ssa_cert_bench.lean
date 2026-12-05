@@ -2,6 +2,8 @@ import Lean
 import Concrete.Memory.ReferenceSSA
 import Concrete.Profile
 import Concrete.Memory.Lowering
+import ConcreteChecks.SSARenaming.Fixtures
+import ConcreteChecks.StageInterfaces.Memory.EntryReentrySource
 
 namespace Concrete.Validation.SSACertBench
 
@@ -67,10 +69,10 @@ private def chainFixture (length : Nat) : Option (EarlyMem slice0 benchProfile) 
   let (fn, locals, graph) ← memory.functions.head?
   let entry ← graph.blocks[0]?
   let last ← graph.blocks[1]?
-  let middle : List (EarlyMemBlock slice0) := (List.range length).map fun i =>
+  let middle : List (EarlyMemBlock slice0) := (List.range (length - 2)).map fun i =>
     ⟨⟨i + 1⟩, [], [], .jump ⟨⟨i + 2⟩, []⟩, []⟩
   return { memory with functions := [(fn, locals, { graph with
-    blocks := (entry :: middle ++ [{ last with id := ⟨length + 1⟩ }]).toArray })] }
+    blocks := (entry :: middle ++ [{ last with id := ⟨max 1 (length - 1)⟩ }]).toArray })] }
 
 private def benchInput (family : String) (functions diamonds width : Nat) : Option (EarlyMem slice0 benchProfile) :=
   if family == "cfg" then chainFixture diamonds else fixture functions diamonds width
@@ -78,27 +80,55 @@ private def benchInput (family : String) (functions diamonds width : Nat) : Opti
 def accepted (family : String) (functions diamonds width : Nat) : Bool :=
   ((benchInput family functions diamonds width).map fun memory => (buildSSA memory).isOk).getD false
 
-def bench (family : String) (functions diamonds width : Nat) (kernel : Bool) : Elab.Command.CommandElabM Unit := do
-  let some memory := benchInput family functions diamonds width
-    | throwError "could not construct {family} benchmark memory"
+private def measure {profile : Profile} (label : String) (memory : EarlyMem slice0 profile)
+    (produce : EarlyMem slice0 profile → Except StageFailure (EarlySSA slice0 profile))
+    (verdict : Expr) (kernel : Bool) : Elab.Command.CommandElabM Unit := do
   let start ← IO.monoNanosNow
-  let .ok ssa := buildSSA memory
-    | throwError "registered SSA producer refused {family}"
+  let .ok ssa := produce memory
+    | throwError "registered SSA producer refused {label}"
   let compiled ← IO.monoNanosNow
-  let .ok (_, remaining) := checkRenaming memory ssa (producerWitness memory)
-    | throwError "renaming checker refused {family}"
-  let spent := benchProfile.maxSSAWork - remaining
+  let .ok (_, remaining) := checkProducerRenaming memory ssa
+    | throwError "renaming checker refused {label}"
+  let checked ← IO.monoNanosNow
+  let spent := profile.maxSSAWork - remaining
   if !kernel then
-    IO.println s!"{family},{functions},{diamonds},{width},{spent},{compiled - start},"
+    IO.println s!"{label},{spent},{compiled - start},{checked - compiled},"
     return
-  let verdict := mkApp4 (mkConst ``accepted) (toExpr family) (toExpr functions) (toExpr diamonds) (toExpr width)
   let type := mkApp3 (mkConst ``Eq [.succ .zero]) (mkConst ``Bool) verdict (toExpr true)
   let value := mkApp2 (mkConst ``Eq.refl [.succ .zero]) (mkConst ``Bool) (toExpr true)
   let decl := Declaration.thmDecl {name := `benchCertificate, levelParams := [], type, value}
-  match (← getEnv).addDeclCore 0 100000 decl none with
-  | .error _ => throwError "Lean kernel refused benchmark certificate for {family}"
+  let env ← getEnv
+  let kernelStart ← IO.monoNanosNow
+  match env.addDeclCore 0 100000 decl none with
+  | .error _ => throwError "Lean kernel refused benchmark certificate for {label}"
   | .ok _ =>
     let finished ← IO.monoNanosNow
-    IO.println s!"{family},{functions},{diamonds},{width},{spent},{compiled - start},{finished - compiled}"
+    IO.println s!"{label},{spent},{compiled - start},{checked - compiled},{finished - kernelStart}"
+
+def bench (family : String) (functions diamonds width : Nat) (kernel : Bool) : Elab.Command.CommandElabM Unit := do
+  let some memory := benchInput family functions diamonds width
+    | throwError "could not construct {family} benchmark memory"
+  let verdict := mkApp4 (mkConst ``accepted) (toExpr family) (toExpr functions) (toExpr diamonds) (toExpr width)
+  let size := if family == "cfg" then max 2 diamonds else diamonds
+  measure s!"{family},{functions},{size},{width}" memory buildSSA verdict kernel
+
+open ConcreteChecks.SSARenaming StageInterfaceControls.EntryReentry in
+private def registeredInput (fixture : String) : Option (EarlyMem slice0 profile) :=
+  match fixture with
+  | "destructure" => some destructureInput
+  | "residual" => some residualInput
+  | "edge" => some edgeInput
+  | "entry-reentry" => some (workFixture profile.maxSSAWork)
+  | _ => none
+
+def registeredAccepted (fixture : String) : Bool :=
+  ((registeredInput fixture).map fun memory =>
+    (ConcreteChecks.SSARenaming.edge.run memory).isOk).getD false
+
+def benchRegistered (fixture : String) (kernel : Bool) : Elab.Command.CommandElabM Unit := do
+  let some memory := registeredInput fixture
+    | throwError "unknown registered fixture {fixture}"
+  measure s!"{fixture},,," memory ConcreteChecks.SSARenaming.edge.run
+    (mkApp (mkConst ``registeredAccepted) (toExpr fixture)) kernel
 
 end Concrete.Validation.SSACertBench

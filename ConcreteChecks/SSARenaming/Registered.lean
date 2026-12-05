@@ -1,3 +1,4 @@
+import ConcreteChecks.KernelRefl
 import Concrete.Memory.SSARenamingSim.Edge
 import Concrete.Memory.SSARenamingSim.Transfer
 import Concrete.Memory.SSARenamingSim.TransferCursor
@@ -13,10 +14,22 @@ namespace ConcreteChecks.SSARenaming
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Contracts (Steps)
 open Concrete.Memory.ReferenceSSA Concrete.Memory.SSARenaming
+open Concrete.Memory.SSARenamingCheck
 open StageInterfaceControls.EntryReentry (profile low L base origin u8 helper)
 
 set_option maxRecDepth 8000
 set_option maxHeartbeats 4000000
+
+/-- Produce the unmodified input through the registry, then validate the
+perturbed artifact with the same checker used by the registered producer. -/
+def checkProduced (memory : Mem) (mutate : Output → Output := id)
+    (editWitness : FnId → CheckWitness slice0 → CheckWitness slice0 := fun _ => id)
+    (mutateMemory : Mem → Mem := id) : Option (Except CheckFailure Unit) :=
+  match edge.run memory with
+  | .error _ => none
+  | .ok output =>
+    some ((checkRenaming (mutateMemory memory) (mutate output)
+      (fun fn => editWitness fn (producerWitness memory fn))).map (fun _ => ()))
 
 private theorem fixtureSuccess {m : Mem} {s : Output}
     (admitted : edge.inputInvariant m) (built : edge.run m = .ok s) : edge.success m s :=
@@ -125,10 +138,14 @@ private def consumeEmptyInput : Mem :=
       ⟨⟨0⟩, #[⟨⟨0⟩, [], body, ret42, []⟩]⟩)]
     storage := [(mainFn, [(⟨0⟩, .materialized), (⟨1⟩, .virtual)])] }
 
-private def consumeEmptyOutput : Output := (edge.run consumeEmptyInput).toOption.getD destructureOutput
+private theorem consumeEmptyLowered :
+    (Register.lowerFunctions consumeEmptyInput.storage consumeEmptyInput.functions).toOption.isSome = true := by
+  decide +kernel
 
-private theorem consumeEmptyBuilt : edge.run consumeEmptyInput = .ok consumeEmptyOutput := by
-  with_unfolding_all rfl
+private def consumeEmptyOutput : Output := loweredFixtureOutput consumeEmptyInput consumeEmptyLowered
+
+private theorem consumeEmptyBuilt : edge.run consumeEmptyInput = .ok consumeEmptyOutput :=
+  loweredFixtureOutput_built consumeEmptyInput consumeEmptyLowered (by decide +kernel)
 
 /-- The registered producer consumes a non-Copy register and defines a
 virtual result using the ordinary operation rule. -/
@@ -189,10 +206,14 @@ private def copyLoadInput : Mem :=
   {edgeInput with functions := [(mainFn, [(⟨0⟩, u8), (⟨1⟩, u8)],
     ⟨⟨0⟩, #[⟨⟨0⟩, [], body, ret42, []⟩]⟩)]}
 
-private def copyLoadOutput : Output := (buildSSA copyLoadInput).toOption.getD edgeOutput
+private theorem copyLoadLowered :
+    (Register.lowerFunctions copyLoadInput.storage copyLoadInput.functions).toOption.isSome = true := by
+  decide +kernel
 
-private theorem copyLoadBuilt : buildSSA copyLoadInput = .ok copyLoadOutput := by
-  with_unfolding_all rfl
+private def copyLoadOutput : Output := loweredFixtureOutput copyLoadInput copyLoadLowered
+
+private theorem copyLoadBuilt : buildSSA copyLoadInput = .ok copyLoadOutput :=
+  loweredFixtureOutput_built copyLoadInput copyLoadLowered (by decide +kernel)
 
 /-- Validate the two-step physical assignment against the actual checked
 load and assignment emitted by the reference producer. -/
@@ -314,10 +335,14 @@ private def copyOperationInput : Mem :=
   {edgeInput with functions := [(mainFn, [(⟨0⟩, u8), (⟨1⟩, u8)],
     ⟨⟨0⟩, #[⟨⟨0⟩, [], body, ret42, []⟩]⟩)]}
 
-private def copyOperationOutput : Output := (buildSSA copyOperationInput).toOption.getD edgeOutput
+private theorem copyOperationLowered :
+    (Register.lowerFunctions copyOperationInput.storage copyOperationInput.functions).toOption.isSome = true := by
+  decide +kernel
 
-private theorem copyOperationBuilt : buildSSA copyOperationInput = .ok copyOperationOutput := by
-  with_unfolding_all rfl
+private def copyOperationOutput : Output := loweredFixtureOutput copyOperationInput copyOperationLowered
+
+private theorem copyOperationBuilt : buildSSA copyOperationInput = .ok copyOperationOutput :=
+  loweredFixtureOutput_built copyOperationInput copyOperationLowered (by decide +kernel)
 
 theorem registeredCopyOperation :
     let view := copyOperationOutput.regView (language := sliceLanguage slice0)
@@ -505,8 +530,8 @@ private def dormantLinearInput : Mem :=
 /-- The dormant root is rejected by Copy-only promotion admission. -/
 theorem registeredDormantLinearRefusal :
     edge.run dormantLinearInput = .error promotionRefusal ∧
-    (buildSSAImage dormantLinearInput).isOk = true := by
-  with_unfolding_all exact ⟨rfl, rfl⟩
+    (buildSSAImage dormantLinearInput).isOk = true :=
+  ⟨by kernel_rfl, by kernel_rfl⟩
 
 private def revisitFrom : MemoryPlace EarlyTy emptyTy := ⟨⟨⟨0⟩, []⟩, .virtual⟩
 private def revisitOwner : MemoryPlace EarlyTy emptyTy := ⟨⟨⟨1⟩, []⟩, .virtual⟩
@@ -533,13 +558,17 @@ private def dormantRevisitInput : Mem :=
     storage := [(mainFn, [(⟨0⟩, .virtual), (⟨1⟩, .virtual), (⟨2⟩, .virtual)]), (helper, [(⟨0⟩, .virtual)])]
     mutableLocals := [(mainFn, [⟨2⟩]), (helper, [⟨0⟩])] }
 
-private def dormantRevisitOutput : Output := (buildSSAImage dormantRevisitInput).toOption.getD destructureOutput
+private theorem dormantRevisitLowered :
+    (Register.lowerFunctions dormantRevisitInput.storage dormantRevisitInput.functions).toOption.isSome = true := by
+  decide +kernel
+
+private def dormantRevisitOutput : Output := loweredFixtureOutput dormantRevisitInput dormantRevisitLowered
 
 theorem dormantRevisitRefused : edge.run dormantRevisitInput = .error promotionRefusal := by
   with_unfolding_all rfl
 
-private theorem dormantRevisitBuilt : buildSSAImage dormantRevisitInput = .ok dormantRevisitOutput := by
-  with_unfolding_all rfl
+private theorem dormantRevisitBuilt : buildSSAImage dormantRevisitInput = .ok dormantRevisitOutput :=
+  buildSSAImage_eq_candidate (except_eq_ok_get _ dormantRevisitLowered) (by decide +kernel)
 
 private def revisitRegister : SSAValue EarlyTy emptyTy := ⟨2⟩
 

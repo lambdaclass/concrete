@@ -1,3 +1,4 @@
+import ConcreteChecks.KernelRefl
 import ConcreteChecks.SSARenaming.Execution
 import Concrete.Memory.SSARenamingSim.CheckedAddCursor
 
@@ -39,7 +40,10 @@ theorem mixedOverflowAdmitted : edge.inputInvariant input := by
   with_unfolding_all exact (Concrete.Memory.checkHandoff_iff input).mp rfl
 
 theorem mixedOverflowBuilt : edge.run input = .ok output := by
-  with_unfolding_all rfl
+  have lowered : Register.lowerFunctions input.storage input.functions = .ok output.functions := by
+    kernel_rfl
+  have accepted : (buildSSA input).isOk = true := by decide +kernel
+  exact buildSSA_eq_candidate (memory := input) (functions := output.functions) lowered accepted
 
 /-- The reference producer preserves the materialized sum root and renumbers
 the virtual flag. Whole-frame metadata equality fails independently of the states. -/
@@ -378,7 +382,10 @@ theorem plantedProducer_breaksRenaming :
     buildWithoutSumLifetime input = .ok missingSumLifetime ∧
     ¬ StoredInstRenaming input missingSumLifetime mainFn ⟨0⟩ 0
       ⟨origin, .beginLifetime ⟨0⟩⟩ :=
-  ⟨by with_unfolding_all rfl, missingSumLifetime_breaksRenaming⟩
+  ⟨by
+    unfold buildWithoutSumLifetime
+    rw [mixedOverflowBuilt]
+    kernel_rfl, missingSumLifetime_breaksRenaming⟩
 
 #guard_msgs (drop info) in #print axioms mixedOverflowAdmitted
 #guard_msgs (drop info) in #print axioms mixedOverflowBuilt

@@ -1,3 +1,4 @@
+import ConcreteChecks.KernelRefl
 import Concrete.Memory.SSARenamingSteps
 import Concrete.Memory.ReferenceSSAValidation
 import ConcreteChecks.StageInterfaces.Memory.EntryReentry
@@ -120,36 +121,66 @@ def edgeOutput : Output :=
 private theorem registered {m : Mem} {s : Output} (run : edge.run m = .ok s) :
     s.WF (language := L) := buildSSA_wf run
 
+theorem registeredCandidate {m : Mem} {functions} {expected : Output}
+    (lowered : Register.lowerFunctions m.storage m.functions = .ok functions)
+    (candidate : Register.candidate m functions = expected)
+    (accepted : (edge.run m).isOk = true) :
+    edge.run m = .ok expected :=
+  candidate ▸ buildSSA_eq_candidate lowered accepted
+
+def loweredFixtureOutput (m : Mem)
+    (lowered : (Register.lowerFunctions m.storage m.functions).toOption.isSome = true) : Output :=
+  Register.candidate m ((Register.lowerFunctions m.storage m.functions).toOption.get lowered)
+
+theorem loweredFixtureOutput_built (m : Mem)
+    (lowered : (Register.lowerFunctions m.storage m.functions).toOption.isSome = true)
+    (accepted : (buildSSA m).isOk = true) :
+    buildSSA m = .ok (loweredFixtureOutput m lowered) :=
+  buildSSA_eq_candidate (except_eq_ok_get _ lowered) accepted
+
 theorem destructureBuilt :
     buildSSA destructureInput = .ok destructureOutput ∧ edge.outputInvariant destructureOutput := by
-  refine ⟨?_, registered (m := destructureInput) ?_⟩ <;> with_unfolding_all rfl
+  have built := registeredCandidate (m := destructureInput) (expected := destructureOutput)
+    (by with_unfolding_all rfl) (by kernel_rfl) (by decide +kernel)
+  exact ⟨built, registered built⟩
 
 theorem residualBuilt :
     buildSSA residualInput = .ok residualOutput ∧ edge.outputInvariant residualOutput := by
-  refine ⟨?_, registered (m := residualInput) ?_⟩ <;> with_unfolding_all rfl
+  have built := registeredCandidate (m := residualInput) (expected := residualOutput)
+    (by with_unfolding_all rfl) (by kernel_rfl) (by decide +kernel)
+  exact ⟨built, registered built⟩
 
 theorem edgeBuilt :
     buildSSA edgeInput = .ok edgeOutput ∧ edge.outputInvariant edgeOutput := by
-  refine ⟨?_, registered (m := edgeInput) ?_⟩ <;> with_unfolding_all rfl
+  have built := registeredCandidate (m := edgeInput) (expected := edgeOutput)
+    (by with_unfolding_all rfl) (by kernel_rfl) (by decide +kernel)
+  exact ⟨built, registered built⟩
 
 private def checkedEdgeOutput : Output :=
-  (edge.run edgeInput).toOption.get (by
-    change (buildSSA edgeInput).toOption.isSome = true
-    rw [edgeBuilt.1]
-    rfl)
+  edgeOutput
 
 private def boundaryOrigin : Origin :=
   { origin with operation := ⟨origin.operation.id + 1⟩ }
 
-private def boundaryInput : Mem :=
+private def withBoundaryOrigins (origins : List Origin) : Mem :=
   let functions := AList.map (fun (locals, graph) =>
     let blocks := graph.blocks.map fun block =>
-      if block.id = ⟨0⟩ then {block with boundaryOrigins := [boundaryOrigin]} else block
+      if block.id = ⟨0⟩ then {block with boundaryOrigins := origins} else block
     (locals, {graph with blocks})) edgeInput.functions
   {edgeInput with functions}
 
+private def boundaryInput : Mem := withBoundaryOrigins [boundaryOrigin]
+
+private def boundaryLowered := Register.lowerFunctions boundaryInput.storage boundaryInput.functions
+
+private theorem boundaryLoweredOk : boundaryLowered.toOption.isSome = true := by decide +kernel
+
 private def checkedBoundaryOutput : Output :=
-  (edge.run boundaryInput).toOption.get (by decide +kernel)
+  Register.candidate boundaryInput (boundaryLowered.toOption.get boundaryLoweredOk)
+
+theorem boundaryBuilt : edge.run boundaryInput = .ok checkedBoundaryOutput :=
+  buildSSA_eq_candidate (memory := boundaryInput)
+    (except_eq_ok_get boundaryLowered boundaryLoweredOk) (by decide +kernel)
 
 private def withoutOrigin (output : Output) : Output :=
   let functions := AList.map (fun (locals, graph) =>
@@ -157,6 +188,29 @@ private def withoutOrigin (output : Output) : Output :=
       if block.id = ⟨0⟩ then {block with boundaryOrigins := block.boundaryOrigins.drop 1} else block
     (locals, {graph with blocks})) output.functions
   {output with functions}
+
+private def indexedOriginsInput : Mem :=
+  withBoundaryOrigins ((List.range 9).map fun index =>
+    { boundaryOrigin with operation := ⟨boundaryOrigin.operation.id + index⟩ })
+
+private def indexedOriginsSite : Occurrence := ⟨mainFn, ⟨0⟩, .boundary 0⟩
+
+private def indexedOriginsVerdict (mutate : Output → Output) :
+    Option (Except Concrete.Memory.SSARenamingCheck.CheckFailure Unit) :=
+  match edge.run indexedOriginsInput with
+  | .error _ => none
+  | .ok output =>
+    let checked := Concrete.Memory.SSAStaticCheck.checkOriginsMetered indexedOriginsInput
+      (mutate output) indexedOriginsSite
+    some ((checked.run profile.maxSSAWork).map (fun _ => ()))
+
+/-- Exercise the large origin index through the registered output, then
+remove one origin and query the same preservation check. -/
+theorem indexedOriginControls :
+    indexedOriginsVerdict id = some (.ok ()) ∧
+    indexedOriginsVerdict withoutOrigin =
+      some (.error ⟨⟨``Concrete.Memory.SSAStaticCheck.checkOrigins, 1⟩, indexedOriginsSite⟩) :=
+  ⟨by kernel_rfl, by kernel_rfl⟩
 
 private def withRetypedLocal (output : Output) : Output :=
   let functions := AList.map (fun (locals, graph) =>
@@ -220,25 +274,6 @@ theorem residualSupported : residualInput.SSAResidualChecksSupported = true := r
 
 abbrev firstAddRho (withInit : Bool) : Rho EarlyTy low.literal :=
   if withInit then updateRho emptyRho ⟨0⟩ (some ⟨u8, .literal ⟨[7]⟩⟩) else emptyRho
-
--- The cross-pair control needs both guards to have the same destination
--- and continuation shape so it can exercise just the operand check.
-private theorem alteredGuardForControl :
-    InstRenames.ResidualAdd (residualInputWith 4 2) (residualOutputWith 4 2)
-      mainFn ⟨0⟩ 1 emptyRho emptyRho
-      ⟨origin, checkedAdd (virtualByte 0) (literalByte 4) (literalByte 2)⟩ [] .u8 (virtualByte 0)
-      ⟨0⟩ ⟨1⟩ (.literal ⟨[4]⟩) (.literal ⟨[2]⟩) (atInst 0 0) firstEdge firstNext ⟨2⟩ continuationRho := by
-  refine ⟨⟨_, _, _, _, .head _, .head _, rfl, rfl, rfl⟩,
-    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩,
-    rfl, ⟨rfl, ?_⟩, (by intro _ _ _ _ _ _ slot; cases slot; exact ⟨Nat.le_refl _, rfl⟩),
-    ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl, by decide⟩, (by intro _ _ _ impossible; cases impossible)⟩
-  refine ⟨[], residualGraphWith 4 2, (residualGraphWith 4 2).blocks[1]'(by simp [residualGraphWith]), 0, rfl, .head _, rfl,
-    .tail _ (.head _), rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩
-  · change ([⟨5⟩, ⟨0⟩, ⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩] : List BlockId).Nodup
-    decide
-  exact ⟨by decide, rfl, ⟨⟨1⟩, []⟩, (residualGraphWith 4 2).blocks[2]'(by simp [residualGraphWith]), rfl, rfl,
-    .tail _ (.tail _ (.head _)), rfl, rfl, rfl, rfl,
-    .tail _ (.tail _ (.tail _ (.head _))), rfl, by change (⟨2⟩ : BlockId) ≠ ⟨1⟩; decide, rfl, 0, rfl, rfl⟩
 
 private abbrev residualMemoryGraph : MemoryGraph low := (residualInput.functions[0]'(by decide)).2.2
 private abbrev residualMemoryBlock : MemoryBlock low := residualMemoryGraph.blocks[0]
@@ -379,7 +414,8 @@ theorem secondProducedRenaming :
 
 theorem initializedResidualBuilt :
     buildSSA (residualInputWith 255 2 true) = .ok (residualOutputWith 255 2 true) := by
-  with_unfolding_all rfl
+  exact registeredCandidate (m := residualInputWith 255 2 true) (expected := residualOutputWith 255 2 true)
+    (by with_unfolding_all rfl) (by kernel_rfl) (by decide +kernel)
 
 set_option maxHeartbeats 1200000 in
 theorem initializedTrapRenaming :
@@ -464,14 +500,31 @@ private abbrev wrongNext : SSABlock low := (residualGraphWith 4 2).blocks[3]
 private abbrev wrongSource : LocatedOp (MemoryInst low) :=
   ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩
 
-theorem wrongGuardBuilt : edge.run (residualInputWith 4 2) = .ok wrongOutput := by
-  with_unfolding_all rfl
+theorem wrongGuardBuilt : edge.run (residualInputWith 4 2) = .ok wrongOutput :=
+  registeredCandidate (by with_unfolding_all rfl) (by kernel_rfl) (by decide +kernel)
 
 open Concrete.Memory.SSARenamingCheck in
 theorem wrongGuardCheckerRefusal :
     (checkRenaming residualInput wrongOutput (producerWitness residualInput)).map (fun _ => ()) =
       .error ⟨⟨``InstRenames.addWithOverflow, 1⟩, ⟨mainFn, ⟨0⟩, .instruction 1⟩⟩ := by
   with_unfolding_all rfl
+
+private theorem alteredGuardForControl :
+    InstRenames.ResidualAdd (residualInputWith 4 2) (residualOutputWith 4 2)
+      mainFn ⟨0⟩ 1 emptyRho emptyRho
+      ⟨origin, checkedAdd (virtualByte 0) (literalByte 4) (literalByte 2)⟩ [] .u8 (virtualByte 0)
+      ⟨0⟩ ⟨1⟩ (.literal ⟨[4]⟩) (.literal ⟨[2]⟩) (atInst 0 0) firstEdge firstNext ⟨2⟩ continuationRho := by
+  refine ⟨⟨_, _, _, _, .head _, .head _, rfl, rfl, rfl⟩,
+    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩,
+    rfl, ⟨rfl, ?_⟩, (by intro _ _ _ _ _ _ slot; cases slot; exact ⟨Nat.le_refl _, rfl⟩),
+    ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl, by decide⟩, (by intro _ _ _ impossible; cases impossible)⟩
+  refine ⟨[], residualGraphWith 4 2, (residualGraphWith 4 2).blocks[1]'(by simp [residualGraphWith]), 0, rfl, .head _, rfl,
+    .tail _ (.head _), rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩
+  · change ([⟨5⟩, ⟨0⟩, ⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩] : List BlockId).Nodup
+    decide
+  exact ⟨by decide, rfl, ⟨⟨1⟩, []⟩, (residualGraphWith 4 2).blocks[2]'(by simp [residualGraphWith]), rfl, rfl,
+    .tail _ (.tail _ (.head _)), rfl, rfl, rfl, rfl,
+    .tail _ (.tail _ (.tail _ (.head _))), rfl, by change (⟨2⟩ : BlockId) ≠ ⟨1⟩; decide, rfl, 0, rfl, rfl⟩
 
 theorem wrongGuardStillHasPairShape :
     CheckedAddPair residualInput wrongOutput (atInst 0 1) (atInst 0 0) := by

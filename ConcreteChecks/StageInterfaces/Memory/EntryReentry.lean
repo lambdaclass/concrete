@@ -1,3 +1,4 @@
+import ConcreteChecks.KernelRefl
 import Concrete.Memory.ReferenceSSAValidation
 import Concrete.Validation.RegisterFormation
 import ConcreteChecks.StageInterfaces.Memory.EntryReentrySource
@@ -39,7 +40,12 @@ private def registerOutput : Interfaces.SSA low profile :=
 body head. Both the prologue and the backedge transfer parameters as a group. -/
 theorem register_entry_reentry :
     (registry referencePasses).buildSSA.run src = .ok registerOutput ∧ registerOutput.WF (language := L) := by
-  exact ⟨by with_unfolding_all rfl, (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel)⟩
+  have lowered : Register.lowerFunctions src.storage src.functions = .ok registerOutput.functions := by
+    kernel_rfl
+  have accepted : (buildSSA src).isOk = true := by decide +kernel
+  have produced := buildSSA_eq_candidate (memory := src)
+    (functions := registerOutput.functions) lowered accepted
+  exact ⟨produced, buildSSA_wf produced⟩
 
 private def withCallCheck (check : OperationCheck) : EarlyMem slice0 profile :=
   { src with functions := List.map (fun (fn, locals, graph) =>
@@ -68,7 +74,18 @@ theorem register_discharged_call_retained :
         (fun op => match op with
           | .located _ (.call _ _ _ checks) => decide (checks = [discharged])
           | _ => false) = true := by
-  with_unfolding_all exact ⟨_, rfl, rfl⟩
+  let output := (registry referencePasses).buildSSA.run (withCallCheck discharged)
+  let retained (ssa : Interfaces.SSA low profile) :=
+    (ssa.functions.flatMap (fun (_, _, graph) => graph.blocks.toList.flatMap Block.body)).any
+      (fun op => match op with
+        | .located _ (.call _ _ _ checks) => decide (checks = [discharged])
+        | _ => false)
+  have checked : (match output with | .ok ssa => retained ssa | .error _ => false) = true :=
+    by decide +kernel
+  generalize produced : output = verdict at checked
+  cases verdict with
+  | error => contradiction
+  | ok ssa => exact ⟨ssa, produced, checked⟩
 
 private def withDeadOperation (op : MemoryInst low) : EarlyMem slice0 profile :=
   let dead := { m1 with body := [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, op⟩] }

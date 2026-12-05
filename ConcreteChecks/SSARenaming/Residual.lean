@@ -1,3 +1,4 @@
+import ConcreteChecks.KernelRefl
 import ConcreteChecks.SSARenaming.Execution
 import Concrete.Memory.SSARenamingResidual
 
@@ -10,6 +11,17 @@ open StageInterfaceControls.EntryReentry (profile low L base origin u8)
 
 set_option maxRecDepth 8000
 set_option maxHeartbeats 4000000
+
+private def loweredOutput (m : Mem)
+    (lowered : (Register.lowerFunctions m.storage m.functions).toOption.isSome = true) : Output :=
+  Register.candidate m ((Register.lowerFunctions m.storage m.functions).toOption.get lowered)
+
+private theorem loweredOutputBuilt (m : Mem)
+    (lowered : (Register.lowerFunctions m.storage m.functions).toOption.isSome = true)
+    (accepted : (edge.run m).isOk = true) :
+    edge.run m = .ok (loweredOutput m lowered) :=
+  buildSSA_eq_candidate (memory := m)
+    (except_eq_ok_get (Register.lowerFunctions m.storage m.functions) lowered) accepted
 
 private def openVirtual (q : State) (r : Nat) : State :=
   {q with live := ⟨r⟩ :: q.live}
@@ -139,18 +151,24 @@ private theorem explicitOverflowState :
       (flag.2.2.2.1.trans (flagTarget.2.2.2.1.symm.trans
         (loadValue_advance (m := rView.metaView) qn (overflowSlot 1)).symm))
 
+private theorem explicitOverflowLowered : (Register.lowerFunctions explicitOverflowInput.storage
+    explicitOverflowInput.functions).toOption.isSome = true := by decide +kernel
+
+private def explicitOverflowOutput := loweredOutput explicitOverflowInput explicitOverflowLowered
+
 private theorem explicitOverflowRenaming :
     InstRenames (language := L) explicitOverflowInput mainFn ⟨0⟩ 2 emptyRho
       ⟨origin, .addWithOverflow .u8 (virtualByte 0) (overflowSlot 1) (literalByte 1) (literalByte 2)⟩
       [.located origin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))]
       [] (updateRho (updateRho emptyRho ⟨0⟩ (some ⟨u8, .value ⟨0⟩⟩)) ⟨1⟩
         (some ⟨.scalar .bool, .value ⟨1⟩⟩)) := by
-  let output := (edge.run explicitOverflowInput).toOption.getD residualOutput
+  let output := explicitOverflowOutput
   let sourceGraph := (explicitOverflowInput.functions[0]'(by decide)).2.2
   let source := sourceGraph.blocks[0]'(by decide)
   let graph := (output.functions[0]'(by with_unfolding_all decide)).2.2
   let head := graph.blocks[1]'(by with_unfolding_all decide)
-  have built : edge.run explicitOverflowInput = .ok output := by with_unfolding_all rfl
+  have built : edge.run explicitOverflowInput = .ok output :=
+    loweredOutputBuilt explicitOverflowInput explicitOverflowLowered (by decide +kernel)
   obtain ⟨checked⟩ := buildSSA_renaming (memory := explicitOverflowInput) (ssa := output) built
   have renamed := checked.program.renamingOf mainFn sourceGraph rfl source (.head _)
   rw [checked.witnessEq] at renamed
@@ -282,7 +300,9 @@ theorem residualTrueEdge :
       exact ⟨rfl, bool true, trapGuard, true, rfl, rfl, [], trapGuard, _, rfl, rfl, rfl, .nil _⟩
   obtain ⟨_, _, _, _, rename⟩ := initializedTrapRenaming
   have traced := rename.step trapState ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ add branch
-  refine ⟨?_, by with_unfolding_all rfl, trapSourceReachable, rfl, rfl, add, branch, ?_⟩
+  have built : edge.run trapInput = .ok trapOutput :=
+    registeredCandidate (by with_unfolding_all rfl) (by kernel_rfl) (by decide +kernel)
+  refine ⟨?_, built, trapSourceReachable, rfl, rfl, add, branch, ?_⟩
   · letI := L.typeDecidableEq
     exact (Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel)
   rcases traced.2.2 with ⟨trap, _, _, endpoint⟩ | ⟨_, step, _, _, _⟩
@@ -304,10 +324,10 @@ private def physicalTrapInput : Mem :=
     storage := [(mainFn, [(⟨0⟩, .materialized)])]
     layouts := [(mainFn, [(⟨0⟩, .scalar 1 1)])] }
 
-private def physicalTrapOutput : Output :=
-  match edge.run physicalTrapInput with
-  | .ok output => output
-  | .error _ => trapOutput
+private theorem physicalTrapLowered : (Register.lowerFunctions physicalTrapInput.storage
+    physicalTrapInput.functions).toOption.isSome = true := by decide +kernel
+
+private def physicalTrapOutput : Output := loweredOutput physicalTrapInput physicalTrapLowered
 
 private abbrev physicalTrapView := physicalTrapOutput.regView (language := L)
 
@@ -337,8 +357,9 @@ theorem residualMaterializedTrueEdge :
       physicalTrapInput.terminalObservation physicalTrapSource ∧
     physicalTrapEnd.bytes = physicalTrapTarget.bytes ∧
     ¬ (⟨0⟩ : PlaceId) ∈ physicalTrapEnd.initialized := by
-  refine ⟨?_, by with_unfolding_all rfl, ?_, ?_,
-    by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, by decide⟩
+  have built : edge.run physicalTrapInput = .ok physicalTrapOutput :=
+    loweredOutputBuilt physicalTrapInput physicalTrapLowered (by decide +kernel)
+  refine ⟨?_, built, ?_, ?_, by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, by decide⟩
   · letI := L.typeDecidableEq
     exact (Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel)
   · refine .cons (Memory.execution_step_iff.mpr ?_) (.nil _)
@@ -380,11 +401,13 @@ private def loadedTrapInput : Mem :=
     storage := [(mainFn, [(⟨0⟩, .materialized), (⟨1⟩, .materialized)])]
     layouts := [(mainFn, [(⟨0⟩, .scalar 1 1), (⟨1⟩, .scalar 1 1)])] }
 
-private def loadedTrapOutput : Output :=
-  (edge.run loadedTrapInput).toOption.getD trapOutput
+private theorem loadedTrapLowered : (Register.lowerFunctions loadedTrapInput.storage
+    loadedTrapInput.functions).toOption.isSome = true := by decide +kernel
 
-private theorem loadedTrapBuilt : edge.run loadedTrapInput = .ok loadedTrapOutput := by
-  with_unfolding_all rfl
+private def loadedTrapOutput : Output := loweredOutput loadedTrapInput loadedTrapLowered
+
+private theorem loadedTrapBuilt : buildSSA loadedTrapInput = .ok loadedTrapOutput :=
+  loweredOutputBuilt loadedTrapInput loadedTrapLowered (by decide +kernel)
 
 private abbrev loadedTrapView := loadedTrapOutput.regView (language := L)
 private def loadSite (idx : Nat) : CFGSite := .instOperand mainFn ⟨0⟩ 3 idx
@@ -550,10 +573,13 @@ private def mixedLoadedInput : Mem :=
         .ret (some ⟨u8, .copy (bytePlace 0)⟩), []⟩]⟩)]
     storage := [(mainFn, [(⟨0⟩, .materialized), (⟨1⟩, .materialized), (⟨2⟩, .virtual), (⟨3⟩, .virtual)])]}
 
-private def mixedLoadedOutput : Output := (edge.run mixedLoadedInput).toOption.getD trapOutput
+private theorem mixedLoadedLowered : (Register.lowerFunctions mixedLoadedInput.storage
+    mixedLoadedInput.functions).toOption.isSome = true := by decide +kernel
 
-private theorem mixedLoadedBuilt : edge.run mixedLoadedInput = .ok mixedLoadedOutput :=
-  by with_unfolding_all rfl
+private def mixedLoadedOutput : Output := loweredOutput mixedLoadedInput mixedLoadedLowered
+
+private theorem mixedLoadedBuilt : buildSSA mixedLoadedInput = .ok mixedLoadedOutput :=
+  loweredOutputBuilt mixedLoadedInput mixedLoadedLowered (by decide +kernel)
 
 private abbrev mixedLoadedView := mixedLoadedOutput.regView (language := L)
 private abbrev mixedLoadedGraph : MemoryGraph low := (mixedLoadedInput.functions[0]'(by decide)).2.2
@@ -809,6 +835,9 @@ theorem residualLoadedWithLiveVirtual :
   have sameValues := (Prod.mk.inj (Option.some.inj (sourceReads.symm.trans expectedReads))).1
   subst values
   obtain ⟨leftValue, leftLoaded, rest⟩ := Option.bind_eq_some_iff.mp replay
+  change (operandValue mixedLoadedView.metaView (SSA.baseOf (language := L) mixedLoadedOutput mainFn)
+    mixedAtAdd (.value (⟨0⟩ : SSAValue EarlyTy u8))).bind
+      (fun v => some [leftValue, v]) = some [byte 130, byte 129] at rest
   obtain ⟨rightValue, rightLoaded, valuesEq⟩ := Option.bind_eq_some_iff.mp rest
   change some [leftValue, rightValue] = some [byte 130, byte 129] at valuesEq
   obtain ⟨rfl, tailEq⟩ := List.cons.inj (Option.some.inj valuesEq)

@@ -89,27 +89,36 @@ inductive ResidualPlainAddView (slice : Slice) :
       (hRes : inst.HasResidualAdd) :
       ResidualPlainAddView slice inst
 
+def classifyPlainAdd {slice : Slice} {types ty}
+    (dst : MemoryPlace EarlyTy ty)
+    (op : (EarlyLowering slice).operation (.arithmetic (.plain .add)) types ty)
+    (args : Args (MemoryRead EarlyTy (EarlyLowering slice).literal) types)
+    (checks : List OperationCheck) (addresses : List (Sigma (MemoryPlace EarlyTy)))
+    (residual : { result : Bool // result = hasResidualOverflow checks }) :
+    ResidualPlainAddView slice (.op dst op args checks addresses) :=
+  if h : residual.val = true then
+    have hRes : ∃ c ∈ checks, c.disposition = .residual ∧ c.trap = .overflow :=
+      (hasResidualOverflow_eq_true_iff checks).mp (residual.property.symm.trans h)
+    match types, ty, dst, op, args with
+    | [.scalar (.int t1), .scalar (.int t2)], .scalar (.int t3), dst, op,
+        .cons lhs (.cons rhs .nil) =>
+      if h1 : t1 = t3 then
+        if h2 : t2 = t3 then
+          match t1, t2, h1, h2, op, lhs, rhs with
+          | _, _, rfl, rfl, op, lhs, rhs =>
+            .residual t3 dst lhs rhs op checks addresses hRes
+        else .malformed hRes
+      else .malformed hRes
+    | _, _, _, _, _ => .malformed hRes
+  else
+    .other (fun hRes => h (residual.property.trans ((hasResidualOverflow_eq_true_iff checks).mpr hRes)))
+
 /-- Classify a `MemoryInst` into a well-typed residual plain add, a non-residual
 instruction, or a malformed residual add. -/
 def classifyResidualAdd {slice : Slice} :
     (inst : MemoryInst (EarlyLowering slice)) → ResidualPlainAddView slice inst
   | @MemoryInst.op _ _ (.arithmetic (.plain .add)) types ty dst op args checks addresses =>
-    if h : hasResidualOverflow checks = true then
-      have hRes : ∃ c ∈ checks, c.disposition = .residual ∧ c.trap = .overflow :=
-        (hasResidualOverflow_eq_true_iff checks).mp h
-      match types, ty, dst, op, args with
-      | [.scalar (.int t1), .scalar (.int t2)], .scalar (.int t3), dst, op,
-          .cons lhs (.cons rhs .nil) =>
-        if h1 : t1 = t3 then
-          if h2 : t2 = t3 then
-            match t1, t2, h1, h2, op, lhs, rhs with
-            | _, _, rfl, rfl, op, lhs, rhs =>
-              .residual t3 dst lhs rhs op checks addresses hRes
-          else .malformed hRes
-        else .malformed hRes
-      | _, _, _, _, _ => .malformed hRes
-    else
-      .other (fun hRes => h ((hasResidualOverflow_eq_true_iff checks).mpr hRes))
+    classifyPlainAdd dst op args checks addresses ⟨_, rfl⟩
   | .bind .. => .other (by intro h; exact h)
   | .assign .. => .other (by intro h; exact h)
   | .op (opcode := .read) .. => .other (by intro h; exact h)
@@ -136,7 +145,7 @@ theorem classifyResidualAdd_plain {slice : Slice}
     classifyResidualAdd (.op dst op (.cons l (.cons r .nil)) checks addresses) =
       .residual t dst l r op checks addresses active := by
   have residual := (hasResidualOverflow_eq_true_iff checks).mpr active
-  unfold classifyResidualAdd
+  unfold classifyResidualAdd classifyPlainAdd
   dsimp only
   rw [dite_eq_left residual]
   cases t <;> with_unfolding_all rfl
@@ -148,7 +157,7 @@ def virtualParamsOf (params : List (Sigma (MemoryPlace EarlyTy))) :
     | .virtual => some (p.logical.root, ty)
     | .materialized => none
 
-private def mergeIncomingSlots (params live : List (PlaceId × EarlyTy)) : List (PlaceId × EarlyTy) :=
+def mergeIncomingSlots (params live : List (PlaceId × EarlyTy)) : List (PlaceId × EarlyTy) :=
   params ++ live.filter fun fact => !(params.any (·.1 == fact.1))
 
 /-- Inline the slot projection so planning shares the live-in analysis with the root list. -/

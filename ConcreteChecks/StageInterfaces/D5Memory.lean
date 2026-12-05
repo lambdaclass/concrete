@@ -1,4 +1,5 @@
-import Concrete.Memory.ReferenceSSA
+import ConcreteChecks.KernelRefl
+import Concrete.Memory.ReferenceSSAValidation
 import Concrete.Memory.Validate
 import Concrete.Memory.Controls
 import Concrete.SSA
@@ -524,7 +525,9 @@ theorem mutable_virtual_register_output :
     promotedRegisterReturn.WF (language := s0Lang) ∧
     promotedRegisterReturn.mutableLocals = mutableMemory.materializedMutableLocals ∧
     promotedRegisterReturn.origins = [orig, orig] := by
-  exact ⟨by with_unfolding_all rfl, (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel),
+  have built : Concrete.Memory.ReferenceSSA.buildSSA (slice := slice0) mutableMemory =
+      .ok promotedRegisterReturn := by kernel_rfl
+  exact ⟨built, Concrete.Memory.ReferenceSSA.buildSSA_wf built,
     by with_unfolding_all rfl, by with_unfolding_all rfl⟩
 
 private def nullaryAddMemory : M :=

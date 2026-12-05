@@ -57,10 +57,10 @@ private theorem lookupPlan_buildBlockPlansAux {g : EarlyMemGraph slice}
   | cons head tail ih =>
     have unique := List.nodup_cons.mp unique
     rcases List.mem_cons.mp member with rfl | mem
-    · exact ⟨next, by simp [lookupPlan, buildBlockPlansAux, id]⟩
+    · exact ⟨next, by simp [lookupPlan, buildBlockPlansAux, buildBlockPlansWith, id]⟩
     · have ne : head.id ≠ b.id := fun eq => unique.1 (eq ▸ List.mem_map.mpr ⟨b, mem, rfl⟩)
       obtain ⟨first, ran⟩ := ih unique.2 mem (makePlan g head next).2
-      exact ⟨first, by simpa [buildBlockPlansAux, lookupPlan, id, ne] using ran⟩
+      exact ⟨first, by simpa [buildBlockPlansAux, buildBlockPlansWith, lookupPlan, id, ne] using ran⟩
 
 /-- Local body construction, factored out of function-table totality. -/
 def RegularBodiesTotal (memory : EarlyMem slice profile) : Prop :=
@@ -83,7 +83,7 @@ private theorem lowerBlocks_total {memory : EarlyMem slice profile}
     obtain ⟨first, lookup⟩ := lookupPlan_buildBlockPlansAux (g := graph) nodes hb 0
     obtain ⟨seg, ran⟩ := bodies _ _ _ member b hb nr nb first
     obtain ⟨⟨bs, nr', nb'⟩, tail⟩ := ih (fun block h => stored block (.tail _ h)) seg.nextReg seg.nextBlock
-    simp only [lowerBlocks, show lookupPlan (computeBlockPlans graph).1 b.id = _ from lookup,
+    simp only [lowerBlocks, show lookupPlan (computeBlockPlans graph).1 b.id = _ from computeBlockPlans_eq graph ▸ lookup,
       ran, tail, bind, Except.bind, pure, Except.pure]
     exact ⟨_, rfl⟩
 

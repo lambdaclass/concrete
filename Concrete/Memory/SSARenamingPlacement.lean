@@ -10,21 +10,6 @@ variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
 def atPoint (q : (MemoryRegisters language profile)) (block : BlockId) (instruction : Nat) : (MemoryRegisters language profile) :=
   {q with block, instruction}
 
-private theorem registerClass_at {ssa : SSA lang profile} {fn locals graph}
-    (found : AList.lookup ssa.functions fn = some (locals, graph)) (root : PlaceId) :
-    (ssa.regView (language := language)).metaView.classAt fn root =
-      AList.lookup (AList.map (fun _ => StorageClass.materialized) locals ++
-        AList.map (fun _ => StorageClass.virtual) (registerDecls (graphBase locals graph) graph)) root := by
-  unfold Memory.classAt SSA.regView registerView
-  dsimp only
-  rw [List.map_map]
-  change ((AList.lookup (AList.map (fun (locals, graph) =>
-    AList.map (fun _ => StorageClass.materialized) locals ++
-      AList.map (fun _ => StorageClass.virtual) (registerDecls (graphBase locals graph) graph))
-    ssa.functions) fn).bind fun table => AList.lookup table root) = _
-  rw [AList.lookup_map, found]
-  rfl
-
 /-- A definition in a stored SSA function decodes to a virtual root.
 The register base places all such definitions beyond the physical locals. -/
 theorem registerClass_of_def {ssa : SSA lang profile} {fn locals graph}
@@ -54,13 +39,6 @@ theorem registerClass_of_def {ssa : SSA lang profile} {fn locals graph}
     List.mem_map_of_mem defined
   obtain ⟨_, registerType⟩ := AList.lookup_isSome_of_mem member
   rw [registerType]
-  rfl
-
-theorem registerClass_of_local {ssa : SSA lang profile} {fn locals graph}
-    (found : AList.lookup ssa.functions fn = some (locals, graph))
-    {root ty} (localType : AList.lookup locals root = some ty) :
-    (ssa.regView (language := language)).metaView.classAt fn root = some .materialized := by
-  rw [registerClass_at found, AList.lookup_append, AList.lookup_map, localType]
   rfl
 
 /-- Every virtual root of the register view is a decoded stored definition. -/
@@ -107,12 +85,6 @@ theorem registerType_at {ssa : SSA lang profile} {fn locals graph}
     ssa.functions) fn).bind fun (locals, _) => AList.lookup locals root) = _
   rw [AList.lookup_map, found]
   rfl
-
-theorem registerType_of_local {ssa : SSA lang profile} {fn locals graph}
-    (found : AList.lookup ssa.functions fn = some (locals, graph))
-    {root ty} (localType : AList.lookup locals root = some ty) :
-    (ssa.regView (language := language)).metaView.rootType fn root = some ty :=
-  (registerType_at found root).trans (AList.lookup_append_some localType)
 
 open ReferenceSSA ReferenceSSA.Register in
 theorem buildSSA_destructureRenaming {slice : Slice}
