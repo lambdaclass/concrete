@@ -217,8 +217,10 @@ For ISS-0145, the sealed `Concrete/Interfaces/Pipeline.lean` defines
 Memory-to-SSA input invariant. Early MIR and Memory producers establish
 the conjunct from their scalar classification. The SSA entry point uses
 the same executable check as `checkPromotion` and reports a program
-validation failure for a non-Copy virtual root. Materialized destinations
-can still use non-Copy registers as temporary operands and parameters.
+validation failure for a non-Copy virtual root. The guard also applies to raw
+registered runs. ISS-0147 tracks metering the guard under `Profile.maxSSAWork`.
+Materialized destinations can still use non-Copy registers as temporary
+operands and parameters.
 [Promotion judgment](../../Concrete/Interfaces/Pipeline.lean#L493) · [Executable admission](../../Concrete/Memory.lean#L294)
 
 Step 2 seals the `buildSSA` resource refusal clause. It requires
@@ -461,7 +463,26 @@ in the pass bundle and take SSA validation as a premise.
 `ReferenceSSA.buildSSA_validated` proves that premise for registry bundles
 wired to the reference SSA producer. The checked and unchecked composition
 corollaries wire in that producer and discharge SSA validation directly.
+`ssaRenaming_refines` and `buildSSA_validated` are indexed by `sliceLanguage slice`
+and require the registered `Memory.HandoffWF` on successful runs.
+Slice 0 uses Copy-only virtual roots (ISS-0145).
 [Registered SSA validation](../../Concrete/Memory/ReferenceSSAStage.lean)
+
+`ReferenceSSA.lowerMemory_buildSSA_refines` composes the registered MIR → Memory
+and Memory → SSA results when the lowered Memory goes directly into SSA
+construction. Its inputs are a validated MIR → Memory edge, MIR handoff
+well-formedness, the two successful runs, and wiring of the SSA edge to the
+reference producer. The `lowerMemory_buildSSA_refines_production` corollary
+derives the edge validation from the production MIR lowerer. The runtime resource obligation is
+`ReferenceSSA.NoMemoryResourceExhaustion memory`, which excludes
+`Memory.Execution.observes memory .resourceExhausted` for the exact lowered
+Memory program. The adapter derives the Memory handoff invariant from the
+validated lowering.
+
+| Slice 0 edge | Registered behavioral refinement | Remaining composition obligation |
+| --- | --- | --- |
+| Source → Core | `Concrete.registeredSlice0Frontend_refines` | Use `behaviorTrans` to compose the frontend theorem with the registered pipeline (R-0747). |
+| MIR → Memory → SSA | `ReferenceSSA.lowerMemory_buildSSA_refines` | Discharge `ReferenceSSA.NoMemoryResourceExhaustion memory` for the exact lowered program when composing the complete chain. |
 
 The trusted base for the frozen interfaces contains the following obligations.
 

@@ -151,4 +151,52 @@ theorem destructureRun :
   exact .next step₀.1 step₀.2 (.next step₁.1 step₁.2 (.next step₂.1 step₂.2
     (.next step₃.1 step₃.2 (.next step₄.1 step₄.2 (.finish (SSA.execution_result_iff.mpr (by with_unfolding_all rfl)))))))
 
+private theorem sourceSplit : ∀ n mode, destructureInput.StepOutcome (language := L) dBuilt n mode ↔ mode = false ∧ n = dSplit := by
+  intro n mode
+  refine (memoryInstructionOutcome (memory := destructureInput) (p := dBuilt) (n := n) (mode := mode)
+    (inst := ⟨origin, .destructure emptyPlace []⟩) rfl rfl).trans ?_
+  change destructureInput.InstructionStep dBuilt n false (.destructure emptyPlace []) mode ↔ _
+  constructor
+  · rintro ⟨value, read, fields, stored, hread, _, hfields, hwrite, rfl⟩
+    change some (dValue, dMoved) = some (value, read) at hread
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hread)
+    change some [] = some fields at hfields
+    cases Option.some.inj hfields
+    have h := Memory.ParamOutcome.empty hwrite
+    exact ⟨h.2, congrArg MemoryRegisters.advance h.1⟩
+  · rintro ⟨rfl, rfl⟩
+    exact ⟨dValue, dMoved, [], dMoved, rfl, ⟨.nil, [], rfl, nofun, nofun⟩, rfl, .nil _, rfl⟩
+
+private theorem dSourceRun : ClosedRun memSem destructureInput
+    (destructureInput.entryState (language := L)) dEnd (returned 42) := by
+  have initial : destructureInput.entryState (language := L) = dHead := by with_unfolding_all rfl
+  rw [initial]
+  have begun : destructureInput.InstructionStep (language := L) dHead dOpen false (.beginLifetime ⟨0⟩) false :=
+    ⟨{dHead with live := [⟨0⟩]}, ⟨by decide, .inr ⟨rfl, .scalar 0 1, rfl, .inl ⟨rfl, rfl⟩⟩⟩, rfl⟩
+  have constructed : destructureInput.InstructionStep (language := L) dOpen dBuilt false
+      (.op (opcode := .named ⟨"constructEmpty"⟩) (types := []) emptyPlace () .nil [] []) false :=
+    ⟨[], dOpen, [], dValue, [], Memory.operationStore dOpen false, dStored,
+      rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, dWrite, rfl⟩
+  have ended : destructureInput.InstructionStep (language := L) dSplit dEnd false (.endLifetime ⟨0⟩) false := by
+    have atTarget := by with_unfolding_all exact viewOutcome (rv := dView) (q := dSplit) (n := dEnd) (mode := false) rfl rfl
+    exact atTarget.mp ((dFinishLifetime dEnd false).mpr ⟨rfl, rfl⟩)
+  obtain ⟨s₀, u₀⟩ := closedZeroOrVirtualBegin (memory := destructureInput) (q := dHead) (root := ⟨0⟩) (origin := origin)
+    rfl rfl rfl rfl (fun layout lookup => by
+      have eq : some (.scalar 0 1 : Layout) = some layout := lookup
+      cases Option.some.inj eq
+      rfl) begun
+  obtain ⟨s₁, u₁⟩ := closedOrdinaryOperation (memory := destructureInput) (origin := origin)
+    rfl rfl rfl rfl constructed
+  obtain ⟨s₂, u₂⟩ := closedMemoryTick rfl rfl sourceSplit
+  obtain ⟨s₃, u₃⟩ := closedLifetimeEnd (memory := destructureInput) (origin := origin)
+    rfl rfl rfl rfl (fun _ _ _ _ => rfl) ended
+  exact .next s₀ u₀ (.next s₁ u₁ (.next s₂ u₂ (.next s₃ u₃
+    (.finish (Memory.execution_result_iff.mpr (by with_unfolding_all rfl))))))
+
+theorem destructureSourceRun :
+    ProgramSafe memSem destructureInput ∧ memSem.observes destructureInput (returned 42) := by
+  obtain ⟨path, result⟩ := dSourceRun.steps
+  exact ⟨dSourceRun.safe (fun _ => Memory.execution_initial_iff.mp),
+    ⟨dEnd, ⟨_, Memory.execution_initial_iff.mpr rfl, path⟩, result⟩⟩
+
 end ConcreteChecks.SSARenaming

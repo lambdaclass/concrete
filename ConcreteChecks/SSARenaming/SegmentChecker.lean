@@ -8,6 +8,71 @@ import Concrete.Memory.SSARenamingSim.ControlCursor
 namespace ConcreteChecks.SSARenaming
 
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete.Memory.SSARenaming Concrete.Memory
+open Concrete.Contracts (Steps)
+open SSARenamingCheck ReferenceSSA
+
+def restoredCaller {language : CoreLanguage} {profile : Profile}
+    (state : MemoryRegisters language profile) : MemoryRegisters language profile :=
+  {state.advance with resourceExhausted := false}
+
+/-- A callee which returns immediately without a value restores the saved
+caller and performs the empty destination transfer. -/
+theorem StackedInstructionPoint.immediateVoidReturn {slice : Slice} {profile : Profile}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {callee calleeLocals calleeGraph witness sourceBlock before calleeEnv suffix targetBlock}
+    {p q : MemoryRegisters (sliceLanguage slice) profile}
+    (point : StackedInstructionPoint source ssa (continuation := continuation) before p q)
+    (function : AList.lookup ssa.functions callee = some (calleeLocals, calleeGraph))
+    (found : calleeGraph.blocks.find? (·.id == targetBlock.id) = some targetBlock)
+    (body : targetBlock.body = [])
+    (term : TermRenames source callee sourceBlock calleeGraph witness
+      calleeEnv suffix (.ret none) targetBlock.ending) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    source.Return none (enterCallee p callee sourceBlock none) (restoredCaller p) false ∧
+    view.StepOutcome (enterCallee q callee targetBlock.id none) (restoredCaller q) false ∧
+    StackedInstructionPoint source ssa (continuation := continuation) before (restoredCaller p) (restoredCaller q) := by
+  let view := ssa.regView (language := sliceLanguage slice)
+  let entered := enterCallee q callee targetBlock.id none
+  have returnEmpty : ∀ state : MemoryRegisters (sliceLanguage slice) profile,
+      ∀ target : ReferenceSSA.EarlyMem slice profile, ∀ (entryId : BlockId),
+      target.Return none (enterCallee state callee entryId none) (restoredCaller state) false := by
+    intro state target entryId
+    refine ⟨_, _, [], _, _, rfl, rfl, .nil _, rfl, ?_⟩
+    exact .nil _
+  have advanced := point.active.advanceSource.advanceTarget
+  have resumed := advanced.resume (endedP := p) (endedQ := q) (src := none) (dst := none)
+    point.active.sharedBytes point.active.sharedIdentity.1 point.active.sharedIdentity.2
+    point.active.targetOwnershipBounded
+  refine ⟨returnEmpty p source sourceBlock, ?_, ⟨resumed, point.coverage, point.declared, point.handoff, point.callers⟩⟩
+  have ending : targetBlock.ending = .ret none := by
+    cases h : targetBlock.ending with
+    | ret value =>
+      cases value with
+      | none => rfl
+      | some value =>
+        rw [h] at term
+        exact False.elim term
+    | jump _ | branch _ _ _ | trap _ _ | invalid =>
+      rw [h] at term
+      exact False.elim term
+  have fetched := registerBlock (ssa := ssa) (q := entered) function found
+  have emptyBody : view.bodyAt entered.frame entered.block = some [] :=
+    fetched.1.trans (congrArg (fun ops => some (ops.map (decodeRegOp
+      (language := sliceLanguage slice) (graphBase (language := sliceLanguage slice) calleeLocals calleeGraph)))) body)
+  apply (viewOutcome emptyBody fetched.2).mpr
+  refine ⟨rfl, ?_⟩
+  change view.metaView.ControlStep entered (restoredCaller q) (lowerSSATerm
+    (graphBase (language := sliceLanguage slice) calleeLocals calleeGraph) targetBlock.ending) false
+  rw [ending]
+  exact returnEmpty q view.metaView targetBlock.id
+
+end ConcreteChecks.SSARenaming
+
+namespace ConcreteChecks.SSARenaming
+
+open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Contracts (Steps)
 open Concrete.Memory.ReferenceSSA Concrete.Memory.ReferenceSSA.Register
 open Concrete.Memory.SSARenaming Concrete.Memory.SSARenamingCheck
@@ -42,7 +107,7 @@ private def zeroFuelSegment : Option (Except CheckFailure Unit) := do
       ⟨[], .nil⟩).run' 0).map (fun _ => ())
   (setup.run' 50000).toOption
 
--- The metered segment checker charges the block boundary before reading its witness index.
+-- Zero fuel refuses at the segment boundary site.
 example : zeroFuelSegment =
     some (.error ⟨⟨``Concrete.Validation.Checker.tick, 1⟩, ⟨mainFn, ⟨0⟩, .boundary 0⟩⟩) := by
   kernel_rfl
@@ -242,7 +307,7 @@ theorem registeredImmediateVoidReturn :
     have found : graph.blocks.find? (·.id == head.id) = some head := by
       rw [← mapped] at headFound
       simpa using headFound
-    exact ⟨head, fun _ _ _ point => point.immediateVoidReturn lookup found body term⟩
+    exact ⟨head, fun _ _ _ point => StackedInstructionPoint.immediateVoidReturn point lookup found body term⟩
 
 private def progressBlock (hasValue : Bool) : EarlyMemBlock slice0 :=
   ⟨⟨0⟩, [], [], .ret (if hasValue then some ⟨u8, literalByte 42⟩ else none), []⟩
