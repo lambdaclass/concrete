@@ -4696,14 +4696,6 @@ Concrete.Memory.SSARenaming.StackedInstructionPoint.handoff	Quot.sound propext
 Concrete.Memory.SSARenaming.StackedInstructionPoint.immediateVoidReturn	Quot.sound propext
 Concrete.Memory.SSARenaming.StackedInstructionPoint.skipVirtualBegin	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.StackedInstructionPoint.skipVirtualEnd	Classical.choice Quot.sound propext
-Concrete.Memory.SSARenaming.StoredInstRenaming.beginStep	Classical.choice Quot.sound propext
-Concrete.Memory.SSARenaming.StoredInstRenaming.callParts	Quot.sound propext
-Concrete.Memory.SSARenaming.StoredInstRenaming.checkedPartsAt	Quot.sound propext
-Concrete.Memory.SSARenaming.StoredInstRenaming.destructure	Classical.choice Quot.sound propext
-Concrete.Memory.SSARenaming.StoredInstRenaming.endStep	Classical.choice Quot.sound propext
-Concrete.Memory.SSARenaming.StoredInstRenaming.enterParameterizedCall	Classical.choice Quot.sound propext
-Concrete.Memory.SSARenaming.StoredInstRenaming.operation	Classical.choice Quot.sound propext
-Concrete.Memory.SSARenaming.StoredInstRenaming.operationParts	Quot.sound propext
 Concrete.Memory.SSARenaming.StoredLoadInterval.atLoad	Quot.sound propext
 Concrete.Memory.SSARenaming.StoredLoadInterval.consumeOperands	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.StoredLoadInterval.coverageAfterOperands	Classical.choice Quot.sound propext

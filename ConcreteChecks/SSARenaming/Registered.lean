@@ -41,84 +41,72 @@ theorem destructureSuccess : edge.inputInvariant destructureInput ∧
   ⟨destructureAdmitted, destructureBuilt.1, destructureBuilt.2,
     fixtureSuccess destructureAdmitted destructureBuilt.1⟩
 
-/-- The registered zero-sized materialized lifetime start uses the
-instruction and target location recovered by the checker. -/
+/-- Reflect the allocated lifetime at the checked segment cursor. -/
 theorem destructureMaterializedBegin :
-    let view := destructureOutput.regView (language := sliceLanguage slice0)
-    let base := SSA.baseOf (language := sliceLanguage slice0) destructureOutput mainFn
-    ∃ before targetBlock start, ∀ p q next,
-      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
-      InstructionPoint destructureInput view.metaView base before p q →
-      destructureInput.InstructionStep p next false (.beginLifetime ⟨0⟩) false →
-      ∃ qNext, view.StepOutcome q qNext false ∧
-        InstructionPoint destructureInput view.metaView base before next qNext := by
-  let graph := (destructureInput.functions[0]'(by decide)).2.2
-  let block := graph.blocks[0]'(by decide)
-  have evidence := buildSSA_instruction destructureBuilt.1 (fn := mainFn)
-    (graph := graph) (block := block) (idx := 0) (inst := ⟨origin, .beginLifetime ⟨0⟩⟩)
-    rfl (.head _) rfl
-  cases evidence.2 with
-  | ordinary stored =>
-    obtain ⟨before, targetBlock, start, simulate⟩ := stored.beginStep evidence.1
-    refine ⟨before, targetBlock, start, ?_⟩
-    intro p q next frame block pc point step
-    obtain ⟨targetNext, motion, _, related⟩ := (simulate p q frame block pc point).1 next step
-    rcases motion with ⟨virtual, _⟩ | ⟨_, tick⟩
-    · cases (show destructureInput.classAt (language := sliceLanguage slice0) mainFn ⟨0⟩ = some .materialized from rfl).symm.trans virtual
-    · exact ⟨targetNext, tick, related⟩
-  | residual rename _ =>
-    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
-    cases impossible
+    let block := (destructureInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+    let view := destructureOutput.regView (language := L)
+    ∃ program : CheckedProgramRenaming destructureInput destructureOutput,
+      ∀ p q next : MemoryRegisters L profile,
+        SegmentPoint destructureInput destructureOutput program
+          (continuation := CheckedContinuation destructureInput destructureOutput program) p q →
+        destructureInput.blockAt p = some block → p.instruction = 0 → p.frame = mainFn →
+        p.resourceExhausted = false → 
+        view.StepOutcome q next false →
+        ∃ sourceNext, memSem.step destructureInput p sourceNext ∧ sourceNext.resourceExhausted = false ∧
+          SegmentPoint destructureInput destructureOutput program
+            (continuation := CheckedContinuation destructureInput destructureOutput program) sourceNext next := by
+  obtain ⟨checked⟩ := buildSSA_renaming (destructureBuilt.1)
+  refine ⟨checked.program, ?_⟩
+  intro p q next point found pc frame running tick
+  let block := (destructureInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+  have fetched : block.body[p.instruction]? = some ⟨origin, .beginLifetime ⟨0⟩⟩ := by
+    rw [pc]
+    rfl
+  have physical : destructureInput.classAt (language := L) p.frame ⟨0⟩ = some .materialized := by
+    rw [frame]
+    rfl
+  exact point.reflectMaterializedBegin found fetched physical running tick
 
-/-- Exercise the forward empty-destructure simulation at the fetched
-instruction of the registered compiler output. -/
+/-- Plan the materialized empty destructure at its registered instruction. -/
 theorem destructureMaterializedEmpty :
-    let view := destructureOutput.regView (language := sliceLanguage slice0)
-    let registerBase := SSA.baseOf (language := sliceLanguage slice0) destructureOutput mainFn
-    ∃ before after targetBlock start, ∀ p q next,
-      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
-      StackedInstructionPoint destructureInput destructureOutput before p q →
-      destructureInput.InstructionStep p next false (.destructure emptyPlace []) false →
-      ∃ qNext, view.StepOutcome q qNext false ∧
-        InstructionPoint destructureInput view.metaView registerBase after next qNext := by
-  let graph := (destructureInput.functions[0]'(by decide)).2.2
-  let block := graph.blocks[0]'(by decide)
-  have evidence := buildSSA_instruction destructureBuilt.1 (fn := mainFn)
-    (graph := graph) (block := block) (idx := 2) (inst := ⟨origin, .destructure emptyPlace []⟩)
-    rfl (.head _) rfl
-  cases evidence.2 with
-  | ordinary stored => exact stored.destructure
-  | residual rename _ =>
-    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
-    cases impossible
+    let block := (destructureInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+    ∃ program : CheckedProgramRenaming destructureInput destructureOutput,
+      ∀ p q : MemoryRegisters L profile,
+        SegmentPoint destructureInput destructureOutput program
+          (continuation := CheckedContinuation destructureInput destructureOutput program) p q →
+        destructureInput.blockAt p = some block → p.instruction = 2 →
+        p.resourceExhausted = false → q.resourceExhausted = false →
+        ProgramSafe memSem destructureInput → memSem.finite destructureInput p →
+        ∃ ticks, ProgramPlan destructureInput destructureOutput program ticks p q := by
+  obtain ⟨checked⟩ := buildSSA_renaming (destructureBuilt.1)
+  refine ⟨checked.program, ?_⟩
+  intro p q point found pc running targetRunning safe reached
+  let block := (destructureInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+  have fetched : block.body[p.instruction]? = some ⟨origin, .destructure emptyPlace []⟩ := by
+    rw [pc]
+    rfl
+  exact point.planDestructure found fetched running targetRunning safe reached
 
-/-- The registered aggregate construction uses the checked operation
-and the actual store update from the forward simulation. -/
+/-- Plan the registered empty aggregate construction and its store update. -/
 theorem destructureConstructEmpty :
-    let view := destructureOutput.regView (language := sliceLanguage slice0)
-    let registerBase := SSA.baseOf (language := sliceLanguage slice0) destructureOutput mainFn
-    let inst : MemoryInst low := .op (opcode := .named ⟨"constructEmpty"⟩)
-      (types := []) emptyPlace () .nil [] []
-    ∃ before after targetBlock start, ∀ p q next,
-      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
-      StackedInstructionPoint destructureInput destructureOutput before p q →
-      destructureInput.InstructionStep p next false inst false →
-      ∃ final qNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
-        view.StepOutcome final qNext false ∧
-        InstructionPoint destructureInput view.metaView registerBase after next qNext ∧
-        LinearRegisterCoverage (language := sliceLanguage slice0) view.metaView registerBase qNext := by
-  let graph := (destructureInput.functions[0]'(by decide)).2.2
-  let block := graph.blocks[0]'(by decide)
-  let inst : MemoryInst low := .op (opcode := .named ⟨"constructEmpty"⟩)
-    (types := []) emptyPlace () .nil [] []
-  have evidence := buildSSA_instruction destructureBuilt.1 (fn := mainFn)
-    (graph := graph) (block := block) (idx := 1) (inst := ⟨origin, inst⟩) rfl (.head _) rfl
-  cases evidence.2 with
-  | ordinary stored =>
-    exact stored.operation evidence.1 (buildSSA_wf destructureBuilt.1)
-  | residual rename _ =>
-    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
-    cases impossible
+    let block := (destructureInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+    ∃ program : CheckedProgramRenaming destructureInput destructureOutput,
+      ∀ p q : MemoryRegisters L profile,
+        SegmentPoint destructureInput destructureOutput program
+          (continuation := CheckedContinuation destructureInput destructureOutput program) p q →
+        destructureInput.blockAt p = some block → p.instruction = 1 →
+        p.resourceExhausted = false → q.resourceExhausted = false →
+        ProgramSafe memSem destructureInput → memSem.finite destructureInput p →
+        ∃ ticks, ProgramPlan destructureInput destructureOutput program ticks p q := by
+  obtain ⟨checked⟩ := buildSSA_renaming (destructureBuilt.1)
+  refine ⟨checked.program, ?_⟩
+  intro p q point found pc running targetRunning safe reached
+  let block := (destructureInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+  have fetched : block.body[p.instruction]? = some ⟨origin, .op (opcode := .named ⟨"constructEmpty"⟩) (types := []) emptyPlace () .nil [] []⟩ := by
+    rw [pc]
+    rfl
+  exact point.planOrdinaryOperation found fetched (fun impossible => impossible) (buildSSA_wf destructureBuilt.1) checked.static
+    running targetRunning safe reached
 
 private abbrev virtualUnit : MemoryPlace EarlyTy (.scalar .unit) := ⟨⟨⟨1⟩, []⟩, .virtual⟩
 
@@ -146,56 +134,52 @@ private def consumeEmptyOutput : Output := loweredFixtureOutput consumeEmptyInpu
 private theorem consumeEmptyBuilt : edge.run consumeEmptyInput = .ok consumeEmptyOutput :=
   loweredFixtureOutput_built consumeEmptyInput consumeEmptyLowered (by decide +kernel)
 
-/-- The registered producer consumes a non-Copy register and defines a
-virtual result using the ordinary operation rule. -/
+/-- Plan the move of the empty aggregate into the virtual result operation. -/
 theorem registeredLinearOperation :
-    let view := consumeEmptyOutput.regView (language := sliceLanguage slice0)
-    let registerBase := SSA.baseOf (language := sliceLanguage slice0) consumeEmptyOutput mainFn
-    ∃ before after targetBlock start, ∀ p q next,
-      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
-      StackedInstructionPoint consumeEmptyInput consumeEmptyOutput before p q →
-      consumeEmptyInput.InstructionStep p next false consumeEmptyOperation false →
-      ∃ final qNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
-        view.StepOutcome final qNext false ∧
-        InstructionPoint consumeEmptyInput view.metaView registerBase after next qNext ∧
-        LinearRegisterCoverage (language := sliceLanguage slice0) view.metaView registerBase qNext := by
-  let graph := (consumeEmptyInput.functions[0]'(by decide)).2.2
-  let block := graph.blocks[0]'(by decide)
-  have evidence := buildSSA_instruction (memory := consumeEmptyInput) (ssa := consumeEmptyOutput) consumeEmptyBuilt (fn := mainFn)
-    (graph := graph) (block := block) (idx := 3) (inst := ⟨origin, consumeEmptyOperation⟩) rfl (.head _) rfl
-  cases evidence.2 with
-  | ordinary stored => exact stored.operation evidence.1 (buildSSA_wf (memory := consumeEmptyInput) (ssa := consumeEmptyOutput) consumeEmptyBuilt)
-  | residual rename _ =>
-    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
-    cases impossible
+    let block := (consumeEmptyInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+    ∃ program : CheckedProgramRenaming consumeEmptyInput consumeEmptyOutput,
+      ∀ p q : MemoryRegisters L profile,
+        SegmentPoint consumeEmptyInput consumeEmptyOutput program
+          (continuation := CheckedContinuation consumeEmptyInput consumeEmptyOutput program) p q →
+        consumeEmptyInput.blockAt p = some block → p.instruction = 3 →
+        p.resourceExhausted = false → q.resourceExhausted = false →
+        ProgramSafe memSem consumeEmptyInput → memSem.finite consumeEmptyInput p →
+        ∃ ticks, ProgramPlan consumeEmptyInput consumeEmptyOutput program ticks p q := by
+  obtain ⟨checked⟩ := buildSSA_renaming (memory := consumeEmptyInput) (ssa := consumeEmptyOutput) consumeEmptyBuilt
+  refine ⟨checked.program, ?_⟩
+  intro p q point found pc running targetRunning safe reached
+  let block := (consumeEmptyInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+  have fetched : block.body[p.instruction]? = some ⟨origin, consumeEmptyOperation⟩ := by
+    rw [pc]
+    rfl
+  exact point.planOrdinaryOperation found fetched (fun impossible => impossible) (buildSSA_wf (memory := consumeEmptyInput) consumeEmptyBuilt) checked.static
+    running targetRunning safe reached
 
+/-- Reflect the release of the registered materialized root. -/
 theorem destructureMaterializedEnd :
-    let view := destructureOutput.regView (language := sliceLanguage slice0)
-    let registerBase := SSA.baseOf (language := sliceLanguage slice0) destructureOutput mainFn
-    ∃ before targetBlock start, ∀ p q next,
-      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
-      InstructionPoint destructureInput view.metaView registerBase before p q →
-      destructureInput.InstructionStep p next false (.endLifetime ⟨0⟩) false →
-      ∃ qNext, view.StepOutcome q qNext false ∧
-        InstructionPoint destructureInput view.metaView registerBase
-          (updateRho before ⟨0⟩ none) next qNext := by
-  let graph := (destructureInput.functions[0]'(by decide)).2.2
-  let block := graph.blocks[0]'(by decide)
-  have evidence := buildSSA_instruction destructureBuilt.1 (fn := mainFn)
-    (graph := graph) (block := block) (idx := 3) (inst := ⟨origin, .endLifetime ⟨0⟩⟩)
-    rfl (.head _) rfl
-  cases evidence.2 with
-  | ordinary stored =>
-    obtain ⟨before, targetBlock, start, simulate⟩ := stored.endStep evidence.1
-    refine ⟨before, targetBlock, start, ?_⟩
-    intro p q next frame block pc point step
-    obtain ⟨targetNext, motion, _, related⟩ := simulate p q next frame block pc point step
-    rcases motion with ⟨virtual, _⟩ | ⟨_, tick⟩
-    · cases (show destructureInput.classAt (language := sliceLanguage slice0) mainFn ⟨0⟩ = some .materialized from rfl).symm.trans virtual
-    · exact ⟨targetNext, tick, related⟩
-  | residual rename _ =>
-    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
-    cases impossible
+    let block := (destructureInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+    let view := destructureOutput.regView (language := L)
+    ∃ program : CheckedProgramRenaming destructureInput destructureOutput,
+      ∀ p q next : MemoryRegisters L profile,
+        SegmentPoint destructureInput destructureOutput program
+          (continuation := CheckedContinuation destructureInput destructureOutput program) p q →
+        destructureInput.blockAt p = some block → p.instruction = 3 → p.frame = mainFn →
+        p.resourceExhausted = false → memSem.finite destructureInput p → 
+        view.StepOutcome q next false →
+        ∃ sourceNext, memSem.step destructureInput p sourceNext ∧ sourceNext.resourceExhausted = false ∧
+          SegmentPoint destructureInput destructureOutput program
+            (continuation := CheckedContinuation destructureInput destructureOutput program) sourceNext next := by
+  obtain ⟨checked⟩ := buildSSA_renaming (destructureBuilt.1)
+  refine ⟨checked.program, ?_⟩
+  intro p q next point found pc frame running reached tick
+  let block := (destructureInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+  have fetched : block.body[p.instruction]? = some ⟨origin, .endLifetime ⟨0⟩⟩ := by
+    rw [pc]
+    rfl
+  have physical : destructureInput.classAt (language := L) p.frame ⟨0⟩ = some .materialized := by
+    rw [frame]
+    rfl
+  exact point.reflectMaterializedEnd found fetched physical running reached tick
 
 private def copyLoadInput : Mem :=
   let body : List (LocatedOp (MemoryInst low)) :=
@@ -298,34 +282,29 @@ theorem registeredResidualOperandSchedule :
   obtain ⟨loaded, _, schedule⟩ := cursor.load (buildSSA_wf residualBuilt.1) safe running reached
   exact ⟨loaded, _, schedule⟩
 
+/-- The virtual lifetime advances the checked source cursor without a target tick. -/
 theorem residualVirtualBegin :
-    let view := residualOutput.regView (language := sliceLanguage slice0)
-    let registerBase := SSA.baseOf (language := sliceLanguage slice0) residualOutput mainFn
-    ∃ before targetBlock start, ∀ p q next,
-      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
-      InstructionPoint residualInput view.metaView registerBase before p q →
-      residualInput.InstructionStep p next false (.beginLifetime ⟨0⟩) false →
-      (next.instruction = p.instruction + 1 ∧
-        InstructionPoint residualInput view.metaView registerBase before next q) ∧
-        ¬ residualInput.BeginExhausted p ⟨0⟩ := by
-  let graph := (residualInput.functions[0]'(by decide)).2.2
-  let block := graph.blocks[0]'(by decide)
-  have evidence := buildSSA_instruction residualBuilt.1 (fn := mainFn)
-    (graph := graph) (block := block) (idx := 0) (inst := ⟨origin, .beginLifetime ⟨0⟩⟩)
-    rfl (.head _) rfl
-  cases evidence.2 with
-  | ordinary stored =>
-    obtain ⟨before, targetBlock, start, simulate⟩ := stored.beginStep evidence.1
-    refine ⟨before, targetBlock, start, ?_⟩
-    intro p q next frame block pc point step
-    obtain ⟨targetNext, motion, advanced, related⟩ := (simulate p q frame block pc point).1 next step
-    rcases motion with ⟨_, rfl⟩ | ⟨physical, _⟩
-    · obtain ⟨opened, begins, _⟩ := step
-      exact ⟨⟨advanced, related⟩, fun exhausted => exhausted.unavailable ⟨opened, begins⟩⟩
-    · cases (show residualInput.classAt (language := sliceLanguage slice0) mainFn ⟨0⟩ = some .virtual from rfl).symm.trans physical
-  | residual rename _ =>
-    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
-    cases impossible
+    let block := (residualInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+    ∃ program : CheckedProgramRenaming residualInput residualOutput,
+      ∀ p q : MemoryRegisters L profile,
+        SegmentPoint residualInput residualOutput program
+          (continuation := CheckedContinuation residualInput residualOutput program) p q →
+        residualInput.blockAt p = some block → p.instruction = 0 → p.frame = mainFn →
+        p.resourceExhausted = false → ProgramSafe memSem residualInput → memSem.finite residualInput p →
+        ∃ next, memSem.step residualInput p next ∧
+          SegmentPoint residualInput residualOutput program
+            (continuation := CheckedContinuation residualInput residualOutput program) next q ∧
+          next.resourceExhausted = false ∧ sourceSegmentRank residualInput next < sourceSegmentRank residualInput p := by
+  obtain ⟨checked⟩ := buildSSA_renaming residualBuilt.1
+  refine ⟨checked.program, ?_⟩
+  intro p q point found pc frame running safe reached
+  have virtual : residualInput.classAt (language := L) p.frame ⟨0⟩ = some .virtual := by
+    rw [frame]
+    rfl
+  apply point.eraseOnce running safe reached
+  refine .begin (origin := origin) found ?_ virtual
+  rw [pc]
+  rfl
 
 private def copyOperation : MemoryInst low :=
   .op (opcode := .arithmetic (.plain .add)) (bytePlace 1) ()
@@ -348,28 +327,26 @@ private def copyOperationOutput : Output := loweredFixtureOutput copyOperationIn
 private theorem copyOperationBuilt : buildSSA copyOperationInput = .ok copyOperationOutput :=
   loweredFixtureOutput_built copyOperationInput copyOperationLowered (by decide +kernel)
 
+/-- Plan the ordinary add after its materialized copy operand load. -/
 theorem registeredCopyOperation :
-    let view := copyOperationOutput.regView (language := sliceLanguage slice0)
-    let registerBase := SSA.baseOf (language := sliceLanguage slice0) copyOperationOutput mainFn
-    ∃ before after targetBlock start, ∀ p q next,
-      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
-      StackedInstructionPoint copyOperationInput copyOperationOutput before p q →
-      copyOperationInput.InstructionStep p next false copyOperation false →
-      ∃ final qNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
-        view.StepOutcome final qNext false ∧
-        InstructionPoint copyOperationInput view.metaView registerBase after next qNext ∧
-        LinearRegisterCoverage (language := sliceLanguage slice0) view.metaView registerBase qNext := by
-  let graph := (copyOperationInput.functions[0]'(by decide)).2.2
-  let block := graph.blocks[0]'(by decide)
-  have evidence := buildSSA_instruction (memory := copyOperationInput) (ssa := copyOperationOutput) copyOperationBuilt (fn := mainFn)
-    (graph := graph) (block := block) (idx := 3) (inst := ⟨origin, copyOperation⟩) rfl (.head _) rfl
-  cases evidence.2 with
-  | ordinary stored =>
-    exact stored.operation evidence.1 (buildSSA_wf (memory := copyOperationInput) (ssa := copyOperationOutput) copyOperationBuilt)
-  | residual rename _ =>
-    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
-    obtain ⟨_, member, _⟩ := impossible.hasResidualAdd
-    cases member
+    let block := (copyOperationInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+    ∃ program : CheckedProgramRenaming copyOperationInput copyOperationOutput,
+      ∀ p q : MemoryRegisters L profile,
+        SegmentPoint copyOperationInput copyOperationOutput program
+          (continuation := CheckedContinuation copyOperationInput copyOperationOutput program) p q →
+        copyOperationInput.blockAt p = some block → p.instruction = 3 →
+        p.resourceExhausted = false → q.resourceExhausted = false →
+        ProgramSafe memSem copyOperationInput → memSem.finite copyOperationInput p →
+        ∃ ticks, ProgramPlan copyOperationInput copyOperationOutput program ticks p q := by
+  obtain ⟨checked⟩ := buildSSA_renaming (copyOperationBuilt)
+  refine ⟨checked.program, ?_⟩
+  intro p q point found pc running targetRunning safe reached
+  let block := (copyOperationInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+  have fetched : block.body[p.instruction]? = some ⟨origin, copyOperation⟩ := by
+    rw [pc]
+    rfl
+  exact point.planOrdinaryOperation found fetched (by simp [MemoryInst.HasResidualAdd]) (buildSSA_wf copyOperationBuilt) checked.static
+    running targetRunning safe reached
 
 theorem residualInitialPoint :
     InstructionPoint residualInput

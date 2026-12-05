@@ -110,37 +110,34 @@ theorem registeredStackedPointDoesNotImplyCleanup :
   · have found := (altered.active.metadata.types _ _ tracked).trans tracked.choose_spec.1
     cases absent.symm.trans found
 
-/-- The registered call producer builds a prologue that forwards the
-copied virtual parameter and saves the checked caller continuation. -/
+/-- The registered call enters the checked prologue and resumes with the
+caller's actual segment continuation on the stack. -/
 theorem registeredParameterizedCall :
-    let view := parameterizedCallFixtureOutput.regView (language := sliceLanguage slice0)
-    let destination := some (⟨u8, virtualByte 0⟩ : Sigma (MemoryPlace EarlyTy))
-    ∃ before targetBlock start, ∃ calleeWitness : RenamingWitness EarlyTy low.literal,
-      ∀ p q next, q.frame = mainFn → q.block = targetBlock → q.instruction = start →
-        StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput before p q →
-        parameterizedCallFixture.InstructionStep p next false (.call helper destination [⟨u8, literalByte 7⟩] []) false →
-        ∃ entered targetNext, Steps (fun a b => view.StepOutcome a b false) q entered ∧
-          Steps (fun a b => view.StepOutcome a b false) entered targetNext ∧
-          StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput
-            (calleeWitness.entryRho next.block) next targetNext := by
-  let graph := (parameterizedCallFixture.functions[0]'(by decide)).2.2
-  let block := graph.blocks[0]'(by decide)
+    let memory := parameterizedCallFixture
+    let ssa := parameterizedCallFixtureOutput
+    let view := ssa.regView (language := L)
+    let block := (memory.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+    let call : MemoryInst low := .call helper (some ⟨u8, virtualByte 0⟩) [⟨u8, literalByte 7⟩] []
+    ∃ program : CheckedProgramRenaming memory ssa,
+      ∀ p q next : State,
+        SegmentPoint memory ssa program (continuation := CheckedContinuation memory ssa program) p q →
+        memory.blockAt p = some block → p.instruction = 1 →
+        memory.InstructionStep p next false call false →
+        ∃ entered arrived, Steps (fun a b => view.StepOutcome a b false) q entered ∧
+          Steps (fun a b => view.StepOutcome a b false) entered arrived ∧
+          SegmentPoint memory ssa program (continuation := CheckedContinuation memory ssa program) next arrived := by
   obtain ⟨checked⟩ := buildSSA_renaming parameterizedCallFixtureBuilt
-  have evidence := checked.instruction (fn := mainFn) (graph := graph) (block := block)
-    (idx := 1) (inst := ⟨origin, .call helper (some ⟨u8, virtualByte 0⟩) [⟨u8, literalByte 7⟩] []⟩)
-    rfl (.head _) rfl
-  cases evidence.2 with
-  | ordinary stored =>
-    obtain ⟨before, targetBlock, start, simulate⟩ := stored.enterParameterizedCall evidence.1
-      (checked.entry helper (by decide)) (buildSSA_wf parameterizedCallFixtureBuilt)
-    refine ⟨before, targetBlock, start, checked.program.witnessOf helper, ?_⟩
-    intro p q next frame block pc point step
-    obtain ⟨entered, called, committed, _⟩ := simulate p q next false frame block pc point step
-    obtain ⟨targetNext, forward, stacked⟩ := committed rfl
-    exact ⟨entered, targetNext, called, forward, stacked⟩
-  | residual rename _ =>
-    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
-    cases impossible
+  refine ⟨checked.program, ?_⟩
+  intro p q next point found pc step
+  let block := (parameterizedCallFixture.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+  have fetched : block.body[p.instruction]? =
+      some ⟨origin, .call helper (some ⟨u8, virtualByte 0⟩) [⟨u8, literalByte 7⟩] []⟩ := by
+    rw [pc]
+    rfl
+  obtain ⟨entered, called, _, committed, _, _⟩ := point.enterCall found fetched
+    (checked.entry helper (by decide)) (buildSSA_wf parameterizedCallFixtureBuilt) step
+  obtain ⟨arrived, forward, stacked⟩ := committed rfl
+  exact ⟨entered, arrived, called, forward, stacked⟩
 
 /-- Run the checked value-return theorem at the terminator selected by the
 registered call fixture's producer. -/

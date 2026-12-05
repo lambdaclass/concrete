@@ -753,39 +753,6 @@ theorem CheckedCallAt.enterParameterizedCallAtHead {slice : Slice} {profile : Pr
       exact refusal.2.2 trivial
     exact ⟨read.advance, transferTick nonempty refusal⟩
 
-theorem StoredInstRenaming.enterParameterizedCall {slice : Slice} {profile : Profile}
-    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx origin callee srcDest args checks witness}
-    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .call callee srcDest args checks⟩)
-    (checked : InstructionChecked source fn (.call callee srcDest args checks))
-    (entryPlan : EntryRenames source ssa callee witness)
-    (formed : ssa.WF (language := sliceLanguage slice)) :
-    let view := ssa.regView (language := sliceLanguage slice)
-    ∃ before targetBlock start,
-      ∀ (p q next : MemoryRegisters (sliceLanguage slice) profile) mode,
-        q.frame = fn → q.block = targetBlock → q.instruction = start →
-        StackedInstructionPoint source ssa before p q →
-        source.InstructionStep p next false (.call callee srcDest args checks) mode →
-        ∃ entered, Steps (fun a b => view.StepOutcome a b false) q entered ∧
-          (mode = false → ∃ arrived, Steps (fun a b => view.StepOutcome a b false) entered arrived ∧
-            StackedInstructionPoint source ssa (witness.entryRho next.block) next arrived) ∧
-          (mode = true → ∃ failed, view.StepOutcome entered failed true) := by
-  obtain ⟨before, afterReads, after, loads, operands, dest, targetBlock, callPC,
-    renamed, destination, atOp, fresh⟩ := stored.callParts
-  have call : CheckedCallAt source ssa fn block idx origin callee srcDest args checks before after
-      targetBlock (callPC - loads.length) callPC :=
-    ⟨afterReads, loads, operands, dest, renamed, destination, atOp, fresh, rfl⟩
-  have replay := call.enterParameterizedCallAtHead (continuation := fun _ _ _ _ _ _ => True)
-    checked entryPlan formed
-  refine ⟨before, targetBlock, callPC - loads.length, ?_⟩
-  intro p q next mode frame label pc point tick
-  obtain ⟨entered, steps, _, committed, exhausted, _⟩ := replay p q next mode frame label pc point trivial tick
-  refine ⟨entered, steps, ?_, exhausted⟩
-  intro normal
-  obtain ⟨arrived, prologue, stacked, _⟩ := committed normal
-  exact ⟨arrived, prologue, stacked⟩
-
-
 private theorem writeRenamedReturn {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {before after src dest values mode}
