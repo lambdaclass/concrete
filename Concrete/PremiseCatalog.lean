@@ -65,7 +65,7 @@ def image : ExternalPremise → ImagePremise
   | .llvmPrinter => ⟨"LLVM printer", [.llvm], .imageValidation,
     ⟨"P_print_scalar", .implementation, "Continuing LLVM premise",
     [.declaration `Concrete.ImageTheorem.LLVMPremises.printer],
-    "on the checked BIR.WF scalar build, Driver.Launcher.renderedBytes (component then launcher) is well formed in the supplied LLVM model and Refines BIR, including finite-prefix safety and maximal refinement", none⟩⟩
+    "on the checked BIR.WF scalar build, Driver.Launcher.renderedBytes (component then launcher) is well formed in the supplied LLVM model and Refines BIR, including safety of every finite initial segment of the run and maximal refinement", none⟩⟩
   | .llvmObject => ⟨"LLVM object compilation", [.llvm], .imageValidation,
     ⟨"P_toolchain[llvm]", .toolchain, "Continuing LLVM premise",
     [.declaration `Concrete.ImageTheorem.LLVMPremises.toolchain],
