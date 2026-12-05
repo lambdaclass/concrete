@@ -1002,9 +1002,9 @@ theorem EdgeRenames.jumpNormal
       have evalNil : some ([], loaded) = some (physical, targetRead) := physicalReads
       cases Option.some.inj evalNil
       cases targetWrites
-      have last : loaded.instruction = glue.body.length := by
-        rw [glueBody]
-        simpa [transferOps] using loadPC
+      have emptyTransfer : glue.body = List.append loads [] := glueBody
+      have last : loaded.instruction = glue.body.length :=
+        loadPC.trans (congrArg List.length (emptyTransfer.trans (List.append_nil loads))).symm
       exact ⟨loaded, .nil _, loadFrame, loadBlock, last, final, doneCoverage⟩
     | cons dest rest =>
       let transferOp : SSAOp (EarlyLowering slice) := .synthetic site (.transfer (dest :: rest) values)
@@ -1141,5 +1141,59 @@ theorem EdgeRenames.jumpExhausted
       exact ⟨physical, targetRead, targetRead, evaluatedPhysical,
         List.map_map.trans (ParamsRename.transferTypes params), refusal, rfl⟩
     exact ⟨loaded, targetRead.advance, .cons entered loadSteps, fetchedViewOp atBody atBlock fetch opTick⟩
+
+/-- Match a hosted jump through its complete checked target interval.
+The retained head has its checked environment, and a failed reservation
+reproduces the source's hosted resource observation. -/
+theorem EdgeRenames.jumpHosted
+    {slice : Slice} {profile : Profile}
+    {source : EarlyMem slice profile} {ssa : EarlySSA slice profile}
+    {fn locals graph witness site argSite before p q next src dst}
+    {sourceBlock : EarlyMemBlock slice} {parent : EarlySSABlock slice}
+    (edge : EdgeRenames source fn graph witness site argSite before src dst)
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (frame : q.frame = fn)
+    (sourceFetch : source.blockAt (language := sliceLanguage slice) p = some sourceBlock)
+    (sourcePC : p.instruction = sourceBlock.body.length)
+    (sourceJump : sourceBlock.ending = .jump src)
+    (targetFetch : graph.blocks.find? (·.id == q.block) = some parent)
+    (targetPC : q.instruction = parent.body.length)
+    (targetJump : parent.ending = .jump dst)
+    (declared : RhoDeclared (language := sliceLanguage slice) source fn before)
+    (point : InstructionPoint (language := sliceLanguage slice) source ssa.regView.metaView
+      (SSA.baseOf (language := sliceLanguage slice) ssa fn) before p q)
+    (coverage : LinearRegisterCoverage (language := sliceLanguage slice) ssa.regView.metaView
+      (SSA.baseOf (language := sliceLanguage slice) ssa fn) q)
+    (running : q.resourceExhausted = false)
+    (step : (Memory.Execution (language := sliceLanguage slice)).step source p next) :
+    let target := (ssa.regView (language := sliceLanguage slice)).metaView
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    let semantics := SSA.Execution (language := sliceLanguage slice)
+    ∃ targetNext, Steps (semantics.step ssa) q targetNext ∧
+      targetNext.resourceExhausted = next.resourceExhausted ∧
+      (next.resourceExhausted = false →
+        InstructionPoint source target base (witness.entryRho src.target) next targetNext ∧
+        LinearRegisterCoverage target base targetNext) ∧
+      (next.resourceExhausted = true →
+        (Memory.Execution (language := sliceLanguage slice)).result source next .resourceExhausted ∧
+        semantics.result ssa targetNext .resourceExhausted) := by
+  dsimp only
+  cases mode : next.resourceExhausted with
+  | false =>
+    obtain ⟨targetNext, raw, related, vacant⟩ := EdgeRenames.jumpNormal edge handoff formed lookup reached frame
+      sourceFetch sourcePC sourceJump targetFetch targetPC targetJump declared point coverage step mode
+    obtain ⟨hosted, ready⟩ := normalOutcomes_hosted running raw
+    exact ⟨targetNext, hosted, ready, fun _ => ⟨related, vacant⟩,
+      fun impossible => Bool.noConfusion impossible⟩
+  | true =>
+    obtain ⟨checkpoint, failed, prefixSteps, refusal⟩ := EdgeRenames.jumpExhausted edge handoff formed lookup
+      reached frame sourceFetch sourcePC sourceJump targetFetch targetPC targetJump declared point coverage step mode
+    obtain ⟨hosted, observation⟩ := exhaustedInterval_hosted running prefixSteps refusal
+    exact ⟨{checkpoint with resourceExhausted := true}, hosted, rfl,
+      fun impossible => Bool.noConfusion impossible,
+      fun _ => ⟨source.exhausted_result mode, observation⟩⟩
 
 end Concrete.Memory.SSARenaming

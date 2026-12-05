@@ -384,6 +384,7 @@ theorem registeredLiteralPhysicalEdge :
       q.frame = mainFn → q.block = ⟨0⟩ → q.instruction = 1 →
       InstructionPoint edgeInput view.metaView registerBase before p q →
       LinearRegisterCoverage view.metaView registerBase q →
+      q.resourceExhausted = false →
       (Memory.Execution (language := sliceLanguage slice0)).step edgeInput p next →
       (next.resourceExhausted = false →
         ∃ targetNext, Steps (fun a b => view.StepOutcome a b false) q targetNext ∧
@@ -391,7 +392,12 @@ theorem registeredLiteralPhysicalEdge :
           LinearRegisterCoverage view.metaView registerBase targetNext) ∧
       (next.resourceExhausted = true →
         ∃ loaded failed, Steps (fun a b => view.StepOutcome a b false) q loaded ∧
-          view.StepOutcome loaded failed true) := by
+          view.StepOutcome loaded failed true) ∧
+      (∃ targetNext, Steps ((SSA.Execution (language := sliceLanguage slice0)).step edgeOutput) q targetNext ∧
+        targetNext.resourceExhausted = next.resourceExhausted ∧
+        (next.resourceExhausted = true →
+          (Memory.Execution (language := sliceLanguage slice0)).result edgeInput next .resourceExhausted ∧
+          (SSA.Execution (language := sliceLanguage slice0)).result edgeOutput targetNext .resourceExhausted)) := by
   obtain ⟨checked⟩ := buildSSA_renaming edgeBuilt.1
   let sourceGraph := (edgeInput.functions[0]'(by decide)).2.2
   let sourceHead := sourceGraph.blocks[0]'(by decide)
@@ -413,7 +419,7 @@ theorem registeredLiteralPhysicalEdge :
   change Concrete.Memory.SSARenamingCheck.TermRenames edgeInput mainFn sourceHead.id graph
     (checked.program.witnessOf mainFn) before _ (.jump sourceEdge) (.jump targetEdge) at term
   refine ⟨before, (checked.program.witnessOf mainFn).entryRho ⟨1⟩, ?_⟩
-  intro p q next reached sourceBlock sourcePC frame atBlock pc point coverage ran
+  intro p q next reached sourceBlock sourcePC frame atBlock pc point coverage running ran
   have found : graph.blocks.find? (·.id == q.block) = some retained := by
     have known : AList.lookup edgeOutput.functions mainFn =
         some ((edgeOutput.functions[0]'(by decide)).2) := rfl
@@ -430,11 +436,15 @@ theorem registeredLiteralPhysicalEdge :
   have declared := EntryRenames.declared entry sourceGraphFound
   have declaredBefore : RhoDeclared (language := sliceLanguage slice0) edgeInput mainFn before :=
     sameEnv.symm ▸ declared
-  constructor
+  refine ⟨?_, ?_, ?_⟩
   · exact EdgeRenames.jumpNormal term.2 edgeAdmitted (buildSSA_wf edgeBuilt.1) lookup
       reached frame sourceFetch sourcePC rfl found pc rfl declaredBefore point coverage ran
   · exact EdgeRenames.jumpExhausted term.2 edgeAdmitted (buildSSA_wf edgeBuilt.1) lookup
       reached frame sourceFetch sourcePC rfl found pc rfl declaredBefore point coverage ran
+  · obtain ⟨targetNext, steps, flags, _, observation⟩ :=
+      EdgeRenames.jumpHosted term.2 edgeAdmitted (buildSSA_wf edgeBuilt.1) lookup
+        reached frame sourceFetch sourcePC rfl found pc rfl declaredBefore point coverage running ran
+    exact ⟨targetNext, steps, flags, observation⟩
 
 private def dormantLinearRoot : MemoryPlace EarlyTy emptyTy := ⟨⟨⟨0⟩, []⟩, .virtual⟩
 

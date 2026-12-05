@@ -20,6 +20,7 @@ import ConcreteSpec.Proofs.Scalar
 -- Memory.definitelyBound_reached realizes typed analysis facts at the
 -- reached cursor. EdgeRenames.jumpNormal and EdgeRenames.jumpExhausted
 -- use it to run both slot transfers or reproduce the physical refusal.
+-- EdgeRenames.jumpHosted also matches the hosted resource observation.
 -- StoredInstRenaming.enterParameterizedCall runs the decoded operands,
 -- saves the checked continuation and executes the callee prologue through
 -- its retained head or physical refusal. The hosted path lemmas
