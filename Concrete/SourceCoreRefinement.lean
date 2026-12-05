@@ -162,6 +162,44 @@ theorem prepareSurface0_refines
         (Slice0Source.terminal_trace terminal).trans (core_terminal_trace finished).symm⟩
     · exact fun run diverges => (finiteCore ⟨run, diverges⟩).elim
 
+/-- Preparation keeps the project of the pending source. -/
+theorem prepareSurface0_project
+    {project : Project} {ast : Surface0.Program}
+    {purpose : SurfacePreparation.Purpose} {core : Slice0Core}
+    (prepared :
+      (AdmissionInput.pending project (.zero ast) rfl : AdmissionInput (sliceLanguage slice0)).prepare
+        purpose = .ok core) :
+    core.project = project := by
+  change (match SurfacePreparation.prepareSurface0 ast purpose with
+    | .error cause => Except.error cause
+    | .ok p => Except.ok (preparedCore project p)) = Except.ok core at prepared
+  cases hp : SurfacePreparation.prepareSurface0 ast purpose with
+  | error err => rw [hp] at prepared; cases prepared
+  | ok p =>
+    rw [hp] at prepared
+    cases Except.ok.inj prepared
+    rfl
+
+/-- The registered eligibility and typing outputs keep the project of the pending source. -/
+theorem registeredSlice0Frontend_project
+    {profile : Profile} (passes : Passes slice0 profile)
+    {project : Project} {ast : Surface0.Program}
+    {prepared core : Slice0Core}
+    (ready :
+      (AdmissionInput.pending project (.zero ast) rfl :
+        AdmissionInput (sliceLanguage slice0)).Ready slice0)
+    (eligible :
+      (registry passes).eligibility.run (.pending project (.zero ast) rfl) = .ok prepared)
+    (typed : (registry passes).typing.run prepared = .ok core) :
+    core.project = project := by
+  obtain ⟨eligibleInvariant, _, exactPreparation⟩ :=
+    (eligibilityEntry_validated (sliceLanguage slice0) slice0).1 _ _ ready eligible
+  obtain ⟨_, same⟩ :=
+    (IntegratedCore.typingEntry_validated (sliceLanguage slice0) slice0).1 _ _ eligibleInvariant typed
+  change prepared = core at same
+  subst prepared
+  exact prepareSurface0_project exactPreparation
+
 theorem registeredSlice0Frontend_refines
     {profile : Profile} (passes : Passes slice0 profile)
     {project : Project} {ast : Surface0.Program}
@@ -211,5 +249,32 @@ theorem registeredSlice0Parsed_refines
     cases Except.ok.inj same
     exact ⟨tree, program, rfl, decoded,
       registeredSlice0Frontend_refines passes ready eligible typed⟩
+
+/-- The registered elaboration, eligibility and typing outputs keep the project of the
+registered parse tree. -/
+theorem registeredSlice0Parsed_project
+    {profile : Profile} (passes : Passes slice0 profile)
+    {ast : Parsed ((StageGrammar.sliceGrammar slice0).value (StageGrammar.sliceGrammar slice0).start)}
+    {pending : AdmissionInput (sliceLanguage slice0)} {prepared core : Slice0Core}
+    (wiring : passes.elaborate = IntegratedCore.elaborate slice0)
+    (domain : Parsed.ElaborationDomain slice0 ast)
+    (elaborated : (registry passes).elaborator.run ast = .ok pending)
+    (eligible : (registry passes).eligibility.run pending = .ok prepared)
+    (typed : (registry passes).typing.run prepared = .ok core) :
+    core.project = ast.source.project := by
+  obtain ⟨ready, exactElaboration⟩ :=
+    (Frontend.Validate.elaborator_sound passes wiring).1.1 _ _ domain elaborated
+  change SliceElaboration slice0 ast.source.project
+    (cast (StageGrammar.sliceGrammarStartShape slice0) ast.tree) (.ok pending) at exactElaboration
+  unfold SliceElaboration at exactElaboration
+  cases treeShape : cast (StageGrammar.sliceGrammarStartShape slice0) ast.tree with
+  | inr _ =>
+    rw [treeShape] at exactElaboration
+    exact exactElaboration.elim
+  | inl tree =>
+    rw [treeShape] at exactElaboration
+    obtain ⟨program, _, same⟩ := exactElaboration
+    cases Except.ok.inj same
+    exact registeredSlice0Frontend_project passes ready eligible typed
 
 end Concrete
