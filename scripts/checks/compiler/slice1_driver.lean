@@ -30,7 +30,7 @@ import ConcreteSpec.StageGrammar
 import ConcreteSpec.StageGrammarCore
 import ConcreteSpec.StageInterface
 import ConcreteSpec.Surface1
-import Concrete.Driver.Launcher
+import Concrete.Driver.Registry
 import Concrete.Driver.Project
 import Concrete.Driver.Reference
 import Concrete.Stages
@@ -108,21 +108,28 @@ private def requireRefusal (clause : Clause) (bad : FunctionFacts) (source : Evi
   let source := r"fn main() -> u8 { return 42; }"
   let .ok input := Concrete.Stages.Input.load "answer.con" source.toUTF8
     | throw (IO.userError "fixture source did not load")
-  let .ok out := Concrete.Stages.compile input
-    | throw (IO.userError "real source did not compile")
-  let actual := Project.mirFacts function out.mir
+  -- `Project.mirFacts` reads the scalar MIR, which the admitted Core of this source lowers to.
+  let .ok ast := Concrete.Parse.parseBytes input.source
+    | throw (IO.userError "real source did not parse")
+  let .ok mir := Concrete.Admission.prepareParsed .admission ast >>= Concrete.Admission.check >>=
+      Concrete.MIR.lower
+    | throw (IO.userError "real source did not lower to MIR")
+  let actual := Project.mirFacts function mir
   let .ok [coverage] := Project.checkScope [] (.resolved (predictable []) [actual] [])
     | throw (IO.userError "compiled function did not satisfy predictable")
   expect "coverage names the function and all checked requirements"
     (decide (coverage.function = function ∧ coverage.requirements = predictable []))
   requireRefusal .stackBound actual .function .unknown
 
-open Concrete.Stages in
+private abbrev lcbProfile : Concrete.Interfaces.Profile := productionProfile .lcb .x86_64Linux
+
 example :
-    let input := Input.load "main.con" r"fn main() -> u8 { return '!x'; }".toUTF8
+    let bytes := r"fn main() -> u8 { return '!x'; }".toUTF8
     let cause := ConcreteSpec.StageInterface.RefusalCause.lexical (.byte .unterminated) ⟨27, 28, 1, 28, ⟨0⟩⟩
-    input.bind compile = .error (.source cause) ∧ input.bind unchecked = .error (.source cause) := by
-  with_unfolding_all exact ⟨rfl, rfl⟩
+    loadRun .lcb (production lcbProfile) .checked "main.con" bytes = .error (.source cause) ∧
+      loadRun .lcb (production lcbProfile) .unchecked "main.con" bytes = .error (.source cause) :=
+  ⟨KernelEval.load_refusal_of_sparse (by decide +kernel),
+    KernelEval.load_refusal_of_sparse (by decide +kernel)⟩
 
 -- A comment cannot add a seventeenth path segment.
 example :
@@ -470,17 +477,24 @@ def main (args : List String) : IO Unit := do
   let [dir] := args | throw (IO.userError "expected a scratch directory")
   let dir := System.FilePath.mk dir
   Slice1Corpus.run
-  let some good := Launcher.prepareLLVM Concrete.BIR.Examples.answerDischarged
-    | throw (IO.userError "answer BIR refused")
-  let some trapping := Launcher.prepareLLVM Concrete.BIR.Examples.overflow
-    | throw (IO.userError "trap control BIR refused")
-  let invalid := { Concrete.BIR.Examples.answerDischarged with blocks := [] }
-  expect "malformed BIR cannot prepare a launcher" (Launcher.prepareLLVM invalid).isNone
-  expect "prepared launcher and component match" (good.matches good.component good.launcher)
-  expect "planted launcher substitution" (!good.matches good.component trapping.launcher)
-  expect "planted component substitution" (!good.matches trapping.component good.launcher)
+  -- The split LLVM link inputs are the module bytes `concrete build` writes for each source.
+  let host := (← IO.Process.run { cmd := "bash", args := #["scripts/checks/lib/slice0_native.sh", "target"] }).trimAscii.toString
+  let some target := Concrete.Backend.LCB.Target.ofName host
+    | throw (IO.userError s!"native helper returned an unknown target: {host}")
+  let registered (route : Concrete.Interfaces.Route) (text : String) :
+      Except Concrete.Refusal (Concrete.Interfaces.LLVMInput (productionProfile .llvm target)) :=
+    loadRun .llvm (production (productionProfile .llvm target)) route "tests/slice0/sum.con" text.toUTF8
+  let .ok good := registered .checked "fn main() -> u8 { return 20 + 22; }\n"
+    | throw (IO.userError "answer source refused")
+  let .ok trapping := registered .unchecked "// overflow control\nfn main() -> u8 {\nreturn 250 + 6;\n}\n"
+    | throw (IO.userError "trap control source refused")
+  expect "a refused source has no link inputs"
+    (registered .checked "fn main() -> u8 { return 250 + 6; }\n").isOk.not
+  expect "launcher and component come from one run"
+    (good.bytesAt .component != trapping.bytesAt .component &&
+      good.bytesAt .launcher != trapping.bytesAt .launcher)
   for (name, inputs) in [("answer", good), ("trap", trapping)] do
     let dest := dir / name
     IO.FS.createDirAll dest
-    IO.FS.writeFile (dest / "component.ll") inputs.component
-    IO.FS.writeFile (dest / "launcher.ll") inputs.launcher
+    IO.FS.writeBinFile (dest / "component.ll") (inputs.bytesAt .component)
+    IO.FS.writeBinFile (dest / "launcher.ll") (inputs.bytesAt .launcher)

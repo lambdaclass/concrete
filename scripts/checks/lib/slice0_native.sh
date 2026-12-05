@@ -25,7 +25,7 @@ esac
 [ "$#" = 2 ] || { [ "$#" = 3 ] && [[ "$3" = llvm || "$3" = lcb || "$3" = sanitize ]]; } ||
   { echo 'usage: slice0_native.sh DIRECTORY LCB [llvm|lcb|sanitize] | control DIRECTORY | {bound|verify} STAGING-DIRECTORY LCB [llvm|lcb] | target' >&2; exit 2; }
 if [ "${3:-}" = sanitize ] && { [ "$bound" = 1 ] || [ "$verify" = 1 ]; }; then
-  echo 'slice0_native: sanitize requires monolithic LLVM input' >&2
+  echo 'slice0_native: sanitize builds only outside bound and verify modes' >&2
   exit 2
 fi
 lcb=$2
@@ -80,15 +80,22 @@ cc=("${clean[@]}" "$CONCRETE_SLICE0_CLANG" --no-default-config
   -fdebug-compilation-dir=.)
 # Do not derive the deployment target from the macOS version on the build host.
 [ "$target" != aarch64-macos ] || cc+=(--target=arm64-apple-macosx15.0 -mmacosx-version-min=15.0)
+# A registered build (`concrete build`'s output) is the split component.ll and launcher.ll pair;
+# a hand-written BIR example is the single module llvm.ll.
+if [ -e component.ll ]; then modules=(component launcher); else modules=(llvm); fi
 if [ "${3:-}" = sanitize ]; then
   # ASan instruments only functions carrying `sanitize_address`, which clang's C front end adds and
-  # the printed IR does not; the sanitizer build adds it to every definition (llvm.san.ll).
-  sed -E 's/^(define .*) \{$/\1 sanitize_address {/' llvm.ll >llvm.san.ll
-  [ "$(grep -c '^define ' llvm.san.ll)" = "$(grep -c '^define .* sanitize_address {$' llvm.san.ll)" ] ||
-    { echo 'slice0_native: a definition lacks sanitize_address' >&2; exit 1; }
+  # the printed IR does not; the sanitizer build adds it to every definition (MODULE.san.ll).
   san=(-fsanitize=address -fno-sanitize-recover=all)
-  "${cc[@]}" "${san[@]}" -c llvm.san.ll -o llvm.san.o
-  "${cc[@]}" "${san[@]}" "${link[@]}" llvm.san.o -o llvm.san.exe
+  objects=()
+  for module in "${modules[@]}"; do
+    sed -E 's/^(define .*) \{$/\1 sanitize_address {/' "$module.ll" >"$module.san.ll"
+    [ "$(grep -c '^define ' "$module.san.ll")" = "$(grep -c '^define .* sanitize_address {$' "$module.san.ll")" ] ||
+      { echo 'slice0_native: a definition lacks sanitize_address' >&2; exit 1; }
+    "${cc[@]}" "${san[@]}" -c "$module.san.ll" -o "$module.san.o"
+    objects+=("$module.san.o")
+  done
+  "${cc[@]}" "${san[@]}" "${link[@]}" "${objects[@]}" -o llvm.san.exe
   exit
 fi
 if [ "$control" = 1 ]; then
@@ -108,8 +115,12 @@ if [ "${3:-}" != lcb ]; then
     sha256sum --quiet -c llvm.link.sha256
     sha256sum llvm.exe >>llvm.link.sha256
   else
-    "${cc[@]}" -c llvm.ll -o llvm.o
-    "${cc[@]}" "${link[@]}" llvm.o -o llvm.exe
+    objects=()
+    for module in "${modules[@]}"; do
+      "${cc[@]}" -c "$module.ll" -o "$module.o"
+      objects+=("$module.o")
+    done
+    "${cc[@]}" "${link[@]}" "${objects[@]}" -o llvm.exe
   fi
 fi
 if [ "${3:-}" != llvm ]; then

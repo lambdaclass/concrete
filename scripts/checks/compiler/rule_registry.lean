@@ -1,5 +1,5 @@
 import ConcreteSpec.Spec.Slice0Layout
-import Concrete.Stages
+import Concrete.Driver.Registry
 
 open Concrete ConcreteSpec.Core
 open ConcreteSpec.Project
@@ -146,18 +146,22 @@ private def bomSource : ByteArray := "\uFEFFfn main() -> u8 { return 42; }".toUT
 private def nulSource : ByteArray := ByteArray.mk (#[0] ++ "fn main() -> u8 { return 42; }".toUTF8.data)
 private def badUtf8Source : ByteArray := ByteArray.mk (#[0xFF] ++ "fn main() -> u8 { return 42; }".toUTF8.data)
 
+private abbrev lcbProfile : Concrete.Interfaces.Profile :=
+  Concrete.Driver.productionProfile .lcb .x86_64Linux
+
+/-- The run of `concrete build`'s pipeline on `bytes` as `main.con`, with its refusal map. -/
+private def driverRun (route : Concrete.Interfaces.Route) (bytes : ByteArray) :=
+  Concrete.Driver.loadRun .lcb (Concrete.Driver.production lcbProfile) route "main.con" bytes
+
 example :
-    ((Concrete.Stages.Input.load "main.con" crlfSource).bind Concrete.Stages.compile).isOk = true ∧
-    ((Concrete.Stages.Input.load "main.con" crlfSource).bind Concrete.Stages.unchecked).isOk = true ∧
-    ((Concrete.Stages.Input.load "main.con" bomSource).bind Concrete.Stages.compile) =
-      .error (.source (.lexical (.encoding .bom) ⟨0, 1, 1, 1, ⟨0⟩⟩)) ∧
-    ((Concrete.Stages.Input.load "main.con" nulSource).bind Concrete.Stages.compile) =
-      .error (.source (.lexical (.encoding .nul) ⟨0, 1, 1, 1, ⟨0⟩⟩)) ∧
-    ((Concrete.Stages.Input.load "main.con" badUtf8Source).bind Concrete.Stages.compile) =
-      .error (.source (.lexical (.encoding .tooLarge) ⟨0, 1, 1, 1, ⟨0⟩⟩)) := by
-  refine ⟨Concrete.Stages.KernelEval.load_compile_isOk_of_sparse (by decide +kernel), ?_,
-    Concrete.Stages.KernelEval.load_compile_eq_error_of_sparse (by decide +kernel),
-    Concrete.Stages.KernelEval.load_compile_eq_error_of_sparse (by decide +kernel),
-    Concrete.Stages.KernelEval.load_compile_eq_error_of_sparse (by decide +kernel)⟩
-  rw [Concrete.Stages.KernelEval.load_unchecked_eq_sparse]
-  decide +kernel
+    (driverRun .checked crlfSource).isOk = true ∧
+    (driverRun .unchecked crlfSource).isOk = true ∧
+    driverRun .checked bomSource = .error (.source (.lexical (.encoding .bom) ⟨0, 1, 1, 1, ⟨0⟩⟩)) ∧
+    driverRun .checked nulSource = .error (.source (.lexical (.encoding .nul) ⟨0, 1, 1, 1, ⟨0⟩⟩)) ∧
+    driverRun .checked badUtf8Source =
+      .error (.source (.lexical (.encoding .tooLarge) ⟨0, 1, 1, 1, ⟨0⟩⟩)) :=
+  ⟨Concrete.Driver.KernelEval.load_ok_of_sparse (by decide +kernel),
+    Concrete.Driver.KernelEval.load_ok_of_sparse (by decide +kernel),
+    Concrete.Driver.KernelEval.load_refusal_of_sparse (by decide +kernel),
+    Concrete.Driver.KernelEval.load_refusal_of_sparse (by decide +kernel),
+    Concrete.Driver.KernelEval.load_refusal_of_sparse (by decide +kernel)⟩

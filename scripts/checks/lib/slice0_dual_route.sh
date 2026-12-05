@@ -6,6 +6,12 @@
 # Callers source gate_env.sh and bounded.sh first, then source this file and
 # call `dual_route_init ROOT_DIR WORK_DIR`.
 #
+# The embedded Lean emitter/verifier takes every route artifact from the
+# registered pipeline (Concrete/Driver/Registry.lean): the checked route is
+# `Driver.build`, exactly what `concrete build` runs, and the unchecked route is
+# `Driver.run (production _) .unchecked`. The legacy front end and Core
+# evaluator serve only as independent references for expected sites/outcomes.
+#
 # Every subprocess runs under bounded_run and limited_exec.sh. No multi-name
 # declaration uses an expansion initializer (scripts/checks/shell_assignments.sh).
 
@@ -148,25 +154,57 @@ PYTHON
   DUAL_ROUTE_EMITTER_LEAN="$DUAL_ROUTE_WORK/dual_route_emit.lean"
   cat >"$DUAL_ROUTE_EMITTER_LEAN" <<'LEAN'
 import Concrete.Stages
-import Concrete.Driver.Launcher
+import Concrete.Driver.Registry
+import Concrete.Admission
+import Concrete.Core
+import Concrete.Parse
+import Concrete.Backend.EmitLCB
+import Concrete.Backend.LCBRefusal
+import Concrete.Backend.LCBWordLemmas
+import Concrete.Backend.LLVMIR
+import Concrete.Backend.Runtime
+
+/-!
+Every route emission below comes from the registered pipeline: the checked route is
+`Concrete.Driver.build` (exactly what `concrete build` runs) and the unchecked route is
+`Concrete.Driver.run (production _) .unchecked`. The legacy front end (`Parse.parseForDriver`,
+`Admission.prepareParsed`, `Admission.check`) and the Core evaluator (`Core.run`) are used
+only as independent references for expected site sets and outcomes.
+-/
 
 open Concrete Concrete.Backend
 
+private abbrev LCBOut (target : LCB.Target) :=
+  Interfaces.LCBInput (Driver.productionProfile .lcb target)
+
+private abbrev LLVMOut (target : LCB.Target) :=
+  Interfaces.LLVMInput (Driver.productionProfile .llvm target)
+
+private def parseRoute : String → Option Interfaces.Route
+  | "checked" => some .checked
+  | "unchecked" => some .unchecked
+  | _ => none
+
+/-- The registered LCB output of `route`; the checked route is the CLI's `Driver.build`. -/
+private def registeredLCB (route : Interfaces.Route) (target : LCB.Target)
+    (src : ConcreteSpec.StageInterface.Source) : Except Refusal (LCBOut target) :=
+  match route with
+  | .checked => Driver.build .lcb target src
+  | .unchecked =>
+    (Driver.run (Driver.production (Driver.productionProfile .lcb target)) .unchecked src).mapError
+      (Driver.Failure.toRefusal .lcb)
+
+/-- The registered LLVM output of `route`; the checked route is the CLI's `Driver.build`. -/
+private def registeredLLVM (route : Interfaces.Route) (target : LCB.Target)
+    (src : ConcreteSpec.StageInterface.Source) : Except Refusal (LLVMOut target) :=
+  match route with
+  | .checked => Driver.build .llvm target src
+  | .unchecked =>
+    (Driver.run (Driver.production (Driver.productionProfile .llvm target)) .unchecked src).mapError
+      (Driver.Failure.toRefusal .llvm)
+
 private def hasSubstr (haystack needle : String) : Bool :=
   !needle.isEmpty && (haystack.splitOn needle).length > 1
-
-private def birOvfCount (bir : BIR.Program) : Nat :=
-  bir.blocks.foldl (fun acc b =>
-    acc + b.insts.foldl (fun n ins =>
-      match ins with
-      | .binOvf .. => n + 1
-      | _ => n) 0) 0
-
-private def birTrapCount (bir : BIR.Program) : Nat :=
-  bir.blocks.foldl (fun acc b =>
-    match b.term with
-    | .trap _ => acc + 1
-    | _ => acc) 0
 
 private def allCoreIntTys : List ConcreteSpec.Core.IntTy :=
   [.i8, .i16, .i32, .i64, .u8, .u16, .u32, .u64]
@@ -230,10 +268,6 @@ private def countQBESiteGlobals (text : String) : Nat :=
   (text.splitOn "\n").foldl (fun acc line =>
     if !qbeSitePrefix.isEmpty && line.startsWith qbeSitePrefix then acc + 1 else acc) 0
 
-private def siteMatchesEntry (s : Elab.SourceSite) (e : BIR.SiteEntry) : Bool :=
-  e.span.start == s.operator.start && e.span.stop == s.operator.stop &&
-    e.loc.line == s.operator.line && e.loc.col == s.operator.column
-
 private def checkDerivedMarkers : IO Bool := do
   if llvmSitePrefix.isEmpty || qbeSitePrefix.isEmpty ||
       allOverflowIntrinsicSymbols.any (fun s => s.isEmpty) then
@@ -241,157 +275,249 @@ private def checkDerivedMarkers : IO Bool := do
     return false
   return true
 
-private def writeBackendInputs (bir : BIR.Program) (outDir targetName backend : String) : IO UInt32 := do
-  unless BIR.wf bir do
-    IO.eprintln "INTERNAL: emitted BIR is not well formed"
-    return 4
-  let dir := System.FilePath.mk outDir
-  IO.FS.createDirAll dir
-  if backend != "lcb" then
-    let some pair := Driver.Launcher.prepareLLVM bir
-      | IO.eprintln "INTERNAL: invalid LLVM link inputs"; return 4
-    unless pair.matches pair.component pair.launcher do
-      IO.eprintln "INTERNAL: LLVM launcher pair failed self-match"
+/-- A registered trap-table entry is the entry of an elaborated addition site when its
+lexical origin has the operator's exact span and position. -/
+private def siteMatchesEntry (s : Elab.SourceSite) (e : Interfaces.TrapEntry) : Bool :=
+  e.origin.lexical.startOffset == s.operator.start && e.origin.lexical.endOffset == s.operator.stop &&
+    e.origin.lexical.line == s.operator.line && e.origin.lexical.col == s.operator.column
+
+/-- The newline-terminated runtime diagnostic lines of a registered trap table. -/
+private def diagnosticLines (src : ConcreteSpec.StageInterface.Source)
+    (sites : Interfaces.TrapTable) : Option (List String) :=
+  sites.toList.mapM (·.diagnosticLine src.project)
+
+/-- The trap-table slots that the registered LCB body returns through `trapWord`, decoded
+with the registered return-word ABI (`LCBWordLemmas.decodeReturnWord`). -/
+private def lcbTrapReturnSlots (f : LeanCompilerBackend.Verified.Source.Function) : List Nat :=
+  f.blocks.toList.filterMap fun b =>
+    match b.terminator with
+    | .ret (.literal (.word w)) =>
+      match LCBWordLemmas.decodeReturnWord w with
+      | .trap slot => some slot
+      | .exit _ => none
+    | _ => none
+
+/-- The trap slots returned by the LCB body are exactly `0 .. n-1`, each once. -/
+private def lcbTrapSlotsExact (f : LeanCompilerBackend.Verified.Source.Function) (n : Nat) : Bool :=
+  let slots := lcbTrapReturnSlots f
+  slots.length == n && (List.range n).all slots.contains
+
+/-- Run the registered LCB body with LCB's own source semantics. -/
+private def evalLCBWord (f : LeanCompilerBackend.Verified.Source.Function) (fuel : Nat) :
+    Option (BitVec 32) :=
+  match LeanCompilerBackend.Verified.Source.evaluateFunction f #[] fuel with
+  | .returned (.word w) => some w
+  | _ => none
+
+private def loadSource (context relPath srcPath : String) :
+    IO (Option ConcreteSpec.StageInterface.Source) := do
+  let bytes ← IO.FS.readBinFile srcPath
+  match Stages.Input.load relPath bytes with
+  | .ok input => return some input.stageSource
+  | .error _ =>
+    IO.eprintln s!"{context}: invalid project path: {relPath}"
+    return none
+
+/-- Assemble a registered LCB output for its profile target, after first running LCB's
+verified first path (`aarch64Macos`) on the same body. -/
+private def assembleLCB {target : LCB.Target} (out : LCBOut target) : Except Refusal String := do
+  let _ ← (EmitLCB.assembleFunction .aarch64Macos out.body).mapError fun e =>
+    .internal s!"LCB first path: {(LCB.assembleRefusal e).render}"
+  (EmitLCB.assemble out).mapError LCB.assembleRefusal
+
+/-- The registered launcher is the contract's launcher for its own trap table. -/
+private def launcherSelfMatch {target : LCB.Target} (src : ConcreteSpec.StageInterface.Source)
+    (out : LLVMOut target) : Bool :=
+  match diagnosticLines src out.sites with
+  | some lines => out.launcher.items == Interfaces.launcherItems lines
+  | none => false
+
+private def writeBackendInputs (src : ConcreteSpec.StageInterface.Source) {target : LCB.Target}
+    (llvm : Option (LLVMOut target)) (lcb : Option (LCBOut target)) (outDir : String) : IO UInt32 := do
+  let mut files : Array (String × ByteArray) := #[]
+  if let some out := llvm then
+    unless launcherSelfMatch src out do
+      IO.eprintln "INTERNAL: registered LLVM launcher is not the contract launcher of its trap table"
       return 4
-    IO.FS.writeFile (dir / "component.ll") pair.component
-    IO.FS.writeFile (dir / "launcher.ll") pair.launcher
-  if backend != "llvm" then
-    let some target := LCB.Target.ofName targetName
-      | IO.eprintln s!"INTERNAL: unknown LCB target {targetName}"; return 4
-    let f ← match Stages.prepareLCB bir with
-      | .ok f => pure f
-      | .error refusal => IO.eprintln refusal.render; return refusal.exitCode
-    if let .error refusal := LCB.assemble .aarch64Macos f then
-      IO.eprintln s!"LCB first path: {refusal.render}"
-      return refusal.exitCode
-    let asm ← match LCB.assemble target f with
+    files := files.push ("component.ll", out.bytesAt .component)
+    files := files.push ("launcher.ll", out.bytesAt .launcher)
+  if let some out := lcb then
+    let asm ← match assembleLCB out with
       | .ok asm => pure asm
       | .error refusal => IO.eprintln refusal.render; return refusal.exitCode
-    IO.FS.writeFile (dir / "lcb_body.s") asm
-    IO.FS.writeFile (dir / "lcb_rt.ssa") (Runtime.qbe bir.sites)
+    files := files.push ("lcb_body.s", asm.toUTF8)
+    files := files.push ("lcb_rt.ssa", out.runtimeInput)
+  let dir := System.FilePath.mk outDir
+  IO.FS.createDirAll dir
+  for (name, bytes) in files do
+    IO.FS.writeBinFile (dir / name) bytes
   return 0
 
 private def emitOne (route relPath srcPath outDir targetName backend : String) : IO UInt32 := do
-  let bytes ← IO.FS.readBinFile srcPath
-  let .ok input := Stages.Input.load relPath bytes
-    | IO.eprintln s!"INTERNAL: invalid project path: {relPath}"; return 4
-  let compiled : Except Refusal BIR.Program := match route with
-    | "checked" => (Stages.compile input).map (·.bir)
-    | "unchecked" => Stages.unchecked input
-    | _ => .error (.usageError s!"unknown route {route}")
-  match compiled with
-  | .error refusal =>
-    IO.eprintln refusal.render
-    return refusal.exitCode
-  | .ok bir =>
-    writeBackendInputs bir outDir targetName backend
+  let some src ← loadSource "emit" relPath srcPath | return 4
+  let some r := parseRoute route
+    | IO.eprintln (Refusal.usageError s!"unknown route {route}").render; return 2
+  let some target := LCB.Target.ofName targetName
+    | IO.eprintln s!"INTERNAL: unknown LCB target {targetName}"; return 4
+  -- Same backend order as `concrete build`: LCB first, then LLVM.
+  let lcb ← if backend == "llvm" then pure none else
+    match registeredLCB r target src with
+    | .ok out => pure (some out)
+    | .error refusal => IO.eprintln refusal.render; return refusal.exitCode
+  let llvm ← if backend == "lcb" then pure none else
+    match registeredLLVM r target src with
+    | .ok out => pure (some out)
+    | .error refusal => IO.eprintln refusal.render; return refusal.exitCode
+  writeBackendInputs src llvm lcb outDir
 
-/-- Negative-control emitter reproducing the reviewer's mutation: keep checked
-admission (`Stages.compile`), then emit unchecked lowering (`Stages.unchecked`)
-for the selected backend(s) after admission succeeds. -/
+/-- Negative-control emitter reproducing the reviewer's mutation: keep the registered checked
+route (`Driver.build`, which runs admission) and, after it succeeds on both backends, emit the
+registered unchecked route for the selected backend(s). -/
 private def emitUncheckedAfterAdmission (mode relPath srcPath outDir targetName : String) : IO UInt32 := do
-  let bytes ← IO.FS.readBinFile srcPath
-  let .ok input := Stages.Input.load relPath bytes
-    | IO.eprintln s!"INTERNAL: invalid project path: {relPath}"; return 4
-  let checkedOut ← match Stages.compile input with
+  let some src ← loadSource "emit-unchecked-after-admission" relPath srcPath | return 4
+  let some target := LCB.Target.ofName targetName
+    | IO.eprintln s!"INTERNAL: unknown LCB target {targetName}"; return 4
+  let checkedLCB ← match registeredLCB .checked target src with
     | .ok out => pure out
-    | .error refusal =>
-      IO.eprintln refusal.render
-      return refusal.exitCode
-  let uncheckedBir ← match Stages.unchecked input with
-    | .ok bir => pure bir
-    | .error refusal =>
-      IO.eprintln refusal.render
-      return refusal.exitCode
-  let (llvmBir, lcbBir) ← match mode with
-    | "both" => pure (uncheckedBir, uncheckedBir)
-    | "llvm" => pure (uncheckedBir, checkedOut.bir)
-    | "lcb" => pure (checkedOut.bir, uncheckedBir)
-    | _ =>
-      IO.eprintln s!"emit-unchecked-after-admission: unknown mode {mode}"
-      return 2
-  let rc1 ← writeBackendInputs llvmBir outDir targetName "llvm"
-  if rc1 != 0 then return rc1
-  writeBackendInputs lcbBir outDir targetName "lcb"
+    | .error refusal => IO.eprintln refusal.render; return refusal.exitCode
+  let checkedLLVM ← match registeredLLVM .checked target src with
+    | .ok out => pure out
+    | .error refusal => IO.eprintln refusal.render; return refusal.exitCode
+  let uncheckedLLVM ← match registeredLLVM .unchecked target src with
+    | .ok out => pure out
+    | .error refusal => IO.eprintln refusal.render; return refusal.exitCode
+  let uncheckedLCB ← match registeredLCB .unchecked target src with
+    | .ok out => pure out
+    | .error refusal => IO.eprintln refusal.render; return refusal.exitCode
+  match mode with
+  | "both" => writeBackendInputs src (some uncheckedLLVM) (some uncheckedLCB) outDir
+  | "llvm" => writeBackendInputs src (some uncheckedLLVM) (some checkedLCB) outDir
+  | "lcb" => writeBackendInputs src (some checkedLLVM) (some uncheckedLCB) outDir
+  | _ =>
+    IO.eprintln s!"emit-unchecked-after-admission: unknown mode {mode}"
+    return 2
 
-private def readRequiredFile (context : String) (path : System.FilePath) : IO (Option String) := do
+private def readRequiredBytes (context : String) (path : System.FilePath) : IO (Option ByteArray) := do
   try
-    return some (← IO.FS.readFile path)
+    return some (← IO.FS.readBinFile path)
   catch e =>
     IO.eprintln s!"{context}: cannot read {path}: {e}"
     return none
 
-private def readSingleLineFile (context : String) (path : System.FilePath) : IO (Option String) := do
-  match ← readRequiredFile context path with
-  | none => return none
-  | some text =>
-    match text.splitOn "\n" with
-    | [line, ""] => return some line
-    | _ =>
-      IO.eprintln s!"{context}: expected single newline-terminated line in {path}"
-      return none
+private def readRequiredText (context : String) (path : System.FilePath) :
+    IO (Option (ByteArray × String)) := do
+  let some bytes ← readRequiredBytes context path | return none
+  match String.fromUTF8? bytes with
+  | some text => return some (bytes, text)
+  | none =>
+    IO.eprintln s!"{context}: {path} is not UTF-8"
+    return none
 
-private def fixtureTrapKind : ConcreteSpec.Trap → String
+private def readSingleLineFile (context : String) (path : System.FilePath) : IO (Option String) := do
+  let some (_, text) ← readRequiredText context path | return none
+  match text.splitOn "\n" with
+  | [line, ""] => return some line
+  | _ =>
+    IO.eprintln s!"{context}: expected single newline-terminated line in {path}"
+    return none
+
+/-- The manifest's name for a trap kind. -/
+private def fixtureTrapKind : ConcreteSpec.Core.TrapKind → String
+  | .overflow => "arithmeticOverflow"
+  | k => k.name
+
+private def specTrapKind : ConcreteSpec.Trap → String
   | .arithmeticOverflow => "arithmeticOverflow"
 
 private def parseExpectedSites (spec : String) : Option (Option Nat) :=
   if spec == "-" then some none
   else spec.toNat?.map some
 
-/-- Verify a checked publication directory against admission's own discharged set
-and the independently emitted checked backend inputs. -/
-private def verifyChecked (relPath srcPath pubDir targetName backend : String) : IO UInt32 := do
-  unless ← checkDerivedMarkers do return 4
-  let bytes ← IO.FS.readBinFile srcPath
-  let .ok input := Stages.Input.load relPath bytes
-    | IO.eprintln s!"verify-checked: invalid project path: {relPath}"; return 1
-  let out ← match Stages.compile input with
-    | .ok o => pure o
-    | .error r => IO.eprintln s!"verify-checked: checked compilation failed: {r.render}"; return 1
-  let admitted ← match Admission.check out.core with
+/-- The legacy reference: the elaborated addition sites and the subset admission discharges. -/
+private structure AdmissionReference where
+  allSites : List Elab.SourceSite
+  discharged : List Elab.SourceSite
+  residual : List Elab.SourceSite
+  tokens : Nat
+
+private def admissionReference (context : String) (src : ConcreteSpec.StageInterface.Source) :
+    IO (Option AdmissionReference) := do
+  let ast ← match Parse.parseForDriver src with
     | .ok a => pure a
-    | .error r => IO.eprintln s!"verify-checked: Admission.check failed: {r.render}"; return 1
-  unless admitted.tokens == out.evidence do
-    IO.eprintln "verify-checked: Stages.compile evidence differs from Admission.check output"
-    return 1
-  let allSites := out.core.sites
+    | .error r => IO.eprintln s!"{context}: reference parse failed: {r.render}"; return none
+  let core ← match Admission.prepareParsed .admission ast with
+    | .ok c => pure c
+    | .error r => IO.eprintln s!"{context}: reference elaboration failed: {r.render}"; return none
+  let admitted ← match Admission.check core with
+    | .ok a => pure a
+    | .error r => IO.eprintln s!"{context}: Admission.check failed: {r.render}"; return none
+  let allSites := core.sites
   let dischargedBindings := admitted.tokens.map (·.binding)
   unless dischargedBindings.eraseDups.length == dischargedBindings.length do
-    IO.eprintln "verify-checked: duplicate binding in Admission.check tokens"
-    return 1
+    IO.eprintln s!"{context}: duplicate binding in Admission.check tokens"
+    return none
   unless dischargedBindings.all (fun v => allSites.any (fun s => s.binding == v)) do
-    IO.eprintln "verify-checked: Admission.check token does not match any elaborated addition site"
-    return 1
-  let dischargedSites := allSites.filter (fun s => dischargedBindings.contains s.binding)
-  let residualSites := allSites.filter (fun s => !(dischargedBindings.contains s.binding))
+    IO.eprintln s!"{context}: Admission.check token does not match any elaborated addition site"
+    return none
+  return some {
+    allSites
+    discharged := allSites.filter (fun s => dischargedBindings.contains s.binding)
+    residual := allSites.filter (fun s => !(dischargedBindings.contains s.binding))
+    tokens := admitted.tokens.length }
 
-  let uncheckedBir ← match Stages.unchecked input with
-    | .ok b => pure b
-    | .error r => IO.eprintln s!"verify-checked: unchecked baseline failed: {r.render}"; return 1
-  let dischargedEntries := uncheckedBir.sites.filter (fun e => dischargedSites.any (fun s => siteMatchesEntry s e))
+/-- Verify a checked publication directory against the reference admission's discharged set
+and the registered checked route (`Driver.build`) emitted independently here. -/
+private def verifyChecked (relPath srcPath pubDir targetName backend : String) : IO UInt32 := do
+  unless ← checkDerivedMarkers do return 4
+  let some src ← loadSource "verify-checked" relPath srcPath | return 1
+  let some target := LCB.Target.ofName targetName
+    | IO.eprintln s!"verify-checked: unknown LCB target {targetName}"; return 4
+  let some ref ← admissionReference "verify-checked" src | return 1
+  let allSites := ref.allSites
+  let dischargedSites := ref.discharged
+  let residualSites := ref.residual
+
+  -- The registered unchecked route keeps every discharged site in its trap table.
+  let uncheckedOut ← match registeredLCB .unchecked target src with
+    | .ok o => pure o
+    | .error r => IO.eprintln s!"verify-checked: registered unchecked baseline failed: {r.render}"; return 1
+  let dischargedEntries := uncheckedOut.sites.toList.filter
+    (fun e => dischargedSites.any (fun s => siteMatchesEntry s e))
   unless dischargedEntries.length == dischargedSites.length do
-    IO.eprintln s!"verify-checked: expected {dischargedSites.length} discharged site(s) in unchecked baseline, found {dischargedEntries.length}"
+    IO.eprintln s!"verify-checked: expected {dischargedSites.length} discharged site(s) in registered unchecked baseline, found {dischargedEntries.length}"
     return 1
+  let some dischargedLines := dischargedEntries.mapM (·.diagnosticLine src.project)
+    | IO.eprintln "verify-checked: registered unchecked baseline has an unresolvable trap site"; return 1
 
-  unless BIR.wf out.bir do
-    IO.eprintln "verify-checked: admitted BIR is not well formed"
+  -- The registered checked route keeps exactly the residual sites.
+  let checkedLCB ← match registeredLCB .checked target src with
+    | .ok o => pure o
+    | .error r => IO.eprintln s!"verify-checked: registered checked LCB route failed: {r.render}"; return 1
+  let checkedLLVM ← match registeredLLVM .checked target src with
+    | .ok o => pure o
+    | .error r => IO.eprintln s!"verify-checked: registered checked LLVM route failed: {r.render}"; return 1
+  for (name, sites) in [("LCB", checkedLCB.sites), ("LLVM", checkedLLVM.sites)] do
+    unless sites.size == residualSites.length &&
+        residualSites.all (fun s => sites.any (siteMatchesEntry s)) do
+      IO.eprintln s!"verify-checked: registered checked {name} trap table has {sites.size} site(s), expected the {residualSites.length} residual site(s) ({dischargedSites.length} discharged)"
+      return 1
+    if sites.any (fun e => dischargedSites.any (fun s => siteMatchesEntry s e)) then
+      IO.eprintln s!"verify-checked: registered checked {name} trap table retained a site discharged by admission"
+      return 1
+  unless diagnosticLines src checkedLCB.sites == diagnosticLines src checkedLLVM.sites &&
+      (diagnosticLines src checkedLCB.sites).isSome do
+    IO.eprintln "verify-checked: registered checked LLVM and LCB trap tables render different diagnostics"
     return 1
-  let ovfBir := birOvfCount out.bir
-  let trapBir := birTrapCount out.bir
-  unless ovfBir == residualSites.length && trapBir == residualSites.length &&
-      out.bir.sites.length == residualSites.length do
-    IO.eprintln s!"verify-checked: admitted BIR has binOvf={ovfBir}, trap={trapBir}, sites={out.bir.sites.length}, expected {residualSites.length} residual site(s) ({dischargedSites.length} discharged)"
-    return 1
-  if out.bir.sites.any (fun e => dischargedSites.any (fun s => siteMatchesEntry s e)) then
-    IO.eprintln "verify-checked: admitted BIR retained a trap site discharged by admission"
+  unless lcbTrapSlotsExact checkedLCB.body residualSites.length do
+    IO.eprintln s!"verify-checked: registered checked LCB body returns trap slots {lcbTrapReturnSlots checkedLCB.body}, expected each of the {residualSites.length} residual slot(s) once"
     return 1
 
   let dir := System.FilePath.mk pubDir
   let mut passed := true
   if backend != "lcb" then
-    match ← readRequiredFile "verify-checked" (dir / "component.ll"),
-          ← readRequiredFile "verify-checked" (dir / "launcher.ll") with
-    | some pubComp, some pubLaunch =>
+    match ← readRequiredText "verify-checked" (dir / "component.ll"),
+          ← readRequiredText "verify-checked" (dir / "launcher.ll") with
+    | some (compBytes, pubComp), some (launchBytes, pubLaunch) =>
       let ovfCalls := countLLVMOverflowCalls pubComp
       let ovfDecls := countLLVMOverflowDecls pubComp
       if ovfCalls != residualSites.length then
@@ -404,50 +530,37 @@ private def verifyChecked (relPath srcPath pubDir targetName backend : String) :
       if launchSites != residualSites.length then
         IO.eprintln s!"verify-checked: published launcher.ll has {launchSites} trap site(s), expected {residualSites.length} (admission discharged {dischargedSites.length} of {allSites.length} site(s))"
         passed := false
-      for entry in dischargedEntries do
-        let tok := llvmConstantBytesToken (Runtime.trapLine entry ++ "\n").toUTF8
-        if hasSubstr pubLaunch tok then
-          IO.eprintln s!"verify-checked: published launcher.ll retained discharged trap diagnostic for site {entry.site.id}"
+      for line in dischargedLines do
+        if hasSubstr pubLaunch (llvmConstantBytesToken line.toUTF8) then
+          IO.eprintln s!"verify-checked: published launcher.ll retained discharged trap diagnostic {line.trimAscii}"
           passed := false
-      match Driver.Launcher.prepareLLVM out.bir with
-      | none =>
-        IO.eprintln "verify-checked: invalid checked LLVM link inputs"
-        return 4
-      | some pair =>
-        unless pubComp == pair.component do
-          IO.eprintln "verify-checked: published component.ll differs from independently emitted checked LLVM component"
-          passed := false
-        unless pubLaunch == pair.launcher do
-          IO.eprintln "verify-checked: published launcher.ll differs from independently emitted checked LLVM launcher"
-          passed := false
+      unless compBytes == checkedLLVM.bytesAt .component do
+        IO.eprintln "verify-checked: published component.ll differs from independently emitted checked LLVM component"
+        passed := false
+      unless launchBytes == checkedLLVM.bytesAt .launcher do
+        IO.eprintln "verify-checked: published launcher.ll differs from independently emitted checked LLVM launcher"
+        passed := false
     | _, _ => passed := false
 
   if backend != "llvm" then
-    let some target := LCB.Target.ofName targetName
-      | IO.eprintln s!"verify-checked: unknown LCB target {targetName}"; return 4
-    match ← readRequiredFile "verify-checked" (dir / "lcb_body.s"),
-          ← readRequiredFile "verify-checked" (dir / "lcb_rt.ssa") with
-    | some pubBody, some pubRt =>
+    match ← readRequiredText "verify-checked" (dir / "lcb_body.s"),
+          ← readRequiredText "verify-checked" (dir / "lcb_rt.ssa") with
+    | some (bodyBytes, _), some (rtBytes, pubRt) =>
       let lcbSites := countQBESiteGlobals pubRt
       if lcbSites != residualSites.length then
         IO.eprintln s!"verify-checked: published lcb_rt.ssa has {lcbSites} trap site(s), expected {residualSites.length} (admission discharged {dischargedSites.length} of {allSites.length} site(s))"
         passed := false
-      for entry in dischargedEntries do
-        let qbytes := Runtime.qbeBytes (Runtime.trapLine entry ++ "\n")
-        if hasSubstr pubRt qbytes then
-          IO.eprintln s!"verify-checked: published lcb_rt.ssa retained discharged trap diagnostic for site {entry.site.id}"
+      for line in dischargedLines do
+        if hasSubstr pubRt (Runtime.qbeBytes line) then
+          IO.eprintln s!"verify-checked: published lcb_rt.ssa retained discharged trap diagnostic {line.trimAscii}"
           passed := false
-      let f ← match Stages.prepareLCB out.bir with
-        | .ok f => pure f
-        | .error r => IO.eprintln s!"verify-checked: checked LCB prepare failed: {r.render}"; return 1
-      let expectedAsm ← match LCB.assemble target f with
+      let expectedAsm ← match assembleLCB checkedLCB with
         | .ok asm => pure asm
         | .error r => IO.eprintln s!"verify-checked: checked LCB assemble failed: {r.render}"; return 1
-      let expectedRt := Runtime.qbe out.bir.sites
-      unless pubRt == expectedRt do
+      unless rtBytes == checkedLCB.runtimeInput do
         IO.eprintln "verify-checked: published lcb_rt.ssa differs from independently emitted checked LCB runtime"
         passed := false
-      unless pubBody == expectedAsm do
+      unless bodyBytes == expectedAsm.toUTF8 do
         IO.eprintln "verify-checked: published lcb_body.s differs from independently emitted checked LCB body"
         passed := false
     | _, _ => passed := false
@@ -457,10 +570,10 @@ private def verifyUnchecked (relPath srcPath stageDir targetName backend expecte
   unless ← checkDerivedMarkers do return 4
   let some fixedSites := parseExpectedSites expectedSitesSpec
     | IO.eprintln s!"verify-unchecked: invalid expected site count {expectedSitesSpec}"; return 2
-  let bytes ← IO.FS.readBinFile srcPath
-  let .ok input := Stages.Input.load relPath bytes
-    | IO.eprintln s!"verify-unchecked: invalid project path: {relPath}"; return 1
-  let ast ← match Parse.parseForDriver input.stageSource with
+  let some src ← loadSource "verify-unchecked" relPath srcPath | return 1
+  let some target := LCB.Target.ofName targetName
+    | IO.eprintln s!"verify-unchecked: unknown LCB target {targetName}"; return 4
+  let ast ← match Parse.parseForDriver src with
     | .ok a => pure a
     | .error r => IO.eprintln s!"verify-unchecked: parse failed: {r.render}"; return 1
   let core ← match Admission.prepareParsed .eligibility ast with
@@ -474,48 +587,49 @@ private def verifyUnchecked (relPath srcPath stageDir targetName backend expecte
         return 1
       pure n
     | none => pure elaboratedSites
-  let bir ← match Stages.unchecked input with
-    | .ok b => pure b
-    | .error r => IO.eprintln s!"verify-unchecked: unchecked compile failed: {r.render}"; return 1
-  unless BIR.wf bir && bir.sites.length == expectedSites &&
-      birOvfCount bir == expectedSites && birTrapCount bir == expectedSites do
-    IO.eprintln s!"verify-unchecked: {relPath}: unchecked BIR has sites={bir.sites.length}, binOvf={birOvfCount bir}, trap={birTrapCount bir}, expected {expectedSites}"
-    return 1
   let dir := System.FilePath.mk stageDir
   if backend != "lcb" then
-    let stageComp ← IO.FS.readFile (dir / "component.ll")
-    let stageLaunch ← IO.FS.readFile (dir / "launcher.ll")
+    let out ← match registeredLLVM .unchecked target src with
+      | .ok o => pure o
+      | .error r => IO.eprintln s!"verify-unchecked: registered unchecked LLVM route failed: {r.render}"; return 1
+    unless out.sites.size == expectedSites &&
+        core.sites.all (fun s => out.sites.any (siteMatchesEntry s)) do
+      IO.eprintln s!"verify-unchecked: {relPath}: registered unchecked LLVM trap table has {out.sites.size} site(s), expected the {expectedSites} elaborated site(s)"
+      return 1
+    let some (compBytes, stageComp) ← readRequiredText "verify-unchecked" (dir / "component.ll") | return 1
+    let some (launchBytes, stageLaunch) ← readRequiredText "verify-unchecked" (dir / "launcher.ll") | return 1
     let ovfCalls := countLLVMOverflowCalls stageComp
     let launchSites := countLLVMSiteGlobals stageLaunch
     unless ovfCalls == expectedSites && launchSites == expectedSites do
       IO.eprintln s!"verify-unchecked: LLVM stage has {ovfCalls} overflow call(s) and {launchSites} trap site(s), expected {expectedSites}"
       return 1
-    let some pair := Driver.Launcher.prepareLLVM bir
-      | IO.eprintln "verify-unchecked: invalid unchecked LLVM link inputs"; return 4
-    unless stageComp == pair.component && stageLaunch == pair.launcher do
+    unless compBytes == out.bytesAt .component && launchBytes == out.bytesAt .launcher do
       IO.eprintln "verify-unchecked: LLVM stage differs from independently emitted unchecked inputs"
       return 1
   if backend != "llvm" then
-    let some target := LCB.Target.ofName targetName
-      | IO.eprintln s!"verify-unchecked: unknown LCB target {targetName}"; return 4
-    let stageBody ← IO.FS.readFile (dir / "lcb_body.s")
-    let stageRt ← IO.FS.readFile (dir / "lcb_rt.ssa")
+    let out ← match registeredLCB .unchecked target src with
+      | .ok o => pure o
+      | .error r => IO.eprintln s!"verify-unchecked: registered unchecked LCB route failed: {r.render}"; return 1
+    unless out.sites.size == expectedSites &&
+        core.sites.all (fun s => out.sites.any (siteMatchesEntry s)) &&
+        lcbTrapSlotsExact out.body expectedSites do
+      IO.eprintln s!"verify-unchecked: {relPath}: registered unchecked LCB output has sites={out.sites.size}, trap-return slots={lcbTrapReturnSlots out.body}, expected {expectedSites}"
+      return 1
+    let some (bodyBytes, _) ← readRequiredText "verify-unchecked" (dir / "lcb_body.s") | return 1
+    let some (rtBytes, stageRt) ← readRequiredText "verify-unchecked" (dir / "lcb_rt.ssa") | return 1
     let lcbSites := countQBESiteGlobals stageRt
     unless lcbSites == expectedSites do
       IO.eprintln s!"verify-unchecked: LCB stage has {lcbSites} trap site(s), expected {expectedSites}"
       return 1
-    let f ← match Stages.prepareLCB bir with
-      | .ok f => pure f
-      | .error r => IO.eprintln s!"verify-unchecked: LCB prepare failed: {r.render}"; return 1
-    let expectedAsm ← match LCB.assemble target f with
+    let expectedAsm ← match assembleLCB out with
       | .ok asm => pure asm
       | .error r => IO.eprintln s!"verify-unchecked: LCB assemble failed: {r.render}"; return 1
-    unless stageRt == Runtime.qbe bir.sites && stageBody == expectedAsm do
+    unless rtBytes == out.runtimeInput && bodyBytes == expectedAsm.toUTF8 do
       IO.eprintln "verify-unchecked: LCB stage differs from independently emitted unchecked inputs"
       return 1
   return 0
 
-private def verifyObservation (route relPath srcPath expectDir : String) : IO UInt32 := do
+private def verifyObservation (route relPath srcPath expectDir targetName : String) : IO UInt32 := do
   let dir := System.FilePath.mk expectDir
   let some expectKind ← readSingleLineFile "verify-observation" (dir / "expect_kind") | return 2
   let some statusStr ← readSingleLineFile "verify-observation" (dir / "status") | return 2
@@ -525,48 +639,41 @@ private def verifyObservation (route relPath srcPath expectDir : String) : IO UI
     IO.eprintln s!"verify-observation: expected status {expectedStatus} out of range"
     return 2
   let expectedStderr ← IO.FS.readBinFile (dir / "stderr")
-  let bytes ← IO.FS.readBinFile srcPath
-  let .ok input := Stages.Input.load relPath bytes
-    | IO.eprintln s!"verify-observation: invalid project path: {relPath}"; return 1
-  let (coreProg, bir) ← match route with
-    | "checked" =>
-      match Stages.compile input with
-      | .ok out => pure (Core.toCore out.core.program, out.bir)
-      | .error r =>
-        IO.eprintln s!"verify-observation: checked compilation failed for {relPath}: {r.render}"
-        return 1
-    | "unchecked" =>
-      let ast ← match Parse.parseForDriver input.stageSource with
-        | .ok a => pure a
-        | .error r => IO.eprintln s!"verify-observation: parse failed for {relPath}: {r.render}"; return 1
-      let core ← match Admission.prepareParsed .eligibility ast with
-        | .ok c => pure c
-        | .error r => IO.eprintln s!"verify-observation: elab failed for {relPath}: {r.render}"; return 1
-      let b ← match Stages.unchecked input with
-        | .ok b => pure b
-        | .error r => IO.eprintln s!"verify-observation: unchecked compilation failed for {relPath}: {r.render}"; return 1
-      pure (Core.toCore core.program, b)
-    | _ =>
-      IO.eprintln s!"verify-observation: unknown route {route}"
-      return 2
-  unless BIR.wf bir do
-    IO.eprintln s!"verify-observation: {relPath}: BIR is not well formed"
-    return 1
-  let coreGot := Core.run coreProg (coreProg.body.length + 1)
-  let birGot := BIR.run bir (Nat.max 1000 (bir.blocks.length + 1))
-  let some word := BIR.encode birGot
-    | IO.eprintln s!"verify-observation: {relPath}: BIR outcome {repr birGot} has no result word"; return 1
-  let (lcbFn, _) ← match LCB.emit bir with
-    | .ok emitted => pure emitted
-    | .error r => IO.eprintln s!"verify-observation: {relPath}: LCB emit failed: {r.render}"; return 1
-  match LCB.evalBody lcbFn 100000 with
-  | some w =>
-    unless w == word do
-      IO.eprintln s!"verify-observation: {relPath}: LCB evaluator returned {w}, BIR result word is {word}"
+  let some src ← loadSource "verify-observation" relPath srcPath | return 1
+  let some target := LCB.Target.ofName targetName
+    | IO.eprintln s!"verify-observation: unknown LCB target {targetName}"; return 2
+  let some r := parseRoute route
+    | IO.eprintln s!"verify-observation: unknown route {route}"; return 2
+  -- Independent reference: the Core evaluator on the legacy front end's program.
+  let ast ← match Parse.parseForDriver src with
+    | .ok a => pure a
+    | .error e => IO.eprintln s!"verify-observation: parse failed for {relPath}: {e.render}"; return 1
+  let purpose : ConcreteSpec.StageInterface.SurfacePreparation.Purpose :=
+    if r == .checked then .admission else .eligibility
+  let core ← match Admission.prepareParsed purpose ast with
+    | .ok c => pure c
+    | .error e => IO.eprintln s!"verify-observation: elab failed for {relPath}: {e.render}"; return 1
+  if r == .checked then
+    if let .error e := Admission.check core then
+      IO.eprintln s!"verify-observation: reference admission failed for {relPath}: {e.render}"
       return 1
-  | none =>
-    IO.eprintln s!"verify-observation: {relPath}: LCB evaluator did not return"
+  let coreProg := Core.toCore core.program
+  let coreGot := Core.run coreProg (coreProg.body.length + 1)
+  -- Artifacts under test: the registered route's outputs.
+  let lcbOut ← match registeredLCB r target src with
+    | .ok o => pure o
+    | .error e => IO.eprintln s!"verify-observation: registered {route} LCB route failed for {relPath}: {e.render}"; return 1
+  let llvmOut ← match registeredLLVM r target src with
+    | .ok o => pure o
+    | .error e => IO.eprintln s!"verify-observation: registered {route} LLVM route failed for {relPath}: {e.render}"; return 1
+  let some lines := diagnosticLines src lcbOut.sites
+    | IO.eprintln s!"verify-observation: {relPath}: registered trap table has an unresolvable site"; return 1
+  unless diagnosticLines src llvmOut.sites == some lines do
+    IO.eprintln s!"verify-observation: {relPath}: registered LLVM and LCB trap tables render different diagnostics"
     return 1
+  let some word := evalLCBWord lcbOut.body 100000
+    | IO.eprintln s!"verify-observation: {relPath}: registered LCB body did not return a word"; return 1
+  let observed := LCBWordLemmas.decodeReturnWord word
   match expectKind with
   | "exit" =>
     if (← (dir / "trap_kind").pathExists) || (← (dir / "trap_index").pathExists) then
@@ -575,13 +682,13 @@ private def verifyObservation (route relPath srcPath expectDir : String) : IO UI
     unless expectedStderr.isEmpty do
       IO.eprintln s!"verify-observation: {relPath}: exit expectation has nonempty stderr"
       return 16
-    match birGot with
-    | .exited actual =>
-      if actual != expectedStatus then
-        IO.eprintln s!"verify-observation: {relPath}: BIR exit status mismatch: expected {expectedStatus}, observed {actual}"
+    match observed with
+    | .exit actual =>
+      if actual.toNat != expectedStatus then
+        IO.eprintln s!"verify-observation: {relPath}: registered exit status mismatch: expected {expectedStatus}, observed {actual}"
         return 10
-    | _ =>
-      IO.eprintln s!"verify-observation: {relPath}: expected BIR exit {expectedStatus}, observed {repr birGot}"
+    | .trap slot =>
+      IO.eprintln s!"verify-observation: {relPath}: expected registered exit {expectedStatus}, observed trap slot {slot}"
       return 10
     unless coreGot == .exit expectedStatus do
       IO.eprintln s!"verify-observation: {relPath}: Core outcome mismatch: expected exit {expectedStatus}, observed {repr coreGot}"
@@ -598,31 +705,32 @@ private def verifyObservation (route relPath srcPath expectDir : String) : IO UI
     let some expectedIndexStr ← readSingleLineFile "verify-observation" (dir / "trap_index") | return 2
     let some expectedIndex := expectedIndexStr.toNat?
       | IO.eprintln s!"verify-observation: {relPath}: invalid expected trap_index {expectedIndexStr}"; return 2
-    match birGot with
-    | .trapped actualIndex =>
+    match observed with
+    | .trap actualIndex =>
       if actualIndex != expectedIndex then
-        IO.eprintln s!"verify-observation: {relPath}: BIR trap index mismatch: expected {expectedIndex}, observed {actualIndex}"
+        IO.eprintln s!"verify-observation: {relPath}: registered trap index mismatch: expected {expectedIndex}, observed {actualIndex}"
         return 11
-      let some entry := bir.sites[actualIndex]?
-        | IO.eprintln s!"verify-observation: {relPath}: BIR trapped at out-of-bounds index {actualIndex} (sites={bir.sites.length})"; return 10
+      let some entry := lcbOut.sites[actualIndex]?
+        | IO.eprintln s!"verify-observation: {relPath}: registered LCB body trapped at out-of-bounds index {actualIndex} (sites={lcbOut.sites.size})"; return 10
       if fixtureTrapKind entry.kind != expectedTrapKind then
-        IO.eprintln s!"verify-observation: {relPath}: BIR trap kind mismatch at index {actualIndex}: expected {expectedTrapKind}, observed {fixtureTrapKind entry.kind}"
+        IO.eprintln s!"verify-observation: {relPath}: registered trap kind mismatch at index {actualIndex}: expected {expectedTrapKind}, observed {fixtureTrapKind entry.kind}"
         return 12
       match coreGot with
       | .trap coreKind =>
-        if fixtureTrapKind coreKind != expectedTrapKind then
-          IO.eprintln s!"verify-observation: {relPath}: Core trap kind mismatch: expected {expectedTrapKind}, observed {fixtureTrapKind coreKind}"
+        if specTrapKind coreKind != expectedTrapKind then
+          IO.eprintln s!"verify-observation: {relPath}: Core trap kind mismatch: expected {expectedTrapKind}, observed {specTrapKind coreKind}"
           return 12
       | _ =>
         IO.eprintln s!"verify-observation: {relPath}: expected Core trap {expectedTrapKind}, observed {repr coreGot}"
         return 10
-      let observedStderr := (Runtime.trapLine entry ++ "\n").toUTF8
-      if observedStderr.data != expectedStderr.data then
-        IO.eprintln s!"verify-observation: {relPath}: BIR trap stderr mismatch at index {actualIndex}"
+      let some line := lines[actualIndex]?
+        | IO.eprintln s!"verify-observation: {relPath}: no diagnostic for registered trap index {actualIndex}"; return 10
+      if line.toUTF8.data != expectedStderr.data then
+        IO.eprintln s!"verify-observation: {relPath}: registered trap stderr mismatch at index {actualIndex}"
         return 16
       return 0
-    | _ =>
-      IO.eprintln s!"verify-observation: {relPath}: expected BIR trap {expectedTrapKind} at index {expectedIndex}, observed {repr birGot}"
+    | .exit actual =>
+      IO.eprintln s!"verify-observation: {relPath}: expected registered trap {expectedTrapKind} at index {expectedIndex}, observed exit {actual}"
       return 10
   | _ =>
     IO.eprintln s!"verify-observation: {relPath}: unknown expect_kind {expectKind}"
@@ -633,38 +741,41 @@ private def verifyRouteSeparation (relPath srcPath checkedDir uncheckedDir targe
   if rc1 != 0 then return rc1
   let rc2 ← verifyUnchecked relPath srcPath uncheckedDir targetName "both" "-"
   if rc2 != 0 then return rc2
-  let bytes ← IO.FS.readBinFile srcPath
-  let .ok input := Stages.Input.load relPath bytes | return 1
-  let .ok out := Stages.compile input | return 1
-  if out.evidence.isEmpty then
+  let some src ← loadSource "verify-separation" relPath srcPath | return 1
+  let some target := LCB.Target.ofName targetName | return 1
+  let some ref ← admissionReference "verify-separation" src | return 1
+  let .ok checkedOut := registeredLCB .checked target src | return 1
+  let .ok uncheckedOut := registeredLCB .unchecked target src | return 1
+  if ref.tokens == 0 || checkedOut.sites.size >= uncheckedOut.sites.size then
     IO.eprintln "verify-separation: admission discharged 0 sites; route separation would be vacuous"
     return 1
   let cDir := System.FilePath.mk checkedDir
   let uDir := System.FilePath.mk uncheckedDir
   for name in ["component.ll", "launcher.ll", "lcb_body.s", "lcb_rt.ssa"] do
-    let cText ← IO.FS.readFile (cDir / name)
-    let uText ← IO.FS.readFile (uDir / name)
-    if cText == uText then
-      IO.eprintln s!"verify-separation: checked and unchecked {name} are identical despite {out.evidence.length} discharged site(s)"
+    let cBytes ← IO.FS.readBinFile (cDir / name)
+    let uBytes ← IO.FS.readBinFile (uDir / name)
+    if cBytes == uBytes then
+      IO.eprintln s!"verify-separation: checked and unchecked {name} are identical despite {ref.tokens} discharged site(s)"
       return 1
   return 0
 
-private def siteLine (relPath srcPath idxStr outPath : String) : IO UInt32 := do
+private def siteLine (relPath srcPath idxStr outPath targetName : String) : IO UInt32 := do
   let some idx := idxStr.toNat?
     | IO.eprintln s!"site-line: invalid site index {idxStr}"; return 2
-  let bytes ← IO.FS.readBinFile srcPath
-  let .ok input := Stages.Input.load relPath bytes
-    | IO.eprintln s!"site-line: invalid project path: {relPath}"; return 1
-  let bir ← match Stages.unchecked input with
-    | .ok b => pure b
-    | .error r => IO.eprintln s!"site-line: unchecked compile failed: {r.render}"; return 1
-  let some entry := bir.sites[idx]?
-    | IO.eprintln s!"site-line: site index {idx} out of range (size {bir.sites.length})"; return 1
-  let line := Runtime.trapLine entry
+  let some src ← loadSource "site-line" relPath srcPath | return 1
+  let some target := LCB.Target.ofName targetName
+    | IO.eprintln s!"site-line: unknown LCB target {targetName}"; return 2
+  let out ← match registeredLCB .unchecked target src with
+    | .ok o => pure o
+    | .error r => IO.eprintln s!"site-line: registered unchecked route failed: {r.render}"; return 1
+  let some entry := out.sites[idx]?
+    | IO.eprintln s!"site-line: site index {idx} out of range (size {out.sites.size})"; return 1
+  let some line := entry.diagnosticLine src.project
+    | IO.eprintln s!"site-line: site index {idx} has no diagnostic location"; return 1
   if outPath == "-" then
-    IO.println line
+    IO.print line
   else
-    IO.FS.writeFile outPath (line ++ "\n")
+    IO.FS.writeFile outPath line
   return 0
 
 /-- Emit a native LLVM module that writes the exact bytes of `stderrPath` to
@@ -723,12 +834,12 @@ def main (args : List String) : IO UInt32 := do
     verifyChecked relPath srcPath pubDir targetName backend
   | ["verify-unchecked", relPath, srcPath, stageDir, targetName, backend, expectedSitesSpec] =>
     verifyUnchecked relPath srcPath stageDir targetName backend expectedSitesSpec
-  | ["verify-observation", route, relPath, srcPath, expectDir] =>
-    verifyObservation route relPath srcPath expectDir
+  | ["verify-observation", route, relPath, srcPath, expectDir, targetName] =>
+    verifyObservation route relPath srcPath expectDir targetName
   | ["verify-separation", relPath, srcPath, checkedDir, uncheckedDir, targetName] =>
     verifyRouteSeparation relPath srcPath checkedDir uncheckedDir targetName
-  | ["site-line", relPath, srcPath, idxStr, outPath] =>
-    siteLine relPath srcPath idxStr outPath
+  | ["site-line", relPath, srcPath, idxStr, outPath, targetName] =>
+    siteLine relPath srcPath idxStr outPath targetName
   | ["emit-sigabrt", stderrPath, outDir] =>
     emitSigabrtControl stderrPath outDir
   | ["batch", specPath] =>
@@ -758,12 +869,12 @@ def main (args : List String) : IO UInt32 := do
             verifyChecked relPath srcPath pubDir targetName backend
           | ["verify-unchecked", relPath, srcPath, stageDir, targetName, backend, expectedSitesSpec] =>
             verifyUnchecked relPath srcPath stageDir targetName backend expectedSitesSpec
-          | ["verify-observation", route, relPath, srcPath, expectDir] =>
-            verifyObservation route relPath srcPath expectDir
+          | ["verify-observation", route, relPath, srcPath, expectDir, targetName] =>
+            verifyObservation route relPath srcPath expectDir targetName
           | ["verify-separation", relPath, srcPath, checkedDir, uncheckedDir, targetName] =>
             verifyRouteSeparation relPath srcPath checkedDir uncheckedDir targetName
-          | ["site-line", relPath, srcPath, idxStr, outPath] =>
-            siteLine relPath srcPath idxStr outPath
+          | ["site-line", relPath, srcPath, idxStr, outPath, targetName] =>
+            siteLine relPath srcPath idxStr outPath targetName
           | ["emit-sigabrt", stderrPath, outDir] =>
             emitSigabrtControl stderrPath outDir
           | _ =>
@@ -867,7 +978,7 @@ dual_route_verify_observation() {
   (
     cd -- "$DUAL_ROUTE_ROOT"
     dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run "$DUAL_ROUTE_EMITTER_LEAN" \
-      verify-observation "$route" "$rel_path" "$src_path" "$expect_dir"
+      verify-observation "$route" "$rel_path" "$src_path" "$expect_dir" "$DUAL_ROUTE_TARGET"
   )
 }
 

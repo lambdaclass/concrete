@@ -1,4 +1,9 @@
 import Concrete.Stages
+import Concrete.Driver.Registry
+import Concrete.Backend.LCB
+import Concrete.Backend.LCBWordLemmas
+import Concrete.Backend.LLVM
+import Concrete.SSA
 
 /-!
 Emitter for the manifest-driven test gate (`scripts/checks/compiler/tests.sh`). PROVISIONAL.
@@ -209,7 +214,6 @@ example : WF unreachableCycle := by decide
 
 private def checkBackendProfile : IO UInt32 := do
   let checks := [
-    ("prepareLCB", (Concrete.Stages.prepareLCB unreachableCycle).map fun _ => ()),
     ("aarch64-macos", (LCB.artifact .aarch64Macos unreachableCycle).map fun _ => ()),
     ("aarch64-linux", (LCB.artifact .aarch64Linux unreachableCycle).map fun _ => ()),
     ("x86_64-linux", (LCB.artifact .x86_64Linux unreachableCycle).map fun _ => ())]
@@ -294,8 +298,30 @@ def parseRefusal (fileId : ConcreteSpec.Core.FileId) (kind rule primary related 
   if rev == 0 || (origins.map Prod.fst).eraseDups.length != origins.length then none
   else return ⟨kind, name, rev, ← parseOrigin fileId primary, origins⟩
 
-def checkSourceRefusal (input : Concrete.Stages.Input) (expected : RefusalExpectation)
-    (actual : Concrete.Refusal) :
+private abbrev LCBOut (target : LCB.Target) :=
+  Concrete.Interfaces.LCBInput (Concrete.Driver.productionProfile .lcb target)
+
+private abbrev LLVMOut (target : LCB.Target) :=
+  Concrete.Interfaces.LLVMInput (Concrete.Driver.productionProfile .llvm target)
+
+/-- The registered LCB output of `route` on the pipeline `concrete build` runs (`Driver.build`
+on the checked route), with its refusal map. -/
+private def registeredLCB (route : Concrete.Interfaces.Route) (target : LCB.Target)
+    (src : ConcreteSpec.StageInterface.Source) : Except Concrete.Refusal (LCBOut target) :=
+  (Concrete.Driver.run (Concrete.Driver.production (Concrete.Driver.productionProfile .lcb target))
+    route src).mapError (Concrete.Driver.Failure.toRefusal .lcb)
+
+private def registeredLLVM (route : Concrete.Interfaces.Route) (target : LCB.Target)
+    (src : ConcreteSpec.StageInterface.Source) : Except Concrete.Refusal (LLVMOut target) :=
+  (Concrete.Driver.run (Concrete.Driver.production (Concrete.Driver.productionProfile .llvm target))
+    route src).mapError (Concrete.Driver.Failure.toRefusal .llvm)
+
+private def registeredTrapKind : ConcreteSpec.Core.TrapKind → String
+  | .overflow => "arithmeticOverflow"
+  | k => k.name
+
+def checkSourceRefusal (input : Concrete.Stages.Input) (target : LCB.Target)
+    (expected : RefusalExpectation) (actual : Concrete.Refusal) :
     IO UInt32 := do
   let .source cause := actual | return 13
   let kindMatches := match expected.kind, cause with
@@ -316,17 +342,69 @@ def checkSourceRefusal (input : Concrete.Stages.Input) (expected : RefusalExpect
   let name := if expected.rule == "STMT-14" then ``ConcreteSpec.Core.Slice0Rules.ReachableBody
     else Lean.Name.str `ConcreteSpec.Core.Slice0Rules expected.rule
   unless (actual.diagnosticAt ⟨name, expected.revision⟩).isSome do return 13
-  let .error unchecked := Concrete.Stages.unchecked input | return 13
+  let .error unchecked := registeredLCB .unchecked target input.stageSource | return 13
   if unchecked != actual then return 18
   if cause.primary.surface != expected.primary ||
       cause.related.map (fun (label, span) => (label.text, span.surface)) != expected.related then return 14
   return 0
 
+/-- Check the registered outputs of one source against the expectation, then write the link
+inputs exactly as `concrete build` writes them (`Main.lean`): `component.ll` and `launcher.ll`
+from the LLVM output, `lcb_body.s` assembled from the LCB output and `lcb_rt.ssa` from its
+runtime input. -/
+def emitRegistered (path : String) (src : ConcreteSpec.StageInterface.Source) (target : LCB.Target)
+    (lcb : LCBOut target) (llvm : LLVMOut target) (dir : System.FilePath)
+    (expectation : List String) : IO UInt32 := do
+  let some expected := parseExpectation expectation | IO.eprintln "invalid source expectation"; return 2
+  let lines := lcb.sites.toList.mapM (·.diagnosticLine src.project)
+  unless lines.isSome && llvm.sites.toList.mapM (·.diagnosticLine src.project) == lines do
+    IO.eprintln s!"{path}: the LLVM and LCB trap tables render different diagnostics"; return 1
+  -- LCB's own evaluator on the registered body, decoded through the registered return-word ABI.
+  let .returned (.word word) := LeanCompilerBackend.Verified.Source.evaluateFunction lcb.body #[] 100000
+    | IO.eprintln s!"{path}: LCB's evaluator does not return a word"; return 1
+  let status ← match expected, LCBWordLemmas.decodeReturnWord word with
+    | .exit status stderr, .exit actual =>
+      if status != actual.toNat then return 10
+      unless stderr.isEmpty do return 16
+      pure status
+    | .trap kind index stderr, .trap slot =>
+      if slot != index then return 11
+      let some entry := lcb.sites[slot]? | return 10
+      if registeredTrapKind entry.kind != kind then return 12
+      unless (entry.diagnosticLine src.project).map String.toUTF8 == some stderr do return 16
+      pure 134
+    | _, _ => return 10
+  -- On every host, LCB's verified first path (the `aarch64-macos` target) must admit the body.
+  if let .error msg := EmitLCB.assembleFunction .aarch64Macos lcb.body then
+    IO.eprintln s!"{path}: LCB first path: {(LCB.assembleRefusal msg).message}"; return 1
+  let assembly ← match EmitLCB.assemble lcb with
+    | .ok text => pure text
+    | .error e =>
+      match LCB.assembleRefusal e with
+      | .backendProfile .. => return 17
+      | refusal => IO.eprintln s!"{path}: LCB: {refusal.message}"; return 1
+  IO.FS.createDirAll dir
+  IO.FS.writeBinFile (dir / "component.ll") (llvm.bytesAt .component)
+  IO.FS.writeBinFile (dir / "launcher.ll") (llvm.bytesAt .launcher)
+  IO.FS.writeFile (dir / "lcb_body.s") assembly
+  IO.FS.writeBinFile (dir / "lcb_rt.ssa") lcb.runtimeInput
+  writeExpectedBytes dir (toString status) expected.stderr
+  return 0
+
+/-- The Core program of `input` through the scalar front end, an independent reference for the
+expected outcome. -/
+private def referenceCore (input : Concrete.Stages.Input) (purpose : ConcreteSpec.StageInterface.SurfacePreparation.Purpose) :
+    Option (ConcreteSpec.Surface0.Program × ConcreteSpec.Program) := do
+  let .ok ast := Concrete.Parse.parseForDriver input.stageSource | none
+  let .ok core := Concrete.Admission.prepareParsed purpose ast | none
+  return (ast, Concrete.Core.toCore core.program)
+
 def emitSource (path actual : String) (dir : System.FilePath) (expectation : List String)
     (target : LCB.Target) : IO UInt32 := do
   let .ok input := Concrete.Stages.Input.load path (← IO.FS.readBinFile actual)
     | IO.eprintln s!"invalid project path: {path}"; return 1
-  match expectation, Concrete.Stages.compile input with
+  let src := input.stageSource
+  match expectation, registeredLCB .checked target src with
   | ["pending-refusal", status, kind], .error refusal =>
     if toString refusal.exitCode == status && pendingRefusalMatches kind refusal then
       IO.println s!"pending diagnostic fields: {path} ({kind})"
@@ -335,13 +413,15 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
   | ["refuse", status, kind, rule, primary, related], .error (actual@(.source _)) =>
     unless toString actual.exitCode == status do return 13
     let some expected := parseRefusal input.fileId kind rule primary related | return 2
-    checkSourceRefusal input expected actual
+    checkSourceRefusal input target expected actual
   | "refuse" :: _, _ | "pending-refusal" :: _, _ => return 13
-  | ["llvm", "exit", status, "lcb", "resource", resource, bound, measurement], .ok out =>
-    let p := Concrete.Core.toCore out.core.program
+  | ["llvm", "exit", status, "lcb", "resource", resource, bound, measurement], result =>
+    let some (_, p) := referenceCore input .admission | IO.eprintln s!"{path}: reference front end refused"; return 1
     unless status.toNat?.any (fun n => Concrete.Core.run p (p.body.length + 1) == .exit n) do
       return 10
-    match Concrete.Stages.prepareLCB out.bir with
+    unless (registeredLLVM .checked target src).isOk do
+      IO.eprintln s!"{path}: the registered LLVM route refused"; return 1
+    match result with
     | .error (refusal@(.backendResource "LCB" resourceFound measured limit)) =>
       unless refusal.exitCode == 2 && resource == resourceFound && bound.toNat? == some limit &&
           measurement.toNat? == some measured && measured > limit do return 15
@@ -350,31 +430,29 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
     | .error (.backendProfile ..) => return 17
     | _ => return 15
   | ["trap", kind, _, _], .error (.source (.core ..)) =>
-    let .ok ast := Concrete.Parse.parseForDriver input.stageSource | IO.eprintln "parse failed"; return 1
-    let .ok core := Concrete.Admission.prepareParsed .eligibility ast | IO.eprintln "elaboration failed"; return 1
-    let p := Concrete.Core.toCore core.program
+    let some (_, p) := referenceCore input .eligibility | IO.eprintln "elaboration failed"; return 1
     let .trap actualKind := Concrete.Core.run p (p.body.length + 1)
       | IO.eprintln s!"{path}: Core evaluator did not trap"; return 10
     unless fixtureTrapKind actualKind == kind do
       IO.eprintln s!"{path}: Core evaluator trap kind mismatch"; return 12
-    match Concrete.Stages.unchecked input with
-    | .ok bir => emitProgram path bir dir expectation target
-    | .error e => IO.eprintln s!"{path}: unchecked lowering: {e.message}"; return 1
-  | "exit" :: _, .ok out =>
-    let p := Concrete.Core.toCore out.core.program
+    match registeredLCB .unchecked target src, registeredLLVM .unchecked target src with
+    | .ok lcb, .ok llvm => emitRegistered path src target lcb llvm dir expectation
+    | .error e, _ | _, .error e => IO.eprintln s!"{path}: unchecked route: {e.message}"; return 1
+  | "exit" :: _, .ok lcb =>
     let some expected := parseExpectation expectation | IO.eprintln "invalid source expectation"; return 2
     let .exit n stderr := expected | IO.eprintln "expected source exit"; return 2
     unless stderr.isEmpty do return 16
+    let some (ast, p) := referenceCore input .admission | IO.eprintln s!"{path}: reference front end refused"; return 1
     unless Concrete.Core.run p (p.body.length + 1) == .exit n do
       IO.eprintln s!"{path}: Core evaluator did not exit with {n}"; return 10
-    unless ConcreteSpec.Slice0Source.outcome (ConcreteSpec.Slice0Source.run out.ast) == .exit n && Concrete.Memory.run out.memory == .exit n do
-      IO.eprintln s!"{path}: AST or memory evaluator did not exit with {n}"; return 10
-    unless out.bir.sites.isEmpty do
+    unless ConcreteSpec.Slice0Source.outcome (ConcreteSpec.Slice0Source.run ast) == .exit n do
+      IO.eprintln s!"{path}: AST evaluator did not exit with {n}"; return 10
+    unless lcb.sites.isEmpty do
       IO.eprintln s!"{path}: admitted slice-0 additions retained trap sites"; return 1
-    match Concrete.Stages.prepareLCB out.bir with
-    | .ok lcb => emitArtifact path out.bir (LLVM.module out.bir) (lcb, out.bir.sites) dir expectation target
-    | .error (.backendProfile ..) => return 17
+    match registeredLLVM .checked target src with
+    | .ok llvm => emitRegistered path src target lcb llvm dir expectation
     | .error e => IO.eprintln s!"{path}: {e.code}: {e.message}"; return 1
+  | _, .error (.backendProfile ..) => return 17
   | _, .error e =>
     IO.eprintln s!"{path}: unexpected refusal {e.code}: {e.message}"; return 1
   | _, .ok _ =>
@@ -449,7 +527,7 @@ def main (args : List String) : IO UInt32 := do
       | IO.eprintln s!"invalid project path: {path}"; return 1
     let some expected := parseRefusal input.fileId "unreachable_statement" "STMT-14@1" "28:37:1:29" "-"
       | return 2
-    checkSourceRefusal input expected (.source (.surface (.unreachable ⟨18, 27, 1, 19, ⟨0⟩⟩)))
+    checkSourceRefusal input .x86_64Linux expected (.source (.surface (.unreachable ⟨18, 27, 1, 19, ⟨0⟩⟩)))
   | ["loop", dir, t] => withTarget t (emitLoop dir)
   | ["invalid", dir, t] => withTarget t (emitInvalid dir)
   | _ => IO.eprintln "usage: slice0_bir.lean list | backend-profile | emit NAME DIR TARGET EXPECT... | source PATH FILE DIR TARGET EXPECT... | (loop | invalid) DIR TARGET"; return 2

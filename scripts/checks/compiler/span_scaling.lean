@@ -1,4 +1,4 @@
-import Concrete.Stages
+import Concrete.Driver.Registry
 import ConcreteSpecEvidence.Ident
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -88,66 +88,67 @@ private def checkLexer : IO Unit := do
       tokens.all (fun t => decide (t.span.fileId = fileId)) do
     throw (IO.userError s!"lexer reported unexpected spans: {repr tokens}")
 
+private abbrev lcbProfile : Concrete.Interfaces.Profile :=
+  Concrete.Driver.productionProfile .lcb .x86_64Linux
+
+/-- The trap table of the unchecked run of `concrete build`'s pipeline on `input`, which keeps
+every addition origin. -/
+private def registeredSites (input : Concrete.Stages.Input) :
+    Except Concrete.Refusal Concrete.Interfaces.TrapTable :=
+  ((Concrete.Driver.run (Concrete.Driver.production lcbProfile) .unchecked input.stageSource).map
+    (fun (output : Concrete.Interfaces.LCBInput lcbProfile) => output.sites)).mapError
+    (Concrete.Driver.Failure.toRefusal .lcb)
+
+/-- The site's lexical origin, projected into `project` with its recorded coordinates. -/
+private def originSpan (project : Project) (origin : ConcreteSpec.StageInterface.FileSpan) :
+    Option (ScopedSpan project) := do
+  let projected ← projectSpanAt project origin.file origin.startOffset origin.endOffset
+  if projected.line = origin.line ∧ projected.col = origin.col then some projected else none
+
 private def checkCompilerFiles : IO Unit := do
   let source := SourceText.ofBytes "fn main() -> u8 { return 20 + 22; }".toUTF8.data.toList
   let project ← loadFiles 2 source
   let edited := SourceText.ofBytes "fn main() -> u8 { return 20 + 23; }".toUTF8.data.toList
   let editedProject ← loadFiles 2 edited
-  if (Concrete.Stages.compileFile project ⟨2⟩).isOk then
+  if ((Concrete.Stages.Input.resolve project ⟨2⟩).bind registeredSites).isOk then
     throw (IO.userError "compiler accepted an out-of-range file ID")
   let mut sites := []
   for index in [:2] do
     let fileId : FileId := ⟨index⟩
-    let .ok out := Concrete.Stages.compileFile project fileId
+    let .ok input := Concrete.Stages.Input.resolve project fileId
+      | throw (IO.userError s!"loader refused file {index}")
+    let .ok table := registeredSites input
       | throw (IO.userError s!"compiler refused file {index}")
-    let [site] := out.core.sites
+    let #[entry] := table
       | throw (IO.userError s!"expected one addition site in file {index}")
-    let [.ret (.add _ _ parsed) statement] := out.ast.body
-      | throw (IO.userError s!"expected one return addition in file {index}")
-    let some token := out.tokens.find? (fun t => t.value.kind == .plus)
+    let .ok stream := Concrete.Lex.lexStream input.stageSource
+      | throw (IO.userError s!"lexer refused file {index}")
+    let some token := (Concrete.Parse.surfaceTokens stream).find? (fun t => t.value.kind == .plus)
       | throw (IO.userError s!"missing addition token in file {index}")
-    unless decide (token.span = parsed ∧ parsed = site.operator ∧ statement.fileId = fileId) do
-      throw (IO.userError "parser or elaborator changed the source span")
-    let op := site.operator
-    let some projected := out.operatorSpan 0
+    let op := entry.origin.lexical
+    unless decide (token.span.start = op.startOffset ∧ token.span.stop = op.endOffset ∧
+        token.span.line = op.line ∧ token.span.column = op.col ∧ op.file = fileId) do
+      throw (IO.userError "the pipeline changed the operator's source span")
+    let some projected := originSpan project op
       | throw (IO.userError "operator range could not be projected")
-    let some bound := bindSource out.project project projected
+    let some bound := bindSource project project projected
       | throw (IO.userError "operator range could not be bound")
     -- Reissuing the raw range in the edited table reproduces the old false acceptance.
-    let some reissued := projectSpanAt editedProject op.fileId op.start op.stop
+    let some reissued := projectSpanAt editedProject op.file op.startOffset op.endOffset
       | throw (IO.userError "edited fixture changed the operator range")
     unless decide (reissued.toSpan = projected.toSpan) &&
         (bindSource editedProject editedProject reissued).isSome do
       throw (IO.userError "edited fixture did not reproduce raw-range rebinding")
-    unless (bindSource out.project editedProject projected).isNone do
+    unless (bindSource project editedProject projected).isNone do
       throw (IO.userError "compiled operator span rebound to changed bytes at the same path")
     let expected ← pathFor index
-    unless decide (op.fileId = fileId ∧ bound.path = expected ∧
-        op.line = projected.line ∧ op.column = projected.col) do
+    unless decide (bound.path = expected) do
       throw (IO.userError "operator site did not resolve to its issuing file and coordinates")
     sites := op :: sites
   let [second, first] := sites | throw (IO.userError "missing operator sites")
-  unless decide (first ≠ second ∧ first.start = second.start ∧ first.stop = second.stop ∧
-      first.line = second.line ∧ first.column = second.column) do
+  unless decide (first ≠ second ∧ first.startOffset = second.startOffset ∧
+      first.endOffset = second.endOffset ∧ first.line = second.line ∧ first.col = second.col) do
     throw (IO.userError "identical text in different files must have distinct operator spans")
-
--- Rebuilding an output with an edited project and the original payload must fail.
-example (_out : Concrete.Stages.Output) (_replacement : Concrete.Stages.Input) : True := by
-  fail_if_success
-    have _swapped : Concrete.Stages.Output := by
-      constructor
-      case project => exact _replacement.project
-      case fileId => exact _out.fileId
-      case tokens => exact _out.tokens
-      case ast => exact _out.ast
-      case core => exact _out.core
-      case evidence => exact _out.evidence
-      case mir => exact _out.mir
-      case memory => exact _out.memory
-      case bir => exact _out.bir
-      all_goals first | exact _out.provenance | trivial
-    trivial
-  trivial
 
 private def checkSingleFile : IO Unit := do
   let source := "fn main() -> u8 { return 20 + 22; }".toUTF8
@@ -156,12 +157,14 @@ private def checkSingleFile : IO Unit := do
     | throw (IO.userError "single-file loader refused the source")
   let .ok replacement := Concrete.Stages.Input.load "main.con" edited
     | throw (IO.userError "single-file loader refused the edited source")
-  let .ok out := Concrete.Stages.compile input
+  let .ok table := registeredSites input
     | throw (IO.userError "compiler refused the single-file source")
-  let some span := out.operatorSpan 0
-    | throw (IO.userError "single-file compile lost the elaborated operator site")
-  unless (bindSource out.project input.project span).isSome &&
-      (bindSource out.project replacement.project span).isNone do
+  let some entry := table[0]?
+    | throw (IO.userError "single-file compile lost the operator site")
+  let some span := originSpan input.project entry.origin.lexical
+    | throw (IO.userError "single-file compile lost the operator's coordinates")
+  unless (bindSource input.project input.project span).isSome &&
+      (bindSource input.project replacement.project span).isNone do
     throw (IO.userError "single-file compile lost the issuing source bytes")
 
 private def checkSpan {project : Project} (id : FileId) (offset : Nat)

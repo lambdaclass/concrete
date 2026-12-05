@@ -1,6 +1,7 @@
 import Concrete.Slice0EndToEnd
 import Concrete.Backend.LCBRefusal
 import Concrete.Parse
+import Concrete.Stages
 
 /-!
 # The registered Slice 0 pipeline as run by `concrete build`
@@ -101,12 +102,11 @@ def Failure.erase : Failure → Σ R : Type, R
   | .stage failure => ⟨_, failure⟩
   | .pass failure => failure
 
-/-- The registered chain of `Registry.pipeline passes route`, stage by stage. -/
-def run {slice : Slice} {profile : Profile} (passes : Passes slice profile) (route : Route)
-    (input : Source) : Except Failure (BackendOutput profile) := do
+/-- The registered chain after the parser, stage by stage. -/
+def afterParse {slice : Slice} {profile : Profile} (passes : Passes slice profile) (route : Route)
+    (ast : Parsed ((sliceGrammar slice).value (sliceGrammar slice).start)) :
+    Except Failure (BackendOutput profile) := do
   let r := registry passes
-  let stream ← (r.lexer.run input).mapError .lex
-  let ast ← (r.parser.run stream).mapError .parse
   let pending ← (r.elaborator.run ast).mapError .elaborate
   let mir ← match route with
     | .checked => do
@@ -124,6 +124,13 @@ def run {slice : Slice} {profile : Profile} (passes : Passes slice profile) (rou
   let bir ← (r.buildBIR.run ssa).mapError .stage
   let bir ← (r.birPasses.run bir).mapError .pass
   (r.emit.run bir).mapError .stage
+
+/-- The registered chain of `Registry.pipeline passes route`, stage by stage. -/
+def run {slice : Slice} {profile : Profile} (passes : Passes slice profile) (route : Route)
+    (input : Source) : Except Failure (BackendOutput profile) := do
+  let stream ← ((registry passes).lexer.run input).mapError .lex
+  let ast ← ((registry passes).parser.run stream).mapError .parse
+  afterParse passes route ast
 
 private theorem next_run {A R B C : Type} (stage : Stage A R B) (rest : Pipeline B C) (x : A) :
     (Pipeline.next stage rest).run x =
@@ -171,7 +178,7 @@ theorem run_erase {slice : Slice} {profile : Profile} (passes : Passes slice pro
     cases route <;> rfl
   rw [chain]
   cases route <;>
-    simp only [run, bind_eq, append_run, next_run, mapError_bind, mapError_mapError,
+    simp only [run, afterParse, bind_eq, append_run, next_run, mapError_bind, mapError_mapError,
       Function.comp_def, Failure.erase, mapError_id', pipelineAppend, bind_done] <;> rfl
 
 /-- The driver's run on the production bundle at an LCB profile is covered by the
@@ -252,6 +259,125 @@ def Failure.toRefusal (backend : BackendKind) : Failure → Refusal
   | .admission failure => (StageFailure.admission failure).toRefusal backend
   | .stage failure => failure.toRefusal backend
   | .pass _ => .internal "an intra-IR pass failed"
+
+/-! ## Kernel evaluation
+
+The registered parser is impractical to evaluate in the kernel. Kernel controls run the
+same chain with the parser run supplied by the certified sparse engine
+(`Parse.KernelEval.parserEntry_run_of_sparse`). -/
+
+/-- The run of `bytes` loaded as the project file `path` (`Stages.Input.load`), with the CLI
+refusal map. `concrete build` loads its input the same way (`Stages.Input.ofPath`). -/
+def loadRun {slice : Slice} {profile : Profile} (backend : BackendKind) (passes : Passes slice profile)
+    (route : Route) (path : String) (bytes : ByteArray) : Except Refusal (BackendOutput profile) :=
+  (Stages.Input.load path bytes).bind fun input =>
+    (run passes route input.stageSource).mapError (Failure.toRefusal backend)
+
+namespace KernelEval
+
+/-- `run` with the parser run taken from the sparse engine; `none` if the engine stops. -/
+def runSparse {slice : Slice} {profile : Profile} (passes : Passes slice profile) (route : Route)
+    (input : Source) : Option (Except Failure (BackendOutput profile)) :=
+  match (registry passes).lexer.run input with
+  | .error refusal => some (.error (.lex refusal))
+  | .ok stream => (Parse.KernelEval.runEarlySparse stream.parserView).2.map fun
+    | .error refusal => .error (.parse refusal)
+    | .ok ast => afterParse passes route ast
+
+theorem run_of_sparse {slice : Slice} {profile : Profile} {passes : Passes slice profile}
+    {route : Route} {input : Source} {result : Except Failure (BackendOutput profile)}
+    (h : runSparse passes route input = some result) : run passes route input = result := by
+  unfold runSparse at h
+  unfold run
+  cases lexed : (registry passes).lexer.run input with
+  | error refusal => rw [lexed] at h; cases h; rfl
+  | ok stream =>
+    rw [lexed] at h
+    dsimp only at h
+    cases parsed : (Parse.KernelEval.runEarlySparse stream.parserView).2 with
+    | none => rw [parsed] at h; cases h
+    | some res =>
+      rw [parsed] at h
+      have entry := Parse.KernelEval.parserEntry_run_of_sparse (slice := slice) parsed
+      change (((registry passes).parser.run stream).mapError Failure.parse >>= _) = _
+      change (parserEntry (sliceParser slice) (sliceParser_nonExhausted slice)).run stream = res at entry
+      change ((parserEntry (sliceParser slice) (sliceParser_nonExhausted slice)).run stream).mapError
+        Failure.parse >>= _ = _
+      rw [entry]
+      cases res <;> cases h <;> rfl
+
+/-- The CLI refusal of a sparse run (`some none` when the run succeeds). -/
+def refusalSparse {slice : Slice} {profile : Profile} (backend : BackendKind)
+    (passes : Passes slice profile) (route : Route) (input : Source) : Option (Option Refusal) :=
+  (runSparse passes route input).map fun
+    | .error failure => some (failure.toRefusal backend)
+    | .ok _ => none
+
+theorem refusal_of_sparse {slice : Slice} {profile : Profile} {backend : BackendKind}
+    {passes : Passes slice profile} {route : Route} {input : Source} {refusal : Refusal}
+    (h : refusalSparse backend passes route input = some (some refusal)) :
+    (run passes route input).mapError (Failure.toRefusal backend) = .error refusal := by
+  unfold refusalSparse at h
+  cases sparse : runSparse passes route input with
+  | none => rw [sparse] at h; cases h
+  | some result =>
+    rw [sparse] at h
+    rw [run_of_sparse sparse]
+    cases result with
+    | error failure => cases h; rfl
+    | ok _ => cases h
+
+theorem ok_of_sparse {slice : Slice} {profile : Profile} {backend : BackendKind}
+    {passes : Passes slice profile} {route : Route} {input : Source}
+    (h : refusalSparse backend passes route input = some none) :
+    (run passes route input).isOk = true := by
+  unfold refusalSparse at h
+  cases sparse : runSparse passes route input with
+  | none => rw [sparse] at h; cases h
+  | some result =>
+    rw [sparse] at h
+    rw [run_of_sparse sparse]
+    cases result with
+    | error _ => cases h
+    | ok _ => rfl
+
+/-- The CLI refusal of `loadRun` (`some none` when the run succeeds). -/
+def loadRefusalSparse {slice : Slice} {profile : Profile} (backend : BackendKind)
+    (passes : Passes slice profile) (route : Route) (path : String) (bytes : ByteArray) :
+    Option (Option Refusal) :=
+  match Stages.Input.load path bytes with
+  | .error refusal => some (some refusal)
+  | .ok input => refusalSparse backend passes route input.stageSource
+
+theorem load_refusal_of_sparse {slice : Slice} {profile : Profile} {backend : BackendKind}
+    {passes : Passes slice profile} {route : Route} {path : String} {bytes : ByteArray}
+    {refusal : Refusal} (h : loadRefusalSparse backend passes route path bytes = some (some refusal)) :
+    loadRun backend passes route path bytes = .error refusal := by
+  unfold loadRefusalSparse at h
+  unfold loadRun
+  cases loaded : Stages.Input.load path bytes with
+  | error r => rw [loaded] at h; cases h; rfl
+  | ok input =>
+    rw [loaded] at h
+    exact refusal_of_sparse h
+
+theorem load_ok_of_sparse {slice : Slice} {profile : Profile} {backend : BackendKind}
+    {passes : Passes slice profile} {route : Route} {path : String} {bytes : ByteArray}
+    (h : loadRefusalSparse backend passes route path bytes = some none) :
+    (loadRun backend passes route path bytes).isOk = true := by
+  unfold loadRefusalSparse at h
+  unfold loadRun
+  cases loaded : Stages.Input.load path bytes with
+  | error r => rw [loaded] at h; cases h
+  | ok input =>
+    rw [loaded] at h
+    have ok := ok_of_sparse (backend := backend) h
+    change ((run passes route input.stageSource).mapError (Failure.toRefusal backend)).isOk = true
+    cases hr : run passes route input.stageSource with
+    | error _ => rw [hr] at ok; cases ok
+    | ok _ => rfl
+
+end KernelEval
 
 /-- The registered checked-route output that `concrete build` writes for `backend`. -/
 def build (backend : BackendKind) (target : Backend.LCB.Target) (input : Source) :

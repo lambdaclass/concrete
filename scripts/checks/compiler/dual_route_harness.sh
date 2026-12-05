@@ -7,10 +7,13 @@
 # (checked discharged admission and unchecked residual-checked lowering):
 #   1. Exit-42 execution on checked (CLI + bound/verify) and unchecked routes,
 #      verifying that the checked CLI publication contains no unchecked lowering
-#      (derived from Admission.check's own output) and matches checked inputs.
+#      (derived from the reference Admission.check output) and matches the
+#      registered checked route (`Driver.build`) emitted independently.
 #   2. Two-site overflow fixtures: checked-route refusal, fixed 2-site stage
-#      verification, BIR/Core/LCB observation verification (trap kind, BIR index,
-#      and stderr), and unchecked-route normal exit-134 execution with exact
+#      verification, registered-output observation verification (LCB body run by
+#      LCB's own evaluator, decoded through the registered trap table, against the
+#      Core reference: trap kind, trap-table index, and stderr), and
+#      unchecked-route normal exit-134 execution with exact
 #      manifest stderr bytes at site 0 and site 1, resolving every source path,
 #      manifest filename, and project root from the selected manifest row.
 #   3. Link-order reversal controls (LLVM and LCB, exit 42 and trap 134),
@@ -24,9 +27,13 @@
 #   7. Manifest, observation, and fixed-site-count negative controls (20 + 21
 #      copied manifest carrying the selected filename through and asserting all
 #      six status mismatches, renamed-manifest control with manifest.tsv absent,
-#      trap BIR-index and trap-kind mismatch controls, fixed 2-site count
+#      trap-table index and trap-kind mismatch controls, fixed 2-site count
 #      1-site and 3-site controls, and outside-manifest / symlink / traversal /
 #      non-con refusals).
+#
+# Every route artifact under test comes from the registered pipeline
+# (Concrete/Driver/Registry.lean): checked = `Driver.build` (what the CLI runs),
+# unchecked = `Driver.run (production _) .unchecked`.
 #
 # Run inside `nix develop` from the repository root (with LEAN_NUM_THREADS=2).
 set -euo pipefail
@@ -207,8 +214,8 @@ else
 fi
 
 # Verify what the public CLI actually published, the fixed two-site expectations
-# on both designated two-site fixtures, and the BIR/Core/LCB observations against
-# every manifest expectation (including trap kind and BIR index) in a single Lean
+# on both designated two-site fixtures, and the registered-output observations against
+# every manifest expectation (including trap kind and trap-table index) in a single Lean
 # startup, plus derive control inputs when controls are enabled.
 ops_spec="$work/verify-ops.tsv"
 ops_results="$work/verify-ops.results"
@@ -221,14 +228,14 @@ cat >>"$ops_spec" <<EOF
 chk-answer	verify-checked	$answer_rel	$answer_src	$work/stage/answer-checked	$DUAL_ROUTE_TARGET	both
 unchk-first	verify-unchecked	$first_rel	$first_src	$work/stage/first-unchecked	$DUAL_ROUTE_TARGET	both	2
 unchk-second	verify-unchecked	$second_rel	$second_src	$work/stage/second-unchecked	$DUAL_ROUTE_TARGET	both	2
-obs-checked-answer	verify-observation	checked	$answer_rel	$answer_src	$work/expect/source_answer
-obs-unchecked-answer	verify-observation	unchecked	$answer_rel	$answer_src	$work/expect/source_answer
-obs-unchecked-first	verify-observation	unchecked	$first_rel	$first_src	$work/expect/source_two_site_first_trap
-obs-unchecked-second	verify-observation	unchecked	$second_rel	$second_src	$work/expect/source_two_site_second_trap
+obs-checked-answer	verify-observation	checked	$answer_rel	$answer_src	$work/expect/source_answer	$DUAL_ROUTE_TARGET
+obs-unchecked-answer	verify-observation	unchecked	$answer_rel	$answer_src	$work/expect/source_answer	$DUAL_ROUTE_TARGET
+obs-unchecked-first	verify-observation	unchecked	$first_rel	$first_src	$work/expect/source_two_site_first_trap	$DUAL_ROUTE_TARGET
+obs-unchecked-second	verify-observation	unchecked	$second_rel	$second_src	$work/expect/source_two_site_second_trap	$DUAL_ROUTE_TARGET
 EOF
 if [ "${CONCRETE_DUAL_ROUTE_SKIP_CONTROLS:-0}" = 0 ]; then
   cat >>"$ops_spec" <<EOF
-site-line-second0	site-line	$second_rel	$second_src	0	$work/second-site0.line
+site-line-second0	site-line	$second_rel	$second_src	0	$work/second-site0.line	$DUAL_ROUTE_TARGET
 emit-sigabrt	emit-sigabrt	$work/expect/source_two_site_first_trap/stderr	$work/ctl/sigabrt-exe
 EOF
 fi
@@ -262,7 +269,7 @@ for site_spec in \
   IFS='|' read -r op_tag test_id <<<"$site_spec"
   rc_val=$(op_rc "$op_tag")
   if [ "$rc_val" = 0 ]; then
-    ok "two-site unchecked stage ($test_id): fixed 2-site table verified on BIR, LLVM, and LCB"
+    ok "two-site unchecked stage ($test_id): fixed 2-site table verified on the registered trap tables, LLVM, and LCB"
   else
     no "two-site unchecked stage ($test_id): fixed 2-site verification failed (rc=$rc_val)"
   fi
@@ -276,9 +283,9 @@ for obs_spec in \
   IFS='|' read -r op_tag obs_label <<<"$obs_spec"
   rc_val=$(op_rc "$op_tag")
   if [ "$rc_val" = 0 ]; then
-    ok "BIR observation ($obs_label): matches manifest expectation (kind, index, status, stderr)"
+    ok "registered observation ($obs_label): matches manifest expectation (kind, index, status, stderr)"
   else
-    no "BIR observation ($obs_label): expectation mismatch (rc=$rc_val)"
+    no "registered observation ($obs_label): expectation mismatch (rc=$rc_val)"
   fi
 done
 
@@ -374,8 +381,8 @@ run_copied_manifest_20_21_control() {
       >"$ctl_20_21/harness.stdout" 2>"$ctl_20_21/harness.stderr" || rc_20_21=$?
     if [ "$rc_20_21" -ne 0 ] &&
         check_six_status_mismatches "$ctl_20_21/harness.stdout" "$answer_expect_status" 41 &&
-        has_match -F 'FAIL BIR observation (checked source_answer): expectation mismatch (rc=10)' <"$ctl_20_21/harness.stdout" &&
-        has_match -F 'FAIL BIR observation (unchecked source_answer): expectation mismatch (rc=10)' <"$ctl_20_21/harness.stdout"; then
+        has_match -F 'FAIL registered observation (checked source_answer): expectation mismatch (rc=10)' <"$ctl_20_21/harness.stdout" &&
+        has_match -F 'FAIL registered observation (unchecked source_answer): expectation mismatch (rc=10)' <"$ctl_20_21/harness.stdout"; then
       for omitted in \
           "CLI checked answer [llvm]" \
           "CLI checked answer [lcb]" \
@@ -924,9 +931,9 @@ else
   no "renamed-manifest control: failed to prepare copy without manifest.tsv"
 fi
 
-# 7c. Wrong BIR trap index negative control: mutate only row 2's expected BIR
-#     index from 1 to 0 (keeping trap kind and exact site-1 stderr unchanged)
-#     and confirm the harness FAILS with BIR trap index mismatch (exit 11).
+# 7c. Wrong trap-table index negative control: mutate only row 2's expected
+#     trap-table index from 1 to 0 (keeping trap kind and exact site-1 stderr unchanged)
+#     and confirm the harness FAILS with registered trap index mismatch (exit 11).
 ctl_trap_idx="$work/ctl/manifest-wrong-trap-index"
 mkdir -p "$ctl_trap_idx/project"
 cp -R -- "$manifest_tests_dir" "$ctl_trap_idx/project/tests"
@@ -944,21 +951,21 @@ if ! cmp -s "$manifest_tests_dir/$manifest_name" "$ctl_trap_idx/project/tests/$m
   if [ "$rc_trap_idx" -ne 0 ] &&
       has_match -F 'ok   unchecked two-site second trap (site 1) [llvm]: verified replay and normal exit 134' <"$ctl_trap_idx/harness.stdout" &&
       has_match -F 'ok   unchecked two-site second trap (site 1) [lcb]: verified replay and normal exit 134' <"$ctl_trap_idx/harness.stdout" &&
-      has_match -F 'FAIL BIR observation (unchecked source_two_site_second_trap): expectation mismatch (rc=11)' <"$ctl_trap_idx/harness.stdout" &&
-      has_match -F "verify-observation: $second_rel: BIR trap index mismatch: expected 0, observed 1" <"$ctl_trap_idx/harness.stderr"; then
-    ok "trap-index control (row 2 BIR index 1 -> 0): rejected with rc=11 despite matching native site-1 stderr"
+      has_match -F 'FAIL registered observation (unchecked source_two_site_second_trap): expectation mismatch (rc=11)' <"$ctl_trap_idx/harness.stdout" &&
+      has_match -F "verify-observation: $second_rel: registered trap index mismatch: expected 0, observed 1" <"$ctl_trap_idx/harness.stderr"; then
+    ok "trap-index control (row 2 trap-table index 1 -> 0): rejected with rc=11 despite matching native site-1 stderr"
   else
     cat "$ctl_trap_idx/harness.stdout" >&2 || true
     cat "$ctl_trap_idx/harness.stderr" >&2 || true
-    no "trap-index control (row 2 BIR index 1 -> 0): unexpected result (rc=$rc_trap_idx)"
+    no "trap-index control (row 2 trap-table index 1 -> 0): unexpected result (rc=$rc_trap_idx)"
   fi
 else
   no "trap-index control: mutation did not change $manifest_name"
 fi
 
 # 7d. Wrong trap kind negative control: mutate only row 2's expected trap kind
-#     from arithmeticOverflow to abort (keeping BIR index 1 and exact stderr)
-#     and confirm the harness FAILS with BIR trap kind mismatch (exit 12).
+#     from arithmeticOverflow to abort (keeping trap-table index 1 and exact stderr)
+#     and confirm the harness FAILS with registered trap kind mismatch (exit 12).
 ctl_trap_kind="$work/ctl/manifest-wrong-trap-kind"
 mkdir -p "$ctl_trap_kind/project"
 cp -R -- "$manifest_tests_dir" "$ctl_trap_kind/project/tests"
@@ -976,8 +983,8 @@ if ! cmp -s "$manifest_tests_dir/$manifest_name" "$ctl_trap_kind/project/tests/$
   if [ "$rc_trap_kind" -ne 0 ] &&
       has_match -F 'ok   unchecked two-site second trap (site 1) [llvm]: verified replay and normal exit 134' <"$ctl_trap_kind/harness.stdout" &&
       has_match -F 'ok   unchecked two-site second trap (site 1) [lcb]: verified replay and normal exit 134' <"$ctl_trap_kind/harness.stdout" &&
-      has_match -F 'FAIL BIR observation (unchecked source_two_site_second_trap): expectation mismatch (rc=12)' <"$ctl_trap_kind/harness.stdout" &&
-      has_match -F "verify-observation: $second_rel: BIR trap kind mismatch at index 1: expected abort, observed arithmeticOverflow" <"$ctl_trap_kind/harness.stderr"; then
+      has_match -F 'FAIL registered observation (unchecked source_two_site_second_trap): expectation mismatch (rc=12)' <"$ctl_trap_kind/harness.stdout" &&
+      has_match -F "verify-observation: $second_rel: registered trap kind mismatch at index 1: expected abort, observed arithmeticOverflow" <"$ctl_trap_kind/harness.stderr"; then
     ok "trap-kind control (row 2 trap kind arithmeticOverflow -> abort): rejected with rc=12 despite matching index 1 and native stderr"
   else
     cat "$ctl_trap_kind/harness.stdout" >&2 || true
@@ -1008,7 +1015,7 @@ if ! cmp -s "$first_src" "$ctl_one_site/project/$first_rel"; then
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$ctl_one_site/harness.stdout" 2>"$ctl_one_site/harness.stderr" || rc_one_site=$?
   if [ "$rc_one_site" -ne 0 ] &&
-      has_match -F 'ok   BIR observation (unchecked source_two_site_first_trap): matches manifest expectation (kind, index, status, stderr)' <"$ctl_one_site/harness.stdout" &&
+      has_match -F 'ok   registered observation (unchecked source_two_site_first_trap): matches manifest expectation (kind, index, status, stderr)' <"$ctl_one_site/harness.stdout" &&
       has_match -F 'ok   unchecked two-site first trap (site 0) [llvm]: verified replay and normal exit 134' <"$ctl_one_site/harness.stdout" &&
       has_match -F 'ok   unchecked two-site first trap (site 0) [lcb]: verified replay and normal exit 134' <"$ctl_one_site/harness.stdout" &&
       has_match -F 'FAIL two-site unchecked stage (source_two_site_first_trap): fixed 2-site verification failed (rc=1)' <"$ctl_one_site/harness.stdout" &&
@@ -1025,7 +1032,7 @@ fi
 
 # 7f. Fixed two-site count negative control (second fixture -> 3 sites): add a
 #     third addition to two_site_second_trap.con and update its manifest stderr
-#     to site 1's new line/col so trap kind, BIR index 1, and native stderr all
+#     to site 1's new line/col so trap kind, trap-table index 1, and native stderr all
 #     match; fixed 2-site verification must still FAIL.
 ctl_three_sites="$work/ctl/two-site-second-expanded-to-three"
 mkdir -p "$ctl_three_sites/project"
@@ -1050,7 +1057,7 @@ if ! cmp -s "$second_src" "$ctl_three_sites/project/$second_rel"; then
     bash "$root/scripts/checks/compiler/dual_route_harness.sh" \
     >"$ctl_three_sites/harness.stdout" 2>"$ctl_three_sites/harness.stderr" || rc_three_sites=$?
   if [ "$rc_three_sites" -ne 0 ] &&
-      has_match -F 'ok   BIR observation (unchecked source_two_site_second_trap): matches manifest expectation (kind, index, status, stderr)' <"$ctl_three_sites/harness.stdout" &&
+      has_match -F 'ok   registered observation (unchecked source_two_site_second_trap): matches manifest expectation (kind, index, status, stderr)' <"$ctl_three_sites/harness.stdout" &&
       has_match -F 'ok   unchecked two-site second trap (site 1) [llvm]: verified replay and normal exit 134' <"$ctl_three_sites/harness.stdout" &&
       has_match -F 'ok   unchecked two-site second trap (site 1) [lcb]: verified replay and normal exit 134' <"$ctl_three_sites/harness.stdout" &&
       has_match -F 'FAIL two-site unchecked stage (source_two_site_second_trap): fixed 2-site verification failed (rc=1)' <"$ctl_three_sites/harness.stdout" &&
