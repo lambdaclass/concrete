@@ -1106,6 +1106,11 @@ theorem write_initialized {memory : Memory lang profile}
       else dst.logical.root :: p.initialized :=
   (memoryWrite_live_initialized write).2
 
+theorem writes_preserve_live {memory : Memory lang profile}
+    {p next : MemoryRegisters language profile} {ty dst value ceiling}
+    (write : memory.Writes p (ty := ty) dst value next ceiling) : next.live = p.live :=
+  (memoryWrite_live_initialized write).1
+
 theorem write_live {memory : Memory lang profile} {p next : MemoryRegisters language profile}
     {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value ceiling}
     (write : memory.Writes p dst value next ceiling) :

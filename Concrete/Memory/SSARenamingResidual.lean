@@ -100,14 +100,19 @@ import ConcreteSpec.Proofs.Scalar
 --   (SSA.Execution (language := sliceLanguage slice)).result memory ssa
 -- to (buildSSA_static built).buildsSSAWith.
 -- Supply ProgRel.step with each actual target tick at its checked phase.
--- The checked SegmentPoint carries SegmentRenames at a boundary. Extend it
--- through OperandLoadRun, edge glue, call prologues and residual continuations,
--- retaining the corresponding checked continuation in each saved caller.
--- Supply ProgRel.finish with result agreement for every such phase.
--- SegmentPoint.reflectReturn and reflectTrap cover the corresponding terminator
--- cursor and ResidualTrapAt.reflectHosted covers the selected overflow block.
+-- SegmentPoint consumes erased instructions and carries the checked suffix.
+-- TransferCursor and CheckedAddSchedule decide their actual target ticks.
+-- OperandLoadRun.schedule decides actual ticks within operand prefixes.
+-- ResidualLoaded.commitHosted matches the actual guard and continuation.
+-- SegmentPoint.safeControl establishes the complete forward edge interval.
+-- Reflect the target's choices at physical glue and call parameter batches.
+-- Preserve the checked continuation in the suspended caller and consume it
+-- after SegmentPoint.returnForward restores the caller's execution state.
+-- Supply ProgRel.finish with result agreement for every pending phase.
+-- SegmentPoint.finishTerminator covers checked terminators. The hosted
+-- trap proofs cover the source operation and the selected overflow block.
 -- Supply ProgRel.progress from ProgramSafe and the same phase witnesses.
--- Use runningTrace_agree for the running ticks in ProgRel.runningTrace.
+-- Use runningTrace_agree and resultTrace_agree for the two trace obligations.
 --
 -- Step 6b uses the completed local simulation and
 -- `ProgramSafe (Memory.Execution (language := sliceLanguage slice)) memory`

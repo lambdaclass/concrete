@@ -286,11 +286,12 @@ private theorem virtualBeginsUnique {memory : Memory lang profile}
     · cases virtual.symm.trans physical
   · cases virtual.symm.trans physical
 
-/-- A batch of target register writes has a unique outcome. It cannot
-choose a heap allocation, even when a definition opens its register. -/
-theorem virtualWriteParams_unique {memory : Memory lang profile}
+/-- A batch that only opens virtual roots has a unique outcome, including
+batches that update already-live materialized roots. -/
+theorem liveOrVirtualWriteParams_unique {memory : Memory lang profile}
     {q a b : MemoryRegisters language profile} {params values ceiling}
-    (virtual : ∀ row ∈ params, memory.classAt q.frame row.2.logical.root = some .virtual)
+    (available : ∀ row ∈ params,
+      q.live.contains row.2.logical.root = true ∨ memory.classAt q.frame row.2.logical.root = some .virtual)
     (left : memory.WriteParams params values q a false ceiling)
     (right : memory.WriteParams params values q b false ceiling) : a = b := by
   induction params generalizing q a b values with
@@ -311,7 +312,7 @@ theorem virtualWriteParams_unique {memory : Memory lang profile}
           exact leftOpen.trans rightOpen.symm
         · rename_i absent
           rw [ite_eq_right absent] at rightOpen
-          exact virtualBeginsUnique (virtual row (.head _)) leftOpen rightOpen
+          exact virtualBeginsUnique ((available row (.head _)).resolve_left absent) leftOpen rightOpen
       cases sameBegin
       have sameWrite := Option.some.inj (leftWrite.2.2.1.symm.trans rightWrite.2.2.1)
       cases sameWrite
@@ -320,19 +321,41 @@ theorem virtualWriteParams_unique {memory : Memory lang profile}
         · exact congrArg (fun (p : MemoryRegisters language profile) => p.frame) leftOpen
         · exact (beginsPoint leftOpen).2.2.1
       have atTail := (writesPoint leftWrite).2.2.1.trans frame
-      exact ih (fun next member => atTail.symm ▸ virtual next (.tail _ member)) leftTail rightTail
+      have preservesLive : ∀ root ∈ q.live, root ∈ leftBegin.live := by
+        intro root live
+        split at leftOpen
+        · exact leftOpen.symm ▸ live
+        · rcases leftOpen.2 with ⟨_, rfl⟩ | ⟨_, _, _, ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩
+          all_goals exact .tail _ live
+      have previous : ∀ next ∈ rest,
+          leftStore.live.contains next.2.logical.root = true ∨
+          memory.classAt leftStore.frame next.2.logical.root = some .virtual := by
+        intro next member
+        rcases available next (.tail _ member) with live | virtual
+        · exact .inl (List.contains_iff_mem.mpr ((writes_preserve_live leftWrite).symm ▸
+            preservesLive _ (List.contains_iff_mem.mp live)))
+        · exact .inr (atTail.symm ▸ virtual)
+      exact ih previous leftTail rightTail
+
+theorem liveOrVirtualParamOutcome_unique {memory : Memory lang profile}
+    {q a b : MemoryRegisters language profile} {params values mode}
+    (available : ∀ row ∈ params,
+      q.live.contains row.2.logical.root = true ∨ memory.classAt q.frame row.2.logical.root = some .virtual)
+    (left : memory.ParamOutcome params values q a false)
+    (right : memory.ParamOutcome params values q b mode) : mode = false ∧ a = b := by
+  cases mode with
+  | false => exact ⟨rfl, liveOrVirtualWriteParams_unique available left right⟩
+  | true =>
+    have fits := paramSpace_of_live_or_virtual (target := memory) (q := q) (params := params)
+      (fun row member => (available row member).imp List.contains_iff_mem.mp id)
+    exact (fits.not_exhausted right).elim
 
 theorem virtualParamOutcome_unique {memory : Memory lang profile}
     {q a b : MemoryRegisters language profile} {params values mode}
     (virtual : ∀ row ∈ params, memory.classAt q.frame row.2.logical.root = some .virtual)
     (left : memory.ParamOutcome params values q a false)
-    (right : memory.ParamOutcome params values q b mode) : mode = false ∧ a = b := by
-  cases mode with
-  | false => exact ⟨rfl, virtualWriteParams_unique virtual left right⟩
-  | true =>
-    have fits := paramSpace_of_live_or_virtual (target := memory) (q := q) (params := params)
-      (fun row member => .inr (virtual row member))
-    exact (fits.not_exhausted right).elim
+    (right : memory.ParamOutcome params values q b mode) : mode = false ∧ a = b :=
+  liveOrVirtualParamOutcome_unique (fun row member => .inr (virtual row member)) left right
 
 /-- Replay a committed mixed parameter batch, leaving virtual parameters
 represented by their copied argument operands at the actual stored target state. -/

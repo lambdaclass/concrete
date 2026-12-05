@@ -266,9 +266,21 @@ private theorem ParamsRename.bindingOrigin {slice : Slice}
     · exact (ih bound).imp id (List.Mem.tail _)
   | materialized _ ih => exact (ih bound).imp id (List.Mem.tail _)
 
+/-- The committed call has entered the checked function and reached its
+retained head. -/
+structure CallHead {slice : Slice} {profile : Profile}
+    (source : ReferenceSSA.EarlyMem slice profile) (callee : FnId)
+    (witness : RenamingWitness EarlyTy (sliceLoweringLanguage slice).literal)
+    (next arrived : MemoryRegisters (sliceLanguage slice) profile) : Prop where
+  sourceFrame : next.frame = callee
+  sourceBlock : ∃ header, source.blockAt next = some header
+  sourcePC : next.instruction = 0
+  targetImage : witness.blockMap next.block = some arrived.block
+  targetPC : arrived.instruction = 0
+
 /-- Enter the stored prologue with the actual decoded arguments. The call
 writes virtual prologue registers before any physical reservation. -/
-theorem StoredInstRenaming.enterParameterizedCall {slice : Slice} {profile : Profile}
+theorem StoredInstRenaming.enterParameterizedCallAtHead {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx origin callee srcDest args checks witness}
     (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .call callee srcDest args checks⟩)
@@ -283,7 +295,8 @@ theorem StoredInstRenaming.enterParameterizedCall {slice : Slice} {profile : Pro
         source.InstructionStep p next false (.call callee srcDest args checks) mode →
         ∃ entered, Steps (fun a b => view.StepOutcome a b false) q entered ∧
           (mode = false → ∃ arrived, Steps (fun a b => view.StepOutcome a b false) entered arrived ∧
-            StackedInstructionPoint source ssa (witness.entryRho next.block) next arrived) ∧
+            StackedInstructionPoint source ssa (witness.entryRho next.block) next arrived ∧
+            CallHead source callee witness next arrived) ∧
           (mode = true → ∃ failed, view.StepOutcome entered failed true) := by
   obtain ⟨before, targetBlock, start, run⟩ := stored.runCallOperands checked formed
   refine ⟨before, targetBlock, start, ?_⟩
@@ -293,7 +306,7 @@ theorem StoredInstRenaming.enterParameterizedCall {slice : Slice} {profile : Pro
     srcEntry, srcTypes, operandTypes, trapFree, sourceWrites⟩ :=
     run p q next mode frame label pc stacked step
   obtain ⟨locals, graph, targetGraph, header, prologue, head, edge, updated, dests, values, slots,
-    srcLookup, targetLookup, headerFound, prologueFound, headFound, _, checkedParams, distinctSource, distinct, headDistinct,
+    srcLookup, targetLookup, headerFound, prologueFound, headFound, retained, checkedParams, distinctSource, distinct, headDistinct,
     plan, prologueBody, _, prologueEnding, slotTypes, outgoing, entryEq⟩ := entryPlan
   cases Option.some.inj (srcFound.symm.trans srcLookup)
   cases Option.some.inj (srcEntry.symm.trans headerFound)
@@ -490,13 +503,20 @@ theorem StoredInstRenaming.enterParameterizedCall {slice : Slice} {profile : Pro
           exact whole) unique inParams rfl
     obtain ⟨headValues, headRead, loaded⟩ := SlotsRead.runCopies outgoing endPoint
       (fun _ _ _ named => declaration.copy stacked.handoff named) available
-    obtain ⟨arrived, jumped, _, _, callersArrived, final, coverage⟩ :=
+    obtain ⟨arrived, jumped, targetBlock, targetPC, callersArrived, final, coverage⟩ :=
       receiveJumpSlots formed targetLookup endFrame (endBlock.symm ▸ prologueFound) endPC prologueEnding
         headFound slotTypes headDistinct (slotsRead_copy outgoing stacked.handoff declaration)
         endPoint.toInstructionBacking endCoverage headRead loaded
     have context : SSA.baseOf (language := sliceLanguage slice) ssa next.frame = entryGraphBase :=
       (congrArg (SSA.baseOf (language := sliceLanguage slice) ssa) sourceFrame).trans baseEq
-    refine ⟨arrived, ticks.append (.cons jumped (.nil _)), ?_, ?_, ?_, stacked.handoff, ?_⟩
+    have headAt : source.blockAt next = some sourceEntry := by
+      unfold Memory.blockAt
+      rw [sourceFrame, entryLabel, srcFound]
+      exact srcEntry
+    have image := (congrArg witness.blockMap entryLabel).trans
+      (retained.trans (congrArg some targetBlock.symm))
+    refine ⟨arrived, ticks.append (.cons jumped (.nil _)), ⟨?_, ?_, ?_, stacked.handoff, ?_⟩,
+      ⟨sourceFrame, ⟨sourceEntry, headAt⟩, sourcePos.2.1, image, targetPC⟩⟩
     · exact context.symm ▸ entryLabel.symm ▸ entryEq.symm ▸ final
     · exact context.symm ▸ coverage
     · exact sourceFrame.symm ▸ entryLabel.symm ▸ entryEq.symm ▸
@@ -510,6 +530,34 @@ theorem StoredInstRenaming.enterParameterizedCall {slice : Slice} {profile : Pro
       rw [eq] at refusal
       exact refusal.2.2 trivial
     exact ⟨read.advance, transferTick nonempty refusal⟩
+
+theorem StoredInstRenaming.enterParameterizedCall {slice : Slice} {profile : Profile}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx origin callee srcDest args checks witness}
+    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .call callee srcDest args checks⟩)
+    (checked : InstructionChecked source fn (.call callee srcDest args checks))
+    (entryPlan : EntryRenames source ssa callee witness)
+    (formed : ssa.WF (language := sliceLanguage slice)) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    ∃ before targetBlock start,
+      ∀ (p q next : MemoryRegisters (sliceLanguage slice) profile) mode,
+        q.frame = fn → q.block = targetBlock → q.instruction = start →
+        StackedInstructionPoint source ssa before p q →
+        source.InstructionStep p next false (.call callee srcDest args checks) mode →
+        ∃ entered, Steps (fun a b => view.StepOutcome a b false) q entered ∧
+          (mode = false → ∃ arrived, Steps (fun a b => view.StepOutcome a b false) entered arrived ∧
+            StackedInstructionPoint source ssa (witness.entryRho next.block) next arrived) ∧
+          (mode = true → ∃ failed, view.StepOutcome entered failed true) := by
+  obtain ⟨before, targetBlock, start, replay⟩ :=
+    StoredInstRenaming.enterParameterizedCallAtHead stored checked entryPlan formed
+  refine ⟨before, targetBlock, start, ?_⟩
+  intro p q next mode frame label pc point tick
+  obtain ⟨entered, steps, committed, exhausted⟩ := replay p q next mode frame label pc point tick
+  refine ⟨entered, steps, ?_, exhausted⟩
+  intro normal
+  obtain ⟨arrived, prologue, stacked, _⟩ := committed normal
+  exact ⟨arrived, prologue, stacked⟩
+
 
 private theorem writeRenamedReturn {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}

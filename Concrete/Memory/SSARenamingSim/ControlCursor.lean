@@ -348,4 +348,91 @@ theorem SegmentPoint.finishTerminator
     rw [ending] at rename
     cases image : parent.ending <;> rw [image] at rename <;> exact False.elim rename
 
+/-- A source return step and its checked target operand interval reach the
+restored caller, or the same resource result after the return write fails. -/
+theorem SegmentPoint.returnForward
+    {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    {program} {p q next : MemoryRegisters (sliceLanguage slice) profile}
+    {block : EarlyMemBlock slice} {operand}
+    (point : SegmentPoint source ssa program p q)
+    (found : source.blockAt p = some block) (endPC : p.instruction = block.body.length)
+    (ending : block.ending = .ret operand)
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (targetRunning : q.resourceExhausted = false)
+    (step : (Memory.Execution (language := sliceLanguage slice)).step source p next) :
+    ∃ targetNext, Steps ((SSA.Execution (language := sliceLanguage slice)).step ssa) q targetNext ∧
+      targetNext.resourceExhausted = next.resourceExhausted ∧
+      (next.resourceExhausted = false → ∃ after, StackedInstructionPoint source ssa after next targetNext) ∧
+      (next.resourceExhausted = true →
+        (Memory.Execution (language := sliceLanguage slice)).result source next .resourceExhausted ∧
+        (SSA.Execution (language := sliceLanguage slice)).result ssa targetNext .resourceExhausted) := by
+  let view := ssa.regView (language := sliceLanguage slice)
+  obtain ⟨_, _, parent, _, _, lookup, fetched, interval, pc, rename, stacked⟩ := point.terminator found endPC
+  have noOp : block.body[p.instruction]? = none := List.getElem?_eq_none (Nat.le_of_eq endPC.symm)
+  have simulate {prepared mode} (raw : source.StepOutcome p prepared mode) :
+      ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
+        view.StepOutcome final targetNext mode ∧
+        (mode = false → ∃ after, StackedInstructionPoint source ssa after prepared targetNext) := by
+    have control := Memory.StepOutcome.terminatorAt (language := sliceLanguage slice) raw found noOp
+    rw [ending] at control rename
+    cases operand with
+    | none =>
+      obtain ⟨normal, targetNext, tick, point⟩ := TermRenames.voidReturn rename lookup fetched
+        pc stacked.active.frame.symm stacked reached control
+      exact ⟨q, targetNext, .nil _, normal.symm ▸ tick, fun _ => point⟩
+    | some operand =>
+      obtain ⟨ty, read⟩ := operand
+      cases targetEnding : parent.ending with
+      | ret operand =>
+        cases operand with
+        | none =>
+          rw [targetEnding] at rename
+          exact False.elim rename
+        | some value =>
+          obtain ⟨targetTy, targetRead⟩ := value
+          rw [targetEnding] at rename
+          have types := rename
+          obtain ⟨same, _⟩ := types
+          cases same
+          exact TermRenames.valueReturn rename formed lookup fetched targetEnding interval pc
+            stacked.active.frame.symm stacked reached control
+      | jump _ | branch _ _ _ | trap _ _ | invalid =>
+        rw [targetEnding] at rename
+        exact False.elim rename
+  have raw := Memory.execution_step_iff.mp step
+  unfold Memory.Step at raw
+  split at raw
+  · contradiction
+  cases mode : next.resourceExhausted with
+  | false =>
+    rw [mode] at raw
+    obtain ⟨final, targetNext, lead, last, normal⟩ := simulate raw
+    obtain ⟨ticks, live⟩ := normalOutcomes_hosted targetRunning (lead.append (.cons last (.nil _)))
+    exact ⟨targetNext, ticks, live, fun _ => normal rfl,
+      fun impossible => Bool.noConfusion impossible⟩
+  | true =>
+    rw [mode] at raw
+    obtain ⟨_, failed, tick⟩ := raw
+    obtain ⟨final, targetNext, lead, last, _⟩ := simulate tick
+    obtain ⟨hosted, observed⟩ := exhaustedInterval_hosted targetRunning lead last
+    exact ⟨{final with resourceExhausted := true}, hosted, rfl,
+      fun impossible => Bool.noConfusion impossible,
+      fun _ => ⟨source.exhausted_result mode, observed⟩⟩
+
+/-- The call prologue's checked endpoint establishes the callee cursor;
+the active frame carries the pushed caller stack. -/
+theorem CallHead.segmentPoint
+    {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    {program : CheckedProgramRenaming source ssa} {callee}
+    {p q : MemoryRegisters (sliceLanguage slice) profile}
+    (head : CallHead source callee (program.witnessOf callee) p q)
+    (stacked : StackedInstructionPoint source ssa ((program.witnessOf callee).entryRho p.block) p q) :
+    SegmentPoint source ssa program p q := by
+  obtain ⟨block, found⟩ := head.sourceBlock
+  have image := (congrArg (fun fn => (program.witnessOf fn).blockMap p.block) head.sourceFrame).trans head.targetImage
+  have rho := congrArg (fun fn => (program.witnessOf fn).entryRho p.block) head.sourceFrame
+  exact SegmentPoint.atHead found head.sourcePC head.targetPC image
+    (Eq.mp (congrArg (fun env => StackedInstructionPoint source ssa env p q) rho.symm) stacked)
+
 end Concrete.Memory.SSARenaming

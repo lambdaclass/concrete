@@ -1,4 +1,5 @@
 import Concrete.Memory.SSARenamingSim.Operands
+import Concrete.Memory.SSARenamingSim.OperandSchedule
 
 namespace Concrete.Memory.SSARenaming
 
@@ -36,7 +37,9 @@ private theorem StoredLoadPrefix.writeDestination {slice : Slice} {profile : Pro
     ∃ targetSaved, target.WriteParams [⟨ty, decodeDest base dest⟩] [value] q targetSaved false ∧
       InstructionPoint source target base after saved targetSaved ∧
       LinearRegisterCoverage target base targetSaved ∧
-      (∀ place, dest = .place place → place.root.id < base) := by
+      (∀ place, dest = .place place → place.root.id < base) ∧
+      (q.live.contains (decodeDest (language := sliceLanguage slice) base dest).logical.root = true ∨
+        target.classAt q.frame (decodeDest (language := sliceLanguage slice) base dest).logical.root = some .virtual) := by
   dsimp only
   rcases destination.resultShape with ⟨place, dstEq, destEq, envEq⟩ | ⟨root, reg, dstEq, destEq, envEq⟩
   · subst dst dest after
@@ -48,7 +51,7 @@ private theorem StoredLoadPrefix.writeDestination {slice : Slice} {profile : Pro
       (frame ▸ (point.frame ▸ (point.metadata.classes _ _ tracked).trans tracked.choose_spec.2))
     have belowBase := (SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup).symm ▸ below
     have writes := Memory.WriteParams.cons (by rw [ite_eq_left live]) wrote (.nil _)
-    refine ⟨targetSaved, writes, related, coverage.afterWrites writes ?_, fun other eq => ?_⟩
+    refine ⟨targetSaved, writes, related, coverage.afterWrites writes ?_, (fun other eq => ?_), .inl live⟩
     · intro row member
       cases List.mem_singleton.mp member
       exact .inl belowBase
@@ -65,7 +68,7 @@ private theorem StoredLoadPrefix.writeDestination {slice : Slice} {profile : Pro
     obtain ⟨rootTy, sourceDeclared, sourceClass, projected, _⟩ := checked
     have copy := projected rfl ▸ Concrete.Memory.virtualRootType_copy handoff sourceClass sourceDeclared
     refine ⟨targetSaved, writes, point.afterVirtualResult write targetClass writes (fresh reg rfl _ _ _),
-      coverage.afterWrites writes ?_, nofun⟩
+      coverage.afterWrites writes ?_, nofun, .inr targetClass⟩
     intro row member
     cases List.mem_singleton.mp member
     exact .inr ⟨targetType, copy⟩
@@ -104,30 +107,82 @@ private theorem updatedRegisterOrigin {language : CoreLanguage} {lang : Lowering
     exact .inl rfl
   · exact .inr found
 
+private theorem DestRenames.resultDeclared {slice : Slice} {profile : Profile}
+    {source : ReferenceSSA.EarlyMem slice profile} {fn before after ty} {dst : MemoryPlace EarlyTy ty} {dest}
+    (rename : DestRenames (language := sliceLanguage slice) before dst dest after)
+    (checked : SSARenamingCheck.PlaceChecked source fn dst)
+    (declared : RhoDeclared source fn before) : RhoDeclared source fn after := by
+  rcases rename.resultShape with ⟨_, rfl, rfl, rfl⟩ | ⟨_, _, rfl, rfl, rfl⟩
+  · exact declared
+  · obtain ⟨_, typed, virtual, whole, _⟩ := checked
+    exact declared.insert ⟨whole rfl ▸ typed, virtual⟩
+
+private theorem availableBeforeWrite {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {target : Memory lang profile}
+    {q saved : MemoryRegisters language profile} {row : Sigma (MemoryPlace language.operands.Ty)}
+    {value root}
+    (writes : target.WriteParams [row] [value] q saved false)
+    (first : q.live.contains row.2.logical.root = true ∨
+      target.classAt q.frame row.2.logical.root = some .virtual)
+    (next : saved.live.contains root = true ∨ target.classAt saved.frame root = some .virtual) :
+    q.live.contains root = true ∨ target.classAt q.frame root = some .virtual := by
+  have written := writeParamsPoint writes
+  rcases next with live | classified
+  · obtain ⟨opened, stored, opens, wrote, tail⟩ := normalParameterCons writes
+    cases tail
+    have active := writes_preserve_live wrote ▸ List.contains_iff_mem.mp live
+    split at opens
+    · exact .inl (List.contains_iff_mem.mpr (opens ▸ active))
+    · rename_i absent
+      have virtual := first.resolve_left absent
+      rcases opens.2 with ⟨_, rfl⟩ | ⟨classified, _⟩
+      · rcases List.mem_cons.mp active with rfl | later
+        · exact .inr virtual
+        · exact .inl (List.contains_iff_mem.mpr later)
+      · cases virtual.symm.trans classified
+  · exact .inr (written.2.2.1 ▸ classified)
+
+/-- A checked-add instruction advances the corresponding source and
+target program counters within their current blocks. -/
+structure CheckedAddPosition {slice : Slice} {profile : Profile}
+    (p q next targetNext : MemoryRegisters (sliceLanguage slice) profile) (count : Nat) : Prop where
+  sourceFrame : next.frame = p.frame
+  sourceBlock : next.block = p.block
+  sourcePC : next.instruction = p.instruction + 1
+  sourceRunning : next.resourceExhausted = p.resourceExhausted
+  targetBlock : targetNext.block = q.block
+  targetPC : targetNext.instruction = q.instruction + count + 1
+
 /-- Execute the two stored operands and both checked-add destination writes. -/
-theorem StoredInstRenaming.checkedAdd {slice : Slice} {profile : Profile}
+theorem StoredLoadPrefix.checkedAdd {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx origin t dst flag lhs rhs}
-    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .addWithOverflow t dst flag lhs rhs⟩)
+    {before middle afterReads afterSum after leftLoads rightLoads leftArg rightArg sumDest flagDest targetBlock atIndex}
+    {p q next : MemoryRegisters (sliceLanguage slice) profile}
+    (atOp : StoredLoadPrefix ssa fn targetBlock atIndex (leftLoads ++ rightLoads)
+      (.located origin (.addWithOverflow t sumDest flagDest leftArg rightArg)))
+    (left : ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 0)
+      before lhs leftLoads leftArg middle)
+    (right : ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 1)
+      middle rhs rightLoads rightArg afterReads)
+    (sumRename : DestRenames (language := sliceLanguage slice) afterReads dst sumDest afterSum)
+    (flagRename : DestRenames (language := sliceLanguage slice) afterSum flag flagDest after)
+    (apart : sumDest.Disjoint flagDest)
+    (fresh : ReferenceSSA.Register.Env.AvoidsDefs before ((leftLoads ++ rightLoads) ++
+      [.located origin (.addWithOverflow t sumDest flagDest leftArg rightArg)]))
     (checked : SSARenamingCheck.InstructionChecked source fn (.addWithOverflow t dst flag lhs rhs))
-    (formed : ssa.WF (language := sliceLanguage slice)) :
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (frame : q.frame = fn) (label : q.block = targetBlock)
+    (pc : q.instruction = atIndex - (leftLoads ++ rightLoads).length)
+    (stacked : StackedInstructionPoint source ssa before p q)
+    (step : source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs) false) :
     let view := ssa.regView (language := sliceLanguage slice)
-    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-    ∃ before after targetBlock start,
-      ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
-        q.frame = fn → q.block = targetBlock → q.instruction = start →
-        StackedInstructionPoint source ssa before p q →
-        source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs) false →
-        ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
-          view.StepOutcome final targetNext false ∧
-          InstructionPoint source view.metaView base after next targetNext ∧
-          LinearRegisterCoverage view.metaView base targetNext := by
-  dsimp only
-  obtain ⟨before, middle, afterReads, afterSum, after, leftLoads, rightLoads, leftArg, rightArg,
-    sumDest, flagDest, targetBlock, atIndex, left, right, sumRename, flagRename, apart, atOp, fresh⟩ :=
-    stored.checkedParts
-  refine ⟨before, after, targetBlock, atIndex - (leftLoads ++ rightLoads).length, ?_⟩
-  intro p q next frame label pc stacked step
+    ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
+      Nonempty (OperandSchedule view q final (leftLoads ++ rightLoads).length) ∧
+      view.StepOutcome final targetNext false ∧
+      StackedInstructionPoint source ssa after next targetNext ∧
+      CheckedAddPosition p q next targetNext (leftLoads ++ rightLoads).length ∧
+      ∀ actual mode, view.StepOutcome final actual mode → mode = false ∧ actual = targetNext := by
   let view := ssa.regView (language := sliceLanguage slice)
   let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
   have srcFrame := stacked.active.frame.trans frame
@@ -170,7 +225,7 @@ theorem StoredInstRenaming.checkedAdd {slice : Slice} {profile : Profile}
     intro reg eq
     rw [eq]
     simp [opDefs, destDefs]
-  obtain ⟨sumSaved, sumWrites, sumPoint, sumVacant, sumBelow⟩ :=
+  obtain ⟨sumSaved, sumWrites, sumPoint, sumVacant, sumBelow, sumAvailable⟩ :=
     atOp.writeDestination formed stacked.handoff sumRename consumed vacant postFrame checked.1
       sumDefined (fun reg eq name argTy other bound =>
         fresh name argTy other (renamed.lookupBefore bound) _ (List.mem_append_right _ (.head _))
@@ -190,7 +245,7 @@ theorem StoredInstRenaming.checkedAdd {slice : Slice} {profile : Profile}
       · rw [sumEq, eq] at apart
         exact fun equal => apart (same.symm.trans equal)
       · exact incoming old
-  obtain ⟨targetSaved, flagWrites, result, covered, flagBelow⟩ :=
+  obtain ⟨targetSaved, flagWrites, result, covered, flagBelow, flagAvailable⟩ :=
     atOp.writeDestination formed stacked.handoff flagRename sumPoint sumVacant sumFrame checked.2.1
       flagDefined flagFresh flagWrite
   have writes : view.metaView.WriteParams [⟨_, decodeDest base sumDest⟩, ⟨_, decodeDest base flagDest⟩]
@@ -214,10 +269,88 @@ theorem StoredInstRenaming.checkedAdd {slice : Slice} {profile : Profile}
   subst firstVal
   subst secondVal
   subst qu
-  refine ⟨final, targetSaved.advance, ticks, (atOp.atOperation finalFrame finalBlock finalPC).mpr ?_,
-    result.advanceSource.advanceTarget, covered⟩
-  exact ⟨intType, boolType, decodedDestinationsDisjoint apart sumBelow flagBelow, lv, qt, rv, qs,
-    x, y, targetSaved, firstRead, secondRead, intLeft, intRight, writes, rfl⟩
+  have evaluation : view.opStep final targetSaved.advance
+      (decodeRegOp base (.located origin (.addWithOverflow t sumDest flagDest leftArg rightArg))) false :=
+    ⟨intType, boolType, decodedDestinationsDisjoint apart sumBelow flagBelow, lv, qt, rv, qs,
+      x, y, targetSaved, firstRead, secondRead, intLeft, intRight, writes, rfl⟩
+  have ready : ∀ row ∈ ([⟨_, decodeDest base sumDest⟩, ⟨_, decodeDest base flagDest⟩] : List (Sigma (MemoryPlace EarlyTy))),
+      qs.live.contains row.2.logical.root = true ∨ view.metaView.classAt qs.frame row.2.logical.root = some .virtual := by
+    intro row member
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+    rcases member with rfl | rfl
+    · exact sumAvailable
+    · exact availableBeforeWrite sumWrites sumAvailable flagAvailable
+  have unique (actual : MemoryRegisters (sliceLanguage slice) profile) (mode : Bool)
+      (tick : view.StepOutcome final actual mode) : mode = false ∧ actual = targetSaved.advance := by
+    have raw := (atOp.atOperation finalFrame finalBlock finalPC).mp tick
+    obtain ⟨_, _, _, l, readL, r, readR, x', y', stored, leftEval, rightEval, leftEq, rightEq, batch, rfl⟩ := raw
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (firstRead.symm.trans leftEval))
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (secondRead.symm.trans rightEval))
+    cases intLeft.symm.trans leftEq
+    cases intRight.symm.trans rightEq
+    obtain ⟨normal, same⟩ := liveOrVirtualParamOutcome_unique ready writes batch
+    exact ⟨normal, congrArg MemoryRegisters.advance same.symm⟩
+  have targetWrite := writeParamsPoint writes
+  have ql := Memory.readValue_frame firstRead
+  have qr := Memory.readValue_frame secondRead
+  have pLeft := Memory.readValue_frame first
+  have pRight := Memory.readValue_frame second
+  have pSum := writesPoint sumWrite
+  have pFlag := writesPoint flagWrite
+  have sFrame := pFlag.2.2.1.trans (pSum.2.2.1.trans (pRight.frame.trans pLeft.frame))
+  have sBlock := pFlag.1.trans (pSum.1.trans (pRight.block.trans pLeft.block))
+  have sPC := congrArg (· + 1) (pFlag.2.1.trans (pSum.2.1.trans (pRight.instruction.trans pLeft.instruction)))
+  have sRunning := pFlag.2.2.2.2.2.trans (pSum.2.2.2.2.2.trans (pRight.resourceExhausted.trans pLeft.resourceExhausted))
+  have sCallers := pFlag.2.2.2.1.trans (pSum.2.2.2.1.trans (pRight.callers.trans pLeft.callers))
+  let sourceArgs : List (Sigma (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal)) := [⟨_, lhs⟩, ⟨_, rhs⟩]
+  have indexed := Eq.mp (congrArg (fun args => source.readOperands (language := sliceLanguage slice)
+    args p = some ([lv, rv], ps)) (indexedOperandReads_source (slice := slice) 0 sourceArgs).symm) eval
+  have loadedCallers := OperandLoadRun.callers atOp.interval run indexed
+  have tCallers := targetWrite.2.2.2.1.trans (qr.callers.trans (ql.callers.trans loadedCallers))
+  have declaredRead : RhoDeclared source fn afterReads := fun root ty arg bound =>
+    (srcFrame ▸ stacked.declared : RhoDeclared source fn before) _ _ _ (renamed.lookupBefore bound)
+  have declared := flagRename.resultDeclared checked.2.1 (sumRename.resultDeclared checked.1 declaredRead)
+  have position : CheckedAddPosition p q saved.advance targetSaved.advance (leftLoads ++ rightLoads).length := by
+    have tBlock := targetWrite.1.trans (qr.block.trans (ql.block.trans (finalBlock.trans label.symm)))
+    have tPC := congrArg (· + 1) (targetWrite.2.1.trans (qr.instruction.trans (ql.instruction.trans finalPC)))
+    obtain ⟨_, _, _, _, _, runs, _⟩ := atOp.interval
+    have start := (congrArg (· + (leftLoads ++ rightLoads).length) pc).trans (Nat.sub_add_cancel runs)
+    exact ⟨sFrame, sBlock, sPC, sRunning, tBlock, tPC.trans (congrArg (· + 1) start.symm)⟩
+  have finalSourceFrame := sFrame.trans srcFrame
+  have aligned : StackedInstructionPoint source ssa after saved.advance targetSaved.advance :=
+    ⟨finalSourceFrame.symm ▸ result.advanceSource.advanceTarget, finalSourceFrame.symm ▸ covered,
+      finalSourceFrame.symm ▸ declared, stacked.handoff,
+      sCallers.symm ▸ tCallers.symm ▸ stacked.callers⟩
+  refine ⟨final, targetSaved.advance, ticks, ?_, (atOp.atOperation finalFrame finalBlock finalPC).mpr evaluation,
+    aligned, position, unique⟩
+  exact Eq.mp (congrArg (fun count => Nonempty (OperandSchedule view q final count)) (Nat.sub_zero _))
+    (OperandLoadRun.schedule atOp.interval formed run point.toInstructionBacking)
+
+theorem StoredInstRenaming.checkedAdd {slice : Slice} {profile : Profile}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx origin t dst flag lhs rhs}
+    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .addWithOverflow t dst flag lhs rhs⟩)
+    (checked : SSARenamingCheck.InstructionChecked source fn (.addWithOverflow t dst flag lhs rhs))
+    (formed : ssa.WF (language := sliceLanguage slice)) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    ∃ before after targetBlock start,
+      ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
+        q.frame = fn → q.block = targetBlock → q.instruction = start →
+        StackedInstructionPoint source ssa before p q →
+        source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs) false →
+        ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
+          view.StepOutcome final targetNext false ∧
+          InstructionPoint source view.metaView base after next targetNext ∧
+          LinearRegisterCoverage view.metaView base targetNext := by
+  obtain ⟨before, _, _, _, after, leftLoads, rightLoads, _, _, _, _, targetBlock, atIndex,
+    left, right, sumRename, flagRename, apart, atOp, fresh⟩ := stored.checkedParts
+  refine ⟨before, after, targetBlock, atIndex - (leftLoads ++ rightLoads).length, ?_⟩
+  intro p q next frame label pc stacked step
+  obtain ⟨final, targetNext, loads, _, operation, aligned, position, _⟩ :=
+    atOp.checkedAdd left right sumRename flagRename apart fresh checked formed frame label pc stacked step
+  have frameEq := position.sourceFrame.trans (stacked.active.frame.trans frame)
+  exact ⟨final, targetNext, loads, operation, frameEq ▸ aligned.active, frameEq ▸ aligned.coverage⟩
 
 private theorem StoredLoadPrefix.throughOperation {slice : Slice} {profile : Profile}
     {ssa : SSA (sliceLoweringLanguage slice) profile} {fn block idx loads op}
@@ -298,7 +431,7 @@ theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
     intro reg eq
     rw [eq]
     simp [opDefs, destDefs]
-  obtain ⟨targetSaved, writes, resultPoint, vacant, _⟩ :=
+  obtain ⟨targetSaved, writes, resultPoint, vacant, _, _⟩ :=
     atOp.writeDestination formed stacked.handoff destination prepared afterReadsCoverage readFrame checked.1
       defined (fun reg eq name argTy other slot =>
         fresh name argTy other (rename.operands.lookupBefore slot) _

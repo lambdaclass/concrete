@@ -1,6 +1,7 @@
 import Concrete.Memory.SSARenamingSim.Edge
 import Concrete.Memory.SSARenamingSim.Transfer
 import Concrete.Memory.SSARenamingSim.TransferCursor
+import Concrete.Memory.SSARenamingSim.ResidualCursor
 import Concrete.Memory.SSARenamingSim.Operation
 import Concrete.Memory.SSARenamingSim.Lifetime
 import Concrete.Memory.SSARenamingSim.Destructure
@@ -260,6 +261,31 @@ theorem registeredPhysicalAssignmentCursor :
     exact congrArg (fun i => ((copyLoadInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)).body[i]?) pc
   exact TransferCursor.finishPending (mode := .copy) point found fetched loadTick running safe reached
     (buildSSA_wf copyLoadBuilt)
+
+/-- The registered residual add supplies the scheduled operand interval
+from the same checked segment as its continuation. -/
+theorem registeredResidualOperandSchedule :
+    let block := (residualInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+    ∃ program : Concrete.Memory.SSARenamingCheck.CheckedProgramRenaming residualInput residualOutput,
+      ∀ p q : MemoryRegisters L profile,
+        SegmentPoint residualInput residualOutput program p q →
+        residualInput.blockAt p = some block →
+        p.instruction = 1 →
+        p.resourceExhausted = false →
+        ProgramSafe memSem residualInput →
+        memSem.finite residualInput p →
+        ∃ loaded count, Nonempty (OperandSchedule (residualOutput.regView (language := L)) q loaded count) := by
+  obtain ⟨checked⟩ := buildSSA_renaming residualBuilt.1
+  refine ⟨checked.program, ?_⟩
+  intro p q point found pc running safe reached
+  let block := (residualInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+  let inst : LocatedOp (MemoryInst low) := ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩
+  have fetched : block.body[p.instruction]? = some inst :=
+    congrArg (fun i => block.body[i]?) pc
+  have residual : inst.instruction.HasResidualAdd := ⟨_, .head _, rfl, rfl⟩
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, cursor⟩ := point.residual found fetched residual
+  obtain ⟨loaded, _, schedule⟩ := cursor.load (buildSSA_wf residualBuilt.1) safe running reached
+  exact ⟨loaded, _, schedule⟩
 
 theorem residualVirtualBegin :
     let view := residualOutput.regView (language := sliceLanguage slice0)

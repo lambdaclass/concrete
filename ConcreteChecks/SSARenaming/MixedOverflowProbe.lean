@@ -1,5 +1,5 @@
 import ConcreteChecks.SSARenaming.Execution
-import Concrete.Memory.SSARenamingResidual
+import Concrete.Memory.SSARenamingSim.CheckedAddCursor
 
 namespace ConcreteChecks.SSARenaming
 
@@ -302,6 +302,29 @@ theorem mixedOverflowTick :
       (flagWrite.2.2.2.1.trans (flagTarget.2.2.2.1.symm.trans
         (loadValue_advance (m := target) qn (decodeDest 1 flagDest)).symm))
   exact (addWithOverflow_step rename rfl premises step).2
+
+/-- The registered mixed-destination checked add admits a ranked
+schedule whose located operation is enabled and whose actual execution
+matches the whole source add. -/
+theorem mixedOverflowSchedule :
+    ∃ program : Concrete.Memory.SSARenamingCheck.CheckedProgramRenaming input output,
+      SegmentPoint input output program p q →
+      ∃ schedule : CheckedAddSchedule input output program p q,
+        (∃ next, ssaSem.step output (schedule.plan.checkpoint 0) next) ∧
+        ∀ next, view.Step (schedule.plan.checkpoint 0) next →
+          SimStep (memSem.step input) schedule.related (fun p _ => sourceSegmentRank input p)
+            (fun _ q => schedule.loaded.instruction - q.instruction) p (schedule.plan.checkpoint 0) next := by
+  obtain ⟨checked⟩ := buildSSA_renaming (memory := input) (ssa := output) mixedOverflowBuilt
+  refine ⟨checked.program, ?_⟩
+  intro point
+  obtain ⟨_, sourceTick⟩ := mixedSourceStep
+  let block := (input.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+  have found : input.blockAt (language := L) p = some block := by with_unfolding_all rfl
+  have fetched : block.body[p.instruction]? = some ⟨origin, sourceAdd⟩ := by with_unfolding_all rfl
+  obtain ⟨schedule⟩ := point.prepareCheckedAddOfStep found fetched (buildSSA_wf (memory := input) (ssa := output) mixedOverflowBuilt) rfl sourceTick
+  have live : (schedule.plan.checkpoint 0).resourceExhausted = false :=
+    (congrArg (fun state => state.resourceExhausted) schedule.plan.first).trans (by rfl)
+  exact ⟨schedule, schedule.progress (Nat.zero_le _) live, fun _ tick => schedule.decide (Nat.zero_le _) live tick⟩
 
 /-- A planted producer drops the materialized lifetime marker from the
 stored checked-add block. Its first operation cannot rename the source marker. -/

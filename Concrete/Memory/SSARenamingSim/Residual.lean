@@ -2,7 +2,7 @@ import Concrete.Memory.SSARenamingSim.Edge
 
 namespace Concrete.Memory.SSARenaming
 
-open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface ReferenceSSA
+open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface ReferenceSSA SSARenamingCheck
 
 private theorem InstructionBacking.afterRegisterWrites {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
@@ -128,7 +128,7 @@ theorem InstRenames.ResidualAdd.guardPoint {slice : Slice} {profile : Profile}
     (tick : (ssa.regView (language := sliceLanguage slice)).StepOutcome loaded guard mode) :
     let target := (ssa.regView (language := sliceLanguage slice)).metaView
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-    mode = false ∧ GuardPoints loaded guard ⟨fn, label, .instruction pc⟩ ∧
+    mode = false ∧ GuardPoints loaded guard ⟨fn, label, .instruction pc⟩ ∧ guard.callers = loaded.callers ∧
     ∃ l r ps, ∃ x y : Int,
       inst.instruction.ResidualPlainAdd t dst l r ∧
       source.readArgs (.cons l (.cons r .nil)) p = some ([.scalar (.int t x), .scalar (.int t y)], ps) ∧
@@ -190,7 +190,7 @@ theorem InstRenames.ResidualAdd.guardPoint {slice : Slice} {profile : Profile}
   have after := related.toInstructionBacking.afterRegisterWrites classes writes
   have position := writeParamsPoint writes
   refine ⟨rfl, ⟨frame, atBlock, congrArg OccurrenceSlot.instruction atPC.symm,
-    position.2.2.1, position.1, congrArg (· + 1) position.2.1⟩, l, r, ps, x, y, shape, ?_,
+    position.2.2.1, position.1, congrArg (· + 1) position.2.1⟩, position.2.2.2.1, l, r, ps, x, y, shape, ?_,
     ⟨after.advanceTarget, ?_⟩, guardCoverage, ?_⟩
   · apply (readArgs_eq_readOperands (.cons l (.cons r .nil)) p).trans
     have tail := show source.readOperands [⟨_, r⟩] pMid = some ([.scalar (.int t y)], ps) from
@@ -303,7 +303,7 @@ theorem InstRenames.ResidualAdd.transferSplit {slice : Slice} {profile : Profile
     (branch : (ssa.regView (language := sliceLanguage slice)).StepOutcome guard finish branchMode) :
     let view := ssa.regView (language := sliceLanguage slice)
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-    addMode = false ∧ branchMode = false ∧ guard.frame = fn ∧
+    addMode = false ∧ branchMode = false ∧ guard.frame = fn ∧ guard.callers = loaded.callers ∧
     ((source.instructionTrap p inst.instruction = some .overflow ∧
       ∃ yes, view.metaView.Transfer (lowerEdge base yes) guard finish ∧ ResidualTrapAt view finish inst.origin) ∨
     (∃ successor l r ps x y,
@@ -320,10 +320,10 @@ theorem InstRenames.ResidualAdd.transferSplit {slice : Slice} {profile : Profile
       view.metaView.loadValue guard (BIR.register base sum) = some (.scalar (.int t (wrapping t .add x y))))) := by
   dsimp only
   have state := ResidualAddEntry.ofOperandAgreement (guard := guard) rename progress formed initial run
-  obtain ⟨_, points, l, r, ps, x, y, shape, read, atGuard, guardCoverage, wrapped, _⟩ :=
+  obtain ⟨_, points, callers, l, r, ps, x, y, shape, read, atGuard, guardCoverage, wrapped, _⟩ :=
     rename.guardPoint formed initial coverage run frame atBlock atPC add
   obtain ⟨normalAdd, normalBranch, actual⟩ := rename.step state points add branch
-  refine ⟨normalAdd, normalBranch, points.guardFrame.trans frame, ?_⟩
+  refine ⟨normalAdd, normalBranch, points.guardFrame.trans frame, callers, ?_⟩
   rcases actual with trap | ⟨successor, step, dest, transfer, values⟩
   · exact .inl trap
   · obtain ⟨locals, graph, _, _, lookup, _, _, _, _, _, _, _, found, _, _⟩ := rename.guard.stored
@@ -362,6 +362,28 @@ private theorem LinearRegisterCoverage.afterOperands {language : CoreLanguage}
   have member := readOperands_initialized_subset evaluated _ (List.contains_iff_mem.mp occupied)
   exact Bool.noConfusion (previous.symm.trans (List.contains_iff_mem.mpr member))
 
+private theorem carrySlotReads {slice : Slice} {before : Register.Env slice} {entries : List (PlaceId × Sigma (SSARead EarlyTy
+    (sliceLoweringLanguage slice).literal))}
+    (named : ∀ entry ∈ entries, before entry.1 = some entry.2) :
+    SlotsRead before (entries.map fun entry => (entry.1, entry.2.1)) (entries.map Prod.snd) := by
+  induction entries with
+  | nil => exact .nil
+  | cons head tail ih =>
+    obtain ⟨root, ty, value⟩ := head
+    exact .cons (named _ (.head _)) (ih (fun entry member => named entry (.tail _ member)))
+
+/-- The checked residual continuation resumes inside the source block and
+after the target's leading assignment when that assignment is present. -/
+structure SplitPosition {slice : Slice} {profile : Profile}
+    (p successor targetNext : MemoryRegisters (sliceLanguage slice) profile)
+    (next : Register.EarlySSABlock slice) (dstClass : StorageClass) : Prop where
+  sourceFrame : successor.frame = p.frame
+  sourceBlock : successor.block = p.block
+  sourcePC : successor.instruction = p.instruction + 1
+  sourceRunning : successor.resourceExhausted = p.resourceExhausted
+  targetBlock : targetNext.block = next.id
+  targetPC : targetNext.instruction = if dstClass = .materialized then 1 else 0
+
 /-- Commit a residual addition at the continuation cursor. A physical
 destination takes the continuation's stored assignment, and a virtual
 destination is already carried by its receiving register. -/
@@ -391,27 +413,44 @@ theorem InstRenames.ResidualAdd.commitSplit {slice : Slice} {profile : Profile}
     ∃ successor targetNext, source.InstructionStep p successor false inst.instruction ∧
       (match dst.storage with
        | .virtual => targetNext = finish
-       | .materialized => view.StepOutcome finish targetNext false) ∧
-      InstructionPoint source view.metaView (SSA.baseOf ssa fn) resume successor targetNext ∧
-      LinearRegisterCoverage view.metaView (SSA.baseOf ssa fn) targetNext) := by
+       | .materialized => view.StepOutcome finish targetNext false ∧
+           ∀ actual mode, view.StepOutcome finish actual mode → mode = false ∧ actual = targetNext) ∧
+      StackedInstructionPoint source ssa resume successor targetNext ∧
+      SplitPosition p successor targetNext next dst.storage) := by
   dsimp only
   let view := ssa.regView (language := sliceLanguage slice)
   let target := view.metaView
   let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
   obtain ⟨l, r, middle, leftLoads, rightLoads, shape, left, right, split⟩ := rename.operands
-  have qFrame := (run l r middle leftLoads rightLoads shape left right split).firstFrame
+  have operandsRun := run l r middle leftLoads rightLoads shape left right split
+  have qFrame := operandsRun.firstFrame
   have pFrame := stacked.active.frame.trans qFrame
   have initial : InstructionPoint source target (SSA.baseOf (language := sliceLanguage slice) ssa fn) before p q := pFrame ▸ stacked.active
   have coverage : LinearRegisterCoverage target (SSA.baseOf (language := sliceLanguage slice) ssa fn) q := pFrame ▸ stacked.coverage
   have declared : RhoDeclared source fn afterReads :=
     fun root ty arg binding => (pFrame ▸ stacked.declared : RhoDeclared source fn before)
       root ty arg (left.lookupBefore (right.lookupBefore binding))
-  obtain ⟨addNormal, branchNormal, guardFrame, result⟩ := rename.transferSplit formed initial coverage progress run frame atBlock atPC add branch
+  obtain ⟨addNormal, branchNormal, guardFrame, guardCallers, result⟩ := rename.transferSplit formed initial coverage progress run frame atBlock atPC add branch
   refine ⟨addNormal, branchNormal, ?_⟩
   rcases result with ⟨trap, _, _, endpoint⟩ | ⟨successor, l, r, ps, x, y, step, shape, read, dest, transfer, values, backing, atGuard, guardCoverage, guardSum⟩
   · exact .inl ⟨trap, endpoint⟩
   · obtain ⟨saved, sourceWrite, advance⟩ :=
       residualSourceCommit shape rename.checks rename.sourceAt read (initial.noAddressesAfterArgs read) step
+    have sourceReads := (readArgs_eq_readOperands (.cons l (.cons r .nil)) p).symm.trans read
+    have psFields := Memory.readOperands_frame sourceReads
+    have writeFields := writesPoint sourceWrite
+    have sFrame : successor.frame = p.frame :=
+      (congrArg (fun state => state.frame) advance).trans (writeFields.2.2.1.trans psFields.frame)
+    have sBlock : successor.block = p.block :=
+      (congrArg (fun state => state.block) advance).trans (writeFields.1.trans psFields.block)
+    have sPC : successor.instruction = p.instruction + 1 :=
+      (congrArg (fun state => state.instruction) advance).trans
+        (congrArg (· + 1) (writeFields.2.1.trans psFields.instruction))
+    have sRunning : successor.resourceExhausted = p.resourceExhausted :=
+      (congrArg (fun state => state.resourceExhausted) advance).trans
+        (writeFields.2.2.2.2.2.trans psFields.resourceExhausted)
+    have sCallers : successor.callers = p.callers :=
+      (congrArg (fun state => state.callers) advance).trans (writeFields.2.2.2.1.trans psFields.callers)
     let wrapped : EarlyValue := .scalar (.int t (wrapping t .add x y))
     obtain ⟨locals, graph, _, _, lookup, _, _, _, _, _, _, _, found, _, _⟩ := rename.guard.stored
     have nextId : next.id = edge.target :=
@@ -437,6 +476,12 @@ theorem InstRenames.ResidualAdd.commitSplit {slice : Slice} {profile : Profile}
     have decoded : target.readOperands (edge.arguments.map (BIR.operand base)) guard = some (args, afterEdgeRead) :=
       (congrArg (fun offset => target.readOperands
         (edge.arguments.map (BIR.operand (language := sliceLanguage slice) offset)) guard) baseEq).trans evaluated
+    have loadedCallers : loaded.callers = q.callers := by
+      obtain ⟨runtime, sourceRead, evaluated, _⟩ :=
+        (rename.storedLoadPrefix.interval.simulateLoadPrefix formed initial.toInstructionBacking operandsRun).2
+      exact OperandLoadRun.callers rename.storedLoadPrefix.interval operandsRun evaluated
+    have finishCallers := (writeParamsPoint wroteParams).2.2.2.1.trans
+      ((Memory.readOperands_frame evaluated).callers.trans (guardCallers.trans loadedCallers))
     have arguments := registerOperandValues_of_readOperands decoded
     let valueOf := fun row : Sigma (SSARead EarlyTy (sliceLoweringLanguage slice).literal) =>
       operandValue target base guard row.2
@@ -470,6 +515,11 @@ theorem InstRenames.ResidualAdd.commitSplit {slice : Slice} {profile : Profile}
     have unique := formed.1.formed.defsNodup _ (AList.lookup_mem lookup)
     have slotTypes : slots.map Prod.snd = rest.map Sigma.fst :=
       (ReferenceSSA.Register.allocFreshParams_types _ _).symm
+    have carryDeclared : RhoDeclared source fn (ReferenceSSA.Register.envFromSlots slots rest) :=
+      SlotsRead.declared (carrySlotReads (entries := carries)
+        (fun entry member => by
+          obtain ⟨root, ty, operand⟩ := entry
+          exact ReferenceSSA.Register.carryBindings_lookup member)) declared rest slotTypes
     have copies : ∀ row ∈ next.params, (sliceLanguage slice).operands.isCopy row.1 = true := by
       intro row member
       rcases List.mem_cons.mp (params ▸ member) with rfl | later
@@ -554,11 +604,11 @@ theorem InstRenames.ResidualAdd.commitSplit {slice : Slice} {profile : Profile}
           (ite_eq_right different).trans original
         exact (envAfter _ _ _ remains).trans (atGuard.virtual _ _ _ original).symm
       have transferred := receivedSlots slotTypes tailDistinct tailClasses tail afterLoads
-      have resumed : VirtualEnvironment source target base resume saved finish := by
-        have plan : resume = updateRho (ReferenceSSA.Register.envFromSlots slots rest) dst.logical.root
+      have plan : resume = updateRho (ReferenceSSA.Register.envFromSlots slots rest) dst.logical.root
             (some ⟨_, .value param⟩) := by
-          exact resumeEq.trans (by simp [ReferenceSSA.Register.continuationPlan, storage, slots, rest,
-            carries, residualCarries] <;> rfl)
+        exact resumeEq.trans (by simp [ReferenceSSA.Register.continuationPlan, storage, slots, rest,
+          carries, residualCarries] <;> rfl)
+      have resumed : VirtualEnvironment source target base resume saved finish := by
         intro root ty operand bound
         have bound := congrFun plan root ▸ bound
         by_cases same : root = dst.logical.root
@@ -570,7 +620,20 @@ theorem InstRenames.ResidualAdd.commitSplit {slice : Slice} {profile : Profile}
         · exact transferred root ty operand ((ite_eq_right same).symm.trans bound)
       let point : InstructionPoint source target base resume saved finish :=
         ⟨backing.afterVirtualWrite write, resumed⟩
-      exact .inr ⟨successor, finish, step, rfl, advance.symm ▸ point.advanceSource, finishCoverage⟩
+      have typed : source.rootType ps.frame dst.logical.root = some ((sliceLoweringLanguage slice).intTy t) := by
+        letI := (sliceLanguage slice).typeDecidableEq
+        have valid := (of_decide_eq_true write.1.1).2
+        cases root : source.rootType ps.frame dst.logical.root with
+        | none => simp [root] at valid
+        | some actual => simpa [root] using valid
+      have decl : RhoDeclared source fn resume := plan.symm ▸ carryDeclared.insert
+        ((psFields.frame.trans pFrame) ▸ ⟨typed, (write_tracked write).choose_spec.2⟩)
+      have frame := sFrame.trans pFrame
+      have aligned : StackedInstructionPoint source ssa resume successor finish := by
+        exact ⟨frame.symm ▸ advance.symm ▸ point.advanceSource, frame.symm ▸ finishCoverage,
+          frame.symm ▸ decl, stacked.handoff, sCallers.symm ▸ finishCallers.symm ▸ stacked.callers⟩
+      exact .inr ⟨successor, finish, step, rfl, aligned,
+        ⟨sFrame, sBlock, sPC, sRunning, finishBlock, by simp [finishPC]⟩⟩
     | materialized =>
       have write : source.Writes ps ⟨dst.logical, .materialized⟩ wrapped saved := by
         cases dst with
@@ -598,6 +661,16 @@ theorem InstRenames.ResidualAdd.commitSplit {slice : Slice} {profile : Profile}
           StoredLoadPrefix.ofBody (prelude := []) (loads := []) (tail := tail) lookup foundNext (body.trans (congrArg (· :: tail) firstEq))
         have wrote : view.StepOutcome finish targetSaved.advance false :=
           (assign.atOperation finishFrame finishBlock finishPC).mpr ⟨wrapped, finish, targetSaved, readParam, targetWrite, rfl⟩
+        have unique (actual : MemoryRegisters (sliceLanguage slice) profile) (mode : Bool)
+            (tick : view.StepOutcome finish actual mode) : mode = false ∧ actual = targetSaved.advance := by
+          have raw := (assign.atOperation finishFrame finishBlock finishPC).mp tick
+          cases mode with
+          | true => exact False.elim raw
+          | false =>
+            obtain ⟨value, read, saved, evaluated, written, rfl⟩ := raw
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (readParam.symm.trans evaluated))
+            exact ⟨rfl, congrArg MemoryRegisters.advance
+              (Option.some.inj (written.2.2.1.symm.trans targetWrite.2.2.1))⟩
         have live := write_live targetWrite
         have assigns : target.WriteParams [⟨_, ⟨dst.logical, .materialized⟩⟩] [wrapped]
             finish targetSaved false := .cons (by rw [ite_eq_left live]) targetWrite (.nil _)
@@ -608,7 +681,107 @@ theorem InstRenames.ResidualAdd.commitSplit {slice : Slice} {profile : Profile}
           intro row member
           cases List.mem_singleton.mp member
           exact .inl below)
-        exact .inr ⟨successor, targetSaved.advance, step, wrote, advance.symm ▸ related.advanceSource.advanceTarget,
-          covered⟩
+        have frame := sFrame.trans pFrame
+        have afterWrite := writesPoint targetWrite
+        have aligned : StackedInstructionPoint source ssa resume successor targetSaved.advance :=
+          ⟨frame.symm ▸ advance.symm ▸ related.advanceSource.advanceTarget, frame.symm ▸ covered,
+            frame.symm ▸ plan.symm ▸ carryDeclared, stacked.handoff,
+            sCallers.symm ▸ (afterWrite.2.2.2.1.trans finishCallers).symm ▸ stacked.callers⟩
+        exact .inr ⟨successor, targetSaved.advance, step, ⟨wrote, unique⟩, aligned,
+          ⟨sFrame, sBlock, sPC, sRunning, afterWrite.1.trans finishBlock,
+            by simp [MemoryRegisters.advance, afterWrite.2.1, finishPC]⟩⟩
+
+variable {slice : Slice} {profile : Profile}
+
+/-- At a reached residual add, the source operands are available even if
+their checked arithmetic traps. In the no-trap case they come from the
+whole source instruction outcome given by ProgramSafe. -/
+theorem residualSourceReads
+    {source : ReferenceSSA.EarlyMem slice profile} {p : MemoryRegisters (sliceLanguage slice) profile}
+    {block : ReferenceSSA.EarlyMemBlock slice} {inst t dst lhs rhs}
+    (shape : inst.instruction.ResidualPlainAdd t dst lhs rhs)
+    (found : source.blockAt p = some block) (fetched : block.body[p.instruction]? = some inst)
+    (running : p.resourceExhausted = false)
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
+    ∃ values read, source.readOperands [⟨_, lhs⟩, ⟨_, rhs⟩] p = some (values, read) := by
+  obtain ⟨origin, instruction⟩ := inst
+  cases shape
+  rename_i operation checks addresses residual
+  let args := Args.cons lhs (.cons rhs .nil)
+  cases evaluated : source.readArgs args p with
+  | some result =>
+    obtain ⟨values, read⟩ := result
+    exact ⟨values, read, (readArgs_eq_readOperands args p).symm.trans evaluated⟩
+  | none =>
+    let check := fun (run : List (sliceLanguage slice).operands.Val × MemoryRegisters (sliceLanguage slice) profile) =>
+      Memory.firstTrap (language := sliceLanguage slice) (.operator (.arithmetic (.plain .add))) run.1 checks
+    have noTrap : source.instructionTrap p (.op dst operation args checks addresses) = none :=
+      congrArg (fun result => result.bind check) evaluated
+    obtain ⟨_, tick⟩ := operation_steppable_of_safe safe reached running found fetched noTrap
+    obtain ⟨_, _, _, _, _, _, _, read, _⟩ := tick
+    cases evaluated.symm.trans read
+
+/-- The real residual load interval can run before the guard, using the
+operands obtained from the source step or trap. -/
+theorem InstRenames.ResidualAdd.prepareLoads
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx before afterReads inst loads t dst sum flag lhs rhs label pc edge next param resume}
+    {p q : MemoryRegisters (sliceLanguage slice) profile} {sourceBlock}
+    (rename : InstRenames.ResidualAdd source ssa fn block idx before afterReads inst loads
+      t dst sum flag lhs rhs ⟨fn, label, .instruction pc⟩ edge next param resume)
+    (checked : InstructionChecked source fn inst.instruction)
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (stacked : StackedInstructionPoint source ssa before p q)
+    (found : source.blockAt p = some sourceBlock) (fetched : sourceBlock.body[p.instruction]? = some inst)
+    (running : p.resourceExhausted = false)
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (frame : q.frame = fn) (atBlock : q.block = label) (start : q.instruction = pc - loads.length)
+    {leftRead rightRead middle leftLoads rightLoads}
+    (shape : inst.instruction.ResidualPlainAdd t dst leftRead rightRead)
+    (left : ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 0)
+      before leftRead leftLoads lhs middle)
+    (right : ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 1)
+      middle rightRead rightLoads rhs afterReads)
+    (pieces : loads = leftLoads ++ rightLoads) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    ∃ loaded, Concrete.Contracts.Steps (fun a b => view.StepOutcome a b false) q loaded ∧
+      OperandLoadRun source ssa fn label loads pc
+        0 [(⟨_, leftRead⟩, operandLoadIndex 0 leftLoads),
+          (⟨_, rightRead⟩, operandLoadIndex leftLoads.length rightLoads)] p q loaded := by
+  obtain ⟨runtime, read, readArgs⟩ := residualSourceReads shape found fetched running safe reached
+  obtain ⟨origin, instruction⟩ := inst
+  have checkedArgs : ∀ arg ∈ ([⟨_, leftRead⟩, ⟨_, rightRead⟩] : List (Sigma (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal))), ReadChecked source fn arg.2 := by
+    cases shape
+    exact checked.2.1
+  have operands : OperandsRename (language := sliceLanguage slice) (.instOperand fn block idx) 0
+      before [⟨_, leftRead⟩, ⟨_, rightRead⟩] loads [⟨_, lhs⟩, ⟨_, rhs⟩] afterReads := by
+    have tail := Eq.mp (congrArg (fun ops => OperandsRename (language := sliceLanguage slice)
+      (.instOperand fn block idx) 1 middle [⟨_, rightRead⟩] ops [⟨_, rhs⟩] afterReads)
+      (List.append_nil rightLoads)) (OperandsRename.cons right .nil)
+    exact Eq.mp (congrArg (fun ops => OperandsRename (language := sliceLanguage slice)
+      (.instOperand fn block idx) 0 before [⟨_, leftRead⟩, ⟨_, rightRead⟩] ops
+      [⟨_, lhs⟩, ⟨_, rhs⟩] afterReads) pieces.symm) (.cons left tail)
+  have sourceFrame := stacked.active.frame.trans frame
+  obtain ⟨loaded, steps, _, run, _⟩ :=
+    rename.storedLoadPrefix.interval.runOperands formed operands frame atBlock start
+      (sourceFrame ▸ stacked.active) rename.fresh checkedArgs (sourceFrame ▸ stacked.coverage) readArgs
+  have leftPosition := left.loadIndex (start := 0)
+  have rightPosition := right.loadIndex (start := leftLoads.length)
+  have indexed : indexedOperandReads (slice := slice) 0 [⟨_, leftRead⟩, ⟨_, rightRead⟩] =
+      [(⟨_, leftRead⟩, operandLoadIndex 0 leftLoads),
+        (⟨_, rightRead⟩, operandLoadIndex leftLoads.length rightLoads)] := by
+    let leftArg : Sigma (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) := ⟨_, leftRead⟩
+    let rightArg : Sigma (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) := ⟨_, rightRead⟩
+    let position := if (operandReadIndex 0 leftArg).isSome then 1 else 0
+    have nextIndex : position = leftLoads.length := leftPosition.2.trans (Nat.zero_add _)
+    have rightIndex := (congrArg (fun i => operandReadIndex i rightArg) nextIndex).trans rightPosition.1
+    have heads := congrArg (fun i => (leftArg, i)) leftPosition.1
+    have tails := congrArg (fun i => [(rightArg, i)]) rightIndex
+    exact (congrArg (fun head => head :: [(rightArg, operandReadIndex position rightArg)]) heads).trans
+      (congrArg ((leftArg, operandLoadIndex 0 leftLoads) :: ·) tails)
+  exact ⟨loaded, steps, Eq.mp (congrArg (fun reads =>
+    OperandLoadRun source ssa fn label loads pc 0 reads p q loaded) indexed) run⟩
 
 end Concrete.Memory.SSARenaming
