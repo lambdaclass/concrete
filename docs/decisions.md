@@ -132,7 +132,13 @@ steps, not time. A valid program that exceeds it ends as "incomplete: limit reac
 code 2, like the other size limits; it is not rejected as wrong, and the limit can be raised.
 Programs under the limit are unaffected.
 
-### Decided 2026-12-05 — Slice 0 SSA work budget
+<a id="decided-2026-12-05-ssa-work-budget"></a>
+## Decided 2026-12-05 — Slice 0 SSA work budget
+
+Status: decided
+Source: owner delegation to Codex, in agreement with Claude
+
+Context: this sets the SSA checker's instance of the [fixed work limit](#decided-2026-12-03-work-limit).
 
 The owner delegated the choice to Codex, which chose option 1, in agreement with Claude.
 The fixed, caller-raiseable SSA limit starts at 64,000,000 ticks. The regression gate
@@ -141,6 +147,12 @@ per function) to validate within 48,000,000 ticks, leaving at least 25% of the d
 Function count alone does not bound CFG work. Larger programs can raise the caller
 budget. A linear scaled allowance cannot track superlinear work, and a ceiling on
 that allowance would still refuse larger programs.
+The typed-refusal control (`ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean`) pins the
+boundary on a registered fixture: it validates at a limit of 12,809 ticks and is refused at
+12,808 with the resource refusal naming `Profile.maxSSAWork`, measured 12,809 against limit
+12,808; two known gaps remain open outside this decision, the per-block reachability search
+that an SCC fallback would replace (ISS-0146) and the unmetered Copy-only admission check
+(ISS-0147).
 
 <a id="decided-2026-12-05-r0745-landing-order"></a>
 ## Decided 2026-12-05 — R-0745 landing order
