@@ -1,4 +1,3 @@
-premise P_memory_ssa [implementation] retired-by: R-0743 step 6 :: the exact successful registered SSA output behaviorally refines its Memory input (Concrete.Premises.P_memory_ssa; Concrete.Interfaces.BuildsSSA)
 premise P_print [implementation] retired-by: Continuing LLVM premise :: for ProgramSafe BIR, the opaque llvmBehaviors on LLVMInput.packageBytes (both modules with profile target headers) match terminating observations and divergent traces and exclude wrong behavior (Concrete.Interfaces.P_print; Concrete.Premises.P_registered_print; Concrete.Premises.registered_print_iff_emit)
 premise P_print_scalar [implementation] retired-by: Continuing LLVM premise :: on the checked BIR.WF scalar build, Driver.Launcher.renderedBytes (component then launcher) is well formed in the supplied LLVM model and Refines BIR, including safety of every finite initial segment of the run and maximal refinement (Concrete.ImageTheorem.LLVMPremises.printer) [image receipt: not needed for the checked final-image claim]
 premise P_toolchain[llvm] [toolchain] retired-by: Continuing LLVM premise :: compiling both LLVM inputs preserves behavior in their ordered object pair (Concrete.ImageTheorem.LLVMPremises.toolchain) [image receipt: not needed for the checked final-image claim]
@@ -23,6 +22,8 @@ premise P_lean_kernel [implementation] retired-by: Continuing proof-checking tru
 premise P_lean_compiler [toolchain] retired-by: R-0521 / R-0552 (artifact correspondence) :: the pinned Lean compiler and its native toolchain faithfully build the concrete executable (external)
 premise P_lean_runtime [environment] retired-by: R-0521 / R-0552 (artifact correspondence) :: the Lean runtime faithfully runs concrete, including its IO (external)
 premise P_source_core discharged by Concrete.registeredSlice0Parsed_refines
+premise P_memory_ssa discharged by Concrete.Premises.registeredMemorySSA_refines
+composed slice0_source_to_lcb proved by Concrete.Slice0EndToEnd.registered_refines :: both registered Slice 0 routes, production-wired, on LCB profiles: source safety and behavioral refinement by the emitted LCB output (no premise; Memory exhaustion excluded by the LCB runtime convention); gap: no theorem yet relates the registered LCB output to a native image: Concrete.ImageTheorem.ImageCorrect is stated for Stages.compile, and concrete build does not run the registry (R-0743 step 7 / CLI integration) [Concrete.Premises.Slice0LCBImageGap]; open beyond its conclusion: P_lcb_native, P_lcb_compatibility, P_lcb_runtime_lowering, P_assembler, P_link_inputs, P_linker, P_image_decode, P_loader, P_rt, P_trap_site, P_image_stack, P_launch, P_live, P_stderr_exit, P_isa, P_build_orchestration, P_digest_binding, P_lean_kernel, P_lean_compiler, P_lean_runtime
 build route: concrete build runs Stages.compile; the interfaces registry cutover is pending R-0743 step 6 / CLI integration
 image claim open [LP0 / R-0505]: production reference registration and joint backend non-vacuity witnesses for the same profile, reference, policy, models and tools
 theorem ConcreteSpec.Surface0.grammar0_ll1 axioms: propext
@@ -44,6 +45,11 @@ theorem Concrete.Admission.prepareParsed_preservesLocated axioms: propext, Class
 theorem Concrete.prepareSurface0_refines axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.registeredSlice0Frontend_refines axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.registeredSlice0Parsed_refines axioms: propext, Classical.choice, Quot.sound
+theorem Concrete.registeredSlice0ParsedAdmitted_refines axioms: propext, Classical.choice, Quot.sound
+theorem Concrete.Premises.registeredMemorySSA_refines axioms: propext, Classical.choice, Quot.sound
+theorem Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted axioms: propext, Quot.sound
+theorem Concrete.Slice0EndToEnd.LowersMemory.refines_through axioms: propext, Quot.sound
+theorem Concrete.Slice0EndToEnd.registered_refines axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.ImageTheorem.ElaborationContract.sound axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.ImageTheorem.sourceTrap_coreObservation axioms: propext, Classical.choice, Quot.sound
 theorem ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesLocated axioms: propext, Classical.choice, Quot.sound
