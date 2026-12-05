@@ -411,10 +411,42 @@ private abbrev constructEmptyInst : MemoryInst low :=
 
 /-- The registered aggregate construction uses the checked operation
 and the actual store update from the forward simulation. -/
-theorem destructureConstructEmpty :
+theorem destructureConstructEmpty
+    {continuation : SavedContinuation L low} :
+    let view := destructureOutput.regView (language := sliceLanguage slice0)
+    let registerBase := SSA.baseOf (language := sliceLanguage slice0) destructureOutput mainFn
+    let inst : MemoryInst low := .op (opcode := .named ⟨"constructEmpty"⟩)
+      (types := []) emptyPlace () .nil [] []
+    ∃ before after targetBlock start, ∀ p q next,
+      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
+      StackedInstructionPoint destructureInput destructureOutput (continuation := continuation) before p q →
+      destructureInput.InstructionStep p next false inst false →
+      ∃ final qNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
+        view.StepOutcome final qNext false ∧
+        InstructionPoint destructureInput view.metaView registerBase after next qNext ∧
+        LinearRegisterCoverage (language := sliceLanguage slice0) view.metaView registerBase qNext := by
+  let graph := (destructureInput.functions[0]'(by decide)).2.2
+  let block := graph.blocks[0]'(by decide)
+  let inst : MemoryInst low := .op (opcode := .named ⟨"constructEmpty"⟩)
+    (types := []) emptyPlace () .nil [] []
+  have evidence := buildSSA_instruction destructureBuilt.1 (fn := mainFn)
+    (graph := graph) (block := block) (idx := 1) (inst := ⟨origin, inst⟩) rfl (.head _) rfl
+  cases evidence.2 with
+  | ordinary stored =>
+    exact stored.operation evidence.1 (buildSSA_wf destructureBuilt.1)
+  | residual rename _ =>
+    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
+    cases impossible
+
+/-- The producer supplies a reachable related pair at the construction site. -/
+theorem destructureConstructEmptyReachable :
     let view := destructureOutput.regView (language := L)
+    let block := (destructureInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
     ∃ (program : CheckedProgramRenaming destructureInput destructureOutput)
       (after : Register.Env slice0) (p q next final qNext : State),
+      destructureInput.blockAt p = some block ∧ p.instruction = 1 ∧
+      SegmentPoint destructureInput destructureOutput program
+        (continuation := CheckedContinuation destructureInput destructureOutput program) p q ∧
       memSem.finite destructureInput p ∧
       destructureInput.InstructionStep p next false constructEmptyInst false ∧
       Steps (fun a b => view.StepOutcome a b false) q final ∧
@@ -436,7 +468,7 @@ theorem destructureConstructEmpty :
       obtain ⟨final, qNext, steps, _, tick, aligned, _, _⟩ :=
         atOp.operation args dest fresh checked destructureBuilt.2 stacked.active.frame.symm id.symm
           (targetPC.trans (Nat.add_sub_cancel _ _).symm) stacked step
-      exact ⟨program, after, p, q, next, final, qNext, reached, step, steps, tick, aligned⟩
+      exact ⟨program, after, p, q, next, final, qNext, found, pc, point, reached, step, steps, tick, aligned⟩
   · cases impossible
 
 private abbrev virtualUnit : MemoryPlace EarlyTy (.scalar .unit) := ⟨⟨⟨1⟩, []⟩, .virtual⟩
