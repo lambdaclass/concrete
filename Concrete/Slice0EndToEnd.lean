@@ -231,7 +231,8 @@ theorem compose {profile : Profile} {project : Project} {program : ConcreteSpec.
 
 /-- **Slice 0 source-to-LCB theorem.** A successful run of either registered Slice 0
 route, wired to the production stages on an LCB profile, lexes and parses its input into
-a surface program by the registered lexical and grammar judgments. That source program
+a surface program. The exact lexer and parser runs are stated together with their
+registered lexical and grammar judgments. That source program
 is safe, and the emitted LCB output behaviorally refines it: every terminating LCB
 execution has a source execution with the same observation and trace, every divergent
 LCB execution has a divergent source execution with the same visible trace, and the LCB
@@ -242,7 +243,10 @@ theorem registered_refines {target : Backend.LCB.Target} {maxSlots maxStack maxW
     (ran : (Registry.pipeline (passes (LCBProfile target maxSlots maxStack maxWork)) route).run
       input = .ok output) :
     ∃ stream ast tree program,
-      Lexes input stream ∧ ParsesWith (sliceParser slice0) stream.parserView ast ∧
+      (registry (passes (LCBProfile target maxSlots maxStack maxWork))).lexer.run input = .ok stream ∧
+      Lexes input stream ∧
+      (registry (passes (LCBProfile target maxSlots maxStack maxWork))).parser.run stream = .ok ast ∧
+      ParsesWith (sliceParser slice0) stream.parserView ast ∧
       cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
       Concrete.Elab.surfaceProgram tree = some program ∧
       SourceLCBRefines input.project program output := by
@@ -252,8 +256,8 @@ theorem registered_refines {target : Backend.LCB.Target} {maxSlots maxStack maxW
     Pipeline.endToEnd (passes profile) route hValidated hTrusted (ready ran) ran
   cases route with
   | checked =>
-    obtain ⟨stream, _, ⟨_, lexes, _⟩,
-      ast, _, ⟨domain, ⟨_, parses, _⟩, _⟩,
+    obtain ⟨stream, lexed, ⟨_, lexes, _⟩,
+      ast, parsed, ⟨domain, ⟨_, parses, _⟩, _⟩,
       pending, elaborated, _,
       admitted, accepted, _,
       mir, _, ⟨_, lowersCore, _⟩,
@@ -267,12 +271,12 @@ theorem registered_refines {target : Backend.LCB.Target} {maxSlots maxStack maxW
       registeredSlice0ParsedAdmitted_refines (passes profile) rfl rfl domain elaborated accepted
     have astSource : ast.source = input := parses.1.trans lexes.1
     rw [astSource] at sourceCore coreProject
-    exact ⟨stream, ast, tree, program, lexes, parses, shape, decoded,
+    exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded,
       compose sourceCore coreProject lowersCore.1 lowersCore.2.2.2.2.2
         lowersMemory buildsSSA buildsBIR emitsLCB⟩
   | unchecked =>
-    obtain ⟨stream, _, ⟨_, lexes, _⟩,
-      ast, _, ⟨domain, ⟨_, parses, _⟩, _⟩,
+    obtain ⟨stream, lexed, ⟨_, lexes, _⟩,
+      ast, parsed, ⟨domain, ⟨_, parses, _⟩, _⟩,
       pending, elaborated, _,
       prepared, eligible, _,
       core, typed, _,
@@ -289,7 +293,7 @@ theorem registered_refines {target : Backend.LCB.Target} {maxSlots maxStack maxW
       registeredSlice0Parsed_project (passes profile) rfl domain elaborated eligible typed
     have astSource : ast.source = input := parses.1.trans lexes.1
     rw [astSource] at sourceCore coreProject
-    exact ⟨stream, ast, tree, program, lexes, parses, shape, decoded,
+    exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded,
       compose sourceCore coreProject lowersCore.1 lowersCore.2.2.2.2.2
         lowersMemory buildsSSA buildsBIR emitsLCB⟩
 
