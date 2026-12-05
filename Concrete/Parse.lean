@@ -1056,3 +1056,7 @@ theorem parseBytes_eq_ok_of_sparse {bytes : ByteArray} {expected : Program}
 end KernelEval
 
 end Concrete.Parse
+
+-- Realize the registered parser equations used by frontend proof controls.
+#guard_msgs (drop info) in #print axioms Concrete.Parse.parseStreamWithRefusalFor.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Parse.parseStreamFor.eq_1

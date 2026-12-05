@@ -142,6 +142,17 @@ Function count alone does not bound CFG work. Larger programs can raise the call
 budget. A linear scaled allowance cannot track superlinear work, and a ceiling on
 that allowance would still refuse larger programs.
 
+<a id="decided-2026-12-05-r0745-landing-order"></a>
+## Decided 2026-12-05 — R-0745 landing order
+
+Status: decided
+Source: owner delegation to Codex 6.2
+
+R-0745 lands before Slice 0 closes, after R-0743 steps 5, 6, and 6b land.
+The source-to-Core refinement uses the registered eligibility and typing stages
+without resealing their interfaces. It has no technical dependency on R-0743
+step 7. R-0747 composes it with the downstream refinement using `behaviorTrans`.
+
 <a id="decided-2026-12-02-internal-failure"></a>
 ## Decided 2026-12-02 — Validated compiler stages may fail internally
 
