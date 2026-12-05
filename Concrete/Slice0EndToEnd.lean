@@ -6,8 +6,9 @@ import Concrete.Backend.ValidateEmit
 /-!
 # Slice 0 source-to-LCB composition
 
-The registered Slice 0 unchecked pipeline, wired to the production stages, is
-composed from its edge theorems with `behaviorTrans`:
+Both Slice 0 routes of the reference registry bundle `passes`, which wires each
+registry field to the stage implementation its validation theorem covers, are
+composed from their edge theorems with `behaviorTrans`:
 
 * source → Core: `registeredSlice0Parsed_refines`;
 * Core → MIR: the `LowersUnchecked` contract of `lowerUnchecked_validated`;
@@ -18,10 +19,19 @@ composed from its edge theorems with `behaviorTrans`:
 
 The Memory refinement relates MIR results to `Memory.MatchingResult`, which
 excludes `.resourceExhausted`. The composition does not assume
-`ReferenceSSA.NoMemoryResourceExhaustion`. The LCB runtime result is always a
-return or a trap (`lcbResult_ne_resourceExhausted`), so a Memory result that
-matches an LCB result is never the exhaustion observation
-(`LowersMemory.refines_through`).
+`ReferenceSSA.NoMemoryResourceExhaustion`, and it does not establish it. The LCB
+runtime result is always a return or a trap (`lcbResult_ne_resourceExhausted`):
+`LCBInput.Execution` has no exhaustion observation, so the LCB observation model
+cannot express resource exhaustion. The proof therefore shows only that the Memory
+execution matched to a terminating LCB execution does not end in exhaustion
+(`LowersMemory.refines_through`). Other executions of the intermediate Memory program
+may exhaust their resources, and the theorem says nothing about exhaustion of the
+program as run.
+
+Scope: `passes` is the reference registry bundle. The shipped `concrete build` calls
+`Stages.compile`, whose lowering sequence differs, and then `Stages.prepareLCB`. The
+theorem covers the reference registry bundle pending the CLI cutover (R-0743 step 7),
+not the shipped CLI.
 -/
 
 namespace Concrete.Slice0EndToEnd
@@ -30,8 +40,9 @@ open Concrete.Contracts Concrete.Interfaces
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
 open ConcreteSpec.StageGrammar
 
-/-- The production Slice 0 bundle: each registry field is wired to the stage
-implementation that its registered validation theorem covers, with no intra-IR passes. -/
+/-- The reference Slice 0 registry bundle: each registry field is wired to the stage
+implementation that its registered validation theorem covers, with no intra-IR passes.
+The shipped `concrete build` does not run it yet; it calls `Stages.compile`. -/
 def passes (profile : Profile) : Passes slice0 profile where
   lex := Concrete.Lex.lexStream
   elaborate := Concrete.IntegratedCore.elaborate slice0
@@ -127,7 +138,7 @@ theorem LowersMemory.refines_through {slice : Slice} {profile : Profile} {C : Ty
     obtain ⟨src, divergesMIR, traceMIR⟩ := leftDiv mid divergesMemory
     exact ⟨src, divergesMIR, fun events => (traceMIR events).trans (traceMemory events)⟩
 
-/-- The production bundle validates every edge of both registered routes. On LCB profiles
+/-- The reference bundle validates every edge of both registered routes. On LCB profiles
 every edge has trivial trust. -/
 theorem validated {profile : Profile} (route : Route) (hLCB : profile.backend = .lcb) :
     (Registry.pipeline (passes profile) route).Validated ∧
@@ -229,14 +240,18 @@ theorem compose {profile : Profile} {project : Project} {program : ConcreteSpec.
     (fun _ _ _ result => lcbResult_ne_resourceExhausted result)
   exact ⟨sourceCore.1, behaviorTrans sourceCore.2 (behaviorTrans coreMIR mirLCB)⟩
 
-/-- **Slice 0 source-to-LCB theorem.** A successful run of either registered Slice 0
-route, wired to the production stages on an LCB profile, lexes and parses its input into
+/-- **Slice 0 source-to-LCB theorem.** A successful run of either Slice 0 route of the
+reference registry bundle `passes` on an LCB profile lexes and parses its input into
 a surface program. The exact lexer and parser runs are stated together with their
 registered lexical and grammar judgments. That source program
 is safe, and the emitted LCB output behaviorally refines it: every terminating LCB
 execution has a source execution with the same observation and trace, every divergent
 LCB execution has a divergent source execution with the same visible trace, and the LCB
-output is safe. Observations use the LCB runtime convention in the input's project. -/
+output is safe. Observations use the LCB runtime convention in the input's project,
+which has no resource-exhaustion observation.
+
+The theorem covers the reference registry bundle pending the CLI cutover. The shipped
+`concrete build` runs `Stages.compile` and `Stages.prepareLCB`, which it does not cover. -/
 theorem registered_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     (route : Route) {input : Source}
     {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}

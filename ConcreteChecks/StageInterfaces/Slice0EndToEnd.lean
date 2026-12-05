@@ -5,8 +5,8 @@ import ConcreteChecks.KernelRefl
 /-!
 Non-vacuity of `Concrete.Slice0EndToEnd.registered_refines`.
 
-The source `fn main() -> u8 { return 20 + 22; }` runs through both registered routes
-of the production-wired Slice 0 pipeline on an LCB profile. The lexer and the stages
+The source `fn main() -> u8 { return 20 + 22; }` runs through both routes of the
+reference registry bundle of the Slice 0 pipeline on an LCB profile. The lexer and the stages
 after the parser are evaluated by the kernel. The parser run comes from the certified
 sparse engine through `parserEntry_run_of_sparse`. The end-to-end theorem then applies
 to the exact emitted LCB output. Source determinism (`Slice0Source.observes_iff`) and the

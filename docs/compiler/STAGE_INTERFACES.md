@@ -487,8 +487,8 @@ validated lowering.
 | --- | --- | --- |
 | Source → Core | `Concrete.registeredSlice0Parsed_refines` (unchecked), `Concrete.registeredSlice0ParsedAdmitted_refines` (checked) | Composed by `Concrete.Slice0EndToEnd.registered_refines`. |
 | Core → MIR | the `LowersUnchecked` and `LowersCore` contracts | Composed by `registered_refines`. |
-| MIR → Memory → SSA | `ReferenceSSA.lowerMemory_buildSSA_refines` | `registered_refines` does not assume `ReferenceSSA.NoMemoryResourceExhaustion`. `Slice0EndToEnd.LowersMemory.refines_through` matches every Memory result whose target result is not `.resourceExhausted`, and the LCB runtime convention never yields that observation. |
-| SSA → BIR → LCB | the `BuildsBIR` and `EmitsLCB` contracts | Composed by `registered_refines`. |
+| MIR → Memory → SSA | `ReferenceSSA.lowerMemory_buildSSA_refines` | `registered_refines` does not assume `ReferenceSSA.NoMemoryResourceExhaustion`. `Slice0EndToEnd.LowersMemory.refines_through` matches every Memory result whose target result is not `.resourceExhausted`, and the LCB runtime convention never yields that observation. This excludes exhaustion only in the Memory execution matched to a terminating LCB execution; `ReferenceSSA.NoMemoryResourceExhaustion` is not established for the intermediate Memory program. |
+| SSA → BIR → LCB | the `BuildsBIR` and `EmitsLCB` contracts | Composed by `registered_refines` for the reference registry bundle. The shipped `concrete build` runs `Stages.compile` and `Stages.prepareLCB` instead, pending the CLI cutover. |
 
 ### Slice 0 trusted base
 
@@ -514,7 +514,8 @@ discharges it from `buildSSA_validated` (R-0743 step 6), and
 gate. The intra-IR pipelines compose certified passes through
 `foldPasses_validated_iff`, which requires validation of each supplied pass.
 The MIR-to-Memory theorem admits a resource-exhausted outcome. The source-to-LCB
-theorem excludes it without a premise
+theorem needs no premise about it, but it does not exclude exhaustion of the
+intermediate Memory program
 ([composition](#composition-after-r-0743-steps-6-and-7)).
 
 | Premise | Trust class | Lean boundary | Statement | Retired by | Image-validated receipt |
@@ -574,13 +575,16 @@ LLVM remains an unproven backend.
 
 ### Composition after R-0743 steps 6 and 7
 
-`Concrete.Slice0EndToEnd.registered_refines` composes the registered Slice 0
-pipeline from source to the emitted LCB output
+`Concrete.Slice0EndToEnd.registered_refines` composes the Slice 0 pipeline of the
+reference registry bundle from source to the emitted LCB output
 ([source-to-LCB theorem](../../Concrete/Slice0EndToEnd.lean)). Its only hypothesis is
 `(Registry.pipeline (Slice0EndToEnd.passes profile) route).run input = .ok output`
-on either route and any LCB profile. `Slice0EndToEnd.passes` wires every registry
-field to the production stage that its validation theorem covers, with no intra-IR
-passes. The theorem states the exact lexer and parser runs, their `Lexes` and
+on either route and any LCB profile. `Slice0EndToEnd.passes` is the reference
+registry bundle: it wires every registry field to the stage implementation that its
+validation theorem covers, with no intra-IR passes. The shipped `concrete build` does
+not run this bundle. It calls `Stages.compile` (`Main.lean`), whose lowering sequence
+differs, and then `Stages.prepareLCB`. The theorem therefore covers the reference
+registry bundle pending the CLI cutover, not the shipped CLI. The theorem states the exact lexer and parser runs, their `Lexes` and
 `ParsesWith` judgments, the decoded surface program, source safety under
 `ConcreteSpec.Slice0Source.Execution`, and `BehaviorRefinement` from that program to
 `LCBInput.Execution` on the input's project.
@@ -593,11 +597,17 @@ contract. `registeredSlice0Parsed_refines` (unchecked) or
 `LowersUnchecked` or `LowersCore` supplies Core to MIR. `BuildsSSA`, `BuildsBIR` and
 `EmitsLCB` supply Memory to LCB, composed by `behaviorTrans`. The MIR-to-Memory
 contract relates MIR results to `Memory.MatchingResult` only. An LCB result is a
-return or a trap (`Slice0EndToEnd.lcbResult_ne_resourceExhausted`). The
-corresponding Memory result is therefore not `.resourceExhausted`, and
-`Memory.result_cases` gives the matching result
-(`Slice0EndToEnd.LowersMemory.refines_through`). The composition does not need
-`ReferenceSSA.NoMemoryResourceExhaustion`. The project equalities in the stage
+return or a trap (`Slice0EndToEnd.lcbResult_ne_resourceExhausted`). For each
+terminating LCB execution, the Memory execution that the refinement matches to it
+therefore does not end in `.resourceExhausted`, and `Memory.result_cases` gives the
+matching result (`Slice0EndToEnd.LowersMemory.refines_through`). The composition
+does not need `ReferenceSSA.NoMemoryResourceExhaustion`, and it does not establish
+it: other executions of the intermediate Memory program may still exhaust their
+resources. `LCBInput.Execution` has no `.resourceExhausted` observation, so LCB's
+observation model cannot express exhaustion. The theorem consequently says nothing
+about resource exhaustion of the program as run. A run that exhausts a resource is
+not described by the LCB model, and at the native image stack exhaustion is
+governed by `P_image_stack` and `LaunchReady`. The project equalities in the stage
 contracts connect the LCB semantics on the BIR project to the input's project.
 
 `ConcreteChecks.StageInterfaces.Slice0EndToEnd` instantiates the theorem on
@@ -613,11 +623,27 @@ The theorem stops at the registered LCB output. `Concrete.ImageTheorem.ImageCorr
 and the image-claim certificate are stated for `Stages.compile`, which
 `concrete build` runs. No theorem yet relates the registered LCB output to a native
 image. `Concrete.Premises.Slice0LCBImageGap` states the missing step in the shape of
-`ImageCorrect`: `PrefixSafety` under `LaunchReady`, `MaximalRefinement` under
-`RunReady`, and an observation for a terminating output, from
-`LCBInput.Execution Empty project` on the registered output to the native process of
-the image built from it. Composing it with `registered_refines` also needs a bridge
-from `BehaviorRefinement` to those forms. The registry cutover of `concrete build`
+`ImageCorrect`. It quantifies over successful runs of the reference registry bundle
+on the LCB profile that a native profile selects. For each, it takes builds whose
+handoff `Concrete.Premises.RegistryLCBHandoffs` consumes that exact output. As
+`ImageTheorem.LCBHandoffs` does for the scalar route, the handoff binds the pinned
+LCB revision and compiler identity. It also binds the in-process assembly of the
+output's body (`EmitLCB.assemble`) and the pinned runtime lowering of the output's
+own runtime input, whose sites the emit contract's `LCBInput.RuntimeMatches` fixes.
+Finally it binds both pinned assembler invocations and the ordered link of the two
+objects into the image. The named LCB-path premises hold at that output and build
+(`Concrete.Premises.RegistryLCBPremises`: `P_lcb_native` or `P_lcb_compatibility`,
+`P_lcb_runtime_lowering`, `P_assembler`, `P_link_inputs` and `ImagePremises`),
+observed through `LCBInput.Execution Empty project`. The conclusion is
+`PrefixSafety` under `LaunchReady`, `MaximalRefinement` under `RunReady`, and an
+observation for a terminating output, from `LCBInput.Execution Empty project` on the
+registered output to the native process of that image. The trusted-base gate
+compares the statement's full type with an independently written contract. It
+rejects a control that drops the handoff and one whose handoff consumes a different
+output from the registry's. A proof of the step owes, from the registry run,
+`output.additionalJobs = []`, because `EmitLCB.assemble` assembles only the body,
+and the job validation of the body from `EmitsLCB`. Composing it with
+`registered_refines` also needs a bridge from `BehaviorRefinement` to those forms. The registry cutover of `concrete build`
 (R-0743 step 7 / CLI integration) must prove the step or name it as a premise.
 The image premises of the LCB paths and the Lean kernel, compiler
 and runtime premises stay open beyond the theorem, as the catalog's

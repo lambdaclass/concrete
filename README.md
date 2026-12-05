@@ -47,8 +47,10 @@ returning `u8`, with immutable typed `u8` bindings, decimal literals, reads, par
 addition. It builds native executables through LLVM and LCB on supported hosts, subject to backend
 limits. The input is a canonical project-relative `.con` file in a project without `Concrete.toml`.
 Native image correctness is conditional on the selected backend and the supplied execution model.
-Slice 1 and the stage-interface cutover are in progress. The registered Slice 0 pipeline is proved
-from source to its LCB output; `concrete build` does not run it yet, and its native image step is open.
+Slice 1 and the stage-interface cutover are in progress. The reference registry bundle of the Slice 0
+pipeline is proved from source to its LCB output; `concrete build` does not run it yet, and its native
+image step is open. LCB's observation model cannot express resource exhaustion, so that proof says
+nothing about exhaustion of the running program.
 [Slice 0 trusted base](docs/compiler/STAGE_INTERFACES.md#slice-0-trusted-base).
 The language specification remains provisional until the Slice 11 Core freeze (`A2c`).
 [Running the current slice](Concrete/README.md#running-the-current-slice).

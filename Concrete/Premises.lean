@@ -122,8 +122,9 @@ theorem registeredMemorySSA_refines {slice : Slice} {profile : Concrete.Interfac
     ((Concrete.Memory.ReferenceSSA.buildSSA_validated passes producer).1 memory ssa handoff ran).2.1.2.2.2.2.2.2
 
 /-- Source safety and behavioral refinement by the emitted LCB output for every
-successful run of either registered Slice 0 route wired to the production stages on an
-LCB profile, with the exact lexer and parser runs that produce the source program. -/
+successful run of either Slice 0 route of the reference registry bundle on an LCB
+profile, with the exact lexer and parser runs that produce the source program. The
+shipped `concrete build` runs `Stages.compile` instead, pending the CLI cutover. -/
 abbrev Slice0SourceToLCB : Prop :=
   ∀ {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
     {input : Source}
@@ -146,22 +147,98 @@ abbrev Slice0SourceToLCB : Prop :=
 
 example : Slice0SourceToLCB := Concrete.Slice0EndToEnd.registered_refines
 
-/-- The open step after `Slice0SourceToLCB`, in the shape of `ImageTheorem.ImageCorrect`:
-the native image `exe` built from the registered LCB `output` refines the output's LCB
-semantics. Neither a theorem nor a catalog premise states it yet, because the image
-theorem and certificate cover `Stages.compile`. The registry cutover of `concrete build`
-(R-0743 step 7 / CLI integration) must prove it or name it as a premise. Composing it with
-`Slice0EndToEnd.registered_refines` also needs a bridge from `BehaviorRefinement` to
-`PrefixSafety` and `MaximalRefinement`. -/
-def Slice0LCBImageGap {Env : Type} {profile : ImageTheorem.Profile}
+/-- The Interfaces LCB profile that a native image profile selects for the registry. -/
+abbrev RegistryLCBProfile (profile : ImageTheorem.Profile) (maxWork : Nat) : Concrete.Interfaces.Profile :=
+  Concrete.Slice0EndToEnd.LCBProfile profile.target profile.maxBIRSlots profile.maxImageStackBytes maxWork
+
+/-- Native artifacts built from a registered LCB output. The output itself supplies the
+body, sites and runtime input, so the build records only what the tools produce. -/
+structure RegistryLCBBuild where
+  revision : String
+  compilerIdentity : String
+  bodyAssembly : ByteArray
+  runtimeAssembly : ByteArray
+  bodyObject : ByteArray
+  runtimeObject : ByteArray
+  linkInputs : List ByteArray
+  image : ByteArray
+
+/-- The handoff from the exact registered LCB `output` to the exact image, in the form of
+`ImageTheorem.LCBHandoffs`: the pinned backend revision and compiler identity, the
+in-process body assembly of `output` (`EmitLCB.assemble`), the runtime lowering of the
+output's own `runtimeInput` (its sites are bound by the emit contract's
+`LCBInput.RuntimeMatches`), both assembler invocations, and the ordered link of the two
+objects into `build.image`. Every tool step is a pinned invocation of the resolved binary. -/
+def RegistryLCBHandoffs (profile : ImageTheorem.Profile) {maxWork : Nat} (tools : NativeTools)
+    (resolve : ToolResolver) (output : LCBInput (RegistryLCBProfile profile maxWork))
+    (build : RegistryLCBBuild) : Prop :=
+  pinnedLCBRevision = some build.revision ∧
+  build.compilerIdentity = LeanCompilerBackend.Verified.compilerBuildIdentity ∧
+  (∃ assembly, Backend.EmitLCB.assemble output = .ok assembly ∧
+    build.bodyAssembly = assembly.toUTF8) ∧
+  (∃ pin binary, profile.invocation .runtimeLowering pin ∧ resolve pin = some binary ∧
+    tools.runtimeLowering pin binary output.runtimeInput build.runtimeAssembly) ∧
+  (∃ pin binary, profile.invocation .bodyAssembler pin ∧ resolve pin = some binary ∧
+    tools.assemble pin binary build.bodyAssembly build.bodyObject) ∧
+  (∃ pin binary, profile.invocation .runtimeAssembler pin ∧ resolve pin = some binary ∧
+    tools.assemble pin binary build.runtimeAssembly build.runtimeObject) ∧
+  (∃ pin binary, profile.invocation .linker pin ∧ resolve pin = some binary ∧
+    tools.link pin binary [build.bodyObject, build.runtimeObject] build.linkInputs build.image)
+
+/-- The named LCB-path premises (`P_lcb_native` or `P_lcb_compatibility`,
+`P_lcb_runtime_lowering`, `P_assembler`, `P_link_inputs`, and the image premises of
+`ImageTheorem.ImagePremises`) instantiated at the registered output, observed through
+`LCBInput.Execution` in the source project instead of the scalar `lcbSemantics`. -/
+def RegistryLCBPremises {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     {maxWork : Nat} (project : ConcreteSpec.Core.SourcePathSpan.Project)
-    (output : LCBInput ⟨.lcb, profile.target, profile.maxBIRSlots, profile.maxImageStackBytes, maxWork⟩)
-    (exe : ByteArray) : Prop :=
+    (output : LCBInput (RegistryLCBProfile profile maxWork)) (build : RegistryLCBBuild) : Prop :=
   let source := LCBInput.Execution Empty project
-  (∀ env, LaunchReady n exe env → Contracts.PrefixSafety source n.process output (exe, env)) ∧
-  (∀ env, RunReady n exe env → Contracts.MaximalRefinement source n.process output (exe, env)) ∧
-  ((∃ o, source.observes output o) → ∀ env, RunReady n exe env → ∃ o, n.process.observes (exe, env) o)
+  -- `P_lcb_native` and `P_lcb_compatibility`, selected by the target's lowering path.
+  (LeanCompilerBackend.Verified.validateJob (Backend.LCB.job output.body) = .ok () →
+    lcbPath profile.target = .lcbVerified →
+    Contracts.Refines source n.lcbBodyAssembly output (build.bodyAssembly, output.runtimeInput)) ∧
+  (LeanCompilerBackend.Verified.validateJob (Backend.LCB.job output.body) = .ok () →
+    lcbPath profile.target = .lcbCompatibility →
+    Contracts.Refines source n.lcbBodyAssembly output (build.bodyAssembly, output.runtimeInput)) ∧
+  -- `P_lcb_runtime_lowering`, `P_assembler` and `P_link_inputs`.
+  Contracts.Refines n.lcbBodyAssembly n.lcbAssembly
+    (build.bodyAssembly, output.runtimeInput) (build.bodyAssembly, build.runtimeAssembly) ∧
+  Contracts.Refines n.lcbAssembly n.objectOperands
+    (build.bodyAssembly, build.runtimeAssembly) [build.bodyObject, build.runtimeObject] ∧
+  Contracts.Refines n.objectOperands n.objects [build.bodyObject, build.runtimeObject]
+    build.linkInputs ∧
+  -- The linker, decoder, loader, runtime and trap-rendering premises at the exact image.
+  ImagePremises n build.linkInputs build.image
+
+/-- The open step after `Slice0SourceToLCB`, in the shape of `ImageTheorem.ImageCorrect`.
+For every successful run of a registered Slice 0 route on the LCB profile that a native
+profile selects, every build whose handoff consumes that exact output
+(`RegistryLCBHandoffs`) and satisfies the named LCB-path premises at it
+(`RegistryLCBPremises`) yields an image that refines the output's LCB semantics in the
+input's project. Neither a theorem nor a catalog premise states it yet: the image
+theorem and certificate cover `Stages.compile`, and `concrete build` does not run the
+registry. R-0743 step 7 / CLI integration must prove it or name it as a premise. That
+proof owes, from the registry run: (a) `output.additionalJobs = []`, since
+`EmitLCB.assemble` assembles only the body (Slice 0 BIR has the single entry function,
+and `EmitsLCB` keys the additional jobs by the non-entry functions); (b) job validation
+of `output.body` from `EmitsLCB`. Composing it with `Slice0EndToEnd.registered_refines`
+also needs a bridge from `BehaviorRefinement` to `PrefixSafety` and `MaximalRefinement`. -/
+abbrev Slice0LCBImageGap : Prop :=
+  ∀ {Env : Type} {profile : ImageTheorem.Profile} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (tools : NativeTools) {maxWork : Nat} (route : Route)
+    {input : Source} {output : LCBInput (RegistryLCBProfile profile maxWork)},
+    (Registry.pipeline (Concrete.Slice0EndToEnd.passes (RegistryLCBProfile profile maxWork)) route).run
+      input = .ok output →
+    ∀ resolve build, RegistryLCBHandoffs profile tools resolve output build →
+      RegistryLCBPremises n input.project output build →
+      let source := LCBInput.Execution Empty input.project
+      (∀ env, LaunchReady n build.image env →
+        Contracts.PrefixSafety source n.process output (build.image, env)) ∧
+      (∀ env, RunReady n build.image env →
+        Contracts.MaximalRefinement source n.process output (build.image, env)) ∧
+      ((∃ o, source.observes output o) →
+        ∀ env, RunReady n build.image env → ∃ o, n.process.observes (build.image, env) o)
 
 theorem registeredEligibility_validated {slice : Slice} {profile : Concrete.Interfaces.Profile}
     (passes : Passes slice profile) : (registry passes).eligibility.Validated :=
@@ -439,7 +516,7 @@ example (entries : List ImageDischarge) : imageDischargeLines entries = [] := by
     cases registered
 
 def buildRoute : String :=
-  "build route: concrete build runs Stages.compile; the interfaces registry cutover is pending R-0743 step 6 / CLI integration"
+  "build route: concrete build runs Stages.compile and Stages.prepareLCB, not the reference registry bundle that slice0_source_to_lcb covers; the interfaces registry cutover is pending R-0743 step 6 / CLI integration"
 
  /-- Shared output for the runtime facts command and the build-time golden. -/
 def trustedBaseLines : List String :=

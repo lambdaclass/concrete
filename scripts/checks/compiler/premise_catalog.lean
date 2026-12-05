@@ -166,6 +166,88 @@ private theorem boundedToLCB :
         Concrete.Elab.surfaceProgram tree = some program ∧ lcbRefines input.project program output :=
   fun _ route _ _ ran => Concrete.Slice0EndToEnd.registered_refines route ran
 
+-- The image step after the composed theorem, written independently: a build is admitted
+-- only through a handoff that consumes the exact registered output and produces the image.
+private abbrev imageProfile (profile : Concrete.ImageTheorem.Profile) (maxWork : Nat) : Concrete.Interfaces.Profile :=
+  ⟨.lcb, profile.target, profile.maxBIRSlots, profile.maxImageStackBytes, maxWork⟩
+
+private def checkerHandoff (profile : Concrete.ImageTheorem.Profile) {maxWork : Nat} (tools : NativeTools)
+    (resolve : ToolResolver) (output : LCBInput (imageProfile profile maxWork))
+    (build : RegistryLCBBuild) : Prop :=
+  pinnedLCBRevision = some build.revision ∧
+  build.compilerIdentity = LeanCompilerBackend.Verified.compilerBuildIdentity ∧
+  (∃ assembly, Concrete.Backend.EmitLCB.assemble output = .ok assembly ∧
+    build.bodyAssembly = assembly.toUTF8) ∧
+  (∃ pin binary, profile.invocation .runtimeLowering pin ∧ resolve pin = some binary ∧
+    tools.runtimeLowering pin binary output.runtimeInput build.runtimeAssembly) ∧
+  (∃ pin binary, profile.invocation .bodyAssembler pin ∧ resolve pin = some binary ∧
+    tools.assemble pin binary build.bodyAssembly build.bodyObject) ∧
+  (∃ pin binary, profile.invocation .runtimeAssembler pin ∧ resolve pin = some binary ∧
+    tools.assemble pin binary build.runtimeAssembly build.runtimeObject) ∧
+  (∃ pin binary, profile.invocation .linker pin ∧ resolve pin = some binary ∧
+    tools.link pin binary [build.bodyObject, build.runtimeObject] build.linkInputs build.image)
+
+private def checkerLCBPremises {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    {maxWork : Nat} (project : ConcreteSpec.Core.SourcePathSpan.Project)
+    (output : LCBInput (imageProfile profile maxWork)) (build : RegistryLCBBuild) : Prop :=
+  (LeanCompilerBackend.Verified.validateJob (Concrete.Backend.LCB.job output.body) = .ok () →
+    lcbPath profile.target = .lcbVerified →
+    Concrete.Contracts.Refines (LCBInput.Execution Empty project) n.lcbBodyAssembly output
+      (build.bodyAssembly, output.runtimeInput)) ∧
+  (LeanCompilerBackend.Verified.validateJob (Concrete.Backend.LCB.job output.body) = .ok () →
+    lcbPath profile.target = .lcbCompatibility →
+    Concrete.Contracts.Refines (LCBInput.Execution Empty project) n.lcbBodyAssembly output
+      (build.bodyAssembly, output.runtimeInput)) ∧
+  Concrete.Contracts.Refines n.lcbBodyAssembly n.lcbAssembly
+    (build.bodyAssembly, output.runtimeInput) (build.bodyAssembly, build.runtimeAssembly) ∧
+  Concrete.Contracts.Refines n.lcbAssembly n.objectOperands
+    (build.bodyAssembly, build.runtimeAssembly) [build.bodyObject, build.runtimeObject] ∧
+  Concrete.Contracts.Refines n.objectOperands n.objects [build.bodyObject, build.runtimeObject]
+    build.linkInputs ∧
+  ImagePremises n build.linkInputs build.image
+
+private def imageConclusion {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    {maxWork : Nat} (project : ConcreteSpec.Core.SourcePathSpan.Project)
+    (output : LCBInput (imageProfile profile maxWork)) (image : ByteArray) : Prop :=
+  (∀ env, LaunchReady n image env →
+    Concrete.Contracts.PrefixSafety (LCBInput.Execution Empty project) n.process output (image, env)) ∧
+  (∀ env, RunReady n image env →
+    Concrete.Contracts.MaximalRefinement (LCBInput.Execution Empty project) n.process output (image, env)) ∧
+  ((∃ o, (LCBInput.Execution Empty project).observes output o) →
+    ∀ env, RunReady n image env → ∃ o, n.process.observes (image, env) o)
+
+private def imageGapContract : Prop :=
+  ∀ {Env : Type} {profile : Concrete.ImageTheorem.Profile} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (tools : NativeTools) {maxWork : Nat} (route : Route)
+    {input : Source} {output : LCBInput (imageProfile profile maxWork)},
+    (Registry.pipeline (checkerPasses (imageProfile profile maxWork)) route).run input = .ok output →
+    ∀ resolve build, checkerHandoff profile tools resolve output build →
+      checkerLCBPremises n input.project output build →
+      imageConclusion n input.project output build.image
+
+-- Controls: the round-1 statement over an independently supplied image (no handoff), and a
+-- handoff that consumes a different output than the one the registry produced.
+private def unboundImageGap : Prop :=
+  ∀ {Env : Type} {profile : Concrete.ImageTheorem.Profile} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (_tools : NativeTools) {maxWork : Nat} (route : Route)
+    {input : Source} {output : LCBInput (imageProfile profile maxWork)},
+    (Registry.pipeline (checkerPasses (imageProfile profile maxWork)) route).run input = .ok output →
+    ∀ (_resolve : ToolResolver) build,
+      checkerLCBPremises n input.project output build →
+      imageConclusion n input.project output build.image
+
+private def foreignHandoffImageGap : Prop :=
+  ∀ {Env : Type} {profile : Concrete.ImageTheorem.Profile} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (tools : NativeTools) {maxWork : Nat} (route : Route)
+    {input : Source} {output : LCBInput (imageProfile profile maxWork)},
+    (Registry.pipeline (checkerPasses (imageProfile profile maxWork)) route).run input = .ok output →
+    ∀ (other : LCBInput (imageProfile profile maxWork)) resolve build,
+      checkerHandoff profile tools resolve other build →
+      checkerLCBPremises n input.project output build →
+      imageConclusion n input.project output build.image
+
 private def matchesContract (type contract : Expr) : MetaM Bool :=
   Meta.withDefault <| Meta.isDefEq type contract
 
@@ -225,10 +307,13 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
         throwError "{entry.id}: {id} is not an active premise"
     let some (.defnInfo gap) := env.find? entry.gapStatement
       | throwError "{entry.id}: {entry.gapStatement} is not a definition"
-    let gapIsProp ← liftTermElabM <| Meta.forallTelescope gap.type fun _ result =>
-      return result.isProp
-    if entry.gap.isEmpty || !gapIsProp then
-      throwError "{entry.id}: missing statement of the remaining gap"
+    if entry.gap.isEmpty then
+      throwError "{entry.id}: missing description of the remaining gap"
+    unless (← liftTermElabM <| matchesContract gap.value (mkConst ``imageGapContract)) do
+      throwError "{entry.id}: {entry.gapStatement} must be the registry image step with the exact output-to-image handoff"
+  for control in [``unboundImageGap, ``foreignHandoffImageGap] do
+    if (← liftTermElabM <| matchesContract (mkConst control) (mkConst ``imageGapContract)) then
+      throwError "image gap contract accepted control {control}"
   for control in [``safetyOnlyToLCB, ``boundedToLCB] do
     let .thmInfo info ← getConstInfo control | throwError "expected control theorem"
     if (← liftTermElabM <| matchesContract info.type (mkConst ``sourceToLCBContract)) then
