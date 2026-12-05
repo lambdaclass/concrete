@@ -96,4 +96,200 @@ theorem retainedTokenRefused :
     (buildSSAImage retainedInput).toOption.map guardArguments = some [[u8, token]] := by
   exact ⟨by kernel_rfl, by kernel_rfl⟩
 
+private abbrev sourceExecution := Memory.Execution (language := L) (lang := low) (profile := P)
+private abbrev targetExecution := BIR.Execution (language := L) (lang := low) (profile := P)
+
+private theorem sourceTick {q next : MemoryRegisters L P}
+    (outcome : input.StepOutcome (language := L) q next false)
+    (running : q.resourceExhausted = false) (continued : next.resourceExhausted = false) :
+    sourceExecution.step input q next :=
+  Memory.execution_step_iff.mpr (by simpa only [Memory.Step, running, continued, Bool.false_eq_true,
+    ite_false] using outcome)
+
+private theorem targetTick {out : Register.EarlySSA slice0 P} {q next : MemoryRegisters L P}
+    (outcome : RegView.StepOutcome (language := L) (lang := low) (out.regView (language := L)) q next false)
+    (running : q.resourceExhausted = false) (continued : next.resourceExhausted = false) :
+    (SSA.Execution (language := L)).step out q next :=
+  SSA.execution_step_iff.mpr (by simpa only [RegView.Step, running, continued, Bool.false_eq_true,
+    ite_false] using outcome)
+
+-- Reduce the closed side before inferring semantic successors. This keeps
+-- successive steps from accumulating expanded copies of earlier states.
+open Lean Meta Elab Tactic in
+local elab "fixtureRfl" : tactic => withMainContext do
+  let goal ← getMainGoal
+  let some (_, lhs, rhs) ← matchEq? (← instantiateMVars (← goal.getType))
+    | throwError "expected an equality"
+  let (closed, other) := if lhs.hasMVar then (rhs, lhs) else (lhs, rhs)
+  unless !closed.hasMVar do throwError "expected a closed side"
+  let value ← whnf closed
+  unless ← withAssignableSyntheticOpaque (isDefEq other value) do
+    throwError "fixture equality failed"
+  goal.assign (← mkEqRefl value)
+  replaceMainGoal []
+
+local macro "fixtureBegin" : tactic =>
+  `(tactic| (refine ⟨by decide, ?_⟩
+             first
+             | (apply Or.inl; constructor <;> fixtureRfl)
+             | (apply Or.inr
+                refine ⟨rfl, _, rfl, ?_⟩
+                apply Or.inl
+                constructor <;> fixtureRfl)))
+
+local macro "fixtureWrite" : tactic =>
+  `(tactic| (refine ⟨⟨rfl, ?_⟩, ?_, ?_, ?_⟩
+             · intro h; first | rfl | contradiction
+             · intro h; first | exact ⟨_, rfl, by decide⟩ | contradiction
+             · fixtureRfl
+             · refine ⟨rfl, ?_⟩
+               intro h; first | exact .inl rfl | contradiction))
+
+local macro "fixtureParam" : tactic =>
+  `(tactic| (refine .cons (started := ?_) (stored := ?_) ?_ ?_ ?_
+             rotate_left 2
+             · first | fixtureRfl | fixtureBegin
+             · fixtureWrite))
+
+local macro "fixtureParams" : tactic =>
+  `(tactic| (repeat fixtureParam
+             refine Memory.WriteParams.nil _))
+
+local macro "fixtureOperation" : tactic =>
+  `(tactic| (refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+             rotate_left 7
+             · fixtureRfl
+             · fixtureRfl
+             · fixtureRfl
+             · refine ⟨?_, ?_, ?_, ?_⟩ <;> fixtureRfl
+             · fixtureRfl
+             · first | fixtureWrite | fixtureParams
+             · fixtureRfl))
+
+local macro "fixtureLifetimeStart" : tactic =>
+  `(tactic| (refine ⟨?_, ?_, ?_⟩
+             rotate_left
+             · fixtureBegin
+             · fixtureRfl))
+
+local macro "fixtureLifetimeEnd" : tactic =>
+  `(tactic| (refine ⟨?_, ?_, ?_⟩
+             rotate_left
+             · refine ⟨⟨by decide, rfl⟩, Or.inl ⟨rfl, ?_⟩⟩
+               fixtureRfl
+             · fixtureRfl))
+
+local macro "sourceInstruction" instruction:tactic : tactic =>
+  `(tactic| (refine Concrete.Contracts.Steps.cons (b := ?_) (sourceTick ?_ ?_ ?_) ?_
+             rotate_left
+             · refine ⟨_, rfl, ?_⟩
+               $instruction:tactic
+             · fixtureRfl
+             · fixtureRfl))
+
+private abbrev view := ssa.regView (language := L)
+
+local macro "targetInstruction" instruction:tactic : tactic =>
+  `(tactic| (refine Concrete.Contracts.Steps.cons (b := ?_) (targetTick (out := ssa) ?_ ?_ ?_) ?_
+             rotate_left
+             · refine ⟨_, _, rfl, rfl, ?_⟩
+               $instruction:tactic
+             · fixtureRfl
+             · fixtureRfl))
+
+local macro "fixtureTransfer" : tactic =>
+  `(tactic| (refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+             rotate_left 3
+             · fixtureRfl
+             · fixtureRfl
+             · fixtureRfl
+             · fixtureParams))
+
+local macro "fixtureJump" : tactic =>
+  `(tactic| (refine ⟨rfl, ?_⟩
+             fixtureTransfer))
+
+local macro "fixtureMoveLoad" : tactic =>
+  `(tactic| (refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+             rotate_left 3
+             · fixtureRfl
+             · fixtureParams
+             · fixtureRfl))
+
+local macro "fixtureAdd" : tactic =>
+  `(tactic| (refine ⟨rfl, rfl, by decide, ?_, ?_, ?_, ?_, 20, 22, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+             rotate_left 5
+             · fixtureRfl
+             · fixtureRfl
+             · fixtureRfl
+             · fixtureRfl
+             · fixtureParams
+             · fixtureRfl))
+
+local macro "fixtureBranch" : tactic =>
+  `(tactic| (refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_⟩
+             rotate_left 3
+             · fixtureRfl
+             · fixtureRfl
+             · fixtureTransfer))
+
+private def abortSite := runtimeSite input.project origin
+private theorem abortSiteOk : abortSite.isSome = true := by kernel_rfl
+private def abortObservation : Concrete.Contracts.Observation :=
+  .trapped 134 .abort (abortSite.get abortSiteOk)
+    (trapDiagnostic input.project .abort origin.operation origin.lexical)
+
+set_option maxRecDepth 10000 in
+set_option maxHeartbeats 6000000 in
+private theorem sourceAborts : sourceExecution.observes input abortObservation := by
+  with_unfolding_all
+    refine ⟨?_, ⟨input.entryState (language := L), rfl, ?_⟩, ?_⟩
+    rotate_left
+    · sourceInstruction fixtureLifetimeStart
+      sourceInstruction fixtureOperation
+      sourceInstruction fixtureLifetimeStart
+      sourceInstruction fixtureOperation
+      sourceInstruction fixtureLifetimeEnd
+      sourceInstruction fixtureLifetimeStart
+      sourceInstruction fixtureOperation
+      refine Concrete.Contracts.Steps.nil _
+    · apply Memory.execution_result_iff.mpr
+      fixtureRfl
+
+set_option maxRecDepth 10000 in
+set_option maxHeartbeats 6000000 in
+private theorem ssaAborts : (SSA.Execution (language := L)).observes ssa abortObservation := by
+  with_unfolding_all
+    refine ⟨?_, ⟨view.entryState, rfl, ?_⟩, ?_⟩
+    rotate_left
+    · targetInstruction fixtureJump
+      targetInstruction fixtureLifetimeStart
+      targetInstruction fixtureOperation
+      targetInstruction fixtureMoveLoad
+      targetInstruction fixtureOperation
+      targetInstruction fixtureAdd
+      targetInstruction fixtureBranch
+      refine Concrete.Contracts.Steps.nil _
+    · apply SSA.execution_result_iff.mpr
+      kernel_rfl
+
+private theorem observesBuiltBIR {out : Register.EarlySSA slice0 P} {binary : BIR low P}
+    {observation : Concrete.Contracts.Observation}
+    (built : route.buildBIR.run out = .ok binary)
+    (seen : (SSA.Execution (language := L)).observes out observation) :
+    targetExecution.observes binary observation := by
+  change Concrete.BIR.Build.build out = .ok binary at built
+  let observes (rv : RegView low P) := (registerExecution (language := L)).observes rv observation
+  exact Eq.mp (congrArg observes (Concrete.BIR.Build.build_regView_eq (language := L) built)) seen
+
+theorem targetFollowsSource :
+    ∃ out : BIR low P, route.buildSSA.run input = .ok ssa ∧ route.buildBIR.run ssa = .ok out ∧
+      sourceExecution.observes input abortObservation ∧ targetExecution.observes out abortObservation := by
+  have produced : ∃ out : BIR low P, route.buildBIR.run ssa = .ok out := by
+    have ok : (route.buildBIR.run ssa).toOption.isSome = true := by kernel_rfl
+    exact ⟨_, except_eq_ok_get (route.buildBIR.run ssa) ok⟩
+  obtain ⟨out, built⟩ := produced
+  exact ⟨out, consumedBeforeGuard.2.1, built, sourceAborts,
+    observesBuiltBIR (out := ssa) (binary := out) (observation := abortObservation) built ssaAborts⟩
+
 end StageInterfaceControls.ConsumedCarryStop
