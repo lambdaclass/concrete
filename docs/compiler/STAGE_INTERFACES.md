@@ -258,7 +258,7 @@ outside the budget and the metering audit: the Copy-only admission
 (`checkVirtualRootsCopy`, ISS-0147), the residual-check and lifetime preflights
 (`preflightResidualChecks`, `preflightLifetimes`), lowering
 (`Register.lowerFunctions`, `Register.candidate`) and the `SSA.checkHandoff`
-formation check (ISS-XXXX). This budget counts
+formation check (ISS-0154). This budget counts
 validator checks and traversed rows, including graph reachability, candidate
 comparisons in checked-add matching, and key uniqueness checks. The
 checker computes the ordered read facts and their binding closures once per
