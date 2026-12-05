@@ -1,3 +1,4 @@
+import Concrete.Memory.SSARenamingSim.Operation
 import Concrete.Memory.SSARenamingSim.Call
 
 namespace Concrete.Memory.SSARenaming
@@ -366,6 +367,82 @@ theorem ResidualTrapAt.reflectHosted {slice : Slice} {profile : Profile}
   dsimp only
   rw [sourceTrap, ← checked.header.1]
   rfl
+
+/-- An explicit trap preserves the runtime source site as well as the
+exit status and diagnostic. -/
+theorem TermRenames.trapHosted {slice : Slice} {profile : Profile}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {locals graph witness fn before suffix target sourceBlock kind origin}
+    {p q : MemoryRegisters (sliceLanguage slice) profile}
+    (renamed : TermRenames source fn sourceBlock.id graph witness before suffix sourceBlock.ending target.ending)
+    (sourceExit : sourceBlock.ending = .trap kind origin)
+    (sourceFound : source.blockAt p = some sourceBlock)
+    (sourcePC : p.instruction = sourceBlock.body.length)
+    (lookup : AList.lookup ssa.functions q.frame = some (locals, graph))
+    (targetFound : graph.blocks.find? (·.id == q.block) = some target)
+    (targetPC : q.instruction = target.body.length)
+    (sourceRunning : p.resourceExhausted = false)
+    (targetRunning : q.resourceExhausted = false)
+    (static : SSAStaticCheck.StaticFacts source ssa) :
+    source.hostedResult p = (ssa.regView (language := sliceLanguage slice)).hostedResult q := by
+  have observation := TermRenames.trapObservation renamed sourceExit sourceFound sourcePC lookup
+    targetFound targetPC sourceRunning targetRunning static
+  have sourceOrigin : sourceTrapOrigin source p = some origin := by
+    have absent : sourceBlock.body[p.instruction]? = none := List.getElem?_eq_none (Nat.le_of_eq sourcePC.symm)
+    unfold sourceTrapOrigin
+    with_unfolding_all rw [sourceFound]
+    dsimp only [bind, Option.bind]
+    with_unfolding_all rw [absent, sourceExit]
+  have targetExit : target.ending = .trap kind origin := by
+    rw [sourceExit] at renamed
+    cases exit : target.ending with
+    | trap other site =>
+      rw [exit] at renamed
+      obtain ⟨_, rfl, rfl⟩ := renamed
+      rfl
+    | jump _ | branch _ _ _ | ret _ | invalid =>
+      rw [exit] at renamed
+      exact False.elim renamed
+  obtain ⟨body, header⟩ := registerBlock (ssa := ssa) (q := q) lookup targetFound
+  have decoded : (decodedHeader (language := sliceLanguage slice) (graphBase (language := sliceLanguage slice) locals graph) target).ending =
+      .trap kind origin := by
+    change lowerSSATerm (language := sliceLanguage slice) (graphBase (language := sliceLanguage slice) locals graph) target.ending = _
+    rw [targetExit]
+    rfl
+  have pc := targetPC.trans (List.length_map (f := decodeRegOp (language := sliceLanguage slice)
+    (graphBase (language := sliceLanguage slice) locals graph)) (as := target.body)).symm
+  exact hostedAgreement static.header.1.symm observation
+    (sourceOrigin.trans (registerTrapOrigin_atExit body header pc decoded).symm)
+
+/-- The checked load interval reaches the hosted trap of an ordinary
+instruction with the same runtime source location. -/
+theorem StoredInstRenaming.operationHostedTrap {slice : Slice} {profile : Profile}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx origin opcode types ty checks addresses} {dst : MemoryPlace EarlyTy ty}
+    {args : Args (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) types}
+    {op : (sliceLoweringLanguage slice).operation opcode types ty}
+    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .op dst op args checks addresses⟩)
+    (checked : InstructionChecked source fn (.op dst op args checks addresses))
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (static : SSAStaticCheck.StaticFacts source ssa) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    ∃ before targetBlock start,
+      ∀ (p q : MemoryRegisters (sliceLanguage slice) profile) sourceBlock kind,
+        source.blockAt p = some sourceBlock →
+        sourceBlock.body[p.instruction]? = some ⟨origin, .op dst op args checks addresses⟩ →
+        q.frame = fn → q.block = targetBlock → q.instruction = start →
+        p.resourceExhausted = false → q.resourceExhausted = false →
+        StackedInstructionPoint source ssa before p q →
+        source.instructionTrap p (.op dst op args checks addresses) = some kind →
+        ∃ final, Steps (fun a b => view.StepOutcome a b false) q final ∧
+          source.hostedResult p = view.hostedResult final := by
+  obtain ⟨before, targetBlock, start, replay⟩ := StoredInstRenaming.operationTrap stored checked formed static
+  refine ⟨before, targetBlock, start, ?_⟩
+  intro p q block kind found fetch frame label pc sourceRunning targetRunning point trapped
+  obtain ⟨final, steps, result, targetOrigin⟩ :=
+    replay p q block kind found fetch frame label pc sourceRunning targetRunning point trapped
+  have origin := sourceTrapOrigin_atOperation (language := sliceLanguage slice) found fetch
+  exact ⟨final, steps, hostedAgreement static.header.1.symm result (origin.trans targetOrigin.symm)⟩
 
 variable {slice : Slice} {profile : Profile}
 

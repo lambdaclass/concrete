@@ -316,14 +316,11 @@ theorem registeredEntryCursor :
     ∃ program : CheckedProgramRenaming (progressFixture true) (progressOutput true),
       SegmentPoint (progressFixture true) (progressOutput true) program
         ((progressFixture true).entryState (language := L)) progressHead := by
-  obtain ⟨checked⟩ := buildSSA_renaming (progressBuilt true)
   letI := L.typeDecidableEq
   have handoff := (Concrete.Memory.checkHandoff_iff (language := L) (progressFixture true)).mp
     (by decide +kernel)
-  obtain ⟨next, raw, aligned⟩ := SegmentPoint.initial handoff checked.static
-    (checked.entry mainFn (by decide)) progressOK
-  have same := progressPrologueOnly (SSA.execution_step_iff.mpr raw)
-  exact ⟨checked.program, same ▸ aligned⟩
+  obtain ⟨program, next, tick, aligned⟩ := SegmentPoint.producerInitial (progressBuilt true) handoff progressOK
+  exact ⟨program, progressPrologueOnly tick ▸ aligned⟩
 
 private theorem hostedReturnOfRaw {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {memory : Memory lang profile}

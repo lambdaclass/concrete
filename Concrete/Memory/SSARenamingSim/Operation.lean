@@ -319,6 +319,33 @@ theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
   rw [Memory.applyOperation_id targetStore]
   exact writes
 
+private theorem registerOriginAtLocated {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {view : RegView lang profile}
+    {q : MemoryRegisters language profile} {body header origin inst}
+    (bodyAt : view.bodyAt q.frame q.block = some body)
+    (headerAt : view.metaView.blockAt q = some header)
+    (location : body[q.instruction]? = some (.located origin inst)) :
+    view.trapOrigin q = some origin := by
+  unfold RegView.trapOrigin
+  rw [bodyAt, headerAt]
+  dsimp only [bind, Option.bind]
+  rw [location]
+
+private theorem StoredLoadPrefix.locatedOrigin {slice : Slice} {profile : Profile}
+    {ssa : ReferenceSSA.Register.EarlySSA slice profile} {fn block idx loads origin instruction}
+    (stored : StoredLoadPrefix ssa fn block idx loads (.located origin instruction))
+    {q : MemoryRegisters (sliceLanguage slice) profile}
+    (frame : q.frame = fn) (atBlock : q.block = block) (pc : q.instruction = idx) :
+    (ssa.regView (language := sliceLanguage slice)).trapOrigin q = some origin := by
+  obtain ⟨locals, graph, image, lookup, found, _, located⟩ := stored.stored
+  obtain ⟨body, header⟩ := registerBlock (ssa := ssa) (q := q)
+    (frame.symm ▸ lookup) (atBlock.symm ▸ found)
+  have atPC := (congrArg (fun n => image.body[n]?) pc).trans located
+  let decode := decodeRegOp (language := sliceLanguage slice) (lang := sliceLoweringLanguage slice) (graphBase locals graph)
+  have fetched := (List.getElem?_map (f := decode) (l := image.body) (i := q.instruction)).trans (congrArg (Option.map decode) atPC)
+  exact registerOriginAtLocated body header fetched
+
+
 /-- A trapping operation executes the checked load prefix and
 observes the source trap at the corresponding located operation. -/
 theorem StoredInstRenaming.operationTrap {slice : Slice} {profile : Profile}
@@ -340,7 +367,8 @@ theorem StoredInstRenaming.operationTrap {slice : Slice} {profile : Profile}
         StackedInstructionPoint source ssa before p q →
         source.instructionTrap p (.op dst op args checks addresses) = some kind →
         ∃ final, Steps (fun a b => view.StepOutcome a b false) q final ∧
-          source.terminalObservation p = view.terminalObservation final := by
+          source.terminalObservation p = view.terminalObservation final ∧
+          view.trapOrigin final = some origin := by
   obtain ⟨before, _, _, loads, operands, dest, targetBlock, atIndex, rename, _, atOp, fresh⟩ :=
     stored.operationParts
   refine ⟨before, targetBlock, atIndex - loads.length, ?_⟩
@@ -373,7 +401,7 @@ theorem StoredInstRenaming.operationTrap {slice : Slice} {profile : Profile}
         (fun out => Memory.firstTrap (.operator opcode) out.1 checks) = some kind :=
       targetRead.symm ▸ first
     exact congrArg (Option.map (·, origin)) evaluated
-  refine ⟨final, steps, ?_⟩
+  refine ⟨final, steps, ?_, atOp.locatedOrigin finalFrame finalBlock finalIndex⟩
   have targetObs := atOp.observationAtOperation finalFrame finalBlock finalIndex (running.trans targetRunning)
   refine Eq.trans ?_ targetObs.symm
   let render (selected : Option (TrapKind × Origin)) (project : _) : Option Observation := do

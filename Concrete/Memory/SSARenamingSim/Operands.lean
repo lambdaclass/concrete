@@ -647,4 +647,51 @@ theorem StoredLoadInterval.readTermOperand {slice : Slice} {profile : Profile}
     (fun root ty operand bound => declared root ty operand (rename.lookupBefore bound)), ?_⟩
   exact run.callers stored indexedRead
 
+/-- A synthetic operand load consumes one operation in the stored interval.
+Its reflected source read is an internal state of the source instruction. -/
+theorem StoredLoadInterval.reflectOperandLoad
+    {slice : Slice} {profile : Profile}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block stop loads i ty site mode place} {reg : SSAValue EarlyTy ty}
+    {p q next : MemoryRegisters (sliceLanguage slice) profile} {exhausting}
+    (interval : StoredLoadInterval ssa fn block stop loads)
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (frame : q.frame = fn) (atBlock : q.block = block)
+    (pc : q.instruction = stop - loads.length + i)
+    (load : loads[i]? = some (.synthetic site (.load mode reg place)))
+    (point : InstructionBacking source (ssa.regView (language := sliceLanguage slice)).metaView p q)
+    (checked : SSARenamingCheck.PlaceChecked source fn (⟨place, .materialized⟩ : MemoryPlace EarlyTy ty))
+    (tick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q next exhausting) :
+    exhausting = false ∧ ∃ value read,
+      source.readValue p (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, read) ∧
+      InstructionBacking source (ssa.regView (language := sliceLanguage slice)).metaView read next ∧
+      next.frame = fn ∧ next.block = block ∧ next.instruction = stop - loads.length + (i + 1) ∧
+      stop - next.instruction < stop - q.instruction := by
+  have fetched := interval.atLoad load
+  have op := (fetched.atOperation frame atBlock pc).mp tick
+  obtain ⟨_, regClass, _⟩ := fetched.definitionReady formed (show ⟨ty, reg⟩ ∈
+    opDefs (.synthetic site (.load mode reg place) : SSAOp (sliceLoweringLanguage slice)) from .head _)
+  obtain ⟨rootTy, typed, clas, _⟩ := checked
+  have sourceFrame := point.frame.trans frame
+  have tracked : ∃ rootTy,
+      source.rootType (language := sliceLanguage slice) p.frame place.root = some rootTy ∧
+      source.classAt p.frame place.root = some .materialized :=
+    ⟨rootTy, sourceFrame.symm ▸ typed, sourceFrame.symm ▸ clas⟩
+  obtain ⟨normal, value, read, sourceRead, aligned⟩ :=
+    point.afterSyntheticLoad tracked (frame.symm ▸ regClass) op
+  subst exhausting
+  obtain ⟨_, afterRead, saved, targetRead, writes, rfl⟩ := op
+  have readFrame := Memory.readValue_frame targetRead
+  have savedFrame := paramOutcomePoint writes
+  have nextPC : saved.advance.instruction = stop - loads.length + (i + 1) := by
+    change saved.instruction + 1 = _
+    rw [savedFrame.2.1, readFrame.instruction, pc]
+    omega
+  have inside := (List.getElem?_eq_some_iff.mp load).1
+  obtain ⟨_, _, _, _, _, intervalFits, _⟩ := interval
+  refine ⟨rfl, value, read, sourceRead, aligned,
+    savedFrame.2.2.1.trans (readFrame.frame.trans frame),
+    savedFrame.1.trans (readFrame.block.trans atBlock), nextPC, ?_⟩
+  omega
+
 end Concrete.Memory.SSARenaming
