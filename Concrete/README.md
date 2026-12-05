@@ -271,10 +271,14 @@ claim discharges it: the replay establishes `ImageTheorem.ImageStackAdequate`, t
 proposition of `P_image_stack`, for each admitted launch of the exact executable at the profile's
 stack bound; driver-attested receipts assume it per launch environment through `LaunchReady`.
 Loader behavior, launch, OS liveness, stderr and exit progress, ISA correspondence, build
-orchestration, and digest binding stay open on both image-validated receipts. Loader behavior stays
-open because no target registers a reference yet (R-0505), so nothing relates the reference's
-process model to how the OS maps the exact image; that process model's fidelity to real execution
-becomes a catalog premise when R-0505 registers a reference. Canonical framing and
+orchestration, and digest binding stay open on both image-validated receipts. `P_loader` is the
+modeled refinement from the `linked` view to the `loaded` view. The checked claim proves
+correctness over the reference's `platform.process` instead. Receipts keep `P_loader` open because
+the catalog classifies it as residual. Registering a `TargetReference` would supply neither that
+refinement nor a correspondence between `platform.process` and real OS execution. No target
+registers one yet, so no production receipt is image-validated today. The fidelity of
+`platform.process` to real execution is a separate open obligation under R-0505, not a catalog
+premise. Canonical framing and
 hashing have implementations. General certificate emission and bounded offline replay remain roadmap work.
 
 The structural SSA validator checks operands, fresh definitions, ordered continuation

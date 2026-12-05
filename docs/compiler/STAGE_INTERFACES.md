@@ -568,12 +568,23 @@ admitted launch of the exact executable. Driver-attested receipts assume the
 same condition per launch environment, as the stack conjunct of `LaunchReady`.
 The trusted-base gate checks the catalog's cited theorem against the catalog's
 proposition under the exact replay hypothesis. Residual entries stay open on
-both kinds of image-validated receipt. `P_loader` stays open although the
-checked claim, stated over the reference's `platform.process`, bypasses the
-`loaded` view: no target registers a reference yet (R-0505), so nothing relates
-that process model to how the OS maps the exact image. The fidelity of
-`platform.process` to real execution is not yet a catalog premise (`P_isa`
-covers only the machine model). It becomes one when R-0505 registers a reference.
+both kinds of image-validated receipt. Four separate facts bear on `P_loader`:
+
+- `P_loader` (`ImagePremises.loader`) is the modeled refinement from the
+  `linked` view to the `loaded` view, for each launch with adequate stack that
+  the OS admits.
+- The checked claim proves correctness over the reference's
+  `platform.process` (`NativeModels.process`), not over the `loaded` view.
+- Registering a `TargetReference` supplies neither the loader refinement nor a
+  proof that `platform.process` corresponds to real OS execution.
+- No target registers a reference (`nativeReference` is `none` on every
+  target), so no production receipt is image-validated today.
+
+Receipts keep `P_loader` open because the catalog classifies it as residual,
+and `ImageClaim.openPremises` keeps every residual entry. The fidelity of
+`platform.process` to real OS execution is a different obligation. It stays
+open under R-0505 and is not a catalog premise; `P_isa` covers only the
+machine model.
 
 The LLVM image handoff and certificate bind both rendered modules, both pinned
 object compilation invocations, and the ordered linker operands. The frozen

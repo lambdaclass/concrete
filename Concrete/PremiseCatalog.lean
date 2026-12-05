@@ -105,11 +105,15 @@ def image : ExternalPremise → ImagePremise
       .declaration `Concrete.ImageTheorem.ImagePremises.decodedExecution,
       .declaration `Concrete.ImageTheorem.ImagePremises.decodedLiveness],
     "decoding the final image succeeds and the process follows the decoded execution with liveness", none⟩⟩
-  -- Open on image-validated receipts although the checked claim, stated over the reference's
-  -- `platform.process`, bypasses the `loaded` view: no target registers a reference yet
-  -- (`nativeReference` is `none` until R-0505), so nothing relates that process model to how
-  -- the OS actually maps the exact image, and the receipt keeps loader behavior as an
-  -- environment assumption until a registered reference states it.
+  -- `P_loader` is the modeled refinement from the `linked` view to the `loaded` view
+  -- (`ImagePremises.loader`). Separately: the checked replay proves correctness over the
+  -- reference's `platform.process` (`NativeModels.process`), not over `loaded`; registering a
+  -- `TargetReference` would supply neither this refinement nor a correspondence between
+  -- `platform.process` and real OS execution; and `nativeReference` registers no target, so no
+  -- production receipt is image-validated today. Receipts keep `P_loader` open because it is
+  -- classified `.residual` here and `ImageClaim.openPremises` keeps residual entries. The
+  -- fidelity of `platform.process` to real OS execution is a distinct open R-0505 obligation,
+  -- not a catalog premise (`P_isa` covers only the machine model).
   | .loader => ⟨"loader", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_loader", .environment, "R-0505",
     [.declaration `Concrete.ImageTheorem.ImagePremises.loader],
