@@ -453,8 +453,92 @@ The registry binds each proposition to the function it executes. Its stage invar
 The pre-BIR frame budget is measured on SSA register definitions, and emitter
 refusals must match the backend profile or the LCB linking guard.
 
-When the driver adopts the registry in R-0743 step 7, `StageFailure.toRefusal` must establish
-`(toRefusal f).exitCode = f.outcome.exitCode`.
+### Driver adoption (R-0743 step 7c)
+
+`concrete build` runs one pipeline: the registered Slice 0 pipeline of the
+production bundle `Concrete.Driver.production`, on the checked route, at the
+profile `Concrete.Driver.productionProfile backend target`. The kernel checks
+`production = Slice0EndToEnd.passes` by `rfl`, together with the wiring
+hypotheses of the stage coverage gate, so a successful CLI run on an LCB profile is
+the hypothesis of `Concrete.Slice0EndToEnd.registered_refines`.
+
+Both backends use this registry. The stages before `emit` are the same functions
+on either profile, and `emit` is the profile-selected `ValidateEmit.emit`. The
+registry already has an LLVM route: `PassFunctions.emitEntry` on an `.llvm` profile,
+validated by `emit_llvm_validated` and trusted under `P_print`. The driver uses
+that route. It does not feed LLVM from an intermediate registry value, for three
+reasons. BIR is not a registry output, so LLVM fed from BIR would need a second,
+unregistered emitter call and a premise relating it to the run. The registered
+LLVM edge already states its refusals (`firstUnsupported`) and its trust boundary
+(`P_print` on `LLVMInput.packageBytes`) at exactly the bytes the driver writes.
+And one code path keeps one profile type and one refusal map. `BackendOutput` is
+indexed by the profile's backend, so a build of both backends runs the pipeline
+once per profile. The LCB run comes first, as LCB preparation preceded the LLVM
+inputs before the cutover. The composed theorem covers the LCB profiles. On LLVM
+profiles every edge before `emit` is validated, and `emit` stays under `P_print`.
+The source-to-LLVM composition under `P_print` is not stated yet (ISS-XXXX).
+
+`RoutePipeline.run` reports a failure as `Σ R : Type, R`, which a driver cannot
+render. `Concrete.Driver.run` executes the registry's own stage values in the
+chain's order and keeps each stage's failure type in `Driver.Failure`.
+`Driver.run_erase` proves
+`(Driver.run passes route input).mapError Driver.Failure.erase = (Registry.pipeline passes route).run input`
+for every bundle and route, so the driver's output is the registry's output on
+every input.
+
+Failures map to `Refusal` totally. `StageFailure.toRefusal` and
+`Driver.Failure.toRefusal` are total functions, and
+`StageFailure.toRefusal_exitCode` proves
+`(toRefusal f).exitCode = f.outcome.exitCode` for every `f`.
+
+| Registry failure | CLI refusal |
+| --- | --- |
+| lexer `LexRefusal` | `Parse.ofLexRefusal` (the pre-cutover lexer map) |
+| parser `ParseRefusal` | `Refusal.ofParseRefusal` |
+| elaborator `.source cause` | `.source cause`; other `ElabRefusal` constructors are internal |
+| admission `.refused cause` / `.missingLocation r` | `.source cause` / `.missingLocation r`; `.fragment` and `.unmappedEvidence` are internal |
+| `.resource b` | `.backendResource` naming the bound's rule, measured value and limit |
+| `.unsupportedProfile`, `.unsupportedFeature`, `.lcbLinkingUnavailable` | `.backendProfile` |
+| `.invalidLCBJob e` | `Backend.LCB.jobRefusal e` (the pre-cutover job map) |
+| `.invalidInput`, `.validationFailed` | `.internal` |
+| intra-IR pass failure | `.internal` (the production bundle has no passes) |
+
+The artifacts are the registered output's own bytes. `component.ll` and
+`launcher.ll` are `output.bytesAt .component` and `.launcher`, the
+`LLVMInput.packageBytes` that `P_print` names. `lcb_body.s` is the UTF-8 of
+`EmitLCB.assemble output`, and `lcb_rt.ssa` is `output.runtimeInput`. These are the
+body-assembly and runtime-input conjuncts of `Concrete.Premises.RegistryLCBHandoffs`,
+so the step from them to the image is `Concrete.Premises.Slice0LCBImageGap`, which
+stays open. The driver writes bytes, with no conversion in between.
+
+The target comes from the native helper's `target` query, the same authority that
+selects the clang and LCB targets, for both backends: the LLVM output now carries the
+profile's target header. The work limit is the decided 64,000,000 SSA ticks. No
+Slice 0 stage consults the image stack budget, and the BIR slot limit had no
+pre-cutover counterpart, so `productionProfile` sets them to 8 MiB and
+`2 ^ 32` so that no previously accepted program is refused (ISS-XXXX asks the
+owner for production values).
+
+Retired with the cutover: `Stages.Output`, `Stages.compile`, `Stages.compileFile`,
+`Stages.prepareLCB` and their theorems, `Driver.Launcher`, and the image layer stated
+over them in `Concrete.ImageTheorem` (`Compiled`, `LLVMCorrect`, `LCBCorrect`,
+`UncheckedCorrect`, their handoffs and premises, the non-vacuity statements,
+`compile_correct` and `ProductionDischarge`) and in `Concrete.Certificate`. The
+catalog drops `P_print_scalar`, whose bytes no shipped path produces. The LCB
+image premises keep their identifiers and are stated at the registered output in
+`Concrete.Premises.RegistryLCBPremises`. Checks that ran the old path run the
+registry instead.
+
+Observable changes:
+
+- artifact contents: `component.ll` and `launcher.ll` carry the profile's target
+  header and the registered lowering's blocks, and `lcb_body.s` is assembled from
+  the registered output. Artifact names, exit codes, stderr bytes and the built
+  executables' observations are unchanged on every fixture;
+- an LLVM-only build queries the native helper for the target;
+- when a build would fail for two reasons, the order changes: compiler
+  installation and target failures are now reported before source refusals, as the
+  profile is needed before the pipeline runs.
 
 The planned `StateWF` is an invariant of the physical Memory step. MIR's logical view is outside its scope.
 
