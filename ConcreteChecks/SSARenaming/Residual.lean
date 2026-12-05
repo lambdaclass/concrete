@@ -1,12 +1,13 @@
 import ConcreteChecks.KernelRefl
 import ConcreteChecks.SSARenaming.Execution
-import Concrete.Memory.SSARenamingResidual
+import Concrete.Memory.SSARenamingSim.Program
 
 namespace ConcreteChecks.SSARenaming
 
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Contracts (Steps)
 open Concrete.Memory.ReferenceSSA Concrete.Memory.SSARenaming
+open Concrete.Memory.SSARenamingCheck (CheckedProgramRenaming)
 open StageInterfaceControls.EntryReentry (profile low L base origin u8)
 
 set_option maxRecDepth 8000
@@ -172,143 +173,250 @@ theorem residualRun :
     (.next step₃.1 step₃.2 (.next step₄.1 step₄.2 (.finish (SSA.execution_result_iff.mpr
       (by with_unfolding_all rfl)))))))
 
-private theorem bareRootReady {m : Mem} {q : State} {r : Nat}
-    (valid : m.validPlace (language := L) q (virtualByte r) = true)
-    (live : q.live.contains ⟨r⟩ = true)
-    (initializes : m.mayInitialize (language := L) q (virtualByte r) = true)
-    (owner : ∃ owners, m.authorizeWrite (language := L) q (virtualByte r) = some owners) :
-    ∃ owners, VirtualRootReady (language := L) m q (ty := u8) ⟨r⟩ owners := by
-  obtain ⟨owners, auth⟩ := owner
-  exact ⟨owners, valid, live, initializes, auth, fun _ => rfl⟩
+private abbrev rSourceEntry : State := residualInput.entryState (language := L)
+private def rSourceOpen₀ : State := (openVirtual rSourceEntry 0).advance
+private def rSourceSum₀ : State := (setVirtual rSourceOpen₀ 0 (byte 3)).advance
+private def rSourceOpen₁ : State := (openVirtual rSourceSum₀ 1).advance
+private def rSourceSum₁ : State := (setVirtual rSourceOpen₁ 1 (byte 6)).advance
+
+private theorem rSourceRun : ClosedRun memSem residualInput rSourceEntry rSourceSum₁ (returned 6) := by
+  let block := (residualInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+  have begin₀ : residualInput.InstructionStep (language := L) rSourceEntry rSourceOpen₀
+      false (.beginLifetime ⟨0⟩) false :=
+    ⟨openVirtual rSourceEntry 0, ⟨by decide, .inl ⟨rfl, rfl⟩⟩, rfl⟩
+  have begin₁ : residualInput.InstructionStep (language := L) rSourceSum₀ rSourceOpen₁
+      false (.beginLifetime ⟨1⟩) false :=
+    ⟨openVirtual rSourceSum₀ 1, ⟨by decide, .inl ⟨rfl, rfl⟩⟩, rfl⟩
+  have sum₀ : residualInput.InstructionStep (language := L) rSourceOpen₀ rSourceSum₀ false
+      (checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)) false := by
+    exact ⟨[byte 1, byte 2], rSourceOpen₀, [], byte 3, [], Memory.operationStore rSourceOpen₀ false,
+      setVirtual rSourceOpen₀ 0 (byte 3), rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl,
+      virtualWrite rfl rfl rfl rfl, rfl⟩
+  have sum₁ : residualInput.InstructionStep (language := L) rSourceOpen₁ rSourceSum₁ false
+      (checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)) false := by
+    exact ⟨[byte 3, byte 3], rSourceOpen₁, [], byte 6, [], Memory.operationStore rSourceOpen₁ false,
+      setVirtual rSourceOpen₁ 1 (byte 6), rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl,
+      virtualWrite rfl rfl rfl rfl, rfl⟩
+  obtain ⟨s₀, u₀⟩ := closedZeroOrVirtualBegin (memory := residualInput) (block := block) (origin := origin)
+    rfl rfl rfl rfl (fun _ missing => by cases missing) begin₀
+  obtain ⟨s₁, u₁⟩ := closedOrdinaryOperation (memory := residualInput) (block := block) (origin := origin)
+    rfl rfl rfl rfl sum₀
+  obtain ⟨s₂, u₂⟩ := closedZeroOrVirtualBegin (memory := residualInput) (block := block) (origin := origin)
+    rfl rfl rfl rfl (fun _ missing => by cases missing) begin₁
+  obtain ⟨s₃, u₃⟩ := closedOrdinaryOperation (memory := residualInput) (block := block) (origin := origin)
+    rfl rfl rfl rfl sum₁
+  exact .next s₀ u₀ (.next s₁ u₁ (.next s₂ u₂ (.next s₃ u₃
+    (.finish (Memory.execution_result_iff.mpr (by with_unfolding_all rfl))))))
+
+theorem residualSourceRun :
+    ProgramSafe memSem residualInput ∧ memSem.observes residualInput (returned 6) := by
+  obtain ⟨path, result⟩ := rSourceRun.steps
+  exact ⟨rSourceRun.safe (fun _ => Memory.execution_initial_iff.mp),
+    ⟨rSourceSum₁, ⟨_, Memory.execution_initial_iff.mpr rfl, path⟩, result⟩⟩
+
+private abbrev explicitAdd : MemoryInst low :=
+  .addWithOverflow .u8 (virtualByte 0) (overflowSlot 1) (literalByte 255) (literalByte 2)
 
 private def explicitOverflowInput : Mem :=
   { residualInput with
     functions := [(mainFn, [(⟨0⟩, u8), (⟨1⟩, .scalar .bool)],
       ⟨⟨0⟩, #[⟨⟨0⟩, [], [⟨origin, .beginLifetime ⟨0⟩⟩, ⟨origin, .beginLifetime ⟨1⟩⟩,
-        ⟨origin, .addWithOverflow .u8 (virtualByte 0) (overflowSlot 1) (literalByte 1) (literalByte 2)⟩],
-        .ret (some ⟨u8, .copy (virtualByte 0)⟩), []⟩]⟩)] }
+        ⟨origin, explicitAdd⟩], .ret (some ⟨u8, .copy (virtualByte 0)⟩), []⟩]⟩)] }
 
-private def overflowSource : State :=
-  (openVirtual (openVirtual (explicitOverflowInput.entryState (language := L)) 0) 1).advance.advance
+private theorem explicitOverflowLowered :
+    (Register.lowerFunctions explicitOverflowInput.storage explicitOverflowInput.functions).toOption.isSome =
+      true := by decide +kernel
 
-private def overflowRelated (p q : State) : Prop :=
-  explicitOverflowInput.loadValue p (overflowSlot 1) = rView.metaView.loadValue q (overflowSlot 1)
+private abbrev explicitOutput := loweredOutput explicitOverflowInput explicitOverflowLowered
+private abbrev explicitView := explicitOutput.regView (language := L)
+private abbrev explicitBlock : MemoryBlock low := (explicitOverflowInput.functions[0]'(by decide)).2.2.blocks[0]
+private abbrev explicitStart := explicitOverflowInput.entryState (language := L)
+private abbrev explicitHead := fixturePoint explicitView.entryState 0 0
+private abbrev explicitOpened := (openVirtual explicitStart 0).advance
+private abbrev explicitSource := (openVirtual explicitOpened 1).advance
+private abbrev explicitSum := setVirtual explicitSource 0 (byte 1)
+private abbrev explicitSaved := setVirtual explicitSum 1 (bool true)
 
-private theorem explicitOverflowState :
-    OverflowState explicitOverflowInput rView.metaView 0 overflowSource rHead .u8
-      (virtualByte 0) (overflowSlot 1) (literalByte 1) (literalByte 2)
-      (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩) overflowRelated := by
-  refine ⟨.inl (by decide), trivial, fun _ _ _ _ _ => trivial, ?_, ?_, ?_, ?_⟩
-  · intro lv pt qt rv ps qs lhsSource lhsTarget rhsSource rhsTarget
-    change some (byte 1, rHead) = some (lv, qt) at lhsTarget
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj lhsTarget)
-    change some (byte 2, rHead) = some (rv, qs) at rhsTarget
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj rhsTarget)
-    exact ⟨⟨.inr rfl⟩, ⟨.inr rfl⟩⟩
-  · intro lv pt qt rv ps qs opened lhs _ rhs _ _
-    change some (byte 1, overflowSource) = some (lv, pt) at lhs
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj lhs)
-    change some (byte 2, overflowSource) = some (rv, ps) at rhs
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj rhs)
-    exact bareRootReady rfl rfl rfl ⟨_, rfl⟩
-  · intro lv pt qt rv ps qs sum mid opened saved flagOpen _ _ lhs _ rhs _ _ _ _ written _ _ _
-    change some (byte 1, overflowSource) = some (lv, pt) at lhs
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj lhs)
-    change some (byte 2, overflowSource) = some (rv, ps) at rhs
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj rhs)
-    have computed : explicitOverflowInput.writeValue (language := L) overflowSource (virtualByte 0) sum =
-        some (setVirtual overflowSource 0 sum) := by with_unfolding_all rfl
-    cases Option.some.inj (computed.symm.trans written.2.2.1)
-    exact ⟨_, rfl, rfl, rfl, rfl, fun _ => rfl⟩
-  · intro ps sum mid overflow stored qs qm qf qn first flag firstTarget flagTarget
-    unfold overflowRelated
-    exact (loadValue_advance (m := explicitOverflowInput) stored (overflowSlot 1)).trans
-      (flag.2.2.2.1.trans (flagTarget.2.2.2.1.symm.trans
-        (loadValue_advance (m := rView.metaView) qn (overflowSlot 1)).symm))
+private theorem explicitOverflowBuilt : edge.run explicitOverflowInput = .ok explicitOutput :=
+  loweredOutputBuilt explicitOverflowInput explicitOverflowLowered (by decide +kernel)
 
-private theorem explicitOverflowLowered : (Register.lowerFunctions explicitOverflowInput.storage
-    explicitOverflowInput.functions).toOption.isSome = true := by decide +kernel
+private theorem explicitSkipBegin {program : CheckedProgramRenaming explicitOverflowInput explicitOutput}
+    {p next : State} {root : PlaceId}
+    (point : SegmentPoint explicitOverflowInput explicitOutput program
+      (continuation := CheckedContinuation explicitOverflowInput explicitOutput program) p explicitHead)
+    (found : explicitOverflowInput.blockAt p = some explicitBlock)
+    (fetched : explicitBlock.body[p.instruction]? = some ⟨origin, .beginLifetime root⟩)
+    (virtual : explicitOverflowInput.classAt p.frame root = some .virtual)
+    (began : explicitOverflowInput.Begins p root next) :
+    SegmentPoint explicitOverflowInput explicitOutput program
+      (continuation := CheckedContinuation explicitOverflowInput explicitOutput program) next.advance explicitHead := by
+  rcases point.ordinaryOrResidual found fetched with
+    ⟨_, _, _, _, _, stacked, rename, _, _, resume⟩ | ⟨_, _, _, _, impossible⟩
+  · cases rename with
+    | beginMaterialized wrong => cases virtual.symm.trans wrong
+    | beginVirtual cls =>
+      have shape := beginsPoint began
+      have nextBlock : explicitOverflowInput.blockAt next.advance = some explicitBlock := by
+        unfold Memory.blockAt
+        rw [MemoryRegisters.advance_toMemoryFrame, shape.2.2.1, shape.1]
+        exact found
+      exact resume next.advance explicitHead shape.2.2.1 nextBlock shape.1
+        (congrArg (· + 1) shape.2.1) rfl (Nat.add_zero _).symm
+        ⟨shape.2.2.1.symm ▸ (stacked.active.afterVirtualBegin cls began).advanceSource,
+          shape.2.2.1.symm ▸ stacked.coverage, shape.2.2.1.symm ▸ stacked.declared, stacked.handoff,
+          shape.2.2.2.1.symm ▸ stacked.callers⟩
+  · cases impossible
 
-private def explicitOverflowOutput := loweredOutput explicitOverflowInput explicitOverflowLowered
+private theorem explicitOverflowPoint :
+    ∃ program : CheckedProgramRenaming explicitOverflowInput explicitOutput,
+      SegmentPoint explicitOverflowInput explicitOutput program
+        (continuation := CheckedContinuation explicitOverflowInput explicitOutput program)
+        explicitSource explicitHead := by
+  obtain ⟨checked⟩ := buildSSA_renaming (memory := explicitOverflowInput) (ssa := explicitOutput)
+    explicitOverflowBuilt
+  letI := L.typeDecidableEq
+  have admitted : edge.inputInvariant explicitOverflowInput :=
+    (Concrete.Memory.checkHandoff_iff (language := L) _).mp (by decide +kernel)
+  have entry := checked.entry explicitOverflowInput.entry (by decide)
+  have empty : ∀ block, explicitOverflowInput.blockAt explicitStart = some block → block.params = [] := by
+    intro block found
+    cases Option.some.inj ((show explicitOverflowInput.blockAt explicitStart = some explicitBlock by
+      with_unfolding_all rfl).symm.trans found)
+    rfl
+  obtain ⟨arrived, _, _, retained, _, position, started, noParams, active⟩ :=
+    entryProloguePositioned_of_empty checked.static entry empty
+  have mapped : (checked.program.witnessOf explicitOverflowInput.entry).blockMap explicitStart.block =
+      some ⟨0⟩ := by
+    rw [checked.witnessEq]
+    with_unfolding_all rfl
+  have headEq : arrived = explicitHead :=
+    position.trans (by rw [Option.some.inj (retained.symm.trans mapped)]; with_unfolding_all rfl)
+  subst arrived
+  have initial := SegmentPoint.atEntry
+    (continuation := CheckedContinuation explicitOverflowInput explicitOutput checked.program)
+    admitted entry retained position started noParams active
+  have first := explicitSkipBegin (root := ⟨0⟩) (next := openVirtual explicitStart 0) initial
+    (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all exact ⟨by decide, .inl ⟨rfl, rfl⟩⟩)
+  exact ⟨checked.program, explicitSkipBegin (root := ⟨1⟩) (next := openVirtual explicitOpened 1) first (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all exact ⟨by decide, .inl ⟨rfl, rfl⟩⟩)⟩
 
-private theorem explicitOverflowRenaming :
-    InstRenames (language := L) explicitOverflowInput mainFn ⟨0⟩ 2 emptyRho
-      ⟨origin, .addWithOverflow .u8 (virtualByte 0) (overflowSlot 1) (literalByte 1) (literalByte 2)⟩
-      [.located origin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))]
-      [] (updateRho (updateRho emptyRho ⟨0⟩ (some ⟨u8, .value ⟨0⟩⟩)) ⟨1⟩
-        (some ⟨.scalar .bool, .value ⟨1⟩⟩)) := by
-  let output := explicitOverflowOutput
-  let sourceGraph := (explicitOverflowInput.functions[0]'(by decide)).2.2
-  let source := sourceGraph.blocks[0]'(by decide)
-  let graph := (output.functions[0]'(by with_unfolding_all decide)).2.2
-  let head := graph.blocks[1]'(by with_unfolding_all decide)
-  have built : edge.run explicitOverflowInput = .ok output :=
-    loweredOutputBuilt explicitOverflowInput explicitOverflowLowered (by decide +kernel)
-  obtain ⟨checked⟩ := buildSSA_renaming (memory := explicitOverflowInput) (ssa := output) built
-  have renamed := checked.program.renamingOf mainFn sourceGraph rfl source (.head _)
-  rw [checked.witnessEq] at renamed
-  obtain ⟨locals, targetGraph, targetHead, _, _, _, _, _, found, _, segment, _, _⟩ := renamed
-  have equalRow : (locals, targetGraph) = ([], graph) :=
-    Option.some.inj (found.1.symm.trans (by with_unfolding_all rfl))
-  obtain ⟨localsEq, graphEq⟩ := Prod.mk.inj equalRow
-  subst locals targetGraph
-  have equalHead : targetHead = head := Option.some.inj (found.2.symm.trans (by with_unfolding_all rfl))
-  subst targetHead
-  have initial : (Concrete.Memory.SSARenamingCheck.producerWitness explicitOverflowInput mainFn).toRenamingWitness.entryRho
-      source.id = emptyRho := by with_unfolding_all rfl
-  rw [initial] at segment
-  generalize bodyEq : head.body = body at segment
-  cases segment with
-  | residual impossible _ _ _ =>
-    obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
-    cases incompatible
-  | ordinary first _ tail =>
-    cases first with
-    | beginMaterialized wrong => cases wrong
-    | beginVirtual _ =>
-      cases tail with
-      | residual impossible _ _ _ =>
-        obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
-        cases incompatible
-      | ordinary second _ tail =>
-        cases second with
-        | beginMaterialized wrong => cases wrong
-        | beginVirtual _ =>
-          cases tail with
-          | residual impossible _ _ _ =>
-            obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
-            cases incompatible
-          | ordinary add _ _ =>
-            cases add with
-            | addWithOverflow left right sum overflow disjoint =>
-              cases left.literalEnvironment
-              cases right.literalEnvironment
-              cases left.literalOperand
-              cases right.literalOperand
-              cases left.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)
-              cases right.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)
-              obtain ⟨sumReg, rfl, rfl⟩ := sum.virtualParts
-              obtain ⟨flagReg, rfl, rfl⟩ := overflow.virtualParts
-              have emitted : (some (.located origin (.addWithOverflow .u8
-                  (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))) : Option (SSAOp low)) =
-                  some (.located origin (.addWithOverflow .u8 (.reg sumReg) (.reg flagReg)
-                    (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))) :=
-                by with_unfolding_all exact congrArg (fun ops : Register.Body slice0 => ops[0]?) bodyEq
-              cases emitted
-              exact .addWithOverflow left right sum overflow disjoint
+private theorem explicitSourceAdd {next : State} {mode : Bool} :
+    explicitOverflowInput.InstructionStep explicitSource next false explicitAdd mode ↔
+      mode = false ∧ next = explicitSaved.advance := by
+  constructor
+  · intro step
+    cases mode with
+    | true => exact (Memory.addWithOverflow_cannot_exhaust step).elim
+    | false =>
+      obtain ⟨_, _, _, lv, afterLeft, rv, afterRight, x, y, saved, left, right,
+        intLeft, intRight, ⟨middle, sum, flag⟩, rfl⟩ := step
+      have readLeft : explicitOverflowInput.readValue explicitSource (literalByte 255) =
+          some (byte 255, explicitSource) := rfl
+      have readRight : explicitOverflowInput.readValue explicitSource (literalByte 2) =
+          some (byte 2, explicitSource) := rfl
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (readLeft.symm.trans left))
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (readRight.symm.trans right))
+      change byte 255 = byte x at intLeft
+      change byte 2 = byte y at intRight
+      cases (CVal.int.inj (CoreValue.scalar.inj intLeft)).2
+      cases (CVal.int.inj (CoreValue.scalar.inj intRight)).2
+      have middleEq : middle = explicitSum := Option.some.inj (sum.2.2.1.symm.trans rfl)
+      subst middle
+      have savedEq : saved = explicitSaved := Option.some.inj (flag.2.2.1.symm.trans rfl)
+      exact ⟨rfl, congrArg MemoryRegisters.advance savedEq⟩
+  · rintro ⟨rfl, rfl⟩
+    exact ⟨rfl, rfl, .inl (by decide), byte 255, explicitSource, byte 2, explicitSource, 255, 2,
+      explicitSaved, rfl, rfl, rfl, rfl,
+      ⟨explicitSum, virtualWrite rfl rfl rfl rfl, virtualWrite rfl rfl rfl rfl⟩, rfl⟩
 
-/-- A target add with two SSA results simulates an existing source instruction
-whose sum and overflow destinations were already live. -/
+private theorem explicitSourceSafe :
+    ProgramSafe memSem explicitOverflowInput ∧ memSem.finite explicitOverflowInput explicitSource := by
+  have first := closedZeroOrVirtualBegin (memory := explicitOverflowInput) (block := explicitBlock)
+    (origin := origin) (q := explicitStart) (next := explicitOpened) (root := ⟨0⟩)
+    (by with_unfolding_all rfl) rfl rfl rfl (fun _ missing => by cases missing)
+    ⟨openVirtual explicitStart 0, ⟨by decide, .inl ⟨rfl, rfl⟩⟩, rfl⟩
+  have second := closedZeroOrVirtualBegin (memory := explicitOverflowInput) (block := explicitBlock)
+    (origin := origin) (q := explicitOpened) (next := explicitSource) (root := ⟨1⟩)
+    (by with_unfolding_all rfl) rfl rfl rfl (fun _ missing => by cases missing)
+    ⟨openVirtual explicitOpened 1, ⟨by decide, .inl ⟨rfl, rfl⟩⟩, rfl⟩
+  have add := closedMemoryTick (memory := explicitOverflowInput) (p := explicitSource)
+    (next := explicitSaved.advance) rfl rfl (fun _ _ =>
+      (memoryInstructionOutcome (inst := ⟨origin, explicitAdd⟩)
+        (by with_unfolding_all rfl : explicitOverflowInput.blockAt explicitSource = some explicitBlock)
+        rfl).trans explicitSourceAdd)
+  have run : ClosedRun memSem explicitOverflowInput explicitStart explicitSaved.advance (returned 1) :=
+    .next first.1 first.2 (.next second.1 second.2 (.next add.1 add.2
+      (.finish (Memory.execution_result_iff.mpr (by with_unfolding_all rfl)))))
+  exact ⟨run.safe (fun _ => Memory.execution_initial_iff.mp),
+    ⟨explicitStart, Memory.execution_initial_iff.mpr rfl, .cons first.1 (.cons second.1 (.nil _))⟩⟩
+
+/-- A direct Memory overflow instruction writes two already-live virtual
+destinations. The registered producer's simulated tick preserves the overflow flag. -/
 theorem explicitOverflowTick :
-    ∃ p, explicitOverflowInput.StepOutcome (language := L) overflowSource p false ∧ overflowRelated p rGuard₁ := by
-  have step : rView.metaView.InstructionStepWith rHead rGuard₁ false true
-      (decodeInst 0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[1]⟩) (.literal ⟨[2]⟩))) := by
-    have fetched := (viewOutcome (rv := rView) (q := rHead) (n := rGuard₁) (mode := false)
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl)).mp ((rAdd₁ _ _).mpr ⟨rfl, rfl⟩)
-    exact fetched
-  obtain ⟨_, p, sourceStep, related⟩ := addWithOverflow_step explicitOverflowRenaming rfl explicitOverflowState step
-  refine ⟨p, ?_, related⟩
-  with_unfolding_all exact ⟨_, rfl, sourceStep⟩
+    edge.run explicitOverflowInput = .ok explicitOutput ∧
+    explicitSource.live.contains ⟨0⟩ = true ∧ explicitSource.live.contains ⟨1⟩ = true ∧
+    ∃ targetNext, explicitOverflowInput.StepOutcome explicitSource explicitSaved.advance false ∧
+      explicitView.StepOutcome explicitHead targetNext false ∧
+      explicitOverflowInput.loadValue explicitSaved.advance (overflowSlot 1) =
+        explicitView.metaView.loadValue targetNext (overflowSlot 1) ∧
+      explicitView.metaView.loadValue targetNext (overflowSlot 1) = some (bool true) := by
+  obtain ⟨_, point⟩ := explicitOverflowPoint
+  have found : explicitOverflowInput.blockAt explicitSource = some explicitBlock := by with_unfolding_all rfl
+  have fetched : explicitBlock.body[explicitSource.instruction]? = some ⟨origin, explicitAdd⟩ := rfl
+  obtain ⟨next, sourceStep⟩ :=
+    addWithOverflow_steppable_of_safe explicitSourceSafe.1 explicitSourceSafe.2 rfl found fetched
+  have nextEq := (explicitSourceAdd.mp sourceStep).2
+  subst next
+  rcases point.ordinaryOrResidual found fetched with
+    ⟨_, _, _, _, checked, stacked, rename, fresh, image, _⟩ | ⟨_, _, _, _, impossible⟩
+  · cases rename with
+    | addWithOverflow left right sum flag apart =>
+      cases left.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)
+      cases right.loads_eq_nil (by intro _; exact ⟨nofun, nofun⟩)
+      obtain ⟨_, graph, stored, prelude, _, lookup, targetAt, pc, body⟩ := image
+      have id := eq_of_beq (Array.find?_some
+        (p := fun b : Register.EarlySSABlock slice0 => b.id == explicitHead.block) targetAt)
+      have atOp := StoredLoadPrefix.ofBody lookup (id ▸ targetAt) body
+      obtain ⟨final, targetNext, _, ⟨schedule⟩, tick, aligned, _, _⟩ :=
+        atOp.checkedAdd left right sum flag apart fresh checked
+          (buildSSA_wf (memory := explicitOverflowInput) explicitOverflowBuilt)
+          stacked.active.frame.symm id.symm pc stacked sourceStep
+      have unchanged : final = explicitHead := schedule.last.symm.trans schedule.first
+      subst final
+      obtain ⟨_, _, _, savedLookup, savedBlock, _, savedOp⟩ := atOp.stored
+      cases Option.some.inj (lookup.symm.trans savedLookup)
+      cases Option.some.inj ((id ▸ targetAt).symm.trans savedBlock)
+      have start : prelude.length = 0 := pc.symm
+      have atZero := (congrArg (fun i => stored.body[i]?) start).symm.trans savedOp
+      let expectedGraph := (explicitOutput.functions[0]'(by decide)).2.2
+      have expectedLookup : AList.lookup explicitOutput.functions explicitSource.frame =
+          some ((explicitOutput.functions[0]'(by decide)).2.1, expectedGraph) := by
+        with_unfolding_all rfl
+      have graphEq := (Prod.mk.inj (Option.some.inj (lookup.symm.trans expectedLookup))).2
+      subst graph
+      let firstOp (block : Register.EarlySSABlock slice0) := block.body[0]?
+      have expectedOp :
+          (expectedGraph.blocks.find? (·.id == explicitHead.block)).bind firstOp = some
+            (.located origin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩)
+              (.literal ⟨[255]⟩) (.literal ⟨[2]⟩))) := by with_unfolding_all rfl
+      have actualOp := (congrArg (fun block => block.bind firstOp) targetAt).symm.trans expectedOp
+      let flagOf : SSAOp low → Option (SSADest EarlyTy (.scalar .bool)) :=
+        fun op => match op with
+        | .located _ (.addWithOverflow _ _ flag _ _) => some flag
+        | _ => none
+      have flagDest := Option.some.inj
+        (congrArg flagOf (Option.some.inj (atZero.symm.trans actualOp)))
+      obtain ⟨reg, destEq, afterEq⟩ := DestRenames.virtualParts (language := L) flag
+      have regEq := SSADest.reg.inj (destEq.symm.trans flagDest)
+      have agreement := aligned.active.virtual ⟨1⟩ (.scalar .bool) (.value ⟨1⟩)
+        (by simp [afterEq, updateRho, regEq] <;> rfl)
+      have flagTrue : explicitOverflowInput.loadValue explicitSaved.advance (overflowSlot 1) =
+          some (bool true) := by with_unfolding_all rfl
+      exact ⟨explicitOverflowBuilt, rfl, rfl, targetNext, ⟨_, rfl, sourceStep⟩, tick,
+        agreement, agreement.symm.trans flagTrue⟩
+  · cases impossible
 
 private abbrev trapInput := residualInputWith 255 2 true
 private abbrev trapOutput := residualOutputWith 255 2 true
