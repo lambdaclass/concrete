@@ -69,7 +69,7 @@ private theorem LinearRegisterCoverage.afterRead {language : CoreLanguage}
   have member := readValue_initialized_subset evaluated _ (List.contains_iff_mem.mp occupied)
   exact Bool.noConfusion (previous.symm.trans (List.contains_iff_mem.mpr member))
 
-private theorem OperandLoadRun.coverageCopies {slice : Slice} {profile : Profile}
+theorem OperandLoadRun.coverageCopies {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx loads index reads p q final}
     (stored : StoredLoadInterval ssa fn block idx loads)
@@ -362,7 +362,7 @@ private theorem LinearRegisterCoverage.afterOperands {language : CoreLanguage}
   have member := readOperands_initialized_subset evaluated _ (List.contains_iff_mem.mp occupied)
   exact Bool.noConfusion (previous.symm.trans (List.contains_iff_mem.mpr member))
 
-private theorem carrySlotReads {slice : Slice} {before : Register.Env slice} {entries : List (PlaceId × Sigma (SSARead EarlyTy
+theorem carrySlotReads {slice : Slice} {before : Register.Env slice} {entries : List (PlaceId × Sigma (SSARead EarlyTy
     (sliceLoweringLanguage slice).literal))}
     (named : ∀ entry ∈ entries, before entry.1 = some entry.2) :
     SlotsRead before (entries.map fun entry => (entry.1, entry.2.1)) (entries.map Prod.snd) := by

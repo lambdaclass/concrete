@@ -785,7 +785,7 @@ theorem loadVirtualParam {memory : Memory lang profile}
     (paramWrites_defines unique member virtual _)
   exact backing.load declared classified
 
-private theorem pointBindings_succ {graph : MemoryGraph lang} {block : MemoryBlock lang}
+theorem pointBindings_succ {graph : MemoryGraph lang} {block : MemoryBlock lang}
     {pc op} (fetch : block.body[pc]? = some op) :
     letI := language.typeDecidableEq
     pointBindings graph block (pc + 1) =

@@ -1,3 +1,4 @@
+import Concrete.Memory.SSARenamingSim.BindingCoverage
 import Concrete.Memory.SSARenamingSim.Lifetime
 import Concrete.Memory.SSARenamingSim.Rank
 import Concrete.Memory.SSARenamingSim.Result
@@ -141,6 +142,7 @@ structure SegmentPoint (source : ReferenceSSA.EarlyMem slice profile)
     TermRenames source p.frame sourceBlock.id graph (program.witnessOf p.frame)
       finalRho tail sourceBlock.ending finalBlock.ending ∧
     (∀ idx inst, sourceBlock.body[idx]? = some inst → InstructionEvidence source ssa p.frame sourceBlock.id idx inst) ∧
+    BindingRoute source p sourceBlock rho ∧
     StackedInstructionPoint source ssa (continuation := continuation) rho p q
 
 /-- The checked suffix at a saved caller position, independent of the
@@ -217,7 +219,7 @@ theorem SegmentPoint.skipVirtualBegin
     ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
       SegmentPoint source ssa program (continuation := continuation) next q ∧ next.resourceExhausted = false ∧ sourceSegmentRank source next < sourceSegmentRank source p := by
   obtain ⟨block, locals, graph, stored, rho, prelude, suffix, _, finalRho, last, consumed, tail,
-    found, blockId, graphAt, storedAt, pieces, cursor, segment, ending, evidence, stacked⟩ := point.route
+    found, blockId, graphAt, storedAt, pieces, cursor, segment, ending, evidence, binding, stacked⟩ := point.route
   have atPC := fetched block found
   have split := dropAt atPC
   have expose := Eq.mp (congrArg (fun ops => SegmentRenames source ssa p.frame block.id p.instruction rho ops
@@ -227,7 +229,7 @@ theorem SegmentPoint.skipVirtualBegin
     stacked.skipVirtualBegin running found atPC virtual safe reached
   refine ⟨next, tick, ⟨block, locals, graph, stored, rho, prelude, suffix, origins, finalRho, last, consumed, tail,
     foundNext, blockId.trans sameBlock.symm, sameFrame.symm ▸ graphAt, storedAt, pieces, cursor,
-    ?_, sameFrame.symm ▸ ending, sameFrame.symm ▸ evidence, aligned⟩, nextRunning, rank⟩
+    ?_, sameFrame.symm ▸ ending, sameFrame.symm ▸ evidence, binding.advance atPC sameFrame pc (InstRenames.beginVirtual virtual), aligned⟩, nextRunning, rank⟩
   exact sameFrame.symm ▸ pc.symm ▸ remainder
 
 theorem SegmentPoint.skipVirtualEnd
@@ -243,7 +245,7 @@ theorem SegmentPoint.skipVirtualEnd
     ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
       SegmentPoint source ssa program (continuation := continuation) next q ∧ next.resourceExhausted = false ∧ sourceSegmentRank source next < sourceSegmentRank source p := by
   obtain ⟨block, locals, graph, stored, rho, prelude, suffix, _, finalRho, last, consumed, tail,
-    found, blockId, graphAt, storedAt, pieces, cursor, segment, ending, evidence, stacked⟩ := point.route
+    found, blockId, graphAt, storedAt, pieces, cursor, segment, ending, evidence, binding, stacked⟩ := point.route
   have atPC := fetched block found
   have split := dropAt atPC
   have expose := Eq.mp (congrArg (fun ops => SegmentRenames source ssa p.frame block.id p.instruction rho ops
@@ -253,7 +255,7 @@ theorem SegmentPoint.skipVirtualEnd
     stacked.skipVirtualEnd running found atPC virtual safe reached
   refine ⟨next, tick, ⟨block, locals, graph, stored, updateRho rho root none, prelude, suffix, origins,
     finalRho, last, consumed, tail, foundNext, blockId.trans sameBlock.symm, sameFrame.symm ▸ graphAt,
-    storedAt, pieces, cursor, ?_, sameFrame.symm ▸ ending, sameFrame.symm ▸ evidence, aligned⟩, nextRunning, rank⟩
+    storedAt, pieces, cursor, ?_, sameFrame.symm ▸ ending, sameFrame.symm ▸ evidence, binding.advance atPC sameFrame pc (InstRenames.endVirtual virtual), aligned⟩, nextRunning, rank⟩
   exact sameFrame.symm ▸ pc.symm ▸ remainder
 
 /-- Enter the segment of a retained head whose function, source block and
@@ -265,6 +267,7 @@ theorem SegmentPoint.atHead
     (found : source.blockAt p = some block) (sourcePC : p.instruction = 0)
     (targetPC : q.instruction = 0)
     (image : (program.witnessOf p.frame).blockMap p.block = some q.block)
+    (binding : BindingRoute source p block ((program.witnessOf p.frame).entryRho p.block))
     (stacked : StackedInstructionPoint source ssa (continuation := continuation) ((program.witnessOf p.frame).entryRho p.block) p q) :
     SegmentPoint source ssa program (continuation := continuation) p q := by
   obtain ⟨_, src, lookup, member, blockId⟩ := sourceBlockStored (language := sliceLanguage slice) found
@@ -282,7 +285,7 @@ theorem SegmentPoint.atHead
     exact (congrArg (fun test => graph.blocks.find? test) predicate) ▸ headAt
   let rho := witness.entryRho p.block
   refine ⟨block, locals, graph, head, rho, [], head.body, origins, finalRho, last, consumed, tail,
-    found, blockId, functions, headAtPC, rfl, targetPC, ?_, ending, evidence, stacked⟩
+    found, blockId, functions, headAtPC, rfl, targetPC, ?_, ending, evidence, binding, stacked⟩
   have atHead := Eq.mp (congrArg (fun env => SegmentRenames source ssa p.frame block.id 0 env block.body
     head [] head.body origins finalRho last consumed tail) (congrArg witness.entryRho blockId)) segment
   exact Eq.mp (congrArg (fun idx => SegmentRenames source ssa p.frame block.id idx rho
@@ -329,7 +332,12 @@ theorem SegmentPoint.atEntry
   have stack : CallStack source ssa (continuation := continuation) p.callers q.callers := by
     rw [position]
     exact .nil
-  exact SegmentPoint.atHead found started pc retained ⟨active, coverage, declared, handoff, stack⟩
+  have binding : BindingRoute source p block rho := by
+    refine ⟨src, graphAt, ?_⟩
+    intro root ty arg bound
+    have impossible := (congrFun empty root).symm.trans bound
+    cases impossible
+  exact SegmentPoint.atHead found started pc retained binding ⟨active, coverage, declared, handoff, stack⟩
 
 /-- The actual hosted prologue establishes the checked cursor at the retained head. -/
 theorem SegmentPoint.initial
@@ -387,7 +395,7 @@ theorem SegmentPoint.terminator
         rho suffix block.ending stored.ending ∧
       StackedInstructionPoint source ssa (continuation := continuation) rho p q := by
   obtain ⟨sourceBlock, locals, graph, stored, rho, prelude, suffix, origins, lastRho, ending,
-    consumed, tail, foundSource, _, functions, image, pieces, pc, segment, term, _, stacked⟩ := point.route
+    consumed, tail, foundSource, _, functions, image, pieces, pc, segment, term, _, _, stacked⟩ := point.route
   cases Option.some.inj (found.symm.trans foundSource)
   have empty : block.body.drop p.instruction = [] := List.drop_eq_nil_iff.mpr (Nat.le_of_eq endPC.symm)
   have done := Eq.mp (congrArg (fun body => SegmentRenames source ssa p.frame block.id p.instruction rho body
@@ -498,7 +506,7 @@ theorem SegmentPoint.ordinaryOrResidual
         SegmentPoint source ssa program (continuation := saved) p' q')) ∨
     (∃ t dst read₁ read₂, inst.instruction.ResidualPlainAdd t dst read₁ read₂) := by
   obtain ⟨sourceBlock, locals, graph, stored, rho, prelude, suffix, origins, finalRho, last, consumed, tail,
-    foundSource, blockId, graphAt, storedAt, pieces, cursor, segment, ending, evidence, stacked⟩ := point.route
+    foundSource, blockId, graphAt, storedAt, pieces, cursor, segment, ending, evidence, binding, stacked⟩ := point.route
   cases Option.some.inj (found.symm.trans foundSource)
   have expose := Eq.mp (congrArg (fun ops => SegmentRenames source ssa p.frame block.id p.instruction rho ops
     stored prelude suffix origins finalRho last consumed tail) (dropAt fetched)) segment
@@ -512,7 +520,7 @@ theorem SegmentPoint.ordinaryOrResidual
     · intro saved p' q' frame foundNext sameBlock sourcePC targetBlock targetPC aligned
       refine ⟨block, locals, graph, stored, nextEnv, List.append prelude ops, rest, remaining, finalRho, last, consumed, tail, foundNext,
         blockId.trans sameBlock.symm, frame.symm ▸ graphAt, targetBlock.symm ▸ storedAt,
-        pieces.trans (List.append_assoc _ _ _).symm, ?_, ?_, frame.symm ▸ ending, frame.symm ▸ evidence, aligned⟩
+        pieces.trans (List.append_assoc _ _ _).symm, ?_, ?_, frame.symm ▸ ending, frame.symm ▸ evidence, binding.advance fetched frame sourcePC instr, aligned⟩
       · exact targetPC.trans ((congrArg (· + _) cursor).trans List.length_append.symm)
       · exact frame.symm ▸ sourcePC.symm ▸ remainder
   | residual instr =>

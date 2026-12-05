@@ -1,3 +1,4 @@
+import Concrete.Memory.SSARenamingStatic
 import Concrete.Memory.SSARenamingSim.CheckedAddCursor
 import Concrete.Memory.SSARenamingSim.ResidualCursor
 import Concrete.Memory.SSARenamingSim.Destructure
@@ -14,7 +15,7 @@ private abbrev Runtime (slice : Slice) (profile : Profile) :=
   MemoryRegisters (sliceLanguage slice) profile
 
 /-- The next source instruction is either at a checked boundary or follows
-one register-only jump into the retained target block. -/
+one checked receiving jump or residual destination write. -/
 inductive ProgramBoundary (source : EarlyMem slice profile) (ssa : Register.EarlySSA slice profile)
     (program : CheckedProgramRenaming source ssa) :
     Runtime slice profile → Runtime slice profile → Prop where
@@ -253,7 +254,7 @@ private theorem planEdgeBatch {source : EarlyMem slice profile} {ssa : Register.
       EdgeDestination source p.frame (program.witnessOf p.frame) p q next arrived :=
     ⟨position.sourceFrame.trans sourceFrame, position.sourceHead, position.sourcePC, position.image,
       position.targetPC, position.sourceCallers.trans sourceCallers, position.targetCallers.trans targetCallers,
-      position.declared⟩
+      position.declared, position.bindings⟩
   rcases batch with ⟨next, jumped, head⟩ | ⟨progress, reflect⟩
   · obtain ⟨targetNext, forwarded, unique, active, coverage, destination⟩ := head
     refine .paired ⟨targetNext, hostedOfNormal loadedRunning forwarded⟩ (fun actual step => ?_)
@@ -961,6 +962,142 @@ private theorem SegmentPlans.prepare {source : EarlyMem slice profile} {ssa : Re
       exact ⟨ticks, .sourceOnly step less tail⟩
     · exact segments p q rp rq point sourceRunning targetRunning erased
 
+private theorem residualTrap_noStep {source : EarlyMem slice profile} {p : Runtime slice profile}
+    {block : EarlyMemBlock slice} {inst t dst l r kind}
+    (shape : inst.instruction.ResidualPlainAdd t dst l r)
+    (found : source.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some inst)
+    (trap : source.instructionTrap p inst.instruction = some kind)
+    (next : Runtime slice profile) :
+    ¬ (Memory.Execution (language := sliceLanguage slice)).step source p next := by
+  obtain ⟨origin, instruction⟩ := inst
+  cases shape
+  exact operationTrap_noStep found fetched trap next
+
+private theorem SegmentPoint.planResidual {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    {program} {p q : Runtime slice profile} {block : EarlyMemBlock slice} {inst}
+    (point : SegmentPoint source ssa program (continuation := CheckedContinuation source ssa program) p q)
+    (found : source.blockAt p = some block) (fetched : block.body[p.instruction]? = some inst)
+    (residual : inst.instruction.HasResidualAdd)
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (static : SSAStaticCheck.StaticFacts source ssa)
+    (sourceRunning : p.resourceExhausted = false) (targetRunning : q.resourceExhausted = false)
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
+    ∃ ticks, ProgramPlan source ssa program ticks p q := by
+  obtain ⟨_, _, _, t, dst, _, _, _, _, _, _, _, _, _, _, cursor⟩ := point.residual found fetched residual
+  obtain ⟨loaded, ready, ⟨schedule⟩⟩ := cursor.load formed safe sourceRunning reached
+  have loadedRunning := schedule.finishRunning targetRunning
+  obtain ⟨guard, add, onlyAdd⟩ := ready.addProgress formed reached
+  have guardRunning := normalOutcome_running loadedRunning add
+  obtain ⟨finish, branch, onlyBranch⟩ := ready.branchProgress formed add reached
+  have finishRunning := normalOutcome_running guardRunning branch
+  obtain ⟨_, _, matchBranch⟩ := ready.commit formed safe sourceRunning reached add branch
+  rcases matchBranch with ⟨trapped, atTrap⟩ | ⟨successor, targetNext, sourceStep, sourceLive, assignment, resumed⟩
+  · obtain ⟨_, _, _, _, _, shape, _⟩ := cursor.rename.operands
+    obtain ⟨o, done⟩ := resultOfNoStep safe reached (residualTrap_noStep shape found fetched trapped)
+    have same := atTrap.reflectHosted static found fetched trapped sourceRunning finishRunning
+    exact schedule.prependPlan targetRunning (n := 2)
+      (.targetOnly (hostedOfNormal loadedRunning add) (fun _ tick => hostedUnique loadedRunning onlyAdd tick)
+        (.targetOnly (hostedOfNormal guardRunning branch) (fun _ tick => hostedUnique guardRunning onlyBranch tick)
+          (.result done (SSA.execution_result_iff.mpr (same.symm.trans (Memory.execution_result_iff.mp done))))))
+  · have after : ProgramBoundary source ssa program successor finish := by
+      cases storage : dst.storage
+      · rw [storage] at assignment
+        subst targetNext
+        exact .segment resumed sourceLive finishRunning
+      · rw [storage] at assignment
+        exact .receiving resumed sourceLive finishRunning assignment.1 assignment.2
+    have last : ProgramPlan source ssa program 0 p guard := by
+      refine .paired ⟨finish, hostedOfNormal guardRunning branch⟩ ?_
+      intro actual tick
+      cases hostedUnique guardRunning onlyBranch tick
+      exact ⟨successor, sourceStep, after⟩
+    exact schedule.prependPlan targetRunning (n := 1)
+      (.targetOnly (hostedOfNormal loadedRunning add) (fun _ tick => hostedUnique loadedRunning onlyAdd tick) last)
+
+private theorem sourceTerminatorCounter {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {source : Memory lang profile} {p : MemoryRegisters language profile}
+    {block : MemoryBlock lang}
+    (found : source.blockAt p = some block) (absent : block.body[p.instruction]? = none)
+    (running : p.resourceExhausted = false)
+    (safe : ProgramSafe (Memory.Execution (language := language)) source)
+    (reached : (Memory.Execution (language := language)).finite source p) :
+    p.instruction = block.body.length := by
+  classical
+  by_cases equal : p.instruction = block.body.length
+  · exact equal
+  exfalso
+  have noStep : ∀ next, ¬ (Memory.Execution (language := language)).step source p next := by
+    intro next tick
+    obtain ⟨_, _, raw⟩ := (Memory.execution_step_iff.mp tick).exists_outcome
+    obtain ⟨_, lookup, executable⟩ := raw
+    cases Option.some.inj (lookup.symm.trans found)
+    rw [absent] at executable
+    exact equal executable.1
+  have result : ∃ o, (Memory.Execution (language := language)).result source p o := by
+    apply Classical.byContradiction
+    intro absent
+    exact safe p ⟨reached, noStep, fun o done => absent ⟨o, done⟩⟩
+  obtain ⟨_, done⟩ := result
+  obtain ⟨_, observed, _⟩ := Option.bind_eq_some_iff.mp (Memory.execution_result_iff.mp done)
+  have none : source.terminalObservation p = none := by
+    unfold Memory.terminalObservation
+    have past : (p.instruction != block.body.length) = true := by simpa using equal
+    rw [running, found]
+    simp only [Bool.false_eq_true, ite_false, bind, Option.bind]
+    rw [absent, past]
+    rfl
+  cases none.symm.trans observed
+
+private theorem callDoesNotTrap {source : EarlyMem slice profile} {p : Runtime slice profile} {callee dst args checks} :
+    source.instructionTrap p (.call callee dst args checks) = none := by
+  change (source.readOperands args p >>= fun result =>
+    Memory.firstTrap (language := sliceLanguage slice) (.call callee) result.1 checks) = none
+  cases source.readOperands args p with
+  | none => rfl
+  | some result =>
+    change ((checks.find? fun check => check.disposition == .residual && false).map _) = none
+    simp
+
+private theorem CheckedRenaming.dispatch
+    {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile} {witness}
+    (checked : CheckedRenaming source ssa witness)
+    (static : SimStatic (language := sliceLanguage slice) source ssa)
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source) :
+    SegmentPlans source ssa checked.program := by
+  intro p q reached _ point sourceRunning targetRunning nonerased
+  obtain ⟨block, _, _, _, _, _, _, _, _, _, _, _, found, _⟩ := point.route
+  cases fetched : block.body[p.instruction]? with
+  | none =>
+    have pc := sourceTerminatorCounter found fetched sourceRunning safe reached
+    cases ending : block.ending with
+    | invalid => exact (point.noInvalid found pc ending).elim
+    | jump edge => exact point.planJump found pc ending static.wf sourceRunning targetRunning safe reached
+    | branch test yes no => exact point.planBranch found pc ending static.wf sourceRunning targetRunning safe reached
+    | trap kind origin => exact point.planTrap found pc ending checked.static sourceRunning targetRunning safe reached
+    | ret operand =>
+      by_cases entry : p.callers = []
+      · exact point.planEntryReturn found pc ending entry static.wf checked.static sourceRunning targetRunning safe reached
+      · exact point.planCallerReturn found pc ending entry static.wf sourceRunning targetRunning safe reached
+  | some inst =>
+    obtain ⟨origin, instruction⟩ := inst
+    cases instruction with
+    | beginLifetime root => exact point.planBegin found fetched sourceRunning targetRunning nonerased safe reached
+    | endLifetime root => exact point.planEnd found fetched sourceRunning targetRunning nonerased safe reached
+    | destructure src bindings => exact point.planDestructure found fetched sourceRunning targetRunning safe reached
+    | bind dst read => exact point.planTransfer (bind := true) found fetched static.wf sourceRunning targetRunning safe reached nonerased
+    | assign dst read => exact point.planTransfer (bind := false) found fetched static.wf sourceRunning targetRunning safe reached nonerased
+    | call callee dst args checks =>
+      exact point.planCall found fetched (fun _ lookup => checked.entry callee (congrArg Option.isSome lookup))
+        static.wf sourceRunning targetRunning safe reached callDoesNotTrap
+    | addWithOverflow width dst flag lhs rhs =>
+      exact point.planCheckedAdd found fetched static.wf sourceRunning targetRunning safe reached
+    | op dst op args checks addresses =>
+      by_cases splits : (MemoryInst.op dst op args checks addresses).HasResidualAdd
+      · exact point.planResidual found fetched splits static.wf checked.static sourceRunning targetRunning safe reached
+      · exact point.planOrdinaryOperation found fetched splits static.wf checked.static sourceRunning targetRunning safe reached
+
 /-- Assemble the program ports from the checked producer witness and the
 instruction dispatcher. The same plans decide actual steps, hosted results
 and target progress. -/
@@ -968,10 +1105,10 @@ noncomputable def CheckedRenaming.programRel
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile} {witness}
     (checked : CheckedRenaming source ssa witness)
     (static : SimStatic (language := sliceLanguage slice) source ssa)
-    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
-    (segments : SegmentPlans source ssa checked.program) :
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source) :
     ProgRel (Memory.Execution (language := sliceLanguage slice)) (SSA.Execution (language := sliceLanguage slice))
       source ssa := by
+  have segments := CheckedRenaming.dispatch checked static safe
   refine ProgRel.ofPlans (ProgramBoundary source ssa checked.program) (fun p _ => sourceSegmentRank source p)
     ?_ ?_ ?_ ?_
     (fun _ _ _ rp rq ps qs => resultTrace_agree rp rq ps qs)
@@ -1015,5 +1152,17 @@ noncomputable def CheckedRenaming.programRel
     cases absent.symm.trans (SSA.execution_result_iff.mp result)
   · intro q a b first second
     exact Option.some.inj ((SSA.execution_result_iff.mp first).symm.trans (SSA.execution_result_iff.mp second))
+
+/-- The checked output of the SSA producer backward-refines the source
+Memory program, including its hosted results, divergence and safety. -/
+theorem ssaRenaming_refines {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (built : buildSSA source = .ok ssa) :
+    BehaviorRefinement (Memory.Execution (language := sliceLanguage slice)) (SSA.Execution (language := sliceLanguage slice))
+      (Memory.Execution (language := sliceLanguage slice)).result
+      (SSA.Execution (language := sliceLanguage slice)).result source ssa := by
+  intro safe
+  obtain ⟨checked⟩ := buildSSA_renaming built
+  exact (CheckedRenaming.programRel checked (buildSSA_simStatic handoff built) safe).refines safe
 
 end Concrete.Memory.SSARenaming

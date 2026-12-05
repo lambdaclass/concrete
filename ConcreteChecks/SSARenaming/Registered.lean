@@ -5,9 +5,8 @@ import Concrete.Memory.SSARenamingSim.ResidualCursor
 import Concrete.Memory.SSARenamingSim.Operation
 import Concrete.Memory.SSARenamingSim.Lifetime
 import Concrete.Memory.SSARenamingSim.Destructure
-import ConcreteChecks.SSARenaming.Destructure
+import Concrete.Memory.SSARenamingSim.Program
 import ConcreteChecks.SSARenaming.Residual
-import ConcreteChecks.SSARenaming.Edge
 
 namespace ConcreteChecks.SSARenaming
 
@@ -19,29 +18,16 @@ open StageInterfaceControls.EntryReentry (profile low L base origin u8 helper)
 set_option maxRecDepth 8000
 set_option maxHeartbeats 4000000
 
-private inductive Fixture : Mem → Output → Prop where
-  | destructure : Fixture destructureInput destructureOutput
-  | residual : Fixture residualInput residualOutput
-  | reconciledEdge : Fixture edgeInput edgeOutput
-
-private theorem fixtureRenaming_refines {m : Mem} {s : Output} (fixture : Fixture m s) :
-    Refinement m s := by
-  cases fixture
-  · exact destructureRefines
-  · exact residualRefines
-  · exact edgeRefines
-
 private theorem fixtureSuccess {m : Mem} {s : Output}
-    (fixture : Fixture m s) (built : edge.run m = .ok s) :
-    edge.success m s :=
+    (admitted : edge.inputInvariant m) (built : edge.run m = .ok s) : edge.success m s :=
   let facts := buildSSA_static (memory := m) (ssa := s) built
-  ⟨facts.buildsSSAWith (fixtureRenaming_refines fixture), facts.mutable⟩
+  ⟨facts.buildsSSAWith (ssaRenaming_refines admitted built), facts.mutable⟩
 
 theorem destructureSuccess : edge.inputInvariant destructureInput ∧
     edge.run destructureInput = .ok destructureOutput ∧ edge.outputInvariant destructureOutput ∧
     edge.success destructureInput destructureOutput :=
   ⟨destructureAdmitted, destructureBuilt.1, destructureBuilt.2,
-    fixtureSuccess .destructure destructureBuilt.1⟩
+    fixtureSuccess destructureAdmitted destructureBuilt.1⟩
 
 /-- The registered zero-sized materialized lifetime start uses the
 instruction and target location recovered by the checker. -/
@@ -411,12 +397,12 @@ theorem residualSuccess : edge.inputInvariant residualInput ∧
     edge.run residualInput = .ok residualOutput ∧ edge.outputInvariant residualOutput ∧
     edge.success residualInput residualOutput :=
   ⟨residualAdmitted, residualBuilt.1, residualBuilt.2,
-    fixtureSuccess .residual residualBuilt.1⟩
+    fixtureSuccess residualAdmitted residualBuilt.1⟩
 
 theorem edgeSuccess : edge.inputInvariant edgeInput ∧
     edge.run edgeInput = .ok edgeOutput ∧ edge.outputInvariant edgeOutput ∧ edge.success edgeInput edgeOutput :=
   ⟨edgeAdmitted, edgeBuilt.1, edgeBuilt.2,
-    fixtureSuccess .reconciledEdge edgeBuilt.1⟩
+    fixtureSuccess edgeAdmitted edgeBuilt.1⟩
 
 
 private theorem edgeSegmentKeepsHead {source : Mem} {target : Output} {fn block idx before}

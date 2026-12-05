@@ -1,3 +1,4 @@
+import Concrete.Memory.SSARenamingSim.BindingCoverage
 import Concrete.Memory.SSARenamingSim.Edge
 import Concrete.Memory.SSARenamingSim.Frames
 
@@ -355,6 +356,7 @@ structure CallHead {slice : Slice} {profile : Profile}
   sourcePC : next.instruction = 0
   targetImage : witness.blockMap next.block = some arrived.block
   targetPC : arrived.instruction = 0
+  bindings : ∀ block, source.blockAt next = some block → BindingRoute source next block (witness.entryRho next.block)
 
 /-- Operand loads and the located call form a choice-free prefix of
 the target's entry phase. -/
@@ -425,6 +427,7 @@ theorem CheckedCallAt.enterParameterizedCallAtHead {slice : Slice} {profile : Pr
     loadFrame, loadBlock, loadPC, atOp, sourceRead, replay, consumed, vacant, saved, srcFound,
     srcEntry, srcTypes, operandTypes, trapFree, sourceWrites⟩ :=
     run p q next mode frame label pc stacked checkpoint step
+  have entryCertificate := entryPlan
   obtain ⟨locals, graph, targetGraph, header, prologue, head, edge, updated, dests, values, slots,
     srcLookup, targetLookup, headerFound, prologueFound, headFound, retained, checkedParams, distinctSource, distinct, headDistinct,
     plan, prologueBody, _, prologueEnding, slotTypes, outgoing, entryEq⟩ := entryPlan
@@ -614,12 +617,16 @@ theorem CheckedCallAt.enterParameterizedCallAtHead {slice : Slice} {profile : Pr
       fun _ _ tick => registerControl_unique (endFrame.symm ▸ targetLookup)
         (endBlock.symm ▸ prologueFound) endPC (.inl ⟨edge, prologueEnding⟩) jumped tick
     refine ⟨arrived, jumped, only, ⟨?_, ?_, ?_, stacked.handoff, ?_⟩,
-      ⟨sourceFrame, ⟨sourceEntry, headAt⟩, sourcePos.2.1, image, targetPC⟩⟩
+      ⟨sourceFrame, ⟨sourceEntry, headAt⟩, sourcePos.2.1, image, targetPC, ?_⟩⟩
     · exact context.symm ▸ entryLabel.symm ▸ entryEq.symm ▸ final
     · exact context.symm ▸ coverage
     · exact sourceFrame.symm ▸ entryLabel.symm ▸ entryEq.symm ▸
         SlotsRead.declared outgoing declaration head.params slotTypes
     · exact sourcePos.2.2.2.1.symm ▸ (callersArrived.trans callersEnd).symm ▸ savedStack
+    · intro block found
+      cases Option.some.inj (headAt.symm.trans found)
+      have within := EntryRenames.headWithin entryCertificate srcFound srcEntry unique
+      exact BindingRoute.atHead (sourceFrame.symm ▸ srcFound) sourcePos.2.1 (entryLabel.symm ▸ within)
   have reflects : CallPrologue source ssa callee srcDest args checks witness continuation p entered := by
     unfold CallPrologue
     dsimp only

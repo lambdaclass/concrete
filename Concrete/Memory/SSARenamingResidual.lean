@@ -9,114 +9,19 @@ import ConcreteSpec.Proofs.Scalar
 -- ownership to PromotionWF, checked owner-carrying edges, and intra-block
 -- coalescing for linear moves before admitting non-Copy virtual roots.
 --
--- Step 6 obligations
--- Preserve the active InstructionPoint, register correspondence and CallStack
--- together at each checked boundary. Non-Copy registers are local temporaries:
--- decoded move operands consume loads and materialized parameters. Establish
--- boundary vacancy after each operand batch and each parameter transfer.
--- StoredLoadInterval.coverageAfterOperands and ParamsRename.noncopyRegisterVacant
--- give the local move facts. EntryRenames.declared and EdgeRenames.declared
--- establish the source declaration for every binding in the entry environment.
--- Memory.definitelyBound_reached realizes typed analysis facts at the
--- reached cursor. EdgeRenames.jumpNormal and EdgeRenames.jumpExhausted
--- use it to run both slot transfers or reproduce the physical refusal.
--- EdgeRenames.jumpHosted also matches the hosted resource observation.
--- StoredInstRenaming.enterParameterizedCall runs the decoded operands,
--- saves the checked continuation and executes the callee prologue through
--- its retained head or physical refusal. The hosted path lemmas
--- normalOutcomes_hosted and exhaustedInterval_hosted commit these steps.
--- Supply the running flag and rank when composing the simulation.
--- TermRenames.branchHosted replays the checked test, selects the receiving
--- edge, and uses the checked glue interval for both parameter outcomes.
--- TermRenames.valueReturn replays the operand, transports source residency
--- to the post-read state and constructs CallStack.targetCleanup. The ordered
--- physical projection and target register vacancy justify the two releases.
--- CallStack.resumeAfterCleanup restores the checked caller and value
--- destination. Compose the saved-caller position with the ranked relation.
--- Use buildSSA_renaming, from checkRenaming_sound, for CheckedProgramRenaming,
--- EntryRenames and StaticFacts. Combine buildSSA_simStatic with the source
--- handoff in the ports of ProgRel.liftStep and ssaRenaming_refines.
--- Retire destructureRefines, residualRefines and edgeRefines once the general
--- refinement theorem discharges their registered fixture obligations.
--- SegmentPoint.initial establishes the checked cursor after the hosted
--- entry prologue. SegmentPoint.skipVirtualBegin and skipVirtualEnd
--- advance that cursor with strictly decreasing sourceSegmentRank.
--- Establish InstructionPoint at callee entry and preserve it across every
--- instruction, edge, call and return. StoredInstRenaming.transfer
--- handles bind and assign. Use the checked `EntryRenames memory ssa fn witness`
--- at entry and the checked `TermRenames memory fn source graph witness before suffix ending target`
--- at segment exit. Its `EdgeRenames.route` supplies the stored glue block, both slot
--- transfers, and the retained successor's entry environment for the edge simulation.
--- Use the branch and value-return cases of `TermRenames` for `ReadChecked memory fn read`
--- and `EdgeRenames.route` for `∀ read ∈ source.arguments, ReadChecked memory fn read.2`.
--- For copies and moves, these give PlaceChecked for OperandLoadRun.cons.
--- At a reached, running source point with fetched instruction inst and
--- `source.instructionTrap p inst = none`, instructionOutcome_of_safe derives
--- `∃ next exhausting, source.InstructionStep p next false inst exhausting`.
--- Use transfer_steppable_of_safe where the bind or assign lemmas require
--- `∃ next, source.InstructionStep p next false inst false`. Use
--- operation_steppable_of_safe for the progress implication consumed by
--- ResidualAddEntry.ofOperandAgreement. For other instructions that cannot
--- exhaust, rule out the exhausting outcome from the instruction's
--- semantics. The call prologue exposes exhaustion at its physical transfer.
--- When building `OperandLoadRun.cons`, obtain the successful source read
--- `source.readValue (language := sliceLanguage slice) p
---   (mode.toMemoryRead ⟨place, .materialized⟩) = some (value, read)`
--- at the operand's source state p by decomposing the instruction's operand
--- evaluation. The segment check supplies the materialized source place fact
--- through ReadChecked and PlaceChecked in InstructionEvidence:
--- `∃ rootTy, source.rootType p.frame place.root = some rootTy ∧
---   source.classAt p.frame place.root = some .materialized`.
--- Use it for OperandLoadRun.cons, transporting the function index along
--- InstructionPoint.frame. InstructionChecked supplies the root declaration
--- and storage class for InstructionPoint.begins and InstructionPoint.ends.
--- It also supplies call destination classification and
--- `∃ signature, AList.lookup source.signatures callee = some signature ∧
---   signature.result = some dst.1` when a result is retained.
--- At return, use the saved caller destination correspondence from the call
--- to relate `Memory.ParamOutcome caller.destination.toList values restored next exhausting`
--- on the two restored caller states and reestablish InstructionPoint there,
--- using the empty destination list only for returns with no operands.
--- Use returnDestinationTypes_of_safe at a reached, running return with a
--- saved caller. Its type equality excludes a nonempty operand list when
--- caller.destination = none before applying the return simulation.
--- Take SegmentRenames and TermRenames from the checked block of
--- ProgramRenaming.renamingOf and use CheckedRenaming.instruction to obtain
--- InstructionEvidence at the fetched source instruction.
--- The ordinary cases carry StoredInstRenaming and its freshness; use
--- checkedParts, operationParts and callParts to obtain
--- StoredLoadPrefix at the checked target indices. The split case carries
--- InstRenames.ResidualAdd and StoredLoadPrefix at the checked target index
--- from that evidence. Use the indexed renaming directly with
--- ResidualAddEntry.ofOperandAgreement.
--- ResidualAdd.commitSplit matches the trap or replays the receiving batch
--- and any leading materialized assignment through the next instruction point.
--- Carry the restored point and register vacancy into the ranked segment
--- relation, and use the segment's ending cursor to start the terminator.
--- Complete BuildsSSA (language := sliceLanguage slice) memory ssa by passing
--- BehaviorRefinement (Memory.Execution (language := sliceLanguage slice))
---   (SSA.Execution (language := sliceLanguage slice))
---   (Memory.Execution (language := sliceLanguage slice)).result
---   (SSA.Execution (language := sliceLanguage slice)).result memory ssa
--- to (buildSSA_static built).buildsSSAWith.
--- Supply ProgRel.step with each actual target tick at its checked phase.
--- SegmentPoint consumes erased instructions and carries the checked suffix.
--- TransferCursor and CheckedAddSchedule decide their actual target ticks.
--- OperandLoadRun.schedule decides actual ticks within operand prefixes.
--- ResidualLoaded.commitHosted matches the actual guard and continuation.
--- SegmentPoint.safeControl establishes the complete forward edge interval.
--- Reflect the target's choices at physical glue and call parameter batches.
--- Preserve the checked continuation in the suspended caller and consume it
--- after SegmentPoint.returnForward restores the caller's execution state.
--- Supply ProgRel.finish with result agreement for every pending phase.
--- SegmentPoint.finishTerminator covers checked terminators. The hosted
--- trap proofs cover the source operation and the selected overflow block.
--- Supply ProgRel.progress from ProgramSafe and the same phase witnesses.
--- Use runningTrace_agree and resultTrace_agree for the two trace obligations.
+-- Step 6 composes the checked producer witness from buildSSA_renaming
+-- with the source handoff and target formation from buildSSA_simStatic.
+-- ssaRenaming_refines proves the behavior part of BuildsSSA from those
+-- inputs. BehaviorRefinement supplies ProgramSafe for reached source progress.
+-- BindingRoute retains the checked source bindings through a segment.
+-- IntegerState.reached supplies the operand widths at the residual guard.
+-- The actual target outcomes determine the edge and call parameter placements.
+-- CheckedContinuation retains the suspended caller's suffix and its binding
+-- facts until the return restores the caller and writes the destination.
+-- ProgRel.ofPlans composes the operand, transfer, control, and result phases.
+-- ProgRel.liftStep uses the ranks of the checked target schedule and source
+-- erasures. The registered fixture successes use the same general theorem.
 --
--- Step 6b uses the completed local simulation and
--- `ProgramSafe (Memory.Execution (language := sliceLanguage slice)) memory`
--- to discharge the reached-source progress and return typing obligations above.
 -- For R-0747, compose LowersMemory with BuildsSSA. Use
 -- Memory.matchingResult_result to turn `memory.MatchingResult q observation`
 -- into `(Memory.Execution (language := sliceLanguage slice)).result memory q observation`.

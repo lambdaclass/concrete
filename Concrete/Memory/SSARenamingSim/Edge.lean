@@ -1,3 +1,4 @@
+import Concrete.Memory.SSARenamingSim.BindingCoverage
 import Concrete.Memory.DefinitelyBound
 import Concrete.Memory.RunLemmas
 import Concrete.Memory.SSARenamingSim.OperandSchedule
@@ -138,7 +139,7 @@ theorem ParamsRename.noncopyRegisterVacant {slice : Slice} {profile : Profile}
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
-private theorem InstructionBacking.writeRegisterParams
+theorem InstructionBacking.writeRegisterParams
     {source target : Memory lang profile} {base p q}
     {params : List (Sigma (SSAValue language.operands.Ty))}
     {values : List language.operands.Val}
@@ -839,6 +840,7 @@ structure EdgeDestination {slice : Slice} {profile : Profile}
   sourceCallers : next.callers = p.callers
   targetCallers : targetNext.callers = q.callers
   declared : RhoDeclared source fn (witness.entryRho next.block)
+  bindings : ∀ block, source.blockAt next = some block → BindingRoute source next block (witness.entryRho next.block)
 
 private def GlueReplay
     {slice : Slice} {profile : Profile}
@@ -1031,6 +1033,24 @@ private theorem incomingSlot_bound {slice : Slice} {graph : EarlyMemGraph slice}
       List.any_eq_true.mpr ⟨_, projected, by simp [same]⟩
     simp only [shadow, Bool.not_true, Bool.false_eq_true] at unshadowed
 
+private theorem retainedEdgeBindings {slice : Slice} {profile : Profile} {source : EarlyMem slice profile} {next : MemoryRegisters (sliceLanguage slice) profile}
+    {sourceGraph header headSlots headParams label}
+    {witness : RenamingWitness EarlyTy (sliceLoweringLanguage slice).literal}
+    (graphAt : source.graphAt next.frame = some sourceGraph)
+    (found : source.blockAt next = some header) (pc : next.instruction = 0) (block : next.block = label)
+    (entry : witness.entryRho label = Register.envFromSlots headSlots headParams)
+    (types : headSlots.map Prod.snd = headParams.map Sigma.fst)
+    (needed : headSlots = incomingSlots sourceGraph header)
+    (unique : VirtualParamDestinations header.params) :
+    ∀ other, source.blockAt next = some other → BindingRoute source next other (witness.entryRho next.block) := by
+  intro other actual
+  cases Option.some.inj (found.symm.trans actual)
+  have within : RhoWithin (language := sliceLanguage slice) (lang := sliceLoweringLanguage slice)
+      (Register.envFromSlots headSlots headParams)
+        (Memory.pointBindings (language := sliceLanguage slice) sourceGraph header 0) :=
+    slotsWithin types (fun slot member => incomingSlot_bound unique (needed ▸ member))
+  exact BindingRoute.atHead graphAt pc (block.symm ▸ entry.symm ▸ within)
+
 theorem ParamsRename.transferTypes {slice : Slice} {before params args after dests values}
     (rename : ParamsRename (slice := slice) before params args after dests values) :
     values.map Sigma.fst = dests.map Sigma.fst := by
@@ -1207,7 +1227,9 @@ theorem GlueReplay.reflectTransfer
     exact ⟨targetNext, forwarded, only, sourcePos.1.symm ▸ retainedPoint, retainedCoverage,
       ⟨frameEq, ⟨header, sourceFetch⟩, sourcePos.2.1,
         sourcePos.1.symm ▸ (mapped.trans (congrArg some targetBlock.symm)), targetPC, savedStack,
-        targetCallers.trans exitCallers, sourcePos.1.symm ▸ entry.symm ▸ targetDeclared⟩⟩
+        targetCallers.trans exitCallers, sourcePos.1.symm ▸ entry.symm ▸ targetDeclared,
+        retainedEdgeBindings (sourceFrame.symm ▸ sourceFound) sourceFetch sourcePos.2.1 sourcePos.1
+          entry headTypes needed unique⟩⟩
 
   refine ⟨arrived, loaded, loads.length, entered, schedule, ?_⟩
   cases dests with
@@ -1424,7 +1446,9 @@ private theorem GlueReplay.normal
     have declared := SlotsRead.declared onward finalDeclarations head.params headTypes
     exact ⟨frameEq, ⟨header, sourceFetch⟩, sourcePos.2.1,
       sourcePos.1.symm ▸ (mapped.trans (congrArg some targetBlock.symm)), targetPC, saved,
-      targetCallers.trans exitCallers, sourcePos.1.symm ▸ entry.symm ▸ declared⟩
+      targetCallers.trans exitCallers, sourcePos.1.symm ▸ entry.symm ▸ declared,
+      retainedEdgeBindings (sourceFrame.symm ▸ sourceFound) sourceFetch sourcePos.2.1 sourcePos.1
+        entry headTypes needed unique⟩
 
 private theorem GlueReplay.exhausted
     {slice : Slice} {profile : Profile}
@@ -1815,7 +1839,7 @@ theorem TermRenames.branchHostedPositioned
       fun impossible => Bool.noConfusion impossible⟩
     exact ⟨destination.sourceFrame.trans srcFrame, destination.sourceHead, destination.sourcePC,
       destination.image, destination.targetPC, destination.sourceCallers.trans srcCallers,
-      destination.targetCallers.trans targetCallers, destination.declared⟩
+      destination.targetCallers.trans targetCallers, destination.declared, destination.bindings⟩
   | true =>
     rw [mode] at raw
     obtain ⟨_, failed, outcome⟩ := raw

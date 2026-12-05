@@ -42,7 +42,9 @@ theorem EdgeDestination.segmentPoint
         (frame.symm ▸ declarations)
   have mapped : (program.witnessOf next.frame).blockMap next.block = some targetNext.block :=
     (congrArg (fun fn => (program.witnessOf fn).blockMap next.block) frame).trans destination.image
-  exact SegmentPoint.atHead found destination.sourcePC destination.targetPC mapped shape
+  have env := congrArg (fun fn => (program.witnessOf fn).entryRho next.block) frame.symm
+  exact SegmentPoint.atHead found destination.sourcePC destination.targetPC mapped
+    (Eq.mp (congrArg (BindingRoute source next header) env) (destination.bindings header found)) shape
 
 /-- A whole source control step matches a checked target interval. A
 successful edge resumes at the retained head; failed physical reservation
@@ -462,6 +464,7 @@ theorem CallHead.segmentPoint
   have image := (congrArg (fun fn => (program.witnessOf fn).blockMap p.block) head.sourceFrame).trans head.targetImage
   have rho := congrArg (fun fn => (program.witnessOf fn).entryRho p.block) head.sourceFrame
   exact SegmentPoint.atHead found head.sourcePC head.targetPC image
+    (rho.symm ▸ head.bindings block found)
     (Eq.mp (congrArg (fun env => StackedInstructionPoint source ssa (continuation := continuation) env p q) rho.symm) stacked)
 
 /-- Enter a checked call and save the exact suffix from the calling
