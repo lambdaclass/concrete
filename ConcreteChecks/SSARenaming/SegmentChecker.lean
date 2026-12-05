@@ -42,7 +42,7 @@ private def zeroFuelSegment : Option (Except CheckFailure Unit) := do
       ⟨[], .nil⟩).run' 0).map (fun _ => ())
   (setup.run' 50000).toOption
 
--- The metered segment checker charges the block boundary before reading its witness index.
+-- Zero fuel refuses at the segment boundary site.
 example : zeroFuelSegment =
     some (.error ⟨⟨``Concrete.Validation.Checker.tick, 1⟩, ⟨mainFn, ⟨0⟩, .boundary 0⟩⟩) := by
   kernel_rfl
