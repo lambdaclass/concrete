@@ -86,39 +86,6 @@ theorem registerType_at {ssa : SSA lang profile} {fn locals graph}
   rw [AList.lookup_map, found]
   rfl
 
-open ReferenceSSA ReferenceSSA.Register in
-theorem buildSSA_destructureRenaming {slice : Slice}
-    {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}
-    (built : buildSSA memory = .ok ssa)
-    {fn locals graph} (source : AList.lookup memory.functions fn = some (locals, graph))
-    {block : EarlyMemBlock slice} (member : block ∈ graph.blocks.toList)
-    {idx origin ty} {place : MemoryPlace EarlyTy ty} {fields}
-    (fetched : block.body[idx]? = some ⟨origin, .destructure place fields⟩) :
-    StoredInstRenaming memory ssa fn block.id idx ⟨origin, .destructure place fields⟩ := by
-  have graphAt : memory.graphAt fn = some graph := congrArg (Option.map Prod.snd) source
-  cases (buildSSA_instruction built graphAt member fetched).2 with
-  | ordinary stored => exact stored
-  | residual rename _ =>
-    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
-    cases impossible
-
-open ReferenceSSA ReferenceSSA.Register in
-theorem buildSSA_checkedRenaming {slice : Slice}
-    {memory : EarlyMem slice profile} {ssa : EarlySSA slice profile}
-    (built : buildSSA memory = .ok ssa)
-    {fn locals graph} (source : AList.lookup memory.functions fn = some (locals, graph))
-    {block : EarlyMemBlock slice} (member : block ∈ graph.blocks.toList)
-    {idx origin t} {dst : MemoryPlace EarlyTy ((EarlyLowering slice).intTy t)}
-    {flag : MemoryPlace EarlyTy (EarlyLowering slice).bool} {lhs rhs}
-    (fetched : block.body[idx]? = some ⟨origin, .addWithOverflow t dst flag lhs rhs⟩)
-    : StoredInstRenaming memory ssa fn block.id idx ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ := by
-  have graphAt : memory.graphAt fn = some graph := congrArg (Option.map Prod.snd) source
-  cases (buildSSA_instruction built graphAt member fetched).2 with
-  | ordinary stored => exact stored
-  | residual rename _ =>
-    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
-    cases impossible
-
 /-- Placement and writes consult frame metadata but do not consult CFG bodies
 or the program counter. -/
 structure PlacementMetadata (source target : Memory lang profile)
@@ -249,29 +216,6 @@ private theorem PlacementMetadata.ownerView {m s : Memory lang profile}
   unfold Memory.ownerView
   rw [h.mutable _ _ tracked]
   rfl
-
-theorem PlacementMetadata.readValue {m s : Memory lang profile}
-    (h : PlacementMetadata m s scope) (q : MemoryRegisters language profile) (block pc)
-    {ty : language.operands.Ty} (read : MemoryRead _ lang.literal ty)
-    (tracked : match read with | .literal _ => True | .copy p | .move p => scope q.frame p.logical.root) :
-    (m.readValue q read).map (fun (v, next) => (v, atPoint next block pc)) =
-      s.readValue (atPoint q block pc) read := by
-  cases read with
-  | literal lit =>
-    rw [Memory.readLiteral_eq, Memory.readLiteral_eq, Option.map_map]
-    rfl
-  | copy place =>
-    simp only [Memory.readValue]
-    rw [h.ownerView q block pc _ _ _ tracked, h.loadValue q block pc place _ tracked]
-    split
-    · rfl
-    · cases s.loadValue (atPoint q block pc) place <;> rfl
-  | move place =>
-    simp only [Memory.readValue]
-    rw [h.ownerView q block pc _ _ _ tracked, h.loadValue q block pc place _ tracked]
-    cases Own.move (s.ownerView (atPoint q block pc) place.logical.root ty .owned).1
-        (s.ownerView (atPoint q block pc) place.logical.root ty .owned).2 <;>
-      cases s.loadValue (atPoint q block pc) place <;> first | rfl | split <;> rfl
 
 private theorem PlacementMetadata.authorizeWrite {m s : Memory lang profile}
     (h : PlacementMetadata m s scope) (q : (MemoryRegisters language profile)) (block pc)
@@ -615,18 +559,6 @@ theorem MaterializedState.writes (h : MaterializedState p q place.root)
     · exact .inr ⟨range, runs, (after.rangeAt metadata).symm ▸ found, encode, nonempty,
         fun offset bytes member => after.bytes ▸ stored offset bytes member⟩
 
-theorem PlacementMetadata.begins {m s : Memory lang profile} (h : PlacementMetadata m s scope)
-    {q n : (MemoryRegisters language profile)} {root ceiling} (tick : m.Begins q root n ceiling) (block pc)
-    (tracked : scope q.frame root) :
-    s.Begins (atPoint q block pc) root (atPoint n block pc) ceiling := by
-  obtain ⟨fresh, ⟨cls, rfl⟩ | ⟨cls, layout, found, zero | alloc⟩⟩ := tick
-  · exact ⟨fresh, .inl ⟨(h.classes _ _ tracked).symm ▸ cls, rfl⟩⟩
-  · obtain ⟨size, rfl⟩ := zero
-    exact ⟨fresh, .inr ⟨(h.classes _ _ tracked).symm ▸ cls, layout, (h.layoutAt _ _).symm ▸ found, .inl ⟨size, rfl⟩⟩⟩
-  · obtain ⟨size, space, base, id, bytes, placed, rfl⟩ := alloc
-    exact ⟨fresh, .inr ⟨(h.classes _ _ tracked).symm ▸ cls, layout, (h.layoutAt _ _).symm ▸ found,
-      .inr ⟨size, space, base, id, bytes, placed, rfl⟩⟩⟩
-
 theorem PlacementMetadata.symm {m s : Memory lang profile} (h : PlacementMetadata m s scope) :
     PlacementMetadata s m scope :=
   ⟨fun fn root tracked => (h.types fn root tracked).symm,
@@ -648,42 +580,6 @@ private theorem PlacementMetadata.freshLayoutsFrom {m s : Memory lang profile}
   | cons root rest ih =>
     have tail := fun live => ih live (fun root member => tracked root (.tail _ member))
     simp only [Memory.freshLayoutsFrom, h.classes _ _ (tracked root (.head _)), h.layoutAt, tail]
-
-theorem PlacementMetadata.fits {m s : Memory lang profile} (h : PlacementMetadata m s scope)
-    (q : (MemoryRegisters language profile)) (block pc) (params : List (Sigma (MemoryPlace language.operands.Ty)))
-    (tracked : ∀ p ∈ params, scope q.frame p.2.logical.root) :
-    m.ParamSpaceFits params q ↔ s.ParamSpaceFits params (atPoint q block pc) := by
-  unfold Memory.ParamSpaceFits Memory.freshLayouts
-  rw [h.freshLayoutsFrom _ _ _ (fun root member => by
-    obtain ⟨param, inParams, eq⟩ := List.mem_map.mp member
-    exact eq ▸ tracked param inParams)]
-  rfl
-
-theorem PlacementMetadata.writeParams {m s : Memory lang profile} (h : PlacementMetadata m s scope)
-    {params values} {q n : (MemoryRegisters language profile)} {mode ceiling} (tick : m.WriteParams params values q n mode ceiling)
-    (block pc) (tracked : ∀ p ∈ params, scope q.frame p.2.logical.root) :
-    s.WriteParams params values (atPoint q block pc) (atPoint n block pc) mode ceiling := by
-  induction tick with
-  | nil => exact .nil _
-  | @cons ty p params value values start opened saved n mode ceiling beginTick writeTick _ ih =>
-    have trackHead := tracked ⟨ty, p⟩ (.head _)
-    have frameOpen : opened.frame = start.frame := by
-      split at beginTick
-      · cases beginTick
-        rfl
-      · exact (beginsPoint beginTick).2.2.1
-    have frameSaved := (writesPoint writeTick).2.2.1.trans frameOpen
-    refine .cons ?_ (h.writes writeTick block pc (frameOpen.symm ▸ trackHead))
-      (ih fun param member => frameSaved.symm ▸ tracked param (.tail _ member))
-    change (if start.live.contains p.logical.root then atPoint opened block pc = atPoint start block pc
-      else s.Begins (atPoint start block pc) p.logical.root (atPoint opened block pc) ceiling)
-    by_cases live : start.live.contains p.logical.root = true
-    · simp only [live, ite_true] at beginTick ⊢
-      exact congrArg (fun q => atPoint q block pc) beginTick
-    · simp only [live] at beginTick ⊢
-      exact h.begins beginTick block pc trackHead
-  | exhausted absent =>
-    exact .exhausted (fun fit => absent ((h.fits _ block pc _ tracked).mpr fit))
 
 private theorem PlacementMetadata.resident {m s : Memory lang profile} (h : PlacementMetadata m s scope)
     (q : (MemoryRegisters language profile)) (block pc) (root : PlaceId) (range : Hybrid.Range) :
@@ -714,24 +610,6 @@ private theorem PlacementMetadata.ceiling {m s : Memory lang profile} (h : Place
   rw [h.freshLayoutsFrom _ _ _ tracked]
   rfl
 
-theorem PlacementMetadata.paramOutcome {m s : Memory lang profile} (h : PlacementMetadata m s scope)
-    {params values} {q n : (MemoryRegisters language profile)} {mode} (tick : m.ParamOutcome params values q n mode)
-    (block pc) (tracked : ∀ p ∈ params, scope q.frame p.2.logical.root) :
-    s.ParamOutcome params values (atPoint q block pc) (atPoint n block pc) mode := by
-  cases mode
-  · exact h.writeParams tick block pc tracked
-  · obtain ⟨failed, ⟨fits, next, path⟩, unavailable⟩ := tick
-    refine ⟨h.writeParams failed block pc tracked, ⟨?_, atPoint next block pc, ?_⟩,
-      fun existsSpace => unavailable ((h.fits _ block pc _ tracked).mpr existsSpace)⟩
-    · rw [← h.ceiling _ _ _ _ (fun root member => by
-        obtain ⟨param, inParams, eq⟩ := List.mem_map.mp member
-        exact eq ▸ tracked param inParams)]
-      exact (h.checkpoint q block pc _).mp fits
-    · rw [← h.ceiling _ _ _ _ (fun root member => by
-        obtain ⟨param, inParams, eq⟩ := List.mem_map.mp member
-        exact eq ▸ tracked param inParams)]
-      exact h.writeParams path block pc tracked
-
 theorem writeParamsPoint {m : Memory lang profile} {q n : (MemoryRegisters language profile)} {params values mode ceiling}
     (step : m.WriteParams params values q n mode ceiling) :
     n.block = q.block ∧ n.instruction = q.instruction ∧ n.frame = q.frame ∧ n.callers = q.callers ∧
@@ -760,47 +638,9 @@ theorem paramOutcomePoint {m : Memory lang profile} {q n : (MemoryRegisters lang
   · exact writeParamsPoint tick
   · exact writeParamsPoint tick.1
 
-theorem atPoint_twice (q : (MemoryRegisters language profile)) (b b' : BlockId) (i i' : Nat) :
-    atPoint (atPoint q b i) b' i' = atPoint q b' i' := rfl
-
 theorem atPoint_self (q : (MemoryRegisters language profile)) : atPoint q q.block q.instruction = q := by
   rcases q with ⟨⟨_, _, _, _, _, _, _, _, _, _⟩, _, _, _, _, _, _⟩
   rfl
-
-theorem PlacementMetadata.begins_same {m s : Memory lang profile} (h : PlacementMetadata m s scope)
-    {q n : (MemoryRegisters language profile)} {root ceiling} (step : m.Begins q root n ceiling)
-    (tracked : scope q.frame root) :
-    s.Begins q root n ceiling := by
-  have ⟨blk, pc, _⟩ := beginsPoint step
-  have tick := h.begins step q.block q.instruction tracked
-  have same : atPoint n q.block q.instruction = n := by rw [← blk, ← pc, atPoint_self]
-  simpa only [atPoint_self, same] using tick
-
-theorem PlacementMetadata.beginExhausted_same {m s : Memory lang profile} (h : PlacementMetadata m s scope)
-    {q : (MemoryRegisters language profile)} {root} (tick : m.BeginExhausted q root)
-    (tracked : scope q.frame root) : s.BeginExhausted q root := by
-  refine ⟨?_, fun ⟨next, normal⟩ => tick.unavailable ⟨next, h.symm.begins_same normal tracked⟩⟩
-  obtain ⟨next, widened⟩ := tick.valid
-  have bound : m.transferCeiling q [root] = s.transferCeiling q [root] := by
-    simpa only [atPoint_self] using h.ceiling q q.block q.instruction [root] (by
-      intro key member
-      cases List.mem_singleton.mp member
-      exact tracked)
-  exact ⟨next, bound ▸ h.begins_same widened tracked⟩
-
-theorem PlacementMetadata.canEnd {m s : Memory lang profile} (h : PlacementMetadata m s scope)
-    (q : (MemoryRegisters language profile)) (block pc) (root : PlaceId) (tracked : scope q.frame root) :
-    m.canEnd q root = s.canEnd (atPoint q block pc) root := by
-  have load (ty : language.operands.Ty) (storage : StorageClass) :=
-    h.loadBacking q block pc (⟨⟨root, []⟩, storage⟩ : MemoryPlace _ ty) profile.memoryTarget.addressCeiling tracked
-  unfold Memory.canEnd Memory.endOwnerView
-  simp only [h.types _ _ tracked, h.classes _ _ tracked, load,
-    h.ownerView q block pc _ _ _ tracked, h.declarations]
-  rfl
-
-theorem PlacementMetadata.canEnd_same {m s : Memory lang profile} (h : PlacementMetadata m s scope)
-    (q : (MemoryRegisters language profile)) (root : PlaceId) (tracked : scope q.frame root) : m.canEnd q root = s.canEnd q root := by
-  simpa only [atPoint_self] using h.canEnd q q.block q.instruction root tracked
 
 theorem MaterializedState.begins {source target : Memory lang profile}
     {p q pNext : MemoryRegisters language profile} {root ceiling scope}

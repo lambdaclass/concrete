@@ -232,12 +232,6 @@ structure ResidualGuard (ssa : SSA lang profile) (fn : FnId) (origin : Origin) (
     (graph.blocks.toList.map Block.id).Nodup ∧
     graph.BlockGuardsAddWithOverflow block t origin sum flag lhs rhs edge next param
 
-theorem ResidualGuard.instructionAt {ssa : SSA lang profile} {fn origin t sum flag lhs rhs occ edge next param}
-    (guard : ResidualGuard ssa fn origin t sum flag lhs rhs occ edge next param) :
-    ssa.InstructionAt occ (.located origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)) := by
-  obtain ⟨locals, graph, block, idx, _, member, _, inGraph, id, slot, _, fetched, _, _, _⟩ := guard.stored
-  exact ⟨locals, graph, block, idx, guard.function.symm ▸ member, inGraph, id, slot, fetched⟩
-
 theorem ResidualGuard.guardAt {ssa : SSA lang profile} {fn origin t sum flag lhs rhs occ edge next param}
     (guard : ResidualGuard ssa fn origin t sum flag lhs rhs occ edge next param) :
     ssa.GuardAt occ t origin := by
@@ -300,20 +294,6 @@ inductive InstRenames (memory : Memory lang profile) (fn : FnId) (block : BlockI
       memory.classAt fn root = some .materialized →
       InstRenames memory fn block idx rho ⟨origin, .endLifetime root⟩
         [.located origin (.endLifetime root)] [] (updateRho rho root none)
-
-/-- Empty materialized destructuring leaves every entry environment intact. -/
-theorem InstRenames.emptyMaterializedDestructure
-    {memory : Memory lang profile} {fn block idx origin ty} {place : Place _ ty}
-    {before after entry : Rho language.operands.Ty lang.literal} {ops origins}
-    (rename : InstRenames memory fn block idx before
-      ⟨origin, .destructure ⟨place, .materialized⟩ []⟩ ops origins after) :
-    InstRenames memory fn block idx entry ⟨origin, .destructure ⟨place, .materialized⟩ []⟩
-      [.located origin (.destructure (.materialized place) [])] [] entry := by
-  cases rename with
-  | destructure read fields =>
-    cases read
-    cases fields
-    exact .destructure .materialized .nil
 
 
 def ResidualDestination (origin : Origin) {t : IntTy}
@@ -402,18 +382,6 @@ structure InstRenames.ResidualAdd {slice : Slice} (memory : Memory (sliceLowerin
   continuation : ResidualAddContinuation memory fn afterReads dst sum param edge next resume
   fresh : ReferenceSSA.Register.Env.AvoidsDefs before
     (loads ++ [.located source.origin (.addWithOverflow t (.reg sum) (.reg flag) lhs rhs)])
-
-theorem InstRenames.ResidualAdd.checkedAddPair {slice : Slice} {memory : Memory (sliceLoweringLanguage slice) profile}
-    {ssa : SSA (sliceLoweringLanguage slice) profile}
-    {fn block idx before afterReads source loads t dst sum flag lhs rhs target edge next param resume}
-    (add : InstRenames.ResidualAdd memory ssa fn block idx before afterReads source loads
-      t dst sum flag lhs rhs target edge next param resume) :
-    CheckedAddPair memory ssa ⟨fn, block, .instruction idx⟩ target := by
-  obtain ⟨_, _, _, _, _, inst, _, _, _⟩ := add.operands
-  cases source with
-  | mk origin instruction =>
-    exact ⟨add.guard.function.symm, origin, t,
-      .inl ⟨instruction, add.sourceAt, inst.isResidualPlainAdd, add.guard.guardAt⟩⟩
 
 open ReferenceSSA ReferenceSSA.Register in
 def StoredInstFresh {slice : Slice} (inst : MemoryInst (EarlyLowering slice))

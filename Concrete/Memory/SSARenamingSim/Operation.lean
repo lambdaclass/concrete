@@ -610,34 +610,4 @@ theorem StoredLoadPrefix.operationTrap {slice : Slice} {profile : Profile}
   rw [sourceOp]
   exact congrArg (fun selected => selected.bind fun t => render (some (t, origin)) source.project) trap
 
-theorem StoredInstRenaming.operationTrap {slice : Slice} {profile : Profile}
-    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
-    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx origin opcode types ty checks addresses} {dst : MemoryPlace EarlyTy ty}
-    {args : Args (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) types}
-    {op : (sliceLoweringLanguage slice).operation opcode types ty}
-    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .op dst op args checks addresses⟩)
-    (checked : SSARenamingCheck.InstructionChecked source fn (.op dst op args checks addresses))
-    (formed : ssa.WF (language := sliceLanguage slice))
-    (static : SSAStaticCheck.StaticFacts source ssa) :
-    let view := ssa.regView (language := sliceLanguage slice)
-    ∃ before targetBlock start,
-      ∀ (p q : MemoryRegisters (sliceLanguage slice) profile) sourceBlock kind,
-        source.blockAt p = some sourceBlock →
-        sourceBlock.body[p.instruction]? = some ⟨origin, .op dst op args checks addresses⟩ →
-        q.frame = fn → q.block = targetBlock → q.instruction = start →
-        p.resourceExhausted = false → q.resourceExhausted = false →
-        StackedInstructionPoint source ssa (continuation := continuation) before p q →
-        source.instructionTrap p (.op dst op args checks addresses) = some kind →
-        ∃ final, Steps (fun a b => view.StepOutcome a b false) q final ∧
-          source.terminalObservation p = view.terminalObservation final ∧
-          view.trapOrigin final = some origin := by
-  obtain ⟨before, _, _, loads, operands, dest, targetBlock, atIndex, rename, _, atOp, fresh⟩ :=
-    stored.operationParts
-  refine ⟨before, targetBlock, atIndex - loads.length, ?_⟩
-  intro p q sourceBlock kind sourceFound sourceOp frame atBlock pc sourceRunning targetRunning stacked trap
-  obtain ⟨final, steps, _, result, origin⟩ := atOp.operationTrap rename fresh checked formed static sourceFound
-    sourceOp frame atBlock pc sourceRunning targetRunning stacked trap
-  exact ⟨final, steps, result, origin⟩
-
 end Concrete.Memory.SSARenaming

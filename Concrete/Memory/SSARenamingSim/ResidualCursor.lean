@@ -423,40 +423,4 @@ theorem ResidualLoaded.commit
       instructionStep_hosted running (position.sourceRunning.trans running) found fetched step,
       position.sourceRunning.trans running, assignment, point.startPoint.continueAt successor targetNext position aligned⟩
 
-/-- At the actual residual branch, the overflow arm agrees on the hosted
-result. The non-overflow arm returns to the checked segment cursor. -/
-theorem ResidualLoaded.commitHosted
-    {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile} {program}
-    {p q loaded guard finish : MemoryRegisters (sliceLanguage slice) profile}
-    {inst before afterReads loads t dst sum flag lhs rhs label pc edge next param resume addMode branchMode}
-    (point : ResidualLoaded source ssa program (continuation := continuation) p q loaded inst before afterReads loads t dst sum flag lhs rhs
-      label pc edge next param resume)
-    (formed : ssa.WF (language := sliceLanguage slice))
-    (static : SSAStaticCheck.StaticFacts source ssa)
-    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
-    (running : p.resourceExhausted = false)
-    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
-    (loadedRunning : loaded.resourceExhausted = false)
-    (add : (ssa.regView (language := sliceLanguage slice)).StepOutcome loaded guard addMode)
-    (branch : (ssa.regView (language := sliceLanguage slice)).StepOutcome guard finish branchMode) :
-    addMode = false ∧ branchMode = false ∧
-    ((ResidualTrapAt (ssa.regView (language := sliceLanguage slice)) finish inst.origin ∧
-        source.hostedResult p = (ssa.regView (language := sliceLanguage slice)).hostedResult finish) ∨
-      ∃ successor targetNext, (Memory.Execution (language := sliceLanguage slice)).step source p successor ∧
-        successor.resourceExhausted = false ∧
-        (match dst.storage with
-          | .virtual => targetNext = finish
-          | .materialized => (ssa.regView (language := sliceLanguage slice)).StepOutcome finish targetNext false ∧
-              ∀ actual mode, (ssa.regView (language := sliceLanguage slice)).StepOutcome finish actual mode →
-                mode = false ∧ actual = targetNext) ∧
-        SegmentPoint source ssa program (continuation := continuation) successor targetNext) := by
-  obtain ⟨normalAdd, normalBranch, outcome⟩ := point.commit formed safe running reached add branch
-  refine ⟨normalAdd, normalBranch, ?_⟩
-  rcases outcome with ⟨traps, atTrap⟩ | continues
-  · have guardRunning := normalOutcome_running loadedRunning (normalAdd ▸ add)
-    have finishRunning := normalOutcome_running guardRunning (normalBranch ▸ branch)
-    obtain ⟨_, found, fetched⟩ := point.startPoint.fetched
-    exact .inl ⟨atTrap, atTrap.reflectHosted static found fetched traps running finishRunning⟩
-  · exact .inr continues
-
 end Concrete.Memory.SSARenaming

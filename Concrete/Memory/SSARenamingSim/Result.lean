@@ -440,37 +440,6 @@ theorem TermRenames.trapHosted {slice : Slice} {profile : Profile}
   exact hostedAgreement static.header.1.symm observation
     (sourceOrigin.trans (registerTrapOrigin_atExit body header pc decoded).symm)
 
-/-- The checked load interval reaches the hosted trap of an ordinary
-instruction with the same runtime source location. -/
-theorem StoredInstRenaming.operationHostedTrap {slice : Slice} {profile : Profile}
-    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
-    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx origin opcode types ty checks addresses} {dst : MemoryPlace EarlyTy ty}
-    {args : Args (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) types}
-    {op : (sliceLoweringLanguage slice).operation opcode types ty}
-    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .op dst op args checks addresses⟩)
-    (checked : InstructionChecked source fn (.op dst op args checks addresses))
-    (formed : ssa.WF (language := sliceLanguage slice))
-    (static : SSAStaticCheck.StaticFacts source ssa) :
-    let view := ssa.regView (language := sliceLanguage slice)
-    ∃ before targetBlock start,
-      ∀ (p q : MemoryRegisters (sliceLanguage slice) profile) sourceBlock kind,
-        source.blockAt p = some sourceBlock →
-        sourceBlock.body[p.instruction]? = some ⟨origin, .op dst op args checks addresses⟩ →
-        q.frame = fn → q.block = targetBlock → q.instruction = start →
-        p.resourceExhausted = false → q.resourceExhausted = false →
-        StackedInstructionPoint source ssa (continuation := continuation) before p q →
-        source.instructionTrap p (.op dst op args checks addresses) = some kind →
-        ∃ final, Steps (fun a b => view.StepOutcome a b false) q final ∧
-          source.hostedResult p = view.hostedResult final := by
-  obtain ⟨before, targetBlock, start, replay⟩ := StoredInstRenaming.operationTrap stored checked formed static
-  refine ⟨before, targetBlock, start, ?_⟩
-  intro p q block kind found fetch frame label pc sourceRunning targetRunning point trapped
-  obtain ⟨final, steps, result, targetOrigin⟩ :=
-    replay p q block kind found fetch frame label pc sourceRunning targetRunning point trapped
-  have origin := sourceTrapOrigin_atOperation (language := sliceLanguage slice) found fetch
-  exact ⟨final, steps, hostedAgreement static.header.1.symm result (origin.trans targetOrigin.symm)⟩
-
 variable {slice : Slice} {profile : Profile}
 
 private theorem instructionEffects {memory : ReferenceSSA.EarlyMem slice profile} {sd}

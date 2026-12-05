@@ -25,29 +25,6 @@ theorem viewOutcome {rv : RegView lang profile} {q n : (MemoryRegisters language
     refine ⟨body, block, fetched, metadata, ?_⟩
     cases hi : body[q.instruction]? <;> simpa only [hi] using h
 
-theorem memoryOutcome {memory : Memory lang profile} {q n : (MemoryRegisters language profile)} {mode : Bool}
-    {block : MemoryBlock lang} (found : memory.blockAt q = some block) :
-    memory.StepOutcome q n mode ↔
-      match block.body[q.instruction]? with
-      | some op => memory.InstructionStepWith q n false false op.instruction mode
-      | none => q.instruction = block.body.length ∧ memory.ControlStep q n block.ending mode := by
-  unfold Memory.StepOutcome
-  constructor
-  · rintro ⟨blk, other, step⟩
-    cases Option.some.inj (other.symm.trans found)
-    cases hi : block.body[q.instruction]? <;> simpa only [hi] using step
-  · intro step
-    refine ⟨block, found, ?_⟩
-    cases hi : block.body[q.instruction]? <;> simpa only [hi] using step
-
-theorem memoryEndOutcome {memory : Memory lang profile} {q n : (MemoryRegisters language profile)} {mode : Bool}
-    {block : MemoryBlock lang} (found : memory.blockAt q = some block)
-    (pc : block.body[q.instruction]? = none) :
-    memory.StepOutcome q n mode ↔
-      q.instruction = block.body.length ∧ memory.ControlStep q n block.ending mode := by
-  apply (memoryOutcome found).trans
-  rw [pc]
-
 def operandValue (target : Memory lang profile) (base : Nat) (q : MemoryRegisters language profile)
     {ty : language.operands.Ty} : SSARead _ lang.literal ty → Option language.operands.Val
   | .literal value => language.literal ty value.encoding
@@ -439,34 +416,6 @@ private theorem ParameterRenames.outcome {source target : Memory lang profile}
       exact writesSource
     · exact fun fit => cannotFit ((state.space rename (fun _ h => h) (fun _ h => h) _ _ rel).mp fit)
 
-/-- Local backward simulation for destructure, with the field values and
-the source write sequence derived in binding order. -/
-theorem destructure_step {source target : Memory lang profile} {p q q' : MemoryRegisters language profile}
-    {ty : language.operands.Ty} {src : MemoryPlace _ ty} {aggregate : SSAAggregate _ ty}
-    {fn block idx origin fields bindings} {before after : Rho language.operands.Ty lang.literal}
-    {base : Nat} {exhausting : Bool} {related : MemoryRegisters language profile → MemoryRegisters language profile → Prop}
-    (rename : InstRenames source fn block idx before ⟨origin, .destructure src fields⟩
-      [.located origin (.destructure aggregate bindings)] [] after)
-    (declarations : source.declarations = target.declarations)
-    (readState : AggregateState source target base p q related src aggregate)
-    (writeState : ParameterState source target base related (fields.map Prod.snd) (bindings.map Prod.snd))
-    (advance : ∀ p q, related p q → related p.advance q.advance)
-    (step : target.InstructionStepWith q q' false true
-      (decodeInst base (.destructure aggregate bindings)) exhausting) :
-    ∃ p', source.InstructionStep p p' false (.destructure src fields) exhausting ∧ related p' q' := by
-  cases rename with
-  | destructure rename destinations =>
-    obtain ⟨value, qt, values, qs, hread, hfields, hvalues, hwrites, rfl⟩ := step
-    have read : target.readValue q (aggregateRead (aggregatePlace base aggregate)) = some (value, qt) := hread
-    obtain ⟨pt, hread', hrel⟩ := rename.eval readState read
-    obtain ⟨ps, hwrites', hrel'⟩ := destinations.parameters.outcome writeState hrel
-      (by simpa only [List.map_map, Function.comp_def, decodeParameter] using hwrites)
-    refine ⟨ps.advance, ⟨value, pt, values, ps, hread', ?_, ?_, hwrites', rfl⟩, advance _ _ hrel'⟩
-    · rw [declarations, destinations.fields]
-      simpa only [List.map_map, Function.comp_def] using hfields
-    · rw [destinations.values]
-      simpa only [List.mapM_map, Function.comp_def] using hvalues
-
 /-- Slice execution has no field projection, so a nonempty destructure
 cannot extract the values required by its instruction step. -/
 theorem slice_destructure_no_step {slice : Slice} {profile : Profile}
@@ -480,30 +429,6 @@ theorem slice_destructure_no_step {slice : Slice} {profile : Profile}
   · rintro ⟨value, _, fields, _, _, _, extracted, _, _⟩
     change (none : Option (List EarlyValue)) = some fields at extracted
     cases extracted
-
-/-- A running, reachable state that fetches a nonempty slice destructure is
-stuck. It therefore rules out the safe-source premise of behavior refinement. -/
-theorem slice_destructure_stuck {slice : Slice} {profile : Profile}
-    {memory : Memory (sliceLoweringLanguage slice) profile}
-    {q : MemoryRegisters (sliceLanguage slice) profile} {ty : EarlyTy}
-    {src : MemoryPlace EarlyTy ty} {bindings : List (FieldId × Sigma (MemoryPlace EarlyTy))}
-    {block : MemoryBlock (sliceLoweringLanguage slice)} {origin : Origin}
-    (reached : (Memory.Execution (language := sliceLanguage slice)).finite memory q)
-    (running : q.resourceExhausted = false) (blockAt : memory.blockAt q = some block)
-    (fetched : block.body[q.instruction]? = some ⟨origin, .destructure src bindings⟩)
-    (nonempty : bindings ≠ []) :
-    (Memory.Execution (language := sliceLanguage slice)).stuck memory q := by
-  refine ⟨reached, ?_, ?_⟩
-  · intro next step
-    obtain ⟨_, _, outcome⟩ := (Memory.execution_step_iff.mp step).exists_outcome
-    exact slice_destructure_no_step nonempty (outcome.instructionAt blockAt fetched)
-  · intro o observed
-    have absent : memory.terminalObservation q = none := by
-      unfold Memory.terminalObservation
-      rw [running]
-      simp only [Bool.false_eq_true, ite_false, blockAt, bind, Option.bind, fetched, Memory.instructionTrap]
-    have result := Memory.execution_result_iff.mp observed
-    simp [Memory.hostedResult, absent] at result
 
 /-- A safe running source instruction with no trap has an instruction
 outcome. Its resource mode is determined by the execution. -/
@@ -531,35 +456,6 @@ theorem instructionOutcome_of_safe {memory : Memory lang profile}
   obtain ⟨_, mode, outcome⟩ := (Memory.execution_step_iff.mp step).exists_outcome
   have executed := outcome.instructionAt found fetched
   exact ⟨_, mode, executed⟩
-
-/-- A non-hosted return in a safe execution must satisfy the return
-signature of its saved continuation. In particular a discarded destination
-admits only an empty operand list. -/
-theorem returnDestinationTypes_of_safe {memory : Memory lang profile}
-    {p : MemoryRegisters language profile} {block : MemoryBlock lang} {operand caller rest}
-    (safe : ProgramSafe (Memory.Execution (language := language)) memory)
-    (reached : (Memory.Execution (language := language)).finite memory p)
-    (running : p.resourceExhausted = false)
-    (found : memory.blockAt p = some block)
-    (pc : p.instruction = block.body.length)
-    (ending : block.ending = .ret operand)
-    (callers : p.callers = caller :: rest) :
-    operand.toList.map Sigma.fst = caller.destination.toList.map Sigma.fst := by
-  have absent := Memory.terminalObservation_of_nonEntry_ret running found pc ending callers
-  have progresses : ∃ next, (Memory.Execution (language := language)).step memory p next := by
-    by_cases existsStep : ∃ next, (Memory.Execution (language := language)).step memory p next
-    · exact existsStep
-    · refine (safe p ⟨reached, fun next step => existsStep ⟨next, step⟩, ?_⟩).elim
-      intro obs result
-      have impossible := Memory.execution_result_iff.mp result
-      simp [Memory.hostedResult, absent] at impossible
-  obtain ⟨next, step⟩ := progresses
-  obtain ⟨_, _, outcome⟩ := (Memory.execution_step_iff.mp step).exists_outcome
-  have returned := outcome.terminatorAt found (List.getElem?_eq_none (Nat.le_of_eq pc.symm))
-  rw [ending] at returned
-  obtain ⟨saved, tail, _, _, _, savedCallers, _, _, types, _⟩ := returned
-  obtain ⟨rfl, rfl⟩ := List.cons.inj (savedCallers.symm.trans callers)
-  exact types
 
 /-- At a safe source checked add, both existing destinations have a
 successful source write. The checked add itself has no terminal trap or
@@ -591,40 +487,6 @@ theorem sourceBlockStored {memory : Memory lang profile} {p : MemoryRegisters la
     simp only [row, Option.map_some, bind, Option.bind] at found
     exact ⟨locals, graph, rfl, by simpa using Array.mem_of_find?_eq_some found,
       eq_of_beq (Array.find?_some (p := fun b : MemoryBlock lang => b.id == p.block) found)⟩
-
-open ReferenceSSA in
-theorem buildSSA_checkedAt {slice : Slice}
-    {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
-    (built : buildSSA source = .ok ssa) {p : MemoryRegisters (sliceLanguage slice) profile}
-    {block : EarlyMemBlock slice} {origin t dst flag lhs rhs}
-    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
-    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
-    (running : p.resourceExhausted = false)
-    (found : source.blockAt p = some block)
-    (fetched : block.body[p.instruction]? = some ⟨origin, .addWithOverflow t dst flag lhs rhs⟩) :
-    StoredInstRenaming source ssa p.frame p.block p.instruction ⟨origin, .addWithOverflow t dst flag lhs rhs⟩ ∧
-      ∃ next, source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs) := by
-  obtain ⟨_, _, lookup, inGraph, id⟩ := sourceBlockStored found
-  obtain ⟨next, ticks⟩ := addWithOverflow_steppable_of_safe safe reached running found fetched
-  exact ⟨id ▸ buildSSA_checkedRenaming built lookup inGraph fetched, next, ticks⟩
-
-open ReferenceSSA in
-theorem buildSSA_destructureAt {slice : Slice}
-    {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
-    (built : buildSSA source = .ok ssa) {p : MemoryRegisters (sliceLanguage slice) profile}
-    {block : EarlyMemBlock slice} {origin ty} {place : MemoryPlace EarlyTy ty} {fields}
-    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
-    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
-    (running : p.resourceExhausted = false)
-    (found : source.blockAt p = some block)
-    (fetched : block.body[p.instruction]? = some ⟨origin, .destructure place fields⟩) :
-    fields = [] ∧
-      StoredInstRenaming source ssa p.frame p.block p.instruction ⟨origin, .destructure place fields⟩ := by
-  obtain ⟨_, _, lookup, inGraph, id⟩ := sourceBlockStored found
-  refine ⟨?_, id ▸ buildSSA_destructureRenaming built lookup inGraph fetched⟩
-  cases fields with
-  | nil => rfl
-  | cons _ _ => exact (safe p (slice_destructure_stuck reached running found fetched (by simp))).elim
 
 /-- A live destination or a virtual definition requires no fresh byte reservation.
 For materialized destinations, source lifetime checking and shared backing provide liveness. -/
@@ -1414,15 +1276,6 @@ theorem InstructionPoint.virtualOperand {source target : Memory lang profile}
     operandValue target base q operand = some v :=
   point.virtual.operand rename skipped evaluated
 
-theorem InstructionPoint.virtualOperandState {source target : Memory lang profile}
-    {base p q site ty read ops operand rho after v next}
-    (point : InstructionPoint source target base rho p q)
-    (rename : ReadRenames (language := language) site rho (ty := ty) read ops operand after)
-    (skipped : ops = [])
-    (evaluated : source.readValue p read = some (v, next)) :
-    OperandState source target base p q read operand :=
-  OperandState.of_readValue evaluated (point.virtualOperand rename skipped evaluated)
-
 theorem InstructionBacking.afterVirtualRead {source target : Memory lang profile}
     {p q site ty read operand rho after v next}
     (point : InstructionBacking source target p q)
@@ -1896,28 +1749,6 @@ theorem transfer_read_write {source : Memory lang profile}
       source.Writes afterRead dst value stored ∧ next = stored.advance := by
   cases bind <;> exact step
 
-/-- The physical destination is tracked by its declaration and classification. -/
-theorem InstructionBacking.materializedDestination {source target : Memory lang profile}
-    {p q : MemoryRegisters language profile} {ty : language.operands.Ty} {place : Place _ ty}
-    (point : InstructionBacking source target p q)
-    (tracked : ∃ rootTy, source.rootType p.frame place.root = some rootTy ∧
-      source.classAt p.frame place.root = some .materialized) :
-    ExistingDestinationState source target p q ⟨place, .materialized⟩ (.place place) := by
-  refine ⟨point.metadata.restrict ?_, (point.backing _ tracked).symm⟩
-  rintro _ _ ⟨rfl, rfl⟩
-  exact point.frame ▸ tracked
-
-theorem InstructionPoint.begins {source target : Memory lang profile}
-    {base p q pNext root ceiling}
-    {rho : Rho language.operands.Ty lang.literal}
-    (point : InstructionPoint source target base rho p q)
-    (declared : ∃ ty, source.rootType p.frame root = some ty)
-    (classified : source.classAt p.frame root = some .materialized)
-    (step : source.Begins p root pNext ceiling) :
-    ∃ qNext, target.Begins q root qNext ceiling ∧ MaterializedState pNext qNext root := by
-  obtain ⟨ty, typed⟩ := declared
-  exact (point.backing _ ⟨ty, typed, classified⟩).begins point.metadata.symm ⟨ty, typed, classified⟩ step
-
 /-- Starting a materialized lifetime changes shared backing and leaves
 every virtual operand untouched. Replay the same reservation on the target. -/
 theorem InstructionPoint.afterMaterializedBegin {source target : Memory lang profile}
@@ -2041,71 +1872,6 @@ theorem InstructionPoint.ends {source target : Memory lang profile}
   obtain ⟨_, view, _⟩ := (source.canEnd_iff p root).mp step.1.2
   obtain ⟨ty, typed, _⟩ := Option.map_eq_some_iff.mp view
   exact (point.backing _ ⟨ty, typed, classified⟩).ends point.metadata.symm ⟨ty, typed, classified⟩ classified step
-
-theorem InstructionPoint.aggregateState {source target : Memory lang profile}
-    {base p q related ty src agg v sourceRead}
-    {rho after : Rho language.operands.Ty lang.literal}
-    (point : InstructionPoint source target base rho p q) (site : CFGSite)
-    (rename : AggregateRenames rho (ty := ty) src agg after)
-    (evaluated : source.readValue p (aggregateRead src) = some (v, sourceRead))
-    (keep : ∀ value ps qs, source.readValue p (aggregateRead src) = some (value, ps) →
-       target.readValue q (aggregateRead (aggregatePlace base agg)) = some (value, qs) → related ps qs) :
-    AggregateState source target base p q related src agg := by
-  have tracked : ∃ rootTy, source.rootType p.frame src.logical.root = some rootTy ∧
-      source.classAt p.frame src.logical.root = some src.storage := by
-    by_cases copy : language.operands.isCopy ty = true
-    · apply read_tracked (mode := .copy)
-      simpa [aggregateRead, copy, ReadMode.toMemoryRead] using evaluated
-    · apply read_tracked (mode := .move)
-      simpa [aggregateRead, copy, ReadMode.toMemoryRead] using evaluated
-  cases rename with
-  | materialized =>
-    obtain ⟨rootTy, typed, classified⟩ := tracked
-    refine ⟨point.metadata.restrict ?_, (point.backing _ ⟨rootTy, typed, classified⟩).symm, keep⟩
-    rintro _ _ ⟨rfl, rfl⟩
-    exact ⟨rootTy, point.frame ▸ typed, point.frame ▸ classified⟩
-  | virtual slot =>
-    refine ⟨?_, keep⟩
-    by_cases copy : language.operands.isCopy ty = true
-    · simp only [aggregateRead, copy, ite_true] at evaluated ⊢
-      exact point.virtualOperandState (site := site) (.virtualCopy slot) rfl evaluated
-    · simp only [aggregateRead, copy, Bool.false_eq_true, ite_false] at evaluated ⊢
-      exact point.virtualOperandState (site := site) (.virtualMove slot) rfl evaluated
-
-/-- An empty destructure, whether its aggregate is materialized or
-virtual, transfers no destinations. The read preserves the shared
-allocation and therefore supplies the checkpoint at the empty batch. -/
-theorem InstructionPoint.destructureEmpty {source target : Memory lang profile}
-    {base p q q' ty origin fn block idx exhausting}
-    {src : MemoryPlace language.operands.Ty ty} {aggregate : SSAAggregate _ ty}
-    {rho after : Rho language.operands.Ty lang.literal}
-    (point : InstructionPoint source target base rho p q)
-    (progress : ∃ next, source.InstructionStep p next false (.destructure src []) false)
-    (rename : InstRenames source fn block idx rho ⟨origin, .destructure src []⟩
-      [.located origin (.destructure aggregate [])] [] after)
-    (step : target.InstructionStepWith q q' false true
-      (decodeInst base (.destructure aggregate [])) exhausting) :
-    ∃ p', source.InstructionStep p p' false (.destructure src []) exhausting ∧
-      (p'.frame = q'.frame ∧ p'.materialized = q'.materialized ∧ p'.bytes = q'.bytes) := by
-  obtain ⟨_, _, _, _, _, evaluated, _, _, _, _⟩ := progress
-  let related := fun (ps qs : MemoryRegisters language profile) =>
-    ps.frame = qs.frame ∧ ps.materialized = qs.materialized ∧ ps.bytes = qs.bytes
-  have parameters : ParameterState source target base related [] [] :=
-    ParameterState.empty (fun _ _ _ => rfl) fun _ _ _ shared checkpoint =>
-      (point.metadata.sharedCheckpoint shared.1.symm shared.2.1.symm shared.2.2.symm).mp checkpoint
-  cases rename with
-  | destructure read fields =>
-    have keep : ∀ v ps qs, source.readValue p (aggregateRead src) = some (v, ps) →
-        target.readValue q (aggregateRead (aggregatePlace base aggregate)) = some (v, qs) → related ps qs := by
-      intro v ps qs left right
-      have sourceFrame := Memory.readValue_frame left
-      have targetFrame := Memory.readValue_frame right
-      exact ⟨sourceFrame.frame.trans (point.frame.trans targetFrame.frame.symm),
-        sourceFrame.materialized.trans (point.sharedRanges.trans targetFrame.materialized.symm),
-        (read_preserves_bytes left).trans (point.sharedBytes.trans (read_preserves_bytes right).symm)⟩
-    have state := point.aggregateState (.instOperand fn block idx 0) read evaluated keep
-    exact destructure_step (fn := fn) (block := block) (idx := idx) (origin := origin) (.destructure read fields) point.metadata.declarations.symm state parameters
-      (fun _ _ shared => shared) step
 
 /-- A virtual bind or assignment changes the name in the source
 environment and uses the already prepared target operand as its value. -/
@@ -2647,36 +2413,6 @@ theorem OverflowState.ofPreparedOperands {slice : Slice}
     have sameRight := scalarRegisterRead_same rtarget
     subst rq
     exact afterBoth.afterFirstWriteBacking sumRename flagRename sumRegister written flagFacts begin writtenTarget beginFlag
-
-/-- The ordinary checked instruction with no synthetic operand loads uses
-one instruction point. The actual source reads preserve its materialized
-backing, and the first write determines the backing seen by the flag write. -/
-theorem OverflowState.ofVirtualOperands {slice : Slice}
-    {source target : Memory (sliceLoweringLanguage slice) profile}
-    {p q next : MemoryRegisters (sliceLanguage slice) profile}
-    {base fn block idx t dst flag lhs rhs dst' flag' lhs' rhs' related}
-    {rho middle afterReads afterSum afterFlag : Rho EarlyTy (sliceLoweringLanguage slice).literal}
-    (point : InstructionPoint source target base rho p q)
-    (left : ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 0) rho lhs [] lhs' middle)
-    (right : ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 1) middle rhs [] rhs' afterReads)
-    (sumRename : DestRenames (language := sliceLanguage slice) afterReads dst dst' afterSum)
-    (flagRename : DestRenames (language := sliceLanguage slice) afterSum flag flag' afterFlag)
-    (sumRegister : ∀ reg, dst' = .reg reg →
-      target.classAt q.frame (BIR.register (language := sliceLanguage slice) base reg).logical.root = some .virtual)
-    (flagRegister : ∀ reg, flag' = .reg reg →
-      target.classAt q.frame (BIR.register (language := sliceLanguage slice) base reg).logical.root = some .virtual)
-    (sourceStep : source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs))
-    (finish : ∀ ps sum mid overflow stored qs qm qf qn,
-      source.Writes ps dst sum mid → source.Writes mid flag overflow stored →
-      target.Writes qs (decodeDest base dst') sum qm →
-      target.Writes qf (decodeDest base flag') overflow qn → related stored.advance qn.advance) :
-    OverflowState source target base p q t dst flag lhs rhs dst' flag' lhs' rhs' related := by
-  refine OverflowState.ofPreparedOperands ?_ sumRename flagRename sumRegister flagRegister sourceStep finish
-  intro lv pt rv ps readLeft readRight
-  have afterLeft := point.afterVirtualRead left readLeft
-  have afterBoth := afterLeft.afterVirtualRead right readRight
-  exact ⟨point.virtualOperand left rfl readLeft, afterLeft.virtualOperand right rfl readRight,
-    afterBoth.toInstructionBacking⟩
 
 /-- Both destinations are written in sum-then-flag order, as specified by the
 instruction renaming. The source's existing destinations need no allocation. -/

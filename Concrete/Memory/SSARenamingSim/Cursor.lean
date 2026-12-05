@@ -611,36 +611,6 @@ theorem SegmentPoint.reflectMaterializedBegin
         pFields.2.2.2.1.symm ▸ qFields.2.2.2.1.symm ▸ stacked.callers⟩
   · cases plain
 
-/-- At an erased lifetime the pending target tick stays in place. The
-source executes the checked lifetime instruction and shortens its segment. -/
-theorem SegmentPoint.rankedErasure {slice : Slice} {profile : Profile}
-    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
-    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {program} {p q next : MemoryRegisters (sliceLanguage slice) profile} {origin root}
-    {targetRank : MemoryRegisters (sliceLanguage slice) profile → MemoryRegisters (sliceLanguage slice) profile → Nat}
-    {block : ReferenceSSA.EarlyMemBlock slice}
-    (point : SegmentPoint source ssa program (continuation := continuation) p q)
-    (found : source.blockAt p = some block)
-    (fetched : block.body[p.instruction]? = some ⟨origin, .beginLifetime root⟩ ∨
-      block.body[p.instruction]? = some ⟨origin, .endLifetime root⟩)
-    (virtual : source.classAt p.frame root = some .virtual)
-    (running : p.resourceExhausted = false)
-    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
-    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
-    SimStep ((Memory.Execution (language := sliceLanguage slice)).step source)
-      (SegmentPoint source ssa program (continuation := continuation)) (fun p _ => sourceSegmentRank source p) targetRank p q next := by
-  rcases fetched with begin | ending
-  · have atInstruction : ∀ body, source.blockAt p = some body →
-        body.body[p.instruction]? = some ⟨origin, .beginLifetime root⟩ :=
-      fun _ lookup => Option.some.inj (found.symm.trans lookup) ▸ begin
-    obtain ⟨after, step, cursor, _, rank⟩ := point.skipVirtualBegin atInstruction virtual running safe reached
-    exact .sourceOnly after step cursor rank
-  · have atInstruction : ∀ body, source.blockAt p = some body →
-        body.body[p.instruction]? = some ⟨origin, .endLifetime root⟩ :=
-      fun _ lookup => Option.some.inj (found.symm.trans lookup) ▸ ending
-    obtain ⟨after, step, cursor, _, rank⟩ := point.skipVirtualEnd atInstruction virtual running safe reached
-    exact .sourceOnly after step cursor rank
-
 private theorem endFields {source : ReferenceSSA.EarlyMem slice profile}
     {p q : MemoryRegisters (sliceLanguage slice) profile} {root}
     (endLife : source.Ends p root q) :

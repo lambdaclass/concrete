@@ -779,28 +779,4 @@ theorem SegmentPoint.eraseOnce
   | transfer found fetched virtual =>
     exact point.skipErasedTransfer found fetched virtual running safe reached
 
-/-- Consume the entire erased source prefix before deciding the next
-target tick or comparing a target result. The target cursor stays fixed. -/
-theorem SegmentPoint.consumeErasedPrefix
-    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {program} {p q : MemoryRegisters (sliceLanguage slice) profile}
-    (point : SegmentPoint source ssa program (continuation := continuation) p q)
-    (running : p.resourceExhausted = false)
-    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
-    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
-    ∃ after, Concrete.Contracts.Steps ((Memory.Execution (language := sliceLanguage slice)).step source)
-      p after ∧ SegmentPoint source ssa program (continuation := continuation) after q ∧ after.resourceExhausted = false ∧
-      ¬ ErasedInstruction source after := by
-  classical
-  generalize rankEq : sourceSegmentRank source p = rank
-  induction rank using Nat.strongRecOn generalizing p with
-  | ind rank recurse =>
-    by_cases erased : ErasedInstruction source p
-    · obtain ⟨next, tick, nextPoint, nextRunning, less⟩ := point.eraseOnce running safe reached erased
-      have reachedNext := Concrete.Memory.finite_next reached tick
-      obtain ⟨after, rest, final, live, ordinary⟩ :=
-        recurse _ (rankEq ▸ less) nextPoint nextRunning reachedNext rfl
-      exact ⟨after, .cons tick rest, final, live, ordinary⟩
-    · exact ⟨p, .nil _, point, running, erased⟩
-
 end Concrete.Memory.SSARenaming

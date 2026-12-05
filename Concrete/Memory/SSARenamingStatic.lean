@@ -28,25 +28,9 @@ structure SimStatic (m : Memory lang profile) (s : SSA lang profile) : Prop wher
 
 variable {m : Memory lang profile} {s : SSA lang profile}
 
-theorem SimStatic.defsNodup (h : SimStatic (language := language) m s) :
-    ∀ row ∈ s.functions, ((graphDefs row.2.2).map (·.2.id)).Nodup :=
-  h.wf.1.formed.defsNodup
-
-theorem SimStatic.fnNodup (h : SimStatic (language := language) m s) :
-    (List.map Prod.fst s.functions).Nodup :=
-  h.wf.1.formed.functionsNodup
-
-theorem SimStatic.layoutSlotsLocal (h : SimStatic (language := language) m s) :
-    ∀ row ∈ s.layouts, s.LayoutOwnersLocal row :=
-  h.wf.1.formed.layoutSlotsLocal
-
 theorem SimStatic.db (h : SimStatic (language := language) m s) :
     m.DefinitelyBound (language := language) :=
   h.handoff.promotion.2.2.1
-
-theorem SimStatic.vp (h : SimStatic (language := language) m s) :
-    m.VirtualParamsWF :=
-  h.handoff.promotion.2.1
 
 theorem SimStatic.pp (h : SimStatic (language := language) m s) :
     m.PromotionPlacesWF language :=
