@@ -15,6 +15,210 @@ private theorem DestRenames.resultShape {language : CoreLanguage} {lang : Loweri
   | materialized => exact .inl ⟨_, rfl, rfl, rfl⟩
   | virtual => exact .inr ⟨_, _, rfl, rfl, rfl⟩
 
+private theorem StoredLoadPrefix.writeDestination {slice : Slice} {profile : Profile}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx loads op before after ty value} {dst : MemoryPlace EarlyTy ty} {dest}
+    {p q saved : MemoryRegisters (sliceLanguage slice) profile}
+    (atOp : StoredLoadPrefix ssa fn block idx loads op)
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (destination : DestRenames (language := sliceLanguage slice) before dst dest after)
+    (point : InstructionPoint source ssa.regView.metaView (SSA.baseOf ssa fn) before p q)
+    (coverage : LinearRegisterCoverage ssa.regView.metaView (SSA.baseOf ssa fn) q)
+    (frame : q.frame = fn)
+    (checked : SSARenamingCheck.PlaceChecked source fn dst)
+    (defined : ∀ reg, dest = .reg reg → ⟨ty, reg⟩ ∈ opDefs op)
+    (fresh : ∀ reg, dest = .reg reg → ∀ root argTy (other : SSAValue _ argTy),
+      before root = some ⟨argTy, .value other⟩ → other.id ≠ reg.id)
+    (write : source.Writes p dst value saved) :
+    let target := (ssa.regView (language := sliceLanguage slice)).metaView
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    ∃ targetSaved, target.WriteParams [⟨ty, decodeDest base dest⟩] [value] q targetSaved false ∧
+      InstructionPoint source target base after saved targetSaved ∧
+      LinearRegisterCoverage target base targetSaved ∧
+      (∀ place, dest = .place place → place.root.id < base) := by
+  dsimp only
+  rcases destination.resultShape with ⟨place, dstEq, destEq, envEq⟩ | ⟨root, reg, dstEq, destEq, envEq⟩
+  · subst dst dest after
+    have tracked := write_tracked write
+    have live := (point.backing place.root tracked).live.symm.trans (write_live write)
+    obtain ⟨targetSaved, wrote, related⟩ := point.afterMaterializedWrite write
+    obtain ⟨_, _, _, lookup, _, _, _⟩ := atOp.stored
+    have below := materialized_lt_graphBase lookup
+      (frame ▸ (point.frame ▸ (point.metadata.classes _ _ tracked).trans tracked.choose_spec.2))
+    have belowBase := (SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup).symm ▸ below
+    have writes := Memory.WriteParams.cons (by rw [ite_eq_left live]) wrote (.nil _)
+    refine ⟨targetSaved, writes, related, coverage.afterWrites writes ?_, fun other eq => ?_⟩
+    · intro row member
+      cases List.mem_singleton.mp member
+      exact .inl belowBase
+    · cases eq
+      exact belowBase
+  · subst dst dest after
+    obtain ⟨typed, virtual, mutable⟩ := atOp.definitionReady formed (defined reg rfl)
+    let root := (BIR.register (language := sliceLanguage slice) (SSA.baseOf ssa fn) reg).logical.root
+    have targetClass : ssa.regView.metaView.classAt q.frame root = some .virtual := frame.symm ▸ virtual
+    have targetType : ssa.regView.metaView.rootType q.frame root = some ty := frame.symm ▸ typed
+    obtain ⟨targetSaved, writes⟩ := registerParam_of_available targetType targetClass
+      (frame.symm ▸ mutable) (point.targetDetached _ targetClass) point.targetOwnershipBounded
+      (coverage.available targetType)
+    obtain ⟨rootTy, sourceDeclared, sourceClass, projected, _⟩ := checked
+    have copy := projected rfl ▸ Concrete.Memory.virtualRootType_copy handoff sourceClass sourceDeclared
+    refine ⟨targetSaved, writes, point.afterVirtualResult write targetClass writes (fresh reg rfl _ _ _),
+      coverage.afterWrites writes ?_, nofun⟩
+    intro row member
+    cases List.mem_singleton.mp member
+    exact .inr ⟨targetType, copy⟩
+
+private theorem decodedDestinationsDisjoint {language : CoreLanguage}
+    {a b : language.operands.Ty} {left : SSADest _ a} {right : SSADest _ b} {base}
+    (disjoint : left.Disjoint right)
+    (belowLeft : ∀ place, left = .place place → place.root.id < base)
+    (belowRight : ∀ place, right = .place place → place.root.id < base) :
+    placesDisjoint (decodeDest (language := language) base left).logical
+      (decodeDest (language := language) base right).logical := by
+  cases left <;> cases right
+  · exact .inl fun equal => disjoint (Nat.add_left_cancel (congrArg PlaceId.id equal))
+  · rename_i reg place
+    exact .inl fun equal => by
+      have same := congrArg PlaceId.id equal
+      change base + reg.id = place.root.id at same
+      have below := belowRight place rfl
+      omega
+  · rename_i place reg
+    exact .inl fun equal => by
+      have same := congrArg PlaceId.id equal
+      change place.root.id = base + reg.id at same
+      have below := belowLeft place rfl
+      omega
+  · exact disjoint
+
+private theorem updatedRegisterOrigin {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {env : Rho language.operands.Ty lang.literal} {name root ty argTy}
+    {reg : SSAValue _ ty} {other : SSAValue _ argTy}
+    (found : updateRho env root (some ⟨ty, .value reg⟩) name = some ⟨argTy, .value other⟩) :
+    other.id = reg.id ∨ env name = some ⟨argTy, .value other⟩ := by
+  unfold updateRho at found
+  split at found
+  · cases found
+    exact .inl rfl
+  · exact .inr found
+
+/-- Execute the two stored operands and both checked-add destination writes. -/
+theorem StoredInstRenaming.checkedAdd {slice : Slice} {profile : Profile}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx origin t dst flag lhs rhs}
+    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .addWithOverflow t dst flag lhs rhs⟩)
+    (checked : SSARenamingCheck.InstructionChecked source fn (.addWithOverflow t dst flag lhs rhs))
+    (formed : ssa.WF (language := sliceLanguage slice)) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    ∃ before after targetBlock start,
+      ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
+        q.frame = fn → q.block = targetBlock → q.instruction = start →
+        StackedInstructionPoint source ssa before p q →
+        source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs) false →
+        ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
+          view.StepOutcome final targetNext false ∧
+          InstructionPoint source view.metaView base after next targetNext ∧
+          LinearRegisterCoverage view.metaView base targetNext := by
+  dsimp only
+  obtain ⟨before, middle, afterReads, afterSum, after, leftLoads, rightLoads, leftArg, rightArg,
+    sumDest, flagDest, targetBlock, atIndex, left, right, sumRename, flagRename, apart, atOp, fresh⟩ :=
+    stored.checkedParts
+  refine ⟨before, after, targetBlock, atIndex - (leftLoads ++ rightLoads).length, ?_⟩
+  intro p q next frame label pc stacked step
+  let view := ssa.regView (language := sliceLanguage slice)
+  let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+  have srcFrame := stacked.active.frame.trans frame
+  let point := srcFrame ▸ stacked.active
+  let coverage := srcFrame ▸ stacked.coverage
+  obtain ⟨intType, boolType, _, lv, pt, rv, ps, x, y, saved, first, second, intLeft, intRight,
+    ⟨mid, sumWrite, flagWrite⟩, rfl⟩ := step
+  let renamed : OperandsRename (language := sliceLanguage slice) (.instOperand fn block idx) 0 before
+      [⟨_, lhs⟩, ⟨_, rhs⟩] (leftLoads ++ rightLoads) [⟨_, leftArg⟩, ⟨_, rightArg⟩] afterReads :=
+    .cons left ((List.append_nil rightLoads) ▸ OperandsRename.cons right .nil)
+  have eval : source.readOperands [⟨_, lhs⟩, ⟨_, rhs⟩] p = some ([lv, rv], ps) := by
+    have tail : source.readOperands [⟨_, rhs⟩] pt = some ([rv], ps) :=
+      Option.bind_eq_some_iff.mpr ⟨(rv, ps), second, rfl⟩
+    exact Option.bind_eq_some_iff.mpr ⟨(lv, pt), first,
+      Option.bind_eq_some_iff.mpr ⟨([rv], ps), tail, rfl⟩⟩
+  have checkReads : ∀ (arg : Sigma (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal)),
+      arg ∈ [⟨_, lhs⟩, ⟨_, rhs⟩] → SSARenamingCheck.ReadChecked source fn arg.2 := by
+    intro arg member
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+    rcases member with rfl | rfl
+    · exact checked.2.2.1
+    · exact checked.2.2.2
+  obtain ⟨final, ticks, _, run, initializes⟩ := atOp.interval.runOperands formed renamed frame label pc point
+    fresh checkReads coverage eval
+  obtain ⟨_, _, _, _, finalFrame, finalBlock, finalPC, backing, _⟩ :=
+    atOp.interval.simulateLoadPrefix formed point.toInstructionBacking run
+  obtain ⟨_, _, qs, evaluated, replayed, consumed⟩ := atOp.interval.consumeOperands formed renamed point
+    stacked.handoff (srcFrame ▸ stacked.declared) fresh run
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (eval.symm.trans evaluated))
+  have vacant := atOp.interval.coverageAfterOperands formed renamed frame finalFrame
+    backing.targetUnique coverage initializes replayed
+  have postFrame := (Memory.readOperands_frame replayed).frame.trans finalFrame
+  have sumDefined : ∀ reg, sumDest = .reg reg → ⟨_, reg⟩ ∈
+      opDefs (.located origin (.addWithOverflow t sumDest flagDest leftArg rightArg)) := by
+    intro reg eq
+    rw [eq]
+    simp [opDefs, destDefs]
+  have flagDefined : ∀ reg, flagDest = .reg reg → ⟨_, reg⟩ ∈
+      opDefs (.located origin (.addWithOverflow t sumDest flagDest leftArg rightArg)) := by
+    intro reg eq
+    rw [eq]
+    simp [opDefs, destDefs]
+  obtain ⟨sumSaved, sumWrites, sumPoint, sumVacant, sumBelow⟩ :=
+    atOp.writeDestination formed stacked.handoff sumRename consumed vacant postFrame checked.1
+      sumDefined (fun reg eq name argTy other bound =>
+        fresh name argTy other (renamed.lookupBefore bound) _ (List.mem_append_right _ (.head _))
+          ⟨_, reg⟩ (sumDefined reg eq)) sumWrite
+  have sumFrame := (writeParamsPoint sumWrites).2.2.1.trans postFrame
+  have flagFresh : ∀ reg, flagDest = .reg reg → ∀ name argTy (other : SSAValue _ argTy),
+      afterSum name = some ⟨argTy, .value other⟩ → other.id ≠ reg.id := by
+    intro reg eq name argTy other slot
+    have defined := flagDefined reg eq
+    have incoming (old : afterReads name = some ⟨argTy, .value other⟩) :=
+      fresh name argTy other (renamed.lookupBefore old) _ (List.mem_append_right _ (.head _))
+        ⟨_, reg⟩ defined
+    rcases sumRename.resultShape with ⟨_, _, _, rfl⟩ | ⟨root, sumReg, _, sumEq, rfl⟩
+    · exact incoming slot
+    · rcases updatedRegisterOrigin (language := sliceLanguage slice)
+        (lang := sliceLoweringLanguage slice) slot with same | old
+      · rw [sumEq, eq] at apart
+        exact fun equal => apart (same.symm.trans equal)
+      · exact incoming old
+  obtain ⟨targetSaved, flagWrites, result, covered, flagBelow⟩ :=
+    atOp.writeDestination formed stacked.handoff flagRename sumPoint sumVacant sumFrame checked.2.1
+      flagDefined flagFresh flagWrite
+  have writes : view.metaView.WriteParams [⟨_, decodeDest base sumDest⟩, ⟨_, decodeDest base flagDest⟩]
+      [.scalar (.int t (wrapping t .add x y)), .scalar (.bool (decide (ConcreteSpec.Core.checked t .add x y = .error .overflow)))]
+      qs targetSaved false := by
+    cases sumWrites with
+    | cons began write tail =>
+      cases tail
+      exact Memory.WriteParams.cons began write flagWrites
+  change (view.metaView.readValue final (BIR.registerRead base leftArg) >>= _) = _ at replayed
+  obtain ⟨⟨firstVal, qt⟩, firstRead, tail⟩ := Option.bind_eq_some_iff.mp replayed
+  obtain ⟨⟨later, qu⟩, tailRead, last⟩ := Option.bind_eq_some_iff.mp tail
+  obtain ⟨⟨secondVal, state⟩, secondRead, tailEq⟩ := Option.bind_eq_some_iff.mp tailRead
+  have eqTail : ([secondVal], state) = (later, qu) := Option.some.inj tailEq
+  obtain ⟨tailValues, tailState⟩ := Prod.mk.inj eqTail
+  subst later
+  subst state
+  have eq : ([firstVal, secondVal], qu) = ([lv, rv], qs) := Option.some.inj last
+  simp only [Prod.mk.injEq, List.cons.injEq, and_true] at eq
+  obtain ⟨⟨sameFirst, sameSecond⟩, sameState⟩ := eq
+  subst firstVal
+  subst secondVal
+  subst qu
+  refine ⟨final, targetSaved.advance, ticks, (atOp.atOperation finalFrame finalBlock finalPC).mpr ?_,
+    result.advanceSource.advanceTarget, covered⟩
+  exact ⟨intType, boolType, decodedDestinationsDisjoint apart sumBelow flagBelow, lv, qt, rv, qs,
+    x, y, targetSaved, firstRead, secondRead, intLeft, intRight, writes, rfl⟩
+
 private theorem StoredLoadPrefix.throughOperation {slice : Slice} {profile : Profile}
     {ssa : SSA (sliceLoweringLanguage slice) profile} {fn block idx loads op}
     (stored : StoredLoadPrefix ssa fn block idx loads op) :
@@ -89,48 +293,16 @@ theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
   have readFrame : targetRead.frame = fn := (Memory.readOperands_frame replayed).frame.trans finalFrame
   have afterReadsCoverage := atOp.interval.coverageAfterOperands formed rename.operands
     frame finalFrame finalBacking.targetUnique coverage initializes replayed
-  obtain ⟨targetSaved, writes, resultPoint, vacant⟩ : ∃ targetSaved,
-      target.WriteParams [⟨ty, decodeDest base dest⟩] [result] targetRead targetSaved false ∧
-      InstructionPoint source target base after pSaved targetSaved ∧
-      LinearRegisterCoverage (language := sliceLanguage slice) target base targetSaved := by
-    rcases destination.resultShape with ⟨place, dstEq, destEq, envEq⟩ | ⟨root, reg, dstEq, destEq, envEq⟩
-    · subst dst dest after
-      have tracked := write_tracked sourceWrite
-      have live := (prepared.backing place.root tracked).live.symm.trans (write_live sourceWrite)
-      obtain ⟨saved, write, related⟩ := prepared.afterMaterializedWrite sourceWrite
-      have begun : if targetRead.live.contains place.root then targetRead = targetRead
-          else target.Begins targetRead place.root targetRead := by
-        rw [ite_eq_left live]
-      have writes : target.WriteParams [⟨ty, ⟨place, .materialized⟩⟩] [result] targetRead saved false :=
-        .cons begun write (.nil _)
-      obtain ⟨_, _, _, fnLookup, _, _, _⟩ := atOp.stored
-      have below := materialized_lt_graphBase fnLookup (readFrame ▸ (write_tracked write).choose_spec.2)
-      refine ⟨saved, writes, related, afterReadsCoverage.afterWrites writes ?_⟩
-      intro row member
-      cases List.mem_singleton.mp member
-      exact .inl ((SSA.baseOf_of_lookup (language := sliceLanguage slice) fnLookup).symm ▸ below)
-    · subst dst dest after
-      let place := BIR.register (language := sliceLanguage slice) base reg
-      have defined : ⟨ty, reg⟩ ∈ opDefs (.located origin (.op (.reg reg) op operands checks [])) := by
-        simp [opDefs, destDefs]
-      obtain ⟨declared, virtual, mutable⟩ := atOp.definitionReady formed defined
-      have targetClass : target.classAt targetRead.frame place.logical.root = some .virtual :=
-        readFrame.symm ▸ virtual
-      obtain ⟨saved, write⟩ := registerParam_of_available (readFrame.symm ▸ declared) targetClass
-        (readFrame.symm ▸ mutable) (prepared.targetDetached _ targetClass) prepared.targetOwnershipBounded
-        (afterReadsCoverage.available (readFrame.symm ▸ declared))
-      have copy : (sliceLanguage slice).operands.isCopy ty = true := by
-        obtain ⟨rootTy, sourceDeclared, sourceClass, typed, _⟩ := checked.1
-        have copied := Concrete.Memory.virtualRootType_copy stacked.handoff sourceClass sourceDeclared
-        exact typed rfl ▸ copied
-      have vacant := afterReadsCoverage.afterWrites write (by
-        intro row member
-        cases List.mem_singleton.mp member
-        exact .inr ⟨readFrame.symm ▸ declared, copy⟩)
-      refine ⟨saved, write, prepared.afterVirtualResult sourceWrite targetClass write ?_, vacant⟩
-      intro name argTy other slot
-      exact fresh name argTy other (rename.operands.lookupBefore slot) _
-        (List.mem_append_right _ (.head _)) ⟨_, reg⟩ defined
+  have defined : ∀ reg, dest = .reg reg → ⟨ty, reg⟩ ∈
+      opDefs (.located origin (.op dest op operands checks [])) := by
+    intro reg eq
+    rw [eq]
+    simp [opDefs, destDefs]
+  obtain ⟨targetSaved, writes, resultPoint, vacant, _⟩ :=
+    atOp.writeDestination formed stacked.handoff destination prepared afterReadsCoverage readFrame checked.1
+      defined (fun reg eq name argTy other slot =>
+        fresh name argTy other (rename.operands.lookupBefore slot) _
+          (List.mem_append_right _ (.head _)) ⟨ty, reg⟩ (defined reg eq)) sourceWrite
   have targetCompute : (sliceLanguage slice).operation target.declarations opcode types ty values profile.memoryTarget []
       (Memory.operationStore targetRead false) result [] (Memory.operationStore targetRead false) :=
     ⟨rfl, prepared.metadata.declarations ▸ computed, rfl, rfl⟩

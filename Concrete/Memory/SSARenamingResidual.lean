@@ -1716,7 +1716,7 @@ theorem OperandLoadRun.callers
 
 /-- An ordinary checked-add derivation supplies its exact load interval
 and the destination definitions of the instruction fetched after it. -/
-theorem StoredInstRenaming.checkedPartsAt {slice : Slice}
+theorem StoredInstRenaming.checkedPartsAt {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx origin t dst flag lhs rhs}
     {before : ReferenceSSA.Register.Env slice}
@@ -1737,19 +1737,20 @@ theorem StoredInstRenaming.checkedPartsAt {slice : Slice}
       ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 1) middle rhs rightLoads rhs' afterReads ∧
       DestRenames (language := sliceLanguage slice) afterReads dst dst' afterSum ∧
       DestRenames (language := sliceLanguage slice) afterSum flag flag' after ∧
+      dst'.Disjoint flag' ∧
       StoredLoadPrefix ssa fn targetBlock targetIdx (leftLoads ++ rightLoads)
         (.located origin (.addWithOverflow t dst' flag' lhs' rhs')) ∧
       ReferenceSSA.Register.Env.AvoidsDefs before
         ((leftLoads ++ rightLoads) ++ [.located origin (.addWithOverflow t dst' flag' lhs' rhs')]) := by
   obtain ⟨locals, graph, image, prelude, ops, tail, origins, after, lookup, found, body, rename, fresh⟩ := stored
   cases rename with
-  | @addWithOverflow _ _ _ _ _ _ dst' flag' lhs' rhs' _ _ _ _ leftLoads rightLoads left right sum overflow _ =>
+  | @addWithOverflow _ _ _ _ _ _ dst' flag' lhs' rhs' _ _ _ _ leftLoads rightLoads left right sum overflow disjoint =>
     exact ⟨_, _, _, _, _, _, _, _, _, _, image.id, prelude.length + (leftLoads ++ rightLoads).length,
-      left, right, sum, overflow, StoredLoadPrefix.ofBody lookup found body, fresh⟩
+      left, right, sum, overflow, disjoint, StoredLoadPrefix.ofBody lookup found body, fresh⟩
 
 /-- An ordinary checked-add derivation supplies its exact load interval
 and the destination definitions of the instruction fetched after it. -/
-theorem StoredInstRenaming.checkedParts {slice : Slice}
+theorem StoredInstRenaming.checkedParts {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx origin t dst flag lhs rhs}
     (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .addWithOverflow t dst flag lhs rhs⟩) :
@@ -1763,6 +1764,7 @@ theorem StoredInstRenaming.checkedParts {slice : Slice}
       ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 1) middle rhs rightLoads rhs' afterReads ∧
       DestRenames (language := sliceLanguage slice) afterReads dst dst' afterSum ∧
       DestRenames (language := sliceLanguage slice) afterSum flag flag' after ∧
+      dst'.Disjoint flag' ∧
       StoredLoadPrefix ssa fn targetBlock targetIdx (leftLoads ++ rightLoads)
         (.located origin (.addWithOverflow t dst' flag' lhs' rhs')) ∧
       ReferenceSSA.Register.Env.AvoidsDefs before

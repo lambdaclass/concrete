@@ -234,7 +234,7 @@ theorem mixedOverflowTick :
     · exact ⟨⟨rfl, fun _ => rfl⟩, nofun, rfl, rfl, nofun⟩
   obtain ⟨after, rename, fresh⟩ := mixedRenaming
   obtain ⟨middle, afterReads, afterSum, finalEnv, leftLoads, rightLoads, lhs, rhs, dst, flag',
-      targetBlock, targetIdx, left, right, sum, overflow, prefixLoads, fresh⟩ :=
+      targetBlock, targetIdx, left, right, sum, overflow, _, prefixLoads, fresh⟩ :=
     StoredInstRenaming.checkedPartsAt (source := input) (ssa := output) (fn := mainFn)
       (block := ⟨0⟩) (idx := 2) (origin := origin) (t := .u8) (dst := bytePlace 0)
       (flag := flag) (lhs := literalByte 1) (rhs := literalByte 2) (before := emptyRho)
