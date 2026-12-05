@@ -264,6 +264,64 @@ theorem destructureSuccess : edge.inputInvariant destructureInput ∧
   ⟨destructureAdmitted, destructureBuilt.1, destructureBuilt.2,
     fixtureSuccess destructureAdmitted destructureBuilt.1⟩
 
+/-- Reach the aggregate construction through the registered producer's entry
+and materialized-lifetime cursors. -/
+theorem destructureConstructPoint :
+    ∃ (program : CheckedProgramRenaming destructureInput destructureOutput)
+      (rho : Register.Env slice0) (p q : State),
+      p.frame = mainFn ∧ p.instruction = 1 ∧
+      StackedInstructionPoint destructureInput destructureOutput
+        (continuation := CheckedContinuation destructureInput destructureOutput program) rho p q := by
+  obtain ⟨checked⟩ := buildSSA_renaming destructureBuilt.1
+  let source := destructureInput
+  let start : State := source.entryState (language := L)
+  let view := destructureOutput.regView (language := L)
+  let head := fixturePoint view.entryState 0 0
+  let block := (source.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+  have found : source.blockAt start = some block := by with_unfolding_all rfl
+  have empty : ∀ b, source.blockAt start = some b → b.params = [] := by
+    intro b lookup
+    cases Option.some.inj (found.symm.trans lookup)
+    rfl
+  let entry := checked.entry source.entry (by decide)
+  obtain ⟨arrived, _, _, retained, _, position, started, noParams, active⟩ :=
+    entryProloguePositioned_of_empty checked.static entry empty
+  have mapped : (checked.program.witnessOf source.entry).blockMap start.block = some ⟨0⟩ := by
+    rw [checked.witnessEq]
+    with_unfolding_all rfl
+  have same : arrived = head := by
+    have blockEq := Option.some.inj (retained.symm.trans mapped)
+    exact position.trans (by rw [blockEq]; with_unfolding_all rfl)
+  subst arrived
+  have initial := SegmentPoint.atEntry
+    (continuation := CheckedContinuation source destructureOutput checked.program)
+    destructureAdmitted entry retained position started noParams active
+  let q : State := {head with live := [⟨0⟩], instruction := 1}
+  have target : view.StepOutcome head q false := by
+    with_unfolding_all apply (viewOutcome (rv := view) (q := head) rfl rfl).mpr
+    exact ⟨{head with live := [⟨0⟩]}, ⟨by decide, .inr ⟨rfl, .scalar 0 1, rfl, .inl ⟨rfl, rfl⟩⟩⟩, rfl⟩
+  have first : block.body[start.instruction]? = some ⟨origin, .beginLifetime ⟨0⟩⟩ := rfl
+  obtain ⟨p, tick, running, advanced⟩ :=
+    initial.reflectMaterializedBegin found first (by rfl) (by rfl) target
+  have raw : source.StepOutcome start p false := by
+    have host : source.Step start p := Memory.execution_step_iff.mp tick
+    simpa only [Memory.Step, show start.resourceExhausted = false from rfl, running,
+      Bool.false_eq_true, ite_false] using host
+  obtain ⟨opened, began, rfl⟩ := raw.instructionAt found first
+  have shape := beginsPoint began
+  have frame : opened.advance.frame = mainFn := shape.2.2.1
+  have pc : opened.advance.instruction = 1 := congrArg (· + 1) shape.2.1
+  have fetch : source.blockAt opened.advance = some block := by
+    unfold Memory.blockAt
+    rw [MemoryRegisters.advance_toMemoryFrame, shape.2.2.1, shape.1]
+    exact found
+  rcases advanced.ordinaryOrResidual fetch (by rw [pc]; rfl :
+      block.body[opened.advance.instruction]? = some ⟨origin,
+        .op (opcode := .named ⟨"constructEmpty"⟩) (types := []) emptyPlace () .nil [] []⟩) with
+    ⟨rho, _, _, _, _, stacked, _, _, _, _⟩ | ⟨_, _, _, _, impossible⟩
+  · exact ⟨checked.program, rho, _, q, frame, pc, stacked⟩
+  · cases impossible
+
 /-- Reflect the allocated lifetime at the checked segment cursor. -/
 theorem destructureMaterializedBegin :
     let block := (destructureInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
