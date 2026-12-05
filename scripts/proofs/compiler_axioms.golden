@@ -4312,7 +4312,6 @@ Concrete.Memory.ReferenceSSA.Register.lowerRead_materializedCopy	Quot.sound prop
 Concrete.Memory.ReferenceSSA.Register.lowerRead_materializedMove	Quot.sound propext
 Concrete.Memory.ReferenceSSA.Register.lowerTerm.eq_def	Quot.sound propext
 Concrete.Memory.ReferenceSSA.Register.paramReads.eq_1	Quot.sound propext
-Concrete.Memory.ReferenceSSA.Register.transferOps.eq_1	Quot.sound propext
 Concrete.Memory.ReferenceSSA.ResidualPlainAddView.malformed.congr_simp	Quot.sound propext
 Concrete.Memory.ReferenceSSA.ResidualPlainAddView.malformed.sizeOf_spec	Quot.sound propext
 Concrete.Memory.ReferenceSSA.ResidualPlainAddView.other.congr_simp	Quot.sound propext
@@ -4385,6 +4384,7 @@ Concrete.Memory.SSARenaming.DestRenames.virtualParts	propext
 Concrete.Memory.SSARenaming.EdgeRenames.branchCaptureLoads	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.EdgeRenames.declared	Quot.sound propext
 Concrete.Memory.SSARenaming.EdgeRenames.jumpExhausted	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenaming.EdgeRenames.jumpHosted	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.EdgeRenames.jumpNormal	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.EdgeRenames.runJumpGlueOperands	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.EntryRenames.declared	Quot.sound propext
