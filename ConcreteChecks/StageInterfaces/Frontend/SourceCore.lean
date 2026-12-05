@@ -219,4 +219,52 @@ theorem droppedOverflowCheckRejected :
   have mutant := preparedObservation uncheckedSpans (core := uncheckedCore) (o := .returned 0 ByteArray.empty) rfl rfl
   exact ⟨original.1, original.2, mutant.2, mutatedObservation (o := trapAt 0 30) rfl mutant.2 (by intro same; cases same)⟩
 
+private def overflowPrepared : Slice0Core :=
+  (frontend.eligibility.run (pending overflowProject overflowAst)).toOption.get (by decide +kernel)
+
+/-- Replace the produced checked add with its wrapped value, retaining the
+destination, operation span, and return of that destination. -/
+private def dropProducedOverflowCheck (core : Slice0Core) : Slice0Core :=
+  match core.payload with
+  | .straightLine (.zero program) same =>
+    match program.bindings with
+    | [⟨⟨dest, .add (.lit a) (.lit b)⟩, op, decl, _, name⟩] =>
+      let binding : LocatedBinding := ⟨⟨dest, .atom (.lit ((a + b) % 256))⟩, op, decl, (), name⟩
+      { core with payload := .straightLine (.zero { program with bindings := [binding] }) same }
+    | _ => core
+  | _ => core
+
+private def overflowMutant := dropProducedOverflowCheck overflowPrepared
+
+/-- Compute a silent execution prefix and retain the dispatcher's step equations. -/
+private def silentPrefix {O : Exec.Operands} (program : Exec.Program O) (fuel : Nat)
+    (start : Exec.Config O) :
+    { stop : Exec.Config O //
+      Concrete.Contracts.Steps (fun p q => Exec.step program p = some (.next q)) start stop } :=
+  match fuel with
+  | 0 => ⟨start, .nil _⟩
+  | fuel + 1 =>
+    match tick : Exec.step program start with
+    | some (.next next) =>
+      let rest := silentPrefix program fuel next
+      ⟨rest.val, .cons tick rest.property⟩
+    | _ => ⟨start, .nil _⟩
+
+theorem producedOverflowCheckRejected :
+    frontend.eligibility.run (pending overflowProject overflowAst) = .ok overflowPrepared ∧
+    frontend.typing.run overflowPrepared = .ok overflowCore ∧
+    frontend.typing.run overflowMutant = .ok overflowMutant ∧
+    PreparedSlice0Refines overflowProject overflowAst overflowCore ∧
+    CoreInput.Execution.observes overflowMutant (.returned 0 ByteArray.empty) ∧
+    ¬ PreparedSlice0Refines overflowProject overflowAst overflowMutant := by
+  have original := preparedObservation (parsedSpans overflowParsed) (core := overflowCore)
+    (o := trapAt 0 30) rfl rfl
+  let machine := overflowMutant.machineProgram
+  let execution := silentPrefix machine.body 16 machine.initial
+  have mutant := (CoreInput.safe_of_silent_path (core := overflowMutant) execution.property
+    (f := .returned (.scalar (.int .u8 0))) (hosted := .returned 0)
+    (result := .returned 0 ByteArray.empty) rfl rfl rfl).2 _ |>.mpr rfl
+  exact ⟨rfl, rfl, rfl, original.1, mutant,
+    mutatedObservation (o := trapAt 0 30) rfl mutant (by intro same; cases same)⟩
+
 end ConcreteChecks.StageInterfaces.Frontend.SourceCore

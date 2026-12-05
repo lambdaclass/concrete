@@ -5482,11 +5482,8 @@ ConcreteSpec.Slice0Source.Execution._proof_3	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_4	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._simp_1	propext
 ConcreteSpec.Slice0Source.diagnostic.eq_1	Quot.sound propext
-ConcreteSpec.Slice0Source.observe._sparseCasesOn_3.else_eq	propext
-ConcreteSpec.Slice0Source.observe._sparseCasesOn_4.else_eq	propext
 ConcreteSpec.Slice0Source.observe.eq_1	Quot.sound propext
-ConcreteSpec.Slice0Source.observe.eq_2	Quot.sound propext
-ConcreteSpec.Slice0Source.observe.eq_3	Quot.sound propext
+ConcreteSpec.Slice0Source.observe_trap	Quot.sound propext
 ConcreteSpec.Slice0Source.observes_iff	Quot.sound propext
 ConcreteSpec.Slice0Source.safe_of_observation	Quot.sound propext
 ConcreteSpec.Slice0Source.terminal_trace	Quot.sound propext
@@ -10568,9 +10565,11 @@ _private.Concrete.SourceCoreRefinement.0.Concrete.core_terminal_trace	Quot.sound
 _private.Concrete.SourceCoreRefinement.0.Concrete.diagnostic_agrees	Quot.sound propext
 _private.Concrete.SourceCoreRefinement.0.Concrete.preparedCore._proof_1	Quot.sound propext
 _private.Concrete.SourceCoreRefinement.0.Concrete.sibling_projection	propext
-_private.Concrete.SourceExecution.0.ConcreteSpec.Slice0Source.observe.match_3.eq_1	propext
-_private.Concrete.SourceExecution.0.ConcreteSpec.Slice0Source.observe.match_3.eq_2	propext
-_private.Concrete.SourceExecution.0.ConcreteSpec.Slice0Source.observe.match_3.eq_3	propext
+_private.Concrete.SourceExecution.0.ConcreteSpec.Slice0Source.hostResult.eq_1	propext
+_private.Concrete.SourceExecution.0.ConcreteSpec.Slice0Source.hostResult.eq_2	propext
+_private.Concrete.SourceExecution.0.ConcreteSpec.Slice0Source.hostResult.match_1.eq_1	
+_private.Concrete.SourceExecution.0.ConcreteSpec.Slice0Source.hostResult.match_1.eq_2	
+_private.Concrete.SourceExecution.0.ConcreteSpec.Slice0Source.path_iff_steps	propext
 _private.Concrete.SourceExecution.0.ConcreteSpec.Slice0Source.step_unobserved	Quot.sound propext
 _private.Concrete.SourceExecution.0.ConcreteSpec.Slice0Source.trace.eq_1	Quot.sound propext
 _private.Concrete.SourcePreparationProof.0.Concrete.Elab.LocatedOutput.erase.match_1.eq_1	

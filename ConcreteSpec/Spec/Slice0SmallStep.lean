@@ -1,10 +1,8 @@
 import ConcreteSpec.Spec.Slice0SourceSemantics
-import Concrete.Contracts
 
 namespace ConcreteSpec.Slice0Source
 
 open Surface0 (Span Statement)
-open Concrete.Contracts (Steps)
 
 /-- The continuation of an expression evaluation. The binding continuation
 retains the statements that become executable after its RHS succeeds. -/
@@ -47,14 +45,19 @@ def Step (s t : State) : Prop := next s = some t
 
 def start (ast : Surface0.Program) : State := .body [] ast.body
 
-private theorem Steps.append {a b c : State} (left : Steps Step a b)
-    (right : Steps Step b c) : Steps Step a c := by
+/-- A finite source execution, including the empty path. -/
+inductive Path : State → State → Prop where
+  | nil (s : State) : Path s s
+  | cons {s t u : State} : Step s t → Path t u → Path s u
+
+private theorem Path.append {a b c : State} (left : Path a b)
+    (right : Path b c) : Path a c := by
   induction left with
   | nil => exact right
   | cons tick _ ih => exact .cons tick (ih right)
 
 private theorem expression_steps (env : Env) (expr : Surface0.Expr) (k : Context) :
-    Steps Step (.expression env expr k)
+    Path (.expression env expr k)
       (match evalExpr env expr with
         | .ok n => .value env n k
         | .error fault => .done (.error fault)) := by
@@ -72,18 +75,18 @@ private theorem expression_steps (env : Env) (expr : Surface0.Expr) (k : Context
     | error fault => simpa [hLeft] using lhs
     | ok a =>
       rw [hLeft] at lhs
-      refine Steps.append lhs (.cons (by unfold Step; rfl) ?_)
+      refine Path.append lhs (.cons (by unfold Step; rfl) ?_)
       have rhs := ihRight (.right a operator k)
       cases hRight : evalExpr env right with
       | error fault => simpa [hRight] using rhs
       | ok b =>
         rw [hRight] at rhs
-        refine Steps.append rhs ?_
+        refine Path.append rhs ?_
         cases hAdd : add operator a b <;>
           exact .cons (by simp [Step, next, hAdd]) (.nil _)
 
 private theorem body_steps (env : Env) (body : List Statement) :
-    Steps Step (.body env body) (.done (evalBody env body)) := by
+    Path (.body env body) (.done (evalBody env body)) := by
   induction body generalizing env with
   | nil => exact .cons (by unfold Step; rfl) (.nil _)
   | cons statement rest ih =>
@@ -96,7 +99,7 @@ private theorem body_steps (env : Env) (body : List Statement) :
       | error fault => simpa [h] using rhs
       | ok value =>
         rw [h] at rhs
-        exact Steps.append rhs (.cons (by unfold Step; rfl) (ih _))
+        exact Path.append rhs (.cons (by unfold Step; rfl) (ih _))
     | ret expr span =>
       refine .cons (by unfold Step; rfl) ?_
       have rhs := expression_steps env expr .returning
@@ -105,14 +108,14 @@ private theorem body_steps (env : Env) (body : List Statement) :
       | error fault => simpa [h] using rhs
       | ok value =>
         rw [h] at rhs
-        exact Steps.append rhs (.cons (by unfold Step; rfl) (.nil _))
+        exact Path.append rhs (.cons (by unfold Step; rfl) (.nil _))
 
 theorem run_reachable (ast : Surface0.Program) :
-    Steps Step (start ast) (.done (run ast)) :=
+    Path (start ast) (.done (run ast)) :=
   body_steps [] ast.body
 
 private theorem done_unique {s : State} {a b : Except Fault Int}
-    (path : Steps Step s (.done a)) (other : Steps Step s (.done b)) : a = b := by
+    (path : Path s (.done a)) (other : Path s (.done b)) : a = b := by
   generalize he : State.done a = endState at path
   induction path with
   | nil =>
@@ -127,7 +130,7 @@ private theorem done_unique {s : State} {a b : Except Fault Int}
       exact ih (Option.some.inj (tick.symm.trans first) ▸ rest) he
 
 theorem run_adequate (ast : Surface0.Program) (result : Except Fault Int) :
-    Steps Step (start ast) (.done result) ↔ run ast = result :=
+    Path (start ast) (.done result) ↔ run ast = result :=
   ⟨done_unique (run_reachable ast), fun h => h ▸ run_reachable ast⟩
 
 end ConcreteSpec.Slice0Source

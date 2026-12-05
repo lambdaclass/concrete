@@ -80,7 +80,8 @@ private theorem diagnostic_agrees {project : Project} {p : EarlyProgram} {i : Na
     rw [hf]
     rfl
   rw [CoreInput.observeHosted_trapped_eq found resolved]
-  simp [Slice0Source.diagnostic, hf, site]
+  simp [Slice0Source.diagnostic, Slice0Source.trapResult, hf, site]
+  rfl
 
 private theorem core_terminal_trace {core : Slice0Core} {q : CoreInput.Execution.State}
     {o : Contracts.Observation} (observed : CoreInput.Execution.result core q o) :
@@ -150,10 +151,7 @@ theorem prepareSurface0_refines
             rw [site] at hosted
             change CoreInput.observeHosted (preparedCore project p) (.trapped 134 .overflow ⟨slot⟩) = some o at hosted
             rw [diagnostic_agrees typed.1 index, loc] at hosted
-            change (match Slice0Source.evalBodyWith Prod.mk [] 0 ast.body with
-              | .error (position, _) => Slice0Source.diagnostic project position span
-              | .ok _ => none) = some o
-            rwa [report]
+            rwa [Slice0Source.observe_trap report]
     obtain ⟨safeSource, sourceResult⟩ := Slice0Source.safe_of_observation observed
     refine ⟨safeSource, fun _ => ⟨?_, ?_, safeCore⟩⟩
     · intro q result reached finished

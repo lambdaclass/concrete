@@ -5342,6 +5342,13 @@ ConcreteSpec.Slice0Source.Fault.stuck.sizeOf_spec
 ConcreteSpec.Slice0Source.Fault.trap.inj	
 ConcreteSpec.Slice0Source.Fault.trap.injEq	propext
 ConcreteSpec.Slice0Source.Fault.trap.sizeOf_spec	
+ConcreteSpec.Slice0Source.Path.brecOn	propext
+ConcreteSpec.Slice0Source.SourceResult.overflow.inj	
+ConcreteSpec.Slice0Source.SourceResult.overflow.injEq	propext
+ConcreteSpec.Slice0Source.SourceResult.overflow.sizeOf_spec	
+ConcreteSpec.Slice0Source.SourceResult.returned.inj	
+ConcreteSpec.Slice0Source.SourceResult.returned.injEq	propext
+ConcreteSpec.Slice0Source.SourceResult.returned.sizeOf_spec	
 ConcreteSpec.Slice0Source.State.body.inj	
 ConcreteSpec.Slice0Source.State.body.injEq	propext
 ConcreteSpec.Slice0Source.State.body.sizeOf_spec	
@@ -5409,6 +5416,12 @@ ConcreteSpec.Slice0Source.operandSlots.eq_def	propext
 ConcreteSpec.Slice0Source.run.eq_1	propext
 ConcreteSpec.Slice0Source.run_adequate	propext
 ConcreteSpec.Slice0Source.run_reachable	propext
+ConcreteSpec.Slice0Source.sourceResult._sparseCasesOn_3.else_eq	propext
+ConcreteSpec.Slice0Source.sourceResult._sparseCasesOn_4.else_eq	propext
+ConcreteSpec.Slice0Source.sourceResult.eq_1	Quot.sound propext
+ConcreteSpec.Slice0Source.sourceResult.eq_2	Quot.sound propext
+ConcreteSpec.Slice0Source.sourceResult.eq_3	Quot.sound propext
+ConcreteSpec.Slice0Source.trapResult.eq_1	Quot.sound propext
 ConcreteSpec.Slice1Source.Fault.stuck.inj	
 ConcreteSpec.Slice1Source.Fault.stuck.injEq	propext
 ConcreteSpec.Slice1Source.Fault.stuck.sizeOf_spec	
@@ -10157,7 +10170,10 @@ _private.ConcreteSpec.Spec.Slice0Layout.0.ConcreteSpec.Core.Slice0Layout.Layout.
 _private.ConcreteSpec.Spec.Slice0Layout.0.ConcreteSpec.Core.Slice0Layout.Layout.byteSize.match_1.eq_2	propext
 _private.ConcreteSpec.Spec.Slice0Layout.0.ConcreteSpec.Core.Slice0Layout.query.match_1.eq_1	
 _private.ConcreteSpec.Spec.Slice0Layout.0.ConcreteSpec.Core.Slice0Layout.query.match_1.eq_2	
-_private.ConcreteSpec.Spec.Slice0SmallStep.0.ConcreteSpec.Slice0Source.Steps.append	propext
+_private.ConcreteSpec.Spec.Slice0Observation.0.ConcreteSpec.Slice0Source.sourceResult.match_3.eq_1	propext
+_private.ConcreteSpec.Spec.Slice0Observation.0.ConcreteSpec.Slice0Source.sourceResult.match_3.eq_2	propext
+_private.ConcreteSpec.Spec.Slice0Observation.0.ConcreteSpec.Slice0Source.sourceResult.match_3.eq_3	propext
+_private.ConcreteSpec.Spec.Slice0SmallStep.0.ConcreteSpec.Slice0Source.Path.append	propext
 _private.ConcreteSpec.Spec.Slice0SmallStep.0.ConcreteSpec.Slice0Source.body_steps	propext
 _private.ConcreteSpec.Spec.Slice0SmallStep.0.ConcreteSpec.Slice0Source.done_unique	propext
 _private.ConcreteSpec.Spec.Slice0SmallStep.0.ConcreteSpec.Slice0Source.expression_steps	propext

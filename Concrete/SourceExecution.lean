@@ -1,7 +1,6 @@
 import Concrete.Interfaces.Carriers
 import Concrete.Interfaces.Behavior
-import ConcreteSpec.Spec.Slice0SmallStep
-import ConcreteSpec.Spec.Slice0Diagnostics
+import ConcreteSpec.Spec.Slice0Observation
 
 namespace ConcreteSpec.Slice0Source
 
@@ -9,22 +8,37 @@ open Core Core.SourcePathSpan StageInterface
 open Concrete.Contracts
 open Concrete.Interfaces (ProgramSafe renderTrapLine)
 
+private def hostResult : SourceResult → Observation
+  | .returned status => .returned status ByteArray.empty
+  | .overflow status position path line column =>
+    let site : DiagnosticSite := ⟨⟨position⟩, ⟨path, line, column⟩⟩
+    .trapped status .overflow site (renderTrapLine .overflow site).toUTF8
 
 def diagnostic (project : Project) (position : Nat) (span : Surface0.Span) :
-    Option Observation := do
-  let file ← project.fileAt span.fileId
-  let site : DiagnosticSite := ⟨⟨position⟩, ⟨file.path.render.text, span.line, span.column⟩⟩
-  return .trapped 134 .overflow site (renderTrapLine .overflow site).toUTF8
+    Option Observation :=
+  (trapResult project position span).map hostResult
 
-/-- The diagnostic slot is recovered from the source tree only after a trap.
-Transitions need neither diagnostic slots nor the hosted project. -/
-def observe (input : Project × Surface0.Program) : State → Option Observation
-  | .done (.ok n) => some (.returned (UInt8.ofNat n.toNat) ByteArray.empty)
-  | .done (.error (.trap .arithmeticOverflow span)) =>
-    match evalBodyWith Prod.mk [] 0 input.2.body with
-    | .error (position, _) => diagnostic input.1 position span
-    | .ok _ => none
-  | _ => none
+def observe (input : Project × Surface0.Program) (s : State) : Option Observation :=
+  (sourceResult input s).map hostResult
+
+theorem observe_trap {input : Project × Surface0.Program} {position : Nat} {span : Surface0.Span}
+    (reported : evalBodyWith Prod.mk [] 0 input.2.body =
+      .error (position, .trap .arithmeticOverflow span)) :
+    observe input (.done (.error (.trap .arithmeticOverflow span))) =
+      diagnostic input.1 position span := by
+  simp only [observe, sourceResult, reported]
+  rfl
+
+private theorem path_iff_steps {s t : State} : Path s t ↔ Steps Step s t := by
+  constructor
+  · intro path
+    induction path with
+    | nil => exact .nil _
+    | cons tick _ ih => exact .cons tick ih
+  · intro steps
+    induction steps with
+    | nil => exact .nil _
+    | cons tick _ ih => exact .cons tick ih
 
 private theorem step_unobserved {input : Project × Surface0.Program} {s t : State}
     (tick : Step s t) : observe input s = none := by
@@ -76,11 +90,11 @@ theorem safe_of_observation {input : Project × Surface0.Program} {o : Observati
       cases reached with
       | nil => exact .inr ⟨_, tick⟩
       | cons first more => exact ih last (Option.some.inj (tick.symm.trans first) ▸ more)
-  refine ⟨?_, ⟨.done (run input.2), ⟨start input.2, rfl, run_reachable input.2⟩, observed⟩⟩
+  refine ⟨?_, ⟨.done (run input.2), ⟨start input.2, rfl, path_iff_steps.mp (run_reachable input.2)⟩, observed⟩⟩
   rintro q ⟨⟨initial, begins, reached⟩, noStep, noResult⟩
   change initial = start input.2 at begins
   subst initial
-  rcases progress (run_reachable input.2) observed reached with finish | ⟨nextState, tick⟩
+  rcases progress (path_iff_steps.mp (run_reachable input.2)) observed reached with finish | ⟨nextState, tick⟩
   · exact noResult _ finish
   · exact noStep nextState tick
 
@@ -95,7 +109,7 @@ theorem observes_iff {input : Project × Surface0.Program} {o : Observation} :
     | body | expression | value => cases result
     | done value =>
       change Steps Step (start input.2) (.done value) at path
-      rw [(run_adequate input.2 value).mp path]
+      rw [(run_adequate input.2 value).mp (path_iff_steps.mpr path)]
       exact result
   · exact fun observed => (safe_of_observation observed).2
 
@@ -110,3 +124,4 @@ end ConcreteSpec.Slice0Source
 
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.observe.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.diagnostic.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.hostResult.eq_2
