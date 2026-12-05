@@ -578,7 +578,10 @@ theorem SegmentPoint.planBegin {source : EarlyMem slice profile} {ssa : Register
     (kept : ¬ ErasedInstruction source p)
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
-    ∃ ticks, ProgramPlan source ssa program ticks p q := by
+    (∃ actual, (SSA.Execution (language := sliceLanguage slice)).step ssa q actual) ∧
+    (∀ actual, (SSA.Execution (language := sliceLanguage slice)).step ssa q actual →
+      ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
+        ProgramBoundary source ssa program next actual) := by
   rcases point.ordinaryOrResidual found fetched with
     ⟨_, _, _, _, checked, stacked, rename, _, image, _⟩ | ⟨_, _, _, _, impossible⟩
   · cases rename with
@@ -594,7 +597,7 @@ theorem SegmentPoint.planBegin {source : EarlyMem slice profile} {ssa : Register
         source.classAt p.frame root = some .materialized from ⟨checked.1.choose, checked.1.choose_spec, cls⟩
       have atTick := fun {next mode} => atOp.atOperation (next := next) (exhausting := mode)
         stacked.active.frame.symm id.symm pc
-      refine ⟨0, .paired ?_ ?_⟩
+      refine ⟨?_, ?_⟩
       · obtain ⟨_, mode, raw⟩ :=
           instructionOutcome_of_safe safe reached sourceRunning found fetched rfl
         cases mode with
@@ -626,7 +629,10 @@ theorem SegmentPoint.planEnd {source : EarlyMem slice profile} {ssa : Register.E
     (kept : ¬ ErasedInstruction source p)
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
-    ∃ ticks, ProgramPlan source ssa program ticks p q := by
+    (∃ actual, (SSA.Execution (language := sliceLanguage slice)).step ssa q actual) ∧
+    (∀ actual, (SSA.Execution (language := sliceLanguage slice)).step ssa q actual →
+      ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
+        ProgramBoundary source ssa program next actual) := by
   rcases point.ordinaryOrResidual found fetched with
     ⟨_, _, _, _, checked, stacked, rename, _, image, _⟩ | ⟨_, _, _, _, impossible⟩
   · cases rename with
@@ -642,7 +648,7 @@ theorem SegmentPoint.planEnd {source : EarlyMem slice profile} {ssa : Register.E
         stacked.active.frame.symm id.symm pc
       have tracked := show ∃ ty, source.rootType p.frame root = some ty ∧
         source.classAt p.frame root = some .materialized from ⟨checked.1.choose, checked.1.choose_spec, cls⟩
-      refine ⟨0, .paired ?_ ?_⟩
+      refine ⟨?_, ?_⟩
       · obtain ⟨_, mode, raw⟩ :=
           instructionOutcome_of_safe safe reached sourceRunning found fetched rfl
         cases mode with
@@ -1077,8 +1083,12 @@ private theorem CheckedRenaming.dispatch
   | some inst =>
     obtain ⟨origin, instruction⟩ := inst
     cases instruction with
-    | beginLifetime root => exact point.planBegin found fetched sourceRunning targetRunning nonerased safe reached
-    | endLifetime root => exact point.planEnd found fetched sourceRunning targetRunning nonerased safe reached
+    | beginLifetime root =>
+      obtain ⟨progress, reflect⟩ := point.planBegin found fetched sourceRunning targetRunning nonerased safe reached
+      exact ⟨0, .paired progress reflect⟩
+    | endLifetime root =>
+      obtain ⟨progress, reflect⟩ := point.planEnd found fetched sourceRunning targetRunning nonerased safe reached
+      exact ⟨0, .paired progress reflect⟩
     | destructure src bindings => exact point.planDestructure found fetched sourceRunning targetRunning safe reached
     | bind dst read => exact point.planTransfer (bind := true) found fetched static.wf sourceRunning targetRunning safe reached nonerased
     | assign dst read => exact point.planTransfer (bind := false) found fetched static.wf sourceRunning targetRunning safe reached nonerased

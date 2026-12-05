@@ -322,23 +322,25 @@ theorem destructureConstructPoint :
   · exact ⟨checked.program, rho, _, q, frame, pc, stacked⟩
   · cases impossible
 
-/-- Reflect the allocated lifetime at the checked segment cursor. -/
+/-- Advance and reflect the allocated lifetime at the checked segment cursor. -/
 theorem destructureMaterializedBegin :
     let block := (destructureInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
     let view := destructureOutput.regView (language := L)
     ∃ program : CheckedProgramRenaming destructureInput destructureOutput,
-      ∀ p q next : MemoryRegisters L profile,
+      ∀ p q : MemoryRegisters L profile,
         SegmentPoint destructureInput destructureOutput program
           (continuation := CheckedContinuation destructureInput destructureOutput program) p q →
         destructureInput.blockAt p = some block → p.instruction = 0 → p.frame = mainFn →
-        p.resourceExhausted = false →
-        view.StepOutcome q next false →
-        ∃ sourceNext, memSem.step destructureInput p sourceNext ∧ sourceNext.resourceExhausted = false ∧
-          SegmentPoint destructureInput destructureOutput program
-            (continuation := CheckedContinuation destructureInput destructureOutput program) sourceNext next := by
+        p.resourceExhausted = false → q.resourceExhausted = false →
+        ProgramSafe memSem destructureInput → memSem.finite destructureInput p →
+        (∃ next, ssaSem.step destructureOutput q next) ∧
+        (∀ next, view.StepOutcome q next false →
+          ∃ sourceNext, memSem.step destructureInput p sourceNext ∧ sourceNext.resourceExhausted = false ∧
+            SegmentPoint destructureInput destructureOutput program
+              (continuation := CheckedContinuation destructureInput destructureOutput program) sourceNext next) := by
   obtain ⟨checked⟩ := buildSSA_renaming (destructureBuilt.1)
   refine ⟨checked.program, ?_⟩
-  intro p q next point found pc frame running tick
+  intro p q point found pc frame running targetRunning safe reached
   let block := (destructureInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
   have fetched : block.body[p.instruction]? = some ⟨origin, .beginLifetime ⟨0⟩⟩ := by
     rw [pc]
@@ -346,7 +348,22 @@ theorem destructureMaterializedBegin :
   have physical : destructureInput.classAt (language := L) p.frame ⟨0⟩ = some .materialized := by
     rw [frame]
     rfl
-  exact point.reflectMaterializedBegin found fetched physical running tick
+  have kept : ¬ ErasedInstruction destructureInput p := by
+    intro erased
+    cases erased with
+    | begin lookup actual cls =>
+      cases Option.some.inj (found.symm.trans lookup)
+      cases Option.some.inj (fetched.symm.trans actual)
+      cases physical.symm.trans cls
+    | release lookup actual cls =>
+      cases Option.some.inj (found.symm.trans lookup)
+      cases Option.some.inj (fetched.symm.trans actual)
+
+    | @transfer _ _ _ _ bind _ lookup actual _ =>
+      cases Option.some.inj (found.symm.trans lookup)
+      cases bind <;> cases Option.some.inj (fetched.symm.trans actual)
+  exact ⟨(point.planBegin found fetched running targetRunning kept safe reached).1,
+    fun _ tick => point.reflectMaterializedBegin found fetched physical running tick⟩
 
 /-- Exercise the forward empty-destructure simulation at the fetched
 instruction of the registered compiler output. -/
@@ -451,23 +468,25 @@ theorem registeredLinearOperation
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
 
-/-- Reflect the release of the registered materialized root. -/
+/-- Advance and reflect the release of the registered materialized root. -/
 theorem destructureMaterializedEnd :
     let block := (destructureInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
     let view := destructureOutput.regView (language := L)
     ∃ program : CheckedProgramRenaming destructureInput destructureOutput,
-      ∀ p q next : MemoryRegisters L profile,
+      ∀ p q : MemoryRegisters L profile,
         SegmentPoint destructureInput destructureOutput program
           (continuation := CheckedContinuation destructureInput destructureOutput program) p q →
         destructureInput.blockAt p = some block → p.instruction = 3 → p.frame = mainFn →
-        p.resourceExhausted = false → memSem.finite destructureInput p →
-        view.StepOutcome q next false →
-        ∃ sourceNext, memSem.step destructureInput p sourceNext ∧ sourceNext.resourceExhausted = false ∧
-          SegmentPoint destructureInput destructureOutput program
-            (continuation := CheckedContinuation destructureInput destructureOutput program) sourceNext next := by
+        p.resourceExhausted = false → q.resourceExhausted = false →
+        ProgramSafe memSem destructureInput → memSem.finite destructureInput p →
+        (∃ next, ssaSem.step destructureOutput q next) ∧
+        (∀ next, view.StepOutcome q next false →
+          ∃ sourceNext, memSem.step destructureInput p sourceNext ∧ sourceNext.resourceExhausted = false ∧
+            SegmentPoint destructureInput destructureOutput program
+              (continuation := CheckedContinuation destructureInput destructureOutput program) sourceNext next) := by
   obtain ⟨checked⟩ := buildSSA_renaming (destructureBuilt.1)
   refine ⟨checked.program, ?_⟩
-  intro p q next point found pc frame running reached tick
+  intro p q point found pc frame running targetRunning safe reached
   let block := (destructureInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
   have fetched : block.body[p.instruction]? = some ⟨origin, .endLifetime ⟨0⟩⟩ := by
     rw [pc]
@@ -475,7 +494,22 @@ theorem destructureMaterializedEnd :
   have physical : destructureInput.classAt (language := L) p.frame ⟨0⟩ = some .materialized := by
     rw [frame]
     rfl
-  exact point.reflectMaterializedEnd found fetched physical running reached tick
+  have kept : ¬ ErasedInstruction destructureInput p := by
+    intro erased
+    cases erased with
+    | begin lookup actual cls =>
+      cases Option.some.inj (found.symm.trans lookup)
+      cases Option.some.inj (fetched.symm.trans actual)
+
+    | release lookup actual cls =>
+      cases Option.some.inj (found.symm.trans lookup)
+      cases Option.some.inj (fetched.symm.trans actual)
+      cases physical.symm.trans cls
+    | @transfer _ _ _ _ bind _ lookup actual _ =>
+      cases Option.some.inj (found.symm.trans lookup)
+      cases bind <;> cases Option.some.inj (fetched.symm.trans actual)
+  exact ⟨(point.planEnd found fetched running targetRunning kept safe reached).1,
+    fun _ tick => point.reflectMaterializedEnd found fetched physical running reached tick⟩
 
 private def copyLoadInput : Mem :=
   let body : List (LocatedOp (MemoryInst low)) :=
@@ -586,20 +620,33 @@ theorem residualVirtualBegin :
           (continuation := CheckedContinuation residualInput residualOutput program) p q →
         residualInput.blockAt p = some block → p.instruction = 0 → p.frame = mainFn →
         p.resourceExhausted = false → ProgramSafe memSem residualInput → memSem.finite residualInput p →
-        ∃ next, memSem.step residualInput p next ∧
+        (∃ next, memSem.step residualInput p next) ∧
+        (∀ next, memSem.step residualInput p next →
           SegmentPoint residualInput residualOutput program
             (continuation := CheckedContinuation residualInput residualOutput program) next q ∧
-          next.resourceExhausted = false ∧ sourceSegmentRank residualInput next < sourceSegmentRank residualInput p := by
+          next.resourceExhausted = false ∧ sourceSegmentRank residualInput next < sourceSegmentRank residualInput p) := by
   obtain ⟨checked⟩ := buildSSA_renaming residualBuilt.1
   refine ⟨checked.program, ?_⟩
   intro p q point found pc frame running safe reached
   have virtual : residualInput.classAt (language := L) p.frame ⟨0⟩ = some .virtual := by
     rw [frame]
     rfl
-  apply point.eraseOnce running safe reached
-  refine .begin (origin := origin) found ?_ virtual
-  rw [pc]
-  rfl
+  let block := (residualInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+  have fetched : block.body[p.instruction]? = some ⟨origin, .beginLifetime ⟨0⟩⟩ := by
+    rw [pc]
+    rfl
+  obtain ⟨next, tick, after, continued, decreases⟩ :=
+    point.eraseOnce running safe reached (.begin found fetched virtual)
+  have raw := (Memory.execution_step_iff.mp tick).normal (fun _ exhausted => by
+    have failure := exhausted.instructionAt found fetched
+    cases virtual.symm.trans failure.materialized)
+  have zero : ∀ layout, residualInput.layoutAt (language := L) p.frame ⟨0⟩ = some layout → layout.size = 0 := by
+    intro layout lookup
+    rw [frame] at lookup
+    cases lookup
+  have only := (closedZeroOrVirtualBegin found fetched running continued zero
+    (raw.instructionAt found fetched)).2
+  exact ⟨⟨next, tick⟩, fun actual step => (only actual step).symm ▸ ⟨after, continued, decreases⟩⟩
 
 private def copyOperation : MemoryInst low :=
   .op (opcode := .arithmetic (.plain .add)) (bytePlace 1) ()
