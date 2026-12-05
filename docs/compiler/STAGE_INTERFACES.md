@@ -458,6 +458,15 @@ wired to the reference SSA producer. The checked and unchecked composition
 corollaries wire in that producer and discharge SSA validation directly.
 [Registered SSA validation](../../Concrete/Memory/ReferenceSSAStage.lean)
 
+`ReferenceSSA.lowerMemory_buildSSA_refines` composes the registered MIR → Memory
+and Memory → SSA results. Its inputs are a validated MIR → Memory edge, MIR
+handoff well-formedness, the two successful runs, and wiring of the SSA edge to
+the reference producer. The runtime resource obligation is
+`ReferenceSSA.NoMemoryResourceExhaustion memory`, which excludes
+`Memory.Execution.observes memory .resourceExhausted` for the exact lowered
+Memory program. The adapter derives the Memory handoff invariant from the
+validated lowering.
+
 The trusted base for the frozen interfaces contains the following obligations.
 
 | Premise | Scope |

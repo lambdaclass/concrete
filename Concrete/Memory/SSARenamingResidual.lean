@@ -3,17 +3,10 @@ import Concrete.Memory.SSARenamingStatic
 import Concrete.Memory.Lowering
 import ConcreteSpec.Proofs.Scalar
 
--- Step 7 (R-0747), MIR → SSA composition. The result adapter for the
--- composition of LowersMemory with BuildsSSA consumes these two implications
--- at a shared Memory checkpoint q and observation o:
---   memory.MatchingResult (language := sliceLanguage slice) q o →
---     (Memory.Execution (language := sliceLanguage slice)).result memory q o
---   (Memory.Execution (language := sliceLanguage slice)).result memory q o →
---     memory.MatchingResult (language := sliceLanguage slice) q o ∨
---       o = .resourceExhausted
--- Memory.matchingResult_result and Memory.result_cases supply them. The
--- adapter uses the MIR → Memory matching relation in the MatchingResult case
--- and the sealed exhaustion result relation in the .resourceExhausted case.
+-- R-0743 step 7a composes the registered edges in
+-- ReferenceSSA.lowerMemory_buildSSA_refines. The remaining runtime obligation
+-- is ReferenceSSA.NoMemoryResourceExhaustion for the actual lowered artifact.
+-- LowersMemory.refines_of_bound adapts MatchingResult to Memory.Execution.result.
 
 namespace Concrete.Memory.SSARenaming
 
