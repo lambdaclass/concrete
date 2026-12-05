@@ -9,7 +9,7 @@ open Concrete.Contracts (Steps)
 variable {slice : Slice} {profile : Profile}
 variable {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
 
-private theorem EdgeDestination.segmentPoint
+theorem EdgeDestination.segmentPoint
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
     {program : CheckedProgramRenaming source ssa}
     {p q next targetNext : MemoryRegisters (sliceLanguage slice) profile} {rho}
@@ -476,11 +476,12 @@ theorem SegmentPoint.enterCall
     (formed : ssa.WF (language := sliceLanguage slice))
     (step : source.InstructionStep p next false (.call callee dst args checks) mode) :
     let view := ssa.regView (language := sliceLanguage slice)
-    ∃ entered, Steps (fun a b => view.StepOutcome a b false) q entered ∧
+    ∃ entered, Steps (fun a b => view.StepOutcome a b false) q entered ∧ CallPrefix ssa q entered ∧
       (mode = false → ∃ arrived, Steps (fun a b => view.StepOutcome a b false) entered arrived ∧
         SegmentPoint source ssa program (continuation := CheckedContinuation source ssa program) next arrived) ∧
       (mode = true → ∃ failed, view.StepOutcome entered failed true) ∧
-      CallPrologue source ssa callee dst args checks p entered := by
+      CallPrologue source ssa callee dst args checks (program.witnessOf callee)
+        (CheckedContinuation source ssa program) p entered := by
   dsimp only
   rcases point.ordinaryOrResidual found fetched with
     ⟨before, after, _, _, checked, stacked, renamed, fresh, image, resume⟩ | ⟨_, _, _, _, plain⟩
@@ -508,10 +509,10 @@ theorem SegmentPoint.enterCall
       have saved : CheckedContinuation source ssa program p.frame p.block (p.instruction + 1)
           q.block (q.instruction + (List.append (α := SSAOp (ReferenceSSA.EarlyLowering slice)) loads [op]).length) after :=
         CheckedContinuation.ofOrdinary found resume
-      obtain ⟨entered, lead, normal, exhausted, reflect⟩ :=
+      obtain ⟨entered, lead, schedule, normal, exhausted, reflect⟩ :=
         call.enterParameterizedCallAtHead checked entry formed p q next mode
           stacked.active.frame.symm rfl pc stacked (savedPC ▸ saved) step
-      refine ⟨entered, lead, ?_, exhausted, reflect⟩
+      refine ⟨entered, lead, schedule, ?_, exhausted, reflect⟩
       intro committed
       obtain ⟨arrived, path, aligned, head⟩ := normal committed
       exact ⟨arrived, path, head.segmentPoint aligned⟩

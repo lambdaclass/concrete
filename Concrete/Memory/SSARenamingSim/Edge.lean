@@ -1,6 +1,6 @@
 import Concrete.Memory.DefinitelyBound
 import Concrete.Memory.RunLemmas
-import Concrete.Memory.SSARenamingSim.EdgeParameters
+import Concrete.Memory.SSARenamingSim.OperandSchedule
 import Concrete.Memory.SSARenamingSim.Operands
 import Concrete.Memory.SSARenamingSim.Parameters
 
@@ -315,6 +315,81 @@ theorem registerTransfer_of_reads
     rw [← nextTypes] at tyMember
     obtain ⟨operand, found, same⟩ := List.mem_map.mp tyMember
     exact same ▸ allCopy operand found
+
+/-- A CFG transfer in the register view only writes the decoded header
+registers. Operand evaluation and those virtual writes fix its result. -/
+theorem registerTransfer_unique {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {ssa : SSA lang profile} {locals graph}
+    {q planned actual : MemoryRegisters language profile}
+    {edge : CFGEdge (Sigma (MemoryRead language.operands.Ty lang.literal))} {mode}
+    (lookup : AList.lookup ssa.functions q.frame = some (locals, graph))
+    (plannedTick : (ssa.regView (language := language)).metaView.Transfer edge q planned false)
+    (actualTick : (ssa.regView (language := language)).metaView.Transfer edge q actual mode) :
+    mode = false ∧ actual = planned := by
+  obtain ⟨values, read, header, evaluated, atBlock, _, wrote⟩ := plannedTick
+  obtain ⟨actualValues, actualRead, actualHeader, actualEval, actualBlock, _, actualWrite⟩ := actualTick
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluated.symm.trans actualEval))
+  cases Option.some.inj (atBlock.symm.trans actualBlock)
+  have decoded := atBlock
+  change ((ssa.regView (language := language)).metaView.graphAt q.frame).bind
+    (fun graph => graph.blocks.find? (·.id == edge.target)) = some header at decoded
+  rw [registerGraph lookup] at decoded
+  change (graph.blocks.map (decodedHeader (graphBase (language := language) locals graph))).find?
+    (·.id == edge.target) = some header at decoded
+  rw [Array.find?_map] at decoded
+  obtain ⟨block, found, rfl⟩ := Option.map_eq_some_iff.mp decoded
+  have members : block ∈ graph.blocks.toList :=
+    Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some found)
+  have readFrame := (Memory.readOperands_frame evaluated).frame
+  have virtual : ∀ row ∈ (decodedHeader (graphBase (language := language) locals graph) block).params,
+      (ssa.regView (language := language)).metaView.classAt read.frame row.2.logical.root = some .virtual := by
+    intro row member
+    obtain ⟨param, inParams, rfl⟩ := List.mem_map.mp member
+    exact readFrame.symm ▸ registerClass_of_def (language := language) lookup
+      (List.mem_flatMap.mpr ⟨block, members, List.mem_append_left _ inParams⟩)
+  obtain ⟨normal, same⟩ := virtualParamOutcome_unique
+    (q := {read with block := edge.target, instruction := 0}) virtual wrote actualWrite
+  exact ⟨normal, same.symm⟩
+
+/-- Jump and branch ticks are unique once their stored terminator is
+fetched. The selected edge receives only virtual header registers. -/
+theorem registerControl_unique {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {ssa : SSA lang profile} {locals graph block}
+    {q planned actual : MemoryRegisters language profile} {mode}
+    (lookup : AList.lookup ssa.functions q.frame = some (locals, graph))
+    (found : graph.blocks.find? (·.id == q.block) = some block)
+    (atEnd : q.instruction = block.body.length)
+    (control : (∃ edge, block.ending = .jump edge) ∨ (∃ test yes no, block.ending = .branch test yes no))
+    (plannedTick : (ssa.regView (language := language)).StepOutcome q planned false)
+    (actualTick : (ssa.regView (language := language)).StepOutcome q actual mode) :
+    mode = false ∧ actual = planned := by
+  obtain ⟨body, header⟩ := registerBlock (ssa := ssa) lookup found
+  have absent : (block.body.map (decodeRegOp (graphBase (language := language) locals graph)))[q.instruction]? =
+      none := List.getElem?_eq_none (by rw [List.length_map, atEnd]; exact Nat.le_refl _)
+  have planned' := (viewOutcome body header).mp plannedTick
+  have actual' := (viewOutcome body header).mp actualTick
+  rw [absent] at planned' actual'
+  rcases control with ⟨edge, ending⟩ | ⟨test, yes, no, ending⟩
+  · have plannedTransfer := planned'.2
+    have actualTransfer := actual'.2
+    change (ssa.regView (language := language)).metaView.ControlStep q planned
+      (lowerSSATerm (graphBase (language := language) locals graph) block.ending) false at plannedTransfer
+    change (ssa.regView (language := language)).metaView.ControlStep q actual
+      (lowerSSATerm (graphBase (language := language) locals graph) block.ending) mode at actualTransfer
+    rw [ending] at plannedTransfer actualTransfer
+    exact registerTransfer_unique lookup plannedTransfer actualTransfer
+  · have plannedBranch := planned'.2
+    have actualBranch := actual'.2
+    change (ssa.regView (language := language)).metaView.ControlStep q planned
+      (lowerSSATerm (graphBase (language := language) locals graph) block.ending) false at plannedBranch
+    change (ssa.regView (language := language)).metaView.ControlStep q actual
+      (lowerSSATerm (graphBase (language := language) locals graph) block.ending) mode at actualBranch
+    rw [ending] at plannedBranch actualBranch
+    obtain ⟨value, read, flag, eval, choose, jump⟩ := plannedBranch
+    obtain ⟨value', read', flag', eval', choose', jump'⟩ := actualBranch
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (eval.symm.trans eval'))
+    cases Option.some.inj (choose.symm.trans choose')
+    exact registerTransfer_unique ((Memory.readValue_frame eval).frame.symm ▸ lookup) jump jump'
 
 /-- Advance from a fetched SSA jump after evaluating its decoded arguments. -/
 theorem registerJump_of_reads
@@ -781,6 +856,7 @@ private def GlueReplay
     ∃ sourceGraph outgoing loads args afterReads updated dests values headSlots runtimeValues,
       view.StepOutcome q arrived false ∧
       Steps (fun a b => view.StepOutcome a b false) arrived loaded ∧
+      Nonempty (OperandSchedule view arrived loaded loads.length) ∧
       graph.blocks.find? (·.id == dst.target) = some glue ∧
       graph.blocks.find? (·.id == outgoing.target) = some head ∧
       glue.body = List.append loads (transferOps (slice := slice) site dests values) ∧ glue.ending = .jump outgoing ∧
@@ -878,8 +954,10 @@ private theorem EdgeRenames.runGlueOperands
     prepared.targetUnique arrivedCoverage initializes replay
   have sourceIndexed := Eq.mp (congrArg (fun arguments => source.readOperands (language := sliceLanguage slice)
     arguments p = some (runtime, sourceRead)) (indexedOperandReads_source (slice := slice) 0 src.arguments).symm) evaluated
+  have scheduled : Nonempty (OperandSchedule view arrived loaded loads.length) := by
+    simpa only [Nat.sub_zero] using run.schedule stored formed arrivedPoint.toInstructionBacking
   exact ⟨arrived, loaded, targetRead, sourceRead, glue, header, head, sourceGraph, outgoing, loads, args, afterReads,
-    updated, dests, values, headSlots, runtime, entered, steps, glueFound, headFound, glueBody,
+    updated, dests, values, headSlots, runtime, entered, steps, scheduled, glueFound, headFound, glueBody,
     glueEnding, finalFrame, finalLabel, finalPC, evaluated, replay, consumed, afterCoverage,
     (fun root ty operand bound => declaredGlue root ty operand (renamed.lookupBefore bound)),
     params, writes, onward, headTypes, entry, sourceFound, sourceHeader, needed, headDistinct,
@@ -1021,6 +1099,20 @@ theorem fetchedViewOp {rv : RegView lang profile}
   rw [pc]
   exact tick
 
+/-- After the physical edge batch, the checked receiving jump has a
+unique outcome and reestablishes the retained entry environment. -/
+def EdgeArrival {slice : Slice} {profile : Profile}
+    (source : EarlyMem slice profile) (ssa : EarlySSA slice profile) (fn : FnId)
+    (witness : RenamingWitness EarlyTy (sliceLoweringLanguage slice).literal)
+    (p q next finished : MemoryRegisters (sliceLanguage slice) profile) : Prop :=
+  let view := ssa.regView (language := sliceLanguage slice)
+  ∃ arrived, view.StepOutcome finished arrived false ∧
+    (∀ actual mode, view.StepOutcome finished actual mode → mode = false ∧ actual = arrived) ∧
+    InstructionPoint source view.metaView (SSA.baseOf (language := sliceLanguage slice) ssa fn)
+      (witness.entryRho next.block) next arrived ∧
+    LinearRegisterCoverage view.metaView (SSA.baseOf (language := sliceLanguage slice) ssa fn) arrived ∧
+    EdgeDestination source fn witness p q next arrived
+
 /-- Invert the physical write at the end of a replayed edge prefix.
 The original whole transfer supplies the evaluation and authorization
 evidence. The actual target transfer supplies every allocation. -/
@@ -1032,31 +1124,119 @@ theorem GlueReplay.reflectTransfer
     (frame : p.frame = fn)
     (handoff : source.HandoffWF (language := sliceLanguage slice))
     (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (reachedNext : ∀ next, source.Transfer src p next false →
+      (Memory.Execution (language := sliceLanguage slice)).finite source next)
     (progress : source.Transfer src p template mode) :
     let view := ssa.regView (language := sliceLanguage slice)
-    ∃ loaded, Steps (fun a b => view.StepOutcome a b false) q loaded ∧
-      ((∃ glue, graph.blocks.find? (·.id == loaded.block) = some glue ∧
-          loaded.instruction = glue.body.length) ∨
-       ∃ after, ∀ done actualMode, view.StepOutcome loaded done actualMode →
-         ∃ next, source.Transfer src p next actualMode ∧
-           (actualMode = false → InstructionPoint source view.metaView
-             (SSA.baseOf (language := sliceLanguage slice) ssa fn) after next done)) := by
+    ∃ arrived loaded count, view.StepOutcome q arrived false ∧
+      Nonempty (OperandSchedule view arrived loaded count) ∧
+      ((∃ next, source.Transfer src p next false ∧ EdgeArrival source ssa fn witness p q next loaded) ∨
+       ((∃ done mode, view.StepOutcome loaded done mode) ∧
+        ∀ done actualMode, view.StepOutcome loaded done actualMode →
+          ∃ next, source.Transfer src p next actualMode ∧
+            (actualMode = false → EdgeArrival source ssa fn witness p q next done))) := by
   dsimp only
-  obtain ⟨arrived, loaded, targetRead, sourceRead, glue, header, _, srcGraph, _, loads, args, _,
-    updated, dests, values, _, runtime, entered, loadSteps, glueFound, _, glueBody, _, loadFrame,
-    loadBlock, loadPC, evaluated, decoded, consumed, _, _, params, sourceWrites, _, _, _,
-    sourceFound, sourceHeader, _, _, _, _⟩ := replay
-  refine ⟨loaded, .cons entered loadSteps, ?_⟩
+  obtain ⟨arrived, loaded, targetRead, sourceRead, glue, header, head, srcGraph, outgoing, loads, args, _,
+    updated, dests, values, headSlots, runtime, entered, _, schedule, glueFound, headFound, glueBody, glueEnding, loadFrame,
+    loadBlock, loadPC, evaluated, decoded, consumed, vacant, afterDeclared, params, sourceWrites, onward, headTypes, entry,
+    sourceFound, sourceHeader, needed, headDistinct, loadedCallers, mapped⟩ := replay
+  let view := ssa.regView (language := sliceLanguage slice)
+  let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+  let graphBase' := graphBase (language := sliceLanguage slice) locals graph
+  have baseEq : base = graphBase' := SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup
+  have headerMem : header ∈ srcGraph.blocks.toList :=
+    Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some sourceHeader)
+  have checked := declaredParameters handoff sourceFound headerMem
+  obtain ⟨⟨srcLocals, _⟩, srcLookup, eq⟩ := Option.map_eq_some_iff.mp sourceFound
+  cases eq
+  have unique := handoff.promotion.2.1 _ (AList.lookup_mem srcLookup) _ headerMem
+  have readFrame := (Memory.readOperands_frame evaluated).frame.trans frame
+  obtain ⟨physical, physicalReads, paramValues⟩ := ParamsRename.projectReads params handoff checked decoded
+  have aligned := consumed.relocate src.target targetRead.block 0 targetRead.instruction
+  rw [atPoint_self] at aligned
+  have found : source.blockAt {p with block := src.target} = some header := by
+    unfold Memory.blockAt
+    rw [frame]
+    change (source.graphAt fn).bind (fun graph => graph.blocks.find? (·.id == src.target)) = some header
+    rw [sourceFound]
+    exact sourceHeader
+  obtain ⟨_, _, originalHeader, _, originalFound, typed, _⟩ := progress
+  cases Option.some.inj (found.symm.trans originalFound)
+  have depart {next exit : MemoryRegisters (sliceLanguage slice) profile}
+      (sourceTransfer : source.Transfer src p next false)
+      (sourceBatch : source.WriteParams header.params runtime (atPoint sourceRead src.target 0) next false)
+      (exitFrame : exit.frame = fn) (exitBlock : exit.block = dst.target)
+      (exitPC : exit.instruction = glue.body.length) (exitCallers : exit.callers = q.callers)
+      (related : InstructionPoint source view.metaView base updated next exit)
+      (exitCoverage : LinearRegisterCoverage view.metaView graphBase' exit) :
+      EdgeArrival source ssa fn witness p q next exit := by
+    have sourcePos := writeParamsPoint sourceBatch
+    have sourceFrame := sourcePos.2.2.1.trans readFrame
+    have reached := reachedNext next sourceTransfer
+    have available : ∀ slot ∈ headSlots, ∃ val, source.loadValue (language := sliceLanguage slice)
+        next (ty := slot.2) ⟨⟨slot.1, []⟩, .virtual⟩ = some val := by
+      intro slot member
+      have bound := incomingSlot_bound unique (needed ▸ member)
+      have atZero : next.instruction = 0 := sourcePos.2.1
+      exact Memory.definitelyBound_reached handoff.promotion reached (sourceFrame.symm ▸ sourceFound)
+        (sourcePos.1.symm ▸ sourceHeader) (atZero.symm ▸ Nat.zero_le _) (atZero.symm ▸ bound)
+    have declared : RhoDeclared source fn updated := ParamsRename.declared params afterDeclared checked
+    obtain ⟨headValues, headEval, headLoaded⟩ := SlotsRead.runCopies onward related
+      (fun _ _ _ bound => declared.copy handoff bound) available
+    have headEval' : view.metaView.readOperands (outgoing.arguments.map (BIR.operand graphBase')) exit =
+        some (headValues, exit) := baseEq ▸ headEval
+    have exitCoverage : LinearRegisterCoverage view.metaView graphBase' exit := baseEq ▸ exitCoverage
+    obtain ⟨targetNext, forwarded, targetBlock, targetPC, targetCallers, targetFinal, targetCoverage⟩ :=
+      receiveJumpSlots (q := exit) formed lookup exitFrame (exitBlock.symm ▸ glueFound) exitPC glueEnding
+        headFound headTypes headDistinct (slotsRead_copy onward handoff declared)
+        related.toInstructionBacking exitCoverage headEval' headLoaded
+    have only : ∀ actual mode, view.StepOutcome exit actual mode → mode = false ∧ actual = targetNext :=
+      fun _ _ tick => registerControl_unique (q := exit) (exitFrame.symm ▸ lookup)
+        (exitBlock.symm ▸ glueFound) exitPC (.inl ⟨outgoing, glueEnding⟩) forwarded tick
+    have sourceFetch : source.blockAt next = some header := by
+      unfold Memory.blockAt
+      rw [sourceFrame, sourcePos.1, sourceFound]
+      exact sourceHeader
+    have frameEq := sourcePos.2.2.1.trans (Memory.readOperands_frame evaluated).frame
+    have savedStack := sourcePos.2.2.2.1.trans (Memory.readOperands_frame evaluated).callers
+    have targetDeclared := SlotsRead.declared onward declared head.params headTypes
+    have retainedPoint : InstructionPoint source view.metaView base (witness.entryRho src.target)
+        next targetNext := baseEq.symm ▸ entry.symm ▸ targetFinal
+    have retainedCoverage : LinearRegisterCoverage view.metaView base targetNext := baseEq.symm ▸ targetCoverage
+    exact ⟨targetNext, forwarded, only, sourcePos.1.symm ▸ retainedPoint, retainedCoverage,
+      ⟨frameEq, ⟨header, sourceFetch⟩, sourcePos.2.1,
+        sourcePos.1.symm ▸ (mapped.trans (congrArg some targetBlock.symm)), targetPC, savedStack,
+        targetCallers.trans exitCallers, sourcePos.1.symm ▸ entry.symm ▸ targetDeclared⟩⟩
+
+  refine ⟨arrived, loaded, loads.length, entered, schedule, ?_⟩
   cases dests with
   | nil =>
     apply Or.inl
-    refine ⟨glue, loadBlock.symm ▸ glueFound, ?_⟩
-    have body : glue.body = loads ++ [] := glueBody
-    simpa only [body, List.append_nil] using loadPC
+    have modeNormal : mode = false := by
+      cases mode with
+      | false => rfl
+      | true =>
+        have failure := ParamsRename.writeExhausted params unique (readFrame.symm ▸ checked)
+          aligned paramValues sourceWrites
+        exact (failure.2.2 trivial).elim
+    subst mode
+    have sourceTransfer : source.Transfer src p template false :=
+      ⟨runtime, sourceRead, header, evaluated, found, typed, sourceWrites⟩
+    have noArgs := List.map_eq_nil_iff.mp (ParamsRename.transferTypes params)
+    subst values
+    have evalNil : some ([], loaded) = some (physical, targetRead) := physicalReads
+    cases Option.some.inj evalNil
+    obtain ⟨done, writes, related⟩ := ParamsRename.writeNormal params unique aligned paramValues sourceWrites
+    cases normalParameterNil writes
+    have body : glue.body = List.append loads [] := glueBody
+    have atEnd : loaded.instruction = glue.body.length := loadPC.trans
+      (congrArg List.length (body.trans (List.append_nil loads))).symm
+    have covered : LinearRegisterCoverage view.metaView graphBase' loaded := baseEq ▸ vacant
+    exact ⟨template, sourceTransfer, depart sourceTransfer sourceWrites loadFrame loadBlock atEnd loadedCallers
+      related covered⟩
   | cons dest rest =>
     apply Or.inr
-    refine ⟨updated, ?_⟩
-    intro done actualMode tick
     let scope : SSAOp (EarlyLowering slice) := .synthetic site (.transfer (dest :: rest) values)
     have body : glue.body = [] ++ (loads ++ [scope]) ++ [] := by
       have h : glue.body = List.append loads [scope] := glueBody
@@ -1066,28 +1246,56 @@ theorem GlueReplay.reflectTransfer
     have fetched : StoredLoadPrefix ssa fn glue.id loads.length loads scope :=
       (Nat.zero_add loads.length) ▸
         StoredLoadPrefix.ofBody (prelude := []) (tail := []) lookup (glueId.symm ▸ glueFound) body
-    have headerMem : header ∈ srcGraph.blocks.toList :=
-      Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some sourceHeader)
-    have checked := declaredParameters handoff sourceFound headerMem
-    obtain ⟨⟨srcLocals, _⟩, srcLookup, eq⟩ := Option.map_eq_some_iff.mp sourceFound
-    cases eq
-    have unique := handoff.promotion.2.1 _ (AList.lookup_mem srcLookup) _ headerMem
-    have readFrame := (Memory.readOperands_frame evaluated).frame.trans frame
-    obtain ⟨physical, evalPhysical, projected⟩ := ParamsRename.projectReads params handoff checked decoded
-    have aligned := consumed.relocate src.target targetRead.block 0 targetRead.instruction
-    rw [atPoint_self] at aligned
+    have transferTick {saved : MemoryRegisters (sliceLanguage slice) profile} {mode : Bool}
+        (outcome : view.metaView.ParamOutcome
+          ((dest :: rest).map fun (d : Sigma (Place EarlyTy)) =>
+            (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace EarlyTy))) physical targetRead saved mode) :
+        view.StepOutcome loaded saved.advance mode :=
+      (fetched.atOperation loadFrame (loadBlock.trans glueId.symm) loadPC).mpr
+        ⟨physical, targetRead, saved, physicalReads, List.map_map.trans (ParamsRename.transferTypes params),
+          outcome, rfl⟩
+    refine ⟨?_, ?_⟩
+    · cases mode with
+      | false =>
+        obtain ⟨saved, writes, _⟩ := ParamsRename.writeNormal params unique aligned paramValues sourceWrites
+        exact ⟨saved.advance, false, transferTick writes⟩
+      | true =>
+        have fails := ParamsRename.writeExhausted params unique (readFrame.symm ▸ checked)
+          aligned paramValues sourceWrites
+        exact ⟨targetRead.advance, true, transferTick fails⟩
+    intro done actualMode tick
     obtain ⟨next, outcome, committed⟩ := fetched.reflectParameterTransfer
       loadFrame (loadBlock.trans glueId.symm) (by simpa using loadPC)
-      params unique (readFrame.symm ▸ checked) handoff.layoutsWF aligned projected evalPhysical sourceWrites tick
-    have found : source.blockAt {p with block := src.target} = some header := by
-      unfold Memory.blockAt
-      rw [frame]
-      change (source.graphAt fn).bind (fun graph => graph.blocks.find? (·.id == src.target)) = some header
-      rw [sourceFound]
-      exact sourceHeader
-    obtain ⟨_, _, originalHeader, _, originalFound, typed, _⟩ := progress
-    cases Option.some.inj (found.symm.trans originalFound)
-    exact ⟨next, ⟨runtime, sourceRead, header, evaluated, found, typed, outcome⟩, committed⟩
+      params unique (readFrame.symm ▸ checked) handoff.layoutsWF aligned paramValues physicalReads sourceWrites tick
+    have sourceTransfer : source.Transfer src p next actualMode :=
+      ⟨runtime, sourceRead, header, evaluated, found, typed, outcome⟩
+    refine ⟨next, sourceTransfer, ?_⟩
+    intro normal
+    subst actualMode
+    obtain ⟨_, _, saved, evaluated', _, actualWrite, rfl⟩ :=
+      (fetched.atOperation loadFrame (loadBlock.trans glueId.symm) loadPC).mp tick
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (physicalReads.symm.trans evaluated'))
+    have related := committed rfl
+    have targetPos := writeParamsPoint actualWrite
+    have readPos := Memory.readOperands_frame physicalReads
+    have exitFrame : saved.advance.frame = fn := targetPos.2.2.1.trans (readPos.frame.trans loadFrame)
+    have exitBlock : saved.advance.block = dst.target := targetPos.1.trans (readPos.block.trans loadBlock)
+    have exitPC : saved.advance.instruction = glue.body.length := by
+      rw [show glue.body = List.append loads [scope] from glueBody]
+      exact (congrArg (· + 1) (targetPos.2.1.trans (readPos.instruction.trans loadPC))).trans
+        (List.length_append (as := loads) (bs := [scope])).symm
+    have exitCallers := targetPos.2.2.2.1.trans (readPos.callers.trans loadedCallers)
+    have exitCoverage : LinearRegisterCoverage view.metaView base saved := by
+      apply vacant.afterWrites actualWrite
+      intro row member
+      apply Or.inl
+      have cls := writtenParamClass actualWrite rfl row member
+      obtain ⟨d, _, rfl⟩ := List.mem_map.mp member
+      rw [readPos.frame, loadFrame] at cls
+      change d.2.root.id < base
+      exact baseEq.symm ▸ materialized_lt_graphBase (language := sliceLanguage slice) lookup cls
+    have exitCovered : LinearRegisterCoverage view.metaView graphBase' saved.advance := baseEq ▸ exitCoverage
+    exact depart sourceTransfer outcome exitFrame exitBlock exitPC exitCallers related exitCovered
 
 private theorem GlueReplay.normal
     {slice : Slice} {profile : Profile}
@@ -1107,7 +1315,7 @@ private theorem GlueReplay.normal
       EdgeDestination source fn witness p q next targetNext := by
   dsimp only
   obtain ⟨arrived, loaded, targetRead, sourceRead, glue, header, head, srcGraph, outgoing, loads,
-    args, afterReads, updated, dests, values, headSlots, runtime, entered, loadSteps, glueFound, headFound,
+    args, afterReads, updated, dests, values, headSlots, runtime, entered, loadSteps, schedule, glueFound, headFound,
     glueBody, glueEnding, loadFrame, loadBlock, loadPC, evaluated, replay, consumed, vacant, afterDeclared, params,
     sourceWrites, onward, headTypes, entry, sourceFound, sourceHeader, needed, headDistinct, loadedCallers, mapped⟩ := replay
   let view := ssa.regView (language := sliceLanguage slice)
@@ -1231,7 +1439,7 @@ private theorem GlueReplay.exhausted
       view.StepOutcome loaded failed true := by
   dsimp only
   obtain ⟨arrived, loaded, targetRead, sourceRead, glue, header, _, srcGraph, _, loads, args, afterReads,
-    updated, dests, values, _, runtime, entered, loadSteps, glueFound, _, glueBody, _, loadFrame, loadBlock,
+    updated, dests, values, _, runtime, entered, loadSteps, schedule, glueFound, _, glueBody, _, loadFrame, loadBlock,
     loadPC, evaluated, replay, consumed, _, _, params, sourceWrites, _, _, _, sourceFound, sourceHeader, _, _, _, _⟩ := replay
   let view := ssa.regView (language := sliceLanguage slice)
   let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
@@ -1608,35 +1816,5 @@ theorem TermRenames.branchHosted
     TermRenames.branchHostedPositioned rename handoff formed lookup reached sourceFetch sourcePC sourceBranch
       targetFetch targetBranch interval pc frame declared point coverage running step
   exact ⟨targetNext, ticks, flags, fun running => ⟨(normal running).1, (normal running).2.1⟩, exhausted⟩
-
-/-- An actual tick at the checked synthetic load equals any normal replay
-of that load. The emitted register's class rules out allocation choices
-and exhaustion. -/
-theorem StoredLoadInterval.loadOutcome_unique {slice : Slice} {profile : Profile}
-    {ssa : ReferenceSSA.Register.EarlySSA slice profile} {fn block stop loads i ty site mode place}
-    {reg : SSAValue EarlyTy ty} {q planned actual : MemoryRegisters (sliceLanguage slice) profile}
-    {exhausting}
-    (interval : StoredLoadInterval ssa fn block stop loads)
-    (formed : ssa.WF (language := sliceLanguage slice))
-    (frame : q.frame = fn) (atBlock : q.block = block)
-    (pc : q.instruction = stop - loads.length + i)
-    (load : loads[i]? = some (.synthetic site (.load mode reg place)))
-    (plannedTick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q planned false)
-    (actualTick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q actual exhausting) :
-    exhausting = false ∧ actual = planned := by
-  have fetch := interval.atLoad load
-  have located := fetch.atOperation (next := planned) (exhausting := false) frame atBlock pc
-  have defined : ⟨ty, reg⟩ ∈ opDefs (.synthetic site (.load mode reg place) :
-      SSAOp (sliceLoweringLanguage slice)) := .head _
-  obtain ⟨_, cls, _⟩ := fetch.definitionReady formed defined
-  obtain ⟨v, read, saved, evaluated, writes, rfl⟩ := located.mp plannedTick
-  obtain ⟨v', read', saved', evaluated', writes', rfl⟩ :=
-    (fetch.atOperation frame atBlock pc).mp actualTick
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluated.symm.trans evaluated'))
-  have readFrame := (Memory.readValue_frame evaluated).frame.trans frame
-  obtain ⟨normal, same⟩ := virtualParamOutcome_unique (fun row member => by
-    cases List.mem_singleton.mp member
-    exact readFrame.symm ▸ cls) writes writes'
-  exact ⟨normal, congrArg MemoryRegisters.advance same.symm⟩
 
 end Concrete.Memory.SSARenaming

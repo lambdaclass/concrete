@@ -6,6 +6,7 @@ open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 open SSARenamingCheck ReferenceSSA
 
 variable {slice : Slice} {profile : Profile}
+variable {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
 
 private theorem ReadRenames.noPhysicalLoad {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {site before after ops ty}
@@ -43,7 +44,7 @@ theorem SegmentPoint.skipErasedTransfer
     {program} {p q : MemoryRegisters (sliceLanguage slice) profile} {origin root ty bind}
     {block : ReferenceSSA.EarlyMemBlock slice}
     {read : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ty}
-    (point : SegmentPoint source ssa program p q)
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
     (found : source.blockAt p = some block)
     (fetched : block.body[p.instruction]? =
       some ⟨origin, transferInstruction bind ⟨⟨root, []⟩, .virtual⟩ read⟩)
@@ -52,7 +53,7 @@ theorem SegmentPoint.skipErasedTransfer
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
     ∃ after, (Memory.Execution (language := sliceLanguage slice)).step source p after ∧
-      SegmentPoint source ssa program after q ∧ after.resourceExhausted = false ∧ sourceSegmentRank source after < sourceSegmentRank source p := by
+      SegmentPoint source ssa program (continuation := continuation) after q ∧ after.resourceExhausted = false ∧ sourceSegmentRank source after < sourceSegmentRank source p := by
   rcases point.ordinaryOrResidual found fetched with
     ⟨before, after, ops, origins, checked, stacked, rename, _, _, resume⟩ |
     ⟨_, _, _, _, plain⟩
@@ -86,7 +87,7 @@ theorem SegmentPoint.skipErasedTransfer
         fun place argTy arg member => stacked.declared _ _ _ (readRename.lookupBefore member)).insert
         ⟨typed, wroteClass⟩
     have callers := (writeFrame.2.2.2.1.trans readFrame.callers).symm ▸ stacked.callers
-    have afterStacked : StackedInstructionPoint source ssa (updateRho middle root (some ⟨ty, operand⟩))
+    have afterStacked : StackedInstructionPoint source ssa (continuation := continuation) (updateRho middle root (some ⟨ty, operand⟩))
         written.advance q :=
       ⟨ready, frame.symm ▸ stacked.coverage, frame.symm ▸ afterDeclared, stacked.handoff, callers⟩
     have afterCursor := resume written.advance q frame afterFetch sameBlock advance rfl rfl afterStacked
@@ -143,7 +144,7 @@ theorem SegmentPoint.reflectDirectAssignment
     {program} {p q next : MemoryRegisters (sliceLanguage slice) profile} {origin ty bind place}
     {block : ReferenceSSA.EarlyMemBlock slice}
     {read : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ty}
-    (point : SegmentPoint source ssa program p q)
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
     (found : source.blockAt p = some block)
     (fetched : block.body[p.instruction]? =
       some ⟨origin, transferInstruction bind ⟨place, .materialized⟩ read⟩)
@@ -153,7 +154,7 @@ theorem SegmentPoint.reflectDirectAssignment
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
     (targetTick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q next false) :
     ∃ p', (Memory.Execution (language := sliceLanguage slice)).step source p p' ∧
-      SegmentPoint source ssa program p' next := by
+      SegmentPoint source ssa program (continuation := continuation) p' next := by
   rcases point.ordinaryOrResidual found fetched with
     ⟨before, after, ops, origins, checked, stacked, rename, _, image, resume⟩ |
     ⟨_, _, _, _, plain⟩
@@ -230,7 +231,7 @@ theorem SegmentPoint.reflectLoadToVirtual
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {program} {p q next : MemoryRegisters (sliceLanguage slice) profile} {origin ty bind place root} {mode : ReadMode}
     {block : ReferenceSSA.EarlyMemBlock slice}
-    (point : SegmentPoint source ssa program p q)
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
     (found : source.blockAt p = some block)
     (fetched : block.body[p.instruction]? = some ⟨origin, transferInstruction bind
       (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace EarlyTy ty) (mode.toMemoryRead ⟨place, .materialized⟩)⟩)
@@ -240,7 +241,7 @@ theorem SegmentPoint.reflectLoadToVirtual
     (formed : ssa.WF (language := sliceLanguage slice))
     (targetTick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q next false) :
     ∃ p', (Memory.Execution (language := sliceLanguage slice)).step source p p' ∧
-      SegmentPoint source ssa program p' next := by
+      SegmentPoint source ssa program (continuation := continuation) p' next := by
   rcases point.ordinaryOrResidual found fetched with
     ⟨before, after, ops, origins, checked, stacked, rename, fresh, image, resume⟩ |
     ⟨_, _, _, _, plain⟩
@@ -352,7 +353,7 @@ theorem SegmentPoint.loadedAssignmentReady
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {program} {p q loaded : MemoryRegisters (sliceLanguage slice) profile} {origin ty bind}
     {mode : ReadMode} {inputPlace into : Place EarlyTy ty} {block : ReferenceSSA.EarlyMemBlock slice}
-    (point : SegmentPoint source ssa program p q)
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
     (found : source.blockAt p = some block)
     (fetched : block.body[p.instruction]? = some ⟨origin, transferInstruction bind ⟨into, .materialized⟩
       (mode.toMemoryRead ⟨inputPlace, .materialized⟩)⟩)
@@ -363,7 +364,7 @@ theorem SegmentPoint.loadedAssignmentReady
     (loadTick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q loaded false) :
     ∃ p' next, (Memory.Execution (language := sliceLanguage slice)).step source p p' ∧
       (ssa.regView (language := sliceLanguage slice)).StepOutcome loaded next false ∧
-      SegmentPoint source ssa program p' next ∧
+      SegmentPoint source ssa program (continuation := continuation) p' next ∧
       targetBlockRank ssa loaded < targetBlockRank ssa q ∧
       ∀ actual exhausting, (ssa.regView (language := sliceLanguage slice)).StepOutcome loaded actual exhausting →
         exhausting = false ∧ actual = next := by
@@ -515,17 +516,18 @@ the one pending assignment. -/
 inductive TransferCursor
     (source : ReferenceSSA.EarlyMem slice profile) (ssa : ReferenceSSA.Register.EarlySSA slice profile)
     (program : CheckedProgramRenaming source ssa)
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
     (p : MemoryRegisters (sliceLanguage slice) profile) :
     MemoryRegisters (sliceLanguage slice) profile → Prop where
-  | boundary {q} : SegmentPoint source ssa program p q → TransferCursor source ssa program p q
+  | boundary {q} : SegmentPoint source ssa program (continuation := continuation) p q → TransferCursor source ssa program (continuation := continuation) p q
   | pending {q loaded origin ty bind} {mode : ReadMode} {inputPlace into : Place EarlyTy ty}
       {block : ReferenceSSA.EarlyMemBlock slice} :
-      SegmentPoint source ssa program p q →
+      SegmentPoint source ssa program (continuation := continuation) p q →
       source.blockAt p = some block →
       block.body[p.instruction]? = some ⟨origin, transferInstruction bind ⟨into, .materialized⟩
         (mode.toMemoryRead ⟨inputPlace, .materialized⟩)⟩ →
       (ssa.regView (language := sliceLanguage slice)).StepOutcome q loaded false →
-      TransferCursor source ssa program p loaded
+      TransferCursor source ssa program (continuation := continuation) p loaded
 
 private theorem splitRead {ty} (read : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ty) :
     (∀ place, read = .copy place ∨ read = .move place → place.storage = .virtual) ∨
@@ -553,7 +555,7 @@ theorem SegmentPoint.decideTransfer
     {program} {p q next : MemoryRegisters (sliceLanguage slice) profile} {origin ty bind}
     {dst : MemoryPlace EarlyTy ty} {read : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ty}
     {block : ReferenceSSA.EarlyMemBlock slice}
-    (point : SegmentPoint source ssa program p q)
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
     (found : source.blockAt p = some block)
     (fetched : block.body[p.instruction]? = some ⟨origin, transferInstruction bind dst read⟩)
     (running : p.resourceExhausted = false)
@@ -562,7 +564,7 @@ theorem SegmentPoint.decideTransfer
     (formed : ssa.WF (language := sliceLanguage slice))
     (targetTick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q next false) :
     SimStep ((Memory.Execution (language := sliceLanguage slice)).step source)
-      (TransferCursor source ssa program) (fun p _ => sourceSegmentRank source p)
+      (TransferCursor source ssa program (continuation := continuation)) (fun p _ => sourceSegmentRank source p)
       (fun _ q => targetBlockRank ssa q) p q next := by
   cases dst with
   | mk location storage =>
@@ -598,7 +600,7 @@ theorem TransferCursor.finishPending
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {program} {p q loaded : MemoryRegisters (sliceLanguage slice) profile} {origin ty bind}
     {mode : ReadMode} {inputPlace into : Place EarlyTy ty} {block : ReferenceSSA.EarlyMemBlock slice}
-    (point : SegmentPoint source ssa program p q)
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
     (found : source.blockAt p = some block)
     (fetched : block.body[p.instruction]? = some ⟨origin, transferInstruction bind ⟨into, .materialized⟩
       (mode.toMemoryRead ⟨inputPlace, .materialized⟩)⟩)
@@ -611,7 +613,7 @@ theorem TransferCursor.finishPending
     ∀ actual mode, (ssa.regView (language := sliceLanguage slice)).StepOutcome loaded actual mode →
       mode = false ∧
       SimStep ((Memory.Execution (language := sliceLanguage slice)).step source)
-        (TransferCursor source ssa program) (fun p _ => sourceSegmentRank source p)
+        (TransferCursor source ssa program (continuation := continuation)) (fun p _ => sourceSegmentRank source p)
         (fun _ q => targetBlockRank ssa q) p loaded actual := by
   obtain ⟨sourceNext, next, sourceStep, targetStep, after, _, only⟩ :=
     point.loadedAssignmentReady found fetched running safe reached formed loadTick
@@ -638,40 +640,46 @@ inductive ErasedInstruction (source : ReferenceSSA.EarlyMem slice profile)
       (∀ place, read = .copy place ∨ read = .move place → place.storage = .virtual) →
       ErasedInstruction source p
 
+/-- The checked erasure advances the source segment without a target tick. -/
+theorem SegmentPoint.eraseOnce
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {program} {p q : MemoryRegisters (sliceLanguage slice) profile}
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
+    (running : p.resourceExhausted = false)
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (erased : ErasedInstruction source p) :
+    ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
+      SegmentPoint source ssa program (continuation := continuation) next q ∧ next.resourceExhausted = false ∧
+      sourceSegmentRank source next < sourceSegmentRank source p := by
+  cases erased with
+  | begin found fetched virtual =>
+    exact point.skipVirtualBegin (fun _ actual => Option.some.inj (found.symm.trans actual) ▸ fetched)
+      virtual running safe reached
+  | release found fetched virtual =>
+    exact point.skipVirtualEnd (fun _ actual => Option.some.inj (found.symm.trans actual) ▸ fetched)
+      virtual running safe reached
+  | transfer found fetched virtual =>
+    exact point.skipErasedTransfer found fetched virtual running safe reached
+
 /-- Consume the entire erased source prefix before deciding the next
 target tick or comparing a target result. The target cursor stays fixed. -/
 theorem SegmentPoint.consumeErasedPrefix
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {program} {p q : MemoryRegisters (sliceLanguage slice) profile}
-    (point : SegmentPoint source ssa program p q)
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
     (running : p.resourceExhausted = false)
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
     ∃ after, Concrete.Contracts.Steps ((Memory.Execution (language := sliceLanguage slice)).step source)
-      p after ∧ SegmentPoint source ssa program after q ∧ after.resourceExhausted = false ∧
+      p after ∧ SegmentPoint source ssa program (continuation := continuation) after q ∧ after.resourceExhausted = false ∧
       ¬ ErasedInstruction source after := by
   classical
-  have skip {state} (atState : SegmentPoint source ssa program state q)
-      (live : state.resourceExhausted = false)
-      (reachedState : (Memory.Execution (language := sliceLanguage slice)).finite source state)
-      (erased : ErasedInstruction source state) :
-      ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source state next ∧
-        SegmentPoint source ssa program next q ∧ next.resourceExhausted = false ∧
-        sourceSegmentRank source next < sourceSegmentRank source state := by
-    cases erased with
-    | begin found fetched virtual =>
-      exact atState.skipVirtualBegin (fun _ actual => Option.some.inj (found.symm.trans actual) ▸ fetched)
-        virtual live safe reachedState
-    | release found fetched virtual =>
-      exact atState.skipVirtualEnd (fun _ actual => Option.some.inj (found.symm.trans actual) ▸ fetched)
-        virtual live safe reachedState
-    | transfer found fetched virtual =>
-      exact atState.skipErasedTransfer found fetched virtual live safe reachedState
   generalize rankEq : sourceSegmentRank source p = rank
   induction rank using Nat.strongRecOn generalizing p with
   | ind rank recurse =>
     by_cases erased : ErasedInstruction source p
-    · obtain ⟨next, tick, nextPoint, nextRunning, less⟩ := skip point running reached erased
+    · obtain ⟨next, tick, nextPoint, nextRunning, less⟩ := point.eraseOnce running safe reached erased
       have reachedNext := Concrete.Memory.finite_next reached tick
       obtain ⟨after, rest, final, live, ordinary⟩ :=
         recurse _ (rankEq ▸ less) nextPoint nextRunning reachedNext rfl

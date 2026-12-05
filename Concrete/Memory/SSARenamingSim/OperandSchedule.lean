@@ -1,9 +1,39 @@
-import Concrete.Memory.SSARenamingSim.Edge
+import Concrete.Memory.SSARenamingSim.EdgeParameters
 import Concrete.Memory.SSARenamingSim.Rank
 
 namespace Concrete.Memory.SSARenaming
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+
+/-- An actual tick at the checked synthetic load equals any normal replay
+of that load. The emitted register's class rules out allocation choices
+and exhaustion. -/
+theorem StoredLoadInterval.loadOutcome_unique {slice : Slice} {profile : Profile}
+    {ssa : ReferenceSSA.Register.EarlySSA slice profile} {fn block stop loads i ty site mode place}
+    {reg : SSAValue EarlyTy ty} {q planned actual : MemoryRegisters (sliceLanguage slice) profile}
+    {exhausting}
+    (interval : StoredLoadInterval ssa fn block stop loads)
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (frame : q.frame = fn) (atBlock : q.block = block)
+    (pc : q.instruction = stop - loads.length + i)
+    (load : loads[i]? = some (.synthetic site (.load mode reg place)))
+    (plannedTick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q planned false)
+    (actualTick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q actual exhausting) :
+    exhausting = false ∧ actual = planned := by
+  have fetch := interval.atLoad load
+  have located := fetch.atOperation (next := planned) (exhausting := false) frame atBlock pc
+  have defined : ⟨ty, reg⟩ ∈ opDefs (.synthetic site (.load mode reg place) :
+      SSAOp (sliceLoweringLanguage slice)) := .head _
+  obtain ⟨_, cls, _⟩ := fetch.definitionReady formed defined
+  obtain ⟨v, read, saved, evaluated, writes, rfl⟩ := located.mp plannedTick
+  obtain ⟨v', read', saved', evaluated', writes', rfl⟩ :=
+    (fetch.atOperation frame atBlock pc).mp actualTick
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluated.symm.trans evaluated'))
+  have readFrame := (Memory.readValue_frame evaluated).frame.trans frame
+  obtain ⟨normal, same⟩ := virtualParamOutcome_unique (fun row member => by
+    cases List.mem_singleton.mp member
+    exact readFrame.symm ▸ cls) writes writes'
+  exact ⟨normal, congrArg MemoryRegisters.advance same.symm⟩
 
 /-- The remaining operand loads are an ordered sequence of target ticks
 inside one stored block. Each tick has the checked register outcome. -/

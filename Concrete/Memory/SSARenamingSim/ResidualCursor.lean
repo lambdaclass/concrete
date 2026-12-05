@@ -8,6 +8,7 @@ open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface Reference
 open SSARenamingCheck
 
 variable {slice : Slice} {profile : Profile}
+variable {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
 
 /-- The checker fixes both the guard interval and the continuation of a
 residual add. The continuation consumes its own leading assignment. -/
@@ -22,17 +23,18 @@ structure ResidualCursor
     (lhs rhs : SSARead EarlyTy (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t))
     (label : BlockId) (pc : Nat) (edge : CFGEdge (Register.TypedRead slice))
     (next : Register.EarlySSABlock slice) (param : SSAValue EarlyTy ((sliceLoweringLanguage slice).intTy t))
-    (resume : Register.Env slice) : Prop where
+    (resume : Register.Env slice)
+    (continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice) := fun _ _ _ _ _ _ => True) : Prop where
   rename : InstRenames.ResidualAdd source ssa p.frame p.block p.instruction before afterReads inst loads
     t dst sum flag lhs rhs ⟨p.frame, label, .instruction pc⟩ edge next param resume
   fetched : ∃ block, source.blockAt p = some block ∧ block.body[p.instruction]? = some inst
   checked : InstructionChecked source p.frame inst.instruction
-  stacked : StackedInstructionPoint source ssa before p q
+  stacked : StackedInstructionPoint source ssa (continuation := continuation) before p q
   block : q.block = label
   pc : q.instruction = pc - loads.length
   continueAt : ∀ successor targetNext, SplitPosition p successor targetNext next dst.storage →
-    StackedInstructionPoint source ssa resume successor targetNext →
-    SegmentPoint source ssa program successor targetNext
+    StackedInstructionPoint source ssa (continuation := continuation) resume successor targetNext →
+    SegmentPoint source ssa program (continuation := continuation) successor targetNext
 
 /-- The residual constructor of the checked segment supplies the actual
 stored add and the suffix at its unique checked continuation. -/
@@ -40,11 +42,11 @@ theorem SegmentPoint.residual
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
     {program} {p q : MemoryRegisters (sliceLanguage slice) profile}
     {block : EarlyMemBlock slice} {inst}
-    (point : SegmentPoint source ssa program p q)
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
     (found : source.blockAt p = some block) (fetch : block.body[p.instruction]? = some inst)
     (residual : inst.instruction.HasResidualAdd) :
     ∃ before afterReads loads t dst sum flag lhs rhs label pc edge next param resume,
-      ResidualCursor source ssa program p q inst before afterReads loads t dst sum flag lhs rhs
+      ResidualCursor source ssa program (continuation := continuation) p q inst before afterReads loads t dst sum flag lhs rhs
         label pc edge next param resume := by
   obtain ⟨sourceBlock, locals, graph, stored, before, prelude, suffix, origins, finalRho, finalBlock,
     consumed, last, foundSource, blockId, graphAt, storedAt, pieces, cursor, segment, ending, evidence,
@@ -124,8 +126,9 @@ structure ResidualLoaded
     (lhs rhs : SSARead EarlyTy (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t))
     (label : BlockId) (pc : Nat) (edge : CFGEdge (Register.TypedRead slice))
     (next : Register.EarlySSABlock slice) (param : SSAValue EarlyTy ((sliceLoweringLanguage slice).intTy t))
-    (resume : Register.Env slice) : Prop where
-  startPoint : ResidualCursor source ssa program p start inst before afterReads loads t dst sum flag lhs rhs
+    (resume : Register.Env slice)
+    (continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice) := fun _ _ _ _ _ _ => True) : Prop where
+  startPoint : ResidualCursor source ssa program (continuation := continuation) p start inst before afterReads loads t dst sum flag lhs rhs
     label pc edge next param resume
   frame : loaded.frame = p.frame
   block : loaded.block = label
@@ -146,13 +149,13 @@ theorem ResidualCursor.load
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile} {program}
     {p q : MemoryRegisters (sliceLanguage slice) profile}
     {inst before afterReads loads t dst sum flag lhs rhs label pc edge next param resume}
-    (point : ResidualCursor source ssa program p q inst before afterReads loads t dst sum flag lhs rhs
+    (point : ResidualCursor source ssa program (continuation := continuation) p q inst before afterReads loads t dst sum flag lhs rhs
       label pc edge next param resume)
     (formed : ssa.WF (language := sliceLanguage slice))
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
     (running : p.resourceExhausted = false)
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
-    ∃ loaded, ResidualLoaded source ssa program p q loaded inst before afterReads loads t dst sum flag lhs rhs
+    ∃ loaded, ResidualLoaded source ssa program (continuation := continuation) p q loaded inst before afterReads loads t dst sum flag lhs rhs
       label pc edge next param resume ∧
       Nonempty (OperandSchedule (ssa.regView (language := sliceLanguage slice)) q loaded loads.length) := by
   obtain ⟨block, found, fetched⟩ := point.fetched
@@ -191,7 +194,7 @@ theorem ResidualLoaded.commit
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile} {program}
     {p q loaded guard finish : MemoryRegisters (sliceLanguage slice) profile}
     {inst before afterReads loads t dst sum flag lhs rhs label pc edge next param resume addMode branchMode}
-    (point : ResidualLoaded source ssa program p q loaded inst before afterReads loads t dst sum flag lhs rhs
+    (point : ResidualLoaded source ssa program (continuation := continuation) p q loaded inst before afterReads loads t dst sum flag lhs rhs
       label pc edge next param resume)
     (formed : ssa.WF (language := sliceLanguage slice))
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
@@ -208,7 +211,7 @@ theorem ResidualLoaded.commit
           | .materialized => (ssa.regView (language := sliceLanguage slice)).StepOutcome finish targetNext false ∧
               ∀ actual mode, (ssa.regView (language := sliceLanguage slice)).StepOutcome finish actual mode →
                 mode = false ∧ actual = targetNext) ∧
-        SegmentPoint source ssa program successor targetNext) := by
+        SegmentPoint source ssa program (continuation := continuation) successor targetNext) := by
   obtain ⟨block, found, fetched⟩ := point.startPoint.fetched
   have progress (noTrap : source.instructionTrap p inst.instruction = none) :
       ∃ next, source.InstructionStep p next false inst.instruction false := by
@@ -231,7 +234,7 @@ theorem ResidualLoaded.commitHosted
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile} {program}
     {p q loaded guard finish : MemoryRegisters (sliceLanguage slice) profile}
     {inst before afterReads loads t dst sum flag lhs rhs label pc edge next param resume addMode branchMode}
-    (point : ResidualLoaded source ssa program p q loaded inst before afterReads loads t dst sum flag lhs rhs
+    (point : ResidualLoaded source ssa program (continuation := continuation) p q loaded inst before afterReads loads t dst sum flag lhs rhs
       label pc edge next param resume)
     (formed : ssa.WF (language := sliceLanguage slice))
     (static : SSAStaticCheck.StaticFacts source ssa)
@@ -250,7 +253,7 @@ theorem ResidualLoaded.commitHosted
           | .materialized => (ssa.regView (language := sliceLanguage slice)).StepOutcome finish targetNext false ∧
               ∀ actual mode, (ssa.regView (language := sliceLanguage slice)).StepOutcome finish actual mode →
                 mode = false ∧ actual = targetNext) ∧
-        SegmentPoint source ssa program successor targetNext) := by
+        SegmentPoint source ssa program (continuation := continuation) successor targetNext) := by
   obtain ⟨normalAdd, normalBranch, outcome⟩ := point.commit formed safe running reached add branch
   refine ⟨normalAdd, normalBranch, ?_⟩
   rcases outcome with ⟨traps, atTrap⟩ | continues

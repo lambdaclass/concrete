@@ -388,13 +388,14 @@ structure SplitPosition {slice : Slice} {profile : Profile}
 destination takes the continuation's stored assignment, and a virtual
 destination is already carried by its receiving register. -/
 theorem InstRenames.ResidualAdd.commitSplit {slice : Slice} {profile : Profile}
+    {savedContinuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx before afterReads inst loads t dst sum flag lhs rhs label pc edge next param resume}
     {p q loaded guard finish : MemoryRegisters (sliceLanguage slice) profile} {addMode branchMode}
     (rename : InstRenames.ResidualAdd source ssa fn block idx before afterReads inst loads
       t dst sum flag lhs rhs ⟨fn, label, .instruction pc⟩ edge next param resume)
     (formed : ssa.WF (language := sliceLanguage slice))
-    (stacked : StackedInstructionPoint source ssa before p q)
+    (stacked : StackedInstructionPoint source ssa (continuation := savedContinuation) before p q)
     (progress : source.instructionTrap p inst.instruction = none →
       ∃ next, source.InstructionStep p next false inst.instruction false)
     (run : ∀ l r middle leftLoads rightLoads,
@@ -415,7 +416,7 @@ theorem InstRenames.ResidualAdd.commitSplit {slice : Slice} {profile : Profile}
        | .virtual => targetNext = finish
        | .materialized => view.StepOutcome finish targetNext false ∧
            ∀ actual mode, view.StepOutcome finish actual mode → mode = false ∧ actual = targetNext) ∧
-      StackedInstructionPoint source ssa resume successor targetNext ∧
+      StackedInstructionPoint source ssa (continuation := savedContinuation) resume successor targetNext ∧
       SplitPosition p successor targetNext next dst.storage) := by
   dsimp only
   let view := ssa.regView (language := sliceLanguage slice)
@@ -629,7 +630,7 @@ theorem InstRenames.ResidualAdd.commitSplit {slice : Slice} {profile : Profile}
       have decl : RhoDeclared source fn resume := plan.symm ▸ carryDeclared.insert
         ((psFields.frame.trans pFrame) ▸ ⟨typed, (write_tracked write).choose_spec.2⟩)
       have frame := sFrame.trans pFrame
-      have aligned : StackedInstructionPoint source ssa resume successor finish := by
+      have aligned : StackedInstructionPoint source ssa (continuation := savedContinuation) resume successor finish := by
         exact ⟨frame.symm ▸ advance.symm ▸ point.advanceSource, frame.symm ▸ finishCoverage,
           frame.symm ▸ decl, stacked.handoff, sCallers.symm ▸ finishCallers.symm ▸ stacked.callers⟩
       exact .inr ⟨successor, finish, step, rfl, aligned,
@@ -683,7 +684,7 @@ theorem InstRenames.ResidualAdd.commitSplit {slice : Slice} {profile : Profile}
           exact .inl below)
         have frame := sFrame.trans pFrame
         have afterWrite := writesPoint targetWrite
-        have aligned : StackedInstructionPoint source ssa resume successor targetSaved.advance :=
+        have aligned : StackedInstructionPoint source ssa (continuation := savedContinuation) resume successor targetSaved.advance :=
           ⟨frame.symm ▸ advance.symm ▸ related.advanceSource.advanceTarget, frame.symm ▸ covered,
             frame.symm ▸ plan.symm ▸ carryDeclared, stacked.handoff,
             sCallers.symm ▸ (afterWrite.2.2.2.1.trans finishCallers).symm ▸ stacked.callers⟩
@@ -725,6 +726,7 @@ theorem residualSourceReads
 /-- The real residual load interval can run before the guard, using the
 operands obtained from the source step or trap. -/
 theorem InstRenames.ResidualAdd.prepareLoads
+    {savedContinuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx before afterReads inst loads t dst sum flag lhs rhs label pc edge next param resume}
     {p q : MemoryRegisters (sliceLanguage slice) profile} {sourceBlock}
@@ -732,7 +734,7 @@ theorem InstRenames.ResidualAdd.prepareLoads
       t dst sum flag lhs rhs ⟨fn, label, .instruction pc⟩ edge next param resume)
     (checked : InstructionChecked source fn inst.instruction)
     (formed : ssa.WF (language := sliceLanguage slice))
-    (stacked : StackedInstructionPoint source ssa before p q)
+    (stacked : StackedInstructionPoint source ssa (continuation := savedContinuation) before p q)
     (found : source.blockAt p = some sourceBlock) (fetched : sourceBlock.body[p.instruction]? = some inst)
     (running : p.resourceExhausted = false)
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)

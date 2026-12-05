@@ -6,21 +6,24 @@ namespace Concrete.Memory.SSARenaming
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface ReferenceSSA
 
 variable {slice : Slice} {profile : Profile}
+variable {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
 
 /-- A checked addition has a scheduled load prefix, one located add, and
 a continuation from the same checked segment. -/
 structure CheckedAddSchedule (source : EarlyMem slice profile) (ssa : Register.EarlySSA slice profile)
-    (program : SSARenamingCheck.CheckedProgramRenaming source ssa) (p q : MemoryRegisters (sliceLanguage slice) profile) where
+    (program : SSARenamingCheck.CheckedProgramRenaming source ssa) (p q : MemoryRegisters (sliceLanguage slice) profile)
+    (continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice) := fun _ _ _ _ _ _ => True) where
   count : Nat
   loaded : MemoryRegisters (sliceLanguage slice) profile
   plan : OperandSchedule (ssa.regView (language := sliceLanguage slice)) q loaded count
   sourceNext : MemoryRegisters (sliceLanguage slice) profile
   targetNext : MemoryRegisters (sliceLanguage slice) profile
   sourceStep : (Memory.Execution (language := sliceLanguage slice)).step source p sourceNext
+  sourceRunning : sourceNext.resourceExhausted = false
   operation : (ssa.regView (language := sliceLanguage slice)).StepOutcome loaded targetNext false
   unique : ∀ actual mode, (ssa.regView (language := sliceLanguage slice)).StepOutcome loaded actual mode →
     mode = false ∧ actual = targetNext
-  resumed : SegmentPoint source ssa program sourceNext targetNext
+  resumed : SegmentPoint source ssa program (continuation := continuation) sourceNext targetNext
 
 /-- The checked source instruction and the actual stored operations
 determine the schedule, including the unique two-write add outcome. -/
@@ -28,13 +31,13 @@ theorem SegmentPoint.prepareCheckedAddOfStep
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
     {program} {p q next : MemoryRegisters (sliceLanguage slice) profile}
     {block : EarlyMemBlock slice} {origin t dst flag lhs rhs}
-    (point : SegmentPoint source ssa program p q)
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
     (found : source.blockAt p = some block)
     (fetched : block.body[p.instruction]? = some ⟨origin, .addWithOverflow t dst flag lhs rhs⟩)
     (formed : ssa.WF (language := sliceLanguage slice))
     (running : p.resourceExhausted = false)
     (raw : source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs) false) :
-    Nonempty (CheckedAddSchedule source ssa program p q) := by
+    Nonempty (CheckedAddSchedule source ssa program (continuation := continuation) p q) := by
   rcases point.ordinaryOrResidual found fetched with
     ⟨before, after, ops, origins, checked, stacked, rename, fresh, image, resume⟩ |
     ⟨_, _, _, _, plain⟩
@@ -64,7 +67,7 @@ theorem SegmentPoint.prepareCheckedAddOfStep
         exact position.targetPC.trans ((Nat.add_assoc _ _ _).trans (congrArg (q.instruction + ·) last.symm))
       exact ⟨⟨_, loaded, plan, next, targetNext,
         instructionStep_hosted running (position.sourceRunning.trans running) found fetched raw,
-        operation, unique, resume next targetNext position.sourceFrame nextFetch position.sourceBlock
+        position.sourceRunning.trans running, operation, unique, resume next targetNext position.sourceFrame nextFetch position.sourceBlock
           position.sourcePC position.targetBlock targetPC aligned⟩⟩
   · cases plain
 
@@ -72,14 +75,14 @@ theorem SegmentPoint.prepareCheckedAdd
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
     {program} {p q : MemoryRegisters (sliceLanguage slice) profile}
     {block : EarlyMemBlock slice} {origin t dst flag lhs rhs}
-    (point : SegmentPoint source ssa program p q)
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
     (found : source.blockAt p = some block)
     (fetched : block.body[p.instruction]? = some ⟨origin, .addWithOverflow t dst flag lhs rhs⟩)
     (formed : ssa.WF (language := sliceLanguage slice))
     (running : p.resourceExhausted = false)
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
-    Nonempty (CheckedAddSchedule source ssa program p q) := by
+    Nonempty (CheckedAddSchedule source ssa program (continuation := continuation) p q) := by
   obtain ⟨_, raw⟩ := addWithOverflow_steppable_of_safe safe reached running found fetched
   exact point.prepareCheckedAddOfStep found fetched formed running raw
 
@@ -88,9 +91,9 @@ loads of this checked addition. -/
 def CheckedAddSchedule.related
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
     {program} {p q : MemoryRegisters (sliceLanguage slice) profile}
-    (schedule : CheckedAddSchedule source ssa program p q)
+    (schedule : CheckedAddSchedule source ssa program (continuation := continuation) p q)
     (sourceState targetState : MemoryRegisters (sliceLanguage slice) profile) : Prop :=
-  SegmentPoint source ssa program sourceState targetState ∨
+  SegmentPoint source ssa program (continuation := continuation) sourceState targetState ∨
     (sourceState = p ∧ ∃ index ≤ schedule.count, targetState = schedule.plan.checkpoint index)
 
 /-- Each actual tick of a checked addition either consumes one scheduled
@@ -98,7 +101,7 @@ load or pairs the located target add with the whole source instruction. -/
 theorem CheckedAddSchedule.decide
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
     {program} {p q actual : MemoryRegisters (sliceLanguage slice) profile}
-    (schedule : CheckedAddSchedule source ssa program p q) {index}
+    (schedule : CheckedAddSchedule source ssa program (continuation := continuation) p q) {index}
     (within : index ≤ schedule.count)
     (running : (schedule.plan.checkpoint index).resourceExhausted = false)
     (tick : (ssa.regView (language := sliceLanguage slice)).Step (schedule.plan.checkpoint index) actual) :
@@ -131,7 +134,7 @@ including the located operation at the end of the operand interval. -/
 theorem CheckedAddSchedule.progress
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
     {program} {p q : MemoryRegisters (sliceLanguage slice) profile}
-    (schedule : CheckedAddSchedule source ssa program p q) {index}
+    (schedule : CheckedAddSchedule source ssa program (continuation := continuation) p q) {index}
     (within : index ≤ schedule.count)
     (running : (schedule.plan.checkpoint index).resourceExhausted = false) :
     ∃ next, (SSA.Execution (language := sliceLanguage slice)).step ssa

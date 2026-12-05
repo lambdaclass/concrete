@@ -16,6 +16,53 @@ def enterCallee {language : CoreLanguage} {profile : Profile}
     effects := caller.effects
     callers := ⟨caller.advance.toMemoryFrame, destination⟩ :: caller.callers }
 
+/-- The located target call writes only the virtual entry registers. The
+physical callee batch executes at the following prologue checkpoint. -/
+theorem registerCall_unique {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {ssa : SSA lang profile}
+    {q planned actual : MemoryRegisters language profile}
+    {callee dst args mode}
+    (plannedCall : (ssa.regView (language := language)).metaView.Call callee dst args q planned false)
+    (actualCall : (ssa.regView (language := language)).metaView.Call callee dst args q actual mode) :
+    mode = false ∧ actual = planned := by
+  obtain ⟨values, read, graph, entry, eval, graphAt, entryAt, _, wrote⟩ := plannedCall
+  obtain ⟨values', read', graph', entry', eval', graphAt', entryAt', _, wrote'⟩ := actualCall
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (eval.symm.trans eval'))
+  cases Option.some.inj (graphAt.symm.trans graphAt')
+  cases Option.some.inj (entryAt.symm.trans entryAt')
+  obtain ⟨locals, storedGraph, lookup⟩ : ∃ locals storedGraph,
+      AList.lookup ssa.functions callee = some (locals, storedGraph) := by
+    cases eq : AList.lookup ssa.functions callee with
+    | some row => exact ⟨row.1, row.2, congrArg some (Prod.eta row).symm⟩
+    | none =>
+      have absent : (ssa.regView (language := language)).metaView.graphAt callee = none := by
+        unfold SSA.regView registerView Memory.graphAt
+        simp only [List.map_map, Function.comp_def]
+        let decode (row : LocalTypes language.operands.Ty × SSAGraph lang) :
+            LocalTypes language.operands.Ty × MemoryGraph lang :=
+          (row.1 ++ registerDecls (graphBase row.1 row.2) row.2,
+            ⟨row.2.entry, row.2.blocks.map (decodedHeader (graphBase row.1 row.2))⟩)
+        change (AList.lookup (AList.map decode ssa.functions) callee).map Prod.snd = none
+        rw [AList.lookup_map, eq]
+        rfl
+      cases absent.symm.trans graphAt
+  cases Option.some.inj (graphAt.symm.trans (registerGraph lookup))
+  change ((storedGraph.blocks.map (decodedHeader (graphBase (language := language) locals storedGraph))).find?
+    (·.id == storedGraph.entry)) = some entry at entryAt
+  rw [Array.find?_map] at entryAt
+  obtain ⟨block, found, rfl⟩ := Option.map_eq_some_iff.mp entryAt
+  have members : block ∈ storedGraph.blocks.toList :=
+    Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some found)
+  have starts : ∀ row ∈ (decodedHeader (graphBase (language := language) locals storedGraph) block).params,
+      (ssa.regView (language := language)).metaView.classAt callee row.2.logical.root = some .virtual := by
+    intro row member
+    obtain ⟨param, inParams, rfl⟩ := List.mem_map.mp member
+    exact registerClass_of_def (language := language) lookup
+      (List.mem_flatMap.mpr ⟨block, members, List.mem_append_left _ inParams⟩)
+  obtain ⟨normal, same⟩ := virtualParamOutcome_unique (q := enterCallee read callee storedGraph.entry dst)
+    starts wrote wrote'
+  exact ⟨normal, same.symm⟩
+
 private theorem callerAddresses {language : CoreLanguage} {profile : Profile}
     {caller : MemoryRegisters language profile} {callee entry dst}
     (plain : caller.addressIds = [] ∧ ∀ c ∈ caller.callers, c.caller.addressIds = []) :
@@ -89,6 +136,7 @@ theorem CheckedCallAt.runOperands {slice : Slice} {profile : Profile}
           (graph : ReferenceSSA.EarlyMemGraph slice) (entry : ReferenceSSA.EarlyMemBlock slice),
         ∃ values targetArgs dest loads,
           Steps (fun a b => view.StepOutcome a b false) q loaded ∧
+          Nonempty (OperandSchedule view q loaded loads.length) ∧
           loaded.frame = fn ∧ loaded.block = targetBlock ∧ loaded.instruction = callPC ∧
           StoredLoadPrefix ssa fn targetBlock callPC loads
             (.located origin (.call callee dest targetArgs checks)) ∧
@@ -167,8 +215,10 @@ theorem CheckedCallAt.runOperands {slice : Slice} {profile : Profile}
       outcome.bind fun result => Memory.firstTrap (language := sliceLanguage slice) (.call callee) result.1 checks)
       evaluated
     exact trapEq.symm.trans noTrap
+  have schedule : Nonempty (OperandSchedule (ssa.regView (language := sliceLanguage slice)) q loaded loads.length) := by
+    simpa only [Nat.sub_zero] using run.schedule atOp.interval formed point.toInstructionBacking
   exact ⟨loaded, sourceRead, qs, srcGraph, srcEntry, runtime, operands, dest, loads,
-    ticks, finalFrame, finalBlock, finalPC, atOp, evaluated, replay, consumed.toInstructionBacking,
+    ticks, schedule, finalFrame, finalBlock, finalPC, atOp, evaluated, replay, consumed.toInstructionBacking,
     vacant, saved, sourceFn, sourceFound, types, typesEq, trapFree, bound⟩
 
 private theorem paramReadTypes {slice : Slice} {before params args after dests values}
@@ -306,19 +356,44 @@ structure CallHead {slice : Slice} {profile : Profile}
   targetImage : witness.blockMap next.block = some arrived.block
   targetPC : arrived.instruction = 0
 
+/-- Operand loads and the located call form a choice-free prefix of
+the target's entry phase. -/
+def CallPrefix {slice : Slice} {profile : Profile} (ssa : ReferenceSSA.Register.EarlySSA slice profile)
+    (q entered : MemoryRegisters (sliceLanguage slice) profile) : Prop :=
+  let view := ssa.regView (language := sliceLanguage slice)
+  ∃ loaded count, Nonempty (OperandSchedule view q loaded count) ∧
+    view.StepOutcome loaded entered false ∧
+    ∀ actual mode, view.StepOutcome loaded actual mode → mode = false ∧ actual = entered
+
+/-- The final prologue jump is fixed by the checked retained callee head. -/
+def CallArrival {slice : Slice} {profile : Profile} (source : ReferenceSSA.EarlyMem slice profile)
+    (ssa : ReferenceSSA.Register.EarlySSA slice profile) (callee : FnId)
+    (witness : RenamingWitness EarlyTy (sliceLoweringLanguage slice).literal)
+    (continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice))
+    (next finished : MemoryRegisters (sliceLanguage slice) profile) : Prop :=
+  let view := ssa.regView (language := sliceLanguage slice)
+  ∃ arrived, view.StepOutcome finished arrived false ∧
+    (∀ actual mode, view.StepOutcome finished actual mode → mode = false ∧ actual = arrived) ∧
+    StackedInstructionPoint source ssa (continuation := continuation) (witness.entryRho next.block) next arrived ∧
+    CallHead source callee witness next arrived
+
 /-- The prologue either has no physical write or reflects an actual
 target tick into the original source call. -/
 def CallPrologue {slice : Slice} {profile : Profile}
     (source : ReferenceSSA.EarlyMem slice profile) (ssa : ReferenceSSA.Register.EarlySSA slice profile)
     (callee : FnId) (dst : Option (Sigma (MemoryPlace EarlyTy)))
     (args : List (Sigma (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal)))
-    (checks : List OperationCheck) (p entered : MemoryRegisters (sliceLanguage slice) profile) : Prop :=
+    (checks : List OperationCheck)
+    (witness : RenamingWitness EarlyTy (sliceLoweringLanguage slice).literal)
+    (continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice))
+    (p entered : MemoryRegisters (sliceLanguage slice) profile) : Prop :=
   let view := ssa.regView (language := sliceLanguage slice)
-  view.bodyAt entered.frame entered.block = some [] ∨
-  ∃ after, ∀ done actualMode, view.StepOutcome entered done actualMode →
-    ∃ next, source.InstructionStep p next false (.call callee dst args checks) actualMode ∧
-      (actualMode = false → InstructionPoint source view.metaView
-        (SSA.baseOf (language := sliceLanguage slice) ssa callee) after next done)
+  (∃ next, source.InstructionStep p next false (.call callee dst args checks) false ∧
+    CallArrival source ssa callee witness continuation next entered) ∨
+  ((∃ done mode, view.StepOutcome entered done mode) ∧
+    ∀ done actualMode, view.StepOutcome entered done actualMode →
+      ∃ next, source.InstructionStep p next false (.call callee dst args checks) actualMode ∧
+        (actualMode = false → CallArrival source ssa callee witness continuation next done))
 
 /-- Enter the stored prologue with the actual decoded arguments. The call
 writes virtual prologue registers before any physical reservation. -/
@@ -337,16 +412,16 @@ theorem CheckedCallAt.enterParameterizedCallAtHead {slice : Slice} {profile : Pr
         StackedInstructionPoint source ssa (continuation := continuation) before p q →
         continuation p.frame p.block (p.instruction + 1) targetBlock (callPC + 1) after →
         source.InstructionStep p next false (.call callee srcDest args checks) mode →
-        ∃ entered, Steps (fun a b => view.StepOutcome a b false) q entered ∧
+        ∃ entered, Steps (fun a b => view.StepOutcome a b false) q entered ∧ CallPrefix ssa q entered ∧
           (mode = false → ∃ arrived, Steps (fun a b => view.StepOutcome a b false) entered arrived ∧
             StackedInstructionPoint source ssa (continuation := continuation) (witness.entryRho next.block) next arrived ∧
             CallHead source callee witness next arrived) ∧
           (mode = true → ∃ failed, view.StepOutcome entered failed true) ∧
-          CallPrologue source ssa callee srcDest args checks p entered := by
+          CallPrologue source ssa callee srcDest args checks witness continuation p entered := by
   dsimp only
   have run := stored.runOperands (continuation := continuation) checked formed
   intro p q next mode frame label pc stacked checkpoint step
-  obtain ⟨loaded, ps, qs, sourceGraph, sourceEntry, runtime, operands, dest, loads, ticks,
+  obtain ⟨loaded, ps, qs, sourceGraph, sourceEntry, runtime, operands, dest, loads, ticks, schedule,
     loadFrame, loadBlock, loadPC, atOp, sourceRead, replay, consumed, vacant, saved, srcFound,
     srcEntry, srcTypes, operandTypes, trapFree, sourceWrites⟩ :=
     run p q next mode frame label pc stacked checkpoint step
@@ -456,112 +531,60 @@ theorem CheckedCallAt.enterParameterizedCallAtHead {slice : Slice} {profile : Pr
     apply fetchedViewOp atBody atHeader fetched
     exact ⟨physical, read, last, evalPhysical,
       List.map_map.trans (ParamsRename.transferTypes plan), finished, rfl⟩
-  have reflects : CallPrologue source ssa callee srcDest args checks p entered := by
-    unfold CallPrologue
-    dsimp only
-    cases dests with
-    | nil =>
-      have body : prologue.body = [] := prologueBody
-      exact .inl (atBody.trans (congrArg (fun ops => some (ops.map (decodeRegOp
-        (graphBase (language := sliceLanguage slice) locals targetGraph)))) body))
-    | cons dest rest =>
-      refine .inr ⟨updated, ?_⟩
-      intro done actualMode tick
-      let op : SSAOp (ReferenceSSA.EarlyLowering slice) :=
-        .synthetic (.entryPrologue callee) (.transfer (dest :: rest) values)
-      have body : prologue.body = ([] ++ ([] ++ [op]) ++ []) := prologueBody
-      have id : prologue.id = targetGraph.entry := eq_of_beq (Array.find?_some
-        (p := fun block : ReferenceSSA.Register.EarlySSABlock slice => block.id == targetGraph.entry) prologueFound)
-      have storedBatch : StoredLoadPrefix ssa callee prologue.id 0 [] op :=
-        StoredLoadPrefix.ofBody (prelude := []) (tail := []) targetLookup (id.symm ▸ prologueFound) body
-      have evaluation : view.metaView.readOperands (values.map (BIR.operand entryBase)) entered =
-          some (physical, read) := baseEq.symm ▸ evalPhysical
-      have baseLookup : SSA.baseOf (language := sliceLanguage slice) ssa callee =
-          graphBase (language := sliceLanguage slice) locals targetGraph := baseEq
-      obtain ⟨sourceNext, outcome, continued⟩ := storedBatch.reflectParameterTransfer
-        (p := enterCallee ps callee sourceGraph.entry srcDest) enteredFrame (enteredBlock.trans id.symm) enteredPC plan unique checkedParams stacked.handoff.layoutsWF
-        (baseLookup.symm ▸ active) (baseLookup.symm ▸ projected) evaluation sourceWrites tick
-      exact ⟨sourceNext, ⟨step.1, runtime, ps, sourceGraph, sourceEntry, sourceRead, srcFound,
-        srcEntry, srcTypes, outcome⟩, continued⟩
-  refine ⟨entered, ticks.append (.cons call (.nil _)), ?_, ?_, reflects⟩
-  · intro h
-    cases h
-    let entryGraphBase := graphBase (language := sliceLanguage slice) locals targetGraph
-    have sourceBatch : source.WriteParams (language := sliceLanguage slice) sourceEntry.params runtime
-        (enterCallee ps callee sourceGraph.entry srcDest) next false := sourceWrites
+  let entryGraphBase := graphBase (language := sliceLanguage slice) locals targetGraph
+  have readPos := Memory.readOperands_frame evalPhysical
+  have vacantAfterReads : LinearRegisterCoverage view.metaView entryGraphBase read := by
+    intro ty reg declared linear
+    apply Bool.eq_false_iff.mpr
+    intro occupied
+    have present := List.contains_iff_mem.mp occupied
+    have readSubset := readOperands_initialized_subset evaluatedParams _ present
+    rcases writeParams_initialized_origins bound _ readSubset with old | ⟨param, member, eq⟩
+    · cases old
+    · obtain ⟨row, inHeader, rfl⟩ := List.mem_map.mp member
+      have uniqueDefs := formed.1.formed.defsNodup _ (AList.lookup_mem targetLookup)
+      have defined : row ∈ graphDefs targetGraph :=
+        List.mem_flatMap.mpr ⟨prologue, prologueMem, List.mem_append_left _ inHeader⟩
+      have actual := registerType_of_def (language := sliceLanguage slice) targetLookup uniqueDefs defined
+      have frameRead := (Memory.readOperands_frame evaluatedParams).frame.trans enteredFrame
+      have sameType : ty = row.1 := Option.some.inj (declared.symm.trans
+        (frameRead.symm ▸ eq.symm ▸ actual))
+      obtain ⟨t, rowReg⟩ := row
+      change ty = t at sameType
+      subst t
+      have moved : ⟨ty, .move (BIR.register (language := sliceLanguage slice) entryGraphBase rowReg)⟩ ∈
+          ((ReferenceSSA.Register.paramReads (slice := slice) prologue.params).map (BIR.operand entryGraphBase)) := by
+        have readMoved := (List.mem_map (l := prologue.params) (b := ⟨ty, .move (BIR.register (language := sliceLanguage slice) entryGraphBase rowReg)⟩) (f := fun row : Sigma (SSAValue EarlyTy) =>
+          (⟨row.1, BIR.registerRead (language := sliceLanguage slice) (lang := sliceLoweringLanguage slice)
+            entryGraphBase (.value (show SSAValue (sliceLanguage slice).operands.Ty row.1 from row.2))⟩ :
+            Sigma (MemoryRead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal)))).mpr
+        refine decodedParams.symm ▸ readMoved ⟨⟨ty, rowReg⟩, inHeader, ?_⟩
+        change (⟨ty, (if (sliceLanguage slice).operands.isCopy ty then .copy (BIR.register entryGraphBase rowReg)
+          else .move (BIR.register entryGraphBase rowReg))⟩ :
+          Sigma (MemoryRead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal)) = _
+        have notCopy : ¬ (sliceLanguage slice).operands.isCopy ty = true := by simp [linear]
+        rw [ite_eq_right notCopy]
+      exact readOperands_move_vacant rfl related.targetUnique moved evaluatedParams (eq ▸ present)
+  have vacantAfterWrites {saved} (targetWrites : view.metaView.WriteParams
+    (dests.map fun d => ⟨d.1, ⟨d.2, .materialized⟩⟩) physical read saved false) : LinearRegisterCoverage view.metaView entryGraphBase saved := by
+    apply vacantAfterReads.afterWrites targetWrites
+    intro row member
+    apply Or.inl
+    have cls := writtenParamClass targetWrites rfl row member
+    obtain ⟨dst, _, rfl⟩ := List.mem_map.mp member
+    have frameRead := readPos.frame.trans enteredFrame
+    exact materialized_lt_graphBase (language := sliceLanguage slice) targetLookup (frameRead ▸ cls)
+  have arrive {next atEnd : MemoryRegisters (sliceLanguage slice) profile}
+      (sourceBatch : source.WriteParams sourceEntry.params runtime
+        (enterCallee ps callee sourceGraph.entry srcDest) next false)
+      (endFrame : atEnd.frame = callee) (endBlock : atEnd.block = targetGraph.entry)
+      (endPC : atEnd.instruction = prologue.body.length) (callersEnd : atEnd.callers = entered.callers)
+      (endPoint : InstructionPoint source view.metaView entryGraphBase updated next atEnd)
+      (endCoverage : LinearRegisterCoverage view.metaView entryGraphBase atEnd) :
+      CallArrival source ssa callee witness continuation next atEnd := by
     have sourcePos := writeParamsPoint sourceBatch
     have sourceFrame : next.frame = callee := sourcePos.2.2.1
     have entryLabel : next.block = sourceGraph.entry := sourcePos.1
-    have readPos := Memory.readOperands_frame evalPhysical
-    have vacantAfterReads : LinearRegisterCoverage view.metaView entryGraphBase read := by
-      intro ty reg declared linear
-      apply Bool.eq_false_iff.mpr
-      intro occupied
-      have present := List.contains_iff_mem.mp occupied
-      have readSubset := readOperands_initialized_subset evaluatedParams _ present
-      rcases writeParams_initialized_origins bound _ readSubset with old | ⟨param, member, eq⟩
-      · cases old
-      · obtain ⟨row, inHeader, rfl⟩ := List.mem_map.mp member
-        have uniqueDefs := formed.1.formed.defsNodup _ (AList.lookup_mem targetLookup)
-        have defined : row ∈ graphDefs targetGraph :=
-          List.mem_flatMap.mpr ⟨prologue, prologueMem, List.mem_append_left _ inHeader⟩
-        have actual := registerType_of_def (language := sliceLanguage slice) targetLookup uniqueDefs defined
-        have frameRead := (Memory.readOperands_frame evaluatedParams).frame.trans enteredFrame
-        have sameType : ty = row.1 := Option.some.inj (declared.symm.trans
-          (frameRead.symm ▸ eq.symm ▸ actual))
-        obtain ⟨t, rowReg⟩ := row
-        change ty = t at sameType
-        subst t
-        have moved : ⟨ty, .move (BIR.register (language := sliceLanguage slice) entryGraphBase rowReg)⟩ ∈
-            ((ReferenceSSA.Register.paramReads (slice := slice) prologue.params).map (BIR.operand entryGraphBase)) := by
-          have readMoved := (List.mem_map (l := prologue.params) (b := ⟨ty, .move (BIR.register (language := sliceLanguage slice) entryGraphBase rowReg)⟩) (f := fun row : Sigma (SSAValue EarlyTy) =>
-            (⟨row.1, BIR.registerRead (language := sliceLanguage slice) (lang := sliceLoweringLanguage slice)
-              entryGraphBase (.value (show SSAValue (sliceLanguage slice).operands.Ty row.1 from row.2))⟩ :
-              Sigma (MemoryRead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal)))).mpr
-          refine decodedParams.symm ▸ readMoved ⟨⟨ty, rowReg⟩, inHeader, ?_⟩
-          change (⟨ty, (if (sliceLanguage slice).operands.isCopy ty then .copy (BIR.register entryGraphBase rowReg)
-            else .move (BIR.register entryGraphBase rowReg))⟩ :
-            Sigma (MemoryRead (sliceLanguage slice).operands.Ty (sliceLoweringLanguage slice).literal)) = _
-          have notCopy : ¬ (sliceLanguage slice).operands.isCopy ty = true := by simp [linear]
-          rw [ite_eq_right notCopy]
-        exact readOperands_move_vacant rfl related.targetUnique moved evaluatedParams (eq ▸ present)
-    obtain ⟨saved, targetWrites, matched⟩ := ParamsRename.writeNormal plan unique active projected sourceBatch
-    have vacantAfterWrites : LinearRegisterCoverage view.metaView entryGraphBase saved := by
-      apply vacantAfterReads.afterWrites targetWrites
-      intro row member
-      apply Or.inl
-      have cls := writtenParamClass targetWrites rfl row member
-      obtain ⟨dst, _, rfl⟩ := List.mem_map.mp member
-      have frameRead := readPos.frame.trans enteredFrame
-      exact materialized_lt_graphBase (language := sliceLanguage slice) targetLookup (frameRead ▸ cls)
-    have finish : ∃ atEnd, Steps (fun a b => view.StepOutcome a b false) entered atEnd ∧
-        atEnd.frame = callee ∧ atEnd.block = targetGraph.entry ∧ atEnd.instruction = prologue.body.length ∧
-        atEnd.callers = entered.callers ∧
-        InstructionPoint source view.metaView entryGraphBase updated next atEnd ∧
-        LinearRegisterCoverage view.metaView entryGraphBase atEnd := by
-      by_cases none : dests = []
-      · have empty : values = [] := List.map_eq_nil_iff.mp
-          ((ParamsRename.transferTypes plan).trans (congrArg (List.map Sigma.fst) none))
-        rw [empty] at evalPhysical
-        have replay : some ([], entered) = some (physical, read) := evalPhysical
-        cases Option.some.inj replay
-        rw [none] at targetWrites
-        cases normalParameterNil targetWrites
-        have noBody : prologue.body = [] := prologueBody.trans (by rw [none]; rfl)
-        exact ⟨entered, .nil _, enteredFrame, enteredBlock,
-          (congrArg List.length noBody).symm ▸ enteredPC, rfl, matched, vacantAfterWrites⟩
-      · have tick := transferTick (outcome := false) none targetWrites
-        have size : prologue.body.length = 1 := by
-          rw [prologueBody]
-          cases dests with
-          | nil => contradiction
-          | cons => rfl
-        have savedPos := writeParamsPoint targetWrites
-        exact ⟨saved.advance, .cons tick (.nil _), savedPos.2.2.1.trans (readPos.frame.trans enteredFrame),
-          savedPos.1.trans (readPos.block.trans enteredBlock),
-          (congrArg (· + 1) (savedPos.2.1.trans (readPos.instruction.trans enteredPC))).trans size.symm,
-          savedPos.2.2.2.1.trans readPos.callers, matched.advanceTarget, vacantAfterWrites⟩
-    obtain ⟨atEnd, ticks, endFrame, endBlock, endPC, callersEnd, endPoint, endCoverage⟩ := finish
     have declaration : RhoDeclared source callee updated :=
       ParamsRename.declared plan (fun _ _ _ impossible => nomatch impossible) checkedParams
     have available : ∀ slot ∈ slots, ∃ val, source.loadValue (language := sliceLanguage slice)
@@ -587,13 +610,127 @@ theorem CheckedCallAt.enterParameterizedCallAtHead {slice : Slice} {profile : Pr
       exact srcEntry
     have image := (congrArg witness.blockMap entryLabel).trans
       (retained.trans (congrArg some targetBlock.symm))
-    refine ⟨arrived, ticks.append (.cons jumped (.nil _)), ⟨?_, ?_, ?_, stacked.handoff, ?_⟩,
+    have only : ∀ actual mode, view.StepOutcome atEnd actual mode → mode = false ∧ actual = arrived :=
+      fun _ _ tick => registerControl_unique (endFrame.symm ▸ targetLookup)
+        (endBlock.symm ▸ prologueFound) endPC (.inl ⟨edge, prologueEnding⟩) jumped tick
+    refine ⟨arrived, jumped, only, ⟨?_, ?_, ?_, stacked.handoff, ?_⟩,
       ⟨sourceFrame, ⟨sourceEntry, headAt⟩, sourcePos.2.1, image, targetPC⟩⟩
     · exact context.symm ▸ entryLabel.symm ▸ entryEq.symm ▸ final
     · exact context.symm ▸ coverage
     · exact sourceFrame.symm ▸ entryLabel.symm ▸ entryEq.symm ▸
         SlotsRead.declared outgoing declaration head.params slotTypes
     · exact sourcePos.2.2.2.1.symm ▸ (callersArrived.trans callersEnd).symm ▸ savedStack
+  have reflects : CallPrologue source ssa callee srcDest args checks witness continuation p entered := by
+    unfold CallPrologue
+    dsimp only
+    cases dests with
+    | nil =>
+      apply Or.inl
+      have modeNormal : mode = false := by
+        cases mode with
+        | false => rfl
+        | true =>
+          have failure := ParamsRename.writeExhausted (p := enterCallee ps callee sourceGraph.entry srcDest)
+            plan unique checkedParams active projected sourceWrites
+          exact (failure.2.2 trivial).elim
+      subst mode
+      have empty : values = [] := List.map_eq_nil_iff.mp (ParamsRename.transferTypes plan)
+      subst values
+      have noRead : some ([], entered) = some (physical, read) := evalPhysical
+      cases Option.some.inj noRead
+      obtain ⟨saved, written, aligned⟩ := ParamsRename.writeNormal plan unique active projected sourceWrites
+      cases normalParameterNil written
+      have body : prologue.body = [] := prologueBody
+      have atEnd : entered.instruction = prologue.body.length :=
+        enteredPC.trans (congrArg List.length body).symm
+      exact ⟨next, step, arrive sourceWrites enteredFrame enteredBlock atEnd rfl aligned vacantAfterReads⟩
+    | cons dest rest =>
+      apply Or.inr
+      have nonempty : dest :: rest ≠ [] := List.cons_ne_nil _ _
+      refine ⟨?_, ?_⟩
+      · cases mode with
+        | false =>
+          obtain ⟨saved, written, _⟩ := ParamsRename.writeNormal plan unique active projected sourceWrites
+          exact ⟨saved.advance, false, transferTick nonempty written⟩
+        | true =>
+          have failure := ParamsRename.writeExhausted (p := enterCallee ps callee sourceGraph.entry srcDest)
+            plan unique checkedParams active projected sourceWrites
+          exact ⟨read.advance, true, transferTick nonempty failure⟩
+      intro done actualMode tick
+      let op : SSAOp (ReferenceSSA.EarlyLowering slice) :=
+        .synthetic (.entryPrologue callee) (.transfer (dest :: rest) values)
+      have body : prologue.body = ([] ++ ([] ++ [op]) ++ []) := prologueBody
+      have id : prologue.id = targetGraph.entry := eq_of_beq (Array.find?_some
+        (p := fun block : ReferenceSSA.Register.EarlySSABlock slice => block.id == targetGraph.entry) prologueFound)
+      have storedBatch : StoredLoadPrefix ssa callee prologue.id 0 [] op :=
+        StoredLoadPrefix.ofBody (prelude := []) (tail := []) targetLookup (id.symm ▸ prologueFound) body
+      have evaluation : view.metaView.readOperands (values.map (BIR.operand entryBase)) entered =
+          some (physical, read) := baseEq.symm ▸ evalPhysical
+      have baseLookup : SSA.baseOf (language := sliceLanguage slice) ssa callee =
+          graphBase (language := sliceLanguage slice) locals targetGraph := baseEq
+      obtain ⟨sourceNext, outcome, continued⟩ := storedBatch.reflectParameterTransfer
+        (p := enterCallee ps callee sourceGraph.entry srcDest) enteredFrame (enteredBlock.trans id.symm) enteredPC plan unique checkedParams stacked.handoff.layoutsWF
+        (baseLookup.symm ▸ active) (baseLookup.symm ▸ projected) evaluation sourceWrites tick
+      refine ⟨sourceNext, ⟨step.1, runtime, ps, sourceGraph, sourceEntry, sourceRead, srcFound,
+        srcEntry, srcTypes, outcome⟩, ?_⟩
+      intro committed
+      subst actualMode
+      obtain ⟨_, _, saved, readActual, _, writesActual, rfl⟩ :=
+        (storedBatch.atOperation enteredFrame (enteredBlock.trans id.symm) enteredPC).mp tick
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluation.symm.trans readActual))
+      have position := writeParamsPoint writesActual
+      have size : prologue.body.length = 1 := congrArg List.length body
+      have resumed : InstructionPoint source view.metaView
+          (graphBase (language := sliceLanguage slice) locals targetGraph) updated sourceNext saved.advance :=
+        baseLookup ▸ continued rfl
+      exact arrive outcome (position.2.2.1.trans (readPos.frame.trans enteredFrame))
+        (position.1.trans (readPos.block.trans enteredBlock))
+        ((congrArg (· + 1) (position.2.1.trans (readPos.instruction.trans enteredPC))).trans size.symm)
+        (position.2.2.2.1.trans readPos.callers)
+        resumed (vacantAfterWrites (saved := saved) writesActual)
+  have prefixRun : CallPrefix ssa q entered := by
+    refine ⟨_, loads.length, schedule, call, ?_⟩
+    intro actual actualMode actualTick
+    have expected := (atOp.atOperation loadFrame loadBlock loadPC).mp call
+    have happened := (atOp.atOperation loadFrame loadBlock loadPC).mp actualTick
+    exact registerCall_unique expected.2 happened.2
+  refine ⟨entered, ticks.append (.cons call (.nil _)), prefixRun, ?_, ?_, reflects⟩
+  · intro h
+    cases h
+    have sourceBatch : source.WriteParams (language := sliceLanguage slice) sourceEntry.params runtime
+        (enterCallee ps callee sourceGraph.entry srcDest) next false := sourceWrites
+    obtain ⟨saved, targetWrites, matched⟩ := ParamsRename.writeNormal plan unique active projected sourceBatch
+    have finish : ∃ atEnd, Steps (fun a b => view.StepOutcome a b false) entered atEnd ∧
+        atEnd.frame = callee ∧ atEnd.block = targetGraph.entry ∧ atEnd.instruction = prologue.body.length ∧
+        atEnd.callers = entered.callers ∧
+        InstructionPoint source view.metaView entryGraphBase updated next atEnd ∧
+        LinearRegisterCoverage view.metaView entryGraphBase atEnd := by
+      by_cases none : dests = []
+      · have empty : values = [] := List.map_eq_nil_iff.mp
+          ((ParamsRename.transferTypes plan).trans (congrArg (List.map Sigma.fst) none))
+        rw [empty] at evalPhysical
+        have replay : some ([], entered) = some (physical, read) := evalPhysical
+        cases Option.some.inj replay
+        rw [none] at targetWrites
+        cases normalParameterNil targetWrites
+        have noBody : prologue.body = [] := prologueBody.trans (by rw [none]; rfl)
+        exact ⟨entered, .nil _, enteredFrame, enteredBlock,
+          (congrArg List.length noBody).symm ▸ enteredPC, rfl, matched, vacantAfterReads⟩
+      · have tick := transferTick (outcome := false) none targetWrites
+        have size : prologue.body.length = 1 := by
+          rw [prologueBody]
+          cases dests with
+          | nil => contradiction
+          | cons => rfl
+        have savedPos := writeParamsPoint targetWrites
+        exact ⟨saved.advance, .cons tick (.nil _), savedPos.2.2.1.trans (readPos.frame.trans enteredFrame),
+          savedPos.1.trans (readPos.block.trans enteredBlock),
+          (congrArg (· + 1) (savedPos.2.1.trans (readPos.instruction.trans enteredPC))).trans size.symm,
+          savedPos.2.2.2.1.trans readPos.callers, matched.advanceTarget, vacantAfterWrites (saved := saved) targetWrites⟩
+    obtain ⟨atEnd, ticks, endFrame, endBlock, endPC, callersEnd, endPoint, endCoverage⟩ := finish
+    obtain ⟨arrived, jumped, _, aligned, head⟩ :=
+      arrive sourceBatch endFrame endBlock endPC callersEnd endPoint endCoverage
+    exact ⟨arrived, ticks.append (.cons jumped (.nil _)), aligned, head⟩
   · intro h
     cases h
     have refusal := ParamsRename.writeExhausted (p := enterCallee ps callee sourceGraph.entry srcDest) plan unique checkedParams active projected sourceWrites
@@ -629,7 +766,7 @@ theorem StoredInstRenaming.enterParameterizedCall {slice : Slice} {profile : Pro
     checked entryPlan formed
   refine ⟨before, targetBlock, callPC - loads.length, ?_⟩
   intro p q next mode frame label pc point tick
-  obtain ⟨entered, steps, committed, exhausted, _⟩ := replay p q next mode frame label pc point trivial tick
+  obtain ⟨entered, steps, _, committed, exhausted, _⟩ := replay p q next mode frame label pc point trivial tick
   refine ⟨entered, steps, ?_, exhausted⟩
   intro normal
   obtain ⟨arrived, prologue, stacked, _⟩ := committed normal

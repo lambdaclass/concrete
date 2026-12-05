@@ -250,7 +250,7 @@ theorem registeredPhysicalAssignmentCursor :
         (∃ next, view.StepOutcome loaded next false) ∧
         ∀ next exhausting, view.StepOutcome loaded next exhausting →
           exhausting = false ∧
-          SimStep (source.step copyLoadInput) (TransferCursor copyLoadInput copyLoadOutput program)
+          SimStep (source.step copyLoadInput) (TransferCursor copyLoadInput copyLoadOutput program (continuation := fun _ _ _ _ _ _ => True))
             (fun p _ => sourceSegmentRank copyLoadInput p) (fun _ q => targetBlockRank copyLoadOutput q)
             p loaded next := by
   obtain ⟨checked⟩ := buildSSA_renaming copyLoadBuilt

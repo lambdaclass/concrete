@@ -37,6 +37,169 @@ structure ProgRel {A B E : Type} (source : Semantics A E) (target : Semantics B 
     related p q → source.step memory p p' → target.step ssa q q' →
     source.trace memory p = target.trace ssa q
 
+/-- A scheduling decision that charges target stuttering to the current
+phase's remaining ticks. The global relation can contain several phases at
+the same pair of states. -/
+inductive PhaseStep {P Q : Type}
+    (source : P → P → Prop) (related : Nat → P → Q → Prop) (sourceRank : P → Q → Nat)
+    (p : P) (q : Q) (ticks : Nat) (next : Q) : Prop
+  | paired {after : P} {rest : Nat} (step : source p after) (point : related rest after next)
+  | sourceOnly {after : P} {rest : Nat} (step : source p after) (point : related rest after q)
+      (decreases : sourceRank after q < sourceRank p q)
+  | targetOnly {rest : Nat} (point : related rest p next) (decreases : rest < ticks)
+
+private theorem existsLeast {property : Nat → Prop} (existsWitness : ∃ n, property n) :
+    ∃ n, property n ∧ ∀ m, property m → n ≤ m := by
+  classical
+  obtain ⟨witness, holds⟩ := existsWitness
+  induction witness using Nat.strongRecOn with
+  | ind n ih =>
+    by_cases smaller : ∃ m, m < n ∧ property m
+    · obtain ⟨m, less, valid⟩ := smaller
+      exact ih m less valid
+    · exact ⟨n, holds, fun m valid => Nat.le_of_not_gt fun less => smaller ⟨m, less, valid⟩⟩
+
+private noncomputable def phaseRank {P Q : Type} (related : Nat → P → Q → Prop) (p : P) (q : Q) : Nat := by
+  classical
+  exact if h : ∃ n, related n p q then (existsLeast h).choose else 0
+
+private theorem phaseRank_spec {P Q : Type} {related : Nat → P → Q → Prop} {p : P} {q : Q}
+    (h : ∃ n, related n p q) :
+    related (phaseRank related p q) p q ∧ ∀ m, related m p q → phaseRank related p q ≤ m := by
+  simp only [phaseRank, dite_eq_left h]
+  exact (existsLeast h).choose_spec
+
+/-- Assemble a ranked simulation from local phases. At each pair of states
+the smallest valid remaining interval is sufficient, even if its phase is
+not unique. -/
+noncomputable def ProgRel.ofPhases {A B E : Type} {source : Semantics A E} {target : Semantics B E}
+    {memory ssa} (phase : Nat → source.State → target.State → Prop)
+    (sourceRank : source.State → target.State → Nat)
+    (initial : ∀ q, target.initial ssa q → ∃ p ticks, source.initial memory p ∧ phase ticks p q)
+    (step : ∀ p q next ticks, source.finite memory p → target.finite ssa q →
+      phase ticks p q → target.step ssa q next → PhaseStep (source.step memory) phase sourceRank p q ticks next)
+    (finish : ∀ p q o ticks, source.finite memory p → target.finite ssa q → phase ticks p q →
+      target.result ssa q o → ∃ p', Steps (source.step memory) p p' ∧
+        source.result memory p' o ∧ source.trace memory p' = target.trace ssa q)
+    (progress : ∀ p q ticks, source.finite memory p → target.finite ssa q → phase ticks p q →
+      (∃ next, target.step ssa q next) ∨ (∃ o, target.result ssa q o))
+    (trace : ∀ p q p' q' ticks, source.finite memory p → target.finite ssa q →
+      phase ticks p q → source.step memory p p' → target.step ssa q q' →
+      source.trace memory p = target.trace ssa q) :
+    ProgRel source target memory ssa where
+  related p q := ∃ ticks, phase ticks p q
+  sourceRank := sourceRank
+  targetRank := phaseRank phase
+  initial q atEntry := by
+    obtain ⟨p, ticks, sourceEntry, point⟩ := initial q atEntry
+    exact ⟨p, sourceEntry, ticks, point⟩
+  step p q next reachedP reachedQ point actual := by
+    have ranked := (phaseRank_spec point).1
+    cases step p q next _ reachedP reachedQ ranked actual with
+    | paired tick after => exact .paired _ tick ⟨_, after⟩
+    | sourceOnly tick after lower => exact .sourceOnly _ tick ⟨_, after⟩ lower
+    | targetOnly after lower =>
+      exact .targetOnly ⟨_, after⟩ (Nat.lt_of_le_of_lt ((phaseRank_spec ⟨_, after⟩).2 _ after) lower)
+  finish p q o reachedP reachedQ point result := by
+    obtain ⟨ticks, point⟩ := point
+    exact finish p q o ticks reachedP reachedQ point result
+  progress p q reachedP reachedQ point := by
+    obtain ⟨ticks, point⟩ := point
+    exact progress p q ticks reachedP reachedQ point
+  runningTrace p q p' q' reachedP reachedQ point pTick qTick := by
+    obtain ⟨ticks, point⟩ := point
+    exact trace p q p' q' ticks reachedP reachedQ point pTick qTick
+
+/-- A finite schedule up to the next paired step or a hosted result.
+Prefix ticks hold the opposite state fixed. The final paired tick may have
+several outcomes, each with its own matched successor. -/
+inductive PhasePlan {A B E : Type} (source : Semantics A E) (target : Semantics B E)
+    (memory : A) (ssa : B) (boundary : source.State → target.State → Prop)
+    (sourceRank : source.State → target.State → Nat) :
+    Nat → source.State → target.State → Prop where
+  | paired {p q} (progress : ∃ actual, target.step ssa q actual)
+      (matchStep : ∀ actual, target.step ssa q actual →
+        ∃ next, source.step memory p next ∧ boundary next actual) :
+      PhasePlan source target memory ssa boundary sourceRank 0 p q
+  | result {p q observation} (sourceResult : source.result memory p observation)
+      (targetResult : target.result ssa q observation) :
+      PhasePlan source target memory ssa boundary sourceRank 0 p q
+  | sourceOnly {n p p' q} (tick : source.step memory p p')
+      (decreases : sourceRank p' q < sourceRank p q)
+      (rest : PhasePlan source target memory ssa boundary sourceRank n p' q) :
+      PhasePlan source target memory ssa boundary sourceRank n p q
+  | targetOnly {n p q q'} (tick : target.step ssa q q')
+      (only : ∀ actual, target.step ssa q actual → actual = q')
+      (rest : PhasePlan source target memory ssa boundary sourceRank n p q') :
+      PhasePlan source target memory ssa boundary sourceRank (n + 1) p q
+
+private theorem PhasePlan.progress {A B E : Type} {source : Semantics A E} {target : Semantics B E}
+    {memory ssa boundary sourceRank n p q}
+    (plan : PhasePlan source target memory ssa boundary sourceRank n p q) :
+    (∃ actual, target.step ssa q actual) ∨ (∃ o, target.result ssa q o) := by
+  induction plan with
+  | paired step _ => exact .inl step
+  | result _ result => exact .inr ⟨_, result⟩
+  | sourceOnly _ _ _ ih => exact ih
+  | targetOnly step _ _ _ => exact .inl ⟨_, step⟩
+
+private theorem PhasePlan.finish {A B E : Type} {source : Semantics A E} {target : Semantics B E}
+    {memory ssa boundary sourceRank n p q observation}
+    (plan : PhasePlan source target memory ssa boundary sourceRank n p q)
+    (disjoint : ∀ q next o, target.step ssa q next → ¬ target.result ssa q o)
+    (unique : ∀ q a b, target.result ssa q a → target.result ssa q b → a = b)
+    (done : target.result ssa q observation) :
+    ∃ last, Steps (source.step memory) p last ∧ source.result memory last observation := by
+  induction plan with
+  | paired step _ =>
+    obtain ⟨next, tick⟩ := step
+    exact (disjoint _ next _ tick done).elim
+  | result sourceResult targetResult =>
+    exact ⟨_, .nil _, unique _ _ _ targetResult done ▸ sourceResult⟩
+  | sourceOnly tick _ _ ih =>
+    obtain ⟨last, path, result⟩ := ih done
+    exact ⟨last, .cons tick path, result⟩
+  | targetOnly tick _ _ _ => exact (disjoint _ _ _ tick done).elim
+
+/-- Close the program simulation using the same finite plans at entry,
+after an actual paired step, and for progress and termination. -/
+noncomputable def ProgRel.ofPlans {A B E : Type} {source : Semantics A E} {target : Semantics B E}
+    {memory ssa} (boundary : source.State → target.State → Prop)
+    (sourceRank : source.State → target.State → Nat)
+    (initial : ∀ q, target.initial ssa q → ∃ p, source.initial memory p ∧ boundary p q)
+    (prepare : ∀ p q, source.finite memory p → target.finite ssa q → boundary p q →
+      ∃ n, PhasePlan source target memory ssa boundary sourceRank n p q)
+    (disjoint : ∀ q next o, target.step ssa q next → ¬ target.result ssa q o)
+    (unique : ∀ q a b, target.result ssa q a → target.result ssa q b → a = b)
+    (finishTrace : ∀ p q o, source.finite memory p → target.finite ssa q →
+      source.result memory p o → target.result ssa q o → source.trace memory p = target.trace ssa q)
+    (runningTrace : ∀ p q p' q', source.finite memory p → target.finite ssa q →
+      source.step memory p p' → target.step ssa q q' → source.trace memory p = target.trace ssa q) :
+    ProgRel source target memory ssa := by
+  refine ProgRel.ofPhases (PhasePlan source target memory ssa boundary sourceRank) sourceRank
+    ?_ ?_ ?_ (fun _ _ _ _ _ plan => plan.progress) (fun _ _ _ _ _ rp rq _ => runningTrace _ _ _ _ rp rq)
+  · intro q targetEntry
+    obtain ⟨p, sourceEntry, point⟩ := initial q targetEntry
+    obtain ⟨n, plan⟩ := prepare p q ⟨p, sourceEntry, .nil _⟩ ⟨q, targetEntry, .nil _⟩ point
+    exact ⟨p, n, sourceEntry, plan⟩
+  · intro p q actual n rp rq plan tick
+    cases plan with
+    | paired _ reflect =>
+      obtain ⟨next, sourceTick, point⟩ := reflect actual tick
+      obtain ⟨_, rest⟩ := prepare next actual (finite_next rp sourceTick) (finite_next rq tick) point
+      exact .paired sourceTick rest
+    | result _ done => exact (disjoint _ _ _ tick done).elim
+    | sourceOnly move less rest => exact .sourceOnly move rest less
+    | targetOnly _ only rest => exact .targetOnly (only actual tick ▸ rest) (Nat.lt_succ_self _)
+  · intro p q o _ rp rq plan observed
+    obtain ⟨last, path, done⟩ := plan.finish disjoint unique observed
+    have reached : source.finite memory last := by
+      clear plan done
+      induction path with
+      | nil => exact rp
+      | cons tick _ ih => exact ih (finite_next rp tick)
+    exact ⟨last, path, done, finishTrace _ _ _ reached rq done observed⟩
+
 theorem ProgRel.liftStep {A B E : Type} {source : Semantics A E} {target : Semantics B E}
     {memory ssa} (relation : ProgRel source target memory ssa)
     {p q next} (reachedP : source.finite memory p) (reachedQ : target.finite ssa q)

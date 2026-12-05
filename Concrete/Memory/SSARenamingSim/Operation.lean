@@ -155,6 +155,7 @@ structure CheckedAddPosition {slice : Slice} {profile : Profile}
 
 /-- Execute the two stored operands and both checked-add destination writes. -/
 theorem StoredLoadPrefix.checkedAdd {slice : Slice} {profile : Profile}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx origin t dst flag lhs rhs}
     {before middle afterReads afterSum after leftLoads rightLoads leftArg rightArg sumDest flagDest targetBlock atIndex}
@@ -174,13 +175,13 @@ theorem StoredLoadPrefix.checkedAdd {slice : Slice} {profile : Profile}
     (formed : ssa.WF (language := sliceLanguage slice))
     (frame : q.frame = fn) (label : q.block = targetBlock)
     (pc : q.instruction = atIndex - (leftLoads ++ rightLoads).length)
-    (stacked : StackedInstructionPoint source ssa before p q)
+    (stacked : StackedInstructionPoint source ssa (continuation := continuation) before p q)
     (step : source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs) false) :
     let view := ssa.regView (language := sliceLanguage slice)
     ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
       Nonempty (OperandSchedule view q final (leftLoads ++ rightLoads).length) ∧
       view.StepOutcome final targetNext false ∧
-      StackedInstructionPoint source ssa after next targetNext ∧
+      StackedInstructionPoint source ssa (continuation := continuation) after next targetNext ∧
       CheckedAddPosition p q next targetNext (leftLoads ++ rightLoads).length ∧
       ∀ actual mode, view.StepOutcome final actual mode → mode = false ∧ actual = targetNext := by
   let view := ssa.regView (language := sliceLanguage slice)
@@ -317,7 +318,7 @@ theorem StoredLoadPrefix.checkedAdd {slice : Slice} {profile : Profile}
     have start := (congrArg (· + (leftLoads ++ rightLoads).length) pc).trans (Nat.sub_add_cancel runs)
     exact ⟨sFrame, sBlock, sPC, sRunning, tBlock, tPC.trans (congrArg (· + 1) start.symm)⟩
   have finalSourceFrame := sFrame.trans srcFrame
-  have aligned : StackedInstructionPoint source ssa after saved.advance targetSaved.advance :=
+  have aligned : StackedInstructionPoint source ssa (continuation := continuation) after saved.advance targetSaved.advance :=
     ⟨finalSourceFrame.symm ▸ result.advanceSource.advanceTarget, finalSourceFrame.symm ▸ covered,
       finalSourceFrame.symm ▸ declared, stacked.handoff,
       sCallers.symm ▸ tCallers.symm ▸ stacked.callers⟩
@@ -327,6 +328,7 @@ theorem StoredLoadPrefix.checkedAdd {slice : Slice} {profile : Profile}
     (OperandLoadRun.schedule atOp.interval formed run point.toInstructionBacking)
 
 theorem StoredInstRenaming.checkedAdd {slice : Slice} {profile : Profile}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx origin t dst flag lhs rhs}
     (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .addWithOverflow t dst flag lhs rhs⟩)
@@ -337,7 +339,7 @@ theorem StoredInstRenaming.checkedAdd {slice : Slice} {profile : Profile}
     ∃ before after targetBlock start,
       ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
         q.frame = fn → q.block = targetBlock → q.instruction = start →
-        StackedInstructionPoint source ssa before p q →
+        StackedInstructionPoint source ssa (continuation := continuation) before p q →
         source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs) false →
         ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
           view.StepOutcome final targetNext false ∧
@@ -371,6 +373,7 @@ private theorem StoredLoadPrefix.throughOperation {slice : Slice} {profile : Pro
 /-- A checked operation consumes its decoded operands and writes the result
 through its materialized destination or a definition of the renamed register. -/
 theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx origin opcode types ty checks addresses} {dst : MemoryPlace EarlyTy ty}
     {args : Args (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) types}
@@ -384,7 +387,7 @@ theorem StoredInstRenaming.operation {slice : Slice} {profile : Profile}
     ∃ before after targetBlock start,
       ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
         q.frame = fn → q.block = targetBlock → q.instruction = start →
-        StackedInstructionPoint source ssa before p q →
+        StackedInstructionPoint source ssa (continuation := continuation) before p q →
         source.InstructionStep p next false (.op dst op args checks addresses) false →
         ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
           view.StepOutcome final targetNext false ∧
