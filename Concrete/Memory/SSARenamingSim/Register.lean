@@ -89,6 +89,51 @@ theorem registerRead_of_value {target : Memory lang profile} {base q ty value}
           some (actual, next) from by simpa [BIR.registerRead, noncopy] using read)
       exact ⟨next, (Option.some.inj (actualValue.symm.trans (show operandValue target base q (.value reg) = some value from haveValue))) ▸ read⟩
 
+private theorem detachedVirtualChecks {memory : Memory lang profile}
+    {state : MemoryRegisters language profile} {ty : language.operands.Ty} {root ceiling}
+    (fields : ∀ row ∈ state.movedFields, row.1 ≠ root) :
+    let dst : MemoryPlace _ ty := ⟨⟨root, []⟩, .virtual⟩
+    Memory.initializedAt state root [] = state.initialized.contains root ∧
+    memory.mayInitialize state dst ceiling = true ∧
+    memory.authorizeWrite state dst ceiling =
+      (let (owners, id) := memory.ownerView state root ty
+          (if state.initialized.contains root then .owned else .moved)
+       Own.reinitialize owners id) := by
+  dsimp only
+  have noMoved (predicate : List FieldId → Bool) :
+      (state.movedFields.any fun row => row.1 == root && predicate row.2) = false := by
+    apply List.any_eq_false.mpr
+    intro row member
+    simp [beq_false_of_ne (fields row member)]
+  have initialized : Memory.initializedAt state root [] = state.initialized.contains root := by
+    simp only [Memory.initializedAt, noMoved, Bool.not_false, Bool.and_true]
+  have noRemainder (allowCopy : Bool) :
+      memory.discardRemainder state (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty)
+        allowCopy ceiling = false := by
+    unfold Memory.discardRemainder
+    have empty : (state.movedFields.filterMap fun row =>
+        if row.1 == root && ([] : List FieldId).isPrefixOf row.2 then some row.2 else none) = [] := by
+      apply List.filterMap_eq_nil_iff.mpr
+      intro row member
+      simp [beq_false_of_ne (fields row member)]
+    change Bool.and (!(state.movedFields.filterMap fun row =>
+      if row.1 == root && ([] : List FieldId).isPrefixOf row.2 then some row.2 else none).isEmpty) _ = false
+    rw [empty]
+    rfl
+  refine ⟨initialized, ?_, ?_⟩
+  · unfold Memory.mayInitialize
+    change (if !state.initialized.contains root then true else
+      if Memory.initializedAt state root [] then true else _) = true
+    rw [initialized]
+    cases state.initialized.contains root <;> rfl
+  · unfold Memory.authorizeWrite Memory.writeOwnerView
+    rw [noRemainder true, noRemainder false]
+    simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+    have absent := noMoved (fun path => path.isPrefixOf [])
+    change (state.movedFields.any fun row => row.fst == root && row.snd.isPrefixOf []) = false at absent
+    rw [absent]
+    cases state.initialized.contains root <;> rfl
+
 /-- A virtual definition needs an existing declared register at the write,
 and any previous value must have been consumed or be Copy. -/
 theorem virtualRootReady_of_register {target : Memory lang profile}
@@ -101,55 +146,55 @@ theorem virtualRootReady_of_register {target : Memory lang profile}
     (bounded : Own.OwnIdsBounded q.ownership)
     (available : q.initialized.contains root = true → language.operands.isCopy ty = true) :
     ∃ owners, VirtualRootReady target q (ty := ty) root owners := by
-  let place : MemoryPlace language.operands.Ty ty := ⟨⟨root, []⟩, .virtual⟩
-  have noMoved : ∀ predicate : List FieldId → Bool,
-      (q.movedFields.any fun row => row.1 == root && predicate row.2) = false := by
-    intro predicate
-    apply List.any_eq_false.mpr
-    intro row member
-    simp [beq_false_of_ne (detached.fields row member)]
-  have unmarked : Memory.initializedAt q root [] = q.initialized.contains root := by
-    simp only [Memory.initializedAt, noMoved, Bool.not_false, Bool.and_true]
-  have noRemainder (allowCopy : Bool) :
-      target.discardRemainder q place allowCopy profile.memoryTarget.addressCeiling = false := by
-    unfold Memory.discardRemainder
-    have empty : (q.movedFields.filterMap fun row =>
-        if row.1 == root && ([] : List FieldId).isPrefixOf row.2 then some row.2 else none) = [] := by
-      apply List.filterMap_eq_nil_iff.mpr
-      intro row member
-      simp [beq_false_of_ne (detached.fields row member)]
-    change Bool.and (!(q.movedFields.filterMap fun row =>
-      if row.1 == root && ([] : List FieldId).isPrefixOf row.2 then some row.2 else none).isEmpty) _ = false
-    rw [empty]
-    rfl
-  let status := if !q.initialized.contains root then Own.Status.moved else Own.Status.owned
-  have viewEq : target.writeOwnerView q place = target.ownerView q root ty status := by
-    unfold Memory.writeOwnerView
-    rw [noRemainder false]
-    change target.ownerView q root ty
-      (if (!q.initialized.contains root || (q.movedFields.any fun row => row.1 == root && row.2.isPrefixOf []) ||
-        false) then .moved else .owned) = _
-    rw [noMoved (fun path => path.isPrefixOf []), Bool.or_false, Bool.or_false]
+  obtain ⟨initialized, canInitialize, authorize⟩ := detachedVirtualChecks
+    (memory := target) (ty := ty) (ceiling := profile.memoryTarget.addressCeiling) detached.fields
+  let status := if q.initialized.contains root then Own.Status.owned else .moved
   obtain ⟨slot, selected, stat, copy, writable, noLoans⟩ :=
     freshOwnerView (memory := target) (ty := ty) (status := status) detached.address bounded
   have accept : slot.status = .moved ∨ (slot.desc.copy = true ∧ slot.desc.mutable = true) := by
     rw [stat, copy, writable, mutable]
-    by_cases initialized : q.initialized.contains root = true
-    · exact .inr ⟨available initialized, rfl⟩
+    by_cases present : q.initialized.contains root = true
+    · exact .inr ⟨available present, rfl⟩
     · left
-      simp only [status, Bool.eq_false_iff.mpr initialized, Bool.not_false, ite_true]
+      simp only [status, Bool.eq_false_iff.mpr present, Bool.false_eq_true, ite_false]
   obtain ⟨owners, authorization⟩ := Own.reinitialize_progress _ _ slot selected accept noLoans
-  refine ⟨owners, ⟨?_, live, ?_, ?_, ?_⟩⟩
+  refine ⟨owners, ⟨?_, live, canInitialize, authorize.trans authorization, ?_⟩⟩
   · simp [Memory.validPlace, classified, declared]
-  · unfold Memory.mayInitialize
-    change (if !q.initialized.contains root then true else if Memory.initializedAt q root [] then true else _) = true
-    rw [unmarked]
-    cases q.initialized.contains root <;> rfl
-  · unfold Memory.authorizeWrite
-    rw [viewEq, noRemainder]
-    exact authorization
-  · rw [unmarked]
+  · rw [initialized]
     exact available
+
+/-- A whole virtual root's write permission depends only on its initialized
+bit and unaddressed owner view. Physical placement and the ceiling do not
+enter that permission. -/
+theorem VirtualRootReady.relocateHeap {memory : Memory lang profile}
+    {original state : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {root owners originalCeiling ceiling}
+    (ready : VirtualRootReady memory original (ty := ty) root owners originalCeiling)
+    (originalAddress : original.addressIds = [])
+    (stateAddress : state.addressIds = [])
+    (movedFields : original.movedFields = state.movedFields)
+    (detached : VirtualRootDetached state root)
+    (frame : original.frame = state.frame)
+    (ownership : original.ownership = state.ownership)
+    (supply : original.nextAddressId = state.nextAddressId)
+    (initialized : original.initialized.contains root = state.initialized.contains root)
+    (live : state.live.contains root = true) :
+    VirtualRootReady memory state (ty := ty) root owners ceiling := by
+  obtain ⟨originalInit, _, originalAuth⟩ := detachedVirtualChecks (memory := memory)
+    (ty := ty) (ceiling := originalCeiling) (movedFields.symm ▸ detached.fields)
+  obtain ⟨stateInit, canInitialize, stateAuth⟩ := detachedVirtualChecks (memory := memory)
+    (ty := ty) (ceiling := ceiling) detached.fields
+  refine ⟨?_, live, canInitialize, ?_, fun init =>
+    ready.copy (originalInit.trans (initialized.trans (stateInit.symm.trans init)))⟩
+  · have valid := ready.valid
+    unfold Memory.validPlace at valid ⊢
+    rwa [← frame]
+  · have sameView (status : Own.Status) :
+        memory.ownerView original root ty status = memory.ownerView state root ty status := by
+      unfold Memory.ownerView
+      rw [originalAddress, stateAddress, frame, ownership, supply]
+    rw [stateAuth, ← initialized, ← sameView, ← originalAuth]
+    exact ready.authorized
 
 theorem registerType_of_def {ssa : SSA lang profile} {fn locals graph}
     (found : AList.lookup ssa.functions fn = some (locals, graph))

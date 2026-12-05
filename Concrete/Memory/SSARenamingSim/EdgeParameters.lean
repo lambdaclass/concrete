@@ -431,6 +431,176 @@ theorem ParamsRename.writeNormal {slice : Slice} {profile : Profile}
           related (rest.preserve keep) later
         exact ⟨done, .cons opens targetWrite targetTail, final⟩
 
+/-- Source parameter runs with different physical placements agree on
+the state used to authorize virtual parameter writes. -/
+private structure ParamReplay (original actual : MemoryRegisters language profile) : Prop where
+  frame : original.frame = actual.frame
+  live : original.live = actual.live
+  initialized : original.initialized = actual.initialized
+  fields : original.movedFields = actual.movedFields
+  originalAddress : original.addressIds = []
+  actualAddress : actual.addressIds = []
+  owners : original.ownership = actual.ownership
+  supply : original.nextAddressId = actual.nextAddressId
+
+private theorem ParamReplay.afterOpen {memory : Memory lang profile}
+    {p q opened opened' : MemoryRegisters language profile} {root ceiling ceiling'}
+    (same : ParamReplay p q)
+    (left : if p.live.contains root then opened = p else memory.Begins p root opened ceiling)
+    (right : if q.live.contains root then opened' = q else memory.Begins q root opened' ceiling') :
+    ParamReplay opened opened' := by
+  rw [← same.live] at right
+  split at left
+  · rename_i present
+    rw [ite_eq_left present] at right
+    subst opened
+    subst opened'
+    exact same
+  · rename_i absent
+    rw [ite_eq_right absent] at right
+    rw [begins_shape left, begins_shape right]
+    exact ⟨same.frame, congrArg (root :: ·) same.live, same.initialized, same.fields,
+      same.originalAddress, same.actualAddress, same.owners, same.supply⟩
+
+private theorem ParamReplay.afterWrite {memory : Memory lang profile}
+    {p q saved saved' : MemoryRegisters language profile} {ty} {dst : MemoryPlace _ ty}
+    {value ceiling ceiling'}
+    (same : ParamReplay p q)
+    (whole : dst.storage = .virtual → dst.logical.path = [])
+    (left : memory.Writes p dst value saved ceiling)
+    (right : memory.Writes q dst value saved' ceiling') :
+    ParamReplay saved saved' := by
+  obtain ⟨leftAddr, leftSupply, leftOwn, leftFields⟩ :=
+    Writes.parameterBookkeeping left whole same.originalAddress
+  obtain ⟨rightAddr, rightSupply, rightOwn, rightFields⟩ :=
+    Writes.parameterBookkeeping right whole same.actualAddress
+  refine ⟨(writesPoint left).2.2.1.trans (same.frame.trans (writesPoint right).2.2.1.symm),
+    (writes_preserve_live left).trans (same.live.trans (writes_preserve_live right).symm),
+    ?_, ?_, leftAddr, rightAddr, leftOwn.trans (same.owners.trans rightOwn.symm),
+    leftSupply.trans (same.supply.trans rightSupply.symm)⟩
+  · rw [write_initialized left, write_initialized right, same.initialized]
+  · rw [leftFields, rightFields, same.fields]
+
+private theorem reflectNormalAux {slice : Slice} {profile : Profile}
+    {source target : EarlyMem slice profile} {base before after params args dests operands values physical
+      originalCeiling ceiling}
+    {reference p q template done : MemoryRegisters (sliceLanguage slice) profile}
+    (rename : ParamsRename (slice := slice) before params args after dests operands)
+    (unique : VirtualParamDestinations params)
+    (checked : ∀ row ∈ params, PlaceChecked source p.frame row.2)
+    (point : InstructionPoint source target base before p q)
+    (read : ParameterValues target base q params args values physical)
+    (same : ParamReplay reference p)
+    (valid : source.WriteParams params values reference template false originalCeiling)
+    (writes : target.WriteParams
+      (dests.map fun dst => ⟨dst.1, ⟨dst.2, .materialized⟩⟩) physical q done false ceiling) :
+    ∃ next, source.WriteParams params values p next false ceiling ∧
+      InstructionPoint source target base after next done := by
+  induction params generalizing before after args dests operands values physical reference p q template done with
+  | nil =>
+    cases rename
+    cases read
+    cases normalParameterNil writes
+    exact ⟨p, .nil _, point⟩
+  | cons param params ih =>
+    cases rename with
+    | @virtual _ _ _ _ _ ty root operand tail =>
+      cases read with
+      | virtual loaded rest =>
+        rename_i value _
+        obtain ⟨originalOpen, originalSaved, originalBegin, originalWrite, originalTail⟩ :=
+          normalParameterCons valid
+        have cls : source.classAt p.frame root = some .virtual := (checked _ (.head _)).choose_spec.2.1
+        obtain ⟨opened, begins, aligned⟩ :
+          ∃ opened, (if p.live.contains root then opened = p else source.Begins p root opened ceiling) ∧
+            InstructionPoint source target base before opened q := by
+          by_cases live : p.live.contains root = true
+          · exact ⟨p, by rw [ite_eq_left live], point⟩
+          · have step : source.Begins p root {p with live := root :: p.live} ceiling :=
+              ⟨fun member => live (List.contains_iff_mem.mpr member), .inl ⟨cls, rfl⟩⟩
+            exact ⟨_, by rw [ite_eq_right live]; exact step, point.afterVirtualBegin cls step⟩
+        have openSame := same.afterOpen originalBegin begins
+        obtain ⟨owners, ready⟩ := VirtualRootReady.ofWrites originalWrite
+        have openFrame := initialParamFrame begins
+        have ready' := ready.relocateHeap (ceiling := ceiling) openSame.originalAddress openSame.actualAddress
+          openSame.fields (aligned.sourceDetached root (openFrame.symm ▸ cls)) openSame.frame
+          openSame.owners openSame.supply (congrArg (fun xs : List PlaceId => xs.contains root)
+            openSame.initialized) (openSame.live ▸ write_live originalWrite)
+        have wrote := ready'.writes value
+        have updated : InstructionPoint source target base
+            (updateRho before root (some ⟨ty, operand⟩)) (storeVirtualRoot opened root ty value owners) q :=
+          ⟨aligned.toInstructionBacking.afterVirtualWrite wrote, aligned.virtual.afterTransfer loaded wrote⟩
+        have storedFrame := (writesPoint wrote).2.2.1.trans openFrame
+        obtain ⟨distinct, outside⟩ := virtualParam_tail unique
+        obtain ⟨next, later, final⟩ := ih (ParamsRename.updateOther tail root ⟨ty, operand⟩ outside)
+          distinct (fun row member => storedFrame.symm ▸ checked row (.tail _ member)) updated rest
+          (openSame.afterWrite (fun _ => rfl) originalWrite wrote) originalTail writes
+        exact ⟨next, .cons begins wrote later, final⟩
+    | @materialized _ _ _ _ _ ty place operand tail =>
+      cases read with
+      | materialized rest =>
+        obtain ⟨originalOpen, originalSaved, originalBegin, originalWrite, originalTail⟩ :=
+          normalParameterCons valid
+        obtain ⟨targetOpen, targetSaved, targetBegin, targetWrite, targetTail⟩ :=
+          normalParameterCons writes
+        obtain ⟨rootTy, typed, cls, _, _⟩ := checked _ (.head _)
+        have tracked : ∃ t, source.rootType p.frame place.root = some t ∧
+            source.classAt p.frame place.root = some .materialized := ⟨rootTy, typed, cls⟩
+        change (if q.live.contains place.root then targetOpen = q
+          else target.Begins q place.root targetOpen ceiling) at targetBegin
+        have live := (point.backing place.root tracked).live
+        obtain ⟨opened, begins, aligned⟩ :
+          ∃ opened, (if p.live.contains place.root then opened = p else source.Begins p place.root opened ceiling) ∧
+            InstructionPoint source target base before opened targetOpen := by
+          by_cases present : p.live.contains place.root = true
+          · rw [← live, ite_eq_left present] at targetBegin
+            subst targetOpen
+            exact ⟨p, by rw [ite_eq_left present], point⟩
+          · rw [← live, ite_eq_right present] at targetBegin
+            obtain ⟨opened, actual, related⟩ := point.reflectMaterializedBegin tracked targetBegin
+            exact ⟨opened, by rw [ite_eq_right present]; exact actual, related⟩
+        have openFrame := initialParamFrame begins
+        obtain ⟨saved, actualWrite, related⟩ := aligned.reflectMaterializedWrite
+          (openFrame.symm ▸ tracked) targetWrite
+        have targetClass := (point.metadata.classes q.frame place.root (point.frame ▸ tracked)).trans
+          (point.frame ▸ cls)
+        have keep {t} (op : SSARead EarlyTy (sliceLoweringLanguage slice).literal t) (v)
+            (loaded : operandValue (language := sliceLanguage slice) target base q op = some v) :
+            operandValue (language := sliceLanguage slice) target base targetSaved op = some v := by
+          have openedValue := (openedPhysicalOperand (base := base) targetClass targetBegin op).trans loaded
+          cases op with
+          | literal => exact openedValue
+          | value reg =>
+            change target.loadValue (language := sliceLanguage slice) targetOpen (BIR.register base reg) =
+              _ at openedValue
+            exact (virtualLoad_afterMaterializedWrite (language := sliceLanguage slice) (readTy := t)
+              (root := (BIR.register (language := sliceLanguage slice) base reg).logical.root) targetWrite).trans openedValue
+        have storedFrame := (writesPoint actualWrite).2.2.1.trans openFrame
+        obtain ⟨next, later, final⟩ := ih tail (show VirtualParamDestinations params from unique)
+          (fun row member => storedFrame.symm ▸ checked row (.tail _ member)) related (rest.preserve keep)
+          ((same.afterOpen originalBegin begins).afterWrite (fun impossible => StorageClass.noConfusion impossible) originalWrite actualWrite) originalTail targetTail
+        exact ⟨next, .cons begins actualWrite later, final⟩
+
+/-- Replay a source batch at the actual target placements. A source batch
+at any ceiling supplies virtual write authorization, including when the
+whole source step provided its validation path via an exhausted outcome. -/
+theorem ParamsRename.reflectNormal {slice : Slice} {profile : Profile}
+    {source target : EarlyMem slice profile} {base before after params args dests operands values physical
+      originalCeiling ceiling}
+    {p q template done : MemoryRegisters (sliceLanguage slice) profile}
+    (rename : ParamsRename (slice := slice) before params args after dests operands)
+    (unique : VirtualParamDestinations params)
+    (checked : ∀ row ∈ params, PlaceChecked source p.frame row.2)
+    (point : InstructionPoint source target base before p q)
+    (read : ParameterValues target base q params args values physical)
+    (valid : source.WriteParams params values p template false originalCeiling)
+    (writes : target.WriteParams
+      (dests.map fun dst => ⟨dst.1, ⟨dst.2, .materialized⟩⟩) physical q done false ceiling) :
+    ∃ next, source.WriteParams params values p next false ceiling ∧
+      InstructionPoint source target base after next done :=
+  reflectNormalAux rename unique checked point read
+    ⟨rfl, rfl, rfl, rfl, point.sourceUnaddressed.1, point.sourceUnaddressed.1, rfl, rfl⟩ valid writes
+
 private theorem ParamsRename.freshLayouts {slice : Slice} {profile : Profile}
     {source target : EarlyMem slice profile} {fn before params args after dests operands}
     (rename : ParamsRename (slice := slice) before params args after dests operands)
@@ -477,6 +647,62 @@ private theorem ParamsRename.freshLayouts {slice : Slice} {profile : Profile}
       have sameTail := ih rest (left := place.root :: left) (right := place.root :: right)
         (fun r cls => by simp only [List.mem_cons, agree r cls])
       rw [sameTail]
+
+private theorem ParamsRename.paramSpaceFits_iff {slice : Slice} {profile : Profile}
+    {source target : EarlyMem slice profile} {base before after params args dests operands}
+    {p q : MemoryRegisters (sliceLanguage slice) profile}
+    (rename : ParamsRename (slice := slice) before params args after dests operands)
+    (checked : ∀ row ∈ params, PlaceChecked source p.frame row.2)
+    (point : InstructionPoint source target base before p q) :
+    source.ParamSpaceFits params p ↔ target.ParamSpaceFits
+      (dests.map fun dst => ⟨dst.1, ⟨dst.2, .materialized⟩⟩) q := by
+  unfold Memory.ParamSpaceFits Memory.freshLayouts
+  rw [← point.frame, ← point.sharedBytes]
+  have layouts := ParamsRename.freshLayouts (left := p.live) (right := q.live)
+    rename point.metadata checked fun root tracked => by
+    have live := (point.backing root tracked).live
+    rw [← List.contains_iff_mem, ← List.contains_iff_mem, live]
+  simp only [List.map_map]
+  exact Iff.of_eq (congrArg (fun ls => Memory.ReservationsFit profile.memoryTarget
+    profile.memoryTarget.addressCeiling ls p.bytes) layouts)
+
+/-- Reflect an actual physical parameter phase, using the source's whole
+transfer outcome to obtain the authorization path for virtual parameters. -/
+theorem ParamsRename.reflectOutcome {slice : Slice} {profile : Profile}
+    {source target : EarlyMem slice profile} {base before after params args dests operands values physical}
+    {p q template done : MemoryRegisters (sliceLanguage slice) profile} {mode actualMode}
+    (rename : ParamsRename (slice := slice) before params args after dests operands)
+    (unique : VirtualParamDestinations params)
+    (checked : ∀ row ∈ params, PlaceChecked source p.frame row.2)
+    (point : InstructionPoint source target base before p q)
+    (read : ParameterValues target base q params args values physical)
+    (layouts : source.LayoutsWF)
+    (progress : source.ParamOutcome params values p template mode)
+    (actual : target.ParamOutcome
+      (dests.map fun dst => ⟨dst.1, ⟨dst.2, .materialized⟩⟩) physical q done actualMode) :
+    ∃ next, source.ParamOutcome params values p next actualMode ∧
+      (actualMode = false → InstructionPoint source target base after next done) := by
+  cases actualMode with
+  | false =>
+    obtain ⟨ceiling, original, valid⟩ : ∃ ceiling original, source.WriteParams params values
+        p original false ceiling := by
+      cases mode with
+      | false => exact ⟨_, template, progress⟩
+      | true => exact ⟨_, progress.2.1.2.choose, progress.2.1.2.choose_spec⟩
+    obtain ⟨next, wrote, matched⟩ := ParamsRename.reflectNormal rename unique checked point read valid actual
+    exact ⟨next, wrote, fun _ => matched⟩
+  | true =>
+    have noSpace := fun fits => actual.2.2 ((ParamsRename.paramSpaceFits_iff rename checked point).mp fits)
+    have valid : source.ParamsValid params values p := by
+      cases mode with
+      | true => exact progress.2.1
+      | false =>
+        have checkpoint := (point.metadata.symm.sharedCheckpoint point.frame point.sharedRanges
+          point.sharedBytes).mpr actual.2.1.1
+        have physical : source.TransferCheckpoint p profile.memoryTarget.addressCeiling :=
+          checkpoint.atCeiling (Nat.min_le_left ..)
+        exact Memory.ParamsValid.at_bound layouts ⟨physical, template, progress⟩
+    exact ⟨p, valid.exhausted_of_no_space noSpace, nofun⟩
 
 /-- A rejected mixed transfer yields the same physical reservation failure
 after virtual parameters are erased. Validation is replayed at the common

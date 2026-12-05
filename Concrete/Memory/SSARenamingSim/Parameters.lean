@@ -153,6 +153,117 @@ theorem InstructionPoint.materializedParamOutcome {source target : Memory lang p
     exact ⟨targetNext, ⟨failure, ⟨ceiling ▸ checkpoint', hypothetical, ceiling ▸ successful⟩,
       fun can => noSpace (fit.mpr can)⟩, related⟩
 
+theorem begins_shape {memory : Memory lang profile} {q next : MemoryRegisters language profile} {root ceiling}
+    (started : memory.Begins q root next ceiling) :
+    next = {q with live := root :: q.live, bytes := next.bytes, materialized := next.materialized} := by
+  obtain ⟨_, ⟨_, rfl⟩ | ⟨_, _, _, ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩⟩ := started
+  all_goals rfl
+
+/-- Reflect the target's chosen allocation. The allocation is shared by the
+two witnesses even when several target addresses would have been available. -/
+theorem InstructionPoint.reflectMaterializedBegin {source target : Memory lang profile}
+    {base rho p q next root ceiling}
+    (point : InstructionPoint source target base rho p q)
+    (tracked : ∃ ty, source.rootType p.frame root = some ty ∧
+      source.classAt p.frame root = some .materialized)
+    (started : target.Begins q root next ceiling) :
+    ∃ before, source.Begins p root before ceiling ∧ InstructionPoint source target base rho before next := by
+  have atTarget : ∃ ty, source.rootType q.frame root = some ty ∧
+      source.classAt q.frame root = some .materialized := point.frame ▸ tracked
+  obtain ⟨before, began, matchActual⟩ := (point.backing root tracked).symm.begins point.metadata atTarget started
+  obtain ⟨replica, generated, matchReplica⟩ := point.afterMaterializedBegin tracked began
+  have bytes := matchReplica.sharedBytes.symm.trans matchActual.bytes.symm
+  have ranges := matchReplica.sharedRanges.symm.trans matchActual.materialized.symm
+  have same : replica = next := by
+    rw [begins_shape generated, begins_shape started, bytes, ranges]
+  exact ⟨before, began, same ▸ matchReplica⟩
+
+/-- Reflect the actual write, preserving the asymmetric register environment. -/
+theorem InstructionPoint.reflectMaterializedWrite {source target : Memory lang profile}
+    {base rho p q saved} {ty : language.operands.Ty} {place : Place _ ty} {value ceiling}
+    (point : InstructionPoint source target base rho p q)
+    (tracked : ∃ rootTy, source.rootType p.frame place.root = some rootTy ∧
+      source.classAt p.frame place.root = some .materialized)
+    (write : target.Writes q ⟨place, .materialized⟩ value saved ceiling) :
+    ∃ next, source.Writes p ⟨place, .materialized⟩ value next ceiling ∧
+      InstructionPoint source target base rho next saved := by
+  obtain ⟨next, wrote, _⟩ := (point.backing _ tracked).symm.writes point.metadata
+    (point.frame ▸ tracked) write
+  obtain ⟨replayed, actual, related⟩ := point.afterMaterializedWrite wrote
+  have same := Option.some.inj (actual.2.2.1.symm.trans write.2.2.1)
+  exact ⟨next, wrote, same ▸ related⟩
+
+private theorem reflectMaterializedParams {source target : Memory lang profile}
+    {base rho p q params values next mode ceiling}
+    (point : InstructionPoint source target base rho p q)
+    (tracked : trackedParameters source p.frame params)
+    (physical : physicalParameters (language := language) params)
+    (writes : target.WriteParams params values q next mode ceiling) :
+    ∃ sourceNext, source.WriteParams params values p sourceNext mode ceiling ∧
+      InstructionPoint source target base rho sourceNext next := by
+  induction writes generalizing p with
+  | nil => exact ⟨p, .nil p, point⟩
+  | @cons ty place rest value values state opened saved next exhausting ceiling started written tail ih =>
+    have placeClass := physical _ (.head _)
+    obtain ⟨logical, storage⟩ := place
+    change storage = .materialized at placeClass
+    subst storage
+    have trackedRoot := tracked _ (.head _)
+    have live := (point.backing logical.root trackedRoot).live
+    obtain ⟨sourceOpen, begins, atOpen⟩ :
+        ∃ sourceOpen, (if p.live.contains logical.root then sourceOpen = p
+          else source.Begins p logical.root sourceOpen ceiling) ∧
+          InstructionPoint source target base rho sourceOpen opened := by
+      by_cases h : state.live.contains logical.root = true
+      · have eq := (ite_eq_left h) ▸ started
+        subst opened
+        exact ⟨p, by rw [live, ite_eq_left h], point⟩
+      · have right := (ite_eq_right h) ▸ started
+        obtain ⟨sourceOpen, left, aligned⟩ := point.reflectMaterializedBegin trackedRoot right
+        exact ⟨sourceOpen, by rw [live, ite_eq_right h]; exact left, aligned⟩
+    have openedFrame := parameterOpenFrame begins
+    obtain ⟨sourceSaved, wrote, atSaved⟩ := atOpen.reflectMaterializedWrite
+      (openedFrame.symm ▸ trackedRoot) written
+    have savedFrame := (writesPoint wrote).2.2.1.trans openedFrame
+    obtain ⟨sourceNext, restWrites, done⟩ := ih atSaved
+      (fun param member => savedFrame.symm ▸ tracked param (.tail _ member))
+      (fun param member => physical param (.tail _ member))
+    exact ⟨sourceNext, .cons begins wrote restWrites, done⟩
+  | @exhausted ty place params value values state noSpace =>
+    have layouts := freshLayouts_params point tracked
+    have fit : source.ParamSpaceFits (⟨ty, place⟩ :: params) p ↔
+        target.ParamSpaceFits (⟨ty, place⟩ :: params) state := by
+      unfold Memory.ParamSpaceFits
+      rw [layouts, point.sharedBytes]
+    exact ⟨p, .exhausted (fun can => noSpace (fit.mp can)), point⟩
+
+/-- Match a physical parameter outcome at the target's actual allocations,
+including a refusal at the shared checkpoint. -/
+theorem InstructionPoint.reflectMaterializedParamOutcome {source target : Memory lang profile}
+    {base rho p q params values next mode}
+    (point : InstructionPoint source target base rho p q)
+    (tracked : trackedParameters source p.frame params)
+    (physical : physicalParameters (language := language) params)
+    (outcome : target.ParamOutcome params values q next mode) :
+    ∃ sourceNext, source.ParamOutcome params values p sourceNext mode ∧
+      InstructionPoint source target base rho sourceNext next := by
+  cases mode
+  · exact reflectMaterializedParams point tracked physical outcome
+  · obtain ⟨failed, ⟨checkpoint, validNext, valid⟩, noSpace⟩ := outcome
+    have layouts := freshLayouts_params point tracked
+    have ceiling : source.transferCeiling p (params.map fun param => param.2.logical.root) =
+        target.transferCeiling q (params.map fun param => param.2.logical.root) := by
+      unfold Memory.transferCeiling
+      rw [layouts]
+    have fit : source.ParamSpaceFits params p ↔ target.ParamSpaceFits params q := by
+      unfold Memory.ParamSpaceFits
+      rw [layouts, point.sharedBytes]
+    obtain ⟨sourceNext, failure, related⟩ := reflectMaterializedParams point tracked physical failed
+    obtain ⟨hypothetical, successful, _⟩ := reflectMaterializedParams point tracked physical valid
+    have checkpoint' := (point.metadata.symm.sharedCheckpoint point.frame point.sharedRanges point.sharedBytes).mpr checkpoint
+    exact ⟨sourceNext, ⟨failure, ⟨ceiling.symm ▸ checkpoint', hypothetical, ceiling.symm ▸ successful⟩,
+      fun can => noSpace (fit.mp can)⟩, related⟩
+
 open ReferenceSSA ReferenceSSA.Register _root_.Concrete.Memory.SSARenamingCheck
 
 /-- An environment binding names a declared virtual root of the indicated type. -/

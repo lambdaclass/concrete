@@ -961,6 +961,37 @@ theorem ParamsRename.transferTypes {slice : Slice} {before params args after des
   | virtual _ ih => exact ih
   | materialized _ ih => exact congrArg (_ :: ·) ih
 
+/-- A stored physical transfer, whether in edge glue or an entry prologue,
+uses the actual target write outcome at its checked instruction. -/
+theorem StoredLoadPrefix.reflectParameterTransfer {slice : Slice} {profile : Profile}
+    {source : EarlyMem slice profile} {ssa : EarlySSA slice profile}
+    {fn block start loads site before after params args dests operands values physical}
+    {p q read template done : MemoryRegisters (sliceLanguage slice) profile} {mode actualMode}
+    (stored : StoredLoadPrefix ssa fn block start loads (.synthetic site (.transfer dests operands)))
+    (frame : q.frame = fn) (label : q.block = block) (pc : q.instruction = start)
+    (rename : ParamsRename (slice := slice) before params args after dests operands)
+    (unique : VirtualParamDestinations params)
+    (checked : ∀ row ∈ params, PlaceChecked source p.frame row.2)
+    (layouts : source.LayoutsWF)
+    (point : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
+      (SSA.baseOf (language := sliceLanguage slice) ssa fn) before p read)
+    (projected : ParameterValues (ssa.regView (language := sliceLanguage slice)).metaView
+      (SSA.baseOf (language := sliceLanguage slice) ssa fn) read params args values physical)
+    (evaluated : (ssa.regView (language := sliceLanguage slice)).metaView.readOperands
+      (operands.map (BIR.operand (SSA.baseOf (language := sliceLanguage slice) ssa fn))) q =
+        some (physical, read))
+    (progress : source.ParamOutcome params values p template mode)
+    (tick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q done actualMode) :
+    ∃ next, source.ParamOutcome params values p next actualMode ∧
+      (actualMode = false → InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
+        (SSA.baseOf (language := sliceLanguage slice) ssa fn) after next done) := by
+  obtain ⟨actualValues, actualRead, saved, actualEval, _, outcome, rfl⟩ :=
+    (stored.atOperation frame label pc).mp tick
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluated.symm.trans actualEval))
+  obtain ⟨next, reflected, preserved⟩ :=
+    ParamsRename.reflectOutcome rename unique checked point projected layouts progress outcome
+  exact ⟨next, reflected, fun normal => (preserved normal).advanceTarget⟩
+
 theorem writtenParamClass {memory : Memory lang profile}
     {p next : MemoryRegisters language profile} {params values ceiling mode}
     (writes : memory.WriteParams params values p next mode ceiling) (normal : mode = false) :

@@ -2250,6 +2250,30 @@ private theorem materializedWrite_shape {memory : Memory lang profile}
       cases Option.some.inj eq
       exact ⟨owners, q.zeroValues, bytes, rfl, fun _ _ => rfl⟩
 
+/-- The bookkeeping fields that are independent of the backing chosen
+for a whole-virtual or materialized parameter write. -/
+theorem Writes.parameterBookkeeping {memory : Memory lang profile}
+    {p next : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {dst : MemoryPlace _ ty} {value ceiling}
+    (written : memory.Writes p dst value next ceiling)
+    (whole : dst.storage = .virtual → dst.logical.path = [])
+    (unaddressed : p.addressIds = []) :
+    next.addressIds = [] ∧ next.nextAddressId = p.nextAddressId ∧ next.ownership = p.ownership ∧
+      next.movedFields = p.movedFields.filter
+        (fun (owner, moved) => owner != dst.logical.root || !dst.logical.path.isPrefixOf moved) := by
+  obtain ⟨⟨root, path⟩, storage⟩ := dst
+  cases storage with
+  | virtual =>
+    have empty : path = [] := whole rfl
+    subst path
+    obtain ⟨owners, ready⟩ := VirtualRootReady.ofWrites written
+    have same := Option.some.inj ((ready.writes value).2.2.1.symm.trans written.2.2.1)
+    rw [← same]
+    exact ⟨unaddressed, rfl, Memory.markWritten_ownership_of_unaddressed (place := (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty)) (owners := owners) unaddressed, rfl⟩
+  | materialized =>
+    obtain ⟨_, _, _, rfl, _⟩ := materializedWrite_shape written
+    exact ⟨unaddressed, rfl, Memory.markWritten_ownership_of_unaddressed unaddressed, rfl⟩
+
 theorem virtualLoad_afterMaterializedWrite {memory : Memory lang profile}
     {q next : MemoryRegisters language profile} {ty readTy : language.operands.Ty}
     {place : Place _ ty} {root : PlaceId} {value ceiling}

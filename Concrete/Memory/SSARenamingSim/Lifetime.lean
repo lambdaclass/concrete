@@ -485,31 +485,6 @@ theorem CallStack.targetCleanup {source : Memory lang profile} {ssa : SSA lang p
     (VirtualCleanupReady.ofCoverage lookup coverage)
     (fun row member => (targetResident.active.physical row.1 row.2 member).1)
 
-private theorem begins_shape {memory : Memory lang profile} {q next : MemoryRegisters language profile} {root ceiling}
-    (started : memory.Begins q root next ceiling) :
-    next = {q with live := root :: q.live, bytes := next.bytes, materialized := next.materialized} := by
-  obtain ⟨_, ⟨_, rfl⟩ | ⟨_, _, _, ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩⟩ := started
-  all_goals rfl
-
-/-- Reflect the target's chosen allocation. The allocation is shared by the
-two witnesses even when several target addresses would have been available. -/
-theorem InstructionPoint.reflectMaterializedBegin {source target : Memory lang profile}
-    {base rho p q next root ceiling}
-    (point : InstructionPoint source target base rho p q)
-    (tracked : ∃ ty, source.rootType p.frame root = some ty ∧
-      source.classAt p.frame root = some .materialized)
-    (started : target.Begins q root next ceiling) :
-    ∃ before, source.Begins p root before ceiling ∧ InstructionPoint source target base rho before next := by
-  have atTarget : ∃ ty, source.rootType q.frame root = some ty ∧
-      source.classAt q.frame root = some .materialized := point.frame ▸ tracked
-  obtain ⟨before, began, matchActual⟩ := (point.backing root tracked).symm.begins point.metadata atTarget started
-  obtain ⟨replica, generated, matchReplica⟩ := point.afterMaterializedBegin tracked began
-  have bytes := matchReplica.sharedBytes.symm.trans matchActual.bytes.symm
-  have ranges := matchReplica.sharedRanges.symm.trans matchActual.materialized.symm
-  have same : replica = next := by
-    rw [begins_shape generated, begins_shape started, bytes, ranges]
-  exact ⟨before, began, same ▸ matchReplica⟩
-
 /-- Allocation feasibility is independent of which of the two related
 frames makes the request. -/
 theorem InstructionPoint.materializedBeginExhausted_iff {source target : Memory lang profile}
