@@ -235,7 +235,8 @@ theorem registeredPhysicalAssignmentCursor :
     let entry := (copyLoadInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
     ∃ program : Concrete.Memory.SSARenamingCheck.CheckedProgramRenaming copyLoadInput copyLoadOutput,
       ∀ p q loaded : MemoryRegisters L profile,
-        SegmentPoint copyLoadInput copyLoadOutput program p q →
+        SegmentPoint copyLoadInput copyLoadOutput program
+          (continuation := CheckedContinuation copyLoadInput copyLoadOutput program) p q →
         copyLoadInput.blockAt p = some entry →
         p.instruction = 3 →
         p.resourceExhausted = false →
@@ -245,7 +246,8 @@ theorem registeredPhysicalAssignmentCursor :
         (∃ next, view.StepOutcome loaded next false) ∧
         ∀ next exhausting, view.StepOutcome loaded next exhausting →
           exhausting = false ∧
-          SimStep (source.step copyLoadInput) (TransferCursor copyLoadInput copyLoadOutput program (continuation := fun _ _ _ _ _ _ => True))
+          SimStep (source.step copyLoadInput) (TransferCursor copyLoadInput copyLoadOutput program
+            (continuation := CheckedContinuation copyLoadInput copyLoadOutput program))
             (fun p _ => sourceSegmentRank copyLoadInput p) (fun _ q => targetBlockRank copyLoadOutput q)
             p loaded next := by
   obtain ⟨checked⟩ := buildSSA_renaming copyLoadBuilt
@@ -263,7 +265,8 @@ theorem registeredResidualOperandSchedule :
     let block := (residualInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
     ∃ program : Concrete.Memory.SSARenamingCheck.CheckedProgramRenaming residualInput residualOutput,
       ∀ p q : MemoryRegisters L profile,
-        SegmentPoint residualInput residualOutput program p q →
+        SegmentPoint residualInput residualOutput program
+          (continuation := CheckedContinuation residualInput residualOutput program) p q →
         residualInput.blockAt p = some block →
         p.instruction = 1 →
         p.resourceExhausted = false →

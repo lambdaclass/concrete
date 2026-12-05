@@ -12,7 +12,7 @@ variable {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringL
 a continuation from the same checked segment. -/
 structure CheckedAddSchedule (source : EarlyMem slice profile) (ssa : Register.EarlySSA slice profile)
     (program : SSARenamingCheck.CheckedProgramRenaming source ssa) (p q : MemoryRegisters (sliceLanguage slice) profile)
-    (continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice) := fun _ _ _ _ _ _ => True) where
+    (continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)) where
   count : Nat
   loaded : MemoryRegisters (sliceLanguage slice) profile
   plan : OperandSchedule (ssa.regView (language := sliceLanguage slice)) q loaded count

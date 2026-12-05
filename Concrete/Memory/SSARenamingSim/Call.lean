@@ -1239,10 +1239,11 @@ def restoredCaller {language : CoreLanguage} {profile : Profile}
 /-- A callee which returns immediately without a value restores the saved
 caller and performs the empty destination transfer. -/
 theorem StackedInstructionPoint.immediateVoidReturn {slice : Slice} {profile : Profile}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {callee calleeLocals calleeGraph witness sourceBlock before calleeEnv suffix targetBlock}
     {p q : MemoryRegisters (sliceLanguage slice) profile}
-    (point : StackedInstructionPoint source ssa before p q)
+    (point : StackedInstructionPoint source ssa (continuation := continuation) before p q)
     (function : AList.lookup ssa.functions callee = some (calleeLocals, calleeGraph))
     (found : calleeGraph.blocks.find? (·.id == targetBlock.id) = some targetBlock)
     (body : targetBlock.body = [])
@@ -1251,7 +1252,7 @@ theorem StackedInstructionPoint.immediateVoidReturn {slice : Slice} {profile : P
     let view := ssa.regView (language := sliceLanguage slice)
     source.Return none (enterCallee p callee sourceBlock none) (restoredCaller p) false ∧
     view.StepOutcome (enterCallee q callee targetBlock.id none) (restoredCaller q) false ∧
-    StackedInstructionPoint source ssa before (restoredCaller p) (restoredCaller q) := by
+    StackedInstructionPoint source ssa (continuation := continuation) before (restoredCaller p) (restoredCaller q) := by
   let view := ssa.regView (language := sliceLanguage slice)
   let entered := enterCallee q callee targetBlock.id none
   have returnEmpty : ∀ state : MemoryRegisters (sliceLanguage slice) profile,

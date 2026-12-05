@@ -454,7 +454,7 @@ theorem CheckedCallStack.resumeAfterCleanup
 structure StackedInstructionPoint (source : Memory lang profile) (ssa : SSA lang profile)
     (rho : Rho language.operands.Ty lang.literal)
     (p q : MemoryRegisters language profile)
-    (continuation : SavedContinuation language lang := fun _ _ _ _ _ _ => True) : Prop where
+    (continuation : SavedContinuation language lang) : Prop where
   active : InstructionPoint source (ssa.regView (language := language)).metaView
     (SSA.baseOf (language := language) ssa p.frame) rho p q
   coverage : LinearRegisterCoverage (ssa.regView (language := language)).metaView

@@ -131,7 +131,7 @@ structure SegmentPoint (source : ReferenceSSA.EarlyMem slice profile)
     (ssa : ReferenceSSA.Register.EarlySSA slice profile)
     (program : CheckedProgramRenaming source ssa)
     (p q : MemoryRegisters (sliceLanguage slice) profile)
-    (continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice) := fun _ _ _ _ _ _ => True) : Prop where
+    (continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)) : Prop where
   route : ∃ sourceBlock locals graph stored rho prelude suffix origins finalRho finalBlock consumed tail,
     source.blockAt p = some sourceBlock ∧ sourceBlock.id = p.block ∧
     AList.lookup ssa.functions p.frame = some (locals, graph) ∧

@@ -594,8 +594,8 @@ theorem wrongGuardContinuation :
       ⟨0⟩ ⟨2⟩ firstEdge wrongNext continuationRho :=
   alteredGuardForControl.continuation
 
-/-- Keep every field of the full relation, allowing independent operands
-in the source read derivation and the fetched target guard. -/
+/-- Compare the source reads and target guard independently. Freshness is
+left out of this comparison. -/
 def UnlinkedResidualAdd (lhs rhs : SSARead EarlyTy low.literal u8) : Prop :=
   residualInput.InstructionAt (atInst 0 1) wrongSource ∧
   ResidualAddOperands (slice := slice0) mainFn ⟨0⟩ 1 emptyRho emptyRho

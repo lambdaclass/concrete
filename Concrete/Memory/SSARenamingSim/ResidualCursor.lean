@@ -25,7 +25,7 @@ structure ResidualCursor
     (label : BlockId) (pc : Nat) (edge : CFGEdge (Register.TypedRead slice))
     (next : Register.EarlySSABlock slice) (param : SSAValue EarlyTy ((sliceLoweringLanguage slice).intTy t))
     (resume : Register.Env slice)
-    (continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice) := fun _ _ _ _ _ _ => True) : Prop where
+    (continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)) : Prop where
   rename : InstRenames.ResidualAdd source ssa p.frame p.block p.instruction before afterReads inst loads
     t dst sum flag lhs rhs ⟨p.frame, label, .instruction pc⟩ edge next param resume
   fetched : ∃ block, source.blockAt p = some block ∧ block.body[p.instruction]? = some inst
@@ -133,7 +133,7 @@ structure ResidualLoaded
     (label : BlockId) (pc : Nat) (edge : CFGEdge (Register.TypedRead slice))
     (next : Register.EarlySSABlock slice) (param : SSAValue EarlyTy ((sliceLoweringLanguage slice).intTy t))
     (resume : Register.Env slice)
-    (continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice) := fun _ _ _ _ _ _ => True) : Prop where
+    (continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)) : Prop where
   startPoint : ResidualCursor source ssa program (continuation := continuation) p start inst before afterReads loads t dst sum flag lhs rhs
     label pc edge next param resume
   frame : loaded.frame = p.frame

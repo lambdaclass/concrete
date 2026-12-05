@@ -82,6 +82,7 @@ private theorem parameterizedCallFixtureBuilt : buildSSA parameterizedCallFixtur
 
 theorem registeredStackedEntry :
     StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput
+        (continuation := fun _ _ _ _ _ _ => True)
       (CheckEnv.empty (slice := slice0)).rho
       (parameterizedCallFixture.entryState (language := sliceLanguage slice0))
       (parameterizedCallFixtureOutput.regView (language := sliceLanguage slice0)).entryState := by
@@ -97,8 +98,10 @@ theorem registeredStackedPointDoesNotImplyCleanup :
     let p := parameterizedCallFixture.entryState (language := L)
     let view := parameterizedCallFixtureOutput.regView (language := L)
     let q := view.entryState
-    StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput (CheckEnv.empty (slice := slice0)).rho p q ∧
-      ¬ StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput (CheckEnv.empty (slice := slice0)).rho p
+    StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput
+        (continuation := fun _ _ _ _ _ _ => True) (CheckEnv.empty (slice := slice0)).rho p q ∧
+      ¬ StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput
+        (continuation := fun _ _ _ _ _ _ => True) (CheckEnv.empty (slice := slice0)).rho p
         {q with live := [⟨10000⟩]} := by
   dsimp only
   refine ⟨registeredStackedEntry, ?_⟩
@@ -145,12 +148,14 @@ theorem registeredValueReturn :
     let view := parameterizedCallFixtureOutput.regView (language := L)
     ∃ before target start, ∀ (p q next : State) mode,
       q.frame = helper → q.block = target → q.instruction = start →
-      StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput before p q →
+      StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput
+        (continuation := fun _ _ _ _ _ _ => True) before p q →
       memSem.finite parameterizedCallFixture p →
       parameterizedCallFixture.Return (some ⟨u8, .copy (virtualByte 0)⟩) p next mode →
       ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
         view.StepOutcome final targetNext mode ∧
-        (mode = false → ∃ after, StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput after next targetNext) := by
+        (mode = false → ∃ after, StackedInstructionPoint parameterizedCallFixture parameterizedCallFixtureOutput
+        (continuation := fun _ _ _ _ _ _ => True) after next targetNext) := by
   obtain ⟨checked⟩ := buildSSA_renaming parameterizedCallFixtureBuilt
   let source := (parameterizedCallFixture.functions[1]'(by decide)).2.2
   let block := source.blocks[0]'(by decide)
@@ -203,10 +208,12 @@ of the retained callee block. -/
 theorem registeredImmediateVoidReturn :
     let view := voidCallOutput.regView (language := sliceLanguage slice0)
     ∃ head : SSABlock low, ∀ p q before,
-      StackedInstructionPoint voidCallFixture voidCallOutput before p q →
+      StackedInstructionPoint voidCallFixture voidCallOutput
+        (continuation := fun _ _ _ _ _ _ => True) before p q →
       voidCallFixture.Return none (enterCallee p helper ⟨0⟩ none) (restoredCaller p) false ∧
       view.StepOutcome (enterCallee q helper head.id none) (restoredCaller q) false ∧
-      StackedInstructionPoint voidCallFixture voidCallOutput before (restoredCaller p) (restoredCaller q) := by
+      StackedInstructionPoint voidCallFixture voidCallOutput
+        (continuation := fun _ _ _ _ _ _ => True) before (restoredCaller p) (restoredCaller q) := by
   obtain ⟨checked⟩ := buildSSA_renaming voidCallBuilt
   let sourceGraph := (voidCallFixture.functions[1]'(by decide)).2.2
   let sourceBlock := sourceGraph.blocks[0]'(by decide)
@@ -306,7 +313,8 @@ private theorem progressStuck :
 entry's source execution is stuck even though its renaming checks pass. -/
 theorem registeredStuckProgress (hasValue : Bool) :
     ∃ output, edge.run (progressFixture hasValue) = .ok output ∧
-      StackedInstructionPoint (progressFixture hasValue) output (CheckEnv.empty (slice := slice0)).rho
+      StackedInstructionPoint (progressFixture hasValue) output
+        (continuation := fun _ _ _ _ _ _ => True) (CheckEnv.empty (slice := slice0)).rho
         ((progressFixture hasValue).entryState (language := L))
         (output.regView (language := L)).entryState ∧
       (ProgramSafe memSem (progressFixture hasValue) ↔ hasValue = true) := by
@@ -355,12 +363,16 @@ the source-rank and terminator lemmas. -/
 theorem registeredEntryCursor :
     ∃ program : CheckedProgramRenaming (progressFixture true) (progressOutput true),
       SegmentPoint (progressFixture true) (progressOutput true) program
+        (continuation := CheckedContinuation (progressFixture true) (progressOutput true) program)
         ((progressFixture true).entryState (language := L)) progressHead := by
   letI := L.typeDecidableEq
   have handoff := (Concrete.Memory.checkHandoff_iff (language := L) (progressFixture true)).mp
     (by decide +kernel)
-  obtain ⟨program, next, tick, aligned, _⟩ := SegmentPoint.producerInitial (progressBuilt true) handoff progressOK
-  exact ⟨program, progressPrologueOnly tick ▸ aligned⟩
+  obtain ⟨checked⟩ := buildSSA_renaming (progressBuilt true)
+  obtain ⟨next, tick, aligned, _⟩ := SegmentPoint.initial
+    (continuation := CheckedContinuation (progressFixture true) (progressOutput true) checked.program)
+    handoff checked.static (checked.entry mainFn (by decide)) progressOK
+  exact ⟨checked.program, progressPrologueOnly (SSA.execution_step_iff.mpr tick) ▸ aligned⟩
 
 /-- The safe registered control takes one ranked target-only prologue
 step, then reflects the source's hosted result. -/
