@@ -28,7 +28,8 @@
 #      1-site and 3-site controls, and outside-manifest / symlink / traversal /
 #      non-con refusals).
 #
-# Run inside `nix develop` from the repository root (with LEAN_NUM_THREADS=2).
+# Run inside `nix develop` from the repository root (with LEAN_NUM_THREADS=2). CI runs it from
+# scripts/checks/compiler/tests.sh (job "Tests", every native leg), its only gate entry point.
 set -euo pipefail
 # shellcheck source=scripts/checks/lib/gate_env.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/gate_env.sh" || exit 2
@@ -109,10 +110,19 @@ dual_route_bounded 1800 lake build Concrete concrete lean-compiler-backend/lcb \
   exit 1
 }
 
-if ! dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake lean scripts/checks/compiler/runtime_premises.lean \
-    >"$DUAL_ROUTE_RUNTIME_PREMISES" || [ ! -s "$DUAL_ROUTE_RUNTIME_PREMISES" ]; then
-  cat "$DUAL_ROUTE_RUNTIME_PREMISES" >&2
-  echo "dual_route_harness: failed to capture a non-empty expected runtime receipt" >&2
+# The catalog projection writes the expected receipt to its own output file, so Lake's or Lean's
+# stdout never becomes receipt bytes.
+receipt_lean=scripts/checks/compiler/runtime_premises.lean
+rm -f -- "$DUAL_ROUTE_RUNTIME_PREMISES"
+if ! dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake lean "$receipt_lean" -- --run "$receipt_lean" \
+    "$DUAL_ROUTE_RUNTIME_PREMISES" >"$work/runtime-premises.log" 2>&1; then
+  cat "$work/runtime-premises.log" >&2
+  echo "dual_route_harness: writing the expected runtime receipt failed" >&2
+  exit 1
+fi
+if [ ! -s "$DUAL_ROUTE_RUNTIME_PREMISES" ]; then
+  cat "$work/runtime-premises.log" >&2
+  echo "dual_route_harness: the expected runtime receipt is missing or empty" >&2
   exit 1
 fi
 

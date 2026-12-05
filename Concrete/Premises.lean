@@ -491,6 +491,10 @@ def Premise.line (p : Premise) : String :=
   let use := p.imageUse.map (fun status => s!" [image receipt: {status}]")
   s!"premise {p.id} [{p.trust.name}] retired-by: {p.retiredBy} :: {p.statement} ({p.location}){use.getD ""}"
 
+/-- The bytes of `runtime-premises.txt`, the receipt a native build writes beside its images. -/
+def runtimeReceipt : String :=
+  "\n".intercalate (runtimePremises.map Premise.line) ++ "\n"
+
 /-- A production discharge entry must bind an actual registered reference and
 the correctness proof for the same profile. -/
 abbrev ImageDischarge := { profile : ImageTheorem.Profile // ImageTheorem.ProductionDischarge profile }

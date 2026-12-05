@@ -10,6 +10,8 @@
 #
 # Planted controls exercise typed observation mismatches, manifest inventory and exact byte
 # comparison. The two native runtime controls exercise divergence and invalid result words.
+# The dual-route harness (scripts/checks/compiler/dual_route_harness.sh) runs last; this gate is
+# its only CI entry point.
 # The emitter imports the narrow Concrete.Stages; every output it writes must equal the output of
 # the same emitter under `import Concrete` (the library root), row by row.
 set -euo pipefail
@@ -779,10 +781,17 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ]; then
     has_match -Fx 'language-rules version 0.1' <"$project_dir/$dest.log"
   }
   expected_receipt="$project_dir/runtime-premises.expected"
-  if ! bounded "$emit_secs" lake lean scripts/checks/compiler/runtime_premises.lean \
-      >"$expected_receipt" || [ ! -s "$expected_receipt" ]; then
-    cat "$expected_receipt" >&2
-    echo "FAIL capturing a non-empty expected runtime receipt" >&2
+  # The catalog projection writes the receipt to its own output file, never through stdout.
+  receipt_lean=scripts/checks/compiler/runtime_premises.lean
+  if ! bounded "$emit_secs" lake lean "$receipt_lean" -- --run "$receipt_lean" "$expected_receipt" \
+      >"$project_dir/runtime-premises.log" 2>&1; then
+    cat "$project_dir/runtime-premises.log" >&2
+    echo "FAIL writing the expected runtime receipt" >&2
+    exit 1
+  fi
+  if [ ! -s "$expected_receipt" ]; then
+    cat "$project_dir/runtime-premises.log" >&2
+    echo "FAIL the expected runtime receipt is missing or empty" >&2
     exit 1
   fi
   check_runtime_receipt() {
@@ -1317,6 +1326,19 @@ for unavailable in runner-failed unsupported-profile; do
     echo "ok   judge rejects $unavailable even when the expected status matches"
   fi
 done
+
+# The dual-route native process-run harness (checked and unchecked routes, LLVM and LCB, bound
+# builds, pinned replay, runtime receipts and their controls) runs on every native leg against the
+# selected manifest. Manifest control runs (CONCRETE_TEST_MANIFEST_SKIP_CONTROLS=1) skip it: the
+# harness carries its own manifest controls.
+if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
+  if CONCRETE_TEST_MANIFEST="$test_manifest" bash scripts/checks/compiler/dual_route_harness.sh; then
+    echo "ok   dual-route harness"
+  else
+    echo "FAIL dual-route harness"
+    fail=1
+  fi
+fi
 
 [ "$examples" -gt 0 ] || { echo "tests: no examples ran" >&2; exit 1; }
 echo "tests: $examples examples, $count backend runs (controls included)"

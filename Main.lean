@@ -40,8 +40,7 @@ private def outputTransaction (lib : System.FilePath) (operation : String) (args
 private def buildNative (lib dir : System.FilePath) (backend : Option String)
     (lcb : String) (inputs : Array (String × String)) (artifacts : Array String)
     (version : ConcreteSpec.Project.LanguageRulesVersion) : ExceptT Refusal IO Unit := do
-  let receipt := "\n".intercalate (Premises.runtimePremises.map Premises.Premise.line) ++ "\n"
-  let inputs := inputs.push ("runtime-premises.txt", receipt)
+  let inputs := inputs.push ("runtime-premises.txt", Premises.runtimeReceipt)
   let names := inputs.map Prod.fst ++ artifacts
   let path ← outputTransaction lib "prepare build outputs" (#["prepare", dir.toString] ++ names)
   let staging := System.FilePath.mk (path.dropEnd 1 |>.toString)
@@ -62,7 +61,7 @@ private def buildNative (lib dir : System.FilePath) (backend : Option String)
       unless text.toUTF8 == retained do
         throw (.toolFailure s!"staged link input changed during native build: {name}")
     let verified ← toolIO "verify native build"
-      (IO.Process.output { cmd := "bash", args := #[helper, "verify"] ++ args } (some receipt))
+      (IO.Process.output { cmd := "bash", args := #[helper, "verify"] ++ args } (some Premises.runtimeReceipt))
     if verified.exitCode != 0 then
       let detail := (verified.stdout ++ verified.stderr).trimAscii.toString
       throw (.toolFailure s!"native replay exited with status {verified.exitCode}: {detail}")
