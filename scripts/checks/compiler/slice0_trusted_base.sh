@@ -129,7 +129,8 @@ new_repo() { # new_repo NAME: an empty scratch checkout
   git -C "$work/ctl/repo-$1" -c init.defaultBranch=main init -q
 }
 put() { # put NAME PATH LINE...: write PATH in NAME's checkout with the given lines and track it
-  local dir="$work/ctl/repo-$1" path=$2
+  local dir="$work/ctl/repo-$1"
+  local path=$2
   shift 2
   mkdir -p "$(dirname "$dir/$path")"
   printf '%s\n' "$@" >"$dir/$path"
