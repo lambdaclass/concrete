@@ -1,3 +1,4 @@
+import Concrete.Memory.Refinement
 import Concrete.Memory.SSARenamingResidual
 import Concrete.Memory.SSARenamingSim.Parameters
 
@@ -250,6 +251,110 @@ private theorem releasedIdentity {memory : Memory lang profile}
       have tail := ih (show AList.erase _ _ = [] by rw [unaddressed]; rfl)
       simpa only [unaddressed, AList.lookup] using tail
 
+private theorem declared_of_layout
+    {source : Memory lang profile} {fn root layout}
+    (handoff : source.HandoffWF (language := language))
+    (found : source.layoutAt fn root = some layout) :
+    ∃ ty, source.rootType fn root = some ty ∧ source.classAt fn root = some .materialized := by
+  obtain ⟨slots, table, slot⟩ := Option.bind_eq_some_iff.mp found
+  obtain ⟨locals, graph, ty, classes, function, localType, storage, classified, _⟩ :=
+    handoff.layoutsMatch.2 fn slots root layout (AList.lookup_mem table) (AList.lookup_mem slot)
+  have functionAt := AList.lookup_of_mem handoff.tablesWF.1 function
+  have localUnique := (handoff.tablesWF.2.2.2.2.2.2 fn locals graph function).1
+  refine ⟨ty, ?_, ?_⟩
+  · simp only [Memory.rootType, functionAt, bind, Option.bind]
+    exact AList.lookup_of_mem localUnique localType
+  · simp only [Memory.classAt, storage, bind, Option.bind]
+    exact classified
+
+private theorem InstructionBacking.frameResident
+    {source target : Memory lang profile} {p q : MemoryRegisters language profile} {heap}
+    (point : InstructionBacking source target p q)
+    (handoff : source.HandoffWF (language := language))
+    (resident : FrameResident source p.toMemoryFrame heap) :
+    FrameResident target q.toMemoryFrame heap := by
+  refine ⟨point.targetLiveUnique, point.sharedRanges ▸ resident.matNodup, ?_, ?_, ?_⟩
+  · intro root range member
+    have sourceMember : (root, range) ∈ p.materialized := point.sharedRanges.symm ▸ member
+    obtain ⟨_, _, _, found, _⟩ :=
+      (resident_iff (language := language)).mp (resident.resident root range sourceMember)
+    have tracked := declared_of_layout handoff found
+    have live := resident.matSubLive root range sourceMember
+    exact List.contains_iff_mem.mp
+      ((point.backing root tracked).live.symm.trans (List.contains_iff_mem.mpr live))
+  · intro root range member
+    have sourceMember : (root, range) ∈ p.materialized := point.sharedRanges.symm ▸ member
+    have stored := resident.resident root range sourceMember
+    unfold Memory.resident at stored ⊢
+    have layoutEq : target.layoutAt q.frame root = source.layoutAt p.frame root := by
+      rw [← point.frame, point.metadata.layoutAt p.frame root]
+    rw [show q.toMemoryFrame.frame = q.frame from rfl, layoutEq]
+    exact stored
+  · intro root range member
+    have sourceMember : (root, range) ∈ p.materialized := point.sharedRanges.symm ▸ member
+    obtain ⟨_, _, _, found, _⟩ :=
+      (resident_iff (language := language)).mp (resident.resident root range sourceMember)
+    have tracked := declared_of_layout handoff found
+    exact ⟨point.frame ▸ (point.metadata.classes _ _ tracked).trans tracked.choose_spec.2,
+      (resident.physical root range sourceMember).2⟩
+
+private theorem CallStack.frameResidents
+    {source : Memory lang profile} {ssa : SSA lang profile} {callers targets heap}
+    (stack : CallStack (language := language) source ssa callers targets)
+    (handoff : source.HandoffWF (language := language))
+    (resident : ∀ c ∈ callers, FrameResident source c.caller heap) :
+    (∀ c ∈ targets, FrameResident ssa.regView.metaView c.caller heap) ∧
+      targets.flatMap (fun c => residentFrameProvIds c.caller) =
+        callers.flatMap (fun c => residentFrameProvIds c.caller) := by
+  induction stack with
+  | nil => exact ⟨nofun, rfl⟩
+  | push point _ _ _ _ ih =>
+    obtain ⟨tail, same⟩ := ih (fun c member => resident c (.tail _ member))
+    refine ⟨?_, ?_⟩
+    · intro c member
+      rcases List.mem_cons.mp member with rfl | later
+      · exact point.toInstructionBacking.frameResident handoff (resident _ (.head _))
+      · exact tail c later
+    · simp only [List.flatMap_cons, same]
+      unfold residentFrameProvIds
+      rw [point.sharedRanges]
+
+theorem CallStack.residentHandles
+    {source : Memory lang profile} {ssa : SSA lang profile} {p q : MemoryRegisters language profile}
+    (stack : CallStack (language := language) source ssa p.callers q.callers)
+    (point : InstructionBacking source ssa.regView.metaView p q)
+    (handoff : source.HandoffWF (language := language))
+    (resident : ResidentHandles source p) :
+    ResidentHandles ssa.regView.metaView q := by
+  obtain ⟨callers, same⟩ := stack.frameResidents handoff resident.callers
+  refine ⟨point.sharedBytes ▸ resident.bytesWF,
+    point.sharedBytes ▸ point.frameResident handoff resident.active,
+    fun c member => point.sharedBytes ▸ callers c member, ?_⟩
+  unfold residentStateProvIds
+  rw [same]
+  change (List.filterMap _ q.materialized ++ _).Nodup
+  rw [← point.sharedRanges]
+  exact resident.provsNodup
+
+/-- Related frames retire the same physical allocations after reading the
+return operand, even when their live virtual roots differ. -/
+theorem CallStack.releasedBytes
+    {source : Memory lang profile} {ssa : SSA lang profile} {p q endedP endedQ}
+    (stack : CallStack (language := language) source ssa p.callers q.callers)
+    (point : InstructionBacking source ssa.regView.metaView p q)
+    (handoff : source.HandoffWF (language := language))
+    (resident : ResidentHandles source p)
+    (releaseP : source.EndLocals p.live p endedP)
+    (releaseQ : ssa.regView.metaView.EndLocals q.live q endedQ) :
+    endedP.bytes = endedQ.bytes := by
+  have targetResident := stack.residentHandles point handoff resident
+  rw [endLocals_releasedBytes resident resident.active.matSubLive releaseP,
+    endLocals_releasedBytes targetResident targetResident.active.matSubLive releaseQ]
+  unfold residentFrameProvIds
+  change frameReleasedBytes p.bytes (List.filterMap _ p.materialized) =
+    frameReleasedBytes q.bytes (List.filterMap _ q.materialized)
+  rw [point.sharedBytes, point.sharedRanges]
+
 /-- Restore the saved caller after the two actual callee cleanups.
 The activation relation gives the shared ownership and address supply
 that these unaddressed cleanups preserve. -/
@@ -260,7 +365,10 @@ theorem CallStack.resumeAfterCleanup
     (point : InstructionBacking source (ssa.regView (language := language)).metaView p q)
     (releaseP : source.EndLocals p.live p endedP)
     (releaseQ : (ssa.regView (language := language)).metaView.EndLocals q.live q endedQ)
-    (bytes : endedP.bytes = endedQ.bytes) :
+    (handoff : source.HandoffWF (language := language))
+    (resident : ResidentHandles source p)
+    (sourceStack : p.callers = caller :: rest)
+    (targetStack : q.callers = targetCaller :: targetRest) :
     let base := SSA.baseOf (language := language) ssa caller.caller.frame
     ∃ before after dest, CallDestRenames (language := language) before caller.destination dest after ∧
       targetCaller.destination = dest.map (fun d => ⟨d.1, decodeDest base d.2⟩) ∧
@@ -270,6 +378,9 @@ theorem CallStack.resumeAfterCleanup
         (Memory.ReturnAt.resume targetCaller targetRest endedQ) ∧
       RhoDeclared (language := language) source caller.caller.frame before ∧
       CallStack source ssa rest targetRest := by
+  have activeStack : CallStack source ssa p.callers q.callers :=
+    sourceStack.symm ▸ targetStack.symm ▸ stack
+  have bytes := activeStack.releasedBytes point handoff resident releaseP releaseQ
   obtain ⟨_, ownsP, supplyP⟩ := releasedIdentity releaseP point.sourceUnaddressed.1
   obtain ⟨_, ownsQ, supplyQ⟩ := releasedIdentity releaseQ point.targetUnaddressed.1
   exact stack.resume bytes (ownsP.trans (point.sharedIdentity.1.trans ownsQ.symm))

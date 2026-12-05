@@ -28,17 +28,19 @@ import ConcreteSpec.Proofs.Scalar
 -- Supply the running flag and rank when composing the simulation.
 -- TermRenames.branchHosted replays the checked test, selects the receiving
 -- edge, and uses the checked glue interval for both parameter outcomes.
--- StoredLoadInterval.readTermOperand is also the value-return read replay.
--- StoredLoadInterval.runOperands and StoredLoadInterval.consumeOperands.
--- Use registerBranch_of_reads for the selected receiving transfer and
--- reuse the glue argument and parameter replay for the selected arm.
--- StoredLoadInterval.runOperands constructs OperandLoadRun for fetched operations
--- and terminator operand intervals. Replay target operand consumption before
--- writes or control transfer. For CallStack.resumeAfterCleanup, derive
--- `endedP.bytes = endedQ.bytes` from the actual
--- `source.EndLocals ps.live ps endedP` and
--- `view.metaView.EndLocals qs.live qs endedQ` at the related post-read
--- states. The helper derives the ownership and address-supply equalities.
+-- StoredLoadInterval.readTermOperand also replays a value-return read.
+-- At the actual post-read states ps and qs, transport
+-- reachable_residentHandles with ResidentHandles.afterReadValue.
+-- CallStack.resumeAfterCleanup derives the store and ownership equalities
+-- from the two releases and restores the saved continuation.
+-- The return case must establish `∃ endedQ, view.metaView.EndLocals qs.live qs endedQ`
+-- for CallStack.resumeAfterCleanup. In particular, Memory.canEnd_iff at
+-- each EndLocals.cons needs `∃ ty, view.metaView.rootType qs.frame root = some ty`
+-- for every `root ∈ qs.live`. StackedInstructionPoint alone permits an
+-- undeclared live target root, as registeredStackedPointDoesNotImplyCleanup
+-- shows using the registered call fixture. Carry a reached target live-root
+-- invariant in the ranked simulation and transport it through the operand
+-- loads and read before constructing the cleanup.
 -- Use buildSSA_renaming, from checkRenaming_sound, for CheckedProgramRenaming,
 -- EntryRenames and StaticFacts. Combine buildSSA_simStatic with the source
 -- handoff in the ports of ProgRel.liftStep and ssaRenaming_refines.

@@ -4173,6 +4173,7 @@ Concrete.Memory.FrameAligned.unique_pc	Quot.sound propext
 Concrete.Memory.FrameResident.liveNodup	Quot.sound propext
 Concrete.Memory.FrameResident.matNodup	Quot.sound propext
 Concrete.Memory.FrameResident.matSubLive	Quot.sound propext
+Concrete.Memory.FrameResident.physical	Quot.sound propext
 Concrete.Memory.FrameResident.resident	Quot.sound propext
 Concrete.Memory.GraphFailure.layout.inj	
 Concrete.Memory.GraphFailure.layout.injEq	propext
@@ -4354,6 +4355,7 @@ Concrete.Memory.Related.effects	Quot.sound propext
 Concrete.Memory.Related.representation	Quot.sound propext
 Concrete.Memory.Related.suspended	Quot.sound propext
 Concrete.Memory.ResidentHandles.active	Quot.sound propext
+Concrete.Memory.ResidentHandles.afterReadValue	Quot.sound propext
 Concrete.Memory.ResidentHandles.branch_arrive	Quot.sound propext
 Concrete.Memory.ResidentHandles.bytesWF	Quot.sound propext
 Concrete.Memory.ResidentHandles.call_arrive	Quot.sound propext
@@ -4376,8 +4378,10 @@ Concrete.Memory.SSARenaming.BindingsRename.fields	propext
 Concrete.Memory.SSARenaming.BindingsRename.parameters	propext
 Concrete.Memory.SSARenaming.BindingsRename.values	Quot.sound propext
 Concrete.Memory.SSARenaming.CallStack.brecOn	Quot.sound propext
+Concrete.Memory.SSARenaming.CallStack.releasedBytes	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenaming.CallStack.residentHandles	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.CallStack.resume	Quot.sound propext
-Concrete.Memory.SSARenaming.CallStack.resumeAfterCleanup	Quot.sound propext
+Concrete.Memory.SSARenaming.CallStack.resumeAfterCleanup	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.CopyArgumentValues.brecOn	Quot.sound propext
 Concrete.Memory.SSARenaming.DestRenames.existingState_of_sourceWrite	Quot.sound propext
 Concrete.Memory.SSARenaming.DestRenames.virtualParts	propext
@@ -5123,12 +5127,15 @@ Concrete.Memory.definitionRoot._sparseCasesOn_1.else_eq	propext
 Concrete.Memory.definitionRoot.eq_1	propext
 Concrete.Memory.definitionRoot.eq_2	propext
 Concrete.Memory.definitionRoot.eq_3	propext
+Concrete.Memory.endLocals_releasedBytes	Classical.choice Quot.sound propext
+Concrete.Memory.endLocals_releasedBytes._proof_1_5	Quot.sound propext
 Concrete.Memory.entryLifetime_on_path	Quot.sound propext	+1 simp auxiliaries
 Concrete.Memory.escapes.eq_1	Quot.sound propext
 Concrete.Memory.escapes_iff	Quot.sound propext	+2 simp auxiliaries
 Concrete.Memory.findBlock_of_mem	Quot.sound propext
 Concrete.Memory.finite_invariant	
 Concrete.Memory.finite_next	
+Concrete.Memory.frameReleasedBytes.eq_1	propext
 Concrete.Memory.hasAmbiguousJoin.eq_1	propext
 Concrete.Memory.logicalView_origins	Quot.sound propext
 Concrete.Memory.lower.eq_1	Quot.sound propext
@@ -9059,14 +9066,19 @@ _private.Concrete.Memory.Refinement.0.Concrete.Memory.decExistsMem._proof_2
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.decExistsMem._proof_3	
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.decExistsMem._proof_4	propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.endLocals_clears_materialized	Quot.sound propext
+_private.Concrete.Memory.Refinement.0.Concrete.Memory.erase_materialized_provs	Quot.sound propext	+2 simp auxiliaries
+_private.Concrete.Memory.Refinement.0.Concrete.Memory.erase_materialized_provs_of_absent	Quot.sound propext	+1 simp auxiliaries
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.erase_mem_iff_nodup	propext	+1 simp auxiliaries
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.filterMap_sublist	
+_private.Concrete.Memory.Refinement.0.Concrete.Memory.frameReleasedBytes_eq	Quot.sound propext
+_private.Concrete.Memory.Refinement.0.Concrete.Memory.frameReleasedBytes_free	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.frameResident_heap_congr	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.frameResident_id_lt_next	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.frameResident_of_same_fields	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.load_after_begin	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.mem_residentFrameProvIds	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.not_mem_filterMap_erase_of_nodup	Quot.sound propext
+_private.Concrete.Memory.Refinement.0.Concrete.Memory.releasedBlocks_modify	Quot.sound propext	+1 simp auxiliaries
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.residentHandles_id_lt_next	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.residentHandles_of_begins	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.residentHandles_of_endLocals	Quot.sound propext
@@ -9074,7 +9086,6 @@ _private.Concrete.Memory.Refinement.0.Concrete.Memory.residentHandles_of_ends	Qu
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.residentHandles_of_prepareAddresses	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.residentHandles_of_readArgs	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.residentHandles_of_readOperands	Quot.sound propext
-_private.Concrete.Memory.Refinement.0.Concrete.Memory.residentHandles_of_readValue	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.residentHandles_of_same_layout	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.residentHandles_of_stepOutcome	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.residentHandles_of_writeParams	Quot.sound propext
@@ -9084,6 +9095,8 @@ _private.Concrete.Memory.Refinement.0.Concrete.Memory.store_preserves_live_block
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.target_null_eq_zero	
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.trace_at_result	Quot.sound propext
 _private.Concrete.Memory.Refinement.0.Concrete.Memory.trace_on_run	Quot.sound propext
+_private.Concrete.Memory.Refinement.0.ConcreteSpec.Core.Mem.Memory.free.match_1.eq_1	
+_private.Concrete.Memory.Refinement.0.ConcreteSpec.Core.Mem.Memory.free.match_1.eq_2	
 _private.Concrete.Memory.Refinement.0.List.filterMap.match_1.eq_1	
 _private.Concrete.Memory.Refinement.0.List.filterMap.match_1.eq_2	
 _private.Concrete.Memory.Refinement.0.Option.bind.match_1.eq_1	
@@ -9515,6 +9528,9 @@ _private.Concrete.Memory.SSARenamingSim.EdgeParameters.0.Concrete.Memory.SSARena
 _private.Concrete.Memory.SSARenamingSim.EdgeParameters.0.Concrete.Memory.SSARenaming.operandValue_afterCopy	Classical.choice Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.EdgeParameters.0.Concrete.Memory.SSARenaming.registerLoad_type	Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.EdgeParameters.0.Concrete.Memory.SSARenaming.virtualParam_tail	Quot.sound propext
+_private.Concrete.Memory.SSARenamingSim.Frames.0.Concrete.Memory.SSARenaming.CallStack.frameResidents	Classical.choice Quot.sound propext
+_private.Concrete.Memory.SSARenamingSim.Frames.0.Concrete.Memory.SSARenaming.InstructionBacking.frameResident	Classical.choice Quot.sound propext
+_private.Concrete.Memory.SSARenamingSim.Frames.0.Concrete.Memory.SSARenaming.declared_of_layout	Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.Frames.0.Concrete.Memory.SSARenaming.locatedOutcome_running	Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.Frames.0.Concrete.Memory.SSARenaming.prepareAddresses_running	propext
 _private.Concrete.Memory.SSARenamingSim.Frames.0.Concrete.Memory.SSARenaming.releasedIdentity	Quot.sound propext
