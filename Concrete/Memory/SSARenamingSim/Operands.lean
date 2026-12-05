@@ -587,4 +587,62 @@ theorem StoredLoadInterval.consumeOperands {slice : Slice} {profile : Profile}
   obtain ⟨targetRead, replay, consumed⟩ := related.consumeOrdered available ordered names
   exact ⟨values, sourceRead, targetRead, evaluated, replay, consumed⟩
 
+/-- Replay one checked terminator operand through its stored load interval,
+then consume the decoded register read at the actual terminator cursor. -/
+theorem StoredLoadInterval.readTermOperand {slice : Slice} {profile : Profile}
+    {source : ReferenceSSA.EarlyMem slice profile}
+    {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block stop loads before after site ty}
+    {read : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ty} {operand}
+    {p q ps : MemoryRegisters (sliceLanguage slice) profile} {value}
+    (stored : StoredLoadInterval ssa fn block stop loads)
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (rename : ReadRenames (language := sliceLanguage slice) site before read loads operand after)
+    (checked : SSARenamingCheck.ReadChecked source fn read)
+    (declared : RhoDeclared source fn before)
+    (fresh : Env.AvoidsDefs before loads)
+    (frame : q.frame = fn) (atBlock : q.block = block)
+    (pc : q.instruction = stop - loads.length)
+    (point : InstructionPoint source ssa.regView.metaView (SSA.baseOf ssa fn) before p q)
+    (coverage : LinearRegisterCoverage ssa.regView.metaView (SSA.baseOf ssa fn) q)
+    (evaluated : source.readValue p read = some (value, ps)) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    ∃ final tested, Steps (fun a b => view.StepOutcome a b false) q final ∧
+      final.frame = fn ∧ final.block = block ∧ final.instruction = stop ∧
+      view.metaView.readValue final (BIR.registerRead base operand) = some (value, tested) ∧
+      InstructionPoint source view.metaView base after ps tested ∧
+      LinearRegisterCoverage view.metaView base tested ∧ RhoDeclared source fn after := by
+  dsimp only
+  let renamed : OperandsRename (language := sliceLanguage slice) (fun _ => site) 0 before
+      [⟨ty, read⟩] loads [⟨ty, operand⟩] after :=
+    (List.append_nil loads) ▸ OperandsRename.cons rename .nil
+  have reads : source.readOperands [⟨ty, read⟩] p = some ([value], ps) := by
+    change (source.readValue p read >>= _) = _
+    rw [evaluated]
+    rfl
+  have checkReads : ∀ arg ∈ [Sigma.mk ty read], SSARenamingCheck.ReadChecked source fn arg.2 := by
+    intro arg member
+    cases List.mem_singleton.mp member
+    exact checked
+  have fresh' : Env.AvoidsDefs before (loads ++ []) := by
+    exact (List.append_nil loads).symm ▸ fresh
+  obtain ⟨final, steps, _, run, initializes⟩ := stored.runOperands formed renamed frame atBlock
+    pc point fresh' checkReads coverage reads
+  obtain ⟨_, _, _, _, finalFrame, finalBlock, finalPC, backing, _⟩ :=
+    stored.simulateLoadPrefix formed point.toInstructionBacking run
+  obtain ⟨_, _, tested, sourceRead, replay, consumed⟩ :=
+    stored.consumeOperands formed renamed point handoff declared fresh' run
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (reads.symm.trans sourceRead))
+  have vacant := stored.coverageAfterOperands formed renamed frame finalFrame
+    backing.targetUnique coverage initializes replay
+  change (ssa.regView.metaView.readValue final (BIR.registerRead (SSA.baseOf ssa fn) operand) >>=
+    fun (v, state) => some ([v], state)) = some ([value], tested) at replay
+  obtain ⟨⟨loaded, state⟩, ran, outcome⟩ := Option.bind_eq_some_iff.mp replay
+  simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, and_true] at outcome
+  obtain ⟨rfl, rfl⟩ := outcome
+  exact ⟨final, _, steps, finalFrame, finalBlock, finalPC, ran, consumed, vacant,
+    fun root ty operand bound => declared root ty operand (rename.lookupBefore bound)⟩
+
 end Concrete.Memory.SSARenaming

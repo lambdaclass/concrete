@@ -1064,7 +1064,7 @@ theorem registeredResidualReturnInterval :
     | some value =>
       obtain ⟨ty, operand⟩ := value
       rw [exit] at term
-      obtain ⟨same, after, _, renamed⟩ := term
+      obtain ⟨same, after, _, _, renamed⟩ := term
       obtain ⟨reg, emitted, _, _⟩ := ReadRenames.materializedLoad (mode := .copy) renamed
       exact ⟨target, reg, emitted ▸ interval⟩
   | branch _ _ _ | jump _ | trap _ _ | invalid =>

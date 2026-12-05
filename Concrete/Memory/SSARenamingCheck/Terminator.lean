@@ -177,6 +177,13 @@ private def checkEdge (memory : EarlyMem slice profile) (site : Occurrence) (gra
       uniqueGlue.down, uniqueHead.down, head.entry, captured.property, rfl⟩⟩⟩
   | _ => reject ⟨``EdgeRenames, 1⟩ site
 
+private def checkTermFresh (site : Occurrence) (env : CheckEnv slice) :
+    (suffix : Body slice) → CheckM (PLift (Env.AvoidsDefs env.rho suffix))
+  | [] => pure ⟨by intro _ _ _ _ _ impossible; cases impossible⟩
+  | op :: rest => do
+    let checked ← checkFresh site env [] (op :: rest)
+    return ⟨checked.property.2⟩
+
 private def checkEnding (memory : EarlyMem slice profile) (site : Occurrence) (source : BlockId)
     (graph : EarlySSAGraph slice) (witness : CheckWitness slice) (env : CheckEnv slice)
     (suffix : Body slice) :
@@ -189,6 +196,7 @@ private def checkEnding (memory : EarlyMem slice profile) (site : Occurrence) (s
       (fun i => .jumpArg site.fn source src.target i) env src dst
     return ⟨⟨empty.down, edge.down⟩⟩
   | .branch read yes no, .branch test yes' no' => do
+    let fresh ← checkTermFresh site env suffix
     let cond ← checkRead memory site (.branchCond site.fn source) env read suffix
     let empty ← require ⟨``TermRenames, 1⟩ site (cond.remaining = [])
     let same ← require ⟨``TermRenames, 2⟩ site (cond.value = test)
@@ -196,17 +204,18 @@ private def checkEnding (memory : EarlyMem slice profile) (site : Occurrence) (s
       (fun i => .branchYesArg site.fn source yes.target i) cond.envAfter yes yes'
     let onFalse ← checkEdge memory site graph witness (.branchNo site.fn source no.target)
       (fun i => .branchNoArg site.fn source no.target i) cond.envAfter no no'
-    return ⟨⟨cond.envAfter.rho, cond.static, by
+    return ⟨⟨cond.envAfter.rho, fresh.down, cond.static, by
       have body := cond.consumed
       rw [empty.down, List.append_nil] at body
       simpa only [← body, same.down] using cond.renamed, onTrue.down, onFalse.down⟩⟩
   | .ret none, .ret none => require ⟨``TermRenames, 1⟩ site (suffix = [])
   | .ret (some ⟨ty, read⟩), .ret (some ⟨actual, value⟩) => do
+    let fresh ← checkTermFresh site env suffix
     let checked ← checkRead memory site (.returnVal site.fn source) env read suffix
     let empty ← require ⟨``TermRenames, 1⟩ site (checked.remaining = [])
     let type ← require ⟨``TermRenames, 2⟩ site (actual = ty)
     let same ← require ⟨``TermRenames, 2⟩ site (checked.value = (type.down ▸ value))
-    return ⟨⟨type.down, checked.envAfter.rho, checked.static, by
+    return ⟨⟨type.down, checked.envAfter.rho, fresh.down, checked.static, by
       have ht := type.down
       subst actual
       have body := checked.consumed

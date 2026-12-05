@@ -26,9 +26,9 @@ import ConcreteSpec.Proofs.Scalar
 -- its retained head or physical refusal. The hosted path lemmas
 -- normalOutcomes_hosted and exhaustedInterval_hosted commit these steps.
 -- Supply the running flag and rank when composing the simulation.
--- For a conditional edge, EdgeRenames.branchCaptureLoads supplies the
--- post-test source loads. Replay the checked test first. The test interval
--- needs `Env.AvoidsDefs before suffix` from the checked segment exit for
+-- TermRenames.branchHosted replays the checked test, selects the receiving
+-- edge, and uses the checked glue interval for both parameter outcomes.
+-- StoredLoadInterval.readTermOperand is also the value-return read replay.
 -- StoredLoadInterval.runOperands and StoredLoadInterval.consumeOperands.
 -- Use registerBranch_of_reads for the selected receiving transfer and
 -- reuse the glue argument and parameter replay for the selected arm.

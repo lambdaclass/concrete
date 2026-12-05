@@ -341,6 +341,7 @@ def TermRenames (memory : EarlyMem slice profile) (fn : FnId) (source : BlockId)
         (fun index => .jumpArg fn source src.target index) before src dst
   | .branch read yes no, .branch test yes' no' =>
       ∃ after,
+        Env.AvoidsDefs before suffix ∧
         ReadChecked memory fn read ∧
         ReadRenames (language := sliceLanguage slice) (.branchCond fn source) before read suffix test after ∧
         EdgeRenames memory fn graph witness (.branchYes fn source yes.target)
@@ -350,6 +351,7 @@ def TermRenames (memory : EarlyMem slice profile) (fn : FnId) (source : BlockId)
   | .ret none, .ret none => suffix = []
   | .ret (some ⟨ty, read⟩), .ret (some ⟨ty', value⟩) =>
       ∃ (same : ty' = ty) (after : Env slice),
+        Env.AvoidsDefs before suffix ∧
         ReadChecked memory fn read ∧
         ReadRenames (language := sliceLanguage slice) (.returnVal fn source) before read suffix
           (same ▸ value) after
