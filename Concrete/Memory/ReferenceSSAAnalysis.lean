@@ -180,3 +180,4 @@ end Concrete.Memory.ReferenceSSA
 #guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.ResidualPlainAddView.other.congr_simp
 #guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.ResidualPlainAddView.residual.congr_simp
 #guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.virtualParamsOf.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Memory.ReferenceSSA.incomingSlots.eq_1
