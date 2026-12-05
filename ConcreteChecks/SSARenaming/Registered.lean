@@ -1,6 +1,5 @@
 import ConcreteChecks.KernelRefl
 import Concrete.Memory.SSARenamingSim.Edge
-import Concrete.Memory.SSARenamingSim.Transfer
 import Concrete.Memory.SSARenamingSim.TransferCursor
 import Concrete.Memory.SSARenamingSim.ResidualCursor
 import Concrete.Memory.SSARenamingSim.Operation
@@ -215,29 +214,34 @@ private def copyLoadOutput : Output := loweredFixtureOutput copyLoadInput copyLo
 private theorem copyLoadBuilt : buildSSA copyLoadInput = .ok copyLoadOutput :=
   loweredFixtureOutput_built copyLoadInput copyLoadLowered (by decide +kernel)
 
-/-- Validate the two-step physical assignment against the actual checked
-load and assignment emitted by the reference producer. -/
+/-- The checked physical copy is a non-erased transfer in the segment dispatcher. -/
 theorem registeredPhysicalCopyAssignment :
-    let view := copyLoadOutput.regView (language := sliceLanguage slice0)
-    let registerBase := SSA.baseOf (language := sliceLanguage slice0) copyLoadOutput mainFn
-    ∃ before after targetBlock start, ∀ p q next,
-      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
-      StackedInstructionPoint copyLoadInput copyLoadOutput before p q →
-      copyLoadInput.InstructionStep p next false (.assign (bytePlace 1) (.copy (bytePlace 0))) false →
-      ∃ qNext, Steps (fun a b => view.StepOutcome a b false) q qNext ∧
-        InstructionPoint copyLoadInput view.metaView registerBase after next qNext ∧
-        LinearRegisterCoverage (language := sliceLanguage slice0) view.metaView registerBase qNext := by
-  let graph := (copyLoadInput.functions[0]'(by decide)).2.2
-  let block := graph.blocks[0]'(by decide)
-  have evidence := buildSSA_instruction (memory := copyLoadInput) (ssa := copyLoadOutput) copyLoadBuilt (fn := mainFn)
-    (graph := graph) (block := block) (idx := 3) (inst := ⟨origin, .assign (bytePlace 1) (.copy (bytePlace 0))⟩)
-    rfl (.head _) rfl
-  cases evidence.2 with
-  | ordinary stored =>
-    exact StoredInstRenaming.transfer (bind := false) stored (buildSSA_wf (memory := copyLoadInput) (ssa := copyLoadOutput) copyLoadBuilt) evidence.1
-  | residual rename _ =>
-    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
-    cases impossible
+    let block := (copyLoadInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+    ∃ program : CheckedProgramRenaming copyLoadInput copyLoadOutput,
+      ∀ p q : MemoryRegisters L profile,
+        SegmentPoint copyLoadInput copyLoadOutput program
+          (continuation := CheckedContinuation copyLoadInput copyLoadOutput program) p q →
+        copyLoadInput.blockAt p = some block → p.instruction = 3 →
+        p.resourceExhausted = false → q.resourceExhausted = false →
+        ProgramSafe memSem copyLoadInput → memSem.finite copyLoadInput p →
+        ∃ ticks, ProgramPlan copyLoadInput copyLoadOutput program ticks p q := by
+  obtain ⟨checked⟩ := buildSSA_renaming copyLoadBuilt
+  refine ⟨checked.program, ?_⟩
+  intro p q point found pc running targetRunning safe reached
+  let block := (copyLoadInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+  have fetched : block.body[p.instruction]? =
+      some ⟨origin, transferInstruction false (bytePlace 1) (.copy (bytePlace 0))⟩ := by
+    rw [pc]
+    rfl
+  apply point.planTransfer found fetched (buildSSA_wf copyLoadBuilt) running targetRunning safe reached
+  intro erased
+  cases erased with
+  | begin other tick _ | release other tick _ =>
+    cases Option.some.inj (other.symm.trans found)
+    cases Option.some.inj (tick.symm.trans fetched)
+  | @transfer _ _ root ty bind read other tick _ =>
+    cases Option.some.inj (other.symm.trans found)
+    cases bind <;> cases Option.some.inj (tick.symm.trans fetched)
 
 /-- The registered physical assignment leaves one pending target
 operation after its load. That operation pairs with the source assignment. -/
@@ -392,31 +396,28 @@ theorem residualEntryPrologue
   exact ⟨checked.program.witnessOf residualInput.entry,
     entryPrologueStep checked.static (checked.entry residualInput.entry (by decide)) safe⟩
 
+/-- Binding the virtual root to a literal advances only the source cursor. -/
 theorem residualVirtualBind :
     let memory := residualInputWith 255 2 true
     let ssa := residualOutputWith 255 2 true
-    let view := ssa.regView (language := sliceLanguage slice0)
-    let base := SSA.baseOf (language := sliceLanguage slice0) ssa mainFn
-    ∃ before after targetBlock start, ∀ p q next,
-      q.frame = mainFn → q.block = targetBlock → q.instruction = start →
-      StackedInstructionPoint memory ssa before p q →
-      memory.InstructionStep p next false (.bind (virtualByte 0) (literalByte 7)) false →
-      ∃ targetNext, Steps (fun a b => view.StepOutcome a b false) q targetNext ∧
-        InstructionPoint memory view.metaView base after next targetNext ∧
-        LinearRegisterCoverage (language := sliceLanguage slice0) view.metaView base targetNext := by
-  let memory := residualInputWith 255 2 true
-  let ssa := residualOutputWith 255 2 true
-  let graph := (memory.functions[0]'(by decide)).2.2
-  let block := graph.blocks[0]'(by decide)
-  have evidence := buildSSA_instruction initializedResidualBuilt (fn := mainFn) (graph := graph)
-    (block := block) (idx := 1) (inst := ⟨origin, .bind (virtualByte 0) (literalByte 7)⟩)
-    rfl (.head _) rfl
-  cases evidence.2 with
-  | ordinary stored =>
-    exact StoredInstRenaming.transfer (bind := true) stored (buildSSA_wf initializedResidualBuilt) evidence.1
-  | residual rename _ =>
-    obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
-    cases impossible
+    let block := (memory.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+    ∃ program : CheckedProgramRenaming memory ssa,
+      ∀ p q : MemoryRegisters L profile,
+        SegmentPoint memory ssa program (continuation := CheckedContinuation memory ssa program) p q →
+        memory.blockAt p = some block → p.instruction = 1 →
+        p.resourceExhausted = false → ProgramSafe memSem memory → memSem.finite memory p →
+        ∃ next, memSem.step memory p next ∧
+          SegmentPoint memory ssa program (continuation := CheckedContinuation memory ssa program) next q ∧
+          next.resourceExhausted = false ∧ sourceSegmentRank memory next < sourceSegmentRank memory p := by
+  obtain ⟨checked⟩ := buildSSA_renaming initializedResidualBuilt
+  refine ⟨checked.program, ?_⟩
+  intro p q point found pc running safe reached
+  apply point.eraseOnce running safe reached
+  refine .transfer (origin := origin) (root := ⟨0⟩) (bind := true) (read := literalByte 7) found ?_ ?_
+  · rw [pc]
+    rfl
+  · intro place read
+    rcases read with impossible | impossible <;> cases impossible
 
 theorem residualSuccess : edge.inputInvariant residualInput ∧
     edge.run residualInput = .ok residualOutput ∧ edge.outputInvariant residualOutput ∧
