@@ -569,7 +569,7 @@ theorem slotsRead_copy {slice : Slice} {profile : Profile}
     · exact declared.copy handoff bound
     · exact ih _ later
 
-private theorem receivedSlots {slice : Slice} {profile : Profile}
+theorem receivedSlots {slice : Slice} {profile : Profile}
     {source target : EarlyMem slice profile} {p q next base}
     {slots : List (PlaceId × EarlyTy)} {params : List (Sigma (SSAValue EarlyTy))} {values}
     (types : slots.map Prod.snd = params.map Sigma.fst)

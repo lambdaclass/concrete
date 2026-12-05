@@ -87,8 +87,10 @@ import ConcreteSpec.Proofs.Scalar
 -- InstRenames.ResidualAdd and StoredLoadPrefix at the checked target index
 -- from that evidence. Use the indexed renaming directly with
 -- ResidualAddEntry.ofOperandAgreement.
--- Resume at the checked continuation after its leading materialized assignment,
--- when present, and use the segment's ending cursor to start the terminator.
+-- ResidualAdd.commitSplit matches the trap or replays the receiving batch
+-- and any leading materialized assignment through the next instruction point.
+-- Carry the restored point and register vacancy into the ranked segment
+-- relation, and use the segment's ending cursor to start the terminator.
 -- Complete BuildsSSA (language := sliceLanguage slice) memory ssa by passing
 -- BehaviorRefinement (Memory.Execution (language := sliceLanguage slice))
 --   (SSA.Execution (language := sliceLanguage slice))
@@ -676,7 +678,7 @@ def ResidualContinuationValues (source : Memory (sliceLoweringLanguage slice) pr
     roots.mapM (AList.lookup p.virtualValues) = some carried ∧
     next.params.mapM (fun param => AList.lookup q.virtualValues ⟨base + param.2.id⟩) = some (value :: carried)
 
-private theorem skippedCarry {classes : AList PlaceId StorageClass} {before : SliceRho slice}
+theorem skippedCarry {classes : AList PlaceId StorageClass} {before : SliceRho slice}
     {root} {entry : PlaceId × Sigma (SSARead EarlyTy (sliceLoweringLanguage slice).literal)}
     (inCarry : entry ∈ carryBindings classes before (some root)) : entry.1 ≠ root := by
   obtain ⟨⟨key, cls⟩, _, computed⟩ := List.mem_filterMap.mp inCarry
@@ -1855,7 +1857,7 @@ theorem OverflowState.ofLoadPrefix {slice : Slice}
     rw [qFrame]
     exact prefixLoads.registerClass (by simp [opDefs, destDefs])
 
-private theorem scalarRegisterRead_state {slice : Slice} {target : Memory (sliceLoweringLanguage slice) profile}
+theorem scalarRegisterRead_state {slice : Slice} {target : Memory (sliceLoweringLanguage slice) profile}
     {base q next value t}
     {operand : SSARead EarlyTy (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t)}
     (evaluated : target.readValue (language := sliceLanguage slice) q

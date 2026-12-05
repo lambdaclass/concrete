@@ -31,6 +31,7 @@ import Concrete.Memory.SSARenamingSim.Lifetime
 import Concrete.Memory.SSARenamingSim.Operation
 import Concrete.Memory.SSARenamingSim.Edge
 import Concrete.Memory.SSARenamingSim.Call
+import Concrete.Memory.SSARenamingSim.Residual
 import Concrete.Memory.SSARenamingPlacement
 import Concrete.Memory.SSARenamingCheck.Segment
 import Concrete.Memory.SSARenamingCheck.Terminator
