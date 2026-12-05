@@ -70,27 +70,6 @@ private theorem declaredParameters {slice : Slice} {profile : Profile}
     · intro flat
       simpa [declaration, flat] using valid
 
-theorem EdgeRenames.declared {slice : Slice} {profile : Profile}
-    {memory : EarlyMem slice profile} {fn graph witness site argSite before src dst}
-    (edge : EdgeRenames memory fn graph witness site argSite before src dst)
-    (handoff : memory.HandoffWF (language := sliceLanguage slice))
-    (prior : RhoDeclared memory fn before) :
-    RhoDeclared memory fn (witness.entryRho src.target) := by
-  obtain ⟨srcGraph, header, glue, head, _, carried, _, _, afterReads, _, _, _, glueSlots, headSlots,
-    srcFound, headerFound, _, _, _, _, _, glueTypes, headTypes, intoGlue, glueEnv, _, reads, params,
-    _, intoHead, _, _, headEnv, _, _⟩ := edge.route
-  have inGlue : RhoDeclared memory fn carried :=
-    glueEnv.symm ▸ SlotsRead.declared intoGlue prior glue.params glueTypes
-  have after : RhoDeclared memory fn afterReads := by
-    intro root ty operand bound
-    exact inGlue root ty operand (reads.lookupBefore bound)
-  have headerMem : header ∈ srcGraph.blocks.toList := by
-    simpa using Array.mem_of_find?_eq_some headerFound
-  rw [headEnv]
-  exact SlotsRead.declared intoHead
-    (ParamsRename.declared params after (declaredParameters handoff srcFound headerMem))
-    head.params headTypes
-
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 

@@ -192,84 +192,6 @@ theorem loadValue_advance {m : Memory lang profile} (q : MemoryRegisters languag
     ⟨fun _ _ _ => rfl, fun _ _ _ => rfl, rfl, fun _ _ _ => rfl, rfl⟩
     q q.block (q.instruction + 1) place _ trivial).symm
 
-private theorem PlacementMetadata.discardRemainder {m s : Memory lang profile}
-    (h : PlacementMetadata m s scope) (q : (MemoryRegisters language profile)) (block pc)
-    {ty : language.operands.Ty} (dst : MemoryPlace _ ty) (copy ceiling) (tracked : scope q.frame dst.logical.root) :
-    m.discardRemainder q dst copy ceiling =
-      s.discardRemainder (atPoint q block pc) dst copy ceiling := by
-  unfold Memory.discardRemainder
-  rw [h.loadBacking q block pc dst ceiling tracked, h.declarations]
-  rfl
-
-private theorem PlacementMetadata.mayInitialize {m s : Memory lang profile}
-    (h : PlacementMetadata m s scope) (q : (MemoryRegisters language profile)) (block pc)
-    {ty : language.operands.Ty} (dst : MemoryPlace _ ty) (ceiling) (tracked : scope q.frame dst.logical.root) :
-    m.mayInitialize q dst ceiling = s.mayInitialize (atPoint q block pc) dst ceiling := by
-  unfold Memory.mayInitialize
-  rw [h.discardRemainder q block pc dst _ _ tracked]
-  rfl
-
-private theorem PlacementMetadata.ownerView {m s : Memory lang profile}
-    (h : PlacementMetadata m s scope) (q : (MemoryRegisters language profile)) (block pc)
-    (root : PlaceId) (ty : language.operands.Ty) (status) (tracked : scope q.frame root) :
-    m.ownerView q root ty status = s.ownerView (atPoint q block pc) root ty status := by
-  unfold Memory.ownerView
-  rw [h.mutable _ _ tracked]
-  rfl
-
-private theorem PlacementMetadata.authorizeWrite {m s : Memory lang profile}
-    (h : PlacementMetadata m s scope) (q : (MemoryRegisters language profile)) (block pc)
-    {ty : language.operands.Ty} (dst : MemoryPlace _ ty) (ceiling) (tracked : scope q.frame dst.logical.root) :
-    m.authorizeWrite q dst ceiling = s.authorizeWrite (atPoint q block pc) dst ceiling := by
-  unfold Memory.authorizeWrite Memory.writeOwnerView
-  rw [h.discardRemainder q block pc dst _ _ tracked, h.discardRemainder q block pc dst _ _ tracked, h.ownerView q block pc _ _ _ tracked]
-  rfl
-
-private theorem PlacementMetadata.writeValue {m s : Memory lang profile}
-    (h : PlacementMetadata m s scope) (q : (MemoryRegisters language profile)) (block pc)
-    {ty : language.operands.Ty} (dst : MemoryPlace _ ty) (value : language.operands.Val) (ceiling)
-    (tracked : scope q.frame dst.logical.root) :
-    (m.writeValue q dst value ceiling).map (fun n => atPoint n block pc) =
-      s.writeValue (atPoint q block pc) dst value ceiling := by
-  unfold Memory.writeValue
-  dsimp only
-  rw [h.mayInitialize q block pc dst ceiling tracked]
-  have live : (atPoint q block pc).live = q.live := rfl
-  rw [live]
-  by_cases allowed : (!q.live.contains dst.logical.root ||
-      !s.mayInitialize (atPoint q block pc) dst ceiling) = true
-  · simp only [allowed, ite_true, Option.map_none]
-  · simp only [allowed]
-    rw [h.authorizeWrite q block pc dst ceiling tracked]
-    cases auth : s.authorizeWrite (atPoint q block pc) dst ceiling with
-    | none => rfl
-    | some owners =>
-      let wrote := Memory.markWritten q dst owners
-      have moved : Memory.markWritten (atPoint q block pc) dst owners = atPoint wrote block pc := rfl
-      simp only [bind, Option.bind, moved]
-      have fr : (atPoint wrote block pc).frame = (Memory.markWritten q dst owners).frame := rfl
-      have vv : (atPoint wrote block pc).virtualValues = (Memory.markWritten q dst owners).virtualValues := rfl
-      have zv : (atPoint wrote block pc).zeroValues = (Memory.markWritten q dst owners).zeroValues := rfl
-      have heap : (atPoint wrote block pc).bytes = (Memory.markWritten q dst owners).bytes := rfl
-      cases storage : dst.storage
-      · simp only [vv, Bool.false_eq_true, ite_false]
-        cases Memory.replaceLocal (language := language) (Memory.markWritten q dst owners).virtualValues dst.logical value <;> rfl
-      · simp only [fr, h.zeroRoot, zv, heap, Bool.false_eq_true, ite_false]
-        by_cases zero : s.zeroRoot (Memory.markWritten q dst owners).frame dst.logical.root = true
-        · simp only [zero, ite_true]
-          cases Memory.replaceLocal (language := language) (Memory.markWritten q dst owners).zeroValues dst.logical value <;> rfl
-        · simp only [zero]
-          rw [h.rangeAt (Memory.markWritten q dst owners) block pc]
-          change Option.map _ (Option.bind (s.rangeAt (atPoint wrote block pc) dst.logical) _) = _
-          cases s.rangeAt (atPoint wrote block pc) dst.logical with
-          | none => rfl
-          | some range =>
-            cases Memory.byteRuns (language := language) profile.memoryTarget ty value with
-            | none => rfl
-            | some runs =>
-              dsimp only [Option.bind]
-              cases Memory.storeRuns profile.memoryTarget ceiling range runs (Memory.markWritten q dst owners).bytes <;> rfl
-
 
 theorem writesPoint {m : Memory lang profile} {q n : (MemoryRegisters language profile)} {ty : language.operands.Ty}
     {dst : MemoryPlace _ ty} {value ceiling} (tick : m.Writes q dst value n ceiling) :
@@ -307,26 +229,6 @@ theorem writesPoint {m : Memory lang profile} {q n : (MemoryRegisters language p
             · cases write
             · cases Option.some.inj write
               exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
-
-theorem PlacementMetadata.writes {m s : Memory lang profile} (h : PlacementMetadata m s scope)
-    {q n : (MemoryRegisters language profile)} {ty : language.operands.Ty} {dst : MemoryPlace _ ty} {value} {ceiling}
-    (tick : m.Writes q dst value n ceiling) (block pc)
-    (tracked : scope q.frame dst.logical.root) :
-    s.Writes (atPoint q block pc) dst value (atPoint n block pc) ceiling := by
-  have sameFrame : n.frame = q.frame := (writesPoint tick).2.2.1
-  obtain ⟨⟨valid, copy⟩, layout, write, load, backing⟩ := tick
-  refine ⟨⟨(h.validPlace q block pc dst tracked).symm ▸ valid, copy⟩, ?_, ?_, ?_, ?_⟩
-  · intro materialized
-    obtain ⟨l, found, size⟩ := layout materialized
-    exact ⟨l, (h.layoutAt _ _).symm ▸ found, size⟩
-  · rw [← h.writeValue q block pc dst value ceiling tracked, write]
-    rfl
-  · rw [← h.loadValue n block pc dst ceiling (sameFrame.symm ▸ tracked)]
-    exact load
-  · intro materialized
-    rcases backing materialized with zero | ⟨range, runs, loc, bytes, nonempty, extent⟩
-    · exact .inl ((h.zeroRoot _ _).symm ▸ zero)
-    · exact .inr ⟨range, runs, (h.rangeAt n block pc dst.logical).symm ▸ loc, bytes, nonempty, extent⟩
 
 /-- The inputs to a materialized operation at one root. Virtual slots may
 have different values, initialization, and lifetimes in the two executions. -/
@@ -571,44 +473,12 @@ theorem beginsPoint {m : Memory lang profile} {q n : (MemoryRegisters language p
       n.effects = q.effects ∧ n.resourceExhausted = q.resourceExhausted := by
   rcases tick.2 with ⟨_, rfl⟩ | ⟨_, _, _, ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩ <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-private theorem PlacementMetadata.freshLayoutsFrom {m s : Memory lang profile}
-    (h : PlacementMetadata m s scope) (fn : FnId) (live roots : List PlaceId)
-    (tracked : ∀ root ∈ roots, scope fn root) :
-    m.freshLayoutsFrom fn live roots = s.freshLayoutsFrom fn live roots := by
-  induction roots generalizing live with
-  | nil => rfl
-  | cons root rest ih =>
-    have tail := fun live => ih live (fun root member => tracked root (.tail _ member))
-    simp only [Memory.freshLayoutsFrom, h.classes _ _ (tracked root (.head _)), h.layoutAt, tail]
-
-private theorem PlacementMetadata.resident {m s : Memory lang profile} (h : PlacementMetadata m s scope)
-    (q : (MemoryRegisters language profile)) (block pc) (root : PlaceId) (range : Hybrid.Range) :
-    m.resident q root range = s.resident (atPoint q block pc) root range := by
-  unfold Memory.resident
-  rw [h.layoutAt]
-  rfl
-
-theorem PlacementMetadata.checkpoint {m s : Memory lang profile} (h : PlacementMetadata m s scope)
-    (q : (MemoryRegisters language profile)) (block pc ceiling) :
-    m.TransferCheckpoint q ceiling ↔ s.TransferCheckpoint (atPoint q block pc) ceiling := by
-  unfold Memory.TransferCheckpoint
-  simp only [h.resident q block pc]
-  rfl
-
 theorem PlacementMetadata.sharedCheckpoint {m s : Memory lang profile} (h : PlacementMetadata m s scope)
     {p q : MemoryRegisters language profile} {ceiling}
     (frame : p.frame = q.frame) (ranges : p.materialized = q.materialized) (bytes : p.bytes = q.bytes) :
     m.TransferCheckpoint p ceiling ↔ s.TransferCheckpoint q ceiling := by
   unfold Memory.TransferCheckpoint Memory.resident Memory.layoutAt
   rw [frame, ranges, bytes, h.layouts]
-
-private theorem PlacementMetadata.ceiling {m s : Memory lang profile} (h : PlacementMetadata m s scope)
-    (q : (MemoryRegisters language profile)) (block pc) (roots : List PlaceId)
-    (tracked : ∀ root ∈ roots, scope q.frame root) :
-    m.transferCeiling q roots = s.transferCeiling (atPoint q block pc) roots := by
-  unfold Memory.transferCeiling Memory.freshLayouts
-  rw [h.freshLayoutsFrom _ _ _ tracked]
-  rfl
 
 theorem writeParamsPoint {m : Memory lang profile} {q n : (MemoryRegisters language profile)} {params values mode ceiling}
     (step : m.WriteParams params values q n mode ceiling) :

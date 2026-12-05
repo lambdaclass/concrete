@@ -327,33 +327,6 @@ theorem StoredLoadPrefix.checkedAdd {slice : Slice} {profile : Profile}
   exact Eq.mp (congrArg (fun count => Nonempty (OperandSchedule view q final count)) (Nat.sub_zero _))
     (OperandLoadRun.schedule atOp.interval formed run point.toInstructionBacking)
 
-theorem StoredInstRenaming.checkedAdd {slice : Slice} {profile : Profile}
-    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
-    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx origin t dst flag lhs rhs}
-    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .addWithOverflow t dst flag lhs rhs⟩)
-    (checked : SSARenamingCheck.InstructionChecked source fn (.addWithOverflow t dst flag lhs rhs))
-    (formed : ssa.WF (language := sliceLanguage slice)) :
-    let view := ssa.regView (language := sliceLanguage slice)
-    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-    ∃ before after targetBlock start,
-      ∀ p q next : MemoryRegisters (sliceLanguage slice) profile,
-        q.frame = fn → q.block = targetBlock → q.instruction = start →
-        StackedInstructionPoint source ssa (continuation := continuation) before p q →
-        source.InstructionStep p next false (.addWithOverflow t dst flag lhs rhs) false →
-        ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
-          view.StepOutcome final targetNext false ∧
-          InstructionPoint source view.metaView base after next targetNext ∧
-          LinearRegisterCoverage view.metaView base targetNext := by
-  obtain ⟨before, _, _, _, after, leftLoads, rightLoads, _, _, _, _, targetBlock, atIndex,
-    left, right, sumRename, flagRename, apart, atOp, fresh⟩ := stored.checkedParts
-  refine ⟨before, after, targetBlock, atIndex - (leftLoads ++ rightLoads).length, ?_⟩
-  intro p q next frame label pc stacked step
-  obtain ⟨final, targetNext, loads, _, operation, aligned, position, _⟩ :=
-    atOp.checkedAdd left right sumRename flagRename apart fresh checked formed frame label pc stacked step
-  have frameEq := position.sourceFrame.trans (stacked.active.frame.trans frame)
-  exact ⟨final, targetNext, loads, operation, frameEq ▸ aligned.active, frameEq ▸ aligned.coverage⟩
-
 /-- A checked operation consumes its decoded operands and writes the result
 through its materialized destination or a definition of the renamed register. -/
 theorem StoredLoadPrefix.operation {slice : Slice} {profile : Profile}

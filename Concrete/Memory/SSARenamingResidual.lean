@@ -1614,31 +1614,6 @@ theorem StoredInstRenaming.checkedPartsAt {slice : Slice} {profile : Profile}
     exact ⟨_, _, _, _, _, _, _, _, _, _, image.id, prelude.length + (leftLoads ++ rightLoads).length,
       left, right, sum, overflow, disjoint, StoredLoadPrefix.ofBody lookup found body, fresh⟩
 
-/-- An ordinary checked-add derivation supplies its exact load interval
-and the destination definitions of the instruction fetched after it. -/
-theorem StoredInstRenaming.checkedParts {slice : Slice} {profile : Profile}
-    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn block idx origin t dst flag lhs rhs}
-    (stored : StoredInstRenaming source ssa fn block idx ⟨origin, .addWithOverflow t dst flag lhs rhs⟩) :
-    ∃ (before middle afterReads afterSum after : ReferenceSSA.Register.Env slice)
-      (leftLoads rightLoads : ReferenceSSA.Register.Body slice)
-      (lhs' rhs' : SSARead EarlyTy (sliceLoweringLanguage slice).literal ((sliceLoweringLanguage slice).intTy t))
-      (dst' : SSADest EarlyTy ((sliceLoweringLanguage slice).intTy t))
-      (flag' : SSADest EarlyTy (sliceLoweringLanguage slice).bool)
-      (targetBlock : BlockId) (targetIdx : Nat),
-      ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 0) before lhs leftLoads lhs' middle ∧
-      ReadRenames (language := sliceLanguage slice) (.instOperand fn block idx 1) middle rhs rightLoads rhs' afterReads ∧
-      DestRenames (language := sliceLanguage slice) afterReads dst dst' afterSum ∧
-      DestRenames (language := sliceLanguage slice) afterSum flag flag' after ∧
-      dst'.Disjoint flag' ∧
-      StoredLoadPrefix ssa fn targetBlock targetIdx (leftLoads ++ rightLoads)
-        (.located origin (.addWithOverflow t dst' flag' lhs' rhs')) ∧
-      ReferenceSSA.Register.Env.AvoidsDefs before
-        ((leftLoads ++ rightLoads) ++ [.located origin (.addWithOverflow t dst' flag' lhs' rhs')]) := by
-  obtain ⟨locals, graph, image, prelude, ops, tail, origins, before, after, lookup, found, body, rename, fresh⟩ := stored
-  exact ⟨before, StoredInstRenaming.checkedPartsAt
-    ⟨locals, graph, image, prelude, ops, tail, origins, after, lookup, found, body, rename, fresh⟩⟩
-
 /-- The ordinary operation witness exposes its exact stored operand prefix
 and destination for local simulation. -/
 theorem StoredInstRenaming.operationParts {slice : Slice}

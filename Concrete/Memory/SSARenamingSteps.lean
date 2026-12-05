@@ -168,17 +168,6 @@ theorem BindingsRename.fields {before after : Rho language.operands.Ty lang.lite
   | nil => rfl
   | cons _ _ ih => exact congrArg (List.cons _) ih
 
-/-- The two reads have already been aligned by operand simulation. This lemma
-aligns field extraction independently of how the destinations are written. -/
-theorem BindingsRename.values {before after : Rho language.operands.Ty lang.literal}
-    {source target} (rename : BindingsRename before source target after) (value : language.operands.Val) :
-    source.mapM (fun b => language.field value [b.1]) =
-      target.mapM (fun b => language.field value [b.1]) := by
-  induction rename with
-  | nil => rfl
-  | cons _ _ ih =>
-    simp only [List.mapM_cons, ih]
-
 /-- The value used to destructure is read using the aggregate's ownership mode. -/
 def aggregateRead {ty : language.operands.Ty} (place : MemoryPlace _ ty) :
     MemoryRead _ lang.literal ty :=
@@ -192,73 +181,6 @@ def aggregatePlace {ty : language.operands.Ty} (base : Nat) :
 #guard_msgs (drop info) in #print axioms aggregateRead.eq_1
 #guard_msgs (drop info) in #print axioms aggregatePlace.eq_1
 #guard_msgs (drop info) in #print axioms aggregatePlace.eq_2
-
-/-- Materialized aggregates refer to the same backing place. A register
-aggregate uses the value correspondence at its renamed virtual root. -/
-def AggregateState (source target : Memory lang profile)
-    (base : Nat) (p q : MemoryRegisters language profile)
-    (related : MemoryRegisters language profile → MemoryRegisters language profile → Prop)
-    {ty : language.operands.Ty} (src : MemoryPlace _ ty) (agg : SSAAggregate _ ty) : Prop :=
-  match agg with
-  | .materialized _ =>
-    PlacementMetadata target source (fun fn root => fn = q.frame ∧ root = src.logical.root) ∧
-      MaterializedState q p src.logical.root ∧
-      ∀ v ps qs, source.readValue p (aggregateRead src) = some (v, ps) →
-        target.readValue q (aggregateRead (aggregatePlace base agg)) = some (v, qs) → related ps qs
-  | .register r =>
-    OperandState source target base p q (aggregateRead src) (.value r) ∧
-    ∀ v ps qs, source.readValue p (aggregateRead src) = some (v, ps) →
-      target.readValue q (aggregateRead (aggregatePlace base agg)) = some (v, qs) → related ps qs
-
-private theorem AggregateRenames.eval {source target : Memory lang profile} {base p q related ty src agg}
-    {before readEnv : Rho language.operands.Ty lang.literal}
-    (rename : AggregateRenames before (ty := ty) src agg readEnv)
-    (state : AggregateState source target base p q related src agg)
-    {v qt} (read : target.readValue q (aggregateRead (aggregatePlace base agg)) = some (v, qt)) :
-    ∃ pt, source.readValue p (aggregateRead src) = some (v, pt) ∧ related pt qt := by
-  cases rename with
-  | materialized =>
-    rename_i place
-    simp only [aggregatePlace] at read
-    obtain ⟨metaEq, backing, rel⟩ := state
-    let mode := if language.operands.isCopy ty then ReadMode.copy else .move
-    have same : mode.toMemoryRead (Literal := lang.literal) (⟨place, .materialized⟩ : MemoryPlace _ ty) =
-        aggregateRead (lang := lang) ⟨place, .materialized⟩ := by
-      by_cases copy : language.operands.isCopy ty = true <;> simp [mode, aggregateRead, copy, ReadMode.toMemoryRead]
-    obtain ⟨pt, evaluated⟩ := backing.read metaEq ⟨rfl, rfl⟩ (same.symm ▸ read)
-    exact ⟨pt, same ▸ evaluated, rel _ _ _ (same ▸ evaluated) read⟩
-  | virtual slot =>
-    obtain ⟨ready, rel⟩ := state
-    have targetValue := operandValue_read (show target.readValue q (BIR.registerRead base (.value _)) =
-      some (v, qt) from read)
-    by_cases copy : language.operands.isCopy ty = true
-    · simp only [aggregateRead, copy, ite_true] at ready rel read ⊢
-      obtain ⟨pt, sourceRead⟩ := ready.1.read (ready.2.trans targetValue)
-      exact ⟨pt, sourceRead, rel _ _ _ sourceRead read⟩
-    · simp only [aggregateRead, copy, Bool.false_eq_true, ite_false] at ready rel read ⊢
-      obtain ⟨pt, sourceRead⟩ := ready.1.read (ready.2.trans targetValue)
-      exact ⟨pt, sourceRead, rel _ _ _ sourceRead read⟩
-
-/-- The ordered field list induces an ordered parameter list with the same values. -/
-inductive ParameterRenames : Rho language.operands.Ty lang.literal →
-    List (Sigma (MemoryPlace language.operands.Ty)) → List (Sigma (SSADest language.operands.Ty)) →
-    Rho language.operands.Ty lang.literal → Prop where
-  | nil {rho : Rho language.operands.Ty lang.literal} : ParameterRenames rho [] [] rho
-  | cons {before middle after : Rho language.operands.Ty lang.literal} {ty}
-      {dst : MemoryPlace _ ty} {reg : SSADest _ ty} {source target} :
-      DestRenames before dst reg middle → ParameterRenames middle source target after →
-      ParameterRenames before (⟨ty, dst⟩ :: source) (⟨ty, reg⟩ :: target) after
-
-theorem BindingsRename.parameters {before after : Rho language.operands.Ty lang.literal}
-    {fields bindings} (rename : BindingsRename before fields bindings after) :
-    ParameterRenames before (fields.map Prod.snd) (bindings.map Prod.snd) after := by
-  induction rename with
-  | nil => exact .nil
-  | cons head _ ih => exact .cons head ih
-
-private def decodeParameter (base : Nat) (parameter : Sigma (SSADest language.operands.Ty)) :
-    Sigma (MemoryPlace language.operands.Ty) :=
-  ⟨parameter.1, decodeDest base parameter.2⟩
 
 /-- An existing source destination either shares the target's backing storage
 or is a virtual root with permission to accept a value. -/
@@ -324,97 +246,6 @@ private theorem DestRenames.writeExisting {source target : Memory lang profile}
   | virtual =>
     obtain ⟨owners, ready⟩ := state
     exact ⟨_, ready.writes value⟩
-
-/-- Placement correspondence at one parameter batch. The slot rule is applied
-at each prefix, while the capacity rules also account for rollback. -/
-structure ParameterState (source target : Memory lang profile) (base : Nat)
-    (related : MemoryRegisters language profile → MemoryRegisters language profile → Prop)
-    (src : List (Sigma (MemoryPlace language.operands.Ty)))
-    (dst : List (Sigma (SSADest language.operands.Ty))) : Prop where
-  slot : ∀ {ty} {a : MemoryPlace _ ty} {b : SSADest _ ty} {before after : Rho _ lang.literal},
-    DestRenames before a b after → ⟨ty, a⟩ ∈ src → ⟨ty, b⟩ ∈ dst →
-    ∀ p q opened saved v ceiling, related p q →
-      (if q.live.contains (decodeDest base b).logical.root then opened = q
-        else target.Begins q (decodeDest base b).logical.root opened ceiling) →
-      ∃ pOpen, (if p.live.contains a.logical.root then pOpen = p
-        else source.Begins p a.logical.root pOpen ceiling) ∧
-        ExistingDestinationState source target pOpen opened a b ceiling ∧
-        ∀ pSaved, source.Writes pOpen a v pSaved ceiling →
-          target.Writes opened (decodeDest base b) v saved ceiling → related pSaved saved
-  space : ∀ {before after : Rho _ lang.literal} {as bs},
-    ParameterRenames before as bs after → (∀ a ∈ as, a ∈ src) → (∀ b ∈ bs, b ∈ dst) →
-    ∀ p q, related p q →
-      (source.ParamSpaceFits as p ↔ target.ParamSpaceFits (bs.map (decodeParameter base)) q)
-  ceiling : ∀ p q, related p q →
-    source.transferCeiling p (src.map fun a => a.2.logical.root) =
-      target.transferCeiling q (dst.map fun b => (decodeDest base b.2).logical.root)
-  checkpoint : ∀ p q ceiling, related p q → target.TransferCheckpoint q ceiling →
-    source.TransferCheckpoint p ceiling
-
-theorem ParameterState.empty {source target : Memory lang profile} {base related}
-    (ceiling : ∀ p q, related p q → source.transferCeiling p [] = target.transferCeiling q [])
-    (checkpoint : ∀ p q limit, related p q → target.TransferCheckpoint q limit →
-      source.TransferCheckpoint p limit) :
-    ParameterState source target base related [] [] := by
-  refine ⟨?_, ?_, ceiling, checkpoint⟩
-  · intro _ _ _ _ _ _ member
-    cases member
-  · intro _ _ as bs _ subA subB p q _
-    have empty : ∀ {α : Type} (xs : List α), (∀ a ∈ xs, a ∈ ([] : List α)) → xs = [] := by
-      intro _ xs contained
-      cases xs with
-      | nil => rfl
-      | cons a rest => exact (List.not_mem_nil (contained a (.head _))).elim
-    rw [empty as subA, empty bs subB]
-    exact Iff.rfl
-
-private theorem ParameterRenames.writeParams {source target : Memory lang profile}
-    {base related src dst before after}
-    (state : ParameterState source target base related src dst)
-    {as bs} (rename : ParameterRenames (language := language) (lang := lang) before as bs after)
-    (subA : ∀ a ∈ as, a ∈ src) (subB : ∀ b ∈ bs, b ∈ dst)
-    {values p q next mode ceiling} (rel : related p q)
-    (writes : target.WriteParams (bs.map (decodeParameter base)) values q next mode ceiling) :
-    ∃ stored, source.WriteParams as values p stored mode ceiling ∧ related stored next := by
-  induction rename generalizing values p q next mode ceiling with
-  | nil =>
-    cases writes
-    exact ⟨p, .nil _, rel⟩
-  | @cons before middle after ty a b as bs head tail ih =>
-    cases writes with
-    | cons openTarget write rest =>
-      obtain ⟨opened, openSource, writeState, preserve⟩ :=
-        state.slot head (subA _ (.head _)) (subB _ (.head _)) _ _ _ _ _ _ rel openTarget
-      obtain ⟨saved, writeSource⟩ := head.writeExisting writeState write
-      have relSaved := preserve _ writeSource write
-      obtain ⟨stored, tailWrites, relEnd⟩ :=
-        ih (fun a h => subA a (.tail _ h)) (fun b h => subB b (.tail _ h)) relSaved rest
-      exact ⟨stored, .cons openSource writeSource tailWrites, relEnd⟩
-    | exhausted unavailable =>
-      have capacity := state.space (.cons head tail) subA subB _ _ rel
-      exact ⟨p, .exhausted (fun fits => unavailable (capacity.mp fits)), rel⟩
-
-private theorem ParameterRenames.outcome {source target : Memory lang profile}
-    {base related before after src dst values p q next mode}
-    (rename : ParameterRenames (language := language) (lang := lang) before src dst after)
-    (state : ParameterState source target base related src dst) (rel : related p q)
-    (writes : target.ParamOutcome (dst.map (decodeParameter base)) values q next mode) :
-    ∃ stored, source.ParamOutcome src values p stored mode ∧ related stored next := by
-  cases mode
-  · exact rename.writeParams state (fun _ h => h) (fun _ h => h) rel writes
-  · obtain ⟨failed, ⟨checkpoint, validNext, valid⟩, cannotFit⟩ := writes
-    obtain ⟨stored, failed', rel'⟩ := rename.writeParams state (fun _ h => h) (fun _ h => h) rel failed
-    have equal := state.ceiling p q rel
-    have equal' : source.transferCeiling p (src.map fun a => a.2.logical.root) =
-        target.transferCeiling q ((dst.map (decodeParameter base)).map fun a => a.2.logical.root) := by
-      simpa only [List.map_map, Function.comp_def, decodeParameter] using equal
-    obtain ⟨validSource, writesSource, _⟩ := rename.writeParams state (fun _ h => h) (fun _ h => h) rel valid
-    refine ⟨stored, ⟨failed', ⟨?_, validSource, ?_⟩, ?_⟩, rel'⟩
-    · rw [equal']
-      exact state.checkpoint _ _ _ rel checkpoint
-    · rw [equal']
-      exact writesSource
-    · exact fun fit => cannotFit ((state.space rename (fun _ h => h) (fun _ h => h) _ _ rel).mp fit)
 
 /-- Slice execution has no field projection, so a nonempty destructure
 cannot extract the values required by its instruction step. -/
@@ -1861,17 +1692,6 @@ theorem InstructionPoint.materializedBeginExhausted {source target : Memory lang
   · rintro ⟨opened, reservation⟩
     obtain ⟨matched, reflected, _⟩ := backing.symm.begins point.metadata targetTracked reservation
     exact step.unavailable ⟨matched, reflected⟩
-
-theorem InstructionPoint.ends {source target : Memory lang profile}
-    {base p q pNext root}
-    {rho : Rho language.operands.Ty lang.literal}
-    (point : InstructionPoint source target base rho p q)
-    (classified : source.classAt p.frame root = some .materialized)
-    (step : source.Ends p root pNext) :
-    ∃ qNext, target.Ends q root qNext := by
-  obtain ⟨_, view, _⟩ := (source.canEnd_iff p root).mp step.1.2
-  obtain ⟨ty, typed, _⟩ := Option.map_eq_some_iff.mp view
-  exact (point.backing _ ⟨ty, typed, classified⟩).ends point.metadata.symm ⟨ty, typed, classified⟩ classified step
 
 /-- A virtual bind or assignment changes the name in the source
 environment and uses the already prepared target operand as its value. -/

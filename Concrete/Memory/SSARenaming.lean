@@ -426,18 +426,6 @@ theorem InstRenames.ResidualAdd.storedLoadPrefix {slice : Slice}
   exact ⟨⟨locals, graph, stored, lookup, found,
     rename.loadInterval locals graph stored _ (rename.guard.function.symm ▸ lookup) found slot, fetched⟩⟩
 
-inductive InstsRename (memory : Memory lang profile) (fn : FnId) (block : BlockId) :
-    Nat → Rho language.operands.Ty lang.literal →
-    List (LocatedOp (MemoryInst lang)) → List (SSAOp lang) → List Origin →
-    Rho language.operands.Ty lang.literal → Prop where
-  | nil {idx : Nat} {rho : Rho language.operands.Ty lang.literal} :
-      InstsRename memory fn block idx rho [] [] [] rho
-  | cons {idx : Nat} {rho₀ rho₁ rho₂ : Rho language.operands.Ty lang.literal}
-      {inst rest ops tailOps origins tailOrigins} :
-      InstRenames memory fn block idx rho₀ inst ops origins rho₁ →
-      InstsRename memory fn block (idx + 1) rho₁ rest tailOps tailOrigins rho₂ →
-      InstsRename memory fn block idx rho₀ (inst :: rest) (ops ++ tailOps) (origins ++ tailOrigins) rho₂
-
 structure RenamingWitness (Ty : Type) (Literal : Ty → Type) where
   blockMap : BlockId → Option BlockId
   entryRho : BlockId → Rho Ty Literal

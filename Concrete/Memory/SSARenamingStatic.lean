@@ -28,18 +28,6 @@ structure SimStatic (m : Memory lang profile) (s : SSA lang profile) : Prop wher
 
 variable {m : Memory lang profile} {s : SSA lang profile}
 
-theorem SimStatic.db (h : SimStatic (language := language) m s) :
-    m.DefinitelyBound (language := language) :=
-  h.handoff.promotion.2.2.1
-
-theorem SimStatic.pp (h : SimStatic (language := language) m s) :
-    m.PromotionPlacesWF language :=
-  h.handoff.promotion.2.2.2.1
-
-theorem SimStatic.layouts (h : SimStatic (language := language) m s) :
-    m.LayoutsWF :=
-  h.handoff.layoutsWF
-
 open ReferenceSSA in
 theorem buildSSA_simStatic {slice : Slice}
     {m : EarlyMem slice profile} {s : Register.EarlySSA slice profile}
