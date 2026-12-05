@@ -4318,6 +4318,7 @@ Concrete.Memory.ReferenceSSA.buildSSA_eq_candidate	Classical.choice Quot.sound p
 Concrete.Memory.ReferenceSSA.buildSSA_instruction	Classical.choice Quot.sound propext
 Concrete.Memory.ReferenceSSA.buildSSA_renaming	Classical.choice Quot.sound propext
 Concrete.Memory.ReferenceSSA.buildSSA_static	Classical.choice Quot.sound propext
+Concrete.Memory.ReferenceSSA.buildSSA_validated	Classical.choice Quot.sound propext
 Concrete.Memory.ReferenceSSA.buildSSA_wf	Classical.choice Quot.sound propext
 Concrete.Memory.ReferenceSSA.classifyPlainAdd._proof_1	Quot.sound propext
 Concrete.Memory.ReferenceSSA.classifyPlainAdd._proof_2	Quot.sound propext
@@ -4326,6 +4327,8 @@ Concrete.Memory.ReferenceSSA.except_eq_ok_get
 Concrete.Memory.ReferenceSSA.hasResidualOverflow_eq_true_iff	Quot.sound propext
 Concrete.Memory.ReferenceSSA.incomingSlots.eq_1	Quot.sound propext
 Concrete.Memory.ReferenceSSA.lifetimeRefusal.eq_1	
+Concrete.Memory.ReferenceSSA.pipeline_validated_checked	Classical.choice Quot.sound propext
+Concrete.Memory.ReferenceSSA.pipeline_validated_unchecked	Classical.choice Quot.sound propext
 Concrete.Memory.ReferenceSSA.residualCheckRefusal.eq_1	
 Concrete.Memory.ReferenceSSA.staticRefusal.eq_1	
 Concrete.Memory.ReferenceSSA.virtualParamsOf.eq_1	
@@ -9420,6 +9423,9 @@ _private.Concrete.Memory.ReferenceSSAResidualCoverage.0.Concrete.Memory.Validate
 _private.Concrete.Memory.ReferenceSSAResidualCoverage.0.Concrete.Memory.Validate.lowerMemory.match_1.eq_2	Quot.sound propext
 _private.Concrete.Memory.ReferenceSSAResidualCoverage.0.Except.map.match_1.eq_1	
 _private.Concrete.Memory.ReferenceSSAResidualCoverage.0.Except.map.match_1.eq_2	
+_private.Concrete.Memory.ReferenceSSAStage.0.Concrete.Memory.ReferenceSSA.buildSSA_resource	
+_private.Concrete.Memory.ReferenceSSAStage.0.Except.map.match_1.eq_1	
+_private.Concrete.Memory.ReferenceSSAStage.0.Except.map.match_1.eq_2	
 _private.Concrete.Memory.ReferenceSSAValidation.0.Concrete.Memory.ReferenceSSA.buildSSAImage_of_result	Classical.choice Quot.sound propext
 _private.Concrete.Memory.ReferenceSSAValidation.0.Concrete.Memory.ReferenceSSA.buildSSAImage_result	Classical.choice Quot.sound propext
 _private.Concrete.Memory.ReferenceSSAValidation.0.Except.map.match_1.eq_1	

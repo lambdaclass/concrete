@@ -451,6 +451,13 @@ The planned `StateWF` is an invariant of the physical Memory step. MIR's logical
 The guarded `registeredLCBEndToEnd` theorem takes only validation, readiness and a successful run.
 `Stage.Sound` includes the named behavior-preservation obligations on the
 exact successful invocations, separately from structural checks and refusals.
+The sealed checked and unchecked registry validation theorems are parametric
+in the pass bundle and take SSA validation as a premise.
+`ReferenceSSA.buildSSA_validated` proves that premise for registry bundles
+wired to the reference SSA producer. The checked and unchecked composition
+corollaries wire in that producer and discharge SSA validation directly.
+[Registered SSA validation](../../Concrete/Memory/ReferenceSSAStage.lean)
+
 The trusted base for the frozen interfaces contains the following obligations.
 
 | Premise | Scope |
