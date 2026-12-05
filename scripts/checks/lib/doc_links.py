@@ -10,16 +10,16 @@ outside fenced code and code spans (GitHub renders neither as a link). External 
 
 THE PATH. A target resolves against the directory of the file that holds it, with two exceptions
 that resolve against the repository root: a target with a leading `/` (GitHub reads it that way),
-and any target in a changelog.d/ fragment, because scripts/gen/changelog.py folds fragments
-verbatim into the root CHANGELOG.md and their links are written for that place.
+and any target in a changelog.d/ fragment, because fragments are folded verbatim into the root
+CHANGELOG.md when a release is cut and their links are written for that place.
 
 THE ANCHOR. `#frag` (same file) or `path.md#frag` must name an anchor of that Markdown file:
   - a heading's GitHub slug: the heading's rendered text, lowercased, every character that is not a
     letter, mark, digit, space, hyphen or underscore removed, each space turned into a hyphen; the
     second heading with one slug gets `-1`, the third `-2` (github-slugger, which GitHub uses);
   - an explicit HTML id (`<a id="REF-3"></a>`, `name=` too), matched exactly.
-Into CHANGELOG.md, and from a fragment to its own `#frag`, the anchors are those of CHANGELOG.md with
-the pending fragments folded in by scripts/gen/changelog.py (its fold, not a copy of it).
+Into CHANGELOG.md, and from a fragment to its own `#frag`, the anchors are those of the pending
+fragments (newest first: by date, then by slug) followed by CHANGELOG.md, as a fold would publish them.
 HTML comments, fenced code and code spans hold no headings, ids or links.
 A heading slug is compared case-insensitively (GitHub lowercases the fragment before its lookup);
 a fragment is URL-decoded first. An anchor into a file that is not Markdown (`Foo.lean#L10`) or into
@@ -147,19 +147,27 @@ def anchors(text):
     return slugs, ids
 
 
+FRAGMENT_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-([a-z0-9][a-z0-9-]*)\.md$")
+
+
 def folded_changelog(root):
-    """CHANGELOG.md as it reads with the pending fragments folded in, by changelog.py's own fold
-    (the one owner of the fold order), or None when the tree has no foldable changelog."""
-    sys.path.insert(0, str(DEFAULT_ROOT / "scripts" / "checks" / "lib"))
-    try:
-        import changelog
-        path = root / "CHANGELOG.md"
-        _, body = changelog.split(changelog.read(str(path)), str(path))
-        return changelog.folded(body, changelog.fragments(str(root)))
-    except (SystemExit, ImportError, OSError, ValueError):
+    """CHANGELOG.md as it reads with the pending fragments folded in ahead of it, newest first, or
+    None when the tree has no CHANGELOG.md. A misnamed fragment is a failure, not a silent skip."""
+    path = root / "CHANGELOG.md"
+    if not path.is_file():
         return None
-    finally:
-        sys.path.pop(0)
+    pending = []
+    for p in (root / FRAGMENT_DIRS[0]).glob("*.md"):
+        if p.name == "README.md":
+            continue
+        m = FRAGMENT_NAME.match(p.name)
+        if not m:
+            raise SystemExit(f"FAIL {p.relative_to(root)}: a fragment is named YYYY-MM-DD-<slug>.md")
+        pending.append((m.group(1), m.group(2), p))
+    pending.sort(key=lambda f: f[1])
+    pending.sort(key=lambda f: f[0], reverse=True)
+    texts = [p.read_text(errors="replace").strip("\n") for _, _, p in pending]
+    return "\n\n".join(texts + [path.read_text(errors="replace")])
 
 
 def markdown_files(root):
