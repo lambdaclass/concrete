@@ -482,6 +482,7 @@ private theorem StoredLoadPrefix.locatedOrigin {slice : Slice} {profile : Profil
 /-- A trapping operation executes the checked load prefix and
 observes the source trap at the corresponding located operation. -/
 theorem StoredInstRenaming.operationTrap {slice : Slice} {profile : Profile}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx origin opcode types ty checks addresses} {dst : MemoryPlace EarlyTy ty}
     {args : Args (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) types}
@@ -497,7 +498,7 @@ theorem StoredInstRenaming.operationTrap {slice : Slice} {profile : Profile}
         sourceBlock.body[p.instruction]? = some ⟨origin, .op dst op args checks addresses⟩ →
         q.frame = fn → q.block = targetBlock → q.instruction = start →
         p.resourceExhausted = false → q.resourceExhausted = false →
-        StackedInstructionPoint source ssa before p q →
+        StackedInstructionPoint source ssa (continuation := continuation) before p q →
         source.instructionTrap p (.op dst op args checks addresses) = some kind →
         ∃ final, Steps (fun a b => view.StepOutcome a b false) q final ∧
           source.terminalObservation p = view.terminalObservation final ∧

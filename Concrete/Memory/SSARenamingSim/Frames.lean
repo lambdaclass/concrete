@@ -207,13 +207,21 @@ def ReturnRegisterReady (ssa : SSA lang profile) (fn : FnId)
       ((AList.lookup target.mutableLocals fn).getD []).contains root = true ∧
       ∀ name argTy (other : SSAValue _ argTy), before name = some ⟨argTy, .value other⟩ → other.id ≠ reg.id
 
+/-- Static information tied to the two saved instruction positions and
+the environment established by the return write. -/
+abbrev SavedContinuation (language : CoreLanguage) (lang : LoweringLanguage language.operands.Ty) :=
+  FnId → BlockId → Nat → BlockId → Nat → Rho language.operands.Ty lang.literal → Prop
+
+variable {continuation : SavedContinuation language lang}
+
 /-- A suspended pair saves the caller's register environment before the
 result write, together with the checked destination and the environment
 that the write will establish. -/
-inductive CallStack (source : Memory lang profile) (ssa : SSA lang profile) :
+inductive CallStack (source : Memory lang profile) (ssa : SSA lang profile)
+    {continuation : SavedContinuation language lang} :
     List (MemoryContinuation language.operands.Ty language.operands.Val) →
     List (MemoryContinuation language.operands.Ty language.operands.Val) → Prop where
-  | nil : CallStack source ssa [] []
+  | nil : CallStack source ssa (continuation := continuation) [] []
   | push {p q : MemoryRegisters language profile} {before after src dest}
       (point : InstructionPoint source (ssa.regView (language := language)).metaView
         (SSA.baseOf (language := language) ssa p.frame) before p q)
@@ -223,8 +231,9 @@ inductive CallStack (source : Memory lang profile) (ssa : SSA lang profile) :
       (destination : CallDestRenames (language := language) before src dest after)
       (ready : ReturnRegisterReady ssa p.frame before dest)
       (stored : ∃ locals graph, AList.lookup ssa.functions p.frame = some (locals, graph))
-      (tail : CallStack source ssa p.callers q.callers) :
-      CallStack source ssa
+      (checked : continuation p.frame p.block p.instruction q.block q.instruction after)
+      (tail : CallStack source ssa (continuation := continuation) p.callers q.callers) :
+      CallStack source ssa (continuation := continuation)
         (⟨p.toMemoryFrame, src⟩ :: p.callers)
         (⟨q.toMemoryFrame, dest.map (fun d =>
           ⟨d.1, decodeDest (SSA.baseOf (language := language) ssa p.frame) d.2⟩)⟩ :: q.callers)
@@ -233,7 +242,7 @@ inductive CallStack (source : Memory lang profile) (ssa : SSA lang profile) :
 writing the result. The resumed states use the callee's final shared store. -/
 theorem CallStack.resume
     {source : Memory lang profile} {ssa : SSA lang profile} {caller targetCaller rest targetRest}
-    (stack : CallStack (language := language) source ssa (caller :: rest) (targetCaller :: targetRest))
+    (stack : CallStack (language := language) source ssa (continuation := continuation) (caller :: rest) (targetCaller :: targetRest))
     {endedP endedQ : MemoryRegisters language profile}
     (bytes : endedP.bytes = endedQ.bytes)
     (ownership : endedP.ownership = endedQ.ownership)
@@ -249,10 +258,12 @@ theorem CallStack.resume
       RhoDeclared (language := language) source caller.caller.frame before ∧
       ReturnRegisterReady ssa caller.caller.frame before dest ∧
       (∃ locals graph, AList.lookup ssa.functions caller.caller.frame = some (locals, graph)) ∧
-      CallStack source ssa rest targetRest := by
+      continuation caller.caller.frame caller.caller.block caller.caller.instruction
+        targetCaller.caller.block targetCaller.caller.instruction after ∧
+      CallStack source ssa (continuation := continuation) rest targetRest := by
   cases stack with
-  | push point coverage declared dest ready stored tail =>
-    exact ⟨_, _, _, dest, rfl, point.resume bytes ownership addressSupply bounded, coverage, declared, ready, stored, tail⟩
+  | push point coverage declared dest ready stored checked tail =>
+    exact ⟨_, _, _, dest, rfl, point.resume bytes ownership addressSupply bounded, coverage, declared, ready, stored, checked, tail⟩
 
 private theorem releasedIdentity {memory : Memory lang profile}
     {p done : MemoryRegisters language profile} {roots}
@@ -316,7 +327,7 @@ private theorem InstructionBacking.frameResident
 
 private theorem CallStack.frameResidents
     {source : Memory lang profile} {ssa : SSA lang profile} {callers targets heap}
-    (stack : CallStack (language := language) source ssa callers targets)
+    (stack : CallStack (language := language) source ssa (continuation := continuation) callers targets)
     (handoff : source.HandoffWF (language := language))
     (resident : ∀ c ∈ callers, FrameResident source c.caller heap) :
     (∀ c ∈ targets, FrameResident ssa.regView.metaView c.caller heap) ∧
@@ -324,7 +335,7 @@ private theorem CallStack.frameResidents
         callers.flatMap (fun c => residentFrameProvIds c.caller) := by
   induction stack with
   | nil => exact ⟨nofun, rfl⟩
-  | push point _ _ _ _ _ _ ih =>
+  | push point _ _ _ _ _ _ _ ih =>
     obtain ⟨tail, same⟩ := ih (fun c member => resident c (.tail _ member))
     refine ⟨?_, ?_⟩
     · intro c member
@@ -337,7 +348,7 @@ private theorem CallStack.frameResidents
 
 theorem CallStack.residentHandles
     {source : Memory lang profile} {ssa : SSA lang profile} {p q : MemoryRegisters language profile}
-    (stack : CallStack (language := language) source ssa p.callers q.callers)
+    (stack : CallStack (language := language) source ssa (continuation := continuation) p.callers q.callers)
     (point : InstructionBacking source ssa.regView.metaView p q)
     (handoff : source.HandoffWF (language := language))
     (resident : ResidentHandles source p) :
@@ -356,7 +367,7 @@ theorem CallStack.residentHandles
 return operand, even when their live virtual roots differ. -/
 theorem CallStack.releasedBytes
     {source : Memory lang profile} {ssa : SSA lang profile} {p q endedP endedQ}
-    (stack : CallStack (language := language) source ssa p.callers q.callers)
+    (stack : CallStack (language := language) source ssa (continuation := continuation) p.callers q.callers)
     (point : InstructionBacking source ssa.regView.metaView p q)
     (handoff : source.HandoffWF (language := language))
     (resident : ResidentHandles source p)
@@ -376,7 +387,7 @@ The activation relation gives the shared ownership and address supply
 that these unaddressed cleanups preserve. -/
 theorem CallStack.resumeAfterCleanup
     {source : Memory lang profile} {ssa : SSA lang profile} {caller targetCaller rest targetRest}
-    (stack : CallStack (language := language) source ssa (caller :: rest) (targetCaller :: targetRest))
+    (stack : CallStack (language := language) source ssa (continuation := continuation) (caller :: rest) (targetCaller :: targetRest))
     {p q endedP endedQ : MemoryRegisters language profile}
     (point : InstructionBacking source (ssa.regView (language := language)).metaView p q)
     (releaseP : source.EndLocals p.live p endedP)
@@ -395,8 +406,10 @@ theorem CallStack.resumeAfterCleanup
       RhoDeclared (language := language) source caller.caller.frame before ∧
       ReturnRegisterReady ssa caller.caller.frame before dest ∧
       (∃ locals graph, AList.lookup ssa.functions caller.caller.frame = some (locals, graph)) ∧
-      CallStack source ssa rest targetRest := by
-  have activeStack : CallStack source ssa p.callers q.callers :=
+      continuation caller.caller.frame caller.caller.block caller.caller.instruction
+        targetCaller.caller.block targetCaller.caller.instruction after ∧
+      CallStack source ssa (continuation := continuation) rest targetRest := by
+  have activeStack : CallStack source ssa (continuation := continuation) p.callers q.callers :=
     sourceStack.symm ▸ targetStack.symm ▸ stack
   have bytes := activeStack.releasedBytes point handoff resident releaseP releaseQ
   obtain ⟨_, ownsP, supplyP⟩ := releasedIdentity releaseP point.sourceUnaddressed.1
@@ -408,22 +421,25 @@ theorem CallStack.resumeAfterCleanup
 /-- Each checked frame retains its environment and temporary-register vacancy. -/
 structure StackedInstructionPoint (source : Memory lang profile) (ssa : SSA lang profile)
     (rho : Rho language.operands.Ty lang.literal)
-    (p q : MemoryRegisters language profile) : Prop where
+    (p q : MemoryRegisters language profile)
+    (continuation : SavedContinuation language lang := fun _ _ _ _ _ _ => True) : Prop where
   active : InstructionPoint source (ssa.regView (language := language)).metaView
     (SSA.baseOf (language := language) ssa p.frame) rho p q
   coverage : LinearRegisterCoverage (ssa.regView (language := language)).metaView
     (SSA.baseOf (language := language) ssa p.frame) q
   declared : RhoDeclared (language := language) source p.frame rho
   handoff : source.HandoffWF (language := language)
-  callers : CallStack source ssa p.callers q.callers
+  callers : CallStack source ssa (continuation := continuation) p.callers q.callers
 
 theorem initialStackedInstructionPoint {slice : Slice}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
     {memory : Memory (sliceLoweringLanguage slice) profile}
     {ssa : SSA (sliceLoweringLanguage slice) profile} {witness}
     (handoff : memory.HandoffWF (language := sliceLanguage slice))
     (static : SSAStaticCheck.StaticFacts memory ssa)
     (entry : SSARenamingCheck.EntryRenames memory ssa memory.entry witness) :
-    StackedInstructionPoint memory ssa (SSARenamingCheck.CheckEnv.empty (slice := slice)).rho
+    StackedInstructionPoint memory ssa (continuation := continuation)
+      (SSARenamingCheck.CheckEnv.empty (slice := slice)).rho
       (memory.entryState (language := sliceLanguage slice))
       (ssa.regView (language := sliceLanguage slice)).entryState :=
   by

@@ -1021,6 +1021,74 @@ theorem fetchedViewOp {rv : RegView lang profile}
   rw [pc]
   exact tick
 
+/-- Invert the physical write at the end of a replayed edge prefix.
+The original whole transfer supplies the evaluation and authorization
+evidence. The actual target transfer supplies every allocation. -/
+theorem GlueReplay.reflectTransfer
+    {slice : Slice} {profile : Profile}
+    {source : EarlyMem slice profile} {ssa : EarlySSA slice profile}
+    {fn locals graph witness site p q template src dst mode}
+    (replay : GlueReplay source ssa fn graph witness site p q template src dst mode)
+    (frame : p.frame = fn)
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (progress : source.Transfer src p template mode) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    ∃ loaded, Steps (fun a b => view.StepOutcome a b false) q loaded ∧
+      ((∃ glue, graph.blocks.find? (·.id == loaded.block) = some glue ∧
+          loaded.instruction = glue.body.length) ∨
+       ∃ after, ∀ done actualMode, view.StepOutcome loaded done actualMode →
+         ∃ next, source.Transfer src p next actualMode ∧
+           (actualMode = false → InstructionPoint source view.metaView
+             (SSA.baseOf (language := sliceLanguage slice) ssa fn) after next done)) := by
+  dsimp only
+  obtain ⟨arrived, loaded, targetRead, sourceRead, glue, header, _, srcGraph, _, loads, args, _,
+    updated, dests, values, _, runtime, entered, loadSteps, glueFound, _, glueBody, _, loadFrame,
+    loadBlock, loadPC, evaluated, decoded, consumed, _, _, params, sourceWrites, _, _, _,
+    sourceFound, sourceHeader, _, _, _, _⟩ := replay
+  refine ⟨loaded, .cons entered loadSteps, ?_⟩
+  cases dests with
+  | nil =>
+    apply Or.inl
+    refine ⟨glue, loadBlock.symm ▸ glueFound, ?_⟩
+    have body : glue.body = loads ++ [] := glueBody
+    simpa only [body, List.append_nil] using loadPC
+  | cons dest rest =>
+    apply Or.inr
+    refine ⟨updated, ?_⟩
+    intro done actualMode tick
+    let scope : SSAOp (EarlyLowering slice) := .synthetic site (.transfer (dest :: rest) values)
+    have body : glue.body = [] ++ (loads ++ [scope]) ++ [] := by
+      have h : glue.body = List.append loads [scope] := glueBody
+      exact (List.append_nil (loads ++ [scope])).symm ▸ h
+    have glueId : glue.id = dst.target := eq_of_beq (Array.find?_some
+      (p := fun block : EarlySSABlock slice => block.id == dst.target) glueFound)
+    have fetched : StoredLoadPrefix ssa fn glue.id loads.length loads scope :=
+      (Nat.zero_add loads.length) ▸
+        StoredLoadPrefix.ofBody (prelude := []) (tail := []) lookup (glueId.symm ▸ glueFound) body
+    have headerMem : header ∈ srcGraph.blocks.toList :=
+      Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some sourceHeader)
+    have checked := declaredParameters handoff sourceFound headerMem
+    obtain ⟨⟨srcLocals, _⟩, srcLookup, eq⟩ := Option.map_eq_some_iff.mp sourceFound
+    cases eq
+    have unique := handoff.promotion.2.1 _ (AList.lookup_mem srcLookup) _ headerMem
+    have readFrame := (Memory.readOperands_frame evaluated).frame.trans frame
+    obtain ⟨physical, evalPhysical, projected⟩ := ParamsRename.projectReads params handoff checked decoded
+    have aligned := consumed.relocate src.target targetRead.block 0 targetRead.instruction
+    rw [atPoint_self] at aligned
+    obtain ⟨next, outcome, committed⟩ := fetched.reflectParameterTransfer
+      loadFrame (loadBlock.trans glueId.symm) (by simpa using loadPC)
+      params unique (readFrame.symm ▸ checked) handoff.layoutsWF aligned projected evalPhysical sourceWrites tick
+    have found : source.blockAt {p with block := src.target} = some header := by
+      unfold Memory.blockAt
+      rw [frame]
+      change (source.graphAt fn).bind (fun graph => graph.blocks.find? (·.id == src.target)) = some header
+      rw [sourceFound]
+      exact sourceHeader
+    obtain ⟨_, _, originalHeader, _, originalFound, typed, _⟩ := progress
+    cases Option.some.inj (found.symm.trans originalFound)
+    exact ⟨next, ⟨runtime, sourceRead, header, evaluated, found, typed, outcome⟩, committed⟩
+
 private theorem GlueReplay.normal
     {slice : Slice} {profile : Profile}
     {source : EarlyMem slice profile} {ssa : EarlySSA slice profile}

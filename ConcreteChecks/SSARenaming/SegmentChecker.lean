@@ -144,8 +144,13 @@ theorem registeredValueReturn :
       subst ty
       refine ⟨before, target.id, target.body.length - suffix.length, ?_⟩
       intro p q next mode frame label pc point reached step
-      exact TermRenames.valueReturn term (buildSSA_wf callFixtureBuilt) lookup (label.symm ▸ found) ending
-        (label.symm ▸ interval) pc frame point reached step
+      obtain ⟨last, targetNext, loads, returned, resumed⟩ :=
+        TermRenames.valueReturn term (buildSSA_wf callFixtureBuilt) lookup (label.symm ▸ found) ending
+          (label.symm ▸ interval) pc frame point reached step
+      refine ⟨last, targetNext, loads, returned, ?_⟩
+      intro normal
+      obtain ⟨after, dynamic, _⟩ := resumed normal
+      exact ⟨after, dynamic⟩
   | jump _ | branch _ _ _ | trap _ _ | invalid =>
     rw [ending] at term
     cases term

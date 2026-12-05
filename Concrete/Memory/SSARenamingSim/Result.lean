@@ -46,14 +46,16 @@ private theorem registerReturnObservation {view : RegView lang profile}
   simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
   rfl
 
-private theorem CallStack.nilSource {source : Memory lang profile} {ssa : SSA lang profile} {targetStack}
-    (stack : CallStack (language := language) source ssa [] targetStack) : targetStack = [] := by
+private theorem CallStack.nilSource {source : Memory lang profile} {ssa : SSA lang profile}
+    {continuation : SavedContinuation language lang} {targetStack}
+    (stack : CallStack (language := language) source ssa (continuation := continuation) [] targetStack) : targetStack = [] := by
   cases stack
   rfl
 
 /-- An entry return has the same hosted value after the stored operand
 loads. Cleanup permissions include every live target register. -/
 theorem TermRenames.entryReturnObservation {slice : Slice} {profile : Profile}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn locals graph witness before suffix ty operand}
     {read : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ty}
@@ -71,7 +73,7 @@ theorem TermRenames.entryReturnObservation {slice : Slice} {profile : Profile}
     (interval : StoredLoadInterval ssa fn q.block parent.body.length suffix)
     (pc : q.instruction = parent.body.length - suffix.length)
     (frame : q.frame = fn)
-    (stacked : StackedInstructionPoint source ssa before p q)
+    (stacked : StackedInstructionPoint source ssa (continuation := continuation) before p q)
     (sourceRunning : p.resourceExhausted = false)
     (targetRunning : q.resourceExhausted = false)
     (observed : source.terminalObservation p = some observation) :
@@ -136,8 +138,9 @@ theorem TermRenames.entryReturnObservation {slice : Slice} {profile : Profile}
       rfl)
     finalRunning).trans (baseEq ▸ renderTarget)⟩
 
-private theorem CallStack.nilTarget {source : Memory lang profile} {ssa : SSA lang profile} {sourceStack}
-    (stack : CallStack (language := language) source ssa sourceStack []) : sourceStack = [] := by
+private theorem CallStack.nilTarget {source : Memory lang profile} {ssa : SSA lang profile}
+    {continuation : SavedContinuation language lang} {sourceStack}
+    (stack : CallStack (language := language) source ssa (continuation := continuation) sourceStack []) : sourceStack = [] := by
   cases stack
   rfl
 
@@ -210,6 +213,7 @@ private theorem registerNoObservationAtOp {view : RegView lang profile}
 the source entry return to have an observation, and a terminal target
 checkpoint cannot still have an operand load to execute. -/
 theorem TermRenames.reflectEntryReturn {slice : Slice} {profile : Profile}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn locals graph witness before suffix ty operand}
     {read : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ty}
@@ -227,7 +231,7 @@ theorem TermRenames.reflectEntryReturn {slice : Slice} {profile : Profile}
     (interval : StoredLoadInterval ssa fn q.block parent.body.length suffix)
     (pc : q.instruction = parent.body.length - suffix.length)
     (frame : q.frame = fn)
-    (stacked : StackedInstructionPoint source ssa before p q)
+    (stacked : StackedInstructionPoint source ssa (continuation := continuation) before p q)
     (sourceRunning : p.resourceExhausted = false)
     (targetRunning : q.resourceExhausted = false)
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
@@ -417,6 +421,7 @@ theorem TermRenames.trapHosted {slice : Slice} {profile : Profile}
 /-- The checked load interval reaches the hosted trap of an ordinary
 instruction with the same runtime source location. -/
 theorem StoredInstRenaming.operationHostedTrap {slice : Slice} {profile : Profile}
+    {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
     {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
     {fn block idx origin opcode types ty checks addresses} {dst : MemoryPlace EarlyTy ty}
     {args : Args (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal) types}
@@ -432,7 +437,7 @@ theorem StoredInstRenaming.operationHostedTrap {slice : Slice} {profile : Profil
         sourceBlock.body[p.instruction]? = some ⟨origin, .op dst op args checks addresses⟩ →
         q.frame = fn → q.block = targetBlock → q.instruction = start →
         p.resourceExhausted = false → q.resourceExhausted = false →
-        StackedInstructionPoint source ssa before p q →
+        StackedInstructionPoint source ssa (continuation := continuation) before p q →
         source.instructionTrap p (.op dst op args checks addresses) = some kind →
         ∃ final, Steps (fun a b => view.StepOutcome a b false) q final ∧
           source.hostedResult p = view.hostedResult final := by

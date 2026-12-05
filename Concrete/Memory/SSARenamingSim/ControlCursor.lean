@@ -7,23 +7,24 @@ open SSARenamingCheck
 open Concrete.Contracts (Steps)
 
 variable {slice : Slice} {profile : Profile}
+variable {continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice)}
 
 private theorem EdgeDestination.segmentPoint
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
     {program : CheckedProgramRenaming source ssa}
     {p q next targetNext : MemoryRegisters (sliceLanguage slice) profile} {rho}
-    (before : StackedInstructionPoint source ssa rho p q)
+    (before : StackedInstructionPoint source ssa (continuation := continuation) rho p q)
     (destination : EdgeDestination source p.frame (program.witnessOf p.frame) p q next targetNext)
     (active : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
       (SSA.baseOf (language := sliceLanguage slice) ssa p.frame)
       ((program.witnessOf p.frame).entryRho next.block) next targetNext)
     (coverage : LinearRegisterCoverage (ssa.regView (language := sliceLanguage slice)).metaView
       (SSA.baseOf (language := sliceLanguage slice) ssa p.frame) targetNext) :
-    SegmentPoint source ssa program next targetNext := by
+    SegmentPoint source ssa program (continuation := continuation) next targetNext := by
   obtain ⟨header, found⟩ := destination.sourceHead
   have frame := destination.sourceFrame
   have declarations := destination.declared
-  have shape : StackedInstructionPoint source ssa ((program.witnessOf next.frame).entryRho next.block)
+  have shape : StackedInstructionPoint source ssa (continuation := continuation) ((program.witnessOf next.frame).entryRho next.block)
       next targetNext := by
     have correct : (program.witnessOf p.frame).entryRho next.block =
         (program.witnessOf next.frame).entryRho next.block :=
@@ -48,10 +49,12 @@ successful edge resumes at the retained head; failed physical reservation
 ends with the same hosted resource observation. -/
 def ControlOutcome (source : EarlyMem slice profile) (ssa : Register.EarlySSA slice profile)
     (program : CheckedProgramRenaming source ssa)
-    (q next targetNext : MemoryRegisters (sliceLanguage slice) profile) : Prop :=
+    (q next targetNext : MemoryRegisters (sliceLanguage slice) profile)
+    (continuation : SavedContinuation (sliceLanguage slice) (sliceLoweringLanguage slice) :=
+      fun _ _ _ _ _ _ => True) : Prop :=
   Steps ((SSA.Execution (language := sliceLanguage slice)).step ssa) q targetNext ∧
   targetNext.resourceExhausted = next.resourceExhausted ∧
-  (next.resourceExhausted = false → SegmentPoint source ssa program next targetNext) ∧
+  (next.resourceExhausted = false → SegmentPoint source ssa program (continuation := continuation) next targetNext) ∧
   (next.resourceExhausted = true →
     (Memory.Execution (language := sliceLanguage slice)).result source next .resourceExhausted ∧
     (SSA.Execution (language := sliceLanguage slice)).result ssa targetNext .resourceExhausted)
@@ -60,14 +63,14 @@ theorem SegmentPoint.jumpForward
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
     {program} {p q next : MemoryRegisters (sliceLanguage slice) profile}
     {block : EarlyMemBlock slice} {edge}
-    (point : SegmentPoint source ssa program p q)
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
     (found : source.blockAt p = some block) (endPC : p.instruction = block.body.length)
     (ending : block.ending = .jump edge)
     (formed : ssa.WF (language := sliceLanguage slice))
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
     (targetRunning : q.resourceExhausted = false)
     (step : (Memory.Execution (language := sliceLanguage slice)).step source p next) :
-    ∃ targetNext, ControlOutcome source ssa program q next targetNext := by
+    ∃ targetNext, ControlOutcome source ssa program (continuation := continuation) q next targetNext := by
   obtain ⟨_, _, stored, _, suffix, lookup, fetched, _, pc, rename, stacked⟩ := point.terminator found endPC
   rw [ending] at rename
   cases matchEnd : stored.ending with
@@ -101,14 +104,14 @@ theorem SegmentPoint.branchForward
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
     {program} {p q next : MemoryRegisters (sliceLanguage slice) profile}
     {block : EarlyMemBlock slice} {read yes no}
-    (point : SegmentPoint source ssa program p q)
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
     (found : source.blockAt p = some block) (endPC : p.instruction = block.body.length)
     (ending : block.ending = .branch read yes no)
     (formed : ssa.WF (language := sliceLanguage slice))
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
     (targetRunning : q.resourceExhausted = false)
     (step : (Memory.Execution (language := sliceLanguage slice)).step source p next) :
-    ∃ targetNext, ControlOutcome source ssa program q next targetNext := by
+    ∃ targetNext, ControlOutcome source ssa program (continuation := continuation) q next targetNext := by
   obtain ⟨_, _, stored, _, _, lookup, fetched, interval, pc, rename, stacked⟩ := point.terminator found endPC
   have actual := rename
   rw [ending] at rename
@@ -172,7 +175,7 @@ source and preserve the retained continuation or the resource result. -/
 theorem SegmentPoint.safeControl
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
     {program} {p q : MemoryRegisters (sliceLanguage slice) profile} {block : EarlyMemBlock slice}
-    (point : SegmentPoint source ssa program p q)
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
     (found : source.blockAt p = some block) (endPC : p.instruction = block.body.length)
     (branches : (∃ edge, block.ending = .jump edge) ∨ (∃ test yes no, block.ending = .branch test yes no))
     (formed : ssa.WF (language := sliceLanguage slice))
@@ -180,9 +183,9 @@ theorem SegmentPoint.safeControl
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
     (sourceRunning : p.resourceExhausted = false) (targetRunning : q.resourceExhausted = false) :
     ∃ next targetNext, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
-      ControlOutcome source ssa program q next targetNext := by
+      ControlOutcome source ssa program (continuation := continuation) q next targetNext := by
   obtain ⟨next, tick⟩ := sourceControlProgress found endPC sourceRunning branches safe reached
-  have outcome : ∃ targetNext, ControlOutcome source ssa program q next targetNext := by
+  have outcome : ∃ targetNext, ControlOutcome source ssa program (continuation := continuation) q next targetNext := by
     rcases branches with ⟨_, jump⟩ | ⟨_, _, _, branch⟩
     · exact point.jumpForward found endPC jump formed reached targetRunning tick
     · exact point.branchForward found endPC branch formed reached targetRunning tick
@@ -267,7 +270,7 @@ theorem SegmentPoint.finishTerminator
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
     {program} {p q : MemoryRegisters (sliceLanguage slice) profile}
     {block : EarlyMemBlock slice} {observation}
-    (point : SegmentPoint source ssa program p q)
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
     (found : source.blockAt p = some block) (endPC : p.instruction = block.body.length)
     (formed : ssa.WF (language := sliceLanguage slice))
     (static : SSAStaticCheck.StaticFacts source ssa)
@@ -354,7 +357,7 @@ theorem SegmentPoint.returnForward
     {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
     {program} {p q next : MemoryRegisters (sliceLanguage slice) profile}
     {block : EarlyMemBlock slice} {operand}
-    (point : SegmentPoint source ssa program p q)
+    (point : SegmentPoint source ssa program (continuation := continuation) p q)
     (found : source.blockAt p = some block) (endPC : p.instruction = block.body.length)
     (ending : block.ending = .ret operand)
     (formed : ssa.WF (language := sliceLanguage slice))
@@ -363,7 +366,8 @@ theorem SegmentPoint.returnForward
     (step : (Memory.Execution (language := sliceLanguage slice)).step source p next) :
     ∃ targetNext, Steps ((SSA.Execution (language := sliceLanguage slice)).step ssa) q targetNext ∧
       targetNext.resourceExhausted = next.resourceExhausted ∧
-      (next.resourceExhausted = false → ∃ after, StackedInstructionPoint source ssa after next targetNext) ∧
+      (next.resourceExhausted = false → ∃ after, StackedInstructionPoint source ssa (continuation := continuation) after next targetNext ∧
+        continuation next.frame next.block next.instruction targetNext.block targetNext.instruction after) ∧
       (next.resourceExhausted = true →
         (Memory.Execution (language := sliceLanguage slice)).result source next .resourceExhausted ∧
         (SSA.Execution (language := sliceLanguage slice)).result ssa targetNext .resourceExhausted) := by
@@ -373,7 +377,8 @@ theorem SegmentPoint.returnForward
   have simulate {prepared mode} (raw : source.StepOutcome p prepared mode) :
       ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
         view.StepOutcome final targetNext mode ∧
-        (mode = false → ∃ after, StackedInstructionPoint source ssa after prepared targetNext) := by
+        (mode = false → ∃ after, StackedInstructionPoint source ssa (continuation := continuation) after prepared targetNext ∧
+        continuation prepared.frame prepared.block prepared.instruction targetNext.block targetNext.instruction after) := by
     have control := Memory.StepOutcome.terminatorAt (language := sliceLanguage slice) raw found noOp
     rw [ending] at control rename
     cases operand with
@@ -420,6 +425,28 @@ theorem SegmentPoint.returnForward
       fun impossible => Bool.noConfusion impossible,
       fun _ => ⟨source.exhausted_result mode, observed⟩⟩
 
+/-- A completed return reinstates the checked suffix of the suspended
+caller at the restored register environment. -/
+theorem SegmentPoint.returnChecked
+    {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    {program} {p q next : MemoryRegisters (sliceLanguage slice) profile}
+    {block : EarlyMemBlock slice} {operand}
+    (point : SegmentPoint source ssa program (continuation := CheckedContinuation source ssa program) p q)
+    (found : source.blockAt p = some block) (endPC : p.instruction = block.body.length)
+    (ending : block.ending = .ret operand)
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (targetRunning : q.resourceExhausted = false)
+    (step : (Memory.Execution (language := sliceLanguage slice)).step source p next) :
+    ∃ targetNext, ControlOutcome source ssa program
+      (continuation := CheckedContinuation source ssa program) q next targetNext := by
+  obtain ⟨targetNext, path, flags, restored, failed⟩ :=
+    point.returnForward found endPC ending formed reached targetRunning step
+  refine ⟨targetNext, path, flags, ?_, failed⟩
+  intro normal
+  obtain ⟨after, active, checked⟩ := restored normal
+  exact checked next targetNext rfl rfl rfl rfl rfl active
+
 /-- The call prologue's checked endpoint establishes the callee cursor;
 the active frame carries the pushed caller stack. -/
 theorem CallHead.segmentPoint
@@ -427,12 +454,67 @@ theorem CallHead.segmentPoint
     {program : CheckedProgramRenaming source ssa} {callee}
     {p q : MemoryRegisters (sliceLanguage slice) profile}
     (head : CallHead source callee (program.witnessOf callee) p q)
-    (stacked : StackedInstructionPoint source ssa ((program.witnessOf callee).entryRho p.block) p q) :
-    SegmentPoint source ssa program p q := by
+    (stacked : StackedInstructionPoint source ssa (continuation := continuation) ((program.witnessOf callee).entryRho p.block) p q) :
+    SegmentPoint source ssa program (continuation := continuation) p q := by
   obtain ⟨block, found⟩ := head.sourceBlock
   have image := (congrArg (fun fn => (program.witnessOf fn).blockMap p.block) head.sourceFrame).trans head.targetImage
   have rho := congrArg (fun fn => (program.witnessOf fn).entryRho p.block) head.sourceFrame
   exact SegmentPoint.atHead found head.sourcePC head.targetPC image
-    (Eq.mp (congrArg (fun env => StackedInstructionPoint source ssa env p q) rho.symm) stacked)
+    (Eq.mp (congrArg (fun env => StackedInstructionPoint source ssa (continuation := continuation) env p q) rho.symm) stacked)
+
+/-- Enter a checked call and save the exact suffix from the calling
+segment. Its physical prologue can reflect the actual target batch. -/
+theorem SegmentPoint.enterCall
+    {source : EarlyMem slice profile} {ssa : Register.EarlySSA slice profile}
+    {program} {p q next : MemoryRegisters (sliceLanguage slice) profile}
+    {block : EarlyMemBlock slice} {origin callee dst args checks mode}
+    (point : SegmentPoint source ssa program
+      (continuation := CheckedContinuation source ssa program) p q)
+    (found : source.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some ⟨origin, .call callee dst args checks⟩)
+    (entry : EntryRenames source ssa callee (program.witnessOf callee))
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (step : source.InstructionStep p next false (.call callee dst args checks) mode) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    ∃ entered, Steps (fun a b => view.StepOutcome a b false) q entered ∧
+      (mode = false → ∃ arrived, Steps (fun a b => view.StepOutcome a b false) entered arrived ∧
+        SegmentPoint source ssa program (continuation := CheckedContinuation source ssa program) next arrived) ∧
+      (mode = true → ∃ failed, view.StepOutcome entered failed true) ∧
+      CallPrologue source ssa callee dst args checks p entered := by
+  dsimp only
+  rcases point.ordinaryOrResidual found fetched with
+    ⟨before, after, _, _, checked, stacked, renamed, fresh, image, resume⟩ | ⟨_, _, _, _, plain⟩
+  · cases renamed with
+    | call operands destination =>
+      rename_i afterReads loads decodedArgs decodedDest
+      obtain ⟨_, _, stored, prelude, _, lookup, atBlock, pc, body⟩ := image
+      have id := eq_of_beq (Array.find?_some
+        (p := fun stored : Register.EarlySSABlock slice => stored.id == q.block) atBlock)
+      let callPC := prelude.length + loads.length
+      have atOp : StoredLoadPrefix ssa p.frame q.block callPC loads
+          (.located origin (.call callee decodedDest decodedArgs checks)) :=
+        id ▸ StoredLoadPrefix.ofBody lookup (id.symm ▸ atBlock) body
+      have call : CheckedCallAt source ssa p.frame block.id p.instruction origin callee dst args checks
+          before after q.block prelude.length callPC :=
+        ⟨afterReads, loads, decodedArgs, decodedDest, operands, destination, atOp, fresh,
+          (Nat.add_sub_cancel prelude.length loads.length).symm⟩
+      let op : SSAOp (ReferenceSSA.EarlyLowering slice) :=
+        .located origin (.call callee decodedDest decodedArgs checks)
+      have savedPC : q.instruction + (List.append (α := SSAOp (ReferenceSSA.EarlyLowering slice)) loads [op]).length = callPC + 1 := by
+        have opsLength : (List.append (α := SSAOp (ReferenceSSA.EarlyLowering slice)) loads [op]).length =
+            loads.length + 1 := List.length_append (as := loads) (bs := [op])
+        rw [pc, opsLength]
+        exact (Nat.add_assoc ..).symm
+      have saved : CheckedContinuation source ssa program p.frame p.block (p.instruction + 1)
+          q.block (q.instruction + (List.append (α := SSAOp (ReferenceSSA.EarlyLowering slice)) loads [op]).length) after :=
+        CheckedContinuation.ofOrdinary found resume
+      obtain ⟨entered, lead, normal, exhausted, reflect⟩ :=
+        call.enterParameterizedCallAtHead checked entry formed p q next mode
+          stacked.active.frame.symm rfl pc stacked (savedPC ▸ saved) step
+      refine ⟨entered, lead, ?_, exhausted, reflect⟩
+      intro committed
+      obtain ⟨arrived, path, aligned, head⟩ := normal committed
+      exact ⟨arrived, path, head.segmentPoint aligned⟩
+  · cases plain
 
 end Concrete.Memory.SSARenaming
