@@ -42,7 +42,7 @@ def main(catalog: Path) -> int:
     if any(REFERENCE.fullmatch(name) for name in composed):
         raise ValueError("a composed theorem uses a premise identifier")
 
-    for name in (b"P_print_scalar", b"P_toolchain[llvm]"):
+    for name in (b"P_print", b"P_toolchain[llvm]"):
         if unresolved(Path("Concrete/Backend/LLVM.lean"), name, active):
             raise ValueError(f"reference control rejected {name.decode()}")
     # Check the qualified spelling as a whole and reject retired IDs in active files.

@@ -1013,7 +1013,9 @@ cp "$root/tests/slice0/answer.con" "$helper_project/tests/slice0/"
 private_cli_installation "$helper_install"
 publish_lib="$helper_install/scripts/checks/lib"
 publish_cli=(bash -c 'cd "$1" && shift && exec "$@"' _ "$helper_project" "$helper_install/.lake/build/bin/concrete")
-printf '%s\n' 'head -c 65536 /dev/zero | tr "\000" x' >"$publish_lib/slice0_native.sh"
+# The CLI asks the helper for the target first; the fake answers that from the real helper.
+printf '%s\n' "[ \"\${1:-}\" != target ] || exec bash '$root/scripts/checks/lib/slice0_native.sh' target" \
+  'head -c 65536 /dev/zero | tr "\000" x' >"$publish_lib/slice0_native.sh"
 check_cli_output_failure cli-helper-stdout 1 "${publish_cli[@]}" \
   build tests/slice0/answer.con -o "$helper_project/out" --backend llvm
 cp "$root/scripts/checks/lib/slice0_native.sh" "$publish_lib/"
@@ -1162,7 +1164,9 @@ fi
 new_output="$helper_project/new-parent/nested/out"
 log="$work/ctl/publication-lookup-unknown-new"
 cp "$publish_lib/slice0_native.sh" "$work/ctl/native-success.sh"
-printf '%s\n' 'touch native-ran-before-lookup' 'exit 99' >"$publish_lib/slice0_native.sh"
+# The target query precedes the lookup probe; only a native build would be out of order.
+printf '%s\n' "[ \"\${1:-}\" != target ] || exec bash '$work/ctl/native-success.sh' target" \
+  'touch native-ran-before-lookup' 'exit 99' >"$publish_lib/slice0_native.sh"
 check_cli_diagnostic "CLI first build with unknown lookup rules" "$log" "refuse 2 TOOL-FAILURE" \
   env PUBLICATION_CONTROL=lookup-unknown-new "${publish_cli[@]}" \
   build tests/slice0/answer.con -o "$new_output" --backend llvm

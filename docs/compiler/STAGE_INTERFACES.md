@@ -549,7 +549,8 @@ Observable changes:
   header and the registered lowering's blocks, and `lcb_body.s` is assembled from
   the registered output. Artifact names, exit codes, stderr bytes and the built
   executables' observations are unchanged on every fixture;
-- an LLVM-only build queries the native helper for the target;
+- an LLVM-only build queries the native helper for the target, as a default build
+  already did, before the publication lookup probe and before any native build;
 - when a build would fail for two reasons, the order changes: compiler
   installation and target failures are now reported before source refusals, as the
   profile is needed before the pipeline runs.

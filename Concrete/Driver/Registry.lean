@@ -401,31 +401,35 @@ theorem build_lcb_ran {target : Backend.LCB.Target} {input : Source}
 private def oneDifferent (profile : Profile) : Passes slice0 profile :=
   { production profile with lowerMemory := fun _ => .error (.invalidInput ⟨`control, 1⟩) }
 
-
 /-- Restoring the changed field restores the check, so the control isolates that field. -/
 example (profile : Profile) :
     { oneDifferent profile with lowerMemory := Concrete.Memory.Validate.lowerMemory } =
       Slice0EndToEnd.passes profile := rfl
 
-/-- error: Type mismatch
-  rfl
-has type
-  ?m.3 = ?m.3
-but is expected to have type
-  oneDifferent profile = Slice0EndToEnd.passes profile -/
-#guard_msgs in
-example (profile : Profile) : oneDifferent profile = Slice0EndToEnd.passes profile := rfl
+/-- Production memory lowering never reports the control's rule. -/
+private theorem lowerMemory_ne_control {profile : Profile}
+    (mir : MIR (sliceLoweringLanguage slice0) profile) :
+    Memory.Validate.lowerMemory mir ≠ .error (.invalidInput ⟨`control, 1⟩) := by
+  unfold Memory.Validate.lowerMemory
+  split
+  · simp
+  · split
+    · simp
+    · simp [Memory.Validate.invalidMIRRule]
 
-/-- error: Application type mismatch: The argument
-  rfl
-has type
-  ?m.15 = ?m.15
-but is expected to have type
-  (oneDifferent profile).lowerMemory = Memory.Validate.lowerMemory
-in the application
-  Wired.mk rfl rfl rfl rfl rfl rfl -/
-#guard_msgs in
-example (profile : Profile) : Wired (oneDifferent profile) :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl⟩
+/-- An input at which the two memory passes differ. -/
+private def controlMIR (profile : Profile) : MIR (sliceLoweringLanguage slice0) profile :=
+  { project := ConcreteSpec.Core.SourcePathSpan.tabProject, entry := earlyEntry,
+    signatures := [], functions := [] }
+
+/-- The control is not the theorem's bundle. -/
+example (profile : Profile) : oneDifferent profile ≠ Slice0EndToEnd.passes profile :=
+  fun same => lowerMemory_ne_control (controlMIR profile)
+    (congrFun (congrArg (·.lowerMemory) same) (controlMIR profile)).symm
+
+/-- The control fails the wiring check, at its changed pass. -/
+example (profile : Profile) : ¬ Wired (oneDifferent profile) :=
+  fun wired => lowerMemory_ne_control (controlMIR profile)
+    (congrFun wired.lowerMemory (controlMIR profile)).symm
 
 end Concrete.Driver
