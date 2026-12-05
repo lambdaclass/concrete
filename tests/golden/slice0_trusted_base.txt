@@ -21,7 +21,9 @@ theorem Concrete.Parse.parseStream_parity axioms: propext, Quot.sound
 theorem Concrete.Parse.parseStreamWithRefusal_ne_error_none axioms: propext, Quot.sound
 theorem Concrete.Parse.parseStream_exhaustive axioms: propext, Quot.sound
 theorem Concrete.FrontendPremises.parse_discharged axioms: propext, Quot.sound
-theorem Concrete.Admission.prepareParsed_preservesExecution axioms: propext, Classical.choice, Quot.sound
+theorem Concrete.Admission.prepareParsed_preservesLocated axioms: propext, Classical.choice, Quot.sound
+theorem Concrete.prepareSurface0_refines axioms: propext, Classical.choice, Quot.sound
+theorem Concrete.registeredSlice0Frontend_refines axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.ImageTheorem.ElaborationContract.sound axioms: propext, Classical.choice, Quot.sound
 theorem Concrete.ImageTheorem.sourceTrap_coreObservation axioms: propext, Classical.choice, Quot.sound
 theorem ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesLocated axioms: propext, Classical.choice, Quot.sound

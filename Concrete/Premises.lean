@@ -17,6 +17,7 @@ import Concrete.Backend.LLVM
 import Concrete.Lex
 import Concrete.Stages
 import Concrete.Theorem
+import Concrete.SourceCoreRefinement
 
 namespace Concrete
 
@@ -171,7 +172,9 @@ def theorems : List Lean.Name := [
   ``Concrete.Parse.parseStreamWithRefusal_ne_error_none,
   ``Concrete.Parse.parseStream_exhaustive,
   ``Concrete.FrontendPremises.parse_discharged,
-  ``Concrete.Admission.prepareParsed_preservesExecution,
+  ``Concrete.Admission.prepareParsed_preservesLocated,
+  ``Concrete.prepareSurface0_refines,
+  ``Concrete.registeredSlice0Frontend_refines,
   ``Concrete.ImageTheorem.ElaborationContract.sound,
   ``Concrete.ImageTheorem.sourceTrap_coreObservation,
   ``ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesLocated,
