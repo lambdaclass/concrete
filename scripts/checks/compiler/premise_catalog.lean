@@ -4,15 +4,6 @@ import Concrete.Premises
 
 open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate
 
--- Quoted-name shape controls. One span, and a span holding an inner run of another length, pass.
--- A span pairing the closer of one code span with the opener of the next has a valid shape, so
--- the scanner's source-context check refuses it, not this one. Unbalanced runs, an inner run of
--- the delimiter length, a quote form outside the grammar, an empty or multi-line span fail.
-#guard isCodeSpan "`name`" && isCodeSpan "``a ` name``" && isCodeSpan "` assumes name on `"
-#guard !isCodeSpan "``name`" && !isCodeSpan "`name``" && !isCodeSpan "`a` name `b`"
-#guard !isCodeSpan "'name'" && !isCodeSpan "\"name\"" && !isCodeSpan "``" && !isCodeSpan "```"
-#guard !isCodeSpan "`a\nname`" && !isCodeSpan "`a\tname`"
-
 private def locationExists (env : Environment) (id : String) : Location → IO Bool
   | .declaration name => pure (env.contains name)
   | .privateDeclaration mod name => do
@@ -295,21 +286,6 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let ids := all.map (·.id) ++ discharges.map (·.id) ++ retiredIds
   unless ids.eraseDups == ids do
     throwError "duplicate premise ID"
-  for quoted in quotedNames do
-    if ids.contains quoted.name then
-      throwError "{quoted.name}: a quoted name must not be a catalog or retired premise ID"
-    if quoted.reason.isEmpty || quoted.path.any (fun c => c == ' ' || c == '\t') then
-      throwError "{quoted.name}: a quoted name needs a reason and a path without spaces"
-    unless quotedSpanSuffixes.any (fun suffix => quoted.path.endsWith suffix) do
-      throwError "{quoted.name}: {quoted.path} has no quoted-span grammar; a Lean file cites a catalog ID"
-    -- The span is one single-line Markdown code span holding the name; the scanner checks that
-    -- it is a real span where it occurs in the file.
-    unless isCodeSpan quoted.context && (quoted.context.splitOn quoted.name).length > 1 &&
-        quoted.count > 0 do
-      throwError "{quoted.name}: a quoted name needs one code span holding it and a positive count"
-  let quotedKeys := quotedNames.map fun quoted => (quoted.name, quoted.path, quoted.context)
-  unless quotedKeys.eraseDups == quotedKeys do
-    throwError "duplicate quoted name entry"
   let .defnInfo source ← getConstInfo ``P_source_core | throwError "expected P_source_core definition"
   let sourceType ← liftTermElabM <| Meta.forallTelescope source.type fun args _ =>
     Meta.mkForallFVars args (source.value.beta args)
@@ -427,5 +403,3 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     IO.println s!"composed {entry.id}"
   for id in retiredIds do
     IO.println s!"retired {id}"
-  for quoted in quotedNames do
-    IO.println s!"quoted\t{quoted.name}\t{quoted.path}\t{quoted.count}\t{quoted.context}"
