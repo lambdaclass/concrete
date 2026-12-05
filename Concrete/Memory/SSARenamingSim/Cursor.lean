@@ -14,7 +14,7 @@ def sourceSegmentRank {slice : Slice} {profile : Profile}
     (source : ReferenceSSA.EarlyMem slice profile) (p : MemoryRegisters (sliceLanguage slice) profile) : Nat :=
   ((source.blockAt p).map fun block => block.body.length - p.instruction).getD 0
 
-private theorem erasedRank {slice : Slice} {profile : Profile}
+theorem sourceSegmentRank_decreases {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile}
     {p next : MemoryRegisters (sliceLanguage slice) profile} {block inst}
     (found : source.blockAt p = some block) (fetched : block.body[p.instruction]? = some inst)
@@ -26,7 +26,7 @@ private theorem erasedRank {slice : Slice} {profile : Profile}
   change block.body.length - (p.instruction + 1) < block.body.length - p.instruction
   omega
 
-private theorem hostedInstruction {slice : Slice} {profile : Profile}
+theorem instructionStep_hosted {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile}
     {p next : MemoryRegisters (sliceLanguage slice) profile} {block inst}
     (running : p.resourceExhausted = false) (nextRunning : next.resourceExhausted = false)
@@ -58,7 +58,7 @@ theorem StackedInstructionPoint.skipVirtualBegin {slice : Slice} {profile : Prof
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
     ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
       next.frame = p.frame ∧ source.blockAt next = some block ∧ next.block = p.block ∧
-      next.instruction = p.instruction + 1 ∧
+      next.instruction = p.instruction + 1 ∧ next.resourceExhausted = false ∧
       StackedInstructionPoint source ssa rho next q ∧ sourceSegmentRank source next < sourceSegmentRank source p := by
   obtain ⟨next, mode, step⟩ := instructionOutcome_of_safe safe reached running found fetched rfl
   cases mode with
@@ -75,12 +75,12 @@ theorem StackedInstructionPoint.skipVirtualBegin {slice : Slice} {profile : Prof
       rw [MemoryRegisters.advance_toMemoryFrame, position.1, position.2.2.1]
       exact found
     have related := (point.active.afterVirtualBegin virtual began).advanceSource
-    exact ⟨opened.advance, hostedInstruction running (position.2.2.2.2.2.trans running) found fetched sourceNext,
-      position.2.2.1, foundNext, position.1, congrArg (· + 1) position.2.1,
+    exact ⟨opened.advance, instructionStep_hosted running (position.2.2.2.2.2.trans running) found fetched sourceNext,
+      position.2.2.1, foundNext, position.1, congrArg (· + 1) position.2.1, position.2.2.2.2.2.trans running,
       ⟨position.2.2.1.symm ▸ related, position.2.2.1.symm ▸ point.coverage,
         position.2.2.1.symm ▸ point.declared, point.handoff,
         position.2.2.2.1.symm ▸ point.callers⟩,
-      erasedRank found fetched foundNext (congrArg (· + 1) position.2.1)⟩
+      sourceSegmentRank_decreases found fetched foundNext (congrArg (· + 1) position.2.1)⟩
 
 /-- Erasing a virtual end removes its source binding at a smaller segment
 rank. Target register lifetimes remain available for frame cleanup. -/
@@ -96,7 +96,7 @@ theorem StackedInstructionPoint.skipVirtualEnd {slice : Slice} {profile : Profil
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
     ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
       next.frame = p.frame ∧ source.blockAt next = some block ∧ next.block = p.block ∧
-      next.instruction = p.instruction + 1 ∧
+      next.instruction = p.instruction + 1 ∧ next.resourceExhausted = false ∧
       StackedInstructionPoint source ssa (updateRho rho root none) next q ∧
       sourceSegmentRank source next < sourceSegmentRank source p := by
   obtain ⟨next, mode, step⟩ := instructionOutcome_of_safe safe reached running found fetched rfl
@@ -113,9 +113,9 @@ theorem StackedInstructionPoint.skipVirtualEnd {slice : Slice} {profile : Profil
         split at member
         · cases member
         · exact point.declared name ty operand member
-      refine ⟨?_, rfl, found, rfl, rfl, ⟨related, point.coverage, good, point.handoff, point.callers⟩, ?_⟩
-      · exact hostedInstruction running running found fetched ⟨_, release, rfl⟩
-      · exact erasedRank found fetched found rfl
+      refine ⟨?_, rfl, found, rfl, rfl, running, ⟨related, point.coverage, good, point.handoff, point.callers⟩, ?_⟩
+      · exact instructionStep_hosted running running found fetched ⟨_, release, rfl⟩
+      · exact sourceSegmentRank_decreases found fetched found rfl
     · cases virtual.symm.trans physical
 
 variable {slice : Slice} {profile : Profile}
@@ -197,7 +197,7 @@ theorem SegmentPoint.skipVirtualBegin
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
     ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
-      SegmentPoint source ssa program next q ∧ sourceSegmentRank source next < sourceSegmentRank source p := by
+      SegmentPoint source ssa program next q ∧ next.resourceExhausted = false ∧ sourceSegmentRank source next < sourceSegmentRank source p := by
   obtain ⟨block, locals, graph, stored, rho, prelude, suffix, _, finalRho, last, consumed, tail,
     found, blockId, graphAt, storedAt, pieces, cursor, segment, ending, evidence, stacked⟩ := point.route
   have atPC := fetched block found
@@ -205,11 +205,11 @@ theorem SegmentPoint.skipVirtualBegin
   have expose := Eq.mp (congrArg (fun ops => SegmentRenames source ssa p.frame block.id p.instruction rho ops
     stored prelude suffix _ finalRho last consumed tail) split) segment
   obtain ⟨origins, remainder⟩ := SegmentRenames.skipVirtualBegin expose virtual
-  obtain ⟨next, tick, sameFrame, foundNext, sameBlock, pc, aligned, rank⟩ :=
+  obtain ⟨next, tick, sameFrame, foundNext, sameBlock, pc, nextRunning, aligned, rank⟩ :=
     stacked.skipVirtualBegin running found atPC virtual safe reached
   refine ⟨next, tick, ⟨block, locals, graph, stored, rho, prelude, suffix, origins, finalRho, last, consumed, tail,
     foundNext, blockId.trans sameBlock.symm, sameFrame.symm ▸ graphAt, storedAt, pieces, cursor,
-    ?_, sameFrame.symm ▸ ending, sameFrame.symm ▸ evidence, aligned⟩, rank⟩
+    ?_, sameFrame.symm ▸ ending, sameFrame.symm ▸ evidence, aligned⟩, nextRunning, rank⟩
   exact sameFrame.symm ▸ pc.symm ▸ remainder
 
 theorem SegmentPoint.skipVirtualEnd
@@ -223,7 +223,7 @@ theorem SegmentPoint.skipVirtualEnd
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
     ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
-      SegmentPoint source ssa program next q ∧ sourceSegmentRank source next < sourceSegmentRank source p := by
+      SegmentPoint source ssa program next q ∧ next.resourceExhausted = false ∧ sourceSegmentRank source next < sourceSegmentRank source p := by
   obtain ⟨block, locals, graph, stored, rho, prelude, suffix, _, finalRho, last, consumed, tail,
     found, blockId, graphAt, storedAt, pieces, cursor, segment, ending, evidence, stacked⟩ := point.route
   have atPC := fetched block found
@@ -231,11 +231,11 @@ theorem SegmentPoint.skipVirtualEnd
   have expose := Eq.mp (congrArg (fun ops => SegmentRenames source ssa p.frame block.id p.instruction rho ops
     stored prelude suffix _ finalRho last consumed tail) split) segment
   obtain ⟨origins, remainder⟩ := SegmentRenames.skipVirtualEnd expose virtual
-  obtain ⟨next, tick, sameFrame, foundNext, sameBlock, pc, aligned, rank⟩ :=
+  obtain ⟨next, tick, sameFrame, foundNext, sameBlock, pc, nextRunning, aligned, rank⟩ :=
     stacked.skipVirtualEnd running found atPC virtual safe reached
   refine ⟨next, tick, ⟨block, locals, graph, stored, updateRho rho root none, prelude, suffix, origins,
     finalRho, last, consumed, tail, foundNext, blockId.trans sameBlock.symm, sameFrame.symm ▸ graphAt,
-    storedAt, pieces, cursor, ?_, sameFrame.symm ▸ ending, sameFrame.symm ▸ evidence, aligned⟩, rank⟩
+    storedAt, pieces, cursor, ?_, sameFrame.symm ▸ ending, sameFrame.symm ▸ evidence, aligned⟩, nextRunning, rank⟩
   exact sameFrame.symm ▸ pc.symm ▸ remainder
 
 /-- Enter the segment of a retained head whose function, source block and
@@ -538,7 +538,7 @@ theorem SegmentPoint.reflectMaterializedBegin
         unfold Memory.blockAt at found ⊢
         rw [MemoryRegisters.advance_toMemoryFrame, pFields.1, pFields.2.2.1]
         exact found
-      have sourceMove := hostedInstruction (next := prior.advance) sourceRunning (pFields.2.2.2.2.2.trans sourceRunning)
+      have sourceMove := instructionStep_hosted (next := prior.advance) sourceRunning (pFields.2.2.2.2.2.trans sourceRunning)
         found fetched sourceNext
       have available : LinearRegisterCoverage (ssa.regView (language := sliceLanguage slice)).metaView
           (SSA.baseOf (language := sliceLanguage slice) ssa prior.advance.frame) opened.advance := by
@@ -578,12 +578,12 @@ theorem SegmentPoint.rankedErasure {slice : Slice} {profile : Profile}
   · have atInstruction : ∀ body, source.blockAt p = some body →
         body.body[p.instruction]? = some ⟨origin, .beginLifetime root⟩ :=
       fun _ lookup => Option.some.inj (found.symm.trans lookup) ▸ begin
-    obtain ⟨after, step, cursor, rank⟩ := point.skipVirtualBegin atInstruction virtual running safe reached
+    obtain ⟨after, step, cursor, _, rank⟩ := point.skipVirtualBegin atInstruction virtual running safe reached
     exact .sourceOnly after step cursor rank
   · have atInstruction : ∀ body, source.blockAt p = some body →
         body.body[p.instruction]? = some ⟨origin, .endLifetime root⟩ :=
       fun _ lookup => Option.some.inj (found.symm.trans lookup) ▸ ending
-    obtain ⟨after, step, cursor, rank⟩ := point.skipVirtualEnd atInstruction virtual running safe reached
+    obtain ⟨after, step, cursor, _, rank⟩ := point.skipVirtualEnd atInstruction virtual running safe reached
     exact .sourceOnly after step cursor rank
 
 private theorem endFields {source : ReferenceSSA.EarlyMem slice profile}
@@ -636,7 +636,7 @@ theorem SegmentPoint.reflectMaterializedEnd
         unfold Memory.blockAt at found ⊢
         rw [MemoryRegisters.advance_toMemoryFrame, pFields.1, pFields.2.2.1]
         exact found
-      have sourceMove := hostedInstruction (next := prior.advance) sourceRunning
+      have sourceMove := instructionStep_hosted (next := prior.advance) sourceRunning
         (pFields.2.2.2.2.1.trans sourceRunning) found fetched sourceNext
       have available : LinearRegisterCoverage (ssa.regView (language := sliceLanguage slice)).metaView
           (SSA.baseOf (language := sliceLanguage slice) ssa prior.advance.frame) ended.advance := by

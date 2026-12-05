@@ -1,5 +1,6 @@
 import Concrete.Memory.SSARenamingSim.Edge
 import Concrete.Memory.SSARenamingSim.Transfer
+import Concrete.Memory.SSARenamingSim.TransferCursor
 import Concrete.Memory.SSARenamingSim.Operation
 import Concrete.Memory.SSARenamingSim.Lifetime
 import Concrete.Memory.SSARenamingSim.Destructure
@@ -229,6 +230,36 @@ theorem registeredPhysicalCopyAssignment :
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
+
+/-- The registered physical assignment leaves one pending target
+operation after its load. That operation pairs with the source assignment. -/
+theorem registeredPhysicalAssignmentCursor :
+    let source := Memory.Execution (language := L)
+    let view := copyLoadOutput.regView (language := L)
+    let entry := (copyLoadInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+    ∃ program : Concrete.Memory.SSARenamingCheck.CheckedProgramRenaming copyLoadInput copyLoadOutput,
+      ∀ p q loaded : MemoryRegisters L profile,
+        SegmentPoint copyLoadInput copyLoadOutput program p q →
+        copyLoadInput.blockAt p = some entry →
+        p.instruction = 3 →
+        p.resourceExhausted = false →
+        ProgramSafe source copyLoadInput →
+        source.finite copyLoadInput p →
+        view.StepOutcome q loaded false →
+        (∃ next, view.StepOutcome loaded next false) ∧
+        ∀ next exhausting, view.StepOutcome loaded next exhausting →
+          exhausting = false ∧
+          SimStep (source.step copyLoadInput) (TransferCursor copyLoadInput copyLoadOutput program)
+            (fun p _ => sourceSegmentRank copyLoadInput p) (fun _ q => targetBlockRank copyLoadOutput q)
+            p loaded next := by
+  obtain ⟨checked⟩ := buildSSA_renaming copyLoadBuilt
+  refine ⟨checked.program, ?_⟩
+  intro p q loaded point found pc running safe reached loadTick
+  have fetched : ((copyLoadInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)).body[p.instruction]? =
+      some ⟨origin, transferInstruction false (bytePlace 1) (.copy (bytePlace 0))⟩ := by
+    exact congrArg (fun i => ((copyLoadInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)).body[i]?) pc
+  exact TransferCursor.finishPending (mode := .copy) point found fetched loadTick running safe reached
+    (buildSSA_wf copyLoadBuilt)
 
 theorem residualVirtualBegin :
     let view := residualOutput.regView (language := sliceLanguage slice0)
