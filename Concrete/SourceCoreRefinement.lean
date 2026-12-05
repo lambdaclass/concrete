@@ -72,7 +72,13 @@ private theorem diagnostic_agrees {project : Project} {p : EarlyProgram} {i : Na
   let site : DiagnosticSite :=
     ⟨⟨i⟩, ⟨file.path.render.text, b.operationSpan.line, b.operationSpan.column⟩⟩
   have resolved : runtimeSite (preparedCore project p).project { origin with operation := ⟨i⟩ } =
-      some site := by simp [runtimeSite, preparedCore, loc, surfaceFileSpan, hf, site]
+      some site := by
+    unfold runtimeSite
+    rw [loc]
+    change (project.fileAt b.operationSpan.fileId >>= fun file =>
+      some ⟨⟨i⟩, ⟨file.path.render.text, b.operationSpan.line, b.operationSpan.column⟩⟩) = some site
+    rw [hf]
+    rfl
   rw [CoreInput.observeHosted_trapped_eq found resolved]
   simp [Slice0Source.diagnostic, hf, site]
 

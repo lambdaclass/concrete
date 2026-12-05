@@ -5165,10 +5165,12 @@ Concrete.Parse.driver_registry_parse_parity	Classical.choice Quot.sound propext
 Concrete.Parse.lexStream_source_eq	Classical.choice Quot.sound propext
 Concrete.Parse.lexStream_surfaceTokens_eq	Classical.choice Quot.sound propext
 Concrete.Parse.parseForDriver_derives	Classical.choice Quot.sound propext
+Concrete.Parse.parseStreamFor.eq_1	Quot.sound propext
 Concrete.Parse.parseStreamFor_derives	Quot.sound propext
 Concrete.Parse.parseStreamFor_exhaustive	Quot.sound propext
 Concrete.Parse.parseStreamFor_parity	Quot.sound propext
 Concrete.Parse.parseStreamFor_parity_wf	Quot.sound propext
+Concrete.Parse.parseStreamWithRefusalFor.eq_1	Quot.sound propext
 Concrete.Parse.parseStreamWithRefusalFor_error_some_iff	Quot.sound propext
 Concrete.Parse.parseStreamWithRefusalFor_ne_error_none	Quot.sound propext
 Concrete.Parse.parseStreamWithRefusal_ne_error_none	Quot.sound propext
@@ -5479,23 +5481,13 @@ ConcreteSpec.Slice0Source.Execution._proof_2	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_3	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_4	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._simp_1	propext
-ConcreteSpec.Slice0Source.bindingSlots.eq_1	propext
-ConcreteSpec.Slice0Source.compound._sparseCasesOn_1.else_eq	propext
-ConcreteSpec.Slice0Source.compound.eq_1	propext
-ConcreteSpec.Slice0Source.compound.eq_2	propext
 ConcreteSpec.Slice0Source.diagnostic.eq_1	Quot.sound propext
-ConcreteSpec.Slice0Source.leftSlots.eq_1	propext
 ConcreteSpec.Slice0Source.observe._sparseCasesOn_3.else_eq	propext
 ConcreteSpec.Slice0Source.observe._sparseCasesOn_4.else_eq	propext
 ConcreteSpec.Slice0Source.observe.eq_1	Quot.sound propext
 ConcreteSpec.Slice0Source.observe.eq_2	Quot.sound propext
 ConcreteSpec.Slice0Source.observe.eq_3	Quot.sound propext
 ConcreteSpec.Slice0Source.observes_iff	Quot.sound propext
-ConcreteSpec.Slice0Source.operandSlots.eq_1	propext
-ConcreteSpec.Slice0Source.operandSlots.eq_2	propext
-ConcreteSpec.Slice0Source.operandSlots.eq_3	propext
-ConcreteSpec.Slice0Source.operandSlots.eq_def	propext
-ConcreteSpec.Slice0Source.run.eq_1	propext
 ConcreteSpec.Slice0Source.safe_of_observation	Quot.sound propext
 ConcreteSpec.Slice0Source.terminal_trace	Quot.sound propext
 ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_elaborates	Classical.choice Quot.sound propext
@@ -5507,7 +5499,6 @@ ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_reportedTrap	Clas
 ConcreteSpec.StageInterface.SurfacePreparation.runLocated.eq_1	propext
 ConcreteSpec.StageInterface.SurfacePreparation.runLocatedWith.eq_1	propext
 ConcreteSpec.StageInterface.SurfacePreparation.runLocated_outcome	Quot.sound propext
-ConcreteSpec.StageInterface.surfaceFileSpan.eq_1	
 List.forM.eq_def	
 PLift.up.congr_simp	
 Std.Legacy.Range.mk.congr_simp	
@@ -10576,7 +10567,6 @@ _private.Concrete.SourceCoreRefinement.0.Concrete.binding_origin	Quot.sound prop
 _private.Concrete.SourceCoreRefinement.0.Concrete.core_terminal_trace	Quot.sound propext
 _private.Concrete.SourceCoreRefinement.0.Concrete.diagnostic_agrees	Quot.sound propext
 _private.Concrete.SourceCoreRefinement.0.Concrete.preparedCore._proof_1	Quot.sound propext
-_private.Concrete.SourceCoreRefinement.0.Concrete.preparedCore.eq_1	Quot.sound propext
 _private.Concrete.SourceCoreRefinement.0.Concrete.sibling_projection	propext
 _private.Concrete.SourceExecution.0.ConcreteSpec.Slice0Source.observe.match_3.eq_1	propext
 _private.Concrete.SourceExecution.0.ConcreteSpec.Slice0Source.observe.match_3.eq_2	propext
@@ -10596,13 +10586,8 @@ _private.Concrete.SourcePreparationProof.0.Concrete.IntegratedCore.Agreement.fir
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.Slice0Source.add.match_1.eq_1	propext
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.Slice0Source.add.match_1.eq_2	propext
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.Slice0Source.add.match_1.eq_3	propext
-_private.Concrete.SourcePreparationProof.0.ConcreteSpec.Slice0Source.compound.match_1.eq_1	propext
-_private.Concrete.SourcePreparationProof.0.ConcreteSpec.Slice0Source.compound.match_1.eq_2	propext
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.Slice0Source.evalExprWith.match_1.eq_1	
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.Slice0Source.evalExprWith.match_1.eq_2	
-_private.Concrete.SourcePreparationProof.0.ConcreteSpec.Slice0Source.operandSlots.match_1.eq_1	
-_private.Concrete.SourcePreparationProof.0.ConcreteSpec.Slice0Source.operandSlots.match_1.eq_2	
-_private.Concrete.SourcePreparationProof.0.ConcreteSpec.Slice0Source.operandSlots.match_1.eq_3	
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.AdvancesWith.fault	propext
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.AdvancesWith.next	propext
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.AdvancesWith.populated	propext
@@ -10629,7 +10614,7 @@ _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePr
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.binding_reported.match_1.eq_2	
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.bodyWorker._proof_1	propext
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.body_correct	Classical.choice Quot.sound propext
-_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.body_correct._proof_1_12	Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.body_correct._proof_1_4	Quot.sound propext
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.body_packed	Classical.choice Quot.sound propext
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.body_shape	Classical.choice Quot.sound propext
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.coreEnv.eq_1	
@@ -10686,13 +10671,13 @@ _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePr
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.left_slots	propext
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lookup_fresh	
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lowerExpr_slots	Quot.sound propext
-_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lowerExpr_slots._proof_1_11	Quot.sound propext
-_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lowerExpr_slots._proof_1_12	Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lowerExpr_slots._proof_1_7	Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lowerExpr_slots._proof_1_8	Quot.sound propext
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lowerExpr_slots.match_1_3.eq_1	
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lowerExpr_slots.match_1_3.eq_2	
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lowerLeft_correct	Quot.sound propext
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lowerLeft_position	Quot.sound propext
-_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lowerLeft_position._proof_1_2	Quot.sound propext
+_private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lowerLeft_position._proof_1_1	Quot.sound propext
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lower_add	propext
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lower_bind	propext
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.StageInterface.SurfacePreparation.lower_bind._proof_1	

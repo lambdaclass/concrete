@@ -105,3 +105,14 @@ theorem body_report_fault (env : Env) (position : Nat) (body : List Statement) :
       simp only [evalBodyWith, evalBody, mapError_bind, expr_report_fault, ih]
 
 end ConcreteSpec.Slice0Source
+
+-- Realize the equations used by the preparation simulation in their defining module.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.leftSlots.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.operandSlots.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.operandSlots.eq_2
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.operandSlots.eq_3
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.operandSlots.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.compound.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.compound.eq_2
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.compound._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice0Source.bindingSlots.eq_1

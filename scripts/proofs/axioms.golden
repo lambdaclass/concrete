@@ -5360,8 +5360,12 @@ ConcreteSpec.Slice0Source.add._sparseCasesOn_2.else_eq	propext
 ConcreteSpec.Slice0Source.add._sparseCasesOn_3.else_eq	propext
 ConcreteSpec.Slice0Source.add._sparseCasesOn_4.else_eq	propext
 ConcreteSpec.Slice0Source.add.eq_1	propext
+ConcreteSpec.Slice0Source.bindingSlots.eq_1	propext
 ConcreteSpec.Slice0Source.body_erases	Quot.sound propext
 ConcreteSpec.Slice0Source.body_report_fault	Quot.sound propext
+ConcreteSpec.Slice0Source.compound._sparseCasesOn_1.else_eq	propext
+ConcreteSpec.Slice0Source.compound.eq_1	propext
+ConcreteSpec.Slice0Source.compound.eq_2	propext
 ConcreteSpec.Slice0Source.evalBody.eq_1	propext
 ConcreteSpec.Slice0Source.evalBody.eq_2	propext
 ConcreteSpec.Slice0Source.evalBody.eq_3	propext
@@ -5386,6 +5390,7 @@ ConcreteSpec.Slice0Source.instDecidableEqFault.decEq._proof_4
 ConcreteSpec.Slice0Source.instDecidableEqFault.decEq._proof_5	
 ConcreteSpec.Slice0Source.instDecidableEqFault.decEq._proof_6	
 ConcreteSpec.Slice0Source.instDecidableEqFault.decEq._proof_7	
+ConcreteSpec.Slice0Source.leftSlots.eq_1	propext
 ConcreteSpec.Slice0Source.next.eq_1	propext
 ConcreteSpec.Slice0Source.next.eq_10	propext
 ConcreteSpec.Slice0Source.next.eq_11	propext
@@ -5397,6 +5402,11 @@ ConcreteSpec.Slice0Source.next.eq_6	propext
 ConcreteSpec.Slice0Source.next.eq_7	propext
 ConcreteSpec.Slice0Source.next.eq_8	propext
 ConcreteSpec.Slice0Source.next.eq_9	propext
+ConcreteSpec.Slice0Source.operandSlots.eq_1	propext
+ConcreteSpec.Slice0Source.operandSlots.eq_2	propext
+ConcreteSpec.Slice0Source.operandSlots.eq_3	propext
+ConcreteSpec.Slice0Source.operandSlots.eq_def	propext
+ConcreteSpec.Slice0Source.run.eq_1	propext
 ConcreteSpec.Slice0Source.run_adequate	propext
 ConcreteSpec.Slice0Source.run_reachable	propext
 ConcreteSpec.Slice1Source.Fault.stuck.inj	
@@ -10127,6 +10137,8 @@ _private.ConcreteSpec.Spec.Scalar.0.ConcreteSpec.Core.instReprMachineOp.repr.mat
 _private.ConcreteSpec.Spec.Scalar.0.ConcreteSpec.Core.instReprMachineOp.repr.match_1.eq_3	
 _private.ConcreteSpec.Spec.Scalar.0.ConcreteSpec.Core.plainNeg.match_1.eq_1	
 _private.ConcreteSpec.Spec.Scalar.0.ConcreteSpec.Core.plainNeg.match_1.eq_2	
+_private.ConcreteSpec.Spec.Slice0Diagnostics.0.ConcreteSpec.Slice0Source.compound.match_1.eq_1	propext
+_private.ConcreteSpec.Spec.Slice0Diagnostics.0.ConcreteSpec.Slice0Source.compound.match_1.eq_2	propext
 _private.ConcreteSpec.Spec.Slice0Diagnostics.0.ConcreteSpec.Slice0Source.evalBodyWith.match_1.eq_1	
 _private.ConcreteSpec.Spec.Slice0Diagnostics.0.ConcreteSpec.Slice0Source.evalBodyWith.match_1.eq_2	
 _private.ConcreteSpec.Spec.Slice0Diagnostics.0.ConcreteSpec.Slice0Source.evalBodyWith.match_1.eq_3	
