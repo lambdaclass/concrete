@@ -456,6 +456,9 @@ in the pass bundle and take SSA validation as a premise.
 `ReferenceSSA.buildSSA_validated` proves that premise for registry bundles
 wired to the reference SSA producer. The checked and unchecked composition
 corollaries wire in that producer and discharge SSA validation directly.
+`ssaRenaming_refines` and `buildSSA_validated` are indexed by `sliceLanguage slice`
+and require the registered `Memory.HandoffWF` on successful runs.
+Slice 0 uses Copy-only virtual roots (ISS-0145).
 [Registered SSA validation](../../Concrete/Memory/ReferenceSSAStage.lean)
 
 `ReferenceSSA.lowerMemory_buildSSA_refines` composes the registered MIR → Memory
