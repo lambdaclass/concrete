@@ -21,6 +21,32 @@ example : checkProduced residualInput = some (.ok ()) := by kernel_rfl
 example : checkProduced edgeInput = some (.ok ()) := by kernel_rfl
 example : checkProduced src = some (.ok ()) := by kernel_rfl
 
+private def zeroFuelSegment : Option (Except CheckFailure Unit) := do
+  let output ← (edge.run residualInput).toOption
+  let site : Occurrence := ⟨mainFn, ⟨0⟩, .boundary 0⟩
+  let setup : CheckM (Except CheckFailure Unit) := do
+    let sourceRow := residualInput.functions[0]'(by decide)
+    let sourceGraph := sourceRow.2.2
+    have sourceFound : AList.lookup residualInput.functions mainFn =
+        some (sourceRow.2.1, sourceGraph) := by rfl
+    let target ← requireSome ⟨``SegmentRenames, 1⟩ site (← meteredLookup site mainFn output.functions)
+    let blocks ← BlockIndex.build site target.val.2.blocks
+    let unique ← checkDistinctIndexed ⟨``SegmentRenames, 1⟩ site (target.val.2.blocks.toList.map Block.id)
+    let witness := producerWitness residualInput mainFn
+    let witnessIndex ← KeyIndex.build site witness.entries
+    let supported ← checkSegmentSupport residualInput site
+    let tables : FunctionTables residualInput mainFn :=
+      ⟨sourceRow.2.1, AList.lookup residualInput.storage mainFn, congrArg (Option.map Prod.fst) sourceFound, rfl⟩
+    return ((checkStoredSegment residualInput output mainFn tables sourceFound target.property
+      blocks unique.down (sourceGraph.blocks[0]'(by decide)) (Array.getElem_mem_toList ..) (by rfl) witness witnessIndex supported
+      ⟨[], .nil⟩).run' 0).map (fun _ => ())
+  (setup.run' 50000).toOption
+
+-- The metered segment checker charges the block boundary before reading its witness index.
+example : zeroFuelSegment =
+    some (.error ⟨⟨``Concrete.Validation.Checker.tick, 1⟩, ⟨mainFn, ⟨0⟩, .boundary 0⟩⟩) := by
+  kernel_rfl
+
 private def callFixture : Mem :=
   let call : MemoryInst low := .call helper (some ⟨u8, virtualByte 0⟩) [] []
   let main : EarlyMemBlock slice0 := ⟨⟨0⟩, [],
