@@ -558,7 +558,7 @@ theorem SegmentPoint.reflectMaterializedBegin
     (physical : source.classAt p.frame root = some .materialized)
     (sourceRunning : p.resourceExhausted = false)
     (targetTick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q next false) :
-    ∃ p', (Memory.Execution (language := sliceLanguage slice)).step source p p' ∧
+    ∃ p', (Memory.Execution (language := sliceLanguage slice)).step source p p' ∧ p'.resourceExhausted = false ∧
       SegmentPoint source ssa program (continuation := continuation) p' next := by
   rcases point.ordinaryOrResidual found fetched with
     ⟨before, after, ops, emitted, checked, stacked, rename, fresh, image, resume⟩ |
@@ -596,7 +596,7 @@ theorem SegmentPoint.reflectMaterializedBegin
         exact congrArg (fun (names : List PlaceId) => names.contains
           (BIR.register (language := sliceLanguage slice) (SSA.baseOf (language := sliceLanguage slice) ssa p.frame) reg).logical.root) sameInit |>.trans
           (initial ty reg (qFields.2.2.1 ▸ typ) linear)
-      refine ⟨prior.advance, sourceMove, resume prior.advance opened.advance pFields.2.2.1 afterFetch
+      refine ⟨prior.advance, sourceMove, pFields.2.2.2.2.2.trans sourceRunning, resume prior.advance opened.advance pFields.2.2.1 afterFetch
         pFields.1 (congrArg (· + 1) pFields.2.1) qFields.1 (congrArg (· + 1) qFields.2.1) ?_⟩
       exact ⟨pFields.2.2.1.symm ▸ aligned.advanceSource.advanceTarget, available,
         pFields.2.2.1.symm ▸ stacked.declared, stacked.handoff,
@@ -654,7 +654,7 @@ theorem SegmentPoint.reflectMaterializedEnd
     (sourceRunning : p.resourceExhausted = false)
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
     (targetTick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q next false) :
-    ∃ p', (Memory.Execution (language := sliceLanguage slice)).step source p p' ∧
+    ∃ p', (Memory.Execution (language := sliceLanguage slice)).step source p p' ∧ p'.resourceExhausted = false ∧
       SegmentPoint source ssa program (continuation := continuation) p' next := by
   rcases point.ordinaryOrResidual found fetched with
     ⟨before, after, ops, emitted, checked, stacked, rename, fresh, image, resume⟩ |
@@ -700,7 +700,7 @@ theorem SegmentPoint.reflectMaterializedEnd
         split at member
         · cases member
         · exact stacked.declared place ty value member
-      refine ⟨prior.advance, sourceMove, resume prior.advance ended.advance pFields.2.2.1 afterFetch
+      refine ⟨prior.advance, sourceMove, pFields.2.2.2.2.1.trans sourceRunning, resume prior.advance ended.advance pFields.2.2.1 afterFetch
         pFields.1 (congrArg (· + 1) pFields.2.1) qFields.1 (congrArg (· + 1) qFields.2.1) ?_⟩
       exact ⟨pFields.2.2.1.symm ▸ aligned.advanceSource.advanceTarget, available,
         pFields.2.2.1.symm ▸ declared, stacked.handoff,

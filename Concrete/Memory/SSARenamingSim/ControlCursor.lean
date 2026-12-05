@@ -383,7 +383,7 @@ theorem SegmentPoint.returnForward
     rw [ending] at control rename
     cases operand with
     | none =>
-      obtain ⟨normal, targetNext, tick, point⟩ := TermRenames.voidReturn rename lookup fetched
+      obtain ⟨normal, targetNext, tick, point, _⟩ := TermRenames.voidReturn rename lookup fetched
         pc stacked.active.frame.symm stacked reached control
       exact ⟨q, targetNext, .nil _, normal.symm ▸ tick, fun _ => point⟩
     | some operand =>
@@ -400,8 +400,10 @@ theorem SegmentPoint.returnForward
           have types := rename
           obtain ⟨same, _⟩ := types
           cases same
-          exact TermRenames.valueReturn rename formed lookup fetched targetEnding interval pc
-            stacked.active.frame.symm stacked reached control
+          obtain ⟨final, targetNext, steps, returned, resumed, _, _⟩ :=
+            TermRenames.valueReturn rename formed lookup fetched targetEnding interval pc
+              stacked.active.frame.symm stacked reached control
+          exact ⟨final, targetNext, steps, returned, resumed⟩
       | jump _ | branch _ _ _ | trap _ _ | invalid =>
         rw [targetEnding] at rename
         exact False.elim rename

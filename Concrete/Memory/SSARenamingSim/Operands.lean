@@ -614,7 +614,8 @@ theorem StoredLoadInterval.readTermOperand {slice : Slice} {profile : Profile}
       view.metaView.readValue final (BIR.registerRead base operand) = some (value, tested) ∧
       InstructionPoint source view.metaView base after ps tested ∧
       LinearRegisterCoverage view.metaView base tested ∧ RhoDeclared source fn after ∧
-      final.callers = q.callers := by
+      final.callers = q.callers ∧
+      OperandLoadRun source ssa fn block loads stop 0 (indexedOperandReads 0 [⟨ty, read⟩]) p q final := by
   dsimp only
   let renamed : OperandsRename (language := sliceLanguage slice) (fun _ => site) 0 before
       [⟨ty, read⟩] loads [⟨ty, operand⟩] after :=
@@ -644,7 +645,7 @@ theorem StoredLoadInterval.readTermOperand {slice : Slice} {profile : Profile}
   simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, and_true] at outcome
   obtain ⟨rfl, rfl⟩ := outcome
   refine ⟨final, _, steps, finalFrame, finalBlock, finalPC, ran, consumed, vacant,
-    (fun root ty operand bound => declared root ty operand (rename.lookupBefore bound)), ?_⟩
+    (fun root ty operand bound => declared root ty operand (rename.lookupBefore bound)), ?_, run⟩
   exact run.callers stored indexedRead
 
 /-- A synthetic operand load consumes one operation in the stored interval.

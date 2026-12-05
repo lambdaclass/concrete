@@ -893,6 +893,80 @@ private theorem writeRenamedReturn {slice : Slice} {profile : Profile}
             (writeParamsPoint targetWrite).2.2.2.1, newPoint, covered,
             declared.insert ⟨sourceType, sourceClass⟩⟩⟩
 
+private theorem reflectReturnWrite {slice : Slice} {profile : Profile}
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {before after src dest values mode actualMode}
+    {p q next planned actual : MemoryRegisters (sliceLanguage slice) profile}
+    (rename : CallDestRenames (language := sliceLanguage slice) before src dest after)
+    (point : InstructionPoint source ssa.regView.metaView (SSA.baseOf ssa p.frame) before p q)
+    (coverage : LinearRegisterCoverage ssa.regView.metaView (SSA.baseOf ssa p.frame) q)
+    (declared : RhoDeclared source p.frame before)
+    (ready : ReturnRegisterReady ssa p.frame before dest)
+    (stored : ∃ locals graph, AList.lookup ssa.functions p.frame = some (locals, graph))
+    (progress : source.ParamOutcome src.toList values p next mode) :
+    let target := (ssa.regView (language := sliceLanguage slice)).metaView
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa p.frame
+    let params := (dest.map (fun d => ⟨d.1, decodeDest base d.2⟩)).toList
+    target.ParamOutcome params values q planned mode →
+    (mode = false → InstructionPoint source target base after next planned ∧
+      LinearRegisterCoverage target base planned ∧ RhoDeclared source p.frame after) →
+    target.ParamOutcome params values q actual actualMode →
+    ∃ sourceNext, source.ParamOutcome src.toList values p sourceNext actualMode ∧
+      (actualMode = false → InstructionPoint source target base after sourceNext actual ∧
+        LinearRegisterCoverage target base actual ∧ RhoDeclared source p.frame after) := by
+  dsimp only
+  intro plannedWrite plannedPoint actualWrite
+  let target := (ssa.regView (language := sliceLanguage slice)).metaView
+  let base := SSA.baseOf (language := sliceLanguage slice) ssa p.frame
+  have physical {params : List (Sigma (MemoryPlace EarlyTy))}
+      (storage : physicalParameters (language := sliceLanguage slice) params)
+      (progress : source.ParamOutcome params values p next mode)
+      (actualWrite : target.ParamOutcome params values q actual actualMode) :
+      ∃ sourceNext, source.ParamOutcome params values p sourceNext actualMode ∧
+        (actualMode = false → InstructionPoint source target base before sourceNext actual ∧
+          LinearRegisterCoverage target base actual ∧ RhoDeclared source p.frame before) := by
+    have tracked : trackedParameters source p.frame params := by
+      cases mode with
+      | false => exact trackedParameters_of_writes storage progress
+      | true =>
+        obtain ⟨_, validation⟩ := progress.2.1.2
+        exact trackedParameters_of_writes storage validation
+    obtain ⟨sourceNext, wrote, aligned⟩ := point.reflectMaterializedParamOutcome tracked storage actualWrite
+    refine ⟨sourceNext, wrote, fun normal => ⟨aligned, ?_, declared⟩⟩
+    subst actualMode
+    obtain ⟨locals, graph, lookup⟩ := stored
+    have bounded := SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup
+    apply coverage.afterWrites (show target.WriteParams params values q actual false from actualWrite)
+    intro row member
+    have root := tracked row member
+    have targetClass := (point.metadata.classes _ _ root).trans root.choose_spec.2
+    exact .inl (bounded.symm ▸ materialized_lt_graphBase lookup targetClass)
+  cases rename with
+  | none => exact physical nofun progress actualWrite
+  | some rename =>
+    cases rename with
+    | materialized =>
+      exact physical (fun row member => by cases List.mem_singleton.mp member; rfl) progress actualWrite
+    | @virtual root reg =>
+      rename_i ty
+      have virtual : target.classAt q.frame (BIR.register (language := sliceLanguage slice) base reg).logical.root =
+          some .virtual := point.frame ▸ (ready ty reg rfl).2.1
+      have classes : ∀ row : Sigma (MemoryPlace EarlyTy),
+          row ∈ [⟨ty, BIR.register (language := sliceLanguage slice) base reg⟩] →
+          target.classAt q.frame row.2.logical.root = some .virtual := by
+        intro row member
+        cases List.mem_singleton.mp member
+        exact virtual
+      cases mode with
+      | true =>
+        have fits := paramSpace_of_live_or_virtual (target := target) (q := q)
+          (params := [⟨ty, BIR.register (language := sliceLanguage slice) base reg⟩])
+          (fun row member => .inr (classes row member))
+        exact (fits.not_exhausted plannedWrite).elim
+      | false =>
+        obtain ⟨rfl, same⟩ := virtualParamOutcome_unique classes plannedWrite actualWrite
+        exact ⟨next, progress, fun _ => same ▸ plannedPoint rfl⟩
+
 private theorem callDestinationTypes {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {before after : Rho language.operands.Ty lang.literal} {src dest base}
     (rename : CallDestRenames (language := language) before src dest after) :
@@ -934,7 +1008,13 @@ theorem TermRenames.valueReturn {slice : Slice} {profile : Profile}
     ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
       view.StepOutcome final targetNext mode ∧
       (mode = false → ∃ after, StackedInstructionPoint source ssa (continuation := continuation) after next targetNext ∧
-        continuation next.frame next.block next.instruction targetNext.block targetNext.instruction after) := by
+        continuation next.frame next.block next.instruction targetNext.block targetNext.instruction after) ∧
+      Nonempty (OperandSchedule view q final suffix.length) ∧
+      ∀ actual actualMode, view.StepOutcome final actual actualMode →
+        ∃ sourceNext, source.Return (some ⟨ty, read⟩) p sourceNext actualMode ∧
+          (actualMode = false → ∃ after, StackedInstructionPoint source ssa (continuation := continuation)
+            after sourceNext actual ∧
+            continuation sourceNext.frame sourceNext.block sourceNext.instruction actual.block actual.instruction after) := by
   dsimp only
   obtain ⟨same, afterRead, fresh, checked, renamed⟩ := rename
   cases same
@@ -947,7 +1027,7 @@ theorem TermRenames.valueReturn {slice : Slice} {profile : Profile}
   have pFrame := stacked.active.frame.trans frame
   let point := pFrame ▸ stacked.active
   let coverage := pFrame ▸ stacked.coverage
-  obtain ⟨final, qs, ticks, finalFrame, finalBlock, finalPC, replay, related, vacant, _, finalCallers⟩ :=
+  obtain ⟨final, qs, ticks, finalFrame, finalBlock, finalPC, replay, related, vacant, _, finalCallers, run⟩ :=
     interval.readTermOperand formed stacked.handoff renamed checked (pFrame ▸ stacked.declared)
       fresh frame rfl pc point coverage evaluated
   have psStack := (Memory.readValue_frame evaluated).callers.trans callers
@@ -982,7 +1062,9 @@ theorem TermRenames.valueReturn {slice : Slice} {profile : Profile}
   obtain ⟨body, header⟩ := registerBlock (ssa := ssa) (q := final)
     (finalFrame.symm ▸ lookup) (finalBlock.symm ▸ targetFetch)
   have baseEq := SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup
-  refine ⟨final, targetNext, ticks, (viewOutcome (rv := view) body header).mpr ?_, ?_⟩
+  have schedule : Nonempty (OperandSchedule (ssa.regView (language := sliceLanguage slice)) q final suffix.length) :=
+    run.schedule interval formed point.toInstructionBacking
+  refine ⟨final, targetNext, ticks, (viewOutcome (rv := view) body header).mpr ?_, ?_, schedule, ?_⟩
   · split
     · rename_i op fetched
       have inside := (List.getElem?_eq_some_iff.mp fetched).1
@@ -999,6 +1081,50 @@ theorem TermRenames.valueReturn {slice : Slice} {profile : Profile}
       stacked.handoff, srcCallers.symm ▸ dstCallers.symm ▸ tail⟩, ?_⟩
     have sourcePos := paramOutcomePoint writes
     have targetPos := paramOutcomePoint wrote
+    rw [sourcePos.2.2.1, sourcePos.1, sourcePos.2.1, targetPos.1, targetPos.2.1]
+    exact checkpoint
+  · intro actual actualMode actualTick
+    have actualControl := (viewOutcome (rv := view) body header).mp actualTick
+    have actualReturn : view.metaView.ControlStep final actual
+        (lowerSSATerm (graphBase (language := sliceLanguage slice) locals graph) parent.ending) actualMode := by
+      split at actualControl
+      · rename_i op fetched
+        have inside := (List.getElem?_eq_some_iff.mp fetched).1
+        rw [List.length_map, finalPC] at inside
+        exact (Nat.lt_irrefl _ inside).elim
+      · exact actualControl.2
+    with_unfolding_all rw [ending] at actualReturn
+    have baseAt : base = graphBase (language := sliceLanguage slice) locals graph := baseEq
+    have returned : view.metaView.Return (some ⟨ty, BIR.registerRead base operand⟩) final actual actualMode :=
+      baseAt.symm ▸ actualReturn
+    obtain ⟨caller', rest', values', qs', ended', stack', read', cleanup', _, write'⟩ := returned
+    obtain ⟨rfl, rfl⟩ := List.cons.inj ((finalCallers.trans targetCallers).symm.trans stack')
+    have evaluatedQ : view.metaView.readOperands [⟨ty, BIR.registerRead base operand⟩] final = some ([value], qs) := by
+      change (view.metaView.readValue final (BIR.registerRead base operand) >>= _) = _
+      rw [replay]
+      rfl
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (evaluatedQ.symm.trans read'))
+    have resident := liveStack.residentHandles related.toInstructionBacking stacked.handoff handles
+    cases Memory.EndLocals.unique (FrameResident.zeroUnbacked resident.active) cleanup cleanup'
+    have actualWrite : view.metaView.ParamOutcome
+        (dest.map (fun d => ⟨d.1, decodeDest (SSA.baseOf (language := sliceLanguage slice) ssa caller.caller.frame) d.2⟩)).toList
+        [value] (Memory.ReturnAt.resume targetCaller targetRest endedQ) actual actualMode := destEq ▸ write'
+    obtain ⟨sourceNext, sourceWrite, updated⟩ :=
+      reflectReturnWrite (ssa := ssa) (p := Memory.ReturnAt.resume caller rest endedP)
+        destination resumed resumedCoverage resumedDeclared ready stored writes wrote
+        (fun normal => (committed normal).2.2.2) actualWrite
+    have sourceReads : source.readOperands [⟨ty, read⟩] p = some ([value], ps) := by
+      change (source.readValue p read >>= _) = _
+      rw [evaluated]
+      rfl
+    refine ⟨sourceNext, ⟨caller, rest, [value], ps, endedP, callers, sourceReads, release, types, sourceWrite⟩, ?_⟩
+    intro normal
+    obtain ⟨related, covers, bound⟩ := updated normal
+    have sourcePos := paramOutcomePoint sourceWrite
+    have targetPos := paramOutcomePoint actualWrite
+    refine ⟨returnedEnv, ⟨sourcePos.2.2.1.symm ▸ related, sourcePos.2.2.1.symm ▸ covers,
+      sourcePos.2.2.1.symm ▸ bound, stacked.handoff,
+      sourcePos.2.2.2.1.symm ▸ targetPos.2.2.2.1.symm ▸ tail⟩, ?_⟩
     rw [sourcePos.2.2.1, sourcePos.1, sourcePos.2.1, targetPos.1, targetPos.2.1]
     exact checkpoint
 
@@ -1020,8 +1146,9 @@ theorem TermRenames.voidReturn {slice : Slice} {profile : Profile}
     (step : source.Return none p next mode) :
     let view := ssa.regView (language := sliceLanguage slice)
     mode = false ∧ ∃ targetNext, view.StepOutcome q targetNext false ∧
-      ∃ after, StackedInstructionPoint source ssa (continuation := continuation) after next targetNext ∧
-        continuation next.frame next.block next.instruction targetNext.block targetNext.instruction after := by
+      (∃ after, StackedInstructionPoint source ssa (continuation := continuation) after next targetNext ∧
+        continuation next.frame next.block next.instruction targetNext.block targetNext.instruction after) ∧
+      ∀ actual actualMode, view.StepOutcome q actual actualMode → actualMode = false ∧ actual = targetNext := by
   dsimp only
   have shape : parent.ending = .ret none ∧ suffix = [] := by
     cases ending : parent.ending with
@@ -1068,7 +1195,7 @@ theorem TermRenames.voidReturn {slice : Slice} {profile : Profile}
   have raw : view.metaView.Return none q targetNext false :=
     ⟨targetCaller, targetRest, [], q, endedQ, targetCallers, rfl, cleanup, sameTypes, destEq.symm ▸ write⟩
   obtain ⟨body, header⟩ := registerBlock (ssa := ssa) (q := q) (frame.symm ▸ lookup) targetFetch
-  refine ⟨rfl, targetNext, (viewOutcome (rv := view) body header).mpr ?_, ?_⟩
+  refine ⟨rfl, targetNext, (viewOutcome (rv := view) body header).mpr ?_, ?_, ?_⟩
   · have length : q.instruction = parent.body.length := by simpa using pc
     split
     · rename_i op fetched
@@ -1087,6 +1214,43 @@ theorem TermRenames.voidReturn {slice : Slice} {profile : Profile}
     have targetPos := paramOutcomePoint write
     rw [sourcePos.2.2.1, sourcePos.1, sourcePos.2.1, targetPos.1, targetPos.2.1]
     exact checkpoint
+  · intro actual actualMode actualTick
+    have length : q.instruction = parent.body.length := by simpa using pc
+    have actualControl := (viewOutcome (rv := view) body header).mp actualTick
+    have actualReturn : view.metaView.ControlStep q actual
+        (lowerSSATerm (graphBase (language := sliceLanguage slice) locals graph) parent.ending) actualMode := by
+      split at actualControl
+      · rename_i op fetched
+        have inside := (List.getElem?_eq_some_iff.mp fetched).1
+        rw [List.length_map, length] at inside
+        exact (Nat.lt_irrefl _ inside).elim
+      · exact actualControl.2
+    with_unfolding_all rw [ending] at actualReturn
+    obtain ⟨caller', rest', values', read', ended', stack', evaluated', cleanup', _, wrote'⟩ := actualReturn
+    obtain ⟨rfl, rfl⟩ := List.cons.inj (targetCallers.symm.trans stack')
+    have evaluation : some ([], q) = some (values', read') := evaluated'
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj evaluation)
+    have resident := stacked.callers.residentHandles stacked.active.toInstructionBacking
+      stacked.handoff (reachable_residentHandles reached)
+    cases Memory.EndLocals.unique (FrameResident.zeroUnbacked resident.active) cleanup cleanup'
+    have noTarget : targetCaller.destination = none := by
+      cases dst : targetCaller.destination with
+      | none => rfl
+      | some d => simp [dst] at sameTypes
+    have plannedOutcome : view.metaView.ParamOutcome [] [] (Memory.ReturnAt.resume targetCaller targetRest endedQ)
+        targetNext false := by
+      have planned : view.metaView.ParamOutcome targetCaller.destination.toList []
+          (Memory.ReturnAt.resume targetCaller targetRest endedQ) targetNext false := destEq.symm ▸ write
+      exact (congrArg (fun d : Option (Sigma (MemoryPlace EarlyTy)) =>
+        view.metaView.ParamOutcome d.toList [] (Memory.ReturnAt.resume targetCaller targetRest endedQ) targetNext false)
+        noTarget).mp planned
+    have actualOutcome : view.metaView.ParamOutcome [] [] (Memory.ReturnAt.resume targetCaller targetRest endedQ)
+        actual actualMode :=
+      (congrArg (fun d : Option (Sigma (MemoryPlace EarlyTy)) =>
+        view.metaView.ParamOutcome d.toList [] (Memory.ReturnAt.resume targetCaller targetRest endedQ) actual actualMode)
+        noTarget).mp wrote'
+    obtain ⟨pos, normal⟩ := Memory.ParamOutcome.empty actualOutcome
+    exact ⟨normal, pos.trans (Memory.ParamOutcome.empty plannedOutcome).1.symm⟩
 
 def restoredCaller {language : CoreLanguage} {profile : Profile}
     (state : MemoryRegisters language profile) : MemoryRegisters language profile :=

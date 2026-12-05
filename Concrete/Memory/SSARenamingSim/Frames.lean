@@ -346,6 +346,22 @@ private theorem CallStack.frameResidents
       unfold residentFrameProvIds
       rw [point.sharedRanges]
 
+/-- A resident handle has positive extent, so a zero-sized declaration
+cannot have a backing range at this checkpoint. -/
+theorem FrameResident.zeroUnbacked {memory : Memory lang profile}
+    {q : MemoryRegisters language profile}
+    (resident : FrameResident memory q.toMemoryFrame q.bytes) : memory.ZeroUnbacked q := by
+  intro root layout declared empty
+  cases found : AList.lookup q.materialized root with
+  | none => rfl
+  | some range =>
+    have member := AList.lookup_mem found
+    obtain ⟨other, _, _, type, _, _, _, extent, _⟩ :=
+      resident_iff.mp (resident.resident root range member)
+    cases Option.some.inj (type.symm.trans declared)
+    have positive := (resident.physical root range member).2
+    omega
+
 theorem CallStack.residentHandles
     {source : Memory lang profile} {ssa : SSA lang profile} {p q : MemoryRegisters language profile}
     (stack : CallStack (language := language) source ssa (continuation := continuation) p.callers q.callers)

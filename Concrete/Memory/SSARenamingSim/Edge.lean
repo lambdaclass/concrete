@@ -1664,6 +1664,85 @@ theorem EdgeRenames.jumpHosted
 
 /-- Execute the checked test before entering the selected edge's glue. The
 same glue replay serves committed parameter writes and reservation failures. -/
+theorem TermRenames.branchReplay
+    {slice : Slice} {profile : Profile}
+    {source : EarlyMem slice profile} {ssa : EarlySSA slice profile}
+    {fn locals graph witness before suffix p q next read test yes no yes' no' mode}
+    {sourceBlock : EarlyMemBlock slice} {parent : EarlySSABlock slice}
+    (rename : TermRenames source fn sourceBlock.id graph witness before suffix
+      sourceBlock.ending parent.ending)
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (sourceFetch : source.blockAt (language := sliceLanguage slice) p = some sourceBlock)
+    (sourcePC : p.instruction = sourceBlock.body.length)
+    (sourceBranch : sourceBlock.ending = .branch read yes no)
+    (targetFetch : graph.blocks.find? (·.id == q.block) = some parent)
+    (targetBranch : parent.ending = .branch test yes' no')
+    (interval : StoredLoadInterval ssa fn q.block parent.body.length suffix)
+    (pc : q.instruction = parent.body.length - suffix.length)
+    (frame : q.frame = fn)
+    (declared : RhoDeclared source fn before)
+    (point : InstructionPoint source ssa.regView.metaView (SSA.baseOf ssa fn) before p q)
+    (coverage : LinearRegisterCoverage ssa.regView.metaView (SSA.baseOf ssa fn) q)
+
+    (control : source.ControlStep p next (.branch read yes no) mode) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    ∃ final ps, ∃ flag : Bool, ∃ site, ∃ value,
+      Steps (fun a b => view.StepOutcome a b false) q final ∧
+      Nonempty (OperandSchedule view q final suffix.length) ∧
+      final.frame = fn ∧ final.block = q.block ∧ final.instruction = parent.body.length ∧
+      source.readValue p read = some (value, ps) ∧ (sliceLanguage slice).operands.test value = some flag ∧
+      ps.frame = fn ∧ ps.frame = p.frame ∧ ps.callers = p.callers ∧ final.callers = q.callers ∧
+      source.Transfer (if flag then yes else no) ps next mode ∧
+      GlueReplay source ssa fn graph witness site ps final next
+        (if flag then yes else no) (if flag then yes' else no') mode := by
+  dsimp only
+  rw [sourceBranch, targetBranch] at rename
+  obtain ⟨after, fresh, checked, testRename, left, right⟩ := rename
+  have afterDeclared : RhoDeclared source fn after :=
+    fun root ty operand bound => declared root ty operand (testRename.lookupBefore bound)
+  have pFrame := point.frame.trans frame
+  let view := ssa.regView (language := sliceLanguage slice)
+  let graphBase' := graphBase (language := sliceLanguage slice) locals graph
+  have baseEq : SSA.baseOf (language := sliceLanguage slice) ssa fn = graphBase (language := sliceLanguage slice) locals graph :=
+    SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup
+  obtain ⟨value, ps, flag, evaluated, choice, transfer, captures⟩ :=
+    EdgeRenames.branchCaptureLoads left right handoff reached pFrame sourceFetch sourcePC
+      sourceBranch afterDeclared (sourceBranch.symm ▸ control)
+  obtain ⟨final, tested, ticks, finalFrame, finalBlock, finalPC, targetRead, related, vacant, _, finalCallers, run⟩ :=
+    interval.readTermOperand formed handoff testRename checked declared fresh frame rfl pc point coverage evaluated
+  have readFrame := (Memory.readValue_frame targetRead).frame.trans finalFrame
+  have sourceFrame := (Memory.readValue_frame evaluated).frame.trans pFrame
+  have receive : (∀ arg ∈ (if flag then yes' else no').arguments,
+      (sliceLanguage slice).operands.isCopy arg.1 = true) →
+      ∀ vals, view.metaView.readOperands
+      ((if flag then yes' else no').arguments.map (BIR.operand graphBase')) tested = some (vals, tested) →
+      ∃ arrived, view.StepOutcome final arrived false ∧
+        view.metaView.Transfer (lowerEdge graphBase' (if flag then yes' else no')) tested arrived false ∧
+        InstructionBacking source view.metaView ps arrived ∧
+        LinearRegisterCoverage view.metaView graphBase' arrived := by
+    intro copies vals reads
+    obtain ⟨arrived, entered, moved, backing, coverage⟩ := registerBranch_of_reads formed lookup finalFrame
+      (finalBlock.symm ▸ targetFetch) finalPC targetBranch (baseEq ▸ targetRead) choice reads
+      related.toInstructionBacking (baseEq ▸ vacant)
+    exact ⟨arrived, entered, moved, backing, coverage copies⟩
+  have schedule : Nonempty (OperandSchedule (ssa.regView (language := sliceLanguage slice)) q final suffix.length) :=
+    run.schedule interval formed point.toInstructionBacking
+  refine ⟨final, ps, flag, ?_⟩
+  cases flag
+  · exact ⟨_, value, ticks, schedule, finalFrame, finalBlock, finalPC, evaluated, choice,
+      sourceFrame, (Memory.readValue_frame evaluated).frame,
+      (Memory.readValue_frame evaluated).callers, finalCallers, transfer,
+      EdgeRenames.runGlueOperands right handoff formed lookup readFrame (Memory.readValue_frame targetRead).callers
+        captures receive afterDeclared related transfer⟩
+  · exact ⟨_, value, ticks, schedule, finalFrame, finalBlock, finalPC, evaluated, choice,
+      sourceFrame, (Memory.readValue_frame evaluated).frame,
+      (Memory.readValue_frame evaluated).callers, finalCallers, transfer,
+      EdgeRenames.runGlueOperands left handoff formed lookup readFrame (Memory.readValue_frame targetRead).callers
+        captures receive afterDeclared related transfer⟩
+
 theorem TermRenames.branchHostedPositioned
     {slice : Slice} {profile : Profile}
     {source : EarlyMem slice profile} {ssa : EarlySSA slice profile}
@@ -1700,18 +1779,10 @@ theorem TermRenames.branchHostedPositioned
         (Memory.Execution (language := sliceLanguage slice)).result source next .resourceExhausted ∧
         semantics.result ssa targetNext .resourceExhausted) := by
   dsimp only
-  rw [sourceBranch, targetBranch] at rename
-  obtain ⟨after, fresh, checked, testRename, left, right⟩ := rename
-  have afterDeclared : RhoDeclared source fn after :=
-    fun root ty operand bound => declared root ty operand (testRename.lookupBefore bound)
   have noOp : sourceBlock.body[p.instruction]? = none := by
     rw [sourcePC]
     exact List.getElem?_eq_none (Nat.le_refl _)
-  have pFrame := point.frame.trans frame
   let view := ssa.regView (language := sliceLanguage slice)
-  let graphBase' := graphBase (language := sliceLanguage slice) locals graph
-  have baseEq : SSA.baseOf (language := sliceLanguage slice) ssa fn = graphBase (language := sliceLanguage slice) locals graph :=
-    SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup
   have replay {done mode} (raw : source.StepOutcome p done mode) :
       ∃ final ps, ∃ flag : Bool, ∃ site, Steps (fun a b => view.StepOutcome a b false) q final ∧
         ps.frame = fn ∧ ps.frame = p.frame ∧ ps.callers = p.callers ∧ final.callers = q.callers ∧
@@ -1719,38 +1790,16 @@ theorem TermRenames.branchHostedPositioned
         GlueReplay source ssa fn graph witness site ps final done
           (if flag then yes else no) (if flag then yes' else no') mode := by
     have control := Memory.StepOutcome.terminatorAt (language := sliceLanguage slice) raw sourceFetch noOp
-    obtain ⟨value, ps, flag, evaluated, choice, transfer, captures⟩ :=
-      EdgeRenames.branchCaptureLoads left right handoff reached pFrame sourceFetch sourcePC
-        sourceBranch afterDeclared control
-    obtain ⟨final, tested, ticks, finalFrame, finalBlock, finalPC, targetRead, related, vacant, _, finalCallers⟩ :=
-      interval.readTermOperand formed handoff testRename checked declared fresh frame rfl pc point coverage evaluated
-    have readFrame := (Memory.readValue_frame targetRead).frame.trans finalFrame
-    have sourceFrame := (Memory.readValue_frame evaluated).frame.trans pFrame
-    have position : mode = false → done.block = (if flag then yes else no).target := by
-      rintro rfl
-      obtain ⟨_, _, _, _, _, _, write⟩ := transfer
-      exact (writeParamsPoint write).1
-    have receive : (∀ arg ∈ (if flag then yes' else no').arguments,
-        (sliceLanguage slice).operands.isCopy arg.1 = true) →
-        ∀ vals, view.metaView.readOperands
-        ((if flag then yes' else no').arguments.map (BIR.operand graphBase')) tested = some (vals, tested) →
-        ∃ arrived, view.StepOutcome final arrived false ∧
-          view.metaView.Transfer (lowerEdge graphBase' (if flag then yes' else no')) tested arrived false ∧
-          InstructionBacking source view.metaView ps arrived ∧
-          LinearRegisterCoverage view.metaView graphBase' arrived := by
-      intro copies vals reads
-      obtain ⟨arrived, entered, moved, backing, coverage⟩ := registerBranch_of_reads formed lookup finalFrame
-        (finalBlock.symm ▸ targetFetch) finalPC targetBranch (baseEq ▸ targetRead) choice reads
-        related.toInstructionBacking (baseEq ▸ vacant)
-      exact ⟨arrived, entered, moved, backing, coverage copies⟩
-    refine ⟨final, ps, flag, ?_⟩
-    cases flag
-    · exact ⟨_, ticks, sourceFrame, (Memory.readValue_frame evaluated).frame,
-        (Memory.readValue_frame evaluated).callers, finalCallers, position,
-        EdgeRenames.runGlueOperands right handoff formed lookup readFrame (Memory.readValue_frame targetRead).callers captures receive afterDeclared related transfer⟩
-    · exact ⟨_, ticks, sourceFrame, (Memory.readValue_frame evaluated).frame,
-        (Memory.readValue_frame evaluated).callers, finalCallers, position,
-        EdgeRenames.runGlueOperands left handoff formed lookup readFrame (Memory.readValue_frame targetRead).callers captures receive afterDeclared related transfer⟩
+    rw [sourceBranch] at control
+    obtain ⟨final, ps, flag, site, _, ticks, _, _, _, _, _, _, psFrame, srcFrame, srcCallers,
+      targetCallers, transferred, glue⟩ :=
+      TermRenames.branchReplay rename handoff formed lookup reached sourceFetch sourcePC sourceBranch
+        targetFetch targetBranch interval pc frame declared point coverage control
+    refine ⟨final, ps, flag, site, ticks, psFrame, srcFrame, srcCallers, targetCallers, ?_, glue⟩
+    intro normal
+    subst mode
+    obtain ⟨_, _, _, _, _, _, writes⟩ := transferred
+    exact (writeParamsPoint writes).1
   have raw := Memory.execution_step_iff.mp step
   unfold Memory.Step at raw
   split at raw

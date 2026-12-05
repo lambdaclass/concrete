@@ -52,6 +52,23 @@ private theorem CallStack.nilSource {source : Memory lang profile} {ssa : SSA la
   cases stack
   rfl
 
+private theorem returnObservation_shape {memory : Memory lang profile}
+    {q : MemoryRegisters language profile} {ty} {operand : MemoryRead _ lang.literal ty} {obs}
+    (observed : returnObservation memory q operand = some obs) :
+    ∃ status, obs = .returned status ByteArray.empty := by
+  unfold returnObservation at observed
+  split at observed
+  · cases observed
+  · obtain ⟨⟨value, read⟩, _, done⟩ := Option.bind_eq_some_iff.mp observed
+    dsimp only at done
+    split at done
+    · cases done
+    · obtain ⟨final, _, returned⟩ := Option.bind_eq_some_iff.mp done
+      cases final with
+      | returned status =>
+        exact ⟨status, (Option.some.inj returned).symm⟩
+      | trapped _ _ _ => cases returned
+
 /-- An entry return has the same hosted value after the stored operand
 loads. Cleanup permissions include every live target register. -/
 theorem TermRenames.entryReturnObservation {slice : Slice} {profile : Profile}
@@ -79,11 +96,14 @@ theorem TermRenames.entryReturnObservation {slice : Slice} {profile : Profile}
     (observed : source.terminalObservation p = some observation) :
     let view := ssa.regView (language := sliceLanguage slice)
     ∃ final, Steps ((SSA.Execution (language := sliceLanguage slice)).step ssa) q final ∧
-      view.terminalObservation final = some observation := by
+      view.terminalObservation final = some observation ∧
+      Nonempty (OperandSchedule view q final suffix.length) ∧
+      ∃ status, observation = .returned status ByteArray.empty := by
   dsimp only
   obtain ⟨same, after, fresh, checked, renamed⟩ := rename
   cases same
   have result := (memoryReturnObservation sourceFetch sourcePC sourceEnding sourceRunning).symm.trans observed
+  have returned := returnObservation_shape result
   unfold returnObservation at result
   have entry : p.frame = source.entry := by
     by_cases same : p.frame = source.entry
@@ -103,7 +123,7 @@ theorem TermRenames.entryReturnObservation {slice : Slice} {profile : Profile}
     · simp [clean] at rendered
     · rfl
   have pFrame := stacked.active.frame.trans frame
-  obtain ⟨final, qs, ticks, finalFrame, finalBlock, finalPC, replay, related, vacant, _, finalCallers⟩ :=
+  obtain ⟨final, qs, ticks, finalFrame, finalBlock, finalPC, replay, related, vacant, _, finalCallers, run⟩ :=
     interval.readTermOperand formed stacked.handoff renamed checked (pFrame ▸ stacked.declared)
       fresh frame rfl pc (pFrame ▸ stacked.active) (pFrame ▸ stacked.coverage) evaluated
   have qsFrame := (Memory.readValue_frame replay).frame.trans finalFrame
@@ -130,13 +150,15 @@ theorem TermRenames.entryReturnObservation {slice : Slice} {profile : Profile}
     (finalFrame.symm ▸ lookup) (finalBlock.symm ▸ targetFetch)
   obtain ⟨hosted, finalRunning⟩ := normalOutcomes_hosted targetRunning ticks
   have baseEq := SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup
+  have schedule : Nonempty (OperandSchedule (ssa.regView (language := sliceLanguage slice)) q final suffix.length) :=
+    run.schedule interval formed (pFrame ▸ stacked.active).toInstructionBacking
   refine ⟨final, hosted, (registerReturnObservation body header (finalPC.trans (List.length_map ..).symm)
     (operand := BIR.registerRead (graphBase (language := sliceLanguage slice) locals graph) operand)
     (by
       change lowerSSATerm (language := sliceLanguage slice) (lang := sliceLoweringLanguage slice) (graphBase (language := sliceLanguage slice) locals graph) parent.ending = _
       with_unfolding_all rw [ending]
       rfl)
-    finalRunning).trans (baseEq ▸ renderTarget)⟩
+    finalRunning).trans (baseEq ▸ renderTarget), schedule, returned⟩
 
 private theorem CallStack.nilTarget {source : Memory lang profile} {ssa : SSA lang profile}
     {continuation : SavedContinuation language lang} {sourceStack}
@@ -144,7 +166,7 @@ private theorem CallStack.nilTarget {source : Memory lang profile} {ssa : SSA la
   cases stack
   rfl
 
-private theorem sourceReturnDoesNotStep {slice : Slice} {profile : Profile}
+theorem sourceReturnDoesNotStep {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {p : MemoryRegisters (sliceLanguage slice) profile}
     {block : ReferenceSSA.EarlyMemBlock slice} {operand}
     (running : p.resourceExhausted = false) (empty : p.callers = [])
@@ -169,7 +191,7 @@ private theorem sourceReturnDoesNotStep {slice : Slice} {profile : Profile}
     exact impossible stopped true exhausted
   · exact impossible next false tick
 
-private theorem sourceObservation_of_returnProgress {slice : Slice} {profile : Profile}
+theorem sourceObservation_of_returnProgress {slice : Slice} {profile : Profile}
     {source : ReferenceSSA.EarlyMem slice profile} {p : MemoryRegisters (sliceLanguage slice) profile}
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
@@ -275,7 +297,7 @@ theorem TermRenames.reflectEntryReturn {slice : Slice} {profile : Profile}
   have sourceEmpty := CallStack.nilTarget (targetEmpty ▸ stacked.callers)
   obtain ⟨sourceObs, observedP⟩ := sourceObservation_of_returnProgress safe reached
     (sourceReturnDoesNotStep sourceRunning sourceEmpty sourceFetch sourcePC sourceEnding)
-  obtain ⟨final, ticks, observedQ⟩ := entryReturnObservation full formed static lookup
+  obtain ⟨final, ticks, observedQ, _, _⟩ := entryReturnObservation full formed static lookup
     sourceFetch sourcePC sourceEnding targetFetch ending interval pc frame stacked sourceRunning targetRunning observedP
   cases ticks with
   | nil => exact (Option.some.inj (observedQ.symm.trans observed)) ▸ observedP
@@ -557,23 +579,6 @@ theorem runningTrace_agree {memory : ReferenceSSA.EarlyMem slice profile}
   trace_agree (reachedEffects_agree sourceReached targetReached)
     ((RegView.hostedResult_none_of_step (SSA.execution_step_iff.mp targetStep)).trans
       (Memory.hostedResult_none_of_step (Memory.execution_step_iff.mp sourceStep)).symm)
-
-private theorem returnObservation_shape {memory : Memory lang profile}
-    {q : MemoryRegisters language profile} {ty} {operand : MemoryRead _ lang.literal ty} {obs}
-    (observed : returnObservation memory q operand = some obs) :
-    ∃ status, obs = .returned status ByteArray.empty := by
-  unfold returnObservation at observed
-  split at observed
-  · cases observed
-  · obtain ⟨⟨value, read⟩, _, done⟩ := Option.bind_eq_some_iff.mp observed
-    dsimp only at done
-    split at done
-    · cases done
-    · obtain ⟨final, _, returned⟩ := Option.bind_eq_some_iff.mp done
-      cases final with
-      | returned status =>
-        exact ⟨status, (Option.some.inj returned).symm⟩
-      | trapped _ _ _ => cases returned
 
 /-- When the source's checked terminator returns a value, equality of raw
 observations determines the full hosted result on both sides. -/

@@ -4,7 +4,18 @@ namespace Concrete.Memory.SSARenaming
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
-private theorem InstructionPoint.replayAggregate
+theorem AggregateRenames.environment {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {ty} {src : MemoryPlace _ ty} {aggregate : SSAAggregate _ ty}
+    {before after : Rho language.operands.Ty lang.literal}
+    (rename : AggregateRenames (language := language) before src aggregate after)
+    (copyBindings : ∀ {root tp read}, before root = some ⟨tp, read⟩ →
+      language.operands.isCopy tp = true) :
+    after = before := by
+  cases rename with
+  | materialized => rfl
+  | virtual binding => simp [copyBindings binding]
+
+theorem InstructionPoint.replayAggregate
     {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {source target : Memory lang profile} {base p q pRead ty value}
     {src : MemoryPlace _ ty} {aggregate : SSAAggregate _ ty}
@@ -37,7 +48,7 @@ private theorem InstructionPoint.replayAggregate
     simp only [BIR.registerRead, copy, ite_true] at read
     exact ⟨next, read, related⟩
 
-private theorem InstRenames.destructureParts
+theorem InstRenames.destructureParts
     {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
     {source : Memory lang profile} {fn block idx origin ty}
     {src : MemoryPlace _ ty} {fields ops origins} {before after : Rho language.operands.Ty lang.literal}
@@ -50,7 +61,7 @@ private theorem InstRenames.destructureParts
   cases rename
   exact ⟨_, _, _, rfl, ‹_›, ‹_›⟩
 
-private theorem BindingsRename.noDestinations
+theorem BindingsRename.noDestinations
     {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {before after : Rho language.operands.Ty lang.literal} {dests}
     (rename : BindingsRename (language := language) before [] dests after) :
