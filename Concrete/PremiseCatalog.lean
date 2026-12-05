@@ -138,7 +138,7 @@ def image : ExternalPremise → ImagePremise
     [.declaration `Concrete.ImageTheorem.TargetReference.machine],
     "the selected machine model agrees with the target ISA and hardware", none⟩⟩
   | .buildOrchestration => ⟨"build orchestration", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
-    ⟨"P_build_orchestration", .implementation, "R-0743 step 6 / CLI integration",
+    ⟨"P_build_orchestration", .implementation, "R-0743 step 7 / CLI integration",
     [.privateDeclaration `Main `buildNative,
       .file "scripts/checks/lib/slice0_native.sh",
       .declaration `Concrete.ImageTheorem.ToolResolver],
@@ -160,15 +160,42 @@ structure PremiseDischarge where
   theoremName : Lean.Name
 
 def discharges : List PremiseDischarge := [
-  ⟨"P_source_core", `Concrete.Premises.P_source_core, `Concrete.registeredSlice0Parsed_refines⟩
+  ⟨"P_source_core", `Concrete.Premises.P_source_core, `Concrete.registeredSlice0Parsed_refines⟩,
+  ⟨"P_memory_ssa", `Concrete.Premises.P_memory_ssa, `Concrete.Premises.registeredMemorySSA_refines⟩
 ]
+
+/-- A theorem composed from registered edge theorems, the proposition it proves, and
+the trust boundaries that remain open beyond its conclusion. -/
+structure ComposedTheorem where
+  id : String
+  proposition : Lean.Name
+  theoremName : Lean.Name
+  scope : String
+  /-- The step between the theorem's conclusion and the artifact a user runs. -/
+  gap : String
+  /-- The Lean statement of that step. -/
+  gapStatement : Lean.Name
+  /-- Catalog premises that stay open between the conclusion and the running image. -/
+  openBeyond : List String
+
+def composed : List ComposedTheorem := [
+  ⟨"slice0_source_to_lcb", `Concrete.Premises.Slice0SourceToLCB,
+    `Concrete.Slice0EndToEnd.registered_refines,
+    "both Slice 0 routes of the reference registry bundle Concrete.Slice0EndToEnd.passes on LCB profiles: source safety and behavioral refinement by the emitted LCB output, with no premise. The shipped concrete build is not covered: it runs Stages.compile and Stages.prepareLCB, a different lowering sequence, until the registry cutover (R-0743 step 7 / CLI integration). LCBInput.Execution observes only returns and traps (Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted), so its model cannot express resource exhaustion: the proof shows only that the Memory execution matched to a terminating LCB execution does not end in .resourceExhausted (Concrete.Slice0EndToEnd.LowersMemory.refines_through), and it does not establish ReferenceSSA.NoMemoryResourceExhaustion for the intermediate Memory program",
+    "no theorem or premise yet relates the registered LCB output to a native image. The open statement quantifies over successful registry runs and builds whose handoff consumes that exact output (Concrete.Premises.RegistryLCBHandoffs: pinned revision and compiler identity, body assembly, runtime lowering of its runtime input, both assemblers, the ordered link to the image) under the LCB-path premises at that output (Concrete.Premises.RegistryLCBPremises). Concrete.ImageTheorem.LCBCorrect requires a successful Stages.compile run and applies ImageCorrect to its output, and concrete build does not run the registry (R-0743 step 7 / CLI integration)",
+    `Concrete.Premises.Slice0LCBImageGap,
+    ["P_lcb_native", "P_lcb_compatibility", "P_lcb_runtime_lowering", "P_assembler", "P_link_inputs",
+      "P_linker", "P_image_decode", "P_loader", "P_rt", "P_trap_site", "P_image_stack", "P_launch",
+      "P_live", "P_stderr_exit", "P_isa", "P_build_orchestration", "P_digest_binding",
+      "P_lean_kernel", "P_lean_compiler", "P_lean_runtime"]⟩
+]
+
+def ComposedTheorem.line (entry : ComposedTheorem) : String :=
+  s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope}; gap: {entry.gap} [{entry.gapStatement}]; open beyond its conclusion: {", ".intercalate entry.openBeyond}"
 
 /-- Open trust boundaries for both Slice 0 build paths and the distributed tool. -/
 def all : List Premise :=
-  [⟨"P_memory_ssa", .implementation, "R-0743 step 6",
-    [.declaration `Concrete.Premises.P_memory_ssa, .declaration `Concrete.Interfaces.BuildsSSA],
-    "the exact successful registered SSA output behaviorally refines its Memory input", some `Concrete.Premises.P_memory_ssa⟩,
-  ⟨"P_print", .implementation, "Continuing LLVM premise",
+  [⟨"P_print", .implementation, "Continuing LLVM premise",
     [.declaration `Concrete.Interfaces.P_print,
       .declaration `Concrete.Premises.P_registered_print,
       .declaration `Concrete.Premises.registered_print_iff_emit],

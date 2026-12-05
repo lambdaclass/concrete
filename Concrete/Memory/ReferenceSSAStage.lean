@@ -62,6 +62,12 @@ theorem buildSSA_validated {slice : Slice} {profile : Profile}
     · cases ran
       exact Or.inr (Or.inl ⟨_, _, rfl⟩)
 
+/-- Full stage soundness (`Stage.Sound`) for the registered SSA edge wired to the reference producer. -/
+theorem buildSSA_sound {slice : Slice} {profile : Profile}
+    (passes : Passes slice profile) (hProducer : passes.buildSSA = buildSSA) :
+    Stage.Sound passes .buildSSA :=
+  ⟨buildSSA_validated passes hProducer, fun _ _ _ _ => trivial⟩
+
 /-- The runtime resource obligation for composing the MIR and SSA refinements. -/
 def NoMemoryResourceExhaustion {slice : Slice} {profile : Profile}
     (memory : EarlyMem slice profile) : Prop :=

@@ -30,12 +30,17 @@ def unresolved(path: Path, line: bytes, allowed: set[bytes]) -> set[bytes]:
 
 
 def main(catalog: Path) -> int:
-    active, discharged, retired = set(), set(), set()
+    active, discharged, retired, composed = set(), set(), set(), set()
     for line in catalog.read_bytes().splitlines():
         status, name = line.split()
-        {b"active": active, b"discharged": discharged, b"retired": retired}[status].add(name)
+        {b"active": active, b"discharged": discharged, b"retired": retired, b"composed": composed}[
+            status
+        ].add(name)
     if not active or active & discharged or (active | discharged) & retired:
         raise ValueError("invalid premise catalog inventory")
+    # Composed theorems are proved results, never premise identifiers.
+    if any(REFERENCE.fullmatch(name) for name in composed):
+        raise ValueError("a composed theorem uses a premise identifier")
 
     for name in (b"P_print_scalar", b"P_toolchain[llvm]"):
         if unresolved(Path("Concrete/Backend/LLVM.lean"), name, active):

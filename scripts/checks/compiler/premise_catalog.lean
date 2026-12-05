@@ -87,6 +87,170 @@ private def stageDischargeMatches (proposition theoremName : Name) : MetaM Bool 
     let expected ← Meta.mkForallFVars args (contract.value.beta args)
     Meta.withReducible <| Meta.isDefEq proof.type expected
 
+-- The SSA edge discharge: the behavior conjunct of BuildsSSA on the reference producer.
+private def memoryContract : Prop :=
+  ∀ {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile),
+    passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSA →
+    ∀ memory ssa, memory.HandoffWF (language := sliceLanguage slice) →
+      (registry passes).buildSSA.run memory = .ok ssa →
+      BehaviorRefinement (Memory.Execution (language := sliceLanguage slice))
+        (SSA.Execution (language := sliceLanguage slice))
+        (Memory.Execution (language := sliceLanguage slice)).result
+        (SSA.Execution (language := sliceLanguage slice)).result memory ssa
+
+-- The composed Slice 0 theorem, written against an independently assembled production bundle.
+private def checkerPasses (profile : Concrete.Interfaces.Profile) : Passes slice0 profile where
+  lex := Concrete.Lex.lexStream
+  elaborate := Concrete.IntegratedCore.elaborate slice0
+  checkCore := ConcreteSpec.Admission.checkInput
+  lowerCore := Concrete.Core.LowerMIR.lowerCore
+  lowerUnchecked := Concrete.Core.LowerMIR.lowerUnchecked
+  lowerMemory := Concrete.Memory.Validate.lowerMemory
+  buildSSA := Concrete.Memory.ReferenceSSA.buildSSA
+  buildBIR := Concrete.BIR.Build.build
+  emit := Concrete.Backend.ValidateEmit.emit (language := sliceLanguage slice0)
+
+private def stubEmitPasses (profile : Concrete.Interfaces.Profile) : Passes slice0 profile :=
+  { checkerPasses profile with emit := fun _ => .error (.invalidInput ⟨`stub, 1⟩) }
+
+private def sourceToLCBWith (bundle : (profile : Concrete.Interfaces.Profile) → Passes slice0 profile)
+    (post : ∀ {profile : Concrete.Interfaces.Profile}, ConcreteSpec.Core.SourcePathSpan.Project →
+      ConcreteSpec.Surface0.Program → LCBInput profile → Prop) : Prop :=
+  ∀ {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
+    {input : Source} {output : LCBInput ⟨.lcb, target, maxSlots, maxStack, maxWork⟩},
+    (Registry.pipeline (bundle ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) route).run input =
+      .ok output →
+    ∃ stream ast tree program,
+      (registry (bundle ⟨.lcb, target, maxSlots, maxStack, maxWork⟩)).lexer.run input = .ok stream ∧
+      Lexes input stream ∧
+      (registry (bundle ⟨.lcb, target, maxSlots, maxStack, maxWork⟩)).parser.run stream = .ok ast ∧
+      ParsesWith (sliceParser slice0) stream.parserView ast ∧
+      cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Concrete.Elab.surfaceProgram tree = some program ∧
+      post input.project program output
+
+private def lcbRefines {profile : Concrete.Interfaces.Profile}
+    (project : ConcreteSpec.Core.SourcePathSpan.Project) (program : ConcreteSpec.Surface0.Program)
+    (output : LCBInput profile) : Prop :=
+  let src := ConcreteSpec.Slice0Source.Execution
+  let dst := LCBInput.Execution Empty project
+  ProgramSafe src (project, program) ∧
+    BehaviorRefinement src dst src.result dst.result (project, program) output
+
+private def sourceToLCBContract : Prop := sourceToLCBWith checkerPasses lcbRefines
+
+-- Controls: a safety-only conclusion, an added exhaustion premise, and a stubbed emitter.
+private theorem safetyOnlyToLCB :
+    sourceToLCBWith checkerPasses (fun project program _ =>
+      ProgramSafe ConcreteSpec.Slice0Source.Execution (project, program)) := by
+  intro target maxSlots maxStack maxWork route input output ran
+  obtain ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, safe, _⟩ :=
+    Concrete.Slice0EndToEnd.registered_refines route ran
+  exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, safe⟩
+
+private theorem boundedToLCB :
+    ∀ {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat},
+      (∀ memory : Memory (sliceLoweringLanguage slice0) ⟨.lcb, target, maxSlots, maxStack, maxWork⟩,
+        Concrete.Memory.ReferenceSSA.NoMemoryResourceExhaustion memory) →
+      ∀ (route : Route) {input : Source} {output : LCBInput ⟨.lcb, target, maxSlots, maxStack, maxWork⟩},
+      (Registry.pipeline (checkerPasses ⟨.lcb, target, maxSlots, maxStack, maxWork⟩) route).run input =
+        .ok output →
+      ∃ stream ast tree program,
+        (registry (checkerPasses ⟨.lcb, target, maxSlots, maxStack, maxWork⟩)).lexer.run input =
+          .ok stream ∧
+        Lexes input stream ∧
+        (registry (checkerPasses ⟨.lcb, target, maxSlots, maxStack, maxWork⟩)).parser.run stream =
+          .ok ast ∧
+        ParsesWith (sliceParser slice0) stream.parserView ast ∧
+        cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+        Concrete.Elab.surfaceProgram tree = some program ∧ lcbRefines input.project program output :=
+  fun _ route _ _ ran => Concrete.Slice0EndToEnd.registered_refines route ran
+
+-- The image step after the composed theorem, written independently: a build is admitted
+-- only through a handoff that consumes the exact registered output and produces the image.
+private abbrev imageProfile (profile : Concrete.ImageTheorem.Profile) (maxWork : Nat) : Concrete.Interfaces.Profile :=
+  ⟨.lcb, profile.target, profile.maxBIRSlots, profile.maxImageStackBytes, maxWork⟩
+
+private def checkerHandoff (profile : Concrete.ImageTheorem.Profile) {maxWork : Nat} (tools : NativeTools)
+    (resolve : ToolResolver) (output : LCBInput (imageProfile profile maxWork))
+    (build : RegistryLCBBuild) : Prop :=
+  pinnedLCBRevision = some build.revision ∧
+  build.compilerIdentity = LeanCompilerBackend.Verified.compilerBuildIdentity ∧
+  (∃ assembly, Concrete.Backend.EmitLCB.assemble output = .ok assembly ∧
+    build.bodyAssembly = assembly.toUTF8) ∧
+  (∃ pin binary, profile.invocation .runtimeLowering pin ∧ resolve pin = some binary ∧
+    tools.runtimeLowering pin binary output.runtimeInput build.runtimeAssembly) ∧
+  (∃ pin binary, profile.invocation .bodyAssembler pin ∧ resolve pin = some binary ∧
+    tools.assemble pin binary build.bodyAssembly build.bodyObject) ∧
+  (∃ pin binary, profile.invocation .runtimeAssembler pin ∧ resolve pin = some binary ∧
+    tools.assemble pin binary build.runtimeAssembly build.runtimeObject) ∧
+  (∃ pin binary, profile.invocation .linker pin ∧ resolve pin = some binary ∧
+    tools.link pin binary [build.bodyObject, build.runtimeObject] build.linkInputs build.image)
+
+private def checkerLCBPremises {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    {maxWork : Nat} (project : ConcreteSpec.Core.SourcePathSpan.Project)
+    (output : LCBInput (imageProfile profile maxWork)) (build : RegistryLCBBuild) : Prop :=
+  (LeanCompilerBackend.Verified.validateJob (Concrete.Backend.LCB.job output.body) = .ok () →
+    lcbPath profile.target = .lcbVerified →
+    Concrete.Contracts.Refines (LCBInput.Execution Empty project) n.lcbBodyAssembly output
+      (build.bodyAssembly, output.runtimeInput)) ∧
+  (LeanCompilerBackend.Verified.validateJob (Concrete.Backend.LCB.job output.body) = .ok () →
+    lcbPath profile.target = .lcbCompatibility →
+    Concrete.Contracts.Refines (LCBInput.Execution Empty project) n.lcbBodyAssembly output
+      (build.bodyAssembly, output.runtimeInput)) ∧
+  Concrete.Contracts.Refines n.lcbBodyAssembly n.lcbAssembly
+    (build.bodyAssembly, output.runtimeInput) (build.bodyAssembly, build.runtimeAssembly) ∧
+  Concrete.Contracts.Refines n.lcbAssembly n.objectOperands
+    (build.bodyAssembly, build.runtimeAssembly) [build.bodyObject, build.runtimeObject] ∧
+  Concrete.Contracts.Refines n.objectOperands n.objects [build.bodyObject, build.runtimeObject]
+    build.linkInputs ∧
+  ImagePremises n build.linkInputs build.image
+
+private def imageConclusion {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    {maxWork : Nat} (project : ConcreteSpec.Core.SourcePathSpan.Project)
+    (output : LCBInput (imageProfile profile maxWork)) (image : ByteArray) : Prop :=
+  (∀ env, LaunchReady n image env →
+    Concrete.Contracts.PrefixSafety (LCBInput.Execution Empty project) n.process output (image, env)) ∧
+  (∀ env, RunReady n image env →
+    Concrete.Contracts.MaximalRefinement (LCBInput.Execution Empty project) n.process output (image, env)) ∧
+  ((∃ o, (LCBInput.Execution Empty project).observes output o) →
+    ∀ env, RunReady n image env → ∃ o, n.process.observes (image, env) o)
+
+private def imageGapContract : Prop :=
+  ∀ {Env : Type} {profile : Concrete.ImageTheorem.Profile} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (tools : NativeTools) {maxWork : Nat} (route : Route)
+    {input : Source} {output : LCBInput (imageProfile profile maxWork)},
+    (Registry.pipeline (checkerPasses (imageProfile profile maxWork)) route).run input = .ok output →
+    ∀ resolve build, checkerHandoff profile tools resolve output build →
+      checkerLCBPremises n input.project output build →
+      imageConclusion n input.project output build.image
+
+-- Controls: the round-1 statement over an independently supplied image (no handoff), and a
+-- handoff that consumes a different output than the one the registry produced.
+private def unboundImageGap : Prop :=
+  ∀ {Env : Type} {profile : Concrete.ImageTheorem.Profile} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (_tools : NativeTools) {maxWork : Nat} (route : Route)
+    {input : Source} {output : LCBInput (imageProfile profile maxWork)},
+    (Registry.pipeline (checkerPasses (imageProfile profile maxWork)) route).run input = .ok output →
+    ∀ (_resolve : ToolResolver) build,
+      checkerLCBPremises n input.project output build →
+      imageConclusion n input.project output build.image
+
+private def foreignHandoffImageGap : Prop :=
+  ∀ {Env : Type} {profile : Concrete.ImageTheorem.Profile} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (tools : NativeTools) {maxWork : Nat} (route : Route)
+    {input : Source} {output : LCBInput (imageProfile profile maxWork)},
+    (Registry.pipeline (checkerPasses (imageProfile profile maxWork)) route).run input = .ok output →
+    ∀ (other : LCBInput (imageProfile profile maxWork)) resolve build,
+      checkerHandoff profile tools resolve other build →
+      checkerLCBPremises n input.project output build →
+      imageConclusion n input.project output build.image
+
+private def matchesContract (type contract : Expr) : MetaM Bool :=
+  Meta.withDefault <| Meta.isDefEq type contract
+
 private def commonValidated : List ExternalPremise :=
   [.loader, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding]
 
@@ -117,6 +281,46 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let safetyOnly ← getConstInfo ``sourceSafetyOnly
   if (← liftTermElabM <| matchesIndependentSourceContract safetyOnly.type) then
     throwError "source contract control accepted safety without behavioral refinement"
+  let .defnInfo memory ← getConstInfo ``P_memory_ssa | throwError "expected P_memory_ssa definition"
+  let memoryType ← liftTermElabM <| Meta.forallTelescope memory.type fun args _ =>
+    Meta.mkForallFVars args (memory.value.beta args)
+  unless (← liftTermElabM <| matchesContract memoryType (mkConst ``memoryContract)) do
+    throwError "P_memory_ssa: expected the independent wired Memory-to-SSA refinement contract"
+  unless (← liftTermElabM <| matchesContract (mkConst ``memoryContract) (mkConst ``sourceContract)) == false do
+    throwError "contract control: distinct contracts compared equal"
+  let lcbPremises := (external.filter fun key =>
+      (image key).paths.contains .lcbVerified || (image key).paths.contains .lcbCompatibility).map
+    (fun key => (image key).premise.id) ++ ["P_lean_kernel", "P_lean_compiler", "P_lean_runtime"]
+  unless composed.map (·.id) == ["slice0_source_to_lcb"] do
+    throwError "composed theorem inventory: expected exactly slice0_source_to_lcb"
+  for entry in composed do
+    let some (.defnInfo proposition) := env.find? entry.proposition
+      | throwError "{entry.id}: {entry.proposition} is not a definition"
+    unless (← liftTermElabM <| matchesContract proposition.value (mkConst ``sourceToLCBContract)) do
+      throwError "{entry.id}: expected the independent source-to-LCB contract"
+    unless (← liftTermElabM <| stageDischargeMatches entry.proposition entry.theoremName) do
+      throwError "{entry.id}: {entry.theoremName} does not establish {entry.proposition}"
+    unless entry.openBeyond == lcbPremises do
+      throwError "{entry.id}: open premises must be exactly the catalog's LCB-path and Lean premises"
+    for id in entry.openBeyond do
+      unless all.any (·.id == id) do
+        throwError "{entry.id}: {id} is not an active premise"
+    let some (.defnInfo gap) := env.find? entry.gapStatement
+      | throwError "{entry.id}: {entry.gapStatement} is not a definition"
+    if entry.gap.isEmpty then
+      throwError "{entry.id}: missing description of the remaining gap"
+    unless (← liftTermElabM <| matchesContract gap.value (mkConst ``imageGapContract)) do
+      throwError "{entry.id}: {entry.gapStatement} must be the registry image step with the exact output-to-image handoff"
+  for control in [``unboundImageGap, ``foreignHandoffImageGap] do
+    if (← liftTermElabM <| matchesContract (mkConst control) (mkConst ``imageGapContract)) then
+      throwError "image gap contract accepted control {control}"
+  for control in [``safetyOnlyToLCB, ``boundedToLCB] do
+    let .thmInfo info ← getConstInfo control | throwError "expected control theorem"
+    if (← liftTermElabM <| matchesContract info.type (mkConst ``sourceToLCBContract)) then
+      throwError "source-to-LCB contract accepted control {control}"
+  if (← liftTermElabM <| matchesContract (mkConst ``sourceToLCBContract)
+      (mkApp2 (mkConst ``sourceToLCBWith) (mkConst ``stubEmitPasses) (mkConst ``lcbRefines))) then
+    throwError "source-to-LCB contract accepted a stubbed emitter bundle"
   for entry in discharges do
     unless (← liftTermElabM <| stageDischargeMatches entry.proposition entry.theoremName) do
       throwError "{entry.id}: {entry.theoremName} does not establish {entry.proposition}"
@@ -172,5 +376,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
         if short != p.id then IO.println s!"active {short}"
   for entry in discharges do
     IO.println s!"discharged {entry.id}"
+  for entry in composed do
+    IO.println s!"composed {entry.id}"
   for id in retiredIds do
     IO.println s!"retired {id}"

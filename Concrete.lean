@@ -19,6 +19,7 @@ import Concrete.Core
 import Concrete.Elab
 import Concrete.Admission
 import Concrete.SourceCoreRefinement
+import Concrete.Slice0EndToEnd
 import Concrete.MIR
 import Concrete.Memory
 import Concrete.Memory.DefinitelyBound
