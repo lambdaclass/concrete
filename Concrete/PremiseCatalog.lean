@@ -138,7 +138,7 @@ def image : ExternalPremise → ImagePremise
     [.declaration `Concrete.ImageTheorem.TargetReference.machine],
     "the selected machine model agrees with the target ISA and hardware", none⟩⟩
   | .buildOrchestration => ⟨"build orchestration", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
-    ⟨"P_build_orchestration", .implementation, "R-0743 step 6 / CLI integration",
+    ⟨"P_build_orchestration", .implementation, "R-0743 step 7 / CLI integration",
     [.privateDeclaration `Main `buildNative,
       .file "scripts/checks/lib/slice0_native.sh",
       .declaration `Concrete.ImageTheorem.ToolResolver],
@@ -182,7 +182,7 @@ def composed : List ComposedTheorem := [
   ⟨"slice0_source_to_lcb", `Concrete.Premises.Slice0SourceToLCB,
     `Concrete.Slice0EndToEnd.registered_refines,
     "both Slice 0 routes of the reference registry bundle Concrete.Slice0EndToEnd.passes on LCB profiles: source safety and behavioral refinement by the emitted LCB output, with no premise. The shipped concrete build is not covered: it runs Stages.compile and Stages.prepareLCB, a different lowering sequence, until the registry cutover (R-0743 step 7 / CLI integration). LCBInput.Execution observes only returns and traps (Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted), so its model cannot express resource exhaustion: the proof shows only that the Memory execution matched to a terminating LCB execution does not end in .resourceExhausted (Concrete.Slice0EndToEnd.LowersMemory.refines_through), and it does not establish ReferenceSSA.NoMemoryResourceExhaustion for the intermediate Memory program",
-    "no theorem or premise yet relates the registered LCB output to a native image. The open statement quantifies over successful registry runs and builds whose handoff consumes that exact output (Concrete.Premises.RegistryLCBHandoffs: pinned revision and compiler identity, body assembly, runtime lowering of its runtime input, both assemblers, the ordered link to the image) under the LCB-path premises at that output (Concrete.Premises.RegistryLCBPremises). Concrete.ImageTheorem.ImageCorrect is stated for Stages.compile, and concrete build does not run the registry (R-0743 step 7 / CLI integration)",
+    "no theorem or premise yet relates the registered LCB output to a native image. The open statement quantifies over successful registry runs and builds whose handoff consumes that exact output (Concrete.Premises.RegistryLCBHandoffs: pinned revision and compiler identity, body assembly, runtime lowering of its runtime input, both assemblers, the ordered link to the image) under the LCB-path premises at that output (Concrete.Premises.RegistryLCBPremises). Concrete.ImageTheorem.LCBCorrect requires a successful Stages.compile run and applies ImageCorrect to its output, and concrete build does not run the registry (R-0743 step 7 / CLI integration)",
     `Concrete.Premises.Slice0LCBImageGap,
     ["P_lcb_native", "P_lcb_compatibility", "P_lcb_runtime_lowering", "P_assembler", "P_link_inputs",
       "P_linker", "P_image_decode", "P_loader", "P_rt", "P_trap_site", "P_image_stack", "P_launch",

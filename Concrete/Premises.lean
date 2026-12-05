@@ -211,13 +211,14 @@ def RegistryLCBPremises {Env : Type} {profile : ImageTheorem.Profile}
   -- The linker, decoder, loader, runtime and trap-rendering premises at the exact image.
   ImagePremises n build.linkInputs build.image
 
-/-- The open step after `Slice0SourceToLCB`, in the shape of `ImageTheorem.ImageCorrect`.
+/-- The open step after `Slice0SourceToLCB`, in the shape of `ImageTheorem.LCBCorrect` with the
+registry run in place of `Stages.compile` and the conclusion of `ImageTheorem.ImageCorrect`.
 For every successful run of a registered Slice 0 route on the LCB profile that a native
 profile selects, every build whose handoff consumes that exact output
 (`RegistryLCBHandoffs`) and satisfies the named LCB-path premises at it
 (`RegistryLCBPremises`) yields an image that refines the output's LCB semantics in the
-input's project. Neither a theorem nor a catalog premise states it yet: the image
-theorem and certificate cover `Stages.compile`, and `concrete build` does not run the
+input's project. Neither a theorem nor a catalog premise states it yet: `ImageTheorem.LCBCorrect`
+and the certificate cover `Stages.compile`, and `concrete build` does not run the
 registry. R-0743 step 7 / CLI integration must prove it or name it as a premise. That
 proof owes, from the registry run: (a) `output.additionalJobs = []`, since
 `EmitLCB.assemble` assembles only the body (Slice 0 BIR has the single entry function,
@@ -516,7 +517,7 @@ example (entries : List ImageDischarge) : imageDischargeLines entries = [] := by
     cases registered
 
 def buildRoute : String :=
-  "build route: concrete build runs Stages.compile and Stages.prepareLCB, not the reference registry bundle that slice0_source_to_lcb covers; the interfaces registry cutover is pending R-0743 step 6 / CLI integration"
+  "build route: concrete build runs Stages.compile and Stages.prepareLCB, not the reference registry bundle that slice0_source_to_lcb covers; the interfaces registry cutover is pending R-0743 step 7 / CLI integration"
 
  /-- Shared output for the runtime facts command and the build-time golden. -/
 def trustedBaseLines : List String :=

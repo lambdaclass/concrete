@@ -453,7 +453,7 @@ The registry binds each proposition to the function it executes. Its stage invar
 The pre-BIR frame budget is measured on SSA register definitions, and emitter
 refusals must match the backend profile or the LCB linking guard.
 
-When the driver adopts the registry in R-0743 step 6, `StageFailure.toRefusal` must establish
+When the driver adopts the registry in R-0743 step 7, `StageFailure.toRefusal` must establish
 `(toRefusal f).exitCode = f.outcome.exitCode`.
 
 The planned `StateWF` is an invariant of the physical Memory step. MIR's logical view is outside its scope.
@@ -496,7 +496,7 @@ validated lowering.
 
 | Command | Active route | Registry cutover |
 |---|---|---|
-| `concrete build` | `Stages.compile` | R-0743 step 6 / CLI integration |
+| `concrete build` | `Stages.compile` | R-0743 step 7 / CLI integration |
 
 `Concrete.Frontend.Validate.elaborator_sound` covers the registered elaborator
 under the `passes.elaborate = Concrete.IntegratedCore.elaborate slice` wiring.
@@ -538,7 +538,7 @@ intermediate Memory program
 | `P_live` | environment | Concrete.ImageTheorem.RunReady; Concrete.ImageTheorem.ImagePremises.liveness | the OS schedules the launch and a safe nondiverging execution reaches an observation | Continuing environment premise | open on image-validated receipts |
 | `P_stderr_exit` | environment | Concrete.ImageTheorem.RunReady | stderr writes and exit can make progress | Continuing environment premise | open on image-validated receipts |
 | `P_isa` | environment | Concrete.ImageTheorem.TargetReference.machine | the selected machine model agrees with the target ISA and hardware | R-0746 | open on image-validated receipts |
-| `P_build_orchestration` | implementation | Main.lean#buildNative; scripts/checks/lib/slice0_native.sh; Concrete.ImageTheorem.ToolResolver | the driver, Bash helper and tool resolution bind the actual invocations and retained inputs to the exact build handoffs | R-0743 step 6 / CLI integration | open on image-validated receipts |
+| `P_build_orchestration` | implementation | Main.lean#buildNative; scripts/checks/lib/slice0_native.sh; Concrete.ImageTheorem.ToolResolver | the driver, Bash helper and tool resolution bind the actual invocations and retained inputs to the exact build handoffs | R-0743 step 7 / CLI integration | open on image-validated receipts |
 | `P_digest_binding` | implementation | Concrete.Certificate.Codec.hash; scripts/checks/lib/slice0_native.sh | digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs | Continuing artifact identity premise | open on image-validated receipts |
 | `P_lean_kernel` | implementation | external | the Lean kernel checks the stated theorems correctly | Continuing proof-checking trust | — |
 | `P_lean_compiler` | toolchain | external | the pinned Lean compiler and its native toolchain faithfully build the concrete executable | R-0521 / R-0552 (artifact correspondence) | — |
@@ -619,11 +619,13 @@ empty stderr. The trusted-base gate compares the catalog proposition
 independently assembled bundle. It rejects a safety-only conclusion, an added
 Memory exhaustion premise and a stubbed emitter.
 
-The theorem stops at the registered LCB output. `Concrete.ImageTheorem.ImageCorrect`
+The theorem stops at the registered LCB output. `Concrete.ImageTheorem.LCBCorrect`
 and the image-claim certificate are stated for `Stages.compile`, which
-`concrete build` runs. No theorem yet relates the registered LCB output to a native
-image. `Concrete.Premises.Slice0LCBImageGap` states the missing step in the shape of
-`ImageCorrect`. It quantifies over successful runs of the reference registry bundle
+`concrete build` runs: `LCBCorrect` requires a successful `Stages.compile` run and
+applies `Concrete.ImageTheorem.ImageCorrect` to its output. No theorem yet relates the
+registered LCB output to a native image. `Concrete.Premises.Slice0LCBImageGap` states
+the missing step in the shape of `LCBCorrect`, with the registry run in place of
+`Stages.compile` and the conclusion of `ImageCorrect`. It quantifies over successful runs of the reference registry bundle
 on the LCB profile that a native profile selects. For each, it takes builds whose
 handoff `Concrete.Premises.RegistryLCBHandoffs` consumes that exact output. As
 `ImageTheorem.LCBHandoffs` does for the scalar route, the handoff binds the pinned
