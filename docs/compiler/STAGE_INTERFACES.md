@@ -276,12 +276,11 @@ separate reservation. The plants include a wrapper calling an unmetered helper
 in the Work module and a recursive declaration nested under a reviewed name.
 [Audit](../../scripts/checks/compiler/ssa_metering.lean)
 
-The default is a fixed 24,000,000 ticks. The two-diamond benchmark with 128
-functions uses 20,987,732 ticks, leaving about 14% headroom at that size.
-A fixed default bounds checker work even when the input is large. Callers
-can supply an explicit limit through the profile. The registered entry
-re-entry fixture accepts at 12,208 ticks and reports the first excess
-attempt when limited to 12,207.
+The default is a fixed 64,000,000 ticks. The 160-function benchmark uses
+28,243,094 ticks and must stay within 48,000,000, leaving at least 25% headroom.
+Callers can supply an explicit limit through the profile. The registered entry re-entry fixture
+accepts at 12,809 ticks and reports the first excess attempt when limited
+to 12,808. [Budget regression](../../scripts/checks/compiler/ssa_work_budget.sh)
 
 The checker groups checked adds by function. It indexes per-local frame
 lookups, CFG block lookups, and adjacency. Reachability follows indexed
@@ -299,6 +298,7 @@ per function. Chain measurements use one function with a live root.
 | Functions | 32 | 4,353,790 |
 | Functions | 64 | 9,499,071 |
 | Functions | 128 | 20,987,732 |
+| Functions | 160 | 28,243,094 |
 | CFG chain | 32 | 36,623 |
 | CFG chain | 64 | 78,273 |
 | CFG chain | 128 | 171,507 |

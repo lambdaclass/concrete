@@ -4,6 +4,7 @@ import Concrete.Profile
 import Concrete.Memory.Lowering
 import ConcreteChecks.SSARenaming.Fixtures
 import ConcreteChecks.StageInterfaces.Memory.EntryReentrySource
+import ConcreteChecks.StageInterfaces.D5Core
 
 namespace Concrete.Validation.SSACertBench
 
@@ -77,12 +78,17 @@ private def chainFixture (length : Nat) : Option (EarlyMem slice0 benchProfile) 
 private def benchInput (family : String) (functions diamonds width : Nat) : Option (EarlyMem slice0 benchProfile) :=
   if family == "cfg" then chainFixture diamonds else fixture functions diamonds width
 
+private def runBenchSSA :=
+  let passes := { ConcreteChecks.StageInterfaces.D5Core.corePasses slice0 benchProfile with
+    buildSSA := buildSSA }
+  (registry passes).buildSSA.run
+
 def accepted (family : String) (functions diamonds width : Nat) : Bool :=
-  ((benchInput family functions diamonds width).map fun memory => (buildSSA memory).isOk).getD false
+  ((benchInput family functions diamonds width).map fun memory => (runBenchSSA memory).isOk).getD false
 
 private def measure {profile : Profile} (label : String) (memory : EarlyMem slice0 profile)
     (produce : EarlyMem slice0 profile → Except StageFailure (EarlySSA slice0 profile))
-    (verdict : Expr) (kernel : Bool) : Elab.Command.CommandElabM Unit := do
+    (verdict : Expr) (kernel : Bool) (maxTicks : Option Nat := none) : Elab.Command.CommandElabM Unit := do
   let start ← IO.monoNanosNow
   let .ok ssa := produce memory
     | throwError "registered SSA producer refused {label}"
@@ -91,6 +97,9 @@ private def measure {profile : Profile} (label : String) (memory : EarlyMem slic
     | throwError "renaming checker refused {label}"
   let checked ← IO.monoNanosNow
   let spent := profile.maxSSAWork - remaining
+  if let some limit := maxTicks then
+    if spent > limit then
+      throwError "{label}: checker used {spent} ticks (maximum {limit})"
   if !kernel then
     IO.println s!"{label},{spent},{compiled - start},{checked - compiled},"
     return
@@ -105,12 +114,13 @@ private def measure {profile : Profile} (label : String) (memory : EarlyMem slic
     let finished ← IO.monoNanosNow
     IO.println s!"{label},{spent},{compiled - start},{checked - compiled},{finished - kernelStart}"
 
-def bench (family : String) (functions diamonds width : Nat) (kernel : Bool) : Elab.Command.CommandElabM Unit := do
+def bench (family : String) (functions diamonds width : Nat) (kernel : Bool)
+    (maxTicks : Option Nat := none) : Elab.Command.CommandElabM Unit := do
   let some memory := benchInput family functions diamonds width
     | throwError "could not construct {family} benchmark memory"
   let verdict := mkApp4 (mkConst ``accepted) (toExpr family) (toExpr functions) (toExpr diamonds) (toExpr width)
   let size := if family == "cfg" then max 2 diamonds else diamonds
-  measure s!"{family},{functions},{size},{width}" memory buildSSA verdict kernel
+  measure s!"{family},{functions},{size},{width}" memory runBenchSSA verdict kernel maxTicks
 
 open ConcreteChecks.SSARenaming StageInterfaceControls.EntryReentry in
 private def registeredInput (fixture : String) : Option (EarlyMem slice0 profile) :=
