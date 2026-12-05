@@ -4386,11 +4386,20 @@ Concrete.Memory.SSARenaming.CallStack.targetCleanup	Classical.choice Quot.sound 
 Concrete.Memory.SSARenaming.CopyArgumentValues.brecOn	Quot.sound propext
 Concrete.Memory.SSARenaming.DestRenames.existingState_of_sourceWrite	Quot.sound propext
 Concrete.Memory.SSARenaming.DestRenames.virtualParts	propext
+Concrete.Memory.SSARenaming.EdgeDestination.declared	Quot.sound propext
+Concrete.Memory.SSARenaming.EdgeDestination.image	Quot.sound propext
+Concrete.Memory.SSARenaming.EdgeDestination.sourceCallers	Quot.sound propext
+Concrete.Memory.SSARenaming.EdgeDestination.sourceFrame	Quot.sound propext
+Concrete.Memory.SSARenaming.EdgeDestination.sourceHead	Quot.sound propext
+Concrete.Memory.SSARenaming.EdgeDestination.sourcePC	Quot.sound propext
+Concrete.Memory.SSARenaming.EdgeDestination.targetCallers	Quot.sound propext
+Concrete.Memory.SSARenaming.EdgeDestination.targetPC	Quot.sound propext
 Concrete.Memory.SSARenaming.EdgeRenames.branchCaptureLoads	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.EdgeRenames.declared	Quot.sound propext
 Concrete.Memory.SSARenaming.EdgeRenames.jumpExhausted	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.EdgeRenames.jumpHosted	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.EdgeRenames.jumpNormal	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenaming.EdgeRenames.jumpNormalPositioned	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.EdgeRenames.runJumpGlueOperands	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.EntryRenames.declared	Quot.sound propext
 Concrete.Memory.SSARenaming.FrameCompat.classes	Quot.sound propext
@@ -4579,6 +4588,7 @@ Concrete.Memory.SSARenaming.ReadRenames.eval	Quot.sound propext
 Concrete.Memory.SSARenaming.ReadRenames.literalEnvironment	propext
 Concrete.Memory.SSARenaming.ReadRenames.literalOperand	propext
 Concrete.Memory.SSARenaming.ReadRenames.loadIndex	propext
+Concrete.Memory.SSARenaming.ReadRenames.loadShape	Quot.sound propext
 Concrete.Memory.SSARenaming.ReadRenames.loads_eq_nil	propext
 Concrete.Memory.SSARenaming.ReadRenames.lookupBefore	propext
 Concrete.Memory.SSARenaming.ReadRenames.materializedLoad	propext
@@ -4614,9 +4624,12 @@ Concrete.Memory.SSARenaming.SSA.baseOf.eq_1	Quot.sound propext
 Concrete.Memory.SSARenaming.SSA.baseOf_of_lookup	Quot.sound propext
 Concrete.Memory.SSARenaming.SegmentPoint.atEntry	Quot.sound propext
 Concrete.Memory.SSARenaming.SegmentPoint.atHead	Quot.sound propext
+Concrete.Memory.SSARenaming.SegmentPoint.branchForward	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.SegmentPoint.consumeErasedPrefix	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.SegmentPoint.decideTransfer	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenaming.SegmentPoint.finishTerminator	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.SegmentPoint.initial	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenaming.SegmentPoint.jumpForward	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.SegmentPoint.loadedAssignmentReady	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.SegmentPoint.loadedAssignmentReady._proof_1_3	Quot.sound propext
 Concrete.Memory.SSARenaming.SegmentPoint.ordinaryOrResidual	Quot.sound propext
@@ -4629,6 +4642,7 @@ Concrete.Memory.SSARenaming.SegmentPoint.reflectMaterializedEnd	Classical.choice
 Concrete.Memory.SSARenaming.SegmentPoint.reflectReturn	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.SegmentPoint.reflectTrap	Quot.sound propext
 Concrete.Memory.SSARenaming.SegmentPoint.route	Quot.sound propext
+Concrete.Memory.SSARenaming.SegmentPoint.safeControl	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.SegmentPoint.skipErasedTransfer	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.SegmentPoint.skipVirtualBegin	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.SegmentPoint.skipVirtualEnd	Classical.choice Quot.sound propext
@@ -4676,6 +4690,7 @@ Concrete.Memory.SSARenaming.StoredLoadInterval.consumeOperands	Classical.choice 
 Concrete.Memory.SSARenaming.StoredLoadInterval.coverageAfterOperands	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.StoredLoadInterval.loadDefinitionsDistinct	Quot.sound propext
 Concrete.Memory.SSARenaming.StoredLoadInterval.loadDefinitionsNodup	Quot.sound propext	+1 simp auxiliaries
+Concrete.Memory.SSARenaming.StoredLoadInterval.loadOutcome_unique	Quot.sound propext
 Concrete.Memory.SSARenaming.StoredLoadInterval.prepareOperands	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.StoredLoadInterval.preservesOperand	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.StoredLoadInterval.readTermOperand	Classical.choice Quot.sound propext
@@ -4698,6 +4713,7 @@ Concrete.Memory.SSARenaming.StoredLoadPrefix.stepLoad	Classical.choice Quot.soun
 Concrete.Memory.SSARenaming.StoredLoadPrefix.stored	Quot.sound propext
 Concrete.Memory.SSARenaming.StoredLoadPrefix.twoOperands	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.TermRenames.branchHosted	Classical.choice Quot.sound propext
+Concrete.Memory.SSARenaming.TermRenames.branchHostedPositioned	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.TermRenames.entryReturnObservation	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.TermRenames.reflectEntryReturn	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.TermRenames.trapHosted	Quot.sound propext
@@ -4752,6 +4768,7 @@ Concrete.Memory.SSARenaming.erase_of_lookup_none	propext
 Concrete.Memory.SSARenaming.exhaustedInterval_hosted	Quot.sound propext
 Concrete.Memory.SSARenaming.exhaustedOutcome_hosted	Quot.sound propext
 Concrete.Memory.SSARenaming.fetchedViewOp	Quot.sound propext
+Concrete.Memory.SSARenaming.hosted_of_returnObservation	Quot.sound propext
 Concrete.Memory.SSARenaming.indexedOperandReads.eq_1	Quot.sound propext
 Concrete.Memory.SSARenaming.indexedOperandReads.eq_2	Quot.sound propext
 Concrete.Memory.SSARenaming.indexedOperandReads.eq_def	Quot.sound propext
@@ -4819,6 +4836,7 @@ Concrete.Memory.SSARenaming.residualSupportAt	Quot.sound propext	+1 simp auxilia
 Concrete.Memory.SSARenaming.residual_step	Quot.sound propext
 Concrete.Memory.SSARenaming.residual_sum	Quot.sound propext
 Concrete.Memory.SSARenaming.residual_trap	Quot.sound propext
+Concrete.Memory.SSARenaming.resultTrace_agree	Quot.sound propext
 Concrete.Memory.SSARenaming.returnDestinationTypes_of_safe	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.runningTrace_agree	Quot.sound propext
 Concrete.Memory.SSARenaming.scalarRegisterRead_state	Quot.sound propext
@@ -4829,6 +4847,7 @@ Concrete.Memory.SSARenaming.slice_destructure_stuck	Quot.sound propext
 Concrete.Memory.SSARenaming.slotsRead_copy	Quot.sound propext
 Concrete.Memory.SSARenaming.slotsRead_lookup	Quot.sound propext
 Concrete.Memory.SSARenaming.sourceBlockStored	Quot.sound propext
+Concrete.Memory.SSARenaming.sourceControlProgress	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.sourceSegmentRank_decreases	Quot.sound propext
 Concrete.Memory.SSARenaming.sourceSegmentRank_decreases._proof_1_1	Quot.sound propext
 Concrete.Memory.SSARenaming.storeVirtualRoot.eq_1	propext
@@ -4850,8 +4869,10 @@ Concrete.Memory.SSARenaming.virtualLoad_afterRead	Classical.choice Quot.sound pr
 Concrete.Memory.SSARenaming.virtualLoad_afterVirtualParams	Quot.sound propext
 Concrete.Memory.SSARenaming.virtualLoad_lookup	Quot.sound propext
 Concrete.Memory.SSARenaming.virtualParamLookup	Quot.sound propext
+Concrete.Memory.SSARenaming.virtualParamOutcome_unique	Quot.sound propext
 Concrete.Memory.SSARenaming.virtualParamValues	Quot.sound propext
 Concrete.Memory.SSARenaming.virtualRootReady_of_register	Quot.sound propext
+Concrete.Memory.SSARenaming.virtualWriteParams_unique	Quot.sound propext
 Concrete.Memory.SSARenaming.virtualWriteTable	Quot.sound propext
 Concrete.Memory.SSARenaming.writeParamsPoint	Quot.sound propext
 Concrete.Memory.SSARenaming.writeParams_initialized_origins	Quot.sound propext
@@ -9563,6 +9584,30 @@ _private.Concrete.Memory.SSARenamingSim.Call.0.Concrete.Memory.SSARenaming.viewO
 _private.Concrete.Memory.SSARenamingSim.Call.0.Concrete.Memory.SSARenaming.viewOutcome.match_1.eq_2	propext
 _private.Concrete.Memory.SSARenamingSim.Call.0.Concrete.Memory.SSARenaming.writeRenamedReturn	Classical.choice Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.Call.0.Concrete.Memory.SSARenaming.writtenRegisterValues	Quot.sound propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.Memory.terminalObservation.match_1.eq_1	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.Memory.terminalObservation.match_1.eq_2	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.Memory.terminalObservation.match_10.eq_1	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.Memory.terminalObservation.match_10.eq_2	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.Memory.terminalObservation.match_4.eq_1	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.Memory.terminalObservation.match_4.eq_2	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.Memory.terminalObservation.match_7.eq_1	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.Memory.terminalObservation.match_7.eq_2	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.Memory.terminalObservation.match_7.eq_3	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.RegView.StepOutcome.match_1.eq_1	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.RegView.StepOutcome.match_1.eq_2	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.RegView.terminalObservation.match_3.eq_1	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.RegView.terminalObservation.match_3.eq_2	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.RegView.terminalObservation.match_3.eq_3	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.RegView.terminalObservation.match_3.eq_4	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.RegView.terminalObservation.match_3.eq_5	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Interfaces.RegView.terminalObservation.match_3.eq_6	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Memory.SSARenaming.EdgeDestination.segmentPoint	Quot.sound propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Memory.SSARenaming.decodedHeaderQuiet	propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Memory.SSARenaming.registerNoObservationAtExit	Quot.sound propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Memory.SSARenaming.sourceControlNoResult	Quot.sound propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Concrete.Memory.SSARenaming.storedExitQuiet	Quot.sound propext
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Option.bind.match_1.eq_1	
+_private.Concrete.Memory.SSARenamingSim.ControlCursor.0.Option.bind.match_1.eq_2	
 _private.Concrete.Memory.SSARenamingSim.Cursor.0.Concrete.Interfaces.Memory.StepOutcome.match_1.eq_1	propext
 _private.Concrete.Memory.SSARenamingSim.Cursor.0.Concrete.Interfaces.Memory.StepOutcome.match_1.eq_2	propext
 _private.Concrete.Memory.SSARenamingSim.Cursor.0.Concrete.Memory.SSARenaming.beginInitialized	Quot.sound propext
@@ -9606,6 +9651,7 @@ _private.Concrete.Memory.SSARenamingSim.EdgeParameters.0.Concrete.Memory.SSARena
 _private.Concrete.Memory.SSARenamingSim.EdgeParameters.0.Concrete.Memory.SSARenaming.openedPhysicalOperand	Quot.sound propext	+1 simp auxiliaries
 _private.Concrete.Memory.SSARenamingSim.EdgeParameters.0.Concrete.Memory.SSARenaming.operandValue_afterCopy	Classical.choice Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.EdgeParameters.0.Concrete.Memory.SSARenaming.registerLoad_type	Quot.sound propext
+_private.Concrete.Memory.SSARenamingSim.EdgeParameters.0.Concrete.Memory.SSARenaming.virtualBeginsUnique	Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.EdgeParameters.0.Concrete.Memory.SSARenaming.virtualParam_tail	Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.Frames.0.Concrete.Memory.SSARenaming.CallStack.frameResidents	Classical.choice Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.Frames.0.Concrete.Memory.SSARenaming.InstructionBacking.frameResident	Classical.choice Quot.sound propext
@@ -9718,7 +9764,6 @@ _private.Concrete.Memory.SSARenamingSim.Result.0.Concrete.Interfaces.RegView.ter
 _private.Concrete.Memory.SSARenamingSim.Result.0.Concrete.Interfaces.RegView.terminalObservation.match_3.eq_6	propext
 _private.Concrete.Memory.SSARenamingSim.Result.0.Concrete.Memory.SSARenaming.CallStack.nilSource	Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.Result.0.Concrete.Memory.SSARenaming.CallStack.nilTarget	Quot.sound propext
-_private.Concrete.Memory.SSARenamingSim.Result.0.Concrete.Memory.SSARenaming.ReadRenames.loadShape	Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.Result.0.Concrete.Memory.SSARenaming.hostedAgreement	Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.Result.0.Concrete.Memory.SSARenaming.instructionEffects	Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.Result.0.Concrete.Memory.SSARenaming.memoryReturnObservation	Quot.sound propext
@@ -9732,6 +9777,7 @@ _private.Concrete.Memory.SSARenamingSim.Result.0.Concrete.Memory.SSARenaming.reg
 _private.Concrete.Memory.SSARenamingSim.Result.0.Concrete.Memory.SSARenaming.returnObservation._sparseCasesOn_1.else_eq	propext
 _private.Concrete.Memory.SSARenamingSim.Result.0.Concrete.Memory.SSARenaming.returnObservation.match_1.eq_1	propext
 _private.Concrete.Memory.SSARenamingSim.Result.0.Concrete.Memory.SSARenaming.returnObservation.match_1.eq_2	propext
+_private.Concrete.Memory.SSARenamingSim.Result.0.Concrete.Memory.SSARenaming.returnObservation_shape	Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.Result.0.Concrete.Memory.SSARenaming.sourceHostedOf	Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.Result.0.Concrete.Memory.SSARenaming.sourceObservation_of_returnProgress	Quot.sound propext
 _private.Concrete.Memory.SSARenamingSim.Result.0.Concrete.Memory.SSARenaming.sourceReturnDoesNotStep	Quot.sound propext

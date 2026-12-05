@@ -182,7 +182,7 @@ private theorem sourceObservation_of_returnProgress {slice : Slice} {profile : P
     obtain ⟨_, first, _⟩ := Option.bind_eq_some_iff.mp actual
     cases observed.symm.trans first
 
-private theorem ReadRenames.loadShape {site ty} {before after : Rho language.operands.Ty lang.literal}
+theorem ReadRenames.loadShape {site ty} {before after : Rho language.operands.Ty lang.literal}
     {read : MemoryRead _ lang.literal ty} {loads operand}
     (rename : ReadRenames (language := language) site before read loads operand after) :
     loads = [] ∨ ∃ (load : SSAOp lang), loads = [load] ∧ ∀ (view : RegView lang profile) state b,
@@ -552,5 +552,61 @@ theorem runningTrace_agree {memory : ReferenceSSA.EarlyMem slice profile}
   trace_agree (reachedEffects_agree sourceReached targetReached)
     ((RegView.hostedResult_none_of_step (SSA.execution_step_iff.mp targetStep)).trans
       (Memory.hostedResult_none_of_step (Memory.execution_step_iff.mp sourceStep)).symm)
+
+private theorem returnObservation_shape {memory : Memory lang profile}
+    {q : MemoryRegisters language profile} {ty} {operand : MemoryRead _ lang.literal ty} {obs}
+    (observed : returnObservation memory q operand = some obs) :
+    ∃ status, obs = .returned status ByteArray.empty := by
+  unfold returnObservation at observed
+  split at observed
+  · cases observed
+  · obtain ⟨⟨value, read⟩, _, done⟩ := Option.bind_eq_some_iff.mp observed
+    dsimp only at done
+    split at done
+    · cases done
+    · obtain ⟨final, _, returned⟩ := Option.bind_eq_some_iff.mp done
+      cases final with
+      | returned status =>
+        exact ⟨status, (Option.some.inj returned).symm⟩
+      | trapped _ _ _ => cases returned
+
+/-- When the source's checked terminator returns a value, equality of raw
+observations determines the full hosted result on both sides. -/
+theorem hosted_of_returnObservation {source : Memory lang profile} {view : RegView lang profile}
+    {p q : MemoryRegisters language profile} {sourceBlock ty}
+    {operand : MemoryRead _ lang.literal ty} {obs}
+    (sourceFound : source.blockAt p = some sourceBlock)
+    (sourcePC : p.instruction = sourceBlock.body.length)
+    (ending : sourceBlock.ending = .ret (some ⟨ty, operand⟩))
+    (running : p.resourceExhausted = false)
+    (agreement : source.terminalObservation p = view.terminalObservation q)
+    (observed : view.hostedResult q = some obs) :
+    source.hostedResult p = some obs := by
+  have raw := memoryReturnObservation sourceFound sourcePC ending running
+  cases targetRaw : view.terminalObservation q with
+  | none =>
+    unfold RegView.hostedResult at observed
+    rw [targetRaw] at observed
+    cases observed
+  | some result =>
+    obtain ⟨status, rfl⟩ := returnObservation_shape (raw.symm.trans (agreement.trans targetRaw))
+    unfold RegView.hostedResult at observed
+    rw [targetRaw] at observed
+    unfold Memory.hostedResult
+    rw [agreement.trans targetRaw]
+    exact observed
+
+/-- Equal hosted results and reachable states give equal finite traces. -/
+theorem resultTrace_agree {memory : ReferenceSSA.EarlyMem slice profile}
+    {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {p q : MemoryRegisters (sliceLanguage slice) profile} {obs}
+    (sourceReached : (Memory.Execution (language := sliceLanguage slice)).finite memory p)
+    (targetReached : (SSA.Execution (language := sliceLanguage slice)).finite ssa q)
+    (sourceResult : (Memory.Execution (language := sliceLanguage slice)).result memory p obs)
+    (targetResult : (SSA.Execution (language := sliceLanguage slice)).result ssa q obs) :
+    (Memory.Execution (language := sliceLanguage slice)).trace memory p =
+      (SSA.Execution (language := sliceLanguage slice)).trace ssa q :=
+  trace_agree (reachedEffects_agree sourceReached targetReached)
+    ((SSA.execution_result_iff.mp targetResult).trans (Memory.execution_result_iff.mp sourceResult).symm)
 
 end Concrete.Memory.SSARenaming

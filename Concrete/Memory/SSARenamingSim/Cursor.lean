@@ -322,9 +322,10 @@ theorem SegmentPoint.initial
     (entry : EntryRenames source ssa source.entry (program.witnessOf source.entry))
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source) :
     let view := ssa.regView (language := sliceLanguage slice)
-    ∃ q, view.Step view.entryState q ∧ SegmentPoint source ssa program source.entryState q := by
-  obtain ⟨q, tick, retained, _, position, started, empty, active⟩ := entryProloguePositioned static entry safe
-  exact ⟨q, tick, SegmentPoint.atEntry handoff entry retained position started empty active⟩
+    ∃ q, view.Step view.entryState q ∧ SegmentPoint source ssa program source.entryState q ∧
+      ∀ actual, view.Step view.entryState actual → actual = q := by
+  obtain ⟨q, tick, only, retained, _, position, started, empty, active⟩ := entryProloguePositioned static entry safe
+  exact ⟨q, tick, SegmentPoint.atEntry handoff entry retained position started empty active, only⟩
 
 /-- A successful producer contributes the actual entry witness and the
 first target tick. Formation supplies the entry function lookup. -/
@@ -336,7 +337,9 @@ theorem SegmentPoint.producerInitial {slice : Slice} {profile : Profile}
     ∃ program : CheckedProgramRenaming source ssa, ∃ q,
       (SSA.Execution (language := sliceLanguage slice)).step ssa
         (ssa.regView (language := sliceLanguage slice)).entryState q ∧
-      SegmentPoint source ssa program source.entryState q := by
+      SegmentPoint source ssa program source.entryState q ∧
+      ∀ actual, (SSA.Execution (language := sliceLanguage slice)).step ssa
+        (ssa.regView (language := sliceLanguage slice)).entryState actual → actual = q := by
   obtain ⟨checked⟩ := buildSSA_renaming built
   obtain ⟨⟨fn, locals, graph⟩, member, key⟩ := List.mem_map.mp handoff.entry_mem
   dsimp only at key
@@ -344,9 +347,9 @@ theorem SegmentPoint.producerInitial {slice : Slice} {profile : Profile}
   obtain ⟨row, accessed⟩ := AList.lookup_isSome_of_mem member
   have graphPresent : (source.graphAt source.entry).isSome := by
     exact congrArg (fun result => (result.map Prod.snd).isSome) accessed
-  obtain ⟨q, tick, point⟩ := SegmentPoint.initial handoff checked.static
+  obtain ⟨q, tick, point, only⟩ := SegmentPoint.initial handoff checked.static
     (checked.entry source.entry graphPresent) safe
-  exact ⟨checked.program, q, SSA.execution_step_iff.mpr tick, point⟩
+  exact ⟨checked.program, q, SSA.execution_step_iff.mpr tick, point, fun actual step => only actual (SSA.execution_step_iff.mp step)⟩
 
 /-- With the source body consumed, the stored segment ends in the
 terminator certified for this same stored block and suffix. -/

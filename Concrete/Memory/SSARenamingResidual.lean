@@ -371,7 +371,7 @@ theorem entryProloguePositioned {slice : Slice}
     (entry : SSARenamingCheck.EntryRenames memory ssa memory.entry witness)
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) memory) :
     let view := ssa.regView (language := sliceLanguage slice)
-    ∃ q, view.Step view.entryState q ∧
+    ∃ q, view.Step view.entryState q ∧ (∀ actual, view.Step view.entryState actual → actual = q) ∧
       witness.blockMap memory.entryState.block = some q.block ∧ q.instruction = 0 ∧
       q = atPoint view.entryState q.block 0 ∧
       (memory.entryState (language := sliceLanguage slice)).instruction = 0 ∧
@@ -426,21 +426,40 @@ theorem entryProloguePositioned {slice : Slice}
     have next := (registerBlock (ssa := ssa) (q := q) (targetFrame.symm ▸ targetGraph) headFound).2
     have zero := registerEntryPC (language := sliceLanguage slice)
       (static.header.2.1.symm ▸ targetGraph) prologueFound emptyParams
-    refine ⟨q, ?_, sourceBlock.symm ▸ retained, rfl, rfl, sourcePC, (congrArg witness.entryRho sourceBlock).trans rho, ?_⟩
-    · change view.StepOutcome view.entryState q false
-      refine ⟨[], _, ?_, fetched.2, ?_⟩
-      · have foundBody := congrArg (fun ops => some (ops.map
-            (decodeRegOp (graphBase (language := sliceLanguage slice) locals dst)))) body
-        exact fetched.1.trans foundBody
-      · refine ⟨zero, ?_⟩
-        change view.metaView.ControlStep view.entryState q
-          (lowerSSATerm (graphBase (language := sliceLanguage slice) locals dst) prologue.ending) false
-        rw [prologueEnd]
-        refine ⟨[], view.entryState, _, ?_, next, ?_, ?_⟩
-        · rfl
-        · exact (congrArg (List.map Sigma.fst) emptyHeader).symm
-        · exact emptyHeader.symm ▸ (show view.metaView.ParamOutcome [] [] q q false from
-            Memory.WriteParams.nil q)
+    have foundBody : view.bodyAt view.entryState.frame view.entryState.block = some [] := by
+      have empty := congrArg (fun ops => some (ops.map
+        (decodeRegOp (graphBase (language := sliceLanguage slice) locals dst)))) body
+      exact fetched.1.trans empty
+    have outcome : view.StepOutcome view.entryState q false := by
+      refine ⟨[], _, foundBody, fetched.2, zero, ?_⟩
+      change view.metaView.ControlStep view.entryState q
+        (lowerSSATerm (graphBase (language := sliceLanguage slice) locals dst) prologue.ending) false
+      rw [prologueEnd]
+      refine ⟨[], view.entryState, _, ?_, next, ?_, ?_⟩
+      · rfl
+      · exact (congrArg (List.map Sigma.fst) emptyHeader).symm
+      · exact emptyHeader.symm ▸ (show view.metaView.ParamOutcome [] [] q q false from
+          Memory.WriteParams.nil q)
+    have onlyOutcome (actual : MemoryRegisters (sliceLanguage slice) profile) (mode : Bool)
+        (tick : view.StepOutcome view.entryState actual mode) : mode = false ∧ actual = q := by
+      have control := ((viewOutcome foundBody fetched.2).mp tick).2
+      change view.metaView.ControlStep view.entryState actual
+        (lowerSSATerm (graphBase (language := sliceLanguage slice) locals dst) prologue.ending) mode at control
+      rw [prologueEnd] at control
+      obtain ⟨values, afterRead, header, evaluated, foundHead, _, wrote⟩ := control
+      have readNone : some ([], view.entryState) = some (values, afterRead) := evaluated
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj readNone)
+      cases Option.some.inj (next.symm.trans foundHead)
+      exact (Memory.ParamOutcome.empty (emptyHeader ▸ wrote)).symm
+    have only (actual : MemoryRegisters (sliceLanguage slice) profile)
+        (tick : view.Step view.entryState actual) : actual = q := by
+      change (if actual.resourceExhausted then _ else _) at tick
+      split at tick
+      · obtain ⟨_, pending, exhausted⟩ := tick
+        exact Bool.noConfusion (onlyOutcome pending true exhausted).1
+      · exact (onlyOutcome actual false tick).2
+    refine ⟨q, outcome, only, sourceBlock.symm ▸ retained, rfl, rfl,
+      sourcePC, (congrArg witness.entryRho sourceBlock).trans rho, ?_⟩
     · have same := (congrArg witness.entryRho sourceBlock).trans rho
       apply Eq.mp (congrArg (fun env => InstructionPoint memory view.metaView
         (SSA.baseOf (language := sliceLanguage slice) ssa memory.entry)
@@ -470,7 +489,7 @@ theorem entryPrologueStep {slice : Slice}
       InstructionPoint memory view.metaView
         (SSA.baseOf (language := sliceLanguage slice) ssa memory.entry)
         (witness.entryRho memory.entryState.block) memory.entryState q := by
-  obtain ⟨q, tick, retained, pc, _, _, _, point⟩ := entryProloguePositioned static entry safe
+  obtain ⟨q, tick, _, retained, pc, _, _, _, point⟩ := entryProloguePositioned static entry safe
   exact ⟨q, tick, retained, pc, point⟩
 
 end Fetch

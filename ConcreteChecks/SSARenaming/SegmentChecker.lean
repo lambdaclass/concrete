@@ -1,6 +1,6 @@
 import Concrete.Memory.SSARenamingSim.Call
 import Concrete.Memory.SSARenamingSim.Rank
-import Concrete.Memory.SSARenamingSim.Cursor
+import Concrete.Memory.SSARenamingSim.ControlCursor
 import ConcreteChecks.SSARenaming.Registered
 import Concrete.Memory.SSARenamingCheck.Program
 
@@ -319,17 +319,8 @@ theorem registeredEntryCursor :
   letI := L.typeDecidableEq
   have handoff := (Concrete.Memory.checkHandoff_iff (language := L) (progressFixture true)).mp
     (by decide +kernel)
-  obtain ⟨program, next, tick, aligned⟩ := SegmentPoint.producerInitial (progressBuilt true) handoff progressOK
+  obtain ⟨program, next, tick, aligned, _⟩ := SegmentPoint.producerInitial (progressBuilt true) handoff progressOK
   exact ⟨program, progressPrologueOnly tick ▸ aligned⟩
-
-private theorem hostedReturnOfRaw {language : CoreLanguage}
-    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {memory : Memory lang profile}
-    {state : MemoryRegisters language profile} {status bytes}
-    (raw : memory.terminalObservation state = some (.returned status bytes)) :
-    memory.hostedResult state = some (.returned status bytes) := by
-  unfold Memory.hostedResult
-  rw [raw]
-  rfl
 
 /-- The safe registered control takes one ranked target-only prologue
 step, then reflects the source's hosted result. -/
@@ -347,11 +338,10 @@ theorem registeredProgressRanked :
   have sourceFinished : memSem.result src p (.returned 42 ByteArray.empty) := by
     obtain ⟨_, cursor⟩ := registeredEntryCursor
     have reached : memSem.finite src p := ⟨p, Memory.execution_initial_iff.mpr rfl, .nil _⟩
-    have raw := cursor.reflectReturn (source := src) (ssa := output)
-      (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    exact cursor.finishTerminator (source := src) (ssa := output)
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl)
       (buildSSA_wf (progressBuilt true)) (buildSSA_static (progressBuilt true))
-      progressOK reached rfl rfl (by with_unfolding_all rfl)
-    exact Memory.execution_result_iff.mpr (hostedReturnOfRaw raw)
+      progressOK reached rfl rfl finished
   refine ⟨{
     related := rel
     sourceRank := fun _ _ => 0
@@ -372,7 +362,7 @@ theorem registeredProgressRanked :
       exact .targetOnly ⟨rfl, .inr rfl⟩ (by with_unfolding_all decide)
     · subst t
       exact False.elim (ssaSem.terminal _ _ _ finished _ tick)
-  · intro s t obs _ _ point done
+  · intro s t obs reachedP reachedQ point done
     rcases point with ⟨same, atStart | atEnd⟩
     · subst t
       exact False.elim (ssaSem.terminal _ _ _ done _ progressPrologueChecked)
@@ -380,14 +370,13 @@ theorem registeredProgressRanked :
       have sameObs := Option.some.inj ((SSA.execution_result_iff.mp finished).symm.trans
         (SSA.execution_result_iff.mp done))
       subst obs
-      exact ⟨p, .nil _, sourceFinished, by with_unfolding_all rfl⟩
+      exact ⟨p, .nil _, sourceFinished, resultTrace_agree reachedP reachedQ sourceFinished done⟩
   · intro _ t _ _ point
     rcases point with ⟨_, atStart | atEnd⟩
     · exact .inl ⟨progressHead, atStart.symm ▸ progressPrologueChecked⟩
     · exact .inr ⟨_, atEnd.symm ▸ finished⟩
-  · intro s _ next _ ⟨same, _⟩ step _
-    subst s
-    exact False.elim (progressNoStep true next step)
+  · intro _ _ _ _ reachedP reachedQ _ tick targetTick
+    exact runningTrace_agree reachedP reachedQ tick targetTick
 
 theorem registeredProgressRefines :
     BehaviorRefinement memSem ssaSem memSem.result ssaSem.result (progressFixture true) (progressOutput true) := by

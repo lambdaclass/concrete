@@ -276,6 +276,64 @@ theorem normalParameterNil {memory : Memory lang profile}
   cases writes
   rfl
 
+private theorem virtualBeginsUnique {memory : Memory lang profile}
+    {q a b : MemoryRegisters language profile} {root ceiling}
+    (virtual : memory.classAt q.frame root = some .virtual)
+    (left : memory.Begins q root a ceiling) (right : memory.Begins q root b ceiling) : a = b := by
+  rcases left.2 with ⟨_, rfl⟩ | ⟨physical, _⟩
+  · rcases right.2 with ⟨_, rfl⟩ | ⟨physical, _⟩
+    · rfl
+    · cases virtual.symm.trans physical
+  · cases virtual.symm.trans physical
+
+/-- A batch of target register writes has a unique outcome. It cannot
+choose a heap allocation, even when a definition opens its register. -/
+theorem virtualWriteParams_unique {memory : Memory lang profile}
+    {q a b : MemoryRegisters language profile} {params values ceiling}
+    (virtual : ∀ row ∈ params, memory.classAt q.frame row.2.logical.root = some .virtual)
+    (left : memory.WriteParams params values q a false ceiling)
+    (right : memory.WriteParams params values q b false ceiling) : a = b := by
+  induction params generalizing q a b values with
+  | nil =>
+    cases left
+    cases right
+    rfl
+  | cons row rest ih =>
+    cases values with
+    | nil => cases left
+    | cons value values =>
+      obtain ⟨leftBegin, leftStore, leftOpen, leftWrite, leftTail⟩ := normalParameterCons left
+      obtain ⟨rightBegin, rightStore, rightOpen, rightWrite, rightTail⟩ := normalParameterCons right
+      have sameBegin : leftBegin = rightBegin := by
+        split at leftOpen
+        · rename_i live
+          rw [ite_eq_left live] at rightOpen
+          exact leftOpen.trans rightOpen.symm
+        · rename_i absent
+          rw [ite_eq_right absent] at rightOpen
+          exact virtualBeginsUnique (virtual row (.head _)) leftOpen rightOpen
+      cases sameBegin
+      have sameWrite := Option.some.inj (leftWrite.2.2.1.symm.trans rightWrite.2.2.1)
+      cases sameWrite
+      have frame : leftBegin.frame = q.frame := by
+        split at leftOpen
+        · exact congrArg (fun (p : MemoryRegisters language profile) => p.frame) leftOpen
+        · exact (beginsPoint leftOpen).2.2.1
+      have atTail := (writesPoint leftWrite).2.2.1.trans frame
+      exact ih (fun next member => atTail.symm ▸ virtual next (.tail _ member)) leftTail rightTail
+
+theorem virtualParamOutcome_unique {memory : Memory lang profile}
+    {q a b : MemoryRegisters language profile} {params values mode}
+    (virtual : ∀ row ∈ params, memory.classAt q.frame row.2.logical.root = some .virtual)
+    (left : memory.ParamOutcome params values q a false)
+    (right : memory.ParamOutcome params values q b mode) : mode = false ∧ a = b := by
+  cases mode with
+  | false => exact ⟨rfl, virtualWriteParams_unique virtual left right⟩
+  | true =>
+    have fits := paramSpace_of_live_or_virtual (target := memory) (q := q) (params := params)
+      (fun row member => .inr (virtual row member))
+    exact (fits.not_exhausted right).elim
+
 /-- Replay a committed mixed parameter batch, leaving virtual parameters
 represented by their copied argument operands at the actual stored target state. -/
 theorem ParamsRename.writeNormal {slice : Slice} {profile : Profile}

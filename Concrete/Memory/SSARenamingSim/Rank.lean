@@ -33,7 +33,8 @@ structure ProgRel {A B E : Type} (source : Semantics A E) (target : Semantics B 
       source.result memory p' o ∧ source.trace memory p' = target.trace ssa q
   progress : ∀ p q, source.finite memory p → target.finite ssa q → related p q →
     (∃ next, target.step ssa q next) ∨ (∃ o, target.result ssa q o)
-  runningTrace : ∀ p q p' q', related p q → source.step memory p p' → target.step ssa q q' →
+  runningTrace : ∀ p q p' q', source.finite memory p → target.finite ssa q →
+    related p q → source.step memory p p' → target.step ssa q q' →
     source.trace memory p = target.trace ssa q
 
 theorem ProgRel.liftStep {A B E : Type} {source : Semantics A E} {target : Semantics B E}
@@ -142,7 +143,7 @@ theorem ProgRel.divergence {A B E : Type} {source : Semantics A E} {target : Sem
       obtain ⟨k, higher⟩ := later m
       exact ⟨k, Nat.lt_of_le_of_lt reached higher⟩
   have traces (n : Nat) : source.trace memory (points n).state = target.trace ssa (run (points n).time) :=
-    relation.runningTrace _ _ _ _ (points n).related (advances n).1 (infinite.2 (points n).time)
+    relation.runningTrace _ _ _ _ (points n).reached (run_finite infinite _) (points n).related (advances n).1 (infinite.2 (points n).time)
   refine ⟨fun n => (points n).state, ⟨initial, fun n => (advances n).1⟩, ?_⟩
   intro events
   constructor
