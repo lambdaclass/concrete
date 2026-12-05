@@ -538,6 +538,35 @@ theorem InstructionPoint.materializedBeginExhausted_iff {source target : Memory 
     obtain ⟨after, began, _⟩ := backing.begins point.metadata.symm tracked actual
     exact step.unavailable ⟨after, began⟩
 
+theorem InstructionPoint.reflectMaterializedEnd {source target : Memory lang profile}
+    {base rho p q root next}
+    (point : InstructionPoint source target base rho p q)
+    (tracked : ∃ ty, source.rootType p.frame root = some ty ∧
+      source.classAt p.frame root = some .materialized)
+    (resident : FrameResident target q.toMemoryFrame q.bytes)
+    (ended : target.Ends q root next) :
+    ∃ before, source.Ends p root before ∧
+      InstructionPoint source target base (updateRho rho root none) before next := by
+  have targetClass : target.classAt q.frame root = some .materialized := by
+    rw [← point.frame, point.metadata.classes _ _ tracked]
+    exact tracked.choose_spec.2
+  have trackedAtQ : ∃ ty, source.rootType q.frame root = some ty ∧
+      source.classAt q.frame root = some .materialized := point.frame ▸ tracked
+  obtain ⟨before, released⟩ := (point.backing root tracked).symm.ends point.metadata trackedAtQ targetClass ended
+  obtain ⟨replica, equivalent, restored⟩ := point.afterMaterializedEnd tracked released
+  have zero : target.ZeroUnbacked q := by
+    intro place layout found empty
+    cases backing : AList.lookup q.materialized place with
+    | none => rfl
+    | some range =>
+      have member := AList.lookup_mem backing
+      obtain ⟨actual, _, _, actualLayout, _, _, _, extent, _⟩ :=
+        resident_iff.mp (resident.resident place range member)
+      cases Option.some.inj (found.symm.trans actualLayout)
+      have positive := (resident.physical place range member).2
+      omega
+  exact ⟨before, released, (Memory.Ends.unique zero equivalent ended) ▸ restored⟩
+
 end Backing
 
 /-- A checked lifetime start either advances through the stored operation or

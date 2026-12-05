@@ -1,10 +1,12 @@
 import Concrete.Memory.SSARenamingSim.Lifetime
 import Concrete.Memory.SSARenamingSim.Rank
+import Concrete.Memory.SSARenamingSim.Result
 
 namespace Concrete.Memory.SSARenaming
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 open SSARenamingCheck
+open ReferenceSSA
 
 /-- The number of source instructions before the checked terminator. The
 only erased source operations advance inside the same block. -/
@@ -55,6 +57,8 @@ theorem StackedInstructionPoint.skipVirtualBegin {slice : Slice} {profile : Prof
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
     ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
+      next.frame = p.frame ∧ source.blockAt next = some block ∧ next.block = p.block ∧
+      next.instruction = p.instruction + 1 ∧
       StackedInstructionPoint source ssa rho next q ∧ sourceSegmentRank source next < sourceSegmentRank source p := by
   obtain ⟨next, mode, step⟩ := instructionOutcome_of_safe safe reached running found fetched rfl
   cases mode with
@@ -72,6 +76,7 @@ theorem StackedInstructionPoint.skipVirtualBegin {slice : Slice} {profile : Prof
       exact found
     have related := (point.active.afterVirtualBegin virtual began).advanceSource
     exact ⟨opened.advance, hostedInstruction running (position.2.2.2.2.2.trans running) found fetched sourceNext,
+      position.2.2.1, foundNext, position.1, congrArg (· + 1) position.2.1,
       ⟨position.2.2.1.symm ▸ related, position.2.2.1.symm ▸ point.coverage,
         position.2.2.1.symm ▸ point.declared, point.handoff,
         position.2.2.2.1.symm ▸ point.callers⟩,
@@ -90,6 +95,8 @@ theorem StackedInstructionPoint.skipVirtualEnd {slice : Slice} {profile : Profil
     (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
     (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
     ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
+      next.frame = p.frame ∧ source.blockAt next = some block ∧ next.block = p.block ∧
+      next.instruction = p.instruction + 1 ∧
       StackedInstructionPoint source ssa (updateRho rho root none) next q ∧
       sourceSegmentRank source next < sourceSegmentRank source p := by
   obtain ⟨next, mode, step⟩ := instructionOutcome_of_safe safe reached running found fetched rfl
@@ -106,9 +113,414 @@ theorem StackedInstructionPoint.skipVirtualEnd {slice : Slice} {profile : Profil
         split at member
         · cases member
         · exact point.declared name ty operand member
-      refine ⟨?_, ⟨related, point.coverage, good, point.handoff, point.callers⟩, ?_⟩
+      refine ⟨?_, rfl, found, rfl, rfl, ⟨related, point.coverage, good, point.handoff, point.callers⟩, ?_⟩
       · exact hostedInstruction running running found fetched ⟨_, release, rfl⟩
       · exact erasedRank found fetched found rfl
     · cases virtual.symm.trans physical
+
+variable {slice : Slice} {profile : Profile}
+
+/-- A checked boundary between source instructions. The target prefix is
+the portion already executed in the current stored block. The checked
+segment leads to its own terminator, possibly through residual splits. -/
+structure SegmentPoint (source : ReferenceSSA.EarlyMem slice profile)
+    (ssa : ReferenceSSA.Register.EarlySSA slice profile)
+    (program : CheckedProgramRenaming source ssa)
+    (p q : MemoryRegisters (sliceLanguage slice) profile) : Prop where
+  route : ∃ sourceBlock locals graph stored rho prelude suffix origins finalRho finalBlock consumed tail,
+    source.blockAt p = some sourceBlock ∧ sourceBlock.id = p.block ∧
+    AList.lookup ssa.functions p.frame = some (locals, graph) ∧
+    graph.blocks.find? (·.id == q.block) = some stored ∧
+    stored.body = prelude ++ suffix ∧ q.instruction = prelude.length ∧
+    SegmentRenames source ssa p.frame sourceBlock.id p.instruction rho (sourceBlock.body.drop p.instruction)
+      stored prelude suffix origins finalRho finalBlock consumed tail ∧
+    TermRenames source p.frame sourceBlock.id graph (program.witnessOf p.frame)
+      finalRho tail sourceBlock.ending finalBlock.ending ∧
+    (∀ idx inst, sourceBlock.body[idx]? = some inst → InstructionEvidence source ssa p.frame sourceBlock.id idx inst) ∧
+    StackedInstructionPoint source ssa rho p q
+
+theorem SegmentRenames.skipVirtualBegin
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx rho origin root rest stored prelude suffix origins finalRho last consumed tail}
+    (segment : SegmentRenames source ssa fn block idx rho (⟨origin, .beginLifetime root⟩ :: rest)
+      stored prelude suffix origins finalRho last consumed tail)
+    (virtual : source.classAt fn root = some .virtual) :
+    ∃ remaining, SegmentRenames source ssa fn block (idx + 1) rho rest
+      stored prelude suffix remaining finalRho last consumed tail := by
+  cases segment with
+  | ordinary instr _ rest =>
+    cases instr with
+    | beginMaterialized physical => cases virtual.symm.trans physical
+    | beginVirtual _ =>
+      rename_i suffix remaining _ _
+      refine ⟨remaining, Eq.mp (congrArg (fun preceding =>
+        SegmentRenames source ssa fn block (idx + 1) rho _ stored preceding suffix
+          remaining finalRho last consumed tail) (List.append_nil prelude)) rest⟩
+  | residual instr =>
+    obtain ⟨_, _, _, _, _, plain, _⟩ := instr.operands
+    cases plain
+
+theorem SegmentRenames.skipVirtualEnd
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {fn block idx rho origin root rest stored prelude suffix origins finalRho last consumed tail}
+    (segment : SegmentRenames source ssa fn block idx rho (⟨origin, .endLifetime root⟩ :: rest)
+      stored prelude suffix origins finalRho last consumed tail)
+    (virtual : source.classAt fn root = some .virtual) :
+    ∃ remaining, SegmentRenames source ssa fn block (idx + 1) (updateRho rho root none) rest
+      stored prelude suffix remaining finalRho last consumed tail := by
+  cases segment with
+  | ordinary instr _ rest =>
+    cases instr with
+    | endMaterialized physical => cases virtual.symm.trans physical
+    | endVirtual _ =>
+      rename_i suffix remaining _ _
+      refine ⟨remaining, Eq.mp (congrArg (fun preceding =>
+        SegmentRenames source ssa fn block (idx + 1) (updateRho rho root none) _ stored preceding suffix
+          remaining finalRho last consumed tail) (List.append_nil prelude)) rest⟩
+  | residual instr =>
+    obtain ⟨_, _, _, _, _, plain, _⟩ := instr.operands
+    cases plain
+
+private theorem dropAt {A : Type} {ops : List A} {idx : Nat} {op : A}
+    (fetched : ops[idx]? = some op) : ops.drop idx = op :: ops.drop (idx + 1) := by
+  obtain ⟨inside, rfl⟩ := List.getElem?_eq_some_iff.mp fetched
+  exact List.drop_eq_getElem_cons inside
+
+theorem SegmentPoint.skipVirtualBegin
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {program} {p q : MemoryRegisters (sliceLanguage slice) profile} {origin root}
+    (point : SegmentPoint source ssa program p q)
+    (fetched : ∀ block, source.blockAt p = some block →
+      block.body[p.instruction]? = some ⟨origin, .beginLifetime root⟩)
+    (virtual : source.classAt p.frame root = some .virtual)
+    (running : p.resourceExhausted = false)
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
+    ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
+      SegmentPoint source ssa program next q ∧ sourceSegmentRank source next < sourceSegmentRank source p := by
+  obtain ⟨block, locals, graph, stored, rho, prelude, suffix, _, finalRho, last, consumed, tail,
+    found, blockId, graphAt, storedAt, pieces, cursor, segment, ending, evidence, stacked⟩ := point.route
+  have atPC := fetched block found
+  have split := dropAt atPC
+  have expose := Eq.mp (congrArg (fun ops => SegmentRenames source ssa p.frame block.id p.instruction rho ops
+    stored prelude suffix _ finalRho last consumed tail) split) segment
+  obtain ⟨origins, remainder⟩ := SegmentRenames.skipVirtualBegin expose virtual
+  obtain ⟨next, tick, sameFrame, foundNext, sameBlock, pc, aligned, rank⟩ :=
+    stacked.skipVirtualBegin running found atPC virtual safe reached
+  refine ⟨next, tick, ⟨block, locals, graph, stored, rho, prelude, suffix, origins, finalRho, last, consumed, tail,
+    foundNext, blockId.trans sameBlock.symm, sameFrame.symm ▸ graphAt, storedAt, pieces, cursor,
+    ?_, sameFrame.symm ▸ ending, sameFrame.symm ▸ evidence, aligned⟩, rank⟩
+  exact sameFrame.symm ▸ pc.symm ▸ remainder
+
+theorem SegmentPoint.skipVirtualEnd
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {program} {p q : MemoryRegisters (sliceLanguage slice) profile} {origin root}
+    (point : SegmentPoint source ssa program p q)
+    (fetched : ∀ block, source.blockAt p = some block →
+      block.body[p.instruction]? = some ⟨origin, .endLifetime root⟩)
+    (virtual : source.classAt p.frame root = some .virtual)
+    (running : p.resourceExhausted = false)
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p) :
+    ∃ next, (Memory.Execution (language := sliceLanguage slice)).step source p next ∧
+      SegmentPoint source ssa program next q ∧ sourceSegmentRank source next < sourceSegmentRank source p := by
+  obtain ⟨block, locals, graph, stored, rho, prelude, suffix, _, finalRho, last, consumed, tail,
+    found, blockId, graphAt, storedAt, pieces, cursor, segment, ending, evidence, stacked⟩ := point.route
+  have atPC := fetched block found
+  have split := dropAt atPC
+  have expose := Eq.mp (congrArg (fun ops => SegmentRenames source ssa p.frame block.id p.instruction rho ops
+    stored prelude suffix _ finalRho last consumed tail) split) segment
+  obtain ⟨origins, remainder⟩ := SegmentRenames.skipVirtualEnd expose virtual
+  obtain ⟨next, tick, sameFrame, foundNext, sameBlock, pc, aligned, rank⟩ :=
+    stacked.skipVirtualEnd running found atPC virtual safe reached
+  refine ⟨next, tick, ⟨block, locals, graph, stored, updateRho rho root none, prelude, suffix, origins,
+    finalRho, last, consumed, tail, foundNext, blockId.trans sameBlock.symm, sameFrame.symm ▸ graphAt,
+    storedAt, pieces, cursor, ?_, sameFrame.symm ▸ ending, sameFrame.symm ▸ evidence, aligned⟩, rank⟩
+  exact sameFrame.symm ▸ pc.symm ▸ remainder
+
+/-- The retained entry head comes from the same checked program witness as
+the prologue. Its initial cursor has consumed no target instructions. -/
+theorem SegmentPoint.atEntry
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {program : CheckedProgramRenaming source ssa} {q : MemoryRegisters (sliceLanguage slice) profile}
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (entry : EntryRenames source ssa source.entry (program.witnessOf source.entry))
+    (retained : (program.witnessOf source.entry).blockMap source.entryState.block = some q.block)
+    (position : q = atPoint (ssa.regView (language := sliceLanguage slice)).entryState q.block 0)
+    (started : (source.entryState (language := sliceLanguage slice)).instruction = 0)
+    (empty : (program.witnessOf source.entry).entryRho source.entryState.block =
+      (CheckEnv.empty (slice := slice)).rho)
+    (active : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
+      (SSA.baseOf (language := sliceLanguage slice) ssa source.entry)
+      ((program.witnessOf source.entry).entryRho source.entryState.block) source.entryState q) :
+    SegmentPoint source ssa program source.entryState q := by
+  let p := source.entryState (language := sliceLanguage slice)
+  let view := ssa.regView (language := sliceLanguage slice)
+  obtain ⟨_, src, _, block, _, _, _, _, _, _, _, graphAt, _, blockAt, _⟩ := entry
+  have blockId := eq_of_beq (Array.find?_some (p := fun b : ReferenceSSA.EarlyMemBlock slice => b.id == src.entry) blockAt)
+  have entryBlock : p.block = src.entry := by
+    change ((source.graphAt source.entry).map CFG.entry).getD ⟨0⟩ = _
+    rw [graphAt]
+    rfl
+  have found : source.blockAt p = some block := by
+    change (source.graphAt source.entry).bind (fun g => g.blocks.find? (·.id == p.block)) = _
+    rw [graphAt, entryBlock]
+    exact blockAt
+  have member : block ∈ src.blocks.toList := by
+    simpa using Array.mem_of_find?_eq_some blockAt
+  obtain ⟨locals, graph, head, finalRho, last, consumed, tail, origins, ⟨functions, headAt⟩,
+    _, segment, ending, evidence⟩ := program.renamingOf source.entry src graphAt block member
+  have blockIsPC := blockId.trans entryBlock.symm
+  have image := (congrArg (program.witnessOf source.entry).blockMap blockIsPC).trans retained
+  have headAtPC : graph.blocks.find? (·.id == q.block) = some head := by
+    have predicate : (fun b : ReferenceSSA.Register.EarlySSABlock slice =>
+        some b.id == (program.witnessOf source.entry).blockMap block.id) = (·.id == q.block) := by
+      funext b
+      rw [image]
+      rfl
+    exact (congrArg (fun test => graph.blocks.find? test) predicate) ▸ headAt
+  let rho := (program.witnessOf source.entry).entryRho p.block
+  have pc : q.instruction = 0 := congrArg (fun state => state.instruction) position
+  have coverage : LinearRegisterCoverage view.metaView (SSA.baseOf (language := sliceLanguage slice) ssa p.frame) q := by
+    rw [position]
+    unfold LinearRegisterCoverage
+    intros
+    rfl
+  have declared : RhoDeclared (language := sliceLanguage slice) source p.frame rho := by
+    intro root ty operand bound
+    have impossible := (congrFun empty root).symm.trans bound
+    cases impossible
+  have stack : CallStack source ssa p.callers q.callers := by
+    rw [position]
+    exact .nil
+  refine ⟨block, locals, graph, head, rho, [], head.body, origins, finalRho, last, consumed, tail,
+    found, blockIsPC, functions, headAtPC, rfl, pc, ?_, ending, evidence, ⟨active, coverage, declared, handoff, stack⟩⟩
+  have rhoEq := congrArg (program.witnessOf source.entry).entryRho blockIsPC
+  have atHead := Eq.mp (congrArg (fun env => SegmentRenames source ssa source.entry block.id 0 env block.body
+    head [] head.body origins finalRho last consumed tail) rhoEq) segment
+  exact Eq.mp (congrArg (fun idx => SegmentRenames source ssa source.entry block.id idx rho
+    (block.body.drop idx) head [] head.body origins finalRho last consumed tail) started.symm) atHead
+
+/-- The actual hosted prologue establishes the checked cursor at the retained head. -/
+theorem SegmentPoint.initial
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {program : CheckedProgramRenaming source ssa}
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (static : SSAStaticCheck.StaticFacts source ssa)
+    (entry : EntryRenames source ssa source.entry (program.witnessOf source.entry))
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    ∃ q, view.Step view.entryState q ∧ SegmentPoint source ssa program source.entryState q := by
+  obtain ⟨q, tick, retained, _, position, started, empty, active⟩ := entryProloguePositioned static entry safe
+  exact ⟨q, tick, SegmentPoint.atEntry handoff entry retained position started empty active⟩
+
+/-- With the source body consumed, the stored segment ends in the
+terminator certified for this same stored block and suffix. -/
+theorem SegmentPoint.terminator
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {program} {p q : MemoryRegisters (sliceLanguage slice) profile}
+    {block : ReferenceSSA.EarlyMemBlock slice}
+    (point : SegmentPoint source ssa program p q)
+    (found : source.blockAt p = some block) (endPC : p.instruction = block.body.length) :
+    ∃ locals graph stored rho suffix,
+      AList.lookup ssa.functions p.frame = some (locals, graph) ∧
+      graph.blocks.find? (·.id == q.block) = some stored ∧
+      StoredLoadInterval ssa p.frame q.block stored.body.length suffix ∧
+      q.instruction = stored.body.length - suffix.length ∧
+      TermRenames source p.frame block.id graph (program.witnessOf p.frame)
+        rho suffix block.ending stored.ending ∧
+      StackedInstructionPoint source ssa rho p q := by
+  obtain ⟨sourceBlock, locals, graph, stored, rho, prelude, suffix, origins, lastRho, ending,
+    consumed, tail, foundSource, _, functions, image, pieces, pc, segment, term, _, stacked⟩ := point.route
+  cases Option.some.inj (found.symm.trans foundSource)
+  have empty : block.body.drop p.instruction = [] := List.drop_eq_nil_iff.mpr (Nat.le_of_eq endPC.symm)
+  have done := Eq.mp (congrArg (fun body => SegmentRenames source ssa p.frame block.id p.instruction rho body
+    stored prelude suffix origins lastRho ending consumed tail) empty) segment
+  cases done with
+  | done =>
+    have length := (congrArg List.length pieces).trans (List.length_append (as := prelude) (bs := suffix))
+    refine ⟨locals, graph, stored, rho, suffix, functions, image,
+      ⟨locals, graph, stored, functions, image, ?_⟩, pc.trans ((congrArg (fun n => n - suffix.length) length).trans (Nat.add_sub_cancel _ _)).symm, term, stacked⟩
+    have interval := residualLoadInterval_split (slice := slice) prelude suffix []
+    rw [List.append_nil] at interval
+    have atLength := Eq.mp (congrArg (fun stop => ResidualLoadInterval (slice := slice) (prelude ++ suffix) suffix stop)
+      length.symm) interval
+    exact Eq.mp (congrArg (fun body => ResidualLoadInterval (slice := slice) body suffix stored.body.length)
+      pieces.symm) atLength
+
+/-- A terminal observation at a checked value return is already the source
+observation at the associated source terminator. -/
+theorem SegmentPoint.reflectReturn
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {program} {p q : MemoryRegisters (sliceLanguage slice) profile}
+    {block : ReferenceSSA.EarlyMemBlock slice} {ty}
+    {operand : MemoryRead EarlyTy (sliceLoweringLanguage slice).literal ty} {observation}
+    (point : SegmentPoint source ssa program p q)
+    (found : source.blockAt p = some block) (endPC : p.instruction = block.body.length)
+    (returns : block.ending = .ret (some ⟨ty, operand⟩))
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (static : SSAStaticCheck.StaticFacts source ssa)
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) source)
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (sourceRunning : p.resourceExhausted = false) (targetRunning : q.resourceExhausted = false)
+    (observed : (ssa.regView (language := sliceLanguage slice)).terminalObservation q = some observation) :
+    source.terminalObservation p = some observation := by
+  obtain ⟨_, graph, stored, _, _, lookup, fetch, interval, pc, rename, stacked⟩ := point.terminator found endPC
+  rw [returns] at rename
+  cases ending : stored.ending with
+  | ret value =>
+    cases value with
+    | none =>
+      rw [ending] at rename
+      exact False.elim rename
+    | some value =>
+      obtain ⟨outTy, read⟩ := value
+      rw [ending] at rename
+      have types := rename
+      obtain ⟨same, _⟩ := types
+      cases same
+      exact TermRenames.reflectEntryReturn rename formed static lookup found endPC returns fetch ending
+        interval pc stacked.active.frame.symm stacked sourceRunning targetRunning safe reached observed
+  | jump _ | branch _ _ _ | trap _ _ | invalid =>
+    rw [ending] at rename
+    exact False.elim rename
+
+/-- A source trap terminator and its stored image report the same
+diagnostic at the checked cursor. -/
+theorem SegmentPoint.reflectTrap
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {program} {p q : MemoryRegisters (sliceLanguage slice) profile}
+    {block : ReferenceSSA.EarlyMemBlock slice} {kind origin}
+    (point : SegmentPoint source ssa program p q)
+    (found : source.blockAt p = some block) (endPC : p.instruction = block.body.length)
+    (traps : block.ending = .trap kind origin)
+    (static : SSAStaticCheck.StaticFacts source ssa)
+    (sourceRunning : p.resourceExhausted = false) (targetRunning : q.resourceExhausted = false) :
+    source.terminalObservation p = (ssa.regView (language := sliceLanguage slice)).terminalObservation q := by
+  obtain ⟨_, _, stored, _, suffix, lookup, fetch, _, pc, rename, stacked⟩ := point.terminator found endPC
+  have noLoads : suffix = [] := by
+    have rule := rename
+    rw [traps] at rule
+    cases ending : stored.ending with
+    | trap other site =>
+      rw [ending] at rule
+      exact rule.1
+    | jump _ | branch _ _ _ | ret _ | invalid =>
+      rw [ending] at rule
+      exact False.elim rule
+  have atTarget : q.instruction = stored.body.length := by
+    rw [noLoads] at pc
+    exact pc
+  exact TermRenames.trapObservation rename traps found endPC (stacked.active.frame ▸ lookup)
+    fetch atTarget sourceRunning targetRunning static
+
+/-- The next ordinary instruction and its continuation come from one
+constructor of the checked segment. At the continuation the target has
+consumed exactly this instruction's stored operations. -/
+theorem SegmentPoint.ordinaryOrResidual
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {program} {p q : MemoryRegisters (sliceLanguage slice) profile}
+    {block : ReferenceSSA.EarlyMemBlock slice} {inst}
+    (point : SegmentPoint source ssa program p q)
+    (found : source.blockAt p = some block) (fetched : block.body[p.instruction]? = some inst) :
+    (∃ before after ops emitted,
+      InstructionChecked source p.frame inst.instruction ∧
+      StackedInstructionPoint source ssa before p q ∧
+      InstRenames (language := sliceLanguage slice) source p.frame block.id p.instruction
+        before inst ops emitted after ∧ StoredInstFresh inst.instruction before ops ∧
+      (∃ (locals : LocalTypes EarlyTy) (graph : ReferenceSSA.Register.EarlySSAGraph slice)
+        (stored : ReferenceSSA.Register.EarlySSABlock slice) (prelude tail : ReferenceSSA.Register.Body slice),
+        AList.lookup ssa.functions p.frame = some (locals, graph) ∧
+        graph.blocks.find? (·.id == q.block) = some stored ∧ q.instruction = prelude.length ∧
+        stored.body = List.append (List.append prelude ops) tail) ∧
+      (∀ p' q' : MemoryRegisters (sliceLanguage slice) profile,
+        p'.frame = p.frame → source.blockAt p' = some block → p'.block = p.block →
+        p'.instruction = p.instruction + 1 → q'.block = q.block →
+        q'.instruction = q.instruction + ops.length →
+        StackedInstructionPoint source ssa after p' q' → SegmentPoint source ssa program p' q')) ∨
+    (∃ t dst read₁ read₂, inst.instruction.ResidualPlainAdd t dst read₁ read₂) := by
+  obtain ⟨sourceBlock, locals, graph, stored, rho, prelude, suffix, origins, finalRho, last, consumed, tail,
+    foundSource, blockId, graphAt, storedAt, pieces, cursor, segment, ending, evidence, stacked⟩ := point.route
+  cases Option.some.inj (found.symm.trans foundSource)
+  have expose := Eq.mp (congrArg (fun ops => SegmentRenames source ssa p.frame block.id p.instruction rho ops
+    stored prelude suffix origins finalRho last consumed tail) (dropAt fetched)) segment
+  cases expose with
+  | ordinary instr fresh remainder =>
+    rename_i ops emitted nextEnv rest remaining
+    apply Or.inl
+    refine ⟨rho, nextEnv, ops, emitted, (evidence _ _ fetched).1, stacked, instr, fresh,
+      ⟨locals, graph, stored, prelude, rest, graphAt, storedAt, cursor, ?_⟩, ?_⟩
+    · exact pieces.trans (List.append_assoc _ _ _).symm
+    · intro p' q' frame foundNext sameBlock sourcePC targetBlock targetPC aligned
+      refine ⟨block, locals, graph, stored, nextEnv, List.append prelude ops, rest, remaining, finalRho, last, consumed, tail, foundNext,
+        blockId.trans sameBlock.symm, frame.symm ▸ graphAt, targetBlock.symm ▸ storedAt,
+        pieces.trans (List.append_assoc _ _ _).symm, ?_, ?_, frame.symm ▸ ending, frame.symm ▸ evidence, aligned⟩
+      · exact targetPC.trans ((congrArg (· + _) cursor).trans List.length_append.symm)
+      · exact frame.symm ▸ sourcePC.symm ▸ remainder
+  | residual instr =>
+    obtain ⟨_, _, _, _, _, plain, _⟩ := instr.operands
+    exact .inr ⟨_, _, _, _, plain⟩
+
+private theorem beginInitialized {source : ReferenceSSA.EarlyMem slice profile}
+    {p q : MemoryRegisters (sliceLanguage slice) profile} {root ceiling}
+    (beginning : source.Begins p root q ceiling) : q.initialized = p.initialized := by
+  rcases beginning.2 with ⟨_, rfl⟩ | ⟨_, _, _, ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩ <;> rfl
+
+/-- A materialized begin reflects the target allocation that actually ran,
+then commits both checked instruction cursors. -/
+theorem SegmentPoint.reflectMaterializedBegin
+    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
+    {program} {p q next : MemoryRegisters (sliceLanguage slice) profile} {origin root}
+    {block : ReferenceSSA.EarlyMemBlock slice}
+    (point : SegmentPoint source ssa program p q)
+    (found : source.blockAt p = some block)
+    (fetched : block.body[p.instruction]? = some ⟨origin, .beginLifetime root⟩)
+    (physical : source.classAt p.frame root = some .materialized)
+    (sourceRunning : p.resourceExhausted = false)
+    (targetTick : (ssa.regView (language := sliceLanguage slice)).StepOutcome q next false) :
+    ∃ p', (Memory.Execution (language := sliceLanguage slice)).step source p p' ∧
+      SegmentPoint source ssa program p' next := by
+  rcases point.ordinaryOrResidual found fetched with
+    ⟨before, after, ops, emitted, checked, stacked, rename, fresh, image, resume⟩ |
+    ⟨_, _, _, _, plain⟩
+  · cases rename with
+    | beginVirtual erased => cases physical.symm.trans erased
+    | beginMaterialized _ =>
+      obtain ⟨_, _, stored, prelude, tail, lookup, targetAt, pc, allOps⟩ := image
+      have storedId := eq_of_beq (Array.find?_some (p := fun b : ReferenceSSA.Register.EarlySSABlock slice => b.id == q.block) targetAt)
+      have atOp : StoredLoadPrefix ssa p.frame stored.id (prelude.length + [].length) []
+          (.located origin (.beginLifetime root)) :=
+        StoredLoadPrefix.ofBody lookup (storedId ▸ targetAt) allOps
+      have step := (atOp.atOperation stacked.active.frame.symm storedId.symm pc).mp targetTick
+      obtain ⟨opened, began, rfl⟩ := step
+      have tracked : ∃ ty, source.rootType (language := sliceLanguage slice) p.frame root = some ty ∧
+          source.classAt p.frame root = some .materialized := ⟨checked.1.choose, checked.1.choose_spec, physical⟩
+      obtain ⟨prior, begun, aligned⟩ := stacked.active.reflectMaterializedBegin tracked began
+      have pFields := beginsPoint begun
+      have qFields := beginsPoint began
+      have sourceNext : source.InstructionStep p prior.advance false (.beginLifetime root) false :=
+        ⟨prior, begun, rfl⟩
+      have afterFetch : source.blockAt prior.advance = some block := by
+        unfold Memory.blockAt at found ⊢
+        rw [MemoryRegisters.advance_toMemoryFrame, pFields.1, pFields.2.2.1]
+        exact found
+      have sourceMove := hostedInstruction (next := prior.advance) sourceRunning (pFields.2.2.2.2.2.trans sourceRunning)
+        found fetched sourceNext
+      have available : LinearRegisterCoverage (ssa.regView (language := sliceLanguage slice)).metaView
+          (SSA.baseOf (language := sliceLanguage slice) ssa prior.advance.frame) opened.advance := by
+        have initial := stacked.coverage
+        change LinearRegisterCoverage _ (SSA.baseOf (language := sliceLanguage slice) ssa prior.frame) opened
+        rw [pFields.2.2.1]
+        intro ty reg typ linear
+        have sameInit := beginInitialized began
+        exact congrArg (fun (names : List PlaceId) => names.contains
+          (BIR.register (language := sliceLanguage slice) (SSA.baseOf (language := sliceLanguage slice) ssa p.frame) reg).logical.root) sameInit |>.trans
+          (initial ty reg (qFields.2.2.1 ▸ typ) linear)
+      refine ⟨prior.advance, sourceMove, resume prior.advance opened.advance pFields.2.2.1 afterFetch
+        pFields.1 (congrArg (· + 1) pFields.2.1) qFields.1 (congrArg (· + 1) qFields.2.1) ?_⟩
+      exact ⟨pFields.2.2.1.symm ▸ aligned.advanceSource.advanceTarget, available,
+        pFields.2.2.1.symm ▸ stacked.declared, stacked.handoff,
+        pFields.2.2.2.1.symm ▸ qFields.2.2.2.1.symm ▸ stacked.callers⟩
+  · cases plain
 
 end Concrete.Memory.SSARenaming

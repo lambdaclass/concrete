@@ -38,7 +38,9 @@ import ConcreteSpec.Proofs.Scalar
 -- handoff in the ports of ProgRel.liftStep and ssaRenaming_refines.
 -- Retire destructureRefines, residualRefines and edgeRefines once the general
 -- refinement theorem discharges their registered fixture obligations.
--- entryPrologueStep establishes the hosted initial InstructionPoint.
+-- SegmentPoint.initial establishes the checked cursor after the hosted
+-- entry prologue. SegmentPoint.skipVirtualBegin and skipVirtualEnd
+-- advance that cursor with strictly decreasing sourceSegmentRank.
 -- Establish InstructionPoint at callee entry and preserve it across every
 -- instruction, edge, call and return. StoredInstRenaming.transfer
 -- handles bind and assign. Use the checked `EntryRenames memory ssa fn witness`
@@ -97,8 +99,15 @@ import ConcreteSpec.Proofs.Scalar
 --   (Memory.Execution (language := sliceLanguage slice)).result
 --   (SSA.Execution (language := sliceLanguage slice)).result memory ssa
 -- to (buildSSA_static built).buildsSSAWith.
--- Finish the ranked local simulation and general source-trap observation
--- agreement before composing them into whole-program refinement.
+-- Supply ProgRel.step with each actual target tick at its checked phase.
+-- The checked SegmentPoint carries SegmentRenames at a boundary. Extend it
+-- through OperandLoadRun, edge glue, call prologues and residual continuations,
+-- retaining the corresponding checked continuation in each saved caller.
+-- Supply ProgRel.finish with result agreement for every such phase.
+-- SegmentPoint.reflectReturn and reflectTrap cover the corresponding terminator
+-- cursor and ResidualTrapAt.reflectHosted covers the selected overflow block.
+-- Supply ProgRel.progress from ProgramSafe and the same phase witnesses.
+-- Use runningTrace_agree for the running ticks in ProgRel.runningTrace.
 --
 -- Step 6b uses the completed local simulation and
 -- `ProgramSafe (Memory.Execution (language := sliceLanguage slice)) memory`
@@ -355,7 +364,7 @@ theorem paramsRenameEmpty {slice : Slice}
 
 /-- With an empty source entry header, the checked prologue is a single
 jump without parameters. It establishes the point at the retained head. -/
-theorem entryPrologueStep {slice : Slice}
+theorem entryProloguePositioned {slice : Slice}
     {memory : Memory (sliceLoweringLanguage slice) profile}
     {ssa : SSA (sliceLoweringLanguage slice) profile} {witness}
     (static : SSAStaticCheck.StaticFacts memory ssa)
@@ -364,6 +373,9 @@ theorem entryPrologueStep {slice : Slice}
     let view := ssa.regView (language := sliceLanguage slice)
     ∃ q, view.Step view.entryState q ∧
       witness.blockMap memory.entryState.block = some q.block ∧ q.instruction = 0 ∧
+      q = atPoint view.entryState q.block 0 ∧
+      (memory.entryState (language := sliceLanguage slice)).instruction = 0 ∧
+      witness.entryRho memory.entryState.block = (SSARenamingCheck.CheckEnv.empty (slice := slice)).rho ∧
       InstructionPoint memory view.metaView
         (SSA.baseOf (language := sliceLanguage slice) ssa memory.entry)
         (witness.entryRho memory.entryState.block) memory.entryState q := by
@@ -374,6 +386,15 @@ theorem entryPrologueStep {slice : Slice}
   let view := ssa.regView (language := sliceLanguage slice)
   have sourceBlock := (sourceEntryFetch (language := sliceLanguage slice) sourceGraph sourceFound).1
   have noParams := sourceEntryHasNoParams sourceGraph sourceFound safe
+  have sourcePC : (memory.entryState (language := sliceLanguage slice)).instruction = 0 := by
+    let pcOf (b : MemoryBlock (sliceLoweringLanguage slice)) :=
+      if b.params.length = 0 then 0 else b.body.length + 1
+    have pc := congrArg (fun block => (block.map pcOf).getD 0)
+      (sourceEntryFetch (language := sliceLanguage slice) sourceGraph sourceFound).2
+    refine pc.trans ?_
+    change pcOf sourceEntry = 0
+    unfold pcOf
+    simp [noParams]
   rw [noParams] at params
   obtain ⟨reads, rfl, rfl, rfl⟩ := paramsRenameEmpty params
   have emptyParams : prologue.params = [] := List.map_eq_nil_iff.mp reads
@@ -405,7 +426,7 @@ theorem entryPrologueStep {slice : Slice}
     have next := (registerBlock (ssa := ssa) (q := q) (targetFrame.symm ▸ targetGraph) headFound).2
     have zero := registerEntryPC (language := sliceLanguage slice)
       (static.header.2.1.symm ▸ targetGraph) prologueFound emptyParams
-    refine ⟨q, ?_, sourceBlock.symm ▸ retained, rfl, ?_⟩
+    refine ⟨q, ?_, sourceBlock.symm ▸ retained, rfl, rfl, sourcePC, (congrArg witness.entryRho sourceBlock).trans rho, ?_⟩
     · change view.StepOutcome view.entryState q false
       refine ⟨[], _, ?_, fetched.2, ?_⟩
       · have foundBody := congrArg (fun ops => some (ops.map
@@ -436,6 +457,21 @@ theorem entryPrologueStep {slice : Slice}
       · intro root cls
         obtain ⟨zero, address, fields⟩ := targetDetached root cls
         exact ⟨zero, address, fields⟩
+
+theorem entryPrologueStep {slice : Slice}
+    {memory : Memory (sliceLoweringLanguage slice) profile}
+    {ssa : SSA (sliceLoweringLanguage slice) profile} {witness}
+    (static : SSAStaticCheck.StaticFacts memory ssa)
+    (entry : SSARenamingCheck.EntryRenames memory ssa memory.entry witness)
+    (safe : ProgramSafe (Memory.Execution (language := sliceLanguage slice)) memory) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    ∃ q, view.Step view.entryState q ∧
+      witness.blockMap memory.entryState.block = some q.block ∧ q.instruction = 0 ∧
+      InstructionPoint memory view.metaView
+        (SSA.baseOf (language := sliceLanguage slice) ssa memory.entry)
+        (witness.entryRho memory.entryState.block) memory.entryState q := by
+  obtain ⟨q, tick, retained, pc, _, _, _, point⟩ := entryProloguePositioned static entry safe
+  exact ⟨q, tick, retained, pc, point⟩
 
 end Fetch
 

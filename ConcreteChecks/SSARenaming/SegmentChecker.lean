@@ -1,5 +1,6 @@
 import Concrete.Memory.SSARenamingSim.Call
 import Concrete.Memory.SSARenamingSim.Rank
+import Concrete.Memory.SSARenamingSim.Cursor
 import ConcreteChecks.SSARenaming.Registered
 import Concrete.Memory.SSARenamingCheck.Program
 
@@ -309,6 +310,30 @@ private theorem progressPrologueChecked :
   have hosted := SSA.execution_step_iff.mpr tick
   exact progressPrologueOnly hosted ▸ hosted
 
+/-- The registered prologue reaches the checked instruction cursor used by
+the source-rank and terminator lemmas. -/
+theorem registeredEntryCursor :
+    ∃ program : CheckedProgramRenaming (progressFixture true) (progressOutput true),
+      SegmentPoint (progressFixture true) (progressOutput true) program
+        ((progressFixture true).entryState (language := L)) progressHead := by
+  obtain ⟨checked⟩ := buildSSA_renaming (progressBuilt true)
+  letI := L.typeDecidableEq
+  have handoff := (Concrete.Memory.checkHandoff_iff (language := L) (progressFixture true)).mp
+    (by decide +kernel)
+  obtain ⟨next, raw, aligned⟩ := SegmentPoint.initial handoff checked.static
+    (checked.entry mainFn (by decide)) progressOK
+  have same := progressPrologueOnly (SSA.execution_step_iff.mpr raw)
+  exact ⟨checked.program, same ▸ aligned⟩
+
+private theorem hostedReturnOfRaw {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {memory : Memory lang profile}
+    {state : MemoryRegisters language profile} {status bytes}
+    (raw : memory.terminalObservation state = some (.returned status bytes)) :
+    memory.hostedResult state = some (.returned status bytes) := by
+  unfold Memory.hostedResult
+  rw [raw]
+  rfl
+
 /-- The safe registered control takes one ranked target-only prologue
 step, then reflects the source's hosted result. -/
 theorem registeredProgressRanked :
@@ -322,8 +347,14 @@ theorem registeredProgressRanked :
   have initial : ssaSem.initial output q := SSA.execution_initial_iff.mpr rfl
   have finished : ssaSem.result output progressHead (.returned 42 ByteArray.empty) :=
     SSA.execution_result_iff.mpr (by with_unfolding_all rfl)
-  have sourceFinished : memSem.result src p (.returned 42 ByteArray.empty) :=
-    Memory.execution_result_iff.mpr (by with_unfolding_all rfl)
+  have sourceFinished : memSem.result src p (.returned 42 ByteArray.empty) := by
+    obtain ⟨_, cursor⟩ := registeredEntryCursor
+    have reached : memSem.finite src p := ⟨p, Memory.execution_initial_iff.mpr rfl, .nil _⟩
+    have raw := cursor.reflectReturn (source := src) (ssa := output)
+      (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+      (buildSSA_wf (progressBuilt true)) (buildSSA_static (progressBuilt true))
+      progressOK reached rfl rfl (by with_unfolding_all rfl)
+    exact Memory.execution_result_iff.mpr (hostedReturnOfRaw raw)
   refine ⟨{
     related := rel
     sourceRank := fun _ _ => 0
