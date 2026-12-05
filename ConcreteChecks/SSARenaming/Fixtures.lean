@@ -277,26 +277,43 @@ abbrev firstAddRho (withInit : Bool) : Rho EarlyTy low.literal :=
 
 private abbrev residualMemoryGraph : MemoryGraph low := (residualInput.functions[0]'(by decide)).2.2
 private abbrev residualMemoryBlock : MemoryBlock low := residualMemoryGraph.blocks[0]
-theorem firstProducedRenaming :
-    ∃ loads lhs rhs sum flag occurrence edge next param resume,
-      InstRenames.ResidualAdd residualInput residualOutput mainFn ⟨0⟩ 1 emptyRho emptyRho
-        ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩
-        loads .u8 (virtualByte 0) sum flag lhs rhs occurrence edge next param resume ∧
-      occurrence = atInst 0 loads.length := by
-  obtain ⟨checked⟩ := buildSSA_renaming residualBuilt.1
-  have renamed := checked.program.renamingOf mainFn residualMemoryGraph rfl residualMemoryBlock (.head _)
+
+private def firstGuardLiteral (altered : Bool) : UInt8 := if altered then 4 else 1
+
+/-- Recover the first guard from each fixture’s checked producer output. -/
+private theorem firstCheckedAdd (altered : Bool)
+    (built : edge.run (residualInputWith (firstGuardLiteral altered) 2) =
+      .ok (residualOutputWith (firstGuardLiteral altered) 2)) :
+    InstRenames.ResidualAdd (residualInputWith (firstGuardLiteral altered) 2) (residualOutputWith (firstGuardLiteral altered) 2)
+      mainFn ⟨0⟩ 1 emptyRho emptyRho
+      ⟨origin, checkedAdd (virtualByte 0) (literalByte (firstGuardLiteral altered)) (literalByte 2)⟩ [] .u8 (virtualByte 0)
+      ⟨0⟩ ⟨1⟩ (.literal ⟨[firstGuardLiteral altered]⟩) (.literal ⟨[2]⟩)
+      (atInst 0 0) firstEdge firstNext ⟨2⟩ continuationRho := by
+  let input := residualInputWith (firstGuardLiteral altered) 2
+  let image := residualGraphWith (firstGuardLiteral altered) 2
+  obtain ⟨checked⟩ := buildSSA_renaming
+    (memory := input) (ssa := residualOutputWith (firstGuardLiteral altered) 2) built
+  let graphForInput := (input.functions[0]'(by change 0 < 1; decide)).2.2
+  let blockForInput := graphForInput.blocks[0]'(by change 0 < 1; decide)
+  have renamed := checked.program.renamingOf mainFn graphForInput rfl blockForInput (.head _)
   rw [checked.witnessEq] at renamed
   obtain ⟨locals, graph, head, env, target, consumed, suffix, origins, found, boundary, segment, ending, evidence⟩ := renamed
-  have sameGraph : (locals, graph) = ([], residualGraph) :=
+  have sameGraph : (locals, graph) = ([], image) :=
     Option.some.inj (found.1.symm.trans (by with_unfolding_all rfl))
-  cases sameGraph
-  have sameHead : head = residualGraph.blocks[1] := Option.some.inj
-    (found.2.symm.trans (by with_unfolding_all rfl))
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj sameGraph
+  let expectedBlock : SSABlock low := image.blocks[1]'(by change 1 < 6; decide)
+  let witness := Concrete.Memory.SSARenamingCheck.producerWitness input mainFn
+  have expectedHead : image.blocks.find? (fun b =>
+      some b.id == witness.toRenamingWitness.blockMap blockForInput.id) =
+      some expectedBlock := by
+    cases altered <;> with_unfolding_all rfl
+  have sameHead : head = expectedBlock :=
+    Option.some.inj (found.2.symm.trans expectedHead)
   subst head
-  have initial : (Concrete.Memory.SSARenamingCheck.producerWitness residualInput mainFn).toRenamingWitness.entryRho
-      residualMemoryBlock.id = emptyRho := by with_unfolding_all rfl
+  have initial : witness.toRenamingWitness.entryRho blockForInput.id = emptyRho := by
+    cases altered <;> with_unfolding_all rfl
   rw [initial] at segment
-  generalize residualGraph.blocks[1].body = body at segment
+  generalize expectedBlock.body = body at segment
   cases segment with
   | ordinary first _ tail =>
     cases first with
@@ -306,18 +323,63 @@ theorem firstProducedRenaming :
       | ordinary notResidual _ _ =>
         cases notResidual with
         | operation plain _ _ => exact (plain ⟨_, .head _, rfl, rfl⟩).elim
-      | residual checkedAdd _ _ _ =>
-        obtain ⟨_, _, _, _, _, shape, left, right, split⟩ := checkedAdd.operands
+      | residual checkedAdd leadEq whole continuation =>
+        rename_i loads afterReads t dst sum flag lhs rhs edge next param resume leading remaining
+        obtain ⟨_, _, _, _, _, shape, left, right, loadsEq⟩ := checkedAdd.operands
         cases shape
-        have middle := left.literalEnvironment
-        cases middle
+        have mid := left.literalEnvironment
+        cases mid
         have after := right.literalEnvironment
         cases after
-        subst_vars
-        exact ⟨_, _, _, _, _, _, _, _, _, _, checkedAdd, congrArg (atInst 0) (Nat.zero_add _)⟩
+        have lhsEq := left.literalOperand
+        have rhsEq := right.literalOperand
+        subst lhs
+        subst rhs
+        rw [left.literalLoads, right.literalLoads] at loadsEq
+        subst loads
+        obtain ⟨ls, g, block, i, lookup, _, stored, _, _, slot, _, fetched, nextAt, _, paired⟩ :=
+          checkedAdd.guard.stored
+        have sameRow : (ls, g) = ([], image) := Option.some.inj (lookup.symm.trans rfl)
+        cases sameRow
+        have sameBlock : block = expectedBlock :=
+          Option.some.inj (stored.symm.trans rfl)
+        subst block
+        have zero : i = 0 := OccurrenceSlot.instruction.inj slot.symm
+        subst i
+        change some (RegOp.located origin (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩)
+          (.literal ⟨[firstGuardLiteral altered]⟩) (.literal ⟨[2]⟩)) : SSAOp low) = _ at fetched
+        cases fetched
+        obtain ⟨_, _, yes, trap, branch, _, _, _, _, _, _, _, _, _, _, ix, argAt, paramAt⟩ := paired
+        have branchShape : expectedBlock.ending =
+            .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ firstEdge := rfl
+        have branchEq := branchShape.symm.trans branch
+        injection branchEq with _ _ sameEdge
+        subst edge
+        have sameNext : next = firstNext := Option.some.inj (nextAt.symm.trans rfl)
+        subst next
+        have indexZero : ix = 0 := by
+          cases ix with
+          | zero => rfl
+          | succ n => cases argAt
+        subst ix
+        have sameParam : (⟨2⟩ : SSAValue EarlyTy u8) = param := by
+          have equality : some (regParam 2) = some ⟨u8, param⟩ := paramAt
+          exact eq_of_heq (Sigma.mk.inj (Option.some.inj equality)).2
+        subst param
+        have sameResume : resume = continuationRho := checkedAdd.continuation.2.2.1
+        subst resume
+        exact checkedAdd
   | residual impossible _ _ _ =>
     obtain ⟨_, _, _, _, _, incompatible, _, _, _⟩ := impossible.operands
     cases incompatible
+
+theorem firstProducedRenaming :
+    ∃ loads lhs rhs sum flag occurrence edge next param resume,
+      InstRenames.ResidualAdd residualInput residualOutput mainFn ⟨0⟩ 1 emptyRho emptyRho
+        ⟨origin, checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)⟩
+        loads .u8 (virtualByte 0) sum flag lhs rhs occurrence edge next param resume ∧
+      occurrence = atInst 0 loads.length := by
+  exact ⟨[], _, _, _, _, _, _, _, _, _, firstCheckedAdd false residualBuilt.1, rfl⟩
 
 theorem secondProducedRenaming :
     ∃ loads lhs rhs sum flag occurrence edge next param resume,
@@ -514,17 +576,7 @@ private theorem alteredGuardForControl :
       mainFn ⟨0⟩ 1 emptyRho emptyRho
       ⟨origin, checkedAdd (virtualByte 0) (literalByte 4) (literalByte 2)⟩ [] .u8 (virtualByte 0)
       ⟨0⟩ ⟨1⟩ (.literal ⟨[4]⟩) (.literal ⟨[2]⟩) (atInst 0 0) firstEdge firstNext ⟨2⟩ continuationRho := by
-  refine ⟨⟨_, _, _, _, .head _, .head _, rfl, rfl, rfl⟩,
-    ⟨_, _, _, [], [], .mk ⟨_, .head _, rfl, rfl⟩, .literal, .literal, rfl⟩,
-    rfl, ⟨rfl, ?_⟩, (by intro _ _ _ _ _ _ slot; cases slot; exact ⟨Nat.le_refl _, rfl⟩),
-    ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl, by decide⟩, (by intro _ _ _ impossible; cases impossible)⟩
-  refine ⟨[], residualGraphWith 4 2, (residualGraphWith 4 2).blocks[1]'(by simp [residualGraphWith]), 0, rfl, .head _, rfl,
-    .tail _ (.head _), rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩
-  · change ([⟨5⟩, ⟨0⟩, ⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩] : List BlockId).Nodup
-    decide
-  exact ⟨by decide, rfl, ⟨⟨1⟩, []⟩, (residualGraphWith 4 2).blocks[2]'(by simp [residualGraphWith]), rfl, rfl,
-    .tail _ (.tail _ (.head _)), rfl, rfl, rfl, rfl,
-    .tail _ (.tail _ (.tail _ (.head _))), rfl, by change (⟨2⟩ : BlockId) ≠ ⟨1⟩; decide, rfl, 0, rfl, rfl⟩
+  exact firstCheckedAdd true wrongGuardBuilt
 
 theorem wrongGuardStillHasPairShape :
     CheckedAddPair residualInput wrongOutput (atInst 0 1) (atInst 0 0) := by
