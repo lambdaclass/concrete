@@ -110,6 +110,17 @@ if ! print_lean scripts/checks/compiler/premise_catalog.lean "$work/catalog" ||
    ! bounded 120 python3 -I scripts/checks/compiler/premise_references.py "$work/catalog"; then
   echo "FAIL checking premise catalog locations or references"; fail=1
 fi
+# A quoted-name entry whose file no longer quotes it is stale inventory.
+mkdir -p "$work/ctl"
+# (The name is split so this script does not quote it.)
+quoted=P_'get'
+{ cat "$work/catalog"; echo "quoted $quoted docs/README.md"; } >"$work/ctl/catalog-stale"
+if bounded 120 python3 -I scripts/checks/compiler/premise_references.py "$work/ctl/catalog-stale" \
+    >"$work/ctl/stale.log" 2>&1 ||
+   ! grep -Fqx "Concrete/PremiseCatalog.lean: quoted name $quoted no longer occurs in docs/README.md" \
+    "$work/ctl/stale.log"; then
+  echo "FAIL control: the reference scan accepts a stale quoted name"; fail=1
+else echo "ok   control: the reference scan rejects a stale quoted name"; fi
 
 # Controls.
 differs() { # differs NAME FILE: FILE must not equal the current trusted base

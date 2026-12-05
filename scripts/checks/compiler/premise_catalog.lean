@@ -286,6 +286,14 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let ids := all.map (·.id) ++ discharges.map (·.id) ++ retiredIds
   unless ids.eraseDups == ids do
     throwError "duplicate premise ID"
+  for quoted in quotedNames do
+    if ids.contains quoted.name then
+      throwError "{quoted.name}: a quoted name must not be a catalog or retired premise ID"
+    if quoted.reason.isEmpty || quoted.path.any (· == ' ') then
+      throwError "{quoted.name}: a quoted name needs a reason and a path without spaces"
+  let quotedKeys := quotedNames.map fun quoted => (quoted.name, quoted.path)
+  unless quotedKeys.eraseDups == quotedKeys do
+    throwError "duplicate quoted name entry"
   let .defnInfo source ← getConstInfo ``P_source_core | throwError "expected P_source_core definition"
   let sourceType ← liftTermElabM <| Meta.forallTelescope source.type fun args _ =>
     Meta.mkForallFVars args (source.value.beta args)
@@ -403,3 +411,5 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     IO.println s!"composed {entry.id}"
   for id in retiredIds do
     IO.println s!"retired {id}"
+  for quoted in quotedNames do
+    IO.println s!"quoted {quoted.name} {quoted.path}"

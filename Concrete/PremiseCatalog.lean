@@ -230,6 +230,22 @@ def runtimePremises : List Premise :=
 def retiredIds : List String :=
   ["P_adapter", "P_lex", "P_lower", "P_parse"]
 
+/-- A spelling that matches the premise-identifier pattern but is not a catalog premise,
+accepted only in the one tracked file that quotes it: a Concrete identifier in a language
+record, or a legacy-pipeline premise name cited by a historical record. -/
+structure QuotedName where
+  name : String
+  path : String
+  reason : String
+
+/-- The reference scanner (scripts/checks/compiler/premise_references.py) accepts each
+name only in its file, and refuses an entry its file no longer contains. -/
+def quotedNames : List QuotedName := [
+  ⟨"P_get", "docs/decisions.md", "OD135 quotes a free function named like the method get of type P"⟩,
+  ⟨"P_get", "docs/archive/bugs-2026-11/bug_disposition.tsv",
+    "bug 239 quotes a free function named like the method get of type P"⟩
+]
+
 end Concrete.Premises
 
 namespace Concrete.ImageTheorem
