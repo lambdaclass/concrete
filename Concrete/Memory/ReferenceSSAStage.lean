@@ -67,8 +67,9 @@ def NoMemoryResourceExhaustion {slice : Slice} {profile : Profile}
     (memory : EarlyMem slice profile) : Prop :=
   ¬ (Memory.Execution (language := sliceLanguage slice)).observes memory .resourceExhausted
 
-/-- Compose the exact successful registered lowerings. Validation of the MIR-to-Memory
-edge supplies the Memory handoff invariant required by the SSA proof. -/
+/-- Compose the successful registered lowerings when the lowered Memory goes directly
+into SSA construction, with no intervening Memory passes. Validation of the
+MIR-to-Memory edge supplies the Memory handoff invariant required by the SSA proof. -/
 theorem lowerMemory_buildSSA_refines {slice : Slice} {profile : Profile}
     (passes : Passes slice profile) (hProducer : passes.buildSSA = buildSSA)
     (lowerValidated : (registry passes).lowerMemory.Validated)

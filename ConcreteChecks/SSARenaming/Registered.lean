@@ -9,9 +9,10 @@ import Concrete.Memory.SSARenamingSim.Program
 import ConcreteChecks.SSARenaming.Residual
 import ConcreteChecks.SSARenaming.Destructure
 
-namespace Concrete.Memory.SSARenaming
+namespace ConcreteChecks.SSARenaming
 
-open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete.Memory.SSARenaming Concrete.Memory
 open Concrete.Contracts (Steps)
 open SSARenamingCheck ReferenceSSA
 
@@ -82,7 +83,7 @@ theorem StoredInstRenaming.transfer {slice : Slice} {profile : Profile}
       SSARenamingCheck.ReadChecked source fn src := by
     cases bind <;> exact checked
   obtain ⟨before, middle, after, loads, operand, ops, _, targetBlock, start, rename, dest, interval,
-    atAssign, fresh⟩ := stored.transferInterval
+    atAssign, fresh⟩ := StoredInstRenaming.transferInterval stored
   let view := ssa.regView (language := sliceLanguage slice)
   let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
   refine ⟨before, after, targetBlock, start, ?_⟩
@@ -116,7 +117,7 @@ theorem StoredInstRenaming.transfer {slice : Slice} {profile : Profile}
   simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, and_true] at outcome
   obtain ⟨loadedEq, stateEq⟩ := outcome
   subst loaded state
-  rcases dest.shape with ⟨place, dstEq, opsEq, afterEq⟩ | ⟨root, dstEq, afterEq⟩
+  rcases TransferDestRenames.shape dest with ⟨place, dstEq, opsEq, afterEq⟩ | ⟨root, dstEq, afterEq⟩
   · subst dst ops after
     obtain ⟨targetSaved, targetWrite, related⟩ := consumed.afterMaterializedWrite written
     have inserted := atAssign _ rfl
@@ -230,7 +231,7 @@ theorem StoredInstRenaming.destructure {slice : Slice} {profile : Profile}
     have vacant := coverage.afterRead ran
     exact vacant
 
-end Concrete.Memory.SSARenaming
+end ConcreteChecks.SSARenaming
 
 namespace ConcreteChecks.SSARenaming
 
@@ -401,7 +402,7 @@ theorem destructureMaterializedEmpty
     (graph := graph) (block := block) (idx := 2) (inst := ⟨origin, .destructure emptyPlace []⟩)
     rfl (.head _) rfl
   cases evidence.2 with
-  | ordinary stored => exact stored.destructure
+  | ordinary stored => exact StoredInstRenaming.destructure stored
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
@@ -433,7 +434,7 @@ theorem destructureConstructEmpty
     (graph := graph) (block := block) (idx := 1) (inst := ⟨origin, inst⟩) rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored =>
-    exact stored.operation evidence.1 (buildSSA_wf destructureBuilt.1)
+    exact StoredInstRenaming.operation stored evidence.1 (buildSSA_wf destructureBuilt.1)
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
@@ -516,7 +517,7 @@ theorem registeredLinearOperation
   have evidence := buildSSA_instruction (memory := consumeEmptyInput) (ssa := consumeEmptyOutput) consumeEmptyBuilt (fn := mainFn)
     (graph := graph) (block := block) (idx := 3) (inst := ⟨origin, consumeEmptyOperation⟩) rfl (.head _) rfl
   cases evidence.2 with
-  | ordinary stored => exact stored.operation evidence.1 (buildSSA_wf (memory := consumeEmptyInput) (ssa := consumeEmptyOutput) consumeEmptyBuilt)
+  | ordinary stored => exact StoredInstRenaming.operation stored evidence.1 (buildSSA_wf (memory := consumeEmptyInput) (ssa := consumeEmptyOutput) consumeEmptyBuilt)
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
@@ -759,7 +760,7 @@ theorem registeredCopyOperation
     (graph := graph) (block := block) (idx := 3) (inst := ⟨origin, copyOperation⟩) rfl (.head _) rfl
   cases evidence.2 with
   | ordinary stored =>
-    exact stored.operation evidence.1 (buildSSA_wf (memory := copyOperationInput) (ssa := copyOperationOutput) copyOperationBuilt)
+    exact StoredInstRenaming.operation stored evidence.1 (buildSSA_wf (memory := copyOperationInput) (ssa := copyOperationOutput) copyOperationBuilt)
   | residual rename _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     obtain ⟨_, member, _⟩ := impossible.hasResidualAdd

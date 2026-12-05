@@ -5,9 +5,10 @@ import Concrete.Memory.SSARenamingSim.Call
 import Concrete.Memory.SSARenamingSim.Rank
 import Concrete.Memory.SSARenamingSim.ControlCursor
 
-namespace Concrete.Memory.SSARenaming
+namespace ConcreteChecks.SSARenaming
 
-open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete.Memory.SSARenaming Concrete.Memory
 open Concrete.Contracts (Steps)
 open SSARenamingCheck ReferenceSSA
 
@@ -67,7 +68,7 @@ theorem StackedInstructionPoint.immediateVoidReturn {slice : Slice} {profile : P
   rw [ending]
   exact returnEmpty q view.metaView targetBlock.id
 
-end Concrete.Memory.SSARenaming
+end ConcreteChecks.SSARenaming
 
 namespace ConcreteChecks.SSARenaming
 
@@ -306,7 +307,7 @@ theorem registeredImmediateVoidReturn :
     have found : graph.blocks.find? (·.id == head.id) = some head := by
       rw [← mapped] at headFound
       simpa using headFound
-    exact ⟨head, fun _ _ _ point => point.immediateVoidReturn lookup found body term⟩
+    exact ⟨head, fun _ _ _ point => StackedInstructionPoint.immediateVoidReturn point lookup found body term⟩
 
 private def progressBlock (hasValue : Bool) : EarlyMemBlock slice0 :=
   ⟨⟨0⟩, [], [], .ret (if hasValue then some ⟨u8, literalByte 42⟩ else none), []⟩
