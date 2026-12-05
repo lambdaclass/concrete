@@ -187,11 +187,6 @@ private def evalPrefixWith : List LocatedBinding → Except F Values
 
 private def stateValuesWith (s : State) := evalPrefixWith report (emitted s)
 
-local notation "read" => readWith report
-local notation "evalBinding" => evalBindingWith report
-local notation "evalPrefix" => evalPrefixWith report
-local notation "stateValues" => stateValuesWith report
-
 private def ScopeBelow (scope : Scope) (next : Nat) : Prop :=
   ∀ name x, scope.lookup name = some x → x.id < next
 
@@ -212,7 +207,7 @@ private def Preserves (limit : Nat) (old new : Values) : Prop :=
   ∀ x : Var, x.id < limit → AList.lookup new x = AList.lookup old x
 
 private theorem Preserves.read_eq {limit old new} (h : Preserves limit old new)
-    {a : Slice0.Atom} (ha : Available limit a) : read new a = read old a := by
+    {a : Slice0.Atom} (ha : Available limit a) : readWith report new a = readWith report old a := by
   cases a with
   | lit => rfl
   | var x => simp only [readWith, h x ha]
@@ -229,7 +224,7 @@ private def Populated (limit : Nat) (env : Values) : Prop :=
 
 private theorem Available.read_ok {limit env atom}
     (available : Available limit atom) (full : Populated limit env) :
-    ∃ v, read env atom = .ok v := by
+    ∃ v, readWith report env atom = .ok v := by
   cases atom with
   | lit n => exact ⟨n, rfl⟩
   | var x =>
@@ -240,11 +235,11 @@ private theorem Available.read_ok {limit env atom}
 reads below its incoming allocation frontier on success. -/
 private structure AdvancesWith (s t : State) : Prop where
   next : allocated s ≤ allocated t
-  fault : ∀ err, stateValues s = .error err → stateValues t = .error err
-  preserve : ∀ old new, stateValues s = .ok old → stateValues t = .ok new →
+  fault : ∀ err, stateValuesWith report s = .error err → stateValuesWith report t = .error err
+  preserve : ∀ old new, stateValuesWith report s = .ok old → stateValuesWith report t = .ok new →
     Preserves (allocated s) old new
 
-  populated : ∀ old new, stateValues s = .ok old → stateValues t = .ok new →
+  populated : ∀ old new, stateValuesWith report s = .ok old → stateValuesWith report t = .ok new →
     Populated (allocated s) old → Populated (allocated t) new
 
 
@@ -278,8 +273,8 @@ private theorem lookup_fresh {n : Nat} {x : Var} (h : x.id < n) :
 
 private theorem emit_values (rhs : Rhs) (s : State) (decl : Option Surface0.Span)
     (name : ConstructName) :
-    stateValues (emit rhs s decl name).2 =
-      (do let env ← stateValues s
+    stateValuesWith report (emit rhs s decl name).2 =
+      (do let env ← stateValuesWith report s
           let value ← evalRhsWith report (allocated s) env rhs
           return (⟨allocated s⟩, value) :: env) := by
   cases rhs <;> rfl
@@ -296,8 +291,8 @@ private theorem emit_id (rhs : Rhs) (s : State) (decl : Option Surface0.Span)
 
 private theorem emit_advances (rhs : Rhs) (s : State) (decl : Option Surface0.Span)
     (name : ConstructName) : AdvancesWith report s (emit rhs s decl name).2 := by
-  have shape : ∀ old new, stateValues s = .ok old →
-      stateValues (emit rhs s decl name).2 = .ok new →
+  have shape : ∀ old new, stateValuesWith report s = .ok old →
+      stateValuesWith report (emit rhs s decl name).2 = .ok new →
       ∃ value, new = (⟨allocated s⟩, value) :: old := by
     intro old new hs ht
     rw [emit_values report] at ht
@@ -336,32 +331,30 @@ private def lowerLeft (rhs : Rhs) (s : State) : Surface0.Expr → LocatedAtom ×
   | .integer .. | .local .. => atomize rhs s
 
 private def pendingWith (s : State) (rhs : Rhs) : Except F Int :=
-  stateValues s >>= fun env => evalRhsWith report (allocated s) env rhs
-
-local notation "pending" => pendingWith report
+  stateValuesWith report s >>= fun env => evalRhsWith report (allocated s) env rhs
 
 private theorem force_correct (rhs : Rhs) (s : State) :
     AdvancesWith report s (force rhs s).2 ∧
       Available (allocated (force rhs s).2) (force rhs s).1.atom ∧
-      pending (force rhs s).2 (.atom (force rhs s).1) = pending s rhs := by
+      pendingWith report (force rhs s).2 (.atom (force rhs s).1) = pendingWith report s rhs := by
   refine ⟨emit_advances report .., ?_, ?_⟩
   · simp [force, Available, emit_id, emit_next]
   · simp only [pendingWith, force, emit_values report, emit_id]
-    cases h : stateValues s with
+    cases h : stateValuesWith report s with
     | error => rfl
     | ok env =>
       simp only [Bind.bind, Except.bind]
       cases he : evalRhsWith report (allocated s) env rhs with
       | error => rfl
       | ok value =>
-        change read ((⟨allocated s⟩, value) :: env) (.var ⟨allocated s⟩) = .ok value
+        change readWith report ((⟨allocated s⟩, value) :: env) (.var ⟨allocated s⟩) = .ok value
         simp [readWith, AList.lookup]
 
 private theorem atomize_correct (rhs : Rhs) (s : State)
     (available : RhsAvailable (allocated s) rhs) :
     AdvancesWith report s (atomize rhs s).2 ∧
       Available (allocated (atomize rhs s).2) (atomize rhs s).1.atom ∧
-      pending (atomize rhs s).2 (.atom (atomize rhs s).1) = pending s rhs := by
+      pendingWith report (atomize rhs s).2 (.atom (atomize rhs s).1) = pendingWith report s rhs := by
   cases rhs with
   | atom a => exact ⟨AdvancesWith.refl report _, available, rfl⟩
   | add l r site => exact force_correct report (.add l r site) s
@@ -370,7 +363,7 @@ private theorem lowerLeft_correct (rhs : Rhs) (s : State) (right : Surface0.Expr
     (available : RhsAvailable (allocated s) rhs) :
     AdvancesWith report s (lowerLeft rhs s right).2 ∧
       Available (allocated (lowerLeft rhs s right).2) (lowerLeft rhs s right).1.atom ∧
-      pending (lowerLeft rhs s right).2 (.atom (lowerLeft rhs s right).1) = pending s rhs := by
+      pendingWith report (lowerLeft rhs s right).2 (.atom (lowerLeft rhs s right).1) = pendingWith report s rhs := by
   cases right with
   | add => exact force_correct report rhs s
   | integer | «local» => exact atomize_correct report rhs s available
@@ -378,19 +371,19 @@ private theorem lowerLeft_correct (rhs : Rhs) (s : State) (right : Surface0.Expr
 
 private theorem pending_add {s t : State} {a b : LocatedAtom} (site : Surface0.Span)
     (advance : AdvancesWith report s t) (ha : Available (allocated s) a.atom)
-    (full : ∀ env, stateValues s = .ok env → Populated (allocated s) env) :
-    pending t (.add a b site) =
-      (do let lhs ← pending s (.atom a)
-          let rhs ← pending t (.atom b)
+    (full : ∀ env, stateValuesWith report s = .ok env → Populated (allocated s) env) :
+    pendingWith report t (.add a b site) =
+      (do let lhs ← pendingWith report s (.atom a)
+          let rhs ← pendingWith report t (.atom b)
           (Slice0Source.add site lhs rhs).mapError (report (allocated t))) := by
-  cases hs : stateValues s with
+  cases hs : stateValuesWith report s with
   | error err =>
     have ht := advance.fault err hs
     simp only [pendingWith, hs, ht]
     rfl
   | ok old =>
     obtain ⟨lhs, hl⟩ := ha.read_ok report (full old hs)
-    cases ht : stateValues t with
+    cases ht : stateValuesWith report t with
     | error err =>
       simp only [pendingWith, hs, ht, Bind.bind, Except.bind, evalRhsWith, hl]
     | ok new =>
@@ -517,8 +510,8 @@ private theorem expr_correct (scope : Scope) (src : Slice0Source.Env)
     (below : ScopeBelow scope (allocated s))
     (lowered : lowerExpr scope s e = .ok (rhs, t)) :
     AdvancesWith report s t ∧ RhsAvailable (allocated t) rhs ∧
-    (∀ old, stateValues s = .ok old → Resolves scope src old (allocated s) →
-      Populated (allocated s) old → pending t rhs = Slice0Source.evalExprWith report src (allocated s) e) := by
+    (∀ old, stateValuesWith report s = .ok old → Resolves scope src old (allocated s) →
+      Populated (allocated s) old → pendingWith report t rhs = Slice0Source.evalExprWith report src (allocated s) e) := by
   induction e generalizing s rhs t with
   | integer n suffix site =>
     letI : Decidable (Core.Slice0Rules.ExpectedTypeLiteral suffix) :=
@@ -562,7 +555,7 @@ private theorem expr_correct (scope : Scope) (src : Slice0Source.Env)
           Nat.lt_of_lt_of_le (below name x h) (Nat.le_trans adv₁.next adv₂.next)) hr
         obtain ⟨adv₄, avail₄, correct₄⟩ := atomize_correct report rightRhs s₃ avail₃
         change Available (allocated l.2) l.1.atom at avail₂
-        change pending l.2 (.atom l.1) = _ at correct₂
+        change pendingWith report l.2 (.atom l.1) = _ at correct₂
         let advLeft := adv₁.trans adv₂
         let advRight := adv₃.trans adv₄
         refine ⟨advLeft.trans advRight, ⟨?_, avail₄⟩, ?_⟩
@@ -577,7 +570,7 @@ private theorem expr_correct (scope : Scope) (src : Slice0Source.Env)
           rw [pending_add report site advRight avail₂ (fun mid hm => advLeft.populated old mid hs hm full)]
           rw [leftValue, correct₄]
           simp only [Slice0Source.evalExprWith]
-          cases hm : stateValues l.2 with
+          cases hm : stateValuesWith report l.2 with
           | error err =>
             have bad : Slice0Source.evalExprWith report src (allocated s) left = .error err := by
               rw [← leftValue]
@@ -601,7 +594,7 @@ private theorem expr_correct (scope : Scope) (src : Slice0Source.Env)
 /-- Execute the exact prepared bindings. A failure uses the operation span of
 the first Core binding that traps. -/
 def runLocatedWith (p : EarlyProgram) : Except F Int :=
-  evalPrefix p.bindings.reverse >>= fun env => read env p.ret
+  evalPrefixWith report p.bindings.reverse >>= fun env => readWith report env p.ret
 
 private theorem emit_resolves {scope : Scope} {src : Slice0Source.Env} {old : Values}
     {s : State} (rhs : Rhs) (binding : Surface0.Binding)
@@ -697,9 +690,9 @@ private theorem body_correct (scope : Scope) (src : Slice0Source.Env)
     (s : State) (close : Surface0.Span) (body : List Surface0.Statement) {p : EarlyProgram}
     (below : ScopeBelow scope (allocated s))
     (lowered : lowerBody scope s close body = .ok p)
-    (resolves : ∀ old, stateValues s = .ok old → Resolves scope src old (allocated s))
-    (full : ∀ old, stateValues s = .ok old → Populated (allocated s) old) :
-    runLocatedWith report p = (stateValues s >>= fun _ => Slice0Source.evalBodyWith report src (allocated s) body) := by
+    (resolves : ∀ old, stateValuesWith report s = .ok old → Resolves scope src old (allocated s))
+    (full : ∀ old, stateValuesWith report s = .ok old → Populated (allocated s) old) :
+    runLocatedWith report p = (stateValuesWith report s >>= fun _ => Slice0Source.evalBodyWith report src (allocated s) body) := by
   induction body generalizing scope src s with
   | nil => cases lowered
   | cons stmt rest ih =>
@@ -711,24 +704,24 @@ private theorem body_correct (scope : Scope) (src : Slice0Source.Env)
       have b₁ : ScopeBelow scope (allocated t) :=
         fun name x h => Nat.lt_of_lt_of_le (below name x h) advance.next
       have b₂ := emit_scopeBelow b₁ rhs binding
-      have executed : stateValues issued.2 =
-          (do let env ← stateValues t
+      have executed : stateValuesWith report issued.2 =
+          (do let env ← stateValuesWith report t
               let value ← evalRhsWith report (allocated t) env rhs
               return (⟨allocated t⟩, value) :: env) :=
         emit_values report rhs t _ _
-      cases hs : stateValues s with
+      cases hs : stateValuesWith report s with
       | error err =>
         have ht := advance.fault err hs
-        have hi : stateValues issued.2 = .error err := by rw [executed, ht]; rfl
+        have hi : stateValuesWith report issued.2 = .error err := by rw [executed, ht]; rfl
         rw [ih ((binding.name, issued.1.1) :: scope) src issued.2 b₂ tail
           (by intro old h; rw [hi] at h; cases h)
           (by intro old h; rw [hi] at h; cases h), hi]
         rfl
       | ok old =>
         have value := correct old hs (resolves old hs) (full old hs)
-        cases ht : stateValues t with
+        cases ht : stateValuesWith report t with
         | error err =>
-          have hi : stateValues issued.2 = .error err := by rw [executed, ht]; rfl
+          have hi : stateValuesWith report issued.2 = .error err := by rw [executed, ht]; rfl
           have bad : Slice0Source.evalExprWith report src (allocated s) binding.rhs = .error err := by
             rw [← value, pendingWith, ht]; rfl
           rw [ih ((binding.name, issued.1.1) :: scope) src issued.2 b₂ tail
@@ -739,7 +732,7 @@ private theorem body_correct (scope : Scope) (src : Slice0Source.Env)
           have rel := (resolves old hs).advance advance.next (advance.preserve old env hs ht)
           cases hv : evalRhsWith report (allocated t) env rhs with
           | error err =>
-            have hi : stateValues issued.2 = .error err := by
+            have hi : stateValuesWith report issued.2 = .error err := by
               rw [executed, ht]; change (evalRhsWith report (allocated t) env rhs >>= _) = _; rw [hv]; rfl
             have bad : Slice0Source.evalExprWith report src (allocated s) binding.rhs = .error err := by
               rw [← value, pendingWith, ht]; exact hv
@@ -748,7 +741,7 @@ private theorem body_correct (scope : Scope) (src : Slice0Source.Env)
               (by intro new h; rw [hi] at h; cases h), hi]
             simp only [Slice0Source.evalBodyWith, Bind.bind, Except.bind, bad]
           | ok v =>
-            have hi : stateValues issued.2 = .ok ((⟨allocated t⟩, v) :: env) := by
+            have hi : stateValuesWith report issued.2 = .ok ((⟨allocated t⟩, v) :: env) := by
               rw [executed, ht]; change (evalRhsWith report (allocated t) env rhs >>= _) = _; rw [hv]; rfl
             have good : Slice0Source.evalExprWith report src (allocated s) binding.rhs = .ok v := by
               rw [← value, pendingWith, ht]; exact hv
@@ -784,9 +777,9 @@ private theorem body_correct (scope : Scope) (src : Slice0Source.Env)
           obtain ⟨advance, available, correct⟩ := expr_correct report scope src expr s below he
           obtain ⟨_, _, atom⟩ := atomize_correct report rhs t available
           simp only [runLocatedWith, List.reverse_reverse]
-          change pending (atomize rhs t).2 (.atom (atomize rhs t).1) = _
+          change pendingWith report (atomize rhs t).2 (.atom (atomize rhs t).1) = _
           rw [atom]
-          cases hs : stateValues s with
+          cases hs : stateValuesWith report s with
           | error err =>
             rw [pendingWith, advance.fault err hs]
             rfl

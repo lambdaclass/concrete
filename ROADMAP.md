@@ -678,7 +678,7 @@ archive. Rows for C–G are summaries. Each is refined when its phase becomes ne
 
 ### B. Cumulative slices 0 and 1 (`B0a`, `B0b`, `B1`)
 
-[R-0745](#r-0745) landed small-step source semantics and source-to-Core refinement on the statically checked domain without resealing the stage interfaces.
+[R-0745](#r-0745) implements small-step source semantics and source-to-Core refinement on the statically checked domain without resealing the stage interfaces. It lands after [R-0743](#r-0743) steps 5, 6, and 6b, before slice 0 closes.
 
 | task | objective | done when | depends on |
 |---|---|---|---|
