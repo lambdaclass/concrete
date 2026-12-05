@@ -109,6 +109,13 @@ dual_route_bounded 1800 lake build Concrete concrete lean-compiler-backend/lcb \
   exit 1
 }
 
+if ! dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake lean scripts/checks/compiler/runtime_premises.lean \
+    >"$DUAL_ROUTE_RUNTIME_PREMISES" || [ ! -s "$DUAL_ROUTE_RUNTIME_PREMISES" ]; then
+  cat "$DUAL_ROUTE_RUNTIME_PREMISES" >&2
+  echo "dual_route_harness: failed to capture a non-empty expected runtime receipt" >&2
+  exit 1
+fi
+
 # Emit checked and unchecked bound inputs in a single Lean startup from the
 # manifest-resolved source paths.
 batch_spec="$work/emit-batch.tsv"
@@ -124,7 +131,7 @@ if dual_route_emit_batch "$batch_spec" >"$work/emit-batch.stdout" 2>"$work/emit-
     [ "$(grep -c '^CORE-CHECK: ' "$work/emit-batch.stderr")" = 2 ]; then
   ok "emit batch: checked answer, checked two-site CORE-CHECK refusals, and unchecked dual-route inputs"
 else
-  cat "$work/emit-batch.stderr" >&2
+  cat "$work/emit-batch.stdout" "$work/emit-batch.stderr" >&2
   no "emit batch failed or did not produce both CORE-CHECK refusals"
   echo "dual_route_harness: PASS=$pass FAIL=$fail"
   exit 1
@@ -620,6 +627,21 @@ post_bound_control() {
       printf 'stray\n' >"$stage/extra.o"
       dual_route_verify_build "$stage" "$backend" "$ctl_dir/out.log" || rc=$?
       ;;
+    runtime-premises)
+      # Append one complete catalog row to an otherwise valid receipt.
+      head -n 1 "$DUAL_ROUTE_RUNTIME_PREMISES" >>"$stage/runtime-premises.txt"
+      dual_route_check_inventory "$stage" "$backend" >"$ctl_dir/out.log" 2>&1 || rc=$?
+      ;;
+    runtime-premise-id)
+      sed '1s/^premise P_loader /premise P_lean_runtime /' "$stage/runtime-premises.txt" \
+        >"$ctl_dir/runtime-premises.txt"
+      if cmp -s "$stage/runtime-premises.txt" "$ctl_dir/runtime-premises.txt"; then
+        echo "runtime premise substitution did not change the receipt" >&2
+        exit 1
+      fi
+      mv -- "$ctl_dir/runtime-premises.txt" "$stage/runtime-premises.txt"
+      dual_route_check_inventory "$stage" "$backend" >"$ctl_dir/out.log" 2>&1 || rc=$?
+      ;;
     inventory-order)
       awk 'NR==3{a=$0;next} NR==4{print; print a; next} {print}' "$stage/llvm.link.sha256" >"$stage/llvm.link.sha256.tmp"
       mv -- "$stage/llvm.link.sha256.tmp" "$stage/llvm.link.sha256"
@@ -644,6 +666,8 @@ post_bound_control lcb-rt-obj "$work/stage/first-unchecked" both 'lcb_rt.o: FAIL
 post_bound_control llvm-input-check "$work/stage/first-unchecked" llvm 'staged link input changed during native build: launcher.ll'
 post_bound_control lcb-input-check "$work/stage/first-unchecked" lcb 'staged link input changed during native build: lcb_body.s'
 post_bound_control extra-file "$work/stage/first-unchecked" both 'Only in '
+post_bound_control runtime-premises "$work/stage/first-unchecked" both 'missing or mismatched runtime-premises.txt'
+post_bound_control runtime-premise-id "$work/stage/first-unchecked" both 'missing or mismatched runtime-premises.txt'
 post_bound_control inventory-order "$work/stage/first-unchecked" llvm 'unexpected llvm.link.sha256 inventory order'
 post_bound_control lcb-inventory-order "$work/stage/first-unchecked" lcb 'unexpected lcb.link.sha256 inventory order'
 
@@ -767,6 +791,7 @@ mut_cli="$mut_cli_dir/concrete-unchecked-after-admission"
   printf 'ROOT=%q\n' "$root"
   printf 'EMITTER=%q\n' "$DUAL_ROUTE_EMITTER_LEAN"
   printf 'NATIVE=%q\n' "$DUAL_ROUTE_NATIVE"
+  printf 'RECEIPT=%q\n' "$DUAL_ROUTE_RUNTIME_PREMISES"
   printf 'LCB=%q\n' "$DUAL_ROUTE_LCB"
   printf 'TARGET=%q\n' "$DUAL_ROUTE_TARGET"
   cat <<'MUTCLI'
@@ -782,8 +807,9 @@ rc=0
 if [ "$rc" -ne 0 ]; then
   exit "$rc"
 fi
+cp -- "$RECEIPT" "$staging/runtime-premises.txt"
 bash "$NATIVE" bound "$staging" "$LCB" >/dev/null
-bash "$NATIVE" verify "$staging" "$LCB" >/dev/null
+bash "$NATIVE" verify "$staging" "$LCB" <"$RECEIPT" >/dev/null
 rm -rf -- "$out_dir"
 mv -- "$staging" "$out_dir"
 printf '%s\n' 'language-rules version 0.1'
