@@ -1,4 +1,5 @@
 import ConcreteChecks.KernelRefl
+import ConcreteChecks.SSARenaming.FiniteRun
 import ConcreteChecks.StageInterfaces.Memory.EntryReentry
 import Concrete.Memory.ReferenceSSAValidation
 
@@ -6,6 +7,7 @@ namespace StageInterfaceControls.ConsumedCarryStop
 
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Memory.ReferenceSSA
+open ConcreteChecks.SSARenaming (ClosedRun closedZeroOrVirtualBegin closedLifetimeEnd closedOrdinaryOperation)
 open StageInterfaceControls.EntryReentry (base origin)
 
 private abbrev L := sliceLanguage slice0
@@ -99,13 +101,6 @@ theorem retainedTokenRefused :
 private abbrev sourceExecution := Memory.Execution (language := L) (lang := low) (profile := P)
 private abbrev targetExecution := BIR.Execution (language := L) (lang := low) (profile := P)
 
-private theorem sourceTick {q next : MemoryRegisters L P}
-    (outcome : input.StepOutcome (language := L) q next false)
-    (running : q.resourceExhausted = false) (continued : next.resourceExhausted = false) :
-    sourceExecution.step input q next :=
-  Memory.execution_step_iff.mpr (by simpa only [Memory.Step, running, continued, Bool.false_eq_true,
-    ite_false] using outcome)
-
 private theorem targetTick {out : Register.EarlySSA slice0 P} {q next : MemoryRegisters L P}
     (outcome : RegView.StepOutcome (language := L) (lang := low) (out.regView (language := L)) q next false)
     (running : q.resourceExhausted = false) (continued : next.resourceExhausted = false) :
@@ -179,13 +174,18 @@ local macro "fixtureLifetimeEnd" : tactic =>
                fixtureRfl
              · fixtureRfl))
 
-local macro "sourceInstruction" instruction:tactic : tactic =>
-  `(tactic| (refine Concrete.Contracts.Steps.cons (b := ?_) (sourceTick ?_ ?_ ?_) ?_
+private abbrev sourceBlock : EarlyMemBlock slice0 := (input.functions[0]'(by decide)).2.2.blocks[0]
+
+local macro "sourceInstruction" rule:ident instruction:tactic : tactic =>
+  `(tactic| (refine ClosedRun.prepend (next := ?_) ?_ ?_
              rotate_left
-             · refine ⟨_, rfl, ?_⟩
-               $instruction:tactic
-             · fixtureRfl
-             · fixtureRfl))
+             · apply ($rule (memory := input) (block := sourceBlock) (origin := origin)
+                 (by fixtureRfl) (by fixtureRfl) (by fixtureRfl))
+               case tick => $instruction:tactic
+               case continued => fixtureRfl
+               all_goals first
+               | (intro layout lookup; cases lookup <;> rfl)
+               | (intro _ _ _ _; rfl)))
 
 private abbrev view := ssa.regView (language := L)
 
@@ -241,20 +241,26 @@ private def abortObservation : Concrete.Contracts.Observation :=
 
 set_option maxRecDepth 10000 in
 set_option maxHeartbeats 6000000 in
-private theorem sourceAborts : sourceExecution.observes input abortObservation := by
+private theorem sourceClosedRun :
+    ∃ last, ClosedRun sourceExecution input (input.entryState (language := L)) last abortObservation := by
   with_unfolding_all
-    refine ⟨?_, ⟨input.entryState (language := L), rfl, ?_⟩, ?_⟩
-    rotate_left
-    · sourceInstruction fixtureLifetimeStart
-      sourceInstruction fixtureOperation
-      sourceInstruction fixtureLifetimeStart
-      sourceInstruction fixtureOperation
-      sourceInstruction fixtureLifetimeEnd
-      sourceInstruction fixtureLifetimeStart
-      sourceInstruction fixtureOperation
-      refine Concrete.Contracts.Steps.nil _
-    · apply Memory.execution_result_iff.mpr
-      fixtureRfl
+    sourceInstruction closedZeroOrVirtualBegin fixtureLifetimeStart
+    sourceInstruction closedOrdinaryOperation fixtureOperation
+    sourceInstruction closedZeroOrVirtualBegin fixtureLifetimeStart
+    sourceInstruction closedOrdinaryOperation fixtureOperation
+    sourceInstruction closedLifetimeEnd fixtureLifetimeEnd
+    sourceInstruction closedZeroOrVirtualBegin fixtureLifetimeStart
+    sourceInstruction closedOrdinaryOperation fixtureOperation
+    refine ⟨_, ClosedRun.finish ?_⟩
+    apply Memory.execution_result_iff.mpr
+    fixtureRfl
+
+theorem consumedSourceRun :
+    ProgramSafe sourceExecution input ∧ sourceExecution.observes input abortObservation := by
+  obtain ⟨last, run⟩ := sourceClosedRun
+  obtain ⟨path, result⟩ := run.steps
+  exact ⟨run.safe (fun _ => Memory.execution_initial_iff.mp),
+    ⟨last, ⟨_, Memory.execution_initial_iff.mpr rfl, path⟩, result⟩⟩
 
 set_option maxRecDepth 10000 in
 set_option maxHeartbeats 6000000 in
@@ -289,7 +295,7 @@ theorem targetFollowsSource :
     have ok : (route.buildBIR.run ssa).toOption.isSome = true := by kernel_rfl
     exact ⟨_, except_eq_ok_get (route.buildBIR.run ssa) ok⟩
   obtain ⟨out, built⟩ := produced
-  exact ⟨out, consumedBeforeGuard.2.1, built, sourceAborts,
+  exact ⟨out, consumedBeforeGuard.2.1, built, consumedSourceRun.2,
     observesBuiltBIR (out := ssa) (binary := out) (observation := abortObservation) built ssaAborts⟩
 
 end StageInterfaceControls.ConsumedCarryStop

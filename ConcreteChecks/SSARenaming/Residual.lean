@@ -172,6 +172,47 @@ theorem residualRun :
     (.next step₃.1 step₃.2 (.next step₄.1 step₄.2 (.finish (SSA.execution_result_iff.mpr
       (by with_unfolding_all rfl)))))))
 
+private abbrev rSourceEntry : State := residualInput.entryState (language := L)
+private def rSourceOpen₀ : State := (openVirtual rSourceEntry 0).advance
+private def rSourceSum₀ : State := (setVirtual rSourceOpen₀ 0 (byte 3)).advance
+private def rSourceOpen₁ : State := (openVirtual rSourceSum₀ 1).advance
+private def rSourceSum₁ : State := (setVirtual rSourceOpen₁ 1 (byte 6)).advance
+
+private theorem rSourceRun : ClosedRun memSem residualInput rSourceEntry rSourceSum₁ (returned 6) := by
+  let block := (residualInput.functions[0]'(by decide)).2.2.blocks[0]'(by decide)
+  have begin₀ : residualInput.InstructionStep (language := L) rSourceEntry rSourceOpen₀
+      false (.beginLifetime ⟨0⟩) false :=
+    ⟨openVirtual rSourceEntry 0, ⟨by decide, .inl ⟨rfl, rfl⟩⟩, rfl⟩
+  have begin₁ : residualInput.InstructionStep (language := L) rSourceSum₀ rSourceOpen₁
+      false (.beginLifetime ⟨1⟩) false :=
+    ⟨openVirtual rSourceSum₀ 1, ⟨by decide, .inl ⟨rfl, rfl⟩⟩, rfl⟩
+  have sum₀ : residualInput.InstructionStep (language := L) rSourceOpen₀ rSourceSum₀ false
+      (checkedAdd (virtualByte 0) (literalByte 1) (literalByte 2)) false := by
+    exact ⟨[byte 1, byte 2], rSourceOpen₀, [], byte 3, [], Memory.operationStore rSourceOpen₀ false,
+      setVirtual rSourceOpen₀ 0 (byte 3), rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl,
+      virtualWrite rfl rfl rfl rfl, rfl⟩
+  have sum₁ : residualInput.InstructionStep (language := L) rSourceOpen₁ rSourceSum₁ false
+      (checkedAdd (virtualByte 1) (.copy (virtualByte 0)) (literalByte 3)) false := by
+    exact ⟨[byte 3, byte 3], rSourceOpen₁, [], byte 6, [], Memory.operationStore rSourceOpen₁ false,
+      setVirtual rSourceOpen₁ 1 (byte 6), rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl,
+      virtualWrite rfl rfl rfl rfl, rfl⟩
+  obtain ⟨s₀, u₀⟩ := closedZeroOrVirtualBegin (memory := residualInput) (block := block) (origin := origin)
+    rfl rfl rfl rfl (fun _ missing => by cases missing) begin₀
+  obtain ⟨s₁, u₁⟩ := closedOrdinaryOperation (memory := residualInput) (block := block) (origin := origin)
+    rfl rfl rfl rfl sum₀
+  obtain ⟨s₂, u₂⟩ := closedZeroOrVirtualBegin (memory := residualInput) (block := block) (origin := origin)
+    rfl rfl rfl rfl (fun _ missing => by cases missing) begin₁
+  obtain ⟨s₃, u₃⟩ := closedOrdinaryOperation (memory := residualInput) (block := block) (origin := origin)
+    rfl rfl rfl rfl sum₁
+  exact .next s₀ u₀ (.next s₁ u₁ (.next s₂ u₂ (.next s₃ u₃
+    (.finish (Memory.execution_result_iff.mpr (by with_unfolding_all rfl))))))
+
+theorem residualSourceRun :
+    ProgramSafe memSem residualInput ∧ memSem.observes residualInput (returned 6) := by
+  obtain ⟨path, result⟩ := rSourceRun.steps
+  exact ⟨rSourceRun.safe (fun _ => Memory.execution_initial_iff.mp),
+    ⟨rSourceSum₁, ⟨_, Memory.execution_initial_iff.mpr rfl, path⟩, result⟩⟩
+
 private abbrev trapInput := residualInputWith 255 2 true
 private abbrev trapOutput := residualOutputWith 255 2 true
 private abbrev trapView := trapOutput.regView (language := L)
