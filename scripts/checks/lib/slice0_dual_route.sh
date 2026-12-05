@@ -460,10 +460,7 @@ private def verifyUnchecked (relPath srcPath stageDir targetName backend expecte
   let bytes ← IO.FS.readBinFile srcPath
   let .ok input := Stages.Input.load relPath bytes
     | IO.eprintln s!"verify-unchecked: invalid project path: {relPath}"; return 1
-  let tokens ← match Lex.lex input.source input.fileId with
-    | .ok t => pure t
-    | .error r => IO.eprintln s!"verify-unchecked: lex failed: {r.render}"; return 1
-  let ast ← match Parse.parseForDriver input.eof tokens with
+  let ast ← match Parse.parseForDriver input.stageSource with
     | .ok a => pure a
     | .error r => IO.eprintln s!"verify-unchecked: parse failed: {r.render}"; return 1
   let core ← match Admission.prepareParsed .eligibility ast with
@@ -539,10 +536,7 @@ private def verifyObservation (route relPath srcPath expectDir : String) : IO UI
         IO.eprintln s!"verify-observation: checked compilation failed for {relPath}: {r.render}"
         return 1
     | "unchecked" =>
-      let tokens ← match Lex.lex input.source input.fileId with
-        | .ok t => pure t
-        | .error r => IO.eprintln s!"verify-observation: lex failed for {relPath}: {r.render}"; return 1
-      let ast ← match Parse.parseForDriver input.eof tokens with
+      let ast ← match Parse.parseForDriver input.stageSource with
         | .ok a => pure a
         | .error r => IO.eprintln s!"verify-observation: parse failed for {relPath}: {r.render}"; return 1
       let core ← match Admission.prepareParsed .eligibility ast with

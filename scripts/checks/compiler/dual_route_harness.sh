@@ -131,7 +131,7 @@ if dual_route_emit_batch "$batch_spec" >"$work/emit-batch.stdout" 2>"$work/emit-
     [ "$(grep -c '^CORE-CHECK: ' "$work/emit-batch.stderr")" = 2 ]; then
   ok "emit batch: checked answer, checked two-site CORE-CHECK refusals, and unchecked dual-route inputs"
 else
-  cat "$work/emit-batch.stderr" >&2
+  cat "$work/emit-batch.stdout" "$work/emit-batch.stderr" >&2
   no "emit batch failed or did not produce both CORE-CHECK refusals"
   echo "dual_route_harness: PASS=$pass FAIL=$fail"
   exit 1
