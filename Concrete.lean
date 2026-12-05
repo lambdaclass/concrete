@@ -8,6 +8,7 @@ import Concrete.Backend.Runtime
 import Concrete.Backend.LLVM
 import Concrete.Backend.LCBJob
 import Concrete.Backend.LCB
+import Concrete.Backend.LCBRefusal
 import Concrete.Backend.LCBWordLemmas
 import Concrete.Backend.ValidateEmit
 import Concrete.Premises
@@ -66,6 +67,7 @@ import Concrete.Interfaces.Pipeline
 import Concrete.Origins
 import Concrete.Driver.Project
 import Concrete.Driver.Reference
+import Concrete.Driver.Registry
 import Concrete.Driver.Launcher
 import Concrete.IntegratedCore
 import Concrete.IntegratedCore.Controls

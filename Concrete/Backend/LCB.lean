@@ -5,6 +5,7 @@ import Concrete.Backend.LCBJob
 import Concrete.Backend.EmitLCB
 import Concrete.BIR.Progress
 import Concrete.Refusal
+import Concrete.Backend.LCBRefusal
 import LeanCompilerBackend.Verified.Job
 
 /-!
@@ -217,30 +218,6 @@ abbrev lcbFunctionJob : Source.Function → LeanCompilerBackend.Verified.Functio
 /-- Compatibility alias for existing callers; definitionally equal to `lcbFunctionJob`. -/
 abbrev job (f : Source.Function) : LeanCompilerBackend.Verified.FunctionJob :=
   LCBJob.lcbFunctionJob f
-
-/-- The compiler constructs the job and its plans. A failed structural check signals
-an invariant violation. Valid input can exceed the admission profile or its resource limits. -/
-def jobRefusal : LeanCompilerBackend.Verified.CompileError → Refusal
-  | .admission (.resourceLimit resource measured limit) =>
-    .backendResource "LCB" resource measured limit
-  | .admission (.unsupported feature) => .backendProfile "LCB" feature
-  | .admission (error@(.unsupportedHighMultiplyWidth ..)) =>
-    .backendProfile "LCB" error.message
-  | e => .internal s!"LCB job: {repr e}"
-
-theorem jobRefusal_exitCode (e : LeanCompilerBackend.Verified.CompileError) :
-    (jobRefusal e).exitCode = (Interfaces.StageFailure.invalidLCBJob e).outcome.exitCode := by
-  cases e <;> try rfl
-  rename_i cause
-  cases cause <;> rfl
-
-/-- Map pure `EmitLCB.AssembleError` to provisional `Refusal`. -/
-def assembleRefusal : EmitLCB.AssembleError → Refusal
-  | .compile e => jobRefusal e
-  | .unsupportedReifyBinary op =>
-    .backendProfile "LCB" s!"compatibility reification does not support {op.constructorName}"
-  | .compatValidate e => .internal s!"LCB compatibility module: {e}"
-  | .compatEmit e => .internal s!"LCB compatibility emitter: {e}"
 
 /-- The adapted body as assembly text for `target`, computed in process from the value
 by delegating to `EmitLCB.assembleFunction`. -/

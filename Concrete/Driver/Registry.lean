@@ -1,0 +1,305 @@
+import Concrete.Slice0EndToEnd
+import Concrete.Backend.LCBRefusal
+import Concrete.Parse
+
+/-!
+# The registered Slice 0 pipeline as run by `concrete build`
+
+`production` is the pass bundle the CLI runs. It is written field by field and the kernel
+checks that it is exactly `Slice0EndToEnd.passes`, the bundle `registered_refines`
+quantifies over, and that it satisfies the wiring hypotheses of the stage coverage gate.
+
+`RoutePipeline.run` reports a failure as `Σ R : Type, R`. `run` executes the same stage
+values in the registered chain's order and keeps each failure's type, and `run_erase` shows
+that erasing those types gives the registry's run on every input. `run_refines` transfers
+the source-to-LCB theorem to the driver's own run.
+-/
+
+namespace Concrete.Driver
+
+open Concrete.Interfaces Concrete.Contracts
+open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
+
+/-! ## Production bundle and profile -/
+
+/-- The Slice 0 pass bundle that `concrete build` runs, with no intra-IR passes. -/
+def production (profile : Profile) : Passes slice0 profile where
+  lex := Concrete.Lex.lexStream
+  elaborate := Concrete.IntegratedCore.elaborate slice0
+  checkCore := ConcreteSpec.Admission.checkInput
+  lowerCore := Concrete.Core.LowerMIR.lowerCore
+  lowerUnchecked := Concrete.Core.LowerMIR.lowerUnchecked
+  lowerMemory := Concrete.Memory.Validate.lowerMemory
+  buildSSA := Concrete.Memory.ReferenceSSA.buildSSA
+  buildBIR := Concrete.BIR.Build.build
+  emit := Concrete.Backend.ValidateEmit.emit (language := sliceLanguage slice0)
+
+/-- The production bundle is the bundle of the source-to-LCB theorem. -/
+theorem production_eq (profile : Profile) : production profile = Slice0EndToEnd.passes profile :=
+  rfl
+
+/-- The wiring hypotheses under which the stage coverage gate's edge theorems apply
+(`scripts/checks/compiler/stage_coverage.lean`). The LLVM printer premise is trust, not wiring. -/
+structure Wired {profile : Profile} (passes : Passes slice0 profile) : Prop where
+  lex : passes.lex = Concrete.Lex.lexStream
+  elaborate : passes.elaborate = Concrete.IntegratedCore.elaborate slice0
+  checkCore : passes.checkCore = ConcreteSpec.Admission.checkInput
+  lowerCore : passes.lowerCore = Concrete.Core.LowerMIR.lowerCore
+  lowerUnchecked : passes.lowerUnchecked = Concrete.Core.LowerMIR.lowerUnchecked
+  lowerMemory : passes.lowerMemory = Concrete.Memory.Validate.lowerMemory
+  buildSSA : passes.buildSSA = Concrete.Memory.ReferenceSSA.buildSSA
+  buildBIR : passes.buildBIR = Concrete.BIR.Build.build
+  emit : passes.emit = Concrete.Backend.ValidateEmit.emit (language := sliceLanguage slice0)
+  noPasses : ∀ k, passes.passesAt k = []
+
+theorem production_wired (profile : Profile) : Wired (production profile) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl⟩
+
+/-- An empty pass list satisfies the gate's pass-certification hypothesis at every IR point. -/
+theorem Wired.passesCertified {profile : Profile} {passes : Passes slice0 profile}
+    (wired : Wired passes) (k : IRPoint) :
+    ∀ pass ∈ passes.passesAt k, ∀ input candidate account,
+      AtLang.WF (language := sliceLanguage slice0) input →
+      pass input = some (candidate, account) →
+      ∃ acc, PassPostLang (language := sliceLanguage slice0) input candidate acc := by
+  intro pass member
+  rw [wired.noPasses k] at member
+  cases member
+
+/-- Decided 2026-12-05: the Slice 0 SSA checker budget. -/
+def productionSSAWork : Nat := 64000000
+
+/-- No pre-cutover check limited BIR frame slots. This bound refuses no program the
+pre-cutover CLI accepted; production values await an owner decision (ISS-XXXX). -/
+def productionBIRSlots : Nat := 2 ^ 32
+
+/-- No Slice 0 stage consults the image stack budget. It is the default main-thread
+stack limit on the supported hosts (ISS-XXXX). -/
+def productionImageStackBytes : Nat := 8 * 1024 * 1024
+
+/-- The profile of a `concrete build` for one backend on the native helper's target. -/
+abbrev productionProfile (backend : BackendKind) (target : Backend.LCB.Target) : Profile :=
+  ⟨backend, target, productionBIRSlots, productionImageStackBytes, productionSSAWork⟩
+
+/-! ## Typed run of the registered chain -/
+
+/-- A registered stage's failure with its type retained. -/
+inductive Failure where
+  | lex (refusal : LexRefusal)
+  | parse (refusal : ParseRefusal)
+  | elaborate (refusal : ElabRefusal)
+  | admission (failure : AdmissionFailure)
+  | stage (failure : StageFailure)
+  | pass (failure : Σ R : Type, R)
+
+/-- The registry's report of the same failure. -/
+def Failure.erase : Failure → Σ R : Type, R
+  | .lex refusal => ⟨_, refusal⟩
+  | .parse refusal => ⟨_, refusal⟩
+  | .elaborate refusal => ⟨_, refusal⟩
+  | .admission failure => ⟨_, failure⟩
+  | .stage failure => ⟨_, failure⟩
+  | .pass failure => failure
+
+/-- The registered chain of `Registry.pipeline passes route`, stage by stage. -/
+def run {slice : Slice} {profile : Profile} (passes : Passes slice profile) (route : Route)
+    (input : Source) : Except Failure (BackendOutput profile) := do
+  let r := registry passes
+  let stream ← (r.lexer.run input).mapError .lex
+  let ast ← (r.parser.run stream).mapError .parse
+  let pending ← (r.elaborator.run ast).mapError .elaborate
+  let mir ← match route with
+    | .checked => do
+      let admitted ← (r.admission.run pending).mapError .admission
+      (r.lowerCore.run admitted).mapError .stage
+    | .unchecked => do
+      let prepared ← (r.eligibility.run pending).mapError .stage
+      let core ← (r.typing.run prepared).mapError .stage
+      (r.lowerUnchecked.run core).mapError .stage
+  let mir ← (r.mirPasses.run mir).mapError .pass
+  let memory ← (r.lowerMemory.run mir).mapError .stage
+  let memory ← (r.memoryPasses.run memory).mapError .pass
+  let ssa ← (r.buildSSA.run memory).mapError .stage
+  let ssa ← (r.ssaPasses.run ssa).mapError .pass
+  let bir ← (r.buildBIR.run ssa).mapError .stage
+  let bir ← (r.birPasses.run bir).mapError .pass
+  (r.emit.run bir).mapError .stage
+
+private theorem next_run {A R B C : Type} (stage : Stage A R B) (rest : Pipeline B C) (x : A) :
+    (Pipeline.next stage rest).run x =
+      ((stage.run x).mapError fun failure => (⟨R, failure⟩ : Σ R : Type, R)).bind
+        fun y => rest.run y := by
+  change (match stage.run x with
+    | .error failure => Except.error (⟨_, failure⟩ : Σ R : Type, R)
+    | .ok middle => rest.run middle) = _
+  cases stage.run x <;> rfl
+
+private theorem mapError_bind {ε ε' α β : Type _} (x : Except ε α) (f : α → Except ε β)
+    (g : ε → ε') : (x.bind f).mapError g = (x.mapError g).bind fun a => (f a).mapError g := by
+  cases x <;> rfl
+
+private theorem mapError_mapError {ε ε' ε'' α : Type _} (x : Except ε α) (f : ε → ε')
+    (g : ε' → ε'') : (x.mapError f).mapError g = x.mapError (g ∘ f) := by
+  cases x <;> rfl
+
+private theorem mapError_id' {ε α : Type _} (x : Except ε α) : x.mapError (fun e => e) = x := by
+  cases x <;> rfl
+
+private theorem append_run {A B C : Type} (left : Pipeline A B) (right : Pipeline B C) (x : A) :
+    (pipelineAppend left right).run x = (left.run x).bind fun y => right.run y :=
+  pipelineAppend_run left right x
+
+private theorem bind_done {B : Type} (x : Except (Σ R : Type, R) B) :
+    (x.bind fun y => (Pipeline.done : Pipeline B B).run y) = x := by
+  cases x <;> rfl
+
+private theorem bind_eq {ε α β : Type _} (x : Except ε α) (f : α → Except ε β) :
+    (x >>= f) = x.bind f := rfl
+
+/-- Erasing the retained failure types gives exactly the registered pipeline's run. -/
+theorem run_erase {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (route : Route) (input : Source) :
+    (run passes route input).mapError Failure.erase = (Registry.pipeline passes route).run input := by
+  have chain : (Registry.pipeline passes route).run input =
+      (Pipeline.next (registry passes).lexer <| .next (registry passes).parser <| .next (registry passes).elaborator <|
+        pipelineAppend (match route with
+          | .checked => Pipeline.next (registry passes).admission.toStage (.next (registry passes).lowerCore .done)
+          | .unchecked => Pipeline.next (registry passes).eligibility (.next (registry passes).typing (.next (registry passes).lowerUnchecked .done)))
+        (pipelineAppend (registry passes).mirPasses <| .next (registry passes).lowerMemory <| pipelineAppend (registry passes).memoryPasses <|
+          .next (registry passes).buildSSA <| pipelineAppend (registry passes).ssaPasses <| .next (registry passes).buildBIR <|
+          pipelineAppend (registry passes).birPasses <| .next (registry passes).emit .done)).run input := by
+    cases route <;> rfl
+  rw [chain]
+  cases route <;>
+    simp only [run, bind_eq, append_run, next_run, mapError_bind, mapError_mapError,
+      Function.comp_def, Failure.erase, mapError_id', pipelineAppend, bind_done] <;> rfl
+
+/-- The driver's run on the production bundle at an LCB profile is covered by the
+source-to-LCB theorem: its output is the output of `Slice0EndToEnd.registered_refines`. -/
+theorem run_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (route : Route) {input : Source}
+    {output : LCBInput (Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork)}
+    (ran : run (production (Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork)) route input =
+      .ok output) :
+    ∃ stream ast tree program,
+      (registry (production (Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork))).lexer.run
+        input = .ok stream ∧
+      Lexes input stream ∧
+      (registry (production (Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork))).parser.run
+        stream = .ok ast ∧
+      ParsesWith (sliceParser slice0) stream.parserView ast ∧
+      cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Concrete.Elab.surfaceProgram tree = some program ∧
+      Slice0EndToEnd.SourceLCBRefines input.project program output := by
+  have erased := run_erase (production (Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork))
+    route input
+  rw [ran] at erased
+  exact Slice0EndToEnd.registered_refines route erased.symm
+
+/-! ## Refusals -/
+
+def _root_.Concrete.Interfaces.BackendKind.displayName : BackendKind → String
+  | .llvm => "LLVM"
+  | .lcb => "LCB"
+
+/-- The CLI name of a registered resource bound. -/
+def resourceName (rule : ConcreteSpec.Core.RuleId) : String :=
+  if rule = ⟨``Profile.maxSSAWork, 1⟩ then "SSA work"
+  else if rule = ⟨``BIR.frameSlots, 1⟩ then "BIR slots"
+  else if rule = ⟨``LCBInput.trapCapacity, 1⟩ then "trap sites"
+  else toString rule.name
+
+/-- The CLI refusal for a post-elaboration stage failure on `backend`. -/
+def _root_.Concrete.Interfaces.StageFailure.toRefusal (backend : BackendKind) :
+    StageFailure → Refusal
+  | .admission (.refused cause) => .source cause
+  | .admission (.missingLocation reason) => .missingLocation reason
+  | .admission (.fragment _) => .internal "admission input outside the slice fragment"
+  | .admission .unmappedEvidence => .internal "admission evidence without a source location"
+  | .resource bound =>
+    .backendResource backend.displayName (resourceName bound.rule) bound.measured bound.limit
+  | .unsupportedProfile rule => .backendProfile backend.displayName s!"unsupported profile ({rule.name})"
+  | .unsupportedFeature _ cause =>
+    .backendProfile backend.displayName s!"unsupported feature ({cause.rule.val.name})"
+  | .lcbLinkingUnavailable =>
+    .backendProfile backend.displayName "the program needs calls across LCB jobs"
+  | .invalidInput rule => .internal s!"stage input violates {rule.name}"
+  | .validationFailed rule _ => .internal s!"stage validation failed: {rule.name}"
+  | .invalidLCBJob reason => Backend.LCB.jobRefusal reason
+
+/-- Every stage failure keeps its exit class at the CLI. -/
+theorem _root_.Concrete.Interfaces.StageFailure.toRefusal_exitCode (backend : BackendKind)
+    (failure : StageFailure) : (failure.toRefusal backend).exitCode = failure.outcome.exitCode := by
+  cases failure with
+  | admission failure =>
+    cases failure with
+    | refused cause => exact admissionRefused_exitCode cause
+    | missingLocation reason => exact admissionMissingLocation_exitCode reason
+    | fragment _ => rfl
+    | unmappedEvidence => rfl
+  | invalidLCBJob reason => exact Backend.LCB.jobRefusal_exitCode reason
+  | _ => rfl
+
+/-- The CLI refusal for a failure of the registered chain on `backend`. -/
+def Failure.toRefusal (backend : BackendKind) : Failure → Refusal
+  | .lex refusal => Parse.ofLexRefusal refusal
+  | .parse refusal => Refusal.ofParseRefusal refusal
+  | .elaborate (.source cause) => .source cause
+  | .elaborate (.unsupportedSlice _) => .internal "the elaborator does not support the slice"
+  | .elaborate (.invalidTree _) => .internal "the parse tree is outside the elaboration domain"
+  | .elaborate (.unexpectedExtension _) => .internal "the entry file has an unexpected extension"
+  | .elaborate (.sliceMismatch _ _) => .internal "the parse tree belongs to another slice"
+  | .admission failure => (StageFailure.admission failure).toRefusal backend
+  | .stage failure => failure.toRefusal backend
+  | .pass _ => .internal "an intra-IR pass failed"
+
+/-- The registered checked-route output that `concrete build` writes for `backend`. -/
+def build (backend : BackendKind) (target : Backend.LCB.Target) (input : Source) :
+    Except Refusal (BackendOutput (productionProfile backend target)) :=
+  (run (production (productionProfile backend target)) .checked input).mapError
+    (Failure.toRefusal backend)
+
+/-- A successful LCB build is the output of a successful registered run. -/
+theorem build_lcb_ran {target : Backend.LCB.Target} {input : Source}
+    {output : LCBInput (productionProfile .lcb target)}
+    (built : build .lcb target input = .ok output) :
+    run (production (productionProfile .lcb target)) .checked input = .ok output := by
+  unfold build at built
+  cases ran : run (production (productionProfile .lcb target)) .checked input with
+  | error _ => rw [ran] at built; cases built
+  | ok value => rw [ran] at built; cases built; rfl
+
+/-! ## Controls -/
+
+/-- A bundle differing from production in one pass. -/
+private def oneDifferent (profile : Profile) : Passes slice0 profile :=
+  { production profile with lowerMemory := fun _ => .error (.invalidInput ⟨`control, 1⟩) }
+
+
+/-- Restoring the changed field restores the check, so the control isolates that field. -/
+example (profile : Profile) :
+    { oneDifferent profile with lowerMemory := Concrete.Memory.Validate.lowerMemory } =
+      Slice0EndToEnd.passes profile := rfl
+
+/-- error: Type mismatch
+  rfl
+has type
+  ?m.3 = ?m.3
+but is expected to have type
+  oneDifferent profile = Slice0EndToEnd.passes profile -/
+#guard_msgs in
+example (profile : Profile) : oneDifferent profile = Slice0EndToEnd.passes profile := rfl
+
+/-- error: Application type mismatch: The argument
+  rfl
+has type
+  ?m.15 = ?m.15
+but is expected to have type
+  (oneDifferent profile).lowerMemory = Memory.Validate.lowerMemory
+in the application
+  Wired.mk rfl rfl rfl rfl rfl rfl -/
+#guard_msgs in
+example (profile : Profile) : Wired (oneDifferent profile) :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl⟩
+
+end Concrete.Driver
