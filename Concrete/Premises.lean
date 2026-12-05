@@ -479,7 +479,7 @@ private def Premise.imageUse (p : Premise) : Option String := do
   let key ← external.find? (fun key => (image key).premise.id == p.id)
   return match (image key).use with
   | .notNeededForCheckedImage => "not needed for the checked final-image claim"
-  | .dischargedByStackProof theoremName =>
+  | .dischargedByStackProof _ theoremName =>
     s!"discharged for proved-stack receipts by {theoremName}"
   | .residual => "open on image-validated receipts"
 

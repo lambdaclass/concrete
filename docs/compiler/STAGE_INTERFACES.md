@@ -533,7 +533,7 @@ intermediate Memory program
 | `P_loader` | environment | Concrete.ImageTheorem.ImagePremises.loader | loading the exact image for an admitted launch with adequate stack preserves behavior | R-0505 | open on image-validated receipts |
 | `P_rt` | implementation | Concrete.ImageTheorem.ImagePremises.runtimeSafety; Concrete.ImageTheorem.ImagePremises.runtime | the runtime entry preserves behavior for finite prefixes and maximal runs | R-0621 | not needed for the checked final-image claim |
 | `P_trap_site` | implementation | Concrete.ImageTheorem.ImagePremises.trapRenderingSafety; Concrete.ImageTheorem.ImagePremises.trapRendering | the runtime renders the specified trap and stderr observation | R-0621 | not needed for the checked final-image claim |
-| `P_image_stack` | environment | Concrete.ImageTheorem.LaunchReady | every admitted launch of the exact image has adequate stack for its target profile | R-0505 | discharged for proved-stack receipts by Concrete.Certificate.ImageClaim.checkedStackAdequate |
+| `P_image_stack` | environment | Concrete.ImageTheorem.ImageStackAdequate; Concrete.ImageTheorem.LaunchReady | each admitted launch of the exact image has adequate stack at its target profile's byte bound; driver-attested receipts assume it per launch environment (LaunchReady), and the proved-stack replay establishes it for all admitted launches | R-0505 | discharged for proved-stack receipts by Concrete.Certificate.ImageClaim.checkedStackAdequate |
 | `P_launch` | environment | Concrete.ImageTheorem.LaunchReady | the OS admits the launch of the exact image | Continuing environment premise | open on image-validated receipts |
 | `P_live` | environment | Concrete.ImageTheorem.RunReady; Concrete.ImageTheorem.ImagePremises.liveness | the OS schedules the launch and a safe nondiverging execution reaches an observation | Continuing environment premise | open on image-validated receipts |
 | `P_stderr_exit` | environment | Concrete.ImageTheorem.RunReady | stderr writes and exit can make progress | Continuing environment premise | open on image-validated receipts |
@@ -556,10 +556,18 @@ exact executable. That direct proof makes LLVM well-formedness and refinement,
 object-pair refinement, and the other intermediate contracts marked in the table
 unnecessary for the checked final-image claim. In particular, the separate
 decoding contract also includes decoded-to-process refinement and liveness.
-The proved-stack replay additionally establishes stack adequacy for every
-admitted launch of the exact executable. The trusted-base gate checks the
-catalog's cited theorem against that proposition and its exact replay
-hypothesis. Residual entries stay open on both kinds of image-validated receipt.
+The proved-stack replay additionally establishes the catalog proposition of
+`P_image_stack`, `ImageTheorem.ImageStackAdequate`: stack adequacy on each
+admitted launch of the exact executable. Driver-attested receipts assume the
+same condition per launch environment, as the stack conjunct of `LaunchReady`.
+The trusted-base gate checks the catalog's cited theorem against the catalog's
+proposition under the exact replay hypothesis. Residual entries stay open on
+both kinds of image-validated receipt. `P_loader` stays open although the
+checked claim, stated over the reference's `platform.process`, bypasses the
+`loaded` view: no target registers a reference yet (R-0505), so nothing relates
+that process model to how the OS maps the exact image. The fidelity of
+`platform.process` to real execution is not yet a catalog premise (`P_isa`
+covers only the machine model). It becomes one when R-0505 registers a reference.
 
 The LLVM image handoff and certificate bind both rendered modules, both pinned
 object compilation invocations, and the ordered linker operands. The frozen

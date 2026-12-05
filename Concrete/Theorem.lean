@@ -502,6 +502,14 @@ def LaunchReady {Env : Type} {profile : Profile} {platform : TargetReference Env
     (image : ByteArray) (env : Env) : Prop :=
   n.stackAdequate image env profile.maxImageStackBytes ∧ n.launchAdmitted image env
 
+/-- The proposition of catalog premise `P_image_stack`: each launch environment the OS admits
+for the exact image has adequate stack at the profile's byte bound. Driver-attested receipts
+assume the stack conjunct of `LaunchReady` per launch environment; the proved-stack replay
+establishes this proposition for all admitted launches at once. -/
+def ImageStackAdequate {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (image : ByteArray) : Prop :=
+  ∀ env, n.launchAdmitted image env → n.stackAdequate image env profile.maxImageStackBytes
+
 /-- Maximal execution also requires OS liveness and progress through stderr writes and exit. -/
 def RunReady {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     (image : ByteArray) (env : Env) : Prop :=
