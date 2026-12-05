@@ -7,24 +7,15 @@ open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
 open SSARenamingCheck
 
-private theorem buildSSAImage_of_result {slice : Slice} {profile : Profile}
-    {memory : EarlyMem slice profile} {result : Except StageFailure (Register.EarlySSA slice profile)}
-    (ran : buildSSA memory = result) (ordinary : result ≠ .error promotionRefusal) :
-    buildSSAImage memory = result := by
-  unfold buildSSA at ran
-  split at ran
-  · exact ran
-  · exact (ordinary ran.symm).elim
-
 /-- The lowerer determines the payload of any accepted producer run. This lets
 a closed acceptance check use the Boolean verdict while payload observations
 reduce only the lowerer. -/
-theorem buildSSAImage_eq_candidate {slice : Slice} {profile : Profile}
+theorem buildSSA_eq_candidate {slice : Slice} {profile : Profile}
     {memory : EarlyMem slice profile} {functions}
     (lowered : Register.lowerFunctions memory.storage memory.functions = .ok functions)
-    (accepted : (buildSSAImage memory).isOk = true) :
-    buildSSAImage memory = .ok (Register.candidate memory functions) := by
-  unfold buildSSAImage at accepted ⊢
+    (accepted : (buildSSA memory).isOk = true) :
+    buildSSA memory = .ok (Register.candidate memory functions) := by
+  unfold buildSSA at accepted ⊢
   cases policy : preflightResidualChecks memory with
   | error => simp [policy, bind, Except.bind, Except.isOk, Except.toBool] at accepted
   | ok =>
@@ -55,24 +46,12 @@ theorem except_eq_ok_get {ε α : Type} (run : Except ε α)
   | error => cases accepted
   | ok => rfl
 
-theorem buildSSA_eq_candidate {slice : Slice} {profile : Profile}
-    {memory : EarlyMem slice profile} {functions}
-    (lowered : Register.lowerFunctions memory.storage memory.functions = .ok functions)
-    (accepted : (buildSSA memory).isOk = true) :
-    buildSSA memory = .ok (Register.candidate memory functions) := by
-  unfold buildSSA at accepted ⊢
-  split at accepted
-  · rename_i copy
-    rw [ite_eq_left copy]
-    exact buildSSAImage_eq_candidate lowered accepted
-  · cases accepted
-
 /-- Successful production carries the result of the program renaming checker. -/
-private theorem buildSSAImage_result {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
-    {ssa : Register.EarlySSA slice profile} (built : buildSSAImage memory = .ok ssa) :
+private theorem buildSSA_result {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
+    {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :
     ssa.WF (language := EarlyLang slice) ∧
       Nonempty (CheckedRenaming memory ssa (producerWitness memory)) := by
-  unfold buildSSAImage at built
+  unfold buildSSA at built
   cases pre : preflightResidualChecks memory with
   | error => simp [pre, bind, Except.bind] at built
   | ok =>
@@ -98,15 +77,10 @@ private theorem buildSSAImage_result {slice : Slice} {profile : Profile} {memory
             subst ssa
             exact ⟨(Concrete.SSA.checkHandoff_iff _).mp formed, ⟨result.1⟩⟩
 
-theorem buildSSAImage_renaming {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
-    {ssa : Register.EarlySSA slice profile} (built : buildSSAImage memory = .ok ssa) :
-    Nonempty (CheckedRenaming memory ssa (producerWitness memory)) :=
-  (buildSSAImage_result built).2
-
 theorem buildSSA_renaming {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :
     Nonempty (CheckedRenaming memory ssa (producerWitness memory)) :=
-  buildSSAImage_renaming (buildSSAImage_of_result built (by intro impossible; cases impossible))
+  (buildSSA_result built).2
 
 theorem buildSSA_instruction {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa)
@@ -125,6 +99,6 @@ theorem buildSSA_static {slice : Slice} {profile : Profile} {memory : EarlyMem s
 theorem buildSSA_wf {slice : Slice} {profile : Profile} {memory : EarlyMem slice profile}
     {ssa : Register.EarlySSA slice profile} (built : buildSSA memory = .ok ssa) :
     ssa.WF (language := EarlyLang slice) :=
-  (buildSSAImage_result (buildSSAImage_of_result built (by intro impossible; cases impossible))).1
+  (buildSSA_result built).1
 
 end Concrete.Memory.ReferenceSSA

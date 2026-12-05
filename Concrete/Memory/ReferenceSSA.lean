@@ -22,8 +22,9 @@ def preflightLifetimes {slice : Slice} {profile : Profile}
 def staticRefusal : StageFailure :=
   .validationFailed ⟨``SSAStaticCheck.checkStatic, 1⟩ .program
 
-/-- Construct and validate the SSA image of a promotion input. -/
-def buildSSAImage {slice : Slice} {profile : Profile}
+/-- Construct and validate the SSA image. The registered Memory handoff
+already establishes Copy-only promotion. -/
+def buildSSA {slice : Slice} {profile : Profile}
     (memory : EarlyMem slice profile) : Except StageFailure (Register.EarlySSA slice profile) := do
   preflightResidualChecks memory
   preflightLifetimes memory
@@ -35,16 +36,6 @@ def buildSSAImage {slice : Slice} {profile : Profile}
   let _ ← (SSARenamingCheck.checkProducerRenaming memory ssa).mapError
     (fun failure => failure.toStageFailure profile)
   return ssa
-
-def promotionRefusal : StageFailure :=
-  .validationFailed ⟨``Memory.VirtualRootsCopy, 1⟩ .program
-
-/-- Admit Copy-only promotion before constructing the validated SSA image. -/
-def buildSSA {slice : Slice} {profile : Profile}
-    (memory : EarlyMem slice profile) : Except StageFailure (Register.EarlySSA slice profile) :=
-  if Concrete.Memory.checkVirtualRootsCopy (language := EarlyLang slice) memory then
-    buildSSAImage memory
-  else .error promotionRefusal
 
 #guard_msgs (drop info) in #print axioms residualCheckRefusal.eq_1
 #guard_msgs (drop info) in #print axioms lifetimeRefusal.eq_1

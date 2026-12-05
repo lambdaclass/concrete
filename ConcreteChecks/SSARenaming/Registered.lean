@@ -807,10 +807,10 @@ private def dormantLinearInput : Mem :=
     layouts := [(mainFn, [])]
     storage := [(mainFn, [(⟨0⟩, .virtual)])] }
 
-/-- The dormant root is rejected by Copy-only promotion admission. -/
+/-- The dormant root fails the Copy-only condition of the registered input invariant. -/
 theorem registeredDormantLinearRefusal :
-    edge.run dormantLinearInput = .error promotionRefusal ∧
-    (buildSSAImage dormantLinearInput).isOk = true :=
+    Concrete.Memory.checkVirtualRootsCopy (language := L) dormantLinearInput = false ∧
+    (edge.run dormantLinearInput).isOk = true :=
   ⟨by kernel_rfl, by kernel_rfl⟩
 
 private def revisitFrom : MemoryPlace EarlyTy emptyTy := ⟨⟨⟨0⟩, []⟩, .virtual⟩
@@ -844,11 +844,11 @@ private theorem dormantRevisitLowered :
 
 private def dormantRevisitOutput : Output := loweredFixtureOutput dormantRevisitInput dormantRevisitLowered
 
-theorem dormantRevisitRefused : edge.run dormantRevisitInput = .error promotionRefusal := by
+theorem dormantRevisitRefused : Concrete.Memory.checkVirtualRootsCopy (language := L) dormantRevisitInput = false := by
   with_unfolding_all rfl
 
-private theorem dormantRevisitBuilt : buildSSAImage dormantRevisitInput = .ok dormantRevisitOutput :=
-  buildSSAImage_eq_candidate (except_eq_ok_get _ dormantRevisitLowered) (by decide +kernel)
+private theorem dormantRevisitBuilt : edge.run dormantRevisitInput = .ok dormantRevisitOutput :=
+  buildSSA_eq_candidate (except_eq_ok_get _ dormantRevisitLowered) (by decide +kernel)
 
 private def revisitRegister : SSAValue EarlyTy emptyTy := ⟨2⟩
 
@@ -1149,7 +1149,7 @@ private theorem dormantRevisitFormerAdmission :
     (Memory.checkPromotionPlaces_iff ..).mp (by decide +kernel)⟩
 
 /-- The Memory program can execute the constructor again after moving its
-first result. The producer image under the former admission domain
+first result. The producer image for this out-of-domain input
 reaches the same loop head with the constructor's register still occupied. -/
 theorem loop_definition_occupied_reachable :
     dormantRevisitInput.ViewWF (language := L) ∧
@@ -1157,8 +1157,8 @@ theorem loop_definition_occupied_reachable :
     dormantRevisitInput.VirtualParamsWF ∧
     dormantRevisitInput.DefinitelyBound (language := L) ∧
     dormantRevisitInput.PromotionPlacesWF L ∧
-    edge.run dormantRevisitInput = .error promotionRefusal ∧
-    buildSSAImage dormantRevisitInput = .ok dormantRevisitOutput ∧
+    Concrete.Memory.checkVirtualRootsCopy (language := L) dormantRevisitInput = false ∧
+    edge.run dormantRevisitInput = .ok dormantRevisitOutput ∧
     Nonempty (Concrete.Memory.SSARenamingCheck.CheckedRenaming dormantRevisitInput dormantRevisitOutput
       (Concrete.Memory.SSARenamingCheck.producerWitness dormantRevisitInput)) ∧
     ∃ p q pNext : MemoryRegisters L profile,
@@ -1172,7 +1172,7 @@ theorem loop_definition_occupied_reachable :
       revisitSourceStep p pNext ∧
       revisitView.hostedResult q = none ∧
       ∀ qNext, ¬ revisitTargetStep q qNext := by
-  obtain ⟨checked⟩ := buildSSAImage_renaming dormantRevisitBuilt
+  obtain ⟨checked⟩ := buildSSA_renaming dormantRevisitBuilt
   obtain ⟨p, pNext, sourcePath, sourceFrame, sourceBlock, sourcePC, owner, vacant, sourceStep⟩ :=
     revisitSource
   obtain ⟨q, targetPath, targetFrame, targetBlock, targetPC, occupied, noResult, blocked⟩ :=

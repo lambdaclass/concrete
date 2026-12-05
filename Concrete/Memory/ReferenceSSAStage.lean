@@ -25,41 +25,37 @@ theorem buildSSA_validated {slice : Slice} {profile : Profile}
   · intro memory failure _ ran
     change passes.buildSSA memory = .error failure at ran
     rw [hProducer] at ran
-    unfold buildSSA at ran
+    unfold buildSSA preflightResidualChecks preflightLifetimes at ran
     split at ran
-    · unfold buildSSAImage preflightResidualChecks preflightLifetimes at ran
-      split at ran
-      · split at ran
-        · cases lowered : Register.lowerFunctions memory.storage memory.functions with
-          | error rule =>
-            simp [lowered, Except.mapError, bind, Except.bind] at ran
-            cases ran
-            exact Or.inr (Or.inl ⟨_, _, rfl⟩)
-          | ok functions =>
-            simp only [lowered, Except.mapError, bind, Except.bind] at ran
-            split at ran
-            · cases checked : SSARenamingCheck.checkProducerRenaming memory
-                  (Register.candidate memory functions) with
-              | ok result => simp [checked, pure, Except.pure] at ran
-              | error reason =>
-                simp [checked] at ran
-                cases ran
-                unfold SSARenamingCheck.CheckFailure.toStageFailure
-                split
-                · exact Or.inl (buildSSA_resource profile)
-                · exact Or.inr (Or.inl ⟨_, _, rfl⟩)
-            · cases (show Except.error (.validationFailed ⟨``SSA.WF, 1⟩ .program) =
-                    Except.error failure from ran)
-              exact Or.inr (Or.inl ⟨_, _, rfl⟩)
-        · simp [bind, Except.bind] at ran
+    · split at ran
+      · cases lowered : Register.lowerFunctions memory.storage memory.functions with
+        | error rule =>
+          simp [lowered, Except.mapError, bind, Except.bind] at ran
           cases ran
           exact Or.inr (Or.inl ⟨_, _, rfl⟩)
-      · rename_i unsupported
-        simp [bind, Except.bind] at ran
+        | ok functions =>
+          simp only [lowered, Except.mapError, bind, Except.bind] at ran
+          split at ran
+          · cases checked : SSARenamingCheck.checkProducerRenaming memory
+                (Register.candidate memory functions) with
+            | ok result => simp [checked, pure, Except.pure] at ran
+            | error reason =>
+              simp [checked] at ran
+              cases ran
+              unfold SSARenamingCheck.CheckFailure.toStageFailure
+              split
+              · exact Or.inl (buildSSA_resource profile)
+              · exact Or.inr (Or.inl ⟨_, _, rfl⟩)
+          · cases (show Except.error (.validationFailed ⟨``SSA.WF, 1⟩ .program) =
+                  Except.error failure from ran)
+            exact Or.inr (Or.inl ⟨_, _, rfl⟩)
+      · simp [bind, Except.bind] at ran
         cases ran
-        exact Or.inr (Or.inr ⟨rfl, Bool.not_eq_true _ |>.mp unsupported⟩)
-    · cases ran
-      exact Or.inr (Or.inl ⟨_, _, rfl⟩)
+        exact Or.inr (Or.inl ⟨_, _, rfl⟩)
+    · rename_i unsupported
+      simp [bind, Except.bind] at ran
+      cases ran
+      exact Or.inr (Or.inr ⟨rfl, Bool.not_eq_true _ |>.mp unsupported⟩)
 
 /-- The runtime resource obligation for composing the MIR and SSA refinements. -/
 def NoMemoryResourceExhaustion {slice : Slice} {profile : Profile}
