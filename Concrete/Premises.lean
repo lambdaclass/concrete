@@ -1,12 +1,7 @@
 /-
-The slice-0 trusted base (PROVISIONAL): the open premises and the headline theorems whose axiom
-closure the trusted-base golden records (Concrete/README.md gate 9).
-
-This is the premise REGISTRY, the one list of the open premises: each entry has its trust class,
-what retires it, and its statement. The frontend and lowering contracts below are Lean
-propositions, as are the native contracts. See Concrete/README.md for their design. `scripts/checks/compiler/slice0_trusted_base.sh` prints
-this registry and the axioms of `theorems` and compares them with `tests/golden/slice0_trusted_base.txt`,
-so a premise added, removed or reworded fails until the golden is updated with it.
+Slice 0's named trust boundaries and headline theorems. The native facts command
+uses this registry. The trusted-base gate checks the documentation projection,
+registry stage coverage and theorem axiom closure.
 -/
 import Lean.Meta.Basic
 import Lean.PrettyPrinter
@@ -17,6 +12,12 @@ import Concrete.Backend.LLVM
 import Concrete.Lex
 import Concrete.Stages
 import Concrete.Theorem
+import Concrete.Frontend.Validate
+import Concrete.IntegratedCore
+import Concrete.Memory.Refinement
+import Concrete.Memory.Validate
+import Concrete.BIR.Build
+import Concrete.Backend.ValidateEmit
 import Concrete.SourceCoreRefinement
 
 namespace Concrete
@@ -28,7 +29,7 @@ theorem Backend.LLVM.Width.ofCore_bits (t : ConcreteSpec.Core.IntTy) :
     (Backend.LLVM.Width.ofCore t).bits = t.bits := by
   cases t <;> rfl
 
-/-- The retired Slice 0 parser obligation (`P_parse`), proved directly from the
+/-- The Slice 0 parser obligation, proved directly from the
 certified `sliceParser slice0` and frozen `Elab.surfaceProgram` cutover
 (`Parse.parseStream_derives`). -/
 theorem FrontendPremises.parse_discharged
@@ -39,118 +40,130 @@ theorem FrontendPremises.parse_discharged
     ConcreteSpec.Surface0.Derives (Parse.surfaceTokens stream) ast :=
   Parse.parseStream_derives hslice hok
 
-namespace Native
-open BIR Backend
-
-structure BackendModel where
-  Artifact : Type
-  emit : BIR.Program → Except Refusal Artifact
-  means : Artifact → BodyResult → Prop
-
-def llvm (meaning : String → BodyResult → Prop) : BackendModel :=
-  ⟨String, fun p => .ok (LLVM.module p), meaning⟩
-
-def lcb : BackendModel :=
-  ⟨LeanCompilerBackend.Verified.Source.Function × SiteTable, LCB.emit,
-    fun (f, _) result => LCB.bodyResult f result⟩
-
-def EmitCorrect (backend : BackendModel) : Prop :=
-  ∀ p artifact result, BIR.WF p → backend.emit p = .ok artifact → backend.means artifact result →
-    result.behaviour p.sites = BIR.behaviour p
-
-theorem lcb_emit_correct : EmitCorrect lcb := by
-  intro p artifact result hwf hem hr
-  obtain ⟨f, sites⟩ := artifact
-  have he : LCB.emit p = .ok (f, sites) := hem
-  obtain ⟨_, rfl⟩ := LCB.Proof.emit_ok he
-  exact LCB.Proof.emit_correct hwf he result hr
-
-/-- The LLVM premise is about the exact text emitted, including the runtime and its site table. -/
-structure LLVMPremises (meaning : String → BodyResult → Prop) : Prop where
-  print : EmitCorrect (llvm meaning)
-
-/-- One pinned build and execution environment. Its launch identity ties body execution to the
-observation and the bytes on descriptor 2 from that same launch. -/
-structure World (backend : BackendModel) where
-  Image : Type
-  Launch : Type
-  built : backend.Artifact → Image → Prop
-  launches : Image → Launch → Prop
-  admitted : Launch → Prop
-  bodyRuns : Launch → BodyResult → Prop
-  observes : Launch → Behaviour → String → Prop
-
-structure Premises (backend : BackendModel) (world : World backend) (maxSlots : Nat) : Prop where
-  toolchain : ∀ p artifact image launch result, BIR.WF p → backend.emit p = .ok artifact →
-    world.built artifact image → world.launches image launch → world.bodyRuns launch result →
-    backend.means artifact result
-  runtime : ∀ p artifact image launch output stderr, BIR.WF p → backend.emit p = .ok artifact →
-    world.built artifact image → world.launches image launch → world.observes launch output stderr →
-    output ≠ .killed → ∃ result, world.bodyRuns launch result ∧ output = result.behaviour p.sites
-  trapSite : ∀ p artifact image launch output stderr i entry, BIR.WF p →
-    backend.emit p = .ok artifact → world.built artifact image → world.launches image launch →
-    world.admitted launch → world.observes launch output stderr →
-    world.bodyRuns launch (.returns (BitVec.ofNat 32 (256 + i))) → p.sites[i]? = some entry →
-    stderr = Runtime.trapLine entry ++ "\n"
-  launch : ∀ p artifact image launch output stderr, BIR.WF p → p.frameSlots ≤ maxSlots →
-    backend.emit p = .ok artifact → world.built artifact image → world.launches image launch →
-    world.admitted launch → world.observes launch output stderr → output ≠ .killed
-  live : ∀ p artifact image, BIR.WF p → p.frameSlots ≤ maxSlots → backend.emit p = .ok artifact →
-    world.built artifact image →
-    ∃ launch output stderr, world.launches image launch ∧ world.admitted launch ∧
-      world.observes launch output stderr
-
-theorem observed_behaviour {backend : BackendModel} {world : World backend} {maxSlots : Nat}
-    (premises : Premises backend world maxSlots) (emitCorrect : EmitCorrect backend)
-    {p : BIR.Program} {artifact : backend.Artifact} {image : world.Image} {launch : world.Launch}
-    {output : Behaviour} {stderr : String} (hwf : BIR.WF p) (hframe : p.frameSlots ≤ maxSlots)
-    (hemit : backend.emit p = .ok artifact) (hbuilt : world.built artifact image)
-    (hlaunch : world.launches image launch) (hadmitted : world.admitted launch)
-    (hobs : world.observes launch output stderr) : output = BIR.behaviour p := by
-  have alive := premises.launch p artifact image launch output stderr hwf hframe hemit hbuilt
-    hlaunch hadmitted hobs
-  obtain ⟨result, hbody, rfl⟩ :=
-    premises.runtime p artifact image launch output stderr hwf hemit hbuilt hlaunch hobs alive
-  exact emitCorrect p artifact result hwf hemit
-    (premises.toolchain p artifact image launch result hwf hemit hbuilt hlaunch hbody)
-
-end Native
-
 end Concrete
 
 namespace Concrete.Premises
 
-inductive Trust where
-  | implementation | toolchain | environment
-  deriving Repr, DecidableEq
+open ImageTheorem Interfaces ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
-def Trust.name : Trust → String
-  | .implementation => "implementation"
-  | .toolchain => "toolchain"
-  | .environment => "environment"
+/-- Source safety and hosted refinement from the registered parse tree through
+the exact successful elaboration, eligibility and typing outputs. -/
+abbrev P_source_core {profile : Concrete.Interfaces.Profile} (passes : Passes slice0 profile) : Prop :=
+  ∀ {ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start)}
+    {pending : AdmissionInput (sliceLanguage slice0)} {prepared core : Concrete.Slice0Core},
+    passes.elaborate = Concrete.IntegratedCore.elaborate slice0 →
+    Parsed.ElaborationDomain slice0 ast →
+    (registry passes).elaborator.run ast = .ok pending →
+    (registry passes).eligibility.run pending = .ok prepared →
+    (registry passes).typing.run prepared = .ok core →
+    ∃ tree program,
+      cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Concrete.Elab.surfaceProgram tree = some program ∧
+      Concrete.PreparedSlice0Refines ast.source.project program core
 
-structure Premise where
-  id : String
-  trust : Trust
-  retiredBy : String
-  statement : String
+example {profile : Concrete.Interfaces.Profile} (passes : Passes slice0 profile) :
+    P_source_core passes :=
+  Concrete.registeredSlice0Parsed_refines passes
 
-/-- The open premises for slice 0, in the README's order. -/
-def all : List Premise := [
-  ⟨"P_print", .implementation, "an LLVM-IR semantics; not planned for slice 0",
-    "the printed LLVM text of a WF BIR means at most the BIR behaviour, encoded"⟩,
-  ⟨"P_toolchain[llvm]", .toolchain, "not planned",
-    "every result the linked LLVM body produces is one its text means"⟩,
-  ⟨"P_toolchain[lcb]", .toolchain, "LCB's own proofs (C01–C03 and beyond)",
-    "every result the linked LCB body produces is one its function means (LCB's named trust boundaries)"⟩,
-  ⟨"P_rt", .implementation, "a proof of the decoding entry against a libc model; not planned for slice 0",
-    "every launch of an image built from a WF BIR that is not killed has the behaviour of some result its body produces (decode w for a returned word w, diverges for divergence)"⟩,
-  ⟨"P_trap_site", .implementation, "the same runtime-entry proof (owner, 2026-11-06: a premise now)",
-    "a launch whose body returns 256 + i writes exactly trapLine tbl[i] and a newline on fd 2"⟩,
-  ⟨"P_launch", .environment, "not planned",
-    "an admitted launch of a WF image within the frame bound is never killed, and fd 2 accepts the trap line"⟩,
-  ⟨"P_live", .environment, "not planned",
-    "an admitted launch happens and has a behaviour"⟩
+/-- The frozen printer premise on the exact successful output of the LLVM edge. -/
+def P_registered_print {slice : Slice} {target : Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) : Prop :=
+  ∀ bir output, Interfaces.BIR.WF (language := sliceLanguage slice) bir →
+    (registry passes).emit.run bir = .ok output →
+    P_print (language := sliceLanguage slice) bir output
+
+/-- Wiring the registered emitter to production gives exactly the printer
+hypothesis of `emit_sound_llvm_of_print`. -/
+theorem registered_print_iff_emit {slice : Slice} {target : Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
+    (hEmit : passes.emit = Backend.ValidateEmit.emit (language := sliceLanguage slice)) :
+    P_registered_print passes ↔ Backend.ValidateEmit.LLVMPrintContract (slice := slice)
+      (target := target) (maxSlots := maxSlots) (maxStack := maxStack) (maxWork := maxWork) := by
+  unfold P_registered_print Backend.ValidateEmit.LLVMPrintContract
+  have sameRun (bir : Interfaces.BIR (sliceLoweringLanguage slice)
+      ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) :
+      (registry passes).emit.run bir =
+        Backend.EmitLLVM.emitBIR (language := sliceLanguage slice) bir := by
+    change emitGuarded (language := sliceLanguage slice) passes.emit bir = _
+    rw [hEmit, Backend.ValidateEmit.emitGuarded_emit_llvm]
+  constructor
+  · intro h bir output wf run
+    exact h bir output wf ((sameRun bir).trans run)
+  · intro h bir output wf run
+    exact h bir output wf ((sameRun bir).symm.trans run)
+
+/-- The behavior part of the registered Memory-to-SSA success contract. -/
+def P_memory_ssa {slice : Slice} {profile : Concrete.Interfaces.Profile}
+    (passes : Passes slice profile) : Prop :=
+  ∀ memory ssa, memory.HandoffWF (language := sliceLanguage slice) →
+    (registry passes).buildSSA.run memory = .ok ssa →
+    BehaviorRefinement (Interfaces.Memory.Execution (language := sliceLanguage slice))
+      (Interfaces.SSA.Execution (language := sliceLanguage slice))
+      (Interfaces.Memory.Execution (language := sliceLanguage slice)).result
+      (Interfaces.SSA.Execution (language := sliceLanguage slice)).result memory ssa
+
+theorem registeredEligibility_validated {slice : Slice} {profile : Concrete.Interfaces.Profile}
+    (passes : Passes slice profile) : (registry passes).eligibility.Validated :=
+  eligibilityEntry_validated (sliceLanguage slice) slice
+
+theorem registeredTyping_validated {slice : Slice} {profile : Concrete.Interfaces.Profile}
+    (passes : Passes slice profile) : (registry passes).typing.Validated :=
+  Concrete.IntegratedCore.typingEntry_validated (sliceLanguage slice) slice
+
+private def PassesCertified {slice : Slice} {profile : Concrete.Interfaces.Profile} {k : IRPoint}
+    (passes : Passes slice profile) : Prop :=
+  ∀ pass ∈ passes.passesAt k, ∀ input candidate account,
+    AtLang.WF (language := sliceLanguage slice) input →
+    pass input = some (candidate, account) →
+    ∃ acc, PassPostLang (language := sliceLanguage slice) input candidate acc
+
+theorem registeredMirPasses_validated
+    {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile)
+    (certified : PassesCertified (k := .mir) passes) : (registry passes).mirPasses.Validated :=
+  (foldPasses_validated_iff (language := sliceLanguage slice) _).mpr certified
+
+theorem registeredMemoryPasses_validated
+    {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile)
+    (certified : PassesCertified (k := .memory) passes) : (registry passes).memoryPasses.Validated :=
+  (foldPasses_validated_iff (language := sliceLanguage slice) _).mpr certified
+
+theorem registeredSsaPasses_validated
+    {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile)
+    (certified : PassesCertified (k := .ssa) passes) : (registry passes).ssaPasses.Validated :=
+  (foldPasses_validated_iff (language := sliceLanguage slice) _).mpr certified
+
+theorem registeredBirPasses_validated
+    {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile)
+    (certified : PassesCertified (k := .bir) passes) : (registry passes).birPasses.Validated :=
+  (foldPasses_validated_iff (language := sliceLanguage slice) _).mpr certified
+
+/-- Coverage is indexed by projection name so the gate can compare it with
+every field of the sealed Registry, including the intra-IR pipelines. -/
+structure StageCoverage where
+  field : Lean.Name
+  theoremNames : List Lean.Name := []
+  premise : Option String := none
+
+def stageCoverage : List StageCoverage := [
+  ⟨`lexer, [``Concrete.Frontend.Validate.lexer_sound], none⟩,
+  ⟨`parser, [``Concrete.Frontend.Validate.parser_sound], none⟩,
+  ⟨`elaborator, [``Concrete.Frontend.Validate.elaborator_sound], none⟩,
+  ⟨`eligibility, [``registeredEligibility_validated], none⟩,
+  ⟨`typing, [``registeredTyping_validated], none⟩,
+  ⟨`admission, [``Concrete.IntegratedCore.admission_sound], none⟩,
+  ⟨`lowerCore, [``Concrete.Core.LowerMIR.lowerCore_sound], none⟩,
+  ⟨`lowerUnchecked, [``Concrete.Core.LowerMIR.lowerUnchecked_sound], none⟩,
+  ⟨`mirPasses, [``registeredMirPasses_validated], none⟩,
+  ⟨`lowerMemory, [``Concrete.Memory.Validate.lowerMemory_sound], none⟩,
+  ⟨`memoryPasses, [``registeredMemoryPasses_validated], none⟩,
+  ⟨`buildSSA, [], some "P_memory_ssa"⟩,
+  ⟨`ssaPasses, [``registeredSsaPasses_validated], none⟩,
+  ⟨`buildBIR, [``Concrete.BIR.Build.build_registered_sound], none⟩,
+  ⟨`birPasses, [``registeredBirPasses_validated], none⟩,
+  ⟨`emit, [``Concrete.Backend.ValidateEmit.emit_sound_lcb,
+    ``Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print], some "P_print"⟩
 ]
 
 /-- The headline theorems, whose axioms the golden records. -/
@@ -175,6 +188,7 @@ def theorems : List Lean.Name := [
   ``Concrete.Admission.prepareParsed_preservesLocated,
   ``Concrete.prepareSurface0_refines,
   ``Concrete.registeredSlice0Frontend_refines,
+  ``Concrete.registeredSlice0Parsed_refines,
   ``Concrete.ImageTheorem.ElaborationContract.sound,
   ``Concrete.ImageTheorem.sourceTrap_coreObservation,
   ``ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesLocated,
@@ -206,8 +220,6 @@ def theorems : List Lean.Name := [
   ``Concrete.Stages.compile_ssa_correct,
   ``Concrete.Stages.compile_of_edges,
   ``Concrete.Stages.prepareLCB_of_edges,
-  ``Concrete.Native.lcb_emit_correct,
-  ``Concrete.Native.observed_behaviour,
   ``Concrete.Lex.checkSource_ok_iff,
   ``Concrete.Lex.checkSource_error_offset_iff,
   ``Concrete.Lex.checkSource_error_complete,
@@ -317,12 +329,24 @@ def theorems : List Lean.Name := [
   ``Concrete.Backend.LCB.Proof.artifact_correct
 ]
 
-/-- The premise's row in Concrete/README.md's open-premise table (a generated view). -/
+def Premise.location (p : Premise) : String :=
+  "; ".intercalate (p.locations.map Location.render)
+
+private def Premise.imageUse (p : Premise) : Option String := do
+  let key ← external.find? (fun key => (image key).premise.id == p.id)
+  return match (image key).use with
+  | .notNeededForCheckedImage => "not needed for the checked final-image claim"
+  | .dischargedByStackProof theoremName =>
+    s!"discharged for proved-stack receipts by {theoremName}"
+  | .residual => "open on image-validated receipts"
+
+/-- The generated row in the stage interface trusted-base table. -/
 def Premise.tableRow (p : Premise) : String :=
-  s!"| {p.id} | {p.trust.name} | {p.retiredBy} |"
+  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement} | {p.retiredBy} | {p.imageUse.getD "—"} |"
 
 def Premise.line (p : Premise) : String :=
-  s!"premise {p.id} [{p.trust.name}] retired-by: {p.retiredBy} :: {p.statement}"
+  let use := p.imageUse.map (fun status => s!" [image receipt: {status}]")
+  s!"premise {p.id} [{p.trust.name}] retired-by: {p.retiredBy} :: {p.statement} ({p.location}){use.getD ""}"
 
 /-- A production discharge entry must bind an actual registered reference and
 the correctness proof for the same profile. -/
@@ -331,7 +355,7 @@ abbrev ImageDischarge := { profile : ImageTheorem.Profile // ImageTheorem.Produc
 def imageDischarges : List ImageDischarge := []
 
 private def imageDischargeLines (entries : List ImageDischarge) : List String :=
-  entries.map fun entry => s!"image claim discharged: {reprStr entry.val}"
+  entries.map fun entry => s!"production image claim witnessed: {reprStr entry.val}"
 
 def imageObligation : String :=
   "image claim open [LP0 / R-0505]: production reference registration and joint backend non-vacuity witnesses for the same profile, reference, policy, models and tools"
@@ -349,11 +373,20 @@ example (entries : List ImageDischarge) : imageDischargeLines entries = [] := by
     rw [missing] at registered
     cases registered
 
+def buildRoute : String :=
+  "build route: concrete build runs Stages.compile; the interfaces registry cutover is pending R-0743 step 6 / CLI integration"
+
+ /-- Shared output for the runtime facts command and the build-time golden. -/
+def trustedBaseLines : List String :=
+  all.map Premise.line ++
+    discharges.map (fun entry => s!"premise {entry.id} discharged by {entry.theoremName}") ++
+    [buildRoute, imageObligation] ++ imageDischargeLines imageDischarges
+
 open Lean in
 /-- The trusted-base report: one line per premise, then for each theorem its sorted axioms, then
     each axiom once with its type (so an axiom restated under the same name changes the report). -/
 def report (thms : List Name) : CoreM (List String) := do
-  let mut lines := all.map Premise.line ++ [imageObligation] ++ imageDischargeLines imageDischarges
+  let mut lines := trustedBaseLines
   let mut seen : Array Name := #[]
   for n in thms do
     let axs := (← collectAxioms n).qsort Name.lt

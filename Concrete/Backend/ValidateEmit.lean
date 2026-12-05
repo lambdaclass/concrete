@@ -6271,6 +6271,15 @@ theorem emit_sound_lcb {slice : Slice} {profile : Profile}
     Stage.Sound passes .emit :=
   ⟨emit_validated passes hEmit, PassFunctions.emitEntry_trusted_of_lcb passes hBackend⟩
 
+/-- Printer trust on the successful output of the production LLVM emitter. -/
+def LLVMPrintContract {slice : Slice} {target : Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat} : Prop :=
+  ∀ (bir : BIR (sliceLoweringLanguage slice) ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
+    (output : LLVMInput ⟨.llvm, target, maxSlots, maxStack, maxWork⟩),
+    BIR.WF (language := sliceLanguage slice) bir →
+    EmitLLVM.emitBIR (language := sliceLanguage slice) bir = .ok output →
+    P_print (language := sliceLanguage slice) bir output
+
 /-- Conditional `Stage.Sound passes .emit` on every LLVM profile, discharging all structural
 and refusal obligations via `emit_llvm_validated` and isolating semantic soundness strictly
 to the trusted `P_print` premise. -/
@@ -6278,11 +6287,8 @@ theorem emit_sound_llvm_of_print {slice : Slice} {target : Backend.LCB.Target}
     {maxSlots maxStack maxWork : Nat}
     (passes : Passes slice ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
     (hEmit : passes.emit = emit (language := sliceLanguage slice))
-    (hPrint : ∀ (bir : BIR (sliceLoweringLanguage slice) ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
-      (output : LLVMInput ⟨.llvm, target, maxSlots, maxStack, maxWork⟩),
-      BIR.WF (language := sliceLanguage slice) bir →
-      EmitLLVM.emitBIR (language := sliceLanguage slice) bir = .ok output →
-      P_print (language := sliceLanguage slice) bir output) :
+    (hPrint : LLVMPrintContract (slice := slice) (target := target)
+      (maxSlots := maxSlots) (maxStack := maxStack) (maxWork := maxWork)) :
     Stage.Sound passes .emit := by
   refine ⟨emit_llvm_validated passes hEmit, ?_⟩
   intro bir output hWF hRun

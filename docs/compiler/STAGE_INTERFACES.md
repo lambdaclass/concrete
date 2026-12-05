@@ -53,10 +53,11 @@ exact prepared payload once it satisfies `CoreInput.UncheckedWF`. Source diagnos
 defined on the AST and realized by preparation. The proof preserves the trap's exact site ID,
 file, line, column and cumulative stderr bytes through the shared renderer.
 
-`Concrete.registeredSlice0Frontend_refines` derives that guarantee from the registered
-eligibility and typing successes. R-0747 composes it with the next stage's refinement using
-`behaviorTrans`. The registered controls cover static refusal, reversed operands,
-and an overflow check removed from produced Core.
+`Concrete.registeredSlice0Parsed_refines` derives that guarantee from the registered
+parse tree and the successful elaboration, eligibility and typing outputs.
+R-0747 composition with the next stage via `behaviorTrans` is pending. The registered
+controls cover static refusal, reversed operands, an overflow check removed from
+produced Core and a miswired elaborator.
 [Source-to-Core refinement](../../Concrete/SourceCoreRefinement.lean) ·
 [Frontend controls](../../ConcreteChecks/StageInterfaces/Frontend/SourceCore.lean)
 
@@ -481,21 +482,122 @@ validated lowering.
 
 | Slice 0 edge | Registered behavioral refinement | Remaining composition obligation |
 | --- | --- | --- |
-| Source → Core | `Concrete.registeredSlice0Frontend_refines` | Use `behaviorTrans` to compose the frontend theorem with the registered pipeline (R-0747). |
+| Parse tree → Core | `Concrete.registeredSlice0Parsed_refines` (through `Concrete.registeredSlice0Frontend_refines`) | Use `behaviorTrans` to compose the parse-tree theorem with the registered pipeline (R-0747). |
 | MIR → Memory → SSA | `ReferenceSSA.lowerMemory_buildSSA_refines` | Discharge `ReferenceSSA.NoMemoryResourceExhaustion memory` for the exact lowered program when composing the complete chain. |
 
-The trusted base for the frozen interfaces contains the following obligations.
+### Slice 0 trusted base
 
-| Premise | Scope |
-| --- | --- |
-| `P_print` | If the originating BIR program is `ProgramSafe`, behaviors of the exact rendered bytes of both LLVM modules (component and launcher) under the fixed opaque `llvmBehaviors` interpretation refine it. |
+`Concrete.Premises.all` supplies both this table and `concrete facts`.
 
-The revised D5 asks for a reachable whole-program witness and a rejected
-wrong-compiler mutant on each verified edge. Existing edge proofs count toward
-that requirement. Trusted edges are exempt. Any control on the LLVM behavior
-claim is necessarily conditional on `P_print` and the opaque `llvmBehaviors`
-interpretation. Native-image and launch assumptions remain at the production
-theorem boundary.
+| Command | Active route | Registry cutover |
+|---|---|---|
+| `concrete build` | `Stages.compile` | R-0743 step 6 / CLI integration |
+
+`Concrete.Frontend.Validate.elaborator_sound` covers the registered elaborator
+under the `passes.elaborate = Concrete.IntegratedCore.elaborate slice` wiring.
+`Concrete.registeredSlice0Parsed_refines` discharges `P_source_core` by deriving
+the source program from the registered parse tree and proving safety and hosted
+refinement through the exact successful elaboration, eligibility and typing
+outputs, using `ConcreteSpec.Slice0Source.Execution`. This is the eligibility and
+typing route. The checked registry route takes the elaborator output to
+admission, and the registered end-to-end composition still starts at Core.
+
+`P_memory_ssa` names the behavioral conjunct of `BuildsSSA`. The structural proof
+and validator establish separate obligations. The intra-IR pipelines compose
+certified passes through `foldPasses_validated_iff`, which requires validation of
+each supplied pass. R-0743 step 6 supplies `ssaRenaming_refines` and
+`buildSSA_validated` for the registered passes. The MIR-to-Memory theorem admits
+a resource-exhausted outcome. The strict composition requires the
+[no-exhaustion obligation](#composition-after-r-0743-steps-6-and-7).
+
+| Premise | Trust class | Lean boundary | Statement | Retired by | Image-validated receipt |
+|---|---|---|---|---|---|
+| `P_memory_ssa` | implementation | Concrete.Premises.P_memory_ssa; Concrete.Interfaces.BuildsSSA | the exact successful registered SSA output behaviorally refines its Memory input | R-0743 step 6 | — |
+| `P_print` | implementation | Concrete.Interfaces.P_print; Concrete.Premises.P_registered_print; Concrete.Premises.registered_print_iff_emit | for ProgramSafe BIR, the opaque llvmBehaviors on LLVMInput.packageBytes (both modules with profile target headers) match terminating observations and divergent traces and exclude wrong behavior | Continuing LLVM premise | — |
+| `P_print_scalar` | implementation | Concrete.ImageTheorem.LLVMPremises.printer | on the checked BIR.WF scalar build, Driver.Launcher.renderedBytes (component then launcher) is well formed in the supplied LLVM model and Refines BIR, including safety of every finite initial segment of the run and maximal refinement | Continuing LLVM premise | not needed for the checked final-image claim |
+| `P_toolchain[llvm]` | toolchain | Concrete.ImageTheorem.LLVMPremises.toolchain | compiling both LLVM inputs preserves behavior in their ordered object pair | Continuing LLVM premise | not needed for the checked final-image claim |
+| `P_lcb_native` | toolchain | Concrete.ImageTheorem.LCBPremises.nativeLowering | LCB native lowering including MIR-to-assembly preserves behavior | LP0 / R-0505 | not needed for the checked final-image claim |
+| `P_lcb_compatibility` | toolchain | Concrete.ImageTheorem.LCBPremises.compatibilityLowering | the Linux compatibility path preserves behavior | Continuing Linux compatibility premise | not needed for the checked final-image claim |
+| `P_lcb_runtime_lowering` | toolchain | Concrete.ImageTheorem.LCBPremises.runtimeLowering | lowering the LCB runtime input to assembly preserves behavior | R-0621 | not needed for the checked final-image claim |
+| `P_assembler` | toolchain | Concrete.ImageTheorem.LCBPremises.assembler | assembling the LCB body and runtime preserves behavior | R-0517 / R-0505 | not needed for the checked final-image claim |
+| `P_link_inputs` | toolchain | Concrete.ImageTheorem.LLVMPremises.resolveLinkInputs; Concrete.ImageTheorem.LCBPremises.resolveLinkInputs | the driver-resolved link inputs preserve the behavior of the backend objects | R-0517 / R-0505 | not needed for the checked final-image claim |
+| `P_linker` | toolchain | Concrete.ImageTheorem.ImagePremises.linker | linking the resolved inputs into the exact image preserves behavior | R-0517 / R-0505 | not needed for the checked final-image claim |
+| `P_image_decode` | implementation | Concrete.ImageTheorem.ImagePremises.decoder; Concrete.ImageTheorem.ImagePremises.decodedExecution; Concrete.ImageTheorem.ImagePremises.decodedLiveness | decoding the final image succeeds and the process follows the decoded execution with liveness | R-0505 | not needed for the checked final-image claim |
+| `P_loader` | environment | Concrete.ImageTheorem.ImagePremises.loader | loading the exact image for an admitted launch with adequate stack preserves behavior | R-0505 | open on image-validated receipts |
+| `P_rt` | implementation | Concrete.ImageTheorem.ImagePremises.runtimeSafety; Concrete.ImageTheorem.ImagePremises.runtime | the runtime entry preserves behavior for finite prefixes and maximal runs | R-0621 | not needed for the checked final-image claim |
+| `P_trap_site` | implementation | Concrete.ImageTheorem.ImagePremises.trapRenderingSafety; Concrete.ImageTheorem.ImagePremises.trapRendering | the runtime renders the specified trap and stderr observation | R-0621 | not needed for the checked final-image claim |
+| `P_image_stack` | environment | Concrete.ImageTheorem.LaunchReady | every admitted launch of the exact image has adequate stack for its target profile | R-0505 | discharged for proved-stack receipts by Concrete.Certificate.ImageClaim.checkedStackAdequate |
+| `P_launch` | environment | Concrete.ImageTheorem.LaunchReady | the OS admits the launch of the exact image | Continuing environment premise | open on image-validated receipts |
+| `P_live` | environment | Concrete.ImageTheorem.RunReady; Concrete.ImageTheorem.ImagePremises.liveness | the OS schedules the launch and a safe nondiverging execution reaches an observation | Continuing environment premise | open on image-validated receipts |
+| `P_stderr_exit` | environment | Concrete.ImageTheorem.RunReady | stderr writes and exit can make progress | Continuing environment premise | open on image-validated receipts |
+| `P_isa` | environment | Concrete.ImageTheorem.TargetReference.machine | the selected machine model agrees with the target ISA and hardware | R-0746 | open on image-validated receipts |
+| `P_build_orchestration` | implementation | Main.lean#buildNative; scripts/checks/lib/slice0_native.sh; Concrete.ImageTheorem.ToolResolver | the driver, Bash helper and tool resolution bind the actual invocations and retained inputs to the exact build handoffs | R-0743 step 6 / CLI integration | open on image-validated receipts |
+| `P_digest_binding` | implementation | Concrete.Certificate.Codec.hash; scripts/checks/lib/slice0_native.sh | digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs | Continuing artifact identity premise | open on image-validated receipts |
+| `P_lean_kernel` | implementation | external | the Lean kernel checks the stated theorems correctly | Continuing proof-checking trust | — |
+| `P_lean_compiler` | toolchain | external | the pinned Lean compiler and its native toolchain faithfully build the concrete executable | R-0521 / R-0552 (artifact correspondence) | — |
+| `P_lean_runtime` | environment | external | the Lean runtime faithfully runs concrete, including its IO | R-0521 / R-0552 (artifact correspondence) | — |
+
+The production platform reference registry is empty. The image proposition
+requires a registered reference and joint non-vacuity witnesses for that profile,
+policy, models and tools (LP0 / R-0505). The Lean kernel, Lean compiler, and Lean
+runtime assumptions apply to checking proofs and executing the distributed tool.
+Per-compilation correspondence evidence can reduce execution trust for the
+artifacts it binds. A driver-attested receipt carries the image premises for
+its build path. A checked final-image claim establishes successful decoding,
+the existence of a run-ready environment, and end-to-end correctness for the
+exact executable. That direct proof makes LLVM well-formedness and refinement,
+object-pair refinement, and the other intermediate contracts marked in the table
+unnecessary for the checked final-image claim. In particular, the separate
+decoding contract also includes decoded-to-process refinement and liveness.
+The proved-stack replay additionally establishes stack adequacy for every
+admitted launch of the exact executable. The trusted-base gate checks the
+catalog's cited theorem against that proposition and its exact replay
+hypothesis. Residual entries stay open on both kinds of image-validated receipt.
+
+The LLVM image handoff and certificate bind both rendered modules, both pinned
+object compilation invocations, and the ordered linker operands. The frozen
+`Interfaces.P_print` uses `LLVMInput.packageBytes` and its fixed opaque
+`llvmBehaviors` interpretation. For the registered production emitter,
+`registered_print_iff_emit` identifies the catalog's printer proposition with
+the hypothesis of `emit_sound_llvm_of_print`. The scalar image model uses
+`P_print_scalar` (`ImageTheorem.LLVMPremises.printer`) over the exact pair from
+`Driver.Launcher.renderedBytes`. The pre-link certificate checks equality to
+that pair. The image theorem assumes the supplied model’s well-formedness and
+`Refines` on it.
+LLVM remains an unproven backend.
+
+### Composition after R-0743 steps 6 and 7
+
+Instantiate the refinement theorems on values from the same successful
+`Registry.pipeline` run. Let `memoryBefore` be the output of `lowerMemory`
+and `memoryAfter` the output of the registered `memoryPasses` on that value.
+Let `ssa` be the output of `buildSSA` on `memoryAfter`. Use `foldPasses_validated_iff` with
+the supplied pass certificates to obtain validation of that exact pipeline.
+Compose the certified passes’ `PassPostLang` behavior refinements along its run to transport
+Memory results, traces and divergence on `memoryAfter` back to `memoryBefore`.
+In particular, transport the finite result from `BuildsSSA` to a reachable
+state `q` of `memoryBefore` with the same observation `o`.
+Use `Concrete.Interfaces.Memory.result_cases` to obtain `memoryBefore.MatchingResult q o`
+or `o = .resourceExhausted`. The no-exhaustion obligation for the strict claim is to derive
+`¬ (SSA.Execution (language := language)).observes ssa .resourceExhausted`
+for the selected execution from the profile's resource guarantees. The shared
+observation `o` then excludes the exhaustion case. If the claim allows
+exhaustion, carry that case explicitly as in `LowersMemory.result_or_exhausted`.
+Feed the ordinary result and the same reachability witness into the finite-result
+arm of `LowersMemory`. To apply `LowersMemory.refines_of_bound` as a standalone
+strict refinement, discharge its no-exhaustion hypothesis on `memoryBefore`. Preserve equality of traces
+and compose its divergence arm with the SSA divergence arm. Derive the
+intermediate `ProgramSafe` required by the next refinement from the preceding
+stage and its execution invariants. Use the Step 7 SSA-to-BIR and BIR-to-backend
+results on the same registered output, including trap origins and divergence.
+Apply `Concrete.registeredSlice0Parsed_refines` to the parser's
+`Parsed.ElaborationDomain slice0 ast`, the wiring equation
+`passes.elaborate = Concrete.IntegratedCore.elaborate slice0`, and the exact
+success equation `(registry passes).elaborator.run ast = .ok pending`.
+Pass the eligibility equation on that `pending` and the typing equation on the
+resulting `prepared`. Use the returned `BehaviorRefinement` with `behaviorTrans`
+once the next refinement starts at that same typed Core output. Keep the named
+LLVM and native-image obligations at the corresponding target boundaries.
 
 ## Writer ownership
 

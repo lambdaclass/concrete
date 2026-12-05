@@ -15,7 +15,7 @@ profile (`LeanCompilerBackend.Verified.Source`, `ssa-int-v2`: integer operations
 branches and phis, no calls, memory or traps), returning the result word. Its correctness against
 LCB's own semantics is proved: `Proof.adapter_correct` for an accepted program, and the complete
 backend contract `Proof.emit_correct` / `Proof.artifact_correct` (a refused adaptation produces no
-artifact), which retired premise `P_adapter` (`Concrete/README.md`).
+artifact), as described in `Concrete/README.md`.
 
 Representation: an integer of type `t` is the 32-bit word `BitVec.ofInt 32 v`; a flag is the word
 0 or 1. Slice 0's profile covers the types of at most 16 bits, whose exact results fit a word:
@@ -32,7 +32,9 @@ Representation: an integer of type `t` is the 32-bit word `BitVec.ofInt 32 v`; a
 path the adapter proof covers. On `aarch64-macos` it goes through LCB's verified first path
 (`Verified.compileFunction`: source validation, stack MIR, typed A64, rendering); on the other
 targets through LCB's compatibility backends, reached with LCB's own `Verified.reify`. LCB's
-lowering, assembly rendering, the assembler and the linker are inside `P_toolchain[lcb]`. `render`
+lowering and assembly rendering are covered by `P_lcb_native` or `P_lcb_compatibility`,
+depending on the route. The runtime lowering, assembler and linker have their own premises
+(`P_lcb_runtime_lowering`, `P_assembler`, `P_linker`). `render`
 prints the function as QBE text only as a debug dump.
 -/
 
@@ -203,7 +205,7 @@ def emit (p : Program) : Except Refusal (Source.Function × SiteTable) := do
   let f ← adapt p
   return (f, p.sites)
 
-/-! ## Assembly, in process (inside `P_toolchain[lcb]`) -/
+/-! ## Assembly rendering in process -/
 
 /-- The body's symbol: the runtime entry calls `concrete_body`. -/
 abbrev bodySymbol : LeanCompilerBackend.Verified.Symbol := LCBJob.bodySymbol
@@ -2003,7 +2005,7 @@ theorem emit_ok {p : Program} {f : Source.Function} {tbl : SiteTable}
 
 /-- **The LCB backend contract, complete.** A refused adaptation emits nothing (`emit` is
 `.error`); a successful one emits a body whose every result, under LCB's own semantics, decodes
-with the emitted site table to the BIR behaviour. Retires `P_adapter`. -/
+with the emitted site table to the BIR behaviour. -/
 theorem emit_correct {p : Program} (hwf : WF p) {f : Source.Function} {tbl : SiteTable}
     (h : emit p = .ok (f, tbl)) (r : BodyResult) (hr : bodyResult f r) :
     r.behaviour tbl = behaviour p := by

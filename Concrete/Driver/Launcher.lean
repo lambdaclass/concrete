@@ -20,8 +20,24 @@ def LLVMInputs.component (inputs : LLVMInputs) : String :=
 
 private def bodyDeclaration : LLVM.Item := .declare (.integer .u32) .body []
 
+private def launcherText (program : BIR.Program) : String :=
+  LLVM.render (bodyDeclaration :: Runtime.llvmItems program.sites)
+
 def LLVMInputs.launcher (inputs : LLVMInputs) : String :=
-  LLVM.render (bodyDeclaration :: Runtime.llvmItems inputs.program.sites)
+  launcherText inputs.program
+
+/-- Exact tool inputs, in component then launcher order. -/
+def renderedBytes (program : BIR.Program) : ByteArray × ByteArray :=
+  ((LLVM.print program).toUTF8, (launcherText program).toUTF8)
+
+theorem prepareLLVM_bytes {program : BIR.Program} {inputs : LLVMInputs}
+    (prepared : prepareLLVM program = some inputs) :
+    (inputs.component.toUTF8, inputs.launcher.toUTF8) = renderedBytes program := by
+  unfold prepareLLVM at prepared
+  split at prepared
+  · cases prepared
+    rfl
+  · contradiction
 
 /-- Check the exact retained link inputs against the prepared pair before making a linkage claim. -/
 def LLVMInputs.matches (inputs : LLVMInputs) (component launcher : String) : Bool :=

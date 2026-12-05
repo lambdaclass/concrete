@@ -1,7 +1,7 @@
 import Concrete
 
 /-!
-Prints the rows of Concrete/README.md's open-premise table from the registry
+Prints the rows of STAGE_INTERFACES.md's trusted-base table from the registry
 (`Concrete.Premises.all`, `Premise.tableRow`), for `scripts/checks/compiler/slice0_trusted_base.sh`. PROVISIONAL.
 -/
 

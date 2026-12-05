@@ -27,6 +27,7 @@ diff -u "$work/legal-binder-trap.con" "$fixture_dir/slice0/legal_binder_trap.con
 # Lean also needs the file as the argument to --run.
 # Emit-only runs validate fixture expectations without building native executables.
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
+  build "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
   # Exercise the standalone certificate before the census builds the full spec.
   build grammar-certificate "$work/grammar-certificate.log" bounded 240 \
     lake lean scripts/spec/grammar_certificate.lean -- --run scripts/spec/grammar_certificate.lean
@@ -681,7 +682,6 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
 fi
 
 if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ]; then
-  build "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
   bounded 60 python3 -B scripts/checks/compiler/refusal_cli.py
   echo "ok   CLI refusal causes, revisions and byte spans"
   project_dir="$work/project-control"
@@ -778,12 +778,24 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ]; then
       build answer.con -o "$dest/" "$@"
     has_match -Fx 'language-rules version 0.1' <"$project_dir/$dest.log"
   }
+  expected_receipt="$project_dir/runtime-premises.expected"
+  if ! bounded "$emit_secs" lake lean scripts/checks/compiler/runtime_premises.lean \
+      >"$expected_receipt" || [ ! -s "$expected_receipt" ]; then
+    cat "$expected_receipt" >&2
+    echo "FAIL capturing a non-empty expected runtime receipt" >&2
+    exit 1
+  fi
+  check_runtime_receipt() {
+    cmp -s "$expected_receipt" "$1"
+  }
   check_bound_image() {
     local dest=$1
     local backend=$2
     (cd "$project_dir/$dest" && sha256sum -c "$backend.link.sha256")
-    has_match -Fx 'Runtime loader and system libraries are unbound environment premises.' \
-      <"$project_dir/$dest/runtime-premises.txt"
+    if ! check_runtime_receipt "$project_dir/$dest/runtime-premises.txt"; then
+      echo "FAIL $dest: missing or mismatched runtime-premises.txt" >&2
+      exit 1
+    fi
     observe "$project_dir/$dest/$backend.exe" "$project_dir/native" 10 20
     test "$(cat "$project_dir/native.status")" = 42
     test ! -s "$project_dir/native.stdout"
@@ -792,6 +804,18 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ]; then
   check_bound_build output
   check_bound_image output llvm
   check_bound_image output lcb
+  receipt="$project_dir/output/runtime-premises.txt"
+  sed '1s/^premise P_loader /premise P_lean_runtime /' "$receipt" \
+    >"$project_dir/runtime-premises.substituted"
+  if cmp -s "$receipt" "$project_dir/runtime-premises.substituted"; then
+    echo "FAIL runtime premise substitution did not change the receipt" >&2
+    exit 1
+  fi
+  if check_runtime_receipt "$project_dir/runtime-premises.substituted"; then
+    echo "FAIL runtime receipt accepted a substituted premise ID" >&2
+    exit 1
+  fi
+  echo "ok   runtime receipt rejects a substituted premise ID"
   mkdir -p "$project_dir/scripts/checks/lib" "$project_dir/.lake/packages/lean-compiler-backend/.lake/build/bin"
   for local_tool in scripts/checks/lib/slice0_native.sh .lake/packages/lean-compiler-backend/.lake/build/bin/lcb; do
     printf '#!/usr/bin/env bash\ntouch project-tool-ran\nexit 99\n' >"$project_dir/$local_tool"
@@ -963,8 +987,13 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" = 1 ]; then exit "$fail"; fi
 help_rc=0
 bounded "$native_secs" "$cli_bin" help >"$work/ctl/help.stdout" 2>"$work/ctl/help.stderr" || help_rc=$?
 count=$((count + 1))
-printf '%s\n' 'usage: concrete build SOURCE.con -o OUTPUT-DIRECTORY [--backend llvm|lcb] | concrete help' \
-  >"$work/ctl/help.expected"
+# The canonical invalid-backend row also specifies the successful help text.
+awk -F '\t' '$2 == "cli:invalid-backend" && sub(/^diagnostic 3 USAGE /, "", $3) {
+  print $3
+  count++
+}
+END { if (count != 1) exit 1 }
+' "$root/tests/manifest.tsv" >"$work/ctl/help.expected"
 if [ "$help_rc" = 0 ] && [ ! -s "$work/ctl/help.stderr" ] &&
     cmp -s "$work/ctl/help.expected" "$work/ctl/help.stdout"; then
   echo "ok   CLI help: status 0"

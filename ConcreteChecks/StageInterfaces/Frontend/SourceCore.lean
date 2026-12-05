@@ -2,6 +2,7 @@ import Concrete.Parse
 import Concrete.Frontend.Validate
 import Concrete.SourceCoreRefinement
 import ConcreteChecks.StageInterfaces.D5Core
+import ConcreteChecks.StageInterfaces.D5Frontend
 
 namespace ConcreteChecks.StageInterfaces.Frontend.SourceCore
 
@@ -156,6 +157,49 @@ private theorem accepted_edges {project : Project} {ast : Surface0.Program} {cor
     change (frontend.typing.run prepared).toOption = some core at success
     cases typed : frontend.typing.run prepared <;> rw [typed] at success <;> cases success
     rfl
+
+open D5Frontend (frontendPasses w1Ast w1Input w1Stream w1_parse_ok w1_elab_ok
+  w1_edge_contracts mutantE1 w1WrongInput mutantE1_value_corrupt_rejected)
+
+private theorem eligibilityTypingOutputs (bundle : Passes slice0 D5Frontend.d5Profile)
+    (input : AdmissionInput (sliceLanguage slice0))
+    (ok : (((registry bundle).eligibility.run input).bind (registry bundle).typing.run).isOk = true) :
+    ∃ prepared core, (registry bundle).eligibility.run input = .ok prepared ∧
+      (registry bundle).typing.run prepared = .ok core := by
+  cases eligible : (registry bundle).eligibility.run input with
+  | error _ => simp [eligible, Except.bind, Except.isOk, Except.toBool] at ok
+  | ok prepared =>
+    cases typed : (registry bundle).typing.run prepared with
+    | error _ => simp [eligible, typed, Except.bind, Except.isOk, Except.toBool] at ok
+    | ok core => exact ⟨prepared, core, rfl, typed⟩
+
+theorem registeredParseRefines :
+    (registry frontendPasses).parser.run w1Stream = .ok w1Ast ∧
+    ∃ prepared core, (registry frontendPasses).eligibility.run w1Input = .ok prepared ∧
+      (registry frontendPasses).typing.run prepared = .ok core ∧
+      ∃ tree program,
+        cast (sliceGrammarStartShape slice0) w1Ast.tree = .inl tree ∧
+        Elab.surfaceProgram tree = some program ∧
+        PreparedSlice0Refines w1Ast.source.project program core := by
+  obtain ⟨prepared, core, eligible, typed⟩ :=
+    eligibilityTypingOutputs frontendPasses w1Input (by decide +kernel)
+  exact ⟨w1_parse_ok, prepared, core, eligible, typed,
+    registeredSlice0Parsed_refines frontendPasses rfl w1_edge_contracts.2.2.2.2.1
+      w1_elab_ok eligible typed⟩
+
+/-- The value-corrupting elaborator passes the run premises of the parse-tree
+theorem on the same parser output, but cannot supply its wiring equation. -/
+theorem wrongElaboratorRejected :
+    (registry mutantE1).parser.run w1Stream = .ok w1Ast ∧
+    Parsed.ElaborationDomain slice0 w1Ast ∧
+    (registry mutantE1).elaborator.run w1Ast = .ok w1WrongInput ∧
+    (∃ prepared core, (registry mutantE1).eligibility.run w1WrongInput = .ok prepared ∧
+      (registry mutantE1).typing.run prepared = .ok core) ∧
+    mutantE1.elaborate ≠ IntegratedCore.elaborate slice0 :=
+  ⟨w1_parse_ok, w1_edge_contracts.2.2.2.2.1, rfl,
+    eligibilityTypingOutputs mutantE1 w1WrongInput (by decide +kernel),
+    fun wiring => mutantE1_value_corrupt_rejected
+      (Concrete.Frontend.Validate.elaborator_sound mutantE1 wiring)⟩
 
 private theorem preparedObservation {project : Project} {ast : Surface0.Program} {core : Slice0Core}
     {o : Concrete.Contracts.Observation} (valid : ProgramSpansBind project ast)
