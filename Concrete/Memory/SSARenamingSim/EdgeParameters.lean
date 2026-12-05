@@ -1,0 +1,440 @@
+import Concrete.Memory.SSARenamingSim.Parameters
+import Concrete.Memory.SSARenamingSim.Operands
+import Concrete.Memory.SSARenamingSim.Lifetime
+
+namespace Concrete.Memory.SSARenaming
+
+open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+open ReferenceSSA ReferenceSSA.Register SSARenamingCheck
+
+variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+
+private theorem registerLoad_type {target : Memory lang profile} {q : MemoryRegisters language profile}
+    {base ty} {reg : SSAValue _ ty} {value}
+    (loaded : target.loadValue q (BIR.register base reg) = some value) :
+    target.rootType q.frame (BIR.register (language := language) base reg).logical.root = some ty := by
+  letI := language.typeDecidableEq
+  unfold Memory.loadValue at loaded
+  split at loaded
+  · unfold Memory.loadBacking at loaded
+    split at loaded
+    · contradiction
+    · rename_i valid
+      have correct : target.validPlace q (BIR.register base reg) = true := by simpa using valid
+      unfold Memory.validPlace at correct
+      have typed := (of_decide_eq_true correct).2
+      cases found : target.rootType q.frame (BIR.register (language := language) base reg).logical.root <;>
+        simp_all [BIR.register]
+  · contradiction
+
+private theorem operandValue_afterCopy {target : Memory lang profile}
+    {q read : MemoryRegisters language profile} {base ty readTy value otherValue}
+    {operand : SSARead _ lang.literal ty} {other : SSARead _ lang.literal readTy}
+    (copy : language.operands.isCopy ty = true)
+    (got : operandValue target base q operand = some value)
+    (eval : target.readValue q (BIR.registerRead base other) = some (otherValue, read)) :
+    operandValue target base read operand = some value := by
+  cases operand with
+  | literal => exact got
+  | value reg =>
+    change target.loadValue read (BIR.register base reg) = _
+    apply Eq.trans (virtualLoad_afterRead (ty := ty) ?_ eval) got
+    intro place moved equal
+    cases other with
+    | literal => cases moved
+    | value used =>
+      unfold BIR.registerRead at moved
+      split at moved
+      · cases moved
+      · rename_i notCopy
+        cases moved
+        have movedRead : target.readValue q (.move (BIR.register base used)) = some (otherValue, read) := by
+          simpa only [BIR.registerRead, ite_eq_right notCopy] using eval
+        simp only [Memory.readValue] at movedRead
+        obtain ⟨_, _, rest⟩ := Option.bind_eq_some_iff.mp movedRead
+        obtain ⟨_, usedLoad, _⟩ := Option.bind_eq_some_iff.mp rest
+        have usedType := registerLoad_type usedLoad
+        have regType := registerLoad_type got
+        rw [equal] at usedType
+        have same := Option.some.inj (usedType.symm.trans regType)
+        exact notCopy (same.symm ▸ copy)
+
+inductive CopyArgumentValues (target : Memory lang profile) (base : Nat)
+    (read : MemoryRegisters language profile) :
+    List (Sigma (SSARead _ lang.literal)) → List language.operands.Val → Prop where
+  | nil : CopyArgumentValues target base read [] []
+  | cons {arg value args values} :
+      (language.operands.isCopy arg.1 = true → operandValue target base read arg.2 = some value) →
+      CopyArgumentValues target base read args values →
+      CopyArgumentValues target base read (arg :: args) (value :: values)
+
+/-- Copy operands remain available after the entire register read batch. -/
+theorem readOperands_copyValues {target : Memory lang profile}
+    {q read : MemoryRegisters language profile} {base values}
+    {args : List (Sigma (SSARead _ lang.literal))}
+    (eval : target.readOperands (args.map (BIR.operand base)) q = some (values, read)) :
+    CopyArgumentValues target base read args values := by
+  have keep {q read : MemoryRegisters language profile} {ty value values}
+      {arg : SSARead _ lang.literal ty} {args : List (Sigma (SSARead _ lang.literal))}
+      (copy : language.operands.isCopy ty = true)
+      (loaded : operandValue target base q arg = some value)
+      (run : target.readOperands (args.map (BIR.operand base)) q = some (values, read)) :
+      operandValue target base read arg = some value := by
+    induction args generalizing q values with
+    | nil => cases run; exact loaded
+    | cons other rest ih =>
+      obtain ⟨⟨_, mid⟩, head, pending⟩ := Option.bind_eq_some_iff.mp run
+      obtain ⟨⟨_, _⟩, tail, eq⟩ := Option.bind_eq_some_iff.mp pending
+      cases Option.some.inj eq
+      exact ih (operandValue_afterCopy copy loaded head) tail
+  induction args generalizing q values with
+  | nil => cases eval; exact .nil
+  | cons arg rest ih =>
+    obtain ⟨⟨v, mid⟩, head, pending⟩ := Option.bind_eq_some_iff.mp eval
+    obtain ⟨⟨vs, _⟩, tail, eq⟩ := Option.bind_eq_some_iff.mp pending
+    cases Option.some.inj eq
+    refine .cons (fun copy => ?_) (ih tail)
+    exact keep copy (operandValue_afterCopy copy (operandValue_read head) head) tail
+
+/-- Pair each source parameter with the actual value read for it, retaining
+the renamed operand for virtual parameters and projecting physical values. -/
+inductive ParameterValues {slice : Slice} {profile : Profile}
+    (target : EarlyMem slice profile) (base : Nat) (q : MemoryRegisters (sliceLanguage slice) profile) :
+    List (Sigma (MemoryPlace EarlyTy)) → List (TypedRead slice) →
+    List (sliceLanguage slice).operands.Val → List (sliceLanguage slice).operands.Val → Prop where
+  | nil : ParameterValues target base q [] [] [] []
+  | virtual {ty root operand params args value values physical} :
+      operandValue (language := sliceLanguage slice) target base q operand = some value →
+      ParameterValues target base q params args values physical →
+      ParameterValues target base q (⟨ty, ⟨⟨root, []⟩, .virtual⟩⟩ :: params)
+        (⟨ty, operand⟩ :: args) (value :: values) physical
+  | materialized {ty place operand params args value values physical} :
+      ParameterValues target base q params args values physical →
+      ParameterValues target base q (⟨ty, ⟨place, .materialized⟩⟩ :: params)
+        (⟨ty, operand⟩ :: args) (value :: values) (value :: physical)
+
+private theorem copyArgumentValues_cons {target : Memory lang profile}
+    {q : MemoryRegisters language profile} {base arg value args values}
+    (both : CopyArgumentValues target base q (arg :: args) (value :: values)) :
+    (language.operands.isCopy arg.1 = true → operandValue target base q arg.2 = some value) ∧
+    CopyArgumentValues target base q args values := by
+  cases both with
+  | cons head tail => exact ⟨head, tail⟩
+
+/-- Erasing virtual parameter copies from a decoded operand batch preserves
+its final state and projects the values needed by the physical transfer. -/
+theorem ParamsRename.projectReads {slice : Slice} {profile : Profile}
+    {source target : EarlyMem slice profile} {fn base before after params args dests operands}
+    {q read : MemoryRegisters (sliceLanguage slice) profile} {values}
+    (rename : ParamsRename (slice := slice) before params args after dests operands)
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (checked : ∀ param ∈ params, PlaceChecked source fn param.2)
+    (eval : target.readOperands (language := sliceLanguage slice) (args.map (BIR.operand base)) q =
+      some (values, read)) :
+    ∃ physical, target.readOperands (language := sliceLanguage slice) (operands.map (BIR.operand base)) q =
+      some (physical, read) ∧ ParameterValues target base read params args values physical := by
+  have copies := readOperands_copyValues (language := sliceLanguage slice) eval
+  induction rename generalizing q values with
+  | nil =>
+    cases eval
+    exact ⟨[], rfl, .nil⟩
+  | @virtual params args after dests operands ty root operand tail ih =>
+    obtain ⟨⟨value, mid⟩, first, pending⟩ := Option.bind_eq_some_iff.mp eval
+    obtain ⟨⟨suffix, _⟩, later, eq⟩ := Option.bind_eq_some_iff.mp pending
+    cases Option.some.inj eq
+    obtain ⟨available, rest⟩ := copyArgumentValues_cons copies
+    obtain ⟨_, declared, cls, typed, _⟩ := checked _ (.head _)
+    have copy := Concrete.Memory.virtualRootType_copy handoff cls declared
+    rw [typed rfl] at copy
+    have same : mid = q := by
+      cases operand with
+      | literal literal =>
+        have mapped := (Memory.readLiteral_eq (language := sliceLanguage slice) target q literal).symm.trans first
+        obtain ⟨_, _, eq⟩ := Option.map_eq_some_iff.mp mapped
+        exact (Prod.mk.inj eq).2.symm
+      | value reg =>
+        have decoded : target.readValue (language := sliceLanguage slice) q
+            (.copy (BIR.register (language := sliceLanguage slice) base reg)) = some (value, mid) := by
+          change target.readValue (language := sliceLanguage slice) q
+            (if (sliceLanguage slice).operands.isCopy ty then .copy (BIR.register base reg)
+              else .move (BIR.register base reg)) = _ at first
+          rwa [ite_eq_left copy] at first
+        exact ((Memory.copyRead_iff ..).mp decoded).2.2.2
+    subst mid
+    obtain ⟨physical, replay, vals⟩ := ih (fun p member => checked p (.tail _ member)) later rest
+    exact ⟨physical, replay, .virtual (available copy) vals⟩
+  | @materialized params args after dests operands ty place operand tail ih =>
+    obtain ⟨⟨value, mid⟩, first, pending⟩ := Option.bind_eq_some_iff.mp eval
+    obtain ⟨⟨suffix, _⟩, later, eq⟩ := Option.bind_eq_some_iff.mp pending
+    cases Option.some.inj eq
+    obtain ⟨available, rest⟩ := copyArgumentValues_cons copies
+    obtain ⟨physical, replay, vals⟩ := ih (fun p member => checked p (.tail _ member)) later rest
+    refine ⟨value :: physical, ?_, .materialized vals⟩
+    change (do
+      let (v, mid) ← target.readValue (language := sliceLanguage slice) q (BIR.registerRead base operand)
+      let (vs, last) ← target.readOperands (language := sliceLanguage slice) (operands.map (BIR.operand base)) mid
+      pure (v :: vs, last)) = _
+    with_unfolding_all rw [first]
+    change (do
+      let (vs, last) ← target.readOperands (language := sliceLanguage slice) (operands.map (BIR.operand base)) mid
+      pure (value :: vs, last)) = _
+    with_unfolding_all rw [replay]
+    rfl
+
+private theorem ParameterValues.preserve {slice : Slice} {profile : Profile}
+    {target : EarlyMem slice profile} {base q next params args values physical}
+    (read : ParameterValues target base q params args values physical)
+    (keep : ∀ {ty} (operand : SSARead EarlyTy (sliceLoweringLanguage slice).literal ty) value,
+      operandValue (language := sliceLanguage slice) target base q operand = some value →
+      operandValue (language := sliceLanguage slice) target base next operand = some value) :
+    ParameterValues target base next params args values physical := by
+  induction read with
+  | nil => exact .nil
+  | virtual value _ ih => exact .virtual (keep _ _ value) ih
+  | materialized _ ih => exact .materialized ih
+
+private theorem ParamsRename.updateOther {slice : Slice} {env params args after dests values}
+    (plan : ParamsRename (slice := slice) env params args after dests values)
+    (root : PlaceId) (entry : TypedRead slice)
+    (outside : ∀ param ∈ params, param.2.storage = .virtual → param.2.logical.root ≠ root) :
+    ParamsRename (updateRho env root (some entry)) params args
+      (updateRho after root (some entry)) dests values := by
+  induction plan with
+  | nil => exact .nil
+  | @virtual params args after dests values ty written operand tail ih =>
+    have separate := outside _ (.head _) rfl
+    have commute : updateRho (updateRho after root (some entry)) written (some ⟨ty, operand⟩) =
+        updateRho (updateRho after written (some ⟨ty, operand⟩)) root (some entry) := by
+      funext key
+      by_cases a : key = written <;> by_cases b : key = root <;>
+        simp_all [updateRho]
+    rw [← commute]
+    exact .virtual (ih fun param member => outside param (.tail _ member))
+  | materialized tail ih =>
+    exact .materialized (ih fun param member => outside param (.tail _ member))
+
+private theorem initialParamFrame {memory : Memory lang profile}
+    {q opened : MemoryRegisters language profile} {root ceiling}
+    (began : if q.live.contains root then opened = q else memory.Begins q root opened ceiling) :
+    opened.frame = q.frame := by
+  split at began
+  · exact congrArg (fun state : MemoryRegisters language profile => state.frame) began
+  · exact (beginsPoint began).2.2.1
+
+private theorem openedPhysicalOperand {target : Memory lang profile}
+    {q opened : MemoryRegisters language profile} {base ty root ceiling}
+    (physical : target.classAt q.frame root = some .materialized)
+    (began : if q.live.contains root then opened = q else target.Begins q root opened ceiling)
+    (operand : SSARead _ lang.literal ty) :
+    operandValue target base opened operand = operandValue target base q operand := by
+  split at began
+  · cases began; rfl
+  · cases operand with
+    | literal => rfl
+    | value reg =>
+      let other := (BIR.register (language := language) base reg).logical.root
+      change target.loadValue opened (BIR.register base reg) = target.loadValue q (BIR.register base reg)
+      have live (state : MemoryRegisters language profile)
+          (same : state.frame = q.frame) (equal : other = root) :
+          target.loadValue state (BIR.register base reg) = none := by
+        letI := language.typeDecidableEq
+        have cls : target.classAt state.frame other = some .materialized := by rw [same, equal, physical]
+        change target.classAt state.frame ⟨base + reg.id⟩ = some .materialized at cls
+        simp [Memory.loadValue, Memory.loadBacking, Memory.validPlace, BIR.register, cls]
+      by_cases equal : other = root
+      · rw [live _ (beginsPoint began).2.2.1 equal, live _ rfl equal]
+      · obtain ⟨_, ⟨_, rfl⟩ | ⟨_, _, _, ⟨_, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩⟩ := began
+        all_goals
+          have different : (BIR.register (language := language) base reg).logical.root ≠ root := equal
+          simp [Memory.loadValue, Memory.loadBacking, Memory.validPlace, List.contains_eq_mem,
+            List.mem_cons, different] <;> rfl
+
+private theorem virtualParam_tail {ty root params}
+    (unique : VirtualParamDestinations
+      ((⟨ty, ⟨⟨root, []⟩, .virtual⟩⟩ : Sigma (MemoryPlace EarlyTy)) :: params)) :
+    VirtualParamDestinations params ∧
+      ∀ param ∈ params, param.2.storage = .virtual → param.2.logical.root ≠ root := by
+  have distinct := List.nodup_cons.mp (show
+    (root :: ((params.filter fun p => p.2.storage == .virtual).map (·.2.logical.root))).Nodup from unique)
+  refine ⟨distinct.2, ?_⟩
+  intro param member cls same
+  exact distinct.1 (List.mem_map.mpr ⟨param, List.mem_filter.mpr ⟨member, by simp [cls]⟩, same⟩)
+
+private theorem normalParameterCons {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {ty} {place : MemoryPlace _ ty}
+    {params value values ceiling}
+    (writes : memory.WriteParams (⟨ty, place⟩ :: params) (value :: values) q next false ceiling) :
+    ∃ started stored, (if q.live.contains place.logical.root then started = q else
+      memory.Begins q place.logical.root started ceiling) ∧
+      memory.Writes started place value stored ceiling ∧ memory.WriteParams params values stored next false ceiling := by
+  cases writes with
+  | cons began wrote later => exact ⟨_, _, began, wrote, later⟩
+
+private theorem normalParameterNil {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {ceiling}
+    (writes : memory.WriteParams [] [] q next false ceiling) : next = q := by
+  cases writes
+  rfl
+
+/-- Replay a committed mixed parameter batch, leaving virtual parameters
+represented by their copied argument operands at the actual stored target state. -/
+theorem ParamsRename.writeNormal {slice : Slice} {profile : Profile}
+    {source target : EarlyMem slice profile} {base before after params args dests operands values physical ceiling}
+    {p q next : MemoryRegisters (sliceLanguage slice) profile}
+    (rename : ParamsRename (slice := slice) before params args after dests operands)
+    (unique : VirtualParamDestinations params)
+    (point : InstructionPoint (language := sliceLanguage slice) source target base before p q)
+    (read : ParameterValues target base q params args values physical)
+    (writes : source.WriteParams (language := sliceLanguage slice) params values p next false ceiling) :
+    ∃ done, target.WriteParams (language := sliceLanguage slice)
+      (dests.map fun dst => ⟨dst.1, ⟨dst.2, .materialized⟩⟩) physical q done false ceiling ∧
+      InstructionPoint (language := sliceLanguage slice) source target base after next done := by
+  induction params generalizing before after args dests operands values physical p q with
+  | nil =>
+    cases rename
+    cases read
+    cases normalParameterNil writes
+    exact ⟨q, .nil _, point⟩
+  | cons param params ih =>
+    cases rename with
+    | @virtual _ _ _ _ _ ty root operand tail =>
+      cases read with
+      | virtual loaded rest =>
+        obtain ⟨started, stored, began, wrote, later⟩ := normalParameterCons writes
+        have cls := (write_tracked wrote).choose_spec.2
+        have openFrame := initialParamFrame began
+        have virtual : source.classAt (language := sliceLanguage slice) p.frame root = some .virtual :=
+          openFrame ▸ cls
+        have opened : InstructionPoint (language := sliceLanguage slice) source target base before started q := by
+          split at began
+          · exact began.symm ▸ point
+          · exact point.afterVirtualBegin virtual began
+        have updated : InstructionPoint (language := sliceLanguage slice) source target base
+            (updateRho before root (some ⟨ty, operand⟩)) stored q :=
+          ⟨opened.toInstructionBacking.afterVirtualWrite wrote, opened.virtual.afterTransfer loaded wrote⟩
+        obtain ⟨distinct, outside⟩ := virtualParam_tail unique
+        exact ih (ParamsRename.updateOther tail root ⟨ty, operand⟩ outside) distinct updated rest later
+    | @materialized _ _ _ _ _ ty place operand tail =>
+      cases read with
+      | materialized rest =>
+        obtain ⟨started, stored, began, wrote, later⟩ := normalParameterCons writes
+        have openFrame := initialParamFrame began
+        obtain ⟨rootTy, declared, cls⟩ := write_tracked wrote
+        have tracked : ∃ t, source.rootType (language := sliceLanguage slice) p.frame place.root = some t ∧
+            source.classAt (language := sliceLanguage slice) p.frame place.root = some .materialized :=
+          ⟨rootTy, openFrame ▸ declared, openFrame ▸ cls⟩
+        have targetClass := (point.metadata.classes q.frame place.root (point.frame ▸ tracked)).trans
+          (point.frame ▸ tracked.choose_spec.2)
+        obtain ⟨opened, opens, current⟩ : ∃ opened,
+            (if q.live.contains place.root then opened = q else target.Begins q place.root opened ceiling) ∧
+            InstructionPoint (language := sliceLanguage slice) source target base before started opened := by
+          have live := (point.backing _ tracked).live
+          by_cases present : q.live.contains place.root = true
+          · rw [live, ite_eq_left present] at began
+            exact ⟨q, ite_eq_left present |>.symm ▸ rfl, began.symm ▸ point⟩
+          · rw [live, ite_eq_right present] at began
+            obtain ⟨opened, opens, related⟩ := point.afterMaterializedBegin tracked began
+            exact ⟨opened, ite_eq_right present |>.symm ▸ opens, related⟩
+        obtain ⟨saved, targetWrite, related⟩ := current.afterMaterializedWrite wrote
+        have keep {t} (op : SSARead EarlyTy (sliceLoweringLanguage slice).literal t) (v)
+            (loaded : operandValue (language := sliceLanguage slice) target base q op = some v) :
+            operandValue (language := sliceLanguage slice) target base saved op = some v := by
+          have openedValue := (openedPhysicalOperand (base := base) targetClass opens op).trans loaded
+          cases op with
+          | literal => exact openedValue
+          | value reg =>
+            change target.loadValue (language := sliceLanguage slice) opened (BIR.register base reg) = _ at openedValue
+            exact (virtualLoad_afterMaterializedWrite (language := sliceLanguage slice) (readTy := t)
+              (root := (BIR.register (language := sliceLanguage slice) base reg).logical.root) targetWrite).trans openedValue
+        obtain ⟨done, targetTail, final⟩ := ih tail (show VirtualParamDestinations params from unique)
+          related (rest.preserve keep) later
+        exact ⟨done, .cons opens targetWrite targetTail, final⟩
+
+private theorem ParamsRename.freshLayouts {slice : Slice} {profile : Profile}
+    {source target : EarlyMem slice profile} {fn before params args after dests operands}
+    (rename : ParamsRename (slice := slice) before params args after dests operands)
+    (metadata : PlacementMetadata (language := sliceLanguage slice) target source (fun f root =>
+      ∃ ty, source.rootType (language := sliceLanguage slice) f root = some ty ∧
+      source.classAt (language := sliceLanguage slice) f root = some .materialized))
+    (checked : ∀ p ∈ params, PlaceChecked source fn p.2)
+    {left right : List PlaceId}
+    (agree : ∀ root, (∃ ty, source.rootType (language := sliceLanguage slice) fn root = some ty ∧
+      source.classAt (language := sliceLanguage slice) fn root = some .materialized) →
+      (root ∈ left ↔ root ∈ right)) :
+    source.freshLayoutsFrom (language := sliceLanguage slice) fn left (params.map (·.2.logical.root)) =
+      target.freshLayoutsFrom (language := sliceLanguage slice) fn right (dests.map (·.2.root)) := by
+  induction rename generalizing left right with
+  | nil => rfl
+  | @virtual params args after dests operands ty root operand tail ih =>
+    obtain ⟨_, _, virtual, _, _⟩ := checked _ (.head _)
+    have rest := fun p member => checked p (.tail _ member)
+    change source.freshLayoutsFrom (language := sliceLanguage slice) fn left
+      (root :: params.map (·.2.logical.root)) = _
+    simp only [Memory.freshLayoutsFrom]
+    split
+    · exact ih rest agree
+    · rw [ite_eq_right (fun cls => by cases virtual.symm.trans cls)]
+      exact ih rest (fun other cls => by
+        have apart : other ≠ root := fun eq => by cases eq; cases virtual.symm.trans cls.choose_spec.2
+        simpa only [List.mem_cons, apart, false_or] using agree other cls)
+  | @materialized params args after dests operands ty place operand tail ih =>
+    obtain ⟨rootTy, declared, physical, _, _⟩ := checked _ (.head _)
+    change source.classAt (language := sliceLanguage slice) fn place.root = some .materialized at physical
+    have sameClass := (metadata.classes fn place.root ⟨rootTy, declared, physical⟩).trans physical
+    have rest := fun p member => checked p (.tail _ member)
+    have live := agree _ ⟨rootTy, declared, physical⟩
+    change source.freshLayoutsFrom (language := sliceLanguage slice) fn left
+      (place.root :: params.map (·.2.logical.root)) =
+      target.freshLayoutsFrom (language := sliceLanguage slice) fn right
+        (place.root :: dests.map (·.2.root))
+    simp only [Memory.freshLayoutsFrom, physical, sameClass, ite_true, metadata.layoutAt]
+    by_cases member : place.root ∈ left
+    · simp only [member, live.mp member, ite_true]
+      exact ih rest agree
+    · have absent : place.root ∉ right := fun present => member (live.mpr present)
+      simp only [member, absent, ite_false]
+      have sameTail := ih rest (left := place.root :: left) (right := place.root :: right)
+        (fun r cls => by simp only [List.mem_cons, agree r cls])
+      rw [sameTail]
+
+/-- A rejected mixed transfer yields the same physical reservation failure
+after virtual parameters are erased. Validation is replayed at the common
+widened ceiling before constructing the target exhaustion outcome. -/
+theorem ParamsRename.writeExhausted {slice : Slice} {profile : Profile}
+    {source target : EarlyMem slice profile} {base before after params args dests operands values physical}
+    {p q failed : MemoryRegisters (sliceLanguage slice) profile}
+    (rename : ParamsRename (slice := slice) before params args after dests operands)
+    (unique : VirtualParamDestinations params)
+    (checked : ∀ row ∈ params, PlaceChecked source p.frame row.2)
+    (point : InstructionPoint (language := sliceLanguage slice) source target base before p q)
+    (read : ParameterValues target base q params args values physical)
+    (sourceFailure : source.ParamOutcome (language := sliceLanguage slice) params values p failed true) :
+    target.ParamOutcome (language := sliceLanguage slice)
+      (dests.map fun dst => ⟨dst.1, ⟨dst.2, .materialized⟩⟩) physical q q true := by
+  let writes := dests.map fun dst => (⟨dst.1, ⟨dst.2, .materialized⟩⟩ : Sigma (MemoryPlace EarlyTy))
+  have roots : (writes.map (·.2.logical.root)) = dests.map (·.2.root) := List.map_map
+  have layoutEq : source.freshLayouts (language := sliceLanguage slice) p (params.map (·.2.logical.root)) =
+      target.freshLayouts (language := sliceLanguage slice) q (writes.map (·.2.logical.root)) := by
+    unfold Memory.freshLayouts
+    rw [← point.frame, roots]
+    exact ParamsRename.freshLayouts rename point.metadata checked fun root tracked => by
+      have live := (point.backing root tracked).live
+      rw [← List.contains_iff_mem, ← List.contains_iff_mem, live]
+  have unavailable : ¬ target.ParamSpaceFits (language := sliceLanguage slice) writes q := by
+    intro fits
+    apply sourceFailure.2.2
+    let reserve := Memory.ReservationsFit profile.memoryTarget profile.memoryTarget.addressCeiling
+    exact ((congrArg (fun ls => reserve ls p.bytes) layoutEq).trans
+      (congrArg (reserve _) point.sharedBytes)).mpr fits
+  obtain ⟨checkpoint, hypothetical, valid⟩ := sourceFailure.2.1
+  obtain ⟨saved, successful, _⟩ := ParamsRename.writeNormal rename unique point read valid
+  have targetCheckpoint := (point.metadata.symm.sharedCheckpoint point.frame point.sharedRanges
+    point.sharedBytes).mp checkpoint
+  have ceiling : source.transferCeiling (language := sliceLanguage slice) p (params.map (·.2.logical.root)) =
+      target.transferCeiling (language := sliceLanguage slice) q (writes.map (·.2.logical.root)) := by
+    unfold Memory.transferCeiling
+    exact congrArg (fun ls => profile.memoryTarget.addressCeiling + 1 +
+      (ls.map fun l : Layout => (l.align - 1) + l.size).sum) layoutEq
+  exact Memory.ParamsValid.exhausted_of_no_space ⟨ceiling ▸ targetCheckpoint, saved, ceiling ▸ successful⟩ unavailable
+
+end Concrete.Memory.SSARenaming

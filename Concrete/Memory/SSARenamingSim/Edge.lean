@@ -1,4 +1,6 @@
 import Concrete.Memory.DefinitelyBound
+import Concrete.Memory.RunLemmas
+import Concrete.Memory.SSARenamingSim.EdgeParameters
 import Concrete.Memory.SSARenamingSim.Operands
 import Concrete.Memory.SSARenamingSim.Parameters
 
@@ -35,72 +37,7 @@ theorem InstructionPoint.relocate {source target : Memory lang profile}
   · intro root ty operand lookup
     exact point.virtual root ty operand lookup
 
-private def literalOperands (reads : List (Sigma (MemoryRead language.operands.Ty lang.literal))) : Prop :=
-  ∀ read ∈ reads, ∃ lit, read.2 = .literal lit
-
-private theorem OperandsRename.replayLiterals {source target : Memory lang profile}
-    {p q ps : MemoryRegisters language profile} {base site start before after reads loads args values}
-    (rename : OperandsRename (language := language) site start before reads loads args after)
-    (literals : literalOperands (language := language) (lang := lang) reads)
-    (read : source.readOperands reads p = some (values, ps)) :
-    loads = [] ∧ after = before ∧ ps = p ∧
-      target.readOperands (args.map (BIR.operand base)) q = some (values, q) := by
-  induction rename generalizing p q ps values with
-  | nil =>
-    cases Option.some.inj read
-    exact ⟨rfl, rfl, rfl, rfl⟩
-  | @cons pos before middle after loads tail reads args ty operand arg head rest ih =>
-    obtain ⟨literal, termEq⟩ := literals _ (.head _)
-    change operand = .literal literal at termEq
-    have renamed : ReadRenames (language := language) (site pos) before
-        (.literal literal) loads arg middle := termEq ▸ head
-    have noLoads := renamed.loads_eq_nil (by intro _; constructor <;> intro impossible <;> cases impossible)
-    have argEq := renamed.literalOperand
-    have middleEq := renamed.literalEnvironment
-    obtain ⟨⟨value, afterRead⟩, evaluated, states⟩ := Option.bind_eq_some_iff.mp read
-    obtain ⟨⟨tailValues, last⟩, tailRead, eq⟩ := Option.bind_eq_some_iff.mp states
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj eq)
-    have sourceRead := (Memory.readLiteral_eq source p literal).symm.trans (termEq ▸ evaluated)
-    obtain ⟨actual, decoded, stored⟩ := Option.map_eq_some_iff.mp sourceRead
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj stored
-    obtain ⟨rfl, rfl, rfl, evaluatedTail⟩ := ih (fun read mem => literals read (.tail _ mem)) tailRead
-    have targetRead := (Memory.readLiteral_eq target q literal).trans
-      (congrArg (Option.map (fun v => (v, q))) decoded)
-    refine ⟨by simp [noLoads], middleEq, rfl, ?_⟩
-    rw [argEq]
-    change (do
-      let (v, state) ← target.readValue q (.literal literal)
-      let (vs, final) ← target.readOperands (args.map (BIR.operand base)) state
-      some (v :: vs, final)) = some (actual :: tailValues, q)
-    rw [targetRead]
-    change (do
-      let (vs, final) ← target.readOperands (args.map (BIR.operand base)) q
-      some (actual :: vs, final)) = some (actual :: tailValues, q)
-    rw [evaluatedTail]
-    rfl
-
-private theorem OperandsRename.types {site pos before after reads loads args}
-    (rename : OperandsRename (language := language) (lang := lang) site pos before reads loads args after) :
-    args.map Sigma.fst = reads.map Sigma.fst := by
-  induction rename with
-  | nil => rfl
-  | cons _ _ ih => rw [List.map_cons, List.map_cons, ih]
-
 end Transport
-
-private theorem literalPhysicalParameters {slice : Slice}
-    {env after : ReferenceSSA.Register.Env slice} {params args dests values}
-    (rename : ParamsRename env params args after dests values)
-    (physical : physicalParameters (language := sliceLanguage slice) params) :
-    (dests.map fun d => (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace EarlyTy))) = params ∧
-      values = args ∧ after = env := by
-  induction rename with
-  | nil => exact ⟨rfl, rfl, rfl⟩
-  | virtual _ _ =>
-    cases (physical _ (.head _))
-  | materialized _ ih =>
-    obtain ⟨same, valuesEq, envEq⟩ := ih (fun param member => physical param (.tail _ member))
-    exact ⟨by simp only [List.map_cons, same], by rw [valuesEq], envEq⟩
 
 theorem emptySlots {slice : Slice}
     {slots : List (PlaceId × EarlyTy)} {args}
@@ -109,182 +46,6 @@ theorem emptySlots {slice : Slice}
   cases reads with
   | nil => exact ⟨rfl, rfl⟩
   | cons bound _ => cases bound
-
-private theorem slotsReadNil {slice : Slice}
-    {env : ReferenceSSA.Register.Env slice} {slots : List (PlaceId × EarlyTy)}
-    (reads : SlotsRead env slots []) : slots = [] := by
-  cases reads
-  rfl
-
-private theorem InstructionPoint.emptyEnvironment {slice : Slice} {profile : Profile}
-    {source target : ReferenceSSA.EarlyMem slice profile} {base rho p q}
-    (point : InstructionPoint source target base rho p q) :
-    InstructionPoint source target base (ReferenceSSA.Register.Env.empty (slice := slice)) p q :=
-  ⟨point.toInstructionBacking, fun _ _ _ impossible => nomatch impossible⟩
-
-theorem emptyJump {slice : Slice} {profile : Profile}
-    {target : ReferenceSSA.EarlyMem slice profile} {q : MemoryRegisters (sliceLanguage slice) profile}
-    {block header} (existsBlock : target.blockAt (atPoint q block 0) = some header) (noParams : header.params = []) :
-    target.Transfer ⟨block, []⟩ q (atPoint q block 0) false := by
-  refine ⟨[], q, header, rfl, existsBlock, ?_, ?_⟩
-  · rw [noParams]
-    rfl
-  · rw [noParams]
-    exact .nil _
-
-/-- Run both stored jumps and the physical parameter transfer of a literal
-edge. A refusal is exposed at the synthetic transfer where it occurs. -/
-theorem EdgeRenames.literalPhysicalJump {slice : Slice} {profile : Profile}
-    {source : ReferenceSSA.EarlyMem slice profile} {ssa : ReferenceSSA.Register.EarlySSA slice profile}
-    {fn locals graph witness site argSite before src dst}
-    (rename : EdgeRenames source fn graph witness site argSite before src dst)
-    (function : AList.lookup ssa.functions fn = some (locals, graph))
-    (emptyIncoming : dst.arguments = [])
-    (arguments : ∀ read ∈ src.arguments, ∃ lit, read.2 = .literal lit)
-    {p q next : MemoryRegisters (sliceLanguage slice) profile} {atBlock mode}
-    (fetched : graph.blocks.find? (·.id == q.block) = some atBlock)
-    (ending : atBlock.ending = .jump dst)
-    (frame : q.frame = fn)
-    (pc : q.instruction = atBlock.body.length)
-    (point : InstructionPoint source (ssa.regView (language := sliceLanguage slice)).metaView
-      (SSA.baseOf (language := sliceLanguage slice) ssa fn) before p q)
-    (physical : ∀ header, source.blockAt {p with block := src.target} = some header →
-      physicalParameters (language := sliceLanguage slice) header.params)
-    (nonempty : src.arguments ≠ [])
-    (sourceStep : source.Transfer src p next mode) :
-    let view := ssa.regView (language := sliceLanguage slice)
-    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-    ∃ glueArrival glueExit,
-      view.StepOutcome q glueArrival false ∧ view.StepOutcome glueArrival glueExit mode ∧
-      (mode = false → ∃ targetNext, view.StepOutcome glueExit targetNext false ∧
-        InstructionPoint source view.metaView base (witness.entryRho src.target) next targetNext) := by
-  dsimp only
-  obtain ⟨sourceGraph, sourceTarget, glue, head, outgoing, carried, loads, args, afterReads, updated,
-    dests, values, glueSlots, headSlots, sourceFunction, sourceFound, glueFound, headFound, _, _,
-    glueEnding, glueTypes, headTypes, incoming, carries, _, operands, parameters, glueBody,
-    outgoingReads, _, _, entry, _, _⟩ := rename.route
-  let view := ssa.regView (language := sliceLanguage slice)
-  let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
-  have baseEq : base = graphBase (language := sliceLanguage slice) locals graph := SSA.baseOf_of_lookup (language := sliceLanguage slice) function
-  obtain ⟨runtimeValues, ps, runtimeBlock, evaluated, runtimeFound, types, writes⟩ := sourceStep
-  have foundSource : source.blockAt {p with block := src.target} = some sourceTarget := by
-    unfold Memory.blockAt
-    change (source.graphAt p.frame).bind (fun graph => graph.blocks.find? (·.id == src.target)) = _
-    rw [point.frame, frame, sourceFunction]
-    exact sourceFound
-  cases Option.some.inj (runtimeFound.symm.trans foundSource)
-  have checkedParams := physical _ foundSource
-  obtain ⟨paramEq, argsEq, updatedEq⟩ := literalPhysicalParameters parameters checkedParams
-  have noGlueSlots : glueSlots = [] := slotsReadNil (emptyIncoming ▸ incoming)
-  have noGlueParams : glue.params = [] :=
-    List.map_eq_nil_iff.mp (glueTypes.symm.trans (congrArg (List.map Prod.snd) noGlueSlots))
-  have noGlueEnv : carried = ReferenceSSA.Register.Env.empty :=
-    carries.trans (congrArg (fun slots => ReferenceSSA.Register.envFromSlots slots glue.params) noGlueSlots)
-  let glueArrival := atPoint q dst.target 0
-  have glueFetch := registerBlock (ssa := ssa) (q := glueArrival) (frame.symm ▸ function) glueFound
-  have glueHeader : (decodedHeader (language := sliceLanguage slice) (graphBase (language := sliceLanguage slice) locals graph) glue).params = [] := by
-    change List.map _ glue.params = []
-    rw [noGlueParams]
-    rfl
-  have lowerIncoming : lowerEdge (language := sliceLanguage slice) base dst =
-      (⟨dst.target, []⟩ : CFGEdge (Sigma (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal))) := by
-    change (⟨dst.target, dst.arguments.map (BIR.operand (language := sliceLanguage slice) (lang := sliceLoweringLanguage slice) base)⟩ : CFGEdge _) = _
-    rw [emptyIncoming]
-    rfl
-  have targetIncoming : view.metaView.Transfer (lowerEdge base dst) q glueArrival false :=
-    lowerIncoming.symm ▸ emptyJump glueFetch.2 glueHeader
-  have sourcePoint := registerBlock (ssa := ssa) (q := q) (frame.symm ▸ function) fetched
-  have entered : view.StepOutcome q glueArrival false := by
-    apply (viewOutcome sourcePoint.1 sourcePoint.2).mpr
-    have absent : atBlock.body[atBlock.body.length]? = none :=
-      List.getElem?_eq_none_iff.mpr (Nat.le_refl _)
-    let decode := decodeRegOp (language := sliceLanguage slice) (lang := sliceLoweringLanguage slice)
-      (graphBase (language := sliceLanguage slice) locals graph)
-    have noOp : (atBlock.body.map decode)[q.instruction]? = none :=
-      List.getElem?_map.trans (congrArg (Option.map decode)
-        ((congrArg (fun pc => atBlock.body[pc]?) pc).trans absent))
-    have targetControl : view.metaView.ControlStep q glueArrival
-        (lowerSSATerm (graphBase (language := sliceLanguage slice) locals graph) atBlock.ending) false := by
-      rw [ending, ← baseEq]
-      exact targetIncoming
-    exact noOp.symm ▸ (show q.instruction = (atBlock.body.map decode).length ∧
-      view.metaView.ControlStep q glueArrival (lowerSSATerm (graphBase
-        (language := sliceLanguage slice) locals graph) atBlock.ending) false from
-      ⟨pc.trans (List.length_map (as := atBlock.body) decode).symm, targetControl⟩)
-  obtain ⟨loadsEq, afterReadsEq, rfl, readGlue⟩ :=
-    operands.replayLiterals (target := view.metaView) (base := base) (q := glueArrival) arguments evaluated
-  have noDestsEmpty : dests ≠ [] := by
-    intro eq
-    have noSourceParams : sourceTarget.params = [] := paramEq.symm.trans (congrArg (List.map fun d : Sigma (Place EarlyTy) =>
-      (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace EarlyTy))) eq)
-    have empty := List.map_eq_nil_iff.mp (types.trans (congrArg (List.map Sigma.fst) noSourceParams))
-    exact nonempty empty
-  have noBodyPrefix : glue.body = [.synthetic site (.transfer dests values)] := by
-    rw [glueBody, loadsEq]
-    have notEmpty : dests.isEmpty = false := by cases dests <;> simp_all
-    unfold ReferenceSSA.Register.transferOps
-    rw [notEmpty]
-    rfl
-  have noHeadEnv : updated = ReferenceSSA.Register.Env.empty :=
-    updatedEq.trans (afterReadsEq.trans noGlueEnv)
-  obtain ⟨noHeadSlots, noOutgoingArgs⟩ := emptySlots (noHeadEnv ▸ outgoingReads)
-  have noHeadParams : head.params = [] :=
-    List.map_eq_nil_iff.mp (headTypes.symm.trans (congrArg (List.map Prod.snd) noHeadSlots))
-  have enteredPoint := (point.relocate src.target dst.target 0 0).emptyEnvironment
-  obtain ⟨glueSaved, targetWrites, afterWrites⟩ := enteredPoint.materializedParamOutcome checkedParams writes
-  let glueExit := glueSaved.advance
-  have glueBodyFetched : view.bodyAt glueArrival.frame glueArrival.block =
-      some (glue.body.map (decodeRegOp (language := sliceLanguage slice) (graphBase (language := sliceLanguage slice) locals graph))) := glueFetch.1
-  have transfer : view.StepOutcome glueArrival glueExit mode := by
-    have bodyFound := glueBodyFetched.trans (congrArg (fun ops =>
-      some (ops.map (decodeRegOp (language := sliceLanguage slice)
-        (graphBase (language := sliceLanguage slice) locals graph)))) noBodyPrefix)
-    apply (viewOutcome bodyFound glueFetch.2).mpr
-    change view.opStep glueArrival glueExit
-      (decodeRegOp (graphBase (language := sliceLanguage slice) locals graph) (.synthetic site (.transfer dests values))) mode
-    rw [← baseEq]
-    refine ⟨runtimeValues, glueArrival, glueSaved, ?_, ?_, ?_, rfl⟩
-    · exact argsEq.symm ▸ readGlue
-    · refine List.map_map.trans ?_
-      exact ((congrArg (List.map Sigma.fst) argsEq).trans (operands.types.trans types)).trans
-        ((congrArg (List.map Sigma.fst) paramEq.symm).trans List.map_map)
-    · exact paramEq.symm ▸ targetWrites
-  refine ⟨glueArrival, glueExit, entered, transfer, ?_⟩
-  intro _
-  have savedPosition := paramOutcomePoint targetWrites
-  have exitFrame : glueExit.frame = fn := savedPosition.2.2.1.trans frame
-  have exitBlock : glueExit.block = dst.target := savedPosition.1
-  let targetNext := atPoint glueExit outgoing.target 0
-  have headFetch := registerBlock (ssa := ssa) (q := targetNext) (exitFrame.symm ▸ function) headFound
-  have headHeader : (decodedHeader (language := sliceLanguage slice) (graphBase (language := sliceLanguage slice) locals graph) head).params = [] := by
-    change List.map _ head.params = []
-    rw [noHeadParams]
-    rfl
-  have glueExitFetch := registerBlock (ssa := ssa) (q := glueExit) (exitFrame.symm ▸ function) (exitBlock.symm ▸ glueFound)
-  have lowerOutgoing : lowerEdge (language := sliceLanguage slice) base outgoing =
-      (⟨outgoing.target, []⟩ : CFGEdge (Sigma (MemoryRead EarlyTy (sliceLoweringLanguage slice).literal))) := by
-    change (⟨outgoing.target, outgoing.arguments.map (BIR.operand (language := sliceLanguage slice) (lang := sliceLoweringLanguage slice) base)⟩ : CFGEdge _) = _
-    rw [noOutgoingArgs]
-    rfl
-  have onward : view.metaView.Transfer (lowerEdge base outgoing) glueExit targetNext false :=
-    lowerOutgoing.symm ▸ emptyJump headFetch.2 headHeader
-  have forwarded : view.StepOutcome glueExit targetNext false := by
-    have bodyFound := glueExitFetch.1.trans (congrArg (fun ops =>
-      some (ops.map (decodeRegOp (language := sliceLanguage slice)
-        (graphBase (language := sliceLanguage slice) locals graph)))) noBodyPrefix)
-    apply (viewOutcome bodyFound glueExitFetch.2).mpr
-    have exitPC : glueExit.instruction = 1 := congrArg (· + 1) savedPosition.2.1
-    rw [exitPC]
-    refine ⟨rfl, ?_⟩
-    change view.metaView.ControlStep glueExit targetNext
-      (lowerSSATerm (graphBase (language := sliceLanguage slice) locals graph) glue.ending) false
-    rw [glueEnding, ← baseEq]
-    exact onward
-  have finalPoint := (afterWrites.advanceTarget.relocate next.block outgoing.target next.instruction 0)
-  rw [atPoint_self] at finalPoint
-  have environment : witness.entryRho src.target = ReferenceSSA.Register.Env.empty :=
-    entry.trans (congrArg (fun slots => ReferenceSSA.Register.envFromSlots slots head.params) noHeadSlots)
-  exact ⟨targetNext, forwarded, environment.symm ▸ finalPoint⟩
 
 private theorem declaredParameters {slice : Slice} {profile : Profile}
     {memory : EarlyMem slice profile} {fn graph header}
@@ -936,7 +697,7 @@ theorem EdgeRenames.runJumpGlueOperands
     let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
     ∃ (arrived loaded targetRead sourceRead : MemoryRegisters (sliceLanguage slice) profile) (glue : EarlySSABlock slice) (header : EarlyMemBlock slice)
         (head : EarlySSABlock slice),
-    ∃ outgoing loads args afterReads updated dests values headSlots runtimeValues,
+    ∃ sourceGraph outgoing loads args afterReads updated dests values headSlots runtimeValues,
       view.StepOutcome q arrived false ∧
       Steps (fun a b => view.StepOutcome a b false) arrived loaded ∧
       graph.blocks.find? (·.id == dst.target) = some glue ∧
@@ -947,17 +708,20 @@ theorem EdgeRenames.runJumpGlueOperands
       view.metaView.readOperands (args.map (BIR.operand base)) loaded = some (runtimeValues, targetRead) ∧
       InstructionPoint source view.metaView base afterReads sourceRead targetRead ∧
       LinearRegisterCoverage view.metaView base targetRead ∧
-      ParamsRename afterReads header.params args updated dests values ∧
+      RhoDeclared source fn afterReads ∧ ParamsRename afterReads header.params args updated dests values ∧
       source.ParamOutcome header.params runtimeValues
         {sourceRead with block := src.target, instruction := 0} next mode ∧
       SlotsRead updated headSlots outgoing.arguments ∧
       headSlots.map Prod.snd = head.params.map Sigma.fst ∧
-      witness.entryRho src.target = ReferenceSSA.Register.envFromSlots headSlots head.params := by
+      witness.entryRho src.target = ReferenceSSA.Register.envFromSlots headSlots head.params ∧
+      source.graphAt fn = some sourceGraph ∧
+      sourceGraph.blocks.find? (·.id == src.target) = some header ∧
+      headSlots = incomingSlots sourceGraph header ∧ (head.params.map (·.2.id)).Nodup := by
   dsimp only
   obtain ⟨sourceGraph, header, glue, head, outgoing, carried, loads, args, afterReads, updated,
     dests, values, glueSlots, headSlots, sourceFound, sourceHeader, glueFound, headFound, _, _,
     glueEnding, glueTypes, headTypes, incoming, carriedEnv, checked, renamed, params, glueBody,
-    onward, distinct, _, entry, captured, _⟩ := edge.route
+    onward, distinct, headDistinct, entry, captured, needed⟩ := edge.route
   let view := ssa.regView (language := sliceLanguage slice)
   let base := graphBase (language := sliceLanguage slice) locals graph
   have baseEq : SSA.baseOf (language := sliceLanguage slice) ssa fn = base :=
@@ -1004,9 +768,310 @@ theorem EdgeRenames.runJumpGlueOperands
   obtain ⟨_, _, _, _, prepared⟩ := stored.prepareOperands formed renamed arrivedPoint fresh run
   have afterCoverage := stored.coverageAfterOperands formed renamed glueFrame finalFrame
     prepared.targetUnique arrivedCoverage initializes replay
-  exact ⟨arrived, loaded, targetRead, sourceRead, glue, header, head, outgoing, loads, args, afterReads,
+  exact ⟨arrived, loaded, targetRead, sourceRead, glue, header, head, sourceGraph, outgoing, loads, args, afterReads,
     updated, dests, values, headSlots, runtime, entered, steps, glueFound, headFound, glueBody,
     glueEnding, finalFrame, finalLabel, finalPC, evaluated, replay, consumed, afterCoverage,
-    params, writes, onward, headTypes, entry⟩
+    (fun root ty operand bound => declaredGlue root ty operand (renamed.lookupBefore bound)),
+    params, writes, onward, headTypes, entry, sourceFound, sourceHeader, needed, headDistinct⟩
+
+private theorem virtualParamsOf_mem {params : List (Sigma (MemoryPlace EarlyTy))} {r t}
+    (member : (r, t) ∈ virtualParamsOf params) :
+    ∃ p ∈ params, p.1 = t ∧ p.2.logical.root = r ∧ p.2.storage = .virtual := by
+  obtain ⟨⟨ty, ⟨logical, cls⟩⟩, found, eq⟩ := List.mem_filterMap.mp member
+  cases cls
+  · cases Option.some.inj eq
+    exact ⟨_, found, rfl, rfl, rfl⟩
+  · cases eq
+
+private theorem incomingSlot_bound {slice : Slice} {graph : EarlyMemGraph slice} {block : EarlyMemBlock slice}
+    (unique : VirtualParamDestinations block.params)
+    {slot} (member : slot ∈ incomingSlots graph block) :
+    Memory.pointBindings (language := sliceLanguage slice) graph block 0 slot.1 slot.2 := by
+  change slot ∈ virtualParamsOf block.params ++
+    (graph.incomingBindings (sliceLanguage slice).operands.isCopy block.id).filter
+      (fun fact => !(virtualParamsOf block.params).any (·.1 == fact.1)) at member
+  rcases List.mem_append.mp member with virtual | inherited
+  · obtain ⟨p, inParams, ty, root, cls⟩ := virtualParamsOf_mem virtual
+    exact ty ▸ root ▸ Memory.pointBindings_param (language := sliceLanguage slice) unique inParams cls
+  · obtain ⟨needed, unshadowed⟩ := List.mem_filter.mp inherited
+    refine Memory.pointBindings_incoming (language := sliceLanguage slice) needed ?_
+    intro p inParams cls same
+    have projected : (p.2.logical.root, p.1) ∈ virtualParamsOf block.params := by
+      apply List.mem_filterMap.mpr
+      refine ⟨p, inParams, ?_⟩
+      obtain ⟨_, ⟨_, storage⟩⟩ := p
+      cases cls
+      rfl
+    have shadow : (virtualParamsOf block.params).any (·.1 == slot.1) = true :=
+      List.any_eq_true.mpr ⟨_, projected, by simp [same]⟩
+    simp only [shadow, Bool.not_true, Bool.false_eq_true] at unshadowed
+
+private theorem ParamsRename.transferTypes {slice : Slice} {before params args after dests values}
+    (rename : ParamsRename (slice := slice) before params args after dests values) :
+    values.map Sigma.fst = dests.map Sigma.fst := by
+  induction rename with
+  | nil => rfl
+  | virtual _ ih => exact ih
+  | materialized _ ih => exact congrArg (_ :: ·) ih
+
+private theorem writtenParamClass {memory : Memory lang profile}
+    {p next : MemoryRegisters language profile} {params values ceiling mode}
+    (writes : memory.WriteParams params values p next mode ceiling) (normal : mode = false) :
+    ∀ row ∈ params, memory.classAt p.frame row.2.logical.root = some row.2.storage := by
+  induction writes with
+  | nil => intro _ member; cases member
+  | @cons ty place params value values state started stored next exhausting ceiling opens write tail ih =>
+    have startedFrame : started.frame = state.frame := by
+      split at opens
+      · cases opens; rfl
+      · exact (beginsPoint opens).2.2.1
+    intro row member
+    rcases List.mem_cons.mp member with rfl | later
+    · exact startedFrame ▸ (write_tracked write).choose_spec.2
+    · have frame := (writesPoint write).2.2.1.trans startedFrame
+      exact frame ▸ ih normal row later
+  | exhausted => cases normal
+
+private theorem fetchedViewOp {rv : RegView lang profile}
+    {q next : MemoryRegisters language profile} {body block op mode}
+    (fetched : rv.bodyAt q.frame q.block = some body)
+    (metadata : rv.metaView.blockAt q = some block)
+    (pc : body[q.instruction]? = some op)
+    (tick : rv.opStep q next op mode) :
+    rv.StepOutcome q next mode := by
+  apply (viewOutcome fetched metadata).mpr
+  rw [pc]
+  exact tick
+
+/-- A committed Memory jump is simulated through the checked glue block and
+the retained successor, with the successor's environment and linear vacancy. -/
+theorem EdgeRenames.jumpNormal
+    {slice : Slice} {profile : Profile}
+    {source : EarlyMem slice profile} {ssa : EarlySSA slice profile}
+    {fn locals graph witness site argSite before p q next src dst}
+    {sourceBlock : EarlyMemBlock slice} {parent : EarlySSABlock slice}
+    (edge : EdgeRenames source fn graph witness site argSite before src dst)
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (frame : q.frame = fn)
+    (sourceFetch : source.blockAt (language := sliceLanguage slice) p = some sourceBlock)
+    (sourcePC : p.instruction = sourceBlock.body.length)
+    (sourceJump : sourceBlock.ending = .jump src)
+    (targetFetch : graph.blocks.find? (·.id == q.block) = some parent)
+    (targetPC : q.instruction = parent.body.length)
+    (targetJump : parent.ending = .jump dst)
+    (declared : RhoDeclared (language := sliceLanguage slice) source fn before)
+    (point : InstructionPoint (language := sliceLanguage slice) source ssa.regView.metaView
+      (SSA.baseOf (language := sliceLanguage slice) ssa fn) before p q)
+    (coverage : LinearRegisterCoverage (language := sliceLanguage slice) ssa.regView.metaView
+      (SSA.baseOf (language := sliceLanguage slice) ssa fn) q)
+    (step : (Memory.Execution (language := sliceLanguage slice)).step source p next)
+    (committed : next.resourceExhausted = false) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+    ∃ targetNext, Steps (fun a b => view.StepOutcome a b false) q targetNext ∧
+      InstructionPoint source view.metaView base (witness.entryRho src.target) next targetNext ∧
+      LinearRegisterCoverage view.metaView base targetNext := by
+  dsimp only
+  have raw := Memory.execution_step_iff.mp step
+  unfold Memory.Step at raw
+  split at raw
+  · contradiction
+  rw [committed] at raw
+  have transfer : source.Transfer (language := sliceLanguage slice) src p next false := by
+    have noOp : sourceBlock.body[p.instruction]? = none := by
+      rw [sourcePC]
+      exact List.getElem?_eq_none (Nat.le_refl _)
+    have control := Memory.StepOutcome.terminatorAt (language := sliceLanguage slice) raw sourceFetch noOp
+    rw [sourceJump] at control
+    exact control
+  obtain ⟨arrived, loaded, targetRead, sourceRead, glue, header, head, srcGraph, outgoing, loads,
+    args, afterReads, updated, dests, values, headSlots, runtime, entered, loadSteps, glueFound, headFound,
+    glueBody, glueEnding, loadFrame, loadBlock, loadPC, evaluated, replay, consumed, vacant, afterDeclared, params,
+    sourceWrites, onward, headTypes, entry, sourceFound, sourceHeader, needed, headDistinct⟩ :=
+    EdgeRenames.runJumpGlueOperands edge handoff formed lookup reached frame sourceFetch sourcePC sourceJump
+      targetFetch targetPC targetJump declared point coverage transfer
+  let view := ssa.regView (language := sliceLanguage slice)
+  let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+  let graphBase' := graphBase (language := sliceLanguage slice) locals graph
+  have baseEq : base = graphBase' := SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup
+  have headerMem : header ∈ srcGraph.blocks.toList := by
+    exact Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some sourceHeader)
+  obtain ⟨⟨srcLocals, _⟩, srcLookup, srcEq⟩ := Option.map_eq_some_iff.mp sourceFound
+  cases srcEq
+  have unique := handoff.promotion.2.1 _ (AList.lookup_mem srcLookup) _ headerMem
+  have checked := declaredParameters handoff sourceFound headerMem
+  obtain ⟨physical, physicalReads, paramValues⟩ := ParamsRename.projectReads params handoff checked replay
+  have aligned := consumed.relocate src.target targetRead.block 0 targetRead.instruction
+  rw [atPoint_self] at aligned
+  have sourceBatch : source.WriteParams (language := sliceLanguage slice) header.params runtime
+      (atPoint sourceRead src.target 0) next false := sourceWrites
+  obtain ⟨done, targetWrites, final⟩ := ParamsRename.writeNormal params unique aligned paramValues sourceBatch
+  have writePos := writeParamsPoint targetWrites
+  have readPos := Memory.readOperands_frame (language := sliceLanguage slice) physicalReads
+  have doneFrame := writePos.2.2.1.trans (readPos.frame.trans loadFrame)
+  have doneBlock := writePos.1.trans (readPos.block.trans loadBlock)
+  have donePC := writePos.2.1.trans (readPos.instruction.trans loadPC)
+  have doneCoverage : LinearRegisterCoverage view.metaView base done := by
+    apply vacant.afterWrites targetWrites
+    intro row member
+    apply Or.inl
+    have cls := writtenParamClass targetWrites rfl row member
+    obtain ⟨d, _, rfl⟩ := List.mem_map.mp member
+    rw [readPos.frame, loadFrame] at cls
+    change d.2.root.id < base
+    exact baseEq.symm ▸ materialized_lt_graphBase (language := sliceLanguage slice) lookup cls
+  have finishGlue : ∃ exit, Steps (fun a b => view.StepOutcome a b false) loaded exit ∧
+      exit.frame = fn ∧ exit.block = dst.target ∧ exit.instruction = glue.body.length ∧
+      InstructionPoint source view.metaView base updated next exit ∧
+      LinearRegisterCoverage view.metaView base exit := by
+    cases dests with
+    | nil =>
+      have noArgs := List.map_eq_nil_iff.mp (ParamsRename.transferTypes params)
+      subst values
+      have evalNil : some ([], loaded) = some (physical, targetRead) := physicalReads
+      cases Option.some.inj evalNil
+      cases targetWrites
+      have last : loaded.instruction = glue.body.length := by
+        rw [glueBody]
+        simpa [transferOps] using loadPC
+      exact ⟨loaded, .nil _, loadFrame, loadBlock, last, final, doneCoverage⟩
+    | cons dest rest =>
+      let transferOp : SSAOp (EarlyLowering slice) := .synthetic site (.transfer (dest :: rest) values)
+      have body : glue.body = List.append loads [transferOp] := glueBody
+      have found : glue.body[loaded.instruction]? = some transferOp := by
+        rw [loadPC, body]
+        exact (List.getElem?_append_right (l₁ := loads) (l₂ := [transferOp]) (Nat.le_refl _)).trans
+          (congrArg (fun index => [transferOp][index]?) (Nat.sub_self _))
+      obtain ⟨atBody, atBlock⟩ := registerBlock (ssa := ssa) (language := sliceLanguage slice)
+        (loadFrame.symm ▸ lookup) (loadBlock.symm ▸ glueFound)
+      have fetch : (glue.body.map (decodeRegOp (language := sliceLanguage slice) graphBase'))[loaded.instruction]? =
+          some (decodeRegOp graphBase' transferOp) :=
+        (List.getElem?_map).trans (congrArg (Option.map _) found)
+      have opTick : view.opStep loaded done.advance
+          (decodeRegOp (language := sliceLanguage slice) graphBase' transferOp) false := by
+        change view.opStep loaded done.advance (decodeRegOp (language := sliceLanguage slice) graphBase' transferOp) false
+        rw [← baseEq]
+        refine ⟨physical, targetRead, done, physicalReads, ?_, targetWrites, rfl⟩
+        exact List.map_map.trans (ParamsRename.transferTypes params)
+      have tick := fetchedViewOp atBody atBlock fetch opTick
+      have last : done.advance.instruction = glue.body.length := by
+        rw [body]
+        exact (congrArg (· + 1) donePC).trans (List.length_append (as := loads) (bs := [transferOp])).symm
+      exact ⟨done.advance, .cons tick (.nil _), doneFrame, doneBlock, last, final.advanceTarget, doneCoverage⟩
+  obtain ⟨exit, finish, exitFrame, exitBlock, exitPC, related, exitCoverage⟩ := finishGlue
+  have sourcePos := writeParamsPoint sourceBatch
+  have sourceFrame := sourcePos.2.2.1.trans ((Memory.readOperands_frame evaluated).frame.trans (point.frame.trans frame))
+  have reachedNext := Concrete.Memory.finite_next reached step
+  have available : ∀ slot ∈ headSlots, ∃ val, source.loadValue (language := sliceLanguage slice)
+      next (ty := slot.2) ⟨⟨slot.1, []⟩, .virtual⟩ = some val := by
+    intro slot member
+    have bound := incomingSlot_bound unique (needed ▸ member)
+    have atZero : next.instruction = 0 := sourcePos.2.1
+    exact Memory.definitelyBound_reached handoff.promotion reachedNext (sourceFrame.symm ▸ sourceFound)
+      (sourcePos.1.symm ▸ sourceHeader) (atZero.symm ▸ Nat.zero_le _) (atZero.symm ▸ bound)
+  have finalDeclarations : RhoDeclared source fn updated :=
+    ParamsRename.declared params afterDeclared checked
+  obtain ⟨headValues, headEval, headLoaded⟩ := SlotsRead.runCopies onward related
+    (fun _ _ _ bound => finalDeclarations.copy handoff bound) available
+  have targetPoint : InstructionBacking source view.metaView next exit := related.toInstructionBacking
+  have exitCover : LinearRegisterCoverage view.metaView graphBase' exit := baseEq ▸ exitCoverage
+  have headEval' := (baseEq ▸ headEval :
+    view.metaView.readOperands (outgoing.arguments.map (BIR.operand graphBase')) exit = some (headValues, exit))
+  obtain ⟨targetNext, forwarded, _, _, targetFinal, targetCoverage⟩ :=
+    receiveJumpSlots formed lookup exitFrame (exitBlock.symm ▸ glueFound) exitPC glueEnding
+      headFound headTypes headDistinct (slotsRead_copy onward handoff finalDeclarations)
+      targetPoint exitCover headEval' headLoaded
+  refine ⟨targetNext, .cons entered (loadSteps.append (finish.append (.cons forwarded (.nil _)))), ?_, ?_⟩
+  · change InstructionPoint source view.metaView base (witness.entryRho src.target) next targetNext
+    exact baseEq.symm ▸ entry.symm ▸ targetFinal
+  · change LinearRegisterCoverage view.metaView base targetNext
+    exact baseEq.symm ▸ targetCoverage
+
+/-- A failed Memory jump reaches the corresponding physical reservation
+failure after consuming the checked glue operands. -/
+theorem EdgeRenames.jumpExhausted
+    {slice : Slice} {profile : Profile}
+    {source : EarlyMem slice profile} {ssa : EarlySSA slice profile}
+    {fn locals graph witness site argSite before p q next src dst}
+    {sourceBlock : EarlyMemBlock slice} {parent : EarlySSABlock slice}
+    (edge : EdgeRenames source fn graph witness site argSite before src dst)
+    (handoff : source.HandoffWF (language := sliceLanguage slice))
+    (formed : ssa.WF (language := sliceLanguage slice))
+    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (reached : (Memory.Execution (language := sliceLanguage slice)).finite source p)
+    (frame : q.frame = fn)
+    (sourceFetch : source.blockAt (language := sliceLanguage slice) p = some sourceBlock)
+    (sourcePC : p.instruction = sourceBlock.body.length)
+    (sourceJump : sourceBlock.ending = .jump src)
+    (targetFetch : graph.blocks.find? (·.id == q.block) = some parent)
+    (targetPC : q.instruction = parent.body.length)
+    (targetJump : parent.ending = .jump dst)
+    (declared : RhoDeclared (language := sliceLanguage slice) source fn before)
+    (point : InstructionPoint (language := sliceLanguage slice) source ssa.regView.metaView
+      (SSA.baseOf (language := sliceLanguage slice) ssa fn) before p q)
+    (coverage : LinearRegisterCoverage (language := sliceLanguage slice) ssa.regView.metaView
+      (SSA.baseOf (language := sliceLanguage slice) ssa fn) q)
+    (step : (Memory.Execution (language := sliceLanguage slice)).step source p next)
+    (exhausted : next.resourceExhausted = true) :
+    let view := ssa.regView (language := sliceLanguage slice)
+    ∃ loaded failed, Steps (fun a b => view.StepOutcome a b false) q loaded ∧
+      view.StepOutcome loaded failed true := by
+  dsimp only
+  have raw := Memory.execution_step_iff.mp step
+  unfold Memory.Step at raw
+  split at raw
+  · contradiction
+  obtain ⟨_, failed, tick⟩ := raw
+  have transfer : source.Transfer (language := sliceLanguage slice) src p failed true := by
+    have noOp : sourceBlock.body[p.instruction]? = none := by
+      rw [sourcePC]
+      exact List.getElem?_eq_none (Nat.le_refl _)
+    have control := Memory.StepOutcome.terminatorAt (language := sliceLanguage slice) tick sourceFetch noOp
+    rw [sourceJump] at control
+    exact control
+  obtain ⟨arrived, loaded, targetRead, sourceRead, glue, header, _, srcGraph, _, loads, args, afterReads,
+    updated, dests, values, _, runtime, entered, loadSteps, glueFound, _, glueBody, _, loadFrame, loadBlock,
+    loadPC, evaluated, replay, consumed, _, _, params, sourceWrites, _, _, _, sourceFound, sourceHeader, _, _⟩ :=
+    EdgeRenames.runJumpGlueOperands edge handoff formed lookup reached frame sourceFetch sourcePC sourceJump
+      targetFetch targetPC targetJump declared point coverage transfer
+  let view := ssa.regView (language := sliceLanguage slice)
+  let base := SSA.baseOf (language := sliceLanguage slice) ssa fn
+  let graphBase' := graphBase (language := sliceLanguage slice) locals graph
+  have baseEq : base = graphBase' := SSA.baseOf_of_lookup (language := sliceLanguage slice) lookup
+  have headerMem : header ∈ srcGraph.blocks.toList :=
+    Array.mem_toList_iff.mpr (Array.mem_of_find?_eq_some sourceHeader)
+  have checked := declaredParameters handoff sourceFound headerMem
+  obtain ⟨⟨srcLocals, _⟩, srcLookup, eq⟩ := Option.map_eq_some_iff.mp sourceFound
+  cases eq
+  have unique := handoff.promotion.2.1 _ (AList.lookup_mem srcLookup) _ headerMem
+  have aligned := consumed.relocate src.target targetRead.block 0 targetRead.instruction
+  rw [atPoint_self] at aligned
+  have srcFrame := (Memory.readOperands_frame evaluated).frame.trans (point.frame.trans frame)
+  obtain ⟨physical, evaluatedPhysical, valuesPhysical⟩ := ParamsRename.projectReads params handoff checked replay
+  have refusal := ParamsRename.writeExhausted params unique (srcFrame.symm ▸ checked)
+    aligned valuesPhysical sourceWrites
+  cases dests with
+  | nil => exact (refusal.2.2 trivial).elim
+  | cons dest rest =>
+    let transferOp : SSAOp (EarlyLowering slice) := .synthetic site (.transfer (dest :: rest) values)
+    have body : glue.body = List.append loads [transferOp] := glueBody
+    have found : glue.body[loaded.instruction]? = some transferOp := by
+      rw [loadPC, body]
+      exact (List.getElem?_append_right (l₁ := loads) (l₂ := [transferOp]) (Nat.le_refl _)).trans
+        (congrArg (fun index => [transferOp][index]?) (Nat.sub_self _))
+    obtain ⟨atBody, atBlock⟩ := registerBlock (ssa := ssa) (language := sliceLanguage slice)
+      (loadFrame.symm ▸ lookup) (loadBlock.symm ▸ glueFound)
+    have fetch : (glue.body.map (decodeRegOp (language := sliceLanguage slice) graphBase'))[loaded.instruction]? =
+        some (decodeRegOp graphBase' transferOp) :=
+      List.getElem?_map.trans (congrArg (Option.map _) found)
+    have opTick : view.opStep loaded targetRead.advance
+        (decodeRegOp (language := sliceLanguage slice) graphBase' transferOp) true := by
+      rw [← baseEq]
+      exact ⟨physical, targetRead, targetRead, evaluatedPhysical,
+        List.map_map.trans (ParamsRename.transferTypes params), refusal, rfl⟩
+    exact ⟨loaded, targetRead.advance, .cons entered loadSteps, fetchedViewOp atBody atBlock fetch opTick⟩
 
 end Concrete.Memory.SSARenaming

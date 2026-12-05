@@ -1044,11 +1044,11 @@ private theorem MaterializedState.afterVirtualBegin {memory : Memory lang profil
     · cases virtual.symm.trans cls
 
 private theorem MaterializedState.afterVirtualWrite {memory : Memory lang profile}
-    {p q saved : MemoryRegisters language profile} {ty : language.operands.Ty} {root tracked : PlaceId} {value}
+    {p q saved : MemoryRegisters language profile} {ty : language.operands.Ty} {root tracked : PlaceId} {value ceiling}
     (backing : MaterializedState p q tracked)
     (distinct : tracked ≠ root)
     (detached : VirtualRootDetached p root)
-    (write : memory.Writes p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value saved) :
+    (write : memory.Writes p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value saved ceiling) :
     MaterializedState saved q tracked := by
   have evaluated := write.2.2.1
   simp only [Memory.writeValue] at evaluated
@@ -1209,9 +1209,9 @@ theorem read_preserves_initialized_unique {memory : Memory lang profile}
     · exact unique.erase _
 
 private theorem virtualWrite_preserves_detached {memory : Memory lang profile}
-    {q next : MemoryRegisters language profile} {ty : language.operands.Ty} {written root value}
+    {q next : MemoryRegisters language profile} {ty : language.operands.Ty} {written root value ceiling}
     (detached : VirtualRootDetached q root)
-    (write : memory.Writes q (⟨⟨written, []⟩, .virtual⟩ : MemoryPlace _ ty) value next) :
+    (write : memory.Writes q (⟨⟨written, []⟩, .virtual⟩ : MemoryPlace _ ty) value next ceiling) :
     VirtualRootDetached next root := by
   have evaluated := write.2.2.1
   simp only [Memory.writeValue] at evaluated
@@ -2092,11 +2092,11 @@ theorem InstructionPoint.destructureEmpty {source target : Memory lang profile}
 /-- A virtual bind or assignment changes the name in the source
 environment and uses the already prepared target operand as its value. -/
 theorem VirtualEnvironment.afterTransfer {source target : Memory lang profile}
-    {base p q saved ty root value}
+    {base p q saved ty root value ceiling}
     {rho : Rho language.operands.Ty lang.literal} {operand : SSARead _ lang.literal ty}
     (environment : VirtualEnvironment source target base rho p q)
     (agreement : operandValue target base q operand = some value)
-    (written : source.Writes p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value saved) :
+    (written : source.Writes p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value saved ceiling) :
     VirtualEnvironment source target base (updateRho rho root (some ⟨ty, operand⟩)) saved q := by
   intro other argTy arg bound
   by_cases equal : other = root
@@ -2111,9 +2111,9 @@ theorem VirtualEnvironment.afterTransfer {source target : Memory lang profile}
       (environment _ _ _ original)
 
 theorem InstructionBacking.afterVirtualWrite {source target : Memory lang profile}
-    {p q saved ty root value}
+    {p q saved ty root value ceiling}
     (point : InstructionBacking source target p q)
-    (write : source.Writes p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value saved) :
+    (write : source.Writes p (⟨⟨root, []⟩, .virtual⟩ : MemoryPlace _ ty) value saved ceiling) :
     InstructionBacking source target saved q := by
   have cls := write_class write
   have evaluated := write.2.2.1
@@ -2202,7 +2202,7 @@ private theorem materializedWrite_shape {memory : Memory lang profile}
       cases Option.some.inj eq
       exact ⟨owners, q.zeroValues, bytes, rfl, fun _ _ => rfl⟩
 
-private theorem virtualLoad_afterMaterializedWrite {memory : Memory lang profile}
+theorem virtualLoad_afterMaterializedWrite {memory : Memory lang profile}
     {q next : MemoryRegisters language profile} {ty readTy : language.operands.Ty}
     {place : Place _ ty} {root : PlaceId} {value ceiling}
     (write : memory.Writes q ⟨place, .materialized⟩ value next ceiling) :

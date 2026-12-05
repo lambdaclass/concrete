@@ -366,27 +366,32 @@ private theorem edgeSegmentKeepsHead {source : Mem} {target : Output} {fn block 
     {head ending prelude body origins after endingPrelude suffix root}
     (segment : Concrete.Memory.SSARenamingCheck.SegmentRenames source target fn block idx before
       [⟨origin, .beginLifetime root⟩] head prelude body origins after ending endingPrelude suffix) :
-    ending = head := by
+    ending = head ∧ after = before := by
   cases segment with
-  | ordinary _ _ tail => cases tail; rfl
+  | ordinary instruction _ tail => cases tail; cases instruction <;> exact ⟨rfl, rfl⟩
   | residual rename _ _ _ =>
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
 
-/-- Exercise the checked glue route with both literal arguments, including
-the physical batch and its possible resource refusal. -/
+/-- Exercise both outcomes of the general jump simulation through the
+registered compiler result and its checked renaming. -/
 theorem registeredLiteralPhysicalEdge :
     let view := edgeOutput.regView (language := sliceLanguage slice0)
     let registerBase := SSA.baseOf (language := sliceLanguage slice0) edgeOutput mainFn
-    let sourceEdge : CFGEdge (Sigma (MemoryRead EarlyTy low.literal)) :=
-      ⟨⟨1⟩, [⟨u8, literalByte 7⟩, ⟨u8, literalByte 9⟩]⟩
-    ∃ (before after : Register.Env slice0), ∀ p q next mode,
+    ∃ (before after : Register.Env slice0), ∀ p q next,
+      (Memory.Execution (language := sliceLanguage slice0)).finite edgeInput p →
+      p.block = ⟨0⟩ → p.instruction = 1 →
       q.frame = mainFn → q.block = ⟨0⟩ → q.instruction = 1 →
       InstructionPoint edgeInput view.metaView registerBase before p q →
-      edgeInput.Transfer sourceEdge p next mode →
-      ∃ glueArrival glueExit, view.StepOutcome q glueArrival false ∧ view.StepOutcome glueArrival glueExit mode ∧
-        (mode = false → ∃ targetNext, view.StepOutcome glueExit targetNext false ∧
-          InstructionPoint edgeInput view.metaView registerBase after next targetNext) := by
+      LinearRegisterCoverage view.metaView registerBase q →
+      (Memory.Execution (language := sliceLanguage slice0)).step edgeInput p next →
+      (next.resourceExhausted = false →
+        ∃ targetNext, Steps (fun a b => view.StepOutcome a b false) q targetNext ∧
+          InstructionPoint edgeInput view.metaView registerBase after next targetNext ∧
+          LinearRegisterCoverage view.metaView registerBase targetNext) ∧
+      (next.resourceExhausted = true →
+        ∃ loaded failed, Steps (fun a b => view.StepOutcome a b false) q loaded ∧
+          view.StepOutcome loaded failed true) := by
   obtain ⟨checked⟩ := buildSSA_renaming edgeBuilt.1
   let sourceGraph := (edgeInput.functions[0]'(by decide)).2.2
   let sourceHead := sourceGraph.blocks[0]'(by decide)
@@ -399,7 +404,7 @@ theorem registeredLiteralPhysicalEdge :
     have parts := Prod.mk.inj (Option.some.inj (lookup.symm.trans known))
     rw [parts.2, checked.witnessEq] at headFound
     exact Option.some.inj (headFound.symm.trans (by with_unfolding_all rfl))
-  have sameEnd : ending = head := edgeSegmentKeepsHead segment
+  obtain ⟨sameEnd, sameEnv⟩ := edgeSegmentKeepsHead segment
   subst ending
   rw [retainedEq] at term
   let sourceEdge : CFGEdge (Sigma (MemoryRead EarlyTy low.literal)) :=
@@ -408,32 +413,28 @@ theorem registeredLiteralPhysicalEdge :
   change Concrete.Memory.SSARenamingCheck.TermRenames edgeInput mainFn sourceHead.id graph
     (checked.program.witnessOf mainFn) before _ (.jump sourceEdge) (.jump targetEdge) at term
   refine ⟨before, (checked.program.witnessOf mainFn).entryRho ⟨1⟩, ?_⟩
-  intro p q next mode frame atBlock pc point ran
+  intro p q next reached sourceBlock sourcePC frame atBlock pc point coverage ran
   have found : graph.blocks.find? (·.id == q.block) = some retained := by
     have known : AList.lookup edgeOutput.functions mainFn =
         some ((edgeOutput.functions[0]'(by decide)).2) := rfl
     have parts := Prod.mk.inj (Option.some.inj (lookup.symm.trans known))
     rw [parts.2, atBlock]
     rfl
-  refine EdgeRenames.literalPhysicalJump term.2 lookup rfl ?_ found rfl frame pc point ?_ (by decide) ran
-  · intro operand member
-    rcases List.mem_cons.mp member with rfl | tail
-    · exact ⟨_, rfl⟩
-    · rcases List.mem_singleton.mp tail with rfl
-      exact ⟨_, rfl⟩
-  · intro header actual
+  have sourceFetch : edgeInput.blockAt (language := sliceLanguage slice0) p = some sourceHead := by
     have sourceFrame := point.frame.trans frame
-    have known : edgeInput.blockAt {p with block := sourceEdge.target} =
-        some (sourceGraph.blocks[1]'(by decide)) := by
-      change (edgeInput.graphAt p.frame).bind _ = _
-      rw [sourceFrame]
-      rfl
-    cases Option.some.inj (actual.symm.trans known)
-    intro parameter member
-    rcases List.mem_cons.mp member with rfl | tail
-    · rfl
-    · rcases List.mem_singleton.mp tail with rfl
-      rfl
+    unfold Memory.blockAt
+    rw [sourceFrame, sourceBlock]
+    rfl
+  have sourceGraphFound : edgeInput.graphAt mainFn = some sourceGraph := rfl
+  have entry := checked.entry mainFn (by rw [sourceGraphFound]; rfl)
+  have declared := EntryRenames.declared entry sourceGraphFound
+  have declaredBefore : RhoDeclared (language := sliceLanguage slice0) edgeInput mainFn before :=
+    sameEnv.symm ▸ declared
+  constructor
+  · exact EdgeRenames.jumpNormal term.2 edgeAdmitted (buildSSA_wf edgeBuilt.1) lookup
+      reached frame sourceFetch sourcePC rfl found pc rfl declaredBefore point coverage ran
+  · exact EdgeRenames.jumpExhausted term.2 edgeAdmitted (buildSSA_wf edgeBuilt.1) lookup
+      reached frame sourceFetch sourcePC rfl found pc rfl declaredBefore point coverage ran
 
 private def dormantLinearRoot : MemoryPlace EarlyTy emptyTy := ⟨⟨⟨0⟩, []⟩, .virtual⟩
 

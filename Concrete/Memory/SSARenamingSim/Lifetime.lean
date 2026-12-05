@@ -204,10 +204,10 @@ theorem InstructionPoint.afterVirtualEnd {source target : Memory lang profile}
 /-- A virtual start adds a live, uninitialized source root. Since the
 old initialized list was contained in the old live list, no value appears. -/
 theorem InstructionPoint.afterVirtualBegin {source target : Memory lang profile}
-    {base rho p q root ps}
+    {base rho p q root ps ceiling}
     (point : InstructionPoint source target base rho p q)
     (classified : source.classAt p.frame root = some .virtual)
-    (begins : source.Begins p root ps) :
+    (begins : source.Begins p root ps ceiling) :
     InstructionPoint source target base rho ps q := by
   rcases begins.2 with ⟨_, rfl⟩ | ⟨physical, _⟩
   · refine ⟨⟨point.frame, point.metadata, ?_, ?_, point.targetDetached,

@@ -717,6 +717,59 @@ def pointBindings (graph : MemoryGraph lang) (block : MemoryBlock lang) (index :
   BindingEvent.after (fun r t => (r, t) ∈ graph.incomingBindings language.operands.isCopy block.id)
     (blockBindingPrefix block index)
 
+/-- Incoming facts survive block parameter installation when the parameter
+list does not define their virtual root. -/
+theorem pointBindings_incoming {graph : MemoryGraph lang} {block : MemoryBlock lang} {root ty}
+    (incoming : letI := language.typeDecidableEq
+      (root, ty) ∈ graph.incomingBindings language.operands.isCopy block.id)
+    (other : ∀ p ∈ block.params, p.2.storage = .virtual → p.2.logical.root ≠ root) :
+    pointBindings graph block 0 root ty := by
+  letI := language.typeDecidableEq
+  unfold pointBindings blockBindingPrefix
+  simp only [List.take_zero, List.flatMap_nil, List.append_nil]
+  rw [paramWrites_other _ _ _ (fun p mem => other p (List.mem_reverse.mp mem))]
+  exact incoming
+
+private theorem paramWrites_defines {params : List (Sigma (MemoryPlace language.operands.Ty))}
+    (unique : VirtualParamDestinations params) {param} (member : param ∈ params)
+    (virtual : param.2.storage = .virtual) (incoming : PlaceId → language.operands.Ty → Prop) :
+    letI := language.typeDecidableEq
+    BindingEvent.after incoming (params.flatMap fun p => p.2.bindingWrites)
+      param.2.logical.root param.1 := by
+  letI := language.typeDecidableEq
+  induction params generalizing incoming with
+  | nil => cases member
+  | cons first rest ih =>
+    rw [List.flatMap_cons, BindingEvent.after_append]
+    have tailUnique : VirtualParamDestinations rest := by
+      unfold VirtualParamDestinations at unique ⊢
+      rw [List.filter_cons] at unique
+      split at unique
+      · exact (List.nodup_cons.mp unique).2
+      · exact unique
+    rcases List.mem_cons.mp member with rfl | later
+    · obtain ⟨ty, ⟨logical, cls⟩⟩ := param
+      cases virtual
+      have distinct := List.nodup_cons.mp (show (logical.root ::
+        ((rest.filter fun p => p.2.storage == .virtual).map (·.2.logical.root))).Nodup from unique)
+      have other : ∀ p ∈ rest, p.2.storage = .virtual → p.2.logical.root ≠ logical.root := by
+        intro p mem cls eq
+        exact distinct.1 (List.mem_map.mpr ⟨p, List.mem_filter.mpr ⟨mem, by simp [cls]⟩, eq⟩)
+      rw [paramWrites_other _ _ _ other]
+      change if logical.root = logical.root then ty = ty else _
+      simp
+    · exact ih tailUnique later _
+
+/-- A virtual parameter is bound at the first instruction of its block. -/
+theorem pointBindings_param {graph : MemoryGraph lang} {block : MemoryBlock lang}
+    (unique : VirtualParamDestinations block.params)
+    {param} (member : param ∈ block.params) (virtual : param.2.storage = .virtual) :
+    pointBindings graph block 0 param.2.logical.root param.1 := by
+  letI := language.typeDecidableEq
+  unfold pointBindings blockBindingPrefix
+  simp only [List.take_zero, List.flatMap_nil, List.append_nil, paramWrites_reverse unique]
+  exact paramWrites_defines unique member virtual _
+
 private theorem pointBindings_succ {graph : MemoryGraph lang} {block : MemoryBlock lang}
     {pc op} (fetch : block.body[pc]? = some op) :
     letI := language.typeDecidableEq
