@@ -1,3 +1,4 @@
+import ConcreteChecks.KernelRefl
 import ConcreteChecks.StageInterfaces.Memory.EntryReentry
 open Concrete Concrete.Memory Concrete.Interfaces Concrete.Contracts ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Memory.ReferenceSSA Concrete.Memory.ReferenceSSA.Register
@@ -38,11 +39,19 @@ private def targetGraph : EarlySSAGraph slice0 := ⟨⟨9⟩,#[
   ⟨⟨2⟩,[],[],j 8,[origin,origin]⟩,⟨⟨8⟩,[],[.synthetic (.jumpEdge helper ⟨2⟩ ⟨0⟩) (.transfer [⟨u8,p.logical⟩] [⟨u8,.literal ⟨[0]⟩⟩])],j 0,[]⟩,
   ⟨⟨3⟩,[],[],.ret none,[]⟩]⟩
 
+private def mainLowering := lowerFunctions src.storage (src.functions.take 1)
+
+private theorem mainLowered : mainLowering.toOption.isSome = true := by decide +kernel
+
 /-- The checked reference graph includes both split branch arms and the back-edge store. -/
 def targetProgram : EarlySSA slice0 profile :=
-  let main := ((registry referencePasses).buildSSA.run src).toOption.get (by decide +kernel)
-  candidate input (main.functions.take 1 ++ [(helper,[(⟨0⟩,u8)],targetGraph)])
-theorem constructed : (registry referencePasses).buildSSA.run input = .ok targetProgram := by with_unfolding_all rfl
+  candidate input (mainLowering.toOption.get mainLowered ++ [(helper,[(⟨0⟩,u8)],targetGraph)])
+
+theorem constructed : (registry referencePasses).buildSSA.run input = .ok targetProgram := by
+  have lowered : lowerFunctions input.storage input.functions = .ok targetProgram.functions := by
+    kernel_rfl
+  have accepted : (buildSSA input).isOk = true := by decide +kernel
+  exact buildSSA_eq_candidate (memory := input) (functions := targetProgram.functions) lowered accepted
 
 private abbrev byte (n : Nat) : EarlyValue := .scalar (.int .u8 n)
 private abbrev flag (b : Bool) : EarlyValue := .scalar (.bool b)

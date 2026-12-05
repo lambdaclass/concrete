@@ -1,3 +1,4 @@
+import ConcreteChecks.KernelRefl
 import Concrete.Memory.Lowering
 import Concrete.Memory.ReferenceSSA
 import Concrete.Validation.RegisterFormation
@@ -65,7 +66,7 @@ theorem shared_origin_has_structural_output :
     SSAStaticCheck.checkAdds memory ssa = true ∧
     (⟨mainFn, ⟨0⟩, .instruction 0⟩, origin) ∈ ssa.occurrences ∧
     (⟨mainFn, ⟨0⟩, .instruction 1⟩, origin) ∈ ssa.occurrences := by
-  exact ⟨by with_unfolding_all rfl, (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel),
+  exact ⟨by kernel_rfl, (Concrete.SSA.checkHandoff_iff _).mp (by decide +kernel),
     by with_unfolding_all rfl, by decide +kernel, by decide +kernel⟩
 
 /-- The residual guard is reserved before the earlier plain add at the same origin. -/

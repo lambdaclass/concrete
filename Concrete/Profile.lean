@@ -1,5 +1,5 @@
 import Concrete.Interfaces.Carriers
 
-/-- Provisional SSA validator budget in checker steps for production profiles.
-Step 5 will set this value from measurements of the production checker. -/
-def Concrete.Interfaces.Profile.defaultMaxSSAWork : Nat := 1000000
+/-- Fixed production SSA checker budget. The 128-function checked-add
+benchmark uses about 21 million ticks. See docs/compiler/STAGE_INTERFACES.md. -/
+def Concrete.Interfaces.Profile.defaultMaxSSAWork : Nat := 64_000_000

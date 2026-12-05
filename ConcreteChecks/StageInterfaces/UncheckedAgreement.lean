@@ -1,5 +1,6 @@
 import Concrete.BIR.Build
-import Concrete.Memory.ReferenceSSA
+import Concrete.Memory.ReferenceSSAValidation
+import ConcreteChecks.KernelRefl
 import Concrete.Memory
 import ConcreteSpec.Proofs.Memory
 import ConcreteChecks.StageInterfaces.Core.Ownership
@@ -93,7 +94,7 @@ example (route : Route) :
       .ok (lcbReturnJob 42) := by
     rw [registry_pipeline_run_after_parser literalReturnPasses route elaborationSource rfl
       (literalParserRun literalReturnPasses)]
-    cases route <;> with_unfolding_all rfl
+    cases route <;> kernel_rfl
   refine ⟨ran, ?_⟩
   · with_unfolding_all exact ⟨_, ⟨_, rfl, .nil _⟩, rfl⟩
 
@@ -122,7 +123,7 @@ example (route : Route) :
   refine ⟨?_, wrongLiteralElaboratorInvalid _ rfl⟩
   rw [registry_pipeline_run_after_parser _ route elaborationSource rfl
     (literalParserRun _)]
-  cases route <;> with_unfolding_all rfl
+  cases route <;> kernel_rfl
 
 -- Structural job validation accepts both functions. Imported execution
 -- observes their different returns from the supplied body and runtime input.
@@ -181,6 +182,7 @@ private def literalRegisterSSA : SSA returnLowering testProfile :=
       ⟨⟨1⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩,
       ⟨⟨0⟩, [], [], .ret (some ⟨returnType, .literal ⟨[42]⟩⟩), [literalOrigin]⟩]⟩)], [], [], []⟩
 
+set_option maxRecDepth 4096 in
 /-- The final-carrier producer returns the same literal and trace after crossing its
 separate entry block. The registry-based agreement fixture exercises the compatibility edge. -/
 theorem literal_register_agreement :
@@ -192,7 +194,12 @@ theorem literal_register_agreement :
   have tick : (SSA.Execution (language := earlyFixtureLanguage)).step literalRegisterSSA start literalRegisters := by
     apply SSA.execution_step_iff.mpr
     with_unfolding_all exact ⟨[], _, rfl, rfl, rfl, [], _, _, rfl, rfl, rfl, .nil _⟩
-  exact ⟨by with_unfolding_all rfl,
+  have lowered : Concrete.Memory.ReferenceSSA.Register.lowerFunctions
+      literalMemory.storage literalMemory.functions = .ok literalRegisterSSA.functions := by
+    kernel_rfl
+  have accepted : (Concrete.Memory.ReferenceSSA.buildSSA (slice := slice0) literalMemory).isOk = true := by
+    decide +kernel
+  exact ⟨Concrete.Memory.ReferenceSSA.buildSSA_eq_candidate (memory := literalMemory) lowered accepted,
     ⟨literalRegisters, ⟨start, SSA.execution_initial_iff.mpr (by with_unfolding_all rfl), .cons tick (.nil _)⟩,
       SSA.execution_result_iff.mpr (by with_unfolding_all rfl)⟩,
     trace_agree rfl (by with_unfolding_all rfl)⟩

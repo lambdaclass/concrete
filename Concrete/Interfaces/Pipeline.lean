@@ -490,10 +490,17 @@ structure Memory.ViewWF (memory : Memory lang profile) : Prop where
   tablesFormed : memory.TablesFormed (language := language)
   opSignaturesWF : memory.OpSignaturesWF (language := language)
 
+/-- Every virtual root has a declared Copy type. -/
+def Memory.VirtualRootsCopy (memory : Memory lang profile) : Prop :=
+  ∀ fn classes root, (fn, classes) ∈ memory.storage → (root, .virtual) ∈ classes →
+    ∃ locals graph ty, (fn, locals, graph) ∈ memory.functions ∧ (root, ty) ∈ locals ∧
+      language.operands.isCopy ty = true
+
 /-- The classified input obligations used by SSA promotion. -/
 def Memory.PromotionWF (memory : Memory lang profile) : Prop :=
   memory.InstructionsFormed language ∧ memory.VirtualParamsWF ∧
-    memory.DefinitelyBound (language := language) ∧ memory.PromotionPlacesWF language
+    memory.DefinitelyBound (language := language) ∧ memory.PromotionPlacesWF language ∧
+    memory.VirtualRootsCopy (language := language)
 
 /-- The Memory producer establishes execution formation and promotion readiness. -/
 structure Memory.HandoffWF (memory : Memory lang profile) : Prop extends

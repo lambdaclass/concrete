@@ -206,18 +206,106 @@ and its correspondence theorem live in the unsealed validation module.
 
 ### SSA preflights and refusals
 
+For ISS-0145, the sealed `Concrete/Interfaces/Pipeline.lean` defines
+`Memory.VirtualRootsCopy` and adds it as the final conjunct of
+`Memory.PromotionWF`. This applies to the MIR promotion view and the
+Memory-to-SSA input invariant. Early MIR and Memory producers establish
+the conjunct from their scalar classification. The SSA entry point uses
+the same executable check as `checkPromotion` and reports a program
+validation failure for a non-Copy virtual root. Materialized destinations
+can still use non-Copy registers as temporary operands and parameters.
+[Promotion judgment](../../Concrete/Interfaces/Pipeline.lean#L493) · [Executable admission](../../Concrete/Memory.lean#L294)
+
 Step 2 seals the `buildSSA` resource refusal clause. It requires
 `Profile.maxSSAWork` revision 1, the profile limit and a measurement above
 that limit. The outcome is `.incomplete`, exit 2.
 
-The unsealed counting fixture charges one step per stored function,
-block (including its terminator) and instruction. At the fixture's
-registered `buildSSA.run`, `registered_work_resource_iff` proves that
-the exact resource refusal occurs if and only if the count exceeds the
-profile limit. Its `measured` is limit + 1, the first excess attempt.
-The step-2 reference producer runs without a work budget. Production
-enforcement begins with the step-5 checker.
-[Refusal clause](../../Concrete/Interfaces/Pipeline.lean) · [Fixture equivalence](../../ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean) · [Stage failure outcomes](../../Concrete/Interfaces/Carriers.lean)
+The reference producer runs the renaming checker on its emitted SSA using
+entry witnesses from its allocation plans. A successful `checkRenaming`
+supplies `StaticFacts`, `ProgramRenaming` for the checked blocks, and the
+checked prologue for each source function. The block evidence covers
+preserved boundary origins, instruction segments, terminators and edges.
+The checker checks source and target block IDs once per function and
+threads a duplicate-free list of overflow trap blocks through its walk.
+The overflow proof follows the branch to its fetched trap and checks the
+trap kind, origin, and empty parameters and body. Those local facts suffice
+for the semantics of that branch. The seen list also enforces the producer's
+one-trap-per-guard allocation. The reused-trap control keeps the same origin
+and fails at the second guard's freshness check.
+`ssaRenaming_refines` uses the checked evidence and the Memory handoff
+invariant to prove whole-program behavior refinement for a successful
+`buildSSA` result. The simulation replays the source instruction and uses
+the checked destination and shared backing for its writes.
+[Whole-program proof](../../Concrete/Memory/SSARenamingSim/Program.lean)
+[Checker and soundness](../../Concrete/Memory/SSARenamingCheck/Program.lean) · [Producer connection](../../Concrete/Memory/ReferenceSSAValidation.lean)
+
+`buildSSA` spends `Profile.maxSSAWork` on the checker and reports the first
+excess attempt as `measured = limit + 1`. The work-limit fixture uses the
+registered producer and changes only the profile limit. This budget counts
+validator checks and traversed rows, including graph reachability, candidate
+comparisons in checked-add matching, and key uniqueness checks. The
+checker computes the ordered read facts and their binding closures once per
+function. Block projections equal the sealed `incomingBindings` definition.
+Entry checks, edge slots, and edge captures all use that table. The registered
+checker also uses it to reconstruct the producer's allocation witness.
+Candidate construction shares its own table before register formation.
+The checker meters the worklist, binding-event collection, and residual-support
+preflight. Add-shape extraction meters instruction enumeration, source
+classification, guard searches and type comparisons, and pair projections.
+Its metered interpretation carries an equality to the specification result.
+[Refusal clause](../../Concrete/Interfaces/Pipeline.lean) · [Registered budget control](../../ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean) · [Metered binding analysis](../../Concrete/Memory/SSARenamingCheck/Incoming.lean)
+
+
+Structural comparisons charge list rows, identifier paths, literal encodings,
+origins, and the bit widths of natural-number fields. The binary key encoder
+reserves work per 32-bit word before processing a wide identifier. It emits a
+marker and 32 payload bits per full word, with a short encoding for the final
+word. The numeric control places the same 6,001-bit layout size
+in both headers of a registered producer pair and checks the exact additional
+charge.
+
+The metering audit follows project and toolchain dependencies from both
+checker entry points and inspects executable callbacks supplied to the metered
+primitives. It reports named collection operations, recursive eliminators, and
+equality dictionaries for recursive data encountered on those paths. It also
+reports direct Nat Boolean equality and String equality on those paths. Its
+exceptions name the declarations implementing metered primitives, the listed
+checker loops and bounded constructor matches, runtime operations that bypass
+logical recursion, and the sealed binding-requirement evaluator after its
+separate reservation. The plants include a wrapper calling an unmetered helper
+in the Work module and a recursive declaration nested under a reviewed name.
+[Audit](../../scripts/checks/compiler/ssa_metering.lean)
+
+The default is a fixed 64,000,000 ticks. The 160-function benchmark uses
+28,243,094 ticks and must stay within 48,000,000, leaving at least 25% headroom.
+Callers can supply an explicit limit through the profile. The registered entry re-entry fixture
+accepts at 12,809 ticks and reports the first excess attempt when limited
+to 12,808. [Budget regression](../../scripts/checks/compiler/ssa_work_budget.sh)
+
+The checker groups checked adds by function. It indexes per-local frame
+lookups, CFG block lookups, and adjacency. Reachability follows indexed
+outgoing edges and uses an indexed set to expand each visited node once.
+The disconnected-CFG fallback skips nodes reachable from the entry. It
+still computes reachability separately from unreachable nodes to recognize
+the start of a disconnected strongly connected component.
+
+The registered producer benchmark uses two diamonds and four live roots
+per function. Chain measurements use one function with a live root.
+
+| Family | Size | Checker ticks |
+| --- | ---: | ---: |
+| Functions | 4 | 355,538 |
+| Functions | 32 | 4,353,790 |
+| Functions | 64 | 9,499,071 |
+| Functions | 128 | 20,987,732 |
+| Functions | 160 | 28,243,094 |
+| CFG chain | 32 | 36,623 |
+| CFG chain | 64 | 78,273 |
+| CFG chain | 128 | 171,507 |
+| CFG chain | 256 | 378,277 |
+
+
+[Benchmark](../../scripts/proofs/ssa-cert-bench.sh)
 
 The reference producer runs `Memory.SSAResidualChecksSupported` across
 all stored blocks. A residual check is supported only on a plain add with same-width integer
@@ -363,6 +451,13 @@ The planned `StateWF` is an invariant of the physical Memory step. MIR's logical
 The guarded `registeredLCBEndToEnd` theorem takes only validation, readiness and a successful run.
 `Stage.Sound` includes the named behavior-preservation obligations on the
 exact successful invocations, separately from structural checks and refusals.
+The sealed checked and unchecked registry validation theorems are parametric
+in the pass bundle and take SSA validation as a premise.
+`ReferenceSSA.buildSSA_validated` proves that premise for registry bundles
+wired to the reference SSA producer. The checked and unchecked composition
+corollaries wire in that producer and discharge SSA validation directly.
+[Registered SSA validation](../../Concrete/Memory/ReferenceSSAStage.lean)
+
 The trusted base for the frozen interfaces contains the following obligations.
 
 | Premise | Scope |
@@ -413,9 +508,11 @@ current source grammar cannot produce.
 - **(b), lowering and SSA.** The Core and Memory producers establish their
   registered handoffs. The reference SSA builder preserves the designated
   entry and project-bound origins and excludes invalid terminators.
-  The remaining SSA obligation is behavioral refinement on safe inputs,
-  including whole-root loan exclusion for owner writes and for owner
-  copies under a mutable loan.
+  For Slice 0, `ssaRenaming_refines` takes `Memory.HandoffWF` and a
+  successful SSA producer result. Its behavior refinement applies when the
+  source Memory program is `ProgramSafe`. Whole-root loan exclusion remains
+  a proof obligation when later slices add loans.
+  [Renaming proof](../../Concrete/Memory/SSARenamingSim/Program.lean)
 - **(a), BIR formation and LCB emission.** Accept well-formed SSA within
   the frame-slot budget, including a one-block self-loop with zero frame
   slots, and preserve its entry graph. Establish unique BIR function IDs,
