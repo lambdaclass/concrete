@@ -1,4 +1,4 @@
-import Concrete.Memory.SSARenamingResidual
+import Concrete.Memory.SSARenamingSim.Frames
 
 namespace Concrete.Memory.SSARenaming
 
@@ -81,7 +81,7 @@ private theorem endPoint {source target : Memory lang profile}
       fun row member => old.fields row (List.mem_filter.mp member).1⟩
   refine ⟨⟨point.frame, point.metadata, ?_, fun other cls => detach (point.sourceDetached other cls),
     fun other cls => detach (point.targetDetached other cls), point.sourceUnique.erase _, point.targetUnique.erase _,
-    ?_, ?_, heaps, point.sourceLiveUnique.erase _, point.targetLiveUnique.erase _, ?_, ?_, ?_, initializedLive_endedState point, ?_, ?_⟩, ?_⟩
+    ?_, ?_, heaps, point.sourceLiveUnique.erase _, point.targetLiveUnique.erase _, ?_, ?_, ?_, initializedLive_endedState point, ?_, ?_, ?_⟩, ?_⟩
   · intro other tracked
     have old := point.backing other tracked
     refine ⟨old.frame, ?_, ?_, ?_, ?_, ?_, heaps, ?_, old.nextAddressId, ?_⟩
@@ -108,6 +108,7 @@ private theorem endPoint {source target : Memory lang profile}
   · simpa only [endedState, point.targetUnaddressed.1, AList.lookup] using point.targetOwnershipBounded
   · refine ⟨?_, point.sharedIdentity.2⟩
     simpa only [endedState, point.sourceUnaddressed.1, point.targetUnaddressed.1, AList.lookup] using point.sharedIdentity.1
+  · exact List.erase_filter.symm.trans ((congrArg (List.erase · root) point.sharedLiveOrder).trans List.erase_filter)
   · exact fun other member => point.targetLiveDeclared other (List.mem_of_mem_erase member)
   · intro other ty operand binding
     have distinct : other ≠ root := by
@@ -168,7 +169,7 @@ theorem InstructionPoint.afterVirtualEnd {source target : Memory lang profile}
       rfl
     refine ⟨⟨point.frame, point.metadata, ?_, ?_, point.targetDetached, point.sourceUnique.erase _,
       point.targetUnique, ?_, ?_, point.sharedBytes, point.sourceLiveUnique.erase _,
-      point.targetLiveUnique, ?_, point.targetUnaddressed, point.targetOwnershipBounded, initializedLive_endedState point, ?_, ?_⟩, ?_⟩
+      point.targetLiveUnique, ?_, point.targetUnaddressed, point.targetOwnershipBounded, initializedLive_endedState point, ?_, ?_, ?_⟩, ?_⟩
     · intro other tracked
       have different : other ≠ root := by
         intro eq
@@ -194,6 +195,12 @@ theorem InstructionPoint.afterVirtualEnd {source target : Memory lang profile}
     · intro other cls
       simpa only [endedState, range] using point.sourceVirtualUnallocated other cls
     · exact ⟨by simpa only [endedState, old.address] using point.sharedIdentity.1, point.sharedIdentity.2⟩
+    · change (p.live.erase root).filter (fun other => source.classAt p.frame other == some .materialized) =
+        q.live.filter (fun other => target.classAt q.frame other == some .materialized)
+      rw [← List.erase_filter, ← point.sharedLiveOrder, List.erase_eq_self_iff]
+      intro member
+      have physical := (List.mem_filter.mp member).2
+      simp [classified] at physical
     · exact point.targetLiveDeclared
     · intro other ty operand binding
       have different : other ≠ root := by
@@ -217,7 +224,8 @@ theorem InstructionPoint.afterVirtualBegin {source target : Memory lang profile}
       point.sharedBytes, List.nodup_cons.mpr ⟨begins.1, point.sourceLiveUnique⟩,
       point.targetLiveUnique, point.sourceVirtualUnallocated, point.targetUnaddressed,
       point.targetOwnershipBounded,
-      (fun other member => List.mem_cons_of_mem _ (point.sourceInitializedLive other member)), point.sharedIdentity, point.targetLiveDeclared⟩, ?_⟩
+      (fun other member => List.mem_cons_of_mem _ (point.sourceInitializedLive other member)), point.sharedIdentity,
+      by simpa [List.filter_cons, classified] using point.sharedLiveOrder, point.targetLiveDeclared⟩, ?_⟩
     · intro other tracked
       have different : other ≠ root := by
         intro eq
@@ -249,6 +257,208 @@ theorem InstructionPoint.afterVirtualBegin {source target : Memory lang profile}
       · simp [Memory.loadValue, Memory.initializedAt, Memory.loadBacking, Memory.validPlace,
           List.mem_cons, same] <;> rfl
   · cases classified.symm.trans physical
+
+/-- An unaddressed lifetime uses a fresh implicit owner. It can be retired
+when its value is Copy or the root is already uninitialized. -/
+private theorem canEnd_unaddressed {target : Memory lang profile}
+    {q : MemoryRegisters language profile} {root ty}
+    (typed : target.rootType q.frame root = some ty) (plain : q.addressIds = [])
+    (bounded : Own.OwnIdsBounded q.ownership)
+    (available : q.initialized.contains root = true → language.operands.isCopy ty = true) :
+    target.canEnd q root = true := by
+  let id : Hybrid.Place := ⟨max q.nextAddressId q.ownership.nextPlace⟩
+  have slotApart (slot : Own.Slot) (member : slot ∈ q.ownership.slots) : slot.place ≠ id := by
+    intro eq
+    have small := bounded.1 slot member
+    rw [eq] at small
+    exact (Nat.not_lt_of_ge (Nat.le_max_right _ _)) small
+  have loanApart (loan) (member : loan ∈ q.ownership.loans) : loan.root ≠ id := by
+    intro eq
+    have small := bounded.2 loan member
+    rw [eq] at small
+    exact (Nat.not_lt_of_ge (Nat.le_max_right _ _)) small
+  have fresh : Own.slot q.ownership id = none :=
+    List.find?_eq_none.mpr fun slot member eq => slotApart slot member (eq_of_beq eq)
+  have drops (status : Own.Status)
+      (ready : language.operands.isCopy ty = true ∨ status = .moved) :
+      Own.canDropPlaces (target.ownerView q root ty status).1
+        [(target.ownerView q root ty status).2] = true := by
+    unfold Memory.ownerView
+    rw [plain]
+    dsimp only [AList.lookup, Option.getD_none]
+    rw [show Own.slot q.ownership ⟨max q.nextAddressId q.ownership.nextPlace⟩ = none from fresh]
+    rcases ready with copy | rfl <;> simp [Own.canDropPlaces, ← show id = ⟨max q.nextAddressId q.ownership.nextPlace⟩ from rfl,
+      *]
+    all_goals
+      exact ⟨fun slot member => .inr (.inl (.inl (slotApart slot member))), loanApart⟩
+  unfold Memory.canEnd Memory.endOwnerView
+  rw [typed]
+  simp only [Option.map_some, Option.any_some]
+  cases h : q.initialized.contains root
+  · simp only [Bool.not_false, Bool.true_or, ite_true]
+    exact drops .moved (.inr rfl)
+  · split
+    · exact drops .moved (.inr rfl)
+    · exact drops .owned (.inl (available h))
+
+private def VirtualCleanupReady (target : Memory lang profile)
+    (q : MemoryRegisters language profile) : Prop :=
+  ∀ root ty, target.rootType q.frame root = some ty →
+    target.classAt q.frame root = some .virtual →
+    q.initialized.contains root = true → language.operands.isCopy ty = true
+
+private theorem VirtualCleanupReady.afterErase {target : Memory lang profile} {q : MemoryRegisters language profile}
+    {root bytes} (ready : VirtualCleanupReady target q) :
+    VirtualCleanupReady target (endedState q root bytes) := by
+  intro other ty typed classified live
+  exact ready other ty typed classified (List.contains_iff_mem.mpr
+    (List.mem_of_mem_erase (List.contains_iff_mem.mp live)))
+
+private theorem ends_endedState {memory : Memory lang profile} {q next : MemoryRegisters language profile}
+    {root} (step : memory.Ends q root next) : next = endedState q root next.bytes := by
+  obtain ⟨_, ⟨_, rfl⟩ | ⟨_, ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩⟩⟩ := step
+  all_goals rfl
+
+private theorem ends_class {memory : Memory lang profile} {q next : MemoryRegisters language profile}
+    {root} (step : memory.Ends q root next) :
+    memory.classAt q.frame root = some .virtual ∨ memory.classAt q.frame root = some .materialized :=
+  step.2.imp And.left And.left
+
+private theorem InstructionBacking.afterTargetVirtualEnd {source target : Memory lang profile}
+    {p q root}
+    (point : InstructionBacking source target p q)
+    (virtual : target.classAt q.frame root = some .virtual)
+    (unallocated : AList.lookup q.materialized root = none) :
+    InstructionBacking source target p (endedState q root q.bytes) := by
+  have ranges := erase_of_lookup_none q.materialized root unallocated
+  have address := point.targetUnaddressed.1
+  have detached := point.targetDetached root virtual
+  have zero := erase_of_lookup_none q.zeroValues root detached.zero
+  have fields : q.movedFields.filter (fun row => row.1 != root) = q.movedFields :=
+    List.filter_eq_self.mpr fun row member => by simp [detached.fields row member]
+  have deadOwnership : (endedState q root q.bytes).ownership = q.ownership := by
+    simp [endedState, address, AList.lookup]
+  refine ⟨point.frame, point.metadata, ?_, point.sourceDetached, ?_,
+    point.sourceUnique, point.targetUnique.erase _, point.sourceUnaddressed,
+    point.sharedRanges.trans ranges.symm, point.sharedBytes, point.sourceLiveUnique,
+    point.targetLiveUnique.erase _, point.sourceVirtualUnallocated, ?_,
+    deadOwnership.symm ▸ point.targetOwnershipBounded, point.sourceInitializedLive,
+    ⟨point.sharedIdentity.1.trans deadOwnership.symm, point.sharedIdentity.2⟩, ?_,
+    fun other member => point.targetLiveDeclared other (List.mem_of_mem_erase member)⟩
+  · intro other tracked
+    have different : other ≠ root := by
+      intro same
+      subst other
+      have targetPhysical := (point.metadata.classes _ _ tracked).trans tracked.choose_spec.2
+      cases virtual.symm.trans (point.frame ▸ targetPhysical)
+    have old := point.backing other tracked
+    exact ⟨old.frame,
+      by simpa only [endedState, List.contains_eq_mem, List.mem_erase_of_ne different] using old.live,
+      by simpa only [endedState, List.contains_eq_mem, List.mem_erase_of_ne different] using old.initialized,
+      by simpa only [endedState, fields] using old.moved, old.materialized.trans ranges.symm,
+      by simpa only [endedState, zero] using old.zeroValues,
+      old.bytes, by simpa [endedState, address, AList.erase] using old.addressIds,
+      old.nextAddressId, old.ownership.trans deadOwnership.symm⟩
+  · intro other classified
+    have detached := point.targetDetached other classified
+    exact ⟨by simp [endedState, AList.lookup_erase, detached.zero],
+      by simp [endedState, AList.lookup_erase, detached.address],
+      fun row member => detached.fields row (List.mem_filter.mp member).1⟩
+  · exact ⟨by simp [endedState, address, AList.erase], point.targetUnaddressed.2⟩
+  · change _ = (q.live.erase root).filter (fun other => target.classAt q.frame other == some .materialized)
+    rw [← List.erase_filter, point.sharedLiveOrder, eq_comm, List.erase_eq_self_iff]
+    intro member
+    have physical := (List.mem_filter.mp member).2
+    simp [virtual] at physical
+
+private theorem targetCleanup_aux (fuel : Nat) {source target : Memory lang profile}
+    {p q endedP : MemoryRegisters language profile}
+    {left right : List PlaceId}
+    (point : InstructionBacking source target p q)
+    (release : source.EndLocals left p endedP)
+    (sourceRoots : p.live = left) (targetRoots : q.live = right)
+    (bound : left.length + right.length ≤ fuel)
+    (ready : VirtualCleanupReady target q)
+    (physical : ∀ row ∈ q.materialized, target.classAt q.frame row.1 = some .materialized) :
+    ∃ endedQ, target.EndLocals right q endedQ := by
+  cases fuel with
+  | zero =>
+    have empty : right = [] := List.length_eq_zero_iff.mp (by omega)
+    cases empty
+    exact ⟨q, .nil _⟩
+  | succ fuel =>
+    have order := point.sharedLiveOrder
+    rw [sourceRoots, targetRoots] at order
+    cases right with
+    | nil => exact ⟨q, .nil _⟩
+    | cons root rest =>
+      have member : root ∈ q.live := targetRoots.symm ▸ List.Mem.head _
+      rcases point.targetLiveDeclared root member with ⟨ty, typed, virtual⟩ | tracked
+      · let mid := endedState q root q.bytes
+        have step : target.Ends q root mid :=
+          ⟨⟨member, canEnd_unaddressed typed point.targetUnaddressed.1 point.targetOwnershipBounded
+            (ready root ty typed virtual)⟩, .inl ⟨virtual, rfl⟩⟩
+        have unallocated : AList.lookup q.materialized root = none := by
+          cases found : AList.lookup q.materialized root with
+          | none => rfl
+          | some range => cases virtual.symm.trans (physical _ (AList.lookup_mem found))
+        have remaining : mid.live = rest := by simp [mid, endedState, targetRoots]
+        obtain ⟨ended, tail⟩ := targetCleanup_aux fuel (point.afterTargetVirtualEnd virtual unallocated)
+          release sourceRoots remaining (by simp at bound; omega) ready.afterErase
+          (fun row member => physical row (AList.mem_of_mem_erase _ member))
+        exact ⟨ended, .cons step tail⟩
+      · have classQ : target.classAt q.frame root = some .materialized :=
+          point.frame ▸ (point.metadata.classes _ _ tracked).trans tracked.choose_spec.2
+        cases release with
+        | nil =>
+          simp [classQ] at order
+        | @cons first tail _ ps _ step more =>
+          have remaining : ps.live = tail := by rw [ends_endedState step]; simp [endedState, sourceRoots]
+          rcases ends_class step with virtual | materialized
+          · let forget : InstructionPoint source target 0 (fun _ => none) p q := ⟨point, nofun⟩
+            exact targetCleanup_aux fuel (forget.afterVirtualEnd virtual step).toInstructionBacking
+              more remaining targetRoots (by simp at bound ⊢; omega) ready physical
+          · simp [materialized, classQ] at order
+            obtain ⟨rfl, _⟩ := order
+            let forget : InstructionPoint source target 0 (fun _ => none) p q := ⟨point, nofun⟩
+            obtain ⟨mid, stepQ, related⟩ := forget.afterMaterializedEnd tracked step
+            have targetRemaining : mid.live = rest := by
+              rw [ends_endedState stepQ]
+              simp [endedState, targetRoots]
+            have nextReady : VirtualCleanupReady target mid := by
+              rw [ends_endedState stepQ]
+              exact ready.afterErase
+            have nextPhysical : ∀ row ∈ mid.materialized, target.classAt mid.frame row.1 = some .materialized := by
+              intro row member
+              rw [ends_endedState stepQ] at member ⊢
+              exact physical row (AList.mem_of_mem_erase _ member)
+            obtain ⟨ended, tailQ⟩ := targetCleanup_aux fuel related.toInstructionBacking more remaining
+              targetRemaining (by simp at bound; omega) nextReady nextPhysical
+            exact ⟨ended, .cons stepQ tailQ⟩
+termination_by fuel
+
+/-- Replay the source's actual physical releases at the corresponding
+positions in the target live list, retiring the intervening registers. -/
+theorem CallStack.targetCleanup {source : Memory lang profile} {ssa : SSA lang profile}
+    {p q endedP : MemoryRegisters language profile} {locals graph}
+    (stack : CallStack (language := language) source ssa p.callers q.callers)
+    (point : InstructionBacking source ssa.regView.metaView p q)
+    (handoff : source.HandoffWF (language := language))
+    (resident : ResidentHandles source p)
+    (lookup : AList.lookup ssa.functions q.frame = some (locals, graph))
+    (coverage : LinearRegisterCoverage ssa.regView.metaView (SSA.baseOf (language := language) ssa q.frame) q)
+    (release : source.EndLocals p.live p endedP) :
+    ∃ endedQ, ssa.regView.metaView.EndLocals q.live q endedQ := by
+  have targetResident := stack.residentHandles point handoff resident
+  refine targetCleanup_aux _ point release rfl rfl (Nat.le_refl _) ?_ (fun row member =>
+    (targetResident.active.physical row.1 row.2 member).1)
+  intro root ty typed virtual initialized
+  obtain ⟨regTy, reg, rootEq⟩ := registerRoot_of_virtual lookup virtual
+  let sameReg : SSAValue language.operands.Ty ty := ⟨reg.id⟩
+  have sameRoot : (BIR.register (language := language) (SSA.baseOf ssa q.frame) sameReg).logical.root = root := by
+    rw [SSA.baseOf_of_lookup (language := language) lookup]
+    exact rootEq
+  exact coverage.available (sameRoot.symm ▸ typed) (sameRoot.symm ▸ initialized)
 
 end Backing
 

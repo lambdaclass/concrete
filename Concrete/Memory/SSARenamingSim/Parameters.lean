@@ -9,7 +9,7 @@ variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty
 def physicalParameters (params : List (Sigma (MemoryPlace language.operands.Ty))) : Prop :=
   ∀ parameter ∈ params, parameter.2.storage = .materialized
 
-private def trackedParameters (source : Memory lang profile) (fn : FnId)
+def trackedParameters (source : Memory lang profile) (fn : FnId)
     (params : List (Sigma (MemoryPlace language.operands.Ty))) : Prop :=
   ∀ parameter ∈ params, ∃ rootTy, source.rootType fn parameter.2.logical.root = some rootTy ∧
     source.classAt fn parameter.2.logical.root = some .materialized
@@ -22,7 +22,7 @@ private theorem parameterOpenFrame {source : Memory lang profile}
   · exact congrArg (fun (state : MemoryRegisters language profile) => state.frame) started
   · exact (beginsPoint started).2.2.1
 
-private theorem trackedParameters_of_writes {source : Memory lang profile}
+theorem trackedParameters_of_writes {source : Memory lang profile}
     {params values p done ceiling}
     (physical : physicalParameters (language := language) params)
     (writes : source.WriteParams params values p done false ceiling) :
@@ -169,7 +169,7 @@ theorem RhoDeclared.copy {memory : Memory lang profile} {fn rho}
   let facts := declared root ty operand bound
   Concrete.Memory.virtualRootType_copy handoff facts.2 facts.1
 
-private theorem RhoDeclared.insert
+theorem RhoDeclared.insert
     {memory : Memory lang profile} {fn} {rho : Rho language.operands.Ty lang.literal} {root ty operand}
     (prior : RhoDeclared memory fn rho)
     (typed : memory.rootType fn root = some ty ∧ memory.classAt fn root = some .virtual) :

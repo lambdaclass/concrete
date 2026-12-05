@@ -28,16 +28,11 @@ import ConcreteSpec.Proofs.Scalar
 -- Supply the running flag and rank when composing the simulation.
 -- TermRenames.branchHosted replays the checked test, selects the receiving
 -- edge, and uses the checked glue interval for both parameter outcomes.
--- StoredLoadInterval.readTermOperand also replays a value-return read.
--- At the actual post-read states ps and qs, transport
--- reachable_residentHandles with ResidentHandles.afterReadValue.
--- CallStack.resumeAfterCleanup derives the store and ownership equalities
--- from the two releases and restores the saved continuation.
--- The return case must establish `∃ endedQ, view.metaView.EndLocals qs.live qs endedQ`
--- for CallStack.resumeAfterCleanup. InstructionBacking.targetLiveDeclared
--- supplies a declaration for each live target root. Replay physical cleanup
--- against the actual source cleanup and use post-read register vacancy to
--- discharge non-Copy virtual roots.
+-- TermRenames.valueReturn replays the operand, transports source residency
+-- to the post-read state and constructs CallStack.targetCleanup. The ordered
+-- physical projection and target register vacancy justify the two releases.
+-- CallStack.resumeAfterCleanup restores the checked caller and value
+-- destination. Compose the saved-caller position with the ranked relation.
 -- Use buildSSA_renaming, from checkRenaming_sound, for CheckedProgramRenaming,
 -- EntryRenames and StaticFacts. Combine buildSSA_simStatic with the source
 -- handoff in the ports of ProgRel.liftStep and ssaRenaming_refines.
@@ -268,7 +263,7 @@ theorem initialInstructionPoint {slice : Slice}
   constructor
   · refine ⟨⟨fn.symm, placementMetadata_of_static static, ?_, ?_, ?_,
         by exact List.nodup_nil, by exact List.nodup_nil, ?_, rfl, rfl,
-        by exact List.nodup_nil, by exact List.nodup_nil, fun _ _ => rfl, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty, nofun, ⟨rfl, rfl⟩, nofun⟩, ?_⟩
+        by exact List.nodup_nil, by exact List.nodup_nil, fun _ _ => rfl, ⟨rfl, nofun⟩, Own.OwnIdsBounded.empty, nofun, ⟨rfl, rfl⟩, rfl, nofun⟩, ?_⟩
     · intro root _
       exact ⟨fn.symm, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     · intro root _
@@ -428,9 +423,9 @@ theorem entryPrologueStep {slice : Slice}
         (SSA.baseOf (language := sliceLanguage slice) ssa memory.entry)
         env memory.entryState q) same.symm)
       rcases point with ⟨⟨frame, metadata, backing, sourceDetached, targetDetached,
-        sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive, sharedIdentity, targetLiveDeclared⟩, virtual⟩
+        sourceUnique, targetUnique, sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive, sharedIdentity, sharedLiveOrder, targetLiveDeclared⟩, virtual⟩
       refine ⟨⟨frame, metadata, ?_, sourceDetached, ?_, sourceUnique, targetUnique,
-        sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive, sharedIdentity, targetLiveDeclared⟩, virtual⟩
+        sourceUnaddressed, sharedRanges, sharedBytes, sourceLiveUnique, targetLiveUnique, sourceVirtualUnallocated, targetUnaddressed, targetOwnershipBounded, sourceInitializedLive, sharedIdentity, sharedLiveOrder, targetLiveDeclared⟩, virtual⟩
       · intro root tracked
         rcases backing root tracked with ⟨frame, live, initialized, moved, materialized,
           zeroValues, bytes, addresses, nextId, ownership⟩

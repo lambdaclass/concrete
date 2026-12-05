@@ -613,7 +613,8 @@ theorem StoredLoadInterval.readTermOperand {slice : Slice} {profile : Profile}
       final.frame = fn ∧ final.block = block ∧ final.instruction = stop ∧
       view.metaView.readValue final (BIR.registerRead base operand) = some (value, tested) ∧
       InstructionPoint source view.metaView base after ps tested ∧
-      LinearRegisterCoverage view.metaView base tested ∧ RhoDeclared source fn after := by
+      LinearRegisterCoverage view.metaView base tested ∧ RhoDeclared source fn after ∧
+      final.callers = q.callers := by
   dsimp only
   let renamed : OperandsRename (language := sliceLanguage slice) (fun _ => site) 0 before
       [⟨ty, read⟩] loads [⟨ty, operand⟩] after :=
@@ -630,7 +631,7 @@ theorem StoredLoadInterval.readTermOperand {slice : Slice} {profile : Profile}
     exact (List.append_nil loads).symm ▸ fresh
   obtain ⟨final, steps, _, run, initializes⟩ := stored.runOperands formed renamed frame atBlock
     pc point fresh' checkReads coverage reads
-  obtain ⟨_, _, _, _, finalFrame, finalBlock, finalPC, backing, _⟩ :=
+  obtain ⟨_, _, _, indexedRead, finalFrame, finalBlock, finalPC, backing, _⟩ :=
     stored.simulateLoadPrefix formed point.toInstructionBacking run
   obtain ⟨_, _, tested, sourceRead, replay, consumed⟩ :=
     stored.consumeOperands formed renamed point handoff declared fresh' run
@@ -642,7 +643,8 @@ theorem StoredLoadInterval.readTermOperand {slice : Slice} {profile : Profile}
   obtain ⟨⟨loaded, state⟩, ran, outcome⟩ := Option.bind_eq_some_iff.mp replay
   simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq, and_true] at outcome
   obtain ⟨rfl, rfl⟩ := outcome
-  exact ⟨final, _, steps, finalFrame, finalBlock, finalPC, ran, consumed, vacant,
-    fun root ty operand bound => declared root ty operand (rename.lookupBefore bound)⟩
+  refine ⟨final, _, steps, finalFrame, finalBlock, finalPC, ran, consumed, vacant,
+    (fun root ty operand bound => declared root ty operand (rename.lookupBefore bound)), ?_⟩
+  exact run.callers stored indexedRead
 
 end Concrete.Memory.SSARenaming

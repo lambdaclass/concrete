@@ -163,7 +163,7 @@ theorem InstructionPoint.resume
   refine ⟨⟨point.frame, point.metadata, ?_, ?_, ?_, point.sourceUnique, point.targetUnique,
     point.sourceUnaddressed, point.sharedRanges, bytes, point.sourceLiveUnique,
     point.targetLiveUnique, point.sourceVirtualUnallocated, point.targetUnaddressed,
-    bounded, point.sourceInitializedLive, ⟨ownership, addressSupply⟩, point.targetLiveDeclared⟩, ?_⟩
+    bounded, point.sourceInitializedLive, ⟨ownership, addressSupply⟩, point.sharedLiveOrder, point.targetLiveDeclared⟩, ?_⟩
   · intro root tracked
     have old := point.backing root tracked
     exact ⟨old.frame, old.live, old.initialized, old.moved, old.materialized,
@@ -195,6 +195,18 @@ theorem LinearRegisterCoverage.available
   | true => rfl
   | false => cases initialized.symm.trans (coverage ty reg declared copy)
 
+/-- The stored call defines its return register and leaves all incoming
+register bindings distinct from that definition. -/
+def ReturnRegisterReady (ssa : SSA lang profile) (fn : FnId)
+    (before : Rho language.operands.Ty lang.literal)
+    (dest : Option (Sigma (SSADest language.operands.Ty))) : Prop :=
+  ∀ ty (reg : SSAValue _ ty), dest = some ⟨ty, .reg reg⟩ →
+    let target := (ssa.regView (language := language)).metaView
+    let root := (BIR.register (language := language) (SSA.baseOf ssa fn) reg).logical.root
+    target.rootType fn root = some ty ∧ target.classAt fn root = some .virtual ∧
+      ((AList.lookup target.mutableLocals fn).getD []).contains root = true ∧
+      ∀ name argTy (other : SSAValue _ argTy), before name = some ⟨argTy, .value other⟩ → other.id ≠ reg.id
+
 /-- A suspended pair saves the caller's register environment before the
 result write, together with the checked destination and the environment
 that the write will establish. -/
@@ -209,6 +221,8 @@ inductive CallStack (source : Memory lang profile) (ssa : SSA lang profile) :
         (SSA.baseOf (language := language) ssa p.frame) q)
       (declared : RhoDeclared (language := language) source p.frame before)
       (destination : CallDestRenames (language := language) before src dest after)
+      (ready : ReturnRegisterReady ssa p.frame before dest)
+      (stored : ∃ locals graph, AList.lookup ssa.functions p.frame = some (locals, graph))
       (tail : CallStack source ssa p.callers q.callers) :
       CallStack source ssa
         (⟨p.toMemoryFrame, src⟩ :: p.callers)
@@ -233,10 +247,12 @@ theorem CallStack.resume
       LinearRegisterCoverage (ssa.regView (language := language)).metaView base
         (Memory.ReturnAt.resume targetCaller targetRest endedQ) ∧
       RhoDeclared (language := language) source caller.caller.frame before ∧
+      ReturnRegisterReady ssa caller.caller.frame before dest ∧
+      (∃ locals graph, AList.lookup ssa.functions caller.caller.frame = some (locals, graph)) ∧
       CallStack source ssa rest targetRest := by
   cases stack with
-  | push point coverage declared dest tail =>
-    exact ⟨_, _, _, dest, rfl, point.resume bytes ownership addressSupply bounded, coverage, declared, tail⟩
+  | push point coverage declared dest ready stored tail =>
+    exact ⟨_, _, _, dest, rfl, point.resume bytes ownership addressSupply bounded, coverage, declared, ready, stored, tail⟩
 
 private theorem releasedIdentity {memory : Memory lang profile}
     {p done : MemoryRegisters language profile} {roots}
@@ -308,7 +324,7 @@ private theorem CallStack.frameResidents
         callers.flatMap (fun c => residentFrameProvIds c.caller) := by
   induction stack with
   | nil => exact ⟨nofun, rfl⟩
-  | push point _ _ _ _ ih =>
+  | push point _ _ _ _ _ _ ih =>
     obtain ⟨tail, same⟩ := ih (fun c member => resident c (.tail _ member))
     refine ⟨?_, ?_⟩
     · intro c member
@@ -377,6 +393,8 @@ theorem CallStack.resumeAfterCleanup
       LinearRegisterCoverage (ssa.regView (language := language)).metaView base
         (Memory.ReturnAt.resume targetCaller targetRest endedQ) ∧
       RhoDeclared (language := language) source caller.caller.frame before ∧
+      ReturnRegisterReady ssa caller.caller.frame before dest ∧
+      (∃ locals graph, AList.lookup ssa.functions caller.caller.frame = some (locals, graph)) ∧
       CallStack source ssa rest targetRest := by
   have activeStack : CallStack source ssa p.callers q.callers :=
     sourceStack.symm ▸ targetStack.symm ▸ stack

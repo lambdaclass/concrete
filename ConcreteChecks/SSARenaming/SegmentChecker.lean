@@ -112,6 +112,42 @@ theorem registeredParameterizedCall :
     obtain ⟨_, _, _, _, _, impossible, _, _, _⟩ := rename.operands
     cases impossible
 
+/-- Run the checked value-return theorem at the terminator selected by the
+registered call fixture's producer. -/
+theorem registeredValueReturn :
+    let view := callFixtureOutput.regView (language := L)
+    ∃ before target start, ∀ (p q next : State) mode,
+      q.frame = helper → q.block = target → q.instruction = start →
+      StackedInstructionPoint callFixture callFixtureOutput before p q →
+      memSem.finite callFixture p →
+      callFixture.Return (some ⟨u8, .copy (virtualByte 0)⟩) p next mode →
+      ∃ final targetNext, Steps (fun a b => view.StepOutcome a b false) q final ∧
+        view.StepOutcome final targetNext mode ∧
+        (mode = false → ∃ after, StackedInstructionPoint callFixture callFixtureOutput after next targetNext) := by
+  obtain ⟨checked⟩ := buildSSA_renaming callFixtureBuilt
+  let source := (callFixture.functions[1]'(by decide)).2.2
+  let block := source.blocks[0]'(by decide)
+  obtain ⟨locals, graph, target, consumed, suffix, before, lookup, found, interval, _, term⟩ :=
+    (checked.program.renamingOf helper source rfl block (.head _)).terminatorInterval
+  change TermRenames callFixture helper block.id graph (checked.program.witnessOf helper) before suffix
+    (.ret (some ⟨u8, .copy (virtualByte 0)⟩)) target.ending at term
+  cases ending : target.ending with
+  | ret option =>
+    cases option with
+    | none => rw [ending] at term; cases term
+    | some row =>
+      obtain ⟨ty, operand⟩ := row
+      rw [ending] at term
+      have same : ty = u8 := by obtain ⟨same, _⟩ := term; exact same
+      subst ty
+      refine ⟨before, target.id, target.body.length - suffix.length, ?_⟩
+      intro p q next mode frame label pc point reached step
+      exact TermRenames.valueReturn term (buildSSA_wf callFixtureBuilt) lookup (label.symm ▸ found) ending
+        (label.symm ▸ interval) pc frame point reached step
+  | jump _ | branch _ _ _ | trap _ _ | invalid =>
+    rw [ending] at term
+    cases term
+
 private def voidCallFixture : Mem :=
   let main : EarlyMemBlock slice0 := ⟨⟨0⟩, [], [⟨origin, .call helper none [] []⟩], ret42, []⟩
   let called : EarlyMemBlock slice0 := ⟨⟨0⟩, [], [], .ret none, []⟩

@@ -63,6 +63,21 @@ theorem registerClass_of_local {ssa : SSA lang profile} {fn locals graph}
   rw [registerClass_at found, AList.lookup_append, AList.lookup_map, localType]
   rfl
 
+/-- Every virtual root of the register view is a decoded stored definition. -/
+theorem registerRoot_of_virtual {ssa : SSA lang profile} {fn locals graph root}
+    (lookup : AList.lookup ssa.functions fn = some (locals, graph))
+    (virtual : (ssa.regView (language := language)).metaView.classAt fn root = some .virtual) :
+    ∃ ty, ∃ reg : SSAValue _ ty, (BIR.register (language := language) (graphBase locals graph) reg).logical.root = root := by
+  rw [registerClass_at lookup, AList.lookup_append, AList.lookup_map, AList.lookup_map] at virtual
+  cases localType : AList.lookup locals root with
+  | some ty => simp [localType] at virtual
+  | none =>
+    cases regType : AList.lookup (registerDecls (language := language) (graphBase locals graph) graph) root with
+    | none => simp [localType, regType] at virtual
+    | some ty =>
+      obtain ⟨⟨actual, reg⟩, _, eq⟩ := List.mem_map.mp (AList.lookup_mem regType)
+      exact ⟨actual, reg, (congrArg Prod.fst eq)⟩
+
 theorem materialized_lt_graphBase {ssa : SSA lang profile} {fn locals graph root}
     (found : AList.lookup ssa.functions fn = some (locals, graph))
     (physical : (ssa.regView (language := language)).metaView.classAt fn root = some .materialized) :
