@@ -248,7 +248,7 @@ backend claims, the unchecked claim and joint witnesses under the same reference
 execution policy, models and tools. B0a and LP0 use the composition obligations stated in
 `CompileCorrectUnderReference` with their specified platform reference and named residual
 premises. The production registry is empty and the trusted-base inventory records no
-discharged production profiles. LP0 / R-0505 owns production registration and the joint
+witnessed production profiles. LP0 / R-0505 owns production registration and the joint
 non-vacuity witnesses for those profiles. The registered synthetic profile already has
 joint witnesses for both backends, including their unchecked trap claims.
 The per-path premise list records dispositions for the remaining obligations. The unchecked path requires static typing and
@@ -261,8 +261,13 @@ notes, external receipts and refusal certificates. The validation propositions b
 The certificate design uses a single acyclic evidence graph to identify dependencies for revocation. Note or image validation
 requires a registered reference and the verifier's policy. A driver-attested receipt without a
 note requires equality to the linked bytes. An image-validation witness applies to the final bytes.
-A conditional stack claim retains the stack premise. A proved-stack claim discharges it for admitted
-launch environments. Launch, OS liveness and stderr progress remain premises. Canonical framing and
+Driver-attested receipts retain the per-stage premises for their build path. Checked final-image
+claims prove correctness directly for the executable, so LLVM printer and object-pair refinement,
+other backend handoffs, and the separate decoding, runtime, and trap-rendering contracts are
+unnecessary for that claim. A conditional stack claim retains the stack premise. A proved-stack
+claim discharges it for every admitted launch of the exact executable at the profile's stack bound.
+Loader behavior, launch, OS liveness, stderr and exit progress, ISA correspondence, build
+orchestration, and digest binding stay open on both image-validated receipts. Canonical framing and
 hashing have implementations. General certificate emission and bounded offline replay remain roadmap work.
 
 The structural SSA validator checks operands, fresh definitions, ordered continuation

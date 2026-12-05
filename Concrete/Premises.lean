@@ -322,12 +322,21 @@ def theorems : List Lean.Name := [
 def Premise.location (p : Premise) : String :=
   "; ".intercalate (p.locations.map Location.render)
 
+private def Premise.imageUse (p : Premise) : Option String := do
+  let key ← external.find? (fun key => (image key).premise.id == p.id)
+  return match (image key).use with
+  | .notNeededForCheckedImage => "not needed for the checked final-image claim"
+  | .dischargedByStackProof theoremName =>
+    s!"discharged for proved-stack receipts by {theoremName}"
+  | .residual => "open on image-validated receipts"
+
 /-- The generated row in the stage interface trusted-base table. -/
 def Premise.tableRow (p : Premise) : String :=
-  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement} | {p.retiredBy} |"
+  s!"| `{p.id}` | {p.trust.name} | {p.location} | {p.statement} | {p.retiredBy} | {p.imageUse.getD "—"} |"
 
 def Premise.line (p : Premise) : String :=
-  s!"premise {p.id} [{p.trust.name}] retired-by: {p.retiredBy} :: {p.statement} ({p.location})"
+  let use := p.imageUse.map (fun status => s!" [image receipt: {status}]")
+  s!"premise {p.id} [{p.trust.name}] retired-by: {p.retiredBy} :: {p.statement} ({p.location}){use.getD ""}"
 
 /-- A production discharge entry must bind an actual registered reference and
 the correctness proof for the same profile. -/
@@ -336,7 +345,7 @@ abbrev ImageDischarge := { profile : ImageTheorem.Profile // ImageTheorem.Produc
 def imageDischarges : List ImageDischarge := []
 
 private def imageDischargeLines (entries : List ImageDischarge) : List String :=
-  entries.map fun entry => s!"image claim discharged: {reprStr entry.val}"
+  entries.map fun entry => s!"production image claim witnessed: {reprStr entry.val}"
 
 def imageObligation : String :=
   "image claim open [LP0 / R-0505]: production reference registration and joint backend non-vacuity witnesses for the same profile, reference, policy, models and tools"

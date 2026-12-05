@@ -1408,6 +1408,7 @@ Concrete.Certificate.ImageBinding.imageValidated.injEq	propext
 Concrete.Certificate.ImageBinding.imageValidated.sizeOf_spec	
 Concrete.Certificate.ImageBinding.openPremises.eq_1	
 Concrete.Certificate.ImageBinding.openPremises.eq_2	
+Concrete.Certificate.ImageClaim.checkedStackAdequate	Quot.sound propext
 Concrete.Certificate.ImageClaim.conditionalStack.sizeOf_spec	
 Concrete.Certificate.ImageClaim.provedStack.sizeOf_spec	
 Concrete.Certificate.ImageDependencies.eq_1	
@@ -5170,13 +5171,14 @@ Concrete.Parse.parseStream_parity	Quot.sound propext
 Concrete.Parse.parseWith_derives	Quot.sound propext
 Concrete.Parse.parseWith_parity	Quot.sound propext
 Concrete.Parse.parserEngine_run_error_of_wf	Quot.sound propext
-Concrete.Premises.DischargedBy.imageValidation.sizeOf_spec	
-Concrete.Premises.DischargedBy.ofNat_ctorIdx	
-Concrete.Premises.DischargedBy.residual.sizeOf_spec	
-Concrete.Premises.DischargedBy.stackProof.sizeOf_spec	
 Concrete.Premises.ImagePremise.mk.inj	
 Concrete.Premises.ImagePremise.mk.injEq	propext
 Concrete.Premises.ImagePremise.mk.sizeOf_spec	
+Concrete.Premises.ImagePremiseUse.dischargedByStackProof.inj	
+Concrete.Premises.ImagePremiseUse.dischargedByStackProof.injEq	propext
+Concrete.Premises.ImagePremiseUse.dischargedByStackProof.sizeOf_spec	
+Concrete.Premises.ImagePremiseUse.notNeededForCheckedImage.sizeOf_spec	
+Concrete.Premises.ImagePremiseUse.residual.sizeOf_spec	
 Concrete.Premises.Location.declaration.inj	
 Concrete.Premises.Location.declaration.injEq	propext
 Concrete.Premises.Location.declaration.sizeOf_spec	
@@ -5197,8 +5199,14 @@ Concrete.Premises.Trust.environment.sizeOf_spec
 Concrete.Premises.Trust.implementation.sizeOf_spec	
 Concrete.Premises.Trust.ofNat_ctorIdx	
 Concrete.Premises.Trust.toolchain.sizeOf_spec	
-Concrete.Premises.instDecidableEqDischargedBy._proof_1	
-Concrete.Premises.instDecidableEqDischargedBy._proof_2	
+Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_1	
+Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_2	
+Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_3	
+Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_4	
+Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_5	
+Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_6	
+Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_7	
+Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_8	
 Concrete.Premises.instDecidableEqTrust._proof_1	
 Concrete.Premises.instDecidableEqTrust._proof_2	
 Concrete.Premises.registeredBirPasses_validated	Classical.choice Quot.sound propext

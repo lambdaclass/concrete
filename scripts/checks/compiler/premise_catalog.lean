@@ -17,6 +17,29 @@ private def locationExists (env : Environment) (id : String) : Location → IO B
   | .file path => System.FilePath.pathExists path
   | .external => pure (["P_lean_kernel", "P_lean_compiler", "P_lean_runtime"].contains id)
 
+-- Compare the entire theorem type so a stronger hypothesis or weaker conclusion
+-- cannot justify a discharge. Intermediate contracts have no discharge here.
+private def stackDischargeType : Prop :=
+  ∀ {Env : Type} {profile : Profile} {reference : TargetReference Env profile.target}
+    {n : NativeModels Env profile reference} {path : String} {core : Concrete.Elab.Output}
+    {exe : ByteArray} {codec : Codec} {digest : Digest .evidence},
+    Checked codec digest (ImageClaim.provedStack.proposition n path core exe) →
+    ∀ env, n.launchAdmitted exe env → n.stackAdequate exe env profile.maxImageStackBytes
+
+-- The same replay proves decoding, which is a different conclusion.
+private theorem replayDecodes {Env : Type} {profile : Profile}
+    {reference : TargetReference Env profile.target} {n : NativeModels Env profile reference}
+    {path : String} {core : Concrete.Elab.Output} {exe : ByteArray}
+    {codec : Codec} {digest : Digest .evidence}
+    (checked : Checked codec digest (ImageClaim.provedStack.proposition n path core exe)) :
+    ∃ decoded, reference.decode exe = some decoded :=
+  checked.1.1
+
+private def dischargeMatches (key : ExternalPremise) (name : Name) : CommandElabM Bool := do
+  unless key == .imageStack do return false
+  let some (.thmInfo info) := (← getEnv).find? name | return false
+  liftTermElabM <| Meta.isDefEq info.type (mkConst ``stackDischargeType)
+
 private def commonValidated : List ExternalPremise :=
   [.loader, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding]
 
@@ -59,6 +82,15 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     let entry := image key
     unless !entry.paths.isEmpty && entry.paths.eraseDups == entry.paths do
       throwError "invalid image path classification for {entry.premise.id}"
+    match entry.use with
+    | .dischargedByStackProof name =>
+      unless ← dischargeMatches key name do
+        throwError "{entry.premise.id}: {name} does not establish the premise from replay"
+    | .notNeededForCheckedImage | .residual => pure ()
+  if ← dischargeMatches .imageStack ``replayDecodes then
+    throwError "discharge control accepted a theorem with a different conclusion"
+  if ← dischargeMatches .llvmPrinter ``ImageClaim.checkedStackAdequate then
+    throwError "discharge control accepted a stack theorem for the LLVM printer"
   for path in [LoweringPath.llvm, .lcbVerified, .lcbCompatibility] do
     let driverExpected := driverOnly path ++ [.linkInputs, .linker, .decoder, .runtime,
       .trapRendering, .imageStack] ++ commonValidated

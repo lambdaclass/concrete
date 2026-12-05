@@ -380,11 +380,14 @@ def factsFromEvidence (graph : List EvidenceNode) : List Fact :=
     | .finalImage => fact .imageCorrespondence .conditional
     | .external _ | .refusal => none
 
+/-- List dependencies of the checked final-image claim. An omitted intermediate
+contract is bypassed by the final-image proof. Only the proved-stack claim
+supplies the stack premise itself. -/
 def ImageClaim.openPremises (path : LoweringPath) (claim : ImageClaim) : List ExternalPremise :=
   path.premises.filter fun p =>
-    match (Premises.image p).dischargedBy with
-    | .imageValidation => false
-    | .stackProof => match claim with
+    match (Premises.image p).use with
+    | .notNeededForCheckedImage => false
+    | .dischargedByStackProof _ => match claim with
       | .conditionalStack => true
       | .provedStack => false
     | .residual => true
@@ -400,7 +403,7 @@ def ImageDependencies (path : LoweringPath) (binding : ImageBinding) : List Obli
 
 /-- Replay selects one of two fixed propositions. The checked claim supplies the
 dependency list, which is never inferred from the receipt's declared premises. -/
-private def ImageClaim.proposition {Env : Type} {profile : Profile}
+def ImageClaim.proposition {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} (claim : ImageClaim)
     (n : NativeModels Env profile reference) (path : String) (core : Elab.Output)
     (exe : ByteArray) : Prop :=
@@ -410,6 +413,16 @@ private def ImageClaim.proposition {Env : Type} {profile : Profile}
   | .conditionalStack => True
   | .provedStack => ∀ env, n.launchAdmitted exe env →
       n.stackAdequate exe env profile.maxImageStackBytes
+
+/-- The replayed proved-stack proposition establishes stack adequacy for
+every admitted launch of the exact executable, at the profile's byte bound. -/
+theorem ImageClaim.checkedStackAdequate {Env : Type} {profile : Profile}
+    {reference : TargetReference Env profile.target} {n : NativeModels Env profile reference}
+    {path : String} {core : Elab.Output} {exe : ByteArray}
+    {codec : Codec} {digest : Digest .evidence}
+    (checked : Checked codec digest (ImageClaim.provedStack.proposition n path core exe)) :
+    ∀ env, n.launchAdmitted exe env → n.stackAdequate exe env profile.maxImageStackBytes :=
+  checked.1.2.2.2
 
 /-- Note insertion preserves decoding, launch admission independently of stack
 adequacy, and the verifier's readiness and behavior guarantees. -/

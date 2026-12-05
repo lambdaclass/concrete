@@ -49,52 +49,56 @@ structure Premise where
   statement : String
   stageProposition : Option Lean.Name := none
 
-/-- The first checked artifact claim that discharges the premise. -/
-inductive DischargedBy where
-  | imageValidation | stackProof | residual
+/-- How the premise enters the dependency inventory of an image-validated receipt.
+A direct final-image proof can bypass an intermediate contract. A discharge
+requires a checked proof of the premise itself. Residual entries stay open. -/
+inductive ImagePremiseUse where
+  | notNeededForCheckedImage
+  | dischargedByStackProof (theoremName : Lean.Name)
+  | residual
   deriving DecidableEq
 
 /-- The theorem and receipt share this exhaustive catalog of external image obligations. -/
 structure ImagePremise where
   name : String
   paths : List LoweringPath
-  dischargedBy : DischargedBy
+  use : ImagePremiseUse
   premise : Premise
 
 def image : ExternalPremise → ImagePremise
-  | .llvmPrinter => ⟨"LLVM printer", [.llvm], .imageValidation,
+  | .llvmPrinter => ⟨"LLVM printer", [.llvm], .notNeededForCheckedImage,
     ⟨"P_print_scalar", .implementation, "Continuing LLVM premise",
     [.declaration `Concrete.ImageTheorem.LLVMPremises.printer],
     "on the checked BIR.WF scalar build, Driver.Launcher.renderedBytes (component then launcher) is well formed in the supplied LLVM model and Refines BIR, including safety of every finite initial segment of the run and maximal refinement", none⟩⟩
-  | .llvmObject => ⟨"LLVM object compilation", [.llvm], .imageValidation,
+  | .llvmObject => ⟨"LLVM object compilation", [.llvm], .notNeededForCheckedImage,
     ⟨"P_toolchain[llvm]", .toolchain, "Continuing LLVM premise",
     [.declaration `Concrete.ImageTheorem.LLVMPremises.toolchain],
     "compiling both LLVM inputs preserves behavior in their ordered object pair", none⟩⟩
-  | .lcbNative => ⟨"LCB verified native lowering", [.lcbVerified], .imageValidation,
+  | .lcbNative => ⟨"LCB verified native lowering", [.lcbVerified], .notNeededForCheckedImage,
     ⟨"P_lcb_native", .toolchain, "LP0 / R-0505",
     [.declaration `Concrete.ImageTheorem.LCBPremises.nativeLowering],
     "LCB native lowering including MIR-to-assembly preserves behavior", none⟩⟩
-  | .lcbCompatibility => ⟨"LCB Linux compatibility lowering", [.lcbCompatibility], .imageValidation,
+  | .lcbCompatibility => ⟨"LCB Linux compatibility lowering", [.lcbCompatibility], .notNeededForCheckedImage,
     ⟨"P_lcb_compatibility", .toolchain, "Continuing Linux compatibility premise",
     [.declaration `Concrete.ImageTheorem.LCBPremises.compatibilityLowering],
     "the Linux compatibility path preserves behavior", none⟩⟩
-  | .runtimeLowering => ⟨"LCB runtime lowering", [.lcbVerified, .lcbCompatibility], .imageValidation,
+  | .runtimeLowering => ⟨"LCB runtime lowering", [.lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
     ⟨"P_lcb_runtime_lowering", .toolchain, "R-0621",
     [.declaration `Concrete.ImageTheorem.LCBPremises.runtimeLowering],
     "lowering the LCB runtime input to assembly preserves behavior", none⟩⟩
-  | .assembler => ⟨"assembler", [.lcbVerified, .lcbCompatibility], .imageValidation,
+  | .assembler => ⟨"assembler", [.lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
     ⟨"P_assembler", .toolchain, "R-0517 / R-0505",
     [.declaration `Concrete.ImageTheorem.LCBPremises.assembler],
     "assembling the LCB body and runtime preserves behavior", none⟩⟩
-  | .linkInputs => ⟨"driver-resolved linker inputs", [.llvm, .lcbVerified, .lcbCompatibility], .imageValidation,
+  | .linkInputs => ⟨"driver-resolved linker inputs", [.llvm, .lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
     ⟨"P_link_inputs", .toolchain, "R-0517 / R-0505",
     [.declaration `Concrete.ImageTheorem.LLVMPremises.resolveLinkInputs, .declaration `Concrete.ImageTheorem.LCBPremises.resolveLinkInputs],
     "the driver-resolved link inputs preserve the behavior of the backend objects", none⟩⟩
-  | .linker => ⟨"linker", [.llvm, .lcbVerified, .lcbCompatibility], .imageValidation,
+  | .linker => ⟨"linker", [.llvm, .lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
     ⟨"P_linker", .toolchain, "R-0517 / R-0505",
     [.declaration `Concrete.ImageTheorem.ImagePremises.linker],
     "linking the resolved inputs into the exact image preserves behavior", none⟩⟩
-  | .decoder => ⟨"exact image decoding", [.llvm, .lcbVerified, .lcbCompatibility], .imageValidation,
+  | .decoder => ⟨"exact image decoding", [.llvm, .lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
     ⟨"P_image_decode", .implementation, "R-0505",
     [.declaration `Concrete.ImageTheorem.ImagePremises.decoder,
       .declaration `Concrete.ImageTheorem.ImagePremises.decodedExecution,
@@ -104,18 +108,19 @@ def image : ExternalPremise → ImagePremise
     ⟨"P_loader", .environment, "R-0505",
     [.declaration `Concrete.ImageTheorem.ImagePremises.loader],
     "loading the exact image for an admitted launch with adequate stack preserves behavior", none⟩⟩
-  | .runtime => ⟨"runtime", [.llvm, .lcbVerified, .lcbCompatibility], .imageValidation,
+  | .runtime => ⟨"runtime", [.llvm, .lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
     ⟨"P_rt", .implementation, "R-0621",
     [.declaration `Concrete.ImageTheorem.ImagePremises.runtimeSafety, .declaration `Concrete.ImageTheorem.ImagePremises.runtime],
     "the runtime entry preserves behavior for finite prefixes and maximal runs", none⟩⟩
-  | .trapRendering => ⟨"trap rendering", [.llvm, .lcbVerified, .lcbCompatibility], .imageValidation,
+  | .trapRendering => ⟨"trap rendering", [.llvm, .lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
     ⟨"P_trap_site", .implementation, "R-0621",
     [.declaration `Concrete.ImageTheorem.ImagePremises.trapRenderingSafety, .declaration `Concrete.ImageTheorem.ImagePremises.trapRendering],
     "the runtime renders the specified trap and stderr observation", none⟩⟩
-  | .imageStack => ⟨"image stack budget", [.llvm, .lcbVerified, .lcbCompatibility], .stackProof,
+  | .imageStack => ⟨"image stack budget", [.llvm, .lcbVerified, .lcbCompatibility], .dischargedByStackProof
+      `Concrete.Certificate.ImageClaim.checkedStackAdequate,
     ⟨"P_image_stack", .environment, "R-0505",
     [.declaration `Concrete.ImageTheorem.LaunchReady],
-    "the launched image has adequate stack for its target profile", none⟩⟩
+    "every admitted launch of the exact image has adequate stack for its target profile", none⟩⟩
   | .launch => ⟨"launch admission", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_launch", .environment, "Continuing environment premise",
     [.declaration `Concrete.ImageTheorem.LaunchReady],
@@ -177,7 +182,7 @@ def all : List Premise :=
 def runtimePremises : List Premise :=
   external.filterMap fun key =>
     let entry := image key
-    if entry.dischargedBy == .residual && entry.premise.trust == .environment then
+    if entry.use == .residual && entry.premise.trust == .environment then
       some entry.premise
     else none
 
@@ -195,7 +200,7 @@ def ExternalPremise.name (p : ExternalPremise) : String :=
 def ExternalPremise.disposition (p : ExternalPremise) : String :=
   (Concrete.Premises.image p).premise.retiredBy
 
-/-- The residual image assumptions are selected from the catalog by build path. -/
+/-- The driver-attested image assumptions are selected from the catalog by build path. -/
 def LoweringPath.premises (path : LoweringPath) : List ExternalPremise :=
   Concrete.Premises.external.filter fun p => (Concrete.Premises.image p).paths.contains path
 
