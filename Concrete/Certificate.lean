@@ -1,4 +1,5 @@
 import Concrete.Theorem
+import Concrete.Premises
 
 namespace Concrete.Certificate
 
@@ -294,6 +295,94 @@ theorem ImageClaim.checkedStackAdequate {Env : Type} {profile : Profile}
     ∀ env, n.launchAdmitted exe env → n.stackAdequate exe env profile.maxImageStackBytes :=
   checked.1.2.2.2
 
+/-! ## Validation at the registered evidence boundary
+
+The receipt validation propositions indexed by the retired scalar run (`PreLinkValid`,
+`RefusalValid`, `ImageReplay`, `ReceiptValid`) retired with it. These are the parts that
+do not depend on that run, stated at the registered route's evidence boundary: the
+handoff from the exact registered LCB output (`Premises.RegistryLCBHandoffs`), the linked
+image of that build, and the receipt's own evidence graph. What still needs the run's
+values (frontend, BIR and backend correspondence evidence, refusal replay, and the
+image-validated claim over the source program) stays with ISS-0157. -/
+
+/-- Pre-link tool validation on the registered LCB route: the certificate's pins resolve in
+the replay context to the digests it records, its link-input digests are the build's, and
+the context's resolver attests every tool step of the handoff from the exact registered
+output to the build. -/
+def PreLinkToolsMatch {maxWork : Nat} (codec : Codec) (ctx : ReplayContext) (tools : NativeTools)
+    (c : PreLinkCertificate) (output : Interfaces.LCBInput (Premises.RegistryLCBProfile c.profile maxWork))
+    (build : Premises.RegistryLCBBuild) : Prop :=
+  ToolPinsMatch codec ctx c ∧
+  c.orderedLinkInputs = build.linkInputs.map (codec.hash .linkInput) ∧
+  Premises.RegistryLCBHandoffs c.profile tools ctx.resolve output build
+
+/-- The note a certificate determines for an image of `backend`. -/
+def ExpectedNote (codec : Codec) (c : PreLinkCertificate) (backend : Backend) : ExecutableNote :=
+  ⟨codec.version, codec.hash .preLinkCertificate (codec.certificate c),
+   c.identity.source, c.identity.compiler, c.identity.spec, c.bir,
+   backend, c.profile.target, c.loweringPath⟩
+
+/-- Parse the actual note and validate insertion after link. Insertion must leave the
+loaded image unchanged, including entry state and relocations. The link inputs and
+pre-link digest precede insertion, so the note cannot depend on itself. -/
+structure NoteFormat where
+  read : ByteArray → Option ByteArray → Prop
+  insertNonLoaded : ByteArray → ByteArray → ByteArray → Prop
+
+/-- The note, if any, is the certificate's expected note inserted into the exact linked
+image (`RegistryLCBBuild.image`) to give the published executable. -/
+def NoteMatches (codec : Codec) (format : NoteFormat) (c : PreLinkCertificate)
+    (backend : Backend) (linked exe : ByteArray) (digest : Option (Digest .executableNote)) : Prop :=
+  match digest with
+  | none => exe = linked ∧ format.read exe none
+  | some d =>
+    let bytes := codec.note (ExpectedNote codec c backend)
+    d = codec.hash .executableNote bytes ∧ format.read exe (some bytes) ∧
+    format.insertNonLoaded linked bytes exe
+
+/-- Note insertion preserves decoding, launch admission independently of stack
+adequacy, and the verifier's readiness and behavior guarantees, from the linked image to
+the published executable. -/
+structure ImagePreserved {Env : Type} {profile : Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    (linked exe : ByteArray) : Prop where
+  decoding : platform.decode exe = platform.decode linked
+  admission : ∀ env, n.launchAdmitted linked env ↔ n.launchAdmitted exe env
+  launchReady : ∀ env, LaunchReady n linked env ↔ LaunchReady n exe env
+  runReady : ∀ env, RunReady n linked env ↔ RunReady n exe env
+  prefixes : ∀ env, LaunchReady n exe env →
+    Contracts.PrefixSafety n.process n.process (linked, env) (exe, env)
+  maximal : ∀ env, RunReady n exe env →
+    Contracts.MaximalRefinement n.process n.process (linked, env) (exe, env) ∧
+    ((∃ o, n.process.observes (linked, env) o) →
+      ∃ o, n.process.observes (exe, env) o)
+
+/-- Replay of a driver-attested image: the models follow the verifier's policy and the
+published bytes preserve the linked image. The image-validated binding also replays its
+claim over the source program, which stays with ISS-0157. -/
+def DriverAttestedReplay {Env : Type} {profile : Profile}
+    {platform : TargetReference Env profile.target} (policy : ExecutionPolicy Env)
+    (n : NativeModels Env profile platform) (linked exe : ByteArray) : Prop :=
+  policy.Anchors n ∧ ImagePreserved n linked exe
+
+/-- The receipt's evidence-graph validation: one acyclic graph over the certificate and
+receipt nodes, facts projected from it, the binding's open premises each with exactly one
+open-premise node, and the final image depending on exactly the obligations its binding
+requires. -/
+def ReceiptGraphChecks (r : Receipt) : Prop :=
+  OrderedGraph (r.certificate.evidenceGraph ++ r.evidenceGraph) ∧
+  r.facts = factsFromEvidence (r.certificate.evidenceGraph ++ r.evidenceGraph) ∧
+  r.openPremises = r.binding.openPremises r.certificate.loweringPath ∧
+  (∀ p, p ∈ r.openPremises ↔ HasEvidence r.evidenceGraph (.external p) (.openPremise p.name)) ∧
+  (∀ node ∈ r.evidenceGraph, node.obligation = .finalImage ∨
+    ∃ p ∈ r.openPremises, node.obligation = .external p) ∧
+  (∀ p, HasDependencies (r.certificate.evidenceGraph ++ r.evidenceGraph) (.external p) []) ∧
+  HasDependencies (r.certificate.evidenceGraph ++ r.evidenceGraph) .finalImage
+    (ImageDependencies r.certificate.loweringPath r.binding) ∧
+  match r.binding with
+  | .driverAttested => HasEvidence r.evidenceGraph .finalImage .driverAttested
+  | .imageValidated _ d => HasEvidence r.evidenceGraph .finalImage (.kernelChecked d)
+
 example : OrderedGraph [⟨0, .frontend, .driverAttested, []⟩,
     ⟨1, .bir, .driverAttested, [0]⟩] := by
   refine ⟨by decide, by decide, ?_⟩
@@ -432,6 +521,248 @@ private theorem testProvedPremises : ImageClaim.openPremises .llvm .provedStack 
 
 private theorem testConditionalPremises : ImageClaim.openPremises .llvm .conditionalStack =
     [.loader, .imageStack, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding] := rfl
+
+/-! ### Controls at the registered evidence boundary -/
+
+open Interfaces in
+/-- The test build of a registered LCB output: the tool outputs the test models fix, with
+`answerImage` as the linked image. -/
+private def registeredBuild {maxWork : Nat}
+    (output : LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)) (assembly : String) :
+    Premises.RegistryLCBBuild :=
+  ⟨pinnedLCBRevision.getD "", LeanCompilerBackend.Verified.compilerBuildIdentity, assembly.toUTF8,
+    output.runtimeInput, answerImage, ⟨#[4]⟩, [answerImage, ⟨#[4]⟩], answerImage⟩
+
+private def registeredPreLink (build : Premises.RegistryLCBBuild) : PreLinkCertificate :=
+  { testPreLink with
+    loweringPath := lcbPath sampleProfile.target
+    orderedLinkInputs := build.linkInputs.map (testCodec.hash .linkInput) }
+
+open Interfaces in
+/-- Every successful registered run whose body the in-process assembler accepts has a build
+whose handoff the pinned test tools attest under the pinned resolver. -/
+example {maxWork : Nat} (route : Route) {input : ConcreteSpec.StageInterface.Source}
+    {output : LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)}
+    (_ran : (Registry.pipeline (Slice0EndToEnd.passes
+      (Premises.RegistryLCBProfile sampleProfile maxWork)) route).run input = .ok output)
+    {assembly : String} (assembled : Backend.EmitLCB.assemble output = .ok assembly) :
+    PreLinkToolsMatch testCodec testContext testTools
+      (registeredPreLink (registeredBuild output assembly)) output
+      (registeredBuild output assembly) := by
+  refine ⟨⟨rfl, ?_⟩, rfl, ?_, rfl, ⟨assembly, assembled, rfl⟩,
+    ⟨sampleProfile.tools[2]'(by decide), _,
+      (by rfl : sampleProfile.invocation .runtimeLowering (sampleProfile.tools[2]'(by decide))), rfl, rfl, by decide, rfl⟩,
+    ⟨sampleProfile.tools[3]'(by decide), _,
+      (by rfl : sampleProfile.invocation .bodyAssembler (sampleProfile.tools[3]'(by decide))), rfl, rfl, .inl (by decide)⟩,
+    ⟨sampleProfile.tools[4]'(by decide), _,
+      (by rfl : sampleProfile.invocation .runtimeAssembler (sampleProfile.tools[4]'(by decide))), rfl, rfl, .inr ⟨by decide, rfl⟩⟩,
+    ⟨sampleProfile.tools[5]'(by decide), _,
+      (by rfl : sampleProfile.invocation .linker (sampleProfile.tools[5]'(by decide))), rfl, rfl, by decide, rfl, rfl⟩⟩
+  · intro pin member
+    obtain ⟨invocation, _, rfl⟩ := List.mem_map.mp member
+    exact ⟨invocation.tool.toUTF8, rfl, rfl⟩
+  · change pinnedLCBRevision = some (pinnedLCBRevision.getD "")
+    rw [pinnedRevision]
+    rfl
+
+private def substitutedPinsFor (build : Premises.RegistryLCBBuild) : PreLinkCertificate :=
+  { registeredPreLink build with
+    tools := sampleProfile.tools.map fun pin => ⟨pin, ⟨substitutedBinary⟩⟩ }
+
+open Interfaces in
+/-- Substituting the resolver and the recorded digests together still satisfies the pin
+check, but the original handoff cannot attest the substituted binaries for any registered
+output and build. -/
+example {maxWork : Nat} (output : LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork))
+    (build : Premises.RegistryLCBBuild) :
+    ToolPinsMatch testCodec substitutedContext (substitutedPinsFor build) ∧
+      ¬ PreLinkToolsMatch testCodec substitutedContext testTools (substitutedPinsFor build)
+        output build := by
+  refine ⟨⟨rfl, ?_⟩, ?_⟩
+  · intro pin member
+    obtain ⟨invocation, _, rfl⟩ := List.mem_map.mp member
+    exact ⟨substitutedBinary, rfl, rfl⟩
+  · rintro ⟨_, _, _, _, _, ⟨pin, binary, _, resolved, attested, isRuntime, _⟩, _⟩
+    have sameBinary : substitutedBinary = pin.tool.toUTF8 :=
+      (Option.some.inj resolved).trans attested
+    subst isRuntime
+    exact (by decide : substitutedBinary ≠ "test-qbe".toUTF8) sameBinary
+
+private def testNoteFormat (linked : ByteArray) : NoteFormat where
+  read exe note := exe = (note.map (linked ++ ·)).getD linked
+  insertNonLoaded linked note exe := exe = linked ++ note
+
+open Interfaces in
+/-- The expected note inserted into the registered build's linked image matches. -/
+example {maxWork : Nat} (output : LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork))
+    (assembly : String) :
+    let build := registeredBuild output assembly
+    NoteMatches testCodec (testNoteFormat build.image) (registeredPreLink build) .lcb build.image
+      (build.image ++ "test note".toUTF8) (some ⟨"test note".toUTF8⟩) :=
+  ⟨rfl, rfl, rfl⟩
+
+open Interfaces in
+/-- A substituted note digest does not match. -/
+example {maxWork : Nat} (output : LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork))
+    (assembly : String) :
+    let build := registeredBuild output assembly
+    ¬ NoteMatches testCodec (testNoteFormat build.image) (registeredPreLink build) .lcb build.image
+      (build.image ++ "test note".toUTF8) (some ⟨"substituted note".toUTF8⟩) := by
+  intro _ h
+  have bytes := congrArg Digest.bytes h.1
+  exact (by decide : "substituted note".toUTF8 ≠ "test note".toUTF8) bytes
+
+private def wrongImage : ByteArray := ⟨#[43]⟩
+
+open Interfaces in
+/-- The expected note bound to an image other than the build's linked image does not match. -/
+example {maxWork : Nat} (output : LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork))
+    (assembly : String) :
+    let build := registeredBuild output assembly
+    ¬ NoteMatches testCodec (testNoteFormat build.image) (registeredPreLink build) .lcb build.image
+      (wrongImage ++ "test note".toUTF8) (some ⟨"test note".toUTF8⟩) := by
+  intro _ h
+  exact (by decide : wrongImage ++ "test note".toUTF8 ≠ answerImage ++ "test note".toUTF8) h.2.2
+
+private def conditionalGraph (deps : List Nat) : List EvidenceNode :=
+  testOpenNodes ++
+    [⟨11, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩,
+     ⟨12, .finalImage, .kernelChecked testEvidence, deps⟩]
+
+private def conditionalReceipt (deps : List Nat) : Receipt :=
+  ⟨1, ⟨answerImage⟩, none, testPreLink, ⟨testCodec.certificate testPreLink⟩,
+    .imageValidated .conditionalStack testEvidence, conditionalGraph deps,
+    factsFromEvidence (testPreLink.evidenceGraph ++ conditionalGraph deps),
+    ImageClaim.openPremises .llvm .conditionalStack, [], []⟩
+
+/-- The final image depends on the frontend and on every open premise of its binding. -/
+example : ReceiptGraphChecks (conditionalReceipt [0, 4, 5, 6, 7, 8, 9, 10, 11]) := by
+  with_unfolding_all
+    refine ⟨?_, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
+    · simp [OrderedGraph, conditionalReceipt, conditionalGraph, testOpenNodes_eq, testPreLink]
+    · intro p
+      cases p <;> simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq, testConditionalPremises, HasEvidence]
+    · simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq, testConditionalPremises]
+    · simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq, testPreLink, HasDependencies]
+    · simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq, testPreLink, HasDependencies,
+        ImageDependencies, ImageBinding.openPremises, testConditionalPremises]
+    · simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq, HasEvidence]
+
+/-- The stack premise is present and the only omitted dependency is its edge. -/
+example : ¬ ReceiptGraphChecks (conditionalReceipt [0, 4, 5, 6, 7, 8, 9, 10]) := by
+  intro valid
+  obtain ⟨_, _, _, _, _, _, deps, _⟩ := valid
+  have missing : 11 ∈ ([0, 4, 5, 6, 7, 8, 9, 10] : List Nat) :=
+    (deps ⟨12, .finalImage, .kernelChecked testEvidence, [0, 4, 5, 6, 7, 8, 9, 10]⟩
+      (by simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq]) rfl
+      ⟨11, .external .imageStack, .openPremise ExternalPremise.imageStack.name, []⟩
+      (by simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq])).mpr
+      (by decide)
+  exact (by decide : 11 ∉ ([0, 4, 5, 6, 7, 8, 9, 10] : List Nat)) missing
+
+open Interfaces in
+/-- The registered build's linked image is the image the replay controls start from. -/
+example {maxWork : Nat} (output : LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork))
+    (assembly : String) : (registeredBuild output assembly).image = answerImage := rfl
+
+/-- Unchanged published bytes replay. -/
+example : DriverAttestedReplay testExecutionPolicy testNative answerImage answerImage := by
+  with_unfolding_all
+    exact ⟨testAnchor, ⟨rfl, fun _ => Iff.rfl, fun _ => Iff.rfl, fun _ => Iff.rfl,
+      fun env _ => (instantRefines _ _ (answerImage, env) (answerImage, env) rfl).1,
+      fun env _ => ⟨(instantRefines _ _ (answerImage, env) (answerImage, env) rfl).2, id⟩⟩⟩
+
+private def noteBytes := answerImage ++ "test note".toUTF8
+
+private def changedByNote : TargetReference Unit sampleProfile.target :=
+  {testReference with
+    decode := fun bytes => some ⟨#[bytes.data[0]?.getD 0]⟩
+    process := instant fun (bytes, _) =>
+      .returned (if bytes.size == 1 then 42 else 1) ByteArray.empty }
+
+private def noteModels (platform : TargetReference Unit sampleProfile.target) :
+    NativeModels Unit sampleProfile platform where
+  llvmModule := testNative.llvmModule
+  llvmWellFormed := testNative.llvmWellFormed
+  lcbBodyAssembly := testNative.lcbBodyAssembly
+  lcbAssembly := testNative.lcbAssembly
+  objectOperands := testNative.objectOperands
+  objects := testNative.objects
+  linked := testNative.linked
+  loaded := testNative.loaded
+  runtime := testNative.runtime
+  stackAdequate := testNative.stackAdequate
+  launchAdmitted := testNative.launchAdmitted
+  osLive := testNative.osLive
+  stderrAndExitAvailable := testNative.stderrAndExitAvailable
+
+/-- Altered bytes that decode the same but change the exit status do not replay. -/
+example : changedByNote.decode noteBytes = changedByNote.decode answerImage ∧
+    ¬ DriverAttestedReplay testExecutionPolicy (noteModels changedByNote) answerImage noteBytes := by
+  refine ⟨rfl, ?_⟩
+  intro replay
+  have ready : RunReady (noteModels changedByNote) noteBytes () := ⟨⟨trivial, trivial⟩, trivial, trivial⟩
+  have refines := (replay.2.maximal () ready).1
+  have observed : changedByNote.process.observes (noteBytes, ()) (.returned 1 ByteArray.empty) :=
+    instantObserves _ _
+  obtain ⟨state, finite, returned⟩ := observed
+  obtain ⟨_, _, linkedResult, _⟩ := refines.1 state _ finite returned
+  have conflict : (42 : UInt8) = 1 := (Contracts.Observation.returned.inj linkedResult).1
+  exact (by decide : (42 : UInt8) ≠ 1) conflict
+
+/-- Suppressing launch admission in the model cannot make replay vacuous. -/
+example : ¬ DriverAttestedReplay testExecutionPolicy (profile := sampleProfile) (platform := changedByNote)
+    {noteModels changedByNote with launchAdmitted := fun _ _ => False} answerImage noteBytes := by
+  intro replay
+  have conflict : False = True := congrFun (congrFun replay.1.2.1 noteBytes) ()
+  exact Eq.mpr conflict trivial
+
+private def unchangedByNote : TargetReference Unit sampleProfile.target :=
+  { changedByNote with process := testReference.process }
+
+/-- With a process that ignores the inserted bytes, the same insertion replays. -/
+example : DriverAttestedReplay testExecutionPolicy (noteModels unchangedByNote) answerImage noteBytes := by
+  refine ⟨⟨rfl, rfl, rfl, rfl⟩, ⟨rfl, fun _ => Iff.rfl, fun _ => Iff.rfl, fun _ => Iff.rfl, ?_, ?_⟩⟩
+  · intro env _
+    exact (instantRefines _ _ (answerImage, env) (noteBytes, env) rfl).1
+  · intro env _
+    exact ⟨(instantRefines _ _ (answerImage, env) (noteBytes, env) rfl).2,
+      fun _ => ⟨_, instantObserves _ (noteBytes, env)⟩⟩
+
+private def linkedOnlyPolicy : ExecutionPolicy Unit :=
+  { testExecutionPolicy with launchAdmitted := fun _ bytes _ => bytes = answerImage }
+
+private def linkedOnlyModels : NativeModels Unit sampleProfile changedByNote :=
+  { noteModels changedByNote with launchAdmitted := fun bytes _ => bytes = answerImage }
+
+/-- The same verifier policy admits the linked bytes and refuses the altered bytes. -/
+example : RunReady linkedOnlyModels answerImage () ∧
+    ¬ DriverAttestedReplay linkedOnlyPolicy linkedOnlyModels answerImage noteBytes := by
+  have linkedReady : RunReady linkedOnlyModels answerImage () :=
+    ⟨⟨trivial, rfl⟩, trivial, trivial⟩
+  refine ⟨linkedReady, ?_⟩
+  intro replay
+  have finalReady := (replay.2.runReady ()).mp linkedReady
+  exact (by decide : noteBytes ≠ answerImage) finalReady.1.2
+
+private def unestablishedStackPolicy : ExecutionPolicy Unit :=
+  { linkedOnlyPolicy with stackAdequate := fun _ _ _ _ => False }
+
+private def unestablishedStackModels : NativeModels Unit sampleProfile changedByNote :=
+  { linkedOnlyModels with stackAdequate := fun _ _ _ => False }
+
+/-- With stack adequacy open on both images, both readiness implications are
+vacuous. Replay still rejects the altered bytes on admission alone. -/
+example :
+    unestablishedStackPolicy.launchAdmitted sampleProfile answerImage () ∧
+    ¬ unestablishedStackPolicy.launchAdmitted sampleProfile noteBytes () ∧
+    (∀ image env, ¬ LaunchReady unestablishedStackModels image env) ∧
+    (∀ image env, ¬ RunReady unestablishedStackModels image env) ∧
+    ¬ DriverAttestedReplay unestablishedStackPolicy unestablishedStackModels answerImage noteBytes := by
+  have refuses : noteBytes ≠ answerImage := by decide
+  refine ⟨rfl, refuses, fun _ _ ready => ready.1, fun _ _ ready => ready.1.1, ?_⟩
+  intro replay
+  exact refuses ((replay.2.admission ()).mp rfl)
 
 end Sanity
 

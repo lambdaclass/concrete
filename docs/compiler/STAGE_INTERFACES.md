@@ -534,7 +534,14 @@ input loader), `Driver.Launcher`, and the image layer stated over them in
 scalar MIR, Memory and SSA lowering), together with the receipt propositions of
 `Concrete.Certificate` indexed by that run (`PreLinkValid`, `RefusalValid`,
 `ImageReplay`, `ReceiptValid` and their helpers). The certificate schema, the
-evidence graph and `ImageClaim` stay. The catalog retires the scalar-module LLVM printer premise, whose
+evidence graph and `ImageClaim` stay. The parts of receipt validation that do not
+depend on the retired run are restated at the registered evidence boundary, with
+the controls that guarded them: `Certificate.PreLinkToolsMatch` (tool pins and
+`Premises.RegistryLCBHandoffs`; a substituted resolver fails for every registered
+output), `Certificate.NoteMatches` over the build's linked image (substituted note,
+note bound to another image), `Certificate.ReceiptGraphChecks` (an omitted
+final-image dependency) and `Certificate.DriverAttestedReplay` (altered image
+bytes). The rest stays open in ISS-0157. The catalog retires the scalar-module LLVM printer premise, whose
 bytes no shipped path produces: the LLVM printer premise of the image catalog is
 `P_print`, stated at the bytes the driver writes. The native premises keep their
 identifiers and are stated at the registered output, in
