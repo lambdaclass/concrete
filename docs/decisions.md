@@ -114,6 +114,9 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
 1. Finish 7c. Apply the [converged manifest frame](#converged-2026-12-06-pin-design) and bind its
    identity through replay. Qualify the manifest's `[budgets]` `ssa-work-ticks` setting through
    the CLI on both backends. Reconcile ISS-0161 and correct the binding audit wording and meter scope.
+   The [stack-budget amendment](#amendment-2026-12-06-stack-budget) adds the Lean analyzer through
+   the 7d.2 runner, post-link enforcement and refusal replay, and `concrete facts` reporting
+   in 7d before Slice 0 closes.
 2. Land 7d.1. Define a reusable registered instance with typed carriers, codec interfaces and
    exact claim propositions for each slice, backend, route and ordered edge. For every applicable
    registered route, derive the end-to-end theorem itself and the generated trusted-base chain
@@ -244,7 +247,7 @@ DISAGREE noted that assent was still missing. The coordinator records are
 
 1. Discover only the project root’s `Concrete.toml`. There is no parent merging, environment
    override, or CLI override of manifest meaning. An absent file selects standalone mode with
-   rules `0.1` and the default SSA work and stack limits.
+   rules `0.1` and the default SSA work limit.
 2. Require `language-rules-version = "0.1"` in every present manifest. Its decoded string has
    two canonical unsigned ASCII decimal components separated by a dot. Match it exactly against
    the compiler’s declared supported set, currently only `0.1`. Each supported version selects
@@ -255,24 +258,21 @@ DISAGREE noted that assent was still missing. The coordinator records are
    noncanonical pin as `MANIFEST-VALUE` at the value span. Only an accepted pin reaches
    version-indexed schema decoding. Apply TOML's duplicate, redefinition and inline-table
    closure rules during parsing. Unknown keys and tables produce `MANIFEST-KEY`.
-4. In Slice 0, allow the root pin, optional `[budgets]` with only optional `ssa-work-ticks`,
-   and optional `[policy]` with only optional
-   [`max-stack-bytes`](#amendment-2026-12-06-stack-budget). Accept table headers, dotted keys
-   and closed inline tables under TOML’s normal rules. Validate integer syntax once: signed or
-   unsigned decimal, unsigned `0x`/`0o`/`0b` forms, underscores between digits, and no leading
-   zeros in multi-digit decimal forms. Require a budget from `1` through `9223372036854775807`,
-   defaulting to `64000000`. Use kebab-case keys without aliases and document their Lean
-   mappings. Refuse all other `[policy]` keys as `MANIFEST-KEY` until their slices admit them.
-   Keep `[assumptions]`, `[package]`, `[dependencies]`, `[workspace]` and `[tool]` reserved
-   until their schemas are defined. Any future admitted `[tool]` data must leave
+4. The base Slice 0 schema accepts the root pin and optional `[budgets]` with optional
+   `ssa-work-ticks`. Accept table headers, dotted keys and closed inline tables under TOML’s
+   normal rules. Validate integer syntax once: signed or unsigned decimal, unsigned
+   `0x`/`0o`/`0b` forms, underscores between digits, and no leading zeros in multi-digit decimal
+   forms. Require `ssa-work-ticks` to be in `1` through `9223372036854775807`, with a default of
+   `64000000`. Use kebab-case keys without aliases and document their Lean mappings.
+   The base design reserves `[policy]`, `[assumptions]`, `[package]`, `[dependencies]`,
+   `[workspace]` and `[tool]` until their schemas are defined. Any future admitted `[tool]` data must leave
    compilation and proof obligations unchanged. Edits to admitted in-file tool data would
    still change certificate input identity. [TOML 1.0.0](https://toml.io/en/v1.0.0)
 5. Record the typed language version and an explicit absent-or-present manifest identity in the
    versioned `BuildIdentity`. The present case holds the domain-separated SHA-256 of the exact
    manifest bytes. Build and replay use the same `Project.resolve` before any source or target
-   result. Both backend success paths and all refusal stages check the manifest identity and
-   version. Every path with a recorded target profile also checks its effective SSA work and
-   stack limits.
+   result. Both backend success paths and both base refusal stages check the manifest identity and
+   version. Every path with a recorded target profile also checks its effective SSA work limit.
 6. Require a control in which an unsupported `0.2` pin with a reserved table returns
    `MANIFEST-PIN` and a control in which the supported `0.1` pin with the same table returns
    `MANIFEST-KEY`. Require controls for equivalent table and integer forms and for malformed
@@ -281,6 +281,9 @@ DISAGREE noted that assent was still missing. The coordinator records are
    version, tampered SSA limits where recorded, and missing or unsupported pins, including on
    shared source refusal replay.
 
+See the [stack-budget amendment](#amendment-2026-12-06-stack-budget) for the extension to this
+schema, the standalone default and the additional replay obligations.
+
 ### Amendment 2026-12-06: stack budget
 
 Under the November 25 delegation, Claude agrees as coordinator, agy proposed the accepted
@@ -288,26 +291,33 @@ alternative in `decide-stack-budget/agy.out` under “Best long-term alternative
 gave “VERDICT: AGREE” to that proposal in `decide-stack-budget/converge.out`.
 This implements the [November 7 owner decision](#decided-2026-11-07-stack-randomness).
 
-1. Use `[policy] max-stack-bytes` in the root `Concrete.toml`. The `0.1` schema accepts
+1. For Slices 0 and 1, use `[policy] max-stack-bytes` in the root `Concrete.toml`. The `0.1` schema accepts
    a table header, `policy.max-stack-bytes`, or a closed inline table. Refuse other
    policy keys and aliases such as `max_stack_bytes` as `MANIFEST-KEY`. With an unsupported
    `0.2` pin, even a manifest containing `[policy] no-alloc = true` returns `MANIFEST-PIN`.
-   Keep `[budgets]` for compiler resource limits. R-0576 uses the same stack key for later
-   per-module tightening of the root whole-program policy. The Lean mappings are
+   Keep `[budgets]` for compiler resource limits such as `ssa-work-ticks` and a future
+   `bir-frame-slots`. Use `[policy]` as the canonical home for program and artifact requirements
+   checked against `concrete facts`. Reusing `max-stack-bytes` for later per-module tightening
+   of the root whole-program policy is the proposed direction for R-0576, pending
+   [schema approval](#decided-2026-11-22-explicit-policy-clauses). The Lean mappings are
    `Manifest.policyPath`, `Manifest.maxStackBytesPath`, `Manifest.maxStackBytes?`,
    `Manifest.Settings.maxStackBytes`, `Driver.imageStackBytesOf` and `MaxStackBytesAccepted@1`,
    with a revision of `SchemaItemKnown`.
-2. Decode exact integer bytes using the full TOML integer grammar once through
+2. Interpret explicit `max-stack-bytes` values as integer counts of bytes. Decode them using
+   the full TOML integer grammar once through
    `Manifest.integer?`. Accept `1` through `9223372036854775807` inclusive. Wrong types
    and out-of-range values fail before compilation as `MANIFEST-VALUE` at the whole value
    span. Default to `8_388_608` bytes (8 MiB, `Driver.productionImageStackBytes`) when the
-   manifest, table or key is absent.
+   manifest, table or key is absent. The proposal chose 8 MiB as the main-thread stack
+   allowance for the Slice 0 targets `x86_64-linux`, `aarch64-linux` and `aarch64-macos`.
+   Actual OS stack provisioning remains a separate premise.
 3. Before Slice 0 closes, have `concrete build` derive the static worst-case stack bound
    from each requested backend's final linked binary before atomic publication. An unknown
    or over-budget bound is a post-link policy refusal (exit 1). Publish no new output and
    preserve any prior generation. An operational disassembler failure is `TOOL-FAILURE`
    (exit 2). Implement the fail-closed analyzer in Lean and invoke pinned `llvm-objdump`
-   through the 7d.2 typed runner. Keep [the Python analyzer](../scripts/checks/lib/stack_bound.py)
+   as its sole analysis tool through the 7d.2 typed runner. The installed CLI path uses
+   no Python or Bash. Keep [the Python analyzer](../scripts/checks/lib/stack_bound.py)
    as an independent CI cross-check, and keep the dynamic CI measurement as a separate check
    that the measured depth is within the static bound.
 4. Have `concrete facts` report the same derivation per backend, including the bound, its
@@ -323,8 +333,9 @@ This implements the [November 7 owner decision](#decided-2026-11-07-stack-random
    `ProjectMatches` with the manifest identity, language version and effective SSA work limit
    for LLVM pre-link checks (`RegistryLLVMPreLinkChecks`), LCB receipts
    (`RegistryReceiptChecks`) and profile-bearing refusal replay (`RefusalStage.ProjectMatches`).
-   Add a post-link final-image refusal stage for stack policy and replay controls that tamper
-   only with `maxImageStackBytes`. On both backends, accept a budget equal to the established
+   In 7d, add a post-link final-image refusal stage for stack policy. It checks the manifest
+   identity, language version and effective limits alongside the existing replay paths.
+   Require replay to reject controls that tamper only with `maxImageStackBytes`. On both backends, accept a budget equal to the established
    bound, refuse a budget one byte below it, and refuse an unanalyzable image. This qualifies
    the stack half of ISS-0155. Disposition `productionBIRSlots` separately to close the issue.
 

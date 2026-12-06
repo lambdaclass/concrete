@@ -25,11 +25,12 @@ sets the order for later work.
 - Make rule selection exact and enforce it before decoding schema fields. Define key spellings
   and refusal behavior before projects rely on accidental aliases or ignored fields. Bind the
   root manifest's exact bytes in certificates, including replay of refusals. The
-  [manifest pin agreement](../decisions.md#converged-2026-12-06-pin-design) records the Slice 0
-  allowlist, when reserved tables can be admitted and how to test refusal precedence. Slice 0
-  admits `[budgets] ssa-work-ticks` for compiler work and `[policy] max-stack-bytes` for
-  final linked binaries. The stack policy is the sole Slice 0 policy key. Build admission and
-  facts use the same static bound, and replay binds the resolved limit, including its default.
+  [manifest pin agreement](../decisions.md#converged-2026-12-06-pin-design) records the base Slice 0
+  schema, when reserved tables can be admitted and how to test refusal precedence. The base
+  schema admits `[budgets] ssa-work-ticks` for compiler work, with a default of `64000000`.
+  The amendment admits `[policy] max-stack-bytes` for Slices 0 and 1, measured in bytes with a
+  default of 8 MiB. Step 7d uses the same static bound from final linked binaries for build
+  admission and facts reporting, and binds the resolved limit in replay, including its default.
   See the [stack-budget amendment](../decisions.md#amendment-2026-12-06-stack-budget).
 - Keep dependency name and version, fetch location, and verified content identity distinct.
   Prefer a reviewable, versioned lockfile with mandatory hashes and recorded resolution inputs.
