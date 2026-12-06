@@ -101,6 +101,30 @@ Concrete.BIR.Build.build_trapSlotsWF	Quot.sound propext
 Concrete.BIR.Build.build_validated	Quot.sound propext
 Concrete.BIR.Build.build_wf_register	Quot.sound propext
 Concrete.BIR.Build.build_zero_slot_ok	Quot.sound propext
+Concrete.BIR.Evaluate.Refusal.fuel.sizeOf_spec	
+Concrete.BIR.Evaluate.Refusal.ofNat_ctorIdx	
+Concrete.BIR.Evaluate.Refusal.unsupported.sizeOf_spec	
+Concrete.BIR.Evaluate.control_sound	Quot.sound propext
+Concrete.BIR.Evaluate.evaluate_sound	Quot.sound propext
+Concrete.BIR.Evaluate.instDecidableEqRefusal._proof_1	
+Concrete.BIR.Evaluate.instDecidableEqRefusal._proof_2	
+Concrete.BIR.Evaluate.instruction._proof_1	Quot.sound propext
+Concrete.BIR.Evaluate.instruction._proof_2	Quot.sound propext
+Concrete.BIR.Evaluate.instruction_sound	Quot.sound propext
+Concrete.BIR.Evaluate.intPayload._sparseCasesOn_1.else_eq	propext
+Concrete.BIR.Evaluate.intPayload._sparseCasesOn_2.else_eq	propext
+Concrete.BIR.Evaluate.intPayload.eq_1	propext
+Concrete.BIR.Evaluate.intPayload.eq_2	propext
+Concrete.BIR.Evaluate.intPayload_eq	propext
+Concrete.BIR.Evaluate.paramOutcome_of_writeParams	Quot.sound propext
+Concrete.BIR.Evaluate.readOperands_exhausted	Quot.sound propext
+Concrete.BIR.Evaluate.run.eq_def	Quot.sound propext
+Concrete.BIR.Evaluate.run_sound	Quot.sound propext
+Concrete.BIR.Evaluate.startParam_sound	Quot.sound propext
+Concrete.BIR.Evaluate.step._sparseCasesOn_3.else_eq	propext
+Concrete.BIR.Evaluate.step_sound	Quot.sound propext
+Concrete.BIR.Evaluate.transfer_sound	Quot.sound propext
+Concrete.BIR.Evaluate.writeParams_sound	Quot.sound propext
 Concrete.BIR.Fits.brecOn	
 Concrete.BIR.Inst.bin.inj	
 Concrete.BIR.Inst.bin.injEq	propext
@@ -1754,6 +1778,10 @@ Concrete.Driver.afterAdmissionCarriers_output	Classical.choice Quot.sound propex
 Concrete.Driver.afterParse.eq_1	Classical.choice Quot.sound propext
 Concrete.Driver.build_eq_phases	Classical.choice Quot.sound propext
 Concrete.Driver.build_lcb_ran	Classical.choice Quot.sound propext
+Concrete.Driver.carriers.eq_1	Classical.choice Quot.sound propext
+Concrete.Driver.carriers_bir_wf	Classical.choice Quot.sound propext
+Concrete.Driver.carriers_checked	Classical.choice Quot.sound propext
+Concrete.Driver.carriers_output	Classical.choice Quot.sound propext
 Concrete.Driver.finish_lcb_ran	Classical.choice Quot.sound propext
 Concrete.Driver.front.eq_1	Classical.choice Quot.sound propext
 Concrete.Driver.front_fromFront	Classical.choice Quot.sound propext
@@ -6155,6 +6183,19 @@ _private.Concrete.BIR.Build.0.Concrete.Interfaces.BIR.regView.match_3.eq_3	prope
 _private.Concrete.BIR.Build.0.Concrete.Interfaces.BIR.regView.match_3.eq_4	propext
 _private.Concrete.BIR.Build.0.Concrete.Interfaces.CFG.registerOrigins.match_1.eq_1	
 _private.Concrete.BIR.Build.0.Concrete.Interfaces.CFG.registerOrigins.match_1.eq_2	
+_private.Concrete.BIR.Evaluate.0.Concrete.BIR.Evaluate.intPayload.match_1.eq_1	propext
+_private.Concrete.BIR.Evaluate.0.Concrete.BIR.Evaluate.intPayload.match_1.eq_2	propext
+_private.Concrete.BIR.Evaluate.0.Concrete.BIR.Evaluate.run.match_1.eq_1	Quot.sound propext
+_private.Concrete.BIR.Evaluate.0.Concrete.BIR.Evaluate.run.match_1.eq_2	Quot.sound propext
+_private.Concrete.BIR.Evaluate.0.Concrete.BIR.Evaluate.run.match_3.eq_1	
+_private.Concrete.BIR.Evaluate.0.Concrete.BIR.Evaluate.run.match_3.eq_2	
+_private.Concrete.BIR.Evaluate.0.Concrete.BIR.Evaluate.run.match_5.eq_1	Quot.sound propext
+_private.Concrete.BIR.Evaluate.0.Concrete.BIR.Evaluate.run.match_5.eq_2	Quot.sound propext
+_private.Concrete.BIR.Evaluate.0.Concrete.BIR.Evaluate.step.match_1.eq_1	Quot.sound propext
+_private.Concrete.BIR.Evaluate.0.Concrete.BIR.Evaluate.step.match_1.eq_2	Quot.sound propext
+_private.Concrete.BIR.Evaluate.0.Concrete.BIR.Evaluate.step.match_1.eq_3	Quot.sound propext
+_private.Concrete.BIR.Evaluate.0.Concrete.BIR.Evaluate.step.match_3.eq_1	Quot.sound propext
+_private.Concrete.BIR.Evaluate.0.Concrete.BIR.Evaluate.step.match_3.eq_2	Quot.sound propext
 _private.Concrete.BIR.Progress.0.Concrete.BIR.Outcome.toBehaviour.match_1.eq_1	
 _private.Concrete.BIR.Progress.0.Concrete.BIR.Outcome.toBehaviour.match_1.eq_2	
 _private.Concrete.BIR.Progress.0.Concrete.BIR.Val.HasTy.match_1.eq_1	
@@ -7461,16 +7502,21 @@ _private.Concrete.Driver.Registry.0.Concrete.Driver.Failure.erase.match_1.eq_3
 _private.Concrete.Driver.Registry.0.Concrete.Driver.Failure.erase.match_1.eq_4	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.Failure.erase.match_1.eq_5	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.Failure.erase.match_1.eq_6	
+_private.Concrete.Driver.Registry.0.Concrete.Driver.afterParse.match_1.eq_1	
+_private.Concrete.Driver.Registry.0.Concrete.Driver.afterParse.match_1.eq_2	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.append_run	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.bind_assoc'	
+_private.Concrete.Driver.Registry.0.Concrete.Driver.bind_congr'	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.bind_done	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.bind_eq	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.bind_map'	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.lowerMemory_ne_control	Quot.sound propext
 _private.Concrete.Driver.Registry.0.Concrete.Driver.mapError_bind	
+_private.Concrete.Driver.Registry.0.Concrete.Driver.mapError_bind_ok	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.mapError_id'	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.mapError_mapError	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.next_run	
+_private.Concrete.Driver.Registry.0.Concrete.Driver.stage_output	
 _private.Concrete.Driver.Registry.0.Concrete.Memory.Validate.lowerMemory.match_1.eq_1	Quot.sound propext
 _private.Concrete.Driver.Registry.0.Concrete.Memory.Validate.lowerMemory.match_1.eq_2	Quot.sound propext
 _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.admissionInput_pending_prepare_eq	Quot.sound propext
