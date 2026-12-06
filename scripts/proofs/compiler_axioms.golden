@@ -2492,13 +2492,20 @@ Concrete.Interfaces.MIR.project.eq_1	Quot.sound propext
 Concrete.Interfaces.MIR.promotionView.eq_1	Quot.sound propext
 Concrete.Interfaces.MIR.promotionView_virtualParamsWF_iff	Quot.sound propext	+1 simp auxiliaries
 Concrete.Interfaces.MIR.signatures.eq_1	Quot.sound propext
-Concrete.Interfaces.MIRGraph.rootsBoundAt.eq_1	propext
+Concrete.Interfaces.MIRGraph.entryParamRoots.eq_1	
+Concrete.Interfaces.MIRGraph.rootsBoundAtSite.eq_1	propext
 Concrete.Interfaces.MIRInst.assign.inj	
 Concrete.Interfaces.MIRInst.assign.injEq	propext
 Concrete.Interfaces.MIRInst.assign.sizeOf_spec	
 Concrete.Interfaces.MIRInst.bind.inj	
 Concrete.Interfaces.MIRInst.bind.injEq	propext
 Concrete.Interfaces.MIRInst.bind.sizeOf_spec	
+Concrete.Interfaces.MIRInst.boundRoots._sparseCasesOn_1.else_eq	propext
+Concrete.Interfaces.MIRInst.boundRoots.eq_1	propext
+Concrete.Interfaces.MIRInst.boundRoots.eq_2	propext
+Concrete.Interfaces.MIRInst.boundRoots.eq_3	propext
+Concrete.Interfaces.MIRInst.boundRoots.eq_4	propext
+Concrete.Interfaces.MIRInst.boundRoots.eq_5	propext
 Concrete.Interfaces.MIRInst.call.inj	
 Concrete.Interfaces.MIRInst.call.injEq	propext
 Concrete.Interfaces.MIRInst.call.sizeOf_spec	
@@ -2981,6 +2988,7 @@ Concrete.Interfaces.OperandFact.register.sizeOf_spec
 Concrete.Interfaces.OperationCheck.mk.inj	
 Concrete.Interfaces.OperationCheck.mk.injEq	propext
 Concrete.Interfaces.OperationCheck.mk.sizeOf_spec	
+Concrete.Interfaces.OwnersResolved.eq_1	Quot.sound propext
 Concrete.Interfaces.PassFunctions.admissionEntry._proof_1	Quot.sound propext
 Concrete.Interfaces.PassFunctions.emitEntry_inputInvariant	Classical.choice Quot.sound propext
 Concrete.Interfaces.PassFunctions.emitEntry_trusted_of_lcb	Classical.choice Quot.sound propext
@@ -3320,6 +3328,16 @@ Concrete.Interfaces.SSARead.value.sizeOf_spec
 Concrete.Interfaces.SSAValue.mk.inj	
 Concrete.Interfaces.SSAValue.mk.injEq	propext
 Concrete.Interfaces.SSAValue.mk.sizeOf_spec	
+Concrete.Interfaces.SameBlocks.eq_1	propext
+Concrete.Interfaces.SameBlocks.mem_entryParamRoots	Quot.sound propext
+Concrete.Interfaces.SameBlocks.mem_retainedOwners	Quot.sound propext
+Concrete.Interfaces.SameBlocks.mem_rootsBoundAtSite	Quot.sound propext	+1 simp auxiliaries
+Concrete.Interfaces.SameBlocks.ownersResolved	Quot.sound propext
+Concrete.Interfaces.SameBlocks.retainsMutableOwner_eq	Quot.sound propext	+1 simp auxiliaries
+Concrete.Interfaces.SameBlocks.symm	propext
+Concrete.Interfaces.SameFunctionBlocks.brecOn	propext
+Concrete.Interfaces.SameFunctionBlocks.mem	propext
+Concrete.Interfaces.SameFunctionBlocks.symm	propext
 Concrete.Interfaces.Stage.mk.inj	
 Concrete.Interfaces.Stage.mk.injEq	propext
 Concrete.Interfaces.Stage.mk.sizeOf_spec	
@@ -3435,6 +3453,8 @@ Concrete.Interfaces.checkEliminationJustified_eq_true_iff	Quot.sound propext
 Concrete.Interfaces.checkFunctionRegisterFormed._sparseCasesOn_1.else_eq	propext
 Concrete.Interfaces.checkOwnerMutability.eq_1	Quot.sound propext
 Concrete.Interfaces.checkOwnerMutability_iff	Quot.sound propext	+3 simp auxiliaries
+Concrete.Interfaces.checkOwnersResolved.eq_1	Quot.sound propext
+Concrete.Interfaces.checkOwnersResolved_iff	Quot.sound propext	+5 simp auxiliaries
 Concrete.Interfaces.checkReachable_eq_true_iff	Quot.sound propext
 Concrete.Interfaces.checkRegisterFormation_eq_true_iff	Quot.sound propext
 Concrete.Interfaces.checkTablesFormed.eq_1	propext
@@ -3443,7 +3463,6 @@ Concrete.Interfaces.checked_add_no_overflow_iff	propext
 Concrete.Interfaces.checked_add_overflow_iff	propext
 Concrete.Interfaces.controlStep_effects	Quot.sound propext
 Concrete.Interfaces.controlStep_no_observation	Quot.sound propext
-Concrete.Interfaces.coreBindersAt.eq_1	propext
 Concrete.Interfaces.coreOwnerMutable.eq_1	Quot.sound propext
 Concrete.Interfaces.coreTrapDiagnostic.eq_1	Quot.sound propext
 Concrete.Interfaces.coreTrapDiagnostic_of_origin	Quot.sound propext
@@ -3732,7 +3751,7 @@ Concrete.Interfaces.lowerSSATerm.eq_def	propext
 Concrete.Interfaces.maxOf.eq_1	
 Concrete.Interfaces.mem_llvmModuleGlobals_of_defines	Quot.sound propext
 Concrete.Interfaces.mem_reachGraph_iff	Quot.sound propext
-Concrete.Interfaces.mem_retainedOwners	Quot.sound propext	+4 simp auxiliaries
+Concrete.Interfaces.mem_retainedOwners	Quot.sound propext	+6 simp auxiliaries
 Concrete.Interfaces.normalizeSSAGraph.eq_1	
 Concrete.Interfaces.notAvoided.congr_simp	Quot.sound
 Concrete.Interfaces.notAvoided.eq_1	
@@ -3785,6 +3804,7 @@ Concrete.Interfaces.placesDisjoint.eq_1
 Concrete.Interfaces.plain_add_eq_ok_of_no_overflow	Quot.sound propext
 Concrete.Interfaces.plain_add_eq_trap_of_overflow	propext
 Concrete.Interfaces.prepareAddresses_effects	propext
+Concrete.Interfaces.preservesOwnerMutability_congr_blocks	Quot.sound propext
 Concrete.Interfaces.preservesOwnerMutability_of_immutable	Quot.sound propext
 Concrete.Interfaces.reachGraph.eq_1	
 Concrete.Interfaces.reachGraphLoop.eq_1	
@@ -7432,10 +7452,12 @@ _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBinding.match_3.eq
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBinding.match_3.eq_7	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBinding.match_3.eq_8	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBinding.match_3.eq_9	propext
+_private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBinding_boundRoots	Quot.sound propext	+2 simp auxiliaries
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBinding_prefix	Quot.sound propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBindings.match_1.eq_1	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBindings.match_1.eq_2	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBindings.match_1.eq_3	propext
+_private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBindings_boundRoots	Quot.sound propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBindings_prefix	Quot.sound propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBindings_spec	Quot.sound propext	+1 simp auxiliaries
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBindings_spec._proof_1_15	Quot.sound propext
@@ -7490,6 +7512,7 @@ _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.projectedRead.eq_3
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.projectedRead.match_1.eq_1	
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.projectedRead.match_1.eq_2	
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.projectedRead.match_1.eq_3	
+_private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.rootsAtSite_unique	Quot.sound propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.sbm_applyOperation_id	Quot.sound propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.sbm_blockAt_find	Quot.sound propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.sbm_canEnd_all	Quot.sound propext
@@ -7555,6 +7578,11 @@ _private.Concrete.Core.LowerMIR.0.Concrete.IntegratedCore.Agreement.firstTrapSit
 _private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.MIR.operations.match_1.eq_1	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.MIR.operations.match_1.eq_2	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.MIR.operations.match_1.eq_3	propext
+_private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.MIRInst.boundRoots.match_1.eq_1	propext
+_private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.MIRInst.boundRoots.match_1.eq_2	propext
+_private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.MIRInst.boundRoots.match_1.eq_3	propext
+_private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.MIRInst.boundRoots.match_1.eq_4	propext
+_private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.MIRInst.boundRoots.match_1.eq_5	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.Memory.SignatureMatches.match_1.eq_1	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.Memory.SignatureMatches.match_1.eq_2	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.Memory.SignatureMatches.match_1.eq_3	propext
@@ -7603,8 +7631,8 @@ _private.Concrete.Core.LowerMIR.0.List.filterMap.match_1.eq_1
 _private.Concrete.Core.LowerMIR.0.List.filterMap.match_1.eq_2	
 _private.Concrete.Core.LowerMIR.0.Option.bind.match_1.eq_1	
 _private.Concrete.Core.LowerMIR.0.Option.bind.match_1.eq_2	
-_private.Concrete.Core.OwnerCorrespondence.0.Concrete.Interfaces.retainedOwners.match_3.eq_1	
-_private.Concrete.Core.OwnerCorrespondence.0.Concrete.Interfaces.retainedOwners.match_3.eq_2	
+_private.Concrete.Core.OwnerCorrespondence.0.Concrete.Interfaces.mem_pick	Quot.sound propext	+1 simp auxiliaries
+_private.Concrete.Core.OwnerCorrespondence.0.Concrete.Interfaces.preservesOwnerMutability_of_sameBlocks	Quot.sound propext
 _private.Concrete.Driver.Refines.0.Concrete.Driver.afterParse.match_1.eq_1	
 _private.Concrete.Driver.Refines.0.Concrete.Driver.afterParse.match_1.eq_2	
 _private.Concrete.Driver.Refines.0.Concrete.Driver.bind_eq	
@@ -7821,6 +7849,7 @@ _private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.inputOf.eq_1
 _private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.overflowConsumes	Quot.sound propext
 _private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.overflowHandoff	Quot.sound propext
 _private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.overflowLowers	Quot.sound propext
+_private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.overflowLowers._proof_1_1	Quot.sound propext
 _private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.overflowWF	Quot.sound propext	+2 simp auxiliaries
 _private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.pendingSource_eq_sparse	Classical.choice Quot.sound propext
 _private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.plusOrigin._proof_1	
