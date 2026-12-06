@@ -305,6 +305,7 @@ DISAGREE noted that assent was still missing. The coordinator records are
 See the [stack-budget amendment](#amendment-2026-12-06-stack-budget) for the extension to this
 schema, the standalone default and the additional replay obligations.
 
+<a id="amendment-2026-12-06-stack-budget"></a>
 ### Amendment 2026-12-06: stack budget
 
 Under the November 25 delegation, Claude agrees as coordinator, agy proposed the accepted
@@ -313,8 +314,10 @@ gave “VERDICT: AGREE” to that proposal in `decide-stack-budget/converge.out`
 This implements the [November 7 owner decision](#decided-2026-11-07-stack-randomness).
 
 1. For Slices 0 and 1, use `[policy] max-stack-bytes` in the root `Concrete.toml`. The `0.1` schema accepts
-   a table header, `policy.max-stack-bytes`, or a closed inline table. Refuse other
-   policy keys and aliases such as `max_stack_bytes` as `MANIFEST-KEY`. With an unsupported
+   a table header, `policy.max-stack-bytes`, or a closed inline table. In slice 0 it is the only
+   admitted `[policy]` key: refuse other policy keys and aliases such as `max_stack_bytes` as
+   `MANIFEST-KEY`. Later policy keys (such as slice 1's predictable policy) are admitted only
+   when their slice lands, after their schema is approved. With an unsupported
    `0.2` pin, even a manifest containing `[policy] no-alloc = true` returns `MANIFEST-PIN`.
    Keep `[budgets]` for compiler resource limits such as `ssa-work-ticks` and a future
    `bir-frame-slots`. Use `[policy]` as the canonical home for program and artifact requirements
@@ -2699,6 +2702,10 @@ the philosophy and AGENTS.md cite these entries and restate none of them.
     measured from the final binary on both backends. An unknown bound, or one over the
     `Concrete.toml` stack budget, is refused, so stack overflow is never a hidden trap. Slice 5
     (recursion) extends it with proven bounds.
+    (2026-12-06 note: the current slice 0 guarantee is the conditional bound in the
+    [stack budget amendment](#amendment-2026-12-06-stack-budget): Concrete-owned code and
+    external-call entry depths, with crt0, libc stack use and OS provisioning as named open
+    premises.)
   - *Randomness.* An explicit entropy capability, granted to `main` like the other grants, arrives
     with capabilities at slice 6. Its output is `Secret<T>` at slice 7, and fill-bytes arrives with
     arrays at slice 15. Its source (for example `getrandom`) is a named trusted premise in facts.
