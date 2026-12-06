@@ -33,8 +33,9 @@ Under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar), Clau
 coordinator. Agy gave “VERDICT: AGREE” on 2026-12-06 after the revised plan addressed its
 earlier DISAGREE. Codex then gave “A: VERDICT: AGREE” on 2026-12-06. Codex's earlier
 DISAGREE noted that assent was still missing. The coordinator records are
-`pre-slice1-plan`, `decide-pre-slice1-r2` and
-`decide-pre-slice1-agy2`.
+`decide-pre-slice1-r2` (Codex's revised plan, the text all three accept),
+`decide-pre-slice1-agy2` (agy's AGREE) and `codex-assent` (Codex's
+"A: VERDICT: AGREE" for that revised plan); `pre-slice1-plan` is the coordinator's summary.
 
 B1 spec and grammar work may proceed under the [slice ordering rule](../ROADMAP.md#slice-ordering).
 Reseal design and control preparation may overlap 7d. Final validation and pinning follow the
@@ -95,7 +96,9 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
 <a id="step-7d-estimate"></a>
 The base 7d work is estimated at 2,000–4,000 Lean lines, 100–350 binding lines and
 500–1,200 gate lines. Allow roughly 4–8 additional engineering days for proof, codec
-and control work.
+and control work. The plan's other estimates: finishing 7c 1–3 engineering days; 7d.1 3–5 days;
+exact-SHA closure 1–3 days plus CI and sign-off; the combined reseal 1–2 engineering weeks
+including the spike. All estimates exclude CI queue time and review time.
 
 **SHOULD alongside slice 1**
 
@@ -134,7 +137,9 @@ Under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar), Clau
 coordinator. Agy gave “VERDICT: AGREE” on 2026-12-06 after the revised design addressed its
 earlier DISAGREE. Codex then gave “B: VERDICT: AGREE” on 2026-12-06. Codex's earlier
 DISAGREE noted that assent was still missing. The coordinator records are
-`decide-pin-key-converged`, `decide-pin-key-r2` and `decide-pin-key-agy2`.
+`decide-pin-key-r2` (Codex's "Proposed unified design", the text all three accept),
+`decide-pin-key-agy2` (agy's AGREE) and `codex-assent` (Codex's
+"B: VERDICT: AGREE" for that design); `decide-pin-key-converged` is the coordinator's summary.
 
 1. Discover only the project root’s `Concrete.toml`. There is no parent merging, environment
    override, or CLI override of manifest meaning. An absent file selects standalone mode with
@@ -3056,7 +3061,7 @@ ok but i said already all yes based on the best long term reviews of each agent 
 ```
 
   Provenance: recommendation L124574 / L124693; owner L124708, 2026-11-08T15:08:56.319Z.
-  Current authority: [November 9 reopening](#decided-2026-11-09-older-proposals); bring the full proposal before deciding.
+  Current authority: for slices 0 and 1, the [December 6 pin design](#converged-2026-12-06-pin-design); otherwise the [November 9 reopening](#decided-2026-11-09-older-proposals): bring the full proposal before deciding.
 
   2026-12-06. The [delegated pin design](#converged-2026-12-06-pin-design) governs the
   manifest frame for slices 0 and 1. The [November 9 reopening](#decided-2026-11-09-older-proposals)
