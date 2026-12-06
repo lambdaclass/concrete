@@ -1217,6 +1217,27 @@ example {maxWork : Nat} (input : Stages.Input)
         | other => other }) :=
   fun h => append_byte_ne _ (congrArg Digest.bytes h.2.1.2.2.2.2.2.2.2.2.1)
 
+/-- A certificate whose LCB source-function digest is not that of the registered output's body is
+refused. -/
+example {maxWork : Nat} (input : Stages.Input)
+    (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile maxWork))
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)) (assembly : String) :
+    ¬ checksOf input bir output assembly
+      (withCertificate input bir output assembly fun c => { c with inputs := match c.inputs with
+        | .lcb i => .lcb { i with function := ⟨testCodec.lcbFunction output.body ++ ⟨#[0]⟩⟩ }
+        | other => other }) :=
+  fun h => append_byte_ne _ (congrArg Digest.bytes h.2.1.2.2.2.2.2.2.1)
+
+/-- A certificate whose LCB job digest is not that of the registered output's job is refused. -/
+example {maxWork : Nat} (input : Stages.Input)
+    (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile maxWork))
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)) (assembly : String) :
+    ¬ checksOf input bir output assembly
+      (withCertificate input bir output assembly fun c => { c with inputs := match c.inputs with
+        | .lcb i => .lcb { i with job := ⟨testCodec.lcbJob (Backend.LCBJob.lcbFunctionJob output.body) ++ ⟨#[0]⟩⟩ }
+        | other => other }) :=
+  fun h => append_byte_ne _ (congrArg Digest.bytes h.2.1.2.2.2.2.2.2.2.1)
+
 /-! #### Substitution between registered carriers
 
 The two controls above change a digest's bytes. These record the digest of another registered
