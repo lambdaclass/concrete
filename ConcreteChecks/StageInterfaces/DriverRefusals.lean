@@ -215,4 +215,21 @@ example : (Driver.run (Driver.production noSlotProfile) .checked
   ⟨Driver.KernelEval.refusal_of_sparse (by decide +kernel),
     Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel)⟩
 
+/-- The LLVM production profile `concrete build --backend llvm` uses on the same target. -/
+abbrev llvmProfile : Profile := Driver.productionProfile .llvm .x86_64Linux
+
+/-- The LLVM profile with a BIR frame-slot bound below the single slot of `20 + 22`. -/
+private abbrev noSlotLLVMProfile : Profile := { llvmProfile with maxBIRSlots := 0 }
+
+/-- The LLVM counterpart: the registered build at the LLVM profile refuses the same program,
+and the CLI's LLVM refusal names backend "LLVM", the bound "BIR slots" and the measured and
+allowed counts; the same source builds under the LLVM production profile. -/
+example : (Driver.run (Driver.production noSlotLLVMProfile) .checked
+      (sourceOf r"fn main() -> u8 { return 20 + 22; }")).mapError (Driver.Failure.toRefusal .llvm) =
+      .error (.backendResource "LLVM" "BIR slots" 1 0) ∧
+    (Driver.run (Driver.production llvmProfile) .checked
+      (sourceOf r"fn main() -> u8 { return 20 + 22; }")).isOk = true :=
+  ⟨Driver.KernelEval.refusal_of_sparse (by decide +kernel),
+    Driver.KernelEval.ok_of_sparse (backend := .llvm) (by decide +kernel)⟩
+
 end ConcreteChecks.StageInterfaces.DriverRefusals
