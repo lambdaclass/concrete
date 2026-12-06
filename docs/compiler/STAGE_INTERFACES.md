@@ -476,7 +476,7 @@ indexed by the profile's backend, so a build of both backends runs the pipeline
 once per profile. The LCB run comes first, as LCB preparation preceded the LLVM
 inputs before the cutover. The composed theorem covers the LCB profiles. On LLVM
 profiles every edge before `emit` is validated, and `emit` stays under `P_print`.
-The source-to-LLVM composition under `P_print` is not stated yet (ISS-XXXX).
+The source-to-LLVM composition under `P_print` is not stated yet (ISS-0156).
 
 `RoutePipeline.run` reports a failure as `Σ R : Type, R`, which a driver cannot
 render. `Concrete.Driver.run` executes the registry's own stage values in the
@@ -516,7 +516,7 @@ selects the clang and LCB targets, for both backends: the LLVM output now carrie
 profile's target header. The work limit is the decided 64,000,000 SSA ticks. No
 Slice 0 stage consults the image stack budget, and the BIR slot limit had no
 pre-cutover counterpart, so `productionProfile` sets them to 8 MiB and
-`2 ^ 32` so that no previously accepted program is refused (ISS-XXXX asks the
+`2 ^ 32` so that no previously accepted program is refused (ISS-0155 asks the
 owner for production values).
 
 Retired with the cutover: `Stages.Output`, `Stages.compile`, `Stages.compileFile`,
@@ -663,7 +663,7 @@ The frozen `Interfaces.P_print` uses `LLVMInput.packageBytes` and its fixed opaq
 the hypothesis of `emit_sound_llvm_of_print`. `concrete build` writes exactly those
 bytes. `Concrete.Premises.RegistryLLVMPremises` states the object compilation of
 both modules, the link inputs and the image premises at them. No theorem composes
-the LLVM route from source to its output under `P_print` (ISS-XXXX).
+the LLVM route from source to its output under `P_print` (ISS-0156).
 LLVM remains an unproven backend.
 
 ### Composition after R-0743 steps 6 and 7

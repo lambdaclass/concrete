@@ -71,11 +71,11 @@ theorem Wired.passesCertified {profile : Profile} {passes : Passes slice0 profil
 def productionSSAWork : Nat := 64000000
 
 /-- No pre-cutover check limited BIR frame slots. This bound refuses no program the
-pre-cutover CLI accepted; production values await an owner decision (ISS-XXXX). -/
+pre-cutover CLI accepted; production values await an owner decision (ISS-0155). -/
 def productionBIRSlots : Nat := 2 ^ 32
 
 /-- No Slice 0 stage consults the image stack budget. It is the default main-thread
-stack limit on the supported hosts (ISS-XXXX). -/
+stack limit on the supported hosts (ISS-0155). -/
 def productionImageStackBytes : Nat := 8 * 1024 * 1024
 
 /-- The profile of a `concrete build` for one backend on the native helper's target. -/
