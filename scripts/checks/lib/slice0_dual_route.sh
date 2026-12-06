@@ -1297,6 +1297,28 @@ dual_route_show() {
   printf '\n--- end of %s ---\n' "$label" >&2
 }
 
+# dual_route_compile_emitter: elaborate the generated emitter once (after the library build), as
+# module `DualRouteEmit` in its own directory, and point DUAL_ROUTE_EMITTER_LEAN at a file that
+# only imports it, with that directory on LEAN_PATH (exported, so the mutated CLI's subprocess
+# sees it). Every `lean --run "$DUAL_ROUTE_EMITTER_LEAN"` then runs the once-elaborated `main`
+# instead of elaborating the emitter again.
+dual_route_compile_emitter() {
+  local dir="$DUAL_ROUTE_WORK/dual-route-emitter"
+  mkdir -p "$dir"
+  cp -- "$DUAL_ROUTE_EMITTER_LEAN" "$dir/DualRouteEmit.lean"
+  echo 'import DualRouteEmit' >"$dir/Run.lean"
+  (
+    cd -- "$DUAL_ROUTE_ROOT"
+    dual_route_bounded 600 lake env lean --root="$dir" -o "$dir/DualRouteEmit.olean" "$dir/DualRouteEmit.lean"
+  ) >"$dir/elaborate.log" 2>&1 || {
+    cat "$dir/elaborate.log" >&2
+    echo "slice0_dual_route: elaborating the emitter failed" >&2
+    return 1
+  }
+  export LEAN_PATH="$dir${LEAN_PATH:+:$LEAN_PATH}"
+  DUAL_ROUTE_EMITTER_LEAN="$dir/Run.lean"
+}
+
 # dual_route_bounded SECS CMD...
 dual_route_bounded() {
   local secs=$1

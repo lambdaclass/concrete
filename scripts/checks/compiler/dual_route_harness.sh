@@ -127,6 +127,7 @@ dual_route_bounded 1800 lake build Concrete concrete lean-compiler-backend/lcb \
   echo "dual_route_harness: lake build failed" >&2
   exit 1
 }
+dual_route_compile_emitter
 
 # The catalog projection writes the expected receipt to its own output file, so Lake's or Lean's
 # stdout never becomes receipt bytes.
