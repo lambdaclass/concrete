@@ -45,7 +45,9 @@ not a current guarantee.
 **Status: early vertical slices.** The standalone Slice 0 driver compiles a parameterless `main`
 returning `u8`, with immutable typed `u8` bindings, decimal literals, reads, parentheses and checked
 addition. It builds native executables through LLVM and LCB on supported hosts, subject to backend
-limits. The input is a canonical project-relative `.con` file in a project without `Concrete.toml`.
+limits. The input is a canonical project-relative `.con` file. A root `Concrete.toml`, if present,
+must pin `language-rules-version = "0.1"` and may set `[budgets] ssa-work-ticks`; without it the
+build selects language rules 0.1 ([decision](docs/decisions.md#decided-2026-12-06-language-rules-pin)).
 Native image correctness is conditional on the selected backend and the supplied execution model.
 Slice 1 and the stage-interface cutover are in progress. The reference registry bundle of the Slice 0
 pipeline is proved from source to its LCB output; `concrete build` does not run it yet, and its native

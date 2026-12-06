@@ -14,6 +14,67 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-06-language-rules-pin"></a>
+## Decided 2026-12-06 — The language-rules pin is `language-rules-version = "0.1"`, and the slice 0 manifest schema
+
+Status: decided
+Source: delegated to Claude and Codex ([rule while agy is unavailable](#decided-2026-12-03-without-agy)): Codex's pick, adopted by the coordinator; Claude agrees
+
+Context: a project must pin its language-rules version in `Concrete.toml`, and the exact TOML keys
+and schema were to be reviewed before implementation
+([item 4](#decided-2026-11-25-slice1-delegated), R-0603, R-0589). Until this review the CLI refused
+every present manifest for the missing pin, so the [SSA work limit override](#decided-2026-12-06-ssa-work-ticks)
+could not be used through `concrete build`. Renaming a manifest key after release forces a migration
+or a second spelling. Codex's pick, verbatim:
+
+> PICK: language-rules-version = "0.1"\n\n[budgets]\nssa-work-ticks = 64000000
+
+Decided:
+
+```toml
+language-rules-version = "0.1"
+
+[budgets]
+ssa-work-ticks = 64000000
+```
+
+1. **Pin.** The required root key `language-rules-version` in the project root's `Concrete.toml`.
+   The pin governs the whole project, so it belongs at the root, and its name matches the CLI's
+   `language-rules version` report. Its value is a TOML string whose decoded contents are exactly two
+   unsigned ASCII decimal components separated by one dot, each `0` or a nonzero digit followed by
+   digits (canonical `MAJOR.MINOR`). It decodes to `LanguageRulesVersion` and is compared exactly.
+   The only supported value is `"0.1"`. A string avoids the ambiguity of a TOML number such as `0.10`.
+2. **Standalone.** Without `Concrete.toml`, a single-file build selects and reports `0.1`.
+3. **Slice 0 schema.** The root pin and an optional `[budgets]` table with one optional key,
+   `ssa-work-ticks`, an integer from 1 through 9,223,372,036,854,775,807 whose omission gives
+   64,000,000. The pin alone is a complete manifest. There is no global schema-version key: the
+   language-rules version, the output `spec_version` header, the compiler release and the
+   certificate and receipt format versions each identify a different contract, and `[policy]` and
+   `[assumptions]` carry their own revisions when their wire formats land. In slice 0, `[policy]`,
+   `[assumptions]`, `[package]` and every other table or key are unknown, including empty headers.
+   The schema rule `SchemaItemKnown` moves to revision 2 because its accepted paths change; the
+   language selection rule `LanguagePinAccepted` stays at revision 1.
+4. **Refusals.** All are exit status 1, before compilation, and publish no new output. Duplicate
+   definitions stay `MANIFEST-SYNTAX`.
+
+   | Input | Diagnostic and rule | Message |
+   |---|---|---|
+   | Pin absent in a schema-valid manifest | `MANIFEST-PIN`, `LanguagePinAccepted@1`, the document (bytes 0..0) | `Concrete.toml is missing required key 'language-rules-version' (supported value "0.1")` |
+   | Well-formed pin `"0.2"` | `MANIFEST-PIN`, `LanguagePinAccepted@1`, the value | `Concrete.toml key 'language-rules-version' requests "0.2". This compiler supports "0.1".` |
+   | Wrong type or malformed version | `MANIFEST-VALUE`, `LanguageRulesVersionValueAccepted@1`, the value | `Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example "0.1"` |
+   | Unknown table or key | `MANIFEST-KEY`, `SchemaItemKnown@2`, the table or key | `Concrete.toml has unknown table '[package]'`, or the unknown key |
+
+5. **One resolver.** The manifest's decoded string contents are kept, the pin and the budget are
+   decoded together, and the typed selection is passed to `selectLanguage`. `concrete build` and
+   certificate replay run the same resolver (`Driver.Project.resolve`).
+6. **Certificates.** The common `BuildIdentity` records the effective `languageRulesVersion`, also
+   for standalone builds, encoded in the versioned wire format as its canonical text `"0.1"`; the
+   receipt exposes it through its digest-bound pre-link certificate. Replay binds the recorded
+   version and the recorded SSA work limit to the values from resolving the replayed manifest, or
+   its absence, for both backends' success paths and for target-stage refusal replay. A missing or
+   unsupported project pin, and a certificate whose recorded version alone changed, are refused even
+   when the program compiles.
+
 <a id="decided-2026-12-06-ssa-work-ticks"></a>
 ## Decided 2026-12-06 — The SSA work limit is `[budgets] ssa-work-ticks` in `Concrete.toml`
 
@@ -35,9 +96,9 @@ ssa-work-ticks = 64000000
 1. **Spelling.** The table `[budgets]` and the key `ssa-work-ticks` in the project root's
    `Concrete.toml`. The unit is in the key because the limit counts deterministic ticks of the SSA
    checker and has no wall-clock meaning. A dedicated table gives compiler resource limits one home
-   and keeps `[policy]` for requirements checked against program facts. The R-0589/R-0603 schema
-   review settles the spelling before release, since renaming it later would force a manifest
-   migration or a second spelling.
+   and keeps `[policy]` for requirements checked against program facts. Renaming it later would
+   force a manifest migration or a second spelling; the R-0589/R-0603 schema review
+   ([language-rules pin](#decided-2026-12-06-language-rules-pin)) keeps it.
 2. **Type and range.** A TOML integer from 1 through 9,223,372,036,854,775,807, the portable signed
    64-bit TOML ceiling, decoded into a `Nat` after validation. Every accepted value is a finite
    limit, and a smaller value deliberately tightens it. The default is 64,000,000 when the
@@ -62,10 +123,11 @@ ssa-work-ticks = 64000000
    stays with the project's stack policy and its final-image admission. This decision leaves their
    spelling, enforcement and production values to that work.
 
-The language-rules pin that a manifest build requires
-([item 4](#decided-2026-11-25-slice1-delegated)) still has no reviewed key (R-0603), so a
-schema-valid manifest is refused for the missing pin until that review lands. Until then the
-override is exercised through the compiler's manifest decoder and driver, not through the CLI.
+A manifest build also requires the language-rules pin
+([item 4](#decided-2026-11-25-slice1-delegated)), whose key and the slice 0 schema around this table
+are [decided separately](#decided-2026-12-06-language-rules-pin): a manifest that sets
+`ssa-work-ticks` also carries `language-rules-version = "0.1"`, and the certificate's recorded limit
+is bound together with its recorded language-rules version.
 
 <a id="decided-2026-12-06-runtime-performance"></a>
 ## Decided 2026-12-06 — Research the runtime speed of the generated code and compare it with C, C++, Rust and Zig
@@ -861,7 +923,8 @@ and supersedes its earlier `return abort();` spelling.
 
 A project must pin its language-rules version in `Concrete.toml`.
 Refuse a missing or unsupported pin. A single-file build without a project file uses and
-reports the only supported version. Review the exact TOML keys and schema before implementation.
+reports the only supported version. Review the exact TOML keys and schema before implementation
+(reviewed: [`language-rules-version`](#decided-2026-12-06-language-rules-pin), 2026-12-06).
 This extends the [project manifest decision](#decided-project-concrete-toml) and complements
 the [runtime and `spec_version` decision](#decided-project-runtime-2026-11-06).
 

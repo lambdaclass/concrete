@@ -4,7 +4,7 @@ PROVISIONAL. The Slice 0 prototype compiles standalone `.con` files through both
 
 ## Running the current slice
 
-The driver accepts a canonical project-relative `.con` path in a project without `Concrete.toml`. From the repository root, enter `nix develop` and run:
+The driver accepts a canonical project-relative `.con` path. A root `Concrete.toml` is optional. If present, it must pin the language rules with `language-rules-version = "0.1"`, and it may raise or tighten the SSA checker's work limit with `[budgets] ssa-work-ticks` ([decision](../docs/decisions.md#decided-2026-12-06-language-rules-pin)). Every other table or key is refused before compilation. From the repository root, enter `nix develop` and run:
 
 ```sh
 LEAN_NUM_THREADS=2 lake build concrete
@@ -18,7 +18,7 @@ directory beside the destination, checks that the retained link inputs match the
 and replays the retained native build with the pinned reference clang before publishing by
 atomically installing or exchanging the directory. The Lake-built CLI locates its build
 helpers and LCB relative to its own installation. After verification, the CLI writes and
-flushes the selected standalone language-rules version before attempting publication.
+flushes the selected language-rules version before attempting publication.
 Use exit status 0 to confirm publication.
 Each backend retains a SHA-256 inventory of its inputs, objects and image. The build receipt
 `runtime-premises.txt` lists the open environment premises for loading, launch admission,
@@ -27,13 +27,14 @@ OS liveness, stderr and exit progress, and agreement with the target ISA.
 ### Slice 1 driver follow-ups
 
 - R-0576, R-0589 and
-  R-0603 own the project decoder, its approved key spellings and revisions,
+  R-0603 own the project decoder beyond the slice 0 schema (the pin and `[budgets]`), its later
+  key spellings and revisions,
   project and dependency identity resolution, and the CI requirement for a recorded assumption
   diff. The current recognizer bounds bytes and decoded nesting in the TOML syntax used by the
   fixtures. R-0589 owns full TOML conformance, including arrays of tables, indexed key and table
   lookups, the admission judgment, and correspondence theorems for the driver checks.
   R-0589 also tracks distinguishing valid TOML outside the supported subset from malformed input
-  in CLI diagnostics. Until then, a present manifest produces a structured driver refusal. The Lean policy checker
+  in CLI diagnostics. Until then, such input produces a structured driver refusal. The Lean policy checker
   can exercise typed requirements against slice 0 MIR and returns per-function coverage. It reports
   missing stack evidence explicitly. Inherited policy conjunction has a regression control.
   Independent compiler fact derivations and their soundness belong to R-0575.
