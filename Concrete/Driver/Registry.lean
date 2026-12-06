@@ -569,6 +569,9 @@ def uncheckedCore {slice : Slice} {profile : Profile} (passes : Passes slice pro
   let prepared ← ((registry passes).eligibility.run pending).mapError .stage
   ((registry passes).typing.run prepared).mapError .stage
 
+-- Realize the equation lemma here, its owner (`Driver.carriers_unchecked_mir` unfolds it).
+#guard_msgs (drop info) in #print axioms uncheckedCore.eq_1
+
 /-- `uncheckedCore` with the parser run taken from the sparse engine; `none` if the engine
 stops. -/
 def KernelEval.uncheckedCoreSparse {slice : Slice} {profile : Profile} (passes : Passes slice profile)
