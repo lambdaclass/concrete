@@ -490,9 +490,41 @@ def main (args : List String) : IO Unit := do
     | throw (IO.userError "trap control source refused")
   expect "a refused source has no link inputs"
     (registered .checked "fn main() -> u8 { return 250 + 6; }\n").isOk.not
-  expect "launcher and component come from one run"
-    (good.bytesAt .component != trapping.bytesAt .component &&
-      good.bytesAt .launcher != trapping.bytesAt .launcher)
+  -- A malformed BIR carrier gets no link inputs: the registered LLVM emitter refuses it for
+  -- `BIR.WF`, while the run's own carrier (well formed, `Driver.carriers_bir_wf`) emits.
+  let llvmPasses := production (productionProfile .llvm target)
+  let .ok answerInput := Concrete.Stages.Input.load "tests/slice0/sum.con"
+      "fn main() -> u8 { return 20 + 22; }\n".toUTF8
+    | throw (IO.userError "answer source did not load")
+  let .ok carriers := carriers llvmPasses .checked answerInput.stageSource
+    | throw (IO.userError "answer source refused")
+  let emitLLVM := (Concrete.Interfaces.registry llvmPasses).emit.run
+  expect "the run's own BIR carrier emits" (emitLLVM carriers.bir).isOk
+  let refusedForWF (bir : Concrete.Interfaces.BIR _ (productionProfile .llvm target)) : Bool :=
+    match emitLLVM bir with
+    | .error (.invalidInput rule) => rule == ⟨``Concrete.Interfaces.BIR.WF, 1⟩
+    | _ => false
+  expect "malformed BIR (no functions) cannot prepare link inputs"
+    (refusedForWF { carriers.bir with functions := [] })
+  expect "malformed BIR (no blocks) cannot prepare link inputs"
+    (refusedForWF { carriers.bir with functions := List.map (fun (fn, locals, graph) =>
+      (fn, locals, ({ graph with blocks := #[] } :
+        Concrete.Interfaces.BIRGraph (Concrete.Interfaces.sliceLoweringLanguage ConcreteSpec.StageInterface.slice0)))) carriers.bir.functions })
+  -- The link inputs are bound to one registered output by its exact bytes: the pair
+  -- `(bytesAt .component, bytesAt .launcher)` at which the LLVM-path premises are stated
+  -- (`Premises.RegistryLLVMPremises`). Each output's own pair binds; a pair mixing the two
+  -- outputs' modules binds to neither.
+  let binds (out : Concrete.Interfaces.LLVMInput (productionProfile .llvm target))
+      (component launcher : ByteArray) : Bool :=
+    out.bytesAt .component == component && out.bytesAt .launcher == launcher
+  expect "the written launcher and component bind to their output"
+    (binds good (good.bytesAt .component) (good.bytesAt .launcher) &&
+      binds trapping (trapping.bytesAt .component) (trapping.bytesAt .launcher))
+  for out in [good, trapping] do
+    expect "planted launcher substitution"
+      (!binds out (good.bytesAt .component) (trapping.bytesAt .launcher))
+    expect "planted component substitution"
+      (!binds out (trapping.bytesAt .component) (good.bytesAt .launcher))
   for (name, inputs) in [("answer", good), ("trap", trapping)] do
     let dest := dir / name
     IO.FS.createDirAll dest
