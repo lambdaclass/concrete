@@ -316,14 +316,17 @@ private def IdentityOwnerMutability (core : CoreInput (sliceLanguage slice0))
 set_option maxRecDepth 8192 in
 /-- Positive control: renumbered real lowered output whose root 10 (`v0`'s) is mutable meets the
 owner contract, and the identity-numbered statement refused it (root 10 names no binder). -/
-theorem renumbered_mutable_owner_accepted {mir : MIR (sliceLoweringLanguage slice0) testProfile}
-    (lowered : Concrete.Core.LowerMIR.lowerUnchecked (mkCore twoOwnerView) = .ok mir) :
-    PreservesOwnerMutability mutableCore (markMutable [⟨10⟩] (Renumber.mir shift mir)) ∧
-      ¬ IdentityOwnerMutability mutableCore (markMutable [⟨10⟩] (Renumber.mir shift mir)) := by
+theorem renumbered_mutable_owner_accepted :
+    ∃ mir : MIR (sliceLoweringLanguage slice0) testProfile,
+      Concrete.Core.LowerMIR.lowerUnchecked (mkCore twoOwnerView) = .ok mir ∧
+      PreservesOwnerMutability mutableCore (markMutable [⟨10⟩] (Renumber.mir shift mir)) ∧
+        ¬ IdentityOwnerMutability mutableCore (markMutable [⟨10⟩] (Renumber.mir shift mir)) := by
+  obtain ⟨mir, lowered⟩ : ∃ mir : MIR (sliceLoweringLanguage slice0) testProfile,
+      Concrete.Core.LowerMIR.lowerUnchecked (mkCore twoOwnerView) = .ok mir := ⟨_, rfl⟩
   have concrete : Concrete.Core.LowerMIR.lowerUnchecked (profile := testProfile)
       (mkCore twoOwnerView) = .ok mir := lowered
   have hmir : mir = _ := Except.ok.inj (concrete.symm.trans rfl)
-  refine ⟨checkOwnerMutability_iff.mp (by subst hmir; decide +kernel), ?_⟩
+  refine ⟨mir, lowered, checkOwnerMutability_iff.mp (by subst hmir; decide +kernel), ?_⟩
   intro identity
   have refused := (identity.2 earlyEntry [⟨10⟩] ⟨10⟩ (List.mem_singleton_self _)
     (List.mem_singleton_self _)).1
@@ -334,32 +337,38 @@ theorem renumbered_mutable_owner_accepted {mir : MIR (sliceLoweringLanguage slic
 set_option maxRecDepth 8192 in
 /-- Negative control: the same lowering with mutability swapped between the two binders of one
 function (`v1`'s root 11 mutable, `v0`'s root 10 not) is refused. -/
-theorem swapped_owner_refused {mir : MIR (sliceLoweringLanguage slice0) testProfile}
-    (lowered : Concrete.Core.LowerMIR.lowerUnchecked (mkCore twoOwnerView) = .ok mir) :
-    ¬ PreservesOwnerMutability mutableCore (markMutable [⟨11⟩] (Renumber.mir shift mir)) ∧
-      ¬ LowersCore (language := sliceLanguage slice0) ⟨mutableCore, []⟩
-        (markMutable [⟨11⟩] (Renumber.mir shift mir)) := by
+theorem swapped_owner_refused :
+    ∃ mir : MIR (sliceLoweringLanguage slice0) testProfile,
+      Concrete.Core.LowerMIR.lowerUnchecked (mkCore twoOwnerView) = .ok mir ∧
+      ¬ PreservesOwnerMutability mutableCore (markMutable [⟨11⟩] (Renumber.mir shift mir)) ∧
+        ¬ LowersCore (language := sliceLanguage slice0) ⟨mutableCore, []⟩
+          (markMutable [⟨11⟩] (Renumber.mir shift mir)) := by
+  obtain ⟨mir, lowered⟩ : ∃ mir : MIR (sliceLoweringLanguage slice0) testProfile,
+      Concrete.Core.LowerMIR.lowerUnchecked (mkCore twoOwnerView) = .ok mir := ⟨_, rfl⟩
   have concrete : Concrete.Core.LowerMIR.lowerUnchecked (profile := testProfile)
       (mkCore twoOwnerView) = .ok mir := lowered
   have hmir : mir = _ := Except.ok.inj (concrete.symm.trans rfl)
   have refused : ¬ PreservesOwnerMutability mutableCore (markMutable [⟨11⟩] (Renumber.mir shift mir)) :=
     fun accepted => absurd (checkOwnerMutability_iff.mpr accepted) (by subst hmir; decide +kernel)
-  exact ⟨refused, fun lowers => refused lowers.2.2.2.2.1.1⟩
+  exact ⟨mir, lowered, refused, fun lowers => refused lowers.2.2.2.2.1.1⟩
 
 set_option maxRecDepth 8192 in
 /-- Negative control: the same lowering with the mutable binder `v0`'s root 10 left immutable is
 refused. Before the reseal an empty owner map made this pass. -/
-theorem dropped_mutable_owner_refused {mir : MIR (sliceLoweringLanguage slice0) testProfile}
-    (lowered : Concrete.Core.LowerMIR.lowerUnchecked (mkCore twoOwnerView) = .ok mir) :
-    ¬ PreservesOwnerMutability mutableCore (markMutable [] (Renumber.mir shift mir)) ∧
-      ¬ LowersCore (language := sliceLanguage slice0) ⟨mutableCore, []⟩
-        (markMutable [] (Renumber.mir shift mir)) := by
+theorem dropped_mutable_owner_refused :
+    ∃ mir : MIR (sliceLoweringLanguage slice0) testProfile,
+      Concrete.Core.LowerMIR.lowerUnchecked (mkCore twoOwnerView) = .ok mir ∧
+      ¬ PreservesOwnerMutability mutableCore (markMutable [] (Renumber.mir shift mir)) ∧
+        ¬ LowersCore (language := sliceLanguage slice0) ⟨mutableCore, []⟩
+          (markMutable [] (Renumber.mir shift mir)) := by
+  obtain ⟨mir, lowered⟩ : ∃ mir : MIR (sliceLoweringLanguage slice0) testProfile,
+      Concrete.Core.LowerMIR.lowerUnchecked (mkCore twoOwnerView) = .ok mir := ⟨_, rfl⟩
   have concrete : Concrete.Core.LowerMIR.lowerUnchecked (profile := testProfile)
       (mkCore twoOwnerView) = .ok mir := lowered
   have hmir : mir = _ := Except.ok.inj (concrete.symm.trans rfl)
   have refused : ¬ PreservesOwnerMutability mutableCore (markMutable [] (Renumber.mir shift mir)) :=
     fun accepted => absurd (checkOwnerMutability_iff.mpr accepted) (by subst hmir; decide +kernel)
-  exact ⟨refused, fun lowers => refused lowers.2.2.2.2.1.1⟩
+  exact ⟨mir, lowered, refused, fun lowers => refused lowers.2.2.2.2.1.1⟩
 
 /-! ### Several binders sharing one origin
 
