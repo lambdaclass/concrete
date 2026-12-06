@@ -515,22 +515,26 @@ example (project : Project) :
       (.returned 42 ByteArray.empty) := by
   with_unfolding_all exact (fullSplitReturns project).1
 
--- The reachable aggregate witness also satisfies the function-preservation
--- check. Removing either binding changes the decoded program.
+-- The reachable aggregate witness also satisfies the function-preservation check.
 example (project : Project) :
     BuildsBIR (language := twoFieldLanguage) (fullSplitSSA project) (fullSplitBIR project) := by
   exact Concrete.BIR.Build.build_buildsBIR (by with_unfolding_all rfl)
 
+-- Dropping a binding changes the decoded entry body, so the registered builder, which
+-- re-encodes the entry graph exactly (`build_entryGraph_eq`), cannot produce this BIR.
+-- The sealed `BuildsBIR` no longer states the entry-graph shape (2026-12-04 reseal); it
+-- refuses this carrier through `BIR.PreservesProgram` once the SSA source is shown safe
+-- (ISS-XXXX).
 set_option maxRecDepth 2048 in
 example (project : Project) :
-    ¬ BuildsBIR (language := twoFieldLanguage) (fullSplitSSA project) (fullSplitBIR project true) := by
-  intro builds
+    Concrete.BIR.Build.build (fullSplitSSA project) ≠ .ok (fullSplitBIR project true) := by
+  intro built
   have bindings := congrArg (fun (bodies : Option (AList BlockId (List (MemoryViewOp testLowering)))) => do
     let blocks ← bodies
     let body ← blocks.lookup ⟨0⟩
     pure (body[3]?.map fun op => match (op : MemoryViewOp testLowering) with
       | .located _ (.destructure _ fields) => fields.length
-      | _ => 0)) (builds.2.2.2.2.2.1.2.2.2)
+      | _ => 0)) (Concrete.BIR.Build.build_entryGraph_eq (language := twoFieldLanguage) built).2
   have wrong : some (some 2) = some (some 1) := by with_unfolding_all exact bindings
   cases wrong
 
@@ -548,7 +552,7 @@ example (original forged : Project) (different : forged ≠ original) :
       bir.frameSlots ≤ testProfile.maxBIRSlots ∧ BIR.EntryMatches (language := testLanguage) ssa bir ∧
       BIR.PreservesProgram (language := testLanguage) ssa bir) ∧
     ¬ BuildsBIR (language := testLanguage) ssa bir := by
-  refine ⟨⟨?_, ?_, ?_, (by decide : 0 ≤ 3), ⟨rfl, rfl, by with_unfolding_all exact ⟨rfl, rfl⟩⟩, ?_⟩, ?_⟩
+  refine ⟨⟨?_, ?_, ?_, (by decide : 0 ≤ 3), ⟨rfl, rfl⟩, ?_⟩, ?_⟩
   · intro fn member block included index trap
     cases List.mem_singleton.mp member
     cases List.mem_singleton.mp included
@@ -565,5 +569,103 @@ example (original forged : Project) (different : forged ≠ original) :
       | (intro o; with_unfolding_all exact ⟨fun h => (Option.some.inj h).symm, fun h => congrArg some h.symm⟩)
       | with_unfolding_all rfl
   · exact fun built => different built.1
+
+/-! `BIR.EntryMatches` keeps only the designated entry and the declarations (the 2026-12-04
+reseal). The controls below share the SSA program `returnSSA`, whose entry returns 0. -/
+
+/-- The SSA entry graph with an extra block that no edge reaches. -/
+private def paddedReturnBIR (project : Project) : BIR testLowering testProfile :=
+  {(testBIR project (profile := testProfile)) with
+    functions := [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[birReturnBlock false,
+      ⟨⟨1⟩, [], [], .ret (some ⟨(), .literal ⟨[7]⟩⟩), []⟩]⟩)]}
+
+/-- The shape clauses dropped from `BIR.EntryMatches`: identical decoded entry graph and body. -/
+private def EntryGraphIdentical (ssa : SSA testLowering testProfile) (bir : BIR testLowering testProfile) : Prop :=
+  (ssa.regView (language := testLanguage)).metaView.graphAt (language := testLanguage) ssa.entry =
+    (bir.regView (language := testLanguage)).metaView.graphAt (language := testLanguage) bir.entry ∧
+  AList.lookup (ssa.regView (language := testLanguage)).bodies ssa.entry =
+    AList.lookup (bir.regView (language := testLanguage)).bodies bir.entry
+
+set_option maxRecDepth 4096 in
+private theorem paddedInitial (project : Project) (x : MemoryRegisters testLanguage testProfile) :
+    birExecution.initial (paddedReturnBIR project) x ↔ x = storeInitial := by
+  with_unfolding_all rfl
+
+set_option maxRecDepth 4096 in
+private theorem paddedResult (project : Project) :
+    birExecution.result (paddedReturnBIR project) storeInitial (.returned 0 ByteArray.empty) := by
+  with_unfolding_all rfl
+
+set_option maxRecDepth 4096 in
+private theorem paddedTrace (project : Project) :
+    (SSA.Execution (language := testLanguage)).trace (returnSSA project) storeInitial =
+      birExecution.trace (paddedReturnBIR project) storeInitial := by
+  have source : (SSA.Execution (language := testLanguage)).trace (returnSSA project) storeInitial = [] := by
+    with_unfolding_all rfl
+  have target : birExecution.trace (paddedReturnBIR project) storeInitial = [] := by
+    with_unfolding_all rfl
+  rw [source, target]
+
+set_option maxRecDepth 4096 in
+private theorem paddedRefines (project : Project) :
+    BIR.PreservesProgram (language := testLanguage) (returnSSA project) (paddedReturnBIR project) := by
+  refine stationaryRefines _ _ _ _ storeInitial storeInitial
+    (.returned 0 ByteArray.empty) (.returned 0 ByteArray.empty)
+    (fun _ => by with_unfolding_all rfl) (paddedInitial project) ?_ (paddedResult project) ?_ ?_
+    (paddedTrace project)
+  all_goals first
+    | (intro o; exact ⟨fun h => (Option.some.inj ((paddedResult project).symm.trans h)).symm,
+        fun h => h ▸ paddedResult project⟩)
+    | with_unfolding_all rfl
+
+set_option maxRecDepth 4096 in
+private theorem paddedShapeDiffers (project : Project) :
+    ¬ EntryGraphIdentical (returnSSA project) (paddedReturnBIR project) := by
+  rintro ⟨graphs, _⟩
+  have sizes := congrArg (fun graph => graph.map (·.blocks.size)) graphs
+  have wrong : some 1 = some 2 := by with_unfolding_all exact sizes
+  cases wrong
+
+set_option maxRecDepth 4096 in
+/-- Positive control: an entry graph with an unreachable extra block returns the same 0, so
+the relaxed contract accepts it, while the identical-entry-graph clause would refuse it. -/
+example (project : Project) :
+    BuildsBIR (language := testLanguage) (returnSSA project) (paddedReturnBIR project) ∧
+    ¬ EntryGraphIdentical (returnSSA project) (paddedReturnBIR project) := by
+  refine ⟨⟨rfl, ?_, ?_, ?_, (by decide : 0 ≤ 3), ⟨rfl, rfl⟩, paddedRefines project⟩,
+    paddedShapeDiffers project⟩
+  · intro fn member block included index trap
+    cases List.mem_singleton.mp member
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at included
+    rcases included with rfl | rfl <;> cases trap
+  · intro fn member block included kind origin trap
+    cases List.mem_singleton.mp member
+    cases List.mem_singleton.mp included
+    cases trap
+  · exact ⟨nofun, nofun⟩
+
+set_option maxRecDepth 4096 in
+/-- Negative control: the same carrier shape with the entry returning 42 instead of 0 meets
+every relaxed static clause and is refused only by `BIR.PreservesProgram`. -/
+example (project : Project) :
+    let ssa := returnSSA project
+    let bir := birReturn project true
+    (bir.project = ssa.project ∧ BIR.EntryMatches (language := testLanguage) ssa bir) ∧
+    ¬ BuildsBIR (language := testLanguage) ssa bir := by
+  refine ⟨⟨rfl, rfl, rfl⟩, ?_⟩
+  intro built
+  have sourceResult : (SSA.Execution (language := testLanguage)).result (returnSSA project)
+      storeInitial (.returned 0 ByteArray.empty) := by with_unfolding_all rfl
+  have safe := stationarySafe (SSA.Execution (language := testLanguage)) (returnSSA project)
+    storeInitial _ (fun _ h => by with_unfolding_all exact h) sourceResult
+  obtain ⟨matched, _, _⟩ := built.refines safe
+  have targetResult : birExecution.result (birReturn project true) storeInitial
+      (.returned 42 ByteArray.empty) := by with_unfolding_all rfl
+  obtain ⟨p, reached, result, _⟩ := matched storeInitial _
+    ⟨storeInitial, by with_unfolding_all rfl, .nil _⟩ targetResult
+  obtain rfl := reachableTerminal _ _ storeInitial _ (fun _ h => by with_unfolding_all exact h)
+    sourceResult p reached
+  have same := Option.some.inj (sourceResult.symm.trans result)
+  cases same
 
 end StageInterfaceControls

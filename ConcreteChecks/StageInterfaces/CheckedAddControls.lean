@@ -1,6 +1,7 @@
 import ConcreteChecks.StageInterfaces.BackendFixtures
 import ConcreteChecks.StageInterfaces.SSAFixtures
 import ConcreteChecks.StageInterfaces.EmptyJump
+import ConcreteChecks.StageInterfaces.TrapsMatch
 import Concrete.Memory.ReferenceSSA
 import Concrete.Memory
 import Concrete.Interfaces.Pipeline
@@ -1419,11 +1420,12 @@ theorem checkedAdd_mutants_rejected :
     by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
     by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, ?_⟩
   intro built
-  have same := congrArg (Option.map fun graph : MemoryGraph s0Lang =>
-    graph.blocks.toList.map (fun block => block.ending.origins)) built.2.2.2.2.2.1.2.2.1
-  have wrong : some [[], [orig0], [], []] = some [[], [orig1], [], []] := by
-    with_unfolding_all exact same
-  exact (by decide : orig0 ≠ orig1) (by simpa using wrong)
+  obtain ⟨entry, site, _, origins⟩ := trapsMatch_site (slot := ⟨0⟩) built.2.2.1
+    (List.mem_singleton_self _) (List.mem_cons_of_mem _ List.mem_cons_self) rfl rfl
+    (by decide) rfl rfl
+  have substituted : some orig1 = some entry.origin := by
+    with_unfolding_all exact congrArg (Option.map (·.origin)) site
+  exact (by decide : orig0 ≠ orig1) ((Option.some.inj substituted).trans origins).symm
 
 theorem memory_addWithOverflow_aliased_stuck (profile : Profile)
     (mem : Memory s0Lang profile) (st next : MemoryRegisters s0Core profile)

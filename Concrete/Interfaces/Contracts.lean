@@ -5012,18 +5012,16 @@ theorem BuildsSSA.residualAddsMatch {memory : Memory lang profile} {ssa : SSA la
     ResidualAddsMatch memory ssa :=
   built.2.2.2.2.2.1
 
-/-- BIR formation re-encodes the entry graph. Linked behavior is checked
-separately, so unreachable helper bodies can differ. -/
+/-- BIR execution refines SSA execution. Linked behavior is checked separately, so
+unreachable helper bodies can differ. -/
 def BIR.PreservesProgram (ssa : SSA lang profile) (bir : BIR lang profile) : Prop :=
   BehaviorRefinement (SSA.Execution (language := language)) (BIR.Execution (language := language))
     (SSA.Execution (language := language)).result (BIR.Execution (language := language)).result ssa bir
 
+/-- BIR keeps the designated entry and the declaration environment. How the entry graph is
+encoded is not part of the contract: its behavior is `BIR.PreservesProgram`. -/
 def BIR.EntryMatches (ssa : SSA lang profile) (bir : BIR lang profile) : Prop :=
-  bir.entry = ssa.entry ∧ bir.declarations = ssa.declarations ∧
-  (ssa.regView (language := language)).metaView.graphAt ssa.entry =
-    (bir.regView (language := language)).metaView.graphAt bir.entry ∧
-  AList.lookup (ssa.regView (language := language)).bodies ssa.entry =
-    AList.lookup (bir.regView (language := language)).bodies bir.entry
+  bir.entry = ssa.entry ∧ bir.declarations = ssa.declarations
 
 theorem BIR.refinesOfViewEq {ssa : SSA lang profile} {bir : BIR lang profile}
     (same : ssa.regView (language := language) = bir.regView (language := language)) :

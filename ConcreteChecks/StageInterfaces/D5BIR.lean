@@ -2,6 +2,8 @@ import Concrete.Memory
 import Concrete.BIR.Build
 import Concrete.Validation.RegisterFormation
 import ConcreteChecks.StageInterfaces.SSAFixtures
+import ConcreteChecks.StageInterfaces.Refinement
+import ConcreteChecks.StageInterfaces.TrapsMatch
 
 namespace StageInterfaceControls.D5BIR
 
@@ -166,7 +168,8 @@ private def trapTag (idx : Nat) (graph : Option (MemoryGraph lowering)) : Option
   let .trap kind origin := block.ending | none
   return (kind, origin.operation)
 
--- A successful build cannot substitute a different return literal.
+-- A successful build cannot substitute a different return literal: the SSA entry
+-- returns 42 at once, so the BIR returning 43 fails `BIR.PreservesProgram`.
 example :
     let p := profile .lcb 0
     ¬ (buildMutant (p := p) fun _ => build (ssaReturning p ⟨0⟩ 43)).Validated := by
@@ -175,11 +178,22 @@ example :
   let output := birReturning p ⟨0⟩ 43
   have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
   have built := (valid.1 input output wf rfl).2.1
-  have wrong : some ([42] : List UInt8) = some [43] := by
-    with_unfolding_all exact congrArg firstLiteral built.2.2.2.2.2.1.2.2.1
-  cases Option.some.inj wrong
+  let start := (input.regView (language := language)).entryState
+  have sourceResult : (SSA.Execution (language := language)).result input start
+      (.returned 42 ByteArray.empty) := by with_unfolding_all rfl
+  have safe := stationarySafe (SSA.Execution (language := language)) input start _
+    (fun _ h => by with_unfolding_all exact h) sourceResult
+  have targetResult : (BIR.Execution (language := language)).result output start
+      (.returned 43 ByteArray.empty) := by with_unfolding_all rfl
+  obtain ⟨matched, _, _⟩ := built.refines safe
+  obtain ⟨q, reached, result, _⟩ := matched start _
+    ⟨start, by with_unfolding_all rfl, .nil _⟩ targetResult
+  obtain rfl := reachableTerminal _ _ start _ (fun _ h => by with_unfolding_all exact h)
+    sourceResult q reached
+  have same := Option.some.inj (sourceResult.symm.trans result)
+  cases same
 
--- Changing the kind of the issued trap breaks the decoded entry graph.
+-- Changing the kind of the issued trap breaks `TrapsMatch`.
 example :
     let p := profile .lcb 3
     let output := birAdd p 20 22 #[⟨.abort, addOrigin⟩]
@@ -188,11 +202,14 @@ example :
   let input := ssaAdd p 20 22
   have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
   have built := (valid.1 input output wf rfl).2.1
-  have wrong : some (TrapKind.overflow, (⟨0⟩ : SiteId)) = some (.abort, ⟨0⟩) := by
-    with_unfolding_all exact congrArg (trapTag 1) built.2.2.2.2.2.1.2.2.1
-  cases Option.some.inj wrong
+  obtain ⟨entry, site, kinds, _⟩ := trapsMatch_site (slot := ⟨0⟩) built.2.2.1
+    (List.mem_singleton_self _) (List.mem_cons_of_mem _ List.mem_cons_self) rfl rfl
+    (by decide) rfl rfl
+  have abort : some (TrapKind.abort : TrapKind) = some entry.kind := by
+    with_unfolding_all exact congrArg (Option.map (·.kind)) site
+  cases (Option.some.inj abort).trans kinds
 
--- Swapping two same-kind slots changes the diagnostic site.
+-- Swapping two same-kind slots changes the diagnostic site, which `TrapsMatch` refuses.
 example :
     let p := profile .lcb 4
     let _input := finalTwoSite p
@@ -201,12 +218,18 @@ example :
   intro p input bad valid
   have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
   let output := (build input).toOption.get (by with_unfolding_all rfl)
-  have entry := (valid.1 input (bad output) wf (by with_unfolding_all rfl)).2.1.2.2.2.2.2.1.2.2.1
-  have wrong : some (TrapKind.overflow, (⟨0⟩ : SiteId)) = some (.overflow, ⟨1⟩) := by
-    with_unfolding_all exact congrArg (trapTag 1) entry
-  cases Option.some.inj wrong
+  have built := (valid.1 input (bad output) wf (by with_unfolding_all rfl)).2.1
+  obtain ⟨entry, site, _, origins⟩ := trapsMatch_site (slot := ⟨0⟩) built.2.2.1
+    (List.mem_singleton_self _) (List.mem_cons_of_mem _ List.mem_cons_self) rfl
+    (by with_unfolding_all rfl) (by with_unfolding_all decide) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl)
+  have swapped : some orig1 = some entry.origin := by
+    with_unfolding_all exact congrArg (Option.map (·.origin)) site
+  have wrong := (Option.some.inj swapped).trans origins
+  have ids := congrArg Origin.operation wrong
+  cases ids
 
--- An empty trap table leaves the entry's trap terminator dangling.
+-- An empty trap table leaves the entry's trap terminator dangling: `TrapsMatch` has no site.
 example :
     let p := profile .lcb 3
     let output := birAdd p 20 22 #[]
@@ -215,9 +238,11 @@ example :
   let input := ssaAdd p 20 22
   have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
   have built := (valid.1 input output wf rfl).2.1
-  have wrong : some (TrapKind.overflow, (⟨0⟩ : SiteId)) = none := by
-    with_unfolding_all exact congrArg (trapTag 1) built.2.2.2.2.2.1.2.2.1
-  cases wrong
+  obtain ⟨entry, site, _, _⟩ := trapsMatch_site (slot := ⟨0⟩) built.2.2.1
+    (List.mem_singleton_self _) (List.mem_cons_of_mem _ List.mem_cons_self) rfl rfl
+    (by decide) rfl rfl
+  have empty : (none : Option TrapEntry) = some entry := by with_unfolding_all exact site
+  cases empty
 
 example :
     let p := profile .lcb 0

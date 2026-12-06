@@ -1,5 +1,6 @@
 import ConcreteChecks.StageInterfaces.BackendFixtures
 import ConcreteChecks.StageInterfaces.Core.Lowering
+import ConcreteChecks.StageInterfaces.TrapsMatch
 
 open Concrete
 open Concrete.Interfaces
@@ -202,7 +203,7 @@ example :
     BuildsBIR (language := testLanguage) (abortSSA .abort) (abortBIR .abort) ∧
     ¬ BuildsBIR (language := testLanguage) (abortSSA .abort) (abortBIR .divisionByZero) := by
   constructor
-  · refine ⟨rfl, ?_, ?_, ?_, by decide, ⟨rfl, rfl, by with_unfolding_all exact ⟨rfl,rfl⟩⟩,
+  · refine ⟨rfl, ?_, ?_, ?_, by decide, ⟨rfl, rfl⟩,
       BIR.refinesOfViewEq (by with_unfolding_all rfl)⟩
     · intro fn member block included slot trapped
       cases List.mem_singleton.mp member
@@ -220,14 +221,11 @@ example :
           ⟨0⟩, rfl, ⟨.abort, testOrigin⟩, rfl, rfl, rfl⟩
     · with_unfolding_all exact ⟨fun _ h => h, fun _ h => h⟩
   · intro formed
-    have same := congrArg (fun block => do
-      let graph ← block
-      let entry ← graph.blocks[0]?
-      match entry.ending with
-      | Terminator.trap kind _ => some kind
-      | _ => none) formed.2.2.2.2.2.1.2.2.1
-    have wrong : some TrapKind.abort = some TrapKind.divisionByZero := by with_unfolding_all exact same
-    cases wrong
+    obtain ⟨entry, site, kinds, _⟩ := trapsMatch_site (slot := ⟨0⟩) formed.2.2.1
+      (List.mem_singleton_self _) (List.mem_singleton_self _) rfl rfl (by decide) rfl rfl
+    have substituted : some TrapKind.divisionByZero = some entry.kind := by
+      with_unfolding_all exact congrArg (Option.map (·.kind)) site
+    cases (Option.some.inj substituted).trans kinds
 
 set_option maxRecDepth 4096 in
 example :
