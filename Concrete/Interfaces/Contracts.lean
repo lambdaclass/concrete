@@ -4896,32 +4896,6 @@ abbrev SSABlock {Ty : Type} (lang : LoweringLanguage Ty) :=
   Block (Sigma (SSAValue Ty)) (SSAOp lang)
     (Terminator (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool))
 
-/-- A specific SSA block `block` guards an `addWithOverflow` of width `t` at `origin`
-producing distinct `(dst, flag)` from operands `(lhs, rhs)`, branching on `flag` to an
-empty `.trap .overflow origin` block on `true` and supplying the wrapped value `.value dst`
-along `no` to continuation block `contBlock` as parameter `contVal` on `false`. -/
-def SSAGraph.BlockGuardsAddWithOverflow {Ty : Type} {lang : LoweringLanguage Ty}
-    (graph : SSAGraph lang) (block : SSABlock lang)
-    (t : IntTy) (origin : Origin)
-    (dst : SSAValue Ty (lang.intTy t)) (flag : SSAValue Ty lang.bool)
-    (lhs rhs : SSARead Ty lang.literal (lang.intTy t))
-    (no : CFGEdge (Sigma (SSARead Ty lang.literal)))
-    (contBlock : SSABlock lang) (contVal : SSAValue Ty (lang.intTy t)) : Prop :=
-  dst.id ≠ flag.id ∧
-  block.body.getLast? = some (.located origin (.addWithOverflow t (.reg dst) (.reg flag) lhs rhs)) ∧
-  ∃ yes trapBlock,
-    block.ending = .branch (.value flag) yes no ∧
-    yes.arguments = [] ∧
-    trapBlock ∈ graph.blocks.toList ∧ trapBlock.id = yes.target ∧
-    trapBlock.params = [] ∧ trapBlock.body = [] ∧
-    trapBlock.ending = .trap .overflow origin ∧
-    contBlock ∈ graph.blocks.toList ∧ contBlock.id = no.target ∧
-    contBlock.id ≠ trapBlock.id ∧
-    no.arguments.map Sigma.fst = contBlock.params.map Sigma.fst ∧
-    ∃ idx : Nat,
-      no.arguments[idx]? = some (⟨lang.intTy t, .value dst⟩ : Sigma (SSARead Ty lang.literal)) ∧
-      contBlock.params[idx]? = some (⟨lang.intTy t, contVal⟩ : Sigma (SSAValue Ty))
-
 def BIR.TrapsMatch {Ty : Type} {lang : LoweringLanguage Ty} {profile : Profile}
     (ssa : SSA lang profile) (bir : BIR lang profile) : Prop :=
   ∀ fn ∈ ssa.functions, ∀ block ∈ fn.2.2.blocks.toList, ∀ kind origin,
@@ -4957,22 +4931,19 @@ def SSADest.Disjoint {Ty : Type} {a b : Ty} : SSADest Ty a → SSADest Ty b → 
   | .place left, .place right => placesDisjoint left right
   | _, _ => True
 
-def SSA.GuardAt (ssa : SSA lang profile) (occ : Occurrence) (t : IntTy) (origin : Origin) : Prop :=
-  ∃ locals graph block idx dst flag lhs rhs no next param,
-    (occ.fn, locals, graph) ∈ ssa.functions ∧ block ∈ graph.blocks.toList ∧
-    block.id = occ.block ∧ occ.slot = .instruction idx ∧ idx + 1 = block.body.length ∧
-    block.body[idx]? = some (.located origin (.addWithOverflow t (.reg dst) (.reg flag) lhs rhs)) ∧
-    graph.BlockGuardsAddWithOverflow block t origin dst flag lhs rhs no next param
-
+/-- A checked addition in Memory (a residual plain add or an existing `addWithOverflow`) and an
+SSA `addWithOverflow` of the same width and origin in the same function, writing distinct result
+and flag destinations. How the flag guards the overflow trap is not stated here: the
+Memory → SSA validator checks the guard and its soundness proof uses it
+(`Concrete.Memory.CheckedAddGuard`); the trap's behavior is part of `BuildsSSA`'s refinement. -/
 def CheckedAddPair (memory : Memory lang profile) (ssa : SSA lang profile)
     (source target : Occurrence) : Prop :=
   source.fn = target.fn ∧ ∃ origin t,
-    (∃ inst, memory.InstructionAt source ⟨origin, inst⟩ ∧ inst.IsResidualPlainAdd t ∧
-      ssa.GuardAt target t origin) ∨
-    (∃ md mf ml mr dst flag lhs rhs,
-      memory.InstructionAt source ⟨origin, .addWithOverflow t md mf ml mr⟩ ∧
+    ((∃ inst, memory.InstructionAt source ⟨origin, inst⟩ ∧ inst.IsResidualPlainAdd t) ∨
+      ∃ md mf ml mr, memory.InstructionAt source ⟨origin, .addWithOverflow t md mf ml mr⟩) ∧
+    ∃ dst flag lhs rhs,
       ssa.InstructionAt target (.located origin (.addWithOverflow t dst flag lhs rhs)) ∧
-      dst.Disjoint flag)
+      dst.Disjoint flag
 
 def PlainAddPair (memory : Memory lang profile) (ssa : SSA lang profile)
     (source target : Occurrence) : Prop :=
@@ -4981,8 +4952,10 @@ def PlainAddPair (memory : Memory lang profile) (ssa : SSA lang profile)
     ssa.InstructionAt target (.located origin sInst) ∧
     mInst.IsNonResidualPlainAddAt ty ∧ sInst.IsPlainAddAt ty
 
-/-- A finite, injective correspondence accounts for residual guards, existing overflow
-instructions and remaining plain additions at their stored positions. -/
+/-- A finite, injective correspondence accounts for checked additions (residual Memory adds
+and existing overflow instructions) and remaining plain additions at their stored positions,
+preserving function, width and origin. Two residual adds at one origin need two SSA
+`addWithOverflow` instructions. -/
 def ResidualAddsMatch (memory : Memory lang profile) (ssa : SSA lang profile) : Prop :=
   ∃ pairs : List (Occurrence × Occurrence),
     (pairs.map Prod.fst).Nodup ∧ (pairs.map Prod.snd).Nodup ∧
@@ -5213,10 +5186,8 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.Execution.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.InstructionAt.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.InstructionAt.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.GuardAt.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.Disjoint.eq_def
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.Disjoint.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAGraph.BlockGuardsAddWithOverflow.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.ResidualAddsMatch.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BuildsSSAWith.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BuildsSSA.eq_1

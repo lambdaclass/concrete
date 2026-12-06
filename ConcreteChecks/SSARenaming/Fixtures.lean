@@ -579,7 +579,7 @@ private theorem alteredGuardForControl :
   exact firstCheckedAdd true wrongGuardBuilt
 
 theorem wrongGuardStillHasPairShape :
-    CheckedAddPair residualInput wrongOutput (atInst 0 1) (atInst 0 0) := by
+    GuardedAddPair residualInput wrongOutput (atInst 0 1) (atInst 0 0) := by
   obtain ⟨_, _, _, _, _, _, _, _, _, _, firstRenames, _⟩ := firstProducedRenaming
   obtain ⟨_, _, _, _, _, source, _, _, _⟩ := firstRenames.operands
   exact ⟨rfl, origin, .u8, .inl ⟨_, firstRenames.sourceAt, source.isResidualPlainAdd,

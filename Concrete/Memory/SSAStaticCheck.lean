@@ -460,9 +460,9 @@ private def eligibleMetered (site : Occurrence) (src : SourceEntry m) (dst : Tar
       simp [eligible, h]⟩
 
 private def Paired {m : Mem slice profile} {s : Reg slice profile} (src : SourceEntry m) (dst : TargetEntry s) : Prop :=
-  (src.priority = 0 → CheckedAddPair m s src.occ dst.occ) ∧
+  (src.priority = 0 → GuardedAddPair m s src.occ dst.occ) ∧
     match dst.kind with
-    | .checked _ => CheckedAddPair m s src.occ dst.occ
+    | .checked _ => GuardedAddPair m s src.occ dst.occ
     | .plain _ => PlainAddPair m s src.occ dst.occ
 
 private theorem eligible_sound {m : Mem slice profile} {s : Reg slice profile}
@@ -485,7 +485,7 @@ private theorem eligible_sound {m : Mem slice profile} {s : Reg slice profile}
       ⟨md, mf, ml, mr, dst, flag, lhs, rhs, isChecked ▸ atOp, atInst, disjoint⟩⟩
   · obtain ⟨sameFn, rfl, rfl, hasGuard⟩ := ok
     obtain ⟨⟨guarded⟩, _⟩ := Option.isSome_iff_exists.mp hasGuard
-    have pair : CheckedAddPair m s fn occ :=
+    have pair : GuardedAddPair m s fn occ :=
       ⟨sameFn, _, _, Or.inl ⟨op.instruction, atOp, valid, guarded⟩⟩
     exact ⟨fun _ => pair, pair⟩
 
@@ -610,7 +610,7 @@ private theorem matching_sound {m : Mem slice profile} {s : Reg slice profile}
     (fitting : sources ⊆ paired.map Prod.fst ∧ targets ⊆ paired.map Prod.snd ∧
       ∀ pair ∈ paired, eligible pair.1 pair.2 = true)
     (unique : ((locatePairs paired).map Prod.fst).Nodup ∧ ((locatePairs paired).map Prod.snd).Nodup) :
-    ResidualAddsMatch (language := sliceLanguage slice) m s := by
+    ResidualAddsGuarded (language := sliceLanguage slice) m s := by
   obtain ⟨sourceValid, sourceMembers⟩ := filterMapM_spec hs
   obtain ⟨targetValid, targetMembers⟩ := filterMapM_spec ht
   obtain ⟨sourceProjection, targetProjection, valid⟩ := fitting
@@ -723,7 +723,7 @@ private theorem mem_keyedBucket {α : Type} (key : α → FnId) {rows : List α}
 
 /-- Match within each function in stored order, reserving guarded targets first. -/
 def checkAddsMetered (m : Mem slice profile) (s : Reg slice profile) (site : Occurrence) :
-    CheckM (PLift (ResidualAddsMatch (language := sliceLanguage slice) m s)) := do
+    CheckM (PLift (ResidualAddsGuarded (language := sliceLanguage slice) m s)) := do
   let rule : RuleId := ⟨``ResidualAddsMatch, 1⟩
   let sourceRows ← instructionRowsMetered site m.functions
   let targetRows ← instructionRowsMetered site s.functions
@@ -1126,13 +1126,13 @@ structure StaticFacts (m : Mem slice profile) (s : Reg slice profile) : Prop whe
   defined : ∀ fn, (m.graphAt fn).isSome = (AList.lookup s.functions fn).isSome
   compat : ∀ fn, (m.graphAt fn).isSome → FrameCompat (language := sliceLanguage slice) m s fn
   mutable : s.mutableLocals = m.materializedMutableLocals
-  adds : ResidualAddsMatch (language := sliceLanguage slice) m s
+  adds : ResidualAddsGuarded (language := sliceLanguage slice) m s
 
 theorem StaticFacts.buildsSSAWith {m : Mem slice profile} {s : Reg slice profile}
     (facts : StaticFacts m s) {post : Prop} (proved : post) :
     BuildsSSAWith (language := sliceLanguage slice) m s post :=
   ⟨facts.header.1, facts.header.2.1, facts.header.2.2.1, facts.header.2.2.2,
-    facts.origins, facts.adds, proved⟩
+    facts.origins, facts.adds.residualAddsMatch, proved⟩
 
 #guard_msgs (drop info) in #print axioms addPairs.eq_1
 #guard_msgs (drop info) in #print axioms checkAdds.eq_1
