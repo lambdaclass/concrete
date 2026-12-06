@@ -30,9 +30,9 @@ measured data ([R-0623](../../../ROADMAP.md#r-0623),
 
 Each hypothesis is a statement about Concrete's LLVM backend unless it names LCB. LCB results are
 recorded beside them, with the assurance of the measured route stated, and compared separately
-([§4](#methodology)). The tolerances τ₁ and τ₂ and the threshold L below are fixed in the
-preregistration of [§4](#preregistration) before the first measurement of the hypothesis they
-belong to.
+([§4](#methodology)). The tolerances τ₁ and τ₂, the threshold L and the H3a attribution and cost
+values below are fixed by R-0749's [preregistered protocol](#preregistration) before the first
+measurement of the hypothesis they belong to.
 
 - **H1 — at or above safe Rust where discharged evidence removes checks.** On kernels where every
   bounds and overflow check that idiomatic safe Rust keeps corresponds to a Concrete operation with
@@ -45,8 +45,11 @@ belong to.
 - **H3 — large wins only on specific workloads, through the levers of [§2](#levers).** A large
   speedup is a time ratio of at least L against a competitor's idiomatic program; "a multiple rather
   than a few percent" means L ≥ 2. H3 has two parts:
-  - *H3a (per lever):* on the workloads a lever's task names, the lever produces a large speedup
-    over the idiomatic competitor, and the ablation attributes it to that lever.
+  - *H3a (per lever):* on the workloads a lever's task names, Concrete with the lever on has a large
+    speedup over the idiomatic competitor; the lever's on/off ablation on the same SHA accounts for
+    the speedup to at least a preregistered attribution threshold, so that a configuration already
+    fast without the lever is not credited to it; and the gain exceeds a preregistered cost endpoint
+    for what the lever's preconditions cost elsewhere in the benchmark set.
   - *H3b (only):* no large speedup occurs on a benchmark outside the named workloads, and none
     survives with every lever switched off.
 
@@ -321,89 +324,65 @@ computing the same result by the same algorithm, in two variants:
 1. Compare idiomatic against idiomatic and optimized against optimized, never a tuned Concrete
    program against a naive one.
 2. Publish every source, build command, input and raw measurement.
-3. Every timed artifact satisfies the equivalence contract below; an artifact that does not is
+3. Every timed artifact satisfies the equivalence requirement below; an artifact that does not is
    excluded and the difference is recorded.
 4. Benchmarks are chosen for coverage of workload classes, not for Concrete's results; a benchmark is
    never dropped because Concrete loses it.
 
-**<a id="equivalence"></a>Equivalence contract.** Equivalence is checked on the exact binary that
-is timed, in qualification runs of that binary before its timed runs, and again whenever the
-binary or the script changes; every timed run's own observations are also compared with the
-reference. Its parts are matched conditions, complete ordered observations, a validated reference,
-a terminal-diagnostic mapping, retained work, result evidence and negative controls.
+**<a id="equivalence"></a>Equivalence requirement.** Every timed artifact must be shown equivalent
+to a validated reference, and that showing covers every timed run, not only qualification runs of
+the same binary. The requirement is stated here in principle; how each part is checked is fixed by
+the [preregistered protocol](#preregistration).
 
-*Matched conditions.* Every program of a benchmark, in every language, runs under the same bounded
-scripted environment, fixed by the suite revision: the same arguments, input bytes and file
-contents, and the same scripted response to each request, including scripted failures. Where a
-workload can observe allocation outcomes, the allocator's responses are scripted the same way, so a
-run and its reference face the same allocator state (C6). A run that did not receive the scripted
-responses is refused as unmatched; it is neither equivalent nor divergent.
+- *Matched conditions.* Every program of a benchmark, in every language, runs under the same
+  bounded scripted environment fixed by the suite revision: the same arguments, input bytes and file
+  contents, and the same scripted response to each request, including scripted failures and, where a
+  workload can observe them, allocator responses, so a run and its reference face the same
+  allocator state (C6). A run that did not receive the scripted responses is refused as unmatched;
+  it is neither equivalent nor divergent.
+- *Full ordered observations.* Each benchmark defines its observation interface: which requests and
+  responses are observable and at what granularity (for example a file opened and the bytes read
+  from it, not each system call a language runtime happens to issue). An observation is the complete
+  ordered trace at that interface: requests and responses in order, the bytes written to stdout and
+  stderr, the terminal classification, for a trap or explicit abort its kind, typed site and
+  diagnostic line, the exit status, and the observable final external state (C6,
+  [FOUNDATION.md](../FOUNDATION.md)). Two runs with identical output and final state but different
+  requests, a different order of requests or a different handling of a response are different
+  observations.
+- *Early slices.* Before slice 11 a Concrete program has no requests, but its observation is still
+  its full terminal observation, not its exit status alone: a normal exit with its status, or an
+  explicit abort or trap with its kind, typed site and diagnostic line (C6) together with exit 134
+  on the hosted target. A binary that traps at the wrong site also exits 134, so exit status
+  cannot stand for the trap.
+- *Every timed run covered.* The reference is derived from Concrete's Lean evaluator for the same
+  program under the same script. Native execution cannot be forced to follow the evaluator's
+  choices, so, as in Foundation qualification (P4), a native trace agrees with the reference only
+  through a validated admissible choice witness: an evaluator execution under the script whose trace
+  equals the native trace. Each timed run's own observation must be covered by such a witness. A
+  failed witness search or an `outOfFuel` evaluation is inconclusive, never agreement or proved
+  divergence, and never a pass.
+- *Terminal outcomes across languages.* Each benchmark maps every terminal class of the Concrete
+  program (normal exit, explicit abort or trap, startup refusal with exit 125, a modelled failure
+  the program reports, [Q7.10](../../decisions.md#decided-2026-11-05-core)) to the competitor's
+  corresponding outcome, such as a Rust panic or a C `abort()` at the corresponding site, and says
+  what is compared exactly; diagnostic text, which differs by language, is compared by class and
+  site. An outcome the mapping does not name fails the requirement.
+- *Full results.* An 8-bit exit status alone can hide a wrong result, so before slice 11 each
+  kernel checks its full result against the reference (for example a full-width digest computed
+  inside the program, from slice 3), and every language's program checks the same thing.
+- *Negative controls.* Each check is shown to detect what it guards against before results that
+  rest on it count.
 
-*Complete ordered observations.* Each benchmark defines its observation interface: which requests
-and responses are observable and at what granularity (for example a file opened and the bytes read
-from it, not each system call a language runtime happens to issue), the bytes written to stdout and
-stderr, the terminal classification, the exit status, and the observable final external state
-(files written). An observation is the complete ordered trace at that interface, so two runs with
-identical output and final state but different requests, a different order of requests, or a
-different handling of a response are different observations. Before slice 11 a Concrete program
-has no requests and its trace is its terminal classification and exit status.
-
-*Reference and witness.* The reference is derived from Concrete's Lean evaluator for the same
-program under the same script. As in Foundation qualification (P4,
-[FOUNDATION.md](../FOUNDATION.md)), native execution cannot be forced to follow the evaluator's
-choices, so for each qualification run the suite finds and validates an admissible choice witness:
-an evaluator execution, under the script, whose trace equals the run's trace. A run whose witness
-search fails, or whose evaluation reaches `outOfFuel`, is recorded as inconclusive, not as
-agreement or proved divergence, and the gate treats it as a failure: the binary is not timed and the
-benchmark's result for that configuration is recorded as incomplete.
-
-*Terminal diagnostics across languages.* Terminal outcomes differ by language, so each benchmark's
-preregistered mapping table names, for each terminal class of the Concrete program, the
-competitor's corresponding outcome and what is compared exactly. The Concrete classes are normal
-exit with its status, an explicit abort or trap with its kind, site and line (exit 134 on the
-hosted target), startup refusal (exit 125), and a modelled failure the program reports
-([Q7.10](../../decisions.md#decided-2026-11-05-core)). The corresponding outcome is, for example, a Rust panic or a C
-`abort()` at the corresponding site, or the same reported failure. Exit status, output bytes and
-external state are compared exactly where the mapping says so; diagnostic text, which differs by
-language, is compared by class and site. An outcome with no entry in the table fails the gate.
-
-*Retained work.* An equivalent result does not show that the timed binary did the work at run time:
-a compiler can fold some or all of it at compile time and still produce the right result. Each
-benchmark therefore declares a work model, taken from the reference evaluator's execution: the
-units of work as a function of the size parameter (elements processed by the measured loop, or
-evaluations of the callee's body for a call-heavy kernel). The check differs by kernel kind:
-
-- *Start-up programs* (slices 0–3) claim no work. They are compared on binary size and process
-  start-up only and are never reported as speed results; no loop or scaling is required of them.
-- *Loop kernels* (slice 4 on). The work evidence is the count of work units the exact timed binary
-  executes, measured in a separate instrumented run of that binary with the instrumentation tool
-  recorded (vector lanes counted as units), compared with the work model at two or more sizes.
-  Retired instructions scaling with size are recorded but are not sufficient alone.
-- *Call-heavy and recursive kernels* (slice 5 on). The unit is an evaluation of the callee's body,
-  not a call instruction, so inlining and tail calls are allowed; executed body evaluations are
-  counted against the work model as for loops.
-
-Work removed by a fold, in any language and in Concrete with partial evaluation
-([lever vi](#lever-partial-evaluation)) switched on, is reported apart from the timed results with
-the fold recorded; R-0751's effect is measured by its on/off ablation, not by a cross-language
-ratio. A binary whose work the suite cannot attribute is reported as unverified work and kept out
-of hypothesis evidence.
-
-*Result evidence.* Before slice 11 a Concrete program reports only an exit code, and an 8-bit
-checksum alone can hide a wrong result. From slice 3 (comparisons and `bool`), each kernel
-therefore compares a full-width digest of its full result (at least 64 bits, from the integer
-widths of slice 2) with the reference digest inside the program, and its exit code reports the
-match; the same digest is computed by every language's program.
-
-*Negative controls.* Each check is shown to detect what it guards against, per kernel kind:
-
-- a wrong-result variant (for example one iteration short), detected by the digest;
-- a planted partial fold that keeps the loop and its scaling with size and the correct result, but
-  does half the work at run time with the other half precomputed, detected by the work evidence;
-- for call-heavy kernels, a planted variant that skips half the body evaluations with a precomputed
-  contribution, detected the same way;
-- once programs have requests, a variant with the same output and final state but a reordered or
-  extra request, detected by the ordered trace, and a run under an unmatched script, refused.
+**<a id="retained-work"></a>Retained-work requirement.** An equivalent result does not show that the
+timed binary did the work at run time: a compiler can fold some or all of it at compile time and
+still produce the right result. Each benchmark therefore declares a work model, taken from the
+reference evaluator's execution, and every timed binary must be shown to perform that work at run
+time; a binary whose work the suite cannot attribute is reported as unverified work and kept out of
+hypothesis evidence. Start-up programs (slices 0–3) claim no work: they are compared on binary size
+and process start-up only and are never reported as speed results. Work a competitor's compiler
+folds is recorded with the fold. Work Concrete removes on purpose with partial evaluation
+([lever vi](#lever-partial-evaluation)) is not passed off as run-time speed: it is qualified and
+measured separately, with the pass on and off and the removed work recorded.
 
 **Toolchains and flags.** Pin every toolchain through the repository's nix flake and record exact
 versions. Measure:
@@ -439,22 +418,43 @@ the GitHub-hosted AArch64 macOS runner where LCB runs. Shared runners are noisy,
 belong on a dedicated machine when one exists, and results from a shared machine are labelled as
 such.
 
-**Measurement.** Warm-up runs, then repeated runs interleaved across languages so drift affects all
-of them equally. Report the median and a 95% confidence interval for the time ratio against each
-competitor (geometric mean across a benchmark set), binary size, and, where the platform exposes
-it, retired instructions, which are less noisy than time.
+**Measurement.** Runs of the languages under comparison are interleaved so that drift affects all
+of them equally, each time ratio is reported with an uncertainty interval, and binary size and,
+where the platform exposes them, retired instructions are reported beside time. The better of
+repeated runs is never selected; counts, interval method, stability criterion and retry rule are
+the protocol's.
 
-**<a id="preregistration"></a>Preregistration.** Before the first measurement of a hypothesis, a
-recorded revision of the suite fixes: τ₁, τ₂ and L; the benchmark list and, for H3, each lever's
-named workloads; each hypothesis's primary endpoint and the interval its decision uses (for H3a,
-both the speedup endpoint and the ablation endpoint of [§5](#falsification)); each benchmark's
-observation interface, script, terminal-diagnostic mapping and work model; run and warm-up counts;
-the confidence-interval method (for example a percentile
-bootstrap over paired interleaved runs); the stability criterion; and the retry rule. The retry rule
-allows at most one retry of an unstable result, with the same run counts; a result still unstable
-is recorded as incomplete, as [R-0550](../../../ROADMAP.md#r-0550) does, and the better of two runs
-is never selected. Any later change to these values is a new recorded revision, and results under
-different revisions are not pooled.
+**<a id="preregistration"></a>Preregistered protocol.** Most of the detailed measurement protocol
+(statistics, decision rules, attribution and cost thresholds, work evidence, the per-run witness
+rule and the timing of partial evaluation) cannot be exercised before speed comparisons begin at
+slice 4, and fixing it in this note would leave it stale by then. [R-0749](../../../ROADMAP.md#r-0749) therefore delivers, before its first measurement, a
+protocol document, reviewed like code and recorded as a suite revision. It fixes the measurement
+values: τ₁, τ₂ and L; the benchmark list and each lever's named workloads; each hypothesis's
+endpoints and decision rule, with supported, falsified and inconclusive outcomes mutually exclusive;
+each benchmark's observation interface, script, terminal mapping and work model; run and warm-up
+counts; the interval method; the stability criterion; and a retry rule of at most one retry with
+the same counts, after which an unstable result is recorded as incomplete, as
+[R-0550](../../../ROADMAP.md#r-0550) does. It must also resolve these open points:
+
+1. *Witness rule for every measured trace.* Either a validated witness per timed run, or a stated
+   rule by which a validated witness covers an identical trace of the same binary under the same
+   script, with how identity is established; and how inconclusive and incomplete samples, timed
+   samples included, are recorded and kept out of results.
+2. *Early-slice terminal observation.* How the full terminal observation of a pre-slice-11 program
+   (trap kind, typed site and diagnostic line as well as exit status) is captured and compared, with
+   a wrong-site control: a variant that traps at another site with the same exit status fails.
+3. *Retained-work evidence per workload class.* What counts as evidence for each class (start-up,
+   loop kernels, call-heavy and recursive kernels, and later classes as they arrive), with
+   half-work controls: a planted variant that keeps the loop, its scaling with size and the correct
+   result but does half the work at run time, and its call-heavy counterpart, must be detected.
+4. *Intentional work removal ([R-0751](../../../ROADMAP.md#r-0751)).* A separate on/off
+   qualification and decision rule for work Concrete removes on purpose, with the removed work
+   recorded, and whether and how its result enters H3a.
+5. *H3a decision.* The attribution threshold, the cost endpoint and the mutually exclusive outcomes
+   of H3a ([§5](#falsification)).
+
+Any later change to the protocol is a new recorded revision, and results under different revisions
+are not pooled.
 
 **Recording.** Every result is recorded against the exact Concrete commit SHA, Concrete route and
 its assurance, the backend each competitor actually used, target, machine class, toolchain versions,
@@ -462,7 +462,7 @@ flags and suite revision, like R-0550. Passed, failed, skipped, cancelled and in
 measurements stay distinct.
 
 **Ablation.** Each lever has a switch. A speedup is attributed to a lever only when the same SHA,
-run with the lever on and off, shows it.
+run with the lever on and off, shows it to the protocol's attribution threshold.
 
 ### <a id="growth"></a>Benchmark set growth per slice
 
@@ -470,11 +470,11 @@ The set grows with what the language can express ([slice table](../../../ROADMAP
 
 | Slices | What can be measured | Notes |
 |---|---|---|
-| 0–3 | Harness, recording, binary size and process start-up for a trivial program | No loops: a kernel's work is a constant that every compiler can fold. These slices validate the harness and the equivalence contract and give size and start-up comparisons only. |
+| 0–3 | Harness, recording, binary size and process start-up for a trivial program | No loops: a kernel's work is a constant that every compiler can fold. These slices validate the harness and the equivalence requirement and give size and start-up comparisons only. |
 | 4–5 | Loop kernels (slice 4), call-heavy and recursive kernels (slice 5) | The first speed comparisons, under the input caveat below. |
 | 6–7 | Struct kernels, arrays and indexing, the first H1 kernels against indexed safe Rust, the first layout kernels if R-0731 is approved | |
 | 11 | Programs that read input: `grep`-like scanning and parsing over files and arguments | The first comparisons free of the input caveat; R-0623's target against C is set from this point. |
-| 12–15 | Allocation, `HeapArray`, `Vec`, maps: hashing, parsers, graph kernels, allocation-heavy workloads for [lever iv](#lever-allocation) | Allocation failures enter the equivalence contract. |
+| 12–15 | Allocation, `HeapArray`, `Vec`, maps: hashing, parsers, graph kernels, allocation-heavy workloads for [lever iv](#lever-allocation) | Allocation failures enter the equivalence requirement. |
 | 18+ | Floating-point kernels: matrix multiplication, compression, inference kernels | |
 
 **Input caveat (finding).** Before slice 11 a Concrete program reads no input: `main` returns an
@@ -482,35 +482,37 @@ exit code and every value is fixed at compile time. A kernel over constant input
 each compiler folds as much as how fast its code runs, and C, Rust and Zig programs cannot be made
 symmetric by hiding their inputs (for example behind `volatile`) because Concrete has no such form.
 Until slice 11 the suite therefore uses the same constants in every language, sizes kernels so that
-full unrolling and closed-form evaluation do not apply, and relies on the result digest, work
-evidence and negative controls of the [equivalence contract](#equivalence).
+full unrolling and closed-form evaluation do not apply, and relies on the full-result check of the
+[equivalence requirement](#equivalence), the [retained-work requirement](#retained-work) and their
+negative controls.
 
 ## <a id="falsification"></a>5. What would falsify each hypothesis
 
-- **H1** is falsified on its kernel set if the confidence interval of the Concrete/safe-Rust time
-  ratio lies entirely above 1 + τ₁. Only kernels where Concrete's emitted code is verified to
-  contain none of the checks Rust's contains count. If Concrete's emitted code still carries such a
-  check, the kernel is a missed-fact finding against R-0711 or R-0730, not a test of H1.
+Each statement below says what result counts against a hypothesis. The interval each decision uses,
+the decision rule and the exact boundaries between supported, falsified and inconclusive are fixed by
+the [preregistered protocol](#preregistration), which makes those outcomes mutually exclusive; an
+inconclusive result neither supports nor falsifies a hypothesis and is measured again only under a
+new recorded revision.
+
+- **H1** is falsified on its kernel set if the Concrete/safe-Rust time ratio is shown to exceed
+  1 + τ₁. Only kernels where Concrete's emitted code is verified to contain none of the checks
+  Rust's contains count. If Concrete's emitted code still carries such a check, the kernel is a
+  missed-fact finding against R-0711 or R-0730, not a test of H1.
 - **H2** is tested separately against C and against C++, on the unhardened configurations. For each
-  language it is falsified if the interval lies entirely above 1 + τ₂ (Concrete slower) or entirely
-  below 1 − τ₂ (Concrete faster on general code, which also counts against H3b). Each such result
-  is attributed either to a language cost of [§3](#no-win), to a lever, or to a code generation
-  defect, which is filed.
-- **H3a** has two preregistered endpoints per lever, each with its confidence interval: the
-  *speedup*, the idiomatic competitor's time over Concrete's with the lever on (geometric mean over
-  the lever's named workloads), and the *ablation gain*, Concrete's time with the lever off over its
-  time with the lever on, on the same SHA and workloads. H3a is supported for a lever when the lower
-  end of the speedup interval is at or above L and the lower end of the ablation interval is above 1.
-  It is falsified when the upper end of the speedup interval lies below L, when the upper end of the
-  ablation interval is at or below 1, or when the gain does not exceed what the lever's
-  preconditions cost elsewhere in the set. Any other outcome, including an ablation interval that
-  contains 1, is inconclusive: it is recorded as such, neither supports nor falsifies H3a, and is
-  measured again only under a new recorded revision. A win against an idiomatic program that the
-  optimized competitor matches supports the weaker claim of [§1](#hypotheses), not a speed
-  advantage over that language.
-- **H3b** is falsified if a benchmark outside every lever's named workloads shows a large speedup
-  (lower end of the interval at or above L), or if a large speedup survives with every lever
-  switched off. Either result is recorded and attributed before any lever is credited with it.
+  language it is falsified if the time ratio is shown to lie above 1 + τ₂ (Concrete slower) or below
+  1 − τ₂ (Concrete faster on general code, which also counts against H3b). Each such result is
+  attributed either to a language cost of [§3](#no-win), to a lever, or to a code generation defect,
+  which is filed.
+- **H3a** is falsified for a lever if, on its named workloads, the speedup over the idiomatic
+  competitor with the lever on is shown to be below L, if the ablation is shown not to account for
+  the speedup to the attribution threshold (for example, a configuration already beyond L with the
+  lever off is not attributed to the lever because of a small ablation gain), or if the gain is shown
+  not to exceed the cost endpoint. For R-0751, whether and how work it removes on purpose enters
+  H3a is decided by its separate on/off qualification (open point 4 of the protocol). A win against an idiomatic program that the optimized competitor matches supports
+  the weaker claim of [§1](#hypotheses), not a speed advantage over that language.
+- **H3b** is falsified if a benchmark outside every lever's named workloads shows a large speedup,
+  or if a large speedup survives with every lever switched off. Either result is recorded and
+  attributed before any lever is credited with it.
 
 ## <a id="priorities"></a>6. How results feed optimizer priorities
 

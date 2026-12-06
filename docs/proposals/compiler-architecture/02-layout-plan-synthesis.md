@@ -6,9 +6,11 @@
 
 Field order, padding, copy elision and array layout can change cache traffic and the number of bytes moved. Measure their effect on the target workload.
 
-Yet C, C++, and even Rust compilers almost never perform whole-aggregate or whole-collection layout synthesis automatically:
-- In C/C++, `offsetof`, pointer arithmetic, `void*` casts, and escaping field pointers bake physical memory layout into program semantics.
-- In Rust, although `#[repr(Rust)]` allows field reordering and niche optimization, references (`&T`, `&mut T`) can be stored in structs, passed across arbitrary lifetimes, and cast to raw pointers (`&x.f as *const _`), making whole-collection transforms (AoS↔SoA, hot/cold splitting) practically impossible without whole-program escape analysis.
+Observable interfaces constrain whole-aggregate and whole-collection layout transforms in C, C++ and Rust:
+- In C/C++, `offsetof`, pointer arithmetic, `void*` casts, and escaping field pointers make physical layout observable wherever they reach.
+- In Rust, `#[repr(Rust)]` allows field reordering and niche optimization ([Rust reference, type layout](https://doc.rust-lang.org/stable/reference/type-layout.html)), but references (`&T`, `&mut T`) can be stored in structs, passed across lifetimes and cast to raw pointers (`&x.f as *const _`), so a collection that hands out `&T` to an element must present that element in its declared layout where the reference is observed.
+
+These constraints apply where the layout is observable. A private representation can still change where those observations are preserved, and which transforms a given C, C++, Rust or Zig compiler actually performs is a measurement question that [R-0749](../../../ROADMAP.md#r-0749) records from the emitted code ([note 07, lever (i)](07-performance-from-proved-guarantees.md#lever-layout)); this note makes no claim about how often they do. Concrete's own private layouts stay subject to the owner decision of [R-0731](../../../ROADMAP.md#r-0731) ([owner question 1](#owner-questions-required-before-implementation)): without approval, the predictable default layouts stay.
 
 Concrete has a rare structural advantage:
 1. **Strictly second-class references:** No `&T` or `&mut T` can ever be stored in a struct/enum/collection or returned from a function. Field borrows exist only lexically inside scoped calls or `borrow` blocks.

@@ -40,9 +40,12 @@ Decided:
    on general code (H2), and large wins only on specific workloads through named levers (H3), with
    preregistered tolerances and thresholds and what would falsify each.
 2. **The benchmark suite** is task [R-0749](../ROADMAP.md#r-0749), the single owner of
-   cross-language benchmark definitions and results: harness, recording and equivalence contract
-   (complete ordered observations under matched scripted conditions, workload-specific
-   retained-work evidence with negative controls) from `B0b`, speed comparisons from slice 4, results recorded by exact SHA, route assurance and
+   cross-language benchmark definitions and results: harness and recording from `B0b`, under the
+   note's fairness rules, equivalence requirement (complete ordered observations under matched
+   scripted conditions, including trap kind, site and diagnostic, covering every timed run) and
+   retained-work requirement; before its first measurement it delivers a preregistered protocol
+   document, reviewed like code, that fixes the statistics and decision rules and resolves the open
+   points the note lists; speed comparisons from slice 4, results recorded by exact SHA, route assurance and
    each competitor's actual backend, like R-0550. R-0424 keeps flagship and corpus tracking, R-0740
    displays R-0749's results, and each transform and its proof gates stay with its optimizer task.
 3. **Every lever has an owning task.** Existing tasks keep the levers they own (R-0711, R-0730,
