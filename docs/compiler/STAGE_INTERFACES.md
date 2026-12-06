@@ -25,7 +25,7 @@ The frozen inventory pins 22 files byte for byte across three layers:
   [executable signatures and registry](../../Concrete/Interfaces/Pipeline.lean), and
   [reference elaboration](../../Concrete/Interfaces/SurfaceElaboration.lean).
 
-The root check compares their exact SHA-256 digests with the [recorded manifest](../../scripts/checks/lib/stage_interfaces.sha256). Changing a frozen declaration takes a new interface round. Proof modules under `ConcreteSpec/Proofs/` close proof-irrelevant obligations without altering the frozen executable surface, and the frozen interface layer carries zero provisional `Concrete/BIR.lean` imports. The data modules can be imported by both a pass and its caller without importing the pass implementation.
+The root check compares their exact SHA-256 digests with the [recorded manifest](../../scripts/checks/lib/stage_interfaces.sha256). Changing a frozen declaration takes a new interface round or a [reseal](#reseal-procedure). Proof modules under `ConcreteSpec/Proofs/` close proof-irrelevant obligations without altering the frozen executable surface, and the frozen interface layer carries zero provisional `Concrete/BIR.lean` imports. The data modules can be imported by both a pass and its caller without importing the pass implementation.
 
 ## Source → Tokens
 
@@ -86,7 +86,7 @@ Fix (c) owns evidence validation and consumption and the empty-evidence entry. F
 
 `unchecked_programSafe` proves that every reachable configuration of an eligible input can step or has a defined hosted result. `unchecked_agreement` also proves that execution from the Core entry has exactly one observable result and that it agrees with the straight-line evaluator at fuel equal to the statement count plus one. A return supplies the same exit byte, arithmetic overflow traps at the executing operation’s source site, and explicit abort retains its site. The proof covers every eligible input in Slices 0 and 1. Its corollary `lowered_observations` gives MIR safety and preservation of every observable MIR result from `LowersUnchecked` alone. The controls reject the reviewed ownership and freshness violations for every candidate MIR, observe exit 7 from the MIR entry, and observe the residual overflow of `255 + 1` at its source operator. [Execution agreement](../../Concrete/IntegratedCore/Agreement.lean) · [Boundary controls](../../Concrete/IntegratedCore/Controls.lean)
 
-Both lowering routes preserve origins and compare the fixed Core and MIR executions on the exact input and emitted graph. Retained owners keep their fresh Core binding number as their MIR root number within the defining function. Both lowering contracts match each declared root’s mutability to its Core descriptor and require a source binding for every mutable root. Synthetic MIR roots use fresh numbers and are immutable. Block control boundaries carry origins for returns and other operations that emit no instruction. The boundary metadata cannot satisfy a required MIR check or replace a trap terminator. Replace the linear `MIR.Program` and its token-bearing operators.
+Both lowering routes preserve origins and compare the fixed Core and MIR executions on the exact input and emitted graph. `PreservesOwnerMutability` is stated over an explicit Core-to-MIR owner correspondence (`OwnerMap`, `OwnerCorrespondence`). The correspondence relates declared MIR roots to binders that the same Core function declares, one binder per root and one root per binder in each function. Both lowering contracts match each declared root’s mutability to the descriptor of the binder it retains and require a local declaration for every mutable root. Roots outside the correspondence are synthetic and immutable. Slice 0 retains each binder under its fresh Core binding number as the MIR root number (`identityOwners`), and later slices state their lemmas against the same relation. [Owner correspondence](../../Concrete/Core/OwnerCorrespondence.lean) Block control boundaries carry origins for returns and other operations that emit no instruction. The boundary metadata cannot satisfy a required MIR check or replace a trap terminator. Replace the linear `MIR.Program` and its token-bearing operators.
 
 ## MIR → Memory
 
@@ -105,8 +105,9 @@ use the fetched return operand or trap kind and origin. The trace records spec o
 effects and the fetched trap’s diagnostic bytes.
 
 The logical MIR evaluator holds roots as logical values. Both IRs retain residual operation
-and call checks and evaluate them before performing the instruction. For a safe MIR input, the simulation
-relates reachable activations, including suspended callers, to virtual values or live
+and call checks and evaluate them before performing the instruction. For a safe MIR input, the lowering's
+checkpoint simulation ([`Memory.CheckpointRefinement`](../../Concrete/Memory/Checkpoint.lean), a proof
+technique of the lowering, not part of `LowersMemory`) relates reachable activations, including suspended callers, to virtual values or live
 backing ranges and initialized bytes. Under ISS-0125, `CoreLanguage.preservesResidentHandles` requires every spec operation transition to preserve resident allocated handles (base address, size, alignment and liveness) across both active and suspended frames, ensuring an operation cannot silently deallocate or relocate backing storage beneath a resident handle. Target steps and terminal matches extend a related source execution, checking
 representation at each intermediate source state. The source path can follow the
 allocation decisions already made by the target. A target step that makes no
@@ -122,8 +123,10 @@ ceiling. Allocation, stores and readback share that ceiling, including empty
 runs at a one-past address. The handoff checks each declared layout against
 the physical target. An invalid write anywhere in the transfer prevents exhaustion.
 Memory, SSA and BIR retain the original PC, bytes, effects and ownership on exhaustion.
-`LowersMemory` matches ordinary terminal results and their traces, reflects divergence,
-and requires progress on a safe MIR input.
+`LowersMemory` states the static Memory facts and behavior refinement. It matches ordinary
+terminal results and their traces, reflects divergence, and requires progress on a safe MIR
+input. Representation at checkpoints is not part of the contract: the reachable-state
+corollaries (`lowerMemory_reachable_represents_resident`) take it from the lowering.
 The separate `Concrete.toml` memory-bound proof must exclude reachable exhaustion
 to recover strict matching of every terminal result.
 
@@ -190,17 +193,19 @@ table to equal Memory's materialized mutable-root table.
 
 `ResidualAddsMatch` (K7) uses a finite list of source and target occurrence
 pairs with duplicate-free projections. Each residual Memory plain add
-pairs with a same-function, same-width guard ending in a located
-`addWithOverflow` at the source origin. The guard defines distinct result
-and flag registers, branches on the flag to an empty overflow trap block
-at that origin, and passes the result to the continuation on the other
-edge. Two residual adds at one origin still need two guards. Every SSA
-`addWithOverflow` pairs with either a residual add through that guard
-shape or a Memory `addWithOverflow` of the same function, width and origin
-with disjoint target destinations. Each plain SSA add pairs with a
-non-residual Memory add of the same function, type and origin. Operand
-identity is part of the refinement obligation.
-[Checked-add contract](../../Concrete/Interfaces/Contracts.lean) · [Checked-add controls](../../ConcreteChecks/StageInterfaces/CheckedAddControls.lean)
+pairs with a located SSA `addWithOverflow` of the same function, width
+and origin whose result and flag destinations are disjoint. Two residual
+adds at one origin still need two such instructions. Every SSA
+`addWithOverflow` pairs in the same way with a residual add or a Memory
+`addWithOverflow`. Each plain SSA add pairs with a non-residual Memory
+add of the same function, type and origin. How the flag guards the
+overflow trap is not part of the contract: the trap's behavior is part
+of the refinement, and the exact guard shape (an empty overflow trap
+block at that origin on the flag edge, the result passed to the
+continuation as a block parameter) belongs to the Memory → SSA
+validator (`ResidualAddsGuarded`). Operand identity is part of the
+refinement obligation.
+[Checked-add contract](../../Concrete/Interfaces/Contracts.lean) · [Validator guard shape](../../Concrete/Memory/CheckedAddGuard.lean) · [Checked-add controls](../../ConcreteChecks/StageInterfaces/CheckedAddControls.lean)
 
 The shared declarative `RegisterFormation` checks function-wide register
 definition uniqueness, typed and dominating uses, layouts and place
@@ -217,7 +222,10 @@ and its correspondence theorem live in the unsealed validation module.
 
 For ISS-0145, the sealed `Concrete/Interfaces/Pipeline.lean` defines
 `Memory.VirtualRootsCopy` and adds it as the final conjunct of
-`Memory.PromotionWF`. This applies to the MIR promotion view and the
+`Memory.PromotionWF`. It reads each virtual root's class and declared type
+through `classAt` and `rootType`, the lookups execution uses. Under
+`TablesWF` this agrees with the membership reading
+(`virtualRootsCopy_iff_mem`). This applies to the MIR promotion view and the
 Memory-to-SSA input invariant. Early MIR and Memory producers establish
 the conjunct from their scalar classification. The SSA entry point uses
 the same executable check as `checkPromotion` and reports a program
@@ -225,7 +233,7 @@ validation failure for a non-Copy virtual root. The guard also applies to raw
 registered runs. ISS-0147 tracks metering the guard under `Profile.maxSSAWork`.
 Materialized destinations can still use non-Copy registers as temporary
 operands and parameters.
-[Promotion judgment](../../Concrete/Interfaces/Pipeline.lean#L493) · [Executable admission](../../Concrete/Memory.lean#L294)
+[Promotion judgment](../../Concrete/Interfaces/Pipeline.lean#L496) · [Executable admission](../../Concrete/Memory.lean#L296)
 
 Step 2 seals the `buildSSA` resource refusal clause. It requires
 `Profile.maxSSAWork` revision 1, the profile limit and a measurement above
@@ -389,8 +397,11 @@ A BIR trap terminator holds a `TrapIndex` into `BIR.sites`, whose entries
 supply the trap kind and origin when building `BIR.regView`. An unresolved
 trap index has neither a successor nor a terminal result. `BuildsBIR`
 requires trap-slot validity, correspondence to SSA traps, origin
-preservation, equality of the decoded entry graph, and refinement of
-linked execution. Unreachable helpers can differ subject to the handoff
+preservation, the same entry and declarations (`BIR.EntryMatches`), and
+refinement of linked execution. The decoded entry graph is not compared:
+the producer's graph equality is its internal fact (`build_entryGraph_eq`),
+and a BIR program with the same behavior and a different graph satisfies
+the contract. Unreachable helpers can differ subject to the handoff
 conditions. In addition to register and view formation, `BIR.WF` requires
 valid trap slots, project-bound origins and sites, and the profile's
 frame-slot ceiling. The slot count is the largest function's number of
@@ -809,6 +820,81 @@ The image premises of the LCB paths and the Lean kernel, compiler
 and runtime premises stay open beyond the theorem, as the catalog's
 `composed` entry lists. The LLVM profiles are outside the theorem. Their emitter
 edge remains under `P_print`.
+
+## Reseal procedure
+
+A reseal changes frozen contract propositions without a new interface round. Every change
+it makes is listed before it starts, and it changes nothing else in the 22 files.
+
+1. **One reviewed semantic diff per changed contract.** Each entry gives the old and new
+   propositions, the dependent proofs (producers, consumers and controls), the equation
+   ownership it restores, its negative controls and a named owner from the
+   [writer-ownership table](#writer-ownership). A relaxation moves each dropped shape
+   clause behind the proofs that use it: the producer proves the old shape as an internal
+   fact, and every consumer takes it from there. Downstream statements
+   (`registered_refines` and the stage theorems) keep their statements or get stronger.
+2. **Controls.** Existing controls stay, retargeted to the property that now refuses each
+   mutant. Each changed contract gets a negative control that the new proposition still
+   refuses what it must. Where a shape clause was dropped, it also gets a positive control
+   showing that a carrier with the same behavior and a different shape is accepted.
+3. **Equation ownership.** Each resealed definer takes back the equation-owner lines that
+   its `Concrete.SealedEquations.*` module held while it was sealed. The owner module is
+   deleted, its importers drop the import, and `import_fidelity_reseal.tsv` loses the rows
+   the reseal settles.
+4. **Stale exceptions.** Audit and gate exceptions that existed only for a removed clause
+   are removed in the same landing.
+5. **Re-pin last.** `scripts/checks/lib/stage_interfaces.sha256` is re-pinned once, after
+   every dependent check passes on the final tree: the build, the axiom inventory, the trust
+   ban, import fidelity and the end-to-end audit. The re-pin covers exactly the 22-file
+   manifest, and the stage seal check then runs on the re-pinned tree.
+
+### Reseal of 2026-12-06 (post-step-7, round 1)
+
+This reseal applies the R-0744 rulings recorded in
+[decisions](../decisions.md#decided-2026-12-04-r0744-rulings). Reviewers are Claude and Codex,
+and the coordinator holds the full semantic diff. It is based on `ab680aada` (the R-0743
+step 7c tip, not yet merged), so it lands after 7c. Each contract change is one commit.
+
+| Contract | New proposition | Shape fact moved to | Owner |
+| --- | --- | --- | --- |
+| `LowersMemory` | static facts and behavior refinement; the checkpoint conjunct is removed | `Memory.CheckpointRefinement` ([checkpoints](../../Concrete/Memory/Checkpoint.lean)), proved by `lowerMemory_checkpointRefinement` | (b) |
+| `ResidualAddsMatch` | each checked Memory add pairs with an SSA `addWithOverflow` of the same function, width and origin with disjoint destinations | `ResidualAddsGuarded` ([guard shape](../../Concrete/Memory/CheckedAddGuard.lean)), proved by the validator's `checkAdds` | (b) |
+| `BIR.EntryMatches` | same entry and declarations | `build_entryGraph_eq` in [BIR build](../../Concrete/BIR/Build.lean) | (a) |
+| `PreservesOwnerMutability` | mutability matches through an `OwnerCorrespondence` | `identityOwners` ([owner correspondence](../../Concrete/Core/OwnerCorrespondence.lean)) | (b) |
+| `Memory.VirtualRootsCopy` | read through `classAt` and `rootType` | equivalence with the membership reading under `TablesWF` (`virtualRootsCopy_iff_mem`) | (b) |
+
+The changes per contract:
+
+- **`LowersMemory`.** The reachable-state corollaries (`lowerMemory_reachable_*`) keep their
+  statements and take the checkpoint refinement from the lowering. The end-to-end audit loses
+  its two `CheckpointSimulation` exceptions. Positive control: a carrier that returns the
+  right value without beginning the source's live aggregate is accepted by `LowersMemory`
+  and refused by the checkpoint refinement.
+  [Materialization control](../../ConcreteChecks/StageInterfaces/Memory/Materialization.lean)
+- **`ResidualAddsMatch`.** Positive control: a guard whose continuation reads the sum
+  register directly is accepted by `BuildsSSA`, with the same observation as the canonical
+  guard, and refused by `ResidualAddsGuarded`. Negative control: an unchecked plain-add
+  lowering is refused by the contract.
+  [Checked-add controls](../../ConcreteChecks/StageInterfaces/CheckedAddControls.lean)
+- **`BIR.EntryMatches`.** Positive control: a BIR program with an extra unreachable block is
+  accepted by `BuildsBIR`. Substitutions that only the graph clause used to refuse are now
+  refused through behavior or `TrapsMatch` (D5 literal and trap mutants, the substituted
+  origin, the abort kind). The split-return mutant is refused through `build_entryGraph_eq`;
+  refusing it through behavior needs SSA source safety for that fixture (ISS-XXXX).
+  [SSA → BIR controls](../../ConcreteChecks/StageInterfaces/SSABIR.lean)
+- **`PreservesOwnerMutability`.** Positive control: a mutable binder numbered 7 related to MIR
+  root 0 is accepted and refused by the identity-numbered statement. Negative control: no
+  correspondence justifies a mutable root over a Core program whose binders are immutable.
+  [Ownership controls](../../ConcreteChecks/StageInterfaces/Core/Ownership.lean)
+- **`Memory.VirtualRootsCopy`.** Negative control: a table whose first row declares a non-Copy
+  virtual root and whose shadowed duplicate row declares it Copy is accepted by the membership
+  reading and refused by the contract and its check. The table is outside `TablesWF`.
+  [Lookup control](../../ConcreteChecks/StageInterfaces/Memory/VirtualRootsLookup.lean)
+
+The equation-owner lines of the Contracts and Pipeline definitions move back into their
+definers, and `Concrete.SealedEquations.Interfaces.{Contracts,Pipeline}` are deleted. The
+Formation and Carriers owner modules stay, because those definers are not resealed. The
+manifest is re-pinned in the last commit, after the dependent checks pass.
 
 ## Writer ownership
 
