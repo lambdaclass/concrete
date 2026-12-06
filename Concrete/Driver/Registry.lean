@@ -402,7 +402,7 @@ theorem build_lcb_ran {target : Backend.LCB.Target} {input : Source}
 The checked route's front end (lexer, parser, elaborator, admission) runs stages whose
 types and values do not depend on the profile. `concrete build` runs it before it asks the
 native helper for the target, so a source refusal wins over a target failure, and then
-runs the rest of the same chain at the profile that target selects. `build_eq_admit` shows
+runs the rest of the same chain at the profile that target selects. `build_eq_phases` shows
 that the two phases are exactly `build`. -/
 
 /-- The checked route's front end of the registered chain. -/
@@ -520,7 +520,7 @@ theorem Failure.toRefusal_fromFront {failure : Failure} (fromFront : failure.Fro
   | stage _ | pass _ => cases fromFront
 
 /-- The source phase of `concrete build`: the registered front end, with its CLI refusals. -/
-def admit (input : Source) : Except Refusal (Admitted (sliceLanguage slice0)) :=
+def sourcePhase (input : Source) : Except Refusal (Admitted (sliceLanguage slice0)) :=
   (frontProduction input).mapError (Failure.toRefusal .lcb)
 
 /-- The target phase of `concrete build`: the rest of the registered checked chain at the
@@ -532,9 +532,9 @@ def finish (backend : BackendKind) (target : Backend.LCB.Target)
     (Failure.toRefusal backend)
 
 /-- Running the source phase, then the target phase, is exactly `build`. -/
-theorem build_eq_admit (backend : BackendKind) (target : Backend.LCB.Target) (input : Source) :
-    build backend target input = (admit input).bind (finish backend target) := by
-  unfold build admit finish frontProduction
+theorem build_eq_phases (backend : BackendKind) (target : Backend.LCB.Target) (input : Source) :
+    build backend target input = (sourcePhase input).bind (finish backend target) := by
+  unfold build sourcePhase finish frontProduction
   rw [run_checked, front_production (productionProfile backend target)
     (productionProfile .lcb .x86_64Linux)]
   cases failed : front (production (productionProfile .lcb .x86_64Linux)) input with
@@ -546,9 +546,9 @@ theorem build_eq_admit (backend : BackendKind) (target : Backend.LCB.Target) (in
 so `run_refines` covers it. -/
 theorem finish_lcb_ran {target : Backend.LCB.Target} {input : Source}
     {admitted : Admitted (sliceLanguage slice0)} {output : LCBInput (productionProfile .lcb target)}
-    (source : admit input = .ok admitted) (finished : finish .lcb target admitted = .ok output) :
+    (source : sourcePhase input = .ok admitted) (finished : finish .lcb target admitted = .ok output) :
     run (production (productionProfile .lcb target)) .checked input = .ok output :=
-  build_lcb_ran (by rw [build_eq_admit, source]; exact finished)
+  build_lcb_ran (by rw [build_eq_phases, source]; exact finished)
 
 /-! ## Controls -/
 

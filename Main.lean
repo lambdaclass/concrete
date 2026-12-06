@@ -108,8 +108,8 @@ private def build (source dir : System.FilePath) (backend : Option String) :
   let bytes ← toolIO "read source" (IO.FS.readBinFile path)
   let input ← liftExcept (Stages.Input.ofPath sourcePath bytes)
   -- The registered front end runs first, so a source refusal wins over installation and
-  -- target failures; `Driver.build_eq_admit` shows the two phases are `Driver.build`.
-  let admitted ← liftExcept (Driver.admit input.stageSource)
+  -- target failures; `Driver.build_eq_phases` shows the two phases are `Driver.build`.
+  let admitted ← liftExcept (Driver.sourcePhase input.stageSource)
   let executable ← toolIO "resolve compiler installation" (IO.appPath >>= IO.FS.realPath)
   let some installation := executable.parent >>= (·.parent) >>= (·.parent) >>= (·.parent)
     | throw (.internal "cannot locate the compiler installation")

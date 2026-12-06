@@ -426,7 +426,7 @@ check_cli_case() {
       cli=(bash -c 'cd "$1" && shift && exec "$@"' _ "$project" "$installation/.lake/build/bin/concrete")
       if [ "$program" = cli:target-failure ] || [ "${program#cli:source-before-target-}" != "$program" ]; then
         # Every helper invocation fails, the target query included. A source refusal must
-        # still win (Driver.admit runs first); with a valid source the query failure shows.
+        # still win (Driver.sourcePhase runs first); with a valid source the query failure shows.
         printf '%s\n' 'echo "target helper control" >&2' 'exit 3' >"$helper"
       elif [ "$program" = cli:unknown-target ]; then
         printf '%s\n' '[ "$1" = target ] || exit 99' 'echo invalid-target' >"$helper"
