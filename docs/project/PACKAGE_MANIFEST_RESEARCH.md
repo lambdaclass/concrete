@@ -26,7 +26,11 @@ sets the order for later work.
   and refusal behavior before projects rely on accidental aliases or ignored fields. Bind the
   root manifest's exact bytes in certificates, including replay of refusals. The
   [manifest pin agreement](../decisions.md#converged-2026-12-06-pin-design) records the Slice 0
-  allowlist, when reserved tables can be admitted and how to test refusal precedence.
+  allowlist, when reserved tables can be admitted and how to test refusal precedence. Slice 0
+  admits `[budgets] ssa-work-ticks` for compiler work and `[policy] max-stack-bytes` for
+  final linked binaries. The stack policy is the sole Slice 0 policy key. Build admission and
+  facts use the same static bound, and replay binds the resolved limit, including its default.
+  See the [stack-budget amendment](../decisions.md#amendment-2026-12-06-stack-budget).
 - Keep dependency name and version, fetch location, and verified content identity distinct.
   Prefer a reviewable, versioned lockfile with mandatory hashes and recorded resolution inputs.
   Test that altered content and lock hashes fail, including offline and cached paths. A hash
