@@ -12,6 +12,9 @@ import Concrete.BIR.Build
 import Concrete.Interfaces.Carriers
 import Concrete.Interfaces.Contracts
 import ConcreteSpec.CoreEquations
+import ConcreteChecks.KernelRefl
+import Concrete.Memory.ReferenceSSAValidation
+import Concrete.Memory.SSARenamingSim.Program
 
 /-!
 # Slice 0 freeze controls (unit F9c): checked-add, formation, feature policy, and selected emitter
@@ -27,9 +30,10 @@ Standalone freeze controls written directly against the frozen interface modules
    - Planted mutants: constant flag (always false / always true), inverted flag, swapped results
      (type-level rejection + wrong continuation value), aliased `dst`/`flag`, wrapped-on-overflow
      (unconditional jump using wrapped sum, plus unguarded plain add), and substituted origin;
-   - Relaxed `ResidualAddsMatch` (2026-12-06 reseal): a guard whose continuation reads the sum
-     register directly is accepted by `BuildsSSA` and refused by the validator's exact-guard
-     shape; an unchecked plain-add lowering is refused by the contract;
+   - Relaxed `ResidualAddsMatch` (2026-12-06 reseal): starting from the registered `buildSSA`
+     output for the residual add, a mutant whose continuation reads the sum register directly
+     is accepted by `BuildsSSA` and refused by the validator's exact-guard shape; an unchecked
+     plain-add lowering is refused by the contract;
    - Frame-slot budget: two-result `addWithOverflow` charges 2 slots (`maxBIRSlots = 2` passes,
      `maxBIRSlots = 1` fails `BIR.WF` / `BuildsBIR` and matches `buildBIR` `.resource` refusal).
 2. `RegisterFormation`:
@@ -753,29 +757,68 @@ theorem checkedAdd_20_22_returns_42 :
 The relaxed `ResidualAddsMatch` (the 2026-12-06 reseal) states the pairing only: a residual
 add pairs with an SSA `addWithOverflow` of the same width and origin writing distinct
 destinations. The exact guard shape (`SSA.GuardAt`: the continuation receives the sum as a
-block parameter) moved behind the Memory→SSA validator (`ResidualAddsGuarded`). This SSA
-program branches to a parameterless continuation that reads the sum register directly. It
-observes the same result as `ssaAdd`; `BuildsSSA` accepts it and the validator shape refuses
-it. -/
+block parameter) moved behind the Memory→SSA validator (`ResidualAddsGuarded`).
+
+The control starts from the registered producer: `buildSSA` accepts `memAdd`, and its lemmas
+give `BuildsSSA` and the exact guard for the emitted program `producerOut`. The mutant
+`ssaDirect` changes only that output's continuation: the branch passes no argument and the
+continuation reads the sum register directly. The instruction table is unchanged, so the
+producer's origin and pairing facts carry over; the mutant still observes `42`, so it meets
+`BuildsSSA`, while the validator's exact-guard shape refuses it. -/
+
+/-- The SSA graph the registered producer emits for `memAdd` (checked by `memAdd_lowered`). -/
+private def producerAddGraph (a b : UInt8) : SSAGraph s0Lang :=
+  ⟨ssaAddEntry.id, #[ssaAddEntry, {ssaAddB0 a b with boundaryOrigins := [orig0]}, ssaAddB1, ssaAddB2]⟩
+
+/-- The registered producer's output for `memAdd`. -/
+private def producerOut (profile : Profile) (a b : UInt8) : SSA s0Lang profile :=
+  Concrete.Memory.ReferenceSSA.Register.candidate (memAdd profile a b)
+    [(ctrlMain, [], producerAddGraph a b)]
+
+private theorem memAdd_lowered :
+    Concrete.Memory.ReferenceSSA.Register.lowerFunctions (memAdd lcbProfile 20 22).storage
+      (memAdd lcbProfile 20 22).functions = .ok [(ctrlMain, [], producerAddGraph 20 22)] := by
+  kernel_rfl
+
+private theorem memAdd_built :
+    Concrete.Memory.ReferenceSSA.buildSSA (slice := slice0) (memAdd lcbProfile 20 22) =
+      .ok (producerOut lcbProfile 20 22) :=
+  Concrete.Memory.ReferenceSSA.buildSSA_eq_candidate memAdd_lowered (by decide +kernel)
+
+private theorem memAdd_handoff : (memAdd lcbProfile 20 22).HandoffWF (language := s0Core) := by
+  letI : DecidableEq s0Core.operands.Ty := inferInstanceAs (DecidableEq EarlyTy)
+  exact (Concrete.Memory.checkHandoff_iff _).mp (by decide +kernel)
+
+/-- The validator's static facts for the producer's output. -/
+private theorem producerOut_static :
+    Concrete.Memory.SSAStaticCheck.StaticFacts (memAdd lcbProfile 20 22) (producerOut lcbProfile 20 22) :=
+  Concrete.Memory.ReferenceSSA.buildSSA_static memAdd_built
+
+/-- `BuildsSSA` for the producer's output, from the producer's lemmas. -/
+private theorem producerOut_builds :
+    BuildsSSA (language := s0Core) (memAdd lcbProfile 20 22) (producerOut lcbProfile 20 22) :=
+  producerOut_static.buildsSSAWith
+    (Concrete.Memory.SSARenaming.ssaRenaming_refines memAdd_handoff memAdd_built)
 
 private def ssaDirectB0 (a b : UInt8) : SSABlock s0Lang :=
   ⟨⟨0⟩, [],
     [.located orig0 (.addWithOverflow .u8 (.reg ⟨0⟩) (.reg ⟨1⟩) (.literal ⟨[a]⟩) (.literal ⟨[b]⟩))],
-    .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
+    .branch (.value ⟨1⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, [orig0]⟩
 
 private def ssaDirectB2 : SSABlock s0Lang :=
   ⟨⟨2⟩, [], [], .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
 
+/-- The mutant: the producer's output whose branch passes no argument and whose continuation
+returns the sum register directly. Every other block and field is the producer's. -/
 private def ssaDirect (profile : Profile) (a b : UInt8) : SSA s0Lang profile :=
-  ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-    [(ctrlMain, [], ⟨ssaAddEntry.id, #[ssaDirectB0 a b, ssaAddB1, ssaDirectB2, ssaAddEntry]⟩)],
-    [], [], []⟩
+  { producerOut profile a b with
+    functions := [(ctrlMain, [], ⟨ssaAddEntry.id, #[ssaAddEntry, ssaDirectB0 a b, ssaAddB1, ssaDirectB2]⟩)] }
 
 private def ssaDirectB0View (a b : UInt8) : MemoryBlock s0Lang :=
   ⟨⟨0⟩, [],
     [⟨orig0, .addWithOverflow .u8 ⟨⟨⟨0⟩, []⟩, .virtual⟩ ⟨⟨⟨1⟩, []⟩, .virtual⟩
       (.literal ⟨[a]⟩) (.literal ⟨[b]⟩)⟩],
-    .branch (.copy ⟨⟨⟨1⟩, []⟩, .virtual⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, []⟩
+    .branch (.copy ⟨⟨⟨1⟩, []⟩, .virtual⟩) ⟨⟨1⟩, []⟩ ⟨⟨2⟩, []⟩, [orig0]⟩
 
 private theorem directEntryJump (profile : Profile) (a b : UInt8) :
     let step := (SSA.Execution (language := s0Core)).step (ssaDirect profile a b)
@@ -916,75 +959,59 @@ private theorem ssaDirect_20_22_chain (profile : Profile) :
     with_unfolding_all rfl
   exact ⟨fun h => (Option.some.inj (hr.symm.trans h)).symm, fun h => h ▸ hr⟩
 
-private theorem residualAddsMatch_memAdd_ssaDirect (profile : Profile) (a b : UInt8) :
-    ResidualAddsMatch (memAdd profile a b) (ssaDirect profile a b) := by
-  let src : Occurrence := ⟨ctrlMain, ⟨0⟩, .instruction 1⟩
-  let dst : Occurrence := ⟨ctrlMain, ⟨0⟩, .instruction 0⟩
-  let mg : MemoryGraph s0Lang := ⟨⟨0⟩, #[memAddBlock a b]⟩
-  let sg : SSAGraph s0Lang :=
-    ⟨ssaAddEntry.id, #[ssaDirectB0 a b, ssaAddB1, ssaDirectB2, ssaAddEntry]⟩
-  have pair : CheckedAddPair (memAdd profile a b) (ssaDirect profile a b) src dst := by
-    refine ⟨rfl, orig0, .u8, Or.inl ⟨.op (opcode := .arithmetic (.plain .add))
-      (types := [u8Ty, u8Ty]) (ty := u8Ty) memPlace0 ()
-      (.cons (.literal ⟨[a]⟩) (.cons (.literal ⟨[b]⟩) .nil)) [⟨0, .overflow, .residual⟩] [],
-      ?_, ?_⟩, .reg ⟨0⟩, .reg ⟨1⟩, .literal ⟨[a]⟩, .literal ⟨[b]⟩, ?_, by simp [SSADest.Disjoint]⟩
-    · exact ⟨_, mg, memAddBlock a b, 1, List.mem_cons_self, List.mem_cons_self, rfl, rfl, rfl⟩
-    · exact ⟨memPlace0, .literal ⟨[a]⟩, .literal ⟨[b]⟩,
-        .mk ⟨⟨0, .overflow, .residual⟩, List.mem_cons_self, rfl, rfl⟩⟩
-    · exact ⟨[], sg, ssaDirectB0 a b, 0, List.mem_cons_self, List.mem_cons_self, rfl, rfl, rfl⟩
-  refine ⟨[(src, dst)], by simp, by simp, ?_, ?_, ?_, ?_⟩
-  · intro p hp
-    cases List.mem_singleton.mp hp
-    exact .inl pair
-  · intro occ op atOp residual
-    obtain ⟨ls, g, block, idx, fn, inGraph, id, slot, fetched⟩ := atOp
-    obtain ⟨fnEq, localsEq, graphEq⟩ := mem_singleton_triple fn
-    subst ls
-    subst g
-    cases List.mem_singleton.mp inGraph
-    have bound : idx < 2 := List.getElem?_eq_some_iff.mp fetched |>.1
-    have which : idx = 0 ∨ idx = 1 := by omega
-    rcases which with rfl | rfl
-    · cases Option.some.inj fetched
-      cases residual
-    · have same : occ = src := by cases occ; simp_all [src, dst, memAddBlock]
-      subst occ
-      exact ⟨dst, List.mem_cons_self, pair⟩
-  · intro occ origin t d f l r atOp
-    obtain ⟨ls, g, block, idx, fn, inGraph, id, slot, fetched⟩ := atOp
-    obtain ⟨fnEq, localsEq, graphEq⟩ := mem_singleton_triple fn
-    subst ls
-    subst g
-    change block ∈ [ssaDirectB0 a b, ssaAddB1, ssaDirectB2, ssaAddEntry] at inGraph
-    rcases List.mem_cons.mp inGraph with rfl | rest
-    rotate_left
-    · rcases List.mem_cons.mp rest with rfl | rest
-      · cases idx <;> cases fetched
-      · rcases List.mem_cons.mp rest with rfl | rest
-        · cases idx <;> cases fetched
-        · cases List.mem_singleton.mp rest; cases idx <;> cases fetched
-    · have : idx = 0 := by
-        cases idx <;> first | rfl | cases fetched
-      subst idx
-      have same : occ = dst := by cases occ; simp_all [src, dst, ssaDirectB0]
-      subst occ
-      exact ⟨src, List.mem_cons_self, pair⟩
-  · intro occ origin inst ty atOp plain
-    obtain ⟨ls, g, block, idx, fn, inGraph, _, _, fetched⟩ := atOp
-    obtain ⟨_, rfl, rfl⟩ := mem_singleton_triple fn
-    change block ∈ [ssaDirectB0 a b, ssaAddB1, ssaDirectB2, ssaAddEntry] at inGraph
-    rcases List.mem_cons.mp inGraph with rfl | rest
-    rotate_left
-    · rcases List.mem_cons.mp rest with rfl | rest
-      · cases idx <;> cases fetched
-      · rcases List.mem_cons.mp rest with rfl | rest
-        · cases idx <;> cases fetched
-        · cases List.mem_singleton.mp rest; cases idx <;> cases fetched
-    · cases idx with
-      | zero =>
-        cases Option.some.inj fetched
-        cases plain
-      | succ => cases fetched
+/-- Each function's block identifiers and bodies: what `SSA.InstructionAt` reads. -/
+private def bodyTable {profile : Profile} (ssa : SSA s0Lang profile) :
+    List (FnId × List (BlockId × List (SSAOp s0Lang))) :=
+  List.map (fun f : FnId × LocalTypes EarlyTy × SSAGraph s0Lang =>
+    (f.1, List.map (fun b : SSABlock s0Lang => (b.id, b.body)) f.2.2.blocks.toList)) ssa.functions
+
+/-- Programs with the same body table have the same instruction table: block parameters and
+terminators do not matter. -/
+private theorem instructionAt_of_same_bodies {profile : Profile} {p q : SSA s0Lang profile}
+    (same : bodyTable p = bodyTable q)
+    {occ : Occurrence} {op : SSAOp s0Lang} (at_p : p.InstructionAt occ op) : q.InstructionAt occ op := by
+  obtain ⟨locals, graph, block, idx, fnMem, blockMem, idEq, slot, fetched⟩ := at_p
+  have inP := List.mem_map_of_mem
+    (f := fun f : FnId × LocalTypes EarlyTy × SSAGraph s0Lang =>
+      (f.1, List.map (fun b : SSABlock s0Lang => (b.id, b.body)) f.2.2.blocks.toList)) fnMem
+  change _ ∈ bodyTable p at inP
+  rw [same] at inP
+  obtain ⟨⟨fn', locals', graph'⟩, fnMem', fnEq⟩ := List.mem_map.mp inP
+  obtain ⟨rfl, blocksEq⟩ := Prod.mk.inj fnEq
+  have inBlocks := List.mem_map_of_mem (f := fun b : SSABlock s0Lang => (b.id, b.body)) blockMem
+  change _ ∈ List.map (fun b : SSABlock s0Lang => (b.id, b.body)) graph.blocks.toList at inBlocks
+  change List.map (fun b : SSABlock s0Lang => (b.id, b.body)) graph'.blocks.toList =
+    List.map (fun b : SSABlock s0Lang => (b.id, b.body)) graph.blocks.toList at blocksEq
+  rw [← blocksEq] at inBlocks
+  obtain ⟨block', blockMem', blockEq⟩ := List.mem_map.mp inBlocks
+  obtain ⟨idEq', bodyEq⟩ := Prod.mk.inj blockEq
+  exact ⟨locals', graph', block', idx, fnMem', blockMem', idEq'.trans idEq, slot, bodyEq ▸ fetched⟩
+
+/-- `ResidualAddsMatch` reads the SSA program only through its instruction table. -/
+private theorem residualAddsMatch_of_same_instructions {profile : Profile}
+    {m : Memory s0Lang profile} {p q : SSA s0Lang profile}
+    (fwd : ∀ {occ op}, p.InstructionAt occ op → q.InstructionAt occ op)
+    (bwd : ∀ {occ op}, q.InstructionAt occ op → p.InstructionAt occ op)
+    (matched : ResidualAddsMatch m p) : ResidualAddsMatch m q := by
+  have checked : ∀ {src dst}, CheckedAddPair m p src dst → CheckedAddPair m q src dst :=
+    fun ⟨fnEq, origin, t, source, dst, flag, lhs, rhs, target, disjoint⟩ =>
+      ⟨fnEq, origin, t, source, dst, flag, lhs, rhs, fwd target, disjoint⟩
+  have plain : ∀ {src dst}, PlainAddPair m p src dst → PlainAddPair m q src dst :=
+    fun ⟨fnEq, origin, ty, mInst, sInst, source, target, mPlain, sPlain⟩ =>
+      ⟨fnEq, origin, ty, mInst, sInst, source, fwd target, mPlain, sPlain⟩
+  obtain ⟨pairs, srcNodup, dstNodup, sound, residual, overflow, plainAdds⟩ := matched
+  refine ⟨pairs, srcNodup, dstNodup, fun pair mem => (sound pair mem).imp checked plain,
+    fun occ op at_m has => ?_, fun occ origin t d f l r at_q => ?_, fun occ origin inst ty at_q isAdd => ?_⟩
+  · obtain ⟨dst, mem, pair⟩ := residual occ op at_m has
+    exact ⟨dst, mem, checked pair⟩
+  · obtain ⟨src, mem, pair⟩ := overflow occ origin t d f l r (bwd at_q)
+    exact ⟨src, mem, checked pair⟩
+  · obtain ⟨src, mem, pair⟩ := plainAdds occ origin inst ty (bwd at_q) isAdd
+    exact ⟨src, mem, plain pair⟩
+
+/-- The mutation keeps every block's identifier and body. -/
+private theorem ssaDirect_same_bodies (profile : Profile) (a b : UInt8) :
+    bodyTable (producerOut profile a b) = bodyTable (ssaDirect profile a b) := rfl
 
 /-- The residual add of `memAdd` at its stored position. -/
 private theorem memAdd_residual_at (profile : Profile) (a b : UInt8) :
@@ -1000,25 +1027,30 @@ private theorem ssaDirect_no_guard (profile : Profile) (a b : UInt8) (occ : Occu
     (t : IntTy) (origin : Origin) : ¬ (ssaDirect profile a b).GuardAt occ t origin := by
   rintro ⟨ls, g, block, idx, d, f, l, r, no, next, param, fn, inGraph, _, _, _, fetched, guards⟩
   obtain ⟨_, rfl, rfl⟩ := mem_singleton_triple fn
-  change block ∈ [ssaDirectB0 a b, ssaAddB1, ssaDirectB2, ssaAddEntry] at inGraph
+  change block ∈ [ssaAddEntry, ssaDirectB0 a b, ssaAddB1, ssaDirectB2] at inGraph
   obtain ⟨_, _, yes, _, ending, _, _, _, _, _, _, _, _, _, _, k, argument, _⟩ := guards
   rcases List.mem_cons.mp inGraph with rfl | rest
+  · cases idx <;> cases fetched
+  rcases List.mem_cons.mp rest with rfl | rest
   · cases ending
     cases k <;> cases argument
-  · rcases List.mem_cons.mp rest with rfl | rest
-    · cases idx <;> cases fetched
-    · rcases List.mem_cons.mp rest with rfl | rest
-      · cases idx <;> cases fetched
-      · cases List.mem_singleton.mp rest; cases idx <;> cases fetched
+  rcases List.mem_cons.mp rest with rfl | rest
+  · cases idx <;> cases fetched
+  · cases List.mem_singleton.mp rest; cases idx <;> cases fetched
 
-/-- Control 1a′: `ssaDirect` observes the same result as `ssaAdd` and `memAdd`, `BuildsSSA`
-accepts it, and the validator's exact-guard correspondence refuses it. -/
+/-- Control 1a′: the registered producer's output for `memAdd` meets `BuildsSSA` and the
+validator's exact guard. The mutant `ssaDirect` (its continuation reads the sum directly)
+observes the same result, meets `BuildsSSA` with the producer's origin and pairing evidence,
+and is refused by the exact-guard correspondence. -/
 theorem checkedAdd_direct_continuation_accepted :
     let p := lcbProfile
+    BuildsSSA (language := s0Core) (memAdd p 20 22) (producerOut p 20 22) ∧
+    ResidualAddsGuarded (memAdd p 20 22) (producerOut p 20 22) ∧
     (SSA.Execution (language := s0Core)).observes (ssaDirect p 20 22) (retObs 42) ∧
     BuildsSSA (language := s0Core) (memAdd p 20 22) (ssaDirect p 20 22) ∧
     ¬ ResidualAddsGuarded (memAdd p 20 22) (ssaDirect p 20 22) := by
   let p := lcbProfile
+  obtain ⟨project, entry, layouts, header, origins, pairs, _⟩ := producerOut_builds
   obtain ⟨hmC, hmEnd⟩ := memAdd_20_22_chain p
   obtain ⟨body, hsEnd⟩ := ssaDirect_20_22_chain p
   obtain ⟨go, only⟩ := directEntryJump p 20 22
@@ -1032,13 +1064,13 @@ theorem checkedAdd_direct_continuation_accepted :
       (memAdd p 20 22) (ssaDirect p 20 22) :=
     hsC.refines ⟨_, by with_unfolding_all rfl, hmC.toSteps⟩ ((hmEnd _).mpr rfl)
       (fun _ h => by with_unfolding_all exact h) hsEnd (by with_unfolding_all rfl)
-  have hOrigins : PreservesOrigins (memAdd p 20 22).origins (ssaDirect p 20 22).origins := by
-    have hM : (memAdd p 20 22).origins = [orig0, orig0] := by with_unfolding_all rfl
-    have hS : (ssaDirect p 20 22).origins = [orig0, orig0] := by with_unfolding_all rfl
-    rw [hM, hS]
-    exact ⟨fun _ h => h, fun _ h => h⟩
-  refine ⟨hsObs, ⟨rfl, rfl, rfl, ⟨rfl, rfl⟩, hOrigins, residualAddsMatch_memAdd_ssaDirect p 20 22,
-    hRef⟩, ?_⟩
+  have sameOrigins : (ssaDirect p 20 22).origins = (producerOut p 20 22).origins := rfl
+  have directPairs : ResidualAddsMatch (memAdd p 20 22) (ssaDirect p 20 22) :=
+    residualAddsMatch_of_same_instructions
+      (instructionAt_of_same_bodies (ssaDirect_same_bodies p 20 22))
+      (instructionAt_of_same_bodies (ssaDirect_same_bodies p 20 22).symm) pairs
+  refine ⟨producerOut_builds, producerOut_static.adds, hsObs,
+    ⟨project, entry, layouts, header, sameOrigins ▸ origins, directPairs, hRef⟩, ?_⟩
   rintro ⟨_, _, _, _, complete, _⟩
   obtain ⟨target, _, _, origin, t, paired⟩ := complete _ _ (memAdd_residual_at p 20 22)
     ⟨⟨0, .overflow, .residual⟩, List.mem_cons_self, rfl, rfl⟩
