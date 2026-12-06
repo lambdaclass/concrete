@@ -545,7 +545,21 @@ theorem build_buildsBIR {language : CoreLanguage}
   · rw [build_origins_eq_register ok]
     exact ⟨fun _ h => h, fun _ h => h⟩
   · exact build_frameSlots_eq_register ok ▸ within
-  · exact ⟨entry, declarations, by rw [view, entry], by rw [view, entry]⟩
+  · exact ⟨entry, declarations⟩
+
+/-- The registered builder re-encodes the entry graph exactly: the decoded entry graph and
+entry bodies agree. This shape fact is internal to the builder's proof; the sealed
+`BIR.EntryMatches` states only the entry and declarations. -/
+theorem build_entryGraph_eq {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
+    {ssa : SSA lang profile} {bir : BIR lang profile} (ok : build ssa = .ok bir) :
+    (ssa.regView (language := language)).metaView.graphAt ssa.entry =
+      (bir.regView (language := language)).metaView.graphAt bir.entry ∧
+    AList.lookup (ssa.regView (language := language)).bodies ssa.entry =
+      AList.lookup (bir.regView (language := language)).bodies bir.entry := by
+  have view := build_regView_eq (language := language) ok
+  have entry : bir.entry = ssa.entry := congrArg SSA.entry (build_restoreSSA_eq ok)
+  exact ⟨by rw [view, entry], by rw [view, entry]⟩
 
 private theorem restoreTerm_normalizes {Ty : Type} {lang : LoweringLanguage Ty} (sites : TrapTable)
     (term : BIRTerm (Sigma (SSARead Ty lang.literal)) (SSARead Ty lang.literal lang.bool)) :
