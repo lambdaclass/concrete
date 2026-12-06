@@ -1,5 +1,6 @@
 import ConcreteChecks.StageInterfaces.Frontend.Literals
 import ConcreteChecks.StageInterfaces.Memory.Fixtures
+import ConcreteChecks.StageInterfaces.D5Core
 import Concrete.Core.OwnerCorrespondence
 
 open Concrete
@@ -103,65 +104,208 @@ private def retainedOwnerMIR (substituted : Bool) : MIR ownerFixtureLowering tes
     [(earlyEntry, [(storeRoot, ownerFixtureType)], ⟨⟨0⟩, #[block]⟩)],
     if substituted then [(earlyEntry, [storeRoot])] else [], []⟩
 
-set_option maxRecDepth 4096 in
 private theorem retainedOwnerAccepted :
-    PreservesOwnerMutability retainedOwnerCore (retainedOwnerMIR false) := by
-  refine preservesOwnerMutability_of_identity ?_ nofun
-  intro fn locals graph member root ty localMember
-  obtain ⟨fnEq, contents⟩ := Prod.mk.inj (List.mem_singleton.mp member)
-  have localsEq : locals = [(storeRoot, ownerFixtureType)] := congrArg Prod.fst contents
-  subst locals
-  have rootEq : root = storeRoot := congrArg Prod.fst (List.mem_singleton.mp localMember)
-  rw [fnEq, rootEq]
-  with_unfolding_all rfl
+    PreservesOwnerMutability retainedOwnerCore (retainedOwnerMIR false) :=
+  preservesOwnerMutability_of_immutable (ownership_immutable_of_all (by with_unfolding_all rfl)) rfl
 
-/-- The only binder of `retainedOwnerCore` is immutable. -/
-private theorem retainedOwnerImmutable (owner : ConcreteSpec.Var) :
-    coreOwnerMutable retainedOwnerCore owner = false := by
-  unfold coreOwnerMutable
-  cases found : AList.lookup retainedOwnerCore.machineProgram.ownership owner with
-  | none => rfl
-  | some descriptor =>
-    have member := AList.lookup_mem found
-    have table : retainedOwnerCore.machineProgram.ownership =
-        [(⟨storeRoot.id⟩, ⟨.int .u8, true, false⟩)] := by with_unfolding_all rfl
-    rw [table] at member
-    cases List.mem_singleton.mp member
-    rfl
-
-/-- No owner correspondence justifies a mutable root: every binder of the Core program is
-immutable. -/
+/-- No binder of `retainedOwnerCore` is mutable, so no MIR root of it may be mutable. -/
 private theorem substitutedOwnerRefused :
-    ¬ PreservesOwnerMutability retainedOwnerCore (retainedOwnerMIR true) := by
-  rintro ⟨owners, _, _, mutable⟩
-  have listed : (earlyEntry, [storeRoot]) ∈ (retainedOwnerMIR true).mutableLocals :=
-    List.mem_singleton_self _
-  have isMutable := (mutable earlyEntry [storeRoot] storeRoot listed (List.mem_singleton_self _)).1
-  unfold OwnerMap.rootMutable at isMutable
-  cases found : owners.ownerOf earlyEntry storeRoot with
-  | none => rw [found] at isMutable; cases isMutable
-  | some owner =>
-    rw [found, Option.any_some, retainedOwnerImmutable] at isMutable
-    cases isMutable
+    ¬ PreservesOwnerMutability retainedOwnerCore (retainedOwnerMIR true) :=
+  fun accepted => absurd (checkOwnerMutability_iff.mpr accepted) (by decide +kernel)
 
-/-! The owner correspondence is explicit, not the identity numbering. A Core function whose
-mutable binder has number 7 and a MIR program whose mutable root is `storeRoot` (number 0)
-are related by the correspondence `[((earlyEntry, storeRoot), ⟨7⟩)]`. The contract accepts the
-pair; the identity-numbered statement in force before the 2026-12-06 reseal refused it. -/
+/-! ### The owner correspondence follows the binding sites
 
-private def renumberedCore : CoreInput earlyFixtureLanguage :=
-  ⟨elaborationSource.project, early, .integrated
-    { ownership := [(⟨7⟩, ⟨.int .u8, true, true⟩)]
-      declarations := []
-      body := ⟨[(earlyEntry, ⟨[(⟨7⟩, ownerFixtureType)], ownerFixtureType, ⟨0⟩, .skip⟩)]⟩
-      entry := earlyEntry
-      origins := [] }⟩
+The controls below start from the registered lowering (`Concrete.Core.LowerMIR.lowerUnchecked`)
+on producer fixtures, then apply one mutation each. `Renumber` renames every MIR root, as a
+lowering with a different numbering would emit it. -/
 
-/-- The identity-numbered owner statement used before the reseal. -/
-private def IdentityOwnerMutability (core : CoreInput earlyFixtureLanguage)
-    (mir : MIR ownerFixtureLowering testProfile) : Prop :=
+namespace Renumber
+
+variable {Ty : Type} {lang : LoweringLanguage Ty}
+
+def place (σ : PlaceId → PlaceId) {ty : Ty} (p : Place Ty ty) : Place Ty ty := ⟨σ p.root, p.path⟩
+
+def read (σ : PlaceId → PlaceId) {ty : Ty} : Read Ty (Literal Ty) ty → Read Ty (Literal Ty) ty
+  | .literal value => .literal value
+  | .copy p => .copy (place σ p)
+  | .move p => .move (place σ p)
+
+def args (σ : PlaceId → PlaceId) :
+    {types : List Ty} → Args (Read Ty (Literal Ty)) types → Args (Read Ty (Literal Ty)) types
+  | _, .nil => .nil
+  | _, .cons arg rest => .cons (read σ arg) (args σ rest)
+
+def inst (σ : PlaceId → PlaceId) : MIRInst lang → MIRInst lang
+  | .bind dst src => .bind (place σ dst) (read σ src)
+  | .assign dst src => .assign (place σ dst) (read σ src)
+  | .op dst op operands checks addresses =>
+    .op (place σ dst) op (args σ operands) checks (addresses.map fun a => ⟨a.1, place σ a.2⟩)
+  | .endLifetime root => .endLifetime (σ root)
+  | .destructure src bindings =>
+    .destructure (place σ src) (bindings.map fun b => (b.1, ⟨b.2.1, place σ b.2.2⟩))
+  | .call callee dst operands checks =>
+    .call callee (dst.map fun d => ⟨d.1, place σ d.2⟩)
+      (operands.map fun a => ⟨a.1, read σ a.2⟩) checks
+
+def edge (σ : PlaceId → PlaceId) (e : CFGEdge (Sigma (Read Ty (Literal Ty)))) :
+    CFGEdge (Sigma (Read Ty (Literal Ty))) :=
+  ⟨e.target, e.arguments.map fun a => ⟨a.1, read σ a.2⟩⟩
+
+def term (σ : PlaceId → PlaceId) :
+    Terminator (Sigma (Read Ty (Literal Ty))) (Read Ty (Literal Ty) lang.bool) →
+      Terminator (Sigma (Read Ty (Literal Ty))) (Read Ty (Literal Ty) lang.bool)
+  | .jump e => .jump (edge σ e)
+  | .branch test yes no => .branch (read σ test) (edge σ yes) (edge σ no)
+  | .ret value => .ret (value.map fun a => ⟨a.1, read σ a.2⟩)
+  | .trap kind origin => .trap kind origin
+  | .invalid => .invalid
+
+def graph (σ : PlaceId → PlaceId) (g : MIRGraph lang) : MIRGraph lang :=
+  ⟨g.entry, g.blocks.map fun b =>
+    ⟨b.id, b.params.map (fun p => ⟨p.1, place σ p.2⟩),
+      b.body.map (fun op => ⟨op.origin, inst σ op.instruction⟩), term σ b.ending, b.boundaryOrigins⟩⟩
+
+/-- Rename every root of `m` by `σ`. -/
+def mir (σ : PlaceId → PlaceId) {profile : Profile} (m : MIR lang profile) : MIR lang profile :=
+  { m with
+    functions := List.map (fun (row : FnId × LocalTypes Ty × MIRGraph lang) =>
+      (row.1, List.map (fun slot => (σ slot.1, slot.2)) row.2.1, graph σ row.2.2)) m.functions
+    mutableLocals := List.map (fun (row : FnId × List PlaceId) => (row.1, row.2.map σ)) m.mutableLocals }
+
+end Renumber
+
+open ConcreteChecks.StageInterfaces.D5Core
+
+/-- The renumbering used below: root `n` becomes root `n + 10`. -/
+private def shift (root : PlaceId) : PlaceId := ⟨root.id + 10⟩
+
+private abbrev mirSemantics := MIR.Execution (language := sliceLanguage slice0)
+  (lang := sliceLoweringLanguage slice0) (profile := testProfile)
+
+/-- Renumbering the real lowering of `let v0 = 255 + 1; return v0;` keeps every behavior: both
+programs are terminal at their entry state, with the same result and trace. -/
+private theorem renumbered_refines {mir : MIR (sliceLoweringLanguage slice0) testProfile}
+    (lowered : Concrete.Core.LowerMIR.lowerUnchecked overflowCore = .ok mir) :
+    BehaviorRefinement mirSemantics mirSemantics mirSemantics.result mirSemantics.result
+      mir (Renumber.mir shift mir) := by
+  have concrete : Concrete.Core.LowerMIR.lowerUnchecked (profile := testProfile) overflowCore = .ok mir :=
+    lowered
+  have hmir : mir = _ := Except.ok.inj (concrete.symm.trans rfl)
+  intro _
+  obtain ⟨entry, initial⟩ := mirSemantics.initialized (Renumber.mir shift mir)
+  obtain ⟨original, initialOriginal⟩ := mirSemantics.initialized mir
+  have same : original = entry := by
+    subst hmir; cases initial; cases initialOriginal; with_unfolding_all rfl
+  rw [same] at initialOriginal
+  obtain ⟨answer, observed⟩ : ∃ o, mirSemantics.result (Renumber.mir shift mir) entry o := by
+    subst hmir; cases initial; exact ⟨_, by with_unfolding_all rfl⟩
+  have observedOriginal : mirSemantics.result mir entry answer := by
+    subst hmir; cases initial; revert observed; with_unfolding_all exact id
+  have traces : mirSemantics.trace mir entry = mirSemantics.trace (Renumber.mir shift mir) entry := by
+    subst hmir; cases initial; with_unfolding_all rfl
+  have here {q} (h : mirSemantics.finite (Renumber.mir shift mir) q) : q = entry := by
+    obtain ⟨start, starts, reach⟩ := h
+    have eq : start = entry := starts.trans initial.symm
+    rw [eq] at reach
+    cases reach with
+    | nil => rfl
+    | cons step _ => exact (mirSemantics.terminal _ _ _ observed _ step).elim
+  refine ⟨?_, ?_, ?_⟩
+  · intro q o reached value
+    rw [here reached] at value ⊢
+    have : some o = some answer := value.symm.trans observed
+    cases Option.some.inj this
+    exact ⟨entry, ⟨entry, initialOriginal, .nil _⟩, observedOriginal, traces⟩
+  · intro run infinite
+    exact (mirSemantics.terminal _ _ _ observed _ ((infinite.1.trans initial.symm) ▸ infinite.2 0)).elim
+  · intro q stuck
+    have reached := here stuck.1
+    subst reached
+    exact stuck.2.2 _ observed
+
+/-- Positive control: the registered lowering of `let v0 = 255 + 1; return v0;` with every root
+renumbered (`v0` lowers to root 10, not root 0) still meets the whole `LowersCore` contract.
+Every other conjunct is the producer's own, carried across the renaming. -/
+theorem renumbered_lowering_lowersCore :
+    ∃ mir : MIR (sliceLoweringLanguage slice0) testProfile,
+      Concrete.Core.LowerMIR.lowerUnchecked overflowCore = .ok mir ∧
+      List.map (fun row => List.map Prod.fst row.2.1) mir.functions = [[⟨0⟩]] ∧
+      List.map (fun row => List.map Prod.fst row.2.1) (Renumber.mir shift mir).functions = [[⟨10⟩]] ∧
+      LowersCore (language := sliceLanguage slice0) ⟨overflowCore, []⟩ (Renumber.mir shift mir) := by
+  obtain ⟨mir, lowered, _, _, project, entry, origins, consumes, ⟨_, declarations⟩, behavior⟩ :=
+    Concrete.Core.LowerMIR.lowerUnchecked_spec (profile := testProfile) overflowCore_uncheckedWF
+  have concrete : Concrete.Core.LowerMIR.lowerUnchecked (profile := testProfile) overflowCore = .ok mir :=
+    lowered
+  have refines := renumbered_refines lowered
+  have hmir : mir = _ := Except.ok.inj (concrete.symm.trans rfl)
+  have sameOrigins : (Renumber.mir shift mir).origins = mir.origins := by
+    subst hmir; with_unfolding_all rfl
+  have sameOperations : (Renumber.mir shift mir).operations = mir.operations := by
+    subst hmir; with_unfolding_all rfl
+  have noMutableRoot : (Renumber.mir shift mir).mutableLocals = [] := by
+    subst hmir; with_unfolding_all rfl
+  refine ⟨mir, lowered, ?_, ?_, project, entry, sameOrigins ▸ origins, ?_,
+    ⟨preservesOwnerMutability_of_immutable
+      (ownership_immutable_of_all (by with_unfolding_all rfl)) noMutableRoot, declarations⟩,
+    behaviorTrans behavior refines⟩
+  · subst hmir; with_unfolding_all rfl
+  · subst hmir; with_unfolding_all rfl
+  · unfold ConsumesEvidence at consumes ⊢
+    rw [sameOperations]
+    exact consumes
+
+/-- `let v0 = 255 + 1; let v1 = 7; return v1;`: two binders of one function, at sites 0 and 1. -/
+private def twoOwnerView : AdmissionView :=
+  .zero {
+    bindings := [⟨⟨⟨0⟩, .add (.lit 255) (.lit 1)⟩, spanMain, spanDecl, (spanLeft, spanRight), .unnamed none⟩,
+      ⟨⟨⟨1⟩, .atom (.lit 7)⟩, spanRet, spanDecl, (), .unnamed none⟩]
+    ret := .var ⟨1⟩
+    returnSpan := spanRet
+    resultSpan := spanRet
+  }
+
+/-- The Core input of `twoOwnerView` with binder `owner` declared mutable: the admission
+machine (`AdmissionView.execution`) with that one descriptor flag set. No slice 0 or slice 1
+source declares a mutable binder, so this flag is the only part not produced by admission. -/
+private def withMutableOwner (v : AdmissionView) (owner : ConcreteSpec.Var) :
+    CoreInput (sliceLanguage v.slice) :=
+  let p := v.located
+  let ownership : AList ConcreteSpec.Var Own.Descriptor :=
+    List.map (fun (entry : ConcreteSpec.Var × Own.Descriptor) =>
+      if entry.1 = owner then (entry.1, { entry.2 with mutable := true }) else entry)
+      (StraightProgram.owners p.freshBase p.bindings 0)
+  let body := StraightProgram.machineBody p.freshBase
+    (p.ending.machine (slice := v.slice) (owners := ownership) (decls := p.decls) p.endingOrigin.1)
+    p.bindings 0
+  ⟨fixtureProject, v.slice, .integrated
+    ⟨ownership, p.decls, ⟨[(earlyEntry, ⟨[], .scalar (.int .u8), ⟨0⟩, body⟩)]⟩, earlyEntry,
+      p.bindingOrigins ++ [p.endingOrigin]⟩⟩
+
+/-- `v0` (site 0) is mutable; `v1` (site 1) is not. -/
+private abbrev mutableCore := withMutableOwner twoOwnerView ⟨0⟩
+
+/-- Set the mutable roots of the entry function. -/
+private def markMutable (roots : List PlaceId) (m : MIR (sliceLoweringLanguage slice0) testProfile) :
+    MIR (sliceLoweringLanguage slice0) testProfile :=
+  { m with mutableLocals := [(earlyEntry, roots)] }
+
+/-- `stmt` binds `owner` (the helper of the pre-reseal statement). -/
+private def bindsOwner {O : Exec.Operands} (owner : ConcreteSpec.Var) : Exec.Stmt O → Bool
+  | .bind var .. => var == owner
+  | .call dst .. | .prim dst .. => dst == some owner
+  | .seq first second | .cond _ first second _ | .loop _ first _ second _ =>
+    bindsOwner owner first || bindsOwner owner second
+  | .block _ body => bindsOwner owner body
+  | _ => false
+
+/-- The identity-numbered owner statement in force before the 2026-12-06 reseal. -/
+private def IdentityOwnerMutability (core : CoreInput (sliceLanguage slice0))
+    (mir : MIR (sliceLoweringLanguage slice0) testProfile) : Prop :=
   let sourceMutable (fn : FnId) (root : PlaceId) : Bool :=
-    coreOwnerMutable core ⟨root.id⟩ && coreDeclaresOwner core fn ⟨root.id⟩
+    let owner : ConcreteSpec.Var := ⟨root.id⟩
+    coreOwnerMutable core owner &&
+      (AList.lookup core.machineProgram.body.fns fn).any (fun function =>
+        function.params.any (fun parameter => parameter.1 == owner) || bindsOwner owner function.body)
   (∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
     ∀ root ty, (root, ty) ∈ locals →
       ((AList.lookup mir.mutableLocals fn).getD []).contains root = sourceMutable fn root) ∧
@@ -169,45 +313,53 @@ private def IdentityOwnerMutability (core : CoreInput earlyFixtureLanguage)
     sourceMutable fn root = true ∧
     ∃ locals graph ty, (fn, locals, graph) ∈ mir.functions ∧ (root, ty) ∈ locals
 
-set_option maxRecDepth 4096 in
-theorem renumbered_owner_accepted :
-    PreservesOwnerMutability renumberedCore (retainedOwnerMIR true) ∧
-      ¬ IdentityOwnerMutability renumberedCore (retainedOwnerMIR true) := by
-  have mutableRoot : OwnerMap.rootMutable renumberedCore [((earlyEntry, storeRoot), ⟨7⟩)]
-      earlyEntry storeRoot = true := by with_unfolding_all rfl
-  have functions : (retainedOwnerMIR true).functions =
-      [(earlyEntry, [(storeRoot, ownerFixtureType)], (retainedOwnerMIR true).functions[0].2.2)] := by
-    with_unfolding_all rfl
-  have row : (earlyEntry, [(storeRoot, ownerFixtureType)], (retainedOwnerMIR true).functions[0].2.2) ∈
-      (retainedOwnerMIR true).functions := by
-    with_unfolding_all exact List.mem_singleton_self _
-  constructor
-  · refine ⟨[((earlyEntry, storeRoot), ⟨7⟩)], ⟨?_, ?_, ?_⟩, ?_, ?_⟩
-    · intro _ _ _ _ first second
-      rw [(Prod.mk.inj (List.mem_singleton.mp first)).2, (Prod.mk.inj (List.mem_singleton.mp second)).2]
-    · intro _ _ _ _ first second
-      rw [(Prod.mk.inj (Prod.mk.inj (List.mem_singleton.mp first)).1).2,
-        (Prod.mk.inj (Prod.mk.inj (List.mem_singleton.mp second)).1).2]
-    · intro fn root owner member
-      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := Prod.mk.inj (List.mem_singleton.mp member) |>.imp Prod.mk.inj id
-      exact ⟨by with_unfolding_all rfl, _, _, ownerFixtureType, row, List.mem_singleton_self _⟩
-    · intro fn locals graph member root ty localMember
-      rw [functions] at member
-      obtain ⟨rfl, contents⟩ := Prod.mk.inj (List.mem_singleton.mp member)
-      have localsEq : locals = [(storeRoot, ownerFixtureType)] := congrArg Prod.fst contents
-      subst locals
-      obtain rfl : root = storeRoot := congrArg Prod.fst (List.mem_singleton.mp localMember)
-      rw [mutableRoot]
-      with_unfolding_all rfl
-    · intro fn roots root listed member
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (List.mem_singleton.mp listed)
-      obtain rfl := List.mem_singleton.mp member
-      exact ⟨mutableRoot, _, _, ownerFixtureType, row, List.mem_singleton_self _⟩
-  · intro identity
-    have refused := (identity.2 earlyEntry [storeRoot] storeRoot (List.mem_singleton_self _)
-      (List.mem_singleton_self _)).1
-    with_unfolding_all change false = true at refused
-    cases refused
+set_option maxRecDepth 8192 in
+/-- Positive control: renumbered real lowered output whose root 10 (`v0`'s) is mutable meets the
+owner contract, and the identity-numbered statement refused it (root 10 names no binder). -/
+theorem renumbered_mutable_owner_accepted {mir : MIR (sliceLoweringLanguage slice0) testProfile}
+    (lowered : Concrete.Core.LowerMIR.lowerUnchecked (mkCore twoOwnerView) = .ok mir) :
+    PreservesOwnerMutability mutableCore (markMutable [⟨10⟩] (Renumber.mir shift mir)) ∧
+      ¬ IdentityOwnerMutability mutableCore (markMutable [⟨10⟩] (Renumber.mir shift mir)) := by
+  have concrete : Concrete.Core.LowerMIR.lowerUnchecked (profile := testProfile)
+      (mkCore twoOwnerView) = .ok mir := lowered
+  have hmir : mir = _ := Except.ok.inj (concrete.symm.trans rfl)
+  refine ⟨checkOwnerMutability_iff.mp (by subst hmir; decide +kernel), ?_⟩
+  intro identity
+  have refused := (identity.2 earlyEntry [⟨10⟩] ⟨10⟩ (List.mem_singleton_self _)
+    (List.mem_singleton_self _)).1
+  revert refused
+  subst hmir
+  decide +kernel
+
+set_option maxRecDepth 8192 in
+/-- Negative control: the same lowering with mutability swapped between the two binders of one
+function (`v1`'s root 11 mutable, `v0`'s root 10 not) is refused. -/
+theorem swapped_owner_refused {mir : MIR (sliceLoweringLanguage slice0) testProfile}
+    (lowered : Concrete.Core.LowerMIR.lowerUnchecked (mkCore twoOwnerView) = .ok mir) :
+    ¬ PreservesOwnerMutability mutableCore (markMutable [⟨11⟩] (Renumber.mir shift mir)) ∧
+      ¬ LowersCore (language := sliceLanguage slice0) ⟨mutableCore, []⟩
+        (markMutable [⟨11⟩] (Renumber.mir shift mir)) := by
+  have concrete : Concrete.Core.LowerMIR.lowerUnchecked (profile := testProfile)
+      (mkCore twoOwnerView) = .ok mir := lowered
+  have hmir : mir = _ := Except.ok.inj (concrete.symm.trans rfl)
+  have refused : ¬ PreservesOwnerMutability mutableCore (markMutable [⟨11⟩] (Renumber.mir shift mir)) :=
+    fun accepted => absurd (checkOwnerMutability_iff.mpr accepted) (by subst hmir; decide +kernel)
+  exact ⟨refused, fun lowers => refused lowers.2.2.2.2.1.1⟩
+
+set_option maxRecDepth 8192 in
+/-- Negative control: the same lowering with the mutable binder `v0`'s root 10 left immutable is
+refused. Before the reseal an empty owner map made this pass. -/
+theorem dropped_mutable_owner_refused {mir : MIR (sliceLoweringLanguage slice0) testProfile}
+    (lowered : Concrete.Core.LowerMIR.lowerUnchecked (mkCore twoOwnerView) = .ok mir) :
+    ¬ PreservesOwnerMutability mutableCore (markMutable [] (Renumber.mir shift mir)) ∧
+      ¬ LowersCore (language := sliceLanguage slice0) ⟨mutableCore, []⟩
+        (markMutable [] (Renumber.mir shift mir)) := by
+  have concrete : Concrete.Core.LowerMIR.lowerUnchecked (profile := testProfile)
+      (mkCore twoOwnerView) = .ok mir := lowered
+  have hmir : mir = _ := Except.ok.inj (concrete.symm.trans rfl)
+  have refused : ¬ PreservesOwnerMutability mutableCore (markMutable [] (Renumber.mir shift mir)) :=
+    fun accepted => absurd (checkOwnerMutability_iff.mpr accepted) (by subst hmir; decide +kernel)
+  exact ⟨refused, fun lowers => refused lowers.2.2.2.2.1.1⟩
 
 set_option maxRecDepth 4096 in
 private theorem substitutedOriginsPreserved :

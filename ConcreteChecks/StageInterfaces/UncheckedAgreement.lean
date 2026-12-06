@@ -291,10 +291,7 @@ private theorem literalUnchecked :
     LowersUnchecked (language := earlyFixtureLanguage) literalCore literalMIR := by
   with_unfolding_all
     obtain ⟨reached, finite, result, trace⟩ := literalCoreReaches
-    refine ⟨(ConcreteSpec.Admission.checkStatic_iff (returnedCoreWF 42)).1 rfl, rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, literalConsumes, ⟨preservesOwnerMutability_of_identity ?_ nofun, rfl⟩, ?_⟩
-    · intro fn locals graph present
-      cases List.mem_singleton.mp present
-      exact nofun
+    refine ⟨(ConcreteSpec.Admission.checkStatic_iff (returnedCoreWF 42)).1 rfl, rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, literalConsumes, ⟨preservesOwnerMutability_of_immutable (ownership_immutable_of_all (by with_unfolding_all rfl)) rfl, rfl⟩, ?_⟩
     apply refinesToTerminal literalCoreExecution literalMIRExecution reached literalRegisters literalResult
       finite result
     · with_unfolding_all rfl

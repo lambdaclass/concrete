@@ -136,14 +136,14 @@ theorem sliceOne_lcb_lowerUnchecked_validated :
 private def fixtureSourceText : String :=
   "fn main() -> u8 { let a: u8 = 255 + 1; return a; }"
 
-private def fixtureProject : Project :=
+def fixtureProject : Project :=
   Project.singleton mainSourcePath (SourceText.ofBytes fixtureSourceText.toUTF8.data.toList)
 
-private def spanMain : Surface0.Span := ⟨18, 37, 1, 19, ⟨0⟩⟩
-private def spanDecl : Surface0.Span := ⟨22, 23, 1, 23, ⟨0⟩⟩
-private def spanLeft : Surface0.Span := ⟨30, 33, 1, 31, ⟨0⟩⟩
-private def spanRight : Surface0.Span := ⟨36, 37, 1, 37, ⟨0⟩⟩
-private def spanRet : Surface0.Span := ⟨39, 48, 1, 40, ⟨0⟩⟩
+def spanMain : Surface0.Span := ⟨18, 37, 1, 19, ⟨0⟩⟩
+def spanDecl : Surface0.Span := ⟨22, 23, 1, 23, ⟨0⟩⟩
+def spanLeft : Surface0.Span := ⟨30, 33, 1, 31, ⟨0⟩⟩
+def spanRight : Surface0.Span := ⟨36, 37, 1, 37, ⟨0⟩⟩
+def spanRet : Surface0.Span := ⟨39, 48, 1, 40, ⟨0⟩⟩
 
 private theorem spanMain_binds : ∃ span, (surfaceFileSpan spanMain).Binds fixtureProject span :=
   ⟨⟨⟨0⟩, 18, 37, by decide, 1, 19, by decide, by decide⟩, _, rfl, rfl, by decide, rfl, rfl, rfl, rfl⟩
@@ -283,10 +283,10 @@ private def viewReadSpans : AdmissionView → List Surface0.Span
       | ⟨⟨_, .add _ _⟩, _, _, (ls, rs), _⟩ => [ls, rs]
   | .one _ => []
 
-private def mkCore (v : AdmissionView) : CoreInput (sliceLanguage v.slice) :=
+def mkCore (v : AdmissionView) : CoreInput (sliceLanguage v.slice) :=
   ⟨fixtureProject, v.slice, .straightLine v rfl⟩
 
-private theorem mkCore_represents (v : AdmissionView) : v.Represents (mkCore v) :=
+theorem mkCore_represents (v : AdmissionView) : v.Represents (mkCore v) :=
   ⟨rfl, rfl, rfl⟩
 
 private theorem mkCore_wf (v : AdmissionView) (fuel : Nat)
@@ -426,7 +426,7 @@ private def ret0View : AdmissionView :=
 
 /-- Slice 0 overflowing fixture: `let v0 = 255 + 1; return v0;` (refused by checked admission,
 accepted by unchecked typing, traps with status 134 `.overflow` at site `⟨0⟩`). -/
-private def overflowView : AdmissionView :=
+def overflowView : AdmissionView :=
   .zero {
     bindings := [⟨⟨⟨0⟩, .add (.lit 255) (.lit 1)⟩, spanMain, spanDecl, (spanLeft, spanRight), .unnamed none⟩]
     ret := .var ⟨0⟩
@@ -481,7 +481,7 @@ private def ret0OneView : AdmissionView :=
 private def addOkCore : CoreInput (sliceLanguage slice0) := mkCore addOkView
 private def add43Core : CoreInput (sliceLanguage slice0) := mkCore add43View
 private def ret0Core : CoreInput (sliceLanguage slice0) := mkCore ret0View
-private def overflowCore : CoreInput (sliceLanguage slice0) := mkCore overflowView
+def overflowCore : CoreInput (sliceLanguage slice0) := mkCore overflowView
 private def nominalCore : CoreInput (sliceLanguage sliceOne) := mkCore nominalView
 private def nominal8Core : CoreInput (sliceLanguage sliceOne) := mkCore nominal8View
 private def abortCore : CoreInput (sliceLanguage sliceOne) := mkCore abortView
@@ -520,7 +520,7 @@ private theorem add43Core_uncheckedWF : add43Core.UncheckedWF :=
 private theorem ret0Core_uncheckedWF : ret0Core.UncheckedWF :=
   mkCore_uncheckedWF ret0View ret0Core_wf (by decide)
 
-private theorem overflowCore_uncheckedWF : overflowCore.UncheckedWF :=
+theorem overflowCore_uncheckedWF : overflowCore.UncheckedWF :=
   mkCore_uncheckedWF overflowView overflowCore_wf (by decide)
 
 private theorem nominalCore_uncheckedWF : nominalCore.UncheckedWF :=
