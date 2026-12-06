@@ -5,6 +5,7 @@ import Concrete.Artifact.Encoding
 import Concrete.BIR
 import Concrete.BIR.Progress
 import Concrete.BIR.Evaluate
+import Concrete.BIR.Text
 import Concrete.Backend.Runtime
 import Concrete.Backend.LLVM
 import Concrete.Backend.LCBJob

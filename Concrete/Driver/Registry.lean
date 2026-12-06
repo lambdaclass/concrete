@@ -497,6 +497,68 @@ theorem carriers_output {slice : Slice} {profile : Profile} (passes : Passes sli
     iterate 13 refine bind_congr' fun _ => ?_
     cases (registry passes).emit.run _ <;> rfl
 
+/-- `carriers` after the parser: elaboration, the route's lowering and the shared tail. -/
+def carriersAfterParse {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (route : Route) (ast : Parsed ((sliceGrammar slice).value (sliceGrammar slice).start)) :
+    Except Failure (Carriers slice profile) := do
+  let r := registry passes
+  let pending ← (r.elaborator.run ast).mapError .elaborate
+  let lowered ← match route with
+    | .checked => do
+      let admitted ← (r.admission.run pending).mapError .admission
+      (r.lowerCore.run admitted).mapError .stage
+    | .unchecked => do
+      let prepared ← (r.eligibility.run pending).mapError .stage
+      let core ← (r.typing.run prepared).mapError .stage
+      (r.lowerUnchecked.run core).mapError .stage
+  let mir ← (r.mirPasses.run lowered).mapError .pass
+  let memory ← (r.lowerMemory.run mir).mapError .stage
+  let memory' ← (r.memoryPasses.run memory).mapError .pass
+  let ssa ← (r.buildSSA.run memory').mapError .stage
+  let ssa' ← (r.ssaPasses.run ssa).mapError .pass
+  let bir ← (r.buildBIR.run ssa').mapError .stage
+  let bir' ← (r.birPasses.run bir).mapError .pass
+  let output ← (r.emit.run bir').mapError .stage
+  return ⟨lowered, memory, ssa, bir, output⟩
+
+theorem carriers_eq_afterParse {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (route : Route) (input : Source) :
+    carriers passes route input =
+      (((registry passes).lexer.run input).mapError Failure.lex >>= fun stream =>
+        ((registry passes).parser.run stream).mapError Failure.parse >>= carriersAfterParse passes route) :=
+  rfl
+
+/-- `carriers` with the parser run taken from the sparse engine; `none` if the engine stops. -/
+def KernelEval.carriersSparse {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (route : Route) (input : Source) : Option (Except Failure (Carriers slice profile)) :=
+  match (registry passes).lexer.run input with
+  | .error refusal => some (.error (.lex refusal))
+  | .ok stream => (Parse.KernelEval.runEarlySparse stream.parserView).2.map fun
+    | .error refusal => .error (.parse refusal)
+    | .ok ast => carriersAfterParse passes route ast
+
+theorem KernelEval.carriers_of_sparse {slice : Slice} {profile : Profile} {passes : Passes slice profile}
+    {route : Route} {input : Source} {result : Except Failure (Carriers slice profile)}
+    (h : carriersSparse passes route input = some result) : carriers passes route input = result := by
+  unfold carriersSparse at h
+  rw [carriers_eq_afterParse]
+  cases lexed : (registry passes).lexer.run input with
+  | error refusal => rw [lexed] at h; cases h; rfl
+  | ok stream =>
+    rw [lexed] at h
+    dsimp only at h
+    cases parsed : (Parse.KernelEval.runEarlySparse stream.parserView).2 with
+    | none => rw [parsed] at h; cases h
+    | some res =>
+      rw [parsed] at h
+      have entry := Parse.KernelEval.parserEntry_run_of_sparse (slice := slice) parsed
+      change (((registry passes).parser.run stream).mapError Failure.parse >>= _) = _
+      change (parserEntry (sliceParser slice) (sliceParser_nonExhausted slice)).run stream = res at entry
+      change ((parserEntry (sliceParser slice) (sliceParser_nonExhausted slice)).run stream).mapError
+        Failure.parse >>= _ = _
+      rw [entry]
+      cases res <;> cases h <;> rfl
+
 /-- The unchecked route's typed Core: lexer, parser, elaborator, eligibility and typing, the
 input of the registered unchecked Core-to-MIR stage (`lowerUnchecked`). -/
 def uncheckedCore {slice : Slice} {profile : Profile} (passes : Passes slice profile)
