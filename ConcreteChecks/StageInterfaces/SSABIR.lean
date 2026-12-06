@@ -538,6 +538,200 @@ example (project : Project) :
   have wrong : some (some 2) = some (some 1) := by with_unfolding_all exact bindings
   cases wrong
 
+/-! ### Source safety of `fullSplitSSA`
+
+The SSA program allocates its aggregate where the allocator chooses (`backingFits`), so its
+reachable states are indexed by that choice. `FullSplit` lists them, together with the
+exhausted states; every one either steps or has a result. -/
+
+private abbrev fullSplitExec := SSA.Execution (language := twoFieldLanguage)
+  (lang := testLowering) (profile := fullSplitProfile)
+
+namespace FullSplit
+
+def start : MemoryRegisters twoFieldLanguage fullSplitProfile :=
+  ⟨⟨Exec.Demo.mainF, ⟨0⟩, 0, [], [], [], [], [], [], []⟩, Mem.Memory.empty, [], [], {}, 0, false⟩
+
+def allocated (space : AddrSpace) (base : Nat) : MemoryRegisters twoFieldLanguage fullSplitProfile :=
+  fullSplitState (backingBefore space base)
+
+def constructed (space : AddrSpace) (base : Nat) : MemoryRegisters twoFieldLanguage fullSplitProfile :=
+  {allocated space base with
+    instruction := 2
+    live := [⟨4⟩, storeRoot]
+    initialized := [⟨4⟩]
+    virtualValues := [(⟨4⟩, .other ())]}
+
+def bound (space : AddrSpace) (base : Nat) : MemoryRegisters twoFieldLanguage fullSplitProfile :=
+  {fullSplitState (backingAfter space base) with instruction := 3, live := [⟨4⟩, storeRoot]}
+
+def split (space : AddrSpace) (base : Nat) : MemoryRegisters twoFieldLanguage fullSplitProfile :=
+  {bound space base with
+    instruction := 4
+    live := [⟨2⟩, ⟨1⟩, ⟨4⟩, storeRoot]
+    initialized := [⟨2⟩, ⟨1⟩]
+    virtualValues := [(⟨2⟩, .scalar (.int .u8 25)), (⟨1⟩, .scalar (.int .u8 17))]}
+
+def released (space : AddrSpace) (base : Nat) : MemoryRegisters twoFieldLanguage fullSplitProfile :=
+  {split space base with
+    instruction := 5
+    bytes := ((split space base).bytes.free ⟨0⟩).getD Mem.Memory.empty
+    live := [⟨2⟩, ⟨1⟩, ⟨4⟩]
+    materialized := []}
+
+def finished (space : AddrSpace) (base : Nat) : MemoryRegisters twoFieldLanguage fullSplitProfile :=
+  {released space base with
+    instruction := 6
+    live := [⟨3⟩, ⟨2⟩, ⟨1⟩, ⟨4⟩]
+    initialized := [⟨3⟩]
+    virtualValues := [(⟨3⟩, .scalar (.int .u8 42))]}
+
+end FullSplit
+
+set_option maxRecDepth 4096 in
+private theorem fullSplit_allocate (project : Project) (space : AddrSpace) (base : Nat)
+    (fits : backingFits space base) :
+    fullSplitExec.step (fullSplitSSA project) FullSplit.start (FullSplit.allocated space base) := by
+  have alloc : Mem.Memory.empty.alloc fullSplitProfile.memoryTarget space base 1 1 =
+      .ok (⟨0⟩, (FullSplit.allocated space base).bytes) := by
+    unfold Mem.Memory.alloc
+    have ok : Mem.Memory.empty.Fits fullSplitProfile.memoryTarget (Mem.candidate space base 1 1) := fits
+    dsimp only
+    rw [if_pos ok]
+    rfl
+  with_unfolding_all
+    refine ⟨rfl, ⟨_, _, rfl, rfl, {FullSplit.allocated space base with instruction := 0},
+      ⟨nofun, Or.inr ⟨rfl, ⟨1, 1, .nil⟩, rfl, Or.inr ⟨by decide, space, base, ⟨0⟩, _, alloc, rfl⟩⟩⟩, rfl⟩, [], rfl⟩
+
+set_option maxRecDepth 4096 in
+private theorem fullSplit_construct (project : Project) (space : AddrSpace) (base : Nat) :
+    fullSplitExec.step (fullSplitSSA project) (FullSplit.allocated space base)
+      (FullSplit.constructed space base) := by
+  with_unfolding_all
+    refine ⟨rfl, ⟨_, _, rfl, rfl, [], FullSplit.allocated space base, [], .other (), [], _,
+      {FullSplit.constructed space base with instruction := 1},
+      rfl, rfl, rfl, ⟨.inl ⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
+  apply Memory.WriteParams.cons (started := {FullSplit.allocated space base with live := [⟨4⟩, storeRoot]})
+  · with_unfolding_all exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
+  · with_unfolding_all exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
+  · exact .nil _
+
+private theorem fullSplit_loaded (space : AddrSpace) (base : Nat) :
+    (FullSplit.bound space base).bytes.load fullSplitProfile.memoryTarget
+      (backingRange space base).ptr 1 1 = some [.init 42 none] := by
+  unfold Mem.Memory.load
+  rw [show (FullSplit.bound space base).bytes.access fullSplitProfile.memoryTarget
+    (backingRange space base).ptr 1 1 = some (some (⟨0⟩, 0)) by
+      simp [FullSplit.bound, fullSplitState, backingAfter, backingBefore, backingRange,
+        Mem.Memory.access, Mem.Memory.block, AList.lookup, Mem.candidate, Nat.mod_one]]
+  rfl
+
+set_option maxRecDepth 4096 in
+private theorem fullSplit_bind (project : Project) (space : AddrSpace) (base : Nat) :
+    fullSplitExec.step (fullSplitSSA project) (FullSplit.constructed space base)
+      (FullSplit.bound space base) := by
+  let memory := ((fullSplitSSA project).regView (language := twoFieldLanguage)).metaView
+  let read : MemoryRegisters twoFieldLanguage fullSplitProfile :=
+    {FullSplit.constructed space base with initialized := [], virtualValues := []}
+  have written : memory.writeValue read storePlace (.other ()) =
+      some {FullSplit.bound space base with instruction := 2} := by
+    simp [memory, read, Memory.writeValue, Memory.markWritten, Memory.storeRuns, Memory.atOffset,
+      Memory.mayInitialize, Memory.authorizeWrite, Memory.writeOwnerView, Memory.ownerView,
+      Memory.zeroRoot, Memory.rangeAt, Memory.byteRuns, Memory.layoutAt, fullSplitSSA, splitSSA,
+      SSA.regView, storePlace, FullSplit.bound, FullSplit.constructed,
+      FullSplit.allocated, fullSplitState, backingBefore, backingAfter, backingRange, storeBefore,
+      storeInitial, storeRoot, Mem.Memory.store, Mem.Memory.access, Mem.Memory.block,
+      Mem.Memory.modify, AList.lookup, AList.update, Mem.candidate, Nat.mod_one] <;> rfl
+  have loaded := fullSplit_loaded space base
+  with_unfolding_all
+    refine ⟨rfl, ⟨_, _, rfl, rfl, .other (), read, {FullSplit.bound space base with instruction := 2},
+      rfl, ?_, rfl⟩, [], rfl⟩
+  refine ⟨⟨by with_unfolding_all rfl, nofun⟩, fun _ => ⟨⟨1, 1, .nil⟩, by with_unfolding_all rfl, ⟨nofun, nofun⟩⟩,
+    written, ?_, ?_⟩
+  · with_unfolding_all
+      change (do
+        let bytes ← (FullSplit.bound space base).bytes.load fullSplitProfile.memoryTarget
+          (backingRange space base).ptr 1 1
+        let value ← twoFieldLanguage.decodeOther fullSplitProfile.memoryTarget () bytes
+        pure (CoreValue.other value)) = _
+    rw [loaded]
+    rfl
+  intro _
+  refine Or.inr ⟨backingRange space base, [(0, [.init 42 none])], by with_unfolding_all rfl,
+    by with_unfolding_all rfl, fun _ => ⟨0, [.init 42 none], List.mem_singleton_self _, nofun⟩, ?_⟩
+  intro offset bytes member
+  cases List.mem_singleton.mp member
+  exact ⟨Nat.le_refl 1, by simp, loaded⟩
+
+set_option maxRecDepth 4096 in
+private theorem fullSplit_moveFields (project : Project) (space : AddrSpace) (base : Nat) :
+    fullSplitExec.step (fullSplitSSA project) (FullSplit.bound space base)
+      (FullSplit.split space base) := by
+  let memory := ((fullSplitSSA project).regView (language := twoFieldLanguage)).metaView
+  let afterRead : MemoryRegisters twoFieldLanguage fullSplitProfile :=
+    {FullSplit.bound space base with initialized := []}
+  let first : MemoryRegisters twoFieldLanguage fullSplitProfile := {afterRead with
+    live := [⟨1⟩, ⟨4⟩, storeRoot]
+    initialized := [⟨1⟩]
+    virtualValues := [(⟨1⟩, .scalar (.int .u8 17))]}
+  have value : memory.loadValue (FullSplit.bound space base) storePlace = some (.other ()) := by
+    with_unfolding_all
+      change (do
+        let bytes ← (FullSplit.bound space base).bytes.load fullSplitProfile.memoryTarget
+          (backingRange space base).ptr 1 1
+        let value ← twoFieldLanguage.decodeOther fullSplitProfile.memoryTarget () bytes
+        pure (CoreValue.other value)) = _
+    rw [fullSplit_loaded]
+    rfl
+  have read : memory.readValue (FullSplit.bound space base) (.move storePlace) =
+      some (.other (), afterRead) := by
+    simp only [Memory.readValue, value]
+    with_unfolding_all rfl
+  with_unfolding_all
+    refine ⟨rfl, ⟨_, _, rfl, rfl, .other (), afterRead,
+      [.scalar (.int .u8 17), .scalar (.int .u8 25)], {FullSplit.split space base with instruction := 3},
+      read, splitShape, rfl, ?_, rfl⟩, [], rfl⟩
+  apply Memory.WriteParams.cons (started := {afterRead with live := [⟨1⟩, ⟨4⟩, storeRoot]}) (stored := first)
+  · with_unfolding_all exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
+  · with_unfolding_all exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
+  · apply Memory.WriteParams.cons (started := {first with live := [⟨2⟩, ⟨1⟩, ⟨4⟩, storeRoot]})
+    · with_unfolding_all exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
+    · with_unfolding_all exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
+    · exact .nil _
+
+set_option maxRecDepth 4096 in
+private theorem fullSplit_release (project : Project) (space : AddrSpace) (base : Nat) :
+    fullSplitExec.step (fullSplitSSA project) (FullSplit.split space base)
+      (FullSplit.released space base) := by
+  with_unfolding_all
+    exact ⟨rfl, ⟨_, _, rfl, rfl, {FullSplit.released space base with instruction := 4},
+      ⟨⟨.tail _ (.tail _ (.tail _ (.head _))), rfl⟩,
+        Or.inr ⟨rfl, Or.inr ⟨backingRange space base, ⟨0⟩, _, rfl, rfl, rfl, rfl⟩⟩⟩,
+      rfl⟩, [], rfl⟩
+
+set_option maxRecDepth 4096 in
+private theorem fullSplit_add (project : Project) (space : AddrSpace) (base : Nat) :
+    fullSplitExec.step (fullSplitSSA project) (FullSplit.released space base)
+      (FullSplit.finished space base) := by
+  let read : MemoryRegisters twoFieldLanguage fullSplitProfile :=
+    {FullSplit.released space base with initialized := [], virtualValues := []}
+  let stored : MemoryRegisters twoFieldLanguage fullSplitProfile :=
+    {FullSplit.finished space base with instruction := 5}
+  with_unfolding_all
+    refine ⟨rfl, ⟨_, _, rfl, rfl, [.scalar (.int .u8 17), .scalar (.int .u8 25)], read,
+      [], .scalar (.int .u8 42), [], Memory.operationStore read false, stored,
+      rfl, rfl, rfl, ⟨.inr ⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
+  apply Memory.WriteParams.cons (started := {read with live := [⟨3⟩, ⟨2⟩, ⟨1⟩, ⟨4⟩]})
+  · with_unfolding_all exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
+  · with_unfolding_all exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
+  · exact .nil _
+
+set_option maxRecDepth 4096 in
+private theorem fullSplit_result (project : Project) (space : AddrSpace) (base : Nat) :
+    fullSplitExec.result (fullSplitSSA project) (FullSplit.finished space base)
+      (.returned 42 ByteArray.empty) := by
+  with_unfolding_all rfl
+
 private def returnSSA (project : Project) : SSA testLowering testProfile :=
   let block : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨(), .literal ⟨[0]⟩⟩), []⟩
   ⟨project, Exec.Demo.mainF, [], [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[block]⟩)], [], [], []⟩
