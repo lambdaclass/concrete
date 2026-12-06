@@ -136,6 +136,52 @@ private def checkCarrierProject (input : Concrete.Stages.Input) (replacement : P
   unless (bindSource swapped.project input.project reissued).isNone do
     throw (IO.userError "a carrier rebuilt under an edited project still binds to the source")
 
+/-- The `+` leaves of a registered parse tree, in order. -/
+private partial def plusLeaves : ConcreteSpec.StageInterface.SyntaxTree →
+    List ConcreteSpec.StageInterface.FileSpan
+  | .leaf token => if token.value.kind == .plus then [token.span] else []
+  | .node _ fields => fields.flatMap plusLeaves
+
+/-- The per-stage correspondence of one addition's span on the registered front end
+(`Driver.front` of `concrete build`'s pipeline: its lexer, parser, elaborator and admission
+stages, run one at a time): the lexer's `+` token span, the parse tree's `+` leaf, the
+elaborated return statement's operator span, and the admitted Core operation's lexical origin
+are one span, and the return statement's span names `fileId`. Returns that span. -/
+private def checkFrontSpans (input : Concrete.Stages.Input) (fileId : FileId) (index : Nat) :
+    IO ConcreteSpec.StageInterface.FileSpan := do
+  let r := Concrete.Interfaces.registry (Concrete.Driver.production lcbProfile)
+  let .ok stream := r.lexer.run input.stageSource
+    | throw (IO.userError s!"registered lexer refused file {index}")
+  let [token] := (stream.tokens.toList.filter (·.decoded.value.kind == .plus)).map (·.decoded.span)
+    | throw (IO.userError s!"expected one addition token in file {index}")
+  let .ok parsed := r.parser.run stream
+    | throw (IO.userError s!"registered parser refused file {index}")
+  let .inl tree := cast (ConcreteSpec.StageGrammar.sliceGrammarStartShape _) parsed.tree
+    | throw (IO.userError s!"registered parser returned no syntax tree for file {index}")
+  let [leaf] := plusLeaves tree
+    | throw (IO.userError s!"expected one addition leaf in the parse tree of file {index}")
+  let .ok pending := r.elaborator.run parsed
+    | throw (IO.userError s!"registered elaborator refused file {index}")
+  let .pending _ (.zero program) _ := pending
+    | throw (IO.userError s!"registered elaborator gave no Slice 0 program for file {index}")
+  let [.ret (.add _ _ operator) statement] := program.body
+    | throw (IO.userError s!"expected one return addition in file {index}")
+  let .ok admitted := r.admission.run pending
+    | throw (IO.userError s!"registered admission refused file {index}")
+  let adds := admitted.core.machineProgram.operations.filterMap fun (site, op) =>
+    match op with
+    | .expression (.add ..) => some site
+    | _ => none
+  let [site] := adds
+    | throw (IO.userError s!"expected one admitted Core addition in file {index}")
+  let some origin := admitted.core.machineProgram.origins.find? (·.1 == site)
+    | throw (IO.userError s!"the admitted Core addition of file {index} has no origin")
+  let ast := ConcreteSpec.StageInterface.surfaceFileSpan operator
+  unless decide (token = leaf ∧ leaf = ast ∧ ast = origin.2.lexical ∧ statement.fileId = fileId ∧
+      token.file = fileId) do
+    throw (IO.userError s!"the registered front end changed the operator's source span in file {index}")
+  return token
+
 private def checkCompilerFiles : IO Unit := do
   let source := SourceText.ofBytes "fn main() -> u8 { return 20 + 22; }".toUTF8.data.toList
   let project ← loadFiles 2 source
@@ -152,14 +198,10 @@ private def checkCompilerFiles : IO Unit := do
       | throw (IO.userError s!"compiler refused file {index}")
     let #[entry] := table
       | throw (IO.userError s!"expected one addition site in file {index}")
-    let .ok stream := Concrete.Lex.lexStream input.stageSource
-      | throw (IO.userError s!"lexer refused file {index}")
-    let some token := (Concrete.Parse.surfaceTokens stream).find? (fun t => t.value.kind == .plus)
-      | throw (IO.userError s!"missing addition token in file {index}")
+    let front ← checkFrontSpans input fileId index
     let op := entry.origin.lexical
-    unless decide (token.span.start = op.startOffset ∧ token.span.stop = op.endOffset ∧
-        token.span.line = op.line ∧ token.span.column = op.col ∧ op.file = fileId) do
-      throw (IO.userError "the pipeline changed the operator's source span")
+    unless decide (front = op) do
+      throw (IO.userError "the pipeline changed the operator's source span after admission")
     let some projected := originSpan project op
       | throw (IO.userError "operator range could not be projected")
     let some bound := bindSource project project projected
