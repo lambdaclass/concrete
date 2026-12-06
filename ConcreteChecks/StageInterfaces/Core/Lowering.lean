@@ -92,7 +92,7 @@ abbrev mirExecution := MIR.Execution (language := testLanguage)
 
 private theorem abortLowering :
     LowersCore (language := testLanguage) ⟨abortingCore, []⟩ (abortMIR .abort) := by
-  refine ⟨rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, ?_, ⟨preservesOwnerMutability_of_immutable (ownership_immutable_of_all (by with_unfolding_all rfl)) rfl, rfl⟩, ?_⟩
+  refine ⟨rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, ?_, ⟨checkOwnerMutability_iff.mp (by decide +kernel), rfl⟩, ?_⟩
   · refine ⟨List.nodup_nil, ?_, nofun, ?_, ?_⟩
     · rintro site _ _ ⟨op, present, notAbort, _, _⟩ _
       have member : (testSite, CoreOperation.abort) = (site, op) := by
