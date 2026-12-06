@@ -90,4 +90,7 @@ cli_invalid_backend	cli:invalid-backend	diagnostic 3 USAGE usage: concrete build
 cli_invalid_path	cli:invalid-path	diagnostic 1 SYNTAX syntax error: expected a canonical project-relative source path [rule ConcreteSpec.Core.SourcePath.NoSingleDot@1, path, bytes 0..1]	slice0
 cli_unknown_target	cli:unknown-target	diagnostic 4 INTERNAL compiler failure: native helper returned an unknown target: invalid-target	slice0
 cli_native_helper_failure	cli:native-helper-failure	diagnostic 2 TOOL-FAILURE incomplete (native build helper exited with status 17: native helper control)	slice0
+cli_source_before_target_llvm	cli:source-before-target-llvm	diagnostic 1 SYNTAX syntax error: unexpected token at byte 21 [rule ConcreteSpec.Core.Slice0Rules.Parsed@1, file 0, bytes 21..22]	slice0
+cli_source_before_target_lcb	cli:source-before-target-lcb	diagnostic 1 SYNTAX syntax error: unexpected token at byte 21 [rule ConcreteSpec.Core.Slice0Rules.Parsed@1, file 0, bytes 21..22]	slice0
+cli_target_failure	cli:target-failure	diagnostic 2 TOOL-FAILURE	slice0
 cli_build_input_write_failure	cli:build-input-write-failure	diagnostic 2 TOOL-FAILURE	slice0

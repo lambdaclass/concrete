@@ -395,6 +395,122 @@ theorem build_lcb_ran {target : Backend.LCB.Target} {input : Source}
   | error _ => rw [ran] at built; cases built
   | ok value => rw [ran] at built; cases built; rfl
 
+/-! ## Source refusals before the target
+
+The checked route's front end (lexer, parser, elaborator, admission) runs stages whose
+types and values do not depend on the profile. `concrete build` runs it before it asks the
+native helper for the target, so a source refusal wins over a target failure, and then
+runs the rest of the same chain at the profile that target selects. `build_eq_admit` shows
+that the two phases are exactly `build`. -/
+
+/-- The checked route's front end of the registered chain. -/
+def front {slice : Slice} {profile : Profile} (passes : Passes slice profile) (input : Source) :
+    Except Failure (Admitted (sliceLanguage slice)) := do
+  let stream ← ((registry passes).lexer.run input).mapError .lex
+  let ast ← ((registry passes).parser.run stream).mapError .parse
+  let pending ← ((registry passes).elaborator.run ast).mapError .elaborate
+  ((registry passes).admission.run pending).mapError .admission
+
+/-- The checked route of the registered chain after admission. -/
+def afterAdmission {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (admitted : Admitted (sliceLanguage slice)) : Except Failure (BackendOutput profile) := do
+  let r := registry passes
+  let mir ← (r.lowerCore.run admitted).mapError .stage
+  let mir ← (r.mirPasses.run mir).mapError .pass
+  let memory ← (r.lowerMemory.run mir).mapError .stage
+  let memory ← (r.memoryPasses.run memory).mapError .pass
+  let ssa ← (r.buildSSA.run memory).mapError .stage
+  let ssa ← (r.ssaPasses.run ssa).mapError .pass
+  let bir ← (r.buildBIR.run ssa).mapError .stage
+  let bir ← (r.birPasses.run bir).mapError .pass
+  (r.emit.run bir).mapError .stage
+
+private theorem bind_assoc' {ε α β γ : Type _} (x : Except ε α) (f : α → Except ε β)
+    (g : β → Except ε γ) : (x.bind f).bind g = x.bind fun a => (f a).bind g := by
+  cases x <;> rfl
+
+/-- The checked route is its front end followed by the rest of the chain. -/
+theorem run_checked {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (input : Source) :
+    run passes .checked input = (front passes input).bind (afterAdmission passes) := by
+  simp only [run, afterParse, front, bind_eq, bind_assoc']
+  rfl
+
+/-- The production front end is the same function at every profile. -/
+theorem front_production (profile other : Profile) :
+    front (production profile) = front (production other) := rfl
+
+/-- The production front end; by `front_production` the profile it is stated at is
+immaterial. -/
+def frontProduction (input : Source) : Except Failure (Admitted (sliceLanguage slice0)) :=
+  front (production (productionProfile .lcb .x86_64Linux)) input
+
+/-- The CLI refusal of a front-end failure does not depend on the backend. -/
+def Failure.FromFront : Failure → Prop
+  | .lex _ | .parse _ | .elaborate _ | .admission _ => True
+  | _ => False
+
+theorem front_fromFront {slice : Slice} {profile : Profile} {passes : Passes slice profile}
+    {input : Source} {failure : Failure} (failed : front passes input = .error failure) :
+    failure.FromFront := by
+  revert failed
+  unfold front
+  simp only [bind_eq]
+  cases (registry passes).lexer.run input with
+  | error _ => intro h; cases h; trivial
+  | ok stream =>
+    dsimp only [Except.mapError, Except.bind]
+    cases (registry passes).parser.run stream with
+    | error _ => intro h; cases h; trivial
+    | ok ast =>
+      dsimp only [Except.mapError, Except.bind]
+      cases (registry passes).elaborator.run ast with
+      | error _ => intro h; cases h; trivial
+      | ok pending =>
+        dsimp only [Except.mapError, Except.bind]
+        cases (registry passes).admission.run pending with
+        | error _ => intro h; cases h; trivial
+        | ok _ => intro h; cases h
+
+theorem Failure.toRefusal_fromFront {failure : Failure} (fromFront : failure.FromFront)
+    (backend other : BackendKind) : failure.toRefusal backend = failure.toRefusal other := by
+  cases failure with
+  | lex _ | parse _ => rfl
+  | elaborate refusal => cases refusal <;> rfl
+  | admission failure => cases failure <;> rfl
+  | stage _ | pass _ => cases fromFront
+
+/-- The source phase of `concrete build`: the registered front end, with its CLI refusals. -/
+def admit (input : Source) : Except Refusal (Admitted (sliceLanguage slice0)) :=
+  (frontProduction input).mapError (Failure.toRefusal .lcb)
+
+/-- The target phase of `concrete build`: the rest of the registered checked chain at the
+profile of `backend` on `target`. -/
+def finish (backend : BackendKind) (target : Backend.LCB.Target)
+    (admitted : Admitted (sliceLanguage slice0)) :
+    Except Refusal (BackendOutput (productionProfile backend target)) :=
+  (afterAdmission (production (productionProfile backend target)) admitted).mapError
+    (Failure.toRefusal backend)
+
+/-- Running the source phase, then the target phase, is exactly `build`. -/
+theorem build_eq_admit (backend : BackendKind) (target : Backend.LCB.Target) (input : Source) :
+    build backend target input = (admit input).bind (finish backend target) := by
+  unfold build admit finish frontProduction
+  rw [run_checked, front_production (productionProfile backend target)
+    (productionProfile .lcb .x86_64Linux)]
+  cases failed : front (production (productionProfile .lcb .x86_64Linux)) input with
+  | error failure =>
+    exact congrArg Except.error (Failure.toRefusal_fromFront (front_fromFront failed) _ _)
+  | ok admitted => rfl
+
+/-- The LCB output of the CLI's two phases is the output of a successful registered run,
+so `run_refines` covers it. -/
+theorem finish_lcb_ran {target : Backend.LCB.Target} {input : Source}
+    {admitted : Admitted (sliceLanguage slice0)} {output : LCBInput (productionProfile .lcb target)}
+    (source : admit input = .ok admitted) (finished : finish .lcb target admitted = .ok output) :
+    run (production (productionProfile .lcb target)) .checked input = .ok output :=
+  build_lcb_ran (by rw [build_eq_admit, source]; exact finished)
+
 /-! ## Controls -/
 
 /-- A bundle differing from production in one pass. -/

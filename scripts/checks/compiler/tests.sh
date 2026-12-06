@@ -413,15 +413,22 @@ check_cli_case() {
   case "$program" in
     cli:invalid-backend) backend=invalid ;;
     cli:invalid-path) source="./$source" ;;
-    cli:unknown-target|cli:native-helper-failure|cli:build-input-write-failure)
+    cli:unknown-target|cli:native-helper-failure|cli:build-input-write-failure|cli:source-before-target-*|cli:target-failure)
       local project="$d/project"
       local installation="$d/installation"
       local helper="$installation/scripts/checks/lib/slice0_native.sh"
+      case "$program" in
+        cli:source-before-target-*) source=tests/slice0/malformed_if.con; backend=${program##*-} ;;
+      esac
       mkdir -p "$project/tests/slice0"
       cp "$root/$source" "$project/$source"
       private_cli_installation "$installation"
       cli=(bash -c 'cd "$1" && shift && exec "$@"' _ "$project" "$installation/.lake/build/bin/concrete")
-      if [ "$program" = cli:unknown-target ]; then
+      if [ "$program" = cli:target-failure ] || [ "${program#cli:source-before-target-}" != "$program" ]; then
+        # Every helper invocation fails, the target query included. A source refusal must
+        # still win (Driver.admit runs first); with a valid source the query failure shows.
+        printf '%s\n' 'echo "target helper control" >&2' 'exit 3' >"$helper"
+      elif [ "$program" = cli:unknown-target ]; then
         printf '%s\n' '[ "$1" = target ] || exit 99' 'echo invalid-target' >"$helper"
       elif [ "$program" = cli:build-input-write-failure ]; then
         backend=llvm

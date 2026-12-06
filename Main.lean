@@ -107,20 +107,23 @@ private def build (source dir : System.FilePath) (backend : Option String) :
     Refusal.manifest
   let bytes ← toolIO "read source" (IO.FS.readBinFile path)
   let input ← liftExcept (Stages.Input.ofPath sourcePath bytes)
+  -- The registered front end runs first, so a source refusal wins over installation and
+  -- target failures; `Driver.build_eq_admit` shows the two phases are `Driver.build`.
+  let admitted ← liftExcept (Driver.admit input.stageSource)
   let executable ← toolIO "resolve compiler installation" (IO.appPath >>= IO.FS.realPath)
   let some installation := executable.parent >>= (·.parent) >>= (·.parent) >>= (·.parent)
     | throw (.internal "cannot locate the compiler installation")
   let lib := installation / "scripts/checks/lib"
   let helper := (lib / "slice0_native.sh").toString
-  -- The registered output carries the target, so both backends need it before the run.
+  -- The registered output carries the target, so both backends need it after admission.
   let host ← toolIO "detect native target" (IO.Process.run { cmd := "bash", args := #[helper, "target"] })
   let host := host.trimAscii.toString
   let some target := LCB.Target.ofName host
     | throw (.internal s!"native helper returned an unknown target: {host}")
-  -- Each backend writes the bytes of its registered output (Concrete.Driver.build).
+  -- Each backend writes the bytes of its registered output (Concrete.Driver.finish).
   let (lcb, lcbInputs) ← if backend == some "llvm" then pure ("-", #[]) else do
     let output : Interfaces.LCBInput (Driver.productionProfile .lcb target) ←
-      liftExcept (Driver.build .lcb target input.stageSource)
+      liftExcept (Driver.finish .lcb target admitted)
     let lcb ← toolIO "locate LCB"
       (IO.FS.realPath (installation / ".lake/packages/lean-compiler-backend/.lake/build/bin/lcb"))
     let assembly ← liftExcept ((EmitLCB.assemble output).mapError LCB.assembleRefusal)
@@ -129,7 +132,7 @@ private def build (source dir : System.FilePath) (backend : Option String) :
   let mut artifacts := #[]
   if backend != some "lcb" then
     let output : Interfaces.LLVMInput (Driver.productionProfile .llvm target) ←
-      liftExcept (Driver.build .llvm target input.stageSource)
+      liftExcept (Driver.finish .llvm target admitted)
     inputs := #[("component.ll", output.bytesAt .component), ("launcher.ll", output.bytesAt .launcher)]
     artifacts := #["component.o", "launcher.o", "llvm.exe", "llvm.link.sha256"]
   if !lcbInputs.isEmpty then

@@ -25,6 +25,9 @@ CLI_CASES = {
     "cli:unknown-target",
     "cli:native-helper-failure",
     "cli:build-input-write-failure",
+    "cli:source-before-target-llvm",
+    "cli:source-before-target-lcb",
+    "cli:target-failure",
 }
 SLICE_RE = re.compile(r"[a-z0-9_]+")
 RULE_RE = re.compile(r"[A-Z][a-zA-Z0-9]*(?:-[A-Z0-9]+)*@[1-9][0-9]*")

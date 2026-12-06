@@ -472,9 +472,15 @@ unregistered emitter call and a premise relating it to the run. The registered
 LLVM edge already states its refusals (`firstUnsupported`) and its trust boundary
 (`P_print` on `LLVMInput.packageBytes`) at exactly the bytes the driver writes.
 And one code path keeps one profile type and one refusal map. `BackendOutput` is
-indexed by the profile's backend, so a build of both backends runs the pipeline
-once per profile. The LCB run comes first, as LCB preparation preceded the LLVM
-inputs before the cutover. The composed theorem covers the LCB profiles. On LLVM
+indexed by the profile's backend. The checked route's front end (lexer, parser,
+elaborator, admission) does not depend on the profile:
+`Driver.front_production` shows by `rfl` that it is the same function at every
+profile. The driver runs it once, as `Driver.admit`, before it locates the
+installation or asks the native helper for the target, then runs the rest of the
+chain (`Driver.finish`) once per backend at the profile that target selects.
+`Driver.build_eq_admit` proves that the two phases are exactly `Driver.build`, and
+`Driver.finish_lcb_ran` carries a successful LCB result to the registered run. The
+LCB run comes first, as LCB preparation preceded the LLVM inputs before the cutover. The composed theorem covers the LCB profiles. On LLVM
 profiles every edge before `emit` is validated, and `emit` stays under `P_print`.
 The source-to-LLVM composition under `P_print` is not stated yet (ISS-0156).
 
@@ -551,9 +557,13 @@ Observable changes:
   executables' observations are unchanged on every fixture;
 - an LLVM-only build queries the native helper for the target, as a default build
   already did, before the publication lookup probe and before any native build;
-- when a build would fail for two reasons, the order changes: compiler
-  installation and target failures are now reported before source refusals, as the
-  profile is needed before the pipeline runs.
+- refusal order: a lexer, parser, elaborator or admission refusal still wins over
+  installation and target failures, as before the cutover (control:
+  `cli_source_before_target_*` in `tests/manifest.tsv`). A refusal from a stage after
+  admission (a resource bound, an unsupported feature, an LCB job refusal) is now
+  reported after installation and target failures: those stages are indexed by the
+  profile, which includes the target, whereas the retired scalar route ran its whole
+  pipeline before locating the installation.
 
 The planned `StateWF` is an invariant of the physical Memory step. MIR's logical view is outside its scope.
 
