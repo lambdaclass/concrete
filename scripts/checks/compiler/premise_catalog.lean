@@ -255,7 +255,7 @@ private def commonValidated : List ExternalPremise :=
   [.loader, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding]
 
 private def driverOnly : LoweringPath → List ExternalPremise
-  | .llvm => [.llvmPrinter, .llvmObject]
+  | .llvm => [.llvmPrinter, .llvmModuleWellFormed, .llvmModuleSemantics, .llvmObject]
   | .lcbVerified => [.lcbNative, .runtimeLowering, .assembler]
   | .lcbCompatibility => [.lcbCompatibility, .runtimeLowering, .assembler]
 

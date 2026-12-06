@@ -226,14 +226,56 @@ structure RegistryLLVMBuild where
   linkInputs : List ByteArray
   image : ByteArray
 
-/-- The named LLVM-path premises after `P_print` (`P_toolchain[llvm]`, `P_link_inputs`, and
-the image premises of `ImageTheorem.ImagePremises`) at the exact module bytes of the
-registered output. -/
+/-- `P_llvm_module_wf`: the two modules `concrete build` writes for a registered LLVM
+output (`LLVMInput.bytesAt`) are well formed in the native LLVM model. This is the
+antecedent under which `P_toolchain[llvm]` yields object refinement. The retired scalar
+printer contract supplied it as its output invariant; `P_print` does not establish it. -/
+def RegistryLLVMWellFormed {Env : Type} {profile : ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    {maxWork : Nat} (output : LLVMInput (RegistryLLVMProfile profile maxWork)) : Prop :=
+  n.llvmWellFormed (output.bytesAt .component, output.bytesAt .launcher)
+
+/-- `P_llvm_module_semantics`: the native LLVM model `n.llvmModule` on the exact module
+pair behaves only as `P_print`'s opaque `llvmBehaviors` interprets `output.packageBytes`
+(the same two byte arrays, `LLVMInput.packageBytes`). Every finite execution is safe, its
+events are permitted by the model, and its trace is a prefix of an interpreted behavior;
+every terminating execution is the interpreted termination with the same result and
+trace; every divergent execution has the same visible trace as an interpreted divergence;
+and a stuck execution is the interpreted `.wrong`. `P_print` speaks only of `llvmBehaviors`,
+so without this link it says nothing about `n.llvmModule`. With `P_print` and
+`ProgramSafe` of the BIR it gives maximal refinement of the BIR by `n.llvmModule` on the
+pair and the trace-prefix part of prefix safety; the BIR-side safety and permission of the
+matched prefix are not supplied here. -/
+def RegistryLLVMModuleBehaviors {Env : Type} {profile : ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    {maxWork : Nat} (output : LLVMInput (RegistryLLVMProfile profile maxWork)) : Prop :=
+  let modules := (output.bytesAt .component, output.bytesAt .launcher)
+  let m := n.llvmModule
+  let interpreted := llvmBehaviors (E := Empty) output.packageBytes
+  (∀ q, m.finite modules q → m.safe modules q ∧ (∀ e ∈ m.trace modules q, m.permitted modules e) ∧
+    ∃ behavior, interpreted behavior ∧
+      match behavior with
+      | .terminates _ trace => Contracts.TracePrefix (m.trace modules q) trace
+      | .diverges trace => ∃ i, Contracts.TracePrefix (m.trace modules q) (trace i)
+      | .wrong => True) ∧
+  (∀ q o, m.finite modules q → m.result modules q o →
+    interpreted (.terminates o (m.trace modules q))) ∧
+  (∀ run, m.diverges modules run → ∃ trace, interpreted (.diverges trace) ∧
+    Contracts.SameInfiniteTrace (fun i => m.trace modules (run i)) trace) ∧
+  (∀ q, m.stuck modules q → interpreted .wrong)
+
+/-- The named LLVM-path premises after `P_print` at the exact module bytes of the
+registered output: `P_llvm_module_wf` and `P_llvm_module_semantics`, which a native
+composition owes beyond `P_print`, then `P_toolchain[llvm]`, `P_link_inputs`, and the image
+premises of `ImageTheorem.ImagePremises`. -/
 def RegistryLLVMPremises {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
     {maxWork : Nat} (output : LLVMInput (RegistryLLVMProfile profile maxWork))
     (build : RegistryLLVMBuild) : Prop :=
   let modules := (output.bytesAt .component, output.bytesAt .launcher)
+  -- `P_llvm_module_wf` and `P_llvm_module_semantics`.
+  RegistryLLVMWellFormed n output ∧
+  RegistryLLVMModuleBehaviors n output ∧
   -- `P_toolchain[llvm]`.
   (n.llvmWellFormed modules →
     Contracts.Refines n.llvmModule n.objectOperands modules
@@ -366,6 +408,8 @@ def theorems : List Lean.Name := [
   ``Concrete.Driver.production_eq,
   ``Concrete.Driver.run_erase,
   ``Concrete.Driver.run_refines,
+  ``Concrete.Driver.build_eq_admit,
+  ``Concrete.Driver.finish_lcb_ran,
   ``Concrete.Interfaces.StageFailure.toRefusal_exitCode,
   ``Concrete.ImageTheorem.ElaborationContract.sound,
   ``Concrete.ImageTheorem.sourceTrap_coreObservation,
@@ -521,10 +565,10 @@ def Premise.line (p : Premise) : String :=
   s!"premise {p.id} [{p.trust.name}] retired-by: {p.retiredBy} :: {p.statement} ({p.location}){use.getD ""}"
 
 def imageObligation : String :=
-  "image claim open [LP0 / R-0505]: no theorem or catalog premise relates the output concrete build writes to its native image (the LCB step is the open statement Concrete.Premises.Slice0LCBImageGap; the LLVM route has no composed source theorem, and its native premises are stated at the registered output by Concrete.Premises.RegistryLLVMPremises), and no production native reference is registered"
+  "image claim open [LP0 / R-0505]: no theorem or catalog premise relates the output concrete build writes to its native image (the LCB step is the open statement Concrete.Premises.Slice0LCBImageGap; the LLVM route has no composed source theorem, and its native premises, including P_llvm_module_wf and P_llvm_module_semantics that P_print does not supply, are stated at the registered output by Concrete.Premises.RegistryLLVMPremises), and no production native reference is registered"
 
 def buildRoute : String :=
-  "build route: concrete build runs Concrete.Driver.build, the checked route of Concrete.Driver.production (equal to Concrete.Slice0EndToEnd.passes by Concrete.Driver.production_eq) at Concrete.Driver.productionProfile, and writes the bytes of its output; on LCB that output is the one slice0_source_to_lcb covers (Concrete.Driver.run_refines); on LLVM the printed modules rest on P_print"
+  "build route: concrete build runs Concrete.Driver.build (as Concrete.Driver.admit then Concrete.Driver.finish, Concrete.Driver.build_eq_admit), the checked route of Concrete.Driver.production (equal to Concrete.Slice0EndToEnd.passes by Concrete.Driver.production_eq) at Concrete.Driver.productionProfile, and writes the bytes of its output; on LCB that output is the one slice0_source_to_lcb covers (Concrete.Driver.finish_lcb_ran, Concrete.Driver.run_refines); on LLVM no theorem covers the written modules: the emitter edge is trusted under P_print at those bytes, and the source-to-LLVM composition under P_print is not stated (ISS-0156)"
 
  /-- Shared output for the runtime facts command and the build-time golden. -/
 def trustedBaseLines : List String :=

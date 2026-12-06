@@ -539,8 +539,9 @@ bytes no shipped path produces: the LLVM printer premise of the image catalog is
 `P_print`, stated at the bytes the driver writes. The native premises keep their
 identifiers and are stated at the registered output, in
 `Concrete.Premises.RegistryLCBPremises` for LCB and the new
-`Concrete.Premises.RegistryLLVMPremises` for LLVM (`P_toolchain[llvm]`,
-`P_link_inputs` and the image premises at `output.bytesAt`). Checks that ran the old
+`Concrete.Premises.RegistryLLVMPremises` for LLVM (`P_llvm_module_wf`,
+`P_llvm_module_semantics`, `P_toolchain[llvm]`, `P_link_inputs` and the image
+premises at `output.bytesAt`). Checks that ran the old
 path run the registry instead: `Driver.loadRun` and its sparse kernel evaluator
 replace `Stages.KernelEval`, and the `con:` rows of the test manifest emit the
 registered link inputs. Their unchecked-route trap expectations print the
@@ -630,7 +631,9 @@ intermediate Memory program
 | Premise | Trust class | Lean boundary | Statement | Retired by | Image-validated receipt |
 |---|---|---|---|---|---|
 | `P_print` | implementation | Concrete.Interfaces.P_print; Concrete.Premises.P_registered_print; Concrete.Premises.registered_print_iff_emit | for ProgramSafe BIR, the opaque llvmBehaviors on LLVMInput.packageBytes (both modules with profile target headers) match terminating observations and divergent traces and exclude wrong behavior | Continuing LLVM premise | not needed for the checked final-image claim |
-| `P_toolchain[llvm]` | toolchain | Concrete.Premises.RegistryLLVMPremises | compiling both LLVM inputs preserves behavior in their ordered object pair | Continuing LLVM premise | not needed for the checked final-image claim |
+| `P_llvm_module_wf` | implementation | Concrete.Premises.RegistryLLVMWellFormed | the two LLVM modules concrete build writes for a registered output (LLVMInput.bytesAt) are well formed in the native LLVM model, the antecedent of P_toolchain[llvm]; P_print does not establish it | Continuing LLVM premise | not needed for the checked final-image claim |
+| `P_llvm_module_semantics` | implementation | Concrete.Premises.RegistryLLVMModuleBehaviors | the native LLVM module model on the exact module pair behaves only as P_print's opaque llvmBehaviors interprets LLVMInput.packageBytes: finite executions are safe, permitted and prefixes of interpreted behaviors, terminations and divergences are interpreted ones, and a stuck execution is the interpreted wrong behavior | Continuing LLVM premise | not needed for the checked final-image claim |
+| `P_toolchain[llvm]` | toolchain | Concrete.Premises.RegistryLLVMPremises | given P_llvm_module_wf, compiling both LLVM inputs preserves behavior in their ordered object pair | Continuing LLVM premise | not needed for the checked final-image claim |
 | `P_lcb_native` | toolchain | Concrete.Premises.RegistryLCBPremises | LCB native lowering including MIR-to-assembly preserves behavior | LP0 / R-0505 | not needed for the checked final-image claim |
 | `P_lcb_compatibility` | toolchain | Concrete.Premises.RegistryLCBPremises | the Linux compatibility path preserves behavior | Continuing Linux compatibility premise | not needed for the checked final-image claim |
 | `P_lcb_runtime_lowering` | toolchain | Concrete.Premises.RegistryLCBPremises | lowering the LCB runtime input to assembly preserves behavior | R-0621 | not needed for the checked final-image claim |
@@ -671,9 +674,16 @@ The frozen `Interfaces.P_print` uses `LLVMInput.packageBytes` and its fixed opaq
 `llvmBehaviors` interpretation. For the registered production emitter,
 `registered_print_iff_emit` identifies the catalog's printer proposition with
 the hypothesis of `emit_sound_llvm_of_print`. `concrete build` writes exactly those
-bytes. `Concrete.Premises.RegistryLLVMPremises` states the object compilation of
-both modules, the link inputs and the image premises at them. No theorem composes
-the LLVM route from source to its output under `P_print` (ISS-0156).
+bytes. `Concrete.Premises.RegistryLLVMPremises` states, at the module pair
+`(output.bytesAt .component, output.bytesAt .launcher)`, what a native LLVM
+composition owes beyond `P_print`: `P_llvm_module_wf`
+(`RegistryLLVMWellFormed`, well-formedness of the pair in the native model, the
+antecedent of `P_toolchain[llvm]`, which the retired printer contract supplied) and
+`P_llvm_module_semantics` (`RegistryLLVMModuleBehaviors`, the link from `P_print`'s
+opaque `llvmBehaviors` on `output.packageBytes` to `n.llvmModule` on the pair),
+then the object compilation of both modules, the link inputs and the image premises
+at them. No theorem composes the LLVM route from source to its output under
+`P_print` (ISS-0156).
 LLVM remains an unproven backend.
 
 ### Composition after R-0743 steps 6 and 7
