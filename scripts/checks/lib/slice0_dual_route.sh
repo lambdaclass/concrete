@@ -163,6 +163,7 @@ import Concrete.Backend.LCBRefusal
 import Concrete.Backend.LCBWordLemmas
 import Concrete.Backend.LLVMIR
 import Concrete.Backend.Runtime
+import Concrete.BIR.Evaluate
 
 /-!
 Every route emission below comes from the registered pipeline: the checked route is
@@ -170,6 +171,14 @@ Every route emission below comes from the registered pipeline: the checked route
 `Concrete.Driver.run (production _) .unchecked`. The legacy front end (`Parse.parseForDriver`,
 `Admission.prepareParsed`, `Admission.check`) and the Core evaluator (`Core.run`) are used
 only as independent references for expected site sets and outcomes.
+
+`verify-checked` also compares the registered admission evidence (`Admitted.discharges` of
+`Driver.sourcePhase`) with the operations the independently computed `Admission.check` tokens
+discharge. `verify-observation` also runs the BIR oracle on the BIR carrier of the same
+registered run (`Driver.carriers`): well formed by `Driver.carriers_bir_wf`, evaluated by
+`BIR.Evaluate.evaluate` (sound for `Interfaces.BIR.Execution`) against the expectation, with its
+result word equal to the LCB evaluator's word. `control-bir-oracle` and
+`control-admission-evidence` are their negative controls.
 -/
 
 open Concrete Concrete.Backend
@@ -202,6 +211,16 @@ private def registeredLLVM (route : Interfaces.Route) (target : LCB.Target)
   | .unchecked =>
     (Driver.run (Driver.production (Driver.productionProfile .llvm target)) .unchecked src).mapError
       (Driver.Failure.toRefusal .llvm)
+
+private abbrev LCBCarriers (target : LCB.Target) :=
+  Driver.Carriers ConcreteSpec.StageInterface.slice0 (Driver.productionProfile .lcb target)
+
+/-- Every carrier of one registered LCB run of `route` (`Driver.carriers`). Its final output is
+the run's (`Driver.carriers_output`); on the checked route that run is `Driver.build`'s. -/
+private def registeredLCBCarriers (route : Interfaces.Route) (target : LCB.Target)
+    (src : ConcreteSpec.StageInterface.Source) : Except Refusal (LCBCarriers target) :=
+  (Driver.carriers (Driver.production (Driver.productionProfile .lcb target)) route src).mapError
+    (Driver.Failure.toRefusal .lcb)
 
 private def hasSubstr (haystack needle : String) : Bool :=
   !needle.isEmpty && (haystack.splitOn needle).length > 1
@@ -465,6 +484,78 @@ private def admissionReference (context : String) (src : ConcreteSpec.StageInter
     residual := allSites.filter (fun s => !(dischargedBindings.contains s.binding))
     tokens := admitted.tokens.length }
 
+/-- The registered admission evidence: `Admitted.discharges` from the CLI's source phase
+(`Driver.sourcePhase`, the registered front end `Driver.front`). -/
+private def registeredDischarges (src : ConcreteSpec.StageInterface.Source) :
+    Except Refusal (ConcreteSpec.StageInterface.Discharges
+      (ConcreteSpec.StageInterface.sliceLanguage ConcreteSpec.StageInterface.slice0)) :=
+  (Driver.sourcePhase src).map (·.discharges)
+
+/-- Compare registered admission evidence with the independently computed `Admission.check`
+tokens, given as the operations of the trap-table entries those tokens discharge: each
+operation is keyed once, carries exactly one overflow obligation on itself, and the keys are
+exactly those operations. `none` on a match, otherwise the reason. -/
+private def dischargesMismatch (discharges : ConcreteSpec.StageInterface.Discharges
+      (ConcreteSpec.StageInterface.sliceLanguage ConcreteSpec.StageInterface.slice0))
+    (expected : List ConcreteSpec.Core.SiteId) : Option String :=
+  let keys : List ConcreteSpec.Core.SiteId := List.map (·.1) discharges
+  if keys.eraseDups.length != keys.length then some "an operation is keyed twice"
+  else if !List.all discharges (fun (site, group) => match group with
+      | [d] => d.operation == site && d.trap == .overflow
+      | _ => false) then some "a group is not one overflow obligation on its own operation"
+  else if keys.length != expected.length || !keys.all expected.contains || !expected.all keys.contains then
+    some s!"discharged operations {keys.map (·.id)} differ from the Admission.check tokens' {expected.map (·.id)}"
+  else none
+
+/-- The BIR oracle on the BIR carrier of a registered run: the carrier is `BIR.WF`
+(`Driver.carriers_bir_wf`), its evaluation by `BIR.Evaluate.evaluate` is an execution of
+`Interfaces.BIR.Execution` (`BIR.Evaluate.evaluate_sound`) that must give the expected
+observation, and its result word (`BIR.Evaluate.resultWord`) must be `word`, LCB's evaluator's
+word on the same run's body. -/
+private def birOracle {profile : Interfaces.Profile} (relPath : String)
+    (bir : Concrete.BIR.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile)
+    (word : BitVec 32) (expectedStatus : Nat) (expectedStderr : ByteArray)
+    (trap : Option (String × Nat)) : IO UInt32 := do
+  let birGot ← match Concrete.BIR.Evaluate.evaluate bir 100000 with
+    | .ok o => pure o
+    | .error e => IO.eprintln s!"verify-observation: {relPath}: BIR evaluator refused: {repr e}"; return 1
+  match trap, birGot with
+  | none, .returned actual bytes =>
+    if actual.toNat != expectedStatus then
+      IO.eprintln s!"verify-observation: {relPath}: BIR exit status mismatch: expected {expectedStatus}, observed {actual}"
+      return 10
+    unless bytes.isEmpty do
+      IO.eprintln s!"verify-observation: {relPath}: BIR exit wrote stderr"; return 16
+  | some (expectedKind, expectedIndex), .trapped _ kind site bytes =>
+    let some slot := Concrete.BIR.Evaluate.trapSlot bir kind site
+      | IO.eprintln s!"verify-observation: {relPath}: BIR trap site names no unique trap-table entry"; return 10
+    if slot != expectedIndex then
+      IO.eprintln s!"verify-observation: {relPath}: BIR trap index mismatch: expected {expectedIndex}, observed {slot}"
+      return 11
+    if fixtureTrapKind kind != expectedKind then
+      IO.eprintln s!"verify-observation: {relPath}: BIR trap kind mismatch at index {slot}: expected {expectedKind}, observed {fixtureTrapKind kind}"
+      return 12
+    if bytes.data != expectedStderr.data then
+      IO.eprintln s!"verify-observation: {relPath}: BIR trap stderr mismatch at index {slot}"
+      return 16
+  | _, _ =>
+    IO.eprintln s!"verify-observation: {relPath}: BIR execution observed another outcome"
+    return 10
+  unless Concrete.BIR.Evaluate.resultWord bir birGot == some word do
+    IO.eprintln s!"verify-observation: {relPath}: LCB evaluator returned {word}, BIR result word is {Concrete.BIR.Evaluate.resultWord bir birGot}"
+    return 1
+  return 0
+
+/-- Replace every returned operand of a BIR program by the one-byte literal `value`. -/
+private def birReturnLiteral {profile : Interfaces.Profile} (value : UInt8)
+    (bir : Concrete.BIR.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile) :
+    Concrete.BIR.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile :=
+  { bir with functions := List.map (fun (fn, locals, graph) =>
+      (fn, locals, { graph with blocks := graph.blocks.map fun block =>
+        match block.ending with
+        | .ret (some ⟨ty, _⟩) => { block with ending := .ret (some ⟨ty, .literal ⟨[value]⟩⟩) }
+        | _ => block })) bir.functions }
+
 /-- Verify a checked publication directory against the reference admission's discharged set
 and the registered checked route (`Driver.build`) emitted independently here. -/
 private def verifyChecked (relPath srcPath pubDir targetName backend : String) : IO UInt32 := do
@@ -488,6 +579,17 @@ private def verifyChecked (relPath srcPath pubDir targetName backend : String) :
     return 1
   let some dischargedLines := dischargedEntries.mapM (·.diagnosticLine src.project)
     | IO.eprintln "verify-checked: registered unchecked baseline has an unresolvable trap site"; return 1
+
+  -- The registered admission evidence is the independently computed `Admission.check` evidence.
+  let discharges ← match registeredDischarges src with
+    | .ok d => pure d
+    | .error r => IO.eprintln s!"verify-checked: registered source phase failed: {r.render}"; return 1
+  if let some reason := dischargesMismatch discharges (dischargedEntries.map (·.origin.operation)) then
+    IO.eprintln s!"verify-checked: registered Admitted.discharges differ from Admission.check: {reason}"
+    return 1
+  unless List.length discharges == ref.tokens do
+    IO.eprintln s!"verify-checked: registered Admitted.discharges has {List.length discharges} operation(s), Admission.check issued {ref.tokens} token(s)"
+    return 1
 
   -- The registered checked route keeps exactly the residual sites.
   let checkedLCB ← match registeredLCB .checked target src with
@@ -660,9 +762,10 @@ private def verifyObservation (route relPath srcPath expectDir targetName : Stri
   let coreProg := Core.toCore core.program
   let coreGot := Core.run coreProg (coreProg.body.length + 1)
   -- Artifacts under test: the registered route's outputs.
-  let lcbOut ← match registeredLCB r target src with
-    | .ok o => pure o
+  let carriers ← match registeredLCBCarriers r target src with
+    | .ok c => pure c
     | .error e => IO.eprintln s!"verify-observation: registered {route} LCB route failed for {relPath}: {e.render}"; return 1
+  let lcbOut := carriers.output
   let llvmOut ← match registeredLLVM r target src with
     | .ok o => pure o
     | .error e => IO.eprintln s!"verify-observation: registered {route} LLVM route failed for {relPath}: {e.render}"; return 1
@@ -693,7 +796,7 @@ private def verifyObservation (route relPath srcPath expectDir targetName : Stri
     unless coreGot == .exit expectedStatus do
       IO.eprintln s!"verify-observation: {relPath}: Core outcome mismatch: expected exit {expectedStatus}, observed {repr coreGot}"
       return 10
-    return 0
+    birOracle relPath carriers.bir word expectedStatus expectedStderr none
   | "trap" =>
     if route == "checked" then
       IO.eprintln s!"verify-observation: {relPath}: trap expectation cannot succeed on checked route"
@@ -728,13 +831,84 @@ private def verifyObservation (route relPath srcPath expectDir targetName : Stri
       if line.toUTF8.data != expectedStderr.data then
         IO.eprintln s!"verify-observation: {relPath}: registered trap stderr mismatch at index {actualIndex}"
         return 16
-      return 0
+      birOracle relPath carriers.bir word expectedStatus expectedStderr (some (expectedTrapKind, expectedIndex))
     | .exit actual =>
       IO.eprintln s!"verify-observation: {relPath}: expected registered trap {expectedTrapKind} at index {expectedIndex}, observed exit {actual}"
       return 10
   | _ =>
     IO.eprintln s!"verify-observation: {relPath}: unknown expect_kind {expectKind}"
     return 2
+
+/-- Negative control of the BIR oracle: the registered carrier passes it, while another
+LCB word (only the result-word comparison fails, 1), a carrier returning another literal (10)
+and another expected trap slot (11) are refused. -/
+private def controlBIROracle (route relPath srcPath expectDir targetName : String) : IO UInt32 := do
+  let dir := System.FilePath.mk expectDir
+  let some expectKind ← readSingleLineFile "control-bir-oracle" (dir / "expect_kind") | return 2
+  let some statusStr ← readSingleLineFile "control-bir-oracle" (dir / "status") | return 2
+  let some status := statusStr.toNat? | return 2
+  let stderr ← IO.FS.readBinFile (dir / "stderr")
+  let some src ← loadSource "control-bir-oracle" relPath srcPath | return 1
+  let some target := LCB.Target.ofName targetName | return 2
+  let some r := parseRoute route | return 2
+  let .ok carriers := registeredLCBCarriers r target src
+    | IO.eprintln s!"control-bir-oracle: registered {route} run refused"; return 1
+  let some word := evalLCBWord carriers.output.body 100000
+    | IO.eprintln "control-bir-oracle: registered LCB body did not return a word"; return 1
+  let trap ← if expectKind == "trap" then do
+      let some kind ← readSingleLineFile "control-bir-oracle" (dir / "trap_kind") | return 2
+      let some indexStr ← readSingleLineFile "control-bir-oracle" (dir / "trap_index") | return 2
+      let some index := indexStr.toNat? | return 2
+      pure (some (kind, index))
+    else pure none
+  unless (← birOracle relPath carriers.bir word status stderr trap) == 0 do
+    IO.eprintln "control-bir-oracle: the registered carrier fails the oracle"; return 1
+  match trap with
+  | none =>
+    let other := (status + 1) % 256
+    unless (← birOracle relPath carriers.bir (LCBWordLemmas.exitWordBits other) status stderr none) == 1 do
+      IO.eprintln "control-bir-oracle: another LCB word was accepted"; return 1
+    unless (← birOracle relPath (birReturnLiteral (UInt8.ofNat other) carriers.bir) word status stderr none) == 10 do
+      IO.eprintln "control-bir-oracle: a carrier returning another literal was accepted"; return 1
+  | some (kind, index) =>
+    unless (← birOracle relPath carriers.bir (LCBWordLemmas.trapWordBits (index + 1)) status stderr trap) == 1 do
+      IO.eprintln "control-bir-oracle: another LCB trap word was accepted"; return 1
+    unless (← birOracle relPath carriers.bir word status stderr (some (kind, index + 1))) == 11 do
+      IO.eprintln "control-bir-oracle: another expected trap slot was accepted"; return 1
+  return 0
+
+/-- Negative control of the admission-evidence comparison: on a source whose admission
+discharges a site, the registered checked trap tables keep exactly the residual sites and the
+registered evidence matches `Admission.check`, while evidence with a dropped, renamed or
+duplicated operation is refused although the trap tables still agree. -/
+private def controlAdmissionEvidence (relPath srcPath targetName : String) : IO UInt32 := do
+  let some src ← loadSource "control-admission-evidence" relPath srcPath | return 1
+  let some target := LCB.Target.ofName targetName | return 2
+  let some ref ← admissionReference "control-admission-evidence" src | return 1
+  let .ok uncheckedOut := registeredLCB .unchecked target src | return 1
+  let expected := (uncheckedOut.sites.toList.filter
+    (fun e => ref.discharged.any (fun s => siteMatchesEntry s e))).map (·.origin.operation)
+  let .ok checkedLCB := registeredLCB .checked target src | return 1
+  let .ok checkedLLVM := registeredLLVM .checked target src | return 1
+  let tablesAgree := [checkedLCB.sites, checkedLLVM.sites].all fun sites =>
+    sites.size == ref.residual.length && ref.residual.all (fun s => sites.any (siteMatchesEntry s)) &&
+      !sites.any (fun e => ref.discharged.any (fun s => siteMatchesEntry s e))
+  unless tablesAgree do
+    IO.eprintln "control-admission-evidence: registered checked trap tables do not keep exactly the residual sites"; return 1
+  let .ok discharges := registeredDischarges src | return 1
+  let some (site, group) := List.head? discharges
+    | IO.eprintln "control-admission-evidence: admission discharged no site; the control would be vacuous"; return 1
+  if let some reason := dischargesMismatch discharges expected then
+    IO.eprintln s!"control-admission-evidence: registered evidence refused: {reason}"; return 1
+  let renamed : ConcreteSpec.Core.SiteId := ⟨(List.map (·.1.id) discharges).foldl max 0 + 1⟩
+  let perturbed := [
+    ("dropped", List.drop 1 discharges),
+    ("renamed", (renamed, group.map ({ · with operation := renamed })) :: List.drop 1 discharges),
+    ("duplicated", (site, group) :: discharges)]
+  for (name, evidence) in perturbed do
+    if (dischargesMismatch evidence expected).isNone then
+      IO.eprintln s!"control-admission-evidence: {name} evidence accepted"; return 1
+  return 0
 
 private def verifyRouteSeparation (relPath srcPath checkedDir uncheckedDir targetName : String) : IO UInt32 := do
   let rc1 ← verifyChecked relPath srcPath checkedDir targetName "both"
@@ -842,6 +1016,10 @@ def main (args : List String) : IO UInt32 := do
     siteLine relPath srcPath idxStr outPath targetName
   | ["emit-sigabrt", stderrPath, outDir] =>
     emitSigabrtControl stderrPath outDir
+  | ["control-bir-oracle", route, relPath, srcPath, expectDir, targetName] =>
+    controlBIROracle route relPath srcPath expectDir targetName
+  | ["control-admission-evidence", relPath, srcPath, targetName] =>
+    controlAdmissionEvidence relPath srcPath targetName
   | ["batch", specPath] =>
     let text ← IO.FS.readFile specPath
     for line in text.splitOn "\n" do
@@ -877,6 +1055,10 @@ def main (args : List String) : IO UInt32 := do
             siteLine relPath srcPath idxStr outPath targetName
           | ["emit-sigabrt", stderrPath, outDir] =>
             emitSigabrtControl stderrPath outDir
+          | ["control-bir-oracle", route, relPath, srcPath, expectDir, targetName] =>
+            controlBIROracle route relPath srcPath expectDir targetName
+          | ["control-admission-evidence", relPath, srcPath, targetName] =>
+            controlAdmissionEvidence relPath srcPath targetName
           | _ =>
             IO.eprintln s!"malformed ops-batch spec line: {line}"
             pure 2
@@ -888,7 +1070,7 @@ def main (args : List String) : IO UInt32 := do
     IO.FS.writeFile resultsPath results
     return if failed then 1 else 0
   | _ =>
-    IO.eprintln "usage: dual_route_emit.lean emit|emit-unchecked-after-admission|verify-checked|verify-unchecked|verify-observation|verify-separation|site-line|emit-sigabrt|batch|ops-batch ..."
+    IO.eprintln "usage: dual_route_emit.lean emit|emit-unchecked-after-admission|verify-checked|verify-unchecked|verify-observation|verify-separation|site-line|emit-sigabrt|control-bir-oracle|control-admission-evidence|batch|ops-batch ..."
     return 2
 LEAN
 }

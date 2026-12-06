@@ -1,4 +1,5 @@
 import Concrete.Memory.Evaluate
+import Concrete.Backend.LCBWordLemmas
 
 /-!
 # An executable evaluator for the Slice 0 BIR subset
@@ -410,5 +411,26 @@ theorem evaluate_sound {bir : Program slice profile} {fuel : Nat}
     (Interfaces.BIR.Execution (language := sliceLanguage slice)).observes bir o := by
   obtain ⟨q, path, result⟩ := run_sound h
   exact ⟨q, ⟨_, Interfaces.BIR.execution_initial_iff.mpr rfl, path⟩, result⟩
+
+/-! ## The result word of an observation -/
+
+/-- The trap-table slot a trapped observation of `bir` names: the one entry of that kind whose
+origin resolves to the observed site (`runtimeSite`), or nothing if none or several do. -/
+def trapSlot (bir : Program slice profile) (kind : TrapKind)
+    (site : Concrete.Contracts.DiagnosticSite) : Option Nat :=
+  match (List.range bir.sites.size).filter (fun slot =>
+      match bir.sites[slot]? with
+      | some entry => entry.kind == kind && runtimeSite bir.project entry.origin == some site
+      | none => false) with
+  | [slot] => some slot
+  | _ => none
+
+/-- The LCB return word that encodes an observation of `bir` under the registered return-word
+ABI: an exit status as `LCBWordLemmas.exitWordBits`, a trap as `trapWordBits` of its slot.
+`LCBWordLemmas.decodeReturnWord` reads either back. -/
+def resultWord (bir : Program slice profile) : Concrete.Contracts.Observation → Option (BitVec 32)
+  | .returned status _ => some (Backend.LCBWordLemmas.exitWordBits status.toNat)
+  | .trapped _ kind site _ => (trapSlot bir kind site).map Backend.LCBWordLemmas.trapWordBits
+  | _ => none
 
 end Concrete.BIR.Evaluate

@@ -5,6 +5,7 @@ import Concrete.Backend.LCBWordLemmas
 import Concrete.Backend.LLVM
 import Concrete.SSA
 import Concrete.Memory.Evaluate
+import Concrete.BIR.Evaluate
 
 /-!
 Emitter for the manifest-driven test gate (`scripts/checks/compiler/tests.sh`). PROVISIONAL.
@@ -24,6 +25,14 @@ for an exit expectation this includes the Memory carrier of that run, evaluated 
 `Concrete.Memory.Evaluate.evaluate` (sound for `Interfaces.Memory.Execution`).
 `... control-memory-oracle PATH FILE TARGET STATUS` checks that the Memory comparison rejects a
 different expectation and a carrier returning a different literal.
+
+For an exit or trap expectation the source check also runs the BIR oracle on the BIR carrier of
+the same registered run (`Driver.carriers`): the carrier is `BIR.WF` (`Driver.carriers_bir_wf`),
+its evaluation by `Concrete.BIR.Evaluate.evaluate` (sound for `Interfaces.BIR.Execution`) must
+give the expected outcome on the checked and unchecked routes, and its result word must be the
+word LCB's evaluator returns on the same run's body.
+`... control-bir-oracle PATH FILE TARGET ROUTE EXPECT...` checks that the BIR oracle rejects a
+different expectation, a carrier returning a different literal, and a different LCB word.
 
 Two controls exercise the gate itself: `... loop DIR TARGET` emits a well-formed BIR body that
 never returns (`DIR/status` is `incomplete`), and `... invalid DIR TARGET` emits a body returning a
@@ -323,6 +332,16 @@ private def registeredLLVM (route : Concrete.Interfaces.Route) (target : LCB.Tar
   (Concrete.Driver.run (Concrete.Driver.production (Concrete.Driver.productionProfile .llvm target))
     route src).mapError (Concrete.Driver.Failure.toRefusal .llvm)
 
+private abbrev LCBCarriers (target : LCB.Target) :=
+  Concrete.Driver.Carriers ConcreteSpec.StageInterface.slice0 (Concrete.Driver.productionProfile .lcb target)
+
+/-- Every carrier of the same registered LCB run: `Driver.carriers`, whose final output is the
+run's output (`Driver.carriers_output`), so its refusals are `registeredLCB`'s. -/
+private def registeredLCBCarriers (route : Concrete.Interfaces.Route) (target : LCB.Target)
+    (src : ConcreteSpec.StageInterface.Source) : Except Concrete.Refusal (LCBCarriers target) :=
+  (Concrete.Driver.carriers (Concrete.Driver.production (Concrete.Driver.productionProfile .lcb target))
+    route src).mapError (Concrete.Driver.Failure.toRefusal .lcb)
+
 private def registeredTrapKind : ConcreteSpec.Core.TrapKind → String
   | .overflow => "arithmeticOverflow"
   | k => k.name
@@ -355,13 +374,48 @@ def checkSourceRefusal (input : Concrete.Stages.Input) (target : LCB.Target)
       cause.related.map (fun (label, span) => (label.text, span.surface)) != expected.related then return 14
   return 0
 
+/-- The step bound of a BIR evaluation; a fixture needs a few steps per binding. -/
+private def birFuel : Nat := 100000
+
+/-- The BIR oracle on a registered run's BIR carrier (`Driver.carriers`). The carrier is well
+formed (`Driver.carriers_bir_wf`: every successful production run's BIR carrier is `BIR.WF`).
+Its evaluation by `BIR.Evaluate.evaluate` is an execution of `Interfaces.BIR.Execution` with that
+observation (`BIR.Evaluate.evaluate_sound`), which must be the expected one: 10 for another
+observation, 11 for another trap slot, 12 for another trap kind, 16 for other stderr bytes. Its
+result word (`BIR.Evaluate.resultWord`) must be `word`, the LCB evaluator's word on the same
+run's body (1 otherwise). -/
+def checkBIR {profile : Concrete.Interfaces.Profile} (path : String)
+    (bir : Concrete.BIR.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile)
+    (expected : Expectation) (word : BitVec 32) : IO UInt32 := do
+  let observation ← match Concrete.BIR.Evaluate.evaluate bir birFuel with
+    | .ok observation => pure observation
+    | .error refusal => IO.eprintln s!"{path}: BIR evaluator refused: {repr refusal}"; return 1
+  match expected, observation with
+  | .exit status stderr, .returned actual bytes =>
+    if status != actual.toNat then
+      IO.eprintln s!"{path}: BIR execution returned {actual}, expected {status}"; return 10
+    unless stderr.isEmpty && bytes.isEmpty do return 16
+  | .trap kind index stderr, .trapped _ actualKind site bytes =>
+    let some slot := Concrete.BIR.Evaluate.trapSlot bir actualKind site
+      | IO.eprintln s!"{path}: BIR trap site names no unique trap-table entry"; return 10
+    if slot != index then
+      IO.eprintln s!"{path}: BIR trapped at slot {slot}, expected {index}"; return 11
+    if registeredTrapKind actualKind != kind then return 12
+    unless bytes.data == stderr.data do return 16
+  | _, _ => IO.eprintln s!"{path}: BIR execution observed another outcome"; return 10
+  unless Concrete.BIR.Evaluate.resultWord bir observation == some word do
+    IO.eprintln s!"{path}: LCB's evaluator returns {word}, BIR's result word is {Concrete.BIR.Evaluate.resultWord bir observation}"
+    return 1
+  return 0
+
 /-- Check the registered outputs of one source against the expectation, then write the link
 inputs exactly as `concrete build` writes them (`Main.lean`): `component.ll` and `launcher.ll`
 from the LLVM output, `lcb_body.s` assembled from the LCB output and `lcb_rt.ssa` from its
 runtime input. -/
 def emitRegistered (path : String) (src : ConcreteSpec.StageInterface.Source) (target : LCB.Target)
-    (lcb : LCBOut target) (llvm : LLVMOut target) (dir : System.FilePath)
+    (carriers : LCBCarriers target) (llvm : LLVMOut target) (dir : System.FilePath)
     (expectation : List String) : IO UInt32 := do
+  let lcb := carriers.output
   let some expected := parseExpectation expectation | IO.eprintln "invalid source expectation"; return 2
   let lines := lcb.sites.toList.mapM (·.diagnosticLine src.project)
   unless lines.isSome && llvm.sites.toList.mapM (·.diagnosticLine src.project) == lines do
@@ -369,6 +423,9 @@ def emitRegistered (path : String) (src : ConcreteSpec.StageInterface.Source) (t
   -- LCB's own evaluator on the registered body, decoded through the registered return-word ABI.
   let .returned (.word word) := LeanCompilerBackend.Verified.Source.evaluateFunction lcb.body #[] 100000
     | IO.eprintln s!"{path}: LCB's evaluator does not return a word"; return 1
+  -- The BIR oracle on the same run's BIR carrier, before the LCB observation is compared.
+  let birStatus ← checkBIR path carriers.bir expected word
+  unless birStatus == 0 do return birStatus
   let status ← match expected, LCBWordLemmas.decodeReturnWord word with
     | .exit status stderr, .exit actual =>
       if status != actual.toNat then return 10
@@ -443,6 +500,16 @@ private def returnLiteral {profile : Concrete.Interfaces.Profile} (value : UInt8
         | .ret (some ⟨ty, _⟩) => { block with ending := .ret (some ⟨ty, .literal ⟨[value]⟩⟩) }
         | _ => block })) memory.functions }
 
+/-- Replace every returned operand of a BIR program by the one-byte literal `value`. -/
+private def birReturnLiteral {profile : Concrete.Interfaces.Profile} (value : UInt8)
+    (bir : Concrete.BIR.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile) :
+    Concrete.BIR.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile :=
+  { bir with functions := List.map (fun (fn, locals, graph) =>
+      (fn, locals, { graph with blocks := graph.blocks.map fun block =>
+        match block.ending with
+        | .ret (some ⟨ty, _⟩) => { block with ending := .ret (some ⟨ty, .literal ⟨[value]⟩⟩) }
+        | _ => block })) bir.functions }
+
 /-- The Core program of `input` through the scalar front end, an independent reference for the
 expected outcome. -/
 private def referenceCore (input : Concrete.Stages.Input) (purpose : ConcreteSpec.StageInterface.SurfacePreparation.Purpose) :
@@ -456,7 +523,7 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
   let .ok input := Concrete.Stages.Input.load path (← IO.FS.readBinFile actual)
     | IO.eprintln s!"invalid project path: {path}"; return 1
   let src := input.stageSource
-  match expectation, registeredLCB .checked target src with
+  match expectation, registeredLCBCarriers .checked target src with
   | ["pending-refusal", status, kind], .error refusal =>
     if toString refusal.exitCode == status && pendingRefusalMatches kind refusal then
       IO.println s!"pending diagnostic fields: {path} ({kind})"
@@ -490,10 +557,10 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
       | IO.eprintln s!"{path}: Core evaluator did not trap"; return 10
     unless fixtureTrapKind actualKind == kind do
       IO.eprintln s!"{path}: Core evaluator trap kind mismatch"; return 12
-    match registeredLCB .unchecked target src, registeredLLVM .unchecked target src with
-    | .ok lcb, .ok llvm => emitRegistered path src target lcb llvm dir expectation
+    match registeredLCBCarriers .unchecked target src, registeredLLVM .unchecked target src with
+    | .ok carriers, .ok llvm => emitRegistered path src target carriers llvm dir expectation
     | .error e, _ | _, .error e => IO.eprintln s!"{path}: unchecked route: {e.message}"; return 1
-  | "exit" :: _, .ok lcb =>
+  | "exit" :: _, .ok carriers =>
     let some expected := parseExpectation expectation | IO.eprintln "invalid source expectation"; return 2
     let .exit n stderr := expected | IO.eprintln "expected source exit"; return 2
     unless stderr.isEmpty do return 16
@@ -504,10 +571,10 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
       IO.eprintln s!"{path}: AST evaluator did not exit with {n}"; return 10
     let memoryStatus ← checkRegisteredMemory path (Concrete.Driver.productionProfile .lcb target) src n
     unless memoryStatus == 0 do return memoryStatus
-    unless lcb.sites.isEmpty do
+    unless carriers.output.sites.isEmpty do
       IO.eprintln s!"{path}: admitted slice-0 additions retained trap sites"; return 1
     match registeredLLVM .checked target src with
-    | .ok llvm => emitRegistered path src target lcb llvm dir expectation
+    | .ok llvm => emitRegistered path src target carriers llvm dir expectation
     | .error e => IO.eprintln s!"{path}: {e.code}: {e.message}"; return 1
   | _, .error (.backendProfile ..) => return 17
   | _, .error e =>
@@ -600,9 +667,41 @@ def main (args : List String) : IO UInt32 := do
       unless (← checkMemoryExit path (returnLiteral (UInt8.ofNat other) memory) n) == 10 do return 1
       unless (← checkMemoryExit path (returnLiteral (UInt8.ofNat other) memory) other) == 0 do return 1
       return 0
+  | "control-bir-oracle" :: path :: actual :: t :: route :: expectation =>
+    withTarget t fun target => do
+      let .ok input := Concrete.Stages.Input.load path (← IO.FS.readBinFile actual)
+        | IO.eprintln s!"invalid project path: {path}"; return 1
+      let some expected := parseExpectation expectation | return 2
+      let r : Concrete.Interfaces.Route := if route == "checked" then .checked else .unchecked
+      let .ok carriers := registeredLCBCarriers r target input.stageSource
+        | IO.eprintln s!"{path}: the registered {route} run refused"; return 1
+      let .returned (.word word) :=
+          LeanCompilerBackend.Verified.Source.evaluateFunction carriers.output.body #[] 100000
+        | IO.eprintln s!"{path}: LCB's evaluator does not return a word"; return 1
+      -- The registered carrier meets its expectation and LCB's word.
+      unless (← checkBIR path carriers.bir expected word) == 0 do return 1
+      match expected with
+      | .exit status stderr =>
+        let other := (status + 1) % 256
+        -- A different expectation is an observation mismatch (10).
+        unless (← checkBIR path carriers.bir (.exit other stderr) word) == 10 do return 1
+        -- A carrier returning a different literal misses the expectation (10), and when the
+        -- expectation follows it, only its result word differs from LCB's (1).
+        let changed := birReturnLiteral (UInt8.ofNat other) carriers.bir
+        unless (← checkBIR path changed expected word) == 10 do return 1
+        unless (← checkBIR path changed (.exit other stderr) word) == 1 do return 1
+      | .trap kind index stderr =>
+        -- Another slot (11), another kind (12) or other stderr bytes (16) is refused.
+        unless (← checkBIR path carriers.bir (.trap kind (index + 1) stderr) word) == 11 do return 1
+        unless (← checkBIR path carriers.bir (.trap "division_by_zero" index stderr) word) == 12 do return 1
+        unless (← checkBIR path carriers.bir (.trap kind index (stderr.push 10)) word) == 16 do return 1
+        -- With LCB's word for another slot, only the result-word comparison fails (1).
+        unless (← checkBIR path carriers.bir expected
+            (LCBWordLemmas.trapWordBits (index + 1))) == 1 do return 1
+      return 0
   | ["loop", dir, t] => withTarget t (emitLoop dir)
   | ["invalid", dir, t] => withTarget t (emitInvalid dir)
-  | _ => IO.eprintln "usage: slice0_bir.lean list | backend-profile | emit NAME DIR TARGET EXPECT... | source PATH FILE DIR TARGET EXPECT... | control-memory-oracle PATH FILE TARGET STATUS | (loop | invalid) DIR TARGET"; return 2
+  | _ => IO.eprintln "usage: slice0_bir.lean list | backend-profile | emit NAME DIR TARGET EXPECT... | source PATH FILE DIR TARGET EXPECT... | control-memory-oracle PATH FILE TARGET STATUS | control-bir-oracle PATH FILE TARGET ROUTE EXPECT... | (loop | invalid) DIR TARGET"; return 2
 
 -- A checked-add continuation must carry the newest write to a reused slot.
 private def overwrittenSlot : Concrete.Memory.Program :=

@@ -680,6 +680,24 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
     echo "FAIL Memory oracle control: expected status 0, got $rc"
     fail=1
   fi
+  for bir_control in "bindings checked" "bindings unchecked" "two_site_second_trap unchecked"; do
+    read -r bir_fixture bir_route <<<"$bir_control"
+    case "$bir_fixture" in
+      bindings) bir_expectation=(exit 42 -) ;;
+      *)
+        read -r -a bir_expectation <<<"$(awk -F '\t' -v id="source_$bir_fixture" '$1 == id { print $3 }' "$test_manifest")"
+        ;;
+    esac
+    rc=0
+    "${emitter[@]}" control-bir-oracle "tests/slice0/$bir_fixture.con" \
+      "$fixture_dir/slice0/$bir_fixture.con" "$target" "$bir_route" "${bir_expectation[@]}" || rc=$?
+    if [ "$rc" = 0 ]; then
+      echo "ok   BIR oracle ($bir_fixture, $bir_route): a different expectation, carrier or LCB word is a mismatch"
+    else
+      echo "FAIL BIR oracle control ($bir_fixture, $bir_route): expected status 0, got $rc"
+      fail=1
+    fi
+  done
   rc=0
   "${emitter[@]}" control-unsupported-lcb-profile || rc=$?
   if [ "$rc" = 17 ]; then

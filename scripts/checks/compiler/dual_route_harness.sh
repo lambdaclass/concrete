@@ -237,6 +237,9 @@ if [ "${CONCRETE_DUAL_ROUTE_SKIP_CONTROLS:-0}" = 0 ]; then
   cat >>"$ops_spec" <<EOF
 site-line-second0	site-line	$second_rel	$second_src	0	$work/second-site0.line	$DUAL_ROUTE_TARGET
 emit-sigabrt	emit-sigabrt	$work/expect/source_two_site_first_trap/stderr	$work/ctl/sigabrt-exe
+ctl-bir-checked-answer	control-bir-oracle	checked	$answer_rel	$answer_src	$work/expect/source_answer	$DUAL_ROUTE_TARGET
+ctl-bir-unchecked-second	control-bir-oracle	unchecked	$second_rel	$second_src	$work/expect/source_two_site_second_trap	$DUAL_ROUTE_TARGET
+ctl-admission-evidence	control-admission-evidence	$answer_rel	$answer_src	$DUAL_ROUTE_TARGET
 EOF
 fi
 
@@ -292,6 +295,21 @@ done
 if [ "${CONCRETE_DUAL_ROUTE_SKIP_CONTROLS:-0}" = 0 ]; then
   if [ "$(op_rc site-line-second0)" != 0 ] || [ "$(op_rc emit-sigabrt)" != 0 ]; then
     no "control helper ops (site-line / emit-sigabrt) failed"
+  fi
+  for bir_ctl in "ctl-bir-checked-answer|checked source_answer" "ctl-bir-unchecked-second|unchecked source_two_site_second_trap"; do
+    IFS='|' read -r op_tag bir_label <<<"$bir_ctl"
+    rc_val=$(op_rc "$op_tag")
+    if [ "$rc_val" = 0 ]; then
+      ok "BIR oracle control ($bir_label): another LCB word, carrier literal or trap slot is refused"
+    else
+      no "BIR oracle control ($bir_label): unexpected result (rc=$rc_val)"
+    fi
+  done
+  rc_val=$(op_rc ctl-admission-evidence)
+  if [ "$rc_val" = 0 ]; then
+    ok "admission-evidence control: dropped, renamed or duplicated Admitted.discharges refused while the checked trap tables agree"
+  else
+    no "admission-evidence control: unexpected result (rc=$rc_val)"
   fi
 fi
 
