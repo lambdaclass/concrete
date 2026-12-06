@@ -929,6 +929,21 @@ def main (args : List String) : IO UInt32 := do
         | IO.eprintln "the unchecked trap table does not keep both additions"; return 1
       unless uFirst.origin.operation == first && uSecond.origin.operation == second do
         IO.eprintln "the unchecked slots are not the two additions in source order"; return 1
+      -- The two identities, from the source alone: the reference elaboration's statement
+      -- positions and the identity scheme's key of each statement's binding construct.
+      let .ok ast := Concrete.Parse.parseForDriver fits
+        | IO.eprintln "the reference parser refused the fitting source"; return 1
+      let .ok reference := Concrete.Admission.prepareParsed .admission ast
+        | IO.eprintln "the reference elaboration refused the fitting source"; return 1
+      let roots := reference.located.bindings.map fun b =>
+        (⟨.binding, b.name, []⟩ : ConcreteSpec.Core.KeyConstruct)
+      let identity (position : Nat) : Option (ConcreteSpec.Core.SiteId × ConcreteSpec.Core.StableKey) :=
+        roots[position]?.map fun root =>
+          (⟨position⟩, ⟨.function ConcreteSpec.StageInterface.earlyEntry, root.key (roots.take position)⟩)
+      unless roots.length == 2 &&
+          identity 0 == some (uFirst.origin.operation, uFirst.origin.evidenceKey) &&
+          identity 1 == some (uSecond.origin.operation, uSecond.origin.evidenceKey) do
+        IO.eprintln "the additions' operations or evidence keys are not their source identities"; return 1
       unless uSecond.origin.lexical.line == 3 && uSecond.origin.lexical.col == 12 do
         IO.eprintln "the second addition's origin is not its operator at 3:12"; return 1
       -- Each mixed input keeps one discharge group; the other addition is the single residual.
