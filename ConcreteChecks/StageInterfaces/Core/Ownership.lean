@@ -1,5 +1,6 @@
 import ConcreteChecks.StageInterfaces.Frontend.Literals
 import ConcreteChecks.StageInterfaces.Memory.Fixtures
+import Concrete.Core.OwnerCorrespondence
 
 open Concrete
 open Concrete.Interfaces
@@ -105,7 +106,7 @@ private def retainedOwnerMIR (substituted : Bool) : MIR ownerFixtureLowering tes
 set_option maxRecDepth 4096 in
 private theorem retainedOwnerAccepted :
     PreservesOwnerMutability retainedOwnerCore (retainedOwnerMIR false) := by
-  refine ⟨?_, nofun⟩
+  refine preservesOwnerMutability_of_identity ?_ nofun
   intro fn locals graph member root ty localMember
   obtain ⟨fnEq, contents⟩ := Prod.mk.inj (List.mem_singleton.mp member)
   have localsEq : locals = [(storeRoot, ownerFixtureType)] := congrArg Prod.fst contents
@@ -114,14 +115,99 @@ private theorem retainedOwnerAccepted :
   rw [fnEq, rootEq]
   with_unfolding_all rfl
 
-set_option maxRecDepth 4096 in
+/-- The only binder of `retainedOwnerCore` is immutable. -/
+private theorem retainedOwnerImmutable (owner : ConcreteSpec.Var) :
+    coreOwnerMutable retainedOwnerCore owner = false := by
+  unfold coreOwnerMutable
+  cases found : AList.lookup retainedOwnerCore.machineProgram.ownership owner with
+  | none => rfl
+  | some descriptor =>
+    have member := AList.lookup_mem found
+    have table : retainedOwnerCore.machineProgram.ownership =
+        [(⟨storeRoot.id⟩, ⟨.int .u8, true, false⟩)] := by with_unfolding_all rfl
+    rw [table] at member
+    cases List.mem_singleton.mp member
+    rfl
+
+/-- No owner correspondence justifies a mutable root: every binder of the Core program is
+immutable. -/
 private theorem substitutedOwnerRefused :
     ¬ PreservesOwnerMutability retainedOwnerCore (retainedOwnerMIR true) := by
-  intro h
-  have incompatible := h.1 earlyEntry _ _ (List.mem_singleton_self _) storeRoot ownerFixtureType
-    (List.mem_singleton_self _)
-  with_unfolding_all change true = false at incompatible
-  contradiction
+  rintro ⟨owners, _, _, mutable⟩
+  have listed : (earlyEntry, [storeRoot]) ∈ (retainedOwnerMIR true).mutableLocals :=
+    List.mem_singleton_self _
+  have isMutable := (mutable earlyEntry [storeRoot] storeRoot listed (List.mem_singleton_self _)).1
+  unfold OwnerMap.rootMutable at isMutable
+  cases found : owners.ownerOf earlyEntry storeRoot with
+  | none => rw [found] at isMutable; cases isMutable
+  | some owner =>
+    rw [found, Option.any_some, retainedOwnerImmutable] at isMutable
+    cases isMutable
+
+/-! The owner correspondence is explicit, not the identity numbering. A Core function whose
+mutable binder has number 7 and a MIR program whose mutable root is `storeRoot` (number 0)
+are related by the correspondence `[((earlyEntry, storeRoot), ⟨7⟩)]`. The contract accepts the
+pair; the identity-numbered statement in force before the 2026-12-06 reseal refused it. -/
+
+private def renumberedCore : CoreInput earlyFixtureLanguage :=
+  ⟨elaborationSource.project, early, .integrated
+    { ownership := [(⟨7⟩, ⟨.int .u8, true, true⟩)]
+      declarations := []
+      body := ⟨[(earlyEntry, ⟨[(⟨7⟩, ownerFixtureType)], ownerFixtureType, ⟨0⟩, .skip⟩)]⟩
+      entry := earlyEntry
+      origins := [] }⟩
+
+/-- The identity-numbered owner statement used before the reseal. -/
+private def IdentityOwnerMutability (core : CoreInput earlyFixtureLanguage)
+    (mir : MIR ownerFixtureLowering testProfile) : Prop :=
+  let sourceMutable (fn : FnId) (root : PlaceId) : Bool :=
+    coreOwnerMutable core ⟨root.id⟩ && coreDeclaresOwner core fn ⟨root.id⟩
+  (∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
+    ∀ root ty, (root, ty) ∈ locals →
+      ((AList.lookup mir.mutableLocals fn).getD []).contains root = sourceMutable fn root) ∧
+  ∀ fn roots root, (fn, roots) ∈ mir.mutableLocals → root ∈ roots →
+    sourceMutable fn root = true ∧
+    ∃ locals graph ty, (fn, locals, graph) ∈ mir.functions ∧ (root, ty) ∈ locals
+
+set_option maxRecDepth 4096 in
+theorem renumbered_owner_accepted :
+    PreservesOwnerMutability renumberedCore (retainedOwnerMIR true) ∧
+      ¬ IdentityOwnerMutability renumberedCore (retainedOwnerMIR true) := by
+  have mutableRoot : OwnerMap.rootMutable renumberedCore [((earlyEntry, storeRoot), ⟨7⟩)]
+      earlyEntry storeRoot = true := by with_unfolding_all rfl
+  have functions : (retainedOwnerMIR true).functions =
+      [(earlyEntry, [(storeRoot, ownerFixtureType)], (retainedOwnerMIR true).functions[0].2.2)] := by
+    with_unfolding_all rfl
+  have row : (earlyEntry, [(storeRoot, ownerFixtureType)], (retainedOwnerMIR true).functions[0].2.2) ∈
+      (retainedOwnerMIR true).functions := by
+    with_unfolding_all exact List.mem_singleton_self _
+  constructor
+  · refine ⟨[((earlyEntry, storeRoot), ⟨7⟩)], ⟨?_, ?_, ?_⟩, ?_, ?_⟩
+    · intro _ _ _ _ first second
+      rw [(Prod.mk.inj (List.mem_singleton.mp first)).2, (Prod.mk.inj (List.mem_singleton.mp second)).2]
+    · intro _ _ _ _ first second
+      rw [(Prod.mk.inj (Prod.mk.inj (List.mem_singleton.mp first)).1).2,
+        (Prod.mk.inj (Prod.mk.inj (List.mem_singleton.mp second)).1).2]
+    · intro fn root owner member
+      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := Prod.mk.inj (List.mem_singleton.mp member) |>.imp Prod.mk.inj id
+      exact ⟨by with_unfolding_all rfl, _, _, ownerFixtureType, row, List.mem_singleton_self _⟩
+    · intro fn locals graph member root ty localMember
+      rw [functions] at member
+      obtain ⟨rfl, contents⟩ := Prod.mk.inj (List.mem_singleton.mp member)
+      have localsEq : locals = [(storeRoot, ownerFixtureType)] := congrArg Prod.fst contents
+      subst locals
+      obtain rfl : root = storeRoot := congrArg Prod.fst (List.mem_singleton.mp localMember)
+      rw [mutableRoot]
+      with_unfolding_all rfl
+    · intro fn roots root listed member
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (List.mem_singleton.mp listed)
+      obtain rfl := List.mem_singleton.mp member
+      exact ⟨mutableRoot, _, _, ownerFixtureType, row, List.mem_singleton_self _⟩
+  · intro identity
+    have refused := (identity.2 earlyEntry [storeRoot] storeRoot (List.mem_singleton_self _)
+      (List.mem_singleton_self _)).1
+    with_unfolding_all change false = true at refused
+    cases refused
 
 set_option maxRecDepth 4096 in
 private theorem substitutedOriginsPreserved :

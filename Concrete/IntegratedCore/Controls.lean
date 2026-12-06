@@ -1,3 +1,4 @@
+import Concrete.Core.OwnerCorrespondence
 import Concrete.Memory
 import Concrete.IntegratedCore
 import Concrete.Admission
@@ -825,7 +826,7 @@ private abbrev overflowSem := MIR.Execution (language := sliceLanguage slice0)
 
 private theorem overflowLowers : LowersUnchecked overflowCore overflowMIR := by
   have eligible := (ConcreteSpec.Admission.checkStatic_iff overflowWF).1 (by rfl)
-  refine ⟨eligible, rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, overflowConsumes, ⟨⟨?_, nofun⟩, rfl⟩, ?_⟩
+  refine ⟨eligible, rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, overflowConsumes, ⟨preservesOwnerMutability_of_identity ?_ nofun, rfl⟩, ?_⟩
   · intro fn ls graph member root ty found
     cases List.mem_singleton.mp member
     cases List.mem_singleton.mp found

@@ -1,3 +1,4 @@
+import Concrete.Core.OwnerCorrespondence
 import ConcreteChecks.StageInterfaces.SSACalls
 
 open Concrete
@@ -91,7 +92,7 @@ abbrev mirExecution := MIR.Execution (language := testLanguage)
 
 private theorem abortLowering :
     LowersCore (language := testLanguage) ⟨abortingCore, []⟩ (abortMIR .abort) := by
-  refine ⟨rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, ?_, ⟨⟨?_, nofun⟩, rfl⟩, ?_⟩
+  refine ⟨rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, ?_, ⟨preservesOwnerMutability_of_identity ?_ nofun, rfl⟩, ?_⟩
   · refine ⟨List.nodup_nil, ?_, nofun, ?_, ?_⟩
     · rintro site _ _ ⟨op, present, notAbort, _, _⟩ _
       have member : (testSite, CoreOperation.abort) = (site, op) := by

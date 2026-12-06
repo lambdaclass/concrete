@@ -2750,30 +2750,60 @@ theorem Memory.exhausted_result (memory : Memory lang profile) {q : MemoryRegist
   change Memory.hostedResult memory q = _
   simp [Memory.hostedResult, Memory.terminalObservation, h]
 
-private def bindsOwner {O : Exec.Operands} (owner : ConcreteSpec.Var) : Exec.Stmt O → Bool
+/-- `stmt` binds `owner`: a `let`, a call or primitive destination, recursively. -/
+def stmtBindsOwner {O : Exec.Operands} (owner : ConcreteSpec.Var) : Exec.Stmt O → Bool
   | .bind var .. => var == owner
   | .call dst .. | .prim dst .. => dst == some owner
   | .seq first second | .cond _ first second _ | .loop _ first _ second _ =>
-    bindsOwner owner first || bindsOwner owner second
-  | .block _ body => bindsOwner owner body
+    stmtBindsOwner owner first || stmtBindsOwner owner second
+  | .block _ body => stmtBindsOwner owner body
   | _ => false
 
-private def sourceMutable (core : CoreInput language) (fn : FnId) (root : PlaceId) : Bool :=
-  let owner : ConcreteSpec.Var := ⟨root.id⟩
-  ((AList.lookup core.machineProgram.ownership owner).any (·.mutable)) &&
-    (AList.lookup core.machineProgram.body.fns fn).any (fun function =>
-      function.params.any (fun parameter => parameter.1 == owner) || bindsOwner owner function.body)
+/-- Core function `fn` declares binder `owner`, as a parameter or a binding in its body. -/
+def coreDeclaresOwner (core : CoreInput language) (fn : FnId) (owner : ConcreteSpec.Var) : Bool :=
+  (AList.lookup core.machineProgram.body.fns fn).any fun function =>
+    function.params.any (fun parameter => parameter.1 == owner) || stmtBindsOwner owner function.body
 
-/-- Retained bindings keep their fresh Core identity as the MIR root number.
-Every mutable root must be declared locally and backed by a mutable binding
-in the corresponding Core function. Synthetic roots are immutable here. -/
-def PreservesOwnerMutability (core : CoreInput language) (mir : MIR lang profile) : Prop :=
-  (∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
-    ∀ root ty, (root, ty) ∈ locals →
-      ((AList.lookup mir.mutableLocals fn).getD []).contains root = sourceMutable core fn root) ∧
-  ∀ fn roots root, (fn, roots) ∈ mir.mutableLocals → root ∈ roots →
-    sourceMutable core fn root = true ∧
+/-- Core binder `owner` is declared mutable. -/
+def coreOwnerMutable (core : CoreInput language) (owner : ConcreteSpec.Var) : Bool :=
+  (AList.lookup core.machineProgram.ownership owner).any (·.mutable)
+
+/-- A Core-to-MIR owner correspondence: each entry names the Core binder that a MIR root of a
+function retains. Roots without an entry are synthetic. -/
+abbrev OwnerMap := List ((FnId × PlaceId) × ConcreteSpec.Var)
+
+/-- The Core binder that MIR root `root` of `fn` retains. -/
+def OwnerMap.ownerOf (owners : OwnerMap) (fn : FnId) (root : PlaceId) : Option ConcreteSpec.Var :=
+  AList.lookup owners (fn, root)
+
+/-- MIR root `root` of `fn` retains a mutable Core binder. -/
+def OwnerMap.rootMutable (core : CoreInput language) (owners : OwnerMap) (fn : FnId)
+    (root : PlaceId) : Bool :=
+  (owners.ownerOf fn root).any (coreOwnerMutable core)
+
+/-- `owners` relates declared MIR roots to binders that the same Core function declares,
+one binder per root and one root per binder in each function. -/
+def OwnerCorrespondence (core : CoreInput language) (mir : MIR lang profile)
+    (owners : OwnerMap) : Prop :=
+  (∀ fn root owner owner', ((fn, root), owner) ∈ owners → ((fn, root), owner') ∈ owners →
+    owner = owner') ∧
+  (∀ fn root root' owner, ((fn, root), owner) ∈ owners → ((fn, root'), owner) ∈ owners →
+    root = root') ∧
+  ∀ fn root owner, ((fn, root), owner) ∈ owners →
+    coreDeclaresOwner core fn owner = true ∧
     ∃ locals graph ty, (fn, locals, graph) ∈ mir.functions ∧ (root, ty) ∈ locals
+
+/-- Under a Core-to-MIR owner correspondence, a MIR root is mutable exactly when it retains a
+mutable Core binder. Every mutable root is declared locally; synthetic roots are immutable. -/
+def PreservesOwnerMutability (core : CoreInput language) (mir : MIR lang profile) : Prop :=
+  ∃ owners, OwnerCorrespondence core mir owners ∧
+    (∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
+      ∀ root ty, (root, ty) ∈ locals →
+        ((AList.lookup mir.mutableLocals fn).getD []).contains root =
+          owners.rootMutable core fn root) ∧
+    ∀ fn roots root, (fn, roots) ∈ mir.mutableLocals → root ∈ roots →
+      owners.rootMutable core fn root = true ∧
+      ∃ locals graph ty, (fn, locals, graph) ∈ mir.functions ∧ (root, ty) ∈ locals
 
 def LowersCore
     (input : Admitted language) (mir : MIR lang profile) : Prop :=
@@ -5137,6 +5167,12 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.Disjoint.eq_def
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.Disjoint.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.ResidualAddsMatch.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.coreDeclaresOwner.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.coreOwnerMutable.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.OwnerMap.ownerOf.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.OwnerMap.rootMutable.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.OwnerCorrespondence.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.PreservesOwnerMutability.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BuildsSSAWith.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BuildsSSA.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.PreservesProgram.eq_1
