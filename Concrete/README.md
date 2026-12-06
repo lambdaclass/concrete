@@ -281,14 +281,17 @@ the trap table's) against the input, the context, the registered output and its 
 `RegistryLLVMPreLinkChecks` checks an LLVM certificate's envelope, the digests of the exact
 module bytes of the registered LLVM output and of the build's two objects, its tool pins and
 link inputs; `RegistryReceiptChecks`
-composes these for LCB builds of the registered run; `RegistryRefusalChecks` validates a
+composes these for LCB builds of the registered run. Both bind the BIR carrier and output to the
+registered checked run at the profile the certificate records (`RegistryRunAt`), so a
+certificate whose target, slot bound or stack bound disagrees with the run is refused, and the
+BIR and trap-table digests are of that run's carriers; `RegistryRefusalChecks` validates a
 refusal certificate by replaying the refusal at its recorded stage and profile through the
 registered driver (`RegistryRefusalAt`: the source phase, or the stage of the target phase,
 `Driver.stagedAfterAdmission`, at exactly the recorded profile), which is `concrete build`'s
 refusal whenever that build selects the stage (`RegistryRefusalAt.build`, `.of_build`); and `DriverAttestedReplay`
 requires the published bytes to preserve the linked image's decoding, admission, readiness
 and behavior. Still open (ISS-0157): the frontend, BIR and backend correspondence evidence
-over registered values, the schema's scalar BIR digest, the
+over registered values, the
 image-validated claim over the source program and its composition into receipt validity,
 and the LLVM route's handoff. Checked final-image claims (`ImageClaim`)
 prove correctness directly for the executable, so intermediate backend contracts are

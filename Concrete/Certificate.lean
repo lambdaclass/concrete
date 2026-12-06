@@ -1,5 +1,6 @@
 import Concrete.Theorem
 import Concrete.Premises
+import Concrete.BIR.Text
 
 namespace Concrete.Certificate
 
@@ -309,7 +310,9 @@ do not depend on that run, stated at the registered route's evidence boundary: t
 handoff from the exact registered LCB output (`Premises.RegistryLCBHandoffs`), the linked
 image of that build, the receipt's own evidence graph, and the receipt's and certificate's
 envelopes against the replay context, the input and the registered output (`ReceiptEnvelope`,
-`PreLinkEnvelope`), composed as `RegistryReceiptChecks`, and refusal certificates against
+`PreLinkEnvelope`), composed as `RegistryReceiptChecks` with the carriers bound to the
+registered run at the certificate's recorded profile (`RegistryRunAt`), the LLVM certificate's
+envelope and run binding (`RegistryLLVMPreLinkChecks`), and refusal certificates against
 the registered run's refusal at the recorded stage and profile (`RegistryRefusalChecks`). What
 still needs the run's values (frontend, BIR and backend correspondence evidence and the
 image-validated claim over the source program) stays with ISS-0157. -/
@@ -419,6 +422,18 @@ def RegistryInputsMatch {profile : Interfaces.Profile} (codec : Codec) (inputs :
     i.runtimeObject = codec.hash .objectFile build.runtimeObject
   | .llvm _ => False
 
+/-- The registered run whose carriers a certificate records: the checked route of the production
+bundle, the route `concrete build` runs (`Driver.build`), run on `input` at `profile`,
+succeeded with exactly the BIR carrier `bir` and the backend output `output`. A check that
+states it at the profile its certificate records (`Premises.RegistryLCBProfile`,
+`Premises.RegistryLLVMProfile`) binds that profile's target, BIR slot bound and image stack
+bound to the run: a run the profile refuses, for instance a slot bound below the program's
+frame (`Driver.TargetStage.birSlots`), has no carriers. -/
+def RegistryRunAt (input : Stages.Input) (profile : Interfaces.Profile) (bir : RegistryBIR profile)
+    (output : Interfaces.BackendOutput profile) : Prop :=
+  ∃ c, Driver.carriers (Driver.production profile) .checked input.stageSource = .ok c ∧
+    c.bir = bir ∧ c.output = output
+
 /-- The pre-link certificate's envelope at the registered LCB run: its schema version, its build
 identity against the input and the context, its LCB lowering path for the profile's target, its
 BIR digest against the run's BIR carrier, and its LCB inputs against the run's output and the
@@ -448,15 +463,22 @@ def RegistryLLVMInputsMatch {profile : Interfaces.Profile} (codec : Codec) (inpu
 LLVM tool handoff (no registered LLVM handoff proposition exists, ISS-0157): its schema version,
 its build identity against the input and the context, the LLVM lowering path, its BIR digest
 against the run's BIR carrier, its LLVM inputs against the run's output and the build
-(`RegistryLLVMInputsMatch`), its tool pins against the context (`ToolPinsMatch`) and its
-link-input digests against the build's. -/
-def RegistryLLVMPreLinkChecks {profile : Interfaces.Profile} (codec : Codec) (ctx : ReplayContext)
-    (input : Stages.Input) (c : PreLinkCertificate) (bir : RegistryBIR profile)
-    (output : Interfaces.LLVMInput profile) (build : Premises.RegistryLLVMBuild) : Prop :=
+(`RegistryLLVMInputsMatch`), its tool pins against the context (`ToolPinsMatch`), its
+link-input digests against the build's, and the BIR carrier and output being those of the
+registered run at the LLVM profile the certificate's recorded profile selects (`RegistryRunAt`;
+`PreLinkValid`'s `BIRSlotsFit c.profile out.bir`). The module digests are of the bytes rendered
+at that profile, whose header names its target (`LLVMInput.bytesAt`). The SSA work budget is
+the caller's `maxWork`: the certificate's profile does not record it. -/
+def RegistryLLVMPreLinkChecks {maxWork : Nat} (codec : Codec) (ctx : ReplayContext)
+    (input : Stages.Input) (c : PreLinkCertificate)
+    (bir : RegistryBIR (Premises.RegistryLLVMProfile c.profile maxWork))
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile c.profile maxWork))
+    (build : Premises.RegistryLLVMBuild) : Prop :=
   c.schemaVersion = codec.version ∧ IdentityMatches codec ctx input c.identity ∧
   c.loweringPath = .llvm ∧ c.bir = codec.hash .bir (codec.bir bir) ∧
   RegistryLLVMInputsMatch codec c.inputs output build ∧
-  ToolPinsMatch codec ctx c ∧ c.orderedLinkInputs = build.linkInputs.map (codec.hash .linkInput)
+  ToolPinsMatch codec ctx c ∧ c.orderedLinkInputs = build.linkInputs.map (codec.hash .linkInput) ∧
+  RegistryRunAt input (Premises.RegistryLLVMProfile c.profile maxWork) bir output
 
 /-- The replay of a refusal at its recorded stage through the registered driver: a `shared`
 refusal is the CLI's source phase refusing (`Driver.sourcePhase`); a target-phase refusal at
@@ -551,7 +573,10 @@ def ReceiptEnvelope (codec : Codec) (ctx : ReplayContext) (exe : ByteArray) (r :
 `ReceiptChecks` (and of its `PreLinkValid`) that does not name the scalar run. The receipt
 envelope, the certificate's envelope (`PreLinkEnvelope`), its tool pins and the handoff from
 the exact registered output (`PreLinkToolsMatch`), the note over the build's linked image
-(`NoteMatches`) and the evidence graph (`ReceiptGraphChecks`). The frontend, BIR and backend
+(`NoteMatches`), the evidence graph (`ReceiptGraphChecks`), and the BIR carrier and output
+being those of the registered run at the certificate's recorded profile (`RegistryRunAt`), which
+restores `PreLinkValid`'s `BIRSlotsFit c.profile out.bir` and binds the rest of the profile to
+the run as well. The frontend, BIR and backend
 correspondence evidence, the certificate's own evidence-graph shape over those obligations
 and the image-validated replay stay with ISS-0157. -/
 def RegistryReceiptChecks {maxWork : Nat} (codec : Codec) (ctx : ReplayContext)
@@ -563,7 +588,8 @@ def RegistryReceiptChecks {maxWork : Nat} (codec : Codec) (ctx : ReplayContext)
   PreLinkEnvelope codec ctx input r.certificate bir output build ∧
   PreLinkToolsMatch codec ctx tools r.certificate output build ∧
   NoteMatches codec format r.certificate .lcb build.image exe r.note ∧
-  ReceiptGraphChecks r
+  ReceiptGraphChecks r ∧
+  RegistryRunAt input (Premises.RegistryLCBProfile r.certificate.profile maxWork) bir output
 
 example : OrderedGraph [⟨0, .frontend, .driverAttested, []⟩,
     ⟨1, .bir, .driverAttested, [0]⟩] := by
@@ -644,13 +670,34 @@ open ImageTheorem.Sanity
 
 private def testEvidence : Digest .evidence := ⟨ByteArray.empty⟩
 
+/-- The eight big-endian bytes of `n` mod 2^64. -/
+private def natBytes (n : Nat) : ByteArray :=
+  ⟨#[(n >>> 56).toUInt8, (n >>> 48).toUInt8, (n >>> 40).toUInt8, (n >>> 32).toUInt8,
+    (n >>> 24).toUInt8, (n >>> 16).toUInt8, (n >>> 8).toUInt8, n.toUInt8]⟩
+
+/-- A trap entry's kind, operation site and source span, each as `natBytes`. -/
+private def trapEntryBytes (e : Interfaces.TrapEntry) : ByteArray :=
+  natBytes e.kind.ctorIdx ++ natBytes e.origin.operation.id ++
+    natBytes e.origin.lexical.file.index ++ natBytes e.origin.lexical.startOffset ++
+    natBytes e.origin.lexical.endOffset ++ natBytes e.origin.lexical.line ++
+    natBytes e.origin.lexical.col
+
+/-- The test encoding of a trap table: its entry count, then each entry in order. The kernel
+reduces it, so controls can tell registered trap tables apart by evaluation. -/
+private def trapTableBytes (sites : Interfaces.TrapTable) : ByteArray :=
+  natBytes sites.size ++ (sites.toList.map trapEntryBytes).foldl (· ++ ·) ByteArray.empty
+
+/-- The test codec. Its encoders are content-sensitive: the trap table by `trapTableBytes`, a BIR
+carrier by its trap table's encoding followed by its canonical text (`BIR.birText`), and the LCB
+source function and job by their `Repr`. Its hash is the identity, so a digest equation is an
+equation between encodings. -/
 private def testCodec : Codec where
   version := 1
   hash _ bytes := ⟨bytes⟩
-  bir _ := ByteArray.empty
-  lcbFunction _ := ByteArray.empty
-  lcbJob _ := ByteArray.empty
-  sites _ := ByteArray.empty
+  bir b := trapTableBytes b.sites ++ (BIR.birText b).toUTF8
+  lcbFunction f := (reprStr f).toUTF8
+  lcbJob j := (reprStr j).toUTF8
+  sites := trapTableBytes
   certificate _ := ByteArray.empty
   note _ := "test note".toUTF8
   refusal _ := ByteArray.empty
@@ -896,26 +943,27 @@ private abbrev receiptOf {maxWork : Nat} (input : Stages.Input)
 
 open Interfaces in
 /-- **Positive receipt witness at the registered boundary.** For every successful registered
-run whose body the in-process assembler accepts, the receipt of its build passes the receipt
-and certificate envelopes (with the run's BIR carrier and output), tool-pin and handoff, note
-and evidence-graph checks against the replay context. -/
-private theorem registeredReceiptChecks {maxWork : Nat} (route : Route) (input : Stages.Input)
+checked run whose body the in-process assembler accepts, the receipt of its build passes the
+receipt and certificate envelopes (with the run's BIR carrier and output), tool-pin and handoff,
+note and evidence-graph checks against the replay context, and its carriers are the registered
+run's at the certificate's profile. -/
+private theorem registeredReceiptChecks {maxWork : Nat} (input : Stages.Input)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLCBProfile sampleProfile maxWork)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLCBProfile sampleProfile maxWork))
-      route input.stageSource = .ok c)
+      .checked input.stageSource = .ok c)
     {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly) :
     RegistryReceiptChecks testCodec receiptContext testTools (testNoteFormat answerImage) input
       (receiptOf input c.bir c.output assembly) c.bir c.output (registeredBuild c.output assembly)
       answerImage := by
   have output : Driver.run (Driver.production (Premises.RegistryLCBProfile sampleProfile maxWork))
-      route input.stageSource = .ok c.output := by
+      .checked input.stageSource = .ok c.output := by
     rw [← Driver.carriers_output, ran]; rfl
   have erased := Driver.run_erase (Driver.production (Premises.RegistryLCBProfile sampleProfile maxWork))
-    route input.stageSource
+    .checked input.stageSource
   rw [output, Driver.production_eq] at erased
   refine ⟨⟨rfl, rfl, rfl, rfl, rfl⟩,
     ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
-    registeredToolsMatch route erased.symm assembled, ⟨rfl, rfl⟩, ?_⟩
+    registeredToolsMatch .checked erased.symm assembled, ⟨rfl, rfl⟩, ?_, c, ran, rfl, rfl⟩
   with_unfolding_all
     refine ⟨?_, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
     · simp [OrderedGraph, receiptOf, registeredReceipt, registeredCertificate, registeredPreLink,
@@ -1081,6 +1129,113 @@ example {maxWork : Nat} (input : Stages.Input)
         | other => other }) :=
   fun h => append_byte_ne _ (congrArg Digest.bytes h.2.1.2.2.2.2.2.2.2.2.1)
 
+/-! #### Substitution between registered carriers
+
+The two controls above change a digest's bytes. These record the digest of another registered
+program's carrier instead: the registered unchecked run of the overflow program, whose trap table
+has one entry, against the registered checked run of `return 20 + 22`, whose trap table is
+empty. The test codec's encodings of a trap table and of a BIR carrier begin with the table's
+entry count (`trapTableBytes_count`), which the kernel evaluates on both runs. -/
+
+/-- The overflow program of the registered unchecked-route controls. -/
+private def overflowInput : Stages.Input :=
+  (Stages.Input.load "tests/slice0/sum.con"
+    "// overflow control\nfn main() -> u8 {\nreturn 250 + 6;\n}\n".toUTF8).toOption.get (by rfl)
+
+/-- A registered run the kernel evaluates, with the parser run from the certified sparse engine
+(`Driver.KernelEval.carriers_of_sparse`), to carriers satisfying `test`. -/
+private theorem carriers_of_eval {profile : Interfaces.Profile} {route : Interfaces.Route}
+    {input : Stages.Input} {test : Driver.Carriers ConcreteSpec.StageInterface.slice0 profile → Bool}
+    (h : (match Driver.KernelEval.carriersSparse (Driver.production profile) route input.stageSource with
+      | some (.ok c) => test c
+      | _ => false) = true) :
+    ∃ c, Driver.carriers (Driver.production profile) route input.stageSource = .ok c ∧ test c = true := by
+  revert h
+  cases sparse : Driver.KernelEval.carriersSparse (Driver.production profile) route input.stageSource with
+  | none => intro h; cases h
+  | some result =>
+    cases result with
+    | error _ => intro h; cases h
+    | ok c => intro h; exact ⟨c, Driver.KernelEval.carriers_of_sparse sparse, h⟩
+
+/-- The carriers of a successful run are determined by it. -/
+private theorem carriers_unique {profile : Interfaces.Profile} {route : Interfaces.Route}
+    {input : Stages.Input} {c c' : Driver.Carriers ConcreteSpec.StageInterface.slice0 profile}
+    (ran : Driver.carriers (Driver.production profile) route input.stageSource = .ok c)
+    (ran' : Driver.carriers (Driver.production profile) route input.stageSource = .ok c') : c = c' :=
+  Except.ok.inj (ran.symm.trans ran')
+
+/-- A trap table's encoding begins with its entry count, whatever follows it. -/
+private theorem trapTableBytes_count (sites : Interfaces.TrapTable) (rest : ByteArray) :
+    (trapTableBytes sites ++ rest).extract 0 8 = natBytes sites.size := by
+  unfold trapTableBytes
+  rw [ByteArray.append_assoc]
+  exact ByteArray.extract_append_eq_left rfl
+
+/-- Encodings of trap tables with no entry and with one entry differ, whatever follows them. -/
+private theorem trapTableBytes_ne {sites sites' : Interfaces.TrapTable} (rest rest' : ByteArray)
+    (empty : sites.size = 0) (one : sites'.size = 1) :
+    trapTableBytes sites' ++ rest' ≠ trapTableBytes sites ++ rest := by
+  intro same
+  have prefixes := congrArg (·.extract 0 8) same
+  simp only [trapTableBytes_count, empty, one] at prefixes
+  exact absurd prefixes (by decide)
+
+/-- The LCB profile of the receipt controls at the production SSA budget. -/
+private abbrev lcbSample : Interfaces.Profile :=
+  Premises.RegistryLCBProfile sampleProfile Driver.productionSSAWork
+
+/-- The registered checked run of `return 20 + 22` at that profile: an empty trap table, in its
+BIR carrier and in its output. -/
+private theorem answerLCBCarriers :
+    ∃ c, Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok c ∧
+      (c.bir.sites.size == 0 && c.output.sites.size == 0) = true :=
+  carriers_of_eval (by decide +kernel)
+
+/-- The registered unchecked run of the overflow program at that profile: one trap-table entry,
+in its BIR carrier and in its output. -/
+private theorem overflowLCBCarriers :
+    ∃ c, Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource = .ok c ∧
+      (c.bir.sites.size == 1 && c.output.sites.size == 1) = true :=
+  carriers_of_eval (by decide +kernel)
+
+/-- **BIR carrier substitution.** The receipt of the registered answer run whose certificate
+records the BIR digest of the registered overflow run's BIR carrier is refused. -/
+example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
+    (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
+    (ranOverflow : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource =
+      .ok overflow) (assembly : String) :
+    ¬ checksOf answerInput answer.bir answer.output assembly
+      (withCertificate answerInput answer.bir answer.output assembly
+        ({ · with bir := testCodec.hash .bir (testCodec.bir overflow.bir) })) := by
+  intro h
+  obtain ⟨a, ranA, sizesA⟩ := answerLCBCarriers
+  obtain ⟨o, ranO, sizesO⟩ := overflowLCBCarriers
+  cases carriers_unique ran ranA
+  cases carriers_unique ranOverflow ranO
+  simp only [Bool.and_eq_true, beq_iff_eq] at sizesA sizesO
+  exact trapTableBytes_ne _ _ sizesA.1 sizesO.1 (congrArg Digest.bytes h.2.1.2.2.2.1)
+
+/-- **Trap-table substitution.** The receipt of the registered answer run whose certificate
+records the trap-table digest of the registered overflow run's output is refused. -/
+example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
+    (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
+    (ranOverflow : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource =
+      .ok overflow) (assembly : String) :
+    ¬ checksOf answerInput answer.bir answer.output assembly
+      (withCertificate answerInput answer.bir answer.output assembly fun c => { c with inputs := match c.inputs with
+        | .lcb i => .lcb { i with siteTable := testCodec.hash .siteTable (testCodec.sites overflow.output.sites) }
+        | other => other }) := by
+  intro h
+  obtain ⟨a, ranA, sizesA⟩ := answerLCBCarriers
+  obtain ⟨o, ranO, sizesO⟩ := overflowLCBCarriers
+  cases carriers_unique ran ranA
+  cases carriers_unique ranOverflow ranO
+  simp only [Bool.and_eq_true, beq_iff_eq] at sizesA sizesO
+  have differ := trapTableBytes_ne ByteArray.empty ByteArray.empty sizesA.2 sizesO.2
+  simp only [ByteArray.append_empty] at differ
+  exact differ (congrArg Digest.bytes h.2.1.2.2.2.2.2.2.2.2.1)
+
 /-! LLVM pre-link controls: the certificate of a registered LLVM output and build passes
 `RegistryLLVMPreLinkChecks`; changing any one of its four LLVM input digests is refused. -/
 
@@ -1089,13 +1244,16 @@ linked image. -/
 private def registeredLLVMBuild : Premises.RegistryLLVMBuild :=
   ⟨⟨#[1]⟩, ⟨#[2]⟩, [⟨#[1]⟩, ⟨#[2]⟩], answerImage⟩
 
-/-- The pre-link certificate of a registered LLVM output and build: the test certificate with
-the input's identity, the module digests of the output's exact bytes (`LLVMInput.bytesAt`), the
+/-- The pre-link certificate at the native profile `native` of a registered LLVM output and
+build: the test certificate with that profile and its tools pinned under the test resolver, the
+input's identity, the module digests of the output's exact bytes (`LLVMInput.bytesAt`), the
 build's object and link-input digests. -/
-private def registeredLLVMCertificate {profile : Interfaces.Profile} (input : Stages.Input)
-    (bir : RegistryBIR profile) (output : Interfaces.LLVMInput profile)
+private def registeredLLVMCertificate (native : ImageTheorem.Profile) {profile : Interfaces.Profile}
+    (input : Stages.Input) (bir : RegistryBIR profile) (output : Interfaces.LLVMInput profile)
     (build : Premises.RegistryLLVMBuild) : PreLinkCertificate :=
   { testPreLink with
+    profile := native
+    tools := native.tools.map fun pin => ⟨pin, ⟨pin.tool.toUTF8⟩⟩
     identity := ⟨testCodec.hash .source input.source, testCodec.hash .compiler testContext.compiler,
       testCodec.hash .spec testContext.spec, input.path⟩
     bir := testCodec.hash .bir (testCodec.bir bir)
@@ -1105,73 +1263,84 @@ private def registeredLLVMCertificate {profile : Interfaces.Profile} (input : St
     orderedLinkInputs := build.linkInputs.map (testCodec.hash .linkInput) }
 
 open Interfaces in
-/-- **Positive LLVM pre-link witness at the registered boundary.** For every successful
-registered run on the LLVM profile that the native profile selects, the certificate of its BIR
-carrier, its output and the build passes the LLVM pre-link checks against the test context. -/
-private theorem registeredLLVMPreLinkChecks {maxWork : Nat} (route : Route) (input : Stages.Input)
-    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile sampleProfile maxWork)}
-    (_ran : Driver.carriers (Driver.production (Premises.RegistryLLVMProfile sampleProfile maxWork))
-      route input.stageSource = .ok c) :
-    RegistryLLVMPreLinkChecks testCodec testContext input
-      (registeredLLVMCertificate input c.bir c.output registeredLLVMBuild) c.bir c.output
+/-- **Positive LLVM pre-link witness at the registered boundary.** For every native profile and
+every successful registered checked run on the LLVM profile it selects, the certificate at that
+profile of the run's BIR carrier, its output and the build passes the LLVM pre-link checks
+against the test context. -/
+private theorem registeredLLVMPreLinkChecks (native : ImageTheorem.Profile) {maxWork : Nat} (input : Stages.Input)
+    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile native maxWork)}
+    (ran : Driver.carriers (Driver.production (Premises.RegistryLLVMProfile native maxWork))
+      .checked input.stageSource = .ok c) :
+    RegistryLLVMPreLinkChecks (maxWork := maxWork) testCodec testContext input
+      (registeredLLVMCertificate native input c.bir c.output registeredLLVMBuild) c.bir c.output
       registeredLLVMBuild := by
-  refine ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, ⟨rfl, ?_⟩, rfl⟩
-  intro pin member
-  obtain ⟨invocation, _, rfl⟩ := List.mem_map.mp member
-  exact ⟨invocation.tool.toUTF8, rfl, rfl⟩
+  refine ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, ⟨?_, ?_⟩, rfl, c, ran, rfl, rfl⟩
+  · change List.map _ (List.map _ native.tools) = native.tools
+    rw [List.map_map]
+    exact List.map_id _
+  · intro pin member
+    obtain ⟨invocation, _, rfl⟩ := List.mem_map.mp member
+    exact ⟨invocation.tool.toUTF8, rfl, rfl⟩
 
 /-- The LLVM pre-link check of the registered certificate with its LLVM inputs changed by `f`. -/
-private abbrev llvmChecksWith {profile : Interfaces.Profile} (input : Stages.Input)
-    (bir : RegistryBIR profile) (output : Interfaces.LLVMInput profile)
+private abbrev llvmChecksWith (native : ImageTheorem.Profile) {maxWork : Nat} (input : Stages.Input)
+    (bir : RegistryBIR (Premises.RegistryLLVMProfile native maxWork))
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native maxWork))
     (f : LLVMInputs → LLVMInputs) : Prop :=
-  RegistryLLVMPreLinkChecks testCodec testContext input
-    { registeredLLVMCertificate input bir output registeredLLVMBuild with
-      inputs := match (registeredLLVMCertificate input bir output registeredLLVMBuild).inputs with
+  RegistryLLVMPreLinkChecks (maxWork := maxWork) testCodec testContext input
+    { registeredLLVMCertificate native input bir output registeredLLVMBuild with
+      inputs := match (registeredLLVMCertificate native input bir output registeredLLVMBuild).inputs with
         | .llvm i => .llvm (f i)
         | other => other }
     bir output registeredLLVMBuild
 
 /-- An LLVM certificate whose BIR digest is not that of the run's BIR carrier is refused. -/
-example {profile : Interfaces.Profile} (input : Stages.Input) (bir : RegistryBIR profile)
-    (output : Interfaces.LLVMInput profile) :
-    ¬ RegistryLLVMPreLinkChecks testCodec testContext input
-      { registeredLLVMCertificate input bir output registeredLLVMBuild with
+example (native : ImageTheorem.Profile) {maxWork : Nat} (input : Stages.Input)
+    (bir : RegistryBIR (Premises.RegistryLLVMProfile native maxWork))
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native maxWork)) :
+    ¬ RegistryLLVMPreLinkChecks (maxWork := maxWork) testCodec testContext input
+      { registeredLLVMCertificate native input bir output registeredLLVMBuild with
         bir := ⟨testCodec.bir bir ++ ⟨#[0]⟩⟩ } bir output registeredLLVMBuild :=
   fun h => append_byte_ne _ (congrArg Digest.bytes h.2.2.2.1)
 
 /-- A component-module digest of other bytes than the output's component module is refused. -/
-example {profile : Interfaces.Profile} (input : Stages.Input) (bir : RegistryBIR profile)
-    (output : Interfaces.LLVMInput profile) :
-    ¬ llvmChecksWith input bir output
+example (native : ImageTheorem.Profile) {maxWork : Nat} (input : Stages.Input)
+    (bir : RegistryBIR (Premises.RegistryLLVMProfile native maxWork))
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native maxWork)) :
+    ¬ llvmChecksWith native input bir output
       ({ · with componentModule := ⟨output.bytesAt .component ++ ⟨#[0]⟩⟩ }) :=
   fun h => append_byte_ne _ (congrArg Digest.bytes h.2.2.2.2.1.1)
 
 /-- A launcher-module digest of other bytes than the output's launcher module is refused. -/
-example {profile : Interfaces.Profile} (input : Stages.Input) (bir : RegistryBIR profile)
-    (output : Interfaces.LLVMInput profile) :
-    ¬ llvmChecksWith input bir output
+example (native : ImageTheorem.Profile) {maxWork : Nat} (input : Stages.Input)
+    (bir : RegistryBIR (Premises.RegistryLLVMProfile native maxWork))
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native maxWork)) :
+    ¬ llvmChecksWith native input bir output
       ({ · with launcherModule := ⟨output.bytesAt .launcher ++ ⟨#[0]⟩⟩ }) :=
   fun h => append_byte_ne _ (congrArg Digest.bytes h.2.2.2.2.1.2.1)
 
 /-- A component-object digest of other bytes than the build's component object is refused. -/
-example {profile : Interfaces.Profile} (input : Stages.Input) (bir : RegistryBIR profile)
-    (output : Interfaces.LLVMInput profile) :
-    ¬ llvmChecksWith input bir output
+example (native : ImageTheorem.Profile) {maxWork : Nat} (input : Stages.Input)
+    (bir : RegistryBIR (Premises.RegistryLLVMProfile native maxWork))
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native maxWork)) :
+    ¬ llvmChecksWith native input bir output
       ({ · with componentObject := ⟨registeredLLVMBuild.componentObject ++ ⟨#[0]⟩⟩ }) :=
   fun h => append_byte_ne _ (congrArg Digest.bytes h.2.2.2.2.1.2.2.1)
 
 /-- A launcher-object digest of other bytes than the build's launcher object is refused. -/
-example {profile : Interfaces.Profile} (input : Stages.Input) (bir : RegistryBIR profile)
-    (output : Interfaces.LLVMInput profile) :
-    ¬ llvmChecksWith input bir output
+example (native : ImageTheorem.Profile) {maxWork : Nat} (input : Stages.Input)
+    (bir : RegistryBIR (Premises.RegistryLLVMProfile native maxWork))
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native maxWork)) :
+    ¬ llvmChecksWith native input bir output
       ({ · with launcherObject := ⟨registeredLLVMBuild.launcherObject ++ ⟨#[0]⟩⟩ }) :=
   fun h => append_byte_ne _ (congrArg Digest.bytes h.2.2.2.2.1.2.2.2)
 
 /-- Swapping the two module digests is refused whenever the output's two modules differ. -/
-example {profile : Interfaces.Profile} (input : Stages.Input) (bir : RegistryBIR profile)
-    (output : Interfaces.LLVMInput profile)
+example (native : ImageTheorem.Profile) {maxWork : Nat} (input : Stages.Input)
+    (bir : RegistryBIR (Premises.RegistryLLVMProfile native maxWork))
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native maxWork))
     (differ : output.bytesAt .component ≠ output.bytesAt .launcher) :
-    ¬ llvmChecksWith input bir output
+    ¬ llvmChecksWith native input bir output
       (fun i => { i with componentModule := i.launcherModule, launcherModule := i.componentModule }) :=
   fun h => differ (congrArg Digest.bytes h.2.2.2.2.1.1).symm
 
@@ -1347,6 +1516,217 @@ example : ¬ RegistryRefusalChecks testCodec testContext answerInput
   rw [staged] at staged'; cases staged'
   have same := rendered'.symm.trans rendered
   exact absurd same (by decide)
+
+/-! #### Profile binding of pre-link certificates
+
+A pre-link check states the carriers at the profile its certificate records and requires them to
+be the registered run's there (`RegistryRunAt`), so the recorded target, BIR slot bound and stack
+bound cannot disagree with the run. The witnesses are the LLVM invocations of `return 20 + 22`
+at the production profile, at a slot bound of one and at a slot bound of zero (which the
+registered target phase refuses, `answerNoSlot`). Each control changes only the certificate's
+recorded profile. -/
+
+/-- A target phase that refuses at `profile` leaves the checked route there without carriers. -/
+private theorem no_carriers_of_refusal {profile : Interfaces.Profile} {input : Stages.Input}
+    {admitted : ConcreteSpec.StageInterface.Admitted
+      (ConcreteSpec.StageInterface.sliceLanguage ConcreteSpec.StageInterface.slice0)}
+    {stage : Driver.TargetStage} {failure : Driver.Failure}
+    (source : Driver.sourcePhase input.stageSource = .ok admitted)
+    (staged : Driver.stagedAfterAdmission (Driver.production profile) admitted = .error (stage, failure))
+    (c : Driver.Carriers ConcreteSpec.StageInterface.slice0 profile) :
+    Driver.carriers (Driver.production profile) .checked input.stageSource ≠ .ok c := by
+  intro ran
+  have front : Driver.front (Driver.production profile) input.stageSource = .ok admitted := by
+    unfold Driver.sourcePhase Driver.frontProduction at source
+    rw [Driver.front_production profile (Driver.productionProfile .lcb .x86_64Linux)]
+    revert source
+    cases Driver.front (Driver.production (Driver.productionProfile .lcb .x86_64Linux)) input.stageSource with
+    | error _ => intro source; cases source
+    | ok _ => intro source; cases source; rfl
+  rw [Driver.carriers_checked, front] at ran
+  have after : (Driver.afterAdmissionCarriers (Driver.production profile) admitted).map
+      Driver.Carriers.output = .ok c.output := by
+    change Driver.afterAdmissionCarriers _ admitted = .ok c at ran
+    rw [ran]; rfl
+  rw [Driver.afterAdmissionCarriers_output, ← Driver.stagedAfterAdmission_mapError, staged] at after
+  cases after
+
+/-- The native profile that selects the LLVM production profile at the production SSA budget,
+with the test tools. -/
+private abbrev nativeProduction : Profile :=
+  ⟨.x86_64Linux, Driver.productionBIRSlots, Driver.productionImageStackBytes, sampleProfile.tools⟩
+
+/-- That profile with a BIR frame-slot bound of zero. -/
+private abbrev nativeNoSlot : Profile := { nativeProduction with maxBIRSlots := 0 }
+
+/-- That profile with a BIR frame-slot bound of one. -/
+private abbrev nativeOneSlot : Profile := { nativeProduction with maxBIRSlots := 1 }
+
+/-- That profile targeting aarch64 macOS. -/
+private abbrev nativeMacos : Profile := { nativeProduction with target := .aarch64Macos }
+
+example : Premises.RegistryLLVMProfile nativeProduction Driver.productionSSAWork = llvmProduction := rfl
+example : Premises.RegistryLLVMProfile nativeNoSlot Driver.productionSSAWork = llvmNoSlot := rfl
+example : Premises.RegistryLLVMProfile nativeOneSlot Driver.productionSSAWork = llvmOneSlot := rfl
+
+/-- The registered checked LLVM run of `return 20 + 22` at the production profile: an empty
+trap table. -/
+private theorem answerLLVMCarriers :
+    ∃ c, Driver.carriers (Driver.production llvmProduction) .checked answerInput.stageSource = .ok c ∧
+      (c.bir.sites.size == 0) = true :=
+  carriers_of_eval (by decide +kernel)
+
+/-- The registered unchecked LLVM run of the overflow program there: one trap-table entry. -/
+private theorem overflowLLVMCarriers :
+    ∃ c, Driver.carriers (Driver.production llvmProduction) .unchecked overflowInput.stageSource = .ok c ∧
+      (c.bir.sites.size == 1) = true :=
+  carriers_of_eval (by decide +kernel)
+
+/-- The registered checked LLVM run of `return 20 + 22` at the one-slot profile succeeds. -/
+private theorem answerOneSlotCarriers :
+    ∃ c, Driver.carriers (Driver.production llvmOneSlot) .checked answerInput.stageSource = .ok c ∧
+      true = true :=
+  carriers_of_eval (test := fun _ => true) (by decide +kernel)
+
+/-- The certificate of the registered answer run at the production profile passes. -/
+example : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction,
+    RegistryLLVMPreLinkChecks (maxWork := Driver.productionSSAWork) testCodec testContext
+    answerInput (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild)
+    c.bir c.output registeredLLVMBuild :=
+  let ⟨c, ran, _⟩ := answerLLVMCarriers
+  ⟨c, registeredLLVMPreLinkChecks nativeProduction answerInput ran⟩
+
+/-- **BIR carrier substitution (LLVM).** The certificate of the registered answer run that records
+the BIR digest of the registered overflow run's BIR carrier is refused. -/
+example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction}
+    (ran : Driver.carriers (Driver.production llvmProduction) .checked answerInput.stageSource = .ok answer)
+    (ranOverflow : Driver.carriers (Driver.production llvmProduction) .unchecked overflowInput.stageSource =
+      .ok overflow) :
+    ¬ RegistryLLVMPreLinkChecks (maxWork := Driver.productionSSAWork) testCodec testContext answerInput
+      { registeredLLVMCertificate nativeProduction answerInput answer.bir answer.output registeredLLVMBuild with
+        bir := testCodec.hash .bir (testCodec.bir overflow.bir) }
+      answer.bir answer.output registeredLLVMBuild := by
+  intro h
+  obtain ⟨a, ranA, sizeA⟩ := answerLLVMCarriers
+  obtain ⟨o, ranO, sizeO⟩ := overflowLLVMCarriers
+  cases carriers_unique ran ranA
+  cases carriers_unique ranOverflow ranO
+  simp only [beq_iff_eq] at sizeA sizeO
+  exact trapTableBytes_ne _ _ sizeA sizeO (congrArg Digest.bytes h.2.2.2.1)
+
+/-- The LLVM module header for a target, as `LLVMInput.bytesAt` renders it. -/
+private def llvmHeader (target : Backend.LCB.Target) : String :=
+  let profile : Interfaces.Profile := ⟨.llvm, target, 0, 0, 0⟩
+  s!"target datalayout = \"{profile.llvmDataLayout}\"\ntarget triple = \"{profile.llvmTriple}\"\n"
+
+/-- The module bytes at a profile are its target's header followed by the rendered module. -/
+private theorem bytesAt_header {profile : Interfaces.Profile} (output : Interfaces.LLVMInput profile)
+    (role : Interfaces.LLVMRole) :
+    output.bytesAt role = (llvmHeader profile.backendTarget ++
+      Backend.LLVM.render (output.moduleAt role).items).toUTF8 := rfl
+
+/-- Byte strings that begin with two strings and agree agree on any common prefix of both. -/
+private theorem toUTF8_prefix {s t rest rest' : String} {k : Nat}
+    (same : (s ++ rest).toUTF8 = (t ++ rest').toUTF8) (hs : k ≤ s.toUTF8.size) (ht : k ≤ t.toUTF8.size) :
+    s.toUTF8.extract 0 k = t.toUTF8.extract 0 k := by
+  have prefixes := congrArg (·.extract 0 k) same
+  simp only [String.toUTF8_eq_toByteArray, String.toByteArray_append, ByteArray.extract_append] at prefixes
+  simp only [String.toUTF8_eq_toByteArray] at hs ht ⊢
+  simpa only [Nat.sub_eq_zero_of_le hs, Nat.sub_eq_zero_of_le ht, Nat.zero_sub, ByteArray.extract_same,
+    ByteArray.append_empty] using prefixes
+
+/-- Module bytes rendered for x86-64 Linux are never module bytes rendered for aarch64 macOS:
+their data layouts differ in the object format (`e-m:e` against `e-m:o`). -/
+private theorem bytesAt_x86_ne_macos {p q : Interfaces.Profile} (x86 : p.backendTarget = .x86_64Linux)
+    (macos : q.backendTarget = .aarch64Macos) (output : Interfaces.LLVMInput p)
+    (output' : Interfaces.LLVMInput q) (role role' : Interfaces.LLVMRole) :
+    output.bytesAt role ≠ output'.bytesAt role' := by
+  intro same
+  rw [bytesAt_header, bytesAt_header, x86, macos] at same
+  have prefixes := toUTF8_prefix (k := 26) same (by decide +kernel) (by decide +kernel)
+  exact absurd prefixes (by decide +kernel)
+
+/-- Profile only, the target alone: the certificate of a registered LLVM run at the production
+profile with only its recorded target changed to aarch64 macOS is refused, at every SSA budget,
+for every BIR carrier and output at the profile it then selects: its module digests are of bytes
+rendered for x86-64 Linux. -/
+example {maxWork : Nat} (input : Stages.Input)
+    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile nativeProduction maxWork)}
+    (_ran : Driver.carriers (Driver.production (Premises.RegistryLLVMProfile nativeProduction maxWork))
+      .checked input.stageSource = .ok c)
+    (bir : RegistryBIR (Premises.RegistryLLVMProfile nativeMacos maxWork))
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile nativeMacos maxWork)) :
+    ¬ RegistryLLVMPreLinkChecks (maxWork := maxWork) testCodec testContext input
+      { registeredLLVMCertificate nativeProduction input c.bir c.output registeredLLVMBuild with
+        profile := nativeMacos } bir output registeredLLVMBuild :=
+  fun h => bytesAt_x86_ne_macos rfl rfl c.output output .component .component
+    (congrArg Digest.bytes h.2.2.2.2.1.1)
+
+/-- Profile only, the slot bound alone: the certificate of the registered answer run at the
+production profile with only its recorded slot bound changed to zero is refused for every BIR
+carrier and output, because the registered run at the zero-slot profile refuses. -/
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction}
+    (_ran : Driver.carriers (Driver.production llvmProduction) .checked answerInput.stageSource = .ok c)
+    (bir : RegistryBIR llvmNoSlot) (output : Interfaces.LLVMInput llvmNoSlot) :
+    ¬ RegistryLLVMPreLinkChecks (maxWork := Driver.productionSSAWork) testCodec testContext answerInput
+      { registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild with
+        profile := nativeNoSlot } bir output registeredLLVMBuild := by
+  intro h
+  obtain ⟨run, ran, _⟩ := h.2.2.2.2.2.2.2
+  obtain ⟨_, _, source, staged, _⟩ := answerNoSlot
+  exact no_carriers_of_refusal source staged run ran
+
+/-- The certificate of the registered one-slot answer run at the one-slot profile passes. -/
+example : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmOneSlot,
+    RegistryLLVMPreLinkChecks (maxWork := Driver.productionSSAWork) testCodec testContext
+    answerInput (registeredLLVMCertificate nativeOneSlot answerInput c.bir c.output registeredLLVMBuild)
+    c.bir c.output registeredLLVMBuild :=
+  let ⟨c, ran, _⟩ := answerOneSlotCarriers
+  ⟨c, registeredLLVMPreLinkChecks nativeOneSlot answerInput ran⟩
+
+/-- **The one-slot output with a zero-slot certificate.** The certificate of the registered
+answer run at the one-slot profile, with its recorded profile the zero-slot profile that the
+registered driver refuses, is refused for every BIR carrier and output. -/
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmOneSlot}
+    (_ran : Driver.carriers (Driver.production llvmOneSlot) .checked answerInput.stageSource = .ok c)
+    (bir : RegistryBIR llvmNoSlot) (output : Interfaces.LLVMInput llvmNoSlot) :
+    ¬ RegistryLLVMPreLinkChecks (maxWork := Driver.productionSSAWork) testCodec testContext answerInput
+      { registeredLLVMCertificate nativeOneSlot answerInput c.bir c.output registeredLLVMBuild with
+        profile := nativeNoSlot } bir output registeredLLVMBuild := by
+  intro h
+  obtain ⟨run, ran, _⟩ := h.2.2.2.2.2.2.2
+  obtain ⟨_, _, source, staged, _⟩ := answerNoSlot
+  exact no_carriers_of_refusal source staged run ran
+
+/-- The zero-slot LCB profile of the receipt controls. -/
+private abbrev sampleNoSlot : Profile := { sampleProfile with maxBIRSlots := 0 }
+
+/-- At the zero-slot LCB profile of the receipt controls the registered target phase refuses
+`return 20 + 22` at BIR construction. -/
+private theorem answerSampleNoSlot :
+    ∃ admitted failure, Driver.sourcePhase answerInput.stageSource = .ok admitted ∧
+      Driver.stagedAfterAdmission
+        (Driver.production (Premises.RegistryLCBProfile sampleNoSlot Driver.productionSSAWork)) admitted =
+          .error (.birSlots, failure) ∧
+      failure.toRefusal .lcb = .backendResource "LCB" "BIR slots" 1 0 :=
+  Driver.KernelEval.target_refusal_of_sparse (by decide +kernel)
+
+/-- Profile only, the slot bound alone (LCB): the receipt of a registered answer run whose
+certificate records only a zero slot bound is refused for every BIR carrier and output at the
+profile it then selects, because the registered run there refuses. -/
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
+    (_ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok c)
+    (assembly : String)
+    (bir : RegistryBIR (Premises.RegistryLCBProfile sampleNoSlot Driver.productionSSAWork))
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleNoSlot Driver.productionSSAWork)) :
+    ¬ RegistryReceiptChecks (maxWork := Driver.productionSSAWork) testCodec receiptContext testTools
+      (testNoteFormat answerImage) answerInput
+      (withCertificate answerInput c.bir c.output assembly ({ · with profile := sampleNoSlot }))
+      bir output (registeredBuild c.output assembly) answerImage := by
+  intro h
+  obtain ⟨run, ran, _⟩ := h.2.2.2.2.2
+  obtain ⟨_, _, source, staged, _⟩ := answerSampleNoSlot
+  exact no_carriers_of_refusal source staged run ran
 
 open Interfaces in
 /-- The registered build's linked image is the image the replay controls start from. -/
