@@ -600,6 +600,97 @@ theorem carriers_bir_wf {profile : Profile} {route : Route} {input : Source}
     exact tail (stage_output (IntegratedCore.lowerUnchecked_validated (production profile) rfl)
       coreWF.2 lowerUnchecked) ran
 
+/-- The unchecked route's typed Core: lexer, parser, elaborator, eligibility and typing, the
+input of the registered unchecked Core-to-MIR stage (`lowerUnchecked`). -/
+def uncheckedCore {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (input : Source) : Except Failure (CoreInput (sliceLanguage slice)) := do
+  let stream ← ((registry passes).lexer.run input).mapError .lex
+  let ast ← ((registry passes).parser.run stream).mapError .parse
+  let pending ← ((registry passes).elaborator.run ast).mapError .elaborate
+  let prepared ← ((registry passes).eligibility.run pending).mapError .stage
+  ((registry passes).typing.run prepared).mapError .stage
+
+/-- **The MIR carrier of a successful unchecked production run is the registered unchecked
+lowering of the route's typed Core**, and satisfies that stage's success contract
+(`LowersUnchecked`), at every profile. -/
+theorem carriers_unchecked_mir {profile : Profile} {input : Source} {c : Carriers slice0 profile}
+    (ran : carriers (production profile) .unchecked input = .ok c) :
+    ∃ core, uncheckedCore (production profile) input = .ok core ∧
+      (registry (production profile)).lowerUnchecked.run core = .ok c.mir ∧
+      (registry (production profile)).lowerUnchecked.success core c.mir := by
+  have output : run (production profile) .unchecked input = .ok c.output := by
+    rw [← carriers_output, ran]; rfl
+  have erased := run_erase (production profile) .unchecked input
+  rw [output, production_eq] at erased
+  have entry : (registry (production profile)).lexer.inputInvariant input := by
+    have ready := Slice0EndToEnd.ready erased.symm
+    rw [production_eq]
+    exact ready
+  simp only [carriers, bind_eq] at ran
+  obtain ⟨stream, lexed, ran⟩ := mapError_bind_ok ran
+  obtain ⟨ast, parsed, ran⟩ := mapError_bind_ok ran
+  obtain ⟨pending, elaborated, ran⟩ := mapError_bind_ok ran
+  obtain ⟨prepared, eligible, ran⟩ := mapError_bind_ok ran
+  obtain ⟨core, typed, ran⟩ := mapError_bind_ok ran
+  obtain ⟨lowered, lowerUnchecked, ran⟩ := mapError_bind_ok ran
+  obtain ⟨mir, mirPasses, ran⟩ := mapError_bind_ok ran
+  obtain ⟨memory, _, ran⟩ := mapError_bind_ok ran
+  obtain ⟨memory', _, ran⟩ := mapError_bind_ok ran
+  obtain ⟨ssa, _, ran⟩ := mapError_bind_ok ran
+  obtain ⟨ssa', _, ran⟩ := mapError_bind_ok ran
+  obtain ⟨bir, _, ran⟩ := mapError_bind_ok ran
+  obtain ⟨bir', _, ran⟩ := mapError_bind_ok ran
+  obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
+  cases ran
+  have streamWF := stage_output (Frontend.Validate.lexer_validated _ rfl) entry lexed
+  have astWF := stage_output (Frontend.Validate.parser_validated (production profile)) streamWF parsed
+  have pendingWF := stage_output (Frontend.Validate.elaborator_validated _ rfl) astWF elaborated
+  have preparedWF := stage_output (eligibilityEntry_validated (sliceLanguage slice0) slice0)
+    pendingWF eligible
+  have coreWF := stage_output (IntegratedCore.typingEntry_validated (sliceLanguage slice0) slice0)
+    preparedWF typed
+  refine ⟨core, ?_, lowerUnchecked,
+    ((IntegratedCore.lowerUnchecked_validated (production profile) rfl).1 core lowered coreWF.2
+      lowerUnchecked).2⟩
+  simp only [uncheckedCore, bind_eq, lexed, Except.mapError, Except.bind, parsed, elaborated,
+    eligible, typed]
+
+/-- `uncheckedCore` with the parser run taken from the sparse engine; `none` if the engine
+stops. -/
+def KernelEval.uncheckedCoreSparse {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (input : Source) : Option (Except Failure (CoreInput (sliceLanguage slice))) :=
+  match (registry passes).lexer.run input with
+  | .error refusal => some (.error (.lex refusal))
+  | .ok stream => (Parse.KernelEval.runEarlySparse stream.parserView).2.map fun
+    | .error refusal => .error (.parse refusal)
+    | .ok ast => do
+      let pending ← ((registry passes).elaborator.run ast).mapError .elaborate
+      let prepared ← ((registry passes).eligibility.run pending).mapError .stage
+      ((registry passes).typing.run prepared).mapError .stage
+
+theorem KernelEval.uncheckedCore_of_sparse {slice : Slice} {profile : Profile}
+    {passes : Passes slice profile} {input : Source}
+    {result : Except Failure (CoreInput (sliceLanguage slice))}
+    (h : uncheckedCoreSparse passes input = some result) : uncheckedCore passes input = result := by
+  unfold uncheckedCoreSparse at h
+  unfold uncheckedCore
+  cases lexed : (registry passes).lexer.run input with
+  | error refusal => rw [lexed] at h; cases h; rfl
+  | ok stream =>
+    rw [lexed] at h
+    dsimp only at h
+    cases parsed : (Parse.KernelEval.runEarlySparse stream.parserView).2 with
+    | none => rw [parsed] at h; cases h
+    | some res =>
+      rw [parsed] at h
+      have entry := Parse.KernelEval.parserEntry_run_of_sparse (slice := slice) parsed
+      change (((registry passes).parser.run stream).mapError Failure.parse >>= _) = _
+      change (parserEntry (sliceParser slice) (sliceParser_nonExhausted slice)).run stream = res at entry
+      change ((parserEntry (sliceParser slice) (sliceParser_nonExhausted slice)).run stream).mapError
+        Failure.parse >>= _ = _
+      rw [entry]
+      cases res <;> cases h <;> rfl
+
 /-- The checked route's carriers are its front end followed by `afterAdmissionCarriers`. -/
 theorem carriers_checked {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (input : Source) :
