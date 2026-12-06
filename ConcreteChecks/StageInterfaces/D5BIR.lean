@@ -156,18 +156,6 @@ private def finalMutableLocal (p : Profile) : SSA lowering p :=
 private def finalZeroSlotLoop (p : Profile) : SSA lowering p :=
   ssa p ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .jump ⟨⟨0⟩, []⟩, []⟩]⟩
 
-private def firstLiteral (graph : Option (MemoryGraph lowering)) : Option (List UInt8) := do
-  let graph ← graph
-  let block ← graph.blocks[0]?
-  let .ret (some ⟨_, .literal lit⟩) := block.ending | none
-  return lit.encoding
-
-private def trapTag (idx : Nat) (graph : Option (MemoryGraph lowering)) : Option (TrapKind × SiteId) := do
-  let graph ← graph
-  let block ← graph.blocks[idx]?
-  let .trap kind origin := block.ending | none
-  return (kind, origin.operation)
-
 -- A successful build cannot substitute a different return literal: the SSA entry
 -- returns 42 at once, so the BIR returning 43 fails `BIR.PreservesProgram`.
 example :
@@ -229,20 +217,54 @@ example :
   have ids := congrArg Origin.operation wrong
   cases ids
 
--- An empty trap table leaves the entry's trap terminator dangling: `TrapsMatch` has no site.
+-- An empty trap table leaves slot 0 of the entry's trap terminator dangling, which
+-- `TrapSlotsWF` refuses.
 example :
     let p := profile .lcb 3
     let output := birAdd p 20 22 #[]
-    ¬ (buildMutant (p := p) fun _ => .ok output).Validated := by
-  intro p output valid
+    ¬ output.TrapSlotsWF ∧ ¬ (buildMutant (p := p) fun _ => .ok output).Validated := by
+  intro p output
+  have dangling : ¬ output.TrapSlotsWF := by
+    intro slots
+    obtain ⟨entry, site⟩ := slots _ (List.mem_singleton_self _) _
+      (List.mem_cons_of_mem _ List.mem_cons_self) ⟨0⟩ rfl
+    have empty : (none : Option TrapEntry) = some entry := site
+    cases empty
+  refine ⟨dangling, fun valid => dangling ?_⟩
+  let input := ssaAdd p 20 22
+  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
+  exact (valid.1 input output wf rfl).2.1.2.1
+
+-- A well-formed one-slot table whose entry names another origin: every issued slot resolves,
+-- so `TrapSlotsWF` holds, and `TrapsMatch` refuses the origin.
+example :
+    let p := profile .lcb 3
+    let output := birAdd p 20 22 #[⟨.overflow, orig1⟩]
+    output.TrapSlotsWF ∧ ¬ (buildMutant (p := p) fun _ => .ok output).Validated := by
+  intro p output
+  refine ⟨?_, fun valid => ?_⟩
+  · intro fn member block included slot ending
+    cases List.mem_singleton.mp member
+    rcases List.mem_cons.mp included with rfl | included
+    · cases ending
+    rcases List.mem_cons.mp included with rfl | included
+    · cases ending
+      exact ⟨_, rfl⟩
+    rcases List.mem_cons.mp included with rfl | included
+    · cases ending
+    rcases List.mem_cons.mp included with rfl | included
+    · cases ending
+    · cases included
   let input := ssaAdd p 20 22
   have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
   have built := (valid.1 input output wf rfl).2.1
-  obtain ⟨entry, site, _, _⟩ := trapsMatch_site (slot := ⟨0⟩) built.2.2.1
+  obtain ⟨entry, site, _, origins⟩ := trapsMatch_site (slot := ⟨0⟩) built.2.2.1
     (List.mem_singleton_self _) (List.mem_cons_of_mem _ List.mem_cons_self) rfl rfl
     (by decide) rfl rfl
-  have empty : (none : Option TrapEntry) = some entry := by with_unfolding_all exact site
-  cases empty
+  have other : some orig1 = some entry.origin := by
+    with_unfolding_all exact congrArg (Option.map (·.origin)) site
+  have ids := congrArg Origin.operation ((Option.some.inj other).trans origins)
+  cases ids
 
 example :
     let p := profile .lcb 0

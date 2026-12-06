@@ -650,9 +650,19 @@ every relaxed static clause and is refused only by `BIR.PreservesProgram`. -/
 example (project : Project) :
     let ssa := returnSSA project
     let bir := birReturn project true
-    (bir.project = ssa.project ∧ BIR.EntryMatches (language := testLanguage) ssa bir) ∧
+    (bir.project = ssa.project ∧ bir.TrapSlotsWF ∧ bir.TrapsMatch ssa ∧
+      PreservesOrigins ssa.origins bir.origins ∧ bir.frameSlots ≤ testProfile.maxBIRSlots ∧
+      BIR.EntryMatches (language := testLanguage) ssa bir) ∧
     ¬ BuildsBIR (language := testLanguage) ssa bir := by
-  refine ⟨⟨rfl, rfl, rfl⟩, ?_⟩
+  refine ⟨⟨rfl, ?_, ?_, ⟨nofun, nofun⟩, (by decide : 0 ≤ 3), rfl, rfl⟩, ?_⟩
+  · intro fn member block included index trap
+    cases List.mem_singleton.mp member
+    cases List.mem_singleton.mp included
+    cases trap
+  · intro fn member block included kind origin trap
+    cases List.mem_singleton.mp member
+    cases List.mem_singleton.mp included
+    cases trap
   intro built
   have sourceResult : (SSA.Execution (language := testLanguage)).result (returnSSA project)
       storeInitial (.returned 0 ByteArray.empty) := by with_unfolding_all rfl
