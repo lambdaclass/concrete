@@ -2078,7 +2078,7 @@ private theorem lowerWith_handoffWF {slice : Slice} {profile : Profile}
   obtain ⟨formed, params, bound⟩ := lowerProgram_promotion p hdeclsOk checked hbind hspec.localsNodup hmir
   exact ⟨view, mat, formed, params, bound,
     Concrete.Memory.promotionView_promotionPlacesWF mir view.1 mat formed,
-    fun _ _ _ table virtual => Concrete.Memory.slice_promotionView_virtual_copy mir table virtual⟩
+    Concrete.Memory.slice_promotionView_virtual_copy mir⟩
 
 private theorem lowerWith_preservesOwnerMutability {slice : Slice} {profile : Profile}
     {core : CoreInput (sliceLanguage slice)} {v : AdmissionView}

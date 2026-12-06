@@ -4581,8 +4581,9 @@ theorem lowerMemory_handoff {slice : Slice} {profile : Profile}
     ⟨lowerMemory_instructionsFormed hWF hWF.promotionWF.1 ok,
      lowerMemory_virtualParamsWF hWF hWF.promotionWF.2.1 ok,
      lowerMemory_definitelyBound hWF hWF.promotionWF.2.2.1 ok, lowerMemory_promotionPlacesWF hWF ok,
-     fun _ _ _ table virtual =>
-       slice_promotionSound_virtual_copy (lowerMemory_lowersMemory hWF ok).2.2.2.2.2.1 table virtual⟩
+     (virtualRootsCopy_iff_mem (lowerMemory_lowersMemory hWF ok).2.2.2.2.2.2.2.2.1).mpr
+       fun _ _ _ table virtual =>
+         slice_promotionSound_virtual_copy (lowerMemory_lowersMemory hWF ok).2.2.2.2.2.1 table virtual⟩
   unfold lowerMemory at ok
   cases hFast : lowerGraph (language := sliceLanguage slice) mir with
   | ok mFast =>
