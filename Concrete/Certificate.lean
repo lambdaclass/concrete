@@ -302,9 +302,10 @@ do not depend on that run, stated at the registered route's evidence boundary: t
 handoff from the exact registered LCB output (`Premises.RegistryLCBHandoffs`), the linked
 image of that build, the receipt's own evidence graph, and the receipt's and certificate's
 envelopes against the replay context, the input and the registered output (`ReceiptEnvelope`,
-`PreLinkEnvelope`), composed as `RegistryReceiptChecks`. What still needs the run's
-values (frontend, BIR and backend correspondence evidence, refusal replay, and the
-image-validated claim over the source program) stays with ISS-0157. -/
+`PreLinkEnvelope`), composed as `RegistryReceiptChecks`, and refusal certificates against
+the registered build's refusal (`RegistryRefusalChecks`). What still needs the run's values
+(frontend, BIR and backend correspondence evidence, the refusal certificate's scalar stage
+field, and the image-validated claim over the source program) stays with ISS-0157. -/
 
 /-- Pre-link tool validation on the registered LCB route: the certificate's pins resolve in
 the replay context to the digests it records, its link-input digests are the build's, and
@@ -418,6 +419,30 @@ def PreLinkEnvelope {profile : Interfaces.Profile} (codec : Codec) (ctx : Replay
     (build : Premises.RegistryLCBBuild) : Prop :=
   c.schemaVersion = codec.version ∧ IdentityMatches codec ctx input c.identity ∧
   c.loweringPath = lcbPath c.profile.target ∧ RegistryInputsMatch codec c.inputs output build
+
+/-- Refusal-certificate validation at the registered boundary: the schema version is the
+codec's, the identity is the input's and the context's, the graph is ordered, every node is a
+refusal node, and one kernel-checked node replays that `concrete build`'s registered checked
+run (`Driver.build`) of the input at the production profile of `backend` on `target` refuses
+with exactly the certificate's refusal. The certificate's `stage` field indexes the retired
+scalar stages and is not read (ISS-0157). -/
+def RegistryRefusalChecks (codec : Codec) (ctx : ReplayContext) (input : Stages.Input)
+    (backend : Interfaces.BackendKind) (target : Backend.LCB.Target) (c : RefusalCertificate) : Prop :=
+  c.schemaVersion = codec.version ∧ IdentityMatches codec ctx input c.identity ∧
+  OrderedGraph c.evidenceGraph ∧
+  Replays codec c.evidenceGraph .refusal
+    (match Driver.build backend target input.stageSource with
+     | .error r => r = c.refusal
+     | .ok _ => False) ∧
+  ∀ node ∈ c.evidenceGraph, node.obligation = .refusal
+
+/-- A refusal certificate with an empty evidence graph replays no refusal. -/
+example (codec : Codec) (ctx : ReplayContext) (input : Stages.Input)
+    (backend : Interfaces.BackendKind) (target : Backend.LCB.Target) (c : RefusalCertificate)
+    (empty : c.evidenceGraph = []) : ¬ RegistryRefusalChecks codec ctx input backend target c := by
+  rintro ⟨_, _, _, ⟨_, ⟨node, member, _, _⟩, _⟩, _⟩
+  rw [empty] at member
+  exact List.not_mem_nil member
 
 /-- The receipt envelope against the replay context: the schema version is the codec's, the
 executable digest is the published executable's, the pre-link certificate digest is that of
@@ -910,6 +935,57 @@ example {maxWork : Nat} (input : Stages.Input)
   have one : (⟨#[0]⟩ : ByteArray).size = 1 := rfl
   rw [ByteArray.size_append, one] at size
   omega
+
+/-- The refusal certificate of a registered build of `input` refusing with `refusal`. -/
+private def refusalCertificate (input : Stages.Input) (refusal : Refusal) : RefusalCertificate :=
+  ⟨testCodec.version, ⟨testCodec.hash .source input.source, testCodec.hash .compiler testContext.compiler,
+    testCodec.hash .spec testContext.spec, input.path⟩, .shared, refusal,
+    [⟨0, .refusal, .kernelChecked testEvidence, []⟩]⟩
+
+private theorem singleRefusalOrdered :
+    OrderedGraph [(⟨0, .refusal, .kernelChecked testEvidence, []⟩ : EvidenceNode)] := by
+  refine ⟨by decide, by decide, ?_⟩
+  intro node member
+  rcases List.mem_singleton.mp member with rfl
+  exact ⟨List.nodup_nil, fun _ h => by cases h⟩
+
+/-- **Positive refusal witness at the registered boundary.** Whenever `concrete build`'s
+registered run refuses an input, the certificate of that refusal passes the registered refusal
+checks against the replay context. -/
+private theorem registeredRefusalChecks (input : Stages.Input) (backend : Interfaces.BackendKind)
+    (target : Backend.LCB.Target) {refusal : Refusal}
+    (refused : Driver.build backend target input.stageSource = .error refusal) :
+    RegistryRefusalChecks testCodec testContext input backend target (refusalCertificate input refusal) := by
+  refine ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, singleRefusalOrdered,
+    ⟨testEvidence, ⟨_, List.Mem.head _, rfl, rfl⟩, ⟨?_, trivial⟩⟩, ?_⟩
+  · rw [refused]; rfl
+  · intro node member
+    rcases List.mem_singleton.mp member with rfl
+    rfl
+
+/-- A refusal certificate naming another refusal than the build's is refused. -/
+example (input : Stages.Input) (backend : Interfaces.BackendKind) (target : Backend.LCB.Target)
+    {refusal other : Refusal} (refused : Driver.build backend target input.stageSource = .error refusal)
+    (differs : other ≠ refusal) :
+    ¬ RegistryRefusalChecks testCodec testContext input backend target (refusalCertificate input other) := by
+  rintro ⟨_, _, _, ⟨_, _, ⟨same, _⟩⟩, _⟩
+  rw [refused] at same
+  exact differs same.symm
+
+/-- Another refusal-certificate schema version is refused. -/
+example (input : Stages.Input) (backend : Interfaces.BackendKind) (target : Backend.LCB.Target)
+    (refusal : Refusal) :
+    ¬ RegistryRefusalChecks testCodec testContext input backend target
+      { refusalCertificate input refusal with schemaVersion := testCodec.version + 1 } :=
+  fun h => Nat.succ_ne_self _ h.1
+
+/-- A refusal certificate naming another compiler digest than the context's is refused. -/
+example (input : Stages.Input) (backend : Interfaces.BackendKind) (target : Backend.LCB.Target)
+    (refusal : Refusal) :
+    ¬ RegistryRefusalChecks testCodec testContext input backend target
+      { refusalCertificate input refusal with
+        identity := { (refusalCertificate input refusal).identity with compiler := ⟨"other compiler".toUTF8⟩ } } :=
+  fun h => (by decide : "other compiler".toUTF8 ≠ "test compiler".toUTF8) (congrArg Digest.bytes h.2.1.2.2.1)
 
 open Interfaces in
 /-- The registered build's linked image is the image the replay controls start from. -/

@@ -278,10 +278,11 @@ the receipt's evidence graph, including the exact final-image dependencies;
 replay commands and execution trust against the replay context; `PreLinkEnvelope` checks the
 certificate's schema version, build identity, lowering path and LCB input digests against
 the input, the context, the registered output and its build; and `RegistryReceiptChecks`
-composes these for LCB builds of the registered run; and `DriverAttestedReplay`
+composes these for LCB builds of the registered run; `RegistryRefusalChecks` validates a
+refusal certificate against `concrete build`'s registered refusal of the input; and `DriverAttestedReplay`
 requires the published bytes to preserve the linked image's decoding, admission, readiness
 and behavior. Still open (ISS-0157): the frontend, BIR and backend correspondence evidence
-over registered values, the schema's scalar BIR digests, refusal replay, the
+over registered values, the schema's scalar BIR digests, the refusal certificate's scalar stage field, the
 image-validated claim over the source program and its composition into receipt validity,
 and the LLVM route's handoff. Checked final-image claims (`ImageClaim`)
 prove correctness directly for the executable, so intermediate backend contracts are

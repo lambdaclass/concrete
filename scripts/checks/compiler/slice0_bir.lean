@@ -34,7 +34,16 @@ word LCB's evaluator returns on the same run's body.
 `... control-bir-oracle PATH FILE TARGET ROUTE EXPECT...` checks that the BIR oracle rejects a
 different expectation, a carrier returning a different literal, and a different LCB word.
 `... control-comment-offsets TARGET` checks that a comment moving the trap origin leaves the
-registered unchecked run's link inputs, runtime input and BIR observation unchanged.
+registered unchecked run's link inputs and runtime input unchanged, and that each run's BIR
+carrier gives exactly the specified overflow observation and the slot-0 trap word.
+`... control-mixed-residual TARGET` checks mixed discharged and residual sites at the
+registered after-admission chain: the undischarged addition keeps its origin at residual slot 0
+in the BIR carrier and both trap tables, and traps there.
+`... control-pinned-bir TARGET` pins the exact registered BIR of the checked answer and the
+unchecked overflow program (`birShape`).
+
+A source fixture also writes its run's BIR carrier (`birText`), LCB source function, LCB jobs
+and rendered LCB body, which `slice0_repro.sh` compares across two independent builds.
 
 Two controls exercise the gate itself: `... loop DIR TARGET` emits a well-formed BIR body that
 never returns (`DIR/status` is `incomplete`), and `... invalid DIR TARGET` emits a body returning a
