@@ -35,7 +35,8 @@
 # (Concrete/Driver/Registry.lean): checked = `Driver.build` (what the CLI runs),
 # unchecked = `Driver.run (production _) .unchecked`.
 #
-# Run inside `nix develop` from the repository root (with LEAN_NUM_THREADS=2).
+# Run inside `nix develop` from the repository root (with LEAN_NUM_THREADS=2). CI runs it from
+# scripts/checks/compiler/tests.sh (job "Tests", every native leg), its only gate entry point.
 set -euo pipefail
 # shellcheck source=scripts/checks/lib/gate_env.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/gate_env.sh" || exit 2
@@ -116,10 +117,19 @@ dual_route_bounded 1800 lake build Concrete concrete lean-compiler-backend/lcb \
   exit 1
 }
 
-if ! dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake lean scripts/checks/compiler/runtime_premises.lean \
-    >"$DUAL_ROUTE_RUNTIME_PREMISES" || [ ! -s "$DUAL_ROUTE_RUNTIME_PREMISES" ]; then
-  cat "$DUAL_ROUTE_RUNTIME_PREMISES" >&2
-  echo "dual_route_harness: failed to capture a non-empty expected runtime receipt" >&2
+# The catalog projection writes the expected receipt to its own output file, so Lake's or Lean's
+# stdout never becomes receipt bytes.
+receipt_lean=scripts/checks/compiler/runtime_premises.lean
+rm -f -- "$DUAL_ROUTE_RUNTIME_PREMISES"
+if ! dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake lean "$receipt_lean" -- --run "$receipt_lean" \
+    "$DUAL_ROUTE_RUNTIME_PREMISES" >"$work/runtime-premises.log" 2>&1; then
+  cat "$work/runtime-premises.log" >&2
+  echo "dual_route_harness: writing the expected runtime receipt failed" >&2
+  exit 1
+fi
+if [ ! -s "$DUAL_ROUTE_RUNTIME_PREMISES" ]; then
+  cat "$work/runtime-premises.log" >&2
+  echo "dual_route_harness: the expected runtime receipt is missing or empty" >&2
   exit 1
 fi
 
@@ -134,12 +144,15 @@ checked	$second_rel	$second_src	$work/stage/second-checked	$DUAL_ROUTE_TARGET	bo
 unchecked	$first_rel	$first_src	$work/stage/first-unchecked	$DUAL_ROUTE_TARGET	both	0
 unchecked	$second_rel	$second_src	$work/stage/second-unchecked	$DUAL_ROUTE_TARGET	both	0
 EOF
-if dual_route_emit_batch "$batch_spec" >"$work/emit-batch.stdout" 2>"$work/emit-batch.stderr" &&
-    [ "$(grep -c '^CORE-CHECK: ' "$work/emit-batch.stderr")" = 2 ]; then
+emit_batch_rc=0
+dual_route_emit_batch "$batch_spec" >"$work/emit-batch.stdout" 2>"$work/emit-batch.stderr" || emit_batch_rc=$?
+emit_batch_refusals=$(grep -c '^CORE-CHECK: ' "$work/emit-batch.stderr" || true)
+if [ "$emit_batch_rc" = 0 ] && [ "$emit_batch_refusals" = 2 ]; then
   ok "emit batch: checked answer, checked two-site CORE-CHECK refusals, and unchecked dual-route inputs"
 else
-  cat "$work/emit-batch.stdout" "$work/emit-batch.stderr" >&2
-  no "emit batch failed or did not produce both CORE-CHECK refusals"
+  dual_route_show "emit batch stdout" "$work/emit-batch.stdout"
+  dual_route_show "emit batch stderr" "$work/emit-batch.stderr"
+  no "emit batch: status $emit_batch_rc (expected 0), $emit_batch_refusals CORE-CHECK refusal(s) (expected 2)"
   echo "dual_route_harness: PASS=$pass FAIL=$fail"
   exit 1
 fi
@@ -192,10 +205,30 @@ if (cd -- "$answer_root" &&
     dual_route_bounded "$DUAL_ROUTE_NATIVE_SECS" \
       "$DUAL_ROUTE_CLI" build "$answer_rel" -o "$cli_answer") \
     >"$work/cli/answer.stdout" 2>"$work/cli/answer.stderr"; then
-  if has_match -Fx 'language-rules version 0.1' <"$work/cli/answer.stdout" &&
-      [ ! -s "$work/cli/answer.stderr" ] &&
-      dual_route_check_inventory "$cli_answer" both &&
-      dual_route_verify_build "$cli_answer" both "$work/cli/answer.verify.log"; then
+  # Each condition is checked and reported on its own, with the captured evidence, so a failing
+  # log names its cause. The streams are exact: the CLI forwards the native helper's output.
+  cli_answer_ok=1
+  if ! has_match -Fx 'language-rules version 0.1' <"$work/cli/answer.stdout"; then
+    dual_route_show "CLI checked answer stdout" "$work/cli/answer.stdout"
+    no "CLI checked answer: stdout lacks the line 'language-rules version 0.1'"
+    cli_answer_ok=0
+  fi
+  if [ -s "$work/cli/answer.stderr" ]; then
+    dual_route_show "CLI checked answer stderr" "$work/cli/answer.stderr"
+    no "CLI checked answer: concrete build exited 0 but wrote to stderr"
+    cli_answer_ok=0
+  fi
+  if ! dual_route_check_inventory "$cli_answer" both 2>"$work/cli/answer.inventory.log"; then
+    dual_route_show "CLI checked answer inventory check" "$work/cli/answer.inventory.log"
+    no "CLI checked answer: published inventory or runtime receipt check failed"
+    cli_answer_ok=0
+  fi
+  if ! dual_route_verify_build "$cli_answer" both "$work/cli/answer.verify.log"; then
+    dual_route_show "CLI checked answer pinned replay" "$work/cli/answer.verify.log"
+    no "CLI checked answer: pinned replay verification failed"
+    cli_answer_ok=0
+  fi
+  if [ "$cli_answer_ok" = 1 ]; then
     for backend in llvm lcb; do
       dual_route_observe "$cli_answer/$backend.exe" "$work/cli/answer-$backend"
       if dual_route_judge "$work/expect/source_answer" "$work/cli/answer-$backend"; then
@@ -204,12 +237,10 @@ if (cd -- "$answer_root" &&
         no "CLI checked answer [$backend]: got $(format_term "$work/cli/answer-$backend"), expected $(format_expect "$work/expect/source_answer")"
       fi
     done
-  else
-    cat "$work/cli/answer.verify.log" >&2 || true
-    no "CLI checked answer: version, inventory, or pinned replay failed"
   fi
 else
-  cat "$work/cli/answer.stderr" >&2
+  dual_route_show "CLI checked answer stdout" "$work/cli/answer.stdout"
+  dual_route_show "CLI checked answer stderr" "$work/cli/answer.stderr"
   no "CLI checked answer: concrete build failed"
 fi
 
@@ -260,9 +291,12 @@ op_rc() {
   printf '%s\n' "$val"
 }
 
-if [ "$(op_rc sep-answer)" = 0 ] && [ "$(op_rc chk-answer)" = 0 ]; then
+sep_answer_rc=$(op_rc sep-answer)
+chk_answer_rc=$(op_rc chk-answer)
+if [ "$sep_answer_rc" = 0 ] && [ "$chk_answer_rc" = 0 ]; then
   ok "CLI checked publication: admitted discharge verified on all four published inputs (no unchecked lowering) and separated from unchecked route"
 else
+  echo "dual_route_harness: CLI publication separation rc=$sep_answer_rc, checked stage discharge rc=$chk_answer_rc" >&2
   no "CLI checked publication or stage discharge verification failed"
 fi
 
@@ -293,9 +327,10 @@ for obs_spec in \
 done
 
 if [ "${CONCRETE_DUAL_ROUTE_SKIP_CONTROLS:-0}" = 0 ]; then
-  if [ "$(op_rc site-line-second0)" != 0 ] || [ "$(op_rc emit-sigabrt)" != 0 ]; then
-    no "control helper ops (site-line / emit-sigabrt) failed"
-  fi
+  for op_tag in site-line-second0 emit-sigabrt; do
+    rc_val=$(op_rc "$op_tag")
+    [ "$rc_val" = 0 ] || no "control helper op $op_tag failed (rc=$rc_val)"
+  done
   for bir_ctl in "ctl-bir-checked-answer|checked source_answer" "ctl-bir-unchecked-second|unchecked source_two_site_second_trap"; do
     IFS='|' read -r op_tag bir_label <<<"$bir_ctl"
     rc_val=$(op_rc "$op_tag")
@@ -334,8 +369,12 @@ check_cli_checked_refusal() {
       [ ! -e "$out_dir" ] && [ ! -L "$out_dir" ]; then
     ok "CLI checked $label: refused with CORE-CHECK (exit 1, no output)"
   else
+    dual_route_show "CLI checked $label stdout" "$work/cli/$label.stdout"
+    dual_route_show "CLI checked $label stderr" "$work/cli/$label.stderr"
+    if [ -e "$out_dir" ] || [ -L "$out_dir" ]; then
+      echo "dual_route_harness: refused build left $out_dir" >&2
+    fi
     no "CLI checked $label: expected exit 1 CORE-CHECK without output, got status $rc"
-    cat "$work/cli/$label.stderr" >&2
   fi
 }
 

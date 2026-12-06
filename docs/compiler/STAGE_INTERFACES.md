@@ -252,7 +252,13 @@ the checked destination and shared backing for its writes.
 
 `buildSSA` spends `Profile.maxSSAWork` on the checker and reports the first
 excess attempt as `measured = limit + 1`. The work-limit fixture uses the
-registered producer and changes only the profile limit. This budget counts
+registered producer and changes only the profile limit. Only the renaming
+checker (`checkProducerRenaming`) is metered. The steps that run before it are
+outside the budget and the metering audit: the Copy-only admission
+(`checkVirtualRootsCopy`, ISS-0147), the residual-check and lifetime preflights
+(`preflightResidualChecks`, `preflightLifetimes`), lowering
+(`Register.lowerFunctions`, `Register.candidate`) and the `SSA.checkHandoff`
+formation check (ISS-0154). This budget counts
 validator checks and traversed rows, including graph reachability, candidate
 comparisons in checked-add matching, and key uniqueness checks. The
 checker computes the ordered read facts and their binding closures once per
@@ -653,7 +659,7 @@ intermediate Memory program
 | `P_loader` | environment | Concrete.ImageTheorem.ImagePremises.loader | loading the exact image for an admitted launch with adequate stack preserves behavior | R-0505 | open on image-validated receipts |
 | `P_rt` | implementation | Concrete.ImageTheorem.ImagePremises.runtimeSafety; Concrete.ImageTheorem.ImagePremises.runtime | the runtime entry preserves behavior for finite prefixes and maximal runs | R-0621 | not needed for the checked final-image claim |
 | `P_trap_site` | implementation | Concrete.ImageTheorem.ImagePremises.trapRenderingSafety; Concrete.ImageTheorem.ImagePremises.trapRendering | the runtime renders the specified trap and stderr observation | R-0621 | not needed for the checked final-image claim |
-| `P_image_stack` | environment | Concrete.ImageTheorem.LaunchReady | every admitted launch of the exact image has adequate stack for its target profile | R-0505 | discharged for proved-stack receipts by Concrete.Certificate.ImageClaim.checkedStackAdequate |
+| `P_image_stack` | environment | Concrete.ImageTheorem.ImageStackAdequate; Concrete.ImageTheorem.LaunchReady | each admitted launch of the exact image has adequate stack at its target profile's byte bound; driver-attested receipts assume it per launch environment (LaunchReady), and the proved-stack replay establishes it for all admitted launches | R-0505 | discharged for proved-stack receipts by Concrete.Certificate.ImageClaim.checkedStackAdequate |
 | `P_launch` | environment | Concrete.ImageTheorem.LaunchReady | the OS admits the launch of the exact image | Continuing environment premise | open on image-validated receipts |
 | `P_live` | environment | Concrete.ImageTheorem.RunReady; Concrete.ImageTheorem.ImagePremises.liveness | the OS schedules the launch and a safe nondiverging execution reaches an observation | Continuing environment premise | open on image-validated receipts |
 | `P_stderr_exit` | environment | Concrete.ImageTheorem.RunReady | stderr writes and exit can make progress | Continuing environment premise | open on image-validated receipts |
@@ -674,10 +680,29 @@ exact executable. That direct proof makes LLVM well-formedness and refinement,
 object-pair refinement, and the other intermediate contracts marked in the table
 unnecessary for the checked final-image claim. In particular, the separate
 decoding contract also includes decoded-to-process refinement and liveness.
-The proved-stack replay additionally establishes stack adequacy for every
-admitted launch of the exact executable. The trusted-base gate checks the
-catalog's cited theorem against that proposition and its exact replay
-hypothesis. Residual entries stay open on both kinds of image-validated receipt.
+The proved-stack replay additionally establishes the catalog proposition of
+`P_image_stack`, `ImageTheorem.ImageStackAdequate`: stack adequacy on each
+admitted launch of the exact executable. Driver-attested receipts assume the
+same condition per launch environment, as the stack conjunct of `LaunchReady`.
+The trusted-base gate checks the catalog's cited theorem against the catalog's
+proposition under the exact replay hypothesis. Residual entries stay open on
+both kinds of image-validated receipt. Four separate facts bear on `P_loader`:
+
+- `P_loader` (`ImagePremises.loader`) is the modeled refinement from the
+  `linked` view to the `loaded` view, for each launch with adequate stack that
+  the OS admits.
+- The checked claim proves correctness over the reference's
+  `platform.process` (`NativeModels.process`), not over the `loaded` view.
+- Registering a `TargetReference` supplies neither the loader refinement nor a
+  proof that `platform.process` corresponds to real OS execution.
+- No target registers a reference (`nativeReference` is `none` on every
+  target), so no production receipt is image-validated today.
+
+Receipts keep `P_loader` open because the catalog classifies it as residual,
+and `ImageClaim.openPremises` keeps every residual entry. The fidelity of
+`platform.process` to real OS execution is a different obligation. It stays
+open under R-0505 and is not a catalog premise; `P_isa` covers only the
+machine model.
 
 The frozen `Interfaces.P_print` uses `LLVMInput.packageBytes` and its fixed opaque
 `llvmBehaviors` interpretation. For the registered production emitter,

@@ -18,61 +18,83 @@ def historical(path: Path) -> bool:
     )
 
 
-def unresolved(path: Path, line: bytes, allowed: set[bytes]) -> set[bytes]:
-    references = set(REFERENCE.findall(line))
-    # These two records quote a Concrete method name, which the premise regex also matches.
-    if (path == Path("docs/decisions.md") and line.startswith(b"| OD135 |")) or (
-        path == Path("docs/archive/bugs-2026-11/bug_disposition.tsv")
-        and line.startswith(b"239\t")
-    ):
-        references.discard(b"P_" + b"get")
-    return references - allowed
+def scanned(path: Path) -> bool:
+    # Every tracked Lean, Markdown and TSV file (root ledgers such as ISSUES.tsv and
+    # RETENTION.tsv included), and every file under docs/, scripts/ and tests/.
+    return path.parts[0] != "legacy" and (
+        path.suffix in {".lean", ".md", ".tsv"} or path.parts[0] in {"docs", "scripts", "tests"}
+    )
+
+
+def unresolved(text: bytes, allowed: set[bytes]) -> list[tuple[int, bytes]]:
+    """(line, name) for each premise-like name in text that is not allowed, in order. Every
+    match of the premise pattern counts, whatever surrounds it: no quoting or markup exempts it."""
+    return [
+        (text.count(b"\n", 0, match.start()) + 1, match.group())
+        for match in REFERENCE.finditer(text)
+        if match.group() not in allowed
+    ]
+
+
+STATUSES = (b"active", b"discharged", b"retired", b"composed")
 
 
 def main(catalog: Path) -> int:
-    active, discharged, retired, composed = set(), set(), set(), set()
+    inventory: dict[bytes, set[bytes]] = {status: set() for status in STATUSES}
     for line in catalog.read_bytes().splitlines():
-        status, name = line.split()
-        {b"active": active, b"discharged": discharged, b"retired": retired, b"composed": composed}[
-            status
-        ].add(name)
+        # One `status name` row per identifier; any other row (an obsolete `quoted` row
+        # included) is an invalid inventory, not an exemption.
+        fields = line.split(b" ")
+        if len(fields) != 2 or fields[0] not in inventory or not fields[1] or line != line.strip():
+            raise ValueError(f"invalid premise catalog inventory row {line!r}")
+        inventory[fields[0]].add(fields[1])
+    active, discharged, retired, composed = (inventory[status] for status in STATUSES)
     if not active or active & discharged or (active | discharged) & retired:
         raise ValueError("invalid premise catalog inventory")
     # Composed theorems are proved results, never premise identifiers.
     if any(REFERENCE.fullmatch(name) for name in composed):
         raise ValueError("a composed theorem uses a premise identifier")
 
+    def names_in(text: bytes, allowed: set[bytes]) -> set[bytes]:
+        return {name for _, name in unresolved(text, allowed)}
+
     for name in (b"P_print", b"P_toolchain[llvm]"):
-        if unresolved(Path("Concrete/Backend/LLVM.lean"), name, active):
+        if names_in(name, active):
             raise ValueError(f"reference control rejected {name.decode()}")
     # Check the qualified spelling as a whole and reject retired IDs in active files.
     for name in (b"P_" + b"toolchain[missing]", b"P_" + b"missing", b"P_" + b"parse"):
-        if unresolved(Path("Concrete/README.md"), name, active) != {name}:
+        if names_in(name, active | discharged) != {name}:
             raise ValueError(f"reference control accepted {name.decode()}")
+    if names_in(b"P_" + b"parse", active | discharged | retired):
+        raise ValueError("reference control rejected a retired ID in historical material")
+    # Quoting does not hide a name: a code span, a quotation or a link destination still counts.
+    for wrapped in (b"`P_" + b"missing`", b"'P_" + b"missing'", b"[x](#P_" + b"missing)"):
+        if names_in(wrapped, active | discharged) != {b"P_" + b"missing"}:
+            raise ValueError(f"reference control accepted {wrapped.decode()}")
+    if not scanned(Path("RETENTION.tsv")) or scanned(Path("legacy/README.md")):
+        raise ValueError("scan scope control failed")
+    if not historical(Path("docs/archive/x.tsv")) or historical(Path("docs/decisions.md")):
+        raise ValueError("historical scope control failed")
 
     files = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
     failed = False
-    for filename in filter(None, files):
-        path = Path(filename.decode())
-        if path.parts[0] == "legacy":
-            continue
-        if (
-            path.suffix not in {".lean", ".md"}
-            and path.parts[0] not in {"docs", "scripts", "tests"}
-            and path != Path("ISSUES.tsv")
-        ):
+    for path in sorted(Path(filename.decode()) for filename in files if filename):
+        if not scanned(path):
             continue
         allowed = active | discharged
         if historical(path):
             allowed |= retired
-        for number, line in enumerate(path.read_bytes().splitlines(), 1):
-            for name in sorted(unresolved(path, line, allowed)):
-                print(f"{path}:{number}: unknown or retired premise {name.decode()}", file=sys.stderr)
-                failed = True
+        for number, name in unresolved(path.read_bytes(), allowed):
+            print(f"{path}:{number}: unknown or retired premise {name.decode()}", file=sys.stderr)
+            failed = True
     if not failed:
-        print("ok   catalog references in Lean sources, docs and scripts")
+        print("ok   catalog references in Lean sources, docs, scripts and TSV ledgers")
     return int(failed)
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1])))
+    try:
+        sys.exit(main(Path(sys.argv[1])))
+    except ValueError as error:  # an invalid inventory or a failed built-in control
+        print(f"{CATALOG}: {error}", file=sys.stderr)
+        sys.exit(1)

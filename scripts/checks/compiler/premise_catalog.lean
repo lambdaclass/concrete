@@ -17,14 +17,17 @@ private def locationExists (env : Environment) (id : String) : Location → IO B
   | .file path => System.FilePath.pathExists path
   | .external => pure (["P_lean_kernel", "P_lean_compiler", "P_lean_runtime"].contains id)
 
--- Compare the entire theorem type so a stronger hypothesis or weaker conclusion
--- cannot justify a discharge. Intermediate contracts have no discharge here.
-private def stackDischargeType : Prop :=
+-- A stack discharge must derive the catalog's proposition from the checked proved-stack
+-- replay of the exact image. The catalog owns the conclusion; the checker owns only the
+-- evidence. The entire theorem type is compared, so a stronger hypothesis or a weaker
+-- conclusion cannot justify a discharge. Intermediate contracts have no discharge here.
+private def stackEvidence
+    (conclusion : ∀ {Env : Type} {profile : Profile} {reference : TargetReference Env profile.target},
+      NativeModels Env profile reference → ByteArray → Prop) : Prop :=
   ∀ {Env : Type} {profile : Profile} {reference : TargetReference Env profile.target}
     {n : NativeModels Env profile reference} {path : String} {core : Concrete.Elab.Output}
     {exe : ByteArray} {codec : Codec} {digest : Digest .evidence},
-    Checked codec digest (ImageClaim.provedStack.proposition n path core exe) →
-    ∀ env, n.launchAdmitted exe env → n.stackAdequate exe env profile.maxImageStackBytes
+    Checked codec digest (ImageClaim.provedStack.proposition n path core exe) → conclusion n exe
 
 -- The same replay proves decoding, which is a different conclusion.
 private theorem replayDecodes {Env : Type} {profile : Profile}
@@ -35,10 +38,20 @@ private theorem replayDecodes {Env : Type} {profile : Profile}
     ∃ decoded, reference.decode exe = some decoded :=
   checked.1.1
 
-private def dischargeMatches (key : ExternalPremise) (name : Name) : CommandElabM Bool := do
+-- A different proposition: adequacy only where the launch is fully ready.
+private def readyStackAdequate {Env : Type} {profile : Profile}
+    {reference : TargetReference Env profile.target} (n : NativeModels Env profile reference)
+    (exe : ByteArray) : Prop :=
+  ∀ env, LaunchReady n exe env → n.stackAdequate exe env profile.maxImageStackBytes
+
+private def dischargeMatches (key : ExternalPremise) (proposition theoremName : Name) :
+    CommandElabM Bool := do
   unless key == .imageStack do return false
-  let some (.thmInfo info) := (← getEnv).find? name | return false
-  liftTermElabM <| Meta.isDefEq info.type (mkConst ``stackDischargeType)
+  let env ← getEnv
+  let some (.defnInfo _) := env.find? proposition | return false
+  let some (.thmInfo info) := env.find? theoremName | return false
+  liftTermElabM <| Meta.isDefEq info.type
+    (mkApp (mkConst ``stackEvidence) (mkConst proposition))
 
 open Concrete.Interfaces ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
@@ -348,13 +361,23 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     unless !entry.paths.isEmpty && entry.paths.eraseDups == entry.paths do
       throwError "invalid image path classification for {entry.premise.id}"
     match entry.use with
-    | .dischargedByStackProof name =>
-      unless ← dischargeMatches key name do
-        throwError "{entry.premise.id}: {name} does not establish the premise from replay"
+    | .dischargedByStackProof proposition name =>
+      unless entry.premise.locations.any (fun
+          | .declaration cited => cited == proposition
+          | _ => false) do
+        throwError "{entry.premise.id}: the catalog must cite its proposition {proposition}"
+      unless ← dischargeMatches key proposition name do
+        throwError "{entry.premise.id}: {name} does not establish {proposition} from replay"
     | .notNeededForCheckedImage | .residual => pure ()
-  if ← dischargeMatches .imageStack ``replayDecodes then
+  let stackProposition := ``Concrete.ImageTheorem.ImageStackAdequate
+  unless (image .imageStack).use ==
+      .dischargedByStackProof stackProposition ``ImageClaim.checkedStackAdequate do
+    throwError "P_image_stack: expected its proposition and the proved-stack replay theorem"
+  if ← dischargeMatches .imageStack stackProposition ``replayDecodes then
     throwError "discharge control accepted a theorem with a different conclusion"
-  if ← dischargeMatches .llvmPrinter ``ImageClaim.checkedStackAdequate then
+  if ← dischargeMatches .imageStack ``readyStackAdequate ``ImageClaim.checkedStackAdequate then
+    throwError "discharge control accepted the theorem against a different proposition"
+  if ← dischargeMatches .llvmPrinter stackProposition ``ImageClaim.checkedStackAdequate then
     throwError "discharge control accepted a stack theorem for the LLVM printer"
   for path in [LoweringPath.llvm, .lcbVerified, .lcbCompatibility] do
     let driverExpected := driverOnly path ++ [.linkInputs, .linker, .decoder, .runtime,

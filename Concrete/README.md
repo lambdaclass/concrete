@@ -280,11 +280,19 @@ backend correspondence evidence over registered values, the schema's scalar BIR 
 refusal replay, the image-validated claim over the source program, the LLVM route's
 handoff, and composed receipt validation. Checked final-image claims (`ImageClaim`)
 prove correctness directly for the executable, so intermediate backend contracts are
-unnecessary for that claim. A conditional stack claim retains the stack premise; a
-proved-stack claim discharges it for every admitted launch of the exact executable at the
-profile's stack bound. Loader behavior, launch, OS liveness, stderr and exit progress, ISA
+unnecessary for that claim. A conditional stack claim retains the stack premise. A
+proved-stack claim discharges it: the replay establishes `ImageTheorem.ImageStackAdequate`,
+the catalog proposition of `P_image_stack`, for each admitted launch of the exact executable
+at the profile's stack bound; driver-attested receipts assume it per launch environment
+through `LaunchReady`. Loader behavior, launch, OS liveness, stderr and exit progress, ISA
 correspondence, build orchestration, and digest binding stay open on both image-validated
-receipts. Canonical framing and hashing have implementations. Certificate emission and
+receipts. `P_loader` is the modeled refinement from the `linked` view to the `loaded` view.
+The checked claim proves correctness over the reference's `platform.process` instead.
+Receipts keep `P_loader` open because the catalog classifies it as residual. Registering a
+`TargetReference` would supply neither that refinement nor a correspondence between
+`platform.process` and real OS execution. No target registers one yet, so no production
+receipt is image-validated today. The fidelity of `platform.process` to real execution is a
+separate open obligation under R-0505, not a catalog premise. Canonical framing and hashing have implementations. Certificate emission and
 bounded offline replay remain roadmap work (R-0552).
 
 The structural SSA validator checks operands, fresh definitions, ordered continuation

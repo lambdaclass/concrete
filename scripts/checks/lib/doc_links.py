@@ -10,16 +10,18 @@ outside fenced code and code spans (GitHub renders neither as a link). External 
 
 THE PATH. A target resolves against the directory of the file that holds it, with two exceptions
 that resolve against the repository root: a target with a leading `/` (GitHub reads it that way),
-and any target in a changelog.d/ fragment, because scripts/gen/changelog.py folds fragments
-verbatim into the root CHANGELOG.md and their links are written for that place.
+and any target in a changelog.d/ fragment, because fragments are folded verbatim into the root
+CHANGELOG.md when a release is cut and their links are written for that place.
 
 THE ANCHOR. `#frag` (same file) or `path.md#frag` must name an anchor of that Markdown file:
   - a heading's GitHub slug: the heading's rendered text, lowercased, every character that is not a
     letter, mark, digit, space, hyphen or underscore removed, each space turned into a hyphen; the
     second heading with one slug gets `-1`, the third `-2` (github-slugger, which GitHub uses);
   - an explicit HTML id (`<a id="REF-3"></a>`, `name=` too), matched exactly.
-Into CHANGELOG.md, and from a fragment to its own `#frag`, the anchors are those of CHANGELOG.md with
-the pending fragments folded in by scripts/gen/changelog.py (its fold, not a copy of it).
+Into CHANGELOG.md, and from a fragment to its own `#frag`, the anchors are those of the pending
+fragments (newest first: by date, then by slug) followed by CHANGELOG.md, as a fold would publish them.
+Every file in changelog.d/ except its README.md must be named YYYY-MM-DD-<slug>.md, checked on
+every run whether or not a link reaches the changelog.
 HTML comments, fenced code and code spans hold no headings, ids or links.
 A heading slug is compared case-insensitively (GitHub lowercases the fragment before its lookup);
 a fragment is URL-decoded first. An anchor into a file that is not Markdown (`Foo.lean#L10`) or into
@@ -147,19 +149,37 @@ def anchors(text):
     return slugs, ids
 
 
-def folded_changelog(root):
-    """CHANGELOG.md as it reads with the pending fragments folded in, by changelog.py's own fold
-    (the one owner of the fold order), or None when the tree has no foldable changelog."""
-    sys.path.insert(0, str(DEFAULT_ROOT / "scripts" / "checks" / "lib"))
-    try:
-        import changelog
-        path = root / "CHANGELOG.md"
-        _, body = changelog.split(changelog.read(str(path)), str(path))
-        return changelog.folded(body, changelog.fragments(str(root)))
-    except (SystemExit, ImportError, OSError, ValueError):
+FRAGMENT_NAME = re.compile(r"(\d{4}-\d{2}-\d{2})-([a-z0-9][a-z0-9-]*)\.md")
+
+
+def changelog_fragments(root):
+    """The pending changelog fragments, newest first (descending date, then ascending slug), and
+    the misnamed ones. Every file in the fragment directory except its README.md must be named
+    YYYY-MM-DD-<slug>.md, whether or not any link reaches the folded changelog: the fold would
+    otherwise skip it silently."""
+    pending, misnamed = [], []
+    directory = root / FRAGMENT_DIRS[0]
+    for p in sorted(directory.iterdir()) if directory.is_dir() else []:
+        if p.name == "README.md" or not p.is_file():
+            continue
+        m = FRAGMENT_NAME.fullmatch(p.name)  # the whole name: no trailing newline after .md
+        if m:
+            pending.append((m.group(1), m.group(2), p))
+        else:
+            misnamed.append(p.relative_to(root))
+    pending.sort(key=lambda f: f[1])
+    pending.sort(key=lambda f: f[0], reverse=True)
+    return [p for _, _, p in pending], misnamed
+
+
+def folded_changelog(root, pending):
+    """CHANGELOG.md as it reads with the pending fragments folded in ahead of it, or None when the
+    tree has no CHANGELOG.md."""
+    path = root / "CHANGELOG.md"
+    if not path.is_file():
         return None
-    finally:
-        sys.path.pop(0)
+    texts = [p.read_text(errors="replace").strip("\n") for p in pending]
+    return "\n\n".join(texts + [path.read_text(errors="replace")])
 
 
 def markdown_files(root):
@@ -181,16 +201,22 @@ def main():
 
     cache = {}
     changelog = (root / "CHANGELOG.md").resolve()
+    pending, misnamed = changelog_fragments(root)
 
     def anchors_of(p):
         """The anchors a link into p lands on. CHANGELOG.md is read with the pending fragments folded
         in, since that is the document a fragment's link (or a link to the changelog) reaches."""
         if p not in cache:
-            text = folded_changelog(root) if p == changelog else None
+            text = folded_changelog(root, pending) if p == changelog else None
             cache[p] = anchors(text if text is not None else p.read_text(errors="replace"))
         return cache[p]
 
-    failures, links, frags = [], 0, 0
+    # Escape the name so a control character in it (a trailing newline) shows in the diagnostic.
+    failures = [
+        f"{str(rel).encode('unicode_escape').decode()}: a fragment is named YYYY-MM-DD-<slug>.md"
+        for rel in misnamed
+    ]
+    links, frags = 0, 0
     for path in markdown_files(root):
         rel = path.relative_to(root)
         text = path.read_text(errors="replace")

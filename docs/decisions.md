@@ -14,6 +14,54 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-06-runtime-performance"></a>
+## Decided 2026-12-06 — Research the runtime speed of the generated code and compare it with C, C++, Rust and Zig
+
+Status: decided
+Source: owner
+
+Context: the owner asked whether Concrete can generate code faster than C, C++, Rust and Zig. The
+research question, as put, was whether its proved guarantees remove run-time checks and give the
+optimizer facts those languages must assume or guess; the note tests that question and does not
+adopt its premise. The coordinator proposed (a) a roadmap task for a runtime-speed benchmark
+suite comparing Concrete's generated code with equivalent C, C++, Rust and Zig programs, growing per
+slice, and (b) a research note setting the goal and the hypotheses to test. The owner approved both,
+then widened the request.
+
+Owner's answer (2026-12-06), verbatim:
+
+> add all this to the roadmap and the research of performance for the backend and code generation due to our proven top level guarantees
+
+Decided:
+
+1. **The research goal** is recorded as testable hypotheses, not claims, in
+   [note 07](proposals/compiler-architecture/07-performance-from-proved-guarantees.md): at or above
+   safe Rust where discharged evidence removes checks (H1), parity with C and, separately, with C++
+   on general code (H2), and large wins only on specific workloads through named levers (H3), with
+   preregistered tolerances and thresholds and what would falsify each.
+2. **The benchmark suite** is task [R-0749](../ROADMAP.md#r-0749), the single owner of
+   cross-language benchmark definitions and results: harness and recording from `B0b`, under the
+   note's fairness rules, equivalence requirement (complete ordered observations under matched
+   scripted conditions, including trap kind, site and diagnostic, covering every measured trace;
+   Concrete's own observations compared exactly, competitors' through a preregistered
+   cross-language outcome mapping) and retained-work requirement (established for each emitted
+   artifact, with intentional work removal qualified separately); before its first measurement it
+   delivers a preregistered protocol document, reviewed like code, that satisfies every item of the
+   note's
+   [protocol requirements](proposals/compiler-architecture/07-performance-from-proved-guarantees.md#protocol-requirements);
+   speed comparisons from slice 4, results recorded by exact SHA, route assurance and each
+   competitor's actual backend, like R-0550. R-0424 keeps flagship and corpus tracking, R-0740
+   displays R-0749's results, and each transform and its proof gates stay with its optimizer task.
+3. **Every lever has an owning task.** Existing tasks keep the levers they own (R-0711, R-0730,
+   R-0731, R-0727), each row extended with its performance hypothesis. The two levers without an
+   owner become [R-0750](../ROADMAP.md#r-0750) (allocation planning from linear ownership) and
+   [R-0751](../ROADMAP.md#r-0751) (bounded partial evaluation and specialization), each with its own
+   eligibility evidence per candidate; no guarantee makes a lever legal by itself.
+
+Not changed: no language rule is decided. Owner-gated items stay gated, including private layouts
+under R-0731 and explicit SIMD under R-0726. Speed and size stay report-only until the owner sets a
+target against C ([R-0623](../ROADMAP.md#r-0623), [speed target](#decided-2026-11-08-speed-target)).
+
 <a id="decided-2026-12-04-r0744-rulings"></a>
 ## Decided 2026-12-04 — How checker-first applies in slices 0 and 1 (R-0744 design reviews)
 
@@ -132,7 +180,13 @@ steps, not time. A valid program that exceeds it ends as "incomplete: limit reac
 code 2, like the other size limits; it is not rejected as wrong, and the limit can be raised.
 Programs under the limit are unaffected.
 
-### Decided 2026-12-05 — Slice 0 SSA work budget
+<a id="decided-2026-12-05-ssa-work-budget"></a>
+## Decided 2026-12-05 — Slice 0 SSA work budget
+
+Status: decided
+Source: owner delegation to Codex, in agreement with Claude
+
+Context: this sets the SSA checker's instance of the [fixed work limit](#decided-2026-12-03-work-limit).
 
 The owner delegated the choice to Codex, which chose option 1, in agreement with Claude.
 The fixed, caller-raiseable SSA limit starts at 64,000,000 ticks. The regression gate
@@ -141,6 +195,12 @@ per function) to validate within 48,000,000 ticks, leaving at least 25% of the d
 Function count alone does not bound CFG work. Larger programs can raise the caller
 budget. A linear scaled allowance cannot track superlinear work, and a ceiling on
 that allowance would still refuse larger programs.
+The typed-refusal control (`ConcreteChecks/StageInterfaces/Memory/WorkLimit.lean`) pins the
+boundary on a registered fixture: it validates at a limit of 12,809 ticks and is refused at
+12,808 with the resource refusal naming `Profile.maxSSAWork`, measured 12,809 against limit
+12,808; two known gaps remain open outside this decision, the per-block reachability search
+that an SCC fallback would replace (ISS-0146) and the unmetered Copy-only admission check
+(ISS-0147).
 
 <a id="decided-2026-12-05-r0745-landing-order"></a>
 ## Decided 2026-12-05 — R-0745 landing order
@@ -5439,7 +5499,7 @@ V1a, V1b and V1c.
 | OD132 | <a id="od132"></a>Polymorphic recursion (added 2026-10-30, raised while absorbing the compiler documents and the grammar comments). Question: Whether a generic function that calls itself at a strictly larger type argument (`f::<Box<T>>` inside `f<T>`) is refused, and by which check. Bears on TYPE-13, PASS-7 and PASS-12. The current compiler: such a program is not refused; compilation does not terminate (more than 200 s and 2 GB on 2026-10-30, natively and with `--interp`), since monomorphization specializes without a bound on function instances (the bound `closeInstances` has covers only generic type definitions). [PASSES.md](../legacy/docs/compiler/PASSES.md) §7 lists unbounded polymorphic recursion as Mono's error. Options: (a) refuse a call cycle whose type arguments grow, before Mono; (b) refuse at Mono when specialization exceeds a stated limit. Austral: not checked. Pick: none given (raised by the absorption of docs/compiler, 2026-10-30; the non-termination may also be filed as a bug). | see OPEN-132 | see OPEN-132 | decided 2026-11-01 by the owner (final set): Refuse growing call cycles before Mono |
 | OD133 | <a id="od133"></a>User functions named `print`, `println` or `append` (added 2026-10-30, raised while absorbing the compiler documents and the grammar comments). Question: Whether a program may declare a function named `print`, `println` or `append`, which then replaces the builtin of that name in calls the program writes. Bears on MOD-3, MOD-8 and TYPE-10. The current compiler: accepted; with `fn print(x: Int) -> Int`, `print(42)` calls it (exit 42 on both consumers), because Elab desugars the variadic builtins only when no function of that name is visible, and MOD-3's reserved names do not include them. MOD-8 already binds the calls the compiler itself generates by identity. Options: (a) reserve the three names (MOD-3); (b) allow the replacement, as the current compiler does. Austral: not applicable. Pick: none given (raised by the absorption of docs/compiler, 2026-10-30). | see OPEN-133 | see OPEN-133 | decided 2026-11-01 by the owner (final set): Reserve the three names |
 | OD134 | <a id="od134"></a>The capabilities of a container's generated destruction (added 2026-10-30, raised while reviewing the absorption of docs/stdlib). Question: Whether the destruction a generic container generates for its elements may require the capabilities of those elements' `Destroy` implementations beyond `Alloc`, or every `Destroy` implementation stays limited to `Alloc`. Bears on OWN-13, TYPE-D1 and TRUST-4. The current compiler: OWN-13 is enforced, so a `Destroy` implementation requires no capability beyond `Alloc`, and a container's generated destruction is `with(Alloc)`. [RUNTIME_COLLECTIONS.md](../legacy/docs/stdlib/RUNTIME_COLLECTIONS.md) rule 3 describes a different model, in which the generated destruction requires the union of its element, key and value destructors' capabilities, computed per instantiation, and calls today's limit a first-release restriction. Options: (a) keep OWN-13's limit, so destruction never needs more than `Alloc`; (b) lift it, so a `Destroy` implementation may require further capabilities and a container's destruction requires their union per instantiation. Austral: not assessed. Pick: none given (raised by the review of the absorption of docs/stdlib, 2026-10-30). | see OPEN-134 | see OPEN-134 | decided 2026-11-01 by the owner (final set): Keep `Alloc` limit |
-| OD135 | <a id="od135"></a>A method's `Type_method` name in its module's namespace (added 2026-10-30, raised while reviewing the absorption of docs/compiler and docs/platform). Question: Whether an impl method `m` of a type `T` also occupies the name `T_m` in its module, so that a free function of that name is refused. Bears on MOD-3 and MOD-8. The current compiler: refused: `fn P_get(a: Int) -> Int` beside `impl P { fn get(&self) -> Int }` is E0299 under MOD-3@2 ("a function named 'P_get' is also declared in this module as an impl method"), on both consumers, because the method is entered under its mangled name. MOD-3's reserved names are the `__` prefix, `user_main` and the builtins, which do not include such names. Options: (a) keep it, listing `T_m` among the names MOD-3 reserves; (b) stop entering methods under `T_m`, so the free function is accepted. Austral: not applicable (no methods). Pick: none given (raised by the review of the absorption of docs/compiler, 2026-10-30). | see OPEN-135 | see OPEN-135 | decided 2026-11-01 by the owner (final set): Stop entering methods under `T_m`   Revised 2026-11-08: The rule against entering methods under T_m remains; the question’s `&self` example is historical. See the [language revision register](#decided-2026-11-08-language-revisions). |
+| OD135 | <a id="od135"></a>A method's `Type_method` name in its module's namespace (added 2026-10-30, raised while reviewing the absorption of docs/compiler and docs/platform). Question: Whether an impl method `m` of a type `T` also occupies the name `T_m` in its module, so that a free function of that name is refused. Bears on MOD-3 and MOD-8. The current compiler: refused: a free function taking an `Int` and returning an `Int`, named by joining `P` and `get` with an underscore, beside `impl P { fn get(&self) -> Int }` is E0299 under MOD-3@2 (E0299 reported that the free function shared its name with an impl method), on both consumers, because the method is entered under its mangled name. MOD-3's reserved names are the `__` prefix, `user_main` and the builtins, which do not include such names. Options: (a) keep it, listing `T_m` among the names MOD-3 reserves; (b) stop entering methods under `T_m`, so the free function is accepted. Austral: not applicable (no methods). Pick: none given (raised by the review of the absorption of docs/compiler, 2026-10-30). | see OPEN-135 | see OPEN-135 | decided 2026-11-01 by the owner (final set): Stop entering methods under `T_m`   Revised 2026-11-08: The rule against entering methods under T_m remains; the question’s `&self` example is historical. See the [language revision register](#decided-2026-11-08-language-revisions). |
 | OD136 | <a id="od136"></a>std's `process_exit` (added 2026-10-30, raised while reviewing the absorption of docs/compiler and docs/platform). Question: Whether std keeps `process_exit`, which ends the process through libc `exit` without running any deferred call or consuming the caller's owned values. Bears on STMT-7, OWN-2 and TRUST-4. The current compiler: `std.process.process_exit(code: i32) with(Process)` exists and calls libc `exit`; the language itself has no exit operation (STMT-7). The design record [MAIN_EXIT_MODEL.md](../legacy/docs/platform/MAIN_EXIT_MODEL.md) calls an exit operation deliberately absent, since in a linear language it would bypass the proof that every owned value is consumed. Options: (a) keep it, stating that it skips cleanup and that `Process` is what grants it; (b) remove it, status flowing back through `main`'s return only. Austral: not checked. Pick: none given (raised by the review of the absorption of docs/platform, 2026-10-30). | see OPEN-136 | see OPEN-136 | decided 2026-10-31 by the owner's rule (every reviewer agreed, as strict as Austral or stricter): Remove |
 | OD137 | <a id="od137"></a>Character literals outside ASCII (added 2026-10-30, raised by the spec quality audit of 2026-10-30). Question: Which byte a char literal denotes when its character is not ASCII. Bears on SYN-6, TYPE-20 and SYN-5. The current compiler: the literal silently takes the low byte of the character's code point: `'é'` (U+00E9) is 233, `'ā'` (U+0101) is 1 and `'€'` (U+20AC) is 172 as `u8`, on both consumers, and SYN-6 says only that a char literal is a token. Options: (a) refuse a char literal whose character is not ASCII, so every accepted literal is the one byte of its ASCII character; (b) accept U+0000 to U+00FF as that byte (Latin-1) and refuse anything above; (c) make `char` a Unicode scalar value, which changes TYPE-20's one-byte `char`. Austral: not checked. Pick: none given (raised by the spec quality audit, 2026-10-30). | see OPEN-137 | see OPEN-137 | decided 2026-10-31 by the owner's rule (every reviewer agreed, as strict as Austral or stricter): Refuse non-ASCII  Revised 2026-11-08 by the [literal answers](#decided-2026-11-08-language-literals): single-quoted literals now denote ASCII `u8` bytes; non-ASCII remains refused. Revised 2026-11-12: the earlier char-literal description is superseded by the [char decision](#decided-2026-11-12-char). |
 | OD138 | <a id="od138"></a>Which positions give a literal its expected type (added 2026-10-30, raised by the spec quality audit of 2026-10-30). Question: Which positions give an integer literal operand its expected type under ARITH-2@3 (and a float literal's, should OPEN-63 give floats the same rule). Bears on ARITH-2, TYPE-4 and TYPE-6. The current compiler: an unconstrained integer literal is typed `Int` and a float literal `Float64` (bug 327); with `x: u8`, a literal beside `x` takes `u8` as the other operand of `+`, `<` and `&` and as the count of `>>`: `x + 300`, `x < 300`, `x & 300` and `x >> 300` are each refused natively with E0227 (`integer literal 300 is out of range for type 'u8'`), and `300 as Int` is accepted, whether through `as` or the `Int` default the probe does not show. ARITH-2@3 refuses an integer literal with no expected type but does not list the positions that supply one. Options: (a) declared positions (an annotated binding, a parameter, a return, a field) and the other operand of a binary operator, as the probe shows the current compiler doing for `+`, `<`, `&` and a shift count (other operators were not probed); (b) declared positions only, so a literal beside a typed operand needs a typed binding; (c) option (a), plus the target type of an `as` for its literal operand. Austral: not checked. Pick: none given (raised by the spec quality audit, 2026-10-30). | see OPEN-138 | see OPEN-138 | decided 2026-11-01 by the owner (final set): Declared positions + other operand of a binary op   Revised 2026-11-08: Expected-type positions remain; complementary suffix typing governs whether a suffix is permitted. See the [language revision register](#decided-2026-11-08-language-revisions). |

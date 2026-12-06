@@ -51,10 +51,11 @@ structure Premise where
 
 /-- How the premise enters the dependency inventory of an image-validated receipt.
 A direct final-image proof can bypass an intermediate contract. A discharge
-requires a checked proof of the premise itself. Residual entries stay open. -/
+names the premise's Lean proposition and the theorem that derives it from the
+checked replay. Residual entries stay open. -/
 inductive ImagePremiseUse where
   | notNeededForCheckedImage
-  | dischargedByStackProof (theoremName : Lean.Name)
+  | dischargedByStackProof (proposition theoremName : Lean.Name)
   | residual
   deriving DecidableEq
 
@@ -114,6 +115,15 @@ def image : ExternalPremise → ImagePremise
       .declaration `Concrete.ImageTheorem.ImagePremises.decodedExecution,
       .declaration `Concrete.ImageTheorem.ImagePremises.decodedLiveness],
     "decoding the final image succeeds and the process follows the decoded execution with liveness", none⟩⟩
+  -- `P_loader` is the modeled refinement from the `linked` view to the `loaded` view
+  -- (`ImagePremises.loader`). Separately: the checked replay proves correctness over the
+  -- reference's `platform.process` (`NativeModels.process`), not over `loaded`; registering a
+  -- `TargetReference` would supply neither this refinement nor a correspondence between
+  -- `platform.process` and real OS execution; and `nativeReference` registers no target, so no
+  -- production receipt is image-validated today. Receipts keep `P_loader` open because it is
+  -- classified `.residual` here and `ImageClaim.openPremises` keeps residual entries. The
+  -- fidelity of `platform.process` to real OS execution is a distinct open R-0505 obligation,
+  -- not a catalog premise (`P_isa` covers only the machine model).
   | .loader => ⟨"loader", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_loader", .environment, "R-0505",
     [.declaration `Concrete.ImageTheorem.ImagePremises.loader],
@@ -127,10 +137,10 @@ def image : ExternalPremise → ImagePremise
     [.declaration `Concrete.ImageTheorem.ImagePremises.trapRenderingSafety, .declaration `Concrete.ImageTheorem.ImagePremises.trapRendering],
     "the runtime renders the specified trap and stderr observation", none⟩⟩
   | .imageStack => ⟨"image stack budget", [.llvm, .lcbVerified, .lcbCompatibility], .dischargedByStackProof
-      `Concrete.Certificate.ImageClaim.checkedStackAdequate,
+      `Concrete.ImageTheorem.ImageStackAdequate `Concrete.Certificate.ImageClaim.checkedStackAdequate,
     ⟨"P_image_stack", .environment, "R-0505",
-    [.declaration `Concrete.ImageTheorem.LaunchReady],
-    "every admitted launch of the exact image has adequate stack for its target profile", none⟩⟩
+    [.declaration `Concrete.ImageTheorem.ImageStackAdequate, .declaration `Concrete.ImageTheorem.LaunchReady],
+    "each admitted launch of the exact image has adequate stack at its target profile's byte bound; driver-attested receipts assume it per launch environment (LaunchReady), and the proved-stack replay establishes it for all admitted launches", none⟩⟩
   | .launch => ⟨"launch admission", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_launch", .environment, "Continuing environment premise",
     [.declaration `Concrete.ImageTheorem.LaunchReady],
