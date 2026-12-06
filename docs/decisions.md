@@ -86,7 +86,7 @@ ssa-work-ticks = 64000000
    (`SyntaxAccepted@2`) before the pin gate. `MANIFEST-VALUE` is for well-formed values of the wrong
    type or range, and a hexadecimal value above the range of `ssa-work-ticks` is refused there.
    The recognizer does not yet accept floats, dates and times or arrays of tables, which it refuses
-   as `MANIFEST-SYNTAX` before the pin gate (ISS-XXXX).
+   as `MANIFEST-SYNTAX` before the pin gate (ISS-0162).
 6. **Refusals.** All are exit status 1, before compilation, and publish no new output. Duplicate
    definitions stay `MANIFEST-SYNTAX`. A value is cited from its first byte through its last, so a
    string's span includes its delimiters and an array or inline table's span runs through its
