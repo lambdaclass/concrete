@@ -19,7 +19,8 @@
 # and the standalone controls (rule registry through the lexer controls, import fidelity, stage
 # interfaces, the CLI input and native split-build controls); `tests.sh rows` runs the manifest
 # controls, every manifest row, the CLI publication and emitter-equality controls and the
-# dual-route harness. Both build the driver. With no argument (`all`) it runs both in one process.
+# dual-route harness. The reserved-binder fixture comparison runs in `gates`, the manifest/emitter
+# inventory check in `rows`. Both build the driver. With no argument (`all`) it runs both in one process.
 # The two shards partition the gate: every check runs in exactly one of them.
 set -euo pipefail
 shard=${1:-all}
@@ -32,10 +33,14 @@ source scripts/checks/lib/slice0_common.sh
 # shellcheck source=scripts/checks/lib/has_match.sh
 source scripts/checks/lib/has_match.sh
 
-# The trap row exercises exactly the expression masked by the reserved-binder refusal.
+# The trap row exercises exactly the expression masked by the reserved-binder refusal
+# (gates shard).
 fixture_dir=$(dirname "$test_manifest")
-sed 's/\bOption\b/number/g' "$fixture_dir/slice0/reserved_binder_trap.con" >"$work/legal-binder-trap.con"
-diff -u "$work/legal-binder-trap.con" "$fixture_dir/slice0/legal_binder_trap.con"
+if [[ $shard != rows ]]; then
+  sed 's/\bOption\b/number/g' "$fixture_dir/slice0/reserved_binder_trap.con" >"$work/legal-binder-trap.con"
+  diff -u "$work/legal-binder-trap.con" "$fixture_dir/slice0/legal_binder_trap.con"
+  echo "ok   reserved-binder trap fixture masks exactly the legal-binder expression"
+fi
 
 # Lake builds each control's imports from its header. For executable controls,
 # Lean also needs the file as the argument to --run.
@@ -584,7 +589,11 @@ check_backend_limit() {
   fi
 }
 
-rows=$(manifest_rows)
+# The manifest/emitter inventory check (manifest_rows) runs in the rows shard, its only consumer.
+if [ "$shard" != gates ]; then
+  rows=$(manifest_rows)
+  echo "ok   manifest bir: inventory equals the emitter's program list"
+fi
 
 mutate_field() {
   awk -F '\t' -v OFS='\t' -v id="$2" -v index_to_change="$3" -v value="$4" '
