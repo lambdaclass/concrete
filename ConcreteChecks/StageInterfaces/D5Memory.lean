@@ -1128,7 +1128,7 @@ example :
   intro unplaced mutant hVal
   have hLow := (hVal.1 base unplaced base_wf rfl).2.1
   obtain ⟨_, _, hSafe, _, _, _⟩ := Concrete.Memory.BindReturn.refines_42
-  exact (hLow.2.2.2.2.2.2.2.2.2.2.1 hSafe).2.2 startState Concrete.Memory.BindReturn.unplaced_stuck
+  exact (hLow.2.2.2.2.2.2.2.2.2.2 hSafe).2.2 startState Concrete.Memory.BindReturn.unplaced_stuck
 
 -- Mutant 3: drops declared local root `⟨0⟩` from `mem.functions`, violating frozen `RetainsTypedRoots`.
 example :

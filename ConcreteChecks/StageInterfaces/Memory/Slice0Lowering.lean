@@ -461,7 +461,7 @@ theorem unplaced_mutant_not_lowersMemory :
     ¬ LowersMemory (language := Language) base unplacedMutant := by
   intro contract
   obtain ⟨_, _, hsafe, _, _, _⟩ := Concrete.Memory.BindReturn.refines_42
-  exact (contract.2.2.2.2.2.2.2.2.2.2.1 hsafe).2.2 startState Concrete.Memory.BindReturn.unplaced_stuck
+  exact (contract.2.2.2.2.2.2.2.2.2.2 hsafe).2.2 startState Concrete.Memory.BindReturn.unplaced_stuck
 
 private def wrongReturnMemory : M :=
   let vRoot : MemoryPlace _ u8Ty := ⟨p0, .virtual⟩

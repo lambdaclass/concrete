@@ -414,7 +414,7 @@ theorem corrupted_tag_rejected :
       .cons ((bind_iff _).mpr rfl) (.cons ((jump_iff _).mpr rfl) (.nil _))⟩, by with_unfolding_all rfl⟩,
     stuck, ?_⟩
   intro contract
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, refinement, _⟩ := contract
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, refinement⟩ := contract
   exact (refinement source_safe).2.2 atJump stuck
 
 end TrailingParam
@@ -758,7 +758,7 @@ theorem corrupted_target_rejected :
       .cons (started := {entering with live := [⟨0⟩]}) ⟨nofun, .inl ⟨rfl, rfl⟩⟩
         ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩ (.nil _)⟩, [], rfl⟩
   · intro contract
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, refinement, _⟩ := contract
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, refinement⟩ := contract
     exact (refinement safe).2.2 start stuck
 
 end SingleParam

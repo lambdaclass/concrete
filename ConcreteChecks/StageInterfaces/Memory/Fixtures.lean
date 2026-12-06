@@ -213,7 +213,9 @@ end StageInterfaceControls
 #guard_msgs (drop info) in #print axioms StageInterfaceControls.backingAfter.eq_1
 #guard_msgs (drop info) in #print axioms StageInterfaceControls.backingBefore.eq_1
 #guard_msgs (drop info) in #print axioms StageInterfaceControls.backingRange.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.erasureSource.eq_1
 #guard_msgs (drop info) in #print axioms StageInterfaceControls.immediateReturn.eq_1
+#guard_msgs (drop info) in #print axioms StageInterfaceControls.shadowMIR.eq_1
 #guard_msgs (drop info) in #print axioms StageInterfaceControls.storeBefore.eq_1
 #guard_msgs (drop info) in #print axioms StageInterfaceControls.storeInitial.eq_1
 #guard_msgs (drop info) in #print axioms StageInterfaceControls.storePlace.eq_1

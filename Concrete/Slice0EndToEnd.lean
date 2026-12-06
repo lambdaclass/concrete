@@ -122,7 +122,7 @@ theorem LowersMemory.refines_through {slice : Slice} {profile : Profile} {C : Ty
     BehaviorRefinement (MIR.Execution (language := sliceLanguage slice)) V
       (MIR.Execution (language := sliceLanguage slice)).result W mir c := by
   intro safe
-  obtain ⟨leftTerm, leftDiv, safeMemory⟩ := contract.2.2.2.2.2.2.2.2.2.2.1 safe
+  obtain ⟨leftTerm, leftDiv, safeMemory⟩ := contract.2.2.2.2.2.2.2.2.2.2 safe
   obtain ⟨rightTerm, rightDiv, safeTarget⟩ := right safeMemory
   refine ⟨?_, ?_, safeTarget⟩
   · intro q o reached finished

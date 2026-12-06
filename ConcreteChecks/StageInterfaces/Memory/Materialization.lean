@@ -353,7 +353,9 @@ private theorem materializationReachable (project : Project) (q : bindingMemory.
 set_option maxRecDepth 4096 in
 set_option maxHeartbeats 2000000 in
 example (project : Project) :
-    LowersMemory (language := erasureLanguage) (erasureSource project) (materializedBinding project) := by
+    LowersMemory (language := erasureLanguage) (erasureSource project) (materializedBinding project) ∧
+      (materializedBinding project).CheckpointRefinement (language := erasureLanguage)
+        (erasureSource project) := by
   have static := materializationStatic project
   have hretains : RetainsTypedRoots (erasureSource project) (materializedBinding project) := by
     refine ⟨by simp [erasureSource, shadowMIR], by simp [materializedBinding], ?_, ?_, ?_, ?_⟩
@@ -368,8 +370,8 @@ example (project : Project) :
     cases List.mem_singleton.mp htbl
     cases List.mem_singleton.mp hslot
     decide
-  refine ⟨rfl, rfl, static.1, static.2.1, ⟨rfl, rfl⟩, static.2.2, hretains, hlayouts,
-    (materializedTables project).1, (materializedTables project).2, ?_, ?_⟩
+  refine ⟨⟨rfl, rfl, static.1, static.2.1, ⟨rfl, rfl⟩, static.2.2, hretains, hlayouts,
+    (materializedTables project).1, (materializedTables project).2, ?_⟩, ?_⟩
   · apply matchingRefinement (language := erasureLanguage)
     refine finiteProgressRefines bindingMIR bindingMemory _ _ bindingResult erasureBound
       ⟨storeInitial, by with_unfolding_all rfl, .cons (bindingMIRTick project) (.nil _)⟩
@@ -427,25 +429,109 @@ example (project : Project) :
       refine ⟨⟨materializationRepresents project phase, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
       all_goals cases phase <;> first | rfl | exact ⟨rfl, nofun⟩ | exact List.nodup_nil | exact nofun
 
--- This mutant returns the right value and retains the declaration and layout.
--- The actual checkpoint relation rejects removing the live aggregate.
-set_option maxRecDepth 4096 in
-example (project : Project) :
-    ¬ LowersMemory (language := erasureLanguage) (erasureSource project) (immediateReturn project) := by
-  intro lowers
-  have starts : bindingMIR.initial (erasureSource project) storeInitial := by with_unfolding_all rfl
+private theorem immediateStatic (project : Project) :
+    PreservesOrigins (erasureSource project).origins (immediateReturn project).origins ∧
+    LayoutsMatch erasureLanguage.layout (immediateReturn project) ∧
+    PromotionSound (language := erasureLanguage) (erasureSource project) (immediateReturn project) := by
+  have source : (erasureSource project).origins = [testOrigin] := by with_unfolding_all rfl
+  have target : (immediateReturn project).origins = [testOrigin] := by with_unfolding_all rfl
+  refine ⟨?_, ?_, ?_⟩
+  · rw [source, target]
+    exact ⟨fun _ h => h, fun _ h => h⟩
+  · constructor
+    · intro fn locals graph member place ty localMember
+      cases List.mem_singleton.mp member
+      cases List.mem_singleton.mp localMember
+      exact ⟨_, rfl, Or.inr ⟨rfl, _, _, rfl, rfl, rfl⟩⟩
+    · intro fn layouts place layout member slot
+      cases List.mem_singleton.mp member
+      cases List.mem_singleton.mp slot
+      exact ⟨_, _, (), _, List.mem_singleton_self _, List.mem_singleton_self _, rfl, rfl, rfl⟩
+  · constructor
+    · intro fn locals graph member place ty localMember
+      cases List.mem_singleton.mp member
+      cases List.mem_singleton.mp localMember
+      exact ⟨_, .materialized, rfl, rfl, ⟨nofun, fun h => Bool.noConfusion (show false = true from h.1)⟩⟩
+    · intro fn classes place member localMember
+      cases List.mem_singleton.mp member
+      cases List.mem_singleton.mp localMember
+
+private theorem immediateTables (project : Project) : (immediateReturn project).TablesWF := by
+  with_unfolding_all
+    refine ⟨(by simp : [_].Nodup), (by simp : [_].Nodup), (by simp : [_].Nodup), ?_, ?_, ?_, ?_⟩
+  · first | exact (by simp : [_].Nodup) | exact List.nodup_nil
+  · intro fn classes h
+    cases List.mem_singleton.mp h
+    exact (by simp : [_].Nodup)
+  · intro fn layouts h
+    cases List.mem_singleton.mp h
+    exact (by simp : [_].Nodup)
+  · intro fn locals graph member
+    cases List.mem_singleton.mp member
+    refine ⟨(by simp : [_].Nodup), ⟨(by simp : [_].Nodup), ⟨_, List.mem_singleton_self _, rfl⟩, ?_⟩,
+      _, rfl, ⟨_, List.mem_singleton_self _, rfl, rfl⟩, ?_⟩
+    · intro block included
+      cases List.mem_singleton.mp included
+      exact fun _ => nofun
+    · intro block included
+      cases List.mem_singleton.mp included
+      exact ⟨rfl, nofun⟩
+
+private theorem immediateSafe (project : Project) : ProgramSafe bindingMIR (erasureSource project) := by
   have terminal : bindingMIR.result (erasureSource project) erasureBound bindingResult := by
     with_unfolding_all rfl
-  have safe : ProgramSafe bindingMIR (erasureSource project) := by
-    intro q stuck
-    obtain ⟨phase, rfl⟩ := reachedPhase bindingMIR (erasureSource project) materializedSourceState false
-      (fun _ h => by with_unfolding_all exact h.symm) (fun p next step => by
-        obtain ⟨finish, _, state⟩ := (materializedSourceExact project p next).mp step.2.1
-        exact ⟨finish, state⟩) stuck.1
-    cases phase
-    · exact stuck.2.1 _ (bindingMIRTick project)
-    · exact stuck.2.2 _ terminal
-  obtain ⟨sim, represents⟩ := lowers.2.2.2.2.2.2.2.2.2.2.2 safe
+  intro q stuck
+  obtain ⟨phase, rfl⟩ := reachedPhase bindingMIR (erasureSource project) materializedSourceState false
+    (fun _ h => by with_unfolding_all exact h.symm) (fun p next step => by
+      obtain ⟨finish, _, state⟩ := (materializedSourceExact project p next).mp step.2.1
+      exact ⟨finish, state⟩) stuck.1
+  cases phase
+  · exact stuck.2.1 _ (bindingMIRTick project)
+  · exact stuck.2.2 _ terminal
+
+/-- Positive control for the relaxed `LowersMemory` (the 2026-12-06 reseal): this carrier
+returns the right value and retains the declaration and layout, but never begins the live
+aggregate that the source binds. `LowersMemory` states the static facts and behavior
+refinement, so it accepts this differently shaped carrier. Behavioral mutants stay refused
+(`Concrete.Memory.TransferControl`, the unplaced mutant in `D5Memory`). -/
+theorem immediateReturn_lowersMemory (project : Project) :
+    LowersMemory (language := erasureLanguage) (erasureSource project) (immediateReturn project) := by
+  have static := immediateStatic project
+  have hretains : RetainsTypedRoots (erasureSource project) (immediateReturn project) := by
+    refine ⟨by simp [erasureSource, shadowMIR], by simp [immediateReturn], ?_, ?_, ?_, ?_⟩
+    · intro _ _ _ h; cases List.mem_singleton.mp h; simp
+    · intro _ _ _ h; cases List.mem_singleton.mp h; simp
+    · intro _ _ _ h; cases List.mem_singleton.mp h
+      exact ⟨_, _, List.mem_singleton_self _, fun _ _ => Iff.rfl⟩
+    · intro _ _ _ h; cases List.mem_singleton.mp h
+      exact ⟨_, _, List.mem_singleton_self _, fun _ _ => Iff.rfl⟩
+  have hlayouts : (immediateReturn project).LayoutsWF := by
+    intro tbl htbl slot hslot
+    cases List.mem_singleton.mp htbl
+    cases List.mem_singleton.mp hslot
+    decide
+  have starts : bindingMIR.initial (erasureSource project) storeInitial := by with_unfolding_all rfl
+  refine ⟨rfl, rfl, static.1, static.2.1, ⟨rfl, rfl⟩, static.2.2, hretains, hlayouts,
+    immediateTables project, (materializedTables project).2, ?_⟩
+  apply matchingRefinement (language := erasureLanguage)
+  refine refinesToTerminal bindingMIR bindingMemory erasureBound storeInitial bindingResult
+    ⟨storeInitial, starts, .cons (bindingMIRTick project) (.nil _)⟩
+    (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (fun _ h => by with_unfolding_all exact h) ?_ (by with_unfolding_all exact (rfl : [] = []))
+  intro o observed
+  have same : some bindingResult = some o := by with_unfolding_all exact observed
+  exact (Option.some.inj same).symm
+
+-- The internal checkpoint refinement (the proof technique behind `LowersMemory`) refuses the
+-- carrier above: the source binds the aggregate, so no represented checkpoint follows the
+-- immediate return.
+set_option maxRecDepth 4096 in
+example (project : Project) :
+    ¬ (immediateReturn project).CheckpointRefinement (language := erasureLanguage)
+      (erasureSource project) := by
+  intro checkpoints
+  have starts : bindingMIR.initial (erasureSource project) storeInitial := by with_unfolding_all rfl
+  obtain ⟨sim, represents⟩ := checkpoints (immediateSafe project)
   have targetInitial : bindingMemory.initial (immediateReturn project) storeInitial := by with_unfolding_all rfl
   have targetReach : bindingMemory.finite (immediateReturn project) storeInitial :=
     ⟨_, targetInitial, .nil _⟩

@@ -428,8 +428,9 @@ theorem lowerGraph_refines {mir : MIR lang profile} {memory : Interfaces.Memory 
     LowersMemory (language := language) mir memory := by
   have static := lowerGraph_formation ok source
   refine ⟨static.project, static.entry, static.origins, static.layouts, ⟨static.signatures, static.declarations⟩,
-    static.promotion, static.retainedRoots, static.viewWF.layoutsWF, static.viewWF.1, source.1, ?_, ?_⟩
-  · intro safe
+    static.promotion, static.retainedRoots, static.viewWF.layoutsWF, static.viewWF.1, source.1, ?_⟩
+  · dsimp only
+    intro safe
     have corr := steps safe
     refine ⟨?_, fun _ run => corr.divergence run, ?_⟩
     · intro q o finite obs
@@ -441,17 +442,24 @@ theorem lowerGraph_refines {mir : MIR lang profile} {memory : Interfaces.Memory 
       rcases corr.progress _ _ hp stuck.1 r with ⟨o, obs⟩ | ⟨q', tick⟩
       · exact stuck.2.2 o obs
       · exact stuck.2.1 q' tick
-  · intro safe
-    have corr := steps safe
-    refine ⟨⟨Related memory, fun _ q => stutterRank memory q, corr.initial, ?_, ?_⟩,
-      fun _ _ _ _ r => ⟨r.representation, r.effects⟩⟩
-    · intro p q q' hp hq r tick
-      rcases corr.matchStep hp hq r tick with ⟨p', step, rel⟩ | pause
-      · exact .inl ⟨p, p', .nil _, step, rel⟩
-      · exact .inr pause
-    · intro p q o hp hq r obs
-      have finish := corr.finish _ _ _ hp hq r obs
-      exact ⟨p, .nil _, finish, trace_at_result r finish (Interfaces.Memory.matchingResult_result obs)⟩
+
+/-- The local correspondence is a checkpoint simulation: related states are represented and
+carry equal effects (the internal proof technique behind `LowersMemory`). -/
+theorem checkpointRefinement_of_correspondence {mir : MIR lang profile}
+    {memory : Interfaces.Memory lang profile}
+    (steps : ProgramSafe Src mir → LocalCorrespondence (language := language) mir memory) :
+    memory.CheckpointRefinement (language := language) mir := by
+  intro safe
+  have corr := steps safe
+  refine ⟨⟨Related memory, fun _ q => stutterRank memory q, corr.initial, ?_, ?_⟩,
+    fun _ _ _ _ r => ⟨r.representation, r.effects⟩⟩
+  · intro p q q' hp hq r tick
+    rcases corr.matchStep hp hq r tick with ⟨p', step, rel⟩ | pause
+    · exact .inl ⟨p, p', .nil _, step, rel⟩
+    · exact .inr pause
+  · intro p q o hp hq r obs
+    have finish := corr.finish _ _ _ hp hq r obs
+    exact ⟨p, .nil _, finish, trace_at_result r finish (Interfaces.Memory.matchingResult_result obs)⟩
 
 /-- Classify every observed result of the production Memory execution. Ordinary
 returns and traps match an actual MIR execution, including its trace. -/
@@ -461,7 +469,7 @@ theorem LowersMemory.result_or_exhausted {mir : MIR lang profile} {memory : Inte
     (∃ p, Src.finite mir p ∧ Src.result mir p o ∧ Src.trace mir p = Dst.trace memory q) ∨
       o = .resourceExhausted := by
   rcases Memory.result_cases outcome with ordinary | exhausted
-  · exact .inl ((contract.2.2.2.2.2.2.2.2.2.2.1 safe).1 q o reached ordinary)
+  · exact .inl ((contract.2.2.2.2.2.2.2.2.2.2 safe).1 q o reached ordinary)
   · exact .inr exhausted
 
 /-- The resource policy can recover strict result matching by ruling out the
@@ -471,7 +479,7 @@ theorem LowersMemory.refines_of_bound {mir : MIR lang profile} {memory : Interfa
     (bound : ¬ Dst.observes memory .resourceExhausted) :
     BehaviorRefinement Src Dst Src.result Dst.result mir memory := by
   intro safe
-  refine ⟨?_, (contract.2.2.2.2.2.2.2.2.2.2.1 safe).2⟩
+  refine ⟨?_, (contract.2.2.2.2.2.2.2.2.2.2 safe).2⟩
   intro q o reached outcome
   rcases LowersMemory.result_or_exhausted contract safe reached outcome with matched | rfl
   · exact matched
@@ -489,7 +497,8 @@ every reachable state `q` that:
 3. every reachable state yields a valid `TransferCheckpoint` at any ceiling `≥ addressCeiling`
    (`ResidentHandles.transferCheckpoint`, `reachable_transferCheckpoint`), including at
    suspended-caller resumption (`ResidentHandles.return_resume_transferCheckpoint`);
-4. `LowersMemory` connects reachable `RepresentsCheckpoint` states directly to
+4. The lowering's checkpoint refinement (`Memory.CheckpointRefinement`, the proof technique
+   behind `LowersMemory`) connects reachable `RepresentsCheckpoint` states directly to
    `ResidentHandles`, `TransferCheckpoint`, `ZeroUnbacked`, and the `TransferProgress`
    corollaries (`JumpAt`, `BranchAt`, `CallAt`, `ReturnAt`, `DestructureAt`).
 -/
@@ -1533,19 +1542,19 @@ theorem ResidentHandles.return_resume_transferCheckpoint {memory : Interfaces.Me
     exact hProvs
   exact ⟨hRes, hRes.transferCheckpoint hge⟩
 
-/-- Reachable target states of a safe `LowersMemory` refinement simultaneously satisfy
+/-- Reachable target states of a safe checkpoint refinement simultaneously satisfy
 `RepresentsCheckpoint`, `ResidentHandles`, `TransferCheckpoint`, and `ZeroUnbacked`
 (`ISS-0125`), discharging the checkpoint preconditions of U02's `TransferProgress`
 corollaries across active and suspended frames. -/
-theorem LowersMemory.reachable_represents_resident {mir : MIR lang profile}
+theorem CheckpointRefinement.reachable_represents_resident {mir : MIR lang profile}
     {memory : Interfaces.Memory lang profile}
-    (contract : LowersMemory (language := language) mir memory)
+    (checkpoints : memory.CheckpointRefinement (language := language) mir)
     (safe : ProgramSafe Src mir) :
     ∀ q, Dst.finite memory q →
       ResidentHandles memory q ∧
       (∀ ceiling, profile.memoryTarget.addressCeiling ≤ ceiling → memory.TransferCheckpoint q ceiling) ∧
       ∃ p, Src.finite mir p ∧ memory.RepresentsCheckpoint p q ∧ memory.ZeroUnbacked q ∧ p.effects = q.effects := by
-  obtain ⟨sim, hSimRep⟩ := contract.2.2.2.2.2.2.2.2.2.2.2 safe
+  obtain ⟨sim, hSimRep⟩ := checkpoints safe
   have hSimReach : ∀ q, Dst.finite memory q → ∃ p, Src.finite mir p ∧ sim.related p q := by
     intro q hfin
     obtain ⟨start, hinit, path⟩ := hfin
@@ -1632,6 +1641,7 @@ from U02 (`TransferProgress.lean`). -/
 theorem LowersMemory.reachable_return_exhausted_iff {mir : MIR lang profile}
     {memory : Interfaces.Memory lang profile}
     (contract : LowersMemory (language := language) mir memory)
+    (checkpoints : memory.CheckpointRefinement (language := language) mir)
     (safe : ProgramSafe Src mir)
     {q read ended : MemoryRegisters language profile} {operand caller rest vs}
     (reached : Dst.finite memory q)
@@ -1642,7 +1652,7 @@ theorem LowersMemory.reachable_return_exhausted_iff {mir : MIR lang profile}
       Dst.result memory { q with resourceExhausted := true } .resourceExhausted) ↔
       (∃ ceiling, memory.ParamsValid caller.destination.toList vs resume ceiling) ∧
         ¬ memory.ParamSpaceFits caller.destination.toList resume) := by
-  obtain ⟨hRes, _, _, _, _, hUnbacked, _⟩ := LowersMemory.reachable_represents_resident contract safe q reached
+  obtain ⟨hRes, _, _, _, _, hUnbacked, _⟩ := CheckpointRefinement.reachable_represents_resident checkpoints safe q reached
   exact ⟨(hRes.return_resume_transferCheckpoint ret (Nat.le_refl _)).1,
     ret.exhausted_iff contract.layoutsWF hUnbacked⟩
 
