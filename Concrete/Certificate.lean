@@ -777,7 +777,7 @@ end TestBIRBytes
 carrier by its trap table's encoding, then its instruction stream (`TestBIRBytes.program`),
 then its canonical text (`BIR.birText`); and the LCB source function and job by their `Repr`.
 The trap-table and instruction-stream parts are kernel-evaluable; the `Repr` renderings are
-not (`Format.pretty` is `partial`), so the controls distinguish carriers by the former. Its hash
+not (`Format.pretty` is `partial`), so the controls distinguish carriers by the former (ISS-0160). Its hash
 is the identity, so a digest equation is an equation between encodings. -/
 private def testCodec : Codec where
   version := 1
