@@ -131,6 +131,21 @@ selected version and a typed identity: a manifest-absent marker or the domain-se
 digest of the exact manifest bytes. Check that an unsupported pin with an unknown table yields
 `MANIFEST-PIN`, while a supported pin with a reserved table yields `MANIFEST-KEY`.
 
+<a id="planned-2026-12-06-packages"></a>
+## Planned 2026-12-06 — Manifest frame now, dependency identity before slice 8, package manager in Phase G
+
+The coordinator scheduled this work after the owner's request to update the research and
+roadmap. The [survey note](project/PACKAGE_MANIFEST_RESEARCH.md) records the precedents.
+
+- Now, R-0589 records the [converged file-level frame](#converged-2026-12-06-pin-design) for
+  `Concrete.toml`. Step 7c qualifies version-first decoding and exact manifest identity in
+  certificates.
+- Before slice 8, [R-0752](../ROADMAP.md#r-0752) brings the dependency identity design for
+  decision. Its brief covers content-addressed fetching, a lockfile with mandatory hashes,
+  prohibition of build and install scripts, and a provenance plan.
+- In Phase G, [R-0753](../ROADMAP.md#r-0753) delivers the package manager, including registry,
+  publishing and provenance, resolution and workspaces, following the R-0752 decision.
+
 <a id="decided-2026-12-06-runtime-performance"></a>
 ## Decided 2026-12-06 — Research the runtime speed of the generated code and compare it with C, C++, Rust and Zig
 
@@ -2268,16 +2283,16 @@ the philosophy and AGENTS.md cite these entries and restate none of them.
   [predictable policy](#decided-project-predictable-policy), and its declared assumptions (target,
   heap, stack, foreign functions and the trusted surface) are written in the project's
   `Concrete.toml`. There is no separate policy or assumptions file.
-  - *Typed, versioned data.* Policy and assumption sections are typed and versioned; an unknown
-    section, key or version is refused, never ignored.
+  - *Typed data.* The one file-level `language-rules-version` selects the entire schema,
+    including the policy and assumption tables. Unknown sections, keys and versions are
+    refused under the [converged pin design](#converged-2026-12-06-pin-design).
   - *Only tightening.* A module may tighten a project policy, never relax it.
   - *Dependencies.* A dependency's `Concrete.toml` never relaxes the consumer's policy: dependencies
     are checked against the consumer's policy, transitively and fail-closed.
   - *Assumptions.* Assumptions are declared only where the facts cannot derive them. The facts query
     reports each one with the facts that rely on it, and any change to the declared set is reported
     as an assumption diff that fails CI until it is recorded with the change (R-0589).
-  - *Tables* (owner, 2026-11-06: "ok do everything", after Claude, Codex, agy and Kimi chose unanimously). The sections are the typed, versioned `[policy]` and `[assumptions]` tables;
-    an unknown key or version is refused. Slices 7 and 19 extend them.
+  - *Tables* (owner, 2026-11-06: "ok do everything", after Claude, Codex, agy and Kimi chose unanimously). The typed tables are `[policy]` and `[assumptions]`. Slices 7 and 19 extend them under the [file-level version rule](#converged-2026-12-06-pin-design).
 - <a id="decided-project-os-sandboxing"></a>**OS-level sandboxing is outside the compiler's scope**
   (owner, 2026-11-06: "shouldn't be even part of a compiler, that's something the user can decide"). OS-level sandboxing
   (seccomp/landlock, Capsicum, pledge/unveil) is outside the compiler's scope; users may apply it
@@ -2983,17 +2998,12 @@ ok but i said already all yes based on the best long term reviews of each agent 
   Provenance: recommendation L124574 / L124693; owner L124708, 2026-11-08T15:08:56.319Z.
   Current authority: [November 9 reopening](#decided-2026-11-09-older-proposals); bring the full proposal before deciding.
 
-  <a id="recovered-29-9"></a>**29-list item 9: RECOVERED; recovered evidence superseded by the November 9 reopening (not current).**
+  <a id="recovered-29-9"></a>**29-list item 9: Concrete.toml.**
 
-```text
-9. **`Concrete.toml`:** each table gets its own version, the policy is picked by name (for example `profile = "predictable"`), and trusted assumptions get an explicit setting. Version 1 fixes exactly what each named policy means.
-```
-
-  Final restatement:
-
-```text
-9. Each `Concrete.toml` table has its own version, the policy is chosen by name, and trusted assumptions get an explicit setting. (yes)
-```
+  The recovered proposal chose policies by name and gave trusted assumptions an explicit
+  setting. Its table versioning proposal was reopened on November 9. The
+  [converged pin design](#converged-2026-12-06-pin-design) selects the entire schema and its
+  defaults through one file-level `language-rules-version`.
 
   Owner reply:
 
