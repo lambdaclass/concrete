@@ -69,6 +69,7 @@ import Concrete.Origins
 import Concrete.Driver.Project
 import Concrete.Driver.Reference
 import Concrete.Driver.Registry
+import Concrete.Driver.Refines
 import Concrete.IntegratedCore
 import Concrete.IntegratedCore.Controls
 

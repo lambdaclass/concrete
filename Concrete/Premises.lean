@@ -21,7 +21,7 @@ import Concrete.Backend.ValidateEmit
 import Concrete.SourceCoreRefinement
 import Concrete.Memory.ReferenceSSAStage
 import Concrete.Slice0EndToEnd
-import Concrete.Driver.Registry
+import Concrete.Driver.Refines
 
 namespace Concrete
 

@@ -1,4 +1,4 @@
-import Concrete.Driver.Registry
+import Concrete.Driver.Refines
 
 /-!
 A concrete witness on the registered unchecked Core-to-MIR edge, the production bundle's

@@ -176,7 +176,7 @@ The image proposition `ImageCorrect` uses `ImagePremises.runtimeSafety` and `run
 
 ## Layout (lean root, few cohesive folders)
 
-Main.lean at the repository root implements the CLI. Concrete/Driver/Registry.lean runs the registered pipeline after Concrete/Stages.lean loads the input. Concrete/PremiseCatalog.lean lists its premises, which `concrete facts` reports. Concrete/Theorem.lean states the image claim, and Concrete/Certificate.lean defines the receipt schema and its open premises. The per-build Lean certificate emitter is planned.
+Main.lean at the repository root implements the CLI. Concrete/Driver/Registry.lean runs the registered pipeline after Concrete/Stages.lean loads the input; it does not import the source-to-LCB theorem, which Concrete/Driver/Refines.lean connects to it (`Driver.production_eq`, `Driver.run_refines`). Concrete/PremiseCatalog.lean lists its premises, which `concrete facts` reports. Concrete/Theorem.lean states the image claim, and Concrete/Certificate.lean defines the receipt schema and its open premises. The per-build Lean certificate emitter is planned.
 
 | Files under `Concrete/` | Purpose |
 |---|---|
