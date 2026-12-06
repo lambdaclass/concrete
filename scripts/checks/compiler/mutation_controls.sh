@@ -25,7 +25,7 @@
 # Mutation controls (Lean)); llvm 818 s of 900 s (91%) on aarch64-macos, 3 CPUs, and 398 s (44%)
 # on x86-64 Linux (jobs LLVM mutation controls). The refusal leg took 894 s for 402 module builds
 # on main at 142a52743 (CI run 47604221559); the registered driver's producers raised its plan to
-# 634, so CI runs it in two shards of 317 planned builds each (jobs Mutation controls (Lean,
+# 636, so CI runs it in two shards of 318 planned builds each (jobs Mutation controls (Lean,
 # shard K of 2)), each bound by the leg's 1500 s.
 # bounded.sh re-runs a timed-out leg once with twice the bound; that is INCOMPLETE if it times out.
 set -euo pipefail
