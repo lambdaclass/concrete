@@ -1,4 +1,3 @@
-import Concrete.SealedEquations.Interfaces.Contracts
 import Concrete.Validation.RegisterFormation
 import Concrete.BIR.Build
 import ConcreteChecks.StageInterfaces.Backends
