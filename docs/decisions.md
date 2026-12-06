@@ -61,9 +61,11 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
    The native continuation still needs module well-formedness, interpretation and
    toolchain/image premises. Report the module and native endpoints distinctly in the generated
    chain.
-   Prove the conditional registered LCB image link (ISS-0159) from the
-   successful run's single-entry, no-additional-jobs and validated-body facts under the named
-   native premises. Check the source-to-image bridge and give any residual premise an exact
+   Prove the conditional registered LCB image link (ISS-0159): prove the single-entry,
+   no-additional-jobs and validated-body facts from the actual successful run, and compose the
+   exact assembly, runtime, object and image handoffs under the named native premises. Audit the
+   source-to-image bridge separately within the chain; any residual prefix-safety,
+   maximal-refinement or observation-progress premise must be explicit, with an exact
    proposition and owner. Publish remaining native gaps and qualify the staged whole-path gate.
    Recover checked exit and unchecked trap witnesses on both backends and test that suppressing
    launch admission invalidates the intended claim.
@@ -71,7 +73,9 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
    re-check the final compiler theorem roots for the published claims, including root completeness,
    declaration fidelity, axiom policy and rejection of a corrupted proof. Run the focused
    chain mutations, including mismatched artifacts and suppressed launch admission, and check
-   each failure at its intended obligation. Follow the README on a clean host to build both
+   each failure at its intended obligation; on the final candidate, exercise dropped, reordered,
+   assumed and weakened links through the final chain. Publish what `ssa-work-ticks` actually
+   meters. Follow the README on a clean host to build both
    backends on both registered routes and replay their certificates. Record compiler, kernel,
    replay and CI step times, peak RSS, binary sizes and SSA ticks with toolchain and cache context.
    Report gross and net size against R-0743's 41,677 Lean-line reference and re-plan slice budgets.
