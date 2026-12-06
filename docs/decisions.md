@@ -20,9 +20,10 @@ The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided
 Status: decided
 Source: owner
 
-Context: the owner asked whether Concrete can generate code faster than C, C++, Rust and Zig,
-because its proved guarantees remove run-time checks and give the optimizer facts those languages
-must assume or guess. The coordinator proposed (a) a roadmap task for a runtime-speed benchmark
+Context: the owner asked whether Concrete can generate code faster than C, C++, Rust and Zig. The
+research question, as put, was whether its proved guarantees remove run-time checks and give the
+optimizer facts those languages must assume or guess; the note tests that question and does not
+adopt its premise. The coordinator proposed (a) a roadmap task for a runtime-speed benchmark
 suite comparing Concrete's generated code with equivalent C, C++, Rust and Zig programs, growing per
 slice, and (b) a research note setting the goal and the hypotheses to test. The owner approved both,
 then widened the request.
@@ -35,14 +36,19 @@ Decided:
 
 1. **The research goal** is recorded as testable hypotheses, not claims, in
    [note 07](proposals/compiler-architecture/07-performance-from-proved-guarantees.md): at or above
-   safe Rust where proofs remove checks (H1), parity with C and C++ on general code (H2), and large
-   wins only on specific workloads through named levers (H3), with what would falsify each.
-2. **The benchmark suite** is task [R-0749](../ROADMAP.md#r-0749): harness and recording from `B0b`,
-   comparisons growing per slice, results recorded by exact SHA like R-0550.
+   safe Rust where discharged evidence removes checks (H1), parity with C and, separately, with C++
+   on general code (H2), and large wins only on specific workloads through named levers (H3), with
+   preregistered tolerances and thresholds and what would falsify each.
+2. **The benchmark suite** is task [R-0749](../ROADMAP.md#r-0749), the single owner of
+   cross-language benchmark definitions and results: harness, recording and equivalence contract
+   from `B0b`, speed comparisons from slice 4, results recorded by exact SHA, route assurance and
+   each competitor's actual backend, like R-0550. R-0424 keeps flagship and corpus tracking, R-0740
+   displays R-0749's results, and each transform and its proof gates stay with its optimizer task.
 3. **Every lever has an owning task.** Existing tasks keep the levers they own (R-0711, R-0730,
    R-0731, R-0727), each row extended with its performance hypothesis. The two levers without an
    owner become [R-0750](../ROADMAP.md#r-0750) (allocation planning from linear ownership) and
-   [R-0751](../ROADMAP.md#r-0751) (bounded partial evaluation and specialization).
+   [R-0751](../ROADMAP.md#r-0751) (bounded partial evaluation and specialization), each with its own
+   eligibility evidence per candidate; no guarantee makes a lever legal by itself.
 
 Not changed: no language rule is decided. Owner-gated items stay gated, including private layouts
 under R-0731 and explicit SIMD under R-0726. Speed and size stay report-only until the owner sets a

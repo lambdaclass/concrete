@@ -82,6 +82,6 @@ An untrusted CP-SAT or ILP solver proposes instruction selection, registers and 
 |---|---|---|---|
 | **1. Multi-obligation indexed BIR validator** | B0b | Acyclic callable-function validator with header invariants, exact trap occurrences and per-function IR slot counts | Accept a nonidentity rewrite. Reject a wrong constant, swapped trap, corrupted uncalled helper and growth of a smaller frame. Measure replay. |
 | **2. CFG/cut-point validator + source replacement** | Slices 3–5 | Local verification conditions, progress rank and a source correspondence theorem for the supported subset | Refuse an injected silent cycle and mismatched origins. Check composition through `Pipeline.endToEnd` or `registeredLCBEndToEnd` under its premises. |
-| **3. Joint backend solver + LCB validator** | Post-`LP0` / Phase E | External CP-SAT/e-graph solver adapter + proved LCB symbolic regalloc/schedule validator feeding `R-0517` & `R-0727` | Proved LCB validator soundness, cross-backend differential parity, benchmark speedup evidence (`R-0424`) |
+| **3. Joint backend solver + LCB validator** | Post-`LP0` / Phase E | External CP-SAT/e-graph solver adapter + proved LCB symbolic regalloc/schedule validator feeding `R-0517` & `R-0727` | Proved LCB validator soundness, cross-backend differential parity, benchmark speedup evidence (`R-0749`) |
 
 **Spec impact:** The validator and wire format are compiler tooling. Extracted-model replacement requires the R-0495 decision. Native validation follows LP0 under R-0299 and R-0517.
