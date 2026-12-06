@@ -434,6 +434,18 @@ def overflowView : AdmissionView :=
     resultSpan := spanRet
   }
 
+/-- Slice 0 two-binder fixture: `let v0 = 255 + 1; let v1 = v0; return v1;`. Both binders are
+used (OWN-5); unchecked typing accepts it and it traps at site `⟨0⟩`. The owner-correspondence
+controls (`Core/Ownership.lean`) lower it. -/
+def ownerPairView : AdmissionView :=
+  .zero {
+    bindings := [⟨⟨⟨0⟩, .add (.lit 255) (.lit 1)⟩, spanMain, spanDecl, (spanLeft, spanRight), .unnamed none⟩,
+      ⟨⟨⟨1⟩, .atom (.var ⟨0⟩)⟩, spanRet, spanDecl, (), .unnamed none⟩]
+    ret := .var ⟨1⟩
+    returnSpan := spanRet
+    resultSpan := spanRet
+  }
+
 private def tokenName : ConcreteSpec.Name := ⟨"Token"⟩
 
 /-- Slice 1 fixture exercising all empty-linear nominal operations plus immediate dead
@@ -522,6 +534,14 @@ private theorem ret0Core_uncheckedWF : ret0Core.UncheckedWF :=
 
 theorem overflowCore_uncheckedWF : overflowCore.UncheckedWF :=
   mkCore_uncheckedWF overflowView overflowCore_wf (by decide)
+
+def ownerPairCore : CoreInput (sliceLanguage slice0) := mkCore ownerPairView
+
+theorem ownerPairCore_uncheckedWF : ownerPairCore.UncheckedWF :=
+  mkCore_uncheckedWF ownerPairView
+    (mkCore_wf ownerPairView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+      (by decide) (by decide))
+    (by decide)
 
 private theorem nominalCore_uncheckedWF : nominalCore.UncheckedWF :=
   mkCore_uncheckedWF nominalView nominalCore_wf (by decide)

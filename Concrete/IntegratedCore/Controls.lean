@@ -826,7 +826,7 @@ private abbrev overflowSem := MIR.Execution (language := sliceLanguage slice0)
 
 private theorem overflowLowers : LowersUnchecked overflowCore overflowMIR := by
   have eligible := (ConcreteSpec.Admission.checkStatic_iff overflowWF).1 (by rfl)
-  refine ⟨eligible, rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, overflowConsumes, ⟨preservesOwnerMutability_of_immutable (ownership_immutable_of_all (by with_unfolding_all rfl)) rfl, rfl⟩, ?_⟩
+  refine ⟨eligible, rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, overflowConsumes, ⟨checkOwnerMutability_iff.mp (by decide +kernel), rfl⟩, ?_⟩
   · intro _
     let S := CoreInput.Execution (language := sliceLanguage slice0)
     let finish := nextConfig (nextConfig overflowMachine.initial)

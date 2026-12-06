@@ -2081,30 +2081,143 @@ private theorem lowerWith_handoffWF {slice : Slice} {profile : Profile}
     Concrete.Memory.promotionView_promotionPlacesWF mir view.1 mat formed,
     Concrete.Memory.slice_promotionView_virtual_copy mir⟩
 
+/-- Every instruction the straight-line lowering emits binds at most one root. -/
+private theorem lowerBinding_boundRoots {slice : Slice} {discharges : Discharges (sliceLanguage slice)}
+    {freshBase pos : Nat} {origin : Origin} {statement : StraightBinding} {row : LowerRow slice}
+    (lowered : lowerBinding discharges freshBase pos origin statement = .ok row) :
+    ∀ inst ∈ row.insts, inst.instruction.boundRoots.length ≤ 1 := by
+  intro inst member
+  unfold lowerBinding at lowered
+  repeat' split at lowered
+  all_goals (try cases lowered)
+  all_goals simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+  all_goals (try subst member)
+  all_goals simp [MIRInst.boundRoots] at *
+
+private theorem lowerBindings_boundRoots {slice : Slice} {discharges : Discharges (sliceLanguage slice)}
+    {freshBase : Nat} :
+    ∀ {rows : List LocatedStraightBinding} {origins : List (SiteId × Origin)} {pos : Nat}
+      {res : LowerRow slice}, lowerBindings discharges freshBase rows origins pos = .ok res →
+      ∀ inst ∈ res.insts, inst.instruction.boundRoots.length ≤ 1
+  | [], [], _, _, lowered => by
+    cases lowered
+    intro _ member
+    cases member
+  | row :: rest, (_, origin) :: restOrigins, pos, res, lowered => by
+    unfold lowerBindings at lowered
+    cases head : lowerBinding discharges freshBase pos origin row.statement with
+    | error => simp [head, bind, Except.bind] at lowered
+    | ok first =>
+      cases tail : lowerBindings discharges freshBase rest restOrigins (pos + 1) with
+      | error => simp [head, tail, bind, Except.bind] at lowered
+      | ok second =>
+        simp only [head, tail, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at lowered
+        subst lowered
+        intro inst member
+        rcases List.mem_append.mp member with member | member
+        · exact lowerBinding_boundRoots head inst member
+        · exact lowerBindings_boundRoots tail inst member
+  | [], _ :: _, _, _, lowered | _ :: _, [], _, _, lowered => by
+    simp [lowerBindings] at lowered
+
+/-- Instructions at distinct sites, each binding at most one root, bind at most one root per site. -/
+private theorem rootsAtSite_unique {slice : Slice} :
+    ∀ {insts : List (LocatedOp (MIRInst (sliceLoweringLanguage slice)))},
+      (insts.map fun inst => inst.origin.operation).Nodup →
+      (∀ inst ∈ insts, inst.instruction.boundRoots.length ≤ 1) → ∀ site : SiteId,
+      ∀ bound ∈ insts.flatMap (fun op => if op.origin.operation = site then op.instruction.boundRoots else []),
+      ∀ other ∈ insts.flatMap (fun op => if op.origin.operation = site then op.instruction.boundRoots else []),
+        bound = other
+  | [], _, _, _, _, member, _, _ => by cases member
+  | inst :: rest, distinct, single, site, bound, inBound, other, inOther => by
+    rw [List.map_cons, List.nodup_cons] at distinct
+    have restSingle : ∀ op ∈ rest, op.instruction.boundRoots.length ≤ 1 :=
+      fun op member => single op (List.mem_cons_of_mem _ member)
+    rw [List.flatMap_cons] at inBound inOther
+    by_cases here : inst.origin.operation = site
+    · have restEmpty : rest.flatMap (fun op => if op.origin.operation = site then op.instruction.boundRoots else []) = [] := by
+        rw [List.flatMap_eq_nil_iff]
+        intro op member
+        have other : op.origin.operation ≠ site := by
+          intro same
+          exact distinct.1 (here ▸ same ▸ List.mem_map_of_mem member)
+        simp [other]
+      simp only [restEmpty, List.append_nil, here, ↓reduceIte] at inBound inOther
+      have short := single inst List.mem_cons_self
+      cases roots : inst.instruction.boundRoots with
+      | nil => rw [roots] at inBound; cases inBound
+      | cons first more =>
+        rw [roots] at short inBound inOther
+        cases more with
+        | nil =>
+          rw [List.mem_singleton] at inBound inOther
+          exact inBound.trans inOther.symm
+        | cons => simp at short
+    · simp only [here, ↓reduceIte, List.nil_append] at inBound inOther
+      exact rootsAtSite_unique distinct.2 restSingle site bound inBound other inOther
+
 private theorem lowerWith_preservesOwnerMutability {slice : Slice} {profile : Profile}
     {core : CoreInput (sliceLanguage slice)} {v : AdmissionView}
     {discharges : Discharges (sliceLanguage slice)}
-    {mir : MIR (sliceLoweringLanguage slice) profile}
+    {body : LowerRow slice} {mir : MIR (sliceLoweringLanguage slice) profile}
     (hrep : v.Represents core)
+    (hbind : lowerBindings discharges v.located.freshBase v.located.bindings v.located.bindingOrigins 0 = .ok body)
+    (hspec : LowerBindingsSpec v.located discharges [] 0 v.located.bindings v.located.bindingOrigins body)
     (hmir : lowerProgram core.project v.located discharges = .ok mir) :
     PreservesOwnerMutability core mir := by
-  have hmut : mir.mutableLocals = [] := by
+  have hmirEq : mir = {
+      declarations := v.located.decls, project := core.project, entry := earlyEntry,
+      signatures := [(earlyEntry, ⟨[], some byteTy⟩)],
+      functions := [(earlyEntry, (body.locals, {
+        entry := ⟨0⟩
+        blocks := #[{
+          id := ⟨0⟩, params := [], body := body.insts,
+          ending := (lowerEnding (slice := slice) v.located).1,
+          boundaryOrigins := body.boundary ++ (lowerEnding (slice := slice) v.located).2 }] }))],
+      mutableLocals := [] } := by
     unfold lowerProgram at hmir
-    cases hb : lowerBindings discharges v.located.freshBase v.located.bindings v.located.bindingOrigins 0 with
-    | error _ => simp [hb, Bind.bind, Except.bind] at hmir
-    | ok res =>
-      simp only [hb, Bind.bind, Except.bind, Pure.pure, Except.pure, Except.ok.injEq] at hmir
-      subst mir; rfl
+    simp only [hbind, Bind.bind, Except.bind, Pure.pure, Except.pure, Except.ok.injEq] at hmir
+    exact hmir.symm
   have hcoreOwn : core.machineProgram.ownership =
       StraightProgram.owners v.located.freshBase v.located.bindings 0 := by
     obtain ⟨_, eq, hpay⟩ := hrep
     have heq : eq = rfl := rfl
     rw [heq] at hpay
     simp [CoreInput.machineProgram, hpay, Payload.execution, AdmissionView.execution]
-  refine preservesOwnerMutability_of_immutable ?_ hmut
-  intro owner descriptor member
-  rw [hcoreOwn] at member
-  exact owners_not_mutable v.located.freshBase v.located.bindings 0 owner descriptor member
+  have hcoreParams : ∀ fn function, AList.lookup core.machineProgram.body.fns fn = some function →
+      function.params = [] := by
+    obtain ⟨_, eq, hpay⟩ := hrep
+    have heq : eq = rfl := rfl
+    rw [heq] at hpay
+    intro fn function found
+    have hexec : core.machineProgram = (Payload.straightLine (language := sliceLanguage slice) v rfl).execution := by
+      unfold CoreInput.machineProgram
+      rw [hpay]
+    have general : ∀ entry ∈ (Payload.straightLine (language := sliceLanguage slice) v rfl).execution.body.fns,
+        entry.2.params = [] := by
+      intro entry member
+      simp only [Payload.execution, AdmissionView.execution] at member
+      cases member with
+      | head => rfl
+      | tail _ rest => cases rest
+    have transported : ∀ entry ∈ core.machineProgram.body.fns, entry.2.params = [] := hexec ▸ general
+    exact transported _ (AList.lookup_mem found)
+  refine preservesOwnerMutability_of_immutable ?_ (by rw [hmirEq]) ?_
+  · intro owner descriptor member
+    rw [hcoreOwn] at member
+    exact owners_not_mutable v.located.freshBase v.located.bindings 0 owner descriptor member
+  · intro fn locals graph member function found
+    rw [hmirEq] at member
+    cases List.mem_singleton.mp member
+    refine ⟨fun roots inRoots => ?_, fun _ site _ bound inBound other inOther => ?_⟩
+    · rw [hcoreParams _ function found]
+      have : roots = [] := by
+        simpa [MIRGraph.entryParamRoots] using inRoots
+      rw [this]; rfl
+    · simp only [MIRGraph.rootsBoundAtSite, List.flatMap_cons,
+        List.flatMap_nil, List.append_nil] at inBound inOther
+      exact rootsAtSite_unique hspec.instSitesNodup (lowerBindings_boundRoots hbind) site
+        bound inBound other inOther
 
 private theorem lowerWith_consumesEvidence {slice : Slice} {profile : Profile}
     {core : CoreInput (sliceLanguage slice)} {v : AdmissionView}
@@ -4978,7 +5091,7 @@ theorem lowerWith_spec {slice : Slice} {profile : Profile}
   have horigPres : PreservesOrigins (List.map Prod.snd core.machineProgram.origins) mir.origins := by
     rw [hcoreOrigs]
     exact lowerProgram_origins core.project p discharges hbind hspec.originsMatch mir hprogOk
-  have hmutPres := lowerWith_preservesOwnerMutability hrep hprogOk
+  have hmutPres := lowerWith_preservesOwnerMutability hrep hbind hspec hprogOk
   have hconsEv := lowerWith_consumesEvidence hrep hwf hdisch hbind hspec hprogOk
   have hbehRef := (lowerWith_behaviorRefinement hrep huncheckedOrig hdisch hdeclsOk hbodyOk hbind hspec hprogOk).1
   refine ⟨mir, hlowerOk, hhandWF, rfl, hcoreEntry.symm, horigPres, hconsEv,
