@@ -582,10 +582,10 @@ theorem carriers_bir_wf {profile : Profile} {route : Route} {input : Source}
   cases route with
   | checked =>
     dsimp only at ran
-    obtain ⟨admitted, admit, ran⟩ := mapError_bind_ok ran
+    obtain ⟨admitted, admitRan, ran⟩ := mapError_bind_ok ran
     obtain ⟨lowered, lowerCore, ran⟩ := mapError_bind_ok ran
     have admittedWF := stage_output (IntegratedCore.admission_validated (production profile) rfl)
-      pendingWF admit
+      pendingWF admitRan
     exact tail (stage_output (IntegratedCore.lowerCore_validated (production profile) rfl)
       admittedWF lowerCore) ran
   | unchecked =>
