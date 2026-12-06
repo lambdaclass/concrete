@@ -516,10 +516,15 @@ example (project : Project) :
       (.returned 42 ByteArray.empty) := by
   with_unfolding_all exact (fullSplitReturns project).1
 
+/-- The registered builder's output for `fullSplitSSA`. -/
+private theorem fullSplitBuilt (project : Project) :
+    Concrete.BIR.Build.build (fullSplitSSA project) = .ok (fullSplitBIR project) := by
+  with_unfolding_all rfl
+
 -- The reachable aggregate witness also satisfies the function-preservation check.
 example (project : Project) :
-    BuildsBIR (language := twoFieldLanguage) (fullSplitSSA project) (fullSplitBIR project) := by
-  exact Concrete.BIR.Build.build_buildsBIR (by with_unfolding_all rfl)
+    BuildsBIR (language := twoFieldLanguage) (fullSplitSSA project) (fullSplitBIR project) :=
+  Concrete.BIR.Build.build_buildsBIR (fullSplitBuilt project)
 
 -- Dropping a binding changes the decoded entry body, so the registered builder, which
 -- re-encodes the entry graph exactly (`build_entryGraph_eq`), cannot produce this BIR.
@@ -1158,7 +1163,7 @@ private theorem dropped_stuck (project : Project) :
 -- `BIR.PreservesProgram` refuses it: the safe SSA program returns 42, while this
 -- BIR reaches the destructure that omits a linear field and stops there.
 set_option maxRecDepth 4096 in
-example (project : Project) :
+private theorem dropped_refused (project : Project) :
     let ssa := fullSplitSSA project
     let bir := fullSplitBIR project true
     (bir.project = ssa.project ∧ bir.TrapSlotsWF ∧ bir.TrapsMatch ssa ∧ PreservesOrigins ssa.origins bir.origins ∧
@@ -1178,6 +1183,32 @@ example (project : Project) :
     cases trap
   · intro builds
     exact (builds.refines (fullSplitSafe project)).2.2 _ (dropped_stuck project)
+
+/-- The targeted edit: every destructure keeps only its first binding. -/
+private def dropSecondBinding : SSAOp testLowering → SSAOp testLowering
+  | .located origin (.destructure src bindings) => .located origin (.destructure src (bindings.take 1))
+  | op => op
+
+private def dropSecondBindings (bir : BIR testLowering fullSplitProfile) : BIR testLowering fullSplitProfile :=
+  {bir with functions := List.map (fun row => (row.1, row.2.1,
+    {row.2.2 with blocks := row.2.2.blocks.map fun block =>
+      {block with body := block.body.map dropSecondBinding}})) bir.functions}
+
+/-- `BIR.PreservesProgram` alone refuses the registered builder's output for `fullSplitSSA` once
+its destructure drops the second binding: the edited output is `fullSplitBIR project true`. -/
+example (project : Project) :
+    let ssa := fullSplitSSA project
+    ∃ output, Concrete.BIR.Build.build ssa = .ok output ∧
+      BuildsBIR (language := twoFieldLanguage) ssa output ∧
+      let bir := dropSecondBindings output
+      (bir.project = ssa.project ∧ bir.TrapSlotsWF ∧ bir.TrapsMatch ssa ∧ PreservesOrigins ssa.origins bir.origins ∧
+        bir.frameSlots ≤ fullSplitProfile.maxBIRSlots ∧ BIR.EntryMatches (language := twoFieldLanguage) ssa bir) ∧
+      ¬ BuildsBIR (language := twoFieldLanguage) ssa bir := by
+  have edited : dropSecondBindings (fullSplitBIR project) = fullSplitBIR project true := by
+    with_unfolding_all rfl
+  refine ⟨_, fullSplitBuilt project, Concrete.BIR.Build.build_buildsBIR (fullSplitBuilt project), ?_⟩
+  rw [edited]
+  exact dropped_refused project
 
 private def returnSSA (project : Project) : SSA testLowering testProfile :=
   let block : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨(), .literal ⟨[0]⟩⟩), []⟩
@@ -1332,9 +1363,9 @@ example (project : Project) :
     sameSlots ▸ ‹_›, entry, behaviorTrans refines (paddingRefines project)⟩, paddedShapeDiffers project⟩
 
 set_option maxRecDepth 4096 in
-/-- Negative control: the builder's output with the returned literal changed from 0 to 42 meets
-every relaxed static clause and is refused only by `BIR.PreservesProgram`. -/
-example (project : Project) :
+/-- The builder's output with the returned literal changed from 0 to 42 meets every relaxed
+static clause and is refused only by `BIR.PreservesProgram`. -/
+private theorem fortyTwo_refused (project : Project) :
     let ssa := returnSSA project
     let bir := birReturn project true
     (bir.project = ssa.project ∧ bir.TrapSlotsWF ∧ bir.TrapsMatch ssa ∧
@@ -1364,5 +1395,28 @@ example (project : Project) :
     sourceResult p reached
   have same := Option.some.inj (sourceResult.symm.trans result)
   cases same
+
+/-- The targeted edit: every block returns the literal 42. -/
+private def returnFortyTwo (bir : BIR testLowering testProfile) : BIR testLowering testProfile :=
+  {bir with functions := List.map (fun row => (row.1, row.2.1,
+    {row.2.2 with blocks := row.2.2.blocks.map fun block =>
+      {block with ending := .ret (some ⟨(), .literal ⟨[42]⟩⟩)}})) bir.functions}
+
+/-- Negative control: the registered builder's output for `returnSSA`, edited to return 42, meets
+every relaxed static clause and is refused only by `BIR.PreservesProgram`. -/
+example (project : Project) :
+    let ssa := returnSSA project
+    ∃ output, Concrete.BIR.Build.build ssa = .ok output ∧
+      BuildsBIR (language := testLanguage) ssa output ∧
+      let bir := returnFortyTwo output
+      (bir.project = ssa.project ∧ bir.TrapSlotsWF ∧ bir.TrapsMatch ssa ∧
+        PreservesOrigins ssa.origins bir.origins ∧ bir.frameSlots ≤ testProfile.maxBIRSlots ∧
+        BIR.EntryMatches (language := testLanguage) ssa bir) ∧
+      ¬ BuildsBIR (language := testLanguage) ssa bir := by
+  have edited : returnFortyTwo (birReturn project false) = birReturn project true := by
+    with_unfolding_all rfl
+  refine ⟨_, returnBuilt project, Concrete.BIR.Build.build_buildsBIR (returnBuilt project), ?_⟩
+  rw [edited]
+  exact fortyTwo_refused project
 
 end StageInterfaceControls
