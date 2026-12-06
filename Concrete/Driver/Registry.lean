@@ -468,6 +468,145 @@ theorem afterAdmissionCarriers_output {slice : Slice} {profile : Profile}
   congr; funext; congr; funext
   cases (registry passes).emit.run _ <;> rfl
 
+private theorem bind_congr' {ε α β : Type _} {x : Except ε α} {f g : α → Except ε β}
+    (h : ∀ a, f a = g a) : x.bind f = x.bind g := by
+  cases x
+  · rfl
+  · exact h _
+
+/-- The carriers of a run of either route, each the output of its registered stage. The
+checked route's are its front end followed by `afterAdmissionCarriers` (`carriers_checked`);
+their final output is the run's (`carriers_output`). -/
+def carriers {slice : Slice} {profile : Profile} (passes : Passes slice profile) (route : Route)
+    (input : Source) : Except Failure (Carriers slice profile) := do
+  let r := registry passes
+  let stream ← (r.lexer.run input).mapError .lex
+  let ast ← (r.parser.run stream).mapError .parse
+  let pending ← (r.elaborator.run ast).mapError .elaborate
+  let lowered ← match route with
+    | .checked => do
+      let admitted ← (r.admission.run pending).mapError .admission
+      (r.lowerCore.run admitted).mapError .stage
+    | .unchecked => do
+      let prepared ← (r.eligibility.run pending).mapError .stage
+      let core ← (r.typing.run prepared).mapError .stage
+      (r.lowerUnchecked.run core).mapError .stage
+  let mir ← (r.mirPasses.run lowered).mapError .pass
+  let memory ← (r.lowerMemory.run mir).mapError .stage
+  let memory' ← (r.memoryPasses.run memory).mapError .pass
+  let ssa ← (r.buildSSA.run memory').mapError .stage
+  let ssa' ← (r.ssaPasses.run ssa).mapError .pass
+  let bir ← (r.buildBIR.run ssa').mapError .stage
+  let bir' ← (r.birPasses.run bir).mapError .pass
+  let output ← (r.emit.run bir').mapError .stage
+  return ⟨lowered, memory, ssa, bir, output⟩
+
+/-- The carriers' final output is the run's output, on either route. -/
+theorem carriers_output {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (route : Route) (input : Source) :
+    (carriers passes route input).map Carriers.output = run passes route input := by
+  cases route
+  · simp only [carriers, run, afterParse, bind_eq, bind_map']
+    iterate 12 refine bind_congr' fun _ => ?_
+    cases (registry passes).emit.run _ <;> rfl
+  · simp only [carriers, run, afterParse, bind_eq, bind_map']
+    iterate 13 refine bind_congr' fun _ => ?_
+    cases (registry passes).emit.run _ <;> rfl
+
+private theorem mapError_bind_ok {ε ε' α β : Type _} {x : Except ε α} {f : ε → ε'}
+    {g : α → Except ε' β} {c : β} (h : (x.mapError f).bind g = .ok c) :
+    ∃ a, x = .ok a ∧ g a = .ok c := by
+  cases x with
+  | error => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+private theorem stage_output {A R B : Type} {stage : Stage A R B} (valid : stage.Validated)
+    {a : A} {b : B} (ready : stage.inputInvariant a) (ran : stage.run a = .ok b) :
+    stage.outputInvariant b :=
+  (valid.1 a b ready ran).1
+
+/-- **The BIR carrier of every successful production run is well formed**, on either route
+and at every profile: each stage's output invariant holds on its registered output, from the
+entry invariant a successful run establishes (`Slice0EndToEnd.ready`), through the validated
+stages of the production bundle, whose intra-IR pass lists are empty. -/
+theorem carriers_bir_wf {profile : Profile} {route : Route} {input : Source}
+    {c : Carriers slice0 profile} (ran : carriers (production profile) route input = .ok c) :
+    c.bir.WF (language := sliceLanguage slice0) := by
+  have output : run (production profile) route input = .ok c.output := by
+    rw [← carriers_output, ran]; rfl
+  have erased := run_erase (production profile) route input
+  rw [output, production_eq] at erased
+  have entry : (registry (production profile)).lexer.inputInvariant input := by
+    have ready := Slice0EndToEnd.ready erased.symm
+    rw [production_eq]
+    cases route <;> exact ready
+  let r := registry (production profile)
+  simp only [carriers, bind_eq] at ran
+  obtain ⟨stream, lexed, ran⟩ := mapError_bind_ok ran
+  obtain ⟨ast, parsed, ran⟩ := mapError_bind_ok ran
+  obtain ⟨pending, elaborated, ran⟩ := mapError_bind_ok ran
+  have streamWF := stage_output (Frontend.Validate.lexer_validated _ rfl) entry lexed
+  have astWF := stage_output (Frontend.Validate.parser_validated (production profile)) streamWF parsed
+  have pendingWF := stage_output (Frontend.Validate.elaborator_validated _ rfl) astWF elaborated
+  have tail : ∀ {lowered : MIR (sliceLoweringLanguage slice0) profile},
+      MIR.HandoffWF (language := sliceLanguage slice0) lowered →
+      ((r.mirPasses.run lowered).mapError Failure.pass).bind (fun mir =>
+        ((r.lowerMemory.run mir).mapError Failure.stage).bind fun memory =>
+        ((r.memoryPasses.run memory).mapError Failure.pass).bind fun memory' =>
+        ((r.buildSSA.run memory').mapError Failure.stage).bind fun ssa =>
+        ((r.ssaPasses.run ssa).mapError Failure.pass).bind fun ssa' =>
+        ((r.buildBIR.run ssa').mapError Failure.stage).bind fun bir =>
+        ((r.birPasses.run bir).mapError Failure.pass).bind fun bir' =>
+        ((r.emit.run bir').mapError Failure.stage).bind fun output =>
+          pure ⟨lowered, memory, ssa, bir, output⟩) = .ok c →
+      c.bir.WF (language := sliceLanguage slice0) := by
+    intro lowered loweredWF ran
+    obtain ⟨mir, mirPasses, ran⟩ := mapError_bind_ok ran
+    obtain rfl : lowered = mir := Except.ok.inj (mirPasses : Except.ok lowered = Except.ok mir)
+    obtain ⟨memory, lowerMemory, ran⟩ := mapError_bind_ok ran
+    obtain ⟨memory', memoryPasses, ran⟩ := mapError_bind_ok ran
+    obtain rfl : memory = memory' := Except.ok.inj (memoryPasses : Except.ok memory = Except.ok memory')
+    obtain ⟨ssa, buildSSA, ran⟩ := mapError_bind_ok ran
+    obtain ⟨ssa', ssaPasses, ran⟩ := mapError_bind_ok ran
+    obtain rfl : ssa = ssa' := Except.ok.inj (ssaPasses : Except.ok ssa = Except.ok ssa')
+    obtain ⟨bir, buildBIR, ran⟩ := mapError_bind_ok ran
+    obtain ⟨bir', birPasses, ran⟩ := mapError_bind_ok ran
+    obtain rfl : bir = bir' := Except.ok.inj (birPasses : Except.ok bir = Except.ok bir')
+    obtain ⟨_, _, ran⟩ := mapError_bind_ok ran
+    cases ran
+    have memoryWF := stage_output (Memory.Validate.lowerMemory_validated (production profile) rfl)
+      loweredWF lowerMemory
+    have ssaWF := stage_output (Memory.ReferenceSSA.buildSSA_validated (production profile) rfl)
+      memoryWF buildSSA
+    exact stage_output (BIR.Build.build_registered_validated (production profile) rfl) ssaWF buildBIR
+  cases route with
+  | checked =>
+    dsimp only at ran
+    obtain ⟨admitted, admit, ran⟩ := mapError_bind_ok ran
+    obtain ⟨lowered, lowerCore, ran⟩ := mapError_bind_ok ran
+    have admittedWF := stage_output (IntegratedCore.admission_validated (production profile) rfl)
+      pendingWF admit
+    exact tail (stage_output (IntegratedCore.lowerCore_validated (production profile) rfl)
+      admittedWF lowerCore) ran
+  | unchecked =>
+    dsimp only at ran
+    obtain ⟨prepared, eligible, ran⟩ := mapError_bind_ok ran
+    obtain ⟨core, typed, ran⟩ := mapError_bind_ok ran
+    obtain ⟨lowered, lowerUnchecked, ran⟩ := mapError_bind_ok ran
+    have preparedWF := stage_output (eligibilityEntry_validated (sliceLanguage slice0) slice0)
+      pendingWF eligible
+    have coreWF := stage_output (IntegratedCore.typingEntry_validated (sliceLanguage slice0) slice0)
+      preparedWF typed
+    exact tail (stage_output (IntegratedCore.lowerUnchecked_validated (production profile) rfl)
+      coreWF.2 lowerUnchecked) ran
+
+/-- The checked route's carriers are its front end followed by `afterAdmissionCarriers`. -/
+theorem carriers_checked {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (input : Source) :
+    carriers passes .checked input = (front passes input).bind (afterAdmissionCarriers passes) := by
+  simp only [carriers, front, bind_eq, bind_assoc']
+  rfl
+
 /-- The checked route is its front end followed by the rest of the chain. -/
 theorem run_checked {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (input : Source) :
