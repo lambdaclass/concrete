@@ -197,74 +197,203 @@ example :
     with_unfolding_all exact congrArg (Option.map (·.kind)) site
   cases (Option.some.inj abort).trans kinds
 
--- Swapping two same-kind slots changes the diagnostic site, which `TrapsMatch` refuses.
-example :
-    let p := profile .lcb 4
-    let _input := finalTwoSite p
-    let bad (output : BIR lowering p) := { output with sites := #[⟨.overflow, orig1⟩, ⟨.overflow, orig0⟩, ⟨.abort, orig2⟩] }
-    ¬ (buildMutant (p := p) fun s => (build s).map bad).Validated := by
-  intro p input bad valid
-  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
-  let output := (build input).toOption.get (by with_unfolding_all rfl)
-  have built := (valid.1 input (bad output) wf (by with_unfolding_all rfl)).2.1
-  obtain ⟨entry, site, _, origins⟩ := trapsMatch_site (slot := ⟨0⟩) built.2.2.1
-    (List.mem_singleton_self _) (List.mem_cons_of_mem _ List.mem_cons_self) rfl
-    (by with_unfolding_all rfl) (by with_unfolding_all decide) (by with_unfolding_all rfl)
-    (by with_unfolding_all rfl)
-  have swapped : some orig1 = some entry.origin := by
-    with_unfolding_all exact congrArg (Option.map (·.origin)) site
-  have wrong := (Option.some.inj swapped).trans origins
-  have ids := congrArg Origin.operation wrong
-  cases ids
+/-! ### Trap-table controls on the registered builder
 
--- An empty trap table leaves slot 0 of the entry's trap terminator dangling, which
--- `TrapSlotsWF` refuses.
+`trapPairSSA` returns 42 from its entry block; two unreachable blocks trap with `.overflow` at
+`orig0` and at `orig1`, so the input already carries both origins. The registered builder gives it a
+two-entry trap table. Each control edits that output in one place and proves every other
+`BuildsBIR` clause, carried from the builder's own `BuildsBIR` where the edit keeps the field: the
+entry returns 42 at once in both programs, so the behavior clause composes, and the targeted clause
+alone refuses the edit, also through the registered stage's `Validated`. -/
+
+private def trapPairSSA (p : Profile) : SSA lowering p :=
+  ssa p ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨byteTy, byteRead 42⟩), []⟩,
+    ⟨⟨1⟩, [], [], .trap .overflow orig0, []⟩, ⟨⟨2⟩, [], [], .trap .overflow orig1, []⟩]⟩
+
+private abbrev trapProfile : Profile := profile .lcb 0
+
+private theorem trapPair_wf : (trapPairSSA trapProfile).WF (language := language) :=
+  (Concrete.SSA.checkHandoff_iff (language := language) _).mp (by decide +kernel)
+
+/-- The registered builder's output for `trapPairSSA`: the trap blocks issue slots 0 and 1 of a
+two-entry table. -/
+private def trapPairBIR (p : Profile) : BIR lowering p :=
+  bir p ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨byteTy, byteRead 42⟩), []⟩,
+    ⟨⟨1⟩, [], [], .trap ⟨0⟩, []⟩, ⟨⟨2⟩, [], [], .trap ⟨1⟩, []⟩]⟩
+    #[⟨.overflow, orig0⟩, ⟨.overflow, orig1⟩]
+
+private theorem trapPair_build : build (trapPairSSA trapProfile) = .ok (trapPairBIR trapProfile) := rfl
+
+/-- The registered builder's output for `trapPairSSA`, with its `BuildsBIR` evidence. -/
+private theorem trapPair_built :
+    ∃ output, build (trapPairSSA trapProfile) = .ok output ∧
+      BuildsBIR (language := language) (trapPairSSA trapProfile) output := by
+  obtain ⟨output, built⟩ := build_ok_of_wf trapPair_wf (by decide +kernel)
+  exact ⟨output, built, ((production_validated trapProfile).1 _ output trapPair_wf built).2.1⟩
+
+/-- Two BIR programs that observe the same result, with the same trace, at their entry states. -/
+private theorem birEntryRefines {p : Profile} {b b' : BIR lowering p} {o : Concrete.Contracts.Observation}
+    (source : (BIR.Execution (language := language)).result b ((b.regView (language := language)).entryState) o)
+    (target : (BIR.Execution (language := language)).result b' ((b'.regView (language := language)).entryState) o)
+    (traces : (BIR.Execution (language := language)).trace b ((b.regView (language := language)).entryState) =
+      (BIR.Execution (language := language)).trace b' ((b'.regView (language := language)).entryState)) :
+    BehaviorRefinement (BIR.Execution (language := language)) (BIR.Execution (language := language))
+      (BIR.Execution (language := language)).result (BIR.Execution (language := language)).result b b' :=
+  stationaryRefines _ _ _ _ _ _ o o (fun _ => Iff.rfl) (fun _ => Iff.rfl) source target source
+    (fun _ => ⟨fun h => (Option.some.inj (target.symm.trans h)).symm, fun h => h ▸ target⟩) traces
+
+set_option maxRecDepth 8192 in
+private theorem trapPair_trace : (BIR.Execution (language := language)).trace (trapPairBIR trapProfile) (((trapPairBIR trapProfile).regView (language := language)).entryState) = [] := by
+  with_unfolding_all rfl
+
+/-- The targeted edit for `TrapsMatch`: reverse the trap table. On the two-entry table it exchanges
+the entries, so each trap slot names the other origin while every slot still resolves. -/
+private def reverseSites {p : Profile} (b : BIR lowering p) : BIR lowering p :=
+  { b with sites := b.sites.toList.reverse.toArray }
+
+/-- The edit applied to the builder's output, written out: the table entries exchanged. -/
+private def swappedBIR (p : Profile) : BIR lowering p :=
+  bir p ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨byteTy, byteRead 42⟩), []⟩,
+    ⟨⟨1⟩, [], [], .trap ⟨0⟩, []⟩, ⟨⟨2⟩, [], [], .trap ⟨1⟩, []⟩]⟩
+    #[⟨.overflow, orig1⟩, ⟨.overflow, orig0⟩]
+
+private theorem reverseSites_trapPair : reverseSites (trapPairBIR trapProfile) = swappedBIR trapProfile := rfl
+
+set_option maxRecDepth 8192 in
+private theorem swapped_trace : (BIR.Execution (language := language)).trace (swappedBIR trapProfile) (((swappedBIR trapProfile).regView (language := language)).entryState) = [] := by
+  with_unfolding_all rfl
+
+/-- Every slot that resolved still resolves: the table keeps its size. -/
+private theorem reverseSites_trapSlotsWF {p : Profile} {b : BIR lowering p} (wf : b.TrapSlotsWF) :
+    (reverseSites b).TrapSlotsWF := by
+  intro fn member block included slot ending
+  obtain ⟨entry, site⟩ := wf fn member block included slot ending
+  have bound : slot.index < b.sites.size := by
+    rcases Nat.lt_or_ge slot.index b.sites.size with inside | outside
+    · exact inside
+    · rw [Array.getElem?_eq_none outside] at site
+      cases site
+  have bound' : slot.index < (reverseSites b).sites.size := by
+    simpa [reverseSites] using bound
+  exact ⟨_, Array.getElem?_eq_getElem bound'⟩
+
+set_option maxRecDepth 8192 in
+/-- `TrapsMatch` alone refuses the exchanged table: the edited output keeps the project, entry,
+declarations, functions and frame slots, every slot still resolves, the origin set is unchanged,
+and it observes what the builder's output observes; but the slot of the trap at `orig0` now names
+`orig1`. -/
 example :
-    let p := profile .lcb 3
-    let output := birAdd p 20 22 #[]
-    ¬ output.TrapSlotsWF ∧ ¬ (buildMutant (p := p) fun _ => .ok output).Validated := by
-  intro p output
-  have dangling : ¬ output.TrapSlotsWF := by
+    let input := trapPairSSA trapProfile
+    ∃ output, build input = .ok output ∧ BuildsBIR (language := language) input output ∧
+      let edited := reverseSites output
+      (edited.project = input.project ∧ edited.TrapSlotsWF ∧ PreservesOrigins input.origins edited.origins ∧
+        edited.frameSlots ≤ trapProfile.maxBIRSlots ∧ BIR.EntryMatches (language := language) input edited ∧
+        BIR.PreservesProgram (language := language) input edited) ∧
+      ¬ edited.TrapsMatch input ∧
+      ¬ (buildMutant (p := trapProfile) fun s => (build s).map reverseSites).Validated := by
+  intro input
+  obtain ⟨output, built, builds⟩ := trapPair_built
+  have ⟨project, slots, _, origins, frame, entry, refines⟩ := builds
+  have hout : output = trapPairBIR trapProfile := Except.ok.inj (built.symm.trans trapPair_build)
+  have forward : ∀ o ∈ (reverseSites output).origins, o ∈ output.origins := by
+    subst hout; rw [reverseSites_trapPair]; decide +kernel
+  have backward : ∀ o ∈ output.origins, o ∈ (reverseSites output).origins := by
+    subst hout; rw [reverseSites_trapPair]; decide +kernel
+  have unmatched : ¬ (reverseSites output).TrapsMatch input := by
+    intro traps
+    subst hout
+    obtain ⟨entry, site, _, origins⟩ := trapsMatch_site (slot := ⟨0⟩) traps
+      (List.mem_singleton_self _) (List.mem_cons_of_mem _ List.mem_cons_self) rfl
+      (by with_unfolding_all rfl) (by with_unfolding_all decide) (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl)
+    have exchanged : some orig1 = some entry.origin := by
+      with_unfolding_all exact congrArg (Option.map (·.origin)) site
+    have ids := congrArg Origin.operation ((Option.some.inj exchanged).trans origins)
+    cases ids
+  refine ⟨output, built, builds, ⟨project, reverseSites_trapSlotsWF slots,
+      ⟨fun o member => origins.1 o (forward o member),
+        fun o member => backward o (origins.2 o member)⟩, frame, entry,
+      behaviorTrans refines (birEntryRefines (o := .returned 42 ByteArray.empty) ?_ ?_ ?_)⟩, unmatched, fun valid => unmatched ?_⟩
+  · subst hout; with_unfolding_all rfl
+  · subst hout; rw [reverseSites_trapPair]; with_unfolding_all rfl
+  · subst hout; rw [reverseSites_trapPair]; exact trapPair_trace.trans swapped_trace.symm
+  · exact (valid.1 input (reverseSites output) trapPair_wf (congrArg (Except.map reverseSites) built)).2.1.2.2.1
+
+/-- A block with a trap slot past every table: no SSA block has its identifier. -/
+private def danglingBlock : BIRBlockOf lowering := ⟨⟨3⟩, [], [], .trap ⟨7⟩, []⟩
+
+/-- The targeted edit for `TrapSlotsWF`: every graph gains `danglingBlock`. -/
+private def addDangling {p : Profile} (b : BIR lowering p) : BIR lowering p :=
+  { b with functions := List.map (fun row => (row.1, row.2.1,
+      { row.2.2 with blocks := row.2.2.blocks.push danglingBlock })) b.functions }
+
+/-- The edit applied to the builder's output, written out. -/
+private def danglingBIR (p : Profile) : BIR lowering p :=
+  bir p ⟨⟨0⟩, #[⟨⟨0⟩, [], [], .ret (some ⟨byteTy, byteRead 42⟩), []⟩,
+    ⟨⟨1⟩, [], [], .trap ⟨0⟩, []⟩, ⟨⟨2⟩, [], [], .trap ⟨1⟩, []⟩, danglingBlock]⟩
+    #[⟨.overflow, orig0⟩, ⟨.overflow, orig1⟩]
+
+private theorem addDangling_trapPair : addDangling (trapPairBIR trapProfile) = danglingBIR trapProfile := rfl
+
+set_option maxRecDepth 8192 in
+private theorem dangling_trace : (BIR.Execution (language := language)).trace (danglingBIR trapProfile) (((danglingBIR trapProfile).regView (language := language)).entryState) = [] := by
+  with_unfolding_all rfl
+
+/-- Every block of the builder's graph remains, with its trap slot and the same table. -/
+private theorem addDangling_trapsMatch {p : Profile} {s : SSA lowering p} {b : BIR lowering p}
+    (matched : b.TrapsMatch s) : (addDangling b).TrapsMatch s := by
+  intro fn member block included kind origin trap
+  obtain ⟨after, inAfter, sameFn, next, inNext, sameId, rest⟩ :=
+    matched fn member block included kind origin trap
+  refine ⟨_, List.mem_map.mpr ⟨after, inAfter, rfl⟩, sameFn, next, ?_, sameId, rest⟩
+  simp only [Array.toList_push, List.mem_append, List.mem_singleton]
+  exact .inl inNext
+
+set_option maxRecDepth 8192 in
+/-- `TrapSlotsWF` alone refuses the dangling slot: the edited output keeps the project, entry,
+declarations, trap table, origins and frame slots, every SSA trap keeps its matching slot, and it
+observes what the builder's output observes; but the added block's slot 7 resolves in no table
+entry. -/
+example :
+    let input := trapPairSSA trapProfile
+    ∃ output, build input = .ok output ∧ BuildsBIR (language := language) input output ∧
+      let edited := addDangling output
+      (edited.project = input.project ∧ edited.TrapsMatch input ∧ PreservesOrigins input.origins edited.origins ∧
+        edited.frameSlots ≤ trapProfile.maxBIRSlots ∧ BIR.EntryMatches (language := language) input edited ∧
+        BIR.PreservesProgram (language := language) input edited) ∧
+      ¬ edited.TrapSlotsWF ∧
+      ¬ (buildMutant (p := trapProfile) fun s => (build s).map addDangling).Validated := by
+  intro input
+  obtain ⟨output, built, builds⟩ := trapPair_built
+  have ⟨project, _, traps, origins, frame, entry, refines⟩ := builds
+  have hout : output = trapPairBIR trapProfile := Except.ok.inj (built.symm.trans trapPair_build)
+  have sameOrigins : (addDangling output).origins = output.origins := by
+    subst hout; rw [addDangling_trapPair]; with_unfolding_all rfl
+  have sameSlots : (addDangling output).frameSlots = output.frameSlots := by
+    subst hout; rw [addDangling_trapPair]; with_unfolding_all rfl
+  have dangling : ¬ (addDangling output).TrapSlotsWF := by
     intro slots
-    obtain ⟨entry, site⟩ := slots _ (List.mem_singleton_self _) _
-      (List.mem_cons_of_mem _ List.mem_cons_self) ⟨0⟩ rfl
-    have empty : (none : Option TrapEntry) = some entry := site
-    cases empty
-  refine ⟨dangling, fun valid => dangling ?_⟩
-  let input := ssaAdd p 20 22
-  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
-  exact (valid.1 input output wf rfl).2.1.2.1
-
--- A well-formed one-slot table whose entry names another origin: every issued slot resolves,
--- so `TrapSlotsWF` holds, and `TrapsMatch` refuses the origin.
-example :
-    let p := profile .lcb 3
-    let output := birAdd p 20 22 #[⟨.overflow, orig1⟩]
-    output.TrapSlotsWF ∧ ¬ (buildMutant (p := p) fun _ => .ok output).Validated := by
-  intro p output
-  refine ⟨?_, fun valid => ?_⟩
-  · intro fn member block included slot ending
-    cases List.mem_singleton.mp member
-    rcases List.mem_cons.mp included with rfl | included
-    · cases ending
-    rcases List.mem_cons.mp included with rfl | included
-    · cases ending
-      exact ⟨_, rfl⟩
-    rcases List.mem_cons.mp included with rfl | included
-    · cases ending
-    rcases List.mem_cons.mp included with rfl | included
-    · cases ending
-    · cases included
-  let input := ssaAdd p 20 22
-  have wf := (Concrete.SSA.checkHandoff_iff (language := language) input).mp (by with_unfolding_all rfl)
-  have built := (valid.1 input output wf rfl).2.1
-  obtain ⟨entry, site, _, origins⟩ := trapsMatch_site (slot := ⟨0⟩) built.2.2.1
-    (List.mem_singleton_self _) (List.mem_cons_of_mem _ List.mem_cons_self) rfl rfl
-    (by decide) rfl rfl
-  have other : some orig1 = some entry.origin := by
-    with_unfolding_all exact congrArg (Option.map (·.origin)) site
-  have ids := congrArg Origin.operation ((Option.some.inj other).trans origins)
-  cases ids
+    cases rows : output.functions with
+    | nil => subst hout; with_unfolding_all cases rows
+    | cons row rest =>
+      have member : (row.1, row.2.1, { row.2.2 with blocks := row.2.2.blocks.push danglingBlock }) ∈
+          (addDangling output).functions := by
+        unfold addDangling
+        rw [rows]
+        exact List.mem_map_of_mem (f := fun (row : FnId × LocalTypes EarlyTy × BIRGraph lowering) =>
+          (row.1, row.2.1, { row.2.2 with blocks := row.2.2.blocks.push danglingBlock })) List.mem_cons_self
+      obtain ⟨entry, site⟩ := slots _ member danglingBlock (by simp) ⟨7⟩ rfl
+      have none : output.sites[7]? = none := by subst hout; with_unfolding_all rfl
+      change output.sites[7]? = some entry at site
+      rw [none] at site
+      cases site
+  refine ⟨output, built, builds, ⟨project, addDangling_trapsMatch traps, sameOrigins ▸ origins,
+      sameSlots ▸ frame, entry, behaviorTrans refines (birEntryRefines (o := .returned 42 ByteArray.empty) ?_ ?_ ?_)⟩, dangling,
+      fun valid => dangling ?_⟩
+  · subst hout; with_unfolding_all rfl
+  · subst hout; rw [addDangling_trapPair]; with_unfolding_all rfl
+  · subst hout; rw [addDangling_trapPair]; exact trapPair_trace.trans dangling_trace.symm
+  · exact (valid.1 input (addDangling output) trapPair_wf (congrArg (Except.map addDangling) built)).2.1.2.1
 
 example :
     let p := profile .lcb 0
