@@ -300,8 +300,9 @@ The receipt validation propositions indexed by the retired scalar run (`PreLinkV
 `RefusalValid`, `ImageReplay`, `ReceiptValid`) retired with it. These are the parts that
 do not depend on that run, stated at the registered route's evidence boundary: the
 handoff from the exact registered LCB output (`Premises.RegistryLCBHandoffs`), the linked
-image of that build, the receipt's own evidence graph and its envelope against the replay
-context (`ReceiptEnvelope`), composed as `RegistryReceiptChecks`. What still needs the run's
+image of that build, the receipt's own evidence graph, and the receipt's and certificate's
+envelopes against the replay context, the input and the registered output (`ReceiptEnvelope`,
+`PreLinkEnvelope`), composed as `RegistryReceiptChecks`. What still needs the run's
 values (frontend, BIR and backend correspondence evidence, refusal replay, and the
 image-validated claim over the source program) stays with ISS-0157. -/
 
@@ -383,6 +384,41 @@ def ReceiptGraphChecks (r : Receipt) : Prop :=
   | .driverAttested => HasEvidence r.evidenceGraph .finalImage .driverAttested
   | .imageValidated _ d => HasEvidence r.evidenceGraph .finalImage (.kernelChecked d)
 
+/-- The certificate's build identity is the replayed source's and the context's compiler and
+spec: source digest and path of the loaded input, compiler and spec digests. -/
+def IdentityMatches (codec : Codec) (ctx : ReplayContext)
+    (input : Stages.Input) (identity : BuildIdentity) : Prop :=
+  identity.source = codec.hash .source input.source ∧ identity.sourcePath = input.path ∧
+  identity.compiler = codec.hash .compiler ctx.compiler ∧ identity.spec = codec.hash .spec ctx.spec
+
+/-- The certificate's LCB inputs are those of the exact registered output and its build: the
+pinned revision and compiler identity, the digests of the output's LCB source function, its
+LCB job (`LCBJob.lcbFunctionJob`) and its runtime input, and of the build's assemblies and
+objects. The site-table digest (`Codec.sites` over a scalar site table) and the checked
+adapter and profile evidence stay with ISS-0157. -/
+def RegistryInputsMatch {profile : Interfaces.Profile} (codec : Codec) (inputs : BackendInputs)
+    (output : Interfaces.LCBInput profile) (build : Premises.RegistryLCBBuild) : Prop :=
+  match inputs with
+  | .lcb i =>
+    i.revision = build.revision ∧ i.compilerIdentity = build.compilerIdentity ∧
+    i.function = codec.hash .lcbFunction (codec.lcbFunction output.body) ∧
+    i.job = codec.hash .lcbJob (codec.lcbJob (Backend.LCBJob.lcbFunctionJob output.body)) ∧
+    i.runtimeInput = codec.hash .runtimeInput output.runtimeInput ∧
+    i.bodyAssembly = codec.hash .assembly build.bodyAssembly ∧
+    i.runtimeAssembly = codec.hash .assembly build.runtimeAssembly ∧
+    i.bodyObject = codec.hash .objectFile build.bodyObject ∧
+    i.runtimeObject = codec.hash .objectFile build.runtimeObject
+  | .llvm _ => False
+
+/-- The pre-link certificate's fields that do not name the scalar run: its schema version,
+its build identity against the input and the context, its LCB lowering path for the
+profile's target, and its LCB inputs against the registered output and build. -/
+def PreLinkEnvelope {profile : Interfaces.Profile} (codec : Codec) (ctx : ReplayContext)
+    (input : Stages.Input) (c : PreLinkCertificate) (output : Interfaces.LCBInput profile)
+    (build : Premises.RegistryLCBBuild) : Prop :=
+  c.schemaVersion = codec.version ∧ IdentityMatches codec ctx input c.identity ∧
+  c.loweringPath = lcbPath c.profile.target ∧ RegistryInputsMatch codec c.inputs output build
+
 /-- The receipt envelope against the replay context: the schema version is the codec's, the
 executable digest is the published executable's, the pre-link certificate digest is that of
 the receipt's own certificate, and the replay commands and execution-trust list are the
@@ -395,16 +431,18 @@ def ReceiptEnvelope (codec : Codec) (ctx : ReplayContext) (exe : ByteArray) (r :
   r.executionTrust = ctx.executionTrust
 
 /-- Receipt validation at the registered LCB boundary: every conjunct of the retired scalar
-`ReceiptChecks` that does not name the scalar run. The envelope, the certificate's tool pins
-and the handoff from the exact registered output (`PreLinkToolsMatch`), the note over the
-build's linked image (`NoteMatches`) and the evidence graph (`ReceiptGraphChecks`). The
-frontend, BIR and backend correspondence evidence and the image-validated replay stay with
-ISS-0157. -/
+`ReceiptChecks` (and of its `PreLinkValid`) that does not name the scalar run. The receipt
+envelope, the certificate's envelope (`PreLinkEnvelope`), its tool pins and the handoff from
+the exact registered output (`PreLinkToolsMatch`), the note over the build's linked image
+(`NoteMatches`) and the evidence graph (`ReceiptGraphChecks`). The frontend, BIR and backend
+correspondence evidence, the certificate's own evidence-graph shape over those obligations
+and the image-validated replay stay with ISS-0157. -/
 def RegistryReceiptChecks {maxWork : Nat} (codec : Codec) (ctx : ReplayContext)
-    (tools : NativeTools) (format : NoteFormat) (r : Receipt)
+    (tools : NativeTools) (format : NoteFormat) (input : Stages.Input) (r : Receipt)
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile r.certificate.profile maxWork))
     (build : Premises.RegistryLCBBuild) (exe : ByteArray) : Prop :=
   ReceiptEnvelope codec ctx exe r ∧
+  PreLinkEnvelope codec ctx input r.certificate output build ∧
   PreLinkToolsMatch codec ctx tools r.certificate output build ∧
   NoteMatches codec format r.certificate .lcb build.image exe r.note ∧
   ReceiptGraphChecks r
@@ -699,11 +737,25 @@ private theorem conditionalPremisesLCB :
       [.loader, .imageStack, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration,
         .digestBinding] := rfl
 
+/-- The pre-link certificate of a registered build of `input`: its identity is the input's and
+the test context's, and its LCB inputs are the output's and the build's. The checked adapter
+and profile evidence and the site-table digest are placeholders (ISS-0157). -/
+private def registeredCertificate {profile : Interfaces.Profile} (input : Stages.Input)
+    (output : Interfaces.LCBInput profile) (build : Premises.RegistryLCBBuild) : PreLinkCertificate :=
+  { registeredPreLink build with
+    identity := ⟨testCodec.hash .source input.source, testCodec.hash .compiler testContext.compiler,
+      testCodec.hash .spec testContext.spec, input.path⟩
+    inputs := .lcb ⟨build.revision, build.compilerIdentity,
+      testCodec.hash .lcbFunction (testCodec.lcbFunction output.body),
+      testCodec.hash .lcbJob (testCodec.lcbJob (Backend.LCBJob.lcbFunctionJob output.body)),
+      ⟨ByteArray.empty⟩, testCodec.hash .runtimeInput output.runtimeInput, testEvidence, testEvidence,
+      testCodec.hash .assembly build.bodyAssembly, testCodec.hash .assembly build.runtimeAssembly,
+      testCodec.hash .objectFile build.bodyObject, testCodec.hash .objectFile build.runtimeObject⟩ }
+
 /-- The receipt of a registered build: its certificate is the build's pre-link certificate,
 its executable the build's linked image (no note), its envelope the codec's and the context's,
 and its evidence graph the conditional-stack graph with every required dependency. -/
-private def registeredReceipt (build : Premises.RegistryLCBBuild) : Receipt :=
-  let c := registeredPreLink build
+private def registeredReceipt (c : PreLinkCertificate) (build : Premises.RegistryLCBBuild) : Receipt :=
   let graph := conditionalGraph [0, 4, 5, 6, 7, 8, 9, 10, 11]
   ⟨testCodec.version, testCodec.hash .executable build.image, none, c,
     testCodec.hash .preLinkCertificate (testCodec.certificate c),
@@ -712,92 +764,152 @@ private def registeredReceipt (build : Premises.RegistryLCBBuild) : Receipt :=
     ImageClaim.openPremises c.loweringPath .conditionalStack,
     receiptContext.executionTrust, receiptContext.commands⟩
 
+/-- The receipt of the registered build of `input`'s run. -/
+private abbrev receiptOf {maxWork : Nat} (input : Stages.Input)
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork))
+    (assembly : String) : Receipt :=
+  registeredReceipt (registeredCertificate input output (registeredBuild output assembly))
+    (registeredBuild output assembly)
+
 open Interfaces in
 /-- **Positive receipt witness at the registered boundary.** For every successful registered
-run whose body the in-process assembler accepts, the receipt of its build passes the envelope,
-tool-pin and handoff, note and evidence-graph checks against the replay context. -/
-private theorem registeredReceiptChecks {maxWork : Nat} (route : Route)
-    {input : ConcreteSpec.StageInterface.Source}
+run whose body the in-process assembler accepts, the receipt of its build passes the receipt
+and certificate envelopes, tool-pin and handoff, note and evidence-graph checks against the
+replay context. -/
+private theorem registeredReceiptChecks {maxWork : Nat} (route : Route) (input : Stages.Input)
     {output : LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)}
     (ran : (Registry.pipeline (Slice0EndToEnd.passes
-      (Premises.RegistryLCBProfile sampleProfile maxWork)) route).run input = .ok output)
+      (Premises.RegistryLCBProfile sampleProfile maxWork)) route).run input.stageSource = .ok output)
     {assembly : String} (assembled : Backend.EmitLCB.assemble output = .ok assembly) :
-    RegistryReceiptChecks testCodec receiptContext testTools (testNoteFormat answerImage)
-      (registeredReceipt (registeredBuild output assembly)) output
-      (registeredBuild output assembly) answerImage := by
-  refine ⟨⟨rfl, rfl, rfl, rfl, rfl⟩, registeredToolsMatch route ran assembled, ⟨rfl, rfl⟩, ?_⟩
+    RegistryReceiptChecks testCodec receiptContext testTools (testNoteFormat answerImage) input
+      (receiptOf input output assembly) output (registeredBuild output assembly) answerImage := by
+  refine ⟨⟨rfl, rfl, rfl, rfl, rfl⟩,
+    ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+    registeredToolsMatch route ran assembled, ⟨rfl, rfl⟩, ?_⟩
   with_unfolding_all
     refine ⟨?_, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
-    · simp [OrderedGraph, registeredReceipt, registeredPreLink, conditionalGraph, testOpenNodes_eq,
-        testPreLink]
+    · simp [OrderedGraph, receiptOf, registeredReceipt, registeredCertificate, registeredPreLink,
+        conditionalGraph, testOpenNodes_eq, testPreLink]
     · intro p
-      cases p <;> simp [registeredReceipt, registeredPreLink, conditionalGraph, testOpenNodes_eq,
-        conditionalPremisesLCB, HasEvidence]
-    · simp [registeredReceipt, registeredPreLink, conditionalGraph, testOpenNodes_eq,
+      cases p <;> simp [receiptOf, registeredReceipt, registeredCertificate, registeredPreLink,
+        conditionalGraph, testOpenNodes_eq, conditionalPremisesLCB, HasEvidence]
+    · simp [receiptOf, registeredReceipt, registeredCertificate, registeredPreLink, conditionalGraph,
+        testOpenNodes_eq, conditionalPremisesLCB]
+    · simp [receiptOf, registeredReceipt, registeredCertificate, registeredPreLink, conditionalGraph,
+        testOpenNodes_eq, testPreLink, HasDependencies]
+    · simp [receiptOf, registeredReceipt, registeredCertificate, registeredPreLink, conditionalGraph,
+        testOpenNodes_eq, testPreLink, HasDependencies, ImageDependencies, ImageBinding.openPremises,
         conditionalPremisesLCB]
-    · simp [registeredReceipt, registeredPreLink, conditionalGraph, testOpenNodes_eq, testPreLink,
-        HasDependencies]
-    · simp [registeredReceipt, registeredPreLink, conditionalGraph, testOpenNodes_eq, testPreLink,
-        HasDependencies, ImageDependencies, ImageBinding.openPremises, conditionalPremisesLCB]
-    · simp [registeredReceipt, conditionalGraph, testOpenNodes_eq, HasEvidence]
+    · simp [receiptOf, registeredReceipt, conditionalGraph, testOpenNodes_eq, HasEvidence]
 
-/-! Each envelope control changes one field of the registered receipt; every other conjunct
-of `RegistryReceiptChecks` is the positive witness's. -/
+/-! Each envelope control changes one field of the registered receipt or of its certificate;
+every other conjunct of `RegistryReceiptChecks` is the positive witness's. -/
 
-open Interfaces in
-/-- Another schema version is refused. -/
-example {maxWork : Nat} (output : LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork))
-    (assembly : String) :
-    let build := registeredBuild output assembly
-    ¬ RegistryReceiptChecks testCodec receiptContext testTools (testNoteFormat build.image)
-      { registeredReceipt build with schemaVersion := testCodec.version + 1 } output build
-      build.image := by
-  intro _ h
+/-- The registered receipt check of `r` for the build of `input`'s run. -/
+private abbrev checksOf {maxWork : Nat} (input : Stages.Input)
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork))
+    (assembly : String) (r : Receipt)
+    (same : r.certificate.profile = sampleProfile := by rfl) : Prop :=
+  RegistryReceiptChecks (maxWork := maxWork) testCodec receiptContext testTools
+    (testNoteFormat answerImage) input r (same ▸ output) (registeredBuild output assembly) answerImage
+
+/-- Another receipt schema version is refused. -/
+example {maxWork : Nat} (input : Stages.Input)
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)) (assembly : String) :
+    ¬ checksOf input output assembly
+      { receiptOf input output assembly with schemaVersion := testCodec.version + 1 } := by
+  intro h
   exact Nat.succ_ne_self _ h.1.1
 
-open Interfaces in
 /-- An executable digest of other bytes than the published executable is refused. -/
-example {maxWork : Nat} (output : LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork))
-    (assembly : String) :
-    let build := registeredBuild output assembly
-    ¬ RegistryReceiptChecks testCodec receiptContext testTools (testNoteFormat build.image)
-      { registeredReceipt build with executable := testCodec.hash .executable wrongImage } output
-      build build.image := by
-  intro _ h
+example {maxWork : Nat} (input : Stages.Input)
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)) (assembly : String) :
+    ¬ checksOf input output assembly
+      { receiptOf input output assembly with executable := testCodec.hash .executable wrongImage } := by
+  intro h
   exact (by decide : wrongImage ≠ answerImage) (congrArg Digest.bytes h.1.2.1)
 
-open Interfaces in
 /-- A pre-link certificate digest other than the receipt certificate's is refused. -/
-example {maxWork : Nat} (output : LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork))
-    (assembly : String) :
-    let build := registeredBuild output assembly
-    ¬ RegistryReceiptChecks testCodec receiptContext testTools (testNoteFormat build.image)
-      { registeredReceipt build with certificateDigest := ⟨"other certificate".toUTF8⟩ } output
-      build build.image := by
-  intro _ h
+example {maxWork : Nat} (input : Stages.Input)
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)) (assembly : String) :
+    ¬ checksOf input output assembly
+      { receiptOf input output assembly with certificateDigest := ⟨"other certificate".toUTF8⟩ } := by
+  intro h
   exact (by decide : "other certificate".toUTF8 ≠ ByteArray.empty) (congrArg Digest.bytes h.1.2.2.1)
 
-open Interfaces in
 /-- Replay commands other than the context's are refused. -/
-example {maxWork : Nat} (output : LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork))
-    (assembly : String) :
-    let build := registeredBuild output assembly
-    ¬ RegistryReceiptChecks testCodec receiptContext testTools (testNoteFormat build.image)
-      { registeredReceipt build with replay := [] } output build build.image := by
-  intro _ h
+example {maxWork : Nat} (input : Stages.Input)
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)) (assembly : String) :
+    ¬ checksOf input output assembly { receiptOf input output assembly with replay := [] } := by
+  intro h
   have same : ([] : List ReplayCommand).length = receiptContext.commands.length :=
     congrArg List.length h.1.2.2.2.1
   exact (by decide : (0 : Nat) ≠ sampleProfile.tools.length) same
 
-open Interfaces in
 /-- An execution-trust list other than the context's is refused. -/
-example {maxWork : Nat} (output : LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork))
-    (assembly : String) :
-    let build := registeredBuild output assembly
-    ¬ RegistryReceiptChecks testCodec receiptContext testTools (testNoteFormat build.image)
-      { registeredReceipt build with executionTrust := [] } output build build.image := by
-  intro _ h
+example {maxWork : Nat} (input : Stages.Input)
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)) (assembly : String) :
+    ¬ checksOf input output assembly { receiptOf input output assembly with executionTrust := [] } := by
+  intro h
   exact List.cons_ne_nil _ _ h.1.2.2.2.2.symm
+
+/-- The registered build's receipt with its certificate changed by `f`. -/
+private abbrev withCertificate {maxWork : Nat} (input : Stages.Input)
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)) (assembly : String)
+    (f : PreLinkCertificate → PreLinkCertificate) : Receipt :=
+  registeredReceipt (f (registeredCertificate input output (registeredBuild output assembly)))
+    (registeredBuild output assembly)
+
+/-- Another certificate schema version is refused. -/
+example {maxWork : Nat} (input : Stages.Input)
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)) (assembly : String) :
+    ¬ checksOf input output assembly
+      (withCertificate input output assembly ({ · with schemaVersion := testCodec.version + 1 })) := by
+  intro h
+  exact Nat.succ_ne_self _ h.2.1.1
+
+/-- A certificate naming another source path than the input's is refused. -/
+example {maxWork : Nat} (input : Stages.Input)
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)) (assembly : String) :
+    ¬ checksOf input output assembly
+      (withCertificate input output assembly fun c =>
+        { c with identity := { c.identity with sourcePath := input.path ++ "x" } }) := by
+  intro h
+  have same : input.path ++ "x" = input.path := h.2.1.2.1.2.1
+  have length := congrArg String.length same
+  simp [String.length_append] at length
+
+/-- A certificate naming another compiler digest than the context's is refused. -/
+example {maxWork : Nat} (input : Stages.Input)
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)) (assembly : String) :
+    ¬ checksOf input output assembly
+      (withCertificate input output assembly fun c =>
+        { c with identity := { c.identity with compiler := ⟨"other compiler".toUTF8⟩ } }) := by
+  intro h
+  exact (by decide : "other compiler".toUTF8 ≠ "test compiler".toUTF8) (congrArg Digest.bytes h.2.1.2.1.2.2.1)
+
+/-- A certificate whose lowering path is not the LCB path of its target is refused. -/
+example {maxWork : Nat} (input : Stages.Input)
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)) (assembly : String) :
+    ¬ checksOf input output assembly
+      (withCertificate input output assembly ({ · with loweringPath := .llvm })) := by
+  intro h
+  exact (by decide : LoweringPath.llvm ≠ lcbPath sampleProfile.target) h.2.1.2.2.1
+
+/-- A certificate whose runtime-input digest is not the registered output's is refused. -/
+example {maxWork : Nat} (input : Stages.Input)
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)) (assembly : String) :
+    ¬ checksOf input output assembly
+      (withCertificate input output assembly fun c => { c with inputs := match c.inputs with
+        | .lcb i => .lcb { i with runtimeInput := ⟨output.runtimeInput ++ ⟨#[0]⟩⟩ }
+        | other => other }) := by
+  intro h
+  have same : output.runtimeInput ++ ⟨#[0]⟩ = output.runtimeInput :=
+    congrArg Digest.bytes h.2.1.2.2.2.2.2.2.2.1
+  have size := congrArg ByteArray.size same
+  have one : (⟨#[0]⟩ : ByteArray).size = 1 := rfl
+  rw [ByteArray.size_append, one] at size
+  omega
 
 open Interfaces in
 /-- The registered build's linked image is the image the replay controls start from. -/

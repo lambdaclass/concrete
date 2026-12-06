@@ -275,8 +275,10 @@ handoff from the exact registered LCB output (`Premises.RegistryLCBHandoffs`);
 `NoteMatches` binds a note to the build's linked image; `ReceiptGraphChecks` validates
 the receipt's evidence graph, including the exact final-image dependencies;
 `ReceiptEnvelope` checks the schema version, executable and pre-link certificate digests,
-replay commands and execution trust against the replay context, and `RegistryReceiptChecks`
-composes these four for LCB builds of the registered run; and `DriverAttestedReplay`
+replay commands and execution trust against the replay context; `PreLinkEnvelope` checks the
+certificate's schema version, build identity, lowering path and LCB input digests against
+the input, the context, the registered output and its build; and `RegistryReceiptChecks`
+composes these for LCB builds of the registered run; and `DriverAttestedReplay`
 requires the published bytes to preserve the linked image's decoding, admission, readiness
 and behavior. Still open (ISS-0157): the frontend, BIR and backend correspondence evidence
 over registered values, the schema's scalar BIR digests, refusal replay, the
