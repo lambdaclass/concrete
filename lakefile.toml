@@ -6,7 +6,7 @@ defaultTargets = ["ConcreteSpec", "Concrete", "ConcreteChecks.StageInterfaces"]
 # (LeanCompilerBackend.Verified.Source) is imported, never restated; core Lean only, no Mathlib.
 [[require]]
 name = "lean-compiler-backend"
-git = "https://github.com/unbalancedparentheses/lean-compiler-backend"
+git = "https://github.com/lambdaclass/lean-compiler-backend"
 rev = "add88486a8582c48ee64f6e4a5814da4b6bc72d6"
 
 [leanOptions]
