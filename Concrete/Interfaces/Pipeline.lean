@@ -490,11 +490,12 @@ structure Memory.ViewWF (memory : Memory lang profile) : Prop where
   tablesFormed : memory.TablesFormed (language := language)
   opSignaturesWF : memory.OpSignaturesWF (language := language)
 
-/-- Every virtual root has a declared Copy type. -/
+/-- Every virtual root has a declared Copy type. Lookup is authoritative: the class and
+the declared type are the ones `classAt` and `rootType` read, so a duplicate row outside
+`TablesWF` cannot supply the type (`Concrete.Memory.virtualRootsCopy_iff_mem`). -/
 def Memory.VirtualRootsCopy (memory : Memory lang profile) : Prop :=
-  ∀ fn classes root, (fn, classes) ∈ memory.storage → (root, .virtual) ∈ classes →
-    ∃ locals graph ty, (fn, locals, graph) ∈ memory.functions ∧ (root, ty) ∈ locals ∧
-      language.operands.isCopy ty = true
+  ∀ fn root, memory.classAt fn root = some .virtual →
+    ∃ ty, memory.rootType fn root = some ty ∧ language.operands.isCopy ty = true
 
 /-- The classified input obligations used by SSA promotion. -/
 def Memory.PromotionWF (memory : Memory lang profile) : Prop :=
