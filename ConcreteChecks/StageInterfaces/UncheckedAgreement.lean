@@ -1,3 +1,4 @@
+import Concrete.Core.OwnerCorrespondence
 import Concrete.BIR.Build
 import Concrete.Memory.ReferenceSSAValidation
 import ConcreteChecks.KernelRefl
@@ -290,7 +291,7 @@ private theorem literalUnchecked :
     LowersUnchecked (language := earlyFixtureLanguage) literalCore literalMIR := by
   with_unfolding_all
     obtain ⟨reached, finite, result, trace⟩ := literalCoreReaches
-    refine ⟨(ConcreteSpec.Admission.checkStatic_iff (returnedCoreWF 42)).1 rfl, rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, literalConsumes, ⟨⟨?_, nofun⟩, rfl⟩, ?_⟩
+    refine ⟨(ConcreteSpec.Admission.checkStatic_iff (returnedCoreWF 42)).1 rfl, rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, literalConsumes, ⟨preservesOwnerMutability_of_identity ?_ nofun, rfl⟩, ?_⟩
     · intro fn locals graph present
       cases List.mem_singleton.mp present
       exact nofun
