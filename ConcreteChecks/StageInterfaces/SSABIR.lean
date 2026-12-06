@@ -2,6 +2,7 @@ import Concrete.BIR.Build
 import ConcreteChecks.StageInterfaces.BackendFixtures
 import ConcreteChecks.StageInterfaces.Memory.Fields
 import ConcreteChecks.StageInterfaces.Refinement
+import Concrete.Memory.SSARenamingSim.EdgeParameters
 
 open Concrete
 open Concrete.Interfaces
@@ -731,6 +732,246 @@ private theorem fullSplit_result (project : Project) (space : AddrSpace) (base :
     fullSplitExec.result (fullSplitSSA project) (FullSplit.finished space base)
       (.returned 42 ByteArray.empty) := by
   with_unfolding_all rfl
+
+private theorem fullSplit_normal (project : Project) {s q : MemoryRegisters twoFieldLanguage fullSplitProfile}
+    (forward : fullSplitExec.step (fullSplitSSA project) s q) (done : q.resourceExhausted = false) :
+    ((fullSplitSSA project).regView (language := twoFieldLanguage)).StepOutcome s q false := by
+  have raw := SSA.execution_step_iff.mp forward
+  unfold RegView.Step at raw
+  split at raw
+  · exact raw.elim
+  · rw [if_neg (by simp [done])] at raw
+    exact raw
+
+set_option maxRecDepth 4096 in
+private theorem fullSplit_constructOnly (project : Project) (space : AddrSpace) (base : Nat)
+    {next : MemoryRegisters twoFieldLanguage fullSplitProfile}
+    (tick : ((fullSplitSSA project).regView (language := twoFieldLanguage)).StepOutcome
+      (FullSplit.allocated space base) next false) :
+    next = FullSplit.constructed space base := by
+  have forward := fullSplit_normal project (fullSplit_construct project space base) rfl
+  let expected := (RegView.bodyAt (language := twoFieldLanguage) (fullSplitSSA project).regView
+    Exec.Demo.mainF ⟨0⟩).getD []
+  obtain ⟨body, _, fetched, _, step⟩ := tick
+  obtain ⟨body', _, fetched', _, step'⟩ := forward
+  have same : some expected = some body := by with_unfolding_all exact fetched
+  have same' : some expected = some body' := by with_unfolding_all exact fetched'
+  cases Option.some.inj same
+  cases Option.some.inj same'
+  obtain ⟨values, afterReads, operands, result, effects, changed, stored, read, _, addr, op, _, params, rfl⟩ := step
+  obtain ⟨values', afterReads', operands', result', effects', changed', stored', read', _, addr', op', _, params', done⟩ := step'
+  have values_eq : some ([], FullSplit.allocated space base) = some (values, afterReads) := read
+  have values_eq' : some ([], FullSplit.allocated space base) = some (values', afterReads') := read'
+  cases values_eq
+  cases values_eq'
+  obtain ⟨⟨_, _, rfl⟩ | ⟨_, wrong, _⟩, _, rfl, rfl⟩ := op
+  · obtain ⟨⟨_, _, rfl⟩ | ⟨_, wrong, _⟩, _, rfl, rfl⟩ := op'
+    · simp only [Bool.false_or, ↓reduceIte] at params params'
+      obtain ⟨_, rfl⟩ := Memory.SSARenaming.virtualParamOutcome_unique (fun row member => by
+        cases List.mem_singleton.mp member
+        with_unfolding_all rfl) params' params
+      exact done.symm
+    · cases wrong
+  · cases wrong
+
+set_option maxRecDepth 4096 in
+private theorem fullSplit_bindOnly (project : Project) (space : AddrSpace) (base : Nat)
+    {next : MemoryRegisters twoFieldLanguage fullSplitProfile}
+    (tick : ((fullSplitSSA project).regView (language := twoFieldLanguage)).StepOutcome
+      (FullSplit.constructed space base) next false) :
+    next = FullSplit.bound space base := by
+  have forward := fullSplit_normal project (fullSplit_bind project space base) rfl
+  let expected := (RegView.bodyAt (language := twoFieldLanguage) (fullSplitSSA project).regView
+    Exec.Demo.mainF ⟨0⟩).getD []
+  obtain ⟨body, _, fetched, _, step⟩ := tick
+  obtain ⟨body', _, fetched', _, step'⟩ := forward
+  have same : some expected = some body := by with_unfolding_all exact fetched
+  have same' : some expected = some body' := by with_unfolding_all exact fetched'
+  cases Option.some.inj same
+  cases Option.some.inj same'
+  obtain ⟨value, afterRead, stored, read, writes, rfl⟩ := step
+  obtain ⟨value', afterRead', stored', read', writes', done⟩ := step'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (read.symm.trans read'))
+  cases Option.some.inj (writes.2.2.1.symm.trans writes'.2.2.1)
+  exact done.symm
+
+set_option maxRecDepth 4096 in
+private theorem fullSplit_readAggregate (project : Project) (space : AddrSpace) (base : Nat) :
+    ((fullSplitSSA project).regView (language := twoFieldLanguage)).metaView.readValue
+      (FullSplit.bound space base) (.move storePlace) =
+      some (.other (), {FullSplit.bound space base with initialized := []}) := by
+  have value : ((fullSplitSSA project).regView (language := twoFieldLanguage)).metaView.loadValue
+      (FullSplit.bound space base) storePlace = some (.other ()) := by
+    with_unfolding_all
+      change (do
+        let bytes ← (FullSplit.bound space base).bytes.load fullSplitProfile.memoryTarget
+          (backingRange space base).ptr 1 1
+        let value ← twoFieldLanguage.decodeOther fullSplitProfile.memoryTarget () bytes
+        pure (CoreValue.other value)) = _
+    rw [fullSplit_loaded]
+    rfl
+  simp only [Memory.readValue, value]
+  with_unfolding_all rfl
+
+set_option maxRecDepth 4096 in
+private theorem fullSplit_moveFieldsOnly (project : Project) (space : AddrSpace) (base : Nat)
+    {next : MemoryRegisters twoFieldLanguage fullSplitProfile}
+    (tick : ((fullSplitSSA project).regView (language := twoFieldLanguage)).StepOutcome
+      (FullSplit.bound space base) next false) :
+    next = FullSplit.split space base := by
+  have forward := fullSplit_normal project (fullSplit_moveFields project space base) rfl
+  let expected := (RegView.bodyAt (language := twoFieldLanguage) (fullSplitSSA project).regView
+    Exec.Demo.mainF ⟨0⟩).getD []
+  obtain ⟨body, _, fetched, _, step⟩ := tick
+  obtain ⟨body', _, fetched', _, step'⟩ := forward
+  have same : some expected = some body := by with_unfolding_all exact fetched
+  have same' : some expected = some body' := by with_unfolding_all exact fetched'
+  cases Option.some.inj same
+  cases Option.some.inj same'
+  obtain ⟨value, afterRead, fields, stored, read, _, picked, params, rfl⟩ := step
+  obtain ⟨value', afterRead', fields', stored', read', _, picked', params', done⟩ := step'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (read.symm.trans read'))
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (read.symm.trans (fullSplit_readAggregate project space base)))
+  cases Option.some.inj (picked.symm.trans picked')
+  obtain ⟨_, rfl⟩ := Memory.SSARenaming.virtualParamOutcome_unique
+    (fun row member => by
+      rcases List.mem_cons.mp member with rfl | member
+      · with_unfolding_all rfl
+      rcases List.mem_cons.mp member with rfl | member
+      · with_unfolding_all rfl
+      cases member) params' params
+  exact done.symm
+
+set_option maxRecDepth 4096 in
+private theorem fullSplit_releaseOnly (project : Project) (space : AddrSpace) (base : Nat)
+    {next : MemoryRegisters twoFieldLanguage fullSplitProfile}
+    (tick : ((fullSplitSSA project).regView (language := twoFieldLanguage)).StepOutcome
+      (FullSplit.split space base) next false) :
+    next = FullSplit.released space base := by
+  have forward := fullSplit_normal project (fullSplit_release project space base) rfl
+  let expected := (RegView.bodyAt (language := twoFieldLanguage) (fullSplitSSA project).regView
+    Exec.Demo.mainF ⟨0⟩).getD []
+  obtain ⟨body, _, fetched, _, step⟩ := tick
+  obtain ⟨body', _, fetched', _, step'⟩ := forward
+  have same : some expected = some body := by with_unfolding_all exact fetched
+  have same' : some expected = some body' := by with_unfolding_all exact fetched'
+  cases Option.some.inj same
+  cases Option.some.inj same'
+  obtain ⟨ended, ⟨_, ends⟩, rfl⟩ := step
+  obtain ⟨ended', ⟨_, ends'⟩, done⟩ := step'
+  have layout : some (⟨1, 1, .nil⟩ : Layout) =
+      ((fullSplitSSA project).regView (language := twoFieldLanguage)).metaView.layoutAt (language := twoFieldLanguage) (FullSplit.split space base).frame storeRoot := by
+    with_unfolding_all rfl
+  have materialized : some StorageClass.materialized =
+      ((fullSplitSSA project).regView (language := twoFieldLanguage)).metaView.classAt (language := twoFieldLanguage) (FullSplit.split space base).frame storeRoot := by
+    with_unfolding_all rfl
+  rcases ends with ⟨virtual, _⟩ | ⟨_, ⟨_, found, zero, _⟩ | ⟨range, block, bytes, look, prov, free, rfl⟩⟩
+  · cases materialized.trans virtual
+  · cases layout.trans found
+    cases zero
+  rcases ends' with ⟨virtual, _⟩ | ⟨_, ⟨_, found, zero, _⟩ | ⟨range', block', bytes', look', prov', free', rfl⟩⟩
+  · cases materialized.trans virtual
+  · cases layout.trans found
+    cases zero
+  cases look.symm.trans look'
+  cases prov.symm.trans prov'
+  cases free.symm.trans free'
+  exact done.symm
+
+private theorem twoField_operation_unique {env opcode types ty values target addresses before
+    result effects after result' effects' after'}
+    (left : twoFieldLanguage.operation env opcode types ty values target addresses before result effects after)
+    (right : twoFieldLanguage.operation env opcode types ty values target addresses before
+      result' effects' after') :
+    result = result' ∧ effects = effects' ∧ after = after' := by
+  obtain ⟨chosen, _, rfl, rfl⟩ := left
+  obtain ⟨chosen', _, rfl, rfl⟩ := right
+  refine ⟨?_, rfl, rfl⟩
+  rcases chosen with ⟨_, values, rfl⟩ | ⟨_, values, rfl⟩ <;>
+    rcases chosen' with ⟨_, values', rfl⟩ | ⟨_, values', rfl⟩
+  all_goals first | rfl | (rw [values] at values'; cases values')
+
+set_option maxRecDepth 4096 in
+private theorem fullSplit_addOnly (project : Project) (space : AddrSpace) (base : Nat)
+    {next : MemoryRegisters twoFieldLanguage fullSplitProfile}
+    (tick : ((fullSplitSSA project).regView (language := twoFieldLanguage)).StepOutcome
+      (FullSplit.released space base) next false) :
+    next = FullSplit.finished space base := by
+  have forward := fullSplit_normal project (fullSplit_add project space base) rfl
+  let expected := (RegView.bodyAt (language := twoFieldLanguage) (fullSplitSSA project).regView
+    Exec.Demo.mainF ⟨0⟩).getD []
+  obtain ⟨body, _, fetched, _, step⟩ := tick
+  obtain ⟨body', _, fetched', _, step'⟩ := forward
+  have same : some expected = some body := by with_unfolding_all exact fetched
+  have same' : some expected = some body' := by with_unfolding_all exact fetched'
+  cases Option.some.inj same
+  cases Option.some.inj same'
+  obtain ⟨values, afterReads, operands, result, effects, changed, stored, read, _, addr, op, _, params, rfl⟩ := step
+  obtain ⟨values', afterReads', operands', result', effects', changed', stored', read', _, addr', op', _, params', done⟩ := step'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj (read.symm.trans read'))
+  have known : some ([CoreValue.scalar (.int .u8 17), .scalar (.int .u8 25)],
+      {FullSplit.released space base with initialized := [], virtualValues := []}) = some (values, afterReads) := by
+    rw [← read]
+    with_unfolding_all rfl
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj known)
+  cases Option.some.inj (addr.symm.trans addr')
+  obtain ⟨rfl, rfl, rfl⟩ := twoField_operation_unique op op'
+  obtain ⟨_, _, _, rfl⟩ := op
+  simp only [Bool.false_or, ↓reduceIte] at params params'
+  obtain ⟨_, rfl⟩ := Memory.SSARenaming.virtualParamOutcome_unique (fun row member => by
+    cases List.mem_singleton.mp member
+    with_unfolding_all rfl) params' params
+  exact done.symm
+
+set_option maxRecDepth 4096 in
+private theorem fullSplit_finishedStops (project : Project) (space : AddrSpace) (base : Nat)
+    {next : MemoryRegisters twoFieldLanguage fullSplitProfile} {exhausting : Bool}
+    (tick : ((fullSplitSSA project).regView (language := twoFieldLanguage)).StepOutcome
+      (FullSplit.finished space base) next exhausting) : False := by
+  let expected := (RegView.bodyAt (language := twoFieldLanguage) (fullSplitSSA project).regView
+    Exec.Demo.mainF ⟨0⟩).getD []
+  obtain ⟨body, _, fetched, found, step⟩ := tick
+  have same : some expected = some body := by with_unfolding_all exact fetched
+  cases Option.some.inj same
+  have block : ((fullSplitSSA project).regView (language := twoFieldLanguage)).metaView.blockAt (language := twoFieldLanguage) (FullSplit.finished space base) =
+      some ⟨⟨0⟩, [], [], .ret (some ⟨(), .move (fieldRegister 3)⟩), []⟩ := by
+    with_unfolding_all rfl
+  cases Option.some.inj (found.symm.trans block)
+  obtain ⟨_, caller, rest, _, _, _, callers, _⟩ := step
+  cases callers
+
+set_option maxRecDepth 4096 in
+private theorem fullSplit_allocateOnly (project : Project)
+    {next : MemoryRegisters twoFieldLanguage fullSplitProfile}
+    (tick : ((fullSplitSSA project).regView (language := twoFieldLanguage)).StepOutcome
+      FullSplit.start next false) :
+    ∃ space base, backingFits space base ∧ next = FullSplit.allocated space base := by
+  let expected := (RegView.bodyAt (language := twoFieldLanguage) (fullSplitSSA project).regView
+    Exec.Demo.mainF ⟨0⟩).getD []
+  obtain ⟨body, _, fetched, _, step⟩ := tick
+  have same : some expected = some body := by with_unfolding_all exact fetched
+  cases Option.some.inj same
+  obtain ⟨started, begins, rfl⟩ := step
+  have layout : some (⟨1, 1, .nil⟩ : Layout) =
+      ((fullSplitSSA project).regView (language := twoFieldLanguage)).metaView.layoutAt (language := twoFieldLanguage) FullSplit.start.frame storeRoot := by
+    with_unfolding_all rfl
+  have materialized : some StorageClass.materialized =
+      ((fullSplitSSA project).regView (language := twoFieldLanguage)).metaView.classAt (language := twoFieldLanguage) FullSplit.start.frame storeRoot := by
+    with_unfolding_all rfl
+  rcases begins.2 with ⟨virtual, _⟩ | ⟨_, _, found, zero | allocated⟩
+  · cases materialized.trans virtual
+  · cases layout.trans found
+    cases zero.1
+  · cases layout.trans found
+    obtain ⟨_, space, base, id, bytes, alloc, rfl⟩ := allocated
+    have result : Mem.Memory.empty.alloc fullSplitProfile.memoryTarget space base 1 1 = .ok (id, bytes) := alloc
+    unfold Mem.Memory.alloc at result
+    dsimp only at result
+    split at result
+    · rename_i fits
+      cases result
+      exact ⟨space, base, fits, rfl⟩
+    · contradiction
 
 private def returnSSA (project : Project) : SSA testLowering testProfile :=
   let block : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨(), .literal ⟨[0]⟩⟩), []⟩
