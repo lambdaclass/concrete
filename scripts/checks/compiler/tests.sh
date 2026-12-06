@@ -672,6 +672,15 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
     fail=1
   fi
   rc=0
+  "${emitter[@]}" control-memory-oracle tests/slice0/bindings.con \
+    "$fixture_dir/slice0/bindings.con" "$target" 42 || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo "ok   Memory oracle: a different expectation or returned literal is a mismatch"
+  else
+    echo "FAIL Memory oracle control: expected status 0, got $rc"
+    fail=1
+  fi
+  rc=0
   "${emitter[@]}" control-unsupported-lcb-profile || rc=$?
   if [ "$rc" = 17 ]; then
     echo "ok   unsupported LCB profile is distinct from a resource mismatch"

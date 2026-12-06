@@ -4,6 +4,7 @@ import Concrete.Backend.LCB
 import Concrete.Backend.LCBWordLemmas
 import Concrete.Backend.LLVM
 import Concrete.SSA
+import Concrete.Memory.Evaluate
 
 /-!
 Emitter for the manifest-driven test gate (`scripts/checks/compiler/tests.sh`). PROVISIONAL.
@@ -17,6 +18,12 @@ process for TARGET: `x86_64-linux`, `aarch64-linux` or `aarch64-macos`), `DIR/lc
 runtime entry as QBE text, for LCB's command line), `DIR/lcb_body.ssa` (a debug dump only), and the
 observation the executables must show: `DIR/status` (the exit status) and `DIR/stderr` (the exact
 bytes on descriptor 2; descriptor 1 must stay empty).
+
+`... source PATH FILE DIR TARGET EXPECT...` checks a source fixture through the registered run;
+for an exit expectation this includes the Memory carrier of that run, evaluated by
+`Concrete.Memory.Evaluate.evaluate` (sound for `Interfaces.Memory.Execution`).
+`... control-memory-oracle PATH FILE TARGET STATUS` checks that the Memory comparison rejects a
+different expectation and a carrier returning a different literal.
 
 Two controls exercise the gate itself: `... loop DIR TARGET` emits a well-formed BIR body that
 never returns (`DIR/status` is `incomplete`), and `... invalid DIR TARGET` emits a body returning a
@@ -391,6 +398,51 @@ def emitRegistered (path : String) (src : ConcreteSpec.StageInterface.Source) (t
   writeExpectedBytes dir (toString status) expected.stderr
   return 0
 
+/-- The Memory carrier of the registered checked run at `profile`: the front end
+`Driver.front`, then `Driver.afterAdmissionCarriers`, whose final output is the run's
+(`Driver.run_checked`, `Driver.afterAdmissionCarriers_output`). -/
+private def registeredMemory (profile : Concrete.Interfaces.Profile)
+    (src : ConcreteSpec.StageInterface.Source) :
+    Option (Concrete.Memory.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile) := do
+  let passes := Concrete.Driver.production profile
+  let .ok admitted := Concrete.Driver.front passes src | none
+  let .ok carriers := Concrete.Driver.afterAdmissionCarriers passes admitted | none
+  return carriers.memory
+
+/-- The step bound of a Memory evaluation; a fixture needs a few steps per binding. -/
+private def memoryFuel : Nat := 100000
+
+/-- Evaluate a Memory program with `Memory.Evaluate.evaluate` (a successful evaluation is an
+execution of `Interfaces.Memory.Execution` with that observation, `evaluate_sound`) and compare it
+with the expected exit status: 0 on a match, 10 on any other observation, 1 on a refusal. -/
+def checkMemoryExit {profile : Concrete.Interfaces.Profile} (path : String)
+    (memory : Concrete.Memory.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile)
+    (expected : Nat) : IO UInt32 := do
+  match Concrete.Memory.Evaluate.evaluate memory memoryFuel with
+  | .ok (.returned status stderr) =>
+    if status.toNat == expected && stderr.isEmpty then return 0
+    IO.eprintln s!"{path}: Memory execution returned {status}, expected {expected}"; return 10
+  | .ok _ => IO.eprintln s!"{path}: Memory execution did not return {expected}"; return 10
+  | .error refusal =>
+    IO.eprintln s!"{path}: Memory evaluator refused: {repr refusal}"; return 1
+
+/-- The registered Memory carrier of `src` at `profile`, checked against an expected exit. -/
+def checkRegisteredMemory (path : String) (profile : Concrete.Interfaces.Profile)
+    (src : ConcreteSpec.StageInterface.Source) (expected : Nat) : IO UInt32 := do
+  let some memory := registeredMemory profile src
+    | IO.eprintln s!"{path}: the registered run has no Memory carrier"; return 1
+  checkMemoryExit path memory expected
+
+/-- Replace every returned operand of a Memory program by the one-byte literal `value`. -/
+private def returnLiteral {profile : Concrete.Interfaces.Profile} (value : UInt8)
+    (memory : Concrete.Memory.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile) :
+    Concrete.Memory.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile :=
+  { memory with functions := List.map (fun (fn, locals, graph) =>
+      (fn, locals, { graph with blocks := graph.blocks.map fun block =>
+        match block.ending with
+        | .ret (some ⟨ty, _⟩) => { block with ending := .ret (some ⟨ty, .literal ⟨[value]⟩⟩) }
+        | _ => block })) memory.functions }
+
 /-- The Core program of `input` through the scalar front end, an independent reference for the
 expected outcome. -/
 private def referenceCore (input : Concrete.Stages.Input) (purpose : ConcreteSpec.StageInterface.SurfacePreparation.Purpose) :
@@ -421,6 +473,9 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
       return 10
     unless (registeredLLVM .checked target src).isOk do
       IO.eprintln s!"{path}: the registered LLVM route refused"; return 1
+    let some n := status.toNat? | return 2
+    let memoryStatus ← checkRegisteredMemory path (Concrete.Driver.productionProfile .llvm target) src n
+    unless memoryStatus == 0 do return memoryStatus
     match result with
     | .error (refusal@(.backendResource "LCB" resourceFound measured limit)) =>
       unless refusal.exitCode == 2 && resource == resourceFound && bound.toNat? == some limit &&
@@ -447,6 +502,8 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
       IO.eprintln s!"{path}: Core evaluator did not exit with {n}"; return 10
     unless ConcreteSpec.Slice0Source.outcome (ConcreteSpec.Slice0Source.run ast) == .exit n do
       IO.eprintln s!"{path}: AST evaluator did not exit with {n}"; return 10
+    let memoryStatus ← checkRegisteredMemory path (Concrete.Driver.productionProfile .lcb target) src n
+    unless memoryStatus == 0 do return memoryStatus
     unless lcb.sites.isEmpty do
       IO.eprintln s!"{path}: admitted slice-0 additions retained trap sites"; return 1
     match registeredLLVM .checked target src with
@@ -528,9 +585,24 @@ def main (args : List String) : IO UInt32 := do
     let some expected := parseRefusal input.fileId "unreachable_statement" "STMT-14@1" "28:37:1:29" "-"
       | return 2
     checkSourceRefusal input .x86_64Linux expected (.source (.surface (.unreachable ⟨18, 27, 1, 19, ⟨0⟩⟩)))
+  | ["control-memory-oracle", path, actual, t, status] =>
+    withTarget t fun target => do
+      let .ok input := Concrete.Stages.Input.load path (← IO.FS.readBinFile actual)
+        | IO.eprintln s!"invalid project path: {path}"; return 1
+      let some n := status.toNat? | return 2
+      let some memory := registeredMemory (Concrete.Driver.productionProfile .lcb target) input.stageSource
+        | IO.eprintln s!"{path}: the registered run has no Memory carrier"; return 1
+      let other := (n + 1) % 256
+      -- The registered carrier meets its expectation; a different expectation, or the same
+      -- carrier returning a different literal, is an observation mismatch (10).
+      unless (← checkMemoryExit path memory n) == 0 do return 1
+      unless (← checkMemoryExit path memory other) == 10 do return 1
+      unless (← checkMemoryExit path (returnLiteral (UInt8.ofNat other) memory) n) == 10 do return 1
+      unless (← checkMemoryExit path (returnLiteral (UInt8.ofNat other) memory) other) == 0 do return 1
+      return 0
   | ["loop", dir, t] => withTarget t (emitLoop dir)
   | ["invalid", dir, t] => withTarget t (emitInvalid dir)
-  | _ => IO.eprintln "usage: slice0_bir.lean list | backend-profile | emit NAME DIR TARGET EXPECT... | source PATH FILE DIR TARGET EXPECT... | (loop | invalid) DIR TARGET"; return 2
+  | _ => IO.eprintln "usage: slice0_bir.lean list | backend-profile | emit NAME DIR TARGET EXPECT... | source PATH FILE DIR TARGET EXPECT... | control-memory-oracle PATH FILE TARGET STATUS | (loop | invalid) DIR TARGET"; return 2
 
 -- A checked-add continuation must carry the newest write to a reused slot.
 private def overwrittenSlot : Concrete.Memory.Program :=
