@@ -23,25 +23,6 @@ def Observation.stderr : Observation → ByteArray
   | .returned _ bytes | .trapped _ _ _ bytes | .startupRefused _ bytes => bytes
   | .resourceExhausted => ByteArray.empty
 
-open Concrete.Contracts (Steps)
-
-/-- Match representation checkpoints along target executions. The source
-can choose a path that follows the target's allocation and control decisions.
-A target step that takes no source steps strictly decreases the rank. -/
-structure CheckpointSimulation {A B E O : Type} (s : Semantics A E) (t : Semantics B E)
-    (sourceResult : A → s.State → O → Prop) (targetResult : B → t.State → O → Prop)
-    (a : A) (b : B) where
-  related : s.State → t.State → Prop
-  rank : s.State → t.State → Nat
-  targetInitial : ∀ q, t.initial b q → ∃ p, s.initial a p ∧ related p q
-  targetAdvance : ∀ p q q', s.finite a p → t.finite b q → related p q → t.step b q q' →
-    let atOld := fun x y => s.step a x y ∧ related y q
-    (∃ before after, Steps atOld p before ∧ s.step a before after ∧ related after q') ∨
-    (related p q' ∧ rank p q' < rank p q)
-  targetFinish : ∀ p q o, s.finite a p → t.finite b q → related p q → targetResult b q o →
-    ∃ p', Steps (fun x y => s.step a x y ∧ related y q) p p' ∧
-      sourceResult a p' o ∧ s.trace a p' = t.trace b q
-
 /-- The registry owns the function value and uses it for both execution and the proof graph. -/
 structure Stage (Input Failure Output : Type) where
   run : Input → Except Failure Output
@@ -2807,37 +2788,9 @@ def LowersUnchecked
     (input : CoreInput language) (mir : MIR lang profile) : Prop :=
   input.UncheckedWF ∧ LowersCore (language := language) ⟨input, []⟩ mir
 
-def Memory.RepresentsActivation (memory : Memory lang profile)
-    (logical physical : MemoryFrame language.operands.Val) (bytes : Mem.Memory)
-    (ranges : AList Hybrid.Place (Option Hybrid.Range) := []) : Prop :=
-  memory.Represents ⟨logical.frame, logical.live, logical.virtualValues, logical.movedFields⟩
-    ⟨physical, bytes, [], [], {}, 0, false⟩ ranges
-
-def MemoryFrame.backingRanges (frame : MemoryFrame language.operands.Val) :
-    AList Hybrid.Place (Option Hybrid.Range) :=
-  List.map (fun (place, provenance) => (provenance, AList.lookup frame.materialized place)) frame.addressIds
-
-private def addressIdsMatch (memory : Memory lang profile)
-    (source target : MemoryFrame language.operands.Val) : Prop :=
-  source.addressIds = target.addressIds ∧
-  ∀ place id, (place, id) ∈ source.addressIds →
-    place ∈ source.live ∧
-    (memory.zeroRoot target.frame place = true ∨ (AList.lookup target.materialized place).isSome)
-
-def Memory.RepresentsCheckpoint (memory : Memory lang profile)
-    (source target : MemoryRegisters language profile) : Prop :=
-  let ranges := target.toMemoryFrame.backingRanges ++
-    target.callers.flatMap (·.caller.backingRanges)
-  memory.RepresentsActivation source.toMemoryFrame target.toMemoryFrame target.bytes ranges ∧
-  source.callers.length = target.callers.length ∧
-  (∀ pair ∈ source.callers.zip target.callers,
-    memory.RepresentsActivation pair.1.caller pair.2.caller target.bytes ranges ∧
-      addressIdsMatch memory pair.1.caller pair.2.caller) ∧
-  addressIdsMatch memory source.toMemoryFrame target.toMemoryFrame ∧
-  (List.map Prod.fst ranges).Nodup ∧ source.nextAddressId = target.nextAddressId ∧
-  source.ownership = target.ownership
-
-/-- Execute the two exact graphs and relate their reachable representations. -/
+/-- The static Memory facts and behavior refinement of the two exact graphs. How Memory
+states represent MIR states along the run is a proof technique of the lowering
+(`Concrete.Memory.Checkpoint`), not part of this contract. -/
 def LowersMemory (mir : MIR lang profile) (memory : Memory lang profile) : Prop :=
   memory.project = mir.project ∧ memory.entry = mir.entry ∧
   PreservesOrigins mir.origins memory.origins ∧ LayoutsMatch language.layout memory ∧
@@ -2847,11 +2800,7 @@ def LowersMemory (mir : MIR lang profile) (memory : Memory lang profile) : Prop 
   memory.TablesWF ∧ mir.logicalView.TablesWF ∧
   let source := MIR.Execution (language := language)
   let target := Memory.Execution (language := language)
-  BehaviorRefinement source target source.result (Memory.MatchingResult (language := language)) mir memory ∧
-  (ProgramSafe source mir →
-    ∃ sim : CheckpointSimulation source target source.result (Memory.MatchingResult (language := language)) mir memory,
-      ∀ p q, source.finite mir p → target.finite memory q → sim.related p q →
-        memory.RepresentsCheckpoint p q ∧ p.effects = q.effects)
+  BehaviorRefinement source target source.result (Memory.MatchingResult (language := language)) mir memory
 
 theorem LowersMemory.retainsTypedRoots {mir : MIR lang profile} {memory : Memory lang profile}
     (lowered : LowersMemory (language := language) mir memory) :
@@ -5120,7 +5069,6 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.validPlace.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.writeOwnerView.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Memory.zeroRoot.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryFrame.backingRanges.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.HasResidualAdd.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.PreservesOrigins.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Terminator.origins.eq_1

@@ -1,5 +1,6 @@
 import Concrete.Memory.Placement
 import Concrete.Interfaces.Contracts
+import Concrete.Memory.Checkpoint
 
 namespace Concrete.Interfaces.Memory
 

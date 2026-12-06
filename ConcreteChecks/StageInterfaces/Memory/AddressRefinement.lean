@@ -282,7 +282,9 @@ private theorem addressMemoryReachable (project : Project) (q : addressMemoryExe
 set_option maxRecDepth 4096 in
 set_option maxHeartbeats 3000000 in
 example (project : Project) :
-    LowersMemory (language := addressLanguage) (logicalAddressProgram project) (addressMemory project) := by
+    LowersMemory (language := addressLanguage) (logicalAddressProgram project) (addressMemory project) ∧
+      (addressMemory project).CheckpointRefinement (language := addressLanguage)
+        (logicalAddressProgram project) := by
   have static := addressStatic project
   have hretains : RetainsTypedRoots (logicalAddressProgram project) (addressMemory project) := by
     refine ⟨by simp [logicalAddressProgram], by simp [addressMemory, storingMemory], ?_, ?_, ?_, ?_⟩
@@ -297,8 +299,8 @@ example (project : Project) :
     cases List.mem_singleton.mp htbl
     cases List.mem_singleton.mp hslot
     decide
-  refine ⟨rfl, rfl, static.1, static.2.1, ⟨rfl, rfl⟩, static.2.2.1, hretains, hlayouts,
-    static.2.2.2.1, static.2.2.2.2, ?_, ?_⟩
+  refine ⟨⟨rfl, rfl, static.1, static.2.1, ⟨rfl, rfl⟩, static.2.2.1, hretains, hlayouts,
+    static.2.2.2.1, static.2.2.2.2, ?_⟩, ?_⟩
   · apply matchingRefinement (language := addressLanguage)
     refine finiteProgressRefines addressMIRExecution addressMemoryExecution _ _ addressResult
       AddressSourcePhase.done.state
@@ -401,7 +403,7 @@ example (project : Project) :
   let wrong : Concrete.Contracts.Observation := .returned 0 ByteArray.empty
   have result : addressMemoryExecution.result output storeInitial wrong := by with_unfolding_all rfl
   obtain ⟨s, finite, observed, _⟩ :=
-    (lowered.2.2.2.2.2.2.2.2.2.2.1 safe).1 storeInitial wrong ⟨_, initial, .nil _⟩ result
+    (lowered.2.2.2.2.2.2.2.2.2.2 safe).1 storeInitial wrong ⟨_, initial, .nil _⟩ result
   obtain ⟨phase, equal⟩ := reachable s finite
   rw [← equal] at observed
   cases phase

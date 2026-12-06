@@ -8780,8 +8780,9 @@ theorem lowerGraph_lowersMemory {language : CoreLanguage} {lang : LoweringLangua
         · exact ih (finite_next fin tick) _ hs r'
     exact follow path ⟨start, init, .nil _⟩ p ⟨p, atEntry, .nil _⟩ rel
   refine ⟨static.project, static.entry, static.origins, static.layouts, ⟨static.signatures, static.declarations⟩,
-    static.promotion, static.retainedRoots, static.viewWF.layoutsWF, static.viewWF.tablesWF, sourceWF.tablesWF, ?_, ?_⟩
-  · intro safe
+    static.promotion, static.retainedRoots, static.viewWF.layoutsWF, static.viewWF.tablesWF, sourceWF.tablesWF, ?_⟩
+  · dsimp only
+    intro safe
     refine ⟨?_, fun _ run => correspondence_divergence hl ok sourceWF safe run, ?_⟩
     · intro q o fin obs
       obtain ⟨p, hp, r⟩ := reached safe fin
@@ -8792,17 +8793,18 @@ theorem lowerGraph_lowersMemory {language : CoreLanguage} {lang : LoweringLangua
       rcases correspondence_progress hl ok sourceWF safe p q hp stuck.1 r with ⟨o, obs⟩ | ⟨q', tick⟩
       · exact stuck.2.2 o obs
       · exact stuck.2.1 q' tick
-  · intro safe
-    refine ⟨⟨Related memory, fun _ q => stutterRank memory q,
-      correspondence_initial ok sourceWF safe, ?_, ?_⟩,
-      fun _ _ _ _ r => ⟨r.representation, r.effects⟩⟩
-    · intro p q q' hp hq r tick
-      rcases matchStep safe hp hq r tick with ⟨p', step, rel⟩ | pause
-      · exact .inl ⟨p, p', .nil _, step, rel⟩
-      · exact .inr pause
-    · intro p q o hp hq r obs
-      have hfin := correspondence_finish hl ok sourceWF safe p q o hp hq r obs
-      exact ⟨p, .nil _, hfin, trace_at_result_local r hfin (Interfaces.Memory.matchingResult_result obs)⟩
+
+/-- The checkpoint refinement behind `lowerGraph_lowersMemory` (an internal proof technique,
+not part of the `LowersMemory` contract). -/
+theorem lowerGraph_checkpointRefinement {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {ValidVal : language.operands.Ty → language.operands.Val → Prop}
+    (hl : StepLanguage language profile ValidVal)
+    {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
+    (ok : lowerGraph (language := language) mir = .ok memory)
+    (sourceWF : mir.logicalView.ViewWF (language := language)) :
+    memory.CheckpointRefinement (language := language) mir :=
+  checkpointRefinement_of_correspondence fun safe => lowerGraph_correspondence hl ok sourceWF safe
 
 /-- `LocalCorrespondence` for `lowerGraph` on every safe Slice-language MIR program (including Slice 0). -/
 theorem slice_lowerGraph_correspondence {slice : Slice} {profile : Profile}
@@ -8822,5 +8824,14 @@ theorem slice_lowerGraph_lowersMemory {slice : Slice} {profile : Profile}
     (sourceWF : mir.logicalView.ViewWF (language := sliceLanguage slice)) :
     LowersMemory (language := sliceLanguage slice) mir memory :=
   lowerGraph_lowersMemory (sliceLanguage_stepLanguage slice profile) ok sourceWF
+
+/-- The checkpoint refinement for `lowerGraph` on every Slice-language MIR program. -/
+theorem slice_lowerGraph_checkpointRefinement {slice : Slice} {profile : Profile}
+    {mir : MIR (sliceLoweringLanguage slice) profile}
+    {memory : Interfaces.Memory (sliceLoweringLanguage slice) profile}
+    (ok : lowerGraph (language := sliceLanguage slice) mir = .ok memory)
+    (sourceWF : mir.logicalView.ViewWF (language := sliceLanguage slice)) :
+    memory.CheckpointRefinement (language := sliceLanguage slice) mir :=
+  lowerGraph_checkpointRefinement (sliceLanguage_stepLanguage slice profile) ok sourceWF
 
 end Concrete.Memory

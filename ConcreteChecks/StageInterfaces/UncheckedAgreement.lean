@@ -311,7 +311,9 @@ private theorem literalMemory_functions :
   with_unfolding_all rfl
 
 set_option maxRecDepth 4096 in
-private theorem literalMemoryContract : LowersMemory (language := earlyFixtureLanguage) literalMIR literalMemory := by
+private theorem literalMemoryContract :
+    LowersMemory (language := earlyFixtureLanguage) literalMIR literalMemory ∧
+      literalMemory.CheckpointRefinement (language := earlyFixtureLanguage) literalMIR := by
   have retains : RetainsTypedRoots literalMIR literalMemory :=
     ⟨.cons nofun .nil, by rw [literalMemory_functions]; exact .cons nofun .nil,
      fun _ _ _ h => by cases List.mem_singleton.mp h; exact .nil,
@@ -340,10 +342,10 @@ private theorem literalMemoryContract : LowersMemory (language := earlyFixtureLa
       · intro fn classes place present member
         cases List.mem_singleton.mp present
         cases member
-    refine ⟨rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, layout, ⟨rfl, rfl⟩, promotes, retains, nofun,
+    refine ⟨⟨rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, layout, ⟨rfl, rfl⟩, promotes, retains, nofun,
       literalTables, literalTables,
       matchingRefinement (language := earlyFixtureLanguage) (refinesToTerminal literalMIRExecution literalMemoryExecution literalRegisters literalRegisters literalResult
-        ⟨literalRegisters, by with_unfolding_all rfl, .nil _⟩ sourceFinal targetFinal (fun _ h => h) (fun _ h => (Option.some.inj h).symm) rfl), ?_⟩
+        ⟨literalRegisters, by with_unfolding_all rfl, .nil _⟩ sourceFinal targetFinal (fun _ h => h) (fun _ h => (Option.some.inj h).symm) rfl)⟩, ?_⟩
     intro _
     refine ⟨⟨fun p q => p = q, fun _ _ => 0, ?_, ?_, ?_⟩, ?_⟩
     · intro q atEntry
@@ -438,7 +440,7 @@ example (route : Route) :
       pendingReturn, rfl, ⟨parsedReturnDomain.2.2.2.2 _ elaborates, elaborates, trivial⟩,
       ⟨literalCore, []⟩, by with_unfolding_all rfl, ⟨admitted, ⟨rfl, _, rfl, checked⟩, trivial⟩,
       literalMIR, rfl, ⟨literalMIRHandoff, lowerCore, trivial⟩,
-      literalMemory, rfl, ⟨literalHandoff, ⟨literalMemoryContract, rfl⟩, trivial⟩,
+      literalMemory, rfl, ⟨literalHandoff, ⟨literalMemoryContract.1, rfl⟩, trivial⟩,
       literalSSA, by with_unfolding_all rfl, ⟨ssaWF, ⟨literalSSAContract, rfl⟩, trivial⟩, back⟩
   · exact ⟨ready, returnStream, rfl, ⟨⟨front.2.1, front.tokensOrdered, rfl⟩, front, trivial⟩,
       parsedReturn, literalParserRun literalReturnPasses, ⟨parsedReturnDomain, parse, trivial⟩,
@@ -446,7 +448,7 @@ example (route : Route) :
       literalCore, rfl, ⟨⟨rfl, returnedCoreWF 42, fragment⟩, ⟨rfl, rfl⟩, trivial⟩,
       literalCore, by with_unfolding_all rfl, ⟨⟨rfl, static⟩, rfl, trivial⟩,
       literalMIR, rfl, ⟨literalMIRHandoff, literalUnchecked, trivial⟩,
-      literalMemory, rfl, ⟨literalHandoff, ⟨literalMemoryContract, rfl⟩, trivial⟩,
+      literalMemory, rfl, ⟨literalHandoff, ⟨literalMemoryContract.1, rfl⟩, trivial⟩,
       literalSSA, by with_unfolding_all rfl, ⟨ssaWF, ⟨literalSSAContract, rfl⟩, trivial⟩, back⟩
 
 end StageInterfaceControls

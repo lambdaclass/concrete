@@ -68,7 +68,8 @@ private theorem abortMemoryCheckpoint :
 set_option maxRecDepth 4096 in
 set_option maxHeartbeats 1500000 in
 example :
-    LowersMemory (language := testLanguage) (abortMIR .abort) (abortMemory .abort) ∧
+    (LowersMemory (language := testLanguage) (abortMIR .abort) (abortMemory .abort) ∧
+      (abortMemory .abort).CheckpointRefinement (language := testLanguage) (abortMIR .abort)) ∧
     ¬ LowersMemory (language := testLanguage) (abortMIR .abort) (abortMemory .divisionByZero) := by
   have source : mirExecution.result (abortMIR .abort) storeInitial (helperTrap .abort) :=
     by with_unfolding_all rfl
@@ -90,7 +91,7 @@ example :
         exact ⟨_, _, by rw [hMemFns]; exact List.mem_singleton_self _, fun _ _ => Iff.rfl⟩
       · intro _ _ _ h; rw [hMemFns] at h; cases List.mem_singleton.mp h
         exact ⟨_, _, List.mem_singleton_self _, fun _ _ => Iff.rfl⟩
-    refine ⟨rfl, rfl, ?_, ?_, ⟨rfl, rfl⟩, ?_, hretains, nofun, abortTables _, abortTables _, ?_, ?_⟩
+    refine ⟨⟨rfl, rfl, ?_, ?_, ⟨rfl, rfl⟩, ?_, hretains, nofun, abortTables _, abortTables _, ?_⟩, ?_⟩
     · with_unfolding_all exact ⟨fun _ x => x, fun _ x => x⟩
     · refine ⟨?_, nofun⟩
       intro fn ls graph included place ty member
@@ -134,7 +135,7 @@ example :
       (Memory.MatchingResult (language := testLanguage)) storeInitial storeInitial
       (helperTrap .abort) (helperTrap .divisionByZero) atSource source
       (by with_unfolding_all rfl) (by with_unfolding_all rfl) ?_
-      lowered.2.2.2.2.2.2.2.2.2.2.1
+      lowered.2.2.2.2.2.2.2.2.2.2
     intro observes
     have wrong : some (helperTrap .abort) = some (helperTrap .divisionByZero) := by
       with_unfolding_all exact observes
