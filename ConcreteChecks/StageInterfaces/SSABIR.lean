@@ -1212,13 +1212,91 @@ example (original forged : Project) (different : forged ≠ original) :
   · exact fun built => different built.1
 
 /-! `BIR.EntryMatches` keeps only the designated entry and the declarations (the 2026-12-04
-reseal). The controls below share the SSA program `returnSSA`, whose entry returns 0. -/
+reseal). The controls below share the SSA program `returnSSA`, whose entry returns 0, and the
+registered builder's output for it, `birReturn project false` (`returnBuilt`). -/
 
-/-- The SSA entry graph with an extra block that no edge reaches. -/
-private def paddedReturnBIR (project : Project) : BIR testLowering testProfile :=
-  {(testBIR project (profile := testProfile)) with
-    functions := [(Exec.Demo.mainF, [], ⟨⟨0⟩, #[birReturnBlock false,
-      ⟨⟨1⟩, [], [], .ret (some ⟨(), .literal ⟨[7]⟩⟩), []⟩]⟩)]}
+set_option maxRecDepth 4096 in
+private theorem returnBuilt (project : Project) :
+    Concrete.BIR.Build.build (returnSSA project) = .ok (birReturn project false) := by
+  with_unfolding_all rfl
+
+/-- A block that no edge reaches. -/
+private def unreachableBlock : Block (Sigma (SSAValue Unit)) (SSAOp testLowering)
+    (BIRTerm (Sigma (SSARead Unit testLowering.literal)) (SSARead Unit testLowering.literal ())) :=
+  ⟨⟨1⟩, [], [], .ret (some ⟨(), .literal ⟨[7]⟩⟩), []⟩
+
+/-- The targeted mutation: every graph gains `unreachableBlock`. -/
+private def padGraphs (bir : BIR testLowering testProfile) : BIR testLowering testProfile :=
+  {bir with functions := List.map (fun row => (row.1, row.2.1,
+    {row.2.2 with blocks := row.2.2.blocks.push unreachableBlock})) bir.functions}
+
+private theorem padGraphs_member {bir : BIR testLowering testProfile} {fn}
+    (member : fn ∈ (padGraphs bir).functions) {block} (included : block ∈ fn.2.2.blocks.toList) :
+    ∃ row ∈ bir.functions, fn.1 = row.1 ∧ (block ∈ row.2.2.blocks.toList ∨ block = unreachableBlock) := by
+  obtain ⟨row, inRow, rfl⟩ := List.mem_map.mp member
+  simp only [Array.toList_push, List.mem_append, List.mem_singleton] at included
+  exact ⟨row, inRow, rfl, included⟩
+
+/-- The added block ends in a return, so it names no trap slot. -/
+private theorem padGraphs_trapSlotsWF {bir : BIR testLowering testProfile} (wf : bir.TrapSlotsWF) :
+    (padGraphs bir).TrapSlotsWF := by
+  intro fn member block included slot trap
+  obtain ⟨row, inRow, _, old | rfl⟩ := padGraphs_member member included
+  · exact wf row inRow block old slot trap
+  · cases trap
+
+/-- Every block of the unpadded graph remains, with its trap slot and the same table. -/
+private theorem padGraphs_trapsMatch {ssa : SSA testLowering testProfile} {bir : BIR testLowering testProfile}
+    (matched : bir.TrapsMatch ssa) : (padGraphs bir).TrapsMatch ssa := by
+  intro fn member block included kind origin trap
+  obtain ⟨after, inAfter, sameFn, next, inNext, sameId, rest⟩ :=
+    matched fn member block included kind origin trap
+  refine ⟨_, List.mem_map.mpr ⟨after, inAfter, rfl⟩, sameFn, next, ?_, sameId, rest⟩
+  simp only [Array.toList_push, List.mem_append, List.mem_singleton]
+  exact .inl inNext
+
+set_option maxRecDepth 4096 in
+private theorem builtInitial (project : Project) (x : MemoryRegisters testLanguage testProfile) :
+    birExecution.initial (birReturn project false) x ↔ x = storeInitial := by
+  with_unfolding_all rfl
+
+set_option maxRecDepth 4096 in
+private theorem builtResult (project : Project) :
+    birExecution.result (birReturn project false) storeInitial (.returned 0 ByteArray.empty) := by
+  with_unfolding_all rfl
+
+set_option maxRecDepth 4096 in
+private theorem paddedInitial (project : Project) (x : MemoryRegisters testLanguage testProfile) :
+    birExecution.initial (padGraphs (birReturn project false)) x ↔ x = storeInitial := by
+  with_unfolding_all rfl
+
+set_option maxRecDepth 4096 in
+private theorem paddedResult (project : Project) :
+    birExecution.result (padGraphs (birReturn project false)) storeInitial (.returned 0 ByteArray.empty) := by
+  with_unfolding_all rfl
+
+set_option maxRecDepth 4096 in
+private theorem paddedTrace (project : Project) :
+    birExecution.trace (birReturn project false) storeInitial =
+      birExecution.trace (padGraphs (birReturn project false)) storeInitial := by
+  have source : birExecution.trace (birReturn project false) storeInitial = [] := by
+    with_unfolding_all rfl
+  have target : birExecution.trace (padGraphs (birReturn project false)) storeInitial = [] := by
+    with_unfolding_all rfl
+  rw [source, target]
+
+/-- The padded builder output observes what the builder output observes: both return 0 from
+the entry state, and the added block is never reached. -/
+private theorem paddingRefines (project : Project) :
+    BehaviorRefinement birExecution birExecution birExecution.result birExecution.result
+      (birReturn project false) (padGraphs (birReturn project false)) :=
+  stationaryRefines _ _ _ _ storeInitial storeInitial
+    (.returned 0 ByteArray.empty) (.returned 0 ByteArray.empty)
+    (builtInitial project) (paddedInitial project) (builtResult project) (paddedResult project)
+    (builtResult project)
+    (fun o => ⟨fun h => (Option.some.inj ((paddedResult project).symm.trans h)).symm,
+      fun h => h ▸ paddedResult project⟩)
+    (paddedTrace project)
 
 /-- The shape clauses dropped from `BIR.EntryMatches`: identical decoded entry graph and body. -/
 private def EntryGraphIdentical (ssa : SSA testLowering testProfile) (bir : BIR testLowering testProfile) : Prop :=
@@ -1228,65 +1306,33 @@ private def EntryGraphIdentical (ssa : SSA testLowering testProfile) (bir : BIR 
     AList.lookup (bir.regView (language := testLanguage)).bodies bir.entry
 
 set_option maxRecDepth 4096 in
-private theorem paddedInitial (project : Project) (x : MemoryRegisters testLanguage testProfile) :
-    birExecution.initial (paddedReturnBIR project) x ↔ x = storeInitial := by
-  with_unfolding_all rfl
-
-set_option maxRecDepth 4096 in
-private theorem paddedResult (project : Project) :
-    birExecution.result (paddedReturnBIR project) storeInitial (.returned 0 ByteArray.empty) := by
-  with_unfolding_all rfl
-
-set_option maxRecDepth 4096 in
-private theorem paddedTrace (project : Project) :
-    (SSA.Execution (language := testLanguage)).trace (returnSSA project) storeInitial =
-      birExecution.trace (paddedReturnBIR project) storeInitial := by
-  have source : (SSA.Execution (language := testLanguage)).trace (returnSSA project) storeInitial = [] := by
-    with_unfolding_all rfl
-  have target : birExecution.trace (paddedReturnBIR project) storeInitial = [] := by
-    with_unfolding_all rfl
-  rw [source, target]
-
-set_option maxRecDepth 4096 in
-private theorem paddedRefines (project : Project) :
-    BIR.PreservesProgram (language := testLanguage) (returnSSA project) (paddedReturnBIR project) := by
-  refine stationaryRefines _ _ _ _ storeInitial storeInitial
-    (.returned 0 ByteArray.empty) (.returned 0 ByteArray.empty)
-    (fun _ => by with_unfolding_all rfl) (paddedInitial project) ?_ (paddedResult project) ?_ ?_
-    (paddedTrace project)
-  all_goals first
-    | (intro o; exact ⟨fun h => (Option.some.inj ((paddedResult project).symm.trans h)).symm,
-        fun h => h ▸ paddedResult project⟩)
-    | with_unfolding_all rfl
-
-set_option maxRecDepth 4096 in
 private theorem paddedShapeDiffers (project : Project) :
-    ¬ EntryGraphIdentical (returnSSA project) (paddedReturnBIR project) := by
+    ¬ EntryGraphIdentical (returnSSA project) (padGraphs (birReturn project false)) := by
   rintro ⟨graphs, _⟩
   have sizes := congrArg (fun graph => graph.map (·.blocks.size)) graphs
   have wrong : some 1 = some 2 := by with_unfolding_all exact sizes
   cases wrong
 
 set_option maxRecDepth 4096 in
-/-- Positive control: an entry graph with an unreachable extra block returns the same 0, so
-the relaxed contract accepts it, while the identical-entry-graph clause would refuse it. -/
+/-- Positive control: the registered builder's output with an unreachable block added. The
+builder's `BuildsBIR` evidence carries over: the mutation keeps the project, entry, declarations
+and origins, names no trap slot and adds no frame slot, and it refines the builder's output
+(`paddingRefines`), so `BIR.PreservesProgram` composes. The identical-entry-graph clause would
+refuse it. -/
 example (project : Project) :
-    BuildsBIR (language := testLanguage) (returnSSA project) (paddedReturnBIR project) ∧
-    ¬ EntryGraphIdentical (returnSSA project) (paddedReturnBIR project) := by
-  refine ⟨⟨rfl, ?_, ?_, ?_, (by decide : 0 ≤ 3), ⟨rfl, rfl⟩, paddedRefines project⟩,
-    paddedShapeDiffers project⟩
-  · intro fn member block included index trap
-    cases List.mem_singleton.mp member
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at included
-    rcases included with rfl | rfl <;> cases trap
-  · intro fn member block included kind origin trap
-    cases List.mem_singleton.mp member
-    cases List.mem_singleton.mp included
-    cases trap
-  · exact ⟨nofun, nofun⟩
+    BuildsBIR (language := testLanguage) (returnSSA project) (padGraphs (birReturn project false)) ∧
+    ¬ EntryGraphIdentical (returnSSA project) (padGraphs (birReturn project false)) := by
+  obtain ⟨sameProject, slots, traps, origins, _, entry, refines⟩ :=
+    Concrete.BIR.Build.build_buildsBIR (language := testLanguage) (returnBuilt project)
+  have sameOrigins : (padGraphs (birReturn project false)).origins = (birReturn project false).origins := by
+    with_unfolding_all rfl
+  have sameSlots : (padGraphs (birReturn project false)).frameSlots = (birReturn project false).frameSlots := by
+    with_unfolding_all rfl
+  refine ⟨⟨sameProject, padGraphs_trapSlotsWF slots, padGraphs_trapsMatch traps, sameOrigins ▸ origins,
+    sameSlots ▸ ‹_›, entry, behaviorTrans refines (paddingRefines project)⟩, paddedShapeDiffers project⟩
 
 set_option maxRecDepth 4096 in
-/-- Negative control: the same carrier shape with the entry returning 42 instead of 0 meets
+/-- Negative control: the builder's output with the returned literal changed from 0 to 42 meets
 every relaxed static clause and is refused only by `BIR.PreservesProgram`. -/
 example (project : Project) :
     let ssa := returnSSA project
