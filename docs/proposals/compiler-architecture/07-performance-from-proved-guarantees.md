@@ -364,17 +364,20 @@ item of the [protocol requirements](#protocol-requirements).
 - *Concrete exactly, competitors through a mapping.* Concrete's own observations, its trap
   observations included, are compared with the reference exactly: kind, typed site and diagnostic
   line are not relaxed to a class. A competitor's terminal observation can differ in form from
-  Concrete's (a Rust panic prints its own message; a C `abort()` raises `SIGABRT` and does not
-  itself print a diagnostic), so a competitor's trace is compared through a
+  Concrete's (with the default panic hook a Rust panic prints a message, while a custom hook can
+  print nothing; a C `abort()` raises `SIGABRT` and does not itself print a diagnostic), so a competitor's trace is compared through a
   cross-language outcome mapping, preregistered for each benchmark, that relates every terminal
   class of the Concrete program (normal exit, explicit abort or trap, startup refusal with exit
   125, a modelled failure the program reports,
   [Q7.10](../../decisions.md#decided-2026-11-05-core)) to the competitor's corresponding outcome.
   The mapping is applied before the comparison, and the witness and exclusion rules for competitor
   traces use that same comparison. An outcome the mapping does not name fails the requirement.
-- *Full results.* An 8-bit exit status alone can hide a wrong result, so before slice 11 each
-  kernel checks its full result against the reference (for example a full-width digest computed
-  inside the program, from slice 3), and every language's program checks the same thing.
+- *Full results.* For a slice-0 start-up program whose whole result is its `u8` exit status, the
+  full observation is that status together with its stdout and stderr bytes and its termination
+  kind; no different result with the same status exists. From the first workloads whose result is
+  wider than the exit status, an 8-bit exit status alone can hide a wrong result, so each kernel
+  checks its full result against the reference (for example a full-width digest computed inside
+  the program), and every language's program checks the same thing.
 - *Negative controls.* Each check is shown to detect what it guards against before results that
   rest on it count.
 
@@ -439,8 +442,9 @@ bounded by fairness rule 5.
 workloads that arrive slice by slice, and fixing it in this note would leave it stale.
 [R-0749](../../../ROADMAP.md#r-0749) therefore delivers, before its first measurement, a protocol
 document, reviewed like code and recorded as a suite revision, that
-satisfies every item of the list below. This list is the single statement of what the protocol must
-contain; the rest of this note states principles the protocol must respect, not procedures. The
+satisfies every item of the list below. This list is the minimum the protocol must cover, not a
+complete specification: R-0749's protocol review, done like code review before the first
+measurement, owns the protocol's completeness and may add requirements. The rest of this note states principles the protocol must respect, not procedures. The
 reviewed protocol applies from the first measurement, including the binary-size and start-up
 measurements of slices 0–3; its speed-specific checks are exercised as their workloads arrive.
 
@@ -463,11 +467,15 @@ measurements of slices 0–3; its speed-specific checks are exercised as their w
    is applied before a competitor's trace is compared with the reference, and the witness and
    exclusion rules of item 2 use that same comparison for competitor traces. It states how
    termination by a signal (for example `SIGABRT` from a C `abort()`) is observed and mapped, and
-   how an outcome that prints no diagnostic is compared with a Concrete trap that does.
-5. *Full-result verification.* How each program's full result, stronger than an 8-bit exit status,
-   is checked against the reference in every language, with a negative control: a variant that
-   produces a wrong result with the same exit status must be rejected. The method is chosen by
-   R-0749.
+   how an outcome that prints no diagnostic (for example a Rust panic under a custom hook that
+   prints nothing) is compared with a Concrete trap that does.
+5. *Full-result verification.* How each program's full result is checked against the reference
+   in every language. For a start-up program whose whole result is its `u8` exit status, the full
+   observation is that status together with stdout and stderr and the termination kind. The
+   protocol states from which workloads a result wider than the exit status applies (from the
+   first workloads whose result is wider) and, from then on, how that wider result is checked, with
+   a negative control: a variant that produces a wrong result with the same exit status must be
+   rejected. The method is chosen by R-0749.
 6. *Retained-work evidence per workload class.* What establishes retained work for an emitted
    artifact in each class (start-up, loop kernels, call-heavy and recursive kernels, and later
    classes as they arrive), with half-work controls that must be detected: a loop variant that
@@ -484,6 +492,16 @@ measurements of slices 0–3; its speed-specific checks are exercised as their w
 10. *Run order and retries.* The run order across languages and configurations, run and warm-up
    counts, the stability criterion, the retry rules and how a result that stays unstable is
    recorded, keeping passed, failed, skipped, cancelled and incomplete distinct.
+11. *H1 admission evidence.* What admits a kernel as a test of H1, established on the measured
+   artifacts: the measured Rust artifact retains the relevant bounds and overflow checks, each of
+   those checks corresponds to a Concrete operation with discharged evidence, and the measured
+   Concrete artifact omits them. A kernel without that evidence is not an H1 test
+   ([§5](#falsification)).
+12. *Timing boundaries.* Where timing starts and stops for start-up runs and for kernel runs, and
+   how observation capture, full-result verification and retained-work instrumentation are kept
+   out of what is timed or, where they cannot be, accounted for in it, applied equally to every
+   language, while every timed trace stays covered by the equivalence and retained-work
+   requirements.
 
 Any later change to the protocol is a new recorded revision, and results under different revisions
 are not pooled.
@@ -535,7 +553,9 @@ falsifies a hypothesis.
   missed-fact finding against R-0711 or R-0730, not a test of H1.
 - **H2** is tested separately against C and against C++, on the unhardened configurations. For each
   language it is falsified if the time ratio is shown to lie above 1 + τ₂ (Concrete slower) or below
-  1 − τ₂ (Concrete faster on general code, which also counts against H3b). Each such result is
+  1 − τ₂ (Concrete faster on general code). A result below 1 − τ₂ does not by itself count against
+  H3b: it counts only under H3b's own conditions, a speedup of at least L on a benchmark outside
+  every lever's named workloads or one that survives with every lever switched off. Each such result is
   attributed either to a language cost of [§3](#no-win), to a lever, or to a code generation defect,
   which is filed.
 - **H3a** is falsified for a lever if, on its named workloads, the speedup over the idiomatic
