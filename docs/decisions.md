@@ -28,6 +28,31 @@ The [step 7d plan below](#step-7d-implementation-and-whole-path-gate) carries th
 
 ### Step 7d implementation and whole-path gate
 
+<a id="step-7d-1-theorem-chain-gate"></a>
+**7d.1** Define a reusable registered instance with typed carriers, codec interfaces and exact
+claim propositions for each slice, route, backend and ordered edge. Review the typed descriptor
+of expected stage propositions independently of the proofs. Derive `Premises.stageCoverage` and
+the gate's expected stage inventory from that descriptor. Check stage and edge completeness
+independently by reflecting over the registry fields.
+
+For each covered slice, route and backend, require a kernel-checked witness indexed by the
+actual registered instance and its intermediate artifacts. Fail if an expected edge has neither
+a link in the witness nor a registered gap. Report edges covered by registered gaps as gaps.
+Fail if a stage theorem registered for that route and backend is proved but absent from its
+chain. The LLVM emission theorem already in `stageCoverage` belongs to the LLVM chain.
+The typed witness checks proposition strength and composition in pipeline order. The number
+of theorem occurrences in proof terms can change under valid refactors and gives no such check.
+
+Derive the end-to-end theorem itself from the witness for every applicable registered route.
+Require each proof to use the ordered chain and audit the derivation and its dependencies for
+trust. Print the chain in the generated trusted-base statement from the same witness. Require
+the four negative controls to reject a dropped stage, a reordered stage, an assumed stage and
+a stage with a weakened contract.
+
+Bind the selected slice, backend, route and target profile across build, publication and replay.
+Keep slice-specific proofs and fixtures in their instances. Demonstrate a second instance
+using the same build and replay engine without engine edits.
+
 The whole-path gate follows in stages and is fully enforced when 7d.4 lands. Its endpoint is the
 modeled native process of the executable `concrete build` publishes, for each backend: a typed
 statement from source semantics through the CLI's exact invocation, the registry result and the
@@ -99,11 +124,13 @@ independent checks.
 
 Under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar), Claude agrees as
 coordinator. Agy gave “VERDICT: AGREE” on 2026-12-06 after the revised plan addressed its
-earlier DISAGREE. Codex then gave “A: VERDICT: AGREE” on 2026-12-06. Codex's earlier
-DISAGREE noted that assent was still missing. The coordinator records are
-`decide-pre-slice1-r2` (Codex's revised plan, the text all three accept),
-`decide-pre-slice1-agy2` (agy's AGREE) and `codex-assent` (Codex's
-"A: VERDICT: AGREE" for that revised plan); `pre-slice1-plan` is the coordinator's summary.
+earlier DISAGREE. Codex then gave “A: VERDICT: AGREE” on 2026-12-06. The assent records
+are `decide-pre-slice1-agy2` and `codex-assent`. Both cite the truncated `codex-final.txt`.
+Assent to the untruncated text: PENDING
+
+Codex's earlier DISAGREE noted that assent was still missing. The coordinator record with the
+full revised plan and dispositions is `decide-pre-slice1-r2/codex-full.txt`.
+`pre-slice1-plan` is the coordinator's summary.
 
 B1 spec and grammar work may proceed under the [slice ordering rule](../ROADMAP.md#slice-ordering).
 Reseal design and control preparation may overlap 7d. Final validation and pinning follow the
@@ -117,18 +144,8 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
    The [stack-budget amendment](#amendment-2026-12-06-stack-budget) adds the Lean analyzer through
    the 7d.2 runner, post-link enforcement and refusal replay, and `concrete facts` reporting
    in 7d before Slice 0 closes.
-2. Land 7d.1. Define a reusable registered instance with typed carriers, codec interfaces and
-   exact claim propositions for each slice, backend, route and ordered edge. For every applicable
-   registered route, derive the end-to-end theorem itself and the generated trusted-base chain
-   from a kernel-checked witness indexed by that instance and its actual intermediate artifacts.
-   Require each proof to use the ordered chain. Audit the derivation and dependencies for trust.
-   Derive `Premises.stageCoverage` and the gate's expected stage inventory from the same typed
-   descriptor.
-   Check stage and edge completeness independently by reflecting over registry fields.
-   Require the chain to reject dropped, reordered, assumed and weakened links.
-   Bind the selected slice/backend/route instance and target profile across build,
-   publication and replay. Keep slice-specific proofs and fixtures in their instances. Demonstrate a second
-   instance using the same build and replay engine without engine edits.
+2. Land the [7d.1 theorem-chain gate](#step-7d-1-theorem-chain-gate) with its independent
+   completeness checks, four link controls and second registered instance.
 3. Land 7d.2–7d.4. Use a typed Lean build plan and runner, then tool authorization and transactional
    publication, then a registered image claim and canonical codecs for authoritative exact-byte
    replay with a sound offline checker (ISS-0157 and ISS-0160). The codecs are total, versioned and
@@ -183,7 +200,8 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
    swapped-owner rejection and acceptance after root renumbering on both routes, and qualify
    cases with multiple binders or destinations sharing an origin. Qualify
    byte spans and refusal precedence on both routes, exercising declaration, operand, return,
-   fallthrough and literal locations. Test that nonzero representations are retained and
+   fallthrough and literal locations and `.one`-arm read locations in `DiagnosticLocationsWF`.
+   Test that nonzero representations are retained and
    that observable use and illegal ownership block erasure. A new elimination tag records the
    erasure and requires the proof. Fix the sealed contract and establish a representative proof
    and the negative controls before pinning. Record the semantic diff, contract owners and controls. Refresh the
@@ -194,8 +212,9 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
    planned reseal.
 
 <a id="step-7d-estimate"></a>
-The base 7d work is estimated at 2,000–4,000 Lean lines, 100–350 binding lines and
-500–1,200 gate lines. Allow roughly 4–8 additional engineering days for proof, codec
+The base 7d work is estimated at 2,000–4,000 Lean lines and 500–1,200 gate lines.
+It adds no foreign code. The trust ban in 7d.3 excludes foreign code unless the owner grants
+a narrow exception. Allow roughly 4–8 additional engineering days for proof, codec
 and control work. The plan's other estimates: finishing 7c 1–3 engineering days; 7d.1 3–5 days;
 exact-SHA closure 1–3 days plus CI and sign-off; the combined reseal 1–2 engineering weeks
 including the spike. All estimates exclude CI queue time and review time.
@@ -222,7 +241,8 @@ including the spike. All estimates exclude CI queue time and review time.
 
 - Implement R-0582 per-edge witnesses on the versioned interface after slice 0, before relying
   on scalable per-compilation proof replay.
-- Deliver LP0 and production native-model qualification. Scope stronger LLVM emitter or
+- Deliver LP0, including general LCB calls and frames, and production native-model qualification.
+  Scope stronger LLVM emitter or
   toolchain proofs as a separate milestone. Prove profile-indexed Memory capacity when a runtime
   guarantee requires it.
 - Run broader R-0699 mutations at the nightly and release cadence. Address trace agreement when
@@ -231,7 +251,8 @@ including the spike. All estimates exclude CI queue time and review time.
 
 The group rejected all-runs Memory no-exhaustion as a slice 0 gate. Memory has exhaustion
 transitions and the intermediate MIR → SSA theorem takes a bound. The LCB observation type
-excludes exhaustion for the execution matched to a terminating LCB run. A runtime capacity
+excludes exhaustion for the execution matched to a terminating LCB run. Reuse that downstream
+observation argument at endpoints where it applies. A runtime capacity
 guarantee needs its own profile-indexed theorem, distinct from the compile-time SSA tick bound.
 
 <a id="converged-2026-12-06-pin-design"></a>
