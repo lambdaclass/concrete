@@ -201,4 +201,18 @@ example : ∃ a b : LCBInput profile,
       fun same => h.1 (by rw [same]), h.2⟩
   · cases h
 
+/-- A profile whose BIR frame-slot bound is below the single slot of `20 + 22`. -/
+private abbrev noSlotProfile : Profile := { profile with maxBIRSlots := 0 }
+
+/-- The registered build refuses a program needing more BIR frame slots than the profile allows,
+and the CLI names the bound "BIR slots" with the measured and allowed counts; the same source
+builds under the production profile, so the refusal comes from the slot bound alone. -/
+example : (Driver.run (Driver.production noSlotProfile) .checked
+      (sourceOf r"fn main() -> u8 { return 20 + 22; }")).mapError (Driver.Failure.toRefusal .lcb) =
+      .error (.backendResource "LCB" "BIR slots" 1 0) ∧
+    (Driver.run (Driver.production profile) .checked
+      (sourceOf r"fn main() -> u8 { return 20 + 22; }")).isOk = true :=
+  ⟨Driver.KernelEval.refusal_of_sparse (by decide +kernel),
+    Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel)⟩
+
 end ConcreteChecks.StageInterfaces.DriverRefusals

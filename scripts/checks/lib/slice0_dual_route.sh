@@ -556,6 +556,29 @@ private def birReturnLiteral {profile : Interfaces.Profile} (value : UInt8)
         | .ret (some ⟨ty, _⟩) => { block with ending := .ret (some ⟨ty, .literal ⟨[value]⟩⟩) }
         | _ => block })) bir.functions }
 
+/-- The overflow-checked additions (`addWithOverflow`) in the lowered bodies of a BIR carrier. -/
+private def birOvfCount {profile : Interfaces.Profile}
+    (bir : Concrete.BIR.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile) : Nat :=
+  (List.map (fun (_, blocks) => (List.map (fun (_, body) => (List.filter (fun op =>
+      match op with
+      | .located _ (.addWithOverflow ..) => true
+      | _ => false) body).length) blocks).sum)
+    (bir.regView (language := ConcreteSpec.StageInterface.sliceLanguage ConcreteSpec.StageInterface.slice0)).bodies).sum
+
+/-- The trap terminators of a BIR carrier. -/
+private def birTrapCount {profile : Interfaces.Profile}
+    (bir : Concrete.BIR.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile) : Nat :=
+  (List.map (fun (_, _, graph) => (graph.blocks.toList.filter fun block =>
+    match block.ending with
+    | .trap _ => true
+    | _ => false).length) bir.functions).sum
+
+/-- The registered BIR carrier keeps exactly `n` overflow checks: `n` `addWithOverflow`
+additions, `n` trap terminators and `n` trap-table sites. -/
+private def birChecksExact {profile : Interfaces.Profile}
+    (bir : Concrete.BIR.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile) (n : Nat) : Bool :=
+  birOvfCount bir == n && birTrapCount bir == n && bir.sites.size == n
+
 /-- Verify a checked publication directory against the reference admission's discharged set
 and the registered checked route (`Driver.build`) emitted independently here. -/
 private def verifyChecked (relPath srcPath pubDir targetName backend : String) : IO UInt32 := do
@@ -612,6 +635,14 @@ private def verifyChecked (relPath srcPath pubDir targetName backend : String) :
     return 1
   unless lcbTrapSlotsExact checkedLCB.body residualSites.length do
     IO.eprintln s!"verify-checked: registered checked LCB body returns trap slots {lcbTrapReturnSlots checkedLCB.body}, expected each of the {residualSites.length} residual slot(s) once"
+    return 1
+  -- The checked run's BIR carrier (`BIR.WF` by `Driver.carriers_bir_wf`) keeps exactly the
+  -- residual overflow checks.
+  let checkedCarriers ← match registeredLCBCarriers .checked target src with
+    | .ok c => pure c
+    | .error r => IO.eprintln s!"verify-checked: registered checked carriers failed: {r.render}"; return 1
+  unless birChecksExact checkedCarriers.bir residualSites.length do
+    IO.eprintln s!"verify-checked: admitted BIR has addWithOverflow={birOvfCount checkedCarriers.bir}, trap={birTrapCount checkedCarriers.bir}, sites={checkedCarriers.bir.sites.size}, expected {residualSites.length} residual site(s) ({dischargedSites.length} discharged)"
     return 1
 
   let dir := System.FilePath.mk pubDir
@@ -689,6 +720,14 @@ private def verifyUnchecked (relPath srcPath stageDir targetName backend expecte
         return 1
       pure n
     | none => pure elaboratedSites
+  -- The unchecked run's BIR carrier (`BIR.WF` by `Driver.carriers_bir_wf`) keeps every
+  -- elaborated overflow check.
+  let uncheckedCarriers ← match registeredLCBCarriers .unchecked target src with
+    | .ok c => pure c
+    | .error r => IO.eprintln s!"verify-unchecked: registered unchecked carriers failed: {r.render}"; return 1
+  unless birChecksExact uncheckedCarriers.bir expectedSites do
+    IO.eprintln s!"verify-unchecked: {relPath}: unchecked BIR has sites={uncheckedCarriers.bir.sites.size}, addWithOverflow={birOvfCount uncheckedCarriers.bir}, trap={birTrapCount uncheckedCarriers.bir}, expected {expectedSites}"
+    return 1
   let dir := System.FilePath.mk stageDir
   if backend != "lcb" then
     let out ← match registeredLLVM .unchecked target src with

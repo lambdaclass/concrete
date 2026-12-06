@@ -825,6 +825,17 @@ private theorem trapTerminates : SourceTerminates trapInput.path trapCore :=
 
 example : EvaluatorAdequacy birSemantics birEvaluation := evaluatorAdequacy _
 
+/-- This is the planted collision: successful lowering alone does not validate an origin list. -/
+example :
+    let planted : Elab.Output := { trapCore with sites := ⟨⟨99⟩, bindingSpan⟩ :: trapCore.sites }
+    OriginWellFormed trapCore ∧ ConformanceStatic planted ∧
+      MIR.lowerUnchecked planted = MIR.lowerUnchecked trapCore ∧ ¬ OriginWellFormed planted := by
+  with_unfolding_all
+    exact ⟨⟨by decide, rfl⟩, trapStatic, rfl, fun h => by
+      have wrong := congrArg (fun xs : List ConcreteSpec.Var => ((xs[0]?).map (fun v : ConcreteSpec.Var => v.id)).getD 0) h.2
+      change (99 : Nat) = 0 at wrong
+      contradiction⟩
+
 private def firstOrigin : Elab.SourceSite := ⟨⟨0⟩, ⟨3, 4, 1, 4, ⟨0⟩⟩⟩
 private def secondOrigin : Elab.SourceSite := ⟨⟨1⟩, ⟨9, 10, 1, 10, ⟨0⟩⟩⟩
 private def locatedAdd (x left right : Nat) (site : Elab.SourceSite) : ConcreteSpec.StageInterface.LocatedBinding :=

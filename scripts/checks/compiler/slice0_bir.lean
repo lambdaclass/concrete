@@ -33,6 +33,8 @@ give the expected outcome on the checked and unchecked routes, and its result wo
 word LCB's evaluator returns on the same run's body.
 `... control-bir-oracle PATH FILE TARGET ROUTE EXPECT...` checks that the BIR oracle rejects a
 different expectation, a carrier returning a different literal, and a different LCB word.
+`... control-comment-offsets TARGET` checks that a comment moving the trap origin leaves the
+registered unchecked run's link inputs, runtime input and BIR observation unchanged.
 
 Two controls exercise the gate itself: `... loop DIR TARGET` emits a well-formed BIR body that
 never returns (`DIR/status` is `incomplete`), and `... invalid DIR TARGET` emits a body returning a
@@ -699,9 +701,38 @@ def main (args : List String) : IO UInt32 := do
         unless (← checkBIR path carriers.bir expected
             (LCBWordLemmas.trapWordBits (index + 1))) == 1 do return 1
       return 0
+  | ["control-comment-offsets", t] =>
+    withTarget t fun target => do
+      -- Changing a comment moves the trap origin's byte offsets; the link inputs and the BIR
+      -- observation of the registered unchecked run stay the same.
+      let runs ← ["// x", "// longer"].mapM fun comment => do
+        let .ok input := Concrete.Stages.Input.load "src/a.con"
+            (comment ++ "\nfn main() -> u8 {\n  return 200 + 56;\n}\n").toUTF8
+          | throw (IO.userError "control source did not load")
+        let .ok carriers := registeredLCBCarriers .unchecked target input.stageSource
+          | throw (IO.userError "registered unchecked LCB run refused")
+        let .ok llvm := registeredLLVM .unchecked target input.stageSource
+          | throw (IO.userError "registered unchecked LLVM run refused")
+        let .ok observation := Concrete.BIR.Evaluate.evaluate carriers.bir birFuel
+          | throw (IO.userError "BIR evaluator refused")
+        pure (carriers, llvm, observation)
+      let [(a, llvmA, obsA), (b, llvmB, obsB)] := runs | return 1
+      unless a.bir.sites.toList.map (·.origin) != b.bir.sites.toList.map (·.origin) do
+        IO.eprintln "the comment did not move the trap origin"; return 1
+      unless llvmA.bytesAt .component == llvmB.bytesAt .component &&
+          llvmA.bytesAt .launcher == llvmB.bytesAt .launcher do
+        IO.eprintln "the LLVM link inputs differ"; return 1
+      unless a.output.runtimeInput == b.output.runtimeInput do
+        IO.eprintln "the LCB runtime inputs differ"; return 1
+      let .trapped _ _ _ stderrA := obsA | IO.eprintln "the BIR run did not trap"; return 1
+      let .trapped _ _ _ stderrB := obsB | IO.eprintln "the BIR run did not trap"; return 1
+      unless stderrA.data == stderrB.data &&
+          Concrete.BIR.Evaluate.resultWord a.bir obsA == Concrete.BIR.Evaluate.resultWord b.bir obsB do
+        IO.eprintln "the BIR observations differ"; return 1
+      return 0
   | ["loop", dir, t] => withTarget t (emitLoop dir)
   | ["invalid", dir, t] => withTarget t (emitInvalid dir)
-  | _ => IO.eprintln "usage: slice0_bir.lean list | backend-profile | emit NAME DIR TARGET EXPECT... | source PATH FILE DIR TARGET EXPECT... | control-memory-oracle PATH FILE TARGET STATUS | control-bir-oracle PATH FILE TARGET ROUTE EXPECT... | (loop | invalid) DIR TARGET"; return 2
+  | _ => IO.eprintln "usage: slice0_bir.lean list | backend-profile | emit NAME DIR TARGET EXPECT... | source PATH FILE DIR TARGET EXPECT... | control-memory-oracle PATH FILE TARGET STATUS | control-bir-oracle PATH FILE TARGET ROUTE EXPECT... | control-comment-offsets TARGET | (loop | invalid) DIR TARGET"; return 2
 
 -- A checked-add continuation must carry the newest write to a reused slot.
 private def overwrittenSlot : Concrete.Memory.Program :=
