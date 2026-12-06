@@ -53,7 +53,10 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
    instance using the same build and replay engine without engine edits.
 3. Land 7d.2–7d.4. Use a typed Lean build plan and runner, then tool authorization and transactional
    publication, then a registered image claim and canonical codecs for authoritative exact-byte
-   replay with a sound offline checker (ISS-0157 and ISS-0160). Reserve a versioned receipt slot
+   replay with a sound offline checker (ISS-0157 and ISS-0160). The codecs are total, versioned and
+   domain-separated over BIR, LCB functions and jobs, qualified by same-shape carrier-substitution
+   controls, field-coverage checks and executable/kernel agreement; digest-to-byte reliance stays
+   explicit wherever a digest stands for bytes. Reserve a versioned receipt slot
    for R-0582 per-edge evidence. ISS-0156 requires the LLVM module composition.
    Compose both registered routes to the exact component and launcher bytes under
    `P_registered_print`. Reuse `emit_sound_llvm_of_print` and prove the terminal-observation
