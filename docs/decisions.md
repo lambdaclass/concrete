@@ -24,7 +24,359 @@ Owner, 2026-12-06, verbatim: "we need to make sure all teh theorems are called o
 
 Decided by the owner: every stage theorem is composed into the end-to-end theorem in pipeline order, checked by a gate; a gate covers the whole path from source to the executable `concrete build` publishes; build orchestration, replay and publication move from Bash and Python helpers to Lean.
 
-The plan that carries this out is step 7d in [R-0743](../ROADMAP.md#r-0743), scheduled before slice 0 closes. It is the coordinator's plan, reviewed by Codex and agy, and is not a recorded design decision: each sub-step's design is reviewed when it lands, and any choice that needs a ruling (for example 7d.3's publication commit point) goes through the normal agreement of Claude, Codex and agy, or to the owner. The issue rows and the LLVM module contract the plan cites (ISS-0156, ISS-0157, ISS-0159, ISS-0160, `RegistryLLVMModuleBehaviors`) arrive with the CLI cutover, which is not yet on main.
+The [step 7d plan below](#step-7d-implementation-and-whole-path-gate) carries this out for [R-0743](../ROADMAP.md#r-0743) before slice 0 closes. It is the coordinator's plan, reviewed by Codex and agy, and is not a recorded design decision: each sub-step's design is reviewed when it lands, and any choice that needs a ruling (for example 7d.3's publication commit point) goes through the normal agreement of Claude, Codex and agy, or to the owner. The issue rows and the LLVM module contract the plan cites (ISS-0156, ISS-0157, ISS-0159, ISS-0160, `RegistryLLVMModuleBehaviors`) are pending the CLI cutover. The [before-slice-1 agreement](#decided-2026-12-06-before-slice1) sets the required claims and closure checks.
+
+### Step 7d implementation and whole-path gate
+
+<a id="step-7d-1-theorem-chain-gate"></a>
+**7d.1** Define a reusable registered instance with typed carriers, codec interfaces and exact
+claim propositions for each slice, route, backend and ordered edge. Review the typed descriptor
+of expected stage propositions independently of the proofs. Derive `Premises.stageCoverage` and
+the gate's expected stage inventory from that descriptor. Check stage and edge completeness
+independently by reflecting over the registry fields.
+
+For each covered slice, route and backend, require a kernel-checked witness indexed by the
+actual registered instance and its intermediate artifacts. Fail if an expected edge has neither
+a link in the witness nor a registered gap. Report edges covered by registered gaps as gaps.
+Fail if a stage theorem registered for that route and backend is proved but absent from its
+chain. The LLVM emission theorem already in `stageCoverage` belongs to the LLVM chain.
+The typed witness checks proposition strength and composition in pipeline order. The number
+of theorem occurrences in proof terms can change under valid refactors and gives no such check.
+
+Derive the end-to-end theorem itself from the witness for every applicable registered route.
+Require each proof to use the ordered chain and audit the derivation and its dependencies for
+trust. Print the chain in the generated trusted-base statement from the same witness. Require
+the four negative controls to reject a dropped stage, a reordered stage, an assumed stage and
+a stage with a weakened contract.
+
+Bind the selected slice, backend, route and target profile across build, publication and replay.
+Keep slice-specific proofs and fixtures in their instances. Demonstrate a second instance
+using the same build and replay engine without engine edits.
+
+The whole-path gate follows in stages and is fully enforced when 7d.4 lands. Its endpoint is the
+modeled native process of the executable `concrete build` publishes, for each backend: a typed
+statement from source semantics through the CLI's exact invocation, the registry result and the
+runner trace to the committed image's modeled native process, keeping the launch and run
+obligations (`LaunchReady`, `RunReady`) and conditional observation progress explicit for both
+backends, composed link by link with adjacent links bound to the same artifact bytes, where every
+link is a proved theorem in the chain, a named premise in the premise catalog, or a typed
+registered gap with a fixed proposition. `RegistryLLVMModuleBehaviors` is pending the CLI cutover.
+The allowed gaps are exactly: for LCB, ISS-0159's image obligation
+(`Concrete.Premises.Slice0LCBImageGap`, which starts from an `LCBInput.Execution` and concludes
+prefix safety, maximal refinement and conditional observation progress for the process, including
+its open `additionalJobs` and job-validation obligations), and, as a separate typed link, the
+bridge that composes `registered_refines`' behavioral refinement with that gap's starting point
+(including the transfer of observation existence); for LLVM, ISS-0156's source composition, stated
+as a fixed proposition over the production run, both routes, `P_print` and the exact module pair
+(including safety and event permission on the matched BIR prefix, which
+`RegistryLLVMModuleBehaviors` does not supply), ISS-0157's module-to-image tool handoff, and
+ISS-0159's LLVM image obligation, each separately typed. Before slice 0 closes, the
+[closure agreement](#decided-2026-12-06-before-slice1) requires proofs that compose the LLVM
+route through the module endpoint (its terminal-observation fact; the
+matched-prefix safety and event permission stay in ISS-0156's gap unless a proof discharges them)
+and establish the conditional registered LCB image link (discharging ISS-0159's LCB gap under the named
+native premises); the generated chain records which links these proofs discharge and what the
+native continuation still owes, and only the residual obligations they leave stay as gaps, each
+still within the list above. Correspondence between the modeled process and real OS execution has
+no catalog premise today (`P_isa` covers only the machine model); any real-execution claim needs
+its own typed fidelity obligation under R-0505. 7d.2 and 7d.3 extend the gate as their links land;
+no gap may appear or widen silently, and when a gap is proved the gate requires the proof in the
+chain.
+
+**7d.2** A typed Lean build plan and process runner (each job's role, exact executable identity,
+literal argv, environment, working directory and ordered inputs and outputs), with proofs that an
+accepted trace runs the required jobs in order on the registered bytes and links the exact ordered
+objects, replacing the production path of `scripts/checks/lib/slice0_native.sh`.
+
+**7d.3** Tool authorization against a Lean policy and the staging and atomic publication
+transaction in Lean, replacing `slice0_publish.py` and `slice0_write.py`, using only the Lean
+runtime's own primitives (exclusive creation, file locks, atomic rename) under the existing
+`P_lean_runtime` premise; the trust ban on `extern` and `unsafe` in compiler sources stays. An
+ordinary rename cannot replace an existing nonempty output directory, which the current publisher
+does by atomic exchange, so the replacement commit point and reader protocol are not yet chosen:
+7d.3 begins with a design review (Claude, Codex and agy) that picks them (one candidate is
+immutable generation directories with an atomically replaced generation pointer), states that
+crash recovery covers process interruption and preserves the previous generation, and makes no
+host-failure durability claim unless an explicit filesystem contract is stated for the chosen
+commit point; if these primitives cannot give a needed guarantee (for example no-follow opens),
+7d.3 states it as an explicit, typed limitation or brings a narrow exception to the owner, never
+foreign code by default.
+
+**7d.4** The existing Lean SHA-256 (`Concrete/Artifact/Sha256.lean`, with its executable
+specification and test vectors) and canonical framing (`Concrete/Artifact/Encoding.lean`),
+extended with a registered typed image claim and versioned, domain-separated, kernel-evaluable BIR
+and LCB codecs for authoritative replay (ISS-0157 and ISS-0160, pending the CLI cutover), with
+committed carrier-substitution controls, field-coverage checks and executable/kernel agreement,
+the pinned-rebuild replay through the same Lean runner, transactional receipt writing and an
+offline replay checker with a soundness theorem; `P_build_orchestration` narrows to the exact
+runtime and OS contract; the broad premise retires once the trace proof covers handoff and
+publication, while that contract (binding the trace to actual execution and atomic publication)
+and any opaque wrapper or linker-input resolution still relied on stay explicit premises, and
+`P_digest_binding` remains only where a digest stands for bytes. Clang, the LLVM code generator,
+the assembler, the linker and the loader stay external, under their premises: R-0517 removes
+external assembly from the verified LCB path, R-0505 discharges only the obligations final-image
+validation covers on the selected profile, and the LLVM code generator and the remaining loader
+and OS obligations stay explicit premises. CI gate drivers may stay in Bash or Python as
+independent checks.
+
+<a id="decided-2026-12-06-before-slice1"></a>
+## Decided 2026-12-06 — Gates before slice 1 compiler work
+
+Under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar), Claude agrees as
+coordinator. Agy gave “VERDICT: AGREE” on 2026-12-06 after the revised plan addressed its
+earlier DISAGREE. Codex then gave “A: VERDICT: AGREE” on 2026-12-06. The assent records
+are `decide-pre-slice1-agy2` and `codex-assent`. Both cite the truncated `codex-final.txt`.
+Assent to the untruncated text (coordinator record `assent-full`, 2026-12-06): agy “VERDICT: AGREE”; Codex “VERDICT: AGREE”; Claude agrees.
+
+Codex's earlier DISAGREE noted that assent was still missing. The coordinator record with the
+full revised plan and dispositions is `decide-pre-slice1-r2/codex-full.txt`.
+`pre-slice1-plan` is the coordinator's summary.
+
+B1 spec and grammar work may proceed under the [slice ordering rule](../ROADMAP.md#slice-ordering).
+Reseal design and control preparation may overlap 7d. Final validation and pinning follow the
+landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutover.
+
+**MUST before slice 1 compiler work**
+
+1. Finish 7c. Apply the [converged manifest frame](#converged-2026-12-06-pin-design) and bind its
+   identity through replay. Qualify the manifest's `[budgets]` `ssa-work-ticks` setting through
+   the CLI on both backends. Reconcile ISS-0161 and correct the binding audit wording and meter scope.
+   The [stack-budget amendment](#amendment-2026-12-06-stack-budget) adds the Lean analyzer through
+   the 7d.2 runner, post-link enforcement and refusal replay, and `concrete facts` reporting
+   in 7d before Slice 0 closes.
+2. Land the [7d.1 theorem-chain gate](#step-7d-1-theorem-chain-gate) with its independent
+   completeness checks, four link controls and second registered instance.
+3. Land 7d.2–7d.4. Use a typed Lean build plan and runner, then tool authorization and transactional
+   publication, then a registered image claim and canonical codecs for authoritative exact-byte
+   replay with a sound offline checker (ISS-0157 and ISS-0160). The codecs are total, versioned and
+   domain-separated over BIR, LCB functions and jobs, qualified by same-shape carrier-substitution
+   controls, field-coverage checks and executable/kernel agreement; digest-to-byte reliance stays
+   explicit wherever a digest stands for bytes. In 7d, version the receipt envelope
+   independently and define its extension point for typed per-edge evidence. Move claim-facing
+   facts and trust reporting to the registry in 7d. Implement the
+   R-0582 witnesses after slice 0. ISS-0156 requires the LLVM module composition.
+   Compose both registered routes to the exact component and launcher bytes under
+   `P_registered_print`. Reuse `emit_sound_llvm_of_print` and prove the terminal-observation
+   fact from the BIR match supplied by `P_print`, or state any remaining requirement precisely.
+   The native continuation still needs module well-formedness, interpretation and
+   toolchain/image premises. Report the module and native endpoints distinctly in the generated
+   chain.
+   Prove the conditional registered LCB image link (ISS-0159): prove the single-entry,
+   no-additional-jobs and validated-body facts from the actual successful run, and compose the
+   exact assembly, runtime, object and image handoffs under the named native premises. Audit the
+   source-to-image bridge separately within the chain; any residual prefix-safety,
+   maximal-refinement or observation-progress premise must be explicit, with an exact
+   proposition and owner. Publish remaining native gaps and qualify the staged whole-path gate.
+   Recover checked exit and unchecked trap witnesses on both backends and test that suppressing
+   launch admission invalidates the intended claim.
+4. Close slice 0 on the exact candidate SHA. Check the merge-queue inventory. Extend the
+   existing [external checker export](../scripts/proofs/external.sh) with explicit final compiler
+   theorem roots for the published claims. Re-check them with the external checkers and verify
+   root completeness, declaration fidelity, axiom policy and rejection of a corrupted proof.
+   Record the external re-check's time and peak RSS before choosing its recurring cadence. Run the focused
+   chain mutations, including mismatched artifacts and suppressed launch admission, and check
+   each failure at its intended obligation; on the final candidate, exercise dropped, reordered,
+   assumed and weakened links through the final chain. Publish what `ssa-work-ticks` actually
+   meters. Follow the README on a clean host to build both
+   backends on both registered routes and replay their certificates. Record compiler, kernel,
+   replay and CI step times, peak RSS, binary sizes and SSA ticks with toolchain and cache context.
+   Report gross and net size against R-0743's 41,677 Lean-line reference and re-plan slice budgets.
+   Update R-0583. Enforce and qualify the [final-binary stack policy](#amendment-2026-12-06-stack-budget)
+   on both backends before publication, including the facts and replay controls. This closes
+   ISS-0155's stack half. Give the BIR ceiling its own disposition and boundary control.
+   Track ISS-0124 against its full closure criteria
+   with slice 0 controls at closure and slice 1 controls in reseal and production qualification.
+   Obtain owner sign-off.
+5. Land one combined reseal. Include the [four checker-first changes](#decided-2026-12-04-r0744-rulings),
+   authoritative `classAt` and `rootType` lookup for `VirtualRootsCopy`, owner correspondence by
+   parameter position and binding origin, and slice-indexed preparation and admission with
+   parser-derived, project-checked diagnostic locations. Use binder occurrence and destination
+   position to disambiguate shared origins. Seal the source closure contract and terminal outcome in a shared source semantics
+   interface. Give the outcome its diagnostic site and project it once. Require bounded success
+   values and keep ordinary return 134 distinct from a trap. Use the shared closure and outcome
+   interface before adding another source execution consumer. Certify
+   backend-independent zero-sized representation erasure at `ssaPasses`, accounting for layout,
+   lifetime, ownership, uses and effects while preserving SSA → BIR view equality. Test
+   swapped-owner rejection and acceptance after root renumbering on both routes, and qualify
+   cases with multiple binders or destinations sharing an origin. Qualify
+   byte spans and refusal precedence on both routes, exercising declaration, operand, return,
+   fallthrough and literal locations and `.one`-arm read locations in `DiagnosticLocationsWF`.
+   Test that nonzero representations are retained and
+   that observable use and illegal ownership block erasure. A new elimination tag records the
+   erasure and requires the proof. Fix the sealed contract and establish a representative proof
+   and the negative controls before pinning. Record the semantic diff, contract owners and controls. Refresh the
+   `ab680aada`-based reseal branch against the landed cutover and use the corrected
+   owner-correspondence proposition in both Core → MIR spike arms. Fix the replay budget
+   before running the A/B. Measure dependency-closure Lean lines and kernel time
+   separately. Re-pin once dependent proofs and controls pass. The group rejected a second
+   planned reseal.
+
+<a id="step-7d-estimate"></a>
+The base 7d work is estimated at 2,000–4,000 Lean lines and 500–1,200 gate lines.
+It adds no foreign code. The trust ban in 7d.3 excludes foreign code unless the owner grants
+a narrow exception. Allow roughly 4–8 additional engineering days for proof, codec
+and control work. The plan's other estimates: finishing 7c 1–3 engineering days; 7d.1 3–5 days;
+exact-SHA closure 1–3 days plus CI and sign-off; the combined reseal 1–2 engineering weeks
+including the spike. All estimates exclude CI queue time and review time.
+
+**SHOULD alongside slice 1**
+
+- Run the registered production fixture inventory across applicable routes and backends. Cover
+  construction, move, consume, use-after-move, diagnostic precedence, return 134 and traps.
+  Complete the production empty non-`Copy` struct fixture as Slice 1 lands.
+  Migrate scalar `mirFacts` and its Slice 1 policy consumers to the registry before relying on
+  those facts. Migrate native fixture handoffs, receipt claims and theorem inventories.
+  Retire scalar consumers after equivalent coverage passes (ISS-0158).
+- Finish source observation consumer migration. Stage SSA admission metering with the Copy-only
+  guard first: meter admission or reuse checked admission evidence while preserving refusal of
+  raw inputs, then meter producer operations or give them explicit measured bounds (ISS-0147,
+  ISS-0154); qualify the order-preserving metered SCC change (ISS-0146).
+  Start measured repository-wide import exactness enforcement immediately after reseal (ISS-0135). Keep CI timing and
+  the 80% advisory. Drop duplicate-shard cleanup from the queue. Commit `9ca7d4c59`
+  partitions the reserved-binder and inventory work and is pending the CLI cutover.
+- Advance B0b parity, adapter proof, sanitizer and fuzzer work and publish the first qualifying
+  R-0749 results. Record the manifest frame in the roadmap and research record.
+
+**LATER**
+
+- Implement R-0582 per-edge witnesses on the versioned interface after slice 0, before relying
+  on scalable per-compilation proof replay.
+- Deliver LP0, including general LCB calls and frames, and production native-model qualification.
+  Scope stronger LLVM emitter or
+  toolchain proofs as a separate milestone. Prove profile-indexed Memory capacity when a runtime
+  guarantee requires it.
+- Run broader R-0699 mutations at the nightly and release cadence. Address trace agreement when
+  an affected proof needs it or events become observable. Repair the changelog checker. Decide
+  dependency identity before slice 8 and deliver the package manager in Phase G.
+
+The group rejected all-runs Memory no-exhaustion as a slice 0 gate. Memory has exhaustion
+transitions and the intermediate MIR → SSA theorem takes a bound. The LCB observation type
+excludes exhaustion for the execution matched to a terminating LCB run. Reuse that downstream
+observation argument at endpoints where it applies. A runtime capacity
+guarantee needs its own profile-indexed theorem, distinct from the compile-time SSA tick bound.
+
+<a id="converged-2026-12-06-pin-design"></a>
+## Decided 2026-12-06 — Manifest pin design for slices 0 and 1
+
+Under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar), Claude agrees as
+coordinator. Agy gave “VERDICT: AGREE” on 2026-12-06 after the revised design addressed its
+earlier DISAGREE. Codex then gave “B: VERDICT: AGREE” on 2026-12-06. Codex's earlier
+DISAGREE noted that assent was still missing. The coordinator records are
+`decide-pin-key-r2` (Codex's "Proposed unified design", the text all three accept),
+`decide-pin-key-agy2` (agy's AGREE) and `codex-assent` (Codex's
+"B: VERDICT: AGREE" for that design); `decide-pin-key-converged` is the coordinator's summary.
+
+1. Discover only the project root’s `Concrete.toml`. There is no parent merging, environment
+   override, or CLI override of manifest meaning. An absent file selects standalone mode with
+   rules `0.1` and the default SSA work limit.
+2. Require `language-rules-version = "0.1"` in every present manifest. Its decoded string has
+   two canonical unsigned ASCII decimal components separated by a dot. Match it exactly against
+   the compiler’s declared supported set, currently only `0.1`. Each supported version selects
+   its own complete schema and defaults, with no second file-level version or per-table
+   versions.
+3. Parse bounded TOML 1.0.0 before gating the root pin. Report a missing pin as `MANIFEST-PIN`
+   at the document, an unsupported pin as `MANIFEST-PIN` at the value span, and a wrong type or
+   noncanonical pin as `MANIFEST-VALUE` at the value span. Only an accepted pin reaches
+   version-indexed schema decoding. Apply TOML's duplicate, redefinition and inline-table
+   closure rules during parsing. Unknown keys and tables produce `MANIFEST-KEY`.
+4. The base Slice 0 schema accepts the root pin and optional `[budgets]` with optional
+   `ssa-work-ticks`. Accept table headers, dotted keys and closed inline tables under TOML’s
+   normal rules. Validate integer syntax once: signed or unsigned decimal, unsigned
+   `0x`/`0o`/`0b` forms, underscores between digits, and no leading zeros in multi-digit decimal
+   forms. Require `ssa-work-ticks` to be in `1` through `9223372036854775807`, with a default of
+   `64000000`. Use kebab-case keys without aliases and document their Lean mappings.
+   The base design reserves `[policy]`, `[assumptions]`, `[package]`, `[dependencies]`,
+   `[workspace]` and `[tool]` until their schemas are defined. Any future admitted `[tool]` data must leave
+   compilation and proof obligations unchanged. Edits to admitted in-file tool data would
+   still change certificate input identity. [TOML 1.0.0](https://toml.io/en/v1.0.0)
+5. Record the typed language version and an explicit absent-or-present manifest identity in the
+   versioned `BuildIdentity`. The present case holds the domain-separated SHA-256 of the exact
+   manifest bytes. Build and replay use the same `Project.resolve` before any source or target
+   result. Both backend success paths and both base refusal stages check the manifest identity and
+   version. Every path with a recorded target profile also checks its effective SSA work limit.
+6. Require a control in which an unsupported `0.2` pin with a reserved table returns
+   `MANIFEST-PIN` and a control in which the supported `0.1` pin with the same table returns
+   `MANIFEST-KEY`. Require controls for equivalent table and integer forms and for malformed
+   integers. Replay controls must reject whitespace-only
+   substitutions, standalone/project swaps in both directions, tampered digest or language
+   version, tampered SSA limits where recorded, and missing or unsupported pins, including on
+   shared source refusal replay.
+
+See the [stack-budget amendment](#amendment-2026-12-06-stack-budget) for the extension to this
+schema, the standalone default and the additional replay obligations.
+
+<a id="amendment-2026-12-06-stack-budget"></a>
+### Amendment 2026-12-06: stack budget
+
+Under the November 25 delegation, Claude agrees as coordinator, agy proposed the accepted
+alternative in `decide-stack-budget/agy.out` under “Best long-term alternative”, and Codex
+gave “VERDICT: AGREE” to that proposal in `decide-stack-budget/converge.out`.
+This implements the [November 7 owner decision](#decided-2026-11-07-stack-randomness).
+
+1. For Slices 0 and 1, use `[policy] max-stack-bytes` in the root `Concrete.toml`. The `0.1` schema accepts
+   a table header, `policy.max-stack-bytes`, or a closed inline table. In slice 0 it is the only
+   admitted `[policy]` key: refuse other policy keys and aliases such as `max_stack_bytes` as
+   `MANIFEST-KEY`. Later policy keys (such as slice 1's predictable policy) are admitted only
+   when their slice lands, after their schema is approved. With an unsupported
+   `0.2` pin, even a manifest containing `[policy] no-alloc = true` returns `MANIFEST-PIN`.
+   Keep `[budgets]` for compiler resource limits such as `ssa-work-ticks` and a future
+   `bir-frame-slots`. Use `[policy]` as the canonical home for program and artifact requirements
+   checked against `concrete facts`. Reusing `max-stack-bytes` for later per-module tightening
+   of the root whole-program policy is the proposed direction for R-0576, pending
+   [schema approval](#decided-2026-11-22-explicit-policy-clauses). The Lean mappings are
+   `Manifest.policyPath`, `Manifest.maxStackBytesPath`, `Manifest.maxStackBytes?`,
+   `Manifest.Settings.maxStackBytes`, `Driver.imageStackBytesOf` and `MaxStackBytesAccepted@1`,
+   with a revision of `SchemaItemKnown`.
+2. Interpret explicit `max-stack-bytes` values as integer counts of bytes. Decode them using
+   the full TOML integer grammar once through
+   `Manifest.integer?`. Accept `1` through `9223372036854775807` inclusive. Wrong types
+   and out-of-range values fail before compilation as `MANIFEST-VALUE` at the whole value
+   span. Default to `8_388_608` bytes (8 MiB, `Driver.productionImageStackBytes`) when the
+   manifest, table or key is absent. The proposal chose 8 MiB as the main-thread stack
+   allowance for the Slice 0 targets `x86_64-linux`, `aarch64-linux` and `aarch64-macos`.
+   Actual OS stack provisioning remains a separate premise.
+3. Before Slice 0 closes, have `concrete build` derive the static worst-case stack bound
+   from each requested backend's final linked binary before atomic publication. An unknown
+   or over-budget bound is a post-link policy refusal (exit 1). Publish no new output and
+   preserve any prior generation. An operational disassembler failure is `TOOL-FAILURE`
+   (exit 2). Implement the fail-closed analyzer in Lean and invoke pinned `llvm-objdump`
+   as its sole analysis tool through the 7d.2 typed runner. The installed CLI path uses
+   no Python or Bash. Keep [the Python analyzer](../scripts/checks/lib/stack_bound.py)
+   as an independent CI cross-check, and keep the dynamic CI measurement as a separate check
+   that the measured depth is within the static bound.
+4. Have `concrete facts` report the same derivation per backend, including the bound, its
+   status and the budget verdict. Report a conditional result with the named analyzer and
+   pinned disassembler dependencies, startup and external libc premises, and `P_image_stack`
+   where relied on. Report an unknown bound as `notEstablished` with its blocker. State the
+   scope in the facts report and trusted-base catalog. The bound covers Concrete-owned
+   `main`, `concrete_body` and `concrete_rt_write_all`, plus external-call entry depths.
+   Keep crt0 startup, libc's own stack use and OS stack provisioning explicit under
+   R-0505, R-0584, R-0621 and R-0704 until their obligations are discharged.
+5. Pass the resolved `imageStackBytes` to `Driver.productionProfile` and record it in
+   `ImageTheorem.Profile.maxImageStackBytes`, including the default. Bind it in
+   `ProjectMatches` with the manifest identity, language version and effective SSA work limit
+   for LLVM pre-link checks (`RegistryLLVMPreLinkChecks`), LCB receipts
+   (`RegistryReceiptChecks`) and profile-bearing refusal replay (`RefusalStage.ProjectMatches`).
+   In 7d, add a post-link final-image refusal stage for stack policy. It checks the manifest
+   identity, language version and effective limits alongside the existing replay paths.
+   Require replay to reject controls that tamper only with `maxImageStackBytes`. On both backends, accept a budget equal to the established
+   bound, refuse a budget one byte below it, and refuse an unanalyzable image. This qualifies
+   the stack half of ISS-0155. Disposition `productionBIRSlots` separately to close the issue.
+
+<a id="planned-2026-12-06-packages"></a>
+## Planned 2026-12-06 — Manifest frame now, dependency identity before slice 8, package manager in Phase G
+
+The coordinator scheduled this work after the owner's request to update the research and
+roadmap. The [survey note](project/PACKAGE_MANIFEST_RESEARCH.md) records the precedents.
+
+- Now, R-0589 records the [converged file-level frame](#converged-2026-12-06-pin-design) for
+  `Concrete.toml`. Step 7c qualifies version-first decoding and exact manifest identity in
+  certificates.
+- Before slice 8, [R-0752](../ROADMAP.md#r-0752) brings the dependency identity design for
+  decision. Its brief covers content-addressed fetching, a lockfile with mandatory hashes,
+  prohibition of build and install scripts, and a provenance plan.
+- In Phase G, [R-0383](../ROADMAP.md#r-0383) delivers the package manager, including registry,
+  publishing and provenance, resolution and workspaces, following the R-0752 decision.
 
 <a id="decided-2026-12-06-runtime-performance"></a>
 ## Decided 2026-12-06 — Research the runtime speed of the generated code and compare it with C, C++, Rust and Zig
@@ -2173,6 +2525,9 @@ the philosophy and AGENTS.md cite these entries and restate none of them.
     as an assumption diff that fails CI until it is recorded with the change (R-0589).
   - *Tables* (owner, 2026-11-06: "ok do everything", after Claude, Codex, agy and Kimi chose unanimously). The sections are the typed, versioned `[policy]` and `[assumptions]` tables;
     an unknown key or version is refused. Slices 7 and 19 extend them.
+  - 2026-12-06. The [delegated pin design](#converged-2026-12-06-pin-design) governs the
+    manifest frame for slices 0 and 1. Policy and assumption table schemas and versioning
+    beyond that scope remain owner questions.
 - <a id="decided-project-os-sandboxing"></a>**OS-level sandboxing is outside the compiler's scope**
   (owner, 2026-11-06: "shouldn't be even part of a compiler, that's something the user can decide"). OS-level sandboxing
   (seccomp/landlock, Capsicum, pledge/unveil) is outside the compiler's scope; users may apply it
@@ -2347,6 +2702,10 @@ the philosophy and AGENTS.md cite these entries and restate none of them.
     measured from the final binary on both backends. An unknown bound, or one over the
     `Concrete.toml` stack budget, is refused, so stack overflow is never a hidden trap. Slice 5
     (recursion) extends it with proven bounds.
+    (2026-12-06 note: the current slice 0 guarantee is the conditional bound in the
+    [stack budget amendment](#amendment-2026-12-06-stack-budget): Concrete-owned code and
+    external-call entry depths, with crt0, libc stack use and OS provisioning as named open
+    premises.)
   - *Randomness.* An explicit entropy capability, granted to `main` like the other grants, arrives
     with capabilities at slice 6. Its output is `Secret<T>` at slice 7, and fill-bytes arrives with
     arrays at slice 15. Its source (for example `getrandom`) is a named trusted premise in facts.
@@ -2897,7 +3256,13 @@ ok but i said already all yes based on the best long term reviews of each agent 
 ```
 
   Provenance: recommendation L124574 / L124693; owner L124708, 2026-11-08T15:08:56.319Z.
-  Current authority: [November 9 reopening](#decided-2026-11-09-older-proposals); bring the full proposal before deciding.
+  Current authority: for slices 0 and 1, the [December 6 pin design](#converged-2026-12-06-pin-design); otherwise the [November 9 reopening](#decided-2026-11-09-older-proposals): bring the full proposal before deciding.
+
+  2026-12-06. The [delegated pin design](#converged-2026-12-06-pin-design) governs the
+  manifest frame for slices 0 and 1. The [November 9 reopening](#decided-2026-11-09-older-proposals)
+  covers the entire recovered item. The [November 22 policy decision](#decided-2026-11-22-explicit-policy-clauses)
+  governs policy clauses. Policy and assumption table schemas and versioning beyond slices 0
+  and 1 remain owner questions.
 
   <a id="recovered-29-10"></a>**29-list item 10: RECOVERED; recovered evidence superseded by the November 9 reopening (not current).**
 
