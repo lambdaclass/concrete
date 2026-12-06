@@ -1140,7 +1140,11 @@ entry count (`trapTableBytes_count`), which the kernel evaluates on both runs. -
 /-- The overflow program of the registered unchecked-route controls. -/
 private def overflowInput : Stages.Input :=
   (Stages.Input.load "tests/slice0/sum.con"
-    "// overflow control\nfn main() -> u8 {\nreturn 250 + 6;\n}\n".toUTF8).toOption.get (by rfl)
+    r#"// overflow control
+fn main() -> u8 {
+return 250 + 6;
+}
+"#.toUTF8).toOption.get (by rfl)
 
 /-- A registered run the kernel evaluates, with the parser run from the certified sparse engine
 (`Driver.KernelEval.carriers_of_sparse`), to carriers satisfying `test`. -/
