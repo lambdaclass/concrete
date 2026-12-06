@@ -717,6 +717,14 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
     fail=1
   fi
   rc=0
+  "${emitter[@]}" control-pinned-bir "$target" || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo "ok   pinned BIR: the registered checked answer and unchecked overflow carriers are the pinned BIR"
+  else
+    echo "FAIL pinned BIR: expected status 0, got $rc"
+    fail=1
+  fi
+  rc=0
   "${emitter[@]}" control-unsupported-lcb-profile || rc=$?
   if [ "$rc" = 17 ]; then
     echo "ok   unsupported LCB profile is distinct from a resource mismatch"

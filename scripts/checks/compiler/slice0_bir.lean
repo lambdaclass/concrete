@@ -506,6 +506,20 @@ def birText {profile : Concrete.Interfaces.Profile}
     s!"declarations {List.map (fun d => reprStr d.1) bir.declarations}\n" ++
     s!"project {bir.project.entries.toList.map (fun f => f.path.render.text)}\n"
 
+/-- The instruction shape of a registered BIR carrier: per block, its parameters, its
+operations without origins (located or synthetic) and its terminator, then the trap table's
+kinds and operator line and column. Origins are compared separately where they matter. -/
+def birShape {profile : Concrete.Interfaces.Profile}
+    (bir : Concrete.BIR.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile) : List String :=
+  (List.map (fun (_, _, graph) => graph.blocks.toList.map fun b =>
+      s!"b{b.id.id}{b.params.map (fun p => s!"v{p.2.id}")}: " ++
+        String.intercalate "; " (b.body.map fun
+          | .located _ i => instText i
+          | .synthetic _ i => syntheticText i) ++
+        s!" | {termText b.ending}") bir.functions).flatten.map (fun line =>
+      (line.replace "ConcreteSpec.StageInterface." "").replace "ConcreteSpec.Core." "") ++
+    bir.sites.toList.map fun e => s!"site {e.kind.name} {e.origin.lexical.line}:{e.origin.lexical.col}"
+
 end BIRText
 
 /-- Check the registered outputs of one source against the expectation, then write the link
@@ -844,6 +858,35 @@ def main (args : List String) : IO UInt32 := do
         unless status == 0 do
           IO.eprintln s!"{name}: the BIR observation is not the specified overflow observation ({status})"; return 1
       return 0
+  | ["control-pinned-bir", t] =>
+    withTarget t fun target => do
+      -- The exact BIR of two registered runs, pinned as the scalar pipeline's BIR was: the
+      -- checked answer is one discharged addition of two literals returned directly, and the
+      -- unchecked overflow is one residual addWithOverflow branching to its trap at the
+      -- operator's line and column.
+      let u8 := "EarlyTy.scalar (CTy.int (IntTy.u8))"
+      let cases := [
+        ("checked answer", Concrete.Interfaces.Route.checked, "fn main() -> u8 { return 20 + 22; }",
+          ["b1[]:  | jump b0[]",
+           s!"b0[]: op Operator.arithmetic (MachineOp.plain (ArithOp.add)) [{u8}, {u8}] -> {u8} v0 " ++
+             s!"[lit[20], lit[22]] [check 0 TrapKind.overflow discharged] [] | ret (some ({u8}:v0))"]),
+        ("unchecked overflow", .unchecked, "// x\nfn main() -> u8 {\n  return 200 + 56;\n}\n",
+          ["b3[]:  | jump b0[]",
+           s!"b0[]: addWithOverflow IntTy.u8 v0 v1 lit[200] lit[56] | branch v1 b1[] b2[{u8}:v0]",
+           "b1[]:  | trap 0",
+           s!"b2[v2]:  | ret (some ({u8}:v2))",
+           "site overflow 3:14"])]
+      for (name, route, text, expected) in cases do
+        let .ok input := Concrete.Stages.Input.load "src/a.con" text.toUTF8
+          | IO.eprintln s!"{name}: control source did not load"; return 1
+        let .ok carriers := registeredLCBCarriers route target input.stageSource
+          | IO.eprintln s!"{name}: the registered run refused"; return 1
+        let actual := birShape carriers.bir
+        unless actual == expected do
+          IO.eprintln s!"{name}: the registered BIR differs from the pinned BIR:"
+          for line in actual do IO.eprintln s!"  {line}"
+          return 1
+      return 0
   | ["control-mixed-residual", t] =>
     withTarget t fun target => do
       -- Mixed discharged/residual sites at the registered boundary that accepts them, the
@@ -933,11 +976,21 @@ def main (args : List String) : IO UInt32 := do
         | IO.eprintln "the residual site has no diagnostic line"; return 1
       unless line.startsWith "concrete: trap: overflow at src/mix.con:3:12 " do
         IO.eprintln s!"the residual diagnostic is {line.quote}"; return 1
+      -- The reference observation: the registered unchecked run of the overflowing source traps
+      -- at its second site (slot 1) with the same diagnostic line.
+      let .ok uncheckedTrap := registeredLCB .unchecked target overflows
+        | IO.eprintln "the registered unchecked run refused the overflowing source"; return 1
+      let .returned (.word uWord) :=
+          LeanCompilerBackend.Verified.Source.evaluateFunction uncheckedTrap.body #[] 100000
+        | IO.eprintln "LCB's evaluator does not return a word on the unchecked run"; return 1
+      unless uWord == LCBWordLemmas.trapWordBits 1 &&
+          (uncheckedTrap.sites[1]?.bind (·.diagnosticLine overflows.project)) == some line do
+        IO.eprintln "the mixed run's trap is not the unchecked run's second-site observation"; return 1
       checkBIR "control-mixed-residual (trapping)" lcb.bir
         (.trap "arithmeticOverflow" 0 line.toUTF8) word
   | ["loop", dir, t] => withTarget t (emitLoop dir)
   | ["invalid", dir, t] => withTarget t (emitInvalid dir)
-  | _ => IO.eprintln "usage: slice0_bir.lean list | backend-profile | emit NAME DIR TARGET EXPECT... | source PATH FILE DIR TARGET EXPECT... | control-memory-oracle PATH FILE TARGET STATUS | control-bir-oracle PATH FILE TARGET ROUTE EXPECT... | control-comment-offsets TARGET | control-mixed-residual TARGET | (loop | invalid) DIR TARGET"; return 2
+  | _ => IO.eprintln "usage: slice0_bir.lean list | backend-profile | emit NAME DIR TARGET EXPECT... | source PATH FILE DIR TARGET EXPECT... | control-memory-oracle PATH FILE TARGET STATUS | control-bir-oracle PATH FILE TARGET ROUTE EXPECT... | control-comment-offsets TARGET | control-mixed-residual TARGET | control-pinned-bir TARGET | (loop | invalid) DIR TARGET"; return 2
 
 -- A checked-add continuation must carry the newest write to a reused slot.
 private def overwrittenSlot : Concrete.Memory.Program :=
