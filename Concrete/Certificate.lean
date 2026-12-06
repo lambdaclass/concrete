@@ -99,13 +99,16 @@ structure PreLinkCertificate where
   tools : List PinnedInvocation
   evidenceGraph : List EvidenceNode
 
-/-- A refused compilation's evidence binds the exact source and typed refusal. It has no
-successful BIR or image attachment. -/
+/-- Where `concrete build`'s checked route refused: in the source phase, which is the same at
+every profile and backend (`Driver.front_production`, `Driver.Failure.toRefusal_fromFront`), or
+at a stage of the target phase (`Driver.TargetStage`) run at the selected registered profile,
+which fixes the backend, the target and every resource limit. -/
 inductive RefusalStage where
   | shared
-  | lcbPreparation (profile : Profile)
-  | birSlotLimit (profile : Profile) (backend : Backend)
+  | target (profile : Interfaces.Profile) (stage : Driver.TargetStage)
 
+/-- A refused compilation's evidence binds the exact source, the stage and profile at which it
+refused, and the typed refusal. It has no successful BIR or image attachment. -/
 structure RefusalCertificate where
   schemaVersion : Nat
   identity : BuildIdentity
@@ -303,9 +306,9 @@ handoff from the exact registered LCB output (`Premises.RegistryLCBHandoffs`), t
 image of that build, the receipt's own evidence graph, and the receipt's and certificate's
 envelopes against the replay context, the input and the registered output (`ReceiptEnvelope`,
 `PreLinkEnvelope`), composed as `RegistryReceiptChecks`, and refusal certificates against
-the registered build's refusal (`RegistryRefusalChecks`). What still needs the run's values
-(frontend, BIR and backend correspondence evidence, the refusal certificate's scalar stage
-field, and the image-validated claim over the source program) stays with ISS-0157. -/
+the registered run's refusal at the recorded stage and profile (`RegistryRefusalChecks`). What
+still needs the run's values (frontend, BIR and backend correspondence evidence and the
+image-validated claim over the source program) stays with ISS-0157. -/
 
 /-- Pre-link tool validation on the registered LCB route: the certificate's pins resolve in
 the replay context to the digests it records, its link-input digests are the build's, and
@@ -447,26 +450,80 @@ def RegistryLLVMPreLinkChecks {profile : Interfaces.Profile} (codec : Codec) (ct
   c.loweringPath = .llvm ∧ RegistryLLVMInputsMatch codec c.inputs output build ∧
   ToolPinsMatch codec ctx c ∧ c.orderedLinkInputs = build.linkInputs.map (codec.hash .linkInput)
 
+/-- The replay of a refusal at its recorded stage through the registered driver: a `shared`
+refusal is the CLI's source phase refusing (`Driver.sourcePhase`); a target-phase refusal at
+`profile` and `stage` is the source phase succeeding and the target phase, run at exactly
+`profile` (`Driver.production profile`), failing at `stage` (`Driver.stagedAfterAdmission`)
+with a failure whose CLI refusal on the profile's backend is the refusal. -/
+def RegistryRefusalAt (input : Stages.Input) : RefusalStage → Refusal → Prop
+  | .shared, refusal => Driver.sourcePhase input.stageSource = .error refusal
+  | .target profile stage, refusal => ∃ admitted failure,
+    Driver.sourcePhase input.stageSource = .ok admitted ∧
+    Driver.stagedAfterAdmission (Driver.production profile) admitted = .error (stage, failure) ∧
+    failure.toRefusal profile.backend = refusal
+
+/-- The stages `concrete build --backend backend` on `target` can record: the source phase, or a
+target-phase stage at the production profile it selects. -/
+def RefusalStage.Selects (backend : Interfaces.BackendKind) (target : Backend.LCB.Target) :
+    RefusalStage → Prop
+  | .shared => True
+  | .target profile _ => profile = Driver.productionProfile backend target
+
+/-- A replayed refusal at a stage `concrete build` selects is that build's refusal. -/
+theorem RegistryRefusalAt.build {input : Stages.Input} {stage : RefusalStage} {refusal : Refusal}
+    {backend : Interfaces.BackendKind} {target : Backend.LCB.Target}
+    (replayed : RegistryRefusalAt input stage refusal) (selected : stage.Selects backend target) :
+    Driver.build backend target input.stageSource = .error refusal := by
+  rw [Driver.build_eq_phases]
+  cases stage with
+  | shared =>
+    change Driver.sourcePhase input.stageSource = .error refusal at replayed
+    rw [replayed]; rfl
+  | target profile stage =>
+    change profile = Driver.productionProfile backend target at selected
+    subst selected
+    obtain ⟨admitted, failure, source, staged, rendered⟩ := replayed
+    rw [source]
+    change (Driver.afterAdmission _ admitted).mapError (Driver.Failure.toRefusal backend) = _
+    rw [Driver.afterAdmission_error_of_staged staged, ← rendered]
+    rfl
+
+/-- Every refusal of `concrete build` replays at a stage that build selects. -/
+theorem RegistryRefusalAt.of_build {input : Stages.Input} {refusal : Refusal}
+    {backend : Interfaces.BackendKind} {target : Backend.LCB.Target}
+    (refused : Driver.build backend target input.stageSource = .error refusal) :
+    ∃ stage, stage.Selects backend target ∧ RegistryRefusalAt input stage refusal := by
+  rw [Driver.build_eq_phases] at refused
+  cases source : Driver.sourcePhase input.stageSource with
+  | error r =>
+    rw [source] at refused; cases refused
+    exact ⟨.shared, trivial, source⟩
+  | ok admitted =>
+    rw [source] at refused
+    change (Driver.afterAdmission _ admitted).mapError (Driver.Failure.toRefusal backend) = _ at refused
+    cases after : Driver.afterAdmission (Driver.production (Driver.productionProfile backend target))
+        admitted with
+    | ok _ => rw [after] at refused; cases refused
+    | error failure =>
+      rw [after] at refused; cases refused
+      obtain ⟨stage, staged⟩ := Driver.afterAdmission_error_staged after
+      exact ⟨.target (Driver.productionProfile backend target) stage, rfl,
+        admitted, failure, source, staged, rfl⟩
+
 /-- Refusal-certificate validation at the registered boundary: the schema version is the
 codec's, the identity is the input's and the context's, the graph is ordered, every node is a
-refusal node, and one kernel-checked node replays that `concrete build`'s registered checked
-run (`Driver.build`) of the input at the production profile of `backend` on `target` refuses
-with exactly the certificate's refusal. The certificate's `stage` field indexes the retired
-scalar stages and is not read (ISS-0157). -/
+refusal node, and one kernel-checked node replays the refusal at the certificate's recorded stage
+and profile through the registered driver (`RegistryRefusalAt`). -/
 def RegistryRefusalChecks (codec : Codec) (ctx : ReplayContext) (input : Stages.Input)
-    (backend : Interfaces.BackendKind) (target : Backend.LCB.Target) (c : RefusalCertificate) : Prop :=
+    (c : RefusalCertificate) : Prop :=
   c.schemaVersion = codec.version ∧ IdentityMatches codec ctx input c.identity ∧
   OrderedGraph c.evidenceGraph ∧
-  Replays codec c.evidenceGraph .refusal
-    (match Driver.build backend target input.stageSource with
-     | .error r => r = c.refusal
-     | .ok _ => False) ∧
+  Replays codec c.evidenceGraph .refusal (RegistryRefusalAt input c.stage c.refusal) ∧
   ∀ node ∈ c.evidenceGraph, node.obligation = .refusal
 
 /-- A refusal certificate with an empty evidence graph replays no refusal. -/
-example (codec : Codec) (ctx : ReplayContext) (input : Stages.Input)
-    (backend : Interfaces.BackendKind) (target : Backend.LCB.Target) (c : RefusalCertificate)
-    (empty : c.evidenceGraph = []) : ¬ RegistryRefusalChecks codec ctx input backend target c := by
+example (codec : Codec) (ctx : ReplayContext) (input : Stages.Input) (c : RefusalCertificate)
+    (empty : c.evidenceGraph = []) : ¬ RegistryRefusalChecks codec ctx input c := by
   rintro ⟨_, _, _, ⟨_, ⟨node, member, _, _⟩, _⟩, _⟩
   rw [empty] at member
   exact List.not_mem_nil member
@@ -1059,10 +1116,11 @@ example {profile : Interfaces.Profile} (input : Stages.Input) (output : Interfac
       (fun i => { i with componentModule := i.launcherModule, launcherModule := i.componentModule }) :=
   fun h => differ (congrArg Digest.bytes h.2.2.2.1.1).symm
 
-/-- The refusal certificate of a registered build of `input` refusing with `refusal`. -/
-private def refusalCertificate (input : Stages.Input) (refusal : Refusal) : RefusalCertificate :=
+/-- The refusal certificate of `input` refusing with `refusal` at `stage`. -/
+private def refusalCertificate (input : Stages.Input) (stage : RefusalStage) (refusal : Refusal) :
+    RefusalCertificate :=
   ⟨testCodec.version, ⟨testCodec.hash .source input.source, testCodec.hash .compiler testContext.compiler,
-    testCodec.hash .spec testContext.spec, input.path⟩, .shared, refusal,
+    testCodec.hash .spec testContext.spec, input.path⟩, stage, refusal,
     [⟨0, .refusal, .kernelChecked testEvidence, []⟩]⟩
 
 private theorem singleRefusalOrdered :
@@ -1072,43 +1130,164 @@ private theorem singleRefusalOrdered :
   rcases List.mem_singleton.mp member with rfl
   exact ⟨List.nodup_nil, fun _ h => by cases h⟩
 
-/-- **Positive refusal witness at the registered boundary.** Whenever `concrete build`'s
-registered run refuses an input, the certificate of that refusal passes the registered refusal
-checks against the replay context. -/
-private theorem registeredRefusalChecks (input : Stages.Input) (backend : Interfaces.BackendKind)
-    (target : Backend.LCB.Target) {refusal : Refusal}
-    (refused : Driver.build backend target input.stageSource = .error refusal) :
-    RegistryRefusalChecks testCodec testContext input backend target (refusalCertificate input refusal) := by
+/-- **Positive refusal witness at the registered boundary.** A refusal that replays at a stage
+and profile gives a certificate recording them that passes the registered refusal checks. -/
+private theorem registeredRefusalChecks (input : Stages.Input) {stage : RefusalStage}
+    {refusal : Refusal} (replayed : RegistryRefusalAt input stage refusal) :
+    RegistryRefusalChecks testCodec testContext input (refusalCertificate input stage refusal) := by
   refine ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, singleRefusalOrdered,
-    ⟨testEvidence, ⟨_, List.Mem.head _, rfl, rfl⟩, ⟨?_, trivial⟩⟩, ?_⟩
-  · rw [refused]; rfl
-  · intro node member
-    rcases List.mem_singleton.mp member with rfl
-    rfl
+    ⟨testEvidence, ⟨_, List.Mem.head _, rfl, rfl⟩, ⟨replayed, trivial⟩⟩, ?_⟩
+  intro node member
+  rcases List.mem_singleton.mp member with rfl
+  rfl
 
-/-- A refusal certificate naming another refusal than the build's is refused. -/
+/-- Every refusal of `concrete build` has a certificate, recording a stage that build selects,
+that passes the registered refusal checks. -/
 example (input : Stages.Input) (backend : Interfaces.BackendKind) (target : Backend.LCB.Target)
-    {refusal other : Refusal} (refused : Driver.build backend target input.stageSource = .error refusal)
-    (differs : other ≠ refusal) :
-    ¬ RegistryRefusalChecks testCodec testContext input backend target (refusalCertificate input other) := by
+    {refusal : Refusal} (refused : Driver.build backend target input.stageSource = .error refusal) :
+    ∃ stage, stage.Selects backend target ∧
+      RegistryRefusalChecks testCodec testContext input (refusalCertificate input stage refusal) :=
+  let ⟨stage, selected, replayed⟩ := RegistryRefusalAt.of_build refused
+  ⟨stage, selected, registeredRefusalChecks input replayed⟩
+
+/-- A refusal certificate naming another refusal than the replayed one at the same stage is
+refused. -/
+example (input : Stages.Input) {stage : RefusalStage} {refusal other : Refusal}
+    (replayed : RegistryRefusalAt input stage refusal) (differs : other ≠ refusal) :
+    ¬ RegistryRefusalChecks testCodec testContext input (refusalCertificate input stage other) := by
   rintro ⟨_, _, _, ⟨_, _, ⟨same, _⟩⟩, _⟩
-  rw [refused] at same
-  exact differs same.symm
+  cases stage with
+  | shared =>
+    change Driver.sourcePhase _ = _ at same replayed
+    rw [replayed] at same
+    exact differs (Except.error.inj same).symm
+  | target profile stage =>
+    obtain ⟨admitted, failure, source, staged, rendered⟩ := replayed
+    obtain ⟨admitted', failure', source', staged', rendered'⟩ := same
+    rw [source] at source'; cases source'
+    rw [staged] at staged'; cases staged'
+    exact differs (rendered'.symm.trans rendered)
 
 /-- Another refusal-certificate schema version is refused. -/
-example (input : Stages.Input) (backend : Interfaces.BackendKind) (target : Backend.LCB.Target)
-    (refusal : Refusal) :
-    ¬ RegistryRefusalChecks testCodec testContext input backend target
-      { refusalCertificate input refusal with schemaVersion := testCodec.version + 1 } :=
+example (input : Stages.Input) (stage : RefusalStage) (refusal : Refusal) :
+    ¬ RegistryRefusalChecks testCodec testContext input
+      { refusalCertificate input stage refusal with schemaVersion := testCodec.version + 1 } :=
   fun h => Nat.succ_ne_self _ h.1
 
 /-- A refusal certificate naming another compiler digest than the context's is refused. -/
-example (input : Stages.Input) (backend : Interfaces.BackendKind) (target : Backend.LCB.Target)
-    (refusal : Refusal) :
-    ¬ RegistryRefusalChecks testCodec testContext input backend target
-      { refusalCertificate input refusal with
-        identity := { (refusalCertificate input refusal).identity with compiler := ⟨"other compiler".toUTF8⟩ } } :=
+example (input : Stages.Input) (stage : RefusalStage) (refusal : Refusal) :
+    ¬ RegistryRefusalChecks testCodec testContext input
+      { refusalCertificate input stage refusal with
+        identity := { (refusalCertificate input stage refusal).identity with
+          compiler := ⟨"other compiler".toUTF8⟩ } } :=
   fun h => (by decide : "other compiler".toUTF8 ≠ "test compiler".toUTF8) (congrArg Digest.bytes h.2.1.2.2.1)
+
+/-! #### Stage and profile binding
+
+The witness is the LLVM invocation whose BIR frame-slot bound is zero: `return 20 + 22` needs one
+slot, so the registered target phase at that profile refuses at BIR construction with
+`backendResource "LLVM" "BIR slots" 1 0`. Each control keeps that refusal and changes only the
+recorded stage or only the recorded profile. -/
+
+/-- The LLVM production profile of `concrete build --backend llvm` on x86_64 Linux. -/
+private abbrev llvmProduction : Interfaces.Profile := Driver.productionProfile .llvm .x86_64Linux
+
+/-- That profile with a BIR frame-slot bound of zero. -/
+private abbrev llvmNoSlot : Interfaces.Profile := { llvmProduction with maxBIRSlots := 0 }
+
+/-- That profile with a BIR frame-slot bound of one. -/
+private abbrev llvmOneSlot : Interfaces.Profile := { llvmProduction with maxBIRSlots := 1 }
+
+/-- The LCB production profile with a BIR frame-slot bound of zero. -/
+private abbrev lcbNoSlot : Interfaces.Profile :=
+  { Driver.productionProfile .lcb .x86_64Linux with maxBIRSlots := 0 }
+
+private abbrev slotRefusal : Refusal := .backendResource "LLVM" "BIR slots" 1 0
+
+/-- At the zero-slot LLVM profile the registered target phase refuses `return 20 + 22` at BIR
+construction with the LLVM slot refusal. -/
+private theorem answerNoSlot :
+    ∃ admitted failure, Driver.sourcePhase answerInput.stageSource = .ok admitted ∧
+      Driver.stagedAfterAdmission (Driver.production llvmNoSlot) admitted = .error (.birSlots, failure) ∧
+      failure.toRefusal llvmNoSlot.backend = slotRefusal :=
+  Driver.KernelEval.target_refusal_of_sparse (by decide +kernel)
+
+/-- At the zero-slot LCB profile it refuses at the same stage, naming the LCB backend. -/
+private theorem answerLCBNoSlot :
+    ∃ admitted failure, Driver.sourcePhase answerInput.stageSource = .ok admitted ∧
+      Driver.stagedAfterAdmission (Driver.production lcbNoSlot) admitted = .error (.birSlots, failure) ∧
+      failure.toRefusal lcbNoSlot.backend = .backendResource "LCB" "BIR slots" 1 0 :=
+  Driver.KernelEval.target_refusal_of_sparse (by decide +kernel)
+
+/-- At the LLVM production profile the target phase succeeds. -/
+private theorem answerLLVMProduction :
+    ∃ admitted output, Driver.sourcePhase answerInput.stageSource = .ok admitted ∧
+      Driver.stagedAfterAdmission (Driver.production llvmProduction) admitted = .ok output :=
+  Driver.KernelEval.target_ok_of_sparse (by decide +kernel)
+
+/-- At the one-slot LLVM profile the target phase succeeds. -/
+private theorem answerOneSlot :
+    ∃ admitted output, Driver.sourcePhase answerInput.stageSource = .ok admitted ∧
+      Driver.stagedAfterAdmission (Driver.production llvmOneSlot) admitted = .ok output :=
+  Driver.KernelEval.target_ok_of_sparse (by decide +kernel)
+
+/-- The certificate of the zero-slot LLVM invocation's refusal at BIR construction passes. -/
+example : RegistryRefusalChecks testCodec testContext answerInput
+    (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal) :=
+  registeredRefusalChecks answerInput answerNoSlot
+
+/-- A target-phase replay at a profile where the target phase succeeds fails. -/
+private theorem target_ok_not_replayed {profile : Interfaces.Profile} {stage : Driver.TargetStage}
+    {refusal : Refusal}
+    (ok : ∃ admitted output, Driver.sourcePhase answerInput.stageSource = .ok admitted ∧
+      Driver.stagedAfterAdmission (Driver.production profile) admitted = .ok output) :
+    ¬ RegistryRefusalChecks testCodec testContext answerInput
+      (refusalCertificate answerInput (.target profile stage) refusal) := by
+  rintro ⟨_, _, _, ⟨_, _, ⟨⟨admitted, _, source, staged, _⟩, _⟩⟩, _⟩
+  obtain ⟨admitted', output, source', staged'⟩ := ok
+  rw [source] at source'; cases source'
+  rw [staged] at staged'; cases staged'
+
+/-- Stage only: the same refusal and profile recorded at another target-phase stage is refused. -/
+example (stage : Driver.TargetStage) (other : stage ≠ .birSlots) :
+    ¬ RegistryRefusalChecks testCodec testContext answerInput
+      (refusalCertificate answerInput (.target llvmNoSlot stage) slotRefusal) := by
+  rintro ⟨_, _, _, ⟨_, _, ⟨⟨admitted, _, source, staged, _⟩, _⟩⟩, _⟩
+  obtain ⟨admitted', _, source', staged', _⟩ := answerNoSlot
+  rw [source] at source'; cases source'
+  rw [staged] at staged'; cases staged'
+  exact other rfl
+
+/-- Stage only: the same refusal recorded at the source phase is refused (the source phase
+succeeds). -/
+example : ¬ RegistryRefusalChecks testCodec testContext answerInput
+    (refusalCertificate answerInput .shared slotRefusal) := by
+  rintro ⟨_, _, _, ⟨_, _, ⟨replayed, _⟩⟩, _⟩
+  obtain ⟨_, _, source, _⟩ := answerNoSlot
+  change Driver.sourcePhase _ = _ at replayed
+  rw [source] at replayed; cases replayed
+
+/-- Profile only: the same refusal and stage recorded at the LLVM production profile is refused. -/
+example : ¬ RegistryRefusalChecks testCodec testContext answerInput
+    (refusalCertificate answerInput (.target llvmProduction .birSlots) slotRefusal) :=
+  target_ok_not_replayed answerLLVMProduction
+
+/-- Profile only, the resource limit alone: the same refusal and stage recorded at the LLVM
+profile whose slot bound is one instead of zero is refused. -/
+example : ¬ RegistryRefusalChecks testCodec testContext answerInput
+    (refusalCertificate answerInput (.target llvmOneSlot .birSlots) slotRefusal) :=
+  target_ok_not_replayed answerOneSlot
+
+/-- Profile only, the backend alone: the same refusal and stage recorded at the zero-slot LCB
+profile is refused (that profile's refusal names LCB). -/
+example : ¬ RegistryRefusalChecks testCodec testContext answerInput
+    (refusalCertificate answerInput (.target lcbNoSlot .birSlots) slotRefusal) := by
+  rintro ⟨_, _, _, ⟨_, _, ⟨⟨admitted, failure, source, staged, rendered⟩, _⟩⟩, _⟩
+  obtain ⟨admitted', failure', source', staged', rendered'⟩ := answerLCBNoSlot
+  rw [source] at source'; cases source'
+  rw [staged] at staged'; cases staged'
+  have same := rendered'.symm.trans rendered
+  exact absurd same (by decide)
 
 open Interfaces in
 /-- The registered build's linked image is the image the replay controls start from. -/

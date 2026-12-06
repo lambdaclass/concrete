@@ -276,13 +276,19 @@ handoff from the exact registered LCB output (`Premises.RegistryLCBHandoffs`);
 the receipt's evidence graph, including the exact final-image dependencies;
 `ReceiptEnvelope` checks the schema version, executable and pre-link certificate digests,
 replay commands and execution trust against the replay context; `PreLinkEnvelope` checks the
-certificate's schema version, build identity, lowering path and LCB input digests against
-the input, the context, the registered output and its build; and `RegistryReceiptChecks`
+certificate's schema version, build identity, lowering path and LCB input digests (including
+the trap table's) against the input, the context, the registered output and its build;
+`RegistryLLVMPreLinkChecks` checks an LLVM certificate's envelope, the digests of the exact
+module bytes of the registered LLVM output and of the build's two objects, its tool pins and
+link inputs; `RegistryReceiptChecks`
 composes these for LCB builds of the registered run; `RegistryRefusalChecks` validates a
-refusal certificate against `concrete build`'s registered refusal of the input; and `DriverAttestedReplay`
+refusal certificate by replaying the refusal at its recorded stage and profile through the
+registered driver (`RegistryRefusalAt`: the source phase, or the stage of the target phase,
+`Driver.stagedAfterAdmission`, at exactly the recorded profile), which is `concrete build`'s
+refusal whenever that build selects the stage (`RegistryRefusalAt.build`, `.of_build`); and `DriverAttestedReplay`
 requires the published bytes to preserve the linked image's decoding, admission, readiness
 and behavior. Still open (ISS-0157): the frontend, BIR and backend correspondence evidence
-over registered values, the schema's scalar BIR digests, the refusal certificate's scalar stage field, the
+over registered values, the schema's scalar BIR digest, the
 image-validated claim over the source program and its composition into receipt validity,
 and the LLVM route's handoff. Checked final-image claims (`ImageClaim`)
 prove correctness directly for the executable, so intermediate backend contracts are

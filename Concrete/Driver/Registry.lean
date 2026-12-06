@@ -689,6 +689,175 @@ theorem finish_lcb_ran {target : Backend.LCB.Target} {input : Source}
     run (production (productionProfile .lcb target)) .checked input = .ok output :=
   build_lcb_ran (by rw [build_eq_phases, source]; exact finished)
 
+/-! ## The failing stage of the target phase
+
+A refusal certificate records where the checked route refused. The source phase is
+profile-independent (`front_production`); the target phase runs at a profile, and
+`stagedAfterAdmission` reports which of its stages refused. -/
+
+/-- A stage of the checked route's target phase (`afterAdmission`). -/
+inductive TargetStage where
+  /-- Core lowering, Memory lowering, SSA construction and their intra-IR passes. -/
+  | lowering
+  /-- BIR construction, whose only refusal is the frame-slot bound (`BIR.Build.buildEntry`). -/
+  | birSlots
+  /-- The BIR passes (none in production) and the backend emitter. -/
+  | emission
+  deriving DecidableEq, Repr
+
+/-- `afterAdmission`, with each failure tagged by the stage that reported it. -/
+def stagedAfterAdmission {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (admitted : Admitted (sliceLanguage slice)) :
+    Except (TargetStage × Failure) (BackendOutput profile) := do
+  let r := registry passes
+  let mir ← (r.lowerCore.run admitted).mapError fun f => (.lowering, .stage f)
+  let mir ← (r.mirPasses.run mir).mapError fun f => (.lowering, .pass f)
+  let memory ← (r.lowerMemory.run mir).mapError fun f => (.lowering, .stage f)
+  let memory ← (r.memoryPasses.run memory).mapError fun f => (.lowering, .pass f)
+  let ssa ← (r.buildSSA.run memory).mapError fun f => (.lowering, .stage f)
+  let ssa ← (r.ssaPasses.run ssa).mapError fun f => (.lowering, .pass f)
+  let bir ← (r.buildBIR.run ssa).mapError fun f => (.birSlots, .stage f)
+  let bir ← (r.birPasses.run bir).mapError fun f => (.emission, .pass f)
+  (r.emit.run bir).mapError fun f => (.emission, .stage f)
+
+private theorem tagged_bind {ε α β : Type _} (s : TargetStage) (g : ε → Failure) (x : Except ε α)
+    (k : α → Except (TargetStage × Failure) β) :
+    ((x.mapError fun e => (s, g e)).bind k).mapError Prod.snd =
+      (x.mapError g).bind fun a => (k a).mapError Prod.snd := by
+  cases x <;> rfl
+
+private theorem tagged_last {ε α : Type _} (s : TargetStage) (g : ε → Failure) (x : Except ε α) :
+    (x.mapError fun e => (s, g e)).mapError Prod.snd = x.mapError g := by
+  cases x <;> rfl
+
+/-- Forgetting the stage tags gives exactly `afterAdmission`. -/
+theorem stagedAfterAdmission_mapError {slice : Slice} {profile : Profile}
+    (passes : Passes slice profile) (admitted : Admitted (sliceLanguage slice)) :
+    (stagedAfterAdmission passes admitted).mapError Prod.snd = afterAdmission passes admitted := by
+  simp only [stagedAfterAdmission, afterAdmission, bind_eq, tagged_bind, tagged_last]
+
+/-- A target-phase failure is reported by exactly one stage. -/
+theorem afterAdmission_error_staged {slice : Slice} {profile : Profile}
+    {passes : Passes slice profile} {admitted : Admitted (sliceLanguage slice)} {failure : Failure}
+    (failed : afterAdmission passes admitted = .error failure) :
+    ∃ stage, stagedAfterAdmission passes admitted = .error (stage, failure) := by
+  rw [← stagedAfterAdmission_mapError] at failed
+  cases staged : stagedAfterAdmission passes admitted with
+  | error e => rw [staged] at failed; cases failed; exact ⟨e.1, rfl⟩
+  | ok _ => rw [staged] at failed; cases failed
+
+/-- A staged target-phase failure is a failure of `afterAdmission`. -/
+theorem afterAdmission_error_of_staged {slice : Slice} {profile : Profile}
+    {passes : Passes slice profile} {admitted : Admitted (sliceLanguage slice)}
+    {stage : TargetStage} {failure : Failure}
+    (staged : stagedAfterAdmission passes admitted = .error (stage, failure)) :
+    afterAdmission passes admitted = .error failure := by
+  rw [← stagedAfterAdmission_mapError, staged]; rfl
+
+namespace KernelEval
+
+/-- `front` with the parser run taken from the sparse engine; `none` if the engine stops. -/
+def frontSparse {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (input : Source) : Option (Except Failure (Admitted (sliceLanguage slice))) :=
+  match (registry passes).lexer.run input with
+  | .error refusal => some (.error (.lex refusal))
+  | .ok stream => (Parse.KernelEval.runEarlySparse stream.parserView).2.map fun
+    | .error refusal => .error (.parse refusal)
+    | .ok ast => do
+      let pending ← ((registry passes).elaborator.run ast).mapError .elaborate
+      ((registry passes).admission.run pending).mapError .admission
+
+theorem front_of_sparse {slice : Slice} {profile : Profile} {passes : Passes slice profile}
+    {input : Source} {result : Except Failure (Admitted (sliceLanguage slice))}
+    (h : frontSparse passes input = some result) : front passes input = result := by
+  unfold frontSparse at h
+  unfold front
+  cases lexed : (registry passes).lexer.run input with
+  | error refusal => rw [lexed] at h; cases h; rfl
+  | ok stream =>
+    rw [lexed] at h
+    dsimp only at h
+    cases parsed : (Parse.KernelEval.runEarlySparse stream.parserView).2 with
+    | none => rw [parsed] at h; cases h
+    | some res =>
+      rw [parsed] at h
+      have entry := Parse.KernelEval.parserEntry_run_of_sparse (slice := slice) parsed
+      change (((registry passes).parser.run stream).mapError Failure.parse >>= _) = _
+      change (parserEntry (sliceParser slice) (sliceParser_nonExhausted slice)).run stream = res at entry
+      change ((parserEntry (sliceParser slice) (sliceParser_nonExhausted slice)).run stream).mapError
+        Failure.parse >>= _ = _
+      rw [entry]
+      cases res <;> cases h <;> rfl
+
+/-- The CLI's two phases on `input` with the target phase at `profile` and its stage tags: the
+source phase's refusal, or the target phase's failing stage and CLI refusal (`none` when the
+target phase succeeds); `none` if the sparse engine stops. -/
+def phasesSparse (profile : Profile) (input : Source) :
+    Option (Except Refusal (Option (TargetStage × Refusal))) :=
+  (frontSparse (production (productionProfile .lcb .x86_64Linux)) input).map fun
+    | .error failure => .error (failure.toRefusal .lcb)
+    | .ok admitted => .ok (match stagedAfterAdmission (production profile) admitted with
+      | .error (stage, failure) => some (stage, failure.toRefusal profile.backend)
+      | .ok _ => none)
+
+theorem source_refusal_of_sparse {profile : Profile} {input : Source} {refusal : Refusal}
+    (h : phasesSparse profile input = some (.error refusal)) : sourcePhase input = .error refusal := by
+  unfold phasesSparse at h
+  cases sparse : frontSparse (production (productionProfile .lcb .x86_64Linux)) input with
+  | none => rw [sparse] at h; cases h
+  | some result =>
+    rw [sparse] at h
+    unfold sourcePhase frontProduction
+    rw [front_of_sparse sparse]
+    cases result with
+    | error failure => cases h; rfl
+    | ok _ => cases h
+
+theorem target_refusal_of_sparse {profile : Profile} {input : Source} {stage : TargetStage}
+    {refusal : Refusal} (h : phasesSparse profile input = some (.ok (some (stage, refusal)))) :
+    ∃ admitted failure, sourcePhase input = .ok admitted ∧
+      stagedAfterAdmission (production profile) admitted = .error (stage, failure) ∧
+      failure.toRefusal profile.backend = refusal := by
+  unfold phasesSparse at h
+  cases sparse : frontSparse (production (productionProfile .lcb .x86_64Linux)) input with
+  | none => rw [sparse] at h; cases h
+  | some result =>
+    rw [sparse] at h
+    unfold sourcePhase frontProduction
+    rw [front_of_sparse sparse]
+    cases result with
+    | error _ => cases h
+    | ok admitted =>
+      refine ⟨admitted, ?_⟩
+      cases staged : stagedAfterAdmission (production profile) admitted with
+      | error e =>
+        obtain ⟨stage', failure⟩ := e
+        simp only [staged, Option.map_some, Option.some.injEq, Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ⟨failure, rfl, rfl, rfl⟩
+      | ok _ => simp [staged] at h
+
+theorem target_ok_of_sparse {profile : Profile} {input : Source}
+    (h : phasesSparse profile input = some (.ok none)) :
+    ∃ admitted output, sourcePhase input = .ok admitted ∧
+      stagedAfterAdmission (production profile) admitted = .ok output := by
+  unfold phasesSparse at h
+  cases sparse : frontSparse (production (productionProfile .lcb .x86_64Linux)) input with
+  | none => rw [sparse] at h; cases h
+  | some result =>
+    rw [sparse] at h
+    unfold sourcePhase frontProduction
+    rw [front_of_sparse sparse]
+    cases result with
+    | error _ => cases h
+    | ok admitted =>
+      refine ⟨admitted, ?_⟩
+      cases staged : stagedAfterAdmission (production profile) admitted with
+      | error _ => simp [staged] at h
+      | ok output => exact ⟨output, rfl, rfl⟩
+
+end KernelEval
+
 /-! ## Controls -/
 
 /-- A bundle differing from production in one pass. -/
