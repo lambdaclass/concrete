@@ -226,7 +226,7 @@ still requires a production platform reference and the named image premises.
 
 ## The end-to-end theorem
 
-The shipped build is covered by `Concrete.Slice0EndToEnd.registered_refines`
+On LCB profiles the shipped build is covered by `Concrete.Slice0EndToEnd.registered_refines`
 ([source-to-LCB theorem](Slice0EndToEnd.lean)): every successful run of either Slice 0
 route of the reference registry bundle on an LCB profile gives source safety and
 behavioral refinement of the source program by the emitted LCB output, with no premise.
@@ -234,9 +234,12 @@ behavioral refinement of the source program by the emitted LCB output, with no p
 writes. The theorem stops at that output. The step to the native image is the open
 statement `Premises.Slice0LCBImageGap`, quantified over builds whose handoff consumes that
 exact output (`Premises.RegistryLCBHandoffs`) under the LCB-path premises at it
-(`Premises.RegistryLCBPremises`). The LLVM output has no composed source theorem
-(ISS-0156), and its native premises are stated at the written bytes by
-`Premises.RegistryLLVMPremises`. `concrete facts` reports this boundary and every open
+(`Premises.RegistryLCBPremises`). The theorem does not cover the LLVM output: on LLVM
+profiles the registered edges before emit are validated,
+`Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print` covers the registered LLVM emitter at
+the exact bytes written conditionally on `P_print` (`Concrete.Premises.P_registered_print`),
+and no theorem composes the source-to-LLVM run under `P_print` (ISS-0156). The LLVM output's
+native premises are stated at the written bytes by `Premises.RegistryLLVMPremises`. `concrete facts` reports this boundary and every open
 premise.
 
 [`Concrete/Theorem.lean`](Theorem.lean) keeps the native vocabulary these statements use: tool
