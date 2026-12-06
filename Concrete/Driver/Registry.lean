@@ -85,6 +85,9 @@ def ssaWorkOf (settings : ConcreteSpec.Project.Manifest.Settings) : Nat :=
 /-- An omitted key and the explicit default give the same effective limit. -/
 theorem ssaWorkOf_default : ssaWorkOf ⟨none⟩ = ssaWorkOf ⟨some productionSSAWork⟩ := rfl
 
+-- Realize the equation lemma here, its owner (`Concrete.Certificate` evaluates it in the kernel).
+#guard_msgs (drop info) in #print axioms ssaWorkOf.eq_1
+
 /-- No pre-cutover check limited BIR frame slots. The bound is chosen to be far above
 any Slice 0 fixture, but no reachable-slot bound proves that it refuses no program the
 pre-cutover CLI accepted (unverified, ISS-0155); production values await an owner

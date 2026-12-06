@@ -800,6 +800,7 @@ end ConcreteSpec.Surface0
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.Utf8.Two.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.fixed.congr_simp
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.intTySpelling.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.scalarText.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.wordValue.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.checkBody.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface0.checkLocatedBody.eq_1

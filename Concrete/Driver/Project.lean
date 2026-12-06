@@ -132,3 +132,9 @@ where
       return (← checkScope effective dependency) ++ (← visit effective rest)
 
 end Concrete.Driver.Project
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- `Concrete.Certificate` evaluates `settings` in the kernel, so its equation lemmas are realized here.
+#guard_msgs (drop info) in #print axioms Concrete.Driver.Project.manifestDocument.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Driver.Project.manifestText.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Driver.Project.settings.eq_1
