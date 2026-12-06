@@ -14,6 +14,14 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-06-lean-build-and-chain"></a>
+## Decided 2026-12-06 — Lean owns build, replay and publication; the theorem chain is gated
+
+Status: decided
+Source: owner
+
+Owner, 2026-12-06: "we need to make sure all the theorems are called one after the other" and "we should not use build and replay plumbing, we need to use lean for everything". Codex's design pass (pick: slice 0, before closure) was adopted under the owner's delegation. Slice 0 gains step 7d in [R-0743](../ROADMAP.md#r-0743): a theorem chain gate over `Concrete.Slice0EndToEnd.registered_refines` (each registered stage theorem exactly once, in pipeline order, nothing assumed between stages, no orphan stage theorem, negative controls, the chain printed in the trusted-base statement), then the production build plan, process runner, tool authorization, staging and atomic publication, digests, pinned-rebuild replay and receipt writing in Lean, replacing the Bash and Python production helpers. External tools (Clang, assembler, linker, loader) keep their premises until R-0517 and R-0505; CI gate drivers may remain Bash or Python as independent checks.
+
 <a id="decided-2026-12-06-runtime-performance"></a>
 ## Decided 2026-12-06 — Research the runtime speed of the generated code and compare it with C, C++, Rust and Zig
 
