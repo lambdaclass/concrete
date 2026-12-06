@@ -766,7 +766,11 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ] && [ "$shard" != gates 
   write_ssa_budget_program "$work/ctl/ssa-budget/budget.con"
   printf '[budgets]\nssa-work-ticks = 200000000\n' >"$work/ctl/ssa-budget/Concrete.toml"
   rc=0
-  bounded "$emit_secs" "${emitter[@]}" control-ssa-budget budget.con "$work/ctl/ssa-budget/budget.con" \
+  # The emitter interprets four SSA checks past 64M ticks (each backend at the default and at the
+  # override), 174 s on a loaded runner: this control gets its own bound, not the emitter's
+  # `bounded "$emit_secs"` prefix (the first two words of `emitter`).
+  [ "${emitter[0]}" = bounded ] || { echo "FAIL SSA work limit: emitter is not bounded" >&2; exit 1; }
+  bounded 600 "${emitter[@]:2}" control-ssa-budget budget.con "$work/ctl/ssa-budget/budget.con" \
     "$work/ctl/ssa-budget/Concrete.toml" "$target" || rc=$?
   if [ "$rc" = 0 ]; then
     echo "ok   SSA work limit: over the default refused, admitted by budgets.ssa-work-ticks (LCB and LLVM)"
