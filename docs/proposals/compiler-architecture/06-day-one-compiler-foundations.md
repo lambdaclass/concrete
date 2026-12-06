@@ -72,7 +72,7 @@ Premise inventories, build measurements, scaling results and external proof repl
 ### Design
 Report the declared evidence class separately from a checked theorem for the production implementation, its premises, and a reachable successful witness. Count stage proof coverage only for kernel-checked `Stage.Sound` results for the production stage, under the allowed axioms. A registry entry tagged `directProof` or `provedValidator` supplies a declaration of intent.
 
-Record the revision, target and measurement inputs. Include open premises, clean build time, R-0550 scaling and available native size/speed comparisons. Show unavailable replay and benchmark results explicitly. The roadmap assigns full R-0702 replay to nightly and release qualification. Current CI also runs external rechecks of `ConcreteSpec` and `ConcreteSpecEvidence` on PRs and merge groups. Cite the measured revision and scope. [CI workflow](../../../.github/workflows/lean_action_ci.yml). Identical recorded inputs must regenerate identical reports.
+Record the revision, target and measurement inputs. Include open premises, clean build time, R-0550 scaling, available native size comparisons and the cross-language speed results recorded by [R-0749](../../../ROADMAP.md#r-0749), displayed rather than measured again. Show unavailable replay and benchmark results explicitly. The roadmap assigns full R-0702 replay to nightly and release qualification. Current CI also runs external rechecks of `ConcreteSpec` and `ConcreteSpecEvidence` on PRs and merge groups. Cite the measured revision and scope. [CI workflow](../../../.github/workflows/lean_action_ci.yml). Identical recorded inputs must regenerate identical reports.
 
 ---
 

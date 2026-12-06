@@ -14,6 +14,54 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-06-runtime-performance"></a>
+## Decided 2026-12-06 — Research the runtime speed of the generated code and compare it with C, C++, Rust and Zig
+
+Status: decided
+Source: owner
+
+Context: the owner asked whether Concrete can generate code faster than C, C++, Rust and Zig. The
+research question, as put, was whether its proved guarantees remove run-time checks and give the
+optimizer facts those languages must assume or guess; the note tests that question and does not
+adopt its premise. The coordinator proposed (a) a roadmap task for a runtime-speed benchmark
+suite comparing Concrete's generated code with equivalent C, C++, Rust and Zig programs, growing per
+slice, and (b) a research note setting the goal and the hypotheses to test. The owner approved both,
+then widened the request.
+
+Owner's answer (2026-12-06), verbatim:
+
+> add all this to the roadmap and the research of performance for the backend and code generation due to our proven top level guarantees
+
+Decided:
+
+1. **The research goal** is recorded as testable hypotheses, not claims, in
+   [note 07](proposals/compiler-architecture/07-performance-from-proved-guarantees.md): at or above
+   safe Rust where discharged evidence removes checks (H1), parity with C and, separately, with C++
+   on general code (H2), and large wins only on specific workloads through named levers (H3), with
+   preregistered tolerances and thresholds and what would falsify each.
+2. **The benchmark suite** is task [R-0749](../ROADMAP.md#r-0749), the single owner of
+   cross-language benchmark definitions and results: harness and recording from `B0b`, under the
+   note's fairness rules, equivalence requirement (complete ordered observations under matched
+   scripted conditions, including trap kind, site and diagnostic, covering every measured trace;
+   Concrete's own observations compared exactly, competitors' through a preregistered
+   cross-language outcome mapping) and retained-work requirement (established for each emitted
+   artifact, with intentional work removal qualified separately); before its first measurement it
+   delivers a preregistered protocol document, reviewed like code, that satisfies every item of the
+   note's
+   [protocol requirements](proposals/compiler-architecture/07-performance-from-proved-guarantees.md#protocol-requirements);
+   speed comparisons from slice 4, results recorded by exact SHA, route assurance and each
+   competitor's actual backend, like R-0550. R-0424 keeps flagship and corpus tracking, R-0740
+   displays R-0749's results, and each transform and its proof gates stay with its optimizer task.
+3. **Every lever has an owning task.** Existing tasks keep the levers they own (R-0711, R-0730,
+   R-0731, R-0727), each row extended with its performance hypothesis. The two levers without an
+   owner become [R-0750](../ROADMAP.md#r-0750) (allocation planning from linear ownership) and
+   [R-0751](../ROADMAP.md#r-0751) (bounded partial evaluation and specialization), each with its own
+   eligibility evidence per candidate; no guarantee makes a lever legal by itself.
+
+Not changed: no language rule is decided. Owner-gated items stay gated, including private layouts
+under R-0731 and explicit SIMD under R-0726. Speed and size stay report-only until the owner sets a
+target against C ([R-0623](../ROADMAP.md#r-0623), [speed target](#decided-2026-11-08-speed-target)).
+
 <a id="decided-2026-12-04-r0744-rulings"></a>
 ## Decided 2026-12-04 — How checker-first applies in slices 0 and 1 (R-0744 design reviews)
 
