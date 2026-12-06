@@ -4,138 +4,208 @@
 
 ## Question
 
-Can Concrete generate code that runs faster than C, C++, Rust and Zig? The argument for it: Concrete's
-accepted safe code carries proved facts that the other languages either check at run time or leave to
-the optimizer to guess. A bounds or overflow fact proved by the checker removes a check and its trap
-path. A disjointness fact that follows from linear ownership and second-class references is exact,
-not the result of a conservative alias analysis.
+The owner's research question: can Concrete generate code that runs faster than C, C++, Rust and
+Zig, because proved guarantees remove run-time checks and give the optimizer facts those languages
+must assume or guess?
 
-This note turns that argument into hypotheses that measurement can refute. It names the optimizations
-that could give large wins, says what each needs and what each risks, and fixes the method for
-comparing languages. It claims no result. The benchmark suite that tests the hypotheses is
-[R-0749](../../../ROADMAP.md#r-0749). Measured speed and size stay report-only until the owner sets
-a target against C from measured data ([R-0623](../../../ROADMAP.md#r-0623),
+What the decided rules give is narrower than that phrasing, and this note keeps to it. Rule 18
+([PHILOSOPHY.md](../../PHILOSOPHY.md)) excludes reachable *implicit language* traps from accepted
+safe code: every operation that could fail at run time carries checked evidence that it cannot, or
+its failure is handled by a branch written in the source. An explicit `abort()` remains, and
+resource exhaustion and foreign behaviour are named premises. So an operation whose evidence is
+discharged needs no check in the generated code; an operation handled by an explicit branch still
+has that branch, unless an optimization proves it redundant. Ownership and second-class references
+give disjointness for the footprints the checker actually proves disjoint, not for every pair of
+accesses.
+
+This note turns the question into hypotheses that measurement can refute. It names the
+optimizations that could give large wins, says what each needs and what each risks, and fixes the
+method for comparing languages. It claims no result. The benchmark suite that tests the hypotheses
+is [R-0749](../../../ROADMAP.md#r-0749), the single owner of cross-language benchmark definitions and
+results. Measured speed and size stay report-only until the owner sets a target against C from
+measured data ([R-0623](../../../ROADMAP.md#r-0623),
 [speed target](../../decisions.md#decided-2026-11-08-speed-target)).
 
 ## <a id="hypotheses"></a>1. Hypotheses
 
 Each hypothesis is a statement about Concrete's LLVM backend unless it names LCB. LCB results are
-recorded beside them and compared separately ([§4](#methodology)).
+recorded beside them, with the assurance of the measured route stated, and compared separately
+([§4](#methodology)). The tolerances τ₁ and τ₂ and the threshold L below are fixed in the
+preregistration of [§4](#preregistration) before the first measurement of the hypothesis they
+belong to.
 
-- **H1 — at or above safe Rust where proofs remove checks.** On kernels where Concrete's evidence
-  discharges every bounds and overflow check that idiomatic safe Rust keeps, Concrete runs at least
-  as fast as safe Rust. The expected source of the gain is the removed checks, their panic paths and
-  the vectorization those paths block.
-- **H2 — parity with C and C++ on general code.** On code where C and C++ have no checks to remove,
-  Concrete runs at parity: within a tolerance fixed before the first measurement.
-- **H3 — large wins only on specific workloads, through the levers of [§2](#levers).** Large
-  speedups, a multiple rather than a few percent, come only from the levers below and only on the
-  workloads each names. Against idiomatic programs a lever can win outright. Against a hand-optimized
-  program that applies the same transformation by hand, parity is the expected result, because a C
-  programmer can write the transformed program directly. The claim is then that Concrete reaches the
-  optimized form from the idiomatic source with a proof, not that it beats the optimized program.
+- **H1 — at or above safe Rust where discharged evidence removes checks.** On kernels where every
+  bounds and overflow check that idiomatic safe Rust keeps corresponds to a Concrete operation with
+  discharged evidence, and the emitted Concrete code is verified to contain none of those checks,
+  the Concrete/safe-Rust time ratio is at most 1 + τ₁. The expected source of the gain is the
+  removed checks, their panic paths and the vectorization those paths can block.
+- **H2 — parity with C and with C++ on general code.** On the general set, in the unhardened
+  configurations, the Concrete/C time ratio and, separately, the Concrete/C++ time ratio each lie
+  within [1 − τ₂, 1 + τ₂].
+- **H3 — large wins only on specific workloads, through the levers of [§2](#levers).** A large
+  speedup is a time ratio of at least L against a competitor's idiomatic program; "a multiple rather
+  than a few percent" means L ≥ 2. H3 has two parts:
+  - *H3a (per lever):* on the workloads a lever's task names, the lever produces a large speedup
+    over the idiomatic competitor, and the ablation attributes it to that lever.
+  - *H3b (only):* no large speedup occurs on a benchmark outside the named workloads, and none
+    survives with every lever switched off.
+
+  Against a hand-optimized program that applies the same transformation by hand, parity is the
+  expected result, because a C programmer can write the transformed program directly. The claim is
+  then that Concrete reaches the optimized form from the idiomatic source with a proof, not that it
+  beats the optimized program.
 
 ## <a id="levers"></a>2. Levers
 
-The guarantees these levers rely on are decided language rules
-([PHILOSOPHY.md](../../PHILOSOPHY.md)): second-class references, linear ownership, no hidden traps
-(rule 18), predictable execution with termination evidence (rule 16), and explicit effects through
-`with(...)` (rule 11). Each lever is an optimization of the kind [R-0730](../../../ROADMAP.md#r-0730)
-admits: an untrusted proposal checked by a proved validator, or a proved pass, never a heuristic
-that is trusted. Every one must keep trap sites exact under R-0730's split provenance rule.
+The guarantees these levers draw on are decided language rules
+([PHILOSOPHY.md](../../PHILOSOPHY.md)): second-class references (rule 10), linear ownership, no
+hidden traps (rule 18), predictable execution with termination evidence (rule 16), and explicit
+authority through `with(...)` (rule 11). None of these rules makes a lever legal by itself. Each
+lever is an optimization of the kind [R-0730](../../../ROADMAP.md#r-0730) admits: an untrusted
+proposal checked by a proved validator, or a proved pass, never a heuristic that is trusted, with
+its own eligibility evidence for each candidate. Every one must keep trap sites exact under R-0730's
+split provenance rule.
 
 ### <a id="lever-layout"></a>(i) Layout synthesis
 
 - **What.** Field reordering to remove padding, hot/cold splitting, and array-of-structs to
-  struct-of-arrays.
-- **Why Concrete can.** References are second-class: no reference is stored or returned, so no
-  pointer into an aggregate outlives a scoped borrow, and private layout is not observable to safe
-  code. C and C++ expose layout through `offsetof`, pointer arithmetic and casts. Rust reorders the
-  fields of a `repr(Rust)` struct but cannot change a collection from AoS to SoA, because a stored
-  `&T` into an element fixes the element's layout. Zig keeps declared order for `extern` and `packed`
-  structs and has no automatic AoS-to-SoA transform (its standard library offers a manual one).
-- **Guarantee.** Second-class references; the raw-memory boundary of C4 (R-0610).
-- **Owner.** [R-0731](../../../ROADMAP.md#r-0731), [note 02](02-layout-plan-synthesis.md). Packing
-  and copy elision at slice 6, AoS↔SoA and hot/cold splitting at slices 7 and 13.
-- **Risk.** It is owner-gated (private proved-convertible layouts). Concrete keeps predictable
-  default layouts, so without approval it may pay padding that Rust's default reordering removes.
-  Every borrow, FFI or raw exposure of an aggregate forces the materialized layout and a conversion,
-  and the conversion can cost more than it saves. Rule 7 of the admission test asks that a reader can
-  model the generated work: the chosen plan must be shown by `concrete inspect`
-  ([R-0742](../../../ROADMAP.md#r-0742)).
+  struct-of-arrays, for private aggregates.
+- **What Concrete would need.** Whether a private optimized layout is allowed at all is an owner
+  decision ([R-0731](../../../ROADMAP.md#r-0731), [note 02](02-layout-plan-synthesis.md#1-the-spec-boundary-question-before-slice-6-ahead-of-the-slice-11-core-freeze)).
+  If approved, each plan needs a kernel-checked representation refinement and behaviour refinement
+  (`LowersMemory`, `Memory.RepresentsCheckpoint`, `BehaviorRefinement`), and canonical bytes are
+  rematerialized at every observable boundary: public, ABI, `#[repr(C)]`, `ByteSafe`, FFI and raw
+  exposure ([note 02 §3](02-layout-plan-synthesis.md)). Second-class references help in one respect:
+  no reference outlives its scoped loan, so the program points at which a borrowed element must be
+  in a given representation are finite and visible to the checker. They do not make a representation
+  change unobservable, do not decide whether a given loan needs a conversion, and do not make any
+  particular AoS-to-SoA transformation legal; the refinement proof does that, per plan constructor.
+- **Comparison.** C and C++ expose layout through `offsetof`, pointer arithmetic and casts. Rust may reorder the fields of a `repr(Rust)`
+  struct ([Rust reference, type layout](https://doc.rust-lang.org/stable/reference/type-layout.html));
+  its compilers do not change a collection from AoS to SoA, and a collection whose interface hands
+  out `&T` to elements constrains such a change, though a private representation can still change
+  where those observations are preserved. Zig keeps declared order for `extern` and `packed`
+  structs and has no automatic AoS-to-SoA transform; its standard library offers a manual one.
+- **Guarantee drawn on.** Second-class references; the raw-memory boundary of C4
+  (R-0610); the owner decisions of R-0731.
+- **Owner.** R-0731. Packing and copy elision at slice 6, AoS↔SoA and hot/cold splitting at slices 7
+  and 13, each subject to approval.
+- **Risk.** Without approval Concrete keeps predictable default layouts and may pay padding that
+  Rust's default reordering removes. Every borrow, FFI or raw exposure that needs the canonical
+  layout costs a rematerialization, which can cost more than the plan saves. Rule 7 of the admission
+  test asks that a reader can model the generated work: the chosen plan must be shown by
+  `concrete inspect` ([R-0742](../../../ROADMAP.md#r-0742)).
 
 ### <a id="lever-vectorization"></a>(ii) Vectorization of loops whose checks are proved away
 
-- **What.** Loop bodies with no trap path and with proved disjoint footprints, which LLVM's
-  vectorizer accepts. Where an index is input-dependent, the source must handle it with an explicit
-  branch (rule 18); when that branch's outcome is invariant over a range, the loop is versioned so
-  the comparison runs once before a fast path and the original loop runs otherwise.
-- **Why Concrete can.** Safe Rust keeps a bounds check on indexing that the optimizer cannot prove,
-  and the panic path it adds stops vectorization; C has no check but needs `restrict` or a run-time
-  alias test to vectorize. Concrete accepts no implicit trap, and its exclusivity facts give the
-  disjointness `restrict` asserts without proof.
-- **Guarantee.** No hidden traps; second-class references and `&mut` exclusivity (the C5 bridge).
-- **Owner.** [R-0730](../../../ROADMAP.md#r-0730) (dependence, tail, bounds, effect and first-trap
-  proofs, [note 01 §4](01-validated-passes-and-ub-free-opt.md#4-ub-free-ownership-driven-mid-end-optimizations))
-  and [R-0711](../../../ROADMAP.md#r-0711) (the hints LLVM reads). Loops arrive at slice 4, arrays and
+- **What.** Loops whose bodies contain no check for the operations with discharged evidence, and
+  whose footprints are proved disjoint across iterations, handed to LLVM's vectorizer. Where an
+  index depends on input and no range or contract evidence covers it, the source handles it with an
+  explicit branch (rule 18); when that branch's outcome is invariant over a range, the loop can be
+  versioned so the comparison runs once before a fast path and the original loop runs otherwise.
+  Input-dependent safety can also be proved: a parameter range or a discharged `#[requires]`
+  contract can discharge an index check without any branch in the loop.
+- **Comparison.** Safe Rust keeps a bounds check on indexing the optimizer cannot prove, and the
+  panic edge it adds can stop vectorization. C and C++ compilers vectorize without annotations when
+  they can establish independence statically, and otherwise either version the loop with a
+  run-time alias test or rely on `restrict`, which C defines and C++ does not (Clang accepts
+  `__restrict` as an extension) ([LLVM vectorizers](https://llvm.org/docs/Vectorizers.html)).
+  Concrete's exclusivity facts, where the checker proves them, give the disjointness `restrict`
+  asserts without proof.
+- **Guarantee drawn on.** Rule 18 for operations with discharged evidence; `&mut` exclusivity and the
+  C5 bridge for the actual footprints.
+- **What a proved trap-free loop still needs.** The proofs [note 01 §4](01-validated-passes-and-ub-free-opt.md#4-ub-free-ownership-driven-mid-end-optimizations)
+  lists: dependence (including loop-carried dependence within one mutable slice), tail, bounds,
+  effect and first-trap order. After that, LLVM's own legality and cost-model checks still decide
+  whether it vectorizes; a proved trap-free loop can be rejected as illegal or unprofitable.
+- **Owner.** [R-0730](../../../ROADMAP.md#r-0730) (the proofs) and
+  [R-0711](../../../ROADMAP.md#r-0711) (the hints LLVM reads). Loops arrive at slice 4, arrays and
   indexing at slice 7; explicit SIMD types are a separate, owner-gated language question
   ([R-0726](../../../ROADMAP.md#r-0726)).
-- **Risk.** Against idiomatic Rust iterators, which already avoid the checks, the expected gain is
-  zero. Against C with `restrict`, it is parity. LCB has its own instruction selection and will not
-  vectorize until LCB itself does, which is outside this note.
+- **Risk.** Against idiomatic Rust iterators, which avoid the checks, the expected gain is zero.
+  Against C or C++ code whose independence the compiler establishes or the programmer asserts
+  correctly, parity is expected. LCB has its own instruction selection and will not vectorize until
+  LCB itself does, which is outside this note.
 
 ### <a id="lever-aliasing"></a>(iii) Exact aliasing facts for LLVM and the mid-end
 
 - **What.** `noalias`, scoped alias metadata, `!range`, `nuw`/`nsw` and memory-effect attributes
-  emitted where a fact proves them, and the same facts used by Concrete's own load/store forwarding,
-  GVN and LICM.
-- **Why Concrete can.** Function-argument `noalias` is what Rust already emits for `&mut T` and, with
-  conditions, `&T`. Concrete adds disjointness of distinct owned roots, facts inside a function body,
-  and memory effects that follow from an explicit `with(...)` set rather than an inference that must
-  see every callee. C and C++ get this only where the programmer writes `restrict` and is right.
-- **Guarantee.** Linear ownership; second-class references; explicit effects.
+  emitted where a fact proves them ([LLVM language reference](https://llvm.org/docs/LangRef.html)),
+  and the same facts used by Concrete's own load/store forwarding, GVN and LICM.
+- **Comparison.** Function-argument `noalias` is what Rust already emits for `&mut T` and, with
+  conditions, `&T`. Concrete can add disjointness of distinct owned roots and facts inside a
+  function body, for the footprints the checker proves disjoint. C compilers derive the same facts
+  where their alias analysis can, and otherwise rely on `restrict`; C++ has only the compiler
+  extension.
+- **What the facts do not cover.** Shared loans may overlap; loop-carried dependence is a separate
+  proof; roots reachable through raw pointers, trusted code or foreign calls get no exclusivity
+  fact ([R-0730](../../../ROADMAP.md#r-0730) withholds them). An empty `with()` set is an empty
+  permission set, not purity: a callee with no permissions can still read or write storage its
+  caller lent it, abort explicitly, or carry a permitted unresolved termination obligation. Memory
+  attributes therefore need R-0711's separate memory, trap, termination and speculation evidence.
 - **Owner.** [R-0711](../../../ROADMAP.md#r-0711) (LLVM attributes) and
   [R-0730](../../../ROADMAP.md#r-0730) (the `FactTable`,
   [note 01 §3](01-validated-passes-and-ub-free-opt.md#3-first-class-facttable-carrier-through-bir)).
   Slice 3 for arithmetic facts, slices 4–7 for exclusivity.
-- **Risk.** Shared borrows may overlap, and roots reachable through raw pointers, trusted code or
-  foreign calls get no exclusivity fact. Over Rust the expected gain is small; over C and C++ it is
-  the gain of correct `restrict` everywhere. LLVM's use of scoped alias metadata is uneven, so a fact
-  emitted is not a fact used: the suite must show the effect.
+- **Risk.** Over Rust the expected gain is small. Over C and C++ it is the gain on accesses their
+  analyses cannot disambiguate and their programmers did not annotate. LLVM's use of scoped alias
+  metadata is uneven, so a fact emitted is not a fact used: the suite must show the effect.
 
 ### <a id="lever-allocation"></a>(iv) Allocation planning from linear ownership
 
-- **What.** A heap allocation whose size is bounded and whose release point the ownership rules fix
-  is placed statically, in the stack frame, or in one frame-local region released at once. A uniquely
-  owned value consumed by an operation that produces a value of the same layout reuses its storage
-  in place.
-- **Why Concrete can.** Linear ownership gives the exact release point and second-class references
-  rule out escape, so the analysis is exact where C, C++ and Rust compilers need a conservative
-  escape analysis (C++14 permits eliding `new`; LLVM removes unused allocation pairs and moves some
-  fixed-size ones to the stack). Reuse in place is what Koka and Lean 4 do after a run-time
-  reference-count test; Concrete knows uniqueness statically and needs no test.
-- **Guarantee.** Linear ownership; second-class references; bounded execution for the size bound;
-  per-lineage accounting (C7).
+- **What.** A heap allocation is placed statically, in the stack frame, or in one frame-local region
+  released at once; a uniquely owned value consumed by an operation that produces a value of the
+  same layout reuses its storage in place.
+- **What ownership gives and what it does not.** Linear ownership gives one owner and one visible
+  consuming operation per value; second-class references keep every loan scoped. Neither proves the
+  facts a placement needs. A callee can move or return the owning value itself while every
+  reference stays second-class, so the heap value can escape the frame; the actual release can
+  depend on the path taken; and a bounded number of steps does not bound the bytes an allocation
+  requests. Each candidate therefore needs its own eligibility evidence, checked independently:
+  - *nonescape*: on every path, the owning value is consumed inside the frame or region, never moved
+    out through a return, a store or a call that takes ownership;
+  - *release point*: the release on every path, including failure and cleanup paths, lies within
+    the frame or region lifetime;
+  - *size bound*: a proved bound on the requested bytes, independent of the step count;
+  - *in-place reuse*: no live loan on the consumed value across the write, its last read before the
+    overwrite, partial writes of the new value, and the failure and cleanup paths that may observe
+    either value.
+- **Comparison.** C, C++ and Rust compilers rely on escape analysis. Since C++14 an implementation
+  may omit calls to replaceable global allocation functions made by a `new` expression
+  ([C++ draft, \[expr.new\]](https://www.eel.is/c%2B%2Bdraft/expr.new)); this does not extend to
+  other allocators. LLVM removes some unused allocation pairs. Reuse in place is what Koka and
+  Lean 4 do after a run-time reference-count test; in Concrete uniqueness is a static fact, but the
+  reuse conditions above still need proof.
+- **Guarantee drawn on.** Linear ownership; second-class references; per-lineage accounting (C7).
+- **Refinement contract.** The pass proves that every allowed execution of the target program is
+  related to an allowed execution of the source program with the same observations. Choices are
+  matched through the shared environment and allocator history (C6): the source allocation request
+  and the target placement are related by the same allocator state, so a target success is
+  justified only by a source execution that also succeeds under that state. A promotion that turns a
+  modelled allocation failure into success under some allocator state is therefore refused. Modelled
+  failures (`AllocFailure<T>`) stay observable where the source contract makes them observable.
+  Per-lineage accounting is preserved under the same relation: reported bounds stay sound for the
+  target, and no bytes move into another allocator's lineage.
 - **Owner.** New task [R-0750](../../../ROADMAP.md#r-0750), from slice 12 (allocation) and slice 13
   (`HeapArray`, `map_into`, `drain`). In-place reuse of non-heap destinations stays with R-0730
   (note 01 §4, item 3) and copy elision with R-0731.
-- **Risk.** Allocation is visible by rule 3 and reported by rule 16, and the spec's allocation oracle
-  decides which outcomes are admissible: removing an allocation must be a refinement under an
-  admissible oracle choice, which the decided oracle may or may not allow for a fallible `alloc`. A
-  placement may never move bytes into another allocator's lineage. Stack placement raises the
-  final-binary stack bound, which must account for it. Allocation-dependent observations are not
-  decided before the slice the [foundation question 17](../../decisions.md#foundation-q17) answer
-  names.
+- **Risk.** Allocation is visible by rule 3 and reported by rule 16. If a placement can be justified
+  only by a semantics decision not yet taken (for example, whether the allocator oracle may choose
+  success for a request the target no longer makes), that placement stays gated until the decision
+  exists. [Foundation question 17](../../decisions.md#foundation-q17) concerns qualifying programs
+  that observe allocation-dependent values such as addresses or padding; it neither defers modelled
+  allocator errors nor allows dropping them. Stack placement raises the final-binary stack bound,
+  which must account for it.
 
 ### <a id="lever-superoptimization"></a>(v) Proof-backed aggressive rewrites and superoptimization
 
 - **What.** Rewrites a heuristic compiler would not risk, proposed by a solver, an e-graph or an LLM,
   each accepted only when a kernel-checked validator establishes refinement, exact trap sites and no
   resource regression.
-- **Why Concrete can.** Its semantics is executable Lean with no undefined behaviour, so equivalence
-  is a checkable statement. A superoptimizer for C must reason about undefined behaviour and the
-  `poison` and `undef` values LLVM's own rewrites have mishandled.
-- **Guarantee.** No hidden traps; the executable semantics; explicit effects.
+- **Comparison.** Concrete's semantics is executable Lean with no undefined behaviour, so
+  equivalence is a checkable statement. A superoptimizer for C must reason about undefined behaviour
+  and the `poison` and `undef` values LLVM's own rewrites have mishandled.
+- **Guarantee drawn on.** Rule 18; the executable semantics; explicit authority.
 - **Owner.** [R-0732](../../../ROADMAP.md#r-0732) (validators, `concrete verify-opt`,
   [note 03](03-joint-solver-and-llm-verified-opt.md)), [R-0748](../../../ROADMAP.md#r-0748)
   (certificates), [R-0299](../../../ROADMAP.md#r-0299) (replay) and
@@ -146,36 +216,60 @@ that is trusted. Every one must keep trap sites exact under R-0730's split prove
 ### <a id="lever-partial-evaluation"></a>(vi) Partial evaluation and specialization
 
 - **What.** Calls with arguments known at compile time are evaluated or specialized, and loops with
-  a small proved bound are unrolled, with the compile-time work bounded in advance.
-- **Why Concrete can.** C and C++ compilers inline, propagate constants and specialize functions
-  under heuristic budgets because they do not know whether a call terminates or what it costs. C++
-  `constexpr` and Zig `comptime` do this only where the programmer asks. Concrete's termination
-  evidence and step bounds tell the compiler in advance what a call costs to evaluate, and an empty
-  `with()` set makes purity a fact. These are compiler decisions with no source form, distinct from
-  the owner-gated compile-time evaluation of [R-0716](../../../ROADMAP.md#r-0716) and from checked
-  generic specialization ([R-0510](../../../ROADMAP.md#r-0510)).
-- **Guarantee.** Bounded execution and termination evidence (rule 16, R-0574); step bounds
-  ([R-0733](../../../ROADMAP.md#r-0733), [note 04](04-cost-preserving-and-compositional.md#1-cost-preserving-compilation));
-  explicit effects.
+  a small proved bound are unrolled, with the compile-time work bounded before it runs.
+- **Comparison.** C and C++ compilers inline, propagate constants and specialize functions under
+  heuristic budgets. C++ `constexpr` and Zig `comptime` evaluate where the programmer asks. These
+  are compiler decisions with no source form in Concrete, distinct from the owner-gated compile-time
+  evaluation of [R-0716](../../../ROADMAP.md#r-0716) and from checked generic specialization
+  ([R-0510](../../../ROADMAP.md#r-0510)).
+- **Eligibility at slice 5.** Slice 5 values are integers, `bool` and `Unit`; there are no
+  references (slice 7), no heap (slice 12) and no `with(...)` surface (slice 11), so a call has no
+  effect beyond its result, its termination and its possible explicit abort. A candidate needs:
+  termination evidence for the callee, not a written permission to leave it open; its may-abort and
+  always-aborts facts (R-0600), so that an aborting evaluation leaves
+  the call and its abort in place; and a work bound (below).
+- **Eligibility as the fragment grows.** Each new surface adds evidence the candidate must carry:
+  at slice 7, memory footprint evidence for lent storage (a call that reads or writes caller
+  storage is not a pure function of its arguments); at slice 11, the authority facts, where an
+  empty `with()` set is an empty permission set and the memory, trap, termination and speculation
+  evidence R-0711 requires is still needed; at slice 12, allocation evidence.
+- **Work bound.** [R-0733](../../../ROADMAP.md#r-0733) proves a source-to-IR bound on matched
+  prefixes (`target.steps ≤ c₁ · source.steps + c₀`); it is not the cost of running the evaluator
+  and not a closed bound for a given call. The pass needs either a checked bound for each candidate
+  call (for example a counted loop over constant arguments, whose step count the checker computes)
+  or an evaluator work budget enforced at run time: the fuel-indexed evaluator
+  (R-0614) stops at its fuel limit, and `outOfFuel` leaves the call
+  unspecialized, never refused.
+- **Guarantee drawn on.** Termination evidence (rule 16, R-0574); the
+  may-abort facts; the evaluator's adequacy (C8).
 - **Owner.** New task [R-0751](../../../ROADMAP.md#r-0751), from slice 5 (functions and calls).
 - **Risk.** Inputs known at compile time are uncommon in real workloads beyond tables and
-  configuration. A call that would trap must keep its trap at run time and at its site, never become
-  a compile-time error, since that would change which programs are accepted. Code growth is bounded
-  by the per-function resource rule. Folding across module boundaries reads bodies, so it follows the
-  body-dependent invalidation of [note 05](05-semantic-query-db-and-audit-diff.md).
+  configuration. A call that would abort must keep its abort at run time and at its site, never
+  become a compile-time error, since that would change which programs are accepted. Code growth is
+  bounded by the per-function resource rule. Folding across module boundaries reads bodies, so it
+  follows the body-dependent invalidation of [note 05](05-semantic-query-db-and-audit-diff.md).
 
 ## <a id="no-win"></a>3. Where we expect no win, and what Concrete pays
 
-- **C has no checks to remove.** H1's source of gain does not exist against C. H2 expects parity,
-  not a win.
-- **LLVM does most of the backend work.** On the LLVM backend, instruction selection, register
-  allocation and scheduling are LLVM's in every language compared. Concrete's gain comes only from
-  the IR it hands LLVM and the facts attached to it.
-- **Input-dependent checks remain.** A check that depends on input is an explicit branch in Concrete
-  source, at the same cost as Rust's check, unless versioning hoists it ([lever ii](#lever-vectorization)).
+- **Unhardened C has no bounds or overflow checks to remove.** In the configurations H2 measures
+  (`clang -O2`/`-O3` without sanitizers or hardening), C and C++ emit no bounds or overflow checks
+  for the operations under test, so H1's source of gain does not exist against them. The hardened
+  configurations add checks; C++ library hardening checks library preconditions such as container
+  indexing, a different set from C's sanitizer checks. Results against hardened configurations are
+  reported separately and are not H2 evidence.
+- **LLVM does most of the backend work where LLVM is the backend.** For C, C++ and Rust built with
+  clang and rustc, and for Zig built with its LLVM backend selected explicitly (Zig also has
+  self-hosted backends), instruction selection, register allocation and scheduling are LLVM's.
+  Concrete's LLVM-backend gain then comes only from the IR it hands LLVM and the facts attached to
+  it. Every result records the backend actually used ([§4](#methodology)).
+- **Input-dependent checks without evidence remain.** A check that depends on input and that no
+  range or contract evidence discharges is an explicit branch in Concrete source. Its cost relative
+  to a Rust check and panic path is an empirical question: the branch's handling is the
+  programmer's code, not a panic, and it can be hoisted by versioning ([lever ii](#lever-vectorization))
+  or removed by an optimization that proves it redundant.
 - **Checked arithmetic.** Where evidence cannot be found, the programmer writes `checked_*` with a
   handled failure, or the `wrapping_*` form. Rust's release profile wraps without a check, so this
-  code can be slower than release Rust and equal to Rust with overflow checks on.
+  code can be slower than release Rust.
 - **No undefined behaviour to exploit.** C compilers use signed-overflow undefined behaviour to widen
   loop induction variables and to reason about loop trip counts. Concrete must prove the same ranges
   as facts (R-0711, R-0730) or lose those optimizations.
@@ -183,12 +277,12 @@ that is trusted. Every one must keep trap sites exact under R-0730's split prove
   its padding.
 - **Second-class references** forbid returning a reference, so some programs copy or pass indices
   where Rust would return a borrow.
-- **LCB** is a verified backend with fewer optimizations. It is expected to trail LLVM for a long
-  time; verified compilers such as CompCert have historically trailed optimizing compilers. That gap
-  is the cost of the native proof and is recorded, not hidden.
+- **LCB has fewer optimizations than LLVM.** It is expected to trail the LLVM backend for a long
+  time. Why any measured gap exists is an empirical question for the suite to report on, not
+  something this note attributes in advance.
 
-Gains that are real but small: no unwinding tables or landing pads (traps do not unwind,
-R-0616/R-0581), and `nounwind` everywhere it is proved.
+Gains that are probably real but small: no unwinding tables or landing pads (traps do not unwind,
+R-0616/R-0581), and `nounwind` where it is proved.
 
 ## <a id="methodology"></a>4. Methodology
 
@@ -206,26 +300,55 @@ computing the same result by the same algorithm, in two variants:
 1. Compare idiomatic against idiomatic and optimized against optimized, never a tuned Concrete
    program against a naive one.
 2. Publish every source, build command, input and raw measurement.
-3. Before timing, every program's output is compared with the others; a program whose output differs
-   is excluded and the difference is recorded.
-4. Fix tolerances, run counts and the benchmark list for a measurement before running it, and change
-   them only in a recorded revision.
-5. Benchmarks are chosen for coverage of workload classes, not for Concrete's results; a benchmark is
+3. Every timed artifact satisfies the equivalence contract below; an artifact that does not is
+   excluded and the difference is recorded.
+4. Benchmarks are chosen for coverage of workload classes, not for Concrete's results; a benchmark is
    never dropped because Concrete loses it.
+
+**<a id="equivalence"></a>Equivalence contract.** For each benchmark the suite defines its full
+observable result: exit classification (normal exit, Concrete trap with its line, startup refusal,
+or the competitor's equivalent), exit status, the bytes written to stdout and stderr, and, once
+programs have effects, the external state they leave (files written) and their modelled failures,
+including allocation failures once allocation workloads enter. The check runs on the exact binary
+that is timed, on every timed run, against a reference result derived from Concrete's Lean
+evaluator for the same program and inputs. Two further checks guard what a narrow result can hide:
+
+- *Reference-derived control for early kernels.* Before slice 11 a Concrete program reports only an
+  exit code. Each such kernel computes its exit code as a checksum of its full result, and the suite
+  includes, for each kernel, a planted wrong-work variant (for example one iteration short) whose
+  reference checksum differs from the kernel's; the gate requires that the control is detected.
+- *Retained work.* For each timed binary the suite verifies that the measured work is still
+  performed: the measured loop is present in the emitted code, and retired instructions (where the
+  platform exposes them) scale with the kernel's size parameter across at least two sizes. A
+  binary that folded or partially folded the work is reported apart from the timed results.
 
 **Toolchains and flags.** Pin every toolchain through the repository's nix flake and record exact
 versions. Measure:
 
-- C and C++: `clang -O2` and `clang -O3`, and a hardened mode (`-ftrapv` or
-  `-fsanitize=undefined -fsanitize-trap=all` for C, libc++ hardening for C++);
+- C and C++: `clang -O2` and `clang -O3` (unhardened), and separately reported hardened modes
+  (`-ftrapv` or `-fsanitize=undefined -fsanitize-trap=all` for C, libc++ hardening for C++);
 - Rust: `--release` (overflow checks off, the default) and release with `overflow-checks = true`;
   `codegen-units = 1` recorded as a variant;
-- Zig: `ReleaseFast` and `ReleaseSafe`;
-- Concrete: both backends, LLVM and LCB.
+- Zig: `ReleaseFast` and `ReleaseSafe` with the LLVM backend selected explicitly (`-fllvm`) for
+  every comparison attributed to a shared backend; any self-hosted-backend result is labelled as
+  such and kept out of those comparisons;
+- Concrete: both backends, each with its assurance stated (below).
 
 Prefer a clang whose LLVM version matches Concrete's LLVM backend, so front-end effects are not
-confused with LLVM version effects; record each compiler's LLVM version where it embeds one. Use the
-same target CPU setting for every language, with a baseline target and a `native` variant.
+confused with LLVM version effects; record each compiler's backend and LLVM version. Use the same
+target CPU setting for every language, with a baseline target and a `native` variant.
+
+**Assurance of each measured Concrete route.** A result names the route that produced the timed
+binary and its assurance at that commit:
+
+- *LLVM backend*: BIR → LLVM, unverified (R-0503), with its LLVM,
+  linker and runtime premises.
+- *LCB, before LP0*: the unverified LCB build of slice 0 onward
+  (R-0578), labelled unverified.
+- *LCB, after LP0*: the BIR → LCB → native proof for the slice 0–5 subset under its named premises
+  (R-0572), for programs inside that subset only.
+- *Final image*: validation of the linked image is a separate obligation
+  (R-0505); no result claims it before R-0505 delivers it.
 
 **Machines.** The machine classes CI uses: x86-64 Linux (concrete-ci-2) for the LLVM comparisons, and
 the GitHub-hosted AArch64 macOS runner where LCB runs. Shared runners are noisy, so CPU-bound runs
@@ -235,11 +358,20 @@ such.
 **Measurement.** Warm-up runs, then repeated runs interleaved across languages so drift affects all
 of them equally. Report the median and a 95% confidence interval for the time ratio against each
 competitor (geometric mean across a benchmark set), binary size, and, where the platform exposes
-it, retired instructions, which are less noisy than time. An unstable result is retried and, if it
-stays unstable, recorded as incomplete, as [R-0550](../../../ROADMAP.md#r-0550) does.
+it, retired instructions, which are less noisy than time.
 
-**Recording.** Every result is recorded against the exact Concrete commit SHA, backend, target,
-machine class, toolchain versions and flags, like R-0550. Passed, failed, skipped and incomplete
+**<a id="preregistration"></a>Preregistration.** Before the first measurement of a hypothesis, a
+recorded revision of the suite fixes: τ₁, τ₂ and L; the benchmark list and, for H3, each lever's
+named workloads; run and warm-up counts; the confidence-interval method (for example a percentile
+bootstrap over paired interleaved runs); the stability criterion; and the retry rule. The retry rule
+allows at most one retry of an unstable result, with the same run counts; a result still unstable
+is recorded as incomplete, as [R-0550](../../../ROADMAP.md#r-0550) does, and the better of two runs
+is never selected. Any later change to these values is a new recorded revision, and results under
+different revisions are not pooled.
+
+**Recording.** Every result is recorded against the exact Concrete commit SHA, Concrete route and
+its assurance, the backend each competitor actually used, target, machine class, toolchain versions,
+flags and suite revision, like R-0550. Passed, failed, skipped, cancelled and incomplete
 measurements stay distinct.
 
 **Ablation.** Each lever has a switch. A speedup is attributed to a lever only when the same SHA,
@@ -251,42 +383,50 @@ The set grows with what the language can express ([slice table](../../../ROADMAP
 
 | Slices | What can be measured | Notes |
 |---|---|---|
-| 0–2 | Harness, recording, binary size and process start-up for a trivial program; tiny arithmetic kernels | No loops: a kernel's work is a constant and every compiler folds it. These slices validate the harness and give size and start-up comparisons only. |
-| 3–5 | Branching kernels (slice 3), loop kernels (slice 4), call-heavy and recursive kernels (slice 5) | The first speed comparisons. See the input caveat below. |
+| 0–3 | Harness, recording, binary size and process start-up for a trivial program | No loops: a kernel's work is a constant that every compiler can fold. These slices validate the harness and the equivalence contract and give size and start-up comparisons only. |
+| 4–5 | Loop kernels (slice 4), call-heavy and recursive kernels (slice 5) | The first speed comparisons, under the input caveat below. |
 | 6–7 | Struct kernels, arrays and indexing, the first H1 kernels against indexed safe Rust, the first layout kernels if R-0731 is approved | |
 | 11 | Programs that read input: `grep`-like scanning and parsing over files and arguments | The first comparisons free of the input caveat; R-0623's target against C is set from this point. |
-| 12–15 | Allocation, `HeapArray`, `Vec`, maps: hashing, parsers, graph kernels, allocation-heavy workloads for [lever iv](#lever-allocation) | |
+| 12–15 | Allocation, `HeapArray`, `Vec`, maps: hashing, parsers, graph kernels, allocation-heavy workloads for [lever iv](#lever-allocation) | Allocation failures enter the equivalence contract. |
 | 18+ | Floating-point kernels: matrix multiplication, compression, inference kernels | |
 
 **Input caveat (finding).** Before slice 11 a Concrete program reads no input: `main` returns an
 exit code and every value is fixed at compile time. A kernel over constant inputs measures how much
 each compiler folds as much as how fast its code runs, and C, Rust and Zig programs cannot be made
 symmetric by hiding their inputs (for example behind `volatile`) because Concrete has no such form.
-Until slice 11 the suite therefore (a) uses the same constants in every language, (b) sizes kernels
-so that full unrolling and closed-form evaluation do not apply, (c) checks in each emitted binary
-that the measured loop survives, and (d) reports a kernel any compiler folded separately from the
-timed results.
+Until slice 11 the suite therefore uses the same constants in every language, sizes kernels so that
+full unrolling and closed-form evaluation do not apply, and relies on the retained-work and
+reference-control checks of the [equivalence contract](#equivalence).
 
 ## <a id="falsification"></a>5. What would falsify each hypothesis
 
 - **H1** is falsified on its kernel set if the confidence interval of the Concrete/safe-Rust time
-  ratio lies entirely above 1 plus the fixed tolerance, on kernels where Concrete's emitted code is
-  verified to contain no check that Rust's contains. If Concrete still carries a check there, the
-  result is a missed-fact finding against R-0711 or R-0730, not a test of H1.
-- **H2** is falsified if the ratio against `clang -O2` lies entirely outside the tolerance band on the
-  general set. Each such gap is attributed either to a language cost of [§3](#no-win) or to a code
-  generation defect, which is filed.
-- **H3** is falsified for a lever if its ablation shows no gain beyond noise on the benchmark named
-  in its task, or if the gain does not exceed what the same lever's preconditions cost elsewhere in
-  the set. A win against an idiomatic program that the optimized competitor matches supports the
+  ratio lies entirely above 1 + τ₁. Only kernels where Concrete's emitted code is verified to
+  contain none of the checks Rust's contains count. If Concrete's emitted code still carries such a
+  check, the kernel is a missed-fact finding against R-0711 or R-0730, not a test of H1.
+- **H2** is tested separately against C and against C++, on the unhardened configurations. For each
+  language it is falsified if the interval lies entirely above 1 + τ₂ (Concrete slower) or entirely
+  below 1 − τ₂ (Concrete faster on general code, which also counts against H3b). Each such result
+  is attributed either to a language cost of [§3](#no-win), to a lever, or to a code generation
+  defect, which is filed.
+- **H3a** is falsified for a lever if, on its named workloads, the upper end of the interval for
+  the speedup over the idiomatic competitor lies below L, or if its ablation shows no gain beyond
+  the interval, or if the gain does not exceed what the lever's preconditions cost elsewhere in the
+  set. A win against an idiomatic program that the optimized competitor matches supports the
   weaker claim of [§1](#hypotheses), not a speed advantage over that language.
+- **H3b** is falsified if a benchmark outside every lever's named workloads shows a large speedup
+  (lower end of the interval at or above L), or if a large speedup survives with every lever
+  switched off. Either result is recorded and attributed before any lever is credited with it.
 
 ## <a id="priorities"></a>6. How results feed optimizer priorities
 
 Per lever, the suite reports the measured gap, the ablation gain, and how many benchmarks it moves.
 Those numbers rank the levers in a report to the owner; they recommend, and the roadmap order changes
 only through the usual decision rules. A benchmark regression on a commit is a finding filed against
-the task that owns the affected stage. A hypothesis that is falsified is recorded as such in this
-note, with the measurement it rests on. The data that sets R-0623's target against C is the
-suite's C comparison from slice 11, and [R-0740](../../../ROADMAP.md#r-0740)'s scorecard shows the
-latest results.
+the task that owns the affected stage; the transform and its proof gates stay with that task. A
+hypothesis that is falsified is recorded as such in this note, with the measurement it rests on. The
+data that sets R-0623's target against C is the suite's C comparison from slice 11. R-0749 owns the
+cross-language benchmark definitions and results;
+[R-0424](../../../ROADMAP.md#r-0424) owns flagship and corpus tracking, and
+[R-0740](../../../ROADMAP.md#r-0740)'s scorecard shows R-0749's latest recorded results rather than
+measuring them again.
