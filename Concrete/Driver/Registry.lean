@@ -429,6 +429,43 @@ private theorem bind_assoc' {ε α β γ : Type _} (x : Except ε α) (f : α �
     (g : β → Except ε γ) : (x.bind f).bind g = x.bind fun a => (f a).bind g := by
   cases x <;> rfl
 
+/-- The carriers a checked run hands from stage to stage after admission, each the output of
+its registered stage. -/
+structure Carriers (slice : Slice) (profile : Profile) where
+  mir : MIR (sliceLoweringLanguage slice) profile
+  memory : Memory (sliceLoweringLanguage slice) profile
+  ssa : SSA (sliceLoweringLanguage slice) profile
+  bir : BIR (sliceLoweringLanguage slice) profile
+  output : BackendOutput profile
+
+/-- `afterAdmission`, keeping each stage's output. -/
+def afterAdmissionCarriers {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (admitted : Admitted (sliceLanguage slice)) : Except Failure (Carriers slice profile) := do
+  let r := registry passes
+  let lowered ← (r.lowerCore.run admitted).mapError .stage
+  let mir ← (r.mirPasses.run lowered).mapError .pass
+  let memory ← (r.lowerMemory.run mir).mapError .stage
+  let memory' ← (r.memoryPasses.run memory).mapError .pass
+  let ssa ← (r.buildSSA.run memory').mapError .stage
+  let ssa' ← (r.ssaPasses.run ssa).mapError .pass
+  let bir ← (r.buildBIR.run ssa').mapError .stage
+  let bir' ← (r.birPasses.run bir).mapError .pass
+  let output ← (r.emit.run bir').mapError .stage
+  return ⟨lowered, memory, ssa, bir, output⟩
+
+private theorem bind_map' {ε α β γ : Type _} (x : Except ε α) (f : α → Except ε β)
+    (g : β → γ) : (x.bind f).map g = x.bind fun a => (f a).map g := by
+  cases x <;> rfl
+
+/-- The carriers' final output is the run's output. -/
+theorem afterAdmissionCarriers_output {slice : Slice} {profile : Profile}
+    (passes : Passes slice profile) (admitted : Admitted (sliceLanguage slice)) :
+    (afterAdmissionCarriers passes admitted).map Carriers.output = afterAdmission passes admitted := by
+  simp only [afterAdmissionCarriers, afterAdmission, bind_eq, bind_map']
+  congr; funext; congr; funext; congr; funext; congr; funext; congr; funext; congr; funext
+  congr; funext; congr; funext
+  cases (registry passes).emit.run _ <;> rfl
+
 /-- The checked route is its front end followed by the rest of the chain. -/
 theorem run_checked {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (input : Source) :

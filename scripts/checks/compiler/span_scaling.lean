@@ -105,6 +105,37 @@ private def originSpan (project : Project) (origin : ConcreteSpec.StageInterface
   let projected ← projectSpanAt project origin.file origin.startOffset origin.endOffset
   if projected.line = origin.line ∧ projected.col = origin.col then some projected else none
 
+/-- The BIR carrier of the checked run of `concrete build`'s pipeline on `input`: the run's
+own stage output (`Driver.afterAdmissionCarriers`, whose final output is the run's,
+`Driver.afterAdmissionCarriers_output`). BIR keeps its project. -/
+private def registeredBIR (input : Concrete.Stages.Input) :
+    Except Concrete.Refusal
+      (Concrete.Interfaces.BIR (Concrete.Interfaces.sliceLoweringLanguage
+        ConcreteSpec.StageInterface.slice0) lcbProfile) :=
+  (((Concrete.Driver.front (Concrete.Driver.production lcbProfile) input.stageSource).bind
+    (Concrete.Driver.afterAdmissionCarriers (Concrete.Driver.production lcbProfile))).map
+      (·.bir)).mapError (Concrete.Driver.Failure.toRefusal .lcb)
+
+/-- The project-substitution control at the registered carrier: the BIR the run produces
+binds its operator origin to the source's bytes through its own project, and rebuilding it
+with `replacement`'s project and the original payload loses that binding. -/
+private def checkCarrierProject (input : Concrete.Stages.Input) (replacement : Project)
+    (op : ConcreteSpec.StageInterface.FileSpan) : IO Unit := do
+  let .ok bir := registeredBIR input
+    | throw (IO.userError "the checked run refused the source")
+  unless bir.origins.any (·.lexical == op) do
+    throw (IO.userError "the BIR carrier lost the operator origin")
+  let some span := originSpan bir.project op
+    | throw (IO.userError "the BIR carrier's project does not issue the operator span")
+  unless (bindSource bir.project input.project span).isSome &&
+      (bindSource bir.project replacement span).isNone do
+    throw (IO.userError "the BIR carrier's project is not the source project")
+  let swapped : Concrete.Interfaces.BIR _ lcbProfile := { bir with project := replacement }
+  let some reissued := originSpan swapped.project op
+    | throw (IO.userError "the edited project does not issue the operator range")
+  unless (bindSource swapped.project input.project reissued).isNone do
+    throw (IO.userError "a carrier rebuilt under an edited project still binds to the source")
+
 private def checkCompilerFiles : IO Unit := do
   let source := SourceText.ofBytes "fn main() -> u8 { return 20 + 22; }".toUTF8.data.toList
   let project ← loadFiles 2 source
@@ -141,6 +172,7 @@ private def checkCompilerFiles : IO Unit := do
       throw (IO.userError "edited fixture did not reproduce raw-range rebinding")
     unless (bindSource project editedProject projected).isNone do
       throw (IO.userError "compiled operator span rebound to changed bytes at the same path")
+    checkCarrierProject input editedProject op
     let expected ← pathFor index
     unless decide (bound.path = expected) do
       throw (IO.userError "operator site did not resolve to its issuing file and coordinates")
@@ -166,6 +198,7 @@ private def checkSingleFile : IO Unit := do
   unless (bindSource input.project input.project span).isSome &&
       (bindSource input.project replacement.project span).isNone do
     throw (IO.userError "single-file compile lost the issuing source bytes")
+  checkCarrierProject input replacement.project entry.origin.lexical
 
 private def checkSpan {project : Project} (id : FileId) (offset : Nat)
     (result : Option (ScopedSpan project)) : IO (ScopedSpan project) := do
