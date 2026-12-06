@@ -570,10 +570,10 @@ def runtimeReceipt : String :=
   "\n".intercalate (runtimePremises.map Premise.line) ++ "\n"
 
 def imageObligation : String :=
-  "image claim open [LP0 / R-0505]: no theorem or catalog premise relates the output concrete build writes to its native image (the LCB step is the open statement Concrete.Premises.Slice0LCBImageGap; the LLVM route has no composed source theorem, and its native premises, including P_llvm_module_wf and P_llvm_module_semantics that P_print does not supply, are stated at the registered output by Concrete.Premises.RegistryLLVMPremises), and no production native reference is registered"
+  "image claim open [LP0 / R-0505]: no theorem or catalog premise relates the files concrete build writes to its native image (on LCB the assembly EmitLCB.assemble produces from the registered output's body and the output's runtime-input bytes, whose step is the open statement Concrete.Premises.Slice0LCBImageGap; the LLVM route has no composed source theorem, and its native premises, including P_llvm_module_wf and P_llvm_module_semantics that P_print does not supply, are stated at the registered output by Concrete.Premises.RegistryLLVMPremises), and no production native reference is registered"
 
 def buildRoute : String :=
-  s!"build route: concrete build runs Concrete.Driver.build (as Concrete.Driver.sourcePhase then Concrete.Driver.finish, Concrete.Driver.build_eq_phases), the checked route of Concrete.Driver.production (equal to Concrete.Slice0EndToEnd.passes by Concrete.Driver.production_eq) at Concrete.Driver.productionProfile, and writes the bytes of its output; on LCB that output is the one slice0_source_to_lcb covers (Concrete.Driver.finish_lcb_ran, Concrete.Driver.run_refines); slice0_source_to_lcb does not cover the LLVM output: {llvmCoverage}"
+  s!"build route: concrete build runs Concrete.Driver.build (as Concrete.Driver.sourcePhase then Concrete.Driver.finish, Concrete.Driver.build_eq_phases), the checked route of Concrete.Driver.production (equal to Concrete.Slice0EndToEnd.passes by Concrete.Driver.production_eq) at Concrete.Driver.productionProfile, and writes files determined by its output; {lcbCoverage}; on LLVM profiles it writes the two modules' bytes (LLVMInput.bytesAt), and slice0_source_to_lcb does not cover the LLVM output: {llvmCoverage}"
 
  /-- Shared output for the runtime facts command and the build-time golden. -/
 def trustedBaseLines : List String :=

@@ -99,8 +99,9 @@ private def quoted (delim : Char) (multi : Bool) :
       throw ⟨pos, next⟩
     else quoted delim multi fuel next cs (c :: acc)
 
--- A quoted token starts at its delimiter. Its contents carry their own failure
--- span, which matters only where the grammar accepts a quoted key or value.
+-- A quoted token spans its delimiters and contents. One whose contents fail spans only its
+-- opening delimiter, and carries the contents' own failure span, which matters only where the
+-- grammar accepts a quoted key or value.
 private def lex : Nat → Nat → List Char → List Token → List Token
   | _, _, [], acc => acc.reverse
   | 0, pos, cs, acc => (⟨.invalid, charSpan pos cs⟩ :: acc).reverse
@@ -121,7 +122,7 @@ private def lex : Nat → Nat → List Char → List Token → List Token
         else if multi && body.take 2 == ['\r', '\n'] then (start + 2, body.drop 2) else (start, body)
       match quoted c multi (fuel + 1) start body [] with
       | .error span => (⟨.quoted multi (.error span), ⟨pos, next⟩⟩ :: acc).reverse
-      | .ok (str, stop, rest) => lex fuel stop rest (⟨.quoted multi (.ok str), ⟨pos, next⟩⟩ :: acc)
+      | .ok (str, stop, rest) => lex fuel stop rest (⟨.quoted multi (.ok str), ⟨pos, stop⟩⟩ :: acc)
     else if punctuation c then lex fuel next cs (⟨.mark c, ⟨pos, next⟩⟩ :: acc)
     else if c.isWhitespace then (⟨.invalid, ⟨pos, next⟩⟩ :: acc).reverse
     else
@@ -145,7 +146,7 @@ private def bareKeyChar (c : Char) : Bool :=
 -- an invalid scalar in skipped comment text cannot open another segment.
 private def pathLimitError (tok : Token) : Error :=
   match tok.kind with
-  | .quoted .. => .depth tok.span
+  | .quoted .. => .depth ⟨tok.span.start, tok.span.start + 1⟩
   | .bare text =>
     let first := text.front
     let span := ⟨tok.span.start, tok.span.start + first.utf8Size⟩
@@ -196,29 +197,70 @@ private def consumeMark (eof : ByteSpan) (mark : Char) (tokens : List Token) :
     if c == mark then .ok ⟨rest, by simp⟩ else .error (.malformed (look eof tokens))
   | _ => .error (.malformed (look eof tokens))
 
-private def decimalInteger (text : String) : Bool :=
-  let digits := match text.toList with
-    | '+' :: rest | '-' :: rest => rest
-    | rest => rest
-  match digits with
-  | [] => false
-  | '0' :: rest => rest.isEmpty
-  | _ => digits.all (fun c => '0' ≤ c && c ≤ '9')
+/-- The value of a TOML 1.0.0 integer (https://toml.io/en/v1.0.0#integer), or none if `text` is
+not one. This is the manifest's only integer parser: the recognizer accepts a bare value as an
+integer exactly when it returns a value, and the schema sees only that value (`Value.integer`).
+Decimal: an optional `+` or `-`, then `0` alone or a nonzero digit followed by digits, with each
+underscore between two digits (`64_000_000`); `+0` and `-0` are zero. Hexadecimal `0x`, octal `0o`
+and binary `0b`: the lowercase prefix, then at least one digit of the radix (hexadecimal digits in
+either case), with each underscore between two digits, and no sign. Leading zeros, doubled,
+leading or trailing underscores, an uppercase prefix and any other character are not integers.
+The value is not bounded here: TOML 1.0.0 requires refusing an integer that cannot be
+represented losslessly, and an `Int` represents every one, so the bound is each key's range
+(`ssaWorkTicks?`). -/
+def integer? (text : String) : Option Int :=
+  match text.toList with
+  | '0' :: 'x' :: digits => (grouped 16 digits).map Int.ofNat
+  | '0' :: 'o' :: digits => (grouped 8 digits).map Int.ofNat
+  | '0' :: 'b' :: digits => (grouped 2 digits).map Int.ofNat
+  | '+' :: digits => (decimal digits).map Int.ofNat
+  | '-' :: digits => (decimal digits).map fun n => -(n : Int)
+  | digits => (decimal digits).map Int.ofNat
+where
+  digit (radix : Nat) (c : Char) : Option Nat :=
+    (hex c).filter (· < radix)
+  /-- One digit, then digits each optionally preceded by one underscore. -/
+  grouped (radix : Nat) : List Char → Option Nat
+    | [] => none
+    | c :: cs => (digit radix c).bind fun v => more radix v cs
+  more (radix acc : Nat) : List Char → Option Nat
+    | [] => some acc
+    | '_' :: c :: cs | c :: cs => (digit radix c).bind fun v => more radix (radix * acc + v) cs
+  decimal : List Char → Option Nat
+    | ['0'] => some 0
+    | '0' :: _ => none
+    | digits => grouped 10 digits
+
+/-- The classified value of an assignment, as far as the typed schema inspects it: an integer's
+value (`integer?`), a string's decoded contents (escapes applied, delimiters removed) whatever its
+TOML quoting, and otherwise only the value's type. -/
+inductive Value where
+  | integer (value : Int)
+  | boolean
+  | string (contents : String)
+  | array
+  | inlineTable
+  deriving DecidableEq, Repr
 
 -- A container has consumed its opener before it asks for a child. At the
 -- same token count a container may enter value, which has the lower phase.
+-- It returns the value's classification, so each scalar is validated once, here.
 private def value (eof : ByteSpan) (budget : Nat) (tokens : List Token) :
-    Except Error (Remainder tokens.length) := do
+    Except Error (Value × Remainder tokens.length) := do
   match ht : tokens with
-  | ⟨.quoted _ contents, _⟩ :: rest => contents.mapError Error.malformed *> pure ⟨rest, by simp [ht]⟩
+  | ⟨.quoted _ contents, _⟩ :: rest =>
+    let contents ← contents.mapError Error.malformed
+    return (.string contents, ⟨rest, by simp [ht]⟩)
   | ⟨.bare atom, span⟩ :: rest =>
-    if atom == "true" || atom == "false" || decimalInteger atom then return ⟨rest, by simp [ht]⟩
-    else throw (.malformed span)
+    if atom == "true" || atom == "false" then return (.boolean, ⟨rest, by simp [ht]⟩)
+    match integer? atom with
+    | some n => return (.integer n, ⟨rest, by simp [ht]⟩)
+    | none => throw (.malformed span)
   | ⟨.mark '[', span⟩ :: rest =>
     let ⟨items, shorter⟩ := skipLines rest
-    array span budget items (by simp_all <;> omega)
+    return (.array, ← array span budget items (by simp_all <;> omega))
   | ⟨.mark '{', span⟩ :: rest =>
-    inlineTable span budget [] rest (by simp [ht])
+    return (.inlineTable, ← inlineTable span budget [] rest (by simp [ht]))
   | _ => throw (.malformed (look eof tokens))
 termination_by (tokens.length, 0)
 decreasing_by all_goals (try simp_all +arith) <;> omega
@@ -230,7 +272,7 @@ where
     | 0, _ => throw (.depth opener)
     | _ + 1, ⟨.mark ']', _⟩ :: rest => return ⟨rest, by simp_all <;> omega⟩
     | remaining + 1, ts =>
-      let ⟨tail, parsed⟩ ← value eof remaining ts
+      let (_, ⟨tail, parsed⟩) ← value eof remaining ts
       let ⟨afterLines, skipped⟩ := skipLines tail
       match h : afterLines with
       | ⟨.mark ']', _⟩ :: rest => return ⟨rest, by simp_all <;> omega⟩
@@ -250,7 +292,7 @@ where
       let ⟨rest, consumed⟩ ← consumeMark eof '=' tail
       if keys.any (fun p => p.isPrefixOf segments || segments.isPrefixOf p) then
         throw (.malformed (look eof ts))
-      let ⟨afterValue, parsed⟩ ← value eof (remaining - segments.length) rest
+      let (_, ⟨afterValue, parsed⟩) ← value eof (remaining - segments.length) rest
       match h : afterValue with
       | ⟨.mark '}', _⟩ :: rest => return ⟨rest, by simp_all <;> omega⟩
       | ⟨.mark ',', _⟩ :: rest =>
@@ -271,19 +313,10 @@ private def dottedPrefixes (header : List String) : List String → List (List S
     let tablePath := header ++ [segment]
     tablePath :: dottedPrefixes tablePath (next :: rest)
 
-/-- The classified value of an assignment, as far as the typed schema inspects it. Integers keep
-their decimal text, which the recognizer has already checked (`decimalInteger`), and strings their
-decoded contents (escapes applied, delimiters removed), whatever their TOML quoting. -/
-inductive Value where
-  | integer (text : String)
-  | boolean
-  | string (contents : String)
-  | array
-  | inlineTable
-  deriving DecidableEq, Repr
-
 /-- One assignment: its full key path (the active table header, then the dotted key), the span
-of its first key segment and the span of its value's first token. -/
+of its first key segment, its classified value and the span of the whole value, from its first
+token through its last (a string with its delimiters, an array or inline table through its
+closing bracket). -/
 structure Entry where
   path : List String
   key : ByteSpan
@@ -298,14 +331,11 @@ structure Document where
   entries : List Entry
   deriving DecidableEq, Repr
 
--- `document` classifies a value only after `value` has accepted it, so a quoted token here has
--- decoded contents; `value` refuses a quoted token whose contents fail at their own span.
-private def classify (tokens : List Token) : Value :=
-  match tokens with
-  | ⟨.bare atom, _⟩ :: _ => if atom == "true" || atom == "false" then .boolean else .integer atom
-  | ⟨.quoted _ (.ok contents), _⟩ :: _ => .string contents
-  | ⟨.mark '[', _⟩ :: _ => .array
-  | _ => .inlineTable
+-- The span of a value from its first token through its last: `rest` is what remains of `tokens`
+-- after the value, which consumes at least one token.
+private def valueSpan (eof : ByteSpan) (tokens rest : List Token) : ByteSpan :=
+  let first := look eof tokens
+  ⟨first.start, (((tokens.take (tokens.length - rest.length)).getLast?).map (·.span.stop)).getD first.stop⟩
 
 private def document (eof : ByteSpan) (limit : Nat) (header : List String) (defs : Definitions)
     (doc : Document) (tokens : List Token) : Except Error Document :=
@@ -330,13 +360,13 @@ private def document (eof : ByteSpan) (limit : Nat) (header : List String) (defs
           full.isPrefixOf table ||
             (header != table && header.isPrefixOf table && table.isPrefixOf full)) then
       throw (.redefined full (look eof tokens))
-    let ⟨tail, _parsed⟩ ← value eof (limit - full.length) rest
+    let (classified, ⟨tail, _parsed⟩) ← value eof (limit - full.length) rest
     unless tail.isEmpty || (tail.head?.map Token.kind matches some (.mark '\n')) do
       throw (.malformed (look eof tail))
     document eof limit header
       { defs with keys := full :: defs.keys
                   dottedTables := dottedPrefixes header segments ++ defs.dottedTables }
-      { doc with entries := ⟨full, look eof tokens, classify rest, look eof rest⟩ :: doc.entries } tail
+      { doc with entries := ⟨full, look eof tokens, classified, valueSpan eof rest tail⟩ :: doc.entries } tail
 
 termination_by tokens.length
 decreasing_by all_goals (try simp_all +arith) <;> omega
@@ -378,7 +408,12 @@ instance (text : String) : Decidable (DepthAccepted text) :=
   inferInstanceAs (Decidable (_ = true))
 
 /-- The bounded recognizer must accept the supported manifest syntax.
-R-0589 and docs/decisions.md#decided-project-concrete-toml track full TOML and schema decoding. -/
+R-0589 and docs/decisions.md#decided-project-concrete-toml track full TOML and schema decoding.
+Revision 2 accepts every TOML 1.0.0 integer form (`integer?`): revision 1 accepted only signed
+decimal digits without underscores. A bare value that is neither a boolean nor such an integer,
+for instance `1__0`, `_1`, `1_`, `01` or `1x`, is not a TOML value, so this rule refuses it
+(`MANIFEST-SYNTAX`) before the schema reads any key; the schema's value rules
+(`MANIFEST-VALUE`) judge only well-formed values. -/
 def SyntaxAccepted (text : String) : Prop :=
   (match validate depthLimit text with | .ok () => true | .error _ => false) = true
 
@@ -388,7 +423,7 @@ instance (text : String) : Decidable (SyntaxAccepted text) :=
 def sizeRule : Core.RuleId := ⟨``SizeAccepted, 1⟩
 def encodingRule : Core.RuleId := ⟨``EncodingAccepted, 1⟩
 def depthRule : Core.RuleId := ⟨``DepthAccepted, 2⟩
-def syntaxRule : Core.RuleId := ⟨``SyntaxAccepted, 1⟩
+def syntaxRule : Core.RuleId := ⟨``SyntaxAccepted, 2⟩
 
 /-! ## The slice 0 schema
 
@@ -397,10 +432,28 @@ The typed content a slice 0 manifest may carry, decided 2026-12-06
 `language-rules-version`, a string holding the canonical `MAJOR.MINOR` text of a version
 (`LanguageRulesVersion.ofCanonical?`), and the optional table `[budgets]` with its optional key
 `ssa-work-ticks`, the SSA checker's work limit in ticks
-(docs/decisions.md#decided-2026-12-06-ssa-work-ticks). There is no global schema version. Every
-other table or key is unknown, including `[policy]`, `[assumptions]` and `[package]`, whose wire
-schemas land with their own revisions. The pin's presence and support are the language selection's
-(`LanguagePinAccepted`), not the schema's. -/
+(docs/decisions.md#decided-2026-12-06-ssa-work-ticks).
+
+* **The pin selects one exact rule set.** The compiler declares the language-rules versions it
+  supports (`supportedLanguage`) and the pin names exactly one of them; it is not a minimum, and no
+  other version is substituted (`selectLanguage`). The selected version also decides which keys a
+  manifest may carry, so there is no global or per-table schema version: this schema is the one of
+  version 0.1, and a later version that adds keys changes the schema with the version.
+* **The file.** The manifest is TOML 1.0.0 within the bounded recognizer above (`SyntaxAccepted`),
+  and integers take every TOML 1.0.0 form (`integer?`). Only the project root's `Concrete.toml`
+  is read (`Concrete.Driver.Project.checkInvocation`): no parent directory's manifest is merged, and
+  no environment variable or command-line option changes what it means.
+* **Unknown items.** Every other table or key is unknown and refused, including empty headers,
+  `[policy]`, `[assumptions]` and `[package]`, whose keys a later language-rules version adds,
+  and `[tool]`: tool data is refused like any unlisted table until a slice defines it,
+  and when one does it may never change the program's meaning or its evidence.
+* **Spelling.** Keys are kebab-case, and each item has exactly one spelling: there are no aliases.
+  The Lean names map each key to camel case: `language-rules-version` is `languageRulesVersionPath`,
+  `languageRulesVersion?` and `Settings.pin`, and `budgets.ssa-work-ticks` is `ssaWorkTicksPath`,
+  `ssaWorkTicks?` and `Settings.ssaWorkTicks`.
+
+The pin's presence and support are the language selection's (`LanguagePinAccepted`), not the
+schema's. -/
 
 /-- The full key path of the language-rules pin. -/
 def languageRulesVersionPath : List String := ["language-rules-version"]
@@ -442,18 +495,11 @@ def LanguageRulesVersionValueAccepted (value : Value) : Prop :=
 instance (value : Value) : Decidable (LanguageRulesVersionValueAccepted value) :=
   inferInstanceAs (Decidable (_ = true))
 
-private def decimalValue (digits : List Char) : Nat :=
-  digits.foldl (fun n c => 10 * n + (c.toNat - '0'.toNat)) 0
-
-/-- The decoded SSA work limit: a TOML integer from 1 through `ssaWorkTicksMax`. A negative
-integer, zero, a larger integer and every other value type have none. -/
+/-- The decoded SSA work limit: a TOML integer from 1 through `ssaWorkTicksMax`, in any of its
+TOML forms (`integer?`). A negative integer, zero, a larger integer and every other value type
+have none. -/
 def ssaWorkTicks? : Value → Option Nat
-  | .integer text =>
-    let magnitude := match text.toList with
-      | '-' :: _ => none
-      | '+' :: digits => some (decimalValue digits)
-      | digits => some (decimalValue digits)
-    magnitude.bind fun n => if 1 ≤ n ∧ n ≤ ssaWorkTicksMax then some n else none
+  | .integer n => if 1 ≤ n ∧ n ≤ ssaWorkTicksMax then some n.toNat else none
   | _ => none
 
 def SSAWorkTicksAccepted (value : Value) : Prop := (ssaWorkTicks? value).isSome = true
@@ -539,11 +585,7 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Token.kind.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Token.span.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.bareKeyChar.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.classify._sparseCasesOn_1.else_eq
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.classify.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.consumeMark.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.decimalInteger.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.decimalValue.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.decode.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.document.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.dottedPrefixes.eq_1

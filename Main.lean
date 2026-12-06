@@ -106,9 +106,10 @@ private def build (source dir : System.FilePath) (backend : Option String) :
   -- function certificate replay binds): it selects the language-rules version reported below, and
   -- its effective SSA work limit (`budgets.ssa-work-ticks` or the default) selects the profile of
   -- both backends.
-  let (version, settings) ← liftExcept <|
+  let resolution ← liftExcept <|
     (← Driver.Project.checkInvocation (root / "Concrete.toml")).mapError Refusal.manifest
-  let ssaWork := Driver.ssaWorkOf settings
+  let version := resolution.version
+  let ssaWork := Driver.ssaWorkOf resolution.settings
   let bytes ← toolIO "read source" (IO.FS.readBinFile path)
   let input ← liftExcept (Stages.Input.ofPath sourcePath bytes)
   -- The registered front end runs first, so a source refusal wins over installation and
@@ -124,7 +125,9 @@ private def build (source dir : System.FilePath) (backend : Option String) :
   let host := host.trimAscii.toString
   let some target := LCB.Target.ofName host
     | throw (.internal s!"native helper returned an unknown target: {host}")
-  -- Each backend writes the bytes of its registered output (Concrete.Driver.finish).
+  -- Each backend writes files determined by its registered output (Concrete.Driver.finish): LLVM
+  -- its two modules' bytes, LCB the assembly `EmitLCB.assemble` produces from the output's body and
+  -- the output's runtime-input bytes.
   let (lcb, lcbInputs) ← if backend == some "llvm" then pure ("-", #[]) else do
     let output : Interfaces.LCBInput (Driver.productionProfile .lcb target ssaWork) ←
       liftExcept (Driver.finish .lcb target ssaWork admitted)

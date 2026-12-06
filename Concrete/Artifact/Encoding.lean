@@ -67,6 +67,9 @@ inductive PayloadRole where
   | llvmModule | lcbSource | lcbJob | assembly | backendInput | toolInput
   | runtime | siteTable | target | loweringPath | tool
   | executable | certificate | facts
+  /-- The exact bytes of a project's root `Concrete.toml`, recorded in a certificate's build
+  identity (`Concrete.Driver.Project.ManifestIdentity`). -/
+  | manifest
   deriving DecidableEq, Repr
 
 def PayloadRole.label : PayloadRole → String
@@ -88,11 +91,12 @@ def PayloadRole.label : PayloadRole → String
   | .executable => "executable"
   | .certificate => "certificate"
   | .facts => "facts"
+  | .manifest => "manifest"
 
 def PayloadRole.all : List PayloadRole :=
   [.source, .compiler, .spec, .bir, .llvmModule, .lcbSource, .lcbJob, .assembly,
    .backendInput, .toolInput, .runtime, .siteTable, .target, .loweringPath, .tool,
-   .executable, .certificate, .facts]
+   .executable, .certificate, .facts, .manifest]
 
 theorem PayloadRole.mem_all (role : PayloadRole) : role ∈ all := by
   cases role <;> decide

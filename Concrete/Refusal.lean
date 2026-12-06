@@ -34,7 +34,7 @@ def groupedDigits (n : Nat) : String :=
 private def dotted (path : List String) : String := ".".intercalate path
 
 private def describeValue : Manifest.Value → String
-  | .integer text => text
+  | .integer value => toString value
   | .boolean => "a boolean"
   | .string _ => "a string"
   | .array => "an array"

@@ -97,11 +97,13 @@ def registeredRules : List RuleId :=
 DepthAccepted@2 checks path depth in source order, including before later malformed text.
 SchemaItemKnown@2 knows the root key `language-rules-version` and no longer sets `[policy]` and
 `[assumptions]` apart as pending (docs/decisions.md#decided-2026-12-06-language-rules-pin).
+SyntaxAccepted@2 accepts every TOML 1.0.0 integer form (`Manifest.integer?`: underscores between
+digits, `0x`, `0o` and `0b`), where revision 1 accepted only signed decimal digits.
 AdmittedProduction@3 delegates to `GrammarData.AdmittedAt 0`, admitting the shared
 grammar's slice-0 productions including empty declarations (`.endDecls`). -/
 def retiredRuleIds : List RuleId :=
   [⟨`ConcreteSpec.Project.Manifest.DepthAccepted, 1⟩, ⟨`ConcreteSpec.Core.Slice0Rules.AdmittedProduction, 2⟩,
-   ⟨`ConcreteSpec.Project.Manifest.SchemaItemKnown, 1⟩]
+   ⟨`ConcreteSpec.Project.Manifest.SchemaItemKnown, 1⟩, ⟨`ConcreteSpec.Project.Manifest.SyntaxAccepted, 1⟩]
 
 /-- A rule reference whose exact name and revision occur in the registry. -/
 abbrev RegisteredRule := { rule : RuleId // rule ∈ registeredRules }

@@ -302,9 +302,11 @@ integer from 1 through 9,223,372,036,854,775,807
 `concrete build` resolves the manifest once, before compilation (`Driver.Project.resolve`): it
 selects the language-rules version and passes the effective limit (`Driver.ssaWorkOf`) to the
 profile of both backends. A program over the limit ends `BACKEND-LIMIT` with status 2, naming the
-attempted tick and the key. Certificates record the effective version
-(`Certificate.BuildIdentity.languageRules`) and limit (`ImageTheorem.Profile.maxSSAWork`), and
-replay binds both to the same resolver on the replayed manifest (`Certificate.ProjectMatches`). The registered entry re-entry fixture
+attempted tick and the key. Certificates record the manifest's identity, the SHA-256 of its exact
+bytes or `absent` (`Certificate.BuildIdentity.manifest`), the effective version
+(`Certificate.BuildIdentity.languageRules`) and the limit (`ImageTheorem.Profile.maxSSAWork`), and
+replay binds all three to the same resolver on the replayed manifest (`Certificate.ProjectMatches`).
+The registered entry re-entry fixture
 accepts at 12,809 ticks and reports the first excess attempt when limited
 to 12,808. [Budget regression](../../scripts/checks/compiler/ssa_work_budget.sh)
 

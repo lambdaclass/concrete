@@ -275,9 +275,14 @@ open ConcreteSpec.Core.Exec in
   expect "missing directory entry permits standalone" ((← Project.checkInvocation path).isOk)
   IO.FS.writeFile path "language-rules-version = \"0.1\"\n"
   match ← Project.checkInvocation path with
-  | .ok (version, _) =>
+  | .ok r =>
     expect "a pinned manifest selects the supported version"
-      (version == ConcreteSpec.Project.supportedLanguage)
+      (r.version == ConcreteSpec.Project.supportedLanguage)
+    let digest := Concrete.Artifact.digest .manifest 0 "language-rules-version = \"0.1\"\n".toUTF8
+    expect "a pinned manifest records the digest of its exact bytes"
+      (match digest with
+        | some d => r.identity == Project.ManifestIdentity.present d.bytes
+        | none => false)
   | .error _ => expect "a pinned manifest resolves" false
   IO.FS.writeFile path "[policy]\n[assumptions]\n"
   match ← Project.checkInvocation path with
@@ -301,7 +306,7 @@ open ConcreteSpec.Core.Exec in
   let pin := "language-rules-version = \"0.1\"\n"
   let ticks (text : String) : Option Nat :=
     match resolved text with
-    | .ok (_, s) => s.ssaWorkTicks
+    | .ok r => r.settings.ssaWorkTicks
     | .error _ => none
   let refusal (text : String) : Option Concrete.ManifestRefusal :=
     match resolved text with
@@ -320,8 +325,8 @@ open ConcreteSpec.Core.Exec in
   -- profile.
   let selected := fun (manifest : Option ByteArray) =>
     match Project.resolve manifest with
-    | .ok (version, s) =>
-      some (version, Concrete.Driver.productionProfile .lcb .x86_64Linux (Concrete.Driver.ssaWorkOf s))
+    | .ok r =>
+      some (r.version, Concrete.Driver.productionProfile .lcb .x86_64Linux (Concrete.Driver.ssaWorkOf r.settings))
     | .error _ => none
   let standalone := selected none
   expect "single-file mode selects the supported version and the default limit"
@@ -347,19 +352,23 @@ open ConcreteSpec.Core.Exec in
         (render e == "MANIFEST-PIN: Concrete.toml is missing required key 'language-rules-version' \
           (supported value \"0.1\") [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 0..0]")
     | _ => expect s!"{repr text} refuses for the missing pin" false
-  -- A well-formed unsupported pin is cited at its value.
+  -- A well-formed unsupported pin is cited at its whole value, delimiters included.
   match refusal ("language-rules-version = \"0.2\"\n[budgets]\nssa-work-ticks = 200000000\n") with
-  | some e@(.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 26⟩) =>
+  | some e@(.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 30⟩) =>
     expect "an unsupported pin names both versions"
       (render e == "MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". \
-        This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..26]")
+        This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]")
   | _ => expect "an unsupported pin is refused at its value" false
-  -- A malformed or wrongly typed pin is a value refusal, cited at the value.
+  match refusal ("language-rules-version = '''0.2'''\n") with
+  | some (.languagePin (.unsupported ⟨0, 2⟩ _) ⟨25, 34⟩) => pure ()
+  | _ => expect "an unsupported multi-line literal pin is cited at its whole value" false
+  -- A malformed or wrongly typed pin is a value refusal, cited at the whole value.
   for value in ["\"00.1\"", "\"0.01\"", "\"0.1.0\"", "\"1\"", "\"0.1 \"", "\"v0.1\"", "\"\"", "1",
-      "true", "[\"0.1\"]", "{ major = 0 }"] do
+      "true", "[\"0.1\"]", "{ major = 0 }", "[\n  \"0.1\",\n]"] do
     match refusal s!"language-rules-version = {value}\n" with
     | some e@(.schema (.languageRulesVersion _ span)) =>
-      expect s!"the pin {value} is refused at its value" (span.start == 25)
+      expect s!"the pin {value} is refused at its whole value"
+        (span == ⟨25, 25 + value.utf8ByteSize⟩)
       expect s!"the pin {value} names the canonical form"
         ((render e).startsWith "MANIFEST-VALUE: Concrete.toml key 'language-rules-version' must be a \
           string in canonical MAJOR.MINOR form, for example \"0.1\" [rule \
@@ -378,20 +387,47 @@ open ConcreteSpec.Core.Exec in
     let start := key.utf8ByteSize
     match refusal text with
     | some (.schema (.ssaWorkTicks found span)) =>
-      expect s!"{label} is refused with its value and span"
-        (found == expected && span.start == start)
+      expect s!"{label} is refused with its value and whole span"
+        (found == expected && span == ⟨start, start + value.utf8ByteSize⟩)
       let rendered := (Concrete.Refusal.manifest (.schema (.ssaWorkTicks found span))).render
       expect s!"{label} names the key and the range"
         (rendered.startsWith "MANIFEST-VALUE: Concrete.toml: `budgets.ssa-work-ticks` must be an integer from 1 to 9,223,372,036,854,775,807")
     | _ => expect s!"{label} is refused as a budget value" false
-  valueRefused "zero" "0" (.integer "0")
-  valueRefused "a negative integer" "-1" (.integer "-1")
-  valueRefused "negative zero" "-0" (.integer "-0")
-  valueRefused "one above the ceiling" "9223372036854775808" (.integer "9223372036854775808")
+  valueRefused "zero" "0" (.integer 0)
+  valueRefused "a negative integer" "-1" (.integer (-1))
+  valueRefused "negative zero" "-0" (.integer 0)
+  valueRefused "one above the ceiling" "9223372036854775808" (.integer 9223372036854775808)
+  valueRefused "one above the ceiling, in hexadecimal" "0x8000000000000000" (.integer 9223372036854775808)
+  valueRefused "a negative integer with separators" "-1_000" (.integer (-1000))
   valueRefused "a string" "\"64000000\"" (.string "64000000")
   valueRefused "a boolean" "true" .boolean
   valueRefused "an array" "[1]" .array
   valueRefused "an inline table" "{ a = 1 }" .inlineTable
+  -- Every TOML 1.0.0 integer form decodes to its value: digit separators, `+`, and the
+  -- hexadecimal, octal and binary forms, with either case of hexadecimal digit.
+  for (value, n) in [("64_000_000", 64000000), ("+64000000", 64000000), ("0x3D09000", 64000000),
+      ("0x3d09000", 64000000), ("0o364110000", 64000000), ("0b11110100001001000000000000", 64000000),
+      ("9_223_372_036_854_775_807", 9223372036854775807), ("0x7FFF_FFFF_FFFF_FFFF", 9223372036854775807)] do
+    expect s!"accepts the TOML integer {value}" (ticks (key ++ value ++ "\n") == some n)
+  -- Text outside the TOML 1.0.0 integer grammar is not a TOML value: the bounded syntax refuses it
+  -- (MANIFEST-SYNTAX, `SyntaxAccepted@2`) at the whole bare value, before the schema reads the key.
+  for value in ["1__0", "_1", "1_", "01", "1x", "00", "+01", "0X10", "0x", "0x_1", "+0x1", "-0b1",
+      "0o8", "0b2", "1_000_", "0xG"] do
+    match refusal (key ++ value ++ "\n") with
+    | some e@(.invalid (.malformed span)) =>
+      expect s!"{value} is refused at its whole bare value"
+        (span == ⟨key.utf8ByteSize, key.utf8ByteSize + value.utf8ByteSize⟩)
+      expect s!"{value} is a syntax refusal"
+        ((render e).startsWith "MANIFEST-SYNTAX: Concrete.toml is malformed [rule \
+          ConcreteSpec.Project.Manifest.SyntaxAccepted@2")
+    | _ => expect s!"{value} is refused by the bounded syntax" false
+  -- `[tool]` is refused like every unlisted table until a slice defines it.
+  match refusal (pin ++ "[tool]\n") with
+  | some (.schema (.unknown (.table ["tool"]) _)) => pure ()
+  | _ => expect "the tool table is unknown in slice 0" false
+  match refusal (pin ++ "tool.x = 1\n") with
+  | some (.schema (.unknown (.key ["tool", "x"]) _)) => pure ()
+  | _ => expect "a tool key is unknown in slice 0" false
   -- A float is outside the bounded syntax and refused there, at its fraction.
   match refusal (key ++ "1.5\n") with
   | some (.invalid (.malformed span)) => expect "a float is refused at its fraction" (span.start == key.utf8ByteSize + 1)
@@ -436,9 +472,10 @@ open ConcreteSpec.Core.Exec in
   | some (.schema (.unknown (.key ["schema-version"]) _)) => pure ()
   | _ => expect "a global schema version key is unknown" false
   match Project.resolve none with
-  | .ok (version, settings) =>
-    expect "single-file mode selects the supported version and no override"
-      (version == ConcreteSpec.Project.supportedLanguage && settings == ⟨none, none⟩)
+  | .ok r =>
+    expect "single-file mode selects the supported version and no override, recording no manifest"
+      (r.version == ConcreteSpec.Project.supportedLanguage && r.settings == ⟨none, none⟩ &&
+        r.identity == Project.ManifestIdentity.absent)
   | .error _ => expect "single-file mode resolves" false
 
 namespace Slice1Corpus

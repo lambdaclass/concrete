@@ -75,6 +75,41 @@ ssa-work-ticks = 64000000
    unsupported project pin, and a certificate whose recorded version alone changed, are refused even
    when the program compiles.
 
+Clarifications of this decision (2026-12-06, from the review of its implementation and the package
+manifest design survey; they state what the decided design already implies and change no choice
+above):
+
+- **One exact rule set.** `language-rules-version` selects exactly one rule set from the list the
+  compiler declares. It is not a minimum, and no nearby version is substituted. The selected
+  version also decides which manifest keys are legal, so there is no per-table schema version: a
+  later language-rules version that adds keys changes the schema with it.
+- **File format.** `Concrete.toml` is TOML 1.0.0, read by the bounded recognizer. Integers take
+  every TOML 1.0.0 form: an optional sign, underscores only between digits (`64_000_000`), the
+  lowercase prefixes `0x`, `0o` and `0b` without a sign, and no leading zeros. One parser validates
+  them once (`Manifest.integer?`), and the schema decodes only the validated value. Any other bare
+  value, such as `1__0`, `_1`, `1_`, `01` or `1x`, is not TOML, so it is `MANIFEST-SYNTAX`
+  (`SyntaxAccepted@2`) before the schema reads its key. `MANIFEST-VALUE` is for well-formed values of
+  the wrong type or range. The range of `ssa-work-ticks` stays as decided, and a hexadecimal value
+  above it is refused there.
+- **Discovery.** The manifest is `Concrete.toml` in the project root, the directory `concrete
+  build` runs in, and nothing else. No parent directory's manifest is merged, and no environment
+  variable or command-line option overrides what it means.
+- **Tool data.** `[tool]` is refused as unknown, like any other unlisted table, until a slice
+  defines it. When one does, tool data may never change the program's meaning or its evidence.
+- **Spelling.** Keys are kebab-case, and each has exactly one spelling, with no aliases. In Lean the
+  key `language-rules-version` is `Manifest.languageRulesVersionPath`, decoded by
+  `Manifest.languageRulesVersion?` into `Manifest.Settings.pin`, and `budgets.ssa-work-ticks` is
+  `Manifest.ssaWorkTicksPath`, decoded by `Manifest.ssaWorkTicks?` into
+  `Manifest.Settings.ssaWorkTicks`.
+- **Diagnostic spans.** A value is cited from its first byte through its last, so a string's span
+  includes its delimiters and an array or inline table's span runs through its closing bracket.
+- **Manifest identity.** The certificate's `BuildIdentity` also records which manifest the build
+  resolved: the domain-separated SHA-256 of its exact bytes (role `manifest`, slot 0 of the
+  artifact digest framing), or a fixed `absent` marker in single-file mode. Replay binds it through
+  the same resolver as the version and the limit, so a manifest that changes only in whitespace is
+  a different manifest, and a certificate recorded without a manifest is refused against a project
+  that has one.
+
 <a id="decided-2026-12-06-ssa-work-ticks"></a>
 ## Decided 2026-12-06 — The SSA work limit is `[budgets] ssa-work-ticks` in `Concrete.toml`
 

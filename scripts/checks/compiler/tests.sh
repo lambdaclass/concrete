@@ -790,7 +790,9 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   cli=(bash -c 'cd "$1" && shift && exec "$@"' _ "$project_dir" "$root/.lake/build/bin/concrete")
   pin='language-rules-version = "0.1"\n'
   for manifest_case in policy package pin_missing pin_unsupported pin_value pin_type pin_duplicate \
-      budget_value budget_string budget_key budget_table budget_duplicate malformed comment quote_after_key quote_value triple_key array_eof array_depth array_comment \
+      budget_value budget_string budget_key budget_table budget_duplicate \
+      'integer:1__0' 'integer:_1' 'integer:1_' 'integer:01' 'integer:1x' tool \
+      malformed comment quote_after_key quote_value triple_key array_eof array_depth array_comment \
       depth 'depth:"' 'depth:""' 'depth:"""' size encoding directory symlink; do
     project_file="$project_dir/Concrete.toml"
     case "$manifest_case" in
@@ -828,6 +830,13 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       budget_duplicate)
         printf "$pin"'[budgets]\nssa-work-ticks = 5\nssa-work-ticks = 6\n' >"$project_file"
         expected='Concrete.toml defines `budgets.ssa-work-ticks` more than once' ;;
+      integer:*)
+        # Outside the TOML 1.0.0 integer grammar, the value is not TOML: a syntax refusal.
+        printf "$pin"'[budgets]\nssa-work-ticks = %s\n' "${manifest_case#integer:}" >"$project_file"
+        expected='Concrete.toml is malformed' ;;
+      tool)
+        printf "$pin"'[tool]\n' >"$project_file"
+        expected="Concrete.toml has unknown table '[tool]'" ;;
       malformed)
         printf 'a = "open\n' >"$project_file"
         expected='Concrete.toml is malformed' ;;
@@ -876,23 +885,28 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     revision=1
     namespace=ConcreteSpec.Project.Manifest
     case "$manifest_case" in
-      # The pin line is 31 bytes; a value is cited at its first token, a string at its opening quote.
+      # The pin line is 31 bytes; a value is cited from its first byte through its last, a string
+      # with its delimiters.
       policy) span=1..7; rule=SchemaItemKnown; revision=2 ;;
       package) span=32..39; rule=SchemaItemKnown; revision=2 ;;
+      tool) span=32..36; rule=SchemaItemKnown; revision=2 ;;
       pin_missing) span=0..0; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
-      pin_unsupported) span=25..26; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
-      pin_value|pin_type) span=25..26; rule=LanguageRulesVersionValueAccepted ;;
-      pin_duplicate) span=31..53; rule=SyntaxAccepted ;;
-      budget_value|budget_string) span=58..59; rule=SSAWorkTicksAccepted ;;
+      pin_unsupported) span=25..30; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
+      pin_value) span=25..31; rule=LanguageRulesVersionValueAccepted ;;
+      pin_type) span=25..26; rule=LanguageRulesVersionValueAccepted ;;
+      pin_duplicate) span=31..53; rule=SyntaxAccepted; revision=2 ;;
+      budget_value) span=58..59; rule=SSAWorkTicksAccepted ;;
+      budget_string) span=58..68; rule=SSAWorkTicksAccepted ;;
+      integer:*) value=${manifest_case#integer:}; span=58..$((58 + ${#value})); rule=SyntaxAccepted; revision=2 ;;
       budget_key) span=41..54; rule=SchemaItemKnown; revision=2 ;;
       budget_table) span=32..38; rule=SchemaItemKnown; revision=2 ;;
-      budget_duplicate) span=60..74; rule=SyntaxAccepted ;;
-      malformed) span=9..10; rule=SyntaxAccepted ;;
-      comment) span=37..38; rule=SyntaxAccepted ;;
-      quote_after_key|triple_key) span=2..3; rule=SyntaxAccepted ;;
-      quote_value) span=9..9; rule=SyntaxAccepted ;;
-      array_eof) span=7..7; rule=SyntaxAccepted ;;
-      array_comment) span=23..24; rule=SyntaxAccepted ;;
+      budget_duplicate) span=60..74; rule=SyntaxAccepted; revision=2 ;;
+      malformed) span=9..10; rule=SyntaxAccepted; revision=2 ;;
+      comment) span=37..38; rule=SyntaxAccepted; revision=2 ;;
+      quote_after_key|triple_key) span=2..3; rule=SyntaxAccepted; revision=2 ;;
+      quote_value) span=9..9; rule=SyntaxAccepted; revision=2 ;;
+      array_eof) span=7..7; rule=SyntaxAccepted; revision=2 ;;
+      array_comment) span=23..24; rule=SyntaxAccepted; revision=2 ;;
       array_depth) span=17..18; rule=DepthAccepted; revision=2 ;;
       depth|depth:*) span=34..35; rule=DepthAccepted; revision=2 ;;
       size) span=65536..65537; rule=SizeAccepted ;;
@@ -902,11 +916,11 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     case "$manifest_case" in
       directory|symlink) code=READ ;;
       array_depth|depth:*) code=DEPTH ;;
-      malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment|budget_duplicate|pin_duplicate)
+      malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment|budget_duplicate|pin_duplicate|integer:*)
         code=SYNTAX ;;
       pin_missing|pin_unsupported) code=PIN ;;
       pin_value|pin_type|budget_value|budget_string) code=VALUE ;;
-      policy|package|budget_key|budget_table) code=KEY ;;
+      policy|package|tool|budget_key|budget_table) code=KEY ;;
       *) code=${manifest_case^^} ;;
     esac
     rc=0
@@ -943,8 +957,9 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   rm -f "$project_dir/budget.con"
   # The SSA work limit override through the CLI (docs/decisions.md#decided-2026-12-06-language-rules-pin),
   # on each backend with the same over-default program: a tight override trips Profile.maxSSAWork
-  # (status 2, the attempted tick and the configured limit); a sufficient one above the default
-  # publishes a runnable executable that returns 40 and reports version 0.1; and the missing-pin,
+  # (status 2, the attempted tick and the configured limit); a sufficient one above the default,
+  # written with TOML digit separators (200_000_000), publishes a runnable executable that returns
+  # 40 and reports version 0.1; and the missing-pin,
   # unsupported-pin, malformed-pin and unknown-table manifests refuse with status 1 before compilation,
   # leaving that published output unchanged.
   pinned_dir="$work/project-pinned"
@@ -970,7 +985,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       cat "$pinned_dir/stderr"
       fail=1
     fi
-    printf "$pin"'[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
+    printf "$pin"'[budgets]\nssa-work-ticks = 200_000_000\n' >"$pinned_dir/Concrete.toml"
     rc=0
     bounded "$native_secs" "${pinned_cli[@]}" build budget.con -o "$out/" --backend "$backend" \
       >"$pinned_dir/stdout" 2>"$pinned_dir/stderr" || rc=$?
@@ -998,10 +1013,10 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
             expected="MANIFEST-PIN: Concrete.toml is missing required key 'language-rules-version' (supported value \"0.1\") [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 0..0]" ;;
           unsupported)
             printf 'language-rules-version = "0.2"\n[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
-            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..26]" ;;
+            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]" ;;
           malformed)
             printf 'language-rules-version = "0.1.0"\n[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
-            expected="MANIFEST-VALUE: Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example \"0.1\" [rule ConcreteSpec.Project.Manifest.LanguageRulesVersionValueAccepted@1, Concrete.toml, bytes 25..26]" ;;
+            expected="MANIFEST-VALUE: Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example \"0.1\" [rule ConcreteSpec.Project.Manifest.LanguageRulesVersionValueAccepted@1, Concrete.toml, bytes 25..32]" ;;
           unknown)
             printf "$pin"'[budgets]\nssa-work-ticks = 200000000\n[policy]\n' >"$pinned_dir/Concrete.toml"
             expected="MANIFEST-KEY: Concrete.toml has unknown table '[policy]' [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@2, Concrete.toml, bytes 69..75]" ;;

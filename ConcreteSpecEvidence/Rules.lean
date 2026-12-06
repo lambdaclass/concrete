@@ -873,6 +873,16 @@ theorem syntaxRefused : RuleRefused Project.Manifest.SyntaxAccepted "a = " := by
   unfold RuleRefused
   cbv <;> decide
 
+/-- Revision 2: every TOML 1.0.0 integer form is accepted, and a bare value outside that grammar
+is refused. -/
+theorem syntaxIntegerAccepted : RuleAccepted Project.Manifest.SyntaxAccepted "a = 0x3D09000" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+theorem syntaxIntegerRefused : RuleRefused Project.Manifest.SyntaxAccepted "a = 1__0" := by
+  unfold RuleRefused
+  cbv <;> decide
+
 theorem schemaItemAccepted : RuleAccepted Project.Manifest.SchemaItemKnown
     (.key ["language-rules-version"]) := by
   unfold RuleAccepted
@@ -894,12 +904,12 @@ theorem languageRulesVersionRefused : RuleRefused Project.Manifest.LanguageRules
   decide
 
 theorem ssaWorkTicksAccepted : RuleAccepted Project.Manifest.SSAWorkTicksAccepted
-    (.integer "9223372036854775807") := by
+    (.integer 9223372036854775807) := by
   unfold RuleAccepted
   decide
 
 theorem ssaWorkTicksRefused : RuleRefused Project.Manifest.SSAWorkTicksAccepted
-    (.integer "9223372036854775808") := by
+    (.integer 9223372036854775808) := by
   unfold RuleRefused
   decide
 
@@ -1105,6 +1115,8 @@ def registeredRuleExamples : List RuleExample :=
    ⟨``Project.Manifest.DepthAccepted, ``ProjectRegistry.depthRefused⟩,
    ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxAccepted⟩,
    ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxRefused⟩,
+   ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxIntegerAccepted⟩,
+   ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxIntegerRefused⟩,
    ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaItemAccepted⟩,
    ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaItemRefused⟩,
    ⟨``Project.Manifest.LanguageRulesVersionValueAccepted, ``ProjectRegistry.languageRulesVersionAccepted⟩,

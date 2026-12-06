@@ -43,7 +43,7 @@ example : ((Refusal.manifest (.schema (.unknown (.table ["policy"]) ⟨1, 7⟩))
 -- The slice 0 schema refusals cite their own rules, and a redefinition cites the syntax rule.
 example : ((Refusal.manifest (.schema (.unknown (.key ["budgets", "x"]) ⟨10, 11⟩))).diagnosticAt
     Manifest.schemaItemRule).isSome = true := by decide
-example : ((Refusal.manifest (.schema (.ssaWorkTicks (.integer "0") ⟨27, 28⟩))).diagnosticAt
+example : ((Refusal.manifest (.schema (.ssaWorkTicks (.integer 0) ⟨27, 28⟩))).diagnosticAt
     Manifest.ssaWorkTicksRule).isSome = true := by decide
 example : ((Refusal.manifest (.schema (.languageRulesVersion (.string "0.01") ⟨25, 31⟩))).diagnosticAt
     Manifest.languageRulesVersionValueRule).isSome = true := by decide
@@ -69,6 +69,10 @@ example : ⟨``Slice0Rules.AdmittedProduction, 2⟩ ∈ retiredRuleIds ∧
 example : (validateRule ⟨``Manifest.SchemaItemKnown, 2⟩).isSome ∧
     (validateRule ⟨``Manifest.SchemaItemKnown, 1⟩).isNone ∧
     ⟨``Manifest.SchemaItemKnown, 1⟩ ∈ retiredRuleIds := by decide
+-- The syntax rule accepts every TOML 1.0.0 integer form from revision 2 (2026-12-06).
+example : (validateRule ⟨``Manifest.SyntaxAccepted, 2⟩).isSome ∧
+    (validateRule ⟨``Manifest.SyntaxAccepted, 1⟩).isNone ∧
+    ⟨``Manifest.SyntaxAccepted, 1⟩ ∈ retiredRuleIds := by decide
 
 -- A literal-range or generic admission example cannot stand in for OWN-5.
 example : ((rulesForSlice ⟨0⟩).getD []).any
