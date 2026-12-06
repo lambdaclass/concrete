@@ -14,6 +14,18 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-06-lean-build-and-chain"></a>
+## Decided 2026-12-06 — Lean will own build, replay and publication; the theorem chain will be gated
+
+Status: decided (the owner's directives); the design is a plan, not a decision
+Source: owner
+
+Owner, 2026-12-06, verbatim: "we need to make sure all teh theorems are called one aftere the other" and "we should not use build and replay plubming, we need to use lean for everything". The owner also asked for the chain gate to be added as described. Asked whether one proven theorem then connects everything, the owner answered, verbatim: "we should ahve the gate for it".
+
+Decided by the owner: every stage theorem is composed into the end-to-end theorem in pipeline order, checked by a gate; a gate covers the whole path from source to the executable `concrete build` publishes; build orchestration, replay and publication move from Bash and Python helpers to Lean.
+
+The plan that carries this out is step 7d in [R-0743](../ROADMAP.md#r-0743), scheduled before slice 0 closes. It is the coordinator's plan, reviewed by Codex and agy, and is not a recorded design decision: each sub-step's design is reviewed when it lands, and any choice that needs a ruling (for example 7d.3's publication commit point) goes through the normal agreement of Claude, Codex and agy, or to the owner. The issue rows and the LLVM module contract the plan cites (ISS-0156, ISS-0157, ISS-0159, ISS-0160, `RegistryLLVMModuleBehaviors`) arrive with the CLI cutover, which is not yet on main.
+
 <a id="decided-2026-12-06-runtime-performance"></a>
 ## Decided 2026-12-06 — Research the runtime speed of the generated code and compare it with C, C++, Rust and Zig
 
