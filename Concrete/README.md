@@ -273,12 +273,15 @@ that run is stated at the registered evidence boundary, with controls:
 `PreLinkToolsMatch` binds the certificate's tool pins to the replay resolver and to the
 handoff from the exact registered LCB output (`Premises.RegistryLCBHandoffs`);
 `NoteMatches` binds a note to the build's linked image; `ReceiptGraphChecks` validates
-the receipt's evidence graph, including the exact final-image dependencies; and
-`DriverAttestedReplay` requires the published bytes to preserve the linked image's
-decoding, admission, readiness and behavior. Still open (ISS-0157): the frontend, BIR and
-backend correspondence evidence over registered values, the schema's scalar BIR digests,
-refusal replay, the image-validated claim over the source program, the LLVM route's
-handoff, and composed receipt validation. Checked final-image claims (`ImageClaim`)
+the receipt's evidence graph, including the exact final-image dependencies;
+`ReceiptEnvelope` checks the schema version, executable and pre-link certificate digests,
+replay commands and execution trust against the replay context, and `RegistryReceiptChecks`
+composes these four for LCB builds of the registered run; and `DriverAttestedReplay`
+requires the published bytes to preserve the linked image's decoding, admission, readiness
+and behavior. Still open (ISS-0157): the frontend, BIR and backend correspondence evidence
+over registered values, the schema's scalar BIR digests, refusal replay, the
+image-validated claim over the source program and its composition into receipt validity,
+and the LLVM route's handoff. Checked final-image claims (`ImageClaim`)
 prove correctness directly for the executable, so intermediate backend contracts are
 unnecessary for that claim. A conditional stack claim retains the stack premise. A
 proved-stack claim discharges it: the replay establishes `ImageTheorem.ImageStackAdequate`,
