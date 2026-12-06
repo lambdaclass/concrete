@@ -29,7 +29,7 @@ open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 open ConcreteSpec.GrammarData (ProductionId)
 
 /-- The production bundle `concrete build` runs, on an LCB profile. -/
-private abbrev lcbProfile : Profile := Driver.productionProfile .lcb .x86_64Linux
+private abbrev lcbProfile : Profile := Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork
 
 /-- The checked and unchecked runs of `concrete build`'s pipeline on `bytes` as `main.con`. -/
 private def checkedRun (bytes : ByteArray) :=

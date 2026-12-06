@@ -121,7 +121,7 @@ private def requireRefusal (clause : Clause) (bad : FunctionFacts) (source : Evi
     (decide (coverage.function = function ∧ coverage.requirements = predictable []))
   requireRefusal .stackBound actual .function .unknown
 
-private abbrev lcbProfile : Concrete.Interfaces.Profile := productionProfile .lcb .x86_64Linux
+private abbrev lcbProfile : Concrete.Interfaces.Profile := productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork
 
 example :
     let bytes := r"fn main() -> u8 { return '!x'; }".toUTF8
@@ -174,10 +174,12 @@ private def manifestRule (text : String) :=
 #eval show IO Unit from do
   let valid := Project.parseManifest "[policy]\n[assumptions]\n"
   expect "valid TOML table syntax" valid.isOk
-  for text in ["[policy\n", "[policy]\nx = true\nx = false\n"] do
-    match Project.parseManifest text with
-    | .error (.invalid (.malformed _)) => pure ()
-    | _ => expect "malformed or duplicate assignment" false
+  match Project.parseManifest "[policy\n" with
+  | .error (.invalid (.malformed _)) => pure ()
+  | _ => expect "malformed header" false
+  match Project.parseManifest "[policy]\nx = true\nx = false\n" with
+  | .error (.invalid (.redefined ["policy", "x"] ⟨18, 19⟩)) => pure ()
+  | _ => expect "duplicate assignment names its path at the second definition" false
   let quotes := String.ofList (List.replicate 40 '[')
   let quoted := Project.parseManifest s!"x = \"{quotes}\" # {quotes}\n"
   expect "brackets in quoted values and comments" quoted.isOk
@@ -273,7 +275,7 @@ open ConcreteSpec.Core.Exec in
   expect "missing directory entry permits standalone" ((← Project.checkInvocation path).isOk)
   IO.FS.writeFile path "[policy]\n[assumptions]\n"
   match ← Project.checkInvocation path with
-  | .error .schemaPending => pure ()
+  | .error (.schema (.pending ["policy"] _)) => pure ()
   | _ => expect "present table awaits approved schema" false
   IO.FS.writeFile path "[policy\n"
   match ← Project.checkInvocation path with
@@ -284,6 +286,98 @@ open ConcreteSpec.Core.Exec in
   match ← Project.checkInvocation path with
   | .error (.read _) => pure ()
   | _ => expect "non-file project entry refused" false
+
+-- The slice 0 manifest schema (`[budgets] ssa-work-ticks`, decided 2026-12-06), through the
+-- compiler's own boundary on manifest bytes (`Project.settings`, then `Project.resolve`).
+#eval show IO Unit from do
+  let settingsOf (text : String) := Project.settings (some text.toUTF8)
+  let ticks (text : String) : Option Nat :=
+    match settingsOf text with
+    | .ok s => s.ssaWorkTicks
+    | .error _ => none
+  let refusal (text : String) : Option Concrete.ManifestRefusal :=
+    match settingsOf text with
+    | .ok _ => none
+    | .error e => some e
+  let key := "[budgets]\nssa-work-ticks = "
+  -- Both endpoints are accepted.
+  expect "accepts the least limit" (ticks (key ++ "1\n") == some 1)
+  expect "accepts the 64-bit ceiling"
+    (ticks (key ++ "9223372036854775807\n") == some 9223372036854775807)
+  expect "accepts a dotted key at the root" (ticks "budgets.ssa-work-ticks = 7\n" == some 7)
+  -- An omitted key, an empty table and the explicit default select identical profiles.
+  let defaulted := fun (manifest : Option ByteArray) =>
+    match Project.settings manifest with
+    | .ok s => some (Concrete.Driver.productionProfile .lcb .x86_64Linux (Concrete.Driver.ssaWorkOf s))
+    | .error _ => none
+  let standalone := defaulted none
+  expect "single-file mode has the default limit"
+    (standalone.map (·.maxSSAWork) == some 64000000)
+  for text in ["", "[budgets]\n", key ++ "64000000\n"] do
+    let profile := defaulted (some text.toUTF8)
+    expect s!"{repr text} selects the single-file profile"
+      (profile.isSome && profile.map (·.maxSSAWork) == standalone.map (·.maxSSAWork) &&
+        profile.map (·.maxBIRSlots) == standalone.map (·.maxBIRSlots) &&
+        profile.map (·.maxImageStackBytes) == standalone.map (·.maxImageStackBytes))
+  -- Out-of-range and wrongly typed values name the key, with the value's span.
+  let valueRefused (label value : String) (expected : ConcreteSpec.Project.Manifest.Value) := do
+    let text := key ++ value ++ "\n"
+    let start := key.utf8ByteSize
+    match refusal text with
+    | some (.schema (.ssaWorkTicks found span)) =>
+      expect s!"{label} is refused with its value and span"
+        (found == expected && span.start == start)
+      let rendered := (Concrete.Refusal.manifest (.schema (.ssaWorkTicks found span))).render
+      expect s!"{label} names the key and the range"
+        (rendered.startsWith "MANIFEST-VALUE: Concrete.toml: `budgets.ssa-work-ticks` must be an integer from 1 to 9,223,372,036,854,775,807")
+    | _ => expect s!"{label} is refused as a budget value" false
+  valueRefused "zero" "0" (.integer "0")
+  valueRefused "a negative integer" "-1" (.integer "-1")
+  valueRefused "negative zero" "-0" (.integer "-0")
+  valueRefused "one above the ceiling" "9223372036854775808" (.integer "9223372036854775808")
+  valueRefused "a string" "\"64000000\"" .string
+  valueRefused "a boolean" "true" .boolean
+  valueRefused "an array" "[1]" .array
+  valueRefused "an inline table" "{ a = 1 }" .inlineTable
+  -- A float is outside the bounded syntax and refused there, at its fraction.
+  match refusal (key ++ "1.5\n") with
+  | some (.invalid (.malformed span)) => expect "a float is refused at its fraction" (span.start == key.utf8ByteSize + 1)
+  | _ => expect "a float is refused by the bounded syntax" false
+  -- A duplicate definition names the key.
+  match refusal (key ++ "5\nssa-work-ticks = 6\n") with
+  | some (.invalid (.redefined path _)) => expect "a duplicate key names its path" (path == ["budgets", "ssa-work-ticks"])
+  | _ => expect "a duplicate key is refused" false
+  match refusal "[budgets]\n[budgets]\n" with
+  | some (.invalid (.redefined path _)) => expect "a duplicate table names its path" (path == ["budgets"])
+  | _ => expect "a duplicate table is refused" false
+  -- Misspelled keys and tables, and keys outside the table, are unknown.
+  match refusal "[budgets]\nssa-work-tick = 5\n" with
+  | some (.schema (.unknown (.key ["budgets", "ssa-work-tick"]) span)) =>
+    expect "a misspelled key is cited at the key" (span.start == 10)
+  | _ => expect "a misspelled key is refused" false
+  match refusal "[budget]\nssa-work-ticks = 5\n" with
+  | some (.schema (.unknown (.table ["budget"]) span)) =>
+    expect "a misspelled table is cited at the header" (span.start == 1)
+  | _ => expect "a misspelled table is refused" false
+  match refusal "ssa-work-ticks = 5\n" with
+  | some (.schema (.unknown (.key ["ssa-work-ticks"]) _)) => pure ()
+  | _ => expect "the key outside its table is refused" false
+  match refusal "budgets = { ssa-work-ticks = 5 }\n" with
+  | some (.schema (.unknown (.key ["budgets"]) _)) => pure ()
+  | _ => expect "an inline budgets table is refused" false
+  -- Pending tables stay pending; a schema-valid manifest refuses for the missing language pin.
+  match refusal "[assumptions]\n" with
+  | some (.schema (.pending ["assumptions"] _)) => pure ()
+  | _ => expect "assumptions table stays pending" false
+  for text in ["", key ++ "200000000\n"] do
+    match Project.resolve (some text.toUTF8) with
+    | .error (.languagePin .missing) => pure ()
+    | _ => expect s!"{repr text} refuses for the missing language pin" false
+  match Project.resolve none with
+  | .ok (version, settings) =>
+    expect "single-file mode selects the supported version and no override"
+      (version == ConcreteSpec.Project.supportedLanguage && settings.ssaWorkTicks.isNone)
+  | .error _ => expect "single-file mode resolves" false
 
 namespace Slice1Corpus
 open ConcreteSpec
@@ -482,8 +576,8 @@ def main (args : List String) : IO Unit := do
   let some target := Concrete.Backend.LCB.Target.ofName host
     | throw (IO.userError s!"native helper returned an unknown target: {host}")
   let registered (route : Concrete.Interfaces.Route) (text : String) :
-      Except Concrete.Refusal (Concrete.Interfaces.LLVMInput (productionProfile .llvm target)) :=
-    loadRun .llvm (production (productionProfile .llvm target)) route "tests/slice0/sum.con" text.toUTF8
+      Except Concrete.Refusal (Concrete.Interfaces.LLVMInput (productionProfile .llvm target Concrete.Driver.productionSSAWork)) :=
+    loadRun .llvm (production (productionProfile .llvm target Concrete.Driver.productionSSAWork)) route "tests/slice0/sum.con" text.toUTF8
   let .ok good := registered .checked "fn main() -> u8 { return 20 + 22; }\n"
     | throw (IO.userError "answer source refused")
   let .ok trapping := registered .unchecked "// overflow control\nfn main() -> u8 {\nreturn 250 + 6;\n}\n"
@@ -492,7 +586,7 @@ def main (args : List String) : IO Unit := do
     (registered .checked "fn main() -> u8 { return 250 + 6; }\n").isOk.not
   -- A malformed BIR carrier gets no link inputs: the registered LLVM emitter refuses it for
   -- `BIR.WF`, while the run's own carrier (well formed, `Driver.carriers_bir_wf`) emits.
-  let llvmPasses := production (productionProfile .llvm target)
+  let llvmPasses := production (productionProfile .llvm target Concrete.Driver.productionSSAWork)
   let .ok answerInput := Concrete.Stages.Input.load "tests/slice0/sum.con"
       "fn main() -> u8 { return 20 + 22; }\n".toUTF8
     | throw (IO.userError "answer source did not load")
@@ -500,7 +594,7 @@ def main (args : List String) : IO Unit := do
     | throw (IO.userError "answer source refused")
   let emitLLVM := (Concrete.Interfaces.registry llvmPasses).emit.run
   expect "the run's own BIR carrier emits" (emitLLVM carriers.bir).isOk
-  let refusedForWF (bir : Concrete.Interfaces.BIR _ (productionProfile .llvm target)) : Bool :=
+  let refusedForWF (bir : Concrete.Interfaces.BIR _ (productionProfile .llvm target Concrete.Driver.productionSSAWork)) : Bool :=
     match emitLLVM bir with
     | .error (.invalidInput rule) => rule == ⟨``Concrete.Interfaces.BIR.WF, 1⟩
     | _ => false
@@ -514,7 +608,7 @@ def main (args : List String) : IO Unit := do
   -- `(bytesAt .component, bytesAt .launcher)` at which the LLVM-path premises are stated
   -- (`Premises.RegistryLLVMPremises`). Each output's own pair binds; a pair mixing the two
   -- outputs' modules binds to neither.
-  let binds (out : Concrete.Interfaces.LLVMInput (productionProfile .llvm target))
+  let binds (out : Concrete.Interfaces.LLVMInput (productionProfile .llvm target Concrete.Driver.productionSSAWork))
       (component launcher : ByteArray) : Bool :=
     out.bytesAt .component == component && out.bytesAt .launcher == launcher
   expect "the written launcher and component bind to their output"

@@ -3092,7 +3092,7 @@ def lexStream (source : ConcreteSpec.StageInterface.Source) :
       match e with
       | .source cause@(.lexical ..) => .error (.source cause)
       | .source (.parser ..) | .source (.surface ..) | .source (.core ..)
-      | .path .. | .missingLocation _ | .backendResource .. | .backendProfile ..
+      | .path .. | .missingLocation _ | .backendResource .. | .ssaWork .. | .backendProfile ..
       | .toolFailure _ | .manifest _ | .usageError _ | .internal _ => False.elim hf
 
 end Concrete.Lex

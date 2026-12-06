@@ -90,7 +90,8 @@ def registeredRules : List RuleId :=
    ⟨``SourcePathSpan.EndInSource, 2⟩, ⟨``SourcePathSpan.LineMatches, 2⟩,
    ⟨``SourcePathSpan.ColumnMatches, 2⟩, Project.languagePinRule, Project.clauseRule,
    Project.tableVersionRule, Project.Manifest.sizeRule, Project.Manifest.encodingRule,
-   Project.Manifest.depthRule, Project.Manifest.syntaxRule] ++ slice0Rules ++ BackendPolicy.rules
+   Project.Manifest.depthRule, Project.Manifest.syntaxRule, Project.Manifest.schemaItemRule,
+   Project.Manifest.ssaWorkTicksRule] ++ slice0Rules ++ BackendPolicy.rules
 
 /-- Historical diagnostic IDs retained when a dependency changed the judgment.
 DepthAccepted@2 checks path depth in source order, including before later malformed text.

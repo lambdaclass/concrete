@@ -38,8 +38,17 @@ example : ((Refusal.manifest .size).diagnosticAt {Manifest.sizeRule with rev := 
     true := by decide
 example : ((Refusal.manifest .size).diagnosticAt Manifest.depthRule).isNone = true :=
   by decide
-example : ((Refusal.manifest .schemaPending).diagnosticAt Manifest.sizeRule).isNone = true :=
-  by decide
+example : ((Refusal.manifest (.schema (.pending ["policy"] ⟨1, 7⟩))).diagnosticAt Manifest.sizeRule).isNone =
+    true := by decide
+-- The slice 0 schema refusals cite their own rules, and a redefinition cites the syntax rule.
+example : ((Refusal.manifest (.schema (.unknown (.key ["budgets", "x"]) ⟨10, 11⟩))).diagnosticAt
+    Manifest.schemaItemRule).isSome = true := by decide
+example : ((Refusal.manifest (.schema (.ssaWorkTicks (.integer "0") ⟨27, 28⟩))).diagnosticAt
+    Manifest.ssaWorkTicksRule).isSome = true := by decide
+example : ((Refusal.manifest (.invalid (.redefined ["budgets"] ⟨11, 18⟩))).diagnosticAt
+    Manifest.syntaxRule).isSome = true := by decide
+example : ((Refusal.manifest (.languagePin .missing)).diagnosticAt
+    ConcreteSpec.Project.languagePinRule).isSome = true := by decide
 
 -- The changed judgments have new live revisions. Older diagnostics remain identifiable.
 example : Slice0Rules.AdmittedProduction .endDecls ∧
@@ -147,7 +156,7 @@ private def nulSource : ByteArray := ByteArray.mk (#[0] ++ "fn main() -> u8 { re
 private def badUtf8Source : ByteArray := ByteArray.mk (#[0xFF] ++ "fn main() -> u8 { return 42; }".toUTF8.data)
 
 private abbrev lcbProfile : Concrete.Interfaces.Profile :=
-  Concrete.Driver.productionProfile .lcb .x86_64Linux
+  Concrete.Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork
 
 /-- The run of `concrete build`'s pipeline on `bytes` as `main.con`, with its refusal map. -/
 private def driverRun (route : Concrete.Interfaces.Route) (bytes : ByteArray) :=

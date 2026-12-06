@@ -873,6 +873,26 @@ theorem syntaxRefused : RuleRefused Project.Manifest.SyntaxAccepted "a = " := by
   unfold RuleRefused
   cbv <;> decide
 
+theorem schemaItemAccepted : RuleAccepted Project.Manifest.SchemaItemKnown
+    (.key ["budgets", "ssa-work-ticks"]) := by
+  unfold RuleAccepted
+  decide
+
+theorem schemaItemRefused : RuleRefused Project.Manifest.SchemaItemKnown
+    (.key ["budgets", "ssa-work-tick"]) := by
+  unfold RuleRefused
+  decide
+
+theorem ssaWorkTicksAccepted : RuleAccepted Project.Manifest.SSAWorkTicksAccepted
+    (.integer "9223372036854775807") := by
+  unfold RuleAccepted
+  decide
+
+theorem ssaWorkTicksRefused : RuleRefused Project.Manifest.SSAWorkTicksAccepted
+    (.integer "9223372036854775808") := by
+  unfold RuleRefused
+  decide
+
 end ProjectRegistry
 
 namespace BackendPolicyRegistry
@@ -1074,7 +1094,11 @@ def registeredRuleExamples : List RuleExample :=
    ⟨``Project.Manifest.DepthAccepted, ``ProjectRegistry.depthAccepted⟩,
    ⟨``Project.Manifest.DepthAccepted, ``ProjectRegistry.depthRefused⟩,
    ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxAccepted⟩,
-   ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxRefused⟩] ++
+   ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxRefused⟩,
+   ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaItemAccepted⟩,
+   ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaItemRefused⟩,
+   ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksAccepted⟩,
+   ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksRefused⟩] ++
   [⟨``Slice0Rules.Lexed, ``Slice0Rules.lexAccepted⟩,
    ⟨``Slice0Rules.Lexed, ``Slice0Rules.lexRefused⟩,
    ⟨``Slice0Rules.ParserCanStep, ``Slice0Rules.parserStepAccepted⟩,

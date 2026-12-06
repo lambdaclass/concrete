@@ -206,10 +206,14 @@ structure ToolInvocation where
   arguments : List String
   deriving DecidableEq, Repr
 
+/-- The versioned profile a certificate records: the target, the BIR frame-slot and image stack
+bounds, the effective SSA work limit in checker ticks (`budgets.ssa-work-ticks` in
+`Concrete.toml`, or its default when absent), and the tool invocations. -/
 structure Profile where
   target : LCB.Target
   maxBIRSlots : Nat
   maxImageStackBytes : Nat
+  maxSSAWork : Nat
   tools : List ToolInvocation
   deriving Repr
 
@@ -640,7 +644,7 @@ private def linkerPin : ToolInvocation :=
   ⟨.linker, "test-ld", "pinned", ["-o", "image"]⟩
 
 def sampleProfile : Profile :=
-  ⟨.aarch64Macos, 64, 4096, [samplePin, launcherPin, runtimePin, bodyAssemblerPin, runtimeAssemblerPin, linkerPin]⟩
+  ⟨.aarch64Macos, 64, 4096, 64000000, [samplePin, launcherPin, runtimePin, bodyAssemblerPin, runtimeAssemblerPin, linkerPin]⟩
 
 example : sampleProfile.invocation .llvmComponentObject samplePin := by rfl
 

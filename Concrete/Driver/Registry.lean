@@ -73,8 +73,17 @@ theorem Wired.passesCertified {profile : Profile} {passes : Passes slice0 profil
   rw [wired.noPasses k] at member
   cases member
 
-/-- Decided 2026-12-05: the Slice 0 SSA checker budget. -/
+/-- Decided 2026-12-05: the Slice 0 SSA checker budget, the default of `budgets.ssa-work-ticks`
+(decided 2026-12-06). -/
 def productionSSAWork : Nat := 64000000
+
+/-- The effective SSA work limit of a decoded manifest: its `budgets.ssa-work-ticks`, or the
+default when the manifest, the table or the key is absent. -/
+def ssaWorkOf (settings : ConcreteSpec.Project.Manifest.Settings) : Nat :=
+  settings.ssaWorkTicks.getD productionSSAWork
+
+/-- An omitted key and the explicit default give the same effective limit. -/
+theorem ssaWorkOf_default : ssaWorkOf ⟨none⟩ = ssaWorkOf ⟨some productionSSAWork⟩ := rfl
 
 /-- No pre-cutover check limited BIR frame slots. The bound is chosen to be far above
 any Slice 0 fixture, but no reachable-slot bound proves that it refuses no program the
@@ -86,9 +95,11 @@ def productionBIRSlots : Nat := 2 ^ 32
 stack limit on the supported hosts (ISS-0155). -/
 def productionImageStackBytes : Nat := 8 * 1024 * 1024
 
-/-- The profile of a `concrete build` for one backend on the native helper's target. -/
-abbrev productionProfile (backend : BackendKind) (target : Backend.LCB.Target) : Profile :=
-  ⟨backend, target, productionBIRSlots, productionImageStackBytes, productionSSAWork⟩
+/-- The profile of a `concrete build` for one backend on the native helper's target, at the
+effective SSA work limit `ssaWork` of the project's manifest (`ssaWorkOf`). -/
+abbrev productionProfile (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat) :
+    Profile :=
+  ⟨backend, target, productionBIRSlots, productionImageStackBytes, ssaWork⟩
 
 /-! ## Typed run of the registered chain -/
 
@@ -197,8 +208,7 @@ def _root_.Concrete.Interfaces.BackendKind.displayName : BackendKind → String
 
 /-- The CLI name of a registered resource bound. -/
 def resourceName (rule : ConcreteSpec.Core.RuleId) : String :=
-  if rule = ⟨``Profile.maxSSAWork, 1⟩ then "SSA work"
-  else if rule = ⟨``BIR.frameSlots, 1⟩ then "BIR slots"
+  if rule = ⟨``BIR.frameSlots, 1⟩ then "BIR slots"
   else if rule = ⟨``LCBInput.trapCapacity, 1⟩ then "trap sites"
   else toString rule.name
 
@@ -210,7 +220,8 @@ def _root_.Concrete.Interfaces.StageFailure.toRefusal (backend : BackendKind) :
   | .admission (.fragment _) => .internal "admission input outside the slice fragment"
   | .admission .unmappedEvidence => .internal "admission evidence without a source location"
   | .resource bound =>
-    .backendResource backend.displayName (resourceName bound.rule) bound.measured bound.limit
+    if bound.rule = ⟨``Profile.maxSSAWork, 1⟩ then .ssaWork backend.displayName bound.measured bound.limit
+    else .backendResource backend.displayName (resourceName bound.rule) bound.measured bound.limit
   | .unsupportedProfile rule => .backendProfile backend.displayName s!"unsupported profile ({rule.name})"
   | .unsupportedFeature _ cause =>
     .backendProfile backend.displayName s!"unsupported feature ({cause.rule.val.name})"
@@ -231,6 +242,9 @@ theorem _root_.Concrete.Interfaces.StageFailure.toRefusal_exitCode (backend : Ba
     | fragment _ => rfl
     | unmappedEvidence => rfl
   | invalidLCBJob reason => exact Backend.LCB.jobRefusal_exitCode reason
+  | resource bound =>
+    change (if _ then _ else _ : Refusal).exitCode = _
+    split <;> rfl
   | _ => rfl
 
 /-- The CLI refusal for a failure of the registered chain on `backend`. -/
@@ -366,18 +380,18 @@ theorem load_ok_of_sparse {slice : Slice} {profile : Profile} {backend : Backend
 end KernelEval
 
 /-- The registered checked-route output that `concrete build` writes for `backend`. -/
-def build (backend : BackendKind) (target : Backend.LCB.Target) (input : Source) :
-    Except Refusal (BackendOutput (productionProfile backend target)) :=
-  (run (production (productionProfile backend target)) .checked input).mapError
+def build (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat) (input : Source) :
+    Except Refusal (BackendOutput (productionProfile backend target ssaWork)) :=
+  (run (production (productionProfile backend target ssaWork)) .checked input).mapError
     (Failure.toRefusal backend)
 
 /-- A successful LCB build is the output of a successful registered run. -/
-theorem build_lcb_ran {target : Backend.LCB.Target} {input : Source}
-    {output : LCBInput (productionProfile .lcb target)}
-    (built : build .lcb target input = .ok output) :
-    run (production (productionProfile .lcb target)) .checked input = .ok output := by
+theorem build_lcb_ran {target : Backend.LCB.Target} {ssaWork : Nat} {input : Source}
+    {output : LCBInput (productionProfile .lcb target ssaWork)}
+    (built : build .lcb target ssaWork input = .ok output) :
+    run (production (productionProfile .lcb target ssaWork)) .checked input = .ok output := by
   unfold build at built
-  cases ran : run (production (productionProfile .lcb target)) .checked input with
+  cases ran : run (production (productionProfile .lcb target ssaWork)) .checked input with
   | error _ => rw [ran] at built; cases built
   | ok value => rw [ran] at built; cases built; rfl
 
@@ -629,7 +643,7 @@ theorem front_production (profile other : Profile) :
 /-- The production front end; by `front_production` the profile it is stated at is
 immaterial. -/
 def frontProduction (input : Source) : Except Failure (Admitted (sliceLanguage slice0)) :=
-  front (production (productionProfile .lcb .x86_64Linux)) input
+  front (production (productionProfile .lcb .x86_64Linux productionSSAWork)) input
 
 /-- The CLI refusal of a front-end failure does not depend on the backend. -/
 def Failure.FromFront : Failure → Prop
@@ -672,29 +686,31 @@ def sourcePhase (input : Source) : Except Refusal (Admitted (sliceLanguage slice
 
 /-- The target phase of `concrete build`: the rest of the registered checked chain at the
 profile of `backend` on `target`. -/
-def finish (backend : BackendKind) (target : Backend.LCB.Target)
+def finish (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
     (admitted : Admitted (sliceLanguage slice0)) :
-    Except Refusal (BackendOutput (productionProfile backend target)) :=
-  (afterAdmission (production (productionProfile backend target)) admitted).mapError
+    Except Refusal (BackendOutput (productionProfile backend target ssaWork)) :=
+  (afterAdmission (production (productionProfile backend target ssaWork)) admitted).mapError
     (Failure.toRefusal backend)
 
 /-- Running the source phase, then the target phase, is exactly `build`. -/
-theorem build_eq_phases (backend : BackendKind) (target : Backend.LCB.Target) (input : Source) :
-    build backend target input = (sourcePhase input).bind (finish backend target) := by
+theorem build_eq_phases (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
+    (input : Source) :
+    build backend target ssaWork input = (sourcePhase input).bind (finish backend target ssaWork) := by
   unfold build sourcePhase finish frontProduction
-  rw [run_checked, front_production (productionProfile backend target)
-    (productionProfile .lcb .x86_64Linux)]
-  cases failed : front (production (productionProfile .lcb .x86_64Linux)) input with
+  rw [run_checked, front_production (productionProfile backend target ssaWork)
+    (productionProfile .lcb .x86_64Linux productionSSAWork)]
+  cases failed : front (production (productionProfile .lcb .x86_64Linux productionSSAWork)) input with
   | error failure =>
     exact congrArg Except.error (Failure.toRefusal_fromFront (front_fromFront failed) _ _)
   | ok admitted => rfl
 
 /-- The LCB output of the CLI's two phases is the output of a successful registered run,
 so `run_refines` covers it. -/
-theorem finish_lcb_ran {target : Backend.LCB.Target} {input : Source}
-    {admitted : Admitted (sliceLanguage slice0)} {output : LCBInput (productionProfile .lcb target)}
-    (source : sourcePhase input = .ok admitted) (finished : finish .lcb target admitted = .ok output) :
-    run (production (productionProfile .lcb target)) .checked input = .ok output :=
+theorem finish_lcb_ran {target : Backend.LCB.Target} {ssaWork : Nat} {input : Source}
+    {admitted : Admitted (sliceLanguage slice0)} {output : LCBInput (productionProfile .lcb target ssaWork)}
+    (source : sourcePhase input = .ok admitted)
+    (finished : finish .lcb target ssaWork admitted = .ok output) :
+    run (production (productionProfile .lcb target ssaWork)) .checked input = .ok output :=
   build_lcb_ran (by rw [build_eq_phases, source]; exact finished)
 
 /-! ## The failing stage of the target phase
@@ -802,7 +818,7 @@ source phase's refusal, or the target phase's failing stage and CLI refusal (`no
 target phase succeeds); `none` if the sparse engine stops. -/
 def phasesSparse (profile : Profile) (input : Source) :
     Option (Except Refusal (Option (TargetStage × Refusal))) :=
-  (frontSparse (production (productionProfile .lcb .x86_64Linux)) input).map fun
+  (frontSparse (production (productionProfile .lcb .x86_64Linux productionSSAWork)) input).map fun
     | .error failure => .error (failure.toRefusal .lcb)
     | .ok admitted => .ok (match stagedAfterAdmission (production profile) admitted with
       | .error (stage, failure) => some (stage, failure.toRefusal profile.backend)
@@ -811,7 +827,7 @@ def phasesSparse (profile : Profile) (input : Source) :
 theorem source_refusal_of_sparse {profile : Profile} {input : Source} {refusal : Refusal}
     (h : phasesSparse profile input = some (.error refusal)) : sourcePhase input = .error refusal := by
   unfold phasesSparse at h
-  cases sparse : frontSparse (production (productionProfile .lcb .x86_64Linux)) input with
+  cases sparse : frontSparse (production (productionProfile .lcb .x86_64Linux productionSSAWork)) input with
   | none => rw [sparse] at h; cases h
   | some result =>
     rw [sparse] at h
@@ -827,7 +843,7 @@ theorem target_refusal_of_sparse {profile : Profile} {input : Source} {stage : T
       stagedAfterAdmission (production profile) admitted = .error (stage, failure) ∧
       failure.toRefusal profile.backend = refusal := by
   unfold phasesSparse at h
-  cases sparse : frontSparse (production (productionProfile .lcb .x86_64Linux)) input with
+  cases sparse : frontSparse (production (productionProfile .lcb .x86_64Linux productionSSAWork)) input with
   | none => rw [sparse] at h; cases h
   | some result =>
     rw [sparse] at h
@@ -850,7 +866,7 @@ theorem target_ok_of_sparse {profile : Profile} {input : Source}
     ∃ admitted output, sourcePhase input = .ok admitted ∧
       stagedAfterAdmission (production profile) admitted = .ok output := by
   unfold phasesSparse at h
-  cases sparse : frontSparse (production (productionProfile .lcb .x86_64Linux)) input with
+  cases sparse : frontSparse (production (productionProfile .lcb .x86_64Linux productionSSAWork)) input with
   | none => rw [sparse] at h; cases h
   | some result =>
     rw [sparse] at h

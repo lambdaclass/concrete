@@ -15,6 +15,8 @@ structure ByteSpan where
 inductive Error where
   | malformed (span : ByteSpan)
   | depth (span : ByteSpan)
+  /-- A table header or key whose full path an earlier header or assignment already defines. -/
+  | redefined (path : List String) (span : ByteSpan)
   deriving DecidableEq, Repr
 
 private inductive Kind where
@@ -269,19 +271,53 @@ private def dottedPrefixes (header : List String) : List String → List (List S
     let tablePath := header ++ [segment]
     tablePath :: dottedPrefixes tablePath (next :: rest)
 
+/-- The classified value of an assignment, as far as the typed schema inspects it. Integers keep
+their decimal text, which the recognizer has already checked (`decimalInteger`). -/
+inductive Value where
+  | integer (text : String)
+  | boolean
+  | string
+  | array
+  | inlineTable
+  deriving DecidableEq, Repr
+
+/-- One assignment: its full key path (the active table header, then the dotted key), the span
+of its first key segment and the span of its value's first token. -/
+structure Entry where
+  path : List String
+  key : ByteSpan
+  value : Value
+  span : ByteSpan
+  deriving DecidableEq, Repr
+
+/-- The recognized document in source order: explicit table headers with the span of their first
+path segment, and every assignment. -/
+structure Document where
+  tables : List (List String × ByteSpan)
+  entries : List Entry
+  deriving DecidableEq, Repr
+
+private def classify (tokens : List Token) : Value :=
+  match tokens with
+  | ⟨.bare atom, _⟩ :: _ => if atom == "true" || atom == "false" then .boolean else .integer atom
+  | ⟨.quoted .., _⟩ :: _ => .string
+  | ⟨.mark '[', _⟩ :: _ => .array
+  | _ => .inlineTable
+
 private def document (eof : ByteSpan) (limit : Nat) (header : List String) (defs : Definitions)
-    (tokens : List Token) : Except Error Unit :=
+    (doc : Document) (tokens : List Token) : Except Error Document :=
   match _h : tokens with
-  | [] => .ok ()
-  | ⟨.mark '\n', _⟩ :: rest => document eof limit header defs rest
+  | [] => .ok ⟨doc.tables.reverse, doc.entries.reverse⟩
+  | ⟨.mark '\n', _⟩ :: rest => document eof limit header defs doc rest
   | ⟨.mark '[', _⟩ :: rest => do
     let (segments, ⟨afterPath, _keyed⟩) ← path eof limit rest
     let ⟨tail, _consumed⟩ ← consumeMark eof ']' afterPath
     if defs.explicitTables.contains segments || defs.dottedTables.contains segments ||
-        defs.keys.any (·.isPrefixOf segments) then throw (.malformed (look eof rest))
+        defs.keys.any (·.isPrefixOf segments) then throw (.redefined segments (look eof rest))
     unless tail.isEmpty || (tail.head?.map Token.kind matches some (.mark '\n')) do
       throw (.malformed (look eof tail))
-    document eof limit segments { defs with explicitTables := segments :: defs.explicitTables } tail
+    document eof limit segments { defs with explicitTables := segments :: defs.explicitTables }
+      { doc with tables := (segments, look eof rest) :: doc.tables } tail
   | _ => do
     let (segments, ⟨afterPath, _keyed⟩) ← path eof (limit - header.length) tokens
     let ⟨rest, _consumed⟩ ← consumeMark eof '=' afterPath
@@ -289,20 +325,26 @@ private def document (eof : ByteSpan) (limit : Nat) (header : List String) (defs
     if defs.keys.any (fun p => p.isPrefixOf full || full.isPrefixOf p) ||
         defs.explicitTables.any (fun table =>
           full.isPrefixOf table ||
-            (header != table && header.isPrefixOf table && table.isPrefixOf full)) then throw (.malformed (look eof tokens))
+            (header != table && header.isPrefixOf table && table.isPrefixOf full)) then
+      throw (.redefined full (look eof tokens))
     let ⟨tail, _parsed⟩ ← value eof (limit - full.length) rest
     unless tail.isEmpty || (tail.head?.map Token.kind matches some (.mark '\n')) do
       throw (.malformed (look eof tail))
     document eof limit header
       { defs with keys := full :: defs.keys
-                  dottedTables := dottedPrefixes header segments ++ defs.dottedTables } tail
+                  dottedTables := dottedPrefixes header segments ++ defs.dottedTables }
+      { doc with entries := ⟨full, look eof tokens, classify rest, look eof rest⟩ :: doc.entries } tail
 
 termination_by tokens.length
 decreasing_by all_goals (try simp_all +arith) <;> omega
 
-def validate (limit : Nat) (text : String) : Except Error Unit :=
+/-- Recognize `text` and return its table headers and assignments. -/
+def parse (limit : Nat) (text : String) : Except Error Document :=
   let fuel := text.utf8ByteSize + 1
-  document ⟨text.utf8ByteSize, text.utf8ByteSize⟩ limit [] {} (lex fuel 0 text.toList [])
+  document ⟨text.utf8ByteSize, text.utf8ByteSize⟩ limit [] {} ⟨[], []⟩ (lex fuel 0 text.toList [])
+
+def validate (limit : Nat) (text : String) : Except Error Unit :=
+  (parse limit text).map fun _ => ()
 
 def byteLimit : Nat := 64 * 1024
 
@@ -344,6 +386,98 @@ def sizeRule : Core.RuleId := ⟨``SizeAccepted, 1⟩
 def encodingRule : Core.RuleId := ⟨``EncodingAccepted, 1⟩
 def depthRule : Core.RuleId := ⟨``DepthAccepted, 2⟩
 def syntaxRule : Core.RuleId := ⟨``SyntaxAccepted, 1⟩
+
+/-! ## The slice 0 schema
+
+The typed content a slice 0 manifest may carry, decided 2026-12-06
+(docs/decisions.md#decided-2026-12-06-ssa-work-ticks): the table `[budgets]` and its key
+`ssa-work-ticks`, the SSA checker's work limit in ticks. The `[policy]` and `[assumptions]`
+tables are decided (docs/decisions.md#decided-project-concrete-toml) but their wire schema awaits
+review (R-0589), so their content is pending, not unknown. The language-rules pin is required
+(`LanguagePinAccepted`), and its keys await review (R-0603), so no key supplies it yet. Every
+other table or key is refused. -/
+
+/-- The full key path of the SSA work limit. -/
+def ssaWorkTicksPath : List String := ["budgets", "ssa-work-ticks"]
+
+/-- The largest accepted SSA work limit, the portable signed 64-bit TOML integer ceiling. -/
+def ssaWorkTicksMax : Nat := 9223372036854775807
+
+/-- Tables whose wire schema awaits review. -/
+def pendingTables : List String := ["policy", "assumptions"]
+
+/-- A table header or an assignment, by its full path. -/
+inductive Item where
+  | table (path : List String)
+  | key (path : List String)
+  deriving DecidableEq, Repr
+
+/-- The slice 0 schema has exactly the table `[budgets]` and the key `budgets.ssa-work-ticks`.
+An inline table or a value assigned to `budgets` is not the table. -/
+def SchemaItemKnown : Item → Prop
+  | .table path => path = ["budgets"]
+  | .key path => path = ssaWorkTicksPath
+
+instance (item : Item) : Decidable (SchemaItemKnown item) :=
+  match item with
+  | .table path => inferInstanceAs (Decidable (path = ["budgets"]))
+  | .key path => inferInstanceAs (Decidable (path = ssaWorkTicksPath))
+
+private def decimalValue (digits : List Char) : Nat :=
+  digits.foldl (fun n c => 10 * n + (c.toNat - '0'.toNat)) 0
+
+/-- The decoded SSA work limit: a TOML integer from 1 through `ssaWorkTicksMax`. A negative
+integer, zero, a larger integer and every other value type have none. -/
+def ssaWorkTicks? : Value → Option Nat
+  | .integer text =>
+    let magnitude := match text.toList with
+      | '-' :: _ => none
+      | '+' :: digits => some (decimalValue digits)
+      | digits => some (decimalValue digits)
+    magnitude.bind fun n => if 1 ≤ n ∧ n ≤ ssaWorkTicksMax then some n else none
+  | _ => none
+
+def SSAWorkTicksAccepted (value : Value) : Prop := (ssaWorkTicks? value).isSome = true
+
+instance (value : Value) : Decidable (SSAWorkTicksAccepted value) :=
+  inferInstanceAs (Decidable (_ = true))
+
+def schemaItemRule : Core.RuleId := ⟨``SchemaItemKnown, 1⟩
+def ssaWorkTicksRule : Core.RuleId := ⟨``SSAWorkTicksAccepted, 1⟩
+
+/-- The first schema refusal of a recognized document. -/
+inductive SchemaError where
+  /-- A `[policy]` or `[assumptions]` header or key, whose wire schema awaits review. -/
+  | pending (path : List String) (span : ByteSpan)
+  | unknown (item : Item) (span : ByteSpan)
+  /-- `budgets.ssa-work-ticks` with a value of the wrong type or outside its range. -/
+  | ssaWorkTicks (value : Value) (span : ByteSpan)
+  deriving DecidableEq, Repr
+
+/-- What a slice 0 manifest determines, before the compiler applies its defaults. -/
+structure Settings where
+  ssaWorkTicks : Option Nat
+  deriving DecidableEq, Repr
+
+private def pendingPath (path : List String) : Bool :=
+  match path.head? with
+  | some table => pendingTables.contains table
+  | none => false
+
+/-- Decode a recognized document against the slice 0 schema: table headers in order, then
+assignments in order. The recognizer has already refused duplicate definitions. -/
+def decode (doc : Document) : Except SchemaError Settings := do
+  for (path, span) in doc.tables do
+    if pendingPath path then throw (.pending path span)
+    unless decide (SchemaItemKnown (.table path)) do throw (.unknown (.table path) span)
+  let mut ticks := none
+  for entry in doc.entries do
+    if pendingPath entry.path then throw (.pending entry.path entry.key)
+    unless decide (SchemaItemKnown (.key entry.path)) do throw (.unknown (.key entry.path) entry.key)
+    match ssaWorkTicks? entry.value with
+    | some n => ticks := some n
+    | none => throw (.ssaWorkTicks entry.value entry.span)
+  return ⟨ticks⟩
 
 end ConcreteSpec.Project.Manifest
 

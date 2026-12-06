@@ -151,8 +151,9 @@ abbrev Slice0SourceToLCB : Prop :=
 example : Slice0SourceToLCB := Concrete.Slice0EndToEnd.registered_refines
 
 /-- The Interfaces LCB profile that a native image profile selects for the registry. -/
-abbrev RegistryLCBProfile (profile : ImageTheorem.Profile) (maxWork : Nat) : Concrete.Interfaces.Profile :=
-  Concrete.Slice0EndToEnd.LCBProfile profile.target profile.maxBIRSlots profile.maxImageStackBytes maxWork
+abbrev RegistryLCBProfile (profile : ImageTheorem.Profile) : Concrete.Interfaces.Profile :=
+  Concrete.Slice0EndToEnd.LCBProfile profile.target profile.maxBIRSlots profile.maxImageStackBytes
+    profile.maxSSAWork
 
 /-- Native artifacts built from a registered LCB output. The output itself supplies the
 body, sites and runtime input, so the build records only what the tools produce. -/
@@ -172,8 +173,8 @@ in-process body assembly of `output` (`EmitLCB.assemble`), the runtime lowering 
 output's own `runtimeInput` (its sites are bound by the emit contract's
 `LCBInput.RuntimeMatches`), both assembler invocations, and the ordered link of the two
 objects into `build.image`. Every tool step is a pinned invocation of the resolved binary. -/
-def RegistryLCBHandoffs (profile : ImageTheorem.Profile) {maxWork : Nat} (tools : NativeTools)
-    (resolve : ToolResolver) (output : LCBInput (RegistryLCBProfile profile maxWork))
+def RegistryLCBHandoffs (profile : ImageTheorem.Profile) (tools : NativeTools)
+    (resolve : ToolResolver) (output : LCBInput (RegistryLCBProfile profile))
     (build : RegistryLCBBuild) : Prop :=
   pinnedLCBRevision = some build.revision ∧
   build.compilerIdentity = LeanCompilerBackend.Verified.compilerBuildIdentity ∧
@@ -194,8 +195,8 @@ def RegistryLCBHandoffs (profile : ImageTheorem.Profile) {maxWork : Nat} (tools 
 `LCBInput.Execution` in the source project. -/
 def RegistryLCBPremises {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
-    {maxWork : Nat} (project : ConcreteSpec.Core.SourcePathSpan.Project)
-    (output : LCBInput (RegistryLCBProfile profile maxWork)) (build : RegistryLCBBuild) : Prop :=
+    (project : ConcreteSpec.Core.SourcePathSpan.Project)
+    (output : LCBInput (RegistryLCBProfile profile)) (build : RegistryLCBBuild) : Prop :=
   let source := LCBInput.Execution Empty project
   -- `P_lcb_native` and `P_lcb_compatibility`, selected by the target's lowering path.
   (LeanCompilerBackend.Verified.validateJob (Backend.LCB.job output.body) = .ok () →
@@ -215,8 +216,8 @@ def RegistryLCBPremises {Env : Type} {profile : ImageTheorem.Profile}
   ImagePremises n build.linkInputs build.image
 
 /-- The Interfaces LLVM profile that a native image profile selects for the registry. -/
-abbrev RegistryLLVMProfile (profile : ImageTheorem.Profile) (maxWork : Nat) : Concrete.Interfaces.Profile :=
-  ⟨.llvm, profile.target, profile.maxBIRSlots, profile.maxImageStackBytes, maxWork⟩
+abbrev RegistryLLVMProfile (profile : ImageTheorem.Profile) : Concrete.Interfaces.Profile :=
+  ⟨.llvm, profile.target, profile.maxBIRSlots, profile.maxImageStackBytes, profile.maxSSAWork⟩
 
 /-- Native artifacts built from a registered LLVM output, whose two modules are the bytes
 `concrete build` writes (`LLVMInput.bytesAt`). -/
@@ -232,7 +233,7 @@ antecedent under which `P_toolchain[llvm]` yields object refinement. The retired
 printer contract supplied it as its output invariant; `P_print` does not establish it. -/
 def RegistryLLVMWellFormed {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
-    {maxWork : Nat} (output : LLVMInput (RegistryLLVMProfile profile maxWork)) : Prop :=
+    (output : LLVMInput (RegistryLLVMProfile profile)) : Prop :=
   n.llvmWellFormed (output.bytesAt .component, output.bytesAt .launcher)
 
 /-- `P_llvm_module_semantics`: the native LLVM model `n.llvmModule` on the exact module
@@ -248,7 +249,7 @@ pair and the trace-prefix part of prefix safety; the BIR-side safety and permiss
 matched prefix are not supplied here. -/
 def RegistryLLVMModuleBehaviors {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
-    {maxWork : Nat} (output : LLVMInput (RegistryLLVMProfile profile maxWork)) : Prop :=
+    (output : LLVMInput (RegistryLLVMProfile profile)) : Prop :=
   let modules := (output.bytesAt .component, output.bytesAt .launcher)
   let m := n.llvmModule
   let interpreted := llvmBehaviors (E := Empty) output.packageBytes
@@ -270,7 +271,7 @@ composition owes beyond `P_print`, then `P_toolchain[llvm]`, `P_link_inputs`, an
 premises of `ImageTheorem.ImagePremises`. -/
 def RegistryLLVMPremises {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
-    {maxWork : Nat} (output : LLVMInput (RegistryLLVMProfile profile maxWork))
+    (output : LLVMInput (RegistryLLVMProfile profile))
     (build : RegistryLLVMBuild) : Prop :=
   let modules := (output.bytesAt .component, output.bytesAt .launcher)
   -- `P_llvm_module_wf` and `P_llvm_module_semantics`.
@@ -299,9 +300,9 @@ Composing it with `Slice0EndToEnd.registered_refines` also needs a bridge from
 `BehaviorRefinement` to `PrefixSafety` and `MaximalRefinement`. -/
 abbrev Slice0LCBImageGap : Prop :=
   ∀ {Env : Type} {profile : ImageTheorem.Profile} {platform : TargetReference Env profile.target}
-    (n : NativeModels Env profile platform) (tools : NativeTools) {maxWork : Nat} (route : Route)
-    {input : Source} {output : LCBInput (RegistryLCBProfile profile maxWork)},
-    (Registry.pipeline (Concrete.Slice0EndToEnd.passes (RegistryLCBProfile profile maxWork)) route).run
+    (n : NativeModels Env profile platform) (tools : NativeTools) (route : Route)
+    {input : Source} {output : LCBInput (RegistryLCBProfile profile)},
+    (Registry.pipeline (Concrete.Slice0EndToEnd.passes (RegistryLCBProfile profile)) route).run
       input = .ok output →
     ∀ resolve build, RegistryLCBHandoffs profile tools resolve output build →
       RegistryLCBPremises n input.project output build →

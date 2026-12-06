@@ -187,10 +187,10 @@ result word equal to the LCB evaluator's word. `control-bir-oracle` and
 open Concrete Concrete.Backend
 
 private abbrev LCBOut (target : LCB.Target) :=
-  Interfaces.LCBInput (Driver.productionProfile .lcb target)
+  Interfaces.LCBInput (Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork)
 
 private abbrev LLVMOut (target : LCB.Target) :=
-  Interfaces.LLVMInput (Driver.productionProfile .llvm target)
+  Interfaces.LLVMInput (Driver.productionProfile .llvm target Concrete.Driver.productionSSAWork)
 
 private def parseRoute : String → Option Interfaces.Route
   | "checked" => some .checked
@@ -201,28 +201,28 @@ private def parseRoute : String → Option Interfaces.Route
 private def registeredLCB (route : Interfaces.Route) (target : LCB.Target)
     (src : ConcreteSpec.StageInterface.Source) : Except Refusal (LCBOut target) :=
   match route with
-  | .checked => Driver.build .lcb target src
+  | .checked => Driver.build .lcb target Concrete.Driver.productionSSAWork src
   | .unchecked =>
-    (Driver.run (Driver.production (Driver.productionProfile .lcb target)) .unchecked src).mapError
+    (Driver.run (Driver.production (Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork)) .unchecked src).mapError
       (Driver.Failure.toRefusal .lcb)
 
 /-- The registered LLVM output of `route`; the checked route is the CLI's `Driver.build`. -/
 private def registeredLLVM (route : Interfaces.Route) (target : LCB.Target)
     (src : ConcreteSpec.StageInterface.Source) : Except Refusal (LLVMOut target) :=
   match route with
-  | .checked => Driver.build .llvm target src
+  | .checked => Driver.build .llvm target Concrete.Driver.productionSSAWork src
   | .unchecked =>
-    (Driver.run (Driver.production (Driver.productionProfile .llvm target)) .unchecked src).mapError
+    (Driver.run (Driver.production (Driver.productionProfile .llvm target Concrete.Driver.productionSSAWork)) .unchecked src).mapError
       (Driver.Failure.toRefusal .llvm)
 
 private abbrev LCBCarriers (target : LCB.Target) :=
-  Driver.Carriers ConcreteSpec.StageInterface.slice0 (Driver.productionProfile .lcb target)
+  Driver.Carriers ConcreteSpec.StageInterface.slice0 (Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork)
 
 /-- Every carrier of one registered LCB run of `route` (`Driver.carriers`). Its final output is
 the run's (`Driver.carriers_output`); on the checked route that run is `Driver.build`'s. -/
 private def registeredLCBCarriers (route : Interfaces.Route) (target : LCB.Target)
     (src : ConcreteSpec.StageInterface.Source) : Except Refusal (LCBCarriers target) :=
-  (Driver.carriers (Driver.production (Driver.productionProfile .lcb target)) route src).mapError
+  (Driver.carriers (Driver.production (Driver.productionProfile .lcb target Concrete.Driver.productionSSAWork)) route src).mapError
     (Driver.Failure.toRefusal .lcb)
 
 private def hasSubstr (haystack needle : String) : Bool :=

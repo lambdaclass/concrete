@@ -16,7 +16,7 @@ open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterf
 def sourceOf (text : String) : Source :=
   ⟨Project.singleton mainSourcePath (SourceText.ofBytes text.toUTF8.toList), ⟨0⟩, slice0⟩
 
-abbrev profile : Profile := Driver.productionProfile .lcb .x86_64Linux
+abbrev profile : Profile := Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork
 
 /-- The CLI refusal of the production run on `route`. -/
 def refusal (route : Route) (text : String) : Except Refusal (BackendOutput profile) :=
@@ -216,7 +216,7 @@ example : (Driver.run (Driver.production noSlotProfile) .checked
     Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel)⟩
 
 /-- The LLVM production profile `concrete build --backend llvm` uses on the same target. -/
-abbrev llvmProfile : Profile := Driver.productionProfile .llvm .x86_64Linux
+abbrev llvmProfile : Profile := Driver.productionProfile .llvm .x86_64Linux Concrete.Driver.productionSSAWork
 
 /-- The LLVM profile with a BIR frame-slot bound below the single slot of `20 + 22`. -/
 private abbrev noSlotLLVMProfile : Profile := { llvmProfile with maxBIRSlots := 0 }

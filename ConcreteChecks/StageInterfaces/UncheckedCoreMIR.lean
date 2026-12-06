@@ -19,7 +19,7 @@ open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterf
 private def sourceOf (text : String) : Source :=
   ⟨Project.singleton mainSourcePath (SourceText.ofBytes text.toUTF8.toList), ⟨0⟩, slice0⟩
 
-private abbrev profile : Profile := Driver.productionProfile .lcb .x86_64Linux
+private abbrev profile : Profile := Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork
 
 private abbrev overflowSource : Source := sourceOf "fn main() -> u8 { return 255 + 1; }"
 

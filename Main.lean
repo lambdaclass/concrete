@@ -102,8 +102,11 @@ private def build (source dir : System.FilePath) (backend : Option String) :
   let root ← toolIO "resolve project root" (IO.FS.realPath ".")
   unless path == root / source do
     throw (.usageError "source path must be canonical and project-relative")
-  let version ← liftExcept <| (← Driver.Project.checkInvocation (root / "Concrete.toml")).mapError
-    Refusal.manifest
+  -- The root manifest is read and decoded once, before compilation; its effective SSA work
+  -- limit (`budgets.ssa-work-ticks` or the default) selects the profile of both backends.
+  let (_, version, settings) ← liftExcept <|
+    (← Driver.Project.checkInvocation (root / "Concrete.toml")).mapError Refusal.manifest
+  let ssaWork := Driver.ssaWorkOf settings
   let bytes ← toolIO "read source" (IO.FS.readBinFile path)
   let input ← liftExcept (Stages.Input.ofPath sourcePath bytes)
   -- The registered front end runs first, so a source refusal wins over installation and
@@ -121,8 +124,8 @@ private def build (source dir : System.FilePath) (backend : Option String) :
     | throw (.internal s!"native helper returned an unknown target: {host}")
   -- Each backend writes the bytes of its registered output (Concrete.Driver.finish).
   let (lcb, lcbInputs) ← if backend == some "llvm" then pure ("-", #[]) else do
-    let output : Interfaces.LCBInput (Driver.productionProfile .lcb target) ←
-      liftExcept (Driver.finish .lcb target admitted)
+    let output : Interfaces.LCBInput (Driver.productionProfile .lcb target ssaWork) ←
+      liftExcept (Driver.finish .lcb target ssaWork admitted)
     let lcb ← toolIO "locate LCB"
       (IO.FS.realPath (installation / ".lake/packages/lean-compiler-backend/.lake/build/bin/lcb"))
     let assembly ← liftExcept ((EmitLCB.assemble output).mapError LCB.assembleRefusal)
@@ -130,8 +133,8 @@ private def build (source dir : System.FilePath) (backend : Option String) :
   let mut inputs := #[]
   let mut artifacts := #[]
   if backend != some "lcb" then
-    let output : Interfaces.LLVMInput (Driver.productionProfile .llvm target) ←
-      liftExcept (Driver.finish .llvm target admitted)
+    let output : Interfaces.LLVMInput (Driver.productionProfile .llvm target ssaWork) ←
+      liftExcept (Driver.finish .llvm target ssaWork admitted)
     inputs := #[("component.ll", output.bytesAt .component), ("launcher.ll", output.bytesAt .launcher)]
     artifacts := #["component.o", "launcher.o", "llvm.exe", "llvm.link.sha256"]
   if !lcbInputs.isEmpty then
