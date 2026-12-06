@@ -181,7 +181,7 @@ structure Codec where
   bir : Concrete.BIR.Program → ByteArray
   lcbFunction : LeanCompilerBackend.Verified.Source.Function → ByteArray
   lcbJob : LeanCompilerBackend.Verified.FunctionJob → ByteArray
-  sites : Concrete.BIR.SiteTable → ByteArray
+  sites : Interfaces.TrapTable → ByteArray
   certificate : PreLinkCertificate → ByteArray
   note : ExecutableNote → ByteArray
   refusal : RefusalCertificate → ByteArray
@@ -394,9 +394,9 @@ def IdentityMatches (codec : Codec) (ctx : ReplayContext)
 
 /-- The certificate's LCB inputs are those of the exact registered output and its build: the
 pinned revision and compiler identity, the digests of the output's LCB source function, its
-LCB job (`LCBJob.lcbFunctionJob`) and its runtime input, and of the build's assemblies and
-objects. The site-table digest (`Codec.sites` over a scalar site table) and the checked
-adapter and profile evidence stay with ISS-0157. -/
+LCB job (`LCBJob.lcbFunctionJob`), its trap table (`Codec.sites`) and its runtime input, and of
+the build's assemblies and objects. The checked adapter and profile evidence stay with
+ISS-0157. -/
 def RegistryInputsMatch {profile : Interfaces.Profile} (codec : Codec) (inputs : BackendInputs)
     (output : Interfaces.LCBInput profile) (build : Premises.RegistryLCBBuild) : Prop :=
   match inputs with
@@ -404,6 +404,7 @@ def RegistryInputsMatch {profile : Interfaces.Profile} (codec : Codec) (inputs :
     i.revision = build.revision ∧ i.compilerIdentity = build.compilerIdentity ∧
     i.function = codec.hash .lcbFunction (codec.lcbFunction output.body) ∧
     i.job = codec.hash .lcbJob (codec.lcbJob (Backend.LCBJob.lcbFunctionJob output.body)) ∧
+    i.siteTable = codec.hash .siteTable (codec.sites output.sites) ∧
     i.runtimeInput = codec.hash .runtimeInput output.runtimeInput ∧
     i.bodyAssembly = codec.hash .assembly build.bodyAssembly ∧
     i.runtimeAssembly = codec.hash .assembly build.runtimeAssembly ∧
@@ -419,6 +420,32 @@ def PreLinkEnvelope {profile : Interfaces.Profile} (codec : Codec) (ctx : Replay
     (build : Premises.RegistryLCBBuild) : Prop :=
   c.schemaVersion = codec.version ∧ IdentityMatches codec ctx input c.identity ∧
   c.loweringPath = lcbPath c.profile.target ∧ RegistryInputsMatch codec c.inputs output build
+
+/-- The certificate's LLVM inputs are those of the exact registered LLVM output and its build:
+the digests of the two module byte arrays `concrete build` writes for the output
+(`LLVMInput.bytesAt`) and of the build's two objects. The checked print correspondence
+evidence stays with ISS-0157. -/
+def RegistryLLVMInputsMatch {profile : Interfaces.Profile} (codec : Codec) (inputs : BackendInputs)
+    (output : Interfaces.LLVMInput profile) (build : Premises.RegistryLLVMBuild) : Prop :=
+  match inputs with
+  | .llvm i =>
+    i.componentModule = codec.hash .llvmModule (output.bytesAt .component) ∧
+    i.launcherModule = codec.hash .llvmModule (output.bytesAt .launcher) ∧
+    i.componentObject = codec.hash .objectFile build.componentObject ∧
+    i.launcherObject = codec.hash .objectFile build.launcherObject
+  | .lcb _ => False
+
+/-- Pre-link validation of an LLVM certificate at the registered LLVM output, independent of
+the LLVM tool handoff (no registered LLVM handoff proposition exists, ISS-0157): its schema
+version, its build identity against the input and the context, the LLVM lowering path, its LLVM
+inputs against the registered output and build (`RegistryLLVMInputsMatch`), its tool pins
+against the context (`ToolPinsMatch`) and its link-input digests against the build's. -/
+def RegistryLLVMPreLinkChecks {profile : Interfaces.Profile} (codec : Codec) (ctx : ReplayContext)
+    (input : Stages.Input) (c : PreLinkCertificate) (output : Interfaces.LLVMInput profile)
+    (build : Premises.RegistryLLVMBuild) : Prop :=
+  c.schemaVersion = codec.version ∧ IdentityMatches codec ctx input c.identity ∧
+  c.loweringPath = .llvm ∧ RegistryLLVMInputsMatch codec c.inputs output build ∧
+  ToolPinsMatch codec ctx c ∧ c.orderedLinkInputs = build.linkInputs.map (codec.hash .linkInput)
 
 /-- Refusal-certificate validation at the registered boundary: the schema version is the
 codec's, the identity is the input's and the context's, the graph is ordered, every node is a
@@ -763,8 +790,8 @@ private theorem conditionalPremisesLCB :
         .digestBinding] := rfl
 
 /-- The pre-link certificate of a registered build of `input`: its identity is the input's and
-the test context's, and its LCB inputs are the output's and the build's. The checked adapter
-and profile evidence and the site-table digest are placeholders (ISS-0157). -/
+the test context's, and its LCB inputs, including the trap-table digest, are the output's and
+the build's. The checked adapter and profile evidence are placeholders (ISS-0157). -/
 private def registeredCertificate {profile : Interfaces.Profile} (input : Stages.Input)
     (output : Interfaces.LCBInput profile) (build : Premises.RegistryLCBBuild) : PreLinkCertificate :=
   { registeredPreLink build with
@@ -773,7 +800,8 @@ private def registeredCertificate {profile : Interfaces.Profile} (input : Stages
     inputs := .lcb ⟨build.revision, build.compilerIdentity,
       testCodec.hash .lcbFunction (testCodec.lcbFunction output.body),
       testCodec.hash .lcbJob (testCodec.lcbJob (Backend.LCBJob.lcbFunctionJob output.body)),
-      ⟨ByteArray.empty⟩, testCodec.hash .runtimeInput output.runtimeInput, testEvidence, testEvidence,
+      testCodec.hash .siteTable (testCodec.sites output.sites),
+      testCodec.hash .runtimeInput output.runtimeInput, testEvidence, testEvidence,
       testCodec.hash .assembly build.bodyAssembly, testCodec.hash .assembly build.runtimeAssembly,
       testCodec.hash .objectFile build.bodyObject, testCodec.hash .objectFile build.runtimeObject⟩ }
 
@@ -809,7 +837,7 @@ private theorem registeredReceiptChecks {maxWork : Nat} (route : Route) (input :
     RegistryReceiptChecks testCodec receiptContext testTools (testNoteFormat answerImage) input
       (receiptOf input output assembly) output (registeredBuild output assembly) answerImage := by
   refine ⟨⟨rfl, rfl, rfl, rfl, rfl⟩,
-    ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+    ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
     registeredToolsMatch route ran assembled, ⟨rfl, rfl⟩, ?_⟩
   with_unfolding_all
     refine ⟨?_, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
@@ -930,11 +958,106 @@ example {maxWork : Nat} (input : Stages.Input)
         | other => other }) := by
   intro h
   have same : output.runtimeInput ++ ⟨#[0]⟩ = output.runtimeInput :=
-    congrArg Digest.bytes h.2.1.2.2.2.2.2.2.2.1
+    congrArg Digest.bytes h.2.1.2.2.2.2.2.2.2.2.1
   have size := congrArg ByteArray.size same
   have one : (⟨#[0]⟩ : ByteArray).size = 1 := rfl
   rw [ByteArray.size_append, one] at size
   omega
+
+/-- Appending a byte changes the bytes. -/
+private theorem append_byte_ne (bytes : ByteArray) : bytes ++ ⟨#[0]⟩ ≠ bytes := by
+  intro same
+  have size := congrArg ByteArray.size same
+  have one : (⟨#[0]⟩ : ByteArray).size = 1 := rfl
+  rw [ByteArray.size_append, one] at size
+  omega
+
+/-- A certificate whose trap-table digest is not that of the registered output's trap table is
+refused. -/
+example {maxWork : Nat} (input : Stages.Input)
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)) (assembly : String) :
+    ¬ checksOf input output assembly
+      (withCertificate input output assembly fun c => { c with inputs := match c.inputs with
+        | .lcb i => .lcb { i with siteTable := ⟨testCodec.sites output.sites ++ ⟨#[0]⟩⟩ }
+        | other => other }) :=
+  fun h => append_byte_ne _ (congrArg Digest.bytes h.2.1.2.2.2.2.2.2.2.1)
+
+/-! LLVM pre-link controls: the certificate of a registered LLVM output and build passes
+`RegistryLLVMPreLinkChecks`; changing any one of its four LLVM input digests is refused. -/
+
+/-- A test build of a registered LLVM output: two objects, their ordered link inputs and the
+linked image. -/
+private def registeredLLVMBuild : Premises.RegistryLLVMBuild :=
+  ⟨⟨#[1]⟩, ⟨#[2]⟩, [⟨#[1]⟩, ⟨#[2]⟩], answerImage⟩
+
+/-- The pre-link certificate of a registered LLVM output and build: the test certificate with
+the input's identity, the module digests of the output's exact bytes (`LLVMInput.bytesAt`), the
+build's object and link-input digests. -/
+private def registeredLLVMCertificate {profile : Interfaces.Profile} (input : Stages.Input)
+    (output : Interfaces.LLVMInput profile) (build : Premises.RegistryLLVMBuild) : PreLinkCertificate :=
+  { testPreLink with
+    identity := ⟨testCodec.hash .source input.source, testCodec.hash .compiler testContext.compiler,
+      testCodec.hash .spec testContext.spec, input.path⟩
+    inputs := .llvm ⟨testCodec.hash .llvmModule (output.bytesAt .component),
+      testCodec.hash .llvmModule (output.bytesAt .launcher), testEvidence,
+      testCodec.hash .objectFile build.componentObject, testCodec.hash .objectFile build.launcherObject⟩
+    orderedLinkInputs := build.linkInputs.map (testCodec.hash .linkInput) }
+
+open Interfaces in
+/-- **Positive LLVM pre-link witness at the registered boundary.** For every successful
+registered run on the LLVM profile that the native profile selects, the certificate of its
+output and the build passes the LLVM pre-link checks against the test context. -/
+private theorem registeredLLVMPreLinkChecks {maxWork : Nat} (route : Route) (input : Stages.Input)
+    {output : LLVMInput (Premises.RegistryLLVMProfile sampleProfile maxWork)}
+    (_ran : (Registry.pipeline (Slice0EndToEnd.passes
+      (Premises.RegistryLLVMProfile sampleProfile maxWork)) route).run input.stageSource = .ok output) :
+    RegistryLLVMPreLinkChecks testCodec testContext input
+      (registeredLLVMCertificate input output registeredLLVMBuild) output registeredLLVMBuild := by
+  refine ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, ⟨rfl, rfl, rfl, rfl⟩, ⟨rfl, ?_⟩, rfl⟩
+  intro pin member
+  obtain ⟨invocation, _, rfl⟩ := List.mem_map.mp member
+  exact ⟨invocation.tool.toUTF8, rfl, rfl⟩
+
+/-- The LLVM pre-link check of the registered certificate with its LLVM inputs changed by `f`. -/
+private abbrev llvmChecksWith {profile : Interfaces.Profile} (input : Stages.Input)
+    (output : Interfaces.LLVMInput profile) (f : LLVMInputs → LLVMInputs) : Prop :=
+  RegistryLLVMPreLinkChecks testCodec testContext input
+    { registeredLLVMCertificate input output registeredLLVMBuild with
+      inputs := match (registeredLLVMCertificate input output registeredLLVMBuild).inputs with
+        | .llvm i => .llvm (f i)
+        | other => other }
+    output registeredLLVMBuild
+
+/-- A component-module digest of other bytes than the output's component module is refused. -/
+example {profile : Interfaces.Profile} (input : Stages.Input) (output : Interfaces.LLVMInput profile) :
+    ¬ llvmChecksWith input output
+      ({ · with componentModule := ⟨output.bytesAt .component ++ ⟨#[0]⟩⟩ }) :=
+  fun h => append_byte_ne _ (congrArg Digest.bytes h.2.2.2.1.1)
+
+/-- A launcher-module digest of other bytes than the output's launcher module is refused. -/
+example {profile : Interfaces.Profile} (input : Stages.Input) (output : Interfaces.LLVMInput profile) :
+    ¬ llvmChecksWith input output
+      ({ · with launcherModule := ⟨output.bytesAt .launcher ++ ⟨#[0]⟩⟩ }) :=
+  fun h => append_byte_ne _ (congrArg Digest.bytes h.2.2.2.1.2.1)
+
+/-- A component-object digest of other bytes than the build's component object is refused. -/
+example {profile : Interfaces.Profile} (input : Stages.Input) (output : Interfaces.LLVMInput profile) :
+    ¬ llvmChecksWith input output
+      ({ · with componentObject := ⟨registeredLLVMBuild.componentObject ++ ⟨#[0]⟩⟩ }) :=
+  fun h => append_byte_ne _ (congrArg Digest.bytes h.2.2.2.1.2.2.1)
+
+/-- A launcher-object digest of other bytes than the build's launcher object is refused. -/
+example {profile : Interfaces.Profile} (input : Stages.Input) (output : Interfaces.LLVMInput profile) :
+    ¬ llvmChecksWith input output
+      ({ · with launcherObject := ⟨registeredLLVMBuild.launcherObject ++ ⟨#[0]⟩⟩ }) :=
+  fun h => append_byte_ne _ (congrArg Digest.bytes h.2.2.2.1.2.2.2)
+
+/-- Swapping the two module digests is refused whenever the output's two modules differ. -/
+example {profile : Interfaces.Profile} (input : Stages.Input) (output : Interfaces.LLVMInput profile)
+    (differ : output.bytesAt .component ≠ output.bytesAt .launcher) :
+    ¬ llvmChecksWith input output
+      (fun i => { i with componentModule := i.launcherModule, launcherModule := i.componentModule }) :=
+  fun h => differ (congrArg Digest.bytes h.2.2.2.1.1).symm
 
 /-- The refusal certificate of a registered build of `input` refusing with `refusal`. -/
 private def refusalCertificate (input : Stages.Input) (refusal : Refusal) : RefusalCertificate :=
