@@ -1,0 +1,3 @@
+### Runtime performance research note and cross-language benchmark suite (R-0749)
+
+The owner's decisions of 2026-12-06 are recorded in `docs/decisions.md`. Research note 07 in `docs/proposals/compiler-architecture/` states testable hypotheses for the runtime speed of Concrete's generated code against C, C++, Rust and Zig. It lists six optimization levers that rely on the proved guarantees, together with their risks and the cases where no win is expected, and fixes the benchmark method. The roadmap adds the benchmark suite R-0749, allocation planning from linear ownership (R-0750) and bounded partial evaluation (R-0751). It also extends R-0711, R-0730, R-0731, R-0727 and R-0424 with the performance hypothesis each lever owns. No language rule is decided.
