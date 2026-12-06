@@ -273,10 +273,16 @@ open ConcreteSpec.Core.Exec in
 #eval IO.FS.withTempDir fun dir => do
   let path := dir / "Concrete.toml"
   expect "missing directory entry permits standalone" ((← Project.checkInvocation path).isOk)
+  IO.FS.writeFile path "language-rules-version = \"0.1\"\n"
+  match ← Project.checkInvocation path with
+  | .ok (version, _) =>
+    expect "a pinned manifest selects the supported version"
+      (version == ConcreteSpec.Project.supportedLanguage)
+  | .error _ => expect "a pinned manifest resolves" false
   IO.FS.writeFile path "[policy]\n[assumptions]\n"
   match ← Project.checkInvocation path with
-  | .error (.schema (.pending ["policy"] _)) => pure ()
-  | _ => expect "present table awaits approved schema" false
+  | .error (.schema (.unknown (.table ["policy"]) _)) => pure ()
+  | _ => expect "the policy table is unknown in slice 0" false
   IO.FS.writeFile path "[policy\n"
   match ← Project.checkInvocation path with
   | .error (.invalid (.malformed _)) => pure ()
@@ -287,38 +293,85 @@ open ConcreteSpec.Core.Exec in
   | .error (.read _) => pure ()
   | _ => expect "non-file project entry refused" false
 
--- The slice 0 manifest schema (`[budgets] ssa-work-ticks`, decided 2026-12-06), through the
--- compiler's own boundary on manifest bytes (`Project.settings`, then `Project.resolve`).
+-- The slice 0 manifest schema (the required `language-rules-version` pin and `[budgets]
+-- ssa-work-ticks`, decided 2026-12-06), through the compiler's own resolver on manifest bytes
+-- (`Project.resolve`, which `concrete build` and certificate replay both run).
 #eval show IO Unit from do
-  let settingsOf (text : String) := Project.settings (some text.toUTF8)
+  let resolved (text : String) := Project.resolve (some text.toUTF8)
+  let pin := "language-rules-version = \"0.1\"\n"
   let ticks (text : String) : Option Nat :=
-    match settingsOf text with
-    | .ok s => s.ssaWorkTicks
+    match resolved text with
+    | .ok (_, s) => s.ssaWorkTicks
     | .error _ => none
   let refusal (text : String) : Option Concrete.ManifestRefusal :=
-    match settingsOf text with
+    match resolved text with
     | .ok _ => none
     | .error e => some e
-  let key := "[budgets]\nssa-work-ticks = "
+  let render (e : Concrete.ManifestRefusal) := (Concrete.Refusal.manifest e).render
+  let key := pin ++ "[budgets]\nssa-work-ticks = "
   -- Both endpoints are accepted.
   expect "accepts the least limit" (ticks (key ++ "1\n") == some 1)
   expect "accepts the 64-bit ceiling"
     (ticks (key ++ "9223372036854775807\n") == some 9223372036854775807)
-  expect "accepts a dotted key at the root" (ticks "budgets.ssa-work-ticks = 7\n" == some 7)
-  -- An omitted key, an empty table and the explicit default select identical profiles.
-  let defaulted := fun (manifest : Option ByteArray) =>
-    match Project.settings manifest with
-    | .ok s => some (Concrete.Driver.productionProfile .lcb .x86_64Linux (Concrete.Driver.ssaWorkOf s))
+  expect "accepts a dotted key at the root" (ticks (pin ++ "budgets.ssa-work-ticks = 7\n") == some 7)
+  expect "accepts the pin after the table's keys"
+    (ticks ("budgets.ssa-work-ticks = 7\n" ++ pin) == some 7)
+  -- A pin alone, an empty table and the explicit default select single-file mode's version and
+  -- profile.
+  let selected := fun (manifest : Option ByteArray) =>
+    match Project.resolve manifest with
+    | .ok (version, s) =>
+      some (version, Concrete.Driver.productionProfile .lcb .x86_64Linux (Concrete.Driver.ssaWorkOf s))
     | .error _ => none
-  let standalone := defaulted none
-  expect "single-file mode has the default limit"
-    (standalone.map (·.maxSSAWork) == some 64000000)
-  for text in ["", "[budgets]\n", key ++ "64000000\n"] do
-    let profile := defaulted (some text.toUTF8)
-    expect s!"{repr text} selects the single-file profile"
-      (profile.isSome && profile.map (·.maxSSAWork) == standalone.map (·.maxSSAWork) &&
-        profile.map (·.maxBIRSlots) == standalone.map (·.maxBIRSlots) &&
-        profile.map (·.maxImageStackBytes) == standalone.map (·.maxImageStackBytes))
+  let standalone := selected none
+  expect "single-file mode selects the supported version and the default limit"
+    (standalone.map (·.1) == some ConcreteSpec.Project.supportedLanguage &&
+      standalone.map (·.2.maxSSAWork) == some 64000000)
+  for text in [pin, pin ++ "[budgets]\n", key ++ "64000000\n"] do
+    let chosen := selected (some text.toUTF8)
+    expect s!"{repr text} selects the single-file version and profile"
+      (chosen.isSome && chosen.map (·.1) == standalone.map (·.1) &&
+        chosen.map (·.2.maxSSAWork) == standalone.map (·.2.maxSSAWork) &&
+        chosen.map (·.2.maxBIRSlots) == standalone.map (·.2.maxBIRSlots) &&
+        chosen.map (·.2.maxImageStackBytes) == standalone.map (·.2.maxImageStackBytes))
+  -- Every TOML string form of the canonical text is the pin.
+  for quoted in ["'0.1'", "\"\"\"0.1\"\"\"", "'''0.1'''", "\"\\u0030.1\""] do
+    expect s!"the pin {quoted} selects the supported version"
+      ((selected (some s!"language-rules-version = {quoted}\n".toUTF8)).map (·.1) ==
+        some ConcreteSpec.Project.supportedLanguage)
+  -- A missing pin is cited at the document, after the schema, also beside an override.
+  for text in ["", "[budgets]\n", "[budgets]\nssa-work-ticks = 200000000\n"] do
+    match refusal text with
+    | some e@(.languagePin .missing ⟨0, 0⟩) =>
+      expect s!"{repr text} names the missing pin"
+        (render e == "MANIFEST-PIN: Concrete.toml is missing required key 'language-rules-version' \
+          (supported value \"0.1\") [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 0..0]")
+    | _ => expect s!"{repr text} refuses for the missing pin" false
+  -- A well-formed unsupported pin is cited at its value.
+  match refusal ("language-rules-version = \"0.2\"\n[budgets]\nssa-work-ticks = 200000000\n") with
+  | some e@(.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 26⟩) =>
+    expect "an unsupported pin names both versions"
+      (render e == "MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". \
+        This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..26]")
+  | _ => expect "an unsupported pin is refused at its value" false
+  -- A malformed or wrongly typed pin is a value refusal, cited at the value.
+  for value in ["\"00.1\"", "\"0.01\"", "\"0.1.0\"", "\"1\"", "\"0.1 \"", "\"v0.1\"", "\"\"", "1",
+      "true", "[\"0.1\"]", "{ major = 0 }"] do
+    match refusal s!"language-rules-version = {value}\n" with
+    | some e@(.schema (.languageRulesVersion _ span)) =>
+      expect s!"the pin {value} is refused at its value" (span.start == 25)
+      expect s!"the pin {value} names the canonical form"
+        ((render e).startsWith "MANIFEST-VALUE: Concrete.toml key 'language-rules-version' must be a \
+          string in canonical MAJOR.MINOR form, for example \"0.1\" [rule \
+          ConcreteSpec.Project.Manifest.LanguageRulesVersionValueAccepted@1")
+    | _ => expect s!"the pin {value} is refused as a value" false
+  -- A float pin is outside the bounded syntax.
+  match refusal "language-rules-version = 0.1\n" with
+  | some (.invalid (.malformed _)) => pure ()
+  | _ => expect "a float pin is refused by the bounded syntax" false
+  match refusal (pin ++ pin) with
+  | some (.invalid (.redefined ["language-rules-version"] _)) => pure ()
+  | _ => expect "a duplicate pin is refused" false
   -- Out-of-range and wrongly typed values name the key, with the value's span.
   let valueRefused (label value : String) (expected : ConcreteSpec.Project.Manifest.Value) := do
     let text := key ++ value ++ "\n"
@@ -335,7 +388,7 @@ open ConcreteSpec.Core.Exec in
   valueRefused "a negative integer" "-1" (.integer "-1")
   valueRefused "negative zero" "-0" (.integer "-0")
   valueRefused "one above the ceiling" "9223372036854775808" (.integer "9223372036854775808")
-  valueRefused "a string" "\"64000000\"" .string
+  valueRefused "a string" "\"64000000\"" (.string "64000000")
   valueRefused "a boolean" "true" .boolean
   valueRefused "an array" "[1]" .array
   valueRefused "an inline table" "{ a = 1 }" .inlineTable
@@ -347,36 +400,45 @@ open ConcreteSpec.Core.Exec in
   match refusal (key ++ "5\nssa-work-ticks = 6\n") with
   | some (.invalid (.redefined path _)) => expect "a duplicate key names its path" (path == ["budgets", "ssa-work-ticks"])
   | _ => expect "a duplicate key is refused" false
-  match refusal "[budgets]\n[budgets]\n" with
+  match refusal (pin ++ "[budgets]\n[budgets]\n") with
   | some (.invalid (.redefined path _)) => expect "a duplicate table names its path" (path == ["budgets"])
   | _ => expect "a duplicate table is refused" false
-  -- Misspelled keys and tables, and keys outside the table, are unknown.
-  match refusal "[budgets]\nssa-work-tick = 5\n" with
-  | some (.schema (.unknown (.key ["budgets", "ssa-work-tick"]) span)) =>
-    expect "a misspelled key is cited at the key" (span.start == 10)
+  -- Misspelled keys and tables, keys outside their table and every other table, including
+  -- `[policy]`, `[assumptions]` and `[package]` with empty headers, are unknown, before the pin.
+  match refusal (pin ++ "[budgets]\nssa-work-tick = 5\n") with
+  | some e@(.schema (.unknown (.key ["budgets", "ssa-work-tick"]) span)) =>
+    expect "a misspelled key is cited at the key" (span.start == pin.utf8ByteSize + 10)
+    expect "a misspelled key is named"
+      ((render e).startsWith "MANIFEST-KEY: Concrete.toml has unknown key 'budgets.ssa-work-tick' \
+        [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@2")
   | _ => expect "a misspelled key is refused" false
-  match refusal "[budget]\nssa-work-ticks = 5\n" with
+  match refusal (pin ++ "[budget]\nssa-work-ticks = 5\n") with
   | some (.schema (.unknown (.table ["budget"]) span)) =>
-    expect "a misspelled table is cited at the header" (span.start == 1)
+    expect "a misspelled table is cited at the header" (span.start == pin.utf8ByteSize + 1)
   | _ => expect "a misspelled table is refused" false
-  match refusal "ssa-work-ticks = 5\n" with
+  match refusal (pin ++ "ssa-work-ticks = 5\n") with
   | some (.schema (.unknown (.key ["ssa-work-ticks"]) _)) => pure ()
   | _ => expect "the key outside its table is refused" false
-  match refusal "budgets = { ssa-work-ticks = 5 }\n" with
+  match refusal "[budgets]\nlanguage-rules-version = \"0.1\"\n" with
+  | some (.schema (.unknown (.key ["budgets", "language-rules-version"]) _)) => pure ()
+  | _ => expect "the pin inside a table is refused" false
+  match refusal (pin ++ "budgets = { ssa-work-ticks = 5 }\n") with
   | some (.schema (.unknown (.key ["budgets"]) _)) => pure ()
   | _ => expect "an inline budgets table is refused" false
-  -- Pending tables stay pending; a schema-valid manifest refuses for the missing language pin.
-  match refusal "[assumptions]\n" with
-  | some (.schema (.pending ["assumptions"] _)) => pure ()
-  | _ => expect "assumptions table stays pending" false
-  for text in ["", key ++ "200000000\n"] do
-    match Project.resolve (some text.toUTF8) with
-    | .error (.languagePin .missing) => pure ()
-    | _ => expect s!"{repr text} refuses for the missing language pin" false
+  for table in ["policy", "assumptions", "package"] do
+    for text in [pin ++ s!"[{table}]\n", s!"[{table}]\n"] do
+      match refusal text with
+      | some e@(.schema (.unknown (.table [t]) _)) =>
+        expect s!"{repr text} names the unknown table"
+          (t == table && (render e).startsWith s!"MANIFEST-KEY: Concrete.toml has unknown table '[{table}]'")
+      | _ => expect s!"{repr text} is refused as an unknown table" false
+  match refusal (pin ++ "schema-version = 1\n") with
+  | some (.schema (.unknown (.key ["schema-version"]) _)) => pure ()
+  | _ => expect "a global schema version key is unknown" false
   match Project.resolve none with
   | .ok (version, settings) =>
     expect "single-file mode selects the supported version and no override"
-      (version == ConcreteSpec.Project.supportedLanguage && settings.ssaWorkTicks.isNone)
+      (version == ConcreteSpec.Project.supportedLanguage && settings == ⟨none, none⟩)
   | .error _ => expect "single-file mode resolves" false
 
 namespace Slice1Corpus

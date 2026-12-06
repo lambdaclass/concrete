@@ -874,12 +874,22 @@ theorem syntaxRefused : RuleRefused Project.Manifest.SyntaxAccepted "a = " := by
   cbv <;> decide
 
 theorem schemaItemAccepted : RuleAccepted Project.Manifest.SchemaItemKnown
-    (.key ["budgets", "ssa-work-ticks"]) := by
+    (.key ["language-rules-version"]) := by
   unfold RuleAccepted
   decide
 
 theorem schemaItemRefused : RuleRefused Project.Manifest.SchemaItemKnown
-    (.key ["budgets", "ssa-work-tick"]) := by
+    (.table ["policy"]) := by
+  unfold RuleRefused
+  decide
+
+theorem languageRulesVersionAccepted : RuleAccepted Project.Manifest.LanguageRulesVersionValueAccepted
+    (.string "0.1") := by
+  unfold RuleAccepted
+  decide
+
+theorem languageRulesVersionRefused : RuleRefused Project.Manifest.LanguageRulesVersionValueAccepted
+    (.string "0.01") := by
   unfold RuleRefused
   decide
 
@@ -1097,6 +1107,8 @@ def registeredRuleExamples : List RuleExample :=
    ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxRefused⟩,
    ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaItemAccepted⟩,
    ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaItemRefused⟩,
+   ⟨``Project.Manifest.LanguageRulesVersionValueAccepted, ``ProjectRegistry.languageRulesVersionAccepted⟩,
+   ⟨``Project.Manifest.LanguageRulesVersionValueAccepted, ``ProjectRegistry.languageRulesVersionRefused⟩,
    ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksAccepted⟩,
    ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksRefused⟩] ++
   [⟨``Slice0Rules.Lexed, ``Slice0Rules.lexAccepted⟩,

@@ -91,14 +91,17 @@ def registeredRules : List RuleId :=
    ⟨``SourcePathSpan.ColumnMatches, 2⟩, Project.languagePinRule, Project.clauseRule,
    Project.tableVersionRule, Project.Manifest.sizeRule, Project.Manifest.encodingRule,
    Project.Manifest.depthRule, Project.Manifest.syntaxRule, Project.Manifest.schemaItemRule,
-   Project.Manifest.ssaWorkTicksRule] ++ slice0Rules ++ BackendPolicy.rules
+   Project.Manifest.languageRulesVersionValueRule, Project.Manifest.ssaWorkTicksRule] ++ slice0Rules ++ BackendPolicy.rules
 
 /-- Historical diagnostic IDs retained when a dependency changed the judgment.
 DepthAccepted@2 checks path depth in source order, including before later malformed text.
+SchemaItemKnown@2 knows the root key `language-rules-version` and no longer sets `[policy]` and
+`[assumptions]` apart as pending (docs/decisions.md#decided-2026-12-06-language-rules-pin).
 AdmittedProduction@3 delegates to `GrammarData.AdmittedAt 0`, admitting the shared
 grammar's slice-0 productions including empty declarations (`.endDecls`). -/
 def retiredRuleIds : List RuleId :=
-  [⟨`ConcreteSpec.Project.Manifest.DepthAccepted, 1⟩, ⟨`ConcreteSpec.Core.Slice0Rules.AdmittedProduction, 2⟩]
+  [⟨`ConcreteSpec.Project.Manifest.DepthAccepted, 1⟩, ⟨`ConcreteSpec.Core.Slice0Rules.AdmittedProduction, 2⟩,
+   ⟨`ConcreteSpec.Project.Manifest.SchemaItemKnown, 1⟩]
 
 /-- A rule reference whose exact name and revision occur in the registry. -/
 abbrev RegisteredRule := { rule : RuleId // rule ∈ registeredRules }

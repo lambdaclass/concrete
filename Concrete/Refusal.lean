@@ -18,8 +18,9 @@ inductive ManifestRefusal where
   | invalid (error : Manifest.Error)
   /-- The recognized document fails the slice 0 schema (`Manifest.decode`). -/
   | schema (error : Manifest.SchemaError)
-  /-- The schema-valid manifest does not select the supported language-rules version. -/
-  | languagePin (refusal : PinRefusal)
+  /-- The schema-valid manifest does not select the supported language-rules version: its pin is
+  missing, cited at the document (`⟨0, 0⟩`), or requests another version, cited at its value. -/
+  | languagePin (refusal : PinRefusal) (span : Manifest.ByteSpan)
   deriving DecidableEq, Repr
 
 /-- A natural number with its digits grouped in threes by commas, as in `64,000,000`. -/
@@ -35,7 +36,7 @@ private def dotted (path : List String) : String := ".".intercalate path
 private def describeValue : Manifest.Value → String
   | .integer text => text
   | .boolean => "a boolean"
-  | .string => "a string"
+  | .string _ => "a string"
   | .array => "an array"
   | .inlineTable => "an inline table"
 
@@ -46,10 +47,9 @@ def ManifestRefusal.code : ManifestRefusal → String
   | .encoding _ => "MANIFEST-ENCODING"
   | .invalid (.depth _) => "MANIFEST-DEPTH"
   | .invalid (.malformed _) | .invalid (.redefined ..) => "MANIFEST-SYNTAX"
-  | .schema (.pending ..) => "MANIFEST-SCHEMA"
   | .schema (.unknown ..) => "MANIFEST-KEY"
-  | .schema (.ssaWorkTicks ..) => "MANIFEST-VALUE"
-  | .languagePin _ => "MANIFEST-PIN"
+  | .schema (.languageRulesVersion ..) | .schema (.ssaWorkTicks ..) => "MANIFEST-VALUE"
+  | .languagePin .. => "MANIFEST-PIN"
 
 /-- Manifest diagnostics cite the exact registered rule for the refusal. -/
 private def ManifestRefusal.reference : ManifestRefusal → Option (RegisteredRule × Manifest.ByteSpan)
@@ -59,10 +59,11 @@ private def ManifestRefusal.reference : ManifestRefusal → Option (RegisteredRu
   | .invalid (.malformed span) | .invalid (.redefined _ span) =>
     some (⟨Manifest.syntaxRule, by decide⟩, span)
   | .schema (.unknown _ span) => some (⟨Manifest.schemaItemRule, by decide⟩, span)
+  | .schema (.languageRulesVersion _ span) =>
+    some (⟨Manifest.languageRulesVersionValueRule, by decide⟩, span)
   | .schema (.ssaWorkTicks _ span) => some (⟨Manifest.ssaWorkTicksRule, by decide⟩, span)
-  -- A missing pin has no text to cite: the pin belongs to the document as a whole.
-  | .languagePin _ => some (⟨languagePinRule, by decide⟩, ⟨0, 0⟩)
-  | .read _ | .schema (.pending ..) => none
+  | .languagePin _ span => some (⟨languagePinRule, by decide⟩, span)
+  | .read _ => none
 
 def ManifestRefusal.ruleId (refusal : ManifestRefusal) : Option RuleId :=
   refusal.reference.map (·.1.val)
@@ -74,21 +75,20 @@ def ManifestRefusal.message : ManifestRefusal → String
   | .invalid (.depth _) => s!"Concrete.toml exceeds the nesting limit of {Manifest.depthLimit}"
   | .invalid (.malformed _) => "Concrete.toml is malformed"
   | .invalid (.redefined path _) => s!"Concrete.toml defines `{dotted path}` more than once"
-  | .schema (.pending path _) =>
-    s!"Concrete.toml: `{dotted path}` requires an approved manifest schema"
-  | .schema (.unknown (.table path) _) =>
-    s!"Concrete.toml: unknown table `[{dotted path}]`; the supported table is `[budgets]`"
-  | .schema (.unknown (.key path) _) =>
-    s!"Concrete.toml: unknown key `{dotted path}`; the supported key is `{dotted Manifest.ssaWorkTicksPath}`"
+  | .schema (.unknown (.table path) _) => s!"Concrete.toml has unknown table '[{dotted path}]'"
+  | .schema (.unknown (.key path) _) => s!"Concrete.toml has unknown key '{dotted path}'"
+  | .schema (.languageRulesVersion ..) =>
+    s!"Concrete.toml key '{dotted Manifest.languageRulesVersionPath}' must be a string in canonical \
+      MAJOR.MINOR form, for example \"{supportedLanguage.canonical}\""
   | .schema (.ssaWorkTicks value _) =>
     s!"Concrete.toml: `{dotted Manifest.ssaWorkTicksPath}` must be an integer from 1 to \
       {groupedDigits Manifest.ssaWorkTicksMax}, found {describeValue value}"
-  | .languagePin .missing =>
-    s!"Concrete.toml must pin the language-rules version \
-      {supportedLanguage.major}.{supportedLanguage.minor}; no pin key is approved yet (R-0603)"
-  | .languagePin (.unsupported requested supported) =>
-    s!"Concrete.toml pins language-rules version {requested.major}.{requested.minor}; \
-      the supported version is {supported.major}.{supported.minor}"
+  | .languagePin .missing _ =>
+    s!"Concrete.toml is missing required key '{dotted Manifest.languageRulesVersionPath}' \
+      (supported value \"{supportedLanguage.canonical}\")"
+  | .languagePin (.unsupported requested supported) _ =>
+    s!"Concrete.toml key '{dotted Manifest.languageRulesVersionPath}' requests \
+      \"{requested.canonical}\". This compiler supports \"{supported.canonical}\"."
 
 
 open ConcreteSpec.StageInterface (RefusalCause ParserIssue Surface0Issue ParseRefusal

@@ -3,7 +3,8 @@ import Concrete.MIR
 import ConcreteSpec.Spec.ProjectPolicy
 
 /-! Project-file I/O at the compiler boundary: the root manifest is read once, then decoded against
-the slice 0 schema (`Manifest.decode`) and its language selection checked. -/
+the slice 0 schema (`Manifest.decode`) and its language selection checked (`resolve`), the same
+function for `concrete build` and for certificate replay. -/
 
 namespace Concrete.Driver.Project
 open ConcreteSpec.Core (PackageId FnId)
@@ -31,23 +32,12 @@ def manifestDocument (text : String) : Except ManifestRefusal Manifest.Document 
 def parseManifest (text : String) : Except ManifestRefusal Unit :=
   (manifestDocument text).map fun _ => ()
 
-/-- What the root manifest's bytes determine, or what single-file mode (`none`) determines:
-the byte envelope, the bounded syntax and the slice 0 schema (`Manifest.decode`), in that order.
-The compiler applies its defaults to the result (`Driver.ssaWorkOf`). Certificate replay binds
-the recorded profile to this same function of the manifest bytes. -/
-def settings : Option ByteArray → Except ManifestRefusal Manifest.Settings
-  | none => .ok ⟨none⟩
-  | some bytes => do
-    let text ← manifestText bytes
-    let doc ← manifestDocument text
-    (Manifest.decode doc).mapError ManifestRefusal.schema
-
-/-- The language selection of an invocation: a manifest must pin the supported version, and
-single-file mode selects it. No key supplies the pin until its spelling is reviewed (R-0603), so
-a schema-valid manifest refuses with the missing pin. -/
-def selection : Option ByteArray → LanguageSelection
-  | none => .standalone
-  | some _ => .project none
+/-- What the root manifest's bytes determine: the byte envelope, the bounded syntax and the
+slice 0 schema (`Manifest.decode`), in that order. -/
+def settings (bytes : ByteArray) : Except ManifestRefusal Manifest.Settings := do
+  let text ← manifestText bytes
+  let doc ← manifestDocument text
+  (Manifest.decode doc).mapError ManifestRefusal.schema
 
 /-- Only an absent directory entry denotes single-file mode. Symlinks, inaccessible entries and
 special files are refused. The read is bounded by one byte beyond the size limit. -/
@@ -71,21 +61,51 @@ def readManifest (path : System.FilePath) : IO (Except ManifestRefusal (Option B
     catch e =>
       return .error (.read (toString e))
 
-/-- The invocation's project configuration, decoded once: the manifest's settings, then its
-language selection. -/
-def resolve (manifest : Option ByteArray) :
-    Except ManifestRefusal (LanguageRulesVersion × Manifest.Settings) := do
-  let decoded ← settings manifest
-  let version ← (selectLanguage supportedLanguage (selection manifest)).mapError
-    ManifestRefusal.languagePin
-  return (version, decoded)
+/-- The invocation's project configuration: the manifest's settings, then the typed selection they
+make passed to `selectLanguage` (docs/decisions.md#decided-2026-12-06-language-rules-pin). Single-file
+mode (`none`) selects the supported version and has no settings. A missing pin is cited at the
+document, an unsupported one at its value. `concrete build` resolves the root manifest's bytes
+once, before compilation, and certificate replay binds the recorded version and SSA work limit to
+this same function of the replayed manifest's bytes. -/
+def resolve : Option ByteArray →
+    Except ManifestRefusal (LanguageRulesVersion × Manifest.Settings)
+  | none => do
+    let version ← (selectLanguage supportedLanguage .standalone).mapError (.languagePin · ⟨0, 0⟩)
+    return (version, ⟨none, none⟩)
+  | some bytes => do
+    let decoded ← settings bytes
+    let span := (decoded.pin.map Manifest.Pin.span).getD ⟨0, 0⟩
+    let version ← (selectLanguage supportedLanguage decoded.selection).mapError (.languagePin · span)
+    return (version, decoded)
+
+/-- Every resolution selects the supported version. -/
+theorem resolve_supported {manifest : Option ByteArray} {version : LanguageRulesVersion}
+    {decoded : Manifest.Settings} (resolved : resolve manifest = .ok (version, decoded)) :
+    version = supportedLanguage := by
+  cases manifest with
+  | none =>
+    cases selected : selectLanguage supportedLanguage .standalone with
+    | error _ => simp [resolve, selected, Except.mapError, bind, Except.bind] at resolved
+    | ok v =>
+      simp [resolve, selected, Except.mapError, bind, Except.bind, pure, Except.pure] at resolved
+      exact resolved.1 ▸ selectLanguage_ok selected
+  | some bytes =>
+    cases decodedBytes : settings bytes with
+    | error _ => simp [resolve, decodedBytes, bind, Except.bind] at resolved
+    | ok s =>
+      cases selected : selectLanguage supportedLanguage s.selection with
+      | error _ => simp [resolve, decodedBytes, selected, Except.mapError, bind, Except.bind] at resolved
+      | ok v =>
+        simp [resolve, decodedBytes, selected, Except.mapError, bind, Except.bind, pure,
+          Except.pure] at resolved
+        exact resolved.1 ▸ selectLanguage_ok selected
 
 /-- Read the root manifest at `path` once and resolve it. -/
 def checkInvocation (path : System.FilePath) :
-    IO (Except ManifestRefusal (Option ByteArray × LanguageRulesVersion × Manifest.Settings)) := do
+    IO (Except ManifestRefusal (LanguageRulesVersion × Manifest.Settings)) := do
   match ← readManifest path with
   | .error e => return .error e
-  | .ok manifest => return (resolve manifest).map (manifest, ·)
+  | .ok manifest => return resolve manifest
 
 /-- Slice 0 MIR contains a single straight-line function. Classify its operations exhaustively
 so that adding an operation requires revisiting the policy facts. Stack usage requires backend
@@ -134,7 +154,8 @@ where
 end Concrete.Driver.Project
 
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
--- `Concrete.Certificate` evaluates `settings` in the kernel, so its equation lemmas are realized here.
+-- `Concrete.Certificate` evaluates `resolve` in the kernel, so its equation lemmas are realized here.
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.manifestDocument.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.manifestText.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Driver.Project.resolve.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Driver.Project.settings.eq_1

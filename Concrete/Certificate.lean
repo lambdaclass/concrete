@@ -27,12 +27,16 @@ inductive Backend where
   | llvm | lcb
   deriving DecidableEq
 
-/-- Identity common to the pre-link certificate and the receipt. -/
+/-- Identity common to the pre-link certificate, the refusal certificate and the receipt. -/
 structure BuildIdentity where
   source : Digest .source
   compiler : Digest .compiler
   spec : Digest .spec
   sourcePath : String
+  /-- The effective language-rules version the build selected (`Driver.Project.resolve`), recorded
+  in single-file mode as well. The versioned wire format encodes it as its canonical text
+  (`LanguageRulesVersion.canonical`, `"0.1"`), docs/decisions.md#decided-2026-12-06-language-rules-pin. -/
+  languageRules : ConcreteSpec.Project.LanguageRulesVersion
 
 /-- A resolved tool pin and its actual effective argument vector. -/
 structure PinnedInvocation where
@@ -404,28 +408,46 @@ def IdentityMatches (codec : Codec) (ctx : ReplayContext)
   identity.source = codec.hash .source input.source ∧ identity.sourcePath = input.path ∧
   identity.compiler = codec.hash .compiler ctx.compiler ∧ identity.spec = codec.hash .spec ctx.spec
 
-/-- The effective SSA work limit of the replayed project: its root manifest's bytes (`none` in
-single-file mode) decoded by the compiler's own boundary (`Driver.Project.settings`), with the
-compiler's default applied (`Driver.ssaWorkOf`); none if the boundary refuses the manifest. -/
-def manifestBudget (manifest : Option ByteArray) : Option Nat :=
-  (Driver.Project.settings manifest).toOption.map Driver.ssaWorkOf
+/-- The replayed project's selection: its root manifest's bytes (`none` in single-file mode)
+resolved by the compiler's own boundary (`Driver.Project.resolve`, the function `concrete build`
+runs before compilation), giving the selected language-rules version and the effective SSA work
+limit with the compiler's default applied (`Driver.ssaWorkOf`); none if the boundary refuses the
+manifest, for instance for a missing or unsupported pin. -/
+def manifestSelection (manifest : Option ByteArray) :
+    Option (ConcreteSpec.Project.LanguageRulesVersion × Nat) :=
+  (Driver.Project.resolve manifest).toOption.map fun (version, settings) =>
+    (version, Driver.ssaWorkOf settings)
 
-/-- A recorded SSA work limit is the replayed project's effective limit. A certificate whose
-recorded limit differs is refused even when both limits would admit the program. -/
-def BudgetMatches (manifest : Option ByteArray) (ssaWork : Nat) : Prop :=
-  manifestBudget manifest = some ssaWork
+/-- A recorded language-rules version and SSA work limit are the replayed project's. A certificate
+recording another version or limit is refused even when the program would compile under both. -/
+def ProjectMatches (manifest : Option ByteArray) (version : ConcreteSpec.Project.LanguageRulesVersion)
+    (ssaWork : Nat) : Prop :=
+  manifestSelection manifest = some (version, ssaWork)
 
-instance (manifest : Option ByteArray) (ssaWork : Nat) : Decidable (BudgetMatches manifest ssaWork) :=
+instance (manifest : Option ByteArray) (version : ConcreteSpec.Project.LanguageRulesVersion)
+    (ssaWork : Nat) : Decidable (ProjectMatches manifest version ssaWork) :=
   inferInstanceAs (Decidable (_ = _))
 
-/-- Single-file mode has the default SSA work limit. -/
-theorem budgetMatches_standalone : BudgetMatches none Driver.productionSSAWork := rfl
+/-- Single-file mode selects the supported version and the default SSA work limit. -/
+theorem projectMatches_standalone :
+    ProjectMatches none ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork := rfl
 
-/-- A project whose effective limit is `limit` binds no other recorded limit. -/
-theorem BudgetMatches.ne {manifest : Option ByteArray} {limit recorded : Nat}
-    (resolved : BudgetMatches manifest limit) (differs : limit ≠ recorded) :
-    ¬ BudgetMatches manifest recorded := fun h =>
+/-- A project that selects `version` and `limit` binds no other recorded pair. -/
+theorem ProjectMatches.ne {manifest : Option ByteArray}
+    {version recordedVersion : ConcreteSpec.Project.LanguageRulesVersion} {limit recorded : Nat}
+    (resolved : ProjectMatches manifest version limit)
+    (differs : (version, limit) ≠ (recordedVersion, recorded)) :
+    ¬ ProjectMatches manifest recordedVersion recorded := fun h =>
   differs (Option.some.inj (resolved.symm.trans h))
+
+/-- A manifest the boundary refuses binds no recorded version and limit. -/
+theorem ProjectMatches.refused {manifest : Option ByteArray}
+    {version : ConcreteSpec.Project.LanguageRulesVersion} {ssaWork : Nat}
+    (refused : manifestSelection manifest = none) : ¬ ProjectMatches manifest version ssaWork := by
+  intro h
+  unfold ProjectMatches at h
+  rw [refused] at h
+  cases h
 
 /-- The certificate's LCB inputs are those of the exact registered output and its build: the
 pinned revision and compiler identity, the digests of the output's LCB source function, its
@@ -493,8 +515,8 @@ link-input digests against the build's, and the BIR carrier and output being tho
 registered run at the LLVM profile the certificate's recorded profile selects (`RegistryRunAt`;
 `PreLinkValid`'s `BIRSlotsFit c.profile out.bir`). The module digests are of the bytes rendered
 at that profile, whose header names its target (`LLVMInput.bytesAt`). The run's SSA work limit is
-the certificate's recorded `c.profile.maxSSAWork`, which must be the effective limit of the replayed
-project's `manifest` (`BudgetMatches`). -/
+the certificate's recorded `c.profile.maxSSAWork`, which with its recorded language-rules version
+must be the replayed project's `manifest` selection (`ProjectMatches`). -/
 def RegistryLLVMPreLinkChecks (codec : Codec) (ctx : ReplayContext)
     (input : Stages.Input) (manifest : Option ByteArray) (c : PreLinkCertificate)
     (bir : RegistryBIR (Premises.RegistryLLVMProfile c.profile))
@@ -505,7 +527,7 @@ def RegistryLLVMPreLinkChecks (codec : Codec) (ctx : ReplayContext)
   RegistryLLVMInputsMatch codec c.inputs output build ∧
   ToolPinsMatch codec ctx c ∧ c.orderedLinkInputs = build.linkInputs.map (codec.hash .linkInput) ∧
   RegistryRunAt input (Premises.RegistryLLVMProfile c.profile) bir output ∧
-  BudgetMatches manifest c.profile.maxSSAWork
+  ProjectMatches manifest c.identity.languageRules c.profile.maxSSAWork
 
 /-- The replay of a refusal at its recorded stage through the registered driver: a `shared`
 refusal is the CLI's source phase refusing (`Driver.sourcePhase`); a target-phase refusal at
@@ -568,25 +590,27 @@ theorem RegistryRefusalAt.of_build {input : Stages.Input} {refusal : Refusal}
       exact ⟨.target (Driver.productionProfile backend target ssaWork) stage, rfl,
         admitted, failure, source, staged, rfl⟩
 
-/-- A recorded refusal stage against the replayed project's `manifest`: the manifest decodes
-(the CLI decodes it before the source phase), and a target-phase stage's recorded profile has the
-project's effective SSA work limit (`BudgetMatches`). -/
-def RefusalStage.BudgetMatches (manifest : Option ByteArray) : RefusalStage → Prop
-  | .shared => (manifestBudget manifest).isSome = true
-  | .target profile _ => Certificate.BudgetMatches manifest profile.maxSSAWork
+/-- A recorded refusal stage and language-rules version against the replayed project's `manifest`:
+the manifest resolves to that version (the CLI resolves it before the source phase), and a
+target-phase stage's recorded profile has the project's effective SSA work limit
+(`ProjectMatches`). -/
+def RefusalStage.ProjectMatches (manifest : Option ByteArray)
+    (version : ConcreteSpec.Project.LanguageRulesVersion) : RefusalStage → Prop
+  | .shared => (manifestSelection manifest).map Prod.fst = some version
+  | .target profile _ => Certificate.ProjectMatches manifest version profile.maxSSAWork
 
 /-- Refusal-certificate validation at the registered boundary: the schema version is the
 codec's, the identity is the input's and the context's, the graph is ordered, every node is a
 refusal node, one kernel-checked node replays the refusal at the certificate's recorded stage
-and profile through the registered driver (`RegistryRefusalAt`), and the recorded stage's SSA
-work limit is the replayed project's (`RefusalStage.BudgetMatches`). -/
+and profile through the registered driver (`RegistryRefusalAt`), and the recorded language-rules
+version and stage's SSA work limit are the replayed project's (`RefusalStage.ProjectMatches`). -/
 def RegistryRefusalChecks (codec : Codec) (ctx : ReplayContext) (input : Stages.Input)
     (manifest : Option ByteArray) (c : RefusalCertificate) : Prop :=
   c.schemaVersion = codec.version ∧ IdentityMatches codec ctx input c.identity ∧
   OrderedGraph c.evidenceGraph ∧
   Replays codec c.evidenceGraph .refusal (RegistryRefusalAt input c.stage c.refusal) ∧
   (∀ node ∈ c.evidenceGraph, node.obligation = .refusal) ∧
-  c.stage.BudgetMatches manifest
+  c.stage.ProjectMatches manifest c.identity.languageRules
 
 /-- A refusal certificate with an empty evidence graph replays no refusal. -/
 example (codec : Codec) (ctx : ReplayContext) (input : Stages.Input) (manifest : Option ByteArray)
@@ -614,8 +638,8 @@ the exact registered output (`PreLinkToolsMatch`), the note over the build's lin
 (`NoteMatches`), the evidence graph (`ReceiptGraphChecks`), and the BIR carrier and output
 being those of the registered run at the certificate's recorded profile (`RegistryRunAt`), which
 restores `PreLinkValid`'s `BIRSlotsFit c.profile out.bir` and binds the rest of the profile to
-the run as well, including its recorded SSA work limit, which must be the replayed project's
-effective limit (`BudgetMatches` against the root `manifest`). The frontend, BIR and backend
+the run as well, including its recorded SSA work limit, which with the recorded language-rules
+version must be the replayed project's selection (`ProjectMatches` against the root `manifest`). The frontend, BIR and backend
 correspondence evidence, the certificate's own evidence-graph shape over those obligations
 and the image-validated replay stay with ISS-0157. -/
 def RegistryReceiptChecks (codec : Codec) (ctx : ReplayContext)
@@ -630,7 +654,7 @@ def RegistryReceiptChecks (codec : Codec) (ctx : ReplayContext)
   NoteMatches codec format r.certificate .lcb build.image exe r.note ∧
   ReceiptGraphChecks r ∧
   RegistryRunAt input (Premises.RegistryLCBProfile r.certificate.profile) bir output ∧
-  BudgetMatches manifest r.certificate.profile.maxSSAWork
+  ProjectMatches manifest r.certificate.identity.languageRules r.certificate.profile.maxSSAWork
 
 example : OrderedGraph [⟨0, .frontend, .driverAttested, []⟩,
     ⟨1, .bir, .driverAttested, [0]⟩] := by
@@ -836,7 +860,8 @@ private def testContext : ReplayContext :=
   ⟨"test compiler".toUTF8, "test spec".toUTF8, testResolve, [], []⟩
 
 private def testPreLink : PreLinkCertificate :=
-  ⟨1, ⟨⟨answerInput.source⟩, ⟨testContext.compiler⟩, ⟨testContext.spec⟩, answerInput.path⟩,
+  ⟨1, ⟨⟨answerInput.source⟩, ⟨testContext.compiler⟩, ⟨testContext.spec⟩, answerInput.path,
+      ConcreteSpec.Project.supportedLanguage⟩,
     sampleProfile, .llvm, ⟨ByteArray.empty⟩,
     .llvm ⟨⟨ByteArray.empty⟩, ⟨ByteArray.empty⟩, testEvidence, ⟨ByteArray.empty⟩, ⟨ByteArray.empty⟩⟩,
     [], sampleProfile.tools.map (fun pin => ⟨pin, ⟨pin.tool.toUTF8⟩⟩),
@@ -1040,7 +1065,8 @@ private def registeredCertificate {profile : Interfaces.Profile} (input : Stages
     (build : Premises.RegistryLCBBuild) : PreLinkCertificate :=
   { registeredPreLink build with
     identity := ⟨testCodec.hash .source input.source, testCodec.hash .compiler testContext.compiler,
-      testCodec.hash .spec testContext.spec, input.path⟩
+      testCodec.hash .spec testContext.spec, input.path,
+      ConcreteSpec.Project.supportedLanguage⟩
     bir := testCodec.hash .bir (testCodec.bir bir)
     inputs := .lcb ⟨build.revision, build.compilerIdentity,
       testCodec.hash .lcbFunction (testCodec.lcbFunction output.body),
@@ -1577,7 +1603,8 @@ private def registeredLLVMCertificate (native : ImageTheorem.Profile) {profile :
     profile := native
     tools := native.tools.map fun pin => ⟨pin, ⟨pin.tool.toUTF8⟩⟩
     identity := ⟨testCodec.hash .source input.source, testCodec.hash .compiler testContext.compiler,
-      testCodec.hash .spec testContext.spec, input.path⟩
+      testCodec.hash .spec testContext.spec, input.path,
+      ConcreteSpec.Project.supportedLanguage⟩
     bir := testCodec.hash .bir (testCodec.bir bir)
     inputs := .llvm ⟨testCodec.hash .llvmModule (output.bytesAt .component),
       testCodec.hash .llvmModule (output.bytesAt .launcher), testEvidence,
@@ -1586,12 +1613,14 @@ private def registeredLLVMCertificate (native : ImageTheorem.Profile) {profile :
 
 open Interfaces in
 /-- **Positive LLVM pre-link witness at the registered boundary.** For every native profile,
-every project manifest whose effective SSA work limit is the one the profile records, and every
+every project manifest that selects the supported language-rules version, which the certificate
+records, and the SSA work limit the profile records, and every
 successful registered checked run on the LLVM profile it selects, the certificate at that
 profile of the run's BIR carrier, its output and the build passes the LLVM pre-link checks
 against the test context. -/
 private theorem registeredLLVMPreLinkChecks (native : ImageTheorem.Profile) (input : Stages.Input)
-    {manifest : Option ByteArray} (budget : BudgetMatches manifest native.maxSSAWork)
+    {manifest : Option ByteArray}
+    (project : ProjectMatches manifest ConcreteSpec.Project.supportedLanguage native.maxSSAWork)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile native)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLLVMProfile native))
       .checked input.stageSource = .ok c) :
@@ -1599,7 +1628,7 @@ private theorem registeredLLVMPreLinkChecks (native : ImageTheorem.Profile) (inp
       (registeredLLVMCertificate native input c.bir c.output registeredLLVMBuild) c.bir c.output
       registeredLLVMBuild := by
   refine ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, ⟨?_, ?_⟩, rfl, ⟨c, ran, rfl, rfl⟩,
-    budget⟩
+    project⟩
   · change List.map _ (List.map _ native.tools) = native.tools
     rw [List.map_map]
     exact List.map_id _
@@ -1673,7 +1702,8 @@ example (native : ImageTheorem.Profile) (input : Stages.Input)
 private def refusalCertificate (input : Stages.Input) (stage : RefusalStage) (refusal : Refusal) :
     RefusalCertificate :=
   ⟨testCodec.version, ⟨testCodec.hash .source input.source, testCodec.hash .compiler testContext.compiler,
-    testCodec.hash .spec testContext.spec, input.path⟩, stage, refusal,
+    testCodec.hash .spec testContext.spec, input.path,
+      ConcreteSpec.Project.supportedLanguage⟩, stage, refusal,
     [⟨0, .refusal, .kernelChecked testEvidence, []⟩]⟩
 
 private theorem singleRefusalOrdered :
@@ -1684,44 +1714,56 @@ private theorem singleRefusalOrdered :
   exact ⟨List.nodup_nil, fun _ h => by cases h⟩
 
 /-- **Positive refusal witness at the registered boundary.** A refusal that replays at a stage
-and profile, whose SSA work limit is the project manifest's, gives a certificate recording them
-that passes the registered refusal checks. -/
+and profile, against a project manifest that selects the supported language-rules version and the
+stage's SSA work limit, gives a certificate recording them that passes the registered refusal
+checks. -/
 private theorem registeredRefusalChecks (input : Stages.Input) {manifest : Option ByteArray}
     {stage : RefusalStage} {refusal : Refusal} (replayed : RegistryRefusalAt input stage refusal)
-    (budget : stage.BudgetMatches manifest) :
+    (project : stage.ProjectMatches manifest ConcreteSpec.Project.supportedLanguage) :
     RegistryRefusalChecks testCodec testContext input manifest
       (refusalCertificate input stage refusal) := by
   refine ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, singleRefusalOrdered,
-    ⟨testEvidence, ⟨_, List.Mem.head _, rfl, rfl⟩, ⟨replayed, trivial⟩⟩, ?_, budget⟩
+    ⟨testEvidence, ⟨_, List.Mem.head _, rfl, rfl⟩, ⟨replayed, trivial⟩⟩, ?_, project⟩
   intro node member
   rcases List.mem_singleton.mp member with rfl
   rfl
 
-/-- A stage `concrete build` selects at the effective SSA work limit of `manifest` records that
-limit. -/
-theorem RefusalStage.Selects.budgetMatches {backend : Interfaces.BackendKind}
-    {target : Backend.LCB.Target} {manifest : Option ByteArray} {ssaWork : Nat}
-    (resolved : manifestBudget manifest = some ssaWork) :
-    ∀ {stage : RefusalStage}, stage.Selects backend target ssaWork → stage.BudgetMatches manifest
+/-- A stage `concrete build` selects at the effective SSA work limit of `manifest`, recorded with
+the version `manifest` selects, matches the project. -/
+theorem RefusalStage.Selects.projectMatches {backend : Interfaces.BackendKind}
+    {target : Backend.LCB.Target} {manifest : Option ByteArray}
+    {version : ConcreteSpec.Project.LanguageRulesVersion} {ssaWork : Nat}
+    (resolved : Certificate.ProjectMatches manifest version ssaWork) :
+    ∀ {stage : RefusalStage}, stage.Selects backend target ssaWork →
+      stage.ProjectMatches manifest version
   | .shared, _ => by
-    change (manifestBudget manifest).isSome = true
+    change (manifestSelection manifest).map Prod.fst = some version
     rw [resolved]; rfl
   | .target _ _, selected => by
     change _ = _ at selected
     subst selected
     exact resolved
 
-/-- Every refusal of `concrete build` on a project whose manifest resolves to the effective SSA
-work limit `ssaWork` has a certificate, recording a stage that build selects, that passes the
-registered refusal checks against that manifest. -/
+/-- Every refusal of `concrete build` on a project, at the effective SSA work limit its root
+manifest resolves to (`Driver.Project.resolve`, as the CLI runs it), has a certificate, recording
+the version that manifest selects and a stage that build selects, that passes the registered
+refusal checks against that manifest. -/
 example (input : Stages.Input) (backend : Interfaces.BackendKind) (target : Backend.LCB.Target)
-    {manifest : Option ByteArray} {ssaWork : Nat} (resolved : manifestBudget manifest = some ssaWork)
-    {refusal : Refusal} (refused : Driver.build backend target ssaWork input.stageSource = .error refusal) :
-    ∃ stage, stage.Selects backend target ssaWork ∧
+    {manifest : Option ByteArray} {version : ConcreteSpec.Project.LanguageRulesVersion}
+    {settings : ConcreteSpec.Project.Manifest.Settings}
+    (resolved : Driver.Project.resolve manifest = .ok (version, settings)) {refusal : Refusal}
+    (refused : Driver.build backend target (Driver.ssaWorkOf settings) input.stageSource =
+      .error refusal) :
+    ∃ stage, stage.Selects backend target (Driver.ssaWorkOf settings) ∧
       RegistryRefusalChecks testCodec testContext input manifest
-        (refusalCertificate input stage refusal) :=
-  let ⟨stage, selected, replayed⟩ := RegistryRefusalAt.of_build refused
-  ⟨stage, selected, registeredRefusalChecks input replayed (selected.budgetMatches resolved)⟩
+        (refusalCertificate input stage refusal) := by
+  have project : ProjectMatches manifest ConcreteSpec.Project.supportedLanguage
+      (Driver.ssaWorkOf settings) := by
+    unfold ProjectMatches manifestSelection
+    rw [resolved, ← Driver.Project.resolve_supported resolved]
+    rfl
+  obtain ⟨stage, selected, replayed⟩ := RegistryRefusalAt.of_build refused
+  exact ⟨stage, selected, registeredRefusalChecks input replayed (selected.projectMatches project)⟩
 
 /-- A refusal certificate naming another refusal than the replayed one at the same stage is
 refused. -/
@@ -1808,7 +1850,7 @@ private theorem answerOneSlot :
 /-- The certificate of the zero-slot LLVM invocation's refusal at BIR construction passes. -/
 example : RegistryRefusalChecks testCodec testContext answerInput none
     (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal) :=
-  registeredRefusalChecks answerInput answerNoSlot budgetMatches_standalone
+  registeredRefusalChecks answerInput answerNoSlot projectMatches_standalone
 
 /-- A target-phase replay at a profile where the target phase succeeds fails. -/
 private theorem target_ok_not_replayed {profile : Interfaces.Profile} {stage : Driver.TargetStage}
@@ -1944,7 +1986,7 @@ example : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduct
     answerInput none (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild)
     c.bir c.output registeredLLVMBuild :=
   let ⟨c, _, ran, _, _⟩ := answerPairLLVM
-  ⟨c, registeredLLVMPreLinkChecks nativeProduction answerInput budgetMatches_standalone ran⟩
+  ⟨c, registeredLLVMPreLinkChecks nativeProduction answerInput projectMatches_standalone ran⟩
 
 /-- **BIR carrier substitution (LLVM).** The certificate of the registered answer run that records
 the BIR digest of the registered overflow run's BIR carrier is refused. -/
@@ -2052,7 +2094,7 @@ example : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmOneSlot
     answerInput none (registeredLLVMCertificate nativeOneSlot answerInput c.bir c.output registeredLLVMBuild)
     c.bir c.output registeredLLVMBuild :=
   let ⟨c, ran, _⟩ := answerOneSlotCarriers
-  ⟨c, registeredLLVMPreLinkChecks nativeOneSlot answerInput budgetMatches_standalone ran⟩
+  ⟨c, registeredLLVMPreLinkChecks nativeOneSlot answerInput projectMatches_standalone ran⟩
 
 /-- **The one-slot output with a zero-slot certificate.** The certificate of the registered
 answer run at the one-slot profile, with its recorded profile the zero-slot profile that the
@@ -2068,26 +2110,61 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmOneSlot}
   obtain ⟨_, _, source, staged, _⟩ := answerNoSlot
   exact no_carriers_of_refusal source staged run ran
 
-/-! #### SSA work limit binding
+/-! #### Language-rules version and SSA work limit binding
 
-A certificate records the effective SSA work limit (`Profile.maxSSAWork`), and the replay binds
-it to the replayed project's root manifest (`BudgetMatches`). The controls use the limit one tick
-above the default, which also admits `return 20 + 22`, so each refusal below comes from the
-binding alone: at that limit the registered run succeeds and, with a manifest selecting it, the
-certificate passes. -/
+A certificate records the effective language-rules version (`BuildIdentity.languageRules`) and SSA
+work limit (`Profile.maxSSAWork`), and the replay binds both to the replayed project's root
+manifest through the compiler's own resolver (`ProjectMatches`, `Driver.Project.resolve`). The
+limit controls use one tick above the default, which also admits `return 20 + 22`, so each refusal
+below comes from the binding alone: at that limit the registered run succeeds and, with a manifest
+selecting it, the certificate passes. The version controls change only the recorded version of a
+certificate that passes. -/
+
+/-- A pinned root manifest whose remaining text is `rest`. -/
+private def pinned (rest : String) : Option ByteArray :=
+  some ("language-rules-version = \"0.1\"\n" ++ rest).toUTF8
 
 /-- The root manifest that raises the SSA work limit one tick above the default. -/
-private def raisedManifest : Option ByteArray := some "[budgets]\nssa-work-ticks = 64000001\n".toUTF8
+private def raisedManifest : Option ByteArray := pinned "[budgets]\nssa-work-ticks = 64000001\n"
 
-private theorem raisedManifest_budget : BudgetMatches raisedManifest (Driver.productionSSAWork + 1) := by
+-- Kernel evaluation of a pinned manifest's text through `Driver.Project.resolve` recurses deeper
+-- than the default elaborator limit.
+set_option maxRecDepth 1024 in
+private theorem raisedManifest_project :
+    ProjectMatches raisedManifest ConcreteSpec.Project.supportedLanguage (Driver.productionSSAWork + 1) := by
   cbv <;> decide
 
-/-- An omitted key, an empty `[budgets]` table, an empty manifest and the explicit default all give
-single-file mode's effective limit, so they select identical profiles. -/
-example : manifestBudget (some "[budgets]\nssa-work-ticks = 64000000\n".toUTF8) = manifestBudget none ∧
-    manifestBudget (some "[budgets]\n".toUTF8) = manifestBudget none ∧
-    manifestBudget (some "".toUTF8) = manifestBudget none := by
-  refine ⟨?_, ?_, ?_⟩ <;> cbv <;> decide
+set_option maxRecDepth 1024 in
+/-- A pin alone, an omitted key, an empty `[budgets]` table and the explicit default all give
+single-file mode's selection, so they record the same version and select identical profiles. Every
+TOML string form of the pin decodes to the same version. -/
+example : manifestSelection (pinned "") = manifestSelection none ∧
+    manifestSelection (pinned "[budgets]\n") = manifestSelection none ∧
+    manifestSelection (pinned "[budgets]\nssa-work-ticks = 64000000\n") = manifestSelection none ∧
+    manifestSelection (some "language-rules-version = '0.1'\n".toUTF8) = manifestSelection none := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> cbv <;> decide
+
+set_option maxRecDepth 1024 in
+/-- The resolver refuses a manifest without the pin (also an empty one), with an unsupported pin, a
+malformed or wrongly typed pin, or an unknown table, so none of them binds a certificate. -/
+private theorem refusedSelections :
+    [some "".toUTF8, some "[budgets]\nssa-work-ticks = 64000001\n".toUTF8,
+      some "language-rules-version = \"0.2\"\n[budgets]\nssa-work-ticks = 64000001\n".toUTF8,
+      some "language-rules-version = \"0.01\"\n".toUTF8, some "language-rules-version = 1\n".toUTF8,
+      pinned "[policy]\n"].all (manifestSelection · |>.isNone) = true := by
+  cbv <;> decide
+
+/-- The raising manifest without its pin. -/
+private def unpinnedRaised : Option ByteArray := some "[budgets]\nssa-work-ticks = 64000001\n".toUTF8
+
+/-- The raising manifest pinning the unsupported version 0.2. -/
+private def unsupportedRaised : Option ByteArray :=
+  some "language-rules-version = \"0.2\"\n[budgets]\nssa-work-ticks = 64000001\n".toUTF8
+
+set_option maxRecDepth 1024 in
+private theorem unpinnedRaised_refused : manifestSelection unpinnedRaised = none := by cbv <;> decide
+set_option maxRecDepth 1024 in
+private theorem unsupportedRaised_refused : manifestSelection unsupportedRaised = none := by cbv <;> decide
 
 /-- The native and LLVM production profiles at the raised limit. -/
 private abbrev nativeRaised : Profile := { nativeProduction with maxSSAWork := Driver.productionSSAWork + 1 }
@@ -2107,7 +2184,7 @@ example : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised,
       (registeredLLVMCertificate nativeRaised answerInput c.bir c.output registeredLLVMBuild)
       c.bir c.output registeredLLVMBuild :=
   let ⟨c, ran, _⟩ := answerRaisedCarriers
-  ⟨c, registeredLLVMPreLinkChecks nativeRaised answerInput raisedManifest_budget ran⟩
+  ⟨c, registeredLLVMPreLinkChecks nativeRaised answerInput raisedManifest_project ran⟩
 
 /-- **Recorded limit only.** The same certificate replayed against the original inputs, single-file
 mode with the default limit, is refused although both limits admit the program. -/
@@ -2115,7 +2192,9 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised} :
     ¬ RegistryLLVMPreLinkChecks testCodec testContext answerInput none
       (registeredLLVMCertificate nativeRaised answerInput c.bir c.output registeredLLVMBuild)
       c.bir c.output registeredLLVMBuild :=
-  fun h => budgetMatches_standalone.ne (recorded := Driver.productionSSAWork + 1) (by decide) h.2.2.2.2.2.2.2.2
+  fun h => projectMatches_standalone.ne (recordedVersion := ConcreteSpec.Project.supportedLanguage)
+    (recorded := Driver.productionSSAWork + 1) (by decide)
+    h.2.2.2.2.2.2.2.2
 
 /-- **Manifest limit only.** The certificate of the registered answer run at the production profile
 replayed against the raising manifest is refused, although that run passes against the default. -/
@@ -2123,7 +2202,32 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} 
     ¬ RegistryLLVMPreLinkChecks testCodec testContext answerInput raisedManifest
       (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild)
       c.bir c.output registeredLLVMBuild :=
-  fun h => raisedManifest_budget.ne (recorded := Driver.productionSSAWork) (by decide) h.2.2.2.2.2.2.2.2
+  fun h => raisedManifest_project.ne (recordedVersion := ConcreteSpec.Project.supportedLanguage)
+    (recorded := Driver.productionSSAWork) (by decide) h.2.2.2.2.2.2.2.2
+
+/-- **Missing or unsupported pin.** The certificate that passes against the raising manifest is
+refused when that manifest lacks its pin or pins version 0.2: the resolver refuses both. -/
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised} :
+    ¬ RegistryLLVMPreLinkChecks testCodec testContext answerInput unpinnedRaised
+      (registeredLLVMCertificate nativeRaised answerInput c.bir c.output registeredLLVMBuild)
+      c.bir c.output registeredLLVMBuild ∧
+    ¬ RegistryLLVMPreLinkChecks testCodec testContext answerInput unsupportedRaised
+      (registeredLLVMCertificate nativeRaised answerInput c.bir c.output registeredLLVMBuild)
+      c.bir c.output registeredLLVMBuild :=
+  ⟨fun h => ProjectMatches.refused unpinnedRaised_refused h.2.2.2.2.2.2.2.2,
+   fun h => ProjectMatches.refused unsupportedRaised_refused h.2.2.2.2.2.2.2.2⟩
+
+/-- **Recorded version only.** The certificate of the registered answer run at the production
+profile, which passes in single-file mode, is refused there once it records version 0.2, although
+the program still compiles at the recorded profile. -/
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} :
+    ¬ RegistryLLVMPreLinkChecks testCodec testContext answerInput none
+      { registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild with
+        identity := { (registeredLLVMCertificate nativeProduction answerInput c.bir c.output
+          registeredLLVMBuild).identity with languageRules := ⟨0, 2⟩ } }
+      c.bir c.output registeredLLVMBuild :=
+  fun h => projectMatches_standalone.ne (recordedVersion := ⟨0, 2⟩) (recorded := Driver.productionSSAWork)
+    (by decide) h.2.2.2.2.2.2.2.2
 
 /-- The zero-slot LLVM profile at the raised limit, where `return 20 + 22` refuses at BIR
 construction with the same refusal. -/
@@ -2139,19 +2243,40 @@ private theorem answerRaisedNoSlot :
 /-- A refusal recorded at the raised limit passes against a manifest that selects it. -/
 example : RegistryRefusalChecks testCodec testContext answerInput raisedManifest
     (refusalCertificate answerInput (.target llvmRaisedNoSlot .birSlots) slotRefusal) :=
-  registeredRefusalChecks answerInput answerRaisedNoSlot raisedManifest_budget
+  registeredRefusalChecks answerInput answerRaisedNoSlot raisedManifest_project
 
 /-- **Recorded limit only (refusal).** Replayed against single-file mode it is refused, although
 the refusal replays at the recorded profile. -/
 example : ¬ RegistryRefusalChecks testCodec testContext answerInput none
     (refusalCertificate answerInput (.target llvmRaisedNoSlot .birSlots) slotRefusal) :=
-  fun h => budgetMatches_standalone.ne (recorded := Driver.productionSSAWork + 1) (by decide) h.2.2.2.2.2
+  fun h => projectMatches_standalone.ne (recordedVersion := ConcreteSpec.Project.supportedLanguage)
+    (recorded := Driver.productionSSAWork + 1) (by decide)
+    h.2.2.2.2.2
 
 /-- **Manifest limit only (refusal).** The default-limit refusal certificate replayed against the
 raising manifest is refused. -/
 example : ¬ RegistryRefusalChecks testCodec testContext answerInput raisedManifest
     (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal) :=
-  fun h => raisedManifest_budget.ne (recorded := Driver.productionSSAWork) (by decide) h.2.2.2.2.2
+  fun h => raisedManifest_project.ne (recordedVersion := ConcreteSpec.Project.supportedLanguage)
+    (recorded := Driver.productionSSAWork) (by decide) h.2.2.2.2.2
+
+/-- **Missing or unsupported pin (refusal).** The refusal certificate that passes against the
+raising manifest is refused when that manifest lacks its pin or pins version 0.2. -/
+example : ¬ RegistryRefusalChecks testCodec testContext answerInput unpinnedRaised
+      (refusalCertificate answerInput (.target llvmRaisedNoSlot .birSlots) slotRefusal) ∧
+    ¬ RegistryRefusalChecks testCodec testContext answerInput unsupportedRaised
+      (refusalCertificate answerInput (.target llvmRaisedNoSlot .birSlots) slotRefusal) :=
+  ⟨fun h => ProjectMatches.refused unpinnedRaised_refused h.2.2.2.2.2,
+   fun h => ProjectMatches.refused unsupportedRaised_refused h.2.2.2.2.2⟩
+
+/-- **Recorded version only (refusal).** The zero-slot refusal certificate, which passes in
+single-file mode, is refused there once it records version 0.2. -/
+example : ¬ RegistryRefusalChecks testCodec testContext answerInput none
+    { refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal with
+      identity := { (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal).identity
+        with languageRules := ⟨0, 2⟩ } } :=
+  fun h => projectMatches_standalone.ne (recordedVersion := ⟨0, 2⟩) (recorded := Driver.productionSSAWork)
+    (by decide) h.2.2.2.2.2
 
 /-- **Recorded limit only (LCB receipt).** A receipt of a registered answer run whose certificate
 records only a raised SSA work limit is refused against single-file mode, for every BIR carrier
@@ -2166,7 +2291,21 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (asse
       (withCertificate answerInput c.bir c.output assembly
         ({ · with profile := { sampleProfile with maxSSAWork := Driver.productionSSAWork + 1 } }))
       bir output (registeredBuild c.output assembly) answerImage :=
-  fun h => budgetMatches_standalone.ne (recorded := Driver.productionSSAWork + 1) (by decide) h.2.2.2.2.2.2
+  fun h => projectMatches_standalone.ne (recordedVersion := ConcreteSpec.Project.supportedLanguage)
+    (recorded := Driver.productionSSAWork + 1) (by decide)
+    h.2.2.2.2.2.2
+
+/-- **Recorded version only (LCB receipt).** The receipt of a registered answer run, which passes
+in single-file mode (`registeredReceiptChecks`), is refused there once its certificate records
+version 0.2. -/
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String) :
+    ¬ RegistryReceiptChecks testCodec receiptContext testTools
+      (testNoteFormat answerImage) answerInput none
+      (withCertificate answerInput c.bir c.output assembly
+        fun cert => { cert with identity := { cert.identity with languageRules := ⟨0, 2⟩ } })
+      c.bir c.output (registeredBuild c.output assembly) answerImage :=
+  fun h => projectMatches_standalone.ne (recordedVersion := ⟨0, 2⟩) (recorded := Driver.productionSSAWork)
+    (by decide) h.2.2.2.2.2.2
 
 /-- The zero-slot LCB profile of the receipt controls. -/
 private abbrev sampleNoSlot : Profile := { sampleProfile with maxBIRSlots := 0 }

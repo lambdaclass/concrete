@@ -78,7 +78,7 @@ private def buildNative (lib dir : System.FilePath) (backend : Option String)
       let detail := (verified.stdout ++ verified.stderr).trimAscii.toString
       throw (.toolFailure s!"native replay exited with status {verified.exitCode}: {detail}")
     -- Finish fallible reporting before committing the verified generation.
-    writeOutput "stdout" IO.getStdout s!"language-rules version {version.major}.{version.minor}\n"
+    writeOutput "stdout" IO.getStdout s!"language-rules version {version.canonical}\n"
     discard <| outputTransaction lib "publish build outputs"
       (#["publish", dir.toString, staging.toString] ++ names)
   finally
@@ -102,9 +102,11 @@ private def build (source dir : System.FilePath) (backend : Option String) :
   let root ← toolIO "resolve project root" (IO.FS.realPath ".")
   unless path == root / source do
     throw (.usageError "source path must be canonical and project-relative")
-  -- The root manifest is read and decoded once, before compilation; its effective SSA work
-  -- limit (`budgets.ssa-work-ticks` or the default) selects the profile of both backends.
-  let (_, version, settings) ← liftExcept <|
+  -- The root manifest is read and resolved once, before compilation (`Driver.Project.resolve`, the
+  -- function certificate replay binds): it selects the language-rules version reported below, and
+  -- its effective SSA work limit (`budgets.ssa-work-ticks` or the default) selects the profile of
+  -- both backends.
+  let (version, settings) ← liftExcept <|
     (← Driver.Project.checkInvocation (root / "Concrete.toml")).mapError Refusal.manifest
   let ssaWork := Driver.ssaWorkOf settings
   let bytes ← toolIO "read source" (IO.FS.readBinFile path)

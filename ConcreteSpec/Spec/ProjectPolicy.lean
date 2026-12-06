@@ -19,6 +19,35 @@ structure LanguageRulesVersion where
 /-- The sole language rules implemented by this pre-freeze slice. -/
 def supportedLanguage : LanguageRulesVersion := ⟨0, 1⟩
 
+/-- The canonical text of a version, `MAJOR.MINOR` in decimal, as in `"0.1"`: the value of the
+manifest's `language-rules-version` key and of the certificate's recorded version
+(docs/decisions.md#decided-2026-12-06-language-rules-pin). -/
+def LanguageRulesVersion.canonical (v : LanguageRulesVersion) : String :=
+  s!"{v.major}.{v.minor}"
+
+/-- A canonical decimal component: `0`, or an ASCII digit `1`–`9` followed by ASCII digits. -/
+private def decimalComponent? : List Char → Option Nat
+  | ['0'] => some 0
+  | c :: cs =>
+    if '1' ≤ c ∧ c ≤ '9' ∧ cs.all (fun d => '0' ≤ d ∧ d ≤ '9') then
+      some ((c :: cs).foldl (fun n d => 10 * n + (d.toNat - '0'.toNat)) 0)
+    else none
+  | [] => none
+
+/-- Decode the canonical text of a version: exactly two canonical decimal components separated
+by one `.`. Leading zeros, signs, whitespace, other separators and non-ASCII digits have none. -/
+def LanguageRulesVersion.ofCanonical? (text : String) : Option LanguageRulesVersion :=
+  match text.toList.splitOn '.' with
+  | [major, minor] => do return ⟨← decimalComponent? major, ← decimalComponent? minor⟩
+  | _ => none
+
+example : supportedLanguage.canonical = "0.1" := by decide
+example : LanguageRulesVersion.ofCanonical? "0.1" = some supportedLanguage := by decide
+example : LanguageRulesVersion.ofCanonical? "10.20" = some ⟨10, 20⟩ := by decide
+example : ["", "0", "1", ".1", "0.", "0..1", "0.1.0", "00.1", "0.01", "+0.1", "-0.1", " 0.1",
+    "0.1 ", "0,1", "0.1a", "a.1", "٠.١"].all (LanguageRulesVersion.ofCanonical? · = none) := by
+  decide
+
 inductive LanguageSelection where
   | standalone
   | project (pin : Option LanguageRulesVersion)
@@ -67,6 +96,15 @@ theorem selectLanguage_correct (supported : LanguageRulesVersion) (selection : L
     cases selection with
     | standalone => simp [h]
     | project pin => cases pin <;> simp [h]
+
+/-- A successful selection is the supported version. -/
+theorem selectLanguage_ok {supported : LanguageRulesVersion} {selection : LanguageSelection}
+    {version : LanguageRulesVersion} (selected : selectLanguage supported selection = .ok version) :
+    version = supported := by
+  unfold selectLanguage at selected
+  split at selected
+  · cases selected; rfl
+  · split at selected <;> cases selected
 
 /-- An analysis can report function-wide evidence or identify a particular site. -/
 inductive EvidenceOrigin where

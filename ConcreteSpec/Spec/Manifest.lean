@@ -1,4 +1,4 @@
-import ConcreteSpec.Spec.Ident
+import ConcreteSpec.Spec.ProjectPolicy
 
 namespace ConcreteSpec.Project.Manifest
 
@@ -272,11 +272,12 @@ private def dottedPrefixes (header : List String) : List String → List (List S
     tablePath :: dottedPrefixes tablePath (next :: rest)
 
 /-- The classified value of an assignment, as far as the typed schema inspects it. Integers keep
-their decimal text, which the recognizer has already checked (`decimalInteger`). -/
+their decimal text, which the recognizer has already checked (`decimalInteger`), and strings their
+decoded contents (escapes applied, delimiters removed), whatever their TOML quoting. -/
 inductive Value where
   | integer (text : String)
   | boolean
-  | string
+  | string (contents : String)
   | array
   | inlineTable
   deriving DecidableEq, Repr
@@ -297,10 +298,12 @@ structure Document where
   entries : List Entry
   deriving DecidableEq, Repr
 
+-- `document` classifies a value only after `value` has accepted it, so a quoted token here has
+-- decoded contents; `value` refuses a quoted token whose contents fail at their own span.
 private def classify (tokens : List Token) : Value :=
   match tokens with
   | ⟨.bare atom, _⟩ :: _ => if atom == "true" || atom == "false" then .boolean else .integer atom
-  | ⟨.quoted .., _⟩ :: _ => .string
+  | ⟨.quoted _ (.ok contents), _⟩ :: _ => .string contents
   | ⟨.mark '[', _⟩ :: _ => .array
   | _ => .inlineTable
 
@@ -390,12 +393,17 @@ def syntaxRule : Core.RuleId := ⟨``SyntaxAccepted, 1⟩
 /-! ## The slice 0 schema
 
 The typed content a slice 0 manifest may carry, decided 2026-12-06
-(docs/decisions.md#decided-2026-12-06-ssa-work-ticks): the table `[budgets]` and its key
-`ssa-work-ticks`, the SSA checker's work limit in ticks. The `[policy]` and `[assumptions]`
-tables are decided (docs/decisions.md#decided-project-concrete-toml) but their wire schema awaits
-review (R-0589), so their content is pending, not unknown. The language-rules pin is required
-(`LanguagePinAccepted`), and its keys await review (R-0603), so no key supplies it yet. Every
-other table or key is refused. -/
+(docs/decisions.md#decided-2026-12-06-language-rules-pin): the required root key
+`language-rules-version`, a string holding the canonical `MAJOR.MINOR` text of a version
+(`LanguageRulesVersion.ofCanonical?`), and the optional table `[budgets]` with its optional key
+`ssa-work-ticks`, the SSA checker's work limit in ticks
+(docs/decisions.md#decided-2026-12-06-ssa-work-ticks). There is no global schema version. Every
+other table or key is unknown, including `[policy]`, `[assumptions]` and `[package]`, whose wire
+schemas land with their own revisions. The pin's presence and support are the language selection's
+(`LanguagePinAccepted`), not the schema's. -/
+
+/-- The full key path of the language-rules pin. -/
+def languageRulesVersionPath : List String := ["language-rules-version"]
 
 /-- The full key path of the SSA work limit. -/
 def ssaWorkTicksPath : List String := ["budgets", "ssa-work-ticks"]
@@ -403,25 +411,36 @@ def ssaWorkTicksPath : List String := ["budgets", "ssa-work-ticks"]
 /-- The largest accepted SSA work limit, the portable signed 64-bit TOML integer ceiling. -/
 def ssaWorkTicksMax : Nat := 9223372036854775807
 
-/-- Tables whose wire schema awaits review. -/
-def pendingTables : List String := ["policy", "assumptions"]
-
 /-- A table header or an assignment, by its full path. -/
 inductive Item where
   | table (path : List String)
   | key (path : List String)
   deriving DecidableEq, Repr
 
-/-- The slice 0 schema has exactly the table `[budgets]` and the key `budgets.ssa-work-ticks`.
-An inline table or a value assigned to `budgets` is not the table. -/
+/-- The slice 0 schema has exactly the root key `language-rules-version`, the table `[budgets]` and
+the key `budgets.ssa-work-ticks`. An inline table or a value assigned to `budgets` is not the table.
+Revision 2: revision 1 also set `[policy]` and `[assumptions]` apart as pending and had no pin key. -/
 def SchemaItemKnown : Item → Prop
   | .table path => path = ["budgets"]
-  | .key path => path = ssaWorkTicksPath
+  | .key path => path = languageRulesVersionPath ∨ path = ssaWorkTicksPath
 
 instance (item : Item) : Decidable (SchemaItemKnown item) :=
   match item with
   | .table path => inferInstanceAs (Decidable (path = ["budgets"]))
-  | .key path => inferInstanceAs (Decidable (path = ssaWorkTicksPath))
+  | .key path => inferInstanceAs (Decidable (path = languageRulesVersionPath ∨ path = ssaWorkTicksPath))
+
+/-- The decoded language-rules pin: a TOML string whose contents are a canonical version. Every
+other value type and every other text has none. Whether the version is supported is the language
+selection's judgment (`selectLanguage`), so `"0.2"` decodes here. -/
+def languageRulesVersion? : Value → Option LanguageRulesVersion
+  | .string contents => LanguageRulesVersion.ofCanonical? contents
+  | _ => none
+
+def LanguageRulesVersionValueAccepted (value : Value) : Prop :=
+  (languageRulesVersion? value).isSome = true
+
+instance (value : Value) : Decidable (LanguageRulesVersionValueAccepted value) :=
+  inferInstanceAs (Decidable (_ = true))
 
 private def decimalValue (digits : List Char) : Nat :=
   digits.foldl (fun n c => 10 * n + (c.toNat - '0'.toNat)) 0
@@ -442,42 +461,54 @@ def SSAWorkTicksAccepted (value : Value) : Prop := (ssaWorkTicks? value).isSome 
 instance (value : Value) : Decidable (SSAWorkTicksAccepted value) :=
   inferInstanceAs (Decidable (_ = true))
 
-def schemaItemRule : Core.RuleId := ⟨``SchemaItemKnown, 1⟩
+def schemaItemRule : Core.RuleId := ⟨``SchemaItemKnown, 2⟩
+def languageRulesVersionValueRule : Core.RuleId := ⟨``LanguageRulesVersionValueAccepted, 1⟩
 def ssaWorkTicksRule : Core.RuleId := ⟨``SSAWorkTicksAccepted, 1⟩
 
 /-- The first schema refusal of a recognized document. -/
 inductive SchemaError where
-  /-- A `[policy]` or `[assumptions]` header or key, whose wire schema awaits review. -/
-  | pending (path : List String) (span : ByteSpan)
   | unknown (item : Item) (span : ByteSpan)
+  /-- `language-rules-version` with a value that is not a string holding a canonical version. -/
+  | languageRulesVersion (value : Value) (span : ByteSpan)
   /-- `budgets.ssa-work-ticks` with a value of the wrong type or outside its range. -/
   | ssaWorkTicks (value : Value) (span : ByteSpan)
   deriving DecidableEq, Repr
 
-/-- What a slice 0 manifest determines, before the compiler applies its defaults. -/
+/-- A decoded pin: the version it requests and the span of its value. -/
+structure Pin where
+  version : LanguageRulesVersion
+  span : ByteSpan
+  deriving DecidableEq, Repr
+
+/-- What a slice 0 manifest determines, before the language selection and the compiler's
+defaults: its pin, if present, and its SSA work limit, if present. -/
 structure Settings where
+  pin : Option Pin
   ssaWorkTicks : Option Nat
   deriving DecidableEq, Repr
 
-private def pendingPath (path : List String) : Bool :=
-  match path.head? with
-  | some table => pendingTables.contains table
-  | none => false
+/-- The language selection of a manifest with these settings (`LanguagePinAccepted`). -/
+def Settings.selection (settings : Settings) : LanguageSelection :=
+  .project (settings.pin.map Pin.version)
 
 /-- Decode a recognized document against the slice 0 schema: table headers in order, then
 assignments in order. The recognizer has already refused duplicate definitions. -/
 def decode (doc : Document) : Except SchemaError Settings := do
   for (path, span) in doc.tables do
-    if pendingPath path then throw (.pending path span)
     unless decide (SchemaItemKnown (.table path)) do throw (.unknown (.table path) span)
+  let mut pin := none
   let mut ticks := none
   for entry in doc.entries do
-    if pendingPath entry.path then throw (.pending entry.path entry.key)
     unless decide (SchemaItemKnown (.key entry.path)) do throw (.unknown (.key entry.path) entry.key)
-    match ssaWorkTicks? entry.value with
-    | some n => ticks := some n
-    | none => throw (.ssaWorkTicks entry.value entry.span)
-  return ⟨ticks⟩
+    if entry.path = languageRulesVersionPath then
+      match languageRulesVersion? entry.value with
+      | some version => pin := some ⟨version, entry.span⟩
+      | none => throw (.languageRulesVersion entry.value entry.span)
+    else
+      match ssaWorkTicks? entry.value with
+      | some n => ticks := some n
+      | none => throw (.ssaWorkTicks entry.value entry.span)
+  return ⟨pin, ticks⟩
 
 end ConcreteSpec.Project.Manifest
 
@@ -513,7 +544,6 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.dottedPrefixes.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.escape._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown._aux_1.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown._aux_3.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.key.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.key.invalid.eq_1
@@ -523,7 +553,6 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.path.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.pathLimitError._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.pathLimitError.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.pendingPath.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.punctuation.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.ssaWorkTicks?._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.ssaWorkTicks?.eq_1
