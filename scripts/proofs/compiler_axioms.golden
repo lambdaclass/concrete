@@ -2492,6 +2492,7 @@ Concrete.Interfaces.MIR.project.eq_1	Quot.sound propext
 Concrete.Interfaces.MIR.promotionView.eq_1	Quot.sound propext
 Concrete.Interfaces.MIR.promotionView_virtualParamsWF_iff	Quot.sound propext	+1 simp auxiliaries
 Concrete.Interfaces.MIR.signatures.eq_1	Quot.sound propext
+Concrete.Interfaces.MIRGraph.rootsBoundAt.eq_1	propext
 Concrete.Interfaces.MIRInst.assign.inj	
 Concrete.Interfaces.MIRInst.assign.injEq	propext
 Concrete.Interfaces.MIRInst.assign.sizeOf_spec	
@@ -2980,9 +2981,6 @@ Concrete.Interfaces.OperandFact.register.sizeOf_spec
 Concrete.Interfaces.OperationCheck.mk.inj	
 Concrete.Interfaces.OperationCheck.mk.injEq	propext
 Concrete.Interfaces.OperationCheck.mk.sizeOf_spec	
-Concrete.Interfaces.OwnerCorrespondence.eq_1	Quot.sound propext
-Concrete.Interfaces.OwnerMap.ownerOf.eq_1	
-Concrete.Interfaces.OwnerMap.rootMutable.eq_1	Quot.sound propext
 Concrete.Interfaces.PassFunctions.admissionEntry._proof_1	Quot.sound propext
 Concrete.Interfaces.PassFunctions.emitEntry_inputInvariant	Classical.choice Quot.sound propext
 Concrete.Interfaces.PassFunctions.emitEntry_trusted_of_lcb	Classical.choice Quot.sound propext
@@ -3161,6 +3159,7 @@ Concrete.Interfaces.Registry.pipeline_validated_unchecked	Classical.choice Quot.
 Concrete.Interfaces.ResidualAddsGuarded.eq_1	Quot.sound propext
 Concrete.Interfaces.ResidualAddsGuarded.residualAddsMatch	Quot.sound propext
 Concrete.Interfaces.ResidualAddsMatch.eq_1	Quot.sound propext
+Concrete.Interfaces.RetainsOwner.eq_1	Quot.sound propext
 Concrete.Interfaces.RetainsTypedRoots.backward	Quot.sound propext
 Concrete.Interfaces.RetainsTypedRoots.fn_mem_iff	Quot.sound propext
 Concrete.Interfaces.RetainsTypedRoots.forward	Quot.sound propext
@@ -3434,6 +3433,8 @@ Concrete.Interfaces.checkDominates.congr_simp	Quot.sound
 Concrete.Interfaces.checkDominates_eq_true_iff	Quot.sound propext
 Concrete.Interfaces.checkEliminationJustified_eq_true_iff	Quot.sound propext
 Concrete.Interfaces.checkFunctionRegisterFormed._sparseCasesOn_1.else_eq	propext
+Concrete.Interfaces.checkOwnerMutability.eq_1	Quot.sound propext
+Concrete.Interfaces.checkOwnerMutability_iff	Quot.sound propext	+3 simp auxiliaries
 Concrete.Interfaces.checkReachable_eq_true_iff	Quot.sound propext
 Concrete.Interfaces.checkRegisterFormation_eq_true_iff	Quot.sound propext
 Concrete.Interfaces.checkTablesFormed.eq_1	propext
@@ -3442,7 +3443,7 @@ Concrete.Interfaces.checked_add_no_overflow_iff	propext
 Concrete.Interfaces.checked_add_overflow_iff	propext
 Concrete.Interfaces.controlStep_effects	Quot.sound propext
 Concrete.Interfaces.controlStep_no_observation	Quot.sound propext
-Concrete.Interfaces.coreDeclaresOwner.eq_1	Quot.sound propext
+Concrete.Interfaces.coreBindersAt.eq_1	propext
 Concrete.Interfaces.coreOwnerMutable.eq_1	Quot.sound propext
 Concrete.Interfaces.coreTrapDiagnostic.eq_1	Quot.sound propext
 Concrete.Interfaces.coreTrapDiagnostic_of_origin	Quot.sound propext
@@ -3494,9 +3495,6 @@ Concrete.Interfaces.foldPasses_validated_iff	Quot.sound propext
 Concrete.Interfaces.graphBase.eq_1	propext
 Concrete.Interfaces.graphDefs.eq_1	propext
 Concrete.Interfaces.hostedOf.eq_1	Quot.sound propext
-Concrete.Interfaces.identityOwners.eq_1	Quot.sound propext
-Concrete.Interfaces.identityOwners_correspondence	Quot.sound propext
-Concrete.Interfaces.identityOwners_rootMutable	Quot.sound propext
 Concrete.Interfaces.instDecidableComposedEliminationsJustifiedAt._proof_1	Quot.sound propext
 Concrete.Interfaces.instDecidableEliminationJustifiedAt._proof_1	Quot.sound propext
 Concrete.Interfaces.instDecidableEqAccount.decEq._proof_1	
@@ -3732,9 +3730,9 @@ Concrete.Interfaces.lowerSSATerm.eq_4	propext
 Concrete.Interfaces.lowerSSATerm.eq_5	propext
 Concrete.Interfaces.lowerSSATerm.eq_def	propext
 Concrete.Interfaces.maxOf.eq_1	
-Concrete.Interfaces.mem_identityOwners	Quot.sound propext	+2 simp auxiliaries
 Concrete.Interfaces.mem_llvmModuleGlobals_of_defines	Quot.sound propext
 Concrete.Interfaces.mem_reachGraph_iff	Quot.sound propext
+Concrete.Interfaces.mem_retainedOwners	Quot.sound propext	+4 simp auxiliaries
 Concrete.Interfaces.normalizeSSAGraph.eq_1	
 Concrete.Interfaces.notAvoided.congr_simp	Quot.sound
 Concrete.Interfaces.notAvoided.eq_1	
@@ -3763,6 +3761,7 @@ Concrete.Interfaces.opcodeSignatureOk.eq_3	propext
 Concrete.Interfaces.opcodeSignatureOk.eq_4	propext
 Concrete.Interfaces.opcodeSignatureOk.eq_5	propext
 Concrete.Interfaces.opcodeSignatureOk.eq_6	propext
+Concrete.Interfaces.ownership_immutable_of_all	Quot.sound propext
 Concrete.Interfaces.parserEntry._proof_1	Quot.sound propext
 Concrete.Interfaces.parserEntry_run_eq_error_iff	Quot.sound propext
 Concrete.Interfaces.parserEntry_run_eq_ok_iff	Quot.sound propext
@@ -3786,7 +3785,7 @@ Concrete.Interfaces.placesDisjoint.eq_1
 Concrete.Interfaces.plain_add_eq_ok_of_no_overflow	Quot.sound propext
 Concrete.Interfaces.plain_add_eq_trap_of_overflow	propext
 Concrete.Interfaces.prepareAddresses_effects	propext
-Concrete.Interfaces.preservesOwnerMutability_of_identity	Quot.sound propext
+Concrete.Interfaces.preservesOwnerMutability_of_immutable	Quot.sound propext
 Concrete.Interfaces.reachGraph.eq_1	
 Concrete.Interfaces.reachGraphLoop.eq_1	
 Concrete.Interfaces.reachGraphLoop.eq_2	
@@ -3802,6 +3801,8 @@ Concrete.Interfaces.registerExecution.eq_1	Quot.sound propext
 Concrete.Interfaces.registerFunctionDefTable.eq_1	propext
 Concrete.Interfaces.registerView.eq_1	Quot.sound propext
 Concrete.Interfaces.registeredLCBEndToEnd	Classical.choice Quot.sound propext
+Concrete.Interfaces.retainedOwners.eq_1	Quot.sound propext
+Concrete.Interfaces.retainsMutableOwner.eq_1	Quot.sound propext
 Concrete.Interfaces.return_effects	Quot.sound propext
 Concrete.Interfaces.runtimeSite.eq_1	Quot.sound propext
 Concrete.Interfaces.runtimeSite_of_binds	Quot.sound propext
@@ -7602,6 +7603,8 @@ _private.Concrete.Core.LowerMIR.0.List.filterMap.match_1.eq_1
 _private.Concrete.Core.LowerMIR.0.List.filterMap.match_1.eq_2	
 _private.Concrete.Core.LowerMIR.0.Option.bind.match_1.eq_1	
 _private.Concrete.Core.LowerMIR.0.Option.bind.match_1.eq_2	
+_private.Concrete.Core.OwnerCorrespondence.0.Concrete.Interfaces.retainedOwners.match_3.eq_1	
+_private.Concrete.Core.OwnerCorrespondence.0.Concrete.Interfaces.retainedOwners.match_3.eq_2	
 _private.Concrete.Driver.Refines.0.Concrete.Driver.afterParse.match_1.eq_1	
 _private.Concrete.Driver.Refines.0.Concrete.Driver.afterParse.match_1.eq_2	
 _private.Concrete.Driver.Refines.0.Concrete.Driver.bind_eq	
