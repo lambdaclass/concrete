@@ -1,5 +1,4 @@
 import Concrete.Interfaces.Pipeline
-import Concrete.SealedEquations.Interfaces.Contracts
 
 /-! The memory representation used by the emitter simulation. Only located operations
 enter the collapsed body. The feature scan excludes synthetic operations before emission. -/
