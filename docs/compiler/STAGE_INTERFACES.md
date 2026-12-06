@@ -295,7 +295,14 @@ in the Work module and a recursive declaration nested under a reviewed name.
 
 The default is a fixed 64,000,000 ticks. The 160-function benchmark uses
 28,243,094 ticks and must stay within 48,000,000, leaving at least 25% headroom.
-Callers can supply an explicit limit through the profile. The registered entry re-entry fixture
+A project sets its limit with `[budgets] ssa-work-ticks` in the root `Concrete.toml`, an
+integer from 1 through 9,223,372,036,854,775,807
+([decision](../decisions.md#decided-2026-12-06-ssa-work-ticks)). `concrete build` decodes the
+manifest once (`Driver.Project.settings`) and passes the effective limit
+(`Driver.ssaWorkOf`) to the profile of both backends. A program over the limit ends
+`BACKEND-LIMIT` with status 2, naming the attempted tick and the key. Certificates record the
+effective limit (`ImageTheorem.Profile.maxSSAWork`), and replay binds it to the replayed
+manifest (`Certificate.BudgetMatches`). The registered entry re-entry fixture
 accepts at 12,809 ticks and reports the first excess attempt when limited
 to 12,808. [Budget regression](../../scripts/checks/compiler/ssa_work_budget.sh)
 
@@ -525,7 +532,8 @@ stays open. The driver writes bytes, with no conversion in between.
 
 The target comes from the native helper's `target` query, the same authority that
 selects the clang and LCB targets, for both backends: the LLVM output now carries the
-profile's target header. The work limit is the decided 64,000,000 SSA ticks. No
+profile's target header. The work limit is the manifest's `budgets.ssa-work-ticks`, by
+default the decided 64,000,000 SSA ticks. No
 Slice 0 stage consults the image stack budget, and the BIR slot limit had no
 pre-cutover counterpart, so `productionProfile` sets them to 8 MiB and
 `2 ^ 32`. The stack field refuses nothing. The slot ceiling is an executable

@@ -14,6 +14,59 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-06-ssa-work-ticks"></a>
+## Decided 2026-12-06 — The SSA work limit is `[budgets] ssa-work-ticks` in `Concrete.toml`
+
+Status: decided
+Source: Decided by Codex at owner delegation
+
+Context: the [SSA work budget decision](#decided-2026-12-05-ssa-work-budget) makes the 64,000,000
+tick default raiseable without naming the interface. Budgets and policies live only in
+`Concrete.toml`, not in command-line flags ([row](#decided-project-concrete-toml)). The owner
+delegated the spelling to Codex.
+
+Decided:
+
+```toml
+[budgets]
+ssa-work-ticks = 64000000
+```
+
+1. **Spelling.** The table `[budgets]` and the key `ssa-work-ticks` in the project root's
+   `Concrete.toml`. The unit is in the key because the limit counts deterministic ticks of the SSA
+   checker and has no wall-clock meaning. A dedicated table gives compiler resource limits one home
+   and keeps `[policy]` for requirements checked against program facts. The R-0589/R-0603 schema
+   review settles the spelling before release, since renaming it later would force a manifest
+   migration or a second spelling.
+2. **Type and range.** A TOML integer from 1 through 9,223,372,036,854,775,807, the portable signed
+   64-bit TOML ceiling, decoded into a `Nat` after validation. Every accepted value is a finite
+   limit, and a smaller value deliberately tightens it. The default is 64,000,000 when the
+   manifest, the table or the key is absent; the explicit default and the omitted key select
+   identical profiles.
+3. **Validation.** The root manifest is decoded once through the bounded project-file boundary,
+   before compilation. Wrong types, zero, negatives, overflow, unknown keys or tables and
+   redefinitions are refused with a typed manifest diagnostic naming the path and its location;
+   an invalid value names `budgets.ssa-work-ticks` and its range. A float is outside the bounded
+   syntax and is refused there at its location.
+4. **Refusal.** The checker allows exactly the configured count and refuses the first excess tick
+   with the typed resource rule `Profile.maxSSAWork` and status 2, for example
+   ``BACKEND-LIMIT: incomplete (LCB backend: SSA checking: attempted tick 64,000,001 exceeds `budgets.ssa-work-ticks` = 64,000,000 in `Concrete.toml`)``.
+   The attempted tick is the first excess, not the total work the program needs.
+5. **Certificates.** The versioned certificate profile records the effective limit, also when it
+   is the default. Replay derives the registered run's limit from that field for success and for
+   LCB, LLVM and target-stage refusal replay, and binds it to the limit the replayed manifest
+   selects: a certificate whose recorded limit differs is refused, even when both limits admit the
+   program.
+6. **Other bounds.** If the owner exposes the BIR frame-slot ceiling of ISS-0155, it is spelled
+   `budgets.bir-frame-slots`. The image stack budget constrains the produced executable, so it
+   stays with the project's stack policy and its final-image admission. This decision leaves their
+   spelling, enforcement and production values to that work.
+
+The language-rules pin that a manifest build requires
+([item 4](#decided-2026-11-25-slice1-delegated)) still has no reviewed key (R-0603), so a
+schema-valid manifest is refused for the missing pin until that review lands. Until then the
+override is exercised through the compiler's manifest decoder and driver, not through the CLI.
+
 <a id="decided-2026-12-06-runtime-performance"></a>
 ## Decided 2026-12-06 — Research the runtime speed of the generated code and compare it with C, C++, Rust and Zig
 

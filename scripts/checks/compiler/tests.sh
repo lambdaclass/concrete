@@ -516,6 +516,21 @@ cli_resource_refused() {
     cmp -s "$3" "$dir/lcb.stderr"
 }
 
+# A valid slice 0 program whose SSA check needs more than the default 64,000,000 ticks and
+# fewer than 200,000,000 (`budgets.ssa-work-ticks`, docs/decisions.md#decided-2026-12-06-ssa-work-ticks):
+# forty bindings with 7,000-character names, all live in the returned sum, within the LCB value limit.
+write_ssa_budget_program() {
+  python3 -I -c '
+import sys
+names = ["x" * 7000 + str(i) for i in range(40)]
+body = "".join(f"    let {n}: u8 = 0;\n" for n in names)
+expr = names[0]
+for n in names[1:]:
+    expr = f"({expr} + {n})"
+sys.stdout.write("fn main() -> u8 {\n" + body + f"    return {expr};\n}}\n")
+' >"$1"
+}
+
 # The backend-specific expectation exercises the public driver and its native build policy.
 check_backend_limit() {
   local path=${1#con:}
@@ -747,6 +762,18 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ] && [ "$shard" != gates 
     echo "FAIL pinned BIR: expected status 0, got $rc"
     fail=1
   fi
+  mkdir -p "$work/ctl/ssa-budget"
+  write_ssa_budget_program "$work/ctl/ssa-budget/budget.con"
+  printf '[budgets]\nssa-work-ticks = 200000000\n' >"$work/ctl/ssa-budget/Concrete.toml"
+  rc=0
+  bounded "$emit_secs" "${emitter[@]}" control-ssa-budget budget.con "$work/ctl/ssa-budget/budget.con" \
+    "$work/ctl/ssa-budget/Concrete.toml" "$target" || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo "ok   SSA work limit: over the default refused, admitted by budgets.ssa-work-ticks (LCB and LLVM)"
+  else
+    echo "FAIL SSA work limit: expected status 0, got $rc"
+    fail=1
+  fi
   rc=0
   "${emitter[@]}" control-unsupported-lcb-profile || rc=$?
   if [ "$rc" = 17 ]; then
@@ -772,13 +799,32 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   mkdir -p "$project_dir"
   printf 'fn main() -> u8 { return 42; }\n' >"$project_dir/answer.con"
   cli=(bash -c 'cd "$1" && shift && exec "$@"' _ "$project_dir" "$root/.lake/build/bin/concrete")
-  for manifest_case in schema malformed comment quote_after_key quote_value triple_key array_eof array_depth array_comment \
+  for manifest_case in schema budget_pin budget_value budget_string budget_key budget_table budget_duplicate \
+      malformed comment quote_after_key quote_value triple_key array_eof array_depth array_comment \
       depth 'depth:"' 'depth:""' 'depth:"""' size encoding directory symlink; do
     project_file="$project_dir/Concrete.toml"
     case "$manifest_case" in
       schema)
         printf '[policy]\n[assumptions]\n' >"$project_file"
-        expected='Concrete.toml requires an approved manifest schema' ;;
+        expected='Concrete.toml: `policy` requires an approved manifest schema' ;;
+      budget_pin)
+        printf '[budgets]\nssa-work-ticks = 200000000\n' >"$project_file"
+        expected='Concrete.toml must pin the language-rules version 0.1; no pin key is approved yet (R-0603)' ;;
+      budget_value)
+        printf '[budgets]\nssa-work-ticks = 0\n' >"$project_file"
+        expected='Concrete.toml: `budgets.ssa-work-ticks` must be an integer from 1 to 9,223,372,036,854,775,807, found 0' ;;
+      budget_string)
+        printf '[budgets]\nssa-work-ticks = "64000000"\n' >"$project_file"
+        expected='Concrete.toml: `budgets.ssa-work-ticks` must be an integer from 1 to 9,223,372,036,854,775,807, found a string' ;;
+      budget_key)
+        printf '[budgets]\nssa-work-tick = 5\n' >"$project_file"
+        expected='Concrete.toml: unknown key `budgets.ssa-work-tick`; the supported key is `budgets.ssa-work-ticks`' ;;
+      budget_table)
+        printf '[budget]\nssa-work-ticks = 5\n' >"$project_file"
+        expected='Concrete.toml: unknown table `[budget]`; the supported table is `[budgets]`' ;;
+      budget_duplicate)
+        printf '[budgets]\nssa-work-ticks = 5\nssa-work-ticks = 6\n' >"$project_file"
+        expected='Concrete.toml defines `budgets.ssa-work-ticks` more than once' ;;
       malformed)
         printf 'a = "open\n' >"$project_file"
         expected='Concrete.toml is malformed' ;;
@@ -825,7 +871,13 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     esac
     rule=
     revision=1
+    namespace=ConcreteSpec.Project.Manifest
     case "$manifest_case" in
+      budget_pin) span=0..0; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
+      budget_value|budget_string) span=27..28; rule=SSAWorkTicksAccepted ;;
+      budget_key) span=10..23; rule=SchemaItemKnown ;;
+      budget_table) span=1..7; rule=SchemaItemKnown ;;
+      budget_duplicate) span=29..43; rule=SyntaxAccepted ;;
       malformed) span=9..10; rule=SyntaxAccepted ;;
       comment) span=37..38; rule=SyntaxAccepted ;;
       quote_after_key|triple_key) span=2..3; rule=SyntaxAccepted ;;
@@ -837,11 +889,14 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       size) span=65536..65537; rule=SizeAccepted ;;
       encoding) span=2..3; rule=EncodingAccepted ;;
     esac
-    if [ -n "$rule" ]; then expected+=" [rule ConcreteSpec.Project.Manifest.$rule@$revision, Concrete.toml, bytes $span]"; fi
+    if [ -n "$rule" ]; then expected+=" [rule $namespace.$rule@$revision, Concrete.toml, bytes $span]"; fi
     case "$manifest_case" in
       directory|symlink) code=READ ;;
       array_depth|depth:*) code=DEPTH ;;
-      malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment) code=SYNTAX ;;
+      malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment|budget_duplicate) code=SYNTAX ;;
+      budget_pin) code=PIN ;;
+      budget_value|budget_string) code=VALUE ;;
+      budget_key|budget_table) code=KEY ;;
       *) code=${manifest_case^^} ;;
     esac
     rc=0
@@ -854,7 +909,28 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     cmp "$project_dir/expected-stderr" "$project_dir/stderr"
     if [ "$manifest_case" = directory ]; then rmdir "$project_file"; else rm -- "$project_file"; fi
   done
-  echo "ok   malformed, over-limit, non-file and pending-schema inputs refuse before output"
+  echo "ok   malformed, over-limit, non-file, pending-schema, budget-schema and unpinned inputs refuse before output"
+  # Without a manifest the CLI applies the default SSA work limit on both backends: a valid program
+  # over it ends incomplete (status 2) with the typed refusal naming budgets.ssa-work-ticks.
+  write_ssa_budget_program "$project_dir/budget.con"
+  for backend in llvm lcb; do
+    rc=0
+    bounded "$native_secs" "${cli[@]}" build budget.con -o "budget-$backend/" --backend "$backend" \
+      >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+    display=LLVM
+    [ "$backend" = lcb ] && display=LCB
+    printf 'BACKEND-LIMIT: incomplete (%s backend: SSA checking: attempted tick 64,000,001 exceeds `budgets.ssa-work-ticks` = 64,000,000 in `Concrete.toml`)\n' \
+      "$display" >"$project_dir/expected-stderr"
+    if [ "$rc" = 2 ] && [ ! -e "$project_dir/budget-$backend" ] && [ ! -s "$project_dir/stdout" ] &&
+        cmp -s "$project_dir/expected-stderr" "$project_dir/stderr"; then
+      echo "ok   CLI SSA work limit [$backend]: over the default refused with status 2 naming the key"
+    else
+      echo "FAIL CLI SSA work limit [$backend]: expected status 2 and the SSA refusal, got $rc"
+      cat "$project_dir/stderr"
+      fail=1
+    fi
+  done
+  rm -f "$project_dir/budget.con"
   check_bound_build() {
     local dest=$1
     shift

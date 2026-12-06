@@ -761,6 +761,33 @@ def main (args : List String) : IO UInt32 := do
         unless status == 0 do
           IO.eprintln s!"{name}: the BIR observation is not the specified overflow observation ({status})"; return 1
       return 0
+  | ["control-ssa-budget", path, actual, manifest, t] =>
+    withTarget t fun target => do
+      -- The CLI's driver (`Driver.build`, both backends) at the effective SSA work limit the
+      -- compiler's own manifest boundary resolves: single-file mode refuses the program with the
+      -- typed SSA refusal at the default; the manifest's `budgets.ssa-work-ticks` admits it.
+      let .ok input := Concrete.Stages.Input.load path (← IO.FS.readBinFile actual)
+        | IO.eprintln s!"invalid project path: {path}"; return 1
+      let .ok raised := Concrete.Driver.Project.settings (some (← IO.FS.readBinFile manifest))
+        | IO.eprintln s!"{manifest}: the manifest does not decode"; return 1
+      let .ok standalone := Concrete.Driver.Project.settings none | return 1
+      let defaultLimit := Concrete.Driver.ssaWorkOf standalone
+      let raisedLimit := Concrete.Driver.ssaWorkOf raised
+      unless defaultLimit == 64000000 && raisedLimit > defaultLimit do
+        IO.eprintln s!"unexpected limits {defaultLimit} and {raisedLimit}"; return 1
+      for backend in [Concrete.Interfaces.BackendKind.lcb, .llvm] do
+        let name := backend.displayName
+        match Concrete.Driver.build backend target defaultLimit input.stageSource with
+        | .error refusal@(.ssaWork found attempted limit) =>
+          unless found == name && attempted == defaultLimit + 1 && limit == defaultLimit &&
+              refusal.exitCode == 2 && refusal.code == "BACKEND-LIMIT" do
+            IO.eprintln s!"{name}: wrong SSA refusal: {refusal.render}"; return 1
+        | .error refusal => IO.eprintln s!"{name}: expected the SSA refusal, got {refusal.render}"; return 1
+        | .ok _ => IO.eprintln s!"{name}: accepted at the default limit"; return 1
+        match Concrete.Driver.build backend target raisedLimit input.stageSource with
+        | .ok _ => pure ()
+        | .error refusal => IO.eprintln s!"{name}: refused at the raised limit: {refusal.render}"; return 1
+      return 0
   | ["control-pinned-bir", t] =>
     withTarget t fun target => do
       -- The exact BIR of two registered runs, pinned as the scalar pipeline's BIR was: the
