@@ -354,6 +354,16 @@ private def registeredLCBCarriers (route : Concrete.Interfaces.Route) (target : 
   (Concrete.Driver.carriers (Concrete.Driver.production (Concrete.Driver.productionProfile .lcb target))
     route src).mapError (Concrete.Driver.Failure.toRefusal .lcb)
 
+private abbrev LLVMCarriers (target : LCB.Target) :=
+  Concrete.Driver.Carriers ConcreteSpec.StageInterface.slice0 (Concrete.Driver.productionProfile .llvm target)
+
+/-- Every carrier of the same registered LLVM run (`Driver.carriers`), whose final output is
+`registeredLLVM`'s (`Driver.carriers_output`). -/
+private def registeredLLVMCarriers (route : Concrete.Interfaces.Route) (target : LCB.Target)
+    (src : ConcreteSpec.StageInterface.Source) : Except Concrete.Refusal (LLVMCarriers target) :=
+  (Concrete.Driver.carriers (Concrete.Driver.production (Concrete.Driver.productionProfile .llvm target))
+    route src).mapError (Concrete.Driver.Failure.toRefusal .llvm)
+
 private def registeredTrapKind : ConcreteSpec.Core.TrapKind → String
   | .overflow => "arithmeticOverflow"
   | k => k.name
@@ -503,13 +513,6 @@ def checkMemoryExit {profile : Concrete.Interfaces.Profile} (path : String)
   | .error refusal =>
     IO.eprintln s!"{path}: Memory evaluator refused: {repr refusal}"; return 1
 
-/-- The registered Memory carrier of `src` at `profile`, checked against an expected exit. -/
-def checkRegisteredMemory (path : String) (profile : Concrete.Interfaces.Profile)
-    (src : ConcreteSpec.StageInterface.Source) (expected : Nat) : IO UInt32 := do
-  let some memory := registeredMemory profile src
-    | IO.eprintln s!"{path}: the registered run has no Memory carrier"; return 1
-  checkMemoryExit path memory expected
-
 /-- Replace every returned operand of a Memory program by the one-byte literal `value`. -/
 private def returnLiteral {profile : Concrete.Interfaces.Profile} (value : UInt8)
     (memory : Concrete.Memory.Evaluate.Program ConcreteSpec.StageInterface.slice0 profile) :
@@ -558,10 +561,11 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
     let some (_, p) := referenceCore input .admission | IO.eprintln s!"{path}: reference front end refused"; return 1
     unless status.toNat?.any (fun n => Concrete.Core.run p (p.body.length + 1) == .exit n) do
       return 10
-    unless (registeredLLVM .checked target src).isOk do
-      IO.eprintln s!"{path}: the registered LLVM route refused"; return 1
+    -- One registered LLVM run: its success, and its Memory carrier for the Memory oracle.
+    let .ok llvmCarriers := registeredLLVMCarriers .checked target src
+      | IO.eprintln s!"{path}: the registered LLVM route refused"; return 1
     let some n := status.toNat? | return 2
-    let memoryStatus ← checkRegisteredMemory path (Concrete.Driver.productionProfile .llvm target) src n
+    let memoryStatus ← checkMemoryExit path llvmCarriers.memory n
     unless memoryStatus == 0 do return memoryStatus
     match result with
     | .error (refusal@(.backendResource "LCB" resourceFound measured limit)) =>
@@ -589,7 +593,8 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
       IO.eprintln s!"{path}: Core evaluator did not exit with {n}"; return 10
     unless ConcreteSpec.Slice0Source.outcome (ConcreteSpec.Slice0Source.run ast) == .exit n do
       IO.eprintln s!"{path}: AST evaluator did not exit with {n}"; return 10
-    let memoryStatus ← checkRegisteredMemory path (Concrete.Driver.productionProfile .lcb target) src n
+    -- The Memory oracle on the same registered run's Memory carrier.
+    let memoryStatus ← checkMemoryExit path carriers.memory n
     unless memoryStatus == 0 do return memoryStatus
     unless carriers.output.sites.isEmpty do
       IO.eprintln s!"{path}: admitted slice-0 additions retained trap sites"; return 1

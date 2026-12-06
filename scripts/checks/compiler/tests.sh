@@ -968,7 +968,8 @@ sed '1s/^import Concrete\.Stages$/import Concrete/' "$emitter_file" >"$full_emit
 [ "$(head -1 "$full_emitter_file")" = "import Concrete" ] &&
   cmp -s <(tail -n +2 "$emitter_file") <(tail -n +2 "$full_emitter_file") ||
   { echo "FAIL emitter import: the full-import variant differs beyond its import"; exit 1; }
-full_emitter=(bounded "$emit_secs" lake lean "$full_emitter_file" -- --run "$full_emitter_file")
+compiled_emitter "$work/emitter-full" "$full_emitter_file"
+full_emitter=("${compiled[@]}")
 emit_compared=0
 # emit_twice NAME NARROW-DIR FULL-DIR CMD...: run CMD (an emit through the `emitter` array) with the
 # narrow emitter into NARROW-DIR and with the full-import emitter into FULL-DIR, capturing each run's
@@ -1337,7 +1338,8 @@ IFS=$'\t' read -r _ answer_program answer_expect < <(grep -P '^answer\t' <<<"$ro
 planted_rc=0
 (
   fail=0
-  full_emitter=(bounded "$emit_secs" lake lean "$planted_emitter_file" -- --run "$planted_emitter_file")
+  compiled_emitter "$work/emitter-planted" "$planted_emitter_file"
+  full_emitter=("${compiled[@]}")
   emit_twice control-planted "$work/ctl/planted" "$work/full/control-planted" emit_row_into \
     "$test_manifest" "$answer_program" "$target" "$answer_expect"
   [ "$fail" = 1 ]
