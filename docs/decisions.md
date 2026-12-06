@@ -42,11 +42,15 @@ Decided:
 2. **The benchmark suite** is task [R-0749](../ROADMAP.md#r-0749), the single owner of
    cross-language benchmark definitions and results: harness and recording from `B0b`, under the
    note's fairness rules, equivalence requirement (complete ordered observations under matched
-   scripted conditions, including trap kind, site and diagnostic, covering every timed run) and
-   retained-work requirement; before its first measurement it delivers a preregistered protocol
-   document, reviewed like code, that fixes the statistics and decision rules and resolves the open
-   points the note lists; speed comparisons from slice 4, results recorded by exact SHA, route assurance and
-   each competitor's actual backend, like R-0550. R-0424 keeps flagship and corpus tracking, R-0740
+   scripted conditions, including trap kind, site and diagnostic, covering every measured trace;
+   Concrete's own observations compared exactly, competitors' through a preregistered
+   cross-language outcome mapping) and retained-work requirement (established for each emitted
+   artifact, with intentional work removal qualified separately); before its first measurement it
+   delivers a preregistered protocol document, reviewed like code, that satisfies every item of the
+   note's
+   [protocol requirements](proposals/compiler-architecture/07-performance-from-proved-guarantees.md#protocol-requirements);
+   speed comparisons from slice 4, results recorded by exact SHA, route assurance and each
+   competitor's actual backend, like R-0550. R-0424 keeps flagship and corpus tracking, R-0740
    displays R-0749's results, and each transform and its proof gates stay with its optimizer task.
 3. **Every lever has an owning task.** Existing tasks keep the levers they own (R-0711, R-0730,
    R-0731, R-0727), each row extended with its performance hypothesis. The two levers without an
