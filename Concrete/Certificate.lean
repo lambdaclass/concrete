@@ -2183,6 +2183,17 @@ private theorem projectMatches_of {bytes : ByteArray} {ticks : Option Nat}
 private def pinned (rest : String) : Option ByteArray :=
   some ("language-rules-version = \"0.1\"\n" ++ rest).toUTF8
 
+/-- Pinned manifests whose rest is an inline table (raw strings: the source scanner reads a brace in
+an ordinary string as an interpolation). -/
+private def inlineRaised : Option ByteArray := pinned r#"budgets = {ssa-work-ticks=64000001}
+"#
+private def inlineEmpty : Option ByteArray := pinned r#"budgets = {}
+"#
+private def inlineDependencies : Option ByteArray := pinned r#"dependencies = {}
+"#
+private def inlineZero : Option ByteArray := pinned r#"budgets = { ssa-work-ticks = 0 }
+"#
+
 /-- The root manifest that raises the SSA work limit one tick above the default. -/
 private def raisedManifest : Option ByteArray := pinned "[budgets]\nssa-work-ticks = 64000001\n"
 
@@ -2198,8 +2209,8 @@ example : ProjectMatches (pinned "budgets.ssa-work-ticks = 64000001\n")
     (recorded (pinned "budgets.ssa-work-ticks = 64000001\n")) ConcreteSpec.Project.supportedLanguage
     (Driver.productionSSAWork + 1) :=
   projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (by cbv) (by decide +kernel)
-example : ProjectMatches (pinned "budgets = {ssa-work-ticks=64000001}\n")
-    (recorded (pinned "budgets = {ssa-work-ticks=64000001}\n")) ConcreteSpec.Project.supportedLanguage
+example : ProjectMatches inlineRaised
+    (recorded inlineRaised) ConcreteSpec.Project.supportedLanguage
     (Driver.productionSSAWork + 1) :=
   projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (by cbv) (by decide +kernel)
 
@@ -2226,7 +2237,7 @@ example : ProjectMatches (pinned "budgets.ssa-work-ticks = 64_000_000\n")
 example : ProjectMatches (pinned "budgets.ssa-work-ticks = 0x3D09000\n")
     (recorded (pinned "budgets.ssa-work-ticks = 0x3D09000\n")) ConcreteSpec.Project.supportedLanguage
     Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (by cbv) (by decide +kernel)
-example : ProjectMatches (pinned "budgets = {}\n") (recorded (pinned "budgets = {}\n"))
+example : ProjectMatches inlineEmpty (recorded inlineEmpty)
     ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork :=
   projectMatches_of (ticks := none) (by cbv) (by decide +kernel)
 example : ProjectMatches (some "language-rules-version = '0.1'\n".toUTF8)
@@ -2237,9 +2248,9 @@ example : manifestSelection (some "language-rules-version = \"0.01\"\n".toUTF8) 
 example : manifestSelection (some "language-rules-version = 1\n".toUTF8) = none := by cbv
 example : manifestSelection (pinned "[policy]\n") = none := by cbv
 example : manifestSelection (pinned "[tool]\n") = none := by cbv
-example : manifestSelection (pinned "dependencies = {}\n") = none := by cbv
+example : manifestSelection inlineDependencies = none := by cbv
 example : manifestSelection (pinned "workspace.members = []\n") = none := by cbv
-example : manifestSelection (pinned "budgets = { ssa-work-ticks = 0 }\n") = none := by cbv
+example : manifestSelection inlineZero = none := by cbv
 example : manifestSelection (pinned "budgets.ssa-work-ticks = 1__0\n") = none := by cbv
 example : manifestSelection (pinned "budgets.ssa-work-ticks = 01\n") = none := by cbv
 
