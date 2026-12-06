@@ -356,7 +356,7 @@ if [ "${CONCRETE_DUAL_ROUTE_SKIP_CONTROLS:-0}" = 0 ]; then
     IFS='|' read -r op_tag adm_label <<<"$adm_ctl"
     rc_val=$(op_rc "$op_tag")
     if [ "$rc_val" = 0 ]; then
-      ok "admission-evidence control ($adm_label): the full Admitted.discharges equal the Admission.check expectation; dropped, renamed, duplicated, rekeyed, other-obligation, swapped-operand and other-operand evidence refused while operation IDs, trap kind and the checked trap tables agree"
+      ok "admission-evidence control ($adm_label): the full Admitted.discharges equal the Admission.check expectation; dropped, renamed, duplicated, rekeyed, other-obligation, swapped-operand and other-operand evidence refused while operation IDs, trap kind and the checked trap tables agree; the unchecked trap table carries the source identities, and a shared evidence-key or operation-ID regression in admission and unchecked lowering is refused by both checks"
     else
       no "admission-evidence control ($adm_label): unexpected result (rc=$rc_val)"
     fi

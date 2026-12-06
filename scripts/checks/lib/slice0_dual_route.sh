@@ -174,7 +174,9 @@ only as independent references for expected site sets and outcomes.
 
 `verify-checked` also compares the registered admission evidence (`Admitted.discharges` of
 `Driver.sourcePhase`), in full and in order, with the evidence the independently computed
-`Admission.check` tokens imply for the admitted Core (`expectedDischarges`).
+`Admission.check` tokens imply for the admitted Core (`expectedDischarges`), whose operation IDs
+and evidence keys come from the source alone (`expectedIdentity`), and separately checks the
+registered unchecked trap table against the same identities (`uncheckedIdentityMismatch`).
 `verify-observation` also runs the BIR oracle on the BIR carrier of the same
 registered run (`Driver.carriers`): well formed by `Driver.carriers_bir_wf`, evaluated by
 `BIR.Evaluate.evaluate` (sound for `Interfaces.BIR.Execution`) against the expectation, with its
@@ -458,6 +460,8 @@ private structure AdmissionReference where
   allSites : List Elab.SourceSite
   discharged : List Elab.SourceSite
   residual : List Elab.SourceSite
+  /-- The reference elaboration's located bindings, which name each statement's construct. -/
+  located : ConcreteSpec.StageInterface.EarlyProgram
   /-- The reference Core program and its `Admission.check` tokens, in program order. -/
   program : Core.Program
   admitted : List Admission.Token
@@ -486,6 +490,7 @@ private def admissionReference (context : String) (src : ConcreteSpec.StageInter
     allSites
     discharged := allSites.filter (fun s => dischargedBindings.contains s.binding)
     residual := allSites.filter (fun s => !(dischargedBindings.contains s.binding))
+    located := core.located
     program := core.program
     admitted := admitted.tokens
     tokens := admitted.tokens.length }
@@ -500,6 +505,9 @@ private def registeredDischarges (src : ConcreteSpec.StageInterface.Source) :
 private abbrev Slice0Discharges := ConcreteSpec.StageInterface.Discharges
   (ConcreteSpec.StageInterface.sliceLanguage ConcreteSpec.StageInterface.slice0)
 
+private abbrev Slice0Discharge := ConcreteSpec.StageInterface.Discharge
+  (ConcreteSpec.StageInterface.sliceLanguage ConcreteSpec.StageInterface.slice0)
+
 /-- Equality of two ordered typed operand lists of Slice 0 discharges. -/
 private def operandsEq
     (a b : List (ConcreteSpec.StageInterface.EarlyTy × ConcreteSpec.StageInterface.OperandRead)) : Bool :=
@@ -512,27 +520,59 @@ private def expectedOperand : Core.Atom →
   | .lit n => (.scalar (.int .u8), .literal [UInt8.ofNat n])
   | .var x => (.scalar (.int .u8), .copy ⟨x.id⟩ [])
 
+/-- The operation identity of the reference statement binding `binding`, derived from the
+source alone, independently of the registered front end and of every lowering output: its
+operation ID is the statement's position in the reference elaboration, and its evidence key is
+the key the identity scheme gives that statement's construct (`KeyConstruct.key`, a `binding`
+root under the binding roots of the statements before it) in the standalone entry function
+(`earlyEntry`). -/
+private def expectedIdentity (ref : AdmissionReference) (binding : ConcreteSpec.Var) :
+    Except String (ConcreteSpec.Core.SiteId × ConcreteSpec.Core.StableKey) := do
+  let bindings := ref.located.bindings
+  let some position := bindings.findIdx? (·.statement.x == binding)
+    | throw s!"local {binding.id} is bound by no reference statement"
+  let root (b : ConcreteSpec.StageInterface.LocatedBinding) : ConcreteSpec.Core.KeyConstruct :=
+    ⟨.binding, b.name, []⟩
+  let some b := bindings[position]?
+    | throw s!"local {binding.id} has no reference statement at position {position}"
+  let preceding := (bindings.take position).map root
+  pure (⟨position⟩, ⟨.function ConcreteSpec.StageInterface.earlyEntry, (root b).key preceding⟩)
+
 /-- The admission evidence expected for the admitted Core, derived independently of the
-registered admission stage: one entry per `Admission.check` token, in token (program) order.
-The token's binding names its reference Core statement, whose addition gives the ordered
-operands (`expectedOperand`); the binding's reference site locates, by operator span, the entry
-of the registered unchecked trap table, whose origin gives the operation and its evidence key.
-The obligation is that operation's safety obligation with discriminator 0 and the trap is
-overflow: a Slice 0 addition has exactly that one condition. -/
-private def expectedDischarges (ref : AdmissionReference) (unchecked : Interfaces.TrapTable) :
-    Except String Slice0Discharges :=
+registered admission stage and of every lowering output: one entry per `Admission.check` token,
+in token (program) order. The token's binding names its reference Core statement, whose addition
+gives the ordered operands (`expectedOperand`), and its source identity
+(`expectedIdentity`) gives the operation and its evidence key. The obligation is that
+operation's safety obligation with discriminator 0 and the trap is overflow: a Slice 0 addition
+has exactly that one condition. -/
+private def expectedDischarges (ref : AdmissionReference) : Except String Slice0Discharges :=
   ref.admitted.mapM fun token => do
     let some stmt := ref.program.body.find? (·.x == token.binding)
       | throw s!"token for local {token.binding.id} names no reference statement"
     let .add l r := stmt.e
       | throw s!"token for local {token.binding.id} names a statement that is not an addition"
-    let some site := ref.allSites.find? (·.binding == token.binding)
-      | throw s!"token for local {token.binding.id} names no reference addition site"
-    let some entry := unchecked.toList.find? (siteMatchesEntry site)
-      | throw s!"token for local {token.binding.id} has no registered unchecked trap-table entry"
-    let operation := entry.origin.operation
-    pure (operation, [ConcreteSpec.StageInterface.Discharge.mk operation entry.origin.evidenceKey
+    let (operation, key) ← expectedIdentity ref token.binding
+    pure (operation, [ConcreteSpec.StageInterface.Discharge.mk operation key
       ⟨operation, .safety, 0⟩ .overflow [expectedOperand l, expectedOperand r]])
+
+/-- Check a registered unchecked trap table against the source identities, separately from
+the admission evidence: every elaborated addition site has at least one entry at its operator
+span, and each such entry's origin carries the site's independently derived operation ID and
+evidence key (`expectedIdentity`). `none` on a match, otherwise the first difference. -/
+private def uncheckedIdentityMismatch (ref : AdmissionReference) (unchecked : Interfaces.TrapTable) :
+    Option String :=
+  ref.allSites.findSome? fun site =>
+    match expectedIdentity ref site.binding with
+    | .error reason => some reason
+    | .ok (operation, key) =>
+      match unchecked.toList.filter (siteMatchesEntry site) with
+      | [] => some s!"local {site.binding.id} has no registered unchecked trap-table entry"
+      | entries => entries.findSome? fun entry =>
+        if entry.origin.operation != operation then
+          some s!"local {site.binding.id}: unchecked trap-table operation {entry.origin.operation.id}, expected {operation.id}"
+        else if entry.origin.evidenceKey != key then
+          some s!"local {site.binding.id}: unchecked trap-table evidence key differs from the source identity"
+        else none
 
 /-- Compare the registered admission evidence with the expectation, as full ordered lists of
 operation groups and, within each group, of every field of each discharge (operation, key,
@@ -654,11 +694,15 @@ private def verifyChecked (relPath srcPath pubDir targetName backend : String) :
   let discharges ← match registeredDischarges src with
     | .ok d => pure d
     | .error r => IO.eprintln s!"verify-checked: registered source phase failed: {r.render}"; return 1
-  let expected ← match expectedDischarges ref uncheckedOut.sites with
+  let expected ← match expectedDischarges ref with
     | .ok e => pure e
     | .error reason => IO.eprintln s!"verify-checked: no admission-evidence expectation: {reason}"; return 1
   if let some reason := dischargesMismatch discharges expected then
     IO.eprintln s!"verify-checked: registered Admitted.discharges differ from Admission.check: {reason}"
+    return 1
+  -- Separately, the registered unchecked trap table carries the same source identities.
+  if let some reason := uncheckedIdentityMismatch ref uncheckedOut.sites then
+    IO.eprintln s!"verify-checked: registered unchecked trap table differs from the source identities: {reason}"
     return 1
 
   -- The registered checked route keeps exactly the residual sites.
@@ -964,18 +1008,24 @@ private def controlBIROracle (route relPath srcPath expectDir targetName : Strin
   return 0
 
 /-- Negative control of the admission-evidence comparison: on a source whose admission
-discharges a site, the registered checked trap tables keep exactly the residual sites and the
-registered evidence equals the independent expectation (`expectedDischarges`). Evidence with a
+discharges a site, the registered checked trap tables keep exactly the residual sites, the
+registered evidence equals the independent expectation (`expectedDischarges`) and the registered
+unchecked trap table carries the source identities (`uncheckedIdentityMismatch`). Evidence with a
 dropped, renamed or duplicated operation is refused although the trap tables still agree, and so
 is evidence whose payload alone differs (another evidence key, obligation discriminator or
-operand order or literal) while every operation ID, the trap kind and the trap tables are kept. -/
+operand order or literal) while every operation ID, the trap kind and the trap tables are kept.
+A shared origin regression (the same wrong evidence key, or the same wrong operation ID, in the
+admission evidence and in the unchecked trap table), which an expectation read from that table
+accepts, fails both the evidence comparison and the trap-table check. -/
 private def controlAdmissionEvidence (relPath srcPath targetName : String) : IO UInt32 := do
   let some src ← loadSource "control-admission-evidence" relPath srcPath | return 1
   let some target := LCB.Target.ofName targetName | return 2
   let some ref ← admissionReference "control-admission-evidence" src | return 1
   let .ok uncheckedOut := registeredLCB .unchecked target src | return 1
-  let .ok expected := expectedDischarges ref uncheckedOut.sites
+  let .ok expected := expectedDischarges ref
     | IO.eprintln "control-admission-evidence: no admission-evidence expectation"; return 1
+  if let some reason := uncheckedIdentityMismatch ref uncheckedOut.sites then
+    IO.eprintln s!"control-admission-evidence: registered unchecked trap table refused: {reason}"; return 1
   let .ok checkedLCB := registeredLCB .checked target src | return 1
   let .ok checkedLLVM := registeredLLVM .checked target src | return 1
   let tablesAgree := [checkedLCB.sites, checkedLLVM.sites].all fun sites =>
@@ -1023,6 +1073,46 @@ private def controlAdmissionEvidence (relPath srcPath targetName : String) : IO 
       IO.eprintln s!"control-admission-evidence: {name}: the perturbation changed the operation keys"; return 1
     if (dischargesMismatch evidence expected).isNone then
       IO.eprintln s!"control-admission-evidence: {name} evidence accepted"; return 1
+  -- A shared origin regression: the same wrong identity for the first discharged operation in
+  -- the registered admission evidence and in the registered unchecked trap table. An
+  -- expectation that took the identity from that table (`fromTable`, the retired oracle)
+  -- accepts it; the source-derived expectation and the separate trap-table check refuse it.
+  let fromTable (table : Interfaces.TrapTable) : Option Slice0Discharges :=
+    expected.mapM fun (_, group) => do
+      let d ← group.head?
+      let some site := ref.allSites.find? (fun s =>
+          (expectedIdentity ref s.binding).toOption.map (·.1) == some d.operation)
+        | none
+      let entry ← table.toList.find? (siteMatchesEntry site)
+      let op := entry.origin.operation
+      let copied : Slice0Discharge := ⟨op, entry.origin.evidenceKey, ⟨op, d.obligation.kind,
+        d.obligation.discriminator⟩, d.trap, d.operands⟩
+      pure (op, [copied])
+  unless (fromTable uncheckedOut.sites).any (fun e => (dischargesMismatch discharges e).isNone) do
+    IO.eprintln "control-admission-evidence: the table-derived expectation refuses the registered evidence; the regression control would be vacuous"; return 1
+  let regressions : List (String × (Interfaces.TrapEntry → Interfaces.TrapEntry) ×
+      (Slice0Discharge → Slice0Discharge) ×
+      ConcreteSpec.Core.SiteId) := [
+    ("shared evidence-key regression",
+      fun e => if e.origin.operation == d.operation then
+        { e with origin := { e.origin with evidenceKey := keyed } } else e,
+      fun x => { x with key := keyed }, site),
+    ("shared operation-ID regression",
+      fun e => if e.origin.operation == d.operation then
+        { e with origin := { e.origin with operation := renamed } } else e,
+      fun x => { x with operation := renamed, obligation := { x.obligation with site := renamed } },
+      renamed)]
+  for (name, onEntry, onDischarge, groupKey) in regressions do
+    let table := uncheckedOut.sites.map onEntry
+    if table.toList.map (·.origin) == uncheckedOut.sites.toList.map (·.origin) then
+      IO.eprintln s!"control-admission-evidence: {name}: the trap table is unchanged; the control would be vacuous"; return 1
+    let evidence := (groupKey, onDischarge d :: group.drop 1) :: List.drop 1 discharges
+    unless (fromTable table).any (fun e => (dischargesMismatch evidence e).isNone) do
+      IO.eprintln s!"control-admission-evidence: {name}: the table-derived expectation refuses it; the control would not isolate the shared regression"; return 1
+    if (dischargesMismatch evidence expected).isNone then
+      IO.eprintln s!"control-admission-evidence: {name}: admission evidence accepted"; return 1
+    if (uncheckedIdentityMismatch ref table).isNone then
+      IO.eprintln s!"control-admission-evidence: {name}: unchecked trap table accepted"; return 1
   return 0
 
 private def verifyRouteSeparation (relPath srcPath checkedDir uncheckedDir targetName : String) : IO UInt32 := do
