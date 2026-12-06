@@ -7226,7 +7226,9 @@ _private.Concrete.Certificate.0.Concrete.Certificate.registeredCertificate.eq_1	
 _private.Concrete.Certificate.0.Concrete.Certificate.registeredPreLink.eq_1	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.registeredReceipt.eq_1	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.registeredReceiptChecks	Classical.choice Quot.sound propext
+_private.Concrete.Certificate.0.Concrete.Certificate.registeredRefusalChecks	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.registeredToolsMatch	Classical.choice Quot.sound propext
+_private.Concrete.Certificate.0.Concrete.Certificate.singleRefusalOrdered	propext
 _private.Concrete.Certificate.0.Concrete.Certificate.testConditionalPremises	
 _private.Concrete.Certificate.0.Concrete.Certificate.testOpenNodes_eq	
 _private.Concrete.Certificate.0.Concrete.Certificate.testPreLink.eq_1	Quot.sound propext
