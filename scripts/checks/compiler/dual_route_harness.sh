@@ -40,7 +40,8 @@
 # unchecked = `Driver.run (production _) .unchecked`.
 #
 # Run inside `nix develop` from the repository root (with LEAN_NUM_THREADS=2). CI runs it from
-# scripts/checks/compiler/tests.sh (job "Tests", every native leg), its only gate entry point.
+# scripts/checks/compiler/tests.sh (its `rows` shard, job "Tests (ARCH, rows)", every native leg), its only
+# gate entry point.
 set -euo pipefail
 # shellcheck source=scripts/checks/lib/gate_env.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/gate_env.sh" || exit 2

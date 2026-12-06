@@ -136,6 +136,30 @@ def check_mutation_shards(workflow):
     return count
 
 
+TESTS_JOB = "tests"
+TESTS_RUN = "nix develop --command bash scripts/checks/compiler/tests.sh ${{ matrix.shard }}"
+TESTS_SHARDS = ("gates", "rows")
+TESTS_ARCHES = {"x86-64": "ubuntu-latest", "aarch64-macos": "macos-15"}
+
+
+def check_test_shards(workflow):
+    """The Tests job's matrix rows run each tests.sh shard (`gates`, `rows`, which partition the
+    gate) exactly once on each native platform, each row through the one step that passes its
+    shard to tests.sh, so a split drops no check on either platform."""
+    job = workflow["jobs"][TESTS_JOB]
+    runs = [step.get("run") for step in job["steps"] if "tests.sh" in step.get("run", "")]
+    if runs != [TESTS_RUN]:
+        raise ValueError(f"{TESTS_JOB}: run the matrix shard in one step: {TESTS_RUN}")
+    rows = job["strategy"]["matrix"]["include"]
+    found = sorted((row.get("arch"), row.get("runner"), row.get("shard")) for row in rows)
+    expected = sorted((arch, runner, shard) for arch, runner in TESTS_ARCHES.items()
+                      for shard in TESTS_SHARDS)
+    if found != expected:
+        raise ValueError(f"{TESTS_JOB}: the rows must run every shard of {list(TESTS_SHARDS)} exactly once "
+                         f"on each platform {sorted(TESTS_ARCHES)}, found {found}")
+    return len(rows)
+
+
 def require_success(names, pages):
     conclusions = {}
     for page in pages:
@@ -1447,6 +1471,22 @@ def check_workflows(names):
     shard_control("share one count", lambda rows: rows.append({"legs": "refusal:3/3"}))
     shard_control("memory-exhaustion once", lambda rows: rows.append({"legs": "memory-exhaustion"}))
     shard_control("memory-exhaustion once", lambda rows: rows.append({"legs": "refusal"}))
+    test_rows = check_test_shards(workflow)
+    print(f"  ok   {TESTS_JOB} runs {len(TESTS_SHARDS)} shards on {len(TESTS_ARCHES)} platforms ({test_rows} rows)")
+
+    def test_shard_control(diagnostic, edit):
+        changed = copy.deepcopy(workflow)
+        edit(changed["jobs"][TESTS_JOB])
+        expect_failure(check_test_shards, diagnostic, changed)
+
+    test_shard_control("exactly once", lambda job: job["strategy"]["matrix"]["include"].pop())
+    test_shard_control("exactly once", lambda job: job["strategy"]["matrix"]["include"].append(
+        dict(job["strategy"]["matrix"]["include"][0])))
+    test_shard_control("exactly once", lambda job: job["strategy"]["matrix"]["include"][0].update(shard="all"))
+    test_shard_control("exactly once", lambda job: job["strategy"]["matrix"]["include"][2].update(runner="ubuntu-latest"))
+    test_shard_control("in one step", lambda job: next(step for step in job["steps"]
+                                                       if "tests.sh" in step.get("run", "")).update(
+        run="nix develop --command bash scripts/checks/compiler/tests.sh gates"))
     proof_build_action = local_actions.get(PROOF_BUILD_ACTION_DIR)
     if proof_build_action is None:
         raise ValueError(f"missing {PROOF_BUILD_ACTION_DIR}/action.yml")

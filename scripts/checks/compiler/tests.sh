@@ -14,7 +14,19 @@
 # its only CI entry point.
 # The emitter imports the narrow Concrete.Stages; every output it writes must equal the output of
 # the same emitter under `import Concrete` (the library root), row by row.
+#
+# Shards (the CI Tests matrix, one job per platform and shard): `tests.sh gates` runs the builds
+# and the standalone controls (rule registry through the lexer controls, import fidelity, stage
+# interfaces, the CLI input and native split-build controls); `tests.sh rows` runs the manifest
+# controls, every manifest row, the CLI publication and emitter-equality controls and the
+# dual-route harness. Both build the driver. With no argument (`all`) it runs both in one process.
+# The two shards partition the gate: every check runs in exactly one of them.
 set -euo pipefail
+shard=${1:-all}
+case "$shard" in
+  all|gates|rows) ;;
+  *) echo "usage: tests.sh [all|gates|rows]" >&2; exit 2 ;;
+esac
 # shellcheck source=scripts/checks/lib/slice0_common.sh
 source scripts/checks/lib/slice0_common.sh
 # shellcheck source=scripts/checks/lib/has_match.sh
@@ -30,6 +42,8 @@ diff -u "$work/legal-binder-trap.con" "$fixture_dir/slice0/legal_binder_trap.con
 # Emit-only runs validate fixture expectations without building native executables.
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   build "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
+fi
+if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   # Exercise the standalone certificate before the census builds the full spec.
   build grammar-certificate "$work/grammar-certificate.log" bounded 240 \
     lake lean scripts/spec/grammar_certificate.lean -- --run scripts/spec/grammar_certificate.lean
@@ -629,7 +643,7 @@ manifest_control() {
   fi
 }
 mkdir -p "$work/ctl"
-if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
+if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ] && [ "$shard" != gates ]; then
   manifest_control wrong-expectation 10 mutate_field answer "" 2 41
   manifest_control wrong-bir-exit-stderr 16 mutate_field answer "" 3 0a
   manifest_control wrong-source-exit-stderr 16 mutate_field source_answer "" 3 0a
@@ -742,7 +756,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
   fi
 fi
 
-if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ]; then
+if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   bounded 60 python3 -B scripts/checks/compiler/refusal_cli.py
   echo "ok   CLI refusal causes, revisions and byte spans"
   project_dir="$work/project-control"
@@ -955,6 +969,10 @@ EOF
     fi
   done
   echo "ok   standalone version, native split build, failure and substitution before publication"
+fi
+if [ "$shard" = gates ]; then
+  echo "tests: gates shard, $count backend runs (controls included)"
+  exit "$fail"
 fi
 # The emitter imports the narrow `Concrete.Stages`, not the library root `Concrete`. Every emitted
 # output (each file, the status and both streams) of every manifest row, the loop and the invalid
