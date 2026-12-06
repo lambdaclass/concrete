@@ -709,6 +709,14 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
     fail=1
   fi
   rc=0
+  "${emitter[@]}" control-mixed-residual "$target" || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo "ok   mixed residual sites: with one addition discharged, the other keeps its location at residual slot 0 (BIR, LCB, LLVM) and traps there"
+  else
+    echo "FAIL mixed residual sites control: expected status 0, got $rc"
+    fail=1
+  fi
+  rc=0
   "${emitter[@]}" control-unsupported-lcb-profile || rc=$?
   if [ "$rc" = 17 ]; then
     echo "ok   unsupported LCB profile is distinct from a resource mismatch"

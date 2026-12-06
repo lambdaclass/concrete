@@ -738,9 +738,100 @@ def main (args : List String) : IO UInt32 := do
         unless status == 0 do
           IO.eprintln s!"{name}: the BIR observation is not the specified overflow observation ({status})"; return 1
       return 0
+  | ["control-mixed-residual", t] =>
+    withTarget t fun target => do
+      -- Mixed discharged/residual sites at the registered boundary that accepts them, the
+      -- after-admission chain (`Driver.afterAdmissionCarriers`: `lowerCore` through `emit`) on
+      -- an `Admitted` whose evidence discharges the first addition only. That evidence is the
+      -- registered admission's own first discharge group: admission discharges every addition
+      -- of a program it accepts, so the mixed input keeps a subset of it. The residual second
+      -- addition keeps its source location (line 3, column 12, its own operation and evidence
+      -- key) and moves from unchecked slot 1 to residual slot 0 in the BIR carrier and in both
+      -- backends' trap tables; dropping the other group leaves the first addition at slot 0.
+      let load (text : String) : IO ConcreteSpec.StageInterface.Source := do
+        let .ok input := Concrete.Stages.Input.load "src/mix.con"
+            ("fn main() -> u8 {\n  let a: u8 = 1 + 2;\n  return " ++ text ++ ";\n}\n").toUTF8
+          | throw (IO.userError "control source did not load")
+        pure input.stageSource
+      let lcbPasses := Concrete.Driver.production (Concrete.Driver.productionProfile .lcb target)
+      let llvmPasses := Concrete.Driver.production (Concrete.Driver.productionProfile .llvm target)
+      -- `fits` is admitted with both additions discharged; `overflows` differs only in the last
+      -- digit of the second addition, which overflows, so admission refuses it.
+      let fits ← load "a + 252"
+      let overflows ← load "a + 253"
+      let .ok admitted := Concrete.Driver.front lcbPasses fits
+        | IO.eprintln "the registered front end refused the fitting source"; return 1
+      let [(first, firstGroup), (second, secondGroup)] := admitted.discharges
+        | IO.eprintln "admission did not discharge exactly the two additions"; return 1
+      unless (Concrete.Driver.front lcbPasses overflows).toOption.isNone do
+        IO.eprintln "admission accepted the overflowing source"; return 1
+      let .ok unchecked := registeredLCB .unchecked target fits
+        | IO.eprintln "the registered unchecked run refused the source"; return 1
+      let #[uFirst, uSecond] := unchecked.sites
+        | IO.eprintln "the unchecked trap table does not keep both additions"; return 1
+      unless uFirst.origin.operation == first && uSecond.origin.operation == second do
+        IO.eprintln "the unchecked slots are not the two additions in source order"; return 1
+      unless uSecond.origin.lexical.line == 3 && uSecond.origin.lexical.col == 12 do
+        IO.eprintln "the second addition's origin is not its operator at 3:12"; return 1
+      -- Each mixed input keeps one discharge group; the other addition is the single residual.
+      for (kept, residual, label) in [((first, firstGroup), uSecond, "first discharged"),
+          ((second, secondGroup), uFirst, "second discharged")] do
+        let mixed := { admitted with discharges := [kept] }
+        let .ok lcb := Concrete.Driver.afterAdmissionCarriers lcbPasses mixed
+          | IO.eprintln s!"{label}: the after-admission chain refused the mixed evidence"; return 1
+        let .ok llvm := Concrete.Driver.afterAdmissionCarriers llvmPasses mixed
+          | IO.eprintln s!"{label}: the LLVM after-admission chain refused the mixed evidence"; return 1
+        let tables := [("BIR", lcb.bir.sites), ("LCB", lcb.output.sites), ("LLVM", llvm.output.sites)]
+        for (name, table) in tables do
+          let #[entry] := table
+            | IO.eprintln s!"{label}: the {name} trap table keeps {table.size} site(s), expected 1"; return 1
+          unless entry.origin == residual.origin do
+            IO.eprintln s!"{label}: {name} residual slot 0 is not the undischarged addition's origin"; return 1
+        -- The residual check passes on the fitting source: BIR and LCB both return 255.
+        let .ok (.returned value _) := Concrete.BIR.Evaluate.evaluate lcb.bir birFuel
+          | IO.eprintln s!"{label}: the BIR carrier does not return"; return 1
+        unless value.toNat == 255 do
+          IO.eprintln s!"{label}: the BIR carrier returns {value}, expected 255"; return 1
+        let .returned (.word word) :=
+            LeanCompilerBackend.Verified.Source.evaluateFunction lcb.output.body #[] 100000
+          | IO.eprintln s!"{label}: LCB's evaluator does not return a word"; return 1
+        unless Concrete.BIR.Evaluate.resultWord lcb.bir (.returned value ByteArray.empty) == some word do
+          IO.eprintln s!"{label}: LCB's word {word} is not the BIR result word"; return 1
+      -- The trapping residual: the overflowing source's own elaborated Core (the registered
+      -- elaborator's output, prepared as admission prepares it) with the fitting source's first
+      -- discharge group, which names the same operation, evidence key and operands: the first
+      -- statement is byte-identical. Its residual second addition traps at slot 0 with its own
+      -- location in the diagnostic, and LCB's word is the slot-0 trap word.
+      let r := Concrete.Interfaces.registry lcbPasses
+      let .ok stream := r.lexer.run overflows | IO.eprintln "lexer refused the overflowing source"; return 1
+      let .ok parsed := r.parser.run stream | IO.eprintln "parser refused the overflowing source"; return 1
+      let .ok pending := r.elaborator.run parsed
+        | IO.eprintln "elaborator refused the overflowing source"; return 1
+      let .ok core := pending.prepare | IO.eprintln "the overflowing source did not prepare"; return 1
+      unless core.machineProgram.origins.find? (·.1 == first) ==
+          admitted.core.machineProgram.origins.find? (·.1 == first) do
+        IO.eprintln "the first addition's origin differs between the two sources"; return 1
+      let trapping : ConcreteSpec.StageInterface.Admitted _ := ⟨core, [(first, firstGroup)]⟩
+      let .ok lcb := Concrete.Driver.afterAdmissionCarriers lcbPasses trapping
+        | IO.eprintln "the after-admission chain refused the trapping mixed evidence"; return 1
+      let #[entry] := lcb.output.sites
+        | IO.eprintln "the trapping mixed run does not keep exactly one site"; return 1
+      unless entry.origin.lexical == uSecond.origin.lexical && entry.origin.operation == second do
+        IO.eprintln "the trapping residual is not the second addition at its own location"; return 1
+      let .returned (.word word) :=
+          LeanCompilerBackend.Verified.Source.evaluateFunction lcb.output.body #[] 100000
+        | IO.eprintln "LCB's evaluator does not return a word on the trapping mixed run"; return 1
+      unless word == LCBWordLemmas.trapWordBits 0 do
+        IO.eprintln s!"LCB's evaluator returns {word}, not the slot-0 trap word"; return 1
+      let some line := entry.diagnosticLine overflows.project
+        | IO.eprintln "the residual site has no diagnostic line"; return 1
+      unless line.startsWith "concrete: trap: overflow at src/mix.con:3:12 " do
+        IO.eprintln s!"the residual diagnostic is {line.quote}"; return 1
+      checkBIR "control-mixed-residual (trapping)" lcb.bir
+        (.trap "arithmeticOverflow" 0 line.toUTF8) word
   | ["loop", dir, t] => withTarget t (emitLoop dir)
   | ["invalid", dir, t] => withTarget t (emitInvalid dir)
-  | _ => IO.eprintln "usage: slice0_bir.lean list | backend-profile | emit NAME DIR TARGET EXPECT... | source PATH FILE DIR TARGET EXPECT... | control-memory-oracle PATH FILE TARGET STATUS | control-bir-oracle PATH FILE TARGET ROUTE EXPECT... | control-comment-offsets TARGET | (loop | invalid) DIR TARGET"; return 2
+  | _ => IO.eprintln "usage: slice0_bir.lean list | backend-profile | emit NAME DIR TARGET EXPECT... | source PATH FILE DIR TARGET EXPECT... | control-memory-oracle PATH FILE TARGET STATUS | control-bir-oracle PATH FILE TARGET ROUTE EXPECT... | control-comment-offsets TARGET | control-mixed-residual TARGET | (loop | invalid) DIR TARGET"; return 2
 
 -- A checked-add continuation must carry the newest write to a reused slot.
 private def overwrittenSlot : Concrete.Memory.Program :=
