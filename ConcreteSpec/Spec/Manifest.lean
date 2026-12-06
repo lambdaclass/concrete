@@ -503,7 +503,8 @@ inductive Item where
 /-- The schema of language-rules version 0.1 has exactly the root key `language-rules-version`, the
 table `budgets` and the key `budgets.ssa-work-ticks`. A value other than an inline table assigned
 to `budgets` is not the table. Revision 2: revision 1 also set `[policy]` and `[assumptions]`
-apart as pending and had no pin key. -/
+apart as pending and had no pin key.
+R-0603 and docs/decisions.md#decided-2026-12-06-language-rules-pin own the manifest schema. -/
 def SchemaItemKnown : Item → Prop
   | .table path => path = budgetsPath
   | .key path => path = languageRulesVersionPath ∨ path = ssaWorkTicksPath
@@ -524,6 +525,10 @@ def languageRulesVersion? : Value → Option LanguageRulesVersion
   | .string contents => LanguageRulesVersion.ofCanonical? contents
   | _ => none
 
+/-- The pin gate's value rule: the root `language-rules-version` holds a string whose contents are
+the canonical text of a version (`languageRulesVersion?`). A refused value is `MANIFEST-VALUE` at
+the value's span, before the language selection judges the version.
+R-0603 and docs/decisions.md#decided-2026-12-06-language-rules-pin own the manifest schema. -/
 def LanguageRulesVersionValueAccepted (value : Value) : Prop :=
   (languageRulesVersion? value).isSome = true
 
@@ -537,6 +542,9 @@ def ssaWorkTicks? : Value → Option Nat
   | .integer n => if 1 ≤ n ∧ n ≤ ssaWorkTicksMax then some n.toNat else none
   | _ => none
 
+/-- Version 0.1's value rule for `budgets.ssa-work-ticks`: an integer from 1 through
+`ssaWorkTicksMax` (`ssaWorkTicks?`). A refused value is `MANIFEST-VALUE` at the value's span.
+R-0603 and docs/decisions.md#decided-2026-12-06-language-rules-pin own the manifest schema. -/
 def SSAWorkTicksAccepted (value : Value) : Prop := (ssaWorkTicks? value).isSome = true
 
 instance (value : Value) : Decidable (SSAWorkTicksAccepted value) :=
