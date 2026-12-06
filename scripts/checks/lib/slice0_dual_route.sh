@@ -782,6 +782,23 @@ def main (args : List String) : IO UInt32 := do
 LEAN
 }
 
+# dual_route_show LABEL FILE
+# Prints FILE's size and at most its first 2000 bytes on stderr, so a failing check's log
+# shows what a captured stream held instead of only that the check failed.
+dual_route_show() {
+  local label=$1
+  local file=$2
+  local size
+  if [ ! -f "$file" ]; then
+    echo "--- $label: no file $file ---" >&2
+    return 0
+  fi
+  size=$(wc -c <"$file" | tr -d ' ')
+  echo "--- $label ($size bytes, at most 2000 shown) ---" >&2
+  head -c 2000 "$file" >&2
+  printf '\n--- end of %s ---\n' "$label" >&2
+}
+
 # dual_route_bounded SECS CMD...
 dual_route_bounded() {
   local secs=$1
@@ -1045,16 +1062,21 @@ dual_route_check_inventory() {
   local backend=$2
   local actual_list
   local expected_list
-  if [ ! -f "$stage/runtime-premises.txt" ] || [ -L "$stage/runtime-premises.txt" ] ||
-      ! cmp -s -- "$DUAL_ROUTE_RUNTIME_PREMISES" "$stage/runtime-premises.txt"; then
-    echo "slice0_dual_route: missing or mismatched runtime-premises.txt" >&2
+  if [ ! -f "$stage/runtime-premises.txt" ] || [ -L "$stage/runtime-premises.txt" ]; then
+    echo "slice0_dual_route: missing or mismatched runtime-premises.txt (missing or not a regular file)" >&2
+    return 1
+  fi
+  if ! cmp -s -- "$DUAL_ROUTE_RUNTIME_PREMISES" "$stage/runtime-premises.txt"; then
+    echo "slice0_dual_route: missing or mismatched runtime-premises.txt (expected, then published):" >&2
+    diff -- "$DUAL_ROUTE_RUNTIME_PREMISES" "$stage/runtime-premises.txt" >&2 || true
     return 1
   fi
   if [ "$backend" != lcb ]; then
     expected_list=$(printf '%s\n' component.ll launcher.ll component.o launcher.o llvm.exe)
     actual_list=$(awk '{print $2}' "$stage/llvm.link.sha256")
     if [ "$actual_list" != "$expected_list" ]; then
-      echo "slice0_dual_route: unexpected llvm.link.sha256 inventory order" >&2
+      echo "slice0_dual_route: unexpected llvm.link.sha256 inventory order (expected, then published):" >&2
+      diff <(printf '%s\n' "$expected_list") <(printf '%s\n' "$actual_list") >&2 || true
       return 1
     fi
     (cd -- "$stage" && sha256sum --quiet --strict -c llvm.link.sha256) || return 1
@@ -1064,7 +1086,8 @@ dual_route_check_inventory() {
     expected_list=$(printf '%s\n' lcb_body.s lcb_rt.ssa lcb_body.o lcb_rt.s lcb_rt.o lcb.exe)
     actual_list=$(awk '{print $2}' "$stage/lcb.link.sha256")
     if [ "$actual_list" != "$expected_list" ]; then
-      echo "slice0_dual_route: unexpected lcb.link.sha256 inventory order" >&2
+      echo "slice0_dual_route: unexpected lcb.link.sha256 inventory order (expected, then published):" >&2
+      diff <(printf '%s\n' "$expected_list") <(printf '%s\n' "$actual_list") >&2 || true
       return 1
     fi
     (cd -- "$stage" && sha256sum --quiet --strict -c lcb.link.sha256) || return 1
