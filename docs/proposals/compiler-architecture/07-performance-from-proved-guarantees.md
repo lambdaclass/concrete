@@ -81,11 +81,16 @@ split provenance rule.
   change unobservable, do not decide whether a given loan needs a conversion, and do not make any
   particular AoS-to-SoA transformation legal; the refinement proof does that, per plan constructor.
 - **Comparison.** C and C++ expose layout through `offsetof`, pointer arithmetic and casts. Rust may reorder the fields of a `repr(Rust)`
-  struct ([Rust reference, type layout](https://doc.rust-lang.org/stable/reference/type-layout.html));
-  its compilers do not change a collection from AoS to SoA, and a collection whose interface hands
-  out `&T` to elements constrains such a change, though a private representation can still change
-  where those observations are preserved. Zig keeps declared order for `extern` and `packed`
-  structs and has no automatic AoS-to-SoA transform; its standard library offers a manual one.
+  struct ([Rust reference, type layout](https://doc.rust-lang.org/stable/reference/type-layout.html)).
+  A collection whose interface hands out `&T` to an element must present that element in its
+  declared layout where the reference is observed, which constrains an AoS-to-SoA change, though a
+  private representation can still change where those observations are preserved. Zig keeps
+  declared order for `extern` and `packed` structs, and its standard library offers a manual
+  struct-of-arrays container (`std.MultiArrayList`). This note makes no claim about which
+  transformations a given Rust or Zig compiler performs; whether a pinned toolchain changes the
+  representation of the layout kernels is a benchmark observation that
+  [R-0749](../../../ROADMAP.md#r-0749) records from the emitted code. The interface and
+  representation constraints above are the reason to test the lever, not evidence that it wins.
 - **Guarantee drawn on.** Second-class references; the raw-memory boundary of C4
   (R-0610); the owner decisions of R-0731.
 - **Owner.** R-0731. Packing and copy elision at slice 6, AoS↔SoA and hot/cold splitting at slices 7
@@ -107,11 +112,13 @@ split provenance rule.
   contract can discharge an index check without any branch in the loop.
 - **Comparison.** Safe Rust keeps a bounds check on indexing the optimizer cannot prove, and the
   panic edge it adds can stop vectorization. C and C++ compilers vectorize without annotations when
-  they can establish independence statically, and otherwise either version the loop with a
-  run-time alias test or rely on `restrict`, which C defines and C++ does not (Clang accepts
-  `__restrict` as an extension) ([LLVM vectorizers](https://llvm.org/docs/Vectorizers.html)).
-  Concrete's exclusivity facts, where the checker proves them, give the disjointness `restrict`
-  asserts without proof.
+  they can establish independence statically. Where they cannot, LLVM may version the loop with a
+  run-time alias test, the programmer may assert independence with `restrict`, which C defines and
+  C++ does not (Clang accepts `__restrict` as an extension), or the loop may stay scalar: LLVM can
+  decline to vectorize for legality or cost reasons, and these outcomes are examples, not a
+  complete list ([LLVM vectorizers](https://llvm.org/docs/Vectorizers.html)). Concrete's
+  exclusivity facts, where the checker proves them, give the disjointness `restrict` asserts
+  without proof; they do not oblige LLVM to vectorize.
 - **Guarantee drawn on.** Rule 18 for operations with discharged evidence; `&mut` exclusivity and the
   C5 bridge for the actual footprints.
 - **What a proved trap-free loop still needs.** The proofs [note 01 §4](01-validated-passes-and-ub-free-opt.md#4-ub-free-ownership-driven-mid-end-optimizations)
@@ -132,11 +139,13 @@ split provenance rule.
 - **What.** `noalias`, scoped alias metadata, `!range`, `nuw`/`nsw` and memory-effect attributes
   emitted where a fact proves them ([LLVM language reference](https://llvm.org/docs/LangRef.html)),
   and the same facts used by Concrete's own load/store forwarding, GVN and LICM.
-- **Comparison.** Function-argument `noalias` is what Rust already emits for `&mut T` and, with
-  conditions, `&T`. Concrete can add disjointness of distinct owned roots and facts inside a
-  function body, for the footprints the checker proves disjoint. C compilers derive the same facts
-  where their alias analysis can, and otherwise rely on `restrict`; C++ has only the compiler
-  extension.
+- **Comparison.** rustc emits function-argument `noalias` for a `&mut T` parameter only when
+  `T: Unpin`, and for a `&T` parameter only when `T` is `Freeze` (no `UnsafeCell` outside an indirection)
+  ([rustc argument attributes](https://doc.rust-lang.org/stable/nightly-rustc/src/rustc_ty_utils/abi.rs.html)).
+  Concrete can add disjointness of distinct owned roots and facts inside a function body, for the
+  footprints the checker proves disjoint. C and C++ compilers derive such facts where their alias
+  analysis can; beyond that, a C programmer may assert them with `restrict` (C++ has only the
+  compiler extension), and otherwise the accesses are treated as possibly aliasing.
 - **What the facts do not cover.** Shared loans may overlap; loop-carried dependence is a separate
   proof; roots reachable through raw pointers, trusted code or foreign calls get no exclusivity
   fact ([R-0730](../../../ROADMAP.md#r-0730) withholds them). An empty `with()` set is an empty
@@ -172,7 +181,7 @@ split provenance rule.
     either value.
 - **Comparison.** C, C++ and Rust compilers rely on escape analysis. Since C++14 an implementation
   may omit calls to replaceable global allocation functions made by a `new` expression
-  ([C++ draft, \[expr.new\]](https://www.eel.is/c%2B%2Bdraft/expr.new)); this does not extend to
+  ([C++ draft, \[expr.new\]](https://eel.is/c++draft/expr.new)); this does not extend to
   other allocators. LLVM removes some unused allocation pairs. Reuse in place is what Koka and
   Lean 4 do after a run-time reference-count test; in Concrete uniqueness is a static fact, but the
   reuse conditions above still need proof.
@@ -222,9 +231,13 @@ split provenance rule.
   are compiler decisions with no source form in Concrete, distinct from the owner-gated compile-time
   evaluation of [R-0716](../../../ROADMAP.md#r-0716) and from checked generic specialization
   ([R-0510](../../../ROADMAP.md#r-0510)).
-- **Eligibility at slice 5.** Slice 5 values are integers, `bool` and `Unit`; there are no
-  references (slice 7), no heap (slice 12) and no `with(...)` surface (slice 11), so a call has no
-  effect beyond its result, its termination and its possible explicit abort. A candidate needs:
+- **Eligibility at slice 5.** The slice-5 fragment has integers of every width, `bool`, `Unit`,
+  the empty non-`Copy` struct of slice 1, and functions with parameters and calls; it has no
+  references (slice 7), no heap (slice 12) and no `with(...)` surface (slice 11). Pass eligibility
+  starts narrower than the fragment: a candidate call's arguments and result are integers, `bool`
+  or `Unit`, and every other admitted call, including one that takes or returns the empty linear
+  struct, is left unchanged. Such a call has no effect beyond its result, its termination and its
+  possible explicit abort. A candidate needs:
   termination evidence for the callee, not a written permission to leave it open; its may-abort and
   always-aborts facts (R-0600), so that an aborting evaluation leaves
   the call and its abort in place; and a work bound (below).
@@ -268,8 +281,12 @@ split provenance rule.
   programmer's code, not a panic, and it can be hoisted by versioning ([lever ii](#lever-vectorization))
   or removed by an optimization that proves it redundant.
 - **Checked arithmetic.** Where evidence cannot be found, the programmer writes `checked_*` with a
-  handled failure, or the `wrapping_*` form. Rust's release profile wraps without a check, so this
-  code can be slower than release Rust.
+  handled failure, or the `wrapping_*` form. Rust's release profile turns off the configurable
+  overflow checks, so its `+`, `-`, `*` and similar operators wrap without a check, and this code
+  can be slower than release Rust there. Division and remainder keep their checks in release Rust:
+  a zero divisor and the signed `MIN / -1` and `MIN % -1` cases still panic
+  ([Rust reference, overflow](https://doc.rust-lang.org/reference/expressions/operator-expr.html#overflow)),
+  so for those operations release Rust pays checks that Concrete evidence can discharge.
 - **No undefined behaviour to exploit.** C compilers use signed-overflow undefined behaviour to widen
   loop induction variables and to reason about loop trip counts. Concrete must prove the same ranges
   as facts (R-0711, R-0730) or lose those optimizations.
@@ -281,8 +298,12 @@ split provenance rule.
   time. Why any measured gap exists is an empirical question for the suite to report on, not
   something this note attributes in advance.
 
-Gains that are probably real but small: no unwinding tables or landing pads (traps do not unwind,
-R-0616/R-0581), and `nounwind` where it is proved.
+Gains that may be real but small: no landing pads for traps, which do not unwind (R-0616/R-0581),
+and `nounwind` where it is proved. Non-unwinding traps do not by themselves remove unwind tables:
+LLVM's `uwtable` attribute can require table entries for a function no exception passes through
+([LLVM function attributes](https://llvm.org/docs/LangRef.html#function-attributes)), and targets
+and debuggers may need them. The suite reports the unwind metadata actually present in each measured
+artifact rather than assuming a saving.
 
 ## <a id="methodology"></a>4. Methodology
 
@@ -305,29 +326,92 @@ computing the same result by the same algorithm, in two variants:
 4. Benchmarks are chosen for coverage of workload classes, not for Concrete's results; a benchmark is
    never dropped because Concrete loses it.
 
-**<a id="equivalence"></a>Equivalence contract.** For each benchmark the suite defines its full
-observable result: exit classification (normal exit, Concrete trap with its line, startup refusal,
-or the competitor's equivalent), exit status, the bytes written to stdout and stderr, and, once
-programs have effects, the external state they leave (files written) and their modelled failures,
-including allocation failures once allocation workloads enter. The check runs on the exact binary
-that is timed, on every timed run, against a reference result derived from Concrete's Lean
-evaluator for the same program and inputs. Two further checks guard what a narrow result can hide:
+**<a id="equivalence"></a>Equivalence contract.** Equivalence is checked on the exact binary that
+is timed, in qualification runs of that binary before its timed runs, and again whenever the
+binary or the script changes; every timed run's own observations are also compared with the
+reference. Its parts are matched conditions, complete ordered observations, a validated reference,
+a terminal-diagnostic mapping, retained work, result evidence and negative controls.
 
-- *Reference-derived control for early kernels.* Before slice 11 a Concrete program reports only an
-  exit code. Each such kernel computes its exit code as a checksum of its full result, and the suite
-  includes, for each kernel, a planted wrong-work variant (for example one iteration short) whose
-  reference checksum differs from the kernel's; the gate requires that the control is detected.
-- *Retained work.* For each timed binary the suite verifies that the measured work is still
-  performed: the measured loop is present in the emitted code, and retired instructions (where the
-  platform exposes them) scale with the kernel's size parameter across at least two sizes. A
-  binary that folded or partially folded the work is reported apart from the timed results.
+*Matched conditions.* Every program of a benchmark, in every language, runs under the same bounded
+scripted environment, fixed by the suite revision: the same arguments, input bytes and file
+contents, and the same scripted response to each request, including scripted failures. Where a
+workload can observe allocation outcomes, the allocator's responses are scripted the same way, so a
+run and its reference face the same allocator state (C6). A run that did not receive the scripted
+responses is refused as unmatched; it is neither equivalent nor divergent.
+
+*Complete ordered observations.* Each benchmark defines its observation interface: which requests
+and responses are observable and at what granularity (for example a file opened and the bytes read
+from it, not each system call a language runtime happens to issue), the bytes written to stdout and
+stderr, the terminal classification, the exit status, and the observable final external state
+(files written). An observation is the complete ordered trace at that interface, so two runs with
+identical output and final state but different requests, a different order of requests, or a
+different handling of a response are different observations. Before slice 11 a Concrete program
+has no requests and its trace is its terminal classification and exit status.
+
+*Reference and witness.* The reference is derived from Concrete's Lean evaluator for the same
+program under the same script. As in Foundation qualification (P4,
+[FOUNDATION.md](../FOUNDATION.md)), native execution cannot be forced to follow the evaluator's
+choices, so for each qualification run the suite finds and validates an admissible choice witness:
+an evaluator execution, under the script, whose trace equals the run's trace. A run whose witness
+search fails, or whose evaluation reaches `outOfFuel`, is recorded as inconclusive, not as
+agreement or proved divergence, and the gate treats it as a failure: the binary is not timed and the
+benchmark's result for that configuration is recorded as incomplete.
+
+*Terminal diagnostics across languages.* Terminal outcomes differ by language, so each benchmark's
+preregistered mapping table names, for each terminal class of the Concrete program, the
+competitor's corresponding outcome and what is compared exactly. The Concrete classes are normal
+exit with its status, an explicit abort or trap with its kind, site and line (exit 134 on the
+hosted target), startup refusal (exit 125), and a modelled failure the program reports
+([Q7.10](../../decisions.md#decided-2026-11-05-core)). The corresponding outcome is, for example, a Rust panic or a C
+`abort()` at the corresponding site, or the same reported failure. Exit status, output bytes and
+external state are compared exactly where the mapping says so; diagnostic text, which differs by
+language, is compared by class and site. An outcome with no entry in the table fails the gate.
+
+*Retained work.* An equivalent result does not show that the timed binary did the work at run time:
+a compiler can fold some or all of it at compile time and still produce the right result. Each
+benchmark therefore declares a work model, taken from the reference evaluator's execution: the
+units of work as a function of the size parameter (elements processed by the measured loop, or
+evaluations of the callee's body for a call-heavy kernel). The check differs by kernel kind:
+
+- *Start-up programs* (slices 0–3) claim no work. They are compared on binary size and process
+  start-up only and are never reported as speed results; no loop or scaling is required of them.
+- *Loop kernels* (slice 4 on). The work evidence is the count of work units the exact timed binary
+  executes, measured in a separate instrumented run of that binary with the instrumentation tool
+  recorded (vector lanes counted as units), compared with the work model at two or more sizes.
+  Retired instructions scaling with size are recorded but are not sufficient alone.
+- *Call-heavy and recursive kernels* (slice 5 on). The unit is an evaluation of the callee's body,
+  not a call instruction, so inlining and tail calls are allowed; executed body evaluations are
+  counted against the work model as for loops.
+
+Work removed by a fold, in any language and in Concrete with partial evaluation
+([lever vi](#lever-partial-evaluation)) switched on, is reported apart from the timed results with
+the fold recorded; R-0751's effect is measured by its on/off ablation, not by a cross-language
+ratio. A binary whose work the suite cannot attribute is reported as unverified work and kept out
+of hypothesis evidence.
+
+*Result evidence.* Before slice 11 a Concrete program reports only an exit code, and an 8-bit
+checksum alone can hide a wrong result. From slice 3 (comparisons and `bool`), each kernel
+therefore compares a full-width digest of its full result (at least 64 bits, from the integer
+widths of slice 2) with the reference digest inside the program, and its exit code reports the
+match; the same digest is computed by every language's program.
+
+*Negative controls.* Each check is shown to detect what it guards against, per kernel kind:
+
+- a wrong-result variant (for example one iteration short), detected by the digest;
+- a planted partial fold that keeps the loop and its scaling with size and the correct result, but
+  does half the work at run time with the other half precomputed, detected by the work evidence;
+- for call-heavy kernels, a planted variant that skips half the body evaluations with a precomputed
+  contribution, detected the same way;
+- once programs have requests, a variant with the same output and final state but a reordered or
+  extra request, detected by the ordered trace, and a run under an unmatched script, refused.
 
 **Toolchains and flags.** Pin every toolchain through the repository's nix flake and record exact
 versions. Measure:
 
 - C and C++: `clang -O2` and `clang -O3` (unhardened), and separately reported hardened modes
   (`-ftrapv` or `-fsanitize=undefined -fsanitize-trap=all` for C, libc++ hardening for C++);
-- Rust: `--release` (overflow checks off, the default) and release with `overflow-checks = true`;
+- Rust: `--release` (configurable overflow checks off, the default; division and remainder checks
+  remain) and release with `overflow-checks = true`;
   `codegen-units = 1` recorded as a variant;
 - Zig: `ReleaseFast` and `ReleaseSafe` with the LLVM backend selected explicitly (`-fllvm`) for
   every comparison attributed to a shared backend; any self-hosted-backend result is labelled as
@@ -362,7 +446,10 @@ it, retired instructions, which are less noisy than time.
 
 **<a id="preregistration"></a>Preregistration.** Before the first measurement of a hypothesis, a
 recorded revision of the suite fixes: τ₁, τ₂ and L; the benchmark list and, for H3, each lever's
-named workloads; run and warm-up counts; the confidence-interval method (for example a percentile
+named workloads; each hypothesis's primary endpoint and the interval its decision uses (for H3a,
+both the speedup endpoint and the ablation endpoint of [§5](#falsification)); each benchmark's
+observation interface, script, terminal-diagnostic mapping and work model; run and warm-up counts;
+the confidence-interval method (for example a percentile
 bootstrap over paired interleaved runs); the stability criterion; and the retry rule. The retry rule
 allows at most one retry of an unstable result, with the same run counts; a result still unstable
 is recorded as incomplete, as [R-0550](../../../ROADMAP.md#r-0550) does, and the better of two runs
@@ -395,8 +482,8 @@ exit code and every value is fixed at compile time. A kernel over constant input
 each compiler folds as much as how fast its code runs, and C, Rust and Zig programs cannot be made
 symmetric by hiding their inputs (for example behind `volatile`) because Concrete has no such form.
 Until slice 11 the suite therefore uses the same constants in every language, sizes kernels so that
-full unrolling and closed-form evaluation do not apply, and relies on the retained-work and
-reference-control checks of the [equivalence contract](#equivalence).
+full unrolling and closed-form evaluation do not apply, and relies on the result digest, work
+evidence and negative controls of the [equivalence contract](#equivalence).
 
 ## <a id="falsification"></a>5. What would falsify each hypothesis
 
@@ -409,11 +496,18 @@ reference-control checks of the [equivalence contract](#equivalence).
   below 1 − τ₂ (Concrete faster on general code, which also counts against H3b). Each such result
   is attributed either to a language cost of [§3](#no-win), to a lever, or to a code generation
   defect, which is filed.
-- **H3a** is falsified for a lever if, on its named workloads, the upper end of the interval for
-  the speedup over the idiomatic competitor lies below L, or if its ablation shows no gain beyond
-  the interval, or if the gain does not exceed what the lever's preconditions cost elsewhere in the
-  set. A win against an idiomatic program that the optimized competitor matches supports the
-  weaker claim of [§1](#hypotheses), not a speed advantage over that language.
+- **H3a** has two preregistered endpoints per lever, each with its confidence interval: the
+  *speedup*, the idiomatic competitor's time over Concrete's with the lever on (geometric mean over
+  the lever's named workloads), and the *ablation gain*, Concrete's time with the lever off over its
+  time with the lever on, on the same SHA and workloads. H3a is supported for a lever when the lower
+  end of the speedup interval is at or above L and the lower end of the ablation interval is above 1.
+  It is falsified when the upper end of the speedup interval lies below L, when the upper end of the
+  ablation interval is at or below 1, or when the gain does not exceed what the lever's
+  preconditions cost elsewhere in the set. Any other outcome, including an ablation interval that
+  contains 1, is inconclusive: it is recorded as such, neither supports nor falsifies H3a, and is
+  measured again only under a new recorded revision. A win against an idiomatic program that the
+  optimized competitor matches supports the weaker claim of [§1](#hypotheses), not a speed
+  advantage over that language.
 - **H3b** is falsified if a benchmark outside every lever's named workloads shows a large speedup
   (lower end of the interval at or above L), or if a large speedup survives with every lever
   switched off. Either result is recorded and attributed before any lever is credited with it.
