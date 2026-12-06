@@ -2,6 +2,7 @@ import Concrete.Theorem
 import Concrete.Premises
 import Concrete.BIR.Text
 import Concrete.Driver.Project
+import ConcreteSpec.CoreEquations
 
 namespace Concrete.Certificate
 

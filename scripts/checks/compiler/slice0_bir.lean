@@ -1,4 +1,5 @@
 import Concrete.Stages
+import Concrete.Driver.Project
 import Concrete.Driver.Registry
 import Concrete.Backend.LCB
 import Concrete.Backend.LCBWordLemmas
