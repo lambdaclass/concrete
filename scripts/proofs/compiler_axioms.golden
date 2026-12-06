@@ -5998,20 +5998,6 @@ Concrete.registeredSlice0Frontend_refines	Classical.choice Quot.sound propext
 Concrete.registeredSlice0ParsedAdmitted_refines	Classical.choice Quot.sound propext
 Concrete.registeredSlice0Parsed_project	Classical.choice Quot.sound propext
 Concrete.registeredSlice0Parsed_refines	Classical.choice Quot.sound propext
-ConcreteSpec.Project.Manifest.Entry.path.eq_1	
-ConcreteSpec.Project.Manifest.Entry.value.eq_1	
-ConcreteSpec.Project.Manifest.SchemaItemKnown.eq_1	
-ConcreteSpec.Project.Manifest.SchemaItemKnown.eq_2	
-ConcreteSpec.Project.Manifest.Settings.ssaWorkTicks.eq_1	
-ConcreteSpec.Project.Manifest.SizeAccepted.eq_1	
-ConcreteSpec.Project.Manifest.decode.eq_1	Classical.choice Quot.sound propext
-ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown._aux_1.eq_1	
-ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown._aux_3.eq_1	
-ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown.eq_1	
-ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown.eq_2	
-ConcreteSpec.Project.Manifest.ssaWorkTicks?._sparseCasesOn_1.else_eq	propext
-ConcreteSpec.Project.Manifest.ssaWorkTicks?.eq_1	Classical.choice Quot.sound propext
-ConcreteSpec.Project.Manifest.ssaWorkTicks?.eq_2	Classical.choice Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_1	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_2	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_3	Quot.sound propext
@@ -6032,7 +6018,6 @@ ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_reportedTrap	Clas
 ConcreteSpec.StageInterface.SurfacePreparation.runLocated.eq_1	propext
 ConcreteSpec.StageInterface.SurfacePreparation.runLocatedWith.eq_1	propext
 ConcreteSpec.StageInterface.SurfacePreparation.runLocated_outcome	Quot.sound propext
-ConcreteSpec.Surface0.scalarText.eq_1	
 ForIn'.forIn'.eq_1	
 ForIn.forIn.eq_1	
 List.forM.eq_def	
@@ -7300,14 +7285,8 @@ _private.Concrete.Certificate.0.Concrete.Certificate.trapTableBytes_count	Classi
 _private.Concrete.Certificate.0.Concrete.Certificate.trapTableBytes_ne	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Driver.Project.manifestText.match_1.eq_1	
 _private.Concrete.Certificate.0.Concrete.Driver.Project.manifestText.match_1.eq_2	
-_private.Concrete.Certificate.0.Concrete.Driver.Project.settings.match_1.eq_1	
-_private.Concrete.Certificate.0.Concrete.Driver.Project.settings.match_1.eq_2	
 _private.Concrete.Certificate.0.Concrete.Lex.decodeFuel.match_1.eq_1	propext
 _private.Concrete.Certificate.0.Concrete.Lex.decodeFuel.match_1.eq_2	propext
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.classify.match_1.eq_1	propext
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.classify.match_1.eq_2	propext
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.classify.match_1.eq_3	propext
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.classify.match_1.eq_4	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.decimalInteger.match_1.eq_1	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.decimalInteger.match_1.eq_2	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.decimalInteger.match_1.eq_3	propext
@@ -7323,8 +7302,6 @@ _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.document.match_3.e
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.document.match_3.eq_2	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.document.match_3.eq_3	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.document.match_3.eq_4	propext
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.instReprItem.repr.match_1.eq_1	
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.instReprItem.repr.match_1.eq_2	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.key.match_1.eq_1	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.key.match_1.eq_2	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.key.match_3.eq_1	propext
@@ -7337,8 +7314,6 @@ _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.path.match_3.eq_3	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.path.match_3.eq_4	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.pendingPath.match_1.eq_1	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.pendingPath.match_1.eq_2	
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.ssaWorkTicks?.match_1.eq_1	propext
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.ssaWorkTicks?.match_1.eq_2	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.ssaWorkTicks?.match_4.eq_1	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.ssaWorkTicks?.match_4.eq_2	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.ssaWorkTicks?.match_4.eq_3	propext
@@ -7357,9 +7332,6 @@ _private.Concrete.Certificate.0.List.isPrefixOf.match_1.eq_1
 _private.Concrete.Certificate.0.List.isPrefixOf.match_1.eq_2	
 _private.Concrete.Certificate.0.List.isPrefixOf.match_1.eq_3	
 _private.Concrete.Certificate.0.Option.get.match_1.eq_1	
-_private.Concrete.Certificate.0.Option.instBEq.beq.match_1.eq_1	
-_private.Concrete.Certificate.0.Option.instBEq.beq.match_1.eq_2	
-_private.Concrete.Certificate.0.Option.instBEq.beq.match_1.eq_3	
 _private.Concrete.Certificate.0.String.decEq.match_1.eq_1	
 _private.Concrete.Certificate.0.String.decEq.match_3.eq_1	
 _private.Concrete.Certificate.0.instDecidableEqList.match_1.eq_1	
@@ -7652,6 +7624,8 @@ _private.Concrete.Core.LowerMIR.0.List.filterMap.match_1.eq_1
 _private.Concrete.Core.LowerMIR.0.List.filterMap.match_1.eq_2	
 _private.Concrete.Core.LowerMIR.0.Option.bind.match_1.eq_1	
 _private.Concrete.Core.LowerMIR.0.Option.bind.match_1.eq_2	
+_private.Concrete.Driver.Project.0.Concrete.Driver.Project.settings.match_1.eq_1	
+_private.Concrete.Driver.Project.0.Concrete.Driver.Project.settings.match_1.eq_2	
 _private.Concrete.Driver.Refines.0.Concrete.Driver.afterParse.match_1.eq_1	
 _private.Concrete.Driver.Refines.0.Concrete.Driver.afterParse.match_1.eq_2	
 _private.Concrete.Driver.Refines.0.Concrete.Driver.bind_eq	
@@ -12109,8 +12083,6 @@ _private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.match_1.eq_3
 _private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.match_1.eq_4	
 _private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.match_1.eq_5	
 _private.Concrete.Validation.Trie.0.Concrete.Validation.Trie.put.match_1.eq_6	
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.decimalValue.eq_1	
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.pendingPath.eq_1	
 decEq.eq_1	
 instDecidableEqList.eq_1	
 instDecidableEqList.eq_2	

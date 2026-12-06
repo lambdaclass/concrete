@@ -1729,9 +1729,6 @@ ConcreteSpec.Core.typed_constant_closed_example_division	propext
 ConcreteSpec.Core.typed_constant_closed_planted_unit_binding_unitTypeConsts	propext
 ConcreteSpec.Core.typed_evalConsts_refusal_example_unused_div_zero	Classical.choice Quot.sound propext
 ConcreteSpec.Core.typed_evalConsts_refusal_planted_unused_div_zero_invalidRefusalEvalConsts	Classical.choice Quot.sound propext
-ConcreteSpec.Project.Manifest.Document.entries.eq_1	
-ConcreteSpec.Project.Manifest.Document.tables.eq_1	
-ConcreteSpec.Project.Manifest.parse.eq_1	Classical.choice Quot.sound propext
 ConcreteSpecEvidence.Slice1Source.source_examples_agree	propext
 ConcreteSpecEvidence.Slice1Source.source_examples_without_core	propext
 ConcreteSpecEvidence.Slice1Source.witness_agreement	Classical.choice Quot.sound propext
@@ -1795,11 +1792,6 @@ Subtype.val.eq_1
 UInt32.toBitVec.eq_1	
 UInt8.toBitVec.eq_1	
 UInt8.toUInt32.eq_1	
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.classify._sparseCasesOn_1.else_eq	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.classify.eq_1	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.classify.eq_2	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.classify.eq_3	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.classify.eq_4	propext
 _private.ConcreteSpecEvidence.Accounting.0.ConcreteSpec.Core.Leak.Evidence.resetBytes.match_1.eq_1	
 _private.ConcreteSpecEvidence.Accounting.0.ConcreteSpec.Core.Leak.Evidence.resetBytes.match_1.eq_2	
 _private.ConcreteSpecEvidence.Accounting.0.ConcreteSpec.Core.Leak.Evidence.run.match_1.eq_1	
@@ -2001,10 +1993,6 @@ _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.DepthAccepte
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.DepthAccepted.match_1.eq_2	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.SyntaxAccepted.match_1.eq_1	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.SyntaxAccepted.match_1.eq_2	
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.classify.match_1.eq_1	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.classify.match_1.eq_2	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.classify.match_1.eq_3	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.classify.match_1.eq_4	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.decimalInteger.match_1.eq_1	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.decimalInteger.match_1.eq_2	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.decimalInteger.match_1.eq_3	propext
