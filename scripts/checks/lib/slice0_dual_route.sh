@@ -173,8 +173,9 @@ Every route emission below comes from the registered pipeline: the checked route
 only as independent references for expected site sets and outcomes.
 
 `verify-checked` also compares the registered admission evidence (`Admitted.discharges` of
-`Driver.sourcePhase`) with the operations the independently computed `Admission.check` tokens
-discharge. `verify-observation` also runs the BIR oracle on the BIR carrier of the same
+`Driver.sourcePhase`), in full and in order, with the evidence the independently computed
+`Admission.check` tokens imply for the admitted Core (`expectedDischarges`).
+`verify-observation` also runs the BIR oracle on the BIR carrier of the same
 registered run (`Driver.carriers`): well formed by `Driver.carriers_bir_wf`, evaluated by
 `BIR.Evaluate.evaluate` (sound for `Interfaces.BIR.Execution`) against the expectation, with its
 result word equal to the LCB evaluator's word. `control-bir-oracle` and
@@ -457,6 +458,9 @@ private structure AdmissionReference where
   allSites : List Elab.SourceSite
   discharged : List Elab.SourceSite
   residual : List Elab.SourceSite
+  /-- The reference Core program and its `Admission.check` tokens, in program order. -/
+  program : Core.Program
+  admitted : List Admission.Token
   tokens : Nat
 
 private def admissionReference (context : String) (src : ConcreteSpec.StageInterface.Source) :
@@ -482,6 +486,8 @@ private def admissionReference (context : String) (src : ConcreteSpec.StageInter
     allSites
     discharged := allSites.filter (fun s => dischargedBindings.contains s.binding)
     residual := allSites.filter (fun s => !(dischargedBindings.contains s.binding))
+    program := core.program
+    admitted := admitted.tokens
     tokens := admitted.tokens.length }
 
 /-- The registered admission evidence: `Admitted.discharges` from the CLI's source phase
@@ -491,21 +497,62 @@ private def registeredDischarges (src : ConcreteSpec.StageInterface.Source) :
       (ConcreteSpec.StageInterface.sliceLanguage ConcreteSpec.StageInterface.slice0)) :=
   (Driver.sourcePhase src).map (·.discharges)
 
-/-- Compare registered admission evidence with the independently computed `Admission.check`
-tokens, given as the operations of the trap-table entries those tokens discharge: each
-operation is keyed once, carries exactly one overflow obligation on itself, and the keys are
-exactly those operations. `none` on a match, otherwise the reason. -/
-private def dischargesMismatch (discharges : ConcreteSpec.StageInterface.Discharges
-      (ConcreteSpec.StageInterface.sliceLanguage ConcreteSpec.StageInterface.slice0))
-    (expected : List ConcreteSpec.Core.SiteId) : Option String :=
-  let keys : List ConcreteSpec.Core.SiteId := List.map (·.1) discharges
-  if keys.eraseDups.length != keys.length then some "an operation is keyed twice"
-  else if !List.all discharges (fun (site, group) => match group with
-      | [d] => d.operation == site && d.trap == .overflow
-      | _ => false) then some "a group is not one overflow obligation on its own operation"
-  else if keys.length != expected.length || !keys.all expected.contains || !expected.all keys.contains then
-    some s!"discharged operations {keys.map (·.id)} differ from the Admission.check tokens' {expected.map (·.id)}"
-  else none
+private abbrev Slice0Discharges := ConcreteSpec.StageInterface.Discharges
+  (ConcreteSpec.StageInterface.sliceLanguage ConcreteSpec.StageInterface.slice0)
+
+/-- Equality of two ordered typed operand lists of Slice 0 discharges. -/
+private def operandsEq
+    (a b : List (ConcreteSpec.StageInterface.EarlyTy × ConcreteSpec.StageInterface.OperandRead)) : Bool :=
+  decide (a = b)
+
+/-- The typed operand read of a reference Core atom of a `u8` addition: a literal is its one
+little-endian byte, a local is a field-free copy of the place with the local's number. -/
+private def expectedOperand : Core.Atom →
+    ConcreteSpec.StageInterface.EarlyTy × ConcreteSpec.StageInterface.OperandRead
+  | .lit n => (.scalar (.int .u8), .literal [UInt8.ofNat n])
+  | .var x => (.scalar (.int .u8), .copy ⟨x.id⟩ [])
+
+/-- The admission evidence expected for the admitted Core, derived independently of the
+registered admission stage: one entry per `Admission.check` token, in token (program) order.
+The token's binding names its reference Core statement, whose addition gives the ordered
+operands (`expectedOperand`); the binding's reference site locates, by operator span, the entry
+of the registered unchecked trap table, whose origin gives the operation and its evidence key.
+The obligation is that operation's safety obligation with discriminator 0 and the trap is
+overflow: a Slice 0 addition has exactly that one condition. -/
+private def expectedDischarges (ref : AdmissionReference) (unchecked : Interfaces.TrapTable) :
+    Except String Slice0Discharges :=
+  ref.admitted.mapM fun token => do
+    let some stmt := ref.program.body.find? (·.x == token.binding)
+      | throw s!"token for local {token.binding.id} names no reference statement"
+    let .add l r := stmt.e
+      | throw s!"token for local {token.binding.id} names a statement that is not an addition"
+    let some site := ref.allSites.find? (·.binding == token.binding)
+      | throw s!"token for local {token.binding.id} names no reference addition site"
+    let some entry := unchecked.toList.find? (siteMatchesEntry site)
+      | throw s!"token for local {token.binding.id} has no registered unchecked trap-table entry"
+    let operation := entry.origin.operation
+    pure (operation, [ConcreteSpec.StageInterface.Discharge.mk operation entry.origin.evidenceKey
+      ⟨operation, .safety, 0⟩ .overflow [expectedOperand l, expectedOperand r]])
+
+/-- Compare the registered admission evidence with the expectation, as full ordered lists of
+operation groups and, within each group, of every field of each discharge (operation, key,
+obligation, trap, ordered typed operands). `none` on a match, otherwise the first difference. -/
+private def dischargesMismatch (discharges expected : Slice0Discharges) : Option String :=
+  if discharges.length != expected.length then
+    some s!"{discharges.length} operation group(s), expected {expected.length}"
+  else
+    (List.zip (List.range discharges.length) (List.zip discharges expected)).findSome?
+      fun (i, (site, group), (site', group')) =>
+        if site != site' then some s!"group {i} is keyed by operation {site.id}, expected {site'.id}"
+        else if group.length != group'.length then
+          some s!"group {i} has {group.length} discharge(s), expected {group'.length}"
+        else (List.zip group group').findSome? fun (d, d') =>
+          if d.operation != d'.operation then some s!"group {i}: discharge operation {d.operation.id}, expected {d'.operation.id}"
+          else if d.key != d'.key then some s!"group {i}: discharge key differs"
+          else if d.obligation != d'.obligation then some s!"group {i}: discharge obligation differs"
+          else if d.trap != d'.trap then some s!"group {i}: discharge trap differs"
+          else if !operandsEq d.operands d'.operands then some s!"group {i}: discharge operands differ"
+          else none
 
 /-- The BIR oracle on the BIR carrier of a registered run: the carrier is `BIR.WF`
 (`Driver.carriers_bir_wf`), its evaluation by `BIR.Evaluate.evaluate` is an execution of
@@ -607,11 +654,11 @@ private def verifyChecked (relPath srcPath pubDir targetName backend : String) :
   let discharges ← match registeredDischarges src with
     | .ok d => pure d
     | .error r => IO.eprintln s!"verify-checked: registered source phase failed: {r.render}"; return 1
-  if let some reason := dischargesMismatch discharges (dischargedEntries.map (·.origin.operation)) then
+  let expected ← match expectedDischarges ref uncheckedOut.sites with
+    | .ok e => pure e
+    | .error reason => IO.eprintln s!"verify-checked: no admission-evidence expectation: {reason}"; return 1
+  if let some reason := dischargesMismatch discharges expected then
     IO.eprintln s!"verify-checked: registered Admitted.discharges differ from Admission.check: {reason}"
-    return 1
-  unless List.length discharges == ref.tokens do
-    IO.eprintln s!"verify-checked: registered Admitted.discharges has {List.length discharges} operation(s), Admission.check issued {ref.tokens} token(s)"
     return 1
 
   -- The registered checked route keeps exactly the residual sites.
@@ -918,15 +965,17 @@ private def controlBIROracle (route relPath srcPath expectDir targetName : Strin
 
 /-- Negative control of the admission-evidence comparison: on a source whose admission
 discharges a site, the registered checked trap tables keep exactly the residual sites and the
-registered evidence matches `Admission.check`, while evidence with a dropped, renamed or
-duplicated operation is refused although the trap tables still agree. -/
+registered evidence equals the independent expectation (`expectedDischarges`). Evidence with a
+dropped, renamed or duplicated operation is refused although the trap tables still agree, and so
+is evidence whose payload alone differs (another evidence key, obligation discriminator or
+operand order or literal) while every operation ID, the trap kind and the trap tables are kept. -/
 private def controlAdmissionEvidence (relPath srcPath targetName : String) : IO UInt32 := do
   let some src ← loadSource "control-admission-evidence" relPath srcPath | return 1
   let some target := LCB.Target.ofName targetName | return 2
   let some ref ← admissionReference "control-admission-evidence" src | return 1
   let .ok uncheckedOut := registeredLCB .unchecked target src | return 1
-  let expected := (uncheckedOut.sites.toList.filter
-    (fun e => ref.discharged.any (fun s => siteMatchesEntry s e))).map (·.origin.operation)
+  let .ok expected := expectedDischarges ref uncheckedOut.sites
+    | IO.eprintln "control-admission-evidence: no admission-evidence expectation"; return 1
   let .ok checkedLCB := registeredLCB .checked target src | return 1
   let .ok checkedLLVM := registeredLLVM .checked target src | return 1
   let tablesAgree := [checkedLCB.sites, checkedLLVM.sites].all fun sites =>
@@ -937,14 +986,41 @@ private def controlAdmissionEvidence (relPath srcPath targetName : String) : IO 
   let .ok discharges := registeredDischarges src | return 1
   let some (site, group) := List.head? discharges
     | IO.eprintln "control-admission-evidence: admission discharged no site; the control would be vacuous"; return 1
+  let some d := group.head?
+    | IO.eprintln "control-admission-evidence: the first discharge group is empty"; return 1
   if let some reason := dischargesMismatch discharges expected then
     IO.eprintln s!"control-admission-evidence: registered evidence refused: {reason}"; return 1
   let renamed : ConcreteSpec.Core.SiteId := ⟨(List.map (·.1.id) discharges).foldl max 0 + 1⟩
-  let perturbed := [
+  let structural := [
     ("dropped", List.drop 1 discharges),
     ("renamed", (renamed, group.map ({ · with operation := renamed })) :: List.drop 1 discharges),
     ("duplicated", (site, group) :: discharges)]
-  for (name, evidence) in perturbed do
+  for (name, evidence) in structural do
+    if (dischargesMismatch evidence expected).isNone then
+      IO.eprintln s!"control-admission-evidence: {name} evidence accepted"; return 1
+  -- Payload-only changes to the first discharge: the operation, trap and group key stay.
+  let bump : ConcreteSpec.StageInterface.EarlyTy × ConcreteSpec.StageInterface.OperandRead →
+      ConcreteSpec.StageInterface.EarlyTy × ConcreteSpec.StageInterface.OperandRead
+    | (ty, .literal (b :: bs)) => (ty, .literal ((b + 1) :: bs))
+    | (ty, .copy place fields) => (ty, .copy ⟨place.id + 1⟩ fields)
+    | other => other
+  let keyed : ConcreteSpec.Core.StableKey :=
+    { d.key with relative := ⟨d.key.relative.path ++ d.key.relative.path.take 1⟩ }
+  let payload := [
+    ("another evidence key", { d with key := keyed }),
+    ("another obligation", { d with obligation := { d.obligation with discriminator := d.obligation.discriminator + 1 } }),
+    ("swapped operands", { d with operands := d.operands.reverse }),
+    ("another operand", { d with operands := match d.operands with
+      | o :: rest => bump o :: rest
+      | [] => [] })]
+  for (name, d') in payload do
+    unless d'.operation == d.operation && d'.trap == d.trap do
+      IO.eprintln s!"control-admission-evidence: {name}: the perturbation changed the operation or trap"; return 1
+    if d'.key == d.key && d'.obligation == d.obligation && operandsEq d'.operands d.operands then
+      IO.eprintln s!"control-admission-evidence: {name}: the perturbation left the payload unchanged; the control would be vacuous"; return 1
+    let evidence := (site, d' :: group.drop 1) :: List.drop 1 discharges
+    unless List.map (·.1) evidence == List.map (·.1) discharges do
+      IO.eprintln s!"control-admission-evidence: {name}: the perturbation changed the operation keys"; return 1
     if (dischargesMismatch evidence expected).isNone then
       IO.eprintln s!"control-admission-evidence: {name} evidence accepted"; return 1
   return 0

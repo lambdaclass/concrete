@@ -30,6 +30,10 @@
 #      trap-table index and trap-kind mismatch controls, fixed 2-site count
 #      1-site and 3-site controls, and outside-manifest / symlink / traversal /
 #      non-con refusals).
+#   8. Admission-evidence controls (source_answer and source_bindings): the
+#      registered Admitted.discharges equal, in full and in order, the evidence the
+#      reference Admission.check tokens imply; structural and payload-only
+#      perturbations are refused while operation IDs and trap tables agree.
 #
 # Every route artifact under test comes from the registered pipeline
 # (Concrete/Driver/Registry.lean): checked = `Driver.build` (what the CLI runs),
@@ -77,6 +81,7 @@ no() { echo "  FAIL $1"; fail=$((fail + 1)); }
 mkdir -p "$work/expect"
 for row_spec in \
     "source_answer|exit" \
+    "source_bindings|exit" \
     "source_two_site_first_trap|trap" \
     "source_two_site_second_trap|trap"; do
   IFS='|' read -r test_id expect_kind <<<"$row_spec"
@@ -97,12 +102,18 @@ first_src=$(cat "$work/expect/source_two_site_first_trap/source_path")
 first_root=$(cat "$work/expect/source_two_site_first_trap/project_root")
 first_manifest_name=$(cat "$work/expect/source_two_site_first_trap/manifest_name")
 
+bindings_rel=$(cat "$work/expect/source_bindings/rel_path")
+bindings_src=$(cat "$work/expect/source_bindings/source_path")
+bindings_root=$(cat "$work/expect/source_bindings/project_root")
+bindings_manifest_name=$(cat "$work/expect/source_bindings/manifest_name")
+
 second_rel=$(cat "$work/expect/source_two_site_second_trap/rel_path")
 second_src=$(cat "$work/expect/source_two_site_second_trap/source_path")
 second_root=$(cat "$work/expect/source_two_site_second_trap/project_root")
 second_manifest_name=$(cat "$work/expect/source_two_site_second_trap/manifest_name")
 
 if [ "$first_root" != "$answer_root" ] || [ "$second_root" != "$answer_root" ] ||
+    [ "$bindings_root" != "$answer_root" ] || [ "$bindings_manifest_name" != "$manifest_name" ] ||
     [ "$first_manifest_name" != "$manifest_name" ] || [ "$second_manifest_name" != "$manifest_name" ]; then
   echo "dual_route_harness: selected manifest rows resolved to inconsistent project roots or filenames" >&2
   exit 1
@@ -271,6 +282,7 @@ emit-sigabrt	emit-sigabrt	$work/expect/source_two_site_first_trap/stderr	$work/c
 ctl-bir-checked-answer	control-bir-oracle	checked	$answer_rel	$answer_src	$work/expect/source_answer	$DUAL_ROUTE_TARGET
 ctl-bir-unchecked-second	control-bir-oracle	unchecked	$second_rel	$second_src	$work/expect/source_two_site_second_trap	$DUAL_ROUTE_TARGET
 ctl-admission-evidence	control-admission-evidence	$answer_rel	$answer_src	$DUAL_ROUTE_TARGET
+ctl-admission-evidence-bindings	control-admission-evidence	$bindings_rel	$bindings_src	$DUAL_ROUTE_TARGET
 EOF
 fi
 
@@ -340,12 +352,15 @@ if [ "${CONCRETE_DUAL_ROUTE_SKIP_CONTROLS:-0}" = 0 ]; then
       no "BIR oracle control ($bir_label): unexpected result (rc=$rc_val)"
     fi
   done
-  rc_val=$(op_rc ctl-admission-evidence)
-  if [ "$rc_val" = 0 ]; then
-    ok "admission-evidence control: dropped, renamed or duplicated Admitted.discharges refused while the checked trap tables agree"
-  else
-    no "admission-evidence control: unexpected result (rc=$rc_val)"
-  fi
+  for adm_ctl in "ctl-admission-evidence|source_answer, literal operands" "ctl-admission-evidence-bindings|source_bindings, local operands"; do
+    IFS='|' read -r op_tag adm_label <<<"$adm_ctl"
+    rc_val=$(op_rc "$op_tag")
+    if [ "$rc_val" = 0 ]; then
+      ok "admission-evidence control ($adm_label): the full Admitted.discharges equal the Admission.check expectation; dropped, renamed, duplicated, rekeyed, other-obligation, swapped-operand and other-operand evidence refused while operation IDs, trap kind and the checked trap tables agree"
+    else
+      no "admission-evidence control ($adm_label): unexpected result (rc=$rc_val)"
+    fi
+  done
 fi
 
 run_and_check_stage "checked answer" "$work/stage/answer-checked" \

@@ -703,8 +703,14 @@ def main (args : List String) : IO UInt32 := do
       return 0
   | ["control-comment-offsets", t] =>
     withTarget t fun target => do
-      -- Changing a comment moves the trap origin's byte offsets; the link inputs and the BIR
-      -- observation of the registered unchecked run stay the same.
+      -- Changing a comment moves the trap origin's byte offsets; the link inputs stay the same,
+      -- and each registered unchecked run's BIR carrier gives exactly the specified overflow
+      -- observation (slot 0, overflow, the exact stderr line, which names the operator's line
+      -- and column, not its byte offsets) with the concrete encoded trap word of slot 0, which
+      -- is also LCB's evaluator's word on that run's body.
+      let expected : Expectation := .trap "arithmeticOverflow" 0
+        "concrete: trap: overflow at src/a.con:3:14 (site 0)\n".toUTF8
+      let trapWord := LCBWordLemmas.trapWordBits 0
       let runs ← ["// x", "// longer"].mapM fun comment => do
         let .ok input := Concrete.Stages.Input.load "src/a.con"
             (comment ++ "\nfn main() -> u8 {\n  return 200 + 56;\n}\n").toUTF8
@@ -713,10 +719,8 @@ def main (args : List String) : IO UInt32 := do
           | throw (IO.userError "registered unchecked LCB run refused")
         let .ok llvm := registeredLLVM .unchecked target input.stageSource
           | throw (IO.userError "registered unchecked LLVM run refused")
-        let .ok observation := Concrete.BIR.Evaluate.evaluate carriers.bir birFuel
-          | throw (IO.userError "BIR evaluator refused")
-        pure (carriers, llvm, observation)
-      let [(a, llvmA, obsA), (b, llvmB, obsB)] := runs | return 1
+        pure (carriers, llvm)
+      let [(a, llvmA), (b, llvmB)] := runs | return 1
       unless a.bir.sites.toList.map (·.origin) != b.bir.sites.toList.map (·.origin) do
         IO.eprintln "the comment did not move the trap origin"; return 1
       unless llvmA.bytesAt .component == llvmB.bytesAt .component &&
@@ -724,11 +728,15 @@ def main (args : List String) : IO UInt32 := do
         IO.eprintln "the LLVM link inputs differ"; return 1
       unless a.output.runtimeInput == b.output.runtimeInput do
         IO.eprintln "the LCB runtime inputs differ"; return 1
-      let .trapped _ _ _ stderrA := obsA | IO.eprintln "the BIR run did not trap"; return 1
-      let .trapped _ _ _ stderrB := obsB | IO.eprintln "the BIR run did not trap"; return 1
-      unless stderrA.data == stderrB.data &&
-          Concrete.BIR.Evaluate.resultWord a.bir obsA == Concrete.BIR.Evaluate.resultWord b.bir obsB do
-        IO.eprintln "the BIR observations differ"; return 1
+      for (name, carriers) in [("// x", a), ("// longer", b)] do
+        let .returned (.word word) :=
+            LeanCompilerBackend.Verified.Source.evaluateFunction carriers.output.body #[] 100000
+          | IO.eprintln s!"{name}: LCB's evaluator does not return a word"; return 1
+        unless word == trapWord do
+          IO.eprintln s!"{name}: LCB's evaluator returns {word}, not the slot-0 trap word {trapWord}"; return 1
+        let status ← checkBIR s!"control-comment-offsets ({name})" carriers.bir expected word
+        unless status == 0 do
+          IO.eprintln s!"{name}: the BIR observation is not the specified overflow observation ({status})"; return 1
       return 0
   | ["loop", dir, t] => withTarget t (emitLoop dir)
   | ["invalid", dir, t] => withTarget t (emitInvalid dir)

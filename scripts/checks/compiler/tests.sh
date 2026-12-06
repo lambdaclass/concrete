@@ -703,7 +703,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
   rc=0
   "${emitter[@]}" control-comment-offsets "$target" || rc=$?
   if [ "$rc" = 0 ]; then
-    echo "ok   comment offsets: the moved trap origin leaves link inputs, runtime input and BIR observation unchanged"
+    echo "ok   comment offsets: the moved trap origin leaves link inputs and runtime input unchanged; each BIR run gives the specified overflow observation and the slot-0 trap word"
   else
     echo "FAIL comment offsets control: expected status 0, got $rc"
     fail=1
