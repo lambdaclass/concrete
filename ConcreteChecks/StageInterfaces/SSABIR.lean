@@ -523,9 +523,8 @@ example (project : Project) :
 
 -- Dropping a binding changes the decoded entry body, so the registered builder, which
 -- re-encodes the entry graph exactly (`build_entryGraph_eq`), cannot produce this BIR.
--- The sealed `BuildsBIR` no longer states the entry-graph shape (2026-12-04 reseal); it
--- refuses this carrier through `BIR.PreservesProgram` once the SSA source is shown safe
--- (ISS-XXXX).
+-- The sealed `BuildsBIR` does not state the entry-graph shape; it refuses this carrier
+-- through `BIR.PreservesProgram` (the control after `fullSplitSafe` below).
 set_option maxRecDepth 2048 in
 example (project : Project) :
     Concrete.BIR.Build.build (fullSplitSSA project) ≠ .ok (fullSplitBIR project true) := by
@@ -972,6 +971,213 @@ private theorem fullSplit_allocateOnly (project : Project)
       cases result
       exact ⟨space, base, fits, rfl⟩
     · contradiction
+
+namespace FullSplit
+
+/-- The stages of a `fullSplitSSA` run, indexed by the allocator's choice. -/
+inductive Stage where
+  | start
+  | allocated (space : AddrSpace) (base : Nat)
+  | constructed (space : AddrSpace) (base : Nat)
+  | bound (space : AddrSpace) (base : Nat)
+  | split (space : AddrSpace) (base : Nat)
+  | released (space : AddrSpace) (base : Nat)
+  | finished (space : AddrSpace) (base : Nat)
+
+def Stage.state : Stage → MemoryRegisters twoFieldLanguage fullSplitProfile
+  | .start => FullSplit.start
+  | .allocated space base => FullSplit.allocated space base
+  | .constructed space base => FullSplit.constructed space base
+  | .bound space base => FullSplit.bound space base
+  | .split space base => FullSplit.split space base
+  | .released space base => FullSplit.released space base
+  | .finished space base => FullSplit.finished space base
+
+/-- A stage's state, or the state its exhausting step aborts into. -/
+def phase : Stage × Bool → MemoryRegisters twoFieldLanguage fullSplitProfile
+  | (stage, false) => stage.state
+  | (stage, true) => {stage.state with resourceExhausted := true}
+
+end FullSplit
+
+private theorem fullSplit_stageLive (stage : FullSplit.Stage) :
+    stage.state.resourceExhausted = false := by
+  cases stage <;> rfl
+
+private theorem fullSplit_stageNext (project : Project) (stage : FullSplit.Stage)
+    {next : MemoryRegisters twoFieldLanguage fullSplitProfile}
+    (tick : ((fullSplitSSA project).regView (language := twoFieldLanguage)).StepOutcome
+      stage.state next false) :
+    ∃ stage' : FullSplit.Stage, stage'.state = next := by
+  cases stage with
+  | start =>
+    obtain ⟨space, base, _, rfl⟩ := fullSplit_allocateOnly project tick
+    exact ⟨.allocated space base, rfl⟩
+  | allocated space base => exact ⟨.constructed space base, (fullSplit_constructOnly project space base tick).symm⟩
+  | constructed space base => exact ⟨.bound space base, (fullSplit_bindOnly project space base tick).symm⟩
+  | bound space base => exact ⟨.split space base, (fullSplit_moveFieldsOnly project space base tick).symm⟩
+  | split space base => exact ⟨.released space base, (fullSplit_releaseOnly project space base tick).symm⟩
+  | released space base => exact ⟨.finished space base, (fullSplit_addOnly project space base tick).symm⟩
+  | finished space base => exact (fullSplit_finishedStops project space base tick).elim
+
+private theorem fullSplit_closed (project : Project) (p : FullSplit.Stage × Bool)
+    (next : MemoryRegisters twoFieldLanguage fullSplitProfile)
+    (step : fullSplitExec.step (fullSplitSSA project) (FullSplit.phase p) next) :
+    ∃ q, FullSplit.phase q = next := by
+  have raw := SSA.execution_step_iff.mp step
+  unfold RegView.Step at raw
+  obtain ⟨stage, exhausted⟩ := p
+  cases exhausted with
+  | true =>
+    have dead : (FullSplit.phase (stage, true)).resourceExhausted = true := rfl
+    rw [dead] at raw
+    exact raw.elim
+  | false =>
+    have live : (FullSplit.phase (stage, false)).resourceExhausted = false := fullSplit_stageLive stage
+    rw [live] at raw
+    simp only [Bool.false_eq_true, ↓reduceIte] at raw
+    split at raw
+    · exact ⟨(stage, true), raw.1.symm⟩
+    · obtain ⟨stage', rfl⟩ := fullSplit_stageNext project stage raw
+      exact ⟨(stage', false), rfl⟩
+
+private theorem fullSplit_progress (project : Project) (p : FullSplit.Stage × Bool) :
+    (∃ next, fullSplitExec.step (fullSplitSSA project) (FullSplit.phase p) next) ∨
+      ∃ o, fullSplitExec.result (fullSplitSSA project) (FullSplit.phase p) o := by
+  obtain ⟨stage, exhausted⟩ := p
+  cases exhausted with
+  | true => exact .inr ⟨.resourceExhausted, by cases stage <;> with_unfolding_all rfl⟩
+  | false =>
+    cases stage with
+    | start => exact .inl ⟨_, fullSplit_allocate project ⟨0⟩ 1 (by unfold backingFits; decide)⟩
+    | allocated space base => exact .inl ⟨_, fullSplit_construct project space base⟩
+    | constructed space base => exact .inl ⟨_, fullSplit_bind project space base⟩
+    | bound space base => exact .inl ⟨_, fullSplit_moveFields project space base⟩
+    | split space base => exact .inl ⟨_, fullSplit_release project space base⟩
+    | released space base => exact .inl ⟨_, fullSplit_add project space base⟩
+    | finished space base => exact .inr ⟨_, fullSplit_result project space base⟩
+
+/-- Every reachable state of `fullSplitSSA`, for every legal allocation and with every
+exhausting abort, steps or has a result. -/
+private theorem fullSplitSafe (project : Project) : ProgramSafe fullSplitExec (fullSplitSSA project) := by
+  intro state stuck
+  obtain ⟨p, rfl⟩ := reachedPhase fullSplitExec (fullSplitSSA project) FullSplit.phase (.start, false)
+    (fun s initial => by
+      rw [SSA.execution_initial_iff.mp initial]
+      with_unfolding_all rfl)
+    (fullSplit_closed project) stuck.1
+  rcases fullSplit_progress project p with ⟨next, step⟩ | ⟨o, result⟩
+  · exact stuck.2.1 next step
+  · exact stuck.2.2 o result
+
+/-! ### The BIR that drops the second binding
+
+`fullSplitBIR project true` runs the same allocation, construction and store as the SSA program,
+then stops at the destructure that omits a linear field. -/
+
+private abbrev droppedExec := BIR.Execution (language := twoFieldLanguage)
+  (lang := testLowering) (profile := fullSplitProfile)
+
+set_option maxRecDepth 4096 in
+private theorem dropped_allocate (project : Project) :
+    droppedExec.step (fullSplitBIR project true) FullSplit.start (FullSplit.allocated ⟨0⟩ 1) := by
+  with_unfolding_all
+    refine ⟨rfl, ⟨_, _, rfl, rfl, {FullSplit.allocated ⟨0⟩ 1 with instruction := 0},
+      ⟨nofun, Or.inr ⟨rfl, ⟨1, 1, .nil⟩, rfl, Or.inr ⟨by decide, ⟨0⟩, 1, ⟨0⟩, _, rfl, rfl⟩⟩⟩, rfl⟩, [], rfl⟩
+
+set_option maxRecDepth 4096 in
+private theorem dropped_construct (project : Project) :
+    droppedExec.step (fullSplitBIR project true) (FullSplit.allocated ⟨0⟩ 1)
+      (FullSplit.constructed ⟨0⟩ 1) := by
+  with_unfolding_all
+    refine ⟨rfl, ⟨_, _, rfl, rfl, [], FullSplit.allocated ⟨0⟩ 1, [], .other (), [], _,
+      {FullSplit.constructed ⟨0⟩ 1 with instruction := 1},
+      rfl, rfl, rfl, ⟨.inl ⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩, rfl, ?_, rfl⟩, [], rfl⟩
+  apply Memory.WriteParams.cons (started := {FullSplit.allocated ⟨0⟩ 1 with live := [⟨4⟩, storeRoot]})
+  · with_unfolding_all exact ⟨nofun, Or.inl ⟨rfl, rfl⟩⟩
+  · with_unfolding_all exact ⟨⟨rfl, nofun⟩, nofun, rfl, rfl, nofun⟩
+  · exact .nil _
+
+set_option maxRecDepth 4096 in
+private theorem dropped_bind (project : Project) :
+    droppedExec.step (fullSplitBIR project true) (FullSplit.constructed ⟨0⟩ 1)
+      (FullSplit.bound ⟨0⟩ 1) := by
+  with_unfolding_all
+    refine ⟨rfl, ⟨_, _, rfl, rfl, .other (), {FullSplit.constructed ⟨0⟩ 1 with initialized := [], virtualValues := []},
+      {FullSplit.bound ⟨0⟩ 1 with instruction := 2}, rfl, ?_, rfl⟩, [], rfl⟩
+    refine ⟨⟨rfl, nofun⟩, fun _ => ⟨⟨1, 1, .nil⟩, rfl, ⟨nofun, nofun⟩⟩, rfl, rfl, ?_⟩
+    intro _
+    refine Or.inr ⟨backingRange ⟨0⟩ 1, [(0, [.init 42 none])], rfl, rfl,
+      fun _ => ⟨0, [.init 42 none], List.mem_singleton_self _, nofun⟩, ?_⟩
+    intro offset bytes member
+    cases List.mem_singleton.mp member
+    exact ⟨by decide, by simp, rfl⟩
+
+set_option maxRecDepth 4096 in
+private theorem dropped_stops (project : Project)
+    {next : MemoryRegisters twoFieldLanguage fullSplitProfile} {exhausting : Bool}
+    (tick : ((fullSplitBIR project true).regView (language := twoFieldLanguage)).StepOutcome
+      (FullSplit.bound ⟨0⟩ 1) next exhausting) : False := by
+  let expected := (RegView.bodyAt (language := twoFieldLanguage) (fullSplitBIR project true).regView
+    Exec.Demo.mainF ⟨0⟩).getD []
+  obtain ⟨body, _, fetched, _, step⟩ := tick
+  have same : some expected = some body := by with_unfolding_all exact fetched
+  cases Option.some.inj same
+  obtain ⟨_, _, _, _, _, shape, _, _, _⟩ := step
+  obtain ⟨_, fields, active, _, omitted⟩ := shape
+  have same : some [splitField, secondSplitField] = some fields := active
+  cases same
+  obtain ⟨_, _, copy⟩ := omitted secondSplitField
+    (List.mem_cons_of_mem _ (List.mem_cons_self ..)) (by decide)
+  exact Bool.noConfusion copy
+
+set_option maxRecDepth 4096 in
+private theorem dropped_stuck (project : Project) :
+    droppedExec.stuck (fullSplitBIR project true) (FullSplit.bound ⟨0⟩ 1) := by
+  refine ⟨⟨FullSplit.start, by with_unfolding_all rfl,
+    .cons (dropped_allocate project) (.cons (dropped_construct project) (.cons (dropped_bind project) (.nil _)))⟩,
+    ?_, ?_⟩
+  · intro next step
+    have raw := BIR.execution_step_iff.mp step
+    unfold RegView.Step at raw
+    have live : (FullSplit.bound ⟨0⟩ 1 : MemoryRegisters twoFieldLanguage fullSplitProfile).resourceExhausted = false := rfl
+    rw [live] at raw
+    simp only [Bool.false_eq_true, ↓reduceIte] at raw
+    split at raw
+    · obtain ⟨_, _, out⟩ := raw
+      exact dropped_stops project out
+    · exact dropped_stops project raw
+  · intro o observed
+    have none : ((fullSplitBIR project true).regView (language := twoFieldLanguage)).hostedResult
+        (FullSplit.bound ⟨0⟩ 1) = none := by
+      with_unfolding_all rfl
+    have wrong := (BIR.execution_result_iff.mp observed).symm.trans none
+    cases wrong
+
+-- The carrier that drops the second binding meets every static clause, and
+-- `BIR.PreservesProgram` refuses it: the safe SSA program returns 42, while this
+-- BIR reaches the destructure that omits a linear field and stops there.
+set_option maxRecDepth 4096 in
+example (project : Project) :
+    let ssa := fullSplitSSA project
+    let bir := fullSplitBIR project true
+    (bir.project = ssa.project ∧ bir.TrapSlotsWF ∧ bir.TrapsMatch ssa ∧ PreservesOrigins ssa.origins bir.origins ∧
+      bir.frameSlots ≤ fullSplitProfile.maxBIRSlots ∧ BIR.EntryMatches (language := twoFieldLanguage) ssa bir) ∧
+    ¬ BuildsBIR (language := twoFieldLanguage) ssa bir := by
+  have origins : (fullSplitBIR project true).origins = (fullSplitSSA project).origins := by
+    with_unfolding_all rfl
+  refine ⟨⟨rfl, ?_, ?_, ⟨fun _ member => by rwa [origins] at member, fun _ member => by rwa [origins]⟩,
+    Nat.le_of_ble_eq_true (by with_unfolding_all rfl), ⟨rfl, rfl⟩⟩, ?_⟩
+  · intro fn member block included slot trap
+    cases List.mem_singleton.mp member
+    cases List.mem_singleton.mp included
+    cases trap
+  · intro fn member block included kind origin trap
+    cases List.mem_singleton.mp member
+    cases List.mem_singleton.mp included
+    cases trap
+  · intro builds
+    exact (builds.refines (fullSplitSafe project)).2.2 _ (dropped_stuck project)
 
 private def returnSSA (project : Project) : SSA testLowering testProfile :=
   let block : Block _ _ _ := ⟨⟨0⟩, [], [], .ret (some ⟨(), .literal ⟨[0]⟩⟩), []⟩
