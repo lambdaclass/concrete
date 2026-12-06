@@ -303,3 +303,19 @@ theorem assumptionDiff_mem (previous current : List PremiseId) (id : PremiseId) 
   simp [assumptionDiff, and_comm]
 
 end ConcreteSpec.Project
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- `Concrete.Certificate` evaluates the language selection in the kernel, so this module realizes the
+-- equation lemmas of its definitions, once, so every importer shares one realization.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.LanguagePinAccepted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.LanguageRulesVersion.ofCanonical?._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.LanguageRulesVersion.ofCanonical?.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.decimalComponent?._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.decimalComponent?.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.decimalComponent?.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.instDecidableEqLanguageRulesVersion.decEq.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.instDecidableEqLanguageRulesVersion.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.instDecidableLanguagePinAccepted._aux_2.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.instDecidableLanguagePinAccepted.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.selectLanguage.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.selectLanguage.eq_def

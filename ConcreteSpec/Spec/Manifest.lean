@@ -525,9 +525,14 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Document.entries.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Document.tables.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Entry.path.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Entry.span.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Entry.value.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Pin.span.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Pin.version.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Remainder.weaken.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.SchemaItemKnown.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Settings.pin.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Settings.selection.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Settings.ssaWorkTicks.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.SizeAccepted.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.SyntaxAccepted.eq_1
@@ -547,6 +552,9 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.key.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.key.invalid.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.languageRulesVersion?._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.languageRulesVersion?.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.languageRulesVersion?.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.lex.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.look.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.parse.eq_1
@@ -554,6 +562,7 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.pathLimitError._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.pathLimitError.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.punctuation.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.quoted.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.ssaWorkTicks?._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.ssaWorkTicks?.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.validate.eq_1
