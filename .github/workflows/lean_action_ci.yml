@@ -442,10 +442,13 @@ jobs:
   # The specification and interface mutation controls (scripts/checks/compiler/mutation_controls.sh): each
   # mutant rebuilds, in a variant library, every module that imports the mutated one and checks
   # that the stage audits, the unreachable-statement fixture, the backend policy revisions and the
-  # memory-exhaustion rollback proof reject it. No native code runs, so the job runs once, on Linux;
+  # memory-exhaustion rollback proof reject it. No native code runs, so the job runs on Linux only;
   # the LLVM printer mutants run native executables and have their own job on both platforms.
+  # The refusal mutants run in two shards (`refusal:K/2`, a deterministic partition by planned
+  # module builds); the rows must name every shard of one count exactly once, and the
+  # memory-exhaustion leg once (scripts/checks/lib/workflow_checks.py, check_mutation_shards).
   mutation-controls:
-    name: Mutation controls (Lean)
+    name: Mutation controls (Lean, shard ${{ matrix.shard }} of 2)
     # The compiler's devshell (flake.nix default), entered per step; the gates shell has no Lean.
     defaults:
       run:
@@ -454,14 +457,22 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: "1"
+            legs: refusal:1/2 memory-exhaustion
+          - shard: "2"
+            legs: refusal:2/2
     steps:
       - uses: actions/checkout@v4
       - name: Install Nix
         uses: cachix/install-nix-action@v31
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
-      - name: Mutation controls (refusal and memory exhaustion)
-        run: nix develop --command bash scripts/checks/compiler/mutation_controls.sh refusal memory-exhaustion
+      - name: Mutation controls (${{ matrix.legs }})
+        run: nix develop --command bash scripts/checks/compiler/mutation_controls.sh ${{ matrix.legs }}
 
   # The LLVM printer mutants (scripts/checks/compiler/mutation_controls.sh llvm): each mutant rebuilds
   # the modules the fixtures load that import the mutated printer module, and the differential

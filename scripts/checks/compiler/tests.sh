@@ -256,7 +256,7 @@ LEAN
   echo "ok   SSA metering rejects planted traversals, recursive eliminators and structural equality"
   bash scripts/checks/compiler/ssa_work_budget.sh
   # The specification and interface mutation controls run no native code: they are the Linux-only
-  # legs of scripts/checks/compiler/mutation_controls.sh (CI job "Mutation controls (Lean)").
+  # legs of scripts/checks/compiler/mutation_controls.sh (CI jobs "Mutation controls (Lean, shard K of 2)").
   missing_import="$work/missing_import.lean"
   printf '%s\n' 'import ConcreteSpec.NoSuchControlModule' >"$missing_import"
   missing_rc=0

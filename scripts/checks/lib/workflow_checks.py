@@ -109,6 +109,33 @@ def check_inventory(workflow, names):
         raise ValueError(f"required-checks.txt mismatch: unlisted={unlisted}, stale={stale}")
 
 
+MUTATION_JOB = "mutation-controls"
+MUTATION_RUN = "nix develop --command bash scripts/checks/compiler/mutation_controls.sh ${{ matrix.legs }}"
+
+
+def check_mutation_shards(workflow):
+    """The Lean mutation job's matrix rows run every refusal shard of one count exactly once
+    (`refusal:K/N` for K = 1..N) and the memory-exhaustion leg once, each row through the one
+    step that passes its legs to mutation_controls.sh, so a partition drops no mutant."""
+    job = workflow["jobs"][MUTATION_JOB]
+    runs = [step.get("run") for step in job["steps"] if "mutation_controls.sh" in step.get("run", "")]
+    if runs != [MUTATION_RUN]:
+        raise ValueError(f"{MUTATION_JOB}: run the matrix legs in one step: {MUTATION_RUN}")
+    legs = [leg for row in job["strategy"]["matrix"]["include"] for leg in row["legs"].split()]
+    shards = [re.fullmatch(r"refusal:([1-9][0-9]*)/([1-9][0-9]*)", leg) for leg in legs]
+    counts = {int(match[2]) for match in shards if match}
+    others = sorted(leg for leg, match in zip(legs, shards) if not match)
+    if len(counts) != 1:
+        raise ValueError(f"{MUTATION_JOB}: the refusal shards must share one count, found {sorted(counts)}")
+    [count] = counts
+    if sorted(int(match[1]) for match in shards if match) != list(range(1, count + 1)):
+        raise ValueError(f"{MUTATION_JOB}: the rows must run refusal:1/{count} .. refusal:{count}/{count} "
+                         "exactly once each")
+    if others != ["memory-exhaustion"]:
+        raise ValueError(f"{MUTATION_JOB}: the rows must run memory-exhaustion once and no other leg, found {others}")
+    return count
+
+
 def require_success(names, pages):
     conclusions = {}
     for page in pages:
@@ -1407,6 +1434,19 @@ def check_workflows(names):
 
     workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
     check_inventory(workflow, names)
+    shard_count = check_mutation_shards(workflow)
+    print(f"  ok   {MUTATION_JOB} runs {shard_count} refusal shards and memory exhaustion once")
+
+    def shard_control(diagnostic, edit):
+        changed = copy.deepcopy(workflow)
+        edit(changed["jobs"][MUTATION_JOB]["strategy"]["matrix"]["include"])
+        expect_failure(check_mutation_shards, diagnostic, changed)
+
+    shard_control("exactly once each", lambda rows: rows.pop())
+    shard_control("exactly once each", lambda rows: rows.append(dict(rows[0], legs="refusal:1/2")))
+    shard_control("share one count", lambda rows: rows.append({"legs": "refusal:3/3"}))
+    shard_control("memory-exhaustion once", lambda rows: rows.append({"legs": "memory-exhaustion"}))
+    shard_control("memory-exhaustion once", lambda rows: rows.append({"legs": "refusal"}))
     proof_build_action = local_actions.get(PROOF_BUILD_ACTION_DIR)
     if proof_build_action is None:
         raise ValueError(f"missing {PROOF_BUILD_ACTION_DIR}/action.yml")

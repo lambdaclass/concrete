@@ -2,12 +2,14 @@
 # Mutation controls, by leg: `mutation_controls.sh LEG...` with LEG among
 #   refusal            mutants for stage audits, the unreachable-statement fixture, backend
 #                      policy revisions and typed validator length mismatches
-#                      (refusal_mutation_controls.py);
+#                      (refusal_mutation_controls.py); `refusal:K/N` runs only shard K of N of
+#                      them (its deterministic partition by planned module builds), so the N
+#                      legs refusal:1/N ... refusal:N/N together run every mutant;
 #   memory-exhaustion  the memory-exhaustion rollback proof (memory_exhaustion_mutation.py);
 #   llvm               the LLVM printer mutants (llvm_mutation_controls.py).
 # Every mutant rebuilds the modules that import the mutated one in a variant library. The refusal
 # and memory-exhaustion legs run no native executable, so CI runs them once, on Linux (job
-# "Mutation controls (Lean)"); the LLVM leg runs native code, so CI runs it on every platform
+# "Mutation controls (Lean, shard K of 2)"); the LLVM leg runs native code, so CI runs it on every platform
 # (job "LLVM mutation controls (ARCH)"), in its own job so that neither it nor the manifest tests
 # crowd the other's time limit.
 #
@@ -21,13 +23,19 @@
 # Each leg's bound against its measured time on the CI runners (CI run 46934101647, 2026-12-02):
 # refusal 616 s of 1500 s (41%) and memory exhaustion 76 s of 300 s (25%) on x86-64 Linux (job
 # Mutation controls (Lean)); llvm 818 s of 900 s (91%) on aarch64-macos, 3 CPUs, and 398 s (44%)
-# on x86-64 Linux (jobs LLVM mutation controls).
+# on x86-64 Linux (jobs LLVM mutation controls). The refusal leg took 894 s for 402 module builds
+# on main at 142a52743 (CI run 47604221559); the registered driver's producers raised its plan to
+# 634, so CI runs it in two shards of 317 planned builds each (jobs Mutation controls (Lean,
+# shard K of 2)), each bound by the leg's 1500 s.
 # bounded.sh re-runs a timed-out leg once with twice the bound; that is INCOMPLETE if it times out.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
-[ "$#" -gt 0 ] || { echo "usage: mutation_controls.sh LEG... (refusal, memory-exhaustion, llvm)" >&2; exit 2; }
+[ "$#" -gt 0 ] || { echo "usage: mutation_controls.sh LEG... (refusal, refusal:K/N, memory-exhaustion, llvm)" >&2; exit 2; }
 for name in "$@"; do
   case $name in refusal | memory-exhaustion | llvm) ;;
+    refusal:*)
+      [[ $name =~ ^refusal:([1-9][0-9]*)/([1-9][0-9]*)$ ]] && ((BASH_REMATCH[1] <= BASH_REMATCH[2])) \
+        || { echo "mutation_controls: bad shard $name (refusal:K/N with 1 <= K <= N)" >&2; exit 2; } ;;
     *) echo "mutation_controls: unknown leg $name" >&2; exit 2 ;;
   esac
 done
@@ -53,16 +61,18 @@ bounded_run -i /dev/null 1800 -- lake build >"$work/lake-build.log" 2>&1 \
   || { tail -n 200 "$work/lake-build.log" >&2; echo "mutation_controls: lake build failed" >&2; exit 1; }
 
 failed=0
-# leg NAME SECS SCRIPT: run one leg, print its log and wall time.
+# leg NAME SECS SCRIPT [ARG...]: run one leg, print its log and wall time.
 leg() {
   local name=$1
   local secs=$2
   local script=$3
+  shift 3
+  local log="$work/${name//[^A-Za-z0-9-]/_}.log"
   local rc=0
   local start=$SECONDS
-  bounded_run -i /dev/null "$secs" -- lake env python3 -B "$script" \
-    >"$work/$name.log" 2>&1 || rc=$?
-  cat "$work/$name.log"
+  bounded_run -i /dev/null "$secs" -- lake env python3 -B "$script" "$@" \
+    >"$log" 2>&1 || rc=$?
+  cat "$log"
   if [ "$rc" = 0 ]; then
     echo "ok   $name mutation controls ($((SECONDS - start)) s)"
   else
@@ -77,6 +87,7 @@ leg() {
 for name in "$@"; do
   case $name in
     refusal) leg refusal 1500 scripts/checks/compiler/refusal_mutation_controls.py ;;
+    refusal:*) leg "$name" 1500 scripts/checks/compiler/refusal_mutation_controls.py --shard "${name#refusal:}" ;;
     memory-exhaustion) leg memory-exhaustion 300 scripts/checks/compiler/memory_exhaustion_mutation.py ;;
     llvm) leg llvm 900 scripts/checks/compiler/llvm_mutation_controls.py ;;
   esac
