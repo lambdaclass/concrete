@@ -597,7 +597,7 @@ private theorem fullSplit_allocate (project : Project) (space : AddrSpace) (base
     unfold Mem.Memory.alloc
     have ok : Mem.Memory.empty.Fits fullSplitProfile.memoryTarget (Mem.candidate space base 1 1) := fits
     dsimp only
-    rw [if_pos ok]
+    rw [ite_eq_left ok]
     rfl
   with_unfolding_all
     refine ⟨rfl, ⟨_, _, rfl, rfl, {FullSplit.allocated space base with instruction := 0},
@@ -739,7 +739,7 @@ private theorem fullSplit_normal (project : Project) {s q : MemoryRegisters twoF
   unfold RegView.Step at raw
   split at raw
   · exact raw.elim
-  · rw [if_neg (by simp [done])] at raw
+  · rw [ite_eq_right (by simp [done])] at raw
     exact raw
 
 set_option maxRecDepth 4096 in
@@ -1294,7 +1294,7 @@ private theorem paddingRefines (project : Project) :
     (.returned 0 ByteArray.empty) (.returned 0 ByteArray.empty)
     (builtInitial project) (paddedInitial project) (builtResult project) (paddedResult project)
     (builtResult project)
-    (fun o => ⟨fun h => (Option.some.inj ((paddedResult project).symm.trans h)).symm,
+    (fun _ => ⟨fun h => (Option.some.inj ((paddedResult project).symm.trans h)).symm,
       fun h => h ▸ paddedResult project⟩)
     (paddedTrace project)
 
