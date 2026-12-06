@@ -1,4 +1,4 @@
-import Concrete.Interfaces.Contracts
+import Concrete.Memory.CheckedAddGuard
 import Concrete.Validation.Checker
 
 namespace Concrete.Memory.SSARenamingCheck
