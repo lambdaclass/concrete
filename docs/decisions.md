@@ -48,16 +48,21 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
    the CLI on both backends. Reconcile ISS-0161 and correct the binding audit wording and meter scope.
 2. Land 7d.1. Define a reusable registered instance with typed carriers, codec interfaces and
    exact claim propositions for each slice, backend, route and ordered edge. Derive chain checking,
-   stage coverage and trust reporting from it. Check registry completeness independently and
-   require rejection of dropped, reordered, assumed and weakened links. Demonstrate a second
+   stage coverage and trust reporting from a kernel-checked witness indexed by that instance
+   and its actual intermediate artifacts. Audit the derivation and dependencies for trust.
+   Check stage and edge completeness independently by reflecting over registry fields.
+   Require the chain to reject dropped, reordered, assumed and weakened links.
+   Bind the selected slice/backend/route instance and target profile across build,
+   publication and replay. Keep slice-specific proofs and fixtures in their instances. Demonstrate a second
    instance using the same build and replay engine without engine edits.
 3. Land 7d.2–7d.4. Use a typed Lean build plan and runner, then tool authorization and transactional
    publication, then a registered image claim and canonical codecs for authoritative exact-byte
    replay with a sound offline checker (ISS-0157 and ISS-0160). The codecs are total, versioned and
    domain-separated over BIR, LCB functions and jobs, qualified by same-shape carrier-substitution
    controls, field-coverage checks and executable/kernel agreement; digest-to-byte reliance stays
-   explicit wherever a digest stands for bytes. Reserve a versioned receipt slot
-   for R-0582 per-edge evidence. ISS-0156 requires the LLVM module composition.
+   explicit wherever a digest stands for bytes. In 7d, version the receipt envelope
+   independently and define its extension point for typed per-edge evidence. Implement the
+   R-0582 witnesses after slice 0. ISS-0156 requires the LLVM module composition.
    Compose both registered routes to the exact component and launcher bytes under
    `P_registered_print`. Reuse `emit_sound_llvm_of_print` and prove the terminal-observation
    fact from the BIR match supplied by `P_print`, or state any remaining requirement precisely.
@@ -72,9 +77,11 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
    proposition and owner. Publish remaining native gaps and qualify the staged whole-path gate.
    Recover checked exit and unchecked trap witnesses on both backends and test that suppressing
    launch admission invalidates the intended claim.
-4. Close slice 0 on the exact candidate SHA. Check the merge-queue inventory and externally
-   re-check the final compiler theorem roots for the published claims, including root completeness,
-   declaration fidelity, axiom policy and rejection of a corrupted proof. Run the focused
+4. Close slice 0 on the exact candidate SHA. Check the merge-queue inventory. Extend the
+   existing [external checker export](../scripts/proofs/external.sh) with explicit final compiler
+   theorem roots for the published claims. Re-check them with the external checkers and verify
+   root completeness, declaration fidelity, axiom policy and rejection of a corrupted proof.
+   Record the external re-check's time and peak RSS before choosing its recurring cadence. Run the focused
    chain mutations, including mismatched artifacts and suppressed launch admission, and check
    each failure at its intended obligation; on the final candidate, exercise dropped, reordered,
    assumed and weakened links through the final chain. Publish what `ssa-work-ticks` actually
@@ -90,14 +97,19 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
    authoritative `classAt` and `rootType` lookup for `VirtualRootsCopy`, owner correspondence by
    parameter position and binding occurrence and destination position where origins are shared,
    and slice-indexed preparation and admission with parser-derived, project-checked diagnostic
-   locations. Seal a shared source semantics interface with a located terminal outcome, one
-   projection and bounded success values that distinguish return 134 from a trap. Certify
+   locations. Seal the source closure contract and terminal outcome in a shared source semantics
+   interface. Give the outcome its diagnostic site and project it once. Require bounded success
+   values and keep ordinary return 134 distinct from a trap. Use the shared closure and outcome
+   interface before adding another source execution consumer. Certify
    backend-independent zero-sized representation erasure at `ssaPasses`, accounting for layout,
    lifetime, ownership, uses and effects while preserving SSA → BIR view equality. Test
-   swapped owners and root renumbering on both routes, byte spans and refusal precedence, and
-   retention of nonzero representations and observable effects. Record the semantic diff,
-   contract owners and controls. Run the Core → MIR A/B on the corrected contract with the
-   replay budget fixed in advance. Measure dependency-closure Lean lines and kernel time
+   swapped-owner rejection and acceptance after root renumbering on both routes. Qualify
+   byte spans and refusal precedence on both routes, exercising declaration, operand, return,
+   fallthrough and literal locations. Test retention of nonzero representations and observable
+   effects. Record the semantic diff, contract owners and controls. Refresh the
+   `ab680aada`-based reseal branch against the landed cutover and use the corrected
+   owner-correspondence proposition in both Core → MIR spike arms. Fix the replay budget
+   before running the A/B. Measure dependency-closure Lean lines and kernel time
    separately. Re-pin once dependent proofs and controls pass.
 
 <a id="step-7d-estimate"></a>
@@ -118,8 +130,8 @@ including the spike. All estimates exclude CI queue time and review time.
   raw inputs, then meter producer operations or give them explicit measured bounds (ISS-0147,
   ISS-0154); qualify the order-preserving metered SCC change.
   Enable measured repository-wide import exactness after reseal (ISS-0135). Keep CI timing and
-  the 80% advisory. The partition of duplicate shard work in commit `9ca7d4c59` is pending
-  the CLI cutover.
+  the 80% advisory. Drop duplicate-shard cleanup from the queue. Commit `9ca7d4c59`
+  partitions the reserved-binder and inventory work and is pending the CLI cutover.
 - Advance B0b parity, adapter proof, sanitizer and fuzzer work and publish the first qualifying
   R-0749 results. Record the manifest frame in the roadmap and research record.
 
@@ -138,6 +150,73 @@ The group rejected all-runs Memory no-exhaustion as a slice 0 gate. Memory has e
 transitions and the intermediate MIR → SSA theorem takes a bound. The LCB observation type
 excludes exhaustion for the execution matched to a terminating LCB run. A runtime capacity
 guarantee needs its own profile-indexed theorem, distinct from the compile-time SSA tick bound.
+
+### Step 7d implementation and whole-path gate
+
+The whole-path gate follows in stages and is fully enforced when 7d.4 lands. Its endpoint is the
+modeled native process of the executable `concrete build` publishes, for each backend: a typed
+statement from source semantics through the CLI's exact invocation, the registry result and the
+runner trace to the committed image's modeled native process, keeping the launch and run
+obligations (`LaunchReady`, `RunReady`) and conditional observation progress explicit for both
+backends, composed link by link with adjacent links bound to the same artifact bytes, where every
+link is a proved theorem in the chain, a named premise in the premise catalog, or a typed
+registered gap with a fixed proposition. `RegistryLLVMModuleBehaviors` is pending the CLI cutover.
+The allowed gaps are exactly: for LCB, ISS-0159's image obligation
+(`Concrete.Premises.Slice0LCBImageGap`, which starts from an `LCBInput.Execution` and concludes
+prefix safety, maximal refinement and conditional observation progress for the process, including
+its open `additionalJobs` and job-validation obligations), and, as a separate typed link, the
+bridge that composes `registered_refines`' behavioral refinement with that gap's starting point
+(including the transfer of observation existence); for LLVM, ISS-0156's source composition, stated
+as a fixed proposition over the production run, both routes, `P_print` and the exact module pair
+(including safety and event permission on the matched BIR prefix, which
+`RegistryLLVMModuleBehaviors` does not supply), ISS-0157's module-to-image tool handoff, and
+ISS-0159's LLVM image obligation, each separately typed. Before slice 0 closes, item 3 above
+proves the LLVM module composition up to the module endpoint (its terminal-observation fact; the
+matched-prefix safety and event permission stay in ISS-0156's gap unless a proof discharges them)
+and the conditional registered LCB image link (discharging ISS-0159's LCB gap under the named
+native premises); the generated chain records which links these proofs discharge and what the
+native continuation still owes, and only the residual obligations they leave stay as gaps, each
+still within the list above. Correspondence between the modeled process and real OS execution has
+no catalog premise today (`P_isa` covers only the machine model); any real-execution claim needs
+its own typed fidelity obligation under R-0505. 7d.2 and 7d.3 extend the gate as their links land;
+no gap may appear or widen silently, and when a gap is proved the gate requires the proof in the
+chain.
+
+**7d.2** A typed Lean build plan and process runner (each job's role, exact executable identity,
+literal argv, environment, working directory and ordered inputs and outputs), with proofs that an
+accepted trace runs the required jobs in order on the registered bytes and links the exact ordered
+objects, replacing the production path of `scripts/checks/lib/slice0_native.sh`.
+
+**7d.3** Tool authorization against a Lean policy and the staging and atomic publication
+transaction in Lean, replacing `slice0_publish.py` and `slice0_write.py`, using only the Lean
+runtime's own primitives (exclusive creation, file locks, atomic rename) under the existing
+`P_lean_runtime` premise; the trust ban on `extern` and `unsafe` in compiler sources stays. An
+ordinary rename cannot replace an existing nonempty output directory, which the current publisher
+does by atomic exchange, so the replacement commit point and reader protocol are not yet chosen:
+7d.3 begins with a design review (Claude, Codex and agy) that picks them (one candidate is
+immutable generation directories with an atomically replaced generation pointer), states that
+crash recovery covers process interruption and preserves the previous generation, and makes no
+host-failure durability claim unless an explicit filesystem contract is stated for the chosen
+commit point; if these primitives cannot give a needed guarantee (for example no-follow opens),
+7d.3 states it as an explicit, typed limitation or brings a narrow exception to the owner, never
+foreign code by default.
+
+**7d.4** The existing Lean SHA-256 (`Concrete/Artifact/Sha256.lean`, with its executable
+specification and test vectors) and canonical framing (`Concrete/Artifact/Encoding.lean`),
+extended with a registered typed image claim and versioned, domain-separated, kernel-evaluable BIR
+and LCB codecs for authoritative replay (ISS-0157 and ISS-0160, pending the CLI cutover), with
+committed carrier-substitution controls, field-coverage checks and executable/kernel agreement,
+the pinned-rebuild replay through the same Lean runner, transactional receipt writing and an
+offline replay checker with a soundness theorem; `P_build_orchestration` narrows to the exact
+runtime and OS contract; the broad premise retires once the trace proof covers handoff and
+publication, while that contract (binding the trace to actual execution and atomic publication)
+and any opaque wrapper or linker-input resolution still relied on stay explicit premises, and
+`P_digest_binding` remains only where a digest stands for bytes. Clang, the LLVM code generator,
+the assembler, the linker and the loader stay external, under their premises: R-0517 removes
+external assembly from the verified LCB path, R-0505 discharges only the obligations final-image
+validation covers on the selected profile, and the LLVM code generator and the remaining loader
+and OS obligations stay explicit premises. CI gate drivers may stay in Bash or Python as
+independent checks.
 
 <a id="converged-2026-12-06-pin-design"></a>
 ## Decided 2026-12-06 — Manifest pin design for slices 0 and 1
@@ -161,7 +240,8 @@ DISAGREE noted that assent was still missing. The coordinator records are
 3. Parse bounded TOML 1.0.0 before gating the root pin. Report a missing pin as `MANIFEST-PIN`
    at the document, an unsupported pin as `MANIFEST-PIN` at the value span, and a wrong type or
    noncanonical pin as `MANIFEST-VALUE` at the value span. Only an accepted pin reaches
-   version-indexed schema decoding. Unknown keys and tables produce `MANIFEST-KEY`.
+   version-indexed schema decoding. Apply TOML's duplicate, redefinition and inline-table
+   closure rules during parsing. Unknown keys and tables produce `MANIFEST-KEY`.
 4. In Slice 0, allow only the root pin and the optional `budgets` table with optional
    `ssa-work-ticks`. Accept `[budgets]`, `budgets.ssa-work-ticks = …`, and `budgets = {
    ssa-work-ticks = … }` under TOML’s normal rules. Validate integer syntax once: signed or
@@ -169,14 +249,18 @@ DISAGREE noted that assent was still missing. The coordinator records are
    zeros in multi-digit decimal forms. Require a budget from `1` through `9223372036854775807`,
    defaulting to `64000000`. Use kebab-case keys without aliases and document their Lean
    mappings. Refuse `[policy]`, `[assumptions]`, `[package]`, `[dependencies]`, `[workspace]`,
-   and `[tool]` until their schemas are defined. [TOML 1.0.0](https://toml.io/en/v1.0.0)
+   and `[tool]` until their schemas are defined. Any future admitted `[tool]` data must leave
+   compilation and proof obligations unchanged. Edits to admitted in-file tool data would
+   still change certificate input identity. [TOML 1.0.0](https://toml.io/en/v1.0.0)
 5. Record the typed language version and an explicit absent-or-present manifest identity in the
    versioned `BuildIdentity`. The present case holds the domain-separated SHA-256 of the exact
    manifest bytes. Build and replay use the same `Project.resolve` before any source or target
    result. Both backend success paths and both refusal stages check the manifest identity and
    version. Every path with a recorded target profile also checks its effective SSA work limit.
-6. Require controls for an unsupported pin combined with a future table, equivalent table and
-   integer forms, and malformed integers. Replay controls must reject whitespace-only
+6. Require a control in which an unsupported `0.2` pin with a reserved table returns
+   `MANIFEST-PIN` and a control in which the supported `0.1` pin with the same table returns
+   `MANIFEST-KEY`. Require controls for equivalent table and integer forms and for malformed
+   integers. Replay controls must reject whitespace-only
    substitutions, standalone/project swaps in both directions, tampered digest or language
    version, tampered SSA limits where recorded, and missing or unsupported pins, including on
    shared source refusal replay.

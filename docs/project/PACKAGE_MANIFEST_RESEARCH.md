@@ -24,7 +24,9 @@ sets the order for later work.
 
 - Make rule selection exact and enforce it before decoding schema fields. Define key spellings
   and refusal behavior before projects rely on accidental aliases or ignored fields. Bind the
-  root manifest's exact bytes in certificates, including replay of refusals.
+  root manifest's exact bytes in certificates, including replay of refusals. The
+  [manifest pin agreement](../decisions.md#converged-2026-12-06-pin-design) records the Slice 0
+  allowlist, when reserved tables can be admitted and how to test refusal precedence.
 - Keep dependency name and version, fetch location, and verified content identity distinct.
   Prefer a reviewable, versioned lockfile with mandatory hashes and recorded resolution inputs.
   Test that altered content and lock hashes fail, including offline and cached paths. A hash
