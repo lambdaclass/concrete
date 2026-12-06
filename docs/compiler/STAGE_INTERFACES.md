@@ -522,8 +522,10 @@ selects the clang and LCB targets, for both backends: the LLVM output now carrie
 profile's target header. The work limit is the decided 64,000,000 SSA ticks. No
 Slice 0 stage consults the image stack budget, and the BIR slot limit had no
 pre-cutover counterpart, so `productionProfile` sets them to 8 MiB and
-`2 ^ 32` so that no previously accepted program is refused (ISS-0155 asks the
-owner for production values).
+`2 ^ 32`. The stack field refuses nothing. The slot ceiling is an executable
+refusal condition; that it refuses no previously accepted program is unverified,
+since no reachable-slot bound has been proved (ISS-0155, which also asks the owner
+for production values).
 
 Retired with the cutover: `Stages.Output`, `Stages.compile`, `Stages.compileFile`,
 `Stages.unchecked`, `Stages.prepareLCB` and their theorems (`Stages` keeps only the

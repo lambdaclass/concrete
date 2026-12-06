@@ -70,8 +70,10 @@ theorem Wired.passesCertified {profile : Profile} {passes : Passes slice0 profil
 /-- Decided 2026-12-05: the Slice 0 SSA checker budget. -/
 def productionSSAWork : Nat := 64000000
 
-/-- No pre-cutover check limited BIR frame slots. This bound refuses no program the
-pre-cutover CLI accepted; production values await an owner decision (ISS-0155). -/
+/-- No pre-cutover check limited BIR frame slots. The bound is chosen to be far above
+any Slice 0 fixture, but no reachable-slot bound proves that it refuses no program the
+pre-cutover CLI accepted (unverified, ISS-0155); production values await an owner
+decision. -/
 def productionBIRSlots : Nat := 2 ^ 32
 
 /-- No Slice 0 stage consults the image stack budget. It is the default main-thread
