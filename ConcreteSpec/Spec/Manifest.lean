@@ -562,6 +562,7 @@ end ConcreteSpec.Project.Manifest
 -- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
 -- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.ByteSpan.start.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.ByteSpan.stop.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Definitions.dottedTables.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Definitions.explicitTables.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Definitions.keys.eq_1
@@ -593,6 +594,14 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown._aux_1.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.key.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.hex.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.integer?.decimal.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.integer?.decimal.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.integer?.digit.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.integer?.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.integer?.grouped.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.integer?.more.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.integer?.more.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.key.invalid.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.languageRulesVersion?._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.languageRulesVersion?.eq_1
@@ -608,4 +617,5 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.ssaWorkTicks?._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.ssaWorkTicks?.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.validate.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.valueSpan.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.value.eq_1
