@@ -1180,6 +1180,8 @@ ConcreteSpec.Core.ProjectRegistry.depthRefused	Classical.choice Quot.sound prope
 ConcreteSpec.Core.ProjectRegistry.encodingAccepted	Classical.choice Quot.sound propext
 ConcreteSpec.Core.ProjectRegistry.encodingRefused	Classical.choice Quot.sound propext
 ConcreteSpec.Core.ProjectRegistry.function._proof_1	propext
+ConcreteSpec.Core.ProjectRegistry.languageRulesVersionAccepted	Classical.choice Quot.sound propext
+ConcreteSpec.Core.ProjectRegistry.languageRulesVersionRefused	Classical.choice Quot.sound propext
 ConcreteSpec.Core.ProjectRegistry.missingPinRefused	
 ConcreteSpec.Core.ProjectRegistry.pinAccepted	
 ConcreteSpec.Core.ProjectRegistry.policyVersionRefused	
