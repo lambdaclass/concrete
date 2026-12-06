@@ -5074,6 +5074,7 @@ ConcreteSpec.Project.Manifest.ByteSpan.mk.inj
 ConcreteSpec.Project.Manifest.ByteSpan.mk.injEq	propext
 ConcreteSpec.Project.Manifest.ByteSpan.mk.sizeOf_spec	
 ConcreteSpec.Project.Manifest.ByteSpan.start.eq_1	
+ConcreteSpec.Project.Manifest.ByteSpan.stop.eq_1	
 ConcreteSpec.Project.Manifest.DepthAccepted._sparseCasesOn_1.else_eq	propext
 ConcreteSpec.Project.Manifest.DepthAccepted._sparseCasesOn_2.else_eq	propext
 ConcreteSpec.Project.Manifest.DepthAccepted.eq_1	Classical.choice Quot.sound propext
@@ -5217,14 +5218,27 @@ ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown._proof_3
 ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown.eq_1	
 ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown.eq_2	
 ConcreteSpec.Project.Manifest.instDecidableSizeAccepted._proof_1	
+ConcreteSpec.Project.Manifest.integer?.decimal._sparseCasesOn_1.else_eq	propext
+ConcreteSpec.Project.Manifest.integer?.decimal.eq_1	propext
+ConcreteSpec.Project.Manifest.integer?.decimal.eq_2	propext
+ConcreteSpec.Project.Manifest.integer?.decimal.eq_3	propext
+ConcreteSpec.Project.Manifest.integer?.decimal.eq_def	propext
+ConcreteSpec.Project.Manifest.integer?.digit.eq_1	propext
+ConcreteSpec.Project.Manifest.integer?.eq_1	Classical.choice Quot.sound propext
+ConcreteSpec.Project.Manifest.integer?.grouped.eq_1	propext
+ConcreteSpec.Project.Manifest.integer?.grouped.eq_2	propext
+ConcreteSpec.Project.Manifest.integer?.more.eq_1	propext
+ConcreteSpec.Project.Manifest.integer?.more.eq_2	propext
+ConcreteSpec.Project.Manifest.integer?.more.eq_3	propext
+ConcreteSpec.Project.Manifest.integer?.more.eq_def	propext
 ConcreteSpec.Project.Manifest.languageRulesVersion?._sparseCasesOn_1.else_eq	propext
 ConcreteSpec.Project.Manifest.languageRulesVersion?.eq_1	Classical.choice Quot.sound propext
 ConcreteSpec.Project.Manifest.languageRulesVersion?.eq_2	Classical.choice Quot.sound propext
 ConcreteSpec.Project.Manifest.languageRulesVersion?.eq_def	Classical.choice Quot.sound propext
 ConcreteSpec.Project.Manifest.parse.eq_1	Classical.choice Quot.sound propext
 ConcreteSpec.Project.Manifest.ssaWorkTicks?._sparseCasesOn_1.else_eq	propext
-ConcreteSpec.Project.Manifest.ssaWorkTicks?.eq_1	Classical.choice Quot.sound propext
-ConcreteSpec.Project.Manifest.ssaWorkTicks?.eq_2	Classical.choice Quot.sound propext
+ConcreteSpec.Project.Manifest.ssaWorkTicks?.eq_1	propext
+ConcreteSpec.Project.Manifest.ssaWorkTicks?.eq_2	propext
 ConcreteSpec.Project.Manifest.validate.eq_1	Classical.choice Quot.sound propext
 ConcreteSpec.Project.PinRefusal.missing.sizeOf_spec	
 ConcreteSpec.Project.PinRefusal.unsupported.inj	
@@ -10010,23 +10024,11 @@ _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.Token.mk.inj
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.Token.mk.sizeOf_spec	
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.Token.span.eq_1	
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.bareKeyChar.eq_1	
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.classify._sparseCasesOn_1.else_eq	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.classify._sparseCasesOn_2.else_eq	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.classify.eq_1	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.classify.eq_2	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.classify.eq_3	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.classify.eq_4	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.classify.match_1.eq_1	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.classify.match_1.eq_2	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.classify.match_1.eq_3	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.classify.match_1.eq_4	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.consumeMark._proof_1	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.consumeMark.eq_1	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.consumeMark.eq_2	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.consumeMark.match_1.eq_1	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.consumeMark.match_1.eq_2	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.decimalInteger.eq_1	Classical.choice Quot.sound propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.decimalValue.eq_1	
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.document._unary._proof_1	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.document._unary._proof_2	Quot.sound propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.document._unary._proof_3	Quot.sound propext
@@ -10052,8 +10054,15 @@ _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.dottedPrefix
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.dottedPrefixes.match_1.eq_3	
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.escape._sparseCasesOn_1.else_eq	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.escape._sparseCasesOn_8.else_eq	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.hex.eq_1	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.instReprItem.repr.match_1.eq_1	
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.instReprItem.repr.match_1.eq_2	
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.integer?.decimal.match_1.eq_1	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.integer?.decimal.match_1.eq_2	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.integer?.decimal.match_1.eq_3	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.integer?.more.match_1.eq_1	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.integer?.more.match_1.eq_2	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.integer?.more.match_1.eq_3	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.key.eq_1	Classical.choice Quot.sound propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.key.invalid.eq_1	
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.key.invalid.eq_2	
@@ -10103,15 +10112,15 @@ _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.skipLines._p
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.ssaWorkTicks?.match_1.eq_1	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.ssaWorkTicks?.match_1.eq_2	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value._proof_1	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value._proof_10	Quot.sound propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value._proof_2	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value._proof_3	Quot.sound propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value._proof_4	Quot.sound propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value._proof_5	Quot.sound propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value._proof_4	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value._proof_6	Quot.sound propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value._proof_7	Quot.sound propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value._proof_8	Quot.sound propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value._proof_9	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value._sparseCasesOn_1.else_eq	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value._proof_9	Quot.sound propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value._sparseCasesOn_3.else_eq	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.array._mutual._proof_1	
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.array._mutual._proof_10	Quot.sound propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.array._mutual._proof_11	propext
@@ -10148,9 +10157,10 @@ _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.array.
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.array.match_3.eq_1	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.array.match_3.eq_2	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.array.match_3.eq_3	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.array.match_5.eq_1	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.array.match_5.eq_2	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.array.match_5.eq_3	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.array.match_5.eq_1	
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.array.match_7.eq_1	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.array.match_7.eq_2	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.array.match_7.eq_3	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.eq_1	Classical.choice Quot.sound propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.eq_2	Classical.choice Quot.sound propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.eq_3	Classical.choice Quot.sound propext
@@ -10160,7 +10170,6 @@ _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.eq_def
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.inlineTable._proof_1	Quot.sound propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.inlineTable._proof_2	Quot.sound propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.inlineTable._proof_3	Quot.sound propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.inlineTable._sparseCasesOn_7.else_eq	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.inlineTable.eq_def	Classical.choice Quot.sound propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.inlineTable.match_1.eq_1	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.inlineTable.match_1.eq_2	propext
@@ -10170,12 +10179,15 @@ _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.inline
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.inlineTable.match_7.eq_1	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.inlineTable.match_7.eq_2	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.inlineTable.match_7.eq_3	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.match_1._arg_pusher	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.match_1.eq_1	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.match_1.eq_2	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.match_1.eq_3	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.match_1.eq_4	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.match_1.eq_5	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.match_1.eq_1	
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.match_1.eq_2	
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.match_3._arg_pusher	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.match_3.eq_1	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.match_3.eq_2	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.match_3.eq_3	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.match_3.eq_4	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.value.match_3.eq_5	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.valueSpan.eq_1	
 _private.ConcreteSpec.Spec.Manifest.0.PSigma.casesOn._arg_pusher	
 _private.ConcreteSpec.Spec.Manifest.0.PSum.casesOn._arg_pusher	
 _private.ConcreteSpec.Spec.Memory.0.ConcreteSpec.Core.Mem.leBytes.match_1.eq_1	
