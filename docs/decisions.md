@@ -114,7 +114,9 @@ including the spike. All estimates exclude CI queue time and review time.
   Migrate registered facts, policies, native fixture handoffs, receipt claims and theorem
   inventories. Retire scalar consumers after equivalent coverage passes (ISS-0158).
 - Finish source observation consumer migration. Stage SSA admission metering with the Copy-only
-  guard first, account for producer work, and qualify the order-preserving metered SCC change.
+  guard first: meter admission or reuse checked admission evidence while preserving refusal of
+  raw inputs, then meter producer operations or give them explicit measured bounds (ISS-0147,
+  ISS-0154); qualify the order-preserving metered SCC change.
   Enable measured repository-wide import exactness after reseal (ISS-0135). Keep CI timing and
   the 80% advisory. The partition of duplicate shard work in commit `9ca7d4c59` is pending
   the CLI cutover.
