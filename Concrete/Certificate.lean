@@ -675,26 +675,114 @@ private def natBytes (n : Nat) : ByteArray :=
   ⟨#[(n >>> 56).toUInt8, (n >>> 48).toUInt8, (n >>> 40).toUInt8, (n >>> 32).toUInt8,
     (n >>> 24).toUInt8, (n >>> 16).toUInt8, (n >>> 8).toUInt8, n.toUInt8]⟩
 
-/-- A trap entry's kind, operation site and source span, each as `natBytes`. -/
+/-- An origin's operation site and source span, each as `natBytes`. -/
+private def originBytes (o : ConcreteSpec.StageInterface.Origin) : ByteArray :=
+  natBytes o.operation.id ++ natBytes o.lexical.file.index ++ natBytes o.lexical.startOffset ++
+    natBytes o.lexical.endOffset ++ natBytes o.lexical.line ++ natBytes o.lexical.col
+
+/-- A trap entry's kind, then its origin (`originBytes`). -/
 private def trapEntryBytes (e : Interfaces.TrapEntry) : ByteArray :=
-  natBytes e.kind.ctorIdx ++ natBytes e.origin.operation.id ++
-    natBytes e.origin.lexical.file.index ++ natBytes e.origin.lexical.startOffset ++
-    natBytes e.origin.lexical.endOffset ++ natBytes e.origin.lexical.line ++
-    natBytes e.origin.lexical.col
+  natBytes e.kind.ctorIdx ++ originBytes e.origin
 
 /-- The test encoding of a trap table: its entry count, then each entry in order. The kernel
 reduces it, so controls can tell registered trap tables apart by evaluation. -/
 private def trapTableBytes (sites : Interfaces.TrapTable) : ByteArray :=
   natBytes sites.size ++ (sites.toList.map trapEntryBytes).foldl (· ++ ·) ByteArray.empty
 
-/-- The test codec. Its encoders are content-sensitive: the trap table by `trapTableBytes`, a BIR
-carrier by its trap table's encoding followed by its canonical text (`BIR.birText`), and the LCB
-source function and job by their `Repr`. Its hash is the identity, so a digest equation is an
-equation between encodings. -/
+/-- A list's length, then each element's encoding in order. -/
+private def listBytes {α : Type} (f : α → ByteArray) (xs : List α) : ByteArray :=
+  natBytes xs.length ++ (xs.map f).foldl (· ++ ·) ByteArray.empty
+
+/-! The kernel-evaluable part of the test encoding of a BIR carrier: its instruction stream.
+`BIR.birText` renders types, operators, names and layouts through `Repr`, whose pretty printer
+is a `partial` function and so has no kernel-visible value; the controls can tell BIR carriers
+apart only by what this part encodes. Per function in order, its entry block and each block's
+identifier, parameters, operations and terminator: an operation's origin or synthetic-site
+constructor, its constructor, its value identifiers, literal operand bytes, place roots and
+checks; a terminator's constructor, edges, operands and trap index. -/
+namespace TestBIRBytes
+
+private abbrev Ty := (ConcreteSpec.StageInterface.sliceLanguage ConcreteSpec.StageInterface.slice0).operands.Ty
+private abbrev Lang := Interfaces.sliceLoweringLanguage ConcreteSpec.StageInterface.slice0
+
+private def read {ty : Ty} : Interfaces.SSARead Ty Lang.literal ty → ByteArray
+  | .value v => natBytes 0 ++ natBytes v.id
+  | .literal l => natBytes 1 ++ listBytes (fun b => ⟨#[b]⟩) l.encoding
+
+private def place {ty : Ty} (p : Interfaces.Place Ty ty) : ByteArray :=
+  natBytes p.root.id ++ natBytes p.path.length
+
+private def dest {ty : Ty} : Interfaces.SSADest Ty ty → ByteArray
+  | .reg v => natBytes 0 ++ natBytes v.id
+  | .place p => natBytes 1 ++ place p
+
+private def args {tys : List Ty} : Interfaces.Args (Interfaces.SSARead Ty Lang.literal) tys → ByteArray
+  | .nil => natBytes 0
+  | .cons a rest => natBytes 1 ++ read a ++ args rest
+
+private def check (c : Interfaces.OperationCheck) : ByteArray :=
+  natBytes c.discriminator ++ natBytes c.trap.ctorIdx ++ natBytes c.disposition.ctorIdx
+
+private def inst : Interfaces.SSAInst Lang → ByteArray
+  | .op (opcode := o) d _ as checks addresses =>
+    natBytes 0 ++ natBytes o.ctorIdx ++ dest d ++ args as ++ listBytes check checks ++
+      listBytes (fun a => place a.2) addresses
+  | .addWithOverflow t d flag l r =>
+    natBytes 1 ++ natBytes t.ctorIdx ++ dest d ++ dest flag ++ read l ++ read r
+  | .destructure src bindings =>
+    natBytes 2 ++ (match src with
+      | .register v => natBytes 0 ++ natBytes v.id
+      | .materialized p => natBytes 1 ++ place p) ++
+      listBytes (fun b => dest b.2.2) bindings
+  | .assign d src => natBytes 3 ++ place d ++ read src
+  | .beginLifetime p => natBytes 4 ++ natBytes p.id
+  | .endLifetime p => natBytes 5 ++ natBytes p.id
+  | .call _ d as checks =>
+    natBytes 6 ++ (match d with
+      | none => natBytes 0
+      | some d => natBytes 1 ++ dest d.2) ++
+      listBytes (fun a => read a.2) as ++ listBytes check checks
+
+private def synthetic : Interfaces.SyntheticInst Lang → ByteArray
+  | .transfer dests as =>
+    natBytes 0 ++ listBytes (fun d => place d.2) dests ++ listBytes (fun a => read a.2) as
+  | .load mode d src => natBytes 1 ++ natBytes mode.ctorIdx ++ natBytes d.id ++ place src
+
+private def op : Interfaces.SSAOp Lang → ByteArray
+  | .located origin i => natBytes 0 ++ originBytes origin ++ inst i
+  | .synthetic site i => natBytes 1 ++ natBytes site.ctorIdx ++ synthetic i
+
+private def edge (e : Interfaces.CFGEdge (Sigma (Interfaces.SSARead Ty Lang.literal))) : ByteArray :=
+  natBytes e.target.id ++ listBytes (fun a => read a.2) e.arguments
+
+private def term : Interfaces.BIRTerm (Sigma (Interfaces.SSARead Ty Lang.literal))
+    (Interfaces.SSARead Ty Lang.literal Lang.bool) → ByteArray
+  | .jump e => natBytes 0 ++ edge e
+  | .branch c y n => natBytes 1 ++ read c ++ edge y ++ edge n
+  | .ret v => natBytes 2 ++ (match v with
+      | none => natBytes 0
+      | some v => natBytes 1 ++ read v.2)
+  | .trap entry => natBytes 3 ++ natBytes entry.index
+
+/-- The instruction stream of a registered BIR carrier. -/
+private def program {profile : Interfaces.Profile} (bir : RegistryBIR profile) : ByteArray :=
+  listBytes (fun (_, _, graph) =>
+    natBytes graph.entry.id ++ listBytes (fun b =>
+      natBytes b.id.id ++ listBytes (fun p => natBytes p.2.id) b.params ++ listBytes op b.body ++
+        term b.ending ++ listBytes originBytes b.boundaryOrigins) graph.blocks.toList) bir.functions
+
+end TestBIRBytes
+
+/-- The test codec. Its encoders are content-sensitive: the trap table by `trapTableBytes`; a BIR
+carrier by its trap table's encoding, then its instruction stream (`TestBIRBytes.program`),
+then its canonical text (`BIR.birText`); and the LCB source function and job by their `Repr`.
+The trap-table and instruction-stream parts are kernel-evaluable; the `Repr` renderings are
+not (`Format.pretty` is `partial`), so the controls distinguish carriers by the former. Its hash
+is the identity, so a digest equation is an equation between encodings. -/
 private def testCodec : Codec where
   version := 1
   hash _ bytes := ⟨bytes⟩
-  bir b := trapTableBytes b.sites ++ (BIR.birText b).toUTF8
+  bir b := trapTableBytes b.sites ++ (TestBIRBytes.program b ++ (BIR.birText b).toUTF8)
   lcbFunction f := (reprStr f).toUTF8
   lcbJob j := (reprStr j).toUTF8
   sites := trapTableBytes
@@ -1189,19 +1277,82 @@ private theorem trapTableBytes_ne {sites sites' : Interfaces.TrapTable} (rest re
 private abbrev lcbSample : Interfaces.Profile :=
   Premises.RegistryLCBProfile sampleProfile Driver.productionSSAWork
 
-/-- The registered checked run of `return 20 + 22` at that profile: an empty trap table, in its
-BIR carrier and in its output. -/
-private theorem answerLCBCarriers :
-    ∃ c, Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok c ∧
-      (c.bir.sites.size == 0 && c.output.sites.size == 0) = true :=
-  carriers_of_eval (by decide +kernel)
+/-- The answer program with another second operand. -/
+private def answerOtherInput : Stages.Input :=
+  (Stages.Input.load "tests/slice0/answer.con"
+    r#"fn main() -> u8 { return 20 + 21; }"#.toUTF8).toOption.get (by rfl)
 
-/-- The registered unchecked run of the overflow program at that profile: one trap-table entry,
-in its BIR carrier and in its output. -/
-private theorem overflowLCBCarriers :
-    ∃ c, Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource = .ok c ∧
-      (c.bir.sites.size == 1 && c.output.sites.size == 1) = true :=
-  carriers_of_eval (by decide +kernel)
+/-- Another overflow program, with its one overflow check at another operation and span. -/
+private def overflowOtherInput : Stages.Input :=
+  (Stages.Input.load "tests/slice0/overflow.con"
+    r#"fn main() -> u8 { return 255 + 1; }"#.toUTF8).toOption.get (by rfl)
+
+/-- Two registered runs the kernel evaluates, as `carriers_of_eval` does one, to carriers
+satisfying a joint `test`. -/
+private theorem carriers_of_eval₂ {profile : Interfaces.Profile} {route route' : Interfaces.Route}
+    {input input' : Stages.Input}
+    {test : Driver.Carriers ConcreteSpec.StageInterface.slice0 profile →
+      Driver.Carriers ConcreteSpec.StageInterface.slice0 profile → Bool}
+    (h : (match Driver.KernelEval.carriersSparse (Driver.production profile) route input.stageSource,
+        Driver.KernelEval.carriersSparse (Driver.production profile) route' input'.stageSource with
+      | some (.ok c), some (.ok c') => test c c'
+      | _, _ => false) = true) :
+    ∃ c c', Driver.carriers (Driver.production profile) route input.stageSource = .ok c ∧
+      Driver.carriers (Driver.production profile) route' input'.stageSource = .ok c' ∧
+      test c c' = true := by
+  revert h
+  cases sparse : Driver.KernelEval.carriersSparse (Driver.production profile) route input.stageSource with
+  | none => intro h; cases h
+  | some result =>
+    cases sparse' : Driver.KernelEval.carriersSparse (Driver.production profile) route' input'.stageSource with
+    | none => cases result <;> intro h <;> cases h
+    | some result' =>
+      cases result with
+      | error _ => intro h; cases h
+      | ok c =>
+        cases result' with
+        | error _ => intro h; cases h
+        | ok c' => intro h; exact ⟨c, c', Driver.KernelEval.carriers_of_sparse sparse,
+            Driver.KernelEval.carriers_of_sparse sparse', h⟩
+
+/-- The kernel-evaluable prefix of a BIR carrier's test encoding: its trap table's encoding,
+then its instruction stream. -/
+private def birPrefix {profile : Interfaces.Profile} (b : RegistryBIR profile) : ByteArray :=
+  trapTableBytes b.sites ++ TestBIRBytes.program b
+
+/-- BIR carriers whose kernel-evaluable prefixes have equal sizes and differ have different test
+encodings, whatever their texts. -/
+private theorem bir_ne {profile profile' : Interfaces.Profile} {b : RegistryBIR profile}
+    {b' : RegistryBIR profile'} (sizes : (birPrefix b).size = (birPrefix b').size)
+    (differ : birPrefix b ≠ birPrefix b') : testCodec.bir b ≠ testCodec.bir b' := by
+  intro same
+  unfold birPrefix at sizes differ
+  have prefixes := congrArg (·.extract 0 (trapTableBytes b.sites ++ TestBIRBytes.program b).size) same
+  simp only [testCodec, ← ByteArray.append_assoc] at prefixes
+  rw [ByteArray.extract_append_eq_left rfl, ByteArray.extract_append_eq_left sizes] at prefixes
+  exact differ prefixes
+
+/-- The registered checked runs of `return 20 + 22` and `return 20 + 21` at that profile: both
+BIR trap tables empty, the first's output trap table empty, and kernel-evaluable BIR prefixes of
+equal size that differ. -/
+private theorem answerPairLCB :
+    ∃ a b, Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok a ∧
+      Driver.carriers (Driver.production lcbSample) .checked answerOtherInput.stageSource = .ok b ∧
+      (a.output.sites.size == 0 && a.bir.sites.size == 0 && b.bir.sites.size == 0 &&
+        (birPrefix a.bir).size == (birPrefix b.bir).size && decide (birPrefix a.bir ≠ birPrefix b.bir)) = true :=
+  carriers_of_eval₂ (by decide +kernel)
+
+/-- The registered unchecked runs of the two overflow programs at that profile: one entry in
+each BIR trap table and in each output trap table; the outputs' trap-table encodings differ, and
+the kernel-evaluable BIR prefixes have equal sizes and differ. -/
+private theorem overflowPairLCB :
+    ∃ a b, Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource = .ok a ∧
+      Driver.carriers (Driver.production lcbSample) .unchecked overflowOtherInput.stageSource = .ok b ∧
+      (a.bir.sites.size == 1 && b.bir.sites.size == 1 &&
+        a.output.sites.size == 1 && b.output.sites.size == 1 &&
+        decide (testCodec.sites a.output.sites ≠ testCodec.sites b.output.sites) &&
+        (birPrefix a.bir).size == (birPrefix b.bir).size && decide (birPrefix a.bir ≠ birPrefix b.bir)) = true :=
+  carriers_of_eval₂ (by decide +kernel)
 
 /-- **BIR carrier substitution.** The receipt of the registered answer run whose certificate
 records the BIR digest of the registered overflow run's BIR carrier is refused. -/
@@ -1213,12 +1364,12 @@ example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lc
       (withCertificate answerInput answer.bir answer.output assembly
         ({ · with bir := testCodec.hash .bir (testCodec.bir overflow.bir) })) := by
   intro h
-  obtain ⟨a, ranA, sizesA⟩ := answerLCBCarriers
-  obtain ⟨o, ranO, sizesO⟩ := overflowLCBCarriers
+  obtain ⟨a, _, ranA, _, sizesA⟩ := answerPairLCB
+  obtain ⟨o, _, ranO, _, sizesO⟩ := overflowPairLCB
   cases carriers_unique ran ranA
   cases carriers_unique ranOverflow ranO
   simp only [Bool.and_eq_true, beq_iff_eq] at sizesA sizesO
-  exact trapTableBytes_ne _ _ sizesA.1 sizesO.1 (congrArg Digest.bytes h.2.1.2.2.2.1)
+  exact trapTableBytes_ne _ _ sizesA.1.1.1.2 sizesO.1.1.1.1.1.1 (congrArg Digest.bytes h.2.1.2.2.2.1)
 
 /-- **Trap-table substitution.** The receipt of the registered answer run whose certificate
 records the trap-table digest of the registered overflow run's output is refused. -/
@@ -1231,14 +1382,119 @@ example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lc
         | .lcb i => .lcb { i with siteTable := testCodec.hash .siteTable (testCodec.sites overflow.output.sites) }
         | other => other }) := by
   intro h
-  obtain ⟨a, ranA, sizesA⟩ := answerLCBCarriers
-  obtain ⟨o, ranO, sizesO⟩ := overflowLCBCarriers
+  obtain ⟨a, _, ranA, _, sizesA⟩ := answerPairLCB
+  obtain ⟨o, _, ranO, _, sizesO⟩ := overflowPairLCB
   cases carriers_unique ran ranA
   cases carriers_unique ranOverflow ranO
   simp only [Bool.and_eq_true, beq_iff_eq] at sizesA sizesO
-  have differ := trapTableBytes_ne ByteArray.empty ByteArray.empty sizesA.2 sizesO.2
+  have differ := trapTableBytes_ne ByteArray.empty ByteArray.empty sizesA.1.1.1.1 sizesO.1.1.1.1.2
   simp only [ByteArray.append_empty] at differ
   exact differ (congrArg Digest.bytes h.2.1.2.2.2.2.2.2.2.2.1)
+
+/-! #### Content-sensitive substitutions
+
+The two controls above tell the registered carriers apart only by their trap tables' entry
+counts. These pin the content the digests encode.
+
+* The registered checked runs of `return 20 + 22` and `return 20 + 21` have identical trap
+  tables (both empty: each discharges its one overflow check) and instruction streams that
+  differ in an add operand. Recording the second's BIR digest in the first's certificate is
+  refused by the full receipt check, so a BIR encoder that records only the trap table
+  (`trapTableBytes b.sites`), or only its entry count, fails this control.
+* The registered unchecked runs of the overflow program above and of `return 255 + 1` each have
+  one trap-table entry, at different operations and spans, in their BIR carriers and in their
+  outputs. Recording the second's trap-table digest in the first's certificate is refused, so a
+  trap-table encoder that records only the entry count fails this control. Recording the
+  second's BIR digest is refused too; a BIR encoder's trap-table part is not isolated by it,
+  since each trap entry's origin is also its operation's in the instruction stream, so no pair
+  of registered carriers differs in trap entries alone.
+
+The registered checked runs these controls evaluate have empty trap tables, so no checked run
+hosts a same-count, different-entry substitution under `RegistryReceiptChecks`, whose last
+conjunct is the checked run (`RegistryRunAt`). The trap-table content controls are therefore
+stated on `PreLinkEnvelope`, the conjunct of `RegistryReceiptChecks` that carries every digest
+equation, at the registered unchecked runs' certificates, which pass it
+(`registeredEnvelope`). -/
+
+/-- **BIR content substitution.** The receipt of the registered answer run whose certificate
+records the BIR digest of the registered run of `return 20 + 21`, whose trap table is identical
+(both empty), is refused. -/
+example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
+    (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
+    (ranOther : Driver.carriers (Driver.production lcbSample) .checked answerOtherInput.stageSource =
+      .ok other) (assembly : String) :
+    ¬ checksOf answerInput answer.bir answer.output assembly
+      (withCertificate answerInput answer.bir answer.output assembly
+        ({ · with bir := testCodec.hash .bir (testCodec.bir other.bir) })) := by
+  intro h
+  obtain ⟨a, b, ranA, ranB, test⟩ := answerPairLCB
+  cases carriers_unique ran ranA
+  cases carriers_unique ranOther ranB
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at test
+  obtain ⟨⟨_, sizes⟩, differ⟩ := test
+  exact bir_ne sizes differ (congrArg Digest.bytes h.2.1.2.2.2.1).symm
+
+/-- The certificate of a registered build passes the envelope: schema version, identity, LCB
+lowering path, BIR digest and LCB inputs. -/
+private theorem registeredEnvelope {maxWork : Nat} (input : Stages.Input)
+    (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile maxWork))
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile maxWork)) (assembly : String) :
+    PreLinkEnvelope testCodec receiptContext input
+      (registeredCertificate input bir output (registeredBuild output assembly)) bir output
+      (registeredBuild output assembly) :=
+  ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- The registered unchecked overflow run's certificate passes the envelope. -/
+example : ∃ a : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample,
+    Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource = .ok a ∧
+    ∀ assembly, PreLinkEnvelope testCodec receiptContext overflowInput
+      (registeredCertificate overflowInput a.bir a.output (registeredBuild a.output assembly))
+      a.bir a.output (registeredBuild a.output assembly) :=
+  let ⟨a, _, ranA, _, _⟩ := overflowPairLCB
+  ⟨a, ranA, registeredEnvelope overflowInput a.bir a.output⟩
+
+/-- **Trap-table content substitution.** The certificate of the registered unchecked overflow
+run that records the trap-table digest of the registered unchecked run of `return 255 + 1`,
+whose trap table has as many entries, is refused by the envelope. -/
+example {overflow other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
+    (ran : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource = .ok overflow)
+    (ranOther : Driver.carriers (Driver.production lcbSample) .unchecked overflowOtherInput.stageSource =
+      .ok other) (assembly : String) :
+    ¬ PreLinkEnvelope testCodec receiptContext overflowInput
+      ({ registeredCertificate overflowInput overflow.bir overflow.output
+          (registeredBuild overflow.output assembly) with
+        inputs := match (registeredCertificate overflowInput overflow.bir overflow.output
+            (registeredBuild overflow.output assembly)).inputs with
+          | .lcb i => .lcb { i with siteTable := testCodec.hash .siteTable (testCodec.sites other.output.sites) }
+          | inputs => inputs })
+      overflow.bir overflow.output (registeredBuild overflow.output assembly) := by
+  intro h
+  obtain ⟨a, b, ranA, ranB, test⟩ := overflowPairLCB
+  cases carriers_unique ran ranA
+  cases carriers_unique ranOther ranB
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at test
+  obtain ⟨⟨⟨_, differ⟩, _⟩, _⟩ := test
+  exact differ (congrArg Digest.bytes h.2.2.2.2.2.2.2.2.1).symm
+
+/-- **BIR substitution between same-count trap tables.** The certificate of the registered
+unchecked overflow run that records the BIR digest of the registered unchecked run of
+`return 255 + 1`, whose BIR trap table has as many entries, is refused by the envelope. -/
+example {overflow other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
+    (ran : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource = .ok overflow)
+    (ranOther : Driver.carriers (Driver.production lcbSample) .unchecked overflowOtherInput.stageSource =
+      .ok other) (assembly : String) :
+    ¬ PreLinkEnvelope testCodec receiptContext overflowInput
+      ({ registeredCertificate overflowInput overflow.bir overflow.output
+          (registeredBuild overflow.output assembly) with
+        bir := testCodec.hash .bir (testCodec.bir other.bir) })
+      overflow.bir overflow.output (registeredBuild overflow.output assembly) := by
+  intro h
+  obtain ⟨a, b, ranA, ranB, test⟩ := overflowPairLCB
+  cases carriers_unique ran ranA
+  cases carriers_unique ranOther ranB
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at test
+  obtain ⟨⟨_, sizes⟩, differ⟩ := test
+  exact bir_ne sizes differ (congrArg Digest.bytes h.2.2.2.1).symm
 
 /-! LLVM pre-link controls: the certificate of a registered LLVM output and build passes
 `RegistryLLVMPreLinkChecks`; changing any one of its four LLVM input digests is refused. -/
@@ -1573,12 +1829,15 @@ example : Premises.RegistryLLVMProfile nativeProduction Driver.productionSSAWork
 example : Premises.RegistryLLVMProfile nativeNoSlot Driver.productionSSAWork = llvmNoSlot := rfl
 example : Premises.RegistryLLVMProfile nativeOneSlot Driver.productionSSAWork = llvmOneSlot := rfl
 
-/-- The registered checked LLVM run of `return 20 + 22` at the production profile: an empty
-trap table. -/
-private theorem answerLLVMCarriers :
-    ∃ c, Driver.carriers (Driver.production llvmProduction) .checked answerInput.stageSource = .ok c ∧
-      (c.bir.sites.size == 0) = true :=
-  carriers_of_eval (by decide +kernel)
+/-- The registered checked LLVM runs of `return 20 + 22` and `return 20 + 21` at the production
+profile: both BIR trap tables empty, and kernel-evaluable BIR prefixes of equal size that
+differ. -/
+private theorem answerPairLLVM :
+    ∃ a b, Driver.carriers (Driver.production llvmProduction) .checked answerInput.stageSource = .ok a ∧
+      Driver.carriers (Driver.production llvmProduction) .checked answerOtherInput.stageSource = .ok b ∧
+      (a.bir.sites.size == 0 && b.bir.sites.size == 0 &&
+        (birPrefix a.bir).size == (birPrefix b.bir).size && decide (birPrefix a.bir ≠ birPrefix b.bir)) = true :=
+  carriers_of_eval₂ (by decide +kernel)
 
 /-- The registered unchecked LLVM run of the overflow program there: one trap-table entry. -/
 private theorem overflowLLVMCarriers :
@@ -1597,7 +1856,7 @@ example : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduct
     RegistryLLVMPreLinkChecks (maxWork := Driver.productionSSAWork) testCodec testContext
     answerInput (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild)
     c.bir c.output registeredLLVMBuild :=
-  let ⟨c, ran, _⟩ := answerLLVMCarriers
+  let ⟨c, _, ran, _, _⟩ := answerPairLLVM
   ⟨c, registeredLLVMPreLinkChecks nativeProduction answerInput ran⟩
 
 /-- **BIR carrier substitution (LLVM).** The certificate of the registered answer run that records
@@ -1611,12 +1870,32 @@ example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 ll
         bir := testCodec.hash .bir (testCodec.bir overflow.bir) }
       answer.bir answer.output registeredLLVMBuild := by
   intro h
-  obtain ⟨a, ranA, sizeA⟩ := answerLLVMCarriers
+  obtain ⟨a, _, ranA, _, sizesA⟩ := answerPairLLVM
   obtain ⟨o, ranO, sizeO⟩ := overflowLLVMCarriers
   cases carriers_unique ran ranA
   cases carriers_unique ranOverflow ranO
-  simp only [beq_iff_eq] at sizeA sizeO
-  exact trapTableBytes_ne _ _ sizeA sizeO (congrArg Digest.bytes h.2.2.2.1)
+  simp only [Bool.and_eq_true, beq_iff_eq] at sizesA sizeO
+  exact trapTableBytes_ne _ _ sizesA.1.1.1 sizeO (congrArg Digest.bytes h.2.2.2.1)
+
+/-- **BIR content substitution (LLVM).** The certificate of the registered answer run that
+records the BIR digest of the registered run of `return 20 + 21`, whose trap table is identical
+(both empty), is refused, so a BIR encoder that records only the trap table, or only its entry
+count, fails this control. -/
+example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction}
+    (ran : Driver.carriers (Driver.production llvmProduction) .checked answerInput.stageSource = .ok answer)
+    (ranOther : Driver.carriers (Driver.production llvmProduction) .checked answerOtherInput.stageSource =
+      .ok other) :
+    ¬ RegistryLLVMPreLinkChecks (maxWork := Driver.productionSSAWork) testCodec testContext answerInput
+      { registeredLLVMCertificate nativeProduction answerInput answer.bir answer.output registeredLLVMBuild with
+        bir := testCodec.hash .bir (testCodec.bir other.bir) }
+      answer.bir answer.output registeredLLVMBuild := by
+  intro h
+  obtain ⟨a, b, ranA, ranB, test⟩ := answerPairLLVM
+  cases carriers_unique ran ranA
+  cases carriers_unique ranOther ranB
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at test
+  obtain ⟨⟨_, sizes⟩, differ⟩ := test
+  exact bir_ne sizes differ (congrArg Digest.bytes h.2.2.2.1).symm
 
 /-- The LLVM module header for a target, as `LLVMInput.bytesAt` renders it. -/
 private def llvmHeader (target : Backend.LCB.Target) : String :=
