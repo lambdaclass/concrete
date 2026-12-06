@@ -233,7 +233,8 @@ where
 
 /-- The classified value of an assignment, as far as the typed schema inspects it: an integer's
 value (`integer?`), a string's decoded contents (escapes applied, delimiters removed) whatever its
-TOML quoting, and otherwise only the value's type. -/
+TOML quoting, and otherwise only the value's type. An inline table's assignments are entries of
+their own (`Entry`). -/
 inductive Value where
   | integer (value : Int)
   | boolean
@@ -242,25 +243,48 @@ inductive Value where
   | inlineTable
   deriving DecidableEq, Repr
 
+/-- One assignment: its full key path (the active table header, then the dotted key, and for an
+assignment inside an inline table the inline table's own path first), the span of its first key
+segment, its classified value and the span of the whole value, from its first token through its
+last (a string with its delimiters, an array or inline table through its closing bracket). -/
+structure Entry where
+  path : List String
+  key : ByteSpan
+  value : Value
+  span : ByteSpan
+  deriving DecidableEq, Repr
+
+-- The span of a value from its first token through its last: `rest` is what remains of `tokens`
+-- after the value, which consumes at least one token.
+private def valueSpan (eof : ByteSpan) (tokens rest : List Token) : ByteSpan :=
+  let first := look eof tokens
+  ⟨first.start, (((tokens.take (tokens.length - rest.length)).getLast?).map (·.span.stop)).getD first.stop⟩
+
+/-- The entries of an inline table assigned at `path`, in source order, each under `path`. -/
+private def Entry.under (path : List String) (entry : Entry) : Entry :=
+  { entry with path := path ++ entry.path }
+
 -- A container has consumed its opener before it asks for a child. At the
 -- same token count a container may enter value, which has the lower phase.
--- It returns the value's classification, so each scalar is validated once, here.
+-- It returns the value's classification, so each scalar is validated once, here, and for an inline
+-- table its assignments, with paths relative to the table; an array's elements are not entries.
 private def value (eof : ByteSpan) (budget : Nat) (tokens : List Token) :
-    Except Error (Value × Remainder tokens.length) := do
+    Except Error (Value × List Entry × Remainder tokens.length) := do
   match ht : tokens with
   | ⟨.quoted _ contents, _⟩ :: rest =>
     let contents ← contents.mapError Error.malformed
-    return (.string contents, ⟨rest, by simp [ht]⟩)
+    return (.string contents, [], ⟨rest, by simp [ht]⟩)
   | ⟨.bare atom, span⟩ :: rest =>
-    if atom == "true" || atom == "false" then return (.boolean, ⟨rest, by simp [ht]⟩)
+    if atom == "true" || atom == "false" then return (.boolean, [], ⟨rest, by simp [ht]⟩)
     match integer? atom with
-    | some n => return (.integer n, ⟨rest, by simp [ht]⟩)
+    | some n => return (.integer n, [], ⟨rest, by simp [ht]⟩)
     | none => throw (.malformed span)
   | ⟨.mark '[', span⟩ :: rest =>
     let ⟨items, shorter⟩ := skipLines rest
-    return (.array, ← array span budget items (by simp_all <;> omega))
+    return (.array, [], ← array span budget items (by simp_all <;> omega))
   | ⟨.mark '{', span⟩ :: rest =>
-    return (.inlineTable, ← inlineTable span budget [] rest (by simp [ht]))
+    let (entries, rest) ← inlineTable span budget [] [] rest (by simp [ht])
+    return (.inlineTable, entries, rest)
   | _ => throw (.malformed (look eof tokens))
 termination_by (tokens.length, 0)
 decreasing_by all_goals (try simp_all +arith) <;> omega
@@ -272,7 +296,7 @@ where
     | 0, _ => throw (.depth opener)
     | _ + 1, ⟨.mark ']', _⟩ :: rest => return ⟨rest, by simp_all <;> omega⟩
     | remaining + 1, ts =>
-      let (_, ⟨tail, parsed⟩) ← value eof remaining ts
+      let (_, _, ⟨tail, parsed⟩) ← value eof remaining ts
       let ⟨afterLines, skipped⟩ := skipLines tail
       match h : afterLines with
       | ⟨.mark ']', _⟩ :: rest => return ⟨rest, by simp_all <;> omega⟩
@@ -282,21 +306,25 @@ where
       | rest => throw (.malformed (look eof rest))
   termination_by (tokens.length, 1)
   decreasing_by all_goals (try simp_all +arith) <;> omega
+  -- `entries` holds the table's assignments so far, latest first.
   inlineTable {bound : Nat} (opener : ByteSpan) (budget : Nat) (seen : List (List String))
-      (tokens : List Token) (within : tokens.length ≤ bound) : Except Error (Remainder bound) := do
+      (entries : List Entry) (tokens : List Token) (within : tokens.length ≤ bound) :
+      Except Error (List Entry × Remainder bound) := do
     match budget, seen, ht : tokens with
     | 0, _, _ => throw (.depth opener)
-    | _ + 1, [], ⟨.mark '}', _⟩ :: rest => return ⟨rest, by simp_all <;> omega⟩
+    | _ + 1, [], ⟨.mark '}', _⟩ :: rest => return ([], ⟨rest, by simp_all <;> omega⟩)
     | remaining + 1, keys, ts =>
       let (segments, ⟨tail, keyed⟩) ← path eof remaining ts
       let ⟨rest, consumed⟩ ← consumeMark eof '=' tail
       if keys.any (fun p => p.isPrefixOf segments || segments.isPrefixOf p) then
         throw (.malformed (look eof ts))
-      let (_, ⟨afterValue, parsed⟩) ← value eof (remaining - segments.length) rest
+      let (classified, children, ⟨afterValue, parsed⟩) ← value eof (remaining - segments.length) rest
+      let entries := (children.map (Entry.under segments)).reverse ++
+        ⟨segments, look eof ts, classified, valueSpan eof rest afterValue⟩ :: entries
       match h : afterValue with
-      | ⟨.mark '}', _⟩ :: rest => return ⟨rest, by simp_all <;> omega⟩
+      | ⟨.mark '}', _⟩ :: rest => return (entries.reverse, ⟨rest, by simp_all <;> omega⟩)
       | ⟨.mark ',', _⟩ :: rest =>
-        inlineTable opener (remaining + 1) (segments :: keys) rest (by simp_all <;> omega)
+        inlineTable opener (remaining + 1) (segments :: keys) entries rest (by simp_all <;> omega)
       | rest => throw (.malformed (look eof rest))
   termination_by (tokens.length, 1)
   decreasing_by all_goals (try simp_all +arith) <;> omega
@@ -313,29 +341,13 @@ private def dottedPrefixes (header : List String) : List String → List (List S
     let tablePath := header ++ [segment]
     tablePath :: dottedPrefixes tablePath (next :: rest)
 
-/-- One assignment: its full key path (the active table header, then the dotted key), the span
-of its first key segment, its classified value and the span of the whole value, from its first
-token through its last (a string with its delimiters, an array or inline table through its
-closing bracket). -/
-structure Entry where
-  path : List String
-  key : ByteSpan
-  value : Value
-  span : ByteSpan
-  deriving DecidableEq, Repr
-
 /-- The recognized document in source order: explicit table headers with the span of their first
-path segment, and every assignment. -/
+path segment, and every assignment, each followed by the assignments of the inline table it assigns,
+if any, under its path. -/
 structure Document where
   tables : List (List String × ByteSpan)
   entries : List Entry
   deriving DecidableEq, Repr
-
--- The span of a value from its first token through its last: `rest` is what remains of `tokens`
--- after the value, which consumes at least one token.
-private def valueSpan (eof : ByteSpan) (tokens rest : List Token) : ByteSpan :=
-  let first := look eof tokens
-  ⟨first.start, (((tokens.take (tokens.length - rest.length)).getLast?).map (·.span.stop)).getD first.stop⟩
 
 private def document (eof : ByteSpan) (limit : Nat) (header : List String) (defs : Definitions)
     (doc : Document) (tokens : List Token) : Except Error Document :=
@@ -360,13 +372,14 @@ private def document (eof : ByteSpan) (limit : Nat) (header : List String) (defs
           full.isPrefixOf table ||
             (header != table && header.isPrefixOf table && table.isPrefixOf full)) then
       throw (.redefined full (look eof tokens))
-    let (classified, ⟨tail, _parsed⟩) ← value eof (limit - full.length) rest
+    let (classified, children, ⟨tail, _parsed⟩) ← value eof (limit - full.length) rest
     unless tail.isEmpty || (tail.head?.map Token.kind matches some (.mark '\n')) do
       throw (.malformed (look eof tail))
+    let entry : Entry := ⟨full, look eof tokens, classified, valueSpan eof rest tail⟩
     document eof limit header
       { defs with keys := full :: defs.keys
                   dottedTables := dottedPrefixes header segments ++ defs.dottedTables }
-      { doc with entries := ⟨full, look eof tokens, classified, valueSpan eof rest tail⟩ :: doc.entries } tail
+      { doc with entries := (children.map (Entry.under full)).reverse ++ entry :: doc.entries } tail
 
 termination_by tokens.length
 decreasing_by all_goals (try simp_all +arith) <;> omega
@@ -412,7 +425,7 @@ R-0589 and docs/decisions.md#decided-project-concrete-toml track full TOML and s
 Revision 2 accepts every TOML 1.0.0 integer form (`integer?`): revision 1 accepted only signed
 decimal digits without underscores. A bare value that is neither a boolean nor such an integer,
 for instance `1__0`, `_1`, `1_`, `01` or `1x`, is not a TOML value, so this rule refuses it
-(`MANIFEST-SYNTAX`) before the schema reads any key; the schema's value rules
+(`MANIFEST-SYNTAX`) before the pin gate or the schema reads any key; the value rules
 (`MANIFEST-VALUE`) judge only well-formed values. -/
 def SyntaxAccepted (text : String) : Prop :=
   (match validate depthLimit text with | .ok () => true | .error _ => false) = true
@@ -425,62 +438,84 @@ def encodingRule : Core.RuleId := ⟨``EncodingAccepted, 1⟩
 def depthRule : Core.RuleId := ⟨``DepthAccepted, 2⟩
 def syntaxRule : Core.RuleId := ⟨``SyntaxAccepted, 2⟩
 
-/-! ## The slice 0 schema
+/-! ## Decoding: the pin gate, then the selected version's schema
 
-The typed content a slice 0 manifest may carry, decided 2026-12-06
-(docs/decisions.md#decided-2026-12-06-language-rules-pin): the required root key
-`language-rules-version`, a string holding the canonical `MAJOR.MINOR` text of a version
-(`LanguageRulesVersion.ofCanonical?`), and the optional table `[budgets]` with its optional key
-`ssa-work-ticks`, the SSA checker's work limit in ticks
-(docs/decisions.md#decided-2026-12-06-ssa-work-ticks).
+What a manifest means, decided 2026-12-06 (docs/decisions.md#decided-2026-12-06-language-rules-pin).
+A recognized document (`parse`, version-independent bounded TOML 1.0.0, which has already refused
+duplicate definitions, redefinitions and additions to a closed inline table) is decoded in two
+steps:
 
-* **The pin selects one exact rule set.** The compiler declares the language-rules versions it
-  supports (`supportedLanguage`) and the pin names exactly one of them; it is not a minimum, and no
-  other version is substituted (`selectLanguage`). The selected version also decides which keys a
-  manifest may carry, so there is no global or per-table schema version: this schema is the one of
-  version 0.1, and a later version that adds keys changes the schema with the version.
+1. **The pin gate** (`pin?`, then `ConcreteSpec.Project.selectLanguage`). The root key
+   `language-rules-version` must be a string holding the canonical `MAJOR.MINOR` text of a version
+   (`LanguageRulesVersion.ofCanonical?`). The gate reads that key alone, before any other key or
+   table, so a manifest pinning a version this compiler does not declare is refused for its pin
+   whatever else it holds: `"0.2"` with a `[policy]` table is `MANIFEST-PIN`, not `MANIFEST-KEY`.
+   A missing pin is `MANIFEST-PIN` at the document, an unsupported one `MANIFEST-PIN` at its value,
+   and a value of another type or a noncanonical text `MANIFEST-VALUE` at its value.
+2. **The selected version's schema** (`schemaOf?`). The pin selects one exact rule set from the
+   versions the compiler declares (`supportedLanguage`); it is not a minimum, and no other version
+   is substituted. That one version also selects the manifest's whole schema and its defaults:
+   there is no second file-level version and no per-table schema version. Version 0.1's schema
+   (`schemaV0_1`) has the root pin and the optional table `budgets` with its optional key
+   `ssa-work-ticks`, the SSA checker's work limit in ticks
+   (docs/decisions.md#decided-2026-12-06-ssa-work-ticks). The table may be written as a header
+   `[budgets]`, through dotted keys (`budgets.ssa-work-ticks = …`) or as an inline table
+   (`budgets = { ssa-work-ticks = … }`), which TOML 1.0.0 defines as the same table.
+
 * **The file.** The manifest is TOML 1.0.0 within the bounded recognizer above (`SyntaxAccepted`),
   and integers take every TOML 1.0.0 form (`integer?`). Only the project root's `Concrete.toml`
   is read (`Concrete.Driver.Project.checkInvocation`): no parent directory's manifest is merged, and
   no environment variable or command-line option changes what it means.
-* **Unknown items.** Every other table or key is unknown and refused, including empty headers,
-  `[policy]`, `[assumptions]` and `[package]`, whose keys a later language-rules version adds,
-  and `[tool]`: tool data is refused like any unlisted table until a slice defines it,
-  and when one does it may never change the program's meaning or its evidence.
+* **Unknown and reserved items.** Every other table or key is unknown and refused
+  (`MANIFEST-KEY`), including empty tables. The root names in `reservedTables` (`policy`,
+  `assumptions`, `package`, `dependencies`, `workspace` and `tool`) are reserved: refused like any
+  unknown name until a language-rules version defines their schema. Tool data, when a version
+  defines it, may never change the program's meaning or its evidence.
 * **Spelling.** Keys are kebab-case, and each item has exactly one spelling: there are no aliases.
   The Lean names map each key to camel case: `language-rules-version` is `languageRulesVersionPath`,
   `languageRulesVersion?` and `Settings.pin`, and `budgets.ssa-work-ticks` is `ssaWorkTicksPath`,
-  `ssaWorkTicks?` and `Settings.ssaWorkTicks`.
-
-The pin's presence and support are the language selection's (`LanguagePinAccepted`), not the
-schema's. -/
+  `ssaWorkTicks?` and `Settings.ssaWorkTicks`. -/
 
 /-- The full key path of the language-rules pin. -/
 def languageRulesVersionPath : List String := ["language-rules-version"]
 
+/-- The full path of the budgets table. -/
+def budgetsPath : List String := ["budgets"]
+
 /-- The full key path of the SSA work limit. -/
-def ssaWorkTicksPath : List String := ["budgets", "ssa-work-ticks"]
+def ssaWorkTicksPath : List String := budgetsPath ++ ["ssa-work-ticks"]
 
 /-- The largest accepted SSA work limit, the portable signed 64-bit TOML integer ceiling. -/
 def ssaWorkTicksMax : Nat := 9223372036854775807
 
-/-- A table header or an assignment, by its full path. -/
+/-- Root tables reserved for schemas a later language-rules version defines. Until then each is
+refused as unknown, in every TOML form (a header, a dotted key or an inline table). -/
+def reservedTables : List String :=
+  ["policy", "assumptions", "package", "dependencies", "workspace", "tool"]
+
+/-- A table, by its full path (a header, or a key whose value is an inline table), or a key
+assignment, by its full path. -/
 inductive Item where
   | table (path : List String)
   | key (path : List String)
   deriving DecidableEq, Repr
 
-/-- The slice 0 schema has exactly the root key `language-rules-version`, the table `[budgets]` and
-the key `budgets.ssa-work-ticks`. An inline table or a value assigned to `budgets` is not the table.
-Revision 2: revision 1 also set `[policy]` and `[assumptions]` apart as pending and had no pin key. -/
+/-- The schema of language-rules version 0.1 has exactly the root key `language-rules-version`, the
+table `budgets` and the key `budgets.ssa-work-ticks`. A value other than an inline table assigned
+to `budgets` is not the table. Revision 2: revision 1 also set `[policy]` and `[assumptions]`
+apart as pending and had no pin key. -/
 def SchemaItemKnown : Item → Prop
-  | .table path => path = ["budgets"]
+  | .table path => path = budgetsPath
   | .key path => path = languageRulesVersionPath ∨ path = ssaWorkTicksPath
 
 instance (item : Item) : Decidable (SchemaItemKnown item) :=
   match item with
-  | .table path => inferInstanceAs (Decidable (path = ["budgets"]))
+  | .table path => inferInstanceAs (Decidable (path = budgetsPath))
   | .key path => inferInstanceAs (Decidable (path = languageRulesVersionPath ∨ path = ssaWorkTicksPath))
+
+/-- No reserved table is known to the version 0.1 schema, whether written as a table or a key. -/
+example : reservedTables.all (fun name => !decide (SchemaItemKnown (.table [name])) &&
+    !decide (SchemaItemKnown (.key [name]))) = true := by decide
 
 /-- The decoded language-rules pin: a TOML string whose contents are a canonical version. Every
 other value type and every other text has none. Whether the version is supported is the language
@@ -511,7 +546,8 @@ def schemaItemRule : Core.RuleId := ⟨``SchemaItemKnown, 2⟩
 def languageRulesVersionValueRule : Core.RuleId := ⟨``LanguageRulesVersionValueAccepted, 1⟩
 def ssaWorkTicksRule : Core.RuleId := ⟨``SSAWorkTicksAccepted, 1⟩
 
-/-- The first schema refusal of a recognized document. -/
+/-- The first refusal of a recognized document's content: the pin gate's value refusal, or the
+selected schema's. -/
 inductive SchemaError where
   | unknown (item : Item) (span : ByteSpan)
   /-- `language-rules-version` with a value that is not a string holding a canonical version. -/
@@ -526,35 +562,55 @@ structure Pin where
   span : ByteSpan
   deriving DecidableEq, Repr
 
-/-- What a slice 0 manifest determines, before the language selection and the compiler's
-defaults: its pin, if present, and its SSA work limit, if present. -/
+/-- The pin gate's reading of a recognized document: its root `language-rules-version` decoded to a
+version, none if the document has no such key, or the value refusal of a pin that is not a string
+holding a canonical version. It reads no other key or table. The recognizer has refused a second
+definition, and an inline table's entries are never at the root, so the root key is unique. -/
+def pin? (doc : Document) : Except SchemaError (Option Pin) :=
+  match doc.entries.find? (·.path == languageRulesVersionPath) with
+  | none => .ok none
+  | some entry =>
+    match languageRulesVersion? entry.value with
+    | some version => .ok (some ⟨version, entry.span⟩)
+    | none => .error (.languageRulesVersion entry.value entry.span)
+
+/-- What a manifest determines, before the compiler's defaults: its pin (none in single-file mode)
+and its SSA work limit, if present. -/
 structure Settings where
   pin : Option Pin
   ssaWorkTicks : Option Nat
   deriving DecidableEq, Repr
 
-/-- The language selection of a manifest with these settings (`LanguagePinAccepted`). -/
-def Settings.selection (settings : Settings) : LanguageSelection :=
-  .project (settings.pin.map Pin.version)
+/-- A version's whole manifest schema: given the document's accepted pin, the settings the document
+determines, or the first refusal. -/
+abbrev Schema := Pin → Document → Except SchemaError Settings
 
-/-- Decode a recognized document against the slice 0 schema: table headers in order, then
-assignments in order. The recognizer has already refused duplicate definitions. -/
-def decode (doc : Document) : Except SchemaError Settings := do
+/-- The schema of language-rules version 0.1, after the pin gate: table headers in order, then
+assignments in order. An assignment of an inline table is the table at its path, and the table's
+own assignments follow it as entries under that path; a known key's value is decoded before its
+form is considered, so an inline table assigned to `budgets.ssa-work-ticks` is a wrong value. -/
+def schemaV0_1 : Schema := fun pin doc => do
   for (path, span) in doc.tables do
     unless decide (SchemaItemKnown (.table path)) do throw (.unknown (.table path) span)
-  let mut pin := none
   let mut ticks := none
   for entry in doc.entries do
-    unless decide (SchemaItemKnown (.key entry.path)) do throw (.unknown (.key entry.path) entry.key)
-    if entry.path = languageRulesVersionPath then
-      match languageRulesVersion? entry.value with
-      | some version => pin := some ⟨version, entry.span⟩
-      | none => throw (.languageRulesVersion entry.value entry.span)
-    else
+    if entry.path = languageRulesVersionPath then continue
+    else if entry.path = ssaWorkTicksPath then
       match ssaWorkTicks? entry.value with
       | some n => ticks := some n
       | none => throw (.ssaWorkTicks entry.value entry.span)
-  return ⟨pin, ticks⟩
+    else
+      let item := if entry.value = .inlineTable then Item.table entry.path else .key entry.path
+      unless decide (SchemaItemKnown item) do throw (.unknown item entry.key)
+  return ⟨some pin, ticks⟩
+
+/-- The manifest schema of each language-rules version the compiler declares. A version selects
+its whole schema and defaults. -/
+def schemaOf? (version : LanguageRulesVersion) : Option Schema :=
+  if version = ⟨0, 1⟩ then some schemaV0_1 else none
+
+/-- The supported version has its schema. -/
+theorem schemaOf?_supported : schemaOf? supportedLanguage = some schemaV0_1 := rfl
 
 end ConcreteSpec.Project.Manifest
 
@@ -579,7 +635,6 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Remainder.weaken.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.SchemaItemKnown.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Settings.pin.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Settings.selection.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Settings.ssaWorkTicks.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.SizeAccepted.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.SyntaxAccepted.eq_1
@@ -587,7 +642,10 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Token.span.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.bareKeyChar.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.consumeMark.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.decode.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.pin?.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.schemaOf?.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.schemaV0_1.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Entry.under.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.document.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.dottedPrefixes.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.escape._sparseCasesOn_1.else_eq

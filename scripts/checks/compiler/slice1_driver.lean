@@ -284,10 +284,14 @@ open ConcreteSpec.Core.Exec in
         | some d => r.identity == Project.ManifestIdentity.present d.bytes
         | none => false)
   | .error _ => expect "a pinned manifest resolves" false
-  IO.FS.writeFile path "[policy]\n[assumptions]\n"
+  IO.FS.writeFile path "language-rules-version = \"0.1\"\n[policy]\n[assumptions]\n"
   match ← Project.checkInvocation path with
   | .error (.schema (.unknown (.table ["policy"]) _)) => pure ()
   | _ => expect "the policy table is unknown in slice 0" false
+  IO.FS.writeFile path "[policy]\n[assumptions]\n"
+  match ← Project.checkInvocation path with
+  | .error (.languagePin .missing _) => pure ()
+  | _ => expect "an unpinned manifest is refused for its pin before its tables" false
   IO.FS.writeFile path "[policy\n"
   match ← Project.checkInvocation path with
   | .error (.invalid (.malformed _)) => pure ()
@@ -321,6 +325,16 @@ open ConcreteSpec.Core.Exec in
   expect "accepts a dotted key at the root" (ticks (pin ++ "budgets.ssa-work-ticks = 7\n") == some 7)
   expect "accepts the pin after the table's keys"
     (ticks ("budgets.ssa-work-ticks = 7\n" ++ pin) == some 7)
+  -- The header, dotted-key and inline-table forms of `budgets` are the same table.
+  for text in [key ++ "7\n", pin ++ "budgets.ssa-work-ticks = 7\n",
+      pin ++ "budgets = { ssa-work-ticks = 7 }\n", "budgets = {ssa-work-ticks=7}\n" ++ pin] do
+    expect s!"{repr text} selects the limit 7" (ticks text == some 7)
+  -- An inline table is closed: no header or dotted key may add to it.
+  for text in [pin ++ "budgets = {}\n[budgets]\n", pin ++ "budgets = {}\nbudgets.ssa-work-ticks = 7\n",
+      pin ++ "budgets = { ssa-work-ticks = 7, ssa-work-ticks = 8 }\n"] do
+    match refusal text with
+    | some (.invalid (.redefined ..)) | some (.invalid (.malformed _)) => pure ()
+    | _ => expect s!"{repr text} is refused by the bounded syntax" false
   -- A pin alone, an empty table and the explicit default select single-file mode's version and
   -- profile.
   let selected := fun (manifest : Option ByteArray) =>
@@ -332,7 +346,7 @@ open ConcreteSpec.Core.Exec in
   expect "single-file mode selects the supported version and the default limit"
     (standalone.map (·.1) == some ConcreteSpec.Project.supportedLanguage &&
       standalone.map (·.2.maxSSAWork) == some 64000000)
-  for text in [pin, pin ++ "[budgets]\n", key ++ "64000000\n"] do
+  for text in [pin, pin ++ "[budgets]\n", pin ++ "budgets = {}\n", key ++ "64000000\n"] do
     let chosen := selected (some text.toUTF8)
     expect s!"{repr text} selects the single-file version and profile"
       (chosen.isSome && chosen.map (·.1) == standalone.map (·.1) &&
@@ -344,8 +358,11 @@ open ConcreteSpec.Core.Exec in
     expect s!"the pin {quoted} selects the supported version"
       ((selected (some s!"language-rules-version = {quoted}\n".toUTF8)).map (·.1) ==
         some ConcreteSpec.Project.supportedLanguage)
-  -- A missing pin is cited at the document, after the schema, also beside an override.
-  for text in ["", "[budgets]\n", "[budgets]\nssa-work-ticks = 200000000\n"] do
+  -- A missing pin is cited at the document, before the schema, also beside an override and beside
+  -- tables and keys the schema refuses.
+  for text in ["", "[budgets]\n", "[budgets]\nssa-work-ticks = 200000000\n", "[policy]\n",
+      "[budgets]\nlanguage-rules-version = \"0.1\"\n", "x = { language-rules-version = \"0.1\" }\n",
+      "[budgets]\nssa-work-ticks = 0\n"] do
     match refusal text with
     | some e@(.languagePin .missing ⟨0, 0⟩) =>
       expect s!"{repr text} names the missing pin"
@@ -359,6 +376,19 @@ open ConcreteSpec.Core.Exec in
       (render e == "MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". \
         This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]")
   | _ => expect "an unsupported pin is refused at its value" false
+  -- The pin gate reads the pin before any table or key: a pin this compiler does not declare is
+  -- refused for its pin beside tables a later version could define and values this version refuses.
+  for rest in ["[policy]\nx = 1\n", "[tool.formatter]\nwidth = 2\n", "dependencies = {}\n",
+      "[budgets]\nssa-work-ticks = 0\nbir-frame-slots = 9\n"] do
+    match refusal ("language-rules-version = \"0.2\"\n" ++ rest) with
+    | some e@(.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 30⟩) =>
+      expect s!"0.2 with {repr rest} is refused for its pin"
+        ((render e).startsWith "MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\"")
+    | _ => expect s!"0.2 with {repr rest} is refused for its pin at its value" false
+  -- A malformed pin is a value refusal, also before the tables.
+  match refusal "language-rules-version = \"0.01\"\n[policy]\n" with
+  | some (.schema (.languageRulesVersion _ ⟨25, 31⟩)) => pure ()
+  | _ => expect "a malformed pin is refused before an unknown table" false
   match refusal ("language-rules-version = '''0.2'''\n") with
   | some (.languagePin (.unsupported ⟨0, 2⟩ _) ⟨25, 34⟩) => pure ()
   | _ => expect "an unsupported multi-line literal pin is cited at its whole value" false
@@ -455,19 +485,38 @@ open ConcreteSpec.Core.Exec in
   match refusal (pin ++ "ssa-work-ticks = 5\n") with
   | some (.schema (.unknown (.key ["ssa-work-ticks"]) _)) => pure ()
   | _ => expect "the key outside its table is refused" false
-  match refusal "[budgets]\nlanguage-rules-version = \"0.1\"\n" with
+  match refusal (pin ++ "[budgets]\nlanguage-rules-version = \"0.1\"\n") with
   | some (.schema (.unknown (.key ["budgets", "language-rules-version"]) _)) => pure ()
-  | _ => expect "the pin inside a table is refused" false
-  match refusal (pin ++ "budgets = { ssa-work-ticks = 5 }\n") with
+  | _ => expect "a second pin inside a table is unknown" false
+  match refusal (pin ++ "budgets = 5\n") with
   | some (.schema (.unknown (.key ["budgets"]) _)) => pure ()
-  | _ => expect "an inline budgets table is refused" false
-  for table in ["policy", "assumptions", "package"] do
-    for text in [pin ++ s!"[{table}]\n", s!"[{table}]\n"] do
-      match refusal text with
-      | some e@(.schema (.unknown (.table [t]) _)) =>
-        expect s!"{repr text} names the unknown table"
-          (t == table && (render e).startsWith s!"MANIFEST-KEY: Concrete.toml has unknown table '[{table}]'")
-      | _ => expect s!"{repr text} is refused as an unknown table" false
+  | _ => expect "a value other than a table assigned to budgets is unknown" false
+  match refusal (pin ++ "budgets = { ssa-work-tick = 5 }\n") with
+  | some (.schema (.unknown (.key ["budgets", "ssa-work-tick"]) span)) =>
+    expect "a misspelled key in an inline table is cited at the key" (span.start == pin.utf8ByteSize + 12)
+  | _ => expect "a misspelled key in an inline table is refused" false
+  match refusal (pin ++ "budgets = { ssa-work-ticks = 0 }\n") with
+  | some (.schema (.ssaWorkTicks (.integer 0) span)) =>
+    expect "an inline value is cited at its value" (span == ⟨pin.utf8ByteSize + 29, pin.utf8ByteSize + 30⟩)
+  | _ => expect "an out-of-range inline value is refused" false
+  -- Every reserved table is refused as unknown in every TOML form until a version defines it.
+  expect "the reserved tables" (Manifest.reservedTables ==
+    ["policy", "assumptions", "package", "dependencies", "workspace", "tool"])
+  for table in Manifest.reservedTables do
+    match refusal (pin ++ s!"[{table}]\n") with
+    | some e@(.schema (.unknown (.table [t]) _)) =>
+      expect s!"[{table}] names the unknown table"
+        (t == table && (render e).startsWith s!"MANIFEST-KEY: Concrete.toml has unknown table '[{table}]'")
+    | _ => expect s!"[{table}] is refused as an unknown table" false
+    match refusal (pin ++ s!"{table} = \{}\n") with
+    | some (.schema (.unknown (.table [t]) _)) => expect s!"{table} = \{} names the table" (t == table)
+    | _ => expect s!"{table} as an inline table is refused as an unknown table" false
+    match refusal (pin ++ s!"{table}.x = 1\n") with
+    | some (.schema (.unknown (.key [t, "x"]) _)) => expect s!"{table}.x names the key" (t == table)
+    | _ => expect s!"{table}.x is refused as an unknown key" false
+    match refusal s!"[{table}]\n" with
+    | some (.languagePin .missing ⟨0, 0⟩) => pure ()
+    | _ => expect s!"an unpinned [{table}] is refused for its missing pin" false
   match refusal (pin ++ "schema-version = 1\n") with
   | some (.schema (.unknown (.key ["schema-version"]) _)) => pure ()
   | _ => expect "a global schema version key is unknown" false

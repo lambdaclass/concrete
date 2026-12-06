@@ -16,10 +16,12 @@ inductive ManifestRefusal where
   | size
   | encoding (span : Manifest.ByteSpan)
   | invalid (error : Manifest.Error)
-  /-- The recognized document fails the slice 0 schema (`Manifest.decode`). -/
+  /-- The recognized document's pin is not a canonical version string (`Manifest.pin?`), or the
+  document fails the selected version's schema (`Manifest.schemaOf?`). -/
   | schema (error : Manifest.SchemaError)
-  /-- The schema-valid manifest does not select the supported language-rules version: its pin is
-  missing, cited at the document (`⟨0, 0⟩`), or requests another version, cited at its value. -/
+  /-- The recognized manifest does not select the supported language-rules version, which the pin
+  gate checks before any other key or table: its pin is missing, cited at the document (`⟨0, 0⟩`),
+  or requests another version, cited at its value. -/
   | languagePin (refusal : PinRefusal) (span : Manifest.ByteSpan)
   deriving DecidableEq, Repr
 

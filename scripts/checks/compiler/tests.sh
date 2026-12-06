@@ -789,7 +789,8 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   printf 'fn main() -> u8 { return 42; }\n' >"$project_dir/answer.con"
   cli=(bash -c 'cd "$1" && shift && exec "$@"' _ "$project_dir" "$root/.lake/build/bin/concrete")
   pin='language-rules-version = "0.1"\n'
-  for manifest_case in policy package pin_missing pin_unsupported pin_value pin_type pin_duplicate \
+  for manifest_case in policy package pin_missing pin_unsupported pin_gate pin_gate_value pin_value \
+      pin_type pin_duplicate reserved_inline reserved_dotted \
       budget_value budget_string budget_key budget_table budget_duplicate \
       'integer:1__0' 'integer:_1' 'integer:1_' 'integer:01' 'integer:1x' tool \
       malformed comment quote_after_key quote_value triple_key array_eof array_depth array_comment \
@@ -797,7 +798,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     project_file="$project_dir/Concrete.toml"
     case "$manifest_case" in
       policy)
-        printf '[policy]\n[assumptions]\n' >"$project_file"
+        printf "$pin"'[policy]\n[assumptions]\n' >"$project_file"
         expected="Concrete.toml has unknown table '[policy]'" ;;
       package)
         printf "$pin"'[package]\n' >"$project_file"
@@ -808,6 +809,19 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       pin_unsupported)
         printf 'language-rules-version = "0.2"\n[budgets]\nssa-work-ticks = 200000000\n' >"$project_file"
         expected="Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\"." ;;
+      pin_gate)
+        # The pin gate reads the pin before any table: a future version's table is not reached.
+        printf 'language-rules-version = "0.2"\n[policy]\nx = 1\n' >"$project_file"
+        expected="Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\"." ;;
+      pin_gate_value)
+        printf 'language-rules-version = "0.01"\n[policy]\n' >"$project_file"
+        expected="Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example \"0.1\"" ;;
+      reserved_inline)
+        printf "$pin"'dependencies = {}\n' >"$project_file"
+        expected="Concrete.toml has unknown table '[dependencies]'" ;;
+      reserved_dotted)
+        printf "$pin"'workspace.members = []\n' >"$project_file"
+        expected="Concrete.toml has unknown key 'workspace.members'" ;;
       pin_value|pin_type)
         if [ "$manifest_case" = pin_value ]; then value='"0.01"'; else value=1; fi
         printf 'language-rules-version = %s\n' "$value" >"$project_file"
@@ -887,7 +901,11 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     case "$manifest_case" in
       # The pin line is 31 bytes; a value is cited from its first byte through its last, a string
       # with its delimiters.
-      policy) span=1..7; rule=SchemaItemKnown; revision=2 ;;
+      policy) span=32..38; rule=SchemaItemKnown; revision=2 ;;
+      reserved_inline) span=31..43; rule=SchemaItemKnown; revision=2 ;;
+      reserved_dotted) span=31..40; rule=SchemaItemKnown; revision=2 ;;
+      pin_gate) span=25..30; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
+      pin_gate_value) span=25..31; rule=LanguageRulesVersionValueAccepted ;;
       package) span=32..39; rule=SchemaItemKnown; revision=2 ;;
       tool) span=32..36; rule=SchemaItemKnown; revision=2 ;;
       pin_missing) span=0..0; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
@@ -918,9 +936,9 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       array_depth|depth:*) code=DEPTH ;;
       malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment|budget_duplicate|pin_duplicate|integer:*)
         code=SYNTAX ;;
-      pin_missing|pin_unsupported) code=PIN ;;
-      pin_value|pin_type|budget_value|budget_string) code=VALUE ;;
-      policy|package|tool|budget_key|budget_table) code=KEY ;;
+      pin_missing|pin_unsupported|pin_gate) code=PIN ;;
+      pin_value|pin_type|pin_gate_value|budget_value|budget_string) code=VALUE ;;
+      policy|package|tool|budget_key|budget_table|reserved_inline|reserved_dotted) code=KEY ;;
       *) code=${manifest_case^^} ;;
     esac
     rc=0
@@ -959,9 +977,9 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   # on each backend with the same over-default program: a tight override trips Profile.maxSSAWork
   # (status 2, the attempted tick and the configured limit); a sufficient one above the default,
   # written with TOML digit separators (200_000_000), publishes a runnable executable that returns
-  # 40 and reports version 0.1; and the missing-pin,
-  # unsupported-pin, malformed-pin and unknown-table manifests refuse with status 1 before compilation,
-  # leaving that published output unchanged.
+  # 40 and reports version 0.1; and the missing-pin, unsupported-pin (also beside a table only a
+  # later version could define), malformed-pin and unknown-table manifests refuse with status 1
+  # before compilation, leaving that published output unchanged.
   pinned_dir="$work/project-pinned"
   mkdir -p "$pinned_dir"
   write_ssa_budget_program "$pinned_dir/budget.con"
@@ -971,20 +989,24 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     display=LLVM
     [ "$backend" = lcb ] && display=LCB
     out="override-$backend"
-    printf "$pin"'[budgets]\nssa-work-ticks = 1000\n' >"$pinned_dir/Concrete.toml"
-    rc=0
-    bounded "$native_secs" "${pinned_cli[@]}" build budget.con -o "$out/" --backend "$backend" \
-      >"$pinned_dir/stdout" 2>"$pinned_dir/stderr" || rc=$?
-    printf 'BACKEND-LIMIT: incomplete (%s backend: SSA checking: attempted tick 1,001 exceeds `budgets.ssa-work-ticks` = 1,000 in `Concrete.toml`)\n' \
-      "$display" >"$pinned_dir/expected-stderr"
-    if [ "$rc" = 2 ] && [ ! -e "$pinned_dir/$out" ] && [ ! -s "$pinned_dir/stdout" ] &&
-        cmp -s "$pinned_dir/expected-stderr" "$pinned_dir/stderr"; then
-      echo "ok   CLI SSA work override [$backend]: a tight budgets.ssa-work-ticks refuses with status 2"
-    else
-      echo "FAIL CLI SSA work override [$backend]: expected status 2 at 1,000 ticks, got $rc"
-      cat "$pinned_dir/stderr"
-      fail=1
-    fi
+    # The header, dotted-key and inline-table forms of the budgets table set the same limit.
+    for form in '[budgets]\nssa-work-ticks = 1000\n' 'budgets.ssa-work-ticks = 1000\n' \
+        'budgets = { ssa-work-ticks = 1_000 }\n'; do
+      printf "$pin$form" >"$pinned_dir/Concrete.toml"
+      rc=0
+      bounded "$native_secs" "${pinned_cli[@]}" build budget.con -o "$out/" --backend "$backend" \
+        >"$pinned_dir/stdout" 2>"$pinned_dir/stderr" || rc=$?
+      printf 'BACKEND-LIMIT: incomplete (%s backend: SSA checking: attempted tick 1,001 exceeds `budgets.ssa-work-ticks` = 1,000 in `Concrete.toml`)\n' \
+        "$display" >"$pinned_dir/expected-stderr"
+      if [ "$rc" = 2 ] && [ ! -e "$pinned_dir/$out" ] && [ ! -s "$pinned_dir/stdout" ] &&
+          cmp -s "$pinned_dir/expected-stderr" "$pinned_dir/stderr"; then
+        echo "ok   CLI SSA work override [$backend]: a tight budgets.ssa-work-ticks ($form) refuses with status 2"
+      else
+        echo "FAIL CLI SSA work override [$backend]: expected status 2 at 1,000 ticks ($form), got $rc"
+        cat "$pinned_dir/stderr"
+        fail=1
+      fi
+    done
     printf "$pin"'[budgets]\nssa-work-ticks = 200_000_000\n' >"$pinned_dir/Concrete.toml"
     rc=0
     bounded "$native_secs" "${pinned_cli[@]}" build budget.con -o "$out/" --backend "$backend" \
@@ -1006,13 +1028,16 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     fi
     if [ "$rc" = 0 ]; then
       (cd "$pinned_dir/$out" && find . -type f -print0 | sort -z | xargs -0 sha256sum) >"$pinned_dir/published"
-      for refused in missing unsupported malformed unknown; do
+      for refused in missing unsupported future malformed unknown; do
         case "$refused" in
           missing)
             printf '[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
             expected="MANIFEST-PIN: Concrete.toml is missing required key 'language-rules-version' (supported value \"0.1\") [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 0..0]" ;;
           unsupported)
             printf 'language-rules-version = "0.2"\n[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
+            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]" ;;
+          future)
+            printf 'language-rules-version = "0.2"\n[policy]\n' >"$pinned_dir/Concrete.toml"
             expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]" ;;
           malformed)
             printf 'language-rules-version = "0.1.0"\n[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"

@@ -2158,30 +2158,26 @@ open Driver.Project (ManifestIdentity) in
 private def recorded (manifest : Option ByteArray) : ManifestIdentity :=
   (ManifestIdentity.of? manifest).getD .absent
 
-/-- A manifest whose bytes decode with the supported pin and the SSA work limit `ticks`, and whose
+/-- A manifest whose bytes decode to the supported version and the SSA work limit `ticks`, and whose
 digest SHA-256 computes, binds its identity, the supported version and the effective limit, through
 the resolver (`Driver.Project.resolve_ok`). Controls evaluate the decoding (`cbv`) and the digest
 (`decide +kernel`) apart. -/
 private theorem projectMatches_of {bytes : ByteArray} {ticks : Option Nat}
-    (decodes : (Driver.Project.settings bytes).toOption.map
-      (fun d => (d.pin.map (·.version), d.ssaWorkTicks)) = some (some ConcreteSpec.Project.supportedLanguage, ticks))
+    (decodes : (Driver.Project.decodeManifest bytes).toOption.map
+      (fun d => (d.1, d.2.ssaWorkTicks)) = some (ConcreteSpec.Project.supportedLanguage, ticks))
     (hashed : (Driver.Project.ManifestIdentity.of? (some bytes)).isSome = true) :
     ProjectMatches (some bytes) (recorded (some bytes)) ConcreteSpec.Project.supportedLanguage
       (ticks.getD Driver.productionSSAWork) := by
-  cases decoded : Driver.Project.settings bytes with
+  cases decoded : Driver.Project.decodeManifest bytes with
   | error _ => simp [decoded, Except.toOption] at decodes
   | ok d =>
+    obtain ⟨version, settings⟩ := d
     simp only [decoded, Except.toOption, Option.map_some, Option.some.injEq, Prod.mk.injEq] at decodes
-    obtain ⟨pin, rfl⟩ := decodes
+    obtain ⟨rfl, ticksEq⟩ := decodes
     obtain ⟨identity, hash⟩ := Option.isSome_iff_exists.mp hashed
-    have selects : ConcreteSpec.Project.selectLanguage ConcreteSpec.Project.supportedLanguage d.selection =
-        .ok ConcreteSpec.Project.supportedLanguage := by
-      unfold ConcreteSpec.Project.Manifest.Settings.selection
-      rw [pin]
-      exact (ConcreteSpec.Project.selectLanguage_correct _ _).mpr (by decide)
     unfold ProjectMatches manifestSelection recorded
-    rw [Driver.Project.resolve_ok decoded selects hash, hash]
-    rfl
+    rw [Driver.Project.resolve_ok decoded hash, hash]
+    simp [Except.toOption, Driver.ssaWorkOf, ticksEq]
 
 /-- A pinned root manifest whose remaining text is `rest`. -/
 private def pinned (rest : String) : Option ByteArray :=
@@ -2195,8 +2191,21 @@ private theorem raisedManifest_project :
       (Driver.productionSSAWork + 1) :=
   projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (by cbv) (by decide +kernel)
 
-/-! A pin alone, an omitted key, an empty `[budgets]` table and the explicit default in each TOML
-integer form (decimal, with underscores, hexadecimal) give single-file mode's version and limit
+/-- The raised limit written through a dotted key and as an inline table: TOML 1.0.0 defines the
+same table, so both select the raised limit, as the header form does, and differ from it only in
+the manifest identity. -/
+example : ProjectMatches (pinned "budgets.ssa-work-ticks = 64000001\n")
+    (recorded (pinned "budgets.ssa-work-ticks = 64000001\n")) ConcreteSpec.Project.supportedLanguage
+    (Driver.productionSSAWork + 1) :=
+  projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (by cbv) (by decide +kernel)
+example : ProjectMatches (pinned "budgets = {ssa-work-ticks=64000001}\n")
+    (recorded (pinned "budgets = {ssa-work-ticks=64000001}\n")) ConcreteSpec.Project.supportedLanguage
+    (Driver.productionSSAWork + 1) :=
+  projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (by cbv) (by decide +kernel)
+
+/-! A pin alone, an omitted key, an empty `[budgets]` table, written as a header or as an inline table,
+and the explicit default in each TOML integer form (decimal, with underscores, hexadecimal) give
+single-file mode's version and limit
 (`projectMatches_standalone`), so they select identical profiles; every TOML string form of the pin
 decodes to the same version. They differ from single-file mode only in the manifest identity they
 bind. The resolver refuses an empty manifest (no pin), a malformed or wrongly typed pin, an unknown
@@ -2217,6 +2226,9 @@ example : ProjectMatches (pinned "budgets.ssa-work-ticks = 64_000_000\n")
 example : ProjectMatches (pinned "budgets.ssa-work-ticks = 0x3D09000\n")
     (recorded (pinned "budgets.ssa-work-ticks = 0x3D09000\n")) ConcreteSpec.Project.supportedLanguage
     Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (by cbv) (by decide +kernel)
+example : ProjectMatches (pinned "budgets = {}\n") (recorded (pinned "budgets = {}\n"))
+    ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork :=
+  projectMatches_of (ticks := none) (by cbv) (by decide +kernel)
 example : ProjectMatches (some "language-rules-version = '0.1'\n".toUTF8)
     (recorded (some "language-rules-version = '0.1'\n".toUTF8)) ConcreteSpec.Project.supportedLanguage
     Driver.productionSSAWork := projectMatches_of (ticks := none) (by cbv) (by decide +kernel)
@@ -2225,6 +2237,9 @@ example : manifestSelection (some "language-rules-version = \"0.01\"\n".toUTF8) 
 example : manifestSelection (some "language-rules-version = 1\n".toUTF8) = none := by cbv
 example : manifestSelection (pinned "[policy]\n") = none := by cbv
 example : manifestSelection (pinned "[tool]\n") = none := by cbv
+example : manifestSelection (pinned "dependencies = {}\n") = none := by cbv
+example : manifestSelection (pinned "workspace.members = []\n") = none := by cbv
+example : manifestSelection (pinned "budgets = { ssa-work-ticks = 0 }\n") = none := by cbv
 example : manifestSelection (pinned "budgets.ssa-work-ticks = 1__0\n") = none := by cbv
 example : manifestSelection (pinned "budgets.ssa-work-ticks = 01\n") = none := by cbv
 
@@ -2237,6 +2252,11 @@ private def unsupportedRaised : Option ByteArray :=
 
 private theorem unpinnedRaised_refused : manifestSelection unpinnedRaised = none := by cbv
 private theorem unsupportedRaised_refused : manifestSelection unsupportedRaised = none := by cbv
+
+/-- A manifest pinning 0.2 with a table only a later version could define is refused, by the pin
+gate, before its tables are read. -/
+example : manifestSelection (some "language-rules-version = \"0.2\"\n[policy]\nx = 1\n".toUTF8) = none := by
+  cbv
 
 /-- The native and LLVM production profiles at the raised limit. -/
 private abbrev nativeRaised : Profile := { nativeProduction with maxSSAWork := Driver.productionSSAWork + 1 }
@@ -2439,8 +2459,11 @@ the certified sparse engine (`Driver.KernelEval.source_refusal_of_sparse`). -/
 
 /-- A program the registered source phase refuses. -/
 private def unknownLocalInput : Stages.Input :=
-  (Stages.Input.load "tests/slice0/unknown.con" "fn main() -> u8 {\nreturn x;\n}\n".toUTF8).toOption.get
-    (by rfl)
+  (Stages.Input.load "tests/slice0/unknown.con"
+    r#"fn main() -> u8 {
+return x;
+}
+"#.toUTF8).toOption.get (by rfl)
 
 /-- The registered source phase refuses it. -/
 private theorem unknownLocalRefused :
@@ -2486,6 +2509,112 @@ example : ∃ refusal,
     change (manifestSelection unsupportedRaised).map (fun s => (s.1, s.2.1)) = _ at bound
     rw [unsupportedRaised_refused] at bound
     cases bound
+
+/-- A shared-stage refusal certificate binds only the identity and version its project resolves to. -/
+private theorem sharedProjectMatches_ne {manifest : Option ByteArray}
+    {identity recordedIdentity : Driver.Project.ManifestIdentity}
+    {version recordedVersion : ConcreteSpec.Project.LanguageRulesVersion} {limit : Nat}
+    (resolved : ProjectMatches manifest identity version limit)
+    (differs : (identity, version) ≠ (recordedIdentity, recordedVersion)) :
+    ¬ RefusalStage.ProjectMatches manifest recordedIdentity recordedVersion .shared := by
+  intro h
+  change (manifestSelection manifest).map (fun s => (s.1, s.2.1)) = _ at h
+  rw [resolved] at h
+  exact differs (Option.some.inj h)
+
+/-! The remaining replay controls of the manifest identity, on every path that records it: the LLVM
+pre-link check, the LCB receipt, target-stage refusal and shared source-phase refusal. A certificate
+recording a tampered digest in place of the pin-only manifest's is refused against that manifest;
+a certificate recording the pin-only manifest is refused in single-file mode and the reverse; and
+the shared source-phase refusal certificate is refused once its recorded version alone changes.
+Each control changes only the recorded identity or version, so only `ProjectMatches` refutes it. -/
+
+/-- Thirty-two zero bytes recorded in place of the pin-only manifest's digest. -/
+private def tamperedDigest : Driver.Project.ManifestIdentity :=
+  .present (ByteArray.mk (Array.replicate 32 0))
+
+private theorem pinnedOnly_ne_tampered : recorded pinnedOnly ≠ tamperedDigest := by decide +kernel
+
+/-- **Tampered digest (LLVM).** -/
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} :
+    ¬ RegistryLLVMPreLinkChecks testCodec testContext answerInput pinnedOnly
+      (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild
+        tamperedDigest)
+      c.bir c.output registeredLLVMBuild :=
+  fun h => pinnedOnly_project.ne (fun same => pinnedOnly_ne_tampered (congrArg (·.1) same))
+    h.2.2.2.2.2.2.2.2
+
+/-- **Tampered digest (target-stage refusal).** -/
+example : ¬ RegistryRefusalChecks testCodec testContext answerInput pinnedOnly
+    (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal tamperedDigest) :=
+  fun h => pinnedOnly_project.ne (fun same => pinnedOnly_ne_tampered (congrArg (·.1) same))
+    h.2.2.2.2.2
+
+/-- **Tampered digest, project and single-file swaps and recorded version (shared source-phase
+refusal).** For every refusal: a certificate recording the tampered digest is refused against the
+pin-only manifest; one recording the pin-only manifest is refused in single-file mode; one
+recording the absent manifest is refused against the pin-only manifest; and one recording version
+0.2 is refused in single-file mode. -/
+example (refusal : Refusal) :
+    ¬ RegistryRefusalChecks testCodec testContext unknownLocalInput pinnedOnly
+      (refusalCertificate unknownLocalInput .shared refusal tamperedDigest) ∧
+    ¬ RegistryRefusalChecks testCodec testContext unknownLocalInput none
+      (refusalCertificate unknownLocalInput .shared refusal (recorded pinnedOnly)) ∧
+    ¬ RegistryRefusalChecks testCodec testContext unknownLocalInput pinnedOnly
+      (refusalCertificate unknownLocalInput .shared refusal) ∧
+    ¬ RegistryRefusalChecks testCodec testContext unknownLocalInput none
+      { refusalCertificate unknownLocalInput .shared refusal with
+        identity := { (refusalCertificate unknownLocalInput .shared refusal).identity
+          with languageRules := ⟨0, 2⟩ } } :=
+  ⟨fun h => sharedProjectMatches_ne pinnedOnly_project
+      (fun same => pinnedOnly_ne_tampered (congrArg (·.1) same)) h.2.2.2.2.2,
+   fun h => sharedProjectMatches_ne projectMatches_standalone
+      (fun same => pinnedOnly_ne_absent (congrArg (·.1) same).symm) h.2.2.2.2.2,
+   fun h => sharedProjectMatches_ne pinnedOnly_project
+      (fun same => pinnedOnly_ne_absent (congrArg (·.1) same)) h.2.2.2.2.2,
+   fun h => sharedProjectMatches_ne projectMatches_standalone (recordedIdentity := .absent)
+      (recordedVersion := ⟨0, 2⟩) (by decide) h.2.2.2.2.2⟩
+
+/-- **Project and single-file swaps (target-stage refusal).** The zero-slot refusal certificate
+recording the pin-only manifest is refused in single-file mode, and the one recording the absent
+manifest is refused against the pin-only manifest. -/
+example : ¬ RegistryRefusalChecks testCodec testContext answerInput none
+      (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal (recorded pinnedOnly)) ∧
+    ¬ RegistryRefusalChecks testCodec testContext answerInput pinnedOnly
+      (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal) :=
+  ⟨fun h => projectMatches_standalone.ne
+      (fun same => pinnedOnly_ne_absent (congrArg (·.1) same).symm) h.2.2.2.2.2,
+   fun h => pinnedOnly_project.ne (fun same => pinnedOnly_ne_absent (congrArg (·.1) same))
+      h.2.2.2.2.2⟩
+
+/-- **Tampered digest, whitespace-only substitution and project-to-single-file swap (LCB
+receipt).** For every BIR carrier and output, the receipt of a registered answer run whose
+certificate records the tampered digest is refused against the pin-only manifest, one recording
+the pin-only manifest is refused against its whitespace-only variant and in single-file mode. -/
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
+    (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) :
+    ¬ RegistryReceiptChecks testCodec receiptContext testTools
+      (testNoteFormat answerImage) answerInput pinnedOnly
+      (withCertificate answerInput c.bir c.output assembly
+        fun cert => { cert with identity := { cert.identity with manifest := tamperedDigest } })
+      bir output (registeredBuild c.output assembly) answerImage ∧
+    ¬ RegistryReceiptChecks testCodec receiptContext testTools
+      (testNoteFormat answerImage) answerInput spacedOnly
+      (withCertificate answerInput c.bir c.output assembly
+        fun cert => { cert with identity := { cert.identity with manifest := recorded pinnedOnly } })
+      bir output (registeredBuild c.output assembly) answerImage ∧
+    ¬ RegistryReceiptChecks testCodec receiptContext testTools
+      (testNoteFormat answerImage) answerInput none
+      (withCertificate answerInput c.bir c.output assembly
+        fun cert => { cert with identity := { cert.identity with manifest := recorded pinnedOnly } })
+      bir output (registeredBuild c.output assembly) answerImage :=
+  ⟨fun h => pinnedOnly_project.ne (fun same => pinnedOnly_ne_tampered (congrArg (·.1) same))
+      h.2.2.2.2.2.2,
+   fun h => spacedOnly_project.ne (fun same => pinnedOnly_ne_spaced (congrArg (·.1) same).symm)
+      h.2.2.2.2.2.2,
+   fun h => projectMatches_standalone.ne
+      (fun same => pinnedOnly_ne_absent (congrArg (·.1) same).symm) h.2.2.2.2.2.2⟩
 
 /-- **Recorded limit only (LCB receipt).** A receipt of a registered answer run whose certificate
 records only a raised SSA work limit is refused against single-file mode, for every BIR carrier
