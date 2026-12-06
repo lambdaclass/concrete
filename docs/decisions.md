@@ -29,12 +29,12 @@ The plan that carries this out is step 7d in [R-0743](../ROADMAP.md#r-0743), sch
 <a id="decided-2026-12-06-before-slice1"></a>
 ## Decided 2026-12-06 — Gates before slice 1 compiler work
 
-Claude, Codex and agy agreed under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar).
-The coordinator's convergence record (`pre-slice1-plan.md`) records Claude's agreement.
-Codex's `decide-pre-slice1-r2/codex-final.txt` records the dispositions and the accepted
-“Revised plan”. Its DISAGREE verdict addresses the earlier proposal. Agy's
-`decide-pre-slice1-agy2/agy.out` accepts the revision as written. All three files are in the
-coordinator's `concrete-coord` directory.
+Under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar), Claude agrees as
+coordinator. Agy gave “VERDICT: AGREE” on 2026-12-06 after the revised plan addressed its
+earlier DISAGREE. Codex then gave “A: VERDICT: AGREE” on 2026-12-06. Codex's earlier
+DISAGREE noted that assent was still missing. The coordinator records are
+`pre-slice1-plan`, `decide-pre-slice1-r2` and
+`decide-pre-slice1-agy2`.
 
 B1 spec and grammar work may proceed under the [slice ordering rule](../ROADMAP.md#slice-ordering).
 Reseal design and control preparation may overlap 7d. Final validation and pinning follow the
@@ -43,8 +43,8 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
 **MUST before slice 1 compiler work**
 
 1. Finish 7c. Apply the [converged manifest frame](#converged-2026-12-06-pin-design) and bind its
-   identity through replay. Qualify the SSA work-tick override through the CLI on both backends,
-   reconcile ISS-0161, and correct the binding audit wording and meter scope.
+   identity through replay. Qualify the manifest's `[budgets]` `ssa-work-ticks` setting through
+   the CLI on both backends. Reconcile ISS-0161 and correct the binding audit wording and meter scope.
 2. Land 7d.1. Define a reusable registered instance with typed carriers, codec interfaces and
    exact claim propositions for each slice, backend, route and ordered edge. Derive chain checking,
    stage coverage and trust reporting from it. Check registry completeness independently and
@@ -53,9 +53,14 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
 3. Land 7d.2–7d.4. Use a typed Lean build plan and runner, then tool authorization and transactional
    publication, then a registered image claim and canonical codecs for authoritative exact-byte
    replay with a sound offline checker (ISS-0157 and ISS-0160). Reserve a versioned receipt slot
-   for R-0582 per-edge evidence. Compose both LLVM routes to the exact component and launcher
-   modules under `P_registered_print` (ISS-0156), including matched-prefix safety and the terminal
-   observation obligation. Prove the conditional registered LCB image link (ISS-0159) from the
+   for R-0582 per-edge evidence. ISS-0156 requires the LLVM module composition.
+   Compose both registered routes to the exact component and launcher bytes under
+   `P_registered_print`. Reuse `emit_sound_llvm_of_print` and prove the terminal-observation
+   fact from the BIR match supplied by `P_print`, or state any remaining requirement precisely.
+   The native continuation still needs module well-formedness, interpretation and
+   toolchain/image premises. Report the module and native endpoints distinctly in the generated
+   chain.
+   Prove the conditional registered LCB image link (ISS-0159) from the
    successful run's single-entry, no-additional-jobs and validated-body facts under the named
    native premises. Check the source-to-image bridge and give any residual premise an exact
    proposition and owner. Publish remaining native gaps and qualify the staged whole-path gate.
@@ -87,6 +92,11 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
    replay budget fixed in advance. Measure dependency-closure Lean lines and kernel time
    separately. Re-pin once dependent proofs and controls pass.
 
+<a id="step-7d-estimate"></a>
+The base 7d work is estimated at 2,000–4,000 Lean lines, 100–350 binding lines and
+500–1,200 gate lines. Allow roughly 4–8 additional engineering days for proof, codec
+and control work.
+
 **SHOULD alongside slice 1**
 
 - Run the registered production fixture inventory across applicable routes and backends. Cover
@@ -96,7 +106,8 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
 - Finish source observation consumer migration. Stage SSA admission metering with the Copy-only
   guard first, account for producer work, and qualify the order-preserving metered SCC change.
   Enable measured repository-wide import exactness after reseal (ISS-0135). Keep CI timing and
-  the 80% advisory. Commit `9ca7d4c59` already partitions the duplicate shard work.
+  the 80% advisory. The partition of duplicate shard work in commit `9ca7d4c59` is pending
+  the CLI cutover.
 - Advance B0b parity, adapter proof, sanitizer and fuzzer work and publish the first qualifying
   R-0749 results. Record the manifest frame in the roadmap and research record.
 
@@ -117,19 +128,44 @@ excludes exhaustion for the execution matched to a terminating LCB run. A runtim
 guarantee needs its own profile-indexed theorem, distinct from the compile-time SSA tick bound.
 
 <a id="converged-2026-12-06-pin-design"></a>
-### Converged manifest pin design
+## Decided 2026-12-06 — Manifest pin design for slices 0 and 1
 
-Claude, Codex and agy agreed under the same delegation. The coordinator records the agreement
-in [`decide-pin-key-converged.md`](file:///home/unbalancedparen/projects/concrete-coord/decide-pin-key-converged.md).
-One file-level `language-rules-version` selects the language rules, the entire manifest schema
-and its defaults. A bounded TOML 1.0.0 parse precedes version selection, which precedes
-schema decoding. Accept TOML table headers, dotted keys, inline tables and the full TOML integer
-grammar. The SSA tick budget ranges from 1 through 2^63−1 and defaults to 64,000,000. Use kebab-case
-keys without aliases and refuse unknown keys, including reserved tables until admitted by the
-selected schema. Build and replay, including refusals, share manifest resolution and bind the
-selected version and a typed identity: a manifest-absent marker or the domain-separated SHA-256
-digest of the exact manifest bytes. Check that an unsupported pin with an unknown table yields
-`MANIFEST-PIN`, while a supported pin with a reserved table yields `MANIFEST-KEY`.
+Under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar), Claude agrees as
+coordinator. Agy gave “VERDICT: AGREE” on 2026-12-06 after the revised design addressed its
+earlier DISAGREE. Codex then gave “B: VERDICT: AGREE” on 2026-12-06. Codex's earlier
+DISAGREE noted that assent was still missing. The coordinator records are
+`decide-pin-key-converged`, `decide-pin-key-r2` and `decide-pin-key-agy2`.
+
+1. Discover only the project root’s `Concrete.toml`. There is no parent merging, environment
+   override, or CLI override of manifest meaning. An absent file selects standalone mode with
+   rules `0.1` and the default budget.
+2. Require `language-rules-version = "0.1"` in every present manifest. Its decoded string has
+   two canonical unsigned ASCII decimal components separated by a dot. Match it exactly against
+   the compiler’s declared supported set, currently only `0.1`. Each supported version selects
+   its own complete schema and defaults, with no second file-level version or per-table
+   versions.
+3. Parse bounded TOML 1.0.0 before gating the root pin. Report a missing pin as `MANIFEST-PIN`
+   at the document, an unsupported pin as `MANIFEST-PIN` at the value span, and a wrong type or
+   noncanonical pin as `MANIFEST-VALUE` at the value span. Only an accepted pin reaches
+   version-indexed schema decoding. Unknown keys and tables produce `MANIFEST-KEY`.
+4. In Slice 0, allow only the root pin and the optional `budgets` table with optional
+   `ssa-work-ticks`. Accept `[budgets]`, `budgets.ssa-work-ticks = …`, and `budgets = {
+   ssa-work-ticks = … }` under TOML’s normal rules. Validate integer syntax once: signed or
+   unsigned decimal, unsigned `0x`/`0o`/`0b` forms, underscores between digits, and no leading
+   zeros in multi-digit decimal forms. Require a budget from `1` through `9223372036854775807`,
+   defaulting to `64000000`. Use kebab-case keys without aliases and document their Lean
+   mappings. Refuse `[policy]`, `[assumptions]`, `[package]`, `[dependencies]`, `[workspace]`,
+   and `[tool]` until their schemas are defined. [TOML 1.0.0](https://toml.io/en/v1.0.0)
+5. Record the typed language version and an explicit absent-or-present manifest identity in the
+   versioned `BuildIdentity`. The present case holds the domain-separated SHA-256 of the exact
+   manifest bytes. Build and replay use the same `Project.resolve` before any source or target
+   result. Both backend success paths and both refusal stages check the manifest identity and
+   version. Every path with a recorded target profile also checks its effective SSA work limit.
+6. Require controls for an unsupported pin combined with a future table, equivalent table and
+   integer forms, and malformed integers. Replay controls must reject whitespace-only
+   substitutions, standalone/project swaps in both directions, tampered digest or language
+   version, tampered SSA limits where recorded, and missing or unsupported pins, including on
+   shared source refusal replay.
 
 <a id="planned-2026-12-06-packages"></a>
 ## Planned 2026-12-06 — Manifest frame now, dependency identity before slice 8, package manager in Phase G
@@ -143,7 +179,7 @@ roadmap. The [survey note](project/PACKAGE_MANIFEST_RESEARCH.md) records the pre
 - Before slice 8, [R-0752](../ROADMAP.md#r-0752) brings the dependency identity design for
   decision. Its brief covers content-addressed fetching, a lockfile with mandatory hashes,
   prohibition of build and install scripts, and a provenance plan.
-- In Phase G, [R-0753](../ROADMAP.md#r-0753) delivers the package manager, including registry,
+- In Phase G, [R-0383](../ROADMAP.md#r-0383) delivers the package manager, including registry,
   publishing and provenance, resolution and workspaces, following the R-0752 decision.
 
 <a id="decided-2026-12-06-runtime-performance"></a>
@@ -2283,16 +2319,19 @@ the philosophy and AGENTS.md cite these entries and restate none of them.
   [predictable policy](#decided-project-predictable-policy), and its declared assumptions (target,
   heap, stack, foreign functions and the trusted surface) are written in the project's
   `Concrete.toml`. There is no separate policy or assumptions file.
-  - *Typed data.* The one file-level `language-rules-version` selects the entire schema,
-    including the policy and assumption tables. Unknown sections, keys and versions are
-    refused under the [converged pin design](#converged-2026-12-06-pin-design).
+  - *Typed, versioned data.* Policy and assumption sections are typed and versioned; an unknown
+    section, key or version is refused, never ignored.
   - *Only tightening.* A module may tighten a project policy, never relax it.
   - *Dependencies.* A dependency's `Concrete.toml` never relaxes the consumer's policy: dependencies
     are checked against the consumer's policy, transitively and fail-closed.
   - *Assumptions.* Assumptions are declared only where the facts cannot derive them. The facts query
     reports each one with the facts that rely on it, and any change to the declared set is reported
     as an assumption diff that fails CI until it is recorded with the change (R-0589).
-  - *Tables* (owner, 2026-11-06: "ok do everything", after Claude, Codex, agy and Kimi chose unanimously). The typed tables are `[policy]` and `[assumptions]`. Slices 7 and 19 extend them under the [file-level version rule](#converged-2026-12-06-pin-design).
+  - *Tables* (owner, 2026-11-06: "ok do everything", after Claude, Codex, agy and Kimi chose unanimously). The sections are the typed, versioned `[policy]` and `[assumptions]` tables;
+    an unknown key or version is refused. Slices 7 and 19 extend them.
+  - 2026-12-06. The [delegated pin design](#converged-2026-12-06-pin-design) governs the
+    manifest frame for slices 0 and 1. Policy and assumption table schemas and versioning
+    beyond that scope remain owner questions.
 - <a id="decided-project-os-sandboxing"></a>**OS-level sandboxing is outside the compiler's scope**
   (owner, 2026-11-06: "shouldn't be even part of a compiler, that's something the user can decide"). OS-level sandboxing
   (seccomp/landlock, Capsicum, pledge/unveil) is outside the compiler's scope; users may apply it
@@ -2998,12 +3037,17 @@ ok but i said already all yes based on the best long term reviews of each agent 
   Provenance: recommendation L124574 / L124693; owner L124708, 2026-11-08T15:08:56.319Z.
   Current authority: [November 9 reopening](#decided-2026-11-09-older-proposals); bring the full proposal before deciding.
 
-  <a id="recovered-29-9"></a>**29-list item 9: Concrete.toml.**
+  <a id="recovered-29-9"></a>**29-list item 9: RECOVERED; recovered evidence superseded by the November 9 reopening (not current).**
 
-  The recovered proposal chose policies by name and gave trusted assumptions an explicit
-  setting. Its table versioning proposal was reopened on November 9. The
-  [converged pin design](#converged-2026-12-06-pin-design) selects the entire schema and its
-  defaults through one file-level `language-rules-version`.
+```text
+9. **`Concrete.toml`:** each table gets its own version, the policy is picked by name (for example `profile = "predictable"`), and trusted assumptions get an explicit setting. Version 1 fixes exactly what each named policy means.
+```
+
+  Final restatement:
+
+```text
+9. Each `Concrete.toml` table has its own version, the policy is chosen by name, and trusted assumptions get an explicit setting. (yes)
+```
 
   Owner reply:
 
@@ -3013,6 +3057,12 @@ ok but i said already all yes based on the best long term reviews of each agent 
 
   Provenance: recommendation L124574 / L124693; owner L124708, 2026-11-08T15:08:56.319Z.
   Current authority: [November 9 reopening](#decided-2026-11-09-older-proposals); bring the full proposal before deciding.
+
+  2026-12-06. The [delegated pin design](#converged-2026-12-06-pin-design) governs the
+  manifest frame for slices 0 and 1. The [November 9 reopening](#decided-2026-11-09-older-proposals)
+  covers the entire recovered item. The [November 22 policy decision](#decided-2026-11-22-explicit-policy-clauses)
+  governs policy clauses. Policy and assumption table schemas and versioning beyond slices 0
+  and 1 remain owner questions.
 
   <a id="recovered-29-10"></a>**29-list item 10: RECOVERED; recovered evidence superseded by the November 9 reopening (not current).**
 
