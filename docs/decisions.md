@@ -126,7 +126,7 @@ Under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar), Clau
 coordinator. Agy gave “VERDICT: AGREE” on 2026-12-06 after the revised plan addressed its
 earlier DISAGREE. Codex then gave “A: VERDICT: AGREE” on 2026-12-06. The assent records
 are `decide-pre-slice1-agy2` and `codex-assent`. Both cite the truncated `codex-final.txt`.
-Assent to the untruncated text: PENDING
+Assent to the untruncated text (coordinator record `assent-full`, 2026-12-06): agy “VERDICT: AGREE”; Codex “VERDICT: AGREE”; Claude agrees.
 
 Codex's earlier DISAGREE noted that assent was still missing. The coordinator record with the
 full revised plan and dispositions is `decide-pre-slice1-r2/codex-full.txt`.
