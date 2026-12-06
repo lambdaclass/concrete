@@ -361,6 +361,118 @@ theorem dropped_mutable_owner_refused {mir : MIR (sliceLoweringLanguage slice0) 
     fun accepted => absurd (checkOwnerMutability_iff.mpr accepted) (by subst hmir; decide +kernel)
   exact ⟨refused, fun lowers => refused lowers.2.2.2.2.1.1⟩
 
+/-! ### Several binders sharing one origin
+
+The registered lowering locates each binder's root at its own origin, so the fixture below
+mutates its output: the Core origin table locates both binding sites of `twoOwnerView` at the
+origin of site 0, and the renumbered lowering's instructions are relabeled the same way. At that
+origin, `v0` (mutable) is the first binder and `v1` the second; MIR root 10 is the first bound
+root and root 11 the second. The binder occurrence and the destination position relate `v0` to
+root 10 and `v1` to root 11. -/
+
+/-- Locate every occurrence of origin `moved` at origin `kept`. -/
+private def mergeOrigin (moved kept : Origin) (origin : Origin) : Origin :=
+  if origin = moved then kept else origin
+
+/-- The origin the admitted Core input of `twoOwnerView` records for `site`. -/
+private def twoOwnerOrigin (site : Nat) : Origin :=
+  (AList.lookup (mkCore twoOwnerView).machineProgram.origins ⟨site⟩).getD testOrigin
+
+private abbrev sharing : Origin → Origin := mergeOrigin (twoOwnerOrigin 1) (twoOwnerOrigin 0)
+
+/-- `mutableCore` with its origin table relabeled by `relabel`. -/
+private def relabelCore (relabel : Origin → Origin) (v : AdmissionView) (owner : ConcreteSpec.Var) :
+    CoreInput (sliceLanguage v.slice) :=
+  match withMutableOwner v owner with
+  | ⟨project, slice, .integrated ⟨ownership, decls, body, entry, origins⟩⟩ =>
+    ⟨project, slice, .integrated ⟨ownership, decls, body, entry,
+      List.map (fun (row : SiteId × Origin) => (row.1, relabel row.2)) origins⟩⟩
+  | core => core
+
+/-- `v0` and `v1` are bound at sites located at one origin; `v0` is mutable. -/
+private abbrev sharedCore := relabelCore sharing twoOwnerView ⟨0⟩
+
+/-- Relabel a trap terminator's origin. -/
+private def relabelTerm {Ty : Type} {lang : LoweringLanguage Ty} (relabel : Origin → Origin) :
+    Terminator (Sigma (Read Ty (Literal Ty))) (Read Ty (Literal Ty) lang.bool) →
+      Terminator (Sigma (Read Ty (Literal Ty))) (Read Ty (Literal Ty) lang.bool)
+  | .trap kind origin => .trap kind (relabel origin)
+  | other => other
+
+/-- Relabel every origin of a MIR program: instructions, control boundaries and traps. -/
+private def relabelMIR (relabel : Origin → Origin)
+    (m : MIR (sliceLoweringLanguage slice0) testProfile) : MIR (sliceLoweringLanguage slice0) testProfile :=
+  { m with
+    functions := List.map (fun (row : FnId × LocalTypes EarlyTy × MIRGraph (sliceLoweringLanguage slice0)) =>
+      (row.1, row.2.1, ⟨row.2.2.entry, row.2.2.blocks.map fun b =>
+        ⟨b.id, b.params, b.body.map (fun op => ⟨relabel op.origin, op.instruction⟩),
+          relabelTerm (lang := sliceLoweringLanguage slice0) relabel b.ending,
+          b.boundaryOrigins.map relabel⟩⟩)) m.functions }
+
+/-- The pre-positional reading: a binder bound at a site is retained by every root that an
+instruction at the site's origin binds. -/
+private def originOnlyMutable (core : CoreInput (sliceLanguage slice0)) (fn : FnId)
+    (graph : MIRGraph (sliceLoweringLanguage slice0)) (root : PlaceId) : Bool :=
+  match AList.lookup core.machineProgram.body.fns fn with
+  | none => false
+  | some function => (stmtBindingSites function.body).any fun (owner, site) =>
+    coreOwnerMutable core owner &&
+      match AList.lookup core.machineProgram.origins site with
+      | none => false
+      | some origin => (graph.rootsBoundAt origin).contains root
+
+/-- The owner statement under the pre-positional reading, at declared roots. -/
+private def OriginOnlyOwnerMutability (core : CoreInput (sliceLanguage slice0))
+    (mir : MIR (sliceLoweringLanguage slice0) testProfile) : Prop :=
+  ∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
+    ∀ root ty, (root, ty) ∈ locals →
+      ((AList.lookup mir.mutableLocals fn).getD []).contains root = originOnlyMutable core fn graph root
+
+private theorem originOnly_check {core : CoreInput (sliceLanguage slice0)}
+    {mir : MIR (sliceLoweringLanguage slice0) testProfile} (h : OriginOnlyOwnerMutability core mir) :
+    (mir.functions.all fun row => row.2.1.all fun slot =>
+      ((AList.lookup mir.mutableLocals row.1).getD []).contains slot.1 ==
+        originOnlyMutable core row.1 row.2.2 slot.1) = true := by
+  simp only [List.all_eq_true, beq_iff_eq]
+  intro row member slot inSlot
+  exact h row.1 row.2.1 row.2.2 member slot.1 slot.2 inSlot
+
+private abbrev sharedMIR (roots : List PlaceId) (m : MIR (sliceLoweringLanguage slice0) testProfile) :=
+  markMutable roots (relabelMIR sharing (Renumber.mir shift m))
+
+set_option maxRecDepth 8192 in
+/-- Positive control: with `v0` and `v1` at one origin, marking `v0`'s root 10 mutable meets the
+owner contract; the origin-only reading refused it, since root 11 also binds at that origin. -/
+theorem shared_origin_owner_accepted :
+    ∃ mir : MIR (sliceLoweringLanguage slice0) testProfile,
+      Concrete.Core.LowerMIR.lowerUnchecked (mkCore twoOwnerView) = .ok mir ∧
+      PreservesOwnerMutability sharedCore (sharedMIR [⟨10⟩] mir) ∧
+      ¬ OriginOnlyOwnerMutability sharedCore (sharedMIR [⟨10⟩] mir) := by
+  obtain ⟨mir, lowered⟩ : ∃ mir : MIR (sliceLoweringLanguage slice0) testProfile,
+      Concrete.Core.LowerMIR.lowerUnchecked (mkCore twoOwnerView) = .ok mir := ⟨_, rfl⟩
+  have concrete : Concrete.Core.LowerMIR.lowerUnchecked (profile := testProfile)
+      (mkCore twoOwnerView) = .ok mir := lowered
+  have hmir : mir = _ := Except.ok.inj (concrete.symm.trans rfl)
+  refine ⟨mir, lowered, checkOwnerMutability_iff.mp (by subst hmir; decide +kernel), ?_⟩
+  exact fun accepted => absurd (originOnly_check accepted) (by subst hmir; decide +kernel)
+
+set_option maxRecDepth 8192 in
+/-- Negative control: with `v0` and `v1` at one origin, marking the second bound root (11, `v1`'s)
+mutable instead of the first is refused. -/
+theorem shared_origin_swap_refused :
+    ∃ mir : MIR (sliceLoweringLanguage slice0) testProfile,
+      Concrete.Core.LowerMIR.lowerUnchecked (mkCore twoOwnerView) = .ok mir ∧
+      ¬ PreservesOwnerMutability sharedCore (sharedMIR [⟨11⟩] mir) ∧
+      ¬ LowersCore (language := sliceLanguage slice0) ⟨sharedCore, []⟩ (sharedMIR [⟨11⟩] mir) := by
+  obtain ⟨mir, lowered⟩ : ∃ mir : MIR (sliceLoweringLanguage slice0) testProfile,
+      Concrete.Core.LowerMIR.lowerUnchecked (mkCore twoOwnerView) = .ok mir := ⟨_, rfl⟩
+  have concrete : Concrete.Core.LowerMIR.lowerUnchecked (profile := testProfile)
+      (mkCore twoOwnerView) = .ok mir := lowered
+  have hmir : mir = _ := Except.ok.inj (concrete.symm.trans rfl)
+  have refused : ¬ PreservesOwnerMutability sharedCore (sharedMIR [⟨11⟩] mir) :=
+    fun accepted => absurd (checkOwnerMutability_iff.mpr accepted) (by subst hmir; decide +kernel)
+  exact ⟨mir, lowered, refused, fun lowers => refused lowers.2.2.2.2.1.1⟩
+
 set_option maxRecDepth 4096 in
 private theorem substitutedOriginsPreserved :
     PreservesOrigins (List.map Prod.snd retainedOwnerCore.machineProgram.origins) (retainedOwnerMIR true).origins := by

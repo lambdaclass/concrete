@@ -5,7 +5,7 @@ import ConcreteSpec.Proofs.Basics
 
 `PreservesOwnerMutability` reads the Core binders a MIR root retains from the binding sites
 (`retainedOwners`): parameters by position, and body binders through the origin of the Core
-site that binds them. `RetainsOwner` states the same correspondence as a relation, for the
+site that binds them, by binder occurrence and destination position at that origin. `RetainsOwner` states the same correspondence as a relation, for the
 Core-to-MIR lemmas of later slices, and `mem_retainedOwners` proves the two agree.
 
 `preservesOwnerMutability_of_immutable` is the form the slice 0 and slice 1 lowering uses: those
@@ -18,18 +18,16 @@ open ConcreteSpec.Core ConcreteSpec.StageInterface
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
 /-- Root `root` of MIR function `fn` retains Core binder `owner`: both are the `i`-th parameter
-of their function, or `owner` is bound at a Core site whose origin locates a MIR instruction of
-`fn` that binds `root`. -/
+of their function, or for some origin `owner` is the `k`-th binder the Core function binds at
+that origin and `root` the `k`-th root that MIR instructions of `fn` at that origin bind. -/
 def RetainsOwner (core : CoreInput language) (fn : FnId) (graph : MIRGraph lang)
     (owner : ConcreteSpec.Var) (root : PlaceId) : Prop :=
   ∃ function, AList.lookup core.machineProgram.body.fns fn = some function ∧
     ((owner, root) ∈ (function.params.map Prod.fst).zip
         ((((graph.blocks.toList.find? (·.id == graph.entry)).map (·.params)).getD []).map
           fun param => param.2.root) ∨
-      ∃ site origin, (owner, site) ∈ stmtBindingSites function.body ∧
-        AList.lookup core.machineProgram.origins site = some origin ∧
-        ∃ block ∈ graph.blocks.toList, ∃ op ∈ block.body,
-          op.origin = origin ∧ root ∈ op.instruction.boundRoots)
+      ∃ origin, (owner, root) ∈ (coreBindersAt core.machineProgram.origins function.body origin).zip
+        (graph.rootsBoundAt origin))
 
 /-- `retainedOwners` lists exactly the binders `RetainsOwner` relates to the root. -/
 theorem mem_retainedOwners {core : CoreInput language} {fn : FnId} {graph : MIRGraph lang}
@@ -51,26 +49,39 @@ theorem mem_retainedOwners {core : CoreInput language} {fn : FnId} {graph : MIRG
         · simp [same] at picked
       · intro member
         exact ⟨(owner, root), member, by simp⟩
-    · constructor
-      · rintro ⟨⟨owner', site⟩, bound, picked⟩
+    · have picked : ∀ {pairs : List (ConcreteSpec.Var × PlaceId)},
+          owner ∈ pairs.filterMap (fun (owner, bound) => if bound == root then some owner else none) ↔
+            (owner, root) ∈ pairs := by
+        intro pairs
+        simp only [List.mem_filterMap]
+        constructor
+        · rintro ⟨⟨owner', bound⟩, member, chosen⟩
+          by_cases same : bound = root
+          · subst same
+            simp only [beq_self_eq_true, ↓reduceIte, Option.some.injEq] at chosen
+            subst chosen
+            exact member
+          · simp [same] at chosen
+        · intro member
+          exact ⟨(owner, root), member, by simp⟩
+      simp only [List.mem_flatMap]
+      constructor
+      · rintro ⟨⟨_, site⟩, _, member⟩
         cases origin : AList.lookup core.machineProgram.origins site with
-        | none => simp [origin] at picked
+        | none => simp [origin] at member
         | some o =>
-          simp only [origin] at picked
-          split at picked
-          · rename_i located
-            cases picked
-            simp only [List.any_eq_true, Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at located
-            obtain ⟨block, inBlock, op, inBody, sameOrigin, binds⟩ := located
-            exact ⟨site, o, bound, origin, block, inBlock, op, inBody, sameOrigin, binds⟩
-          · cases picked
-      · rintro ⟨site, o, bound, origin, block, inBlock, op, inBody, sameOrigin, binds⟩
-        refine ⟨(owner, site), bound, ?_⟩
-        have located : (graph.blocks.toList.any fun block => block.body.any fun op =>
-            op.origin == o && op.instruction.boundRoots.contains root) = true := by
-          simp only [List.any_eq_true, Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem]
-          exact ⟨block, inBlock, op, inBody, sameOrigin, binds⟩
-        simp only [origin, located, ↓reduceIte]
+          simp only [origin] at member
+          exact ⟨o, picked.mp member⟩
+      · rintro ⟨o, member⟩
+        obtain ⟨⟨owner', site⟩, bound, located⟩ :=
+          List.mem_filterMap.mp (List.of_mem_zip member).1
+        by_cases at_o : AList.lookup core.machineProgram.origins site = some o
+        · simp only [at_o, ↓reduceIte, Option.some.injEq] at located
+          subst located
+          refine ⟨(owner', site), bound, ?_⟩
+          simp only [at_o]
+          exact picked.mpr member
+        · simp [at_o] at located
 
 /-- `PreservesOwnerMutability` as a check (`checkOwnerMutability_iff`). -/
 def checkOwnerMutability (core : CoreInput language) (mir : MIR lang profile) : Bool :=
