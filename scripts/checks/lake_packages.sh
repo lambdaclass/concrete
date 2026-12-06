@@ -185,7 +185,7 @@ if [ "\$is_fetch" = 1 ]; then
     sleep 10
     exit 0
   elif [ "\${STUB_FAIL_UNTIL:-0}" -ge "\$count" ]; then
-    echo "fatal: unable to access 'https://github.com/unbalancedparentheses/lean-compiler-backend/': The requested URL returned error: 403" >&2
+    echo "fatal: unable to access 'https://github.com/lambdaclass/lean-compiler-backend/': The requested URL returned error: 403" >&2
     exit 128
   fi
   if [ -n "\${STUB_PLANT_STRAY_DIR:-}" ]; then
