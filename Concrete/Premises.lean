@@ -479,7 +479,7 @@ private def Premise.imageUse (p : Premise) : Option String := do
   let key ← external.find? (fun key => (image key).premise.id == p.id)
   return match (image key).use with
   | .notNeededForCheckedImage => "not needed for the checked final-image claim"
-  | .dischargedByStackProof theoremName =>
+  | .dischargedByStackProof _ theoremName =>
     s!"discharged for proved-stack receipts by {theoremName}"
   | .residual => "open on image-validated receipts"
 
@@ -490,6 +490,10 @@ def Premise.tableRow (p : Premise) : String :=
 def Premise.line (p : Premise) : String :=
   let use := p.imageUse.map (fun status => s!" [image receipt: {status}]")
   s!"premise {p.id} [{p.trust.name}] retired-by: {p.retiredBy} :: {p.statement} ({p.location}){use.getD ""}"
+
+/-- The bytes of `runtime-premises.txt`, the receipt a native build writes beside its images. -/
+def runtimeReceipt : String :=
+  "\n".intercalate (runtimePremises.map Premise.line) ++ "\n"
 
 /-- A production discharge entry must bind an actual registered reference and
 the correctness proof for the same profile. -/

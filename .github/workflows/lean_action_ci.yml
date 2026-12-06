@@ -405,7 +405,9 @@ jobs:
   # scripts/checks/compiler/: not root checks (run.sh runs only scripts/checks/*.sh), because they need
   # the compiler's devshell, a native macOS runner and minutes each. Every bir: row in the test manifest
   # through the LLVM path and the LCB path, each executable's observation compared with the manifest
-  # expectation; sanitizers, binary size (report-only) and the stack bound; the trusted-base golden; and
+  # expectation, then the dual-route harness (checked and unchecked routes, bound builds, pinned
+  # replay and runtime receipts, run by tests.sh); sanitizers, binary size (report-only) and the
+  # stack bound; the trusted-base golden; and
   # every build stage reproduced in distinct directories and on distinct machines. Each runs natively
   # on x86-64 Linux and on AArch64 macOS (LCB's first native proof profile is Apple AArch64), and every
   # matrix leg is a required job of its own name.

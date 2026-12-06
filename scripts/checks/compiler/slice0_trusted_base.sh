@@ -13,6 +13,10 @@
 # extra axiom; the printer must fail on a Lean file that prints and then errors; the report must
 # list a theorem's own axiom with its type (a control file declaring one); the table check must
 # reject a drifted table. The public facts command must print the same open trust boundaries.
+# The premise reference scan must accept registered bare and qualified IDs and a retired ID in
+# historical material; reject an unknown ID, an unknown qualifier, a retired ID in an active file
+# and a premise-shaped name in Lean, prose, a code span, a link destination or an archive TSV
+# field (no quoting exempts it); ignore an untracked file; and refuse an obsolete quoted row.
 #
 # usage: slice0_trusted_base.sh [update]. Run inside the nix devshell, from the repository root;
 # `update` rewrites the golden (review the diff before committing it).
@@ -110,6 +114,81 @@ if ! print_lean scripts/checks/compiler/premise_catalog.lean "$work/catalog" ||
    ! bounded 120 python3 -I scripts/checks/compiler/premise_references.py "$work/catalog"; then
   echo "FAIL checking premise catalog locations or references"; fail=1
 fi
+# Reference scan controls. Each runs the production scanner with the Lean-emitted inventory over
+# a bounded scratch git checkout and requires exactly the exit status and output its case
+# targets. No quoting, markup or file type exempts a premise-shaped name. The unknown and retired
+# names are built at runtime so this script passes the scan itself.
+mkdir -p "$work/ctl"
+scanner="$root/scripts/checks/compiler/premise_references.py"
+former=P_'get'                  # the spelling the historical records were paraphrased to avoid
+unknown=P_'unregistered'
+family=P_'toolchain[missing]'   # a known family with an unknown qualifier
+retired=P_'parse'
+new_repo() { # new_repo NAME: an empty scratch checkout
+  mkdir -p "$work/ctl/repo-$1"
+  git -C "$work/ctl/repo-$1" -c init.defaultBranch=main init -q
+}
+put() { # put NAME PATH LINE...: write PATH in NAME's checkout with the given lines and track it
+  local dir="$work/ctl/repo-$1"
+  local path=$2
+  shift 2
+  mkdir -p "$(dirname "$dir/$path")"
+  printf '%s\n' "$@" >"$dir/$path"
+  git -C "$dir" add -- "$path"
+}
+scan_case() { # scan_case NAME EXPECTED [CATALOG]: empty EXPECTED: the scan passes; otherwise it
+  # exits 1 with EXPECTED as its whole diagnostic output
+  local rc=0
+  (cd "$work/ctl/repo-$1" && bounded 120 python3 -I "$scanner" "${3:-$work/catalog}") \
+    >"$work/ctl/$1.out" 2>"$work/ctl/$1.err" || rc=$?
+  if [ -z "$2" ]; then
+    [ "$rc" = 0 ] && [ ! -s "$work/ctl/$1.err" ] && grep -q '^ok   catalog references' "$work/ctl/$1.out"
+  else
+    [ "$rc" = 1 ] && [ ! -s "$work/ctl/$1.out" ] && [ "$(cat "$work/ctl/$1.err")" = "$2" ]
+  fi
+}
+control() { # control DESCRIPTION CASE...: CASE must hold
+  local what=$1; shift
+  if "$@"; then echo "ok   control: the reference scan $what"
+  else echo "FAIL control: the reference scan does not $what"; cat "$work/ctl/$2.err"; fail=1; fi
+}
+unknown_at() { echo "$1: unknown or retired premise $2"; }
+new_repo registered
+put registered docs/q.md "assumes P_print" "and \`P_toolchain[llvm]\` per toolchain"
+put registered docs/archive/old.md "the retired premise $retired"
+control "accepts registered bare and qualified IDs and a retired ID in historical material" \
+  scan_case registered ""
+new_repo unknown
+put unknown docs/q.md "assumes P_print" "and $unknown"
+control "rejects an unknown bare ID" scan_case unknown "$(unknown_at docs/q.md:2 "$unknown")"
+new_repo family
+put family docs/q.md "assumes $family"
+control "rejects a known family with an unknown qualifier" scan_case family "$(unknown_at docs/q.md:1 "$family")"
+new_repo retired
+put retired Concrete/Q.lean "-- assumes $retired"
+control "rejects a retired ID in an active file" scan_case retired "$(unknown_at Concrete/Q.lean:1 "$retired")"
+# The former historical spelling in each place an exemption once covered or a review hid it:
+# Lean, Markdown prose, a real inline code span, the round-three link destination that shifts
+# backtick pairing, and an archived TSV field. Each occurrence gets its own diagnostic.
+new_repo former
+put former Concrete/Q.lean "-- the free function $former"
+put former docs/q.md "a free $former here" "a span \`fn $former(a: Int) -> Int\` here" \
+  "[x](/a\`b) \`real\` assumes premise $former on \`Linux\`."
+put former docs/archive/bugs/b.tsv "$(printf '239\tso a free `%s` answered `p.get()`\tfixed' "$former")"
+control "rejects the former historical spelling in Lean, prose, a code span, a link repro and an archive TSV field" \
+  scan_case former "$(unknown_at Concrete/Q.lean:1 "$former"; unknown_at docs/archive/bugs/b.tsv:1 "$former"
+    unknown_at docs/q.md:1 "$former"; unknown_at docs/q.md:2 "$former"; unknown_at docs/q.md:3 "$former")"
+new_repo untracked
+put untracked docs/q.md "assumes P_print"
+printf '%s\n' "assumes $unknown" >"$work/ctl/repo-untracked/docs/untracked.md"
+control "ignores an untracked file" scan_case untracked ""
+# An obsolete quoted-name row is invalid inventory, even beside the span it once exempted.
+new_repo quoted
+put quoted docs/q.md "a span \`$former\` here"
+{ cat "$work/catalog"; printf 'quoted\t%s\tdocs/q.md\t1\t`%s`\n' "$former" "$former"; } >"$work/ctl/catalog-quoted"
+control "refuses an obsolete quoted row as invalid inventory" scan_case quoted \
+  "Concrete/PremiseCatalog.lean: invalid premise catalog inventory row b'quoted\\t$former\\tdocs/q.md\\t1\\t\`$former\`'" \
+  "$work/ctl/catalog-quoted"
 
 # Controls.
 differs() { # differs NAME FILE: FILE must not equal the current trusted base

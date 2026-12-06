@@ -123,6 +123,27 @@ tree fraganchor
 printf '### Entry\n\n[renamed](docs/TARGET.md#gone)\n' > "$TMP/fraganchor/changelog.d/2099-01-01-control.md"
 expect fraganchor 1 'no anchor #gone in docs/TARGET.md' "a fragment's anchor is checked too"
 
+# The root changelog and its fragments follow no heading format: a free-form fragment's link to a
+# sibling fragment's heading resolves through the fold, and a misnamed fragment fails.
+tree freeform
+printf 'Prose first, no heading.\n\nSee [the sibling](#sibling-entry).\n' > "$TMP/freeform/changelog.d/2099-01-01-prose.md"
+printf '# Sibling Entry\n\nBody.\n' > "$TMP/freeform/changelog.d/2099-01-02-sibling.md"
+printf '# Changelog\n\n## Old Entry\n' > "$TMP/freeform/CHANGELOG.md"
+expect freeform 0 'DOC-LINKS: PASS' "a free-form fragment's link to a sibling fragment's heading resolves through the fold"
+
+tree misnamed
+printf '# Changelog\n' > "$TMP/misnamed/CHANGELOG.md"
+printf 'Notes.\n' > "$TMP/misnamed/changelog.d/notes.md"
+expect misnamed 1 'FAIL changelog.d/notes.md: a fragment is named YYYY-MM-DD-<slug>.md' \
+  "a misnamed changelog fragment fails even when no link reaches the changelog"
+# The whole name must match: a newline after .md ends the name in a line-anchored match.
+tree newline
+printf '# Changelog\n' > "$TMP/newline/CHANGELOG.md"
+printf 'Notes.\n' > "$TMP/newline/changelog.d/2099-01-01-control.md
+"
+expect newline 1 'FAIL changelog.d/2099-01-01-control\.md\\n: a fragment is named YYYY-MM-DD-<slug>\.md' \
+  "a fragment name with a trailing newline after .md fails"
+
 echo "=== the repository ==="
 out="$(bounded_run -i /dev/null 60 -- python3 -I "$CHECK" 2>&1)"; rc=$?
 if bounded_is_incomplete "$rc"; then inc "the repository run timed out twice"

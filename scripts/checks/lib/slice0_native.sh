@@ -73,8 +73,11 @@ fi
 cd -- "$1"
 # Fixed epoch rather than wall clock or caller environment. No debug data is requested, and
 # prefix maps also cover future debug additions. Separate objects avoid random linker temp names.
+# The macOS build passes --target explicitly (below); nixpkgs' cc-wrapper then prints a generic
+# multi-target warning on stderr. Its documented switch silences only that message, so the build
+# stays quiet and callers can keep requiring empty stderr.
 clean=(env -i "PATH=$PATH" "HOME=$HOME" "TMPDIR=${TMPDIR:-/tmp}"
-  LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=1 ZERO_AR_DATE=1)
+  LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=1 ZERO_AR_DATE=1 NIX_CC_WRAPPER_SUPPRESS_TARGET_WARNING=1)
 cc=("${clean[@]}" "$CONCRETE_SLICE0_CLANG" --no-default-config
   -O0 -g0 -w "-ffile-prefix-map=$PWD=." "-fdebug-prefix-map=$PWD=."
   -fdebug-compilation-dir=.)

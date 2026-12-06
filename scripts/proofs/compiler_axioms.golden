@@ -5660,6 +5660,7 @@ Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_5
 Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_6	
 Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_7	
 Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_8	
+Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_9	
 Concrete.Premises.instDecidableEqTrust._proof_1	
 Concrete.Premises.instDecidableEqTrust._proof_2	
 Concrete.Premises.registeredBirPasses_validated	Classical.choice Quot.sound propext

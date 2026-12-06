@@ -387,7 +387,7 @@ def ImageClaim.openPremises (path : LoweringPath) (claim : ImageClaim) : List Ex
   path.premises.filter fun p =>
     match (Premises.image p).use with
     | .notNeededForCheckedImage => false
-    | .dischargedByStackProof _ => match claim with
+    | .dischargedByStackProof .. => match claim with
       | .conditionalStack => true
       | .provedStack => false
     | .residual => true
@@ -411,17 +411,16 @@ def ImageClaim.proposition {Env : Type} {profile : Profile}
   (∃ env, RunReady n exe env) ∧ ImageCorrect n admittedCoreSemantics path core exe ∧
   match claim with
   | .conditionalStack => True
-  | .provedStack => ∀ env, n.launchAdmitted exe env →
-      n.stackAdequate exe env profile.maxImageStackBytes
+  | .provedStack => ImageStackAdequate n exe
 
-/-- The replayed proved-stack proposition establishes stack adequacy for
-every admitted launch of the exact executable, at the profile's byte bound. -/
+/-- The replayed proved-stack proposition establishes the catalog proposition of
+`P_image_stack` (`ImageStackAdequate`) for the exact executable. -/
 theorem ImageClaim.checkedStackAdequate {Env : Type} {profile : Profile}
     {reference : TargetReference Env profile.target} {n : NativeModels Env profile reference}
     {path : String} {core : Elab.Output} {exe : ByteArray}
     {codec : Codec} {digest : Digest .evidence}
     (checked : Checked codec digest (ImageClaim.provedStack.proposition n path core exe)) :
-    ∀ env, n.launchAdmitted exe env → n.stackAdequate exe env profile.maxImageStackBytes :=
+    ImageStackAdequate n exe :=
   checked.1.2.2.2
 
 /-- Note insertion preserves decoding, launch admission independently of stack
