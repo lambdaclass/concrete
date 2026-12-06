@@ -86,7 +86,7 @@ Fix (c) owns evidence validation and consumption and the empty-evidence entry. F
 
 `unchecked_programSafe` proves that every reachable configuration of an eligible input can step or has a defined hosted result. `unchecked_agreement` also proves that execution from the Core entry has exactly one observable result and that it agrees with the straight-line evaluator at fuel equal to the statement count plus one. A return supplies the same exit byte, arithmetic overflow traps at the executing operation’s source site, and explicit abort retains its site. The proof covers every eligible input in Slices 0 and 1. Its corollary `lowered_observations` gives MIR safety and preservation of every observable MIR result from `LowersUnchecked` alone. The controls reject the reviewed ownership and freshness violations for every candidate MIR, observe exit 7 from the MIR entry, and observe the residual overflow of `255 + 1` at its source operator. [Execution agreement](../../Concrete/IntegratedCore/Agreement.lean) · [Boundary controls](../../Concrete/IntegratedCore/Controls.lean)
 
-Both lowering routes preserve origins and compare the fixed Core and MIR executions on the exact input and emitted graph. `PreservesOwnerMutability` reads the Core binders that each MIR root retains from the binding sites (`retainedOwners`). The `i`-th Core parameter is retained by the root of the `i`-th MIR entry-block parameter. The `k`-th binder that a Core function binds at sites located at an origin is retained by the `k`-th root that the same MIR function binds at that origin. Both lowering contracts match each declared root’s mutability to the binders it retains and require a local declaration for every mutable root. A root that retains no binder is synthetic and immutable. The correspondence is fixed by the binding sites, so a lowering may number its roots freely. [Owner correspondence](../../Concrete/Core/OwnerCorrespondence.lean) Block control boundaries carry origins for returns and other operations that emit no instruction. The boundary metadata cannot satisfy a required MIR check or replace a trap terminator. Replace the linear `MIR.Program` and its token-bearing operators.
+Both lowering routes preserve origins and compare the fixed Core and MIR executions on the exact input and emitted graph. `PreservesOwnerMutability` reads the Core binders that each MIR root retains from the binding occurrences (`retainedOwners`). The `i`-th Core parameter is retained by the root of the `i`-th MIR entry-block parameter. A binder that a Core function binds at a site is retained by the root that MIR instructions of the same function located at that site bind; block and instruction order are not read. `OwnersResolved` requires the occurrences to be exact: one entry parameter per Core parameter, at most one root per binding site, and a declared root for every mutable binder. Both lowering contracts match each declared root’s mutability to the binders it retains and require a local declaration for every mutable root. A root that retains no binder is synthetic and immutable. The correspondence is fixed by the binding occurrences, so a lowering may number its roots freely. [Owner correspondence](../../Concrete/Core/OwnerCorrespondence.lean) Block control boundaries carry origins for returns and other operations that emit no instruction. The boundary metadata cannot satisfy a required MIR check or replace a trap terminator. Replace the linear `MIR.Program` and its token-bearing operators.
 
 ## MIR → Memory
 
@@ -854,7 +854,7 @@ repository root, and line numbers are at the branch tip.
 | `PreservesOwnerMutability` | mutability follows the Core binders that each MIR root retains at its binding sites | none; the statement changes its numbering, not its strength | (b) |
 | `Memory.VirtualRootsCopy` | read through `classAt` and `rootType` | `virtualRootsCopy_iff_mem` (`Concrete/Memory.lean:334`) | (b) |
 
-#### 1. `LowersMemory` (`Contracts.lean:2845`)
+#### 1. `LowersMemory` (`Contracts.lean:2855`)
 
 Old:
 
@@ -916,7 +916,7 @@ Controls:
   division-by-zero mutant in `Traps.lean`, the wrong return in `AddressRefinement.lean`, and
   the invalid terminator in `Core/Lowering.lean` (through `TablesWF`).
 
-#### 2. `ResidualAddsMatch` (`Contracts.lean:4959`)
+#### 2. `ResidualAddsMatch` (`Contracts.lean:4969`)
 
 The body of `ResidualAddsMatch` is unchanged. Its pair predicate `CheckedAddPair` changes.
 
@@ -938,7 +938,7 @@ the last instruction of its block, its result and flag registers are distinct, t
 branches on the flag to an empty, parameterless `.trap .overflow origin` block, and the result
 is passed to the continuation as a block parameter.
 
-New (`Contracts.lean:4939`):
+New (`Contracts.lean:4949`):
 
 ```lean
 def CheckedAddPair (memory) (ssa) (source target : Occurrence) : Prop :=
@@ -968,14 +968,18 @@ Controls (`ConcreteChecks/StageInterfaces/CheckedAddControls.lean`):
   mutant changes only the continuation, which reads the sum register directly instead of a
   block parameter. It still observes `42`, meets `BuildsSSA`, and is refused by
   `ResidualAddsGuarded`.
-- Negative: `checkedAdd_unchecked_lowering_refused` (`:1098`). A residual add lowered to an
-  unchecked plain add is refused by the contract.
+- Negative: `checkedAdd_unchecked_lowering_refused` (`:1285`). It starts from the same
+  registered output and its `BuildsSSA` evidence. The edit `uncheck` (`:1110`) lowers the
+  residual add as an unchecked plain add of the same operands and turns the overflow branch
+  into a jump to its continuation; the trap block and boundary origins stay. The edit observes
+  `42` and keeps the project, entry, layouts, header, origin set and behavior refinement, and
+  `ResidualAddsMatch` alone refuses it: the residual add has no `addWithOverflow` partner.
 - Retained: in `SharedOrigin.lean`, two residual adds with one guard are refused by the
   contract. Mutants 2a–2f are refused by `checkAdds`; 2d also fails formation and 2f also fails
   `BuildsBIR` through `TrapsMatch`. The `SSARenaming/Fixtures.lean` wrong-guard fixture states
   `GuardedAddPair`.
 
-#### 3. `BIR.EntryMatches` (`Contracts.lean:4996`)
+#### 3. `BIR.EntryMatches` (`Contracts.lean:5006`)
 
 Old:
 
@@ -993,7 +997,7 @@ def BIR.EntryMatches (ssa) (bir) : Prop :=
   bir.entry = ssa.entry ∧ bir.declarations = ssa.declarations
 ```
 
-`BuildsBIR` (`Contracts.lean:5010`) is unchanged in form:
+`BuildsBIR` (`Contracts.lean:5020`) is unchanged in form:
 
 ```lean
 bir.project = ssa.project ∧ bir.TrapSlotsWF ∧ bir.TrapsMatch ssa ∧ PreservesOrigins ssa.origins bir.origins ∧
@@ -1009,24 +1013,34 @@ graph and body equality, and `build_buildsBIR` (`:529`) proves the contract.
 
 Controls:
 
-- Positive (`ConcreteChecks/StageInterfaces/SSABIR.lean:1322`). It starts from the registered
+- Positive (`ConcreteChecks/StageInterfaces/SSABIR.lean:1353`). It starts from the registered
   builder's output and its `build_buildsBIR` evidence, then adds an unreachable block.
   `BuildsBIR` accepts the mutant, and the identical-entry-graph clause refuses it.
-- Negative (`SSABIR.lean:1337`). The builder's output with its return literal changed from 0
-  to 42 meets all six static conjuncts, and only `BIR.PreservesProgram` refuses it.
-- Negative (`SSABIR.lean:1161`). The full-split carrier that drops the second binding meets
-  every static clause, and `BIR.PreservesProgram` refuses it. The SSA source is safe
-  (`fullSplitSafe`, from the inversion of every normal step) and returns 42. The mutant reaches
-  the destructure that omits a linear field and gets stuck there (`dropped_stuck`).
-- Retargeted (`ConcreteChecks/StageInterfaces/D5BIR.lean`). The 42→43 literal substitution
-  (`:161`) is refused through behavior. The trap-kind (`:185`) and slot-swap (`:201`) mutants
-  are refused through `TrapsMatch` (`trapsMatch_site`, `ConcreteChecks/StageInterfaces/TrapsMatch.lean`).
-  The empty trap table (`:222`) leaves a slot dangling, which `TrapSlotsWF` refuses. A
-  well-formed one-slot table naming another origin (`:240`) is refused by `TrapsMatch`. The
-  substituted origin in `CheckedAddControls` (2f) and the abort kind in `Traps.lean` are refused
-  through `TrapsMatch`.
+- Negative (`SSABIR.lean:1407`). It starts from the registered builder's output for
+  `returnSSA` (`returnBuilt`, `:1250`) and its `BuildsBIR` evidence. The edit `returnFortyTwo`
+  changes the returned literal from 0 to 42; the result meets all six static conjuncts, and
+  only `BIR.PreservesProgram` refuses it (`fortyTwo_refused`, `:1368`).
+- Negative (`SSABIR.lean:1199`). It starts from the registered builder's output for
+  `fullSplitSSA` (`fullSplitBuilt`, `:520`) and its `BuildsBIR` evidence. The edit
+  `dropSecondBindings` drops the destructure's second binding; the result meets every static
+  clause, and `BIR.PreservesProgram` refuses it (`dropped_refused`, `:1166`). The SSA source
+  is safe (`fullSplitSafe`, from the inversion of every normal step) and returns 42. The mutant
+  reaches the destructure that omits a linear field and gets stuck there (`dropped_stuck`).
+- Trap tables (`ConcreteChecks/StageInterfaces/D5BIR.lean`). The well-formed input
+  `trapPairSSA` (`:209`) returns 42 and carries both trap origins in unreachable blocks; the
+  registered builder gives it a two-entry table (`trapPair_built`, `:228`). Each control edits
+  that output in one place, proves every other `BuildsBIR` clause, and is refused by one clause,
+  also through the registered stage's `Validated`. Exchanging the table entries
+  (`reverseSites`, `:251`; control `:285`) keeps the origin set and every resolving slot, and
+  only `TrapsMatch` refuses it: the slot of the trap at `orig0` now names `orig1`. A block with
+  a dangling slot (`addDangling`, `:326`; control `:357`) keeps every SSA trap's matching slot,
+  and only `TrapSlotsWF` refuses it.
+- Retargeted (`D5BIR.lean`). The 42→43 literal substitution (`:161`) is refused through
+  behavior, and the trap-kind mutant (`:185`) through `TrapsMatch` (`trapsMatch_site`,
+  `ConcreteChecks/StageInterfaces/TrapsMatch.lean`). The substituted origin in
+  `CheckedAddControls` (2f) and the abort kind in `Traps.lean` are refused through `TrapsMatch`.
 
-#### 4. `PreservesOwnerMutability` (`Contracts.lean:2755–2832`)
+#### 4. `PreservesOwnerMutability` (`Contracts.lean:2770–2837`)
 
 Old:
 
@@ -1048,32 +1062,44 @@ def PreservesOwnerMutability (core) (mir) : Prop :=
 The old statement identified MIR root `n` with Core binder `n`. A lowering that numbers roots
 differently could not meet it.
 
-New. The roots a MIR root retains are read from the binding sites, so they are fixed, not
-chosen:
+New. The binders a MIR root retains are read from the binding occurrences, so they are fixed,
+not chosen:
 
 ```lean
+def MIRGraph.rootsBoundAtSite (graph : MIRGraph lang) (site : SiteId) : List PlaceId :=
+  graph.blocks.toList.flatMap fun block => block.body.flatMap fun op =>
+    if op.origin.operation = site then op.instruction.boundRoots else []
+
+def MIRGraph.entryParamRoots (graph : MIRGraph lang) : List (List PlaceId) :=
+  (graph.blocks.toList.filter (·.id == graph.entry)).map fun block => block.params.map (·.2.root)
+
 def retainedOwners (core) (fn) (graph : MIRGraph lang) (root : PlaceId) : List Var :=
   match AList.lookup core.machineProgram.body.fns fn with
   | none => []
   | some function =>
-    let entryParams := ((graph.blocks.toList.find? (·.id == graph.entry)).map (·.params)).getD []
-    let parameters := ((function.params.map Prod.fst).zip
-      (entryParams.map fun param => param.2.root)).filterMap fun (owner, paramRoot) =>
+    let parameters := graph.entryParamRoots.flatMap fun roots =>
+      ((function.params.map Prod.fst).zip roots).filterMap fun (owner, paramRoot) =>
         if paramRoot == root then some owner else none
-    let bound := (stmtBindingSites function.body).flatMap fun (_, site) =>
-      match AList.lookup core.machineProgram.origins site with
-      | none => []
-      | some origin =>
-        ((coreBindersAt core.machineProgram.origins function.body origin).zip
-          (graph.rootsBoundAt origin)).filterMap fun (owner, bound) =>
-            if bound == root then some owner else none
+    let bound := (stmtBindingSites function.body).filterMap fun (owner, site) =>
+      if (graph.rootsBoundAtSite site).contains root then some owner else none
     parameters ++ bound
 
 def retainsMutableOwner (core) (fn) (graph) (root) : Bool :=
   (retainedOwners core fn graph root).any (coreOwnerMutable core)
 
+def OwnersResolved (core) (fn) (locals) (graph : MIRGraph lang) : Prop :=
+  ∀ function, AList.lookup core.machineProgram.body.fns fn = some function →
+    (∀ roots ∈ graph.entryParamRoots, roots.length = function.params.length) ∧
+    (∀ owner site, (owner, site) ∈ stmtBindingSites function.body →
+      ∀ bound ∈ graph.rootsBoundAtSite site, ∀ other ∈ graph.rootsBoundAtSite site, bound = other) ∧
+    ∀ owner ∈ function.params.map Prod.fst ++ (stmtBindingSites function.body).map Prod.fst,
+      coreOwnerMutable core owner = true →
+        ∃ root ty, (root, ty) ∈ locals ∧ owner ∈ retainedOwners core fn graph root
+
 def PreservesOwnerMutability (core) (mir) : Prop :=
-  (∀ fn locals graph, (fn, locals, graph) ∈ mir.functions → ∀ root ty, (root, ty) ∈ locals →
+  (∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
+    OwnersResolved core fn locals graph ∧
+    ∀ root ty, (root, ty) ∈ locals →
       ((AList.lookup mir.mutableLocals fn).getD []).contains root =
         retainsMutableOwner core fn graph root) ∧
   ∀ fn roots root, (fn, roots) ∈ mir.mutableLocals → root ∈ roots →
@@ -1081,55 +1107,80 @@ def PreservesOwnerMutability (core) (mir) : Prop :=
       retainsMutableOwner core fn graph root = true
 ```
 
-The `i`-th Core parameter is retained by the root of the `i`-th MIR entry-block parameter. The
-`k`-th binder that the Core function binds at sites located at an origin (`coreBindersAt`,
-from `stmtBindingSites`) is retained by the `k`-th root that MIR instructions of the same
-function at that origin bind (`MIRGraph.rootsBoundAt`, from `MIRInst.boundRoots`). Positions
-matter only where several binders or destinations share an origin. A root that retains no
-binder is synthetic and must be immutable. Both mutability directions are kept, and so is the
-rule that each mutable root is a local declaration. Only binders of the root's own function
-count, as before.
+The `i`-th Core parameter is retained by the root of the `i`-th parameter of the MIR entry
+block. A binder that the Core function binds at site `site` (`stmtBindingSites`) is retained by
+the roots that MIR instructions of the same function located at that site bind
+(`rootsBoundAtSite`, from `MIRInst.boundRoots`; the instruction's origin `operation` is the
+Core site). Only membership is read, so block and instruction order cannot change the pairing.
+`OwnersResolved` makes the occurrences exact: the entry block has one parameter per Core
+parameter, so the parameter `zip` truncates nothing; each Core binding site binds at most one
+MIR root; and every mutable Core binder is retained by a declared root, so no mutable binder is
+dropped. A root that retains no binder is synthetic and must be immutable. Both mutability
+directions are kept, and so is the rule that each mutable root is a local declaration. Only
+binders of the root's own function count, as before.
 
 The round 1 version quantified over a producer-chosen `OwnerMap`, constrained only by
 declaration, functionality and injectivity. That map accepted a same-function mutability swap,
 and the empty map accepted a dropped mutable binder. Review rejected it, and round 2 replaced
-it with the binding-site reading above. Round 3 added positional qualification for shared
-origins.
+it with a binding-site reading. Round 3 paired the `k`-th binder at an origin with the `k`-th
+root bound at that origin. Review rejected that too: the pairing depended on block order, and
+`List.zip` silently dropped unmatched binders and destinations. Round 5 ties retention to the
+binding occurrence (the Core site) and adds `OwnersResolved`.
 
 Dependent proofs (`Concrete/Core/OwnerCorrespondence.lean`): `RetainsOwner` and
-`mem_retainedOwners` (`:23`, `:33`) characterize the retained binders; the decision procedure
-`checkOwnerMutability` with `checkOwnerMutability_iff` (`:87`, `:95`); and
-`ownership_immutable_of_all` with `preservesOwnerMutability_of_immutable` (`:118`, `:127`),
-which prove the contract when no Core binder is mutable and no MIR root is marked mutable. The
-slice 0/1 lowering proves the contract through `lowerWith_preservesOwnerMutability`
-(`Concrete/Core/LowerMIR.lean:2084`). `Concrete/IntegratedCore/Controls.lean`,
-`ConcreteChecks/StageInterfaces/Core/Lowering.lean` and `UncheckedAgreement.lean` use the same
-lemma. The new public definitions get equation-owner lines in `Contracts.lean`.
+`mem_retainedOwners` (`:29`, `:52`) characterize the retained binders. `SameBlocks` and
+`SameFunctionBlocks` (`:74`, `:131`) relate graphs with the same entry and a permutation of the
+same blocks, and `preservesOwnerMutability_congr_blocks` (`:176`) proves that such graphs get
+the same decision. The decision procedure is `checkOwnerMutability` with
+`checkOwnerMutability_iff` (`:227`, `:236`), over `checkOwnersResolved` and
+`checkOwnersResolved_iff` (`:186`, `:199`). `ownership_immutable_of_all` and
+`preservesOwnerMutability_of_immutable` (`:263`, `:274`) prove the contract when no Core binder
+is mutable, no MIR root is marked mutable and the occurrences are exact. The slice 0/1 lowering
+proves the contract through `lowerWith_preservesOwnerMutability`
+(`Concrete/Core/LowerMIR.lean:2159`). Its exact occurrences come from `rootsAtSite_unique`
+(`:2124`), which combines distinct instruction sites with at most one bound root per lowered
+binding (`lowerBindings_boundRoots`, `:2097`). `Concrete/IntegratedCore/Controls.lean`,
+`ConcreteChecks/StageInterfaces/Core/Lowering.lean` and `UncheckedAgreement.lean` decide the
+contract with `checkOwnerMutability_iff`. The new public definitions get equation-owner lines in
+`Contracts.lean`.
 
-Controls (`ConcreteChecks/StageInterfaces/Core/Ownership.lean`). Each starts from the
-registered `lowerUnchecked` output and applies one mutation:
+Controls (`ConcreteChecks/StageInterfaces/Core/Ownership.lean`):
 
-- Positive: `renumbered_lowering_lowersCore` (`:229`). The real lowering of
+- Positive: `renumbered_lowering_lowersCore` (`:230`). The real lowering of
   `let v0 = 255 + 1; return v0;` with every root renamed `n ↦ n + 10` meets the whole
   `LowersCore`. The producer's conjuncts carry across the renaming, and behavior composes with
   `renumbered_refines`.
-- Positive: `renumbered_mutable_owner_accepted` (`:319`). The renumbered lowering of the
-  two-binder program `twoOwnerView`, with `v0` mutable and its root 10 marked mutable, meets the
-  contract. The identity-numbered statement refused it.
-- Negative: `swapped_owner_refused` (`:340`). The same lowering with mutability swapped
-  between the two binders of one function is refused, and so is `LowersCore`.
-- Negative: `dropped_mutable_owner_refused` (`:358`). The same lowering with the mutable
-  binder's root left immutable is refused, and so is `LowersCore`.
-- Positive: `shared_origin_owner_accepted` (`:455`). With both binding sites relabeled to one
-  origin, the positional marking is accepted. The origin-only reading refused it.
-- Negative: `shared_origin_swap_refused` (`:471`). With one shared origin, marking the second
-  bound root instead of the first is refused.
-- Retained (`:514`): a Core program whose binders are all immutable cannot justify a mutable
-  MIR root, which refuses `LowersCore` and `LowersUnchecked`.
 
-No slice 0 or slice 1 source declares a mutable binder. The Core input of the mutability
-controls (`withMutableOwner`) is therefore the admission machine for `twoOwnerView` with one
-descriptor flag set.
+The mutable-binder controls use `ownerPairCore`, the admitted form of
+`let v0 = 255 + 1; let v1 = v0; return v1;` (`ConcreteChecks/StageInterfaces/D5Core.lean:440`,
+`:538`). It is in the registered unchecked stage's domain (`ownerPairCore_uncheckedWF`, `:540`),
+and every control takes its lowering and `LowersUnchecked` evidence from `lowerUnchecked_spec`
+(`producer`, `:383`). No slice 0 or slice 1 source declares a mutable binder, so `mutableCore`
+is the same admission machine with `v1` declared mutable (`withMutableOwner`, `:277`). Its Core
+execution traps at site 0 like the producer input's (`flagRefines`, `:338`). Each control
+mutates the registered output and proves every other `LowersCore` conjunct (`ExceptOwners`,
+`exceptOwners_of`, `:358`, `:393`), so that `LowersCore` is exactly the owner statement
+(`lowersCore_iff_owners`, `:366`):
+
+- Positive: `mutable_owner_lowersCore` (`:502`). The registered lowering, renumbered (`v0` to
+  root 10, `v1` to root 11), with root 11 mutable meets the whole `LowersCore`. The
+  identity-numbered statement refused it.
+- Negative: `mutable_owner_swapped_or_dropped_refused` (`:520`). The same lowering with root 10
+  mutable, or with no mutable root, is refused by the owner statement alone.
+- Changed pairing: `exchanged_roots_follow_binding` (`:558`). Exchanging the two roots (`v0` to
+  root 11, `v1` to root 10) changes the inferred pairing: root 10 must now be the mutable one,
+  and the marking `[11]` is refused.
+- Block order: `block_order_cannot_swap` (`:641`). The body split into two blocks, and the same
+  blocks in reverse array order, accept root 11 and refuse root 10; the reversed decisions
+  follow from `preservesOwnerMutability_congr_blocks`.
+- Unmatched binder: `unmatched_binder_refused` (`:732`). With `v1`'s binding instruction moved
+  to the return site, no declared root retains the mutable `v1`, and `OwnersResolved` refuses
+  the mutant. The round 3 positional reading (`positionalAccepts`) accepted it.
+- Unmatched destination: `unmatched_destination_refused` (`:752`). A second root bound at
+  `v1`'s site is refused whether both roots or only the first are marked mutable. The
+  positional reading accepted `[11]`.
+- Retained (`:800`): a Core program whose binders are all immutable cannot justify a mutable
+  MIR root, which refuses `LowersCore` and `LowersUnchecked`.
 
 #### 5. `Memory.VirtualRootsCopy` (`Pipeline.lean:496`)
 
