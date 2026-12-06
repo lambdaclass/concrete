@@ -363,8 +363,9 @@ item of the [protocol requirements](#protocol-requirements).
   inconclusive, never agreement or proved divergence, and never a pass.
 - *Concrete exactly, competitors through a mapping.* Concrete's own observations, its trap
   observations included, are compared with the reference exactly: kind, typed site and diagnostic
-  line are not relaxed to a class. A competitor's outcome necessarily differs in form (a Rust panic
-  or a C `abort()` prints its own diagnostic), so a competitor's trace is compared through a
+  line are not relaxed to a class. A competitor's terminal observation can differ in form from
+  Concrete's (a Rust panic prints its own message; a C `abort()` raises `SIGABRT` and does not
+  itself print a diagnostic), so a competitor's trace is compared through a
   cross-language outcome mapping, preregistered for each benchmark, that relates every terminal
   class of the Concrete program (normal exit, explicit abort or trap, startup refusal with exit
   125, a modelled failure the program reports,
@@ -431,15 +432,17 @@ such.
 
 **Measurement.** Each time ratio is reported with an uncertainty interval, and binary size and,
 where the platform exposes them, retired instructions are reported beside time. The interval method is
-[protocol item 7](#protocol-requirements); run order, counts, stability and retries are item 9,
+[protocol item 8](#protocol-requirements); run order, counts, stability and retries are item 10,
 bounded by fairness rule 5.
 
-**<a id="preregistration"></a>Preregistered protocol.** The detailed measurement protocol cannot be
-exercised before speed comparisons begin at slice 4, and fixing it in this note would leave it
-stale by then. [R-0749](../../../ROADMAP.md#r-0749) therefore delivers, before its first
-measurement, a protocol document, reviewed like code and recorded as a suite revision, that
+**<a id="preregistration"></a>Preregistered protocol.** The detailed measurement protocol depends on
+workloads that arrive slice by slice, and fixing it in this note would leave it stale.
+[R-0749](../../../ROADMAP.md#r-0749) therefore delivers, before its first measurement, a protocol
+document, reviewed like code and recorded as a suite revision, that
 satisfies every item of the list below. This list is the single statement of what the protocol must
-contain; the rest of this note states principles the protocol must respect, not procedures.
+contain; the rest of this note states principles the protocol must respect, not procedures. The
+reviewed protocol applies from the first measurement, including the binary-size and start-up
+measurements of slices 0–3; its speed-specific checks are exercised as their workloads arrive.
 
 <a id="protocol-requirements"></a>**Protocol requirements.**
 
@@ -458,21 +461,27 @@ contain; the rest of this note states principles the protocol must respect, not 
 4. *Cross-language outcome mapping.* For each benchmark, the mapping from every terminal class of
    the Concrete program to the competitor's corresponding outcome and what is compared for each; it
    is applied before a competitor's trace is compared with the reference, and the witness and
-   exclusion rules of item 2 use that same comparison for competitor traces.
-5. *Retained-work evidence per workload class.* What establishes retained work for an emitted
+   exclusion rules of item 2 use that same comparison for competitor traces. It states how
+   termination by a signal (for example `SIGABRT` from a C `abort()`) is observed and mapped, and
+   how an outcome that prints no diagnostic is compared with a Concrete trap that does.
+5. *Full-result verification.* How each program's full result, stronger than an 8-bit exit status,
+   is checked against the reference in every language, with a negative control: a variant that
+   produces a wrong result with the same exit status must be rejected. The method is chosen by
+   R-0749.
+6. *Retained-work evidence per workload class.* What establishes retained work for an emitted
    artifact in each class (start-up, loop kernels, call-heavy and recursive kernels, and later
    classes as they arrive), with half-work controls that must be detected: a loop variant that
    still produces the correct result and keeps scaling with size while doing half the work at run
    time, and a call-heavy variant that still produces the correct result while doing half the work.
-6. *Intentional work removal ([R-0751](../../../ROADMAP.md#r-0751)).* A separate on/off
+7. *Intentional work removal ([R-0751](../../../ROADMAP.md#r-0751)).* A separate on/off
    qualification for work Concrete removes on purpose, with the removed work recorded, deciding
    whether and how its timings enter H3a.
-7. *Hypothesis values and decisions.* τ₁, τ₂ and L; each hypothesis's endpoints, interval and
+8. *Hypothesis values and decisions.* τ₁, τ₂ and L; each hypothesis's endpoints, interval and
    decision rule, with supported, falsified and inconclusive outcomes mutually exclusive; and
    whether and when an inconclusive hypothesis is measured again.
-8. *H3a decision.* The attribution threshold, the cost endpoint and the mutually exclusive outcomes
+9. *H3a decision.* The attribution threshold, the cost endpoint and the mutually exclusive outcomes
    of H3a ([§5](#falsification)).
-9. *Run order and retries.* The run order across languages and configurations, run and warm-up
+10. *Run order and retries.* The run order across languages and configurations, run and warm-up
    counts, the stability criterion, the retry rules and how a result that stays unstable is
    recorded, keeping passed, failed, skipped, cancelled and incomplete distinct.
 
@@ -486,7 +495,7 @@ flags and suite revision, like R-0550. Passed, failed, skipped, cancelled and in
 measurements stay distinct.
 
 **Ablation.** Each lever has a switch. A speedup is attributed to a lever only when the same SHA,
-run with the lever on and off, shows it to the attribution threshold of [protocol item 8](#protocol-requirements).
+run with the lever on and off, shows it to the attribution threshold of [protocol item 9](#protocol-requirements).
 
 ### <a id="growth"></a>Benchmark set growth per slice
 
@@ -494,7 +503,7 @@ The set grows with what the language can express ([slice table](../../../ROADMAP
 
 | Slices | What can be measured | Notes |
 |---|---|---|
-| 0–3 | Harness, recording, binary size and process start-up for a trivial program | No loops: a kernel's work is a constant that every compiler can fold. These slices validate the harness and the equivalence requirement and give size and start-up comparisons only. |
+| 0–3 | Harness, recording, binary size and process start-up for a trivial program | No loops: a kernel's work is a constant that every compiler can fold. These slices validate the harness and the equivalence requirement and give size and start-up comparisons only, all under the reviewed protocol. |
 | 4–5 | Loop kernels (slice 4), call-heavy and recursive kernels (slice 5) | The first speed comparisons, under the input caveat below. |
 | 6–7 | Struct kernels, arrays and indexing, the first H1 kernels against indexed safe Rust, the first layout kernels if R-0731 is approved | |
 | 11 | Programs that read input: `grep`-like scanning and parsing over files and arguments | The first comparisons free of the input caveat; R-0623's target against C is set from this point. |
@@ -510,14 +519,14 @@ full-result check of the [equivalence requirement](#equivalence), the
 [retained-work requirement](#retained-work) and their negative controls. Choosing larger kernels
 does not settle the question: it can make full unrolling less attractive, but a closed-form
 replacement can remain valid at any size, so retained work is established for each emitted artifact
-([protocol item 5](#protocol-requirements)).
+([protocol item 6](#protocol-requirements)).
 
 ## <a id="falsification"></a>5. What would falsify each hypothesis
 
 Each statement below says what result counts against a hypothesis. The interval each decision uses,
 the decision rule, the exact boundaries between supported, falsified and inconclusive, which are
 mutually exclusive, and whether and when an inconclusive hypothesis is measured again are
-[protocol items 7 and 8](#protocol-requirements). An inconclusive result neither supports nor
+[protocol items 8 and 9](#protocol-requirements). An inconclusive result neither supports nor
 falsifies a hypothesis.
 
 - **H1** is falsified on its kernel set if the Concrete/safe-Rust time ratio is shown to exceed
@@ -535,7 +544,7 @@ falsifies a hypothesis.
   lever off is not attributed to the lever because of a small ablation gain), or if the gain is shown
   not to exceed the cost endpoint. For R-0751, whether and how work it removes on purpose enters
   H3a is decided by its separate on/off qualification
-  ([protocol item 6](#protocol-requirements)). A win against an idiomatic program that the optimized competitor matches supports
+  ([protocol item 7](#protocol-requirements)). A win against an idiomatic program that the optimized competitor matches supports
   the weaker claim of [§1](#hypotheses), not a speed advantage over that language.
 - **H3b** is falsified if a benchmark outside every lever's named workloads shows a large speedup,
   or if a large speedup survives with every lever switched off. Either result is recorded and
