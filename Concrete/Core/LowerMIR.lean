@@ -2101,22 +2101,10 @@ private theorem lowerWith_preservesOwnerMutability {slice : Slice} {profile : Pr
     have heq : eq = rfl := rfl
     rw [heq] at hpay
     simp [CoreInput.machineProgram, hpay, Payload.execution, AdmissionView.execution]
-  apply preservesOwnerMutability_of_identity
-  · intro fn locals graph _ root ty _
-    rw [hmut]
-    have hnotMut : coreOwnerMutable core ⟨root.id⟩ = false := by
-      unfold coreOwnerMutable
-      rw [hcoreOwn]
-      cases hlu : AList.lookup (StraightProgram.owners v.located.freshBase v.located.bindings 0) ⟨root.id⟩ with
-      | none => rfl
-      | some desc =>
-        have hmem := alist_lookup_mem hlu
-        simp [owners_not_mutable v.located.freshBase v.located.bindings 0 ⟨root.id⟩ desc hmem]
-    rw [hnotMut]
-    rfl
-  · intro fn roots root hmem _
-    rw [hmut] at hmem
-    cases hmem
+  refine preservesOwnerMutability_of_immutable ?_ hmut
+  intro owner descriptor member
+  rw [hcoreOwn] at member
+  exact owners_not_mutable v.located.freshBase v.located.bindings 0 owner descriptor member
 
 private theorem lowerWith_consumesEvidence {slice : Slice} {profile : Profile}
     {core : CoreInput (sliceLanguage slice)} {v : AdmissionView}

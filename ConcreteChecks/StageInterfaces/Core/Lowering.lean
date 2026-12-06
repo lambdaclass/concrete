@@ -92,7 +92,7 @@ abbrev mirExecution := MIR.Execution (language := testLanguage)
 
 private theorem abortLowering :
     LowersCore (language := testLanguage) ⟨abortingCore, []⟩ (abortMIR .abort) := by
-  refine ⟨rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, ?_, ⟨preservesOwnerMutability_of_identity ?_ nofun, rfl⟩, ?_⟩
+  refine ⟨rfl, rfl, ⟨fun _ h => h, fun _ h => h⟩, ?_, ⟨preservesOwnerMutability_of_immutable (ownership_immutable_of_all (by with_unfolding_all rfl)) rfl, rfl⟩, ?_⟩
   · refine ⟨List.nodup_nil, ?_, nofun, ?_, ?_⟩
     · rintro site _ _ ⟨op, present, notAbort, _, _⟩ _
       have member : (testSite, CoreOperation.abort) = (site, op) := by
@@ -107,9 +107,6 @@ private theorem abortLowering :
       have member := List.mem_singleton.mp present
       cases member
       trivial
-  · intro fn locals graph present
-    cases List.mem_singleton.mp present
-    exact nofun
   · intro _
     have terminal : mirExecution.result (abortMIR .abort) storeInitial (helperTrap .abort) := by
       with_unfolding_all rfl

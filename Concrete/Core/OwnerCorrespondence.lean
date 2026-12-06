@@ -1,11 +1,15 @@
 import Concrete.Interfaces.Contracts
 import ConcreteSpec.Proofs.Basics
 
-/-! # The identity Core-to-MIR owner correspondence
+/-! # The Core-to-MIR owner correspondence
 
-Slice 0 retains each Core binder as the MIR root with the same number. `identityOwners`
-states that correspondence as an `OwnerMap`, and `preservesOwnerMutability_of_identity`
-proves the contract from the identity-numbered statement that the lowering establishes. -/
+`PreservesOwnerMutability` reads the Core binders a MIR root retains from the binding sites
+(`retainedOwners`): parameters by position, and body binders through the origin of the Core
+site that binds them. `RetainsOwner` states the same correspondence as a relation, for the
+Core-to-MIR lemmas of later slices, and `mem_retainedOwners` proves the two agree.
+
+`preservesOwnerMutability_of_immutable` is the form the slice 0 and slice 1 lowering uses: those
+fragments declare no mutable binder, and the lowering marks no root mutable. -/
 
 namespace Concrete.Interfaces
 
@@ -13,86 +17,125 @@ open ConcreteSpec.Core ConcreteSpec.StageInterface
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
-/-- Every declared MIR root whose number names a binder of the same Core function retains
-that binder. -/
-def identityOwners (core : CoreInput language) (mir : MIR lang profile) : OwnerMap :=
-  mir.functions.flatMap fun row =>
-    row.2.1.filterMap fun slot =>
-      if coreDeclaresOwner core row.1 ⟨slot.1.id⟩ then some ((row.1, slot.1), ⟨slot.1.id⟩) else none
+/-- Root `root` of MIR function `fn` retains Core binder `owner`: both are the `i`-th parameter
+of their function, or `owner` is bound at a Core site whose origin locates a MIR instruction of
+`fn` that binds `root`. -/
+def RetainsOwner (core : CoreInput language) (fn : FnId) (graph : MIRGraph lang)
+    (owner : ConcreteSpec.Var) (root : PlaceId) : Prop :=
+  ∃ function, AList.lookup core.machineProgram.body.fns fn = some function ∧
+    ((owner, root) ∈ (function.params.map Prod.fst).zip
+        ((((graph.blocks.toList.find? (·.id == graph.entry)).map (·.params)).getD []).map
+          fun param => param.2.root) ∨
+      ∃ site origin, (owner, site) ∈ stmtBindingSites function.body ∧
+        AList.lookup core.machineProgram.origins site = some origin ∧
+        ∃ block ∈ graph.blocks.toList, ∃ op ∈ block.body,
+          op.origin = origin ∧ root ∈ op.instruction.boundRoots)
 
-theorem mem_identityOwners {core : CoreInput language} {mir : MIR lang profile}
-    {fn : FnId} {root : PlaceId} {owner : ConcreteSpec.Var} :
-    ((fn, root), owner) ∈ identityOwners core mir ↔
-      (∃ locals graph ty, (fn, locals, graph) ∈ mir.functions ∧ (root, ty) ∈ locals) ∧
-        coreDeclaresOwner core fn ⟨root.id⟩ = true ∧ owner = ⟨root.id⟩ := by
-  unfold identityOwners
-  simp only [List.mem_flatMap, List.mem_filterMap]
-  constructor
-  · rintro ⟨⟨fn', locals, graph⟩, row, ⟨root', ty⟩, slot, entry⟩
-    cases declared : coreDeclaresOwner core fn' ⟨root'.id⟩
-    · simp [declared] at entry
-    · simp only [declared, ite_true, Option.some.injEq, Prod.mk.injEq] at entry
-      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := entry
-      exact ⟨⟨locals, graph, ty, row, slot⟩, declared, rfl⟩
-  · rintro ⟨⟨locals, graph, ty, row, slot⟩, declared, rfl⟩
-    exact ⟨(fn, locals, graph), row, (root, ty), slot, by simp [declared]⟩
+/-- `retainedOwners` lists exactly the binders `RetainsOwner` relates to the root. -/
+theorem mem_retainedOwners {core : CoreInput language} {fn : FnId} {graph : MIRGraph lang}
+    {owner : ConcreteSpec.Var} {root : PlaceId} :
+    owner ∈ retainedOwners core fn graph root ↔ RetainsOwner core fn graph owner root := by
+  unfold retainedOwners RetainsOwner
+  cases found : AList.lookup core.machineProgram.body.fns fn with
+  | none => simp
+  | some function =>
+    simp only [List.mem_append, Option.some.injEq, exists_eq_left', List.mem_filterMap]
+    apply or_congr
+    · constructor
+      · rintro ⟨⟨owner', paramRoot⟩, member, picked⟩
+        by_cases same : paramRoot = root
+        · subst same
+          simp only [beq_self_eq_true, ↓reduceIte, Option.some.injEq] at picked
+          subst picked
+          exact member
+        · simp [same] at picked
+      · intro member
+        exact ⟨(owner, root), member, by simp⟩
+    · constructor
+      · rintro ⟨⟨owner', site⟩, bound, picked⟩
+        cases origin : AList.lookup core.machineProgram.origins site with
+        | none => simp [origin] at picked
+        | some o =>
+          simp only [origin] at picked
+          split at picked
+          · rename_i located
+            cases picked
+            simp only [List.any_eq_true, Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem] at located
+            obtain ⟨block, inBlock, op, inBody, sameOrigin, binds⟩ := located
+            exact ⟨site, o, bound, origin, block, inBlock, op, inBody, sameOrigin, binds⟩
+          · cases picked
+      · rintro ⟨site, o, bound, origin, block, inBlock, op, inBody, sameOrigin, binds⟩
+        refine ⟨(owner, site), bound, ?_⟩
+        have located : (graph.blocks.toList.any fun block => block.body.any fun op =>
+            op.origin == o && op.instruction.boundRoots.contains root) = true := by
+          simp only [List.any_eq_true, Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem]
+          exact ⟨block, inBlock, op, inBody, sameOrigin, binds⟩
+        simp only [origin, located, ↓reduceIte]
 
-theorem identityOwners_correspondence (core : CoreInput language) (mir : MIR lang profile) :
-    OwnerCorrespondence core mir (identityOwners core mir) := by
-  refine ⟨?_, ?_, ?_⟩
-  · intro _ _ _ _ first second
-    rw [(mem_identityOwners.mp first).2.2, (mem_identityOwners.mp second).2.2]
-  · intro _ root root' _ first second
-    have same : (⟨root.id⟩ : ConcreteSpec.Var) = ⟨root'.id⟩ :=
-      (mem_identityOwners.mp first).2.2.symm.trans (mem_identityOwners.mp second).2.2
-    cases root
-    cases root'
-    cases same
-    rfl
-  · intro _ _ _ member
-    obtain ⟨declaredLocal, declared, rfl⟩ := mem_identityOwners.mp member
-    exact ⟨declared, declaredLocal⟩
+/-- `PreservesOwnerMutability` as a check (`checkOwnerMutability_iff`). -/
+def checkOwnerMutability (core : CoreInput language) (mir : MIR lang profile) : Bool :=
+  (mir.functions.all fun row => row.2.1.all fun slot =>
+    ((AList.lookup mir.mutableLocals row.1).getD []).contains slot.1 ==
+      retainsMutableOwner core row.1 row.2.2 slot.1) &&
+  (mir.mutableLocals.all fun entry => entry.2.all fun root =>
+    mir.functions.any fun row => row.1 == entry.1 && row.2.1.any (·.1 == root) &&
+      retainsMutableOwner core row.1 row.2.2 root)
 
-/-- On a declared root, the identity correspondence reads the binder with the root's number. -/
-theorem identityOwners_rootMutable {core : CoreInput language} {mir : MIR lang profile}
-    {fn : FnId} {locals graph} {root : PlaceId} {ty}
-    (row : (fn, locals, graph) ∈ mir.functions) (slot : (root, ty) ∈ locals) :
-    (identityOwners core mir).rootMutable core fn root =
-      (coreOwnerMutable core ⟨root.id⟩ && coreDeclaresOwner core fn ⟨root.id⟩) := by
-  unfold OwnerMap.rootMutable OwnerMap.ownerOf
-  cases found : AList.lookup (identityOwners core mir) (fn, root) with
-  | some owner =>
-    obtain ⟨_, declared, rfl⟩ := mem_identityOwners.mp (AList.lookup_mem found)
-    simp [declared]
-  | none =>
-    cases declared : coreDeclaresOwner core fn ⟨root.id⟩ with
-    | false => simp
-    | true =>
-      have member : ((fn, root), (⟨root.id⟩ : ConcreteSpec.Var)) ∈ identityOwners core mir :=
-        mem_identityOwners.mpr ⟨⟨locals, graph, ty, row, slot⟩, declared, rfl⟩
-      obtain ⟨_, present⟩ := AList.lookup_isSome_of_mem member
-      rw [found] at present
-      cases present
+theorem checkOwnerMutability_iff {core : CoreInput language} {mir : MIR lang profile} :
+    checkOwnerMutability core mir = true ↔ PreservesOwnerMutability core mir := by
+  unfold checkOwnerMutability PreservesOwnerMutability
+  simp only [Bool.and_eq_true, List.all_eq_true, List.any_eq_true, beq_iff_eq]
+  apply and_congr
+  · constructor
+    · intro h fn locals graph row root ty slot
+      exact h (fn, locals, graph) row (root, ty) slot
+    · intro h row member slot inSlot
+      exact h row.1 row.2.1 row.2.2 member slot.1 slot.2 inSlot
+  · constructor
+    · intro h fn roots root listed member
+      obtain ⟨row, inFunctions, ⟨sameFn, slot, inLocals, sameRoot⟩, mutable⟩ :=
+        h (fn, roots) listed root member
+      obtain ⟨fn', locals, graph⟩ := row
+      simp only at sameFn sameRoot mutable inFunctions
+      subst sameFn sameRoot
+      exact ⟨locals, graph, slot.2, inFunctions, inLocals, mutable⟩
+    · intro h entry listed root member
+      obtain ⟨locals, graph, ty, inFunctions, inLocals, mutable⟩ := h entry.1 entry.2 root listed member
+      exact ⟨(entry.1, locals, graph), inFunctions, ⟨rfl, (root, ty), inLocals, rfl⟩, mutable⟩
 
-/-- The identity-numbered statement: each declared root is mutable exactly when the binder
-with its number is mutable and declared in the same Core function. -/
-theorem preservesOwnerMutability_of_identity {core : CoreInput language} {mir : MIR lang profile}
-    (roots : ∀ fn locals graph, (fn, locals, graph) ∈ mir.functions → ∀ root ty, (root, ty) ∈ locals →
-      ((AList.lookup mir.mutableLocals fn).getD []).contains root =
-        (coreOwnerMutable core ⟨root.id⟩ && coreDeclaresOwner core fn ⟨root.id⟩))
-    (mutable : ∀ fn roots root, (fn, roots) ∈ mir.mutableLocals → root ∈ roots →
-      ∃ locals graph ty, (fn, locals, graph) ∈ mir.functions ∧ (root, ty) ∈ locals ∧
-        (coreOwnerMutable core ⟨root.id⟩ && coreDeclaresOwner core fn ⟨root.id⟩) = true) :
+/-- The ownership table declares no mutable binder, as a computable check. -/
+theorem ownership_immutable_of_all {core : CoreInput language}
+    (checked : (core.machineProgram.ownership.all fun entry => !entry.2.mutable) = true) :
+    ∀ owner descriptor, (owner, descriptor) ∈ core.machineProgram.ownership →
+      descriptor.mutable = false := by
+  intro owner descriptor member
+  have := List.all_eq_true.mp checked _ member
+  simpa using this
+
+/-- With no mutable Core binder and no mutable MIR root, owner mutability is preserved. -/
+theorem preservesOwnerMutability_of_immutable {core : CoreInput language} {mir : MIR lang profile}
+    (immutable : ∀ owner descriptor, (owner, descriptor) ∈ core.machineProgram.ownership →
+      descriptor.mutable = false)
+    (noMutableRoot : mir.mutableLocals = []) :
     PreservesOwnerMutability core mir := by
-  refine ⟨identityOwners core mir, identityOwners_correspondence core mir, ?_, ?_⟩
-  · intro fn locals graph row root ty slot
-    rw [identityOwners_rootMutable row slot]
-    exact roots fn locals graph row root ty slot
-  · intro fn rootsOf root listed member
-    obtain ⟨locals, graph, ty, row, slot, source⟩ := mutable fn rootsOf root listed member
-    exact ⟨(identityOwners_rootMutable row slot).trans source, locals, graph, ty, row, slot⟩
+  have ownerImmutable : ∀ owner, coreOwnerMutable core owner = false := by
+    intro owner
+    unfold coreOwnerMutable
+    cases found : AList.lookup core.machineProgram.ownership owner with
+    | none => rfl
+    | some descriptor => simpa using immutable owner descriptor (AList.lookup_mem found)
+  refine ⟨?_, ?_⟩
+  · intro fn _ graph _ root _ _
+    rw [noMutableRoot]
+    unfold retainsMutableOwner
+    rw [List.any_eq_false.mpr (fun owner _ => by rw [ownerImmutable]; exact Bool.false_ne_true)]
+    rfl
+  · intro fn roots root listed
+    rw [noMutableRoot] at listed
+    cases listed
 
 end Concrete.Interfaces
 
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh).
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.identityOwners.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.RetainsOwner.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.checkOwnerMutability.eq_1
