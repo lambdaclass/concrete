@@ -12,10 +12,12 @@ import sys
 from pathlib import Path
 
 # A hand-written BIR example and a source built through the registered pipeline (the link inputs
-# `concrete build` writes) have different stage inventories.
+# `concrete build` writes) have different stage inventories. A registered source also writes its
+# run's own BIR carrier, LCB source function and LCB jobs (slice0_bir.lean `emitRegistered`).
 BIR_STAGES = ['bir.txt', 'llvm.ll', 'lcb_job.txt', 'lcb_source.txt', 'lcb_body.ssa', 'lcb_body.s',
               'lcb_rt.ssa', 'lcb_rt.s', 'llvm.o', 'lcb_body.o', 'lcb_rt.o', 'llvm.exe', 'lcb.exe']
-REGISTERED_STAGES = ['component.ll', 'launcher.ll', 'lcb_body.s', 'lcb_rt.ssa', 'lcb_rt.s',
+REGISTERED_STAGES = ['bir.txt', 'lcb_job.txt', 'lcb_source.txt', 'lcb_body.ssa',
+                     'component.ll', 'launcher.ll', 'lcb_body.s', 'lcb_rt.ssa', 'lcb_rt.s',
                      'component.o', 'launcher.o', 'lcb_body.o', 'lcb_rt.o', 'llvm.exe', 'lcb.exe']
 
 
