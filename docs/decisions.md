@@ -24,7 +24,112 @@ Owner, 2026-12-06, verbatim: "we need to make sure all teh theorems are called o
 
 Decided by the owner: every stage theorem is composed into the end-to-end theorem in pipeline order, checked by a gate; a gate covers the whole path from source to the executable `concrete build` publishes; build orchestration, replay and publication move from Bash and Python helpers to Lean.
 
-The plan that carries this out is step 7d in [R-0743](../ROADMAP.md#r-0743), scheduled before slice 0 closes. It is the coordinator's plan, reviewed by Codex and agy, and is not a recorded design decision: each sub-step's design is reviewed when it lands, and any choice that needs a ruling (for example 7d.3's publication commit point) goes through the normal agreement of Claude, Codex and agy, or to the owner. The issue rows and the LLVM module contract the plan cites (ISS-0156, ISS-0157, ISS-0159, ISS-0160, `RegistryLLVMModuleBehaviors`) arrive with the CLI cutover, which is not yet on main.
+The plan that carries this out is step 7d in [R-0743](../ROADMAP.md#r-0743), scheduled before slice 0 closes. It is the coordinator's plan, reviewed by Codex and agy, and is not a recorded design decision: each sub-step's design is reviewed when it lands, and any choice that needs a ruling (for example 7d.3's publication commit point) goes through the normal agreement of Claude, Codex and agy, or to the owner. The issue rows and the LLVM module contract the plan cites (ISS-0156, ISS-0157, ISS-0159, ISS-0160, `RegistryLLVMModuleBehaviors`) are pending the CLI cutover. The [before-slice-1 agreement](#decided-2026-12-06-before-slice1) sets the required claims and closure checks.
+
+<a id="decided-2026-12-06-before-slice1"></a>
+## Decided 2026-12-06 — Gates before slice 1 compiler work
+
+Claude, Codex and agy agreed under the [November 25 delegation](#decided-2026-11-25-freeze-and-grammar).
+The coordinator's convergence record (`pre-slice1-plan.md`) records Claude's agreement.
+Codex's `decide-pre-slice1-r2/codex-final.txt` records the dispositions and the accepted
+“Revised plan”. Its DISAGREE verdict addresses the earlier proposal. Agy's
+`decide-pre-slice1-agy2/agy.out` accepts the revision as written. All three files are in the
+coordinator's `concrete-coord` directory.
+
+B1 spec and grammar work may proceed under the [slice ordering rule](../ROADMAP.md#slice-ordering).
+Reseal design and control preparation may overlap 7d. Final validation and pinning follow the
+landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutover.
+
+**MUST before slice 1 compiler work**
+
+1. Finish 7c. Apply the [converged manifest frame](#converged-2026-12-06-pin-design) and bind its
+   identity through replay. Qualify the SSA work-tick override through the CLI on both backends,
+   reconcile ISS-0161, and correct the binding audit wording and meter scope.
+2. Land 7d.1. Define a reusable registered instance with typed carriers, codec interfaces and
+   exact claim propositions for each slice, backend, route and ordered edge. Derive chain checking,
+   stage coverage and trust reporting from it. Check registry completeness independently and
+   require rejection of dropped, reordered, assumed and weakened links. Demonstrate a second
+   instance using the same build and replay engine without engine edits.
+3. Land 7d.2–7d.4. Use a typed Lean build plan and runner, then tool authorization and transactional
+   publication, then a registered image claim and canonical codecs for authoritative exact-byte
+   replay with a sound offline checker (ISS-0157 and ISS-0160). Reserve a versioned receipt slot
+   for R-0582 per-edge evidence. Compose both LLVM routes to the exact component and launcher
+   modules under `P_registered_print` (ISS-0156), including matched-prefix safety and the terminal
+   observation obligation. Prove the conditional registered LCB image link (ISS-0159) from the
+   successful run's single-entry, no-additional-jobs and validated-body facts under the named
+   native premises. Check the source-to-image bridge and give any residual premise an exact
+   proposition and owner. Publish remaining native gaps and qualify the staged whole-path gate.
+   Recover checked exit and unchecked trap witnesses on both backends and test that suppressing
+   launch admission invalidates the intended claim.
+4. Close slice 0 on the exact candidate SHA. Check the merge-queue inventory and externally
+   re-check the final compiler theorem roots for the published claims, including root completeness,
+   declaration fidelity, axiom policy and rejection of a corrupted proof. Run the focused
+   chain mutations, including mismatched artifacts and suppressed launch admission, and check
+   each failure at its intended obligation. Follow the README on a clean host to build both
+   backends on both registered routes and replay their certificates. Record compiler, kernel,
+   replay and CI step times, peak RSS, binary sizes and SSA ticks with toolchain and cache context.
+   Report gross and net size against R-0743's 41,677 Lean-line reference and re-plan slice budgets.
+   Update R-0583. Disposition ISS-0155's BIR ceiling and unused image-stack budget with boundary
+   controls for any claimed enforcement, and track ISS-0124 against its full closure criteria
+   with slice 0 controls at closure and slice 1 controls in reseal and production qualification.
+   Obtain owner sign-off.
+5. Land one combined reseal. Include the [four checker-first changes](#decided-2026-12-04-r0744-rulings),
+   authoritative `classAt` and `rootType` lookup for `VirtualRootsCopy`, owner correspondence by
+   parameter position and binding occurrence and destination position where origins are shared,
+   and slice-indexed preparation and admission with parser-derived, project-checked diagnostic
+   locations. Seal a shared source semantics interface with a located terminal outcome, one
+   projection and bounded success values that distinguish return 134 from a trap. Certify
+   backend-independent zero-sized representation erasure at `ssaPasses`, accounting for layout,
+   lifetime, ownership, uses and effects while preserving SSA → BIR view equality. Test
+   swapped owners and root renumbering on both routes, byte spans and refusal precedence, and
+   retention of nonzero representations and observable effects. Record the semantic diff,
+   contract owners and controls. Run the Core → MIR A/B on the corrected contract with the
+   replay budget fixed in advance. Measure dependency-closure Lean lines and kernel time
+   separately. Re-pin once dependent proofs and controls pass.
+
+**SHOULD alongside slice 1**
+
+- Run the registered production fixture inventory across applicable routes and backends. Cover
+  construction, move, consume, use-after-move, diagnostic precedence, return 134 and traps.
+  Migrate registered facts, policies, native fixture handoffs, receipt claims and theorem
+  inventories. Retire scalar consumers after equivalent coverage passes (ISS-0158).
+- Finish source observation consumer migration. Stage SSA admission metering with the Copy-only
+  guard first, account for producer work, and qualify the order-preserving metered SCC change.
+  Enable measured repository-wide import exactness after reseal (ISS-0135). Keep CI timing and
+  the 80% advisory. Commit `9ca7d4c59` already partitions the duplicate shard work.
+- Advance B0b parity, adapter proof, sanitizer and fuzzer work and publish the first qualifying
+  R-0749 results. Record the manifest frame in the roadmap and research record.
+
+**LATER**
+
+- Implement R-0582 per-edge witnesses on the versioned interface after slice 0, before relying
+  on scalable per-compilation proof replay.
+- Deliver LP0 and production native-model qualification. Scope stronger LLVM emitter or
+  toolchain proofs as a separate milestone. Prove profile-indexed Memory capacity when a runtime
+  guarantee requires it.
+- Run broader R-0699 mutations at the nightly and release cadence. Address trace agreement when
+  an affected proof needs it or events become observable. Repair the changelog checker. Decide
+  dependency identity before slice 8 and deliver the package manager in Phase G.
+
+The group rejected all-runs Memory no-exhaustion as a slice 0 gate. Memory has exhaustion
+transitions and the intermediate MIR → SSA theorem takes a bound. The LCB observation type
+excludes exhaustion for the execution matched to a terminating LCB run. A runtime capacity
+guarantee needs its own profile-indexed theorem, distinct from the compile-time SSA tick bound.
+
+<a id="converged-2026-12-06-pin-design"></a>
+### Converged manifest pin design
+
+Claude, Codex and agy agreed under the same delegation. The coordinator records the agreement
+in [`decide-pin-key-converged.md`](file:///home/unbalancedparen/projects/concrete-coord/decide-pin-key-converged.md).
+One file-level `language-rules-version` selects the language rules, the entire manifest schema
+and its defaults. A bounded TOML 1.0.0 parse precedes version selection, which precedes
+schema decoding. Accept TOML table headers, dotted keys, inline tables and the full TOML integer
+grammar. The SSA tick budget ranges from 1 through 2^63−1 and defaults to 64,000,000. Use kebab-case
+keys without aliases and refuse unknown keys, including reserved tables until admitted by the
+selected schema. Build and replay, including refusals, share manifest resolution and bind the
+selected version and a typed identity: a manifest-absent marker or the domain-separated SHA-256
+digest of the exact manifest bytes. Check that an unsupported pin with an unknown table yields
+`MANIFEST-PIN`, while a supported pin with a reserved table yields `MANIFEST-KEY`.
 
 <a id="decided-2026-12-06-runtime-performance"></a>
 ## Decided 2026-12-06 — Research the runtime speed of the generated code and compare it with C, C++, Rust and Zig
