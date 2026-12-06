@@ -2771,11 +2771,27 @@ def MIRInst.boundRoots {Ty : Type} {lang : LoweringLanguage Ty} : MIRInst lang â
 def coreOwnerMutable (core : CoreInput language) (owner : ConcreteSpec.Var) : Bool :=
   (AList.lookup core.machineProgram.ownership owner).any (Â·.mutable)
 
+/-- The roots that MIR instructions located at `origin` bind, in block order, then
+instruction order, then destination position. -/
+def MIRGraph.rootsBoundAt {Ty : Type} {lang : LoweringLanguage Ty} (graph : MIRGraph lang)
+    (origin : Origin) : List PlaceId :=
+  graph.blocks.toList.flatMap fun block => block.body.flatMap fun op =>
+    if op.origin = origin then op.instruction.boundRoots else []
+
+/-- The binders that Core statement `body` binds at sites located at `origin`, in binding
+order. -/
+def coreBindersAt {O : Exec.Operands} (origins : AList SiteId Origin) (body : Exec.Stmt O)
+    (origin : Origin) : List ConcreteSpec.Var :=
+  (stmtBindingSites body).filterMap fun (owner, site) =>
+    if AList.lookup origins site = some origin then some owner else none
+
 /-- The Core binders that root `root` of MIR function `fn`, with graph `graph`, retains. The
 correspondence is fixed by the binding sites, not chosen: the `i`-th parameter of the Core
-function is retained by the root of the `i`-th parameter of the MIR entry block, and a binder
-that the Core function binds at `site` is retained by every root that a MIR instruction of `fn`
-located at the origin of `site` binds. A root that retains no binder is synthetic. -/
+function is retained by the root of the `i`-th parameter of the MIR entry block, and the `k`-th
+binder that the Core function binds at sites located at an origin (`coreBindersAt`) is retained
+by the `k`-th root that MIR instructions of `fn` located at that origin bind
+(`MIRGraph.rootsBoundAt`). Positions decide only where several binders or destinations share
+an origin. A root that retains no binder is synthetic. -/
 def retainedOwners (core : CoreInput language) (fn : FnId) (graph : MIRGraph lang)
     (root : PlaceId) : List ConcreteSpec.Var :=
   match AList.lookup core.machineProgram.body.fns fn with
@@ -2785,13 +2801,13 @@ def retainedOwners (core : CoreInput language) (fn : FnId) (graph : MIRGraph lan
     let parameters := ((function.params.map Prod.fst).zip
       (entryParams.map fun param => param.2.root)).filterMap fun (owner, paramRoot) =>
         if paramRoot == root then some owner else none
-    let bound := (stmtBindingSites function.body).filterMap fun (owner, site) =>
+    let bound := (stmtBindingSites function.body).flatMap fun (_, site) =>
       match AList.lookup core.machineProgram.origins site with
-      | none => none
+      | none => []
       | some origin =>
-        if graph.blocks.toList.any (fun block => block.body.any fun op =>
-            op.origin == origin && op.instruction.boundRoots.contains root) then some owner
-        else none
+        ((coreBindersAt core.machineProgram.origins function.body origin).zip
+          (graph.rootsBoundAt origin)).filterMap fun (owner, bound) =>
+            if bound == root then some owner else none
     parameters ++ bound
 
 /-- Root `root` of MIR function `fn` retains a mutable Core binder. -/
@@ -5173,6 +5189,8 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.Disjoint.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.ResidualAddsMatch.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.coreOwnerMutable.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRGraph.rootsBoundAt.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.coreBindersAt.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.retainedOwners.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.retainsMutableOwner.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.PreservesOwnerMutability.eq_1
