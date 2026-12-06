@@ -1082,30 +1082,252 @@ theorem checkedAdd_direct_continuation_accepted :
     cases slot
     cases fetched
 
-/-- Mutant 2e(ii) as a standalone program: the residual add lowered as an unchecked plain add. -/
-private def ssaUnchecked (profile : Profile) (a b : UInt8) : SSA s0Lang profile :=
-  let b0 : SSABlock s0Lang :=
-    ⟨⟨0⟩, [],
-      [.located orig0 (.op (opcode := .arithmetic (.plain .add)) (types := [u8Ty, u8Ty]) (ty := u8Ty)
-        (.reg ⟨0⟩) () (.cons (.literal ⟨[a]⟩) (.cons (.literal ⟨[b]⟩) .nil)) [] [])],
-      .ret (some ⟨u8Ty, .value ⟨0⟩⟩), []⟩
-  ⟨ctrlProj, ctrlMain, [(ctrlMain, ⟨[], some u8Ty⟩)],
-    [(ctrlMain, [], ⟨ssaAddEntry.id, #[b0, ssaAddEntry]⟩)], [], [], []⟩
+/-! ### Mutant 2e(ii): the producer's checked add lowered as an unchecked plain add
 
-/-- Negative control for the relaxed `ResidualAddsMatch`: a residual add needs an SSA
-`addWithOverflow` partner, so lowering it to an unchecked plain add is refused by the contract
-itself, not only by the validator's guard shape. -/
-theorem checkedAdd_unchecked_lowering_refused (profile : Profile) (a b : UInt8) :
-    ¬ ResidualAddsMatch (memAdd profile a b) (ssaUnchecked profile a b) := by
+The control edits the registered producer's output `producerOut` in two places: the residual
+add's `addWithOverflow` becomes an unchecked plain add of the same operands into the same
+destination, and the overflow branch becomes an unconditional jump to its no-overflow
+continuation. The trap block, the boundary origins and every other field are the producer's.
+The edit observes the same `42`, keeps the origin set and every other `BuildsSSA` clause, and
+`ResidualAddsMatch` alone refuses it: the residual add has no `addWithOverflow` partner. -/
+
+/-- A checked `u8` add becomes the unchecked plain add of the same operands. -/
+private def uncheckOp : SSAOp s0Lang → SSAOp s0Lang
+  | .located origin (.addWithOverflow .u8 dst _ lhs rhs) =>
+    .located origin (.op (opcode := .arithmetic (.plain .add)) (types := [u8Ty, u8Ty]) (ty := u8Ty)
+      dst () (.cons lhs (.cons rhs .nil)) [] [])
+  | op => op
+
+/-- In a block, checked adds become unchecked and an overflow branch becomes a jump to its
+no-overflow continuation. -/
+private def uncheckBlock (block : SSABlock s0Lang) : SSABlock s0Lang :=
+  let body := block.body.map uncheckOp
+  match block.ending with
+  | .branch _ _ no => { block with body := body, ending := .jump no }
+  | _ => { block with body := body }
+
+/-- The targeted edit, applied to every block of every graph. -/
+private def uncheck {profile : Profile} (ssa : SSA s0Lang profile) : SSA s0Lang profile :=
+  { ssa with functions := List.map (fun row => (row.1, row.2.1,
+      { row.2.2 with blocks := row.2.2.blocks.map uncheckBlock })) ssa.functions }
+
+private def uncheckedB0 (a b : UInt8) : SSABlock s0Lang :=
+  ⟨⟨0⟩, [],
+    [.located orig0 (.op (opcode := .arithmetic (.plain .add)) (types := [u8Ty, u8Ty]) (ty := u8Ty)
+      (.reg ⟨0⟩) () (.cons (.literal ⟨[a]⟩) (.cons (.literal ⟨[b]⟩) .nil)) [] [])],
+    .jump ⟨⟨2⟩, [⟨u8Ty, .value ⟨0⟩⟩]⟩, [orig0]⟩
+
+/-- The edited output, written out. -/
+private def uncheckedOut (profile : Profile) (a b : UInt8) : SSA s0Lang profile :=
+  { producerOut profile a b with
+    functions := [(ctrlMain, [], ⟨ssaAddEntry.id, #[ssaAddEntry, uncheckedB0 a b, ssaAddB1, ssaAddB2]⟩)] }
+
+private theorem uncheck_producerOut (profile : Profile) (a b : UInt8) :
+    uncheck (producerOut profile a b) = uncheckedOut profile a b := by
+  with_unfolding_all rfl
+
+private def uncheckedB0View (a b : UInt8) : MemoryBlock s0Lang :=
+  ⟨⟨0⟩, [],
+    [⟨orig0, .op (opcode := .arithmetic (.plain .add)) (types := [u8Ty, u8Ty]) (ty := u8Ty)
+      ⟨⟨⟨0⟩, []⟩, .virtual⟩ () (.cons (.literal ⟨[a]⟩) (.cons (.literal ⟨[b]⟩) .nil)) [] []⟩],
+    .jump ⟨⟨2⟩, [⟨u8Ty, .copy ⟨⟨⟨0⟩, []⟩, .virtual⟩⟩]⟩, [orig0]⟩
+
+private theorem uncheckedEntryJump (profile : Profile) (a b : UInt8) :
+    let step := (SSA.Execution (language := s0Core)).step (uncheckedOut profile a b)
+    let pro := mkRegState profile 3 0 [] [] []
+    let head := mkRegState profile 0 0 [] [] []
+    step pro head ∧ ∀ q, step pro q → q = head := by
+  apply emptyJump (ops := []) (s := mkRegState profile 3 0 [] [] []) (id := ⟨0⟩)
+    (src := ⟨⟨3⟩,[],[],.jump ⟨⟨0⟩,[]⟩,[]⟩) (dst := {uncheckedB0View a b with body := []})
+  all_goals first | with_unfolding_all rfl | with_unfolding_all exact fun _ h => nomatch h
+
+private theorem unchecked_step0 (profile : Profile) :
+    let ssa := uncheckedOut profile 20 22
+    let s0 := mkRegState profile 0 0 [] [] []
+    let s1 := mkRegState profile 0 1 [⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 42))]
+    (SSA.Execution (language := s0Core)).step ssa s0 s1 ∧
+    ∀ next, (SSA.Execution (language := s0Core)).step ssa s0 next → next = s1 := by
+  intro ssa s0 s1
+  let mid0 := mkRegState profile 0 0 [⟨0⟩] [] []
+  let mid1 := mkRegState profile 0 0 [⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 42))]
+  have hStep : (ssa.regView (language := s0Core)).metaView.InstructionStepWith s0 s1 false true
+      (.op (opcode := .arithmetic (.plain .add)) (types := [u8Ty, u8Ty]) (ty := u8Ty)
+        ⟨⟨⟨0⟩, []⟩, .virtual⟩ () (.cons (.literal ⟨[20]⟩) (.cons (.literal ⟨[22]⟩) .nil)) [] []) false := by
+    refine ⟨[.scalar (.int .u8 20), .scalar (.int .u8 22)], s0, [], .scalar (.int .u8 42), [],
+      ⟨Mem.Memory.empty, {}, []⟩, mid1,
+      by with_unfolding_all rfl, by with_unfolding_all rfl, rfl,
+      ⟨rfl, by with_unfolding_all rfl, rfl, rfl⟩, rfl, ?_, by with_unfolding_all rfl⟩
+    show Memory.WriteParams _ _ _ _ _ false _
+    apply Memory.WriteParams.cons (started := mid0) (stored := mid1)
+    · exact ⟨List.not_mem_nil, Or.inl ⟨rfl, rfl⟩⟩
+    · exact ⟨⟨by with_unfolding_all rfl, nofun⟩, nofun,
+        by with_unfolding_all rfl, by with_unfolding_all rfl, nofun⟩
+    · exact .nil _
+  constructor
+  · refine ⟨by with_unfolding_all rfl, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
+    exact (locatedOutcomeAt (uncheckedB0View 20 22) (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl)).mpr hStep
+  · intro next ⟨_, hst, _⟩
+    change (ssa.regView (language := s0Core)).Step s0 next at hst
+    simp only [RegView.Step, s0, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+    cases hne : next.resourceExhausted with
+    | true =>
+      rw [ite_eq_left (by simp [hne])] at hst
+      obtain ⟨_, _, outcome⟩ := hst
+      have hinst := (locatedOutcomeAt (uncheckedB0View 20 22) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp outcome
+      obtain ⟨vs, ar, ops, res, effs, chg, stor, hra, _, hops, hop, _, hw, _⟩ := hinst
+      have hraEq : (vs, ar) = ([.scalar (.int .u8 20), .scalar (.int .u8 22)], s0) := by
+        with_unfolding_all exact Option.some.inj hra.symm
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj hraEq
+      have hopsEq : ops = [] := by with_unfolding_all exact (Option.some.inj hops).symm
+      subst hopsEq
+      have hchg : chg = ⟨Mem.Memory.empty, {}, []⟩ := hop.2.2.2.symm
+      subst hchg
+      exact (hw.2.2 (by with_unfolding_all exact trivial)).elim
+    | false =>
+      rw [ite_eq_right (by simp [hne])] at hst
+      have hinst := (locatedOutcomeAt (uncheckedB0View 20 22) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp hst
+      obtain ⟨vs, ar, ops, res, effs, chg, stor, hra, _, hops, hop, _, hw, rfl⟩ := hinst
+      have hraEq : (vs, ar) = ([.scalar (.int .u8 20), .scalar (.int .u8 22)], s0) := by
+        with_unfolding_all exact Option.some.inj hra.symm
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj hraEq
+      have hopsEq : ops = [] := by with_unfolding_all exact (Option.some.inj hops).symm
+      subst hopsEq
+      have hresEq : res = .scalar (.int .u8 42) := by
+        have h := hop.2.1; with_unfolding_all exact (Res.ok.inj h).symm
+      have heffs : effs = [] := hop.2.2.1
+      have hchg : chg = ⟨Mem.Memory.empty, {}, []⟩ := hop.2.2.2.symm
+      subst hresEq; subst heffs; subst hchg
+      change Memory.WriteParams _ _ _ _ _ false _ at hw
+      cases hw with
+      | cons hbeg hw1 hnil =>
+        rename_i started stored1
+        rcases hbeg.2 with ⟨_, hEq⟩ | ⟨hMat, _⟩
+        · rw [hEq] at hw1
+          have hstor : stored1 = mid1 := by with_unfolding_all exact Option.some.inj hw1.2.2.1.symm
+          have hstored := (writeParams_nil_eq hnil).trans hstor
+          subst hstored
+          with_unfolding_all rfl
+        · exact absurd hMat (by with_unfolding_all intro h; cases h)
+
+private theorem unchecked_chain (profile : Profile) :
+    let ssa := uncheckedOut profile 20 22
+    let s0 := mkRegState profile 0 0 [] [] []
+    let s2 := mkRegState profile 2 0 [⟨2⟩, ⟨0⟩] [⟨2⟩, ⟨0⟩]
+      [(⟨2⟩, .scalar (.int .u8 42)), (⟨0⟩, .scalar (.int .u8 42))]
+    DetChain ((SSA.Execution (language := s0Core)).step ssa) s0 s2 ∧
+    (∀ o, (SSA.Execution (language := s0Core)).result ssa s2 o ↔ o = retObs 42) := by
+  intro ssa s0 s2
+  let s1 := mkRegState profile 0 1 [⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 42))]
+  let b2View : MemoryBlock s0Lang :=
+    ⟨⟨2⟩, [⟨u8Ty, ⟨⟨⟨2⟩, []⟩, .virtual⟩⟩], [],
+      .ret (some ⟨u8Ty, .copy ⟨⟨⟨2⟩, []⟩, .virtual⟩⟩), []⟩
+  let started := mkRegState profile 2 0 [⟨2⟩, ⟨0⟩] [⟨0⟩] [(⟨0⟩, .scalar (.int .u8 42))]
+  obtain ⟨h01, h01u⟩ := unchecked_step0 profile
+  have h12 : (SSA.Execution (language := s0Core)).step ssa s1 s2 := by
+    refine ⟨by with_unfolding_all rfl, ?_, ⟨_, by with_unfolding_all rfl⟩⟩
+    refine (locatedOutcomeAt (uncheckedB0View 20 22) (by with_unfolding_all rfl)
+      (by with_unfolding_all rfl)).mpr ⟨rfl,
+      [.scalar (.int .u8 42)], s1, b2View, by with_unfolding_all rfl, by with_unfolding_all rfl, rfl, ?_⟩
+    with_unfolding_all
+      apply Memory.WriteParams.cons (started := started) (stored := s2)
+    · exact ⟨by simp [s1, mkRegState], Or.inl ⟨rfl, rfl⟩⟩
+    · exact ⟨⟨by with_unfolding_all rfl, nofun⟩, nofun,
+        by with_unfolding_all rfl, by with_unfolding_all rfl, nofun⟩
+    · exact .nil _
+  have h12u : ∀ next, (SSA.Execution (language := s0Core)).step ssa s1 next → next = s2 := by
+    intro next ⟨_, hst, _⟩
+    change (ssa.regView (language := s0Core)).Step s1 next at hst
+    simp only [RegView.Step, s1, mkRegState, Bool.false_eq_true, ↓reduceIte] at hst
+    cases hne : next.resourceExhausted with
+    | true =>
+      rw [ite_eq_left (by simp [hne])] at hst
+      obtain ⟨_, _, outcome⟩ := hst
+      have hrest := (locatedOutcomeAt (uncheckedB0View 20 22) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp outcome
+      obtain ⟨_, vs, ar2, tgt, hro, hba, _, hpo⟩ := hrest
+      have hroEq : (vs, ar2) = ([.scalar (.int .u8 42)], s1) := by
+        with_unfolding_all exact Option.some.inj hro.symm
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj hroEq
+      have htgtEq : tgt = b2View := by with_unfolding_all exact Option.some.inj hba.symm
+      subst htgtEq
+      exact (hpo.2.2 (by with_unfolding_all exact trivial)).elim
+    | false =>
+      rw [ite_eq_right (by simp [hne])] at hst
+      have hrest := (locatedOutcomeAt (uncheckedB0View 20 22) (by with_unfolding_all rfl)
+        (by with_unfolding_all rfl)).mp hst
+      obtain ⟨_, vs, ar2, tgt, hro, hba, _, hwp⟩ := hrest
+      have hroEq : (vs, ar2) = ([.scalar (.int .u8 42)], s1) := by
+        with_unfolding_all exact Option.some.inj hro.symm
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj hroEq
+      have htgtEq : tgt = b2View := by with_unfolding_all exact Option.some.inj hba.symm
+      subst htgtEq
+      cases hwp with
+      | cons hbeg hw hnil =>
+        rename_i started' stored'
+        rcases hbeg.2 with ⟨_, hEq⟩ | ⟨hMat, _⟩
+        · rw [hEq] at hw
+          have hstor' : stored' = s2 := by with_unfolding_all exact Option.some.inj hw.2.2.1.symm
+          exact (writeParams_nil_eq hnil).trans hstor'
+        · exact absurd hMat (by with_unfolding_all intro h; cases h)
+  refine ⟨.cons h01 h01u (.cons h12 h12u (.nil s2)), fun o => ?_⟩
+  have hr : (SSA.Execution (language := s0Core)).result ssa s2 (retObs 42) := by
+    with_unfolding_all rfl
+  exact ⟨fun h => (Option.some.inj (hr.symm.trans h)).symm, fun h => h ▸ hr⟩
+
+/-- Negative control for the relaxed `ResidualAddsMatch`, from the registered producer: the
+producer's output meets `BuildsSSA`; the edit `uncheck` lowers its residual add as an unchecked
+plain add and still observes `42`, keeps the project, entry, layouts, header and origin set, and
+refines the Memory program; but the residual add has no `addWithOverflow` partner, so
+`ResidualAddsMatch` refuses it. -/
+theorem checkedAdd_unchecked_lowering_refused :
+    BuildsSSA (language := s0Core) (memAdd lcbProfile 20 22) (producerOut lcbProfile 20 22) ∧
+    (SSA.Execution (language := s0Core)).observes (uncheck (producerOut lcbProfile 20 22)) (retObs 42) ∧
+    ((uncheck (producerOut lcbProfile 20 22)).project = (memAdd lcbProfile 20 22).project ∧
+      (uncheck (producerOut lcbProfile 20 22)).entry = (memAdd lcbProfile 20 22).entry ∧
+      (uncheck (producerOut lcbProfile 20 22)).layouts = (memAdd lcbProfile 20 22).layouts ∧
+      ((uncheck (producerOut lcbProfile 20 22)).signatures = (memAdd lcbProfile 20 22).signatures ∧
+        (uncheck (producerOut lcbProfile 20 22)).declarations = (memAdd lcbProfile 20 22).declarations) ∧
+      PreservesOrigins (memAdd lcbProfile 20 22).origins (uncheck (producerOut lcbProfile 20 22)).origins ∧
+      BehaviorRefinement (Memory.Execution (language := s0Core)) (SSA.Execution (language := s0Core))
+        (Memory.Execution (language := s0Core)).result (SSA.Execution (language := s0Core)).result
+        (memAdd lcbProfile 20 22) (uncheck (producerOut lcbProfile 20 22))) ∧
+    ¬ ResidualAddsMatch (memAdd lcbProfile 20 22) (uncheck (producerOut lcbProfile 20 22)) := by
+  rw [uncheck_producerOut]
+  let p := lcbProfile
+  obtain ⟨project, entry, layouts, header, origins, _⟩ := producerOut_builds
+  obtain ⟨hmC, hmEnd⟩ := memAdd_20_22_chain p
+  obtain ⟨body, hsEnd⟩ := unchecked_chain p
+  obtain ⟨go, only⟩ := uncheckedEntryJump p 20 22
+  have hsC := DetChain.cons go only body
+  have hsObs : (SSA.Execution (language := s0Core)).observes (uncheckedOut p 20 22) (retObs 42) :=
+    (hsC.observes_iff (by with_unfolding_all rfl) (fun _ h => by with_unfolding_all exact h)
+      hsEnd (retObs 42)).mpr rfl
+  have hRef : BehaviorRefinement (Memory.Execution (language := s0Core))
+      (SSA.Execution (language := s0Core))
+      (Memory.Execution (language := s0Core)).result (SSA.Execution (language := s0Core)).result
+      (memAdd p 20 22) (uncheckedOut p 20 22) :=
+    hsC.refines ⟨_, by with_unfolding_all rfl, hmC.toSteps⟩ ((hmEnd _).mpr rfl)
+      (fun _ h => by with_unfolding_all exact h) hsEnd (by with_unfolding_all rfl)
+  have sameOrigins : (uncheckedOut p 20 22).origins = (producerOut p 20 22).origins := by
+    with_unfolding_all rfl
+  refine ⟨producerOut_builds, hsObs,
+    ⟨project, entry, layouts, header, sameOrigins ▸ origins, hRef⟩, ?_⟩
   rintro ⟨_, _, _, _, complete, _⟩
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, atSSA, _⟩ := complete _ _ (memAdd_residual_at profile a b)
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, atSSA, _⟩ := complete _ _ (memAdd_residual_at p 20 22)
     ⟨⟨0, .overflow, .residual⟩, List.mem_cons_self, rfl, rfl⟩
   obtain ⟨_, _, block, idx, fn, inGraph, _, _, fetched⟩ := atSSA
   obtain ⟨_, rfl, rfl⟩ := mem_singleton_triple fn
+  change block ∈ [ssaAddEntry, uncheckedB0 20 22, ssaAddB1, ssaAddB2] at inGraph
   rcases List.mem_cons.mp inGraph with rfl | rest
   · cases idx <;> cases fetched
-  · cases List.mem_singleton.mp rest
-    cases idx <;> cases fetched
+  rcases List.mem_cons.mp rest with rfl | rest
+  · cases idx <;> cases fetched
+  rcases List.mem_cons.mp rest with rfl | rest
+  · cases idx <;> cases fetched
+  · cases List.mem_singleton.mp rest; cases idx <;> cases fetched
 
 /-- Control 1b (`255 + 1 → status 134` with exact stderr): end-to-end execution across Memory/SSA/BIR,
 `ResidualAddsMatch`, `BuildsSSA`, and `BuildsBIR`. -/
