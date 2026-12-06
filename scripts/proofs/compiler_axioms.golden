@@ -6034,8 +6034,6 @@ Option.instDecidableEq.eq_1
 Option.instDecidableEq.eq_2	
 Option.instDecidableEq.eq_3	
 Option.instDecidableEq.eq_4	
-Option.isNone.eq_1	
-Option.isNone.eq_2	
 SeqRight.seqRight.eq_1	
 Std.Legacy.Range.mk.congr_simp	
 String.decEq.eq_1	
@@ -7281,7 +7279,6 @@ _private.Concrete.Certificate.0.Concrete.Certificate.overflowPairLCB	Classical.c
 _private.Concrete.Certificate.0.Concrete.Certificate.overflowPairLCB._proof_1_1	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.pinned.eq_1	propext
 _private.Concrete.Certificate.0.Concrete.Certificate.raisedManifest_project	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.refusedSelections	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.registeredCertificate.eq_1	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.registeredEnvelope	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.registeredLLVMPreLinkChecks	Classical.choice Quot.sound propext
@@ -7331,8 +7328,6 @@ _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.key.match_3.eq_1	p
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.key.match_3.eq_2	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.key.match_3.eq_3	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.key.match_3.eq_4	propext
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.languageRulesVersion?.match_1.eq_1	propext
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.languageRulesVersion?.match_1.eq_2	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.lex.match_3.eq_1	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.lex.match_3.eq_2	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.path.match_3.eq_1	propext
@@ -7369,8 +7364,6 @@ _private.Concrete.Certificate.0.Option.instDecidableEq.match_1.eq_1
 _private.Concrete.Certificate.0.Option.instDecidableEq.match_1.eq_2	
 _private.Concrete.Certificate.0.Option.instDecidableEq.match_3.eq_1	
 _private.Concrete.Certificate.0.Option.instDecidableEq.match_3.eq_2	
-_private.Concrete.Certificate.0.Option.isSome.match_1.eq_1	
-_private.Concrete.Certificate.0.Option.isSome.match_1.eq_2	
 _private.Concrete.Certificate.0.String.decEq.match_1.eq_1	
 _private.Concrete.Certificate.0.String.decEq.match_3.eq_1	
 _private.Concrete.Certificate.0.instDecidableEqList.match_1.eq_1	

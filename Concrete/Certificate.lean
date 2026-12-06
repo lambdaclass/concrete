@@ -2127,32 +2127,24 @@ private def pinned (rest : String) : Option ByteArray :=
 /-- The root manifest that raises the SSA work limit one tick above the default. -/
 private def raisedManifest : Option ByteArray := pinned "[budgets]\nssa-work-ticks = 64000001\n"
 
--- Kernel evaluation of a pinned manifest's text through `Driver.Project.resolve` recurses deeper
--- than the default elaborator limit.
-set_option maxRecDepth 1024 in
 private theorem raisedManifest_project :
     ProjectMatches raisedManifest ConcreteSpec.Project.supportedLanguage (Driver.productionSSAWork + 1) := by
-  cbv <;> decide
+  cbv
 
-set_option maxRecDepth 1024 in
-/-- A pin alone, an omitted key, an empty `[budgets]` table and the explicit default all give
-single-file mode's selection, so they record the same version and select identical profiles. Every
-TOML string form of the pin decodes to the same version. -/
-example : manifestSelection (pinned "") = manifestSelection none ∧
-    manifestSelection (pinned "[budgets]\n") = manifestSelection none ∧
-    manifestSelection (pinned "[budgets]\nssa-work-ticks = 64000000\n") = manifestSelection none ∧
-    manifestSelection (some "language-rules-version = '0.1'\n".toUTF8) = manifestSelection none := by
-  refine ⟨?_, ?_, ?_, ?_⟩ <;> cbv <;> decide
+/-! A pin alone, an omitted key, an empty `[budgets]` table and the explicit default all give
+single-file mode's selection (`projectMatches_standalone`), so they record the same version and
+select identical profiles; every TOML string form of the pin decodes to the same version. The
+resolver refuses an empty manifest (no pin), a malformed or wrongly typed pin and an unknown table,
+so none of them binds a certificate. Each is evaluated on its own. -/
 
-set_option maxRecDepth 1024 in
-/-- The resolver refuses a manifest without the pin (also an empty one), with an unsupported pin, a
-malformed or wrongly typed pin, or an unknown table, so none of them binds a certificate. -/
-private theorem refusedSelections :
-    [some "".toUTF8, some "[budgets]\nssa-work-ticks = 64000001\n".toUTF8,
-      some "language-rules-version = \"0.2\"\n[budgets]\nssa-work-ticks = 64000001\n".toUTF8,
-      some "language-rules-version = \"0.01\"\n".toUTF8, some "language-rules-version = 1\n".toUTF8,
-      pinned "[policy]\n"].all (manifestSelection · |>.isNone) = true := by
-  cbv <;> decide
+example : ProjectMatches (pinned "") ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork := by cbv
+example : ProjectMatches (pinned "[budgets]\n") ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork := by cbv
+example : ProjectMatches (pinned "[budgets]\nssa-work-ticks = 64000000\n") ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork := by cbv
+example : ProjectMatches (some "language-rules-version = '0.1'\n".toUTF8) ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork := by cbv
+example : manifestSelection (some "".toUTF8) = none := by cbv
+example : manifestSelection (some "language-rules-version = \"0.01\"\n".toUTF8) = none := by cbv
+example : manifestSelection (some "language-rules-version = 1\n".toUTF8) = none := by cbv
+example : manifestSelection (pinned "[policy]\n") = none := by cbv
 
 /-- The raising manifest without its pin. -/
 private def unpinnedRaised : Option ByteArray := some "[budgets]\nssa-work-ticks = 64000001\n".toUTF8
@@ -2161,10 +2153,8 @@ private def unpinnedRaised : Option ByteArray := some "[budgets]\nssa-work-ticks
 private def unsupportedRaised : Option ByteArray :=
   some "language-rules-version = \"0.2\"\n[budgets]\nssa-work-ticks = 64000001\n".toUTF8
 
-set_option maxRecDepth 1024 in
-private theorem unpinnedRaised_refused : manifestSelection unpinnedRaised = none := by cbv <;> decide
-set_option maxRecDepth 1024 in
-private theorem unsupportedRaised_refused : manifestSelection unsupportedRaised = none := by cbv <;> decide
+private theorem unpinnedRaised_refused : manifestSelection unpinnedRaised = none := by cbv
+private theorem unsupportedRaised_refused : manifestSelection unsupportedRaised = none := by cbv
 
 /-- The native and LLVM production profiles at the raised limit. -/
 private abbrev nativeRaised : Profile := { nativeProduction with maxSSAWork := Driver.productionSSAWork + 1 }
