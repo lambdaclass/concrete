@@ -9,7 +9,7 @@ equal effects. Until the 2026-12-06 reseal this was the last conjunct of the sea
 refinement only. The producers still prove `Memory.CheckpointRefinement`
 (`Concrete.Memory.lowerGraph_checkpointRefinement`,
 `Concrete.Memory.Validate.lowerMemory_checkpointRefinement`), and the reachable-state
-corollaries (`LowersMemory.reachable_represents_resident`) consume it. -/
+corollaries (`Concrete.Memory.CheckpointRefinement.reachable_represents_resident`) consume it. -/
 
 namespace Concrete.Interfaces
 
