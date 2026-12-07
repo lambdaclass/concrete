@@ -1,3 +1,9 @@
+import ConcreteSpec.Spec.Basics
+import ConcreteSpec.Spec.Ident
+import ConcreteSpec.Spec.Slice0Rules
+import ConcreteSpec.Spec.Slice0Syntax
+import ConcreteSpec.Spec.Slice1Syntax
+import ConcreteSpec.Spec.Surface0
 import ConcreteSpec.StageInterface
 import ConcreteSpec.Surface1
 import ConcreteSpec.Surface1Elaboration
