@@ -30,11 +30,12 @@ OS liveness, stderr and exit progress, and agreement with the target ISA.
   R-0603 own the project decoder beyond the slice 0 schema (the pin and `[budgets]`), its later
   key spellings and revisions,
   project and dependency identity resolution, and the CI requirement for a recorded assumption
-  diff. The current recognizer bounds bytes and decoded nesting in the TOML syntax used by the
-  fixtures. R-0589 owns full TOML conformance, including arrays of tables, indexed key and table
-  lookups, the admission judgment, and correspondence theorems for the driver checks.
-  R-0589 also tracks distinguishing valid TOML outside the supported subset from malformed input
-  in CLI diagnostics. Until then, such input produces a structured driver refusal. The Lean policy checker
+  diff. The recognizer accepts the whole TOML 1.0.0 grammar within its byte and nesting bounds
+  (floats, date-times, arrays of tables and every other value and header form) and classifies each
+  value by type, so valid TOML outside the selected schema is a pin, key or value refusal
+  (`MANIFEST-PIN`, `MANIFEST-KEY`, `MANIFEST-VALUE`), and only text that is not TOML is
+  `MANIFEST-SYNTAX`. R-0589 owns indexed key and table lookups, the admission judgment, and
+  correspondence theorems for the driver checks. The Lean policy checker
   can exercise typed requirements against slice 0 MIR and returns per-function coverage. It reports
   missing stack evidence explicitly. Inherited policy conjunction has a regression control.
   Independent compiler fact derivations and their soundness belong to R-0575.

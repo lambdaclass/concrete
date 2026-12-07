@@ -793,6 +793,13 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       pin_type pin_duplicate reserved_inline reserved_dotted \
       budget_value budget_string budget_key budget_table budget_duplicate \
       'integer:1__0' 'integer:_1' 'integer:1_' 'integer:01' 'integer:1x' tool \
+      'budget_type:1.5:a float' 'budget_type:-inf:a float' 'budget_type:6.4e7:a float' \
+      'budget_type:1979-05-27T07:32:00Z:an offset date-time' \
+      'budget_type:1979-05-27 07:32:00.5:a local date-time' \
+      'budget_type:1979-05-27:a local date' 'budget_type:07:32:00:a local time' \
+      'budget_type:[[1], [2.5]]:an array' \
+      'syntax:1.e5' 'syntax:00.5' 'syntax:Inf' 'syntax:1979-02-30' 'syntax:24:00:00' 'syntax:07:32' \
+      pin_gate_float pin_gate_datetime pin_gate_array pin_gate_array_table pin_float array_table \
       malformed comment quote_after_key quote_value triple_key array_eof array_depth array_comment \
       depth 'depth:"' 'depth:""' 'depth:"""' size encoding directory symlink; do
     project_file="$project_dir/Concrete.toml"
@@ -813,6 +820,37 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
         # The pin gate reads the pin before any table: a future version's table is not reached.
         printf 'language-rules-version = "0.2"\n[policy]\nx = 1\n' >"$project_file"
         expected="Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\"." ;;
+      pin_gate_float)
+        # The bounded parse reads every TOML 1.0.0 value before the pin gate.
+        printf 'language-rules-version = "0.2"\n[policy]\nx = 1.5\ny = 6.626e-34\nz = -inf\nw = nan\n' >"$project_file"
+        expected="Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\"." ;;
+      pin_gate_datetime)
+        printf 'language-rules-version = "0.2"\n[policy]\na = 1979-05-27T07:32:00-07:00\nb = 1979-05-27 07:32:00Z\nc = 1979-05-27T07:32:00.999\nd = 1979-05-27\ne = 07:32:00\n' >"$project_file"
+        expected="Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\"." ;;
+      pin_gate_array)
+        printf '%s\n' 'language-rules-version = "0.2"' '[policy]' \
+          "x = [[1, 2.5], ['a', \"b\", '''c''', \"\"\"d\"\"\"], [1979-05-27, 07:32:00]]" \
+          'y = [' '  1, # one' '  2,' ']' >"$project_file"
+        expected="Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\"." ;;
+      pin_gate_array_table)
+        printf 'language-rules-version = "0.2"\n[[workspace.members]]\nname = "a"\n[[workspace.members]]\nname = "b"\n' >"$project_file"
+        expected="Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\"." ;;
+      pin_float)
+        printf 'language-rules-version = 0.1\n' >"$project_file"
+        expected="Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example \"0.1\"" ;;
+      array_table)
+        printf "$pin"'[[budgets]]\nssa-work-ticks = 5\n' >"$project_file"
+        expected="Concrete.toml has unknown array of tables '[[budgets]]'" ;;
+      budget_type:*)
+        # Every TOML 1.0.0 value is well-formed: a value of another type is a value refusal.
+        value=${manifest_case#budget_type:}; found=${value##*:}; value=${value%:*}
+        printf "$pin"'[budgets]\nssa-work-ticks = %s\n' "$value" >"$project_file"
+        expected="Concrete.toml: \`budgets.ssa-work-ticks\` must be an integer from 1 to 9,223,372,036,854,775,807, found $found" ;;
+      syntax:*)
+        # Outside the TOML 1.0.0 grammar (a malformed float, an impossible date or time), the value
+        # is not TOML: a syntax refusal at the whole bare value.
+        printf "$pin"'[budgets]\nssa-work-ticks = %s\n' "${manifest_case#syntax:}" >"$project_file"
+        expected='Concrete.toml is malformed' ;;
       pin_gate_value)
         printf 'language-rules-version = "0.01"\n[policy]\n' >"$project_file"
         expected="Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example \"0.1\"" ;;
@@ -901,32 +939,38 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     case "$manifest_case" in
       # The pin line is 31 bytes; a value is cited from its first byte through its last, a string
       # with its delimiters.
-      policy) span=32..38; rule=SchemaItemKnown; revision=2 ;;
-      reserved_inline) span=31..43; rule=SchemaItemKnown; revision=2 ;;
-      reserved_dotted) span=31..40; rule=SchemaItemKnown; revision=2 ;;
-      pin_gate) span=25..30; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
+      policy) span=32..38; rule=SchemaItemKnown; revision=3 ;;
+      reserved_inline) span=31..43; rule=SchemaItemKnown; revision=3 ;;
+      reserved_dotted) span=31..40; rule=SchemaItemKnown; revision=3 ;;
+      pin_gate|pin_gate_float|pin_gate_datetime|pin_gate_array|pin_gate_array_table)
+        span=25..30; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
+      pin_float) span=25..28; rule=LanguageRulesVersionValueAccepted ;;
+      array_table) span=33..40; rule=SchemaItemKnown; revision=3 ;;
+      budget_type:*) value=${manifest_case#budget_type:}; value=${value%:*}
+        span=58..$((58 + ${#value})); rule=SSAWorkTicksAccepted ;;
+      syntax:*) value=${manifest_case#syntax:}; span=58..$((58 + ${#value})); rule=SyntaxAccepted; revision=3 ;;
       pin_gate_value) span=25..31; rule=LanguageRulesVersionValueAccepted ;;
-      package) span=32..39; rule=SchemaItemKnown; revision=2 ;;
-      tool) span=32..36; rule=SchemaItemKnown; revision=2 ;;
+      package) span=32..39; rule=SchemaItemKnown; revision=3 ;;
+      tool) span=32..36; rule=SchemaItemKnown; revision=3 ;;
       pin_missing) span=0..0; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
       pin_unsupported) span=25..30; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
       pin_value) span=25..31; rule=LanguageRulesVersionValueAccepted ;;
       pin_type) span=25..26; rule=LanguageRulesVersionValueAccepted ;;
-      pin_duplicate) span=31..53; rule=SyntaxAccepted; revision=2 ;;
+      pin_duplicate) span=31..53; rule=SyntaxAccepted; revision=3 ;;
       budget_value) span=58..59; rule=SSAWorkTicksAccepted ;;
       budget_string) span=58..68; rule=SSAWorkTicksAccepted ;;
-      integer:*) value=${manifest_case#integer:}; span=58..$((58 + ${#value})); rule=SyntaxAccepted; revision=2 ;;
-      budget_key) span=41..54; rule=SchemaItemKnown; revision=2 ;;
-      budget_table) span=32..38; rule=SchemaItemKnown; revision=2 ;;
-      budget_duplicate) span=60..74; rule=SyntaxAccepted; revision=2 ;;
-      malformed) span=9..10; rule=SyntaxAccepted; revision=2 ;;
-      comment) span=37..38; rule=SyntaxAccepted; revision=2 ;;
-      quote_after_key|triple_key) span=2..3; rule=SyntaxAccepted; revision=2 ;;
-      quote_value) span=9..9; rule=SyntaxAccepted; revision=2 ;;
-      array_eof) span=7..7; rule=SyntaxAccepted; revision=2 ;;
-      array_comment) span=23..24; rule=SyntaxAccepted; revision=2 ;;
-      array_depth) span=17..18; rule=DepthAccepted; revision=2 ;;
-      depth|depth:*) span=34..35; rule=DepthAccepted; revision=2 ;;
+      integer:*) value=${manifest_case#integer:}; span=58..$((58 + ${#value})); rule=SyntaxAccepted; revision=3 ;;
+      budget_key) span=41..54; rule=SchemaItemKnown; revision=3 ;;
+      budget_table) span=32..38; rule=SchemaItemKnown; revision=3 ;;
+      budget_duplicate) span=60..74; rule=SyntaxAccepted; revision=3 ;;
+      malformed) span=9..10; rule=SyntaxAccepted; revision=3 ;;
+      comment) span=37..38; rule=SyntaxAccepted; revision=3 ;;
+      quote_after_key|triple_key) span=2..3; rule=SyntaxAccepted; revision=3 ;;
+      quote_value) span=9..9; rule=SyntaxAccepted; revision=3 ;;
+      array_eof) span=7..7; rule=SyntaxAccepted; revision=3 ;;
+      array_comment) span=23..24; rule=SyntaxAccepted; revision=3 ;;
+      array_depth) span=17..18; rule=DepthAccepted; revision=3 ;;
+      depth|depth:*) span=34..35; rule=DepthAccepted; revision=3 ;;
       size) span=65536..65537; rule=SizeAccepted ;;
       encoding) span=2..3; rule=EncodingAccepted ;;
     esac
@@ -934,11 +978,11 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     case "$manifest_case" in
       directory|symlink) code=READ ;;
       array_depth|depth:*) code=DEPTH ;;
-      malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment|budget_duplicate|pin_duplicate|integer:*)
+      malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment|budget_duplicate|pin_duplicate|integer:*|syntax:*)
         code=SYNTAX ;;
-      pin_missing|pin_unsupported|pin_gate) code=PIN ;;
-      pin_value|pin_type|pin_gate_value|budget_value|budget_string) code=VALUE ;;
-      policy|package|tool|budget_key|budget_table|reserved_inline|reserved_dotted) code=KEY ;;
+      pin_missing|pin_unsupported|pin_gate|pin_gate_float|pin_gate_datetime|pin_gate_array|pin_gate_array_table) code=PIN ;;
+      pin_value|pin_type|pin_float|pin_gate_value|budget_value|budget_string|budget_type:*) code=VALUE ;;
+      policy|package|tool|budget_key|budget_table|reserved_inline|reserved_dotted|array_table) code=KEY ;;
       *) code=${manifest_case^^} ;;
     esac
     rc=0
@@ -1028,7 +1072,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     fi
     if [ "$rc" = 0 ]; then
       (cd "$pinned_dir/$out" && find . -type f -print0 | sort -z | xargs -0 sha256sum) >"$pinned_dir/published"
-      for refused in missing unsupported future malformed unknown; do
+      for refused in missing unsupported future future_values malformed unknown; do
         case "$refused" in
           missing)
             printf '[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
@@ -1039,12 +1083,15 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
           future)
             printf 'language-rules-version = "0.2"\n[policy]\n' >"$pinned_dir/Concrete.toml"
             expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]" ;;
+          future_values)
+            printf 'language-rules-version = "0.2"\n[policy]\nx = 1.5\nwhen = 1979-05-27T07:32:00Z\n[[workspace.members]]\n' >"$pinned_dir/Concrete.toml"
+            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]" ;;
           malformed)
             printf 'language-rules-version = "0.1.0"\n[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
             expected="MANIFEST-VALUE: Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example \"0.1\" [rule ConcreteSpec.Project.Manifest.LanguageRulesVersionValueAccepted@1, Concrete.toml, bytes 25..32]" ;;
           unknown)
             printf "$pin"'[budgets]\nssa-work-ticks = 200000000\n[policy]\n' >"$pinned_dir/Concrete.toml"
-            expected="MANIFEST-KEY: Concrete.toml has unknown table '[policy]' [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@2, Concrete.toml, bytes 69..75]" ;;
+            expected="MANIFEST-KEY: Concrete.toml has unknown table '[policy]' [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@3, Concrete.toml, bytes 69..75]" ;;
         esac
         rc=0
         bounded "$native_secs" "${pinned_cli[@]}" build budget.con -o "$out/" --backend "$backend" \

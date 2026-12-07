@@ -76,17 +76,23 @@ ssa-work-ticks = 64000000
    until a language-rules version defines its schema, and tool data may never change the program's
    meaning or its evidence. Every other table or key is unknown, including empty tables. Keys are
    kebab-case, and each has exactly one spelling, with no aliases. The schema rule
-   `SchemaItemKnown` moves to revision 2 because its accepted paths change; the language selection
-   rule `LanguagePinAccepted` stays at revision 1.
+   `SchemaItemKnown` moves to revision 2 because its accepted paths change, and to revision 3 when
+   it also judges arrays of tables (`[[path]]`), none of which version 0.1 knows, `[[budgets]]`
+   included; the language selection rule `LanguagePinAccepted` stays at revision 1.
 5. **File format.** `Concrete.toml` is TOML 1.0.0, read by the bounded recognizer. Integers take
    every TOML 1.0.0 form: an optional sign, underscores only between digits (`64_000_000`), the
    lowercase prefixes `0x`, `0o` and `0b` without a sign, and no leading zeros. One parser validates
-   them once (`Manifest.integer?`), and the schema decodes only the validated value. Any other bare
-   value, such as `1__0`, `_1`, `1_`, `01` or `1x`, is not TOML, so it is `MANIFEST-SYNTAX`
-   (`SyntaxAccepted@2`) before the pin gate. `MANIFEST-VALUE` is for well-formed values of the wrong
-   type or range, and a hexadecimal value above the range of `ssa-work-ticks` is refused there.
-   The recognizer does not yet accept floats, dates and times or arrays of tables, which it refuses
-   as `MANIFEST-SYNTAX` before the pin gate (ISS-0162).
+   them once (`Manifest.integer?`), and the schema decodes only the validated value. The recognizer
+   accepts the rest of the TOML 1.0.0 grammar as syntax too, within its size and depth bounds:
+   floats with fractions and exponents, `inf` and `nan` (`Manifest.float?`), offset and local
+   date-times, local dates and local times, range-checked as RFC 3339 requires
+   (`Manifest.dateTime?`), every string form, nested, mixed and multi-line arrays, inline tables and
+   arrays of tables. So a syntactically valid manifest pinning `"0.2"` is `MANIFEST-PIN` whatever
+   values or headers it uses. Any other bare value, such as `1__0`, `_1`, `1_`, `01`, `1x`, `1.`,
+   `1979-02-30` or `24:00:00`, is not TOML, so it is `MANIFEST-SYNTAX` (`SyntaxAccepted@3`) at the
+   whole bare value, before the pin gate. `MANIFEST-VALUE` is for well-formed values of the wrong
+   type or range, a float or a date-time assigned to `ssa-work-ticks` included, and a hexadecimal
+   value above the range of `ssa-work-ticks` is refused there.
 6. **Refusals.** All are exit status 1, before compilation, and publish no new output. Duplicate
    definitions stay `MANIFEST-SYNTAX`. A value is cited from its first byte through its last, so a
    string's span includes its delimiters and an array or inline table's span runs through its
@@ -97,7 +103,7 @@ ssa-work-ticks = 64000000
    | Pin absent from a recognized manifest | `MANIFEST-PIN`, `LanguagePinAccepted@1`, the document (bytes 0..0) | `Concrete.toml is missing required key 'language-rules-version' (supported value "0.1")` |
    | Well-formed pin `"0.2"`, whatever else the manifest holds | `MANIFEST-PIN`, `LanguagePinAccepted@1`, the value | `Concrete.toml key 'language-rules-version' requests "0.2". This compiler supports "0.1".` |
    | Wrong type or noncanonical version | `MANIFEST-VALUE`, `LanguageRulesVersionValueAccepted@1`, the value | `Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example "0.1"` |
-   | Unknown or reserved table or key, after an accepted pin | `MANIFEST-KEY`, `SchemaItemKnown@2`, the table or key | `Concrete.toml has unknown table '[package]'`, or the unknown key |
+   | Unknown or reserved table, array of tables or key, after an accepted pin | `MANIFEST-KEY`, `SchemaItemKnown@3`, the table, array of tables or key | `Concrete.toml has unknown table '[package]'`, `Concrete.toml has unknown array of tables '[[budgets]]'`, or the unknown key |
 
 7. **One resolver.** `concrete build` and certificate replay run the same resolver
    (`Driver.Project.resolve`) on the root manifest's bytes, or their absence, before any source or
@@ -153,8 +159,10 @@ ssa-work-ticks = 64000000
 3. **Validation.** The root manifest is decoded once through the bounded project-file boundary,
    before compilation. Wrong types, zero, negatives, overflow, unknown keys or tables and
    redefinitions are refused with a typed manifest diagnostic naming the path and its location;
-   an invalid value names `budgets.ssa-work-ticks` and its range. A float is outside the bounded
-   syntax and is refused there at its location.
+   an invalid value names `budgets.ssa-work-ticks` and its range. A float, like a date-time or any
+   other well-formed value of the wrong type, is refused as `MANIFEST-VALUE` at the whole value
+   (clarified 2026-12-07 with the [pin decision](#decided-2026-12-06-language-rules-pin)'s decode
+   order, which parses all of TOML 1.0.0 before the pin gate; ISS-0162).
 4. **Refusal.** The checker allows exactly the configured count and refuses the first excess tick
    with the typed resource rule `Profile.maxSSAWork` and status 2, for example
    ``BACKEND-LIMIT: incomplete (LCB backend: SSA checking: attempted tick 64,000,001 exceeds `budgets.ssa-work-ticks` = 64,000,000 in `Concrete.toml`)``.
