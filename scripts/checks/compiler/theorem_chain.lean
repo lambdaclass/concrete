@@ -585,7 +585,9 @@ private def checkSpine (inputs : Inputs) (entry : ChainEntry) : MetaM (Except St
       return .error s!"{entry.spine}: not at an arbitrary profile of the key's backend: {← ppExpr profile}"
     let hypotheses := xs.extract 4 xs.size
     unless hypotheses.size == entry.premises.length do
-      return .error s!"{entry.spine}: hypothesis of type {← ppExpr (← inferType hypotheses[entry.premises.length]?.get!)}"
+      match hypotheses[entry.premises.length]? with
+      | some extra => return .error s!"{entry.spine}: hypothesis of type {← ppExpr (← inferType extra)}"
+      | none => return .error s!"{entry.spine}: {hypotheses.size} hypotheses for {entry.premises.length} registered premises"
     for (h, p) in hypotheses.toList.zip entry.premises do
       let ty ← inferType h
       unless ty.getAppFn.isConstOf p.proposition && ty.appArg! == passes do
@@ -845,10 +847,14 @@ private def pointName : NativePoint → String
 
 /-- The run the continuation statements are about binds the bundle's run: its fields are the
 input, the output on the backend at the profile the native profile selects, and the successful
-run of the bundle at the route from that input to that output. -/
+run of the bundle at the route from that input to that output. The constructor inspected is the
+supplied structure's own (`run ++ mk`), reflected from the environment. -/
 def checkNativeRun (run : Name) : MetaM (Except String Unit) := do
+  unless isStructure (← getEnv) run do
+    return .error s!"{run}: not a structure"
   unless getStructureFields (← getEnv) run == #[`input, `output, `ran] do
     return .error s!"{run}: its fields are not the run's input, output and run"
+  let ctor := (getStructureCtor (← getEnv) run).name
   for b in [BackendKind.lcb, .llvm] do
     let ok ← withLocalDeclD `passes (mkConst ``TheoremChainContracts.CheckerBundle) fun passes =>
       withLocalDeclD `route (mkConst ``Route) fun route =>
@@ -863,7 +869,7 @@ def checkNativeRun (run : Name) : MetaM (Except String Unit) := do
           let lhsTy ← whnf (← inferType lhs)
           let rhs ← mkAppOptM ``Except.ok #[some lhsTy.appFn!.appArg!, some outTy, some output]
           let ranTy ← mkEq lhs rhs
-          let mk := mkAppN (mkConst ``Concrete.Premises.NativeRun.mk)
+          let mk := mkAppN (mkConst ctor)
             #[mkConst (backendCtor b), passes, route, profile, input, output]
           let typed ← try isTypeCorrect mk catch _ => pure false
           unless typed do return false
@@ -1200,7 +1206,16 @@ image obligation: a reuse of the production gap by another registration. -/
 def productionBoundGap : Concrete.Premises.NativeLinkStatement .lcb := fun _ _ _ _ =>
   Concrete.Premises.Slice0LCBImageGap
 
-/-- A run whose `ran` field does not bind the output to the bundle's run. -/
+/-- A field-for-field copy of `Concrete.Premises.NativeRun`: the baseline of the loose run. -/
+structure ExactCopyRun (backend : BackendKind) (passes : Concrete.Premises.Bundle) (route : Route)
+    (profile : Concrete.ImageTheorem.Profile) where
+  input : Source
+  output : BackendOutput (Concrete.Premises.nativeProfile backend profile)
+  ran : (Registry.pipeline (passes (Concrete.Premises.nativeProfile backend profile)) route).run input =
+    .ok output
+
+/-- The copy with only its `ran` field loosened: it does not bind the output to the bundle's
+run. -/
 structure LooseRun (backend : BackendKind) (passes : Concrete.Premises.Bundle) (route : Route)
     (profile : Concrete.ImageTheorem.Profile) where
   input : Source
@@ -1372,7 +1387,10 @@ open TheoremChain in
     unless (message.splitOn diagnostic).length > 1 do
       throwError "theorem chain control {what}: expected {diagnostic}, got {message}"
     IO.println s!"ok   control: the theorem chain rejects {what}"
-  -- The run the continuation is stated over must bind the bundle's run.
+  -- The run the continuation is stated over must bind the bundle's run. A field-for-field copy of
+  -- the registered run passes through its own constructor; the copy with only `ran` loosened fails.
+  if let .error message ← checkNativeRun ``TheoremChainControls.ExactCopyRun then
+    throwError "theorem chain baseline: a field-for-field copy of the run fails: {message}"
   let .error message ← checkNativeRun ``TheoremChainControls.LooseRun
     | throwError "theorem chain accepted a continuation run that does not bind the bundle's run"
   unless (message.splitOn "TheoremChainControls.LooseRun: at lcb its run is not the successful run").length > 1 do
