@@ -737,7 +737,7 @@ steps:
 2. **The selected version's schema** (`schemaOf?`). The pin selects one exact rule set from the
    versions the compiler declares (`supportedLanguage`); it is not a minimum, and no other version
    is substituted. That one version also selects the manifest's whole schema and its defaults:
-   there is no second file-level version and no per-table schema version. Version 0.1's schema
+   there is no second file-level version and no per-table schema version. Step 7c's 0.1 schema
    (`schemaV0_1`) has the root pin and the optional table `budgets` with its optional key
    `ssa-work-ticks`, the SSA checker's work limit in ticks
    (docs/decisions.md#decided-2026-12-06-ssa-work-ticks). The table may be written as a header
@@ -753,7 +753,8 @@ steps:
 * **Unknown and reserved items.** Every other table or key is unknown and refused
   (`MANIFEST-KEY`), including empty tables. The root names in `reservedTables` (`policy`,
   `assumptions`, `package`, `dependencies`, `workspace` and `tool`) are reserved: refused like any
-  unknown name until a language-rules version defines their schema. Tool data, when a version
+  unknown name by the step 7c schema. The stack-budget amendment adds `[policy] max-stack-bytes`
+  with its enforcement at slice 0 closure. Tool data, when a version
   defines it, may never change the program's meaning or its evidence.
 * **Spelling.** Keys are kebab-case, and each item has exactly one spelling: there are no aliases.
   The Lean names map each key to camel case: `language-rules-version` is `languageRulesVersionPath`,
@@ -772,8 +773,9 @@ def ssaWorkTicksPath : List String := budgetsPath ++ ["ssa-work-ticks"]
 /-- The largest accepted SSA work limit, the portable signed 64-bit TOML integer ceiling. -/
 def ssaWorkTicksMax : Nat := 9223372036854775807
 
-/-- Root tables reserved for schemas a later language-rules version defines. Until then each is
-refused as unknown, in every TOML form (a header, a dotted key or an inline table). -/
+/-- Root tables refused as unknown in step 7c, in every TOML form (a header, a dotted key or an
+inline table). The stack-budget amendment adds `[policy] max-stack-bytes` with its enforcement
+at slice 0 closure (docs/decisions.md#amendment-2026-12-06-stack-budget). -/
 def reservedTables : List String :=
   ["policy", "assumptions", "package", "dependencies", "workspace", "tool"]
 
@@ -785,7 +787,7 @@ inductive Item where
   | key (path : List String)
   deriving DecidableEq, Repr
 
-/-- The schema of language-rules version 0.1 has exactly the root key `language-rules-version`, the
+/-- The step 7c schema of language-rules version 0.1 has exactly the root key `language-rules-version`, the
 table `budgets` and the key `budgets.ssa-work-ticks`, and no array of tables: `[[budgets]]` is not
 the table. A value other than an inline table assigned to `budgets` is not the table either.
 Revision 3 judges arrays of tables, which revision 2's recognizer refused as malformed. Revision 2:

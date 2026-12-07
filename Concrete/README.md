@@ -4,7 +4,7 @@ PROVISIONAL. The Slice 0 prototype compiles standalone `.con` files through both
 
 ## Running the current slice
 
-The driver accepts a canonical project-relative `.con` path. A root `Concrete.toml` is optional. If present, it must pin the language rules with `language-rules-version = "0.1"`, and it may raise or tighten the SSA checker's work limit with `[budgets] ssa-work-ticks` ([decision](../docs/decisions.md#decided-2026-12-06-language-rules-pin)). Every other table or key is refused before compilation. From the repository root, enter `nix develop` and run:
+The driver accepts a canonical project-relative `.con` path. A root `Concrete.toml` is optional. If present, it must pin the language rules with `language-rules-version = "0.1"`, and it may raise or tighten the SSA checker's work limit with `[budgets] ssa-work-ticks` ([decision](../docs/decisions.md#decided-2026-12-06-language-rules-pin)). Step 7c refuses every other table or key before compilation. The [stack-budget amendment](../docs/decisions.md#amendment-2026-12-06-stack-budget) adds `[policy] max-stack-bytes` with its enforcement at slice 0 closure. From the repository root, enter `nix develop` and run:
 
 ```sh
 LEAN_NUM_THREADS=2 lake build concrete
