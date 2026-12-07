@@ -7726,11 +7726,6 @@ _private.Concrete.Core.LowerMIR.0.Concrete.IntegratedCore.Agreement.firstTrapSit
 _private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.MIR.operations.match_1.eq_1	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.MIR.operations.match_1.eq_2	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.MIR.operations.match_1.eq_3	propext
-_private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.MIRInst.boundRoots.match_1.eq_1	propext
-_private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.MIRInst.boundRoots.match_1.eq_2	propext
-_private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.MIRInst.boundRoots.match_1.eq_3	propext
-_private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.MIRInst.boundRoots.match_1.eq_4	propext
-_private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.MIRInst.boundRoots.match_1.eq_5	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.Memory.SignatureMatches.match_1.eq_1	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.Memory.SignatureMatches.match_1.eq_2	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Interfaces.Memory.SignatureMatches.match_1.eq_3	propext
@@ -8278,6 +8273,11 @@ _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.MIR.logicalInstruct
 _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.MIR.logicalInstruction.match_3.eq_4	propext
 _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.MIR.logicalInstruction.match_3.eq_5	propext
 _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.MIR.logicalInstruction.match_3.eq_6	propext
+_private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.MIRInst.boundRoots.match_1.eq_1	propext
+_private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.MIRInst.boundRoots.match_1.eq_2	propext
+_private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.MIRInst.boundRoots.match_1.eq_3	propext
+_private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.MIRInst.boundRoots.match_1.eq_4	propext
+_private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.MIRInst.boundRoots.match_1.eq_5	propext
 _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.Memory.Begins.effects	Quot.sound propext
 _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.Memory.ControlStep.match_1.eq_1	propext
 _private.Concrete.Interfaces.Contracts.0.Concrete.Interfaces.Memory.ControlStep.match_1.eq_2	propext
