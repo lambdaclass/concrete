@@ -29,6 +29,12 @@ PENDING_RULES["checker"] = SHARED_REFUSALS - set().union(*PENDING_RULES.values()
     "core/AdditionFits",
 }
 
+# Boundary probes for integerDigitLimit in Concrete/Lex.lean.
+DIGIT_LIMIT = 1024
+DIGITS_AT_LIMIT = "review/digits_at_limit.con"
+DIGITS_OVER_LIMIT = "review/digits_over_limit.con"
+SCANNER_CUTOFF = {"outcome": "incomplete", "rule": "lex/WithinLimit"}
+
 
 def unique_object(pairs):
     result = dict(pairs)
@@ -78,10 +84,13 @@ def check(root, inventory, manifest_rows):
     for name, row in rows.items():
         require(not (root / name).is_symlink(), f"{name}: source must be a regular file")
         base = {"checked", "unchecked", "value", "exit", "first_trap"}
-        if "scanner" in row:
-            require(row["scanner"] == {"outcome": "incomplete", "rule": "lex/WithinLimit"},
+        if name == DIGITS_OVER_LIMIT:
+            require("scanner" in row, f"{name}: missing scanner cutoff expectation")
+            require(row["scanner"] == SCANNER_CUTOFF,
                     f"{name}: invalid scanner cutoff expectation")
             base.add("scanner")
+        else:
+            require("scanner" not in row, f"{name}: unexpected scanner cutoff expectation")
         trap = row["first_trap"]
         route = row["checked"], row["unchecked"]
         if route == ("admit", "admit"):
@@ -108,6 +117,11 @@ def check(root, inventory, manifest_rows):
             prefix = re.split(rb"\r\n|\r|\n", raw[:trap["start"]])
             require((trap["line"], trap["column"]) == (len(prefix), len(prefix[-1]) + 1),
                     f"{name}: trap coordinates disagree with source bytes")
+    for name, digits in ((DIGITS_AT_LIMIT, DIGIT_LIMIT), (DIGITS_OVER_LIMIT, DIGIT_LIMIT + 1)):
+        source = (root / name).read_bytes()
+        require(re.fullmatch(rb"fn main\(\) -> u8 \{ return [1-9][0-9]{%d}; \}\n"
+                             % (digits - 1), source),
+                f"{name}: expected a decimal return literal with {digits} digits")
     for _, program, expect in manifest_rows:
         prefix = "con:tests/slice0/"
         if program.startswith(prefix):
@@ -146,12 +160,19 @@ def check_controls(root, inventory, manifest_rows):
             ("after_return.con", {"rule": "surface/Returns"}, drift),
             ("syntax_error.con", {"rule": "surface/Returns"}, drift),
             ("lcb_value_limit.con", {"value": 43, "exit": 43}, drift),
-            ("review/digits_over_limit.con",
+            (DIGITS_OVER_LIMIT,
              {"scanner": {"outcome": "refuse", "rule": "lex/WithinLimit"}},
              "invalid scanner cutoff expectation"),
+            (DIGITS_AT_LIMIT, {"scanner": SCANNER_CUTOFF}, "unexpected scanner cutoff expectation"),
+            ("zero.con", {"scanner": SCANNER_CUTOFF}, "unexpected scanner cutoff expectation"),
         ):
             changed = {**rows, name: {**rows[name], **update}}
             rejects(json.dumps({**data, "fixtures": changed}), f"{name}: {diagnostic}")
+        over_limit = dict(rows[DIGITS_OVER_LIMIT])
+        del over_limit["scanner"]
+        changed = {**rows, DIGITS_OVER_LIMIT: over_limit}
+        rejects(json.dumps({**data, "fixtures": changed}),
+                f"{DIGITS_OVER_LIMIT}: missing scanner cutoff expectation")
 
 
 if __name__ == "__main__":
