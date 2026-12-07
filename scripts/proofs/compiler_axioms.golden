@@ -6366,6 +6366,8 @@ Concrete.RefusalCause.ofParseRefusal?_malformed	Quot.sound propext
 Concrete.RefusalCause.ofParseRefusal?_primary	Quot.sound propext
 Concrete.RefusalCause.ofParseRefusal?_unsupported_nonDecimal	Quot.sound propext
 Concrete.RefusalCause.ofParseRefusal?_unsupported_production	Quot.sound propext
+Concrete.SSA.ZSTErasure.erase.eq_1	Quot.sound propext
+Concrete.SSA.ZSTErasure.pass_sound	Quot.sound propext	+1 simp auxiliaries
 Concrete.SSA.checkHandoff.eq_1	Quot.sound propext
 Concrete.SSA.checkHandoff_iff	Quot.sound propext	+4 simp auxiliaries
 Concrete.SSA.lower.eq_1	Classical.choice Quot.sound propext
@@ -12661,6 +12663,8 @@ _private.Concrete.SSA.0.Concrete.SSA.transfer.match_8.eq_3	propext
 _private.Concrete.SSA.0.Concrete.SSA.transfer_correct	Classical.choice Quot.sound propext
 _private.Concrete.SSA.0.Concrete.SSA.transfer_correct._proof_1_8	Quot.sound propext
 _private.Concrete.SSA.0.Concrete.SSA.transfer_correct._proof_1_9	Quot.sound propext
+_private.Concrete.SSA.ZSTErasure.0.Concrete.SSA.ZSTErasure.pass.match_1.eq_1	
+_private.Concrete.SSA.ZSTErasure.0.Concrete.SSA.ZSTErasure.pass.match_1.eq_2	
 _private.Concrete.Slice0EndToEnd.0.Concrete.Backend.lcbTerminalFor.match_1.eq_1	propext
 _private.Concrete.Slice0EndToEnd.0.Concrete.Backend.lcbTerminalFor.match_1.eq_2	propext
 _private.Concrete.Slice0EndToEnd.0.Concrete.Slice0EndToEnd.run_next_ok	

@@ -37,7 +37,7 @@ private def passes : Passes sliceOne profile where
 private def mkSource (bytes : ByteArray) : Source :=
   ⟨Project.singleton mainSourcePath (SourceText.ofBytes bytes.data.toList), ⟨0⟩, sliceOne⟩
 
-private def ssaWith (parse : ParserView →
+def ssaWith (parse : ParserView →
     Nat × Option (Except ParseRefusal (Parsed (earlySharedGrammar.value earlySharedGrammar.start))))
     (route : Route) (bytes : ByteArray) : Option (SSA L profile) :=
   let r := registry passes
@@ -62,7 +62,7 @@ private def ssaWith (parse : ParserView →
 def ssaOf (route : Route) (bytes : ByteArray) : Option (SSA L profile) :=
   ssaWith (sliceParser sliceOne).run route bytes
 
-private theorem ssaOf_eq_sparse (route : Route) (bytes : ByteArray) :
+theorem ssaOf_eq_sparse (route : Route) (bytes : ByteArray) :
     ssaOf route bytes = ssaWith Parse.KernelEval.runEarlySparse route bytes := by
   have hrun : (sliceParser sliceOne).run = Parse.KernelEval.runEarlySparse :=
     funext (Parse.KernelEval.sliceParser_run_eq_sparse_for sliceOne)

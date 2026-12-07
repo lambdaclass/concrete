@@ -1,4 +1,5 @@
-import Concrete.Interfaces.Formation
+import Concrete.Interfaces.Pipeline
+import Concrete.Validation.RegisterFormation
 
 /-!
 # Zero-sized representation erasure: candidate discovery
@@ -13,6 +14,37 @@ store of a register into a root. The component's nominal type is that of its fir
 claimed block typestates are propagated from the entry block along successor edges by the same
 replay the checker runs. The first claim of a block wins, and the checker compares every later
 edge against it.
+
+`pass` projects along the proposal and releases the projection only when the certificate, the
+output's formation and the account check (`pass_sound`). It is not registered yet.
+
+## Remaining step 8 obligations (brief-v2 step 8)
+
+1. Execution refinement, consumed by `pass_postLang` (2):
+   `theorem refines {input : SSA lang profile} {certificate}
+      (formed : SSA.WF (language := language) input)
+      (valid : ZSTValid language input certificate) :
+      BehaviorRefinement (SSA.Execution (language := language)) (SSA.Execution (language := language))
+        (SSA.Execution (language := language)).result (SSA.Execution (language := language)).result
+        input (erase certificate input)`
+   by two-way finite stuttering. The skipped-step measure is the number of component operations
+   left in the current block. Erased-root state (`live`, `initialized`, `zeroValues`, ownership
+   of the root) is projected away, the frame metadata of the erased roots is recomputed, and
+   kept PCs are mapped across the removed operations. It must cover traps inside instructions
+   and at terminators in every typestate, and the normal return's `canEnd` check against the
+   discharged typestate.
+2. `theorem pass_postLang (released : pass language input = some (output, witness))
+      (formed : SSA.WF (language := language) input) :
+      PassPostLang (language := language) (k := .ssa) input output witness`
+   from `pass_sound` and (1).
+3. Work bound: discovery, projection and validation charged against `profile.maxSSAWork`, with
+   exhaustion declining (`none`). Also a proof that every Slice 1 carrier `buildSSA` hands off on
+   either route and profile fits the budget, or a proved bound at the existing `buildSSA`
+   resource boundary.
+4. Registration once, immediately after `buildSSA`, in a Slice 1 pass bundle (the production
+   bundle is Slice 0 only, `Driver.production`). Also release on the generated fragment, with
+   `BIR.WF` and `firstUnsupported = none` through `buildBIR` proved rather than controlled, and
+   receipt replay bound to the ordered endpoints.
 -/
 
 namespace Concrete.SSA.ZSTErasure
@@ -105,5 +137,130 @@ is still decided by `checkZST`. -/
 def discover (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
     (ir : SSA lang profile) : List ZSTComponent :=
   (candidates language ir).filter (checkZSTComponent language ir)
+
+/-! ## Projection
+
+The projection removes every operation that names a certified component, and drops the
+component's roots from the function's locals, layouts and mutable locals. Boundary origins,
+terminators and every other operation are unchanged. The account maps each kept located
+instruction to its input index, each boundary and trap occurrence to itself, and eliminates
+each removed located instruction with the reason that carries its component. -/
+
+/-- The certified component, if any, whose member `op` of function `fn` names. -/
+def owner (certificate : List ZSTComponent) (fn : FnId) (op : SSAOp lang) : Option ZSTComponent :=
+  certificate.find? fun component => component.fn == fn && op.mentionsZST component
+
+/-- The roots the certificate erases from function `fn`. -/
+def erasedRoots (certificate : List ZSTComponent) (fn : FnId) : List PlaceId :=
+  (certificate.filter (·.fn == fn)).flatMap (·.roots)
+
+/-- The projected block of function `fn`. -/
+def eraseBlock (certificate : List ZSTComponent) (fn : FnId)
+    (block : Block (Sigma (SSAValue language.operands.Ty)) (SSAOp lang)
+      (Terminator (Sigma (SSARead language.operands.Ty lang.literal))
+        (SSARead language.operands.Ty lang.literal lang.bool))) :
+    Block (Sigma (SSAValue language.operands.Ty)) (SSAOp lang)
+      (Terminator (Sigma (SSARead language.operands.Ty lang.literal))
+        (SSARead language.operands.Ty lang.literal lang.bool)) :=
+  { block with body := block.body.filter fun op => (owner certificate fn op).isNone }
+
+/-- **The projection** of `ir` along `certificate`. -/
+def erase (certificate : List ZSTComponent) (ir : SSA lang profile) : SSA lang profile :=
+  { ir with
+    functions := List.map (fun (fn, locals, graph) =>
+      (fn, locals.filter (fun entry => !(erasedRoots certificate fn).contains entry.1),
+        { graph with blocks := graph.blocks.map (eraseBlock certificate fn) })) ir.functions
+    layouts := List.map (fun (fn, layouts) =>
+      (fn, layouts.filter fun entry => !(erasedRoots certificate fn).contains entry.1)) ir.layouts
+    mutableLocals := List.map (fun (fn, roots) =>
+      (fn, roots.filter fun root => !(erasedRoots certificate fn).contains root)) ir.mutableLocals }
+
+/-- The account entries of one block: kept located instructions renumbered, removed ones
+eliminated, boundary and trap occurrences unchanged. -/
+def blockAccount (certificate : List ZSTComponent) (fn : FnId)
+    (block : Block (Sigma (SSAValue language.operands.Ty)) (SSAOp lang)
+      (Terminator (Sigma (SSARead language.operands.Ty lang.literal))
+        (SSARead language.operands.Ty lang.literal lang.bool))) :
+    AList Occurrence (List Occurrence) × AList Occurrence EliminationReason :=
+  let at_ (slot : OccurrenceSlot) : Occurrence := ⟨fn, block.id, slot⟩
+  let (mapped, eliminated, _) := block.body.zipIdx.foldl (fun (mapped, eliminated, next) (op, index) =>
+    match owner certificate fn op with
+    | some component =>
+      match op with
+      | .located _ _ => (mapped, eliminated ++ [(at_ (.instruction index),
+          .zeroSizedRepresentation component)], next)
+      | .synthetic _ _ => (mapped, eliminated, next)
+    | none =>
+      match op with
+      | .located _ _ => (mapped ++ [(at_ (.instruction next), [at_ (.instruction index)])],
+          eliminated, next + 1)
+      | .synthetic _ _ => (mapped, eliminated, next + 1)) ([], [], 0)
+  let boundaries := block.boundaryOrigins.zipIdx.map fun (_, index) =>
+    (at_ (.boundary index), [at_ (.boundary index)])
+  let trap := match block.ending with
+    | .trap _ _ => [(at_ .trap, [at_ .trap])]
+    | _ => []
+  (mapped ++ boundaries ++ trap, eliminated)
+
+/-- The projection's account, if its entries form an `Account`. -/
+def account (certificate : List ZSTComponent) (ir : SSA lang profile) : Option Account :=
+  let entries := List.flatMap (fun (fn, _, graph) =>
+    graph.blocks.toList.map (blockAccount certificate fn)) ir.functions
+  Account.mkChecked (entries.flatMap Prod.fst) (entries.flatMap Prod.snd)
+
+/-- **The zero-sized representation pass.** It proposes a certificate, projects along it, and
+releases the projection only when the certificate, the output's formation and the account all
+check; otherwise it declines, and the registered adapter keeps its input. -/
+def pass (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} : IRPass lang profile .ssa := fun input =>
+  let certificate := discover language input
+  if certificate.isEmpty then none else
+  let output := erase certificate input
+  match account certificate input with
+  | none => none
+  | some witness =>
+    if checkZST language input certificate &&
+        Concrete.SSA.checkHandoff (language := language) output &&
+        checkAccountsForLang (language := language) (point := .ssa) input output witness then
+      some (output, witness)
+    else none
+
+/-- What a released projection satisfies: it is the projection along a valid certificate, it is
+well formed, it keeps the project, entry and declarations, it invents no mutable local, and the
+witness accounts for every occurrence. The execution refinement is the first remaining step 8
+obligation in the module header. -/
+theorem pass_sound {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {input output : SSA lang profile} {witness : Account}
+    (released : pass language (lang := lang) (profile := profile) input = some (output, witness)) :
+    ZSTValid language input (discover language input) ∧
+      output = erase (discover language input) input ∧
+      SSA.WF (language := language) output ∧
+      output.project = input.project ∧ output.entry = input.entry ∧
+      output.declarations = input.declarations ∧
+      (∀ fn roots, (fn, roots) ∈ output.mutableLocals →
+        ∀ root ∈ roots, ∃ srcRoots, (fn, srcRoots) ∈ input.mutableLocals ∧ root ∈ srcRoots) ∧
+      AccountsForLang (language := language) (point := .ssa) input output witness := by
+  unfold pass at released
+  dsimp only at released
+  split at released
+  · cases released
+  · split at released
+    · cases released
+    · rename_i accounted
+      split at released
+      · rename_i checked
+        cases released
+        simp only [Bool.and_eq_true] at checked
+        obtain ⟨⟨certified, formed⟩, accounts⟩ := checked
+        refine ⟨checkZST_sound certified, rfl,
+          (Concrete.SSA.checkHandoff_iff _).mp formed, rfl, rfl, rfl, ?_,
+          (checkAccountsForLang_eq_true_iff _ _ _).mp accounts⟩
+        intro fn roots member root kept
+        simp only [erase, List.mem_map] at member
+        obtain ⟨⟨fn', srcRoots⟩, source, same⟩ := member
+        simp only [Prod.mk.injEq] at same
+        obtain ⟨rfl, rfl⟩ := same
+        exact ⟨srcRoots, source, (List.mem_filter.mp kept).1⟩
+      · cases released
 
 end Concrete.SSA.ZSTErasure
