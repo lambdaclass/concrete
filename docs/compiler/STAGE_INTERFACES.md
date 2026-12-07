@@ -1584,6 +1584,34 @@ certificate that licenses erasing such a component; step 8 adds the erasure.
     synthetic load, which is not an occurrence, and for a partial descriptor. It is never
     justified outside SSA.
 
+#### Zero-sized representation projection (brief-v2 step 8, first part)
+
+`Concrete/SSA/ZSTErasure.lean` adds the projection and an unregistered pass.
+
+- `erase certificate ir` removes every operation that names a certified component. It drops
+  the component roots from locals, layouts and mutable locals, and keeps boundary origins and
+  terminators.
+- `account` maps kept located instructions to their input indices, maps boundary and trap
+  occurrences to themselves, and eliminates removed located instructions with
+  `.zeroSizedRepresentation`.
+- `pass` releases the projection only when `checkZST`, `SSA.checkHandoff` and
+  `checkAccountsForLang` all pass. Otherwise it declines to the identity adapter.
+- `pass_sound` proves that a released output is the projection along a valid certificate, is
+  well formed, keeps the project, entry and declarations, invents no mutable local, and is
+  accounted for.
+
+Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from bytes:
+
+- Without the projection, `consume` builds BIR but the feature scan refuses it.
+- With the projection, `consume`, `move-chain` on both routes, `two-structs` and the
+  live-at-overflow program build BIR, pass the scan and emit.
+- The pass declines for a program without zero-sized roots and for an escaping token.
+- The `move-chain` account is checked exactly.
+
+The pass is not registered. The open obligations are listed in the module header: the
+execution refinement `refines` (two-way stuttering), `pass_postLang`, the `maxSSAWork` bound,
+registration in a Slice 1 bundle, and proved release on the generated fragment.
+
 #### Equation ownership and manifest
 
 The equation-owner lines of the Contracts and Pipeline definitions move back into their
