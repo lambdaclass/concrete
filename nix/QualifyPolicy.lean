@@ -236,7 +236,7 @@ private def schemaControls (target : Target) (raw : String) : IO Unit := do
   refuse (.obj (obj.insert "sysroot" (.str "/nix/store/invalid"))) "noncanonical Nix store path"
   let libraries : Array Json ← IO.ofExcept (field parsed "runtimeLibraries")
   refuse (.obj (obj.insert "runtimeLibraries" (.arr #[]))) "empty runtime library list"
-  refuse (.obj (obj.insert "runtimeLibraries" (.arr (libraries ++ libraries))))
+  refuse (.obj (obj.insert "runtimeLibraries" (.arr libraries.reverse)))
     "file paths must be unique and sorted"
   let closure ← IO.ofExcept (parsed.getObjVal? "storeClosure" >>= Json.getObj?)
   let some (root, _) := closure.toList.head? | throw (IO.userError "empty positive control closure")
