@@ -85,14 +85,26 @@ ssa-work-ticks = 64000000
    them once (`Manifest.integer?`), and the schema decodes only the validated value. The recognizer
    accepts the rest of the TOML 1.0.0 grammar as syntax too, within its size and depth bounds:
    floats with fractions and exponents, `inf` and `nan` (`Manifest.float?`), offset and local
-   date-times, local dates and local times, range-checked as RFC 3339 requires
-   (`Manifest.dateTime?`), every string form, nested, mixed and multi-line arrays, inline tables and
-   arrays of tables. So a syntactically valid manifest pinning `"0.2"` is `MANIFEST-PIN` whatever
-   values or headers it uses. Any other bare value, such as `1__0`, `_1`, `1_`, `01`, `1x`, `1.`,
-   `1979-02-30` or `24:00:00`, is not TOML, so it is `MANIFEST-SYNTAX` (`SyntaxAccepted@3`) at the
-   whole bare value, before the pin gate. `MANIFEST-VALUE` is for well-formed values of the wrong
-   type or range, a float or a date-time assigned to `ssa-work-ticks` included, and a hexadecimal
-   value above the range of `ssa-work-ticks` is refused there.
+   date-times, local dates and local times (`Manifest.dateTime?`), every string form, nested, mixed
+   and multi-line arrays, inline tables and arrays of tables. Date-time fields are checked as
+   follows: a four-digit year, the month 01 through 12, the day within its month in the proleptic
+   Gregorian calendar (February 29 only in a year divisible by 4 and not by 100, or by 400), the
+   hour at most 23, the minute at most 59, an offset's hour at most 23 and its minute at most 59,
+   and a fraction of at least one digit. The second is at most 59, or 60 where a leap second can
+   occur (RFC 3339 §5.7), decided without a leap-second table, which changes over time: in an offset
+   date-time, only at 23:59 UTC on the last day of a month once the offset is applied
+   (`Manifest.leapSecondAt`), since leap seconds fall only at a month's end and which months receive
+   one is announced only months ahead; in a local date-time, which TOML gives no offset, only where
+   some offset from -23:59 through +23:59 would put it there, that is on a month's last day or at
+   any minute but 23:59 of a month's first day (`Manifest.leapSecondLocal`); in a local time, which
+   has no day or offset, in every minute. A second 59 is never refused, since only a table could
+   place a negative leap second and none has occurred. So a syntactically valid manifest pinning
+   `"0.2"` is `MANIFEST-PIN` whatever values or headers it uses. Any other bare value, such as
+   `1__0`, `_1`, `1_`, `01`, `1x`, `1.`, `1979-02-30`, `2023-02-29`, `24:00:00` or
+   `1979-05-27T07:32:60Z`, is not TOML, so it is `MANIFEST-SYNTAX` (`SyntaxAccepted@3`) at the whole
+   bare value, before the pin gate. `MANIFEST-VALUE` is for well-formed values of the wrong type or
+   range, a float or a date-time assigned to `ssa-work-ticks` included, and a hexadecimal value
+   above the range of `ssa-work-ticks` is refused there.
 6. **Refusals.** All are exit status 1, before compilation, and publish no new output. Duplicate
    definitions stay `MANIFEST-SYNTAX`. A value is cited from its first byte through its last, so a
    string's span includes its delimiters and an array or inline table's span runs through its

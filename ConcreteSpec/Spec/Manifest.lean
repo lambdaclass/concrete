@@ -304,43 +304,103 @@ def daysInMonth (year month : Nat) : Nat :=
   else if month == 4 || month == 6 || month == 9 || month == 11 then 30
   else 31
 
-/-- A full date `YYYY-MM-DD` with a month from 01 through 12 and a day that month has, and the rest. -/
-private def fullDate? (cs : List Char) : Option (List Char) := do
+/-- A full date `YYYY-MM-DD` with a month from 01 through 12 and a day that month has: its year,
+month and day, and the rest. -/
+private def fullDate? (cs : List Char) : Option (Nat × Nat × Nat × List Char) := do
   let (year, cs) ← digits 4 cs
   let '-' :: cs := cs | none
   let (month, cs) ← digits 2 cs
   let '-' :: cs := cs | none
   let (day, cs) ← digits 2 cs
-  if 1 ≤ month && month ≤ 12 && 1 ≤ day && day ≤ daysInMonth year month then some cs else none
+  if 1 ≤ month && month ≤ 12 && 1 ≤ day && day ≤ daysInMonth year month then
+    some (year, month, day, cs)
+  else none
 
 /-- A partial time `HH:MM:SS` with an optional fraction (`.` and at least one digit), the hour at
-most 23, the minute at most 59 and the second at most 60 (a leap second), and the rest. -/
-private def partialTime? (cs : List Char) : Option (List Char) := do
+most 23, the minute at most 59 and the second at most 60: its minute of the day (below 1440), its
+second, and the rest. Whether a second 60 is a leap second depends on the date and the offset
+(`dateTime?`). -/
+private def partialTime? (cs : List Char) : Option (Nat × Nat × List Char) := do
   let (hour, cs) ← digits 2 cs
   let ':' :: cs := cs | none
   let (minute, cs) ← digits 2 cs
   let ':' :: cs := cs | none
   let (second, cs) ← digits 2 cs
   unless hour ≤ 23 && minute ≤ 59 && second ≤ 60 do none
-  match cs with
-  | '.' :: rest =>
-    let frac := rest.takeWhile Char.isDigit
-    if frac.isEmpty then none else some (rest.drop frac.length)
-  | rest => some rest
+  let rest ← match cs with
+    | '.' :: rest =>
+      let frac := rest.takeWhile Char.isDigit
+      if frac.isEmpty then none else some (rest.drop frac.length)
+    | rest => some rest
+  some (60 * hour + minute, second, rest)
 
-/-- A time offset filling the rest: `Z` or `z`, or a sign, an hour at most 23, `:` and a minute at
-most 59. -/
-private def offset (cs : List Char) : Bool :=
+/-- A time offset filling the rest, as signed minutes east of UTC: `Z` or `z` (zero), or a sign, an
+hour at most 23, `:` and a minute at most 59, so its magnitude is at most 1439. `-00:00` is the
+UTC instant with an unknown local offset (RFC 3339 §4.3), zero here too. -/
+private def offset? (cs : List Char) : Option Int :=
   match cs with
-  | ['Z'] | ['z'] => true
-  | '+' :: rest | '-' :: rest =>
-    match digits 2 rest with
-    | some (hour, ':' :: rest) =>
-      match digits 2 rest with
-      | some (minute, []) => hour ≤ 23 && minute ≤ 59
-      | _ => false
-    | _ => false
-  | _ => false
+  | ['Z'] | ['z'] => some 0
+  | sign :: rest =>
+    if sign != '+' && sign != '-' then none
+    else match digits 2 rest with
+      | some (hour, ':' :: rest) =>
+        match digits 2 rest with
+        | some (minute, []) =>
+          if hour ≤ 23 && minute ≤ 59 then
+            let magnitude : Int := 60 * hour + minute
+            some (if sign == '-' then -magnitude else magnitude)
+          else none
+        | _ => none
+      | _ => none
+  | _ => none
+
+/-- Whether a leap second can occur in the minute of the day `minute` of the valid date
+`year`-`month`-`day` read at `offset` minutes east of UTC: the minute is 23:59 UTC on the last day
+of a month. RFC 3339 §5.7 allows second 60 only "at the end of months in which a leap second
+occurs", at 23:59:60 UTC; ITU-R TF.460-6 lets the IERS schedule one at the end of any month, and
+which months receive one is announced only months ahead, so without a leap-second table, which
+changes over time, every month's last UTC minute admits it. The UTC minute is `minute - offset`:
+1439 is 23:59 on the same day; -1 is 23:59 on the day before, the last day of the previous month
+exactly when `day` is 1. A UTC minute of 23:59 on the day after would be 2879, beyond the at most
+1439 + 1439 that a minute below 1440 and an offset of at least -23:59 reach. -/
+def leapSecondAt (year month day minute : Nat) (offset : Int) : Bool :=
+  let utc : Int := minute - offset
+  (utc == 1439 && day == daysInMonth year month) || (utc == -1 && day == 1)
+
+/-- Whether a leap second can occur in the minute `minute` of a local date-time on the valid date
+`year`-`month`-`day`. A local date-time has no offset (TOML 1.0.0: it "cannot be converted to an
+instant in time without additional information"), so its second 60 is accepted exactly when some
+offset TOML admits, from -23:59 through +23:59, puts the minute at 23:59 UTC on the last day of a
+month (`leapSecondLocal_iff`): on a month's last day any minute, at offset `minute - 1439`; on a
+month's first day any minute before 23:59, at offset `minute + 1`, giving 23:59 UTC on the
+previous day. A value no offset can make a valid RFC 3339 date-time is refused, and one that some
+offset makes valid is not refused, since the offset is the implementation's to supply. -/
+def leapSecondLocal (year month day minute : Nat) : Bool :=
+  day == daysInMonth year month || (day == 1 && minute ≤ 1438)
+
+theorem leapSecondLocal_iff (year month day minute : Nat) (h : minute < 1440) :
+    leapSecondLocal year month day minute = true ↔
+      ∃ offset : Int, -1439 ≤ offset ∧ offset ≤ 1439 ∧ leapSecondAt year month day minute offset = true := by
+  unfold leapSecondLocal leapSecondAt
+  constructor
+  · intro hl
+    simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq] at hl
+    rcases hl with hd | ⟨hd, hm⟩
+    · exact ⟨(minute : Int) - 1439, by omega, by omega, by simp [hd]; omega⟩
+    · exact ⟨(minute : Int) + 1, by omega, by omega, by simp [hd]; omega⟩
+  · rintro ⟨offset, hlo, hhi, hl⟩
+    simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true] at hl
+    simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq]
+    rcases hl with ⟨_, hd⟩ | ⟨hu, hd⟩
+    · exact Or.inl hd
+    · exact Or.inr ⟨hd, by omega⟩
+
+/-- A local time names no day and no offset (TOML 1.0.0: "without any relation to a specific day or
+any offset or timezone"), so its second 60 is accepted in every minute: each minute of the day is
+23:59 UTC on a month's last day for some date and some offset TOML admits. -/
+theorem leapSecondLocalTime (minute : Nat) (h : minute < 1440) :
+    ∃ offset : Int, -1439 ≤ offset ∧ offset ≤ 1439 ∧ leapSecondAt 2016 12 31 minute offset = true :=
+  ⟨(minute : Int) - 1439, by omega, by omega, by simp [leapSecondAt, daysInMonth]; omega⟩
 
 /-- The classified value of an assignment, as far as the typed schema inspects it: an integer's
 value (`integer?`), a string's decoded contents (escapes applied, delimiters removed) whatever its
@@ -363,21 +423,32 @@ inductive Value where
 /-- The TOML 1.0.0 date-time type of `text` (https://toml.io/en/v1.0.0#offset-date-time, RFC 3339):
 a full date, then `T`, `t` or one space and a partial time, then an offset (an offset date-time)
 or nothing (a local date-time); a full date alone (a local date); or a partial time alone (a local
-time). Every field is range-checked, the day against its month and year. -/
+time). Every field is range-checked, the day against its month and year. A second 60 is a leap
+second, accepted only where one can occur: in an offset date-time, at 23:59 UTC on the last day of
+a month once the offset is applied (`leapSecondAt`); in a local date-time, where some offset would
+put it there (`leapSecondLocal`); in a local time, in every minute (`leapSecondLocalTime`). A
+second 59 is always accepted: RFC 3339 caps it at 58 only where a negative leap second occurs,
+which only a leap-second table could say, and none has occurred. -/
 def dateTime? (text : String) : Option Value :=
   let cs := text.toList
   match fullDate? cs with
-  | some [] => some .localDate
-  | some (delim :: rest) =>
+  | some (_, _, _, []) => some .localDate
+  | some (year, month, day, delim :: rest) =>
     if delim == 'T' || delim == 't' || delim == ' ' then
       match partialTime? rest with
-      | some [] => some .localDateTime
-      | some tail => if offset tail then some .offsetDateTime else none
+      | some (minute, second, []) =>
+        if second < 60 || leapSecondLocal year month day minute then some .localDateTime else none
+      | some (minute, second, tail) =>
+        match offset? tail with
+        | some offset =>
+          if second < 60 || leapSecondAt year month day minute offset then some .offsetDateTime
+          else none
+        | none => none
       | none => none
     else none
   | none =>
     match partialTime? cs with
-    | some [] => some .localTime
+    | some (_, _, []) => some .localTime
     | _ => none
 
 /-- The classification of a bare value's text (every TOML value but a string, an array and an inline
@@ -634,7 +705,8 @@ Revision 3 accepts the whole TOML 1.0.0 grammar within the size and depth bounds
 tables (`[[path]]`), which revision 2 refused. Revision 2 accepted every TOML 1.0.0 integer form
 (`integer?`), where revision 1 accepted only signed decimal digits without underscores. A bare
 value that is no TOML value (`scalar?`), for instance `1__0`, `_1`, `1_`, `01`, `1x`, `1.`,
-`1979-02-30` or `24:00:00`, is refused here (`MANIFEST-SYNTAX`) at the whole bare value, before
+`1979-02-30`, `24:00:00` or a second 60 where no leap second can occur (`dateTime?`), such as
+`1979-05-27T07:32:60Z`, is refused here (`MANIFEST-SYNTAX`) at the whole bare value, before
 the pin gate or the schema reads any key; the value rules (`MANIFEST-VALUE`) judge every
 well-formed value, whatever its type. -/
 def SyntaxAccepted (text : String) : Prop :=
@@ -901,7 +973,9 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.float?.exponent.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.fullDate?.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.joined.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.offset.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.offset?.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.leapSecondAt.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.leapSecondLocal.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.partialTime?.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.scalar?.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.joined.eq_def

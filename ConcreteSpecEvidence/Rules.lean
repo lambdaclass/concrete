@@ -908,6 +908,68 @@ theorem syntaxDateRefused : RuleRefused Project.Manifest.SyntaxAccepted "a = 197
   unfold RuleRefused
   cbv <;> decide
 
+/-- A day its month lacks in that year is refused: February 29 only in a leap year. -/
+theorem syntaxLeapDayRefused : RuleRefused Project.Manifest.SyntaxAccepted
+    "a = 2023-02-29" := by
+  unfold RuleRefused
+  cbv <;> decide
+
+theorem syntaxLeapDayAccepted : RuleAccepted Project.Manifest.SyntaxAccepted
+    "a = 2024-02-29" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+/-- A second 60 is a leap second, accepted only where one can occur: at 23:59 UTC on the last day
+of a month, after the offset. The paired controls differ only in the field the rule judges. -/
+theorem syntaxSecondSixtyRefused : RuleRefused Project.Manifest.SyntaxAccepted
+    "a = 1979-05-27T07:32:60Z" := by
+  unfold RuleRefused
+  cbv <;> decide
+
+theorem syntaxSecondFiftyNineAccepted : RuleAccepted Project.Manifest.SyntaxAccepted
+    "a = 1979-05-27T07:32:59Z" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+theorem syntaxLeapSecondAccepted : RuleAccepted Project.Manifest.SyntaxAccepted
+    "a = 2016-12-31T23:59:60Z" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+/-- At `+01:00`, local 00:59 on January 1 is 23:59 UTC on December 31: a leap second can occur. -/
+theorem syntaxLeapSecondOffsetAccepted : RuleAccepted Project.Manifest.SyntaxAccepted
+    "a = 2017-01-01T00:59:60+01:00" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+/-- At `+01:00`, local 23:59 on December 31 is 22:59 UTC: no leap second can occur. -/
+theorem syntaxLeapSecondLocalOnlyRefused : RuleRefused Project.Manifest.SyntaxAccepted
+    "a = 2016-12-31T23:59:60+01:00" := by
+  unfold RuleRefused
+  cbv <;> decide
+
+theorem syntaxLeapSecondLocalOnlyFiftyNineAccepted : RuleAccepted Project.Manifest.SyntaxAccepted
+    "a = 2016-12-31T23:59:59+01:00" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+/-- A local date-time's second 60 is accepted where some offset puts it at 23:59 UTC on a month's
+last day (`leapSecondLocal_iff`), and refused where none does; a local time's in every minute. -/
+theorem syntaxLeapSecondLocalDateTimeAccepted : RuleAccepted Project.Manifest.SyntaxAccepted
+    "a = 2017-01-01T07:32:60" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+theorem syntaxLeapSecondLocalDateTimeRefused : RuleRefused Project.Manifest.SyntaxAccepted
+    "a = 2017-01-02T07:32:60" := by
+  unfold RuleRefused
+  cbv <;> decide
+
+theorem syntaxLeapSecondLocalTimeAccepted : RuleAccepted Project.Manifest.SyntaxAccepted
+    "a = 07:32:60" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
 theorem schemaItemAccepted : RuleAccepted Project.Manifest.SchemaItemKnown
     (.key ["language-rules-version"]) := by
   unfold RuleAccepted

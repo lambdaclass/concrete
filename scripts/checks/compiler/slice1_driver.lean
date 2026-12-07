@@ -388,6 +388,10 @@ open ConcreteSpec.Core.Exec in
       "[policy]\nx = 1.5\n", "[policy]\nx = 6.626e-34\ny = -inf\nz = nan\n",
       "[policy]\nwhen = 1979-05-27T07:32:00-07:00\nutc = 1979-05-27 07:32:00Z\n",
       "[policy]\nlocal = 1979-05-27T07:32:00.999\nday = 1979-05-27\nat = 07:32:00\n",
+      -- Leap seconds where one can occur: 23:59:60 UTC on a month's last day, after the offset; a
+      -- local date-time some offset puts there; a local time in any minute; a leap day.
+      "[policy]\nend = 2016-12-31T23:59:60Z\neast = 2017-01-01T00:59:60+01:00\nwest = 2016-12-31T15:59:60-08:00\n",
+      "[policy]\nlocal = 2017-01-01T07:32:60\nat = 07:32:60\nleap = 2024-02-29\n",
       "[policy]\nx = [[1, 2.5], ['a', \"b\", '''c''', \"\"\"d\"\"\"], [1979-05-27, 07:32:00]]\n",
       "[policy]\nx = [\n  1, # one\n  2,\n]\n",
       "[[workspace.members]]\nname = 'a'\n[[workspace.members]]\nname = 'b'\n",
@@ -397,6 +401,21 @@ open ConcreteSpec.Core.Exec in
       expect s!"0.2 with {repr rest} is refused for its pin"
         ((render e).startsWith "MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\"")
     | _ => expect s!"0.2 with {repr rest} is refused for its pin at its value" false
+  -- A second 60 where no leap second can occur, or a day its month lacks, is not TOML: the bounded
+  -- syntax refuses it at the whole value before the pin gate reads the pin, so even a version 0.2
+  -- manifest is `MANIFEST-SYNTAX`, not `MANIFEST-PIN`. Each value differs from an accepted one only
+  -- in the field the leap-second or calendar rule judges.
+  let gated := "language-rules-version = \"0.2\"\n[policy]\nwhen = "
+  for value in ["1979-05-27T07:32:60Z", "2016-12-30T23:59:60Z", "2016-12-31T23:59:60+01:00",
+      "2017-01-01T23:59:60", "2017-01-02T07:32:60", "2023-02-29", "1900-02-29"] do
+    match refusal (gated ++ value ++ "\n") with
+    | some e@(.invalid (.malformed span)) =>
+      expect s!"0.2 with {value} is refused at its whole value before the pin gate"
+        (span == ⟨gated.utf8ByteSize, gated.utf8ByteSize + value.utf8ByteSize⟩)
+      expect s!"0.2 with {value} is a syntax refusal"
+        ((render e).startsWith "MANIFEST-SYNTAX: Concrete.toml is malformed [rule \
+          ConcreteSpec.Project.Manifest.SyntaxAccepted@3")
+    | _ => expect s!"0.2 with {value} is refused by the bounded syntax before the pin gate" false
   -- A malformed pin is a value refusal, also before the tables.
   match refusal "language-rules-version = \"0.01\"\n[policy]\n" with
   | some (.schema (.languageRulesVersion _ ⟨25, 31⟩)) => pure ()
@@ -459,6 +478,12 @@ open ConcreteSpec.Core.Exec in
   valueRefused "an offset date-time with a space" "1979-05-27 07:32:00+01:30" .offsetDateTime
   valueRefused "a local date-time" "1979-05-27T07:32:00" .localDateTime
   valueRefused "a local date-time with a space" "1979-05-27 00:32:00.5" .localDateTime
+  valueRefused "a leap second at the end of a month" "2016-12-31T23:59:60Z" .offsetDateTime
+  valueRefused "a leap second at 23:59 UTC after the offset" "2017-01-01T00:59:60+01:00" .offsetDateTime
+  valueRefused "second 59 at a local 23:59 that is not 23:59 UTC" "2016-12-31T23:59:59+01:00"
+    .offsetDateTime
+  valueRefused "a local date-time leap second some offset reaches" "2017-01-01T07:32:60" .localDateTime
+  valueRefused "a local time leap second" "07:32:60" .localTime
   valueRefused "a local date" "1979-05-27" .localDate
   valueRefused "a leap day" "2000-02-29" .localDate
   valueRefused "a local time" "07:32:00" .localTime
@@ -475,11 +500,14 @@ open ConcreteSpec.Core.Exec in
     expect s!"accepts the TOML integer {value}" (ticks (key ++ value ++ "\n") == some n)
   -- Text outside the TOML 1.0.0 grammar is not a TOML value: the bounded syntax refuses it
   -- (MANIFEST-SYNTAX, `SyntaxAccepted@3`) at the whole bare value, before the schema reads the key:
-  -- malformed integers and floats, impossible dates and times, and a time without seconds.
+  -- malformed integers and floats, impossible dates and times, a second 60 where no leap second can
+  -- occur, and a time without seconds.
   for value in ["1__0", "_1", "1_", "01", "1x", "00", "+01", "0X10", "0x", "0x_1", "+0x1", "-0b1",
       "0o8", "0b2", "1_000_", "0xG", "1.", "1.e5", "00.5", "1e", "1e_1", "Inf", "1_.0", "1.5.5",
       "1979-02-30", "1900-02-29", "1979-13-01", "24:00:00", "07:60:00", "07:32", "1979-05-27T07:32",
-      "1979-05-27T07:32:00+24:00", "1979-05-27T07:32:00.", "1979-05-27 07:32"] do
+      "1979-05-27T07:32:00+24:00", "1979-05-27T07:32:00.", "1979-05-27 07:32",
+      "1979-05-27T07:32:60Z", "2016-12-30T23:59:60Z", "2016-12-31T23:59:60+01:00",
+      "2017-01-01T23:59:60", "2017-01-02T07:32:60", "2023-02-29", "1979-05-27T07:32:61"] do
     match refusal (key ++ value ++ "\n") with
     | some e@(.invalid (.malformed span)) =>
       expect s!"{value} is refused at its whole bare value"

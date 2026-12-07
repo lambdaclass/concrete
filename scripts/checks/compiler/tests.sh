@@ -799,7 +799,8 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       'budget_type:1979-05-27:a local date' 'budget_type:07:32:00:a local time' \
       'budget_type:[[1], [2.5]]:an array' \
       'syntax:1.e5' 'syntax:00.5' 'syntax:Inf' 'syntax:1979-02-30' 'syntax:24:00:00' 'syntax:07:32' \
-      pin_gate_float pin_gate_datetime pin_gate_array pin_gate_array_table pin_float array_table \
+      'syntax:1979-05-27T07:32:60Z' 'syntax:2016-12-31T23:59:60+01:00' 'syntax:2023-02-29' \
+      pin_gate_float pin_gate_datetime pin_gate_leap pin_gate_array pin_gate_array_table pin_float array_table \
       malformed comment quote_after_key quote_value triple_key array_eof array_depth array_comment \
       depth 'depth:"' 'depth:""' 'depth:"""' size encoding directory symlink; do
     project_file="$project_dir/Concrete.toml"
@@ -825,8 +826,12 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
         printf 'language-rules-version = "0.2"\n[policy]\nx = 1.5\ny = 6.626e-34\nz = -inf\nw = nan\n' >"$project_file"
         expected="Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\"." ;;
       pin_gate_datetime)
-        printf 'language-rules-version = "0.2"\n[policy]\na = 1979-05-27T07:32:00-07:00\nb = 1979-05-27 07:32:00Z\nc = 1979-05-27T07:32:00.999\nd = 1979-05-27\ne = 07:32:00\n' >"$project_file"
+        printf 'language-rules-version = "0.2"\n[policy]\na = 1979-05-27T07:32:00-07:00\nb = 1979-05-27 07:32:00Z\nc = 1979-05-27T07:32:00.999\nd = 1979-05-27\ne = 07:32:00\nf = 2016-12-31T23:59:60Z\ng = 2017-01-01T00:59:60+01:00\nh = 2017-01-01T07:32:60\ni = 07:32:60\nj = 2024-02-29\n' >"$project_file"
         expected="Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\"." ;;
+      pin_gate_leap)
+        # A second 60 where no leap second can occur is not TOML: a syntax refusal before the pin gate.
+        printf 'language-rules-version = "0.2"\n[policy]\nwhen = 1979-05-27T07:32:60Z\n' >"$project_file"
+        expected='Concrete.toml is malformed' ;;
       pin_gate_array)
         printf '%s\n' 'language-rules-version = "0.2"' '[policy]' \
           "x = [[1, 2.5], ['a', \"b\", '''c''', \"\"\"d\"\"\"], [1979-05-27, 07:32:00]]" \
@@ -949,6 +954,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
       budget_type:*) value=${manifest_case#budget_type:}; value=${value%:*}
         span=58..$((58 + ${#value})); rule=SSAWorkTicksAccepted ;;
       syntax:*) value=${manifest_case#syntax:}; span=58..$((58 + ${#value})); rule=SyntaxAccepted; revision=3 ;;
+      pin_gate_leap) span=47..67; rule=SyntaxAccepted; revision=3 ;;
       pin_gate_value) span=25..31; rule=LanguageRulesVersionValueAccepted ;;
       package) span=32..39; rule=SchemaItemKnown; revision=3 ;;
       tool) span=32..36; rule=SchemaItemKnown; revision=3 ;;
@@ -978,7 +984,7 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     case "$manifest_case" in
       directory|symlink) code=READ ;;
       array_depth|depth:*) code=DEPTH ;;
-      malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment|budget_duplicate|pin_duplicate|integer:*|syntax:*)
+      malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment|budget_duplicate|pin_duplicate|integer:*|syntax:*|pin_gate_leap)
         code=SYNTAX ;;
       pin_missing|pin_unsupported|pin_gate|pin_gate_float|pin_gate_datetime|pin_gate_array|pin_gate_array_table) code=PIN ;;
       pin_value|pin_type|pin_float|pin_gate_value|budget_value|budget_string|budget_type:*) code=VALUE ;;
