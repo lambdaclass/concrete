@@ -1465,6 +1465,64 @@ Step 5, fourth part (round 11):
   refusal; `Checker.run_of_cost_le` turns either into the run under that budget. Controls pin the
   exact cost of admitted and refused programs, and one step less runs out.
 
+#### 9. Slice 1 execution (brief-v2 step 6)
+
+Old: a Core run ended in `exit (code : Nat)`, `trap (k : Trap)` or `aborted site`. A returned
+value was converted with `toNat` (a negative value exited 0). A trap carried no position, so every
+consumer that needed the trapping statement replayed the body (`LowerMIR.firstTrapSite`) and
+compared the replay with the run. `Observe.Observation` had its own constructors and status
+table. The Slice 1 source evaluator returned `Except Fault Nat`.
+
+New (round 11):
+
+- Core terminals (`Spec/Slice1Semantics.lean`). `Outcome` is `done (Transition.SourceOutcome
+  Core.SiteId) | stuck | outOfFuel`. `runBody` and `Exec` carry the body position. A statement
+  that traps is stamped `.trapped k.kind ⟨position⟩` at that transition, and an explicit abort is
+  `.trapped .abort site` at its written site. `retOutcome` checks `0 ≤ k ∧ k < 256` before it
+  forms the `Fin 256` code; a value outside the range is stuck. `firstTrapSite`, the replay it
+  needed, and `execStmt_trap_is_overflow` are removed. `discharged_site_not_overflow` and
+  `mir_simulate_rows` (`Core/LowerMIR.lean`) take the stamped run directly.
+  `Agreement.Observable` is `projectObservation (CoreInput.siteResolver i)` of a terminal.
+  `Observe.observe` projects through a resolver (`Spec/Observation.lean`). A refused launch is
+  `.startupRefused 125` with empty stderr. Consumers updated: `Theorem.coreEvaluationWith`,
+  `MIR`, `Memory`, `SSA`, `SourcePreparationProof`, `SourceCoreRefinement`, `Driver/Reference`,
+  `IntegratedCore/{Agreement,Controls}`, the D5 and discharge fixtures, `ConcreteSpecEvidence`,
+  and the `slice0_bir` and `slice1_driver` scripts.
+- Source terminals (`Spec/Slice1SourceSemantics.lean`). `Result` is `done
+  (Transition.SourceOutcome Span) | stuck`, with sites the written spans: the trapping operator, or
+  the `abort()` call. `evalBody` applies the same return guard. `read` and `add` are public so the
+  agreement proof can name them.
+- Agreement (`Proofs/Surface1Execution.lean`). `execution_agrees` covers any program that
+  `Surface1.elaborate` (the erasure of `prepareSurface1`) elaborates and that Core types with any
+  arithmetic evidence, so it holds on both routes. On such a program, `run out.core
+  (body.length + 1)` and `Slice1Source.run src` both reach a terminal. The two terminals are equal
+  once each site is resolved, Core sites through `out.sites` and source sites as themselves:
+  `o.mapSite out.sites.lookup = so.mapSite some`. Both runs give the same code, or the same trap
+  kind with the Core site resolving to exactly the written span. `checked_execution_agrees` is the
+  static route (`Checked out.core`).
+  The proof simulates the run through the preparation scope: `Inv` relates each written name in
+  scope and its variable as related values or as both moved. `expr_sim` follows `expr1`: a
+  materialized operand is a `u8` temporary, the first trapping binding traps at its written
+  operation (`TrapIn`), and a moved slot is moved on both sides. `body_sim` follows `body1`.
+  Agreement for resolved locals, moved slots, single ownership transfer (a destructure consumes
+  its operand on both sides), exact overflow and abort sites (`trapSites_binding`,
+  `trapSites_abort`), and normal discharge (the guarded return) all follow from these two
+  lemmas. Core stuck states are excluded by `runBody_safe`, and `execStmt_safe`/`runBody_safe`
+  (`Proofs/Slice1.lean`) now hold for any evidence. Preparation supplies the declarations' linearity and
+  their agreement with the written structs (`prepared_decls`).
+  Core typing is a real premise. Core's `let` does not recheck its annotation at run time, and
+  Core does not check that a constructor's struct is declared. The source checks both
+  dynamically, so typing is what makes the two runs agree on such programs. Every other source
+  check is matched by a Core transition.
+- Controls (`ConcreteChecks/StageInterfaces/Frontend/Slice1Execution.lean`). These run bytes
+  through the registered lexer, parser and elaborator, then through the source evaluator, Core,
+  and a configured and an unconfigured launch. The expected values are written independently:
+  ordinary 134 is a return with empty stderr; `(1 + 2) + (200 + 56)` traps at the right operand's
+  `+` (byte 45, Core position 1); the other nested orders and `1 + (255 + 1)` trap at their own
+  operators and positions; `consume-abort` aborts at line 2, column 55, Core site 2. An
+  unconfigured launch is refused with status 125 and no trap line, even where the run would trap.
+  A Core site taken from another addition resolves to a different span and is rejected.
+
 #### Equation ownership and manifest
 
 The equation-owner lines of the Contracts and Pipeline definitions move back into their
