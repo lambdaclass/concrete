@@ -17,9 +17,10 @@ report and the theorem-chain gate read about that key's chain:
 * the theorem derived from the spine, the shared composition it goes through, and the fixed
   statement it must have; and the driver theorem transferring it to the run `concrete build`
   executes, with its statement;
-* the native continuation after the registered output: endpoint-indexed links (`NativeLink`),
-  each a catalog premise or a registered gap pinned to its fixed proposition in
-  `Concrete.Premises.Statements`.
+* the native continuation after the registered output: endpoint-indexed links (`NativeLink`)
+  over one run of the chain's bundle at its route (`Concrete.Premises.NativeRun`), each a catalog
+  premise or a registered gap whose fixed statement in `Concrete.Premises.Statements` is a
+  proposition about that run.
 
 `Concrete.Premises.stageCoverage`, the trusted-base chain lines, the axiom inventory of the
 chain theorems and the theorem-chain gate (`scripts/checks/compiler/theorem_chain.lean`) are all
@@ -66,15 +67,20 @@ structure PremiseBinding where
   proposition : Lean.Name
   deriving Repr, BEq
 
-/-- The artifact endpoints of the native continuation: the source the run reads, the registered
-output, the exact module pair `concrete build` writes for an LLVM output, and the native image. -/
+/-- The artifact endpoints of the native continuation of one registered run
+(`Concrete.Premises.NativeRun`): the input the run reads, its registered output, the exact module
+pair `concrete build` writes for an LLVM output, and the image a pinned build of those bytes
+links. -/
 inductive NativePoint where
   | source | output | modules | image
   deriving DecidableEq, Repr
 
-/-- A link of the native continuation, indexed by the artifacts it connects. A premise link
-applies a catalog premise's proposition; a gap link names its issue and its fixed proposition and
-blocks composition at that link until a later step discharges it. -/
+/-- A link of the native continuation, indexed by the artifacts it connects. Its statement is a
+proposition about one run of the chain's bundle at the chain's route
+(`Concrete.Premises.NativeLinkStatement`), so the artifacts and bytes at its endpoints are that
+run's, and adjacent links share them. A premise link applies a catalog premise's proposition; a
+gap link names its issue and its fixed statement and blocks composition at that link until a
+later step discharges it. -/
 inductive NativeLink : NativePoint → NativePoint → Type where
   | premise {a b : NativePoint} (id : String) (statement : Lean.Name) : NativeLink a b
   | gap {a b : NativePoint} (issue : String) (statement : Lean.Name) : NativeLink a b
@@ -143,18 +149,20 @@ def slice0Binding (backend : BackendKind) : (s : AnySlot) → SlotBinding s.slot
 /-- The printer premise of the LLVM chains. -/
 def printPremise : PremiseBinding := ⟨"P_print", ``Concrete.Premises.P_registered_print⟩
 
-/-- The LCB continuation: ISS-0159's image obligation from the output to the image, and, as a
-separate link from the source to the image, the bridge composing `registered_refines` with it. -/
+/-- The LCB continuation of a run: ISS-0159's image obligation from the output to the image, and,
+as a separate link from the source to the image, the bridge composing `registered_refines` with
+it. Each statement is stated over the chain's own run, at any registered bundle. -/
 def lcbContinuation : List AnyLink :=
-  [⟨.output, .image, .gap "ISS-0159" ``Concrete.Premises.Slice0LCBImageGap⟩,
-   ⟨.source, .image, .gap "ISS-0159" ``Concrete.Premises.Slice0LCBImageBridge⟩]
+  [⟨.output, .image, .gap "ISS-0159" ``Concrete.Premises.LCBImageGap⟩,
+   ⟨.source, .image, .gap "ISS-0159" ``Concrete.Premises.LCBImageBridge⟩]
 
-/-- The LLVM continuation: ISS-0156's source composition to the exact module pair, ISS-0157's
-module-to-image tool handoff, and ISS-0159's image obligation from the source to the image. -/
+/-- The LLVM continuation of a run: ISS-0156's source composition to the exact module pair,
+ISS-0157's module-to-image tool handoff, and ISS-0159's image obligation from the source to the
+image. -/
 def llvmContinuation : List AnyLink :=
-  [⟨.source, .modules, .gap "ISS-0156" ``Concrete.Premises.Slice0LLVMSourceToModules⟩,
-   ⟨.modules, .image, .gap "ISS-0157" ``Concrete.Premises.Slice0LLVMImageHandoffGap⟩,
-   ⟨.source, .image, .gap "ISS-0159" ``Concrete.Premises.Slice0LLVMImageGap⟩]
+  [⟨.source, .modules, .gap "ISS-0156" ``Concrete.Premises.LLVMSourceToModules⟩,
+   ⟨.modules, .image, .gap "ISS-0157" ``Concrete.Premises.LLVMImageHandoffGap⟩,
+   ⟨.source, .image, .gap "ISS-0159" ``Concrete.Premises.LLVMImageGap⟩]
 
 private def slice0Adapters : List Lean.Name :=
   [``Concrete.Slice0EndToEnd.checkedSpine, ``Concrete.Slice0EndToEnd.uncheckedSpine,

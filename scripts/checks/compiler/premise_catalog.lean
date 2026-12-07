@@ -231,35 +231,44 @@ private def imageConclusion {Env : Type} {profile : Concrete.ImageTheorem.Profil
   ((∃ o, (LCBInput.Execution Empty project).observes output o) →
     ∀ env, RunReady n image env → ∃ o, n.process.observes (image, env) o)
 
+-- The registered output of a run of the independently assembled bundle.
+private def runOutput {route : Route} {profile : Concrete.ImageTheorem.Profile}
+    (run : Concrete.Premises.NativeRun .lcb checkerPasses route profile) :
+    LCBInput (imageProfile profile) :=
+  run.output
+
+-- The image step is stated over one run of the bundle: every build whose handoff consumes that
+-- run's exact output.
 private def imageGapContract : Prop :=
-  ∀ {Env : Type} {profile : Concrete.ImageTheorem.Profile} {platform : TargetReference Env profile.target}
-    (n : NativeModels Env profile platform) (tools : NativeTools) (route : Route)
-    {input : Source} {output : LCBInput (imageProfile profile)},
-    (Registry.pipeline (checkerPasses (imageProfile profile)) route).run input = .ok output →
-    ∀ resolve build, checkerHandoff profile tools resolve output build →
-      checkerLCBPremises n input.project output build →
-      imageConclusion n input.project output build.image
+  ∀ (route : Route) (profile : Concrete.ImageTheorem.Profile)
+    (run : Concrete.Premises.NativeRun .lcb checkerPasses route profile)
+    {Env : Type} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver)
+    (build : RegistryLCBBuild),
+    checkerHandoff profile tools resolve (runOutput run) build →
+    checkerLCBPremises n run.input.project (runOutput run) build →
+    imageConclusion n run.input.project (runOutput run) build.image
 
 -- Controls: the round-1 statement over an independently supplied image (no handoff), and a
 -- handoff that consumes a different output than the one the registry produced.
 private def unboundImageGap : Prop :=
-  ∀ {Env : Type} {profile : Concrete.ImageTheorem.Profile} {platform : TargetReference Env profile.target}
-    (n : NativeModels Env profile platform) (_tools : NativeTools) (route : Route)
-    {input : Source} {output : LCBInput (imageProfile profile)},
-    (Registry.pipeline (checkerPasses (imageProfile profile)) route).run input = .ok output →
-    ∀ (_resolve : ToolResolver) build,
-      checkerLCBPremises n input.project output build →
-      imageConclusion n input.project output build.image
+  ∀ (route : Route) (profile : Concrete.ImageTheorem.Profile)
+    (run : Concrete.Premises.NativeRun .lcb checkerPasses route profile)
+    {Env : Type} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (_tools : NativeTools) (_resolve : ToolResolver)
+    (build : RegistryLCBBuild),
+    checkerLCBPremises n run.input.project (runOutput run) build →
+    imageConclusion n run.input.project (runOutput run) build.image
 
 private def foreignHandoffImageGap : Prop :=
-  ∀ {Env : Type} {profile : Concrete.ImageTheorem.Profile} {platform : TargetReference Env profile.target}
-    (n : NativeModels Env profile platform) (tools : NativeTools) (route : Route)
-    {input : Source} {output : LCBInput (imageProfile profile)},
-    (Registry.pipeline (checkerPasses (imageProfile profile)) route).run input = .ok output →
-    ∀ (other : LCBInput (imageProfile profile)) resolve build,
-      checkerHandoff profile tools resolve other build →
-      checkerLCBPremises n input.project output build →
-      imageConclusion n input.project output build.image
+  ∀ (route : Route) (profile : Concrete.ImageTheorem.Profile)
+    (run : Concrete.Premises.NativeRun .lcb checkerPasses route profile)
+    {Env : Type} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver)
+    (build : RegistryLCBBuild) (other : LCBInput (imageProfile profile)),
+    checkerHandoff profile tools resolve other build →
+    checkerLCBPremises n run.input.project (runOutput run) build →
+    imageConclusion n run.input.project (runOutput run) build.image
 
 private def matchesContract (type contract : Expr) : MetaM Bool :=
   Meta.withDefault <| Meta.isDefEq type contract

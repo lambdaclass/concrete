@@ -179,34 +179,6 @@ def RegistryLLVMPremises {Env : Type} {profile : ImageTheorem.Profile}
     build.linkInputs ∧
   ImagePremises n build.linkInputs build.image
 
-/-- The open step after `Slice0SourceToLCB`, from the registered LCB output that
-`concrete build` writes to its native image, in the shape of `ImageTheorem.ImageCorrect`.
-For every successful run of a registered Slice 0 route on the LCB profile that a native
-profile selects, every build whose handoff consumes that exact output
-(`RegistryLCBHandoffs`) and satisfies the named LCB-path premises at it
-(`RegistryLCBPremises`) yields an image that refines the output's LCB semantics in the
-input's project. Neither a theorem nor a catalog premise states it yet. A proof owes, from
-the registry run: (a) `output.additionalJobs = []`, since `EmitLCB.assemble` assembles only
-the body (Slice 0 BIR has the single entry function, and `EmitsLCB` keys the additional
-jobs by the non-entry functions); (b) job validation of `output.body` from `EmitsLCB`.
-Composing it with `Slice0EndToEnd.registered_refines` also needs a bridge from
-`BehaviorRefinement` to `PrefixSafety` and `MaximalRefinement`. -/
-abbrev Slice0LCBImageGap : Prop :=
-  ∀ {Env : Type} {profile : ImageTheorem.Profile} {platform : TargetReference Env profile.target}
-    (n : NativeModels Env profile platform) (tools : NativeTools) (route : Route)
-    {input : Source} {output : LCBInput (RegistryLCBProfile profile)},
-    (Registry.pipeline (Concrete.Slice0EndToEnd.passes (RegistryLCBProfile profile)) route).run
-      input = .ok output →
-    ∀ resolve build, RegistryLCBHandoffs profile tools resolve output build →
-      RegistryLCBPremises n input.project output build →
-      let source := LCBInput.Execution Empty input.project
-      (∀ env, LaunchReady n build.image env →
-        Contracts.PrefixSafety source n.process output (build.image, env)) ∧
-      (∀ env, RunReady n build.image env →
-        Contracts.MaximalRefinement source n.process output (build.image, env)) ∧
-      ((∃ o, source.observes output o) →
-        ∀ env, RunReady n build.image env → ∃ o, n.process.observes (build.image, env) o)
-
 /-! ## Generic pass-block contracts -/
 
 /-- The four pass blocks' soundness from the ordered certification of their members
@@ -271,11 +243,81 @@ abbrev Slice0DriverRefines : Prop :=
       Concrete.Elab.surfaceProgram tree = some program ∧
       Concrete.Slice0EndToEnd.SourceLCBRefines input.project program output
 
-/-! ## Fixed propositions of the registered gaps
+/-! ## The native continuation of a registered run
 
-Each registered gap of a continuation (`Concrete.Driver.Slice0Registration`) is pinned to one of
-these propositions. None is proved or assumed: a gap blocks composition at its link until a later
-step discharges it. -/
+Every link of a registered chain's continuation after its registered output is a proposition
+about one successful run of the chain's own bundle at the chain's own route (`NativeRun`): its
+statement has type `NativeLinkStatement backend`. Its endpoints are that run's artifacts: the
+input it reads, the registered output it writes, the exact module pair `concrete build` writes for
+an LLVM output (`LLVMInput.bytesAt`), and the image a pinned build of exactly those bytes links.
+Adjacent links of one continuation are stated over the same run, so they share the same artifact
+values and bytes. The registered gaps' fixed propositions below are such statements; none is
+proved or assumed: a gap blocks composition at its link until a later step discharges it. The
+theorem-chain gate checks each gap's statement, instantiated at the chain's bundle and route,
+against its own contract. -/
+
+/-- A registered Slice 0 bundle: its pass bundle at every profile. -/
+abbrev Bundle : Type := (profile : Concrete.Interfaces.Profile) → Passes slice0 profile
+
+/-- The Interfaces profile on `backend` that a native image profile selects for the registry. -/
+abbrev nativeProfile (backend : BackendKind) (profile : ImageTheorem.Profile) :
+    Concrete.Interfaces.Profile :=
+  ⟨backend, profile.target, profile.maxBIRSlots, profile.maxImageStackBytes, profile.maxSSAWork⟩
+
+/-- One successful run of the registered bundle `passes` on `backend` and `route`, at the profile
+a native image profile selects: the input it reads, the registered output it writes, and the run
+itself. The native continuation of a chain is stated over this run. -/
+structure NativeRun (backend : BackendKind) (passes : Bundle) (route : Route)
+    (profile : ImageTheorem.Profile) where
+  input : Source
+  output : BackendOutput (nativeProfile backend profile)
+  ran : (Registry.pipeline (passes (nativeProfile backend profile)) route).run input = .ok output
+
+/-- The registered LCB output of an LCB run. -/
+abbrev NativeRun.lcb {passes : Bundle} {route : Route} {profile : ImageTheorem.Profile}
+    (run : NativeRun .lcb passes route profile) : LCBInput (RegistryLCBProfile profile) :=
+  run.output
+
+/-- The registered LLVM output of an LLVM run, whose two modules' bytes are the module pair. -/
+abbrev NativeRun.llvm {passes : Bundle} {route : Route} {profile : ImageTheorem.Profile}
+    (run : NativeRun .llvm passes route profile) : LLVMInput (RegistryLLVMProfile profile) :=
+  run.output
+
+/-- The statement of a link of a continuation on `backend`: a proposition about one run of a
+registered bundle, whose artifacts are the link's endpoints. -/
+abbrev NativeLinkStatement (backend : BackendKind) : Type :=
+  (passes : Bundle) → (route : Route) → (profile : ImageTheorem.Profile) →
+    NativeRun backend passes route profile → Prop
+
+/-- **ISS-0159, LCB image obligation** (a link from the registered output to the image), in the
+shape of `ImageTheorem.ImageCorrect`. Every build whose pinned handoff consumes the run's exact
+output (`RegistryLCBHandoffs`) and satisfies the named LCB-path premises at it
+(`RegistryLCBPremises`) yields an image that refines the output's LCB semantics in the input's
+project. Neither a theorem nor a catalog premise states it yet. A proof owes, from the registry
+run: (a) `output.additionalJobs = []`, since `EmitLCB.assemble` assembles only the body (Slice 0
+BIR has the single entry function, and `EmitsLCB` keys the additional jobs by the non-entry
+functions); (b) job validation of `output.body` from `EmitsLCB`. Composing it with
+`Slice0EndToEnd.registered_refines` is the bridge `LCBImageBridge`. -/
+def LCBImageGap : NativeLinkStatement .lcb := fun _ _ profile run =>
+  ∀ {Env : Type} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver)
+    (build : RegistryLCBBuild),
+    RegistryLCBHandoffs profile tools resolve run.lcb build →
+    RegistryLCBPremises n run.input.project run.lcb build →
+    let source := LCBInput.Execution Empty run.input.project
+    (∀ env, LaunchReady n build.image env →
+      Contracts.PrefixSafety source n.process run.lcb (build.image, env)) ∧
+    (∀ env, RunReady n build.image env →
+      Contracts.MaximalRefinement source n.process run.lcb (build.image, env)) ∧
+    ((∃ o, source.observes run.lcb o) →
+      ∀ env, RunReady n build.image env → ∃ o, n.process.observes (build.image, env) o)
+
+/-- The ISS-0159 image obligation of the production bundle, on every route and native profile:
+the open step after `Slice0SourceToLCB` the premise catalog records. -/
+abbrev Slice0LCBImageGap : Prop :=
+  ∀ (route : Route) (profile : ImageTheorem.Profile)
+    (run : NativeRun .lcb Concrete.Slice0EndToEnd.passes route profile),
+    LCBImageGap Concrete.Slice0EndToEnd.passes route profile run
 
 /-- The source program's correspondence with the modeled native process of `image`, at
 observations: the source program is safe; under the launch conditions every finite process
@@ -301,23 +343,33 @@ def SourceImageObservations {Env : Type} {profile : ImageTheorem.Profile}
     ∀ env, RunReady n image env → ∃ o, n.process.observes (image, env) o)
 
 /-- **ISS-0159, LCB bridge** (a link from the source to the image, separate from the image
-obligation `Slice0LCBImageGap`). The source-to-LCB conclusion of `registered_refines` (source
-safety and behavioral refinement by the output, `SourceLCBRefines`) composed with the image
-obligation's conclusion at that output gives the source program's correspondence with the
-image's process (`SourceImageObservations`), including the transfer of observation existence
-from the source to the LCB output that the image obligation's progress conjunct needs. -/
-abbrev Slice0LCBImageBridge : Prop :=
-  ∀ {Env : Type} {profile : ImageTheorem.Profile} {platform : TargetReference Env profile.target}
-    (n : NativeModels Env profile platform) (project : ConcreteSpec.Core.SourcePathSpan.Project)
-    (program : ConcreteSpec.Surface0.Program) (output : LCBInput (RegistryLCBProfile profile))
-    (image : ByteArray),
-    Concrete.Slice0EndToEnd.SourceLCBRefines project program output →
-    let lcb := LCBInput.Execution Empty project
-    (∀ env, LaunchReady n image env → Contracts.PrefixSafety lcb n.process output (image, env)) →
-    (∀ env, RunReady n image env → Contracts.MaximalRefinement lcb n.process output (image, env)) →
-    ((∃ o, lcb.observes output o) → ∀ env, RunReady n image env →
-      ∃ o, n.process.observes (image, env) o) →
-    SourceImageObservations n project program image
+obligation `LCBImageGap`). For every build whose pinned handoff consumes the run's exact output
+and satisfies the named LCB-path premises at it, the source program the run's own lexer and
+parser produce, refined by the run's output (`SourceLCBRefines`, the conclusion of
+`registered_refines`), corresponds with the build's image (`SourceImageObservations`) whenever
+the image obligation's conclusion holds at that output and image, including the transfer of
+observation existence from the source to the output that the obligation's progress conjunct
+needs. -/
+def LCBImageBridge : NativeLinkStatement .lcb := fun passes _ profile run =>
+  ∀ {Env : Type} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver)
+    (build : RegistryLCBBuild),
+    RegistryLCBHandoffs profile tools resolve run.lcb build →
+    RegistryLCBPremises n run.input.project run.lcb build →
+    ∀ stream ast tree program,
+      (registry (passes (nativeProfile .lcb profile))).lexer.run run.input = .ok stream →
+      (registry (passes (nativeProfile .lcb profile))).parser.run stream = .ok ast →
+      cast (sliceGrammarStartShape slice0) ast.tree = .inl tree →
+      Concrete.Elab.surfaceProgram tree = some program →
+      Concrete.Slice0EndToEnd.SourceLCBRefines run.input.project program run.lcb →
+      let lcb := LCBInput.Execution Empty run.input.project
+      (∀ env, LaunchReady n build.image env →
+        Contracts.PrefixSafety lcb n.process run.lcb (build.image, env)) →
+      (∀ env, RunReady n build.image env →
+        Contracts.MaximalRefinement lcb n.process run.lcb (build.image, env)) →
+      ((∃ o, lcb.observes run.lcb o) → ∀ env, RunReady n build.image env →
+        ∃ o, n.process.observes (build.image, env) o) →
+      SourceImageObservations n run.input.project program build.image
 
 /-- The handoff from the exact registered LLVM `output` to the exact image: each of the two
 module byte arrays `concrete build` writes (`LLVMInput.bytesAt`) is compiled to its object by a
@@ -334,87 +386,70 @@ def RegistryLLVMHandoffs (profile : ImageTheorem.Profile) (tools : NativeTools)
     tools.link pin binary [build.componentObject, build.launcherObject] build.linkInputs build.image)
 
 /-- **ISS-0156, LLVM source composition** (a link from the source to the module pair). Under the
-exact printer premise, every successful run of either Slice 0 route of the production bundle on
-an LLVM profile lexes and parses its input into a surface program, with the exact lexer and
-parser runs and their registered judgments; that program is safe, and every behavior the
-trusted LLVM interpretation gives the exact module pair the run writes (`output.packageBytes`,
-the two `LLVMInput.bytesAt` arrays) is a source behavior: a termination with the same
-observation and trace, reached by a safe source prefix whose events are permitted, or a
-divergence with the same visible trace; no interpreted behavior goes wrong. -/
-abbrev Slice0LLVMSourceToModules : Prop :=
-  ∀ {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
-    {input : Source}
-    {output : LLVMInput (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)},
-    P_registered_print (Concrete.Slice0EndToEnd.passes
-      (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)) →
-    (Registry.pipeline (Concrete.Slice0EndToEnd.passes
-      (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)) route).run input =
-        .ok output →
-    ∃ stream ast tree program,
-      (registry (Concrete.Slice0EndToEnd.passes
-        (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))).lexer.run input =
-          .ok stream ∧
-      Lexes input stream ∧
-      (registry (Concrete.Slice0EndToEnd.passes
-        (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))).parser.run stream =
-          .ok ast ∧
-      ParsesWith (sliceParser slice0) stream.parserView ast ∧
-      cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
-      Concrete.Elab.surfaceProgram tree = some program ∧
-      let src := ConcreteSpec.Slice0Source.Execution
-      let a := (input.project, program)
-      ProgramSafe src a ∧
-      ∀ behavior : Behavior (sliceLanguage slice0).operands.Event,
-        llvmBehaviors output.packageBytes behavior →
-        match behavior with
-        | .terminates o trace => ∃ p, src.finite a p ∧ src.safe a p ∧
-            (∀ e ∈ trace, src.permitted a e) ∧ src.result a p o ∧ src.trace a p = trace
-        | .diverges trace => ∃ run, src.diverges a run ∧
-            Contracts.SameInfiniteTrace (fun i => src.trace a (run i)) trace
-        | .wrong => False
+exact printer premise of the bundle, the run lexes and parses its input into a surface program,
+with the exact lexer and parser runs and their registered judgments; that program is safe, and
+every behavior the trusted LLVM interpretation gives the exact module pair the run writes
+(`output.packageBytes`, the two `LLVMInput.bytesAt` arrays) is a source behavior: a termination
+with the same observation and trace, reached by a safe source prefix whose events are permitted,
+or a divergence with the same visible trace; no interpreted behavior goes wrong. -/
+def LLVMSourceToModules : NativeLinkStatement .llvm := fun passes _ profile run =>
+  P_registered_print (passes (nativeProfile .llvm profile)) →
+  ∃ stream ast tree program,
+    (registry (passes (nativeProfile .llvm profile))).lexer.run run.input = .ok stream ∧
+    Lexes run.input stream ∧
+    (registry (passes (nativeProfile .llvm profile))).parser.run stream = .ok ast ∧
+    ParsesWith (sliceParser slice0) stream.parserView ast ∧
+    cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+    Concrete.Elab.surfaceProgram tree = some program ∧
+    let src := ConcreteSpec.Slice0Source.Execution
+    let a := (run.input.project, program)
+    ProgramSafe src a ∧
+    ∀ behavior : Behavior (sliceLanguage slice0).operands.Event,
+      llvmBehaviors run.llvm.packageBytes behavior →
+      match behavior with
+      | .terminates o trace => ∃ p, src.finite a p ∧ src.safe a p ∧
+          (∀ e ∈ trace, src.permitted a e) ∧ src.result a p o ∧ src.trace a p = trace
+      | .diverges trace => ∃ run, src.diverges a run ∧
+          Contracts.SameInfiniteTrace (fun i => src.trace a (run i)) trace
+      | .wrong => False
 
 /-- **ISS-0157, LLVM module-to-image tool handoff** (a link from the module pair to the image).
-For every successful run of a registered Slice 0 route on the LLVM profile a native profile
-selects, every build whose pinned tool handoff consumes the run's exact module pair
+Every build whose pinned tool handoff consumes the run's exact module pair
 (`RegistryLLVMHandoffs`) and satisfies the named LLVM-path premises at it
 (`RegistryLLVMPremises`) yields an image whose process refines the native module semantics on
 that pair: prefix safety under the launch conditions and maximal refinement under the run
 conditions. -/
-abbrev Slice0LLVMImageHandoffGap : Prop :=
-  ∀ {Env : Type} {profile : ImageTheorem.Profile} {platform : TargetReference Env profile.target}
-    (n : NativeModels Env profile platform) (tools : NativeTools) (route : Route)
-    {input : Source} {output : LLVMInput (RegistryLLVMProfile profile)},
-    (Registry.pipeline (Concrete.Slice0EndToEnd.passes (RegistryLLVMProfile profile)) route).run
-      input = .ok output →
-    ∀ resolve build, RegistryLLVMHandoffs profile tools resolve output build →
-      RegistryLLVMPremises n output build →
-      let modules := (output.bytesAt .component, output.bytesAt .launcher)
-      (∀ env, LaunchReady n build.image env →
-        Contracts.PrefixSafety n.llvmModule n.process modules (build.image, env)) ∧
-      (∀ env, RunReady n build.image env →
-        Contracts.MaximalRefinement n.llvmModule n.process modules (build.image, env))
+def LLVMImageHandoffGap : NativeLinkStatement .llvm := fun _ _ profile run =>
+  ∀ {Env : Type} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver)
+    (build : RegistryLLVMBuild),
+    RegistryLLVMHandoffs profile tools resolve run.llvm build →
+    RegistryLLVMPremises n run.llvm build →
+    let modules := (run.llvm.bytesAt .component, run.llvm.bytesAt .launcher)
+    (∀ env, LaunchReady n build.image env →
+      Contracts.PrefixSafety n.llvmModule n.process modules (build.image, env)) ∧
+    (∀ env, RunReady n build.image env →
+      Contracts.MaximalRefinement n.llvmModule n.process modules (build.image, env))
 
 /-- **ISS-0159, LLVM image obligation** (a link from the source to the image). Under the exact
-printer premise, for every successful run of a registered Slice 0 route on the LLVM profile a
-native profile selects and every build whose pinned handoff consumes the run's exact module pair
-and satisfies the named LLVM-path premises at it, the source program the run lexes and parses
-corresponds with the image's process (`SourceImageObservations`). -/
-abbrev Slice0LLVMImageGap : Prop :=
-  ∀ {Env : Type} {profile : ImageTheorem.Profile} {platform : TargetReference Env profile.target}
-    (n : NativeModels Env profile platform) (tools : NativeTools) (route : Route)
-    {input : Source} {output : LLVMInput (RegistryLLVMProfile profile)},
-    P_registered_print (Concrete.Slice0EndToEnd.passes (RegistryLLVMProfile profile)) →
-    (Registry.pipeline (Concrete.Slice0EndToEnd.passes (RegistryLLVMProfile profile)) route).run
-      input = .ok output →
-    ∀ resolve build, RegistryLLVMHandoffs profile tools resolve output build →
-      RegistryLLVMPremises n output build →
-      ∃ stream ast tree program,
-        (registry (Concrete.Slice0EndToEnd.passes (RegistryLLVMProfile profile))).lexer.run input =
-          .ok stream ∧
-        (registry (Concrete.Slice0EndToEnd.passes (RegistryLLVMProfile profile))).parser.run stream =
-          .ok ast ∧
-        cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
-        Concrete.Elab.surfaceProgram tree = some program ∧
-        SourceImageObservations n input.project program build.image
+printer premise of the bundle, for every build whose pinned handoff consumes the run's exact
+module pair and satisfies the named LLVM-path premises at it, the source program the run lexes
+and parses, with the exact lexer and parser runs and their registered judgments, corresponds
+with the build's image (`SourceImageObservations`). -/
+def LLVMImageGap : NativeLinkStatement .llvm := fun passes _ profile run =>
+  P_registered_print (passes (nativeProfile .llvm profile)) →
+  ∀ {Env : Type} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver)
+    (build : RegistryLLVMBuild),
+    RegistryLLVMHandoffs profile tools resolve run.llvm build →
+    RegistryLLVMPremises n run.llvm build →
+    ∃ stream ast tree program,
+      (registry (passes (nativeProfile .llvm profile))).lexer.run run.input = .ok stream ∧
+      Lexes run.input stream ∧
+      (registry (passes (nativeProfile .llvm profile))).parser.run stream = .ok ast ∧
+      ParsesWith (sliceParser slice0) stream.parserView ast ∧
+      cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Concrete.Elab.surfaceProgram tree = some program ∧
+      SourceImageObservations n run.input.project program build.image
 
 end Concrete.Premises
