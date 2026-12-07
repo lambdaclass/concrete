@@ -71,8 +71,7 @@ else
   no "cannot enumerate the test inventory"
 fi
 
-if out=$(python3 -I "$ROOT_DIR/scripts/checks/lib/slice0_review_inventory.py" \
-    tests/slice0 "$REVIEW_INVENTORY" "$TMP/rows" "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" 2>&1); then
+if out=$(nix develop "$ROOT_DIR" --command lake -d "$ROOT_DIR" lean "$ROOT_DIR/scripts/checks/lib/Slice0ReviewInventory.lean" -- -M 16000 --run "$ROOT_DIR/scripts/checks/lib/Slice0ReviewInventory.lean" "$TEST_PARENT/tests/slice0" "$REVIEW_INVENTORY" "$TMP/rows" "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" 2>&1); then
   ok "$out"
 else
   no "$out"
