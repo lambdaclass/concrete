@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -78,22 +79,46 @@ def smoke(policy):
     run([files["clangDriver"], *flags, "main.ll", "-o", "main.o"], env)
     inputs = ["main.o" if role == "{objects}" else files[role]
               for role in policy["linkOrder"]]
-    for output in ("smoke", "repeat"):
+    Path("repeat").mkdir()
+    for output in ("smoke", "repeat/smoke"):
         run([files["linker"], *policy["linkFlags"], *inputs, "-o", output], env)
-    if Path("smoke").read_bytes() != Path("repeat").read_bytes():
-        raise ValueError("linking under a different output name changed the image")
+    if Path("smoke").read_bytes() != Path("repeat/smoke").read_bytes():
+        raise ValueError("linking in a different output directory changed the image")
+    inspect(policy, "smoke", env)
+    run([os.path.abspath("smoke")], env)
+
+
+def inspect(policy, path, env):
+    files = {role: entry["path"] for role, entry in policy["files"].items()}
     if policy["target"].endswith("-linux"):
-        image = run([files["inspector"], "-l", "-S", "-d", "-W", "smoke"], env)
+        image = run([files["inspector"], "-l", "-S", "-d", "-W", path], env)
         if re.search(r"\bINTERP\b|\bDYNAMIC\b|\.(?:interp|dynamic)\b", image):
             raise ValueError("static ELF contains interpreter or dynamic metadata")
     else:
-        image = run([files["objdump"], "--macho", "--private-headers", "smoke"], env)
+        image = run([files["objdump"], "--macho", "--private-headers", path], env)
         for command in ("LC_CODE_SIGNATURE", "LC_LOAD_DYLINKER", "/usr/lib/libSystem.B.dylib"):
             if command not in image:
                 raise ValueError(f"Mach-O is missing {command}")
         if "LC_UUID" in image:
             raise ValueError("Mach-O contains a UUID")
-    run([os.path.abspath("smoke")], env)
+
+
+def qualify_installed(policy, cli, fixture):
+    shutil.copyfile(fixture, "answer.con")
+    Path("Concrete.toml").write_text('language-rules-version = "0.1"\n')
+    env = dict(policy["environment"], PATH="/no-ambient-tools", HOME="/no-ambient-home",
+               CONCRETE_SLICE0_CLANG="/no-ambient-clang",
+               CONCRETE_SLICE0_REFERENCE_CLANG="/no-ambient-reference",
+               TMPDIR=os.getcwd())
+    run([cli, "help"], env)
+    run([cli, "facts"], env)
+    run([cli, "build", "answer.con", "-o", "out"], env)
+    for backend in ("llvm", "lcb"):
+        image = Path("out", backend + ".exe")
+        inspect(policy, str(image), env)
+        status = subprocess.run([str(image.resolve())], env=env, check=False).returncode
+        if status != 42:
+            raise ValueError(f"installed CLI's {backend} image exited with {status}")
 
 
 def main():
@@ -108,6 +133,9 @@ def main():
         return
     candidate = json.loads(Path(attrs["candidate"]).read_text())
     validate(candidate, expected)
+    installed = {entry["path"]: entry["narHash"] for entry in attrs["packageClosure"]}
+    if any(installed.get(path) != digest for path, digest in closure.items()):
+        raise ValueError("installed package is missing a pinned native store output")
     role = "crt1" if "crt1" in candidate["files"] else "libSystem"
     missing = copy.deepcopy(candidate)
     del missing["files"][role]
@@ -125,6 +153,7 @@ def main():
     reordered["linkOrder"].reverse()
     require_rejection(reordered, expected, "linkOrder")
     smoke(candidate)
+    qualify_installed(candidate, attrs["cli"], attrs["fixture"])
     (out / "result").write_text("Policy, negative controls and link smoke passed.\n")
 
 

@@ -62,7 +62,10 @@ let
   '';
 in rec {
   policy = policyBuild "concrete-native-tool-policy" {} "generate";
-  check = policyBuild "concrete-native-tool-policy-check" {
-    candidate = "${policy}/tool-policy.json";
+  check = concrete: policyBuild "concrete-native-tool-policy-check" {
+    exportReferencesGraph = { nativeClosure = roots; packageClosure = [ concrete ]; };
+    candidate = "${concrete}/share/concrete/tool-policy.json";
+    cli = "${concrete}/bin/concrete";
+    fixture = ../tests/slice0/answer.con;
   } "check";
 }
