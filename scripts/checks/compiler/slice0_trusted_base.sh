@@ -12,7 +12,9 @@
 # Controls: the comparison must reject the golden with a premise line removed, reworded, or with an
 # extra axiom; the printer must fail on a Lean file that prints and then errors; the report must
 # list a theorem's own axiom with its type (a control file declaring one); the table check must
-# reject a drifted table. The public facts command must print the same open trust boundaries.
+# reject a drifted table. The public facts command must print the same open trust boundaries. The
+# theorem-chain gate (scripts/checks/compiler/theorem_chain.lean) checks every registered chain
+# against its proof terms and rejects a dropped, reordered, assumed or weakened stage.
 # The premise reference scan must accept registered bare and qualified IDs and a retired ID in
 # historical material; reject an unknown ID, an unknown qualifier, a retired ID in an active file
 # and a premise-shaped name in Lean, prose, a code span, a link destination or an archive TSV
@@ -25,17 +27,23 @@ set -euo pipefail
 source scripts/checks/lib/slice0_common.sh
 golden=tests/golden/slice0_trusted_base.txt
 
-# print_lean FILE OUT: elaborate FILE (bounded, capped) and write its stdout to OUT; fails (with
-# the bounded diagnostics) when Lean fails, times out, or prints more than 1 MiB.
+# print_lean FILE OUT [OPTION...]: elaborate FILE (bounded, capped) with the given Lean options and
+# write its stdout to OUT; fails (with the bounded diagnostics) when Lean fails, times out, or prints
+# more than 1 MiB.
 print_lean() {
   local rc=0
-  bounded_run -i /dev/null 600 -- "${capped[@]}" lake lean "$1" >"$2.raw" 2>"$2.err" || rc=$?
+  local file=$1
+  local out=$2
+  shift 2
+  local options=()
+  [ "$#" = 0 ] || options=(-- "$@")
+  bounded_run -i /dev/null 600 -- "${capped[@]}" lake lean "$file" "${options[@]}" >"$out.raw" 2>"$out.err" || rc=$?
   if [ "$rc" != 0 ]; then
-    bounded_is_incomplete "$rc" && echo "slice0_trusted_base: $1: INCOMPLETE (timed out)" >&2
-    head -c 20000 "$2.raw" "$2.err" >&2
+    bounded_is_incomplete "$rc" && echo "slice0_trusted_base: $file: INCOMPLETE (timed out)" >&2
+    head -c 20000 "$out.raw" "$out.err" >&2
     return 1
   fi
-  cap_out <"$2.raw" >"$2"
+  cap_out <"$out.raw" >"$out"
 }
 
 # current OUT: the whole trusted base into OUT; fails if any step fails.
@@ -81,6 +89,14 @@ if ! print_lean scripts/checks/compiler/stage_coverage.lean "$work/coverage"; th
   echo "FAIL checking registry stage coverage"; fail=1
 else
   cat "$work/coverage"
+fi
+# The theorem-chain gate (R-0743 step 7d.1): each registered route and backend derives its theorem
+# from an ordered witness of its registered stage theorems; it runs its own negative controls.
+if ! print_lean scripts/checks/compiler/theorem_chain.lean "$work/chain" \
+    -DwarningAsError=true -DautoImplicit=false; then
+  echo "FAIL checking the registered theorem chain"; fail=1
+else
+  cat "$work/chain"
 fi
 if ! print_lean scripts/checks/compiler/slice0_premise_table.lean "$work/rows"; then
   echo "FAIL printing the registry's table rows"; fail=1
