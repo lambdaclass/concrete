@@ -2788,6 +2788,8 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.diagnosticSpans.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.operands.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.relatedOccurrences.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence._sparseCasesOn_3.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.relatedOccurrences._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightExpr.integrated.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightExpr.toCore.eq_1

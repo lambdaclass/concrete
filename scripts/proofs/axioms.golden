@@ -6512,6 +6512,12 @@ ConcreteSpec.StageInterface.StraightProgram.mk.sizeOf_spec
 ConcreteSpec.StageInterface.StraightProgram.owners.eq_1	propext
 ConcreteSpec.StageInterface.StraightProgram.owners.eq_2	propext
 ConcreteSpec.StageInterface.StraightProgram.owners.eq_def	propext
+ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence._sparseCasesOn_3.else_eq	propext
+ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence.eq_1	propext
+ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence.eq_2	propext
+ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence.eq_3	propext
+ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence.eq_4	propext
+ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence.eq_5	propext
 ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence_of_not_duplicate	propext
 ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence_operand	Quot.sound propext	+1 simp auxiliaries
 ConcreteSpec.StageInterface.StraightProgram.readsAt.eq_1	propext
@@ -11181,6 +11187,13 @@ _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightProgr
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightProgram.locate.match_1.eq_5	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightProgram.owners.match_1.eq_1	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightProgram.owners.match_1.eq_2	
+_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence.match_1.eq_1	
+_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence.match_1.eq_2	
+_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence.match_3.eq_1	propext
+_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence.match_3.eq_2	propext
+_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence.match_3.eq_3	propext
+_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence.match_3.eq_4	propext
+_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence.match_3.eq_5	propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightType.toCore.match_1.eq_1	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.StraightType.toCore.match_1.eq_2	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.Surface0Issue.location._proof_1	Quot.sound propext
