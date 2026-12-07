@@ -203,10 +203,16 @@ private theorem list_pairwise_of_range {α : Type} {R : α → α → Prop} (xs 
   apply hgo 0 xs (fun k a hget => by simpa using hget)
   simpa [List.range_eq_range'] using h
 
-/-- Whole-file reconstruction implies source-order token monotonicity on `stream.parserView`. -/
-theorem reconstruct_tokensOrdered {source : Source} {stream : TokenStream} {bytes : ByteArray}
+/-- The per-token facts of a whole-file reconstruction: every token lies in the entry file,
+and tokens are in source order. -/
+private theorem reconstruct_tokenFacts {source : Source} {stream : TokenStream} {bytes : ByteArray}
     (hrec : reconstruct source.entryFile stream.tokens stream.trivia = some bytes) :
-    TokensOrdered stream.parserView := by
+    (∀ i ∈ List.range stream.tokens.size, ∃ tok, stream.tokens[i]? = some tok ∧
+      tok.decoded.span.file = source.entryFile) ∧
+    (List.range stream.tokens.size).Pairwise (fun i j =>
+      ∀ ti tj, stream.tokens[i]? = some ti → stream.tokens[j]? = some tj →
+        ti.decoded.span.file = tj.decoded.span.file ∧
+        ti.decoded.span.startOffset ≤ tj.decoded.span.endOffset) := by
   unfold reconstruct at hrec
   cases hsz : (stream.trivia.size != stream.tokens.size + 1)
   · rw [hsz] at hrec
@@ -252,34 +258,67 @@ theorem reconstruct_tokensOrdered {source : Source} {stream : TokenStream} {byte
             obtain ⟨hfile, hstart, hend, hs''eq, _⟩ := reconstructAppend_spec h
             dsimp only at hfile hstart hend hs''eq
             exact ⟨tok, rfl, hfile, by omega, by omega, hs''eq.symm⟩
-    have hpw := (foldlM_range_tokens step hstep _ _ _ hs').2.2
-    unfold TokensOrdered ConcreteSpec.StageGrammar.TokensOrdered TokenStream.parserView
-    dsimp only
-    apply list_pairwise_of_range
-    rw [List.length_map, Array.length_toList]
-    refine List.Pairwise.imp ?_ hpw
-    intro i j hij a b ha hb
-    rw [List.getElem?_map] at ha hb
-    cases hi : stream.tokens.toList[i]? with
-    | none => rw [hi] at ha; cases ha
-    | some ti =>
-      rw [hi, Option.map_some] at ha
-      cases Option.some.inj ha
-      cases hj : stream.tokens.toList[j]? with
-      | none => rw [hj] at hb; cases hb
-      | some tj =>
-        rw [hj, Option.map_some] at hb
-        cases Option.some.inj hb
-        exact hij ti tj (by simpa [Array.getElem?_toList] using hi)
-          (by simpa [Array.getElem?_toList] using hj)
+    have hfacts := foldlM_range_tokens step hstep _ _ _ hs'
+    refine ⟨fun i hi => ?_, hfacts.2.2⟩
+    obtain ⟨tok, htok, hfile, _⟩ := hfacts.2.1 i hi
+    exact ⟨tok, htok, hfile⟩
   · rw [hsz] at hrec
     cases hrec
+
+/-- Whole-file reconstruction implies source-order token monotonicity on `stream.parserView`. -/
+theorem reconstruct_tokensOrdered {source : Source} {stream : TokenStream} {bytes : ByteArray}
+    (hrec : reconstruct source.entryFile stream.tokens stream.trivia = some bytes) :
+    TokensOrdered stream.parserView := by
+  have hpw := (reconstruct_tokenFacts hrec).2
+  unfold TokensOrdered ConcreteSpec.StageGrammar.TokensOrdered TokenStream.parserView
+  dsimp only
+  apply list_pairwise_of_range
+  rw [List.length_map, Array.length_toList]
+  refine List.Pairwise.imp ?_ hpw
+  intro i j hij a b ha hb
+  rw [List.getElem?_map] at ha hb
+  cases hi : stream.tokens.toList[i]? with
+  | none => rw [hi] at ha; cases ha
+  | some ti =>
+    rw [hi, Option.map_some] at ha
+    cases Option.some.inj ha
+    cases hj : stream.tokens.toList[j]? with
+    | none => rw [hj] at hb; cases hb
+    | some tj =>
+      rw [hj, Option.map_some] at hb
+      cases Option.some.inj hb
+      exact hij ti tj (by simpa [Array.getElem?_toList] using hi)
+        (by simpa [Array.getElem?_toList] using hj)
+
+/-- Whole-file reconstruction places every token of `stream.parserView` in the entry file. -/
+theorem reconstruct_tokensInEntry {source : Source} {stream : TokenStream} {bytes : ByteArray}
+    (hrec : reconstruct source.entryFile stream.tokens stream.trivia = some bytes) :
+    ∀ tok ∈ stream.parserView.tokens.toList, tok.span.file = source.entryFile := by
+  intro tok htok
+  unfold TokenStream.parserView at htok
+  simp only [List.mem_map] at htok
+  obtain ⟨retained, hmem, rfl⟩ := htok
+  obtain ⟨i, hi, hget⟩ := List.getElem_of_mem hmem
+  obtain ⟨tok', htok', hfile⟩ := (reconstruct_tokenFacts hrec).1 i
+    (List.mem_range.mpr (by simpa using hi))
+  rw [Array.getElem?_eq_getElem (by simpa using hi)] at htok'
+  have : retained = tok' := by
+    rw [← Option.some.inj htok']
+    simp [← hget]
+  subst this
+  exact hfile
 
 /-- Every lexed token stream satisfies `TokensOrdered stream.parserView`. -/
 theorem Lexes.tokensOrdered {source : Source} {stream : TokenStream} (h : Lexes source stream) :
     TokensOrdered stream.parserView := by
   obtain ⟨_, _, _, _, bytes, hrec, _⟩ := h
   exact reconstruct_tokensOrdered hrec
+
+/-- Every lexed token stream lies in its source's entry file. -/
+theorem Lexes.tokensInEntry {source : Source} {stream : TokenStream} (h : Lexes source stream) :
+    ∀ tok ∈ stream.parserView.tokens.toList, tok.span.file = source.entryFile := by
+  obtain ⟨_, _, _, _, bytes, hrec, _⟩ := h
+  exact reconstruct_tokensInEntry hrec
 
 end ReconstructTokensOrdered
 

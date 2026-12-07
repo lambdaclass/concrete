@@ -3025,6 +3025,294 @@ theorem earlyParser_elaborationDomain (parser : ParserEngine earlySharedGrammar)
   rw [hsrc]
   exact ⟨hentry, rfl, tree, prog, htree, hdec, hsurf, hprogB⟩
 
+/-! ### Located Slice 1 decoding
+
+The Slice 1 decoder keeps every written location, each binds to an exact interval of the entry
+file, and the declarative grammar assigns each token sequence at most one program. -/
+
+/-- A retained span lies in `file` and binds there in `project`. -/
+def SpanInFile (project : Core.SourcePathSpan.Project) (file : FileId) (span : Surface0.Span) :
+    Prop :=
+  span.fileId = file ∧ SurfaceSpanBinds project span
+
+/-- Every token lies in `file` and binds there, and the tokens are in source order. -/
+private def LocatedIn (project : Core.SourcePathSpan.Project) (file : FileId)
+    (tokens : List Surface0.Token) : Prop :=
+  (∀ t ∈ tokens, SpanInFile project file t.span) ∧
+    tokens.Pairwise (fun a b => a.span.fileId = b.span.fileId ∧ a.span.start ≤ b.span.stop)
+
+private theorem LocatedIn.infix {project : Core.SourcePathSpan.Project} {file : FileId}
+    {sub tokens : List Surface0.Token} (hsub : sub <:+: tokens) (h : LocatedIn project file tokens) :
+    LocatedIn project file sub :=
+  ⟨fun t ht => h.1 t (hsub.subset ht), h.2.sublist hsub.sublist⟩
+
+private theorem infix_append_of_right {l r : List Surface0.Token} (m : List Surface0.Token)
+    (h : l <:+: r) : l <:+: m ++ r :=
+  h.trans (List.suffix_append m r).isInfix
+
+/-- Close `sub <:+: tokens` when `sub` is a list variable written inside `tokens`. -/
+local macro "infix_tac" : tactic =>
+  `(tactic| (try simp only [List.append_assoc, List.cons_append, List.nil_append,
+                List.singleton_append]
+             repeat (first
+               | exact (List.prefix_append _ _).isInfix
+               | exact List.infix_refl _
+               | apply List.infix_cons
+               | apply infix_append_of_right)))
+
+/-- The extent from a token to any later token binds in the same file. -/
+private theorem extent_inFile_of_first {project : Core.SourcePathSpan.Project} {file : FileId}
+    {first last : Surface0.Token} {rest : List Surface0.Token}
+    (h : LocatedIn project file (first :: rest)) (hmem : last ∈ rest) :
+    SpanInFile project file (Surface1.extent first.span last.span) := by
+  have hf := h.1 first List.mem_cons_self
+  have hl := h.1 last (List.mem_cons_of_mem _ hmem)
+  have hrel := (List.pairwise_cons.mp h.2).1 last hmem
+  exact ⟨hf.1, statementSpan_binds hf.2 hl.2 hrel.1 hrel.2⟩
+
+/-- The exact extent of a located nonempty token sequence binds in its file. -/
+private theorem tokensExtent_inFile {project : Core.SourcePathSpan.Project} {file : FileId}
+    {tokens : List Surface0.Token} {span : Surface0.Span} (h : LocatedIn project file tokens)
+    (hext : Surface1.tokensExtent tokens = some span) : SpanInFile project file span := by
+  unfold Surface1.tokensExtent at hext
+  cases tokens with
+  | nil => cases hext
+  | cons first rest =>
+    cases hl : (first :: rest).getLast? with
+    | none => simp at hl
+    | some last =>
+      simp only [List.head?_cons, hl] at hext
+      cases Option.some.inj hext
+      cases rest with
+      | nil =>
+        simp only [List.getLast?_singleton, Option.some.injEq] at hl
+        subst hl
+        exact h.1 _ List.mem_cons_self
+      | cons second more =>
+        have hmem : last ∈ second :: more := by
+          rw [List.getLast?_cons_cons] at hl
+          exact List.mem_of_getLast? hl
+        exact extent_inFile_of_first h hmem
+
+mutual
+  private theorem surface1_expr_inFile {project : Core.SourcePathSpan.Project} {file : FileId} :
+      ∀ {tokens : List Surface0.Token} {e : Surface1.Expr} {span : Surface0.Span},
+        Surface1.ExprDerives tokens e span → LocatedIn project file tokens →
+        ∀ s ∈ e.spans, SpanInFile project file s
+    | _, _, _, .expr (head := head) (tail := tail) hAtom hMore => fun h =>
+      surface1_more_inFile hMore (surface1_atom_inFile hAtom (h.infix (by infix_tac)))
+        (h.infix (by infix_tac))
+
+  private theorem surface1_more_inFile {project : Core.SourcePathSpan.Project} {file : FileId} :
+      ∀ {lhs : Surface1.Expr} {lhsSpan : Surface0.Span} {tokens : List Surface0.Token}
+        {result : Surface1.Expr} {span : Surface0.Span},
+        Surface1.MoreDerives lhs lhsSpan tokens result span →
+        (∀ s ∈ lhs.spans, SpanInFile project file s) → LocatedIn project file tokens →
+        ∀ s ∈ result.spans, SpanInFile project file s
+    | _, _, _, _, _, .nil _ _ => fun hlhs _ => hlhs
+    | _, _, _, _, _, .more (head := head) (tail := tail) hAtom hMore => fun hlhs h => by
+      have hop := h.1 _ List.mem_cons_self
+      have hrhs := surface1_atom_inFile hAtom (h.infix (by infix_tac))
+      refine surface1_more_inFile hMore ?_ (h.infix (by infix_tac))
+      intro s hs
+      simp only [Surface1.Expr.spans, List.mem_append, List.mem_singleton] at hs
+      rcases hs with (hs | hs) | rfl
+      · exact hlhs s hs
+      · exact hrhs s hs
+      · exact hop
+
+  private theorem surface1_atom_inFile {project : Core.SourcePathSpan.Project} {file : FileId} :
+      ∀ {tokens : List Surface0.Token} {e : Surface1.Expr} {span : Surface0.Span},
+        Surface1.AtomDerives tokens e span → LocatedIn project file tokens →
+        ∀ s ∈ e.spans, SpanInFile project file s
+    | _, _, _, .integer .., h | _, _, _, .local .., h => by
+      intro s hs
+      simp only [Surface1.Expr.spans, List.mem_singleton] at hs
+      subst hs
+      exact h.1 _ List.mem_cons_self
+    | _, _, _, .construct _ _ _ _, h => by
+      intro s hs
+      simp only [Surface1.Expr.spans, List.mem_cons, List.mem_nil_iff, or_false] at hs
+      rcases hs with rfl | rfl
+      · exact h.1 _ List.mem_cons_self
+      · exact extent_inFile_of_first h (List.mem_cons_of_mem _ List.mem_cons_self)
+    | _, _, _, .move _ _ _, h => by
+      intro s hs
+      simp only [Surface1.Expr.spans, List.mem_cons, List.mem_nil_iff, or_false] at hs
+      rcases hs with rfl | rfl
+      · exact h.1 _ List.mem_cons_self
+      · exact h.1 _ (List.mem_cons_of_mem _ List.mem_cons_self)
+    | _, _, _, .group (inner := inner) _ _ hInner, h =>
+      surface1_expr_inFile hInner (h.infix (by infix_tac))
+end
+
+private theorem surface1_typed_inFile {project : Core.SourcePathSpan.Project} {file : FileId}
+    {token : Surface0.Token} {ty : ConcreteSpec.Ty} (h : SpanInFile project file token.span) :
+    ∀ s ∈ (Surface1.LetTail.typed ty token.span).spans, SpanInFile project file s := by
+  intro s hs
+  simp only [Surface1.LetTail.spans, List.mem_singleton] at hs
+  exact hs ▸ h
+
+private theorem surface1_body_inFile {project : Core.SourcePathSpan.Project} {file : FileId}
+    {tokens : List Surface0.Token} {stmts : List Surface1.Statement}
+    (hder : Surface1.BodyDerives tokens stmts) (h : LocatedIn project file tokens) :
+    ∀ st ∈ stmts, ∀ s ∈ st.spans, SpanInFile project file s := by
+  induction hder with
+  | nil => intro _ hm; cases hm
+  | @ret expr tail rhs operand rest keyword semi hExpr _ ih =>
+    intro st hm
+    rcases List.mem_cons.mp hm with rfl | hm
+    · have hexpr := h.infix (sub := expr) (by infix_tac)
+      intro s hs
+      simp only [Surface1.Statement.spans, List.mem_append, List.mem_cons, List.mem_nil_iff,
+        or_false] at hs
+      rcases hs with hs | rfl | rfl
+      · exact surface1_expr_inFile hExpr hexpr s hs
+      · exact tokensExtent_inFile hexpr hExpr.extent_exact
+      · simp only [List.append_assoc, List.cons_append, List.nil_append] at h
+        exact extent_inFile_of_first h (List.mem_append_right _ List.mem_cons_self)
+    · exact ih (h.infix (sub := tail) (by infix_tac)) st hm
+  | @bind head expr tail name binder rhs rhsSpan rest keyword nameSpan eq semi hTail hExpr _ ih =>
+    intro st hm
+    rcases List.mem_cons.mp hm with rfl | hm
+    · have hexpr := h.infix (sub := expr) (by infix_tac)
+      have hhead := h.infix (sub := head) (by infix_tac)
+      simp only [List.append_assoc, List.cons_append, List.nil_append] at h
+      intro s hs
+      simp only [Surface1.Statement.spans, List.mem_append, List.mem_cons, List.mem_nil_iff,
+        or_false] at hs
+      rcases hs with ((rfl | hs) | hs) | rfl | rfl
+      · exact h.1 _ (List.mem_cons_of_mem _ List.mem_cons_self)
+      · cases hTail with
+        | typed colon hTy =>
+          exact surface1_typed_inFile (hhead.1 _ (List.mem_cons_of_mem _ List.mem_cons_self)) s hs
+        | destructure lb rb =>
+          simp only [Surface1.LetTail.spans, List.mem_singleton] at hs
+          subst hs
+          exact hhead.1 _ (List.mem_cons_of_mem _ List.mem_cons_self)
+      · exact surface1_expr_inFile hExpr hexpr s hs
+      · exact tokensExtent_inFile hexpr hExpr.extent_exact
+      · exact extent_inFile_of_first h (List.mem_cons_of_mem _ (List.mem_append_right _
+          (List.mem_cons_of_mem _ (List.mem_append_right _ List.mem_cons_self))))
+    · exact ih (h.infix (sub := tail) (by infix_tac)) st hm
+  | @wildcard token expr tail ty rhs rhsSpan rest keyword mark colon eq semi hTy hExpr _ ih =>
+    intro st hm
+    rcases List.mem_cons.mp hm with rfl | hm
+    · have hexpr := h.infix (sub := expr) (by infix_tac)
+      simp only [List.append_assoc, List.cons_append, List.nil_append] at h
+      intro s hs
+      simp only [Surface1.Statement.spans, List.mem_append, List.mem_cons, List.mem_nil_iff,
+        or_false] at hs
+      rcases hs with ((rfl | hs) | hs) | rfl | rfl
+      · exact h.1 _ (List.mem_cons_of_mem _ List.mem_cons_self)
+      · exact surface1_typed_inFile (h.1 token (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
+          (List.mem_cons_of_mem _ List.mem_cons_self)))) s hs
+      · exact surface1_expr_inFile hExpr hexpr s hs
+      · exact tokensExtent_inFile hexpr hExpr.extent_exact
+      · exact extent_inFile_of_first h (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
+          (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _ List.mem_cons_self)))))
+    · exact ih (h.infix (sub := tail) (by infix_tac)) st hm
+  | @call name tail rest site lp rp semi _ ih =>
+    intro st hm
+    rcases List.mem_cons.mp hm with rfl | hm
+    · intro s hs
+      simp only [Surface1.Statement.spans, List.mem_cons, List.mem_nil_iff, or_false] at hs
+      simp only [List.cons_append, List.nil_append] at h
+      rcases hs with rfl | rfl
+      · exact h.1 _ List.mem_cons_self
+      · exact extent_inFile_of_first h (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
+          List.mem_cons_self))
+    · exact ih (h.infix (sub := tail) (by infix_tac)) st hm
+
+private theorem surface1_decls_inFile {project : Core.SourcePathSpan.Project} {file : FileId}
+    {tokens : List Surface0.Token} {decls : List Surface1.Decl}
+    (hder : Surface1.DeclsDerive tokens decls) (h : LocatedIn project file tokens) :
+    ∀ d ∈ decls, ∀ s ∈ d.spans, SpanInFile project file s := by
+  induction hder with
+  | nil => intro _ hm; cases hm
+  | @cons tail decls name keyword nameSpan lb rb _ ih =>
+    intro d hm
+    rcases List.mem_cons.mp hm with rfl | hm
+    · intro s hs
+      simp only [Surface1.Decl.spans, List.mem_cons, List.mem_nil_iff, or_false] at hs
+      simp only [List.cons_append, List.nil_append] at h
+      rcases hs with rfl | rfl
+      · exact h.1 _ (List.mem_cons_of_mem _ List.mem_cons_self)
+      · exact extent_inFile_of_first h (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
+          List.mem_cons_self))
+    · exact ih (h.infix (sub := tail) (by infix_tac)) d hm
+
+/-- Every location a Slice 1 derivation retains binds to an exact interval of `file`. -/
+theorem surface1_derives_spansIn {project : Core.SourcePathSpan.Project} {file : FileId}
+    {tokens : List Surface0.Token} {prog : Surface1.SourceProgram}
+    (hder : Surface1.Derives tokens prog)
+    (hall : ∀ t ∈ tokens, SpanInFile project file t.span)
+    (hord : tokens.Pairwise (fun a b => a.span.fileId = b.span.fileId ∧ a.span.start ≤ b.span.stop)) :
+    ∀ s ∈ prog.spans, SpanInFile project file s := by
+  have h : LocatedIn project file tokens := ⟨hall, hord⟩
+  cases hder with
+  | @program declTokens body decls statements name keyword nameSpan lp rp arrow ty lb rb hDecls hBody =>
+    intro s hs
+    simp only [Surface1.SourceProgram.spans, List.mem_append, List.mem_cons, List.mem_flatMap,
+      List.mem_nil_iff, or_false] at hs
+    rcases hs with (hs | rfl | hs) | rfl
+    · obtain ⟨d, hd, hs⟩ := hs
+      exact surface1_decls_inFile hDecls (h.infix (sub := declTokens) (by infix_tac)) d hd s hs
+    · simp only [List.append_assoc, List.cons_append, List.nil_append] at h
+      exact h.1 _ (List.mem_append_right _ (List.mem_cons_of_mem _ List.mem_cons_self))
+    · obtain ⟨st, hst, hs⟩ := hs
+      exact surface1_body_inFile hBody (h.infix (sub := body) (by infix_tac)) st hst s hs
+    · simp only [List.append_assoc, List.cons_append, List.nil_append] at h
+      exact h.1 _ (List.mem_append_right _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
+        (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
+          (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _
+            List.mem_cons_self)))))))))
+
+/-- The declarative Slice 1 grammar is unambiguous: a token sequence derives at most one
+located program. Proved through the certified predictive table. -/
+theorem surface1_derives_unique (table : CheckedTable earlySharedGrammar)
+    {tokens : List SurfaceToken} {p q : Surface1.SourceProgram}
+    (hp : Surface1.Derives (tokens.map toSurface0Token) p)
+    (hq : Surface1.Derives (tokens.map toSurface0Token) q) : p = q := by
+  obtain ⟨tp, _, hderP, hdecP⟩ := (earlyGrammar_slice1_equiv tokens p).mpr hp
+  obtain ⟨tq, _, hderQ, hdecQ⟩ := (earlyGrammar_slice1_equiv tokens q).mpr hq
+  have htree := (derives_unique table hderP hderQ).1
+  cases Sum.inl.inj htree
+  exact Option.some.inj (hdecP.symm.trans hdecQ)
+
+/-- Located Slice 1 decoding of an accepted parse: the start value is a tree that decodes to a
+program `prog`; the token stream derives exactly `prog` under `Surface1.Derives` (so `prog` is
+the unique program both decoded and derived); and every retained location binds to an exact
+interval of the entry file. The two
+stream premises are the lexer's (`Lexes.tokensOrdered`, `Lexes.tokensInEntry`). -/
+theorem earlyParser_slice1_decodes (parser : ParserEngine earlySharedGrammar)
+    (input : ParserView) (ast : Parsed (earlySharedGrammar.value earlySharedGrammar.start))
+    (hslice : input.source.slice = sliceOne)
+    (hord : TokensOrdered input.tokens.toList)
+    (hentry : ∀ tok ∈ input.tokens.toList, tok.span.file = input.source.entryFile)
+    (hrun : (parser.run input).2 = some (.ok ast)) :
+    ast.source = input.source ∧ ∃ tree prog, ast.tree = .inl tree ∧
+      decodeSurface1 tree = some prog ∧
+      (∀ other, Surface1.Derives (input.tokens.toList.map toSurface0Token) other ↔ other = prog) ∧
+      ∀ s ∈ prog.spans, SpanInFile ast.source.project ast.source.entryFile s := by
+  obtain ⟨hsrc, steps, hder, _, _, hwf⟩ := parserEngine_ok_sound parser input ast hrun
+  rw [hslice] at hder
+  obtain ⟨tree, prog, htree, hdec, hsurf⟩ := earlyGrammar_slice1_decode_some hder
+  have htoks := parserView_wf_token_binds hwf
+  have hall : ∀ t ∈ input.tokens.toList.map toSurface0Token,
+      SpanInFile input.source.project input.source.entryFile t.span := by
+    intro t ht
+    obtain ⟨st, hst, rfl⟩ := List.mem_map.mp ht
+    exact ⟨hentry st hst, htoks st hst⟩
+  have hordMapped : (input.tokens.toList.map toSurface0Token).Pairwise
+      (fun a b => a.span.fileId = b.span.fileId ∧ a.span.start ≤ b.span.stop) := by
+    rw [List.pairwise_map]
+    exact hord
+  refine ⟨hsrc, tree, prog, htree, hdec, fun other =>
+    ⟨fun hother => surface1_derives_unique parser.table hother hsurf, fun h => h ▸ hsurf⟩, ?_⟩
+  rw [hsrc]
+  exact surface1_derives_spansIn hsurf hall hordMapped
+
 /-! ## Section 6: Production ID uniqueness and `.program` default exclusivity -/
 
 theorem earlySharedGrammar_productionIds_eq :
