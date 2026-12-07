@@ -47,8 +47,11 @@ gate reads the registration as data and names no slice, key count or instance of
    are the run's input, output and successful run), so its endpoints are that run's artifacts and
    bytes; instantiated at the chain's own bundle and route, its body is the gap's contract written
    here (`TheoremChainContracts`). Every allowed gap of the key's backend appears exactly once.
-8. Axioms: the roots, spines, compositions, driver theorems and every `Concrete.Chain`
-   declaration depend only on propext, Quot.sound and Classical.choice.
+8. Axioms: everything the gate trusts (`trustedDeclarations`: the selector and its selection
+   domain theorem, every chain's bundle, slot theorems and pass-block contracts, premises, spine,
+   root and statement, composition, driver transfer and statement, continuation statements, the
+   gate's own contracts and every `Concrete.Chain` declaration) depends only on propext,
+   Quot.sound and Classical.choice.
 9. Semantic binders: the shared engine of the frozen audit (`ConcreteChecks.SemanticBinders`)
    finds no open semantic binder in the spines, compositions, driver theorems, every root and
    its statement (the LLVM roots included), the realization and the pass-block contract, with
@@ -945,10 +948,22 @@ def chainDeclarations : MetaM (List Name) := do
   return env.constants.toList.filterMap fun (n, _) =>
     if (`Concrete.Chain).isPrefixOf n && !n.isInternalDetail then some n else none
 
-/-- The production roots, spines, compositions and driver theorems. -/
-def productionRoots (inputs : Inputs) : List Name :=
-  (inputs.chains.flatMap fun c =>
-    [c.spine, c.root] ++ c.compose.toList ++ (c.driver.map (·.1)).toList).eraseDups
+/-- Everything the gate trusts, spines first: every chain's spine; the selector and its selection
+domain theorem; every chain's bundle, entry invariant, adapters, slot witnesses and coverage
+(stage theorems, pass-block certifications and pass-block contracts), premise propositions, root,
+root statement, composition, driver transfer and its statement, and continuation statements; the
+gate's own contracts of the allowed gaps; and every `Concrete.Chain` declaration. -/
+def trustedDeclarations (inputs : Inputs) : MetaM (List Name) := do
+  let perChain := inputs.chains.flatMap fun c =>
+    [c.passes, c.ready, c.root, c.rootStatement] ++ c.adapters ++
+      c.premises.map (·.proposition) ++ c.compose.toList ++
+      (c.driver.map fun d => [d.1, d.2]).toList.flatten ++
+      ((routeSlots c.key.route).slots.flatMap fun s => [(c.binding s).witness, (c.binding s).coverage]) ++
+      c.continuation.map fun l => match l.link with
+        | .premise _ statement => statement
+        | .gap _ statement => statement
+  return (inputs.chains.map (·.spine) ++ [inputs.selector, inputs.selection] ++ perChain ++
+    inputs.gaps.map (·.contract) ++ (← chainDeclarations)).eraseDups
 
 /-- The registered executable bundles: each chain's bundle and the executable bundle it
 unfolds to (`fun profile => bundle profile`). -/
@@ -1001,11 +1016,10 @@ def check (inputs : Inputs) : MetaM (Except String Unit) := do
     [checkFields inputs.fields, checkRoutes, checkKeys inputs, checkNativeRun ``Concrete.Premises.NativeRun] ++
     inputs.chains.map (checkSelected inputs) ++ [checkCoverage inputs] ++
     inputs.chains.map (checkGaps inputs) ++
-    inputs.chains.map (checkSpine inputs) ++ [checkAxioms (inputs.chains.map (·.spine))] ++
+    inputs.chains.map (checkSpine inputs) ++ [do checkAxioms (← trustedDeclarations inputs)] ++
     inputs.chains.map (checkComposition inputs) ++
     inputs.chains.map (checkRoot inputs) ++ inputs.chains.map (checkDriver inputs) ++
-    [do checkAxioms (productionRoots inputs ++ (← chainDeclarations)),
-     do checkBinders (← bundles inputs) (auditedDeclarations inputs)]
+    [do checkBinders (← bundles inputs) (auditedDeclarations inputs)]
   for step in steps do
     if let .error message ← step then return .error message
   return .ok ()
@@ -1169,6 +1183,9 @@ theorem brokenSelect_ok_iff (key : Concrete.Driver.InstanceKey) :
     exact ⟨fun _ => by decide, fun _ => ⟨_, rfl⟩⟩
   · exact select_ok_iff key
 
+/-- The CLI's selection domain, axiomatized instead of proved (Codex's and agy's probe). -/
+axiom fakeSelect_ok_iff : TheoremChain.SelectionDomainOf select registeredKeys
+
 /-- The LCB image obligation replaced by `True`. -/
 def trueLCBImageGap : Concrete.Premises.NativeLinkStatement .lcb := fun _ _ _ _ => True
 
@@ -1315,6 +1332,9 @@ open TheoremChain in
       { base with selector := ``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect
                   selection := ``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect_ok_iff },
       "ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect at slice 0 lcb checked does not select the chain's bundle Concrete.Slice0EndToEnd.passes"),
+    ("an axiomatized selection domain",
+      { base with selection := ``TheoremChainControls.fakeSelect_ok_iff },
+      "TheoremChainControls.fakeSelect_ok_iff: depends on axiom TheoremChainControls.fakeSelect_ok_iff"),
     ("keys outside the selection domain", { base with keys := base.keys.take 3 },
       "the registered keys are not the selection domain"),
     ("an orphan registered stage theorem",
