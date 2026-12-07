@@ -1,0 +1,1 @@
+fn other() -> u8 { return 42; }

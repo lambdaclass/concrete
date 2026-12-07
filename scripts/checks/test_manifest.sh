@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The one test manifest is valid and owns every test file under tests/ (except its own manifest and
-# tests/golden/ and the Slice 1 reference corpus owned by slice1_driver.lean). Policy: tests/ contains only regular directories and regular files; symlinks
+# tests/golden/, the Slice 0 spec review fixtures checked below, and the Slice 1 reference corpus
+# owned by slice1_driver.lean). Policy: tests/ contains only regular directories and regular files; symlinks
 # (target or dangling) and other non-regular entries are refused, and filesystem discovery errors
 # fail closed instead of comparing a partial inventory. The shared reader checks every row; this
 # check also compares the con: inventory in both directions. Controls plant malformed rows,
@@ -12,6 +13,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 MANIFEST=${CONCRETE_TEST_MANIFEST:-tests/manifest.tsv}
 [[ "$MANIFEST" = /* ]] || MANIFEST="$ROOT_DIR/$MANIFEST"
+REVIEW_INVENTORY=${CONCRETE_SLICE0_REVIEW_INVENTORY:-docs/grammar/slice0-fixtures.json}
+[[ "$REVIEW_INVENTORY" = /* ]] || REVIEW_INVENTORY="$ROOT_DIR/$REVIEW_INVENTORY"
 TEST_DIR=$(dirname "$MANIFEST")
 TEST_PARENT=$(cd "$TEST_DIR/.." && pwd)
 cd "$TEST_PARENT"
@@ -41,7 +44,7 @@ if "${reader[@]}" rows "$MANIFEST" >"$TMP/rows"; then
     no "tests/ must be a regular directory next to the manifest's parent"
   elif ! find tests ! -type d ! -type f >"$TMP/nonregular-raw" 2>"$TMP/find.err"; then
     no "cannot scan tests/ for non-regular entries: $(tr '\n' ' ' <"$TMP/find.err")"
-  elif ! find tests -type f ! -path tests/manifest.tsv ! -path 'tests/golden/*' ! -path 'tests/slice1/*.con' >"$TMP/files-raw" 2>"$TMP/find.err"; then
+  elif ! find tests -type f ! -path tests/manifest.tsv ! -path 'tests/golden/*' ! -path 'tests/slice1/*.con' ! -path 'tests/slice0/review/*.con' >"$TMP/files-raw" 2>"$TMP/find.err"; then
     no "cannot scan tests/ for test files: $(tr '\n' ' ' <"$TMP/find.err")"
   else
     LC_ALL=C sort "$TMP/nonregular-raw" >"$TMP/nonregular"
@@ -66,6 +69,13 @@ if "${reader[@]}" rows "$MANIFEST" >"$TMP/rows"; then
   fi
 else
   no "cannot enumerate the test inventory"
+fi
+
+if out=$(python3 -I "$ROOT_DIR/scripts/checks/lib/slice0_review_inventory.py" \
+    tests/slice0 "$REVIEW_INVENTORY" "$TMP/rows" "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" 2>&1); then
+  ok "$out"
+else
+  no "$out"
 fi
 
 control() { # control LABEL EXPECTED-MESSAGE MUTATION-FUNCTION CHANGED-PATH
@@ -100,6 +110,7 @@ duplicate_id() {
   printf '%s\n' "$row" >>"$1/tests/manifest.tsv"
 }
 unlisted_source() { mkdir -p "$1/tests/slice0" && : >"$1/tests/slice0/x.con"; }
+unlisted_review_source() { : >"$1/tests/slice0/review/x.con"; }
 unlisted_symlink() { mkdir -p "$1/tests/slice0" && ln -s ../manifest.tsv "$1/tests/slice0/link.con"; }
 dangling_symlink() { mkdir -p "$1/tests/slice0" && ln -s nowhere.con "$1/tests/slice0/dangling.con"; }
 missing_source() { printf 'missing\tcon:tests/slice0/missing.con\texit 0 -\tslice0\n' >>"$1/tests/manifest.tsv"; }
@@ -108,10 +119,15 @@ bad_trap() { printf 'bad_trap\tbir:other\ttrap foo\tslice0\n' >>"$1/tests/manife
 wrong_columns() { printf 'bad_columns\tbir:answer\texit 0 -\n' >>"$1/tests/manifest.tsv"; }
 duplicate_bir() { printf 'duplicate_bir\tbir:answer\texit 0 -\tslice0\n' >>"$1/tests/manifest.tsv"; }
 refuse_bir() { printf 'refused_bir\tbir:other\trefuse 1 unreachable_statement STMT-14@1 0:1:1:1 -\tslice0\n' >>"$1/tests/manifest.tsv"; }
+review_exit_drift() {
+  awk -F '\t' 'BEGIN {OFS = FS} $1 == "source_answer" {$3 = "exit 43 -"} {print}' \
+    "$1/tests/manifest.tsv" >"$1/changed.tsv" && mv "$1/changed.tsv" "$1/tests/manifest.tsv"
+}
 
 if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
   control duplicate-id "duplicate id 'answer'" duplicate_id manifest.tsv
   control unlisted-source "unlisted test file: tests/slice0/x.con" unlisted_source slice0/x.con
+  control unlisted-review-source "missing source expectations: ['review/x.con']" unlisted_review_source slice0/review/x.con
   control unlisted-symlink "symlink in tests/ is not allowed: tests/slice0/link.con" unlisted_symlink slice0/link.con
   control dangling-symlink "dangling symlink in tests/: tests/slice0/dangling.con" dangling_symlink slice0/dangling.con
   control missing-source "con: file 'tests/slice0/missing.con' does not exist" missing_source manifest.tsv
@@ -120,6 +136,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
   control wrong-columns "needs 4 tab-separated columns" wrong_columns manifest.tsv
   control duplicate-bir "duplicate bir program 'answer'" duplicate_bir manifest.tsv
   control refuse-bir "bir: row 'refused_bir' cannot use refuse" refuse_bir manifest.tsv
+  control review-exit-drift "answer.con: source expectation disagrees with test manifest" review_exit_drift manifest.tsv
 fi
 
 echo "test_manifest: PASS=$PASS FAIL=$FAIL"
