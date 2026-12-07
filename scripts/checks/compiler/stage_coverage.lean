@@ -55,20 +55,17 @@ private def lcbWitness : Prop :=
   ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p),
     p.backend = .lcb → passes.emit = Concrete.Backend.ValidateEmit.emit (language := sliceLanguage s) →
     Stage.Sound passes .emit
-private def llvmWitness : Prop :=
-  ∀ {s : Slice} {t : Concrete.Backend.LCB.Target} {slots stack work : Nat}
-    (passes : Passes s ⟨.llvm, t, slots, stack, work⟩),
-    passes.emit = Concrete.Backend.ValidateEmit.emit (language := sliceLanguage s) →
-    (∀ (bir : BIR (sliceLoweringLanguage s) ⟨.llvm, t, slots, stack, work⟩)
-      (output : LLVMInput ⟨.llvm, t, slots, stack, work⟩), BIR.WF (language := sliceLanguage s) bir →
-      Concrete.Backend.EmitLLVM.emitBIR (language := sliceLanguage s) bir = .ok output →
-      P_print (language := sliceLanguage s) bir output) →
-    Stage.Sound passes .emit
-
 private def printContract {s : Slice} {t : Concrete.Backend.LCB.Target} {slots stack work : Nat}
     (passes : Passes s ⟨.llvm, t, slots, stack, work⟩) : Prop :=
   ∀ bir output, BIR.WF (language := sliceLanguage s) bir →
     (registry passes).emit.run bir = .ok output → P_print (language := sliceLanguage s) bir output
+
+-- The LLVM emitter's only hypothesis besides wiring is the printer premise of its own bundle.
+private def llvmWitness : Prop :=
+  ∀ {s : Slice} {t : Concrete.Backend.LCB.Target} {slots stack work : Nat}
+    (passes : Passes s ⟨.llvm, t, slots, stack, work⟩),
+    passes.emit = Concrete.Backend.ValidateEmit.emit (language := sliceLanguage s) →
+    printContract passes → Stage.Sound passes .emit
 
 private def expected : List (Name × List Name × Option Name) := [
   (`lexer, [``lexerWitness], none), (`parser, [``parserWitness], none),
@@ -82,7 +79,8 @@ private def expected : List (Name × List Name × Option Name) := [
 ]
 
 private def sameContract (actual expected : Expr) : MetaM Bool := do
-  let unfoldWiring := fun name => name == ``soundEdge || name == ``passCertified || name == ``Concrete.Backend.ValidateEmit.LLVMPrintContract ||
+  let unfoldWiring := fun name => name == ``soundEdge || name == ``passCertified || name == ``printContract ||
+    name == ``Concrete.Premises.P_registered_print ||
     name == ``Concrete.Chain.PassesCertified
   let actual ← deltaExpand actual unfoldWiring
   let expected ← deltaExpand expected unfoldWiring

@@ -180,7 +180,7 @@ def slice0Binding (backend : BackendKind) : (s : AnySlot) → SlotBinding s.slot
   | ⟨_, _, .birPasses⟩ => .passes ``Concrete.Slice0EndToEnd.passes_certified
   | ⟨_, _, .emit⟩ => .stage (match backend with
     | .lcb => ``Concrete.Backend.ValidateEmit.emit_sound_lcb
-    | .llvm => ``Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print)
+    | .llvm => ``Concrete.Premises.emit_sound_of_registered_print)
 
 /-- The printer premise of the LLVM chains. -/
 def printPremise : PremiseBinding := ⟨"P_print", ``Concrete.Premises.P_registered_print⟩

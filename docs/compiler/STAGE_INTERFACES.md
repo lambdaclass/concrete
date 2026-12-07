@@ -731,7 +731,8 @@ machine model.
 The frozen `Interfaces.P_print` uses `LLVMInput.packageBytes` and its fixed opaque
 `llvmBehaviors` interpretation. For the registered production emitter,
 `registered_print_iff_emit` identifies the catalog's printer proposition with
-the hypothesis of `emit_sound_llvm_of_print`. `concrete build` writes exactly those
+the hypothesis of `emit_sound_llvm_of_print`; `emit_sound_of_registered_print`, the theorem the
+LLVM chains bind at the emitter, takes the catalog proposition itself. `concrete build` writes exactly those
 bytes. `Concrete.Premises.RegistryLLVMPremises` states, at the module pair
 `(output.bytesAt .component, output.bytesAt .launcher)`, what a native LLVM
 composition owes beyond `P_print`: `P_llvm_module_wf`

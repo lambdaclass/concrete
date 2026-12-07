@@ -201,7 +201,7 @@ structure ComposedTheorem where
 /-- What covers the LLVM output `concrete build` writes, shared verbatim by the composed
 theorem's scope, the build-route line and `Concrete/README.md`. -/
 def llvmCoverage : String :=
-  "on LLVM profiles the registered edges before emit are validated, Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print covers the registered LLVM emitter at the exact bytes written conditionally on P_print (Concrete.Premises.P_registered_print), and no theorem composes the source-to-LLVM run under P_print (ISS-0156)"
+  "on LLVM profiles the registered edges before emit are validated, Concrete.Premises.emit_sound_of_registered_print covers the registered LLVM emitter at the exact bytes written conditionally on P_print (Concrete.Premises.P_registered_print, through Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print), and no theorem composes the source-to-LLVM run under P_print (ISS-0156)"
 
 /-- What `concrete build` writes on LCB profiles and what the composed theorem covers of it, shared
 verbatim by the composed theorem's scope and the build-route line. -/

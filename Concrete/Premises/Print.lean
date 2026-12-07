@@ -41,4 +41,16 @@ theorem registered_print_iff_emit {slice : Slice} {target : Backend.LCB.Target}
   · intro h bir output wf run
     exact h bir output wf ((sameRun bir).symm.trans run)
 
+/-- **The LLVM emitter's contract under the printer premise of its bundle.** On any bundle wired to
+the registered emitter, the exact printer premise of that bundle (`P_registered_print`) gives the
+emitter's soundness. The registered LLVM chains bind their emitter slot to this theorem, so the
+hypothesis their coverage leaves is the catalog premise's own proposition at the chain's bundle. -/
+theorem emit_sound_of_registered_print {slice : Slice} {target : Backend.LCB.Target}
+    {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
+    (hEmit : passes.emit = Backend.ValidateEmit.emit (language := sliceLanguage slice))
+    (print : P_registered_print passes) : Stage.Sound passes .emit :=
+  Backend.ValidateEmit.emit_sound_llvm_of_print passes hEmit
+    ((registered_print_iff_emit passes hEmit).mp print)
+
 end Concrete.Premises

@@ -98,8 +98,7 @@ abbrev LLVMProfile (target : Backend.LCB.Target) (maxSlots maxStack maxWork : Na
 theorem llvmEmit {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     (print : Premises.P_registered_print (passes (LLVMProfile target maxSlots maxStack maxWork))) :
     Stage.Sound (passes (LLVMProfile target maxSlots maxStack maxWork)) .emit :=
-  Backend.ValidateEmit.emit_sound_llvm_of_print _ rfl
-    ((Premises.registered_print_iff_emit _ rfl).mp print)
+  Premises.emit_sound_of_registered_print _ rfl print
 
 /-- The checked LLVM spine, conditional on `P_registered_print`. -/
 theorem checkedLLVMSpine {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}

@@ -241,7 +241,7 @@ statement `Premises.Slice0LCBImageGap`, quantified over builds whose handoff con
 exact output (`Premises.RegistryLCBHandoffs`) under the LCB-path premises at it
 (`Premises.RegistryLCBPremises`). The theorem does not cover the LLVM output: on LLVM
 profiles the registered edges before emit are validated,
-`Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print` covers the registered LLVM emitter at
+`Concrete.Premises.emit_sound_of_registered_print` covers the registered LLVM emitter at
 the exact bytes written conditionally on `P_print` (`Concrete.Premises.P_registered_print`),
 and no theorem composes the source-to-LLVM run under `P_print` (ISS-0156). The LLVM output's
 native premises are stated at the written bytes by `Premises.RegistryLLVMPremises`. `concrete facts` reports this boundary and every open

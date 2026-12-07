@@ -5931,6 +5931,7 @@ Concrete.Premises.Trust.environment.sizeOf_spec
 Concrete.Premises.Trust.implementation.sizeOf_spec	
 Concrete.Premises.Trust.ofNat_ctorIdx	
 Concrete.Premises.Trust.toolchain.sizeOf_spec	
+Concrete.Premises.emit_sound_of_registered_print	Classical.choice Quot.sound propext
 Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_1	
 Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_2	
 Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_3	
