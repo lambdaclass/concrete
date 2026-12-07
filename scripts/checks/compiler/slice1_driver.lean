@@ -362,7 +362,8 @@ open ConcreteSpec.Core.Exec in
   -- tables and keys the schema refuses.
   for text in ["", "[budgets]\n", "[budgets]\nssa-work-ticks = 200000000\n", "[policy]\n",
       "[budgets]\nlanguage-rules-version = \"0.1\"\n", "x = { language-rules-version = \"0.1\" }\n",
-      "[budgets]\nssa-work-ticks = 0\n"] do
+      "[budgets]\nssa-work-ticks = 0\n", "[budgets]\nssa-work-ticks = 1.5\n",
+      "[[workspace.members]]\nname = 'a'\n"] do
     match refusal text with
     | some e@(.languagePin .missing ⟨0, 0⟩) =>
       expect s!"{repr text} names the missing pin"
@@ -378,8 +379,19 @@ open ConcreteSpec.Core.Exec in
   | _ => expect "an unsupported pin is refused at its value" false
   -- The pin gate reads the pin before any table or key: a pin this compiler does not declare is
   -- refused for its pin beside tables a later version could define and values this version refuses.
+  -- The bounded parse reads the whole TOML 1.0.0 grammar before the pin gate, so every value and
+  -- header form a later version could use reaches the gate: floats (exponents, inf and nan),
+  -- every date-time type, nested, mixed and multi-line arrays, every string form and arrays of
+  -- tables, also in place of a version 0.1 key.
   for rest in ["[policy]\nx = 1\n", "[tool.formatter]\nwidth = 2\n", "dependencies = {}\n",
-      "[budgets]\nssa-work-ticks = 0\nbir-frame-slots = 9\n"] do
+      "[budgets]\nssa-work-ticks = 0\nbir-frame-slots = 9\n",
+      "[policy]\nx = 1.5\n", "[policy]\nx = 6.626e-34\ny = -inf\nz = nan\n",
+      "[policy]\nwhen = 1979-05-27T07:32:00-07:00\nutc = 1979-05-27 07:32:00Z\n",
+      "[policy]\nlocal = 1979-05-27T07:32:00.999\nday = 1979-05-27\nat = 07:32:00\n",
+      "[policy]\nx = [[1, 2.5], ['a', \"b\", '''c''', \"\"\"d\"\"\"], [1979-05-27, 07:32:00]]\n",
+      "[policy]\nx = [\n  1, # one\n  2,\n]\n",
+      "[[workspace.members]]\nname = 'a'\n[[workspace.members]]\nname = 'b'\n",
+      "[budgets]\nssa-work-ticks = 1.5\n", "budgets.ssa-work-ticks = 1979-05-27\n"] do
     match refusal ("language-rules-version = \"0.2\"\n" ++ rest) with
     | some e@(.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 30⟩) =>
       expect s!"0.2 with {repr rest} is refused for its pin"
@@ -394,7 +406,8 @@ open ConcreteSpec.Core.Exec in
   | _ => expect "an unsupported multi-line literal pin is cited at its whole value" false
   -- A malformed or wrongly typed pin is a value refusal, cited at the whole value.
   for value in ["\"00.1\"", "\"0.01\"", "\"0.1.0\"", "\"1\"", "\"0.1 \"", "\"v0.1\"", "\"\"", "1",
-      "true", "[\"0.1\"]", "{ major = 0 }", "[\n  \"0.1\",\n]"] do
+      "true", "[\"0.1\"]", "{ major = 0 }", "[\n  \"0.1\",\n]", "0.1", "1e0", "inf",
+      "1979-05-27", "1979-05-27T07:32:00Z", "07:32:00"] do
     match refusal s!"language-rules-version = {value}\n" with
     | some e@(.schema (.languageRulesVersion _ span)) =>
       expect s!"the pin {value} is refused at its whole value"
@@ -404,10 +417,10 @@ open ConcreteSpec.Core.Exec in
           string in canonical MAJOR.MINOR form, for example \"0.1\" [rule \
           ConcreteSpec.Project.Manifest.LanguageRulesVersionValueAccepted@1")
     | _ => expect s!"the pin {value} is refused as a value" false
-  -- A float pin is outside the bounded syntax.
+  -- A float pin is a value of the wrong type.
   match refusal "language-rules-version = 0.1\n" with
-  | some (.invalid (.malformed _)) => pure ()
-  | _ => expect "a float pin is refused by the bounded syntax" false
+  | some (.schema (.languageRulesVersion .float ⟨25, 28⟩)) => pure ()
+  | _ => expect "a float pin is refused as a value at its whole value" false
   match refusal (pin ++ pin) with
   | some (.invalid (.redefined ["language-rules-version"] _)) => pure ()
   | _ => expect "a duplicate pin is refused" false
@@ -433,23 +446,47 @@ open ConcreteSpec.Core.Exec in
   valueRefused "a boolean" "true" .boolean
   valueRefused "an array" "[1]" .array
   valueRefused "an inline table" "{ a = 1 }" .inlineTable
+  -- Every other TOML 1.0.0 value is well-formed, so it is a value refusal at its whole value.
+  valueRefused "a float" "1.5" .float
+  valueRefused "a float with an exponent" "6.4e7" .float
+  valueRefused "a float with separators and a signed exponent" "+64_000.000_1E-0_3" .float
+  valueRefused "infinity" "inf" .float
+  valueRefused "negative infinity" "-inf" .float
+  valueRefused "not a number" "nan" .float
+  valueRefused "an offset date-time" "1979-05-27T07:32:00Z" .offsetDateTime
+  valueRefused "an offset date-time with a fraction and an offset" "1979-05-27T00:32:00.999999-07:00"
+    .offsetDateTime
+  valueRefused "an offset date-time with a space" "1979-05-27 07:32:00+01:30" .offsetDateTime
+  valueRefused "a local date-time" "1979-05-27T07:32:00" .localDateTime
+  valueRefused "a local date-time with a space" "1979-05-27 00:32:00.5" .localDateTime
+  valueRefused "a local date" "1979-05-27" .localDate
+  valueRefused "a leap day" "2000-02-29" .localDate
+  valueRefused "a local time" "07:32:00" .localTime
+  valueRefused "a local time with a fraction" "00:32:00.999999" .localTime
+  valueRefused "a nested array" "[[1], [2.5, 1979-05-27]]" .array
+  valueRefused "a multi-line array" "[\n  1, # one\n  2,\n]" .array
+  valueRefused "a literal string" "'64000000'" (.string "64000000")
+  valueRefused "a multi-line string" "\"\"\"\n64000000\"\"\"" (.string "64000000")
   -- Every TOML 1.0.0 integer form decodes to its value: digit separators, `+`, and the
   -- hexadecimal, octal and binary forms, with either case of hexadecimal digit.
   for (value, n) in [("64_000_000", 64000000), ("+64000000", 64000000), ("0x3D09000", 64000000),
       ("0x3d09000", 64000000), ("0o364110000", 64000000), ("0b11110100001001000000000000", 64000000),
       ("9_223_372_036_854_775_807", 9223372036854775807), ("0x7FFF_FFFF_FFFF_FFFF", 9223372036854775807)] do
     expect s!"accepts the TOML integer {value}" (ticks (key ++ value ++ "\n") == some n)
-  -- Text outside the TOML 1.0.0 integer grammar is not a TOML value: the bounded syntax refuses it
-  -- (MANIFEST-SYNTAX, `SyntaxAccepted@2`) at the whole bare value, before the schema reads the key.
+  -- Text outside the TOML 1.0.0 grammar is not a TOML value: the bounded syntax refuses it
+  -- (MANIFEST-SYNTAX, `SyntaxAccepted@3`) at the whole bare value, before the schema reads the key:
+  -- malformed integers and floats, impossible dates and times, and a time without seconds.
   for value in ["1__0", "_1", "1_", "01", "1x", "00", "+01", "0X10", "0x", "0x_1", "+0x1", "-0b1",
-      "0o8", "0b2", "1_000_", "0xG"] do
+      "0o8", "0b2", "1_000_", "0xG", "1.", "1.e5", "00.5", "1e", "1e_1", "Inf", "1_.0", "1.5.5",
+      "1979-02-30", "1900-02-29", "1979-13-01", "24:00:00", "07:60:00", "07:32", "1979-05-27T07:32",
+      "1979-05-27T07:32:00+24:00", "1979-05-27T07:32:00.", "1979-05-27 07:32"] do
     match refusal (key ++ value ++ "\n") with
     | some e@(.invalid (.malformed span)) =>
       expect s!"{value} is refused at its whole bare value"
         (span == ⟨key.utf8ByteSize, key.utf8ByteSize + value.utf8ByteSize⟩)
       expect s!"{value} is a syntax refusal"
         ((render e).startsWith "MANIFEST-SYNTAX: Concrete.toml is malformed [rule \
-          ConcreteSpec.Project.Manifest.SyntaxAccepted@2")
+          ConcreteSpec.Project.Manifest.SyntaxAccepted@3")
     | _ => expect s!"{value} is refused by the bounded syntax" false
   -- `[tool]` is refused like every unlisted table until a slice defines it.
   match refusal (pin ++ "[tool]\n") with
@@ -458,10 +495,25 @@ open ConcreteSpec.Core.Exec in
   match refusal (pin ++ "tool.x = 1\n") with
   | some (.schema (.unknown (.key ["tool", "x"]) _)) => pure ()
   | _ => expect "a tool key is unknown in slice 0" false
-  -- A float is outside the bounded syntax and refused there, at its fraction.
-  match refusal (key ++ "1.5\n") with
-  | some (.invalid (.malformed span)) => expect "a float is refused at its fraction" (span.start == key.utf8ByteSize + 1)
-  | _ => expect "a float is refused by the bounded syntax" false
+  -- An array of tables is a header version 0.1 does not know, even at the budgets path.
+  match refusal (pin ++ "[[budgets]]\nssa-work-ticks = 5\n") with
+  | some e@(.schema (.unknown (.arrayTable ["budgets"]) span)) =>
+    expect "an array of tables is cited at its first path segment" (span == ⟨pin.utf8ByteSize + 2, pin.utf8ByteSize + 9⟩)
+    expect "an array of tables is named"
+      ((render e).startsWith "MANIFEST-KEY: Concrete.toml has unknown array of tables '[[budgets]]' \
+        [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@3")
+  | _ => expect "an array of tables is refused as unknown" false
+  -- Arrays of tables follow TOML's definition rules: a second element may redefine what the first
+  -- defined below the path, and the path may not also be a table or a key.
+  match refusal (pin ++ "[[x]]\n[x]\n") with
+  | some (.invalid (.redefined ["x"] _)) => pure ()
+  | _ => expect "a table at an array of tables' path is a redefinition" false
+  match refusal (pin ++ "x = [1]\n[[x]]\n") with
+  | some (.invalid (.redefined ["x"] _)) => pure ()
+  | _ => expect "an array of tables at a key's path is a redefinition" false
+  match refusal (pin ++ "[[x]]\n[x.y]\n[[x]]\n[x.y]\n") with
+  | some (.schema (.unknown (.arrayTable ["x"]) _)) => pure ()
+  | _ => expect "a second element may redefine its subtables" false
   -- A duplicate definition names the key.
   match refusal (key ++ "5\nssa-work-ticks = 6\n") with
   | some (.invalid (.redefined path _)) => expect "a duplicate key names its path" (path == ["budgets", "ssa-work-ticks"])
@@ -476,7 +528,7 @@ open ConcreteSpec.Core.Exec in
     expect "a misspelled key is cited at the key" (span.start == pin.utf8ByteSize + 10)
     expect "a misspelled key is named"
       ((render e).startsWith "MANIFEST-KEY: Concrete.toml has unknown key 'budgets.ssa-work-tick' \
-        [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@2")
+        [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@3")
   | _ => expect "a misspelled key is refused" false
   match refusal (pin ++ "[budget]\nssa-work-ticks = 5\n") with
   | some (.schema (.unknown (.table ["budget"]) span)) =>
@@ -514,6 +566,9 @@ open ConcreteSpec.Core.Exec in
     match refusal (pin ++ s!"{table}.x = 1\n") with
     | some (.schema (.unknown (.key [t, "x"]) _)) => expect s!"{table}.x names the key" (t == table)
     | _ => expect s!"{table}.x is refused as an unknown key" false
+    match refusal (pin ++ s!"[[{table}]]\n") with
+    | some (.schema (.unknown (.arrayTable [t]) _)) => expect s!"[[{table}]] names the array" (t == table)
+    | _ => expect s!"[[{table}]] is refused as an unknown array of tables" false
     match refusal s!"[{table}]\n" with
     | some (.languagePin .missing ⟨0, 0⟩) => pure ()
     | _ => expect s!"an unpinned [{table}] is refused for its missing pin" false

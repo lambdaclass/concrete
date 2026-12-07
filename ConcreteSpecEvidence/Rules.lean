@@ -865,6 +865,12 @@ theorem depthRefused : RuleRefused Project.Manifest.DepthAccepted "[a.b.c.d.e.f.
   unfold RuleRefused
   cbv <;> decide
 
+/-- Revision 3: an array-of-tables header spends the same path budget as a table header. -/
+theorem depthArrayTableRefused : RuleRefused Project.Manifest.DepthAccepted
+    "[[a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p.q]]" := by
+  unfold RuleRefused
+  cbv <;> decide
+
 theorem syntaxAccepted : RuleAccepted Project.Manifest.SyntaxAccepted "a = true" := by
   unfold RuleAccepted
   cbv <;> decide
@@ -883,6 +889,25 @@ theorem syntaxIntegerRefused : RuleRefused Project.Manifest.SyntaxAccepted "a = 
   unfold RuleRefused
   cbv <;> decide
 
+/-- Revision 3: the whole TOML 1.0.0 grammar is accepted, floats, date-times and arrays of tables
+included, and a bare value outside it, such as an impossible date, is refused. -/
+theorem syntaxFloatAccepted : RuleAccepted Project.Manifest.SyntaxAccepted "a = 6.626e-34" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+theorem syntaxDateTimeAccepted : RuleAccepted Project.Manifest.SyntaxAccepted
+    "a = 1979-05-27 07:32:00.5-07:00" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+theorem syntaxArrayTableAccepted : RuleAccepted Project.Manifest.SyntaxAccepted "[[a]]\n[[a]]" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+theorem syntaxDateRefused : RuleRefused Project.Manifest.SyntaxAccepted "a = 1979-02-30" := by
+  unfold RuleRefused
+  cbv <;> decide
+
 theorem schemaItemAccepted : RuleAccepted Project.Manifest.SchemaItemKnown
     (.key ["language-rules-version"]) := by
   unfold RuleAccepted
@@ -890,6 +915,12 @@ theorem schemaItemAccepted : RuleAccepted Project.Manifest.SchemaItemKnown
 
 theorem schemaItemRefused : RuleRefused Project.Manifest.SchemaItemKnown
     (.table ["policy"]) := by
+  unfold RuleRefused
+  decide
+
+/-- Revision 3: no array of tables is known to version 0.1, not even one at the budgets path. -/
+theorem schemaArrayTableRefused : RuleRefused Project.Manifest.SchemaItemKnown
+    (.arrayTable ["budgets"]) := by
   unfold RuleRefused
   decide
 
@@ -910,6 +941,11 @@ theorem ssaWorkTicksAccepted : RuleAccepted Project.Manifest.SSAWorkTicksAccepte
 
 theorem ssaWorkTicksRefused : RuleRefused Project.Manifest.SSAWorkTicksAccepted
     (.integer 9223372036854775808) := by
+  unfold RuleRefused
+  decide
+
+/-- A float is a well-formed value of the wrong type. -/
+theorem ssaWorkTicksFloatRefused : RuleRefused Project.Manifest.SSAWorkTicksAccepted .float := by
   unfold RuleRefused
   decide
 
@@ -1113,16 +1149,23 @@ def registeredRuleExamples : List RuleExample :=
    ⟨``Project.Manifest.EncodingAccepted, ``ProjectRegistry.encodingRefused⟩,
    ⟨``Project.Manifest.DepthAccepted, ``ProjectRegistry.depthAccepted⟩,
    ⟨``Project.Manifest.DepthAccepted, ``ProjectRegistry.depthRefused⟩,
+   ⟨``Project.Manifest.DepthAccepted, ``ProjectRegistry.depthArrayTableRefused⟩,
    ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxAccepted⟩,
    ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxRefused⟩,
    ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxIntegerAccepted⟩,
    ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxIntegerRefused⟩,
+   ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxFloatAccepted⟩,
+   ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxDateTimeAccepted⟩,
+   ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxArrayTableAccepted⟩,
+   ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxDateRefused⟩,
    ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaItemAccepted⟩,
    ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaItemRefused⟩,
+   ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaArrayTableRefused⟩,
    ⟨``Project.Manifest.LanguageRulesVersionValueAccepted, ``ProjectRegistry.languageRulesVersionAccepted⟩,
    ⟨``Project.Manifest.LanguageRulesVersionValueAccepted, ``ProjectRegistry.languageRulesVersionRefused⟩,
    ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksAccepted⟩,
-   ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksRefused⟩] ++
+   ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksRefused⟩,
+   ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksFloatRefused⟩] ++
   [⟨``Slice0Rules.Lexed, ``Slice0Rules.lexAccepted⟩,
    ⟨``Slice0Rules.Lexed, ``Slice0Rules.lexRefused⟩,
    ⟨``Slice0Rules.ParserCanStep, ``Slice0Rules.parserStepAccepted⟩,

@@ -4,7 +4,14 @@ namespace ConcreteSpec.Project.Manifest
 
 /-! A bounded syntax recognizer for the project configuration boundary. Admission and
 wire-schema interpretation are separate. Container recursion spends the same budget as
-table and dotted-key paths. Quoted keys are single path segments. -/
+table and dotted-key paths. Quoted keys are single path segments.
+
+The recognizer accepts the whole TOML 1.0.0 grammar (https://toml.io/en/v1.0.0) within its byte
+and depth bounds: every string form, integers (`integer?`), floats (`float?`), offset and local
+date-times, local dates and local times (`dateTime?`), booleans, arrays (nested, mixed and
+multi-line, with comments and a trailing comma), inline tables, standard tables and arrays of
+tables. It classifies each value by type (`Value`), so a value of a type no key accepts is a
+schema refusal, not a syntax one. -/
 
 /-- Zero-based, half-open byte offsets in Concrete.toml. -/
 structure ByteSpan where
@@ -34,6 +41,16 @@ private def look (eof : ByteSpan) (tokens : List Token) : ByteSpan :=
 
 private def punctuation (c : Char) : Bool :=
   r"[]{}.,=".contains c
+
+/-- A character that continues a bare token: a bare key segment or the text of a bare value up to
+its next `.` (a float's fraction or a time's seconds fraction is joined by `value`). -/
+private def atomChar (d : Char) : Bool :=
+  !d.isWhitespace && !punctuation d && d != '#' && d != '"' && d != '\''
+
+/-- The shape of a TOML full date, `YYYY-MM-DD` (its ranges are `dateTime?`'s). -/
+private def dateShape : List Char → Bool
+  | [y1, y2, y3, y4, '-', m1, m2, '-', d1, d2] => [y1, y2, y3, y4, m1, m2, d1, d2].all Char.isDigit
+  | _ => false
 
 private def hex (c : Char) : Option Nat :=
   if '0' ≤ c && c ≤ '9' then some (c.toNat - '0'.toNat)
@@ -126,11 +143,20 @@ private def lex : Nat → Nat → List Char → List Token → List Token
     else if punctuation c then lex fuel next cs (⟨.mark c, ⟨pos, next⟩⟩ :: acc)
     else if c.isWhitespace then (⟨.invalid, ⟨pos, next⟩⟩ :: acc).reverse
     else
-      let tail := cs.takeWhile fun d =>
-        !d.isWhitespace && !punctuation d && d != '#' && d != '"' && d != '\''
+      let tail := cs.takeWhile atomChar
+      let rest := cs.drop tail.length
+      -- TOML 1.0.0 lets one space separate a date-time's date from its time, so a full date, one
+      -- space and the start of a time (`HH:`) are one bare token. A key never has that form.
+      let (tail, rest) := match rest with
+        | ' ' :: time@(h1 :: h2 :: ':' :: _) =>
+          if dateShape (c :: tail) && h1.isDigit && h2.isDigit then
+            let more := time.takeWhile atomChar
+            (tail ++ ' ' :: more, time.drop more.length)
+          else (tail, rest)
+        | _ => (tail, rest)
       let atom := String.ofList (c :: tail)
       let stop := pos + atom.utf8ByteSize
-      lex fuel stop (cs.drop tail.length) (⟨.bare atom, ⟨pos, stop⟩⟩ :: acc)
+      lex fuel stop rest (⟨.bare atom, ⟨pos, stop⟩⟩ :: acc)
 where
   comment (pos : Nat) : List Char → Except ByteSpan (Nat × List Char)
     | [] => .ok (pos, [])
@@ -231,17 +257,137 @@ where
     | '0' :: _ => none
     | digits => grouped 10 digits
 
+/-- Whether `text` is a TOML 1.0.0 float (https://toml.io/en/v1.0.0#float): a decimal integer part
+(an optional sign, then `0` alone or a nonzero digit followed by digits, each underscore between
+two digits), then a fraction (`.` and digits, leading zeros allowed), an exponent (`e` or `E`, an
+optional sign and digits, leading zeros allowed) or both, in that order; or `inf` or `nan` with an
+optional sign. Digits in the fraction and the exponent group with underscores as in the integer
+part. `1.`, `.5`, `1.e5`, `00.5`, `1e`, `Inf` and `1_.0` are not floats, and an integer is not
+one. -/
+def float? (text : String) : Bool :=
+  let body := match text.toList with
+    | '+' :: rest | '-' :: rest => rest
+    | rest => rest
+  if body == "inf".toList || body == "nan".toList then true
+  else
+    let notMark (c : Char) := c != '.' && c != 'e' && c != 'E'
+    let intPart := body.takeWhile notMark
+    let rest := body.drop intPart.length
+    (integer?.decimal intPart).isSome &&
+      match rest with
+      | '.' :: fracRest =>
+        let frac := fracRest.takeWhile (fun c => c != 'e' && c != 'E')
+        let tail := fracRest.drop frac.length
+        (integer?.grouped 10 frac).isSome && (tail.isEmpty || exponent tail)
+      | [] => false
+      | tail => exponent tail
+where
+  exponent : List Char → Bool
+    | 'e' :: rest | 'E' :: rest =>
+      let digits := match rest with
+        | '+' :: d | '-' :: d => d
+        | d => d
+      (integer?.grouped 10 digits).isSome
+    | _ => false
+
+/-- The value of exactly `n` ASCII digits at the front of `cs`, and what follows them. -/
+private def digits (n : Nat) (cs : List Char) : Option (Nat × List Char) :=
+  let front := cs.take n
+  if front.length == n && front.all Char.isDigit then
+    some (front.foldl (fun acc c => 10 * acc + (c.toNat - '0'.toNat)) 0, cs.drop n)
+  else none
+
+/-- The number of days in `month` of `year` in the proleptic Gregorian calendar (RFC 3339 §5.7). -/
+def daysInMonth (year month : Nat) : Nat :=
+  if month == 2 then
+    if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) then 29 else 28
+  else if month == 4 || month == 6 || month == 9 || month == 11 then 30
+  else 31
+
+/-- A full date `YYYY-MM-DD` with a month from 01 through 12 and a day that month has, and the rest. -/
+private def fullDate? (cs : List Char) : Option (List Char) := do
+  let (year, cs) ← digits 4 cs
+  let '-' :: cs := cs | none
+  let (month, cs) ← digits 2 cs
+  let '-' :: cs := cs | none
+  let (day, cs) ← digits 2 cs
+  if 1 ≤ month && month ≤ 12 && 1 ≤ day && day ≤ daysInMonth year month then some cs else none
+
+/-- A partial time `HH:MM:SS` with an optional fraction (`.` and at least one digit), the hour at
+most 23, the minute at most 59 and the second at most 60 (a leap second), and the rest. -/
+private def partialTime? (cs : List Char) : Option (List Char) := do
+  let (hour, cs) ← digits 2 cs
+  let ':' :: cs := cs | none
+  let (minute, cs) ← digits 2 cs
+  let ':' :: cs := cs | none
+  let (second, cs) ← digits 2 cs
+  unless hour ≤ 23 && minute ≤ 59 && second ≤ 60 do none
+  match cs with
+  | '.' :: rest =>
+    let frac := rest.takeWhile Char.isDigit
+    if frac.isEmpty then none else some (rest.drop frac.length)
+  | rest => some rest
+
+/-- A time offset filling the rest: `Z` or `z`, or a sign, an hour at most 23, `:` and a minute at
+most 59. -/
+private def offset (cs : List Char) : Bool :=
+  match cs with
+  | ['Z'] | ['z'] => true
+  | '+' :: rest | '-' :: rest =>
+    match digits 2 rest with
+    | some (hour, ':' :: rest) =>
+      match digits 2 rest with
+      | some (minute, []) => hour ≤ 23 && minute ≤ 59
+      | _ => false
+    | _ => false
+  | _ => false
+
 /-- The classified value of an assignment, as far as the typed schema inspects it: an integer's
 value (`integer?`), a string's decoded contents (escapes applied, delimiters removed) whatever its
-TOML quoting, and otherwise only the value's type. An inline table's assignments are entries of
-their own (`Entry`). -/
+TOML quoting, and otherwise only the value's type: a float (`float?`), one of the four TOML
+date-time types (`dateTime?`), a boolean, an array or an inline table. An inline table's
+assignments are entries of their own (`Entry`). -/
 inductive Value where
   | integer (value : Int)
+  | float
   | boolean
   | string (contents : String)
+  | offsetDateTime
+  | localDateTime
+  | localDate
+  | localTime
   | array
   | inlineTable
   deriving DecidableEq, Repr
+
+/-- The TOML 1.0.0 date-time type of `text` (https://toml.io/en/v1.0.0#offset-date-time, RFC 3339):
+a full date, then `T`, `t` or one space and a partial time, then an offset (an offset date-time)
+or nothing (a local date-time); a full date alone (a local date); or a partial time alone (a local
+time). Every field is range-checked, the day against its month and year. -/
+def dateTime? (text : String) : Option Value :=
+  let cs := text.toList
+  match fullDate? cs with
+  | some [] => some .localDate
+  | some (delim :: rest) =>
+    if delim == 'T' || delim == 't' || delim == ' ' then
+      match partialTime? rest with
+      | some [] => some .localDateTime
+      | some tail => if offset tail then some .offsetDateTime else none
+      | none => none
+    else none
+  | none =>
+    match partialTime? cs with
+    | some [] => some .localTime
+    | _ => none
+
+/-- The classification of a bare value's text (every TOML value but a string, an array and an inline
+table): `true` or `false`, an integer (`integer?`), a float (`float?`) or a date-time
+(`dateTime?`), or none if `text` is no TOML value. The four grammars are disjoint. -/
+def scalar? (text : String) : Option Value :=
+  if text == "true" || text == "false" then some .boolean
+  else match integer? text with
+    | some n => some (.integer n)
+    | none => if float? text then some .float else dateTime? text
 
 /-- One assignment: its full key path (the active table header, then the dotted key, and for an
 assignment inside an inline table the inline table's own path first), the span of its first key
@@ -253,6 +399,24 @@ structure Entry where
   value : Value
   span : ByteSpan
   deriving DecidableEq, Repr
+
+-- A bare value's text: the bare token, then each token directly adjacent to the last (no whitespace
+-- between) that is a bare token or a `.`, so `1.5`, `6.626e-34` and `07:32:00.999` are one value.
+-- A value is never followed directly by either, so the join never takes the next item's text.
+private def joined (stop : Nat) (text : String) : (ts : List Token) → String × Nat × Remainder ts.length
+  | [] => (text, stop, ⟨[], Nat.le_refl _⟩)
+  | tok :: rest =>
+    let next : Option String :=
+      if tok.span.start != stop then none
+      else match tok.kind with
+        | .mark '.' => some "."
+        | .bare more => some more
+        | _ => none
+    match next with
+    | some more =>
+      let (text, stop, tail) := joined tok.span.stop (text ++ more) rest
+      (text, stop, tail.weaken (by simp))
+    | none => (text, stop, ⟨tok :: rest, Nat.le_refl _⟩)
 
 -- The span of a value from its first token through its last: `rest` is what remains of `tokens`
 -- after the value, which consumes at least one token.
@@ -275,10 +439,10 @@ private def value (eof : ByteSpan) (budget : Nat) (tokens : List Token) :
     let contents ← contents.mapError Error.malformed
     return (.string contents, [], ⟨rest, by simp [ht]⟩)
   | ⟨.bare atom, span⟩ :: rest =>
-    if atom == "true" || atom == "false" then return (.boolean, [], ⟨rest, by simp [ht]⟩)
-    match integer? atom with
-    | some n => return (.integer n, [], ⟨rest, by simp [ht]⟩)
-    | none => throw (.malformed span)
+    let (text, stop, ⟨tail, joinedRest⟩) := joined span.stop atom rest
+    match scalar? text with
+    | some classified => return (classified, [], ⟨tail, by simp [ht]; omega⟩)
+    | none => throw (.malformed ⟨span.start, stop⟩)
   | ⟨.mark '[', span⟩ :: rest =>
     let ⟨items, shorter⟩ := skipLines rest
     return (.array, [], ← array span budget items (by simp_all <;> omega))
@@ -333,6 +497,8 @@ private structure Definitions where
   explicitTables : List (List String) := []
   dottedTables : List (List String) := []
   keys : List (List String) := []
+  /-- Paths declared as arrays of tables (`[[path]]`). -/
+  arrayTables : List (List String) := []
 
 -- Only proper prefixes inside the active table are defined by a dotted assignment.
 private def dottedPrefixes (header : List String) : List String → List (List String)
@@ -341,11 +507,20 @@ private def dottedPrefixes (header : List String) : List String → List (List S
     let tablePath := header ++ [segment]
     tablePath :: dottedPrefixes tablePath (next :: rest)
 
-/-- The recognized document in source order: explicit table headers with the span of their first
-path segment, and every assignment, each followed by the assignments of the inline table it assigns,
-if any, under its path. -/
+/-- A table header: its full path, the span of its first path segment, whether it is `[[path]]`, one
+element of an array of tables, rather than `[path]`, and the number of entries before it, so its
+own assignments are the entries from `firstEntry` up to the next header's. -/
+structure Header where
+  path : List String
+  span : ByteSpan
+  array : Bool
+  firstEntry : Nat
+  deriving DecidableEq, Repr
+
+/-- The recognized document in source order: explicit table headers, and every assignment, each
+followed by the assignments of the inline table it assigns, if any, under its path. -/
 structure Document where
-  tables : List (List String × ByteSpan)
+  tables : List Header
   entries : List Entry
   deriving DecidableEq, Repr
 
@@ -354,15 +529,41 @@ private def document (eof : ByteSpan) (limit : Nat) (header : List String) (defs
   match _h : tokens with
   | [] => .ok ⟨doc.tables.reverse, doc.entries.reverse⟩
   | ⟨.mark '\n', _⟩ :: rest => document eof limit header defs doc rest
+  -- An array-of-tables header `[[path]]`, its brackets doubled without space. Each header opens a
+  -- new element, so what an earlier element defined below the path may be defined again. The path
+  -- may not be a key's or lie below one, and its first header may not follow any table or key at
+  -- or below it.
+  | ⟨.mark '[', opener⟩ :: ⟨.mark '[', inner⟩ :: rest => do
+    unless inner.start == opener.stop do throw (.malformed inner)
+    let (segments, ⟨afterPath, _keyed⟩) ← path eof limit rest
+    let close := look eof afterPath
+    let ⟨afterClose, _closed⟩ ← consumeMark eof ']' afterPath
+    unless (look eof afterClose).start == close.stop do throw (.malformed (look eof afterClose))
+    let ⟨tail, _consumed⟩ ← consumeMark eof ']' afterClose
+    let fresh := !defs.arrayTables.contains segments
+    if defs.keys.any (·.isPrefixOf segments) ||
+        fresh && (defs.explicitTables ++ defs.dottedTables ++ defs.keys ++ defs.arrayTables).any
+          (segments.isPrefixOf ·) then
+      throw (.redefined segments (look eof rest))
+    unless tail.isEmpty || (tail.head?.map Token.kind matches some (.mark '\n')) do
+      throw (.malformed (look eof tail))
+    let earlier (p : List String) : Bool := !(segments.isPrefixOf p && p != segments)
+    document eof limit segments
+      { explicitTables := defs.explicitTables.filter earlier
+        dottedTables := defs.dottedTables.filter earlier
+        keys := defs.keys.filter earlier
+        arrayTables := segments :: defs.arrayTables.filter (fun p => earlier p && p != segments) }
+      { doc with tables := ⟨segments, look eof rest, true, doc.entries.length⟩ :: doc.tables } tail
   | ⟨.mark '[', _⟩ :: rest => do
     let (segments, ⟨afterPath, _keyed⟩) ← path eof limit rest
     let ⟨tail, _consumed⟩ ← consumeMark eof ']' afterPath
     if defs.explicitTables.contains segments || defs.dottedTables.contains segments ||
+        defs.arrayTables.contains segments ||
         defs.keys.any (·.isPrefixOf segments) then throw (.redefined segments (look eof rest))
     unless tail.isEmpty || (tail.head?.map Token.kind matches some (.mark '\n')) do
       throw (.malformed (look eof tail))
     document eof limit segments { defs with explicitTables := segments :: defs.explicitTables }
-      { doc with tables := (segments, look eof rest) :: doc.tables } tail
+      { doc with tables := ⟨segments, look eof rest, false, doc.entries.length⟩ :: doc.tables } tail
   | _ => do
     let (segments, ⟨afterPath, _keyed⟩) ← path eof (limit - header.length) tokens
     let ⟨rest, _consumed⟩ ← consumeMark eof '=' afterPath
@@ -370,7 +571,10 @@ private def document (eof : ByteSpan) (limit : Nat) (header : List String) (defs
     if defs.keys.any (fun p => p.isPrefixOf full || full.isPrefixOf p) ||
         defs.explicitTables.any (fun table =>
           full.isPrefixOf table ||
-            (header != table && header.isPrefixOf table && table.isPrefixOf full)) then
+            (header != table && header.isPrefixOf table && table.isPrefixOf full)) ||
+        -- A key may not be or contain an array of tables, nor extend one through a dotted key.
+        defs.arrayTables.any (fun table =>
+          full.isPrefixOf table || (table.isPrefixOf full && !table.isPrefixOf header)) then
       throw (.redefined full (look eof tokens))
     let (classified, children, ⟨tail, _parsed⟩) ← value eof (limit - full.length) rest
     unless tail.isEmpty || (tail.head?.map Token.kind matches some (.mark '\n')) do
@@ -413,6 +617,9 @@ instance (bytes : ByteArray) : Decidable (EncodingAccepted bytes) :=
 /-- The bounded syntax recognizer must not exhaust its nesting budget of 16.
 Malformed input has its own judgment. This check classifies the first refusal from the
 recognizer, so it does not assign a depth to text that fails syntax before a depth check.
+Revision 3: the recognizer reads floats, date-times and array-of-tables headers, so text that
+revision 2 refused as malformed at one of them (an array-of-tables header whose path exceeds the
+budget, or a container nested beyond it after a float) now reaches the depth check.
 R-0589 and docs/decisions.md#decided-project-concrete-toml own the manifest boundary. -/
 def DepthAccepted (text : String) : Prop :=
   (match validate depthLimit text with | .error (.depth _) => false | _ => true) = true
@@ -420,13 +627,16 @@ def DepthAccepted (text : String) : Prop :=
 instance (text : String) : Decidable (DepthAccepted text) :=
   inferInstanceAs (Decidable (_ = true))
 
-/-- The bounded recognizer must accept the supported manifest syntax.
+/-- The bounded recognizer must accept the manifest as TOML 1.0.0 syntax.
 R-0589 and docs/decisions.md#decided-project-concrete-toml track full TOML and schema decoding.
-Revision 2 accepts every TOML 1.0.0 integer form (`integer?`): revision 1 accepted only signed
-decimal digits without underscores. A bare value that is neither a boolean nor such an integer,
-for instance `1__0`, `_1`, `1_`, `01` or `1x`, is not a TOML value, so this rule refuses it
-(`MANIFEST-SYNTAX`) before the pin gate or the schema reads any key; the value rules
-(`MANIFEST-VALUE`) judge only well-formed values. -/
+Revision 3 accepts the whole TOML 1.0.0 grammar within the size and depth bounds: floats
+(`float?`), offset and local date-times, local dates and local times (`dateTime?`), and arrays of
+tables (`[[path]]`), which revision 2 refused. Revision 2 accepted every TOML 1.0.0 integer form
+(`integer?`), where revision 1 accepted only signed decimal digits without underscores. A bare
+value that is no TOML value (`scalar?`), for instance `1__0`, `_1`, `1_`, `01`, `1x`, `1.`,
+`1979-02-30` or `24:00:00`, is refused here (`MANIFEST-SYNTAX`) at the whole bare value, before
+the pin gate or the schema reads any key; the value rules (`MANIFEST-VALUE`) judge every
+well-formed value, whatever its type. -/
 def SyntaxAccepted (text : String) : Prop :=
   (match validate depthLimit text with | .ok () => true | .error _ => false) = true
 
@@ -435,8 +645,8 @@ instance (text : String) : Decidable (SyntaxAccepted text) :=
 
 def sizeRule : Core.RuleId := ⟨``SizeAccepted, 1⟩
 def encodingRule : Core.RuleId := ⟨``EncodingAccepted, 1⟩
-def depthRule : Core.RuleId := ⟨``DepthAccepted, 2⟩
-def syntaxRule : Core.RuleId := ⟨``SyntaxAccepted, 2⟩
+def depthRule : Core.RuleId := ⟨``DepthAccepted, 3⟩
+def syntaxRule : Core.RuleId := ⟨``SyntaxAccepted, 3⟩
 
 /-! ## Decoding: the pin gate, then the selected version's schema
 
@@ -463,7 +673,9 @@ steps:
    (`budgets = { ssa-work-ticks = … }`), which TOML 1.0.0 defines as the same table.
 
 * **The file.** The manifest is TOML 1.0.0 within the bounded recognizer above (`SyntaxAccepted`),
-  and integers take every TOML 1.0.0 form (`integer?`). Only the project root's `Concrete.toml`
+  which accepts the whole grammar: integers take every TOML 1.0.0 form (`integer?`), and floats,
+  date-times and arrays of tables are values and headers the schema judges, so a float assigned
+  to `budgets.ssa-work-ticks` is `MANIFEST-VALUE` and an array of tables `MANIFEST-KEY`. Only the project root's `Concrete.toml`
   is read (`Concrete.Driver.Project.checkInvocation`): no parent directory's manifest is merged, and
   no environment variable or command-line option changes what it means.
 * **Unknown and reserved items.** Every other table or key is unknown and refused
@@ -493,30 +705,35 @@ refused as unknown, in every TOML form (a header, a dotted key or an inline tabl
 def reservedTables : List String :=
   ["policy", "assumptions", "package", "dependencies", "workspace", "tool"]
 
-/-- A table, by its full path (a header, or a key whose value is an inline table), or a key
-assignment, by its full path. -/
+/-- A table, by its full path (a header, or a key whose value is an inline table), an array of
+tables, by its full path (a `[[path]]` header), or a key assignment, by its full path. -/
 inductive Item where
   | table (path : List String)
+  | arrayTable (path : List String)
   | key (path : List String)
   deriving DecidableEq, Repr
 
 /-- The schema of language-rules version 0.1 has exactly the root key `language-rules-version`, the
-table `budgets` and the key `budgets.ssa-work-ticks`. A value other than an inline table assigned
-to `budgets` is not the table. Revision 2: revision 1 also set `[policy]` and `[assumptions]`
-apart as pending and had no pin key.
+table `budgets` and the key `budgets.ssa-work-ticks`, and no array of tables: `[[budgets]]` is not
+the table. A value other than an inline table assigned to `budgets` is not the table either.
+Revision 3 judges arrays of tables, which revision 2's recognizer refused as malformed. Revision 2:
+revision 1 also set `[policy]` and `[assumptions]` apart as pending and had no pin key.
 R-0603 and docs/decisions.md#decided-2026-12-06-language-rules-pin own the manifest schema. -/
 def SchemaItemKnown : Item → Prop
   | .table path => path = budgetsPath
+  | .arrayTable _ => False
   | .key path => path = languageRulesVersionPath ∨ path = ssaWorkTicksPath
 
 instance (item : Item) : Decidable (SchemaItemKnown item) :=
   match item with
   | .table path => inferInstanceAs (Decidable (path = budgetsPath))
+  | .arrayTable _ => inferInstanceAs (Decidable False)
   | .key path => inferInstanceAs (Decidable (path = languageRulesVersionPath ∨ path = ssaWorkTicksPath))
 
 /-- No reserved table is known to the version 0.1 schema, whether written as a table or a key. -/
 example : reservedTables.all (fun name => !decide (SchemaItemKnown (.table [name])) &&
-    !decide (SchemaItemKnown (.key [name]))) = true := by decide
+    !decide (SchemaItemKnown (.arrayTable [name])) && !decide (SchemaItemKnown (.key [name]))) = true := by
+  decide
 
 /-- The decoded language-rules pin: a TOML string whose contents are a canonical version. Every
 other value type and every other text has none. Whether the version is supported is the language
@@ -536,8 +753,8 @@ instance (value : Value) : Decidable (LanguageRulesVersionValueAccepted value) :
   inferInstanceAs (Decidable (_ = true))
 
 /-- The decoded SSA work limit: a TOML integer from 1 through `ssaWorkTicksMax`, in any of its
-TOML forms (`integer?`). A negative integer, zero, a larger integer and every other value type
-have none. -/
+TOML forms (`integer?`). A negative integer, zero, a larger integer and every other value type,
+a float such as `1.5` or `6.4e7` and a date-time included, have none. -/
 def ssaWorkTicks? : Value → Option Nat
   | .integer n => if 1 ≤ n ∧ n ≤ ssaWorkTicksMax then some n.toNat else none
   | _ => none
@@ -550,7 +767,7 @@ def SSAWorkTicksAccepted (value : Value) : Prop := (ssaWorkTicks? value).isSome 
 instance (value : Value) : Decidable (SSAWorkTicksAccepted value) :=
   inferInstanceAs (Decidable (_ = true))
 
-def schemaItemRule : Core.RuleId := ⟨``SchemaItemKnown, 2⟩
+def schemaItemRule : Core.RuleId := ⟨``SchemaItemKnown, 3⟩
 def languageRulesVersionValueRule : Core.RuleId := ⟨``LanguageRulesVersionValueAccepted, 1⟩
 def ssaWorkTicksRule : Core.RuleId := ⟨``SSAWorkTicksAccepted, 1⟩
 
@@ -593,13 +810,15 @@ structure Settings where
 determines, or the first refusal. -/
 abbrev Schema := Pin → Document → Except SchemaError Settings
 
-/-- The schema of language-rules version 0.1, after the pin gate: table headers in order, then
-assignments in order. An assignment of an inline table is the table at its path, and the table's
-own assignments follow it as entries under that path; a known key's value is decoded before its
-form is considered, so an inline table assigned to `budgets.ssa-work-ticks` is a wrong value. -/
+/-- The schema of language-rules version 0.1, after the pin gate: table headers in order (an
+array-of-tables header as an array of tables), then assignments in order. An assignment of an
+inline table is the table at its path, and the table's own assignments follow it as entries under
+that path; a known key's value is decoded before its form is considered, so an inline table, a
+float or a date-time assigned to `budgets.ssa-work-ticks` is a wrong value. -/
 def schemaV0_1 : Schema := fun pin doc => do
-  for (path, span) in doc.tables do
-    unless decide (SchemaItemKnown (.table path)) do throw (.unknown (.table path) span)
+  for header in doc.tables do
+    let item := if header.array then Item.arrayTable header.path else .table header.path
+    unless decide (SchemaItemKnown item) do throw (.unknown item header.span)
   let mut ticks := none
   for entry in doc.entries do
     if entry.path = languageRulesVersionPath then continue

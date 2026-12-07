@@ -37,8 +37,13 @@ private def dotted (path : List String) : String := ".".intercalate path
 
 private def describeValue : Manifest.Value → String
   | .integer value => toString value
+  | .float => "a float"
   | .boolean => "a boolean"
   | .string _ => "a string"
+  | .offsetDateTime => "an offset date-time"
+  | .localDateTime => "a local date-time"
+  | .localDate => "a local date"
+  | .localTime => "a local time"
   | .array => "an array"
   | .inlineTable => "an inline table"
 
@@ -78,6 +83,8 @@ def ManifestRefusal.message : ManifestRefusal → String
   | .invalid (.malformed _) => "Concrete.toml is malformed"
   | .invalid (.redefined path _) => s!"Concrete.toml defines `{dotted path}` more than once"
   | .schema (.unknown (.table path) _) => s!"Concrete.toml has unknown table '[{dotted path}]'"
+  | .schema (.unknown (.arrayTable path) _) =>
+    s!"Concrete.toml has unknown array of tables '[[{dotted path}]]'"
   | .schema (.unknown (.key path) _) => s!"Concrete.toml has unknown key '{dotted path}'"
   | .schema (.languageRulesVersion ..) =>
     s!"Concrete.toml key '{dotted Manifest.languageRulesVersionPath}' must be a string in canonical \
