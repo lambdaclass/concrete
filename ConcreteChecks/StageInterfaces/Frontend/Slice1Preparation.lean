@@ -1,0 +1,211 @@
+import ConcreteSpec.StageInterface
+import ConcreteSpec.Spec.SliceGrammar
+import ConcreteSpec.Surface1
+import Concrete.Lex
+import Concrete.Parse
+import Concrete.IntegratedCore
+
+/-! Controls for registered Slice 1 preparation (brief-v2 step 5).
+
+Every program here comes from bytes through the registered route: the certified lexer
+`Lex.lexStream`, the registered `sliceParser sliceOne`, the registered elaborator
+`IntegratedCore.elaborate sliceOne` and `AdmissionInput.prepare`. Expected refusals, locations and
+prepared programs are written independently: byte offsets, 1-based lines and 1-based byte columns
+of the source text, and the Core program the written statements denote. -/
+
+namespace ConcreteChecks.StageInterfaces.Frontend.Slice1Preparation
+
+open Concrete
+open ConcreteSpec ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan
+open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
+
+private def mkSource (bytes : ByteArray) : Source :=
+  ⟨Project.singleton mainSourcePath (SourceText.ofBytes bytes.data.toList), ⟨0⟩, sliceOne⟩
+
+/-- What preparation produced: the Core program, each binding's operation and declaration
+locations, and the ending location; or the refusal. -/
+abbrev Summary := (Decls × List Stmt × Terminator) × List (Surface0.Span × Surface0.Span) × Surface0.Span
+
+/-- A Core program by its components. -/
+def parts (prog : Program) : Decls × List Stmt × Terminator := (prog.decls, prog.body, prog.ending)
+
+private def summary (p : StraightProgram) : Summary :=
+  (parts (AdmissionView.one p).program,
+    p.bindings.map (fun b => (b.operationSpan, b.declarationSpan)), p.endSpan)
+
+/-- Trap sites of the prepared program: each addition binding at its position, and the abort. -/
+def preparedSites (p : StraightProgram) : List (Nat × Surface0.Span) :=
+  (p.bindings.zipIdx.filterMap fun (b, i) => match b.statement with
+    | .bind _ _ (.scalar (.add ..)) | .slice0 ⟨_, .add ..⟩ => some (i, b.operationSpan)
+    | _ => none) ++
+  (match p.ending with | .abort => [(p.bindings.length, p.endSpan)] | .ret _ => [])
+
+private def frontWith (run : ParserView →
+    Nat × Option (Except ParseRefusal (Parsed (earlySharedGrammar.value earlySharedGrammar.start))))
+    (purpose : SurfacePreparation.Purpose) (bytes : ByteArray) :
+    Option (Except RefusalCause StraightProgram) :=
+  match Lex.lexStream (mkSource bytes) with
+  | .error _ => none
+  | .ok stream =>
+    match (run stream.parserView).2 with
+    | some (.ok out) =>
+      match IntegratedCore.elaborate sliceOne out with
+      | .error _ => none
+      | .ok input =>
+        match input.prepare purpose with
+        | .error r => some (.error r)
+        | .ok core => match core.payload with
+          | .straightLine (.one p) _ => some (.ok p)
+          | _ => none
+    | _ => none
+
+/-- The registered Slice 1 front end through preparation. -/
+def prepareFront (purpose : SurfacePreparation.Purpose) (bytes : ByteArray) :
+    Option (Except RefusalCause StraightProgram) :=
+  frontWith (sliceParser sliceOne).run purpose bytes
+
+private theorem prepareFront_eq_sparse (purpose : SurfacePreparation.Purpose) (bytes : ByteArray) :
+    prepareFront purpose bytes = frontWith Parse.KernelEval.runEarlySparse purpose bytes := by
+  have hrun : (sliceParser sliceOne).run = Parse.KernelEval.runEarlySparse :=
+    funext (Parse.KernelEval.sliceParser_run_eq_sparse_for sliceOne)
+  unfold prepareFront
+  rw [hrun]
+
+/-- The refusal, if preparation refused. -/
+def refusalOf : Option (Except RefusalCause StraightProgram) → Option RefusalCause
+  | some (.error r) => some r
+  | _ => none
+
+/-- The summary, if preparation succeeded. -/
+def summaryOf : Option (Except RefusalCause StraightProgram) → Option Summary
+  | some (.ok p) => some (summary p)
+  | _ => none
+
+/-- A location on line 1 of a one-line source. -/
+private def at_ (start stop : Nat) : Surface0.Span := ⟨start, stop, 1, start + 1, ⟨0⟩⟩
+
+private def file_ (start stop : Nat) : FileSpan := surfaceFileSpan (at_ start stop)
+
+/-- Fallthrough is refused at the closing brace (`Returns@1`), after the earlier statement
+prepares. `fn main() -> u8 { let _: u8 = 1; }` -/
+theorem fallthrough_at_close :
+    refusalOf (prepareFront .admission "fn main() -> u8 { let _: u8 = 1; }".toUTF8) =
+      some (.surface (.fallthrough (at_ 33 34))) := by
+  rw [prepareFront_eq_sparse]
+  decide +kernel
+
+/-- A statement after `return` is refused at that statement's extent (`ReachableBody@1`).
+`fn main() -> u8 { return 0; let _: u8 = 1; }` -/
+theorem post_terminal_statement :
+    refusalOf (prepareFront .admission "fn main() -> u8 { return 0; let _: u8 = 1; }".toUTF8) =
+      some (.surface (.unreachable (at_ 28 42))) := by
+  rw [prepareFront_eq_sparse]
+  decide +kernel
+
+/-- The `unknown-destructure-after-bind` fixture: the pattern's undeclared `T` is refused at
+preparation with `Surface1.StructDeclared@1`, at the pattern name (not the constructor) and at
+Core position 1, after the one prepared binding, on both purposes.
+`fn main() -> u8 { let _: u8 = 0; let T {} = T {}; return 0; }` -/
+theorem unknown_destructure_after_bind :
+    let bytes := "fn main() -> u8 { let _: u8 = 0; let T {} = T {}; return 0; }".toUTF8
+    let expected : RefusalCause :=
+      .core .returning (file_ 37 38) [] (.atPosition 1 (.unknownStruct ⟨"T"⟩))
+    refusalOf (prepareFront .admission bytes) = some expected ∧
+    refusalOf (prepareFront .eligibility bytes) = some expected ∧
+    expected.rule = ⟨``ConcreteSpec.Surface1.StructDeclared, 1⟩ := by
+  refine ⟨?_, ?_, rfl⟩ <;> (rw [prepareFront_eq_sparse]; decide +kernel)
+
+/-- Negative control: the same refusal located at the constructor's `T` is not what preparation
+reports. -/
+theorem unknown_destructure_swapped_span_refused :
+    refusalOf (prepareFront .admission
+        "fn main() -> u8 { let _: u8 = 0; let T {} = T {}; return 0; }".toUTF8) ≠
+      some (.core .returning (file_ 44 45) [] (.atPosition 1 (.unknownStruct ⟨"T"⟩))) := by
+  rw [prepareFront_eq_sparse]
+  decide +kernel
+
+/-- A body ending in `abort()` reports preparation refusals in the aborting context.
+`fn main() -> u8 { let T {} = T {}; abort(); }` -/
+theorem abort_context :
+    refusalOf (prepareFront .admission "fn main() -> u8 { let T {} = T {}; abort(); }".toUTF8) =
+      some (.core .aborting (file_ 22 23) [] (.atPosition 0 (.unknownStruct ⟨"T"⟩))) := by
+  rw [prepareFront_eq_sparse]
+  decide +kernel
+
+/-- Written order within a binding: the binder is checked before the annotation, so the reserved
+binder `abort` is refused (`UnreservedLocal@2`) although `S` is undeclared and `y` unbound.
+`fn main() -> u8 { let abort: S = y; return 0; }` -/
+theorem binder_before_annotation :
+    refusalOf (prepareFront .admission "fn main() -> u8 { let abort: S = y; return 0; }".toUTF8) =
+      some (.surface (.reservedBinder "abort" (at_ 22 27))) := by
+  rw [prepareFront_eq_sparse]
+  decide +kernel
+
+/-- The annotation is checked before the right-hand side: undeclared `S` is refused with
+`Surface1.StructDeclared@1` before the unbound `y` is resolved.
+`fn main() -> u8 { let x: S = y; return 0; }` -/
+theorem annotation_before_rhs :
+    refusalOf (prepareFront .admission "fn main() -> u8 { let x: S = y; return 0; }".toUTF8) =
+      some (.core .returning (file_ 25 26) [] (.atPosition 0 (.unknownStruct ⟨"S"⟩))) := by
+  rw [prepareFront_eq_sparse]
+  decide +kernel
+
+/-- Only `abort` is a callable name in Slice 1; another call is an unresolved name.
+`fn main() -> u8 { foo(); }` -/
+theorem unknown_call :
+    refusalOf (prepareFront .admission "fn main() -> u8 { foo(); }".toUTF8) =
+      some (.surface (.unknownLocal "foo" (at_ 18 21))) := by
+  rw [prepareFront_eq_sparse]
+  decide +kernel
+
+/-- A struct may not take a reserved name; the declaration index and name locate it.
+`struct Option {}` then `fn main() -> u8 { return 0; }` -/
+theorem reserved_struct_name :
+    refusalOf (prepareFront .admission "struct Option {}\nfn main() -> u8 { return 0; }".toUTF8) =
+      some (.core .returning (file_ 7 13) [] (.reservedStructName 0 ⟨"Option"⟩)) := by
+  rw [prepareFront_eq_sparse]
+  decide +kernel
+
+/-- `256 + (257 + 1)`: the atomic left `256` is materialized first (slot 0), the inner addition
+takes slot 1 and the outer slot 2, exactly the written slots. Preparation leaves the literal
+range to Core, which refuses `256` at position 0.
+`fn main() -> u8 { return 256 + (257 + 1); }` -/
+theorem atomic_left_prepared :
+    let bytes := "fn main() -> u8 { return 256 + (257 + 1); }".toUTF8
+    let u8 : Ty := .scalar (.int .u8)
+    let prog : Program := ⟨[], [.let_ (.name ⟨0⟩) u8 (.atom (.int .u8 256)),
+        .let_ (.name ⟨1⟩) u8 (.add (.int .u8 257) (.int .u8 1)),
+        .let_ (.name ⟨2⟩) u8 (.add (.copy ⟨0⟩) (.copy ⟨1⟩))], .ret (.copy ⟨2⟩)⟩
+    summaryOf (prepareFront .admission bytes) =
+      some (parts prog, [(at_ 25 28, at_ 25 28), (at_ 36 37, at_ 36 37), (at_ 29 30, at_ 29 30)],
+        at_ 18 41) ∧
+    (match prepareFront .admission bytes with
+      | some (.ok p) => some (preparedSites p)
+      | _ => none) = some [(1, at_ 36 37), (2, at_ 29 30)] ∧
+    checkProgram prog = .error (.atPosition 0 (.literalOutOfRange .u8 256)) := by
+  refine ⟨?_, ?_, by decide⟩ <;> (rw [prepareFront_eq_sparse]; decide +kernel)
+
+/-- The `consume` fixture prepares to the Core program its statements denote, and Core admits it.
+`struct S {}` then `fn main() -> u8 { let t: S = S {}; let S {} = move t; return 2; }` -/
+theorem consume_prepared_and_admitted :
+    let bytes := "struct S {}\nfn main() -> u8 { let t: S = S {}; let S {} = move t; return 2; }".toUTF8
+    let prog : Program := ⟨[⟨⟨"S"⟩, false, []⟩],
+      [.let_ (.name ⟨0⟩) (.struct ⟨"S"⟩) (.mk ⟨"S"⟩ []),
+        .letStruct ⟨"S"⟩ [] (.atom (.move ⟨0⟩))], .ret (.int .u8 2)⟩
+    (summaryOf (prepareFront .admission bytes)).map (·.1) = some (parts prog) ∧
+      check prog = true := by
+  refine ⟨?_, by decide⟩
+  rw [prepareFront_eq_sparse]
+  decide +kernel
+
+/-- The `use-after-move` fixture: preparation succeeds and Core refuses the second move of `t`
+at position 2. -/
+theorem use_after_move_left_to_core :
+    (summaryOf (prepareFront .admission
+        "struct S {}\nfn main() -> u8 { let t: S = S {}; let S {} = move t; let S {} = move t; return 0; }".toUTF8)).map
+        (fun s => checkProgram ⟨s.1.1, s.1.2.1, s.1.2.2⟩) =
+      some (.error (.atPosition 2 (.movedBinding ⟨0⟩))) := by
+  rw [prepareFront_eq_sparse]
+  decide +kernel
+
+end ConcreteChecks.StageInterfaces.Frontend.Slice1Preparation
