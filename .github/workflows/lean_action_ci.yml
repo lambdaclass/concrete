@@ -637,6 +637,36 @@ jobs:
           for m in "$m1" "$m2"; do grep -q '^compiler_commit=' "$m"; grep -q '/lcb.exe$' "$m"; done
           diff -u "$m1" "$m2"
 
+  nix-package:
+    name: Nix package (${{ matrix.system }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-24.04
+          - system: aarch64-linux
+            runner: ubuntu-24.04-arm
+          - system: aarch64-darwin
+            runner: macos-15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Build package and qualify the installed policy and native images
+        env:
+          CONCRETE_NIX_SYSTEM: ${{ matrix.system }}
+        run: |
+          nix build --no-link --print-build-logs --max-jobs 1 --cores 4 \
+            ".#packages.$CONCRETE_NIX_SYSTEM.concrete" ".#checks.$CONCRETE_NIX_SYSTEM.native-tool-policy"
+
   landing-gates:
     name: Landing gates
     if: ${{ always() }}
@@ -657,6 +687,7 @@ jobs:
       - trusted-base
       - reproducibility
       - compare-linux
+      - nix-package
     runs-on: ubuntu-latest
     defaults:
       run:
