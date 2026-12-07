@@ -359,7 +359,7 @@ def countCoverage (counts : Lean.NameMap Nat) (input : Input) : Lean.NameMap Nat
 
 private def Expr.weight {n : Nat} : Expr n → Nat
   | .lit value => 1 + value.toNat
-  | .var _ => 1
+  | .var _ => 2
   | .add lhs rhs => 1 + lhs.weight + rhs.weight
 
 private def Program.weight {n : Nat} : Program n → Nat
@@ -424,4 +424,154 @@ def shrink (initial : Input) (stillFails : Input → IO Bool) : IO Input := do
       return current
   loop initial.weight initial
 
+
+open Lean (Json toJson)
+
+private def Expected.json : Expected → Json
+  | .exit value => Json.mkObj [("class", toJson "exit"), ("value", toJson value.toNat)]
+  | .overflow slot => Json.mkObj [("class", toJson "overflow"),
+      ("additionSlot", toJson slot), ("checked", toJson "refusal"), ("unchecked", toJson "trap")]
+  | .refusal kind => Json.mkObj [("class", toJson "refusal"), ("case", toJson kind.label)]
+
+private def sourceJson (input : Input) : Json :=
+  let bytes := input.source
+  match String.fromUTF8? bytes with
+  | some text => Json.mkObj [("encoding", toJson "utf8"), ("text", toJson text)]
+  | none => Json.mkObj [("encoding", toJson "bytes"), ("bytes", toJson (bytes.data.map UInt8.toNat))]
+
+def caseRecord (seed : Seed) (original : Input) (minimized : Option Input) : Json :=
+  Json.mkObj [
+    ("seed", toJson seed.text),
+    ("expected", original.expected.json),
+    ("source", sourceJson original),
+    ("minimizedSource", (minimized.map sourceJson).getD Json.null),
+    ("minimizedExpected", (minimized.map fun input => input.expected.json).getD Json.null),
+    ("coverage", toJson original.coverage)
+  ]
+
+/-- When an oracle finds a discrepancy, pass `some` of the output of `shrink`.
+The original bytes and replay key are retained alongside the minimized input. -/
+def writeCase (dir : System.FilePath) (seed : Seed) (original : Input)
+    (minimized : Option Input := none) : IO Unit := do
+  IO.FS.createDir dir
+  IO.FS.writeBinFile (dir / "source.con") original.source
+  if let some input := minimized then
+    IO.FS.writeBinFile (dir / "minimized.con") input.source
+  IO.FS.writeFile (dir / "record.json") ((caseRecord seed original minimized).compress ++ "\n")
+
+private def coverageJson (counts : Lean.NameMap Nat) : Json :=
+  let entries := counts.toList.map fun (tag, n) => (tag.toString (escape := false), toJson n)
+  Json.mkObj (entries.mergeSort fun a b => a.1 <= b.1)
+
+private def writeCampaign (dir : System.FilePath) (campaign : UInt64) (count : Nat) : IO Unit := do
+  IO.FS.createDir dir
+  let mut coverage : Lean.NameMap Nat := {}
+  for index in [:count] do
+    let seed : Seed := ⟨campaign, index⟩
+    let input := generate seed
+    writeCase (dir / toString index) seed input
+    coverage := countCoverage coverage input
+  let summary := Json.mkObj [
+    ("seed", toJson (Seed.text ⟨campaign, 0⟩)),
+    ("cases", toJson count),
+    ("coverage", coverageJson coverage)
+  ]
+  IO.FS.writeFile (dir / "coverage.json") (summary.compress ++ "\n")
+
+private def require (ok : Bool) (message : String) : IO Unit :=
+  unless ok do throw (IO.userError message)
+
+private def requiredCoverage : List String :=
+  ["return", "binding", "local-read", "copy-reuse", "addition", "left-chain", "left-group",
+    "right-group", "contextual-local", "comment", "lf", "crlf", "literal/0", "literal/1",
+    "literal/127", "literal/128", "literal/134", "literal/254", "literal/255",
+    "exit/0", "exit/134", "exit/255", "overflow-slot/0", "overflow-slot/1",
+    "competing-operand-traps", "right-operand-trap", "first-binding-trap",
+    "long-chain/480", "long-chain/488"] ++ refusals.toList.map fun kind => s!"refusal/{kind.label}"
+
+private def selfTest : IO Unit := do
+  let (_, word) := (pick 256).run 0
+  require (mix word == 0xe220a8397b1dcdaf) "SplitMix64 reference vector changed"
+  for bad in ["slice0-v2:0:0", "slice0-v1:00:0", "slice0-v1:0:-1",
+              "slice0-v1:18446744073709551616:0", "slice0-v1:0:18446744073709551616"] do
+    require (Seed.parse bad |>.isNone) s!"accepted invalid seed {bad}"
+  for campaign in [0, 1, 0xffffffffffffffff] do
+    let mut counts : Lean.NameMap Nat := {}
+    for index in [:prefixLength + 64] do
+      let seed : Seed := ⟨campaign, index⟩
+      let some replay := Seed.parse seed.text
+        | throw (IO.userError s!"seed did not round-trip: {seed.text}")
+      let input := generate seed
+      require (seed == replay && input.source.data == (generate replay).source.data)
+        s!"source is not reproducible: {seed.text}"
+      if let .typed p _ := input then
+        require p.allUsed s!"unused generated binding: {seed.text}"
+      counts := countCoverage counts input
+    for tag in requiredCoverage do
+      require ((counts.find? (Lean.Name.mkSimple tag)).isSome) s!"missing coverage {tag}"
+
+  let golden := generate ⟨20261207, 45⟩
+  let goldenText := "fn main() -> u8 {\r\n    let v0: u8 = 0;\r\n" ++
+    "    return 1 + (2 + 3) + (0 + v0) + v0;\r\n}\r\n"
+  require (golden.source.data == goldenText.toUTF8.data) "slice0-v1 random source golden changed"
+
+  -- Model an off-by-one result bug that affects successful nonzero returns.
+  -- Only the plumbing is under test until a registered oracle is available.
+  let plantedMismatch := fun (input : Input) => do
+    match input.expected with
+    | .exit value => return value != 0 && value != value + 1
+    | _ => return false
+  let seed : Seed := ⟨0, 5⟩
+  let original := generate seed
+  let minimized ← shrink original plantedMismatch
+  require (← plantedMismatch minimized) "shrinking lost the planted mismatch"
+  require (minimized.weight < original.weight && minimized.expected == .exit 1)
+    "shrinker failed to reduce the planted mismatch to the smallest positive return"
+  let .typed program _ := minimized
+    | throw (IO.userError "shrinker changed the input kind")
+  require program.allUsed "shrinking introduced an unused binding"
+  let needsLiveBinding := fun (input : Input) => do
+    match input with
+    | .typed (.bind _ rest) _ => return rest.reads.contains 0 && (← plantedMismatch input)
+    | _ => return false
+  let withBinding ← shrink original needsLiveBinding
+  require (withBinding.weight < original.weight && (← needsLiveBinding withBinding))
+    "shrinking did not preserve the planted failure that reads a binding"
+  require (!(← plantedMismatch (generate ⟨0, 0⟩))) "zero return triggered the planted mismatch"
+  require (!(← plantedMismatch (generate ⟨0, 6⟩))) "overflow triggered the planted mismatch"
+  IO.FS.withTempDir fun dir => do
+    let path := dir / "failure"
+    writeCase path seed original (some minimized)
+    let originalBytes ← IO.FS.readBinFile (path / "source.con")
+    let minimizedBytes ← IO.FS.readBinFile (path / "minimized.con")
+    let record ← IO.FS.readFile (path / "record.json")
+    require (originalBytes.data == original.source.data && minimizedBytes.data == minimized.source.data)
+      "failure files do not match the replay and shrink inputs"
+    require (record == (caseRecord seed original (some minimized)).compress ++ "\n")
+      "failure record did not round-trip"
+  IO.println "Slice 0 generator self-test passed"
+
+private def parseSeed (text : String) : IO Seed :=
+  match Seed.parse text with
+  | some seed => pure seed
+  | none => throw (IO.userError "expected canonical seed slice0-v1:<uint64>:<uint64>")
+
+def run : List String → IO Unit
+  | ["self-test"] => selfTest
+  | ["replay", text, dir] => do
+    let seed ← parseSeed text
+    writeCase dir seed (generate seed)
+  | ["generate", text, countText, dir] => do
+    let seed ← parseSeed text
+    let some count := countText.toNat?
+      | throw (IO.userError "expected a decimal case count")
+    require (seed.index == 0) "campaign seeds must end in :0"
+    require (prefixLength <= count && count <= 100000)
+      s!"expected a case count between {prefixLength} and 100000"
+    writeCampaign dir seed.campaign count
+  | _ => throw (IO.userError
+      "usage: self-test | replay SEED OUT | generate CAMPAIGN_SEED COUNT OUT")
+
 end Slice0Fuzz
+
+def main (args : List String) : IO Unit := Slice0Fuzz.run args
