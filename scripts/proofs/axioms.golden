@@ -8200,6 +8200,10 @@ ConcreteSpec.knownFieldsAtom.eq_1
 ConcreteSpec.knownFieldsAtom.eq_2	
 ConcreteSpec.knownFieldsAtom.eq_3	
 ConcreteSpec.knownFieldsAtom.eq_4	
+ConcreteSpec.patNames.eq_1	
+ConcreteSpec.patNames.eq_2	
+ConcreteSpec.patNames.eq_3	
+ConcreteSpec.patNames.eq_def	
 ConcreteSpec.readAtoms.eq_1	
 ConcreteSpec.readAtoms.eq_2	
 ConcreteSpec.readAtoms.eq_def	
@@ -10931,6 +10935,9 @@ _private.ConcreteSpec.Spec.Slice1Ownership.0.ConcreteSpec.knownAtom.match_1.eq_4
 _private.ConcreteSpec.Spec.Slice1Ownership.0.ConcreteSpec.knownExpr.match_5.eq_1	
 _private.ConcreteSpec.Spec.Slice1Ownership.0.ConcreteSpec.knownExpr.match_5.eq_2	
 _private.ConcreteSpec.Spec.Slice1Ownership.0.ConcreteSpec.knownExpr.match_5.eq_3	
+_private.ConcreteSpec.Spec.Slice1Ownership.0.ConcreteSpec.patNames.match_1.eq_1	
+_private.ConcreteSpec.Spec.Slice1Ownership.0.ConcreteSpec.patNames.match_1.eq_2	
+_private.ConcreteSpec.Spec.Slice1Ownership.0.ConcreteSpec.patNames.match_1.eq_3	
 _private.ConcreteSpec.Spec.Slice1Semantics.0.ConcreteSpec.destructure.match_1.eq_1	
 _private.ConcreteSpec.Spec.Slice1Semantics.0.ConcreteSpec.destructure.match_1.eq_2	
 _private.ConcreteSpec.Spec.Slice1Semantics.0.ConcreteSpec.destructure.match_3.eq_1	

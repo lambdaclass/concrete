@@ -4,7 +4,7 @@ import ConcreteSpec.Surface1
 import Concrete.Lex
 import Concrete.Parse
 import Concrete.IntegratedCore
-import Concrete.Frontend.Work
+import Concrete.Frontend.CoreWork
 
 /-! Controls for registered Slice 1 preparation (brief-v2 step 5).
 
@@ -383,5 +383,60 @@ theorem refusal_work_exact :
         (fun ((v, c), b) => (verdictKind v, c, b)) =
       some (some (some (.surface (.unknownLocal "y" (at_ 36 37)))), 85, 1014) := by
   rw [work_eq_sparse]; decide +kernel
+
+/-- Metered Core admission of the program the registered front end prepares and the admission
+bridge decodes: its run under the structural budget, and that budget. -/
+private def coreWorkWith (run : ParserView →
+    Nat × Option (Except ParseRefusal (Parsed (earlySharedGrammar.value earlySharedGrammar.start))))
+    (budget : Option Nat) (bytes : ByteArray) :
+    Option ((Validation.Verdict Admission.Refusal Unit (List Admission.Discharge) × Nat) × Nat) :=
+  match Lex.lexStream (mkSource bytes) with
+  | .error _ => none
+  | .ok stream =>
+    match (run stream.parserView).2 with
+    | some (.ok out) =>
+      match IntegratedCore.elaborate sliceOne out with
+      | .error _ => none
+      | .ok input =>
+        match input.prepare .admission with
+        | .error _ => none
+        | .ok core => match core.decode with
+          | .error _ => none
+          | .ok view =>
+            let bound := Frontend.Work.coreUnits view.program * Frontend.Work.coreScan view.program
+            some ((Frontend.Work.checkProgramWithW .static view.program).run (budget.getD bound), bound)
+    | _ => none
+
+private theorem coreWork_eq_sparse (budget : Option Nat) (bytes : ByteArray) :
+    coreWorkWith (sliceParser sliceOne).run budget bytes =
+      coreWorkWith Parse.KernelEval.runEarlySparse budget bytes := by
+  rw [funext (Parse.KernelEval.sliceParser_run_eq_sparse_for sliceOne)]
+
+/-- A metered Core verdict: `none` when the budget ran out, else the refusal if any. -/
+private def coreVerdictKind :
+    Validation.Verdict Admission.Refusal Unit (List Admission.Discharge) → Option (Option Admission.Refusal)
+  | .ok _ => some none
+  | .reject r _ => some (some r)
+  | .outOfBudget => none
+
+/-- Metered Core admission of the prepared `consume` fixture admits within its structural budget
+(348) at its exact cost, 50 steps; one step less runs out, so the count is the computation's own. -/
+theorem consume_core_work_exact :
+    let bytes := "struct S {}\nfn main() -> u8 { let t: S = S {}; let S {} = move t; return 2; }".toUTF8
+    (coreWorkWith (sliceParser sliceOne).run none bytes).map (fun ((v, c), b) => (coreVerdictKind v, c, b)) =
+        some (some none, 50, 348) ∧
+      (coreWorkWith (sliceParser sliceOne).run (some 49) bytes).map (fun ((v, _), _) => coreVerdictKind v) =
+        some none := by
+  refine ⟨?_, ?_⟩ <;> (rw [coreWork_eq_sparse]; decide +kernel)
+
+/-- Metered Core admission refuses `256 + 1` with Core's refusal of the literal at its operand slot,
+within its structural budget (216), after 6 steps. -/
+theorem refusal_core_work_exact :
+    (coreWorkWith (sliceParser sliceOne).run none
+        "fn main() -> u8 { let x: u8 = 256 + 1; return x; }".toUTF8).map
+        (fun ((v, c), b) => (coreVerdictKind v, c, b)) =
+      some (some (some (.atPosition 0
+        (.additionOperandType (.int .u8 256) (.atomFailure (.outOfRange .u8 256))))), 6, 216) := by
+  rw [coreWork_eq_sparse]; decide +kernel
 
 end ConcreteChecks.StageInterfaces.Frontend.Slice1Preparation
