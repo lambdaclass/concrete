@@ -57,9 +57,15 @@ private def stage (raw : String) (target : Target) (root install : FilePath) : I
     platformFields := (platformFields.insert "libSystem" system).insert "stubs" (.arr relocated)
   let closure ← object (← IO.ofExcept (json.getObjVal? "storeClosure"))
   let outputRoot ← IO.ofExcept (storeRoot root)
-  -- This output is still under construction. The test binds file bytes using their original
-  -- digests. The writable output has no NAR hash until Nix seals it.
-  let closure := closure.insert outputRoot.toString (.str (String.ofList (List.replicate 64 '0')))
+  let nar ← IO.Process.output {
+    cmd := "nix"
+    args := #["--extra-experimental-features", "nix-command", "hash", "path", "--type", "sha256",
+      "--base16", outputRoot.toString]
+  }
+  let digest := nar.stdout.trimAscii.toString
+  unless nar.exitCode == 0 && validDigest digest do
+    throw (IO.userError s!"could not hash the staged substitution inputs: {nar.stderr}")
+  let closure := closure.insert outputRoot.toString (.str digest)
   let raw := (Json.obj (fields.insert "platform" (.obj platformFields) |>.insert
     "storeClosure" (.obj closure) |>.insert "sysroot" (toJson destSysroot.toString))).compress ++ "\n"
   discard (IO.ofExcept (decode target raw))

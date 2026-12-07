@@ -64,7 +64,7 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
       ../tests/slice0/answer.con ../tests/slice0/trap.con
     ];
   };
-  nativeBuildInputs = [ lean ];
+  nativeBuildInputs = [ lean pkgs.nix pkgs.coreutils ];
   buildInputs = lib.optionals (!linux) [ pkgs.apple-sdk_15 ];
   LEAN_NUM_THREADS = "4";
   LC_ALL = "C";
