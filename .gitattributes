@@ -1,6 +1,6 @@
 *.con linguist-language=Rust
 # Preserve source-byte fixtures across checkout and disable CRLF whitespace diagnostics.
-tests/slice0/review/physical_eof.con -text whitespace=cr-at-eol
-tests/slice0/review/trap_byte_column.con -text whitespace=cr-at-eol
-tests/slice0/review/utf8_comment.con -text whitespace=cr-at-eol,-blank-at-eol
-tests/slice0/review/bare_cr_comment.con -text
+tests/slice0/review/*.con -text
+tests/slice0/review/physical_eof.con whitespace=cr-at-eol
+tests/slice0/review/trap_byte_column.con whitespace=cr-at-eol
+tests/slice0/review/utf8_comment.con whitespace=cr-at-eol,-blank-at-eol

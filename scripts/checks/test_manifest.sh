@@ -108,6 +108,7 @@ duplicate_id() {
   printf '%s\n' "$row" >>"$1/tests/manifest.tsv"
 }
 unlisted_source() { mkdir -p "$1/tests/slice0" && : >"$1/tests/slice0/x.con"; }
+unlisted_review_source() { : >"$1/tests/slice0/review/x.con"; }
 unlisted_symlink() { mkdir -p "$1/tests/slice0" && ln -s ../manifest.tsv "$1/tests/slice0/link.con"; }
 dangling_symlink() { mkdir -p "$1/tests/slice0" && ln -s nowhere.con "$1/tests/slice0/dangling.con"; }
 missing_source() { printf 'missing\tcon:tests/slice0/missing.con\texit 0 -\tslice0\n' >>"$1/tests/manifest.tsv"; }
@@ -120,6 +121,7 @@ refuse_bir() { printf 'refused_bir\tbir:other\trefuse 1 unreachable_statement ST
 if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
   control duplicate-id "duplicate id 'answer'" duplicate_id manifest.tsv
   control unlisted-source "unlisted test file: tests/slice0/x.con" unlisted_source slice0/x.con
+  control unlisted-review-source "missing source expectations: ['review/x.con']" unlisted_review_source slice0/review/x.con
   control unlisted-symlink "symlink in tests/ is not allowed: tests/slice0/link.con" unlisted_symlink slice0/link.con
   control dangling-symlink "dangling symlink in tests/: tests/slice0/dangling.con" dangling_symlink slice0/dangling.con
   control missing-source "con: file 'tests/slice0/missing.con' does not exist" missing_source manifest.tsv
