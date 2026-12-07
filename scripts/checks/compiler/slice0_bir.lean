@@ -547,6 +547,12 @@ def emitSource (path actual : String) (dir : System.FilePath) (expectation : Lis
     | IO.eprintln s!"invalid project path: {path}"; return 1
   let src := input.stageSource
   match expectation, registeredLCBCarriers .checked target src with
+  | ["scanner-digit-limit", limit], .error (actual@(.source (.lexical (.digitLimit found) _))) =>
+    return if limit.toNat? == some found && actual.exitCode == 2 then 0 else 13
+  | ["source-literal-out-of-range"],
+      .error (actual@(.source (.core .slice0 _ _ (.atPosition _ (.literalOutOfRange .u8 _))))) =>
+    return if actual.exitCode == 1 then 0 else 13
+  | ["scanner-digit-limit", _], _ | ["source-literal-out-of-range"], _ => return 13
   | ["pending-refusal", status, kind], .error refusal =>
     if toString refusal.exitCode == status && pendingRefusalMatches kind refusal then
       IO.println s!"pending diagnostic fields: {path} ({kind})"

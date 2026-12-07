@@ -47,6 +47,12 @@ local minimum under the implemented reductions. Pass it to `writeCase` to save
 `minimized.con`, `minimizedSource`, and `minimizedExpected` alongside the original
 and its replay key. In generation and replay, the minimized record fields are null.
 
+The compiler gates shard runs the generator self-test, then checks the generated
+boundary and mutation bytes through the registered routes. Its controls swap
+scanner and source expectations, require the wrong LCB limit label to fail, and
+repair the generated syntax and unsupported-operator cases to recover their
+expected results.
+
 ## Integration dependencies
 
 - After the reseal, run the spec interpreter on the emitted bytes. Use its

@@ -95,10 +95,11 @@ def Expr.render {n : Nat} (layout : Layout) (group : Bool) : Expr n → String
     let text := s!"{lhs.render layout layout.groupLeft} + {rhs.render layout true}"
     if group then s!"({text})" else text
 
-def Program.lines {n : Nat} (layout : Layout) : Program n → List String
-  | .ret value => [s!"    return {value.render layout false};"]
+private def Program.lines {n : Nat} (layout : Layout) (returnTail : String → String) :
+    Program n → List String
+  | .ret value => [s!"    return {returnTail (value.render layout false)}"]
   | .bind rhs rest =>
-    s!"    let {layout.name n}: u8 = {rhs.render layout false};" :: rest.lines layout
+    s!"    let {layout.name n}: u8 = {rhs.render layout false};" :: rest.lines layout returnTail
 
 private def Layout.source (layout : Layout) (body : List String) : String :=
   let eol := if layout.crlf then "\r\n" else "\n"
@@ -106,7 +107,7 @@ private def Layout.source (layout : Layout) (body : List String) : String :=
   String.intercalate eol (header ++ ["fn main() -> u8 {"] ++ body ++ ["}", ""])
 
 def Program.source (program : Program 0) (layout : Layout) : String :=
-  layout.source (program.lines layout)
+  layout.source (program.lines layout (· ++ ";"))
 
 /-- Caps for generated bindings and the optional expression around required reads. -/
 def maxBindings : Nat := 8
@@ -232,20 +233,13 @@ private def Mutation.refusal : Mutation → Refusal
   | .missingSemicolon => .missingSemicolon
   | .multiply => .multiply
 
-private def Mutation.lines (kind : Mutation) {scope : Nat} (layout : Layout) :
-    Program scope → List String
-  | .bind rhs rest =>
-    s!"    let {layout.name scope}: u8 = {rhs.render layout false};" :: kind.lines layout rest
-  | .ret expr =>
-    let value := expr.render layout false
-    [match kind with
-     | .missingSemicolon => s!"    return {value}"
-     | .multiply => s!"    return ({value}) * 1;"
-     | _ => s!"    return {value};"]
-
 private def Mutation.source (kind : Mutation) (program : Program 0) (layout : Layout) :
     ByteArray :=
-  let text := (layout.source (kind.lines layout program)).toUTF8
+  let returnTail := match kind with
+    | .missingSemicolon => id
+    | .multiply => fun value => s!"({value}) * 1;"
+    | _ => (· ++ ";")
+  let text := (layout.source (program.lines layout returnTail)).toUTF8
   match kind with
   | .utf8 => ByteArray.mk #[0xff] ++ text
   | .bom => ByteArray.mk #[0xef, 0xbb, 0xbf] ++ text
