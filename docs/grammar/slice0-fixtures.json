@@ -24,7 +24,7 @@
     "reserved_binder_trap.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/UnreservedLocal", "value": null, "exit": null, "first_trap": null},
     "reserved_move.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
     "reserved_struct.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
-    "review/arrow_split.con": {"checked": "refuse", "unchecked": "refuse", "rule": "parse/Parsed", "value": null, "exit": null, "first_trap": null},
+    "review/arrow_split.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
     "review/ascii_name.con": {"checked": "admit", "unchecked": "admit", "value": 42, "exit": 42, "first_trap": null},
     "review/bad_byte_escape.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
     "review/bad_hex_digit.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
