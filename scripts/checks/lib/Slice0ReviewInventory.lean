@@ -10,19 +10,12 @@ set_option autoImplicit false
 -- Use Lean's JSON string and mantissa parsers. Object keys must be checked before
 -- insertion, since the standard JSON parser overwrites repeated keys.
 private def number : Parser Json := do
-  let mantissa ← Json.Parser.numWithDecimals
-  let exponent ← optional do
-    let sign ← (skipChar 'e' <|> skipChar 'E') *>
-      ((skipChar '-' *> pure true) <|> (optional (skipChar '+') *> pure false))
-    let (amount, _) ← Json.Parser.natNumDigits
-    if amount > USize.size then fail "exp too large"
-    pure (sign, amount)
-  match exponent with
-  | none => return .num mantissa
-  | some (negative, amount) =>
-    let value := if negative then mantissa.shiftr amount else mantissa.shiftl amount
-    -- Retain the distinction between integer and exponent syntax for schema fields.
-    return .num (if value.exponent == 0 then ⟨value.mantissa * 10, 1⟩ else value)
+  let sign ← Json.Parser.numSign
+  let magnitude ← Json.Parser.nat
+  unless ← isEof do
+    if ['.', 'e', 'E'].contains (← peek!) then
+      fail "expected a plain integer token"
+  return .num (JsonNumber.fromInt (sign * magnitude))
 
 private def token (c : Char) : Parser Unit := skipChar c *> ws
 
@@ -85,11 +78,6 @@ private def nat (value : Json) : Option Nat :=
   | .num ⟨n, 0⟩ => if n >= 0 then some n.toNat else none
   | _ => none
 
-private def numericEq (value : Json) (n : Nat) : Bool :=
-  match value with
-  | .num ⟨m, e⟩ => m == Int.ofNat (n * 10 ^ e)
-  | _ => false
-
 -- Phase labels in the inventory distinguish the source refusal routes that share
 -- a rule. The spec registry supplies and bounds the rule identities.
 private def syntaxRules := ["encoding/Lexed", "lex/Lexed", "parse/Parsed"]
@@ -124,7 +112,7 @@ private def agrees (program expect : String) (row : Json) : Bool :=
   let rule := string (field "rule")
   match expect.splitOn " " with
   | ["exit", status, "-"] | ["llvm", "exit", status, "lcb", "resource", _, _, _] =>
-    admitted && (status.toNat?.any (numericEq (field "exit")))
+    admitted && (nat (field "exit")).any (fun value => status.toNat? == some value)
   | ["trap", kind, _, stderr] =>
     let trap := (field "first_trap").getObjValD
     let path := (program.drop 4).toString
@@ -164,7 +152,7 @@ private def checkRow (name : String) (row : Json) (readSource : IO ByteArray) : 
       value.isNull && status.isNull && trap.isNull) s!"{name}: invalid shared refusal expectation"
   | checked, unchecked =>
     require (checked == "refuse" && unchecked == "admit" && exactKeys row ("rule" :: keys) &&
-      rule == .str overflowRule && value.isNull && numericEq status 134 &&
+      rule == .str overflowRule && value.isNull && nat status == some 134 &&
       trap.getObj?.isOk) s!"{name}: invalid unchecked trap expectation"
     let raw ← readSource
     let t := fun key => nat (trap.getObjValD key)
@@ -253,6 +241,11 @@ private def controls (root : FilePath) (text : String) (manifest : List String) 
   rejects ("{\"fixtures\": {}," ++ (text.trimAsciiStart.drop 1).toString) "duplicate JSON key"
   rejects (update data [("extra", .null)]).compress "expected exactly"
   rejects (update data [("fixtures", .arr #[])]).compress "fixtures must be an object"
+  -- Plant raw tokens so JSON serialization cannot normalize the mutation.
+  let trapRow := replace "legal_binder_trap.con" (update (rows.getObjValD "legal_binder_trap.con")
+    [("exit", .str "integer-token-control")])
+  for token in ["134.0", "1.34e2", "134e0", "134E+0", "134.000000000000001", "1e10000000000"] do
+    rejects (trapRow.replace "\"integer-token-control\"" token) "expected a plain integer token"
   let drift := "source expectation disagrees with test manifest"
   for (name, fields, diagnostic) in [
       ("overflow.con", [("first_trap", trap "overflow.con" "column" 999)], "trap coordinates disagree"),
