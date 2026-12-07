@@ -27,10 +27,7 @@ jobs:
 
       - name: Install Nix (GitHub-hosted only)
         if: runner.environment != 'self-hosted'
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Rebuild the oracle from its tag and verify both digests
         run: bash scripts/oracle/build.sh

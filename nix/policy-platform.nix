@@ -1,0 +1,24 @@
+{ pkgs }:
+let
+  darwin = pkgs.stdenv.hostPlatform.isDarwin;
+  # Lean 4.35.0 bundles libcrypto objects built for macOS 15.0.
+  deploymentTarget = "15.0";
+in {
+  buildInputs = pkgs.lib.optionals darwin [
+    pkgs.apple-sdk_15
+    (pkgs.darwinMinVersionHook deploymentTarget)
+  ];
+  leanModule = pkgs.writeText "PolicyPlatform.lean" ''
+    namespace Concrete.NativePolicy
+
+    def macOSDeploymentTarget : String := "${deploymentTarget}"
+
+    def macOSDeploymentVersion : Nat :=
+      ${pkgs.lib.versions.major deploymentTarget} * 65536 + ${pkgs.lib.versions.minor deploymentTarget} * 256
+
+    def cleanEnvironmentLauncher : Option String :=
+      ${if darwin then ''some "${pkgs.coreutils}/bin/env"'' else "none"}
+
+    end Concrete.NativePolicy
+  '';
+}
