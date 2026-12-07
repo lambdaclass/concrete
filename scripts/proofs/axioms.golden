@@ -8709,7 +8709,10 @@ _private.ConcreteSpec.Proofs.Slice1.0.ConcreteSpec.retOutcome.match_1.eq_4	prope
 _private.ConcreteSpec.Proofs.Slice1.0.ConcreteSpec.runBody.match_1.eq_1	
 _private.ConcreteSpec.Proofs.Slice1.0.ConcreteSpec.runBody.match_1.eq_2	
 _private.ConcreteSpec.Proofs.Slice1.0.ConcreteSpec.runBody.match_1.eq_3	
-_private.ConcreteSpec.Proofs.SliceGrammar.0.ConcreteSpec.StageGrammar.LocatedIn.infix	Quot.sound propext
+_private.ConcreteSpec.Proofs.SliceGrammar.0.ConcreteSpec.StageGrammar.LocatedIn.appLeft	Quot.sound propext
+_private.ConcreteSpec.Proofs.SliceGrammar.0.ConcreteSpec.StageGrammar.LocatedIn.appRight	Quot.sound propext
+_private.ConcreteSpec.Proofs.SliceGrammar.0.ConcreteSpec.StageGrammar.LocatedIn.consTail	Quot.sound propext
+_private.ConcreteSpec.Proofs.SliceGrammar.0.ConcreteSpec.StageGrammar.LocatedIn.ofIsInfix	Quot.sound propext
 _private.ConcreteSpec.Proofs.SliceGrammar.0.ConcreteSpec.StageGrammar.SharedGrammar.rawGrammar.match_1.eq_1	
 _private.ConcreteSpec.Proofs.SliceGrammar.0.ConcreteSpec.StageGrammar.SharedGrammar.rawGrammar.match_1.eq_2	
 _private.ConcreteSpec.Proofs.SliceGrammar.0.ConcreteSpec.StageGrammar.Slice1Inv._proof_1	propext
@@ -8812,7 +8815,6 @@ _private.ConcreteSpec.Proofs.SliceGrammar.0.ConcreteSpec.StageGrammar.follow_iff
 _private.ConcreteSpec.Proofs.SliceGrammar.0.ConcreteSpec.StageGrammar.follow_of_raw	Quot.sound propext
 _private.ConcreteSpec.Proofs.SliceGrammar.0.ConcreteSpec.StageGrammar.follow_to_raw	Quot.sound propext
 _private.ConcreteSpec.Proofs.SliceGrammar.0.ConcreteSpec.StageGrammar.grammar_prods_mem	Quot.sound propext	+1 simp auxiliaries
-_private.ConcreteSpec.Proofs.SliceGrammar.0.ConcreteSpec.StageGrammar.infix_append_of_right	propext
 _private.ConcreteSpec.Proofs.SliceGrammar.0.ConcreteSpec.StageGrammar.list_nodup_getElem?_head_eq	propext
 _private.ConcreteSpec.Proofs.SliceGrammar.0.ConcreteSpec.StageGrammar.map_eraseSym_eq_map_n	propext
 _private.ConcreteSpec.Proofs.SliceGrammar.0.ConcreteSpec.StageGrammar.map_eraseSym_split	Quot.sound propext

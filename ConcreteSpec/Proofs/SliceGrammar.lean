@@ -3041,24 +3041,25 @@ private def LocatedIn (project : Core.SourcePathSpan.Project) (file : FileId)
   (∀ t ∈ tokens, SpanInFile project file t.span) ∧
     tokens.Pairwise (fun a b => a.span.fileId = b.span.fileId ∧ a.span.start ≤ b.span.stop)
 
-private theorem LocatedIn.infix {project : Core.SourcePathSpan.Project} {file : FileId}
+private theorem LocatedIn.ofIsInfix {project : Core.SourcePathSpan.Project} {file : FileId}
     {sub tokens : List Surface0.Token} (hsub : sub <:+: tokens) (h : LocatedIn project file tokens) :
     LocatedIn project file sub :=
   ⟨fun t ht => h.1 t (hsub.subset ht), h.2.sublist hsub.sublist⟩
 
-private theorem infix_append_of_right {l r : List Surface0.Token} (m : List Surface0.Token)
-    (h : l <:+: r) : l <:+: m ++ r :=
-  h.trans (List.suffix_append m r).isInfix
+private theorem LocatedIn.appLeft {project : Core.SourcePathSpan.Project} {file : FileId}
+    {l₁ l₂ : List Surface0.Token} (h : LocatedIn project file (l₁ ++ l₂)) :
+    LocatedIn project file l₁ :=
+  h.ofIsInfix (List.prefix_append l₁ l₂).isInfix
 
-/-- Close `sub <:+: tokens` when `sub` is a list variable written inside `tokens`. -/
-local macro "infix_tac" : tactic =>
-  `(tactic| (try simp only [List.append_assoc, List.cons_append, List.nil_append,
-                List.singleton_append]
-             repeat (first
-               | exact (List.prefix_append _ _).isInfix
-               | exact List.infix_refl _
-               | apply List.infix_cons
-               | apply infix_append_of_right)))
+private theorem LocatedIn.appRight {project : Core.SourcePathSpan.Project} {file : FileId}
+    {l₁ l₂ : List Surface0.Token} (h : LocatedIn project file (l₁ ++ l₂)) :
+    LocatedIn project file l₂ :=
+  h.ofIsInfix (List.suffix_append l₁ l₂).isInfix
+
+private theorem LocatedIn.consTail {project : Core.SourcePathSpan.Project} {file : FileId}
+    {a : Surface0.Token} {l : List Surface0.Token} (h : LocatedIn project file (a :: l)) :
+    LocatedIn project file l :=
+  h.ofIsInfix (List.suffix_cons a l).isInfix
 
 /-- The extent from a token to any later token binds in the same file. -/
 private theorem extent_inFile_of_first {project : Core.SourcePathSpan.Project} {file : FileId}
@@ -3100,8 +3101,7 @@ mutual
         Surface1.ExprDerives tokens e span → LocatedIn project file tokens →
         ∀ s ∈ e.spans, SpanInFile project file s
     | _, _, _, .expr (head := head) (tail := tail) hAtom hMore => fun h =>
-      surface1_more_inFile hMore (surface1_atom_inFile hAtom (h.infix (by infix_tac)))
-        (h.infix (by infix_tac))
+      surface1_more_inFile hMore (surface1_atom_inFile hAtom h.appLeft) h.appRight
 
   private theorem surface1_more_inFile {project : Core.SourcePathSpan.Project} {file : FileId} :
       ∀ {lhs : Surface1.Expr} {lhsSpan : Surface0.Span} {tokens : List Surface0.Token}
@@ -3112,8 +3112,8 @@ mutual
     | _, _, _, _, _, .nil _ _ => fun hlhs _ => hlhs
     | _, _, _, _, _, .more (head := head) (tail := tail) hAtom hMore => fun hlhs h => by
       have hop := h.1 _ List.mem_cons_self
-      have hrhs := surface1_atom_inFile hAtom (h.infix (by infix_tac))
-      refine surface1_more_inFile hMore ?_ (h.infix (by infix_tac))
+      have hrhs := surface1_atom_inFile hAtom h.consTail.appLeft
+      refine surface1_more_inFile hMore ?_ h.consTail.appRight
       intro s hs
       simp only [Surface1.Expr.spans, List.mem_append, List.mem_singleton] at hs
       rcases hs with (hs | hs) | rfl
@@ -3143,7 +3143,7 @@ mutual
       · exact h.1 _ List.mem_cons_self
       · exact h.1 _ (List.mem_cons_of_mem _ List.mem_cons_self)
     | _, _, _, .group (inner := inner) _ _ hInner, h =>
-      surface1_expr_inFile hInner (h.infix (by infix_tac))
+      surface1_expr_inFile hInner h.consTail.appLeft
 end
 
 private theorem surface1_typed_inFile {project : Core.SourcePathSpan.Project} {file : FileId}
@@ -3162,7 +3162,7 @@ private theorem surface1_body_inFile {project : Core.SourcePathSpan.Project} {fi
   | @ret expr tail rhs operand rest keyword semi hExpr _ ih =>
     intro st hm
     rcases List.mem_cons.mp hm with rfl | hm
-    · have hexpr := h.infix (sub := expr) (by infix_tac)
+    · have hexpr : LocatedIn project file expr := h.appLeft.appLeft.appRight
       intro s hs
       simp only [Surface1.Statement.spans, List.mem_append, List.mem_cons, List.mem_nil_iff,
         or_false] at hs
@@ -3171,12 +3171,12 @@ private theorem surface1_body_inFile {project : Core.SourcePathSpan.Project} {fi
       · exact tokensExtent_inFile hexpr hExpr.extent_exact
       · simp only [List.append_assoc, List.cons_append, List.nil_append] at h
         exact extent_inFile_of_first h (List.mem_append_right _ List.mem_cons_self)
-    · exact ih (h.infix (sub := tail) (by infix_tac)) st hm
+    · exact ih h.appRight st hm
   | @bind head expr tail name binder rhs rhsSpan rest keyword nameSpan eq semi hTail hExpr _ ih =>
     intro st hm
     rcases List.mem_cons.mp hm with rfl | hm
-    · have hexpr := h.infix (sub := expr) (by infix_tac)
-      have hhead := h.infix (sub := head) (by infix_tac)
+    · have hexpr : LocatedIn project file expr := h.appLeft.appLeft.appRight
+      have hhead : LocatedIn project file head := h.appLeft.appLeft.appLeft.appLeft.appRight
       simp only [List.append_assoc, List.cons_append, List.nil_append] at h
       intro s hs
       simp only [Surface1.Statement.spans, List.mem_append, List.mem_cons, List.mem_nil_iff,
@@ -3194,11 +3194,11 @@ private theorem surface1_body_inFile {project : Core.SourcePathSpan.Project} {fi
       · exact tokensExtent_inFile hexpr hExpr.extent_exact
       · exact extent_inFile_of_first h (List.mem_cons_of_mem _ (List.mem_append_right _
           (List.mem_cons_of_mem _ (List.mem_append_right _ List.mem_cons_self))))
-    · exact ih (h.infix (sub := tail) (by infix_tac)) st hm
+    · exact ih h.appRight st hm
   | @wildcard token expr tail ty rhs rhsSpan rest keyword mark colon eq semi hTy hExpr _ ih =>
     intro st hm
     rcases List.mem_cons.mp hm with rfl | hm
-    · have hexpr := h.infix (sub := expr) (by infix_tac)
+    · have hexpr : LocatedIn project file expr := h.appLeft.appLeft.appRight
       simp only [List.append_assoc, List.cons_append, List.nil_append] at h
       intro s hs
       simp only [Surface1.Statement.spans, List.mem_append, List.mem_cons, List.mem_nil_iff,
@@ -3211,7 +3211,7 @@ private theorem surface1_body_inFile {project : Core.SourcePathSpan.Project} {fi
       · exact tokensExtent_inFile hexpr hExpr.extent_exact
       · exact extent_inFile_of_first h (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
           (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_append_right _ List.mem_cons_self)))))
-    · exact ih (h.infix (sub := tail) (by infix_tac)) st hm
+    · exact ih h.appRight st hm
   | @call name tail rest site lp rp semi _ ih =>
     intro st hm
     rcases List.mem_cons.mp hm with rfl | hm
@@ -3222,7 +3222,7 @@ private theorem surface1_body_inFile {project : Core.SourcePathSpan.Project} {fi
       · exact h.1 _ List.mem_cons_self
       · exact extent_inFile_of_first h (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
           List.mem_cons_self))
-    · exact ih (h.infix (sub := tail) (by infix_tac)) st hm
+    · exact ih h.appRight st hm
 
 private theorem surface1_decls_inFile {project : Core.SourcePathSpan.Project} {file : FileId}
     {tokens : List Surface0.Token} {decls : List Surface1.Decl}
@@ -3240,7 +3240,7 @@ private theorem surface1_decls_inFile {project : Core.SourcePathSpan.Project} {f
       · exact h.1 _ (List.mem_cons_of_mem _ List.mem_cons_self)
       · exact extent_inFile_of_first h (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
           List.mem_cons_self))
-    · exact ih (h.infix (sub := tail) (by infix_tac)) d hm
+    · exact ih h.appRight d hm
 
 /-- Every location a Slice 1 derivation retains binds to an exact interval of `file`. -/
 theorem surface1_derives_spansIn {project : Core.SourcePathSpan.Project} {file : FileId}
@@ -3257,11 +3257,11 @@ theorem surface1_derives_spansIn {project : Core.SourcePathSpan.Project} {file :
       List.mem_nil_iff, or_false] at hs
     rcases hs with (hs | rfl | hs) | rfl
     · obtain ⟨d, hd, hs⟩ := hs
-      exact surface1_decls_inFile hDecls (h.infix (sub := declTokens) (by infix_tac)) d hd s hs
+      exact surface1_decls_inFile hDecls h.appLeft.appLeft.appLeft d hd s hs
     · simp only [List.append_assoc, List.cons_append, List.nil_append] at h
       exact h.1 _ (List.mem_append_right _ (List.mem_cons_of_mem _ List.mem_cons_self))
     · obtain ⟨st, hst, hs⟩ := hs
-      exact surface1_body_inFile hBody (h.infix (sub := body) (by infix_tac)) st hst s hs
+      exact surface1_body_inFile hBody h.appLeft.appRight st hst s hs
     · simp only [List.append_assoc, List.cons_append, List.nil_append] at h
       exact h.1 _ (List.mem_append_right _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
         (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _
