@@ -18,7 +18,16 @@
           f {
             pkgs = import nixpkgs { inherit system; };
           });
+      releaseSystems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
+      releases = nixpkgs.lib.genAttrs releaseSystems (system:
+        import ./nix/native-policy.nix { pkgs = import nixpkgs { inherit system; }; });
     in {
+      packages = nixpkgs.lib.mapAttrs (_: release: {
+        native-tool-policy = release.policy;
+      }) releases;
+      checks = nixpkgs.lib.mapAttrs (_: release: {
+        native-tool-policy = release.check;
+      }) releases;
       devShells = forAllSystems ({ pkgs }:
         let
           # LEAN IS THE OFFICIAL v4.35.0 RELEASE ARCHIVE, not nixpkgs' lean4 (R-0208). The checker identity a
