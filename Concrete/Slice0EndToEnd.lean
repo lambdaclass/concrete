@@ -205,6 +205,17 @@ theorem registered_refines {target : Backend.LCB.Target} {maxSlots maxStack maxW
       (profile := runProfile target maxSlots maxStack maxWork) uncheckedLCBSpine
       ⟨input, output, ran⟩ (ready ran))
 
+/-- **Registered LCB output to image.** On every route and native profile, every build whose
+pinned handoff consumes the exact output of a successful run of the production bundle
+(`Premises.RegistryLCBHandoffs`) and satisfies the named LCB-path premises at it
+(`Premises.RegistryLCBPremises`) yields an image that refines the output's LCB semantics:
+`Chain.lcb_outputImage` at the run. The premise catalog records it as the step after
+`registered_refines`. -/
+theorem registered_lcb_image (route : Route) (profile : ImageTheorem.Profile)
+    (run : Premises.NativeRun .lcb passes route profile) :
+    Premises.LCBOutputImage passes route profile run :=
+  Chain.lcb_outputImage run
+
 /-- **Registered LLVM run correspondence.** Under the exact printer premise, a successful run
 of either Slice 0 route on an LLVM profile is realized slot by slot by that route's LLVM spine,
 retaining each stage's run and accepted contract up to the exact LLVM output: the chain composer

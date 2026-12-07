@@ -8,7 +8,7 @@ import Concrete.Driver.Registry
 
 The fixed propositions the registered chains are bound to (`Concrete.Driver.Slice0Registration`):
 the public source-to-LCB statement, the driver and LLVM run statements, and the production
-bundle's ISS-0159 image obligation. The native continuation's statements, over one run of a
+bundle's LCB output-to-image step. The native continuation's statements, over one run of a
 registered bundle, are in `Concrete.Chain.Native`, below the chain composer that states them.
 They are stated independently of the proofs; the theorem-chain gate checks each registered root
 against its statement and each gap against its own contract.
@@ -124,11 +124,12 @@ abbrev Slice0DriverLLVMRealizes : Prop :=
     (Chain.routeSlots route).Realizes (registry (Driver.production
       (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))) input output
 
-/-- The ISS-0159 image obligation of the production bundle, on every route and native profile:
-the open step after `Slice0SourceToLCB` the premise catalog records. -/
-abbrev Slice0LCBImageGap : Prop :=
+/-- The LCB output-to-image step of the production bundle, on every route and native profile:
+the step after `Slice0SourceToLCB` the premise catalog records, conditional on the named
+LCB-path premises (proved by `Slice0EndToEnd.registered_lcb_image`). -/
+abbrev Slice0LCBImage : Prop :=
   ∀ (route : Route) (profile : ImageTheorem.Profile)
     (run : NativeRun .lcb Concrete.Slice0EndToEnd.passes route profile),
-    LCBImageGap Concrete.Slice0EndToEnd.passes route profile run
+    LCBOutputImage Concrete.Slice0EndToEnd.passes route profile run
 
 end Concrete.Premises

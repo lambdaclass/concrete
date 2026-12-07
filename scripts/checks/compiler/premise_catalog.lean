@@ -240,7 +240,7 @@ private def runOutput {route : Route} {profile : Concrete.ImageTheorem.Profile}
 
 -- The image step is stated over one run of the bundle: every build whose handoff consumes that
 -- run's exact output.
-private def imageGapContract : Prop :=
+private def imageStepContract : Prop :=
   ∀ (route : Route) (profile : Concrete.ImageTheorem.Profile)
     (run : Concrete.Premises.NativeRun .lcb checkerPasses route profile)
     {Env : Type} {platform : TargetReference Env profile.target}
@@ -252,7 +252,7 @@ private def imageGapContract : Prop :=
 
 -- Controls: the round-1 statement over an independently supplied image (no handoff), and a
 -- handoff that consumes a different output than the one the registry produced.
-private def unboundImageGap : Prop :=
+private def unboundImageStep : Prop :=
   ∀ (route : Route) (profile : Concrete.ImageTheorem.Profile)
     (run : Concrete.Premises.NativeRun .lcb checkerPasses route profile)
     {Env : Type} {platform : TargetReference Env profile.target}
@@ -261,7 +261,7 @@ private def unboundImageGap : Prop :=
     checkerLCBPremises n run.input.project (runOutput run) build →
     imageConclusion n run.input.project (runOutput run) build.image
 
-private def foreignHandoffImageGap : Prop :=
+private def foreignHandoffImageStep : Prop :=
   ∀ (route : Route) (profile : Concrete.ImageTheorem.Profile)
     (run : Concrete.Premises.NativeRun .lcb checkerPasses route profile)
     {Env : Type} {platform : TargetReference Env profile.target}
@@ -335,15 +335,20 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     for id in entry.openBeyond do
       unless all.any (·.id == id) do
         throwError "{entry.id}: {id} is not an active premise"
-    let some (.defnInfo gap) := env.find? entry.gapStatement
-      | throwError "{entry.id}: {entry.gapStatement} is not a definition"
-    if entry.gap.isEmpty then
-      throwError "{entry.id}: missing description of the remaining gap"
-    unless (← liftTermElabM <| matchesContract gap.value (mkConst ``imageGapContract)) do
-      throwError "{entry.id}: {entry.gapStatement} must be the registry image step with the exact output-to-image handoff"
-  for control in [``unboundImageGap, ``foreignHandoffImageGap] do
-    if (← liftTermElabM <| matchesContract (mkConst control) (mkConst ``imageGapContract)) then
-      throwError "image gap contract accepted control {control}"
+    let some (.defnInfo step) := env.find? entry.imageStatement
+      | throwError "{entry.id}: {entry.imageStatement} is not a definition"
+    if entry.image.isEmpty then
+      throwError "{entry.id}: missing description of the image step"
+    unless (← liftTermElabM <| matchesContract step.value (mkConst ``imageStepContract)) do
+      throwError "{entry.id}: {entry.imageStatement} must be the registry image step with the exact output-to-image handoff"
+    unless (← liftTermElabM <| stageDischargeMatches entry.imageStatement entry.imageTheorem) do
+      throwError "{entry.id}: {entry.imageTheorem} does not establish {entry.imageStatement}"
+  for control in [``unboundImageStep, ``foreignHandoffImageStep] do
+    if (← liftTermElabM <| matchesContract (mkConst control) (mkConst ``imageStepContract)) then
+      throwError "image step contract accepted control {control}"
+  if (← liftTermElabM <| stageDischargeMatches ``Concrete.Premises.Slice0LCBImage
+      ``Concrete.Slice0EndToEnd.registered_refines) then
+    throwError "image step control accepted the source-to-LCB theorem as its proof"
   for control in [``safetyOnlyToLCB, ``boundedToLCB] do
     let .thmInfo info ← getConstInfo control | throwError "expected control theorem"
     if (← liftTermElabM <| matchesContract info.type (mkConst ``sourceToLCBContract)) then

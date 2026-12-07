@@ -7,7 +7,8 @@ import Concrete.Theorem
 
 The statements of the native continuation after a registered chain's output, stated over one run
 of a registered Slice 0 bundle (`NativeRun`): the native builds of each backend, their pinned tool
-handoffs and named premises, and the registered gaps' fixed propositions. They sit below
+handoffs and named premises, the LCB output-to-image link (proved in `Concrete.Chain.NativeLinks`)
+and the registered gaps' fixed propositions. They sit below
 `Concrete.Slice0EndToEnd`, so that the chain composer (`Concrete.Chain.compose`) can state, in its
 own type, every gap of a backend at the run it composes; the root and claim statements stay in
 `Concrete.Premises.Statements`.
@@ -164,7 +165,8 @@ Adjacent links of one continuation are stated over the same run, so they share t
 values and bytes. The registered gaps' fixed propositions below are such statements; none is
 proved or assumed: a gap blocks composition at its link until a later step discharges it. The
 theorem-chain gate checks each gap's statement, instantiated at the chain's bundle and route,
-against its own contract. -/
+against its own contract. A link stated here that follows from the named premises is proved
+(`Concrete.Chain.NativeLinks`) and is not a gap. -/
 
 /-- A registered Slice 0 bundle: its pass bundle at every profile. -/
 abbrev Bundle : Type := (profile : Concrete.Interfaces.Profile) → Passes slice0 profile
@@ -199,17 +201,17 @@ abbrev NativeLinkStatement (backend : BackendKind) : Type :=
   (passes : Bundle) → (route : Route) → (profile : ImageTheorem.Profile) →
     NativeRun backend passes route profile → Prop
 
-/-- **ISS-0159, LCB image obligation** (a link from the registered output to the image), in the
-shape of `ImageTheorem.ImageCorrect`. Every build whose pinned handoff consumes the run's exact
-output (`RegistryLCBHandoffs`) and satisfies the named LCB-path premises at it
-(`RegistryLCBPremises`) yields an image that refines the output's LCB semantics in the input's
-project. Neither a theorem nor a catalog premise states it yet. A proof owes, from the registry
-run: (a) `output.additionalJobs = []`, since `EmitLCB.assemble` assembles only the body (Slice 0
-BIR has the single entry function, and `EmitsLCB` keys the additional jobs by the non-entry
-functions); (b) job validation of `output.body` from `EmitsLCB`. Its composition with the run
-conclusion (`Slice0EndToEnd.registered_refines`) into the source program's correspondence with
-the image is proved (`Chain.lcb_sourceImage`). -/
-def LCBImageGap : NativeLinkStatement .lcb := fun _ _ profile run =>
+/-- **LCB output to image** (a link from the registered output to the image), in the shape of
+`ImageTheorem.ImageCorrect`. Every build whose pinned handoff consumes the run's exact output
+(`RegistryLCBHandoffs`) and satisfies the named LCB-path premises at it (`RegistryLCBPremises`)
+yields an image that refines the output's LCB semantics in the input's project. It is proved
+(`Chain.lcb_outputImage`): the handoff's in-process assembly of the output's body validates its
+job, so the selected body premise applies, and the named premises compose to the image. No
+`output.additionalJobs = []` premise is needed: `LCBInput.Execution` runs only the body, and the
+body premise is stated over exactly that execution. Its composition with the run conclusion
+(`Slice0EndToEnd.registered_refines`) into the source program's correspondence with the image is
+`Chain.lcb_sourceImage`. -/
+def LCBOutputImage : NativeLinkStatement .lcb := fun _ _ profile run =>
   ∀ {Env : Type} {platform : TargetReference Env profile.target}
     (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver)
     (build : RegistryLCBBuild),

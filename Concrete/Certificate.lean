@@ -525,7 +525,7 @@ output `output`. For Slice 0 this is the checked route of the production bundle,
 * The image stack bound is not read by the run at all: it only indexes the carriers' types, so this
   check does not bind it, and a certificate recording any image stack bound passes with the same
   run (`registeredLLVMPreLinkChecks` holds at every native profile). It constrains the produced
-  image, so it belongs to the image step (`Premises.Slice0LCBImageGap`'s stack premise
+  image, so it belongs to the image step (`Premises.Slice0LCBImage`'s stack premise
   `P_image_stack` and the receipt's image binding, ISS-0157). -/
 def InstanceRunAt {key : Driver.InstanceKey} (inst : Driver.ExecutableInstance key)
     (p : Driver.ProfileFor key.backend) (input : Stages.Input)
@@ -2152,7 +2152,7 @@ program's frame is refused (the run refuses there) while any bound the frame fit
 same run (the one-slot certificate below); and the image stack bound is not read by the run, so
 these checks do not bind it and a certificate recording any image stack bound passes
 (`registeredLLVMPreLinkChecks` holds at every native profile). The stack budget is bound with its
-enforcement at the image step (`Premises.Slice0LCBImageGap`, ISS-0157). The witnesses are the LLVM
+enforcement at the image step (`Premises.Slice0LCBImage`, ISS-0157). The witnesses are the LLVM
 invocations of `return 20 + 22` at the production profile, at a slot bound of one and at a slot
 bound of zero (which the registered target phase refuses, `answerNoSlot`). Each control changes
 only the certificate's recorded profile. -/

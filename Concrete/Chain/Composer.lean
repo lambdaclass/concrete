@@ -16,8 +16,9 @@ invariant at its input, and it concludes the chain's claim about that run (`Clai
   of every build whose pinned handoff consumes the run's exact output under the backend's named
   premises. Every other link of the continuation is proved (`Concrete.Chain.NativeLinks`) and
   reported with its endpoints (`provedLinks`); a gap stands only where no proof exists, and the
-  composer's proof consumes each one: on LCB, ISS-0159's image obligation from the output to the
-  image; on LLVM, ISS-0156's source composition to the module pair.
+  composer's proof consumes each one. On LCB no gap remains: the output-to-image link follows from
+  the named premises (`lcb_outputImage`), so `Gaps .lcb` is `True`. On LLVM, ISS-0156's source
+  composition to the module pair.
 
 A registered root is `compose` applied to its registered spine, projected to the run conclusion,
 and nothing else (the theorem-chain gate checks the root's arm has exactly that shape). The
@@ -65,16 +66,15 @@ structure Gap (backend : BackendKind) where
   deriving DecidableEq
 
 /-- The registered gaps of each backend's continuation, in the order `Gaps` conjoins them. On
-LCB: ISS-0159's image obligation from the output to the image. On LLVM: ISS-0156's source
-composition to the module pair. -/
+LCB: none, every link is proved. On LLVM: ISS-0156's source composition to the module pair. -/
 def continuation : (backend : BackendKind) → List (Gap backend)
-  | .lcb => [⟨.output, .image, "ISS-0159", ``Premises.LCBImageGap⟩]
+  | .lcb => []
   | .llvm => [⟨.source, .modules, "ISS-0156", ``Premises.LLVMSourceToModules⟩]
 
 /-- Every registered gap of `backend` at one run, conjoined in `continuation`'s order. -/
 def Gaps : (backend : BackendKind) → (bundle : Bundle) → (route : Route) →
     (profile : ImageTheorem.Profile) → NativeRun backend bundle route profile → Prop
-  | .lcb, bundle, route, profile, run => Premises.LCBImageGap bundle route profile run
+  | .lcb, _, _, _, _ => True
   | .llvm, bundle, route, profile, run => Premises.LLVMSourceToModules bundle route profile run
 
 /-- A proved link of the continuation on `backend`: its endpoints, the links and named premises
@@ -86,14 +86,20 @@ structure ProvedLink (backend : BackendKind) where
   proofs : List Lean.Name
   deriving DecidableEq
 
-/-- The proved links of each backend's continuation, for reports. On LCB: the run conclusion
-and ISS-0159's image obligation compose into the source program's correspondence with the image.
-On LLVM: the module pair refines the ordered link inputs, the link inputs refine the image's
+/-- The proved links of each backend's continuation, for reports. On LCB: the output refines the
+ordered link inputs, the link inputs refine the image's process, the two compose into the
+output-to-image link, and the run conclusion with that link composes into the source program's
+correspondence with the image. On LLVM: the module pair refines the ordered link inputs, the link inputs refine the image's
 process, and ISS-0156's source composition with the module semantics composes into the source
 program's correspondence with the image. -/
 def provedLinks : (backend : BackendKind) → List (ProvedLink backend)
   | .lcb =>
-    [⟨.source, .image, ["run conclusion", "ISS-0159"], [``lcb_sourceImage]⟩]
+    [⟨.output, .linkInputs, ["P_lcb_native", "P_lcb_compatibility", "P_lcb_runtime_lowering",
+        "P_assembler", "P_link_inputs"], [``lcb_output_linkInputs]⟩,
+     ⟨.linkInputs, .image, ["P_linker", "P_image_decode", "P_loader", "P_rt", "P_trap_site"],
+       [``linkInputs_image_launch, ``linkInputs_image_run]⟩,
+     ⟨.output, .image, ["P_live"], [``lcb_outputImage]⟩,
+     ⟨.source, .image, ["run conclusion"], [``lcb_sourceImage]⟩]
   | .llvm =>
     [⟨.modules, .linkInputs, ["P_llvm_module_wf", "P_toolchain[llvm]", "P_link_inputs"],
        [``llvm_modules_linkInputs]⟩,
@@ -163,8 +169,8 @@ def Claim (backend : BackendKind) (bundle : Bundle) (route : Route)
 the bundle, in pipeline order, composes one successful run from a ready input into the chain's
 claim: the witness realizes the run slot by slot (`SlotChainProof.realize`), the realized
 handoffs compose into the run conclusion (`checked_refines`, `unchecked_refines` on LCB), and the
-image conclusion composes from the gaps at the run: on LCB, the run conclusion with ISS-0159's
-image obligation (`lcb_sourceImage`); on LLVM, ISS-0156's source composition with the module
+image conclusion composes from the gaps at the run: on LCB, which has none, the run conclusion
+with the proved output-to-image link (`lcb_outputImage`, `lcb_sourceImage`); on LLVM, ISS-0156's source composition with the module
 semantics, the module-to-link-input and link-input-to-image links under the named premises
 (`llvm_sourceImage`). -/
 theorem compose {backend : BackendKind} {bundle : Bundle} {route : Route}
@@ -180,11 +186,11 @@ theorem compose {backend : BackendKind} {bundle : Bundle} {route : Route}
       cases route with
       | checked => exact checked_refines realized
       | unchecked => exact unchecked_refines realized
-    refine ⟨root, fun gap => ?_⟩
+    refine ⟨root, fun _ => ?_⟩
     intro Env platform n tools resolve build handoffs premises
     obtain ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, refines⟩ :=
       root
-    obtain ⟨launch, maximal, progress⟩ := gap n tools resolve build handoffs premises
+    obtain ⟨launch, maximal, progress⟩ := lcb_outputImage run n tools resolve build handoffs premises
     exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded,
       lcb_sourceImage refines launch maximal progress⟩
   | llvm =>

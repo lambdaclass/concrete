@@ -51,9 +51,11 @@ pins the run conclusion, every gap and the image conclusion), its axioms and its
    every bundle, and their conjunction is the composer's `Gaps`. A gap stands only where no proof
    exists: every other link of the continuation is proved under the named premises, and the
    composer's proved-link inventory (`Concrete.Chain.provedLinks`) is exactly the gate's
-   (`provedOf`: typed endpoints and theorems), each theorem used by the composer's proof. No gap
-   states the image conclusion: the composer composes it from the gaps, so dropping a gap or
-   projecting the conclusion from one (Codex's shortcut composer) does not elaborate.
+   (`provedOf`: typed endpoints and theorems), each theorem used by the composer's proof. On LCB
+   the inventory admits no gap: the output-to-image link follows from the named premises
+   (`Concrete.Chain.lcb_outputImage`), so the composer's LCB image conclusion is proved outright.
+   No gap states the image conclusion: the composer composes it from the gaps, so dropping a gap
+   or projecting the conclusion from one (Codex's shortcut composer) does not elaborate.
 6. Roots and drivers: each root statement, at the key's route, is by body the gate's root
    contract: every run of the chain's bundle at the route on a profile of the key's backend with
    four independent variables, under exactly the route's named premises (the gate's contracts),
@@ -187,27 +189,6 @@ def lcbPremises {Env : Type} {profile : Concrete.ImageTheorem.Profile}
     build.linkInputs ∧
   ImagePremises n build.linkInputs build.image
 
-def lcbLaunchSafe {Env : Type} {profile : Concrete.ImageTheorem.Profile}
-    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
-    (project : ConcreteSpec.Core.SourcePathSpan.Project)
-    (output : LCBInput (checkerProfile .lcb profile)) (image : ByteArray) : Prop :=
-  ∀ env, LaunchReady n image env →
-    Concrete.Contracts.PrefixSafety (LCBInput.Execution Empty project) n.process output (image, env)
-
-def lcbRunRefines {Env : Type} {profile : Concrete.ImageTheorem.Profile}
-    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
-    (project : ConcreteSpec.Core.SourcePathSpan.Project)
-    (output : LCBInput (checkerProfile .lcb profile)) (image : ByteArray) : Prop :=
-  ∀ env, RunReady n image env →
-    Concrete.Contracts.MaximalRefinement (LCBInput.Execution Empty project) n.process output (image, env)
-
-def lcbProgress {Env : Type} {profile : Concrete.ImageTheorem.Profile}
-    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
-    (project : ConcreteSpec.Core.SourcePathSpan.Project)
-    (output : LCBInput (checkerProfile .lcb profile)) (image : ByteArray) : Prop :=
-  (∃ o, (LCBInput.Execution Empty project).observes output o) →
-    ∀ env, RunReady n image env → ∃ o, n.process.observes (image, env) o
-
 def sourceRefines (project : ConcreteSpec.Core.SourcePathSpan.Project)
     (program : ConcreteSpec.Surface0.Program) {profile : Concrete.Interfaces.Profile}
     (output : LCBInput profile) : Prop :=
@@ -292,18 +273,6 @@ def sourceToLCB {profile : Concrete.Interfaces.Profile} (passes : Passes slice0 
     cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
     Concrete.Elab.surfaceProgram tree = some program ∧
     sourceRefines input.project program output
-
-/-- ISS-0159, LCB image obligation (output → image). -/
-def lcbImage (_passes : CheckerBundle) (_route : Route) (profile : Concrete.ImageTheorem.Profile)
-    (run : CheckerRun .lcb _passes _route profile) : Prop :=
-  ∀ {Env : Type} {platform : TargetReference Env profile.target}
-    (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver)
-    (build : Concrete.Premises.RegistryLCBBuild),
-    lcbHandoff profile tools resolve (lcbOut run) build →
-    lcbPremises n run.input.project (lcbOut run) build →
-    lcbLaunchSafe n run.input.project (lcbOut run) build.image ∧
-    lcbRunRefines n run.input.project (lcbOut run) build.image ∧
-    lcbProgress n run.input.project (lcbOut run) build.image
 
 /-- ISS-0156, LLVM source composition (source → modules). -/
 def llvmSourceModules (passes : CheckerBundle) (_route : Route)
@@ -416,19 +385,26 @@ structure AllowedGap (backend : BackendKind) where
   target : NativePoint backend
   contract : Name
 
-/-- The gap inventory of each backend, in the order the composer conjoins its gaps. -/
+/-- The gap inventory of each backend, in the order the composer conjoins its gaps. LCB has
+none: its output-to-image link is proved under the named premises. -/
 def gapsOf : (backend : BackendKind) → List (AllowedGap backend)
-  | .lcb => [⟨"ISS-0159", .output, .image, ``TheoremChainContracts.lcbImage⟩]
+  | .lcb => []
   | .llvm => [⟨"ISS-0156", .source, .modules, ``TheoremChainContracts.llvmSourceModules⟩]
 
 /-- The proved links of each backend's continuation the gate's inventory admits: their typed
 endpoints and theorems. Every other link between the run's artifacts follows from the gaps above
-and the named premises, so it is proved, not a gap: on LCB the run conclusion with ISS-0159's
-image obligation gives the source-to-image correspondence; on LLVM the module pair refines the
+and the named premises, so it is proved, not a gap: on LCB the output refines the link inputs
+(the handoff's assembly validates the body job, so the selected body premise applies), the link
+inputs refine the image's process, the two give the output-to-image link, and the run conclusion
+with it gives the source-to-image correspondence; on LLVM the module pair refines the
 link inputs, the link inputs refine the image's process, and ISS-0156 with the module semantics
 gives the source-to-image correspondence. -/
 def provedOf : (backend : BackendKind) → List (NativePoint backend × NativePoint backend × List Name)
-  | .lcb => [(.source, .image, [``Concrete.Chain.lcb_sourceImage])]
+  | .lcb =>
+    [(.output, .linkInputs, [``Concrete.Chain.lcb_output_linkInputs]),
+     (.linkInputs, .image, [``Concrete.Chain.linkInputs_image_launch, ``Concrete.Chain.linkInputs_image_run]),
+     (.output, .image, [``Concrete.Chain.lcb_outputImage]),
+     (.source, .image, [``Concrete.Chain.lcb_sourceImage])]
   | .llvm =>
     [(.modules, .linkInputs, [``Concrete.Chain.llvm_modules_linkInputs]),
      (.linkInputs, .image, [``Concrete.Chain.linkInputs_image_launch, ``Concrete.Chain.linkInputs_image_run]),
@@ -1593,8 +1569,8 @@ theorem brokenSelect_ok_iff (key : Concrete.Driver.InstanceKey) :
 /-- The CLI's selection domain, axiomatized instead of proved (Codex's and agy's probe). -/
 axiom fakeSelect_ok_iff : TheoremChain.SelectionDomainOf select registeredKeys
 
-/-- The LCB image obligation replaced by `True`. -/
-def trueLCBImageGap : Concrete.Premises.NativeLinkStatement .lcb := fun _ _ _ _ => True
+/-- ISS-0156 replaced by `True`. -/
+def trueSourceGap : Concrete.Premises.NativeLinkStatement .llvm := fun _ _ _ _ => True
 
 /-- ISS-0156 widened: the source program's safety dropped. -/
 def widenedSourceGap : Concrete.Premises.NativeLinkStatement .llvm := fun passes _ profile run =>
@@ -1617,27 +1593,11 @@ def widenedSourceGap : Concrete.Premises.NativeLinkStatement .llvm := fun passes
           Concrete.Contracts.SameInfiniteTrace (fun i => src.trace a (run i)) trace
       | .wrong => False
 
-/-- The LCB image obligation with a handoff that consumes another output than the run's. -/
-def foreignHandoffGap : Concrete.Premises.NativeLinkStatement .lcb := fun _ _ profile run =>
-  ∀ {Env : Type} {platform : Concrete.ImageTheorem.TargetReference Env profile.target}
-    (n : Concrete.ImageTheorem.NativeModels Env profile platform)
-    (tools : Concrete.ImageTheorem.NativeTools) (resolve : Concrete.ImageTheorem.ToolResolver)
-    (build : Concrete.Premises.RegistryLCBBuild)
-    (other : LCBInput (Concrete.Premises.RegistryLCBProfile profile)),
-    Concrete.Premises.RegistryLCBHandoffs profile tools resolve other build →
-    Concrete.Premises.RegistryLCBPremises n run.input.project run.lcb build →
-    let source := LCBInput.Execution Empty run.input.project
-    (∀ env, Concrete.ImageTheorem.LaunchReady n build.image env →
-      Concrete.Contracts.PrefixSafety source n.process run.lcb (build.image, env)) ∧
-    (∀ env, Concrete.ImageTheorem.RunReady n build.image env →
-      Concrete.Contracts.MaximalRefinement source n.process run.lcb (build.image, env)) ∧
-    ((∃ o, source.observes run.lcb o) →
-      ∀ env, Concrete.ImageTheorem.RunReady n build.image env → ∃ o, n.process.observes (build.image, env) o)
-
-/-- A gap statement that ignores its bundle and run and states the production bundle's image
-obligation: the gap of one bundle reused for every other. -/
-def productionBoundGap : Concrete.Premises.NativeLinkStatement .lcb := fun _ _ _ _ =>
-  Concrete.Premises.Slice0LCBImageGap
+/-- A gap statement that ignores its bundle and run and states ISS-0156 at every run of the
+production bundle: the gap of one bundle reused for every other. -/
+def productionBoundGap : Concrete.Premises.NativeLinkStatement .llvm := fun _ _ profile _ =>
+  ∀ route (run : Concrete.Premises.NativeRun .llvm Concrete.Slice0EndToEnd.passes route profile),
+    Concrete.Premises.LLVMSourceToModules Concrete.Slice0EndToEnd.passes route profile run
 
 /-- A field-for-field copy of `Concrete.Premises.NativeRun`: the baseline of the loose run. -/
 structure ExactCopyRun (backend : BackendKind) (passes : Concrete.Premises.Bundle) (route : Route)
@@ -1741,10 +1701,10 @@ theorem weakCompose {backend : BackendKind} {bundle : Concrete.Premises.Bundle} 
       run.input run.output ∧ True :=
   ⟨(Concrete.Chain.compose spine run ready).1, trivial⟩
 
-/-- The composer's gaps with the LCB conjunction replaced by `True`. -/
+/-- The composer's gaps with the LLVM conjunction replaced by `True`. -/
 def TrueGaps : (backend : BackendKind) → (bundle : Concrete.Premises.Bundle) → (route : Route) →
     (profile : Concrete.ImageTheorem.Profile) → Concrete.Premises.NativeRun backend bundle route profile → Prop
-  | .lcb, _, _, _, _ => True
+  | .llvm, _, _, _, _ => True
   | backend, bundle, route, profile, run => Concrete.Chain.Gaps backend bundle route profile run
 
 /-- A field-for-field copy of `Concrete.Premises.RegistryLCBBuild`: the baseline of the build
@@ -2088,31 +2048,31 @@ open TheoremChain in
     links.map fun l => if l.statement == statement then { l with statement := replacement } else l
   let gaps := ``Concrete.Chain.Gaps
   expectFailure "an emptied continuation (Codex's gaps := [])"
-    "lcb continuation: missing gap ISS-0159 (output -> image)" (← checkContinuation .lcb [] gaps)
+    "llvm continuation: missing gap ISS-0156 (source -> modules)" (← checkContinuation .llvm [] gaps)
   expectFailure "a gap statement replaced by True (Codex's True gap with a True contract)"
-    "lcb continuation: widened gap ISS-0159: TheoremChainControls.trueLCBImageGap is not its pinned contract"
-    (← checkContinuation .lcb (restate lcb ``Concrete.Premises.LCBImageGap ``TheoremChainControls.trueLCBImageGap) gaps)
-  expectFailure "the composer's LCB gaps replaced by True"
-    "lcb continuation: TheoremChainControls.TrueGaps is not the conjunction of its gaps"
-    (← checkContinuation .lcb lcb ``TheoremChainControls.TrueGaps)
+    "llvm continuation: widened gap ISS-0156: TheoremChainControls.trueSourceGap is not its pinned contract"
+    (← checkContinuation .llvm (restate llvm ``Concrete.Premises.LLVMSourceToModules ``TheoremChainControls.trueSourceGap) gaps)
+  expectFailure "the composer's LLVM gaps replaced by True"
+    "llvm continuation: TheoremChainControls.TrueGaps is not the conjunction of its gaps"
+    (← checkContinuation .llvm llvm ``TheoremChainControls.TrueGaps)
   expectFailure "an unregistered gap"
-    "lcb continuation: unregistered gap ISS-XXXX"
-    (← checkContinuation .lcb (lcb ++ [⟨.output, .image, "ISS-XXXX", ``Concrete.Premises.LCBImageGap⟩]) gaps)
+    "llvm continuation: unregistered gap ISS-XXXX"
+    (← checkContinuation .llvm (llvm ++ [⟨.source, .modules, "ISS-XXXX", ``Concrete.Premises.LLVMSourceToModules⟩]) gaps)
+  expectFailure "a gap on LCB, whose continuation admits none (ISS-0159's former LCB image gap)"
+    "lcb continuation: unregistered gap ISS-0159"
+    (← checkContinuation .lcb (lcb ++ [⟨.output, .image, "ISS-0159", ``Concrete.Premises.LCBOutputImage⟩]) gaps)
   expectFailure "another backend's gap"
     "lcb continuation: unregistered gap ISS-0156"
     (← checkContinuation .lcb (lcb ++ [⟨.source, .image, "ISS-0156", ``Concrete.Premises.LLVMSourceToModules⟩]) gaps)
   expectFailure "a gap statement that is no proposition about the run"
-    "lcb continuation: gap ISS-0159: Concrete.Premises.Slice0LCBImageGap is not a proposition about a run of a bundle"
-    (← checkContinuation .lcb (restate lcb ``Concrete.Premises.LCBImageGap ``Concrete.Premises.Slice0LCBImageGap) gaps)
+    "llvm continuation: gap ISS-0156: Concrete.Premises.Slice0LCBImage is not a proposition about a run of a bundle"
+    (← checkContinuation .llvm (restate llvm ``Concrete.Premises.LLVMSourceToModules ``Concrete.Premises.Slice0LCBImage) gaps)
   expectFailure "a widened gap body (the source composition without the program's safety)"
     "llvm continuation: widened gap ISS-0156: TheoremChainControls.widenedSourceGap is not its pinned contract"
     (← checkContinuation .llvm (restate llvm ``Concrete.Premises.LLVMSourceToModules ``TheoremChainControls.widenedSourceGap) gaps)
-  expectFailure "a gap whose handoff consumes another output than the run's"
-    "lcb continuation: widened gap ISS-0159: TheoremChainControls.foreignHandoffGap is not its pinned contract"
-    (← checkContinuation .lcb (restate lcb ``Concrete.Premises.LCBImageGap ``TheoremChainControls.foreignHandoffGap) gaps)
   expectFailure "a gap bound to the production bundle instead of its run's"
-    "lcb continuation: widened gap ISS-0159: TheoremChainControls.productionBoundGap is not its pinned contract"
-    (← checkContinuation .lcb (restate lcb ``Concrete.Premises.LCBImageGap ``TheoremChainControls.productionBoundGap) gaps)
+    "llvm continuation: widened gap ISS-0156: TheoremChainControls.productionBoundGap is not its pinned contract"
+    (← checkContinuation .llvm (restate llvm ``Concrete.Premises.LLVMSourceToModules ``TheoremChainControls.productionBoundGap) gaps)
   expectFailure "a gap at other endpoints"
     "llvm continuation: gap ISS-0156 at other endpoints (output -> modules)"
     (← checkContinuation .llvm (llvm.map fun l => if l.issue == "ISS-0156" then { l with source := .output } else l) gaps)
@@ -2133,8 +2093,13 @@ open TheoremChain in
     "llvm continuation: its proved links are not the gate's inventory"
     (← checkProvedLinks .llvm ((provedLinks .llvm).map fun l =>
       if l.target == .linkInputs then { l with source := .output } else l) ``Concrete.Chain.compose)
+  if let .error e ← checkProvedLinks .lcb (provedLinks .lcb) ``Concrete.Chain.compose then
+    throwError "theorem chain baseline: the LCB proved links fail: {e}"
+  expectFailure "a dropped proved link (the LCB output to the link inputs)"
+    "lcb continuation: its proved links are not the gate's inventory"
+    (← checkProvedLinks .lcb ((provedLinks .lcb).filter (·.target != .linkInputs)) ``Concrete.Chain.compose)
   expectFailure "proved links the composition does not use (a composer that is only the checked run conclusion)"
-    "lcb continuation: Concrete.Chain.checked_refines does not use Concrete.Chain.lcb_sourceImage (source -> image)"
+    "lcb continuation: Concrete.Chain.checked_refines does not use Concrete.Chain.lcb_output_linkInputs (output -> link inputs)"
     (← checkProvedLinks .lcb (provedLinks .lcb) ``Concrete.Chain.checked_refines)
   -- The shared native boundary is pinned against the gate's own restatement
   -- (`ConcreteChecks.NativeBoundary`): field-for-field copies of `ImagePremises` and
@@ -2340,10 +2305,14 @@ elaborates, and must fail with its own diagnostic. -/
       unless diagnostics.all fun d => (message.splitOn d).length > 1 do
         throwError "theorem chain control {what}: expected {diagnostics}, got {message}"
     IO.println s!"ok   control: the chain's claim rejects {what}"
-  -- Each gap is a dependency of the image conclusion: the composer's own image proof, with the
-  -- gap it consumes replaced by `True` and nothing else changed, does not elaborate. On LLVM,
-  -- dropping ISS-0156 removes the source program, its safety and its behavior match; on LCB,
-  -- dropping ISS-0159's image obligation removes the output-to-image refinement.
+  -- Each remaining obligation is a dependency of the image conclusion: the composer's own image
+  -- proof, with the obligation it consumes replaced and nothing else changed, does not
+  -- elaborate. On LLVM, dropping ISS-0156 removes the source program, its safety and its behavior
+  -- match. LCB has no gap: its remaining obligations are the run conclusion, without which the
+  -- image is related to no source program (no lexed stream, parsed tree or program is
+  -- available), and the named premises at the output, of which
+  -- dropping the selected body premise (`P_lcb_native` or `P_lcb_compatibility`) removes the
+  -- output's refinement by the body assembly.
   let llvmImageProof := fun (gapTy : TSyntax `term) => `(term|
     (show ∀ {bundle : Concrete.Premises.Bundle} {route : Route} {profile : Concrete.ImageTheorem.Profile}
         (run : Concrete.Premises.NativeRun .llvm bundle route profile),
@@ -2353,28 +2322,51 @@ elaborates, and must fail with its own diagnostic. -/
           behaviors⟩ := gap print
         exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded,
           Concrete.Chain.llvm_sourceImage safe behaviors premises⟩))
-  let lcbImageProof := fun (gapTy : TSyntax `term) => `(term|
+  let lcbImageProof := fun (rootTy premisesTy : TSyntax `term) => `(term|
     (show ∀ {bundle : Concrete.Premises.Bundle} {route : Route} {profile : Concrete.ImageTheorem.Profile}
         (run : Concrete.Premises.NativeRun .lcb bundle route profile),
-        Concrete.Chain.SourceToLCB (bundle (Concrete.Premises.nativeProfile .lcb profile)) run.input run.output →
-        $gapTy → Concrete.Chain.ImagePost .lcb bundle profile run.input run.output from
-      fun run root gap Env platform n tools resolve build handoffs premises => by
+        $rootTy →
+        ∀ {Env : Type} {platform : Concrete.ImageTheorem.TargetReference Env profile.target}
+          (n : Concrete.ImageTheorem.NativeModels Env profile platform)
+          (tools : Concrete.ImageTheorem.NativeTools) (resolve : Concrete.ImageTheorem.ToolResolver)
+          (build : Concrete.Premises.RegistryLCBBuild),
+          Concrete.Premises.RegistryLCBHandoffs profile tools resolve run.lcb build → $premisesTy →
+          Concrete.Chain.SourceImage n (bundle (Concrete.Premises.nativeProfile .lcb profile)) run.input
+            build.image from
+      fun run root Env platform n tools resolve build handoffs premises => by
         obtain ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, refines⟩ := root
-        obtain ⟨launch, maximal, progress⟩ := gap n tools resolve build handoffs premises
+        obtain ⟨launch, maximal, progress⟩ :=
+          Concrete.Chain.lcb_outputImage run n tools resolve build handoffs premises
         exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded,
           Concrete.Chain.lcb_sourceImage refines launch maximal progress⟩))
-  for (what, proof, baseline, dropped) in [
-      ("ISS-0156 (LLVM source to modules)", llvmImageProof,
-        (← `(term| Concrete.Chain.Gaps .llvm bundle route profile run)), (← `(term| True))),
-      ("ISS-0159 (LCB output to image)", lcbImageProof,
-        (← `(term| Concrete.Chain.Gaps .lcb bundle route profile run)), (← `(term| True)))] do
-    if let some message ← elabWitness (proof baseline) then
+  let lcbRoot ← `(term|
+    Concrete.Chain.SourceToLCB (bundle (Concrete.Premises.nativeProfile .lcb profile)) run.input run.output)
+  let lcbPremises ← `(term| Concrete.Premises.RegistryLCBPremises n run.input.project run.lcb build)
+  -- The named LCB premises without the selected body premise: the runtime lowering, assembler and
+  -- link-input refinements and the image premises, exactly as `RegistryLCBPremises` states them.
+  let lcbWithoutBody ← `(term|
+    Concrete.Contracts.Refines n.lcbBodyAssembly n.lcbAssembly
+      (build.bodyAssembly, run.lcb.runtimeInput) (build.bodyAssembly, build.runtimeAssembly) ∧
+    Concrete.Contracts.Refines n.lcbAssembly n.objectOperands
+      (build.bodyAssembly, build.runtimeAssembly) [build.bodyObject, build.runtimeObject] ∧
+    Concrete.Contracts.Refines n.objectOperands n.objects [build.bodyObject, build.runtimeObject]
+      build.linkInputs ∧
+    Concrete.ImageTheorem.ImagePremises n build.linkInputs build.image)
+  for (what, baseline, dropped, diagnostics) in [
+      ("ISS-0156 (LLVM source to modules)",
+        llvmImageProof (← `(term| Concrete.Chain.Gaps .llvm bundle route profile run)),
+        llvmImageProof (← `(term| True)), ["True"]),
+      ("the LCB run conclusion (source to output)", lcbImageProof lcbRoot lcbPremises,
+        lcbImageProof (← `(term| True)) lcbPremises, ["Unknown identifier", "stream"]),
+      ("the LCB body premise (P_lcb_native or P_lcb_compatibility)", lcbImageProof lcbRoot lcbPremises,
+        lcbImageProof lcbRoot lcbWithoutBody, ["RegistryLCBPremises"])] do
+    if let some message ← elabWitness baseline then
       throwError "theorem chain baseline: the image proof from {what} does not elaborate: {message}"
-    match ← elabWitness (proof dropped) with
+    match ← elabWitness dropped with
     | none => throwError "theorem chain accepted the image conclusion with {what} dropped"
     | some message =>
-      unless (message.splitOn "True").length > 1 do
-        throwError "theorem chain control {what} dropped: expected the proof to fail at the dropped gap, got {message}"
+      unless diagnostics.all fun d => (message.splitOn d).length > 1 do
+        throwError "theorem chain control {what} dropped: expected {diagnostics}, got {message}"
     IO.println s!"ok   control: the image conclusion does not follow with {what} dropped"
   -- A registration supplies only its selector, keys and proofs: the baseline registration
   -- elaborates, and a composition, a continuation, a gap inventory, a premise-link inventory or

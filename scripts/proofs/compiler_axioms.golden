@@ -1646,6 +1646,7 @@ Concrete.Chain.SlotSeq.cons.sizeOf_spec
 Concrete.Chain.SlotSeq.corresponds_iff	Quot.sound propext
 Concrete.Chain.SlotSeq.nil.sizeOf_spec	
 Concrete.Chain.assemble_routeSlots	Classical.choice Quot.sound propext
+Concrete.Chain.assemble_validates	Classical.choice Quot.sound propext
 Concrete.Chain.checked_refines	Classical.choice Quot.sound propext
 Concrete.Chain.compose	Classical.choice Quot.sound propext
 Concrete.Chain.eligibility_sound	Classical.choice Quot.sound propext
@@ -1694,6 +1695,9 @@ Concrete.Chain.instDecidableEqSlotKind.decEq._proof_3
 Concrete.Chain.instDecidableEqSlotKind.decEq._proof_4	
 Concrete.Chain.instDecidableEqSlotKind.decEq._proof_5	
 Concrete.Chain.instDecidableEqSlotKind.decEq._proof_6	
+Concrete.Chain.lcb_not_diverges_of_observes	Quot.sound propext
+Concrete.Chain.lcb_outputImage	Classical.choice Quot.sound propext
+Concrete.Chain.lcb_output_linkInputs	Classical.choice Quot.sound propext
 Concrete.Chain.lcb_sourceImage	Classical.choice Quot.sound propext
 Concrete.Chain.linkInputs_decoded_run	
 Concrete.Chain.linkInputs_image_launch	propext
@@ -1703,6 +1707,7 @@ Concrete.Chain.llvm_modules_linkInputs	Classical.choice Quot.sound propext
 Concrete.Chain.llvm_sourceImage	Classical.choice Quot.sound propext
 Concrete.Chain.lowering_refines	Classical.choice Quot.sound propext
 Concrete.Chain.maximalRefinement_trans	
+Concrete.Chain.not_diverges_of_observes	
 Concrete.Chain.observes_of_safe_of_not_diverges	Classical.choice Quot.sound propext
 Concrete.Chain.passesCertified_iff_mem	Quot.sound propext
 Concrete.Chain.prefixSafety_trans	propext
@@ -2170,6 +2175,9 @@ Concrete.ImageTheorem.instDecidableEqToolInvocation.decEq._proof_4
 Concrete.ImageTheorem.instDecidableEqToolInvocation.decEq._proof_5	
 Concrete.ImageTheorem.instDecidableEqToolRole._proof_1	
 Concrete.ImageTheorem.instDecidableEqToolRole._proof_2	
+Concrete.ImageTheorem.lcbPath.eq_1	
+Concrete.ImageTheorem.lcbPath.eq_2	
+Concrete.ImageTheorem.lcbPath.eq_3	
 Concrete.ImageTheorem.sourceTrap_coreObservation	Classical.choice Quot.sound propext	+2 simp auxiliaries
 Concrete.IntegratedCore.Agreement.Observable._sparseCasesOn_1.else_eq	propext
 Concrete.IntegratedCore.Agreement.Observable.eq_1	Quot.sound propext
@@ -6051,6 +6059,7 @@ Concrete.Slice0EndToEnd.passes.eq_1	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.passes_certified	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.ready	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.readyOf	Classical.choice Quot.sound propext
+Concrete.Slice0EndToEnd.registered_lcb_image	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.registered_realizes_llvm	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.registered_refines	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.uncheckedLCBSpine	Classical.choice Quot.sound propext
@@ -7662,6 +7671,9 @@ _private.Concrete.Chain.Compose.0.Concrete.Backend.lcbTerminalFor.match_1.eq_2	p
 _private.Concrete.Chain.Compose.0.Concrete.Chain.stage_corresponds	
 _private.Concrete.Chain.Descriptor.0.Concrete.Chain.SlotSeq.slots.match_1.eq_1	
 _private.Concrete.Chain.Descriptor.0.Concrete.Chain.SlotSeq.slots.match_1.eq_2	
+_private.Concrete.Chain.NativeLinks.0.Concrete.Backend.EmitLCB.assembleFunction.match_3.eq_1	
+_private.Concrete.Chain.NativeLinks.0.Concrete.Backend.EmitLCB.assembleFunction.match_3.eq_2	
+_private.Concrete.Chain.NativeLinks.0.Concrete.Backend.EmitLCB.assembleFunction.match_3.eq_3	
 _private.Concrete.Chain.Witness.0.Concrete.Chain.SlotSeq.Realizes.match_1.eq_1	Quot.sound propext
 _private.Concrete.Chain.Witness.0.Concrete.Chain.SlotSeq.Realizes.match_1.eq_2	Quot.sound propext
 _private.Concrete.Chain.Witness.0.Concrete.Chain.exit_append	
@@ -12290,6 +12302,9 @@ _private.Concrete.Theorem.0.Concrete.ImageTheorem.additionBinders.match_1.eq_2
 _private.Concrete.Theorem.0.Concrete.ImageTheorem.coreEvaluationWith._sparseCasesOn_1.else_eq	propext
 _private.Concrete.Theorem.0.Concrete.ImageTheorem.coreEvaluationWith.match_1.eq_1	propext
 _private.Concrete.Theorem.0.Concrete.ImageTheorem.coreEvaluationWith.match_1.eq_2	propext
+_private.Concrete.Theorem.0.Concrete.ImageTheorem.lcbPath.match_1.eq_1	
+_private.Concrete.Theorem.0.Concrete.ImageTheorem.lcbPath.match_1.eq_2	
+_private.Concrete.Theorem.0.Concrete.ImageTheorem.lcbPath.match_1.eq_3	
 _private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.bind.match_1.eq_1	
 _private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.bind.match_1.eq_2	
 _private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.bind.match_1.eq_3	

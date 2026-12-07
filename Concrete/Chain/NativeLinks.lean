@@ -119,6 +119,42 @@ theorem source_not_diverges (a : ConcreteSpec.Core.SourcePathSpan.Project × Con
         fun i => steps (i + 1)
   exact follow (ConcreteSpec.Slice0Source.run_reachable a.2) _ rfl run initial steps
 
+/-- A semantics with one initial state and a deterministic step: a program that observes
+something never diverges, since its divergent execution would pass through the observing state,
+which has no successor. -/
+theorem not_diverges_of_observes {A E : Type} (s : Semantics A E) (a : A)
+    (initial : ∀ p q, s.initial a p → s.initial a q → p = q)
+    (deterministic : ∀ q r r', s.step a q r → s.step a q r' → r = r')
+    {o : Contracts.Observation} (observes : s.observes a o) (run : Nat → s.State) : ¬ s.diverges a run := by
+  rintro ⟨start, steps⟩
+  obtain ⟨q, ⟨first, firstInitial, path⟩, result⟩ := observes
+  have follow : ∀ {x y : s.State}, Steps (s.step a) x y → s.result a y o →
+      ∀ i, run i = x → False := by
+    intro x y path
+    induction path with
+    | nil x =>
+      intro result i here
+      exact s.terminal a x o result (run (i + 1)) (here ▸ steps i)
+    | cons step _ ih =>
+      intro result i here
+      exact ih result (i + 1) (deterministic _ _ _ (here ▸ steps i) step)
+  exact follow path result 0 (initial _ _ start firstInitial)
+
+/-- An LCB output's execution that observes something never diverges: its initial state is the
+body's, and its step is the LCB source step, which is deterministic
+(`LeanCompilerBackend.Verified.Source.step_deterministic`). -/
+theorem lcb_not_diverges_of_observes {profile : Interfaces.Profile}
+    (project : ConcreteSpec.Core.SourcePathSpan.Project) (output : LCBInput profile)
+    {o : Contracts.Observation} (observes : (LCBInput.Execution Empty project).observes output o)
+    (run : Nat → (LCBInput.Execution Empty project).State) :
+    ¬ (LCBInput.Execution Empty project).diverges output run := by
+  refine not_diverges_of_observes (LCBInput.Execution Empty project) output ?_ ?_ observes run
+  · intro p q hp hq
+    exact hp.trans hq.symm
+  rintro q r r' ⟨s, t, rfl, rfl, st⟩ ⟨s', t', same, rfl, st'⟩
+  cases same
+  rw [LeanCompilerBackend.Verified.Source.step_deterministic _ _ _ _ st st']
+
 /-! ## The image premises -/
 
 section Image
@@ -260,10 +296,68 @@ theorem llvm_sourceImage {Env : Type} {profile : ImageTheorem.Profile}
     obtain ⟨source, sourceDiverges⟩ := moduleDiverges m mDiverges rfl
     exact source_not_diverges _ source sourceDiverges
 
+/-- The handoff's in-process assembly of an LCB output's body validates the body's job: on the
+verified path `compileFunction` starts by validating it, and on the compatibility paths the
+assembler validates it first. -/
+theorem assemble_validates {profile : Interfaces.Profile} {output : LCBInput profile}
+    {assembly : String} (assembled : Backend.EmitLCB.assemble output = .ok assembly) :
+    LeanCompilerBackend.Verified.validateJob (Backend.LCB.job output.body) = .ok () := by
+  cases valid : LeanCompilerBackend.Verified.validateJobWithWork (Backend.LCB.job output.body) with
+  | ok work => simp [LeanCompilerBackend.Verified.validateJob, valid, Except.map]
+  | error e =>
+    exfalso
+    unfold Backend.EmitLCB.assemble Backend.EmitLCB.assembleFunction at assembled
+    split at assembled <;>
+      simp_all [LeanCompilerBackend.Verified.compileFunction,
+        LeanCompilerBackend.Verified.compileFunctionWithWork, LeanCompilerBackend.Verified.validateJob,
+        bind, Except.bind, Except.map, Except.mapError]
+
+/-- **LCB output to link inputs**: the selected body premise (`P_lcb_native` or
+`P_lcb_compatibility`, applicable because the handoff's assembly of the output validates its body
+job, `assemble_validates`), `P_lcb_runtime_lowering`, `P_assembler` and `P_link_inputs` compose
+from the exact registered output to the ordered link inputs of the build. -/
+theorem lcb_output_linkInputs {Env : Type} {profile : ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} {n : NativeModels Env profile platform}
+    {tools : NativeTools} {resolve : ToolResolver}
+    {project : ConcreteSpec.Core.SourcePathSpan.Project}
+    {output : LCBInput (Premises.RegistryLCBProfile profile)} {build : Premises.RegistryLCBBuild}
+    (handoffs : Premises.RegistryLCBHandoffs profile tools resolve output build)
+    (premises : Premises.RegistryLCBPremises n project output build) :
+    Refines (LCBInput.Execution Empty project) n.objects output build.linkInputs := by
+  obtain ⟨_, assembled, _⟩ := handoffs.2.2.1
+  have valid := assemble_validates assembled
+  have body : Refines (LCBInput.Execution Empty project) n.lcbBodyAssembly output
+      (build.bodyAssembly, output.runtimeInput) := by
+    cases path : lcbPath profile.target with
+    | llvm => cases target : profile.target <;> simp [lcbPath, target] at path
+    | lcbVerified => exact premises.1 valid path
+    | lcbCompatibility => exact premises.2.1 valid path
+  exact refines_trans body (refines_trans premises.2.2.1
+    (refines_trans premises.2.2.2.1 premises.2.2.2.2.1))
+
+/-- **LCB output to image** (`Premises.LCBOutputImage`): the output refines the link inputs
+(`lcb_output_linkInputs`) and the link inputs the image's process (`linkInputs_image_launch`,
+`linkInputs_image_run`); an output whose execution observes something never diverges
+(`lcb_not_diverges_of_observes`), so neither does the image's decoded process, and the image
+observes something under the run conditions (`image_observes`). -/
+theorem lcb_outputImage {passes : Premises.Bundle} {route : Route} {profile : ImageTheorem.Profile}
+    (run : Premises.NativeRun .lcb passes route profile) :
+    Premises.LCBOutputImage passes route profile run := by
+  intro Env platform n tools resolve build handoffs premises
+  have link := lcb_output_linkInputs handoffs premises
+  have image := premises.2.2.2.2.2
+  refine ⟨fun env ready => prefixSafety_trans link.1 (linkInputs_image_launch image ready),
+    fun env ready => maximalRefinement_trans link.2 (linkInputs_image_run image ready), ?_⟩
+  rintro ⟨o, observes⟩ env ready
+  refine image_observes image ready fun r divergent => ?_
+  obtain ⟨m, mDiverges, _⟩ :=
+    (maximalRefinement_trans link.2 (linkInputs_decoded_run image ready)).2.1 r divergent
+  exact lcb_not_diverges_of_observes _ _ observes m mDiverges
+
 /-- **LCB source to image.** The run conclusion's source program, refined by the registered output
 (`SourceLCBRefines`), corresponds with the image of a build whenever the output's execution
 refines the image's process under the launch and run conditions and the image observes something
-when the output does (ISS-0159's image obligation): the output's execution is never stuck
+when the output does (`lcb_outputImage`): the output's execution is never stuck
 (`BehaviorRefinement`'s target safety) and never diverges, since a divergence would be a source
 divergence (`source_not_diverges`), so it observes something. -/
 theorem lcb_sourceImage {Env : Type} {profile : ImageTheorem.Profile}
