@@ -1,8 +1,10 @@
+import ConcreteSpec.Admission.Types
 import ConcreteSpec.Spec.Basics
 import ConcreteSpec.Spec.Ident
 import ConcreteSpec.Spec.Outcome
 import ConcreteSpec.Spec.Slice0Rules
 import ConcreteSpec.Spec.Slice0Syntax
+import ConcreteSpec.Spec.Slice1Checker
 import ConcreteSpec.Spec.Slice1Ownership
 import ConcreteSpec.Spec.Slice1Semantics
 import ConcreteSpec.Spec.Slice1Syntax
