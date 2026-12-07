@@ -44,9 +44,12 @@ not a current guarantee.
 
 **Status: early vertical slices.** `concrete build` runs the checked route of the registered
 Slice 0 pipeline with LLVM and LCB backends. The current registered LCB proof reaches
-`LCBInput` from parsed source. Native image correctness remains conditional on backend and
-execution premises. The language specification remains provisional until the Slice 11 Core freeze
-(`A2c`). See the [Slice 0 user page](docs/slice0/README.md).
+`LCBInput` from parsed source and gives no guarantee about runtime resource exhaustion.
+The registered native-image proof is open for both backends. The planned conditional claim
+applies to the exact `llvm.exe` or `lcb.exe` bytes produced by the build for its target,
+under the named backend, toolchain and execution premises. Real machine code and OS execution
+remain outside the proved endpoints. The language specification remains provisional until the
+Slice 11 Core freeze (`A2c`). See the [Slice 0 user page](docs/slice0/README.md#proof-boundary).
 
 <!-- TODO-GENERATED: Update the proof status from the integrated Slice 0 claim registry used by concrete facts and replay. -->
 

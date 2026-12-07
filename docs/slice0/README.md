@@ -86,8 +86,14 @@ See the [manifest schema](../../ConcreteSpec/Spec/Manifest.lean).
 | LCB | The registered refinement theorem starts at parsed source and reaches `LCBInput`. | Declarative source spec to `LCBInput`. |
 | LLVM | The registered emitter theorem uses `P_registered_print` (`P_print` at the exact output). Source-to-module composition is open. | Declarative source spec to the LLVM module pair (`component.ll` and `launcher.ll`), with its registered premises. |
 
-A native claim is conditional on the premises for the exact build and target.
-The proof boundary stops before real machine code and OS execution.
+The registered native-image proof is open for both backends, even under the
+premises below. On LCB, the step from `lcb_body.s` and `lcb_rt.ssa` to
+the linked image remains open. On LLVM, both the source-to-module composition
+and the step from the registered module pair to the linked image remain open.
+The planned conditional claim applies to the exact linked `lcb.exe` or
+`llvm.exe` bytes produced by the build for its target (x86_64 Linux, AArch64
+Linux or Apple Silicon macOS), under the applicable named premises below.
+Real machine code and OS execution remain outside the proved endpoints.
 See the [current registered theorem coverage](../../Concrete/README.md#the-end-to-end-theorem).
 Run `.lake/build/bin/concrete facts` for the current theorem coverage and premises.
 
@@ -97,16 +103,24 @@ Run `.lake/build/bin/concrete facts` for the current theorem coverage and premis
 
 <!-- TODO-GENERATED: Replace this draft summary with exact premise IDs, scope and owners from the integrated claim registry and Concrete/PremiseCatalog.lean, including publication, real OS fidelity and macOS premises. -->
 
-- For native LLVM, `P_llvm_module_wf`, `P_llvm_module_semantics` and
-  `P_toolchain[llvm]` cover module well-formedness, interpretation and object compilation.
+- For native LLVM, `P_registered_print` applies `P_print` to the exact output.
+  `P_llvm_module_wf`, `P_llvm_module_semantics` and `P_toolchain[llvm]`
+  cover module well-formedness, interpretation and object compilation.
 - For native LCB, `P_lcb_compatibility` covers Linux and `P_lcb_native`
   covers the macOS route. Runtime lowering and assembly have separate premises
   (`P_lcb_runtime_lowering` and `P_assembler`).
-- `P_link_inputs`, `P_linker`, `P_loader` and `P_isa` cover link inputs,
-  linking, loading and machine-model fidelity. Real OS fidelity is a separate
-  open assumption. Launch, stack availability, scheduling and stderr/exit
-  progress also have premises. On macOS, `dyld` and `libSystem` fidelity
-  must be named explicitly for the release.
+- Both backends use `P_link_inputs`, `P_linker`, `P_image_decode`, `P_loader`
+  and `P_isa` for link inputs, linking, exact image decoding and execution in
+  the decoded model, loading and machine-model fidelity. `P_rt` covers
+  runtime entry and `P_trap_site` covers trap rendering on stderr.
+- `P_launch`, `P_image_stack`, `P_live` and `P_stderr_exit` cover launch
+  admission, stack availability, scheduling and stderr/exit progress. Real OS
+  fidelity remains an open assumption. On macOS, the release must name
+  `dyld` and `libSystem` fidelity explicitly.
+- `P_build_orchestration` binds the driver's actual invocations and retained
+  inputs to the build handoffs, including the current Bash and Python helpers.
+  `P_digest_binding` covers collision resistance for replay digests and
+  published artifact inventories.
 - The distributed tool relies on `P_lean_kernel`, `P_lean_compiler` and
   `P_lean_runtime`. The [premise catalog](../../Concrete/PremiseCatalog.lean)
   records the current identities and their scope.
