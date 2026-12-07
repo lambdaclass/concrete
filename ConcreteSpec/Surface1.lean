@@ -244,6 +244,92 @@ mutual
       rfl
 end
 
+/-! ## Written diagnostic slots
+
+Statement-order site numbering from written syntax, in the `Slice0Source.operandSlots`
+convention. Each Core statement the written program emits occupies one slot, in emission
+order. An atomic left operand takes a slot of its own when its right sibling is compound,
+because it is materialized before the right operand is lowered. An addition's site is the slot
+of the statement that performs it, and a call's site is the slot after every statement emitted
+before it. Preparation (`prepareSurface1`) is specified against these slots. -/
+
+def Expr.compound : Expr → Bool
+  | .add .. => true
+  | _ => false
+
+/-- Slots occupied by an expression used as an operand. -/
+def operandSlots : Expr → Nat
+  | .add left right _ =>
+    operandSlots left + (if !left.compound && right.compound then 1 else 0) +
+      operandSlots right + 1
+  | _ => 0
+
+/-- Slots taken before the right operand of `left + right` starts. -/
+def leftSlots (left right : Expr) : Nat :=
+  operandSlots left + (if !left.compound && right.compound then 1 else 0)
+
+/-- A binding emits its own statement; a compound right-hand side is that statement. -/
+def bindingSlots (rhs : Expr) : Nat :=
+  if rhs.compound then operandSlots rhs else 1
+
+/-- The written additions of an operand starting at slot `position`, each with its slot and
+operator token, in emission order. -/
+def exprSites (position : Nat) : Expr → List (Nat × Span)
+  | .add left right site =>
+    exprSites position left ++ exprSites (position + leftSlots left right) right ++
+      [(position + leftSlots left right + operandSlots right, site)]
+  | _ => []
+
+/-- The written trap sites of a body in statement order: every addition at its slot and every
+call at the slot after the statements emitted before it. -/
+def bodySites (position : Nat) : List Statement → List (Nat × Span)
+  | [] => []
+  | .bind _ _ rhs _ _ _ :: rest => exprSites position rhs ++ bodySites (position + bindingSlots rhs) rest
+  | .ret rhs _ _ :: rest => exprSites position rhs ++ bodySites (position + operandSlots rhs) rest
+  | .call _ site _ :: rest => (position, site) :: bodySites position rest
+
+/-- The written trap sites of a program, numbered from slot 0. -/
+def SourceProgram.writtenSites (src : SourceProgram) : List (Nat × Span) :=
+  bodySites 0 src.body
+
+theorem operandSlots_add (left right : Expr) (site : Span) :
+    operandSlots (.add left right site) = leftSlots left right + operandSlots right + 1 := rfl
+
+/-- Every site of an operand lies in the operand's own slots, and sites are allocated in
+strictly increasing slot order. -/
+theorem exprSites_slots (position : Nat) (e : Expr) :
+    (∀ p ∈ exprSites position e, position ≤ p.1 ∧ p.1 < position + operandSlots e) ∧
+      ((exprSites position e).map Prod.fst).Pairwise (· < ·) := by
+  induction e generalizing position with
+  | add left right site ihl ihr =>
+    obtain ⟨hlb, hls⟩ := ihl position
+    obtain ⟨hrb, hrs⟩ := ihr (position + leftSlots left right)
+    have hleft : leftSlots left right = operandSlots left + _ := rfl
+    refine ⟨?_, ?_⟩
+    · intro p hp
+      simp only [exprSites, List.mem_append, List.mem_singleton] at hp
+      rw [operandSlots_add]
+      rcases hp with (hp | hp) | rfl
+      · have := hlb p hp; rw [hleft]; omega
+      · have := hrb p hp; omega
+      · dsimp only; omega
+    · simp only [exprSites, List.map_append, List.map_cons, List.map_nil]
+      refine List.pairwise_append.mpr ⟨List.pairwise_append.mpr ⟨hls, hrs, ?_⟩,
+        List.pairwise_singleton _ _, ?_⟩
+      · intro a ha b hb
+        obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
+        obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hb
+        have := hlb p hp; have := hrb q hq; rw [hleft] at *; omega
+      · intro a ha b hb
+        rw [List.mem_singleton] at hb
+        subst hb
+        rcases List.mem_append.mp ha with ha | ha
+        · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
+          have := hlb p hp; rw [hleft]; omega
+        · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ha
+          have := hrb p hp; omega
+  | _ => exact ⟨by simp [exprSites], by simp [exprSites]⟩
+
 /-- The builtin type spellings reserved by the shared lexical specification. -/
 abbrev builtinTypeNames : List String := Surface0.builtinTypeNames
 
