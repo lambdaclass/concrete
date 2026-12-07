@@ -7,7 +7,7 @@ import Concrete.Memory.RunLemmas
 namespace Concrete.Memory
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Contracts (Steps Semantics TracePrefix SameInfiniteTrace)
+open ConcreteSpec.Transition (Steps Semantics TracePrefix SameInfiniteTrace)
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
@@ -360,7 +360,7 @@ private theorem trace_at_result {mir : MIR lang profile} {memory : Interfaces.Me
     {p q : MemoryRegisters language profile} {o} (r : Related memory p q)
     (hs : Src.result mir p o) (ht : Dst.result memory q o) :
     Src.trace mir p = Dst.trace memory q := by
-  change (_ : Option Concrete.Contracts.Observation) = some o at hs ht
+  change (_ : Option ConcreteSpec.Transition.Observation) = some o at hs ht
   change p.effects.map _ ++ (Option.map _ _).getD [] =
     q.effects.map _ ++ (Option.map _ _).getD []
   rw [hs, ht, r.effects]

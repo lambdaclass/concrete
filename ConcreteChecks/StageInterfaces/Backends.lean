@@ -128,7 +128,7 @@ private theorem mismatchLCB (project : Project) (alternate : Bool) :
   rw [birReturnReachable project alternate p reachable] at wrong
   have correct := birReturnResult project alternate
   rw [BIR.execution_result_iff] at wrong correct
-  have status := congrArg (fun o : Concrete.Contracts.Observation =>
+  have status := congrArg (fun o : ConcreteSpec.Transition.Observation =>
     match o with | .returned code _ => code | _ => 255)
     (Option.some.inj (correct.symm.trans wrong))
   cases alternate
@@ -170,7 +170,7 @@ example (project : Project) :
   refine ⟨?_, ?_, ?_⟩
   · intro q o finite observed
     obtain rfl := reachable q finite
-    have matching : some (Concrete.Contracts.Observation.returned 0 ByteArray.empty) = some o := by
+    have matching : some (ConcreteSpec.Transition.Observation.returned 0 ByteArray.empty) = some o := by
       with_unfolding_all exact observed
     have same := Option.some.inj matching
     subst o
@@ -232,7 +232,7 @@ example (parser : Parser grammar) (hsteps : 2 ≤ parser.stepsPerToken) (project
       ((∀ behavior, llvmBehaviors (llvmReturn 0).packageBytes behavior → behavior = expected) →
         (stages 0).emit.trust input (llvmReturn 0)) ∧
       (llvmBehaviors (llvmReturn 42).packageBytes
-        (.terminates (.returned 42 ByteArray.empty) ([] : List (Concrete.Contracts.ProcessEvent Nat))) →
+        (.terminates (.returned 42 ByteArray.empty) ([] : List (ConcreteSpec.Transition.ProcessEvent Nat))) →
         ¬ (stages 42).emit.Checks) := by
   intro stages original input expected
   let start := RegView.entryState (language := testLanguage) input.regView
@@ -267,13 +267,13 @@ example (parser : Parser grammar) (hsteps : 2 ≤ parser.stepsPerToken) (project
           cases ho
   have trusted := sound.2 input (llvmReturn 42) eligible rfl
   let exec := BIR.Execution (language := testLanguage) (lang := testLowering) (profile := macLLVM)
-  let zero : Concrete.Contracts.Observation := .returned 0 ByteArray.empty
+  let zero : ConcreteSpec.Transition.Observation := .returned 0 ByteArray.empty
   have initial : ∀ p, exec.initial input p → p = start := fun _ h => h
   have result : exec.result input start zero := by with_unfolding_all rfl
   have safe := stationarySafe exec input start zero initial result
   obtain ⟨state, finite, terminal, _⟩ := trusted safe _ observed
   rw [reachableTerminal exec input start zero initial result state finite] at terminal
-  have wrong : some (Concrete.Contracts.Observation.returned 0 ByteArray.empty) =
+  have wrong : some (ConcreteSpec.Transition.Observation.returned 0 ByteArray.empty) =
       some (.returned 42 ByteArray.empty) := by with_unfolding_all exact terminal
   cases wrong
 
@@ -291,7 +291,7 @@ private def trapJob : LCBInput testProfile :=
     sites := trapBIR.sites
     runtimeInput := (Backend.Runtime.qbeDiagnostics [diagnostic]).toUTF8}
 
-private def trapResult : Concrete.Contracts.Observation :=
+private def trapResult : ConcreteSpec.Transition.Observation :=
   .trapped 134 .divisionByZero ⟨⟨testSite.id⟩, ⟨mainSourcePath.render.text, span.line, span.col⟩⟩
     (trapDiagnostic tabProject .divisionByZero testSite span)
 
@@ -399,7 +399,7 @@ example (project : Project) :
     fun _ => Iff.rfl, by with_unfolding_all rfl, ?_⟩
   · let exec := LCBInput.Execution (profile := testProfile) Nat project
     let output := lcbReturnJob 0
-    let result : Concrete.Contracts.Observation := .returned 0 ByteArray.empty
+    let result : ConcreteSpec.Transition.Observation := .returned 0 ByteArray.empty
     let entry : exec.State := (LeanCompilerBackend.Verified.Source.initial output.body #[]).toOption
     have terminal : exec.result output entry result := by with_unfolding_all rfl
     have reached := reachableTerminal exec output entry result (fun _ h => h) terminal

@@ -12,6 +12,7 @@ import ConcreteSpec.Spec.Slice0Layout
 import ConcreteSpec.Spec.Slice0Rules
 import ConcreteSpec.Spec.Slice0SourceSemantics
 import ConcreteSpec.Spec.Outcome
+import ConcreteSpec.Spec.Transition
 import ConcreteSpec.Spec.Scalar
 import ConcreteSpec.Spec.Surface0
 import ConcreteSpec.Spec.Slice1Syntax

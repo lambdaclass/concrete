@@ -7,7 +7,7 @@ import ConcreteChecks.StageInterfaces.TrapsMatch
 
 namespace StageInterfaceControls.D5BIR
 
-open Concrete.BIR.Build Concrete.Contracts Concrete.Interfaces
+open Concrete.BIR.Build Concrete.Contracts ConcreteSpec.Transition Concrete.Interfaces
 open ConcreteSpec Core Core.SourcePathSpan StageInterface
 
 private abbrev s0Lang : CoreLanguage := sliceLanguage slice0
@@ -232,7 +232,7 @@ private theorem trapPair_built :
   exact ⟨output, built, ((production_validated trapProfile).1 _ output trapPair_wf built).2.1⟩
 
 /-- Two BIR programs that observe the same result, with the same trace, at their entry states. -/
-private theorem birEntryRefines {p : Profile} {b b' : BIR lowering p} {o : Concrete.Contracts.Observation}
+private theorem birEntryRefines {p : Profile} {b b' : BIR lowering p} {o : ConcreteSpec.Transition.Observation}
     (source : (BIR.Execution (language := language)).result b ((b.regView (language := language)).entryState) o)
     (target : (BIR.Execution (language := language)).result b' ((b'.regView (language := language)).entryState) o)
     (traces : (BIR.Execution (language := language)).trace b ((b.regView (language := language)).entryState) =

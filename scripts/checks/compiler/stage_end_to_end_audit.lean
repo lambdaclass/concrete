@@ -823,7 +823,7 @@ private partial def scanTermStep (origin : Name) (e : Expr)
               let domW ← whnf dom
               let isLang := domW.isConstOf ``CoreLanguage ||
                 domW.getAppFn.isConstOf ``LoweringLanguage ||
-                domW.getAppFn.isConstOf ``Concrete.Contracts.Semantics ||
+                domW.getAppFn.isConstOf ``ConcreteSpec.Transition.Semantics ||
                 domW.getAppFn.isConstOf ``ConcreteSpec.StageGrammar.SharedGrammar ||
                 domW.isConstOf ``IRPoint || domW.isConstOf ``Route || domW.isConstOf ``BackendKind
               let isPred ← resultIsPropExpr domW
@@ -981,7 +981,7 @@ private partial def auditPropExprCore (origin : Name) (expr : Expr) (pos : Bool)
   let expr ← instantiateMVars expr
   let expr ← whnfCore expr
   let expr ← match expr.getAppFn with
-    | .proj ``Concrete.Contracts.Semantics _ _
+    | .proj ``ConcreteSpec.Transition.Semantics _ _
     | .proj ``Stage _ _ | .proj ``Registry _ _ | .proj ``RoutePipeline _ _ | .proj ``PassFunctions _ _ =>
       whnf expr
     | _ => pure expr
@@ -1721,7 +1721,7 @@ private partial def auditTopLevel (origin : Name) (expr : Expr) (pos : Bool := t
   let expr ← instantiateMVars expr
   let expr ← whnfCore expr
   let expr ← match expr.getAppFn with
-    | .proj ``Concrete.Contracts.Semantics _ _
+    | .proj ``ConcreteSpec.Transition.Semantics _ _
     | .proj ``Stage _ _ | .proj ``Registry _ _ | .proj ``RoutePipeline _ _ | .proj ``PassFunctions _ _ =>
       whnf expr
     | _ => pure expr

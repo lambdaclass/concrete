@@ -34,7 +34,7 @@ checked route (`Driver.production_eq`, `Driver.run_refines`).
 
 namespace Concrete.Slice0EndToEnd
 
-open Concrete.Contracts Concrete.Interfaces
+open Concrete.Contracts ConcreteSpec.Transition Concrete.Interfaces
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
 open ConcreteSpec.StageGrammar
 
@@ -82,12 +82,12 @@ theorem lcbResult_ne_resourceExhausted {profile : Profile} {E : Type} {project :
       | long bits => cases result
       | word bits =>
         change (if bits.toNat < 256 then
-            some (Contracts.Observation.returned (UInt8.ofNat bits.toNat) ByteArray.empty)
+            some (ConcreteSpec.Transition.Observation.returned (UInt8.ofNat bits.toNat) ByteArray.empty)
           else
             (output.sites[bits.toNat - 256]?).bind fun entry =>
               (runtimeSite project entry.origin).bind fun site =>
-                some (Contracts.Observation.trapped 134 entry.kind site
-                  (renderTrapLine entry.kind site).toUTF8)) = some o at result
+                some (ConcreteSpec.Transition.Observation.trapped 134 entry.kind site
+                  (ConcreteSpec.Transition.renderTrapLine entry.kind site).toUTF8)) = some o at result
         split at result
         · cases result
           intro h
@@ -112,7 +112,7 @@ target results are never `.resourceExhausted`. The MIR → Memory contract match
 ordinary Memory result, so no separate no-exhaustion premise is needed. -/
 theorem LowersMemory.refines_through {slice : Slice} {profile : Profile} {C : Type}
     {V : Semantics C (sliceLanguage slice).operands.Event}
-    {W : C → V.State → Contracts.Observation → Prop}
+    {W : C → V.State → ConcreteSpec.Transition.Observation → Prop}
     {mir : MIR (sliceLoweringLanguage slice) profile}
     {memory : Memory (sliceLoweringLanguage slice) profile} {c : C}
     (contract : LowersMemory (language := sliceLanguage slice) mir memory)

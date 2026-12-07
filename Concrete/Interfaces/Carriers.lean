@@ -432,18 +432,13 @@ abbrev TrapTable := Array TrapEntry
 
 /-- Resolve an operation origin in its project to the single runtime diagnostic site
 shared by Core, Memory/SSA/BIR, LLVM launcher, and LCB runtime observations. -/
-def runtimeSite (project : Project) (origin : Origin) : Option Concrete.Contracts.DiagnosticSite := do
+def runtimeSite (project : Project) (origin : Origin) : Option ConcreteSpec.Transition.DiagnosticSite := do
   let file ← project.fileAt origin.lexical.file
   return ⟨origin.operation, ⟨file.path.render.text, origin.lexical.line, origin.lexical.col⟩⟩
 
-/-- Render the canonical newline-terminated runtime trap diagnostic line from a
-resolved diagnostic site. -/
-def renderTrapLine (kind : TrapKind) (site : Concrete.Contracts.DiagnosticSite) : String :=
-  s!"concrete: trap: {kind.name} at {site.location.path}:{site.location.line}:{site.location.col} (site {site.id.id})\n"
-
 /-- Render the canonical trap diagnostic line for a `TrapEntry` in its issuing project. -/
 def TrapEntry.diagnosticLine (entry : TrapEntry) (project : Project) : Option String :=
-  (runtimeSite project entry.origin).map (renderTrapLine entry.kind)
+  (runtimeSite project entry.origin).map (ConcreteSpec.Transition.renderTrapLine entry.kind)
 
 theorem runtimeSite_of_binds {project : Project} {origin : Origin} {span : Span}
     (binds : origin.lexical.Binds project span) :

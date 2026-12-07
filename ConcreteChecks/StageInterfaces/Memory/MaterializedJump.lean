@@ -1,6 +1,6 @@
 import ConcreteChecks.StageInterfaces.Memory.EntryReentry
 
-open Concrete Concrete.Interfaces Concrete.Contracts ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete Concrete.Interfaces Concrete.Contracts ConcreteSpec.Transition ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Memory.ReferenceSSA StageInterfaceControls.EntryReentry
 set_option maxRecDepth 8000
 set_option maxHeartbeats 4000000

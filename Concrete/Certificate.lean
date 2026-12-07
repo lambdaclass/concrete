@@ -2832,7 +2832,7 @@ example : changedByNote.decode noteBytes = changedByNote.decode answerImage ∧
     instantObserves _ _
   obtain ⟨state, finite, returned⟩ := observed
   obtain ⟨_, _, linkedResult, _⟩ := refines.1 state _ finite returned
-  have conflict : (42 : UInt8) = 1 := (Contracts.Observation.returned.inj linkedResult).1
+  have conflict : (42 : UInt8) = 1 := (ConcreteSpec.Transition.Observation.returned.inj linkedResult).1
   exact (by decide : (42 : UInt8) ≠ 1) conflict
 
 /-- Suppressing launch admission in the model cannot make replay vacuous. -/

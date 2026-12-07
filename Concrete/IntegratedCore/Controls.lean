@@ -702,7 +702,7 @@ private def overflowMIR : MIR (sliceLoweringLanguage slice0) profile :=
   ⟨overflowProject, earlyEntry, [(earlyEntry, ⟨[], some byteTy⟩)],
     [(earlyEntry, [(⟨0⟩, byteTy)], ⟨⟨0⟩, #[block]⟩)], [], []⟩
 
-private abbrev overflowAnswer : Concrete.Contracts.Observation :=
+private abbrev overflowAnswer : ConcreteSpec.Transition.Observation :=
   .trapped 134 .overflow ⟨⟨0⟩, ⟨"main.con", 1, 30⟩⟩
     "concrete: trap: overflow at main.con:1:30 (site 0)\n".toUTF8
 
@@ -830,7 +830,7 @@ private theorem overflowLowers : LowersUnchecked overflowCore overflowMIR := by
   · intro _
     let S := CoreInput.Execution (language := sliceLanguage slice0)
     let finish := nextConfig (nextConfig overflowMachine.initial)
-    have path : Concrete.Contracts.Steps (fun p q => Exec.step overflowMachine.body p = some (.next q))
+    have path : ConcreteSpec.Transition.Steps (fun p q => Exec.step overflowMachine.body p = some (.next q))
         overflowMachine.initial finish := .cons rfl (.cons rfl (.nil _))
     have actual := CoreInput.safe_of_silent_path (core := overflowCore) (q := finish)
       (f := .trapped .overflow ⟨0⟩) (hosted := .trapped 134 .overflow ⟨0⟩) (result := overflowAnswer)

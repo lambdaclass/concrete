@@ -700,7 +700,7 @@ private def firstWrite : EdgeState := (edgeView.metaView.writeValue bothLive (by
 private def secondWrite : EdgeState := (edgeView.metaView.writeValue firstWrite (bytePlace 1) nine).getD firstWrite
 
 theorem edgeDeadThenLive :
-    Concrete.Contracts.Steps (edgeView.Step (language := L)) edgeView.entryState transferState ∧
+    ConcreteSpec.Transition.Steps (edgeView.Step (language := L)) edgeView.entryState transferState ∧
     (⟨0⟩ : PlaceId) ∉ transferState.live ∧ (⟨1⟩ : PlaceId) ∈ transferState.live ∧
     edgeView.Step (language := L) transferState secondWrite.advance ∧
     secondWrite.initialized = [⟨1⟩, ⟨0⟩] := by

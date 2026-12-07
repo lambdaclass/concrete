@@ -615,7 +615,7 @@ private theorem body_agrees {slice owners ds Δ base} (P : Exec.Program (Machine
       AList.lookup owners x = AList.lookup (StraightProgram.owners base rows pos) x)
     (checked : BodyOkWith ArithmeticPolicy.runtime.permits Δ (context cs) (rows.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
       (ending.toCore site)) :
-    ∃ q f o, Concrete.Contracts.Steps (Next P)
+    ∃ q f o, ConcreteSpec.Transition.Steps (Next P)
       ⟨.exec (StraightProgram.machineBody base (ending.machine site) rows pos), locals cs, store cs, frames⟩ q ∧
       q.final? = some f ∧ Matches (firstTrapSite Δ (environment cs) pos
         (rows.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))) o f ∧
@@ -724,7 +724,7 @@ private theorem view_program (v : AdmissionView) :
 
 private theorem view_agrees (v : AdmissionView) (decls : DeclsOk v.program.decls)
     (body : BodyOkWith ArithmeticPolicy.runtime.permits v.program.decls [] v.program.body v.program.ending) :
-    ∃ q f, Concrete.Contracts.Steps (Next v.execution.body) v.execution.initial q ∧ q.final? = some f ∧
+    ∃ q f, ConcreteSpec.Transition.Steps (Next v.execution.body) v.execution.initial q ∧ q.final? = some f ∧
       Matches (firstTrapSite v.program.decls [] 0 v.program.body) (ConcreteSpec.run v.program (v.program.body.length + 1)) f := by
   let p := v.located
   have bound {rows : List LocatedStraightBinding} {n} {b} (member : b ∈ rows) :
@@ -748,7 +748,7 @@ private theorem view_agrees (v : AdmissionView) (decls : DeclsOk v.program.decls
 /-- A straight-line outcome as a process observation. Overflow acquires its
 actual Core operation's source location; explicit abort already has a site. -/
 def Observable {language : CoreLanguage} (i : CoreInput language) (program : ConcreteSpec.Program) :
-    Outcome → Concrete.Contracts.Observation → Prop
+    Outcome → ConcreteSpec.Transition.Observation → Prop
   | .exit n, o => o = .returned (UInt8.ofNat n) ByteArray.empty
   | .trap .arithmeticOverflow, o => (firstTrapSite program.decls [] 0 program.body).bind
       (fun site => CoreInput.observeHosted i (.trapped 134 .overflow site)) = some o
@@ -766,7 +766,7 @@ private theorem located_agreement (v : AdmissionView) (project : Project)
   subst i
   let core : CoreInput (sliceLanguage v.slice) := ⟨project, v.slice, .straightLine v rfl⟩
   obtain ⟨q, f, path, final, matched⟩ := view_agrees v decls body
-  have toExec {a b} (steps : Concrete.Contracts.Steps (Next v.execution.body) a b) :
+  have toExec {a b} (steps : ConcreteSpec.Transition.Steps (Next v.execution.body) a b) :
       Core.Exec.Steps v.execution.body a [] b := by
     induction steps with
     | nil => exact .refl _
@@ -852,7 +852,7 @@ private theorem checked_terminates_no_overflow (v : AdmissionView) (checked : Ch
     ∃ q f, Exec.Steps v.execution.body v.execution.initial [] q ∧
       q.final? = some f ∧ ∀ s, f ≠ .trapped .overflow s := by
   obtain ⟨q, f, path, final, matched⟩ := view_agrees v checked.1 checked.2.runtime
-  have toExec {a b} (steps : Concrete.Contracts.Steps (Next v.execution.body) a b) :
+  have toExec {a b} (steps : ConcreteSpec.Transition.Steps (Next v.execution.body) a b) :
       Core.Exec.Steps v.execution.body a [] b := by
     induction steps with
     | nil => exact .refl _

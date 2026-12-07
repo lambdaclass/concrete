@@ -55,7 +55,7 @@ Standalone freeze controls written directly against the frozen interface modules
 
 namespace StageInterfaceControls.CheckedAddControls
 
-open Concrete.Contracts
+open Concrete.Contracts ConcreteSpec.Transition
 open Concrete.Interfaces
 open Concrete.Backend
 open ConcreteSpec.Core
@@ -93,13 +93,13 @@ private def trapLine0 : String :=
 private def trapLine1 : String :=
   s!"concrete: trap: overflow at {mainSourcePath.render.text}:1:34 (site 1)\n"
 
-private def trapObs0 : Concrete.Contracts.Observation :=
+private def trapObs0 : ConcreteSpec.Transition.Observation :=
   .trapped 134 .overflow ⟨⟨0⟩, ⟨mainSourcePath.render.text, 1, 30⟩⟩ trapLine0.toUTF8
 
-private def trapObs1 : Concrete.Contracts.Observation :=
+private def trapObs1 : ConcreteSpec.Transition.Observation :=
   .trapped 134 .overflow ⟨⟨1⟩, ⟨mainSourcePath.render.text, 1, 34⟩⟩ trapLine1.toUTF8
 
-private def retObs (n : UInt8) : Concrete.Contracts.Observation :=
+private def retObs (n : UInt8) : ConcreteSpec.Transition.Observation :=
   .returned n ByteArray.empty
 
 private theorem span0_binds : ∃ sp, orig0.lexical.Binds ctrlProj sp := by
@@ -133,15 +133,15 @@ private def mkRegState (profile : Profile) (blk : Nat) (pc : Nat)
   ⟨⟨ctrlMain, ⟨blk⟩, pc, vals, [], live, init, [], [], []⟩, Mem.Memory.empty, [], [], {}, 0, false⟩
 
 private theorem obs_ne_ret_trap (n : UInt8) (status : UInt8) (k : TrapKind) (s : DiagnosticSite) (bs : ByteArray) :
-    retObs n ≠ Concrete.Contracts.Observation.trapped status k s bs := by
+    retObs n ≠ ConcreteSpec.Transition.Observation.trapped status k s bs := by
   intro h; cases h
 
 private theorem obs_ne_ret_ret {a b : UInt8} (h : a ≠ b) : retObs a ≠ retObs b :=
-  fun heq => h (Concrete.Contracts.Observation.returned.inj heq).1
+  fun heq => h (ConcreteSpec.Transition.Observation.returned.inj heq).1
 
 private theorem obs_ne_trap_site : trapObs0 ≠ trapObs1 := by
   intro h
-  have hSite := (Concrete.Contracts.Observation.trapped.inj h).2.2.1
+  have hSite := (ConcreteSpec.Transition.Observation.trapped.inj h).2.2.1
   exact (by decide : (⟨0⟩ : SiteId) ≠ ⟨1⟩) (congrArg DiagnosticSite.id hSite)
 
 /-! ## Section 1: Two-result `addWithOverflow` (`Memory`, `SSA`, `BIR`) and exact stderr -/
@@ -694,7 +694,7 @@ private theorem buildsBIR_ssaAdd_birAdd (profile : Profile) (hSlots : 3 ≤ prof
   · with_unfolding_all rfl
 
 private theorem bir_observes_of_ssa_view {profile : Profile} {ssa : SSA s0Lang profile}
-    {bir : BIR s0Lang profile} {obs : Concrete.Contracts.Observation}
+    {bir : BIR s0Lang profile} {obs : ConcreteSpec.Transition.Observation}
     (hView : ssa.regView (language := s0Core) = bir.regView (language := s0Core))
     (h : (SSA.Execution (language := s0Core)).observes ssa obs) :
     (BIR.Execution (language := s0Core)).observes bir obs := by

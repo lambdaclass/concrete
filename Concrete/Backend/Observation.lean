@@ -3,7 +3,7 @@ import LeanCompilerBackend.Verified.Source
 
 namespace Concrete.Backend
 
-open Contracts
+open Contracts ConcreteSpec.Transition
 open LeanCompilerBackend.Verified
 
 /-- Project the actual imported return through the runtime ABI for this input. -/

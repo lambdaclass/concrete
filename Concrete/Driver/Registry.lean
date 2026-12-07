@@ -27,7 +27,7 @@ theorem and the stage invariants to the driver's run (`run_refines`, `carriers_b
 
 namespace Concrete.Driver
 
-open Concrete.Interfaces Concrete.Contracts
+open Concrete.Interfaces Concrete.Contracts ConcreteSpec.Transition
 open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
 /-! ## Production bundle and profile -/

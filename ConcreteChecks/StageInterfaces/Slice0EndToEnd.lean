@@ -16,7 +16,7 @@ terminating LCB execution of either output returns 42 with empty stderr.
 
 namespace ConcreteChecks.StageInterfaces.Slice0EndToEnd
 
-open Concrete Concrete.Contracts Concrete.Interfaces
+open Concrete Concrete.Contracts ConcreteSpec.Transition Concrete.Interfaces
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
 open ConcreteSpec.StageGrammar
 
@@ -104,7 +104,7 @@ private theorem answer :
 
 /-- Every terminating LCB execution of either registered output returns 42 with empty
 stderr, as the refinement transports it to the source run. -/
-theorem returns42 (route : Route) {q} {o : Contracts.Observation}
+theorem returns42 (route : Route) {q} {o : ConcreteSpec.Transition.Observation}
     (reached : (LCBInput.Execution (sliceLanguage slice0).operands.Event source.project).finite
       (output route) q)
     (finished : (LCBInput.Execution (sliceLanguage slice0).operands.Event source.project).result

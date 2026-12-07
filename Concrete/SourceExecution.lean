@@ -5,14 +5,14 @@ import ConcreteSpec.Spec.Slice0Observation
 namespace ConcreteSpec.Slice0Source
 
 open Core Core.SourcePathSpan StageInterface
-open Concrete.Contracts
-open Concrete.Interfaces (ProgramSafe renderTrapLine)
+open Concrete.Contracts ConcreteSpec.Transition
+open Concrete.Interfaces (ProgramSafe)
 
 private def hostResult : SourceResult → Observation
   | .returned status => .returned status ByteArray.empty
   | .overflow status position path line column =>
     let site : DiagnosticSite := ⟨⟨position⟩, ⟨path, line, column⟩⟩
-    .trapped status .overflow site (renderTrapLine .overflow site).toUTF8
+    .trapped status .overflow site (ConcreteSpec.Transition.renderTrapLine .overflow site).toUTF8
 
 def diagnostic (project : Project) (position : Nat) (span : Surface0.Span) :
     Option Observation :=

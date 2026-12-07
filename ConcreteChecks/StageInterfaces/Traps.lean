@@ -140,8 +140,8 @@ example :
     have wrong : some (helperTrap .abort) = some (helperTrap .divisionByZero) := by
       with_unfolding_all exact observes
     have equal := Option.some.inj wrong
-    change Concrete.Contracts.Observation.trapped _ .abort _ _ =
-      Concrete.Contracts.Observation.trapped _ .divisionByZero _ _ at equal
+    change ConcreteSpec.Transition.Observation.trapped _ .abort _ _ =
+      ConcreteSpec.Transition.Observation.trapped _ .divisionByZero _ _ at equal
     cases equal
 
 set_option maxRecDepth 4096 in
@@ -195,8 +195,8 @@ example :
     have wrong : some (helperTrap .abort) = some (helperTrap .divisionByZero) := by
       with_unfolding_all exact observes
     have equal := Option.some.inj wrong
-    change Concrete.Contracts.Observation.trapped _ .abort _ _ =
-      Concrete.Contracts.Observation.trapped _ .divisionByZero _ _ at equal
+    change ConcreteSpec.Transition.Observation.trapped _ .abort _ _ =
+      ConcreteSpec.Transition.Observation.trapped _ .divisionByZero _ _ at equal
     cases equal
 
 set_option maxRecDepth 4096 in
@@ -261,8 +261,8 @@ example :
     have wrong : some (helperTrap .abort) = some (.returned 0 ByteArray.empty) := by
       with_unfolding_all exact observed
     have equal := Option.some.inj wrong
-    change Concrete.Contracts.Observation.trapped _ .abort _ _ =
-      Concrete.Contracts.Observation.returned 0 _ at equal
+    change ConcreteSpec.Transition.Observation.trapped _ .abort _ _ =
+      ConcreteSpec.Transition.Observation.returned 0 _ at equal
     cases equal
 
 end StageInterfaceControls

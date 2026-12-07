@@ -297,7 +297,7 @@ private abbrev coreSem := CoreInput.Execution (language := sliceLanguage slice0)
 private def silentPrefix {O : Exec.Operands} (program : Exec.Program O) (fuel : Nat)
     (start : Exec.Config O) :
     { stop : Exec.Config O //
-      Concrete.Contracts.Steps (fun p q => Exec.step program p = some (.next q)) start stop } :=
+      ConcreteSpec.Transition.Steps (fun p q => Exec.step program p = some (.next q)) start stop } :=
   match fuel with
   | 0 => ⟨start, .nil _⟩
   | fuel + 1 =>
@@ -308,14 +308,14 @@ private def silentPrefix {O : Exec.Operands} (program : Exec.Program O) (fuel : 
     | _ => ⟨start, .nil _⟩
 
 /-- Two Core inputs that each run silently to a hosted result rendering the same observation. -/
-private theorem coreRefines {a b : CoreInput (sliceLanguage slice0)} {o : Concrete.Contracts.Observation}
+private theorem coreRefines {a b : CoreInput (sliceLanguage slice0)} {o : ConcreteSpec.Transition.Observation}
     {qa : Exec.Config a.machineProgram.machine} {fa ha}
-    (pathA : Concrete.Contracts.Steps (fun p q => Exec.step a.machineProgram.body p = some (.next q))
+    (pathA : ConcreteSpec.Transition.Steps (fun p q => Exec.step a.machineProgram.body p = some (.next q))
       a.machineProgram.initial qa)
     (finalA : qa.final? = some fa) (hostA : (sliceLanguage slice0).hostedResult fa = some ha)
     (renderA : CoreInput.observeHosted a ha = some o)
     {qb : Exec.Config b.machineProgram.machine} {fb hb}
-    (pathB : Concrete.Contracts.Steps (fun p q => Exec.step b.machineProgram.body p = some (.next q))
+    (pathB : ConcreteSpec.Transition.Steps (fun p q => Exec.step b.machineProgram.body p = some (.next q))
       b.machineProgram.initial qb)
     (finalB : qb.final? = some fb) (hostB : (sliceLanguage slice0).hostedResult fb = some hb)
     (renderB : CoreInput.observeHosted b hb = some o) :
@@ -345,7 +345,7 @@ private theorem flagRefines :
     (hb := .trapped 134 .overflow ⟨0⟩) rfl rfl rfl
 
 /-- Two MIR programs that observe the same result, with the same trace, at their entry states. -/
-private theorem entryRefines {m m' : Lowered} {o : Concrete.Contracts.Observation}
+private theorem entryRefines {m m' : Lowered} {o : ConcreteSpec.Transition.Observation}
     (source : mirSemantics.result m (Memory.entryState (m.logicalView (language := sliceLanguage slice0))) o)
     (target : mirSemantics.result m' (Memory.entryState (m'.logicalView (language := sliceLanguage slice0))) o)
     (traces : mirSemantics.trace m (Memory.entryState (m.logicalView (language := sliceLanguage slice0))) =

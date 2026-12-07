@@ -255,7 +255,7 @@ private abbrev addressMIRExecution := MIR.Execution (language := addressLanguage
 private abbrev addressMemoryExecution := Memory.Execution (language := addressLanguage)
   (lang := testLowering) (profile := testProfile)
 
-private def addressResult : Concrete.Contracts.Observation := .returned 42 ByteArray.empty
+private def addressResult : ConcreteSpec.Transition.Observation := .returned 42 ByteArray.empty
 
 private theorem addressMIRTick (project : Project) {p q : AddressSourcePhase} (next : p.next = some q) :
     addressMIRExecution.step (logicalAddressProgram project) p.state q.state := by
@@ -400,7 +400,7 @@ example (project : Project) :
     · exact stuck.2.1 _ (addressMIRTick project (p := .reference) (q := .done) rfl)
     · exact stuck.2.2 addressResult (by with_unfolding_all rfl)
   have initial : addressMemoryExecution.initial output storeInitial := by with_unfolding_all rfl
-  let wrong : Concrete.Contracts.Observation := .returned 0 ByteArray.empty
+  let wrong : ConcreteSpec.Transition.Observation := .returned 0 ByteArray.empty
   have result : addressMemoryExecution.result output storeInitial wrong := by with_unfolding_all rfl
   obtain ⟨s, finite, observed, _⟩ :=
     (lowered.2.2.2.2.2.2.2.2.2.2 safe).1 storeInitial wrong ⟨_, initial, .nil _⟩ result
@@ -412,8 +412,8 @@ example (project : Project) :
        cases absent)
     | (have mismatch : some addressResult = some wrong := by with_unfolding_all exact observed
        have incompatible := Option.some.inj mismatch
-       change Concrete.Contracts.Observation.returned 42 _ =
-         Concrete.Contracts.Observation.returned 0 _ at incompatible
+       change ConcreteSpec.Transition.Observation.returned 42 _ =
+         ConcreteSpec.Transition.Observation.returned 0 _ at incompatible
        cases incompatible)
 
 end StageInterfaceControls

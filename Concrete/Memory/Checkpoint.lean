@@ -14,7 +14,7 @@ corollaries (`Concrete.Memory.CheckpointRefinement.reachable_represents_resident
 namespace Concrete.Interfaces
 
 open ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Contracts (Semantics Steps)
+open ConcreteSpec.Transition (Semantics Steps)
 
 /-- Match representation checkpoints along target executions. The source
 can choose a path that follows the target's allocation and control decisions.

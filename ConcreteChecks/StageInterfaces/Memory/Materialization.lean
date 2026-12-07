@@ -328,7 +328,7 @@ private abbrev bindingMIR := MIR.Execution (language := erasureLanguage)
 private abbrev bindingMemory := Memory.Execution (language := erasureLanguage)
   (lang := testLowering) (profile := testProfile)
 
-private def bindingResult : Concrete.Contracts.Observation := .returned 0 ByteArray.empty
+private def bindingResult : ConcreteSpec.Transition.Observation := .returned 0 ByteArray.empty
 
 private theorem bindingMIRTick (project : Project) :
     bindingMIR.step (erasureSource project) storeInitial erasureBound := by
