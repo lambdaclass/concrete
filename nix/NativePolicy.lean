@@ -50,6 +50,7 @@ structure Musl where
 structure DarwinSDK where
   libSystem : Identity
   stubs : Array Identity
+  launcher : Identity
 
 inductive Platform where
   | x86Linux (musl : Musl)
@@ -128,7 +129,7 @@ def Policy.files (p : Policy) : Array Identity :=
   #[p.clang.identity, p.linker.identity, p.objdump.identity] ++
   (match p.platform with
   | .x86Linux m | .armLinux m => #[m.readelf.identity, m.crt1, m.crti, m.crtn, m.libc]
-  | .armDarwin sdk => #[sdk.libSystem] ++ sdk.stubs) ++ p.runtimeLibraries
+  | .armDarwin sdk => #[sdk.libSystem, sdk.launcher] ++ sdk.stubs) ++ p.runtimeLibraries
 
 private def decodeFiles (entries : Array Json) : Except String (Array Identity) := do
   let files ← entries.mapM decodeIdentity
@@ -153,7 +154,7 @@ def decode (expected : Target) (raw : String) : Except String Policy := do
   let input (role : String) := do decodeIdentity (← field platform role)
   let plat ← match expected with
     | .armDarwin => do
-      fields platform ["libSystem", "stubs"]
+      fields platform ["libSystem", "stubs", "launcher"]
       let dylib ← input "libSystem"
       require (dylib.path == sysroot / "usr/lib/libSystem.tbd") "invalid SDK linker input"
       let stubs ← decodeFiles (← field platform "stubs")
@@ -161,7 +162,9 @@ def decode (expected : Target) (raw : String) : Except String Policy := do
       for stub in stubs do
         require (stub.path.toString.startsWith stubPrefix && stub.path.toString.endsWith ".tbd" &&
           stub.path != dylib.path) s!"invalid SDK stub path {stub.path} for sysroot {sysroot}"
-      pure (.armDarwin ⟨dylib, stubs⟩)
+      let launcher ← input "launcher"
+      require (launcher.path.fileName == some "env") "invalid environment launcher basename"
+      pure (.armDarwin ⟨dylib, stubs, launcher⟩)
     | .x86Linux | .armLinux => do
       fields platform ["readelf", "crt1", "crti", "crtn", "libc"]
       let m : Musl := ⟨← decodeTool (← field platform "readelf"), ← input "crt1", ← input "crti",
@@ -213,7 +216,10 @@ private def verifyFile (expected : Identity) : IO Unit := do
   unless digest == expected.digest do
     throw (IO.userError s!"native tool identity mismatch: {expected.path}")
 
-def verifyFiles (p : Policy) : IO Unit :=
+def verifyFiles (p : Policy) : IO Unit := do
+  if let .armDarwin sdk := p.platform then
+    unless cleanEnvironmentLauncher == some sdk.launcher.path.toString do
+      throw (IO.userError s!"native policy launcher differs from configured launcher: {sdk.launcher.path}")
   p.files.forM verifyFile
 
 def environment : Array (String × String) :=
@@ -225,9 +231,13 @@ def commandContext (cmd : FilePath) (args : Array String) (cwd : Option FilePath
 def processOutput (cmd : FilePath) (args : Array String) (cwd : Option FilePath)
     (env : Array (String × String)) : IO IO.Process.Output :=
   withContext s!"run {commandContext cmd args cwd}" do
-    if let some launcher := cleanEnvironmentLauncher then
-      -- Lean 4.35.0 clears Darwin's environ to NULL before calling setenv.
-      -- Use the pinned env utility to populate the empty environment after exec.
+    for (key, _) in env do
+      if key.isEmpty || key.contains '=' || key.contains (Char.ofNat 0) then
+        throw (IO.userError s!"invalid environment key: {repr key}")
+    if let some launcher := if env.isEmpty then none else cleanEnvironmentLauncher then
+      -- GNU env recognizes assignments after '--' until it sees the command.
+      if cmd.toString.contains '=' then
+        throw (IO.userError "environment launcher command path contains '='")
       IO.Process.output {
         cmd := launcher
         args := #["-i", "--"] ++ env.map (fun (k, v) => k ++ "=" ++ v) ++ #[cmd.toString] ++ args
