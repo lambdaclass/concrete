@@ -2556,6 +2556,16 @@ end ConcreteSpec.StageInterface
 
 -- Realize equation lemmas here so importers share the definer’s realization.
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionInput.CheckerRefuses.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.asAtom._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.asAtom._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.State1.emit.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.annotation._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.annotation._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.body1.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.body1.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declsReserved.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declsReserved.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.expr1.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.execution.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.failure.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.render.eq_1

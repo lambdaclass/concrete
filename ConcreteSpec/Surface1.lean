@@ -637,3 +637,4 @@ end ConcreteSpec.Surface1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.LetTail.spans.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.SourceProgram.spans.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.Statement.spans.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.Statement.span.eq_1
