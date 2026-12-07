@@ -5199,6 +5199,12 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSADest.Disjoint.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.ResidualAddsMatch.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.coreOwnerMutable.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRInst.boundRoots.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRInst.boundRoots.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRInst.boundRoots.eq_3
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRInst.boundRoots.eq_4
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRInst.boundRoots.eq_5
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRInst.boundRoots._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRGraph.rootsBoundAtSite.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRGraph.entryParamRoots.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.OwnersResolved.eq_1
