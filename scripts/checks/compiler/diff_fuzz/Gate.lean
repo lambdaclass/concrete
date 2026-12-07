@@ -6,10 +6,6 @@ namespace Slice0Fuzz.GateRunner
 open System
 set_option autoImplicit false
 
-@[extern "concrete_fuzz_watch_signals"] private opaque watchSignals : IO Unit
-@[extern "concrete_fuzz_cancelled"] private opaque cancelled : IO UInt32
-@[extern "concrete_fuzz_signal_group"] private opaque signalGroup (pid : UInt32) (force : Bool) : IO Unit
-
 private structure Output where
   exitCode : UInt32
   stdout : ByteArray
@@ -23,52 +19,100 @@ private def workerCount : IO String := do
   return toString (min 4 (count.toNat?.getD 4))
 
 private structure Runner where
-  helper : String
+  bash : String
+  kill : String
+  cancel : FilePath
   env : Array (String × Option String)
   graceMs : Nat := 10000
   processCap : Nat := 40000
+  addressKiB : Nat := 64 * 1024 * 1024
 
-private def checkCancellation : IO Unit := do
-  if (← cancelled) != 0 then
+private def cancelled (runner : Runner) : IO UInt32 := do
+  if ← runner.cancel.pathExists then
+    return ((← IO.FS.readFile runner.cancel).trimAscii.toString.toNat?.getD 0).toUInt32
+  return 0
+
+private def checkCancellation (runner : Runner) : IO Unit := do
+  if (← cancelled runner) != 0 then
     throw (IO.userError "watchdog cancelled")
 
-private partial def poll (child : IO.Process.Child {}) (deadline : Nat) : IO (Option UInt32) := do
-  checkCancellation
+private partial def poll (runner : Runner) (child : IO.Process.Child {}) (deadline : Nat) : IO (Option UInt32) := do
+  checkCancellation runner
   if let some code ← child.tryWait then
     return some code
   if (← IO.monoMsNow) >= deadline then
     return none
   IO.sleep 20
-  poll child deadline
+  poll runner child deadline
+
+-- Bash supports these limits on Linux and Darwin. Lower the soft limit
+-- first so lowering the hard limit never requires increasing either limit.
+private def launcher : String := r#"
+exec >"$1" 2>"$2" || exit 125
+ready=$3
+process_cap=$4
+address_cap=$5
+shift 5
+lower_limit() {
+  local flag=$1 cap=$2
+  local soft hard
+  soft=${ ulimit -S "$flag"; } && hard=${ ulimit -H "$flag"; } || return
+  if [[ $soft == unlimited || $soft -ge $cap ]]; then
+    ulimit -S "$flag" "$cap" || return
+  fi
+  if [[ $hard == unlimited || $hard -ge $cap ]]; then
+    ulimit -H "$flag" "$cap" || return
+  fi
+}
+lower_limit -v "$address_cap" && lower_limit -u "$process_cap" || exit 125
+: > "$ready" || exit 125
+exec "$@"
+"#
+
+private def signal (runner : Runner) (name target : String) : IO Bool := do
+  let result ← IO.Process.output { cmd := runner.kill, args := #[s!"-{name}", "--", target] }
+  if result.exitCode > 1 then
+    throw (IO.userError s!"kill {name} {target} exited with status {result.exitCode}: {result.stderr}")
+  return result.exitCode == 0
+
+private def killGroup (runner : Runner) (pid : UInt32) : IO Unit := do
+  let leader := toString pid
+  let group := "-" ++ leader
+  unless ← signal runner "KILL" group do
+    -- Cancellation can precede setsid. Kill the unreaped leader directly,
+    -- then cover a concurrent setsid before allowing wait to reap it.
+    let _ ← signal runner "KILL" leader
+    let _ ← signal runner "KILL" group
 
 private def attempt (runner : Runner) (budgetMs : Nat) (command : Array String) :
     IO (Option Output) := do
-  checkCancellation
+  checkCancellation runner
   IO.FS.withTempDir fun work => do
     let stdout := work / "out"
     let stderr := work / "err"
     let ready := work / "ready"
     -- Files keep descendants holding standard streams open from blocking the watchdog.
     let child ← IO.Process.spawn {
-      cmd := runner.helper
-      args := #[toString runner.processCap, stdout.toString, stderr.toString, ready.toString] ++ command
+      cmd := runner.bash
+      args := #["-c", launcher, "fuzz-launch", stdout.toString, stderr.toString, ready.toString,
+        toString runner.processCap, toString runner.addressKiB] ++ command
       env := runner.env
       setsid := true
     }
     let status ← try
-      let status ← poll child ((← IO.monoMsNow) + budgetMs)
+      let status ← poll runner child ((← IO.monoMsNow) + budgetMs)
       if status.isNone then
-        signalGroup child.pid false
+        let _ ← signal runner "TERM" s!"-{child.pid}"
         let graceDeadline := (← IO.monoMsNow) + runner.graceMs
         -- Keep the group leader unreaped until the group has received KILL.
         while (← IO.monoMsNow) < graceDeadline do
-          checkCancellation
+          checkCancellation runner
           IO.sleep 20
-        signalGroup child.pid true
+        killGroup runner child.pid
         let _ ← child.wait
       pure status
     catch error =>
-      signalGroup child.pid true
+      killGroup runner child.pid
       let _ ← child.wait
       throw error
     match status with
@@ -90,7 +134,7 @@ private def bounded (runner : Runner) (label : String) (seconds : Nat)
   let result ← try
     attempts runner (seconds * 1000) command
   catch error =>
-    let sig ← cancelled
+    let sig ← cancelled runner
     if sig != 0 then return 128 + sig
     IO.eprintln s!"INCOMPLETE: {label} watchdog failed: {error}"
     return 124
@@ -103,8 +147,51 @@ private def bounded (runner : Runner) (label : String) (seconds : Nat)
   (← IO.getStderr).write output.stderr
   return output.exitCode
 
+private def bashCommand (runner : Runner) (script : String) : Array String :=
+  #[runner.bash, "-c", script, "fuzz-control"]
+
+private def grandchildProbe : String := r#"
+if [[ -e $2 ]]; then
+  exec 9>>"$1"
+  exec "$CONCRETE_FUZZ_FLOCK" 9
+fi
+printf 'control waiting for grandchild' >&2
+(
+  exec 9>>"$1" || exit 1
+  "$CONCRETE_FUZZ_FLOCK" -n 9 || exit 1
+  trap "" TERM
+  : > "$2" || exit 1
+  exec "$CONCRETE_FUZZ_SLEEP" 30
+) &
+wait "$!"
+"#
+
+private def forkProbe : String := r#"
+ulimit -Su && ulimit -Hu || exit 1
+children=()
+cleanup() {
+  if (( ${#children[@]} )); then
+    kill "${children[@]}"
+    wait "${children[@]}"
+  fi
+}
+trap cleanup EXIT
+for ((i = 0; i < 8; i++)); do
+  "$CONCRETE_FUZZ_SLEEP" 30 &
+  children+=("$!")
+done
+exit 0
+"#
+
+private def describe (result : Option Output) : String :=
+  match result with
+  | none => "timed out"
+  | some output =>
+    s!"exit {output.exitCode}, stdout {repr (String.fromUTF8! output.stdout)}, stderr {repr (String.fromUTF8! output.stderr)}"
+
 private def controls (runner : Runner) : IO Unit := do
-  let banner ← attempts runner 3000 #[runner.helper, "banner"]
+  let banner ← attempts runner 3000
+    (bashCommand runner "printf 'timeout: sending signal TEST\n' >&2; exit 124")
   unless banner.any (fun (retried, output) => !retried && output.exitCode == 124 &&
       output.stderr == "timeout: sending signal TEST\n".toUTF8) do
     throw (IO.userError "watchdog mistook child stderr or exit 124 for a timeout")
@@ -112,31 +199,59 @@ private def controls (runner : Runner) : IO Unit := do
     let lock := (work / "grandchild.lock").toString
     let ready := (work / "grandchild.ready").toString
     let result ← attempts { runner with graceMs := 100 } 1000
-      #[runner.helper, "grandchild", lock, ready]
+      ((bashCommand runner grandchildProbe) ++ #[lock, ready])
     unless result.any (fun (retried, output) => retried && output.exitCode == 0 &&
         output.stderr.size == 0) do
       throw (IO.userError "watchdog retry could not acquire the TERM-ignoring grandchild's lock")
-  let forkBaseline ← attempt runner 3000 #[runner.helper, "fork", "unrestricted"]
-  let forkCapped ← attempt { runner with processCap := 1 } 3000 #[runner.helper, "fork", "capped"]
-  unless forkBaseline.any (·.exitCode == 0) && forkCapped.any (·.exitCode == 0) do
-    throw (IO.userError "watchdog process cap did not distinguish the two fork probes")
-  let addressSpace ← attempt runner 3000 #[runner.helper, "address-space"]
-  unless addressSpace.any (·.exitCode == 0) do
-    throw (IO.userError "watchdog address-space cap did not stop the mapping probe")
+  let forkBaseline ← attempt runner 10000 (bashCommand runner forkProbe)
+  let forkCapped ← attempt { runner with processCap := 1 } 25000 (bashCommand runner forkProbe)
+  -- Bash takes its fork-failure exit after retrying EAGAIN.
+  unless forkBaseline.any (·.exitCode == 0) && forkCapped.any (fun output =>
+      output.exitCode == 254 && output.stdout == "1\n1\n".toUTF8) do
+    throw (IO.userError s!"watchdog fork probes: baseline {describe forkBaseline}, capped {describe forkCapped}")
+  let allocation := bashCommand runner "ulimit -Sv && ulimit -Hv || exit 1; printf -v buffer '%*s' 67108864 ''; exit 0"
+  let addressBaseline ← attempt runner 3000 allocation
+  let addressCapped ← attempt { runner with addressKiB := 32768 } 3000 allocation
+  unless addressBaseline.any (·.exitCode == 0) && addressCapped.any (fun output =>
+      output.exitCode == 2 && output.stdout == "32768\n32768\n".toUTF8) do
+    throw (IO.userError s!"watchdog allocation probes: baseline {describe addressBaseline}, capped {describe addressCapped}")
+  IO.FS.withTempDir fun work => do
+    let command := bashCommand runner
+      (r#"ulimit -Su 64 && ulimit -Hu 128 && ulimit -Sv 131072 && ulimit -Hv 262144 ||
+          exit 1
+          exec "$@""#)
+    let check := bashCommand runner "ulimit -Su && ulimit -Hu && ulimit -Sv && ulimit -Hv"
+    let result ← attempt runner 3000
+      (command ++ bashCommand runner launcher ++ #[(work / "out").toString, (work / "err").toString,
+        (work / "ready").toString, toString runner.processCap, toString runner.addressKiB] ++ check)
+    unless result.any (·.exitCode == 0) && (← (work / "out").pathExists) &&
+        (← IO.FS.readFile (work / "out")) == "64\n128\n131072\n262144\n" do
+      throw (IO.userError "watchdog launcher changed tighter inherited limits")
   IO.println "Slice 0 watchdog controls passed"
 
-def run : IO UInt32 := do
-  let some helper ← IO.getEnv "CONCRETE_FUZZ_CHILD"
+private def tool (name : String) : IO String := do
+  let some path ← IO.getEnv ("CONCRETE_FUZZ_" ++ name)
     | throw (IO.userError "run nix develop .#fuzz --command concrete-slice0-fuzz")
+  return path
+
+def run (args : List String) : IO UInt32 := do
+  unless args.isEmpty || args == ["--controls-only"] do
+    throw (IO.userError "usage: concrete-slice0-fuzz [--controls-only]")
   let workers ← workerCount
-  let runner : Runner := { helper, env := #[("LEAN_NUM_THREADS", some workers)] }
-  watchSignals
+  let runner : Runner := {
+    bash := ← tool "BASH"
+    kill := ← tool "KILL"
+    cancel := ← tool "CANCEL"
+    env := #[("LEAN_NUM_THREADS", some workers), ("BASH_ENV", none)]
+  }
   try
     controls runner
+    checkCancellation runner
   catch error =>
-    let sig ← cancelled
+    let sig ← cancelled runner
     if sig != 0 then return 128 + sig
     throw error
+  if args == ["--controls-only"] then return 0
   let dir := "scripts/checks/compiler/diff_fuzz"
   IO.FS.withTempDir fun work => do
     let lean := #["lake", "env", "lean", "-M", "16000"]
@@ -150,4 +265,4 @@ def run : IO UInt32 := do
 
 end Slice0Fuzz.GateRunner
 
-def main : IO UInt32 := Slice0Fuzz.GateRunner.run
+def main : List String → IO UInt32 := Slice0Fuzz.GateRunner.run

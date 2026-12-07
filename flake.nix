@@ -55,19 +55,34 @@
               unpackPhase = "tar --zstd -xf $src";
               installPhase = "mkdir -p $out && cp -R lean-4.35.0-${asset.name}/. $out/";
             };
-          fuzzGate = pkgs.runCommandCC "concrete-slice0-fuzz" {
-            nativeBuildInputs = [ pkgs.makeWrapper ];
-          } ''
-            mkdir -p "$out/bin" "$out/libexec"
-            flags="-std=gnu11 -Wall -Wextra -Werror"
-            $CC $flags ${./scripts/checks/compiler/diff_fuzz/posix.c} -o "$out/libexec/fuzz-child"
-            $CC $flags -Wno-unused-parameter -DLEAN_WATCHDOG \
-              -I${leanRelease}/include -c ${./scripts/checks/compiler/diff_fuzz/posix.c} -o watchdog.o
-            LEAN_NUM_THREADS=4 ${leanRelease}/bin/lean -M 16000 -DwarningAsError=true \
-              --root=${./scripts/checks/compiler/diff_fuzz} --c=Gate.c ${./scripts/checks/compiler/diff_fuzz}/Gate.lean
-            LEAN_CC="$CC" ${leanRelease}/bin/leanc Gate.c watchdog.o -L${leanRelease}/lib -o "$out/libexec/fuzz-gate"
-            makeWrapper "$out/libexec/fuzz-gate" "$out/bin/concrete-slice0-fuzz" \
-              --set CONCRETE_FUZZ_CHILD "$out/libexec/fuzz-child"
+          fuzzGate = pkgs.writeShellScriptBin "concrete-slice0-fuzz" ''
+            work=$(${pkgs.coreutils}/bin/mktemp -d) || exit 125
+            trap '${pkgs.coreutils}/bin/rm -rf -- "$work"' EXIT
+            trap 'echo 1 > "$work/cancel"' HUP
+            trap 'echo 2 > "$work/cancel"' INT
+            trap 'echo 15 > "$work/cancel"' TERM
+            export LEAN_NUM_THREADS="''${LEAN_NUM_THREADS:-4}"
+            export CONCRETE_FUZZ_CANCEL="$work/cancel"
+            export CONCRETE_FUZZ_BASH=${pkgs.bash}/bin/bash
+            export CONCRETE_FUZZ_KILL=${pkgs.coreutils}/bin/kill
+            export CONCRETE_FUZZ_SLEEP=${pkgs.coreutils}/bin/sleep
+            export CONCRETE_FUZZ_FLOCK=${if pkgs.stdenv.isLinux then pkgs.util-linux else pkgs.flock}/bin/flock
+
+            # Give Lean a separate process group so this shell can relay
+            # cancellation and wait for Lean to clean up its child group.
+            set -m
+            ${leanRelease}/bin/lean -M 16000 -DwarningAsError=true \
+              --run ${./scripts/checks/compiler/diff_fuzz/Gate.lean} "$@" &
+            gate=$!
+            wait -f "$gate"
+            status=$?
+            if [[ -s $CONCRETE_FUZZ_CANCEL ]]; then
+              trap "" HUP INT TERM
+              wait -f "$gate"
+              read -r signal < "$CONCRETE_FUZZ_CANCEL"
+              exit "$((128 + signal))"
+            fi
+            exit "$status"
           '';
           # pyyaml so scripts/tests/check_workflow_yaml.sh can actually run: it needs pyyaml or ruby
           # and FAILS (rather than skips) without either. The only non-stdlib module any gate imports.

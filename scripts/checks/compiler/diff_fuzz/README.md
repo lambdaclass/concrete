@@ -54,6 +54,14 @@ After building `Concrete`, run it locally with:
 LEAN_NUM_THREADS=4 nix develop .#fuzz --command concrete-slice0-fuzz
 ```
 
+Pass `--controls-only` to exercise the watchdog without compiling or running
+the corpus. Lean starts each attempt in a fresh session, tracks its deadline
+independently of its output, and sends KILL to the group before retrying.
+The pinned Bash launcher applies the lower of each inherited soft or hard
+limit and the watchdog ceiling (64 GiB of address space and 40,000 processes).
+The Linux and macOS CI gate jobs run the same watchdog controls, including
+kernel enforcement of a lower process and address-space ceiling.
+
 The gate runs the generator self-test and submits replayed bytes to the
 production registry. It checks returns on registered Memory carriers for
 accepted inputs, and checks typed scanner, source and LCB limit observations.
