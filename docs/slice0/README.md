@@ -1,0 +1,124 @@
+# Concrete Slice 0
+
+This draft describes the current checkout and the planned day-one release.
+Release claims are pending qualification on the integrated revision.
+
+## Build and run
+
+The day-one targets are x86_64 Linux, AArch64 Linux and Apple Silicon macOS.
+Installation is through Nix. The release will pin clang, the linker, the sysroot,
+startup objects and libraries. Linux executables will link statically against
+pinned musl.
+
+<!-- TODO-GENERATED: Release Nix install and signature/provenance verification commands from the signed release manifest. -->
+
+To try the current checkout from its root, build the CLI in the Nix development
+shell. Use a fresh output path for each example.
+
+```sh
+nix develop
+lake build concrete
+.lake/build/bin/concrete build tests/slice0/answer.con -o build/answer --backend llvm
+./build/answer/llvm.exe
+echo "$?"
+.lake/build/bin/concrete build tests/slice0/bindings.con -o build/bindings --backend lcb
+./build/bindings/lcb.exe
+echo "$?"
+```
+
+Each program exits with status 42 and prints nothing. The source path must be a
+canonical project-relative `.con` path. Omit `--backend` to build both backends.
+
+## Language and project file
+
+A program is a single `fn main() -> u8` with zero or more immutable
+`let name: u8 = expr;` bindings followed by one `return expr;`. Expressions
+use unsuffixed decimal literals from 0 to 255, reads of previously bound
+locals, parentheses and left-associative checked `+`. Operands evaluate
+left to right. Source uses UTF-8, ASCII identifiers subject to the reserved
+name rules, space, tab, LF and CR whitespace, and `//` line comments.
+See the [surface grammar](../../ConcreteSpec/Spec/Surface0.lean).
+
+From [answer.con](../../tests/slice0/answer.con):
+
+```con
+fn main() -> u8 { return 20 + 22; }
+```
+
+From [bindings.con](../../tests/slice0/bindings.con):
+
+```con
+fn main() -> u8 {
+    let self: u8 = 20;
+    let as: u8 = 1;
+    return (self + as) + (self + as);
+}
+```
+
+The current checked build refuses [overflow.con](../../tests/slice0/overflow.con).
+Backend limits can also cause a build refusal.
+
+The project root may contain a TOML 1.0.0 file named `Concrete.toml`. Without it, the driver uses
+language rules 0.1 and the default SSA work limit. With it, the rules pin is
+required and the work limit is optional.
+
+```toml
+language-rules-version = "0.1"
+
+[budgets]
+ssa-work-ticks = 64000000
+```
+
+In the current schema, `budgets` can also use TOML dotted keys or inline-table
+syntax. The work limit is an integer from 1 through 9,223,372,036,854,775,807
+and defaults to 64,000,000 ticks. Other keys and tables are refused.
+See the [manifest schema](../../ConcreteSpec/Spec/Manifest.lean).
+
+<!-- TODO-GENERATED: Release language pin, manifest keys and defaults from the integrated manifest schema and driver settings. Confirm stack policy support against the registered stack-policy result. -->
+<!-- TODO-GENERATED: Release route and refusal examples from the registered driver, located diagnostics and tests/manifest.tsv after the reseal. -->
+
+## Proof boundary
+
+<!-- TODO-GENERATED: Replace the draft proof status with the claim table from the integrated chain registry used by concrete facts and offline replay. List theorem roots, endpoints and open premises per backend, route and target. -->
+
+| Backend | Current proof status | Day-one endpoint |
+| --- | --- | --- |
+| LCB | The registered refinement theorem starts at parsed source and reaches `LCBInput`. | Declarative source spec to `LCBInput`. |
+| LLVM | The registered emitter theorem uses `P_registered_print` (`P_print` at the exact output). Source-to-module composition is open. | Declarative source spec to the LLVM module pair (`component.ll` and `launcher.ll`), with its registered premises. |
+
+A native claim is conditional on the premises for the exact build and target.
+The proof boundary stops before real machine code and OS execution.
+See the [current registered theorem coverage](../../Concrete/README.md#the-end-to-end-theorem).
+Run `.lake/build/bin/concrete facts` for the current theorem coverage and premises.
+
+<!-- TODO-GENERATED: Report proof replay, native conformance and stack-policy results separately from the integrated claim registry, replay checks and release qualification. -->
+
+## Assumptions
+
+<!-- TODO-GENERATED: Replace this draft summary with exact premise IDs, scope and owners from the integrated claim registry and Concrete/PremiseCatalog.lean, including publication, real OS fidelity and macOS premises. -->
+
+- For native LLVM, `P_llvm_module_wf`, `P_llvm_module_semantics` and
+  `P_toolchain[llvm]` cover module well-formedness, interpretation and object compilation.
+- For native LCB, `P_lcb_compatibility` covers Linux and `P_lcb_native`
+  covers the macOS route. Runtime lowering and assembly have separate premises
+  (`P_lcb_runtime_lowering` and `P_assembler`).
+- `P_link_inputs`, `P_linker`, `P_loader` and `P_isa` cover link inputs,
+  linking, loading and machine-model fidelity. Real OS fidelity is a separate
+  open assumption. Launch, stack availability, scheduling and stderr/exit
+  progress also have premises. On macOS, `dyld` and `libSystem` fidelity
+  must be named explicitly for the release.
+- The distributed tool relies on `P_lean_kernel`, `P_lean_compiler` and
+  `P_lean_runtime`. The [premise catalog](../../Concrete/PremiseCatalog.lean)
+  records the current identities and their scope.
+- Day-one publication assumes no other process modifies the output directory
+  during the build. The planned pure Lean CLI stages output in a fresh directory
+  and publishes by rename to an absent destination. It will refuse non-empty
+  destinations. The publication contract does not guarantee power-loss durability.
+
+## Unsupported
+
+Windows, Intel macOS, freestanding targets and non-Nix installation are outside
+the day-one scope. Language features outside the subset above are unsupported,
+including other types and arithmetic, mutable bindings, branches, loops,
+function calls, modules, borrowing and I/O. The current LCB proof provides no
+guarantee about runtime resource exhaustion.
