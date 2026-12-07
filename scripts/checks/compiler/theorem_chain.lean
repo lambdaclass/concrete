@@ -31,9 +31,14 @@ gate reads the registration as data and names no slice, key count or instance of
    appears in the root. The shared composition reaches no stage theorem or direct composition
    lemma through its whole `Concrete` dependency closure. The driver theorem's statement is its
    registered statement and its proof applies the root to its own route and run.
-6. Coverage: for every key and every slot of its route, the slot's coverage theorem is in the
-   registry coverage of that field, and every theorem in the coverage of a field is bound at that
-   field by some key whose route contains it (pass blocks included).
+6. Coverage, per key: every slot's binding is one value from which both its witness theorem and
+   its coverage are derived (`SlotBinding`). For every key and every slot of its route, the
+   coverage is in the registry coverage of that field, and the binding proves that key's own
+   contract, written here (`expectedKind`): a stage theorem concludes the soundness of the
+   field's edge at the key's bundle on the key's backend; a pass block's certification certifies
+   the key's bundle at the field's IR point and its coverage is the block's soundness from that
+   certification. Every theorem in the coverage of a field is bound at that field by some key
+   whose route contains it.
 7. Gaps: every continuation link is a catalog premise with its catalog proposition, or a gap on
    the closed allow-list below with exactly its endpoints and pinned statement; every allowed gap
    of the key's backend appears exactly once; every pinned statement is a proposition.
@@ -445,16 +450,106 @@ private def checkDriver (inputs : Inputs) (entry : ChainEntry) : MetaM (Except S
       return .error s!"{driver}: does not apply {entry.root} to its own run"
     return .ok ()
 
-/-- Every key's slots are covered by registered theorems, and every registered theorem of a
-field is bound there by a key whose route contains the field. -/
+/-- The kind of each registry field, written independently of the descriptor: the stage edge
+it runs, or the IR point of its pass block. -/
+private def expectedKind : Name → Option (Sum Name Name)
+  | `lexer => some (.inl ``Edge.lexer)
+  | `parser => some (.inl ``Edge.parser)
+  | `elaborator => some (.inl ``Edge.elaborator)
+  | `eligibility => some (.inl ``Edge.eligibility)
+  | `typing => some (.inl ``Edge.typing)
+  | `admission => some (.inl ``Edge.admission)
+  | `lowerCore => some (.inl ``Edge.lowerCore)
+  | `lowerUnchecked => some (.inl ``Edge.lowerUnchecked)
+  | `mirPasses => some (.inr ``IRPoint.mir)
+  | `lowerMemory => some (.inl ``Edge.lowerMemory)
+  | `memoryPasses => some (.inr ``IRPoint.memory)
+  | `buildSSA => some (.inl ``Edge.buildSSA)
+  | `ssaPasses => some (.inr ``IRPoint.ssa)
+  | `buildBIR => some (.inl ``Edge.buildBIR)
+  | `birPasses => some (.inr ``IRPoint.bir)
+  | `emit => some (.inl ``Edge.emit)
+  | _ => none
+
+/-- Run `k` on the chain's bundle at a profile of the key's backend whose other fields are
+variables. -/
+private def withKeyBundle {α : Type} (entry : ChainEntry) (k : Expr → MetaM α) : MetaM α :=
+  withLocalDeclD `target (mkConst ``Concrete.Backend.LCB.Target) fun target =>
+  withLocalDeclD `slots (mkConst ``Nat) fun slots =>
+  withLocalDeclD `stack (mkConst ``Nat) fun stack =>
+  withLocalDeclD `work (mkConst ``Nat) fun work => do
+    let profile := mkAppN (mkConst ``Profile.mk)
+      #[mkConst (backendCtor entry.key.backend), target, slots, stack, work]
+    k (mkApp (mkConst entry.passes) profile)
+
+/-- Whether `thm` applies at the key's bundle with conclusion `expected`: its conclusion unifies
+with `expected`, and every hypothesis left is an equation that holds by `rfl` at the key's
+bundle, one of the `granted` propositions, or a proposition at a slot whose registry stage is one
+of the key's named premises. -/
+private def appliesAt (entry : ChainEntry) (registryExpr : Expr) (field thm : Name)
+    (expected : Expr) (granted : List Expr := []) : MetaM (Except String Unit) := do
+  let some info := (← getEnv).find? thm | return .error s!"{thm}: no such theorem"
+  let ty ← instantiateTypeLevelParams info.toConstantVal (← mkFreshLevelMVars info.levelParams.length)
+  let (mvars, _, concl) ← forallMetaTelescope ty
+  unless ← isDefEq concl expected do
+    return .error s!"does not conclude {← ppExpr expected}"
+  for m in mvars do
+    let m ← instantiateMVars m
+    unless m.isMVar do continue
+    let hTy ← instantiateMVars (← inferType m)
+    unless ← isProp hTy do return .error s!"leaves {← ppExpr hTy} undetermined"
+    if let some (_, lhs, rhs) := hTy.eq? then
+      unless ← isDefEq lhs rhs do
+        return .error s!"needs {← ppExpr hTy}, which does not hold by rfl"
+    else if ← granted.anyM (isDefEq hTy) then
+      continue
+    else
+      let kind ← stageKind? registryExpr field
+      unless entry.premises.any fun p => kind == some (namedPremiseKind p.id) do
+        return .error s!"needs {← ppExpr hTy}, which is no named premise of the key at that stage"
+  return .ok ()
+
+/-- A binding's theorem, by its constructor. -/
+private def bindingParts {kind : SlotKind} : SlotBinding kind → Sum Name Name
+  | .stage t => .inl t
+  | .passes certified => .inr certified
+
+/-- Coverage per key: for every key and every slot of its route, the coverage derived from the
+slot's binding is registered for the field, and the binding proves that key's applicable
+contract. At a stage slot the stage theorem concludes the soundness of the field's own edge
+(`expectedKind`) at the key's bundle on the key's backend. At a pass block the certification
+concludes the ordered certification of the key's bundle at the field's own IR point, and the
+coverage concludes the block's soundness from exactly that certification. Every registered
+theorem of a field is the coverage at that field of some key whose route contains it. -/
 private def checkCoverage (inputs : Inputs) : MetaM (Except String Unit) := do
   for entry in inputs.chains do
     for s in (routeSlots entry.key.route).slots do
-      let some cov := inputs.coverage.find? (·.field == s.slot.field)
-        | return .error s!"{s.slot.field}: no coverage entry"
-      let theoremName := (entry.binding s).coverage
-      unless cov.theoremNames.contains theoremName do
-        return .error s!"{s.slot.field} of {keyName entry.key}: {theoremName} is not registered for the field"
+      let field := s.slot.field
+      let at_ := s!"{field} of {keyName entry.key}"
+      let some cov := inputs.coverage.find? (·.field == field)
+        | return .error s!"{field}: no coverage entry"
+      let binding := entry.binding s
+      unless cov.theoremNames.contains binding.coverage do
+        return .error s!"{at_}: {binding.coverage} is not registered for the field"
+      let some kind := expectedKind field | return .error s!"{field}: unclassified field"
+      let result ← withKeyBundle entry fun bundle => do
+        let registryExpr ← mkAppM ``registry #[bundle]
+        match kind, bindingParts binding with
+        | .inl edge, .inl t =>
+          let expected ← mkAppM ``Stage.Sound #[bundle, mkConst edge]
+          return (← appliesAt entry registryExpr field t expected).mapError
+            fun e => s!"{at_}: {t} does not apply at the key's bundle: {e}"
+        | .inr k, .inr certified =>
+          let certifiedTy ← mkAppM ``PassesCertified #[bundle, mkConst k]
+          if let .error e ← appliesAt entry registryExpr field certified certifiedTy then
+            return .error s!"{at_}: {certified} does not certify the key's bundle: {e}"
+          let contract := binding.coverage
+          let sound ← mkAppM ``Pipeline.Sound
+            #[← mkAppM (`Concrete.Interfaces.Registry ++ field) #[registryExpr]]
+          return (← appliesAt entry registryExpr field contract sound [certifiedTy]).mapError
+            fun e => s!"{at_}: {contract} is not the block's soundness from its certification: {e}"
+        | _, _ => return Except.error s!"{at_}: the binding's kind is not the field's"
+      if let .error e := result then return .error e
   for cov in inputs.coverage do
     for name in cov.theoremNames do
       let used := inputs.chains.any fun c =>
@@ -726,12 +821,14 @@ open TheoremChain in
   let llvmChecked : Concrete.Driver.InstanceKey := ⟨slice0, .llvm, .checked⟩
   let editChain := fun key (f : ChainEntry → ChainEntry) => base.chains.map fun e =>
     if e.key == key then f e else e
-  let plantedBinding := fun (e : ChainEntry) (s : AnySlot) =>
-    if s.slot.field == `buildSSA then
-      ⟨``TheoremChainControls.plantedAdapter, (e.binding s).coverage⟩ else e.binding s
-  let swapSSACoverage := fun (e : ChainEntry) (s : AnySlot) =>
-    if s.slot.field == `ssaPasses then
-      { e.binding s with coverage := ``Concrete.Premises.registeredBirPasses_sound } else e.binding s
+  -- Rebind one slot of a chain, keeping its kind.
+  let rebind := fun (e : ChainEntry) (field : Name) (b : (s : AnySlot) → SlotBinding s.slot.kind)
+      (s : AnySlot) => if s.slot.field == field then b s else e.binding s
+  let bindAt := fun (n : Name) (s : AnySlot) => (match s.slot.kind with
+    | .stage _ => .stage n
+    | .passes _ => .passes n : SlotBinding s.slot.kind)
+  let registerAt := fun (field n : Name) => base.coverage.map fun c =>
+    if c.field == field then { c with theoremNames := c.theoremNames ++ [n] } else c
   let controls : List (String × Inputs × String) := [
     ("a dropped slot",
       { base with chains := editChain lcbChecked fun e => { e with spine := ``TheoremChainControls.droppedSpine } },
@@ -740,8 +837,11 @@ open TheoremChain in
       { base with chains := editChain lcbChecked fun e => { e with spine := ``TheoremChainControls.assumedSpine } },
       "assumedSpine: hypothesis of type"),
     ("an axiom planted behind an adapter",
-      { base with chains := editChain lcbChecked fun e =>
-          { e with spine := ``TheoremChainControls.plantedSpine, binding := plantedBinding e } },
+      { base with
+          chains := editChain lcbChecked fun e =>
+            { e with spine := ``TheoremChainControls.plantedSpine
+                     binding := rebind e `buildSSA (bindAt ``TheoremChainControls.plantedAdapter) }
+          coverage := registerAt `buildSSA ``TheoremChainControls.plantedAdapter },
       "plantedSpine: depends on axiom TheoremChainControls.plantedSSA"),
     ("a same-statement export that bypasses its witness",
       { base with chains := editChain lcbChecked fun e => { e with root := ``TheoremChainControls.bypassRefines } },
@@ -790,9 +890,21 @@ open TheoremChain in
           if e.field == `lexer then { e with theoremNames := e.theoremNames ++
             [``Concrete.Frontend.Validate.lexer_validated] } else e },
       "Concrete.Frontend.Validate.lexer_validated: registered for lexer but absent from every applicable chain"),
-    ("an unregistered pass-block binding",
-      { base with chains := editChain lcbChecked fun e => { e with binding := swapSSACoverage e } },
-      "ssaPasses of slice 0 lcb checked: Concrete.Premises.registeredBirPasses_sound is not registered"),
+    ("an unregistered pass-block contract",
+      { base with coverage := base.coverage.map fun c =>
+          if c.field == `ssaPasses then { c with theoremNames := [] } else c },
+      "ssaPasses of slice 0 lcb checked: Concrete.Premises.registeredSsaPasses_sound is not registered for the field"),
+    ("the checked LLVM emitter bound to the LCB emitter's theorem (coverage swap)",
+      { base with
+          chains := editChain llvmChecked fun e =>
+            { e with binding := rebind e `emit (bindAt ``Concrete.Backend.ValidateEmit.emit_sound_lcb) } },
+      "emit of slice 0 llvm checked: Concrete.Backend.ValidateEmit.emit_sound_lcb does not apply at the key's bundle: needs"),
+    ("a pass block certified for another bundle",
+      { base with
+          chains := editChain lcbChecked fun e =>
+            { e with binding := rebind e `ssaPasses (bindAt
+                ``ConcreteChecks.StageInterfaces.SecondInstanceControl.declining_certified) } },
+      "ssaPasses of slice 0 lcb checked: ConcreteChecks.StageInterfaces.SecondInstanceControl.declining_certified does not certify the key's bundle"),
     ("an unregistered gap",
       { base with chains := editChain lcbChecked fun e =>
           { e with continuation := e.continuation ++

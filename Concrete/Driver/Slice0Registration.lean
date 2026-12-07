@@ -8,8 +8,9 @@ One descriptor (`ChainEntry`) per registered key (`registeredKeys`) owns everyth
 report and the theorem-chain gate read about that key's chain:
 
 * the executable bundle the chain is about (the instance's `passes`);
-* for each slot of the route, the theorem proving the slot's contract in the witness and the
-  generic contract theorem the registry coverage records for it (`SlotBinding`);
+* for each slot of the route, one binding from which the theorem proving the slot's contract in
+  the witness and the theorem the registry coverage records for it are both derived
+  (`SlotBinding`);
 * the named witness (the spine) of the route's slot sequence, the designated adapters the gate
   may unfold to reach the slot proofs, and the catalog premises the spine is conditional on,
   each with its proposition (`PremiseBinding`);
@@ -30,14 +31,33 @@ namespace Concrete.Driver
 
 open Concrete.Interfaces Concrete.Chain ConcreteSpec.StageInterface
 
-/-- What one slot of a chain is bound to: the theorem proving the slot's contract in the
-witness, and the generic contract theorem the registry coverage records for the slot. At a stage
-slot they are the same theorem; at a pass block the witness proves the bundle's ordered
-certification and the coverage theorem is the block's soundness from certification. -/
-structure SlotBinding where
-  witness : Lean.Name
-  coverage : Lean.Name
-  deriving Repr, BEq
+/-- What one slot of a chain is bound to, as one value indexed by the slot's kind, from which
+both the witness theorem (`SlotBinding.witness`) and the registry coverage
+(`SlotBinding.coverage`) are derived, so the two cannot disagree. At a stage slot it is the stage
+theorem proving the slot's contract, which the coverage records. At a pass block it is the theorem
+certifying the bundle's ordered pass list there; the coverage records the block's fixed soundness
+from that certification (`passBlockContract`). -/
+inductive SlotBinding : SlotKind → Type where
+  | stage {edge : Edge} (theoremName : Lean.Name) : SlotBinding (.stage edge)
+  | passes {k : IRPoint} (certified : Lean.Name) : SlotBinding (.passes k)
+
+/-- The soundness of a pass block from the ordered certification of its members, on every bundle
+(`Concrete.Premises.registeredMirPasses_sound` and its siblings). -/
+def passBlockContract : IRPoint → Lean.Name
+  | .mir => ``Concrete.Premises.registeredMirPasses_sound
+  | .memory => ``Concrete.Premises.registeredMemoryPasses_sound
+  | .ssa => ``Concrete.Premises.registeredSsaPasses_sound
+  | .bir => ``Concrete.Premises.registeredBirPasses_sound
+
+/-- The theorem the witness applies at the slot. -/
+def SlotBinding.witness {kind : SlotKind} : SlotBinding kind → Lean.Name
+  | .stage t => t
+  | .passes c => c
+
+/-- The theorem the registry coverage records for the slot. -/
+def SlotBinding.coverage {kind : SlotKind} : SlotBinding kind → Lean.Name
+  | .stage t => t
+  | .passes (k := k) _ => passBlockContract k
 
 /-- A catalog premise a chain is conditional on, with the proposition the spine's hypothesis
 must apply to the chain's bundle. -/
@@ -78,7 +98,7 @@ structure ChainEntry where
   the key's executable instance runs. -/
   passes : Lean.Name
   /-- The binding of each slot of the route. -/
-  binding : AnySlot → SlotBinding
+  binding : (s : AnySlot) → SlotBinding s.slot.kind
   /-- The named witness of the route's slot sequence. -/
   spine : Lean.Name
   /-- The definitions and theorems the gate may unfold to reach the slot proofs. -/
@@ -100,31 +120,25 @@ structure ChainEntry where
 
 /-- The binding of each slot of the Slice 0 chains. The emitter's depends on the backend; every
 pass block is certified by the production bundle's empty pass lists. -/
-def slice0Binding (backend : BackendKind) (s : AnySlot) : SlotBinding :=
-  let stage := fun (n : Lean.Name) => (⟨n, n⟩ : SlotBinding)
-  match s with
-  | ⟨_, _, .lexer⟩ => stage ``Concrete.Frontend.Validate.lexer_sound
-  | ⟨_, _, .parser⟩ => stage ``Concrete.Frontend.Validate.parser_sound
-  | ⟨_, _, .elaborator⟩ => stage ``Concrete.Frontend.Validate.elaborator_sound
-  | ⟨_, _, .eligibility⟩ => stage ``Concrete.Chain.eligibility_sound
-  | ⟨_, _, .typing⟩ => stage ``Concrete.Chain.typing_sound
-  | ⟨_, _, .admission⟩ => stage ``Concrete.IntegratedCore.admission_sound
-  | ⟨_, _, .lowerCore⟩ => stage ``Concrete.Core.LowerMIR.lowerCore_sound
-  | ⟨_, _, .lowerUnchecked⟩ => stage ``Concrete.Core.LowerMIR.lowerUnchecked_sound
-  | ⟨_, _, .mirPasses⟩ =>
-    ⟨``Concrete.Slice0EndToEnd.passes_certified, ``Concrete.Premises.registeredMirPasses_sound⟩
-  | ⟨_, _, .lowerMemory⟩ => stage ``Concrete.Memory.Validate.lowerMemory_sound
-  | ⟨_, _, .memoryPasses⟩ =>
-    ⟨``Concrete.Slice0EndToEnd.passes_certified, ``Concrete.Premises.registeredMemoryPasses_sound⟩
-  | ⟨_, _, .buildSSA⟩ => stage ``Concrete.Memory.ReferenceSSA.buildSSA_sound
-  | ⟨_, _, .ssaPasses⟩ =>
-    ⟨``Concrete.Slice0EndToEnd.passes_certified, ``Concrete.Premises.registeredSsaPasses_sound⟩
-  | ⟨_, _, .buildBIR⟩ => stage ``Concrete.BIR.Build.build_registered_sound
-  | ⟨_, _, .birPasses⟩ =>
-    ⟨``Concrete.Slice0EndToEnd.passes_certified, ``Concrete.Premises.registeredBirPasses_sound⟩
-  | ⟨_, _, .emit⟩ => match backend with
-    | .lcb => stage ``Concrete.Backend.ValidateEmit.emit_sound_lcb
-    | .llvm => stage ``Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print
+def slice0Binding (backend : BackendKind) : (s : AnySlot) → SlotBinding s.slot.kind
+  | ⟨_, _, .lexer⟩ => .stage ``Concrete.Frontend.Validate.lexer_sound
+  | ⟨_, _, .parser⟩ => .stage ``Concrete.Frontend.Validate.parser_sound
+  | ⟨_, _, .elaborator⟩ => .stage ``Concrete.Frontend.Validate.elaborator_sound
+  | ⟨_, _, .eligibility⟩ => .stage ``Concrete.Chain.eligibility_sound
+  | ⟨_, _, .typing⟩ => .stage ``Concrete.Chain.typing_sound
+  | ⟨_, _, .admission⟩ => .stage ``Concrete.IntegratedCore.admission_sound
+  | ⟨_, _, .lowerCore⟩ => .stage ``Concrete.Core.LowerMIR.lowerCore_sound
+  | ⟨_, _, .lowerUnchecked⟩ => .stage ``Concrete.Core.LowerMIR.lowerUnchecked_sound
+  | ⟨_, _, .mirPasses⟩ => .passes ``Concrete.Slice0EndToEnd.passes_certified
+  | ⟨_, _, .lowerMemory⟩ => .stage ``Concrete.Memory.Validate.lowerMemory_sound
+  | ⟨_, _, .memoryPasses⟩ => .passes ``Concrete.Slice0EndToEnd.passes_certified
+  | ⟨_, _, .buildSSA⟩ => .stage ``Concrete.Memory.ReferenceSSA.buildSSA_sound
+  | ⟨_, _, .ssaPasses⟩ => .passes ``Concrete.Slice0EndToEnd.passes_certified
+  | ⟨_, _, .buildBIR⟩ => .stage ``Concrete.BIR.Build.build_registered_sound
+  | ⟨_, _, .birPasses⟩ => .passes ``Concrete.Slice0EndToEnd.passes_certified
+  | ⟨_, _, .emit⟩ => .stage (match backend with
+    | .lcb => ``Concrete.Backend.ValidateEmit.emit_sound_lcb
+    | .llvm => ``Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print)
 
 /-- The printer premise of the LLVM chains. -/
 def printPremise : PremiseBinding := ⟨"P_print", ``Concrete.Premises.P_registered_print⟩

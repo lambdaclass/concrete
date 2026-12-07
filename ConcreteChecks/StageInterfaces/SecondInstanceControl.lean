@@ -109,11 +109,13 @@ theorem declining_refines : DecliningSourceToLCB := fun ran =>
   checked_refines (decliningSpine.realize (decliningReady ran) ran)
 
 /-- The binding of the second instance's slots: the Slice 0 LCB stage theorems, and the
-declining pass's certification at every pass block. -/
-def decliningBinding (s : AnySlot) : Driver.SlotBinding :=
-  match s with
-  | ⟨_, _, .mirPasses⟩ | ⟨_, _, .memoryPasses⟩ | ⟨_, _, .ssaPasses⟩ | ⟨_, _, .birPasses⟩ =>
-    ⟨``declining_certified, ``declining_certified⟩
+declining bundle's certification at every pass block (whose coverage is the block's soundness
+from certification, `Driver.passBlockContract`). -/
+def decliningBinding : (s : AnySlot) → Driver.SlotBinding s.slot.kind
+  | ⟨_, _, .mirPasses⟩ => .passes ``declining_certified
+  | ⟨_, _, .memoryPasses⟩ => .passes ``declining_certified
+  | ⟨_, _, .ssaPasses⟩ => .passes ``declining_certified
+  | ⟨_, _, .birPasses⟩ => .passes ``declining_certified
   | s => Driver.slice0Binding .lcb s
 
 /-- The second instance's chain at its key. -/
