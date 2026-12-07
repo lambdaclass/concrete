@@ -105,9 +105,12 @@ def DecliningSourceToLCB : Prop :=
       .checked).run input = .ok output →
     SourceToLCB (declining (Concrete.Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork)) input output
 
-/-- The second instance's root: the shared composition of its realized witness. -/
-theorem declining_refines : DecliningSourceToLCB := fun ran =>
-  checked_refines (decliningSpine.realize (decliningReady ran) ran)
+/-- The second instance's root: the chain composer applied to its witness and the run. -/
+theorem declining_refines : DecliningSourceToLCB :=
+  fun {target maxSlots maxStack maxWork input output} ran =>
+    And.left (Chain.compose (backend := .lcb) (bundle := declining)
+      (profile := Concrete.Slice0EndToEnd.runProfile target maxSlots maxStack maxWork) decliningSpine
+      ⟨input, output, ran⟩ (decliningReady ran))
 
 /-- The second instance's driver statement: every successful typed run of the selected declining
 instance at a full LCB profile refines its source program. -/
@@ -137,7 +140,7 @@ def decliningBinding : (s : AnySlot) → Driver.SlotBinding s.slot.kind
 def decliningChain : Driver.ChainEntry :=
   { Driver.slice0Chain lcbKey with
     passes := ``declining, binding := decliningBinding, spine := ``decliningSpine, adapters := []
-    ready := ``decliningReady, root := ``declining_refines, rootStatement := ``DecliningSourceToLCB
+    root := ``declining_refines, rootStatement := ``DecliningSourceToLCB
     driver := (``declining_run_refines, ``DecliningDriverRefines) }
 
 /-- The second registration's chains: the second instance's at its key, the registered ones

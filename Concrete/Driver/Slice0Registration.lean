@@ -4,28 +4,28 @@ import Concrete.Driver.Refines
 /-!
 # The registered Slice 0 chains
 
-One descriptor (`ChainEntry`) per registered key (`registeredKeys`) owns everything the trust
-report and the theorem-chain gate read about that key's chain:
+One descriptor (`ChainEntry`) per registered key (`registeredKeys`) owns what the trust report and
+the theorem-chain gate read about that key's chain, and it is only a selector of proofs:
 
 * the executable bundle the chain is about (the instance's `passes`);
 * for each slot of the route, one binding from which the theorem proving the slot's contract in
   the witness and the theorem the registry coverage records for it are both derived
   (`SlotBinding`);
 * the named witness (the spine) of the route's slot sequence, the designated adapters the gate
-  may unfold to reach the slot proofs, and the catalog premises the spine is conditional on,
-  each with its proposition (`PremiseBinding`);
-* the theorem derived from the spine, the shared composition it goes through, and the fixed
-  statement it must have; and the driver theorem transferring it to the typed run of the key's
-  selected instance, which `concrete build` executes, with its statement;
-* the native continuation after the registered output: endpoint-indexed links (`NativeLink`)
-  over one run of the chain's bundle at its route (`Concrete.Premises.NativeRun`), each a catalog
-  premise or a registered gap whose fixed statement in `Concrete.Premises.Statements` is a
-  proposition about that run.
+  may unfold to reach the slot proofs, and the ids of the catalog premises the spine is
+  conditional on;
+* the theorem derived from the spine and the fixed statement it must have; and the driver theorem
+  transferring it to the typed run of the key's selected instance, which `concrete build`
+  executes, with its statement.
+
+A registration supplies no composition and no continuation: every root is the chain composer
+(`Concrete.Chain.compose`) applied to its spine, and the native continuation after the registered
+output is the composer's own (`Concrete.Chain.Gaps`, reported from `Concrete.Chain.continuation`).
 
 `Concrete.Premises.stageCoverage`, the trusted-base chain lines, the axiom inventory of the
 chain theorems and the theorem-chain gate (`scripts/checks/compiler/theorem_chain.lean`) are all
 projected from `chains`. The gate checks this table against the actual proof terms, the sealed
-registry (reflected independently), the catalog and its own closed gap allow-list.
+registry (reflected independently) and its own contracts and inventories.
 -/
 
 namespace Concrete.Driver
@@ -60,79 +60,6 @@ def SlotBinding.coverage {kind : SlotKind} : SlotBinding kind → Lean.Name
   | .stage t => t
   | .passes (k := k) _ => passBlockContract k
 
-/-- A catalog premise a chain is conditional on, with the proposition the spine's hypothesis
-must apply to the chain's bundle. -/
-structure PremiseBinding where
-  id : String
-  proposition : Lean.Name
-  deriving Repr, BEq
-
-/-- The artifact endpoints of the native continuation of one registered run on `backend`
-(`Concrete.Premises.NativeRun`): the input the run reads, its registered output, the exact module
-pair `concrete build` writes for an LLVM output (a point only the LLVM backend has), and the image
-a pinned build of those bytes links. -/
-inductive NativePoint : BackendKind → Type where
-  | source {backend : BackendKind} : NativePoint backend
-  | output {backend : BackendKind} : NativePoint backend
-  | modules : NativePoint .llvm
-  | image {backend : BackendKind} : NativePoint backend
-
-/-- The type of the artifact a point denotes for a run at a native profile. -/
-abbrev NativePoint.Artifact {backend : BackendKind} (profile : Concrete.ImageTheorem.Profile) :
-    NativePoint backend → Type
-  | .source => Source
-  | .output => BackendOutput (Concrete.Premises.nativeProfile backend profile)
-  | .modules => ByteArray × ByteArray
-  | .image => ByteArray
-
-/-- The artifact a point denotes for one run: its input, its registered output, the two module
-byte arrays of its LLVM output (`LLVMInput.bytesAt`); the image is a build's, which a link's
-statement binds through its pinned handoff of exactly those bytes, so the run alone does not
-determine it. -/
-def NativePoint.ofRun {backend : BackendKind} {passes : Concrete.Premises.Bundle} {route : Route}
-    {profile : Concrete.ImageTheorem.Profile} (run : Concrete.Premises.NativeRun backend passes route profile) :
-    (p : NativePoint backend) → Option (p.Artifact profile)
-  | .source => some run.input
-  | .output => some run.output
-  | .modules => some (run.llvm.bytesAt .component, run.llvm.bytesAt .launcher)
-  | .image => none
-
-/-- The name of a point, for reports. -/
-def NativePoint.name {backend : BackendKind} : NativePoint backend → String
-  | .source => "source"
-  | .output => "output"
-  | .modules => "modules"
-  | .image => "image"
-
-/-- A link of the native continuation on `backend`, indexed by the artifacts it connects. Its
-statement is a proposition about one run of the chain's bundle at the chain's route
-(`Concrete.Premises.NativeLinkStatement backend`), so the artifacts and bytes at its endpoints are
-that run's (`NativePoint.ofRun`), and adjacent links share them. A premise link names a catalog
-premise and its statement; a gap link names its issue and its fixed statement and blocks
-composition at that link until a later step discharges it. -/
-inductive NativeLink (backend : BackendKind) : NativePoint backend → NativePoint backend → Type where
-  | premise {a b : NativePoint backend} (id : String) (statement : Lean.Name) : NativeLink backend a b
-  | gap {a b : NativePoint backend} (issue : String) (statement : Lean.Name) : NativeLink backend a b
-
-/-- A link on `backend` with its endpoints, for inventories. -/
-structure AnyLink (backend : BackendKind) where
-  source : NativePoint backend
-  target : NativePoint backend
-  link : NativeLink backend source target
-
-/-- The issue and statement of a gap link. -/
-def AnyLink.gap? {backend : BackendKind} (l : AnyLink backend) : Option (String × Lean.Name) :=
-  match l.link with
-  | .gap issue statement => some (issue, statement)
-  | .premise _ _ => none
-
-/-- The link with its statement replaced, at the same endpoints and of the same kind. -/
-def AnyLink.restate {backend : BackendKind} (l : AnyLink backend) (statement : Lean.Name) :
-    AnyLink backend :=
-  ⟨l.source, l.target, match l.link with
-    | .gap issue _ => .gap issue statement
-    | .premise id _ => .premise id statement⟩
-
 /-- One registered chain. -/
 structure ChainEntry where
   key : InstanceKey
@@ -145,20 +72,15 @@ structure ChainEntry where
   spine : Lean.Name
   /-- The definitions and theorems the gate may unfold to reach the slot proofs. -/
   adapters : List Lean.Name
-  /-- The catalog premises the spine is conditional on, in hypothesis order. -/
-  premises : List PremiseBinding
-  /-- The theorem giving the route's entry invariant from a successful run. -/
-  ready : Lean.Name
-  /-- The shared composition the root applies to the realized chain, if any. -/
-  compose : Option Lean.Name
-  /-- The theorem derived from the spine, and the fixed statement it must have. -/
+  /-- The ids of the catalog premises the spine is conditional on, in hypothesis order. -/
+  premises : List String
+  /-- The theorem the chain composer derives from the spine, and the fixed statement it must
+  have. -/
   root : Lean.Name
   rootStatement : Lean.Name
   /-- The driver theorem transferring the root to the typed run of the key's selected instance
   (the run `concrete build` executes), and its statement. Every chain has one. -/
   driver : Lean.Name × Lean.Name
-  /-- The continuation after the registered output, over the key's backend's artifacts. -/
-  continuation : List (AnyLink key.backend)
 
 /-- The binding of each slot of the Slice 0 chains. The emitter's depends on the backend; every
 pass block is certified by the production bundle's empty pass lists. -/
@@ -183,27 +105,7 @@ def slice0Binding (backend : BackendKind) : (s : AnySlot) → SlotBinding s.slot
     | .llvm => ``Concrete.Premises.emit_sound_of_registered_print)
 
 /-- The printer premise of the LLVM chains. -/
-def printPremise : PremiseBinding := ⟨"P_print", ``Concrete.Premises.P_registered_print⟩
-
-/-- The LCB continuation of a run: ISS-0159's image obligation from the output to the image, and,
-as a separate link from the source to the image, the bridge composing `registered_refines` with
-it. Each statement is stated over the chain's own run, at any registered bundle. -/
-def lcbContinuation : List (AnyLink .lcb) :=
-  [⟨.output, .image, .gap "ISS-0159" ``Concrete.Premises.LCBImageGap⟩,
-   ⟨.source, .image, .gap "ISS-0159" ``Concrete.Premises.LCBImageBridge⟩]
-
-/-- The LLVM continuation of a run: ISS-0156's source composition to the exact module pair,
-ISS-0157's module-to-image tool handoff, and ISS-0159's image obligation from the source to the
-image. -/
-def llvmContinuation : List (AnyLink .llvm) :=
-  [⟨.source, .modules, .gap "ISS-0156" ``Concrete.Premises.LLVMSourceToModules⟩,
-   ⟨.modules, .image, .gap "ISS-0157" ``Concrete.Premises.LLVMImageHandoffGap⟩,
-   ⟨.source, .image, .gap "ISS-0159" ``Concrete.Premises.LLVMImageGap⟩]
-
-/-- The continuation of each backend. -/
-def slice0Continuation : (backend : BackendKind) → List (AnyLink backend)
-  | .lcb => lcbContinuation
-  | .llvm => llvmContinuation
+def printPremise : String := "P_print"
 
 private def slice0Adapters : List Lean.Name :=
   [``Concrete.Slice0EndToEnd.checkedSpine, ``Concrete.Slice0EndToEnd.uncheckedSpine,
@@ -218,25 +120,19 @@ def slice0Chain (key : InstanceKey) : ChainEntry :=
       spine := match route with
         | .checked => ``Concrete.Slice0EndToEnd.checkedLCBSpine
         | .unchecked => ``Concrete.Slice0EndToEnd.uncheckedLCBSpine
-      adapters := slice0Adapters, premises := [], ready := ``Concrete.Slice0EndToEnd.ready
-      compose := some (match route with
-        | .checked => ``Concrete.Chain.checked_refines
-        | .unchecked => ``Concrete.Chain.unchecked_refines)
+      adapters := slice0Adapters, premises := []
       root := ``Concrete.Slice0EndToEnd.registered_refines
       rootStatement := ``Concrete.Premises.Slice0SourceToLCB
-      driver := (``Concrete.Driver.run_refines, ``Concrete.Premises.Slice0DriverRefines)
-      continuation := slice0Continuation key.backend }
+      driver := (``Concrete.Driver.run_refines, ``Concrete.Premises.Slice0DriverRefines) }
   | .llvm, route =>
     { key, passes := ``Concrete.Slice0EndToEnd.passes, binding := slice0Binding .llvm
       spine := match route with
         | .checked => ``Concrete.Slice0EndToEnd.checkedLLVMSpine
         | .unchecked => ``Concrete.Slice0EndToEnd.uncheckedLLVMSpine
       adapters := slice0Adapters, premises := [printPremise]
-      ready := ``Concrete.Slice0EndToEnd.ready, compose := none
       root := ``Concrete.Slice0EndToEnd.registered_realizes_llvm
       rootStatement := ``Concrete.Premises.RegistryLLVMRealizes
-      driver := (``Concrete.Driver.run_realizes_llvm, ``Concrete.Premises.Slice0DriverLLVMRealizes)
-      continuation := slice0Continuation key.backend }
+      driver := (``Concrete.Driver.run_realizes_llvm, ``Concrete.Premises.Slice0DriverLLVMRealizes) }
 
 /-- The registered chain of every registered key. -/
 def chains : List ChainEntry := registeredKeys.map slice0Chain
@@ -298,18 +194,15 @@ theorem cliClaims_build (first backend : BackendKind) (target : Backend.LCB.Targ
   · exact front_production _ _
   · exact slice0Instance_uniform backend .checked
 
-/-- The theorems of a chain whose axioms the inventory records: the spine, the root, the shared
-composition, the driver theorem and every slot's theorems. -/
+/-- The theorems of a chain whose axioms the inventory records: the spine, the root, the chain
+composer, the driver theorem and every slot's theorems. -/
 def ChainEntry.theorems (entry : ChainEntry) : List Lean.Name :=
-  [entry.spine, entry.root] ++ entry.compose.toList ++ [entry.driver.1] ++
+  [entry.spine, entry.root, ``Concrete.Chain.compose, entry.driver.1] ++
     (routeSlots entry.key.route).slots.flatMap fun s =>
       [(entry.binding s).witness, (entry.binding s).coverage]
 
-private def AnyLink.render {backend : BackendKind} (l : AnyLink backend) : String :=
-  let ends := s!"{l.source.name} -> {l.target.name}"
-  match l.link with
-  | .premise id statement => s!"premise {id} {statement} ({ends})"
-  | .gap issue statement => s!"gap {issue} {statement} ({ends})"
+private def Gap.render {backend : BackendKind} (g : Gap backend) : String :=
+  s!"gap {g.issue} {g.statement} ({g.source.name} -> {g.target.name})"
 
 private def backendName : BackendKind → String
   | .lcb => "lcb"
@@ -321,18 +214,19 @@ private def routeName : Route → String
 
 /-- The trusted-base line of one chain: each slot of the route with its theorem, in pipeline
 order, then the spine, its premises, the derived theorem and its statement, the driver theorem,
-and the continuation. -/
+and the backend's continuation (`Concrete.Chain.continuation`). -/
 def ChainEntry.line (entry : ChainEntry) : String :=
   let slots := (routeSlots entry.key.route).slots.map fun s =>
     let b := entry.binding s
     if b.witness == b.coverage then s!"{s.slot.field} {b.witness}"
     else s!"{s.slot.field} {b.witness} ({b.coverage})"
   let premises := if entry.premises.isEmpty then "" else
-    s!" under {", ".intercalate (entry.premises.map (·.id))}"
+    s!" under {", ".intercalate entry.premises}"
   let driver := s!"; {entry.driver.1} transfers it to the driver's run"
   s!"chain slice {entry.key.slice.val} {backendName entry.key.backend} {routeName entry.key.route}: " ++
     " -> ".intercalate slots ++
-    s!"; witness {entry.spine}{premises} derives {entry.root} : {entry.rootStatement}{driver}; then " ++
-    "; ".intercalate (entry.continuation.map AnyLink.render)
+    s!"; witness {entry.spine}{premises} derives {entry.root} : {entry.rootStatement} by " ++
+    s!"Concrete.Chain.compose{driver}; then " ++
+    "; ".intercalate ((continuation entry.key.backend).map Gap.render)
 
 end Concrete.Driver

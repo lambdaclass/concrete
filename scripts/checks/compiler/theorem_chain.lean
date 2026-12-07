@@ -5,87 +5,99 @@ import ConcreteChecks.StageInterfaces.SecondInstanceControl
 
 /-!
 Theorem-chain gate (R-0743 step 7d.1). For every registered chain (`Concrete.Driver.chains`) it
-checks, against the live proof terms, that the chain's theorem is derived from a witness that
-applies each slot's registered theorem exactly once, in the descriptor's pipeline order. The
-gate reads the registration as data and names no slice, key count or instance of its own.
+checks, against the live proof terms, that the chain's theorem is the chain composer
+(`Concrete.Chain.compose`) applied to a witness that proves each slot's contract by the slot's
+registered theorem, in the descriptor's pipeline order. The gate reads the registration as data
+and names no slice, key count or instance of its own. A registration supplies only its selector,
+its selection domain theorem, its keys and, per key, the names of its proofs (`ChainEntry`); the
+premise contracts, the gap inventory and every contract compared below are the gate's own.
+
+Composition is by construction. `Concrete.Chain.compose` is the only composition: its type takes
+the route's witness (`SlotChainProof`, each slot's exact contract at the bundle, in pipeline
+order), one run and its entry invariant, and concludes the chain's claim about that run, whose
+native continuation takes every registered gap of the backend at that run. A root's arm must be
+exactly that composer applied to the registered spine, projected to the run conclusion; nothing
+else may stand between them, so a discarded argument, a repacked realization or a composition
+re-proved from the stages' `*_validated` theorems is not the composer's application and fails.
+The composer itself is audited once: its statement against the gate's composer contract (which
+pins the run conclusion, every gap and the image conclusion), its axioms and its binders.
 
 1. Registry fields: every field of the sealed `Registry` is exactly one descriptor slot and
    every descriptor slot is a field (reflected from the structure).
 2. Route order: each route's descriptor sequence equals both an inventory written here and the
    ordered projections extracted from the sealed route construction (`Registry.pipeline` at an
    abstract bundle, through `pipelineAppend` boundaries).
-3. Keys: the registered keys are exactly the selection domain of the registration's instance
+3. Keys: the registration is nonempty, its keys are exactly the selection domain of its instance
    selector (`Driver.select_ok_iff` for the CLI's `Driver.select`), unique, and complete over the
    reflected backends and routes of every registered slice; every key has exactly one chain, and
    at every full profile of the key's backend the instance the selector returns at the key runs
    exactly the chain's bundle (`checkSelected`).
 4. Witness: each spine's statement is exactly a `SlotChainProof` of the chain's bundle over the
    route's slot sequence at a profile of the key's backend whose other fields are universally
-   quantified, with exactly the registered catalog premises (each the catalog's proposition
-   applied to that bundle) as hypotheses; the registered premises are exactly the catalog
-   premises the registry's stages on the route name (`routePremises`), in pipeline order.
+   quantified, with one hypothesis per registered premise, each by body the gate's contract of
+   that premise (`premiseContracts`) at that bundle; the registered premises are exactly the
+   premises the sealed registry's stages on the route name (`routePremises`), in pipeline order.
    Unfolding only the chain's designated adapters, its slots are the route's slots, in order,
    each proved by the slot's registered theorem; a premise enters a slot's proof only where the
    registry stage at that slot is that named premise.
-5. Derivation, against contracts the gate writes (the registration never supplies both sides of
-   a comparison): each root statement, at the key's route, is by body (`isDefEq`) the gate's root
+5. Composer: `Concrete.Chain.compose`, at each backend, has by body the gate's composer contract
+   (`composerContract`): over every bundle, route and native profile, from the route's witness,
+   a run and its entry invariant, the backend's run conclusion, and every allowed gap of the
+   backend at the run, in inventory order, giving the backend's image conclusion. The composer's
+   report inventory (`Concrete.Chain.continuation`) is exactly the gate's gap inventory
+   (`gapsOf`: issue and typed endpoints, in order), each statement is by body its contract at
+   every bundle, and their conjunction is the composer's `Gaps`.
+6. Roots and drivers: each root statement, at the key's route, is by body the gate's root
    contract: every run of the chain's bundle at the route on a profile of the key's backend with
-   four independent variables, under exactly the route's named premises, has the backend's
-   conclusion (`TheoremChainContracts.sourceToLCB` on LCB; the route's realization on LLVM,
-   whose source composition is ISS-0156's gap). Every chain has a driver transfer whose
-   statement is by body the gate's driver contract: the same conclusion for every typed run
-   (`Driver.runFor`) of the instance the registration's selector returns at the key. In the
-   root's arm for the key's route, the proof is the registered composition applied to `rfl`
-   wiring and to the realization of exactly the key's spine (applied to the root's own variables
-   and premises) on the root's own run, or the realization itself; the driver's proof applies
-   the root to its own route and run. The composition's statement is the gate's composition
-   contract, quantified over every bundle on the key's backend (so no theorem about a particular
-   bundle, such as a stage's `*_validated`, applies), and its proof consumes each slot's realized
-   handoff, in the route's order, without handing the realization to any other lemma
-   (`checkConsumes`).
-6. Coverage, per key: every slot's binding is one value from which both its witness theorem and
+   four independent variables, under exactly the route's named premises (the gate's contracts),
+   has the backend's conclusion (`TheoremChainContracts.sourceToLCB` on LCB; the route's
+   realization on LLVM, whose source composition is ISS-0156's gap). In the root's arm for the
+   key's route, the proof is exactly `And.left (Concrete.Chain.compose spine run ready)` with
+   `spine` the key's registered spine applied to the root's own variables. Every chain has a
+   driver transfer whose statement is by body the gate's driver contract (the same conclusion for
+   every typed run, `Driver.runFor`, of the instance the selector returns at the key) and whose
+   proof applies the root to its own route and run.
+7. Coverage, per key: every slot's binding is one value from which both its witness theorem and
    its coverage are derived (`SlotBinding`). For every key and every slot of its route, the
-   coverage is in the registry coverage of that field, and the binding proves that key's own
-   contract, written here (`expectedKind`): a stage theorem concludes the soundness of the
-   field's edge at the key's bundle on the key's backend; a pass block's certification certifies
-   the key's bundle at the field's IR point and its coverage is the block's soundness from that
-   certification. Every theorem in the coverage of a field is bound at that field by some key
-   whose route contains it.
-7. Gaps: every continuation link is typed by the key's backend's artifacts (`NativePoint`; the
-   module pair is an LLVM point). A premise link names a catalog premise the catalog applies on
-   the key's backend, on the closed premise-link allow-list at its backend and endpoints, with
-   its pinned contract (no Slice 0 premise is registered as a link). Otherwise it is a gap on
-   the closed allow-list below at exactly its endpoints. A gap's statement is a proposition about
-   one run of a bundle at a route (`Concrete.Premises.NativeRun`, whose fields the gate checks
-   are the run's input, output and successful run), so its endpoints are that run's artifacts and
-   bytes; instantiated at the chain's own bundle and route, its body is the gap's contract written
-   here (`TheoremChainContracts`). Every allowed gap of the key's backend appears exactly once.
-8. Axioms: everything the gate trusts (`trustedDeclarations`: the selector and its selection
-   domain theorem, every chain's bundle, slot theorems and pass-block contracts, premises, spine,
-   root and statement, composition, driver transfer and statement, continuation statements, the
-   gate's own contracts and every `Concrete.Chain` declaration) depends only on propext,
-   Quot.sound and Classical.choice.
-9. Semantic binders: the shared engine of the frozen audit (`ConcreteChecks.SemanticBinders`)
-   finds no open semantic binder in the spines, compositions, driver theorems, every root and
-   its statement (the LLVM roots included), the realization and the pass-block contract, with
-   the registered bundles audited as data whose registered pass lists the audit follows
+   coverage is in the registry coverage of that field (`coverageOf` the registration's chains),
+   and the binding proves that key's own contract, written here (`expectedKind`): a stage theorem
+   concludes the soundness of the field's edge at the key's bundle on the key's backend, leaving
+   only `rfl` wiring or, at a stage that is a named premise, exactly that premise's contract at
+   the bundle; a pass block's certification certifies the key's bundle at the field's IR point and
+   its coverage is the block's soundness from that certification. Every theorem in the coverage of
+   a field is bound at that field by some key whose route contains it.
+8. Native run and builds: the run every gap is stated over (`Concrete.Premises.NativeRun`) is the
+   successful run of the bundle at the route from its input to its output, and the native build
+   records the gap contracts quantify over (`RegistryLCBBuild`, `RegistryLLVMBuild`) have exactly
+   the fields written here, reflected from their own constructors.
+9. Axioms: everything the gate trusts (`trustedDeclarations`: the selector and its selection
+   domain theorem, every chain's bundle, slot theorems and pass-block contracts, spine, root and
+   statement, driver transfer and statement, the continuation statements, the gate's own
+   contracts and every `Concrete.Chain` declaration, the composer included) depends only on
+   propext, Quot.sound and Classical.choice.
+10. Semantic binders: the shared engine of the frozen audit (`ConcreteChecks.SemanticBinders`)
+   finds no open semantic binder in the spines, driver theorems, every root and its statement,
+   both run conclusions of the composer, the realization and the pass-block contract, with the
+   registered bundles audited as data whose registered pass lists the audit follows
    (`auditedDeclarations`, `checkBinders`). A successful run equation is a carrier only at a
    sealed refusal type.
 
-Controls run the same checker on mutated inputs and require the targeted diagnostic. A second
-registration (`ConcreteChecks.StageInterfaces.SecondInstanceControl`: its own selector, chains,
-root and statement) runs through the same checker unedited.
+Controls run the same checker on mutated inputs, or on mutated copies of the declarations it
+inspects, and require the targeted diagnostic next to a passing baseline. A second registration
+(`ConcreteChecks.StageInterfaces.SecondInstanceControl`: its own selector, chains, root and
+statement) runs through the same checker unedited.
 -/
 
-/-! ## Independent contracts of the registered gaps
+/-! ## The gate's contracts
 
-Each allowed gap's statement is checked by its body against the contract below, written here
-independently of `Concrete.Premises.Statements` (as `premise_catalog.lean` does for the image
-step): the handoffs, the named native premises, the source refinement and the source-to-image
-correspondence are restated, so a statement replaced by `True`, a dropped conjunct or hypothesis,
-or a handoff consuming other bytes than the run's fails. Each contract is a proposition about one
-run of the chain's own bundle at the chain's own route (`Concrete.Premises.NativeRun`, whose
-shape the gate checks separately), so the gate instantiates it at the chain's bundle and route. -/
+The propositions the gate compares registered statements with, written here independently of
+`Concrete.Chain.Native` and `Concrete.Premises.Statements` (as `premise_catalog.lean` does for the
+image step): the printer premise, the handoffs, the named native premises, the source refinement,
+the source-to-image correspondence, each gap and each backend's image conclusion are restated, so
+a statement replaced by `True`, a dropped conjunct or hypothesis, or a handoff consuming other
+bytes than the run's fails. Each gap contract is a proposition about one run of a bundle at a
+route (`Concrete.Premises.NativeRun`, whose shape the gate checks separately), and the gate checks
+each gap at every bundle, route, profile and run. -/
 
 namespace TheoremChainContracts
 
@@ -104,6 +116,16 @@ abbrev CheckerBundle : Type := (profile : Concrete.Interfaces.Profile) → Passe
 abbrev CheckerRun (backend : BackendKind) (passes : CheckerBundle) (route : Route)
     (profile : Concrete.ImageTheorem.Profile) : Type :=
   Concrete.Premises.NativeRun backend passes route profile
+
+/-- The catalog's printer premise `P_print` at a bundle, restated: the frozen printer contract on
+every well-formed BIR the bundle's registered LLVM edge emits successfully. The gate owns this
+proposition (`TheoremChain.premiseContracts`): spine hypotheses, coverage hypotheses, root and
+driver contracts and the gap contracts are compared with it, never with a catalog entry. -/
+def registeredPrint {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (passes : Passes slice0 ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) : Prop :=
+  ∀ bir output, Concrete.Interfaces.BIR.WF (language := sliceLanguage slice0) bir →
+    (registry passes).emit.run bir = .ok output →
+    P_print (language := sliceLanguage slice0) bir output
 
 def lcbOut {passes : CheckerBundle} {route : Route} {profile : Concrete.ImageTheorem.Profile}
     (run : CheckerRun .lcb passes route profile) : LCBInput (checkerProfile .lcb profile) :=
@@ -290,7 +312,7 @@ def lcbBridge (passes : CheckerBundle) (_route : Route) (profile : Concrete.Imag
 /-- ISS-0156, LLVM source composition (source → modules). -/
 def llvmSourceModules (passes : CheckerBundle) (_route : Route)
     (profile : Concrete.ImageTheorem.Profile) (run : CheckerRun .llvm passes _route profile) : Prop :=
-  Concrete.Premises.P_registered_print (passes (checkerProfile .llvm profile)) →
+  registeredPrint (passes (checkerProfile .llvm profile)) →
   ∃ stream ast tree program,
     (registry (passes (checkerProfile .llvm profile))).lexer.run run.input = .ok stream ∧
     Lexes run.input stream ∧
@@ -331,7 +353,7 @@ def llvmHandoffImage (_passes : CheckerBundle) (_route : Route)
 /-- ISS-0159, LLVM image obligation (source → image). -/
 def llvmImage (passes : CheckerBundle) (_route : Route) (profile : Concrete.ImageTheorem.Profile)
     (run : CheckerRun .llvm passes _route profile) : Prop :=
-  Concrete.Premises.P_registered_print (passes (checkerProfile .llvm profile)) →
+  registeredPrint (passes (checkerProfile .llvm profile)) →
   ∀ {Env : Type} {platform : TargetReference Env profile.target}
     (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver)
     (build : Concrete.Premises.RegistryLLVMBuild),
@@ -346,6 +368,46 @@ def llvmImage (passes : CheckerBundle) (_route : Route) (profile : Concrete.Imag
       Concrete.Elab.surfaceProgram tree = some program ∧
       sourceImage n run.input.project program build.image
 
+/-- The source program `passes` lexes and parses from `input`, with the exact lexer and parser
+runs and their judgments, corresponds with the modeled process of `image`. -/
+def sourceImageOf {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    {iprofile : Concrete.Interfaces.Profile} (passes : Passes slice0 iprofile) (input : Source)
+    (image : ByteArray) : Prop :=
+  ∃ stream ast tree program,
+    (registry passes).lexer.run input = .ok stream ∧
+    Lexes input stream ∧
+    (registry passes).parser.run stream = .ok ast ∧
+    ParsesWith (sliceParser slice0) stream.parserView ast ∧
+    cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+    Concrete.Elab.surfaceProgram tree = some program ∧
+    sourceImage n input.project program image
+
+/-- The LCB image conclusion of a run from `input` to `output`: every build whose pinned handoff
+consumes the exact output under the LCB-path premises at it yields an image the source program
+corresponds with. -/
+def lcbImagePost (passes : CheckerBundle) (profile : Concrete.ImageTheorem.Profile)
+    (input : Source) (output : LCBInput (checkerProfile .lcb profile)) : Prop :=
+  ∀ {Env : Type} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver)
+    (build : Concrete.Premises.RegistryLCBBuild),
+    lcbHandoff profile tools resolve output build →
+    lcbPremises n input.project output build →
+    sourceImageOf n (passes (checkerProfile .lcb profile)) input build.image
+
+/-- The LLVM image conclusion of a run from `input` to `output`: under the printer premise of the
+bundle, every build whose pinned handoff consumes the exact module pair under the LLVM-path
+premises at it yields an image the source program corresponds with. -/
+def llvmImagePost (passes : CheckerBundle) (profile : Concrete.ImageTheorem.Profile)
+    (input : Source) (output : LLVMInput (checkerProfile .llvm profile)) : Prop :=
+  registeredPrint (passes (checkerProfile .llvm profile)) →
+  ∀ {Env : Type} {platform : TargetReference Env profile.target}
+    (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver)
+    (build : Concrete.Premises.RegistryLLVMBuild),
+    llvmHandoff profile tools resolve output build →
+    llvmPremises n output build →
+    sourceImageOf n (passes (checkerProfile .llvm profile)) input build.image
+
 end TheoremChainContracts
 
 open Lean Meta Elab Command Term
@@ -353,7 +415,7 @@ open Concrete.Interfaces Concrete.Chain Concrete.Driver ConcreteSpec.StageInterf
 
 namespace TheoremChain
 
-/-! ## Independent inventory -/
+/-! ## The gate's own inventories -/
 
 private def lowering : List Name :=
   [`mirPasses, `lowerMemory, `memoryPasses, `buildSSA, `ssaPasses, `buildBIR, `birPasses, `emit]
@@ -365,53 +427,39 @@ private def expectedRoute : Route → List Name
 
 private def standardAxioms : List Name := [``propext, ``Quot.sound, ``Classical.choice]
 
-/-- A gap the closed allow-list admits: the backend whose chains carry it, its issue, its
-endpoints and its pinned contract, a proposition about one run of a bundle at a route
-(`TheoremChainContracts`) that the gate instantiates at each chain's own bundle and route
+/-- The premise catalog the gate owns: each premise a registry stage may name, with the gate's
+contract of its proposition at a bundle. A stage's named premise outside this list fails. -/
+def premiseContracts : List (String × Name) :=
+  [("P_print", ``TheoremChainContracts.registeredPrint)]
+
+/-- A gap the gate's inventory admits on `backend`: its issue, its typed endpoints and its pinned
+contract, a proposition about one run of a bundle at a route (`TheoremChainContracts`)
 (docs/decisions.md, step 7d.1). -/
-structure AllowedGap where
-  backend : BackendKind
+structure AllowedGap (backend : BackendKind) where
   issue : String
   source : NativePoint backend
   target : NativePoint backend
   contract : Name
 
-/-- The closed allow-list of registered gaps. -/
-def allowedGaps : List AllowedGap :=
-  [⟨.lcb, "ISS-0159", .output, .image, ``TheoremChainContracts.lcbImage⟩,
-   ⟨.lcb, "ISS-0159", .source, .image, ``TheoremChainContracts.lcbBridge⟩,
-   ⟨.llvm, "ISS-0156", .source, .modules, ``TheoremChainContracts.llvmSourceModules⟩,
-   ⟨.llvm, "ISS-0157", .modules, .image, ``TheoremChainContracts.llvmHandoffImage⟩,
-   ⟨.llvm, "ISS-0159", .source, .image, ``TheoremChainContracts.llvmImage⟩]
+/-- The gap inventory of each backend, in the order the composer conjoins its gaps. -/
+def gapsOf : (backend : BackendKind) → List (AllowedGap backend)
+  | .lcb =>
+    [⟨"ISS-0159", .output, .image, ``TheoremChainContracts.lcbImage⟩,
+     ⟨"ISS-0159", .source, .image, ``TheoremChainContracts.lcbBridge⟩]
+  | .llvm =>
+    [⟨"ISS-0156", .source, .modules, ``TheoremChainContracts.llvmSourceModules⟩,
+     ⟨"ISS-0157", .modules, .image, ``TheoremChainContracts.llvmHandoffImage⟩,
+     ⟨"ISS-0159", .source, .image, ``TheoremChainContracts.llvmImage⟩]
 
-/-- A catalog premise the closed allow-list admits as a native continuation link: the backend
-whose chains carry it, its catalog id, its endpoints and its pinned contract, a proposition about
-one run of a bundle at a route (as for gaps). -/
-structure AllowedPremiseLink where
-  backend : BackendKind
-  id : String
-  source : NativePoint backend
-  target : NativePoint backend
-  contract : Name
-
-/-- The closed allow-list of premise links. No catalog premise is registered as a native link of
-a Slice 0 chain: the native premises of each backend enter through the hypotheses of the gaps'
-pinned statements (`RegistryLCBPremises`, `RegistryLLVMPremises`), and `P_print` is the LLVM
-emitter stage's named premise, assumed by the spine. -/
-def allowedPremiseLinks : List AllowedPremiseLink := []
-
-/-- The lowering paths of the premise catalog (`Concrete.ImageTheorem.LoweringPath`) a backend's
-builds take. -/
-def backendPaths : BackendKind → List Concrete.ImageTheorem.LoweringPath
-  | .lcb => [.lcbVerified, .lcbCompatibility]
-  | .llvm => [.llvm]
-
-/-- The catalog applies premise `id` on `backend`: some catalog image premise with that id lists
-one of the backend's lowering paths. -/
-def premiseAppliesOn (id : String) (backend : BackendKind) : Bool :=
-  Concrete.Premises.external.any fun e =>
-    let entry := Concrete.Premises.image e
-    entry.premise.id == id && entry.paths.any (backendPaths backend).contains
+/-- The fields of the native build records the gap contracts quantify over, written here. -/
+def expectedBuilds : List (Name × List (Name × Name)) :=
+  [(``Concrete.Premises.RegistryLCBBuild,
+     [(`revision, ``String), (`compilerIdentity, ``String), (`bodyAssembly, ``ByteArray),
+      (`runtimeAssembly, ``ByteArray), (`bodyObject, ``ByteArray), (`runtimeObject, ``ByteArray),
+      (`linkInputs, ``List), (`image, ``ByteArray)]),
+   (``Concrete.Premises.RegistryLLVMBuild,
+     [(`componentObject, ``ByteArray), (`launcherObject, ``ByteArray), (`linkInputs, ``List),
+      (`image, ``ByteArray)])]
 
 /-- The selection domain of a registration's instance selector: exactly its keys. -/
 def SelectionDomainOf
@@ -507,22 +555,15 @@ private def headName (e : Expr) : MetaM String := do
   | .const c _ => return toString c
   | f => return toString (← ppExpr f)
 
-private def isProofArg (e : Expr) : MetaM Bool := do
-  try isProof e catch _ => return false
-
 /-! ## The checker -/
 
-/-- The checker's inputs; controls mutate them. -/
+/-- The checker's inputs: what a registration supplies. Controls mutate them. -/
 structure Inputs where
   fields : Array Name
   chains : List ChainEntry
   keys : List Concrete.Driver.InstanceKey
   selector : Name := ``select
   selection : Name := ``select_ok_iff
-  gaps : List AllowedGap := allowedGaps
-  premiseLinks : List AllowedPremiseLink := allowedPremiseLinks
-  coverage : List Concrete.Premises.StageCoverage := Concrete.Premises.stageCoverage
-  catalog : List Concrete.Premises.Premise := Concrete.Premises.all
 
 private def fail {α : Type} (message : String) : MetaM (Except String α) := return .error message
 
@@ -559,6 +600,7 @@ private def keyExpr (key : Concrete.Driver.InstanceKey) : Expr :=
     (mkConst (backendCtor key.backend)) (mkConst (routeCtor key.route))
 
 private def checkKeys (inputs : Inputs) : MetaM (Except String Unit) := do
+  if inputs.keys.isEmpty then return .error "an empty registration: no registered key"
   let some info := (← getEnv).find? inputs.selection | fail s!"{inputs.selection}: no selection domain theorem"
   unless (info.type.find? (·.isConstOf inputs.selector)).isSome do
     return .error s!"{inputs.selection}: not a selection domain of {inputs.selector}"
@@ -623,36 +665,41 @@ private def withKeyBundle {α : Type} (entry : ChainEntry) (k : Expr → MetaM �
       #[mkConst (backendCtor entry.key.backend), target, slots, stack, work]
     k (mkApp (mkConst entry.passes) profile)
 
-/-- The catalog premises the registry's stages on the key's route name at `registryExpr`, in
-pipeline order, each with its catalog proposition: the only premises a chain may assume. -/
-private def routePremises (inputs : Inputs) (entry : ChainEntry) (registryExpr : Expr) :
+/-- The gate's contract of premise `id` at `bundle`. -/
+private def premiseAt (id : String) (bundle : Expr) : MetaM (Except String Expr) := do
+  let some (_, contract) := premiseContracts.find? (·.1 == id)
+    | return .error s!"{id} is no premise of the gate's catalog"
+  try return .ok (← mkAppM contract #[bundle])
+  catch _ => return .error s!"{id}'s contract does not apply at {← ppExpr bundle}"
+
+/-- The premises the sealed registry's stages on the key's route name at `registryExpr`, in
+pipeline order, each with the gate's contract: the only premises a chain may assume. -/
+private def routePremises (entry : ChainEntry) (registryExpr : Expr) :
     MetaM (Except String (List (String × Name))) := do
   let mut found : List (String × Name) := []
   for s in (routeSlots entry.key.route).slots do
     let some kind ← stageKind? registryExpr s.slot.field | continue
     unless kind.isAppOfArity ``Concrete.Contracts.EvidenceKind.namedPremise 1 do continue
     let .lit (.strVal id) := kind.appArg! | return .error s!"{s.slot.field}: a named premise without a literal id"
-    let [{ stageProposition := some proposition, .. }] := inputs.catalog.filter (·.id == id)
-      | return .error s!"{s.slot.field}: {id} is not a unique catalog premise with a proposition"
-    unless found.any (·.1 == id) do found := found ++ [(id, proposition)]
+    let some (_, contract) := premiseContracts.find? (·.1 == id)
+      | return .error s!"{s.slot.field}: {id} is no premise of the gate's catalog"
+    unless found.any (·.1 == id) do found := found ++ [(id, contract)]
   return .ok found
 
 /-- Check one witness: its statement, then its slots and their proofs. -/
-private def checkSpine (inputs : Inputs) (entry : ChainEntry) : MetaM (Except String Unit) := do
+private def checkSpine (entry : ChainEntry) : MetaM (Except String Unit) := do
   let some info := (← getEnv).find? entry.spine | fail s!"{entry.spine}: no such witness"
   let some value := info.value? (allowOpaque := true) | fail s!"{entry.spine}: no proof term"
-  for p in entry.premises do
-    let [catalogEntry] := inputs.catalog.filter (·.id == p.id)
-      | return .error s!"{entry.spine}: {p.id} is not a unique catalog premise"
-    unless catalogEntry.stageProposition == some p.proposition do
-      return .error s!"{entry.spine}: {p.id} is bound to {p.proposition}, not its catalog proposition"
-  -- The registered premises are exactly the catalog premises the registry's stages on the route
-  -- name, in pipeline order.
-  let named ← withKeyBundle entry fun bundle => do routePremises inputs entry (← mkAppM ``registry #[bundle])
-  let .ok named := named | return .error s!"{entry.spine}: the route's named premises are not catalog propositions"
-  unless entry.premises.map (·.id) == named.map (·.1) do
-    return .error s!"{entry.spine}: premises {entry.premises.map (·.id)}, but the route's stages name {named.map (·.1)}"
-  -- The statement: the profile's fields after the backend, then exactly the registered premises.
+  -- The registered premises are exactly the premises the registry's stages on the route name,
+  -- in pipeline order.
+  let named ← withKeyBundle entry fun bundle => do routePremises entry (← mkAppM ``registry #[bundle])
+  let named ← match named with
+    | .ok n => pure n
+    | .error e => return .error s!"{entry.spine}: {e}"
+  unless entry.premises == named.map (·.1) do
+    return .error s!"{entry.spine}: premises {entry.premises}, but the route's stages name {named.map (·.1)}"
+  -- The statement: the profile's fields after the backend, then one hypothesis per premise, each
+  -- the gate's contract of that premise at the chain's bundle.
   let statement ← forallTelescope info.type fun xs concl => do
     unless concl.isAppOfArity ``SlotChainProof 6 do
       return Except.error s!"{entry.spine}: not a chain witness"
@@ -667,14 +714,15 @@ private def checkSpine (inputs : Inputs) (entry : ChainEntry) : MetaM (Except St
         xs.extract 0 4 == quantified do
       return .error s!"{entry.spine}: not at an arbitrary profile of the key's backend: {← ppExpr profile}"
     let hypotheses := xs.extract 4 xs.size
-    unless hypotheses.size == entry.premises.length do
-      match hypotheses[entry.premises.length]? with
+    unless hypotheses.size == named.length do
+      match hypotheses[named.length]? with
       | some extra => return .error s!"{entry.spine}: hypothesis of type {← ppExpr (← inferType extra)}"
-      | none => return .error s!"{entry.spine}: {hypotheses.size} hypotheses for {entry.premises.length} registered premises"
-    for (h, p) in hypotheses.toList.zip entry.premises do
+      | none => return .error s!"{entry.spine}: {hypotheses.size} hypotheses for {named.length} registered premises"
+    for (h, (id, _)) in hypotheses.toList.zip named do
       let ty ← inferType h
-      unless ty.getAppFn.isConstOf p.proposition && ty.appArg! == passes do
-        return .error s!"{entry.spine}: hypothesis of type {← ppExpr ty}, expected {p.proposition} of the chain's bundle"
+      let .ok expected ← premiseAt id passes | return .error s!"{entry.spine}: {id} has no contract at the chain's bundle"
+      unless ← withDefault (isDefEq ty expected) do
+        return .error s!"{entry.spine}: hypothesis of type {← ppExpr ty} is not the gate's {id} contract at the chain's bundle"
     let seq := concl.getAppArgs[5]!
     unless seq == mkApp (mkConst ``routeSlots) (mkConst (routeCtor entry.key.route)) do
       return .error s!"{entry.spine}: index failure, the witness is over {← ppExpr seq}, not the route's slot sequence"
@@ -699,14 +747,14 @@ private def checkSpine (inputs : Inputs) (entry : ChainEntry) : MetaM (Except St
         return .error s!"{entry.spine}: {field} is proved by {proof.getAppFn}, expected {theoremName}"
       for (x, i) in xs.toList.zipIdx do
         if i < 4 || !proof.containsFVar x.fvarId! then continue
-        let some p := entry.premises[i - 4]? | return .error s!"{entry.spine}: {field}'s proof uses a hypothesis"
-        unless (← stageKind? registryExpr field) == some (namedPremiseKind p.id) do
-          return .error s!"{entry.spine}: {field}'s proof uses {p.id}, which is not that stage's named premise"
+        let some id := named[i - 4]?.map (·.1) | return .error s!"{entry.spine}: {field}'s proof uses a hypothesis"
+        unless (← stageKind? registryExpr field) == some (namedPremiseKind id) do
+          return .error s!"{entry.spine}: {field}'s proof uses {id}, which is not that stage's named premise"
     return .ok ()
 
-/-! ## Independent contracts of the roots, driver transfers and compositions
+/-! ## Contracts of the roots, driver transfers and the composer
 
-The gate writes the proposition every root, driver transfer and composition must state, from the
+The gate writes the proposition every root, driver transfer and the composer must state, from the
 key, the chain's bundle, the key's selected instance and the registry; the registration names
 only the theorems and the statements it claims, and each statement is compared by body with the
 gate's contract (`isDefEq`). A route-quantified statement is compared at the key's route. -/
@@ -724,8 +772,8 @@ private def runPost (backend : BackendKind) (route bundle input output : Expr) :
 /-- `∀ target slots stack work input output, premises → ran → post` at a profile of the key's
 backend whose other fields are the bound variables: `bundleOf profile` is the bundle the premises
 and the conclusion are about, and `ranOf profile input output` the run hypothesis. The premises
-are the registry's named premises on the key's route (`routePremises`). -/
-private def runContract (inputs : Inputs) (entry : ChainEntry) (bundleOf : Expr → MetaM Expr)
+are the registry's named premises on the key's route, each the gate's contract. -/
+private def runContract (entry : ChainEntry) (bundleOf : Expr → MetaM Expr)
     (ranOf : Expr → Expr → Expr → MetaM Expr) : MetaM (Except String Expr) :=
   withLocalDeclD `target (mkConst ``Concrete.Backend.LCB.Target) fun target =>
   withLocalDeclD `slots (mkConst ``Nat) fun slots =>
@@ -734,8 +782,9 @@ private def runContract (inputs : Inputs) (entry : ChainEntry) (bundleOf : Expr 
     let profile := mkAppN (mkConst ``Profile.mk)
       #[mkConst (backendCtor entry.key.backend), target, slots, stack, work]
     let bundle ← bundleOf profile
-    let .ok premises ← routePremises inputs entry (← mkAppM ``registry #[bundle])
-      | return .error s!"{entry.spine}: the route's named premises are not catalog propositions"
+    let premises ← match ← routePremises entry (← mkAppM ``registry #[bundle]) with
+      | .ok p => pure p
+      | .error e => return .error s!"{entry.spine}: {e}"
     withLocalDeclD `input (mkConst ``Source) fun input =>
     withLocalDeclD `output (mkApp (mkConst ``BackendOutput) profile) fun output => do
       let premiseTys := premises.toArray.map fun (id, p) => (Name.mkSimple id, fun _ => mkAppM p #[bundle])
@@ -750,10 +799,9 @@ private def okEq (lhs output : Expr) : MetaM Expr := do
   unless ty.isAppOfArity ``Except 2 do throwError "not a run: {← ppExpr ty}"
   mkEq lhs (← mkAppOptM ``Except.ok #[some ty.appFn!.appArg!, some ty.appArg!, some output])
 
-/-- The registered pipeline's run of `bundle` at the key's route. -/
-private def registryRan (entry : ChainEntry) (bundle input output : Expr) : MetaM Expr := do
-  okEq (← mkAppM ``RoutePipeline.run
-    #[← mkAppM ``Registry.pipeline #[bundle, mkConst (routeCtor entry.key.route)], input]) output
+/-- The registered pipeline's run of `bundle` at `route`. -/
+private def registryRan (route bundle input output : Expr) : MetaM Expr := do
+  okEq (← mkAppM ``RoutePipeline.run #[← mkAppM ``Registry.pipeline #[bundle, route], input]) output
 
 /-- The full profile `⟨profile, rfl⟩` of the key's backend. -/
 private def profileFor (entry : ChainEntry) (profile : Expr) : MetaM Expr := do
@@ -771,9 +819,10 @@ private def selectedInstance (inputs : Inputs) (entry : ChainEntry) : MetaM (Exc
 
 /-- The contract of the chain's root: every run of the chain's bundle at the key's route, under
 the route's named premises, has the backend's conclusion (`runPost`). -/
-private def rootContract (inputs : Inputs) (entry : ChainEntry) : MetaM (Except String Expr) :=
-  runContract inputs entry (fun profile => pure (mkApp (mkConst entry.passes) profile))
-    fun profile input output => registryRan entry (mkApp (mkConst entry.passes) profile) input output
+private def rootContract (entry : ChainEntry) : MetaM (Except String Expr) :=
+  runContract entry (fun profile => pure (mkApp (mkConst entry.passes) profile))
+    fun profile input output =>
+      registryRan (mkConst (routeCtor entry.key.route)) (mkApp (mkConst entry.passes) profile) input output
 
 /-- The contract of the chain's driver transfer: every typed run of the key's selected instance at
 a full profile (`Driver.runFor`, the run `concrete build` executes), under the route's named
@@ -782,7 +831,7 @@ private def driverContract (inputs : Inputs) (entry : ChainEntry) : MetaM (Excep
   let .ok inst ← selectedInstance inputs entry | return .error s!"{inputs.selector}: no instance at {keyName entry.key}"
   let bundleOf := fun profile => do
     mkAppM ``Concrete.Driver.ExecutableInstance.passes #[inst, ← profileFor entry profile]
-  runContract inputs entry bundleOf fun profile input output => do
+  runContract entry bundleOf fun profile input output => do
     okEq (← mkAppM ``Concrete.Driver.runFor #[inst, ← profileFor entry profile, input]) output
 
 /-- A statement at the key's route: a statement quantified over a route, instantiated at it, or
@@ -810,168 +859,141 @@ private def matchesContract (entry : ChainEntry) (statement : Name) (contract : 
     return .error s!"{statement}: at {keyName entry.key} it is not the gate's {what} contract"
   return .ok ()
 
-/-! ## Consumption of a realized chain
+/-- The image conclusion the gate requires of a run on `backend` from `input` to `output` of
+`bundle` at the native profile `profile`. -/
+private def imagePost (backend : BackendKind) (bundle profile input output : Expr) : MetaM Expr :=
+  match backend with
+  | .lcb => mkAppM ``TheoremChainContracts.lcbImagePost #[bundle, profile, input, output]
+  | .llvm => mkAppM ``TheoremChainContracts.llvmImagePost #[bundle, profile, input, output]
 
-The composition's proof, applied to an abstract realization of the route, must take each slot's
-realized handoff (its stage run and accepted contract, `Pipeline.Corresponds`) out of that
-realization, in the route's order, and use it. The walk follows the proof through `let`, `have`,
-β-redexes, `casesOn` of the realization and its parts, match auxiliaries and the composition's
-own helpers in `Concrete.Chain` when a part of the realization still holding slots is handed to
-them. A handoff that is never used, or a realization handed whole to any other lemma, fails. -/
+/-- The conjunction, in order, of `props` (`True` for none). -/
+private def conj : List Expr → Expr
+  | [] => mkConst ``True
+  | [p] => p
+  | p :: ps => mkApp2 (mkConst ``And) p (conj ps)
 
-/-- A position inside a realization `∃ y, handoff ∧ rest`: the constructor fields from the root. -/
-abbrev RealizedPath := List Nat
+/-- Run `k` on an abstract bundle, route, native profile and run of `backend`. -/
+private def withRun {α : Type} (backend : BackendKind) (k : Expr → Expr → Expr → Expr → MetaM α) :
+    MetaM α :=
+  withLocalDeclD `bundle (mkConst ``TheoremChainContracts.CheckerBundle) fun bundle =>
+  withLocalDeclD `route (mkConst ``Route) fun route =>
+  withLocalDeclD `profile (mkConst ``Concrete.ImageTheorem.Profile) fun profile => do
+    let runTy := mkAppN (mkConst ``TheoremChainContracts.CheckerRun)
+      #[mkConst (backendCtor backend), bundle, route, profile]
+    withLocalDeclD `run runTy fun run => k bundle route profile run
 
-/-- The position of slot `i`'s handoff. -/
-private def slotPath : Nat → RealizedPath
-  | 0 => [1, 0]
-  | i + 1 => [1, 1] ++ slotPath i
+/-- The composer contract at `backend`: for every bundle, route and native profile, the route's
+witness at the bundle, a run and its entry invariant give the backend's run conclusion, and
+every gap of the gate's inventory for the backend at the run, conjoined in order, gives the
+backend's image conclusion. -/
+private def composerContract (backend : BackendKind) : MetaM Expr :=
+  withRun backend fun bundle route profile run => do
+    let iprofile := mkApp2 (mkConst ``TheoremChainContracts.checkerProfile)
+      (mkConst (backendCtor backend)) profile
+    let passes := mkApp bundle iprofile
+    let input ← mkAppM ``Concrete.Premises.NativeRun.input #[run]
+    let output ← mkAppM ``Concrete.Premises.NativeRun.output #[run]
+    let spineTy ← mkAppM ``SlotChainProof #[passes, mkApp (mkConst ``routeSlots) route]
+    let readyTy ← mkAppM ``RoutePipeline.Ready #[← mkAppM ``Registry.pipeline #[passes, route], input]
+    withLocalDeclD `spine spineTy fun spine =>
+    withLocalDeclD `ready readyTy fun ready => do
+      let gaps := (gapsOf backend).map fun g => mkAppN (mkConst g.contract) #[bundle, route, profile, run]
+      let claim := mkApp2 (mkConst ``And) (← runPost backend route passes input output)
+        (← mkArrow (conj gaps) (← imagePost backend bundle profile input output))
+      mkForallFVars #[bundle, route, profile, spine, run, ready] claim
 
-structure ConsumeState where
-  tracked : Std.HashMap FVarId RealizedPath := {}
-  leaves : List RealizedPath := []
-  used : Array (RealizedPath × Name) := #[]
-  fuel : Nat := 64
-
-abbrev ConsumeM := StateRefT ConsumeState MetaM
-
-/-- The position of a part of the realization: a tracked local or a projection of one. -/
-private partial def trackedPath? (e : Expr) : ConsumeM (Option RealizedPath) := do
-  match e with
-  | .mdata _ b => trackedPath? b
-  | .fvar id => return (← get).tracked[id]?
-  | .proj _ i s => return (← trackedPath? s).map (· ++ [i])
-  | _ =>
-    if e.isAppOfArity ``And.left 3 then return (← trackedPath? e.appArg!).map (· ++ [0])
-    if e.isAppOfArity ``And.right 3 then return (← trackedPath? e.appArg!).map (· ++ [1])
-    return none
-
-/-- A part of the realization that still holds slots: a proper prefix of a slot's position. -/
-private def holdsSlots (p : RealizedPath) : ConsumeM Bool :=
-  return (← get).leaves.any fun leaf => p.isPrefixOf leaf && p != leaf
-
-/-- The helpers a part holding slots may be handed to and followed into. -/
-private def followable (c : Name) : MetaM Bool := do
-  if Lean.Meta.isMatcherCore (← getEnv) c then return true
-  if [``Exists.elim, ``And.elim].contains c then return true
-  return (`Concrete.Chain).isPrefixOf ((privateToUserName? c).getD c)
-
-private partial def consume (e : Expr) (head : Name) : ConsumeM Unit := do
-  if let some p ← trackedPath? e then
-    modify fun s => { s with used := s.used.push (p, head) }
-    return
-  match e with
-  | .mdata _ b => consume b head
-  | .proj _ _ s => consume s head
-  | .letE _ _ v b _ => consume (b.instantiate1 v) head
-  | .lam .. => lambdaTelescope e fun _ b => consume b head
-  | .app .. =>
-    let fn := e.getAppFn
-    let args := e.getAppArgs
-    if fn.isLambda then return ← consume e.headBeta head
-    let .const c us := fn | do consume fn head; for a in args do consume a head
-    if c == ``letFun && args.size ≥ 4 then
-      return ← consume (mkAppN (args[3]!.beta #[args[2]!]) (args.extract 4 args.size)) head
-    let env ← getEnv
-    if isCasesOnRecursor env c then
-      let ind ← getConstInfoInduct c.getPrefix
-      let major := ind.numParams + 1 + ind.numIndices
-      let majorPath ← match args[major]? with
-        | some m => trackedPath? m
-        | none => pure none
-      if let some p := majorPath then
-        for (ctor, j) in ind.ctors.zipIdx do
-          let some minor := args[major + 1 + j]? | continue
-          let fields := (← getConstInfoCtor ctor).numFields
-          forallBoundedTelescope (← inferType minor) fields fun xs _ => do
-            for (x, i) in xs.zipIdx do
-              modify fun s => { s with tracked := s.tracked.insert x.fvarId! (p ++ [i]) }
-            consume (minor.beta xs) head
-        for a in args.extract (major + 1 + ind.ctors.length) args.size do consume a head
-        return
-    let handsSlots ← args.anyM fun a => do
-      match ← trackedPath? a with
-      | some p => holdsSlots p
-      | none => pure false
-    if handsSlots && (← followable c) && (← get).fuel > 0 then
-      let info ← getConstInfo c
-      if let some v := info.value? (allowOpaque := true) then
-        modify fun s => { s with fuel := s.fuel - 1 }
-        return ← consume ((v.instantiateLevelParams info.levelParams us).beta args) head
-    for a in args do consume a c
-  | _ => pure ()
-
-/-- The composition consumes each slot's handoff of the realization, in the route's order. -/
-private def checkConsumes (entry : ChainEntry) (compose : Name) (info : ConstantInfo) (value : Expr) :
-    MetaM (Except String Unit) :=
-  forallTelescope info.type fun xs _ => do
-    let some realized := xs.back? | return .error s!"{compose}: takes no realization"
-    let fields := (routeSlots entry.key.route).fields
-    let leaves := (List.range fields.length).map slotPath
-    let ((), s) ← (consume (value.beta xs) compose).run
-      { tracked := Std.HashMap.emptyWithCapacity.insert realized.fvarId! [], leaves }
-    for (p, head) in s.used do
-      if leaves.any fun leaf => p.isPrefixOf leaf && p != leaf then
-        return .error s!"{compose}: hands the realization (at {p}) to {head} instead of consuming its slots"
-    for (field, leaf) in fields.zip leaves do
-      unless s.used.any fun (p, _) => leaf.isPrefixOf p do
-        return .error s!"{compose}: does not consume the {field} handoff of the realization"
-    return .ok ()
-
-/-- The composition's statement is the gate's: for every bundle on a profile of the key's backend
-(so no theorem about a particular bundle applies), the route's realization from a run's input to
-its output has the backend's conclusion; and its proof consumes each slot's handoff, in order. -/
-private def checkComposition (entry : ChainEntry) : MetaM (Except String Unit) := do
-  let some name := entry.compose | return .ok ()
-  let some info := (← getEnv).find? name | return .error s!"{name}: no such theorem"
-  let some value := info.value? (allowOpaque := true) | return .error s!"{name}: no proof term"
-  let contract ← withLocalDeclD `target (mkConst ``Concrete.Backend.LCB.Target) fun target =>
-    withLocalDeclD `slots (mkConst ``Nat) fun slots =>
-    withLocalDeclD `stack (mkConst ``Nat) fun stack =>
-    withLocalDeclD `work (mkConst ``Nat) fun work => do
-      let profile := mkAppN (mkConst ``Profile.mk)
-        #[mkConst (backendCtor entry.key.backend), target, slots, stack, work]
-      withLocalDeclD `passes (mkApp2 (mkConst ``Passes) (keyExpr entry.key).appFn!.appFn!.appArg! profile) fun passes =>
-      withLocalDeclD `input (mkConst ``Source) fun input =>
-      withLocalDeclD `output (mkApp (mkConst ``BackendOutput) profile) fun output => do
-        let route := Lean.mkConst (routeCtor entry.key.route)
-        let realizedTy ← mkAppM ``SlotSeq.Realizes
-          #[← mkAppM ``registry #[passes], mkApp (mkConst ``routeSlots) route, input, output]
-        withLocalDeclD `realized realizedTy fun realized => do
-          mkForallFVars #[target, slots, stack, work, passes, input, output, realized]
-            (← runPost entry.key.backend route passes input output)
-  unless ← isDefEq info.type contract do
-    return .error s!"{name}: at {keyName entry.key} it is not the gate's composition contract over every bundle"
-  checkConsumes entry name info value
-
-/-- The realization the root hands to composition: `SlotChainProof.realize` of exactly the key's
-spine, applied to the root's own profile variables and premises, on the root's own run. -/
-private def checkRealized (entry : ChainEntry) (xs : Array Expr) (r : Expr) :
-    MetaM (Except String Unit) := do
-  let r := peel r
-  unless r.isAppOfArity ``SlotChainProof.realize 9 do
-    return .error s!"{entry.root}: the {routeName entry.key.route} arm does not realize its witness: {← headName r}"
-  let args := r.getAppArgs
-  let proof := peel args[4]!
-  unless proof.getAppFn.isConstOf entry.spine do
-    return .error s!"{entry.root}: the {routeName entry.key.route} arm realizes {proof.getAppFn}, not its witness {entry.spine}"
-  for a in proof.getAppArgs do
-    unless a.isFVar && xs.contains a do
-      return .error s!"{entry.root}: its witness {entry.spine} is applied to {← ppExpr a}, not the root's own variables"
-  let ran := peel args[8]!
-  unless ran.isFVar && xs.contains ran do
-    return .error s!"{entry.root}: the {routeName entry.key.route} arm realizes {← ppExpr ran}, not the root's run"
-  let ready := peel args[7]!
-  unless ready.getAppFn.isConstOf entry.ready && ready.getAppArgs.back? == some ran do
-    return .error s!"{entry.root}: the entry invariant is {← headName ready}, not {entry.ready} of the run"
+/-- The composer, at each backend, states the gate's composer contract. -/
+def checkComposer (composer : Name) : MetaM (Except String Unit) := do
+  let some info := (← getEnv).find? composer | return .error s!"{composer}: no composer"
+  unless info matches .thmInfo _ do return .error s!"{composer}: not a theorem"
+  for b in [BackendKind.lcb, .llvm] do
+    let ok ← try
+        let ty ← instantiateForall info.type #[mkConst (backendCtor b)]
+        withDefault <| isDefEq ty (← composerContract b)
+      catch _ => pure false
+    unless ok do
+      return .error s!"{composer}: at {backendName b} it is not the gate's composer contract"
   return .ok ()
 
+/-- A gap statement is a proposition about one run of a bundle on `backend` at a route, and its
+body, at every bundle, route, native profile and run, is its pinned contract. -/
+private def checkGapBody (backend : BackendKind) (issue : String) (contract statement : Name) :
+    MetaM (Except String Unit) := do
+  let some info := (← getEnv).find? statement
+    | return .error s!"gap {issue}: no statement {statement}"
+  let expectedTy ← withRun backend fun bundle route profile run => do
+    mkForallFVars #[bundle, route, profile] (← mkArrow (← inferType run) (mkSort .zero))
+  unless ← isDefEq info.type expectedTy do
+    return .error s!"gap {issue}: {statement} is not a proposition about a run of a bundle"
+  let pinned ← try
+      withRun backend fun bundle route profile run => do
+        let args := #[bundle, route, profile, run]
+        withDefault <| isDefEq (mkAppN (mkConst statement) args) (mkAppN (mkConst contract) args)
+    catch _ => pure false
+  unless pinned do
+    return .error s!"widened gap {issue}: {statement} is not its pinned contract"
+  return .ok ()
+
+/-- The composer's continuation inventory on `backend` (`links`, `Concrete.Chain.continuation` in
+production) is exactly the gate's (`gapsOf`): the same issues at the same typed endpoints, in
+order, each statement by body its contract; and the composer's gaps (`gaps`,
+`Concrete.Chain.Gaps` in production) are their conjunction in that order. -/
+def checkContinuation (backend : BackendKind) (links : List (Gap backend)) (gaps : Name) :
+    MetaM (Except String Unit) := do
+  let allowed := gapsOf backend
+  for link in links do
+    let ends := s!"{link.source.name} -> {link.target.name}"
+    unless allowed.any (·.issue == link.issue) do
+      return .error s!"{backendName backend} continuation: unregistered gap {link.issue}"
+    unless allowed.any fun g => g.issue == link.issue && g.source == link.source && g.target == link.target do
+      return .error s!"{backendName backend} continuation: gap {link.issue} at other endpoints ({ends})"
+  for g in allowed do
+    let present := links.filter fun l => l.issue == g.issue && l.source == g.source && l.target == g.target
+    unless present.length == 1 do
+      return .error s!"{backendName backend} continuation: missing gap {g.issue} ({g.source.name} -> {g.target.name})"
+  unless links.map (fun l => (l.issue, l.source, l.target)) == allowed.map (fun g => (g.issue, g.source, g.target)) do
+    return .error s!"{backendName backend} continuation: its gaps are not in the inventory's order"
+  for (link, g) in links.zip allowed do
+    if let .error e ← checkGapBody backend link.issue g.contract link.statement then
+      return .error s!"{backendName backend} continuation: {e}"
+  let conjoined ← try
+      withRun backend fun bundle route profile run => do
+        let args := #[bundle, route, profile, run]
+        let stated := mkAppN (Lean.mkConst gaps) (#[Lean.mkConst (backendCtor backend)] ++ args)
+        withDefault <| isDefEq stated (conj (links.map fun l => mkAppN (Lean.mkConst l.statement) args))
+    catch _ => pure false
+  unless conjoined do
+    return .error s!"{backendName backend} continuation: {gaps} is not the conjunction of its gaps"
+  return .ok ()
+
+/-- A structure the gate reflects has exactly the fields written here, of exactly these types
+(the head constant of each field's type), and its own constructor takes exactly them. -/
+def checkStructure (name : Name) (expected : List (Name × Name)) : MetaM (Except String Unit) := do
+  let env ← getEnv
+  unless isStructure env name do return .error s!"{name}: not a structure"
+  unless getStructureFields env name == (expected.map (·.1)).toArray do
+    return .error s!"{name}: its fields are {getStructureFields env name}, not {expected.map (·.1)}"
+  let ctor := getStructureCtor env name
+  unless ctor.numParams == 0 do return .error s!"{name}: a parameterized structure"
+  forallTelescope ctor.type fun xs result => do
+    unless result.isConstOf name && xs.size == expected.length do
+      return .error s!"{name}: its constructor does not build it from exactly its fields"
+    for (x, (field, head)) in xs.toList.zip expected do
+      let ty ← whnf (← inferType x)
+      unless ty.getAppFn.isConstOf head do
+        return .error s!"{name}: field {field} is of type {← ppExpr ty}, not {head}"
+      if head == ``List then
+        unless ty.appArg!.isConstOf ``ByteArray do
+          return .error s!"{name}: field {field} is of type {← ppExpr ty}, not List ByteArray"
+    return .ok ()
+
 /-- Check one root: its statement against the gate's root contract, and its arm for the key's
-route: the registered composition of the realization of the key's spine on the root's own run. -/
-private def checkRoot (inputs : Inputs) (entry : ChainEntry) : MetaM (Except String Unit) := do
+route: exactly the chain composer applied to the key's spine at the root's own variables,
+projected to the run conclusion. -/
+private def checkRoot (entry : ChainEntry) : MetaM (Except String Unit) := do
   let some info := (← getEnv).find? entry.root | fail s!"{entry.root}: no such theorem"
   let some value := info.value? (allowOpaque := true) | fail s!"{entry.root}: no proof term"
-  if let .error e ← matchesContract entry entry.rootStatement (← rootContract inputs entry) "root" then
+  if let .error e ← matchesContract entry entry.rootStatement (← rootContract entry) "root" then
     return .error e
   unless ← isDefEq info.type (mkConst entry.rootStatement) do
     return .error s!"{entry.root}: its statement is not {entry.rootStatement}"
@@ -981,19 +1003,23 @@ private def checkRoot (inputs : Inputs) (entry : ChainEntry) : MetaM (Except Str
       | some v => whnfR ((body.abstract #[v]).instantiate1 (mkConst (routeCtor entry.key.route)))
       | none => whnfR body
     let arm := peel arm
-    match entry.compose with
-    | none => checkRealized entry xs arm
-    | some compose =>
-      unless arm.getAppFn.isConstOf compose do
-        return .error s!"{entry.root}: the {routeName entry.key.route} arm is {← headName arm}, not the composition {compose} of its witness"
-      let args := arm.getAppArgs
-      let some realized := args.back? | return .error s!"{entry.root}: {compose} has no argument"
-      for a in args.pop do
-        if ← isProofArg a then
-          let a := peel a
-          unless a.isAppOf ``rfl || a.isAppOf ``Eq.refl do
-            return .error s!"{entry.root}: {compose} receives {← ppExpr a}, not rfl wiring"
-      checkRealized entry xs realized
+    let route := routeName entry.key.route
+    let claim? := if arm.isAppOfArity ``And.left 3 then some (peel arm.appArg!) else
+      match arm with
+      | .proj ``And 0 c => some (peel c)
+      | _ => none
+    let some claim := claim?
+      | return .error s!"{entry.root}: the {route} arm is {← headName arm}, not the chain composer's run conclusion"
+    unless claim.isAppOfArity ``Concrete.Chain.compose 7 do
+      return .error s!"{entry.root}: the {route} arm projects {← headName claim}, not the chain composer"
+    let spine := peel claim.getAppArgs[4]!
+    unless spine.getAppFn.isConstOf entry.spine do
+      return .error s!"{entry.root}: the {route} arm composes {← headName spine}, not its witness {entry.spine}"
+    for a in spine.getAppArgs do
+      let a ← whnfR a
+      unless a.isFVar && xs.contains a do
+        return .error s!"{entry.root}: its witness {entry.spine} is applied to {← ppExpr a}, not the root's own variables"
+    return .ok ()
 
 /-- Check the driver transfer every chain has: its statement against the gate's driver contract
 at the key's selected instance, and that its proof applies the root to its own route and run. -/
@@ -1040,15 +1066,16 @@ private def expectedKind : Name → Option (Sum Name Name)
 
 /-- Whether `thm` applies at the key's bundle with conclusion `expected`: its conclusion unifies
 with `expected`, and every hypothesis left is an equation that holds by `rfl` at the key's
-bundle, one of the `granted` propositions, or a proposition at a slot whose registry stage is one
-of the key's named premises. -/
-private def appliesAt (entry : ChainEntry) (registryExpr : Expr) (field thm : Name)
+bundle, one of the `granted` propositions, or, at a slot whose registry stage is one of the key's
+named premises, exactly the gate's contract of that premise at the key's bundle. -/
+private def appliesAt (entry : ChainEntry) (bundle registryExpr : Expr) (field thm : Name)
     (expected : Expr) (granted : List Expr := []) : MetaM (Except String Unit) := do
   let some info := (← getEnv).find? thm | return .error s!"{thm}: no such theorem"
   let ty ← instantiateTypeLevelParams info.toConstantVal (← mkFreshLevelMVars info.levelParams.length)
   let (mvars, _, concl) ← forallMetaTelescope ty
   unless ← isDefEq concl expected do
     return .error s!"does not conclude {← ppExpr expected}"
+  let kind ← stageKind? registryExpr field
   for m in mvars do
     let m ← instantiateMVars m
     unless m.isMVar do continue
@@ -1060,9 +1087,12 @@ private def appliesAt (entry : ChainEntry) (registryExpr : Expr) (field thm : Na
     else if ← granted.anyM (isDefEq hTy) then
       continue
     else
-      let kind ← stageKind? registryExpr field
-      unless entry.premises.any fun p => kind == some (namedPremiseKind p.id) do
-        return .error s!"needs {← ppExpr hTy}, which is no named premise of the key at that stage"
+      let some id := entry.premises.find? fun id => kind == some (namedPremiseKind id)
+        | return .error s!"needs {← ppExpr hTy}, which is no named premise of the key at that stage"
+      let .ok contract ← premiseAt id bundle
+        | return .error s!"{id} has no contract at the key's bundle"
+      unless ← withDefault (isDefEq hTy contract) do
+        return .error s!"needs {← ppExpr hTy}, which is not the gate's {id} contract at the key's bundle"
   return .ok ()
 
 /-- A binding's theorem, by its constructor. -/
@@ -1077,12 +1107,13 @@ contract. At a stage slot the stage theorem concludes the soundness of the field
 concludes the ordered certification of the key's bundle at the field's own IR point, and the
 coverage concludes the block's soundness from exactly that certification. Every registered
 theorem of a field is the coverage at that field of some key whose route contains it. -/
-private def checkCoverage (inputs : Inputs) : MetaM (Except String Unit) := do
-  for entry in inputs.chains do
+def checkCoverage (chains : List ChainEntry) (coverage : List Concrete.Premises.StageCoverage) :
+    MetaM (Except String Unit) := do
+  for entry in chains do
     for s in (routeSlots entry.key.route).slots do
       let field := s.slot.field
       let at_ := s!"{field} of {keyName entry.key}"
-      let some cov := inputs.coverage.find? (·.field == field)
+      let some cov := coverage.find? (·.field == field)
         | return .error s!"{field}: no coverage entry"
       let binding := entry.binding s
       unless cov.theoremNames.contains binding.coverage do
@@ -1093,22 +1124,22 @@ private def checkCoverage (inputs : Inputs) : MetaM (Except String Unit) := do
         match kind, bindingParts binding with
         | .inl edge, .inl t =>
           let expected ← mkAppM ``Stage.Sound #[bundle, mkConst edge]
-          return (← appliesAt entry registryExpr field t expected).mapError
+          return (← appliesAt entry bundle registryExpr field t expected).mapError
             fun e => s!"{at_}: {t} does not apply at the key's bundle: {e}"
         | .inr k, .inr certified =>
           let certifiedTy ← mkAppM ``PassesCertified #[bundle, mkConst k]
-          if let .error e ← appliesAt entry registryExpr field certified certifiedTy then
+          if let .error e ← appliesAt entry bundle registryExpr field certified certifiedTy then
             return .error s!"{at_}: {certified} does not certify the key's bundle: {e}"
           let contract := binding.coverage
           let sound ← mkAppM ``Pipeline.Sound
             #[← mkAppM (`Concrete.Interfaces.Registry ++ field) #[registryExpr]]
-          return (← appliesAt entry registryExpr field contract sound [certifiedTy]).mapError
+          return (← appliesAt entry bundle registryExpr field contract sound [certifiedTy]).mapError
             fun e => s!"{at_}: {contract} is not the block's soundness from its certification: {e}"
         | _, _ => return Except.error s!"{at_}: the binding's kind is not the field's"
       if let .error e := result then return .error e
-  for cov in inputs.coverage do
+  for cov in coverage do
     for name in cov.theoremNames do
-      let used := inputs.chains.any fun c =>
+      let used := chains.any fun c =>
         (routeSlots c.key.route).slots.any fun s =>
           s.slot.field == cov.field && (c.binding s).coverage == name
       unless used do
@@ -1134,11 +1165,7 @@ def checkNativeRun (run : Name) : MetaM (Except String Unit) := do
         let outTy := mkApp (mkConst ``BackendOutput) iprofile
         withLocalDeclD `input (mkConst ``Source) fun input =>
         withLocalDeclD `output outTy fun output => do
-          let lhs ← mkAppM ``RoutePipeline.run
-            #[← mkAppM ``Registry.pipeline #[mkApp passes iprofile, route], input]
-          let lhsTy ← whnf (← inferType lhs)
-          let rhs ← mkAppOptM ``Except.ok #[some lhsTy.appFn!.appArg!, some outTy, some output]
-          let ranTy ← mkEq lhs rhs
+          let ranTy ← registryRan route (mkApp passes iprofile) input output
           let mk := mkAppN (mkConst ctor)
             #[mkConst (backendCtor b), passes, route, profile, input, output]
           let typed ← try isTypeCorrect mk catch _ => pure false
@@ -1147,70 +1174,6 @@ def checkNativeRun (run : Name) : MetaM (Except String Unit) := do
           isDefEq (← inferType mk) expected
     unless ok do
       return .error s!"{run}: at {backendName b} its run is not the successful run of the bundle at the route from its input to its output"
-  return .ok ()
-
-/-- A link's statement is a proposition about one run of a bundle on the chain's backend at a
-route, and, instantiated at the chain's own bundle and route, its body is the link's pinned
-contract. `what` names the link in diagnostics. -/
-private def checkLinkBody (entry : ChainEntry) (what : String) (contract statement : Name) :
-    MetaM (Except String Unit) := do
-  let some info := (← getEnv).find? statement
-    | return .error s!"{entry.spine}: {what}: no statement {statement}"
-  let backend := Lean.mkConst (backendCtor entry.key.backend)
-  let expectedTy ← withLocalDeclD `passes (Lean.mkConst ``TheoremChainContracts.CheckerBundle) fun passes =>
-    withLocalDeclD `route (Lean.mkConst ``Route) fun route =>
-    withLocalDeclD `profile (Lean.mkConst ``Concrete.ImageTheorem.Profile) fun profile => do
-      let runTy := mkAppN (Lean.mkConst ``TheoremChainContracts.CheckerRun) #[backend, passes, route, profile]
-      mkForallFVars #[passes, route, profile] (← mkArrow runTy (mkSort .zero))
-  unless ← isDefEq info.type expectedTy do
-    return .error s!"{entry.spine}: {what}: {statement} is not a proposition about a run of a bundle"
-  let pinned ← try
-      withLocalDeclD `profile (Lean.mkConst ``Concrete.ImageTheorem.Profile) fun profile => do
-        let bundle := Lean.mkConst entry.passes
-        let route := Lean.mkConst (routeCtor entry.key.route)
-        let runTy := mkAppN (Lean.mkConst ``TheoremChainContracts.CheckerRun) #[backend, bundle, route, profile]
-        withLocalDeclD `run runTy fun run => do
-          let args := #[bundle, route, profile, run]
-          withDefault <| isDefEq (mkAppN (Lean.mkConst statement) args) (mkAppN (Lean.mkConst contract) args)
-    catch _ => pure false
-  unless pinned do
-    return .error s!"{entry.spine}: widened {what}: {statement} at {keyName entry.key} is not its pinned contract"
-  return .ok ()
-
-/-- Every continuation link is typed by the key's backend's artifacts (`NativePoint`). A premise
-link names a unique catalog premise that the catalog applies on the key's backend
-(`premiseAppliesOn`), on the premise-link allow-list at exactly its backend and endpoints, whose
-statement, at the chain's bundle and route, is its pinned contract. A gap link is an allowed gap
-of the key's backend at its endpoints whose statement is its pinned contract; every allowed gap of
-the key's backend appears exactly once. -/
-private def checkGaps (inputs : Inputs) (entry : ChainEntry) : MetaM (Except String Unit) := do
-  let backend := entry.key.backend
-  let allowed := inputs.gaps.filter (·.backend == backend)
-  for link in entry.continuation do
-    let ends := s!"{NativePoint.name link.source} -> {NativePoint.name link.target}"
-    match link.link with
-    | .premise id statement =>
-      let [_] := inputs.catalog.filter (·.id == id)
-        | return .error s!"{entry.spine}: {id} is not a unique catalog premise"
-      unless premiseAppliesOn id backend do
-        return .error s!"{entry.spine}: premise link {id}: the catalog does not apply it on {backendName backend}"
-      let some p := inputs.premiseLinks.find? fun p =>
-          p.backend == backend && p.id == id &&
-            p.source.name == link.source.name && p.target.name == link.target.name
-        | return .error s!"{entry.spine}: premise link {id} at {backendName backend} {ends} is no allowed native premise link"
-      if let .error e ← checkLinkBody entry s!"premise link {id}" p.contract statement then return .error e
-    | .gap issue statement =>
-      unless allowed.any (·.issue == issue) do
-        return .error s!"{entry.spine}: unregistered gap {issue}"
-      let some g := allowed.find? fun g =>
-          g.issue == issue && g.source.name == link.source.name && g.target.name == link.target.name
-        | return .error s!"{entry.spine}: gap {issue} at other endpoints ({ends})"
-      if let .error e ← checkLinkBody entry s!"gap {issue}" g.contract statement then return .error e
-  for g in allowed do
-    let present := entry.continuation.filter fun l =>
-      (l.gap?.map (·.1)) == some g.issue && l.source.name == g.source.name && l.target.name == g.target.name
-    unless present.length == 1 do
-      return .error s!"{entry.spine}: missing gap {g.issue} ({g.source.name} -> {g.target.name})"
   return .ok ()
 
 private def checkAxioms (names : List Name) : MetaM (Except String Unit) := do
@@ -1227,47 +1190,48 @@ def chainDeclarations : MetaM (List Name) := do
     if (`Concrete.Chain).isPrefixOf n && !n.isInternalDetail then some n else none
 
 /-- Everything the gate trusts, spines first: every chain's spine; the selector and its selection
-domain theorem; every chain's bundle, entry invariant, adapters, slot witnesses and coverage
-(stage theorems, pass-block certifications and pass-block contracts), premise propositions, root,
-root statement, composition, driver transfer and its statement, and continuation statements; the
-gate's own contracts of the allowed gaps; and every `Concrete.Chain` declaration. -/
+domain theorem; every chain's bundle, adapters, slot witnesses and coverage (stage theorems,
+pass-block certifications and pass-block contracts), root, root statement, driver transfer and its
+statement; the continuation statements; the gate's own premise and gap contracts; and every
+`Concrete.Chain` declaration, the composer included. -/
 def trustedDeclarations (inputs : Inputs) : MetaM (List Name) := do
   let perChain := inputs.chains.flatMap fun c =>
-    [c.passes, c.ready, c.root, c.rootStatement] ++ c.adapters ++
-      c.premises.map (·.proposition) ++ c.compose.toList ++
-      [c.driver.1, c.driver.2] ++
-      ((routeSlots c.key.route).slots.flatMap fun s => [(c.binding s).witness, (c.binding s).coverage]) ++
-      c.continuation.map fun l => match l.link with
-        | .premise _ statement => statement
-        | .gap _ statement => statement
+    [c.passes, c.root, c.rootStatement] ++ c.adapters ++ [c.driver.1, c.driver.2] ++
+      ((routeSlots c.key.route).slots.flatMap fun s => [(c.binding s).witness, (c.binding s).coverage])
+  let continuation := (continuation .lcb).map (·.statement) ++ (continuation .llvm).map (·.statement)
   return (inputs.chains.map (·.spine) ++ [inputs.selector, inputs.selection] ++ perChain ++
-    inputs.gaps.map (·.contract) ++ inputs.premiseLinks.map (·.contract) ++
+    continuation ++ premiseContracts.map (·.2) ++ (gapsOf .lcb).map (·.contract) ++
+    (gapsOf .llvm).map (·.contract) ++
     (← chainDeclarations)).eraseDups
 
-/-- The registered executable bundles: each chain's bundle and the executable bundle it
-unfolds to (`fun profile => bundle profile`). -/
-def bundles (inputs : Inputs) : MetaM (List Name) := do
+/-- The registered executable bundles: each chain's bundle and, when its body is exactly another
+bundle applied to the profile (`fun profile => bundle profile`), that bundle. -/
+def bundles (chains : List ChainEntry) : MetaM (List Name) := do
   let mut names := []
-  for c in inputs.chains do
+  for c in chains do
     names := names ++ [c.passes]
     if let some value := (← getConstInfo c.passes).value? then
-      let body ← lambdaTelescope value fun _ b => pure b
-      if let some head := body.getAppFn.constName? then names := names ++ [head]
+      let head ← lambdaTelescope value fun xs b => do
+        let b := b.headBeta
+        match b.getAppFn.constName?, xs with
+        | some head, #[profile] => return if b.getAppArgs == #[profile] then some head else none
+        | _, _ => return none
+      if let some head := head then names := names ++ [head]
   return names.eraseDups
 
-/-- The declarations whose statements the semantic-binder audit inspects: every spine, root,
-shared composition and driver theorem with its statement; the realization every root goes
-through and the pass-block contract; and every slot theorem of the `Concrete.Chain` namespace.
-A root without a composition (the LLVM roots) concludes the structural realization of its run
-(`SlotSeq.Realizes`), audited through the registered bundle's actual pass lists
-(`EndToEndAudit.checkDecl`). The native gap statements quantify over native models by design and
-are checked against their pinned contracts instead. -/
+/-- The declarations whose statements the semantic-binder audit inspects: every spine, root and
+driver theorem with its statement; the two run conclusions of the composer (`RunPost`'s arms: the
+realization, `SlotChainProof.realize`, and `SourceToLCB`); the pass-block contract; and every
+slot theorem of the `Concrete.Chain` namespace. A root on LLVM concludes the structural
+realization of its run (`SlotSeq.Realizes`), audited through the registered bundle's actual pass
+lists (`EndToEndAudit.checkDecl`). `RunPost` itself dispatches on the backend, which the audit
+does not follow, and the composer's native continuation quantifies over native models by design,
+as the gap statements do; both are pinned by body to the gate's composer contract instead. -/
 def auditedDeclarations (inputs : Inputs) : List Name :=
   (inputs.chains.flatMap (fun c =>
-    [c.spine, c.root, c.rootStatement] ++ c.compose.toList ++
-      [c.driver.1, c.driver.2] ++
+    [c.spine, c.root, c.rootStatement, c.driver.1, c.driver.2] ++
       ((routeSlots c.key.route).slots.map (c.binding · |>.witness)).filter (`Concrete.Chain).isPrefixOf) ++
-    [``SlotChainProof.realize, ``PassesCertified]).eraseDups
+    [``SlotChainProof.realize, ``PassesCertified, ``Concrete.Chain.SourceToLCB]).eraseDups
 
 /-- No audited declaration has an open semantic binder. The registered bundles are audited as
 data: their executable fields' types are audited by `badRegisteredPasses`, and their code is not
@@ -1289,16 +1253,25 @@ def checkBinders (atoms names : List Name) : MetaM (Except String Unit) := do
   finally
     setEnv env
 
+/-- The checks of the composer and its continuation, which no registration input reaches. -/
+def checkComposition : MetaM (Except String Unit) := do
+  if let .error e ← checkComposer ``Concrete.Chain.compose then return .error e
+  if let .error e ← checkContinuation .lcb (continuation .lcb) ``Concrete.Chain.Gaps then return .error e
+  if let .error e ← checkContinuation .llvm (continuation .llvm) ``Concrete.Chain.Gaps then return .error e
+  if let .error e ← checkNativeRun ``Concrete.Premises.NativeRun then return .error e
+  for (name, fields) in expectedBuilds do
+    if let .error e ← checkStructure name fields then return .error e
+  return .ok ()
+
 /-- The whole gate. -/
 def check (inputs : Inputs) : MetaM (Except String Unit) := do
   let steps : List (MetaM (Except String Unit)) :=
-    [checkFields inputs.fields, checkRoutes, checkKeys inputs, checkNativeRun ``Concrete.Premises.NativeRun] ++
-    inputs.chains.map (checkSelected inputs) ++ [checkCoverage inputs] ++
-    inputs.chains.map (checkGaps inputs) ++
-    inputs.chains.map (checkSpine inputs) ++ [do checkAxioms (← trustedDeclarations inputs)] ++
-    inputs.chains.map checkComposition ++
-    inputs.chains.map (checkRoot inputs) ++ inputs.chains.map (checkDriver inputs) ++
-    [do checkBinders (← bundles inputs) (auditedDeclarations inputs)]
+    [checkFields inputs.fields, checkRoutes, checkKeys inputs, checkComposition] ++
+    inputs.chains.map (checkSelected inputs) ++
+    [checkCoverage inputs.chains (Concrete.Premises.coverageOf inputs.chains)] ++
+    inputs.chains.map checkSpine ++ [do checkAxioms (← trustedDeclarations inputs)] ++
+    inputs.chains.map checkRoot ++ inputs.chains.map (checkDriver inputs) ++
+    [do checkBinders (← bundles inputs.chains) (auditedDeclarations inputs)]
   for step in steps do
     if let .error message ← step then return .error message
   return .ok ()
@@ -1607,8 +1580,8 @@ def foreignHandoffGap : Concrete.Premises.NativeLinkStatement .lcb := fun _ _ pr
     ((∃ o, source.observes run.lcb o) →
       ∀ env, Concrete.ImageTheorem.RunReady n build.image env → ∃ o, n.process.observes (build.image, env) o)
 
-/-- A gap statement that ignores its chain's bundle and run and states the production bundle's
-image obligation: a reuse of the production gap by another registration. -/
+/-- A gap statement that ignores its bundle and run and states the production bundle's image
+obligation: the gap of one bundle reused for every other. -/
 def productionBoundGap : Concrete.Premises.NativeLinkStatement .lcb := fun _ _ _ _ =>
   Concrete.Premises.Slice0LCBImageGap
 
@@ -1633,9 +1606,134 @@ def PlantedBinderStatement : Prop :=
   ∀ decode : ByteArray → Option UInt8, decode ByteArray.empty ≠ none →
     Concrete.Premises.Slice0SourceToLCB
 
+
+/-- A copy of the checked LCB spine, under another name: the same proof, but not the key's
+registered witness. -/
+theorem copiedSpine {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} :
+    SlotChainProof (passes (LCBProfile target maxSlots maxStack maxWork)) (routeSlots .checked) :=
+  checkedSpine lcbEmit
+
+/-- The public statement with the checked arm composing the copied spine through the composer. -/
+theorem copiedRefines : Concrete.Premises.Slice0SourceToLCB := by
+  intro target maxSlots maxStack maxWork route input output ran
+  cases route with
+  | checked =>
+    exact And.left (Concrete.Chain.compose (backend := .lcb) (bundle := passes)
+      (profile := runProfile target maxSlots maxStack maxWork) copiedSpine ⟨input, output, ran⟩ (ready ran))
+  | unchecked => exact registered_refines .unchecked ran
+
+/-- Codex's probe: a composition that takes the realization apart, discards nothing it needs and
+repacks it for the shared route composition. -/
+theorem repackedCompose {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    {bundle : Passes slice0 (LCBProfile target maxSlots maxStack maxWork)} {input : Source}
+    {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
+    (realized : (routeSlots .checked).Realizes (registry bundle) input output) :
+    Concrete.Chain.SourceToLCB bundle input output := by
+  obtain ⟨stream, lexer, rest⟩ := realized
+  exact Concrete.Chain.checked_refines ⟨stream, lexer, rest⟩
+
+/-- The public statement through the repacking composition of the intact realized witness. -/
+theorem repackedRefines : Concrete.Premises.Slice0SourceToLCB := by
+  intro target maxSlots maxStack maxWork route input output ran
+  cases route with
+  | checked => exact repackedCompose (checkedLCBSpine.realize (ready ran) ran)
+  | unchecked => exact registered_refines .unchecked ran
+
+/-- Codex's probe: a printer premise mapped to `False`. -/
+def falsePrint {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (_ : Passes slice0 ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) : Prop := False
+
+/-- The checked LLVM spine under the `False` printer premise, its emitter by `False.elim`. -/
+theorem falsePrintSpine {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (print : falsePrint (passes (LLVMProfile target maxSlots maxStack maxWork))) :
+    SlotChainProof (passes (LLVMProfile target maxSlots maxStack maxWork)) (routeSlots .checked) :=
+  checkedSpine print.elim
+
+/-- The LLVM run statement under the `False` printer premise. -/
+def FalsePrintRealizes : Prop :=
+  ∀ {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
+    {input : Source} {output : LLVMInput (LLVMProfile target maxSlots maxStack maxWork)},
+    falsePrint (passes (LLVMProfile target maxSlots maxStack maxWork)) →
+    (Registry.pipeline (passes (LLVMProfile target maxSlots maxStack maxWork)) route).run input =
+      .ok output →
+    (routeSlots route).Realizes (registry (passes (LLVMProfile target maxSlots maxStack maxWork))) input output
+
+theorem falsePrintRealizes : FalsePrintRealizes := by
+  intro _ _ _ _ _ _ _ print _
+  exact print.elim
+
+/-- A composer whose native continuation is weakened to `True`: the run conclusion of the chain
+composer, and no gap or image conclusion. -/
+theorem weakCompose {backend : BackendKind} {bundle : Concrete.Premises.Bundle} {route : Route}
+    {profile : Concrete.ImageTheorem.Profile}
+    (spine : SlotChainProof (bundle (Concrete.Premises.nativeProfile backend profile)) (routeSlots route))
+    (run : Concrete.Premises.NativeRun backend bundle route profile)
+    (ready : (Registry.pipeline (bundle (Concrete.Premises.nativeProfile backend profile)) route).Ready
+      run.input) :
+    Concrete.Chain.RunPost backend route (bundle (Concrete.Premises.nativeProfile backend profile))
+      run.input run.output ∧ True :=
+  ⟨(Concrete.Chain.compose spine run ready).1, trivial⟩
+
+/-- The composer's gaps with the LCB conjunction replaced by `True`. -/
+def TrueGaps : (backend : BackendKind) → (bundle : Concrete.Premises.Bundle) → (route : Route) →
+    (profile : Concrete.ImageTheorem.Profile) → Concrete.Premises.NativeRun backend bundle route profile → Prop
+  | .lcb, _, _, _, _ => True
+  | backend, bundle, route, profile, run => Concrete.Chain.Gaps backend bundle route profile run
+
+/-- A field-for-field copy of `Concrete.Premises.RegistryLCBBuild`: the baseline of the build
+reflection. -/
+structure CopiedLCBBuild where
+  revision : String
+  compilerIdentity : String
+  bodyAssembly : ByteArray
+  runtimeAssembly : ByteArray
+  bodyObject : ByteArray
+  runtimeObject : ByteArray
+  linkInputs : List ByteArray
+  image : ByteArray
+
+/-- The LCB build with an impossible field: every gap over it would be vacuous. -/
+structure ImpossibleLCBBuild where
+  revision : String
+  compilerIdentity : String
+  bodyAssembly : ByteArray
+  runtimeAssembly : ByteArray
+  bodyObject : ByteArray
+  runtimeObject : ByteArray
+  linkInputs : List ByteArray
+  image : ByteArray
+  impossible : False
+
+/-- The LLVM build with its image restricted to a number: every gap over it would be about
+another artifact. -/
+structure RestrictedLLVMBuild where
+  componentObject : ByteArray
+  launcherObject : ByteArray
+  linkInputs : List ByteArray
+  image : Nat
+
+/-- A bundle defined by an `if`: its head constant is `ite`, not a bundle. -/
+def iteBundle (profile : Profile) : Passes slice0 profile :=
+  if profile.maxSSAWork = 0 then passes profile else passes profile
+
 end TheoremChainControls
 
 /-! ## Run -/
+
+/-- Elaborate a term, returning its error message, if any. -/
+private def elabWitness (stx : TermElabM Syntax) : TermElabM (Option String) := do
+  try
+    let _ ← withoutErrToSorry (elabTermAndSynthesize (← stx) none)
+    return none
+  catch e => return some (← e.toMessageData.toString)
+
+/-- `result` failed with `diagnostic` in its message. -/
+private def expectFailure (what diagnostic : String) (result : Except String Unit) :
+    TermElabM Unit := do
+  let .error message := result | throwError "theorem chain accepted {what}"
+  unless (message.splitOn diagnostic).length > 1 do
+    throwError "theorem chain control {what}: expected {diagnostic}, got {message}"
+  IO.println s!"ok   control: the theorem chain rejects {what}"
 
 -- The semantic-binder audit of the LLVM roots and statements follows the registered pass lists
 -- through every slot's realized handoff; the production audit and its controls need more than
@@ -1646,6 +1744,8 @@ open TheoremChain in
   let base : Inputs :=
     { fields := getStructureFields (← getEnv) ``Registry, chains := chains, keys := registeredKeys }
   if let .error message ← check base then throwError message
+  -- The report's coverage is the registration's chains' coverage the gate checks.
+  if let .error message ← checkCoverage chains Concrete.Premises.stageCoverage then throwError message
   -- Controls: the same checker on mutated inputs, each failing at its targeted obligation.
   let lcbChecked : Concrete.Driver.InstanceKey := ⟨slice0, .lcb, .checked⟩
   let llvmChecked : Concrete.Driver.InstanceKey := ⟨slice0, .llvm, .checked⟩
@@ -1657,9 +1757,9 @@ open TheoremChain in
   let bindAt := fun (n : Name) (s : AnySlot) => (match s.slot.kind with
     | .stage _ => .stage n
     | .passes _ => .passes n : SlotBinding s.slot.kind)
-  let registerAt := fun (field n : Name) => base.coverage.map fun c =>
-    if c.field == field then { c with theoremNames := c.theoremNames ++ [n] } else c
   let controls : List (String × Inputs × String) := [
+    ("an empty registration", { base with chains := [], keys := [] },
+      "an empty registration: no registered key"),
     ("a dropped slot",
       { base with chains := editChain lcbChecked fun e => { e with spine := ``TheoremChainControls.droppedSpine } },
       "droppedSpine: index failure"),
@@ -1670,15 +1770,26 @@ open TheoremChain in
       { base with
           chains := editChain lcbChecked fun e =>
             { e with spine := ``TheoremChainControls.plantedSpine
-                     binding := rebind e `buildSSA (bindAt ``TheoremChainControls.plantedAdapter) }
-          coverage := registerAt `buildSSA ``TheoremChainControls.plantedAdapter },
+                     binding := rebind e `buildSSA (bindAt ``TheoremChainControls.plantedAdapter) } },
       "plantedSpine: depends on axiom TheoremChainControls.plantedSSA"),
     ("a same-statement export that bypasses its witness",
       { base with chains := editChain lcbChecked fun e => { e with root := ``TheoremChainControls.bypassRefines } },
-      "bypassRefines: the checked arm is TheoremChainControls.directChecked, not the composition"),
+      "bypassRefines: the checked arm is TheoremChainControls.directChecked, not the chain composer's run conclusion"),
     ("a same-statement export that discards its realized witness",
       { base with chains := editChain lcbChecked fun e => { e with root := ``TheoremChainControls.discardedRefines } },
-      "discardedRefines: the checked arm is TheoremChainControls.directChecked, not the composition"),
+      "discardedRefines: the checked arm is TheoremChainControls.directChecked, not the chain composer's run conclusion"),
+    ("a root re-proving its conclusion from the validated stages (agy's sneakyCheckedCompose)",
+      { base with chains := editChain lcbChecked fun e => { e with root := ``TheoremChainControls.sneakyRefines } },
+      "sneakyRefines: the checked arm is TheoremChainControls.sneakyCheckedCompose, not the chain composer's run conclusion"),
+    ("a root handing the whole realization to another lemma",
+      { base with chains := editChain lcbChecked fun e => { e with root := ``TheoremChainControls.assembledRefines } },
+      "assembledRefines: the checked arm is TheoremChainControls.assembledCompose, not the chain composer's run conclusion"),
+    ("a root repacking the realization for the route composition (Codex's probe)",
+      { base with chains := editChain lcbChecked fun e => { e with root := ``TheoremChainControls.repackedRefines } },
+      "repackedRefines: the checked arm is TheoremChainControls.repackedCompose, not the chain composer's run conclusion"),
+    ("a root composing a copy of its witness",
+      { base with chains := editChain lcbChecked fun e => { e with root := ``TheoremChainControls.copiedRefines } },
+      "copiedRefines: the checked arm composes TheoremChainControls.copiedSpine, not its witness Concrete.Slice0EndToEnd.checkedLCBSpine"),
     ("a root composing the wrong witness",
       { base with chains := editChain lcbChecked fun e =>
           { e with spine := ``Concrete.Slice0EndToEnd.uncheckedLCBSpine } },
@@ -1712,16 +1823,17 @@ open TheoremChain in
           { e with root := ``TheoremChainControls.aliasedRealizes
                    rootStatement := ``TheoremChainControls.AliasedLLVMRealizes } },
       "TheoremChainControls.AliasedLLVMRealizes: at slice 0 llvm checked it is not the gate's root contract"),
-    ("a composition at the production bundle re-proved from the validated stages (agy's sneakyCheckedCompose)",
-      { base with chains := editChain lcbChecked fun e =>
-          { e with compose := some ``TheoremChainControls.sneakyCheckedCompose
-                   root := ``TheoremChainControls.sneakyRefines } },
-      "TheoremChainControls.sneakyCheckedCompose: at slice 0 lcb checked it is not the gate's composition contract over every bundle"),
-    ("a composition over every bundle that hands the whole realization to another lemma",
-      { base with chains := editChain lcbChecked fun e =>
-          { e with compose := some ``TheoremChainControls.assembledCompose
-                   root := ``TheoremChainControls.assembledRefines } },
-      "TheoremChainControls.assembledCompose: hands the realization (at []) to Iff.mpr instead of consuming its slots"),
+    ("an LLVM chain under a printer premise mapped to False (Codex's falsePrintCatalog)",
+      { base with chains := editChain llvmChecked fun e =>
+          { e with spine := ``TheoremChainControls.falsePrintSpine
+                   root := ``TheoremChainControls.falsePrintRealizes
+                   rootStatement := ``TheoremChainControls.FalsePrintRealizes } },
+      "maxStack maxWork)) is not the gate's P_print contract at the chain's bundle"),
+    ("an LLVM root under a printer premise mapped to False",
+      { base with chains := editChain llvmChecked fun e =>
+          { e with root := ``TheoremChainControls.falsePrintRealizes
+                   rootStatement := ``TheoremChainControls.FalsePrintRealizes } },
+      "TheoremChainControls.FalsePrintRealizes: at slice 0 llvm checked it is not the gate's root contract"),
     ("a spine with a premise no stage of its route names",
       { base with chains := editChain lcbChecked fun e => { e with premises := [Concrete.Driver.printPremise] } },
       "Concrete.Slice0EndToEnd.checkedLCBSpine: premises [P_print], but the route's stages name []"),
@@ -1741,10 +1853,6 @@ open TheoremChain in
       { base with chains := editChain lcbChecked fun e =>
           { e with driver := (``TheoremChainControls.restrictedDriver, ``TheoremChainControls.RestrictedDriver) } },
       "TheoremChainControls.RestrictedDriver: at slice 0 lcb checked it is not the gate's driver contract"),
-    ("a premise bound to another proposition",
-      { base with chains := editChain llvmChecked fun e =>
-          { e with premises := [⟨"P_print", ``Concrete.Premises.RegistryLLVMWellFormed⟩] } },
-      "P_print is bound to Concrete.Premises.RegistryLLVMWellFormed, not its catalog proposition"),
     ("a planted registry field", { base with fields := base.fields.push `planted },
       "planted: unclassified registry field"),
     ("a missing route", { base with chains := base.chains.filter (·.key != lcbChecked) },
@@ -1767,124 +1875,122 @@ open TheoremChain in
       "TheoremChainControls.fakeSelect_ok_iff: depends on axiom TheoremChainControls.fakeSelect_ok_iff"),
     ("keys outside the selection domain", { base with keys := base.keys.take 3 },
       "the registered keys are not the selection domain"),
-    ("an orphan registered stage theorem",
-      { base with coverage := base.coverage.map fun e =>
-          if e.field == `lexer then { e with theoremNames := e.theoremNames ++
-            [``Concrete.Frontend.Validate.lexer_validated] } else e },
-      "Concrete.Frontend.Validate.lexer_validated: registered for lexer but absent from every applicable chain"),
-    ("an unregistered pass-block contract",
-      { base with coverage := base.coverage.map fun c =>
-          if c.field == `ssaPasses then { c with theoremNames := [] } else c },
-      "ssaPasses of slice 0 lcb checked: Concrete.Premises.registeredSsaPasses_sound is not registered for the field"),
     ("the checked LLVM emitter bound to the LCB emitter's theorem (coverage swap)",
       { base with
           chains := editChain llvmChecked fun e =>
             { e with binding := rebind e `emit (bindAt ``Concrete.Backend.ValidateEmit.emit_sound_lcb) } },
       "emit of slice 0 llvm checked: Concrete.Backend.ValidateEmit.emit_sound_lcb does not apply at the key's bundle: needs"),
+    ("an LLVM emitter whose printer hypothesis is not the premise's proposition at the bundle",
+      { base with
+          chains := editChain llvmChecked fun e =>
+            { e with binding := rebind e `emit (bindAt ``Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print) } },
+      "is not the gate's P_print contract at the key's bundle"),
     ("a pass block certified for another bundle",
       { base with
           chains := editChain lcbChecked fun e =>
             { e with binding := rebind e `ssaPasses (bindAt
                 ``ConcreteChecks.StageInterfaces.SecondInstanceControl.declining_certified) } },
-      "ssaPasses of slice 0 lcb checked: ConcreteChecks.StageInterfaces.SecondInstanceControl.declining_certified does not certify the key's bundle"),
-    ("an unregistered gap",
-      { base with chains := editChain lcbChecked fun e =>
-          { e with continuation := e.continuation ++
-            [⟨.output, .image, .gap "ISS-XXXX" ``Concrete.Premises.LCBImageGap⟩] } },
-      "Concrete.Slice0EndToEnd.checkedLCBSpine: unregistered gap ISS-XXXX"),
-    ("a gap statement that is no proposition about the run",
-      { base with chains := editChain lcbChecked fun e =>
-          { e with continuation := e.continuation.map fun l =>
-            if l.gap? == some ("ISS-0159", ``Concrete.Premises.LCBImageBridge) then
-              l.restate ``Concrete.Premises.Slice0LCBImageGap else l } },
-      "Concrete.Slice0EndToEnd.checkedLCBSpine: gap ISS-0159: Concrete.Premises.Slice0LCBImageGap is not a proposition about a run of a bundle"),
-    ("a gap statement replaced by True",
-      { base with chains := editChain lcbChecked fun e =>
-          { e with continuation := e.continuation.map fun l =>
-            if l.gap? == some ("ISS-0159", ``Concrete.Premises.LCBImageGap) then
-              l.restate ``TheoremChainControls.trueLCBImageGap else l } },
-      "Concrete.Slice0EndToEnd.checkedLCBSpine: widened gap ISS-0159: TheoremChainControls.trueLCBImageGap at slice 0 lcb checked is not its pinned contract"),
-    ("a widened gap body (the tool handoff without maximal refinement)",
-      { base with chains := editChain llvmChecked fun e =>
-          { e with continuation := e.continuation.map fun l =>
-            if l.gap?.map (·.1) == some "ISS-0157" then
-              l.restate ``TheoremChainControls.widenedHandoffGap else l } },
-      "Concrete.Slice0EndToEnd.checkedLLVMSpine: widened gap ISS-0157: TheoremChainControls.widenedHandoffGap at slice 0 llvm checked is not its pinned contract"),
-    ("a gap whose handoff consumes another output than the run's",
-      { base with chains := editChain lcbChecked fun e =>
-          { e with continuation := e.continuation.map fun l =>
-            if l.gap? == some ("ISS-0159", ``Concrete.Premises.LCBImageGap) then
-              l.restate ``TheoremChainControls.foreignHandoffGap else l } },
-      "Concrete.Slice0EndToEnd.checkedLCBSpine: widened gap ISS-0159: TheoremChainControls.foreignHandoffGap at slice 0 lcb checked is not its pinned contract"),
-    ("a gap at other endpoints",
-      { base with chains := editChain llvmChecked fun e =>
-          { e with continuation := e.continuation.map fun l =>
-            if l.gap?.map (·.1) == some "ISS-0157" then
-              ⟨.output, .image, .gap "ISS-0157" ``Concrete.Premises.LLVMImageHandoffGap⟩ else l } },
-      "Concrete.Slice0EndToEnd.checkedLLVMSpine: gap ISS-0157 at other endpoints (output -> image)"),
-    ("a missing gap",
-      { base with chains := editChain llvmChecked fun e =>
-          { e with continuation := e.continuation.filter fun l => l.gap?.map (·.1) != some "ISS-0156" } },
-      "Concrete.Slice0EndToEnd.checkedLLVMSpine: missing gap ISS-0156 (source -> modules)"),
-    ("another backend's gap",
-      { base with chains := editChain lcbChecked fun e =>
-          { e with continuation := e.continuation ++
-            [⟨.source, .image, .gap "ISS-0156" ``Concrete.Premises.LLVMSourceToModules⟩] } },
-      "Concrete.Slice0EndToEnd.checkedLCBSpine: unregistered gap ISS-0156"),
-    ("P_print as an image-to-source premise link on an LCB chain (Codex's probe)",
-      { base with chains := editChain lcbChecked fun e =>
-          { e with continuation := e.continuation ++
-            [⟨.image, .source, .premise "P_print" ``Concrete.Premises.P_registered_print⟩] } },
-      "Concrete.Slice0EndToEnd.checkedLCBSpine: premise link P_print: the catalog does not apply it on lcb"),
-    ("P_print as an image-to-source premise link on an LLVM chain, where the catalog applies it",
-      { base with chains := editChain llvmChecked fun e =>
-          { e with continuation := e.continuation ++
-            [⟨.image, .source, .premise "P_print" ``Concrete.Premises.P_registered_print⟩] } },
-      "Concrete.Slice0EndToEnd.checkedLLVMSpine: premise link P_print at llvm image -> source is no allowed native premise link")]
+      "ssaPasses of slice 0 lcb checked: ConcreteChecks.StageInterfaces.SecondInstanceControl.declining_certified does not certify the key's bundle")]
   for (what, inputs, diagnostic) in controls do
-    let .error message ← check inputs
-      | throwError "theorem chain accepted {what}"
-    unless (message.splitOn diagnostic).length > 1 do
-      throwError "theorem chain control {what}: expected {diagnostic}, got {message}"
-    IO.println s!"ok   control: the theorem chain rejects {what}"
+    expectFailure what diagnostic (← check inputs)
+  -- Coverage against the report's projection: an orphan theorem and an unregistered contract.
+  let registerAt := fun (field n : Name) => Concrete.Premises.stageCoverage.map fun c =>
+    if c.field == field then { c with theoremNames := c.theoremNames ++ [n] } else c
+  expectFailure "an orphan registered stage theorem"
+    "Concrete.Frontend.Validate.lexer_validated: registered for lexer but absent from every applicable chain"
+    (← checkCoverage chains (registerAt `lexer ``Concrete.Frontend.Validate.lexer_validated))
+  expectFailure "an unregistered pass-block contract"
+    "ssaPasses of slice 0 lcb checked: Concrete.Premises.registeredSsaPasses_sound is not registered for the field"
+    (← checkCoverage chains (Concrete.Premises.stageCoverage.map fun c =>
+      if c.field == `ssaPasses then { c with theoremNames := [] } else c))
+  -- The composer: a composer whose native continuation is weakened fails its contract.
+  expectFailure "a composer without its gaps and image conclusion"
+    "TheoremChainControls.weakCompose: at lcb it is not the gate's composer contract"
+    (← checkComposer ``TheoremChainControls.weakCompose)
+  -- The continuation inventory: each mutation of the composer's report inventory, or of the gaps
+  -- it conjoins, fails against the gate's own inventory and contracts.
+  let lcb := Concrete.Chain.continuation .lcb
+  let llvm := Concrete.Chain.continuation .llvm
+  let restate := fun {b : BackendKind} (links : List (Gap b)) (statement replacement : Name) =>
+    links.map fun l => if l.statement == statement then { l with statement := replacement } else l
+  let gaps := ``Concrete.Chain.Gaps
+  expectFailure "an emptied continuation (Codex's gaps := [])"
+    "lcb continuation: missing gap ISS-0159 (output -> image)" (← checkContinuation .lcb [] gaps)
+  expectFailure "a gap statement replaced by True (Codex's True gap with a True contract)"
+    "lcb continuation: widened gap ISS-0159: TheoremChainControls.trueLCBImageGap is not its pinned contract"
+    (← checkContinuation .lcb (restate lcb ``Concrete.Premises.LCBImageGap ``TheoremChainControls.trueLCBImageGap) gaps)
+  expectFailure "the composer's LCB gaps replaced by True"
+    "lcb continuation: TheoremChainControls.TrueGaps is not the conjunction of its gaps"
+    (← checkContinuation .lcb lcb ``TheoremChainControls.TrueGaps)
+  expectFailure "an unregistered gap"
+    "lcb continuation: unregistered gap ISS-XXXX"
+    (← checkContinuation .lcb (lcb ++ [⟨.output, .image, "ISS-XXXX", ``Concrete.Premises.LCBImageGap⟩]) gaps)
+  expectFailure "another backend's gap"
+    "lcb continuation: unregistered gap ISS-0156"
+    (← checkContinuation .lcb (lcb ++ [⟨.source, .image, "ISS-0156", ``Concrete.Premises.LLVMSourceToModules⟩]) gaps)
+  expectFailure "a gap statement that is no proposition about the run"
+    "lcb continuation: gap ISS-0159: Concrete.Premises.Slice0LCBImageGap is not a proposition about a run of a bundle"
+    (← checkContinuation .lcb (restate lcb ``Concrete.Premises.LCBImageBridge ``Concrete.Premises.Slice0LCBImageGap) gaps)
+  expectFailure "a widened gap body (the tool handoff without maximal refinement)"
+    "llvm continuation: widened gap ISS-0157: TheoremChainControls.widenedHandoffGap is not its pinned contract"
+    (← checkContinuation .llvm (restate llvm ``Concrete.Premises.LLVMImageHandoffGap ``TheoremChainControls.widenedHandoffGap) gaps)
+  expectFailure "a gap whose handoff consumes another output than the run's"
+    "lcb continuation: widened gap ISS-0159: TheoremChainControls.foreignHandoffGap is not its pinned contract"
+    (← checkContinuation .lcb (restate lcb ``Concrete.Premises.LCBImageGap ``TheoremChainControls.foreignHandoffGap) gaps)
+  expectFailure "a gap bound to the production bundle instead of its run's"
+    "lcb continuation: widened gap ISS-0159: TheoremChainControls.productionBoundGap is not its pinned contract"
+    (← checkContinuation .lcb (restate lcb ``Concrete.Premises.LCBImageGap ``TheoremChainControls.productionBoundGap) gaps)
+  expectFailure "a gap at other endpoints"
+    "llvm continuation: gap ISS-0157 at other endpoints (output -> image)"
+    (← checkContinuation .llvm (llvm.map fun l => if l.issue == "ISS-0157" then { l with source := .output } else l) gaps)
+  expectFailure "a missing gap"
+    "llvm continuation: missing gap ISS-0156 (source -> modules)"
+    (← checkContinuation .llvm (llvm.filter (·.issue != "ISS-0156")) gaps)
+  expectFailure "reordered gaps"
+    "llvm continuation: its gaps are not in the inventory's order"
+    (← checkContinuation .llvm llvm.reverse gaps)
   -- The run the continuation is stated over must bind the bundle's run. A field-for-field copy of
   -- the registered run passes through its own constructor; the copy with only `ran` loosened fails.
   if let .error message ← checkNativeRun ``TheoremChainControls.ExactCopyRun then
     throwError "theorem chain baseline: a field-for-field copy of the run fails: {message}"
-  let .error message ← checkNativeRun ``TheoremChainControls.LooseRun
-    | throwError "theorem chain accepted a continuation run that does not bind the bundle's run"
-  unless (message.splitOn "TheoremChainControls.LooseRun: at lcb its run is not the successful run").length > 1 do
-    throwError "theorem chain control a loose run: got {message}"
-  IO.println "ok   control: the theorem chain rejects a continuation run that does not bind the bundle's run"
+  expectFailure "a continuation run that does not bind the bundle's run"
+    "TheoremChainControls.LooseRun: at lcb its run is not the successful run"
+    (← checkNativeRun ``TheoremChainControls.LooseRun)
+  -- The native builds the gap contracts quantify over: a copy passes, an extra impossible field
+  -- and a restricted field type fail.
+  let lcbBuild := (expectedBuilds.find? (·.1 == ``Concrete.Premises.RegistryLCBBuild)).get!.2
+  let llvmBuild := (expectedBuilds.find? (·.1 == ``Concrete.Premises.RegistryLLVMBuild)).get!.2
+  if let .error message ← checkStructure ``TheoremChainControls.CopiedLCBBuild lcbBuild then
+    throwError "theorem chain baseline: a field-for-field copy of the LCB build fails: {message}"
+  expectFailure "an LCB build with an impossible extra field"
+    "TheoremChainControls.ImpossibleLCBBuild: its fields are"
+    (← checkStructure ``TheoremChainControls.ImpossibleLCBBuild lcbBuild)
+  expectFailure "an LLVM build whose image is not bytes"
+    "TheoremChainControls.RestrictedLLVMBuild: field image is of type Nat, not ByteArray"
+    (← checkStructure ``TheoremChainControls.RestrictedLLVMBuild llvmBuild)
+  -- The audited bundles: production unfolds to the driver's bundle; an `if`-defined bundle adds
+  -- no head constant.
+  unless (← bundles chains).contains ``Concrete.Driver.production do
+    throwError "theorem chain baseline: the production bundle does not unfold to the driver's"
+  let iteChains := editChain lcbChecked fun e => { e with passes := ``TheoremChainControls.iteBundle }
+  if (← bundles iteChains).any ([``ite, ``dite].contains ·) then
+    throwError "theorem chain accepted the head of an if-defined bundle as a bundle"
+  IO.println "ok   control: the audited bundles exclude the head of an if-defined bundle"
   -- The production semantic-binder audit rejects a caller-selected decoder in a statement over
   -- the registered bundle.
-  let .error message ← checkBinders (← bundles base) [``TheoremChainControls.PlantedBinderStatement]
-    | throwError "theorem chain accepted an open semantic binder"
-  unless (message.splitOn "open semantic binder decode").length > 1 do
-    throwError "theorem chain control an open semantic binder: got {message}"
-  IO.println "ok   control: the theorem chain rejects an open semantic binder in a production statement"
+  expectFailure "an open semantic binder in a production statement" "open semantic binder decode"
+    (← checkBinders (← bundles base.chains) [``TheoremChainControls.PlantedBinderStatement])
   -- The binder audit itself rejects the caller-selected decoder in the LLVM root and statement
   -- (the full gate refuses that statement earlier, at the root contract).
-  let .error message ← checkBinders (← bundles base)
-      [``TheoremChainControls.openDecoderRealizes, ``TheoremChainControls.OpenDecoderLLVMRealizes]
-    | throwError "theorem chain accepted an open decoder in an LLVM root"
-  unless (message.splitOn "TheoremChainControls.openDecoderRealizes: open semantic binder decode").length > 1 do
-    throwError "theorem chain control an open decoder in an LLVM root: got {message}"
-  IO.println "ok   control: the theorem chain's binder audit rejects a caller-selected decoder in an LLVM root"
+  expectFailure "a caller-selected decoder in an LLVM root (binder audit)"
+    "TheoremChainControls.openDecoderRealizes: open semantic binder decode"
+    (← checkBinders (← bundles base.chains)
+      [``TheoremChainControls.openDecoderRealizes, ``TheoremChainControls.OpenDecoderLLVMRealizes])
   -- A successful-run equation admits only a sealed refusal type as its error type.
   for control in [``TheoremChainControls.DecoderErrorRun, ``TheoremChainControls.SubtypeErrorRun] do
-    let .error message ← checkBinders (← bundles base) [control]
-      | throwError "theorem chain accepted a run equation over {control}'s error type"
-    unless (message.splitOn s!"{control}: open semantic binder eqType").length > 1 do
-      throwError "theorem chain control {control}: got {message}"
-    IO.println s!"ok   control: the theorem chain rejects a run equation whose error type is no refusal ({control})"
-  IO.println "ok   theorem chain: every registered route and backend derives its theorem from its ordered witness"
-
-/-! ## Ill-typed witnesses
-
-A reordered pair and a weakened contract do not elaborate as witnesses of the lowering suffix.
-Each is checked against the unmutated suffix in the same harness, which must elaborate, and
-must fail with its own diagnostic. -/
+    expectFailure s!"a run equation whose error type is no refusal ({control})"
+      s!"{control}: open semantic binder eqType" (← checkBinders (← bundles base.chains) [control])
+  IO.println "ok   theorem chain: every registered route and backend derives its theorem by the chain composer from its ordered witness"
 
 /-! Reuse: a second registration (a declining SSA pass at the LCB checked key, with its own
 selection, chain, root and statement) passes the same checker unedited; its chains with the
@@ -1897,8 +2003,7 @@ open TheoremChain in
   let second : Inputs :=
     { fields := getStructureFields (← getEnv) ``Registry, chains, keys := registeredKeys
       selector := ``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect
-      selection := ``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect_ok_iff
-      coverage := Concrete.Premises.coverageOf chains }
+      selection := ``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect_ok_iff }
   if let .error message ← check second then throwError s!"second registration: {message}"
   IO.println "ok   theorem chain: a second registration (declining SSA pass at lcb checked) passes the same checker"
   let expected :=
@@ -1909,27 +2014,13 @@ open TheoremChain in
     unless message == expected do
       throwError s!"control: another registration's selection domain failed elsewhere: {message}"
   IO.println "ok   control: the theorem chain rejects another registration's selection domain"
-  -- The second registration's gaps are instantiated at its own bundle and run: a gap statement
-  -- bound to the production bundle is refused there.
-  let decliningKey : Concrete.Driver.InstanceKey := ⟨slice0, .lcb, .checked⟩
-  let reused := second.chains.map fun e => if e.key != decliningKey then e else
-    { e with continuation := e.continuation.map fun l =>
-        if l.gap? == some ("ISS-0159", ``Concrete.Premises.LCBImageGap) then
-          l.restate ``TheoremChainControls.productionBoundGap else l }
-  let expectedReuse := s!"{``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSpine}: widened gap ISS-0159: TheoremChainControls.productionBoundGap at slice 0 lcb checked is not its pinned contract"
-  match ← check { second with chains := reused } with
-  | .ok () => throwError "control: the theorem chain accepted a second registration's gap bound to the production bundle"
-  | .error message =>
-    unless message == expectedReuse do
-      throwError s!"control: the production-bound gap failed elsewhere: {message}"
-  IO.println "ok   control: the theorem chain rejects a second registration's gap bound to the production bundle"
 
-/-- Elaborate a witness of the lowering suffix, returning its error message, if any. -/
-private def elabWitness (stx : TermElabM Syntax) : TermElabM (Option String) := do
-  try
-    let _ ← withoutErrToSorry (elabTermAndSynthesize (← stx) none)
-    return none
-  catch e => return some (← e.toMessageData.toString)
+/-! ## Ill-typed candidates
+
+A reordered pair and a weakened contract do not elaborate as witnesses of the lowering suffix; a
+registration cannot supply a composition, a continuation, a gap inventory or a premise catalog,
+since neither `ChainEntry` nor `Inputs` has such a field. Each is checked next to a baseline that
+elaborates, and must fail with its own diagnostic. -/
 
 #eval show CommandElabM Unit from liftTermElabM do
   let baseline ← elabWitness `(term|
@@ -1992,17 +2083,46 @@ private def elabWitness (stx : TermElabM Syntax) : TermElabM (Option String) := 
       throwError "theorem chain control a weakened contract: expected the buildSSA contract mismatch, got {message}"
   IO.println "ok   control: the theorem chain rejects a weakened contract at the buildSSA contract"
   -- Continuation endpoints are typed by the backend's artifacts: the module pair is an LLVM
-  -- endpoint, so an LCB link cannot name it.
+  -- endpoint, so an LCB gap cannot name it.
   let llvmLink ← elabWitness `(term|
-    (⟨.source, .modules, .gap "ISS-0156" ``Concrete.Premises.LLVMSourceToModules⟩ :
-      Concrete.Driver.AnyLink .llvm))
+    (⟨.source, .modules, "ISS-0156", ``Concrete.Premises.LLVMSourceToModules⟩ : Concrete.Chain.Gap .llvm))
   if let some message := llvmLink then
-    throwError "theorem chain baseline: an LLVM link to the module pair does not elaborate: {message}"
+    throwError "theorem chain baseline: an LLVM gap to the module pair does not elaborate: {message}"
   match ← elabWitness `(term|
-      (⟨.source, .modules, .gap "ISS-0156" ``Concrete.Premises.LLVMSourceToModules⟩ :
-        Concrete.Driver.AnyLink .lcb)) with
-  | none => throwError "theorem chain accepted an LCB link to the module pair"
+      (⟨.source, .modules, "ISS-0156", ``Concrete.Premises.LLVMSourceToModules⟩ : Concrete.Chain.Gap .lcb)) with
+  | none => throwError "theorem chain accepted an LCB gap to the module pair"
   | some message =>
     unless (message.splitOn "NativePoint.modules").length > 1 do
-      throwError "theorem chain control an LCB link to the module pair: got {message}"
-  IO.println "ok   control: an LCB continuation link cannot name the LLVM module pair"
+      throwError "theorem chain control an LCB gap to the module pair: got {message}"
+  IO.println "ok   control: an LCB continuation gap cannot name the LLVM module pair"
+  -- A registration supplies only its selector, keys and proofs: the baseline registration
+  -- elaborates, and a composition, a continuation, a gap inventory, a premise-link inventory or
+  -- a premise catalog is no field of it.
+  let entry ← elabWitness `(term|
+    ({ Concrete.Driver.slice0Chain ⟨slice0, .lcb, .checked⟩ with
+        root := ``Concrete.Slice0EndToEnd.registered_refines } : Concrete.Driver.ChainEntry))
+  if let some message := entry then
+    throwError "theorem chain baseline: a chain entry does not elaborate: {message}"
+  let inputs ← elabWitness `(term|
+    ({ fields := #[], chains := [], keys := [] } : TheoremChain.Inputs))
+  if let some message := inputs then
+    throwError "theorem chain baseline: the checker's inputs do not elaborate: {message}"
+  let fieldControls : List (String × TermElabM Syntax) := [
+    ("compose", `(term|
+      ({ Concrete.Driver.slice0Chain ⟨slice0, .lcb, .checked⟩ with
+          compose := some ``TheoremChainControls.sneakyCheckedCompose } : Concrete.Driver.ChainEntry))),
+    ("continuation", `(term|
+      ({ Concrete.Driver.slice0Chain ⟨slice0, .lcb, .checked⟩ with
+          continuation := [] } : Concrete.Driver.ChainEntry))),
+    ("gaps", `(term| ({ fields := #[], chains := [], keys := [], gaps := [] } : TheoremChain.Inputs))),
+    ("premiseLinks", `(term|
+      ({ fields := #[], chains := [], keys := [], premiseLinks := [] } : TheoremChain.Inputs))),
+    ("catalog", `(term| ({ fields := #[], chains := [], keys := [], catalog := [] } : TheoremChain.Inputs))),
+    ("coverage", `(term| ({ fields := #[], chains := [], keys := [], coverage := [] } : TheoremChain.Inputs)))]
+  for (field, stx) in fieldControls do
+    match ← elabWitness stx with
+    | none => throwError "theorem chain accepted a registration-supplied {field}"
+    | some message =>
+      unless (message.splitOn s!"`{field}` is not a field").length > 1 do
+        throwError "theorem chain control a registration-supplied {field}: got {message}"
+    IO.println s!"ok   control: a registration cannot supply {field} (no such field)"

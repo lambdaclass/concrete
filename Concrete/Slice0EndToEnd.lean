@@ -1,4 +1,4 @@
-import Concrete.Chain.Compose
+import Concrete.Chain.Composer
 import Concrete.Premises.Print
 import Concrete.Driver.Registry
 
@@ -11,12 +11,13 @@ of the descriptor's route sequence (`Chain.routeSlots`), in pipeline order. The 
 unconditional. The LLVM spines are conditional on the exact printer premise
 `Premises.P_registered_print`.
 
-`registered_refines` is derived from the LCB spine of its route alone: the spine realizes the
-run slot by slot (`SlotChainProof.realize`), and the shared composition
-(`Chain.checked_refines`, `Chain.unchecked_refines`) turns the realized handoffs into source
-safety and behavioral refinement by the emitted LCB output. No other stage evidence enters the
-derivation. On LLVM profiles the spines realize the run (`registered_realizes_llvm`); refinement
-of the source by the LLVM modules stays pending under ISS-0156.
+`registered_refines` is derived from the LCB spine of its route alone: each route's arm is the
+chain composer (`Chain.compose`) applied to that spine, the run and its entry invariant, projected
+to the run conclusion. The composer realizes the run slot by slot (`SlotChainProof.realize`) and
+composes the realized handoffs into source safety and behavioral refinement by the emitted LCB
+output. No other stage evidence enters the derivation. On LLVM profiles the same composer gives
+the route's realization (`registered_realizes_llvm`); refinement of the source by the LLVM
+modules stays pending under ISS-0156.
 
 The LCB observation model has no exhaustion observation, so the theorem excludes Memory
 exhaustion only in the execution matched to a terminating LCB execution
@@ -162,6 +163,13 @@ theorem ready {profile : Profile} {route : Route} {input : Source} {output : Bac
     (Registry.pipeline (passes profile) route).Ready input :=
   readyOf rfl rfl ran
 
+/-- The native image profile a root instantiates the chain composer at: the run's interface
+profile, with no tool invocation. The run conclusion does not read the build's invocations; they
+enter only the native continuation, which a root does not use. -/
+abbrev runProfile (target : Backend.LCB.Target) (maxSlots maxStack maxWork : Nat) :
+    ImageTheorem.Profile :=
+  ⟨target, maxSlots, maxStack, maxWork, []⟩
+
 /-- **Slice 0 source-to-LCB theorem.** A successful run of either Slice 0 route of the
 production bundle `passes` on an LCB profile lexes and parses its input into a surface
 program. The exact lexer and parser runs are stated together with their registered lexical
@@ -171,7 +179,7 @@ and trace, every divergent LCB execution has a divergent source execution with t
 visible trace, and the LCB output is safe. Observations use the LCB runtime convention in the
 input's project, which has no resource-exhaustion observation.
 
-The proof realizes the run through the route's LCB spine and composes the realized handoffs.
+The proof is the chain composer applied to the route's LCB spine and the run.
 `Driver.run_refines` instantiates the theorem at the run whose output `concrete build`
 writes. -/
 theorem registered_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
@@ -188,13 +196,20 @@ theorem registered_refines {target : Backend.LCB.Target} {maxSlots maxStack maxW
       Concrete.Elab.surfaceProgram tree = some program ∧
       SourceLCBRefines input.project program output := by
   cases route with
-  | checked => exact Chain.checked_refines (checkedLCBSpine.realize (ready ran) ran)
-  | unchecked => exact Chain.unchecked_refines (uncheckedLCBSpine.realize (ready ran) ran)
+  | checked =>
+    exact And.left (Chain.compose (backend := .lcb) (bundle := passes)
+      (profile := runProfile target maxSlots maxStack maxWork) checkedLCBSpine
+      ⟨input, output, ran⟩ (ready ran))
+  | unchecked =>
+    exact And.left (Chain.compose (backend := .lcb) (bundle := passes)
+      (profile := runProfile target maxSlots maxStack maxWork) uncheckedLCBSpine
+      ⟨input, output, ran⟩ (ready ran))
 
 /-- **Registered LLVM run correspondence.** Under the exact printer premise, a successful run
 of either Slice 0 route on an LLVM profile is realized slot by slot by that route's LLVM spine,
-retaining each stage's run and accepted contract up to the exact LLVM output. Refinement of the
-source by the output's modules is ISS-0156's open composition. -/
+retaining each stage's run and accepted contract up to the exact LLVM output: the chain composer
+applied to the spine and the run. Refinement of the source by the output's modules is ISS-0156's
+open composition. -/
 theorem registered_realizes_llvm {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     (route : Route) {input : Source}
     {output : LLVMInput (LLVMProfile target maxSlots maxStack maxWork)}
@@ -204,7 +219,13 @@ theorem registered_realizes_llvm {target : Backend.LCB.Target} {maxSlots maxStac
     (routeSlots route).Realizes (registry (passes (LLVMProfile target maxSlots maxStack maxWork)))
       input output := by
   cases route with
-  | checked => exact (checkedLLVMSpine print).realize (ready ran) ran
-  | unchecked => exact (uncheckedLLVMSpine print).realize (ready ran) ran
+  | checked =>
+    exact And.left (Chain.compose (backend := .llvm) (bundle := passes)
+      (profile := runProfile target maxSlots maxStack maxWork) (checkedLLVMSpine print)
+      ⟨input, output, ran⟩ (ready ran))
+  | unchecked =>
+    exact And.left (Chain.compose (backend := .llvm) (bundle := passes)
+      (profile := runProfile target maxSlots maxStack maxWork) (uncheckedLLVMSpine print)
+      ⟨input, output, ran⟩ (ready ran))
 
 end Concrete.Slice0EndToEnd

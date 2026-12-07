@@ -115,7 +115,7 @@ def coverageOf (chains : List Driver.ChainEntry) : List StageCoverage :=
     let conditional := bound.filter fun c =>
       !c.premises.isEmpty && !unconditional.contains (c.binding s).coverage
     { field := s.slot.field, theoremNames := (bound.map fun c => (c.binding s).coverage).eraseDups
-      premise := (conditional.flatMap fun c => c.premises.map (·.id)).eraseDups.head? }
+      premise := (conditional.flatMap (·.premises)).eraseDups.head? }
 
 /-- Registry stage coverage, projected from the registered chains (`coverageOf`). -/
 def stageCoverage : List StageCoverage := coverageOf Driver.chains
