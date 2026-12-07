@@ -1460,6 +1460,21 @@ def AdmissionView.render (v : AdmissionView) (r : Admission.Refusal) : Option Re
     (v.located.locate occurrence).map fun span => (label, surfaceFileSpan span)
   return .core v.context (surfaceFileSpan primary) related r
 
+/-- No read before the first match satisfies the predicate (`List.not_of_lt_findIdx` without
+`Classical.choice`). -/
+private theorem not_of_lt_findIdx {α : Type} {p : α → Bool} :
+    ∀ {xs : List α} {j : Nat}, j < xs.findIdx p → (hj : j < xs.length) → p xs[j] = false
+  | [], _, _, hj => absurd hj (Nat.not_lt_zero _)
+  | a :: l, j, h, hj => by
+    rw [List.findIdx_cons] at h
+    cases hpa : p a with
+    | true => rw [hpa] at h; exact absurd h (Nat.not_lt_zero _)
+    | false =>
+      rw [hpa] at h
+      cases j with
+      | zero => exact hpa
+      | succ j => exact not_of_lt_findIdx (Nat.lt_of_succ_lt_succ h) (Nat.lt_of_succ_lt_succ hj)
+
 /-- **Selector correctness for rejected literals.** The selected operand slot reads the rejected
 literal, and no earlier read of the operation does. -/
 theorem StraightProgram.primaryOccurrence_operand (p : StraightProgram) {position : Nat}
@@ -1472,10 +1487,10 @@ theorem StraightProgram.primaryOccurrence_operand (p : StraightProgram) {positio
     intro x h; subst h; cases rejected
   have hsel : p.primaryOccurrence (.atPosition position reason) =
       .operand position ((p.readsAt position).findIdx (fun read => read.1 == atom)) := by
-    cases reason <;> first | exact absurd rfl (hnotdup _) | simp_all [primaryOccurrence, rejectedLiteral]
+    rw [p.primaryOccurrence_of_not_duplicate hnotdup, rejected]
   obtain ⟨span₀, hmem⟩ := read
   have hlt : (p.readsAt position).findIdx (fun read => read.1 == atom) < (p.readsAt position).length :=
-    List.findIdx_lt_length_of_exists ⟨_, hmem, by simp⟩
+    List.findIdx_lt_length_of_exists ⟨_, hmem, beq_self_eq_true atom⟩
   let slot := (p.readsAt position).findIdx (fun read => read.1 == atom)
   refine ⟨slot, ((p.readsAt position)[slot]'hlt).2, hsel, ?_, ?_⟩
   · have hfound := List.findIdx_getElem (w := hlt)
@@ -1485,9 +1500,11 @@ theorem StraightProgram.primaryOccurrence_operand (p : StraightProgram) {positio
   · intro j hj entry hentry
     have hjlt : j < (p.readsAt position).length := Nat.lt_trans hj hlt
     rw [List.getElem?_eq_getElem hjlt, Option.some.injEq] at hentry
-    have := List.not_of_lt_findIdx hj
+    have hfalse := not_of_lt_findIdx hj hjlt
     subst hentry
-    simpa using this
+    intro hEq
+    rw [hEq, beq_self_eq_true] at hfalse
+    cases hfalse
 
 def atomLiterals (a : Slice0.Atom) (span : Surface0.Span) : List (Nat × Surface0.Span) :=
   match a with
@@ -2551,9 +2568,7 @@ theorem SurfacePreparation.prepareSurface0_checkProgramWith_first_bad_literal
         ((AdmissionView.zero p).located.primaryOccurrence (.atPosition k reason)) = some span := by
       have hsel : (AdmissionView.zero p).located.primaryOccurrence (.atPosition k reason) =
           .operand k (((AdmissionView.zero p).located.readsAt k).findIdx (fun read => read.1 == .int .u8 n)) := by
-        cases reason with
-        | duplicateBinding x => exact False.elim (hndup x rfl)
-        | _ => simp_all [StraightProgram.primaryOccurrence, rejectedLiteral]
+        rw [StraightProgram.primaryOccurrence_of_not_duplicate _ (fun x h => hndup x h), hrej]
       rw [hsel]
       simp only [StraightProgram.locate, ← List.find?_eq_getElem?_findIdx, hreads', Option.map_some]
     have hrel : relatedOccurrences (.atPosition k reason) = [] := by
@@ -2561,7 +2576,8 @@ theorem SurfacePreparation.prepareSurface0_checkProgramWith_first_bad_literal
       | unusedBinding x => exact False.elim ((hnun x).1 rfl)
       | liveLinearBinding x => exact False.elim ((hnun x).2 rfl)
       | _ => rfl
-    simp [AdmissionView.render, hlocate, hrel, AdmissionView.context, Bind.bind, Option.bind, Pure.pure]
+    simp only [AdmissionView.render, hlocate, hrel]
+    rfl
   refine ⟨.atPosition k reason, hcheckRun, hrender, by simpa [RefusalCause.rule, RefusalCause.citation] using hrule, ?_⟩
   rcases hstatic with hsame | ⟨j, hj, hov, hprefix⟩
   · left
@@ -2768,6 +2784,11 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightBinding.target.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightBinding.toCore.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightEnd.toCore.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightEnd.resultSpan.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.diagnosticSpans.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.operands.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.relatedOccurrences.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.relatedOccurrences._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightExpr.integrated.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightExpr.toCore.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.decls.eq_1

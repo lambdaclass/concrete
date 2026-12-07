@@ -1022,12 +1022,13 @@ private theorem render_atPosition_some (v : AdmissionView) (pos : Nat) (reason :
     ∃ diagnostic, v.render (.atPosition pos reason) = some diagnostic := by
   have hprimary : ∃ span, v.located.locate (v.located.primaryOccurrence (.atPosition pos reason)) =
       some span := by
-    by_cases hd : ∃ x, reason = .duplicateBinding x
-    · obtain ⟨x, rfl⟩ := hd
-      obtain ⟨b, hb⟩ := getElem?_some_of_lt v.located.bindings (hdup x rfl)
-      exact ⟨b.declarationSpan, by simp [StraightProgram.primaryOccurrence, StraightProgram.locate, hb]⟩
-    · have hnd : ∀ x, reason ≠ .duplicateBinding x := fun x h => hd ⟨x, h⟩
-      cases hrl : rejectedLiteral reason with
+    have hd : (∃ x, reason = .duplicateBinding x) ∨ ∀ x, reason ≠ .duplicateBinding x := by
+      cases reason <;> first | exact .inl ⟨_, rfl⟩ | exact .inr (fun _ => nofun)
+    rcases hd with ⟨x, rfl⟩ | hnd
+    · obtain ⟨b, hb⟩ := getElem?_some_of_lt v.located.bindings (hdup x rfl)
+      exact ⟨b.declarationSpan, by simp only [StraightProgram.primaryOccurrence, StraightProgram.locate,
+        hb, Option.map_some]⟩
+    · cases hrl : rejectedLiteral reason with
       | some atom =>
         obtain ⟨ty, n, rfl, hshape⟩ := ConcreteSpec.StageInterface.rejectedLiteral_some hrl
         obtain ⟨slot, span, hsel, hget, -⟩ :=
