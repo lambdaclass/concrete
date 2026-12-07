@@ -68,35 +68,6 @@ example {profile : Concrete.Interfaces.Profile} (passes : Passes slice0 profile)
     P_source_core passes :=
   Concrete.registeredSlice0Parsed_refines passes
 
-/-- The frozen printer premise on the exact successful output of the LLVM edge. -/
-def P_registered_print {slice : Slice} {target : Backend.LCB.Target}
-    {maxSlots maxStack maxWork : Nat}
-    (passes : Passes slice ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) : Prop :=
-  ∀ bir output, Interfaces.BIR.WF (language := sliceLanguage slice) bir →
-    (registry passes).emit.run bir = .ok output →
-    P_print (language := sliceLanguage slice) bir output
-
-/-- Wiring the registered emitter to production gives exactly the printer
-hypothesis of `emit_sound_llvm_of_print`. -/
-theorem registered_print_iff_emit {slice : Slice} {target : Backend.LCB.Target}
-    {maxSlots maxStack maxWork : Nat}
-    (passes : Passes slice ⟨.llvm, target, maxSlots, maxStack, maxWork⟩)
-    (hEmit : passes.emit = Backend.ValidateEmit.emit (language := sliceLanguage slice)) :
-    P_registered_print passes ↔ Backend.ValidateEmit.LLVMPrintContract (slice := slice)
-      (target := target) (maxSlots := maxSlots) (maxStack := maxStack) (maxWork := maxWork) := by
-  unfold P_registered_print Backend.ValidateEmit.LLVMPrintContract
-  have sameRun (bir : Interfaces.BIR (sliceLoweringLanguage slice)
-      ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) :
-      (registry passes).emit.run bir =
-        Backend.EmitLLVM.emitBIR (language := sliceLanguage slice) bir := by
-    change emitGuarded (language := sliceLanguage slice) passes.emit bir = _
-    rw [hEmit, Backend.ValidateEmit.emitGuarded_emit_llvm]
-  constructor
-  · intro h bir output wf run
-    exact h bir output wf ((sameRun bir).trans run)
-  · intro h bir output wf run
-    exact h bir output wf ((sameRun bir).symm.trans run)
-
 /-- The behavior part of the registered Memory-to-SSA success contract, on the SSA
 edge wired to the reference producer. -/
 abbrev P_memory_ssa {slice : Slice} {profile : Concrete.Interfaces.Profile}

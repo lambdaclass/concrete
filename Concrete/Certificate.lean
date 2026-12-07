@@ -503,6 +503,36 @@ def RegistryRunAt (input : Stages.Input) (profile : Interfaces.Profile) (bir : R
   ∃ c, Driver.carriers (Driver.production profile) .checked input.stageSource = .ok c ∧
     c.bir = bir ∧ c.output = output
 
+/-- The run of a selected registered instance at a profile of its backend, on the input's
+stage source for the key's slice: the BIR carrier and the output of that one run. -/
+def InstanceRunAt {key : Driver.InstanceKey} (inst : Driver.ExecutableInstance key)
+    (p : Driver.ProfileFor key.backend) (input : Stages.Input)
+    (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage key.slice) p.val)
+    (output : Interfaces.BackendOutput p.val) : Prop :=
+  ∃ c, Driver.carriersFor inst p (input.stageSourceFor key.slice) = .ok c ∧
+    c.bir = bir ∧ c.output = output
+
+/-- `RegistryRunAt` is the run of the Slice 0 checked instance of the profile's backend. -/
+theorem registryRunAt_iff_instance (input : Stages.Input) (profile : Interfaces.Profile)
+    (bir : RegistryBIR profile) (output : Interfaces.BackendOutput profile) :
+    RegistryRunAt input profile bir output ↔
+      InstanceRunAt (Driver.slice0Instance profile.backend .checked) ⟨profile, rfl⟩ input bir
+        output :=
+  Iff.rfl
+
+/-- One instance run binds one BIR carrier and one output: a certificate recording another
+carrier or output for the same instance, profile and input is rejected. -/
+theorem InstanceRunAt.unique {key : Driver.InstanceKey} {inst : Driver.ExecutableInstance key}
+    {p : Driver.ProfileFor key.backend} {input : Stages.Input}
+    {bir bir' : Interfaces.BIR (Interfaces.sliceLoweringLanguage key.slice) p.val}
+    {output output' : Interfaces.BackendOutput p.val}
+    (run : InstanceRunAt inst p input bir output) (run' : InstanceRunAt inst p input bir' output') :
+    bir = bir' ∧ output = output' := by
+  obtain ⟨c, ran, rfl, rfl⟩ := run
+  obtain ⟨c', ran', rfl, rfl⟩ := run'
+  cases ran.symm.trans ran'
+  exact ⟨rfl, rfl⟩
+
 /-- The pre-link certificate's envelope at the registered LCB run: its schema version, its build
 identity against the input and the context, its LCB lowering path for the profile's target, its
 BIR digest against the run's BIR carrier, and its LCB inputs against the run's output and the

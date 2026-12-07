@@ -72,6 +72,8 @@ import Concrete.Driver.Reference
 import Concrete.Driver.Registration
 import Concrete.Chain.Descriptor
 import Concrete.Chain.Witness
+import Concrete.Chain.Compose
+import Concrete.Premises.Print
 import Concrete.Driver.Registry
 import Concrete.Driver.Refines
 import Concrete.IntegratedCore
