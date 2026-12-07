@@ -16,7 +16,9 @@ gate reads the registration as data and names no slice, key count or instance of
    abstract bundle, through `pipelineAppend` boundaries).
 3. Keys: the registered keys are exactly the selection domain of the registration's instance
    selector (`Driver.select_ok_iff` for the CLI's `Driver.select`), unique, and complete over the
-   reflected backends and routes of every registered slice; every key has exactly one chain.
+   reflected backends and routes of every registered slice; every key has exactly one chain, and
+   at every full profile of the key's backend the instance the selector returns at the key runs
+   exactly the chain's bundle (`checkSelected`).
 4. Witness: each spine's statement is exactly a `SlotChainProof` of the chain's bundle over the
    route's slot sequence at a profile of the key's backend whose other fields are universally
    quantified, with exactly the registered catalog premises (each the catalog's proposition
@@ -269,6 +271,22 @@ private def checkKeys (inputs : Inputs) : MetaM (Except String Unit) := do
     unless inputs.keys.contains entry.key do
       return .error s!"a chain for {keyName entry.key} outside the selection domain"
   return .ok ()
+
+/-- The registration's selector at every chain's key returns an instance whose bundle, at every
+full profile of the key's backend, is the chain's bundle: the executable the key selects is the
+bundle the chain's spine proves. -/
+private def checkSelected (inputs : Inputs) (entry : ChainEntry) : MetaM (Except String Unit) := do
+  let selected ← whnf (mkApp (mkConst inputs.selector) (keyExpr entry.key))
+  unless selected.isAppOfArity ``Except.ok 3 do
+    return .error s!"{inputs.selector} refuses {keyName entry.key}: {← ppExpr selected}"
+  let inst := selected.appArg!
+  let profileTy := mkApp (mkConst ``Concrete.Driver.ProfileFor) (mkConst (backendCtor entry.key.backend))
+  withLocalDeclD `profile profileTy fun p => do
+    let run ← mkAppM ``Concrete.Driver.ExecutableInstance.passes #[inst, p]
+    let chain := mkApp (mkConst entry.passes) (← mkAppM ``Subtype.val #[p])
+    unless ← isDefEq run chain do
+      return .error s!"{inputs.selector} at {keyName entry.key} does not select the chain's bundle {entry.passes}"
+    return .ok ()
 
 /-- The kind the registry assigns to the stage at `field` in `registry passes`, when the field
 is a stage. -/
@@ -650,7 +668,8 @@ def checkBinders (atoms names : List Name) : MetaM (Except String Unit) := do
 /-- The whole gate. -/
 def check (inputs : Inputs) : MetaM (Except String Unit) := do
   let steps : List (MetaM (Except String Unit)) :=
-    [checkFields inputs.fields, checkRoutes, checkKeys inputs, checkCoverage inputs] ++
+    [checkFields inputs.fields, checkRoutes, checkKeys inputs] ++
+    inputs.chains.map (checkSelected inputs) ++ [checkCoverage inputs] ++
     inputs.chains.map (checkGaps inputs) ++
     inputs.chains.map (checkSpine inputs) ++ [checkAxioms (inputs.chains.map (·.spine))] ++
     inputs.chains.map (checkComposition inputs) ++
@@ -798,6 +817,28 @@ def SubtypeErrorRun : Prop :=
   (Except.ok 0 : Except { _n : Nat // ¬ ∃ d : ByteArray → UInt64, d ByteArray.empty = 0 } Nat) =
     Except.ok 0
 
+/-- The production bundle with a Memory lowering that always fails. -/
+def broken (profile : Profile) : Passes slice0 profile :=
+  { passes profile with
+    lowerMemory := fun _ => .error (.invalidInput ⟨`broken, 1⟩) }
+
+/-- The CLI's selection, with the broken bundle at the LCB checked key (agy's probe). -/
+def brokenSelect (key : Concrete.Driver.InstanceKey) :
+    Except Concrete.Refusal (ExecutableInstance key) :=
+  if h : key = ⟨slice0, .lcb, .checked⟩ then
+    .ok (cast (congrArg ExecutableInstance h.symm) ⟨fun p => broken p.val⟩)
+  else select key
+
+/-- The broken selection's domain is the registered keys. -/
+theorem brokenSelect_ok_iff (key : Concrete.Driver.InstanceKey) :
+    (∃ inst, brokenSelect key = .ok inst) ↔ key ∈ registeredKeys := by
+  unfold brokenSelect
+  split
+  · rename_i h
+    subst h
+    exact ⟨fun _ => by decide, fun _ => ⟨_, rfl⟩⟩
+  · exact select_ok_iff key
+
 /-- The public statement under a caller-selected decoder: an open semantic binder. -/
 def PlantedBinderStatement : Prop :=
   ∀ decode : ByteArray → Option UInt8, decode ByteArray.empty ≠ none →
@@ -883,6 +924,14 @@ open TheoremChain in
       "missing chain for slice 0 llvm checked"),
     ("a duplicate key", { base with chains := base.chains ++ base.chains.take 1 },
       "duplicate chain for slice 0 lcb checked"),
+    ("a selector whose instance runs another bundle than its chain's (agy's broken bundle)",
+      { base with selector := ``TheoremChainControls.brokenSelect
+                  selection := ``TheoremChainControls.brokenSelect_ok_iff },
+      "TheoremChainControls.brokenSelect at slice 0 lcb checked does not select the chain's bundle Concrete.Slice0EndToEnd.passes"),
+    ("the declining selector paired with the production chains (Codex's probe)",
+      { base with selector := ``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect
+                  selection := ``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect_ok_iff },
+      "ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect at slice 0 lcb checked does not select the chain's bundle Concrete.Slice0EndToEnd.passes"),
     ("keys outside the selection domain", { base with keys := base.keys.take 3 },
       "the registered keys are not the selection domain"),
     ("an orphan registered stage theorem",
