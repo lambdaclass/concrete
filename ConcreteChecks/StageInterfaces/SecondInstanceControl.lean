@@ -4,17 +4,23 @@ import ConcreteChecks.StageInterfaces.Slice0EndToEnd
 /-!
 Reuse of the registered-instance engine without engine edits (R-0743 step 7d.1).
 
-* A second LCB instance at the Slice 0 checked key registers a certified declining SSA pass.
-  It runs through the same driver (`Driver.runFor`) and the same chain: a witness of the route's
-  slot sequence for its bundle, realized and composed by the shared composition. The kernel
-  evaluates its run on `20 + 22` (the parser through the certified sparse engine), and the
-  derived theorem applies to that exact output.
+* A second registration (`decliningRegistration`) selects, at the Slice 0 LCB checked key, an
+  instance that registers a certified declining SSA pass, with its own chain
+  (`decliningChains`: spine, root and fixed statement) and its own claim. The theorem-chain gate
+  checks that registration with no edit (`scripts/checks/compiler/theorem_chain.lean`). The
+  instance is built through the CLI's phases of a selected instance (`Driver.sourcePhaseOf`,
+  `Driver.finishOf`, `Driver.runFor_eq_phases`) and replayed through the shared claim selection
+  (`Certificate.selectClaim`), whose run binding (`Certificate.InstanceRunAt`) holds for the
+  kernel-evaluated run on `20 + 22`; the derived theorem applies to that exact output.
 * The registered Slice 0 LLVM instance is selected by its key through the same selection and
-  replay-facing run binding (`Certificate.InstanceRunAt`); a profile of the other backend is
-  rejected at selection, and one run binds one BIR carrier and one output. Under the printer
-  premise its run is realized by the route's LLVM witness.
-* A distinct slice has no registered instance: selection refuses it, and the registered
-  pipeline refuses a source tagged with it.
+  replay-facing run binding; a profile of the other backend is rejected at selection, and one
+  run binds one BIR carrier and one output. Under the printer premise its run is realized by
+  the route's LLVM witness. The binding of a concrete LLVM run's BIR carrier and ordered module
+  bytes to the selected claim and codec is in `Concrete.Certificate` (the answer run at the
+  production profile, `SelectedLLVMPreLinkChecks`), whose test codec and certificate are there.
+* A distinct slice has no registered instance: a registration with a claim for it, whose codec
+  encodes that slice's BIR carrier, is refused at selection by the real unsupported-slice
+  refusal, and the registered pipeline refuses a source tagged with it.
 -/
 
 namespace ConcreteChecks.StageInterfaces.SecondInstanceControl
@@ -62,6 +68,84 @@ theorem decliningSpine {target : Backend.LCB.Target} {maxSlots maxStack maxWork 
   .cons (slot := .buildBIR) (BIR.Build.build_registered_sound _ rfl) <|
   .cons (slot := .birPasses) (declining_certified _ .bir) <|
   .cons (slot := .emit) (Backend.ValidateEmit.emit_sound_lcb _ rfl rfl) .nil
+
+/-- The key at which the second registration selects the declining instance. -/
+abbrev lcbKey : Driver.InstanceKey := ⟨slice0, .lcb, .checked⟩
+
+/-- The second registration's instance selection: the declining instance at the LCB checked key,
+the CLI's selection at every other key. -/
+def decliningSelect (key : Driver.InstanceKey) : Except Refusal (Driver.ExecutableInstance key) :=
+  if h : key = lcbKey then .ok (cast (congrArg Driver.ExecutableInstance h.symm) decliningInstance)
+  else Driver.select key
+
+/-- The second registration's selection domain is the registered keys. -/
+theorem decliningSelect_ok_iff (key : Driver.InstanceKey) :
+    (∃ inst, decliningSelect key = .ok inst) ↔ key ∈ Driver.registeredKeys := by
+  unfold decliningSelect
+  split
+  · rename_i h
+    subst h
+    exact ⟨fun _ => by decide, fun _ => ⟨_, rfl⟩⟩
+  · exact Driver.select_ok_iff key
+
+/-- The entry invariant of a successful run of the declining bundle: it is wired to the registered
+lexer and elaborator. -/
+theorem decliningReady {profile : Profile} {route : Route} {input : Source}
+    {output : BackendOutput profile} (ran : (Registry.pipeline (declining profile) route).run input = .ok output) :
+    (Registry.pipeline (declining profile) route).Ready input :=
+  Concrete.Slice0EndToEnd.readyOf rfl rfl ran
+
+/-- The second instance's fixed statement: every successful checked run of the declining bundle on
+an LCB profile refines its source program. -/
+def DecliningSourceToLCB : Prop :=
+  ∀ {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} {input : Source}
+    {output : LCBInput (Concrete.Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork)},
+    (Registry.pipeline (declining (Concrete.Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork))
+      .checked).run input = .ok output →
+    SourceToLCB (declining (Concrete.Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork)) input output
+
+/-- The second instance's root: the shared composition of its realized witness. -/
+theorem declining_refines : DecliningSourceToLCB := fun ran =>
+  checked_refines (decliningSpine.realize (decliningReady ran) ran)
+
+/-- The binding of the second instance's slots: the Slice 0 LCB stage theorems, and the
+declining pass's certification at every pass block. -/
+def decliningBinding (s : AnySlot) : Driver.SlotBinding :=
+  match s with
+  | ⟨_, _, .mirPasses⟩ | ⟨_, _, .memoryPasses⟩ | ⟨_, _, .ssaPasses⟩ | ⟨_, _, .birPasses⟩ =>
+    ⟨``declining_certified, ``declining_certified⟩
+  | s => Driver.slice0Binding .lcb s
+
+/-- The second instance's chain at its key. -/
+def decliningChain : Driver.ChainEntry :=
+  { Driver.slice0Chain lcbKey with
+    passes := ``declining, binding := decliningBinding, spine := ``decliningSpine, adapters := []
+    ready := ``decliningReady, root := ``declining_refines, rootStatement := ``DecliningSourceToLCB
+    driver := none }
+
+/-- The second registration's chains: the second instance's at its key, the registered ones
+elsewhere. -/
+def decliningChains : List Driver.ChainEntry :=
+  Driver.registeredKeys.map fun key => if key = lcbKey then decliningChain else Driver.slice0Chain key
+
+/-- The second registration's claim at its key. -/
+def decliningClaim (format : Nat) : Driver.ClaimId := ⟨lcbKey, ``DecliningSourceToLCB, format, 1⟩
+
+/-- The second registration shared by build and replay: its instance selection, its claim at its
+key and the Slice 0 claims elsewhere, over a Slice 0 codec. -/
+def decliningRegistration (codec : Certificate.ClaimCodec slice0) : Certificate.ClaimRegistry where
+  select := decliningSelect
+  claims key :=
+    if h : key = lcbKey then
+      some ⟨decliningClaim codec.codec.version, cast (by rw [h]) codec⟩
+    else (Certificate.slice0Claims codec).claims key
+
+def slice1 : Slice := ⟨⟨1, by decide⟩⟩
+
+/-- The distinct slice has no registered instance. -/
+def Slice1Refused : Prop := ∀ backend route, (Driver.select ⟨slice1, backend, route⟩).toBool = false
+
+theorem slice1_refused : Slice1Refused := fun backend route => by cases backend <;> cases route <;> decide
 
 abbrev lcbProfile : Driver.ProfileFor .lcb :=
   ⟨Concrete.Slice0EndToEnd.LCBProfile .aarch64Macos 8 4096 1000000, rfl⟩
@@ -121,11 +205,68 @@ theorem runFor_ran :
     (Driver.runFor decliningInstance lcbProfile source).mapError Driver.Failure.erase = .ok output :=
   (Driver.run_erase _ _ _).trans ran
 
-/-- **The chain derives the source theorem for the second instance**: its witness realizes the
-exact run and the shared composition applies. -/
+/-- **The chain derives the source theorem for the second instance**: its registered root
+applies to the exact output. -/
 theorem refines : SourceToLCB (declining lcbProfile.val) source output :=
-  checked_refines (decliningSpine.realize ((ready_iff _ _ _).mpr ((ready_iff _ _ _).mp
-    (Concrete.Slice0EndToEnd.ready (ConcreteChecks.StageInterfaces.Slice0EndToEnd.ran .checked)))) ran)
+  declining_refines ran
+
+/-! ## The second registration through build and replay -/
+
+/-- The second registration's instance at the LCB checked key, through its own selection. -/
+theorem declining_selected : decliningSelect lcbKey = .ok decliningInstance := rfl
+
+/-- **Build**: the CLI's two phases of the selected second instance (`Driver.sourcePhaseOf`, then
+`Driver.finishOf` at the full profile) produce the exact output. -/
+theorem built :
+    (Driver.sourcePhaseOf decliningInstance lcbProfile source).bind
+      (Driver.finishOf decliningInstance lcbProfile) = .ok output := by
+  rw [← Driver.runFor_eq_phases decliningInstance (fun _ _ => rfl) rfl lcbProfile lcbProfile]
+  have erased := runFor_ran
+  revert erased
+  cases Driver.runFor decliningInstance lcbProfile source with
+  | error _ => intro h; cases h
+  | ok _ => intro h; cases h; rfl
+
+/-- The test codec of the second registration: identity hashing, content-free encoders. The
+canonical codec is step 7d.4's (ISS-0160). -/
+def codec : Certificate.ClaimCodec slice0 :=
+  ⟨⟨1, fun _ bytes => ⟨bytes⟩, fun _ => .empty, fun _ => .empty, fun _ => .empty, fun _ => .empty,
+    fun _ => .empty, fun _ => .empty, fun _ _ => True⟩, fun b => ⟨#[b.functions.length.toUInt8]⟩⟩
+
+/-- **Replay**: the second registration's claim at the full profile selects the declining
+instance and the registration's codec. -/
+theorem replay_selected :
+    Certificate.selectClaim (decliningRegistration codec) lcbKey lcbProfile.val
+      (decliningClaim codec.codec.version) = .ok ⟨decliningInstance, decliningClaim 1, codec⟩ := rfl
+
+/-- The replay's run binding holds for the built run: every input whose Slice 0 stage source is
+the fixture's has the second instance's carriers ending in the built output. -/
+theorem replay_binds (input : Stages.Input) (same : input.stageSourceFor slice0 = source) :
+    ∃ c : Driver.Carriers slice0 lcbProfile.val,
+      Certificate.InstanceRunAt decliningInstance lcbProfile input c.bir output := by
+  have run : Driver.runFor decliningInstance lcbProfile source = .ok output := by
+    have erased := runFor_ran
+    revert erased
+    cases Driver.runFor decliningInstance lcbProfile source with
+    | error _ => intro h; cases h
+    | ok _ => intro h; cases h; rfl
+  have carried := Driver.carriersFor_output decliningInstance lcbProfile source
+  rw [run] at carried
+  cases c : Driver.carriersFor decliningInstance lcbProfile source with
+  | error _ => rw [c] at carried; cases carried
+  | ok carriers =>
+    rw [c] at carried
+    have ended : carriers.output = output := Except.ok.inj carried
+    exact ⟨carriers, carriers, same ▸ c, rfl, ended⟩
+
+/-- The production claim of the key is refused by the second registration, and the second
+registration's claim by the production one. -/
+example :
+    (Certificate.selectClaim (decliningRegistration codec) lcbKey lcbProfile.val
+      (Certificate.slice0Claim codec.codec.version lcbKey)).toBool = false ∧
+    (Certificate.selectClaim (Certificate.slice0Claims codec) lcbKey lcbProfile.val
+      (decliningClaim codec.codec.version)).toBool = false :=
+  ⟨rfl, rfl⟩
 
 /-! ## The registered LLVM instance through the same selection and run binding -/
 
@@ -161,10 +302,30 @@ theorem llvm_realized {target : Backend.LCB.Target} {maxSlots maxStack maxWork :
 
 /-! ## A distinct slice -/
 
-def slice1 : Slice := ⟨⟨1, by decide⟩⟩
-
 -- Selection refuses a slice without a registered instance.
 example : (Driver.select ⟨slice1, .lcb, .checked⟩).toBool = false := by decide
+
+/-- The claim codec of the distinct slice: its BIR encoder reads that slice's BIR carrier. -/
+def slice1Codec : Certificate.ClaimCodec slice1 :=
+  ⟨codec.codec, fun b => ⟨#[b.functions.length.toUInt8]⟩⟩
+
+/-- A registration with the CLI's instance selection and a claim for the distinct slice. -/
+def slice1Registration : Certificate.ClaimRegistry where
+  select := Driver.select
+  claims key :=
+    if h : key.slice = slice1 then
+      some ⟨⟨key, ``Slice1Refused, slice1Codec.codec.version, 1⟩,
+        cast (congrArg Certificate.ClaimCodec h.symm) slice1Codec⟩
+    else none
+
+/-- The distinct slice's claim is registered, and selection refuses it by the real
+unsupported-slice refusal. -/
+theorem slice1_claim_refused :
+    (slice1Registration.claims ⟨slice1, .lcb, .checked⟩).isSome = true ∧
+    Certificate.selectClaim slice1Registration ⟨slice1, .lcb, .checked⟩ lcbProfile.val
+      ⟨⟨slice1, .lcb, .checked⟩, ``Slice1Refused, 1, 1⟩ =
+      .error (.internal s!"no registered instance for slice {slice1.val}") :=
+  ⟨rfl, rfl⟩
 
 /-- The registered pipeline refuses every source tagged with another slice, on both routes:
 a successful run establishes the entry invariant, whose slice is the registered one. -/

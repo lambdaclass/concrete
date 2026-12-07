@@ -1,6 +1,7 @@
 import Lean.Elab.Command
 import Concrete.Premises
 import ConcreteChecks.SemanticBinders
+import ConcreteChecks.StageInterfaces.SecondInstanceControl
 
 /-!
 Theorem-chain gate (R-0743 step 7d.1). For every registered chain (`Concrete.Driver.chains`) it
@@ -13,9 +14,9 @@ gate reads the registration as data and names no slice, key count or instance of
 2. Route order: each route's descriptor sequence equals both an inventory written here and the
    ordered projections extracted from the sealed route construction (`Registry.pipeline` at an
    abstract bundle, through `pipelineAppend` boundaries).
-3. Keys: the registered keys are exactly the selection domain (`Driver.select_ok_iff`), unique,
-   and complete over the reflected backends and routes of every registered slice; every key has
-   exactly one chain.
+3. Keys: the registered keys are exactly the selection domain of the registration's instance
+   selector (`Driver.select_ok_iff` for the CLI's `Driver.select`), unique, and complete over the
+   reflected backends and routes of every registered slice; every key has exactly one chain.
 4. Witness: each spine's statement is exactly a `SlotChainProof` of the chain's bundle over the
    route's slot sequence at a profile of the key's backend whose other fields are universally
    quantified, with exactly the registered catalog premises (each the catalog's proposition
@@ -43,7 +44,9 @@ gate reads the registration as data and names no slice, key count or instance of
    composed roots and their statements, the realization and the pass-block contract, with the
    registered bundles audited as data (`auditedDeclarations`, `checkBinders`).
 
-Controls run the same checker on mutated inputs and require the targeted diagnostic.
+Controls run the same checker on mutated inputs and require the targeted diagnostic. A second
+registration (`ConcreteChecks.StageInterfaces.SecondInstanceControl`: its own selector, chains,
+root and statement) runs through the same checker unedited.
 -/
 
 open Lean Meta Elab Command Term
@@ -86,9 +89,11 @@ def allowedGaps : List AllowedGap :=
    ⟨.llvm, "ISS-0157", .modules, .image, ``Concrete.Premises.Slice0LLVMImageHandoffGap⟩,
    ⟨.llvm, "ISS-0159", .source, .image, ``Concrete.Premises.Slice0LLVMImageGap⟩]
 
-/-- The selection domain the registered keys must equal. -/
-def SelectionDomain : Prop :=
-  ∀ key : Concrete.Driver.InstanceKey, (∃ inst, select key = .ok inst) ↔ key ∈ registeredKeys
+/-- The selection domain of a registration's instance selector: exactly its keys. -/
+def SelectionDomainOf
+    (select : (key : Concrete.Driver.InstanceKey) → Except Concrete.Refusal (ExecutableInstance key))
+    (keys : List Concrete.Driver.InstanceKey) : Prop :=
+  ∀ key : Concrete.Driver.InstanceKey, (∃ inst, select key = .ok inst) ↔ key ∈ keys
 
 /-! ## Term inspection -/
 
@@ -187,7 +192,8 @@ private def isProofArg (e : Expr) : MetaM Bool := do
 structure Inputs where
   fields : Array Name
   chains : List ChainEntry
-  keys : List Concrete.Driver.InstanceKey := registeredKeys
+  keys : List Concrete.Driver.InstanceKey
+  selector : Name := ``select
   selection : Name := ``select_ok_iff
   gaps : List AllowedGap := allowedGaps
   coverage : List Concrete.Premises.StageCoverage := Concrete.Premises.stageCoverage
@@ -225,9 +231,18 @@ private def checkRoutes : MetaM (Except String Unit) := do
       return .error s!"route order: the sealed construction reads {sealed}"
   return .ok ()
 
+/-- The key as a term. -/
+private def keyExpr (key : Concrete.Driver.InstanceKey) : Expr :=
+  mkApp3 (mkConst ``Concrete.Driver.InstanceKey.mk)
+    (mkApp (mkConst ``ConcreteSpec.Core.SliceId.mk) (toExpr key.slice.n))
+    (mkConst (backendCtor key.backend)) (mkConst (routeCtor key.route))
+
 private def checkKeys (inputs : Inputs) : MetaM (Except String Unit) := do
   let some info := (← getEnv).find? inputs.selection | fail s!"{inputs.selection}: no selection domain theorem"
-  unless inputs.keys == registeredKeys && (← isDefEq info.type (mkConst ``SelectionDomain)) do
+  unless (info.type.find? (·.isConstOf inputs.selector)).isSome do
+    return .error s!"{inputs.selection}: not a selection domain of {inputs.selector}"
+  let keys ← mkListLit (mkConst ``Concrete.Driver.InstanceKey) (inputs.keys.map keyExpr)
+  unless ← isDefEq info.type (mkApp2 (mkConst ``SelectionDomainOf) (mkConst inputs.selector) keys) do
     return .error s!"{inputs.selection}: the registered keys are not the selection domain"
   let backends := (← getConstInfoInduct ``BackendKind).ctors
   let routes := (← getConstInfoInduct ``Route).ctors
@@ -521,17 +536,19 @@ a statement, so they are made irreducible for the audit and their bodies are not
 successful registered run with a data output may be a hypothesis of an audited statement. -/
 def checkBinders (atoms names : List Name) : MetaM (Except String Unit) := do
   let env ← getEnv
-  for a in atoms do setReducibilityStatus a .irreducible
-  let (result, _) ← (do
-    if let some (field, reason) ← EndToEndAudit.badRegisteredPasses then
-      return Except.error s!"the registered pass field {field} contains an open semantic model: {reason}"
-    for name in names do
-      if let some (origin, binder) ← EndToEndAudit.checkDecl name then
-        return Except.error s!"{name}: open semantic binder {binder} in {origin}"
-    return .ok () : EndToEndAudit.AuditM (Except String Unit)).run
-      { opaqueData := atoms, runOrigins := names }
-  setEnv env
-  return result
+  try
+    for a in atoms do setReducibilityStatus a .irreducible
+    let (result, _) ← (do
+      if let some (field, reason) ← EndToEndAudit.badRegisteredPasses then
+        return Except.error s!"the registered pass field {field} contains an open semantic model: {reason}"
+      for name in names do
+        if let some (origin, binder) ← EndToEndAudit.checkDecl name then
+          return Except.error s!"{name}: open semantic binder {binder} in {origin}"
+      return .ok () : EndToEndAudit.AuditM (Except String Unit)).run
+        { opaqueData := atoms, runOrigins := names }
+    return result
+  finally
+    setEnv env
 
 /-- The whole gate. -/
 def check (inputs : Inputs) : MetaM (Except String Unit) := do
@@ -673,7 +690,8 @@ end TheoremChainControls
 
 open TheoremChain in
 #eval show CommandElabM Unit from liftTermElabM do
-  let base : Inputs := { fields := getStructureFields (← getEnv) ``Registry, chains := chains }
+  let base : Inputs :=
+    { fields := getStructureFields (← getEnv) ``Registry, chains := chains, keys := registeredKeys }
   if let .error message ← check base then throwError message
   -- Controls: the same checker on mutated inputs, each failing at its targeted obligation.
   let lcbChecked : Concrete.Driver.InstanceKey := ⟨slice0, .lcb, .checked⟩
@@ -788,6 +806,29 @@ open TheoremChain in
 A reordered pair and a weakened contract do not elaborate as witnesses of the lowering suffix.
 Each is checked against the unmutated suffix in the same harness, which must elaborate, and
 must fail with its own diagnostic. -/
+
+/-! Reuse: a second registration (a declining SSA pass at the LCB checked key, with its own
+selection, chain, root and statement) passes the same checker unedited; its chains with the
+production selection domain theorem are refused at the selection domain. -/
+
+open TheoremChain in
+#eval show CommandElabM Unit from liftTermElabM do
+  let chains := ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningChains
+  let second : Inputs :=
+    { fields := getStructureFields (← getEnv) ``Registry, chains, keys := registeredKeys
+      selector := ``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect
+      selection := ``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect_ok_iff
+      coverage := Concrete.Premises.coverageOf chains }
+  if let .error message ← check second then throwError s!"second registration: {message}"
+  IO.println "ok   theorem chain: a second registration (declining SSA pass at lcb checked) passes the same checker"
+  let expected :=
+    s!"{``select_ok_iff}: not a selection domain of {``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSelect}"
+  match ← check { second with selection := ``select_ok_iff } with
+  | .ok () => throwError "control: the theorem chain accepted another registration's selection domain"
+  | .error message =>
+    unless message == expected do
+      throwError s!"control: another registration's selection domain failed elsewhere: {message}"
+  IO.println "ok   control: the theorem chain rejects another registration's selection domain"
 
 /-- Elaborate a witness of the lowering suffix, returning its error message, if any. -/
 private def elabWitness (stx : TermElabM Syntax) : TermElabM (Option String) := do

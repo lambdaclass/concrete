@@ -286,9 +286,12 @@ the trap table's) against the input, the context, the registered output and its 
 `RegistryLLVMPreLinkChecks` checks an LLVM certificate's envelope, the digests of the exact
 module bytes of the registered LLVM output and of the build's two objects, its tool pins and
 link inputs; `RegistryReceiptChecks`
-composes these for LCB builds of the registered run. Both bind the BIR carrier and output to the
-registered checked run at the profile the certificate records (`RegistryRunAt`), and the BIR and
-trap-table digests are of that run's carriers. What that binds differs by profile field: the
+composes these for LCB builds of the registered run. Both take the instance and codec the
+certificate's recorded claim (key, statement, format and evidence version) and profile select from
+the claim registration (`selectClaim`, `SelectedReceiptChecks`, `SelectedLLVMPreLinkChecks`): the
+instance is the one `concrete build` selects for the key (`Driver.select`, `selectClaim_ok`). Both
+bind the BIR carrier and output to that instance's run at the profile the certificate records
+(`InstanceRunAt`), and the BIR and trap-table digests are of that run's carriers. What that binds differs by profile field: the
 recorded target selects the run's emitter, so a certificate whose target disagrees with the run
 is refused; the SSA work limit is bound exactly to the replayed project's (`ProjectMatches`); the
 BIR slot bound is a lower bound the run enforces, so a recorded bound below the program's frame is

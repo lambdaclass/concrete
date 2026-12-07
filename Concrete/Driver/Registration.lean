@@ -39,6 +39,16 @@ key's backend, at the key's slice. -/
 structure ExecutableInstance (key : InstanceKey) where
   passes : (p : ProfileFor key.backend) → Passes key.slice p.val
 
+/-- The claim a build records and a replay selects: the key, the claim's statement, the
+receipt format and the evidence version. Build and replay select the instance, the claim and its
+codec together by this identity and the full profile (`Certificate.selectClaim`). -/
+structure ClaimId where
+  key : InstanceKey
+  statement : Lean.Name
+  format : Nat
+  evidenceVersion : Nat
+  deriving DecidableEq, Repr
+
 -- A profile of another backend is rejected at selection.
 example (target : Backend.LCB.Target) (slots stack work : Nat) :
     ProfileFor.select? .lcb ⟨.llvm, target, slots, stack, work⟩ = none := rfl

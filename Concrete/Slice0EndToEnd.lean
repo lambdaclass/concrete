@@ -121,18 +121,23 @@ private theorem run_next_ok {A R B C : Type} {stage : Stage A R B} {rest : Pipel
   | error failure => rw [h] at ran; cases ran
   | ok middle => rw [h] at ran; exact ⟨middle, rfl, ran⟩
 
-/-- A successful run lexes an existing entry file and elaborates a tree for the
-selected slice, so the input satisfies the registered pipeline's entry invariant. -/
-theorem ready {profile : Profile} {route : Route} {input : Source} {output : BackendOutput profile}
-    (ran : (Registry.pipeline (passes profile) route).run input = .ok output) :
-    (Registry.pipeline (passes profile) route).Ready input := by
-  change (Pipeline.next (registry (passes profile)).lexer
-    (.next (registry (passes profile)).parser
-      (.next (registry (passes profile)).elaborator _))).run input = _ at ran
+/-- A successful run of a Slice 0 bundle wired to the registered lexer and elaborator lexes an
+existing entry file and elaborates a tree for the selected slice, so the input satisfies the
+registered pipeline's entry invariant. -/
+theorem readyOf {profile : Profile} {passes : Passes slice0 profile}
+    (lex : passes.lex = Concrete.Lex.lexStream)
+    (elaborate : passes.elaborate = Concrete.IntegratedCore.elaborate slice0)
+    {route : Route} {input : Source} {output : BackendOutput profile}
+    (ran : (Registry.pipeline passes route).run input = .ok output) :
+    (Registry.pipeline passes route).Ready input := by
+  change (Pipeline.next (registry passes).lexer
+    (.next (registry passes).parser
+      (.next (registry passes).elaborator _))).run input = _ at ran
   obtain ⟨stream, lexed, ran⟩ := run_next_ok ran
   obtain ⟨ast, parsed, ran⟩ := run_next_ok ran
   obtain ⟨_, elaborated, _⟩ := run_next_ok ran
-  change Concrete.Lex.lexStream input = .ok stream at lexed
+  change passes.lex input = .ok stream at lexed
+  rw [lex] at lexed
   have lexes := Concrete.Lex.Bridge.lexStream_lexes lexed
   have entry : Source.WF input := by
     unfold Concrete.Lex.lexStream at lexed
@@ -142,7 +147,8 @@ theorem ready {profile : Profile} {route : Route} {input : Source} {output : Bac
     | some _ => rfl
   have parses := (sliceParser_ok_iff slice0 stream.parserView ast).mp
     ((parserEntry_run_eq_ok_iff _ (sliceParser_nonExhausted slice0) stream ast).mp parsed)
-  change Concrete.IntegratedCore.elaborate slice0 ast = _ at elaborated
+  change passes.elaborate ast = _ at elaborated
+  rw [elaborate] at elaborated
   unfold Concrete.IntegratedCore.elaborate at elaborated
   refine ⟨entry, ?_⟩
   by_cases sliced : ast.source.slice = slice0
@@ -150,6 +156,12 @@ theorem ready {profile : Profile} {route : Route} {input : Source} {output : Bac
     exact astSource ▸ sliced
   · rw [ite_eq_right sliced] at elaborated
     cases elaborated
+
+/-- A successful run of the production bundle satisfies the entry invariant. -/
+theorem ready {profile : Profile} {route : Route} {input : Source} {output : BackendOutput profile}
+    (ran : (Registry.pipeline (passes profile) route).run input = .ok output) :
+    (Registry.pipeline (passes profile) route).Ready input :=
+  readyOf rfl rfl ran
 
 /-- **Slice 0 source-to-LCB theorem.** A successful run of either Slice 0 route of the
 production bundle `passes` on an LCB profile lexes and parses its input into a surface

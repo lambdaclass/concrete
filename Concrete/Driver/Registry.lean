@@ -425,6 +425,10 @@ theorem select_ok_iff (key : InstanceKey) :
       rcases hmem with ⟨h', _⟩ | ⟨h', _⟩ | ⟨h', _⟩ | ⟨h', _⟩ | hmem <;>
         first | exact (h h').elim | exact hmem.elim
 
+/-- A Slice 0 key selects its registered instance. -/
+theorem select_slice0 (backend : BackendKind) (route : Route) :
+    select ⟨slice0, backend, route⟩ = .ok (slice0Instance backend route) := rfl
+
 -- A slice without a registered instance is refused at selection.
 example : (select ⟨⟨⟨1, by decide⟩⟩, .lcb, .checked⟩).toBool = false := by decide
 
@@ -713,10 +717,50 @@ theorem run_checked {slice : Slice} {profile : Profile} (passes : Passes slice p
 theorem front_production (profile other : Profile) :
     front (production profile) = front (production other) := rfl
 
-/-- The production front end; by `front_production` the profile it is stated at is
-immaterial. -/
-def frontProduction (input : Source) : Except Failure (Admitted (sliceLanguage slice0)) :=
-  front (production (productionProfile .lcb .x86_64Linux productionSSAWork)) input
+/-! ### The phases of a selected instance
+
+`concrete build` selects a checked instance (`select`) and runs it in two phases: its front end
+(`sourcePhaseOf`), then the rest of its chain at the full profile the target selects
+(`finishOf`). An instance whose front end does not depend on the profile (`UniformFront`) can
+run the source phase before the target is known; `runFor_eq_phases` shows that the two phases
+are its run. -/
+
+/-- The source phase of a selected instance at a profile of its backend: its front end, with its
+CLI refusals. -/
+def sourcePhaseOf {key : InstanceKey} (inst : ExecutableInstance key) (p : ProfileFor key.backend)
+    (input : Source) : Except Refusal (Admitted (sliceLanguage key.slice)) :=
+  (front (inst.passes p) input).mapError (Failure.toRefusal key.backend)
+
+/-- The target phase of a selected instance at a full profile of its backend: the rest of its
+checked chain, with its CLI refusals. -/
+def finishOf {key : InstanceKey} (inst : ExecutableInstance key) (p : ProfileFor key.backend)
+    (admitted : Admitted (sliceLanguage key.slice)) : Except Refusal (BackendOutput p.val) :=
+  (afterAdmission (inst.passes p) admitted).mapError (Failure.toRefusal key.backend)
+
+/-- The instance's front end is the same at every profile of its backend. -/
+def ExecutableInstance.UniformFront {key : InstanceKey} (inst : ExecutableInstance key) : Prop :=
+  ∀ p q : ProfileFor key.backend, front (inst.passes p) = front (inst.passes q)
+
+/-- A checked-route instance with a uniform front end runs as its source phase, at any profile,
+then its target phase at the selected profile. -/
+theorem runFor_eq_phases {key : InstanceKey} (inst : ExecutableInstance key)
+    (uniform : inst.UniformFront) (checked : key.route = .checked) (p q : ProfileFor key.backend)
+    (input : Source) :
+    (runFor inst p input).mapError (Failure.toRefusal key.backend) =
+      (sourcePhaseOf inst q input).bind (finishOf inst p) := by
+  unfold runFor sourcePhaseOf finishOf
+  rw [checked, run_checked, uniform p q]
+  cases front (inst.passes q) input <;> rfl
+
+/-- The registered Slice 0 instances have a uniform front end. -/
+theorem slice0Instance_uniform (backend : BackendKind) (route : Route) :
+    (slice0Instance backend route).UniformFront :=
+  fun _ _ => rfl
+
+/-- The profile at which the CLI runs the source phase of `backend`'s instance, before the target
+is known. -/
+abbrev sourceProfile (backend : BackendKind) : ProfileFor backend :=
+  ⟨productionProfile backend .x86_64Linux productionSSAWork, rfl⟩
 
 /-- The CLI refusal of a front-end failure does not depend on the backend. -/
 def Failure.FromFront : Failure → Prop
@@ -753,29 +797,37 @@ theorem Failure.toRefusal_fromFront {failure : Failure} (fromFront : failure.Fro
   | admission failure => cases failure <;> rfl
   | stage _ | pass _ => cases fromFront
 
-/-- The source phase of `concrete build`: the registered front end, with its CLI refusals. -/
+/-- The source phase of `concrete build`: the selected Slice 0 LCB instance's front end, with its
+CLI refusals. -/
 def sourcePhase (input : Source) : Except Refusal (Admitted (sliceLanguage slice0)) :=
-  (frontProduction input).mapError (Failure.toRefusal .lcb)
+  sourcePhaseOf (slice0Instance .lcb .checked) (sourceProfile .lcb) input
 
-/-- The target phase of `concrete build`: the rest of the registered checked chain at the
-profile of `backend` on `target`. -/
+/-- The source phase of either backend's Slice 0 instance is `sourcePhase`: the CLI runs it once,
+on the instance of the first backend it builds. -/
+theorem sourcePhaseOf_slice0 (backend : BackendKind) (input : Source) :
+    sourcePhaseOf (slice0Instance backend .checked) (sourceProfile backend) input =
+      sourcePhase input := by
+  unfold sourcePhase sourcePhaseOf
+  rw [show front ((slice0Instance backend .checked).passes (sourceProfile backend)) =
+    front ((slice0Instance .lcb .checked).passes (sourceProfile .lcb)) from rfl]
+  cases failed : front ((slice0Instance .lcb .checked).passes (sourceProfile .lcb)) input with
+  | error failure =>
+    exact congrArg Except.error (Failure.toRefusal_fromFront (front_fromFront failed) _ _)
+  | ok admitted => rfl
+
+/-- The target phase of `concrete build`: the selected Slice 0 checked instance of `backend` at
+the profile of `backend` on `target`. -/
 def finish (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
     (admitted : Admitted (sliceLanguage slice0)) :
     Except Refusal (BackendOutput (productionProfile backend target ssaWork)) :=
-  (afterAdmission (production (productionProfile backend target ssaWork)) admitted).mapError
-    (Failure.toRefusal backend)
+  finishOf (slice0Instance backend .checked) ⟨productionProfile backend target ssaWork, rfl⟩ admitted
 
 /-- Running the source phase, then the target phase, is exactly `build`. -/
 theorem build_eq_phases (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
     (input : Source) :
     build backend target ssaWork input = (sourcePhase input).bind (finish backend target ssaWork) := by
-  rw [build_eq_run]; unfold sourcePhase finish frontProduction
-  rw [run_checked, front_production (productionProfile backend target ssaWork)
-    (productionProfile .lcb .x86_64Linux productionSSAWork)]
-  cases failed : front (production (productionProfile .lcb .x86_64Linux productionSSAWork)) input with
-  | error failure =>
-    exact congrArg Except.error (Failure.toRefusal_fromFront (front_fromFront failed) _ _)
-  | ok admitted => rfl
+  rw [← sourcePhaseOf_slice0 backend]
+  exact runFor_eq_phases _ (slice0Instance_uniform backend .checked) rfl _ _ input
 
 /-- The LCB output of the CLI's two phases is the output of a successful registered run,
 so `run_refines` covers it. -/
@@ -904,8 +956,10 @@ theorem source_refusal_of_sparse {profile : Profile} {input : Source} {refusal :
   | none => rw [sparse] at h; cases h
   | some result =>
     rw [sparse] at h
-    unfold sourcePhase frontProduction
-    rw [front_of_sparse sparse]
+    unfold sourcePhase sourcePhaseOf
+    rw [show (slice0Instance .lcb .checked).passes (sourceProfile .lcb) =
+      production (productionProfile .lcb .x86_64Linux productionSSAWork) from rfl,
+      front_of_sparse sparse]
     cases result with
     | error failure => cases h; rfl
     | ok _ => cases h
@@ -920,8 +974,10 @@ theorem target_refusal_of_sparse {profile : Profile} {input : Source} {stage : T
   | none => rw [sparse] at h; cases h
   | some result =>
     rw [sparse] at h
-    unfold sourcePhase frontProduction
-    rw [front_of_sparse sparse]
+    unfold sourcePhase sourcePhaseOf
+    rw [show (slice0Instance .lcb .checked).passes (sourceProfile .lcb) =
+      production (productionProfile .lcb .x86_64Linux productionSSAWork) from rfl,
+      front_of_sparse sparse]
     cases result with
     | error _ => cases h
     | ok admitted =>
@@ -943,8 +999,10 @@ theorem target_ok_of_sparse {profile : Profile} {input : Source}
   | none => rw [sparse] at h; cases h
   | some result =>
     rw [sparse] at h
-    unfold sourcePhase frontProduction
-    rw [front_of_sparse sparse]
+    unfold sourcePhase sourcePhaseOf
+    rw [show (slice0Instance .lcb .checked).passes (sourceProfile .lcb) =
+      production (productionProfile .lcb .x86_64Linux productionSSAWork) from rfl,
+      front_of_sparse sparse]
     cases result with
     | error _ => cases h
     | ok admitted =>

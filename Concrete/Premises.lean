@@ -104,18 +104,21 @@ structure StageCoverage where
   theoremNames : List Lean.Name := []
   premise : Option String := none
 
-/-- Registry stage coverage, projected from the registered chains: for each registry slot, the
+/-- Registry stage coverage, projected from a registration's chains: for each registry slot, the
 coverage theorem every chain whose route contains the slot binds there (`Driver.SlotBinding`), in
 chain order. A slot whose theorem in the conditional chains differs from every unconditional
 chain's records those chains' catalog premise: the emitter's LLVM theorem, under `P_print`. -/
-def stageCoverage : List StageCoverage :=
+def coverageOf (chains : List Driver.ChainEntry) : List StageCoverage :=
   Chain.allSlots.map fun s =>
-    let bound := Driver.chains.filter fun c => (Chain.routeSlots c.key.route).fields.contains s.slot.field
+    let bound := chains.filter fun c => (Chain.routeSlots c.key.route).fields.contains s.slot.field
     let unconditional := (bound.filter (·.premises.isEmpty)).map fun c => (c.binding s).coverage
     let conditional := bound.filter fun c =>
       !c.premises.isEmpty && !unconditional.contains (c.binding s).coverage
     { field := s.slot.field, theoremNames := (bound.map fun c => (c.binding s).coverage).eraseDups
       premise := (conditional.flatMap fun c => c.premises.map (·.id)).eraseDups.head? }
+
+/-- Registry stage coverage, projected from the registered chains (`coverageOf`). -/
+def stageCoverage : List StageCoverage := coverageOf Driver.chains
 
 /-- The theorems of the registered chains, in chain order without repeats. -/
 def chainTheorems : List Lean.Name := (Driver.chains.flatMap Driver.ChainEntry.theorems).eraseDups

@@ -492,10 +492,14 @@ And one code path keeps one profile type and one refusal map. `BackendOutput` is
 indexed by the profile's backend. The checked route's front end (lexer, parser,
 elaborator, admission) does not depend on the profile:
 `Driver.front_production` shows by `rfl` that it is the same function at every
-profile. The driver runs it once, as `Driver.sourcePhase`, before it locates the
-installation or asks the native helper for the target, then runs the rest of the
-chain (`Driver.finish`) once per backend at the profile that target selects.
-`Driver.build_eq_phases` proves that the two phases are exactly `Driver.build`, and
+profile. The driver selects each backend's checked instance by its key
+(`Driver.select`). It runs the front end once, as `Driver.sourcePhaseOf` of the
+first backend's instance, before it locates the installation or asks the native
+helper for the target, then runs the rest of the chain (`Driver.finishOf`) once per
+backend at the profile that target selects. `Driver.runFor_eq_phases` proves that
+the two phases are the run of any checked instance whose front end is uniform,
+`Driver.sourcePhaseOf_slice0` that either backend's source phase is
+`Driver.sourcePhase`, `Driver.build_eq_phases` that the two phases are exactly `Driver.build`, and
 `Driver.finish_lcb_ran` carries a successful LCB result to the registered run. The
 LCB run comes first, as LCB preparation preceded the LLVM inputs before the cutover. The composed theorem covers the LCB profiles. On LLVM
 profiles every edge before `emit` is validated, and `emit` stays under `P_print`.
