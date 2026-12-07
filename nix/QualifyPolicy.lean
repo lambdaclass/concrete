@@ -31,42 +31,176 @@ private def dynamicField (line tag : String) : Option String := do
   let [result, _] := value.splitOn "]" | none
   some result
 
-/-- Resolve the pinned ELF files' DT_NEEDED names from the requesting file's DT_RUNPATH.
-    The pinned tools use absolute RUNPATH entries and do not use inherited RPATH. -/
-private def elfLibraries (readelf : FilePath) (tools : Array FilePath) (cwd : FilePath) :
+private def elfInterpreter (readelf tool cwd : FilePath) : IO FilePath := do
+  let headers ← success (← child readelf #["--program-headers", tool.toString] cwd)
+  let [_, entry] := headers.splitOn "Requesting program interpreter: "
+    | throw (IO.userError s!"expected one ELF interpreter in {tool}")
+  return FilePath.mk (entry.splitOn "]").head!
+
+private structure ElfDynamic where
+  needed : List String
+  soname : Option String
+  rpath : List FilePath
+  runpath : Option (List FilePath)
+  nodeflib : Bool
+  deriving Inhabited
+
+private def elfDynamic (readelf file cwd : FilePath) (checkPath : FilePath → IO Unit) :
+    IO ElfDynamic := do
+  let table ← success (← child readelf #["--dynamic-table", file.toString] cwd)
+  let lines := table.splitOn "\n"
+  let field tag := (lines.filterMap (fun line => dynamicField line tag)).head?
+  let directories (value : String) : IO (List FilePath) := do
+    if value.isEmpty then return []
+    (value.splitOn ":").mapM fun directory => do
+      ensure (!directory.contains '$') s!"unsupported ELF path token in {file}: {directory}"
+      let path := FilePath.mk directory
+      checkPath path
+      return path
+  let runpath ← (field "(RUNPATH)").mapM directories
+  let rpath ← if runpath.isSome then pure [] else directories ((field "(RPATH)").getD "")
+  return ⟨lines.filterMap (fun line => dynamicField line "(NEEDED)"), field "(SONAME)",
+    rpath, runpath, lines.any (fun line => has line "(FLAGS_1)" && has line "NODEFLIB")⟩
+
+private def elfSystemPaths (interp cwd : FilePath) : IO (List FilePath × List String) := do
+  let output ← success (← child interp #["--list-diagnostics"] cwd)
+  let lines := output.splitOn "\n"
+  let value (line : String) : IO String := do
+    let [_, raw] := line.splitOn "=\""
+      | throw (IO.userError s!"invalid loader diagnostic: {line}")
+    IO.ofExcept (Json.parse ("\"" ++ raw) >>= Json.getStr?)
+  let one key := do
+    let some line := lines.find? (·.startsWith key)
+      | throw (IO.userError s!"missing loader diagnostic: {key}")
+    value line
+  let config := FilePath.mk (← one "path.sysconfdir=")
+  discard (IO.ofExcept (storeRoot config))
+  for file in ["ld.so.cache", "ld.so.preload"] do
+    ensure (!(← (config / file).pathExists)) s!"unexpected loader configuration: {config / file}"
+  let defaults ← (lines.filter (·.startsWith "path.system_dirs[")).mapM fun line => do
+    let path := FilePath.mk ((← value line).dropEndWhile (· == '/')).toString
+    discard (IO.ofExcept (storeRoot path))
+    return path
+  ensure (!defaults.isEmpty) s!"missing system search directories: {interp}"
+  let caps := ((← one "dl_hwcaps_subdirs=").splitOn ":").filter (!·.isEmpty)
+  let maskKey := "dl_hwcaps_subdirs_active=0x"
+  let some line := lines.find? (·.startsWith maskKey)
+    | throw (IO.userError "missing loader hwcaps mask")
+  let mut mask := 0
+  for digit in (line.drop maskKey.length).toString.toList do
+    let some n := "0123456789abcdef".toList.findIdx? (· == digit)
+      | throw (IO.userError s!"invalid loader hwcaps mask: {line}")
+    mask := mask * 16 + n
+  return (defaults, caps.zipIdx.filterMap fun (cap, i) => if mask.testBit i then some cap else none)
+
+/-- Walk the startup dependency graph in glibc load order, with the interpreter
+    already mapped. The pinned environment supplies no loader overrides. -/
+private def elfLibraries (readelf : FilePath) (tools : Array FilePath) (cwd : FilePath)
+    (checkPath : FilePath → IO Unit := fun path => discard (IO.ofExcept (storeRoot path))) :
     IO (Array FilePath) := do
   let mut all : Std.TreeSet String := {}
   for tool in tools do
-    let headers ← success (← child readelf #["--program-headers", tool.toString] cwd)
-    let [interp] := (headers.splitOn "\n").filterMap
-      (fun line => match line.splitOn "interpreter: " with
-        | [_, value] => some (value.splitOn "]").head!
-        | _ => none)
-      | throw (IO.userError s!"expected one ELF interpreter in {tool}")
-    all := all.insert interp |>.insert (← IO.FS.realPath (FilePath.mk interp)).toString
-    let mut queue := #[tool]
-    let mut loaded : Std.TreeSet String := {}
+    let interp ← elfInterpreter readelf tool cwd
+    discard (IO.ofExcept (storeRoot interp))
+    let loader ← elfDynamic readelf interp cwd checkPath
+    let some soname := loader.soname
+      | throw (IO.userError s!"missing ELF interpreter SONAME: {interp}")
+    let (defaults, caps) ← elfSystemPaths interp cwd
+    let realInterp ← IO.FS.realPath interp
+    all := all.insert interp.toString |>.insert realInterp.toString
+    let mut queue : Array (FilePath × ElfDynamic × List FilePath) :=
+      #[(tool, ← elfDynamic readelf tool cwd checkPath, [])]
+    let mut loaded : Std.TreeSet String := ({} : Std.TreeSet String).insert soname
+      |>.insert interp.toString
+    let mut mapped : Std.TreeSet String := ({} : Std.TreeSet String).insert realInterp.toString
+      |>.insert (← IO.FS.realPath tool).toString
     let mut index := 0
     while index < queue.size do
-      let current := queue[index]!
+      let (current, dynamic, inherited) := queue[index]!
       index := index + 1
-      let table ← success (← child readelf #["--dynamic-table", current.toString] cwd)
-      ensure (!has table "(RPATH)") s!"unexpected ELF RPATH: {current}"
-      let lines := table.splitOn "\n"
-      let runpaths : List String := (lines.filterMap (fun line => dynamicField line "(RUNPATH)")).filter (!·.isEmpty) |>.flatMap
-        (·.splitOn ":")
-      for directory in runpaths do discard (IO.ofExcept (storeRoot (FilePath.mk directory)))
-      for name in lines.filterMap (fun line => dynamicField line "(NEEDED)") do
+      let rpaths := dynamic.rpath ++ inherited
+      let directories := dynamic.runpath.getD rpaths ++ (if dynamic.nodeflib then [] else defaults)
+      for name in dynamic.needed do
         if loaded.contains name then continue
-        let paths := if name.startsWith "/" then [FilePath.mk name]
-          else runpaths.map (fun dir => FilePath.mk dir / name)
+        ensure (!name.contains '$' && (!name.contains '/' || name.startsWith "/"))
+          s!"unsupported ELF dependency name {name} in {current}"
+        let paths := if name.startsWith "/" then [FilePath.mk name] else
+          directories.flatMap fun dir => (caps.map (fun cap => dir / "glibc-hwcaps" / cap / name))
+            ++ [dir / name]
         let some resolved ← paths.findM? (fun path => do return ← path.pathExists)
           | throw (IO.userError s!"unresolved ELF dependency {name} in {current}")
-        discard (IO.ofExcept (storeRoot resolved))
+        checkPath resolved
         loaded := loaded.insert name
+        let real ← IO.FS.realPath resolved
+        if mapped.contains real.toString then continue
+        mapped := mapped.insert real.toString
+        let next ← elfDynamic readelf resolved cwd checkPath
+        if let some soname := next.soname then loaded := loaded.insert soname
         all := all.insert resolved.toString
-        queue := queue.push resolved
+        queue := queue.push (resolved, next, rpaths)
   return all.toArray.map FilePath.mk
+
+private def elfControls (p : Policy) (readelf patchelf work : FilePath) : IO Unit := do
+  let cwd := work / "elf-search"
+  let inherited := cwd / "inherited"
+  let direct := cwd / "direct"
+  IO.FS.createDirAll inherited
+  IO.FS.createDirAll direct
+  let interp ← elfInterpreter readelf p.clang.identity.path cwd
+  let (defaults, _) ← elfSystemPaths interp cwd
+  let some libc ← (defaults.map (· / "libc.so.6")).findM? (·.pathExists)
+    | throw (IO.userError "expected libc.so.6 in the pinned loader defaults")
+  let checkPath (path : FilePath) : IO Unit := do
+    unless path.toString.startsWith (cwd.toString ++ "/") do
+      discard (IO.ofExcept (storeRoot path))
+  let source := cwd / "entry.ll"
+  IO.FS.writeFile source "define void @_start() { unreachable }\n"
+  let obj := cwd / "entry.o"
+  discard (success (← (p.compile cwd source obj).run))
+  let link (out : FilePath) (args : Array String) : IO Unit := do
+    discard (success (← child p.linker.identity.path
+      (#["-o", out.toString, obj.toString, "--no-as-needed"] ++ args) cwd))
+  -- LLD omits the tag for an empty linker argument. Clear an existing tag instead.
+  let emptyRunpath (file : FilePath) : IO Unit := do
+    discard (success (← child patchelf #["--set-rpath", "", file.toString] cwd))
+  let exe := cwd / "probe"
+  let executable := #["--dynamic-linker", interp.toString]
+  let loader ← elfDynamic readelf interp cwd checkPath
+  let glibc ← elfDynamic readelf libc cwd checkPath
+  link exe (executable ++ #["--enable-new-dtags", "-rpath", direct.toString, libc.toString])
+  emptyRunpath exe
+  let probe ← elfDynamic readelf exe cwd checkPath
+  ensure (probe.runpath == some [] && probe.needed == ["libc.so.6"] &&
+    glibc.runpath.isNone && glibc.rpath.isEmpty && loader.soname.any glibc.needed.contains)
+    "ELF interpreter control lacks an empty RUNPATH or a transitive interpreter dependency"
+  let libs ← elfLibraries readelf #[exe] cwd
+  ensure (libs.contains libc && libs.contains interp) "empty RUNPATH lost a pinned library"
+  discard (success (← child interp #["--list", exe.toString] cwd))
+
+  let leaf := "libconcrete-qualify-leaf.so"
+  let parent := "libconcrete-qualify-parent.so"
+  for dir in [inherited, direct] do
+    link (dir / leaf) #["-shared", "-soname", leaf]
+  let parentArgs := #["-shared", "-soname", parent, (inherited / leaf).toString]
+  link (inherited / parent) parentArgs
+  link exe (executable ++ #["--disable-new-dtags", "-rpath", inherited.toString,
+    "--allow-shlib-undefined", (inherited / parent).toString])
+  for (args, expected) in
+      [(#[], inherited), (#["--enable-new-dtags", "-rpath", direct.toString], direct)] do
+    link (inherited / parent) (parentArgs ++ args)
+    let libs ← elfLibraries readelf #[exe] cwd checkPath
+    let listing ← success (← child interp #["--list", exe.toString] cwd)
+    ensure (libs.filter (fun path => path.fileName == some leaf) == #[expected / leaf] &&
+      has listing s!"{leaf} => {expected / leaf} (")
+      s!"incorrect RPATH/RUNPATH precedence for {leaf}: {libs}"
+  emptyRunpath (inherited / parent)
+  let failure ← try
+    discard (elfLibraries readelf #[exe] cwd checkPath)
+    pure none
+  catch e => pure (some e.toString)
+  ensure (failure == some s!"unresolved ELF dependency {leaf} in {inherited / parent}")
+    "empty RUNPATH inherited the executable RPATH"
+  rejected (← child interp #["--list", exe.toString] cwd) s!"{leaf}: cannot open shared object file"
 
 private def word (bytes : ByteArray) (offset : Nat) (bigEndian := false) : Nat :=
   (List.range 4).foldl (fun n i =>
@@ -214,6 +348,7 @@ private def graphCheck (p : Policy) (attrs : Json) : IO Unit := do
       #[p.clang.identity.path, p.linker.identity.path, p.objdump.identity.path, m.readelf.identity.path]
       (← IO.currentDir)
     ensure (p.runtimeLibraries.map (·.path) == libs) "policy differs from the resolved ELF dependency set"
+    elfControls p m.readelf.identity.path (← root "patchelf") (← IO.currentDir)
 
 private def schemaControls (target : Target) (raw : String) : IO Unit := do
   let parsed ← IO.ofExcept (Json.parse raw)

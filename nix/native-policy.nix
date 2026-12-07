@@ -48,6 +48,8 @@ in {
         llvm = "${expectedTools}";
         sysroot = if platform.isLinux then "${expectedSysroot}" else expectedSysroot.sdkroot;
         revision = expectedTools.version;
+      } // pkgs.lib.optionalAttrs platform.isLinux {
+        patchelf = "${pkgs.patchelf}/bin/patchelf";
       };
     } ''
       qualify-policy "$NIX_ATTRS_JSON_FILE" "''${outputs[out]}"
