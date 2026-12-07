@@ -768,6 +768,87 @@ theorem unmatched_destination_refused :
   · obtain rfl := pairLowered_eq lowered
     decide +kernel
 
+/-! #### Distinct binders on one root
+
+Two Core binders can be retained at one root only if each site's destination is shared. The
+mutant below redirects `v1`'s binding instruction (site 1, never reached: the program traps at
+site 0) from root 11 to `v0`'s root 10 and marks only root 10 mutable. Each site still binds one
+root, `v1` is still retained by a declared root, and root 10 retains a mutable binder, so the
+statement of round 5, which marked a root mutable when *any* binder it retains is mutable,
+accepted it. The current statement requires one binder per root and refuses it. -/
+
+/-- Redirect every `bind` to root `source` onto root `target`. -/
+private def redirectBind (source target : PlaceId) (m : Lowered) : Lowered :=
+  { m with functions := List.map (fun (row : FnId × LocalTypes EarlyTy × MIRGraph (sliceLoweringLanguage slice0)) =>
+      (row.1, row.2.1, (⟨row.2.2.entry, row.2.2.blocks.map fun b =>
+        ⟨b.id, b.params, b.body.map (fun op => ⟨op.origin, match op.instruction with
+            | .bind dst src => if dst.root = source then .bind ⟨target, dst.path⟩ src else .bind dst src
+            | other => other⟩),
+          b.ending, b.boundaryOrigins⟩⟩ : MIRGraph (sliceLoweringLanguage slice0)))) m.functions }
+
+/-- `v1`'s binding instruction binds `v0`'s root 10 instead of root 11. -/
+private abbrev collapsed (roots : List PlaceId) (m : Lowered) : Lowered :=
+  markMutable roots (redirectBind ⟨11⟩ ⟨10⟩ (Renumber.mir shift m))
+
+/-- The binding-occurrence statement of round 5: `OwnersResolved` without the one-binder-per-root
+clause, with the same slot and listing clauses. Kept as a check to show what the control below
+refuses that it accepted. -/
+private def round5Accepts (core : CoreInput (sliceLanguage slice0)) (mir : Lowered) : Bool :=
+  let resolved (fn : FnId) (locals : LocalTypes EarlyTy) (graph : MIRGraph (sliceLoweringLanguage slice0)) :=
+    match AList.lookup core.machineProgram.body.fns fn with
+    | none => true
+    | some function =>
+      graph.entryParamRoots.all (·.length == function.params.length) &&
+      (stmtBindingSites function.body).all (fun (_, site) =>
+        (graph.rootsBoundAtSite site).all fun bound => (graph.rootsBoundAtSite site).all (bound == ·)) &&
+      (function.params.map Prod.fst ++ (stmtBindingSites function.body).map Prod.fst).all fun owner =>
+        !coreOwnerMutable core owner ||
+          locals.any fun slot => (retainedOwners core fn graph slot.1).contains owner
+  (mir.functions.all fun row => resolved row.1 row.2.1 row.2.2 &&
+    row.2.1.all fun slot =>
+      ((AList.lookup mir.mutableLocals row.1).getD []).contains slot.1 ==
+        retainsMutableOwner core row.1 row.2.2 slot.1) &&
+  (mir.mutableLocals.all fun entry => entry.2.all fun root =>
+    mir.functions.any fun row => row.1 == entry.1 && row.2.1.any (·.1 == root) &&
+      retainsMutableOwner core row.1 row.2.2 root)
+
+set_option maxRecDepth 8192 in
+private theorem collapsed_facts (roots : List PlaceId) (mir : Lowered)
+    (lowered : Concrete.Core.LowerMIR.lowerUnchecked ownerPairCore = .ok mir) :
+    (collapsed roots mir).project = mir.project ∧ (collapsed roots mir).entry = mir.entry ∧
+    (collapsed roots mir).declarations = mir.declarations ∧
+    (collapsed roots mir).operations = mir.operations ∧
+    PreservesOrigins mir.origins (collapsed roots mir).origins ∧
+    BehaviorRefinement mirSemantics mirSemantics mirSemantics.result mirSemantics.result mir
+      (collapsed roots mir) := by
+  obtain rfl := pairLowered_eq lowered
+  have origins : (collapsed roots pairLowered).origins = pairLowered.origins := by with_unfolding_all rfl
+  exact ⟨rfl, rfl, rfl, by with_unfolding_all rfl, ⟨fun _ h => origins ▸ h, fun _ h => origins ▸ h⟩,
+    entryRefines (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)⟩
+
+set_option maxRecDepth 8192 in
+/-- Distinct binders on one root are refused: with `v1`'s binding redirected to `v0`'s root 10
+and only root 10 marked mutable, the mutant meets every other `LowersCore` conjunct and is
+refused by the owner statement alone (`OwnersResolved`: root 10 retains both `v0` and `v1`). The
+round 5 statement accepted it. The legitimate lowering, `v1`'s own root 11 mutable, is still
+accepted (`mutable_owner_lowersCore`). -/
+theorem distinct_binders_one_root_refused :
+    ∃ mir : Lowered, Concrete.Core.LowerMIR.lowerUnchecked ownerPairCore = .ok mir ∧
+      ExceptOwners ⟨mutableCore, []⟩ (collapsed [⟨10⟩] mir) ∧
+      ¬ LowersCore (language := sliceLanguage slice0) ⟨mutableCore, []⟩ (collapsed [⟨10⟩] mir) ∧
+      round5Accepts mutableCore (collapsed [⟨10⟩] mir) = true ∧
+      LowersCore (language := sliceLanguage slice0) ⟨mutableCore, []⟩ (numbered [⟨11⟩] mir) := by
+  obtain ⟨mir, lowered, rest⟩ := exceptOwners_of (collapsed [⟨10⟩]) (collapsed_facts [⟨10⟩])
+  obtain ⟨mir', lowered', accepted, _⟩ := mutable_owner_lowersCore
+  cases Except.ok.inj (lowered.symm.trans lowered')
+  refine ⟨mir, lowered, rest, fun lowers => ?_, ?_, accepted⟩
+  · have checked := checkOwnerMutability_iff.mpr ((lowersCore_iff_owners rest).mp lowers)
+    revert checked
+    obtain rfl := pairLowered_eq lowered
+    decide +kernel
+  · obtain rfl := pairLowered_eq lowered
+    decide +kernel
+
 set_option maxRecDepth 4096 in
 private theorem substitutedOriginsPreserved :
     PreservesOrigins (List.map Prod.snd retainedOwnerCore.machineProgram.origins) (retainedOwnerMIR true).origins := by

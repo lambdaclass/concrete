@@ -2810,22 +2810,26 @@ def retainsMutableOwner (core : CoreInput language) (fn : FnId) (graph : MIRGrap
 
 /-- The binding occurrences of Core function `fn` in its MIR graph are exact. Every entry block
 has one parameter per Core parameter, so the parameter pairing truncates nothing; every Core
-binding site binds at most one MIR root, so no destination is paired by position; and every
-mutable Core binder (parameter or body binder) is retained by a root declared in `locals`, so no
-mutable binder is dropped. -/
+binding site binds at most one MIR root, so no destination is paired by position; every root
+retains at most one Core binder, so distinct binders never share a destination and a root's
+mutability is the mutability of the one binder it retains; and every mutable Core binder
+(parameter or body binder) is retained by a root declared in `locals`, so no mutable binder is
+dropped. -/
 def OwnersResolved (core : CoreInput language) (fn : FnId) (locals : LocalTypes language.operands.Ty)
     (graph : MIRGraph lang) : Prop :=
   ∀ function, AList.lookup core.machineProgram.body.fns fn = some function →
     (∀ roots ∈ graph.entryParamRoots, roots.length = function.params.length) ∧
     (∀ owner site, (owner, site) ∈ stmtBindingSites function.body →
       ∀ bound ∈ graph.rootsBoundAtSite site, ∀ other ∈ graph.rootsBoundAtSite site, bound = other) ∧
+    (∀ root, ∀ owner ∈ retainedOwners core fn graph root,
+      ∀ other ∈ retainedOwners core fn graph root, owner = other) ∧
     ∀ owner ∈ function.params.map Prod.fst ++ (stmtBindingSites function.body).map Prod.fst,
       coreOwnerMutable core owner = true →
         ∃ root ty, (root, ty) ∈ locals ∧ owner ∈ retainedOwners core fn graph root
 
 /-- Every lowered function resolves its binding occurrences (`OwnersResolved`), and a MIR root
-is mutable exactly when it retains a mutable Core binder of the same function
-(`retainedOwners`). Every mutable root is declared locally; synthetic roots are immutable. -/
+is mutable exactly when the one Core binder of the same function it retains (`retainedOwners`)
+is mutable. Every mutable root is declared locally; synthetic roots are immutable. -/
 def PreservesOwnerMutability (core : CoreInput language) (mir : MIR lang profile) : Prop :=
   (∀ fn locals graph, (fn, locals, graph) ∈ mir.functions →
     OwnersResolved core fn locals graph ∧

@@ -7,7 +7,7 @@ import ConcreteSpec.Proofs.Basics
 occurrences (`retainedOwners`): parameters by index against the entry block's parameters, and
 body binders through their Core site, against the roots that MIR instructions located at that
 site bind. `OwnersResolved` makes the occurrences exact: equal parameter arity, at most one root
-per binding site, and a declared root for every mutable binder.
+per binding site, at most one binder per root, and a declared root for every mutable binder.
 
 `RetainsOwner` states the correspondence as a relation over block membership, for the Core-to-MIR
 lemmas of later slices, and `mem_retainedOwners` proves the two agree. The reading depends on no
@@ -117,11 +117,13 @@ theorem SameBlocks.ownersResolved {core : CoreInput language} {fn : FnId}
     (same : SameBlocks graph other) (resolved : OwnersResolved core fn locals graph) :
     OwnersResolved core fn locals other := by
   intro function found
-  obtain ⟨arity, unique, covered⟩ := resolved function found
+  obtain ⟨arity, unique, single, covered⟩ := resolved function found
   refine ⟨fun roots member => arity roots (same.mem_entryParamRoots.mpr member),
     fun owner site binds bound inBound other' inOther =>
       unique owner site binds bound (same.mem_rootsBoundAtSite.mpr inBound) other'
         (same.mem_rootsBoundAtSite.mpr inOther),
+    fun root owner inOwner other' inOther =>
+      single root owner (same.mem_retainedOwners.mpr inOwner) other' (same.mem_retainedOwners.mpr inOther),
     fun owner member mutable => ?_⟩
   obtain ⟨root, ty, declared, retained⟩ := covered owner member mutable
   exact ⟨root, ty, declared, same.mem_retainedOwners.mp retained⟩
@@ -182,6 +184,27 @@ theorem preservesOwnerMutability_congr_blocks {core : CoreInput language}
 
 /-! ### Decision procedure -/
 
+/-- Every root of `graph` that can retain a Core binder: the parameter roots of its entry blocks
+and the roots its instructions bind. -/
+def MIRGraph.retainingRoots (graph : MIRGraph lang) : List PlaceId :=
+  graph.entryParamRoots.flatten ++
+    graph.blocks.toList.flatMap fun block => block.body.flatMap (·.instruction.boundRoots)
+
+/-- A root that retains a binder is among `MIRGraph.retainingRoots`. -/
+theorem RetainsOwner.mem_retainingRoots {core : CoreInput language} {fn : FnId}
+    {graph : MIRGraph lang} {owner : ConcreteSpec.Var} {root : PlaceId}
+    (retains : RetainsOwner core fn graph owner root) : root ∈ graph.retainingRoots := by
+  obtain ⟨_, _, ⟨roots, member, pair⟩ | ⟨site, _, bound⟩⟩ := retains
+  · exact List.mem_append_left _ (List.mem_flatten.mpr ⟨roots, member, (List.of_mem_zip pair).2⟩)
+  · refine List.mem_append_right _ ?_
+    unfold MIRGraph.rootsBoundAtSite at bound
+    simp only [List.mem_flatMap] at bound ⊢
+    obtain ⟨block, inBlocks, op, inBody, inRoots⟩ := bound
+    refine ⟨block, inBlocks, op, inBody, ?_⟩
+    split at inRoots
+    · exact inRoots
+    · cases inRoots
+
 /-- `OwnersResolved` as a check (`checkOwnersResolved_iff`). -/
 def checkOwnersResolved (core : CoreInput language) (fn : FnId)
     (locals : LocalTypes language.operands.Ty) (graph : MIRGraph lang) : Bool :=
@@ -192,6 +215,9 @@ def checkOwnersResolved (core : CoreInput language) (fn : FnId)
     (stmtBindingSites function.body).all (fun (_, site) =>
       (graph.rootsBoundAtSite site).all fun bound =>
         (graph.rootsBoundAtSite site).all (bound == ·)) &&
+    graph.retainingRoots.all (fun root =>
+      (retainedOwners core fn graph root).all fun owner =>
+        (retainedOwners core fn graph root).all (owner == ·)) &&
     (function.params.map Prod.fst ++ (stmtBindingSites function.body).map Prod.fst).all fun owner =>
       !coreOwnerMutable core owner ||
         locals.any fun slot => (retainedOwners core fn graph slot.1).contains owner
@@ -205,13 +231,19 @@ theorem checkOwnersResolved_iff {core : CoreInput language} {fn : FnId}
   | some function =>
     simp only [Option.some.injEq, forall_eq', Bool.and_eq_true, List.all_eq_true, beq_iff_eq,
       Bool.or_eq_true, Bool.not_eq_true', List.any_eq_true, List.contains_iff_mem]
-    rw [and_assoc]
-    refine and_congr Iff.rfl (and_congr ?_ ?_)
+    rw [and_assoc, and_assoc]
+    refine and_congr Iff.rfl (and_congr ?_ (and_congr ?_ ?_))
     · constructor
       · intro h owner site member bound inBound other inOther
         exact h (owner, site) member bound inBound other inOther
       · intro h pair member bound inBound other inOther
         exact h pair.1 pair.2 member bound inBound other inOther
+    · constructor
+      · intro h root owner inOwner other inOther
+        exact h root (Concrete.Interfaces.mem_retainedOwners.mp inOwner).mem_retainingRoots
+          owner inOwner other inOther
+      · intro h root _ owner inOwner other inOther
+        exact h root owner inOwner other inOther
     · refine forall_congr' fun owner => forall_congr' fun _ => ?_
       constructor
       · rintro (immutable | ⟨slot, declared, retained⟩) mutable
@@ -269,8 +301,8 @@ theorem ownership_immutable_of_all {core : CoreInput language}
   simpa using this
 
 /-- With no mutable Core binder and no mutable MIR root, owner mutability is preserved once every
-lowered function has the Core parameter arity at its entry blocks and binds at most one root per
-Core binding site. -/
+lowered function has the Core parameter arity at its entry blocks, binds at most one root per
+Core binding site, and retains at most one Core binder at each root. -/
 theorem preservesOwnerMutability_of_immutable {core : CoreInput language} {mir : MIR lang profile}
     (immutable : ∀ owner descriptor, (owner, descriptor) ∈ core.machineProgram.ownership →
       descriptor.mutable = false)
@@ -280,7 +312,9 @@ theorem preservesOwnerMutability_of_immutable {core : CoreInput language} {mir :
         (∀ roots ∈ graph.entryParamRoots, roots.length = function.params.length) ∧
         ∀ owner site, (owner, site) ∈ stmtBindingSites function.body →
           ∀ bound ∈ graph.rootsBoundAtSite site, ∀ other ∈ graph.rootsBoundAtSite site,
-            bound = other) :
+            bound = other)
+    (single : ∀ fn locals graph, (fn, locals, graph) ∈ mir.functions → ∀ root owner other,
+      RetainsOwner core fn graph owner root → RetainsOwner core fn graph other root → owner = other) :
     PreservesOwnerMutability core mir := by
   have ownerImmutable : ∀ owner, coreOwnerMutable core owner = false := by
     intro owner
@@ -290,7 +324,9 @@ theorem preservesOwnerMutability_of_immutable {core : CoreInput language} {mir :
     | some descriptor => simpa using immutable owner descriptor (AList.lookup_mem found)
   refine ⟨fun fn locals graph member => ⟨fun function found => ?_, ?_⟩, ?_⟩
   · obtain ⟨arity, unique⟩ := occurrences fn locals graph member function found
-    refine ⟨arity, unique, fun owner _ mutable => ?_⟩
+    refine ⟨arity, unique, fun root owner inOwner other inOther =>
+      single fn locals graph member root owner other (Concrete.Interfaces.mem_retainedOwners.mp inOwner)
+        (Concrete.Interfaces.mem_retainedOwners.mp inOther), fun owner _ mutable => ?_⟩
     rw [ownerImmutable] at mutable
     cases mutable
   · intro root _ _
@@ -307,5 +343,6 @@ end Concrete.Interfaces
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh).
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.RetainsOwner.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SameBlocks.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.MIRGraph.retainingRoots.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.checkOwnersResolved.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.checkOwnerMutability.eq_1
