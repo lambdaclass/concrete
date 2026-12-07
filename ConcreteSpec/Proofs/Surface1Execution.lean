@@ -1,20 +1,24 @@
 import ConcreteSpec.Proofs.Basics
 import ConcreteSpec.Proofs.Slice1
+import ConcreteSpec.Proofs.Surface1Preparation
 import ConcreteSpec.Spec.Slice1SourceSemantics
 import ConcreteSpec.StageInterface
+import ConcreteSpec.Surface1Elaboration
 
-/-! # Slice 1 source and Core execution agree: expressions
+/-! # Slice 1 source and Core execution agree
 
-The source evaluator (`Slice1Source.evalExpr`) evaluates a written expression by name. Core runs
-the bindings that `expr1` emits for it, where names are resolved to variables and operands are
-materialized into `u8` temporaries, and then the pending operand. `expr_sim` proves that these
-simulate the source evaluation: the first trapping binding traps as the source does, at the same
-written operation; otherwise the bindings run and the pending operand simulates the source value.
+The source evaluator (`Slice1Source.run`) runs the written program by name. Core runs the program
+that `prepareSurface1` prepares from it, where names are resolved to variables, operands are
+materialized into temporaries and every failure is stamped at its statement's position. On a
+prepared program that Core types (on either arithmetic route), both reach a terminal and the
+terminals agree before projection: the same exit code, or the same trap kind with the Core site
+resolving, through the prepared trap sites, to the source's written span (`execution_agrees`).
 
 The simulation relates the two environments through the preparation scope (`Inv`): each written
-name in scope and its variable hold related values, or are both moved. Core typing gives what the
-source checks dynamically and Core does not (a temporary's `u8` annotation); a stuck Core
-evaluation constrains nothing, since Core safety (`execStmt_safe`) excludes it. -/
+name in scope and its variable hold related values, or are both moved. Core typing is used for
+what the source checks dynamically and Core does not: a `let` annotation, and a constructor's
+declaration. Everything else, including every stuck state, is matched or excluded by Core safety
+(`runBody_safe`). -/
 
 namespace ConcreteSpec.Proofs.Surface1Execution
 
@@ -811,5 +815,744 @@ theorem expr_sim {Δ : Decls} (hΔ : Linear Δ) {ev : Ctx → Expr → Bool} (de
           exact .inr ⟨cenv₁, Γ₃, hseq₁, hc₃, hb₃, hfr₁, trivial,
             add_sim (.inl ⟨a, senv₁, hev, hsrcl, kept_sim hsim₃⟩)⟩
         · exact .inr ⟨cenv₁, Γ₁, hseq₁, hc₁, hb₁, hfr₁, trivial, add_sim (.inr ⟨w, hst⟩)⟩
+
+/-! ### Preparation of a body -/
+
+section Body
+variable {decls : List String} {declarations : List (Name × Surface0.Span)} {context : CoreContext}
+  {closeBrace : Surface0.Span}
+
+theorem body1_typed {scope : Scope} {s : State1} {name : String} {ty : Ty} {tySpan : Surface0.Span}
+    {rhs : Surface1.Expr} {nameSpan rs sp : Surface0.Span} {rest : List Surface1.Statement}
+    {p : StraightProgram}
+    (h : body1 decls declarations context closeBrace scope s
+      (.bind name (.typed ty tySpan) rhs nameSpan rs sp :: rest) = .ok p) :
+    ∃ bound ty' rhs' s₁, binder decls scope name nameSpan = .ok bound ∧
+      annotation decls context s.bindings.length tySpan ty = .ok ty' ∧
+      expr1 scope s rhs = .ok (rhs', s₁) ∧
+      ((bound = none ∧ body1 decls declarations context closeBrace scope
+          (s₁.emit (.bind .wild ty' rhs'.expr) rhs'.span nameSpan rhs'.operands (.unnamed none)) rest = .ok p) ∨
+        ∃ written, bound = some written ∧ body1 decls declarations context closeBrace
+          ((written, ⟨s₁.next⟩) :: scope)
+          ({ s₁ with next := s₁.next + 1 }.emit (.bind (.name ⟨s₁.next⟩) ty' rhs'.expr) rhs'.span nameSpan
+            rhs'.operands (.named ⟨written⟩)) rest = .ok p) := by
+  simp only [body1, bind, Except.bind] at h
+  cases hb : binder decls scope name nameSpan with
+  | error e => rw [hb] at h; cases h
+  | ok bound =>
+    rw [hb] at h
+    cases ha : annotation decls context s.bindings.length tySpan ty with
+    | error e => rw [ha] at h; cases h
+    | ok ty' =>
+      rw [ha] at h
+      cases he : expr1 scope s rhs with
+      | error e => rw [he] at h; cases h
+      | ok q =>
+        obtain ⟨rhs', s₁⟩ := q
+        rw [he] at h
+        refine ⟨bound, ty', rhs', s₁, rfl, rfl, rfl, ?_⟩
+        cases bound with
+        | none => exact .inl ⟨rfl, h⟩
+        | some written => exact .inr ⟨written, rfl, h⟩
+
+theorem body1_destructure {scope : Scope} {s : State1} {name : String} {close : Surface0.Span}
+    {rhs : Surface1.Expr} {nameSpan rs sp : Surface0.Span} {rest : List Surface1.Statement}
+    {p : StraightProgram}
+    (h : body1 decls declarations context closeBrace scope s
+      (.bind name (.destructure close) rhs nameSpan rs sp :: rest) = .ok p) :
+    name ∈ decls ∧ ∃ rhs' s₁, expr1 scope s rhs = .ok (rhs', s₁) ∧
+      body1 decls declarations context closeBrace scope
+        (s₁.emit (.destructure ⟨name⟩ rhs'.expr) rhs'.span nameSpan rhs'.operands (.unnamed none)) rest = .ok p := by
+  simp only [body1, bind, Except.bind] at h
+  by_cases hd : name ∈ decls
+  · simp only [hd, ↓reduceIte] at h
+    cases he : expr1 scope s rhs with
+    | error e => rw [he] at h; cases h
+    | ok q =>
+      obtain ⟨rhs', s₁⟩ := q
+      rw [he] at h
+      exact ⟨hd, rhs', s₁, rfl, h⟩
+  · simp only [hd, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h
+    cases h
+
+theorem body1_ret {scope : Scope} {s : State1} {value : Surface1.Expr} {operand sp : Surface0.Span}
+    {rest : List Surface1.Statement} {p : StraightProgram}
+    (h : body1 decls declarations context closeBrace scope s (.ret value operand sp :: rest) = .ok p) :
+    ∃ rhs' s₁, expr1 scope s value = .ok (rhs', s₁) ∧ rest = [] ∧
+      p = ⟨declarations, (rhs'.asAtom s₁).2.bindings.reverse,
+        .ret (rhs'.asAtom s₁).1.atom (rhs'.asAtom s₁).1.span, sp⟩ := by
+  simp only [body1, bind, Except.bind] at h
+  cases he : expr1 scope s value with
+  | error e => rw [he] at h; cases h
+  | ok q =>
+    obtain ⟨rhs', s₁⟩ := q
+    rw [he] at h
+    cases rest with
+    | nil =>
+      simp only [pure, Except.pure, Except.ok.injEq] at h
+      exact ⟨rhs', s₁, rfl, rfl, h.symm⟩
+    | cons next _ => cases h
+
+theorem body1_call {scope : Scope} {s : State1} {name : String} {site sp : Surface0.Span}
+    {rest : List Surface1.Statement} {p : StraightProgram}
+    (h : body1 decls declarations context closeBrace scope s (.call name site sp :: rest) = .ok p) :
+    name = "abort" ∧ rest = [] ∧ p = ⟨declarations, s.bindings.reverse, .abort, site⟩ := by
+  simp only [body1, bind, Except.bind] at h
+  by_cases hn : name = "abort"
+  · simp only [hn, ↓reduceIte, pure, Except.pure] at h
+    cases rest with
+    | nil =>
+      simp only [Except.ok.injEq] at h
+      exact ⟨hn, rfl, h.symm⟩
+    | cons next _ => cases h
+  · simp only [hn, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at h
+    cases h
+
+theorem asAtom_state (rhs : Rhs1) (s : State1) :
+    ∃ new, (rhs.asAtom s).2.bindings.reverse = s.bindings.reverse ++ new := by
+  rcases asAtom_cases rhs s with h | ⟨a, _, h⟩
+  · rw [h]; exact ⟨_, (bindTemp_eq rhs s).2.2⟩
+  · rw [h]; exact ⟨[], by simp⟩
+
+/-- A prepared body keeps the declarations and appends to the bindings already emitted. -/
+theorem body1_shape (stmts : List Surface1.Statement) :
+    ∀ {scope : Scope} {s : State1} {p : StraightProgram},
+      body1 decls declarations context closeBrace scope s stmts = .ok p →
+      p.declarations = declarations ∧ ∃ new, p.bindings = s.bindings.reverse ++ new := by
+  induction stmts with
+  | nil => intro scope s p h; simp [body1, throw, throwThe, MonadExceptOf.throw] at h
+  | cons stmt rest ih =>
+    intro scope s p h
+    cases stmt with
+    | bind name tail rhs nameSpan rs sp =>
+      cases tail with
+      | typed ty tySpan =>
+        obtain ⟨bound, ty', rhs', s₁, _, _, he, hk⟩ := body1_typed h
+        obtain ⟨⟨new₁, h₁⟩, _⟩ := expr1_state rhs he
+        rcases hk with ⟨_, hk⟩ | ⟨written, _, hk⟩
+        · obtain ⟨hd, new₂, h₂⟩ := ih hk
+          refine ⟨hd, new₁ ++
+            ⟨.bind .wild ty' rhs'.expr, rhs'.span, nameSpan, rhs'.operands, .unnamed none⟩ :: new₂, ?_⟩
+          rw [h₂]; simp [State1.emit, h₁]
+        · obtain ⟨hd, new₂, h₂⟩ := ih hk
+          refine ⟨hd, new₁ ++ ⟨.bind (.name ⟨s₁.next⟩) ty' rhs'.expr, rhs'.span, nameSpan, rhs'.operands,
+            .named ⟨written⟩⟩ :: new₂, ?_⟩
+          rw [h₂]; simp [State1.emit, h₁]
+      | destructure close =>
+        obtain ⟨_, rhs', s₁, he, hk⟩ := body1_destructure h
+        obtain ⟨⟨new₁, h₁⟩, _⟩ := expr1_state rhs he
+        obtain ⟨hd, new₂, h₂⟩ := ih hk
+        refine ⟨hd, new₁ ++
+          ⟨.destructure ⟨name⟩ rhs'.expr, rhs'.span, nameSpan, rhs'.operands, .unnamed none⟩ :: new₂, ?_⟩
+        rw [h₂]; simp [State1.emit, h₁]
+    | ret value operand sp =>
+      obtain ⟨rhs', s₁, he, _, rfl⟩ := body1_ret h
+      obtain ⟨⟨new₁, h₁⟩, _⟩ := expr1_state value he
+      obtain ⟨new₂, h₂⟩ := asAtom_state rhs' s₁
+      exact ⟨rfl, new₁ ++ new₂, by simp only [h₂, h₁, List.append_assoc]⟩
+    | call name site sp =>
+      obtain ⟨_, _, rfl⟩ := body1_call h
+      exact ⟨rfl, [], by simp⟩
+
+end Body
+
+/-! ### Trap sites -/
+
+theorem readVar_ne_trap {Δ : Decls} {env : Env} {x : Var} {mv : Bool} {k : Trap} :
+    readVar Δ env x mv ≠ .trap k := by
+  unfold readVar
+  split
+  · simp
+  · simp
+  · split <;> simp
+
+/-- Only an addition traps. -/
+theorem straight_trap {Δ : Decls} {env : Env} {r : StraightExpr} {k : Trap}
+    (h : evalExpr Δ env r.toCore = .trap k) : (StraightBinding.bind .wild .u8 r).traps = true := by
+  rcases r with (a | ⟨_, _⟩) | x | name
+  · cases a with
+    | lit n => simp [StraightExpr.toCore, Slice0.Expr.toCore, Slice0.Atom.toCore, evalExpr] at h
+    | var x =>
+      simp only [StraightExpr.toCore, Slice0.Expr.toCore, Slice0.Atom.toCore, evalExpr] at h
+      exact absurd h readVar_ne_trap
+  · rfl
+  · simp only [StraightExpr.toCore, evalExpr] at h
+    exact absurd h readVar_ne_trap
+  · simp [StraightExpr.toCore, evalExpr, evalFields] at h
+
+theorem let_trap {Δ : Decls} {env : Env} {bd : Binder} {t : Ty} {e : Expr} {k : Trap}
+    (h : execStmt Δ env (.let_ bd t e) = .trap k) : evalExpr Δ env e = .trap k := by
+  cases bd <;>
+  · simp only [execStmt] at h
+    cases he : evalExpr Δ env e with
+    | ok q => rw [he] at h; cases h
+    | trap k' => rw [he] at h
+    | stuck w => rw [he] at h; cases h
+
+theorem letStruct_trap {Δ : Decls} {env : Env} {s : Name} {e : Expr} {k : Trap}
+    (h : execStmt Δ env (.letStruct s [] e) = .trap k) : evalExpr Δ env e = .trap k := by
+  simp only [execStmt] at h
+  cases he : evalExpr Δ env e with
+  | ok q =>
+    obtain ⟨v, env₁⟩ := q
+    rw [he] at h
+    cases v with
+    | scalar _ => cases h
+    | struct s' vs =>
+      dsimp only at h
+      split at h
+      · simp [destructure] at h
+      · cases h
+  | trap k' => rw [he] at h
+  | stuck w => rw [he] at h; cases h
+
+/-- A binding that traps is an addition, so it has a trap site. -/
+theorem trap_traps {Δ : Decls} {env : Env} {b : StraightBinding} {k : Trap}
+    (h : execStmt Δ env b.toCore = .trap k) : b.traps = true := by
+  cases b with
+  | slice0 st =>
+    have := straight_trap (r := .scalar st.e) (let_trap h)
+    exact this
+  | bind bd ty rhs => exact straight_trap (let_trap h)
+  | destructure name rhs => exact straight_trap (letStruct_trap h)
+
+theorem bindingSites_bounds (n : Nat) (bs : List LocatedStraightBinding) :
+    ∀ q ∈ StraightProgram.bindingSites n bs, n ≤ q.1 ∧ q.1 < n + bs.length := by
+  induction bs generalizing n with
+  | nil => simp [StraightProgram.bindingSites]
+  | cons b rest ih =>
+    intro q hq
+    simp only [StraightProgram.bindingSites, List.mem_append] at hq
+    rcases hq with hq | hq
+    · split at hq
+      · simp only [List.mem_singleton] at hq
+        subst hq
+        simp only [List.length_cons]
+        exact ⟨Nat.le_refl _, by omega⟩
+      · cases hq
+    · have := ih (n + 1) q hq
+      simp only [List.length_cons]
+      exact ⟨by omega, by omega⟩
+
+theorem lookup_append_skip {β : Type} (xs ys : List (Nat × β)) (k : Nat) (hx : ∀ q ∈ xs, q.1 ≠ k) :
+    (xs ++ ys).lookup k = ys.lookup k := by
+  induction xs with
+  | nil => rfl
+  | cons q rest ih =>
+    obtain ⟨a, b⟩ := q
+    have hne : (k == a) = false := by
+      have := hx (a, b) (by simp)
+      simp only [beq_eq_false_iff_ne]
+      exact fun h => this h.symm
+    simp only [List.cons_append, List.lookup, hne]
+    exact ih fun q hq => hx q (by simp [hq])
+
+/-- A trapping binding's position resolves to its written operation. -/
+theorem trapSites_binding {p : StraightProgram} {pre post : List LocatedStraightBinding}
+    {b : LocatedStraightBinding} (hp : p.bindings = pre ++ b :: post) (ht : b.statement.traps = true) :
+    p.trapSites.lookup pre.length = some b.operationSpan := by
+  unfold StraightProgram.trapSites
+  rw [hp, Surface1Preparation.bindingSites_append, List.append_assoc,
+    lookup_append_skip _ _ _ fun q hq => by have := bindingSites_bounds 0 pre q hq; omega]
+  simp [StraightProgram.bindingSites, ht]
+
+/-- An abort's position resolves to its written call. -/
+theorem trapSites_abort {p : StraightProgram} (h : p.ending = .abort) :
+    p.trapSites.lookup p.bindings.length = some p.endSpan := by
+  unfold StraightProgram.trapSites
+  rw [lookup_append_skip _ _ _ fun q hq => by have := bindingSites_bounds 0 p.bindings q hq; omega, h]
+  simp
+
+/-! ### Body simulation -/
+
+/-- How a Core outcome relates to the source result: a Core terminal is the source's terminal,
+with its Core site resolving through `sites` to the source's written span. A stuck Core state
+constrains nothing (Core safety excludes it). -/
+def Matches (sites : List (Nat × Surface0.Span)) : ConcreteSpec.Outcome → Slice1Source.Result → Prop
+  | .done o, src => ∃ so, src = .done so ∧
+      o.mapSite (fun site => sites.lookup site.id) = so.mapSite some
+  | .stuck _, _ => True
+  | .outOfFuel, _ => False
+
+/-- The Core terminator of a prepared program. -/
+def endingOf (p : StraightProgram) : Terminator :=
+  match p.ending with
+  | .ret a _ => .ret a.toCore
+  | .abort => .abort ⟨p.bindings.length⟩
+
+/-- Every Core declaration is a declared source struct. -/
+def DeclsOf (Δ : Decls) (decls : List String) : Prop :=
+  ∀ n d, findDecl Δ ⟨n⟩ = some d → decls.contains n = true
+
+theorem lookup_none_of_not_mem {scope : Scope} {name : String} (h : name ∉ scope.map Prod.fst) :
+    scope.lookup name = none := by
+  induction scope with
+  | nil => rfl
+  | cons q rest ih =>
+    obtain ⟨k, v⟩ := q
+    simp only [List.map_cons, List.mem_cons, not_or] at h
+    rw [lookup_cons_ne h.1]
+    exact ih h.2
+
+theorem binder_ok {decls : List String} {scope : Scope} {name : String} {span : Surface0.Span}
+    {bound : Option String} (h : binder decls scope name span = .ok bound) :
+    (bound = none ∧ name = "_") ∨ (bound = some name ∧ scope.lookup name = none) := by
+  unfold binder at h
+  split at h
+  · cases h; exact .inl ⟨rfl, ‹_›⟩
+  · split at h
+    · cases h
+    · split at h
+      · cases h
+      · cases h
+        rename_i hfresh _
+        refine .inr ⟨rfl, lookup_none_of_not_mem ?_⟩
+        simp only [Core.Slice0Rules.FreshLocal, Decidable.not_not, List.mem_append, not_or] at hfresh
+        exact hfresh.2
+
+theorem annotation_ok {decls : List String} {context : CoreContext} {position : Nat}
+    {span : Surface0.Span} {ty : Ty} {ty' : StraightType}
+    (h : annotation decls context position span ty = .ok ty') :
+    (ty = Surface1.u8 ∧ ty' = .u8) ∨ ∃ name, ty = .struct name ∧ ty' = .nominal name := by
+  unfold annotation at h
+  split at h
+  · cases h; exact .inl ⟨rfl, rfl⟩
+  · split at h
+    · cases h; exact .inr ⟨_, rfl, rfl⟩
+    · cases h
+  · cases h
+
+/-- The source checks an annotation at run time; Core typing gives it. -/
+theorem annot_value {Δ : Decls} {ty : Ty} {ty' : StraightType} {v : Val} {sv : Slice1Source.Value}
+    (hann : (ty = Surface1.u8 ∧ ty' = .u8) ∨ ∃ name, ty = .struct name ∧ ty' = .nominal name)
+    (hv : VTy Δ v ty'.toCore) (hr : ValRel sv v) : sv.ty = ty := by
+  rcases hann with ⟨rfl, rfl⟩ | ⟨name, rfl, rfl⟩
+  · cases hr with
+    | byte n => rfl
+    | struct n => cases hv
+  · cases hr with
+    | byte n => cases hv
+    | struct n => cases hv; rfl
+
+theorem undeclared {Δ : Decls} {decls : List String} {n : String} {t : Ty}
+    (hv : VTy Δ (.struct ⟨n⟩ []) t) (hdecl : DeclsOf Δ decls) (hn : decls.contains n = false) : False := by
+  cases hv with
+  | struct hd _ =>
+    have := hdecl n _ hd
+    rw [hn] at this
+    cases this
+
+theorem let_typed {ev : Ctx → Expr → Bool} {Δ : Decls} {Γ Γ' : Ctx} {bd : Binder} {t : Ty} {e : Expr}
+    (h : StmtOkWith ev Δ Γ (.let_ bd t e) Γ') : ∃ Γu, HasType Δ Γ.tys e t ∧ Uses Δ Γ e Γu := by
+  cases h with
+  | let_ ht _ hu _ => exact ⟨_, ht, hu⟩
+  | letWild ht _ _ hu => exact ⟨_, ht, hu⟩
+
+theorem letStruct_typed {ev : Ctx → Expr → Bool} {Δ : Decls} {Γ Γ' : Ctx} {sn : Name}
+    {pat : List (Name × Binder)} {e : Expr} (h : StmtOkWith ev Δ Γ (.letStruct sn pat e) Γ') :
+    ∃ Γu, HasType Δ Γ.tys e (.struct sn) ∧ Uses Δ Γ e Γu := by
+  cases h with
+  | letStruct ht _ _ _ hu _ => exact ⟨_, ht, hu⟩
+
+/-- The first trapping binding of a block ends the body there, at its position. -/
+theorem TrapIn.exec {Δ : Decls} {cenv : Env} {new : List LocatedStraightBinding} {src}
+    (h : TrapIn Δ cenv new src) (position : Nat) (rest : List Stmt) (r : Terminator) :
+    ∃ pre b post k, new = pre ++ b :: post ∧
+      Exec Δ position cenv (coreOf new ++ rest) r (.done (.trapped k.kind ⟨position + pre.length⟩)) ∧
+      src = .error (.trap k b.operationSpan) ∧ b.statement.traps = true := by
+  obtain ⟨pre, b, post, env', k, rfl, hs, ht, hsrc⟩ := h
+  refine ⟨pre, b, post, k, rfl, ?_, hsrc, trap_traps ht⟩
+  rw [coreOf_split]
+  have hlen : (coreOf pre).length = pre.length := List.length_map _
+  rw [← hlen]
+  exact hs.trap ht position
+
+theorem trap_matches {p : StraightProgram} {old pre post : List LocatedStraightBinding}
+    {b : LocatedStraightBinding} {k : Trap} {n : Nat}
+    (hp : p.bindings = old ++ (pre ++ b :: post)) (hold : old.length = n) (ht : b.statement.traps = true) :
+    Matches p.trapSites (.done (.trapped k.kind ⟨n + pre.length⟩))
+      (Slice1Source.Fault.trap k b.operationSpan).result := by
+  refine ⟨_, rfl, ?_⟩
+  have h := trapSites_binding (pre := old ++ pre) (post := post) (b := b)
+    (by rw [hp, List.append_assoc]) ht
+  rw [List.length_append, hold] at h
+  simp [Transition.SourceOutcome.mapSite, h]
+
+theorem ret_matches {Δ : Decls} {sites : List (Nat × Surface0.Span)} {position : Nat} {E E' : Env}
+    {a : Atom} {x : Int} {decls : List String} {senv senv' : SEnv} {value : Surface1.Expr}
+    {operand sp : Surface0.Span}
+    (ha : evalAtom Δ E a = .ok (.int .u8 x, E'))
+    (hsrc : Slice1Source.evalExpr decls senv value = .ok (.byte x, senv')) :
+    Matches sites (retOutcome Δ position E a) (Slice1Source.evalBody decls senv [.ret value operand sp]) := by
+  simp only [retOutcome, ha, Slice1Source.evalBody, hsrc]
+  by_cases hr : 0 ≤ x ∧ x < 256
+  · simp only [hr, and_self, ↓reduceDIte]
+    exact ⟨_, rfl, rfl⟩
+  · simp only [hr, ↓reduceDIte]
+    trivial
+
+theorem length_of_reverse {s₁ s : State1} {new : List LocatedStraightBinding}
+    (h : s₁.bindings.reverse = s.bindings.reverse ++ new) :
+    s₁.bindings.length = s.bindings.length + new.length := by
+  have := congrArg List.length h
+  simpa using this
+
+theorem coreOf_length (bs : List LocatedStraightBinding) : (coreOf bs).length = bs.length :=
+  List.length_map _
+
+section Source
+variable {decls : List String} {senv senv' : SEnv} {name : String} {rhs : Surface1.Expr}
+  {nameSpan rs sp : Surface0.Span} {rest : List Surface1.Statement}
+
+theorem src_bind_err {tail : Surface1.LetTail} {f : Slice1Source.Fault}
+    (hf : Slice1Source.evalExpr decls senv rhs = .error f) :
+    Slice1Source.evalBody decls senv (.bind name tail rhs nameSpan rs sp :: rest) = f.result := by
+  simp only [Slice1Source.evalBody, Slice1Source.execBind, hf, bind, Except.bind]
+
+theorem src_typed_ok {ty : Ty} {tySpan : Surface0.Span} {sv : Slice1Source.Value}
+    (hsrc : Slice1Source.evalExpr decls senv rhs = .ok (sv, senv')) (hty : sv.ty = ty) :
+    Slice1Source.evalBody decls senv (.bind name (.typed ty tySpan) rhs nameSpan rs sp :: rest) =
+      Slice1Source.evalBody decls (if name = "_" then senv' else (name, some sv) :: senv') rest := by
+  simp [Slice1Source.evalBody, Slice1Source.execBind, hsrc, hty, bind, Except.bind, pure, Except.pure]
+
+theorem src_destructure_ok {close : Surface0.Span}
+    (hsrc : Slice1Source.evalExpr decls senv rhs = .ok (.emptyStruct name, senv')) :
+    Slice1Source.evalBody decls senv (.bind name (.destructure close) rhs nameSpan rs sp :: rest) =
+      Slice1Source.evalBody decls senv' rest := by
+  simp [Slice1Source.evalBody, Slice1Source.execBind, hsrc, bind, Except.bind, pure, Except.pure,
+    Slice1Source.Value.ty]
+
+theorem src_ret_err {value : Surface1.Expr} {operand : Surface0.Span} {f : Slice1Source.Fault}
+    (hf : Slice1Source.evalExpr decls senv value = .error f) :
+    Slice1Source.evalBody decls senv [.ret value operand sp] = f.result := by
+  simp only [Slice1Source.evalBody, hf]
+
+end Source
+
+/-- Preparing a body and running its Core statements simulates the source run of the body: on
+every Core terminal, the source reaches the same terminal, with the Core trap site resolving
+through the prepared trap sites to the source's written span. -/
+theorem body_sim {Δ : Decls} (hΔ : Linear Δ) {ev : Ctx → Expr → Bool} {decls : List String}
+    (hdecl : DeclsOf Δ decls) {declarations : List (Name × Surface0.Span)} {context : CoreContext}
+    {closeBrace : Surface0.Span} {p : StraightProgram} (stmts : List Surface1.Statement) :
+    ∀ {scope : Scope} {s : State1} {senv : SEnv} {cenv : Env} {Γ : Ctx}
+      {new : List LocatedStraightBinding},
+      body1 decls declarations context closeBrace scope s stmts = .ok p →
+      p.bindings = s.bindings.reverse ++ new →
+      Inv scope s.next senv cenv → Corr Δ Γ cenv → BodyOkWith ev Δ Γ (coreOf new) (endingOf p) →
+      ∃ o, Exec Δ s.bindings.length cenv (coreOf new) (endingOf p) o ∧
+        Matches p.trapSites o (Slice1Source.evalBody decls senv stmts) := by
+  induction stmts with
+  | nil => intro scope s senv cenv Γ new h; simp [body1, throw, throwThe, MonadExceptOf.throw] at h
+  | cons stmt rest ih =>
+    intro scope s senv cenv Γ new h hp hinv hc hb
+    cases stmt with
+    | bind name tail rhs nameSpan rs sp =>
+      cases tail with
+      | typed ty tySpan =>
+        obtain ⟨bound, ty', rhs', s₁, hbd, hann, hexp, hk⟩ := body1_typed h
+        obtain ⟨⟨new_e, hne⟩, hle⟩ := expr1_state rhs hexp
+        have hlen₁ := length_of_reverse hne
+        have hannot := annotation_ok hann
+        rcases hk with ⟨rfl, hk⟩ | ⟨written, rfl, hk⟩
+        · have hname : name = "_" := by
+            rcases binder_ok hbd with ⟨_, h⟩ | ⟨h, _⟩
+            · exact h
+            · cases h
+          obtain ⟨_, new₂, hp₂⟩ := body1_shape rest hk
+          have hnew : new = new_e ++
+              ⟨.bind .wild ty' rhs'.expr, rhs'.span, nameSpan, rhs'.operands, .unnamed none⟩ :: new₂ := by
+            have := hp.symm.trans hp₂
+            simp only [State1.emit, List.reverse_cons, hne, List.append_assoc, List.cons_append,
+              List.nil_append] at this
+            exact List.append_cancel_left this
+          subst hnew
+          rw [coreOf_append, coreOf_cons] at hb ⊢
+          rcases expr_sim hΔ decls scope s.next rhs hexp hne (Nat.le_refl _) hinv hc hb with htrap |
+              ⟨cenv₁, Γ₁, hseq, hc₁, hb₁, _, _, hsim⟩
+          · obtain ⟨pre, b', post, k, rfl, hexec, hsrc, ht⟩ := htrap.exec s.bindings.length _ (endingOf p)
+            refine ⟨_, hexec, ?_⟩
+            rw [src_bind_err hsrc]
+            exact trap_matches (old := s.bindings.reverse) (by rw [hp, List.append_assoc, List.cons_append]) (by simp) ht
+          dsimp only [StraightBinding.toCore] at hb₁
+          obtain ⟨Γ₂, hst, hb₂⟩ := body_uncons hb₁
+          obtain ⟨_, ht, hu⟩ := let_typed hst
+          rcases evalExpr_safe hc₁ ht hu with ⟨k, hk'⟩ | ⟨v, env', he, hv, _, _⟩
+          · rw [hk'] at hsim
+            have hx : execStmt Δ cenv₁ (.let_ .wild ty'.toCore rhs'.expr.toCore) = .trap k := by
+              simp [execStmt, hk']
+            have hexec := hseq.trap hx s.bindings.length (ys := coreOf new₂) (r := endingOf p)
+            rw [coreOf_length] at hexec
+            refine ⟨_, hexec, ?_⟩
+            rw [src_bind_err hsim]
+            exact trap_matches (old := s.bindings.reverse) hp (by simp) (trap_traps (b := .bind .wild ty' rhs'.expr) hx)
+          rw [he] at hsim
+          rcases hsim with ⟨sv, senv', hsrc, hrel, hinv'⟩ | ⟨n, rfl, hn, _⟩
+          · have hty := annot_value hannot hv hrel
+            have hx : execStmt Δ cenv₁ (.let_ .wild ty'.toCore rhs'.expr.toCore) = .ok env' := by
+              simp [execStmt, he]
+            rcases execStmt_safe hc₁ hst with ⟨k, hk'⟩ | ⟨env₂, hx₂, hc₂⟩
+            · rw [hx] at hk'; cases hk'
+            rw [hx] at hx₂
+            cases hx₂
+            obtain ⟨o, hexec, hm⟩ := ih hk hp₂ (hinv'.mono hle) hc₂ hb₂
+            simp only [State1.emit, List.length_cons, hlen₁] at hexec
+            refine ⟨o, hseq.exec ?_, ?_⟩
+            · rw [coreOf_length]; exact .step hx hexec
+            · rw [src_typed_ok hsrc hty, hname]
+              simpa using hm
+          · exact absurd (undeclared hv hdecl hn) id
+        · obtain ⟨hwritten, hfresh⟩ : written = name ∧ scope.lookup name = none := by
+            rcases binder_ok hbd with ⟨h, _⟩ | ⟨h, hf⟩
+            · cases h
+            · cases h; exact ⟨rfl, hf⟩
+          subst hwritten
+          have hname : written ≠ "_" := by
+            intro h
+            simp only [binder, h, ↓reduceIte] at hbd
+            cases hbd
+          obtain ⟨_, new₂, hp₂⟩ := body1_shape rest hk
+          have hnew : new = new_e ++ ⟨.bind (.name ⟨s₁.next⟩) ty' rhs'.expr, rhs'.span, nameSpan,
+              rhs'.operands, .named ⟨written⟩⟩ :: new₂ := by
+            have := hp.symm.trans hp₂
+            simp only [State1.emit, List.reverse_cons, hne, List.append_assoc, List.cons_append,
+              List.nil_append] at this
+            exact List.append_cancel_left this
+          subst hnew
+          rw [coreOf_append, coreOf_cons] at hb ⊢
+          rcases expr_sim hΔ decls scope s.next rhs hexp hne (Nat.le_refl _) hinv hc hb with htrap |
+              ⟨cenv₁, Γ₁, hseq, hc₁, hb₁, _, _, hsim⟩
+          · obtain ⟨pre, b', post, k, rfl, hexec, hsrc, ht⟩ := htrap.exec s.bindings.length _ (endingOf p)
+            refine ⟨_, hexec, ?_⟩
+            rw [src_bind_err hsrc]
+            exact trap_matches (old := s.bindings.reverse) (by rw [hp, List.append_assoc, List.cons_append]) (by simp) ht
+          dsimp only [StraightBinding.toCore] at hb₁
+          obtain ⟨Γ₂, hst, hb₂⟩ := body_uncons hb₁
+          obtain ⟨_, ht, hu⟩ := let_typed hst
+          rcases evalExpr_safe hc₁ ht hu with ⟨k, hk'⟩ | ⟨v, env', he, hv, _, _⟩
+          · rw [hk'] at hsim
+            have hx : execStmt Δ cenv₁ (.let_ (.name ⟨s₁.next⟩) ty'.toCore rhs'.expr.toCore) = .trap k := by
+              simp [execStmt, hk']
+            have hexec := hseq.trap hx s.bindings.length (ys := coreOf new₂) (r := endingOf p)
+            rw [coreOf_length] at hexec
+            refine ⟨_, hexec, ?_⟩
+            rw [src_bind_err hsim]
+            exact trap_matches (old := s.bindings.reverse) hp (by simp)
+              (trap_traps (b := .bind (.name ⟨s₁.next⟩) ty' rhs'.expr) hx)
+          rw [he] at hsim
+          rcases hsim with ⟨sv, senv', hsrc, hrel, hinv'⟩ | ⟨n, rfl, hn, _⟩
+          · have hty := annot_value hannot hv hrel
+            have hx : execStmt Δ cenv₁ (.let_ (.name ⟨s₁.next⟩) ty'.toCore rhs'.expr.toCore) =
+                .ok ((⟨s₁.next⟩, .val v) :: env') := by
+              simp [execStmt, he]
+            rcases execStmt_safe hc₁ hst with ⟨k, hk'⟩ | ⟨env₂, hx₂, hc₂⟩
+            · rw [hx] at hk'; cases hk'
+            rw [hx] at hx₂
+            cases hx₂
+            obtain ⟨o, hexec, hm⟩ := ih hk hp₂ ((hinv'.mono hle).bind hfresh hrel) hc₂ hb₂
+            simp only [State1.emit, List.length_cons, hlen₁] at hexec
+            refine ⟨o, hseq.exec ?_, ?_⟩
+            · rw [coreOf_length]; exact .step hx hexec
+            · rw [src_typed_ok hsrc hty]
+              simpa [hname] using hm
+          · exact absurd (undeclared hv hdecl hn) id
+      | destructure close =>
+        obtain ⟨_, rhs', s₁, hexp, hk⟩ := body1_destructure h
+        obtain ⟨⟨new_e, hne⟩, hle⟩ := expr1_state rhs hexp
+        have hlen₁ := length_of_reverse hne
+        obtain ⟨_, new₂, hp₂⟩ := body1_shape rest hk
+        have hnew : new = new_e ++
+            ⟨.destructure ⟨name⟩ rhs'.expr, rhs'.span, nameSpan, rhs'.operands, .unnamed none⟩ :: new₂ := by
+          have := hp.symm.trans hp₂
+          simp only [State1.emit, List.reverse_cons, hne, List.append_assoc, List.cons_append,
+            List.nil_append] at this
+          exact List.append_cancel_left this
+        subst hnew
+        rw [coreOf_append, coreOf_cons] at hb ⊢
+        rcases expr_sim hΔ decls scope s.next rhs hexp hne (Nat.le_refl _) hinv hc hb with htrap |
+            ⟨cenv₁, Γ₁, hseq, hc₁, hb₁, _, _, hsim⟩
+        · obtain ⟨pre, b', post, k, rfl, hexec, hsrc, ht⟩ := htrap.exec s.bindings.length _ (endingOf p)
+          refine ⟨_, hexec, ?_⟩
+          rw [src_bind_err hsrc]
+          exact trap_matches (old := s.bindings.reverse) (by rw [hp, List.append_assoc, List.cons_append]) (by simp) ht
+        dsimp only [StraightBinding.toCore] at hb₁
+        obtain ⟨Γ₂, hst, hb₂⟩ := body_uncons hb₁
+        obtain ⟨_, ht, hu⟩ := letStruct_typed hst
+        rcases evalExpr_safe hc₁ ht hu with ⟨k, hk'⟩ | ⟨v, env', he, hv, _, _⟩
+        · rw [hk'] at hsim
+          have hx : execStmt Δ cenv₁ (.letStruct ⟨name⟩ [] rhs'.expr.toCore) = .trap k := by
+            simp [execStmt, hk']
+          have hexec := hseq.trap hx s.bindings.length (ys := coreOf new₂) (r := endingOf p)
+          rw [coreOf_length] at hexec
+          refine ⟨_, hexec, ?_⟩
+          rw [src_bind_err hsim]
+          exact trap_matches (old := s.bindings.reverse) hp (by simp) (trap_traps (b := .destructure ⟨name⟩ rhs'.expr) hx)
+        rw [he] at hsim
+        rcases hsim with ⟨sv, senv', hsrc, hrel, hinv'⟩ | ⟨n, rfl, hn, _⟩
+        · cases hrel with
+          | byte _ => cases hv
+          | struct n =>
+            cases hv
+            have hx : execStmt Δ cenv₁ (.letStruct ⟨name⟩ [] rhs'.expr.toCore) = .ok env' := by
+              simp [execStmt, he, destructure]
+            rcases execStmt_safe hc₁ hst with ⟨k, hk'⟩ | ⟨env₂, hx₂, hc₂⟩
+            · rw [hx] at hk'; cases hk'
+            rw [hx] at hx₂
+            cases hx₂
+            obtain ⟨o, hexec, hm⟩ := ih hk hp₂ (hinv'.mono hle) hc₂ hb₂
+            simp only [State1.emit, List.length_cons, hlen₁] at hexec
+            refine ⟨o, hseq.exec ?_, ?_⟩
+            · rw [coreOf_length]; exact .step hx hexec
+            · rw [src_destructure_ok hsrc]; exact hm
+        · exact absurd (undeclared hv hdecl hn) id
+    | ret value operand sp =>
+      obtain ⟨rhs', s₁, hexp, rfl, hpdef⟩ := body1_ret h
+      subst hpdef
+      obtain ⟨⟨new_e, hne⟩, hle⟩ := expr1_state value hexp
+      have hlen₁ := length_of_reverse hne
+      rcases asAtom_cases rhs' s₁ with hla | ⟨a, rfl, hla⟩
+      · obtain ⟨hl1, _, hl3⟩ := bindTemp_eq rhs' s₁
+        simp only [hla, hl1, hl3] at hp hb ⊢
+        have hnew : new = new_e ++ [tempBinding rhs' s₁.next] := by
+          rw [hne, List.append_assoc] at hp
+          exact (List.append_cancel_left hp).symm
+        subst hnew
+        rw [coreOf_append] at hb ⊢
+        rcases expr_sim hΔ decls scope s.next value hexp hne (Nat.le_refl _) hinv hc hb with htrap |
+            ⟨cenv₁, Γ₁, hseq, hc₁, hb₁, _, hin, hsim⟩
+        · obtain ⟨pre, b', post, k, rfl, hexec, hsrc, ht⟩ := htrap.exec s.bindings.length _ _
+          refine ⟨_, hexec, ?_⟩
+          rw [src_ret_err hsrc]
+          exact trap_matches (old := s.bindings.reverse) (post := post ++ [tempBinding rhs' s₁.next])
+            (by rw [hne]; simp) (by simp) ht
+        obtain ⟨Γ₂, hst, _⟩ := body_uncons hb₁
+        rcases temp_sim hsim hin hc₁ hst (by omega : s.next ≤ s₁.next) (by omega : s.next ≤ s₁.next) with
+          ⟨k, hk, hsrc⟩ | ⟨cenv₂, x, senv', hstep, _, hsrc, _, hev, _⟩
+        · have hexec := hseq.trap hk s.bindings.length (ys := []) (r := .ret (.copy ⟨s₁.next⟩))
+          rw [coreOf_length] at hexec
+          refine ⟨_, hexec, ?_⟩
+          rw [src_ret_err hsrc]
+          exact trap_matches (old := s.bindings.reverse) (post := []) (by rw [hne]; simp) (by simp)
+            (trap_traps (b := (tempBinding rhs' s₁.next).statement) hk)
+        · refine ⟨_, hseq.exec (.step hstep .finish), ?_⟩
+          exact ret_matches hev hsrc
+      · simp only [hla] at hp hb ⊢
+        have hnew : new_e = new := by
+          rw [hne] at hp
+          exact List.append_cancel_left hp
+        subst hnew
+        rw [← List.append_nil (coreOf new_e)] at hb ⊢
+        rcases expr_sim hΔ decls scope s.next value hexp hne (Nat.le_refl _) hinv hc hb with htrap |
+            ⟨cenv₁, Γ₁, hseq, hc₁, _, _, _, hsim⟩
+        · obtain ⟨pre, b', post, k, rfl, hexec, hsrc, ht⟩ := htrap.exec s.bindings.length _ _
+          refine ⟨_, hexec, ?_⟩
+          rw [src_ret_err hsrc]
+          exact trap_matches (old := s.bindings.reverse) (post := post) hne (by simp) ht
+        rcases kept_sim hsim with ⟨x, senv', hev, hsrc, _⟩ | ⟨w, hst⟩
+        · exact ⟨_, hseq.exec .finish, ret_matches hev hsrc⟩
+        · refine ⟨_, hseq.exec .finish, ?_⟩
+          simp [endingOf, finish, retOutcome, hst, Matches]
+    | call name site sp =>
+      obtain ⟨rfl, rfl, hpdef⟩ := body1_call h
+      subst hpdef
+      have hnew : new = [] := by simpa using hp
+      subst hnew
+      refine ⟨_, .finish, _, rfl, ?_⟩
+      have := trapSites_abort (p := ⟨declarations, s.bindings.reverse, .abort, site⟩) rfl
+      simp only [Transition.SourceOutcome.mapSite]
+      exact congrArg _ this
+
+/-! ### Source and Core agree -/
+
+theorem prepare_body {src : Surface1.SourceProgram} {p : StraightProgram}
+    (h : prepareSurface1 src = .ok p) :
+    body1 src.declNames (src.decls.map fun d => (⟨d.name⟩, d.nameSpan)) (bodyContext src.body)
+      src.closeBrace [] {} src.body = .ok p := by
+  simp only [prepareSurface1, bind, Except.bind] at h
+  cases hr : declsReserved (bodyContext src.body) 0 src.decls with
+  | error e => rw [hr] at h; cases h
+  | ok u =>
+    rw [hr] at h
+    by_cases hn : src.name = "main"
+    · simpa [Core.Slice0Rules.EntryName, hn, pure, Except.pure] using h
+    · simp [Core.Slice0Rules.EntryName, hn, throw, throwThe, MonadExceptOf.throw] at h
+
+/-- A prepared program's Core declarations are its written structs, all linear. -/
+theorem prepared_decls {src : Surface1.SourceProgram} {p : StraightProgram}
+    (hd : p.declarations = src.decls.map fun d => (⟨d.name⟩, d.nameSpan)) :
+    Linear (List.map Prod.snd p.decls) ∧ DeclsOf (List.map Prod.snd p.decls) src.declNames := by
+  have mem : ∀ d ∈ List.map Prod.snd p.decls, ∃ w ∈ src.decls, d = ⟨⟨w.name⟩, false, []⟩ := by
+    intro d hdm
+    simp only [StraightProgram.decls, hd, List.map_map, List.mem_map, Function.comp_def] at hdm
+    obtain ⟨w, hw, rfl⟩ := hdm
+    exact ⟨w, hw, rfl⟩
+  refine ⟨fun d hdm => ?_, fun n d hfind => ?_⟩
+  · obtain ⟨w, _, rfl⟩ := mem d hdm
+    rfl
+  · have hdm := List.mem_of_find?_eq_some hfind
+    have hname := List.find?_some hfind
+    obtain ⟨w, hw, rfl⟩ := mem d hdm
+    simp only [beq_iff_eq, Name.mk.injEq] at hname
+    simp only [Surface1.SourceProgram.declNames, List.contains_iff_mem, List.mem_map]
+    exact ⟨w, hw, hname⟩
+
+theorem sites_lookup (l : List (Nat × Surface0.Span)) (i : Nat) :
+    (l.map fun (position, span) => ((⟨position⟩ : Core.SiteId), span)).lookup ⟨i⟩ = l.lookup i := by
+  induction l with
+  | nil => rfl
+  | cons q rest ih =>
+    obtain ⟨a, b⟩ := q
+    by_cases h : i = a
+    · subst h; simp [List.lookup]
+    · have h₁ : ((⟨i⟩ : Core.SiteId) == ⟨a⟩) = false := by
+        simp only [beq_eq_false_iff_ne, ne_eq, Core.SiteId.mk.injEq]; exact h
+      have h₂ : (i == a) = false := by simp [h]
+      simp only [List.map_cons, List.lookup, h₁, h₂]
+      exact ih
+
+/-- Slice 1 execution agreement. On a program the registered preparation elaborates and Core
+types (with any arithmetic evidence, so on either route), the Core run and the source run both
+reach a terminal, and they are the same terminal: the same exit code, or the same trap kind with
+the Core site resolving, through the elaborated trap sites, to exactly the source's written span.
+The typing premise is the Core checker's judgment; linearity of the declarations and their
+agreement with the written structs are derived from preparation. -/
+theorem execution_agrees {ev : Ctx → Expr → Bool} {src : Surface1.SourceProgram}
+    {out : Surface1.Elaborated} (h : Surface1.elaborate src = some out)
+    (typed : BodyOkWith ev out.core.decls [] out.core.body out.core.ending) :
+    ∃ o so, run out.core (out.core.body.length + 1) = .done o ∧ Slice1Source.run src = .done so ∧
+      o.mapSite (fun site => out.sites.lookup site) = so.mapSite some := by
+  obtain ⟨p, hprep, rfl⟩ : ∃ p, prepareSurface1 src = .ok p ∧ out = Surface1.Elaborated.ofPrepared p := by
+    simp only [Surface1.elaborate, Surface1.elaborateChecked] at h
+    cases hp : prepareSurface1 src with
+    | error e => rw [hp] at h; cases h
+    | ok p => rw [hp] at h; cases h; exact ⟨p, rfl, rfl⟩
+  have hbody := prepare_body hprep
+  obtain ⟨hdecl, _⟩ := body1_shape src.body hbody
+  obtain ⟨hlin, hof⟩ := prepared_decls hdecl
+  have hinv : Inv [] ({} : State1).next [] [] :=
+    ⟨fun _ _ h => (by cases h), fun _ _ h => (by cases h), fun _ _ _ h => (by cases h)⟩
+  obtain ⟨o, hexec, hm⟩ := body_sim hlin hof src.body hbody (new := p.bindings) (by simp) hinv
+    .nil typed
+  have hrun : run (Surface1.Elaborated.ofPrepared p).core
+      ((Surface1.Elaborated.ofPrepared p).core.body.length + 1) = o := exec_complete hexec
+  cases o with
+  | done o =>
+    obtain ⟨so, hso, hagree⟩ := hm
+    refine ⟨o, so, hrun, hso, ?_⟩
+    rw [← hagree]
+    cases o with
+    | returned _ => rfl
+    | trapped kind site =>
+      simp only [Transition.SourceOutcome.mapSite, Surface1.Elaborated.ofPrepared]
+      rw [sites_lookup]
+  | stuck w => exact absurd hrun (runBody_safe typed .nil _ 0 w)
+  | outOfFuel => exact absurd rfl (exec_ne_outOfFuel hexec)
+
+/-- On the static route: a checked elaborated program. -/
+theorem checked_execution_agrees {src : Surface1.SourceProgram} {out : Surface1.Elaborated}
+    (h : Surface1.elaborate src = some out) (checked : Checked out.core) :
+    ∃ o so, run out.core (out.core.body.length + 1) = .done o ∧ Slice1Source.run src = .done so ∧
+      o.mapSite (fun site => out.sites.lookup site) = so.mapSite some :=
+  execution_agrees h checked.2
 
 end ConcreteSpec.Proofs.Surface1Execution
