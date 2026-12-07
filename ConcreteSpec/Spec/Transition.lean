@@ -222,6 +222,7 @@ end ConcreteSpec.Transition
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Transition.TracePrefix.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Transition.projectObservation.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Transition.projectObservation.eq_2
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Transition.trapStatus.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Transition.SourceOutcome.mapSite.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Transition.SourceOutcome.mapSite.eq_2
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Transition.renderTrapLine.eq_1
