@@ -723,11 +723,11 @@ private def checkMoveControl (source : Slice1Source.Result) (out : Surface1.Elab
   expect "dropped consumption refused by the same comparison" (!agreesOutcome source out.sites skipped)
 
 private def checkCoreRefusal (input : Concrete.Stages.Input) (out : Surface1.Elaborated)
-    (position : Nat) (reason : ConcreteSpec.Admission.Reason) (rule : RuleId)
-    (line column : Nat) : IO Unit := do
+    (position : Nat) (locus : ConcreteSpec.Admission.Locus) (reason : ConcreteSpec.Admission.Reason)
+    (rule : RuleId) (line column : Nat) : IO Unit := do
   let some cause@(.core _ _ _ refusal) := Reference.slice1OperationRefusal out
     | throw (IO.userError "expected located Core admission refusal")
-  expect "Core refusal kind and position" (decide (refusal = .atPosition position reason))
+  expect "Core refusal kind and position" (decide (refusal = .atPosition position locus reason))
   expect "Core refusal rule and revision" (decide (cause.rule = rule))
   expect "Core refusal primary location" (atLocation input cause.primary.surface line column 1)
   expect "planted wrong primary location refused" (!atLocation input cause.primary.surface line (column + 1) 1)
@@ -739,12 +739,12 @@ private def checkLowered (path : String) (expected : Expected) (input : Concrete
   expect "source agrees with Core execution" (agrees source out)
   match expected with
   | .overflow position line column orderControl =>
-    checkCoreRefusal input out position .additionOverflowUnproven
+    checkCoreRefusal input out position .operation .additionOverflowUnproven
       ⟨``ConcreteSpec.ProgramPermitted, 1⟩ line column
     expect "unchecked overflow agrees at its operator" (agrees source out)
     if orderControl then checkOrderControl source out
   | .moved position binding line column =>
-    checkCoreRefusal input out position (.movedBinding ⟨binding⟩)
+    checkCoreRefusal input out position (.operand 0) (.movedBinding ⟨binding⟩)
       ⟨``ConcreteSpec.Core.OwnershipRule.ReadAllowed, 1⟩ line column
     expect "source observes the consumed slot" (decide (source = .stuck .movedRead))
     checkMoveControl source out
@@ -790,7 +790,7 @@ private def checkFile (name : String) (expected : Expected) : IO Unit := do
   let some parsed := parse input | throw (IO.userError "registered front end refused source")
   let lowering := Surface1.elaborateChecked parsed.ast
   if let .unknownStruct tag line column := expected then
-    let .error refusal@(.core _ primary _ (.atPosition _ (.unknownStruct actual))) := lowering
+    let .error refusal@(.core _ primary _ (.atPosition _ _ (.unknownStruct actual))) := lowering
       | throw (IO.userError "expected unknown destructured struct")
     expect "unknown-struct refusal kind and subject" (actual.text == tag)
     expect "unknown-struct refusal rule and revision"

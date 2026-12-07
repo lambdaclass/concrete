@@ -222,9 +222,10 @@ private def tokenId : DeclId := ⟨earlyEntry.module, tokenName⟩
 private def binderSpan : ConcreteSpec.Surface0.Span := ⟨3, 7, 1, 4, ⟨0⟩⟩
 private def useSpan : ConcreteSpec.Surface0.Span := ⟨25, 27, 1, 26, ⟨0⟩⟩
 private def introToken : LocatedStraightBinding :=
-  ⟨.bind (.name ⟨0⟩) (.nominal tokenName) (.construct tokenName), useSpan, binderSpan, [], .unnamed none⟩
+  ⟨.bind (.name ⟨0⟩) (.nominal tokenName) (.construct tokenName), useSpan, binderSpan, [], .unnamed none,
+    some useSpan⟩
 private def takeToken : LocatedStraightBinding :=
-  ⟨.destructure tokenName (.move ⟨0⟩), useSpan, useSpan, [useSpan], .unnamed none⟩
+  ⟨.destructure tokenName (.move ⟨0⟩), useSpan, useSpan, [useSpan], .unnamed none, none⟩
 private def tokenView (bindings : List LocatedStraightBinding) : AdmissionView :=
   .one ⟨[(tokenName, binderSpan)], bindings, .ret (.lit 42) useSpan, useSpan⟩
 private def tokenInput (bindings : List LocatedStraightBinding) : CoreInput (sliceLanguage sliceOne) :=
@@ -239,15 +240,16 @@ private def runTokens (bindings : List LocatedStraightBinding) :=
 example : (ConcreteSpec.Admission.admitInput (tokenInput [introToken, takeToken])).isOk = true ∧
     (runTokens [introToken, takeToken]).ending = .final (.returned (.scalar (.int .u8 42))) ∧
     ConcreteSpec.checkProgram (tokenView [introToken, takeToken, takeToken]).program =
-      .error (.atPosition 2 (.movedBinding ⟨0⟩)) ∧
+      .error (.atPosition 2 (.operand 0) (.movedBinding ⟨0⟩)) ∧
     (runTokens [introToken, takeToken, takeToken]).ending = .stuck := by
   with_unfolding_all exact ⟨rfl, rfl, rfl, rfl⟩
 
 private def wildToken : LocatedStraightBinding :=
-  ⟨.bind .wild (.nominal tokenName) (.construct tokenName), useSpan, binderSpan, [], .unnamed none⟩
+  ⟨.bind .wild (.nominal tokenName) (.construct tokenName), useSpan, binderSpan, [], .unnamed none,
+    some useSpan⟩
 
 private def wildByte : LocatedStraightBinding :=
-  ⟨.bind .wild .u8 (.scalar (.atom (.lit 1))), useSpan, binderSpan, [useSpan], .unnamed none⟩
+  ⟨.bind .wild .u8 (.scalar (.atom (.lit 1))), useSpan, binderSpan, [useSpan], .unnamed none, none⟩
 
 -- Retain the source declarations and both operation origins in a one-block
 -- candidate whose only executable operation returns the chosen byte.
@@ -264,20 +266,21 @@ private def inputOf (v : AdmissionView) : CoreInput (sliceLanguage v.slice) :=
 
 /-- Check the first offending operation and rule, and exclude *every* MIR.
 These programs satisfy the independent value-typing judgment. -/
-private def RefusedStatic (v : AdmissionView) (pos : Nat) (why : ConcreteSpec.Admission.Reason)
-    (rule : RuleId) : Prop :=
+private def RefusedStatic (v : AdmissionView) (pos : Nat) (locus : ConcreteSpec.Admission.Locus)
+    (why : ConcreteSpec.Admission.Reason) (rule : RuleId) : Prop :=
   let core := inputOf v
   let edge := (registry (fragmentPasses v.slice)).typing
   (core.StaticallyTyped ∧ rule ∈ registeredRules) ∧
-  ConcreteSpec.checkProgramWith .runtime v.program = .error (.atPosition pos why) ∧
+  ConcreteSpec.checkProgramWith .runtime v.program = .error (.atPosition pos locus why) ∧
   (∃ cause, cause.rule = rule ∧ edge.run core = .error (.admission (.refused cause)) ∧
     edge.refusal core (.admission (.refused cause))) ∧
   ∀ {target : Profile} (mir : MIR (sliceLoweringLanguage v.slice) target), ¬ LowersUnchecked core mir
 
-private theorem refusedStatic {v pos why rule} (typed : ConcreteSpec.Admission.StaticallyTyped v.program)
-    (failed : ConcreteSpec.checkProgramWith .runtime v.program = .error (.atPosition pos why))
-    {cause : RefusalCause} (rendered : v.render (.atPosition pos why) = some cause)
-    (cited : cause.rule = rule := by rfl) (registered : rule ∈ registeredRules := by decide) : RefusedStatic v pos why rule := by
+private theorem refusedStatic {v pos locus why rule} (typed : ConcreteSpec.Admission.StaticallyTyped v.program)
+    (failed : ConcreteSpec.checkProgramWith .runtime v.program = .error (.atPosition pos locus why))
+    {cause : RefusalCause} (rendered : v.render (.atPosition pos locus why) = some cause)
+    (cited : cause.rule = rule := by rfl) (registered : rule ∈ registeredRules := by decide) :
+    RefusedStatic v pos locus why rule := by
   have rejected : (inputOf v).checkStatic = .error (.refused cause) := by
     simp [CoreInput.checkStatic, inputOf, CoreInput.decode, failed, AdmissionView.failure, rendered, Except.mapError,
       Except.bind, Bind.bind]
@@ -293,10 +296,10 @@ private theorem refusedStatic {v pos why rule} (typed : ConcreteSpec.Admission.S
     contradiction
 
 private def byteBinding (x value : Nat) : LocatedStraightBinding :=
-  ⟨.bind (.name ⟨x⟩) .u8 (.scalar (.atom (.lit value))), useSpan, binderSpan, [useSpan], .unnamed none⟩
+  ⟨.bind (.name ⟨x⟩) .u8 (.scalar (.atom (.lit value))), useSpan, binderSpan, [useSpan], .unnamed none, none⟩
 
 private def moveByte : LocatedStraightBinding :=
-  ⟨.bind (.name ⟨1⟩) .u8 (.move ⟨0⟩), useSpan, binderSpan, [useSpan], .unnamed none⟩
+  ⟨.bind (.name ⟨1⟩) .u8 (.move ⟨0⟩), useSpan, binderSpan, [useSpan], .unnamed none, none⟩
 
 private def duplicateView : AdmissionView :=
   let bind (n : Nat) : LocatedBinding := ⟨⟨⟨0⟩, .atom (.lit n)⟩, useSpan, binderSpan, (), .unnamed none⟩
@@ -319,7 +322,7 @@ private def duplicateBinderAt (n : Nat) : Prop :=
     operandSpans := [⟨45, stop, 1, 46, ⟨0⟩⟩]}
   let view : AdmissionView := .one ⟨[], [first, second], .ret (.var ⟨0⟩) ⟨stop + 9, stop + 10, 1, stop + 10, ⟨0⟩⟩, ⟨stop + 2, stop + 11, 1, stop + 3, ⟨0⟩⟩⟩
   let input : CoreInput (sliceLanguage sliceOne) := ⟨file, sliceOne, .straightLine view rfl⟩
-  let why := ConcreteSpec.Admission.Refusal.atPosition 1 (.duplicateBinding ⟨0⟩)
+  let why := ConcreteSpec.Admission.Refusal.atPosition 1 .binder (.duplicateBinding ⟨0⟩)
   let cause := RefusalCause.core .returning (surfaceFileSpan binder) [] why
   (registry (fragmentPasses sliceOne)).typing.run input = .error (.admission (.refused cause)) ∧
     cause.rule = ⟨``OwnershipRule.FreshBinder, 1⟩ ∧ cause.primary = surfaceFileSpan binder
@@ -332,39 +335,39 @@ private def converseView : AdmissionView :=
     .ret (.var ⟨1⟩) useSpan, useSpan⟩
 
 private def copyToken : LocatedStraightBinding :=
-  ⟨.bind (.name ⟨1⟩) (.nominal tokenName) (.scalar (.atom (.var ⟨0⟩))), useSpan, binderSpan, [useSpan], .unnamed none⟩
+  ⟨.bind (.name ⟨1⟩) (.nominal tokenName) (.scalar (.atom (.var ⟨0⟩))), useSpan, binderSpan, [useSpan], .unnamed none, none⟩
 
 private theorem typedTokenConstruct :
     ConcreteSpec.HasType [⟨tokenName, false, []⟩] [] (.mk tokenName []) (.struct tokenName) :=
   .mk rfl ⟨.nil, nofun, fun _ _ => nofun⟩
 
-example : RefusedStatic (tokenView [introToken]) 1 (.liveLinearBinding ⟨0⟩) ⟨``ConcreteSpec.Core.OwnershipRule.ReturnDischarged, 1⟩ :=
+example : RefusedStatic (tokenView [introToken]) 1 .operation (.liveLinearBinding ⟨0⟩) ⟨``ConcreteSpec.Core.OwnershipRule.ReturnDischarged, 1⟩ :=
   refusedStatic ⟨by decide, .letName typedTokenConstruct (.ret (.int rfl))⟩ rfl rfl
 
-example : RefusedStatic duplicateView 1 (.duplicateBinding ⟨0⟩) ⟨``ConcreteSpec.Core.OwnershipRule.FreshBinder, 1⟩ :=
+example : RefusedStatic duplicateView 1 .binder (.duplicateBinding ⟨0⟩) ⟨``ConcreteSpec.Core.OwnershipRule.FreshBinder, 1⟩ :=
   refusedStatic ⟨by decide, .letName (.int rfl) (.letName (.int rfl) (.ret (.copy rfl)))⟩ rfl rfl
 
 private theorem tokenPattern : ConcreteSpec.PatOk ⟨tokenName, false, []⟩ [] :=
   ⟨.nil, nofun, fun _ _ => nofun⟩
 
-example : RefusedStatic converseView 2 (.duplicateBinding ⟨0⟩) ⟨``ConcreteSpec.Core.OwnershipRule.FreshBinder, 1⟩ :=
+example : RefusedStatic converseView 2 .binder (.duplicateBinding ⟨0⟩) ⟨``ConcreteSpec.Core.OwnershipRule.FreshBinder, 1⟩ :=
   refusedStatic ⟨by decide, .letName typedTokenConstruct (.letStruct (.move rfl) rfl tokenPattern
     (.letName (.int rfl) (.letName (.move rfl) (.ret (.copy rfl)))))⟩ rfl rfl
 
-example : RefusedStatic (tokenView [introToken, takeToken, takeToken]) 2 (.movedBinding ⟨0⟩)
+example : RefusedStatic (tokenView [introToken, takeToken, takeToken]) 2 (.operand 0) (.movedBinding ⟨0⟩)
     ⟨``ConcreteSpec.Core.OwnershipRule.ReadAllowed, 1⟩ :=
   refusedStatic ⟨by decide, .letName typedTokenConstruct (.letStruct (.move rfl) rfl tokenPattern
     (.letStruct (.move rfl) rfl tokenPattern (.ret (.int rfl))))⟩ rfl rfl
 
-example : RefusedStatic (tokenView [byteBinding 0 42, moveByte]) 1 (.moveOfCopy ⟨0⟩)
+example : RefusedStatic (tokenView [byteBinding 0 42, moveByte]) 1 (.operand 0) (.moveOfCopy ⟨0⟩)
     ⟨``ConcreteSpec.Core.OwnershipRule.ReadAllowed, 1⟩ :=
   refusedStatic ⟨by decide, .letName (.int rfl) (.letName (.move rfl) (.ret (.int rfl)))⟩ rfl rfl
 
-example : RefusedStatic (tokenView [introToken, copyToken]) 1 (.copyOfLinear ⟨0⟩)
+example : RefusedStatic (tokenView [introToken, copyToken]) 1 (.operand 0) (.copyOfLinear ⟨0⟩)
     ⟨``ConcreteSpec.Core.OwnershipRule.ReadAllowed, 1⟩ :=
   refusedStatic ⟨by decide, .letName typedTokenConstruct (.letName (.copy rfl) (.ret (.int rfl)))⟩ rfl rfl
 
-private theorem wildcardRefused : RefusedStatic (tokenView [wildToken]) 0 (.discardLinear (.struct tokenName))
+private theorem wildcardRefused : RefusedStatic (tokenView [wildToken]) 0 .binder (.discardLinear (.struct tokenName))
     ⟨``ConcreteSpec.WildcardPermitted, 1⟩ :=
   refusedStatic ⟨by decide, .letWild typedTokenConstruct (.ret (.int rfl))⟩ rfl rfl
 
@@ -400,7 +403,7 @@ example (candidate : MIR (sliceLoweringLanguage sliceOne) profile) :
 
 -- The terminator and the variable's declaration have distinct coordinates.
 example :
-    let why := ConcreteSpec.Admission.Refusal.atPosition 1 (.liveLinearBinding ⟨0⟩)
+    let why := ConcreteSpec.Admission.Refusal.atPosition 1 .operation (.liveLinearBinding ⟨0⟩)
     ConcreteSpec.checkProgram (tokenView [introToken]).program = .error why ∧
     (tokenView [introToken]).render why = some (.core .returning
       (surfaceFileSpan useSpan) [(⟨"binding"⟩, surfaceFileSpan binderSpan)] why) :=
@@ -484,7 +487,7 @@ example :
   cases h
 
 example :
-    let reason := ConcreteSpec.Admission.Refusal.atPosition 0 (.literalOutOfRange .u8 256)
+    let reason := ConcreteSpec.Admission.Refusal.atPosition 0 (.operand 0) (.literalOutOfRange .u8 256)
     let failure := RefusalCause.core .slice0 (surfaceFileSpan useSpan) [] reason
     (registry elaborationPasses).admission.run (sourceReturn (.integer 256 none useSpan)) =
       .error (.refused failure) := rfl
@@ -577,7 +580,7 @@ example :
 -- This unbound return names the ID a wildcard used to acquire.
 example :
     let wildcard : LocatedStraightBinding :=
-      ⟨.bind .wild .u8 (.scalar (.atom (.lit 42))), binderSpan, binderSpan, [binderSpan], .unnamed none⟩
+      ⟨.bind .wild .u8 (.scalar (.atom (.lit 42))), binderSpan, binderSpan, [binderSpan], .unnamed none, none⟩
     let view := AdmissionView.one ⟨[], [wildcard], .ret (.var ⟨0⟩) useSpan, useSpan⟩
     let machine := view.execution
     ConcreteSpec.run view.program 8 = .stuck .unbound ∧
@@ -587,9 +590,9 @@ example :
 -- A later RHS can also read an unbound ID. The terminator here contains no variables.
 example :
     let wildcard : LocatedStraightBinding :=
-      ⟨.bind .wild .u8 (.scalar (.atom (.lit 42))), binderSpan, binderSpan, [binderSpan], .unnamed none⟩
+      ⟨.bind .wild .u8 (.scalar (.atom (.lit 42))), binderSpan, binderSpan, [binderSpan], .unnamed none, none⟩
     let useMissing : LocatedStraightBinding :=
-      ⟨.bind .wild .u8 (.scalar (.add (.lit 0) (.var ⟨0⟩))), useSpan, useSpan, [useSpan, useSpan], .unnamed none⟩
+      ⟨.bind .wild .u8 (.scalar (.add (.lit 0) (.var ⟨0⟩))), useSpan, useSpan, [useSpan, useSpan], .unnamed none, none⟩
     let view := AdmissionView.one ⟨[], [wildcard, useMissing], .ret (.lit 42) useSpan, useSpan⟩
     let machine := view.execution
     ConcreteSpec.run view.program 8 = .stuck .unbound ∧
@@ -638,18 +641,18 @@ private def sourceDiagnostic (text : String) : Option RefusalCause := do
   return diagnostic
 
 example :
-    let reason := ConcreteSpec.Admission.Refusal.atPosition 0
+    let reason := fun slot => ConcreteSpec.Admission.Refusal.atPosition 0 (.operand slot)
       (.additionOperandType (.int .u8 256) (.atomFailure (.outOfRange .u8 256)))
-    let literalAt := fun start =>
-      some (RefusalCause.core .slice0 ⟨⟨0⟩, start, start + 3, 1, start + 1⟩ [] reason)
-    sourceDiagnostic r"fn main() -> u8 { return 256 + 1; }" = literalAt 25 ∧
-    sourceDiagnostic r"fn main() -> u8 { return 1 + 256; }" = literalAt 29 ∧
-    sourceDiagnostic r"fn main() -> u8 { return 256 + 256; }" = literalAt 25 := by
+    let literalAt := fun slot start =>
+      some (RefusalCause.core .slice0 ⟨⟨0⟩, start, start + 3, 1, start + 1⟩ [] (reason slot))
+    sourceDiagnostic r"fn main() -> u8 { return 256 + 1; }" = literalAt 0 25 ∧
+    sourceDiagnostic r"fn main() -> u8 { return 1 + 256; }" = literalAt 1 29 ∧
+    sourceDiagnostic r"fn main() -> u8 { return 256 + 256; }" = literalAt 0 25 := by
   simp only [sourceDiagnostic, pendingSource_eq_sparse]
   decide +kernel
 
 example :
-    let why := ConcreteSpec.Admission.Refusal.atPosition 2 (.unusedBinding ⟨0⟩)
+    let why := ConcreteSpec.Admission.Refusal.atPosition 2 .operation (.unusedBinding ⟨0⟩)
     sourceDiagnostic r"fn main() -> u8 { let x: u8 = 1; return 20 + 22; }" =
       some (.core .slice0 ⟨⟨0⟩, 33, 48, 1, 34⟩
         [(⟨"binding"⟩, ⟨⟨0⟩, 22, 23, 1, 23⟩)] why) := by
@@ -877,7 +880,7 @@ private theorem overflowLowers : LowersUnchecked overflowCore overflowMIR := by
 
 example :
     let r := registry {fragmentPasses slice0 with lowerUnchecked := fun _ => .ok overflowMIR}
-    ConcreteSpec.checkProgram overflowView.program = .error (.atPosition 0 .additionOverflowUnproven) ∧
+    ConcreteSpec.checkProgram overflowView.program = .error (.atPosition 0 .operation .additionOverflowUnproven) ∧
     ConcreteSpec.checkProgramWith .runtime overflowView.program = .ok [] ∧
     r.typing.run overflowCore = .ok overflowCore ∧ r.lowerUnchecked.run overflowCore = .ok overflowMIR ∧
     r.lowerUnchecked.outputInvariant overflowMIR ∧
@@ -920,7 +923,7 @@ example :
 -- Stage-order surface preparation on the driver/registry boundary: surface rules run
 -- before Core checking, while valid surface right-nested additions check `256` first.
 example :
-    let litReason := ConcreteSpec.Admission.Refusal.atPosition 0 (.literalOutOfRange .u8 256)
+    let litReason := ConcreteSpec.Admission.Refusal.atPosition 0 (.operand 0) (.literalOutOfRange .u8 256)
     sourceDiagnostic r"fn main() -> u8 { let x: u8 = 256; let Option: u8 = 1; return x; }" =
       some (.surface (.reservedBinder "Option" ⟨39, 45, 1, 40, ⟨0⟩⟩)) ∧
     sourceDiagnostic r"fn main() -> u8 { return (256 + missing); }" =

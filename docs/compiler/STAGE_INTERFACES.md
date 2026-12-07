@@ -1448,6 +1448,19 @@ Step 5, third part (round 10):
   input supplies (`AdmissionView.Represents.slotsWF`). Controls in
   `Frontend/Slice1Preparation.lean`: `1 + 256` is refused at `256`, `300 + 300` at the left
   operand, and the right operand or the operator is rejected as a swapped span.
+- Selected occurrences (round 13). The literal selector above searched the operation's reads by
+  atom equality, and every other body refusal fell back to the operation. Both are replaced: each
+  position refusal carries an `Admission.Locus` (`Admission/Types.lean`) chosen by the obligation
+  that fails (`Admission.Fault` in `Spec/Slice1Checker.lean`): the operation, the binder, an
+  operand slot in read order (the returned operand is slot 0 of the ending), a constructor's
+  struct name, or, for preparation's `Surface1.StructDeclared` refusal, the annotation.
+  `primaryOccurrence` is the projection `occurrenceAt` of that locus; nothing searches.
+  `LocatedStraightBinding.constructorSpan` keeps a constructor's written name from
+  `Rhs1.construct`, and `SlotsWF` and `diagnosticSpans` now cover it.
+  `render_of_checkProgramWith_error` is re-proved from the located faults
+  (`checkStmtWith_straight_fault`, `checkEnd_error_spec`). Controls on the registered route:
+  `t + t` with `t : S` is refused at the left `t`, not the right `t` or `+`; `return t;` at `t`,
+  not the statement; an undeclared `T {}` at `T`, not the extent.
 
 Step 5, fourth part (round 11):
 

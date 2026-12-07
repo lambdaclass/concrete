@@ -542,7 +542,7 @@ def w7Input : AdmissionInput (sliceLanguage sliceOne) :=
 
 /-- The expected preparation refusal, written independently of the compiler. -/
 def w7Refusal : RefusalCause :=
-  .core .returning ⟨⟨0⟩, 22, 28, 1, 23⟩ [] (.atPosition 0 (.unknownStruct ⟨"Option"⟩))
+  .core .returning ⟨⟨0⟩, 22, 28, 1, 23⟩ [] (.atPosition 0 .binder (.unknownStruct ⟨"Option"⟩))
 
 private def prepErrorCause1 (inp : AdmissionInput (sliceLanguage sliceOne)) (purpose : SurfacePreparation.Purpose) :
     Option RefusalCause :=

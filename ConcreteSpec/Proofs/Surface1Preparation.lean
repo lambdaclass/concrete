@@ -51,9 +51,9 @@ private theorem Rhs1.traps_destructure (rhs : Rhs1) (name) :
     (StraightBinding.destructure name rhs.expr).traps = (isAdd rhs) := by
   rcases rhs with (⟨_⟩ | ⟨_, _, _⟩) | _ | _ <;> rfl
 
-private theorem emit_bindings (s : State1) (statement operation declaration operands name) :
-    (s.emit statement operation declaration operands name).bindings.reverse =
-      s.bindings.reverse ++ [⟨statement, operation, declaration, operands, name⟩] := by
+private theorem emit_bindings (s : State1) (statement operation declaration operands name constructor) :
+    (s.emit statement operation declaration operands name constructor).bindings.reverse =
+      s.bindings.reverse ++ [⟨statement, operation, declaration, operands, name, constructor⟩] := by
   simp [State1.emit]
 
 /-- Materializing an operand emits one binding at its operation location, a trap iff the operand is
@@ -61,7 +61,7 @@ an addition. -/
 private theorem bindTemp_spec (rhs : Rhs1) (s : State1) :
     ∃ b : LocatedStraightBinding, (rhs.bindTemp s).2.bindings.reverse = s.bindings.reverse ++ [b] ∧
       b.statement.traps = (isAdd rhs) ∧ b.operationSpan = rhs.span := by
-  refine ⟨_, emit_bindings _ _ _ _ _ _, Rhs1.traps_expr rhs _ _, rfl⟩
+  refine ⟨_, emit_bindings _ _ _ _ _ _ _, Rhs1.traps_expr rhs _ _, rfl⟩
 
 /-- The bindings an operand's consumer emits: none for an atom, otherwise its materialization. -/
 private theorem asAtom_spec (rhs : Rhs1) (s : State1) :
@@ -238,21 +238,21 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
               | none =>
                 simp only at h
                 obtain ⟨hrev, hl, hs⟩ := binding_step hnew hlen hadd hsites _
-                  (emit_bindings s₁ (.bind .wild sty r.expr) r.span nameSpan r.operands (.unnamed none))
+                  (emit_bindings s₁ (.bind .wild sty r.expr) r.span nameSpan r.operands (.unnamed none) r.constructorSpan)
                   (Rhs1.traps_expr r _ _) rfl
                 obtain ⟨new', hp, hsites'⟩ := ih _ _ p h
                 refine ⟨new ++ [_] ++ new', by rw [hp, hrev, List.append_assoc], ?_⟩
                 rw [bindingSites_append, hs, List.append_assoc]
                 simp only [bodySites, List.length_append, List.length_singleton]
                 have : s.bindings.length + (new.length + 1) =
-                    (s₁.emit (.bind .wild sty r.expr) r.span nameSpan r.operands (.unnamed none)).bindings.length := by
+                    (s₁.emit (.bind .wild sty r.expr) r.span nameSpan r.operands (.unnamed none) r.constructorSpan).bindings.length := by
                   rw [hl, ← bindingSlots_succ rhs _ hlen]
                 rw [this, hsites', hl]
               | some written =>
                 simp only at h
                 obtain ⟨hrev, hl, hs⟩ := binding_step hnew hlen hadd hsites _
                   (emit_bindings s₁.fresh.2 (.bind (.name s₁.fresh.1) sty r.expr) r.span nameSpan
-                    r.operands (.named ⟨written⟩))
+                    r.operands (.named ⟨written⟩) r.constructorSpan)
                   (Rhs1.traps_expr r _ _) rfl
                 obtain ⟨new', hp, hsites'⟩ := ih _ _ p h
                 refine ⟨new ++ [_] ++ new', by rw [hp, hrev, List.append_assoc], ?_⟩
@@ -260,7 +260,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
                 simp only [bodySites, List.length_append, List.length_singleton]
                 have : s.bindings.length + (new.length + 1) =
                     (s₁.fresh.2.emit (.bind (.name s₁.fresh.1) sty r.expr) r.span nameSpan
-                      r.operands (.named ⟨written⟩)).bindings.length := by
+                      r.operands (.named ⟨written⟩) r.constructorSpan).bindings.length := by
                   rw [hl, ← bindingSlots_succ rhs _ hlen]
                 rw [this, hsites', hl]
       | destructure close =>
@@ -274,7 +274,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
             obtain ⟨new, hnew, hlen, -, hadd, hsites⟩ := expr1_spec scope rhs s r s₁ he
             simp only [he] at h
             obtain ⟨hrev, hl, hs⟩ := binding_step hnew hlen hadd hsites _
-              (emit_bindings s₁ (.destructure ⟨name⟩ r.expr) r.span nameSpan r.operands (.unnamed none))
+              (emit_bindings s₁ (.destructure ⟨name⟩ r.expr) r.span nameSpan r.operands (.unnamed none) r.constructorSpan)
               (Rhs1.traps_destructure r _) rfl
             obtain ⟨new', hp, hsites'⟩ := ih _ _ p h
             refine ⟨new ++ [_] ++ new', by rw [hp, hrev, List.append_assoc], ?_⟩
@@ -282,7 +282,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
             simp only [bodySites, List.length_append, List.length_singleton]
             have : s.bindings.length + (new.length + 1) =
                 (s₁.emit (.destructure ⟨name⟩ r.expr) r.span nameSpan
-                  r.operands (.unnamed none)).bindings.length := by
+                  r.operands (.unnamed none) r.constructorSpan).bindings.length := by
               rw [hl, ← bindingSlots_succ rhs _ hlen]
             rw [this, hsites', hl]
         · simp [hd] at h
@@ -609,14 +609,14 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
               by_cases hw : name = "_"
               · simp only [hw, ↓reduceIte]
                 obtain ⟨-, hl, -⟩ := binding_step hnew hlen hadd hsites _
-                  (emit_bindings s₁ (.bind .wild sty r.expr) r.span nameSpan r.operands (.unnamed none))
+                  (emit_bindings s₁ (.bind .wild sty r.expr) r.span nameSpan r.operands (.unnamed none) r.constructorSpan)
                   (Rhs1.traps_expr r _ _) rfl
                 rw [← hl]
                 exact ih _ _
               · simp only [hw, ↓reduceIte]
                 obtain ⟨-, hl, -⟩ := binding_step hnew hlen hadd hsites _
                   (emit_bindings s₁.fresh.2 (.bind (.name s₁.fresh.1) sty r.expr) r.span nameSpan
-                    r.operands (.named ⟨name⟩))
+                    r.operands (.named ⟨name⟩) r.constructorSpan)
                   (Rhs1.traps_expr r _ _) rfl
                 rw [← hl]
                 exact ih _ _
@@ -631,7 +631,7 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
             obtain ⟨r, s₁⟩ := pe
             obtain ⟨new, hnew, hlen, -, hadd, hsites⟩ := expr1_spec scope rhs s r s₁ he
             obtain ⟨-, hl, -⟩ := binding_step hnew hlen hadd hsites _
-              (emit_bindings s₁ (.destructure ⟨name⟩ r.expr) r.span nameSpan r.operands (.unnamed none))
+              (emit_bindings s₁ (.destructure ⟨name⟩ r.expr) r.span nameSpan r.operands (.unnamed none) r.constructorSpan)
               (Rhs1.traps_destructure r _) rfl
             simp only [refusalOf, Option.none_or]
             rw [← hl]

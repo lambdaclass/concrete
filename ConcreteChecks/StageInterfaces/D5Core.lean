@@ -290,7 +290,8 @@ private theorem mkCore_wf (v : AdmissionView) (fuel : Nat)
     (hsafe : traceSafe v.execution fuel v.execution.initial = true)
     (horigs : v.execution.origins.all (fun p => p.1 == p.2.operation && knownFileSpan p.2.lexical) = true)
     (hargs : v.execution.operations.all (fun p => match p.2 with | .expression _ | .abort => true | _ => false) = true)
-    (hslots : v.located.bindings.all (fun b => b.operandSpans.length == b.statement.reads.length) = true)
+    (hslots : v.located.bindings.all (fun b => b.operandSpans.length == b.statement.reads.length &&
+      (!b.statement.constructs || b.constructorSpan.isSome)) = true)
     (hdiag : v.located.diagnosticSpans.all knownSpan = true) :
     (mkCore v).WF := by
   refine ⟨⟨hnodupOrig, hnodupOps, hnodupKeys, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
@@ -311,7 +312,9 @@ private theorem mkCore_wf (v : AdmissionView) (fuel : Nat)
     | expression _ | abort => trivial
     | call _ _ | primitive _ _ => cases hb
   · intro b hb
-    exact beq_iff_eq.mp (List.all_eq_true.mp hslots b hb)
+    have hb := List.all_eq_true.mp hslots b hb
+    simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hb
+    exact ⟨hb.1, fun hc => hb.2.resolve_left (by simp [hc])⟩
   · intro loc hmem
     exact knownSpan_binds (List.all_eq_true.mp hdiag loc hmem)
 
@@ -421,10 +424,11 @@ private def nominalView : AdmissionView :=
   .one {
     declarations := [(tokenName, spanDecl)]
     bindings := [
-      ⟨.bind (.name ⟨0⟩) (.nominal tokenName) (.construct tokenName), spanMain, spanDecl, [], .unnamed none⟩,
-      ⟨.bind (.name ⟨1⟩) (.nominal tokenName) (.move ⟨0⟩), spanMain, spanDecl, [spanMain], .unnamed none⟩,
-      ⟨.destructure tokenName (.move ⟨1⟩), spanMain, spanDecl, [spanMain], .unnamed none⟩,
-      ⟨.destructure tokenName (.construct tokenName), spanMain, spanDecl, [], .unnamed none⟩
+      ⟨.bind (.name ⟨0⟩) (.nominal tokenName) (.construct tokenName), spanMain, spanDecl, [], .unnamed none,
+        some spanMain⟩,
+      ⟨.bind (.name ⟨1⟩) (.nominal tokenName) (.move ⟨0⟩), spanMain, spanDecl, [spanMain], .unnamed none, none⟩,
+      ⟨.destructure tokenName (.move ⟨1⟩), spanMain, spanDecl, [spanMain], .unnamed none, none⟩,
+      ⟨.destructure tokenName (.construct tokenName), spanMain, spanDecl, [], .unnamed none, some spanMain⟩
     ]
     ending := .ret (.lit 7) spanRet
     endSpan := spanRet

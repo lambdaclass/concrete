@@ -274,7 +274,7 @@ theorem return256IllTyped : ¬ (elaboratedReturn 256).StaticallyTyped := by
 
 example :
     let failure : StageFailure := .admission (.refused (.core .slice0 (surfaceFileSpan resultSpan) []
-      (.atPosition 0 (.literalOutOfRange .u8 256))))
+      (.atPosition 0 (.operand 0) (.literalOutOfRange .u8 256))))
     let passes := returnPasses fixtureElaborate
     let edge := (registry passes).typing
     edge.inputInvariant (elaboratedReturn 256) ∧
@@ -290,7 +290,7 @@ example :
 -- typing refusal. A literal-only checker suffices for this fixture.
 example :
     let failure : StageFailure := .admission (.refused (.core .slice0 ⟨⟨0⟩, 25, 28, 1, 26⟩ []
-      (.atPosition 0 (.literalOutOfRange .u8 256))))
+      (.atPosition 0 (.operand 0) (.literalOutOfRange .u8 256))))
     let passes := {returnPasses fixtureElaborate with lex := fun _ => .ok (returnStream 256)}
     (Registry.pipeline passes .unchecked).run (literalSource 256) = .error ⟨StageFailure, failure⟩ := by
   dsimp only

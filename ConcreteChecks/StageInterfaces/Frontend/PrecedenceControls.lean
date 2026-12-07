@@ -322,7 +322,7 @@ theorem fixture3_neighbor_missing_semi_between_lets :
 theorem fixture3_neighbor_complete_checked_vs_unchecked :
     let bytes := r"fn main() -> u8 { return 255 + 1; }".toUTF8
     let cause : RefusalCause :=
-      .core .slice0 ⟨⟨0⟩, 29, 30, 1, 30⟩ [] (.atPosition 0 .additionOverflowUnproven)
+      .core .slice0 ⟨⟨0⟩, 29, 30, 1, 30⟩ [] (.atPosition 0 .operation .additionOverflowUnproven)
     checkedRun bytes = .error (.source cause) ∧
     cause.rule = ⟨``Slice0Rules.AdditionFits, 1⟩ ∧
     (uncheckedRun bytes).isOk = true :=
@@ -351,7 +351,7 @@ theorem fixture4_slice0_destructure_unsupported :
 theorem fixture4_slice1_unknown_destructured_struct :
     let bytes := r"fn main() -> u8 { let Option {} = 1; return 0; }".toUTF8
     let err : RefusalCause :=
-      .core .returning ⟨⟨0⟩, 22, 28, 1, 23⟩ [] (.atPosition 0 (.unknownStruct ⟨"Option"⟩))
+      .core .returning ⟨⟨0⟩, 22, 28, 1, 23⟩ [] (.atPosition 0 .binder (.unknownStruct ⟨"Option"⟩))
     runSlice1Elaboration bytes = some (.error err) ∧
     err.rule = ConcreteSpec.Surface1.structDeclaredRule ∧
     err.primary.surface = ⟨22, 28, 1, 23, ⟨0⟩⟩ :=

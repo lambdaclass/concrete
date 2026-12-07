@@ -391,7 +391,8 @@ theorem rhs_frame {Δ : Decls} {scope : Scope} {n : Nat} {cenv cenv' : Env} {v :
 
 /-- The binding that materializes an operand as the temporary `t`. -/
 def tempBinding (rhs : Rhs1) (t : Nat) : LocatedStraightBinding :=
-  ⟨.bind (.name ⟨t⟩) .u8 rhs.expr, rhs.span, rhs.span, rhs.operands, .unnamed none⟩
+  ⟨.bind (.name ⟨t⟩) .u8 rhs.expr, rhs.span, rhs.span, rhs.operands, .unnamed none,
+    rhs.constructorSpan⟩
 
 theorem bindTemp_eq (rhs : Rhs1) (s : State1) :
     (rhs.bindTemp s).1 = ⟨.var ⟨s.next⟩, rhs.span⟩ ∧ (rhs.bindTemp s).2.next = s.next + 1 ∧
@@ -845,11 +846,12 @@ theorem body1_typed {scope : Scope} {s : State1} {name : String} {ty : Ty} {tySp
       annotation decls context s.bindings.length tySpan ty = .ok ty' ∧
       expr1 scope s rhs = .ok (rhs', s₁) ∧
       ((bound = none ∧ body1 decls declarations context closeBrace scope
-          (s₁.emit (.bind .wild ty' rhs'.expr) rhs'.span nameSpan rhs'.operands (.unnamed none)) rest = .ok p) ∨
+          (s₁.emit (.bind .wild ty' rhs'.expr) rhs'.span nameSpan rhs'.operands (.unnamed none)
+            rhs'.constructorSpan) rest = .ok p) ∨
         ∃ written, bound = some written ∧ body1 decls declarations context closeBrace
           ((written, ⟨s₁.next⟩) :: scope)
           ({ s₁ with next := s₁.next + 1 }.emit (.bind (.name ⟨s₁.next⟩) ty' rhs'.expr) rhs'.span nameSpan
-            rhs'.operands (.named ⟨written⟩)) rest = .ok p) := by
+            rhs'.operands (.named ⟨written⟩) rhs'.constructorSpan) rest = .ok p) := by
   simp only [body1, bind, Except.bind] at h
   cases hb : binder decls scope name nameSpan with
   | error e => rw [hb] at h; cases h
@@ -876,7 +878,8 @@ theorem body1_destructure {scope : Scope} {s : State1} {name : String} {close : 
       (.bind name (.destructure close) rhs nameSpan rs sp :: rest) = .ok p) :
     name ∈ decls ∧ ∃ rhs' s₁, expr1 scope s rhs = .ok (rhs', s₁) ∧
       body1 decls declarations context closeBrace scope
-        (s₁.emit (.destructure ⟨name⟩ rhs'.expr) rhs'.span nameSpan rhs'.operands (.unnamed none)) rest = .ok p := by
+        (s₁.emit (.destructure ⟨name⟩ rhs'.expr) rhs'.span nameSpan rhs'.operands (.unnamed none)
+            rhs'.constructorSpan) rest = .ok p := by
   simp only [body1, bind, Except.bind] at h
   by_cases hd : name ∈ decls
   · simp only [hd, ↓reduceIte] at h
@@ -946,18 +949,20 @@ theorem body1_shape (stmts : List Surface1.Statement) :
         rcases hk with ⟨_, hk⟩ | ⟨written, _, hk⟩
         · obtain ⟨hd, new₂, h₂⟩ := ih hk
           refine ⟨hd, new₁ ++
-            ⟨.bind .wild ty' rhs'.expr, rhs'.span, nameSpan, rhs'.operands, .unnamed none⟩ :: new₂, ?_⟩
+            ⟨.bind .wild ty' rhs'.expr, rhs'.span, nameSpan, rhs'.operands, .unnamed none,
+            rhs'.constructorSpan⟩ :: new₂, ?_⟩
           rw [h₂]; simp [State1.emit, h₁]
         · obtain ⟨hd, new₂, h₂⟩ := ih hk
           refine ⟨hd, new₁ ++ ⟨.bind (.name ⟨s₁.next⟩) ty' rhs'.expr, rhs'.span, nameSpan, rhs'.operands,
-            .named ⟨written⟩⟩ :: new₂, ?_⟩
+            .named ⟨written⟩, rhs'.constructorSpan⟩ :: new₂, ?_⟩
           rw [h₂]; simp [State1.emit, h₁]
       | destructure close =>
         obtain ⟨_, rhs', s₁, he, hk⟩ := body1_destructure h
         obtain ⟨⟨new₁, h₁⟩, _⟩ := expr1_state rhs he
         obtain ⟨hd, new₂, h₂⟩ := ih hk
         refine ⟨hd, new₁ ++
-          ⟨.destructure ⟨name⟩ rhs'.expr, rhs'.span, nameSpan, rhs'.operands, .unnamed none⟩ :: new₂, ?_⟩
+          ⟨.destructure ⟨name⟩ rhs'.expr, rhs'.span, nameSpan, rhs'.operands, .unnamed none,
+            rhs'.constructorSpan⟩ :: new₂, ?_⟩
         rw [h₂]; simp [State1.emit, h₁]
     | ret value operand sp =>
       obtain ⟨rhs', s₁, he, _, rfl⟩ := body1_ret h
@@ -1275,7 +1280,8 @@ theorem body_sim {Δ : Decls} (hΔ : Linear Δ) {ev : Ctx → Expr → Bool} {de
             · cases h
           obtain ⟨_, new₂, hp₂⟩ := body1_shape rest hk
           have hnew : new = new_e ++
-              ⟨.bind .wild ty' rhs'.expr, rhs'.span, nameSpan, rhs'.operands, .unnamed none⟩ :: new₂ := by
+              ⟨.bind .wild ty' rhs'.expr, rhs'.span, nameSpan, rhs'.operands, .unnamed none,
+            rhs'.constructorSpan⟩ :: new₂ := by
             have := hp.symm.trans hp₂
             simp only [State1.emit, List.reverse_cons, hne, List.append_assoc, List.cons_append,
               List.nil_append] at this
@@ -1327,7 +1333,7 @@ theorem body_sim {Δ : Decls} (hΔ : Linear Δ) {ev : Ctx → Expr → Bool} {de
             cases hbd
           obtain ⟨_, new₂, hp₂⟩ := body1_shape rest hk
           have hnew : new = new_e ++ ⟨.bind (.name ⟨s₁.next⟩) ty' rhs'.expr, rhs'.span, nameSpan,
-              rhs'.operands, .named ⟨written⟩⟩ :: new₂ := by
+              rhs'.operands, .named ⟨written⟩, rhs'.constructorSpan⟩ :: new₂ := by
             have := hp.symm.trans hp₂
             simp only [State1.emit, List.reverse_cons, hne, List.append_assoc, List.cons_append,
               List.nil_append] at this
@@ -1376,7 +1382,8 @@ theorem body_sim {Δ : Decls} (hΔ : Linear Δ) {ev : Ctx → Expr → Bool} {de
         have hlen₁ := length_of_reverse hne
         obtain ⟨_, new₂, hp₂⟩ := body1_shape rest hk
         have hnew : new = new_e ++
-            ⟨.destructure ⟨name⟩ rhs'.expr, rhs'.span, nameSpan, rhs'.operands, .unnamed none⟩ :: new₂ := by
+            ⟨.destructure ⟨name⟩ rhs'.expr, rhs'.span, nameSpan, rhs'.operands, .unnamed none,
+            rhs'.constructorSpan⟩ :: new₂ := by
           have := hp.symm.trans hp₂
           simp only [State1.emit, List.reverse_cons, hne, List.append_assoc, List.cons_append,
             List.nil_append] at this

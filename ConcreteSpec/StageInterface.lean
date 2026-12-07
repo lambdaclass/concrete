@@ -256,7 +256,7 @@ inductive CoreContext where
 
 /-- Cite the precise static obligation rejected by the shared traversal. -/
 private def CoreContext.rule (context : CoreContext) : Admission.Refusal → RegisteredRule
-  | .atPosition _ reason => match reason with
+  | .atPosition _ _ reason => match reason with
     | .duplicateBinding _ => ⟨⟨``OwnershipRule.FreshBinder, 1⟩, by decide⟩
     | .patternBinderAlreadyBound _ | .repeatedPatternBinder _ => ⟨⟨``OwnershipRule.FreshPattern, 1⟩, by decide⟩
     | .movedBinding _ | .copyOfLinear _ | .moveOfCopy _ => ⟨⟨``OwnershipRule.ReadAllowed, 1⟩, by decide⟩
@@ -1016,6 +1016,8 @@ structure LocatedStraightBinding where
   declarationSpan : Surface0.Span
   operandSpans : List Surface0.Span
   name : ConstructName := .unnamed none
+  /-- The written struct name of a constructor operation. -/
+  constructorSpan : Option Surface0.Span := none
 
 structure StraightProgram where
   declarations : List (Name × Surface0.Span)
@@ -1034,7 +1036,7 @@ def AdmissionView.slice : AdmissionView → Slice
 def AdmissionView.located : AdmissionView → StraightProgram
   | .one p => p
   | .zero p => ⟨[], p.bindings.map (fun b =>
-      ⟨.slice0 b.statement, b.operationSpan, b.declarationSpan, b.readSpans.map Prod.snd, b.name⟩),
+      ⟨.slice0 b.statement, b.operationSpan, b.declarationSpan, b.readSpans.map Prod.snd, b.name, none⟩),
       .ret p.ret p.resultSpan, p.returnSpan⟩
 
 def StraightType.toCore : StraightType → Ty
@@ -1089,9 +1091,17 @@ def StraightBinding.rhs : StraightBinding → StraightExpr
 /-- The Core reads of a binding's operation, in the checker's read order. -/
 def StraightBinding.reads (b : StraightBinding) : List ConcreteSpec.Atom := b.rhs.toCore.atoms
 
-/-- Every Core read of a binding has exactly one written operand slot. -/
+/-- A binding whose operation constructs a struct. -/
+def StraightBinding.constructs (b : StraightBinding) : Bool :=
+  match b.rhs with
+  | .construct _ => true
+  | _ => false
+
+/-- Every Core read of a binding has exactly one written operand slot, and a constructor keeps its
+written struct name. -/
 def LocatedStraightBinding.SlotsWF (b : LocatedStraightBinding) : Prop :=
-  b.operandSpans.length = b.statement.reads.length
+  b.operandSpans.length = b.statement.reads.length ∧
+    (b.statement.constructs = true → b.constructorSpan.isSome)
 
 /-- The written result operand of a returning ending. -/
 def StraightEnd.resultSpan : StraightEnd → Option Surface0.Span
@@ -1099,10 +1109,10 @@ def StraightEnd.resultSpan : StraightEnd → Option Surface0.Span
   | .abort => none
 
 /-- The located program's diagnostic spans beyond its operation origins: declaration names,
-binders, the result operand and every operand slot. -/
+binders, the result operand, every operand slot and every constructor's struct name. -/
 def StraightProgram.diagnosticSpans (p : StraightProgram) : List Surface0.Span :=
   p.declarations.map Prod.snd ++ p.bindings.map (·.declarationSpan) ++ p.ending.resultSpan.toList ++
-    p.bindings.flatMap (·.operandSpans)
+    p.bindings.flatMap (·.operandSpans) ++ p.bindings.filterMap (·.constructorSpan)
 
 /-- A binding whose operation is a checked addition, the only binding that can trap. -/
 def StraightBinding.traps (b : StraightBinding) : Bool :=
@@ -1281,7 +1291,7 @@ theorem AdmissionView.zero_slotsWF (p : EarlyProgram) :
     ∀ b ∈ (AdmissionView.zero p).located.bindings, b.SlotsWF := by
   intro b hb
   obtain ⟨⟨⟨_, e⟩, _, _, _, _⟩, -, rfl⟩ := List.mem_map.mp hb
-  cases e <;> rfl
+  cases e <;> exact ⟨rfl, nofun⟩
 
 /-- Diagnostic spans in addition to the machine's operation origins: every binding has one operand
 slot per Core read, and every declaration, binder, result and operand span binds in the project. -/
@@ -1389,10 +1399,10 @@ private def AdmissionView.context : AdmissionView → CoreContext
 
 /-! ### Typed refusal selectors
 
-A Core refusal's spans are selected, never searched for: each refusal names the written occurrence
-its primary span comes from, and each labelled related span names its own. `StraightProgram.locate`
-resolves an occurrence in the located program, so a span can only be the one at the selected
-occurrence. -/
+A Core refusal's spans are selected, never searched for: the obligation that fails names the
+written occurrence (`Admission.Locus`) its primary span comes from, and each labelled related span
+names its own. `StraightProgram.locate` resolves an occurrence in the located program, so a span can
+only be the one at the selected occurrence. -/
 
 /-- A written occurrence in a located straight-line program. -/
 inductive WrittenOccurrence where
@@ -1404,6 +1414,11 @@ inductive WrittenOccurrence where
   | operation (position : Nat)
   /-- The written operand of a Core read of the operation at a position, by read order. -/
   | operand (position slot : Nat)
+  /-- The struct name of the constructor at a body position. -/
+  | constructorName (position : Nat)
+  /-- The type annotation at a body position. A located program keeps no annotation spans: only
+  preparation refuses there, and it renders its refusal at the written annotation itself. -/
+  | annotation (position : Nat)
   /-- The binder that introduced a local. -/
   | binding (x : Var)
   deriving DecidableEq
@@ -1424,54 +1439,30 @@ def StraightProgram.locate (p : StraightProgram) : WrittenOccurrence → Option 
     if position = p.bindings.length then some p.endSpan
     else p.bindings[position]?.map (·.operationSpan)
   | .operand position slot => (p.readsAt position)[slot]?.map Prod.snd
+  | .constructorName position => p.bindings[position]?.bind (·.constructorSpan)
+  | .annotation _ => none
   | .binding x => (p.bindings.find? (fun b => b.statement.destination == some x)).map (·.declarationSpan)
 
-/-- The literal an operand-type refusal rejects. -/
-def rejectedLiteral : Admission.Reason → Option ConcreteSpec.Atom
-  | .literalOutOfRange ty n | .additionOperandType _ (.atomFailure (.outOfRange ty n)) => some (.int ty n)
-  | _ => none
+/-- The occurrence a locus names at a body position. -/
+def occurrenceAt (position : Nat) : Admission.Locus → WrittenOccurrence
+  | .operation => .operation position
+  | .binder => .binder position
+  | .operand slot => .operand position slot
+  | .constructorName => .constructorName position
+  | .annotation => .annotation position
 
-/-- The occurrence a refusal's primary span is selected from. A repeated binder is reported at
-itself, a rejected literal at the first operand slot that reads it (the read the checker's
-left-to-right traversal rejects, `primaryOccurrence_operand`), every other body refusal at its
-operation, and a declaration refusal at the declaration's name. -/
-def StraightProgram.primaryOccurrence (p : StraightProgram) : Admission.Refusal → WrittenOccurrence
-  | .atPosition position (.duplicateBinding _) => .binder position
-  | .atPosition position reason => match rejectedLiteral reason with
-    | some atom => .operand position ((p.readsAt position).findIdx (fun read => read.1 == atom))
-    | none => .operation position
+/-- The occurrence a refusal's primary span is selected from: the locus its failing obligation
+names, at its position, or a declaration refusal's declaration name. A projection: no search. -/
+def primaryOccurrence : Admission.Refusal → WrittenOccurrence
+  | .atPosition position locus _ => occurrenceAt position locus
   | .duplicateStructName index _ | .reservedStructName index _ | .duplicateDeclaredField index _ _ =>
     .declaration index
 
 /-- The labelled occurrences a refusal's related spans are selected from: an unused or undischarged
 local is related to its binder. -/
 def relatedOccurrences : Admission.Refusal → List (Name × WrittenOccurrence)
-  | .atPosition _ (.unusedBinding x) | .atPosition _ (.liveLinearBinding x) => [(⟨"binding"⟩, .binding x)]
+  | .atPosition _ _ (.unusedBinding x) | .atPosition _ _ (.liveLinearBinding x) => [(⟨"binding"⟩, .binding x)]
   | _ => []
-
-theorem rejectedLiteral_some {reason : Admission.Reason} {atom : ConcreteSpec.Atom}
-    (h : rejectedLiteral reason = some atom) :
-    ∃ ty n, atom = .int ty n ∧ (reason = .literalOutOfRange ty n ∨
-      ∃ op, reason = .additionOperandType op (.atomFailure (.outOfRange ty n))) := by
-  cases reason with
-  | literalOutOfRange ty n => cases h; exact ⟨ty, n, rfl, .inl rfl⟩
-  | additionOperandType op cause =>
-    cases cause with
-    | wrongType => cases h
-    | atomFailure af =>
-      cases af with
-      | outOfRange ty n => cases h; exact ⟨ty, n, rfl, .inr ⟨op, rfl⟩⟩
-      | _ => cases h
-  | _ => cases h
-
-/-- Away from a repeated binder, the primary occurrence is a rejected literal's operand slot or
-the operation. -/
-theorem StraightProgram.primaryOccurrence_of_not_duplicate (p : StraightProgram) {position : Nat}
-    {reason : Admission.Reason} (h : ∀ x, reason ≠ .duplicateBinding x) :
-    p.primaryOccurrence (.atPosition position reason) = match rejectedLiteral reason with
-      | some atom => .operand position ((p.readsAt position).findIdx (fun read => read.1 == atom))
-      | none => .operation position := by
-  cases reason <;> first | exact absurd rfl (h _) | rfl
 
 /-- A Slice 0 view reads each binding's operands at their written spans, and the result at the
 result span. -/
@@ -1490,56 +1481,10 @@ theorem AdmissionView.zero_readsAt (p : EarlyProgram) (position : Nat) :
 
 /-- Render a checker refusal at its selected occurrences. -/
 def AdmissionView.render (v : AdmissionView) (r : Admission.Refusal) : Option RefusalCause := do
-  let primary ← v.located.locate (v.located.primaryOccurrence r)
+  let primary ← v.located.locate (primaryOccurrence r)
   let related ← (relatedOccurrences r).mapM fun (label, occurrence) =>
     (v.located.locate occurrence).map fun span => (label, surfaceFileSpan span)
   return .core v.context (surfaceFileSpan primary) related r
-
-/-- No read before the first match satisfies the predicate (`List.not_of_lt_findIdx` without
-`Classical.choice`). -/
-private theorem not_of_lt_findIdx {α : Type} {p : α → Bool} :
-    ∀ {xs : List α} {j : Nat}, j < xs.findIdx p → (hj : j < xs.length) → p xs[j] = false
-  | [], _, _, hj => absurd hj (Nat.not_lt_zero _)
-  | a :: l, j, h, hj => by
-    rw [List.findIdx_cons] at h
-    cases hpa : p a with
-    | true => rw [hpa] at h; exact absurd h (Nat.not_lt_zero _)
-    | false =>
-      rw [hpa] at h
-      cases j with
-      | zero => exact hpa
-      | succ j => exact not_of_lt_findIdx (Nat.lt_of_succ_lt_succ h) (Nat.lt_of_succ_lt_succ hj)
-
-/-- **Selector correctness for rejected literals.** The selected operand slot reads the rejected
-literal, and no earlier read of the operation does. -/
-theorem StraightProgram.primaryOccurrence_operand (p : StraightProgram) {position : Nat}
-    {reason : Admission.Reason} {atom : ConcreteSpec.Atom} (rejected : rejectedLiteral reason = some atom)
-    (read : ∃ span, (atom, span) ∈ p.readsAt position) :
-    ∃ slot span, p.primaryOccurrence (.atPosition position reason) = .operand position slot ∧
-      (p.readsAt position)[slot]? = some (atom, span) ∧
-      ∀ j < slot, ∀ entry, (p.readsAt position)[j]? = some entry → entry.1 ≠ atom := by
-  have hnotdup : ∀ x, reason ≠ .duplicateBinding x := by
-    intro x h; subst h; cases rejected
-  have hsel : p.primaryOccurrence (.atPosition position reason) =
-      .operand position ((p.readsAt position).findIdx (fun read => read.1 == atom)) := by
-    rw [p.primaryOccurrence_of_not_duplicate hnotdup, rejected]
-  obtain ⟨span₀, hmem⟩ := read
-  have hlt : (p.readsAt position).findIdx (fun read => read.1 == atom) < (p.readsAt position).length :=
-    List.findIdx_lt_length_of_exists ⟨_, hmem, beq_self_eq_true atom⟩
-  let slot := (p.readsAt position).findIdx (fun read => read.1 == atom)
-  refine ⟨slot, ((p.readsAt position)[slot]'hlt).2, hsel, ?_, ?_⟩
-  · have hfound := List.findIdx_getElem (w := hlt)
-    rw [List.getElem?_eq_getElem hlt]
-    simp only [beq_iff_eq] at hfound
-    exact congrArg some (Prod.ext hfound rfl)
-  · intro j hj entry hentry
-    have hjlt : j < (p.readsAt position).length := Nat.lt_trans hj hlt
-    rw [List.getElem?_eq_getElem hjlt, Option.some.injEq] at hentry
-    have hfalse := not_of_lt_findIdx hj hjlt
-    subst hentry
-    intro hEq
-    rw [hEq, beq_self_eq_true] at hfalse
-    cases hfalse
 
 def atomLiterals (a : Slice0.Atom) (span : Surface0.Span) : List (Nat × Surface0.Span) :=
   match a with
@@ -1669,17 +1614,17 @@ structure State1 where
   bindings : List LocatedStraightBinding := []
 
 /-- A lowered Slice 1 operand: a scalar right-hand side, a move or an empty constructor, each with
-the span of the written operation. -/
+the span of the written operation. A constructor also keeps the span of its written struct name. -/
 inductive Rhs1 where
   | scalar (rhs : Rhs)
   | move (x : Var) (span : Surface0.Span)
-  | construct (name : Name) (span : Surface0.Span)
+  | construct (name : Name) (nameSpan span : Surface0.Span)
 
 def Rhs1.expr : Rhs1 → StraightExpr
   | .scalar (.atom a) => .scalar (.atom a.atom)
   | .scalar (.add l r _) => .scalar (.add l.atom r.atom)
   | .move x _ => .move x
-  | .construct name _ => .construct name
+  | .construct name _ _ => .construct name
 
 /-- The operand slots of a lowered operand, one per Core read in read order: an atom's own span,
 both operands of an addition, or the moved name. A constructor reads nothing. -/
@@ -1703,11 +1648,16 @@ constructor's extent. -/
 def Rhs1.span : Rhs1 → Surface0.Span
   | .scalar (.atom a) => a.span
   | .scalar (.add _ _ site) => site
-  | .move _ span | .construct _ span => span
+  | .move _ span | .construct _ _ span => span
+
+/-- The written struct name of a constructor operand. -/
+def Rhs1.constructorSpan : Rhs1 → Option Surface0.Span
+  | .construct _ nameSpan _ => some nameSpan
+  | _ => none
 
 def State1.emit (s : State1) (statement : StraightBinding) (operation declaration : Surface0.Span)
-    (operands : List Surface0.Span) (name : ConstructName) : State1 :=
-  { s with bindings := ⟨statement, operation, declaration, operands, name⟩ :: s.bindings }
+    (operands : List Surface0.Span) (name : ConstructName) (constructor : Option Surface0.Span) : State1 :=
+  { s with bindings := ⟨statement, operation, declaration, operands, name, constructor⟩ :: s.bindings }
 
 def State1.fresh (s : State1) : Var × State1 :=
   (⟨s.next⟩, { s with next := s.next + 1 })
@@ -1715,7 +1665,7 @@ def State1.fresh (s : State1) : Var × State1 :=
 /-- Materialize an operand as a `u8` temporary at the operand's written operation. -/
 def Rhs1.bindTemp (rhs : Rhs1) (s : State1) : LocatedAtom × State1 :=
   let (x, s) := s.fresh
-  (⟨.var x, rhs.span⟩, s.emit (.bind (.name x) .u8 rhs.expr) rhs.span rhs.span rhs.operands (.unnamed none))
+  (⟨.var x, rhs.span⟩, s.emit (.bind (.name x) .u8 rhs.expr) rhs.span rhs.span rhs.operands (.unnamed none) rhs.constructorSpan)
 
 /-- A scalar atom is read in place; every other operand is materialized first. -/
 def Rhs1.asAtom (rhs : Rhs1) (s : State1) : LocatedAtom × State1 :=
@@ -1739,7 +1689,7 @@ def expr1 (scope : Scope) (s : State1) : Surface1.Expr → Except RefusalCause (
     match scope.lookup name with
     | some x => .ok (.move x nameSpan, s)
     | none => throw (.surface (.unknownLocal name nameSpan))
-  | .construct name _ extent => .ok (.construct ⟨name⟩ extent, s)
+  | .construct name nameSpan extent => .ok (.construct ⟨name⟩ nameSpan extent, s)
   | .add left right site => do
     let (lhs, s) ← expr1 scope s left
     let (a, s) := if right.materialized then lhs.bindTemp s else lhs.asAtom s
@@ -1755,10 +1705,11 @@ def bodyContext : List Surface1.Statement → CoreContext
   | .bind .. :: rest => bodyContext rest
 
 /-- `Surface1.StructDeclared` refused at the written name, at the Core position of the
-statement being prepared. -/
-def structUndeclared (context : CoreContext) (position : Nat) (name : String)
+statement being prepared: an annotation's name (`annotation`) or a destructure's struct name
+(`binder`, as Core's destructure check names it). -/
+def structUndeclared (context : CoreContext) (position : Nat) (locus : Admission.Locus) (name : String)
     (span : Surface0.Span) : RefusalCause :=
-  .core context (surfaceFileSpan span) [] (.atPosition position (.unknownStruct ⟨name⟩))
+  .core context (surfaceFileSpan span) [] (.atPosition position locus (.unknownStruct ⟨name⟩))
 
 /-- A written annotation: `u8`, or a declared struct. -/
 def annotation (decls : List String) (context : CoreContext) (position : Nat)
@@ -1766,7 +1717,7 @@ def annotation (decls : List String) (context : CoreContext) (position : Nat)
   | .scalar (.int .u8) => .ok .u8
   | .struct name =>
     if name.text ∈ decls then .ok (.nominal name)
-    else .error (structUndeclared context position name.text span)
+    else .error (structUndeclared context position .annotation name.text span)
   | _ => .error (.parser .outsideProduction span)
 
 /-- A local binder must be fresh among the names in scope (declared structs and earlier locals)
@@ -1794,16 +1745,18 @@ def body1 (decls : List String) (declarations : List (Name × Surface0.Span))
     match bound with
     | none =>
       body1 decls declarations context closeBrace scope
-        (s.emit (.bind .wild ty rhs.expr) rhs.span nameSpan rhs.operands (.unnamed none)) rest
+        (s.emit (.bind .wild ty rhs.expr) rhs.span nameSpan rhs.operands (.unnamed none) rhs.constructorSpan) rest
     | some written =>
       let (x, s) := s.fresh
       body1 decls declarations context closeBrace ((written, x) :: scope)
-        (s.emit (.bind (.name x) ty rhs.expr) rhs.span nameSpan rhs.operands (.named ⟨written⟩)) rest
+        (s.emit (.bind (.name x) ty rhs.expr) rhs.span nameSpan rhs.operands (.named ⟨written⟩)
+          rhs.constructorSpan) rest
   | scope, s, .bind name (.destructure _) rhs nameSpan _ _ :: rest => do
-    unless name ∈ decls do throw (structUndeclared context s.bindings.length name nameSpan)
+    unless name ∈ decls do throw (structUndeclared context s.bindings.length .binder name nameSpan)
     let (rhs, s) ← expr1 scope s rhs
     body1 decls declarations context closeBrace scope
-      (s.emit (.destructure ⟨name⟩ rhs.expr) rhs.span nameSpan rhs.operands (.unnamed none)) rest
+      (s.emit (.destructure ⟨name⟩ rhs.expr) rhs.span nameSpan rhs.operands (.unnamed none)
+        rhs.constructorSpan) rest
   | scope, s, .ret value _ span :: rest => do
     let (rhs, s) ← expr1 scope s value
     let (ret, s) := rhs.asAtom s
@@ -1901,7 +1854,7 @@ def bodyChecks (decls : List String) (context : CoreContext) (closeBrace : Surfa
       bodyChecks decls context closeBrace (if name = "_" then bound else name :: bound)
         (position + Surface1.bindingSlots rhs) rest
   | bound, position, .bind name (.destructure _) rhs nameSpan _ _ :: rest =>
-    (if name ∈ decls then none else some (structUndeclared context position name nameSpan)) ::
+    (if name ∈ decls then none else some (structUndeclared context position .binder name nameSpan)) ::
       exprChecks bound rhs ++
       bodyChecks decls context closeBrace bound (position + Surface1.bindingSlots rhs) rest
   | bound, _, .ret value _ _ :: rest => exprChecks bound value ++ [reachableCheck rest]
@@ -2399,12 +2352,12 @@ private theorem checkStmt_bad_literal {Γ : Ctx} {b : LocatedBinding} {n : Nat} 
     (hΓ : Slice0Ctx Γ) (hfresh : b.statement.x ∉ List.map Prod.fst Γ)
     (hbound : exprBoundIn (List.map Prod.fst Γ) b.statement.e)
     (hbad : b.literals.find? isBadLit = some (n, span)) :
-    ∃ reason,
-      (∀ policy : ArithmeticPolicy, checkStmtWith policy.permits [] Γ b.statement.toCore = .error reason) ∧
-      rejectedLiteral reason = some (.int .u8 n) ∧
-      b.readSpans.find? (fun read => read.1 == .int .u8 n) = some (.int .u8 n, span) ∧
-      (∀ pos, (CoreContext.slice0.rule (.atPosition pos reason)).val = ⟨``Slice0Rules.LiteralTyped, 1⟩) ∧
-      (∀ x, reason ≠ .duplicateBinding x) ∧
+    ∃ slot reason,
+      (∀ policy : ArithmeticPolicy,
+        checkStmtWith policy.permits [] Γ b.statement.toCore = .error (.operand slot, reason)) ∧
+      b.readSpans[slot]? = some (.int .u8 n, span) ∧
+      (∀ pos, (CoreContext.slice0.rule (.atPosition pos (.operand slot) reason)).val =
+        ⟨``Slice0Rules.LiteralTyped, 1⟩) ∧
       (∀ x, reason ≠ .unusedBinding x ∧ reason ≠ .liveLinearBinding x) := by
   have hf : Fresh Γ b.statement.x := lookup_none_of_not_mem_keys Γ hfresh
   rcases b with ⟨⟨x, e⟩, opSpan, declSpan, opSpans, cname⟩
@@ -2418,7 +2371,7 @@ private theorem checkStmt_bad_literal {Γ : Ctx} {b : LocatedBinding} {n : Nat} 
       cases hr : IntTy.u8.inRange m
       · simp only [hr, Bool.not_false, Option.some.injEq, Prod.mk.injEq] at hbad
         obtain ⟨rfl, rfl⟩ := hbad
-        refine ⟨.literalOutOfRange .u8 m, ?_, rfl, ?_, (fun _ => rfl), (fun _ h => by cases h),
+        refine ⟨0, .literalOutOfRange .u8 m, ?_, ?_, (fun _ => rfl),
           (fun _ => ⟨(fun h => by cases h), (fun h => by cases h)⟩)⟩
         · intro policy
           simp [Slice0.Stmt.toCore, Slice0.Expr.toCore, Slice0.Atom.toCore, checkStmtWith, hf,
@@ -2440,13 +2393,12 @@ private theorem checkStmt_bad_literal {Γ : Ctx} {b : LocatedBinding} {n : Nat} 
         cases hr : IntTy.u8.inRange m
         · simp only [hr, Bool.not_false, Option.some.injEq, Prod.mk.injEq] at hlBad
           obtain ⟨rfl, rfl⟩ := hlBad
-          refine ⟨.additionOperandType (.int .u8 m) (.atomFailure (.outOfRange .u8 m)),
-            ?_, rfl, ?_, (fun _ => rfl), (fun _ h => by cases h),
-            (fun _ => ⟨(fun h => by cases h), (fun h => by cases h)⟩)⟩
+          refine ⟨0, .additionOperandType (.int .u8 m) (.atomFailure (.outOfRange .u8 m)),
+            ?_, ?_, (fun _ => rfl), (fun _ => ⟨(fun h => by cases h), (fun h => by cases h)⟩)⟩
           · intro policy
             simp [Slice0.Stmt.toCore, Slice0.Expr.toCore, Slice0.Atom.toCore, checkStmtWith, hf,
               checkStmtExprWith, requireExprType, inferExprType, inferAddOperand, inferAtomType, hr,
-              Bind.bind, Except.bind]
+              Except.mapError, Bind.bind, Except.bind]
           · simp [LocatedBinding.readSpans, Slice0.Atom.toCore]
         · simp [hr] at hlBad
     | none =>
@@ -2460,28 +2412,14 @@ private theorem checkStmt_bad_literal {Γ : Ctx} {b : LocatedBinding} {n : Nat} 
         cases hr : IntTy.u8.inRange k
         · simp only [hr, Bool.not_false, Option.some.injEq, Prod.mk.injEq] at hbad
           obtain ⟨rfl, rfl⟩ := hbad
-          have hlNe : (l.toCore == .int .u8 k) = false := by
-            cases l with
-            | var v => rfl
-            | lit m =>
-              simp only [atomLiterals, List.find?_cons, List.find?_nil, isBadLit] at hlBad
-              cases hm : IntTy.u8.inRange m
-              · simp [hm] at hlBad
-              · have hne : (m : Int) ≠ (k : Int) := by
-                  intro heq
-                  rw [heq] at hm
-                  rw [hm] at hr
-                  cases hr
-                simp [Slice0.Atom.toCore, beq_eq_false_iff_ne, hne]
-          refine ⟨.additionOperandType (.int .u8 k) (.atomFailure (.outOfRange .u8 k)),
-            ?_, rfl, ?_, (fun _ => rfl), (fun _ h => by cases h),
-            (fun _ => ⟨(fun h => by cases h), (fun h => by cases h)⟩)⟩
+          refine ⟨1, .additionOperandType (.int .u8 k) (.atomFailure (.outOfRange .u8 k)),
+            ?_, ?_, (fun _ => rfl), (fun _ => ⟨(fun h => by cases h), (fun h => by cases h)⟩)⟩
           · intro policy
             simp only [Slice0.Stmt.toCore, Slice0.Expr.toCore, checkStmtWith, hf, ↓reduceIte,
-              checkStmtExprWith, requireExprType, inferExprType, hlOk, Bind.bind, Except.bind]
+              checkStmtExprWith, requireExprType, inferExprType, Except.mapError, hlOk, Bind.bind,
+              Except.bind]
             simp [Slice0.Atom.toCore, inferAddOperand, inferAtomType, hr]
-          · simp only [LocatedBinding.readSpans, List.find?_cons, hlNe]
-            simp [Slice0.Atom.toCore]
+          · simp [LocatedBinding.readSpans, Slice0.Atom.toCore]
         · simp [hr] at hbad
 
 private theorem checkStmt_good_literals {Γ : Ctx} {b : LocatedBinding}
@@ -2494,7 +2432,7 @@ private theorem checkStmt_good_literals {Γ : Ctx} {b : LocatedBinding}
       List.map Prod.fst Γ' = b.statement.x :: List.map Prod.fst Γ ∧
       (checkStmtWith ArithmeticPolicy.static.permits [] Γ b.statement.toCore = .ok Γ' ∨
         checkStmtWith ArithmeticPolicy.static.permits [] Γ b.statement.toCore =
-          .error .additionOverflowUnproven) := by
+          .error (.operation, .additionOverflowUnproven)) := by
   have hf : Fresh Γ b.statement.x := lookup_none_of_not_mem_keys Γ hfresh
   rcases b with ⟨⟨x, e⟩, opSpan, declSpan, opSpans, cname⟩
   cases e with
@@ -2535,7 +2473,7 @@ private theorem checkStmt_good_literals {Γ : Ctx} {b : LocatedBinding}
       have hlOk := inferAddOperand_valid hΓ hbound.1 hlGood
       have hrOk := inferAddOperand_valid hΓ hbound.2 hgood
       have hreq : requireExprType [] Γ.tys (.scalar (.int .u8)) (.add l.toCore r.toCore) = .ok () := by
-        simp [requireExprType, inferExprType, hlOk, hrOk, Bind.bind, Except.bind]
+        simp [requireExprType, inferExprType, hlOk, hrOk, Except.mapError, Bind.bind, Except.bind]
       obtain ⟨Γ₁, huse₁, hΓ₁, hkeys₁⟩ := useAtom_slice0 hΓ hbound.1
       obtain ⟨Γ₂, huse₂, hΓ₂, hkeys₂⟩ := useAtom_slice0 hΓ₁ (hkeys₁ ▸ hbound.2)
       let Γ' : Ctx := (x, ⟨.scalar (.int .u8), true, false, knownExpr Γ (.add l.toCore r.toCore),
@@ -2559,21 +2497,19 @@ private theorem checkCoreBody_first_bad_literal (bs : List LocatedBinding) (ret 
     (resultSpan : Surface0.Span) (Γ : Ctx) (pos : Nat) {n : Nat} {span : Surface0.Span}
     (hΓ : Slice0Ctx Γ) (hwf : BindingsWellScoped (List.map Prod.fst Γ) bs)
     (hbad : (bs.flatMap LocatedBinding.literals ++ atomLiterals ret resultSpan).find? isBadLit = some (n, span)) :
-    ∃ k reason, k ≤ bs.length ∧
+    ∃ k slot reason, k ≤ bs.length ∧
       checkCoreBodyWith .runtime [] Γ pos (bs.map (Slice0.Stmt.toCore ∘ LocatedBinding.statement)) (.ret ret.toCore) =
-        .error (.atPosition (pos + k) reason) ∧
-      rejectedLiteral reason = some (.int .u8 n) ∧
-      (CoreContext.slice0.rule (.atPosition (pos + k) reason)).val = ⟨``Slice0Rules.LiteralTyped, 1⟩ ∧
-      (∀ x, reason ≠ .duplicateBinding x) ∧
+        .error (.atPosition (pos + k) (.operand slot) reason) ∧
+      (CoreContext.slice0.rule (.atPosition (pos + k) (.operand slot) reason)).val =
+        ⟨``Slice0Rules.LiteralTyped, 1⟩ ∧
       (∀ x, reason ≠ .unusedBinding x ∧ reason ≠ .liveLinearBinding x) ∧
-      ((if k = bs.length then [(ret.toCore, resultSpan)]
-        else (bs[k]?.map LocatedBinding.readSpans).getD []).find? (fun read => read.1 == .int .u8 n) =
-          some (.int .u8 n, span)) ∧
+      (if k = bs.length then [(ret.toCore, resultSpan)]
+        else (bs[k]?.map LocatedBinding.readSpans).getD [])[slot]? = some (.int .u8 n, span) ∧
       (checkCoreBodyWith .static [] Γ pos (bs.map (Slice0.Stmt.toCore ∘ LocatedBinding.statement)) (.ret ret.toCore) =
-          .error (.atPosition (pos + k) reason) ∨
+          .error (.atPosition (pos + k) (.operand slot) reason) ∨
         ∃ j < bs.length,
           checkCoreBodyWith .static [] Γ pos (bs.map (Slice0.Stmt.toCore ∘ LocatedBinding.statement)) (.ret ret.toCore) =
-            .error (.atPosition (pos + j) .additionOverflowUnproven) ∧
+            .error (.atPosition (pos + j) .operation .additionOverflowUnproven) ∧
           ((bs.take (j + 1)).flatMap LocatedBinding.literals).find? isBadLit = none) := by
   induction bs generalizing Γ pos with
   | nil =>
@@ -2585,9 +2521,8 @@ private theorem checkCoreBody_first_bad_literal (bs : List LocatedBinding) (ret 
       cases hr : IntTy.u8.inRange m
       · simp only [hr, Bool.not_false, Option.some.injEq, Prod.mk.injEq] at hbad
         obtain ⟨rfl, rfl⟩ := hbad
-        refine ⟨0, .literalOutOfRange .u8 m, Nat.le_refl 0, ?_, rfl, rfl,
-          (fun _ h => by cases h), (fun _ => ⟨(fun h => by cases h), (fun h => by cases h)⟩),
-          ?_, Or.inl ?_⟩
+        refine ⟨0, 0, .literalOutOfRange .u8 m, Nat.le_refl 0, ?_, rfl,
+          (fun _ => ⟨(fun h => by cases h), (fun h => by cases h)⟩), ?_, Or.inl ?_⟩
         · simp [checkCoreBodyWith, checkEnd, requireExprType, inferExprType, inferAtomType,
             Slice0.Atom.toCore, hr, Except.mapError, Bind.bind, Except.bind]
         · simp [Slice0.Atom.toCore]
@@ -2601,9 +2536,9 @@ private theorem checkCoreBody_first_bad_literal (bs : List LocatedBinding) (ret 
     | some pair =>
       rw [hbBad] at hbad
       cases hbad
-      obtain ⟨reason, hchk, hrej, hreads, hrule, hndup, hnun⟩ :=
+      obtain ⟨slot, reason, hchk, hreads, hrule, hnun⟩ :=
         checkStmt_bad_literal hΓ hfresh hbound hbBad
-      refine ⟨0, reason, Nat.zero_le _, ?_, hrej, hrule _, hndup, hnun, ?_, Or.inl ?_⟩
+      refine ⟨0, slot, reason, Nat.zero_le _, ?_, hrule _, hnun, ?_, Or.inl ?_⟩
       · simp [checkCoreBodyWith, hchk .runtime]
       · simp [hreads]
       · simp [checkCoreBodyWith, hchk .static]
@@ -2611,9 +2546,9 @@ private theorem checkCoreBody_first_bad_literal (bs : List LocatedBinding) (ret 
       rw [hbBad] at hbad
       obtain ⟨Γ', hrunStmt, hΓ', hkeys', hstaticStmt⟩ :=
         checkStmt_good_literals hΓ hfresh hbound hbBad
-      obtain ⟨k, reason, hk, hrunRest, hrej, hrule, hndup, hnun, hreads, hstaticRest⟩ :=
+      obtain ⟨k, slot, reason, hk, hrunRest, hrule, hnun, hreads, hstaticRest⟩ :=
         ih Γ' (pos + 1) hΓ' (hkeys' ▸ hrestWf) hbad
-      refine ⟨k + 1, reason, Nat.succ_le_succ hk, ?_, hrej, ?_, hndup, hnun, ?_, ?_⟩
+      refine ⟨k + 1, slot, reason, Nat.succ_le_succ hk, ?_, ?_, hnun, ?_, ?_⟩
       · simp only [List.map_cons, Function.comp_apply, checkCoreBodyWith, hrunStmt, hrunRest,
           Nat.add_assoc, Nat.add_comm 1 k]
       · simpa only [Nat.add_assoc, Nat.add_comm 1 k] using hrule
@@ -2670,40 +2605,36 @@ theorem SurfacePreparation.prepareSurface0_checkProgramWith_first_bad_literal
       (checkProgramWith .static (AdmissionView.zero p).program = .error reason ∨
         ∃ j < p.bindings.length,
           checkProgramWith .static (AdmissionView.zero p).program =
-            .error (.atPosition j .additionOverflowUnproven) ∧
+            .error (.atPosition j .operation .additionOverflowUnproven) ∧
           ((p.bindings.take (j + 1)).flatMap LocatedBinding.literals).find?
             (fun lit => !IntTy.u8.inRange lit.1) = none) := by
   obtain ⟨hwf, _, hlits⟩ := SurfacePreparation.prepareSurface0_spec ast purpose prepared
   rw [← hlits] at firstBad
-  obtain ⟨k, reason, hk, hrun, hrej, hrule, hndup, hnun, hreads, hstatic⟩ :=
+  obtain ⟨k, slot, reason, hk, hrun, hrule, hnun, hreads, hstatic⟩ :=
     SurfacePreparation.checkCoreBody_first_bad_literal p.bindings p.ret p.resultSpan [] 0
       (fun _ _ hm => nomatch hm) hwf firstBad
   have hprog : (AdmissionView.zero p).program =
       ⟨[], p.bindings.map (Slice0.Stmt.toCore ∘ LocatedBinding.statement), .ret p.ret.toCore⟩ := by
     simp [AdmissionView.program, Slice0.toCore, EarlyProgram.eraseLocations, List.map_map]
-  have hcheckRun : checkProgramWith .runtime (AdmissionView.zero p).program = .error (.atPosition k reason) := by
+  have hcheckRun : checkProgramWith .runtime (AdmissionView.zero p).program =
+      .error (.atPosition k (.operand slot) reason) := by
     rw [hprog]
     simpa [checkProgramWith, checkDecls, checkDeclsFrom] using hrun
-  have hrender : (AdmissionView.zero p).render (.atPosition k reason) =
-      some (.core .slice0 (surfaceFileSpan span) [] (.atPosition k reason)) := by
-    have hreads' : ((AdmissionView.zero p).located.readsAt k).find? (fun read => read.1 == .int .u8 n) =
-        some (.int .u8 n, span) := by
-      rw [AdmissionView.zero_readsAt]; exact hreads
+  have hrender : (AdmissionView.zero p).render (.atPosition k (.operand slot) reason) =
+      some (.core .slice0 (surfaceFileSpan span) [] (.atPosition k (.operand slot) reason)) := by
     have hlocate : (AdmissionView.zero p).located.locate
-        ((AdmissionView.zero p).located.primaryOccurrence (.atPosition k reason)) = some span := by
-      have hsel : (AdmissionView.zero p).located.primaryOccurrence (.atPosition k reason) =
-          .operand k (((AdmissionView.zero p).located.readsAt k).findIdx (fun read => read.1 == .int .u8 n)) := by
-        rw [StraightProgram.primaryOccurrence_of_not_duplicate _ (fun x h => hndup x h), hrej]
-      rw [hsel]
-      simp only [StraightProgram.locate, ← List.find?_eq_getElem?_findIdx, hreads', Option.map_some]
-    have hrel : relatedOccurrences (.atPosition k reason) = [] := by
+        (primaryOccurrence (.atPosition k (.operand slot) reason)) = some span := by
+      simp only [primaryOccurrence, occurrenceAt, StraightProgram.locate, AdmissionView.zero_readsAt,
+        hreads, Option.map_some]
+    have hrel : relatedOccurrences (.atPosition k (.operand slot) reason) = [] := by
       cases reason with
       | unusedBinding x => exact False.elim ((hnun x).1 rfl)
       | liveLinearBinding x => exact False.elim ((hnun x).2 rfl)
       | _ => rfl
     simp only [AdmissionView.render, hlocate, hrel]
     rfl
-  refine ⟨.atPosition k reason, hcheckRun, hrender, by simpa [RefusalCause.rule, RefusalCause.citation] using hrule, ?_⟩
+  refine ⟨.atPosition k (.operand slot) reason, hcheckRun, hrender,
+    by simpa [RefusalCause.rule, RefusalCause.citation] using hrule, ?_⟩
   rcases hstatic with hsame | ⟨j, hj, hov, hprefix⟩
   · left
     rw [hprog]
@@ -2926,9 +2857,13 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightEnd.resultSpan.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.diagnosticSpans.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.operands.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.constructorSpan.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.constructorSpan.eq_2
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.constructorSpan._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightBinding.constructs.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.relatedOccurrences.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.primaryOccurrence._sparseCasesOn_3.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.primaryOccurrence.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.occurrenceAt.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.relatedOccurrences._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightExpr.integrated.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightExpr.toCore.eq_1

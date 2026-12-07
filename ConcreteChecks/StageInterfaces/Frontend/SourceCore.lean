@@ -67,7 +67,7 @@ private def refusalCore : Slice0Core :=
 
 private def isTypingRefusal (result : Except StageFailure Slice0Core) : Bool :=
   match result with
-  | .error (.admission (.refused (.core .slice0 _ _ (.atPosition 0 (.literalOutOfRange .u8 256))))) =>
+  | .error (.admission (.refused (.core .slice0 _ _ (.atPosition 0 (.operand 0) (.literalOutOfRange .u8 256))))) =>
     true
   | _ => false
 

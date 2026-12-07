@@ -20,7 +20,7 @@ example :
     let core := elaboratedReturn 256
     edge.inputInvariant (.core core) ∧
       ∃ failure, edge.run (.core core) = .error failure ∧ edge.refusal (.core core) failure := by
-  let reason := ConcreteSpec.Admission.Refusal.atPosition 0 (.literalOutOfRange .u8 256)
+  let reason := ConcreteSpec.Admission.Refusal.atPosition 0 (.operand 0) (.literalOutOfRange .u8 256)
   refine ⟨⟨rfl, returnedCoreWF 256, _, representsReturn 256⟩, _, rfl, rfl, ?_, _, reason, representsReturn 256, rfl, rfl⟩
   exact fun accepted => return256IllTyped accepted.1.2.1
 

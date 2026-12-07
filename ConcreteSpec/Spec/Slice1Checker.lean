@@ -10,7 +10,7 @@ see `ConcreteSpec/README.md`.
 
 namespace ConcreteSpec
 open Core (AList)
-open Admission (AtomTypeFailure Reason Refusal Discharge)
+open Admission (AtomTypeFailure Reason Refusal Discharge Locus Fault)
 
 /-! ### The checker
 
@@ -53,37 +53,45 @@ def inferAddOperand (Γ : TyCtx) (a : Atom) : Except Reason IntTy :=
   | .ok actual => .error (.additionOperandType a (.wrongType actual))
   | .error cause => .error (.additionOperandType a (.atomFailure cause))
 
-def checkFieldTypes (Γ : TyCtx) (d : StructDecl) : List (Name × Atom) → Except Reason Unit
+/-- Check field initializers in written order; a field's initializer is the operand at its
+slot (`Expr.atoms` of a constructor). -/
+def checkFieldTypes (Γ : TyCtx) (d : StructDecl) (slot : Nat) : List (Name × Atom) → Except Fault Unit
   | [] => .ok ()
   | (field, atom) :: rest => do
-    let some expected := AList.lookup d.fields field | .error (.unknownStructField d.name field)
-    let actual ← (inferAtomType Γ atom).mapError (fun cause => .structFieldType d.name field atom expected (.atomFailure cause))
-    if actual = .scalar expected then checkFieldTypes Γ d rest
-    else .error (.structFieldType d.name field atom expected (.wrongType actual))
+    let some expected := AList.lookup d.fields field | .error (.operand slot, .unknownStructField d.name field)
+    let actual ← (inferAtomType Γ atom).mapError (fun cause =>
+      (.operand slot, .structFieldType d.name field atom expected (.atomFailure cause)))
+    if actual = .scalar expected then checkFieldTypes Γ d (slot + 1) rest
+    else .error (.operand slot, .structFieldType d.name field atom expected (.wrongType actual))
 
 /-- The executable form of `FieldsTy`, with the rejected initializer or shape rule. -/
-def checkFields (Γ : TyCtx) (d : StructDecl) (fs : List (Name × Atom)) : Except Reason Unit := do
-  rejectFound (firstRepeated? (fs.map Prod.fst)) (.duplicateStructInitializer d.name)
-  checkFieldTypes Γ d fs
+def checkFields (Γ : TyCtx) (d : StructDecl) (fs : List (Name × Atom)) : Except Fault Unit := do
+  rejectFound (firstRepeated? (fs.map Prod.fst)) (fun f => (.operation, .duplicateStructInitializer d.name f))
+  checkFieldTypes Γ d 0 fs
   rejectFound (d.fields.find? (fun q => (AList.lookup fs q.1).isNone))
-    (fun q => .missingStructField d.name q.1)
+    (fun q => (.operation, .missingStructField d.name q.1))
 
-def inferExprType (Δ : Decls) (Γ : TyCtx) : Expr → Except Reason Ty
+/-- The occurrence an expression's type is reported at: an atom's operand, or the operation. -/
+def Expr.resultLocus : Expr → Locus
+  | .atom _ => .operand 0
+  | _ => .operation
+
+def inferExprType (Δ : Decls) (Γ : TyCtx) : Expr → Except Fault Ty
   | .atom a => (inferAtomType Γ a).mapError fun
-    | .unbound x => .unknownBinding x
-    | .outOfRange t n => .literalOutOfRange t n
+    | .unbound x => (.operand 0, .unknownBinding x)
+    | .outOfRange t n => (.operand 0, .literalOutOfRange t n)
   | .add l r => do
-    let lt ← inferAddOperand Γ l
-    let rt ← inferAddOperand Γ r
-    if lt = rt then .ok (.scalar (.int lt)) else .error (.additionTypeMismatch l r lt rt)
+    let lt ← (inferAddOperand Γ l).mapError ((.operand 0, ·))
+    let rt ← (inferAddOperand Γ r).mapError ((.operand 1, ·))
+    if lt = rt then .ok (.scalar (.int lt)) else .error (.operation, .additionTypeMismatch l r lt rt)
   | .mk s fs => do
-    let some d := findDecl Δ s | .error (.unknownStruct s)
+    let some d := findDecl Δ s | .error (.constructorName, .unknownStruct s)
     checkFields Γ d fs
     .ok (.struct s)
 
-def requireExprType (Δ : Decls) (Γ : TyCtx) (expected : Ty) (e : Expr) : Except Reason Unit := do
+def requireExprType (Δ : Decls) (Γ : TyCtx) (expected : Ty) (e : Expr) : Except Fault Unit := do
   let actual ← inferExprType Δ Γ e
-  if actual = expected then .ok () else .error (.expressionType expected actual)
+  if actual = expected then .ok () else .error (e.resultLocus, .expressionType expected actual)
 
 /-- Read an atom, distinguishing name, lifetime and read-mode violations. -/
 def useAtom (Δ : Decls) (Γ : Ctx) : Atom → Except Reason Ctx
@@ -120,38 +128,40 @@ def Expr.atoms : Expr → List Atom
   | .add l r => [l, r]
   | .mk _ fs => fs.map Prod.snd
 
-/-- Read atoms in evaluation order and report the exact rejected read. -/
-def readAtoms (Δ : Decls) (Γ : Ctx) : List Atom → Except Reason Ctx
+/-- Read atoms in evaluation order and report the exact rejected read at its slot. -/
+def readAtoms (Δ : Decls) (Γ : Ctx) (slot : Nat) : List Atom → Except Fault Ctx
   | [] => .ok Γ
   | a :: as => match useAtom Δ Γ a with
-    | .ok Γ₁ => readAtoms Δ Γ₁ as
-    | .error reason => .error reason
+    | .ok Γ₁ => readAtoms Δ Γ₁ (slot + 1) as
+    | .error reason => .error (.operand slot, reason)
 
 /-- Check typing and reads before testing arithmetic evidence in the pre-read context. -/
-def checkStmtExprWith (evidence : Ctx → Expr → Bool) (Δ : Decls) (Γ : Ctx) (t : Ty) (e : Expr) : Except Reason Ctx := do
+def checkStmtExprWith (evidence : Ctx → Expr → Bool) (Δ : Decls) (Γ : Ctx) (t : Ty) (e : Expr) : Except Fault Ctx := do
   requireExprType Δ Γ.tys t e
-  let next ← readAtoms Δ Γ e.atoms
+  let next ← readAtoms Δ Γ 0 e.atoms
   if evidence Γ e then .ok next
-  else .error .additionOverflowUnproven
+  else .error (.operation, .additionOverflowUnproven)
 
 abbrev checkStmtExpr := checkStmtExprWith admitted
 
-/-- Check one statement, retaining its output context for the next statement. -/
-def checkStmtWith (evidence : Ctx → Expr → Bool) (Δ : Decls) (Γ : Ctx) : Stmt → Except Reason Ctx
+/-- Check one statement, retaining its output context for the next statement. A binder's
+freshness, a wildcard's disposal and a destructure's struct and pattern are reported at the
+binder; the expression's obligations at the occurrence each names. -/
+def checkStmtWith (evidence : Ctx → Expr → Bool) (Δ : Decls) (Γ : Ctx) : Stmt → Except Fault Ctx
   | .let_ (.name x) t e => do
     if Fresh Γ x then
       let next ← checkStmtExprWith evidence Δ Γ t e
       .ok ((x, { ty := t, live := true, used := false, known := knownExpr Γ e,
                  kfields := knownFields Γ e }) :: next)
-    else .error (.duplicateBinding x)
+    else .error (.binder, .duplicateBinding x)
   | .let_ .wild t e => do
     let next ← checkStmtExprWith evidence Δ Γ t e
-    if t.isCopy Δ then .ok next else .error (.discardLinear t)
+    if t.isCopy Δ then .ok next else .error (.binder, .discardLinear t)
   | .letStruct s pat e => do
     let next ← checkStmtExprWith evidence Δ Γ (.struct s) e
-    let some d := findDecl Δ s | .error (.unknownStruct s)
-    checkPattern d pat
-    checkPatternBinders next pat
+    let some d := findDecl Δ s | .error (.binder, .unknownStruct s)
+    (checkPattern d pat).mapError ((.binder, ·))
+    (checkPatternBinders next pat).mapError ((.binder, ·))
     .ok (bindPat d (knownFields Γ e) pat next)
 
 abbrev checkStmt := checkStmtWith admitted
@@ -164,12 +174,14 @@ def finishChecks (Δ : Decls) (atReturn : Bool) : Ctx → Except Reason Unit
     else if entry.used then finishChecks Δ atReturn rest
     else .error (.unusedBinding x)
 
-def checkEnd (Δ : Decls) (Γ : Ctx) : Terminator → Except Reason Unit
-  | .abort _ => finishChecks Δ false Γ
+/-- The terminator: a returned operand's type and read at its slot, then the finishing checks at
+the statement. -/
+def checkEnd (Δ : Decls) (Γ : Ctx) : Terminator → Except Fault Unit
+  | .abort _ => (finishChecks Δ false Γ).mapError ((.operation, ·))
   | .ret r => do
     requireExprType Δ Γ.tys (.scalar (.int .u8)) (.atom r)
-    let next ← useAtom Δ Γ r
-    finishChecks Δ true next
+    let next ← (useAtom Δ Γ r).mapError ((.operand 0, ·))
+    (finishChecks Δ true next).mapError ((.operation, ·))
 
 /-- Successful statement checks establish the typing and safety of this emission.
 Only addition has a dischargeable condition in this fragment. -/
@@ -188,9 +200,9 @@ def checkCoreBodyWith (policy : ArithmeticPolicy) (Δ : Decls) (Γ : Ctx) (posit
     List Stmt → Terminator → Except Refusal (List Discharge)
   | [], ending => match checkEnd Δ Γ ending with
     | .ok () => .ok []
-    | .error reason => .error (.atPosition position reason)
+    | .error (locus, reason) => .error (.atPosition position locus reason)
   | s :: ss, ending => match checkStmtWith policy.permits Δ Γ s with
-    | .error reason => .error (.atPosition position reason)
+    | .error (locus, reason) => .error (.atPosition position locus reason)
     | .ok Γ₁ => match checkCoreBodyWith policy Δ Γ₁ (position + 1) ss ending with
       | .error refusal => .error refusal
       | .ok tail => .ok ((policy.discharge position Γ s).toList ++ tail)
@@ -224,9 +236,9 @@ def AdmitsPrefix (evidence : Ctx → Expr → Bool) (Δ : Decls) : Ctx → List 
 
 /-- The statement at a position, or the terminator past the last statement, is refused. -/
 def RefusedAt (evidence : Ctx → Expr → Bool) (Δ : Decls) (Γ : Ctx) (ending : Terminator) :
-    Option Stmt → Reason → Prop
-  | some s, reason => checkStmtWith evidence Δ Γ s = .error reason
-  | none, reason => checkEnd Δ Γ ending = .error reason
+    Option Stmt → Fault → Prop
+  | some s, fault => checkStmtWith evidence Δ Γ s = .error fault
+  | none, fault => checkEnd Δ Γ ending = .error fault
 
 /-- The refusal Core admission owes a program: the first refused declaration (`checkDecls`, by
 index); otherwise the earliest refused Core position `k`, where every statement before `k` is
@@ -237,10 +249,10 @@ terminator, typing, the result read, then the finishing checks
 (`checkProgramWith_error_iff`, `ConcreteSpec/Proofs/Checker.lean`). -/
 def CoreFirstRefusal (policy : ArithmeticPolicy) (p : Program) (r : Refusal) : Prop :=
   checkDecls p.decls = .error r ∨
-    (checkDecls p.decls = .ok () ∧ ∃ k Γ reason, k ≤ p.body.length ∧
+    (checkDecls p.decls = .ok () ∧ ∃ k Γ locus reason, k ≤ p.body.length ∧
       AdmitsPrefix policy.permits p.decls [] (p.body.take k) Γ ∧
-      RefusedAt policy.permits p.decls Γ p.ending p.body[k]? reason ∧
-      r = .atPosition k reason)
+      RefusedAt policy.permits p.decls Γ p.ending p.body[k]? (locus, reason) ∧
+      r = .atPosition k locus reason)
 
 /-- Boolean view of admission for existing spec examples. -/
 def bodyOkB (Δ : Decls) (Γ : Ctx) (ss : List Stmt) (r : Terminator) : Bool :=
@@ -283,6 +295,9 @@ end ConcreteSpec
 #guard_msgs (drop info) in #print axioms ConcreteSpec.readAtoms.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.rejectFound.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.requireExprType.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Expr.resultLocus.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Expr.resultLocus.eq_2
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Expr.resultLocus._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.stmtDischarge._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.stmtDischarge._sparseCasesOn_2.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.useAtom.eq_1

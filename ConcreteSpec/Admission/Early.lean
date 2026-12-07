@@ -219,20 +219,19 @@ theorem checkInput_and_checkStatic_first_bad_literal
   · right
     obtain ⟨b, hb⟩ : ∃ b, p.bindings[j]? = some b := ⟨_, List.getElem?_eq_getElem hj⟩
     let causeOverflow : RefusalCause :=
-      .core .slice0 (surfaceFileSpan b.operationSpan) [] (.atPosition j .additionOverflowUnproven)
-    have hrenOv : (AdmissionView.zero p).render (.atPosition j .additionOverflowUnproven) =
+      .core .slice0 (surfaceFileSpan b.operationSpan) [] (.atPosition j .operation .additionOverflowUnproven)
+    have hrenOv : (AdmissionView.zero p).render (.atPosition j .operation .additionOverflowUnproven) =
         some causeOverflow := by
-      have hsel : (AdmissionView.zero p).located.primaryOccurrence (.atPosition j .additionOverflowUnproven) =
-          .operation j :=
-        (AdmissionView.zero p).located.primaryOccurrence_of_not_duplicate (fun _ => nofun)
+      have hsel : primaryOccurrence (.atPosition j .operation .additionOverflowUnproven) =
+          .operation j := rfl
       have hlen : (AdmissionView.zero p).located.bindings.length = p.bindings.length := List.length_map _
       have hget : (AdmissionView.zero p).located.bindings[j]?.map (·.operationSpan) = some b.operationSpan := by
         change ((p.bindings.map fun b => (⟨.slice0 b.statement, b.operationSpan, b.declarationSpan,
-          b.readSpans.map Prod.snd, b.name⟩ : LocatedStraightBinding))[j]?).map (·.operationSpan) = _
+          b.readSpans.map Prod.snd, b.name, none⟩ : LocatedStraightBinding))[j]?).map (·.operationSpan) = _
         rw [List.getElem?_map, hb]; rfl
       have hlocate : (AdmissionView.zero p).located.locate (.operation j) = some b.operationSpan := by
         rw [StraightProgram.locate, ite_eq_right (by rw [hlen]; exact Nat.ne_of_lt hj), hget]
-      have hrel : relatedOccurrences (.atPosition j .additionOverflowUnproven) = [] := rfl
+      have hrel : relatedOccurrences (.atPosition j .operation .additionOverflowUnproven) = [] := rfl
       simp only [AdmissionView.render, hsel, hlocate, hrel]
       rfl
     exact ⟨j, hj, causeOverflow, checkInput_of_checkProgram_error hdec hov hrenOv, rfl, hprefix⟩

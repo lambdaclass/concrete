@@ -1187,7 +1187,7 @@ private theorem earlyProgram_coreInput_wf {project : Project} {p : EarlyProgram}
       exact hnames.1 b' hb'
     · change (List.filterMap (fun b : LocatedStraightBinding => namedOf b.name)
         (p.bindings.map fun b => (⟨.slice0 b.statement, b.operationSpan, b.declarationSpan,
-          b.readSpans.map Prod.snd, b.name⟩ : LocatedStraightBinding))).Nodup
+          b.readSpans.map Prod.snd, b.name, none⟩ : LocatedStraightBinding))).Nodup
       rw [List.filterMap_map]
       exact hnames.2
   obtain ⟨hloc, hargs⟩ := straightView_wf v
@@ -1202,7 +1202,7 @@ private theorem earlyProgram_coreInput_wf {project : Project} {p : EarlyProgram}
   · intro loc hmem
     change loc ∈ sp.diagnosticSpans at hmem
     simp only [StraightProgram.diagnosticSpans, List.mem_append, List.mem_flatMap] at hmem
-    rcases hmem with ((hdecls | hbindDecls) | hres) | ⟨sb, hsb, hloc⟩
+    rcases hmem with (((hdecls | hbindDecls) | hres) | ⟨sb, hsb, hloc⟩) | hctor
     · cases hdecls
     · obtain ⟨sb, hsb, rfl⟩ := List.mem_map.mp hbindDecls
       obtain ⟨b, hb, rfl⟩ := List.mem_map.mp hsb
@@ -1227,6 +1227,9 @@ private theorem earlyProgram_coreInput_wf {project : Project} {p : EarlyProgram}
         rcases hloc with rfl | rfl
         · exact hbSpans.2.2.1
         · exact hbSpans.2.2.2
+    · obtain ⟨sb, hsb, hsp⟩ := List.mem_filterMap.mp hctor
+      obtain ⟨b, -, rfl⟩ := List.mem_map.mp hsb
+      cases hsp
 
 /-! ## Section 4: `ProgramSpansBind` establishes `AdmissionInput.Ready slice0` -/
 
@@ -1262,11 +1265,12 @@ theorem programSpansBind_ready {project : Project} {prog : Program}
 def Surface1SpansBind (project : Project) (src : ConcreteSpec.Surface1.SourceProgram) : Prop :=
   ∀ s ∈ src.spans, SurfaceSpanBinds project s
 
-/-- A prepared binding's operation, binder and operand slots bind in `project`, with one operand slot
-per Core read. -/
+/-- A prepared binding's operation, binder, operand slots and constructor name bind in `project`,
+with one operand slot per Core read and a constructor name for a constructor. -/
 private def BindingLocated (project : Project) (b : LocatedStraightBinding) : Prop :=
   SurfaceSpanBinds project b.operationSpan ∧ SurfaceSpanBinds project b.declarationSpan ∧
-    (∀ sp ∈ b.operandSpans, SurfaceSpanBinds project sp) ∧ b.SlotsWF
+    (∀ sp ∈ b.operandSpans, SurfaceSpanBinds project sp) ∧
+    (∀ sp, b.constructorSpan = some sp → SurfaceSpanBinds project sp) ∧ b.SlotsWF
 
 private def State1Inv (project : Project) (scope : Scope) (s : State1) : Prop :=
   (∀ b ∈ s.bindings, BindingLocated project b) ∧
@@ -1284,12 +1288,15 @@ private theorem State1Inv.emit_unnamed {project : Project} {scope : Scope} {s : 
     {operands : List ConcreteSpec.Surface0.Span}
     (hop : SurfaceSpanBinds project op) (hdecl : SurfaceSpanBinds project decl)
     (hoperands : ∀ sp ∈ operands, SurfaceSpanBinds project sp)
-    (hslots : operands.length = statement.reads.length) :
-    State1Inv project scope (s.emit statement op decl operands (.unnamed none)) := by
+    {constructor : Option ConcreteSpec.Surface0.Span}
+    (hctor : ∀ sp, constructor = some sp → SurfaceSpanBinds project sp)
+    (hslots : operands.length = statement.reads.length)
+    (hcons : statement.constructs = true → constructor.isSome) :
+    State1Inv project scope (s.emit statement op decl operands (.unnamed none) constructor) := by
   obtain ⟨hspans, hnames, hnodup⟩ := h
   refine ⟨fun b hb => ?_, fun b hb => ?_, ?_⟩
   · rcases List.mem_cons.mp hb with rfl | hb
-    · exact ⟨hop, hdecl, hoperands, hslots⟩
+    · exact ⟨hop, hdecl, hoperands, hctor, hslots, hcons⟩
     · exact hspans b hb
   · rcases List.mem_cons.mp hb with rfl | hb
     · trivial
@@ -1314,12 +1321,16 @@ private theorem State1Inv.emit_named {project : Project} {scope : Scope} {s : St
     {op decl : ConcreteSpec.Surface0.Span} {operands : List ConcreteSpec.Surface0.Span}
     (hop : SurfaceSpanBinds project op) (hdecl : SurfaceSpanBinds project decl)
     (hoperands : ∀ sp ∈ operands, SurfaceSpanBinds project sp)
-    (hslots : operands.length = statement.reads.length) :
-    State1Inv project ((written, x) :: scope) (s.emit statement op decl operands (.named ⟨written⟩)) := by
+    {constructor : Option ConcreteSpec.Surface0.Span}
+    (hctor : ∀ sp, constructor = some sp → SurfaceSpanBinds project sp)
+    (hslots : operands.length = statement.reads.length)
+    (hcons : statement.constructs = true → constructor.isSome) :
+    State1Inv project ((written, x) :: scope)
+      (s.emit statement op decl operands (.named ⟨written⟩) constructor) := by
   obtain ⟨hspans, hnames, hnodup⟩ := (h.widen (written, x))
   refine ⟨fun b hb => ?_, fun b hb => ?_, ?_⟩
   · rcases List.mem_cons.mp hb with rfl | hb
-    · exact ⟨hop, hdecl, hoperands, hslots⟩
+    · exact ⟨hop, hdecl, hoperands, hctor, hslots, hcons⟩
     · exact hspans b hb
   · rcases List.mem_cons.mp hb with rfl | hb
     · exact List.mem_cons_self
@@ -1364,14 +1375,27 @@ private theorem coreRefusal1_binds {project : Project} {context : CoreContext}
     RefusalSpansBind project (.core context (surfaceFileSpan span) [] reason) :=
   ⟨hspan, fun _ hm => nomatch hm⟩
 
-/-- A lowered operand whose operation and operand slots bind in `project`. -/
+/-- A lowered operand whose operation, operand slots and constructor name bind in `project`. -/
 private def Rhs1Located (project : Project) (rhs : Rhs1) : Prop :=
-  SurfaceSpanBinds project rhs.span ∧ ∀ sp ∈ rhs.operands, SurfaceSpanBinds project sp
+  SurfaceSpanBinds project rhs.span ∧ (∀ sp ∈ rhs.operands, SurfaceSpanBinds project sp) ∧
+    ∀ sp, rhs.constructorSpan = some sp → SurfaceSpanBinds project sp
+
+/-- A binding of a lowered constructor keeps the constructor's name. -/
+private theorem rhs1_constructs_bind (rhs : Rhs1) (binder : ConcreteSpec.Binder) (ty : StraightType) :
+    (StraightBinding.bind binder ty rhs.expr).constructs = true → rhs.constructorSpan.isSome := by
+  rcases rhs with (⟨_⟩ | ⟨_, _, _⟩) | _ | _ <;> simp [StraightBinding.constructs, StraightBinding.rhs,
+    Rhs1.expr, Rhs1.constructorSpan]
+
+private theorem rhs1_constructs_destructure (rhs : Rhs1) (name : ConcreteSpec.Name) :
+    (StraightBinding.destructure name rhs.expr).constructs = true → rhs.constructorSpan.isSome := by
+  rcases rhs with (⟨_⟩ | ⟨_, _, _⟩) | _ | _ <;> simp [StraightBinding.constructs, StraightBinding.rhs,
+    Rhs1.expr, Rhs1.constructorSpan]
 
 private theorem Rhs1.bindTemp_inv {project : Project} {scope : Scope} {s : State1} {rhs : Rhs1}
     (h : State1Inv project scope s) (hr : Rhs1Located project rhs) :
     State1Inv project scope (rhs.bindTemp s).2 ∧ SurfaceSpanBinds project (rhs.bindTemp s).1.span :=
-  ⟨h.fresh.emit_unnamed _ hr.1 hr.1 hr.2 (rhs.operands_bind _ _), hr.1⟩
+  ⟨h.fresh.emit_unnamed _ hr.1 hr.1 hr.2.1 hr.2.2 (rhs.operands_bind _ _) (rhs1_constructs_bind _ _ _),
+    hr.1⟩
 
 private theorem Rhs1.asAtom_inv {project : Project} {scope : Scope} {s : State1} {rhs : Rhs1}
     (h : State1Inv project scope s) (hr : Rhs1Located project rhs) :
@@ -1391,25 +1415,28 @@ private theorem expr1_inv {project : Project} {scope : Scope} (e : ConcreteSpec.
     intro s hs he
     have hspan := he span (by simp [ConcreteSpec.Surface1.Expr.spans])
     cases suffix with
-    | none => exact ⟨hs, hspan, by simpa [Rhs1.operands] using hspan⟩
+    | none => exact ⟨hs, hspan, by simpa [Rhs1.operands] using hspan, by simp [Rhs1.constructorSpan]⟩
     | some _ => exact surfaceRefusal1_binds hspan rfl
   | «local» name span =>
     intro s hs he
     have hspan := he span (by simp [ConcreteSpec.Surface1.Expr.spans])
     unfold expr1
     cases scope.lookup name with
-    | some x => exact ⟨hs, hspan, by simpa [Rhs1.operands] using hspan⟩
+    | some x => exact ⟨hs, hspan, by simpa [Rhs1.operands] using hspan, by simp [Rhs1.constructorSpan]⟩
     | none => exact surfaceRefusal1_binds hspan rfl
   | move name keyword nameSpan =>
     intro s hs he
     have hspan := he nameSpan (by simp [ConcreteSpec.Surface1.Expr.spans])
     unfold expr1
     cases scope.lookup name with
-    | some x => exact ⟨hs, hspan, by simpa [Rhs1.operands] using hspan⟩
+    | some x => exact ⟨hs, hspan, by simpa [Rhs1.operands] using hspan, by simp [Rhs1.constructorSpan]⟩
     | none => exact surfaceRefusal1_binds hspan rfl
   | construct name nameSpan extent =>
     intro s hs he
-    exact ⟨hs, he extent (by simp [ConcreteSpec.Surface1.Expr.spans]), by simp [Rhs1.operands]⟩
+    refine ⟨hs, he extent (by simp [ConcreteSpec.Surface1.Expr.spans]), by simp [Rhs1.operands], ?_⟩
+    intro sp hsp
+    simp only [Rhs1.constructorSpan, Option.some.injEq] at hsp
+    exact hsp ▸ he nameSpan (by simp [ConcreteSpec.Surface1.Expr.spans])
   | add left right site ihl ihr =>
     intro s hs he
     have hl : ∀ sp ∈ left.spans, SurfaceSpanBinds project sp :=
@@ -1441,7 +1468,7 @@ private theorem expr1_inv {project : Project} {scope : Scope} (e : ConcreteSpec.
         rw [hR] at ihr
         dsimp only
         have hB := Rhs1.asAtom_inv ihr.1 ihr.2
-        refine ⟨hB.1, hsite, fun sp hsp => ?_⟩
+        refine ⟨hB.1, hsite, fun sp hsp => ?_, by simp [Rhs1.constructorSpan]⟩
         simp only [Rhs1.operands, List.mem_cons, List.not_mem_nil, or_false] at hsp
         rcases hsp with rfl | rfl
         · exact hA.2
@@ -1514,7 +1541,8 @@ private theorem body1_inv {project : Project} {decls : List String}
               obtain ⟨hs₁, hspan⟩ := he
               cases bound with
               | none =>
-                exact ih scope _ (hs₁.emit_unnamed _ hspan.1 hname hspan.2 (lowered.operands_bind _ _)) hrest
+                exact ih scope _ (hs₁.emit_unnamed _ hspan.1 hname hspan.2.1 hspan.2.2
+                  (lowered.operands_bind _ _) (rhs1_constructs_bind _ _ _)) hrest
               | some written =>
                 have hfresh : written ∉ scope.map Prod.fst := by
                   unfold binder at hB
@@ -1528,8 +1556,8 @@ private theorem body1_inv {project : Project} {decls : List String}
                         rename_i hf _
                         intro hmem
                         exact (Classical.not_not.mp hf) (List.mem_append_right _ hmem)
-                exact ih _ _ (hs₁.fresh.emit_named _ written _ hfresh hspan.1 hname hspan.2
-                  (lowered.operands_bind _ _)) hrest
+                exact ih _ _ (hs₁.fresh.emit_named _ written _ hfresh hspan.1 hname hspan.2.1 hspan.2.2
+                  (lowered.operands_bind _ _) (rhs1_constructs_bind _ _ _)) hrest
       | destructure close =>
         simp only [body1, Bind.bind, Except.bind]
         by_cases hd : name ∈ decls
@@ -1540,8 +1568,8 @@ private theorem body1_inv {project : Project} {decls : List String}
           | ok pair =>
             obtain ⟨lowered, s₁⟩ := pair
             rw [hE] at he
-            exact ih scope _ (he.1.emit_unnamed _ he.2.1 hname he.2.2
-              (lowered.operands_destructure _)) hrest
+            exact ih scope _ (he.1.emit_unnamed _ he.2.1 hname he.2.2.1 he.2.2.2
+              (lowered.operands_destructure _) (rhs1_constructs_destructure _ _)) hrest
         · simp only [hd, ↓reduceIte, throw, throwThe, MonadExceptOf.throw]
           exact coreRefusal1_binds hname
     | ret value operand span =>
@@ -1654,12 +1682,12 @@ theorem surface1SpansBind_ready {project : Project} {src : ConcreteSpec.Surface1
     rw [hprep] at hinv
     obtain ⟨hbind, hend, hnames, hdecls, hresult⟩ := hinv
     obtain ⟨hloc, hargs⟩ := straightView_wf (.one p) (fun b hb => (hbind b hb).1) hend hnames
-    refine ⟨hloc, hargs, fun b hb => (hbind b hb).2.2.2, ?_⟩
+    refine ⟨hloc, hargs, fun b hb => (hbind b hb).2.2.2.2, ?_⟩
     intro loc hmem
     change loc ∈ p.diagnosticSpans at hmem
     simp only [StraightProgram.diagnosticSpans, hdecls, List.map_map, List.mem_append,
       List.mem_flatMap] at hmem
-    rcases hmem with ((hdeclMem | hbindMem) | hres) | ⟨b, hbMem, hop⟩
+    rcases hmem with (((hdeclMem | hbindMem) | hres) | ⟨b, hbMem, hop⟩) | hctor
     · obtain ⟨d, hdMem, rfl⟩ := List.mem_map.mp hdeclMem
       exact hspans _ (by
         simp only [ConcreteSpec.Surface1.SourceProgram.spans, List.mem_append, List.mem_flatMap]
@@ -1668,6 +1696,8 @@ theorem surface1SpansBind_ready {project : Project} {src : ConcreteSpec.Surface1
       exact (hbind b hbMem).2.1
     · exact hresult loc hres
     · exact (hbind b hbMem).2.2.1 loc hop
+    · obtain ⟨b, hbMem, hsp⟩ := List.mem_filterMap.mp hctor
+      exact (hbind b hbMem).2.2.2.1 loc hsp
 
 /-! ## Section 5: Choice-free standalone parser and elaborator stage validation -/
 

@@ -102,7 +102,7 @@ Core position 1, after the one prepared binding, on both purposes.
 theorem unknown_destructure_after_bind :
     let bytes := "fn main() -> u8 { let _: u8 = 0; let T {} = T {}; return 0; }".toUTF8
     let expected : RefusalCause :=
-      .core .returning (file_ 37 38) [] (.atPosition 1 (.unknownStruct ⟨"T"⟩))
+      .core .returning (file_ 37 38) [] (.atPosition 1 .binder (.unknownStruct ⟨"T"⟩))
     refusalOf (prepareFront .admission bytes) = some expected ∧
     refusalOf (prepareFront .eligibility bytes) = some expected ∧
     expected.rule = ⟨``ConcreteSpec.Surface1.StructDeclared, 1⟩ := by
@@ -113,7 +113,7 @@ reports. -/
 theorem unknown_destructure_swapped_span_refused :
     refusalOf (prepareFront .admission
         "fn main() -> u8 { let _: u8 = 0; let T {} = T {}; return 0; }".toUTF8) ≠
-      some (.core .returning (file_ 44 45) [] (.atPosition 1 (.unknownStruct ⟨"T"⟩))) := by
+      some (.core .returning (file_ 44 45) [] (.atPosition 1 .binder (.unknownStruct ⟨"T"⟩))) := by
   rw [prepareFront_eq_sparse]
   decide +kernel
 
@@ -121,7 +121,7 @@ theorem unknown_destructure_swapped_span_refused :
 `fn main() -> u8 { let T {} = T {}; abort(); }` -/
 theorem abort_context :
     refusalOf (prepareFront .admission "fn main() -> u8 { let T {} = T {}; abort(); }".toUTF8) =
-      some (.core .aborting (file_ 22 23) [] (.atPosition 0 (.unknownStruct ⟨"T"⟩))) := by
+      some (.core .aborting (file_ 22 23) [] (.atPosition 0 .binder (.unknownStruct ⟨"T"⟩))) := by
   rw [prepareFront_eq_sparse]
   decide +kernel
 
@@ -139,7 +139,7 @@ theorem binder_before_annotation :
 `fn main() -> u8 { let x: S = y; return 0; }` -/
 theorem annotation_before_rhs :
     refusalOf (prepareFront .admission "fn main() -> u8 { let x: S = y; return 0; }".toUTF8) =
-      some (.core .returning (file_ 25 26) [] (.atPosition 0 (.unknownStruct ⟨"S"⟩))) := by
+      some (.core .returning (file_ 25 26) [] (.atPosition 0 .annotation (.unknownStruct ⟨"S"⟩))) := by
   rw [prepareFront_eq_sparse]
   decide +kernel
 
@@ -213,7 +213,7 @@ theorem atomic_left_prepared :
     (match prepareFront .admission bytes with
       | some (.ok p) => some p.trapSites
       | _ => none) = some [(1, at_ 36 37), (2, at_ 29 30)] ∧
-    checkProgram prog = .error (.atPosition 0 (.literalOutOfRange .u8 256)) := by
+    checkProgram prog = .error (.atPosition 0 (.operand 0) (.literalOutOfRange .u8 256)) := by
   refine ⟨?_, ?_, by decide⟩ <;> (rw [prepareFront_eq_sparse]; decide +kernel)
 
 /-- The registered Slice 1 front end through Core admission (`ConcreteSpec.Admission.checkInput`):
@@ -246,7 +246,7 @@ operator. `fn main() -> u8 { let x: u8 = 1 + 256; return x; }` -/
 theorem rejected_operand_at_its_slot :
     admitWith (sliceParser sliceOne).run "fn main() -> u8 { let x: u8 = 1 + 256; return x; }".toUTF8 =
       some (.core .returning (file_ 34 37) []
-        (.atPosition 0 (.additionOperandType (.int .u8 256) (.atomFailure (.outOfRange .u8 256))))) := by
+        (.atPosition 0 (.operand 1) (.additionOperandType (.int .u8 256) (.atomFailure (.outOfRange .u8 256))))) := by
   rw [admit_eq_sparse]
   decide +kernel
 
@@ -255,14 +255,14 @@ and the selected slot is the left operand. -/
 theorem repeated_operand_selects_first_read :
     admitWith (sliceParser sliceOne).run "fn main() -> u8 { let x: u8 = 300 + 300; return x; }".toUTF8 =
       some (.core .returning (file_ 30 33) []
-        (.atPosition 0 (.additionOperandType (.int .u8 300) (.atomFailure (.outOfRange .u8 300))))) := by
+        (.atPosition 0 (.operand 0) (.additionOperandType (.int .u8 300) (.atomFailure (.outOfRange .u8 300))))) := by
   rw [admit_eq_sparse]
   decide +kernel
 
 /-- Negative control: the same refusal at the right operand, or at the operator, is not what
 admission reports; only the span differs from the positive control. -/
 theorem repeated_operand_swapped_span_refused :
-    let reason := Admission.Refusal.atPosition 0
+    let reason := Admission.Refusal.atPosition 0 (.operand 0)
       (.additionOperandType (.int .u8 300) (.atomFailure (.outOfRange .u8 300)))
     let reported := admitWith (sliceParser sliceOne).run
       "fn main() -> u8 { let x: u8 = 300 + 300; return x; }".toUTF8
@@ -272,6 +272,50 @@ theorem repeated_operand_swapped_span_refused :
   rw [show reported = admitWith Parse.KernelEval.runEarlySparse
     "fn main() -> u8 { let x: u8 = 300 + 300; return x; }".toUTF8 from admit_eq_sparse _]
   constructor <;> decide +kernel
+
+/-- Selected, not searched, for a nonliteral refusal over a repeated atom: in `t + t` with `t : S`
+the left read's type is refused, at the left operand's written span. The obligation names the slot;
+the renderer projects it. `struct S {} fn main() -> u8 { let t: S = S {}; let y: u8 = t + t; return y; }` -/
+theorem repeated_nonliteral_operand_at_its_slot :
+    let reason := Admission.Refusal.atPosition 1 (.operand 0)
+      (.additionOperandType (.copy ⟨0⟩) (.wrongType (.struct ⟨"S"⟩)))
+    let reported := admitWith (sliceParser sliceOne).run
+      "struct S {} fn main() -> u8 { let t: S = S {}; let y: u8 = t + t; return y; }".toUTF8
+    reported = some (.core .returning (file_ 59 60) [] reason) ∧
+      reported ≠ some (.core .returning (file_ 63 64) [] reason) ∧
+      reported ≠ some (.core .returning (file_ 61 62) [] reason) := by
+  intro reason reported
+  rw [show reported = admitWith Parse.KernelEval.runEarlySparse
+    "struct S {} fn main() -> u8 { let t: S = S {}; let y: u8 = t + t; return y; }".toUTF8
+    from admit_eq_sparse _]
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- A returned operand's type is refused at the written operand, not at the `return` statement.
+`struct S {} fn main() -> u8 { let t: S = S {}; return t; }` -/
+theorem return_operand_at_its_span :
+    let reason := Admission.Refusal.atPosition 1 (.operand 0)
+      (.expressionType (.scalar (.int .u8)) (.struct ⟨"S"⟩))
+    let reported := admitWith (sliceParser sliceOne).run
+      "struct S {} fn main() -> u8 { let t: S = S {}; return t; }".toUTF8
+    reported = some (.core .returning (file_ 54 55) [] reason) ∧
+      reported ≠ some (.core .returning (file_ 47 56) [] reason) := by
+  intro reason reported
+  rw [show reported = admitWith Parse.KernelEval.runEarlySparse
+    "struct S {} fn main() -> u8 { let t: S = S {}; return t; }".toUTF8 from admit_eq_sparse _]
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- An undeclared constructor is refused at its written struct name, not at the constructor's
+extent. `fn main() -> u8 { let x: u8 = T {}; return x; }` -/
+theorem unknown_constructor_at_its_name :
+    let reason := Admission.Refusal.atPosition 0 .constructorName (.unknownStruct ⟨"T"⟩)
+    let reported := admitWith (sliceParser sliceOne).run
+      "fn main() -> u8 { let x: u8 = T {}; return x; }".toUTF8
+    reported = some (.core .returning (file_ 30 31) [] reason) ∧
+      reported ≠ some (.core .returning (file_ 30 34) [] reason) := by
+  intro reason reported
+  rw [show reported = admitWith Parse.KernelEval.runEarlySparse
+    "fn main() -> u8 { let x: u8 = T {}; return x; }".toUTF8 from admit_eq_sparse _]
+  refine ⟨?_, ?_⟩ <;> decide +kernel
 
 /-- The `consume` fixture prepares to the Core program its statements denote, and Core admits it.
 `struct S {}` then `fn main() -> u8 { let t: S = S {}; let S {} = move t; return 2; }` -/
@@ -292,7 +336,7 @@ theorem use_after_move_left_to_core :
     (summaryOf (prepareFront .admission
         "struct S {}\nfn main() -> u8 { let t: S = S {}; let S {} = move t; let S {} = move t; return 0; }".toUTF8)).map
         (fun s => checkProgram ⟨s.1.1, s.1.2.1, s.1.2.2⟩) =
-      some (.error (.atPosition 2 (.movedBinding ⟨0⟩))) := by
+      some (.error (.atPosition 2 (.operand 0) (.movedBinding ⟨0⟩))) := by
   rw [prepareFront_eq_sparse]
   decide +kernel
 
@@ -357,7 +401,7 @@ theorem preparation_before_core :
 does receive, is not what admission reports for `256 + y`; the two programs differ only in the
 right operand. -/
 theorem preparation_before_core_core_refusal_suppressed :
-    let reason := Admission.Refusal.atPosition 0
+    let reason := Admission.Refusal.atPosition 0 (.operand 0)
       (.additionOperandType (.int .u8 256) (.atomFailure (.outOfRange .u8 256)))
     owedWith (sliceParser sliceOne).run "fn main() -> u8 { let x: u8 = 256 + 1; return x; }".toUTF8 =
         some (.core .returning (file_ 30 33) [] reason) ∧

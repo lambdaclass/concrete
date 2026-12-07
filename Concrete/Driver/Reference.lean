@@ -31,7 +31,7 @@ def Component.ofChecked (program : Program) : Option Component :=
 Only reasons with a complete primary and related-location record can be rendered. -/
 def slice1OperationRefusal (out : Surface1.Elaborated) : Option StageInterface.RefusalCause := do
   let .error refusal := checkProgram out.core | none
-  let .atPosition position reason := refusal | none
+  let .atPosition position _ reason := refusal | none
   match reason with
   | .additionOverflowUnproven | .movedBinding _ =>
     let span ← out.origins[position]?

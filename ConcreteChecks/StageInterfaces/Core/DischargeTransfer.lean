@@ -219,7 +219,8 @@ private theorem straightLine_wf_of_checks (v : AdmissionView) (fuel : Nat)
     (hsafe : traceSafe v.execution fuel v.execution.initial = true)
     (horigs : v.execution.origins.all (fun p => p.1 == p.2.operation && p.2.lexical == surfaceFileSpan s0Span) = true)
     (hargs : v.execution.operations.all (fun p => match p.2 with | .expression _ | .abort => true | _ => false) = true)
-    (hslots : v.located.bindings.all (fun b => b.operandSpans.length == b.statement.reads.length) = true)
+    (hslots : v.located.bindings.all (fun b => b.operandSpans.length == b.statement.reads.length &&
+      (!b.statement.constructs || b.constructorSpan.isSome)) = true)
     (hdiag : v.located.diagnosticSpans.all knownFixtureSpan = true) :
     CoreInput.WF (language := sliceLanguage v.slice) ⟨elaborationSource.project, v.slice, .straightLine v rfl⟩ := by
   refine ⟨⟨hnodupOrig, hnodupOps, hnodupKeys, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
@@ -240,7 +241,9 @@ private theorem straightLine_wf_of_checks (v : AdmissionView) (fuel : Nat)
     | expression _ | abort => trivial
     | call _ _ | primitive _ _ => cases hb
   · intro b hb
-    exact beq_iff_eq.mp (List.all_eq_true.mp hslots b hb)
+    have hb := List.all_eq_true.mp hslots b hb
+    simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hb
+    exact ⟨hb.1, fun hc => hb.2.resolve_left (by simp [hc])⟩
   · intro loc hmem
     exact knownFixtureSpan_binds (List.all_eq_true.mp hdiag loc hmem)
 
@@ -318,11 +321,12 @@ example :
 
 private def tokName : ConcreteSpec.Name := ⟨"Token"⟩
 private def s1Intro : LocatedStraightBinding :=
-  ⟨.bind (.name ⟨0⟩) (.nominal tokName) (.construct tokName), s0Span, s0DeclSpan, [], .named ⟨"t"⟩⟩
+  ⟨.bind (.name ⟨0⟩) (.nominal tokName) (.construct tokName), s0Span, s0DeclSpan, [], .named ⟨"t"⟩,
+    some s0Span⟩
 private def s1Take : LocatedStraightBinding :=
-  ⟨.destructure tokName (.move ⟨0⟩), s0Span, s0Span, [s0Span], .unnamed none⟩
+  ⟨.destructure tokName (.move ⟨0⟩), s0Span, s0Span, [s0Span], .unnamed none, none⟩
 private def s1AddBoundary : LocatedStraightBinding :=
-  ⟨.bind (.name ⟨1⟩) .u8 (.scalar (.add (.lit 200) (.lit 55))), s0Span, s0DeclSpan, [s0Span, s0Span], .named ⟨"x"⟩⟩
+  ⟨.bind (.name ⟨1⟩) .u8 (.scalar (.add (.lit 200) (.lit 55))), s0Span, s0DeclSpan, [s0Span, s0Span], .named ⟨"x"⟩, none⟩
 
 private def s1ReturnView : AdmissionView :=
   .one ⟨[(tokName, s0DeclSpan)], [s1Intro, s1Take, s1AddBoundary], .ret (.var ⟨1⟩) s0Span, s0Span⟩
@@ -330,9 +334,9 @@ private def s1ReturnCore : CoreInput (sliceLanguage sliceOne) :=
   ⟨elaborationSource.project, sliceOne, .straightLine s1ReturnView rfl⟩
 
 private def s1AbortAdd : LocatedStraightBinding :=
-  ⟨.bind (.name ⟨0⟩) .u8 (.scalar (.add (.lit 20) (.lit 22))), s0Span, s0DeclSpan, [s0Span, s0Span], .named ⟨"x"⟩⟩
+  ⟨.bind (.name ⟨0⟩) .u8 (.scalar (.add (.lit 20) (.lit 22))), s0Span, s0DeclSpan, [s0Span, s0Span], .named ⟨"x"⟩, none⟩
 private def s1UseX : LocatedStraightBinding :=
-  ⟨.bind .wild .u8 (.scalar (.atom (.var ⟨0⟩))), s0Span, s0Span, [s0Span], .unnamed none⟩
+  ⟨.bind .wild .u8 (.scalar (.atom (.var ⟨0⟩))), s0Span, s0Span, [s0Span], .unnamed none, none⟩
 private def s1AbortView : AdmissionView :=
   .one ⟨[], [s1AbortAdd, s1UseX], .abort, s0Span⟩
 private def s1AbortCore : CoreInput (sliceLanguage sliceOne) :=
@@ -535,27 +539,27 @@ private theorem refused_of_admit {language : CoreLanguage} {input : CoreInput la
 set_option maxRecDepth 4096 in
 example :
     (let d := RefusalCause.core .slice0 (surfaceFileSpan resultSpan) []
-        (.atPosition 0 (.literalOutOfRange .u8 256));
+        (.atPosition 0 (.operand 0) (.literalOutOfRange .u8 256));
       ConcreteSpec.Admission.checkInput (elaboratedReturn 256) = .error (.refused d) ∧
       (elaboratedReturn 256).CheckerRefuses d) ∧
     (let d := RefusalCause.core .slice0 (surfaceFileSpan s0LeftSpan) []
-        (.atPosition 0 (.additionOperandType (.int .u8 256) (.atomFailure (.outOfRange .u8 256))));
+        (.atPosition 0 (.operand 0) (.additionOperandType (.int .u8 256) (.atomFailure (.outOfRange .u8 256))));
       ConcreteSpec.Admission.checkInput badLhsCore = .error (.refused d) ∧
       badLhsCore.CheckerRefuses d) ∧
     (let d := RefusalCause.core .slice0 (surfaceFileSpan s0RightSpan) []
-        (.atPosition 0 (.additionOperandType (.int .u8 256) (.atomFailure (.outOfRange .u8 256))));
+        (.atPosition 0 (.operand 1) (.additionOperandType (.int .u8 256) (.atomFailure (.outOfRange .u8 256))));
       ConcreteSpec.Admission.checkInput badRhsCore = .error (.refused d) ∧
       badRhsCore.CheckerRefuses d) ∧
     (let d := RefusalCause.core .slice0 (surfaceFileSpan s0DeclSpan) []
-        (.atPosition 1 (.duplicateBinding ⟨0⟩));
+        (.atPosition 1 .binder (.duplicateBinding ⟨0⟩));
       ConcreteSpec.Admission.checkInput dupBinderCore = .error (.refused d) ∧
       dupBinderCore.CheckerRefuses d) ∧
     (let d := RefusalCause.core .slice0 (surfaceFileSpan s0Span) [(⟨"binding"⟩, surfaceFileSpan s0DeclSpan)]
-        (.atPosition 1 (.unusedBinding ⟨0⟩));
+        (.atPosition 1 .operation (.unusedBinding ⟨0⟩));
       ConcreteSpec.Admission.checkInput unusedBindingCore = .error (.refused d) ∧
       unusedBindingCore.CheckerRefuses d) ∧
     (let d := RefusalCause.core .returning (surfaceFileSpan s0Span) [(⟨"binding"⟩, surfaceFileSpan s0DeclSpan)]
-        (.atPosition 1 (.liveLinearBinding ⟨0⟩));
+        (.atPosition 1 .operation (.liveLinearBinding ⟨0⟩));
       ConcreteSpec.Admission.checkInput liveLinearCore = .error (.refused d) ∧
       liveLinearCore.CheckerRefuses d) ∧
     (let d := RefusalCause.core .aborting (surfaceFileSpan s0DeclSpan) []
@@ -591,7 +595,7 @@ private def mutantAcceptOverflow :
 
 private def mutantMissingLocation :
     CoreInput earlyFixtureLanguage → Except AdmissionFailure (Discharges earlyFixtureLanguage) :=
-  fun _ => .error (.missingLocation (.atPosition 0 (.literalOutOfRange .u8 256)))
+  fun _ => .error (.missingLocation (.atPosition 0 (.operand 0) (.literalOutOfRange .u8 256)))
 
 private def mutantUnmappedEvidence :
     CoreInput earlyFixtureLanguage → Except AdmissionFailure (Discharges earlyFixtureLanguage) :=
