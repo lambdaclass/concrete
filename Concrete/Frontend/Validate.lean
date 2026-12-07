@@ -1678,6 +1678,28 @@ theorem sliceParser_elaborationDomain {slice : Slice} {stream : TokenStream}
         Except.ok.inj hok
       subst hinEq
       exact programSpansBind_ready hspans
+  else if h1 : slice = sliceOne then
+    subst h1
+    obtain ⟨hsrc, tree, prog, htree, hdec, hspans⟩ :=
+      earlyParser_slice1_spansBind (sliceParser sliceOne) stream.parserView ast hslice hord hrun
+    have hentry : Source.WF ast.source := hsrc ▸ parserView_entryFile_isSome hwf
+    refine ⟨hentry, hsrc ▸ hslice, ⟨stream.parserView, hwf, hord, hrun⟩, ?_, ?_⟩
+    · refine ⟨.ok (.pending ast.source.project (.one prog) rfl), ?_⟩
+      unfold SliceElaboration
+      rw [dite_eq_right h0, dite_eq_left rfl]
+      simp only [sliceGrammarStartShape, htree]
+      exact ⟨prog, hdec, rfl⟩
+    · intro input hElab
+      unfold SliceElaboration at hElab
+      rw [dite_eq_right h0, dite_eq_left rfl] at hElab
+      simp only [sliceGrammarStartShape, htree] at hElab
+      obtain ⟨program, hdec', hok⟩ := hElab
+      have hprogEq : prog = program := Option.some.inj (hdec.symm.trans hdec')
+      subst hprogEq
+      have hinEq : AdmissionInput.pending ast.source.project (.one prog) rfl = input :=
+        Except.ok.inj hok
+      subst hinEq
+      exact surface1SpansBind_ready hspans
   else
     have hparses := (sliceParser_ok_iff slice stream.parserView ast).mp hrun
     have hsrc : ast.source = stream.parserView.source := hparses.1
@@ -1685,10 +1707,10 @@ theorem sliceParser_elaborationDomain {slice : Slice} {stream : TokenStream}
     refine ⟨hentry, hsrc ▸ hslice, ⟨stream.parserView, hwf, hord, hrun⟩, ?_, ?_⟩
     · refine ⟨.error (.unsupportedSlice slice), ?_⟩
       unfold SliceElaboration
-      rw [dite_eq_right h0]
+      rw [dite_eq_right h0, dite_eq_right h1]
     · intro input hElab
       unfold SliceElaboration at hElab
-      rw [dite_eq_right h0] at hElab
+      rw [dite_eq_right h0, dite_eq_right h1] at hElab
       cases hElab
 
 /-- Universal choice-free validation of the registered parser stage across every slice. -/
@@ -1767,11 +1789,37 @@ private theorem elaborate_corresponds (slice : Slice)
         unfold Concrete.IntegratedCore.elaborate at hstep
         rw [ite_eq_left domain.2.1] at hstep
         rw [← hcast, hstep, hdec]
+    else if h1 : slice = sliceOne then
+      rw [dite_eq_right h0, dite_eq_left h1] at href
+      cases hcast : cast (sliceGrammarStartShape slice) ast.tree with
+      | inr _ =>
+        rw [hcast] at href
+        exact False.elim href
+      | inl t =>
+        rw [hcast] at href
+        obtain ⟨prog, hdec, hres⟩ := href
+        subst h1
+        have htree : ast.tree = .inl t := hcast
+        rw [← hres]
+        have hstep : Concrete.IntegratedCore.elaborate sliceOne ast =
+            match decodeSurface1 t with
+            | some program => .ok (.pending ast.source.project (.one program) rfl)
+            | none => .error (.invalidTree ast.source.entryFile) := by
+          cases ast with
+          | mk src tr =>
+            dsimp only at htree
+            subst htree
+            exact Concrete.IntegratedCore.elaborate_sliceOne_inl src t domain.2.1
+        unfold Concrete.IntegratedCore.elaborate at hstep
+        rw [ite_eq_left domain.2.1] at hstep
+        rw [← hcast, hstep, hdec]
     else
-      rw [dite_eq_right h0] at href
+      rw [dite_eq_right h0, dite_eq_right h1] at href
       rw [href]
-      conv => lhs; whnf
-      exact bool_rec_const_false (decide_eq_false h0) _
+      have h := Concrete.IntegratedCore.elaborate_unsupported ast domain.2.1 h0 h1
+      unfold Concrete.IntegratedCore.elaborate at h
+      rw [ite_eq_left domain.2.1] at h
+      exact h
   rw [hEq]
   exact href
 

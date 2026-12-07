@@ -21,6 +21,14 @@ private def fromTree (slice : Slice) (source : Source)
       | none => .error (.invalidTree source.entryFile)
     | .inr _ =>
       .error (.unexpectedExtension source.entryFile)
+  else if h : slice = sliceOne then
+    match tree with
+    | .inl tree =>
+      match decodeSurface1 tree with
+      | some program => .ok (.pending source.project (h ▸ .one program) (congrArg sliceLanguage h))
+      | none => .error (.invalidTree source.entryFile)
+    | .inr _ =>
+      .error (.unexpectedExtension source.entryFile)
   else .error (.unsupportedSlice slice)
 
 def elaborate (slice : Slice) (ast : Parsed ((sliceGrammar slice).value (sliceGrammar slice).start)) :
@@ -39,6 +47,22 @@ theorem elaborate_slice0_inl (source : Source) (tree : SyntaxTree) (hslice : sou
   rw [ite_eq_left hslice]
   rfl
 
+theorem elaborate_sliceOne_inl (source : Source) (tree : SyntaxTree) (hslice : source.slice = sliceOne) :
+    elaborate sliceOne ⟨source, .inl tree⟩ =
+      match decodeSurface1 tree with
+      | some program => .ok (.pending source.project (.one program) rfl)
+      | none => .error (.invalidTree source.entryFile) := by
+  unfold elaborate
+  rw [ite_eq_left hslice]
+  rfl
+
+theorem elaborate_unsupported {slice : Slice}
+    (ast : Parsed ((sliceGrammar slice).value (sliceGrammar slice).start))
+    (hslice : ast.source.slice = slice) (h0 : slice ≠ slice0) (h1 : slice ≠ sliceOne) :
+    elaborate slice ast = .error (.unsupportedSlice slice) := by
+  unfold elaborate fromTree
+  rw [ite_eq_left hslice, dite_eq_right h0, dite_eq_right h1]
+
 private theorem fromTree_corresponds (slice : Slice) (source : Source)
     (tree : SurfaceAST sliceASTExtra slice) {result}
     (reference : SliceElaboration slice source.project tree result) :
@@ -54,9 +78,20 @@ private theorem fromTree_corresponds (slice : Slice) (source : Source)
       obtain ⟨_, decoded, computed⟩ := reference
       simp only [decoded]
       exact computed
-  · rename_i h
-    simp only [dite_eq_right h] at reference
-    exact reference.symm
+  · rename_i h0
+    simp only [dite_eq_right h0] at reference
+    split
+    · rename_i h1
+      simp only [dite_eq_left h1] at reference
+      cases tree with
+      | inr _ => exact False.elim reference
+      | inl _ =>
+        obtain ⟨_, decoded, computed⟩ := reference
+        simp only [decoded]
+        exact computed
+    · rename_i h1
+      simp only [dite_eq_right h1] at reference
+      exact reference.symm
 
 theorem validated {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (implementation : passes.elaborate = elaborate slice) :

@@ -379,6 +379,11 @@ def SliceElaboration (slice : Slice) (project : Project)
     | .inl tree => ∃ program, Concrete.Elab.surfaceProgram tree = some program ∧
         .ok (.pending project (.zero program) (congrArg sliceLanguage h)) = result
     | .inr _ => False
+  else if h : slice = sliceOne then
+    match ast with
+    | .inl tree => ∃ program, ConcreteSpec.StageGrammar.decodeSurface1 tree = some program ∧
+        .ok (.pending project (h ▸ .one program) (congrArg sliceLanguage h)) = result
+    | .inr _ => False
   else result = .error (.unsupportedSlice slice)
 
 /-- Origin maps enumerate emitted copies as well as discharged and residual operations. -/

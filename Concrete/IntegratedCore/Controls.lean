@@ -151,9 +151,16 @@ example :
 
 private def slice1 : Slice := ⟨⟨1, by decide⟩⟩
 
+-- Slice 1 elaborates through the located decoder; a tree it does not decode is refused.
 example :
     elaborate slice1 ⟨{source with slice := slice1}, .inl (.node .body [])⟩ =
-      .error (.unsupportedSlice slice1) := rfl
+      .error (.invalidTree source.entryFile) := rfl
+
+private def sliceTwo : Slice := ⟨⟨2, by decide⟩⟩
+
+example :
+    elaborate sliceTwo ⟨{source with slice := sliceTwo}, .inl (.node .body [])⟩ =
+      .error (.unsupportedSlice sliceTwo) := rfl
 
 example :
     elaborate slice0 ⟨{source with slice := slice1}, .inl (.node .body [])⟩ =

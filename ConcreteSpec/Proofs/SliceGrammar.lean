@@ -3313,6 +3313,44 @@ theorem earlyParser_slice1_decodes (parser : ParserEngine earlySharedGrammar)
   rw [hsrc]
   exact surface1_derives_spansIn hsurf hall hordMapped
 
+/-- Located Slice 1 decoding from the parser stage's own premise (source-ordered tokens): every
+retained location of the decoded program binds in the project. Ordered tokens share one file, so
+the entry-file premise of `earlyParser_slice1_decodes` is not needed for binding. -/
+theorem earlyParser_slice1_spansBind (parser : ParserEngine earlySharedGrammar)
+    (input : ParserView) (ast : Parsed (earlySharedGrammar.value earlySharedGrammar.start))
+    (hslice : input.source.slice = sliceOne)
+    (hord : TokensOrdered input.tokens.toList)
+    (hrun : (parser.run input).2 = some (.ok ast)) :
+    ast.source = input.source ∧ ∃ tree prog, ast.tree = .inl tree ∧
+      decodeSurface1 tree = some prog ∧ ∀ s ∈ prog.spans, SurfaceSpanBinds ast.source.project s := by
+  obtain ⟨hsrc, steps, hder, _, _, hwf⟩ := parserEngine_ok_sound parser input ast hrun
+  rw [hslice] at hder
+  obtain ⟨tree, prog, htree, hdec, hsurf⟩ := earlyGrammar_slice1_decode_some hder
+  have htoks := parserView_wf_token_binds hwf
+  let file : FileId := (input.tokens.toList.head?.map (·.span.file)).getD input.source.entryFile
+  have key : ∀ l : List SurfaceToken, TokensOrdered l →
+      ∀ st ∈ l, st.span.file = (l.head?.map (·.span.file)).getD input.source.entryFile := by
+    intro l hl st hst
+    cases l with
+    | nil => cases hst
+    | cons a rest =>
+      rcases List.mem_cons.mp hst with rfl | hm
+      · rfl
+      · exact ((List.pairwise_cons.mp hl).1 st hm).1.symm
+  have hsame : ∀ st ∈ input.tokens.toList, st.span.file = file := key _ hord
+  have hall : ∀ t ∈ input.tokens.toList.map toSurface0Token,
+      SpanInFile input.source.project file t.span := by
+    intro t ht
+    obtain ⟨st, hst, rfl⟩ := List.mem_map.mp ht
+    exact ⟨hsame st hst, htoks st hst⟩
+  have hordMapped : (input.tokens.toList.map toSurface0Token).Pairwise
+      (fun a b => a.span.fileId = b.span.fileId ∧ a.span.start ≤ b.span.stop) := by
+    rw [List.pairwise_map]
+    exact hord
+  refine ⟨hsrc, tree, prog, htree, hdec, fun s hs => ?_⟩
+  rw [hsrc]
+  exact (surface1_derives_spansIn hsurf hall hordMapped s hs).2
+
 /-! ## Section 6: Production ID uniqueness and `.program` default exclusivity -/
 
 theorem earlySharedGrammar_productionIds_eq :

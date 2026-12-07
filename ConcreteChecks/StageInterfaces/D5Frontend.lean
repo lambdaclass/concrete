@@ -31,9 +31,10 @@ and Slice 1 registry instances (`Lexer`, `Parser`, `Elaborator`):
      - Parse-before-checker (`fn main() -> u8 { let x: u8 = 256; return x }`, `Parsed@1` at `}`);
      - Parse unsupported Slice 1 production on `slice0`
        (`fn main() -> u8 { let Option {} = 1; return 0; }`, `AdmittedProduction@3` at `{`);
-     - Elaborator refusal on fixed `sliceOne`
+     - Preparation refusal on fixed `sliceOne`
        (`fn main() -> u8 { let Option {} = 1; return 0; }` accepted by `sliceParser sliceOne`,
-       refused by `elaborator` with `.unsupportedSlice sliceOne`).
+       elaborated by the registered `elaborator`, refused by preparation with
+       `Surface1.StructDeclared@1` at `Option`).
 3. Rejected wrong-compiler mutants on every verified front-end edge:
    - Lexer mutants: value corruption (`42 → 43`) preserving bytes/spans, dropped trailing
      trivia preserving `parserView`, and spurious refusal on valid source;
@@ -516,8 +517,10 @@ theorem w5_parse_unsupported_slice1 :
   exact ⟨hLex, hParse, (parser_validated frontendPasses).2 w5Stream expected hLexOut.1 hParse⟩
 
 /-- Fixed `sliceOne` witness: the exact same struct-destructuring program is accepted by
-`sliceParser sliceOne`, enters `Parsed.ElaborationDomain sliceOne`, and is explicitly
-refused at the registered `elaborator` edge with `.unsupportedSlice sliceOne`. -/
+`sliceParser sliceOne`, enters `Parsed.ElaborationDomain sliceOne`, and the registered
+`elaborator` succeeds with the typed `.one` source. Preparation, which runs before Core on both
+routes, refuses the undeclared struct `Option` with `Surface1.StructDeclared@1` at `[22, 28)`
+(1:23), as the 2026-11-28 refusal-precedence decision records. -/
 def w7Source : Source :=
   mkSource sliceOne "fn main() -> u8 { let Option {} = 1; return 0; }".toUTF8.toList
 
@@ -531,13 +534,41 @@ def w7Ast : Parsed ((sliceGrammar sliceOne).value (sliceGrammar sliceOne).start)
   | some (.ok ast) => ast
   | _ => dummyAst sliceOne w7Source
 
-theorem w7_slice1_parse_ok_and_elab_refuses :
+def w7Input : AdmissionInput (sliceLanguage sliceOne) :=
+  match Concrete.IntegratedCore.elaborate sliceOne w7Ast with
+  | .ok inp => inp
+  | .error _ => .pending w7Source.project
+      (.one ⟨[], "main", ⟨0, 0, 1, 1, ⟨0⟩⟩, [], ⟨0, 0, 1, 1, ⟨0⟩⟩⟩) rfl
+
+/-- The expected preparation refusal, written independently of the compiler. -/
+def w7Refusal : RefusalCause :=
+  .core .returning ⟨⟨0⟩, 22, 28, 1, 23⟩ [] (.atPosition 0 (.unknownStruct ⟨"Option"⟩))
+
+private def prepErrorCause1 (inp : AdmissionInput (sliceLanguage sliceOne)) (purpose : SurfacePreparation.Purpose) :
+    Option RefusalCause :=
+  match inp.prepare purpose with
+  | .error c => some c
+  | .ok _ => none
+
+private theorem prepare_error_of_cause {inp : AdmissionInput (sliceLanguage sliceOne)}
+    {purpose : SurfacePreparation.Purpose} {c : RefusalCause} (h : prepErrorCause1 inp purpose = some c) :
+    inp.prepare purpose = .error c := by
+  unfold prepErrorCause1 at h
+  split at h
+  · rename_i heq; cases h; exact heq
+  · cases h
+
+theorem w7_slice1_elaborates_and_prepare_refuses :
     let passes1 := frontendPassesAt sliceOne
     (registry passes1).lexer.run w7Source = .ok w7Stream ∧
     (registry passes1).parser.run w7Stream = .ok w7Ast ∧
     Parsed.ElaborationDomain sliceOne w7Ast ∧
-    (registry passes1).elaborator.run w7Ast = .error (.unsupportedSlice sliceOne) ∧
-    (registry passes1).elaborator.refusal w7Ast (.unsupportedSlice sliceOne) := by
+    (registry passes1).elaborator.run w7Ast = .ok w7Input ∧
+    (registry passes1).elaborator.success w7Ast w7Input ∧
+    w7Input.Ready sliceOne ∧
+    w7Input.prepare .eligibility = .error w7Refusal ∧
+    w7Input.prepare .admission = .error w7Refusal ∧
+    w7Refusal.rule = ⟨``ConcreteSpec.Surface1.StructDeclared, 1⟩ := by
   let passes1 := frontendPassesAt sliceOne
   have hReady : Source.WF w7Source ∧ w7Source.slice = sliceOne := ⟨rfl, rfl⟩
   have hLex : (registry passes1).lexer.run w7Source = .ok w7Stream :=
@@ -548,19 +579,17 @@ theorem w7_slice1_parse_ok_and_elab_refuses :
   have hParse : (registry passes1).parser.run w7Stream = .ok w7Ast :=
     parserEntry_run_of_sparse (slice := sliceOne) hSp
   have hParseOut := (parser_validated passes1).1 w7Stream w7Ast hLexOut.1 hParse
-  have hElab : (registry passes1).elaborator.run w7Ast = .error (.unsupportedSlice sliceOne) := by
-    have hne : sliceOne ≠ slice0 := by decide
-    have hcorr : SliceElaboration sliceOne w7Ast.source.project
-        (cast (sliceGrammarStartShape sliceOne) w7Ast.tree)
-        (Concrete.IntegratedCore.elaborate sliceOne w7Ast) := by
-      cases hrun : Concrete.IntegratedCore.elaborate sliceOne w7Ast with
-      | ok inp => exact ((elaborator_validated passes1 rfl).1 w7Ast inp hParseOut.1 hrun).2
-      | error err => exact (elaborator_validated passes1 rfl).2 w7Ast err hParseOut.1 hrun
-    unfold SliceElaboration at hcorr
-    rw [dite_eq_right hne] at hcorr
-    exact hcorr
-  have hElabRef := (elaborator_validated passes1 rfl).2 w7Ast (.unsupportedSlice sliceOne) hParseOut.1 hElab
-  exact ⟨hLex, hParse, hParseOut.1, hElab, hElabRef⟩
+  have hElab : (registry passes1).elaborator.run w7Ast = .ok w7Input := by
+    have h : (Concrete.IntegratedCore.elaborate sliceOne w7Ast).isOk = true := by decide +kernel
+    change Concrete.IntegratedCore.elaborate sliceOne w7Ast = .ok w7Input
+    unfold w7Input
+    cases he : Concrete.IntegratedCore.elaborate sliceOne w7Ast with
+    | error _ => rw [he] at h; cases h
+    | ok inp => rfl
+  have hElabOut := (elaborator_validated passes1 rfl).1 w7Ast w7Input hParseOut.1 hElab
+  exact ⟨hLex, hParse, hParseOut.1, hElab, hElabOut.2, hElabOut.1,
+    prepare_error_of_cause (purpose := .eligibility) (by decide +kernel),
+    prepare_error_of_cause (purpose := .admission) (by decide +kernel), rfl⟩
 
 /-! ## Section 4: Rejected wrong-compiler mutants on every verified front-end edge (`ISS-0113`) -/
 
@@ -933,18 +962,21 @@ theorem mutantE3_closeBrace_corrupt_rejected : ¬ Stage.Sound mutantE3 .elaborat
     exact hErrNe (congrArg prepErrorCause hinEq)
 
 /-- Mutant E4: wrong-refusal elaborator on fixed `sliceOne`, returning `.invalidTree`
-instead of `.unsupportedSlice sliceOne` on valid `w7Ast`. -/
+instead of the typed `.one` source on valid `w7Ast`. -/
 def mutantE4 : Passes sliceOne d5Profile :=
   { frontendPassesAt sliceOne with elaborate := fun _ => .error (.invalidTree ⟨0⟩) }
 
 theorem mutantE4_slice1_wrong_refusal_rejected : ¬ Stage.Sound mutantE4 .elaborator := by
   intro hSound
-  have hDom : Parsed.ElaborationDomain sliceOne w7Ast := w7_slice1_parse_ok_and_elab_refuses.2.2.1
+  have hDom : Parsed.ElaborationDomain sliceOne w7Ast := w7_slice1_elaborates_and_prepare_refuses.2.2.1
   have hRef : SliceElaboration sliceOne w7Ast.source.project
       (cast (sliceGrammarStartShape sliceOne) w7Ast.tree) (.error (.invalidTree ⟨0⟩)) :=
     hSound.1.2 w7Ast (.invalidTree ⟨0⟩) hDom rfl
   unfold SliceElaboration at hRef
-  rw [dite_eq_right (show sliceOne ≠ slice0 by decide)] at hRef
-  cases hRef
+  rw [dite_eq_right (show sliceOne ≠ slice0 by decide), dite_eq_left rfl] at hRef
+  revert hRef
+  cases cast (sliceGrammarStartShape sliceOne) w7Ast.tree with
+  | inl _ => rintro ⟨_, _, h⟩; cases h
+  | inr _ => exact id
 
 end ConcreteChecks.StageInterfaces.D5Frontend
