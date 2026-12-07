@@ -1746,18 +1746,6 @@ ConcreteSpec.Core.typed_constant_closed_example_division	propext
 ConcreteSpec.Core.typed_constant_closed_planted_unit_binding_unitTypeConsts	propext
 ConcreteSpec.Core.typed_evalConsts_refusal_example_unused_div_zero	Classical.choice Quot.sound propext
 ConcreteSpec.Core.typed_evalConsts_refusal_planted_unused_div_zero_invalidRefusalEvalConsts	Classical.choice Quot.sound propext
-ConcreteSpec.Project.Manifest.dateTime?.eq_1	Classical.choice Quot.sound propext
-ConcreteSpec.Project.Manifest.daysInMonth.eq_1	
-ConcreteSpec.Project.Manifest.float?.eq_1	Classical.choice Quot.sound propext
-ConcreteSpec.Project.Manifest.float?.exponent.eq_1	propext
-ConcreteSpec.Project.Manifest.float?.exponent.eq_2	propext
-ConcreteSpec.Project.Manifest.float?.exponent.eq_3	propext
-ConcreteSpec.Project.Manifest.float?.exponent.eq_4	propext
-ConcreteSpec.Project.Manifest.float?.exponent.eq_5	propext
-ConcreteSpec.Project.Manifest.float?.exponent.eq_6	propext
-ConcreteSpec.Project.Manifest.float?.exponent.eq_7	propext
-ConcreteSpec.Project.Manifest.float?.exponent.eq_def	propext
-ConcreteSpec.Project.Manifest.scalar?.eq_1	Classical.choice Quot.sound propext
 ConcreteSpecEvidence.Slice1Source.source_examples_agree	propext
 ConcreteSpecEvidence.Slice1Source.source_examples_without_core	propext
 ConcreteSpecEvidence.Slice1Source.witness_agreement	Classical.choice Quot.sound propext
@@ -1827,22 +1815,6 @@ UInt32.sub.eq_1
 UInt32.toBitVec.eq_1	
 UInt8.toBitVec.eq_1	
 UInt8.toUInt32.eq_1	
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.Definitions.arrayTables.eq_1	
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.atomChar.eq_1	Classical.choice Quot.sound propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.dateShape.eq_1	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.dateShape.eq_2	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.digits.eq_1	
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.fullDate?.eq_1	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.joined._sparseCasesOn_1.else_eq	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.joined.eq_1	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.joined.eq_2	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.joined.eq_def	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset.eq_1	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset.eq_2	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset.eq_3	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset.eq_4	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset.eq_5	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.partialTime?.eq_1	propext
 _private.ConcreteSpecEvidence.Accounting.0.ConcreteSpec.Core.Leak.Evidence.resetBytes.match_1.eq_1	
 _private.ConcreteSpecEvidence.Accounting.0.ConcreteSpec.Core.Leak.Evidence.resetBytes.match_1.eq_2	
 _private.ConcreteSpecEvidence.Accounting.0.ConcreteSpec.Core.Leak.Evidence.run.match_1.eq_1	
@@ -2044,8 +2016,6 @@ _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.DepthAccepte
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.DepthAccepted.match_1.eq_2	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.SyntaxAccepted.match_1.eq_1	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.SyntaxAccepted.match_1.eq_2	
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateShape.match_1.eq_1	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateShape.match_1.eq_2	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_1.eq_1	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_1.eq_2	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_1.eq_3	propext
@@ -2091,8 +2061,6 @@ _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.joined.match
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.joined.match_4.eq_1	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.joined.match_6.eq_1	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.joined.match_6.eq_2	
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.joined.match_8.eq_1	
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.joined.match_8.eq_2	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.key.match_1.eq_1	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.key.match_1.eq_2	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.key.match_3.eq_1	propext
@@ -2105,11 +2073,6 @@ _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset.match
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset.match_1.eq_2	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset.match_3.eq_1	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset.match_3.eq_2	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset.match_5.eq_1	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset.match_5.eq_2	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset.match_5.eq_3	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset.match_5.eq_4	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset.match_5.eq_5	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.partialTime?.match_1.eq_1	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.partialTime?.match_1.eq_2	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.partialTime?.match_3.eq_1	propext

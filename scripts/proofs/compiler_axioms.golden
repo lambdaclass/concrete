@@ -6019,8 +6019,6 @@ Concrete.registeredSlice0Frontend_refines	Classical.choice Quot.sound propext
 Concrete.registeredSlice0ParsedAdmitted_refines	Classical.choice Quot.sound propext
 Concrete.registeredSlice0Parsed_project	Classical.choice Quot.sound propext
 Concrete.registeredSlice0Parsed_refines	Classical.choice Quot.sound propext
-ConcreteSpec.Project.Manifest.Header.array.eq_1	
-ConcreteSpec.Project.Manifest.Header.path.eq_1	
 ConcreteSpec.Slice0Source.Execution._proof_1	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_2	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_3	Quot.sound propext
@@ -7317,10 +7315,10 @@ _private.Concrete.Certificate.0.Concrete.Certificate.pinnedOnly_ne_spaced._proof
 _private.Concrete.Certificate.0.Concrete.Certificate.pinnedOnly_ne_tampered	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.pinnedOnly_ne_tampered._proof_1_1	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.pinnedOnly_project	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.pinnedOnly_project._proof_1_75	Quot.sound propext
+_private.Concrete.Certificate.0.Concrete.Certificate.pinnedOnly_project._proof_1_73	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.projectMatches_of	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.raisedManifest_project	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.raisedManifest_project._proof_1_130	Quot.sound propext
+_private.Concrete.Certificate.0.Concrete.Certificate.raisedManifest_project._proof_1_124	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.registeredCertificate.eq_1	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.registeredEnvelope	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.registeredLLVMPreLinkChecks	Classical.choice Quot.sound propext
@@ -7332,7 +7330,7 @@ _private.Concrete.Certificate.0.Concrete.Certificate.registeredToolsMatch	Classi
 _private.Concrete.Certificate.0.Concrete.Certificate.sharedProjectMatches_ne	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.singleRefusalOrdered	propext
 _private.Concrete.Certificate.0.Concrete.Certificate.spacedOnly_project	Classical.choice Quot.sound propext
-_private.Concrete.Certificate.0.Concrete.Certificate.spacedOnly_project._proof_1_75	Quot.sound propext
+_private.Concrete.Certificate.0.Concrete.Certificate.spacedOnly_project._proof_1_73	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.target_ok_not_replayed	Classical.choice Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.testCodec.eq_1	Quot.sound propext
 _private.Concrete.Certificate.0.Concrete.Certificate.testConditionalPremises	
@@ -7385,11 +7383,8 @@ _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.integer?.more.matc
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.joined.match_1.eq_1	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.joined.match_1.eq_2	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.joined.match_1.eq_3	propext
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.joined.match_4.eq_1	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.joined.match_6.eq_1	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.joined.match_6.eq_2	
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.joined.match_8.eq_1	
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.joined.match_8.eq_2	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.key.match_1.eq_1	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.key.match_1.eq_2	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.key.match_3.eq_1	propext
