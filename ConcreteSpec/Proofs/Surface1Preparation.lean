@@ -55,8 +55,6 @@ private theorem emit_bindings (s : State1) (statement operation declaration name
       s.bindings.reverse ++ [⟨statement, operation, declaration, name⟩] := by
   simp [State1.emit]
 
-private theorem fresh_bindings (s : State1) : s.fresh.2.bindings = s.bindings := rfl
-
 /-- Materializing an operand emits one binding at its operation location, a trap iff the operand is
 an addition. -/
 private theorem bindTemp_spec (rhs : Rhs1) (s : State1) :
