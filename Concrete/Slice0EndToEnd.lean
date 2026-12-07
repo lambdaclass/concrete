@@ -1,179 +1,117 @@
-import Concrete.SourceCoreRefinement
-import Concrete.Memory.ReferenceSSAStage
-import Concrete.BIR.Build
-import Concrete.Backend.ValidateEmit
+import Concrete.Chain.Composer
+import Concrete.Premises.Print
+import Concrete.Driver.Registry
 
 /-!
-# Slice 0 source-to-LCB composition
+# Slice 0 source-to-LCB composition, derived from the chain witness
 
-Both Slice 0 routes of the reference registry bundle `passes`, which wires each
-registry field to the stage implementation its validation theorem covers, are
-composed from their edge theorems with `behaviorTrans`:
+`passes` is the production bundle `concrete build` runs (`Driver.production`). Each route of
+each backend has a named chain witness (a spine): one canonical stage theorem per registry slot
+of the descriptor's route sequence (`Chain.routeSlots`), in pipeline order. The LCB spines are
+unconditional. The LLVM spines are conditional on the exact printer premise
+`Premises.P_registered_print`.
 
-* source → Core: `registeredSlice0Parsed_refines`;
-* Core → MIR: the `LowersUnchecked` contract of `lowerUnchecked_validated`;
-* MIR → Memory: the `LowersMemory` contract of `lowerMemory_validated`;
-* Memory → SSA: the `BuildsSSA` contract of `buildSSA_validated`;
-* SSA → BIR: the `BuildsBIR` contract of `build_registered_validated`;
-* BIR → LCB: the `EmitsLCB` contract of `emit_validated`.
+`registered_refines` is derived from the LCB spine of its route alone: each route's arm is the
+chain composer (`Chain.compose`) applied to that spine, the run and its entry invariant, projected
+to the run conclusion. The composer realizes the run slot by slot (`SlotChainProof.realize`) and
+composes the realized handoffs into source safety and behavioral refinement by the emitted LCB
+output. No other stage evidence enters the derivation. On LLVM profiles the same composer gives
+the route's realization (`registered_realizes_llvm`); refinement of the source by the LLVM
+modules stays pending under ISS-0156.
 
-The Memory refinement relates MIR results to `Memory.MatchingResult`, which
-excludes `.resourceExhausted`. The composition does not assume
-`ReferenceSSA.NoMemoryResourceExhaustion`, and it does not establish it. The LCB
-runtime result is always a return or a trap (`lcbResult_ne_resourceExhausted`):
-`LCBInput.Execution` has no exhaustion observation, so the LCB observation model
-cannot express resource exhaustion. The proof therefore shows only that the Memory
-execution matched to a terminating LCB execution does not end in exhaustion
-(`LowersMemory.refines_through`). Other executions of the intermediate Memory program
-may exhaust their resources, and the theorem says nothing about exhaustion of the
-program as run.
+The LCB observation model has no exhaustion observation, so the theorem excludes Memory
+exhaustion only in the execution matched to a terminating LCB execution
+(`LowersMemory.refines_through`), not for the intermediate Memory program.
 
-Scope: `passes` is the reference registry bundle, which `concrete build` runs on the
-checked route (`Driver.production_eq`, `Driver.run_refines`).
+Scope: `concrete build` runs the checked route of `passes` (`Driver.production_eq`,
+`Driver.run_refines`).
 -/
 
 namespace Concrete.Slice0EndToEnd
 
-open Concrete.Contracts Concrete.Interfaces
+open Concrete.Contracts Concrete.Interfaces Concrete.Chain
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
 open ConcreteSpec.StageGrammar
 
-/-- The reference Slice 0 registry bundle: each registry field is wired to the stage
-implementation that its registered validation theorem covers, with no intra-IR passes.
-`concrete build` runs it (`Driver.production_eq`). -/
-def passes (profile : Profile) : Passes slice0 profile where
-  lex := Concrete.Lex.lexStream
-  elaborate := Concrete.IntegratedCore.elaborate slice0
-  checkCore := ConcreteSpec.Admission.checkInput
-  lowerCore := Concrete.Core.LowerMIR.lowerCore
-  lowerUnchecked := Concrete.Core.LowerMIR.lowerUnchecked
-  lowerMemory := Concrete.Memory.Validate.lowerMemory
-  buildSSA := Concrete.Memory.ReferenceSSA.buildSSA
-  buildBIR := Concrete.BIR.Build.build
-  emit := Concrete.Backend.ValidateEmit.emit (language := sliceLanguage slice0)
+/-- The Slice 0 bundle of the theorem: the production bundle `concrete build` runs. -/
+def passes (profile : Profile) : Passes slice0 profile := Driver.production profile
 
-/-- An LCB profile for slice 0. -/
-abbrev LCBProfile (target : Backend.LCB.Target) (maxSlots maxStack maxWork : Nat) : Profile :=
-  ⟨.lcb, target, maxSlots, maxStack, maxWork⟩
+-- Realize the equation lemma here, its owner (second-instance controls unfold `passes`).
+#guard_msgs (drop info) in #print axioms passes.eq_1
 
-/-- Safety of the source program and behavioral refinement by the registered LCB
-output, observed through the LCB runtime convention in the source project. -/
-def SourceLCBRefines {profile : Profile} (project : Project) (program : ConcreteSpec.Surface0.Program)
-    (output : LCBInput profile) : Prop :=
-  let src := ConcreteSpec.Slice0Source.Execution
-  let dst := LCBInput.Execution (sliceLanguage slice0).operands.Event project
-  ProgramSafe src (project, program) ∧
-    BehaviorRefinement src dst src.result dst.result (project, program) output
+/-- The production bundle registers no intra-IR passes, so every pass block is certified. -/
+theorem passes_certified (profile : Profile) (k : IRPoint) : PassesCertified (passes profile) k :=
+  (passesCertified_iff_mem _ _).mpr fun _ member => nomatch member
 
-/-- The LCB runtime convention observes only returns and traps. -/
-theorem lcbResult_ne_resourceExhausted {profile : Profile} {E : Type} {project : Project}
-    {output : LCBInput profile} {q o}
-    (result : (LCBInput.Execution (profile := profile) E project).result output q o) :
-    o ≠ .resourceExhausted := by
-  change Backend.lcbTerminalFor LCBInput.body _ output q = some o at result
-  unfold Backend.lcbTerminalFor at result
-  cases q with
-  | none => cases result
-  | some state =>
-    dsimp only [Bind.bind, Option.bind] at result
-    split at result
-    · rename_i value _
-      cases value with
-      | long bits => cases result
-      | word bits =>
-        change (if bits.toNat < 256 then
-            some (Contracts.Observation.returned (UInt8.ofNat bits.toNat) ByteArray.empty)
-          else
-            (output.sites[bits.toNat - 256]?).bind fun entry =>
-              (runtimeSite project entry.origin).bind fun site =>
-                some (Contracts.Observation.trapped 134 entry.kind site
-                  (renderTrapLine entry.kind site).toUTF8)) = some o at result
-        split at result
-        · cases result
-          intro h
-          cases h
-        · cases h : output.sites[bits.toNat - 256]? with
-          | none => rw [h] at result; cases result
-          | some entry =>
-            rw [h] at result
-            dsimp only [Option.bind] at result
-            cases h' : runtimeSite project entry.origin with
-            | none => rw [h'] at result; cases result
-            | some site =>
-              rw [h'] at result
-              dsimp only [Option.bind] at result
-              cases result
-              intro h
-              cases h
-    · cases result
+/-- The shared lowering suffix of every Slice 0 spine, given the emitter's contract. -/
+theorem loweringSpine {profile : Profile} (emit : Stage.Sound (passes profile) .emit) :
+    SlotChainProof (passes profile) loweringSlots :=
+  .cons (slot := .mirPasses) (passes_certified profile .mir) <|
+  .cons (slot := .lowerMemory) (Memory.Validate.lowerMemory_sound _ rfl) <|
+  .cons (slot := .memoryPasses) (passes_certified profile .memory) <|
+  .cons (slot := .buildSSA) (Memory.ReferenceSSA.buildSSA_sound _ rfl) <|
+  .cons (slot := .ssaPasses) (passes_certified profile .ssa) <|
+  .cons (slot := .buildBIR) (BIR.Build.build_registered_sound _ rfl) <|
+  .cons (slot := .birPasses) (passes_certified profile .bir) <|
+  .cons (slot := .emit) emit .nil
 
-/-- MIR → Memory composed with any refinement out of the lowered Memory program whose
-target results are never `.resourceExhausted`. The MIR → Memory contract matches every
-ordinary Memory result, so no separate no-exhaustion premise is needed. -/
-theorem LowersMemory.refines_through {slice : Slice} {profile : Profile} {C : Type}
-    {V : Semantics C (sliceLanguage slice).operands.Event}
-    {W : C → V.State → Contracts.Observation → Prop}
-    {mir : MIR (sliceLoweringLanguage slice) profile}
-    {memory : Memory (sliceLoweringLanguage slice) profile} {c : C}
-    (contract : LowersMemory (language := sliceLanguage slice) mir memory)
-    (right : BehaviorRefinement (Memory.Execution (language := sliceLanguage slice)) V
-      (Memory.Execution (language := sliceLanguage slice)).result W memory c)
-    (ordinary : ∀ q o, V.finite c q → W c q o → o ≠ .resourceExhausted) :
-    BehaviorRefinement (MIR.Execution (language := sliceLanguage slice)) V
-      (MIR.Execution (language := sliceLanguage slice)).result W mir c := by
-  intro safe
-  obtain ⟨leftTerm, leftDiv, safeMemory⟩ := contract.2.2.2.2.2.2.2.2.2.2.1 safe
-  obtain ⟨rightTerm, rightDiv, safeTarget⟩ := right safeMemory
-  refine ⟨?_, ?_, safeTarget⟩
-  · intro q o reached finished
-    obtain ⟨m, reachedMemory, finishedMemory, traceMemory⟩ := rightTerm q o reached finished
-    rcases Memory.result_cases finishedMemory with matched | exhausted
-    · obtain ⟨p, reachedMIR, finishedMIR, traceMIR⟩ := leftTerm m o reachedMemory matched
-      exact ⟨p, reachedMIR, finishedMIR, traceMIR.trans traceMemory⟩
-    · exact (ordinary q o reached finished exhausted).elim
-  · intro run diverges
-    obtain ⟨mid, divergesMemory, traceMemory⟩ := rightDiv run diverges
-    obtain ⟨src, divergesMIR, traceMIR⟩ := leftDiv mid divergesMemory
-    exact ⟨src, divergesMIR, fun events => (traceMIR events).trans (traceMemory events)⟩
+/-- The checked route's spine, given the emitter's contract. -/
+theorem checkedSpine {profile : Profile} (emit : Stage.Sound (passes profile) .emit) :
+    SlotChainProof (passes profile) (routeSlots .checked) :=
+  .cons (slot := .lexer) (Frontend.Validate.lexer_sound _ rfl) <|
+  .cons (slot := .parser) (Frontend.Validate.parser_sound _) <|
+  .cons (slot := .elaborator) (Frontend.Validate.elaborator_sound _ rfl) <|
+  .cons (slot := .admission) (IntegratedCore.admission_sound _ rfl) <|
+  .cons (slot := .lowerCore) (Core.LowerMIR.lowerCore_sound _ rfl) <|
+  loweringSpine emit
 
-/-- The reference bundle validates every edge of both registered routes. On LCB profiles
-every edge has trivial trust. -/
-theorem validated {profile : Profile} (route : Route) (hLCB : profile.backend = .lcb) :
-    (Registry.pipeline (passes profile) route).Validated ∧
-      (Registry.pipeline (passes profile) route).Trusted := by
-  refine ⟨?_, Registry.pipeline_trusted_of_lcb _ _ hLCB⟩
-  cases route with
-  | checked =>
-    exact Registry.pipeline_validated_checked (passes profile)
-      (Frontend.Validate.lexer_validated _ rfl)
-      (Frontend.Validate.parser_validated _)
-      (Frontend.Validate.elaborator_validated _ rfl)
-      (IntegratedCore.admission_validated _ rfl)
-      (IntegratedCore.lowerCore_validated _ rfl)
-      (fun _ member => nomatch member)
-      (Memory.Validate.lowerMemory_validated _ rfl)
-      (fun _ member => nomatch member)
-      (Memory.ReferenceSSA.buildSSA_validated _ rfl)
-      (fun _ member => nomatch member)
-      (BIR.Build.build_registered_validated _ rfl)
-      (fun _ member => nomatch member)
-      (Backend.ValidateEmit.emit_validated _ rfl)
-  | unchecked =>
-    exact Registry.pipeline_validated_unchecked (passes profile)
-      (Frontend.Validate.lexer_validated _ rfl)
-      (Frontend.Validate.parser_validated _)
-      (Frontend.Validate.elaborator_validated _ rfl)
-      (eligibilityEntry_validated (sliceLanguage slice0) slice0)
-      (IntegratedCore.typingEntry_validated (sliceLanguage slice0) slice0)
-      (IntegratedCore.lowerUnchecked_validated _ rfl)
-      (fun _ member => nomatch member)
-      (Memory.Validate.lowerMemory_validated _ rfl)
-      (fun _ member => nomatch member)
-      (Memory.ReferenceSSA.buildSSA_validated _ rfl)
-      (fun _ member => nomatch member)
-      (BIR.Build.build_registered_validated _ rfl)
-      (fun _ member => nomatch member)
-      (Backend.ValidateEmit.emit_validated _ rfl)
+/-- The unchecked route's spine, given the emitter's contract. -/
+theorem uncheckedSpine {profile : Profile} (emit : Stage.Sound (passes profile) .emit) :
+    SlotChainProof (passes profile) (routeSlots .unchecked) :=
+  .cons (slot := .lexer) (Frontend.Validate.lexer_sound _ rfl) <|
+  .cons (slot := .parser) (Frontend.Validate.parser_sound _) <|
+  .cons (slot := .elaborator) (Frontend.Validate.elaborator_sound _ rfl) <|
+  .cons (slot := .eligibility) (Chain.eligibility_sound _) <|
+  .cons (slot := .typing) (Chain.typing_sound _) <|
+  .cons (slot := .lowerUnchecked) (Core.LowerMIR.lowerUnchecked_sound _ rfl) <|
+  loweringSpine emit
+
+/-- The LCB emitter's contract on every LCB profile. -/
+theorem lcbEmit {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} :
+    Stage.Sound (passes (LCBProfile target maxSlots maxStack maxWork)) .emit :=
+  Backend.ValidateEmit.emit_sound_lcb _ rfl rfl
+
+/-- The checked LCB spine. -/
+theorem checkedLCBSpine {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} :
+    SlotChainProof (passes (LCBProfile target maxSlots maxStack maxWork)) (routeSlots .checked) :=
+  checkedSpine lcbEmit
+
+/-- The unchecked LCB spine. -/
+theorem uncheckedLCBSpine {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} :
+    SlotChainProof (passes (LCBProfile target maxSlots maxStack maxWork)) (routeSlots .unchecked) :=
+  uncheckedSpine lcbEmit
+
+/-- An LLVM profile for slice 0. -/
+abbrev LLVMProfile (target : Backend.LCB.Target) (maxSlots maxStack maxWork : Nat) : Profile :=
+  ⟨.llvm, target, maxSlots, maxStack, maxWork⟩
+
+/-- The LLVM emitter's contract under the exact printer premise. -/
+theorem llvmEmit {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (print : Premises.P_registered_print (passes (LLVMProfile target maxSlots maxStack maxWork))) :
+    Stage.Sound (passes (LLVMProfile target maxSlots maxStack maxWork)) .emit :=
+  Premises.emit_sound_of_registered_print _ rfl print
+
+/-- The checked LLVM spine, conditional on `P_registered_print`. -/
+theorem checkedLLVMSpine {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (print : Premises.P_registered_print (passes (LLVMProfile target maxSlots maxStack maxWork))) :
+    SlotChainProof (passes (LLVMProfile target maxSlots maxStack maxWork)) (routeSlots .checked) :=
+  checkedSpine (llvmEmit print)
+
+/-- The unchecked LLVM spine, conditional on `P_registered_print`. -/
+theorem uncheckedLLVMSpine {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (print : Premises.P_registered_print (passes (LLVMProfile target maxSlots maxStack maxWork))) :
+    SlotChainProof (passes (LLVMProfile target maxSlots maxStack maxWork)) (routeSlots .unchecked) :=
+  uncheckedSpine (llvmEmit print)
 
 private theorem run_next_ok {A R B C : Type} {stage : Stage A R B} {rest : Pipeline B C}
     {input : A} {output : C} (ran : (Pipeline.next stage rest).run input = .ok output) :
@@ -183,18 +121,23 @@ private theorem run_next_ok {A R B C : Type} {stage : Stage A R B} {rest : Pipel
   | error failure => rw [h] at ran; cases ran
   | ok middle => rw [h] at ran; exact ⟨middle, rfl, ran⟩
 
-/-- A successful run lexes an existing entry file and elaborates a tree for the
-selected slice, so the input satisfies the registered pipeline's entry invariant. -/
-theorem ready {profile : Profile} {route : Route} {input : Source} {output : BackendOutput profile}
-    (ran : (Registry.pipeline (passes profile) route).run input = .ok output) :
-    (Registry.pipeline (passes profile) route).Ready input := by
-  change (Pipeline.next (registry (passes profile)).lexer
-    (.next (registry (passes profile)).parser
-      (.next (registry (passes profile)).elaborator _))).run input = _ at ran
+/-- A successful run of a Slice 0 bundle wired to the registered lexer and elaborator lexes an
+existing entry file and elaborates a tree for the selected slice, so the input satisfies the
+registered pipeline's entry invariant. -/
+theorem readyOf {profile : Profile} {passes : Passes slice0 profile}
+    (lex : passes.lex = Concrete.Lex.lexStream)
+    (elaborate : passes.elaborate = Concrete.IntegratedCore.elaborate slice0)
+    {route : Route} {input : Source} {output : BackendOutput profile}
+    (ran : (Registry.pipeline passes route).run input = .ok output) :
+    (Registry.pipeline passes route).Ready input := by
+  change (Pipeline.next (registry passes).lexer
+    (.next (registry passes).parser
+      (.next (registry passes).elaborator _))).run input = _ at ran
   obtain ⟨stream, lexed, ran⟩ := run_next_ok ran
   obtain ⟨ast, parsed, ran⟩ := run_next_ok ran
   obtain ⟨_, elaborated, _⟩ := run_next_ok ran
-  change Concrete.Lex.lexStream input = .ok stream at lexed
+  change passes.lex input = .ok stream at lexed
+  rw [lex] at lexed
   have lexes := Concrete.Lex.Bridge.lexStream_lexes lexed
   have entry : Source.WF input := by
     unfold Concrete.Lex.lexStream at lexed
@@ -204,7 +147,8 @@ theorem ready {profile : Profile} {route : Route} {input : Source} {output : Bac
     | some _ => rfl
   have parses := (sliceParser_ok_iff slice0 stream.parserView ast).mp
     ((parserEntry_run_eq_ok_iff _ (sliceParser_nonExhausted slice0) stream ast).mp parsed)
-  change Concrete.IntegratedCore.elaborate slice0 ast = _ at elaborated
+  change passes.elaborate ast = _ at elaborated
+  rw [elaborate] at elaborated
   unfold Concrete.IntegratedCore.elaborate at elaborated
   refine ⟨entry, ?_⟩
   by_cases sliced : ast.source.slice = slice0
@@ -213,41 +157,29 @@ theorem ready {profile : Profile} {route : Route} {input : Source} {output : Bac
   · rw [ite_eq_right sliced] at elaborated
     cases elaborated
 
-/-- Compose a source-to-Core refinement with the registered contracts from Core to LCB. -/
-theorem compose {profile : Profile} {project : Project} {program : ConcreteSpec.Surface0.Program}
-    {core : Slice0Core} {mir : MIR (sliceLoweringLanguage slice0) profile}
-    {memory : Memory (sliceLoweringLanguage slice0) profile}
-    {ssa : SSA (sliceLoweringLanguage slice0) profile}
-    {bir : BIR (sliceLoweringLanguage slice0) profile} {output : LCBInput profile}
-    (sourceCore : PreparedSlice0Refines project program core)
-    (coreProject : core.project = project) (mirProject : mir.project = core.project)
-    (coreMIR : BehaviorRefinement CoreInput.Execution (MIR.Execution (language := sliceLanguage slice0))
-      CoreInput.Execution.result (MIR.Execution (language := sliceLanguage slice0)).result core mir)
-    (lowersMemory : LowersMemory (language := sliceLanguage slice0) mir memory)
-    (buildsSSA : BuildsSSA (language := sliceLanguage slice0) memory ssa)
-    (buildsBIR : BuildsBIR (language := sliceLanguage slice0) ssa bir)
-    (emitsLCB : EmitsLCB (sliceLanguage slice0) bir output) :
-    SourceLCBRefines project program output := by
-  have birProject : bir.project = project := by
-    rw [buildsBIR.1, buildsSSA.1, lowersMemory.1, mirProject, coreProject]
-  have birLCB := emitsLCB.2.2.2.2.2.2.1
-  rw [birProject] at birLCB
-  have memoryLCB := behaviorTrans buildsSSA.2.2.2.2.2.2
-    (behaviorTrans buildsBIR.refines birLCB)
-  have mirLCB := LowersMemory.refines_through lowersMemory memoryLCB
-    (fun _ _ _ result => lcbResult_ne_resourceExhausted result)
-  exact ⟨sourceCore.1, behaviorTrans sourceCore.2 (behaviorTrans coreMIR mirLCB)⟩
+/-- A successful run of the production bundle satisfies the entry invariant. -/
+theorem ready {profile : Profile} {route : Route} {input : Source} {output : BackendOutput profile}
+    (ran : (Registry.pipeline (passes profile) route).run input = .ok output) :
+    (Registry.pipeline (passes profile) route).Ready input :=
+  readyOf rfl rfl ran
+
+/-- The native image profile a root instantiates the chain composer at: the run's interface
+profile, with no tool invocation. The run conclusion does not read the build's invocations; they
+enter only the native continuation, which a root does not use. -/
+abbrev runProfile (target : Backend.LCB.Target) (maxSlots maxStack maxWork : Nat) :
+    ImageTheorem.Profile :=
+  ⟨target, maxSlots, maxStack, maxWork, []⟩
 
 /-- **Slice 0 source-to-LCB theorem.** A successful run of either Slice 0 route of the
-reference registry bundle `passes` on an LCB profile lexes and parses its input into
-a surface program. The exact lexer and parser runs are stated together with their
-registered lexical and grammar judgments. That source program
-is safe, and the emitted LCB output behaviorally refines it: every terminating LCB
-execution has a source execution with the same observation and trace, every divergent
-LCB execution has a divergent source execution with the same visible trace, and the LCB
-output is safe. Observations use the LCB runtime convention in the input's project,
-which has no resource-exhaustion observation.
+production bundle `passes` on an LCB profile lexes and parses its input into a surface
+program. The exact lexer and parser runs are stated together with their registered lexical
+and grammar judgments. That source program is safe, and the emitted LCB output behaviorally
+refines it: every terminating LCB execution has a source execution with the same observation
+and trace, every divergent LCB execution has a divergent source execution with the same
+visible trace, and the LCB output is safe. Observations use the LCB runtime convention in the
+input's project, which has no resource-exhaustion observation.
 
+The proof is the chain composer applied to the route's LCB spine and the run.
 `Driver.run_refines` instantiates the theorem at the run whose output `concrete build`
 writes. -/
 theorem registered_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
@@ -263,51 +195,48 @@ theorem registered_refines {target : Backend.LCB.Target} {maxSlots maxStack maxW
       cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
       Concrete.Elab.surfaceProgram tree = some program ∧
       SourceLCBRefines input.project program output := by
-  let profile := LCBProfile target maxSlots maxStack maxWork
-  obtain ⟨hValidated, hTrusted⟩ := validated (profile := profile) route rfl
-  have corresponds :=
-    Pipeline.endToEnd (passes profile) route hValidated hTrusted (ready ran) ran
   cases route with
   | checked =>
-    obtain ⟨stream, lexed, ⟨_, lexes, _⟩,
-      ast, parsed, ⟨domain, ⟨_, parses, _⟩, _⟩,
-      pending, elaborated, _,
-      admitted, accepted, _,
-      mir, _, ⟨_, lowersCore, _⟩,
-      memory, _, ⟨_, ⟨lowersMemory, _⟩, _⟩,
-      ssa, _, ⟨_, ⟨buildsSSA, _⟩, _⟩,
-      bir, _, ⟨_, ⟨buildsBIR, _⟩, _⟩,
-      emitted, _, ⟨_, ⟨_, emitsLCB⟩, _⟩, last⟩ := corresponds
-    change emitted = output at last
-    subst emitted
-    obtain ⟨tree, program, shape, decoded, sourceCore, coreProject⟩ :=
-      registeredSlice0ParsedAdmitted_refines (passes profile) rfl rfl domain elaborated accepted
-    have astSource : ast.source = input := parses.1.trans lexes.1
-    rw [astSource] at sourceCore coreProject
-    exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded,
-      compose sourceCore coreProject lowersCore.1 lowersCore.2.2.2.2.2
-        lowersMemory buildsSSA buildsBIR emitsLCB⟩
+    exact And.left (Chain.compose (backend := .lcb) (bundle := passes)
+      (profile := runProfile target maxSlots maxStack maxWork) checkedLCBSpine
+      ⟨input, output, ran⟩ (ready ran))
   | unchecked =>
-    obtain ⟨stream, lexed, ⟨_, lexes, _⟩,
-      ast, parsed, ⟨domain, ⟨_, parses, _⟩, _⟩,
-      pending, elaborated, _,
-      prepared, eligible, _,
-      core, typed, _,
-      mir, _, ⟨_, ⟨_, lowersCore⟩, _⟩,
-      memory, _, ⟨_, ⟨lowersMemory, _⟩, _⟩,
-      ssa, _, ⟨_, ⟨buildsSSA, _⟩, _⟩,
-      bir, _, ⟨_, ⟨buildsBIR, _⟩, _⟩,
-      emitted, _, ⟨_, ⟨_, emitsLCB⟩, _⟩, last⟩ := corresponds
-    change emitted = output at last
-    subst emitted
-    obtain ⟨tree, program, shape, decoded, sourceCore⟩ :=
-      registeredSlice0Parsed_refines (passes profile) rfl domain elaborated eligible typed
-    have coreProject :=
-      registeredSlice0Parsed_project (passes profile) rfl domain elaborated eligible typed
-    have astSource : ast.source = input := parses.1.trans lexes.1
-    rw [astSource] at sourceCore coreProject
-    exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded,
-      compose sourceCore coreProject lowersCore.1 lowersCore.2.2.2.2.2
-        lowersMemory buildsSSA buildsBIR emitsLCB⟩
+    exact And.left (Chain.compose (backend := .lcb) (bundle := passes)
+      (profile := runProfile target maxSlots maxStack maxWork) uncheckedLCBSpine
+      ⟨input, output, ran⟩ (ready ran))
+
+/-- **Registered LCB output to image.** On every route and native profile, every build whose
+pinned handoff consumes the exact output of a successful run of the production bundle
+(`Premises.RegistryLCBHandoffs`) and satisfies the named LCB-path premises at it
+(`Premises.RegistryLCBPremises`) yields an image that refines the output's LCB semantics:
+`Chain.lcb_outputImage` at the run. The premise catalog records it as the step after
+`registered_refines`. -/
+theorem registered_lcb_image (route : Route) (profile : ImageTheorem.Profile)
+    (run : Premises.NativeRun .lcb passes route profile) :
+    Premises.LCBOutputImage passes route profile run :=
+  Chain.lcb_outputImage run
+
+/-- **Registered LLVM run correspondence.** Under the exact printer premise, a successful run
+of either Slice 0 route on an LLVM profile is realized slot by slot by that route's LLVM spine,
+retaining each stage's run and accepted contract up to the exact LLVM output: the chain composer
+applied to the spine and the run. Refinement of the source by the output's modules is ISS-0156's
+open composition. -/
+theorem registered_realizes_llvm {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (route : Route) {input : Source}
+    {output : LLVMInput (LLVMProfile target maxSlots maxStack maxWork)}
+    (print : Premises.P_registered_print (passes (LLVMProfile target maxSlots maxStack maxWork)))
+    (ran : (Registry.pipeline (passes (LLVMProfile target maxSlots maxStack maxWork)) route).run
+      input = .ok output) :
+    (routeSlots route).Realizes (registry (passes (LLVMProfile target maxSlots maxStack maxWork)))
+      input output := by
+  cases route with
+  | checked =>
+    exact And.left (Chain.compose (backend := .llvm) (bundle := passes)
+      (profile := runProfile target maxSlots maxStack maxWork) (checkedLLVMSpine print)
+      ⟨input, output, ran⟩ (ready ran))
+  | unchecked =>
+    exact And.left (Chain.compose (backend := .llvm) (bundle := passes)
+      (profile := runProfile target maxSlots maxStack maxWork) (uncheckedLLVMSpine print)
+      ⟨input, output, ran⟩ (ready ran))
 
 end Concrete.Slice0EndToEnd

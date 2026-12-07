@@ -8,6 +8,8 @@ open Concrete.Interfaces ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 -- Independent contracts for the registered edges. In particular the only
 -- permitted hypotheses are production wiring, pass certification and printer trust.
 -- The SSA edge is proved for the reference producer (R-0743 step 6); P_memory_ssa is discharged.
+-- Every edge and pass block is expected sound (validated and trusted), the contract each slot of
+-- the registered chain carries (Concrete.Chain.RegistrySlot.Contract).
 private def soundEdge (edge : Edge)
     (wiring : ∀ {slice : Slice} {profile : Concrete.Interfaces.Profile},
       Passes slice profile → Prop) : Prop :=
@@ -16,9 +18,9 @@ private def soundEdge (edge : Edge)
 
 private def passCertified {slice : Slice} {profile : Concrete.Interfaces.Profile}
     (passes : Passes slice profile) (k : IRPoint) : Prop :=
-  ∀ pass ∈ passes.passesAt k, ∀ input candidate account,
+  ∀ (i : Nat) (_ : i < (passes.passesAt k).length) input candidate account,
     AtLang.WF (language := sliceLanguage slice) input →
-    pass input = some (candidate, account) →
+    (passes.passesAt k)[i] input = some (candidate, account) →
     ∃ acc, PassPostLang (language := sliceLanguage slice) input candidate acc
 
 private def lexerWitness := soundEdge .lexer (fun p => p.lex = Concrete.Lex.lexStream)
@@ -27,9 +29,9 @@ private def parserWitness : Prop :=
 private def elaboratorWitness :=
   soundEdge .elaborator (fun {slice} {_} p => p.elaborate = Concrete.IntegratedCore.elaborate slice)
 private def eligibilityWitness : Prop :=
-  ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p), (registry passes).eligibility.Validated
+  ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p), Stage.Sound passes .eligibility
 private def typingWitness : Prop :=
-  ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p), (registry passes).typing.Validated
+  ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p), Stage.Sound passes .typing
 private def admissionWitness := soundEdge .admission (fun p => p.checkCore = ConcreteSpec.Admission.checkInput)
 private def lowerCoreWitness := soundEdge .lowerCore (fun p => p.lowerCore = Concrete.Core.LowerMIR.lowerCore)
 private def lowerUncheckedWitness := soundEdge .lowerUnchecked (fun p => p.lowerUnchecked = Concrete.Core.LowerMIR.lowerUnchecked)
@@ -39,34 +41,31 @@ private def buildSSAWitness :=
 private def buildBIRWitness := soundEdge .buildBIR (fun p => p.buildBIR = Concrete.BIR.Build.build)
 private def mirWitness : Prop :=
   ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p),
-    passCertified passes .mir → (registry passes).mirPasses.Validated
+    passCertified passes .mir → (registry passes).mirPasses.Sound
 private def memoryWitness : Prop :=
   ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p),
-    passCertified passes .memory → (registry passes).memoryPasses.Validated
+    passCertified passes .memory → (registry passes).memoryPasses.Sound
 private def ssaWitness : Prop :=
   ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p),
-    passCertified passes .ssa → (registry passes).ssaPasses.Validated
+    passCertified passes .ssa → (registry passes).ssaPasses.Sound
 private def birWitness : Prop :=
   ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p),
-    passCertified passes .bir → (registry passes).birPasses.Validated
+    passCertified passes .bir → (registry passes).birPasses.Sound
 private def lcbWitness : Prop :=
   ∀ {s : Slice} {p : Concrete.Interfaces.Profile} (passes : Passes s p),
     p.backend = .lcb → passes.emit = Concrete.Backend.ValidateEmit.emit (language := sliceLanguage s) →
     Stage.Sound passes .emit
-private def llvmWitness : Prop :=
-  ∀ {s : Slice} {t : Concrete.Backend.LCB.Target} {slots stack work : Nat}
-    (passes : Passes s ⟨.llvm, t, slots, stack, work⟩),
-    passes.emit = Concrete.Backend.ValidateEmit.emit (language := sliceLanguage s) →
-    (∀ (bir : BIR (sliceLoweringLanguage s) ⟨.llvm, t, slots, stack, work⟩)
-      (output : LLVMInput ⟨.llvm, t, slots, stack, work⟩), BIR.WF (language := sliceLanguage s) bir →
-      Concrete.Backend.EmitLLVM.emitBIR (language := sliceLanguage s) bir = .ok output →
-      P_print (language := sliceLanguage s) bir output) →
-    Stage.Sound passes .emit
-
 private def printContract {s : Slice} {t : Concrete.Backend.LCB.Target} {slots stack work : Nat}
     (passes : Passes s ⟨.llvm, t, slots, stack, work⟩) : Prop :=
   ∀ bir output, BIR.WF (language := sliceLanguage s) bir →
     (registry passes).emit.run bir = .ok output → P_print (language := sliceLanguage s) bir output
+
+-- The LLVM emitter's only hypothesis besides wiring is the printer premise of its own bundle.
+private def llvmWitness : Prop :=
+  ∀ {s : Slice} {t : Concrete.Backend.LCB.Target} {slots stack work : Nat}
+    (passes : Passes s ⟨.llvm, t, slots, stack, work⟩),
+    passes.emit = Concrete.Backend.ValidateEmit.emit (language := sliceLanguage s) →
+    printContract passes → Stage.Sound passes .emit
 
 private def expected : List (Name × List Name × Option Name) := [
   (`lexer, [``lexerWitness], none), (`parser, [``parserWitness], none),
@@ -80,8 +79,9 @@ private def expected : List (Name × List Name × Option Name) := [
 ]
 
 private def sameContract (actual expected : Expr) : MetaM Bool := do
-  let unfoldWiring := fun name => name == ``soundEdge || name == ``passCertified || name == ``Concrete.Backend.ValidateEmit.LLVMPrintContract ||
-    privateToUserName? name == some `Concrete.Premises.PassesCertified
+  let unfoldWiring := fun name => name == ``soundEdge || name == ``passCertified || name == ``printContract ||
+    name == ``Concrete.Premises.P_registered_print ||
+    name == ``Concrete.Chain.PassesCertified
   let actual ← deltaExpand actual unfoldWiring
   let expected ← deltaExpand expected unfoldWiring
   withReducible <| isDefEq actual expected

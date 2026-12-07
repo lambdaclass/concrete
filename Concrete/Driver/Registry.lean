@@ -6,6 +6,7 @@ import Concrete.Backend.ValidateEmit
 import Concrete.Backend.LCBRefusal
 import Concrete.Parse
 import Concrete.Stages
+import Concrete.Driver.Registration
 
 /-!
 # The registered Slice 0 pipeline as run by `concrete build`
@@ -383,18 +384,79 @@ theorem load_ok_of_sparse {slice : Slice} {profile : Profile} {backend : Backend
 
 end KernelEval
 
-/-- The registered checked-route output that `concrete build` writes for `backend`. -/
+/-! ## Registered instances
+
+Each key `(slice, backend, route)` selects at most one executable instance (`select`). The
+CLI runs the instance it selects at a full profile of the key's backend (`runFor`). -/
+
+/-- The Slice 0 instance of `(backend, route)`: the production bundle at every profile of
+`backend`. -/
+def slice0Instance (backend : BackendKind) (route : Route) :
+    ExecutableInstance ⟨slice0, backend, route⟩ :=
+  ⟨fun p => production p.val⟩
+
+/-- The registered keys, in report order. -/
+def registeredKeys : List InstanceKey :=
+  [⟨slice0, .lcb, .checked⟩, ⟨slice0, .lcb, .unchecked⟩,
+   ⟨slice0, .llvm, .checked⟩, ⟨slice0, .llvm, .unchecked⟩]
+
+/-- The executable instance a key registers. A slice without a registered instance is
+refused. -/
+def select (key : InstanceKey) : Except Refusal (ExecutableInstance key) :=
+  match key with
+  | ⟨slice, backend, route⟩ =>
+    if h : slice = slice0 then by subst h; exact .ok (slice0Instance backend route)
+    else .error (.internal s!"no registered instance for slice {slice.val}")
+
+/-- Selection succeeds exactly on the registered keys. -/
+theorem select_ok_iff (key : InstanceKey) :
+    (∃ inst, select key = .ok inst) ↔ key ∈ registeredKeys := by
+  obtain ⟨slice, backend, route⟩ := key
+  by_cases h : slice = slice0
+  · subst h
+    refine ⟨fun _ => ?_, fun _ => ⟨_, rfl⟩⟩
+    cases backend <;> cases route <;> decide
+  · constructor
+    · rintro ⟨_, hsel⟩
+      simp only [select, h, dite_false] at hsel
+      cases hsel
+    · intro hmem
+      simp only [registeredKeys, List.mem_cons, InstanceKey.mk.injEq, List.not_mem_nil] at hmem
+      rcases hmem with ⟨h', _⟩ | ⟨h', _⟩ | ⟨h', _⟩ | ⟨h', _⟩ | hmem <;>
+        first | exact (h h').elim | exact hmem.elim
+
+/-- A Slice 0 key selects its registered instance. -/
+theorem select_slice0 (backend : BackendKind) (route : Route) :
+    select ⟨slice0, backend, route⟩ = .ok (slice0Instance backend route) := rfl
+
+-- A slice without a registered instance is refused at selection.
+example : (select ⟨⟨⟨1, by decide⟩⟩, .lcb, .checked⟩).toBool = false := by decide
+
+/-- The run of a selected instance at a profile of its backend. -/
+def runFor {key : InstanceKey} (inst : ExecutableInstance key) (p : ProfileFor key.backend)
+    (input : Source) : Except Failure (BackendOutput p.val) :=
+  run (inst.passes p) key.route input
+
+/-- The registered checked-route output that `concrete build` writes for `backend`: the run
+of the Slice 0 checked instance of `backend` at the production profile. -/
 def build (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat) (input : Source) :
     Except Refusal (BackendOutput (productionProfile backend target ssaWork)) :=
-  (run (production (productionProfile backend target ssaWork)) .checked input).mapError
-    (Failure.toRefusal backend)
+  (runFor (slice0Instance backend .checked) ⟨productionProfile backend target ssaWork, rfl⟩
+    input).mapError (Failure.toRefusal backend)
+
+/-- `build` runs the production bundle on the checked route. -/
+theorem build_eq_run (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
+    (input : Source) :
+    build backend target ssaWork input =
+      (run (production (productionProfile backend target ssaWork)) .checked input).mapError
+        (Failure.toRefusal backend) := rfl
 
 /-- A successful LCB build is the output of a successful registered run. -/
 theorem build_lcb_ran {target : Backend.LCB.Target} {ssaWork : Nat} {input : Source}
     {output : LCBInput (productionProfile .lcb target ssaWork)}
     (built : build .lcb target ssaWork input = .ok output) :
     run (production (productionProfile .lcb target ssaWork)) .checked input = .ok output := by
-  unfold build at built
+  rw [build_eq_run] at built
   cases ran : run (production (productionProfile .lcb target ssaWork)) .checked input with
   | error _ => rw [ran] at built; cases built
   | ok value => rw [ran] at built; cases built; rfl
@@ -433,8 +495,9 @@ private theorem bind_assoc' {ε α β γ : Type _} (x : Except ε α) (f : α �
     (g : β → Except ε γ) : (x.bind f).bind g = x.bind fun a => (f a).bind g := by
   cases x <;> rfl
 
-/-- The carriers a checked run hands from stage to stage after admission, each the output of
-its registered stage. -/
+/-- The carriers a run hands on after the front end: the MIR, Memory, SSA and BIR programs each
+pass block hands to the next stage (the post-pass programs, so the BIR is the emitter's input),
+and the emitted output. -/
 structure Carriers (slice : Slice) (profile : Profile) where
   mir : MIR (sliceLoweringLanguage slice) profile
   memory : Memory (sliceLoweringLanguage slice) profile
@@ -442,7 +505,7 @@ structure Carriers (slice : Slice) (profile : Profile) where
   bir : BIR (sliceLoweringLanguage slice) profile
   output : BackendOutput profile
 
-/-- `afterAdmission`, keeping each stage's output. -/
+/-- `afterAdmission`, keeping each pass block's output and the emitted output. -/
 def afterAdmissionCarriers {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (admitted : Admitted (sliceLanguage slice)) : Except Failure (Carriers slice profile) := do
   let r := registry passes
@@ -455,7 +518,7 @@ def afterAdmissionCarriers {slice : Slice} {profile : Profile} (passes : Passes 
   let bir ← (r.buildBIR.run ssa').mapError .stage
   let bir' ← (r.birPasses.run bir).mapError .pass
   let output ← (r.emit.run bir').mapError .stage
-  return ⟨lowered, memory, ssa, bir, output⟩
+  return ⟨mir, memory', ssa', bir', output⟩
 
 private theorem bind_map' {ε α β γ : Type _} (x : Except ε α) (f : α → Except ε β)
     (g : β → γ) : (x.bind f).map g = x.bind fun a => (f a).map g := by
@@ -476,7 +539,7 @@ private theorem bind_congr' {ε α β : Type _} {x : Except ε α} {f g : α →
   · rfl
   · exact h _
 
-/-- The carriers of a run of either route, each the output of its registered stage. The
+/-- The carriers of a run of either route, each pass block's output and the emitted output. The
 checked route's are its front end followed by `afterAdmissionCarriers` (`carriers_checked`);
 their final output is the run's (`carriers_output`). -/
 def carriers {slice : Slice} {profile : Profile} (passes : Passes slice profile) (route : Route)
@@ -501,7 +564,7 @@ def carriers {slice : Slice} {profile : Profile} (passes : Passes slice profile)
   let bir ← (r.buildBIR.run ssa').mapError .stage
   let bir' ← (r.birPasses.run bir).mapError .pass
   let output ← (r.emit.run bir').mapError .stage
-  return ⟨lowered, memory, ssa, bir, output⟩
+  return ⟨mir, memory', ssa', bir', output⟩
 
 /-- The carriers' final output is the run's output, on either route. -/
 theorem carriers_output {slice : Slice} {profile : Profile} (passes : Passes slice profile)
@@ -514,6 +577,17 @@ theorem carriers_output {slice : Slice} {profile : Profile} (passes : Passes sli
   · simp only [carriers, run, afterParse, bind_eq, bind_map']
     iterate 13 refine bind_congr' fun _ => ?_
     cases (registry passes).emit.run _ <;> rfl
+
+/-- The carriers of a selected instance's run at a profile of its backend. -/
+def carriersFor {key : InstanceKey} (inst : ExecutableInstance key) (p : ProfileFor key.backend)
+    (input : Source) : Except Failure (Carriers key.slice p.val) :=
+  carriers (inst.passes p) key.route input
+
+/-- A selected instance's carriers end in its run's output. -/
+theorem carriersFor_output {key : InstanceKey} (inst : ExecutableInstance key)
+    (p : ProfileFor key.backend) (input : Source) :
+    (carriersFor inst p input).map Carriers.output = runFor inst p input :=
+  carriers_output _ _ _
 
 /-- `carriers` after the parser: elaboration, the route's lowering and the shared tail. -/
 def carriersAfterParse {slice : Slice} {profile : Profile} (passes : Passes slice profile)
@@ -537,7 +611,7 @@ def carriersAfterParse {slice : Slice} {profile : Profile} (passes : Passes slic
   let bir ← (r.buildBIR.run ssa').mapError .stage
   let bir' ← (r.birPasses.run bir).mapError .pass
   let output ← (r.emit.run bir').mapError .stage
-  return ⟨lowered, memory, ssa, bir, output⟩
+  return ⟨mir, memory', ssa', bir', output⟩
 
 theorem carriers_eq_afterParse {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (route : Route) (input : Source) :
@@ -644,10 +718,50 @@ theorem run_checked {slice : Slice} {profile : Profile} (passes : Passes slice p
 theorem front_production (profile other : Profile) :
     front (production profile) = front (production other) := rfl
 
-/-- The production front end; by `front_production` the profile it is stated at is
-immaterial. -/
-def frontProduction (input : Source) : Except Failure (Admitted (sliceLanguage slice0)) :=
-  front (production (productionProfile .lcb .x86_64Linux productionSSAWork)) input
+/-! ### The phases of a selected instance
+
+`concrete build` selects a checked instance (`select`) and runs it in two phases: its front end
+(`sourcePhaseOf`), then the rest of its chain at the full profile the target selects
+(`finishOf`). An instance whose front end does not depend on the profile (`UniformFront`) can
+run the source phase before the target is known; `runFor_eq_phases` shows that the two phases
+are its run. -/
+
+/-- The source phase of a selected instance at a profile of its backend: its front end, with its
+CLI refusals. -/
+def sourcePhaseOf {key : InstanceKey} (inst : ExecutableInstance key) (p : ProfileFor key.backend)
+    (input : Source) : Except Refusal (Admitted (sliceLanguage key.slice)) :=
+  (front (inst.passes p) input).mapError (Failure.toRefusal key.backend)
+
+/-- The target phase of a selected instance at a full profile of its backend: the rest of its
+checked chain, with its CLI refusals. -/
+def finishOf {key : InstanceKey} (inst : ExecutableInstance key) (p : ProfileFor key.backend)
+    (admitted : Admitted (sliceLanguage key.slice)) : Except Refusal (BackendOutput p.val) :=
+  (afterAdmission (inst.passes p) admitted).mapError (Failure.toRefusal key.backend)
+
+/-- The instance's front end is the same at every profile of its backend. -/
+def ExecutableInstance.UniformFront {key : InstanceKey} (inst : ExecutableInstance key) : Prop :=
+  ∀ p q : ProfileFor key.backend, front (inst.passes p) = front (inst.passes q)
+
+/-- A checked-route instance with a uniform front end runs as its source phase, at any profile,
+then its target phase at the selected profile. -/
+theorem runFor_eq_phases {key : InstanceKey} (inst : ExecutableInstance key)
+    (uniform : inst.UniformFront) (checked : key.route = .checked) (p q : ProfileFor key.backend)
+    (input : Source) :
+    (runFor inst p input).mapError (Failure.toRefusal key.backend) =
+      (sourcePhaseOf inst q input).bind (finishOf inst p) := by
+  unfold runFor sourcePhaseOf finishOf
+  rw [checked, run_checked, uniform p q]
+  cases front (inst.passes q) input <;> rfl
+
+/-- The registered Slice 0 instances have a uniform front end. -/
+theorem slice0Instance_uniform (backend : BackendKind) (route : Route) :
+    (slice0Instance backend route).UniformFront :=
+  fun _ _ => rfl
+
+/-- The profile at which the CLI runs the source phase of `backend`'s instance, before the target
+is known. -/
+abbrev sourceProfile (backend : BackendKind) : ProfileFor backend :=
+  ⟨productionProfile backend .x86_64Linux productionSSAWork, rfl⟩
 
 /-- The CLI refusal of a front-end failure does not depend on the backend. -/
 def Failure.FromFront : Failure → Prop
@@ -684,29 +798,171 @@ theorem Failure.toRefusal_fromFront {failure : Failure} (fromFront : failure.Fro
   | admission failure => cases failure <;> rfl
   | stage _ | pass _ => cases fromFront
 
-/-- The source phase of `concrete build`: the registered front end, with its CLI refusals. -/
+/-- The source phase of `concrete build`: the selected Slice 0 LCB instance's front end, with its
+CLI refusals. -/
 def sourcePhase (input : Source) : Except Refusal (Admitted (sliceLanguage slice0)) :=
-  (frontProduction input).mapError (Failure.toRefusal .lcb)
+  sourcePhaseOf (slice0Instance .lcb .checked) (sourceProfile .lcb) input
 
-/-- The target phase of `concrete build`: the rest of the registered checked chain at the
-profile of `backend` on `target`. -/
+/-- The source phase of either backend's Slice 0 instance is `sourcePhase`: the CLI runs it once,
+on the instance of the first backend it builds. -/
+theorem sourcePhaseOf_slice0 (backend : BackendKind) (input : Source) :
+    sourcePhaseOf (slice0Instance backend .checked) (sourceProfile backend) input =
+      sourcePhase input := by
+  unfold sourcePhase sourcePhaseOf
+  rw [show front ((slice0Instance backend .checked).passes (sourceProfile backend)) =
+    front ((slice0Instance .lcb .checked).passes (sourceProfile .lcb)) from rfl]
+  cases failed : front ((slice0Instance .lcb .checked).passes (sourceProfile .lcb)) input with
+  | error failure =>
+    exact congrArg Except.error (Failure.toRefusal_fromFront (front_fromFront failed) _ _)
+  | ok admitted => rfl
+
+/-- The target phase of `concrete build`: the selected Slice 0 checked instance of `backend` at
+the profile of `backend` on `target`. -/
 def finish (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
     (admitted : Admitted (sliceLanguage slice0)) :
     Except Refusal (BackendOutput (productionProfile backend target ssaWork)) :=
-  (afterAdmission (production (productionProfile backend target ssaWork)) admitted).mapError
-    (Failure.toRefusal backend)
+  finishOf (slice0Instance backend .checked) ⟨productionProfile backend target ssaWork, rfl⟩ admitted
 
 /-- Running the source phase, then the target phase, is exactly `build`. -/
 theorem build_eq_phases (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
     (input : Source) :
     build backend target ssaWork input = (sourcePhase input).bind (finish backend target ssaWork) := by
-  unfold build sourcePhase finish frontProduction
-  rw [run_checked, front_production (productionProfile backend target ssaWork)
-    (productionProfile .lcb .x86_64Linux productionSSAWork)]
-  cases failed : front (production (productionProfile .lcb .x86_64Linux productionSSAWork)) input with
+  rw [← sourcePhaseOf_slice0 backend]
+  exact runFor_eq_phases _ (slice0Instance_uniform backend .checked) rfl _ _ input
+
+/-! ### The selection build and replay share
+
+A registration (`ClaimRegistry`) selects, for a key, the executable instance and the claim the key
+registers with its codec. `concrete build` and certificate replay select through the same
+function (`selectClaim`), at the key and a full profile of the key's backend, and requesting the
+same claim identity (statement, format and evidence version). The result (`ClaimSelection`) is
+indexed by the key and the full profile, so the build's phases (`ClaimSelection.sourcePhase`,
+`ClaimSelection.finish`) and replay's run binding (`Certificate.InstanceRunAt`) run the selected
+instance at exactly that profile. The codec family is a parameter: replay uses
+`Certificate.ClaimCodec`, and the CLI, which records no evidence before step 7d.4 (ISS-0160),
+registers no codec (`cliClaims`). -/
+
+/-- The claim a key registers and its codec. -/
+structure ClaimEntry (Codec : Slice → Type) (key : InstanceKey) where
+  claim : ClaimId
+  codec : Codec key.slice
+
+/-- A registration build and replay share: the executable instance each key selects (`select`
+for the CLI's), the claim and codec each key registers, if any, and the format a codec writes. -/
+structure ClaimRegistry (Codec : Slice → Type) where
+  select : (key : InstanceKey) → Except Refusal (ExecutableInstance key)
+  claims : (key : InstanceKey) → Option (ClaimEntry Codec key)
+  format : {slice : Slice} → Codec slice → Nat
+
+/-- The selection of build and replay at a key and a full profile of its backend: the key's
+executable instance, its registered claim and its codec. -/
+structure ClaimSelection (Codec : Slice → Type) (key : InstanceKey)
+    (profile : ProfileFor key.backend) where
+  inst : ExecutableInstance key
+  claim : ClaimId
+  codec : Codec key.slice
+
+/-- The full profile a selection was made at. -/
+abbrev ClaimSelection.profile {Codec : Slice → Type} {key : InstanceKey}
+    {p : ProfileFor key.backend} (_ : ClaimSelection Codec key p) : ProfileFor key.backend := p
+
+/-- The shared selection of build and replay: the registration's instance for the key, and the
+key's registered claim and codec, at a full profile of the key's backend. The registered claim
+must be of the key and in its codec's format, and the requested claim identity (statement,
+format and evidence version) must be it. -/
+def selectClaim {Codec : Slice → Type} (registry : ClaimRegistry Codec) (key : InstanceKey)
+    (profile : ProfileFor key.backend) (claim : ClaimId) :
+    Except Refusal (ClaimSelection Codec key profile) := do
+  let inst ← registry.select key
+  let some entry := registry.claims key
+    | throw (.internal "no registered claim for the selected key")
+  unless entry.claim.key = key ∧ entry.claim.format = registry.format entry.codec do
+    throw (.internal "the key's registered claim is not of its key and its codec's format")
+  if claim = entry.claim then pure ⟨inst, claim, entry.codec⟩
+  else throw (.internal "the claim, format or evidence version is not the key's registered claim")
+
+/-- A selection is the registration's: its instance is the one the registration selects for the
+key, and its claim and codec are the key's registered claim, in the codec's format, and the
+requested one. -/
+theorem selectClaim_ok {Codec : Slice → Type} {registry : ClaimRegistry Codec}
+    {key : InstanceKey} {profile : ProfileFor key.backend} {claim : ClaimId}
+    {sel : ClaimSelection Codec key profile}
+    (selected : selectClaim registry key profile claim = .ok sel) :
+    registry.select key = .ok sel.inst ∧ registry.claims key = some ⟨claim, sel.codec⟩ ∧
+      sel.claim = claim ∧ claim.key = key ∧ claim.format = registry.format sel.codec := by
+  unfold selectClaim at selected
+  cases inst : registry.select key with
+  | error _ => rw [inst] at selected; cases selected
+  | ok inst' =>
+    rw [inst] at selected
+    cases entry : registry.claims key with
+    | none => rw [entry] at selected; cases selected
+    | some e =>
+      rw [entry] at selected
+      by_cases wf : e.claim.key = key ∧ e.claim.format = registry.format e.codec
+      · simp only [wf] at selected
+        by_cases same : claim = e.claim
+        · simp only [same, ite_true] at selected
+          cases selected
+          subst same
+          exact ⟨rfl, rfl, rfl, wf.1, wf.2⟩
+        · simp only [same, ite_false] at selected
+          cases selected
+      · simp only [wf] at selected
+        cases selected
+
+/-- The build's source phase at a selection: the selected instance's front end at the
+selection's profile. -/
+def ClaimSelection.sourcePhase {Codec : Slice → Type} {key : InstanceKey}
+    {p : ProfileFor key.backend} (sel : ClaimSelection Codec key p) (input : Source) :
+    Except Refusal (Admitted (sliceLanguage key.slice)) :=
+  sourcePhaseOf sel.inst p input
+
+/-- The build's target phase at a selection: the rest of the selected instance's checked chain at
+the selection's profile. -/
+def ClaimSelection.finish {Codec : Slice → Type} {key : InstanceKey}
+    {p : ProfileFor key.backend} (sel : ClaimSelection Codec key p)
+    (admitted : Admitted (sliceLanguage key.slice)) : Except Refusal (BackendOutput p.val) :=
+  finishOf sel.inst p admitted
+
+/-- A build at a selection of a checked key whose instance has a uniform front end: the source
+phase at any selection of the key, then the target phase at this one, is the selected instance's
+run at this selection's profile. -/
+theorem ClaimSelection.phases_eq_run {Codec : Slice → Type} {key : InstanceKey}
+    {p q : ProfileFor key.backend} (sel : ClaimSelection Codec key p)
+    (front : ClaimSelection Codec key q) (same : front.inst = sel.inst)
+    (uniform : sel.inst.UniformFront) (checked : key.route = .checked) (input : Source) :
+    (front.sourcePhase input).bind sel.finish =
+      (runFor sel.inst p input).mapError (Failure.toRefusal key.backend) := by
+  unfold ClaimSelection.sourcePhase ClaimSelection.finish
+  rw [same, runFor_eq_phases sel.inst uniform checked p q]
+
+/-- Two selections of checked keys of one slice share a front end: the instance the source phase
+runs at its profile and the instance the target phase finishes at its profile have the same front
+end. -/
+def ClaimSelection.SharedFront {Codec : Slice → Type} {slice : Slice} {a b : BackendKind}
+    {q : ProfileFor a} {p : ProfileFor b} (src : ClaimSelection Codec ⟨slice, a, .checked⟩ q)
+    (sel : ClaimSelection Codec ⟨slice, b, .checked⟩ p) : Prop :=
+  front (src.inst.passes q) = front (sel.inst.passes p)
+
+/-- A build whose source phase runs at a selection of another backend's checked key of the same
+slice, and whose target phase runs at this selection: when the two instances share a front end
+and this instance's front end is uniform, the two phases are this instance's run at this
+selection's profile, refusals included (a front-end refusal does not depend on the backend). -/
+theorem ClaimSelection.shared_phases_eq_run {Codec : Slice → Type} {slice : Slice}
+    {a b : BackendKind} {q : ProfileFor a} {p : ProfileFor b}
+    (src : ClaimSelection Codec ⟨slice, a, .checked⟩ q) (sel : ClaimSelection Codec ⟨slice, b, .checked⟩ p)
+    (shared : src.SharedFront sel) (uniform : sel.inst.UniformFront) (input : Source) :
+    (src.sourcePhase input).bind sel.finish =
+      (runFor sel.inst p input).mapError (Failure.toRefusal b) := by
+  rw [runFor_eq_phases sel.inst uniform rfl p p input]
+  unfold ClaimSelection.sourcePhase ClaimSelection.finish sourcePhaseOf
+  unfold ClaimSelection.SharedFront at shared
+  rw [shared]
+  cases failed : front (sel.inst.passes p) input with
   | error failure =>
     exact congrArg Except.error (Failure.toRefusal_fromFront (front_fromFront failed) _ _)
-  | ok admitted => rfl
+  | ok _ => rfl
 
 /-- The LCB output of the CLI's two phases is the output of a successful registered run,
 so `run_refines` covers it. -/
@@ -835,8 +1091,10 @@ theorem source_refusal_of_sparse {profile : Profile} {input : Source} {refusal :
   | none => rw [sparse] at h; cases h
   | some result =>
     rw [sparse] at h
-    unfold sourcePhase frontProduction
-    rw [front_of_sparse sparse]
+    unfold sourcePhase sourcePhaseOf
+    rw [show (slice0Instance .lcb .checked).passes (sourceProfile .lcb) =
+      production (productionProfile .lcb .x86_64Linux productionSSAWork) from rfl,
+      front_of_sparse sparse]
     cases result with
     | error failure => cases h; rfl
     | ok _ => cases h
@@ -851,8 +1109,10 @@ theorem target_refusal_of_sparse {profile : Profile} {input : Source} {stage : T
   | none => rw [sparse] at h; cases h
   | some result =>
     rw [sparse] at h
-    unfold sourcePhase frontProduction
-    rw [front_of_sparse sparse]
+    unfold sourcePhase sourcePhaseOf
+    rw [show (slice0Instance .lcb .checked).passes (sourceProfile .lcb) =
+      production (productionProfile .lcb .x86_64Linux productionSSAWork) from rfl,
+      front_of_sparse sparse]
     cases result with
     | error _ => cases h
     | ok admitted =>
@@ -874,8 +1134,10 @@ theorem target_ok_of_sparse {profile : Profile} {input : Source}
   | none => rw [sparse] at h; cases h
   | some result =>
     rw [sparse] at h
-    unfold sourcePhase frontProduction
-    rw [front_of_sparse sparse]
+    unfold sourcePhase sourcePhaseOf
+    rw [show (slice0Instance .lcb .checked).passes (sourceProfile .lcb) =
+      production (productionProfile .lcb .x86_64Linux productionSSAWork) from rfl,
+      front_of_sparse sparse]
     cases result with
     | error _ => cases h
     | ok admitted =>

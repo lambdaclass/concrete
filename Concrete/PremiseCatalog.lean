@@ -192,28 +192,31 @@ structure ComposedTheorem where
   theoremName : Lean.Name
   scope : String
   /-- The step between the theorem's conclusion and the artifact a user runs. -/
-  gap : String
+  image : String
   /-- The Lean statement of that step. -/
-  gapStatement : Lean.Name
+  imageStatement : Lean.Name
+  /-- The theorem proving that step under the named premises it states. -/
+  imageTheorem : Lean.Name
   /-- Catalog premises that stay open between the conclusion and the running image. -/
   openBeyond : List String
 
 /-- What covers the LLVM output `concrete build` writes, shared verbatim by the composed
 theorem's scope, the build-route line and `Concrete/README.md`. -/
 def llvmCoverage : String :=
-  "on LLVM profiles the registered edges before emit are validated, Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print covers the registered LLVM emitter at the exact bytes written conditionally on P_print (Concrete.Premises.P_registered_print), and no theorem composes the source-to-LLVM run under P_print (ISS-0156)"
+  "on LLVM profiles the registered edges before emit are validated, Concrete.Premises.emit_sound_of_registered_print covers the registered LLVM emitter at the exact bytes written conditionally on P_print (Concrete.Premises.P_registered_print, through Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print), and no theorem composes the source-to-LLVM run under P_print (ISS-0156)"
 
 /-- What `concrete build` writes on LCB profiles and what the composed theorem covers of it, shared
 verbatim by the composed theorem's scope and the build-route line. -/
 def lcbCoverage : String :=
-  "on LCB profiles concrete build writes lcb_body.s, the assembly EmitLCB.assemble produces from the registered output's body, and lcb_rt.ssa, the output's runtime-input bytes; slice0_source_to_lcb concludes refinement by that output as the LCBInput carrier (Concrete.Driver.finish_lcb_ran, Concrete.Driver.run_refines), not by those files, and relating them to the native image is the open statement Concrete.Premises.Slice0LCBImageGap"
+  "on LCB profiles concrete build writes lcb_body.s, the assembly EmitLCB.assemble produces from the registered output's body, and lcb_rt.ssa, the output's runtime-input bytes; slice0_source_to_lcb concludes refinement by that output as the LCBInput carrier (Concrete.Driver.finish_lcb_ran, Concrete.Driver.run_refines), not by those files, and relating that output to the native image is Concrete.Premises.Slice0LCBImage, proved under the named LCB-path premises (Concrete.Slice0EndToEnd.registered_lcb_image)"
 
 def composed : List ComposedTheorem := [
   ⟨"slice0_source_to_lcb", `Concrete.Premises.Slice0SourceToLCB,
     `Concrete.Slice0EndToEnd.registered_refines,
     s!"both Slice 0 routes of the reference registry bundle Concrete.Slice0EndToEnd.passes on LCB profiles: source safety and behavioral refinement by the emitted LCB output, with no premise. concrete build runs the checked route of this bundle (Concrete.Driver.production_eq): {lcbCoverage}. It does not cover the LLVM output concrete build writes: {llvmCoverage}. LCBInput.Execution observes only returns and traps (Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted), so its model cannot express resource exhaustion: the proof shows only that the Memory execution matched to a terminating LCB execution does not end in .resourceExhausted (Concrete.Slice0EndToEnd.LowersMemory.refines_through), and it does not establish ReferenceSSA.NoMemoryResourceExhaustion for the intermediate Memory program",
-    "no theorem or premise yet relates the registered LCB output to a native image. The open statement quantifies over successful registry runs and builds whose handoff consumes that exact output (Concrete.Premises.RegistryLCBHandoffs: pinned revision and compiler identity, body assembly, runtime lowering of its runtime input, both assemblers, the ordered link to the image) under the LCB-path premises at that output (Concrete.Premises.RegistryLCBPremises). concrete build passes that exact output to EmitLCB.assemble and the native helper under P_build_orchestration",
-    `Concrete.Premises.Slice0LCBImageGap,
+    "the registered LCB output refines the native image of every build whose handoff consumes that exact output (Concrete.Premises.RegistryLCBHandoffs: pinned revision and compiler identity, body assembly, runtime lowering of its runtime input, both assemblers, the ordered link to the image) under the LCB-path premises at that output (Concrete.Premises.RegistryLCBPremises), on every successful registry run; the handoff's assembly validates the body job, so the selected body premise applies (Concrete.Chain.lcb_outputImage). concrete build passes that exact output to EmitLCB.assemble and the native helper under P_build_orchestration, and no production native reference is registered (ISS-0159)",
+    `Concrete.Premises.Slice0LCBImage,
+    `Concrete.Slice0EndToEnd.registered_lcb_image,
     ["P_lcb_native", "P_lcb_compatibility", "P_lcb_runtime_lowering", "P_assembler", "P_link_inputs",
       "P_linker", "P_image_decode", "P_loader", "P_rt", "P_trap_site", "P_image_stack", "P_launch",
       "P_live", "P_stderr_exit", "P_isa", "P_build_orchestration", "P_digest_binding",
@@ -221,7 +224,7 @@ def composed : List ComposedTheorem := [
 ]
 
 def ComposedTheorem.line (entry : ComposedTheorem) : String :=
-  s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope}; gap: {entry.gap} [{entry.gapStatement}]; open beyond its conclusion: {", ".intercalate entry.openBeyond}"
+  s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope}; image step: {entry.image} [{entry.imageStatement} proved by {entry.imageTheorem}]; open beyond its conclusion: {", ".intercalate entry.openBeyond}"
 
 /-- Open trust boundaries for both Slice 0 build paths and the distributed tool. -/
 def all : List Premise :=

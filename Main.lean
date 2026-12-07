@@ -112,9 +112,20 @@ private def build (source dir : System.FilePath) (backend : Option String) :
   let ssaWork := Driver.ssaWorkOf resolution.settings
   let bytes ← toolIO "read source" (IO.FS.readBinFile path)
   let input ← liftExcept (Stages.Input.ofPath sourcePath bytes)
-  -- The registered front end runs first, so a source refusal wins over installation and
-  -- target failures; `Driver.build_eq_phases` shows the two phases are `Driver.build`.
-  let admitted ← liftExcept (Driver.sourcePhase input.stageSource)
+  -- Each backend's checked instance and claim are selected by the shared selection of build and
+  -- replay (`Driver.selectClaim` over `Driver.cliClaims`), at the key and a full profile of its
+  -- backend. The source phase of the first backend built runs first, at that backend's source
+  -- profile, so a source refusal wins over installation and target failures; each backend's
+  -- target phase runs at its selection at the full profile the target selects.
+  -- `Driver.cliClaims_build` shows that, for either backend and whichever backend's selection ran
+  -- the source phase, the two phases are `Driver.build` (`Driver.ClaimSelection.shared_phases_eq_run`).
+  let keyOf (b : Interfaces.BackendKind) : Driver.InstanceKey := ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩
+  let selectAt (b : Interfaces.BackendKind) (p : Driver.ProfileFor b) :
+      ExceptT Refusal IO (Driver.ClaimSelection (fun _ => Unit) (keyOf b) p) :=
+    liftExcept (Driver.selectClaim Driver.cliClaims (keyOf b) p (Driver.cliClaim (keyOf b)))
+  let first : Interfaces.BackendKind := if backend == some "llvm" then .llvm else .lcb
+  let front ← selectAt first (Driver.sourceProfile first)
+  let admitted ← liftExcept (front.sourcePhase input.stageSource)
   let executable ← toolIO "resolve compiler installation" (IO.appPath >>= IO.FS.realPath)
   let some installation := executable.parent >>= (·.parent) >>= (·.parent) >>= (·.parent)
     | throw (.internal "cannot locate the compiler installation")
@@ -125,12 +136,13 @@ private def build (source dir : System.FilePath) (backend : Option String) :
   let host := host.trimAscii.toString
   let some target := LCB.Target.ofName host
     | throw (.internal s!"native helper returned an unknown target: {host}")
-  -- Each backend writes files determined by its registered output (Concrete.Driver.finish): LLVM
+  -- Each backend writes files determined by its registered output (Concrete.Driver.ClaimSelection.finish): LLVM
   -- its two modules' bytes, LCB the assembly `EmitLCB.assemble` produces from the output's body and
   -- the output's runtime-input bytes.
   let (lcb, lcbInputs) ← if backend == some "llvm" then pure ("-", #[]) else do
+    let sel ← selectAt .lcb ⟨Driver.productionProfile .lcb target ssaWork, rfl⟩
     let output : Interfaces.LCBInput (Driver.productionProfile .lcb target ssaWork) ←
-      liftExcept (Driver.finish .lcb target ssaWork admitted)
+      liftExcept (sel.finish admitted)
     let lcb ← toolIO "locate LCB"
       (IO.FS.realPath (installation / ".lake/packages/lean-compiler-backend/.lake/build/bin/lcb"))
     let assembly ← liftExcept ((EmitLCB.assemble output).mapError LCB.assembleRefusal)
@@ -138,8 +150,9 @@ private def build (source dir : System.FilePath) (backend : Option String) :
   let mut inputs := #[]
   let mut artifacts := #[]
   if backend != some "lcb" then
+    let sel ← selectAt .llvm ⟨Driver.productionProfile .llvm target ssaWork, rfl⟩
     let output : Interfaces.LLVMInput (Driver.productionProfile .llvm target ssaWork) ←
-      liftExcept (Driver.finish .llvm target ssaWork admitted)
+      liftExcept (sel.finish admitted)
     inputs := #[("component.ll", output.bytesAt .component), ("launcher.ll", output.bytesAt .launcher)]
     artifacts := #["component.o", "launcher.o", "llvm.exe", "llvm.link.sha256"]
   if !lcbInputs.isEmpty then

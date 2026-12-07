@@ -903,3 +903,8 @@ example : ¬ PrefixSafety (effectModel false) (effectModel true) () () := by
 end Sanity
 
 end Concrete.ImageTheorem
+
+-- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms Concrete.ImageTheorem.lcbPath.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.ImageTheorem.lcbPath.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.ImageTheorem.lcbPath.eq_3
