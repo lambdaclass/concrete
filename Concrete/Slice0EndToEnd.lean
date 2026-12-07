@@ -35,6 +35,9 @@ open ConcreteSpec.StageGrammar
 /-- The Slice 0 bundle of the theorem: the production bundle `concrete build` runs. -/
 def passes (profile : Profile) : Passes slice0 profile := Driver.production profile
 
+-- Realize the equation lemma here, its owner (second-instance controls unfold `passes`).
+#guard_msgs (drop info) in #print axioms passes.eq_1
+
 /-- The production bundle registers no intra-IR passes, so every pass block is certified. -/
 theorem passes_certified (profile : Profile) (k : IRPoint) : PassesCertified (passes profile) k :=
   fun _ member => nomatch member
