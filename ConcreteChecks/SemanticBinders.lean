@@ -345,8 +345,22 @@ private def isFixedSliceLanguageEq (eqTy lhs rhs : Expr) : MetaM Bool := do
   return lhsW.getAppFn.isConstOf `ConcreteSpec.StageInterface.sliceLanguage && lhsW.getAppArgs.size == 1 &&
          rhsW.getAppFn.isConstOf `ConcreteSpec.StageInterface.sliceLanguage && rhsW.getAppArgs.size == 1
 
-/-- Recognize a successful run `run … = .ok output` at any `Except ε β`, returning `β`: the
-equation fixes the result to an output, so only the output type is a carrier. -/
+/-- The exact heterogeneous refusal type `Σ R : Type, R` of `Pipeline.run` and
+`RoutePipeline.run`. -/
+private def isPipelineRefusalType (errTy : Expr) : MetaM Bool := do
+  let errTy ← whnf errTy
+  unless errTy.getAppFn.isConstOf `Sigma && errTy.getAppArgs.size == 2 do
+    return false
+  unless (← whnf errTy.getAppArgs[0]!) == .sort (.succ .zero) do
+    return false
+  match ← whnf errTy.getAppArgs[1]! with
+  | .lam _ _ (.bvar 0) _ => return true
+  | _ => return false
+
+/-- Recognize a successful registered run `run … = .ok output`, returning the output type `β`:
+the equation fixes the result to an output, so only the output type is a carrier. The error
+type must be a sealed refusal type of a registered run: the pipeline's `Σ R : Type, R` or the
+driver's stage-tagged `Concrete.Driver.Failure`. Any other error type is audited as a carrier. -/
 private def isRunOkEq (eqTy lhs rhs : Expr) : MetaM (Option Expr) := do
   let lhsW ← whnfCore lhs
   let rhsW ← whnfCore rhs
@@ -354,6 +368,9 @@ private def isRunOkEq (eqTy lhs rhs : Expr) : MetaM (Option Expr) := do
     return none
   let eqTyW ← whnf eqTy
   unless eqTyW.getAppFn.isConstOf `Except && eqTyW.getAppArgs.size == 2 do
+    return none
+  let errTy := eqTyW.getAppArgs[0]!
+  unless (← whnf errTy).isConstOf `Concrete.Driver.Failure || (← isPipelineRefusalType errTy) do
     return none
   return some eqTyW.getAppArgs[1]!
 
@@ -2000,20 +2017,43 @@ def badRegisteredPasses : AuditM (Option (Name × String)) := do
     if let some f := hit then return some f
   return none
 
+/-- Expose the registered pass lists of the registered bundles (`opaqueData`) in `e`. A
+registered bundle is audited as data: its stage functions stay opaque (the atom is irreducible
+for the audit), but its pass blocks are its registered lists of `IRPass` code, which `registry`
+folds into the pass-block pipelines (`foldPasses`). Every application `atom args` of type
+`PassFunctions …` becomes the bundle with the same opaque stage fields and the atom's actual
+`passesAt` family (read through the atom's definition), as `auditTopLevel` builds for a
+registered bundle binder. `foldPasses`, `pipelineAppend` and the structural recursion of
+`Pipeline.Corresponds` then reduce through the registered pass lists to concrete pipeline
+constructors, whose stages and pass code the audit inspects. The identity when `opaqueData` is
+empty (the frozen audit). -/
+private def exposeRegisteredPasses (e : Expr) : AuditM Expr := do
+  let atoms := (← get).opaqueData
+  if atoms.isEmpty then return e
+  Meta.transform e (post := fun sub => do
+    let .const c _ := sub.getAppFn | return .continue
+    unless atoms.contains c do return .continue
+    let ty ← whnf (← inferType sub)
+    unless ty.getAppFn.isConstOf `Concrete.Interfaces.PassFunctions && ty.getAppNumArgs == 5 do
+      return .continue
+    let passesAt ← withTransparency .all <|
+      whnf (mkProj `Concrete.Interfaces.PassFunctions 9 sub)
+    return .done (mkConcretePasses ty sub passesAt))
+
 /-- Check a theorem, proposition definition, or `Prop`-valued inductive declaration. -/
 def checkDecl (name : Name) : AuditM (Option (Name × Name)) := do
   let env ← getEnv
   let root := privateToUserName name
   match env.find? name with
-  | some (.thmInfo info) => auditTopLevel root info.type true true
+  | some (.thmInfo info) => auditTopLevel root (← exposeRegisteredPasses info.type) true true
   | some (.defnInfo info) =>
     let tyHit ←
       if ← resultIsPropExpr info.type then
-        auditTopLevel root info.type true true
+        auditTopLevel root (← exposeRegisteredPasses info.type) true true
       else
         pure none
     if let some hit := tyHit then return some hit
-    auditTopLevel root info.value true true
+    auditTopLevel root (← exposeRegisteredPasses info.value) true true
   | some (.inductInfo info) =>
     if ← resultIsPropExpr info.type then
       auditPropExpr root (.const name []) true

@@ -40,9 +40,11 @@ gate reads the registration as data and names no slice, key count or instance of
 8. Axioms: the roots, spines, compositions, driver theorems and every `Concrete.Chain`
    declaration depend only on propext, Quot.sound and Classical.choice.
 9. Semantic binders: the shared engine of the frozen audit (`ConcreteChecks.SemanticBinders`)
-   finds no open semantic binder in the spines, compositions, driver theorems, semantically
-   composed roots and their statements, the realization and the pass-block contract, with the
-   registered bundles audited as data (`auditedDeclarations`, `checkBinders`).
+   finds no open semantic binder in the spines, compositions, driver theorems, every root and
+   its statement (the LLVM roots included), the realization and the pass-block contract, with
+   the registered bundles audited as data whose registered pass lists the audit follows
+   (`auditedDeclarations`, `checkBinders`). A successful run equation is a carrier only at a
+   sealed refusal type.
 
 Controls run the same checker on mutated inputs and require the targeted diagnostic. A second
 registration (`ConcreteChecks.StageInterfaces.SecondInstanceControl`: its own selector, chains,
@@ -516,17 +518,17 @@ def bundles (inputs : Inputs) : MetaM (List Name) := do
       if let some head := body.getAppFn.constName? then names := names ++ [head]
   return names.eraseDups
 
-/-- The declarations whose statements the semantic-binder audit inspects: every spine, shared
-composition and driver theorem with its statement; every root that composes its realized chain
-semantically, with its statement; the realization every root goes through and the pass-block
-contract; and every slot theorem of the `Concrete.Chain` namespace. A root without a composition
-concludes only the structural realization of its run (`SlotSeq.Realizes`), whose stage contracts
-its audited spine already carries. The native gap statements quantify over native models by
-design and are checked by name, endpoints and kind instead. -/
+/-- The declarations whose statements the semantic-binder audit inspects: every spine, root,
+shared composition and driver theorem with its statement; the realization every root goes
+through and the pass-block contract; and every slot theorem of the `Concrete.Chain` namespace.
+A root without a composition (the LLVM roots) concludes the structural realization of its run
+(`SlotSeq.Realizes`), audited through the registered bundle's actual pass lists
+(`EndToEndAudit.checkDecl`). The native gap statements quantify over native models by design and
+are checked against their pinned contracts instead. -/
 def auditedDeclarations (inputs : Inputs) : List Name :=
   (inputs.chains.flatMap (fun c =>
-    [c.spine] ++ c.compose.toList ++ (c.driver.map fun d => [d.1, d.2]).toList.flatten ++
-      (if c.compose.isSome then [c.root, c.rootStatement] else []) ++
+    [c.spine, c.root, c.rootStatement] ++ c.compose.toList ++
+      (c.driver.map fun d => [d.1, d.2]).toList.flatten ++
       ((routeSlots c.key.route).slots.map (c.binding · |>.witness)).filter (`Concrete.Chain).isPrefixOf) ++
     [``SlotChainProof.realize, ``PassesCertified]).eraseDups
 
@@ -679,6 +681,28 @@ theorem bypassDriver : Concrete.Premises.Slice0DriverRefines := by
   exact bypassRefines route
     ((congrArg (Except.mapError Failure.erase) ran).symm.trans (run_erase _ route input)).symm
 
+/-- The LLVM run statement under a caller-selected decoder: an open semantic binder in a root
+without a composition. -/
+def OpenDecoderLLVMRealizes : Prop :=
+  ∀ decode : ByteArray → Option UInt8, decode ByteArray.empty = none →
+    Concrete.Premises.RegistryLLVMRealizes
+
+/-- The LLVM root under that decoder: the same realization of the route's witness. -/
+theorem openDecoderRealizes : OpenDecoderLLVMRealizes := by
+  intro _ _ target maxSlots maxStack maxWork route input output print ran
+  cases route with
+  | checked => exact (checkedLLVMSpine print).realize (ready ran) ran
+  | unchecked => exact (uncheckedLLVMSpine print).realize (ready ran) ran
+
+/-- A successful run whose error type is a decoder: not a sealed refusal type. -/
+def DecoderErrorRun : Prop :=
+  (Except.ok 0 : Except (ByteArray → Option UInt8) Nat) = Except.ok 0
+
+/-- A successful run whose error type hides a decoder in a subtype. -/
+def SubtypeErrorRun : Prop :=
+  (Except.ok 0 : Except { _n : Nat // ¬ ∃ d : ByteArray → UInt64, d ByteArray.empty = 0 } Nat) =
+    Except.ok 0
+
 /-- The public statement under a caller-selected decoder: an open semantic binder. -/
 def PlantedBinderStatement : Prop :=
   ∀ decode : ByteArray → Option UInt8, decode ByteArray.empty ≠ none →
@@ -688,6 +712,10 @@ end TheoremChainControls
 
 /-! ## Run -/
 
+-- The semantic-binder audit of the LLVM roots and statements follows the registered pass lists
+-- through every slot's realized handoff; the production audit and its controls need more than
+-- the default budget.
+set_option maxHeartbeats 2000000 in
 open TheoremChain in
 #eval show CommandElabM Unit from liftTermElabM do
   let base : Inputs :=
@@ -729,6 +757,11 @@ open TheoremChain in
       { base with chains := editChain llvmChecked fun e =>
           { e with rootStatement := ``Concrete.Premises.Slice0SourceToLCB } },
       "registered_realizes_llvm: its statement is not Concrete.Premises.Slice0SourceToLCB"),
+    ("an LLVM root and statement under a caller-selected decoder",
+      { base with chains := editChain llvmChecked fun e =>
+          { e with root := ``TheoremChainControls.openDecoderRealizes
+                   rootStatement := ``TheoremChainControls.OpenDecoderLLVMRealizes } },
+      "TheoremChainControls.openDecoderRealizes: open semantic binder decode"),
     ("a driver theorem through a bypassing root",
       { base with chains := editChain lcbChecked fun e =>
           { e with driver := some (``TheoremChainControls.bypassDriver, ``Concrete.Premises.Slice0DriverRefines) } },
@@ -799,6 +832,13 @@ open TheoremChain in
   unless (message.splitOn "open semantic binder decode").length > 1 do
     throwError "theorem chain control an open semantic binder: got {message}"
   IO.println "ok   control: the theorem chain rejects an open semantic binder in a production statement"
+  -- A successful-run equation admits only a sealed refusal type as its error type.
+  for control in [``TheoremChainControls.DecoderErrorRun, ``TheoremChainControls.SubtypeErrorRun] do
+    let .error message ← checkBinders (← bundles base) [control]
+      | throwError "theorem chain accepted a run equation over {control}'s error type"
+    unless (message.splitOn s!"{control}: open semantic binder eqType").length > 1 do
+      throwError "theorem chain control {control}: got {message}"
+    IO.println s!"ok   control: the theorem chain rejects a run equation whose error type is no refusal ({control})"
   IO.println "ok   theorem chain: every registered route and backend derives its theorem from its ordered witness"
 
 /-! ## Ill-typed witnesses
@@ -811,6 +851,7 @@ must fail with its own diagnostic. -/
 selection, chain, root and statement) passes the same checker unedited; its chains with the
 production selection domain theorem are refused at the selection domain. -/
 
+set_option maxHeartbeats 2000000 in
 open TheoremChain in
 #eval show CommandElabM Unit from liftTermElabM do
   let chains := ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningChains
