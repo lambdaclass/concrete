@@ -12,10 +12,10 @@ structure Seed where
   index : Nat
   deriving BEq, Repr
 
-def Seed.text (s : Seed) : String := s!"slice0-v1:{s.campaign}:{s.index}"
+def Seed.text (s : Seed) : String := s!"slice0-v2:{s.campaign}:{s.index}"
 
 def Seed.parse (text : String) : Option Seed := do
-  let ["slice0-v1", campaign, index] := text.splitOn ":" | none
+  let ["slice0-v2", campaign, index] := text.splitOn ":" | none
   let c ← campaign.toNat?
   let i ← index.toNat?
   if c >= 2^64 || i >= 2^64 then none else pure ()
@@ -100,13 +100,15 @@ def Program.lines {n : Nat} (layout : Layout) : Program n → List String
   | .bind rhs rest =>
     s!"    let {layout.name n}: u8 = {rhs.render layout false};" :: rest.lines layout
 
-def Program.source (program : Program 0) (layout : Layout) : String :=
+private def Layout.source (layout : Layout) (body : List String) : String :=
   let eol := if layout.crlf then "\r\n" else "\n"
   let header := if layout.comment then ["// generated Slice 0 case"] else []
-  String.intercalate eol (header ++ ["fn main() -> u8 {"] ++ program.lines layout ++ ["}", ""])
+  String.intercalate eol (header ++ ["fn main() -> u8 {"] ++ body ++ ["}", ""])
 
-/-- Caps for the random grammar. Every random RHS is either a bounded expression
-or a bounded expression plus a read of the preceding local. -/
+def Program.source (program : Program 0) (layout : Layout) : String :=
+  layout.source (program.lines layout)
+
+/-- Caps for generated bindings and the optional expression around required reads. -/
 def maxBindings : Nat := 8
 def maxExprDepth : Nat := 3
 
@@ -126,30 +128,42 @@ private def randomExpr (scope ceiling : Nat) : Nat → Gen (Expr scope)
     if (← pick 3) == 0 then randomExpr scope ceiling 0
     else return .add (← randomExpr scope ceiling depth) (← randomExpr scope ceiling depth)
 
-private def randomUsingLatest (scope ceiling : Nat) : Gen (Expr scope) :=
-  match scope with
-  | 0 => randomExpr 0 ceiling maxExprDepth
-  | n + 1 => do
-    let expr ← randomExpr (n+1) ceiling maxExprDepth
-    let last := Expr.var ⟨n, Nat.lt_succ_self n⟩
-    if (← pick 2) == 0 then return .add last expr
-    else return .add expr last
+/-- Required reads can stand alone, combine with each other, or combine with a
+random expression. A binding may be read in any later statement. -/
+private def withReads {scope : Nat} (ceiling : Nat) (required : List (Fin scope)) :
+    Gen (Expr scope) := do
+  match required with
+  | [] => randomExpr scope ceiling maxExprDepth
+  | head :: tail =>
+    let reads := tail.foldl (fun expr index => .add expr (.var index)) (.var head)
+    if (← pick 2) == 0 then return reads
+    let extra ← randomExpr scope ceiling maxExprDepth
+    if (← pick 2) == 0 then return .add reads extra
+    return .add extra reads
 
-private def randomBody (scope ceiling : Nat) : Nat → Gen (Program scope)
-  | 0 => return .ret (← randomUsingLatest scope ceiling)
-  | count + 1 =>
-    return .bind (← randomUsingLatest scope ceiling) (← randomBody (scope+1) ceiling count)
+private def randomBody (scope ceiling : Nat) (pending : List (Fin scope)) :
+    Nat → Gen (Program scope)
+  | 0 => return .ret (← withReads ceiling pending)
+  | count + 1 => do
+    let mut now := []
+    let mut later := []
+    for index in pending do
+      if (← pick 2) == 0 then now := index :: now
+      else later := index.castSucc :: later
+    let rhs ← withReads ceiling now
+    let rest ← randomBody (scope + 1) ceiling (⟨scope, Nat.lt_succ_self scope⟩ :: later) count
+    return .bind rhs rest
 
 def randomProgram : Gen (Program 0) := do
   let ceiling := if (← pick 2) == 0 then 3 else 255
-  randomBody 0 ceiling (← pick (maxBindings + 1))
+  randomBody 0 ceiling [] (← pick (maxBindings + 1))
 
 def randomLayout : Gen Layout := do
   return ⟨(← pick 2) == 0, (← pick 2) == 0, (← pick 2) == 0, (← pick 2) == 0⟩
 
 
 inductive Refusal where
-  | utf8 | bom | nul | leadingZero | digitLimit | missingSemicolon | suffix | radix
+  | utf8 | bom | nul | leadingZero | missingSemicolon | suffix | radix
   | multiply | conditional | mutableBinding | outOfRange | duplicate | reserved
   | wildcard | unbound | unused | fallthrough | unreachable
   deriving BEq, Repr
@@ -159,7 +173,6 @@ def Refusal.label : Refusal → String
   | .bom => "bom"
   | .nul => "nul"
   | .leadingZero => "leading-zero"
-  | .digitLimit => "digit-limit"
   | .missingSemicolon => "missing-semicolon"
   | .suffix => "integer-suffix"
   | .radix => "non-decimal-literal"
@@ -176,7 +189,7 @@ def Refusal.label : Refusal → String
   | .unreachable => "unreachable-statement"
 
 def refusals : Array Refusal :=
-  #[.utf8, .bom, .nul, .leadingZero, .digitLimit, .missingSemicolon, .suffix, .radix,
+  #[.utf8, .bom, .nul, .leadingZero, .missingSemicolon, .suffix, .radix,
     .multiply, .conditional, .mutableBinding, .outOfRange, .duplicate, .reserved,
     .wildcard, .unbound, .unused, .fallthrough, .unreachable]
 
@@ -191,7 +204,6 @@ def Refusal.source (kind : Refusal) (value : UInt8) : ByteArray :=
   | .bom => ByteArray.mk #[0xef, 0xbb, 0xbf] ++ good
   | .nul => ByteArray.mk #[0] ++ good
   | .leadingZero => wrap s!"return 0{n};"
-  | .digitLimit => wrap s!"return 1{String.ofList (List.replicate 1023 '0')}{n % 10};"
   | .missingSemicolon => wrap s!"return {n}"
   | .suffix => wrap s!"return {n}u8;"
   | .radix => wrap s!"return 0x{n % 10};"
@@ -204,26 +216,70 @@ def Refusal.source (kind : Refusal) (value : UInt8) : ByteArray :=
   | .wildcard => wrap s!"let _: u8 = {n}; return 0;"
   | .unbound => wrap s!"return {n} + x;"
   | .unused => wrap s!"let x: u8 = {n}; return 0;"
-  | .fallthrough => wrap s!"// {n}\n"
+  | .fallthrough => wrap s!"let x: u8 = {n};"
   | .unreachable => wrap s!"return {n}; return 0;"
+
+/-- Each mutation changes one part of a generated program. The rest of the
+program and its layout are retained. -/
+inductive Mutation where
+  | utf8 | bom | nul | missingSemicolon | multiply
+  deriving BEq
+
+private def Mutation.refusal : Mutation → Refusal
+  | .utf8 => .utf8
+  | .bom => .bom
+  | .nul => .nul
+  | .missingSemicolon => .missingSemicolon
+  | .multiply => .multiply
+
+private def Mutation.lines (kind : Mutation) {scope : Nat} (layout : Layout) :
+    Program scope → List String
+  | .bind rhs rest =>
+    s!"    let {layout.name scope}: u8 = {rhs.render layout false};" :: kind.lines layout rest
+  | .ret expr =>
+    let value := expr.render layout false
+    [match kind with
+     | .missingSemicolon => s!"    return {value}"
+     | .multiply => s!"    return ({value}) * 1;"
+     | _ => s!"    return {value};"]
+
+private def Mutation.source (kind : Mutation) (program : Program 0) (layout : Layout) :
+    ByteArray :=
+  let text := (layout.source (kind.lines layout program)).toUTF8
+  match kind with
+  | .utf8 => ByteArray.mk #[0xff] ++ text
+  | .bom => ByteArray.mk #[0xef, 0xbb, 0xbf] ++ text
+  | .nul => ByteArray.mk #[0] ++ text
+  | _ => text
+
+private def mutations : Array Mutation :=
+  #[.utf8, .bom, .nul, .missingSemicolon, .multiply]
 
 inductive Input where
   | typed (program : Program 0) (layout : Layout)
   | badSource (kind : Refusal) (payload : UInt8)
+  | longDecimal (overLimit : Bool) (lastDigit : UInt8)
+  | mutated (kind : Mutation) (program : Program 0) (layout : Layout)
 
 def Input.source : Input → ByteArray
   | .typed p layout => (p.source layout).toUTF8
   | .badSource kind payload => kind.source payload
+  | .mutated kind p layout => kind.source p layout
+  | .longDecimal overLimit lastDigit =>
+    let zeros := String.ofList (List.replicate (if overLimit then 1023 else 1022) '0')
+    s!"fn main() -> u8 \{ return 1{zeros}{lastDigit % 10}; }\n".toUTF8
 
 inductive Expected where
   | exit (value : UInt8)
   | overflow (slot : Nat)
   | refusal (kind : Refusal)
+  | scannerExhaustion
   deriving BEq, Repr
 
 def Expected.sameClass : Expected → Expected → Bool
   | .exit _, .exit _ | .overflow _, .overflow _ => true
   | .refusal a, .refusal b => a == b
+  | .scannerExhaustion, .scannerExhaustion => true
   | _, _ => false
 
 /-- Predict the class and count addition slots on the generated tree. This is
@@ -250,6 +306,9 @@ private def Program.predict {n : Nat} (env : Fin n → UInt8) : Program n → Pr
 
 def Input.expected : Input → Expected
   | .badSource kind _ => .refusal kind
+  | .mutated kind _ _ => .refusal kind.refusal
+  | .longDecimal false _ => .refusal .outOfRange
+  | .longDecimal true _ => .scannerExhaustion
   | .typed p _ =>
     match (p.predict Fin.elim0).run 0 with
     | .ok (value, _) => .exit value
@@ -275,8 +334,14 @@ def witnesses : Array Input := #[
     {groupLeft := true},
   .typed (.bind (.add (.lit 255) (.lit 1)) (.ret (.add firstLocal (.lit 2)))) {},
   .typed (.bind (.add (.lit 254) (.lit 1)) (.ret (.add firstLocal (.lit 1)))) {},
-  .typed (.ret (longChain 480)) {},
-  .typed (.ret (longChain 488)) {}
+  -- Checked nonoverflowing additions each contribute four LCB values and
+  -- definitions. Values are checked before definitions in canonical admission.
+  .typed (.ret (longChain 120)) {},
+  .typed (.ret (longChain 121)) {},
+  .typed (.ret (longChain 122)) {},
+  .typed (.ret (longChain 123)) {},
+  .longDecimal false 7,
+  .longDecimal true 7
 ]
 
 def prefixLength : Nat := witnesses.size + refusals.size
@@ -291,6 +356,9 @@ def generate (seed : Seed) : Input :=
       let gen := do
         let program ← randomProgram
         let layout ← randomLayout
+        if (← pick 4) == 0 then
+          let kind := mutations[(← pick mutations.size)]?.getD .multiply
+          return Input.mutated kind program layout
         return Input.typed program layout
       (gen.run initial).1
 
@@ -337,6 +405,9 @@ private def Program.coverage {n : Nat} (layout : Layout) : Program n → List St
 def Input.coverage (input : Input) : List String :=
   match input with
   | .badSource kind _ => [s!"refusal/{kind.label}"]
+  | .mutated kind _ _ => [s!"refusal/{kind.refusal.label}", s!"mutation/{kind.refusal.label}"]
+  | .longDecimal false _ => ["refusal/literal-out-of-range", "scanner/digits-at-limit"]
+  | .longDecimal true _ => ["scanner/digit-limit"]
   | .typed p layout =>
     let layoutTags :=
       [if layout.crlf then "crlf" else "lf"] ++
@@ -346,8 +417,8 @@ def Input.coverage (input : Input) : List String :=
       | .exit value =>
         if value.toNat ∈ [0, 134, 255] then ["exit", s!"exit/{value}"] else ["exit"]
       | .overflow slot => ["overflow", s!"overflow-slot/{slot}"]
-      | .refusal _ => []
-    let longTags := if p.returnSize >= 480 then [s!"long-chain/{p.returnSize}"] else []
+      | .refusal _ | .scannerExhaustion => []
+    let longTags := if p.returnSize >= 120 then [s!"long-chain/{p.returnSize}"] else []
     (p.coverage layout ++ p.orderCoverage ++ layoutTags ++ outcomeTags ++ longTags).eraseDups
 
 /-- Counts cases containing each feature. All counts describe generated inputs. -/
@@ -367,8 +438,8 @@ private def Program.weight {n : Nat} : Program n → Nat
   | .bind rhs rest => 1 + rhs.weight + rest.weight
 
 private def Input.weight : Input → Nat
-  | .badSource _ payload => payload.toNat
-  | .typed p layout =>
+  | .badSource _ payload | .longDecimal _ payload => payload.toNat
+  | .typed p layout | .mutated _ p layout =>
     p.weight + ([layout.crlf, layout.comment, layout.groupLeft, layout.contextualName].count true)
 
 private def smallerLiteral (value : UInt8) : List UInt8 :=
@@ -402,9 +473,13 @@ private def Layout.reductions (layout : Layout) : List Layout :=
 
 private def Input.reductions : Input → List Input
   | .badSource kind payload => (smallerLiteral payload).map (.badSource kind)
-  | .typed p layout =>
-    (layout.reductions.map (.typed p)) ++
-    ((p.reductions.filter Program.allUsed).map fun next => .typed next layout)
+  | .longDecimal overLimit digit => (smallerLiteral digit).map (.longDecimal overLimit)
+  | .typed p layout => reduceProgram .typed p layout
+  | .mutated kind p layout => reduceProgram (.mutated kind) p layout
+where
+  reduceProgram (make : Program 0 → Layout → Input) (p : Program 0) (layout : Layout) :=
+    (layout.reductions.map (make p)) ++
+    ((p.reductions.filter Program.allUsed).map fun next => make next layout)
 
 /-- Require a strict decrease and a byte-level change on every accepted edge.
 The caller must check the *same* discrepancy on each candidate using the
@@ -418,9 +493,9 @@ def shrink (initial : Input) (stillFails : Input → IO Bool) : IO Input := do
     | fuel + 1, current => do
       let currentBytes := current.source.data
       for next in current.reductions do
-        if next.weight < current.weight && next.source.data != currentBytes &&
-            next.expected.sameClass expected && (← stillFails next) then
-          return ← loop fuel next
+        unless next.weight < current.weight && next.source.data != currentBytes &&
+            next.expected.sameClass expected do continue
+        if ← stillFails next then return ← loop fuel next
       return current
   loop initial.weight initial
 
@@ -432,6 +507,9 @@ private def Expected.json : Expected → Json
   | .overflow slot => Json.mkObj [("class", toJson "overflow"),
       ("additionSlot", toJson slot), ("checked", toJson "refusal"), ("unchecked", toJson "trap")]
   | .refusal kind => Json.mkObj [("class", toJson "refusal"), ("case", toJson kind.label)]
+  | .scannerExhaustion => Json.mkObj [("class", toJson "scanner-exhaustion"),
+      ("case", toJson "digit-limit"), ("limit", toJson (1024 : Nat)),
+      ("sourceRefusal", toJson Refusal.outOfRange.label)]
 
 private def sourceJson (input : Input) : Json :=
   let bytes := input.source
@@ -487,13 +565,14 @@ private def requiredCoverage : List String :=
     "literal/127", "literal/128", "literal/134", "literal/254", "literal/255",
     "exit/0", "exit/134", "exit/255", "overflow-slot/0", "overflow-slot/1",
     "competing-operand-traps", "right-operand-trap", "first-binding-trap",
-    "long-chain/480", "long-chain/488"] ++ refusals.toList.map fun kind => s!"refusal/{kind.label}"
+    "long-chain/120", "long-chain/121", "long-chain/122", "long-chain/123",
+    "scanner/digits-at-limit", "scanner/digit-limit"] ++ refusals.toList.map fun kind => s!"refusal/{kind.label}"
 
 private def selfTest : IO Unit := do
   let (_, word) := (pick 256).run 0
   require (mix word == 0xe220a8397b1dcdaf) "SplitMix64 reference vector changed"
-  for bad in ["slice0-v2:0:0", "slice0-v1:00:0", "slice0-v1:0:-1",
-              "slice0-v1:18446744073709551616:0", "slice0-v1:0:18446744073709551616"] do
+  for bad in ["slice0-v1:0:0", "slice0-v2:00:0", "slice0-v2:0:-1",
+              "slice0-v2:18446744073709551616:0", "slice0-v2:0:18446744073709551616"] do
     require (Seed.parse bad |>.isNone) s!"accepted invalid seed {bad}"
   for campaign in [0, 1, 0xffffffffffffffff] do
     let mut counts : Lean.NameMap Nat := {}
@@ -504,16 +583,78 @@ private def selfTest : IO Unit := do
       let input := generate seed
       require (seed == replay && input.source.data == (generate replay).source.data)
         s!"source is not reproducible: {seed.text}"
-      if let .typed p _ := input then
+      match input with
+      | .typed p _ | .mutated _ p _ =>
         require p.allUsed s!"unused generated binding: {seed.text}"
+      | _ => pure ()
       counts := countCoverage counts input
     for tag in requiredCoverage do
       require ((counts.find? (Lean.Name.mkSimple tag)).isSome) s!"missing coverage {tag}"
 
   let golden := generate ⟨20261207, 45⟩
-  let goldenText := "fn main() -> u8 {\r\n    let v0: u8 = 0;\r\n" ++
-    "    return 1 + (2 + 3) + (0 + v0) + v0;\r\n}\r\n"
-  require (golden.source.data == goldenText.toUTF8.data) "slice0-v1 random source golden changed"
+  let goldenText := "// generated Slice 0 case\r\nfn main() -> u8 {\r\n" ++
+    "    let vec_pop: u8 = 0;\r\n    return vec_pop;\r\n}\r\n"
+  require (golden.source.data == goldenText.toUTF8.data) "slice0-v2 atomic return golden changed"
+
+  let independent := generate ⟨20261207, 102⟩
+  let .mutated .missingSemicolon program layout := independent
+    | throw (IO.userError "seeded missing-semicolon case disappeared")
+  let good := "// generated Slice 0 case\nfn main() -> u8 {\n" ++
+    "    let v0: u8 = 0;\n    let v1: u8 = 3;\n    return v1 + v0;\n}\n"
+  require ((program.source layout) == good &&
+      independent.source.data == (good.replace "+ v0;" "+ v0").toUTF8.data)
+    "seeded mutation did not preserve the independent atomic bindings"
+  let multiplication := generate ⟨20261207, 37⟩
+  require (multiplication.expected == .refusal .multiply &&
+      multiplication.coverage.contains "mutation/unsupported-multiply")
+    "seeded unsupported mutation disappeared"
+  require ((generate ⟨20261207, 42⟩).expected == multiplication.expected &&
+      (generate ⟨20261207, 42⟩).source.data != multiplication.source.data)
+    "unsupported mutation stopped varying its source"
+
+  let multi := generate ⟨20261207, 39⟩
+  let rewritten := "fn main() -> u8 {\n    let v0: u8 = 3 + 0;\n    return v0;\n}\n"
+  let mismatch := fun (candidate : Input) => pure
+    (candidate.source.data == multi.source.data || candidate.source.data == rewritten.toUTF8.data)
+  let removed ← shrink multi mismatch
+  require (multi.expected == .exit 4 && removed.expected == .exit 3 &&
+      removed.source.data == rewritten.toUTF8.data)
+    "deleting the outer binding did not rewrite the RHS and shift the surviving local"
+
+  let overflow := generate ⟨0, 6⟩
+  -- Smaller successful exits exist and the predicate accepts them. The class
+  -- guard must discard them before consulting the discrepancy predicate.
+  require (overflow.reductions.any (fun candidate =>
+      candidate.expected == .exit 0 && candidate.weight < overflow.weight))
+    "overflow control lacks a smaller successful candidate"
+  let observedExit ← IO.mkRef false
+  let minimizedOverflow ← shrink overflow fun candidate => do
+    if !candidate.expected.sameClass (.overflow 0) then observedExit.set true
+    return true
+  require (!(← observedExit.get) && minimizedOverflow.expected == .overflow 0 &&
+      minimizedOverflow.weight < overflow.weight)
+    s!"overflow shrink: saw exit {(← observedExit.get)}, result {repr minimizedOverflow.expected}, weight {minimizedOverflow.weight} from {overflow.weight}"
+
+  let minimizedRefusal ← shrink independent fun _ => pure true
+  require (minimizedRefusal.expected == .refusal .missingSemicolon &&
+      minimizedRefusal.source.data == "fn main() -> u8 {\n    return 0\n}\n".toUTF8.data)
+    "shrinking did not preserve the seeded refusal"
+  let digitLimit := generate ⟨0, 15⟩
+  let atLimit := generate ⟨0, 14⟩
+  let minimizedDigits ← shrink digitLimit fun _ => pure true
+  require (minimizedDigits.expected == .scannerExhaustion &&
+      minimizedDigits.source.data.size == digitLimit.source.data.size &&
+      minimizedDigits.source.data != digitLimit.source.data &&
+      !minimizedDigits.expected.sameClass atLimit.expected)
+    "shrinking conflated scanner exhaustion with source refusal"
+
+  let initiallyRejected ← try
+    let _ ← shrink (generate ⟨0, 0⟩) fun _ => pure false
+    pure false
+  catch
+    | .userError message => pure (message == "the original input does not reproduce the discrepancy")
+    | error => throw error
+  require initiallyRejected "shrinker accepted an initially non-failing input"
 
   -- Model an off-by-one result bug that affects successful nonzero returns.
   -- Only the plumbing is under test until a registered oracle is available.
@@ -554,7 +695,7 @@ private def selfTest : IO Unit := do
 private def parseSeed (text : String) : IO Seed :=
   match Seed.parse text with
   | some seed => pure seed
-  | none => throw (IO.userError "expected canonical seed slice0-v1:<uint64>:<uint64>")
+  | none => throw (IO.userError "expected canonical seed slice0-v2:<uint64>:<uint64>")
 
 def run : List String → IO Unit
   | ["self-test"] => selfTest

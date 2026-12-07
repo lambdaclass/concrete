@@ -5,20 +5,23 @@ absent and its parent must exist.
 
 ```sh
 nix develop -c env LEAN_NUM_THREADS=4 lake env lean -M 16000 --run \
-  scripts/checks/compiler/diff_fuzz/Slice0.lean generate slice0-v1:20261207:0 64 corpus
+  scripts/checks/compiler/diff_fuzz/Slice0.lean generate slice0-v2:20261207:0 64 corpus
 
 nix develop -c env LEAN_NUM_THREADS=4 lake env lean -M 16000 --run \
-  scripts/checks/compiler/diff_fuzz/Slice0.lean replay slice0-v1:20261207:45 case-45
+  scripts/checks/compiler/diff_fuzz/Slice0.lean replay slice0-v2:20261207:45 case-45
 
 nix develop -c env LEAN_NUM_THREADS=4 lake env lean -M 16000 --run \
   scripts/checks/compiler/diff_fuzz/Slice0.lean self-test
 ```
 
-A key has the form `slice0-v1:<campaign>:<index>`. Both numbers use canonical
+A key has the form `slice0-v2:<campaign>:<index>`. Both numbers use canonical
 unsigned 64-bit decimal. A campaign starts at index zero. Its mandatory prefix
 includes arithmetic and process boundaries, binding reuse, operand and statement
-order, long addition chains, and single-defect source templates. The seeded tail
+order, LCB boundary chains, and single-defect source templates. The seeded tail
 varies expression shape, literals, prior-local reads, statement count, and layout.
+It also mutates generated programs with encoding, syntax, and unsupported-operator
+cases. Bindings may first be read in any later statement, and a local read can
+form a whole expression. Version 2 supersedes the review draft's version 1 keys.
 A given key selects the same source bytes independently of the campaign length.
 Changes to key-to-source mapping require a new seed version.
 
@@ -26,7 +29,13 @@ Each case has an exact-byte `source.con` and a `record.json` containing the repl
 key, source, expected class, and coverage. Source text is UTF-8 when it decodes
 successfully. Invalid UTF-8 is stored as a JSON byte array. An overflow prediction
 carries the zero-based addition ordinal in evaluation order. Refusal case labels
-identify the input template and are separate from the future located rule IDs.
+identify the input defect and are separate from the future located rule IDs.
+The 1,024-digit control is a source refusal for an out-of-range literal. The
+1,025-digit control records `scanner-exhaustion` with a separate
+`sourceRefusal` field for the declarative result. The shrinker preserves this
+distinction. The checked LCB boundary chains have 120 through 123 additions,
+which lower to 480, 484, 488, and 492 definitions and values. Their source
+expectation is exit 42.
 `coverage.json` counts cases with each label, once per case. The counts describe
 generated inputs. Backend admission and route coverage require observations
 from the downstream runners.
