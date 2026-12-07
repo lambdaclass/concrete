@@ -1306,6 +1306,50 @@ the outer slot 2, and a preceding binding shifts `255 + 1` to slot 1. The regist
 observe the stamped site directly. `Transition.lean` joins the sealed inventory (22 to 23) with
 the final re-pin.
 
+#### 7. The located Slice 1 decoder (brief-v2 step 4)
+
+Old: `Surface1.SourceProgram` held no locations past the statement keywords. `decodeSurface1`
+(`Spec/SliceGrammar.lean`) discarded the CST token spans. The `structDecl` and `letDestructure`
+grammar actions dropped the declaration name's, closing brace's and destructure pattern's leaves.
+The proved decoder statement covered only `Surface1.Derives` of the decoded program.
+
+New: the Slice 1 AST (`ConcreteSpec/Surface1.lean`) keeps the locations listed below, plus each
+construct's extent (`extent first last = statementSpan first last`):
+
+- declaration, binder, wildcard, type, literal, read, move keyword and name;
+- constructor name and extent;
+- operator, call, return operand and closing brace.
+
+`Surface1.Derives` fixes every location to its token. `ExprDerives`/`MoreDerives`/`AtomDerives`
+also yield the expression's extent, and `ExprDerives.extent_exact` and its siblings prove that the
+extent spans exactly the expression's tokens. The two grammar actions now keep their leaves
+(`Spec/SliceGrammar.lean:96`, `:117`), and the decoder returns the located AST (`decodeSurface1`,
+`:429`).
+
+`earlyParser_slice1_decodes` (`Proofs/SliceGrammar.lean:3288`) proves that an accepted Slice 1
+parse decodes to a program that is the unique program the token stream derives:
+`∀ other, Surface1.Derives toks other ↔ other = prog`, by `surface1_derives_unique` from the
+checked LL(1) table. It also proves that every retained location is an exact interval of the
+entry file (`SpanInFile`, `surface1_derives_spansIn`).
+
+`Concrete/Parse.lean:307` (`lexed_slice1_decodes`) discharges the two stream premises from the
+lexer contract: `Lexes.tokensOrdered`, and the new `Lexes.tokensInEntry`
+(`Interfaces/Pipeline.lean:318`, proved from `reconstruct`).
+
+`SourceProgram.writtenSites` (`Surface1.lean:292`) numbers addition and call sites in statement
+order with the `operandSlots` convention: a binding takes `bindingSlots` slots, and an atomic
+left operand under a compound right operand reserves its slot. Source evaluation does not read
+locations.
+
+Controls (`ConcreteChecks/StageInterfaces/Frontend/Slice1Decoder.lean`) run bytes through
+`Lex.lexStream`, `sliceParser sliceOne` and `decodeSurface1`, and compare the results with
+independently written byte offsets:
+
+- grouped and repeated reads, plus a negative control that swaps two read locations;
+- a multibyte comment and CRLF line endings;
+- an atomic left operand reserving a slot, and two compound operands;
+- struct, destructure and abort locations.
+
 #### Equation ownership and manifest
 
 The equation-owner lines of the Contracts and Pipeline definitions move back into their
