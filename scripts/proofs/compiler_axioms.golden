@@ -2493,6 +2493,7 @@ Concrete.Interfaces.MIR.promotionView.eq_1	Quot.sound propext
 Concrete.Interfaces.MIR.promotionView_virtualParamsWF_iff	Quot.sound propext	+1 simp auxiliaries
 Concrete.Interfaces.MIR.signatures.eq_1	Quot.sound propext
 Concrete.Interfaces.MIRGraph.entryParamRoots.eq_1	
+Concrete.Interfaces.MIRGraph.retainingRoots.eq_1	propext
 Concrete.Interfaces.MIRGraph.rootsBoundAtSite.eq_1	propext
 Concrete.Interfaces.MIRInst.assign.inj	
 Concrete.Interfaces.MIRInst.assign.injEq	propext
@@ -3168,6 +3169,7 @@ Concrete.Interfaces.ResidualAddsGuarded.eq_1	Quot.sound propext
 Concrete.Interfaces.ResidualAddsGuarded.residualAddsMatch	Quot.sound propext
 Concrete.Interfaces.ResidualAddsMatch.eq_1	Quot.sound propext
 Concrete.Interfaces.RetainsOwner.eq_1	Quot.sound propext
+Concrete.Interfaces.RetainsOwner.mem_retainingRoots	Quot.sound propext	+1 simp auxiliaries
 Concrete.Interfaces.RetainsTypedRoots.backward	Quot.sound propext
 Concrete.Interfaces.RetainsTypedRoots.fn_mem_iff	Quot.sound propext
 Concrete.Interfaces.RetainsTypedRoots.forward	Quot.sound propext
@@ -7454,11 +7456,13 @@ _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBinding.match_3.eq
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBinding.match_3.eq_9	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBinding_boundRoots	Quot.sound propext	+2 simp auxiliaries
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBinding_prefix	Quot.sound propext
+_private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBinding_rootTarget	Quot.sound propext	+2 simp auxiliaries
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBindings.match_1.eq_1	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBindings.match_1.eq_2	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBindings.match_1.eq_3	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBindings_boundRoots	Quot.sound propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBindings_prefix	Quot.sound propext
+_private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBindings_rootTarget	Quot.sound propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBindings_spec	Quot.sound propext	+1 simp auxiliaries
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBindings_spec._proof_1_15	Quot.sound propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerBindings_spec._proof_1_16	Quot.sound propext
@@ -7477,7 +7481,8 @@ _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerWith_consumesEvide
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerWith_consumesEvidence._proof_1_8	Quot.sound propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerWith_consumesEvidence._proof_1_9	Quot.sound propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerWith_handoffWF	Quot.sound propext	+2 simp auxiliaries
-_private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerWith_preservesOwnerMutability	Quot.sound propext
+_private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.lowerWith_preservesOwnerMutability	Quot.sound propext	+1 simp auxiliaries
+_private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.machineBody_bindingSites	Quot.sound propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.mapSiblingKeys_getElem?_fst	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.mapSiblingKeys_length	propext
 _private.Concrete.Core.LowerMIR.0.Concrete.Core.LowerMIR.mem_of_getElem?_some	propext
