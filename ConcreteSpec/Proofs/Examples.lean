@@ -1,3 +1,5 @@
+import ConcreteSpec.Spec.Ident
+import ConcreteSpec.Spec.Transition
 import ConcreteSpec.Proofs.Brand
 import ConcreteSpec.Proofs.Checker
 import ConcreteSpec.Proofs.Cleanup

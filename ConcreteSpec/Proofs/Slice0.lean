@@ -1,6 +1,6 @@
+import ConcreteSpec.Spec.Transition
 import ConcreteSpec.Spec.Ident
 import ConcreteSpec.Proofs.Basics
-import ConcreteSpec.Proofs.Observe
 import ConcreteSpec.Proofs.Slice1
 import ConcreteSpec.Spec.Basics
 import ConcreteSpec.Spec.Slice0

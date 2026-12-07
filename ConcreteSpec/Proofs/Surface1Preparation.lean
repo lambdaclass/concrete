@@ -1,3 +1,4 @@
+import ConcreteSpec.Admission.Types
 import ConcreteSpec.Spec.Basics
 import ConcreteSpec.Spec.Ident
 import ConcreteSpec.Spec.Slice0Rules

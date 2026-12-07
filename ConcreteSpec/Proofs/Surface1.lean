@@ -1,3 +1,5 @@
+import ConcreteSpec.Spec.Observation
+import ConcreteSpec.Spec.Transition
 import ConcreteSpec.Spec.GrammarVocab
 import ConcreteSpec.Proofs.Slice1
 import ConcreteSpec.Spec.Basics
@@ -14,7 +16,6 @@ import ConcreteSpec.Surface1Elaboration
 import ConcreteSpec.Proofs.Surface1Preparation
 import ConcreteSpec.Proofs.Surface0
 import ConcreteSpec.Proofs.Checker
-import ConcreteSpec.Proofs.Observe
 import ConcreteSpec.Proofs.Rep
 import ConcreteSpec.Spec.Exec
 

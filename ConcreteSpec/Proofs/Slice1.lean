@@ -1,3 +1,5 @@
+import ConcreteSpec.Spec.Outcome
+import ConcreteSpec.Spec.Transition
 import ConcreteSpec.Spec.Ident
 import ConcreteSpec.Proofs.Basics
 import ConcreteSpec.Spec.Basics
