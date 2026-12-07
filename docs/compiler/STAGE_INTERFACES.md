@@ -1462,14 +1462,11 @@ Step 5, fourth part (round 11):
   `prepareSurface1_refusalOf` (`Proofs/Surface1Preparation.lean`) and
   `checkProgramWith_error_iff` (`Proofs/Checker.lean`). Controls: in `256 + y` the unbound `y`
   is refused at preparation although Core would reject the earlier literal.
-- Structural work bounds. `Concrete/Frontend/Work.lean` and `Concrete/Frontend/CoreWork.lean`
-  mirror `prepareSurface1` and `checkProgramWith` on the step-metered `Validation.Checker`, one
-  step per inspected constructor and per element a lookup, membership, search or update visits,
-  evidence lookups included. `prepareSurface1W_outcome` and `checkProgramWithW_outcome` prove
-  each reaches the original's result; `prepareSurface1W_cost` (`prepareUnits * prepareScan`) and
-  `checkProgramWithW_cost` (`coreUnits * coreScan`) bound the metered cost on success and
-  refusal; `Checker.run_of_cost_le` turns either into the run under that budget. Controls pin the
-  exact cost of admitted and refused programs, and one step less runs out.
+- Structural work bounds (removed in round 13). `Concrete/Frontend/Work.lean` and
+  `Concrete/Frontend/CoreWork.lean` metered copies of `prepareSurface1` and `checkProgramWith`
+  that no registered stage ran, and their outcome theorems equated results only; the copies also
+  left `length`, `reverse` and prefix scans uncharged. Both modules and their controls are
+  deleted; the replacement meters the registered traversal itself (see round 13).
 
 #### 9. Slice 1 execution (brief-v2 step 6)
 
