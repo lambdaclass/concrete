@@ -35,8 +35,11 @@ A program is a single `fn main() -> u8` with zero or more immutable
 `let name: u8 = expr;` bindings followed by one `return expr;`. Expressions
 use unsuffixed decimal literals from 0 to 255, reads of previously bound
 locals, parentheses and left-associative checked `+`. Operands evaluate
-left to right. Source uses UTF-8, ASCII identifiers subject to the reserved
-name rules, space, tab, LF and CR whitespace, and `//` line comments.
+left to right. A multi-digit decimal literal cannot start with zero.
+Local names must be distinct, and every bound local must be used at least once.
+Source uses UTF-8, ASCII identifiers subject to the reserved name rules,
+space, tab, LF and CR whitespace, and `//` line comments. Raw NUL
+(byte `0x00`) and the byte-order mark (U+FEFF) are forbidden anywhere in source.
 See the [surface grammar](../../ConcreteSpec/Spec/Surface0.lean).
 
 From [answer.con](../../tests/slice0/answer.con):
@@ -58,9 +61,11 @@ fn main() -> u8 {
 The current checked build refuses [overflow.con](../../tests/slice0/overflow.con).
 Backend limits can also cause a build refusal.
 
-The project root may contain a TOML 1.0.0 file named `Concrete.toml`. Without it, the driver uses
-language rules 0.1 and the default SSA work limit. With it, the rules pin is
-required and the work limit is optional.
+The project root may contain a UTF-8 TOML 1.0.0 file named `Concrete.toml`.
+The manifest reader accepts up to 64 KiB and applies a syntax depth limit of
+16 to key paths and nested values. Without a manifest, the driver uses
+language rules 0.1 and the default SSA work limit. With it, the rules pin
+is required and the work limit is optional.
 
 ```toml
 language-rules-version = "0.1"
@@ -73,6 +78,12 @@ In the current schema, `budgets` can also use TOML dotted keys or inline-table
 syntax. The work limit is an integer from 1 through 9,223,372,036,854,775,807
 and defaults to 64,000,000 ticks. Other keys and tables are refused.
 See the [manifest schema](../../ConcreteSpec/Spec/Manifest.lean).
+
+For closure, the approved schema adds `[policy] max-stack-bytes` as a
+whole-program stack limit checked against the final linked binary. The planned
+key accepts integer byte counts from 1 through 9,223,372,036,854,775,807
+and defaults to 8 MiB. The current schema refuses the key.
+See the [stack policy decision](../decisions.md#amendment-2026-12-06-stack-budget).
 
 <!-- TODO-GENERATED: Release language pin, manifest keys and defaults from the integrated manifest schema and driver settings. Confirm stack policy support against the registered stack-policy result. -->
 <!-- TODO-GENERATED: Release route and refusal examples from the registered driver, located diagnostics and tests/manifest.tsv after the reseal. -->
