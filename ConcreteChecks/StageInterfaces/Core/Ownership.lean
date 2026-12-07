@@ -340,9 +340,9 @@ private theorem flagRefines :
   let a := mutableCore.machineProgram
   let b := ownerPairCore.machineProgram
   coreRefines (silentPrefix a.body 16 a.initial).property (fa := .trapped .overflow ⟨0⟩)
-    (ha := .trapped 134 .overflow ⟨0⟩) rfl rfl rfl
+    (ha := .trapped .overflow ⟨0⟩) rfl rfl rfl
     (silentPrefix b.body 16 b.initial).property (fb := .trapped .overflow ⟨0⟩)
-    (hb := .trapped 134 .overflow ⟨0⟩) rfl rfl rfl
+    (hb := .trapped .overflow ⟨0⟩) rfl rfl rfl
 
 /-- Two MIR programs that observe the same result, with the same trace, at their entry states. -/
 private theorem entryRefines {m m' : Lowered} {o : ConcreteSpec.Transition.Observation}

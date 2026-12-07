@@ -152,8 +152,8 @@ private theorem storedExitQuiet
       have noObservation := loadAt.observationAtOperation rfl rfl atPC running
       let render (result : Option (TrapKind × Origin)) : Option Observation := do
         let (kind, origin) ← result
-        let .trapped status kind _ ← (sliceLanguage slice).hostedResult (.trapped kind origin.operation) | none
-        return .trapped status kind origin.lexical (trapDiagnostic
+        let .trapped kind _ ← (sliceLanguage slice).hostedResult (.trapped kind origin.operation) | none
+        return .trapped ConcreteSpec.Transition.trapStatus kind origin.lexical (trapDiagnostic
           (ssa.regView (language := sliceLanguage slice)).metaView.project kind origin.operation origin.lexical)
       exact noObservation.trans (congrArg render (noTrap _ q _))
   exact congrArg (fun result => hostedOf (ssa.regView (language := sliceLanguage slice)).metaView.project result

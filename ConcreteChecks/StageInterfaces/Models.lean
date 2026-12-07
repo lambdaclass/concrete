@@ -45,10 +45,10 @@ def coreRuntimeEvents {language : CoreLanguage} (core : CoreInput language)
 def coreObservation {language : CoreLanguage} (core : CoreInput language)
     (outcome : Exec.Final language.operands.Val) : Option Observation := do
   match ← language.hostedResult outcome with
-  | .returned status => return .returned status ByteArray.empty
-  | .trapped status kind site =>
+  | .returned code => return .returned (UInt8.ofNat code.val) ByteArray.empty
+  | .trapped kind site =>
     let origin ← AList.lookup core.machineProgram.origins site
-    return .trapped status kind origin.lexical (coreTrapDiagnostic core kind site)
+    return .trapped ConcreteSpec.Transition.trapStatus kind origin.lexical (coreTrapDiagnostic core kind site)
 
 /-- Relate the shared theorem model to actual spec configurations and spec transition labels. -/
 structure CoreModel (language : CoreLanguage) where

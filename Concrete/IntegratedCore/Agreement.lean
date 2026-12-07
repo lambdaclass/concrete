@@ -765,15 +765,19 @@ private theorem located_agreement (v : AdmissionView) (project : Project)
     | cons tick _ ih => exact .step (.silent tick) ih
   have reached := toExec path
   have trap {k site} (trapped : q.final? = some (.trapped k site)) :
-      ∃ o, CoreInput.observeHosted core (.trapped 134 k site) = some o := by
+      ∃ o, CoreInput.observeHosted core (.trapped k site) = some o := by
     obtain ⟨org, found⟩ := wf.1.2.2.2.2.1 q [] k site reached trapped
     obtain ⟨_, span, file, fileAt, _⟩ := wf.1.2.2.2.2.2 site org (AList.lookup_mem found)
     change AList.lookup core.machineProgram.origins site = some org at found
     have fileAt : core.project.fileAt org.lexical.file = some file := by
       rw [Project.fileAt, ← Array.getElem?_toList]
       exact fileAt
-    exact ⟨.trapped 134 k ⟨⟨site.id⟩, ⟨file.path.render.text, org.lexical.line, org.lexical.col⟩⟩
-      (coreTrapDiagnostic core k site), by simp [CoreInput.observeHosted, runtimeSite, found, fileAt]⟩
+    let resolved : ConcreteSpec.Transition.DiagnosticSite :=
+      ⟨site, ⟨file.path.render.text, org.lexical.line, org.lexical.col⟩⟩
+    exact ⟨.trapped ConcreteSpec.Transition.trapStatus k resolved
+      (ConcreteSpec.Transition.renderTrapLine k resolved).toUTF8, by
+        simp [CoreInput.observeHosted, CoreInput.siteResolver,
+          ConcreteSpec.Transition.projectObservation, runtimeSite, found, fileAt, resolved]⟩
   have finish {f : Core.Exec.Final EarlyValue} {o : Outcome} (m : Matches o f) (fin : q.final? = some f) :
       ProgramSafe CoreInput.Execution core ∧ (¬ ∃ run, CoreInput.Execution.diverges core run) ∧
         ∃ obs, Observable core o obs ∧
@@ -782,16 +786,14 @@ private theorem located_agreement (v : AdmissionView) (project : Project)
     | returned bounds =>
       rename_i n
       have hosted : (sliceLanguage v.slice).hostedResult (.returned (.scalar (.int .u8 n))) =
-          some (.returned (UInt8.ofNat n.toNat)) := by
+          some (.returned ⟨n.toNat, by omega⟩) := by
         simp [CoreLanguage.hostedResult, bounds]
       obtain ⟨safe, observed⟩ := CoreInput.safe_of_silent_path (core := core) path fin hosted rfl
       exact ⟨safe, CoreInput.noDivergesOfSilentPath path fin hosted rfl, _, rfl, observed⟩
     | trapped kind site =>
       obtain ⟨obs, render⟩ := trap fin
       obtain ⟨safe, observed⟩ := CoreInput.safe_of_silent_path (core := core) path fin rfl render
-      refine ⟨safe, CoreInput.noDivergesOfSilentPath path fin rfl render, obs, ?_, observed⟩
-      rw [CoreInput.observeHosted_trapped] at render
-      exact render
+      exact ⟨safe, CoreInput.noDivergesOfSilentPath path fin rfl render, obs, render, observed⟩
   exact finish matched final
 
 /-- Every eligible Core has a unique hosted observation, agrees with the

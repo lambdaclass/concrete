@@ -721,7 +721,7 @@ private abbrev overflowAnswer : ConcreteSpec.Transition.Observation :=
 -- Site one is a real origin (the return). The outcome carries the trapping statement's site, so
 -- the hosted rendering of site one is not an observation of the overflow at site zero.
 example :
-    let wrong := CoreInput.observeHosted overflowCore (.trapped 134 .overflow ⟨1⟩)
+    let wrong := CoreInput.observeHosted overflowCore (.trapped .overflow ⟨1⟩)
     ConcreteSpec.run overflowView.program 2 = .done (.trapped .overflow ⟨0⟩) ∧
     Agreement.Observable overflowCore (.done (.trapped .overflow ⟨0⟩)) overflowAnswer ∧
       ∃ obs, wrong = some obs ∧
@@ -846,7 +846,7 @@ private theorem overflowLowers : LowersUnchecked overflowCore overflowMIR := by
     have path : ConcreteSpec.Transition.Steps (fun p q => Exec.step overflowMachine.body p = some (.next q))
         overflowMachine.initial finish := .cons rfl (.cons rfl (.nil _))
     have actual := CoreInput.safe_of_silent_path (core := overflowCore) (q := finish)
-      (f := .trapped .overflow ⟨0⟩) (hosted := .trapped 134 .overflow ⟨0⟩) (result := overflowAnswer)
+      (f := .trapped .overflow ⟨0⟩) (hosted := .trapped .overflow ⟨0⟩) (result := overflowAnswer)
       path rfl rfl rfl
     obtain ⟨p, finite, result⟩ := (actual.2 _).2 rfl
     obtain ⟨entry, initial⟩ := overflowSem.initialized overflowMIR

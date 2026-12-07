@@ -3544,13 +3544,13 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
           | some hr =>
             rw [hHost] at hTermUnf; dsimp only at hTermUnf
             cases hr with
-            | trapped _ _ _ => cases hTermUnf
-            | returned status =>
+            | trapped _ _ => cases hTermUnf
+            | returned code =>
               cases Option.some.inj hTermUnf
               rw [hTObs] at hObserved; dsimp only [bind, Option.bind] at hObserved
               cases Option.some.inj hObserved
               have hValU8 : ∃ n : Int, val = .scalar (.int .u8 n) ∧ IntTy.u8.InRange n ∧
-                  status = UInt8.ofNat n.toNat := by
+                  code.val = n.toNat := by
                 unfold CoreLanguage.hostedResult at hHost
                 cases val with
                 | other _ => cases hHost
@@ -3571,7 +3571,7 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
                       · cases hHost
                     | i8 | u16 | i16 | u32 | i32 | u64 | i64 => cases hHost
               obtain ⟨n, hValEq, hNRng, hStatEq⟩ := hValU8
-              subst hValEq; subst hStatEq
+              subst hValEq
               dsimp only [EmitLCB.normalizeTerm] at hNormTerm
               have hNbTerm : nb.term = .ret (some ⟨rty, arg⟩) := (Except.ok.inj hNormTerm).symm
               rw [hNbTerm] at hEmitTerm
@@ -3591,11 +3591,13 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
                   have hLt : (wordBits n).toNat < 256 := u8_wordBits_lt hNRng
                   rw [u8_wordBits_toNat hNRng] at hLt ⊢
                   simp only [hLt, ↓reduceIte]
+                rw [hStatEq]
                 refine ⟨word n, hStepRet, hRt, ?_⟩
                 rw [execution_trace_eq_collapsed ctx.wf ctx.hSup, Memory.execution_trace_eq,
                   lcbExecution_trace_eq, hResOrig, hSim.pure.effects]
                 simp only [bind, Option.bind, hStepRet, hRt, Option.map_some, Option.getD_some,
                   List.map_nil, List.nil_append]
+                rfl
   | trap slot =>
     rw [hEnd] at hTermUnf hNormTerm
     dsimp only [Collapse.birTerm] at hTermUnf
@@ -3604,7 +3606,7 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
     | some entry =>
       rw [hSite] at hTermUnf; dsimp only at hTermUnf
       have hHostTr : (sliceLanguage slice).hostedResult (.trapped entry.kind entry.origin.operation) =
-          some (.trapped 134 entry.kind entry.origin.operation) := rfl
+          some (.trapped entry.kind entry.origin.operation) := rfl
       rw [hHostTr] at hTermUnf; dsimp only at hTermUnf
       cases Option.some.inj hTermUnf
       rw [hTObs] at hObserved; dsimp only [bind, Option.bind] at hObserved
@@ -3655,6 +3657,7 @@ private theorem sim_terminal {slice : Slice} {profile : Profile}
           lcbExecution_trace_eq, hResOrig, hSim.pure.effects]
         simp only [bind, Option.bind, hStepRet, hRtObs, Option.map_some, Option.getD_some,
           List.map_nil, List.nil_append]
+        rfl
 
 private theorem execWriteParams_of_writeParams {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}

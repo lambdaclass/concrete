@@ -2993,9 +2993,11 @@ private theorem core_observes_trapped_reaches {slice : Slice}
       | some hosted =>
         rw [hh, Option.bind_some] at hcoreRes
         cases hosted with
-        | returned _ => simp [CoreInput.observeHosted] at hcoreRes
-        | trapped st kd si =>
-          simp only [CoreInput.observeHosted] at hcoreRes
+        | returned _ =>
+          simp [CoreInput.observeHosted, ConcreteSpec.Transition.projectObservation] at hcoreRes
+        | trapped kd si =>
+          simp only [CoreInput.observeHosted, ConcreteSpec.Transition.projectObservation,
+            CoreInput.siteResolver] at hcoreRes
           cases ho : AList.lookup core.machineProgram.origins si with
           | none => simp [ho] at hcoreRes
           | some org =>
@@ -3003,7 +3005,7 @@ private theorem core_observes_trapped_reaches {slice : Slice}
             cases hr : runtimeSite core.project {org with operation := si} with
             | none => simp [hr] at hcoreRes
             | some resolved =>
-              simp only [hr, Pure.pure, Option.some.injEq,
+              simp only [hr, Option.map, Option.some.injEq,
                 ConcreteSpec.Transition.Observation.trapped.injEq] at hcoreRes
               obtain ⟨_, rfl, hresEq, _⟩ := hcoreRes
               have hsiEq : si = site := by
@@ -3030,8 +3032,9 @@ private theorem core_observes_trapped_reaches {slice : Slice}
                     | _ => simp [CoreLanguage.hostedResult] at hh
                   | bool _ | unit | char _ => simp [CoreLanguage.hostedResult] at hh
               | trapped fk fsite =>
-                simp only [CoreLanguage.hostedResult, Option.some.injEq, HostedResult.trapped.injEq] at hh
-                obtain ⟨_, rfl, rfl⟩ := hh
+                simp only [CoreLanguage.hostedResult, Option.some.injEq,
+                  ConcreteSpec.Transition.SourceOutcome.trapped.injEq] at hh
+                obtain ⟨rfl, rfl⟩ := hh
                 exact exec_final_trapped hf
   exact ⟨q, evs, hreach, hqFinal⟩
 
@@ -3543,7 +3546,7 @@ private theorem mir_terminalObservation_ret {language : CoreLanguage}
         if !after.live.all (mir.logicalView.canEnd after) then none
         else (language.hostedResult (.returned v)).bind fun hr =>
           match hr with
-          | .returned status => some (.returned status ByteArray.empty)
+          | .returned code => some (.returned (UInt8.ofNat code.val) ByteArray.empty)
           | _ => none := by
   have hblk : ∃ lblock, mir.logicalView.blockAt s = some lblock ∧
       lblock.body.length = mb.body.length ∧
@@ -4071,7 +4074,7 @@ private theorem sbm_step_add_ok_det (hsbm : SingleBlockMir mir mirLocals block)
             (.cons (toMemRead (lowerAtom l)) (.cons (toMemRead (lowerAtom r)) .nil)) [chk] [])).bind
           (fun trap => Option.bind ((sliceLanguage slice).hostedResult (.trapped trap origin.operation))
             (fun r => match r with
-              | .trapped status kind _ => some (.trapped status kind origin.lexical
+              | .trapped kind _ => some (.trapped ConcreteSpec.Transition.trapStatus kind origin.lexical
                   (trapDiagnostic mir.project kind origin.operation origin.lexical))
               | _ => none)) := by
       unfold Memory.terminalObservation Memory.blockAt Memory.graphAt MIR.logicalView
@@ -4259,7 +4262,7 @@ private theorem sbm_result_add_overflow (hsbm : SingleBlockMir mir mirLocals blo
             [⟨0, .overflow, .residual⟩] [])).bind
           (fun trap => Option.bind ((sliceLanguage slice).hostedResult (.trapped trap origin.operation))
             (fun r => match r with
-              | .trapped status kind _ => some (.trapped status kind origin.lexical
+              | .trapped kind _ => some (.trapped ConcreteSpec.Transition.trapStatus kind origin.lexical
                   (trapDiagnostic mir.project kind origin.operation origin.lexical))
               | _ => none)) := by
       unfold Memory.terminalObservation Memory.blockAt Memory.graphAt MIR.logicalView
@@ -4430,7 +4433,7 @@ private theorem sbm_result_ret (hsbm : SingleBlockMir mir mirLocals block)
           (flatState block.body.length live init vals)) then none else _) = _
       rw [hcanEnd]
       simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte,
-        CoreLanguage.hostedResult, hbounds, and_self]
+        CoreLanguage.hostedResult, hbounds, and_self, ↓reduceDIte]
     with_unfolding_all
       change Option.bind ((mir.logicalView (language := sliceLanguage slice)).terminalObservation
         (flatState block.body.length live init vals)) _ = _
@@ -4516,18 +4519,17 @@ private theorem mir_simulate_rows {core : CoreInput (sliceLanguage slice)} {v : 
         have hsiteMir : runtimeSite mir.project p.endingOrigin.2 = some resolved := by
           rw [hproj]; simp [runtimeSite, hfileAt', hendOrigOp, resolved]
         have hres := sbm_result_abort (live := live) (init := init) (vals := vals) hsbm hblkEnd hsiteMir
-        have hobsCore : CoreInput.observeHosted core (.trapped 134 .abort p.endingOrigin.1) =
+        have hobsCore : CoreInput.observeHosted core (.trapped .abort p.endingOrigin.1) =
             some (.trapped 134 .abort resolved
               (trapDiagnostic mir.project .abort p.endingOrigin.2.operation p.endingOrigin.2.lexical)) := by
           have hluO := alist_lookup_of_mem hwf.1.1 hendOrigMem
           have hsiteCore : runtimeSite core.project {p.endingOrigin.2 with operation := p.endingOrigin.1} = some resolved := by
             simp [runtimeSite, hfileAt', resolved]
-          simp [CoreInput.observeHosted, hluO, hsiteCore, coreTrapDiagnostic, hproj,
-            trapDiagnostic, hfileAt', hendOrigOp, resolved]
+          simp [CoreInput.observeHosted, CoreInput.siteResolver, ConcreteSpec.Transition.projectObservation,
+            hluO, hsiteCore, hproj, trapDiagnostic, hfileAt', hendOrigOp, resolved,
+            ConcreteSpec.Transition.trapStatus]
         refine ⟨flatState block.body.length live init vals, _, .nil _, hres, ?_⟩
-        simp only [StraightEnd.toCore, Agreement.Observable,
-          ConcreteSpec.Transition.projectObservation]
-        rw [CoreInput.observeHosted_trapped] at hobsCore
+        simp only [StraightEnd.toCore, Agreement.Observable]
         exact hobsCore
   | cons row rest ih =>
     cases origins with
@@ -4773,18 +4775,18 @@ private theorem mir_simulate_rows {core : CoreInput (sliceLanguage slice)} {v : 
                 have hsiteMir : runtimeSite mir.project orig0 = some resolved := by
                   rw [hproj]; simp [runtimeSite, hfileAt', hop0', resolved]
                 have hres := sbm_result_add_overflow hsbm hblkGet' hreadL hreadR hnotFits hsiteMir
-                have hobsCore : CoreInput.observeHosted core (.trapped 134 .overflow ⟨pos⟩) =
+                have hobsCore : CoreInput.observeHosted core (.trapped .overflow ⟨pos⟩) =
                     some (.trapped 134 .overflow resolved
                       (trapDiagnostic mir.project .overflow orig0.operation orig0.lexical)) := by
                   have hluO := alist_lookup_of_mem hwf.1.1 horig0Core'
                   have hsiteCore : runtimeSite core.project {orig0 with operation := ⟨pos⟩} = some resolved := by
                     simp [runtimeSite, hfileAt', resolved]
-                  simp [CoreInput.observeHosted, hluO, hsiteCore, coreTrapDiagnostic, hproj,
-                    trapDiagnostic, hfileAt', hop0', resolved]
+                  simp [CoreInput.observeHosted, CoreInput.siteResolver,
+                    ConcreteSpec.Transition.projectObservation, hluO, hsiteCore, hproj,
+                    trapDiagnostic, hfileAt', hop0', resolved, ConcreteSpec.Transition.trapStatus]
                 refine ⟨flatState pc live init vals, _, .nil _, hres, ?_⟩
                 rw [hrunTrap]
-                simp only [Agreement.Observable, ConcreteSpec.Transition.projectObservation]
-                rw [CoreInput.observeHosted_trapped] at hobsCore
+                simp only [Agreement.Observable]
                 exact hobsCore
               cases binder with
               | name x =>

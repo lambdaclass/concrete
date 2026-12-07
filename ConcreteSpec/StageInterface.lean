@@ -671,38 +671,23 @@ def CoreLanguage.opcode (language : CoreLanguage) : CoreOperation language.opera
   | .call callee _ => .call callee
   | .abort => .operator (.named ⟨"abort"⟩)
 
-inductive HostedResult where
-  | returned (status : UInt8)
-  | trapped (status : UInt8) (kind : TrapKind) (site : SiteId)
+/-- A hosted Core terminal is the shared source terminal at a Core site (`Transition.SourceOutcome`):
+an in-range exit code, or a trap kind at its site. The process status of a trap is not part of it;
+the one projection (`Transition.projectObservation`) supplies it. -/
+abbrev HostedResult := Transition.SourceOutcome SiteId
 
-/-- Hosted entry returns a u8. Normal statement completion and non-u8 results
-have no hosted observation. -/
+/-- Hosted entry returns a u8. Normal statement completion and non-u8 or out-of-range results
+have no hosted terminal. -/
 def CoreLanguage.hostedResult (language : CoreLanguage) :
     Exec.Final language.operands.Val → Option HostedResult
   | .normal => none
   | .returned value => do
     let .scalar (.int .u8 n) := language.valueShape ▸ value | none
-    if 0 ≤ n ∧ n < 256 then
-      some (.returned (UInt8.ofNat n.toNat))
+    if h : 0 ≤ n ∧ n < 256 then
+      some (.returned ⟨n.toNat, by omega⟩)
     else none
   | .trapped kind site =>
-    some (.trapped Transition.trapStatus kind site)
-
-/-- Every trap of the hosted entry has status 134. -/
-theorem CoreLanguage.hostedResult_trapped_status {language : CoreLanguage}
-    {final : Exec.Final language.operands.Val} {status : UInt8} {kind : TrapKind} {site : SiteId}
-    (hosted : language.hostedResult final = some (.trapped status kind site)) : status = 134 := by
-  unfold CoreLanguage.hostedResult at hosted
-  revert hosted
-  split
-  · simp
-  · split
-    · split <;> simp
-    · simp
-  · simp only [Option.some.injEq, HostedResult.trapped.injEq, and_imp]
-    intro same _ _
-    rw [← same]
-    rfl
+    some (.trapped kind site)
 
 abbrev CoreLanguage.instrumented (language : CoreLanguage)
     (ownership : AList Var Own.Descriptor) (declarations : Declarations := []) : Exec.Operands :=

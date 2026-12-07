@@ -2206,13 +2206,18 @@ theorem trapDiagnostic_origin (project : Project) (kind : TrapKind) (origin : Or
   unfold trapDiagnostic runtimeSite
   cases project.fileAt origin.lexical.file <;> rfl
 
+/-- Resolve a Core site to its runtime diagnostic site through the input's origin table. -/
+def CoreInput.siteResolver {language : CoreLanguage} (core : CoreInput language) (site : SiteId) :
+    Option ConcreteSpec.Transition.DiagnosticSite := do
+  let origin ← AList.lookup core.machineProgram.origins site
+  runtimeSite core.project {origin with operation := site}
+
+/-- The stderr bytes of a Core trap: the canonical line at the resolved site, or nothing when the
+site does not resolve. -/
 def coreTrapDiagnostic {language : CoreLanguage} (core : CoreInput language)
     (kind : TrapKind) (site : SiteId) : ByteArray :=
-  match AList.lookup core.machineProgram.origins site with
-  | some origin =>
-    ((runtimeSite core.project {origin with operation := site}).map fun resolved =>
-      (ConcreteSpec.Transition.renderTrapLine kind resolved).toUTF8).getD ByteArray.empty
-  | none => ByteArray.empty
+  ((CoreInput.siteResolver core site).map fun resolved =>
+    (ConcreteSpec.Transition.renderTrapLine kind resolved).toUTF8).getD ByteArray.empty
 
 theorem coreTrapDiagnostic_of_origin {language : CoreLanguage} {core : CoreInput language}
     {kind : TrapKind} {site : SiteId} {origin : Origin}
@@ -2220,7 +2225,7 @@ theorem coreTrapDiagnostic_of_origin {language : CoreLanguage} {core : CoreInput
     (hOrigin : AList.lookup core.machineProgram.origins site = some origin)
     (hSite : runtimeSite core.project {origin with operation := site} = some resolved) :
     coreTrapDiagnostic core kind site = (ConcreteSpec.Transition.renderTrapLine kind resolved).toUTF8 := by
-  simp [coreTrapDiagnostic, hOrigin, hSite]
+  simp [coreTrapDiagnostic, CoreInput.siteResolver, hOrigin, hSite]
 
 /-- A hosted observation comes from the terminator at the current PC. Return
 operands use the same target-indexed reads as instructions. A callee return
@@ -2232,8 +2237,8 @@ def Memory.terminalObservation {language : CoreLanguage} {lang : LoweringLanguag
   let block ← memory.blockAt state
   if let some op := block.body[state.instruction]? then
     let kind ← memory.instructionTrap state op.instruction
-    let .trapped status kind _ ← language.hostedResult (.trapped kind op.origin.operation) | none
-    return .trapped status kind op.origin.lexical
+    let .trapped kind _ ← language.hostedResult (.trapped kind op.origin.operation) | none
+    return .trapped ConcreteSpec.Transition.trapStatus kind op.origin.lexical
       (trapDiagnostic memory.project kind op.origin.operation op.origin.lexical)
   else if state.instruction != block.body.length then none else
   match block.ending with
@@ -2241,11 +2246,12 @@ def Memory.terminalObservation {language : CoreLanguage} {lang : LoweringLanguag
     if !state.callers.isEmpty || state.frame != memory.entry then none else
     let (value, afterRead) ← memory.readValue state operand
     if !(afterRead.live.all (memory.canEnd afterRead)) then none else
-    let .returned status ← language.hostedResult (.returned value) | none
-    return .returned status ByteArray.empty
+    let .returned code ← language.hostedResult (.returned value) | none
+    return .returned (UInt8.ofNat code.val) ByteArray.empty
   | .trap kind origin => do
-    let .trapped status kind _ ← language.hostedResult (.trapped kind origin.operation) | none
-    return .trapped status kind origin.lexical (trapDiagnostic memory.project kind origin.operation origin.lexical)
+    let .trapped kind _ ← language.hostedResult (.trapped kind origin.operation) | none
+    return .trapped ConcreteSpec.Transition.trapStatus kind origin.lexical
+      (trapDiagnostic memory.project kind origin.operation origin.lexical)
   | _ => none
 
 namespace MIR
@@ -2589,78 +2595,23 @@ private abbrev CoreState (language : CoreLanguage) :=
   (Σ env : AList ConcreteSpec.Var Own.Descriptor × Declarations, Exec.Config (language.instrumented env.1 env.2)) ×
     List language.operands.Event
 
-/-- Render a Core result using the single runtime diagnostic site resolution on the executing input. -/
-def CoreInput.observeHosted (core : CoreInput language) : HostedResult → Option ConcreteSpec.Transition.Observation
-  | .returned status => some <| .returned status ByteArray.empty
-  | .trapped status kind site => do
-    let origin ← AList.lookup core.machineProgram.origins site
-    let resolved ← runtimeSite core.project {origin with operation := site}
-    return .trapped status kind resolved (coreTrapDiagnostic core kind site)
+/-- A hosted Core terminal is observed by the one source projection (`projectObservation`), with
+its site resolved through the input's origin table. -/
+def CoreInput.observeHosted (core : CoreInput language) (hosted : HostedResult) :
+    Option ConcreteSpec.Transition.Observation :=
+  ConcreteSpec.Transition.projectObservation (CoreInput.siteResolver core) hosted
 
+/-- A hosted trap whose site resolves is observed with the trap status and the canonical line. -/
 theorem CoreInput.observeHosted_trapped_eq {core : CoreInput language}
-    {status : UInt8} {kind : TrapKind} {site : SiteId} {origin : Origin}
+    {kind : TrapKind} {site : SiteId} {origin : Origin}
     {resolved : ConcreteSpec.Transition.DiagnosticSite}
     (hOrigin : AList.lookup core.machineProgram.origins site = some origin)
     (hSite : runtimeSite core.project {origin with operation := site} = some resolved) :
-    CoreInput.observeHosted core (.trapped status kind site) =
-      some (.trapped status kind resolved (ConcreteSpec.Transition.renderTrapLine kind resolved).toUTF8) := by
-  simp [CoreInput.observeHosted, hOrigin, hSite, coreTrapDiagnostic_of_origin hOrigin hSite]
-
-/-- The source terminal a hosted Core result denotes: its exit code, or its trap kind and site.
-The trap status is not part of it: every trap the hosted entry produces has `trapStatus`
-(`CoreLanguage.hostedResult_trapStatus`). -/
-def HostedResult.outcome : HostedResult → ConcreteSpec.Transition.SourceOutcome SiteId
-  | .returned status => .returned status.toFin
-  | .trapped _ kind site => .trapped kind site
-
-/-- Resolve a Core site to its runtime diagnostic site through the input's origin table, as
-`CoreInput.observeHosted` does. -/
-def CoreInput.siteResolver (core : CoreInput language) (site : SiteId) :
-    Option ConcreteSpec.Transition.DiagnosticSite := do
-  let origin ← AList.lookup core.machineProgram.origins site
-  runtimeSite core.project {origin with operation := site}
-
-/-- A hosted trap is observed at its resolved site with the canonical trap line. -/
-theorem CoreInput.observeHosted_trapped (core : CoreInput language) (status : UInt8)
-    (kind : TrapKind) (site : SiteId) :
-    CoreInput.observeHosted core (.trapped status kind site) =
-      (CoreInput.siteResolver core site).map fun resolved =>
-        .trapped status kind resolved (ConcreteSpec.Transition.renderTrapLine kind resolved).toUTF8 := by
-  simp only [CoreInput.observeHosted, CoreInput.siteResolver]
-  cases hOrigin : AList.lookup core.machineProgram.origins site with
-  | none => rfl
-  | some origin =>
-    cases hSite : runtimeSite core.project {origin with operation := site} with
-    | none => simp [hSite]
-    | some resolved => simp [hSite, coreTrapDiagnostic_of_origin hOrigin hSite]
-
-/-- Every trap of the hosted entry has the trap status. -/
-theorem CoreLanguage.hostedResult_trapStatus {final : Exec.Final language.operands.Val}
-    {status : UInt8} {kind : TrapKind} {site : SiteId}
-    (hosted : language.hostedResult final = some (.trapped status kind site)) :
-    status = ConcreteSpec.Transition.trapStatus :=
-  CoreLanguage.hostedResult_trapped_status hosted
-
-/-- Core observation is the shared source projection (`projectObservation`) of the hosted
-terminal's outcome, for every result the language's hosted entry produces. -/
-theorem CoreInput.observeHosted_eq_project (core : CoreInput language)
-    {final : Exec.Final language.operands.Val} {hosted : HostedResult}
-    (produced : language.hostedResult final = some hosted) :
-    CoreInput.observeHosted core hosted =
-      ConcreteSpec.Transition.projectObservation (CoreInput.siteResolver core) (HostedResult.outcome hosted) := by
-  cases hosted with
-  | returned status =>
-    simp [CoreInput.observeHosted, HostedResult.outcome, ConcreteSpec.Transition.projectObservation]
-  | trapped status kind site =>
-    obtain rfl := CoreLanguage.hostedResult_trapStatus produced
-    simp only [CoreInput.observeHosted, HostedResult.outcome, ConcreteSpec.Transition.projectObservation,
-      CoreInput.siteResolver]
-    cases hOrigin : AList.lookup core.machineProgram.origins site with
-    | none => rfl
-    | some origin =>
-      cases hSite : runtimeSite core.project {origin with operation := site} with
-      | none => simp [hSite]
-      | some resolved => simp [hSite, coreTrapDiagnostic_of_origin hOrigin hSite]
+    CoreInput.observeHosted core (.trapped kind site) =
+      some (.trapped ConcreteSpec.Transition.trapStatus kind resolved
+        (ConcreteSpec.Transition.renderTrapLine kind resolved).toUTF8) := by
+  simp [CoreInput.observeHosted, CoreInput.siteResolver, ConcreteSpec.Transition.projectObservation,
+    hOrigin, hSite]
 
 private def coreHostedResult (core : CoreInput language) (state : CoreState language) :
     Option ConcreteSpec.Transition.Observation := do
@@ -3331,8 +3282,8 @@ def RegView.terminalObservation (rv : RegView lang profile)
   match body[state.instruction]? with
   | some op =>
     let (kind, origin) ← rv.opTrap state op
-    let .trapped status kind _ ← language.hostedResult (.trapped kind origin.operation) | none
-    return .trapped status kind origin.lexical
+    let .trapped kind _ ← language.hostedResult (.trapped kind origin.operation) | none
+    return .trapped ConcreteSpec.Transition.trapStatus kind origin.lexical
       (trapDiagnostic rv.metaView.project kind origin.operation origin.lexical)
   | none =>
     if state.instruction != body.length then none else
@@ -3341,11 +3292,11 @@ def RegView.terminalObservation (rv : RegView lang profile)
       if !state.callers.isEmpty || state.frame != rv.metaView.entry then none else
       let (value, afterRead) ← rv.metaView.readValue state operand
       if !(afterRead.live.all (rv.metaView.canEnd afterRead)) then none else
-      let .returned status ← language.hostedResult (.returned value) | none
-      return .returned status ByteArray.empty
+      let .returned code ← language.hostedResult (.returned value) | none
+      return .returned (UInt8.ofNat code.val) ByteArray.empty
     | .trap kind origin => do
-      let .trapped status kind _ ← language.hostedResult (.trapped kind origin.operation) | none
-      return .trapped status kind origin.lexical
+      let .trapped kind _ ← language.hostedResult (.trapped kind origin.operation) | none
+      return .trapped ConcreteSpec.Transition.trapStatus kind origin.lexical
         (trapDiagnostic rv.metaView.project kind origin.operation origin.lexical)
     | .ret none | .jump _ | .branch .. | .invalid => none
 
@@ -5317,6 +5268,4 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.opSignatureOk.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.opSignatureOk.eq_2
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.origins._sparseCasesOn_1.else_eq
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.HostedResult.outcome.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Interfaces.HostedResult.outcome.eq_2
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.CoreInput.siteResolver.eq_1

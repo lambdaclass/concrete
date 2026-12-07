@@ -1275,11 +1275,13 @@ overflow and an abort. The definitions keep their meaning; only their namespace 
 every reference is renamed. `Concrete/Contracts.lean` keeps the refinement notions
 (`PrefixSafety`, `MaximalRefinement`, `Refines`, edge contracts, simulations).
 
-Core observation is the same projection: `CoreInput.observeHosted_eq_project` proves
-`observeHosted core h = projectObservation (CoreInput.siteResolver core) (HostedResult.outcome h)`
-for every `h` the hosted entry produces, using `CoreLanguage.hostedResult_trapped_status`
-(`StageInterface.lean`: every hosted trap has status 134). `CoreInput.observeHosted_trapped`
-states a hosted trap through the resolver.
+Core observation is the same projection, by definition. `HostedResult` is
+`Transition.SourceOutcome SiteId` (`StageInterface.lean`): `CoreLanguage.hostedResult` maps an
+in-range `u8` return to `.returned ⟨n, _⟩` and a trap to `.trapped kind site`, and carries no
+process status. `CoreInput.observeHosted core` is `projectObservation (CoreInput.siteResolver core)`
+(`Contracts.lean`), so the trap status (134) and the canonical line come from the one projection,
+with no premise about how the terminal was produced. `coreTrapDiagnostic` is the stderr of that
+projection, read through the same resolver.
 
 Slice 0 (`Spec/Slice0SmallStep.lean`, `Spec/Slice0Observation.lean`): the small-step states carry
 the structural slot of the written syntax (`operandSlots`, `leftSlots`, `bindingSlots`), and an
