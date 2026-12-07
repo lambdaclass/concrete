@@ -116,11 +116,11 @@ The compiler imports `Slice0.Program` and `Slice0.toCore` through `Concrete/Core
 | Elaboration | `Frontend.Validate.elaborator_sound` covers the registered elaborator when wired to `IntegratedCore.elaborate`. `registeredSlice0Parsed_refines` discharges `P_source_core` from the registered parse tree through elaboration, eligibility and typing for `ConcreteSpec.Slice0Source.Execution`. `registeredSlice0ParsedAdmitted_refines` covers the checked route through registered admission. |
 | Admission, MIR and Memory | `MIR.lower_correct` uses `Admission.admit_never_traps`. `Memory.lower_correct` and `Memory.lower_admitted_correct` preserve the Core outcome through the scalar Memory lowering. |
 | Registered Memory → SSA | `ssaRenaming_refines` proves whole-program behavioral refinement from the renaming check and Memory handoff invariant. `ReferenceSSA.buildSSA_validated` discharges the registry’s SSA validation premise for the reference producer, and `Premises.registeredMemorySSA_refines` discharges `P_memory_ssa`. |
-| Registered source → LCB | `Slice0EndToEnd.registered_refines` composes both Slice 0 routes of the reference registry bundle (`Slice0EndToEnd.passes`) on LCB profiles, from the parsed source to the emitted LCB output: source safety and behavioral refinement, with no premise. `concrete build` runs this bundle on the checked route (`Driver.production_eq`), and the theorem covers that run's output as the `LCBInput` carrier (`Driver.finish_lcb_ran`, `Driver.run_refines`), not the files written from it (the assembly of its body and its runtime input). LCB's observation model has no resource-exhaustion observation, so the theorem says nothing about exhaustion; it excludes exhaustion only in the Memory execution matched to a terminating LCB execution. It does not reach the native image: `Premises.Slice0LCBImageGap` states that step over the handoff from the exact registered output to the image (`Premises.RegistryLCBHandoffs`). |
+| Registered source → LCB | `Slice0EndToEnd.registered_refines` composes both Slice 0 routes of the reference registry bundle (`Slice0EndToEnd.passes`) on LCB profiles, from the parsed source to the emitted LCB output: source safety and behavioral refinement, with no premise. `concrete build` runs this bundle on the checked route (`Driver.production_eq`), and the theorem covers that run's output as the `LCBInput` carrier (`Driver.finish_lcb_ran`, `Driver.run_refines`), not the files written from it (the assembly of its body and its runtime input). LCB's observation model has no resource-exhaustion observation, so the theorem says nothing about exhaustion; it excludes exhaustion only in the Memory execution matched to a terminating LCB execution. The step to the native image, `Premises.Slice0LCBImage`, over the handoff from the exact registered output to the image (`Premises.RegistryLCBHandoffs`), is proved under the named LCB-path premises (`Slice0EndToEnd.registered_lcb_image`). |
 | Scalar SSA → BIR | The SSA validator proves BIR well-formedness and the return value or trap kind on the recorded Memory/BIR pair. `SSA.lower_wf` and `SSA.lower_correct` give the two results. Exact source provenance is a separate obligation. |
 | BIR → LCB adapter | The LCB adapter theorem applies to well-formed BIR that the adapter accepts. |
 | Registered source → LLVM | On LLVM profiles every registered edge before `emit` is validated, and the emitter edge is trusted under `P_print` at the exact bytes written (`Premises.P_registered_print`). No theorem composes the source-to-LLVM run under `P_print` (ISS-0156). |
-| Native | No theorem relates the output `concrete build` writes to its native image. For LCB the open step is `Premises.Slice0LCBImageGap`, over the handoff `Premises.RegistryLCBHandoffs`. For LLVM, `Premises.RegistryLLVMPremises` states the native premises at the written module pair, including `P_llvm_module_wf` and `P_llvm_module_semantics`, which `P_print` does not supply. No production native reference is registered. The native conformance test builds the checked-in fixtures on both backends. |
+| Native | No registered image claim binds the files `concrete build` writes to their native image. For LCB the step from the registered output to the image, `Premises.Slice0LCBImage` over the handoff `Premises.RegistryLCBHandoffs`, is proved under the named LCB-path premises (`Chain.lcb_outputImage`). For LLVM, `Premises.RegistryLLVMPremises` states the native premises at the written module pair, including `P_llvm_module_wf` and `P_llvm_module_semantics`, which `P_print` does not supply. No production native reference is registered. The native conformance test builds the checked-in fixtures on both backends. |
 
 **The scalar BIR contract.** BIR defines integer and flag values, the site table used to decode trap results, and a frame-slot count. Final-image stack bytes require separate evidence about the native artifact and launcher.
 BIR is the one boundary that both backends read. It is designed for both from the start:
@@ -236,10 +236,10 @@ behavioral refinement of the source program by the emitted LCB output, with no p
 `Driver.finish_lcb_ran` and `Driver.run_refines` carry it to the LCB output of the run `concrete
 build` makes. The theorem stops at that output, the `LCBInput` carrier: the files the CLI writes
 are the assembly `EmitLCB.assemble` produces from its body and its runtime-input bytes, and
-relating them to the native image is the open
-statement `Premises.Slice0LCBImageGap`, quantified over builds whose handoff consumes that
-exact output (`Premises.RegistryLCBHandoffs`) under the LCB-path premises at it
-(`Premises.RegistryLCBPremises`). The theorem does not cover the LLVM output: on LLVM
+relating that output to the native image is `Premises.Slice0LCBImage`, quantified over builds
+whose handoff consumes that exact output (`Premises.RegistryLCBHandoffs`) under the LCB-path
+premises at it (`Premises.RegistryLCBPremises`) and proved under them
+(`Slice0EndToEnd.registered_lcb_image`). The theorem does not cover the LLVM output: on LLVM
 profiles the registered edges before emit are validated,
 `Concrete.Premises.emit_sound_of_registered_print` covers the registered LLVM emitter at
 the exact bytes written conditionally on `P_print` (`Concrete.Premises.P_registered_print`),
@@ -299,7 +299,7 @@ BIR slot bound is a lower bound the run enforces, so a recorded bound below the 
 refused (the run refuses there), while any recorded bound the frame fits passes with the same run;
 and the image stack bound is not read by the run and not bound by these checks, so a certificate
 recording any image stack bound passes. The stack budget constrains the produced image and is
-bound with its enforcement at the image step (`Premises.Slice0LCBImageGap`, ISS-0157);
+bound with its enforcement at the image step (`Premises.Slice0LCBImage`, ISS-0157);
 `RegistryRefusalChecks` validates a
 refusal certificate by replaying the refusal at its recorded stage and profile through the
 registered driver (`RegistryRefusalAt`: the source phase, or the stage of the target phase,

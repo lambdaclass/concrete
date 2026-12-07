@@ -543,8 +543,9 @@ The artifacts are the registered output's own bytes. `component.ll` and
 `LLVMInput.packageBytes` that `P_print` names. `lcb_body.s` is the UTF-8 of
 `EmitLCB.assemble output`, and `lcb_rt.ssa` is `output.runtimeInput`. These are the
 body-assembly and runtime-input conjuncts of `Concrete.Premises.RegistryLCBHandoffs`,
-so the step from them to the image is `Concrete.Premises.Slice0LCBImageGap`, which
-stays open. The driver writes bytes, with no conversion in between.
+so the step from the output to the image is `Concrete.Premises.Slice0LCBImage`,
+proved under the named LCB-path premises (`Concrete.Slice0EndToEnd.registered_lcb_image`).
+The driver writes bytes, with no conversion in between.
 
 The target comes from the native helper's `target` query, the same authority that
 selects the clang and LCB targets, for both backends: the LLVM output now carries the
@@ -792,9 +793,10 @@ empty stderr. The trusted-base gate compares the catalog proposition
 independently assembled bundle. It rejects a safety-only conclusion, an added
 Memory exhaustion premise and a stubbed emitter.
 
-The theorem stops at the registered LCB output, which `concrete build` writes. No
-theorem yet relates it to a native image. `Concrete.Premises.Slice0LCBImageGap` states
-the missing step with the conclusion of `Concrete.ImageTheorem.ImageCorrect`. It
+The theorem stops at the registered LCB output, which `concrete build` writes. The
+next step, `Concrete.Premises.Slice0LCBImage`, relates it to a native image with
+the conclusion of `Concrete.ImageTheorem.ImageCorrect`, and
+`Concrete.Slice0EndToEnd.registered_lcb_image` proves it under the named premises. It
 quantifies over successful runs of the reference registry bundle
 on the LCB profile that a native profile selects. For each, it takes builds whose
 handoff `Concrete.Premises.RegistryLCBHandoffs` consumes that exact output. The
@@ -811,13 +813,19 @@ observation for a terminating output, from `LCBInput.Execution Empty project` on
 registered output to the native process of that image. The trusted-base gate
 compares the statement's full type with an independently written contract. It
 rejects a control that drops the handoff and one whose handoff consumes a different
-output from the registry's. A proof of the step owes, from the registry run,
-`output.additionalJobs = []`, because `EmitLCB.assemble` assembles only the body,
-and the job validation of the body from `EmitsLCB`. Composing it with
-`registered_refines` also needs a bridge from `BehaviorRefinement` to those forms. The
-cutover of `concrete build` (R-0743 step 7c) leaves the step open: the CLI hands the
+output from the registry's. The proof (`Concrete.Chain.lcb_outputImage`) takes the
+body job's validation from the handoff's own `EmitLCB.assemble` run
+(`Concrete.Chain.assemble_validates`), so the selected body premise applies, and
+composes the named premises to the image; observation progress follows because the
+output's LCB execution is deterministic. It needs no `output.additionalJobs = []`
+premise: `LCBInput.Execution` runs only the body, the body premise is stated over
+that execution, and `EmitsLCB` fixes that no call is reachable from the entry
+(`requiresLCBLinking = false`). `Concrete.Chain.lcb_sourceImage` composes it with
+`registered_refines` into the source program's correspondence with the image, and
+the chain composer concludes that correspondence with no LCB gap. The CLI hands the
 exact output to `EmitLCB.assemble` and the native helper, under
-`P_build_orchestration`.
+`P_build_orchestration`; no registered image claim binds the written files to the
+step, and no production native reference is registered (ISS-0159).
 The image premises of the LCB paths and the Lean kernel, compiler
 and runtime premises stay open beyond the theorem, as the catalog's
 `composed` entry lists. The LLVM profiles are outside the theorem. Their emitter

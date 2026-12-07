@@ -26,7 +26,8 @@ launch admission controls.
 The LLVM antecedent has no such witness: `P_llvm_module_semantics`
 (`Premises.RegistryLLVMModuleBehaviors`) requires an interpreted behavior of the opaque
 `llvmBehaviors` for every finite module execution, and an opaque predicate has no provable
-instance. That witness stays with ISS-0159.
+instance. That witness stays with ISS-0159, which no longer covers an LCB image gap: the LCB
+output-to-image link is proved (`Concrete.Chain.lcb_outputImage`).
 -/
 
 namespace ConcreteChecks.StageInterfaces.NativeNonvacuity
