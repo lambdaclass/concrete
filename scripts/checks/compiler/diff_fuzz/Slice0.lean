@@ -147,4 +147,281 @@ def randomProgram : Gen (Program 0) := do
 def randomLayout : Gen Layout := do
   return ⟨(← pick 2) == 0, (← pick 2) == 0, (← pick 2) == 0, (← pick 2) == 0⟩
 
+
+inductive Refusal where
+  | utf8 | bom | nul | leadingZero | digitLimit | missingSemicolon | suffix | radix
+  | multiply | conditional | mutableBinding | outOfRange | duplicate | reserved
+  | wildcard | unbound | unused | fallthrough | unreachable
+  deriving BEq, Repr
+
+def Refusal.label : Refusal → String
+  | .utf8 => "invalid-utf8"
+  | .bom => "bom"
+  | .nul => "nul"
+  | .leadingZero => "leading-zero"
+  | .digitLimit => "digit-limit"
+  | .missingSemicolon => "missing-semicolon"
+  | .suffix => "integer-suffix"
+  | .radix => "non-decimal-literal"
+  | .multiply => "unsupported-multiply"
+  | .conditional => "unsupported-conditional"
+  | .mutableBinding => "unsupported-mutable-binding"
+  | .outOfRange => "literal-out-of-range"
+  | .duplicate => "duplicate-binder"
+  | .reserved => "reserved-binder"
+  | .wildcard => "wildcard-binder"
+  | .unbound => "unbound-local"
+  | .unused => "unused-binding"
+  | .fallthrough => "fallthrough"
+  | .unreachable => "unreachable-statement"
+
+def refusals : Array Refusal :=
+  #[.utf8, .bom, .nul, .leadingZero, .digitLimit, .missingSemicolon, .suffix, .radix,
+    .multiply, .conditional, .mutableBinding, .outOfRange, .duplicate, .reserved,
+    .wildcard, .unbound, .unused, .fallthrough, .unreachable]
+
+/-- Each template keeps its targeted defect when the payload shrinks. A suffix,
+radix digit, or out-of-range literal is varied within the corresponding class. -/
+def Refusal.source (kind : Refusal) (value : UInt8) : ByteArray :=
+  let n := value.toNat
+  let wrap := fun (body : String) => s!"fn main() -> u8 \{ {body} }\n".toUTF8
+  let good := wrap s!"return {n};"
+  match kind with
+  | .utf8 => ByteArray.mk #[0xff] ++ good
+  | .bom => ByteArray.mk #[0xef, 0xbb, 0xbf] ++ good
+  | .nul => ByteArray.mk #[0] ++ good
+  | .leadingZero => wrap s!"return 0{n};"
+  | .digitLimit => wrap s!"return 1{String.ofList (List.replicate 1023 '0')}{n % 10};"
+  | .missingSemicolon => wrap s!"return {n}"
+  | .suffix => wrap s!"return {n}u8;"
+  | .radix => wrap s!"return 0x{n % 10};"
+  | .multiply => wrap s!"return {n} * 1;"
+  | .conditional => wrap s!"if true \{ return {n}; } else \{ return 0; }"
+  | .mutableBinding => wrap s!"let mut x: u8 = {n}; return x;"
+  | .outOfRange => wrap s!"return {256+n};"
+  | .duplicate => wrap s!"let x: u8 = {n}; let x: u8 = x; return x;"
+  | .reserved => wrap s!"let main: u8 = {n}; return main;"
+  | .wildcard => wrap s!"let _: u8 = {n}; return 0;"
+  | .unbound => wrap s!"return {n} + x;"
+  | .unused => wrap s!"let x: u8 = {n}; return 0;"
+  | .fallthrough => wrap s!"// {n}\n"
+  | .unreachable => wrap s!"return {n}; return 0;"
+
+inductive Input where
+  | typed (program : Program 0) (layout : Layout)
+  | badSource (kind : Refusal) (payload : UInt8)
+
+def Input.source : Input → ByteArray
+  | .typed p layout => (p.source layout).toUTF8
+  | .badSource kind payload => kind.source payload
+
+inductive Expected where
+  | exit (value : UInt8)
+  | overflow (slot : Nat)
+  | refusal (kind : Refusal)
+  deriving BEq, Repr
+
+def Expected.sameClass : Expected → Expected → Bool
+  | .exit _, .exit _ | .overflow _, .overflow _ => true
+  | .refusal a, .refusal b => a == b
+  | _, _ => false
+
+/-- Predict the class and count addition slots on the generated tree. This is
+generator metadata used for coverage and shrink filtering. Differential
+comparisons must use the resealed interpreter on the rendered bytes. -/
+private abbrev Prediction := StateT Nat (Except Nat)
+
+private def Expr.predict {n : Nat} (env : Fin n → UInt8) : Expr n → Prediction UInt8
+  | .lit value => pure value
+  | .var index => pure (env index)
+  | .add lhs rhs => do
+    let l ← lhs.predict env
+    let r ← rhs.predict env
+    let slot ← get
+    if l.toNat + r.toNat > 255 then throw slot
+    modify (· + 1)
+    return l + r
+
+private def Program.predict {n : Nat} (env : Fin n → UInt8) : Program n → Prediction UInt8
+  | .ret expr => expr.predict env
+  | .bind rhs rest => do
+    let value ← rhs.predict env
+    rest.predict fun index => if h : index.val < n then env ⟨index.val, h⟩ else value
+
+def Input.expected : Input → Expected
+  | .badSource kind _ => .refusal kind
+  | .typed p _ =>
+    match (p.predict Fin.elim0).run 0 with
+    | .ok (value, _) => .exit value
+    | .error slot => .overflow slot
+
+private def firstLocal : Expr 1 := .var 0
+
+/-- A mandatory prefix gives coverage without a probabilistic acceptance gate.
+The prefix includes competing faults in either operand and across statements. -/
+private def longChain (adds : Nat) : Expr 0 :=
+  (List.range adds).foldl (fun acc _ => .add acc (.lit 0)) (.lit 42)
+
+def witnesses : Array Input := #[
+  .typed (.ret (.lit 0)) {},
+  .typed (.ret (.lit 134)) {},
+  .typed (.ret (.add (.lit 254) (.lit 1))) {},
+  .typed (.ret (.add (.lit 127) (.lit 128))) {},
+  .typed (.ret (.add (.add (.lit 0) (.lit 1)) (.lit 1))) {},
+  .typed (.bind (.lit 42) (.ret (.add firstLocal firstLocal)))
+    {crlf := true, comment := true, contextualName := true},
+  .typed (.ret (.add (.add (.lit 255) (.lit 1)) (.add (.lit 255) (.lit 2)))) {},
+  .typed (.ret (.add (.add (.lit 254) (.lit 1)) (.add (.lit 255) (.lit 2))))
+    {groupLeft := true},
+  .typed (.bind (.add (.lit 255) (.lit 1)) (.ret (.add firstLocal (.lit 2)))) {},
+  .typed (.bind (.add (.lit 254) (.lit 1)) (.ret (.add firstLocal (.lit 1)))) {},
+  .typed (.ret (longChain 480)) {},
+  .typed (.ret (longChain 488)) {}
+]
+
+def prefixLength : Nat := witnesses.size + refusals.size
+
+def generate (seed : Seed) : Input :=
+  if let some witness := witnesses[seed.index]? then witness
+  else
+    let initial := mix (seed.campaign ^^^ mix (seed.index.toUInt64 + 0x9e3779b97f4a7c15))
+    if let some kind := refusals[seed.index - witnesses.size]? then
+      .badSource kind ((pick 256).run initial).1.toUInt8
+    else
+      let gen := do
+        let program ← randomProgram
+        let layout ← randomLayout
+        return Input.typed program layout
+      (gen.run initial).1
+
+private def Expr.addCount {n : Nat} : Expr n → Nat
+  | .add lhs rhs => lhs.addCount + rhs.addCount + 1
+  | _ => 0
+
+private def Program.returnSize {n : Nat} : Program n → Nat
+  | .ret expr => expr.addCount
+  | .bind _ rest => rest.returnSize
+
+private def Program.orderCoverage : Program 0 → List String
+  | .ret (.add lhs rhs) =>
+    let predict := fun (e : Expr 0) => (e.predict Fin.elim0).run 0
+    match predict lhs, predict rhs with
+    | .error _, .error _ => ["competing-operand-traps"]
+    | .ok _, .error _ => ["right-operand-trap"]
+    | _, _ => []
+  | .bind rhs _ =>
+    match (rhs.predict Fin.elim0).run 0 with
+    | .error _ => ["first-binding-trap"]
+    | .ok _ => []
+  | _ => []
+
+private def Expr.coverage {n : Nat} (layout : Layout) : Expr n → List String
+  | .lit value =>
+    if value.toNat ∈ [0, 1, 127, 128, 134, 254, 255] then [s!"literal/{value}"] else []
+  | .var _ => ["local-read"]
+  | .add lhs rhs =>
+    let left := match lhs with
+      | .add .. => [if layout.groupLeft then "left-group" else "left-chain"]
+      | _ => []
+    let right := match rhs with
+      | .add .. => ["right-group"]
+      | _ => []
+    ["addition"] ++ left ++ right ++ lhs.coverage layout ++ rhs.coverage layout
+
+private def Program.coverage {n : Nat} (layout : Layout) : Program n → List String
+  | .ret value => "return" :: value.coverage layout
+  | .bind rhs rest =>
+    let copies := if (rest.reads.filter (· == n)).length > 1 then ["copy-reuse"] else []
+    ["binding"] ++ copies ++ rhs.coverage layout ++ rest.coverage layout
+
+def Input.coverage (input : Input) : List String :=
+  match input with
+  | .badSource kind _ => [s!"refusal/{kind.label}"]
+  | .typed p layout =>
+    let layoutTags :=
+      [if layout.crlf then "crlf" else "lf"] ++
+      (if layout.comment then ["comment"] else []) ++
+      (if layout.contextualName && !p.reads.isEmpty then ["contextual-local"] else [])
+    let outcomeTags := match input.expected with
+      | .exit value =>
+        if value.toNat ∈ [0, 134, 255] then ["exit", s!"exit/{value}"] else ["exit"]
+      | .overflow slot => ["overflow", s!"overflow-slot/{slot}"]
+      | .refusal _ => []
+    let longTags := if p.returnSize >= 480 then [s!"long-chain/{p.returnSize}"] else []
+    (p.coverage layout ++ p.orderCoverage ++ layoutTags ++ outcomeTags ++ longTags).eraseDups
+
+/-- Counts cases containing each feature. All counts describe generated inputs. -/
+def countCoverage (counts : Lean.NameMap Nat) (input : Input) : Lean.NameMap Nat :=
+  input.coverage.foldl (fun acc tag =>
+    let key := Lean.Name.mkSimple tag
+    acc.insert key ((acc.find? key).getD 0 + 1)) counts
+
+
+private def Expr.weight {n : Nat} : Expr n → Nat
+  | .lit value => 1 + value.toNat
+  | .var _ => 1
+  | .add lhs rhs => 1 + lhs.weight + rhs.weight
+
+private def Program.weight {n : Nat} : Program n → Nat
+  | .ret expr => expr.weight
+  | .bind rhs rest => 1 + rhs.weight + rest.weight
+
+private def Input.weight : Input → Nat
+  | .badSource _ payload => payload.toNat
+  | .typed p layout =>
+    p.weight + ([layout.crlf, layout.comment, layout.groupLeft, layout.contextualName].count true)
+
+private def smallerLiteral (value : UInt8) : List UInt8 :=
+  ([0, 1, value / 2, value - 1].filter (· < value)).eraseDups
+
+private def Expr.reductions {n : Nat} : Expr n → List (Expr n)
+  | .lit value => (smallerLiteral value).map .lit
+  | .var _ => [.lit 0]
+  | .add lhs rhs =>
+    [.lit 0, lhs, rhs] ++
+    (lhs.reductions.map fun child => .add child rhs) ++
+    (rhs.reductions.map fun child => .add lhs child)
+
+/-- Delete one binding, shifting every later local down. Replace reads of the
+deleted local with a smaller expression in the preceding scope. -/
+private def deleteBinding {n : Nat} (replacement : Expr n) (rest : Program (n+1)) :
+    Program n :=
+  rest.subst fun index =>
+    if h : index.val < n then .var ⟨index.val, h⟩ else replacement
+
+private def Program.reductions {n : Nat} : Program n → List (Program n)
+  | .ret expr => expr.reductions.map .ret
+  | .bind rhs rest =>
+    [deleteBinding (.lit 0) rest, deleteBinding rhs rest] ++
+    (rhs.reductions.map fun child => .bind child rest) ++
+    (rest.reductions.map fun child => .bind rhs child)
+
+private def Layout.reductions (layout : Layout) : List Layout :=
+  ([{layout with crlf := false}, {layout with comment := false},
+    {layout with groupLeft := false}, {layout with contextualName := false}]).filter (· != layout)
+
+private def Input.reductions : Input → List Input
+  | .badSource kind payload => (smallerLiteral payload).map (.badSource kind)
+  | .typed p layout =>
+    (layout.reductions.map (.typed p)) ++
+    ((p.reductions.filter Program.allUsed).map fun next => .typed next layout)
+
+/-- Require a strict decrease and a byte-level change on every accepted edge.
+The caller must check the *same* discrepancy on each candidate using the
+production routes once wired. An exception propagates and cannot count as failure. -/
+def shrink (initial : Input) (stillFails : Input → IO Bool) : IO Input := do
+  unless ← stillFails initial do
+    throw (IO.userError "the original input does not reproduce the discrepancy")
+  let expected := initial.expected
+  let rec loop : Nat → Input → IO Input
+    | 0, current => pure current
+    | fuel + 1, current => do
+      let currentBytes := current.source.data
+      for next in current.reductions do
+        if next.weight < current.weight && next.source.data != currentBytes &&
+            next.expected.sameClass expected && (← stillFails next) then
+          return ← loop fuel next
+      return current
+  loop initial.weight initial
+
 end Slice0Fuzz
