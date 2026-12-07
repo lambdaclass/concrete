@@ -665,10 +665,10 @@ def CoreLanguage.hostedResult (language : CoreLanguage) :
   | .returned value => do
     let .scalar (.int .u8 n) := language.valueShape ▸ value | none
     if 0 ≤ n ∧ n < 256 then
-      some (.returned (UInt8.ofNat (Observe.Observation.exited n.toNat).status))
+      some (.returned (UInt8.ofNat n.toNat))
     else none
   | .trapped kind site =>
-    some (.trapped (UInt8.ofNat (Observe.Observation.aborted site).status) kind site)
+    some (.trapped Transition.trapStatus kind site)
 
 /-- Every trap of the hosted entry has status 134. -/
 theorem CoreLanguage.hostedResult_trapped_status {language : CoreLanguage}

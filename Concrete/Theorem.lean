@@ -15,24 +15,23 @@ open ConcreteSpec.Surface0 (Token Derives Lexes Program Expr Span Binding Binder
 def ConformanceStatic (core : Elab.Output) : Prop :=
   (ConcreteSpec.checkProgramWith .runtime (Core.toCore core.program)).isOk = true
 
-/-- A lexical operation is found by binder. The selected residual layout determines its
-runtime index. The empty-evidence Core execution uses every origin in the layout. -/
+/-- The overflow's Core site is the position of the trapping statement. Its lexical operation is
+found by binder, and the selected residual layout determines its runtime index. The
+empty-evidence Core execution uses every origin in the layout. -/
 private def coreEvaluationWith (layout : List Elab.SourceSite)
     (input : String × Elab.Output) (fuel : Nat) : Evaluation :=
   let (path, core) := input
   let program := Core.toCore core.program
   match Core.run program fuel with
-  | .exit status => .finished (.returned (UInt8.ofNat status) ByteArray.empty)
+  | .done (.returned status) => .finished (.returned (UInt8.ofNat status.val) ByteArray.empty)
   | .outOfFuel => .running
-  | .stuck _ | .aborted _ => .stuck
-  | .trap .arithmeticOverflow => Id.run do
-    let some index := (List.range core.program.body.length).find? (fun i =>
-      match Core.run program (i + 1) with | .trap _ => true | _ => false) | return .stuck
+  | .done (.trapped .overflow ⟨index⟩) => Id.run do
     let some stmt := core.program.body[index]? | return .stuck
     let some (id, origin) := layout.zipIdx.findSome? (fun (site, id) =>
       if site.binding == stmt.x then some (id, site.operator) else none) | return .stuck
     return .finished (trapObservation ⟨.arithmeticOverflow, ⟨id⟩,
       ⟨origin.start, origin.stop⟩, ⟨path, origin.line, origin.column⟩⟩)
+  | .done (.trapped _ _) | .stuck _ => .stuck
 
 private def coreEvaluation (input : String × Elab.Output) (fuel : Nat) : Evaluation :=
   coreEvaluationWith input.2.sites input fuel
@@ -40,8 +39,9 @@ private def coreEvaluation (input : String × Elab.Output) (fuel : Nat) : Evalua
 def coreSemantics : Semantics (String × Elab.Output) :=
   evaluatorSemantics coreEvaluation
 
-/-- The unchecked Core observation looks up precisely the first source
-operator that traps, using the prepared addition's binding identity. -/
+/-- The unchecked Core observation looks up precisely the first source operator that traps: the
+Core outcome carries its statement's position, and the prepared addition's binding identity
+selects its layout entry. -/
 theorem sourceTrap_coreObservation {ast : Program} {core : Elab.Output} {operator : Span}
     (path : String) (prepared : Admission.prepareParsed .eligibility ast = .ok core)
     (trapped : ConcreteSpec.Slice0Source.run ast =
@@ -59,21 +59,6 @@ theorem sourceTrap_coreObservation {ast : Program} {core : Elab.Output} {operato
     change (p.bindings.map (·.statement))[index]? = _
     rw [List.getElem?_map, row]
     rfl
-  have bound : index < out.program.body.length := List.getElem?_eq_some_iff.mp bodyRow |>.1
-  let isTrap (i : Nat) : Bool := match Core.run program (i + 1) with
-    | .trap _ => true
-    | _ => false
-  have firstIndex : (List.range out.program.body.length).find? isTrap = some index := by
-    refine List.find?_eq_some_iff_getElem.mpr ⟨?_, index, by simpa only [List.length_range] using bound,
-      List.getElem_range _, ?_⟩
-    · change (match Core.run program (index + 1) with | .trap _ => true | _ => false) = true
-      rw [show Core.run program (index + 1) = _ from first]
-    · intro j hj
-      rw [List.getElem_range]
-      have notYet := earlier (j + 1) (Nat.succ_le_of_lt hj)
-      change (!(match Core.run program (j + 1) with | .trap _ => true | _ => false)) = true
-      rw [show Core.run program (j + 1) = _ from notYet]
-      rfl
   let getSite (p : Elab.SourceSite × Nat) : Option (Nat × Span) :=
     if p.1.binding == binding.statement.x then some (p.2, p.1.operator) else none
   let site : Elab.SourceSite := ⟨binding.statement.x, binding.operationSpan⟩
@@ -129,15 +114,11 @@ theorem sourceTrap_coreObservation {ast : Program} {core : Elab.Output} {operato
   change coreEvaluation (path, out) (index + 1) = .finished _
   unfold coreEvaluation coreEvaluationWith
   dsimp only
-  rw [show Core.run program (index + 1) = _ from first]
-  change (List.range out.program.body.length).find? (fun i =>
-    match Core.run (Core.toCore out.program) (i + 1) with
-    | .trap _ => true
-    | _ => false) = _ at firstIndex
+  rw [show Core.run program (index + 1) = .done (.trapped .overflow ⟨index⟩) from first]
   change out.sites.zipIdx.findSome? (fun pair =>
     if pair.1.binding == binding.statement.x then some (pair.2, pair.1.operator) else none) =
       _ at picked
-  simp only [firstIndex, bodyRow, picked, sameSite, show site.operator = operator from span]
+  simp only [bodyRow, picked, sameSite, show site.operator = operator from span]
   rfl
 
 /-- Admission evidence selects the residual operations. This fixes their runtime indices

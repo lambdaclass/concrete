@@ -21,7 +21,7 @@ against the frozen stage interfaces and production `Concrete.Core.LowerMIR` /
    - Slice 1 empty-linear nominal construct + move + destructure + immediate dead
      construct-destructure (`let Token {} = Token {};`), checking `MIR.HandoffWF`,
      `DeclarationsWF`, 0-byte `Materializable`, boundary origin preservation, and exit `7`
-   - Slice 1 explicit `abort`, checking `.trap .abort` observation with exact site and stderr
+   - Slice 1 explicit `abort`, checking the `.trapped .abort` observation with exact site and stderr
 3. Rejected wrong-compiler mutants (`¬ (registry mutant).<edge>.Validated`) for:
    - `lowerCore` altering return value (`42` → `43`) on `slice0`
    - `lowerCore` emitting a spurious `.discharged` check when `discharges = []`
@@ -335,7 +335,7 @@ private theorem mir_observes_exact {v : AdmissionView} {profile : Profile}
     (hunchecked : (mkCore v).UncheckedWF)
     (hdisch : ValidDischarges (mkCore v) discharges)
     (hok : Concrete.Core.LowerMIR.lowerWith (mkCore v) discharges = .ok mir)
-    (hobsSpec : IntegratedCore.Agreement.Observable (mkCore v) v.program
+    (hobsSpec : IntegratedCore.Agreement.Observable (mkCore v)
       (ConcreteSpec.run v.program (v.program.body.length + 1)) obs) :
     (MIR.Execution (language := sliceLanguage v.slice)).observes mir obs := by
   obtain ⟨_, coreObs, hcoreObsable, hcoreIff⟩ :=
@@ -344,12 +344,8 @@ private theorem mir_observes_exact {v : AdmissionView} {profile : Profile}
     unfold IntegratedCore.Agreement.Observable at hobsSpec hcoreObsable
     generalize ConcreteSpec.run v.program (v.program.body.length + 1) = out at hobsSpec hcoreObsable
     cases out with
-    | exit _ => exact hobsSpec.2.trans hcoreObsable.2.symm
-    | aborted _ => exact Option.some.inj (hobsSpec.symm.trans hcoreObsable)
+    | done _ => exact Option.some.inj (hobsSpec.symm.trans hcoreObsable)
     | stuck _ | outOfFuel => exact False.elim hobsSpec
-    | trap k =>
-      cases k with
-      | arithmeticOverflow => exact Option.some.inj (hobsSpec.symm.trans hcoreObsable)
   subst hobsEq
   exact (Concrete.Core.LowerMIR.lowerWith_observes_iff hunchecked hdisch hok obs).mpr
     ((hcoreIff obs).mpr rfl)
@@ -645,52 +641,52 @@ private def abortExpectedObs : ConcreteSpec.Transition.Observation :=
     (trapDiagnostic fixtureProject .abort ⟨0⟩ (surfaceFileSpan spanRet))
 
 private theorem addOk_observable :
-    IntegratedCore.Agreement.Observable addOkCore addOkView.program
+    IntegratedCore.Agreement.Observable addOkCore
       (ConcreteSpec.run addOkView.program (addOkView.program.body.length + 1))
       (.returned 42 ByteArray.empty) := by
-  exact ⟨by decide, rfl⟩
+  rfl
 
 private theorem add43_observable :
-    IntegratedCore.Agreement.Observable add43Core add43View.program
+    IntegratedCore.Agreement.Observable add43Core
       (ConcreteSpec.run add43View.program (add43View.program.body.length + 1))
       (.returned 43 ByteArray.empty) := by
-  exact ⟨by decide, rfl⟩
+  rfl
 
 private theorem ret0_observable :
-    IntegratedCore.Agreement.Observable ret0Core ret0View.program
+    IntegratedCore.Agreement.Observable ret0Core
       (ConcreteSpec.run ret0View.program (ret0View.program.body.length + 1))
       (.returned 0 ByteArray.empty) := by
-  exact ⟨by decide, rfl⟩
+  rfl
 
 private theorem overflow_observable :
-    IntegratedCore.Agreement.Observable overflowCore overflowView.program
+    IntegratedCore.Agreement.Observable overflowCore
       (ConcreteSpec.run overflowView.program (overflowView.program.body.length + 1))
       overflowExpectedObs := by
   rfl
 
 private theorem nominal_observable :
-    IntegratedCore.Agreement.Observable nominalCore nominalView.program
+    IntegratedCore.Agreement.Observable nominalCore
       (ConcreteSpec.run nominalView.program (nominalView.program.body.length + 1))
       (.returned 7 ByteArray.empty) := by
-  exact ⟨by decide, rfl⟩
+  rfl
 
 private theorem nominal8_observable :
-    IntegratedCore.Agreement.Observable nominal8Core nominal8View.program
+    IntegratedCore.Agreement.Observable nominal8Core
       (ConcreteSpec.run nominal8View.program (nominal8View.program.body.length + 1))
       (.returned 8 ByteArray.empty) := by
-  exact ⟨by decide, rfl⟩
+  rfl
 
 private theorem abort_observable :
-    IntegratedCore.Agreement.Observable abortCore abortView.program
+    IntegratedCore.Agreement.Observable abortCore
       (ConcreteSpec.run abortView.program (abortView.program.body.length + 1))
       abortExpectedObs := by
   rfl
 
 private theorem ret0One_observable :
-    IntegratedCore.Agreement.Observable ret0OneCore ret0OneView.program
+    IntegratedCore.Agreement.Observable ret0OneCore
       (ConcreteSpec.run ret0OneView.program (ret0OneView.program.body.length + 1))
       (.returned 0 ByteArray.empty) := by
-  exact ⟨by decide, rfl⟩
+  rfl
 
 /-! ### 2. Reachable whole-program witnesses (D5, `ISS-0113`, `ISS-0118`) -/
 
@@ -964,7 +960,8 @@ theorem mutant_lowerCore_wrong_return (profile : Profile) :
   obtain ⟨hsafe, coreObs, hcoreObsable, hcoreIff⟩ :=
     IntegratedCore.Agreement.unchecked_agreement addOkCore_uncheckedWF addOkView (mkCore_represents addOkView)
   have hcore43 := core_observes_of_lowersCore hsafe hlowMut hobs43
-  have h42 : coreObs = .returned 42 ByteArray.empty := hcoreObsable.2
+  have h42 : coreObs = .returned 42 ByteArray.empty :=
+    Option.some.inj (hcoreObsable.symm.trans addOk_observable)
   have h43eq42 : (ConcreteSpec.Transition.Observation.returned 43 ByteArray.empty) =
       .returned 42 ByteArray.empty :=
     ((hcoreIff _).mp hcore43).trans h42
@@ -1118,7 +1115,8 @@ theorem mutant_lowerUnchecked_wrong_return (profile : Profile) :
   obtain ⟨hsafe, coreObs, hcoreObsable, hcoreIff⟩ :=
     IntegratedCore.Agreement.unchecked_agreement addOkCore_uncheckedWF addOkView (mkCore_represents addOkView)
   have hcore43 := core_observes_of_lowersCore hsafe hlowMut.2 hobs43
-  have h42 : coreObs = .returned 42 ByteArray.empty := hcoreObsable.2
+  have h42 : coreObs = .returned 42 ByteArray.empty :=
+    Option.some.inj (hcoreObsable.symm.trans addOk_observable)
   have h43eq42 : (ConcreteSpec.Transition.Observation.returned 43 ByteArray.empty) =
       .returned 42 ByteArray.empty :=
     ((hcoreIff _).mp hcore43).trans h42
@@ -1169,7 +1167,8 @@ theorem mutant_lowerCore_slice1_wrong_return (profile : Profile) :
   obtain ⟨hsafe, coreObs, hcoreObsable, hcoreIff⟩ :=
     IntegratedCore.Agreement.unchecked_agreement nominalCore_uncheckedWF nominalView (mkCore_represents nominalView)
   have hcore8 := core_observes_of_lowersCore hsafe hlowMut hobs8
-  have h7 : coreObs = .returned 7 ByteArray.empty := hcoreObsable.2
+  have h7 : coreObs = .returned 7 ByteArray.empty :=
+    Option.some.inj (hcoreObsable.symm.trans nominal_observable)
   have h8eq7 : (ConcreteSpec.Transition.Observation.returned 8 ByteArray.empty) =
       .returned 7 ByteArray.empty :=
     ((hcoreIff _).mp hcore8).trans h7

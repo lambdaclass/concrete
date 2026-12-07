@@ -169,7 +169,7 @@ theorem overflow_statically_typed : StaticallyTyped overflow :=
 theorem overflow_refused :
     admitProgram overflow = .error (.atPosition 0 .additionOverflowUnproven) := rfl
 
-theorem overflow_traps : run overflow 2 = .trap .arithmeticOverflow := rfl
+theorem overflow_traps : run overflow 2 = .done (.trapped .overflow ⟨0⟩) := rfl
 
 private def bind41 : Stmt := .let_ (.name x) u8 (.atom (.int .u8 41))
 private def addOne : Stmt := .let_ (.name y) u8 (.add (.copy x) (.int .u8 1))
@@ -490,7 +490,7 @@ theorem core_checking_nested_both_sides_and_mixed_controls :
         let inp : CoreInput (sliceLanguage slice0) :=
           ⟨slice0Project sValidRight, slice0, .straightLine (.zero ep) rfl⟩
         (checkInput inp).isOk && inp.checkStatic.isOk &&
-          decide (run (AdmissionView.zero ep).program 10 = .exit 6)
+          decide (run (AdmissionView.zero ep).program 10 = .done (.returned 6))
       | .error _ => false) = true := by
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 

@@ -233,14 +233,20 @@ private def manifestRule (text : String) :=
   | _ => expect "oversize manifest" false
   expect "invalid UTF-8" (decide (Project.manifestText ⟨#[120, 61, 255]⟩ = .error (.encoding ⟨2, 3⟩)))
 
+/-- The process status of an observation. -/
+private def observedStatus : ConcreteSpec.Transition.Observation → Option UInt8
+  | .returned status _ | .trapped status _ _ _ | .startupRefused status _ => some status
+  | .resourceExhausted => none
+
 #eval show IO Unit from do
   let some component := Reference.Component.ofChecked ConcreteSpec.Examples.moveThenConsume
     | throw (IO.userError "reference component refused")
   let launcher : Reference.Launcher := ⟨component⟩
-  let observed := (launcher.run 10).observation.map ConcreteSpec.Observe.Observation.status
+  let observed := (launcher.run (fun _ => none) 10).observation.bind observedStatus
   expect "reference observation" (observed == some 42)
   expect "planted wrong expected exit status" (observed != some 41)
-  expect "fuel exhaustion remains explicit" (decide ((launcher.run 0).outcome = .outOfFuel))
+  expect "fuel exhaustion remains explicit"
+    (decide ((launcher.run (fun _ => none) 0).outcome = .outOfFuel))
   expect "use after move component refused"
     ((Reference.Component.ofChecked ConcreteSpec.Examples.useAfterMove).isNone)
 
@@ -269,7 +275,8 @@ open ConcreteSpec.Core.Exec in
   for grants in [[], [(.stdin, 99)]] do
     let .error observation := Reference.replayAuthority program permitted grants 10
       | throw (IO.userError "missing output grant was accepted")
-    expect "missing or mismatched launch grant reports status 125" (observation.status == 125)
+    expect "missing or mismatched launch grant reports status 125"
+      (match observation with | .startupRefused 125 stderr => stderr.isEmpty | _ => false)
 
 #eval IO.FS.withTempDir fun dir => do
   let path := dir / "Concrete.toml"
@@ -703,15 +710,16 @@ private def atLocation (input : Concrete.Stages.Input) (span : ConcreteSpec.Surf
 private def checkOrderControl (source : Slice1Source.Result) (out : Surface1.Elaborated) : IO Unit := do
   let some swapped := swapFirstOperands out | throw (IO.userError "missing arithmetic temporaries")
   let lhs :: rhs :: _ := out.origins | throw (IO.userError "missing arithmetic origins")
-  expect "order control original agrees at first operator" (locatedOverflowAgrees source out)
+  expect "order control original agrees at first operator" (agrees source out)
   expect "order control still overflows, at the right operator"
-    (decide (coreOutcome swapped = .trap .arithmeticOverflow ∧ firstOverflow swapped = some rhs ∧ lhs ≠ rhs))
-  expect "swapped order refused by the located comparison" (!locatedOverflowAgrees source swapped)
+    (decide (coreOutcome swapped = .done (.trapped .overflow ⟨0⟩) ∧
+      swapped.sites.lookup ⟨0⟩ = some rhs ∧ lhs ≠ rhs))
+  expect "swapped order refused by the located comparison" (!agrees source swapped)
 
 private def checkMoveControl (source : Slice1Source.Result) (out : Surface1.Elaborated) : IO Unit := do
   let some skipped := dropFirstConsumption out | throw (IO.userError "missing consuming destructure")
   expect "move control original agrees" (agreesOutcome source out.sites (coreOutcome out))
-  expect "omitting move consumption lets Core reach return" (decide (skipped = .exit 0))
+  expect "omitting move consumption lets Core reach return" (decide (skipped = .done (.returned 0)))
   expect "dropped consumption refused by the same comparison" (!agreesOutcome source out.sites skipped)
 
 private def checkCoreRefusal (input : Concrete.Stages.Input) (out : Surface1.Elaborated)
@@ -733,7 +741,7 @@ private def checkLowered (path : String) (expected : Expected) (input : Concrete
   | .overflow position line column orderControl =>
     checkCoreRefusal input out position .additionOverflowUnproven
       ⟨``ConcreteSpec.ProgramPermitted, 1⟩ line column
-    expect "unchecked overflow agrees at its operator" (locatedOverflowAgrees source out)
+    expect "unchecked overflow agrees at its operator" (agrees source out)
     if orderControl then checkOrderControl source out
   | .moved position binding line column =>
     checkCoreRefusal input out position (.movedBinding ⟨binding⟩)
@@ -750,14 +758,20 @@ private def checkLowered (path : String) (expected : Expected) (input : Concrete
     let some component := Reference.Component.ofChecked out.core
       | throw (IO.userError "reference launcher refused admission")
     let launcher : Reference.Launcher := ⟨component⟩
-    let observed := launcher.run (out.core.body.length + 1)
+    let observed := launcher.run (out.resolveSite input.file.path) (out.core.body.length + 1)
     expect "reference driver executes the same Core" (decide (observed.outcome = coreOutcome out))
     match expected with
     | .exit code =>
-      expect "normal exit observation" (decide (observed.observation = some (.exited code)))
+      expect "normal exit observation"
+        (match observed.observation with
+         | some (.returned status stderr) => status.toNat == code && stderr.isEmpty
+         | _ => false)
     | .abort line column id =>
       let .aborted span := source | throw (IO.userError "expected source abort")
-      expect "explicit abort observation" (decide (observed.observation = some (.aborted ⟨id⟩)))
+      expect "explicit abort observation"
+        (match observed.observation with
+         | some (.trapped 134 .abort site _) => site.id == ⟨id⟩
+         | _ => false)
       expect "abort call location" (atLocation input span line column 5)
       let some result := Surface1.processResult input.file.path out observed.outcome
         | throw (IO.userError "reference abort result has no site")

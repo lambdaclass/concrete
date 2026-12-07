@@ -3040,21 +3040,21 @@ private theorem discharged_site_not_overflow {slice : Slice}
     {discharges : Discharges (sliceLanguage slice)} {site : SiteId}
     (hrep : v.Represents core) (hunchecked : core.UncheckedWF)
     (hdisch : ValidDischarges core discharges)
-    (hrun : ConcreteSpec.run v.program (v.program.body.length + 1) = .trap .arithmeticOverflow)
-    (hfirst : Agreement.firstTrapSite v.program.decls [] 0 v.program.body = some site) :
+    (hrun : ConcreteSpec.run v.program (v.program.body.length + 1) = .done (.trapped .overflow site)) :
     AList.lookup discharges site = none := by
   obtain ⟨_, obs, hobsable, hobsIff⟩ := Agreement.unchecked_agreement hunchecked v hrep
   rw [hrun] at hobsable
-  simp only [Agreement.Observable, hfirst, Option.bind_some] at hobsable
   have hobs : CoreInput.Execution.observes core obs := (hobsIff obs).mpr rfl
+  simp only [Agreement.Observable, ConcreteSpec.Transition.projectObservation,
+    CoreInput.siteResolver] at hobsable
   cases ho : AList.lookup core.machineProgram.origins site with
-  | none => simp [CoreInput.observeHosted, ho] at hobsable
+  | none => simp [ho] at hobsable
   | some org =>
-    simp only [CoreInput.observeHosted, ho, Bind.bind, Option.bind] at hobsable
+    simp only [ho, Bind.bind, Option.bind] at hobsable
     cases hr : runtimeSite core.project {org with operation := site} with
     | none => simp [hr] at hobsable
     | some resolved =>
-      simp only [hr, Pure.pure, Option.some.injEq] at hobsable
+      simp only [hr, Option.map_some, Option.some.injEq] at hobsable
       have hresId : resolved.id = site := by
         unfold runtimeSite at hr
         cases hfa : core.project.fileAt org.lexical.file with
@@ -3063,10 +3063,14 @@ private theorem discharged_site_not_overflow {slice : Slice}
           simp only [hfa, Bind.bind, Option.bind, Pure.pure, Option.some.injEq] at hr
           rw [← hr]
       have hobsTrapped : CoreInput.Execution.observes core
-          (.trapped 134 .overflow ⟨site, resolved.location⟩ (coreTrapDiagnostic core .overflow site)) := by
-        have hresEq : resolved = ⟨site, resolved.location⟩ := by
-          cases resolved; simp only [DiagnosticSite.mk.injEq, and_true]; exact hresId
-        rw [← hresEq, hobsable]; exact hobs
+          (.trapped 134 .overflow ⟨site, resolved.location⟩
+            (ConcreteSpec.Transition.renderTrapLine .overflow resolved).toUTF8) := by
+        cases resolved with
+        | mk rid rloc =>
+          change rid = site at hresId
+          subst hresId
+          rw [← hobsable] at hobs
+          exact hobs
       obtain ⟨q, evs, hreach, hqCtrl⟩ := core_observes_trapped_reaches hobsTrapped
       have hinitNotTrap : core.machineProgram.initial.ctrl ≠ .trapped .overflow site := by
         obtain ⟨_, eq, hpay⟩ := hrep
@@ -3109,28 +3113,6 @@ private theorem discharged_site_not_overflow {slice : Slice}
           have hnoTrap := (hvalidAt prev evs' actOp hprevReach hactive).2 lbl next hprevStep
           rw [hdTrap] at hnoTrap
           exact False.elim (hnoTrap hnextCtrl)
-
-private theorem execStmt_trap_is_overflow {Δ : Decls} {env : Env} {s : ConcreteSpec.Stmt} {k : Trap}
-    (_h : execStmt Δ env s = .trap k) : k = .arithmeticOverflow := by
-  cases k; rfl
-
-private theorem firstTrapSite_implies_run_overflow {Δ : Decls} {env : Env} {pos : Nat}
-    {ss : List ConcreteSpec.Stmt} {ending : ConcreteSpec.Terminator} {site : SiteId}
-    (hfirst : Agreement.firstTrapSite Δ env pos ss = some site) :
-    ConcreteSpec.runBody Δ (ss.length + 1) env ss ending = .trap .arithmeticOverflow := by
-  induction ss generalizing env pos with
-  | nil => simp [Agreement.firstTrapSite] at hfirst
-  | cons s rest ih =>
-    simp only [Agreement.firstTrapSite] at hfirst
-    cases he : execStmt Δ env s with
-    | ok env' =>
-      rw [he] at hfirst
-      simp [ConcreteSpec.runBody, he, ih hfirst]
-    | trap k =>
-      have hk := execStmt_trap_is_overflow he
-      subst hk
-      simp [ConcreteSpec.runBody, he]
-    | stuck _ => rw [he] at hfirst; cases hfirst
 
 /-! ### Deterministic MIR simulation and `BehaviorRefinement` -/
 
@@ -4416,8 +4398,8 @@ private theorem sbm_result_ret (hsbm : SingleBlockMir mir mirLocals block)
     (ht : HasType (List.map Prod.snd p.decls) Γ.tys (.atom a.toCore) (.scalar (.int .u8)))
     (hu : Uses (List.map Prod.snd p.decls) Γ (.atom a.toCore) Γ₁)
     (hdisch : Discharged (List.map Prod.snd p.decls) Γ₁) :
-    ∃ n : Int, ConcreteSpec.IntTy.u8.inRange n = true ∧
-      retOutcome (List.map Prod.snd p.decls) env a.toCore = .exit n.toNat ∧
+    ∃ n : Int, ConcreteSpec.IntTy.u8.inRange n = true ∧ ∃ code : Fin 256, code.val = n.toNat ∧
+      retOutcome (List.map Prod.snd p.decls) pos env a.toCore = .done (.returned code) ∧
       (MIR.Execution (language := sliceLanguage slice)).result mir (flatState block.body.length live init vals)
         (.returned (UInt8.ofNat n.toNat) ByteArray.empty) := by
   have hat : AtomTy Γ.tys a.toCore (.int .u8) := by
@@ -4432,7 +4414,7 @@ private theorem sbm_result_ret (hsbm : SingleBlockMir mir mirLocals block)
       have h : 0 ≤ n ∧ n ≤ 255 := of_decide_eq_true hrange
       exact ⟨h.1, Int.lt_add_one_of_le h.2⟩
     have hfind := sbm_blockAt_find hsbm
-    refine ⟨n, hrange, by simp [retOutcome, heval], ?_⟩
+    refine ⟨n, hrange, ⟨n.toNat, by omega⟩, rfl, by simp [retOutcome, heval, hbounds], ?_⟩
     have hterm : (mir.logicalView (language := sliceLanguage slice)).terminalObservation
         (flatState block.body.length live init vals) =
         some (.returned (UInt8.ofNat n.toNat) ByteArray.empty) := by
@@ -4448,7 +4430,7 @@ private theorem sbm_result_ret (hsbm : SingleBlockMir mir mirLocals block)
           (flatState block.body.length live init vals)) then none else _) = _
       rw [hcanEnd]
       simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte,
-        CoreLanguage.hostedResult, hbounds, and_self, Observe.Observation.status]
+        CoreLanguage.hostedResult, hbounds, and_self]
     with_unfolding_all
       change Option.bind ((mir.logicalView (language := sliceLanguage slice)).terminalObservation
         (flatState block.body.length live init vals)) _ = _
@@ -4456,17 +4438,6 @@ private theorem sbm_result_ret (hsbm : SingleBlockMir mir mirLocals block)
       rfl
 
 /-! ### Row-by-row simulation of `lowerBindings` against `ConcreteSpec.runBody` -/
-
-private def ObservableAt {language : CoreLanguage} (core : CoreInput language)
-    (Δ : Decls) (env : Env) (pos : Nat) (stmts : List ConcreteSpec.Stmt)
-    (outcome : Outcome) (obs : ConcreteSpec.Transition.Observation) : Prop :=
-  match outcome with
-  | .exit n => obs = .returned (UInt8.ofNat n) ByteArray.empty
-  | .trap .arithmeticOverflow =>
-    (Agreement.firstTrapSite Δ env pos stmts).bind
-      (fun site => CoreInput.observeHosted core (.trapped 134 .overflow site)) = some obs
-  | .aborted site => CoreInput.observeHosted core (.trapped 134 .abort site) = some obs
-  | _ => False
 
 private theorem mir_simulate_rows {core : CoreInput (sliceLanguage slice)} {v : AdmissionView}
     {discharges : Discharges (sliceLanguage slice)}
@@ -4492,15 +4463,15 @@ private theorem mir_simulate_rows {core : CoreInput (sliceLanguage slice)} {v : 
       (rows.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
       (v.located.ending.toCore v.located.endingOrigin.1))
     (hinv : FlatInv v.located mirLocals pos Γ env live init vals)
-    (hnoDischTrap : ∀ site, Agreement.firstTrapSite (List.map Prod.snd v.located.decls) env pos
-        (rows.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement)) = some site →
+    (hnoDischTrap : ∀ site, ConcreteSpec.runBody (List.map Prod.snd v.located.decls) (rows.length + 1)
+        pos env (rows.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
+        (v.located.ending.toCore v.located.endingOrigin.1) = .done (.trapped .overflow site) →
       AList.lookup discharges site = none) :
     ∃ sFinal obs,
       DetChain mir (flatState pc live init vals) sFinal ∧
       (MIR.Execution (language := sliceLanguage slice)).result mir sFinal obs ∧
-      ObservableAt core (List.map Prod.snd v.located.decls) env pos
-        (rows.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
-        (ConcreteSpec.runBody (List.map Prod.snd v.located.decls) (rows.length + 1) env
+      Agreement.Observable core
+        (ConcreteSpec.runBody (List.map Prod.snd v.located.decls) (rows.length + 1) pos env
           (rows.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
           (v.located.ending.toCore v.located.endingOrigin.1))
         obs := by
@@ -4522,10 +4493,11 @@ private theorem mir_simulate_rows {core : CoreInput (sliceLanguage slice)} {v : 
         | ret ht hu hdisch =>
           have hblkEnd : block.ending = .ret (some ⟨byteTy, lowerAtom a⟩) := by
             rw [hendEq]; simp [lowerEnding, hend]
-          obtain ⟨n, hrange, hretOut, hres⟩ := sbm_result_ret hsbm hblkEnd hinv ht hu hdisch
+          obtain ⟨n, hrange, code, hcode, hretOut, hres⟩ := sbm_result_ret hsbm hblkEnd hinv ht hu hdisch
           refine ⟨flatState block.body.length live init vals,
             .returned (UInt8.ofNat n.toNat) ByteArray.empty, .nil _, hres, ?_⟩
-          simp [ConcreteSpec.runBody, finish, StraightEnd.toCore, hretOut, ObservableAt]
+          simp [ConcreteSpec.runBody, finish, StraightEnd.toCore, hretOut, Agreement.Observable,
+            ConcreteSpec.Transition.projectObservation, hcode]
       | abort =>
         have hblkEnd : block.ending = .trap .abort p.endingOrigin.2 := by
           rw [hendEq]; simp [lowerEnding, hend, p]
@@ -4553,7 +4525,9 @@ private theorem mir_simulate_rows {core : CoreInput (sliceLanguage slice)} {v : 
           simp [CoreInput.observeHosted, hluO, hsiteCore, coreTrapDiagnostic, hproj,
             trapDiagnostic, hfileAt', hendOrigOp, resolved]
         refine ⟨flatState block.body.length live init vals, _, .nil _, hres, ?_⟩
-        simp only [ConcreteSpec.runBody, finish, StraightEnd.toCore, ObservableAt, List.map_nil]
+        simp only [StraightEnd.toCore, Agreement.Observable,
+          ConcreteSpec.Transition.projectObservation]
+        rw [CoreInput.observeHosted_trapped] at hobsCore
         exact hobsCore
   | cons row rest ih =>
     cases origins with
@@ -4608,9 +4582,8 @@ private theorem mir_simulate_rows {core : CoreInput (sliceLanguage slice)} {v : 
                 ∃ sFinal obs,
                   DetChain mir (flatState pc live init vals) sFinal ∧
                   (MIR.Execution (language := sliceLanguage slice)).result mir sFinal obs ∧
-                  ObservableAt core Δ env pos
-                    ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
-                    (ConcreteSpec.runBody Δ ((row :: rest).length + 1) env
+                  Agreement.Observable core
+                    (ConcreteSpec.runBody Δ ((row :: rest).length + 1) pos env
                       ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
                       (p.ending.toCore p.endingOrigin.1)) obs := by
               intro inst0 hheadInst env' live' init' vals' hexecOk hstepDet hinv'
@@ -4624,31 +4597,23 @@ private theorem mir_simulate_rows {core : CoreInput (sliceLanguage slice)} {v : 
                 rw [Nat.add_assoc, Nat.add_comm 1 j]; exact h1
               have hlenTail : (pc + 1) + tailRow.insts.length = block.body.length := by
                 rw [hheadInst] at hlenEnd; simp at hlenEnd; omega
-              have hnoDisch' : ∀ site, Agreement.firstTrapSite Δ env' (pos + 1)
-                  (rest.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement)) = some site →
-                  AList.lookup discharges site = none := by
-                intro site hf
-                apply hnoDischTrap site
-                change Agreement.firstTrapSite Δ env pos
-                  ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement)) = some site
-                simp [Agreement.firstTrapSite, hexecOk, hf]
-              obtain ⟨sFinal, obs, hchain', hres', hobs'⟩ :=
-                ih htail hsubTail hinstsTail hlenTail hlen' horigCore' hrestBounds hctx' htailBody hinv' hnoDisch'
-              refine ⟨sFinal, obs, .cons hstepDet.1 hstepDet.2 hchain', hres', ?_⟩
-              have hrunEq : ConcreteSpec.runBody Δ ((row :: rest).length + 1) env
+              have hrunEq : ConcreteSpec.runBody Δ ((row :: rest).length + 1) pos env
                   ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
                   (p.ending.toCore p.endingOrigin.1) =
-                  ConcreteSpec.runBody Δ (rest.length + 1) env'
+                  ConcreteSpec.runBody Δ (rest.length + 1) (pos + 1) env'
                     (rest.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
                     (p.ending.toCore p.endingOrigin.1) := by
                 simp [ConcreteSpec.runBody, hexecOk]
-              have hfirstEq : Agreement.firstTrapSite Δ env pos
-                  ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement)) =
-                  Agreement.firstTrapSite Δ env' (pos + 1)
-                    (rest.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement)) := by
-                simp [Agreement.firstTrapSite, hexecOk]
-              unfold ObservableAt at hobs' ⊢
-              rw [hrunEq, hfirstEq]
+              have hnoDisch' : ∀ site, ConcreteSpec.runBody Δ (rest.length + 1) (pos + 1) env'
+                  (rest.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
+                  (p.ending.toCore p.endingOrigin.1) = .done (.trapped .overflow site) →
+                  AList.lookup discharges site = none := by
+                intro site hf
+                exact hnoDischTrap site (hrunEq.trans hf)
+              obtain ⟨sFinal, obs, hchain', hres', hobs'⟩ :=
+                ih htail hsubTail hinstsTail hlenTail hlen' horigCore' hrestBounds hctx' htailBody hinv' hnoDisch'
+              refine ⟨sFinal, obs, .cons hstepDet.1 hstepDet.2 hchain', hres', ?_⟩
+              rw [hrunEq]
               exact hobs'
             -- Helper for getting the head instruction at `block.body[pc]?`
             have getHeadInst : ∀ (inst0 : LocatedOp (MIRInst (sliceLoweringLanguage slice))),
@@ -4691,9 +4656,8 @@ private theorem mir_simulate_rows {core : CoreInput (sliceLanguage slice)} {v : 
                 ∃ sFinal obs,
                   DetChain mir (flatState pc live init vals) sFinal ∧
                   (MIR.Execution (language := sliceLanguage slice)).result mir sFinal obs ∧
-                  ObservableAt core Δ env pos
-                    ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
-                    (ConcreteSpec.runBody Δ ((row :: rest).length + 1) env
+                  Agreement.Observable core
+                    (ConcreteSpec.runBody Δ ((row :: rest).length + 1) pos env
                       ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
                       (p.ending.toCore p.endingOrigin.1)) obs := by
               intro binder a hcoreEq hheadEq hbi
@@ -4759,9 +4723,8 @@ private theorem mir_simulate_rows {core : CoreInput (sliceLanguage slice)} {v : 
                 ∃ sFinal obs,
                   DetChain mir (flatState pc live init vals) sFinal ∧
                   (MIR.Execution (language := sliceLanguage slice)).result mir sFinal obs ∧
-                  ObservableAt core Δ env pos
-                    ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
-                    (ConcreteSpec.runBody Δ ((row :: rest).length + 1) env
+                  Agreement.Observable core
+                    (ConcreteSpec.runBody Δ ((row :: rest).length + 1) pos env
                       ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
                       (p.ending.toCore p.endingOrigin.1)) obs := by
               intro binder l r hcoreEq hheadEq hbi
@@ -4784,9 +4747,8 @@ private theorem mir_simulate_rows {core : CoreInput (sliceLanguage slice)} {v : 
                   ∃ sFinal obs,
                     DetChain mir (flatState pc live init vals) sFinal ∧
                     (MIR.Execution (language := sliceLanguage slice)).result mir sFinal obs ∧
-                    ObservableAt core Δ env pos
-                      ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
-                      (ConcreteSpec.runBody Δ ((row :: rest).length + 1) env
+                    Agreement.Observable core
+                      (ConcreteSpec.runBody Δ ((row :: rest).length + 1) pos env
                         ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
                         (p.ending.toCore p.endingOrigin.1)) obs := by
                 intro a b hevalL hevalR hreadL hreadR hnotFits
@@ -4794,11 +4756,11 @@ private theorem mir_simulate_rows {core : CoreInput (sliceLanguage slice)} {v : 
                 have hexecTrap : execStmt Δ env row.statement.toCore = .trap .arithmeticOverflow := by
                   rw [hcoreEq]
                   cases binder <;> simp [execStmt, evalExpr, hevalL, hevalR, checkedAdd, hrangeF]
-                have hfirstHere : Agreement.firstTrapSite Δ env pos
-                    ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement)) =
-                    some ⟨pos⟩ := by
-                  simp [Agreement.firstTrapSite, hexecTrap]
-                have hdischNone : AList.lookup discharges ⟨pos⟩ = none := hnoDischTrap ⟨pos⟩ hfirstHere
+                have hrunTrap : ConcreteSpec.runBody Δ ((row :: rest).length + 1) pos env
+                    ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
+                    (p.ending.toCore p.endingOrigin.1) = .done (.trapped .overflow ⟨pos⟩) := by
+                  simp [ConcreteSpec.runBody, hexecTrap, Trap.kind]
+                have hdischNone : AList.lookup discharges ⟨pos⟩ = none := hnoDischTrap ⟨pos⟩ hrunTrap
                 have hchkRes : addCheck discharges ⟨pos⟩ = ⟨0, .overflow, .residual⟩ := by
                   simp [addCheck, hdischNone]
                 have hblkGet' := hblkGet
@@ -4820,13 +4782,9 @@ private theorem mir_simulate_rows {core : CoreInput (sliceLanguage slice)} {v : 
                   simp [CoreInput.observeHosted, hluO, hsiteCore, coreTrapDiagnostic, hproj,
                     trapDiagnostic, hfileAt', hop0', resolved]
                 refine ⟨flatState pc live init vals, _, .nil _, hres, ?_⟩
-                have hrunTrap : ConcreteSpec.runBody Δ ((row :: rest).length + 1) env
-                    ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
-                    (p.ending.toCore p.endingOrigin.1) = .trap .arithmeticOverflow := by
-                  simp [ConcreteSpec.runBody, hexecTrap]
                 rw [hrunTrap]
-                unfold ObservableAt
-                rw [hfirstHere]
+                simp only [Agreement.Observable, ConcreteSpec.Transition.projectObservation]
+                rw [CoreInput.observeHosted_trapped] at hobsCore
                 exact hobsCore
               cases binder with
               | name x =>
@@ -5001,32 +4959,24 @@ private theorem mir_simulate_rows {core : CoreInput (sliceLanguage slice)} {v : 
                     rw [hheadEq] at h0; simpa using h0
                   have hlenTail : pc + tailRow.insts.length = block.body.length := by
                     rw [hheadEq] at hlenEnd; simpa using hlenEnd
-                  have hnoDisch' : ∀ site, Agreement.firstTrapSite Δ env (pos + 1)
-                      (rest.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement)) = some site →
+                  have hrunEq : ConcreteSpec.runBody Δ ((row :: rest).length + 1) pos env
+                      ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
+                      (p.ending.toCore p.endingOrigin.1) =
+                      ConcreteSpec.runBody Δ (rest.length + 1) (pos + 1) env
+                        (rest.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
+                        (p.ending.toCore p.endingOrigin.1) := by
+                    simp [ConcreteSpec.runBody, hexecOk]
+                  have hnoDisch' : ∀ site, ConcreteSpec.runBody Δ (rest.length + 1) (pos + 1) env
+                      (rest.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
+                      (p.ending.toCore p.endingOrigin.1) = .done (.trapped .overflow site) →
                       AList.lookup discharges site = none := by
                     intro site hf
-                    apply hnoDischTrap site
-                    change Agreement.firstTrapSite Δ env pos
-                      ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement)) = some site
-                    simp [Agreement.firstTrapSite, hexecOk, hf]
+                    exact hnoDischTrap site (hrunEq.trans hf)
                   obtain ⟨sFinal, obs, hchain', hres', hobs'⟩ :=
                     ih htail hsubTail hinstsTail hlenTail hlen' horigCore' hrestBounds hctx' htailBody
                       (flatInv_step_pos hinv) hnoDisch'
                   refine ⟨sFinal, obs, hchain', hres', ?_⟩
-                  have hrunEq : ConcreteSpec.runBody Δ ((row :: rest).length + 1) env
-                      ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
-                      (p.ending.toCore p.endingOrigin.1) =
-                      ConcreteSpec.runBody Δ (rest.length + 1) env
-                        (rest.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
-                        (p.ending.toCore p.endingOrigin.1) := by
-                    simp [ConcreteSpec.runBody, hexecOk]
-                  have hfirstEq : Agreement.firstTrapSite Δ env pos
-                      ((row :: rest).map (StraightBinding.toCore ∘ LocatedStraightBinding.statement)) =
-                      Agreement.firstTrapSite Δ env (pos + 1)
-                        (rest.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement)) := by
-                    simp [Agreement.firstTrapSite, hexecOk]
-                  unfold ObservableAt at hobs' ⊢
-                  rw [hrunEq, hfirstEq]
+                  rw [hrunEq]
                   exact hobs'
 
 end FlatLogical
@@ -5088,16 +5038,16 @@ private theorem lowerWith_behaviorRefinement {slice : Slice} {profile : Profile}
       refine ⟨pair.2, by rw [Nat.zero_add]; exact congrArg some hpair, by rw [Nat.zero_add]; exact h2, ?_⟩
       rw [hcoreOrigs]
       exact List.mem_append_left _ (List.mem_of_getElem? (by rw [Nat.zero_add]; exact hg))
-  have hnoDischTrap : ∀ site, Agreement.firstTrapSite (List.map Prod.snd p.decls) [] 0
-      (p.bindings.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement)) = some site →
+  have hnoDischTrap : ∀ site, ConcreteSpec.runBody (List.map Prod.snd p.decls) (p.bindings.length + 1) 0 []
+      (p.bindings.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
+      (p.ending.toCore p.endingOrigin.1) = .done (.trapped .overflow site) →
       AList.lookup discharges site = none := by
-    intro site hfirst
-    have hfirstV : Agreement.firstTrapSite v.program.decls [] 0 v.program.body = some site := by
-      rw [view_program_eq]; exact hfirst
-    have hrun : ConcreteSpec.run v.program (v.program.body.length + 1) = .trap .arithmeticOverflow := by
+    intro site hrunP
+    have hrun : ConcreteSpec.run v.program (v.program.body.length + 1) = .done (.trapped .overflow site) := by
       unfold ConcreteSpec.run
-      exact firstTrapSite_implies_run_overflow hfirstV
-    exact discharged_site_not_overflow hrep hunchecked hdisch hrun hfirstV
+      rw [view_program_eq]
+      simpa only [List.length_map] using hrunP
+    exact discharged_site_not_overflow hrep hunchecked hdisch hrun
   have hinv0 : FlatInv p body.locals 0 [] [] [] [] [] :=
     ⟨.nil, (fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ _ h => nomatch h)⟩
   obtain ⟨sFinal, obs, hchain, hres, hobsAt⟩ :=
@@ -5113,16 +5063,12 @@ private theorem lowerWith_behaviorRefinement {slice : Slice} {profile : Profile}
     rw [hprog] at hcoreObsable
     simp only [List.length_map] at hobsAt hcoreObsable
     generalize ConcreteSpec.runBody (List.map Prod.snd v.located.decls)
-      (v.located.bindings.length + 1) []
+      (v.located.bindings.length + 1) 0 []
       (List.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement) v.located.bindings)
       (v.located.ending.toCore v.located.endingOrigin.1) = out at hobsAt hcoreObsable
     cases out with
-    | exit n => exact hobsAt.trans hcoreObsable.2.symm
-    | aborted site => exact Option.some.inj (hobsAt.symm.trans hcoreObsable)
+    | done o => exact Option.some.inj (hobsAt.symm.trans hcoreObsable)
     | stuck _ | outOfFuel => exact False.elim hobsAt
-    | trap k =>
-      cases k with
-      | arithmeticOverflow => exact Option.some.inj (hobsAt.symm.trans hcoreObsable)
   subst hobsEq
   have hbeh := behaviorRefinement_of_detChain (sbm_initial_iff hsbm) hchain hres ((hcoreObsIff obs).mpr rfl)
   refine ⟨hbeh, fun o => ⟨?_, ?_⟩⟩

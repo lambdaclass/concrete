@@ -89,9 +89,13 @@ private def assign (path : String) (s : State) (stmt : Memory.Store) :
         insts := .bin .add .u8 dest lhs rhs :: s.insts }
     else riskyAdd path s slot lhs rhs origin
 
+/-- The legacy BIR exits with the natural-number reading of the returned value, and its site table
+records the trap kind but not the Core position, so a trap relates to the source trap of that kind
+at some position. -/
 private def RelatedOutcome (p : BIR.Program) (source : ConcreteSpec.Outcome) : BIR.Outcome → Prop
-  | .exited n => source = .exit n
-  | .trapped site => ∃ entry, p.sites[site]? = some entry ∧ source = .trap entry.kind
+  | .exited n => ∃ v : Int, source = MIR.exitOutcome v ∧ n = v.toNat
+  | .trapped site => ∃ entry, p.sites[site]? = some entry ∧
+      ∃ position, source = .done (.trapped entry.kind.kind ⟨position⟩)
   | _ => False
 
 /-- The SSA contract observes the return value or the kind recorded at the taken trap site. -/
@@ -438,17 +442,18 @@ private def check (path : String) (mem : Memory.Program) (bir : BIR.Program) (ed
     checkStores path mem.result mem.stores {} 0 0 0 insts term blocks bir.sites edges
   | _ => false
 
-private theorem source_cons {stmt : Memory.Store} {stores : List Memory.Store}
+private theorem source_cons {position : Nat} {stmt : Memory.Store} {stores : List Memory.Store}
     {result : Core.Atom} {slots : List (ConcreteSpec.Var × Int)} {n : Int}
     (hn : MIR.evalOp slots stmt.value = .ok n) :
-    Memory.runFrom (stmt :: stores) result slots = Memory.runFrom stores result ((stmt.dest.id, n) :: slots) := by
-  simp [Memory.runFrom, hn, bind, Except.bind, Pure.pure, Except.pure]
+    Memory.runFrom position (stmt :: stores) result slots =
+      Memory.runFrom (position + 1) stores result ((stmt.dest.id, n) :: slots) := by
+  simp [Memory.runFrom, hn]
 
-private theorem source_trap {stmt : Memory.Store} {stores : List Memory.Store}
+private theorem source_trap {position : Nat} {stmt : Memory.Store} {stores : List Memory.Store}
     {result : Core.Atom} {slots : List (ConcreteSpec.Var × Int)} {kind : ConcreteSpec.Trap}
     (hn : MIR.evalOp slots stmt.value = .error (.trap kind)) :
-    Memory.runFrom (stmt :: stores) result slots = .trap kind := by
-  simp [Memory.runFrom, hn, bind, Except.bind]
+    Memory.runFrom position (stmt :: stores) result slots = .done (.trapped kind.kind ⟨position⟩) := by
+  simp [Memory.runFrom, hn, MIR.Failure.outcome]
 
 private theorem execInsts_append {initial middle : BIR.Env} {pre rest : List Inst}
     (h : BIR.execInsts initial pre = some middle) :
@@ -491,7 +496,7 @@ private theorem run_checked_trap {p : BIR.Program} {j site flag dest fuel : Nat}
     ConcreteSpec.Core.AList.lookup, BIR.execInsts]
 
 private theorem checkStores_correct {path : String} {p : BIR.Program} {result : Core.Atom}
-    {stores : List Memory.Store} {names : Names} {next j site fuel : Nat}
+    {stores : List Memory.Store} {names : Names} {position next j site fuel : Nat}
     {pre insts : List Inst} {block : Block} {blocks : List Block}
     {sites : SiteTable} {edges : Witness} {slots : List (ConcreteSpec.Var × Int)}
     {initial regs : BIR.Env}
@@ -500,8 +505,8 @@ private theorem checkStores_correct {path : String} {p : BIR.Program} {result : 
     (hinsts : block.insts = pre ++ insts) (hpre : BIR.execInsts initial pre = some regs)
     (hfuel : p.blocks.length - j < fuel) (hs : Scoped names next)
     (hrep : Represents slots names regs) :
-    RelatedOutcome p (Memory.runFrom stores result slots) (BIR.runBlock p fuel j initial) := by
-  induction stores generalizing names next j site fuel pre insts block blocks sites edges slots initial regs with
+    RelatedOutcome p (Memory.runFrom position stores result slots) (BIR.runBlock p fuel j initial) := by
+  induction stores generalizing position names next j site fuel pre insts block blocks sites edges slots initial regs with
   | nil =>
     obtain ⟨params, original, term⟩ := block
     cases insts <;> cases term <;> cases blocks <;> cases sites <;> cases edges <;>
@@ -514,8 +519,8 @@ private theorem checkStores_correct {path : String} {p : BIR.Program} {result : 
       have hexec := execInsts_append (rest := []) hpre
       simp only [List.append_nil, BIR.execInsts] at hexec
       have horig : original = pre := by simpa using hinsts
-      simp [BIR.runBlock, block_at hblocks, horig, hexec, he, RelatedOutcome, Memory.runFrom, hn,
-        bind, Except.bind, Pure.pure, Except.pure]
+      simp only [BIR.runBlock, block_at hblocks, horig, hexec, he, RelatedOutcome, Memory.runFrom, hn]
+      exact ⟨n, rfl, rfl⟩
   | cons stmt stores ih =>
     obtain ⟨dest, value⟩ := stmt
     cases value with
@@ -640,7 +645,7 @@ private theorem checkStores_correct {path : String} {p : BIR.Program} {result : 
                               · exact hr'
                             · rw [run_checked_trap hguard htrap hsiteBound rfl (hwhole.trans hi),
                                 source_trap (stmt := ⟨dest, .add a b origin none⟩) hn]
-                              exact ⟨_, hsite, rfl⟩
+                              exact ⟨_, hsite, position, rfl⟩
 
 private theorem check_correct {path : String} {mem : Memory.Program} {bir : BIR.Program}
     {edges : Witness} (h : check path mem bir edges = true) : Preserves mem bir := by
@@ -653,7 +658,7 @@ private theorem check_correct {path : String} {mem : Memory.Program} {bir : BIR.
     | cons => simp [hblocks] at h
     | nil =>
       simp only [hblocks] at h
-      have hrun := checkStores_correct (p := bir) (block := ⟨[], insts, term⟩)
+      have hrun := checkStores_correct (p := bir) (block := ⟨[], insts, term⟩) (position := 0)
         (fuel := bir.blocks.length + 1) (pre := []) (initial := []) (slots := [])
         h (by simpa using hblocks) rfl rfl rfl (by omega) (by simp [Scoped])
         (by simp [Represents])

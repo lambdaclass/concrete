@@ -381,7 +381,10 @@ example : ¬ LowersUnchecked (tokenInput [wildByte]) (wildcardMIR 7) := by
   intro lowered
   obtain ⟨_, o, agrees, only⟩ := Agreement.unchecked_agreement lowered.1
     (tokenView [wildByte]) ⟨rfl, rfl, rfl⟩
-  have correct : o = .returned 42 ByteArray.empty := by with_unfolding_all exact agrees.2
+  have correct : o = .returned 42 ByteArray.empty := by
+    have projected : some (ConcreteSpec.Transition.Observation.returned 42 ByteArray.empty) = some o := by
+      with_unfolding_all exact agrees
+    exact (Option.some.inj projected).symm
   have wrong := (only _).1 ((Agreement.lowered_observations lowered).2 _ exitSeven)
   rw [correct] at wrong
   cases wrong
@@ -391,7 +394,7 @@ example (candidate : MIR (sliceLoweringLanguage sliceOne) profile) :
     let core := tokenInput [wildByte]
     let stages := registry {fragmentPasses sliceOne with lowerUnchecked := fun _ => .ok candidate}
     stages.typing.run core = .ok core ∧ stages.lowerUnchecked.run core = .ok candidate ∧
-      ConcreteSpec.run (tokenView [wildByte]).program 10 = .exit 42 ∧
+      ConcreteSpec.run (tokenView [wildByte]).program 10 = .done (.returned 42) ∧
       (runTokens [wildByte]).ending = .final (.returned (.scalar (.int .u8 42))) := by
   with_unfolding_all exact ⟨rfl, rfl, rfl, rfl⟩
 
@@ -715,14 +718,15 @@ private abbrev overflowAnswer : ConcreteSpec.Transition.Observation :=
   .trapped 134 .overflow ⟨⟨0⟩, ⟨"main.con", 1, 30⟩⟩
     "concrete: trap: overflow at main.con:1:30 (site 0)\n".toUTF8
 
--- Site one is a real origin (the return). The old existential accepted its
--- hosted rendering as an overflow observation for this same program.
+-- Site one is a real origin (the return). The outcome carries the trapping statement's site, so
+-- the hosted rendering of site one is not an observation of the overflow at site zero.
 example :
     let wrong := CoreInput.observeHosted overflowCore (.trapped 134 .overflow ⟨1⟩)
-    Agreement.Observable overflowCore overflowView.program (.trap .arithmeticOverflow) overflowAnswer ∧
+    ConcreteSpec.run overflowView.program 2 = .done (.trapped .overflow ⟨0⟩) ∧
+    Agreement.Observable overflowCore (.done (.trapped .overflow ⟨0⟩)) overflowAnswer ∧
       ∃ obs, wrong = some obs ∧
-        ¬ Agreement.Observable overflowCore overflowView.program (.trap .arithmeticOverflow) obs := by
-  with_unfolding_all exact ⟨rfl, _, rfl, fun h => by cases h⟩
+        ¬ Agreement.Observable overflowCore (.done (.trapped .overflow ⟨0⟩)) obs := by
+  with_unfolding_all exact ⟨rfl, rfl, _, rfl, fun h => by cases h⟩
 
 private def addOp : CoreOperation (sliceLanguage slice0).operands :=
   .expression (.add .u8 (.literal (.int .u8 255)) (.literal (.int .u8 1)))
@@ -893,7 +897,9 @@ example :
       let ast ← (parseSource src).toOption
       let core ← (Admission.prepareParsed .eligibility ast).toOption
       let view := AdmissionView.zero core.located
-      let firstSite ← Agreement.firstTrapSite view.program.decls [] 0 view.program.body
+      let firstSite ← match ConcreteSpec.run view.program (view.program.body.length + 1) with
+        | .done (.trapped .overflow site) => some site
+        | _ => none
       let specOrigin ← view.originAt firstSite.id
       let compilerSites := core.sites.map (fun s => (s.binding, s.operator))
       return (firstSite, specOrigin.lexical, compilerSites)) =

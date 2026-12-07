@@ -325,7 +325,7 @@ example :
       ⟨elaborationSource.project, slice0,  .straightLine (.zero program) rfl⟩
     let typing := (registry (returnPasses fixtureElaborate)).typing
     typing.run core = .ok core ∧
-    ConcreteSpec.run (AdmissionView.zero program).program 3 = .trap .arithmeticOverflow ∧
+    ConcreteSpec.run (AdmissionView.zero program).program 3 = .done (.trapped .overflow ⟨0⟩) ∧
     ∀ failure, ¬ typing.refusal core failure := by
   refine ⟨rfl, rfl, ?_⟩
   rintro _ ⟨_, impossible, _⟩

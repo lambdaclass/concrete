@@ -1,8 +1,8 @@
-import Concrete.IntegratedCore.Agreement
 import Concrete.Elab
 import ConcreteSpec.StageInterface
 import ConcreteSpec.Proofs.Basics
 import ConcreteSpec.Spec.Slice0Diagnostics
+import ConcreteSpec.Spec.Slice0SmallStep
 
 namespace Concrete.ImageTheorem
 open ConcreteSpec.StageInterface.SurfacePreparation (Purpose Scope)
@@ -1002,52 +1002,6 @@ private theorem core_binding (env : Values) (b : LocatedBinding) :
         · simp only [fits, ↓reduceIte]; rfl
         · simp only [fits, ↓reduceIte]; rfl
 
-private theorem core_finish (env : Values) (atom : Slice0.Atom) :
-    retOutcome [] (coreEnv env) atom.toCore = Slice0Source.outcome (read env atom) := by
-  unfold retOutcome
-  rw [core_read]
-  cases read env atom with
-  | ok => rfl
-  | error fault => cases fault <;> rfl
-
-private theorem core_runBindings (env : Values) (bs : List LocatedBinding) (ret : Slice0.Atom) :
-    runBody [] (bs.length + 1) (coreEnv env)
-      (bs.map fun b => b.statement.toCore) (.ret ret.toCore) =
-    Slice0Source.outcome (evalBindings env bs >>= fun env => read env ret) := by
-  induction bs generalizing env with
-  | nil => exact core_finish env ret
-  | cons b rest ih =>
-    change (match execStmt [] (coreEnv env) b.statement.toCore with
-      | .ok env' => runBody [] (rest.length + 1) env'
-        (rest.map fun b => b.statement.toCore) (.ret ret.toCore)
-      | .trap k => .trap k
-      | .stuck w => .stuck w) =
-      Slice0Source.outcome ((evalBinding env b >>= fun env => evalBindings env rest) >>=
-        fun env => read env ret)
-    rw [core_binding]
-    cases evalBinding env b with
-    | ok new => exact ih new
-    | error fault => cases fault <;> rfl
-
-/-- Erasing the trap location from the located execution yields the ordinary
-Core outcome at the fuel for all prepared statements and the return. -/
-theorem runLocated_outcome (p : EarlyProgram) :
-    let core := Slice0.toCore p.eraseLocations
-    Slice0Source.outcome (runLocated p) = run core (core.body.length + 1) := by
-  rw [runLocated_forward]
-  simpa only [run, Slice0.toCore, EarlyProgram.eraseLocations, List.map_map, List.length_map, Function.comp_def, coreEnv, AList.map, List.map_nil]
-    using (core_runBindings [] p.bindings p.ret).symm
-
-/-- For both preparation modes, successful Slice 0 translation preserves the
-source exit status or first trap in the embedded Core program. -/
-theorem prepareSurface0_preservesExecution (ast : Surface0.Program) (purpose : Purpose)
-    {p : EarlyProgram} (prepared : prepareSurface0 ast purpose = .ok p) :
-    let core := Slice0.toCore p.eraseLocations
-    Slice0Source.outcome (Slice0Source.run ast) = run core (core.body.length + 1) :=
-  (congrArg Slice0Source.outcome (prepareSurface0_preservesLocated ast purpose prepared)).trans
-    (runLocated_outcome p)
-
-
 private theorem evalBinding_trap {env : Values} {b : LocatedBinding} {kind : Trap}
     {operator : Surface0.Span} (h : evalBinding env b = .error (.trap kind operator)) :
     b.operationSpan = operator ∧ ∃ lhs rhs, b.statement.e = .add lhs rhs := by
@@ -1094,15 +1048,15 @@ private theorem evalBinding_trap {env : Values} {b : LocatedBinding} {kind : Tra
         · cases h
           rfl
 
-private theorem firstTrap_binding (env : Values) (bs : List LocatedBinding)
+private theorem firstTrap_binding (start : Nat) (env : Values) (bs : List LocatedBinding)
     (ret : Slice0.Atom) {kind : Trap} {operator : Surface0.Span}
     (trapped : (evalBindings env bs >>= fun after => read after ret) = .error (.trap kind operator)) :
     ∃ i b, bs[i]? = some b ∧ b.operationSpan = operator ∧
       (∃ lhs rhs, b.statement.e = .add lhs rhs) ∧
       let body := bs.map fun binding => binding.statement.toCore
-      runBody [] (i + 1) (coreEnv env) body (.ret ret.toCore) = .trap kind ∧
-      ∀ fuel ≤ i, runBody [] fuel (coreEnv env) body (.ret ret.toCore) = .outOfFuel := by
-  induction bs generalizing env with
+      runBody [] (i + 1) start (coreEnv env) body (.ret ret.toCore) = .done (.trapped kind.kind ⟨start + i⟩) ∧
+      ∀ fuel ≤ i, runBody [] fuel start (coreEnv env) body (.ret ret.toCore) = .outOfFuel := by
+  induction bs generalizing env start with
   | nil =>
     change read env ret = _ at trapped
     cases ret with
@@ -1126,9 +1080,10 @@ private theorem firstTrap_binding (env : Values) (bs : List LocatedBinding)
         rfl
     | ok new =>
       rw [h] at trapped
-      obtain ⟨i, binding, index, span, add, first, before⟩ := ih new trapped
+      obtain ⟨i, binding, index, span, add, first, before⟩ := ih (start + 1) new trapped
       refine ⟨i + 1, binding, index, span, add, ?_, ?_⟩
       · simp only [List.map_cons, runBody, core_binding, h]
+        rw [show start + (i + 1) = start + 1 + i by omega]
         exact first
       · intro fuel le
         cases fuel with
@@ -1137,8 +1092,9 @@ private theorem firstTrap_binding (env : Values) (bs : List LocatedBinding)
           simp only [List.map_cons, runBody, core_binding, h]
           exact before fuel (Nat.le_of_succ_le_succ le)
 
-/-- The source operator is the addition reached at the first trapping fuel.
-This identifies the prepared binding used for the runtime diagnostic. -/
+/-- The source operator is the addition reached at the first trapping fuel, and the Core trap is
+stamped with that binding's position. This identifies the prepared binding used for the runtime
+diagnostic. -/
 theorem prepareSurface0_firstTrap (ast : Surface0.Program) (purpose : Purpose)
     {p : EarlyProgram} (prepared : prepareSurface0 ast purpose = .ok p)
     {kind : Trap} {operator : Surface0.Span}
@@ -1146,11 +1102,11 @@ theorem prepareSurface0_firstTrap (ast : Surface0.Program) (purpose : Purpose)
     ∃ i b, p.bindings[i]? = some b ∧ b.operationSpan = operator ∧
       (∃ lhs rhs, b.statement.e = .add lhs rhs) ∧
       let core := Slice0.toCore p.eraseLocations
-      run core (i + 1) = .trap kind ∧ ∀ fuel ≤ i, run core fuel = .outOfFuel := by
+      run core (i + 1) = .done (.trapped kind.kind ⟨i⟩) ∧ ∀ fuel ≤ i, run core fuel = .outOfFuel := by
   rw [prepareSurface0_preservesLocated ast purpose prepared, runLocated_forward] at trapped
   simpa only [run, Slice0.toCore, EarlyProgram.eraseLocations, List.map_map,
-    Function.comp_def, coreEnv, AList.map, List.map_nil] using
-    firstTrap_binding [] p.bindings p.ret trapped
+    Function.comp_def, coreEnv, AList.map, List.map_nil, Nat.zero_add] using
+    firstTrap_binding 0 [] p.bindings p.ret trapped
 
 private def evalRows (report : Nat → Fault → Nat × Fault) :
     Values → List LocatedBinding → Except (Nat × Fault) Values
@@ -1219,12 +1175,81 @@ private theorem binding_reported (env : Values) (b : LocatedBinding) :
     unfold Slice0Source.add checkedAdd
     by_cases fits : IntTy.u8.inRange (lhs + rhs) = true <;> simp only [fits, ↓reduceIte] <;> rfl
 
+private theorem read_ne_trap (env : Values) (a : Slice0.Atom) (kind : Trap) (operator : Surface0.Span) :
+    read env a ≠ .error (.trap kind operator) := by
+  cases a with
+  | lit => intro h; cases h
+  | var y =>
+    simp only [read]
+    cases AList.lookup env y <;> intro h <;> cases h
+
+private theorem core_finish (position : Nat) (env : Values) (atom : Slice0.Atom) :
+    retOutcome [] position (coreEnv env) atom.toCore =
+      Slice0Source.outcome ((read env atom).mapError (reportPosition 0)) := by
+  unfold retOutcome
+  rw [core_read]
+  cases h : read env atom with
+  | ok => rfl
+  | error fault =>
+    cases fault with
+    | stuck => rfl
+    | trap kind operator => exact absurd h (read_ne_trap env atom kind operator)
+
+/-- The Core run of prepared bindings from position `start` is the Core outcome of the
+slot-reporting located execution: an addition that traps at binding `start + i` is the Core trap
+at that site. -/
+private theorem core_runBindings (start : Nat) (env : Values) (bs : List LocatedBinding)
+    (ret : Slice0.Atom) (packed : Packed start bs) :
+    runBody [] (bs.length + 1) start (coreEnv env)
+      (bs.map fun b => b.statement.toCore) (.ret ret.toCore) =
+    Slice0Source.outcome (evalRows reportPosition env bs >>= fun next => readWith reportPosition next ret) := by
+  induction bs generalizing env start with
+  | nil =>
+    simp only [evalRows, Bind.bind, Except.bind, read_reported]
+    exact core_finish start env ret
+  | cons b rest ih =>
+    change (match execStmt [] (coreEnv env) b.statement.toCore with
+      | .ok env' => runBody [] (rest.length + 1) (start + 1) env'
+        (rest.map fun (b : LocatedBinding) => b.statement.toCore) (.ret ret.toCore)
+      | .trap k => .done (.trapped k.kind ⟨start⟩)
+      | .stuck w => .stuck w) = _
+    rw [core_binding]
+    simp only [evalRows, binding_reported]
+    cases h : evalBinding env b with
+    | ok new => exact ih (start + 1) new packed.2
+    | error fault =>
+      cases fault with
+      | stuck => rfl
+      | trap kind operator =>
+        change Outcome.done (.trapped kind.kind ⟨start⟩) = .done (.trapped kind.kind ⟨b.statement.x.id⟩)
+        rw [packed.1]
+
+/-- The slot-reporting located execution of a packed prepared program reaches the ordinary Core
+outcome at the fuel for all prepared statements and the return. -/
+private theorem runLocated_outcome (p : EarlyProgram) (packed : Packed 0 p.bindings) :
+    let core := Slice0.toCore p.eraseLocations
+    Slice0Source.outcome (runLocatedWith reportPosition p) = run core (core.body.length + 1) := by
+  intro core
+  rw [runLocatedWith, prefix_reported, List.reverse_reverse]
+  simpa only [run, core, Slice0.toCore, EarlyProgram.eraseLocations, List.map_map, List.length_map,
+    Function.comp_def, coreEnv, AList.map, List.map_nil]
+    using (core_runBindings 0 [] p.bindings p.ret packed).symm
+
+/-- For both preparation modes, successful Slice 0 translation preserves the source's exit
+status, or its first trap at the slot the source reports, in the embedded Core program. -/
+theorem prepareSurface0_preservesExecution (ast : Surface0.Program) (purpose : Purpose)
+    {p : EarlyProgram} (prepared : prepareSurface0 ast purpose = .ok p) :
+    let core := Slice0.toCore p.eraseLocations
+    Slice0Source.outcome (Slice0Source.eval ast) = run core (core.body.length + 1) := by
+  have h := prepareSurface0_preservesReported reportPosition ast purpose prepared
+  change Slice0Source.outcome (Slice0Source.evalBodyWith reportPosition [] 0 ast.body) = _
+  rw [h]
+  exact runLocated_outcome p (prepare_packed ast purpose prepared)
+
 private theorem reportedTrap (env : Values) (bs : List LocatedBinding) (ret : Slice0.Atom)
     (start slot : Nat) (span : Surface0.Span) (packed : Packed start bs)
     (trapped : (evalRows reportPosition env bs >>= fun next => readWith reportPosition next ret) =
       .error (slot, .trap .arithmeticOverflow span)) :
-    Concrete.IntegratedCore.Agreement.firstTrapSite [] (coreEnv env) start
-      (bs.map fun b => b.statement.toCore) = some ⟨slot⟩ ∧
     ∃ i b, bs[i]? = some b ∧ slot = start + i ∧ b.operationSpan = span := by
   induction bs generalizing env start with
   | nil =>
@@ -1235,12 +1260,11 @@ private theorem reportedTrap (env : Values) (bs : List LocatedBinding) (ret : Sl
       cases h : AList.lookup env x <;> simp only [read, h, Except.mapError] at trapped <;> cases trapped
   | cons b rest ih =>
     simp only [evalRows, binding_reported] at trapped
-    simp only [List.map_cons, Concrete.IntegratedCore.Agreement.firstTrapSite, core_binding]
     cases h : evalBinding env b with
     | ok next =>
       rw [h] at trapped
-      obtain ⟨site, i, row, index, pos, loc⟩ := ih next (start + 1) packed.2 trapped
-      exact ⟨site, i + 1, row, index, by omega, loc⟩
+      obtain ⟨i, row, index, pos, loc⟩ := ih next (start + 1) packed.2 trapped
+      exact ⟨i + 1, row, index, by omega, loc⟩
     | error fault =>
       rw [h] at trapped
       cases fault with
@@ -1248,24 +1272,20 @@ private theorem reportedTrap (env : Values) (bs : List LocatedBinding) (ret : Sl
       | trap kind operator =>
         change Except.error (b.statement.x.id, Fault.trap kind operator) = _ at trapped
         cases trapped
-        exact ⟨congrArg (fun n => some (⟨n⟩ : SiteId)) packed.1.symm,
-          0, b, rfl, packed.1, (evalBinding_trap h).1⟩
+        exact ⟨0, b, rfl, packed.1, (evalBinding_trap h).1⟩
 
+/-- The slot of a reported source trap is the position of the prepared binding at the operator. -/
 theorem prepareSurface0_reportedTrap (ast : Surface0.Program) (purpose : Purpose)
     {p : EarlyProgram} (prepared : prepareSurface0 ast purpose = .ok p)
     {slot : Nat} {span : Surface0.Span}
     (trapped : Slice0Source.evalBodyWith reportPosition [] 0 ast.body =
       .error (slot, .trap .arithmeticOverflow span)) :
-    Concrete.IntegratedCore.Agreement.firstTrapSite [] [] 0
-      ((AdmissionView.zero p).program.body) = some ⟨slot⟩ ∧
     ∃ b, p.bindings[slot]? = some b ∧ b.operationSpan = span := by
   rw [prepareSurface0_preservesReported reportPosition ast purpose prepared,
     runLocatedWith, prefix_reported, List.reverse_reverse] at trapped
-  obtain ⟨site, i, b, index, pos, loc⟩ :=
+  obtain ⟨i, b, index, pos, loc⟩ :=
     reportedTrap [] p.bindings p.ret 0 slot span (prepare_packed ast purpose prepared) trapped
-  exact ⟨by simpa only [AdmissionView.program, Slice0.toCore, EarlyProgram.eraseLocations,
-      List.map_map, Function.comp_def, coreEnv, AList.map, List.map_nil] using site,
-    b, by simpa [pos] using index, loc⟩
+  exact ⟨b, by simpa [pos] using index, loc⟩
 
 open Concrete.ImageTheorem (Elaborates ElaboratesExpr ElaboratesBindings)
 

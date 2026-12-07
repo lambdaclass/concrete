@@ -290,7 +290,7 @@ example :
     (∃ out, twoAddInputBatch.encode [dAdd2] = some out ∧ ValidDischarges twoAddCore out) ∧
     (∃ out, twoAddInputBatch.encode [dAdd3] = some out ∧ ValidDischarges twoAddCore out) ∧
     (∃ out, twoAddInputBatch.encode [] = some out ∧ ValidDischarges twoAddCore out) ∧
-    ConcreteSpec.run twoAddView.program 5 = .exit 43 := by
+    ConcreteSpec.run twoAddView.program 5 = .done (.returned 43) := by
   refine ⟨?_, ?_, ?_, ?_, rfl⟩
   · obtain ⟨out, henc⟩ := IntegratedCore.DischargeTransfer.encode_issued_isSome twoAddInputBatch
     have hok : ConcreteSpec.Admission.checkInput twoAddCore = .ok out := by
@@ -358,10 +358,10 @@ set_option maxRecDepth 4096 in
 example :
     (∃ out, ConcreteSpec.Admission.checkInput s1ReturnCore = .ok out ∧
       List.map Prod.fst out = [⟨2⟩] ∧ ValidDischarges s1ReturnCore out) ∧
-    ConcreteSpec.run s1ReturnView.program 5 = .exit 255 ∧
+    ConcreteSpec.run s1ReturnView.program 5 = .done (.returned 255) ∧
     (∃ out, ConcreteSpec.Admission.checkInput s1AbortCore = .ok out ∧
       List.map Prod.fst out = [⟨0⟩] ∧ ValidDischarges s1AbortCore out) ∧
-    ConcreteSpec.run s1AbortView.program 5 = .aborted ⟨2⟩ ∧
+    ConcreteSpec.run s1AbortView.program 5 = .done (.trapped .abort ⟨2⟩) ∧
     (ConcreteSpec.Admission.checkInput (elaboratedReturn 42) = .ok [] ∧
       (elaboratedReturn 42).Accepted ∧ ValidDischarges (elaboratedReturn 42) []) := by
   refine ⟨?_, rfl, ?_, rfl, ?_⟩
@@ -428,7 +428,7 @@ example :
     (∃ diagnostic, ConcreteSpec.Admission.checkInput overflowAddCore = .error (.refused diagnostic) ∧
       overflowAddCore.CheckerRefuses diagnostic) ∧
     ¬ overflowAddCore.Accepted ∧
-    ConcreteSpec.run overflowAddView.program 3 = .trap .arithmeticOverflow ∧
+    ConcreteSpec.run overflowAddView.program 3 = .done (.trapped .overflow ⟨0⟩) ∧
     ¬ ValidDischarges overflowAddCore [(⟨0⟩, [forgedOverflowDischarge])] := by
   obtain ⟨hiff, _, herr⟩ :=
     checkInput_admissionSound overflowAddCore overflowAdd_wf ⟨overflowAddView, rfl, rfl, rfl⟩

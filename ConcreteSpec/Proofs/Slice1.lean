@@ -19,13 +19,13 @@ open Core (AList)
 
 /-- Fuel monotonicity: a run that finishes with some fuel finishes the same way with more. -/
 theorem runBody_mono {Δ : Decls} {r : Terminator} :
-    ∀ {n : Nat} {env : Env} {ss : List Stmt} {o : Outcome}, runBody Δ n env ss r = o →
-      o ≠ .outOfFuel → ∀ m, n ≤ m → runBody Δ m env ss r = o := by
+    ∀ {n position : Nat} {env : Env} {ss : List Stmt} {o : Outcome}, runBody Δ n position env ss r = o →
+      o ≠ .outOfFuel → ∀ m, n ≤ m → runBody Δ m position env ss r = o := by
   intro n
   induction n with
-  | zero => intro env ss o h hne; simp [runBody] at h; exact absurd h.symm hne
+  | zero => intro position env ss o h hne; simp [runBody] at h; exact absurd h.symm hne
   | succ n ih =>
-    intro env ss o h hne m hm
+    intro position env ss o h hne m hm
     obtain ⟨m, rfl⟩ : ∃ m', m = m' + 1 := ⟨m - 1, by omega⟩
     cases ss with
     | nil => simpa [runBody] using h
@@ -37,32 +37,32 @@ theorem runBody_mono {Δ : Decls} {r : Terminator} :
       · exact h
 
 /-- The final action completes in one step. -/
-theorem finish_ne_outOfFuel (Δ : Decls) (env : Env) (r : Terminator) :
-    finish Δ env r ≠ .outOfFuel := by
+theorem finish_ne_outOfFuel (Δ : Decls) (position : Nat) (env : Env) (r : Terminator) :
+    finish Δ position env r ≠ .outOfFuel := by
   cases r with
   | abort => simp [finish]
-  | ret => simp only [finish, retOutcome]; split <;> simp
+  | ret => simp only [finish, retOutcome]; split <;> (try split) <;> simp
 
 /-- A body of `k` statements finishes with `k + 1` units of fuel. -/
 theorem runBody_enough {Δ : Decls} {r : Terminator} :
-    ∀ (ss : List Stmt) (env : Env), runBody Δ (ss.length + 1) env ss r ≠ .outOfFuel
-  | [], env => by simpa [runBody] using finish_ne_outOfFuel Δ env r
-  | s :: ss, env => by
+    ∀ (ss : List Stmt) (position : Nat) (env : Env), runBody Δ (ss.length + 1) position env ss r ≠ .outOfFuel
+  | [], position, env => by simpa [runBody] using finish_ne_outOfFuel Δ position env r
+  | s :: ss, position, env => by
     simp only [List.length_cons, runBody]
     split
-    · exact runBody_enough ss _
+    · exact runBody_enough ss _ _
     · simp
     · simp
 
 /-- The evaluator is sound for `Exec`: an outcome reached with some fuel is an `Exec` outcome. -/
 theorem runBody_sound {Δ : Decls} {r : Terminator} :
-    ∀ {n : Nat} {env : Env} {ss : List Stmt} {o : Outcome}, runBody Δ n env ss r = o →
-      o ≠ .outOfFuel → Exec Δ env ss r o := by
+    ∀ {n position : Nat} {env : Env} {ss : List Stmt} {o : Outcome}, runBody Δ n position env ss r = o →
+      o ≠ .outOfFuel → Exec Δ position env ss r o := by
   intro n
   induction n with
-  | zero => intro env ss o h hne; simp [runBody] at h; exact absurd h.symm hne
+  | zero => intro position env ss o h hne; simp [runBody] at h; exact absurd h.symm hne
   | succ n ih =>
-    intro env ss o h hne
+    intro position env ss o h hne
     cases ss with
     | nil => simp only [runBody] at h; subst h; exact .finish
     | cons s ss =>
@@ -73,8 +73,8 @@ theorem runBody_sound {Δ : Decls} {r : Terminator} :
       · rename_i w he; subst h; exact .stuck he
 
 /-- The evaluator is complete for `Exec`: every `Exec` outcome is reached with enough fuel. -/
-theorem exec_complete {Δ : Decls} {r : Terminator} {env : Env} {ss : List Stmt} {o : Outcome}
-    (h : Exec Δ env ss r o) : runBody Δ (ss.length + 1) env ss r = o := by
+theorem exec_complete {Δ : Decls} {r : Terminator} {position : Nat} {env : Env} {ss : List Stmt}
+    {o : Outcome} (h : Exec Δ position env ss r o) : runBody Δ (ss.length + 1) position env ss r = o := by
   induction h with
   | finish => simp [runBody]
   | step he _ ih => simp only [List.length_cons, runBody, he]; exact ih
@@ -82,23 +82,23 @@ theorem exec_complete {Δ : Decls} {r : Terminator} {env : Env} {ss : List Stmt}
   | stuck he => simp [runBody, he]
 
 /-- `Exec` never ends in `outOfFuel`. -/
-theorem exec_ne_outOfFuel {Δ : Decls} {r : Terminator} {env : Env} {ss : List Stmt} {o : Outcome}
-    (h : Exec Δ env ss r o) : o ≠ .outOfFuel := by
+theorem exec_ne_outOfFuel {Δ : Decls} {r : Terminator} {position : Nat} {env : Env} {ss : List Stmt}
+    {o : Outcome} (h : Exec Δ position env ss r o) : o ≠ .outOfFuel := by
   induction h with
-  | finish => exact finish_ne_outOfFuel _ _ _
+  | finish => exact finish_ne_outOfFuel _ _ _ _
   | step _ _ ih => exact ih
   | trap => simp
   | stuck => simp
 
 /-- Determinism: a body has at most one outcome. -/
-theorem exec_deterministic {Δ : Decls} {r : Terminator} {env : Env} {ss : List Stmt} {o₁ o₂ : Outcome}
-    (h₁ : Exec Δ env ss r o₁) (h₂ : Exec Δ env ss r o₂) : o₁ = o₂ := by
+theorem exec_deterministic {Δ : Decls} {r : Terminator} {position : Nat} {env : Env} {ss : List Stmt}
+    {o₁ o₂ : Outcome} (h₁ : Exec Δ position env ss r o₁) (h₂ : Exec Δ position env ss r o₂) : o₁ = o₂ := by
   rw [← exec_complete h₁, ← exec_complete h₂]
 
 /-- Totality: every body has exactly one outcome (slice 1 has no loops or calls). -/
-theorem exec_total (Δ : Decls) (env : Env) (ss : List Stmt) (r : Terminator) :
-    ∃ o, Exec Δ env ss r o :=
-  ⟨_, runBody_sound rfl (runBody_enough ss env)⟩
+theorem exec_total (Δ : Decls) (position : Nat) (env : Env) (ss : List Stmt) (r : Terminator) :
+    ∃ o, Exec Δ position env ss r o :=
+  ⟨_, runBody_sound rfl (runBody_enough ss position env)⟩
 
 /-- The context describes the environment: the same identities in the same order, every live
 binding holds a value of its type, a binding with a known value holds exactly that scalar and has
@@ -657,12 +657,27 @@ theorem hasType_atom_scalar {Δ : Decls} {Γ : TyCtx} {a : Atom} {st : STy}
   | copy h => exact .copy h
   | move h => exact .move h
 
+/-- A return ends in a code, or in a defined trap at the return's position when its operand
+traps. -/
+theorem retOutcome_done {Δ : Decls} {position : Nat} {env : Env} {r : Atom}
+    {o : Transition.SourceOutcome Core.SiteId} (h : retOutcome Δ position env r = .done o) :
+    (∃ c, o = .returned c) ∨ ∃ k : Trap, o = .trapped k.kind ⟨position⟩ ∧ evalAtom Δ env r = .trap k := by
+  revert h
+  unfold retOutcome
+  split
+  · split <;> intro h <;> (try contradiction)
+    injection h with h; exact .inl ⟨_, h.symm⟩
+  · intro h; contradiction
+  · rename_i k hk
+    intro h; injection h with h; exact .inr ⟨k, h.symm, hk⟩
+  · intro h; contradiction
+
 /-- Body safety: from a described environment, a checked body never gets stuck, for any fuel. -/
 theorem runBody_safe {Δ : Decls} {Γ : Ctx} {ss : List Stmt} {r : Terminator} (hb : BodyOk Δ Γ ss r) :
-    ∀ {env : Env}, Corr Δ Γ env → ∀ n w, runBody Δ n env ss r ≠ .stuck w := by
+    ∀ {env : Env}, Corr Δ Γ env → ∀ n position w, runBody Δ n position env ss r ≠ .stuck w := by
   induction hb with
   | ret ht hu _ =>
-    intro env hc n w
+    intro env hc n position w
     cases n with
     | zero => simp [runBody]
     | succ n =>
@@ -670,23 +685,33 @@ theorem runBody_safe {Δ : Decls} {Γ : Ctx} {ss : List Stmt} {r : Terminator} (
       cases hu with
       | atom hu =>
         obtain ⟨v, env', he, hv, _⟩ := evalAtom_safe hc (hasType_atom_scalar ht) hu
-        cases hv with | int _ => simp [he]
-  | abort => intro env _ n _; cases n <;> simp [runBody, finish]
+        cases hv with
+        | int hr =>
+          simp only [IntTy.inRange, IntTy.min, IntTy.max, IntTy.signed, IntTy.bits] at hr
+          simp only [he]
+          split
+          · simp
+          · rename_i hn; exfalso; apply hn
+            have hb := of_decide_eq_true hr
+            simp only [Bool.false_eq_true, ↓reduceIte, Int.reducePow, Int.reduceSub] at hb
+            -- One conjunct at a time: `omega` on a conjunction goal uses `Classical.choice`.
+            exact ⟨hb.1, by omega⟩
+  | abort => intro env _ n _ _; cases n <;> simp [runBody, finish]
   | cons hs _ ih =>
-    intro env hc n w
+    intro env hc n position w
     cases n with
     | zero => simp [runBody]
     | succ n =>
       simp only [runBody]
       rcases execStmt_safe hc hs with ⟨k, hk⟩ | ⟨env', he, hc'⟩
       · simp [hk]
-      · simp only [he]; exact ih hc' n w
+      · simp only [he]; exact ih hc' n (position + 1) w
 
 /-- **Slice-1 safety.** An accepted program never gets stuck, with any amount of fuel: it never
 reads a moved variable, never reads an unbound one, never reads in the wrong mode and never meets
 a value of the wrong type (STMT-1: safe code never reaches a stuck state; OWN-1). -/
 theorem checked_never_stuck {p : Program} (h : Checked p) : ∀ n w, run p n ≠ .stuck w :=
-  runBody_safe h.2 .nil
+  fun n w => runBody_safe h.2 .nil n 0 w
 
 /-- In particular an accepted program never reads a moved variable (OWN-1). -/
 theorem checked_no_use_after_move {p : Program} (h : Checked p) (n : Nat) :
@@ -695,42 +720,46 @@ theorem checked_no_use_after_move {p : Program} (h : Checked p) (n : Nat) :
 
 /-- A checked body cannot hit an implicit trap from a described environment, for any fuel. -/
 theorem runBody_ne_trap {Δ : Decls} {Γ : Ctx} {ss : List Stmt} {r : Terminator} (hb : BodyOk Δ Γ ss r) :
-    ∀ {env : Env}, Corr Δ Γ env → ∀ n k, runBody Δ n env ss r ≠ .trap k := by
+    ∀ {env : Env}, Corr Δ Γ env → ∀ n position (k : Trap) site,
+      runBody Δ n position env ss r ≠ .done (.trapped k.kind site) := by
   induction hb with
   | ret =>
     rename_i r _ _ _
-    intro env _ n k
+    intro env _ n position k site
     cases n with
     | zero => simp [runBody]
     | succ n =>
-      have := evalAtom_ne_trap Δ env r k
-      simp only [runBody, finish, retOutcome]
-      split <;> simp_all
-  | abort => intro env _ n _; cases n <;> simp [runBody, finish]
+      intro h
+      simp only [runBody, finish] at h
+      rcases retOutcome_done h with ⟨c, hc⟩ | ⟨k', -, he⟩
+      · cases hc
+      · exact evalAtom_ne_trap Δ env r k' he
+  | abort => intro env _ n _ k _; cases n <;> cases k <;> simp [runBody, finish, Trap.kind]
   | cons hs _ ih =>
-    intro env hc n k
+    intro env hc n position k site
     cases n with
     | zero => simp [runBody]
     | succ n =>
       simp only [runBody]
-      have hnt := execStmt_ne_trap hc hs k
       rcases execStmt_safe hc hs with ⟨k', hk'⟩ | ⟨env', he, hc'⟩
       · exact absurd hk' (execStmt_ne_trap hc hs k')
-      · simp only [he]; exact ih hc' n k
+      · simp only [he]; exact ih hc' n (position + 1) k site
 
 /-- **No hidden traps** (decision of 2026-11-06, Q1). An accepted program's run never ends in an
-implicit trap, with any amount of fuel. The `aborted` outcome records explicit abort separately. -/
-theorem checked_no_implicit_traps {p : Program} (h : Checked p) : ∀ n k, run p n ≠ .trap k :=
-  runBody_ne_trap h.2 .nil
+implicit trap, with any amount of fuel. Only an explicit abort traps. -/
+theorem checked_no_implicit_traps {p : Program} (h : Checked p) :
+    ∀ n (k : Trap) site, run p n ≠ .done (.trapped k.kind site) :=
+  fun n k site => runBody_ne_trap h.2 .nil n 0 k site
 
 /-- With sufficient fuel, a checked prefix reaches its terminal action in a corresponding
-environment. Each statement succeeds and preserves the checked ownership context. -/
+environment, at the position after its statements. Each statement succeeds and preserves the
+checked ownership context. -/
 theorem runBody_reaches_finish {Δ : Decls} {Γ : Ctx} {ss : List Stmt} {ending : Terminator}
     (hb : BodyOk Δ Γ ss ending) {env : Env} (hc : Corr Δ Γ env)
-    (fuel : Nat) (enough : ss.length + 1 ≤ fuel) :
+    (fuel position : Nat) (enough : ss.length + 1 ≤ fuel) :
     ∃ finalCtx finalEnv, BodyOk Δ finalCtx [] ending ∧ Corr Δ finalCtx finalEnv ∧
-      runBody Δ fuel env ss ending = finish Δ finalEnv ending := by
-  induction hb generalizing env fuel with
+      runBody Δ fuel position env ss ending = finish Δ (position + ss.length) finalEnv ending := by
+  induction hb generalizing env fuel position with
   | ret ht hu hd =>
     cases fuel with
     | zero => simp at enough
@@ -745,31 +774,66 @@ theorem runBody_reaches_finish {Δ : Decls} {Γ : Ctx} {ss : List Stmt} {ending 
     | succ fuel =>
       rcases execStmt_safe hc hs with ⟨k, hk⟩ | ⟨next, hnext, hcorr⟩
       · exact absurd hk (execStmt_ne_trap hc hs k)
-      · obtain ⟨finalCtx, finalEnv, hfinish, hcorr', hfinal⟩ := ih hcorr fuel (by simpa using enough)
-        exact ⟨finalCtx, finalEnv, hfinish, hcorr', by simpa only [runBody, hnext] using hfinal⟩
+      · obtain ⟨finalCtx, finalEnv, hfinish, hcorr', hfinal⟩ :=
+          ih hcorr fuel (position + 1) (by simpa using enough)
+        refine ⟨finalCtx, finalEnv, hfinish, hcorr', ?_⟩
+        simp only [runBody, hnext, List.length_cons]
+        rw [hfinal]; congr 1; omega
 
-theorem runBody_abort_site {Δ : Decls} {fuel : Nat} {env : Env} {ss : List Stmt}
+theorem runBody_abort_site {Δ : Decls} {fuel position : Nat} {env : Env} {ss : List Stmt}
     {ending : Terminator} {site : Core.SiteId}
-    (h : runBody Δ fuel env ss ending = .aborted site) : ending = .abort site := by
-  induction fuel generalizing env ss with
+    (h : runBody Δ fuel position env ss ending = .done (.trapped .abort site)) : ending = .abort site := by
+  induction fuel generalizing position env ss with
   | zero => simp [runBody] at h
   | succ fuel ih =>
     cases ss with
     | nil =>
       cases ending with
       | abort => simpa [runBody, finish] using h
-      | ret => simp only [runBody, finish, retOutcome] at h; split at h <;> contradiction
+      | ret =>
+        simp only [runBody, finish] at h
+        rcases retOutcome_done h with ⟨c, hc⟩ | ⟨k, hk, -⟩
+        · cases hc
+        · cases k; simp [Trap.kind] at hk
     | cons s ss =>
       simp only [runBody] at h
       split at h
       · exact ih h
-      · contradiction
+      · rename_i k _; cases k; simp [Trap.kind] at h
       · contradiction
 
-/-- **Slice-1 behaviour.** An accepted program returns or reaches its written abort. -/
+/-- A run traps with a defined trap's kind or with an explicit abort. -/
+theorem runBody_trap_kind {Δ : Decls} {fuel position : Nat} {env : Env} {ss : List Stmt}
+    {ending : Terminator} {kind : Core.TrapKind} {site : Core.SiteId}
+    (h : runBody Δ fuel position env ss ending = .done (.trapped kind site)) :
+    kind = .abort ∨ ∃ k : Trap, kind = k.kind := by
+  induction fuel generalizing position env ss with
+  | zero => simp [runBody] at h
+  | succ fuel ih =>
+    cases ss with
+    | nil =>
+      cases ending with
+      | abort =>
+        simp only [runBody, finish] at h
+        injection h with h; injection h with h; exact .inl h.symm
+      | ret =>
+        simp only [runBody, finish] at h
+        rcases retOutcome_done h with ⟨c, hc⟩ | ⟨k, hk, -⟩
+        · cases hc
+        · injection hk with h1 h2; exact .inr ⟨k, h1⟩
+    | cons s ss =>
+      simp only [runBody] at h
+      split at h
+      · exact ih h
+      · rename_i k _
+        injection h with h; injection h with h; exact .inr ⟨k, h.symm⟩
+      · contradiction
+
+/-- **Slice-1 behaviour.** An accepted program returns a code or reaches its written abort. -/
 theorem checked_finishes {p : Program} (h : Checked p) :
-    ∃ o, Exec p.decls [] p.body p.ending o ∧ ((∃ c, o = .exit c) ∨ ∃ site, p.ending = .abort site ∧ o = .aborted site) := by
-  obtain ⟨o, ho⟩ := exec_total p.decls [] p.body p.ending
+    ∃ o, Exec p.decls 0 [] p.body p.ending o ∧ ((∃ c, o = .done (.returned c)) ∨
+      ∃ site, p.ending = .abort site ∧ o = .done (.trapped .abort site)) := by
+  obtain ⟨o, ho⟩ := exec_total p.decls 0 [] p.body p.ending
   refine ⟨o, ho, ?_⟩
   have hfuel := exec_complete ho
   have hns := checked_never_stuck h (p.body.length + 1)
@@ -778,9 +842,13 @@ theorem checked_finishes {p : Program} (h : Checked p) :
   unfold run at hns hnt
   rw [hfuel] at hns hnt
   cases o with
-  | exit c => exact .inl ⟨c, rfl⟩
-  | aborted site => exact .inr ⟨site, runBody_abort_site hfuel, rfl⟩
-  | trap k => exact absurd rfl (hnt k)
+  | done out =>
+    cases out with
+    | returned c => exact .inl ⟨c, rfl⟩
+    | trapped kind site =>
+      rcases runBody_trap_kind hfuel with rfl | ⟨k, rfl⟩
+      · exact .inr ⟨site, runBody_abort_site hfuel, rfl⟩
+      · exact absurd rfl (hnt k site)
   | stuck w => exact absurd rfl (hns w)
   | outOfFuel => exact absurd rfl hnf
 

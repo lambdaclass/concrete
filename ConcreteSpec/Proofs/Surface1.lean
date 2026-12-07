@@ -35,48 +35,59 @@ theorem sourcePermitted_iff {src : SourceProgram} {out : Elaborated}
   simpa [SourcePermitted, h] using check_iff out.core
 
 /-- R-0588 at the source-to-Core boundary. The source's checked elaboration terminates
-within its straight-line fuel budget, preserves the final written abort site. Each conclusion holds with every larger budget. -/
+within its straight-line fuel budget, returning a code or reaching the final written abort at its
+site. Each conclusion holds with every larger budget. -/
 theorem admitted_behaviour {bytes : ByteArray} {out : Elaborated} (h : Admitted bytes out) :
     ∀ fuel ≥ out.core.body.length + 1,
-      (∃ code, code < 256 ∧ run out.core fuel = .exit code) ∨
+      (∃ code, run out.core fuel = .done (.returned code)) ∨
       ∃ site span, out.core.ending = .abort site ∧
         WrittenAbort bytes out span ∧ out.sites.getLast? = some (site, span) ∧
-        run out.core fuel = .aborted site := by
+        out.sites.lookup site = some span ∧ run out.core fuel = .done (.trapped .abort site) := by
   intro fuel enough
   obtain ⟨o, hexec, hresult⟩ := checked_finishes h.2
   have runAtFuel : run out.core fuel = o :=
     runBody_mono (exec_complete hexec) (exec_ne_outOfFuel hexec) fuel enough
   rcases hresult with ⟨code, rfl⟩ | ⟨site, hs, rfl⟩
-  · exact .inl ⟨code, runBody_exit_u8 h.2.2 .nil fuel code runAtFuel, runAtFuel⟩
+  · exact .inl ⟨code, runAtFuel⟩
   · obtain ⟨tokens, ast, hlex, hderive, helab⟩ := h.1
-    obtain ⟨span, statement, hwritten, hspan⟩ :=
+    obtain ⟨span, statement, hwritten, hspan, hlookup⟩ :=
       Proofs.Surface1Preparation.elaborate_abort helab hs
     exact .inr ⟨site, span, hs, ⟨tokens, ast, hlex, hderive, helab, statement, hwritten⟩, hspan,
-      runAtFuel⟩
+      hlookup, runAtFuel⟩
 
 /-- At the admitted boundary, the specified abort is reached with any sufficient fuel.
 The converse recovers the Core terminator from the outcome. -/
 theorem admitted_abort_exact {bytes : ByteArray} {out : Elaborated} (h : Admitted bytes out)
     {fuel : Nat} (enough : out.core.body.length + 1 ≤ fuel) (site : SiteId) :
-    run out.core fuel = .aborted site ↔ out.core.ending = .abort site := by
+    run out.core fuel = .done (.trapped .abort site) ↔ out.core.ending = .abort site := by
   refine ⟨runBody_abort_site, ?_⟩
   intro hend
-  obtain ⟨_, _, _, _, hrun⟩ := runBody_reaches_finish h.2.2 Corr.nil fuel enough
+  obtain ⟨_, _, _, _, hrun⟩ := runBody_reaches_finish h.2.2 Corr.nil fuel 0 enough
   change run out.core fuel = _ at hrun
   simpa [hend, finish] using hrun
 
-/-- The hosted observation preserves normal status or the exact abort site on descriptor 2. -/
+/-- The hosted observation preserves the returned status with empty stderr, or the exact abort
+site with its canonical trap line on descriptor 2 at the written location. -/
 theorem admitted_process_result {bytes : ByteArray} {out : Elaborated} (h : Admitted bytes out)
     (path : SourcePath) {fuel : Nat} (enough : out.core.body.length + 1 ≤ fuel) :
-    (∃ code, code < 256 ∧ run out.core fuel = .exit code ∧
-      processResult path out (run out.core fuel) = some ⟨code, ByteArray.empty, ByteArray.empty⟩) ∨
+    (∃ code : Fin 256, run out.core fuel = .done (.returned code) ∧
+      processResult path out (run out.core fuel) = some ⟨code.val, ByteArray.empty, ByteArray.empty⟩) ∨
     ∃ site span, WrittenAbort bytes out span ∧ out.sites.getLast? = some (site, span) ∧
-      run out.core fuel = .aborted site ∧
+      run out.core fuel = .done (.trapped .abort site) ∧
       processResult path out (run out.core fuel) =
-        some ⟨134, ByteArray.empty, (abortLine path span site).toUTF8⟩ := by
-  rcases admitted_behaviour h fuel enough with ⟨code, hrange, hrun⟩ | ⟨site, span, _, hwritten, hs, hrun⟩
-  · exact .inl ⟨code, hrange, hrun, by simp [hrun, processResult]⟩
-  · exact .inr ⟨site, span, hwritten, hs, hrun, by simp [hrun, hs, processResult]⟩
+        some ⟨134, ByteArray.empty, (Transition.renderTrapLine .abort
+          ⟨site, ⟨path.render.text, span.line, span.column⟩⟩).toUTF8⟩ := by
+  rcases admitted_behaviour h fuel enough with ⟨code, hrun⟩ |
+      ⟨site, span, _, hwritten, hs, hlookup, hrun⟩
+  · refine .inl ⟨code, hrun, ?_⟩
+    rw [hrun]
+    simp only [processResult, Observe.observe, Transition.projectObservation, ↓reduceIte,
+      Option.bind_some, ProcessResult.ofObservation, UInt8.toNat_ofNat_of_lt' code.isLt]
+  · refine .inr ⟨site, span, hwritten, hs, hrun, ?_⟩
+    rw [hrun]
+    simp only [processResult, Observe.observe, Transition.projectObservation, ↓reduceIte,
+      Elaborated.resolveSite, hlookup, Option.map_some, Option.bind_some, ProcessResult.ofObservation]
+    rfl
 
 /-- Each empty struct has zero payload bytes. Its declared type remains the key for decoding
 those bytes, recovering the nominal value. -/
@@ -424,7 +435,7 @@ private theorem admittedFixture (f : Fixture) (h : check (result f).core = true)
 
 theorem component_returns_42 :
     Admitted (bytes (pieces .component)) (result .component) ∧
-      run (result .component).core 5 = .exit 42 :=
+      run (result .component).core 5 = .done (.returned 42) :=
   ⟨admittedFixture .component (by decide), by decide⟩
 
 private def mainPath : SourcePath :=
@@ -443,7 +454,7 @@ fn main() -> u8 {
 /-- The abort's site is its written slot: Core position 2, after the two bindings. -/
 theorem consumed_abort_observed :
     Admitted (bytes (pieces .consumedAbort)) (result .consumedAbort) ∧
-      run (result .consumedAbort).core 3 = .aborted ⟨2⟩ ∧
+      run (result .consumedAbort).core 3 = .done (.trapped .abort ⟨2⟩) ∧
       processResult mainPath (result .consumedAbort)
         (run (result .consumedAbort).core 3) =
       some ⟨134, ByteArray.empty, "concrete: trap: abort at src/main.con:5:3 (site 2)\n".toUTF8⟩ :=
@@ -462,8 +473,9 @@ theorem unused_abort_source_refused :
 theorem ordinary_134_observed :
     Admitted (bytes (pieces .ordinary134)) (result .ordinary134) ∧
       processResult mainPath (result .ordinary134) (run (result .ordinary134).core 1) =
-        some ⟨134, ByteArray.empty, ByteArray.empty⟩ :=
-  ⟨admittedFixture .ordinary134 (by decide), rfl⟩
+        some ⟨134, ByteArray.empty, ByteArray.empty⟩ := by
+  have hrun : run (result .ordinary134).core 1 = .done (.returned 134) := by decide
+  exact ⟨admittedFixture .ordinary134 (by decide), by rw [hrun]; rfl⟩
 
 theorem nonempty_payload_outside_slice (a b c d e f g : Span) (names : List Decl) :
     ¬ DeclsDerive [⟨.fixed .struct_, a⟩, ⟨.name "S", b⟩, ⟨.fixed .lbrace, c⟩,

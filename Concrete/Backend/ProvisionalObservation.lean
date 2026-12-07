@@ -19,10 +19,9 @@ open LeanCompilerBackend.Verified
 path, line and column. -/
 def trapObservation (entry : BIR.SiteEntry) : Observation :=
   let kind := match entry.kind with | .arithmeticOverflow => ConcreteSpec.Core.TrapKind.overflow
-  let status := ConcreteSpec.Observe.Observation.status (.trapped entry.kind)
   let loc := entry.loc
   let line := s!"concrete: trap: {kind.name} at {loc.path}:{loc.line}:{loc.col} (site {entry.site.id})\n"
-  .trapped (UInt8.ofNat status) kind ⟨⟨entry.site.id⟩, ⟨loc.path, loc.line, loc.col⟩⟩ line.toUTF8
+  .trapped trapStatus kind ⟨⟨entry.site.id⟩, ⟨loc.path, loc.line, loc.col⟩⟩ line.toUTF8
 
 def birObservation (sites : BIR.SiteTable) : BIR.Outcome → Option Observation
   | .exited status =>

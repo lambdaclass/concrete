@@ -37,23 +37,35 @@ structure Program where
 def lower (p : MIR.Program) : Program :=
   ⟨p.body.map (fun stmt => ⟨⟨stmt.dest, u8Layout⟩, stmt.op⟩), p.result⟩
 
-/-- Execute the stores in order. The slot table holds the latest value of each binding.
-Reads use the same scalar rules as MIR. -/
-def runFrom (stores : List Store) (result : Core.Atom)
+/-- Execute the stores in order from body position `position`. The slot table holds the latest
+value of each binding. Reads use the same scalar rules as MIR; a failing store stops at its
+position. -/
+def runFrom (position : Nat) (stores : List Store) (result : Core.Atom)
     (slots : List (ConcreteSpec.Var × Int)) : ConcreteSpec.Outcome :=
-  match (do
-    let slots ← stores.foldlM (fun slots stmt => do
-      let n ← MIR.evalOp slots stmt.value
-      return (stmt.dest.id, n) :: slots) slots
-    MIR.value slots result : Except ConcreteSpec.Outcome Int) with
-  | .ok n => .exit n.toNat
-  | .error e => e
+  match stores with
+  | [] => match MIR.value slots result with
+    | .ok n => MIR.exitOutcome n
+    | .error e => e.outcome position
+  | stmt :: rest => match MIR.evalOp slots stmt.value with
+    | .ok n => runFrom (position + 1) rest result ((stmt.dest.id, n) :: slots)
+    | .error e => e.outcome position
 
-def run (p : Program) : ConcreteSpec.Outcome := runFrom p.stores p.result []
+def run (p : Program) : ConcreteSpec.Outcome := runFrom 0 p.stores p.result []
 
-theorem lower_correct (p : MIR.Program) : run (lower p) = MIR.run p := by
-  simp only [run, lower, runFrom, MIR.run, MIR.runFrom, List.foldlM_map]
-  rfl
+private theorem runFrom_lower (position : Nat) (body : List MIR.Assignment) (result : Core.Atom)
+    (slots : List (ConcreteSpec.Var × Int)) :
+    runFrom position (body.map fun stmt => ⟨⟨stmt.dest, u8Layout⟩, stmt.op⟩) result slots =
+      MIR.runFrom position slots body result := by
+  induction body generalizing position slots with
+  | nil => rfl
+  | cons stmt rest ih =>
+    simp only [List.map_cons, runFrom, MIR.runFrom]
+    cases MIR.evalOp slots stmt.op with
+    | ok n => exact ih (position + 1) _
+    | error => rfl
+
+theorem lower_correct (p : MIR.Program) : run (lower p) = MIR.run p :=
+  runFrom_lower 0 p.body p.result []
 
 /-- The admitted lowering stages preserve the Core outcome through Memory. -/
 theorem lower_admitted_correct {source admitted mir} (ha : Admission.check source = .ok admitted)

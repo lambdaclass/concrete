@@ -95,8 +95,8 @@ theorem admit_checked {src : Elab.Output} {out : Output} (h : check src = .ok ou
                cases h
 
 theorem admit_never_traps {src : Elab.Output} {out : Output} (h : check src = .ok out)
-    (fuel : Nat) (trap : ConcreteSpec.Trap) :
-    Core.run (Core.toCore out.core.program) fuel ≠ .trap trap :=
-  Core.slice0_never_traps (admit_checked h) fuel trap
+    (fuel : Nat) (trap : ConcreteSpec.Trap) (site : ConcreteSpec.Core.SiteId) :
+    Core.run (Core.toCore out.core.program) fuel ≠ .done (.trapped trap.kind site) :=
+  Core.slice0_never_traps (admit_checked h) fuel trap site
 
 end Concrete.Admission

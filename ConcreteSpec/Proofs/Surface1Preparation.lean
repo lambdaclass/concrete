@@ -410,11 +410,42 @@ private theorem body1_abort (decls : List String) (declarations : List (Name × 
           exact ⟨span, rfl⟩
       · simp [hn] at h
 
+/-- Every addition site of a binding list lies before the list's end. -/
+private theorem bindingSites_lt (bs : List LocatedStraightBinding) :
+    ∀ position q, q ∈ StraightProgram.bindingSites position bs → q.1 < position + bs.length := by
+  induction bs with
+  | nil => intro _ q hq; simp [StraightProgram.bindingSites] at hq
+  | cons b rest ih =>
+    intro position q hq
+    unfold StraightProgram.bindingSites at hq
+    split at hq
+    · rcases List.mem_cons.mp hq with rfl | hq
+      · simp
+      · have := ih (position + 1) q hq; simp only [List.length_cons]; omega
+    · have := ih (position + 1) q hq; simp only [List.length_cons]; omega
+
+/-- The site after every binding resolves to the ending's span. -/
+private theorem bindingSites_lookup_end (bs : List LocatedStraightBinding) (position : Nat)
+    (span : Surface0.Span) :
+    (((StraightProgram.bindingSites position bs).map fun (q : Nat × Surface0.Span) =>
+        ((⟨q.1⟩ : Core.SiteId), q.2)) ++ [((⟨position + bs.length⟩ : Core.SiteId), span)]).lookup
+      ⟨position + bs.length⟩ = some span := by
+  have hlt := bindingSites_lt bs position
+  generalize StraightProgram.bindingSites position bs = sites at hlt
+  induction sites with
+  | nil => simp
+  | cons q rest ih =>
+    have hq := hlt q (List.mem_cons_self ..)
+    have hne : ((⟨position + bs.length⟩ : Core.SiteId) == ⟨q.1⟩) = false := by
+      simp only [beq_eq_false_iff_ne, ne_eq, Core.SiteId.mk.injEq]; omega
+    simp only [List.map_cons, List.cons_append, List.lookup, hne]
+    exact ih (fun q' h => hlt q' (List.mem_cons_of_mem _ h))
+
 /-- Elaboration binds an abort site to the final written `abort()` call's callee token. -/
 theorem elaborate_abort {src : Surface1.SourceProgram} {out : Surface1.Elaborated} {site : Core.SiteId}
     (h : Surface1.elaborate src = some out) (he : out.core.ending = .abort site) :
     ∃ span statement, src.body.getLast? = some (.call "abort" span statement) ∧
-      out.sites.getLast? = some (site, span) := by
+      out.sites.getLast? = some (site, span) ∧ out.sites.lookup site = some span := by
   unfold Surface1.elaborate Surface1.elaborateChecked at h
   cases hp : prepareSurface1 src .admission with
   | error => simp [hp, Except.map, Except.toOption] at h
@@ -437,8 +468,11 @@ theorem elaborate_abort {src : Surface1.SourceProgram} {out : Surface1.Elaborate
         split at hprep
         · cases hprep
         · obtain ⟨statement, hl⟩ := body1_abort _ _ _ _ _ _ _ _ hprep hend
-          refine ⟨p.endSpan, statement, hl, ?_⟩
-          simp [Surface1.Elaborated.ofPrepared, StraightProgram.trapSites, hend]
+          refine ⟨p.endSpan, statement, hl, ?_, ?_⟩
+          · simp [Surface1.Elaborated.ofPrepared, StraightProgram.trapSites, hend]
+          · simp only [Surface1.Elaborated.ofPrepared, StraightProgram.trapSites, hend, List.map_append,
+              List.map_cons, List.map_nil]
+            simpa using bindingSites_lookup_end p.bindings 0 p.endSpan
 
 /-! # Written refusal order
 

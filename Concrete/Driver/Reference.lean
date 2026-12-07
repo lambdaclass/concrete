@@ -46,14 +46,15 @@ structure Launcher where
 
 structure Run where
   outcome : Outcome
-  observation : Option Observe.Observation
-  deriving DecidableEq, Repr
+  observation : Option Transition.Observation
 
-/-- The slice has no grant parameters. Its reference runner performs no host I/O.
+/-- The slice has no grant parameters. Its reference runner performs no host I/O. A trap is
+observed at the site `resolve` gives it, through the canonical projection.
 The driver retains the original outcome so a fuel limit is distinct from a stuck execution. -/
-def Launcher.run (launcher : Launcher) (fuel : Nat) : Run :=
+def Launcher.run (launcher : Launcher) (resolve : Core.SiteId → Option Transition.DiagnosticSite)
+    (fuel : Nat) : Run :=
   let outcome := ConcreteSpec.run launcher.component.program fuel
-  ⟨outcome, Observe.observe true outcome⟩
+  ⟨outcome, Observe.observe resolve true outcome⟩
 
 /-- Generic replay boundary for Core programs with an environment. A refused startup never
 enters the evaluator. Admitted runs preserve events, final state and ending classification. -/
@@ -72,9 +73,11 @@ def replay {ops : Core.Exec.Operands} (program : Core.Exec.Program ops)
 and the launcher-minted identities. The caller supplies a permitted program. -/
 def replayAuthority (program : Authority.Prog) (_admitted : Authority.ProgOk program)
     (configured : List (Authority.GrantTy × Nat)) (fuel : Nat) :
-    Except Observe.Observation Authority.Trace := do
-  let some entry := Authority.Prog.find program "main" | throw .startupRefused
-  unless configured.map Prod.fst == entry.grants do throw .startupRefused
+    Except Transition.Observation Authority.Trace := do
+  let some entry := Authority.Prog.find program "main"
+    | throw (.startupRefused Observe.startupStatus ByteArray.empty)
+  unless configured.map Prod.fst == entry.grants do
+    throw (.startupRefused Observe.startupStatus ByteArray.empty)
   return Authority.runMain program fuel (configured.map Prod.snd)
 
 end Concrete.Driver.Reference

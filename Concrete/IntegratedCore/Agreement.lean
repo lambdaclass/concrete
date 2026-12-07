@@ -563,21 +563,12 @@ private abbrev Machine (slice : Slice) (owners : AList Var Own.Descriptor) (ds :
 private abbrev Next {O : Exec.Operands} (P : Exec.Program O) (c q : Exec.Config O) :=
   Exec.step P c = some (.next q)
 
-/-- Locate the first trapping statement using the straight-line judgment's own
-statement step and environment. A stuck prefix never reaches a later site. -/
-def firstTrapSite (decls : Decls) (env : Env) (position : Nat) : List ConcreteSpec.Stmt → Option SiteId
-  | [] => none
-  | stmt :: rest => match execStmt decls env stmt with
-    | .ok next => firstTrapSite decls next (position + 1) rest
-    | .trap _ => some ⟨position⟩
-    | .stuck _ => none
-
-inductive Matches (first : Option SiteId) : Outcome → Exec.Final EarlyValue → Prop where
-  | returned {n : Int} : IntTy.u8.inRange n = true →
-      Matches first (.exit n.toNat) (.returned (.scalar (.int .u8 n)))
-  | overflow {site : SiteId} : first = some site →
-      Matches first (.trap .arithmeticOverflow) (.trapped .overflow site)
-  | abort (site : SiteId) : Matches first (.aborted site) (.trapped .abort site)
+/-- A Core terminal matches an integrated machine final: the same bounded exit code, or the
+same trap kind at the same site. -/
+inductive Matches : Outcome → Exec.Final EarlyValue → Prop where
+  | returned {n : Int} (bounds : 0 ≤ n ∧ n < 256) :
+      Matches (.done (.returned ⟨n.toNat, by omega⟩)) (.returned (.scalar (.int .u8 n)))
+  | trapped (kind : TrapKind) (site : SiteId) : Matches (.done (.trapped kind site)) (.trapped kind site)
 
 private theorem eval_ok {slice owners ds cs e v mid}
     (value : earlyEval ds (locals cs) e = .ok v)
@@ -617,19 +608,21 @@ private theorem body_agrees {slice owners ds Δ base} (P : Exec.Program (Machine
       (ending.toCore site)) :
     ∃ q f o, ConcreteSpec.Transition.Steps (Next P)
       ⟨.exec (StraightProgram.machineBody base (ending.machine site) rows pos), locals cs, store cs, frames⟩ q ∧
-      q.final? = some f ∧ Matches (firstTrapSite Δ (environment cs) pos
-        (rows.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))) o f ∧
-      ConcreteSpec.Exec Δ (environment cs) (rows.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
+      q.final? = some f ∧ Matches o f ∧
+      ConcreteSpec.Exec Δ pos (environment cs) (rows.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement))
         (ending.toCore site) o := by
   induction rows generalizing pos cs with
   | nil =>
     cases ending with
     | abort =>
-      exact ⟨_, _, _, .cons rfl (.nil _), rfl, .abort site, .finish⟩
+      exact ⟨_, _, _, .cons rfl (.nil _), rfl, .trapped .abort site, .finish⟩
     | ret a =>
       cases checked with | ret ht uses endCtx =>
         cases uses with | atom use =>
           obtain ⟨n, mid, _, range, h, read, perm, _, result⟩ := read_byte decl valid ht use
+          have bounds : 0 ≤ n ∧ n < 256 := by
+            have h : 0 ≤ n ∧ n ≤ 255 := of_decide_eq_true range
+            exact ⟨h.1, Int.lt_add_one_of_le h.2⟩
           have eval : earlyEval ds (locals cs) (.read (earlyOperand a)) = .ok (.scalar (.int .u8 n)) := by
             simp [earlyEval, read]
           have close := discharge_slots h.valid (h.contextEq ▸ endCtx)
@@ -643,7 +636,7 @@ private theorem body_agrees {slice owners ds Δ base} (P : Exec.Program (Machine
             ⟨.exiting (.ret v), deadRoots, ⟨⟨[], Mem.Memory.empty⟩, last⟩, []⟩
           refine ⟨doneState, _, _, .cons (b := ⟨.exiting (.ret v), locals cs, store mid, frames⟩) ?_
             (.cons (b := ⟨.exiting (.ret v), deadRoots, ⟨⟨[], Mem.Memory.empty⟩, left⟩, [.functionEnd]⟩) ?_
-              (.cons ?_ (.nil _))), rfl, .returned range, ?_⟩
+              (.cons ?_ (.nil _))), rfl, .returned bounds, ?_⟩
           · change Exec.onRes _ _ _ _ _ _ = _
             rw [tick]; rfl
           · change (Exec.dropOut (Machine slice owners ds) [] (locals cs) (store mid)).map _ = _
@@ -652,8 +645,9 @@ private theorem body_agrees {slice owners ds Δ base} (P : Exec.Program (Machine
               ⟨.exiting (.ret v), deadRoots, s, [.functionEnd]⟩)) pop
           · change ((Machine slice owners ds).life .leave _).map _ = _
             rw [exit]; rfl
-          · have he : finish Δ (environment cs) (.ret a.toCore) = .exit n.toNat := by
-              simp [finish, retOutcome, result]
+          · have he : finish Δ pos (environment cs) (.ret a.toCore) =
+                .done (.returned ⟨n.toNat, by omega⟩) := by
+              simp [finish, retOutcome, result, bounds]
             exact he ▸ ConcreteSpec.Exec.finish
   | cons b rows ih =>
     cases checked with | cons hs tail =>
@@ -664,7 +658,7 @@ private theorem body_agrees {slice owners ds Δ base} (P : Exec.Program (Machine
       cases row_agrees decl valid older b.statement top hs with
       | overflow state trap permit spec =>
         have eval := eval_overflow (slice := slice) (owners := owners) trap permit
-        refine ⟨⟨.trapped .overflow ⟨pos⟩, locals cs, store cs, .seq continuation :: frames⟩, _, _, .cons rfl (.cons ?_ (.nil _)), rfl, .overflow (by simp [firstTrapSite, spec]), .trap spec⟩
+        refine ⟨⟨.trapped .overflow ⟨pos⟩, locals cs, store cs, .seq continuation :: frames⟩, _, _, .cons rfl (.cons ?_ (.nil _)), rfl, .trapped .overflow ⟨pos⟩, .trap spec⟩
         change Exec.onRes _ _ _ _ _ _ = _
         rw [eval]; rfl
       | ok v entry mid alive good ctx keys rootsEq localsEq fresh eval permit spec =>
@@ -703,7 +697,7 @@ private theorem body_agrees {slice owners ds Δ base} (P : Exec.Program (Machine
         have tick := eval_ok (slice := slice) (owners := owners) eval permit
         have life := life_ok (slice := slice) (owners := owners) (ds := ds) (.bind x) bind
         refine ⟨q, f, o, .cons rfl (.cons (b := ⟨.done, (x, v) :: locals cs, store (c :: mid), .seq continuation :: frames⟩)
-          ?_ (.cons ?_ path)), final, by simpa [firstTrapSite, spec] using obs, .step spec run⟩
+          ?_ (.cons ?_ path)), final, obs, .step spec run⟩
         · change Exec.onRes _ _ _ _ _ _ = _
           rw [tick]
           change ((Machine slice owners ds).life (.bind x) (store mid)).map _ = _
@@ -725,7 +719,7 @@ private theorem view_program (v : AdmissionView) :
 private theorem view_agrees (v : AdmissionView) (decls : DeclsOk v.program.decls)
     (body : BodyOkWith ArithmeticPolicy.runtime.permits v.program.decls [] v.program.body v.program.ending) :
     ∃ q f, ConcreteSpec.Transition.Steps (Next v.execution.body) v.execution.initial q ∧ q.final? = some f ∧
-      Matches (firstTrapSite v.program.decls [] 0 v.program.body) (ConcreteSpec.run v.program (v.program.body.length + 1)) f := by
+      Matches (ConcreteSpec.run v.program (v.program.body.length + 1)) f := by
   let p := v.located
   have bound {rows : List LocatedStraightBinding} {n} {b} (member : b ∈ rows) :
       b.statement.bound ≤ rows.foldr (fun k m => max k.statement.bound m) n := by
@@ -745,14 +739,12 @@ private theorem view_agrees (v : AdmissionView) (decls : DeclsOk v.program.decls
   rw [← h] at matchValue
   exact matchValue
 
-/-- A straight-line outcome as a process observation. Overflow acquires its
-actual Core operation's source location; explicit abort already has a site. -/
-def Observable {language : CoreLanguage} (i : CoreInput language) (program : ConcreteSpec.Program) :
+/-- A straight-line outcome as a process observation: the canonical projection of its terminal,
+with sites resolved through the input's origin table (`CoreInput.siteResolver`). Stuck and
+out-of-fuel outcomes have none. -/
+def Observable {language : CoreLanguage} (i : CoreInput language) :
     Outcome → ConcreteSpec.Transition.Observation → Prop
-  | .exit n, o => n < 256 ∧ o = .returned (UInt8.ofNat n) ByteArray.empty
-  | .trap .arithmeticOverflow, o => (firstTrapSite program.decls [] 0 program.body).bind
-      (fun site => CoreInput.observeHosted i (.trapped 134 .overflow site)) = some o
-  | .aborted site, o => CoreInput.observeHosted i (.trapped 134 .abort site) = some o
+  | .done outcome, o => ConcreteSpec.Transition.projectObservation (CoreInput.siteResolver i) outcome = some o
   | _, _ => False
 
 private theorem located_agreement (v : AdmissionView) (project : Project)
@@ -761,7 +753,7 @@ private theorem located_agreement (v : AdmissionView) (project : Project)
     (wf : i.WF) (decls : DeclsOk v.program.decls)
     (body : BodyOkWith ArithmeticPolicy.runtime.permits v.program.decls [] v.program.body v.program.ending) :
     ProgramSafe CoreInput.Execution i ∧ (¬ ∃ run, CoreInput.Execution.diverges i run) ∧ ∃ o,
-      Observable i v.program (ConcreteSpec.run v.program (v.program.body.length + 1)) o ∧
+      Observable i (ConcreteSpec.run v.program (v.program.body.length + 1)) o ∧
       ∀ result, CoreInput.Execution.observes i result ↔ result = o := by
   subst i
   let core : CoreInput (sliceLanguage v.slice) := ⟨project, v.slice, .straightLine v rfl⟩
@@ -782,30 +774,24 @@ private theorem located_agreement (v : AdmissionView) (project : Project)
       exact fileAt
     exact ⟨.trapped 134 k ⟨⟨site.id⟩, ⟨file.path.render.text, org.lexical.line, org.lexical.col⟩⟩
       (coreTrapDiagnostic core k site), by simp [CoreInput.observeHosted, runtimeSite, found, fileAt]⟩
-  have finish {f : Core.Exec.Final EarlyValue} {o : Outcome} (m : Matches (firstTrapSite v.program.decls [] 0 v.program.body) o f) (fin : q.final? = some f) :
+  have finish {f : Core.Exec.Final EarlyValue} {o : Outcome} (m : Matches o f) (fin : q.final? = some f) :
       ProgramSafe CoreInput.Execution core ∧ (¬ ∃ run, CoreInput.Execution.diverges core run) ∧
-        ∃ obs, Observable core v.program o obs ∧
+        ∃ obs, Observable core o obs ∧
         ∀ result, CoreInput.Execution.observes core result ↔ result = obs := by
     cases m with
-    | returned range =>
+    | returned bounds =>
       rename_i n
-      have bounds : 0 ≤ n ∧ n < 256 := by
-        have h : 0 ≤ n ∧ n ≤ 255 := of_decide_eq_true range
-        exact ⟨h.1, Int.lt_add_one_of_le h.2⟩
       have hosted : (sliceLanguage v.slice).hostedResult (.returned (.scalar (.int .u8 n))) =
           some (.returned (UInt8.ofNat n.toNat)) := by
-        simp [CoreLanguage.hostedResult, bounds, Observe.Observation.status]
+        simp [CoreLanguage.hostedResult, bounds]
       obtain ⟨safe, observed⟩ := CoreInput.safe_of_silent_path (core := core) path fin hosted rfl
-      exact ⟨safe, CoreInput.noDivergesOfSilentPath path fin hosted rfl, _, ⟨by omega, rfl⟩, observed⟩
-    | overflow located =>
+      exact ⟨safe, CoreInput.noDivergesOfSilentPath path fin hosted rfl, _, rfl, observed⟩
+    | trapped kind site =>
       obtain ⟨obs, render⟩ := trap fin
       obtain ⟨safe, observed⟩ := CoreInput.safe_of_silent_path (core := core) path fin rfl render
-      exact ⟨safe, CoreInput.noDivergesOfSilentPath path fin rfl render,
-        obs, by simpa [Observable, located] using render, observed⟩
-    | abort site =>
-      obtain ⟨obs, render⟩ := trap fin
-      obtain ⟨safe, observed⟩ := CoreInput.safe_of_silent_path (core := core) path fin rfl render
-      exact ⟨safe, CoreInput.noDivergesOfSilentPath path fin rfl render, obs, render, observed⟩
+      refine ⟨safe, CoreInput.noDivergesOfSilentPath path fin rfl render, obs, ?_, observed⟩
+      rw [CoreInput.observeHosted_trapped] at render
+      exact render
   exact finish matched final
 
 /-- Every eligible Core has a unique hosted observation, agrees with the
@@ -813,7 +799,7 @@ straight-line evaluator at sufficient fuel, and has no reachable stuck state. -/
 theorem unchecked_finite_agreement {language : CoreLanguage} {i : CoreInput language} (eligible : i.UncheckedWF)
     (v : AdmissionView) (represents : v.Represents i) :
     ProgramSafe CoreInput.Execution i ∧ (¬ ∃ run, CoreInput.Execution.diverges i run) ∧ ∃ o,
-      Observable i v.program (ConcreteSpec.run v.program (v.program.body.length + 1)) o ∧
+      Observable i (ConcreteSpec.run v.program (v.program.body.length + 1)) o ∧
       ∀ result, CoreInput.Execution.observes i result ↔ result = o := by
   obtain ⟨wf, ⟨t, ht, decls, _⟩, w, hw, body⟩ := eligible
   cases t.unique ht represents
@@ -825,7 +811,7 @@ theorem unchecked_finite_agreement {language : CoreLanguage} {i : CoreInput lang
 theorem unchecked_agreement {language : CoreLanguage} {i : CoreInput language}
     (eligible : i.UncheckedWF) (v : AdmissionView) (represents : v.Represents i) :
     ProgramSafe CoreInput.Execution i ∧ ∃ o,
-      Observable i v.program (ConcreteSpec.run v.program (v.program.body.length + 1)) o ∧
+      Observable i (ConcreteSpec.run v.program (v.program.body.length + 1)) o ∧
       ∀ result, CoreInput.Execution.observes i result ↔ result = o := by
   obtain ⟨safe, _, outcome⟩ := unchecked_finite_agreement eligible v represents
   exact ⟨safe, outcome⟩
@@ -862,8 +848,8 @@ private theorem checked_terminates_no_overflow (v : AdmissionView) (checked : Ch
   subst heq
   generalize ho : ConcreteSpec.run v.program (v.program.body.length + 1) = o at matched
   cases matched with
-  | overflow _ =>
-    exact checked_no_implicit_traps checked (v.program.body.length + 1) .arithmeticOverflow ho
+  | trapped =>
+    exact checked_no_implicit_traps checked (v.program.body.length + 1) .arithmeticOverflow s ho
 
 /-- Every encoded discharge subset of an admitted early-fragment Core input
 satisfies `ValidDischarges`, for any `CoreLanguage` index. -/
@@ -891,3 +877,7 @@ theorem admissionSound {language : CoreLanguage} :
     validDischarges_encoded input batch selected out wf encoded)
 
 end Concrete.IntegratedCore.Agreement
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh).
+#guard_msgs (drop info) in #print axioms Concrete.IntegratedCore.Agreement.Observable.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.IntegratedCore.Agreement.Observable._sparseCasesOn_1.else_eq

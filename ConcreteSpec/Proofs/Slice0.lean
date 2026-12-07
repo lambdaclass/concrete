@@ -120,16 +120,22 @@ theorem knownExpr_u8 {Δ : Decls} {Γ Γ' : Ctx} {e : Expr} (hk : Known Γ)
 /-- A checked slice-0 body exits: from a described environment whose bindings all have known
 `u8` values, it reaches `return` without a trap. -/
 theorem body_exits {Δ : Decls} {r : Atom} :
-    ∀ {ss : List Stmt} {Γ : Ctx} {env : Env}, BodyOk Δ Γ (ss.map Stmt.toCore) (.ret r.toCore) →
-      Corr Δ Γ env → Known Γ → ∃ c, runBody Δ (ss.length + 1) env (ss.map Stmt.toCore) (.ret r.toCore) = .exit c
-  | [], Γ, env, hb, hc, hk => by
+    ∀ {ss : List Stmt} {Γ : Ctx} {env : Env} {position : Nat},
+      BodyOk Δ Γ (ss.map Stmt.toCore) (.ret r.toCore) → Corr Δ Γ env → Known Γ →
+      ∃ c, runBody Δ (ss.length + 1) position env (ss.map Stmt.toCore) (.ret r.toCore) = .done (.returned c)
+  | [], Γ, env, position, hb, hc, hk => by
+    have hsafe := runBody_safe hb hc 1 position .typeError
     cases hb with
     | ret _ hu _ =>
       cases hu with
       | atom hu =>
         obtain ⟨n, hn, _⟩ := knownAtom_u8 hk hu
-        exact ⟨n.toNat, by simp [runBody, finish, retOutcome, knownAtom_sound hc hn]⟩
-  | s :: ss, Γ, env, hb, hc, hk => by
+        simp only [List.map_nil, List.length_nil, runBody, finish, retOutcome,
+          knownAtom_sound hc hn] at hsafe ⊢
+        split
+        · exact ⟨_, rfl⟩
+        · rename_i hr; simp [hr] at hsafe
+  | s :: ss, Γ, env, position, hb, hc, hk => by
     cases hb with
     | cons hs hb =>
       have hs' := hs
@@ -140,7 +146,7 @@ theorem body_exits {Δ : Decls} {r : Atom} :
         have he := knownExpr_sound hc hn
         rcases execStmt_safe hc hs with ⟨k, hx⟩ | ⟨env', hx, hc'⟩
         · simp [Stmt.toCore, execStmt, he] at hx
-        · obtain ⟨c, h⟩ := body_exits hb hc' (by
+        · obtain ⟨c, h⟩ := body_exits (position := position + 1) hb hc' (by
             intro e' he'
             cases he' with
             | head => exact ⟨rfl, n, hn⟩
@@ -150,15 +156,14 @@ theorem body_exits {Δ : Decls} {r : Atom} :
 /-- **Slice-0 behaviour.** An accepted slice-0 program exits with a `u8` status. Every slice-0
 value is statically known, so a `+` that could overflow is refused before it runs (Q6.1). -/
 theorem slice0_exits {q : Program} (h : Checked (toCore q)) :
-    ∃ c, c < 256 ∧ run (toCore q) (q.body.length + 1) = .exit c := by
-  obtain ⟨c, hc⟩ := body_exits (r := q.ret) h.2 .nil (fun _ h => nomatch h)
-  refine ⟨c, runBody_exit_u8 h.2 .nil _ c hc, ?_⟩
-  simpa [run, toCore] using hc
+    ∃ c, run (toCore q) (q.body.length + 1) = .done (.returned c) := by
+  obtain ⟨c, hc⟩ := body_exits (r := q.ret) (position := 0) h.2 .nil (fun _ h => nomatch h)
+  exact ⟨c, by simpa [run, toCore] using hc⟩
 
 /-- An accepted slice-0 program never traps, with any fuel: the first instance of
 `checked_no_implicit_traps`. -/
-theorem slice0_never_traps {q : Program} (h : Checked (toCore q)) (n : Nat) (k : Trap) :
-    run (toCore q) n ≠ .trap k :=
-  checked_no_implicit_traps h n k
+theorem slice0_never_traps {q : Program} (h : Checked (toCore q)) (n : Nat) (k : Trap)
+    (site : Core.SiteId) : run (toCore q) n ≠ .done (.trapped k.kind site) :=
+  checked_no_implicit_traps h n k site
 
 end ConcreteSpec.Slice0

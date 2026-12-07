@@ -29,16 +29,16 @@ theorem add0_ok : BodyOk decls inputCtx add0 (.ret (.copy s₂)) := bodyOkB_iff.
 /-- For every input value the accepted body `add0` neither gets stuck nor traps: the input is
 bounded only by its type, and that is the evidence that admits the sum. -/
 theorem add0_never_stuck (n : Int) (h : IntTy.u8.inRange n = true) (fuel : Nat) (w : Stuck) :
-    runBody decls fuel (inputEnv n) add0 (.ret (.copy s₂)) ≠ .stuck w :=
+    runBody decls fuel 0 (inputEnv n) add0 (.ret (.copy s₂)) ≠ .stuck w :=
   runBody_safe add0_ok
     (.cons (fun _ => ⟨_, rfl, .scalar (.int h)⟩) (fun _ hs => by cases hs) (fun _ _ h => by cases h) .nil)
-    fuel w
+    fuel 0 w
 
-theorem add0_never_traps (n : Int) (h : IntTy.u8.inRange n = true) (fuel : Nat) (k : Trap) :
-    runBody decls fuel (inputEnv n) add0 (.ret (.copy s₂)) ≠ .trap k :=
+theorem add0_never_traps (n : Int) (h : IntTy.u8.inRange n = true) (fuel : Nat) (k : Trap)
+    (site : Core.SiteId) : runBody decls fuel 0 (inputEnv n) add0 (.ret (.copy s₂)) ≠ .done (.trapped k.kind site) :=
   runBody_ne_trap add0_ok
     (.cons (fun _ => ⟨_, rfl, .scalar (.int h)⟩) (fun _ hs => by cases hs) (fun _ _ h => by cases h) .nil)
-    fuel k
+    fuel 0 k site
 
 end ConcreteSpec.Examples
 

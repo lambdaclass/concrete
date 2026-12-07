@@ -1,5 +1,6 @@
 import ConcreteSpec.StageInterface
 import ConcreteSpec.Surface1
+import ConcreteSpec.Spec.Observation
 
 /-!
 # Slice 1 elaboration: the erasure of registered preparation
@@ -63,21 +64,28 @@ structure ProcessResult where
   stdout : ByteArray
   stderr : ByteArray
 
-def abortLine (path : SourcePath) (span : Span) (site : SiteId) : String :=
-  s!"concrete: trap: abort at {path.render.text}:{span.line}:{span.column} (site {site.id})\n"
+/-- Resolve a Core site through the elaboration's site table: the written location of its
+operation in the admitted source path. -/
+def Elaborated.resolveSite (path : SourcePath) (out : Elaborated) (site : SiteId) :
+    Option Transition.DiagnosticSite :=
+  (out.sites.lookup site).map fun span => ⟨site, ⟨path.render.text, span.line, span.column⟩⟩
 
-def processResult (path : SourcePath) (out : Elaborated) : Outcome → Option ProcessResult
-  | .exit code => some ⟨code, ByteArray.empty, ByteArray.empty⟩
-  | .aborted site => do
-    let (written, span) ← out.sites.getLast?
-    if written = site then
-      some ⟨134, ByteArray.empty, (abortLine path span site).toUTF8⟩
-    else none
-  | _ => none
+/-- The process result of an observation: its status and stderr; nothing is written to stdout. -/
+def ProcessResult.ofObservation : Transition.Observation → Option ProcessResult
+  | .returned status stderr | .trapped status _ _ stderr | .startupRefused status stderr =>
+    some ⟨status.toNat, ByteArray.empty, stderr⟩
+  | .resourceExhausted => none
+
+/-- The process result of a Core outcome: the canonical observation (`Observe.observe`) at the
+elaboration's resolved sites. -/
+def processResult (path : SourcePath) (out : Elaborated) (o : Outcome) : Option ProcessResult :=
+  (Observe.observe (out.resolveSite path) true o).bind ProcessResult.ofObservation
 
 end ConcreteSpec.Surface1
 
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh).
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.SourcePermitted.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.processResult.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.Elaborated.resolveSite.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.ProcessResult.ofObservation.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.Elaborated.ofPrepared.eq_1

@@ -69,7 +69,7 @@ def answer : Program :=
     ret := .var ⟨2⟩ }
 
 example : check (toCore answer) = true := by decide
-example : run (toCore answer) 10 = .exit 42 := by decide
+example : run (toCore answer) 10 = .done (.returned 42) := by decide
 
 /-- `let a: u8 = 200; let b: u8 = 55; return a + b;` exits with 255, the largest `u8`. -/
 def boundary : Program :=
@@ -77,7 +77,7 @@ def boundary : Program :=
     ret := .var ⟨2⟩ }
 
 example : check (toCore boundary) = true := by decide
-example : run (toCore boundary) 10 = .exit 255 := by decide
+example : run (toCore boundary) 10 = .done (.returned 255) := by decide
 
 /-- `let a: u8 = 200; let b: u8 = 56; return a + b;` is refused: `a + b` is known to overflow
 (Q6.1), so it is never run. -/
@@ -102,7 +102,7 @@ def double : Program :=
   { body := [⟨a₀, .atom (.lit 7)⟩, ⟨b₁, .add (.var a₀) (.var a₀)⟩], ret := .var b₁ }
 
 example : check (toCore double) = true := by decide
-example : run (toCore double) 10 = .exit 14 := by decide
+example : run (toCore double) 10 = .done (.returned 14) := by decide
 
 end ConcreteSpec.Slice0
 

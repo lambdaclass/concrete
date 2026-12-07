@@ -96,14 +96,6 @@ private theorem resolver_agrees {project : Project} {p : EarlyProgram} {i : Nat}
 
 /-- An overflow at a prepared binding's site is observed as the source projection of the trap at
 the located source site. -/
-private theorem diagnostic_agrees {project : Project} {p : EarlyProgram} {i : Nat}
-    {b : LocatedBinding} (wf : (preparedCore project p).WF)
-    (index : p.bindings[i]? = some b) :
-    CoreInput.observeHosted (preparedCore project p) (.trapped 134 .overflow ⟨i⟩) =
-      projectObservation (Slice0Source.resolveSite project) (.trapped .overflow ⟨i, b.operationSpan⟩) := by
-  rw [CoreInput.observeHosted_trapped, resolver_agrees wf index]
-  rfl
-
 private theorem core_terminal_trace {core : Slice0Core} {q : CoreInput.Execution.State}
     {o : ConcreteSpec.Transition.Observation} (observed : CoreInput.Execution.result core q o) :
     CoreInput.Execution.trace core q = o.stderr.data.toList.map .stderr := by
@@ -138,36 +130,29 @@ theorem prepareSurface0_terminal_agrees
   obtain ⟨safeCore, finiteCore, o, hosted, resultCore⟩ :=
     unchecked_finite_agreement typed view ⟨rfl, rfl, rfl⟩
   have outcome := SurfacePreparation.prepareSurface0_preservesExecution ast purpose hp
-  change Slice0Source.outcome (Slice0Source.run ast) =
+  change Slice0Source.outcome (Slice0Source.eval ast) =
     run view.program (view.program.body.length + 1) at outcome
   rw [← outcome] at hosted
-  have erase := Slice0Source.eval_erases ast
   cases hs : Slice0Source.eval ast with
   | ok n =>
-    rw [hs] at erase
-    change Except.ok n = Slice0Source.run ast at erase
-    rw [← erase] at hosted
-    obtain ⟨bound, rfl⟩ := hosted
-    have bounds : 0 ≤ n ∧ n < 256 := ⟨Slice0Source.eval_nonneg hs, by omega⟩
-    exact ⟨_, _, Slice0Source.terminal_ok bounds, rfl, rfl, safeCore, finiteCore, resultCore⟩
+    rw [hs] at hosted
+    by_cases bounds : 0 ≤ n ∧ n < 256
+    · simp only [Slice0Source.outcome, bounds] at hosted
+      exact ⟨_, _, Slice0Source.terminal_ok bounds, hosted, hosted, safeCore, finiteCore, resultCore⟩
+    · simp [Slice0Source.outcome, bounds, Observable] at hosted
   | error pair =>
     obtain ⟨slot, fault⟩ := pair
-    rw [hs] at erase
-    change Except.error fault = Slice0Source.run ast at erase
-    rw [← erase] at hosted
+    rw [hs] at hosted
     cases fault with
     | stuck => cases hosted
     | trap kind span =>
       cases kind
-      obtain ⟨site, b, index, loc⟩ := SurfacePreparation.prepareSurface0_reportedTrap ast purpose hp hs
-      change ((firstTrapSite [] [] 0 view.program.body).bind
-        (fun i => CoreInput.observeHosted (preparedCore project p) (.trapped 134 .overflow i))) = some o at hosted
-      rw [site] at hosted
-      change CoreInput.observeHosted (preparedCore project p) (.trapped 134 .overflow ⟨slot⟩) = some o at hosted
-      rw [diagnostic_agrees typed.1 index, loc] at hosted
-      refine ⟨_, o, rfl, ?_, hosted, safeCore, finiteCore, resultCore⟩
-      change ((CoreInput.siteResolver (preparedCore project p) ⟨slot⟩).map _) = some o
-      rw [resolver_agrees typed.1 index, loc]
+      obtain ⟨b, index, loc⟩ := SurfacePreparation.prepareSurface0_reportedTrap ast purpose hp hs
+      change projectObservation (CoreInput.siteResolver (preparedCore project p))
+        (.trapped .overflow ⟨slot⟩) = some o at hosted
+      refine ⟨_, o, rfl, hosted, ?_, safeCore, finiteCore, resultCore⟩
+      change ((CoreInput.siteResolver (preparedCore project p) ⟨slot⟩).map _) = some o at hosted
+      rw [resolver_agrees typed.1 index, loc] at hosted
       exact hosted
 
 theorem prepareSurface0_refines
