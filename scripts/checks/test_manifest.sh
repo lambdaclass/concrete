@@ -13,6 +13,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT_DIR"
 MANIFEST=${CONCRETE_TEST_MANIFEST:-tests/manifest.tsv}
 [[ "$MANIFEST" = /* ]] || MANIFEST="$ROOT_DIR/$MANIFEST"
+REVIEW_INVENTORY=${CONCRETE_SLICE0_REVIEW_INVENTORY:-docs/grammar/slice0-fixtures.json}
+[[ "$REVIEW_INVENTORY" = /* ]] || REVIEW_INVENTORY="$ROOT_DIR/$REVIEW_INVENTORY"
 TEST_DIR=$(dirname "$MANIFEST")
 TEST_PARENT=$(cd "$TEST_DIR/.." && pwd)
 cd "$TEST_PARENT"
@@ -70,7 +72,7 @@ else
 fi
 
 if out=$(python3 -I "$ROOT_DIR/scripts/checks/lib/slice0_review_inventory.py" \
-    tests/slice0 "$ROOT_DIR/docs/grammar/slice0-fixtures.json" 2>&1); then
+    tests/slice0 "$REVIEW_INVENTORY" "$TMP/rows" "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" 2>&1); then
   ok "$out"
 else
   no "$out"
@@ -117,6 +119,10 @@ bad_trap() { printf 'bad_trap\tbir:other\ttrap foo\tslice0\n' >>"$1/tests/manife
 wrong_columns() { printf 'bad_columns\tbir:answer\texit 0 -\n' >>"$1/tests/manifest.tsv"; }
 duplicate_bir() { printf 'duplicate_bir\tbir:answer\texit 0 -\tslice0\n' >>"$1/tests/manifest.tsv"; }
 refuse_bir() { printf 'refused_bir\tbir:other\trefuse 1 unreachable_statement STMT-14@1 0:1:1:1 -\tslice0\n' >>"$1/tests/manifest.tsv"; }
+review_exit_drift() {
+  awk -F '\t' 'BEGIN {OFS = FS} $1 == "source_answer" {$3 = "exit 43 -"} {print}' \
+    "$1/tests/manifest.tsv" >"$1/changed.tsv" && mv "$1/changed.tsv" "$1/tests/manifest.tsv"
+}
 
 if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
   control duplicate-id "duplicate id 'answer'" duplicate_id manifest.tsv
@@ -130,6 +136,7 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
   control wrong-columns "needs 4 tab-separated columns" wrong_columns manifest.tsv
   control duplicate-bir "duplicate bir program 'answer'" duplicate_bir manifest.tsv
   control refuse-bir "bir: row 'refused_bir' cannot use refuse" refuse_bir manifest.tsv
+  control review-exit-drift "answer.con: source expectation disagrees with test manifest" review_exit_drift manifest.tsv
 fi
 
 echo "test_manifest: PASS=$PASS FAIL=$FAIL"
