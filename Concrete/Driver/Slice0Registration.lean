@@ -204,6 +204,10 @@ def ChainEntry.theorems (entry : ChainEntry) : List Lean.Name :=
 private def Gap.render {backend : BackendKind} (g : Gap backend) : String :=
   s!"gap {g.issue} {g.statement} ({g.source.name} -> {g.target.name})"
 
+private def ProvedLink.render {backend : BackendKind} (l : ProvedLink backend) : String :=
+  s!"proved {l.source.name} -> {l.target.name} by {", ".intercalate (l.proofs.map toString)} " ++
+    s!"from {", ".intercalate l.composes}"
+
 private def backendName : BackendKind → String
   | .lcb => "lcb"
   | .llvm => "llvm"
@@ -214,7 +218,8 @@ private def routeName : Route → String
 
 /-- The trusted-base line of one chain: each slot of the route with its theorem, in pipeline
 order, then the spine, its premises, the derived theorem and its statement, the driver theorem,
-and the backend's continuation (`Concrete.Chain.continuation`). -/
+and the backend's continuation: its gaps (`Concrete.Chain.continuation`) and proved links
+(`Concrete.Chain.provedLinks`). -/
 def ChainEntry.line (entry : ChainEntry) : String :=
   let slots := (routeSlots entry.key.route).slots.map fun s =>
     let b := entry.binding s
@@ -227,6 +232,7 @@ def ChainEntry.line (entry : ChainEntry) : String :=
     " -> ".intercalate slots ++
     s!"; witness {entry.spine}{premises} derives {entry.root} : {entry.rootStatement} by " ++
     s!"Concrete.Chain.compose{driver}; then " ++
-    "; ".intercalate ((continuation entry.key.backend).map Gap.render)
+    "; ".intercalate ((continuation entry.key.backend).map Gap.render ++
+      (provedLinks entry.key.backend).map ProvedLink.render)
 
 end Concrete.Driver

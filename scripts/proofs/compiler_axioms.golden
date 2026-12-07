@@ -1583,6 +1583,7 @@ Concrete.Chain.Gap.mk.inj
 Concrete.Chain.Gap.mk.injEq	propext
 Concrete.Chain.Gap.mk.sizeOf_spec	
 Concrete.Chain.NativePoint.image.sizeOf_spec	
+Concrete.Chain.NativePoint.linkInputs.sizeOf_spec	
 Concrete.Chain.NativePoint.modules.sizeOf_spec	
 Concrete.Chain.NativePoint.output.sizeOf_spec	
 Concrete.Chain.NativePoint.source.sizeOf_spec	
@@ -1602,6 +1603,9 @@ Concrete.Chain.Point.source.sizeOf_spec
 Concrete.Chain.Point.ssa.sizeOf_spec	
 Concrete.Chain.Point.tokens.sizeOf_spec	
 Concrete.Chain.Point.typed.sizeOf_spec	
+Concrete.Chain.ProvedLink.mk.inj	
+Concrete.Chain.ProvedLink.mk.injEq	propext
+Concrete.Chain.ProvedLink.mk.sizeOf_spec	
 Concrete.Chain.RegistrySlot.admission.sizeOf_spec	
 Concrete.Chain.RegistrySlot.birPasses.sizeOf_spec	
 Concrete.Chain.RegistrySlot.bridged	Classical.choice Quot.sound propext
@@ -1646,6 +1650,7 @@ Concrete.Chain.checked_refines	Classical.choice Quot.sound propext
 Concrete.Chain.compose	Classical.choice Quot.sound propext
 Concrete.Chain.eligibility_sound	Classical.choice Quot.sound propext
 Concrete.Chain.foldPasses_refines	Quot.sound propext
+Concrete.Chain.image_observes	propext
 Concrete.Chain.instDecidableEqGap.decEq._proof_1	
 Concrete.Chain.instDecidableEqGap.decEq._proof_2	
 Concrete.Chain.instDecidableEqGap.decEq._proof_3	
@@ -1659,7 +1664,16 @@ Concrete.Chain.instDecidableEqNativePoint.decEq._proof_13
 Concrete.Chain.instDecidableEqNativePoint.decEq._proof_14	
 Concrete.Chain.instDecidableEqNativePoint.decEq._proof_15	
 Concrete.Chain.instDecidableEqNativePoint.decEq._proof_16	
+Concrete.Chain.instDecidableEqNativePoint.decEq._proof_17	
+Concrete.Chain.instDecidableEqNativePoint.decEq._proof_18	
+Concrete.Chain.instDecidableEqNativePoint.decEq._proof_19	
 Concrete.Chain.instDecidableEqNativePoint.decEq._proof_2	
+Concrete.Chain.instDecidableEqNativePoint.decEq._proof_20	
+Concrete.Chain.instDecidableEqNativePoint.decEq._proof_21	
+Concrete.Chain.instDecidableEqNativePoint.decEq._proof_22	
+Concrete.Chain.instDecidableEqNativePoint.decEq._proof_23	
+Concrete.Chain.instDecidableEqNativePoint.decEq._proof_24	
+Concrete.Chain.instDecidableEqNativePoint.decEq._proof_25	
 Concrete.Chain.instDecidableEqNativePoint.decEq._proof_3	
 Concrete.Chain.instDecidableEqNativePoint.decEq._proof_4	
 Concrete.Chain.instDecidableEqNativePoint.decEq._proof_5	
@@ -1669,15 +1683,35 @@ Concrete.Chain.instDecidableEqNativePoint.decEq._proof_8
 Concrete.Chain.instDecidableEqNativePoint.decEq._proof_9	
 Concrete.Chain.instDecidableEqPoint._proof_1	
 Concrete.Chain.instDecidableEqPoint._proof_2	
+Concrete.Chain.instDecidableEqProvedLink.decEq._proof_1	
+Concrete.Chain.instDecidableEqProvedLink.decEq._proof_2	
+Concrete.Chain.instDecidableEqProvedLink.decEq._proof_3	
+Concrete.Chain.instDecidableEqProvedLink.decEq._proof_4	
+Concrete.Chain.instDecidableEqProvedLink.decEq._proof_5	
 Concrete.Chain.instDecidableEqSlotKind.decEq._proof_1	
 Concrete.Chain.instDecidableEqSlotKind.decEq._proof_2	
 Concrete.Chain.instDecidableEqSlotKind.decEq._proof_3	
 Concrete.Chain.instDecidableEqSlotKind.decEq._proof_4	
 Concrete.Chain.instDecidableEqSlotKind.decEq._proof_5	
 Concrete.Chain.instDecidableEqSlotKind.decEq._proof_6	
+Concrete.Chain.lcb_sourceImage	Classical.choice Quot.sound propext
+Concrete.Chain.linkInputs_decoded_run	
+Concrete.Chain.linkInputs_image_launch	propext
+Concrete.Chain.linkInputs_image_run	
+Concrete.Chain.linked_decoded_launch	propext
+Concrete.Chain.llvm_modules_linkInputs	Classical.choice Quot.sound propext
+Concrete.Chain.llvm_sourceImage	Classical.choice Quot.sound propext
 Concrete.Chain.lowering_refines	Classical.choice Quot.sound propext
+Concrete.Chain.maximalRefinement_trans	
+Concrete.Chain.observes_of_safe_of_not_diverges	Classical.choice Quot.sound propext
 Concrete.Chain.passesCertified_iff_mem	Quot.sound propext
+Concrete.Chain.prefixSafety_trans	propext
 Concrete.Chain.ready_iff	Classical.choice Quot.sound propext
+Concrete.Chain.refines_trans	propext
+Concrete.Chain.sourceImage_of	Quot.sound propext
+Concrete.Chain.source_not_diverges	Quot.sound propext
+Concrete.Chain.tracePrefix_mem	
+Concrete.Chain.tracePrefix_trans	propext
 Concrete.Chain.typing_sound	Classical.choice Quot.sound propext
 Concrete.Chain.unchecked_refines	Classical.choice Quot.sound propext
 Concrete.Contracts.DiagnosticLocation.mk.inj	

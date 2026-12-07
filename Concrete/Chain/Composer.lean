@@ -1,4 +1,4 @@
-import Concrete.Chain.Native
+import Concrete.Chain.NativeLinks
 
 /-!
 # The chain composer
@@ -14,7 +14,10 @@ invariant at its input, and it concludes the chain's claim about that run (`Clai
 * the native continuation: every registered gap of the backend at that run (`Gaps`) gives the
   backend's image conclusion (`ImagePost`), the source program's correspondence with the image
   of every build whose pinned handoff consumes the run's exact output under the backend's named
-  premises.
+  premises. Every other link of the continuation is proved (`Concrete.Chain.NativeLinks`) and
+  reported with its endpoints (`provedLinks`); a gap stands only where no proof exists, and the
+  composer's proof consumes each one: on LCB, ISS-0159's image obligation from the output to the
+  image; on LLVM, ISS-0156's source composition to the module pair.
 
 A registered root is `compose` applied to its registered spine, projected to the run conclusion,
 and nothing else (the theorem-chain gate checks the root's arm has exactly that shape). The
@@ -34,11 +37,13 @@ open Concrete.Premises (Bundle nativeProfile NativeRun)
 
 /-- The artifact endpoints of the native continuation of one registered run on `backend`: the
 input the run reads, its registered output, the exact module pair `concrete build` writes for an
-LLVM output (a point only the LLVM backend has), and the image a pinned build links. -/
+LLVM output (a point only the LLVM backend has), the ordered link inputs of a pinned build, and
+the image it links. -/
 inductive NativePoint : BackendKind → Type where
   | source {backend : BackendKind} : NativePoint backend
   | output {backend : BackendKind} : NativePoint backend
   | modules : NativePoint .llvm
+  | linkInputs {backend : BackendKind} : NativePoint backend
   | image {backend : BackendKind} : NativePoint backend
   deriving DecidableEq
 
@@ -47,6 +52,7 @@ def NativePoint.name {backend : BackendKind} : NativePoint backend → String
   | .source => "source"
   | .output => "output"
   | .modules => "modules"
+  | .linkInputs => "link inputs"
   | .image => "image"
 
 /-- A registered gap of the continuation on `backend`: its endpoints, its issue and its fixed
@@ -59,27 +65,41 @@ structure Gap (backend : BackendKind) where
   deriving DecidableEq
 
 /-- The registered gaps of each backend's continuation, in the order `Gaps` conjoins them. On
-LCB: ISS-0159's image obligation from the output to the image, and its bridge from the source to
-the image. On LLVM: ISS-0156's source composition to the module pair, ISS-0157's module-to-image
-tool handoff, and ISS-0159's image obligation from the source to the image. -/
+LCB: ISS-0159's image obligation from the output to the image. On LLVM: ISS-0156's source
+composition to the module pair. -/
 def continuation : (backend : BackendKind) → List (Gap backend)
-  | .lcb =>
-    [⟨.output, .image, "ISS-0159", ``Premises.LCBImageGap⟩,
-     ⟨.source, .image, "ISS-0159", ``Premises.LCBImageBridge⟩]
-  | .llvm =>
-    [⟨.source, .modules, "ISS-0156", ``Premises.LLVMSourceToModules⟩,
-     ⟨.modules, .image, "ISS-0157", ``Premises.LLVMImageHandoffGap⟩,
-     ⟨.source, .image, "ISS-0159", ``Premises.LLVMImageGap⟩]
+  | .lcb => [⟨.output, .image, "ISS-0159", ``Premises.LCBImageGap⟩]
+  | .llvm => [⟨.source, .modules, "ISS-0156", ``Premises.LLVMSourceToModules⟩]
 
 /-- Every registered gap of `backend` at one run, conjoined in `continuation`'s order. -/
 def Gaps : (backend : BackendKind) → (bundle : Bundle) → (route : Route) →
     (profile : ImageTheorem.Profile) → NativeRun backend bundle route profile → Prop
-  | .lcb, bundle, route, profile, run =>
-    Premises.LCBImageGap bundle route profile run ∧ Premises.LCBImageBridge bundle route profile run
-  | .llvm, bundle, route, profile, run =>
-    Premises.LLVMSourceToModules bundle route profile run ∧
-      Premises.LLVMImageHandoffGap bundle route profile run ∧
-      Premises.LLVMImageGap bundle route profile run
+  | .lcb, bundle, route, profile, run => Premises.LCBImageGap bundle route profile run
+  | .llvm, bundle, route, profile, run => Premises.LLVMSourceToModules bundle route profile run
+
+/-- A proved link of the continuation on `backend`: its endpoints, the links and named premises
+it composes, and its theorems (in `Concrete.Chain`, used by the composer's proof). -/
+structure ProvedLink (backend : BackendKind) where
+  source : NativePoint backend
+  target : NativePoint backend
+  composes : List String
+  proofs : List Lean.Name
+  deriving DecidableEq
+
+/-- The proved links of each backend's continuation, for reports. On LCB: the run conclusion
+and ISS-0159's image obligation compose into the source program's correspondence with the image.
+On LLVM: the module pair refines the ordered link inputs, the link inputs refine the image's
+process, and ISS-0156's source composition with the module semantics composes into the source
+program's correspondence with the image. -/
+def provedLinks : (backend : BackendKind) → List (ProvedLink backend)
+  | .lcb =>
+    [⟨.source, .image, ["run conclusion", "ISS-0159"], [``lcb_sourceImage]⟩]
+  | .llvm =>
+    [⟨.modules, .linkInputs, ["P_llvm_module_wf", "P_toolchain[llvm]", "P_link_inputs"],
+       [``llvm_modules_linkInputs]⟩,
+     ⟨.linkInputs, .image, ["P_linker", "P_image_decode", "P_loader", "P_rt", "P_trap_site"],
+       [``linkInputs_image_launch, ``linkInputs_image_run]⟩,
+     ⟨.source, .image, ["ISS-0156", "P_llvm_module_semantics", "P_live"], [``llvm_sourceImage]⟩]
 
 /-! ## The claim -/
 
@@ -142,9 +162,11 @@ def Claim (backend : BackendKind) (bundle : Bundle) (route : Route)
 /-- **The chain composer.** A witness that every slot of the route meets its exact contract at
 the bundle, in pipeline order, composes one successful run from a ready input into the chain's
 claim: the witness realizes the run slot by slot (`SlotChainProof.realize`), the realized
-handoffs compose into the run conclusion (`checked_refines`, `unchecked_refines` on LCB), and,
-on LCB, the run conclusion with the two ISS-0159 gaps at the run gives the image conclusion; on
-LLVM the ISS-0159 gap states the image conclusion of the run itself. -/
+handoffs compose into the run conclusion (`checked_refines`, `unchecked_refines` on LCB), and the
+image conclusion composes from the gaps at the run: on LCB, the run conclusion with ISS-0159's
+image obligation (`lcb_sourceImage`); on LLVM, ISS-0156's source composition with the module
+semantics, the module-to-link-input and link-input-to-image links under the named premises
+(`llvm_sourceImage`). -/
 theorem compose {backend : BackendKind} {bundle : Bundle} {route : Route}
     {profile : ImageTheorem.Profile}
     (spine : SlotChainProof (bundle (nativeProfile backend profile)) (routeSlots route))
@@ -158,14 +180,19 @@ theorem compose {backend : BackendKind} {bundle : Bundle} {route : Route}
       cases route with
       | checked => exact checked_refines realized
       | unchecked => exact unchecked_refines realized
-    refine ⟨root, fun gaps => ?_⟩
+    refine ⟨root, fun gap => ?_⟩
     intro Env platform n tools resolve build handoffs premises
     obtain ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, refines⟩ :=
       root
-    obtain ⟨safe, maximal, progress⟩ := gaps.1 n tools resolve build handoffs premises
+    obtain ⟨launch, maximal, progress⟩ := gap n tools resolve build handoffs premises
     exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded,
-      gaps.2 n tools resolve build handoffs premises stream ast tree program lexed parsed shape
-        decoded refines safe maximal progress⟩
-  | llvm => exact ⟨realized, fun gaps => gaps.2.2⟩
+      lcb_sourceImage refines launch maximal progress⟩
+  | llvm =>
+    refine ⟨realized, fun gap print => ?_⟩
+    intro Env platform n tools resolve build _handoffs premises
+    obtain ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded, safe,
+      behaviors⟩ := gap print
+    exact ⟨stream, ast, tree, program, lexed, lexes, parsed, parses, shape, decoded,
+      llvm_sourceImage safe behaviors premises⟩
 
 end Concrete.Chain
