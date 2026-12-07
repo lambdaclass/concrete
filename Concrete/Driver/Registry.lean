@@ -6,6 +6,7 @@ import Concrete.Backend.ValidateEmit
 import Concrete.Backend.LCBRefusal
 import Concrete.Parse
 import Concrete.Stages
+import Concrete.Driver.Registration
 
 /-!
 # The registered Slice 0 pipeline as run by `concrete build`
@@ -383,18 +384,75 @@ theorem load_ok_of_sparse {slice : Slice} {profile : Profile} {backend : Backend
 
 end KernelEval
 
-/-- The registered checked-route output that `concrete build` writes for `backend`. -/
+/-! ## Registered instances
+
+Each key `(slice, backend, route)` selects at most one executable instance (`select`). The
+CLI runs the instance it selects at a full profile of the key's backend (`runFor`). -/
+
+/-- The Slice 0 instance of `(backend, route)`: the production bundle at every profile of
+`backend`. -/
+def slice0Instance (backend : BackendKind) (route : Route) :
+    ExecutableInstance ⟨slice0, backend, route⟩ :=
+  ⟨fun p => production p.val⟩
+
+/-- The registered keys, in report order. -/
+def registeredKeys : List InstanceKey :=
+  [⟨slice0, .lcb, .checked⟩, ⟨slice0, .lcb, .unchecked⟩,
+   ⟨slice0, .llvm, .checked⟩, ⟨slice0, .llvm, .unchecked⟩]
+
+/-- The executable instance a key registers. A slice without a registered instance is
+refused. -/
+def select (key : InstanceKey) : Except Refusal (ExecutableInstance key) :=
+  match key with
+  | ⟨slice, backend, route⟩ =>
+    if h : slice = slice0 then by subst h; exact .ok (slice0Instance backend route)
+    else .error (.internal s!"no registered instance for slice {slice.val}")
+
+/-- Selection succeeds exactly on the registered keys. -/
+theorem select_ok_iff (key : InstanceKey) :
+    (∃ inst, select key = .ok inst) ↔ key ∈ registeredKeys := by
+  obtain ⟨slice, backend, route⟩ := key
+  by_cases h : slice = slice0
+  · subst h
+    refine ⟨fun _ => ?_, fun _ => ⟨_, rfl⟩⟩
+    cases backend <;> cases route <;> decide
+  · constructor
+    · rintro ⟨_, hsel⟩
+      simp only [select, h, dite_false] at hsel
+      cases hsel
+    · intro hmem
+      simp only [registeredKeys, List.mem_cons, InstanceKey.mk.injEq, List.not_mem_nil] at hmem
+      rcases hmem with ⟨h', _⟩ | ⟨h', _⟩ | ⟨h', _⟩ | ⟨h', _⟩ | hmem <;>
+        first | exact (h h').elim | exact hmem.elim
+
+-- A slice without a registered instance is refused at selection.
+example : (select ⟨⟨⟨1, by decide⟩⟩, .lcb, .checked⟩).toBool = false := by decide
+
+/-- The run of a selected instance at a profile of its backend. -/
+def runFor {key : InstanceKey} (inst : ExecutableInstance key) (p : ProfileFor key.backend)
+    (input : Source) : Except Failure (BackendOutput p.val) :=
+  run (inst.passes p) key.route input
+
+/-- The registered checked-route output that `concrete build` writes for `backend`: the run
+of the Slice 0 checked instance of `backend` at the production profile. -/
 def build (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat) (input : Source) :
     Except Refusal (BackendOutput (productionProfile backend target ssaWork)) :=
-  (run (production (productionProfile backend target ssaWork)) .checked input).mapError
-    (Failure.toRefusal backend)
+  (runFor (slice0Instance backend .checked) ⟨productionProfile backend target ssaWork, rfl⟩
+    input).mapError (Failure.toRefusal backend)
+
+/-- `build` runs the production bundle on the checked route. -/
+theorem build_eq_run (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
+    (input : Source) :
+    build backend target ssaWork input =
+      (run (production (productionProfile backend target ssaWork)) .checked input).mapError
+        (Failure.toRefusal backend) := rfl
 
 /-- A successful LCB build is the output of a successful registered run. -/
 theorem build_lcb_ran {target : Backend.LCB.Target} {ssaWork : Nat} {input : Source}
     {output : LCBInput (productionProfile .lcb target ssaWork)}
     (built : build .lcb target ssaWork input = .ok output) :
     run (production (productionProfile .lcb target ssaWork)) .checked input = .ok output := by
-  unfold build at built
+  rw [build_eq_run] at built
   cases ran : run (production (productionProfile .lcb target ssaWork)) .checked input with
   | error _ => rw [ran] at built; cases built
   | ok value => rw [ran] at built; cases built; rfl
@@ -514,6 +572,17 @@ theorem carriers_output {slice : Slice} {profile : Profile} (passes : Passes sli
   · simp only [carriers, run, afterParse, bind_eq, bind_map']
     iterate 13 refine bind_congr' fun _ => ?_
     cases (registry passes).emit.run _ <;> rfl
+
+/-- The carriers of a selected instance's run at a profile of its backend. -/
+def carriersFor {key : InstanceKey} (inst : ExecutableInstance key) (p : ProfileFor key.backend)
+    (input : Source) : Except Failure (Carriers key.slice p.val) :=
+  carriers (inst.passes p) key.route input
+
+/-- A selected instance's carriers end in its run's output. -/
+theorem carriersFor_output {key : InstanceKey} (inst : ExecutableInstance key)
+    (p : ProfileFor key.backend) (input : Source) :
+    (carriersFor inst p input).map Carriers.output = runFor inst p input :=
+  carriers_output _ _ _
 
 /-- `carriers` after the parser: elaboration, the route's lowering and the shared tail. -/
 def carriersAfterParse {slice : Slice} {profile : Profile} (passes : Passes slice profile)
@@ -700,7 +769,7 @@ def finish (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
 theorem build_eq_phases (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
     (input : Source) :
     build backend target ssaWork input = (sourcePhase input).bind (finish backend target ssaWork) := by
-  unfold build sourcePhase finish frontProduction
+  rw [build_eq_run]; unfold sourcePhase finish frontProduction
   rw [run_checked, front_production (productionProfile backend target ssaWork)
     (productionProfile .lcb .x86_64Linux productionSSAWork)]
   cases failed : front (production (productionProfile .lcb .x86_64Linux productionSSAWork)) input with
