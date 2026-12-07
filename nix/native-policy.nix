@@ -25,7 +25,7 @@ in {
   } ''
     generate-policy "$NIX_ATTRS_JSON_FILE" "''${outputs[out]}"
   '';
-  check = concrete: pkgs.runCommand "concrete-native-tool-policy-check" ({
+  check = concrete: pkgs.runCommand "concrete-native-tool-policy-check" {
     __structuredAttrs = true;
     nativeBuildInputs = [ (policyTool "QualifyPolicy" "qualify-policy") ];
     exportReferencesGraph = { nativeClosure = roots; packageClosure = [ concrete ]; };
@@ -39,9 +39,7 @@ in {
       sysroot = if linux then "${musl}" else sdk.sdkroot;
       revision = llvm.llvm.version;
     };
-  } // pkgs.lib.optionalAttrs (!linux) {
-    __impureHostDeps = [ "/usr/bin/codesign" ];
-  }) ''
+  } ''
     mkdir -p installation/bin installation/share/concrete
     cp -p ${concrete}/bin/concrete installation/bin/
     qualify-policy "$NIX_ATTRS_JSON_FILE" "''${outputs[out]}"

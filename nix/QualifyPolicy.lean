@@ -135,6 +135,85 @@ private def installedControls (p : Policy) (cli copy : FilePath) (raw : String) 
     rejected (← child copiedCli args work poison) s!"native tool identity mismatch: {file.path}"
     IO.FS.removeFile replacement
 
+private def word (bytes : ByteArray) (offset : Nat) (bigEndian := false) : Nat :=
+  (List.range 4).foldl (fun n i =>
+    n * 256 + bytes[offset + (if bigEndian then i else 3 - i)]!.toNat) 0
+
+/-- The pinned ld64.lld emits one SHA-256 CodeDirectory in its ad-hoc superblob. -/
+private def codeSignature (image : ByteArray) (start size : Nat) : IO Unit := do
+  ensure (size ≥ 108 && start + size == image.size) "invalid Mach-O signature extent"
+  let signature := image.extract start (start + size)
+  let header (offset : Nat) := word signature offset true
+  ensure (header 0 == 0xfade0cc0 && header 4 == size && header 8 == 1 &&
+    header 12 == 0 && header 16 == 20) "invalid embedded signature superblob"
+  let directory := signature.extract 20 size
+  let fieldAt (offset : Nat) := word directory offset true
+  ensure (fieldAt 0 == 0xfade0c02 && fieldAt 4 == directory.size &&
+    fieldAt 8 == 0x20400 && fieldAt 12 &&& 2 == 2) "invalid ad-hoc CodeDirectory"
+  ensure (fieldAt 24 == 0 && fieldAt 32 == start && fieldAt 44 == 0 &&
+    fieldAt 48 == 0 && fieldAt 52 == 0 && fieldAt 56 == 0 && fieldAt 60 == 0 &&
+    directory[36]! == 32 && directory[37]! == 2 && directory[39]! == 12)
+    "unsupported CodeDirectory layout"
+  let pageBytes := 4096
+  let pages := (start + pageBytes - 1) / pageBytes
+  let hashes := fieldAt 16
+  ensure (fieldAt 20 == 88 && hashes > 88 && fieldAt 28 == pages &&
+    hashes + pages * 32 ≤ directory.size && (directory.extract 88 hashes).data.contains 0)
+    "invalid CodeDirectory hash table"
+  for i in [:pages] do
+    let offset := i * pageBytes
+    let some digest := Artifact.Sha256.hash (image.extract offset (min start (offset + pageBytes)))
+      | throw (IO.userError "Mach-O signature page exceeds SHA-256 limit")
+    ensure (digest == directory.extract (hashes + i * 32) (hashes + (i + 1) * 32))
+      s!"Mach-O signature page hash mismatch: {i}"
+
+private def inspectMachO (image : ByteArray) : IO Unit := do
+  let header (offset : Nat) := word image offset
+  ensure (image.size ≥ 32 && header 0 == 0xfeedfacf && header 4 == 0x0100000c &&
+    header 12 == 2) "expected a thin arm64 Mach-O executable"
+  let endOfCommands := 32 + header 20
+  ensure (endOfCommands ≤ image.size) "truncated Mach-O load commands"
+  let mut offset := 32
+  let mut loader := false
+  let mut dylib := false
+  let mut version := false
+  let mut signature := none
+  for _ in [:header 16] do
+    ensure (offset + 8 ≤ endOfCommands) "truncated Mach-O load command"
+    let command := header offset
+    let size := header (offset + 4)
+    ensure (size ≥ 8 && size % 8 == 0 && offset + size ≤ endOfCommands)
+      "invalid Mach-O load command extent"
+    match command with
+    | 0x0e | 0x0c =>
+      let isLoader := command == 0x0e
+      ensure (size ≥ (if isLoader then 12 else 24) && !(if isLoader then loader else dylib))
+        "invalid or repeated Mach-O loader or library command"
+      let nameStart := header (offset + 8)
+      let expected := if isLoader then "/usr/lib/dyld" else "/usr/lib/libSystem.B.dylib"
+      let name := expected.toUTF8.push 0
+      ensure (nameStart ≥ (if isLoader then 12 else 24) && nameStart + name.size ≤ size &&
+        image.extract (offset + nameStart) (offset + nameStart + name.size) == name)
+        "unexpected Mach-O loader or library"
+      if isLoader then loader := true else dylib := true
+    | 0x32 =>
+      ensure (size ≥ 24 && !version && header (offset + 8) == 1 &&
+        header (offset + 12) == 0x000f0000 && header (offset + 16) == 0x000f0000)
+        "unexpected Mach-O build version"
+      version := true
+    | 0x1d =>
+      ensure (size == 16 && signature.isNone) "invalid or repeated LC_CODE_SIGNATURE"
+      signature := some (header (offset + 8), header (offset + 12))
+    -- Segments, symbol tables, dyld metadata, entry point, function starts and data-in-code.
+    | 0x19 | 0x02 | 0x0b | 0x80000022 | 0x80000033 | 0x80000034 |
+      0x80000028 | 0x26 | 0x29 => pure ()
+    | _ => throw (IO.userError s!"unexpected Mach-O load command: {command}")
+    offset := offset + size
+  ensure (offset == endOfCommands && loader && dylib && version) "missing required Mach-O commands"
+  let some (start, size) := signature | throw (IO.userError "missing LC_CODE_SIGNATURE")
+  ensure (start ≥ endOfCommands) "signature overlaps Mach-O load commands"
+  codeSignature image start size
+
 private def inspect (p : Policy) (cwd image : FilePath) : IO Unit := do
   let headers ← success (← (p.inspect cwd image).run)
   match p.platform with
@@ -142,19 +221,7 @@ private def inspect (p : Policy) (cwd image : FilePath) : IO Unit := do
     for bad in ["INTERP", "DYNAMIC", ".interp", ".dynamic", ".note.gnu.build-id"] do
       ensure (!has headers bad) s!"static ELF contains {bad}"
   | .armDarwin _ =>
-    let lines := headers.splitOn "\n" |>.map (·.trimAscii.toString)
-    let count (line : String) := (lines.filter (· == line)).length
-    ensure (count "cmd LC_CODE_SIGNATURE" == 1 && count "cmd LC_LOAD_DYLINKER" == 1 &&
-      count "cmd LC_LOAD_DYLIB" == 1 && has headers "name /usr/lib/dyld (offset " &&
-      has headers "name /usr/lib/libSystem.B.dylib (offset ") "unexpected Mach-O loader or signature commands"
-    for bad in ["LC_RPATH", "LC_UUID", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB",
-        "LC_LOAD_UPWARD_DYLIB", "LC_LAZY_LOAD_DYLIB", "LC_DYLD_ENVIRONMENT"] do
-      ensure (!has headers bad) s!"Mach-O contains {bad}"
-    let codesign := FilePath.mk "/usr/bin/codesign"
-    discard (success (← child codesign #["--verify", "--strict", image.toString] cwd))
-    let signature ← child codesign #["--display", "--verbose=4", image.toString] cwd
-    discard (success signature)
-    ensure (has signature.stderr "Signature=adhoc") "Mach-O signature is not ad hoc"
+    inspectMachO (← IO.FS.readBinFile image)
 
 private def machoDependencies (data : ByteArray) : IO (Array String) := do
   let mut inputs := #[]
