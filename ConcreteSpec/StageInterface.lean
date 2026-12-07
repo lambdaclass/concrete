@@ -2847,6 +2847,10 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declsReserved.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declsReserved.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.expr1.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.bindTemp.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.expr.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.State1.fresh.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.binder.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.execution.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.failure.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.render.eq_1

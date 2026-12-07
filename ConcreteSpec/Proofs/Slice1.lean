@@ -616,9 +616,10 @@ theorem destructure_safe {Δ : Decls} {d : StructDecl} {vs : List (Name × Scala
         (by intro sn vs' h; cases h) hc)
       (fun p h => hp p (List.Mem.tail _ h))
 
-/-- Statement safety: a checked statement executes or traps; it never gets stuck. -/
-theorem execStmt_safe {Δ : Decls} {Γ Γ' : Ctx} {env : Env} {s : Stmt}
-    (hc : Corr Δ Γ env) (hs : StmtOk Δ Γ s Γ') :
+/-- Statement safety: a checked statement executes or traps; it never gets stuck. Arithmetic
+evidence plays no part, so this holds on both routes. -/
+theorem execStmt_safe {evidence : Ctx → Expr → Bool} {Δ : Decls} {Γ Γ' : Ctx} {env : Env} {s : Stmt}
+    (hc : Corr Δ Γ env) (hs : StmtOkWith evidence Δ Γ s Γ') :
     (∃ k, execStmt Δ env s = .trap k) ∨ ∃ env', execStmt Δ env s = .ok env' ∧ Corr Δ Γ' env' := by
   cases hs with
   | let_ ht _ hu _ =>
@@ -672,8 +673,10 @@ theorem retOutcome_done {Δ : Decls} {position : Nat} {env : Env} {r : Atom}
     intro h; injection h with h; exact .inr ⟨k, h.symm, hk⟩
   · intro h; contradiction
 
-/-- Body safety: from a described environment, a checked body never gets stuck, for any fuel. -/
-theorem runBody_safe {Δ : Decls} {Γ : Ctx} {ss : List Stmt} {r : Terminator} (hb : BodyOk Δ Γ ss r) :
+/-- Body safety: from a described environment, a checked body never gets stuck, for any fuel.
+Arithmetic evidence plays no part, so this holds on both routes. -/
+theorem runBody_safe {evidence : Ctx → Expr → Bool} {Δ : Decls} {Γ : Ctx} {ss : List Stmt}
+    {r : Terminator} (hb : BodyOkWith evidence Δ Γ ss r) :
     ∀ {env : Env}, Corr Δ Γ env → ∀ n position w, runBody Δ n position env ss r ≠ .stuck w := by
   induction hb with
   | ret ht hu _ =>

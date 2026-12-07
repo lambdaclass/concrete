@@ -89,3 +89,5 @@ end ConcreteSpec.Surface1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.Elaborated.resolveSite.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.ProcessResult.ofObservation.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.Elaborated.ofPrepared.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.elaborateChecked.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.elaborate.eq_1

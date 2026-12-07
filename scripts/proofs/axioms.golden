@@ -5623,8 +5623,30 @@ ConcreteSpec.Slice1Source.Value.byte.sizeOf_spec
 ConcreteSpec.Slice1Source.Value.emptyStruct.inj	
 ConcreteSpec.Slice1Source.Value.emptyStruct.injEq	propext
 ConcreteSpec.Slice1Source.Value.emptyStruct.sizeOf_spec	
+ConcreteSpec.Slice1Source.Value.ty.eq_1	
+ConcreteSpec.Slice1Source.Value.ty.eq_2	
+ConcreteSpec.Slice1Source.add._sparseCasesOn_1.else_eq	propext
+ConcreteSpec.Slice1Source.add._sparseCasesOn_2.else_eq	propext
+ConcreteSpec.Slice1Source.add._sparseCasesOn_3.else_eq	propext
+ConcreteSpec.Slice1Source.add._sparseCasesOn_4.else_eq	propext
+ConcreteSpec.Slice1Source.add.eq_1	propext
 ConcreteSpec.Slice1Source.evalBody._proof_1	Quot.sound propext
 ConcreteSpec.Slice1Source.evalBody._proof_9	Quot.sound propext
+ConcreteSpec.Slice1Source.evalBody._sparseCasesOn_5.else_eq	propext
+ConcreteSpec.Slice1Source.evalBody._sparseCasesOn_6.else_eq	propext
+ConcreteSpec.Slice1Source.evalBody.eq_1	Quot.sound propext
+ConcreteSpec.Slice1Source.evalBody.eq_2	Quot.sound propext
+ConcreteSpec.Slice1Source.evalBody.eq_3	Quot.sound propext
+ConcreteSpec.Slice1Source.evalBody.eq_4	Quot.sound propext
+ConcreteSpec.Slice1Source.evalBody.eq_def	Quot.sound propext
+ConcreteSpec.Slice1Source.evalExpr._sparseCasesOn_1.else_eq	propext
+ConcreteSpec.Slice1Source.evalExpr.eq_1	propext
+ConcreteSpec.Slice1Source.evalExpr.eq_2	propext
+ConcreteSpec.Slice1Source.evalExpr.eq_3	propext
+ConcreteSpec.Slice1Source.evalExpr.eq_4	propext
+ConcreteSpec.Slice1Source.evalExpr.eq_5	propext
+ConcreteSpec.Slice1Source.evalExpr.eq_def	propext
+ConcreteSpec.Slice1Source.execBind.eq_1	propext
 ConcreteSpec.Slice1Source.instDecidableEqFault.decEq._proof_1	
 ConcreteSpec.Slice1Source.instDecidableEqFault.decEq._proof_2	
 ConcreteSpec.Slice1Source.instDecidableEqFault.decEq._proof_3	
@@ -5644,6 +5666,7 @@ ConcreteSpec.Slice1Source.instDecidableEqValue.decEq._proof_3
 ConcreteSpec.Slice1Source.instDecidableEqValue.decEq._proof_4	
 ConcreteSpec.Slice1Source.instDecidableEqValue.decEq._proof_5	
 ConcreteSpec.Slice1Source.instDecidableEqValue.decEq._proof_6	
+ConcreteSpec.Slice1Source.read.eq_1	
 ConcreteSpec.Slot.moved.sizeOf_spec	
 ConcreteSpec.Slot.val.inj	
 ConcreteSpec.Slot.val.injEq	propext
@@ -6565,9 +6588,14 @@ ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.asAtom._sparseCasesOn_1.else
 ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.asAtom._sparseCasesOn_2.else_eq	propext
 ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.asAtom.eq_1	propext
 ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.asAtom.eq_2	propext
+ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.bindTemp.eq_1	
 ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.construct.inj	
 ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.construct.injEq	propext
 ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.construct.sizeOf_spec	
+ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.expr.eq_1	
+ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.expr.eq_2	
+ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.expr.eq_3	
+ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.expr.eq_4	
 ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.move.inj	
 ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.move.injEq	propext
 ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.move.sizeOf_spec	
@@ -6584,12 +6612,14 @@ ConcreteSpec.StageInterface.SurfacePreparation.State.mk.inj
 ConcreteSpec.StageInterface.SurfacePreparation.State.mk.injEq	propext
 ConcreteSpec.StageInterface.SurfacePreparation.State.mk.sizeOf_spec	
 ConcreteSpec.StageInterface.SurfacePreparation.State1.emit.eq_1	
+ConcreteSpec.StageInterface.SurfacePreparation.State1.fresh.eq_1	
 ConcreteSpec.StageInterface.SurfacePreparation.State1.mk.inj	
 ConcreteSpec.StageInterface.SurfacePreparation.State1.mk.injEq	propext
 ConcreteSpec.StageInterface.SurfacePreparation.State1.mk.sizeOf_spec	
 ConcreteSpec.StageInterface.SurfacePreparation.annotation._sparseCasesOn_1.else_eq	propext
 ConcreteSpec.StageInterface.SurfacePreparation.annotation._sparseCasesOn_2.else_eq	propext
 ConcreteSpec.StageInterface.SurfacePreparation.binder._proof_1	propext
+ConcreteSpec.StageInterface.SurfacePreparation.binder.eq_1	propext
 ConcreteSpec.StageInterface.SurfacePreparation.body1.eq_1	propext
 ConcreteSpec.StageInterface.SurfacePreparation.body1.eq_2	propext
 ConcreteSpec.StageInterface.SurfacePreparation.body1.eq_3	propext
@@ -7753,6 +7783,8 @@ ConcreteSpec.Surface1.bodySites.eq_2	propext
 ConcreteSpec.Surface1.bodySites.eq_3	propext
 ConcreteSpec.Surface1.bodySites.eq_4	propext
 ConcreteSpec.Surface1.bodySites.eq_def	propext
+ConcreteSpec.Surface1.elaborate.eq_1	propext
+ConcreteSpec.Surface1.elaborateChecked.eq_1	propext
 ConcreteSpec.Surface1.empty_struct_representation	Classical.choice Quot.sound propext
 ConcreteSpec.Surface1.exprSites.eq_1	propext
 ConcreteSpec.Surface1.exprSites.eq_2	propext
@@ -10917,6 +10949,24 @@ _private.ConcreteSpec.Spec.Slice1Semantics.0.ConcreteSpec.runBody.match_1.eq_3
 _private.ConcreteSpec.Spec.Slice1Semantics.0.ConcreteSpec.runBody.match_3.eq_1	
 _private.ConcreteSpec.Spec.Slice1Semantics.0.ConcreteSpec.runBody.match_3.eq_2	
 _private.ConcreteSpec.Spec.Slice1Semantics.0.ConcreteSpec.runBody.match_3.eq_3	
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.evalBody.match_1.eq_1	
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.evalBody.match_1.eq_2	
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.evalBody.match_3.eq_1	propext
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.evalBody.match_3.eq_2	propext
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.evalBody.match_3.eq_3	propext
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.evalBody.match_5.eq_1	propext
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.evalBody.match_5.eq_2	propext
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.evalBody.match_5.eq_3	propext
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.evalBody.match_5.eq_4	propext
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.evalExpr.match_1.eq_1	propext
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.evalExpr.match_1.eq_2	propext
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.evalExpr.match_4.eq_1	
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.evalExpr.match_4.eq_2	
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.evalExpr.match_4.eq_3	
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.evalExpr.match_4.eq_4	
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.evalExpr.match_4.eq_5	
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.instReprValue.repr.match_1.eq_1	
+_private.ConcreteSpec.Spec.Slice1SourceSemantics.0.ConcreteSpec.Slice1Source.instReprValue.repr.match_1.eq_2	
 _private.ConcreteSpec.Spec.Slice1Syntax.0.ConcreteSpec.instReprIntTy.repr.match_1.eq_1	
 _private.ConcreteSpec.Spec.Slice1Syntax.0.ConcreteSpec.instReprIntTy.repr.match_1.eq_2	
 _private.ConcreteSpec.Spec.Slice1Syntax.0.ConcreteSpec.instReprIntTy.repr.match_1.eq_3	

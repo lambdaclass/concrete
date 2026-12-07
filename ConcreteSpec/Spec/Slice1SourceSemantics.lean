@@ -45,7 +45,9 @@ def Fault.result : Fault → Result
   | .trap kind operator => .done (.trapped kind.kind operator)
   | .stuck reason => .stuck reason
 
-private def read (env : Env) (name : String) (move : Bool) : Except Fault (Value × Env) :=
+/-- Read a local by its written name: a byte is copied, an empty struct is moved out, and a moved
+slot, an unbound name or the wrong mode is stuck. -/
+def read (env : Env) (name : String) (move : Bool) : Except Fault (Value × Env) :=
   match AList.lookup env name with
   | none => .error (.stuck .unbound)
   | some none => .error (.stuck .movedRead)
@@ -55,7 +57,8 @@ private def read (env : Env) (name : String) (move : Bool) : Except Fault (Value
     if move then .ok (.emptyStruct tag, AList.update env name (fun _ => none))
     else .error (.stuck .wrongMode)
 
-private def add (site : Span) (lhs rhs : Int) : Except Fault Value :=
+/-- Checked `u8` addition: a byte, or a trap at the written operator. -/
+def add (site : Span) (lhs rhs : Int) : Except Fault Value :=
   match checkedAdd .u8 lhs rhs with
   | .ok (.scalar (.int .u8 n)) => .ok (.byte n)
   | .trap kind => .error (.trap kind site)
@@ -110,3 +113,21 @@ def evalBody (decls : List String) (env : Env) : List Statement → Result
 def run (src : SourceProgram) : Result := evalBody src.declNames [] src.body
 
 end ConcreteSpec.Slice1Source
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.Value.ty.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.read.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.add.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.add._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.add._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.add._sparseCasesOn_3.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.add._sparseCasesOn_4.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.evalExpr.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.evalExpr.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.evalExpr._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.execBind.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.evalBody.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.evalBody.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.evalBody._sparseCasesOn_5.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Slice1Source.evalBody._sparseCasesOn_6.else_eq
