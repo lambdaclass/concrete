@@ -6,10 +6,11 @@ import ConcreteSpec.Spec.Slice1SourceSemantics
 import ConcreteSpec.Spec.Slice1Syntax
 import ConcreteSpec.Spec.Surface0
 import ConcreteSpec.Surface1
+import ConcreteSpec.Surface1Elaboration
 
 namespace ConcreteSpecEvidence.Slice1Source
 open ConcreteSpec
-open ConcreteSpec.Surface1 (Elaborated SourceProgram elaborate)
+open ConcreteSpec.Surface1 (Elaborated SourceProgram SourcePermitted elaborate)
 open ConcreteSpec.Core (AList SiteId)
 open ConcreteSpec.Slice1Source (Result)
 
@@ -77,12 +78,12 @@ theorem source_examples_agree :
       liveLinearAtReturnInput, useAfterMoveInput, wildcardLinearInput].all agreement = true := by
   decide
 
-/-- These syntax trees were already refused by elaboration. There is no Core
-program to run. The execution judgment remains independent of that refusal. -/
+/-- These syntax trees are refused before execution, by preparation or by the Core checker. There
+is no admitted Core program to run. The execution judgment remains independent of that refusal. -/
 theorem source_examples_without_core :
     ([codeAfterAbortInput, otherCallInput, reservedAbortInput, localCannotShadowStructInput,
       nominalMismatchInput, bareLinearReadInput, moveCopyInput, nonSliceTypeInput].map
-        (fun src => ((elaborate src).isNone, Slice1Source.run src))) =
+        (fun src => (!decide (SourcePermitted src), Slice1Source.run src))) =
       [(true, .failed (.stuck .typeError)), (true, .failed (.stuck .typeError)),
        (true, .exit 1), (true, .exit 1), (true, .failed (.stuck .typeError)),
        (true, .failed (.stuck .wrongMode)), (true, .failed (.stuck .wrongMode)),

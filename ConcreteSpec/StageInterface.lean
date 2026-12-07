@@ -1046,6 +1046,28 @@ def StraightBinding.rhs : StraightBinding → StraightExpr
   | .slice0 s => .scalar s.e
   | .bind _ _ rhs | .destructure _ rhs => rhs
 
+/-- A binding whose operation is a checked addition, the only binding that can trap. -/
+def StraightBinding.traps (b : StraightBinding) : Bool :=
+  match b.rhs with
+  | .scalar (.add ..) => true
+  | _ => false
+
+/-- The trap sites of bindings numbered from `position`: each addition at its position and its
+operation location, in order. -/
+def StraightProgram.bindingSites : Nat → List LocatedStraightBinding → List (Nat × Surface0.Span)
+  | _, [] => []
+  | position, b :: rest =>
+    (if b.statement.traps then [(position, b.operationSpan)] else []) ++
+      bindingSites (position + 1) rest
+
+/-- The trap sites of a prepared program: every addition at its position, then an abort at the
+ending's position and location. -/
+def StraightProgram.trapSites (p : StraightProgram) : List (Nat × Surface0.Span) :=
+  bindingSites 0 p.bindings ++
+    match p.ending with
+    | .abort => [(p.bindings.length, p.endSpan)]
+    | .ret _ => []
+
 def StraightExpr.integrated : StraightExpr → EarlyExpr
   | .scalar e => earlyExpression e
   | .move x => .read (.move x)

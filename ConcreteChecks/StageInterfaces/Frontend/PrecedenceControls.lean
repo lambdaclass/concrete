@@ -3,6 +3,7 @@ import ConcreteSpec.StageGrammar
 import ConcreteSpec.Spec.SliceGrammar
 import ConcreteSpec.Spec.Slice0Rules
 import ConcreteSpec.Surface1
+import ConcreteSpec.Surface1Elaboration
 import ConcreteSpec.Proofs.SliceGrammar
 import ConcreteSpec.Proofs.StageParser
 import Concrete.Lex
@@ -190,13 +191,13 @@ private theorem malformedPrecedence_of_sparse {bytes : ByteArray} {refusal : Par
 /-- Run Slice 1 front end through `Lex.lexStream`, `sliceParser sliceOne`, `decodeSurface1`,
 and `ConcreteSpec.Surface1.elaborateChecked`. -/
 private def runSlice1Elaboration (bytes : ByteArray) :
-    Option (Except ConcreteSpec.Surface1.ElaborationRefusal ConcreteSpec.Surface1.Elaborated) :=
+    Option (Except RefusalCause ConcreteSpec.Surface1.Elaborated) :=
   match runFront sliceOne bytes with
   | .parsed _ _ (.inl tree) => (decodeSurface1 tree).map ConcreteSpec.Surface1.elaborateChecked
   | _ => none
 
 private def runSlice1ElaborationSparse (bytes : ByteArray) :
-    Option (Except ConcreteSpec.Surface1.ElaborationRefusal ConcreteSpec.Surface1.Elaborated) :=
+    Option (Except RefusalCause ConcreteSpec.Surface1.Elaborated) :=
   match runFrontSparse sliceOne bytes with
   | .parsed _ _ (.inl tree) => (decodeSurface1 tree).map ConcreteSpec.Surface1.elaborateChecked
   | _ => none
@@ -207,13 +208,13 @@ private theorem runSlice1Elaboration_eq_sparse (bytes : ByteArray) :
   rw [runFront_eq_sparse]
 
 private def slice1ElabError? :
-    Option (Except ConcreteSpec.Surface1.ElaborationRefusal ConcreteSpec.Surface1.Elaborated) →
-      Option ConcreteSpec.Surface1.ElaborationRefusal
+    Option (Except RefusalCause ConcreteSpec.Surface1.Elaborated) →
+      Option RefusalCause
   | some (.error e) => some e
   | _ => none
 
 private theorem slice1Elab_eq_error_of_sparse {bytes : ByteArray}
-    {err : ConcreteSpec.Surface1.ElaborationRefusal}
+    {err : RefusalCause}
     (h : slice1ElabError? (runSlice1ElaborationSparse bytes) = some err) :
     runSlice1Elaboration bytes = some (.error err) := by
   rw [runSlice1Elaboration_eq_sparse]
@@ -349,11 +350,11 @@ theorem fixture4_slice0_destructure_unsupported :
 -- elaboration refuses undeclared struct `Option` at [22,28) citing `StructDeclared@1`.
 theorem fixture4_slice1_unknown_destructured_struct :
     let bytes := r"fn main() -> u8 { let Option {} = 1; return 0; }".toUTF8
-    let err : ConcreteSpec.Surface1.ElaborationRefusal :=
-      .unknownDestructuredStruct "Option" ⟨22, 28, 1, 23, ⟨0⟩⟩
+    let err : RefusalCause :=
+      .core .returning ⟨⟨0⟩, 22, 28, 1, 23⟩ [] (.atPosition 0 (.unknownStruct ⟨"Option"⟩))
     runSlice1Elaboration bytes = some (.error err) ∧
-    err.ruleId = some ConcreteSpec.Surface1.structDeclaredRule ∧
-    err.span? = some ⟨22, 28, 1, 23, ⟨0⟩⟩ :=
+    err.rule = ConcreteSpec.Surface1.structDeclaredRule ∧
+    err.primary.surface = ⟨22, 28, 1, 23, ⟨0⟩⟩ :=
   ⟨slice1Elab_eq_error_of_sparse (by decide +kernel), rfl, rfl⟩
 
 -- Neighbor 4a: colon-annotated `let Option: u8 = 1; return Option;` parses at Slice 0 and

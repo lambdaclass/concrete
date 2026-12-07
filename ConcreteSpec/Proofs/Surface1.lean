@@ -10,6 +10,8 @@ import ConcreteSpec.Spec.Slice1Semantics
 import ConcreteSpec.Spec.Slice1Syntax
 import ConcreteSpec.Spec.Surface0
 import ConcreteSpec.Surface1
+import ConcreteSpec.Surface1Elaboration
+import ConcreteSpec.Proofs.Surface1Preparation
 import ConcreteSpec.Proofs.Surface0
 import ConcreteSpec.Proofs.Checker
 import ConcreteSpec.Proofs.Observe
@@ -47,7 +49,8 @@ theorem admitted_behaviour {bytes : ByteArray} {out : Elaborated} (h : Admitted 
   rcases hresult with ⟨code, rfl⟩ | ⟨site, hs, rfl⟩
   · exact .inl ⟨code, runBody_exit_u8 h.2.2 .nil fuel code runAtFuel, runAtFuel⟩
   · obtain ⟨tokens, ast, hlex, hderive, helab⟩ := h.1
-    obtain ⟨span, statement, hwritten, hspan⟩ := elaborate_abort helab hs
+    obtain ⟨span, statement, hwritten, hspan⟩ :=
+      Proofs.Surface1Preparation.elaborate_abort helab hs
     exact .inr ⟨site, span, hs, ⟨tokens, ast, hlex, hderive, helab, statement, hwritten⟩, hspan,
       runAtFuel⟩
 
@@ -437,12 +440,13 @@ fn main() -> u8 {
 }"#.toUTF8.data :=
   rfl
 
+/-- The abort's site is its written slot: Core position 2, after the two bindings. -/
 theorem consumed_abort_observed :
     Admitted (bytes (pieces .consumedAbort)) (result .consumedAbort) ∧
-      run (result .consumedAbort).core 3 = .aborted abortSite ∧
+      run (result .consumedAbort).core 3 = .aborted ⟨2⟩ ∧
       processResult mainPath (result .consumedAbort)
         (run (result .consumedAbort).core 3) =
-      some ⟨134, ByteArray.empty, "concrete: trap: abort at src/main.con:5:3 (site 0)\n".toUTF8⟩ :=
+      some ⟨134, ByteArray.empty, "concrete: trap: abort at src/main.con:5:3 (site 2)\n".toUTF8⟩ :=
   ⟨admittedFixture .consumedAbort (by decide), by decide, rfl⟩
 
 theorem unused_abort_source_refused :

@@ -30,6 +30,7 @@ import ConcreteSpec.StageGrammar
 import ConcreteSpec.StageGrammarCore
 import ConcreteSpec.StageInterface
 import ConcreteSpec.Surface1
+import ConcreteSpec.Surface1Elaboration
 import Concrete.Driver.Registry
 import Concrete.Driver.Project
 import Concrete.Driver.Reference
@@ -683,10 +684,10 @@ private def cases : List (String × Expected) :=
    ("addition", .exit 42), ("nested-addition", .exit 10), ("copy-reuse", .exit 42),
    ("wildcard-copy", .exit 0), ("fresh-destructure", .exit 1), ("consume", .exit 2),
    ("move-chain", .exit 42), ("two-structs", .exit 3), ("abort", .abort 2 3 0),
-   ("consume-abort", .abort 5 3 0), ("add-abort", .abort 3 3 1),
+   ("consume-abort", .abort 5 3 2), ("add-abort", .abort 3 3 1),
    ("overflow", .overflow 0 2 14), ("bound-overflow", .overflow 0 2 19),
    ("right-overflow", .overflow 1 2 25), ("first-overflow", .overflow 0 2 15 true),
-   ("use-after-move", .moved 2 0 5 7),
+   ("use-after-move", .moved 2 0 5 19),
    ("unknown-destructure", .unknownStruct "S" 2 7),
    ("unknown-destructure-after-bind", .unknownStruct "T" 3 7)]
 
@@ -775,12 +776,13 @@ private def checkFile (name : String) (expected : Expected) : IO Unit := do
   let some parsed := parse input | throw (IO.userError "registered front end refused source")
   let lowering := Surface1.elaborateChecked parsed.ast
   if let .unknownStruct tag line column := expected then
-    let .error refusal@(.unknownDestructuredStruct actual span) := lowering
+    let .error refusal@(.core _ primary _ (.atPosition _ (.unknownStruct actual))) := lowering
       | throw (IO.userError "expected unknown destructured struct")
-    expect "unknown-struct refusal kind and subject" (actual == tag)
+    expect "unknown-struct refusal kind and subject" (actual.text == tag)
     expect "unknown-struct refusal rule and revision"
-      (decide (refusal.ruleId = some ⟨``Surface1.StructDeclared, 1⟩))
-    expect "unknown-struct refusal primary location" (atLocation input span line column tag.length)
+      (decide (refusal.rule = ⟨``Surface1.StructDeclared, 1⟩))
+    expect "unknown-struct refusal primary location"
+      (atLocation input primary.surface line column tag.length)
     return
   match hl : Surface1.elaborateChecked parsed.ast with
   | .error _ => throw (IO.userError "reference elaboration refused source")

@@ -1397,12 +1397,35 @@ post-terminal statement, unknown destructure after a binding with a swapped-span
 aborting context, binder/annotation/RHS order, unknown call, reserved struct name,
 `256 + (257 + 1)` at the written slots, `consume` admitted, use-after-move left to Core).
 
-Step 5 obligations still open (not yet stated as theorems): `Surface1.elaborate` as the erasure
-of `prepareSurface1`; exact successful preparation (prepared trap sites equal
-`SourceProgram.writtenSites`); `run = .error r ↔ firstApplicableRefusal … r` with tie priorities;
-ordered operand slots on `LocatedStraightBinding`, a result span on `StraightEnd.ret` and typed
-refusal selectors; checked/unchecked agreement through the shared prefix; structural work bounds
-for `prepareSurface1` and `checkProgramWith`.
+Step 5, second part (round 9):
+
+- Exact successful preparation. `StraightProgram.trapSites` (`StageInterface.lean`, next to
+  `StraightBinding.traps`) lists every checked addition at its Core position and operation
+  location, then an abort at its position and callee token.
+  `Proofs.Surface1Preparation.prepareSurface1_trapSites`
+  (`ConcreteSpec/Proofs/Surface1Preparation.lean`) proves `prepareSurface1 src purpose = .ok p →
+  p.trapSites = src.writtenSites`: the traversal allocates sites exactly at the `operandSlots`
+  slots. The control `atomic_left_prepared` now reads `trapSites`.
+- `Surface1.elaborate` is the erasure of `prepareSurface1`. The second lowering in
+  `Surface1.lean` (`lowerExpr`, `lowerBodyChecked`, `ElaborationRefusal`) is deleted;
+  `ConcreteSpec/Surface1Elaboration.lean` defines `elaborateChecked src :=
+  (prepareSurface1 src).map Elaborated.ofPrepared` (refusals are the registered `RefusalCause`)
+  and `elaborate := (elaborateChecked src).toOption`, keeping `SourcePermitted`, `Admitted`,
+  `WrittenAbort` and `processResult` unchanged in statement. A site is now the Core position of
+  its statement (the written slot), so the `consume-abort` abort is site 2, and Core refusal
+  origins are operation locations (`use-after-move` at the moved name). `elaborate_abort` is
+  re-proved from preparation (`Proofs/Surface1Preparation.lean`).
+- Checked/unchecked agreement. `checkProgramWith_policy_split` (`ConcreteSpec/Proofs/Checker.lean`):
+  static success is runtime success with no discharges; a static refusal other than
+  `additionOverflowUnproven` is the runtime refusal verbatim; after a static evidence refusal at
+  position `k`, any runtime refusal is at a position `≥ k`. `checkProgramWith_runtime_error` is the
+  converse reading.
+
+Step 5 obligations still open (not yet stated as theorems): `run = .error r ↔
+firstApplicableRefusal … r` with tie priorities; ordered operand slots on
+`LocatedStraightBinding`, a result span on `StraightEnd.ret` and typed refusal selectors (with
+`Ready → DiagnosticLocationsWF` over them); structural work bounds for `prepareSurface1` and
+`checkProgramWith`.
 
 #### Equation ownership and manifest
 

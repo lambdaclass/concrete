@@ -1,4 +1,5 @@
 import ConcreteSpec.Admission.Early
+import ConcreteSpec.Surface1Elaboration
 import ConcreteSpec.Proofs.Memory
 
 namespace ConcreteSpec.Admission.Controls
@@ -254,9 +255,10 @@ theorem slice1_destructure_unknown_struct_located :
       ⟨[⟨"Token", other, other⟩], "main", other,
         [.bind "Token" (.destructure other) (.construct "Token" other other) optionSpan other other,
           ret0], other⟩
-    Surface1.elaborateChecked prog = .error (.unknownDestructuredStruct "Option" optionSpan) ∧
-    (Surface1.ElaborationRefusal.unknownDestructuredStruct "Option" optionSpan).ruleId =
-      some ⟨``Surface1.StructDeclared, 1⟩ ∧
+    let refusal : RefusalCause :=
+      .core .returning (surfaceFileSpan optionSpan) [] (.atPosition 0 (.unknownStruct ⟨"Option"⟩))
+    Surface1.elaborateChecked prog = .error refusal ∧
+    refusal.rule = ⟨``Surface1.StructDeclared, 1⟩ ∧
     (validateRule ⟨``Surface1.StructDeclared, 1⟩).isSome = true ∧
     (Surface1.elaborateChecked declProg).isOk = true := by
   exact ⟨rfl, rfl, by decide, rfl⟩

@@ -32,6 +32,8 @@ import ConcreteSpec.Proofs.OwnErasure
 import ConcreteSpec.StageInterface
 import ConcreteSpec.StageGrammar
 import ConcreteSpec.Proofs.StageParser
+import ConcreteSpec.Surface1Elaboration
+import ConcreteSpec.Proofs.Surface1Preparation
 import ConcreteSpec.Admission
 import ConcreteSpec.Admission.Controls
 import ConcreteSpec.IntegratedCore

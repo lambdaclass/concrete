@@ -33,13 +33,6 @@ private def summary (p : StraightProgram) : Summary :=
   (parts (AdmissionView.one p).program,
     p.bindings.map (fun b => (b.operationSpan, b.declarationSpan)), p.endSpan)
 
-/-- Trap sites of the prepared program: each addition binding at its position, and the abort. -/
-def preparedSites (p : StraightProgram) : List (Nat × Surface0.Span) :=
-  (p.bindings.zipIdx.filterMap fun (b, i) => match b.statement with
-    | .bind _ _ (.scalar (.add ..)) | .slice0 ⟨_, .add ..⟩ => some (i, b.operationSpan)
-    | _ => none) ++
-  (match p.ending with | .abort => [(p.bindings.length, p.endSpan)] | .ret _ => [])
-
 private def frontWith (run : ParserView →
     Nat × Option (Except ParseRefusal (Parsed (earlySharedGrammar.value earlySharedGrammar.start))))
     (purpose : SurfacePreparation.Purpose) (bytes : ByteArray) :
@@ -180,7 +173,7 @@ theorem atomic_left_prepared :
       some (parts prog, [(at_ 25 28, at_ 25 28), (at_ 36 37, at_ 36 37), (at_ 29 30, at_ 29 30)],
         at_ 18 41) ∧
     (match prepareFront .admission bytes with
-      | some (.ok p) => some (preparedSites p)
+      | some (.ok p) => some p.trapSites
       | _ => none) = some [(1, at_ 36 37), (2, at_ 29 30)] ∧
     checkProgram prog = .error (.atPosition 0 (.literalOutOfRange .u8 256)) := by
   refine ⟨?_, ?_, by decide⟩ <;> (rw [prepareFront_eq_sparse]; decide +kernel)
