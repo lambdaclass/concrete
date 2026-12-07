@@ -1523,12 +1523,74 @@ New (round 11):
   unconfigured launch is refused with status 125 and no trap line, even where the run would trap.
   A Core site taken from another addition resolves to a different span and is rejected.
 
+#### Zero-sized representation certificate (brief-v2 step 7)
+
+Slice 1 SSA keeps each empty linear nominal in a materialized root with an empty layout:
+`beginLifetime`, the `constructEmpty` operation writing the whole root, whole-root move loads
+into registers and stores back, and an empty `destructure`. The backend scan refuses the
+lifetime starts, so `consume` and `move-chain` currently stop at emission. Step 7 adds the
+certificate that licenses erasing such a component; step 8 adds the erasure.
+
+- `CoreLanguage.zeroSizedConstructor env op inputs output` (`ConcreteSpec/StageInterface.lean`)
+  recognizes a constructor of a zero-sized linear nominal type. It defaults to `false`. Its law
+  `zeroSizedConstructorSound` says that a recognized constructor has no inputs, a non-Copy
+  result type, empty layouts at every target, and a unique empty value `unit`
+  (`activeFields env output unit = some []`). The law also says the operation is defined on every
+  store: it takes no values or addresses, returns `unit`, emits no effect and leaves the store
+  unchanged. `sliceLanguage` recognizes `constructEmpty` of a declared empty linear nominal and
+  proves the law from `earlyOperation`, `activeFields` and `layout`.
+- `ZSTComponent` (`Concrete/Interfaces/Carriers.lean`) is a data-only descriptor: a function, its
+  roots, its token registers, and the typestate claimed at the entry of each block the replay
+  reaches. `EliminationReason.zeroSizedRepresentation component` carries it.
+- `ZSTComponentValid language ssa c` (`Concrete/Interfaces/Formation.lean`) requires:
+  - the roots are nonempty and distinct, all of the first root's type, with empty layouts in the
+    SSA layout table;
+  - in every block, reachable or not, each operation naming the component is one of its actions
+    (`zstAction`), no block parameter is a token register, and the terminator reads no token
+    register;
+  - the entry block is claimed in the initial typestate, and every claimed block replays to a
+    typestate that meets its terminator obligation (`zstReplay`, `zstTerminatorOk`).
+
+  Lifetimes begin only on dead roots and end only on emptied roots. A constructor or store writes
+  only an emptied root, a load or destructure takes only an initialized root, and a token is
+  defined once and consumed once. A normal return requires every root emptied and every token
+  consumed. A successor must be claimed with exactly the outgoing typestate, and a trap may occur
+  in any typestate. The synthetic loads, which are not occurrences, are covered by the same
+  replay.
+- `ZSTValid language ssa cert` adds pairwise disjointness. `checkZST_iff` proves the executable
+  checker equivalent, and `checkZST_sound` gives the direction the pass uses.
+- `EliminationJustified` and `RegisterIR.EliminationJustified` take the Core language as an
+  implicit parameter, and so do `AccountsForLang`, `ComposedEliminationsJustified`, the checkers,
+  the decidability instances and the composition lemmas. A new constructor justifies
+  `.zeroSizedRepresentation c` for `occ` exactly when the carrier is SSA, `c` is valid there, and
+  `occ` is a located instruction of `c`'s function whose operation is an action of `c`
+  (`AtLang.ZSTEliminates`). The executable `checkAccountsForLang` reads the descriptor from the
+  reason and checks both conditions. `checkAccountsForLang_eq_true_iff`, monotonicity,
+  `compose_iff` and the pullback composition keep their statements.
+- Candidate discovery (`Concrete/SSA/ZSTErasure.lean`) seeds components at empty-layout roots,
+  closes them under whole-root move links, and propagates the claimed typestates by the
+  checker's own replay. It is untrusted, because `checkZST` decides validity.
+- Controls (`ConcreteChecks/StageInterfaces/ZSTCertificate.lean`) take carriers from bytes
+  through the registered lexer, parser, elaborator, route lowering, `lowerMemory` and `buildSSA`,
+  and take certificates from discovery.
+  - Accepted: `move-chain` on both routes, `consume`, two components for two nominal types, and
+    a token live when an unchecked addition overflows.
+  - Refused carrier plants: a one-byte layout, a returned token, a retyped root, a residual
+    check on the constructor, a missing or repeated lifetime start, a destructure of an emptied
+    root, a token stored twice, an overwrite, a token defined twice, and a token never consumed.
+  - Refused certificate plants: a partial component, a missing token, a repeated component, and
+    a claim the incoming edge does not reach.
+  - The reason is accepted for the component's actions. It is refused for the addition, for the
+    synthetic load, which is not an occurrence, and for a partial descriptor. It is never
+    justified outside SSA.
+
 #### Equation ownership and manifest
 
 The equation-owner lines of the Contracts and Pipeline definitions move back into their
 definers. `Concrete.SealedEquations.Interfaces.{Contracts,Pipeline}` are deleted, and their
-five importers drop the import. `import_fidelity_reseal.tsv` stays empty. The Formation and
-Carriers owner modules stay. `ConcreteSpec/Spec/Transition.lean` owns the equations of its
+five importers drop the import. `import_fidelity_reseal.tsv` stays empty. Step 7 moves the
+Formation and Carriers owner lines into their definers as well and deletes
+`Concrete.SealedEquations.Interfaces.{Formation,Carriers}`. `ConcreteSpec/Spec/Transition.lean` owns the equations of its
 definitions.
 `scripts/checks/lib/stage_interfaces.sha256` is re-pinned once, in the last commit, after the
 dependent checks pass.
