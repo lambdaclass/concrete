@@ -1758,7 +1758,7 @@ ConcreteSpec.Core.typed_constant_closed_planted_unit_binding_unitTypeConsts	prop
 ConcreteSpec.Core.typed_evalConsts_refusal_example_unused_div_zero	Classical.choice Quot.sound propext
 ConcreteSpec.Core.typed_evalConsts_refusal_planted_unused_div_zero_invalidRefusalEvalConsts	Classical.choice Quot.sound propext
 ConcreteSpecEvidence.Slice1Source.source_examples_agree	Quot.sound propext
-ConcreteSpecEvidence.Slice1Source.source_examples_without_core	propext
+ConcreteSpecEvidence.Slice1Source.source_examples_without_core	Quot.sound propext
 ConcreteSpecEvidence.Slice1Source.witness_agreement	Classical.choice Quot.sound propext
 Except.instMonad.eq_1	
 Fin.Internal.ofNat.eq_1	

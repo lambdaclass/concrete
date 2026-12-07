@@ -746,7 +746,7 @@ private def checkLowered (path : String) (expected : Expected) (input : Concrete
   | .moved position binding line column =>
     checkCoreRefusal input out position (.movedBinding ⟨binding⟩)
       ⟨``ConcreteSpec.Core.OwnershipRule.ReadAllowed, 1⟩ line column
-    expect "source observes the consumed slot" (decide (source = .failed (.stuck .movedRead)))
+    expect "source observes the consumed slot" (decide (source = .stuck .movedRead))
     checkMoveControl source out
   | .exit _ | .abort .. =>
     if hc : ConcreteSpec.check out.core = true then
@@ -767,7 +767,7 @@ private def checkLowered (path : String) (expected : Expected) (input : Concrete
          | some (.returned status stderr) => status.toNat == code && stderr.isEmpty
          | _ => false)
     | .abort line column id =>
-      let .aborted span := source | throw (IO.userError "expected source abort")
+      let .done (.trapped .abort span) := source | throw (IO.userError "expected source abort")
       expect "explicit abort observation"
         (match observed.observation with
          | some (.trapped 134 .abort site _) => site.id == ⟨id⟩

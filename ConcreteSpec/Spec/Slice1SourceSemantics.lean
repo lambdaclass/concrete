@@ -33,11 +33,17 @@ inductive Fault where
   | stuck (reason : Stuck)
   deriving DecidableEq, Repr
 
+/-- The result of a source run: a source terminal, whose sites are written spans (the trapping
+operator, or the abort call), or a stuck state. -/
 inductive Result where
-  | exit (code : Nat)
-  | aborted (call : Span)
-  | failed (fault : Fault)
+  | done (outcome : Transition.SourceOutcome Span)
+  | stuck (reason : Stuck)
   deriving DecidableEq, Repr
+
+/-- A fault ends the run: a defined trap of its kind at its written operator, or a stuck state. -/
+def Fault.result : Fault → Result
+  | .trap kind operator => .done (.trapped kind.kind operator)
+  | .stuck reason => .stuck reason
 
 private def read (env : Env) (name : String) (move : Bool) : Except Fault (Value × Env) :=
   match AList.lookup env name with
@@ -83,21 +89,23 @@ def execBind (decls : List String) (env : Env) (name : String)
     unless value.ty = ty do throw (.stuck .typeError)
     return if name = "_" then next else (name, some value) :: next
 
-/-- A final return evaluates its operand. A final abort reports the written call
-span and performs no further evaluation. -/
+/-- A final return evaluates its operand; its exit code is the value, which must lie in `0..255`.
+A final abort traps at the written call span and performs no further evaluation. -/
 def evalBody (decls : List String) (env : Env) : List Statement → Result
   | .bind name tail rhs _ _ _ :: rest =>
     match execBind decls env name tail rhs with
     | .ok next => evalBody decls next rest
-    | .error fault => .failed fault
+    | .error fault => fault.result
   | [.ret rhs _ _] =>
     match evalExpr decls env rhs with
-    | .ok (.byte value, _) => .exit value.toNat
-    | .ok _ => .failed (.stuck .typeError)
-    | .error fault => .failed fault
+    | .ok (.byte value, _) =>
+      if h : 0 ≤ value ∧ value < 256 then .done (.returned ⟨value.toNat, by omega⟩)
+      else .stuck .typeError
+    | .ok _ => .stuck .typeError
+    | .error fault => fault.result
   | [.call name span _] =>
-    if name = "abort" then .aborted span else .failed (.stuck .typeError)
-  | _ => .failed (.stuck .typeError)
+    if name = "abort" then .done (.trapped .abort span) else .stuck .typeError
+  | _ => .stuck .typeError
 
 def run (src : SourceProgram) : Result := evalBody src.declNames [] src.body
 

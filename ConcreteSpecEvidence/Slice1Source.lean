@@ -17,13 +17,16 @@ open ConcreteSpec.Slice1Source (Result)
 /-- Source and Core terminals agree when their exit codes are equal, or when they trap with the
 same kind at the same written operation: the Core site resolves through the elaboration's site
 table to the source's span. Stuck states agree on their reason. -/
+def agreesTerminal (sites : List (SiteId × Surface0.Span)) :
+    Transition.SourceOutcome Surface0.Span → Transition.SourceOutcome SiteId → Bool
+  | .returned a, .returned b => decide (a = b)
+  | .trapped ka span, .trapped kb site => decide (ka = kb) && decide (sites.lookup site = some span)
+  | _, _ => false
+
 def agreesOutcome (source : Result) (sites : List (SiteId × Surface0.Span)) (core : Outcome) : Bool :=
   match source, core with
-  | .exit a, .done (.returned b) => a == b.val
-  | .aborted span, .done (.trapped .abort site) => decide (sites.lookup site = some span)
-  | .failed (.trap a span), .done (.trapped kind site) =>
-    decide (a.kind = kind ∧ sites.lookup site = some span)
-  | .failed (.stuck a), .stuck b => decide (a = b)
+  | .done s, .done c => agreesTerminal sites s c
+  | .stuck a, .stuck b => decide (a = b)
   | _, _ => false
 
 def coreOutcome (out : Elaborated) : Outcome :=
@@ -74,10 +77,10 @@ theorem source_examples_without_core :
     ([codeAfterAbortInput, otherCallInput, reservedAbortInput, localCannotShadowStructInput,
       nominalMismatchInput, bareLinearReadInput, moveCopyInput, nonSliceTypeInput].map
         (fun src => (!decide (SourcePermitted src), Slice1Source.run src))) =
-      [(true, .failed (.stuck .typeError)), (true, .failed (.stuck .typeError)),
-       (true, .exit 1), (true, .exit 1), (true, .failed (.stuck .typeError)),
-       (true, .failed (.stuck .wrongMode)), (true, .failed (.stuck .wrongMode)),
-       (true, .failed (.stuck .typeError))] := by
+      [(true, .stuck .typeError), (true, .stuck .typeError),
+       (true, .done (.returned 1)), (true, .done (.returned 1)), (true, .stuck .typeError),
+       (true, .stuck .wrongMode), (true, .stuck .wrongMode),
+       (true, .stuck .typeError)] := by
   decide
 
 end ConcreteSpecEvidence.Slice1Source
