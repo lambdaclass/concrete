@@ -96,7 +96,7 @@ theorem refines (route : Route) :
 private theorem answer :
     (match cast (sliceGrammarStartShape slice0) ast.tree with
       | .inl tree => (Concrete.Elab.surfaceProgram tree).map fun program =>
-          match ConcreteSpec.Slice0Source.run program with
+          match ConcreteSpec.Slice0Source.eval program with
           | .ok 42 => true
           | _ => false
       | .inr _ => none) = some true := by
@@ -122,12 +122,13 @@ theorem returns42 (route : Route) {q} {o : ConcreteSpec.Transition.Observation}
   dsimp only at evaluated
   rw [decoded] at evaluated
   dsimp only [Option.map] at evaluated
-  cases result : ConcreteSpec.Slice0Source.run program with
+  cases result : ConcreteSpec.Slice0Source.eval program with
   | error _ => rw [result] at evaluated; cases evaluated
   | ok value =>
     rw [result] at evaluated observed
     by_cases is42 : value = 42
     · subst is42
+      change some (.returned 42 ByteArray.empty) = some o at observed
       exact (Option.some.inj observed).symm
     · revert evaluated
       split

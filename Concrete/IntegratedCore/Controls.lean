@@ -372,7 +372,7 @@ example : ¬ LowersUnchecked (tokenInput [wildByte]) (wildcardMIR 7) := by
   intro lowered
   obtain ⟨_, o, agrees, only⟩ := Agreement.unchecked_agreement lowered.1
     (tokenView [wildByte]) ⟨rfl, rfl, rfl⟩
-  have correct : o = .returned 42 ByteArray.empty := by with_unfolding_all exact agrees
+  have correct : o = .returned 42 ByteArray.empty := by with_unfolding_all exact agrees.2
   have wrong := (only _).1 ((Agreement.lowered_observations lowered).2 _ exitSeven)
   rw [correct] at wrong
   cases wrong
