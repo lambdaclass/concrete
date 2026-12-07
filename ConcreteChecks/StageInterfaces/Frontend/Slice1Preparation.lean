@@ -160,6 +160,44 @@ theorem reserved_struct_name :
   rw [prepareFront_eq_sparse]
   decide +kernel
 
+/-- Declarations are checked once, in written order, with Core's tie priority at each index
+(the repeat, then the reservation): the repeated `S` at declaration 1 is refused before the
+reserved `Option` at declaration 2.
+`struct S {} struct S {} struct Option {} fn main() -> u8 { return 0; }` -/
+theorem declarations_in_written_order :
+    refusalOf (prepareFront .admission
+        "struct S {} struct S {} struct Option {} fn main() -> u8 { return 0; }".toUTF8) =
+      some (.core .returning (file_ 19 20) [] (.duplicateStructName 1 ⟨"S"⟩)) := by
+  rw [prepareFront_eq_sparse]
+  decide +kernel
+
+/-- Negative control: the later reserved declaration is not the refusal. -/
+theorem declarations_later_reserved_not_first :
+    refusalOf (prepareFront .admission
+        "struct S {} struct S {} struct Option {} fn main() -> u8 { return 0; }".toUTF8) ≠
+      some (.core .returning (file_ 31 37) [] (.reservedStructName 2 ⟨"Option"⟩)) := by
+  rw [prepareFront_eq_sparse]
+  decide +kernel
+
+/-- A repeated declaration precedes the body: the unbound `y` written after it is not reported.
+`struct S {} struct S {} fn main() -> u8 { return y; }` -/
+theorem declarations_before_body :
+    refusalOf (prepareFront .admission
+        "struct S {} struct S {} fn main() -> u8 { return y; }".toUTF8) =
+      some (.core .returning (file_ 19 20) [] (.duplicateStructName 1 ⟨"S"⟩)) := by
+  rw [prepareFront_eq_sparse]
+  decide +kernel
+
+/-- Only `abort()` terminates: an unknown call is no terminator, so a declaration refusal is in
+the context of the `return` after it.
+`struct Option {} fn main() -> u8 { foo(); return 0; }` -/
+theorem unknown_call_not_aborting :
+    refusalOf (prepareFront .admission
+        "struct Option {} fn main() -> u8 { foo(); return 0; }".toUTF8) =
+      some (.core .returning (file_ 7 13) [] (.reservedStructName 0 ⟨"Option"⟩)) := by
+  rw [prepareFront_eq_sparse]
+  decide +kernel
+
 /-- `256 + (257 + 1)`: the atomic left `256` is materialized first (slot 0), the inner addition
 takes slot 1 and the outer slot 2, exactly the written slots. Preparation leaves the literal
 range to Core, which refuses `256` at position 0.
@@ -365,13 +403,13 @@ private def verdictKind : Validation.Verdict RefusalCause Unit StraightProgram �
   | .reject r _ => some (some r)
   | .outOfBudget => none
 
-/-- Metered preparation of the `consume` fixture succeeds within its structural budget (1360) and
-reports its exact cost, 166 steps; one step less runs out, so the count is the computation's own. -/
+/-- Metered preparation of the `consume` fixture succeeds within its structural budget (1377) and
+reports its exact cost, 167 steps; one step less runs out, so the count is the computation's own. -/
 theorem consume_work_exact :
     let bytes := "struct S {}\nfn main() -> u8 { let t: S = S {}; let S {} = move t; return 2; }".toUTF8
     (workWith (sliceParser sliceOne).run none bytes).map (fun ((v, c), b) => (verdictKind v, c, b)) =
-        some (some none, 166, 1360) ∧
-      (workWith (sliceParser sliceOne).run (some 165) bytes).map (fun ((v, _), _) => verdictKind v) =
+        some (some none, 167, 1377) ∧
+      (workWith (sliceParser sliceOne).run (some 166) bytes).map (fun ((v, _), _) => verdictKind v) =
         some none := by
   refine ⟨?_, ?_⟩ <;> (rw [work_eq_sparse]; decide +kernel)
 

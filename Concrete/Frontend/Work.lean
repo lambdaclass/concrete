@@ -459,57 +459,82 @@ theorem body1W_cost (decls : List String) (declarations : List (Name × Surface0
 def bodyContextW : List Surface1.Statement → Work RefusalCause CoreContext
   | [] => .step fun () => .pure .returning
   | .ret .. :: _ => .step fun () => .pure .returning
-  | .call .. :: _ => .step fun () => .pure .aborting
+  | .call name .. :: rest => .step fun () =>
+    if name = "abort" then .pure .aborting else bodyContextW rest
   | .bind .. :: rest => .step fun () => bodyContextW rest
 
 theorem bodyContextW_outcome (body : List Surface1.Statement) :
     (bodyContextW body).outcome = .ok (bodyContext body) := by
   induction body with
   | nil => rfl
-  | cons stmt rest ih => cases stmt <;> simp [bodyContextW, bodyContext, Checker.outcome, ih]
+  | cons stmt rest ih =>
+    cases stmt with
+    | call name _ _ =>
+      by_cases h : name = "abort" <;> simp [bodyContextW, bodyContext, Checker.outcome, ih, h]
+    | _ => simp [bodyContextW, bodyContext, Checker.outcome, ih]
 
 theorem bodyContextW_cost (body : List Surface1.Statement) :
     (bodyContextW body).cost ≤ body.length + 1 := by
   induction body with
   | nil => simp [bodyContextW, Checker.cost]
-  | cons stmt rest ih => cases stmt <;> simp [bodyContextW, Checker.cost] <;> omega
+  | cons stmt rest ih =>
+    cases stmt with
+    | call name _ _ =>
+      by_cases h : name = "abort" <;> simp [bodyContextW, Checker.cost, h] <;> omega
+    | _ => simp [bodyContextW, Checker.cost] <;> omega
 
-/-- `declsReserved`: one step and one reservation test per declaration. -/
-def declsReservedW (context : CoreContext) : Nat → List Surface1.Decl → Work RefusalCause Unit
-  | _, [] => .pure ()
-  | index, d :: rest => .step fun () => (reservedW d.name).bind fun reserved =>
-    if reserved then refuse (.core context (surfaceFileSpan d.nameSpan) [] (.reservedStructName index ⟨d.name⟩))
-    else declsReservedW context (index + 1) rest
+/-- `declsChecked`: one step, one scan of the earlier names and one reservation test per
+declaration. -/
+def declsCheckedW (context : CoreContext) : List String → Nat → List Surface1.Decl → Work RefusalCause Unit
+  | _, _, [] => .pure ()
+  | seen, index, d :: rest => .step fun () => (memW d.name seen).bind fun repeated =>
+    if repeated then refuse (declRefusal context d (.duplicateStructName index ⟨d.name⟩))
+    else (reservedW d.name).bind fun reserved =>
+      if reserved then refuse (declRefusal context d (.reservedStructName index ⟨d.name⟩))
+      else declsCheckedW context (d.name :: seen) (index + 1) rest
 
-theorem declsReservedW_outcome (context : CoreContext) (decls : List Surface1.Decl) :
-    ∀ index, (declsReservedW context index decls).outcome = verdictOf (declsReserved context index decls) := by
+theorem declsCheckedW_outcome (context : CoreContext) (decls : List Surface1.Decl) :
+    ∀ seen index, (declsCheckedW context seen index decls).outcome =
+      verdictOf (declsChecked context seen index decls) := by
   induction decls with
-  | nil => intro; rfl
+  | nil => intro _ _; rfl
   | cons d rest ih =>
-    intro index
-    simp only [declsReservedW, declsReserved, Checker.outcome, Checker.outcome_bind, reservedW_outcome]
-    by_cases h : UnreservedLocalName d.name
-    · simp only [h, not_true_eq_false, decide_false, Bool.false_eq_true, ↓reduceIte]
-      exact ih _
-    · simp [h, verdictOf, refuse, Checker.outcome]
+    intro seen index
+    by_cases hd : d.name ∈ seen
+    · simp [declsCheckedW, declsChecked, Checker.outcome_bind, memW_outcome, hd, verdictOf, refuse,
+        Checker.outcome]
+    · simp only [declsCheckedW, declsChecked, Checker.outcome, Checker.outcome_bind, memW_outcome, hd,
+        decide_false, Bool.false_eq_true, ↓reduceIte, reservedW_outcome]
+      by_cases h : UnreservedLocalName d.name
+      · simp only [h, not_true_eq_false, decide_false, Bool.false_eq_true, ↓reduceIte]
+        exact ih _ _
+      · simp [h, verdictOf, refuse, Checker.outcome]
 
-theorem declsReservedW_cost (context : CoreContext) (decls : List Surface1.Decl) :
-    ∀ index, (declsReservedW context index decls).cost ≤ decls.length * (reservedWork + 1) := by
+/-- One declaration's work: its step, the scan of at most `bound` earlier names, and the
+reservation test. -/
+theorem declsCheckedW_cost (context : CoreContext) (decls : List Surface1.Decl) (bound : Nat) :
+    ∀ seen index, seen.length + decls.length ≤ bound →
+      (declsCheckedW context seen index decls).cost ≤ decls.length * (bound + reservedWork + 2) := by
   induction decls with
-  | nil => intro; simp [declsReservedW, Checker.cost]
+  | nil => intro _ _ _; simp [declsCheckedW, Checker.cost]
   | cons d rest ih =>
-    intro index
-    simp only [declsReservedW, Checker.cost, List.length_cons, Nat.add_mul, Nat.one_mul]
-    refine Nat.le_trans (Nat.succ_le_succ (Checker.cost_bind_le (reservedW_cost d.name)
-      (rest := rest.length * (reservedWork + 1)) fun r _ => ?_)) (by omega)
+    intro seen index hb
+    simp only [List.length_cons] at hb
+    simp only [declsCheckedW, Checker.cost, List.length_cons, Nat.add_mul, Nat.one_mul]
+    refine Nat.le_trans (Nat.succ_le_succ (Checker.cost_bind_le (memW_cost d.name seen)
+      (rest := reservedWork + rest.length * (bound + reservedWork + 2)) fun r _ => ?_)) (by omega)
     cases r
-    · exact ih (index + 1)
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      refine Checker.cost_bind_le (reservedW_cost d.name) fun r _ => ?_
+      cases r
+      · exact ih (d.name :: seen) (index + 1) (by simp only [List.length_cons]; omega)
+      · simp [Checker.cost, refuse]
     · simp [Checker.cost, refuse]
 
 /-- `prepareSurface1`, metered. -/
 def prepareSurface1W (src : Surface1.SourceProgram) : Work RefusalCause StraightProgram :=
   (bodyContextW src.body).bind fun context =>
-  (declsReservedW context 0 src.decls).bind fun () =>
+  (declsCheckedW context [] 0 src.decls).bind fun () =>
   .step fun () =>
     if src.name = "main" then
       body1W src.declNames (src.decls.map fun d => (⟨d.name⟩, d.nameSpan)) context src.closeBrace
@@ -524,14 +549,14 @@ def prepareUnits (src : Surface1.SourceProgram) : Nat :=
 /-- The longest scan of preparation: the declared structs, every local the body can bind, and
 the reservation test. -/
 def prepareScan (src : Surface1.SourceProgram) : Nat :=
-  src.decls.length + src.body.length + reservedWork + 2
+  2 * src.decls.length + src.body.length + reservedWork + 2
 
 /-- **Metered preparation reaches preparation's result**, success or refusal. -/
 theorem prepareSurface1W_outcome (src : Surface1.SourceProgram) (purpose : Purpose) :
     (prepareSurface1W src).outcome = verdictOf (prepareSurface1 src purpose) := by
   simp only [prepareSurface1W, prepareSurface1, Checker.outcome_bind, bodyContextW_outcome,
-    declsReservedW_outcome, bind, Except.bind]
-  cases declsReserved (bodyContext src.body) 0 src.decls with
+    declsCheckedW_outcome, bind, Except.bind]
+  cases declsChecked (bodyContext src.body) [] 0 src.decls with
   | error r => rfl
   | ok u =>
     simp only [verdictOf, Checker.outcome]
@@ -546,21 +571,22 @@ theorem prepareSurface1W_outcome (src : Surface1.SourceProgram) (purpose : Purpo
 theorem prepareSurface1W_cost (src : Surface1.SourceProgram) :
     (prepareSurface1W src).cost ≤ prepareUnits src * prepareScan src := by
   unfold prepareSurface1W prepareUnits prepareScan
-  generalize hK : src.decls.length + src.body.length + reservedWork + 2 = K
+  generalize hK : 2 * src.decls.length + src.body.length + reservedWork + 2 = K
   have hbody : ∀ context, (body1W src.declNames (src.decls.map fun d => (⟨d.name⟩, d.nameSpan))
       context src.closeBrace [] {} src.body).cost ≤ bodyUnits src.body * K := fun context =>
-    Nat.le_trans (body1W_cost _ _ _ _ _ [] {}) (Nat.le_of_eq (by
-      simp [Surface1.SourceProgram.declNames, ← hK]))
+    Nat.le_trans (body1W_cost _ _ _ _ _ [] {}) (Nat.mul_le_mul_left _ (by
+      simp [Surface1.SourceProgram.declNames]; omega))
   refine Nat.le_trans (Checker.cost_bind_le (bodyContextW_cost src.body)
-    (rest := src.decls.length * (reservedWork + 1) + (bodyUnits src.body * K + 1))
+    (rest := src.decls.length * (src.decls.length + reservedWork + 2) + (bodyUnits src.body * K + 1))
     fun context _ => ?_) ?_
-  · refine Checker.cost_bind_le (declsReservedW_cost context src.decls 0) fun _ _ => ?_
+  · refine Checker.cost_bind_le (declsCheckedW_cost context src.decls src.decls.length [] 0
+      (by simp)) fun _ _ => ?_
     simp only [Checker.cost]
     refine Nat.succ_le_succ ?_
     split
     · exact hbody context
     · simp [Checker.cost, refuse]
-  · have h1 : src.decls.length * (reservedWork + 1) ≤ src.decls.length * K :=
+  · have h1 : src.decls.length * (src.decls.length + reservedWork + 2) ≤ src.decls.length * K :=
       Nat.mul_le_mul_left _ (by omega)
     have h2 : src.body.length ≤ src.body.length * K := Nat.le_mul_of_pos_right _ (by omega)
     rw [Nat.add_mul, Nat.add_mul, Nat.add_mul]

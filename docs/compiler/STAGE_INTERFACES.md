@@ -1364,15 +1364,19 @@ New:
   (`StageInterface.lean:2422`), dispatched by `AdmissionInput.prepare` (`:2443`) to
   `SurfacePreparation.prepareSurface1` (`:1592`), which yields the canonical straight-line view
   `AdmissionView.one`.
-- `prepareSurface1` checks reserved struct names, then the entry name, then the body in one
+- `prepareSurface1` checks the struct declarations (round 13: `declsChecked`, by index, a repeated
+  name before a reserved one, Core's tie priority), then the entry name, then the body in one
   left-to-right pass (`body1`, `:1552`). Within a binding it checks the binder
   (`FreshLocal` over declared structs and earlier locals, then `UnreservedLocal@2`), the
   annotation (`Surface1.StructDeclared@1` at the type), then resolves the right-hand side
   (`expr1`, `:1496`; `LocalBound@1`, `ExpectedTypeLiteral@1`). A destructure checks
   `StructDeclared@1` at the pattern name before its right-hand side. A call other than `abort`
   is an unresolved name. Typing, read modes, ownership, literal range and arithmetic evidence are
-  left to Core. `StructDeclared` and reserved struct names are reported as `.core` refusals in the
-  context of the body's first terminator, at the Core position of the statement being prepared.
+  left to Core. `StructDeclared` and repeated or reserved struct names are reported as `.core`
+  refusals in the context of the body's first terminator (`return` or `abort()`; any other call
+  terminates nothing), at the Core position of the statement being prepared. Since preparation
+  makes every declaration check Core makes, Core admits the declarations of every prepared program
+  (`Proofs/Surface1Execution.prepareSurface1_checkDecls`).
 - Operands other than integers and local reads are materialized; a scalar left operand is
   materialized before a materialized right operand. `Surface1.operandSlots`/`leftSlots`
   (`Surface1.lean:264`, `Expr.materialized`) count the same slots, so moves and constructors used

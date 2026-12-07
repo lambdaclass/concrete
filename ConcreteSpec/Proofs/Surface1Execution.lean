@@ -1481,13 +1481,61 @@ theorem prepare_body {src : Surface1.SourceProgram} {p : StraightProgram}
     body1 src.declNames (src.decls.map fun d => (⟨d.name⟩, d.nameSpan)) (bodyContext src.body)
       src.closeBrace [] {} src.body = .ok p := by
   simp only [prepareSurface1, bind, Except.bind] at h
-  cases hr : declsReserved (bodyContext src.body) 0 src.decls with
+  cases hr : declsChecked (bodyContext src.body) [] 0 src.decls with
   | error e => rw [hr] at h; cases h
   | ok u =>
     rw [hr] at h
     by_cases hn : src.name = "main"
     · simpa [Core.Slice0Rules.EntryName, hn, pure, Except.pure] using h
     · simp [Core.Slice0Rules.EntryName, hn, throw, throwThe, MonadExceptOf.throw] at h
+
+private theorem declsChecked_checkDeclsFrom {context : CoreContext} :
+    ∀ (ds : List Surface1.Decl) (seen : List String) (index : Nat),
+      declsChecked context seen index ds = .ok () →
+      checkDeclsFrom (seen.map Name.mk) index
+        (ds.map fun d => ({ name := ⟨d.name⟩, copy := false, fields := [] } : StructDecl)) = .ok () := by
+  intro ds
+  induction ds with
+  | nil => intro _ _ _; rfl
+  | cons d rest ih =>
+    intro seen index h
+    by_cases hd : d.name ∈ seen
+    · simp [declsChecked, hd] at h
+    · by_cases hu : Surface0.UnreservedLocalName d.name
+      · simp only [declsChecked, hd, hu, ↓reduceIte] at h
+        have hseen : (⟨d.name⟩ : Name) ∉ seen.map Name.mk := by
+          simp only [List.mem_map, not_exists, not_and]
+          intro x hx heq
+          cases heq
+          exact hd hx
+        have hmain : (⟨d.name⟩ : Name) ≠ ⟨"main"⟩ := fun heq => hu.1 (congrArg Name.text heq)
+        simp only [List.map_cons, checkDeclsFrom, hseen, hmain, ↓reduceIte, List.map_nil,
+          firstRepeated?, rejectFound, bind, Except.bind]
+        exact ih (d.name :: seen) (index + 1) h
+      · simp [declsChecked, hd, hu] at h
+
+/-- A prepared program passed preparation's declaration pass. -/
+theorem prepare_decls {src : Surface1.SourceProgram} {purpose : Purpose} {p : StraightProgram}
+    (h : prepareSurface1 src purpose = .ok p) :
+    declsChecked (bodyContext src.body) [] 0 src.decls = .ok () := by
+  simp only [prepareSurface1, bind, Except.bind] at h
+  cases hr : declsChecked (bodyContext src.body) [] 0 src.decls with
+  | error e => rw [hr] at h; cases h
+  | ok u => rfl
+
+/-- **Declarations are preparation's.** Preparation makes every check Core's `checkDecls` makes
+(a repeated name, a reserved name, and no fields in Slice 1), so Core admits the declarations of
+every prepared program: Core refuses a prepared Slice 1 program only in its body. -/
+theorem prepareSurface1_checkDecls {src : Surface1.SourceProgram} {purpose : Purpose}
+    {p : StraightProgram} (h : prepareSurface1 src purpose = .ok p) :
+    checkDecls (List.map Prod.snd p.decls) = .ok () := by
+  have hbody := prepare_body (by rw [prepareSurface1_purpose_indep]; exact h)
+  obtain ⟨hdecl, _⟩ := body1_shape src.body hbody
+  have hcore : List.map Prod.snd p.decls =
+      src.decls.map fun d => ({ name := ⟨d.name⟩, copy := false, fields := [] } : StructDecl) := by
+    simp [StraightProgram.decls, hdecl, Function.comp_def]
+  rw [hcore]
+  exact declsChecked_checkDeclsFrom src.decls [] 0 (prepare_decls h)
 
 /-- A prepared program's Core declarations are its written structs, all linear. -/
 theorem prepared_decls {src : Surface1.SourceProgram} {p : StraightProgram}

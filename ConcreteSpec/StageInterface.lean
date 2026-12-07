@@ -1747,10 +1747,11 @@ def expr1 (scope : Scope) (s : State1) : Surface1.Expr → Except RefusalCause (
     let (b, s) := rhs.asAtom s
     return (.scalar (.add a b site), s)
 
-/-- The Core context a refusal is reported in: that of the body's first terminator. -/
+/-- The Core context a refusal is reported in: that of the body's first terminator. Only `return`
+and `abort()` terminate; any other call is refused by preparation and terminates nothing. -/
 def bodyContext : List Surface1.Statement → CoreContext
   | [] | .ret .. :: _ => .returning
-  | .call .. :: _ => .aborting
+  | .call name .. :: rest => if name = "abort" then .aborting else bodyContext rest
   | .bind .. :: rest => bodyContext rest
 
 /-- `Surface1.StructDeclared` refused at the written name, at the Core position of the
@@ -1813,19 +1814,29 @@ def body1 (decls : List String) (declarations : List (Name × Surface0.Span))
     if let next :: _ := rest then throw (.surface (.unreachable next.span))
     return ⟨declarations, s.bindings.reverse, .abort, site⟩
 
-/-- Reserved names may not be declared as structs (OD153). The index locates the declaration. -/
-def declsReserved (context : CoreContext) : Nat → List Surface1.Decl → Except RefusalCause Unit
-  | _, [] => .ok ()
-  | index, d :: rest =>
-    if UnreservedLocalName d.name then declsReserved context (index + 1) rest
-    else .error (.core context (surfaceFileSpan d.nameSpan) [] (.reservedStructName index ⟨d.name⟩))
+/-- A declaration refusal of Core's `ProgramPermitted@1`, at the declaration's written name. -/
+def declRefusal (context : CoreContext) (d : Surface1.Decl) (refusal : Admission.Refusal) :
+    RefusalCause :=
+  .core context (surfaceFileSpan d.nameSpan) [] refusal
+
+/-- Struct declarations, checked once in written order. At each index the name must differ from
+every earlier declaration (`duplicateStructName`) and be unreserved (`reservedStructName`, OD153);
+the tie priority at one declaration is Core's (`checkDeclsFrom`): the repeat, then the reservation.
+`seen` holds the earlier names. Slice 1 structs have no fields, so Core's field check has nothing
+to refuse (`Proofs.Surface1Preparation.prepareSurface1_checkDecls`). -/
+def declsChecked (context : CoreContext) : List String → Nat → List Surface1.Decl → Except RefusalCause Unit
+  | _, _, [] => .ok ()
+  | seen, index, d :: rest =>
+    if d.name ∈ seen then .error (declRefusal context d (.duplicateStructName index ⟨d.name⟩))
+    else if UnreservedLocalName d.name then declsChecked context (d.name :: seen) (index + 1) rest
+    else .error (declRefusal context d (.reservedStructName index ⟨d.name⟩))
 
 /-- Prepare a located Slice 1 program in written order: declarations, the entry name, then the
 body in one pass. Core checking runs only after preparation succeeds. -/
 def prepareSurface1 (src : Surface1.SourceProgram) (_purpose : Purpose := .admission) :
     Except RefusalCause StraightProgram := do
   let context := bodyContext src.body
-  declsReserved context 0 src.decls
+  declsChecked context [] 0 src.decls
   letI : Decidable (Slice0Rules.EntryName src.name) := inferInstanceAs (Decidable (src.name = "main"))
   unless Slice0Rules.EntryName src.name do throw (.surface (.unexpectedEntry src.nameSpan))
   body1 src.declNames (src.decls.map fun d => (⟨d.name⟩, d.nameSpan)) context src.closeBrace
@@ -1843,7 +1854,8 @@ alone: a check's scope is the locals written before it, and a Core position is t
 statement in turn. Within a statement the checks follow the written order of what they inspect:
 the binder, then the annotation or destructured struct name, then the operand's leaves from left
 to right. Where two checks inspect the same token the tie priority is explicit: a binder's
-freshness (`FreshLocal`) precedes its reservation (`UnreservedLocal`). A `return` or `abort()` is
+freshness (`FreshLocal`) precedes its reservation (`UnreservedLocal`), and a declared struct's
+novelty among earlier declarations precedes its reservation. A `return` or `abort()` is
 followed by one reachability check on the next statement, and a body that runs out is checked for
 fallthrough at its closing brace. Preparation refuses with the first failing check and succeeds
 exactly when every check holds (`Proofs.Surface1Preparation.prepareSurface1_refusalOf`). -/
@@ -1896,17 +1908,19 @@ def bodyChecks (decls : List String) (context : CoreContext) (closeBrace : Surfa
   | _, _, .call name site _ :: rest =>
     [if name = "abort" then none else some (.surface (.unknownLocal name site)), reachableCheck rest]
 
-/-- The reservation check of each struct declaration, by index. -/
-def declChecks (context : CoreContext) : Nat → List Surface1.Decl → List (Option RefusalCause)
-  | _, [] => []
-  | index, d :: rest =>
+/-- The checks of each struct declaration, by index: its name is new among the names written
+before it, then unreserved. -/
+def declChecks (context : CoreContext) : List String → Nat → List Surface1.Decl → List (Option RefusalCause)
+  | _, _, [] => []
+  | earlier, index, d :: rest =>
+    (if d.name ∈ earlier then some (declRefusal context d (.duplicateStructName index ⟨d.name⟩)) else none) ::
     (if UnreservedLocalName d.name then none
-      else some (.core context (surfaceFileSpan d.nameSpan) [] (.reservedStructName index ⟨d.name⟩))) ::
-      declChecks context (index + 1) rest
+      else some (declRefusal context d (.reservedStructName index ⟨d.name⟩))) ::
+      declChecks context (d.name :: earlier) (index + 1) rest
 
 /-- Every preparation check of a Slice 1 program, in written order. -/
 def preparationChecks (src : Surface1.SourceProgram) : List (Option RefusalCause) :=
-  declChecks (bodyContext src.body) 0 src.decls ++
+  declChecks (bodyContext src.body) [] 0 src.decls ++
     (if src.name = "main" then none else some (.surface (.unexpectedEntry src.nameSpan))) ::
     bodyChecks src.declNames (bodyContext src.body) src.closeBrace [] 0 src.body
 
@@ -2879,8 +2893,8 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.annotation._sparseCasesOn_2.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.body1.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.body1.eq_def
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declsReserved.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declsReserved.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declsChecked.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declsChecked.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.expr1.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.bindTemp.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.expr.eq_1

@@ -324,7 +324,7 @@ theorem prepareSurface1_trapSites {src : Surface1.SourceProgram} {purpose : Purp
     {p : StraightProgram} (h : prepareSurface1 src purpose = .ok p) :
     p.trapSites = src.writtenSites := by
   simp only [prepareSurface1, bind, Except.bind] at h
-  cases hd : declsReserved (bodyContext src.body) 0 src.decls with
+  cases hd : declsChecked (bodyContext src.body) [] 0 src.decls with
   | error => simp [hd] at h
   | ok u =>
     simp only [hd] at h
@@ -462,7 +462,7 @@ theorem elaborate_abort {src : Surface1.SourceProgram} {out : Surface1.Elaborate
       subst he
       have hprep := hp
       simp only [prepareSurface1, bind, Except.bind] at hprep
-      cases hd : declsReserved (bodyContext src.body) 0 src.decls with
+      cases hd : declsChecked (bodyContext src.body) [] 0 src.decls with
       | error => simp [hd] at hprep
       | ok u =>
         simp only [hd] at hprep
@@ -653,25 +653,29 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
         cases rest <;> rfl
       · simp [hn, refusalOf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
 
-private theorem declsReserved_refusalOf (context : CoreContext) (decls : List Surface1.Decl) :
-    ∀ index, refusalOf (declsReserved context index decls) = firstRefusal (declChecks context index decls) := by
+private theorem declsChecked_refusalOf (context : CoreContext) (decls : List Surface1.Decl) :
+    ∀ seen index, refusalOf (declsChecked context seen index decls) =
+      firstRefusal (declChecks context seen index decls) := by
   induction decls with
-  | nil => intro; rfl
+  | nil => intro _ _; rfl
   | cons d rest ih =>
-    intro index
-    simp only [declsReserved, declChecks, firstRefusal_cons]
-    by_cases h : Surface0.UnreservedLocalName d.name
-    · simp only [h, ↓reduceIte, Option.none_or]; exact ih _
-    · simp [h, refusalOf]
+    intro seen index
+    simp only [declsChecked, declChecks, firstRefusal_cons]
+    by_cases hd : d.name ∈ seen
+    · simp [hd, refusalOf]
+    · by_cases h : Surface0.UnreservedLocalName d.name
+      · simp only [hd, h, ↓reduceIte, Option.none_or]; exact ih _ _
+      · simp [hd, h, refusalOf]
 
 /-- **Written refusal order of Slice 1 preparation.** Preparation refuses with the first failing
-check of `preparationChecks` (declarations by index, the entry name, then each statement's checks
-in written order with the binder tie priority), and succeeds exactly when every check holds. -/
+check of `preparationChecks` (declarations by index with the repeat before the reservation, the
+entry name, then each statement's checks in written order with the binder tie priority), and
+succeeds exactly when every check holds. -/
 theorem prepareSurface1_refusalOf (src : Surface1.SourceProgram) (purpose : Purpose) :
     refusalOf (prepareSurface1 src purpose) = firstRefusal (preparationChecks src) := by
   simp only [prepareSurface1, preparationChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
-  rw [← declsReserved_refusalOf]
-  cases declsReserved (bodyContext src.body) 0 src.decls with
+  rw [← declsChecked_refusalOf]
+  cases declsChecked (bodyContext src.body) [] 0 src.decls with
   | error r => rfl
   | ok u =>
     simp only [refusalOf, Option.none_or]
