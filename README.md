@@ -42,20 +42,16 @@ The long-term goal is verified compilation from source to native execution,
 with evidence that can be composed and independently replayed. This is a target,
 not a current guarantee.
 
-**Status: early vertical slices.** The standalone Slice 0 driver compiles a parameterless `main`
-returning `u8`, with immutable typed `u8` bindings, decimal literals, reads, parentheses and checked
-addition. It builds native executables through LLVM and LCB on supported hosts, subject to backend
-limits. The input is a canonical project-relative `.con` file. A root `Concrete.toml`, if present,
-must pin `language-rules-version = "0.1"` and may set `[budgets] ssa-work-ticks`; without it the
-build selects language rules 0.1 ([decision](docs/decisions.md#decided-2026-12-06-language-rules-pin)).
-Native image correctness is conditional on the selected backend and the supplied execution model.
-Slice 1 and the stage-interface cutover are in progress. The reference registry bundle of the Slice 0
-pipeline is proved from source to its LCB output; `concrete build` does not run it yet, and its native
-image step is open. LCB's observation model cannot express resource exhaustion, so that proof says
-nothing about exhaustion of the running program.
-[Slice 0 trusted base](docs/compiler/STAGE_INTERFACES.md#slice-0-trusted-base).
-The language specification remains provisional until the Slice 11 Core freeze (`A2c`).
-[Running the current slice](Concrete/README.md#running-the-current-slice).
+**Status: early vertical slices.** `concrete build` runs the checked route of the registered
+Slice 0 pipeline with LLVM and LCB backends. The current registered LCB proof reaches
+`LCBInput` from parsed source and gives no guarantee about runtime resource exhaustion.
+The registered native-image proof is open for both backends. The planned conditional claim
+applies to the exact `llvm.exe` or `lcb.exe` bytes produced by the build for its target,
+under the named backend, toolchain and execution premises. Real machine code and OS execution
+remain outside the proved endpoints. The language specification remains provisional until the
+Slice 11 Core freeze (`A2c`). See the [Slice 0 user page](docs/slice0/README.md#proof-boundary).
+
+<!-- TODO-GENERATED: Update the proof status from the integrated Slice 0 claim registry used by concrete facts and replay. -->
 
 ## Where to read
 

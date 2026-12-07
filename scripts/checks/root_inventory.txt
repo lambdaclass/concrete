@@ -45,6 +45,7 @@ docs/compiler
 docs/decisions.md
 docs/project
 docs/proposals
+docs/slice0
 scripts/checks
 scripts/ci-wait.py
 scripts/oracle
