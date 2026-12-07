@@ -292,13 +292,22 @@ theorem build_and_replay :
   ⟨sel, selected, built selected, replay_binds selected⟩
 
 /-- The production claim of the key is refused by the second registration, and the second
-registration's claim by the production one. -/
+registration's claim by the production one, both by the claim check (each registration selects
+its own claim at the same key and profile: `selects`, `llvm_selected`'s Slice 0 registration). -/
 example :
-    (Driver.selectClaim (decliningRegistration codec) lcbKey lcbProfile
-      (Driver.slice0Claim codec.format lcbKey)).toBool = false ∧
-    (Driver.selectClaim (Certificate.slice0Claims codec) lcbKey lcbProfile
-      (decliningClaim codec.format)).toBool = false :=
+    Driver.selectClaim (decliningRegistration codec) lcbKey lcbProfile
+      (Driver.slice0Claim codec.format lcbKey) =
+      .error (.internal "the claim, format or evidence version is not the key's registered claim") ∧
+    Driver.selectClaim (Certificate.slice0Claims codec) lcbKey lcbProfile
+      (decliningClaim codec.format) =
+      .error (.internal "the claim, format or evidence version is not the key's registered claim") :=
   ⟨rfl, rfl⟩
+
+-- Baseline of the swap: the Slice 0 registration selects its own claim at the same key and profile.
+example :
+    Driver.selectClaim (Certificate.slice0Claims codec) lcbKey lcbProfile
+      (Driver.slice0Claim codec.format lcbKey) =
+      .ok ⟨Driver.slice0Instance .lcb .checked, Driver.slice0Claim codec.format lcbKey, codec⟩ := rfl
 
 /-! ## The registered LLVM instance through the same selection and run binding -/
 

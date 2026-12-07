@@ -1803,31 +1803,37 @@ example (native : ImageTheorem.Profile) :
     Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
       (testClaim .llvm) = .ok (testSelection .llvm) := rfl
 
--- Another format, evidence version, statement or key is refused at selection.
+-- Another format, evidence version, statement or key is refused at selection, by the claim check:
+-- the registered claim (the baseline above) is selected at the same key, registry and profile.
 example (native : ImageTheorem.Profile) :
-    (Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
-        { testClaim .llvm with format := testCodec.version + 1 }).toBool = false ∧
-    (Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
-        { testClaim .llvm with evidenceVersion := Driver.slice0EvidenceVersion + 1 }).toBool = false ∧
-    (Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
-        { testClaim .llvm with statement := (testClaim .lcb).statement }).toBool = false ∧
-    (Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
-        (testClaim .lcb)).toBool = false ∧
-    (Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
-        (Driver.slice0Claim testCodec.version ⟨ConcreteSpec.StageInterface.slice0, .llvm, .unchecked⟩)).toBool =
-      false :=
+    let refused : Except Concrete.Refusal (ClaimSelection (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩) :=
+      .error (.internal "the claim, format or evidence version is not the key's registered claim")
+    Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
+        { testClaim .llvm with format := testCodec.version + 1 } = refused ∧
+    Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
+        { testClaim .llvm with evidenceVersion := Driver.slice0EvidenceVersion + 1 } = refused ∧
+    Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
+        { testClaim .llvm with statement := (testClaim .lcb).statement } = refused ∧
+    Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
+        (testClaim .lcb) = refused ∧
+    Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
+        (Driver.slice0Claim testCodec.version ⟨ConcreteSpec.StageInterface.slice0, .llvm, .unchecked⟩) =
+      refused :=
   ⟨rfl, rfl, rfl, rfl, rfl⟩
 
--- A profile of the other backend is no full profile of the key's backend, a slice without a
--- registered instance is refused, and so is a registration whose claim is not in its codec's
--- format.
+-- A profile of the other backend is no full profile of the key's backend; a slice without a
+-- registered instance is refused by the instance selection; and a registration whose claim is not
+-- in its codec's format is refused by the well-formedness check, at the baseline's key, profile
+-- and claim.
 example (native : ImageTheorem.Profile) :
     Driver.ProfileFor.select? (checkedKey .llvm).backend (Premises.RegistryLCBProfile native) = none ∧
-    (Driver.selectClaim testClaims ⟨⟨⟨1, by decide⟩⟩, .llvm, .checked⟩
+    Driver.selectClaim testClaims ⟨⟨⟨1, by decide⟩⟩, .llvm, .checked⟩
         ⟨Premises.RegistryLLVMProfile native, rfl⟩
-        { testClaim .llvm with key := ⟨⟨⟨1, by decide⟩⟩, .llvm, .checked⟩ }).toBool = false ∧
-    (Driver.selectClaim { testClaims with format := fun c => c.codec.version + 1 } (checkedKey .llvm)
-        ⟨Premises.RegistryLLVMProfile native, rfl⟩ (testClaim .llvm)).toBool = false :=
+        { testClaim .llvm with key := ⟨⟨⟨1, by decide⟩⟩, .llvm, .checked⟩ } =
+      .error (.internal "no registered instance for slice 1") ∧
+    Driver.selectClaim { testClaims with format := fun c => c.codec.version + 1 } (checkedKey .llvm)
+        ⟨Premises.RegistryLLVMProfile native, rfl⟩ (testClaim .llvm) =
+      .error (.internal "the key's registered claim is not of its key and its codec's format") :=
   ⟨rfl, rfl, rfl⟩
 
 open Interfaces in
