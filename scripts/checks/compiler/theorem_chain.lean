@@ -1639,6 +1639,19 @@ theorem repackedRefines : Concrete.Premises.Slice0SourceToLCB := by
   | checked => exact repackedCompose (checkedLCBSpine.realize (ready ran) ran)
   | unchecked => exact registered_refines .unchecked ran
 
+/-- agy's probe (`sneakyByCasesCompose2`): a checked arm that splits, composing the witness in
+one branch and re-proving the conclusion from the validated stages in the other. -/
+theorem byCasesRefines : Concrete.Premises.Slice0SourceToLCB := by
+  intro target maxSlots maxStack maxWork route input output ran
+  cases route with
+  | checked =>
+    by_cases h : maxWork = 0
+    · exact directChecked ran
+    · exact And.left (Concrete.Chain.compose (backend := .lcb) (bundle := passes)
+        (profile := runProfile target maxSlots maxStack maxWork) checkedLCBSpine ⟨input, output, ran⟩
+        (ready ran))
+  | unchecked => exact registered_refines .unchecked ran
+
 /-- Codex's probe: a printer premise mapped to `False`. -/
 def falsePrint {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     (_ : Passes slice0 ⟨.llvm, target, maxSlots, maxStack, maxWork⟩) : Prop := False
@@ -1787,6 +1800,9 @@ open TheoremChain in
     ("a root repacking the realization for the route composition (Codex's probe)",
       { base with chains := editChain lcbChecked fun e => { e with root := ``TheoremChainControls.repackedRefines } },
       "repackedRefines: the checked arm is TheoremChainControls.repackedCompose, not the chain composer's run conclusion"),
+    ("a root whose arm splits between the composer and a direct proof (agy's sneakyByCasesCompose2)",
+      { base with chains := editChain lcbChecked fun e => { e with root := ``TheoremChainControls.byCasesRefines } },
+      "byCasesRefines: the checked arm is dite, not the chain composer's run conclusion"),
     ("a root composing a copy of its witness",
       { base with chains := editChain lcbChecked fun e => { e with root := ``TheoremChainControls.copiedRefines } },
       "copiedRefines: the checked arm composes TheoremChainControls.copiedSpine, not its witness Concrete.Slice0EndToEnd.checkedLCBSpine"),
