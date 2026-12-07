@@ -451,6 +451,9 @@ jobs:
         uses: ./.github/actions/lake-packages
       - name: Manifest tests (LLVM and LCB, native; shard ${{ matrix.shard }})
         run: nix develop --command bash scripts/checks/compiler/tests.sh ${{ matrix.shard }}
+      - name: Slice 0 generated corpus controls
+        if: matrix.shard == 'gates'
+        run: nix develop --command bash scripts/checks/compiler/diff_fuzz/gate.sh
 
   # The specification and interface mutation controls (scripts/checks/compiler/mutation_controls.sh): each
   # mutant rebuilds, in a variant library, every module that imports the mutated one and checks
