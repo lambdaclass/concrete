@@ -1422,10 +1422,29 @@ Step 5, second part (round 9):
   every runtime check (`checkStmtWith_evidence_refusal`: the evidence test is the only source of
   `additionOverflowUnproven`). `checkProgramWith_runtime_error` is the converse reading.
 
+Step 5, third part (round 10):
+
+- Ordered operand slots. `LocatedStraightBinding.operandSpans` holds the written operand of each
+  Core read of the operation, in the checker's read order (`StraightBinding.reads`), and
+  `StraightEnd.ret` carries its result span. `CoreInput.DiagnosticLocationsWF` now requires one
+  slot per read (`LocatedStraightBinding.SlotsWF`) and that every span of
+  `StraightProgram.diagnosticSpans` (declarations, binders, the result and every operand slot)
+  binds, on both slices. Readiness proves it from the source: `surface1SpansBind_ready`
+  (`Frontend/Validate.lean`) for Slice 1, `earlyProgram_coreInput_wf` for Slice 0
+  (`AdmissionView.zero_slotsWF`).
+- Typed refusal selectors. A Core refusal's spans are resolved at a `WrittenOccurrence`
+  (declaration, binder, operation, operand slot, or the binder of a local) by
+  `StraightProgram.locate`; `StraightProgram.primaryOccurrence` and `relatedOccurrences` select
+  them, and `AdmissionView.render` is their composition. A rejected literal is reported at the first
+  operand slot that reads it, on both slices: `StraightProgram.primaryOccurrence_operand` proves
+  that slot reads the literal and no earlier read does. `render_of_checkProgramWith_error`
+  (`IntegratedCore/DischargeTransfer.lean`) now takes the slot premise, which every well-formed
+  input supplies (`AdmissionView.Represents.slotsWF`). Controls in
+  `Frontend/Slice1Preparation.lean`: `1 + 256` is refused at `256`, `300 + 300` at the left
+  operand, and the right operand or the operator is rejected as a swapped span.
+
 Step 5 obligations still open (not yet stated as theorems): `run = .error r ↔
-firstApplicableRefusal … r` with tie priorities; ordered operand slots on
-`LocatedStraightBinding`, a result span on `StraightEnd.ret` and typed refusal selectors (with
-`Ready → DiagnosticLocationsWF` over them); structural work bounds for `prepareSurface1` and
+firstApplicableRefusal … r` with tie priorities; structural work bounds for `prepareSurface1` and
 `checkProgramWith`.
 
 #### Equation ownership and manifest
