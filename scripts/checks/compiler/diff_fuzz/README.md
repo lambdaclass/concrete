@@ -51,16 +51,14 @@ The generated corpus gate runs as a separate step in the CI gates shard.
 After building `Concrete`, run it locally with:
 
 ```sh
-LEAN_NUM_THREADS=4 nix develop .#fuzz --command concrete-slice0-fuzz
+LEAN_NUM_THREADS=4 nix develop --command bash -ec 'source scripts/checks/lib/gate_env.sh; gate_limits 64 40000; exec bash scripts/checks/lib/bounded.sh 180 lean -M 16000 -DwarningAsError=true --run scripts/checks/compiler/diff_fuzz/Gate.lean'
 ```
 
-Pass `--controls-only` to exercise the watchdog without compiling or running
-the corpus. Lean starts each attempt in a fresh session, tracks its deadline
-independently of its output, and sends KILL to the group before retrying.
-The pinned Bash launcher applies the lower of each inherited soft or hard
-limit and the watchdog ceiling (64 GiB of address space and 40,000 processes).
-The Linux and macOS CI gate jobs run the same watchdog controls, including
-kernel enforcement of a lower process and address-space ceiling.
+The standalone shared runner calls `bounded_run` for the whole Lean gate.
+Its 180-second budget combines the previous 60-second generator and 120-second
+corpus budgets. The existing `gate_limits` helper applies the original caps.
+The shared watchdog's deadline and retry controls are in
+[`lake_packages.sh`](../../lake_packages.sh#L533).
 
 The gate runs the generator self-test and submits replayed bytes to the
 production registry. It checks returns on registered Memory carriers for
