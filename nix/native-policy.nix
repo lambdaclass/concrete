@@ -57,9 +57,11 @@ let
     nativeBuildInputs = [ pkgs.python3 pkgs.nix ];
     exportReferencesGraph.nativeClosure = roots;
     inherit plan;
-  } // extra) ''
+  } // extra) (lib.optionalString (command == "check") ''
+    python3 -I ${./check-policy-schema.py} ${extra.candidate}
+  '' + ''
     python3 -I ${./native-policy.py} ${command} "''${outputs[out]}"
-  '';
+  '');
 in rec {
   policy = policyBuild "concrete-native-tool-policy" {} "generate";
   check = concrete: policyBuild "concrete-native-tool-policy-check" {
