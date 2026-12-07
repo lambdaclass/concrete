@@ -38,6 +38,8 @@
     "review/both_operands_trap.con": {"checked": "refuse", "unchecked": "admit", "rule": "core/AdditionFits", "value": null, "exit": 134, "first_trap": {"kind": "arithmeticOverflow", "start": 30, "stop": 31, "line": 1, "column": 31, "site": 0}},
     "review/byte_token.con": {"checked": "refuse", "unchecked": "refuse", "rule": "eligibility/AdmittedProduction", "value": null, "exit": null, "first_trap": null},
     "review/digit_separator.con": {"checked": "refuse", "unchecked": "refuse", "rule": "lex/Lexed", "value": null, "exit": null, "first_trap": null},
+    "review/digits_at_limit.con": {"checked": "refuse", "unchecked": "refuse", "rule": "core/LiteralTyped", "value": null, "exit": null, "first_trap": null},
+    "review/digits_over_limit.con": {"checked": "refuse", "unchecked": "refuse", "rule": "core/LiteralTyped", "value": null, "exit": null, "first_trap": null, "scanner": {"outcome": "incomplete", "rule": "lex/WithinLimit"}},
     "review/duplicate_local.con": {"checked": "refuse", "unchecked": "refuse", "rule": "surface/FreshLocal", "value": null, "exit": null, "first_trap": null},
     "review/eligibility_order.con": {"checked": "refuse", "unchecked": "refuse", "rule": "eligibility/DecimalLiteral", "value": null, "exit": null, "first_trap": null},
     "review/embedded_bom.con": {"checked": "refuse", "unchecked": "refuse", "rule": "encoding/Lexed", "value": null, "exit": null, "first_trap": null},

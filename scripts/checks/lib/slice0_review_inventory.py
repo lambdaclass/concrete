@@ -16,10 +16,17 @@ SHARED_REFUSALS = {
     "surface/ReachableBody", "surface/ExpectedTypeLiteral", "surface/LocalBound",
     "surface/FreshLocal", "surface/UnreservedLocal", "core/LiteralTyped", "core/LocalsUsed",
 }
-PENDING_STAGES = {
-    "syntax": {"encoding", "lex", "parse"},
-    "unsupported_form": {"eligibility"},
-    "checker": {"surface", "core"},
+# The legacy pending rows compare RefusalCause.code, which groups two surface rules
+# with eligibility and the remaining surface rules with Core.
+PENDING_RULES = {
+    "syntax": {"encoding/Lexed", "lex/Lexed", "parse/Parsed"},
+    "unsupported_form": {
+        "eligibility/AdmittedProduction", "eligibility/DecimalLiteral",
+        "surface/EntryName", "surface/NamedBinding",
+    },
+}
+PENDING_RULES["checker"] = SHARED_REFUSALS - set().union(*PENDING_RULES.values()) | {
+    "core/AdditionFits",
 }
 
 
@@ -52,7 +59,7 @@ def agrees_with_manifest(program, expect, row):
             return not admitted and row["rule"].split("/")[1] == (
                 "ReachableBody" if rule == "STMT-14" else rule)
         case ["pending-refusal", "1", kind]:
-            return not admitted and row["rule"].split("/")[0] in PENDING_STAGES[kind]
+            return not admitted and row["rule"] in PENDING_RULES[kind]
         case _:
             return False
 
@@ -71,6 +78,10 @@ def check(root, inventory, manifest_rows):
     for name, row in rows.items():
         require(not (root / name).is_symlink(), f"{name}: source must be a regular file")
         base = {"checked", "unchecked", "value", "exit", "first_trap"}
+        if "scanner" in row:
+            require(row["scanner"] == {"outcome": "incomplete", "rule": "lex/WithinLimit"},
+                    f"{name}: invalid scanner cutoff expectation")
+            base.add("scanner")
         trap = row["first_trap"]
         route = row["checked"], row["unchecked"]
         if route == ("admit", "admit"):
@@ -135,6 +146,9 @@ def check_controls(root, inventory, manifest_rows):
             ("after_return.con", {"rule": "surface/Returns"}, drift),
             ("syntax_error.con", {"rule": "surface/Returns"}, drift),
             ("lcb_value_limit.con", {"value": 43, "exit": 43}, drift),
+            ("review/digits_over_limit.con",
+             {"scanner": {"outcome": "refuse", "rule": "lex/WithinLimit"}},
+             "invalid scanner cutoff expectation"),
         ):
             changed = {**rows, name: {**rows[name], **update}}
             rejects(json.dumps({**data, "fixtures": changed}), f"{name}: {diagnostic}")
