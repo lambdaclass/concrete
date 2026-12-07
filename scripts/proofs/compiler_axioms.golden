@@ -2402,6 +2402,7 @@ Concrete.Interfaces.LexRefusal.source.inj
 Concrete.Interfaces.LexRefusal.source.injEq	propext
 Concrete.Interfaces.LexRefusal.source.sizeOf_spec	
 Concrete.Interfaces.LexRefuses.eq_1	Classical.choice Quot.sound propext
+Concrete.Interfaces.Lexes.tokensInEntry	Classical.choice Quot.sound propext
 Concrete.Interfaces.Lexes.tokensOrdered	Classical.choice Quot.sound propext
 Concrete.Interfaces.Literal.mk.inj	
 Concrete.Interfaces.Literal.mk.injEq	propext
@@ -3774,9 +3775,8 @@ Concrete.Interfaces.reachGraphLoop.eq_1
 Concrete.Interfaces.reachGraphLoop.eq_2	
 Concrete.Interfaces.reachGraphLoop.eq_def	
 Concrete.Interfaces.readArgs_effects	Quot.sound propext
+Concrete.Interfaces.reconstruct_tokensInEntry	Quot.sound propext	+1 simp auxiliaries
 Concrete.Interfaces.reconstruct_tokensOrdered	Quot.sound propext
-Concrete.Interfaces.reconstruct_tokensOrdered._proof_1_1	Quot.sound propext
-Concrete.Interfaces.reconstruct_tokensOrdered._proof_1_2	Quot.sound propext
 Concrete.Interfaces.regDecl.eq_1	propext
 Concrete.Interfaces.registerDecls.eq_1	propext
 Concrete.Interfaces.registerDecls_length	propext
@@ -8626,6 +8626,9 @@ _private.Concrete.Interfaces.Pipeline.0.Concrete.Interfaces.list_pairwise_of_ran
 _private.Concrete.Interfaces.Pipeline.0.Concrete.Interfaces.prependStageOverPasses_validated	Quot.sound propext
 _private.Concrete.Interfaces.Pipeline.0.Concrete.Interfaces.reconstructAppend_spec	Quot.sound propext	+1 simp auxiliaries
 _private.Concrete.Interfaces.Pipeline.0.Concrete.Interfaces.reconstructAppend_spec._proof_1_2	Quot.sound propext
+_private.Concrete.Interfaces.Pipeline.0.Concrete.Interfaces.reconstruct_tokenFacts	Quot.sound propext
+_private.Concrete.Interfaces.Pipeline.0.Concrete.Interfaces.reconstruct_tokenFacts._proof_1_1	Quot.sound propext
+_private.Concrete.Interfaces.Pipeline.0.Concrete.Interfaces.reconstruct_tokenFacts._proof_1_2	Quot.sound propext
 _private.Concrete.Interfaces.Pipeline.0.Option.bind.match_1.eq_1	
 _private.Concrete.Interfaces.Pipeline.0.Option.bind.match_1.eq_2	
 _private.Concrete.Lex.0.Concrete.Lex.Bridge.fixed_plain	Classical.choice Quot.sound propext
