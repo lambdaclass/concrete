@@ -2577,6 +2577,12 @@ def AdmissionSound {language : CoreLanguage}
 end ConcreteSpec.StageInterface
 
 -- Realize equation lemmas here so importers share the definer’s realization.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.bindingSites.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.bindingSites.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.trapSites.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.asAtom.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.expr1.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionInput.CheckerRefuses.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.asAtom._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.asAtom._sparseCasesOn_2.else_eq

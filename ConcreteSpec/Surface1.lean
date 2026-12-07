@@ -376,3 +376,12 @@ end ConcreteSpec.Surface1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.SourceProgram.spans.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.Statement.spans.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.Statement.span.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.Expr.compound.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.Expr.materialized.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.Expr.materialized._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.bindingSlots.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.bodySites.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.bodySites.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.operandSlots.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.operandSlots.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.operandSlots._sparseCasesOn_1.else_eq

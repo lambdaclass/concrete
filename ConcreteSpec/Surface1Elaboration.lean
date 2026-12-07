@@ -80,3 +80,4 @@ end ConcreteSpec.Surface1
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh).
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.SourcePermitted.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.processResult.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.Elaborated.ofPrepared.eq_1
