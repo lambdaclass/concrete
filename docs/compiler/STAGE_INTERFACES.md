@@ -1443,9 +1443,27 @@ Step 5, third part (round 10):
   `Frontend/Slice1Preparation.lean`: `1 + 256` is refused at `256`, `300 + 300` at the left
   operand, and the right operand or the operator is rejected as a swapped span.
 
-Step 5 obligations still open (not yet stated as theorems): `run = .error r ↔
-firstApplicableRefusal … r` with tie priorities; structural work bounds for `prepareSurface1` and
-`checkProgramWith`.
+Step 5, fourth part (round 11):
+
+- Refusal equivalence. `FirstApplicableRefusal src r` (`StageInterface.lean`) is the first failing
+  check of the written-order preparation specification `SurfacePreparation.preparationChecks`
+  (per declaration and statement, in written order; at one binder, freshness before the reserved
+  name), else, after a successful preparation, Core's first refusal `CoreFirstRefusal`
+  (`Spec/Slice1Checker.lean`: declarations, then the first refused statement after an admitted
+  prefix, then the end) rendered at its written occurrence. Preparation precedes Core.
+  `IntegratedCore.admissionEntry_one_error_iff` proves the registered Slice 1 admission entry
+  refuses with `r` exactly when `FirstApplicableRefusal src r`, from
+  `prepareSurface1_refusalOf` (`Proofs/Surface1Preparation.lean`) and
+  `checkProgramWith_error_iff` (`Proofs/Checker.lean`). Controls: in `256 + y` the unbound `y`
+  is refused at preparation although Core would reject the earlier literal.
+- Structural work bounds. `Concrete/Frontend/Work.lean` and `Concrete/Frontend/CoreWork.lean`
+  mirror `prepareSurface1` and `checkProgramWith` on the step-metered `Validation.Checker`, one
+  step per inspected constructor and per element a lookup, membership, search or update visits,
+  evidence lookups included. `prepareSurface1W_outcome` and `checkProgramWithW_outcome` prove
+  each reaches the original's result; `prepareSurface1W_cost` (`prepareUnits * prepareScan`) and
+  `checkProgramWithW_cost` (`coreUnits * coreScan`) bound the metered cost on success and
+  refusal; `Checker.run_of_cost_le` turns either into the run under that budget. Controls pin the
+  exact cost of admitted and refused programs, and one step less runs out.
 
 #### Equation ownership and manifest
 
