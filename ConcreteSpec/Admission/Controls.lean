@@ -244,10 +244,16 @@ theorem prepareSurface0_stage_order :
 -- cites registered `Surface1.StructDeclared@1` at `Option` [22, 28) before lowering RHS `1`.
 theorem slice1_destructure_unknown_struct_located :
     let optionSpan : Surface0.Span := ⟨22, 28, 1, 23, ⟨0⟩⟩
+    let other : Surface0.Span := ⟨0, 0, 1, 1, ⟨0⟩⟩
+    let ret0 : Surface1.Statement := .ret (.integer 0 none other) other other
     let prog : Surface1.SourceProgram :=
-      ⟨[], "main", [.bind "Option" .destructure (.integer 1 none) optionSpan, .ret (.integer 0 none)]⟩
+      ⟨[], "main", other,
+        [.bind "Option" (.destructure other) (.integer 1 none other) optionSpan other other, ret0],
+        other⟩
     let declProg : Surface1.SourceProgram :=
-      ⟨["Token"], "main", [.bind "Token" .destructure (.construct "Token") optionSpan, .ret (.integer 0 none)]⟩
+      ⟨[⟨"Token", other, other⟩], "main", other,
+        [.bind "Token" (.destructure other) (.construct "Token" other other) optionSpan other other,
+          ret0], other⟩
     Surface1.elaborateChecked prog = .error (.unknownDestructuredStruct "Option" optionSpan) ∧
     (Surface1.ElaborationRefusal.unknownDestructuredStruct "Option" optionSpan).ruleId =
       some ⟨``Surface1.StructDeclared, 1⟩ ∧

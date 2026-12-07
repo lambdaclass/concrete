@@ -22,55 +22,91 @@ namespace ConcreteSpec.Surface1
 open Surface0 (Terminal Token Span Lexes intrinsicNames)
 open Core (AList SiteId SourcePath)
 
+/-- A written Slice 1 expression. Every leaf keeps the span of its written token. Grouping
+parentheses add no node; their extent is carried by the derivation (`AtomDerives.group`). -/
 inductive Expr where
-  | integer (value : Nat) (suffix : Option IntTy)
-  | local (name : String)
-  | construct (name : String)
-  | move (name : String)
+  | integer (value : Nat) (suffix : Option IntTy) (span : Span)
+  | local (name : String) (span : Span)
+  /-- `name {}`: the constructor name and the extent from the name to the closing brace. -/
+  | construct (name : String) (nameSpan : Span) (extent : Span)
+  | move (name : String) (keyword : Span) (nameSpan : Span)
   | add (left right : Expr) (site : Span)
   deriving Repr
 
 inductive LetTail where
-  | typed (ty : Ty)
-  | destructure
+  /-- `: ty`, keeping the written type token. -/
+  | typed (ty : Ty) (tySpan : Span)
+  /-- `{}` after the struct name; `close` is the written closing brace. -/
+  | destructure (close : Span)
   deriving Repr
 
 inductive Statement where
-  | bind (name : String) (tail : LetTail) (rhs : Expr) (nameSpan : Span)
-  | ret (rhs : Expr)
-  | call (name : String) (site : Span)
+  /-- `let name tail = rhs;`: binder (or `_`) token, the exact extent of the written RHS,
+  and the statement extent from `let` through `;`. -/
+  | bind (name : String) (tail : LetTail) (rhs : Expr) (nameSpan : Span) (rhsSpan : Span)
+      (span : Span)
+  /-- `return rhs;`: the exact extent of the written operand and of the statement. -/
+  | ret (rhs : Expr) (operand : Span) (span : Span)
+  /-- `name();`: the callee token and the statement extent. -/
+  | call (name : String) (site : Span) (span : Span)
+  deriving Repr
+
+def Statement.span : Statement → Span
+  | .bind _ _ _ _ _ span | .ret _ _ span | .call _ _ span => span
+
+/-- `struct name {}`: the declared name and the declaration extent. -/
+structure Decl where
+  name : String
+  nameSpan : Span
+  span : Span
   deriving Repr
 
 structure SourceProgram where
-  decls : List String
+  decls : List Decl
   name : String
+  nameSpan : Span
   body : List Statement
+  closeBrace : Span
   deriving Repr
+
+/-- Declared struct names, in written order. -/
+def SourceProgram.declNames (src : SourceProgram) : List String :=
+  src.decls.map Decl.name
 
 private def fixed (kind : Terminal) (span : Span) (plain : kind.IsFixed := by decide) : Token := ⟨.fixed kind plain, span⟩
 private def named (name : String) (span : Span) : Token := ⟨.name name, span⟩
 
+/-- The extent `first` through `last` of a written construct: `first`'s file and start
+coordinates, `last`'s end (the Slice 0 `statementSpan` convention). -/
+abbrev extent (first last : Span) : Span := Surface0.statementSpan first last
+
+/- Every expression derivation carries the exact extent of its written tokens, including
+grouping parentheses: the first token's start through the last token's end. -/
 mutual
-  inductive ExprDerives : List Token → Expr → Prop
-    | expr {head tail initial result} : AtomDerives head initial →
-        MoreDerives initial tail result → ExprDerives (head ++ tail) result
+  inductive ExprDerives : List Token → Expr → Span → Prop
+    | expr {head tail initial result first last} : AtomDerives head initial first →
+        MoreDerives initial first tail result last → ExprDerives (head ++ tail) result last
 
-  inductive MoreDerives : Expr → List Token → Expr → Prop
-    | nil (lhs : Expr) : MoreDerives lhs [] lhs
-    | more {lhs rhs result site head tail} : AtomDerives head rhs →
-        MoreDerives (.add lhs rhs site) tail result →
-        MoreDerives lhs (fixed .plus site :: (head ++ tail)) result
+  /-- `MoreDerives lhs lhsExtent tokens result resultExtent`: a left-folded `+` tail. -/
+  inductive MoreDerives : Expr → Span → List Token → Expr → Span → Prop
+    | nil (lhs : Expr) (span : Span) : MoreDerives lhs span [] lhs span
+    | more {lhs lhsSpan rhs rhsSpan result resultSpan site head tail} :
+        AtomDerives head rhs rhsSpan →
+        MoreDerives (.add lhs rhs site) (extent lhsSpan rhsSpan) tail result resultSpan →
+        MoreDerives lhs lhsSpan (fixed .plus site :: (head ++ tail)) result resultSpan
 
-  inductive AtomDerives : List Token → Expr → Prop
+  inductive AtomDerives : List Token → Expr → Span → Prop
     | integer (value suffix span) :
-        AtomDerives [⟨.integer value .decimal suffix, span⟩] (.integer value suffix)
-    | local (name span) : AtomDerives [named name span] (.local name)
+        AtomDerives [⟨.integer value .decimal suffix, span⟩] (.integer value suffix span) span
+    | local (name span) : AtomDerives [named name span] (.local name span) span
     | construct (name span lb rb) :
-        AtomDerives [named name span, fixed .lbrace lb, fixed .rbrace rb] (.construct name)
+        AtomDerives [named name span, fixed .lbrace lb, fixed .rbrace rb]
+          (.construct name span (extent span rb)) (extent span rb)
     | move (name keyword span) :
-        AtomDerives [fixed .move_ keyword, named name span] (.move name)
-    | group {inner e} (lp rp) : ExprDerives inner e →
-        AtomDerives (fixed .lparen lp :: (inner ++ [fixed .rparen rp])) e
+        AtomDerives [fixed .move_ keyword, named name span] (.move name keyword span)
+          (extent keyword span)
+    | group {inner e innerSpan} (lp rp) : ExprDerives inner e innerSpan →
+        AtomDerives (fixed .lparen lp :: (inner ++ [fixed .rparen rp])) e (extent lp rp)
 end
 
 def u8 : Ty := .scalar (.int .u8)
@@ -81,38 +117,41 @@ inductive TypeDerives : Token → Ty → Prop
 
 inductive LetTailDerives : List Token → LetTail → Prop
   | typed {token ty} (colon) : TypeDerives token ty →
-      LetTailDerives [fixed .colon colon, token] (.typed ty)
-  | destructure (lb rb) : LetTailDerives [fixed .lbrace lb, fixed .rbrace rb] .destructure
+      LetTailDerives [fixed .colon colon, token] (.typed ty token.span)
+  | destructure (lb rb) : LetTailDerives [fixed .lbrace lb, fixed .rbrace rb] (.destructure rb)
 
 inductive BodyDerives : List Token → List Statement → Prop
   | nil : BodyDerives [] []
-  | ret {expr tail rhs rest} (keyword semi) : ExprDerives expr rhs → BodyDerives tail rest →
+  | ret {expr tail rhs operand rest} (keyword semi) : ExprDerives expr rhs operand →
+      BodyDerives tail rest →
       BodyDerives ([fixed .return_ keyword] ++ expr ++ [fixed .semi semi] ++ tail)
-        (.ret rhs :: rest)
-  | bind {head expr tail name binder rhs rest} (keyword nameSpan eq semi) :
-      LetTailDerives head binder → ExprDerives expr rhs → BodyDerives tail rest →
+        (.ret rhs operand (extent keyword semi) :: rest)
+  | bind {head expr tail name binder rhs rhsSpan rest} (keyword nameSpan eq semi) :
+      LetTailDerives head binder → ExprDerives expr rhs rhsSpan → BodyDerives tail rest →
       BodyDerives ([fixed .let_ keyword, named name nameSpan] ++ head ++ [fixed .equal eq] ++
-        expr ++ [fixed .semi semi] ++ tail) (.bind name binder rhs nameSpan :: rest)
-  | wildcard {token expr tail ty rhs rest} (keyword mark colon eq semi) :
-      TypeDerives token ty → ExprDerives expr rhs → BodyDerives tail rest →
+        expr ++ [fixed .semi semi] ++ tail)
+        (.bind name binder rhs nameSpan rhsSpan (extent keyword semi) :: rest)
+  | wildcard {token expr tail ty rhs rhsSpan rest} (keyword mark colon eq semi) :
+      TypeDerives token ty → ExprDerives expr rhs rhsSpan → BodyDerives tail rest →
       BodyDerives ([fixed .let_ keyword, fixed .wildcard mark, fixed .colon colon, token,
-        fixed .equal eq] ++ expr ++ [fixed .semi semi] ++ tail) (.bind "_" (.typed ty) rhs mark :: rest)
+        fixed .equal eq] ++ expr ++ [fixed .semi semi] ++ tail)
+        (.bind "_" (.typed ty token.span) rhs mark rhsSpan (extent keyword semi) :: rest)
   | call {name tail rest} (site lp rp semi) : BodyDerives tail rest →
       BodyDerives ([named name site, fixed .lparen lp, fixed .rparen rp, fixed .semi semi] ++ tail)
-        (.call name site :: rest)
+        (.call name site (extent site semi) :: rest)
 
-inductive DeclsDerive : List Token → List String → Prop
+inductive DeclsDerive : List Token → List Decl → Prop
   | nil : DeclsDerive [] []
-  | cons {tokens names} (name keyword nameSpan lb rb) : DeclsDerive tokens names →
+  | cons {tokens decls} (name keyword nameSpan lb rb) : DeclsDerive tokens decls →
       DeclsDerive ([fixed .struct_ keyword, named name nameSpan, fixed .lbrace lb,
-        fixed .rbrace rb] ++ tokens) (name :: names)
+        fixed .rbrace rb] ++ tokens) (⟨name, nameSpan, extent keyword rb⟩ :: decls)
 
 inductive Derives : List Token → SourceProgram → Prop
   | program {declTokens body decls statements} (name keyword nameSpan lp rp arrow ty lb rb) :
       DeclsDerive declTokens decls → BodyDerives body statements →
       Derives (declTokens ++ [fixed .fn keyword, named name nameSpan, fixed .lparen lp,
         fixed .rparen rp, fixed .arrow arrow, fixed .u8 ty, fixed .lbrace lb] ++
-        body ++ [fixed .rbrace rb]) ⟨decls, name, statements⟩
+        body ++ [fixed .rbrace rb]) ⟨decls, name, nameSpan, statements, rb⟩
 
 /-- The builtin type spellings reserved by the shared lexical specification. -/
 abbrev builtinTypeNames : List String := Surface0.builtinTypeNames
@@ -153,17 +192,17 @@ private def asU8Atom (source : Expr) (e : ConcreteSpec.Expr) (state : State) :
 /-- Resolve reads by their written form. Arithmetic operands expect u8, and introducing
 an A-normal temporary for a sum preserves that expected type. -/
 private def lowerExpr (scope : Scope) : Expr → Ty → State → Option (ConcreteSpec.Expr × State)
-  | .integer value suffix, expected, state =>
+  | .integer value suffix _, expected, state =>
     if expected = u8 ∧ suffix = none then some (.atom (.int .u8 value), state) else none
-  | .local name, expected, state => do
+  | .local name _, expected, state => do
     let (var, ty) ← AList.lookup scope name
     if ty = u8 ∧ expected = u8 then some (.atom (.copy var), state) else none
-  | .move name, expected, state => do
+  | .move name _ _, expected, state => do
     let (var, ty) ← AList.lookup scope name
     match ty with
     | .scalar _ => none
     | .struct _ => if ty = expected then some (.atom (.move var), state) else none
-  | .construct name, expected, state =>
+  | .construct name _ _, expected, state =>
     if expected = .struct ⟨name⟩ then some (.mk ⟨name⟩ [], state) else none
   | .add left right span, expected, state => do
     if expected ≠ u8 then none else
@@ -220,19 +259,19 @@ def ElaborationRefusal.span? : ElaborationRefusal → Option Span
 
 private def lowerBodyChecked (decls : List String) (scope : Scope) :
     List Statement → State → Except ElaborationRefusal (Terminator × State)
-  | [.ret rhs], state =>
+  | [.ret rhs _ _], state =>
     match lowerExpr scope rhs u8 state with
     | none => .error .invalid
     | some (value, state) =>
       match asU8Atom rhs value state with
       | some (atom, state) => .ok (.ret atom, state)
       | none => .error .invalid
-  | [.call name span], state =>
+  | [.call name span _], state =>
     if name = "abort" then
       let (site, state) := state.site span
       .ok (.abort site, state)
     else .error .invalid
-  | .bind name (.typed ty) rhs nameSpan :: rest, state =>
+  | .bind name (.typed ty _) rhs nameSpan _ _ :: rest, state =>
     if !resolvesType decls ty then .error .invalid else
       match lowerExpr scope rhs ty state with
       | none => .error .invalid
@@ -244,7 +283,7 @@ private def lowerBodyChecked (decls : List String) (scope : Scope) :
           let (var, state) := state.bind ty value origin
           lowerBodyChecked decls ((name, (var, ty)) :: scope) rest state
         else .error .invalid
-  | .bind name .destructure rhs nameSpan :: rest, state =>
+  | .bind name (.destructure _) rhs nameSpan _ _ :: rest, state =>
     if !decls.contains name then .error (.unknownDestructuredStruct name nameSpan) else
       match lowerExpr scope rhs (.struct ⟨name⟩) state with
       | none => .error .invalid
@@ -259,11 +298,11 @@ structure Elaborated where
   origins : List Span
 
 def elaborateChecked (src : SourceProgram) : Except ElaborationRefusal Elaborated :=
-  if src.name ≠ "main" ∨ ¬ src.decls.all userName then .error .invalid else
-    match lowerBodyChecked src.decls [] src.body {} with
+  if src.name ≠ "main" ∨ ¬ src.declNames.all userName then .error .invalid else
+    match lowerBodyChecked src.declNames [] src.body {} with
     | .error err => .error err
     | .ok (ending, state) =>
-      let decls := src.decls.map fun name => StructDecl.mk ⟨name⟩ false []
+      let decls := src.declNames.map fun name => StructDecl.mk ⟨name⟩ false []
       let (body, origins) := state.reverseStatements.reverse.unzip
       .ok ⟨⟨decls, body, ending⟩, state.reverseSites.reverse, origins⟩
 
@@ -287,7 +326,7 @@ def Admitted (bytes : ByteArray) (out : Elaborated) : Prop :=
 /-- The final call in a derivation of these bytes supplies the reported abort span. -/
 def WrittenAbort (bytes : ByteArray) (out : Elaborated) (span : Span) : Prop :=
   ∃ tokens ast, Lexes bytes tokens ∧ Derives tokens ast ∧ elaborate ast = some out ∧
-    ast.body.getLast? = some (.call "abort" span)
+    ∃ statement, ast.body.getLast? = some (.call "abort" span statement)
 
 /-- The host observation has the process status and byte streams. The path is the admitted
 project-relative source path supplied at the observation boundary. -/
@@ -311,11 +350,11 @@ def processResult (path : SourcePath) (out : Elaborated) : Outcome → Option Pr
 /-- Elaboration binds an abort site to the actual final call token's span. -/
 private theorem lowerBodyChecked_abort {decls scope body state site result}
     (h : lowerBodyChecked decls scope body state = .ok (.abort site, result)) :
-    ∃ span, body.getLast? = some (.call "abort" span) ∧
+    ∃ span statement, body.getLast? = some (.call "abort" span statement) ∧
       result.reverseSites.head? = some (site, span) := by
-  have lift {head : Statement} {rest : List Statement} {span : Span}
-      (h : rest.getLast? = some (.call "abort" span)) :
-      (head :: rest).getLast? = some (.call "abort" span) := by
+  have lift {head : Statement} {rest : List Statement} {span statement : Span}
+      (h : rest.getLast? = some (.call "abort" span statement)) :
+      (head :: rest).getLast? = some (.call "abort" span statement) := by
     cases rest with
     | nil => contradiction
     | cons => exact h
@@ -323,7 +362,7 @@ private theorem lowerBodyChecked_abort {decls scope body state site result}
   | nil => cases h
   | cons stmt rest ih =>
     cases stmt with
-    | ret rhs =>
+    | ret rhs operand span =>
       cases rest with
       | nil =>
         unfold lowerBodyChecked at h
@@ -333,7 +372,7 @@ private theorem lowerBodyChecked_abort {decls scope body state site result}
           obtain ⟨value, next⟩ := pair
           cases ha : asU8Atom rhs value next <;> simp [hx, ha] at h
       | cons _ _ => cases h
-    | call name span =>
+    | call name span statement =>
       cases rest with
       | nil =>
         unfold lowerBodyChecked at h
@@ -342,12 +381,12 @@ private theorem lowerBodyChecked_abort {decls scope body state site result}
           simp only [↓reduceIte, State.site, Except.ok.injEq, Prod.mk.injEq,
             Terminator.abort.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
-          exact ⟨span, rfl, rfl⟩
+          exact ⟨span, statement, rfl, rfl⟩
         · simp [hn] at h
       | cons _ _ => cases h
-    | bind name tail rhs nameSpan =>
+    | bind name tail rhs nameSpan rhsSpan span =>
       cases tail with
-      | typed ty =>
+      | typed ty tySpan =>
         unfold lowerBodyChecked at h
         by_cases ht : resolvesType decls ty = true
         · simp only [ht, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
@@ -358,16 +397,16 @@ private theorem lowerBodyChecked_abort {decls scope body state site result}
             simp only [hx] at h
             by_cases hw : name = "_"
             · simp only [hw, ↓reduceIte] at h
-              obtain ⟨span, hs, hr⟩ := ih h
-              exact ⟨span, lift hs, hr⟩
+              obtain ⟨span, statement, hs, hr⟩ := ih h
+              exact ⟨span, statement, lift hs, hr⟩
             · simp only [hw, ↓reduceIte] at h
               split at h
-              · obtain ⟨span, hs, hr⟩ := ih h
-                exact ⟨span, lift hs, hr⟩
+              · obtain ⟨span, statement, hs, hr⟩ := ih h
+                exact ⟨span, statement, lift hs, hr⟩
               · cases h
         · simp only [ht, Bool.not_false, ↓reduceIte] at h
           cases h
-      | destructure =>
+      | destructure close =>
         unfold lowerBodyChecked at h
         by_cases hd : decls.contains name = true
         · simp only [hd, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
@@ -376,19 +415,19 @@ private theorem lowerBodyChecked_abort {decls scope body state site result}
           | some pair =>
             obtain ⟨expr, next⟩ := pair
             simp only [hx] at h
-            obtain ⟨span, hs, hr⟩ := ih h
-            exact ⟨span, lift hs, hr⟩
+            obtain ⟨span, statement, hs, hr⟩ := ih h
+            exact ⟨span, statement, lift hs, hr⟩
         · simp only [hd, Bool.not_false, ↓reduceIte] at h
           cases h
 
 theorem elaborate_abort {src : SourceProgram} {out : Elaborated} {site : SiteId}
     (h : elaborate src = some out) (he : out.core.ending = .abort site) :
-    ∃ span, src.body.getLast? = some (.call "abort" span) ∧
+    ∃ span statement, src.body.getLast? = some (.call "abort" span statement) ∧
       out.sites.getLast? = some (site, span) := by
   unfold elaborate elaborateChecked at h
   split at h
   · cases h
-  · cases hb : lowerBodyChecked src.decls [] src.body {} with
+  · cases hb : lowerBodyChecked src.declNames [] src.body {} with
     | error e => simp [hb, Except.toOption] at h
     | ok pair =>
       obtain ⟨ending, state⟩ := pair
@@ -396,8 +435,8 @@ theorem elaborate_abort {src : SourceProgram} {out : Elaborated} {site : SiteId}
       subst out
       change ending = _ at he
       subst ending
-      obtain ⟨span, hs, hl⟩ := lowerBodyChecked_abort hb
-      exact ⟨span, hs, by simpa using hl⟩
+      obtain ⟨span, statement, hs, hl⟩ := lowerBodyChecked_abort hb
+      exact ⟨span, statement, hs, by simpa using hl⟩
 
 end ConcreteSpec.Surface1
 
