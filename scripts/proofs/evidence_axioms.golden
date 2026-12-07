@@ -1208,7 +1208,18 @@ ConcreteSpec.Core.ProjectRegistry.syntaxDateTimeAccepted	Classical.choice Quot.s
 ConcreteSpec.Core.ProjectRegistry.syntaxFloatAccepted	Classical.choice Quot.sound propext
 ConcreteSpec.Core.ProjectRegistry.syntaxIntegerAccepted	Classical.choice Quot.sound propext
 ConcreteSpec.Core.ProjectRegistry.syntaxIntegerRefused	Classical.choice Quot.sound propext
+ConcreteSpec.Core.ProjectRegistry.syntaxLeapDayAccepted	Classical.choice Quot.sound propext
+ConcreteSpec.Core.ProjectRegistry.syntaxLeapDayRefused	Classical.choice Quot.sound propext
+ConcreteSpec.Core.ProjectRegistry.syntaxLeapSecondAccepted	Classical.choice Quot.sound propext
+ConcreteSpec.Core.ProjectRegistry.syntaxLeapSecondLocalDateTimeAccepted	Classical.choice Quot.sound propext
+ConcreteSpec.Core.ProjectRegistry.syntaxLeapSecondLocalDateTimeRefused	Classical.choice Quot.sound propext
+ConcreteSpec.Core.ProjectRegistry.syntaxLeapSecondLocalOnlyFiftyNineAccepted	Classical.choice Quot.sound propext
+ConcreteSpec.Core.ProjectRegistry.syntaxLeapSecondLocalOnlyRefused	Classical.choice Quot.sound propext
+ConcreteSpec.Core.ProjectRegistry.syntaxLeapSecondLocalTimeAccepted	Classical.choice Quot.sound propext
+ConcreteSpec.Core.ProjectRegistry.syntaxLeapSecondOffsetAccepted	Classical.choice Quot.sound propext
 ConcreteSpec.Core.ProjectRegistry.syntaxRefused	Classical.choice Quot.sound propext
+ConcreteSpec.Core.ProjectRegistry.syntaxSecondFiftyNineAccepted	Classical.choice Quot.sound propext
+ConcreteSpec.Core.ProjectRegistry.syntaxSecondSixtyRefused	Classical.choice Quot.sound propext
 ConcreteSpec.Core.ProjectRegistry.unknownRefused	propext
 ConcreteSpec.Core.ProjectRegistry.unsupportedPinRefused	
 ConcreteSpec.Core.ProjectRegistry.versionsAccepted	
@@ -1754,8 +1765,20 @@ Fin.Internal.ofNat.eq_1
 Fin.val.eq_1	
 GetElem.getElem.eq_1	
 HAdd.hAdd.eq_1	
+HMul.hMul.eq_1	
 HSub.hSub.eq_1	
 Inhabited.default.eq_1	
+Int.add.eq_1	
+Int.add.eq_2	
+Int.add.eq_3	
+Int.add.eq_4	
+Int.add.eq_def	
+Int.mul.eq_def	
+Int.neg.eq_1	
+Int.neg.eq_2	
+Int.negOfNat.eq_1	
+Int.negOfNat.eq_2	
+Int.sub.eq_1	
 LE.le.eq_1	
 List.any.eq_1	
 List.any.eq_2	
@@ -1775,6 +1798,9 @@ List.splitOnP.eq_1
 Membership.mem.eq_1	
 MonadExcept.throw.eq_1	
 MonadExceptOf.throw.eq_1	
+Mul.mul.eq_1	
+NatCast.natCast.eq_1	
+Neg.neg.eq_1	
 Not.eq_1	
 Option.any.eq_1	
 Option.any.eq_2	
@@ -1786,6 +1812,24 @@ Option.instBEq.beq.eq_def
 Option.instBEq.eq_1	
 Prod.fst.eq_1	
 Prod.snd.eq_1	
+Std.LinearOrderPackage.mk.congr_simp	propext
+Std.LinearOrderPackage.ofLE.eq_1	Classical.choice Quot.sound propext
+Std.LinearOrderPackage.toLinearPreorderPackage.eq_1	propext
+Std.LinearPreorderPackage.mk.congr_simp	propext
+Std.LinearPreorderPackage.ofLE.eq_1	propext
+Std.LinearPreorderPackage.toPreorderPackage.eq_1	propext
+Std.Packages.LinearOrderOfLEArgs.max.eq_1	propext
+Std.Packages.LinearOrderOfLEArgs.min.eq_1	propext
+Std.Packages.LinearOrderOfLEArgs.mk.congr_simp	propext
+Std.Packages.LinearOrderOfLEArgs.toLinearPreorderOfLEArgs.eq_1	propext
+Std.Packages.LinearPreorderOfLEArgs.mk.congr_simp	propext
+Std.Packages.LinearPreorderOfLEArgs.ord.eq_1	propext
+Std.Packages.LinearPreorderOfLEArgs.toPreorderOfLEArgs.eq_1	propext
+Std.Packages.PreorderOfLEArgs.beq.eq_1	
+Std.Packages.PreorderOfLEArgs.mk.congr_simp	
+Std.PreorderPackage.mk.congr_simp	
+Std.PreorderPackage.ofLE.eq_1	
+Std.PreorderPackage.toBEq.eq_1	
 String.Pos.Raw.byteDistance.eq_1	
 String.Pos.Raw.byteIdx.eq_1	
 String.Pos.mk.congr_simp	
@@ -1815,6 +1859,7 @@ UInt32.sub.eq_1
 UInt32.toBitVec.eq_1	
 UInt8.toBitVec.eq_1	
 UInt8.toUInt32.eq_1	
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.eq_def	propext
 _private.ConcreteSpecEvidence.Accounting.0.ConcreteSpec.Core.Leak.Evidence.resetBytes.match_1.eq_1	
 _private.ConcreteSpecEvidence.Accounting.0.ConcreteSpec.Core.Leak.Evidence.resetBytes.match_1.eq_2	
 _private.ConcreteSpecEvidence.Accounting.0.ConcreteSpec.Core.Leak.Evidence.run.match_1.eq_1	
@@ -2016,14 +2061,16 @@ _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.DepthAccepte
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.DepthAccepted.match_1.eq_2	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.SyntaxAccepted.match_1.eq_1	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.SyntaxAccepted.match_1.eq_2	
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_1.eq_1	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_1.eq_2	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_1.eq_3	propext
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_1.eq_1	
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_1.eq_2	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_3.eq_1	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_3.eq_2	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_5.eq_1	
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_5.eq_2	
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_5.eq_3	
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_3.eq_3	propext
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_5.eq_1	propext
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_5.eq_2	propext
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_7.eq_1	
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_7.eq_2	
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.dateTime?.match_7.eq_3	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.document.match_1.eq_1	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.document.match_1.eq_2	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.document.match_3.eq_1	propext
@@ -2069,10 +2116,14 @@ _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.key.match_3.
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.key.match_3.eq_4	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.lex.match_7.eq_1	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.lex.match_7.eq_2	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset.match_1.eq_1	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset.match_1.eq_2	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset.match_3.eq_1	propext
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset.match_3.eq_2	propext
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset?.match_1.eq_1	propext
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset?.match_1.eq_2	propext
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset?.match_3.eq_1	propext
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset?.match_3.eq_2	propext
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset?.match_5.eq_1	propext
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset?.match_5.eq_2	propext
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset?.match_5.eq_3	propext
+_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.offset?.match_5.eq_4	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.partialTime?.match_1.eq_1	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.partialTime?.match_1.eq_2	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.partialTime?.match_3.eq_1	propext
@@ -2086,8 +2137,6 @@ _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.pathLimitErr
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.pathLimitError.match_1.eq_2	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.pathLimitError.match_1.eq_3	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.quoted.match_1.eq_1	
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.scalar?.match_1.eq_1	
-_private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.scalar?.match_1.eq_2	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.value.array.match_5.eq_1	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.value.inlineTable.match_3.eq_1	
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.value.inlineTable.match_5.eq_1	
@@ -2099,6 +2148,14 @@ _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.value.match_
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.value.match_7.eq_3	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.value.match_7.eq_4	propext
 _private.ConcreteSpecEvidence.Rules.0.ConcreteSpec.Project.Manifest.value.match_7.eq_5	propext
+_private.ConcreteSpecEvidence.Rules.0.Int.add.match_1.eq_1	
+_private.ConcreteSpecEvidence.Rules.0.Int.add.match_1.eq_2	
+_private.ConcreteSpecEvidence.Rules.0.Int.add.match_1.eq_3	
+_private.ConcreteSpecEvidence.Rules.0.Int.add.match_1.eq_4	
+_private.ConcreteSpecEvidence.Rules.0.Int.neg.match_1.eq_1	
+_private.ConcreteSpecEvidence.Rules.0.Int.neg.match_1.eq_2	
+_private.ConcreteSpecEvidence.Rules.0.Int.negOfNat.match_1.eq_1	
+_private.ConcreteSpecEvidence.Rules.0.Int.negOfNat.match_1.eq_2	
 _private.ConcreteSpecEvidence.Rules.0.List.any.match_1.eq_1	
 _private.ConcreteSpecEvidence.Rules.0.List.any.match_1.eq_2	
 _private.ConcreteSpecEvidence.Rules.0.List.filter.match_1.eq_1	
@@ -2117,8 +2174,11 @@ _private.ConcreteSpecEvidence.Rules.0.Option.instBEq.beq.match_1.eq_3
 _private.ConcreteSpecEvidence.Rules.0.String.Slice.instDecidableEqPos.decEq.match_1.eq_1	
 _private.ConcreteSpecEvidence.Scalar.0.ConcreteSpec.Core.ScalarEvidence.empty_width_env	propext
 instHAdd.eq_1	
+instHMul.eq_1	
 instHSub.eq_1	
 instLEBitVec.eq_1	
 instMonadExceptOfExcept.eq_1	
 instMonadExceptOfMonadExceptOf.eq_1	
+maxOfLe.eq_1	
+minOfLe.eq_1	
 minOn.eq_1	

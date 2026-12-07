@@ -6041,27 +6041,15 @@ ConcreteSpec.StageInterface.SurfacePreparation.runLocatedWith.eq_1	propext
 ConcreteSpec.StageInterface.SurfacePreparation.runLocated_outcome	Quot.sound propext
 ForIn'.forIn'.eq_1	
 ForIn.forIn.eq_1	
-Int.add.eq_1	
-Int.add.eq_2	
-Int.add.eq_3	
-Int.add.eq_4	
-Int.add.eq_def	
 Int.decLe.eq_1	
 Int.decNonneg.eq_1	
 Int.decNonneg.eq_2	
 Int.decNonneg.eq_def	
 Int.le.eq_1	
-Int.neg.eq_1	
-Int.neg.eq_2	
-Int.negOfNat.eq_1	
-Int.negOfNat.eq_2	
-Int.sub.eq_1	
 LT.lt.eq_1	
 List.forM.eq_def	
 List.hasDecEq.eq_1	
 List.instForIn'InferInstanceMembershipOfMonad.eq_1	propext
-NatCast.natCast.eq_1	
-Neg.neg.eq_1	
 Option.instDecidableEq.eq_1	
 Option.instDecidableEq.eq_2	
 Option.instDecidableEq.eq_3	
@@ -7360,6 +7348,8 @@ _private.Concrete.Certificate.0.Concrete.Lex.decodeFuel.match_1.eq_1	propext
 _private.Concrete.Certificate.0.Concrete.Lex.decodeFuel.match_1.eq_2	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.LanguageRulesVersion.ofCanonical?.match_1.eq_1	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.LanguageRulesVersion.ofCanonical?.match_1.eq_2	propext
+_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.dateTime?.match_1.eq_1	
+_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.dateTime?.match_1.eq_2	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.document.match_1.eq_1	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.document.match_1.eq_2	propext
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.document.match_3.eq_1	propext
@@ -7404,8 +7394,6 @@ _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.pin?.match_1.eq_2
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.pin?.match_3.eq_1	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.pin?.match_3.eq_2	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.quoted.match_1.eq_1	
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.scalar?.match_1.eq_1	
-_private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.scalar?.match_1.eq_2	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.schemaV0_1.match_1.eq_1	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.schemaV0_1.match_1.eq_2	
 _private.Concrete.Certificate.0.ConcreteSpec.Project.Manifest.value.array.match_5.eq_1	

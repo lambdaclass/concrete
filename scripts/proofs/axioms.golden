@@ -5251,6 +5251,20 @@ ConcreteSpec.Project.Manifest.languageRulesVersion?._sparseCasesOn_1.else_eq	pro
 ConcreteSpec.Project.Manifest.languageRulesVersion?.eq_1	Classical.choice Quot.sound propext
 ConcreteSpec.Project.Manifest.languageRulesVersion?.eq_2	Classical.choice Quot.sound propext
 ConcreteSpec.Project.Manifest.languageRulesVersion?.eq_def	Classical.choice Quot.sound propext
+ConcreteSpec.Project.Manifest.leapSecondAt.eq_1	Classical.choice Quot.sound propext
+ConcreteSpec.Project.Manifest.leapSecondLocal.eq_1	
+ConcreteSpec.Project.Manifest.leapSecondLocalTime	Classical.choice Quot.sound propext
+ConcreteSpec.Project.Manifest.leapSecondLocalTime._proof_1_1	Quot.sound propext
+ConcreteSpec.Project.Manifest.leapSecondLocalTime._proof_1_2	Quot.sound propext
+ConcreteSpec.Project.Manifest.leapSecondLocalTime._proof_1_5	Quot.sound propext
+ConcreteSpec.Project.Manifest.leapSecondLocal_iff	Classical.choice Quot.sound propext	+1 simp auxiliaries
+ConcreteSpec.Project.Manifest.leapSecondLocal_iff._proof_1_2	Quot.sound propext
+ConcreteSpec.Project.Manifest.leapSecondLocal_iff._proof_1_3	Quot.sound propext
+ConcreteSpec.Project.Manifest.leapSecondLocal_iff._proof_1_4	Classical.choice Quot.sound propext
+ConcreteSpec.Project.Manifest.leapSecondLocal_iff._proof_1_5	Quot.sound propext
+ConcreteSpec.Project.Manifest.leapSecondLocal_iff._proof_1_6	Quot.sound propext
+ConcreteSpec.Project.Manifest.leapSecondLocal_iff._proof_1_7	Quot.sound propext
+ConcreteSpec.Project.Manifest.leapSecondLocal_iff._proof_1_8	Quot.sound propext
 ConcreteSpec.Project.Manifest.parse.eq_1	Classical.choice Quot.sound propext
 ConcreteSpec.Project.Manifest.pin?.eq_1	Classical.choice Quot.sound propext
 ConcreteSpec.Project.Manifest.scalar?.eq_1	Classical.choice Quot.sound propext
@@ -10141,16 +10155,18 @@ _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.lex.match_5.
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.lex.match_7.eq_1	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.lex.match_7.eq_2	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.look.eq_1	
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset.eq_1	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset.eq_2	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset.eq_3	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset.eq_4	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset.eq_5	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset.match_5.eq_1	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset.match_5.eq_2	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset.match_5.eq_3	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset.match_5.eq_4	propext
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset.match_5.eq_5	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.eq_1	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.eq_2	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.eq_3	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.eq_4	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.match_1.eq_1	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.match_1.eq_2	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.match_3.eq_1	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.match_3.eq_2	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.match_5.eq_1	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.match_5.eq_2	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.match_5.eq_3	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.match_5.eq_4	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.partialTime?.eq_1	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.path._proof_1	Quot.sound propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.path._proof_2	propext
