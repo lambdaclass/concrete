@@ -669,6 +669,8 @@ theorem alignment_ceiling_refused : ¬ (misaligned (2^64)).HandoffWF (language :
 private def hugeId : DeclId := ⟨mir.entry.module, ⟨"huge"⟩⟩
 private abbrev hugeTy : (sliceLanguage slice0).operands.Ty := .nominal hugeId
 private abbrev Huge : CoreLanguage := {sliceLanguage slice0 with
+  zeroSizedConstructor := fun _ _ _ _ => false
+  zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
   layout := fun env target (ty : EarlyTy) =>
     if ty == hugeTy then some ⟨2^64 - 1, 1, .nil⟩
     else (sliceLanguage slice0).layout env target ty}

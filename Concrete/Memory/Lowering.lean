@@ -1,4 +1,3 @@
-import Concrete.SealedEquations.Interfaces.Formation
 import Concrete.Memory
 import ConcreteSpec.Tactics
 import Concrete.Interfaces.Contracts

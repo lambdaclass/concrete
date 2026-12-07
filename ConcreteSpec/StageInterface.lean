@@ -646,6 +646,24 @@ structure CoreLanguage where
   safety : CoreOperation operands → List (SafetyCondition operands.Ty)
   permit : AList Var Own.Descriptor → AList Var operands.Val → operands.Expr →
     Own.State → Option Own.State
+  /-- Recognizes an operation that constructs the unique value of a zero-sized linear nominal
+  type under the given declarations. A language without such types keeps the default. -/
+  zeroSizedConstructor : Declarations → Operator → List operands.Ty → operands.Ty → Bool :=
+    fun _ _ _ _ => false
+  /-- A recognized constructor reads nothing and builds a value of a linear type whose every
+  layout is empty. It is defined on every store and only there: it takes no values or
+  addresses, returns the type's unique empty value (no active fields), emits no effect and
+  leaves the operation store unchanged. -/
+  zeroSizedConstructorSound :
+    ∀ env op inputs output, zeroSizedConstructor env op inputs output = true →
+      inputs = [] ∧ operands.isCopy output = false ∧
+      (∀ target d, layout env target output = some d → d.size = 0) ∧
+      ∃ unit, activeFields env output unit = some [] ∧
+        ∀ values target addresses before result effects after,
+          operation env op inputs output values target addresses before result effects after ↔
+            (values = [] ∧ addresses = [] ∧ result = unit ∧ effects = [] ∧ after = before) := by
+    intro _ _ _ _ recognized
+    exact absurd recognized Bool.false_ne_true
 
 def CoreLanguage.opcode (language : CoreLanguage) : CoreOperation language.operands → Opcode
   | .expression expr => .operator (language.expressionOperator expr)
@@ -872,6 +890,38 @@ def sliceLanguage (_slice : Slice) : CoreLanguage where
     | .abort => [⟨0, .abort, []⟩]
     | _ => []
   permit _ _ expr own := earlyPermit own expr
+  zeroSizedConstructor env op inputs output :=
+    match op, inputs, output with
+    | .named ⟨"constructEmpty"⟩, [], .nominal id => env.emptyLinear id
+    | _, _, _ => false
+  zeroSizedConstructorSound := by
+    intro env op inputs output recognized
+    dsimp only at recognized
+    split at recognized
+    · rename_i id
+      refine ⟨rfl, rfl, ?_, .other id, ?_, ?_⟩
+      · intro target d found
+        dsimp only at found
+        split at found
+        · split at found
+          · cases found
+          · rename_i layout queried
+            simp only [Option.some.injEq] at queried
+            subst queried
+            cases found
+            rfl
+        · cases found
+      · simp [recognized]
+      · intro values target addresses before result effects after
+        constructor
+        · rintro ⟨addressed, ran, emitted, same⟩
+          match values, ran with
+          | [], ran =>
+            simp only [earlyOperation, recognized, ↓reduceIte, Res.ok.injEq] at ran
+            exact ⟨rfl, addressed, ran.symm, emitted, same.symm⟩
+        · rintro ⟨rfl, rfl, rfl, rfl, rfl⟩
+          exact ⟨rfl, by simp [earlyOperation, recognized], rfl, rfl⟩
+    · cases recognized
 
 /-- Every layout returned by `sliceLanguage` satisfies the recursive storage
 geometry contract for the queried target, including logical empty nominals

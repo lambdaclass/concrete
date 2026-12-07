@@ -12,6 +12,8 @@ def secondSplitField : FieldId := {splitField with name := ⟨"second"⟩}
 
 abbrev twoFieldLanguage : CoreLanguage :=
   {erasureLanguage with
+    zeroSizedConstructor := fun _ _ _ _ => false
+    zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
     operands := {erasureLanguage.operands with isCopy := fun _ => false}
     safety := fun _ => []
     literal := fun _ _ => none
@@ -122,6 +124,8 @@ private abbrev copyLoanTy : EarlyTy := .scalar (.int .u8)
 
 private abbrev loanFieldLanguage : CoreLanguage :=
   {earlyFixtureLanguage with
+    zeroSizedConstructor := fun _ _ _ _ => false
+    zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
     fieldType := fun _ field =>
       if field = splitField then some linearLoanTy
       else if field = secondSplitField then some copyLoanTy else none
@@ -232,6 +236,8 @@ private def enumInactive : FieldId := ⟨.variant ⟨enumDecl, ⟨"right"⟩⟩,
 
 private abbrev enumFieldLanguage : CoreLanguage :=
   {loanFieldLanguage with
+    zeroSizedConstructor := fun _ _ _ _ => false
+    zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
     fieldType := fun _ field =>
       if field = enumMoved then some linearLoanTy
       else if field == enumSurviving || field == enumInactive then some copyLoanTy else none

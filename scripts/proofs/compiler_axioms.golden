@@ -2429,6 +2429,15 @@ Concrete.Interfaces.At.bir_eq	Quot.sound propext
 Concrete.Interfaces.At.memory_eq	Quot.sound propext
 Concrete.Interfaces.At.mir_eq	Quot.sound propext
 Concrete.Interfaces.At.ssa_eq	Quot.sound propext
+Concrete.Interfaces.AtLang.ZSTEliminates.eq_1	Quot.sound propext
+Concrete.Interfaces.AtLang.ZSTEliminates.eq_2	Quot.sound propext
+Concrete.Interfaces.AtLang.ZSTEliminates.eq_3	Quot.sound propext
+Concrete.Interfaces.AtLang.ZSTEliminates.eq_4	Quot.sound propext
+Concrete.Interfaces.AtLang.checkZSTEliminates.eq_1	Quot.sound propext
+Concrete.Interfaces.AtLang.checkZSTEliminates.eq_2	Quot.sound propext
+Concrete.Interfaces.AtLang.checkZSTEliminates.eq_3	Quot.sound propext
+Concrete.Interfaces.AtLang.checkZSTEliminates.eq_4	Quot.sound propext
+Concrete.Interfaces.AtLang.checkZSTEliminates_iff	Quot.sound propext
 Concrete.Interfaces.AtLang.entry.eq_1	Quot.sound propext
 Concrete.Interfaces.AtLang.entry.eq_2	Quot.sound propext
 Concrete.Interfaces.AtLang.entry.eq_3	Quot.sound propext
@@ -2681,9 +2690,11 @@ Concrete.Interfaces.ElabRefusal.unsupportedSlice.sizeOf_spec
 Concrete.Interfaces.EliminationJustified.brecOn	Quot.sound propext
 Concrete.Interfaces.EliminationJustified.mono	Quot.sound propext
 Concrete.Interfaces.EliminationReason.deadValue.sizeOf_spec	
-Concrete.Interfaces.EliminationReason.ofNat_ctorIdx	
 Concrete.Interfaces.EliminationReason.unreachableBlock.sizeOf_spec	
 Concrete.Interfaces.EliminationReason.unreachableFunction.sizeOf_spec	
+Concrete.Interfaces.EliminationReason.zeroSizedRepresentation.inj	
+Concrete.Interfaces.EliminationReason.zeroSizedRepresentation.injEq	propext
+Concrete.Interfaces.EliminationReason.zeroSizedRepresentation.sizeOf_spec	
 Concrete.Interfaces.FailureClass.incomplete.sizeOf_spec	
 Concrete.Interfaces.FailureClass.internal.sizeOf_spec	
 Concrete.Interfaces.FailureClass.ofNat_ctorIdx	
@@ -3806,6 +3817,43 @@ Concrete.Interfaces.ValidationSite.position.sizeOf_spec
 Concrete.Interfaces.ValidationSite.program.sizeOf_spec	
 Concrete.Interfaces.VirtualParamDestinations.eq_1	
 Concrete.Interfaces.WholeVirtual.eq_1	
+Concrete.Interfaces.ZSTAction.begin.inj	
+Concrete.Interfaces.ZSTAction.begin.injEq	propext
+Concrete.Interfaces.ZSTAction.begin.sizeOf_spec	
+Concrete.Interfaces.ZSTAction.construct.inj	
+Concrete.Interfaces.ZSTAction.construct.injEq	propext
+Concrete.Interfaces.ZSTAction.construct.sizeOf_spec	
+Concrete.Interfaces.ZSTAction.destructRoot.inj	
+Concrete.Interfaces.ZSTAction.destructRoot.injEq	propext
+Concrete.Interfaces.ZSTAction.destructRoot.sizeOf_spec	
+Concrete.Interfaces.ZSTAction.destructToken.inj	
+Concrete.Interfaces.ZSTAction.destructToken.injEq	propext
+Concrete.Interfaces.ZSTAction.destructToken.sizeOf_spec	
+Concrete.Interfaces.ZSTAction.finish.inj	
+Concrete.Interfaces.ZSTAction.finish.injEq	propext
+Concrete.Interfaces.ZSTAction.finish.sizeOf_spec	
+Concrete.Interfaces.ZSTAction.load.inj	
+Concrete.Interfaces.ZSTAction.load.injEq	propext
+Concrete.Interfaces.ZSTAction.load.sizeOf_spec	
+Concrete.Interfaces.ZSTAction.store.inj	
+Concrete.Interfaces.ZSTAction.store.injEq	propext
+Concrete.Interfaces.ZSTAction.store.sizeOf_spec	
+Concrete.Interfaces.ZSTComponent.mk.inj	
+Concrete.Interfaces.ZSTComponent.mk.injEq	propext
+Concrete.Interfaces.ZSTComponent.mk.sizeOf_spec	
+Concrete.Interfaces.ZSTComponentOccurs.eq_1	Quot.sound propext
+Concrete.Interfaces.ZSTRootState.dead.sizeOf_spec	
+Concrete.Interfaces.ZSTRootState.initialized.sizeOf_spec	
+Concrete.Interfaces.ZSTRootState.ofNat_ctorIdx	
+Concrete.Interfaces.ZSTRootState.uninitialized.sizeOf_spec	
+Concrete.Interfaces.ZSTTokenState.held.sizeOf_spec	
+Concrete.Interfaces.ZSTTokenState.ofNat_ctorIdx	
+Concrete.Interfaces.ZSTTokenState.spent.sizeOf_spec	
+Concrete.Interfaces.ZSTTokenState.unset.sizeOf_spec	
+Concrete.Interfaces.ZSTTypestate.mk.inj	
+Concrete.Interfaces.ZSTTypestate.mk.injEq	propext
+Concrete.Interfaces.ZSTTypestate.mk.sizeOf_spec	
+Concrete.Interfaces.ZSTValid.eq_1	Quot.sound propext
 Concrete.Interfaces.addWithOverflow_pair_spec	Quot.sound propext
 Concrete.Interfaces.behaviorRefl	
 Concrete.Interfaces.behaviorTrans	
@@ -3831,6 +3879,13 @@ Concrete.Interfaces.checkReachable_eq_true_iff	Quot.sound propext
 Concrete.Interfaces.checkRegisterFormation_eq_true_iff	Quot.sound propext
 Concrete.Interfaces.checkTablesFormed.eq_1	propext
 Concrete.Interfaces.checkTablesFormed_iff	Quot.sound propext	+1 simp auxiliaries
+Concrete.Interfaces.checkZST.eq_1	Quot.sound propext
+Concrete.Interfaces.checkZSTComponentIn_iff	Quot.sound propext	+6 simp auxiliaries
+Concrete.Interfaces.checkZSTComponentOccurs.eq_1	Quot.sound propext
+Concrete.Interfaces.checkZSTComponentOccurs_iff	Quot.sound propext	+2 simp auxiliaries
+Concrete.Interfaces.checkZSTComponent_iff	Quot.sound propext
+Concrete.Interfaces.checkZST_iff	Quot.sound propext	+2 simp auxiliaries
+Concrete.Interfaces.checkZST_sound	Quot.sound propext
 Concrete.Interfaces.checked_add_no_overflow_iff	propext
 Concrete.Interfaces.checked_add_overflow_iff	propext
 Concrete.Interfaces.controlStep_effects	Quot.sound propext
@@ -3957,8 +4012,20 @@ Concrete.Interfaces.instDecidableEqDefSite.decEq._proof_2
 Concrete.Interfaces.instDecidableEqDefSite.decEq._proof_3	
 Concrete.Interfaces.instDecidableEqEdge._proof_1	
 Concrete.Interfaces.instDecidableEqEdge._proof_2	
-Concrete.Interfaces.instDecidableEqEliminationReason._proof_1	
-Concrete.Interfaces.instDecidableEqEliminationReason._proof_2	
+Concrete.Interfaces.instDecidableEqEliminationReason.decEq._proof_1	
+Concrete.Interfaces.instDecidableEqEliminationReason.decEq._proof_10	
+Concrete.Interfaces.instDecidableEqEliminationReason.decEq._proof_11	
+Concrete.Interfaces.instDecidableEqEliminationReason.decEq._proof_12	
+Concrete.Interfaces.instDecidableEqEliminationReason.decEq._proof_13	
+Concrete.Interfaces.instDecidableEqEliminationReason.decEq._proof_14	
+Concrete.Interfaces.instDecidableEqEliminationReason.decEq._proof_2	
+Concrete.Interfaces.instDecidableEqEliminationReason.decEq._proof_3	
+Concrete.Interfaces.instDecidableEqEliminationReason.decEq._proof_4	
+Concrete.Interfaces.instDecidableEqEliminationReason.decEq._proof_5	
+Concrete.Interfaces.instDecidableEqEliminationReason.decEq._proof_6	
+Concrete.Interfaces.instDecidableEqEliminationReason.decEq._proof_7	
+Concrete.Interfaces.instDecidableEqEliminationReason.decEq._proof_8	
+Concrete.Interfaces.instDecidableEqEliminationReason.decEq._proof_9	
 Concrete.Interfaces.instDecidableEqFailureClass._proof_1	
 Concrete.Interfaces.instDecidableEqFailureClass._proof_2	
 Concrete.Interfaces.instDecidableEqFeatureCause.decEq._proof_1	
@@ -4081,6 +4148,76 @@ Concrete.Interfaces.instDecidableEqUsePoint.decEq._proof_4
 Concrete.Interfaces.instDecidableEqUseSite.decEq._proof_1	
 Concrete.Interfaces.instDecidableEqUseSite.decEq._proof_2	
 Concrete.Interfaces.instDecidableEqUseSite.decEq._proof_3	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_1	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_10	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_11	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_12	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_13	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_14	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_15	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_16	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_17	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_18	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_19	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_2	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_20	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_21	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_22	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_23	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_24	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_25	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_26	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_27	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_28	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_29	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_3	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_30	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_31	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_32	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_33	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_34	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_35	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_36	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_37	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_38	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_39	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_4	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_40	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_41	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_42	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_43	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_44	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_45	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_46	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_47	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_48	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_49	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_5	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_50	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_51	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_52	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_53	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_54	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_55	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_56	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_57	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_58	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_6	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_7	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_8	
+Concrete.Interfaces.instDecidableEqZSTAction.decEq._proof_9	
+Concrete.Interfaces.instDecidableEqZSTComponent.decEq._proof_1	
+Concrete.Interfaces.instDecidableEqZSTComponent.decEq._proof_2	
+Concrete.Interfaces.instDecidableEqZSTComponent.decEq._proof_3	
+Concrete.Interfaces.instDecidableEqZSTComponent.decEq._proof_4	
+Concrete.Interfaces.instDecidableEqZSTComponent.decEq._proof_5	
+Concrete.Interfaces.instDecidableEqZSTRootState._proof_1	
+Concrete.Interfaces.instDecidableEqZSTRootState._proof_2	
+Concrete.Interfaces.instDecidableEqZSTTokenState._proof_1	
+Concrete.Interfaces.instDecidableEqZSTTokenState._proof_2	
+Concrete.Interfaces.instDecidableEqZSTTypestate.decEq._proof_1	
+Concrete.Interfaces.instDecidableEqZSTTypestate.decEq._proof_2	
+Concrete.Interfaces.instDecidableEqZSTTypestate.decEq._proof_3	
 Concrete.Interfaces.instStep_effects	Quot.sound propext
 Concrete.Interfaces.instructionTrap_none_of_step	Quot.sound propext
 Concrete.Interfaces.isIntType._sparseCasesOn_1.else_eq	propext
@@ -5836,6 +5973,7 @@ Concrete.Memory.TransferProgressControls.call_transfer_control	Classical.choice 
 Concrete.Memory.TransferProgressControls.destructure_transfer_control	Classical.choice Quot.sound propext
 Concrete.Memory.TransferProgressControls.return_transfer_control	Classical.choice Quot.sound propext
 Concrete.Memory.TransferRollbackControl.Language._proof_1	Classical.choice Quot.sound propext
+Concrete.Memory.TransferRollbackControl.Language._proof_2	Quot.sound propext
 Concrete.Memory.TransferRollbackControl.exhausting_write_path	Classical.choice Quot.sound propext
 Concrete.Memory.TransferRollbackControl.exhaustion_at_head	Classical.choice Quot.sound propext
 Concrete.Memory.TransferRollbackControl.fragmented	Classical.choice Quot.sound propext
@@ -9116,10 +9254,16 @@ _private.Concrete.Interfaces.Contracts.0.ConcreteSpec.Core.Exec.Config.final?.ma
 _private.Concrete.Interfaces.Contracts.0.ConcreteSpec.Core.Exec.Config.final?.match_1.eq_4	propext
 _private.Concrete.Interfaces.Contracts.0.Option.bind.match_1.eq_1	
 _private.Concrete.Interfaces.Contracts.0.Option.bind.match_1.eq_2	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.Args.formationOperands.match_1.eq_1	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.Args.formationOperands.match_1.eq_2	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.Args.promotionPlaces.match_1.eq_1	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.Args.promotionPlaces.match_1.eq_2	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.Args.ssaReads.match_1.eq_1	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.Args.ssaReads.match_1.eq_2	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.AtLang.ZSTEliminates.match_1.eq_1	Quot.sound propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.AtLang.ZSTEliminates.match_1.eq_2	Quot.sound propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.AtLang.ZSTEliminates.match_1.eq_3	Quot.sound propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.AtLang.ZSTEliminates.match_1.eq_4	Quot.sound propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.BIR.reachableFunctions.match_1.eq_1	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.BIR.reachableFunctions.match_1.eq_2	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.BIRTerm.successors.match_1.eq_1	
@@ -9150,6 +9294,9 @@ _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.MemoryTerm.formatio
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.MemoryTerm.formationOperands.match_1.eq_3	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.MemoryTerm.formationOperands.match_1.eq_4	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.MemoryTerm.formationOperands.match_1.eq_5	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.OperandFact.check.match_1.eq_1	propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.OperandFact.check.match_1.eq_2	propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.OperandFact.check.match_1.eq_3	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.RegTerminator.ofBIR.match_1.eq_1	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.RegTerminator.ofBIR.match_1.eq_2	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.RegTerminator.ofBIR.match_1.eq_3	
@@ -9227,6 +9374,12 @@ _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.alist_lookup_regist
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.alist_lookup_zipIdx_slot_ne	Quot.sound
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.bir_trapEntryOf_map_origin	Quot.sound propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.bool_beq_iff	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.checkZSTComponent.match_1.eq_1	propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.checkZSTComponent.match_1.eq_2	propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.checkZSTComponentIn.match_1.eq_1	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.checkZSTComponentIn.match_1.eq_2	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.checkZSTComponentIn.match_3.eq_1	propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.checkZSTComponentIn.match_3.eq_2	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.compose_eliminated_lookup_cases	Quot.sound propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.compose_eliminated_lookup_cases.match_1_1.eq_1	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.compose_eliminated_lookup_cases.match_1_1.eq_2	propext
@@ -9278,9 +9431,11 @@ _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.justifiedSteps_sub_
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.justifyStep.eq_1	Quot.sound propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.justifyStep.eq_2	Quot.sound propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.justifyStep.eq_3	Quot.sound propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.justifyStep.eq_4	Quot.sound propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.justifyStep.match_1.eq_1	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.justifyStep.match_1.eq_2	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.justifyStep.match_1.eq_3	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.justifyStep.match_1.eq_4	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.justifyStep_complete	Quot.sound propext	+2 simp auxiliaries
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.justifyStep_mono	Quot.sound propext	+1 simp auxiliaries
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.length_erase_of_mem	Quot.sound propext
@@ -9303,6 +9458,8 @@ _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.opcodeSignatureOk.m
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.opcodeSignatureOk.match_7.eq_1	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.opcodeSignatureOk.match_7.eq_2	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.opcodeSignatureOk.match_7.eq_3	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.placeValid.match_1.eq_1	propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.placeValid.match_1.eq_2	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.reachGraphIter.eq_1	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.reachGraphIter.eq_2	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.reachGraphIter.eq_def	
@@ -9777,6 +9934,7 @@ _private.Concrete.Memory.0.Concrete.Memory.u8LayoutQuery_succeeds	Quot.sound pro
 _private.Concrete.Memory.0.Option.bind.match_1.eq_1	
 _private.Concrete.Memory.0.Option.bind.match_1.eq_2	
 _private.Concrete.Memory.AddressCeilingControl.0.Concrete.Memory.AddressCeilingControl.Language._proof_1	Classical.choice Quot.sound propext
+_private.Concrete.Memory.AddressCeilingControl.0.Concrete.Memory.AddressCeilingControl.Language._proof_2	Quot.sound propext
 _private.Concrete.Memory.AddressCeilingControl.0.Concrete.Memory.AddressCeilingControl.backingWrite	Classical.choice Quot.sound propext
 _private.Concrete.Memory.AddressCeilingControl.0.Concrete.Memory.AddressCeilingControl.bindStep	Classical.choice Quot.sound propext
 _private.Concrete.Memory.AddressCeilingControl.0.Concrete.Memory.AddressCeilingControl.bind_iff	Classical.choice Quot.sound propext
@@ -9818,6 +9976,7 @@ _private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayou
 _private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayoutControl.handoff	Quot.sound propext
 _private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayoutControl.jump	Quot.sound propext
 _private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayoutControl.language._proof_1	Quot.sound propext
+_private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayoutControl.language._proof_2	Quot.sound propext
 _private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayoutControl.noFit	Quot.sound propext
 _private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayoutControl.noFit._proof_1_1	Quot.sound propext
 _private.Concrete.Memory.AggregateLayoutControl.0.Concrete.Memory.AggregateLayoutControl.noFit._proof_1_2	Quot.sound propext
@@ -9948,6 +10107,7 @@ _private.Concrete.Memory.ExhaustionControl.0.Concrete.Interfaces.Memory.loadMate
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.RecursiveControl.CellLanguage._proof_1	Quot.sound propext
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.RecursiveControl.CellLanguage._proof_2	Quot.sound propext
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.RecursiveControl.CellLanguage._proof_3	propext
+_private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.RecursiveControl.CellLanguage._proof_4	Quot.sound propext
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.RecursiveControl.allocated.eq_1	Quot.sound propext
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.RecursiveControl.allocation_fits	Quot.sound propext
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.RecursiveControl.allocation_fits._proof_1_1	Quot.sound propext
@@ -10011,6 +10171,7 @@ _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.RecursiveControl.va
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.RecursiveControl.writes_byte	Quot.sound propext
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.RecursiveControl.written.eq_1	propext
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.TransferProgressControls.Language._proof_1	Classical.choice Quot.sound propext
+_private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.TransferProgressControls.Language._proof_2	Quot.sound propext
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.TransferProgressControls.Language._sparseCasesOn_1.else_eq	propext
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.TransferProgressControls.Language.match_1.eq_1	Quot.sound propext
 _private.Concrete.Memory.ExhaustionControl.0.Concrete.Memory.TransferProgressControls.Language.match_1.eq_2	Quot.sound propext
@@ -11993,16 +12154,17 @@ _private.Concrete.Memory.StepSimulation.0.ConcreteSpec.Core.Mem.Memory.access.ma
 _private.Concrete.Memory.StepSimulation.0.ConcreteSpec.Core.Mem.Memory.access.match_1.eq_2	
 _private.Concrete.Memory.StepSimulation.0.ConcreteSpec.Core.Mem.Memory.access.match_3.eq_1	
 _private.Concrete.Memory.StepSimulation.0.ConcreteSpec.Core.Mem.Memory.access.match_3.eq_2	
-_private.Concrete.Memory.StepSimulation.0.ConcreteSpec.StageInterface.sliceLanguage.match_26.eq_1	propext
-_private.Concrete.Memory.StepSimulation.0.ConcreteSpec.StageInterface.sliceLanguage.match_26.eq_2	propext
-_private.Concrete.Memory.StepSimulation.0.ConcreteSpec.StageInterface.sliceLanguage.match_28.eq_1	
-_private.Concrete.Memory.StepSimulation.0.ConcreteSpec.StageInterface.sliceLanguage.match_28.eq_2	
+_private.Concrete.Memory.StepSimulation.0.ConcreteSpec.StageInterface.sliceLanguage.match_29.eq_1	propext
+_private.Concrete.Memory.StepSimulation.0.ConcreteSpec.StageInterface.sliceLanguage.match_29.eq_2	propext
+_private.Concrete.Memory.StepSimulation.0.ConcreteSpec.StageInterface.sliceLanguage.match_31.eq_1	
+_private.Concrete.Memory.StepSimulation.0.ConcreteSpec.StageInterface.sliceLanguage.match_31.eq_2	
 _private.Concrete.Memory.StepSimulation.0.Except.map.match_1.eq_1	
 _private.Concrete.Memory.StepSimulation.0.Except.map.match_1.eq_2	
 _private.Concrete.Memory.StepSimulation.0.List.filter.match_1.eq_1	
 _private.Concrete.Memory.StepSimulation.0.List.filter.match_1.eq_2	
 _private.Concrete.Memory.StepSimulation.0.Option.bind.match_1.eq_1	
 _private.Concrete.Memory.StepSimulation.0.Option.bind.match_1.eq_2	
+_private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.SingleParam.Huge._proof_1	Quot.sound propext
 _private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.SingleParam.at_jump	Classical.choice Quot.sound propext
 _private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.SingleParam.invalid_root	Quot.sound propext
 _private.Concrete.Memory.TransferControl.0.Concrete.Memory.TransferControl.SingleParam.no_begin	Classical.choice Quot.sound propext
@@ -12499,11 +12661,6 @@ _private.Concrete.SSA.0.Concrete.SSA.transfer.match_8.eq_3	propext
 _private.Concrete.SSA.0.Concrete.SSA.transfer_correct	Classical.choice Quot.sound propext
 _private.Concrete.SSA.0.Concrete.SSA.transfer_correct._proof_1_8	Quot.sound propext
 _private.Concrete.SSA.0.Concrete.SSA.transfer_correct._proof_1_9	Quot.sound propext
-_private.Concrete.SealedEquations.Interfaces.Formation.0.Concrete.Interfaces.Args.formationOperands.match_1.eq_1	
-_private.Concrete.SealedEquations.Interfaces.Formation.0.Concrete.Interfaces.Args.formationOperands.match_1.eq_2	
-_private.Concrete.SealedEquations.Interfaces.Formation.0.Concrete.Interfaces.OperandFact.check.match_1.eq_1	propext
-_private.Concrete.SealedEquations.Interfaces.Formation.0.Concrete.Interfaces.OperandFact.check.match_1.eq_2	propext
-_private.Concrete.SealedEquations.Interfaces.Formation.0.Concrete.Interfaces.OperandFact.check.match_1.eq_3	propext
 _private.Concrete.Slice0EndToEnd.0.Concrete.Backend.lcbTerminalFor.match_1.eq_1	propext
 _private.Concrete.Slice0EndToEnd.0.Concrete.Backend.lcbTerminalFor.match_1.eq_2	propext
 _private.Concrete.Slice0EndToEnd.0.Concrete.Slice0EndToEnd.run_next_ok	

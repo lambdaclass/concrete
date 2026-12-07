@@ -11,7 +11,10 @@ open ConcreteSpec Core Core.SourcePathSpan StageInterface StageGrammar
 namespace StageInterfaceControls
 
 private abbrev physicalFieldLanguage : CoreLanguage :=
-  {linearProjectedLanguage with layout := fun _ _ _ => some pairLayout}
+  {linearProjectedLanguage with
+    layout := fun _ _ _ => some pairLayout
+    zeroSizedConstructor := fun _ _ _ _ => false
+    zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true}
 
 private def physicalFields : MemoryRegisters physicalFieldLanguage testProfile :=
   {storeInitial with
@@ -173,6 +176,8 @@ example (project : Project) :
 
 private abbrev copySplitLanguage : CoreLanguage :=
   {twoFieldLanguage with
+    zeroSizedConstructor := fun _ _ _ _ => false
+    zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
     operands := {twoFieldLanguage.operands with isCopy := fun _ => true}
     literalCopy := by intros; rfl
     safety := fun _ => []}

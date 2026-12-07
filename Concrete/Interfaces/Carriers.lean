@@ -1194,13 +1194,51 @@ private theorem mapM_option_length {α β : Type} {f : α → Option β} {xs : L
         subst h
         simp [ih hm]
 
+/-- Typestate of one root of a zero-sized component: outside its lifetime, live without a
+value, or live holding the component's linear token. -/
+inductive ZSTRootState where
+  | dead
+  | uninitialized
+  | initialized
+  deriving DecidableEq, Repr
+
+/-- Typestate of one register of a zero-sized component: not yet defined, holding the linear
+token, or consumed. -/
+inductive ZSTTokenState where
+  | unset
+  | held
+  | spent
+  deriving DecidableEq, Repr
+
+/-- Typestate of every root and register of one zero-sized component. -/
+structure ZSTTypestate where
+  roots : AList PlaceId ZSTRootState
+  tokens : AList Nat ZSTTokenState
+  deriving DecidableEq, Repr
+
+/-- Data-only description of one zero-sized component of an SSA function: its materialized
+roots, the registers that carry its single linear token, and the typestate claimed at the entry
+of each block the component's replay reaches. It names no types or instructions. The formation
+checker (`ZSTComponentValid`, `Interfaces/Formation`) reads it against the input IR, which
+supplies the component's nominal type, layouts and uses, and replays every claimed block. -/
+structure ZSTComponent where
+  fn : FnId
+  roots : List PlaceId
+  values : List Nat
+  blockStates : AList BlockId ZSTTypestate
+  deriving DecidableEq, Repr
+
 /-- Explicit justification for omitting a source occurrence in an intra-IR pass.
-Elimination applies only to unreachable code or unused, pure, non-trapping computations;
-contributors to a fused or merged output remain in `Account.mapped`. -/
+Elimination applies only to unreachable code, unused, pure, non-trapping computations, or (at
+SSA only) an occurrence of a validated zero-sized component; contributors to a fused or merged
+output remain in `Account.mapped`. -/
 inductive EliminationReason where
   | unreachableFunction
   | unreachableBlock
   | deadValue
+  /-- The occurrence belongs to `component`, whose whole representation has no bytes and whose
+  linear token is consumed on every path that returns normally. Justified at SSA only. -/
+  | zeroSizedRepresentation (component : ZSTComponent)
   deriving DecidableEq, Repr
 
 /-- Purely executable occurrence-accounting witness for an intra-IR pass `a → b`.
@@ -2319,6 +2357,7 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.CFG.occurrences.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSA.occurrences.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.occurrences.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.occurrences._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.destDefs.eq_def
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.destDefs.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.opDefs.eq_def

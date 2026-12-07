@@ -340,6 +340,8 @@ example :
 
 private abbrev choiceLanguage : CoreLanguage :=
   {testLanguage with
+    zeroSizedConstructor := fun _ _ _ _ => false
+    zeroSizedConstructorSound := fun _ _ _ _ h => absurd h Bool.false_ne_true
     operation := fun _ _ _ _ _ _ _ before result effects after =>
       (result = .scalar (.int .u8 0) ∨ result = .scalar (.int .u8 1)) ∧
       effects = [] ∧ after = before
