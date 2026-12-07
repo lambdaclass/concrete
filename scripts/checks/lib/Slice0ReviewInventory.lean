@@ -7,8 +7,8 @@ namespace Slice0ReviewInventory
 open Lean System Std.Internal.Parsec Std.Internal.Parsec.String
 set_option autoImplicit false
 
--- Use Lean's JSON string and mantissa parsers. Object keys must be checked before
--- insertion, since the standard JSON parser overwrites repeated keys.
+-- Object keys must be checked before insertion because the standard JSON parser
+-- overwrites repeated keys. Decode integers without parsing fractions or exponents.
 private def number : Parser Json := do
   let sign ← Json.Parser.numSign
   let magnitude ← Json.Parser.nat
@@ -16,6 +16,26 @@ private def number : Parser Json := do
     if ['.', 'e', 'E'].contains (← peek!) then
       fail "expected a plain integer token"
   return .num (JsonNumber.fromInt (sign * magnitude))
+
+private def escapedChar : Parser Char := do
+  if (← peek!) != 'u' then return ← Json.Parser.escapedChar
+  skip
+  let a ← Json.Parser.hexChar
+  let b ← Json.Parser.hexChar
+  let c ← Json.Parser.hexChar
+  let d ← Json.Parser.hexChar
+  let value := (a <<< 12) ||| (b <<< 8) ||| (c <<< 4) ||| d
+  if value < 0xD800 || value >= 0xE000 then return Char.ofNat value.toNat
+  if value < 0xDC00 then
+    return ← attempt (Json.Parser.finishSurrogatePair value) <|> fail "unpaired JSON surrogate"
+  fail "unpaired JSON surrogate"
+
+private partial def quoted (acc : String := "") : Parser String := do
+  let c ← any
+  if c == '"' then return acc
+  if c == '\\' then return ← quoted (acc.push (← escapedChar))
+  if c.val < 0x20 then fail "unexpected character in string"
+  quoted (acc.push c)
 
 private def token (c : Char) : Parser Unit := skipChar c *> ws
 
@@ -29,7 +49,7 @@ private partial def json : Parser Json := do
     else
       let field := do
         skipChar '"'
-        let key ← Json.Parser.str
+        let key ← quoted
         ws
         token ':'
         let value ← json
@@ -52,7 +72,7 @@ private partial def json : Parser Json := do
       let rest ← many (token ',' *> json)
       token ']'
       pure (.arr (#[first] ++ rest))
-  | '"' => skipChar '"' *> (.str <$> Json.Parser.str)
+  | '"' => skipChar '"' *> (.str <$> quoted)
   | 't' => skipString "true" *> pure (.bool true)
   | 'f' => skipString "false" *> pure (.bool false)
   | 'n' => skipString "null" *> pure .null
@@ -197,9 +217,18 @@ private def check (root : FilePath) (text : String) (manifest : List String) : E
   let extra := rows.toList.map Prod.fst |>.filter (!names.contains ·)
   require (missing.isEmpty && extra.isEmpty)
     s!"missing source expectations: {displayNames missing}; missing source files: {displayNames extra}"
-  let registered := ConcreteSpec.Core.slice0Rules.map (·.name.getString!)
-  for citation in syntaxRules ++ unsupportedRules ++ checkerRules ++ [overflowRule, "lex/WithinLimit"] do
+  let registered ← ConcreteSpec.Core.slice0Rules.mapM fun entry =>
+    match entry.name with
+    | .str _ name => pure name
+    | _ => throw s!"unexpected Slice 0 rule name: {entry.name}"
+  let citations := syntaxRules ++ unsupportedRules ++ checkerRules ++ [overflowRule, "lex/WithinLimit"]
+  for citation in citations do
     require (registered.contains (ruleName citation)) s!"unregistered Slice 0 rule: {citation}"
+  -- These judgments describe parser progress and aggregate admission. Fixture rows
+  -- cite the individual rules that explain their outcomes.
+  let covered := citations.map ruleName ++ ["ParserCanStep", "Predictive", "Admitted"]
+  for name in registered do
+    require (covered.contains name) s!"unclassified Slice 0 rule: {name}"
   for (name, row) in rows.toList do
     let path := root / name
     require ((← path.symlinkMetadata).type == .file) s!"{name}: source must be a regular file"
@@ -246,6 +275,8 @@ private def controls (root : FilePath) (text : String) (manifest : List String) 
     [("exit", .str "integer-token-control")])
   for token in ["134.0", "1.34e2", "134e0", "134E+0", "134.000000000000001", "1e10000000000"] do
     rejects (trapRow.replace "\"integer-token-control\"" token) "expected a plain integer token"
+  rejects (text.replace "\"fixtures\"" "\"fixture\\uD800s\"") "unpaired JSON surrogate"
+  rejects (text.replace "\"fixtures\"" "\"fixture\\uDC00s\"") "unpaired JSON surrogate"
   let drift := "source expectation disagrees with test manifest"
   for (name, fields, diagnostic) in [
       ("overflow.con", [("first_trap", trap "overflow.con" "column" 999)], "trap coordinates disagree"),
