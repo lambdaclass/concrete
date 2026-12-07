@@ -96,12 +96,26 @@ private def installedControls (p : Policy) (cli copy : FilePath) (raw : String) 
   IO.FS.writeFile startup "echo unexpected-shell-startup >&2\n"
   let poison := environment ++ #[("BASH_ENV", startup.toString), ("ENV", startup.toString),
     ("CONCRETE_SLICE0_CLANG", "/invalid-clang"), ("CONCRETE_SLICE0_REFERENCE_CLANG", "/invalid-clang"),
-    ("LD_LIBRARY_PATH", "/invalid-loader-path"), ("DYLD_LIBRARY_PATH", "/invalid-loader-path"),
     ("PATH", "/invalid-path"), ("HOME", "/invalid-home")]
   for args in [#["help"], #["facts"], #["check-native-policy"]] do
     let result ← child cli args work poison
     discard (success result)
     ensure (result.stderr.isEmpty) s!"unexpected CLI diagnostic: {result.stderr}"
+  for name in ["LD_PRELOAD", "DYLD_INSERT_LIBRARIES"] do
+    -- A dynamic ELF loader diagnoses this absent input before it enters Lean.
+    let value := if p.target == .armDarwin then "" else "/absent-preload-control"
+    let result ← child cli #["--version"] work (poison.push (name, value))
+    if p.target == .armDarwin then
+      rejected result s!"loader override is present: {name}"
+    else
+      discard (success result)
+      ensure result.stderr.isEmpty s!"installed Linux executable consulted {name}: {result.stderr}"
+  match p.platform with
+  | .x86Linux m | .armLinux m =>
+    let headers ← success (← child m.readelf.identity.path #["-l", "-d", "-W", cli.toString] work)
+    for bad in ["INTERP", "(NEEDED)", "(RPATH)", "(RUNPATH)"] do
+      ensure (!has headers bad) s!"installed Linux executable contains {bad}"
+  | .armDarwin _ => pure ()
   let version ← success (← child cli #["--version"] work poison)
   ensure (version == "0.1.0\n") "incorrect installed Concrete version"
   let build ← child cli #["build", "answer.con", "-o", "out"] work poison
@@ -110,6 +124,10 @@ private def installedControls (p : Policy) (cli copy : FilePath) (raw : String) 
     "the installed build entered a helper or created an output"
   let policyFile := copy / "share/concrete/tool-policy.json"
   let copiedCli := copy / "bin/concrete"
+  IO.FS.createDirAll (copy / "bin")
+  IO.FS.createDirAll (copy / "share/concrete")
+  IO.FS.writeBinFile copiedCli (← IO.FS.readBinFile cli)
+  IO.setAccessRights copiedCli { user := { read := true, execution := true } }
   -- The substituted policy still decodes and names the same files. Only the embedded
   -- digest distinguishes it, since the altered revision does not change file checks.
   let parsed ← IO.ofExcept (Json.parse raw >>= Json.getObj?)
@@ -120,20 +138,7 @@ private def installedControls (p : Policy) (cli copy : FilePath) (raw : String) 
   IO.FS.writeFile policyFile swapped
   rejected (← child copiedCli #["check-native-policy"] work poison) "native tool policy digest mismatch"
   IO.FS.writeFile policyFile raw
-  let specific := match p.platform with
-    | .x86Linux m | .armLinux m => #[m.crt1, m.libc]
-    | .armDarwin sdk => #[sdk.libSystem]
-  let mirror := work / "mirror"
-  for file in #[p.clang.identity, p.linker.identity] ++ specific do
-    let replacement := mirror / (file.resolved.toString.drop 1).toString
-    IO.FS.createDirAll (replacement.parent.getD mirror)
-    let bytes ← IO.FS.readBinFile file.path
-    IO.FS.writeBinFile replacement bytes
-    let args := #["check-native-policy", "--mirror-file", mirror.toString, file.path.toString]
-    discard (success (← child copiedCli args work poison))
-    IO.FS.writeBinFile replacement (bytes.push 0)
-    rejected (← child copiedCli args work poison) s!"native tool identity mismatch: {file.path}"
-    IO.FS.removeFile replacement
+  discard (success (← child copiedCli #["check-native-policy"] work poison))
 
 private def word (bytes : ByteArray) (offset : Nat) (bigEndian := false) : Nat :=
   (List.range 4).foldl (fun n i =>
@@ -141,12 +146,12 @@ private def word (bytes : ByteArray) (offset : Nat) (bigEndian := false) : Nat :
 
 /-- The pinned ld64.lld emits one SHA-256 CodeDirectory in its ad-hoc superblob. -/
 private def codeSignature (image : ByteArray) (start size : Nat) : IO Unit := do
-  ensure (size ≥ 108 && start + size == image.size) "invalid Mach-O signature extent"
+  ensure (size ≥ 112 && start + size == image.size) "invalid Mach-O signature extent"
   let signature := image.extract start (start + size)
   let header (offset : Nat) := word signature offset true
   ensure (header 0 == 0xfade0cc0 && header 4 == size && header 8 == 1 &&
-    header 12 == 0 && header 16 == 20) "invalid embedded signature superblob"
-  let directory := signature.extract 20 size
+    header 12 == 0 && header 16 == 24) "invalid embedded signature superblob"
+  let directory := signature.extract 24 size
   let fieldAt (offset : Nat) := word directory offset true
   ensure (fieldAt 0 == 0xfade0c02 && fieldAt 4 == directory.size &&
     fieldAt 8 == 0x20400 && fieldAt 12 &&& 2 == 2) "invalid ad-hoc CodeDirectory"

@@ -1,0 +1,110 @@
+import NativePolicy
+
+open Lean System Concrete.NativePolicy
+
+private def object (j : Json) : IO (Std.TreeMap.Raw String Json) :=
+  IO.ofExcept j.getObj?
+
+private def relocate (source target : FilePath) (entry : Json) : IO Json := do
+  let fields ← object entry
+  let path : String ← IO.ofExcept (field entry "path")
+  let sourcePrefix := source.toString ++ "/"
+  unless path.startsWith sourcePrefix do throw (IO.userError s!"cannot relocate {path} from {source}")
+  let dest := target / (path.drop sourcePrefix.length).toString
+  IO.FS.createDirAll (dest.parent.getD target)
+  let bytes ← IO.FS.readBinFile (FilePath.mk path)
+  IO.FS.writeBinFile dest bytes
+  let resolved ← IO.FS.realPath dest
+  return .obj ((fields.insert "path" (toJson dest.toString)).insert
+    "resolvedPath" (toJson resolved.toString))
+
+private def stage (raw : String) (target : Target) (root install : FilePath) : IO Unit := do
+  let json ← IO.ofExcept (Json.parse raw)
+  let policy ← IO.ofExcept (decode target raw)
+  let relocateTool (role : String) (tool : Json) : IO Json := do
+    let toolFields ← object tool
+    let entry ← IO.ofExcept (tool.getObjVal? "file")
+    let path : String ← IO.ofExcept (field entry "path")
+    let source ← IO.ofExcept (storeRoot (FilePath.mk path))
+    let file ← relocate source (root / role) entry
+    return .obj (toolFields.insert "file" file)
+  let mut fields ← object json
+  for role in ["clang", "linker", "objdump"] do
+    let tool ← relocateTool role (← IO.ofExcept (json.getObjVal? role))
+    fields := fields.insert role tool
+  let libraries : Array Json ← IO.ofExcept (field json "runtimeLibraries")
+  let some first := libraries[0]? | throw (IO.userError "missing runtime library control")
+  let path : String ← IO.ofExcept (field first "path")
+  let library ← relocate (← IO.ofExcept (storeRoot (FilePath.mk path))) (root / "runtime") first
+  let keyed ← (libraries.set! 0 library).mapM fun entry => do
+    let path : String ← IO.ofExcept (field entry "path")
+    return (path, entry)
+  fields := fields.insert "runtimeLibraries" (.arr ((keyed.qsort (·.1 < ·.1)).map Prod.snd))
+  let platform ← IO.ofExcept (json.getObjVal? "platform")
+  let destSysroot := root / "sysroot"
+  let mut platformFields ← object platform
+  match policy.platform with
+  | .x86Linux _ | .armLinux _ =>
+    let readelf ← relocateTool "readelf" (← IO.ofExcept (platform.getObjVal? "readelf"))
+    platformFields := platformFields.insert "readelf" readelf
+    for role in ["crt1", "crti", "crtn", "libc"] do
+      let file ← relocate policy.sysroot destSysroot (← IO.ofExcept (platform.getObjVal? role))
+      platformFields := platformFields.insert role file
+  | .armDarwin _ =>
+    let system ← relocate policy.sysroot destSysroot (← IO.ofExcept (platform.getObjVal? "libSystem"))
+    let stubs : Array Json ← IO.ofExcept (field platform "stubs")
+    let relocated ← stubs.mapM (relocate policy.sysroot destSysroot)
+    platformFields := (platformFields.insert "libSystem" system).insert "stubs" (.arr relocated)
+  let closure ← object (← IO.ofExcept (json.getObjVal? "storeClosure"))
+  let outputRoot ← IO.ofExcept (storeRoot root)
+  -- This output is still under construction. The test binds file bytes using their original
+  -- digests. The writable output has no NAR hash until Nix seals it.
+  let closure := closure.insert outputRoot.toString (.str (String.ofList (List.replicate 64 '0')))
+  let raw := (Json.obj (fields.insert "platform" (.obj platformFields) |>.insert
+    "storeClosure" (.obj closure) |>.insert "sysroot" (toJson destSysroot.toString))).compress ++ "\n"
+  discard (IO.ofExcept (decode target raw))
+  IO.FS.createDirAll (install / "share/concrete")
+  IO.FS.writeFile (install / "share/concrete/tool-policy.json") raw
+  let anchor ← sha256 raw.toUTF8
+  IO.FS.writeFile "PolicyAnchor.lean"
+    s!"def nativePolicyTarget : String := {repr target.name}\ndef nativePolicyDigest : String := {repr anchor}\n"
+
+private def check (target : Target) (install root : FilePath) : IO Unit := do
+  let policyFile := install / "share/concrete/tool-policy.json"
+  let raw ← IO.FS.readFile policyFile
+  let p ← IO.ofExcept (decode target raw)
+  let run := IO.Process.output {
+    cmd := (install / "bin/concrete").toString
+    args := #["check-native-policy"]
+    inheritEnv := false
+  }
+  let reject (file : Identity) : IO Unit := do
+    let result ← run
+    unless result.exitCode == 1 && result.stderr.trimAscii.toString ==
+        s!"native tool identity mismatch: {file.path}" do
+      throw (IO.userError s!"substitution at {file.path}: {result.exitCode}: {result.stderr}")
+  let result ← run
+  unless result.exitCode == 0 do throw (IO.userError s!"positive substitution control: {result.stderr}")
+  let files := p.files.filter (fun id => id.path.toString.startsWith (root.toString ++ "/"))
+  for file in files do
+    let bytes ← IO.FS.readBinFile file.path
+    IO.FS.writeBinFile file.path (bytes.push 0)
+    reject file
+    IO.FS.writeBinFile file.path bytes
+  -- A symlink to the same bytes isolates the resolved-path check.
+  let clang := p.clang.identity
+  let moved := clang.path.addExtension "original"
+  IO.FS.rename clang.path moved
+  let link ← IO.Process.output { cmd := "ln", args := #["-s", moved.toString, clang.path.toString] }
+  unless link.exitCode == 0 do throw (IO.userError link.stderr)
+  reject clang
+  IO.println s!"{target.name}: installed verifier rejected {files.size} byte substitutions and a symlink retarget"
+  IO.FS.removeDirAll root
+
+def main (args : List String) : IO Unit := do
+  match args with
+  | ["stage", host, policyFile, root, install] =>
+    stage (← IO.FS.readFile policyFile) (← IO.ofExcept (Target.decode host)) root install
+  | ["check", host, root, install] =>
+    check (← IO.ofExcept (Target.decode host)) install root
+  | _ => throw (IO.userError "invalid substitution control arguments")

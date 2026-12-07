@@ -40,8 +40,6 @@ in {
       revision = llvm.llvm.version;
     };
   } ''
-    mkdir -p installation/bin installation/share/concrete
-    cp -p ${concrete}/bin/concrete installation/bin/
     qualify-policy "$NIX_ATTRS_JSON_FILE" "''${outputs[out]}"
   '';
 }

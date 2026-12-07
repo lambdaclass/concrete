@@ -143,6 +143,7 @@ def decode (expected : Target) (raw : String) : Except String Policy := do
   require ((← field (α := Nat) j "schemaVersion") == 2) "unsupported native tool policy schema"
   require ((← field (α := String) j "target") == expected.name) "native tool policy target mismatch"
   let sysroot := FilePath.mk (← field j "sysroot")
+  discard (storeRoot sysroot)
   let platform : Json ← field j "platform"
   let input (role : String) := do decodeIdentity (← field platform role)
   let plat ← match expected with
@@ -196,20 +197,13 @@ def identify (path : FilePath) : IO Identity := do
   return ⟨path, resolved, ← sha256 (← IO.FS.readBinFile resolved)⟩
 
 /-- Verify bytes before making any native tool available to the runner. -/
-private def verifyFile (expected : Identity) (bytesAt : FilePath) : IO Unit := do
+private def verifyFile (expected : Identity) : IO Unit := do
   let resolved ← IO.FS.realPath expected.path
-  unless resolved == expected.resolved && (← sha256 (← IO.FS.readBinFile bytesAt)) == expected.digest do
+  unless resolved == expected.resolved && (← sha256 (← IO.FS.readBinFile expected.path)) == expected.digest do
     throw (IO.userError s!"native tool identity mismatch: {expected.path}")
 
 def verifyFiles (p : Policy) : IO Unit :=
-  p.files.forM fun file => verifyFile file file.path
-
-/-- Qualification can project bytes from a writable mirror at a declared store path.
-    This operation only checks an identity. It cannot supply an executable to a job. -/
-def verifyMirrorFile (p : Policy) (root : FilePath) (path : String) : IO Unit := do
-  let some file := p.files.find? (fun i => i.path.toString == path)
-    | throw (IO.userError s!"native file is absent from the policy: {path}")
-  verifyFile file (root / (file.resolved.toString.drop 1).toString)
+  p.files.forM verifyFile
 
 def environment : Array (String × String) :=
   #[("LC_ALL", "C"), ("TZ", "UTC"), ("SOURCE_DATE_EPOCH", "1"), ("ZERO_AR_DATE", "1")]
