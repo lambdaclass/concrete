@@ -6,12 +6,14 @@ let
   lcb = lib.findFirst (entry: entry.name == "«lean-compiler-backend»")
     (throw "Concrete packaging requires a locked LCB dependency") manifest.packages;
   lcbSource = assert lcb.url == "https://github.com/lambdaclass/lean-compiler-backend" && lcb.subDir == null;
-    pkgs.fetchFromGitHub {
+    # Fetch the locked tree during evaluation, without a fetchzip build.
+    (builtins.fetchTree {
+      type = "github";
       owner = "lambdaclass";
       repo = "lean-compiler-backend";
       inherit (lcb) rev;
-      hash = "sha256-qc0waSHxBV1ad0NcIXTosONdRndA66UKGLVNQaRC6eY=";
-    };
+      narHash = "sha256-qc0waSHxBV1ad0NcIXTosONdRndA66UKGLVNQaRC6eY=";
+    }).outPath;
   overrides = pkgs.writeText "concrete-lake-packages.json" (builtins.toJSON {
     inherit (manifest) version;
     packages = [ (builtins.removeAttrs lcb [ "url" "rev" "inputRev" "subDir" ] // {
