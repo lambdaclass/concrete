@@ -2120,6 +2120,78 @@ private theorem lowerBindings_boundRoots {slice : Slice} {discharges : Discharge
   | [], _ :: _, _, _, lowered | _ :: _, [], _, _, lowered => by
     simp [lowerBindings] at lowered
 
+/-- Every instruction lowered from one binding is located at that binding's origin, and every
+root it binds is named after the Core binder the binding targets. -/
+private theorem lowerBinding_rootTarget {slice : Slice} {discharges : Discharges (sliceLanguage slice)}
+    {freshBase pos : Nat} {origin : Origin} {statement : StraightBinding} {row : LowerRow slice}
+    (lowered : lowerBinding discharges freshBase pos origin statement = .ok row) :
+    ∀ inst ∈ row.insts, inst.origin = origin ∧
+      ∀ root ∈ inst.instruction.boundRoots, root.id = (statement.target freshBase pos).id := by
+  intro inst member
+  unfold lowerBinding at lowered
+  repeat' split at lowered
+  all_goals (try cases lowered)
+  all_goals simp only [List.mem_cons, List.not_mem_nil, or_false] at member
+  all_goals (try subst member)
+  all_goals simp_all [MIRInst.boundRoots, StraightBinding.target, StraightBinding.destination]
+
+/-- Every root a lowered binding list binds is named after the Core binder of the row whose
+origin locates the binding instruction. -/
+private theorem lowerBindings_rootTarget {slice : Slice} {discharges : Discharges (sliceLanguage slice)}
+    {freshBase : Nat} :
+    ∀ {rows : List LocatedStraightBinding} {origins : List (SiteId × Origin)} {pos : Nat}
+      {res : LowerRow slice}, lowerBindings discharges freshBase rows origins pos = .ok res →
+      ∀ inst ∈ res.insts, ∃ k < rows.length, ∃ row site, rows[k]? = some row ∧
+        origins[k]? = some (site, inst.origin) ∧
+        ∀ root ∈ inst.instruction.boundRoots, root.id = (row.statement.target freshBase (pos + k)).id
+  | [], [], _, _, lowered => by
+    cases lowered
+    intro _ member
+    cases member
+  | row :: rest, (site, origin) :: restOrigins, pos, res, lowered => by
+    unfold lowerBindings at lowered
+    cases head : lowerBinding discharges freshBase pos origin row.statement with
+    | error => simp [head, bind, Except.bind] at lowered
+    | ok first =>
+      cases tail : lowerBindings discharges freshBase rest restOrigins (pos + 1) with
+      | error => simp [head, tail, bind, Except.bind] at lowered
+      | ok second =>
+        simp only [head, tail, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at lowered
+        subst lowered
+        intro inst member
+        rcases List.mem_append.mp member with member | member
+        · obtain ⟨located, named⟩ := lowerBinding_rootTarget head inst member
+          exact ⟨0, Nat.zero_lt_succ _, row, site, rfl, by rw [located]; rfl,
+            fun root bound => by simpa using named root bound⟩
+        · obtain ⟨k, hk, row', site', found, origin', named⟩ := lowerBindings_rootTarget tail inst member
+          refine ⟨k + 1, Nat.succ_lt_succ hk, row', site', found, origin', fun root bound => ?_⟩
+          rw [named root bound, Nat.add_assoc, Nat.add_comm 1 k]
+  | [], _ :: _, _, _, lowered | _ :: _, [], _, _, lowered => by
+    simp [lowerBindings] at lowered
+
+/-- The Core body of a straight-line program binds, at site `i + k`, exactly the target of its
+`k`-th row. -/
+private theorem machineBody_bindingSites {slice : Slice} {owners : AList ConcreteSpec.Var Own.Descriptor}
+    {decls : Declarations} (fresh : Nat)
+    (ending : Exec.Stmt ((sliceLanguage slice).instrumented owners decls))
+    (noBind : stmtBindingSites ending = []) :
+    ∀ (rows : List LocatedStraightBinding) (i : Nat) (owner : ConcreteSpec.Var) (site : SiteId),
+      (owner, site) ∈ stmtBindingSites (StraightProgram.machineBody fresh ending rows i) →
+      ∃ k < rows.length, ∃ row, rows[k]? = some row ∧ site = ⟨i + k⟩ ∧
+        owner = row.statement.target fresh (i + k)
+  | [], _, _, _, member => by
+    simp [StraightProgram.machineBody, noBind] at member
+  | row :: rest, i, owner, site, member => by
+    simp only [StraightProgram.machineBody, stmtBindingSites, List.mem_append, List.mem_singleton,
+      Prod.mk.injEq] at member
+    rcases member with ⟨rfl, rfl⟩ | member
+    · exact ⟨0, Nat.zero_lt_succ _, row, rfl, rfl, rfl⟩
+    · obtain ⟨k, hk, row', found, atSite, named⟩ := machineBody_bindingSites fresh ending noBind rest (i + 1)
+        owner site member
+      refine ⟨k + 1, Nat.succ_lt_succ hk, row', found, ?_, ?_⟩
+      · rw [atSite, Nat.add_assoc, Nat.add_comm 1 k]
+      · rw [named, Nat.add_assoc, Nat.add_comm 1 k]
+
 /-- Instructions at distinct sites, each binding at most one root, bind at most one root per site. -/
 private theorem rootsAtSite_unique {slice : Slice} :
     ∀ {insts : List (LocatedOp (MIRInst (sliceLoweringLanguage slice)))},
@@ -2202,7 +2274,38 @@ private theorem lowerWith_preservesOwnerMutability {slice : Slice} {profile : Pr
       | tail _ rest => cases rest
     have transported : ∀ entry ∈ core.machineProgram.body.fns, entry.2.params = [] := hexec ▸ general
     exact transported _ (AList.lookup_mem found)
-  refine preservesOwnerMutability_of_immutable ?_ (by rw [hmirEq]) ?_
+  have hcoreSites : ∀ fn function, AList.lookup core.machineProgram.body.fns fn = some function →
+      ∀ owner site, (owner, site) ∈ stmtBindingSites function.body →
+        ∃ k < v.located.bindings.length, ∃ row, v.located.bindings[k]? = some row ∧
+          site = ⟨k⟩ ∧ owner = row.statement.target v.located.freshBase k := by
+    obtain ⟨_, eq, hpay⟩ := hrep
+    have heq : eq = rfl := rfl
+    rw [heq] at hpay
+    intro fn function found
+    have hexec : core.machineProgram = (Payload.straightLine (language := sliceLanguage slice) v rfl).execution := by
+      unfold CoreInput.machineProgram
+      rw [hpay]
+    have general : ∀ entry ∈ (Payload.straightLine (language := sliceLanguage slice) v rfl).execution.body.fns,
+        ∀ owner site, (owner, site) ∈ stmtBindingSites entry.2.body →
+          ∃ k < v.located.bindings.length, ∃ row, v.located.bindings[k]? = some row ∧
+            site = ⟨k⟩ ∧ owner = row.statement.target v.located.freshBase k := by
+      intro entry member owner site binds
+      simp only [Payload.execution, AdmissionView.execution] at member
+      cases member with
+      | head =>
+        have noBind : stmtBindingSites (v.located.ending.machine (slice := v.slice)
+            (owners := StraightProgram.owners v.located.freshBase v.located.bindings 0)
+            (decls := v.located.decls) v.located.endingOrigin.1) = [] := by
+          cases v.located.ending <;> rfl
+        simpa only [Nat.zero_add] using
+          machineBody_bindingSites v.located.freshBase _ noBind v.located.bindings 0 owner site binds
+      | tail _ rest => cases rest
+    have transported : ∀ entry ∈ core.machineProgram.body.fns,
+        ∀ owner site, (owner, site) ∈ stmtBindingSites entry.2.body →
+          ∃ k < v.located.bindings.length, ∃ row, v.located.bindings[k]? = some row ∧
+            site = ⟨k⟩ ∧ owner = row.statement.target v.located.freshBase k := hexec ▸ general
+    exact transported _ (AList.lookup_mem found)
+  refine preservesOwnerMutability_of_immutable ?_ (by rw [hmirEq]) ?_ ?_
   · intro owner descriptor member
     rw [hcoreOwn] at member
     exact owners_not_mutable v.located.freshBase v.located.bindings 0 owner descriptor member
@@ -2218,6 +2321,42 @@ private theorem lowerWith_preservesOwnerMutability {slice : Slice} {profile : Pr
         List.flatMap_nil, List.append_nil] at inBound inOther
       exact rootsAtSite_unique hspec.instSitesNodup (lowerBindings_boundRoots hbind) site
         bound inBound other inOther
+  · intro fn locals graph member root owner other ownerRetains otherRetains
+    rw [hmirEq] at member
+    have hfn := congrArg Prod.fst (List.mem_singleton.mp member)
+    have hgraph := congrArg (fun row => row.2.2) (List.mem_singleton.mp member)
+    simp only at hfn hgraph
+    subst hfn
+    have named : ∀ owner, RetainsOwner core earlyEntry graph owner root → owner.id = root.id := by
+      subst hgraph
+      rintro owner ⟨function, found, ⟨roots, inRoots, pair⟩ | ⟨site, binds, bound⟩⟩
+      · have empty : roots = [] := by simpa [MIRGraph.entryParamRoots] using inRoots
+        rw [empty, List.zip_nil_right] at pair
+        cases pair
+      · obtain ⟨k, _, row, found', rfl, rfl⟩ := hcoreSites _ function found owner site binds
+        simp only [MIRGraph.rootsBoundAtSite, List.flatMap_cons,
+          List.flatMap_nil, List.append_nil, List.mem_flatMap] at bound
+        obtain ⟨op, inInsts, inRoots⟩ := bound
+        split at inRoots
+        · rename_i atSite
+          obtain ⟨k', hk', row', site', found'', origin', rootNamed⟩ :=
+            lowerBindings_rootTarget hbind op inInsts
+          have hsite := bindingOrigins_getElem?_site v.located k' hk'
+          rw [origin'] at hsite
+          simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hsite
+          rw [atSite] at hsite
+          obtain ⟨_, same⟩ := hsite
+          cases same
+          rw [found'] at found''
+          cases found''
+          rw [rootNamed root inRoots, Nat.zero_add]
+        · cases inRoots
+    have ownerId := named owner ownerRetains
+    have otherId := named other otherRetains
+    cases owner
+    cases other
+    simp only at ownerId otherId
+    rw [ownerId, otherId]
 
 private theorem lowerWith_consumesEvidence {slice : Slice} {profile : Profile}
     {core : CoreInput (sliceLanguage slice)} {v : AdmissionView}

@@ -86,7 +86,7 @@ Fix (c) owns evidence validation and consumption and the empty-evidence entry. F
 
 `unchecked_programSafe` proves that every reachable configuration of an eligible input can step or has a defined hosted result. `unchecked_agreement` also proves that execution from the Core entry has exactly one observable result and that it agrees with the straight-line evaluator at fuel equal to the statement count plus one. A return supplies the same exit byte, arithmetic overflow traps at the executing operation’s source site, and explicit abort retains its site. The proof covers every eligible input in Slices 0 and 1. Its corollary `lowered_observations` gives MIR safety and preservation of every observable MIR result from `LowersUnchecked` alone. The controls reject the reviewed ownership and freshness violations for every candidate MIR, observe exit 7 from the MIR entry, and observe the residual overflow of `255 + 1` at its source operator. [Execution agreement](../../Concrete/IntegratedCore/Agreement.lean) · [Boundary controls](../../Concrete/IntegratedCore/Controls.lean)
 
-Both lowering routes preserve origins and compare the fixed Core and MIR executions on the exact input and emitted graph. `PreservesOwnerMutability` reads the Core binders that each MIR root retains from the binding occurrences (`retainedOwners`). The `i`-th Core parameter is retained by the root of the `i`-th MIR entry-block parameter. A binder that a Core function binds at a site is retained by the root that MIR instructions of the same function located at that site bind; block and instruction order are not read. `OwnersResolved` requires the occurrences to be exact: one entry parameter per Core parameter, at most one root per binding site, and a declared root for every mutable binder. Both lowering contracts match each declared root’s mutability to the binders it retains and require a local declaration for every mutable root. A root that retains no binder is synthetic and immutable. The correspondence is fixed by the binding occurrences, so a lowering may number its roots freely. [Owner correspondence](../../Concrete/Core/OwnerCorrespondence.lean) Block control boundaries carry origins for returns and other operations that emit no instruction. The boundary metadata cannot satisfy a required MIR check or replace a trap terminator. Replace the linear `MIR.Program` and its token-bearing operators.
+Both lowering routes preserve origins and compare the fixed Core and MIR executions on the exact input and emitted graph. `PreservesOwnerMutability` reads the Core binders that each MIR root retains from the binding occurrences (`retainedOwners`). The `i`-th Core parameter is retained by the root of the `i`-th MIR entry-block parameter. A binder that a Core function binds at a site is retained by the root that MIR instructions of the same function located at that site bind; block and instruction order are not read. `OwnersResolved` requires the occurrences to be exact: one entry parameter per Core parameter, at most one root per binding site, at most one binder per root, and a declared root for every mutable binder. Both lowering contracts match each declared root’s mutability to the one binder it retains and require a local declaration for every mutable root. A root that retains no binder is synthetic and immutable. The correspondence is fixed by the binding occurrences, so a lowering may number its roots freely. [Owner correspondence](../../Concrete/Core/OwnerCorrespondence.lean) Block control boundaries carry origins for returns and other operations that emit no instruction. The boundary metadata cannot satisfy a required MIR check or replace a trap terminator. Replace the linear `MIR.Program` and its token-bearing operators.
 
 ## MIR → Memory
 
@@ -1104,6 +1104,8 @@ def OwnersResolved (core) (fn) (locals) (graph : MIRGraph lang) : Prop :=
     (∀ roots ∈ graph.entryParamRoots, roots.length = function.params.length) ∧
     (∀ owner site, (owner, site) ∈ stmtBindingSites function.body →
       ∀ bound ∈ graph.rootsBoundAtSite site, ∀ other ∈ graph.rootsBoundAtSite site, bound = other) ∧
+    (∀ root, ∀ owner ∈ retainedOwners core fn graph root,
+      ∀ other ∈ retainedOwners core fn graph root, owner = other) ∧
     ∀ owner ∈ function.params.map Prod.fst ++ (stmtBindingSites function.body).map Prod.fst,
       coreOwnerMutable core owner = true →
         ∃ root ty, (root, ty) ∈ locals ∧ owner ∈ retainedOwners core fn graph root
@@ -1126,8 +1128,9 @@ the roots that MIR instructions of the same function located at that site bind
 Core site). Only membership is read, so block and instruction order cannot change the pairing.
 `OwnersResolved` makes the occurrences exact: the entry block has one parameter per Core
 parameter, so the parameter `zip` truncates nothing; each Core binding site binds at most one
-MIR root; and every mutable Core binder is retained by a declared root, so no mutable binder is
-dropped. A root that retains no binder is synthetic and must be immutable. Both mutability
+MIR root; each root retains at most one Core binder, so distinct binders never share a
+destination and a root's mutability is that of the one binder it retains; and every mutable Core
+binder is retained by a declared root, so no mutable binder is dropped. A root that retains no binder is synthetic and must be immutable. Both mutability
 directions are kept, and so is the rule that each mutable root is a local declaration. Only
 binders of the root's own function count, as before.
 
@@ -1137,21 +1140,31 @@ and the empty map accepted a dropped mutable binder. Review rejected it, and rou
 it with a binding-site reading. Round 3 paired the `k`-th binder at an origin with the `k`-th
 root bound at that origin. Review rejected that too: the pairing depended on block order, and
 `List.zip` silently dropped unmatched binders and destinations. Round 5 ties retention to the
-binding occurrence (the Core site) and adds `OwnersResolved`.
+binding occurrence (the Core site) and adds `OwnersResolved`. Review of round 5 found that two
+Core binders could still share one root, which `retainsMutableOwner` then marked mutable when
+either binder was: an unreachable immutable binding redirected onto a mutable binder's root
+passed. Round 6 adds the one-binder-per-root clause.
 
 Dependent proofs (`Concrete/Core/OwnerCorrespondence.lean`): `RetainsOwner` and
 `mem_retainedOwners` (`:29`, `:52`) characterize the retained binders. `SameBlocks` and
 `SameFunctionBlocks` (`:74`, `:131`) relate graphs with the same entry and a permutation of the
 same blocks, and `preservesOwnerMutability_congr_blocks` (`:176`) proves that such graphs get
 the same decision. The decision procedure is `checkOwnerMutability` with
-`checkOwnerMutability_iff` (`:227`, `:236`), over `checkOwnersResolved` and
-`checkOwnersResolved_iff` (`:186`, `:199`). `ownership_immutable_of_all` and
-`preservesOwnerMutability_of_immutable` (`:263`, `:274`) prove the contract when no Core binder
+`checkOwnerMutability_iff` (`:259`, `:268`), over `checkOwnersResolved` and
+`checkOwnersResolved_iff` (`:209`, `:225`). The one-binder-per-root clause quantifies over every
+root; the check visits `MIRGraph.retainingRoots` (`:189`), the entry parameter roots and the
+roots instructions bind, which contain every root that retains a binder
+(`RetainsOwner.mem_retainingRoots`, `:194`). `ownership_immutable_of_all` and
+`preservesOwnerMutability_of_immutable` (`:295`, `:306`) prove the contract when no Core binder
 is mutable, no MIR root is marked mutable and the occurrences are exact. The slice 0/1 lowering
 proves the contract through `lowerWith_preservesOwnerMutability`
-(`Concrete/Core/LowerMIR.lean:2159`). Its exact occurrences come from `rootsAtSite_unique`
-(`:2124`), which combines distinct instruction sites with at most one bound root per lowered
-binding (`lowerBindings_boundRoots`, `:2097`). `Concrete/IntegratedCore/Controls.lean`,
+(`Concrete/Core/LowerMIR.lean:2231`). Its one root per site comes from `rootsAtSite_unique`
+(`:2196`), which combines distinct instruction sites with at most one bound root per lowered
+binding (`lowerBindings_boundRoots`, `:2097`). Its one binder per root comes from the
+producer's naming: every root a lowered row binds is named after the Core binder that row
+targets (`lowerBinding_rootTarget`, `lowerBindings_rootTarget`, `:2125`, `:2140`), and the Core
+body binds the target of its `k`-th row at site `k` (`machineBody_bindingSites`, `:2174`), so a
+retained binder's number is its root's number. `Concrete/IntegratedCore/Controls.lean`,
 `ConcreteChecks/StageInterfaces/Core/Lowering.lean` and `UncheckedAgreement.lean` decide the
 contract with `checkOwnerMutability_iff`. The new public definitions get equation-owner lines in
 `Contracts.lean`.
@@ -1191,7 +1204,12 @@ mutates the registered output and proves every other `LowersCore` conjunct (`Exc
 - Unmatched destination: `unmatched_destination_refused` (`:752`). A second root bound at
   `v1`'s site is refused whether both roots or only the first are marked mutable. The
   positional reading accepted `[11]`.
-- Retained (`:800`): a Core program whose binders are all immutable cannot justify a mutable
+- Distinct binders on one root: `distinct_binders_one_root_refused` (`:835`). `v1`'s
+  unreachable binding instruction redirected from root 11 to `v0`'s root 10 (`redirectBind`,
+  `:781`), with only root 10 marked mutable, meets every other conjunct and is refused by the
+  owner statement alone: root 10 retains both binders. The round 5 statement (`round5Accepts`,
+  `:796`) accepted it. The legitimate marking, root 11 mutable, is still accepted.
+- Retained (`:881`): a Core program whose binders are all immutable cannot justify a mutable
   MIR root, which refuses `LowersCore` and `LowersUnchecked`.
 
 #### 5. `Memory.VirtualRootsCopy` (`Pipeline.lean:496`)
