@@ -15,8 +15,8 @@ report and the theorem-chain gate read about that key's chain:
   may unfold to reach the slot proofs, and the catalog premises the spine is conditional on,
   each with its proposition (`PremiseBinding`);
 * the theorem derived from the spine, the shared composition it goes through, and the fixed
-  statement it must have; and the driver theorem transferring it to the run `concrete build`
-  executes, with its statement;
+  statement it must have; and the driver theorem transferring it to the typed run of the key's
+  selected instance, which `concrete build` executes, with its statement;
 * the native continuation after the registered output: endpoint-indexed links (`NativeLink`)
   over one run of the chain's bundle at its route (`Concrete.Premises.NativeRun`), each a catalog
   premise or a registered gap whose fixed statement in `Concrete.Premises.Statements` is a
@@ -118,9 +118,9 @@ structure ChainEntry where
   /-- The theorem derived from the spine, and the fixed statement it must have. -/
   root : Lean.Name
   rootStatement : Lean.Name
-  /-- The driver theorem transferring the root to the run `concrete build` executes, and its
-  statement. -/
-  driver : Option (Lean.Name × Lean.Name)
+  /-- The driver theorem transferring the root to the typed run of the key's selected instance
+  (the run `concrete build` executes), and its statement. Every chain has one. -/
+  driver : Lean.Name × Lean.Name
   /-- The continuation after the registered output. -/
   continuation : List AnyLink
 
@@ -183,7 +183,7 @@ def slice0Chain (key : InstanceKey) : ChainEntry :=
         | .unchecked => ``Concrete.Chain.unchecked_refines)
       root := ``Concrete.Slice0EndToEnd.registered_refines
       rootStatement := ``Concrete.Premises.Slice0SourceToLCB
-      driver := some (``Concrete.Driver.run_refines, ``Concrete.Premises.Slice0DriverRefines)
+      driver := (``Concrete.Driver.run_refines, ``Concrete.Premises.Slice0DriverRefines)
       continuation := lcbContinuation }
   | .llvm, route =>
     { key, passes := ``Concrete.Slice0EndToEnd.passes, binding := slice0Binding .llvm
@@ -194,7 +194,8 @@ def slice0Chain (key : InstanceKey) : ChainEntry :=
       ready := ``Concrete.Slice0EndToEnd.ready, compose := none
       root := ``Concrete.Slice0EndToEnd.registered_realizes_llvm
       rootStatement := ``Concrete.Premises.RegistryLLVMRealizes
-      driver := none, continuation := llvmContinuation }
+      driver := (``Concrete.Driver.run_realizes_llvm, ``Concrete.Premises.Slice0DriverLLVMRealizes)
+      continuation := llvmContinuation }
 
 /-- The registered chain of every registered key. -/
 def chains : List ChainEntry := registeredKeys.map slice0Chain
@@ -237,7 +238,7 @@ theorem cliClaims_select (backend : BackendKind) (route : Route) (p : ProfileFor
 /-- The theorems of a chain whose axioms the inventory records: the spine, the root, the shared
 composition, the driver theorem and every slot's theorems. -/
 def ChainEntry.theorems (entry : ChainEntry) : List Lean.Name :=
-  [entry.spine, entry.root] ++ entry.compose.toList ++ (entry.driver.map (·.1)).toList ++
+  [entry.spine, entry.root] ++ entry.compose.toList ++ [entry.driver.1] ++
     (routeSlots entry.key.route).slots.flatMap fun s =>
       [(entry.binding s).witness, (entry.binding s).coverage]
 
@@ -271,9 +272,7 @@ def ChainEntry.line (entry : ChainEntry) : String :=
     else s!"{s.slot.field} {b.witness} ({b.coverage})"
   let premises := if entry.premises.isEmpty then "" else
     s!" under {", ".intercalate (entry.premises.map (·.id))}"
-  let driver := match entry.driver with
-    | some (name, _) => s!"; {name} transfers it to the driver's run"
-    | none => ""
+  let driver := s!"; {entry.driver.1} transfers it to the driver's run"
   s!"chain slice {entry.key.slice.val} {backendName entry.key.backend} {routeName entry.key.route}: " ++
     " -> ".intercalate slots ++
     s!"; witness {entry.spine}{premises} derives {entry.root} : {entry.rootStatement}{driver}; then " ++

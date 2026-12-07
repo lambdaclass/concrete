@@ -44,6 +44,21 @@ theorem run_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : N
   Slice0EndToEnd.registered_refines route
     ((congrArg (Except.mapError Failure.erase) ran).symm.trans (run_erase _ route input)).symm
 
+/-- The driver's run on the production bundle at an LLVM profile is realized by the route's LLVM
+witness under the printer premise: its output is the output of
+`Slice0EndToEnd.registered_realizes_llvm`. -/
+theorem run_realizes_llvm {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    (route : Route) {input : Source}
+    {output : LLVMInput (Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)}
+    (print : Premises.P_registered_print
+      (production (Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)))
+    (ran : run (production (Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)) route input =
+      .ok output) :
+    (Chain.routeSlots route).Realizes
+      (registry (production (Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))) input output :=
+  Slice0EndToEnd.registered_realizes_llvm route print
+    ((congrArg (Except.mapError Failure.erase) ran).symm.trans (run_erase _ route input)).symm
+
 private theorem mapError_bind_ok {ε ε' α β : Type _} {x : Except ε α} {f : ε → ε'}
     {g : α → Except ε' β} {c : β} (h : (x.mapError f).bind g = .ok c) :
     ∃ a, x = .ok a ∧ g a = .ok c := by

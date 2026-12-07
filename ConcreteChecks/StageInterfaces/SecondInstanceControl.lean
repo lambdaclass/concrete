@@ -109,6 +109,20 @@ def DecliningSourceToLCB : Prop :=
 theorem declining_refines : DecliningSourceToLCB := fun ran =>
   checked_refines (decliningSpine.realize (decliningReady ran) ran)
 
+/-- The second instance's driver statement: every successful typed run of the selected declining
+instance at a full LCB profile refines its source program. -/
+def DecliningDriverRefines : Prop :=
+  ∀ {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} {input : Source}
+    {output : LCBInput (Concrete.Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork)},
+    Driver.runFor decliningInstance
+      ⟨Concrete.Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork, rfl⟩ input = .ok output →
+    SourceToLCB (declining (Concrete.Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork)) input output
+
+/-- The second instance's driver transfer: its root at the selected instance's typed run. -/
+theorem declining_run_refines : DecliningDriverRefines := fun ran =>
+  declining_refines ((congrArg (Except.mapError Driver.Failure.erase) ran).symm.trans
+    (Driver.run_erase _ _ _)).symm
+
 /-- The binding of the second instance's slots: the Slice 0 LCB stage theorems, and the
 declining bundle's certification at every pass block (whose coverage is the block's soundness
 from certification, `Driver.passBlockContract`). -/
@@ -124,7 +138,7 @@ def decliningChain : Driver.ChainEntry :=
   { Driver.slice0Chain lcbKey with
     passes := ``declining, binding := decliningBinding, spine := ``decliningSpine, adapters := []
     ready := ``decliningReady, root := ``declining_refines, rootStatement := ``DecliningSourceToLCB
-    driver := none }
+    driver := (``declining_run_refines, ``DecliningDriverRefines) }
 
 /-- The second registration's chains: the second instance's at its key, the registered ones
 elsewhere. -/

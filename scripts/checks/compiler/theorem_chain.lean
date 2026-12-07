@@ -22,17 +22,27 @@ gate reads the registration as data and names no slice, key count or instance of
 4. Witness: each spine's statement is exactly a `SlotChainProof` of the chain's bundle over the
    route's slot sequence at a profile of the key's backend whose other fields are universally
    quantified, with exactly the registered catalog premises (each the catalog's proposition
-   applied to that bundle) as hypotheses. Unfolding only the chain's designated adapters, its
-   slots are the route's slots, in order, each proved by the slot's registered theorem; a
-   premise enters a slot's proof only where the registry stage at that slot is that named
-   premise.
-5. Derivation: each root's statement is its registered fixed statement. In the root's arm for
-   the key's route, the proof is the registered composition applied to `rfl` wiring and to the
-   realization of exactly the key's spine (applied to the root's own variables and premises) on
-   the root's own run, or the realization itself; no stage theorem or direct composition lemma
-   appears in the root. The shared composition reaches no stage theorem or direct composition
-   lemma through its whole `Concrete` dependency closure. The driver theorem's statement is its
-   registered statement and its proof applies the root to its own route and run.
+   applied to that bundle) as hypotheses; the registered premises are exactly the catalog
+   premises the registry's stages on the route name (`routePremises`), in pipeline order.
+   Unfolding only the chain's designated adapters, its slots are the route's slots, in order,
+   each proved by the slot's registered theorem; a premise enters a slot's proof only where the
+   registry stage at that slot is that named premise.
+5. Derivation, against contracts the gate writes (the registration never supplies both sides of
+   a comparison): each root statement, at the key's route, is by body (`isDefEq`) the gate's root
+   contract: every run of the chain's bundle at the route on a profile of the key's backend with
+   four independent variables, under exactly the route's named premises, has the backend's
+   conclusion (`TheoremChainContracts.sourceToLCB` on LCB; the route's realization on LLVM,
+   whose source composition is ISS-0156's gap). Every chain has a driver transfer whose
+   statement is by body the gate's driver contract: the same conclusion for every typed run
+   (`Driver.runFor`) of the instance the registration's selector returns at the key. In the
+   root's arm for the key's route, the proof is the registered composition applied to `rfl`
+   wiring and to the realization of exactly the key's spine (applied to the root's own variables
+   and premises) on the root's own run, or the realization itself; the driver's proof applies
+   the root to its own route and run. The composition's statement is the gate's composition
+   contract, quantified over every bundle on the key's backend (so no theorem about a particular
+   bundle, such as a stage's `*_validated`, applies), and its proof consumes each slot's realized
+   handoff, in the route's order, without handing the realization to any other lemma
+   (`checkConsumes`).
 6. Coverage, per key: every slot's binding is one value from which both its witness theorem and
    its coverage are derived (`SlotBinding`). For every key and every slot of its route, the
    coverage is in the registry coverage of that field, and the binding proves that key's own
@@ -227,6 +237,22 @@ def llvmPremises {Env : Type} {profile : Concrete.ImageTheorem.Profile}
     build.linkInputs ∧
   ImagePremises n build.linkInputs build.image
 
+/-- The source-to-LCB conclusion of one run of a bundle, restated independently of
+`Concrete.Chain.SourceToLCB` and `Concrete.Premises.Slice0SourceToLCB`: the exact lexer and parser
+runs with their registered judgments, the decoded surface program, its safety and behavioral
+refinement by the output. The conclusion every LCB root, driver transfer and composition must
+have. -/
+def sourceToLCB {profile : Concrete.Interfaces.Profile} (passes : Passes slice0 profile)
+    (input : Source) (output : LCBInput profile) : Prop :=
+  ∃ stream ast tree program,
+    (registry passes).lexer.run input = .ok stream ∧
+    Lexes input stream ∧
+    (registry passes).parser.run stream = .ok ast ∧
+    ParsesWith (sliceParser slice0) stream.parserView ast ∧
+    cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+    Concrete.Elab.surfaceProgram tree = some program ∧
+    sourceRefines input.project program output
+
 /-- ISS-0159, LCB image obligation (output → image). -/
 def lcbImage (_passes : CheckerBundle) (_route : Route) (profile : Concrete.ImageTheorem.Profile)
     (run : CheckerRun .lcb _passes _route profile) : Prop :=
@@ -335,12 +361,6 @@ private def expectedRoute : Route → List Name
   | .unchecked => [`lexer, `parser, `elaborator, `eligibility, `typing, `lowerUnchecked] ++ lowering
 
 private def standardAxioms : List Name := [``propext, ``Quot.sound, ``Classical.choice]
-
-/-- Lemmas that compose a pipeline directly; a root that names one bypasses its witness. -/
-private def bypassLemmas : List Name :=
-  [``Pipeline.compose, ``Pipeline.endToEnd, ``Pipeline.endToEnd_certified,
-   ``registeredLCBEndToEnd, ``Registry.pipeline_validated_checked,
-   ``Registry.pipeline_validated_unchecked]
 
 /-- A gap the closed allow-list admits: the backend whose chains carry it, its issue, its
 endpoints and its pinned contract, a proposition about one run of a bundle at a route
@@ -473,10 +493,6 @@ structure Inputs where
 
 private def fail {α : Type} (message : String) : MetaM (Except String α) := return .error message
 
-/-- Every slot's witness theorem in every chain: the stage evidence no root may name. -/
-private def stageTheorems (inputs : Inputs) : List Name :=
-  inputs.chains.flatMap fun c => allSlots.map fun s => (c.binding s).witness
-
 private def checkFields (fields : Array Name) : MetaM (Except String Unit) := do
   let slots := allSlots.map (·.slot.field)
   for field in fields do
@@ -563,6 +579,31 @@ private def stageKind? (registryExpr : Expr) (field : Name) : MetaM (Option Expr
 private def namedPremiseKind (id : String) : Expr :=
   mkApp (mkConst ``Concrete.Contracts.EvidenceKind.namedPremise) (mkStrLit id)
 
+/-- Run `k` on the chain's bundle at a profile of the key's backend whose other fields are
+variables. -/
+private def withKeyBundle {α : Type} (entry : ChainEntry) (k : Expr → MetaM α) : MetaM α :=
+  withLocalDeclD `target (mkConst ``Concrete.Backend.LCB.Target) fun target =>
+  withLocalDeclD `slots (mkConst ``Nat) fun slots =>
+  withLocalDeclD `stack (mkConst ``Nat) fun stack =>
+  withLocalDeclD `work (mkConst ``Nat) fun work => do
+    let profile := mkAppN (mkConst ``Profile.mk)
+      #[mkConst (backendCtor entry.key.backend), target, slots, stack, work]
+    k (mkApp (mkConst entry.passes) profile)
+
+/-- The catalog premises the registry's stages on the key's route name at `registryExpr`, in
+pipeline order, each with its catalog proposition: the only premises a chain may assume. -/
+private def routePremises (inputs : Inputs) (entry : ChainEntry) (registryExpr : Expr) :
+    MetaM (Except String (List (String × Name))) := do
+  let mut found : List (String × Name) := []
+  for s in (routeSlots entry.key.route).slots do
+    let some kind ← stageKind? registryExpr s.slot.field | continue
+    unless kind.isAppOfArity ``Concrete.Contracts.EvidenceKind.namedPremise 1 do continue
+    let .lit (.strVal id) := kind.appArg! | return .error s!"{s.slot.field}: a named premise without a literal id"
+    let [{ stageProposition := some proposition, .. }] := inputs.catalog.filter (·.id == id)
+      | return .error s!"{s.slot.field}: {id} is not a unique catalog premise with a proposition"
+    unless found.any (·.1 == id) do found := found ++ [(id, proposition)]
+  return .ok found
+
 /-- Check one witness: its statement, then its slots and their proofs. -/
 private def checkSpine (inputs : Inputs) (entry : ChainEntry) : MetaM (Except String Unit) := do
   let some info := (← getEnv).find? entry.spine | fail s!"{entry.spine}: no such witness"
@@ -572,6 +613,12 @@ private def checkSpine (inputs : Inputs) (entry : ChainEntry) : MetaM (Except St
       | return .error s!"{entry.spine}: {p.id} is not a unique catalog premise"
     unless catalogEntry.stageProposition == some p.proposition do
       return .error s!"{entry.spine}: {p.id} is bound to {p.proposition}, not its catalog proposition"
+  -- The registered premises are exactly the catalog premises the registry's stages on the route
+  -- name, in pipeline order.
+  let named ← withKeyBundle entry fun bundle => do routePremises inputs entry (← mkAppM ``registry #[bundle])
+  let .ok named := named | return .error s!"{entry.spine}: the route's named premises are not catalog propositions"
+  unless entry.premises.map (·.id) == named.map (·.1) do
+    return .error s!"{entry.spine}: premises {entry.premises.map (·.id)}, but the route's stages name {named.map (·.1)}"
   -- The statement: the profile's fields after the backend, then exactly the registered premises.
   let statement ← forallTelescope info.type fun xs concl => do
     unless concl.isAppOfArity ``SlotChainProof 6 do
@@ -624,33 +671,245 @@ private def checkSpine (inputs : Inputs) (entry : ChainEntry) : MetaM (Except St
           return .error s!"{entry.spine}: {field}'s proof uses {p.id}, which is not that stage's named premise"
     return .ok ()
 
-/-- Every constant in the `Concrete` dependency closure of `root`'s value, stopping at the
-`stop` names. -/
-private partial def closure (stop : List Name) (pending : List Name) (seen : NameSet) :
-    MetaM NameSet := do
-  match pending with
-  | [] => return seen
-  | c :: rest =>
-    if seen.contains c then return ← closure stop rest seen
-    let seen := seen.insert c
-    if stop.contains c then return ← closure stop rest seen
-    let env ← getEnv
-    let inConcrete := match env.getModuleIdxFor? c with
-      | some idx => (env.header.moduleNames[idx.toNat]?.map (`Concrete).isPrefixOf).getD false
-      | none => true
-    unless inConcrete do return ← closure stop rest seen
-    let some info := env.find? c | return ← closure stop rest seen
-    let next := (info.value? (allowOpaque := true)).map Expr.getUsedConstants |>.getD #[]
-    closure stop (next.toList ++ rest) seen
+/-! ## Independent contracts of the roots, driver transfers and compositions
 
-private def checkComposition (inputs : Inputs) (entry : ChainEntry) : MetaM (Except String Unit) := do
-  let some name := entry.compose | return .ok ()
-  let forbidden := stageTheorems inputs ++ bypassLemmas
-  let reached ← closure forbidden [name] {}
-  for c in forbidden do
-    if reached.contains c then
-      return .error s!"{name}: the shared composition reaches {c}"
+The gate writes the proposition every root, driver transfer and composition must state, from the
+key, the chain's bundle, the key's selected instance and the registry; the registration names
+only the theorems and the statements it claims, and each statement is compared by body with the
+gate's contract (`isDefEq`). A route-quantified statement is compared at the key's route. -/
+
+/-- The conclusion the gate requires of a chain on `backend` about one run from `input` to
+`output` of `bundle` at `route`: source-to-LCB refinement on LCB (`sourceToLCB`); on LLVM, whose
+source composition is ISS-0156's open gap, the slot-by-slot realization of the route. -/
+private def runPost (backend : BackendKind) (route bundle input output : Expr) : MetaM Expr :=
+  match backend with
+  | .lcb => mkAppM ``TheoremChainContracts.sourceToLCB #[bundle, input, output]
+  | .llvm => do
+    mkAppM ``SlotSeq.Realizes
+      #[← mkAppM ``registry #[bundle], mkApp (mkConst ``routeSlots) route, input, output]
+
+/-- `∀ target slots stack work input output, premises → ran → post` at a profile of the key's
+backend whose other fields are the bound variables: `bundleOf profile` is the bundle the premises
+and the conclusion are about, and `ranOf profile input output` the run hypothesis. The premises
+are the registry's named premises on the key's route (`routePremises`). -/
+private def runContract (inputs : Inputs) (entry : ChainEntry) (bundleOf : Expr → MetaM Expr)
+    (ranOf : Expr → Expr → Expr → MetaM Expr) : MetaM (Except String Expr) :=
+  withLocalDeclD `target (mkConst ``Concrete.Backend.LCB.Target) fun target =>
+  withLocalDeclD `slots (mkConst ``Nat) fun slots =>
+  withLocalDeclD `stack (mkConst ``Nat) fun stack =>
+  withLocalDeclD `work (mkConst ``Nat) fun work => do
+    let profile := mkAppN (mkConst ``Profile.mk)
+      #[mkConst (backendCtor entry.key.backend), target, slots, stack, work]
+    let bundle ← bundleOf profile
+    let .ok premises ← routePremises inputs entry (← mkAppM ``registry #[bundle])
+      | return .error s!"{entry.spine}: the route's named premises are not catalog propositions"
+    withLocalDeclD `input (mkConst ``Source) fun input =>
+    withLocalDeclD `output (mkApp (mkConst ``BackendOutput) profile) fun output => do
+      let premiseTys := premises.toArray.map fun (id, p) => (Name.mkSimple id, fun _ => mkAppM p #[bundle])
+      withLocalDeclsD premiseTys fun hs => do
+        withLocalDeclD `ran (← ranOf profile input output) fun ran => do
+          let post ← runPost entry.key.backend (mkConst (routeCtor entry.key.route)) bundle input output
+          return .ok (← mkForallFVars (#[target, slots, stack, work, input, output] ++ hs ++ #[ran]) post)
+
+/-- `lhs = .ok output` at the error and value types of `lhs`. -/
+private def okEq (lhs output : Expr) : MetaM Expr := do
+  let ty ← whnf (← inferType lhs)
+  unless ty.isAppOfArity ``Except 2 do throwError "not a run: {← ppExpr ty}"
+  mkEq lhs (← mkAppOptM ``Except.ok #[some ty.appFn!.appArg!, some ty.appArg!, some output])
+
+/-- The registered pipeline's run of `bundle` at the key's route. -/
+private def registryRan (entry : ChainEntry) (bundle input output : Expr) : MetaM Expr := do
+  okEq (← mkAppM ``RoutePipeline.run
+    #[← mkAppM ``Registry.pipeline #[bundle, mkConst (routeCtor entry.key.route)], input]) output
+
+/-- The full profile `⟨profile, rfl⟩` of the key's backend. -/
+private def profileFor (entry : ChainEntry) (profile : Expr) : MetaM Expr := do
+  let backend := Lean.mkConst (backendCtor entry.key.backend)
+  let pred ← withLocalDeclD `p (Lean.mkConst ``Profile) fun p => do
+    mkLambdaFVars #[p] (← mkEq (← mkAppM ``Profile.backend #[p]) backend)
+  return mkApp4 (Lean.mkConst ``Subtype.mk [Level.one]) (Lean.mkConst ``Profile) pred profile (← mkEqRefl backend)
+
+/-- The instance the registration's selector returns at the key. -/
+private def selectedInstance (inputs : Inputs) (entry : ChainEntry) : MetaM (Except String Expr) := do
+  let selected ← whnf (mkApp (mkConst inputs.selector) (keyExpr entry.key))
+  unless selected.isAppOfArity ``Except.ok 3 do
+    return .error s!"{inputs.selector} refuses {keyName entry.key}: {← ppExpr selected}"
+  return .ok selected.appArg!
+
+/-- The contract of the chain's root: every run of the chain's bundle at the key's route, under
+the route's named premises, has the backend's conclusion (`runPost`). -/
+private def rootContract (inputs : Inputs) (entry : ChainEntry) : MetaM (Except String Expr) :=
+  runContract inputs entry (fun profile => pure (mkApp (mkConst entry.passes) profile))
+    fun profile input output => registryRan entry (mkApp (mkConst entry.passes) profile) input output
+
+/-- The contract of the chain's driver transfer: every typed run of the key's selected instance at
+a full profile (`Driver.runFor`, the run `concrete build` executes), under the route's named
+premises of the instance's bundle, has the backend's conclusion about that bundle. -/
+private def driverContract (inputs : Inputs) (entry : ChainEntry) : MetaM (Except String Expr) := do
+  let .ok inst ← selectedInstance inputs entry | return .error s!"{inputs.selector}: no instance at {keyName entry.key}"
+  let bundleOf := fun profile => do
+    mkAppM ``Concrete.Driver.ExecutableInstance.passes #[inst, ← profileFor entry profile]
+  runContract inputs entry bundleOf fun profile input output => do
+    okEq (← mkAppM ``Concrete.Driver.runFor #[inst, ← profileFor entry profile, input]) output
+
+/-- A statement at the key's route: a statement quantified over a route, instantiated at it, or
+the statement itself. -/
+private def atRoute (entry : ChainEntry) (statement : Expr) : MetaM (Except String Expr) :=
+  forallTelescopeReducing statement fun xs body => do
+    let routes ← xs.filterM fun x => return (← inferType x).isConstOf ``Route
+    match routes with
+    | #[] => return .ok statement
+    | #[r] =>
+      let rest := xs.filter (· != r)
+      return .ok ((← mkForallFVars rest body).replaceFVar r (mkConst (routeCtor entry.key.route)))
+    | _ => return .error "quantifies over more than one route"
+
+/-- `statement` is a proposition whose body, at the key's route, is `contract`. -/
+private def matchesContract (entry : ChainEntry) (statement : Name) (contract : Except String Expr)
+    (what : String) : MetaM (Except String Unit) := do
+  let contract ← match contract with
+    | .ok c => pure c
+    | .error e => return .error s!"{statement}: no {what} contract at {keyName entry.key}: {e}"
+  let some info := (← getEnv).find? statement | return .error s!"{statement}: no statement"
+  unless info.type == mkSort Level.zero do return .error s!"{statement}: not a proposition"
+  let .ok stated ← atRoute entry (mkConst statement) | return .error s!"{statement}: quantifies over more than one route"
+  unless ← isDefEq stated contract do
+    return .error s!"{statement}: at {keyName entry.key} it is not the gate's {what} contract"
   return .ok ()
+
+/-! ## Consumption of a realized chain
+
+The composition's proof, applied to an abstract realization of the route, must take each slot's
+realized handoff (its stage run and accepted contract, `Pipeline.Corresponds`) out of that
+realization, in the route's order, and use it. The walk follows the proof through `let`, `have`,
+β-redexes, `casesOn` of the realization and its parts, match auxiliaries and the composition's
+own helpers in `Concrete.Chain` when a part of the realization still holding slots is handed to
+them. A handoff that is never used, or a realization handed whole to any other lemma, fails. -/
+
+/-- A position inside a realization `∃ y, handoff ∧ rest`: the constructor fields from the root. -/
+abbrev RealizedPath := List Nat
+
+/-- The position of slot `i`'s handoff. -/
+private def slotPath : Nat → RealizedPath
+  | 0 => [1, 0]
+  | i + 1 => [1, 1] ++ slotPath i
+
+structure ConsumeState where
+  tracked : Std.HashMap FVarId RealizedPath := {}
+  leaves : List RealizedPath := []
+  used : Array (RealizedPath × Name) := #[]
+  fuel : Nat := 64
+
+abbrev ConsumeM := StateRefT ConsumeState MetaM
+
+/-- The position of a part of the realization: a tracked local or a projection of one. -/
+private partial def trackedPath? (e : Expr) : ConsumeM (Option RealizedPath) := do
+  match e with
+  | .mdata _ b => trackedPath? b
+  | .fvar id => return (← get).tracked[id]?
+  | .proj _ i s => return (← trackedPath? s).map (· ++ [i])
+  | _ =>
+    if e.isAppOfArity ``And.left 3 then return (← trackedPath? e.appArg!).map (· ++ [0])
+    if e.isAppOfArity ``And.right 3 then return (← trackedPath? e.appArg!).map (· ++ [1])
+    return none
+
+/-- A part of the realization that still holds slots: a proper prefix of a slot's position. -/
+private def holdsSlots (p : RealizedPath) : ConsumeM Bool :=
+  return (← get).leaves.any fun leaf => p.isPrefixOf leaf && p != leaf
+
+/-- The helpers a part holding slots may be handed to and followed into. -/
+private def followable (c : Name) : MetaM Bool := do
+  if Lean.Meta.isMatcherCore (← getEnv) c then return true
+  if [``Exists.elim, ``And.elim].contains c then return true
+  return (`Concrete.Chain).isPrefixOf ((privateToUserName? c).getD c)
+
+private partial def consume (e : Expr) (head : Name) : ConsumeM Unit := do
+  if let some p ← trackedPath? e then
+    modify fun s => { s with used := s.used.push (p, head) }
+    return
+  match e with
+  | .mdata _ b => consume b head
+  | .proj _ _ s => consume s head
+  | .letE _ _ v b _ => consume (b.instantiate1 v) head
+  | .lam .. => lambdaTelescope e fun _ b => consume b head
+  | .app .. =>
+    let fn := e.getAppFn
+    let args := e.getAppArgs
+    if fn.isLambda then return ← consume e.headBeta head
+    let .const c us := fn | do consume fn head; for a in args do consume a head
+    if c == ``letFun && args.size ≥ 4 then
+      return ← consume (mkAppN (args[3]!.beta #[args[2]!]) (args.extract 4 args.size)) head
+    let env ← getEnv
+    if isCasesOnRecursor env c then
+      let ind ← getConstInfoInduct c.getPrefix
+      let major := ind.numParams + 1 + ind.numIndices
+      let majorPath ← match args[major]? with
+        | some m => trackedPath? m
+        | none => pure none
+      if let some p := majorPath then
+        for (ctor, j) in ind.ctors.zipIdx do
+          let some minor := args[major + 1 + j]? | continue
+          let fields := (← getConstInfoCtor ctor).numFields
+          forallBoundedTelescope (← inferType minor) fields fun xs _ => do
+            for (x, i) in xs.zipIdx do
+              modify fun s => { s with tracked := s.tracked.insert x.fvarId! (p ++ [i]) }
+            consume (minor.beta xs) head
+        for a in args.extract (major + 1 + ind.ctors.length) args.size do consume a head
+        return
+    let handsSlots ← args.anyM fun a => do
+      match ← trackedPath? a with
+      | some p => holdsSlots p
+      | none => pure false
+    if handsSlots && (← followable c) && (← get).fuel > 0 then
+      let info ← getConstInfo c
+      if let some v := info.value? (allowOpaque := true) then
+        modify fun s => { s with fuel := s.fuel - 1 }
+        return ← consume ((v.instantiateLevelParams info.levelParams us).beta args) head
+    for a in args do consume a c
+  | _ => pure ()
+
+/-- The composition consumes each slot's handoff of the realization, in the route's order. -/
+private def checkConsumes (entry : ChainEntry) (compose : Name) (info : ConstantInfo) (value : Expr) :
+    MetaM (Except String Unit) :=
+  forallTelescope info.type fun xs _ => do
+    let some realized := xs.back? | return .error s!"{compose}: takes no realization"
+    let fields := (routeSlots entry.key.route).fields
+    let leaves := (List.range fields.length).map slotPath
+    let ((), s) ← (consume (value.beta xs) compose).run
+      { tracked := Std.HashMap.emptyWithCapacity.insert realized.fvarId! [], leaves }
+    for (p, head) in s.used do
+      if leaves.any fun leaf => p.isPrefixOf leaf && p != leaf then
+        return .error s!"{compose}: hands the realization (at {p}) to {head} instead of consuming its slots"
+    for (field, leaf) in fields.zip leaves do
+      unless s.used.any fun (p, _) => leaf.isPrefixOf p do
+        return .error s!"{compose}: does not consume the {field} handoff of the realization"
+    return .ok ()
+
+/-- The composition's statement is the gate's: for every bundle on a profile of the key's backend
+(so no theorem about a particular bundle applies), the route's realization from a run's input to
+its output has the backend's conclusion; and its proof consumes each slot's handoff, in order. -/
+private def checkComposition (entry : ChainEntry) : MetaM (Except String Unit) := do
+  let some name := entry.compose | return .ok ()
+  let some info := (← getEnv).find? name | return .error s!"{name}: no such theorem"
+  let some value := info.value? (allowOpaque := true) | return .error s!"{name}: no proof term"
+  let contract ← withLocalDeclD `target (mkConst ``Concrete.Backend.LCB.Target) fun target =>
+    withLocalDeclD `slots (mkConst ``Nat) fun slots =>
+    withLocalDeclD `stack (mkConst ``Nat) fun stack =>
+    withLocalDeclD `work (mkConst ``Nat) fun work => do
+      let profile := mkAppN (mkConst ``Profile.mk)
+        #[mkConst (backendCtor entry.key.backend), target, slots, stack, work]
+      withLocalDeclD `passes (mkApp2 (mkConst ``Passes) (keyExpr entry.key).appFn!.appFn!.appArg! profile) fun passes =>
+      withLocalDeclD `input (mkConst ``Source) fun input =>
+      withLocalDeclD `output (mkApp (mkConst ``BackendOutput) profile) fun output => do
+        let route := Lean.mkConst (routeCtor entry.key.route)
+        let realizedTy ← mkAppM ``SlotSeq.Realizes
+          #[← mkAppM ``registry #[passes], mkApp (mkConst ``routeSlots) route, input, output]
+        withLocalDeclD `realized realizedTy fun realized => do
+          mkForallFVars #[target, slots, stack, work, passes, input, output, realized]
+            (← runPost entry.key.backend route passes input output)
+  unless ← isDefEq info.type contract do
+    return .error s!"{name}: at {keyName entry.key} it is not the gate's composition contract over every bundle"
+  checkConsumes entry name info value
 
 /-- The realization the root hands to composition: `SlotChainProof.realize` of exactly the key's
 spine, applied to the root's own profile variables and premises, on the root's own run. -/
@@ -674,19 +933,15 @@ private def checkRealized (entry : ChainEntry) (xs : Array Expr) (r : Expr) :
     return .error s!"{entry.root}: the entry invariant is {← headName ready}, not {entry.ready} of the run"
   return .ok ()
 
-/-- Check one root: its statement, its arm for the key's route, and no bypass. -/
+/-- Check one root: its statement against the gate's root contract, and its arm for the key's
+route: the registered composition of the realization of the key's spine on the root's own run. -/
 private def checkRoot (inputs : Inputs) (entry : ChainEntry) : MetaM (Except String Unit) := do
   let some info := (← getEnv).find? entry.root | fail s!"{entry.root}: no such theorem"
   let some value := info.value? (allowOpaque := true) | fail s!"{entry.root}: no proof term"
-  let some statement := (← getEnv).find? entry.rootStatement | fail s!"{entry.rootStatement}: no statement"
-  unless statement.type == mkSort Level.zero do
-    return .error s!"{entry.rootStatement}: not a proposition"
+  if let .error e ← matchesContract entry entry.rootStatement (← rootContract inputs entry) "root" then
+    return .error e
   unless ← isDefEq info.type (mkConst entry.rootStatement) do
     return .error s!"{entry.root}: its statement is not {entry.rootStatement}"
-  let forbidden := stageTheorems inputs ++ bypassLemmas
-  for c in value.getUsedConstants do
-    if forbidden.contains c then
-      return .error s!"{entry.root}: bypasses its witness through {c}"
   lambdaTelescope value fun xs body => do
     let routeVar ← xs.findM? fun x => return (← inferType x).isConstOf ``Route
     let arm ← match routeVar with
@@ -707,27 +962,23 @@ private def checkRoot (inputs : Inputs) (entry : ChainEntry) : MetaM (Except Str
             return .error s!"{entry.root}: {compose} receives {← ppExpr a}, not rfl wiring"
       checkRealized entry xs realized
 
-/-- Check the driver theorem: its statement, and that it applies the root to its own route
-and run. -/
+/-- Check the driver transfer every chain has: its statement against the gate's driver contract
+at the key's selected instance, and that its proof applies the root to its own route and run. -/
 private def checkDriver (inputs : Inputs) (entry : ChainEntry) : MetaM (Except String Unit) := do
-  let some (driver, statement) := entry.driver | return .ok ()
+  let (driver, statement) := entry.driver
   let some info := (← getEnv).find? driver | fail s!"{driver}: no such theorem"
   let some value := info.value? (allowOpaque := true) | fail s!"{driver}: no proof term"
-  let some stmt := (← getEnv).find? statement | fail s!"{statement}: no statement"
-  unless stmt.type == mkSort Level.zero do return .error s!"{statement}: not a proposition"
+  if let .error e ← matchesContract entry statement (← driverContract inputs entry) "driver" then
+    return .error e
   unless ← isDefEq info.type (mkConst statement) do
     return .error s!"{driver}: its statement is not {statement}"
-  let forbidden := stageTheorems inputs ++ bypassLemmas
-  for c in value.getUsedConstants do
-    if forbidden.contains c then return .error s!"{driver}: bypasses {entry.root} through {c}"
   lambdaTelescope value fun xs body => do
     let body := peel (← whnfR body)
     unless body.getAppFn.isConstOf entry.root do
       return .error s!"{driver}: does not apply {entry.root}, but {← headName body}"
-    let some routeVar ← xs.findM? fun x => return (← inferType x).isConstOf ``Route
-      | return .error s!"{driver}: has no route"
-    unless body.getAppArgs.contains routeVar do
-      return .error s!"{driver}: applies {entry.root} at another route"
+    if let some routeVar ← xs.findM? fun x => return (← inferType x).isConstOf ``Route then
+      unless body.getAppArgs.contains routeVar do
+        return .error s!"{driver}: applies {entry.root} at another route"
     let some ran := xs.back? | return .error s!"{driver}: has no run"
     unless body.getAppArgs.back?.any (·.containsFVar ran.fvarId!) do
       return .error s!"{driver}: does not apply {entry.root} to its own run"
@@ -753,17 +1004,6 @@ private def expectedKind : Name → Option (Sum Name Name)
   | `birPasses => some (.inr ``IRPoint.bir)
   | `emit => some (.inl ``Edge.emit)
   | _ => none
-
-/-- Run `k` on the chain's bundle at a profile of the key's backend whose other fields are
-variables. -/
-private def withKeyBundle {α : Type} (entry : ChainEntry) (k : Expr → MetaM α) : MetaM α :=
-  withLocalDeclD `target (mkConst ``Concrete.Backend.LCB.Target) fun target =>
-  withLocalDeclD `slots (mkConst ``Nat) fun slots =>
-  withLocalDeclD `stack (mkConst ``Nat) fun stack =>
-  withLocalDeclD `work (mkConst ``Nat) fun work => do
-    let profile := mkAppN (mkConst ``Profile.mk)
-      #[mkConst (backendCtor entry.key.backend), target, slots, stack, work]
-    k (mkApp (mkConst entry.passes) profile)
 
 /-- Whether `thm` applies at the key's bundle with conclusion `expected`: its conclusion unifies
 with `expected`, and every hypothesis left is an equation that holds by `rfl` at the key's
@@ -957,7 +1197,7 @@ def trustedDeclarations (inputs : Inputs) : MetaM (List Name) := do
   let perChain := inputs.chains.flatMap fun c =>
     [c.passes, c.ready, c.root, c.rootStatement] ++ c.adapters ++
       c.premises.map (·.proposition) ++ c.compose.toList ++
-      (c.driver.map fun d => [d.1, d.2]).toList.flatten ++
+      [c.driver.1, c.driver.2] ++
       ((routeSlots c.key.route).slots.flatMap fun s => [(c.binding s).witness, (c.binding s).coverage]) ++
       c.continuation.map fun l => match l.link with
         | .premise _ statement => statement
@@ -986,7 +1226,7 @@ are checked against their pinned contracts instead. -/
 def auditedDeclarations (inputs : Inputs) : List Name :=
   (inputs.chains.flatMap (fun c =>
     [c.spine, c.root, c.rootStatement] ++ c.compose.toList ++
-      (c.driver.map fun d => [d.1, d.2]).toList.flatten ++
+      [c.driver.1, c.driver.2] ++
       ((routeSlots c.key.route).slots.map (c.binding · |>.witness)).filter (`Concrete.Chain).isPrefixOf) ++
     [``SlotChainProof.realize, ``PassesCertified]).eraseDups
 
@@ -1017,7 +1257,7 @@ def check (inputs : Inputs) : MetaM (Except String Unit) := do
     inputs.chains.map (checkSelected inputs) ++ [checkCoverage inputs] ++
     inputs.chains.map (checkGaps inputs) ++
     inputs.chains.map (checkSpine inputs) ++ [do checkAxioms (← trustedDeclarations inputs)] ++
-    inputs.chains.map (checkComposition inputs) ++
+    inputs.chains.map checkComposition ++
     inputs.chains.map (checkRoot inputs) ++ inputs.chains.map (checkDriver inputs) ++
     [do checkBinders (← bundles inputs) (auditedDeclarations inputs)]
   for step in steps do
@@ -1138,6 +1378,116 @@ theorem bypassDriver : Concrete.Premises.Slice0DriverRefines := by
   intro target maxSlots maxStack maxWork route input output ran
   exact bypassRefines route
     ((congrArg (Except.mapError Failure.erase) ran).symm.trans (run_erase _ route input)).symm
+
+/-- agy's probe: a composition stated at the production bundle that takes only the run out of the
+realization and re-proves the checked conclusion from the stage `*_validated` theorems. -/
+theorem sneakyCheckedCompose {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    {input : Source} {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
+    (realized : (routeSlots .checked).Realizes
+      (registry (passes (LCBProfile target maxSlots maxStack maxWork))) input output) :
+    Concrete.Chain.SourceToLCB (passes (LCBProfile target maxSlots maxStack maxWork)) input output := by
+  have corresponds := (SlotSeq.corresponds_iff _ _ _ _).mpr realized
+  rw [assemble_routeSlots] at corresponds
+  exact directChecked (Pipeline.corresponds_run corresponds)
+
+/-- The public statement through the sneaky composition of the intact realized witness. -/
+theorem sneakyRefines : Concrete.Premises.Slice0SourceToLCB := by
+  intro target maxSlots maxStack maxWork route input output ran
+  cases route with
+  | checked => exact sneakyCheckedCompose (checkedLCBSpine.realize (ready ran) ran)
+  | unchecked => exact Concrete.Chain.unchecked_refines (uncheckedLCBSpine.realize (ready ran) ran)
+
+/-- A composition over every bundle that hands the whole realization to another lemma (it
+reassembles the pipeline) instead of consuming its slots. -/
+theorem assembledCompose {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
+    {bundle : Passes slice0 (LCBProfile target maxSlots maxStack maxWork)} {input : Source}
+    {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
+    (realized : (routeSlots .checked).Realizes (registry bundle) input output) :
+    Concrete.Chain.SourceToLCB bundle input output :=
+  Concrete.Chain.checked_refines
+    ((SlotSeq.corresponds_iff _ _ _ _).mp ((SlotSeq.corresponds_iff _ _ _ _).mpr realized))
+
+/-- The public statement through the reassembling composition. -/
+theorem assembledRefines : Concrete.Premises.Slice0SourceToLCB := by
+  intro target maxSlots maxStack maxWork route input output ran
+  cases route with
+  | checked => exact assembledCompose (checkedLCBSpine.realize (ready ran) ran)
+  | unchecked => exact Concrete.Chain.unchecked_refines (uncheckedLCBSpine.realize (ready ran) ran)
+
+/-- The public statement made vacuous. -/
+def VacuousSourceToLCB : Prop := False → Concrete.Premises.Slice0SourceToLCB
+
+theorem vacuousRefines : VacuousSourceToLCB := by
+  intro _ target maxSlots maxStack maxWork route input output ran
+  exact registered_refines route ran
+
+/-- The public statement weakened to source safety: behavioral refinement dropped. -/
+def SafetyOnlySourceToLCB : Prop :=
+  ∀ {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
+    {input : Source} {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)},
+    (Registry.pipeline (passes (LCBProfile target maxSlots maxStack maxWork)) route).run input =
+      .ok output →
+    ∃ stream ast tree program,
+      (registry (passes (LCBProfile target maxSlots maxStack maxWork))).lexer.run input = .ok stream ∧
+      Lexes input stream ∧
+      (registry (passes (LCBProfile target maxSlots maxStack maxWork))).parser.run stream = .ok ast ∧
+      ConcreteSpec.StageGrammar.ParsesWith (ConcreteSpec.StageGrammar.sliceParser slice0)
+        stream.parserView ast ∧
+      cast (ConcreteSpec.StageGrammar.sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
+      Concrete.Elab.surfaceProgram tree = some program ∧
+      ProgramSafe ConcreteSpec.Slice0Source.Execution (input.project, program)
+
+theorem safetyOnlyRefines : SafetyOnlySourceToLCB := by
+  intro target maxSlots maxStack maxWork route input output ran
+  obtain ⟨stream, ast, tree, program, h1, h2, h3, h4, h5, h6, safe, _⟩ := registered_refines route ran
+  exact ⟨stream, ast, tree, program, h1, h2, h3, h4, h5, h6, safe⟩
+
+/-- The LLVM run statement restricted to one target. -/
+def RestrictedLLVMRealizes : Prop :=
+  ∀ {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
+    {input : Source} {output : LLVMInput (LLVMProfile target maxSlots maxStack maxWork)},
+    target = .x86_64Linux →
+    Concrete.Premises.P_registered_print (passes (LLVMProfile target maxSlots maxStack maxWork)) →
+    (Registry.pipeline (passes (LLVMProfile target maxSlots maxStack maxWork)) route).run input =
+      .ok output →
+    (routeSlots route).Realizes (registry (passes (LLVMProfile target maxSlots maxStack maxWork))) input output
+
+theorem restrictedRealizes : RestrictedLLVMRealizes := by
+  intro target maxSlots maxStack maxWork route input output _ print ran
+  exact registered_realizes_llvm route print ran
+
+/-- The LLVM run statement with the profile's three limits aliased to one. -/
+def AliasedLLVMRealizes : Prop :=
+  ∀ {target : Concrete.Backend.LCB.Target} {n : Nat} (route : Route)
+    {input : Source} {output : LLVMInput (LLVMProfile target n n n)},
+    Concrete.Premises.P_registered_print (passes (LLVMProfile target n n n)) →
+    (Registry.pipeline (passes (LLVMProfile target n n n)) route).run input = .ok output →
+    (routeSlots route).Realizes (registry (passes (LLVMProfile target n n n))) input output
+
+theorem aliasedRealizes : AliasedLLVMRealizes := by
+  intro target n route input output print ran
+  exact registered_realizes_llvm route print ran
+
+/-- Codex's probe: the driver statement made vacuous. -/
+def VacuousDriver : Prop := False → Concrete.Premises.Slice0DriverRefines
+
+theorem vacuousDriver : VacuousDriver := by
+  intro _ target maxSlots maxStack maxWork route input output ran
+  exact Concrete.Driver.run_refines route ran
+
+/-- The driver statement restricted to one target. -/
+def RestrictedDriver : Prop :=
+  ∀ {target : Concrete.Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
+    {input : Source} {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)},
+    target = .x86_64Linux →
+    Concrete.Driver.run (Concrete.Driver.production (LCBProfile target maxSlots maxStack maxWork)) route
+      input = .ok output →
+    Concrete.Chain.SourceToLCB (Concrete.Driver.production (LCBProfile target maxSlots maxStack maxWork))
+      input output
+
+theorem restrictedDriver : RestrictedDriver := by
+  intro target maxSlots maxStack maxWork route input output _ ran
+  exact Concrete.Driver.run_refines route ran
 
 /-- The LLVM run statement under a caller-selected decoder: an open semantic binder in a root
 without a composition. -/
@@ -1297,20 +1647,61 @@ open TheoremChain in
     ("an LLVM root with another statement",
       { base with chains := editChain llvmChecked fun e =>
           { e with rootStatement := ``Concrete.Premises.Slice0SourceToLCB } },
-      "registered_realizes_llvm: its statement is not Concrete.Premises.Slice0SourceToLCB"),
+      "Concrete.Premises.Slice0SourceToLCB: at slice 0 llvm checked it is not the gate's root contract"),
     ("an LLVM root and statement under a caller-selected decoder",
       { base with chains := editChain llvmChecked fun e =>
           { e with root := ``TheoremChainControls.openDecoderRealizes
                    rootStatement := ``TheoremChainControls.OpenDecoderLLVMRealizes } },
-      "TheoremChainControls.openDecoderRealizes: open semantic binder decode"),
+      "TheoremChainControls.OpenDecoderLLVMRealizes: at slice 0 llvm checked it is not the gate's root contract"),
+    ("a vacuous root statement (False →)",
+      { base with chains := editChain lcbChecked fun e =>
+          { e with root := ``TheoremChainControls.vacuousRefines
+                   rootStatement := ``TheoremChainControls.VacuousSourceToLCB } },
+      "TheoremChainControls.VacuousSourceToLCB: at slice 0 lcb checked it is not the gate's root contract"),
+    ("a root statement weakened to safety",
+      { base with chains := editChain lcbChecked fun e =>
+          { e with root := ``TheoremChainControls.safetyOnlyRefines
+                   rootStatement := ``TheoremChainControls.SafetyOnlySourceToLCB } },
+      "TheoremChainControls.SafetyOnlySourceToLCB: at slice 0 lcb checked it is not the gate's root contract"),
+    ("an LLVM root statement restricted to one target",
+      { base with chains := editChain llvmChecked fun e =>
+          { e with root := ``TheoremChainControls.restrictedRealizes
+                   rootStatement := ``TheoremChainControls.RestrictedLLVMRealizes } },
+      "TheoremChainControls.RestrictedLLVMRealizes: at slice 0 llvm checked it is not the gate's root contract"),
+    ("an LLVM root statement with aliased profile limits",
+      { base with chains := editChain llvmChecked fun e =>
+          { e with root := ``TheoremChainControls.aliasedRealizes
+                   rootStatement := ``TheoremChainControls.AliasedLLVMRealizes } },
+      "TheoremChainControls.AliasedLLVMRealizes: at slice 0 llvm checked it is not the gate's root contract"),
+    ("a composition at the production bundle re-proved from the validated stages (agy's sneakyCheckedCompose)",
+      { base with chains := editChain lcbChecked fun e =>
+          { e with compose := some ``TheoremChainControls.sneakyCheckedCompose
+                   root := ``TheoremChainControls.sneakyRefines } },
+      "TheoremChainControls.sneakyCheckedCompose: at slice 0 lcb checked it is not the gate's composition contract over every bundle"),
+    ("a composition over every bundle that hands the whole realization to another lemma",
+      { base with chains := editChain lcbChecked fun e =>
+          { e with compose := some ``TheoremChainControls.assembledCompose
+                   root := ``TheoremChainControls.assembledRefines } },
+      "TheoremChainControls.assembledCompose: hands the realization (at []) to Iff.mpr instead of consuming its slots"),
+    ("a spine with a premise no stage of its route names",
+      { base with chains := editChain lcbChecked fun e => { e with premises := [Concrete.Driver.printPremise] } },
+      "Concrete.Slice0EndToEnd.checkedLCBSpine: premises [P_print], but the route's stages name []"),
     ("a driver theorem through a bypassing root",
       { base with chains := editChain lcbChecked fun e =>
-          { e with driver := some (``TheoremChainControls.bypassDriver, ``Concrete.Premises.Slice0DriverRefines) } },
+          { e with driver := (``TheoremChainControls.bypassDriver, ``Concrete.Premises.Slice0DriverRefines) } },
       "bypassDriver: does not apply Concrete.Slice0EndToEnd.registered_refines"),
-    ("a driver theorem with another statement",
+    ("the root registered as its own driver transfer (no transfer to the selected run)",
       { base with chains := editChain lcbChecked fun e =>
-          { e with driver := some (``Concrete.Driver.run_refines, ``Concrete.Premises.Slice0SourceToLCB) } },
-      "run_refines: its statement is not Concrete.Premises.Slice0SourceToLCB"),
+          { e with driver := (``Concrete.Slice0EndToEnd.registered_refines, ``Concrete.Premises.Slice0SourceToLCB) } },
+      "Concrete.Premises.Slice0SourceToLCB: at slice 0 lcb checked it is not the gate's driver contract"),
+    ("a vacuous driver statement (Codex's probe)",
+      { base with chains := editChain lcbChecked fun e =>
+          { e with driver := (``TheoremChainControls.vacuousDriver, ``TheoremChainControls.VacuousDriver) } },
+      "TheoremChainControls.VacuousDriver: at slice 0 lcb checked it is not the gate's driver contract"),
+    ("a driver statement restricted to one target",
+      { base with chains := editChain lcbChecked fun e =>
+          { e with driver := (``TheoremChainControls.restrictedDriver, ``TheoremChainControls.RestrictedDriver) } },
+      "TheoremChainControls.RestrictedDriver: at slice 0 lcb checked it is not the gate's driver contract"),
     ("a premise bound to another proposition",
       { base with chains := editChain llvmChecked fun e =>
           { e with premises := [⟨"P_print", ``Concrete.Premises.RegistryLLVMWellFormed⟩] } },
@@ -1423,6 +1814,14 @@ open TheoremChain in
   unless (message.splitOn "open semantic binder decode").length > 1 do
     throwError "theorem chain control an open semantic binder: got {message}"
   IO.println "ok   control: the theorem chain rejects an open semantic binder in a production statement"
+  -- The binder audit itself rejects the caller-selected decoder in the LLVM root and statement
+  -- (the full gate refuses that statement earlier, at the root contract).
+  let .error message ← checkBinders (← bundles base)
+      [``TheoremChainControls.openDecoderRealizes, ``TheoremChainControls.OpenDecoderLLVMRealizes]
+    | throwError "theorem chain accepted an open decoder in an LLVM root"
+  unless (message.splitOn "TheoremChainControls.openDecoderRealizes: open semantic binder decode").length > 1 do
+    throwError "theorem chain control an open decoder in an LLVM root: got {message}"
+  IO.println "ok   control: the theorem chain's binder audit rejects a caller-selected decoder in an LLVM root"
   -- A successful-run equation admits only a sealed refusal type as its error type.
   for control in [``TheoremChainControls.DecoderErrorRun, ``TheoremChainControls.SubtypeErrorRun] do
     let .error message ← checkBinders (← bundles base) [control]

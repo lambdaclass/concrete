@@ -243,6 +243,21 @@ abbrev Slice0DriverRefines : Prop :=
       Concrete.Elab.surfaceProgram tree = some program ∧
       Concrete.Slice0EndToEnd.SourceLCBRefines input.project program output
 
+/-- **The driver's LLVM run statement.** Under the exact printer premise of the production bundle,
+the run `concrete build` executes on that bundle at an LLVM profile (`Driver.run`, the typed run
+with stage-tagged failures) is realized slot by slot over the route's slot sequence up to its
+exact LLVM output, as `RegistryLLVMRealizes` states for the registered run. -/
+abbrev Slice0DriverLLVMRealizes : Prop :=
+  ∀ {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
+    {input : Source}
+    {output : LLVMInput (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)},
+    P_registered_print (Driver.production
+      (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)) →
+    Driver.run (Driver.production
+      (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork)) route input = .ok output →
+    (Chain.routeSlots route).Realizes (registry (Driver.production
+      (Concrete.Slice0EndToEnd.LLVMProfile target maxSlots maxStack maxWork))) input output
+
 /-! ## The native continuation of a registered run
 
 Every link of a registered chain's continuation after its registered output is a proposition
