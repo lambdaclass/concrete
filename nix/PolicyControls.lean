@@ -57,14 +57,15 @@ private def stage (raw : String) (target : Target) (root install : FilePath) : I
     platformFields := (platformFields.insert "libSystem" system).insert "stubs" (.arr relocated)
   let closure ← object (← IO.ofExcept (json.getObjVal? "storeClosure"))
   let outputRoot ← IO.ofExcept (storeRoot root)
+  let narArgs := #["--extra-experimental-features", "nix-command", "hash", "path", "--type", "sha256",
+    "--base16", outputRoot.toString]
   let nar ← IO.Process.output {
     cmd := "nix"
-    args := #["--extra-experimental-features", "nix-command", "hash", "path", "--type", "sha256",
-      "--base16", outputRoot.toString]
+    args := narArgs
   }
-  let digest := nar.stdout.trimAscii.toString
-  unless nar.exitCode == 0 && validDigest digest do
-    throw (IO.userError s!"could not hash the staged substitution inputs: {nar.stderr}")
+  let digest := (← checkedOutput (commandContext "nix" narArgs none) nar).trimAscii.toString
+  unless validDigest digest do
+    throw (IO.userError s!"invalid NAR SHA-256 for staged substitution inputs {outputRoot}: {digest}")
   let closure := closure.insert outputRoot.toString (.str digest)
   let raw := (Json.obj (fields.insert "platform" (.obj platformFields) |>.insert
     "storeClosure" (.obj closure) |>.insert "sysroot" (toJson destSysroot.toString))).compress ++ "\n"
@@ -79,18 +80,14 @@ private def check (target : Target) (install root : FilePath) : IO Unit := do
   let policyFile := install / "share/concrete/tool-policy.json"
   let raw ← IO.FS.readFile policyFile
   let p ← IO.ofExcept (decode target raw)
-  let run := IO.Process.output {
-    cmd := (install / "bin/concrete").toString
-    args := #["check-native-policy"]
-    inheritEnv := false
-  }
+  let cli := install / "bin/concrete"
+  let run := processOutput cli #["check-native-policy"] none #[]
   let reject (file : Identity) : IO Unit := do
     let result ← run
     unless result.exitCode == 1 && result.stderr.trimAscii.toString ==
         s!"native tool identity mismatch: {file.path}" do
       throw (IO.userError s!"substitution at {file.path}: {result.exitCode}: {result.stderr}")
-  let result ← run
-  unless result.exitCode == 0 do throw (IO.userError s!"positive substitution control: {result.stderr}")
+  discard (checkedOutput s!"positive substitution control using {cli} and {policyFile}" (← run))
   let files := p.files.filter (fun id => id.path.toString.startsWith (root.toString ++ "/"))
   for file in files do
     let bytes ← IO.FS.readBinFile file.path
@@ -102,7 +99,7 @@ private def check (target : Target) (install root : FilePath) : IO Unit := do
   let moved := clang.path.addExtension "original"
   IO.FS.rename clang.path moved
   let link ← IO.Process.output { cmd := "ln", args := #["-s", moved.toString, clang.path.toString] }
-  unless link.exitCode == 0 do throw (IO.userError link.stderr)
+  discard (checkedOutput s!"symlink substitution control for {clang.path}, target {moved}" link)
   reject clang
   IO.println s!"{target.name}: installed verifier rejected {files.size} byte substitutions and a symlink retarget"
   IO.FS.removeDirAll root
@@ -110,7 +107,9 @@ private def check (target : Target) (install root : FilePath) : IO Unit := do
 def main (args : List String) : IO Unit := do
   match args with
   | ["stage", host, policyFile, root, install] =>
-    stage (← IO.FS.readFile policyFile) (← IO.ofExcept (Target.decode host)) root install
+    withContext s!"stage {host} substitution inputs in {root} from {policyFile}" do
+      stage (← IO.FS.readFile policyFile) (← IO.ofExcept (Target.decode host)) root install
   | ["check", host, root, install] =>
-    check (← IO.ofExcept (Target.decode host)) install root
+    withContext s!"check {host} substituted policy in {install} against inputs in {root}" do
+      check (← IO.ofExcept (Target.decode host)) install root
   | _ => throw (IO.userError "invalid substitution control arguments")

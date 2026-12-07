@@ -32,6 +32,10 @@ libraries loaded before Lean starts the CLI or its native tools. The Darwin CLI
 rejects loader overrides it can observe before dispatch. The startup assumption
 also requires the caller to exclude loader overrides before dyld starts.
 Native child jobs specify their complete environment and disable inheritance.
+On Darwin the policy tools populate that environment through Nix-pinned
+`env -i` after exec, avoiding the pinned Lean runtime's pre-exec
+`setenv` call with a null environment. The package tools and native jobs
+share the deployment target in `policy-platform.nix`.
 
 `Policy.compile` consumes LLVM IR and `Policy.assemble` consumes assembly.
 Both use the pinned unwrapped clang with the integrated assembler and disable

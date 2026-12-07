@@ -23,14 +23,16 @@ private def compilerEnv : IO (Array (String × Option String)) := do
 
 def main (args : List String) : IO Unit := do
   match args with
-  | ["tools", config, program, out] =>
+  | ["tools", config, platform, program, out] =>
     copy config "lakefile.toml"
+    copy platform "PolicyPlatform.lean"
     for file in ← (FilePath.mk "nix").readDir do
       if file.fileName.endsWith ".lean" then copy file.path file.fileName
     run "lake" #["--no-cache", "--fail-fast", "build", program] (← compilerEnv)
     installExecutable (FilePath.mk ".lake/build/bin" / program) (FilePath.mk out / "bin" / program)
-  | ["package", config, version, policy, lcb, overrides, system, out, fixtures] =>
+  | ["package", config, platform, version, policy, lcb, overrides, system, out, fixtures] =>
     copy config "lakefile.toml"
+    copy platform "PolicyPlatform.lean"
     copy version "PackageVersion.lean"
     copy (FilePath.mk policy / "PolicyAnchor.lean") "PolicyAnchor.lean"
     for module in ["NativePolicy", "PackageMain", "EmitPolicyFixtures", "PolicyControls"] do

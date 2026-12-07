@@ -11,14 +11,7 @@ private def toolJson (path : FilePath) (revision : String) : IO Json := do
   return Json.mkObj [("file", ← identityJson path), ("revision", toJson revision)]
 
 private def run (cmd : FilePath) (args : Array String) : IO String := do
-  let result ← IO.Process.output {
-    cmd := cmd.toString
-    args
-    inheritEnv := false
-    env := environment.map fun (key, value) => (key, some value)
-  }
-  unless result.exitCode == 0 do throw (IO.userError result.stderr)
-  return result.stdout
+  checkedOutput (commandContext cmd args none) (← processOutput cmd args none environment)
 
 private def linuxLibraries (readelf : FilePath) (tools : Array FilePath) : IO (Array FilePath) := do
   let mut paths : Std.TreeSet String := {}
@@ -28,14 +21,14 @@ private def linuxLibraries (readelf : FilePath) (tools : Array FilePath) : IO (A
     let [_, entry] := headers.splitOn marker
       | throw (IO.userError s!"expected native ELF interpreter: {tool}")
     let interp := (entry.splitOn "]").head!
-    discard (IO.ofExcept (storeRoot interp))
+    withContext s!"ELF interpreter of {tool}" (discard (IO.ofExcept (storeRoot interp)))
     paths := paths.insert interp
     let listing ← run interp #["--list", tool.toString]
     for line in listing.splitOn "\n" do
       let text := line.trimAscii.toString
       if text.isEmpty || text.startsWith "linux-vdso.so.1 (" then continue
       let resolved := ((text.splitOn " => ").getLast!.splitOn " (").head!
-      discard (IO.ofExcept (storeRoot resolved))
+      withContext s!"ELF dependency of {tool}" (discard (IO.ofExcept (storeRoot resolved)))
       paths := paths.insert resolved
   return paths.toArray.map FilePath.mk
 
@@ -51,9 +44,9 @@ private def darwinLibraries (objdump : FilePath) (tools : Array FilePath) : IO (
       let text := line.trimAscii.toString
       if text.isEmpty then continue
       let [path, _] := text.splitOn " (compatibility version "
-        | throw (IO.userError s!"invalid Mach-O dependency: {text}")
+        | throw (IO.userError s!"invalid Mach-O dependency listing for {file}: {text}")
       if path.startsWith "/usr/lib/" || path.startsWith "/System/Library/Frameworks/" then continue
-      discard (IO.ofExcept (storeRoot path))
+      withContext s!"Mach-O dependency of {file}" (discard (IO.ofExcept (storeRoot path)))
       if paths.contains path then continue
       paths := paths.insert path
       queue := queue.push path
@@ -61,21 +54,21 @@ private def darwinLibraries (objdump : FilePath) (tools : Array FilePath) : IO (
 
 private def sdkInputs (linker sdk : FilePath) : IO (Array FilePath) := do
   let libSystem := sdk / "usr/lib/libSystem.tbd"
-  let trace ← run linker #["-dylib", "-arch", "arm64", "-platform_version", "macos", "15.0", "15.0",
+  let trace ← run linker #["-dylib", "-arch", "arm64", "-platform_version", "macos",
+    macOSDeploymentTarget, macOSDeploymentTarget,
     "-Z", "-syslibroot", sdk.toString, "-t", libSystem.toString, "-o", "sdk.dylib"]
   let mut inputs := #[]
   for line in trace.splitOn "\n" do
     if line.isEmpty then continue
-    let [path, _] := line.splitOn "(" | throw (IO.userError s!"invalid SDK link trace: {line}")
+    let [path, _] := line.splitOn "(" | throw (IO.userError s!"invalid SDK link trace for {libSystem}: {line}")
     unless path.startsWith (sdk.toString ++ "/usr/lib/") && path.endsWith ".tbd" do
-      throw (IO.userError s!"SDK link opened an unexpected input: {path}")
+      throw (IO.userError s!"SDK link for {libSystem} opened unexpected input {path}")
     inputs := inputs.push (FilePath.mk path)
   unless inputs[0]? == some libSystem && inputs.size > 1 do
-    throw (IO.userError "SDK link did not resolve libSystem reexports")
+    throw (IO.userError s!"SDK link did not resolve reexports of {libSystem}")
   return (inputs.extract 1 inputs.size).qsort (fun a b => a.toString < b.toString)
 
-def main (args : List String) : IO Unit := do
-  let [attrsFile, output] := args | throw (IO.userError "expected Nix attributes and output")
+private def generate (attrsFile output : String) : IO Unit := do
   let attrs ← IO.ofExcept (Json.parse (← IO.FS.readFile attrsFile))
   let inputs : Json ← IO.ofExcept (field attrs "nativeInputs")
   let path (key : String) : IO FilePath := return FilePath.mk (← IO.ofExcept (field inputs key))
@@ -111,3 +104,9 @@ def main (args : List String) : IO Unit := do
   IO.FS.writeFile (FilePath.mk output / "tool-policy.json") raw
   IO.FS.writeFile (FilePath.mk output / "PolicyAnchor.lean")
     s!"def nativePolicyTarget : String := {repr target.name}\ndef nativePolicyDigest : String := {repr anchor}\n"
+
+def main (args : List String) : IO Unit := do
+  let [attrsFile, output] := args
+    | throw (IO.userError "usage: generate-policy NIX_ATTRIBUTES OUTPUT")
+  withContext s!"generate native policy in {output} from Nix attributes {attrsFile}"
+    (generate attrsFile output)

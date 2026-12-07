@@ -1,5 +1,6 @@
 import Lean.Data.Json
 import Concrete.Artifact.Sha256
+import PolicyPlatform
 
 open Lean System
 
@@ -19,7 +20,7 @@ def Target.name : Target → String
 def Target.triple : Target → String
   | .x86Linux => "x86_64-unknown-linux-musl"
   | .armLinux => "aarch64-unknown-linux-musl"
-  | .armDarwin => "arm64-apple-macosx15.0"
+  | .armDarwin => "arm64-apple-macosx" ++ macOSDeploymentTarget
 
 def Target.decode (s : String) : Except String Target :=
   match s with
@@ -72,6 +73,10 @@ def Policy.target (p : Policy) : Target :=
 
 def require (condition : Bool) (message : String) : Except String Unit :=
   unless condition do throw message
+
+def withContext {α : Type} (context : String) (action : IO α) : IO α := do
+  try action
+  catch e => throw (IO.userError s!"{context}: {e}")
 
 def fields (j : Json) (names : List String) : Except String Unit := do
   let obj ← j.getObj?
@@ -186,15 +191,17 @@ def decode (expected : Target) (raw : String) : Except String Policy := do
   return p
 
 def load (target : Target) (digest : String) (path : FilePath) : IO Policy := do
-  let bytes ← IO.FS.readBinFile path
-  unless (← sha256 bytes) == digest do
-    throw (IO.userError "native tool policy digest mismatch")
-  let some raw := String.fromUTF8? bytes | throw (IO.userError "invalid native tool policy UTF-8")
-  IO.ofExcept (decode target raw)
+  withContext s!"load native tool policy {path}" do
+    let bytes ← IO.FS.readBinFile path
+    unless (← sha256 bytes) == digest do
+      throw (IO.userError "native tool policy digest mismatch")
+    let some raw := String.fromUTF8? bytes | throw (IO.userError "invalid native tool policy UTF-8")
+    IO.ofExcept (decode target raw)
 
 def identify (path : FilePath) : IO Identity := do
-  let resolved ← IO.FS.realPath path
-  return ⟨path, resolved, ← sha256 (← IO.FS.readBinFile resolved)⟩
+  withContext s!"identify native policy input {path}" do
+    let resolved ← IO.FS.realPath path
+    return ⟨path, resolved, ← sha256 (← IO.FS.readBinFile resolved)⟩
 
 /-- Verify bytes before making any native tool available to the runner. -/
 private def verifyFile (expected : Identity) : IO Unit := do
@@ -207,6 +214,35 @@ def verifyFiles (p : Policy) : IO Unit :=
 
 def environment : Array (String × String) :=
   #[("LC_ALL", "C"), ("TZ", "UTC"), ("SOURCE_DATE_EPOCH", "1"), ("ZERO_AR_DATE", "1")]
+
+def commandContext (cmd : FilePath) (args : Array String) (cwd : Option FilePath) : String :=
+  s!"{cmd} {repr args} in {cwd.map FilePath.toString |>.getD "current directory"}"
+
+def processOutput (cmd : FilePath) (args : Array String) (cwd : Option FilePath)
+    (env : Array (String × String)) : IO IO.Process.Output :=
+  withContext s!"run {commandContext cmd args cwd}" do
+    if let some launcher := cleanEnvironmentLauncher then
+      -- Lean 4.35.0 clears Darwin's environ to NULL before calling setenv.
+      -- Use the pinned env utility to populate the empty environment after exec.
+      IO.Process.output {
+        cmd := launcher
+        args := #["-i", "--"] ++ env.map (fun (k, v) => k ++ "=" ++ v) ++ #[cmd.toString] ++ args
+        cwd
+        inheritEnv := false
+      }
+    else
+      IO.Process.output {
+        cmd := cmd.toString
+        args
+        cwd
+        inheritEnv := false
+        env := env.map fun (k, v) => (k, some v)
+      }
+
+def checkedOutput (context : String) (result : IO.Process.Output) : IO String := do
+  unless result.exitCode == 0 do
+    throw (IO.userError s!"{context}: process exited {result.exitCode}\nstdout: {result.stdout}\nstderr: {result.stderr}")
+  return result.stdout
 
 inductive Input where
   | pinned (file : Identity)
@@ -226,13 +262,10 @@ structure Job where
   orderedInputs : Array Input
 
 def Job.run (job : Job) : IO IO.Process.Output :=
-  IO.Process.output {
-    cmd := job.executable.identity.path.toString
-    args := job.argv
-    cwd := some job.cwd
-    inheritEnv := false
-    env := job.env.map fun (k, v) => (k, some v)
-  }
+  processOutput job.executable.identity.path job.argv job.cwd job.env
+
+def Job.runChecked (job : Job) : IO String := do
+  checkedOutput (commandContext job.executable.identity.path job.argv job.cwd) (← job.run)
 
 private def Policy.codeJob (p : Policy) (lang : String) (cwd input output : FilePath) : Job :=
   let flags := #["--no-default-config", "--target=" ++ p.target.triple,
@@ -252,7 +285,7 @@ def Policy.link (p : Policy) (cwd : FilePath) (objects : Array FilePath) (output
       (#["-static", "--build-id=none"],
         #[Input.pinned m.crt1, .pinned m.crti] ++ objects ++ #[Input.pinned m.libc, Input.pinned m.crtn])
     | .armDarwin sdk =>
-      (#["-arch", "arm64", "-platform_version", "macos", "15.0", "15.0",
+      (#["-arch", "arm64", "-platform_version", "macos", macOSDeploymentTarget, macOSDeploymentTarget,
         "-no_uuid", "-adhoc_codesign", "-Z", "-syslibroot", p.sysroot.toString],
         objects.push (.pinned sdk.libSystem))
   ⟨p.linker, flags ++ inputs.map (·.path.toString) ++ #["-o", output.toString],

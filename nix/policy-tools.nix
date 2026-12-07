@@ -1,5 +1,6 @@
 { pkgs, lean, module, program }:
 let
+  platform = import ./policy-platform.nix { inherit pkgs; };
   config = pkgs.writeText "concrete-policy-lake.toml" ''
     name = "concrete-policy"
 
@@ -9,6 +10,9 @@ let
 
     [[lean_lib]]
     name = "Concrete.Artifact.Sha256"
+
+    [[lean_lib]]
+    name = "PolicyPlatform"
 
     [[lean_lib]]
     name = "NativePolicy"
@@ -29,11 +33,11 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
       (./. + "/${module}.lean") ../Concrete/Artifact/Sha256.lean ];
   };
   nativeBuildInputs = [ lean ];
-  buildInputs = pkgs.lib.optionals pkgs.stdenv.isDarwin [ pkgs.apple-sdk_15 ];
+  inherit (platform) buildInputs;
   LEAN_NUM_THREADS = "4";
   dontConfigure = true;
   dontBuild = true;
   installPhase = ''
-    lean -DautoImplicit=false --run nix/BuildPackage.lean tools ${config} ${program} "$out"
+    lean -DautoImplicit=false --run nix/BuildPackage.lean tools ${config} ${platform.leanModule} ${program} "$out"
   '';
 }

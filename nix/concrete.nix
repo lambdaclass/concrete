@@ -25,7 +25,11 @@ let
   versionModule = pkgs.writeText "PackageVersion.lean" ''
     def packageVersion : String := "${version}"
   '';
+  platform = import ./policy-platform.nix { inherit pkgs; };
   config = pkgs.writeText "concrete-package-lake.toml" (builtins.readFile ../lakefile.toml + ''
+
+    [[lean_lib]]
+    name = "PolicyPlatform"
 
     [[lean_lib]]
     name = "NativePolicy"
@@ -67,7 +71,7 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
     ];
   };
   nativeBuildInputs = [ lean pkgs.nix pkgs.coreutils ];
-  buildInputs = lib.optionals (!linux) [ pkgs.apple-sdk_15 ];
+  inherit (platform) buildInputs;
   LEAN_NUM_THREADS = "4";
   LC_ALL = "C";
   TZ = "UTC";
@@ -77,7 +81,7 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
   dontStrip = true;
   dontBuild = true;
   installPhase = ''
-    lean -DautoImplicit=false --run nix/BuildPackage.lean package ${config} ${versionModule} ${policy} ${lcbSource} ${overrides} ${pkgs.stdenv.hostPlatform.system} "$out" "$fixtures"
+    lean -DautoImplicit=false --run nix/BuildPackage.lean package ${config} ${platform.leanModule} ${versionModule} ${policy} ${lcbSource} ${overrides} ${pkgs.stdenv.hostPlatform.system} "$out" "$fixtures"
   '';
   meta.mainProgram = "concrete";
 }
