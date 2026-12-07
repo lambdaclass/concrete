@@ -936,6 +936,33 @@ theorem ClaimSelection.phases_eq_run {Codec : Slice → Type} {key : InstanceKey
   unfold ClaimSelection.sourcePhase ClaimSelection.finish
   rw [same, runFor_eq_phases sel.inst uniform checked p q]
 
+/-- Two selections of checked keys of one slice share a front end: the instance the source phase
+runs at its profile and the instance the target phase finishes at its profile have the same front
+end. -/
+def ClaimSelection.SharedFront {Codec : Slice → Type} {slice : Slice} {a b : BackendKind}
+    {q : ProfileFor a} {p : ProfileFor b} (src : ClaimSelection Codec ⟨slice, a, .checked⟩ q)
+    (sel : ClaimSelection Codec ⟨slice, b, .checked⟩ p) : Prop :=
+  front (src.inst.passes q) = front (sel.inst.passes p)
+
+/-- A build whose source phase runs at a selection of another backend's checked key of the same
+slice, and whose target phase runs at this selection: when the two instances share a front end
+and this instance's front end is uniform, the two phases are this instance's run at this
+selection's profile, refusals included (a front-end refusal does not depend on the backend). -/
+theorem ClaimSelection.shared_phases_eq_run {Codec : Slice → Type} {slice : Slice}
+    {a b : BackendKind} {q : ProfileFor a} {p : ProfileFor b}
+    (src : ClaimSelection Codec ⟨slice, a, .checked⟩ q) (sel : ClaimSelection Codec ⟨slice, b, .checked⟩ p)
+    (shared : src.SharedFront sel) (uniform : sel.inst.UniformFront) (input : Source) :
+    (src.sourcePhase input).bind sel.finish =
+      (runFor sel.inst p input).mapError (Failure.toRefusal b) := by
+  rw [runFor_eq_phases sel.inst uniform rfl p p input]
+  unfold ClaimSelection.sourcePhase ClaimSelection.finish sourcePhaseOf
+  unfold ClaimSelection.SharedFront at shared
+  rw [shared]
+  cases failed : front (sel.inst.passes p) input with
+  | error failure =>
+    exact congrArg Except.error (Failure.toRefusal_fromFront (front_fromFront failed) _ _)
+  | ok _ => rfl
+
 /-- The LCB output of the CLI's two phases is the output of a successful registered run,
 so `run_refines` covers it. -/
 theorem finish_lcb_ran {target : Backend.LCB.Target} {ssaWork : Nat} {input : Source}

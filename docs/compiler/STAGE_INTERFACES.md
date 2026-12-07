@@ -500,7 +500,11 @@ selects the registered instance). It runs the front end once, as the source phas
 profile, before it locates the installation or asks the native helper for the target,
 then runs the rest of the chain (`Driver.ClaimSelection.finish`) once per backend at
 its selection at the profile that target selects;
-`Driver.ClaimSelection.phases_eq_run` relates the phases of a selection to its run. `Driver.runFor_eq_phases` proves that
+`Driver.ClaimSelection.phases_eq_run` relates the phases of a selection to its run, and
+`Driver.ClaimSelection.shared_phases_eq_run` the source phase of one backend's selection and
+the target phase of another's of the same slice whose instances share a front end;
+`Driver.cliClaims_build` instantiates it at the CLI's selections, so a build of both backends from
+one source phase is `Driver.build` for each. `Driver.runFor_eq_phases` proves that
 the two phases are the run of any checked instance whose front end is uniform,
 `Driver.sourcePhaseOf_slice0` that either backend's source phase is
 `Driver.sourcePhase`, `Driver.build_eq_phases` that the two phases are exactly `Driver.build`, and

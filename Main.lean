@@ -117,8 +117,8 @@ private def build (source dir : System.FilePath) (backend : Option String) :
   -- backend. The source phase of the first backend built runs first, at that backend's source
   -- profile, so a source refusal wins over installation and target failures; each backend's
   -- target phase runs at its selection at the full profile the target selects.
-  -- `Driver.cliClaims_select`, `Driver.ClaimSelection.phases_eq_run` and `Driver.build_eq_phases`
-  -- show the two phases are `Driver.build`.
+  -- `Driver.cliClaims_build` shows that, for either backend and whichever backend's selection ran
+  -- the source phase, the two phases are `Driver.build` (`Driver.ClaimSelection.shared_phases_eq_run`).
   let keyOf (b : Interfaces.BackendKind) : Driver.InstanceKey := ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩
   let selectAt (b : Interfaces.BackendKind) (p : Driver.ProfileFor b) :
       ExceptT Refusal IO (Driver.ClaimSelection (fun _ => Unit) (keyOf b) p) :=

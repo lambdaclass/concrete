@@ -159,6 +159,7 @@ def theorems : List Lean.Name := [
   ``Concrete.Driver.production_eq,
   ``Concrete.Driver.run_erase,
   ``Concrete.Driver.build_eq_phases,
+  ``Concrete.Driver.cliClaims_build,
   ``Concrete.Driver.finish_lcb_ran,
   ``Concrete.Interfaces.StageFailure.toRefusal_exitCode,
   ``Concrete.ImageTheorem.ElaborationContract.sound,

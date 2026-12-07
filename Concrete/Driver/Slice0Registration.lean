@@ -276,6 +276,28 @@ theorem cliClaims_select (backend : BackendKind) (route : Route) (p : ProfileFor
       .ok ⟨slice0Instance backend route, cliClaim ⟨slice0, backend, route⟩, ()⟩ := by
   cases backend <;> cases route <;> rfl
 
+/-- **The CLI's build of either backend through the shared selection.** At the selection of the
+first backend's checked key at its source profile, the source phase, then the target phase at the
+selection of `backend`'s checked key at the production profile the target selects, is exactly
+`build backend`: the two Slice 0 instances share their front end. This covers `concrete build`
+when it builds both backends from one source phase. -/
+theorem cliClaims_build (first backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
+    (input : Source)
+    {src : ClaimSelection (fun _ => Unit) ⟨slice0, first, .checked⟩ (sourceProfile first)}
+    {sel : ClaimSelection (fun _ => Unit) ⟨slice0, backend, .checked⟩
+      ⟨productionProfile backend target ssaWork, rfl⟩}
+    (selectedSource : selectClaim cliClaims ⟨slice0, first, .checked⟩ (sourceProfile first)
+      (cliClaim ⟨slice0, first, .checked⟩) = .ok src)
+    (selected : selectClaim cliClaims ⟨slice0, backend, .checked⟩
+      ⟨productionProfile backend target ssaWork, rfl⟩ (cliClaim ⟨slice0, backend, .checked⟩) = .ok sel) :
+    (src.sourcePhase input).bind sel.finish = build backend target ssaWork input := by
+  rw [cliClaims_select] at selectedSource selected
+  obtain rfl := Except.ok.inj selectedSource
+  obtain rfl := Except.ok.inj selected
+  refine ClaimSelection.shared_phases_eq_run _ _ ?_ ?_ input
+  · exact front_production _ _
+  · exact slice0Instance_uniform backend .checked
+
 /-- The theorems of a chain whose axioms the inventory records: the spine, the root, the shared
 composition, the driver theorem and every slot's theorems. -/
 def ChainEntry.theorems (entry : ChainEntry) : List Lean.Name :=
