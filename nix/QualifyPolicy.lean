@@ -231,7 +231,7 @@ private def darwinLibraries (tools : Array FilePath) : IO (Array FilePath) := do
         let some path := String.fromUTF8? ⟨name.extract 0 ending⟩
           | throw (IO.userError s!"invalid dylib name: {file}")
         if !(path.startsWith "/usr/lib/" || path.startsWith "/System/Library/Frameworks/") then
-          discard (IO.ofExcept (storeRoot path))
+          withContext s!"Mach-O dependency of {file}" (discard (IO.ofExcept (storeRoot path)))
           if !paths.contains path then
             paths := paths.insert path
             queue := queue.push (FilePath.mk path)
@@ -239,9 +239,11 @@ private def darwinLibraries (tools : Array FilePath) : IO (Array FilePath) := do
     ensure (offset == limit) s!"incorrect Mach-O load command size: {file}"
   return paths.toArray.map FilePath.mk
 
-private def flowList (s : String) : IO (List String) := do
-  let [_, tail] := s.splitOn "[" | throw (IO.userError "expected TAPI flow sequence")
-  let [values, _] := tail.splitOn "]" | throw (IO.userError "unterminated TAPI flow sequence")
+private def flowList (path : FilePath) (fieldName s : String) : IO (List String) := do
+  let [_, tail] := s.splitOn "["
+    | throw (IO.userError s!"expected TAPI flow sequence for {fieldName} in {path}")
+  let [values, _] := tail.splitOn "]"
+    | throw (IO.userError s!"unterminated TAPI flow sequence for {fieldName} in {path}")
   return (values.splitOn ",").map (·.trimAscii.toString)
 
 private def stubReexports (path : FilePath) : IO (Array String) := do
@@ -256,10 +258,10 @@ private def stubReexports (path : FilePath) : IO (Array String) := do
   for group in (("\n".intercalate reexports).splitOn "  - targets:").drop 1 do
     let [targets, libraries] := group.splitOn "libraries:"
       | throw (IO.userError s!"unsupported TAPI reexport group: {path}")
-    if (← flowList targets).contains "arm64-macos" then
-      for quoted in ← flowList libraries do
+    if (← flowList path "targets" targets).contains "arm64-macos" then
+      for quoted in ← flowList path "libraries" libraries do
         ensure (quoted.startsWith "'/usr/lib/" && quoted.endsWith ".dylib'")
-          s!"unsupported TAPI reexport path: {quoted}"
+          s!"unsupported TAPI reexport path {quoted} in {path}"
         paths := paths.insert ((quoted.drop 2).dropEnd 7).toString
   return paths.toArray
 
@@ -276,7 +278,7 @@ private partial def visitSdk (sdk path : FilePath) (seen : Std.TreeSet String) :
 
 private def sdkOrder (sysroot : FilePath) : IO (Array FilePath) := do
   let (_, paths) ← visitSdk sysroot (sysroot / "usr/lib/libSystem.tbd") {}
-  ensure (paths.size > 1) "TAPI inspection found no libSystem reexports"
+  ensure (paths.size > 1) s!"TAPI inspection found no reexports in {sysroot / "usr/lib/libSystem.tbd"}"
   return paths
 
 /-- Compare the policy's hexadecimal digests to the Nix graph numerically. Nix uses
@@ -332,10 +334,11 @@ private def graphCheck (p : Policy) (attrs : Json) : IO Unit := do
   match p.platform with
   | .armDarwin sdk =>
     let libs ← darwinLibraries #[p.clang.identity.path, p.linker.identity.path, p.objdump.identity.path]
-    ensure (p.runtimeLibraries.map (·.path) == libs) "policy differs from the resolved Mach-O dependency set"
+    ensure (p.runtimeLibraries.map (·.path) == libs)
+      s!"policy Mach-O dependency paths differ: expected {libs}, found {p.runtimeLibraries.map (·.path)}"
     let stubs := (← sdkOrder p.sysroot).toList.drop 1 |>.toArray
     ensure (sdk.stubs.map (·.path) == stubs.qsort (fun a b => a.toString < b.toString))
-      "policy differs from the SDK reexport set"
+      s!"policy differs from the SDK reexport set of {sdk.libSystem.path}"
   | .x86Linux m | .armLinux m =>
     ensure (m.readelf.identity.path == llvm / "bin/llvm-readelf" && m.readelf.revision == revision)
       "incorrect ELF inspector"

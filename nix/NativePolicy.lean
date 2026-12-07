@@ -160,7 +160,7 @@ def decode (expected : Target) (raw : String) : Except String Policy := do
       let stubPrefix := (sysroot / "usr/lib").toString ++ "/"
       for stub in stubs do
         require (stub.path.toString.startsWith stubPrefix && stub.path.toString.endsWith ".tbd" &&
-          stub.path != dylib.path) "invalid SDK stub path"
+          stub.path != dylib.path) s!"invalid SDK stub path {stub.path} for sysroot {sysroot}"
       pure (.armDarwin ⟨dylib, stubs⟩)
     | .x86Linux | .armLinux => do
       fields platform ["readelf", "crt1", "crti", "crtn", "libc"]
@@ -205,8 +205,12 @@ def identify (path : FilePath) : IO Identity := do
 
 /-- Verify bytes before making any native tool available to the runner. -/
 private def verifyFile (expected : Identity) : IO Unit := do
-  let resolved ← IO.FS.realPath expected.path
-  unless resolved == expected.resolved && (← sha256 (← IO.FS.readBinFile expected.path)) == expected.digest do
+  let resolved ← withContext s!"resolve pinned input {expected.path}" (IO.FS.realPath expected.path)
+  unless resolved == expected.resolved do
+    throw (IO.userError s!"native tool identity mismatch: {expected.path}")
+  let digest ← withContext s!"hash pinned input {expected.path}" do
+    sha256 (← IO.FS.readBinFile expected.path)
+  unless digest == expected.digest do
     throw (IO.userError s!"native tool identity mismatch: {expected.path}")
 
 def verifyFiles (p : Policy) : IO Unit :=

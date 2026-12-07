@@ -28,7 +28,8 @@ def read (attrs : Json) (key : String) : Except String (Std.TreeMap String Strin
     let path : String ← field entry "path"
     require ((← storeRoot (FilePath.mk path)).toString == path && !result.contains path)
       s!"invalid or duplicate Nix reference graph root: {path}"
-    result := result.insert path (← narDigest (← field entry "narHash"))
+    let digest ← (field entry "narHash" >>= narDigest).mapError (fun err => s!"{key} entry {path}: {err}")
+    result := result.insert path digest
   return result
 
 end Concrete.PolicyGraph
