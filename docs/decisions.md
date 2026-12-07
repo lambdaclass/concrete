@@ -374,7 +374,9 @@ This implements the [November 7 owner decision](#decided-2026-11-07-stack-random
 pin and optional `[budgets] ssa-work-ticks`. The stack-budget amendment adds
 `[policy] max-stack-bytes` with its enforcement at slice 0 closure.
 
-`LanguagePinAccepted` remains at revision 1. `SchemaItemKnown@2` added the pin and budget paths.
+`LanguagePinAccepted` remains at revision 1. `SchemaItemKnown@1` already accepted `[budgets]` and `budgets.ssa-work-ticks`;
+`SchemaItemKnown@2` added the root `language-rules-version` key and stopped setting `[policy]`
+and `[assumptions]` apart as pending.
 `SchemaItemKnown@3` also judges arrays of tables and refuses every such header, including
 `[[budgets]]`. `Manifest.integer?` validates and decodes TOML integers. The bounded TOML 1.0.0
 recognizer (`SyntaxAccepted@3`) handles all string forms, floats including exponents, `inf` and
@@ -406,8 +408,10 @@ at the whole token. A syntactically valid float, date-time or array assigned to
 `Certificate.BuildIdentity.languageRules` encodes the effective version as canonical text
 (`"0.1"`), including for single-file builds. `Certificate.BuildIdentity.manifest` records
 `absent` or the domain-separated SHA-256 of the exact bytes (role `manifest`, slot 0).
-`Certificate.ProjectMatches` binds these fields to `Driver.Project.resolve` in LLVM pre-link
-checks, LCB receipt checks and source- and target-stage refusal replay. The LCB receipt binds
+`Certificate.ProjectMatches` binds these fields and the SSA work limit to `Driver.Project.resolve`
+in LLVM pre-link checks, LCB receipt checks and target-stage refusal replay; the shared
+(source-stage) branch of `RefusalStage.ProjectMatches` checks the manifest identity and language
+version directly. The LCB receipt binds
 the pre-link certificate by digest. The paths that record a target profile also bind
 `ImageTheorem.Profile.maxSSAWork`. [Kernel controls](../Concrete/Certificate.lean) cover
 whitespace-only substitutions, swaps between standalone and project mode in either direction,

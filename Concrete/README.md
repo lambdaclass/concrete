@@ -27,7 +27,8 @@ OS liveness, stderr and exit progress, and agreement with the target ISA.
 ### Slice 1 driver follow-ups
 
 - R-0576, R-0589 and
-  R-0603 own the project decoder beyond the slice 0 schema (the pin and `[budgets]`), its later
+  R-0603 own the project decoder beyond the step 7c allowlist (the pin and `[budgets]`; slice 0's `[policy] max-stack-bytes`
+  lands with its enforcement at slice 0 closure), its later
   key spellings and revisions,
   project and dependency identity resolution, and the CI requirement for a recorded assumption
   diff. The recognizer accepts the whole TOML 1.0.0 grammar within its byte and nesting bounds
