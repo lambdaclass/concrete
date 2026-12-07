@@ -5945,6 +5945,7 @@ Concrete.Slice0EndToEnd.lcbEmit	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted	Quot.sound propext
 Concrete.Slice0EndToEnd.llvmEmit	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.loweringSpine	Classical.choice Quot.sound propext
+Concrete.Slice0EndToEnd.passes.eq_1	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.passes_certified	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.ready	Classical.choice Quot.sound propext
 Concrete.Slice0EndToEnd.registered_realizes_llvm	Classical.choice Quot.sound propext
