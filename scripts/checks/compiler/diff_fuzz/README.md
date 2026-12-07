@@ -51,7 +51,7 @@ The generated corpus gate runs as a separate step in the CI gates shard.
 After building `Concrete`, run it locally with:
 
 ```sh
-nix develop -c env LEAN_NUM_THREADS=4 bash scripts/checks/compiler/diff_fuzz/gate.sh
+nix develop -c env LEAN_NUM_THREADS=4 lean -M 16000 --run scripts/checks/compiler/diff_fuzz/Gate.lean
 ```
 
 The gate runs the generator self-test and submits replayed bytes to the

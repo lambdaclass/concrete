@@ -1,110 +1,80 @@
-import Slice0
-import Concrete.Stages
-import Concrete.Driver.Registry
-import Concrete.Memory.Evaluate
+import Lean
 
-/-! Corpus checks on the registered compiler. The source predictions are used to
-qualify the generated controls. The installed differential campaign is separate. -/
-namespace Slice0Fuzz.Gate
+/-! Build and run the registered corpus checks in a private Lean search path. -/
+namespace Slice0Fuzz.GateRunner
 
-open Concrete
+open System
 set_option autoImplicit false
 
-private inductive Observation where
-  | exit (value : Nat)
-  | resource (name : String) (measured limit : Nat)
-  | scannerLimit (limit : Nat)
-  | outOfRange
-  | unsupported
-  | syntax
-  deriving BEq, Repr
+private def workerCount : IO String := do
+  let count := (← IO.getEnv "LEAN_NUM_THREADS").getD "4"
+  unless count.toNat?.any (· > 0) && !count.startsWith "0" do
+    throw (IO.userError "LEAN_NUM_THREADS must be a positive integer")
+  return toString (min 4 (count.toNat?.getD 4))
 
-private def observe (backend : Interfaces.BackendKind) (route : Interfaces.Route)
-    (src : ConcreteSpec.StageInterface.Source) : Except String Observation := do
-  let profile := Driver.productionProfile backend .x86_64Linux Driver.productionSSAWork
-  match Driver.carriers (Driver.production profile) route src with
-  | .ok carriers =>
-    match Memory.Evaluate.evaluate carriers.memory 100000 with
-    | .ok (.returned status stderr) =>
-      if stderr.isEmpty then return .exit status.toNat
-      throw "unexpected Memory stderr"
-    | .ok _ => throw "expected Memory return"
-    | .error failure => throw s!"Memory refused: {repr failure}"
-  | .error failure =>
-    match failure.toRefusal backend with
-    | .backendResource "LCB" name measured limit => return .resource name measured limit
-    | .source (.lexical (.digitLimit limit) _) => return .scannerLimit limit
-    | .source (.core .slice0 _ _ (.atPosition _ (.literalOutOfRange .u8 _))) => return .outOfRange
-    | .source (.parser .outsideProduction _) => return .unsupported
-    | .source (.parser .unexpectedToken _) => return .syntax
-    | other => throw s!"{other.code}: {other.message}"
+-- Preserve tighter inherited limits. Linux prlimit applies both the soft and
+-- hard caps to the command and all of its descendants.
+private def linuxLimits : IO (Array String) := do
+  if !Platform.isLinux then return #[]
+  let limits ← IO.Process.run {
+    cmd := "prlimit", args := #["--as", "--nproc", "--noheadings", "--raw", "--output", "RESOURCE,SOFT"]
+  }
+  let mut args := #[]
+  for (resource, flag, cap) in [("AS", "--as", 64 * 1024 ^ 3), ("NPROC", "--nproc", 40000)] do
+    let some [_, soft] := (limits.splitOn "\n").map (·.splitOn " ") |>.find? (·.head? == some resource)
+      | throw (IO.userError s!"prlimit did not report {resource}")
+    if soft == "unlimited" then
+      args := args.push s!"{flag}={cap}"
+    else
+      let some value := soft.toNat? | throw (IO.userError s!"invalid prlimit value for {resource}")
+      if value > cap then args := args.push s!"{flag}={cap}"
+  return if args.isEmpty then #[] else #["prlimit"] ++ args ++ #["--"]
 
-private def exitPrediction (input : Input) : IO Observation :=
-  match input.expected with
-  | .exit value => pure (.exit value.toNat)
-  | _ => throw (IO.userError "control requires a predicted return")
+private def attempt (seconds : Nat) (command : Array String)
+    (env : Array (String × Option String)) : IO (Option IO.Process.Output) := do
+  let result ← IO.Process.output {
+    cmd := "timeout"
+    args := #["--verbose", "--kill-after=10s", s!"{seconds}s"] ++ command
+    env := env.push ("LC_ALL", some "C")
+  }
+  -- The watchdog diagnostic distinguishes a timeout from a child's exit code.
+  if (result.stderr.splitOn "\n").any (·.startsWith "timeout: sending signal ") then return none
+  return some result
 
--- A planted expectation must differ on a completed observation. Infrastructure
--- errors and unexpected refusal kinds fail before any negative control is judged.
-private def check (name : String) (input : Input)
-    (lcb llvm : Observation) (wrongLCB : Option Observation := none)
-    (routes : List Interfaces.Route := [.checked, .unchecked]) : IO Unit := do
-  let src ← match Stages.Input.load "src/main.con" input.source with
-    | .ok source => pure source.stageSource
-    | .error failure => throw (IO.userError failure.message)
-  for route in routes do
-    for (backend, expected) in [(Interfaces.BackendKind.lcb, lcb), (.llvm, llvm)] do
-      let label := s!"{name} {repr route} {repr backend}"
-      let actual ← match observe backend route src with
-        | .ok observation => pure observation
-        | .error failure => throw (IO.userError s!"{label}: {failure}")
-      unless actual == expected do
-        throw (IO.userError s!"{label}: expected {repr expected}, observed {repr actual}")
-      if backend = .lcb then
-        if let some wrong := wrongLCB then
-          if actual == wrong then
-            throw (IO.userError s!"{label}: accepted planted expectation {repr wrong}")
+private def bounded (label : String) (seconds : Nat) (command : Array String)
+    (env : Array (String × Option String)) : IO UInt32 := do
+  let result ← attempt seconds command env
+  let result ← match result with
+    | some output => pure (some output)
+    | none =>
+      let retry ← attempt (2 * seconds) command env
+      if retry.isSome then
+        IO.eprintln s!"recovered: {label} timed out after {seconds}s and completed on retry"
+      pure retry
+  let some output := result
+    | IO.eprintln s!"INCOMPLETE: {label} timed out after {seconds}s and {2 * seconds}s"
+      return 124
+  (← IO.getStdout).putStr output.stdout
+  (← IO.getStderr).putStr output.stderr
+  return output.exitCode
 
-private def seeded (index : Nat) : Seed := ⟨20261207, index⟩
+def run : IO UInt32 := do
+  unless (← IO.getEnv "CONCRETE_GATES_SHELL") == some "1" do
+    throw (IO.userError "run the Slice 0 fuzz gate inside nix develop")
+  let workers ← workerCount
+  let limits ← linuxLimits
+  let dir := "scripts/checks/compiler/diff_fuzz"
+  IO.FS.withTempDir fun work => do
+    let env := #[("LEAN_NUM_THREADS", some workers)]
+    let lean := limits ++ #["lake", "env", "lean", "-M", "16000"]
+    let status ← bounded "Slice 0 generator build" 60
+      (lean ++ #[s!"--root={dir}", "-o", (work / "Slice0.olean").toString, s!"{dir}/Slice0.lean"]) env
+    if status != 0 then return status
+    let inherited := (← IO.getEnv "LEAN_PATH").getD ""
+    let searchPath := work.toString ++ (if inherited.isEmpty then "" else ":" ++ inherited)
+    bounded "Slice 0 registered corpus" 120 (lean.push s!"{dir}/Corpus.lean")
+      (env.push ("LEAN_PATH", some searchPath))
 
-private def run : IO Unit := do
-  Slice0Fuzz.run ["self-test"]
-  let boundaries : List (Nat × Option Observation) :=
-    [(10, none), (11, some (.resource "definitions" 484 480)),
-      (12, some (.resource "definitions" 488 480)), (13, some (.resource "values" 492 488))]
-  for (index, resource) in boundaries do
-    let seed := seeded index
-    let input := generate seed
-    let expected ← exitPrediction input
-    let wrong := if index == 12 then some (.resource "values" 488 480) else none
-    check seed.text input (resource.getD expected) expected wrong [.checked]
+end Slice0Fuzz.GateRunner
 
-  let atLimit := seeded 14
-  let overLimit := seeded 15
-  check atLimit.text (generate atLimit) .outOfRange .outOfRange
-    (some (.scannerLimit 1024))
-  check overLimit.text (generate overLimit) (.scannerLimit 1024)
-    (.scannerLimit 1024) (some .outOfRange)
-
-  let atomic := seeded 45
-  let atomicInput := generate atomic
-  let expected ← exitPrediction atomicInput
-  check atomic.text atomicInput expected expected (some (.exit 1))
-
-  for (index, mutation, refusal) in
-      [(37, Mutation.multiply, Observation.unsupported), (102, .missingSemicolon, .syntax)] do
-    let seed := seeded index
-    let input := generate seed
-    let .mutated actual program layout := input
-      | throw (IO.userError s!"{seed.text}: expected a seeded mutation")
-    unless actual == mutation do
-      throw (IO.userError s!"{seed.text}: wrong seeded mutation")
-    check seed.text input refusal refusal
-    let repaired := Input.typed program layout
-    let expected ← exitPrediction repaired
-    check s!"{seed.text} repaired" repaired expected expected (some refusal)
-  IO.println "Slice 0 registered corpus controls passed"
-
-#eval run
-
-end Slice0Fuzz.Gate
+def main : IO UInt32 := Slice0Fuzz.GateRunner.run
