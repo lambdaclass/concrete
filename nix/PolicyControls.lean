@@ -81,7 +81,7 @@ private def check (target : Target) (install root : FilePath) : IO Unit := do
   let raw ← IO.FS.readFile policyFile
   let p ← IO.ofExcept (decode target raw)
   let cli := install / "bin/concrete"
-  let run := processOutput cli #["check-native-policy"] none #[]
+  let run := processOutput Concrete.NativePolicy.host cli #["check-native-policy"] none #[]
   let reject (file : Identity) : IO Unit := do
     let result ← run
     unless result.exitCode == 1 && result.stderr.trimAscii.toString ==

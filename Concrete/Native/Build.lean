@@ -1,0 +1,105 @@
+import Concrete.Native.Runner
+import Concrete.Driver.Build
+
+/-!
+# The native build of a selection (R-0743 step 7d.2)
+
+`buildSelection` runs the native continuation of the outputs one `concrete build` selects
+(`Driver.selectBuild`): for each backend it builds the plan (`llvmPlan`, `lcbPlan`) for the stage
+directory, runs it (`run`), and accepts the trace (`check`) or reports the exact reason. A second
+run of the same plans in a sibling replay directory must write the same bytes at every output.
+The stage then holds the roots, the jobs' outputs, each backend's `sha256sum` inventory
+(`<backend>.link.sha256`) and trace (`<backend>.trace`), and the runtime premise receipt.
+
+Publication is 7d.3's transaction; until then `publishNew` moves a completed stage into place only
+at an absent output path, by one rename.
+-/
+
+open System
+
+set_option autoImplicit false
+
+namespace Concrete.Native
+
+open NativePolicy Driver
+
+/-- The plans of a selection for a stage directory, LLVM first, each with its backend name. -/
+def selectionPlans (selection : Selection) (p : Policy) (stage : FilePath) :
+    Except Refusal (List (String × Plan)) := do
+  let llvm ← match selection.llvm with
+    | some output => do pure [("llvm", ← llvmPlan p stage output)]
+    | none => pure []
+  let lcb ← match selection.lcb with
+    | some ⟨output, _, _⟩ => do pure [("lcb", ← lcbPlan p stage output)]
+    | none => pure []
+  return llvm ++ lcb
+
+/-- Run each plan in `stage` and accept its trace. -/
+def runAccepted (host : Host) (stage : FilePath) (plans : List (String × Plan)) :
+    ExceptT Refusal IO (List (String × Plan × Trace)) :=
+  plans.mapM fun (backend, plan) => do
+    let trace ← toolIO s!"run the {backend} native build" (run host stage plan)
+    match check plan trace with
+    | .ok () => pure (backend, plan, trace)
+    | .error reason =>
+      let detail := match trace.records.getLast? with
+        | some r => if r.exitCode != 0 then s!": {r.stderr.trimAscii}" else ""
+        | none => ""
+      throw (.toolFailure s!"{backend} native build rejected: {reason.render}{detail}")
+
+/-- A fresh private directory beside `dir`, created exclusively. -/
+def freshSibling (dir : FilePath) (label : String) : IO FilePath := do
+  let parent := (dir.parent.getD ".")
+  let pid ← IO.Process.getPID
+  let mut attempt := 0
+  repeat
+    let candidate := parent / s!".concrete-{label}-{pid}-{attempt}"
+    try
+      IO.FS.createDir candidate
+      return ← IO.FS.realPath candidate
+    catch e =>
+      if attempt ≥ 64 then throw e
+      attempt := attempt + 1
+  throw (IO.userError "unreachable")
+
+/-- Run the selection's plans in `stage`, replay them in a fresh sibling directory, require the
+same bytes at every output, and write the inventories, traces and runtime premise receipt into
+`stage`. -/
+def buildSelection (host : Host) (p : Policy) (stage : FilePath) (selection : Selection) :
+    ExceptT Refusal IO Unit := do
+  let built ← runAccepted host stage (← liftExcept (selectionPlans selection p stage))
+  let replay ← toolIO "create the replay directory" (freshSibling stage "replay")
+  try
+    let replayed ← runAccepted host replay (← liftExcept (selectionPlans selection p replay))
+    for ((backend, _, trace), (_, _, again)) in built.zip replayed do
+      unless trace.records.map (·.outputs) == again.records.map (·.outputs) do
+        throw (.toolFailure s!"{backend} native build differs from its pinned replay")
+  finally
+    try IO.FS.removeDirAll replay catch _ => pure ()
+  toolIO "write the build records" do
+    for (backend, plan, trace) in built do
+      writeNew (stage / s!"{backend}.link.sha256") (trace.inventory plan).toUTF8
+      writeNew (stage / s!"{backend}.trace") (trace.render stage).toUTF8
+    writeNew (stage / "runtime-premises.txt") Premises.runtimeReceipt.toUTF8
+
+/-- Interim publication until 7d.3: move a completed stage to `dir` by one rename, only when `dir`
+does not exist. Replacing a published generation needs 7d.3's transaction. -/
+def publishNew (stage dir : FilePath) : ExceptT Refusal IO Unit := do
+  if ← toolIO "inspect the output directory" (dir.pathExists) then
+    throw (.toolFailure (s!"output directory exists: {dir}; replacing a published build " ++
+      "is not available until the publication transaction lands"))
+  toolIO "publish the build" (IO.FS.rename stage dir)
+
+/-- `concrete build` after selection: build in a fresh stage beside `dir`, then publish. -/
+def buildInto (host : Host) (p : Policy) (dir : FilePath) (selection : Selection) :
+    ExceptT Refusal IO Unit := do
+  let stage ← toolIO "create the build stage" (freshSibling dir "build")
+  try
+    buildSelection host p stage selection
+    writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"
+    publishNew stage dir
+  finally
+    if ← stage.pathExists then
+      try IO.FS.removeDirAll stage catch _ => pure ()
+
+end Concrete.Native

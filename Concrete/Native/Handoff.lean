@@ -88,9 +88,9 @@ theorem llvm_handoffs {p : Policy} {cwd : FilePath} {profile : ImageTheorem.Prof
   subst shape
   obtain ⟨records⟩ := trace
   have acc := checkFrom_sound accepted
-  obtain ⟨⟨s0, b0, i0, o0, _, e0⟩, rest, rfl, a0, acc⟩ := acc.cons_inv
-  obtain ⟨⟨s1, b1, i1, o1, _, e1⟩, rest, rfl, a1, acc⟩ := acc.cons_inv
-  obtain ⟨⟨s2, b2, i2, o2, _, e2⟩, rest, rfl, a2, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s0, b0, i0, o0, _, _, e0⟩, rest, rfl, a0, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s1, b1, i1, o1, _, _, e1⟩, rest, rfl, a1, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s2, b2, i2, o2, _, _, e2⟩, rest, rfl, a2, acc⟩ := acc.cons_inv
   cases acc.nil_inv
   cases a0.step; cases a1.step; cases a2.step
   -- The two compiles read the roots and write one object each.
@@ -136,10 +136,10 @@ private theorem lcb_accepted {p : Policy} {cwd : FilePath} {profile : ImageTheor
   subst shape
   obtain ⟨records⟩ := trace
   have acc := checkFrom_sound accepted
-  obtain ⟨⟨s0, b0, i0, o0, _, e0⟩, rest, rfl, a0, acc⟩ := acc.cons_inv
-  obtain ⟨⟨s1, b1, i1, o1, _, e1⟩, rest, rfl, a1, acc⟩ := acc.cons_inv
-  obtain ⟨⟨s2, b2, i2, o2, _, e2⟩, rest, rfl, a2, acc⟩ := acc.cons_inv
-  obtain ⟨⟨s3, b3, i3, o3, _, e3⟩, rest, rfl, a3, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s0, b0, i0, o0, _, _, e0⟩, rest, rfl, a0, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s1, b1, i1, o1, _, _, e1⟩, rest, rfl, a1, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s2, b2, i2, o2, _, _, e2⟩, rest, rfl, a2, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s3, b3, i3, o3, _, _, e3⟩, rest, rfl, a3, acc⟩ := acc.cons_inv
   cases acc.nil_inv
   cases a0.step; cases a1.step; cases a2.step; cases a3.step
   -- The body assembler reads the body root and writes the body object.
@@ -225,8 +225,8 @@ theorem lcb_tracedImage {bundle : Bundle} {route : Route} {profile : ImageTheore
     (n : NativeModels Env (plan.profile profile) platform)
     (premises : RegistryLCBPremises n run.input.project run.lcb trace.lcbBuild) :
     Chain.SourceImage n (bundle (nativeProfile .lcb profile)) run.input trace.lcbBuild.image :=
-  (Chain.compose (profile := plan.profile profile) spine (retool plan run) ready).2 trivial n trace.tools trace.resolve trace.lcbBuild
-    (lcb_handoffs planned accepted) premises
+  (Chain.compose (profile := plan.profile profile) spine (retool plan run) ready).2 trivial n
+    trace.tools trace.resolve trace.lcbBuild (lcb_handoffs planned accepted) premises
 
 /-- **The traced LLVM image.** For a run of a registered LLVM chain from a ready input, under
 ISS-0156's source composition at the run and the bundle's printer premise, the image an accepted
@@ -245,7 +245,7 @@ theorem llvm_tracedImage {bundle : Bundle} {route : Route} {profile : ImageTheor
     (n : NativeModels Env (plan.profile profile) platform)
     (premises : RegistryLLVMPremises n run.llvm trace.llvmBuild) :
     Chain.SourceImage n (bundle (nativeProfile .llvm profile)) run.input trace.llvmBuild.image :=
-  (Chain.compose (profile := plan.profile profile) spine (retool plan run) ready).2 gap print n trace.tools trace.resolve
-    trace.llvmBuild (llvm_handoffs planned accepted) premises
+  (Chain.compose (profile := plan.profile profile) spine (retool plan run) ready).2 gap print n
+    trace.tools trace.resolve trace.llvmBuild (llvm_handoffs planned accepted) premises
 
 end Concrete.Native

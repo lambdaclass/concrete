@@ -33,6 +33,7 @@ structure Record where
   inputs : List ByteArray
   outputs : List ByteArray
   stdout : String
+  stderr : String
   exitCode : UInt32
 
 /-- The records of one run of a plan, in execution order. -/
@@ -54,10 +55,19 @@ inductive Reason where
   | lowering (index : Nat)
   deriving DecidableEq, Repr
 
+def Role.name : Role → String
+  | .handoff .llvmComponentObject => "LLVM component object"
+  | .handoff .llvmLauncherObject => "LLVM launcher object"
+  | .handoff .runtimeLowering => "runtime lowering"
+  | .handoff .bodyAssembler => "body assembler"
+  | .handoff .runtimeAssembler => "runtime assembler"
+  | .handoff .linker => "linker"
+  | .analysis => "analysis"
+
 def Reason.render : Reason → String
-  | .missingJob i r => s!"job {i} ({repr r}) did not run"
-  | .extraJob i r => s!"job {i} ({repr r}) is not in the plan"
-  | .jobOrder i e f => s!"job {i} ran {repr f} where the plan requires {repr e}"
+  | .missingJob i r => s!"job {i} ({r.name}) did not run"
+  | .extraJob i r => s!"job {i} ({r.name}) is not in the plan"
+  | .jobOrder i e f => s!"job {i} ran the {f.name} where the plan requires the {e.name}"
   | .executable i => s!"job {i} ran another executable than the plan's"
   | .invocation i => s!"job {i} ran with other arguments, environment, directory, inputs or outputs"
   | .exit i c => s!"job {i} exited with status {c}"

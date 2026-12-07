@@ -11,7 +11,7 @@ private def toolJson (path : FilePath) (revision : String) : IO Json := do
   return Json.mkObj [("file", ← identityJson path), ("revision", toJson revision)]
 
 private def run (cmd : FilePath) (args : Array String) : IO String := do
-  checkedOutput (commandContext cmd args none) (← processOutput cmd args none environment)
+  checkedOutput (commandContext cmd args none) (← processOutput Concrete.NativePolicy.host cmd args none environment)
 
 private def linuxLibraries (readelf : FilePath) (tools : Array FilePath) : IO (Array FilePath) := do
   let mut paths : Std.TreeSet String := {}

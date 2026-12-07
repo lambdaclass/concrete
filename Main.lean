@@ -2,25 +2,12 @@ import Concrete.Stages
 import Concrete.Premises
 import Concrete.Driver.Project
 import Concrete.Driver.Registry
+import Concrete.Driver.Build
 
-open Concrete Concrete.Backend
+open Concrete Concrete.Backend Concrete.Driver
 
 private def usage : String :=
   "usage: concrete build SOURCE.con -o OUTPUT-DIRECTORY [--backend llvm|lcb] | concrete facts | concrete help"
-
-private def toolIO {α : Type} (operation : String) (action : IO α) : ExceptT Refusal IO α :=
-  ExceptT.mk do
-    try
-      return .ok (← action)
-    catch e =>
-      return .error (.toolFailure s!"{operation}: {e}")
-
-private def writeOutput (name : String) (getStream : BaseIO IO.FS.Stream) (text : String) :
-    ExceptT Refusal IO Unit :=
-  toolIO s!"write {name}" do
-    let stream ← getStream
-    stream.putStr text
-    stream.flush
 
 /-- Write the exact bytes through the checked writer, which reads them on stdin. -/
 private def writeBuildInput (lib path : System.FilePath) (bytes : ByteArray) : ExceptT Refusal IO Unit :=
@@ -95,70 +82,46 @@ private def report (refusal : Refusal) : IO UInt32 := do
 
 private def build (source dir : System.FilePath) (backend : Option String) :
     ExceptT Refusal IO Unit := do
-  let sourcePath ← liftExcept (Stages.Input.parsePath source.toString)
-  unless source.extension == some "con" do
-    throw (.usageError "expected a project-relative .con path")
-  let path ← toolIO "resolve source path" (IO.FS.realPath source)
-  let root ← toolIO "resolve project root" (IO.FS.realPath ".")
-  unless path == root / source do
-    throw (.usageError "source path must be canonical and project-relative")
-  -- The root manifest is read and resolved once, before compilation (`Driver.Project.resolve`, the
-  -- function certificate replay binds): it selects the language-rules version reported below, and
-  -- its effective SSA work limit (`budgets.ssa-work-ticks` or the default) selects the profile of
-  -- both backends.
-  let resolution ← liftExcept <|
-    (← Driver.Project.checkInvocation (root / "Concrete.toml")).mapError Refusal.manifest
-  let version := resolution.version
-  let ssaWork := Driver.ssaWorkOf resolution.settings
-  let bytes ← toolIO "read source" (IO.FS.readBinFile path)
-  let input ← liftExcept (Stages.Input.ofPath sourcePath bytes)
-  -- Each backend's checked instance and claim are selected by the shared selection of build and
-  -- replay (`Driver.selectClaim` over `Driver.cliClaims`), at the key and a full profile of its
-  -- backend. The source phase of the first backend built runs first, at that backend's source
-  -- profile, so a source refusal wins over installation and target failures; each backend's
-  -- target phase runs at its selection at the full profile the target selects.
-  -- `Driver.cliClaims_build` shows that, for either backend and whichever backend's selection ran
-  -- the source phase, the two phases are `Driver.build` (`Driver.ClaimSelection.shared_phases_eq_run`).
-  let keyOf (b : Interfaces.BackendKind) : Driver.InstanceKey := ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩
-  let selectAt (b : Interfaces.BackendKind) (p : Driver.ProfileFor b) :
-      ExceptT Refusal IO (Driver.ClaimSelection (fun _ => Unit) (keyOf b) p) :=
-    liftExcept (Driver.selectClaim Driver.cliClaims (keyOf b) p (Driver.cliClaim (keyOf b)))
-  let first : Interfaces.BackendKind := if backend == some "llvm" then .llvm else .lcb
-  let front ← selectAt first (Driver.sourceProfile first)
-  let admitted ← liftExcept (front.sourcePhase input.stageSource)
-  let executable ← toolIO "resolve compiler installation" (IO.appPath >>= IO.FS.realPath)
-  let some installation := executable.parent >>= (·.parent) >>= (·.parent) >>= (·.parent)
-    | throw (.internal "cannot locate the compiler installation")
+  -- The development CLI's installation is the source tree; its native step is the Bash helper
+  -- until its cutover to the typed runner (`Concrete.Native.Runner`, used by the installed CLI).
+  let locate : ExceptT Refusal IO (System.FilePath × LCB.Target) := do
+    let executable ← toolIO "resolve compiler installation" (IO.appPath >>= IO.FS.realPath)
+    let some installation := executable.parent >>= (·.parent) >>= (·.parent) >>= (·.parent)
+      | throw (.internal "cannot locate the compiler installation")
+    let helper := (installation / "scripts/checks/lib/slice0_native.sh").toString
+    -- The registered output carries the target, so both backends need it after admission.
+    let host ← toolIO "detect native target" (IO.Process.run { cmd := "bash", args := #[helper, "target"] })
+    let host := host.trimAscii.toString
+    let some target := LCB.Target.ofName host
+      | throw (.internal s!"native helper returned an unknown target: {host}")
+    return (installation, target)
+  let located ← IO.mkRef none
+  let kind : Option Interfaces.BackendKind := backend.bind fun
+    | "llvm" => some .llvm | "lcb" => some .lcb | _ => none
+  let selection ← selectBuild source kind do
+    let (installation, target) ← locate
+    located.set (some installation)
+    return target
+  let some installation ← located.get | throw (.internal "cannot locate the compiler installation")
   let lib := installation / "scripts/checks/lib"
-  let helper := (lib / "slice0_native.sh").toString
-  -- The registered output carries the target, so both backends need it after admission.
-  let host ← toolIO "detect native target" (IO.Process.run { cmd := "bash", args := #[helper, "target"] })
-  let host := host.trimAscii.toString
-  let some target := LCB.Target.ofName host
-    | throw (.internal s!"native helper returned an unknown target: {host}")
   -- Each backend writes files determined by its registered output (Concrete.Driver.ClaimSelection.finish): LLVM
   -- its two modules' bytes, LCB the assembly `EmitLCB.assemble` produces from the output's body and
   -- the output's runtime-input bytes.
-  let (lcb, lcbInputs) ← if backend == some "llvm" then pure ("-", #[]) else do
-    let sel ← selectAt .lcb ⟨Driver.productionProfile .lcb target ssaWork, rfl⟩
-    let output : Interfaces.LCBInput (Driver.productionProfile .lcb target ssaWork) ←
-      liftExcept (sel.finish admitted)
-    let lcb ← toolIO "locate LCB"
-      (IO.FS.realPath (installation / ".lake/packages/lean-compiler-backend/.lake/build/bin/lcb"))
-    let assembly ← liftExcept ((EmitLCB.assemble output).mapError LCB.assembleRefusal)
-    pure (lcb.toString, #[("lcb_body.s", assembly.toUTF8), ("lcb_rt.ssa", output.runtimeInput)])
+  let (lcb, lcbInputs) ← match selection.lcb with
+    | none => pure ("-", #[])
+    | some ⟨output, body, _⟩ => do
+      let lcb ← toolIO "locate LCB"
+        (IO.FS.realPath (installation / ".lake/packages/lean-compiler-backend/.lake/build/bin/lcb"))
+      pure (lcb.toString, #[("lcb_body.s", body.toUTF8), ("lcb_rt.ssa", output.runtimeInput)])
   let mut inputs := #[]
   let mut artifacts := #[]
-  if backend != some "lcb" then
-    let sel ← selectAt .llvm ⟨Driver.productionProfile .llvm target ssaWork, rfl⟩
-    let output : Interfaces.LLVMInput (Driver.productionProfile .llvm target ssaWork) ←
-      liftExcept (sel.finish admitted)
+  if let some output := selection.llvm then
     inputs := #[("component.ll", output.bytesAt .component), ("launcher.ll", output.bytesAt .launcher)]
     artifacts := #["component.o", "launcher.o", "llvm.exe", "llvm.link.sha256"]
   if !lcbInputs.isEmpty then
     inputs := inputs ++ lcbInputs
     artifacts := artifacts ++ #["lcb_body.o", "lcb_rt.s", "lcb_rt.o", "lcb.exe", "lcb.link.sha256"]
-  buildNative lib dir backend lcb inputs artifacts version
+  buildNative lib dir backend lcb inputs artifacts selection.version
 
 def main (args : List String) : IO UInt32 := do
   let result ← try

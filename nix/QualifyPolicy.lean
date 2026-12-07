@@ -9,7 +9,7 @@ private def has (s part : String) : Bool := (s.splitOn part).length > 1
 
 private def child (cmd : FilePath) (args : Array String) (cwd : FilePath)
     (env : Array (String × String) := environment) : IO IO.Process.Output :=
-  processOutput cmd args cwd env
+  processOutput Concrete.NativePolicy.host cmd args cwd env
 
 private def checkedChild (cmd : FilePath) (args : Array String) (cwd : FilePath)
     (env : Array (String × String) := environment) : IO String := do
@@ -413,10 +413,20 @@ private def installedControls (p : Policy) (cli copy : FilePath) (raw : String) 
   | .armDarwin _ => pure ()
   let version ← checkedChild cli #["--version"] work poison
   ensure (version == "0.1.0\n") "incorrect installed Concrete version"
+  -- The installed build runs the typed plan through the Lean runner: no shell, no PATH lookup and
+  -- no compiler named by the environment. Both images run the fixture's answer.
+  IO.FS.writeFile (work / "answer.con") "fn main() -> u8 { return 20 + 22; }\n"
   let build ← child cli #["build", "answer.con", "-o", "out"] work poison
-  rejected s!"{cli} build control" build "native build is unavailable until the 7d.2 Lean runner lands"
-  ensure (!has build.stderr "unexpected-shell-startup" && !(← (work / "out").pathExists))
-    "the installed build entered a helper or created an output"
+  discard (checkedOutput s!"{cli} build control" build)
+  ensure (!has build.stderr "unexpected-shell-startup" && !has build.stdout "unexpected-shell-startup")
+    "the installed build entered a shell"
+  for backend in ["llvm", "lcb"] do
+    for file in [s!"{backend}.exe", s!"{backend}.link.sha256", s!"{backend}.trace"] do
+      ensure (← (work / "out" / file).pathExists) s!"the installed build did not write {file}"
+    let image ← child (work / "out" / s!"{backend}.exe") #[] work poison
+    ensure (image.exitCode == 42) s!"the installed {backend} image exited {image.exitCode}"
+  rejected s!"{cli} build into an existing output" (← child cli #["build", "answer.con", "-o", "out"] work poison)
+    "output directory exists"
   let policyFile := copy / "share/concrete/tool-policy.json"
   let copiedCli := copy / "bin/concrete"
   IO.FS.createDirAll (copy / "bin")

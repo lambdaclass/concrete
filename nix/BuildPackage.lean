@@ -30,12 +30,13 @@ def main (args : List String) : IO Unit := do
       if file.fileName.endsWith ".lean" then copy file.path file.fileName
     run "lake" #["--no-cache", "--fail-fast", "build", program] (← compilerEnv)
     installExecutable (FilePath.mk ".lake/build/bin" / program) (FilePath.mk out / "bin" / program)
-  | ["package", config, platform, version, policy, lcb, overrides, system, out, fixtures] =>
+  | ["package", config, platform, version, policy, lcb, overrides, system, out, fixtures, launcher] =>
     copy config "lakefile.toml"
     copy platform "PolicyPlatform.lean"
     copy version "PackageVersion.lean"
     copy (FilePath.mk policy / "PolicyAnchor.lean") "PolicyAnchor.lean"
-    for module in ["NativePolicy", "PackageMain", "EmitPolicyFixtures", "PolicyControls"] do
+    for module in ["NativePolicy", "PackageMain", "EmitPolicyFixtures", "PolicyControls",
+        "RunnerControls"] do
       copy (FilePath.mk "nix" / (module ++ ".lean")) (module ++ ".lean")
     let lcbRoot := FilePath.mk lcb
     for path in ← lcbRoot.walkDir do
@@ -45,7 +46,8 @@ def main (args : List String) : IO Unit := do
     let ldFlags := (← IO.getEnv "NIX_LDFLAGS").getD "" ++ flags
     let env := (← compilerEnv).push ("NIX_LDFLAGS", some ldFlags)
     let build := #["--no-cache", "--fail-fast", "--packages=" ++ overrides, "build"]
-    run "lake" (build ++ #["packaged-concrete", "emit-policy-fixtures", "policy-controls"]) env
+    run "lake" (build ++ #["packaged-concrete", "emit-policy-fixtures", "policy-controls",
+      "runner-controls"]) env
     installExecutable ".lake/build/bin/packaged-concrete" (FilePath.mk out / "bin/concrete")
     copy (FilePath.mk policy / "tool-policy.json") (FilePath.mk out / "share/concrete/tool-policy.json")
     let root ← IO.currentDir
@@ -55,6 +57,13 @@ def main (args : List String) : IO Unit := do
       run (root / ".lake/build/bin/emit-policy-fixtures").toString
         #[system, (root / "tests/slice0/answer.con").toString, (root / "tests/slice0/trap.con").toString,
           (FilePath.mk fixtures / label).toString] #[] (some work)
+    -- The runner's controls: real runs of the fixture's plans with the package's policy.
+    let runnerWork := root / "runner-work"
+    IO.FS.createDirAll runnerWork
+    copy (root / "tests/slice0/answer.con") (runnerWork / "answer.con")
+    run (root / ".lake/build/bin/runner-controls").toString
+      (#[system, (FilePath.mk policy / "tool-policy.json").toString] ++
+        (if launcher == "-" then #[] else #[launcher])) #[] (some runnerWork)
     let controlRoot := FilePath.mk fixtures / "substitution-inputs"
     let controlInstall := root / "substitution-install"
     let controls := (root / ".lake/build/bin/policy-controls").toString

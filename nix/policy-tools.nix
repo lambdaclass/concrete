@@ -15,6 +15,9 @@ let
     name = "Concrete.Native.Policy"
 
     [[lean_lib]]
+    name = "Concrete.Native.Process"
+
+    [[lean_lib]]
     name = "PolicyPlatform"
 
     [[lean_lib]]
@@ -33,7 +36,8 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
   src = pkgs.lib.fileset.toSource {
     root = ../.;
     fileset = pkgs.lib.fileset.unions [ ./BuildPackage.lean ./NativePolicy.lean ./PolicyGraph.lean
-      (./. + "/${module}.lean") ../Concrete/Artifact/Sha256.lean ../Concrete/Native/Policy.lean ];
+      (./. + "/${module}.lean") ../Concrete/Artifact/Sha256.lean ../Concrete/Native/Policy.lean
+      ../Concrete/Native/Process.lean ];
   };
   nativeBuildInputs = [ lean ];
   inherit (platform) buildInputs;
