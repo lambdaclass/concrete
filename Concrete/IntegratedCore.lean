@@ -2,6 +2,7 @@ import Concrete.Interfaces.Pipeline
 import Concrete.IntegratedCore.Agreement
 import Concrete.Core.LowerMIR
 import ConcreteSpec.StageInterface
+import ConcreteSpec.Proofs.Surface1Preparation
 
 /-! The elaboration implementation for the frozen slice-indexed Core handoff. -/
 
@@ -180,6 +181,57 @@ theorem admission_sound {slice : Slice} {profile : Profile} (passes : Passes sli
     (implementation : passes.checkCore = ConcreteSpec.Admission.checkInput) :
     Stage.Sound passes .admission :=
   ⟨admission_validated passes implementation, fun _ _ _ _ => trivial⟩
+
+/-- **Refusal equivalence of registered Slice 1 admission.** The registered admission run refuses
+a Slice 1 source exactly with the refusal it owes (`FirstApplicableRefusal`): the first failing
+written preparation check, else the earliest Core refusal of the prepared program at its typed
+selectors, including the rule's kind and revision and every labelled span. -/
+theorem admissionEntry_one_error_iff {profile : Profile} (passes : Passes sliceOne profile)
+    (implementation : passes.checkCore = ConcreteSpec.Admission.checkInput)
+    (project : ConcreteSpec.Core.SourcePathSpan.Project) (src : ConcreteSpec.Surface1.SourceProgram)
+    (r : RefusalCause) :
+    (passes.admissionEntry sliceOne).run (.pending project (.one src) rfl) = .error (.refused r) ↔
+      FirstApplicableRefusal src r := by
+  unfold FirstApplicableRefusal
+  rw [← ConcreteSpec.Proofs.Surface1Preparation.prepareSurface1_error_iff src .admission r]
+  have hrun : (passes.admissionEntry sliceOne).run (.pending project (.one src) rfl) =
+      (do
+        let prepared ← (match SurfacePreparation.prepareSurface1 src .admission with
+          | .error issue => Except.error issue
+          | .ok body => .ok (⟨project, sliceOne, .straightLine (.one body) rfl⟩ :
+              CoreInput (sliceLanguage sliceOne))).mapError AdmissionFailure.refused
+        (passes.checkCore prepared).map fun discharges => (⟨prepared, discharges⟩ : Admitted _)) :=
+    rfl
+  rw [hrun]
+  rw [implementation]
+  cases hprep : SurfacePreparation.prepareSurface1 src .admission with
+  | error cause =>
+    simp [Except.mapError, Bind.bind, Except.bind]
+  | ok p =>
+    simp only [Except.mapError, Bind.bind, Except.bind, reduceCtorEq, false_or, Except.ok.injEq,
+      exists_and_left, exists_eq_left']
+    let input : CoreInput (sliceLanguage sliceOne) := ⟨project, sliceOne, .straightLine (.one p) rfl⟩
+    have hdec : input.decode = .ok (.one p) := by
+      simp [input, CoreInput.decode, AdmissionView.slice]
+    have hrep := (input.decode_iff (.one p)).mp hdec
+    change (ConcreteSpec.Admission.checkInput input).map _ = _ ↔ _
+    constructor
+    · intro ran
+      have hchk : ConcreteSpec.Admission.checkInput input = .error (.refused r) := by
+        cases h : ConcreteSpec.Admission.checkInput input <;> simp_all [Except.map]
+      have hadmit : ConcreteSpec.Admission.admitInput input = .error (.refused r) := by
+        cases ha : ConcreteSpec.Admission.admitInput input with
+        | error e => simpa [ConcreteSpec.Admission.checkInput, ha, Bind.bind, Except.bind] using hchk
+        | ok b =>
+          simp only [ConcreteSpec.Admission.checkInput, ha, Bind.bind, Except.bind] at hchk
+          split at hchk <;> simp_all [Pure.pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
+      obtain ⟨-, v, reason, hv, hrun, hren⟩ := ConcreteSpec.Admission.admitInput_refused hadmit
+      cases AdmissionView.unique hv hrep
+      exact ⟨reason, (ConcreteSpec.checkProgramWith_error_iff .static _ reason).mp hrun, hren⟩
+    · rintro ⟨reason, hcore, hren⟩
+      rw [ConcreteSpec.Admission.checkInput_of_checkProgram_error hdec
+        ((ConcreteSpec.checkProgramWith_error_iff .static _ reason).mpr hcore) hren]
+      rfl
 
 /-- Production checked-route Core-to-MIR lowering (`Admitted` → `MIR`). -/
 abbrev lowerCore {slice : Slice} {profile : Profile} :

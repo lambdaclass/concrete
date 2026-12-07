@@ -440,4 +440,219 @@ theorem elaborate_abort {src : Surface1.SourceProgram} {out : Surface1.Elaborate
           refine ⟨p.endSpan, statement, hl, ?_⟩
           simp [Surface1.Elaborated.ofPrepared, StraightProgram.trapSites, hend]
 
+/-! # Written refusal order
+
+Preparation refuses with the first failing check of `preparationChecks`, and succeeds exactly when
+every check holds (`prepareSurface1_refusalOf`). The check list is computed from the written syntax
+alone; the proof connects its scopes to the traversal's scope and its written slots to the
+traversal's emitted Core positions (`binding_step`). -/
+
+private theorem firstRefusal_append (xs ys : List (Option RefusalCause)) :
+    firstRefusal (xs ++ ys) = (firstRefusal xs).or (firstRefusal ys) :=
+  List.findSome?_append
+
+private theorem firstRefusal_cons (x : Option RefusalCause) (xs : List (Option RefusalCause)) :
+    firstRefusal (x :: xs) = x.or (firstRefusal xs) := by
+  cases x <;> rfl
+
+private theorem lookup_isSome_iff (scope : Scope) (name : String) :
+    (scope.lookup name).isSome = true ↔ name ∈ scope.map Prod.fst := by
+  induction scope with
+  | nil => simp [List.lookup]
+  | cons head rest ih =>
+    obtain ⟨k, v⟩ := head
+    by_cases h : name = k
+    · subst h; simp [List.lookup]
+    · have hb : (name == k) = false := by simp [h]
+      simp [List.lookup, hb, ih, h]
+
+/-- Resolving a written name refuses exactly when no earlier local has that name. -/
+private theorem lookup_refusal {α : Type} (scope : Scope) (name : String) (refusal : RefusalCause)
+    (found : ConcreteSpec.Var → α) :
+    refusalOf (match scope.lookup name with
+      | some x => .ok (found x)
+      | none => (throw refusal : Except RefusalCause α)) =
+      firstRefusal [if name ∈ scope.map Prod.fst then none else some refusal] := by
+  have h := lookup_isSome_iff scope name
+  cases hl : scope.lookup name with
+  | none =>
+    rw [hl] at h
+    have : name ∉ scope.map Prod.fst := fun hm => by simpa using h.mpr hm
+    simp [refusalOf, firstRefusal, this, throw, throwThe, MonadExceptOf.throw]
+  | some x =>
+    rw [hl] at h
+    simp [refusalOf, firstRefusal, h.mp rfl]
+
+/-- Lowering an expression refuses at its first failing leaf, whatever the lowering state. -/
+private theorem expr1_refusalOf (scope : Scope) (e : Surface1.Expr) :
+    ∀ s : State1, refusalOf (expr1 scope s e) = firstRefusal (exprChecks (scope.map Prod.fst) e) := by
+  induction e with
+  | integer value suffix span =>
+    intro s
+    cases suffix <;> simp [expr1, exprChecks, firstRefusal, refusalOf, Core.Slice0Rules.ExpectedTypeLiteral,
+      throw, throwThe, MonadExceptOf.throw]
+  | «local» name span =>
+    intro s
+    exact lookup_refusal scope name _ _
+  | move name keyword nameSpan =>
+    intro s
+    exact lookup_refusal scope name _ _
+  | construct name nameSpan extent =>
+    intro s
+    rfl
+  | add left right site ihl ihr =>
+    intro s
+    simp only [expr1, exprChecks, firstRefusal_append, bind, Except.bind]
+    rw [← ihl s]
+    cases hl : expr1 scope s left with
+    | error r => rfl
+    | ok pl =>
+      obtain ⟨lhs, s₁⟩ := pl
+      simp only [refusalOf, Option.none_or]
+      generalize (if right.materialized = true then lhs.bindTemp s₁ else lhs.asAtom s₁) = q
+      obtain ⟨a, s₂⟩ := q
+      rw [← ihr s₂]
+      cases expr1 scope s₂ right <;> rfl
+
+/-- A binder refuses at its first failing check, and otherwise binds its name unless it is the
+wildcard. -/
+private theorem binder_refusalOf (decls : List String) (scope : Scope) (name : String)
+    (span : Surface0.Span) :
+    refusalOf (binder decls scope name span) = firstRefusal (binderChecks decls (scope.map Prod.fst) name span) ∧
+      ∀ bound, binder decls scope name span = .ok bound → bound = if name = "_" then none else some name := by
+  unfold binder binderChecks
+  by_cases hw : name = "_"
+  · simp [hw, refusalOf, firstRefusal]
+  · simp only [hw, ↓reduceIte]
+    by_cases hf : name ∈ decls ++ scope.map Prod.fst
+    · simp [Core.Slice0Rules.FreshLocal, hf, refusalOf, firstRefusal]
+    · by_cases hr : Surface0.UnreservedLocalName name
+      · simp [Core.Slice0Rules.FreshLocal, Core.Slice0Rules.UnreservedLocal, hf, hr, refusalOf, firstRefusal]
+      · simp [Core.Slice0Rules.FreshLocal, Core.Slice0Rules.UnreservedLocal, hf, hr, refusalOf, firstRefusal]
+
+private theorem reachable_refusalOf {α : Type} (rest : List Surface1.Statement) (result : α) :
+    refusalOf (do
+      if let next :: _ := rest then throw (RefusalCause.surface (.unreachable next.span))
+      (pure result : Except RefusalCause α)) = reachableCheck rest := by
+  cases rest <;> rfl
+
+/-- Preparing a body refuses at its first failing written check, with the traversal's scope and
+emitted Core position standing for the written locals and slot. -/
+private theorem body1_refusalOf (decls : List String) (declarations : List (Name × Surface0.Span))
+    (context : CoreContext) (closeBrace : Surface0.Span) (body : List Surface1.Statement) :
+    ∀ (scope : Scope) (s : State1),
+      refusalOf (body1 decls declarations context closeBrace scope s body) =
+        firstRefusal (bodyChecks decls context closeBrace (scope.map Prod.fst) s.bindings.length body) := by
+  induction body with
+  | nil => intro scope s; rfl
+  | cons stmt rest ih =>
+    intro scope s
+    cases stmt with
+    | bind name tail rhs nameSpan rhsSpan span =>
+      cases tail with
+      | typed ty tySpan =>
+        obtain ⟨hbref, hbval⟩ := binder_refusalOf decls scope name nameSpan
+        simp only [body1, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
+        cases hb : binder decls scope name nameSpan with
+        | error r => rw [hb] at hbref; rw [← hbref]; rfl
+        | ok bound =>
+          rw [hb] at hbref
+          rw [← hbref]
+          have hbound := hbval bound hb
+          cases ha : annotation decls context s.bindings.length tySpan ty with
+          | error r => rfl
+          | ok sty =>
+            simp only [refusalOf, Option.none_or]
+            rw [← expr1_refusalOf scope rhs s]
+            cases he : expr1 scope s rhs with
+            | error r => rfl
+            | ok pe =>
+              obtain ⟨r, s₁⟩ := pe
+              obtain ⟨new, hnew, hlen, -, hadd, hsites⟩ := expr1_spec scope rhs s r s₁ he
+              simp only [refusalOf, Option.none_or]
+              subst hbound
+              by_cases hw : name = "_"
+              · simp only [hw, ↓reduceIte]
+                obtain ⟨-, hl, -⟩ := binding_step hnew hlen hadd hsites _
+                  (emit_bindings s₁ (.bind .wild sty r.expr) r.span nameSpan r.operands (.unnamed none))
+                  (Rhs1.traps_expr r _ _) rfl
+                rw [← hl]
+                exact ih _ _
+              · simp only [hw, ↓reduceIte]
+                obtain ⟨-, hl, -⟩ := binding_step hnew hlen hadd hsites _
+                  (emit_bindings s₁.fresh.2 (.bind (.name s₁.fresh.1) sty r.expr) r.span nameSpan
+                    r.operands (.named ⟨name⟩))
+                  (Rhs1.traps_expr r _ _) rfl
+                rw [← hl]
+                exact ih _ _
+      | destructure close =>
+        simp only [body1, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
+        by_cases hd : name ∈ decls
+        · simp only [hd, ↓reduceIte, Option.none_or]
+          rw [← expr1_refusalOf scope rhs s]
+          cases he : expr1 scope s rhs with
+          | error r => rfl
+          | ok pe =>
+            obtain ⟨r, s₁⟩ := pe
+            obtain ⟨new, hnew, hlen, -, hadd, hsites⟩ := expr1_spec scope rhs s r s₁ he
+            obtain ⟨-, hl, -⟩ := binding_step hnew hlen hadd hsites _
+              (emit_bindings s₁ (.destructure ⟨name⟩ r.expr) r.span nameSpan r.operands (.unnamed none))
+              (Rhs1.traps_destructure r _) rfl
+            simp only [refusalOf, Option.none_or]
+            rw [← hl]
+            exact ih _ _
+        · simp [hd, refusalOf, throw, throwThe, MonadExceptOf.throw]
+    | ret value operand span =>
+      simp only [body1, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
+      rw [← expr1_refusalOf scope value s]
+      cases he : expr1 scope s value with
+      | error r => rfl
+      | ok pe =>
+        obtain ⟨r, s₁⟩ := pe
+        simp only [refusalOf, Option.none_or]
+        cases rest <;> rfl
+    | call name site span =>
+      simp only [body1, bodyChecks, firstRefusal_cons]
+      by_cases hn : name = "abort"
+      · subst hn
+        cases rest <;> rfl
+      · simp [hn, refusalOf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
+
+private theorem declsReserved_refusalOf (context : CoreContext) (decls : List Surface1.Decl) :
+    ∀ index, refusalOf (declsReserved context index decls) = firstRefusal (declChecks context index decls) := by
+  induction decls with
+  | nil => intro; rfl
+  | cons d rest ih =>
+    intro index
+    simp only [declsReserved, declChecks, firstRefusal_cons]
+    by_cases h : Surface0.UnreservedLocalName d.name
+    · simp only [h, ↓reduceIte, Option.none_or]; exact ih _
+    · simp [h, refusalOf]
+
+/-- **Written refusal order of Slice 1 preparation.** Preparation refuses with the first failing
+check of `preparationChecks` (declarations by index, the entry name, then each statement's checks
+in written order with the binder tie priority), and succeeds exactly when every check holds. -/
+theorem prepareSurface1_refusalOf (src : Surface1.SourceProgram) (purpose : Purpose) :
+    refusalOf (prepareSurface1 src purpose) = firstRefusal (preparationChecks src) := by
+  simp only [prepareSurface1, preparationChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
+  rw [← declsReserved_refusalOf]
+  cases declsReserved (bodyContext src.body) 0 src.decls with
+  | error r => rfl
+  | ok u =>
+    simp only [refusalOf, Option.none_or]
+    by_cases hm : src.name = "main"
+    · simp only [Core.Slice0Rules.EntryName, hm, ↓reduceIte, Option.none_or]
+      exact body1_refusalOf _ _ _ _ _ [] {}
+    · simp [Core.Slice0Rules.EntryName, hm, throw, throwThe, MonadExceptOf.throw]
+
+theorem prepareSurface1_error_iff (src : Surface1.SourceProgram) (purpose : Purpose) (r : RefusalCause) :
+    prepareSurface1 src purpose = .error r ↔ firstRefusal (preparationChecks src) = some r := by
+  rw [← prepareSurface1_refusalOf src purpose]
+  cases prepareSurface1 src purpose <;> simp [refusalOf]
+
+theorem prepareSurface1_ok_iff (src : Surface1.SourceProgram) (purpose : Purpose) :
+    (∃ p, prepareSurface1 src purpose = .ok p) ↔ firstRefusal (preparationChecks src) = none := by
+  rw [← prepareSurface1_refusalOf src purpose]
+  cases prepareSurface1 src purpose <;> simp [refusalOf]
+
 end ConcreteSpec.Proofs.Surface1Preparation

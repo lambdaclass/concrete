@@ -217,6 +217,31 @@ def checkProgramWith (policy : ArithmeticPolicy) (p : Program) : Except Refusal 
 
 abbrev checkProgram := checkProgramWith .static
 
+/-- The statements `ss` are admitted in turn from `Γ`, leaving `Γ'`. -/
+def AdmitsPrefix (evidence : Ctx → Expr → Bool) (Δ : Decls) : Ctx → List Stmt → Ctx → Prop
+  | Γ, [], Γ' => Γ' = Γ
+  | Γ, s :: ss, Γ' => ∃ Γ₁, checkStmtWith evidence Δ Γ s = .ok Γ₁ ∧ AdmitsPrefix evidence Δ Γ₁ ss Γ'
+
+/-- The statement at a position, or the terminator past the last statement, is refused. -/
+def RefusedAt (evidence : Ctx → Expr → Bool) (Δ : Decls) (Γ : Ctx) (ending : Terminator) :
+    Option Stmt → Reason → Prop
+  | some s, reason => checkStmtWith evidence Δ Γ s = .error reason
+  | none, reason => checkEnd Δ Γ ending = .error reason
+
+/-- The refusal Core admission owes a program: the first refused declaration (`checkDecls`, by
+index); otherwise the earliest refused Core position `k`, where every statement before `k` is
+admitted and the statement at `k`, or the terminator when `k` is the body's length, is refused.
+Within one statement the tie priority is the checker's order: binder freshness, expression
+typing, reads in operand order, arithmetic evidence, then disposal or the pattern; at the
+terminator, typing, the result read, then the finishing checks
+(`checkProgramWith_error_iff`, `ConcreteSpec/Proofs/Checker.lean`). -/
+def CoreFirstRefusal (policy : ArithmeticPolicy) (p : Program) (r : Refusal) : Prop :=
+  checkDecls p.decls = .error r ∨
+    (checkDecls p.decls = .ok () ∧ ∃ k Γ reason, k ≤ p.body.length ∧
+      AdmitsPrefix policy.permits p.decls [] (p.body.take k) Γ ∧
+      RefusedAt policy.permits p.decls Γ p.ending p.body[k]? reason ∧
+      r = .atPosition k reason)
+
 /-- Boolean view of admission for existing spec examples. -/
 def bodyOkB (Δ : Decls) (Γ : Ctx) (ss : List Stmt) (r : Terminator) : Bool :=
   (checkCoreBody Δ Γ 0 ss r).isOk
@@ -261,3 +286,4 @@ end ConcreteSpec
 #guard_msgs (drop info) in #print axioms ConcreteSpec.stmtDischarge._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.stmtDischarge._sparseCasesOn_2.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.useAtom.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.RefusedAt.eq_1

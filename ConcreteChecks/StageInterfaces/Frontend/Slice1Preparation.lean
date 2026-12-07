@@ -258,4 +258,82 @@ theorem use_after_move_left_to_core :
   rw [prepareFront_eq_sparse]
   decide +kernel
 
+/-- The registered Slice 1 front end through the whole admission stage: preparation's refusal,
+else Core admission's (`ConcreteSpec.Admission.checkInput`). -/
+private def owedWith (run : ParserView →
+    Nat × Option (Except ParseRefusal (Parsed (earlySharedGrammar.value earlySharedGrammar.start))))
+    (bytes : ByteArray) : Option RefusalCause :=
+  match Lex.lexStream (mkSource bytes) with
+  | .error _ => none
+  | .ok stream =>
+    match (run stream.parserView).2 with
+    | some (.ok out) =>
+      match IntegratedCore.elaborate sliceOne out with
+      | .error _ => none
+      | .ok input =>
+        match input.prepare .admission with
+        | .error r => some r
+        | .ok core => match ConcreteSpec.Admission.checkInput core with
+          | .error (.refused cause) => some cause
+          | _ => none
+    | _ => none
+
+private theorem owed_eq_sparse (bytes : ByteArray) :
+    owedWith (sliceParser sliceOne).run bytes = owedWith Parse.KernelEval.runEarlySparse bytes := by
+  rw [funext (Parse.KernelEval.sliceParser_run_eq_sparse_for sliceOne)]
+
+/-- The first failing check of the written-order preparation specification
+(`SurfacePreparation.preparationChecks`) of the source the registered front end decodes; `none`
+inside when every check holds. -/
+private def specWith (run : ParserView →
+    Nat × Option (Except ParseRefusal (Parsed (earlySharedGrammar.value earlySharedGrammar.start))))
+    (bytes : ByteArray) : Option (Option RefusalCause) :=
+  match Lex.lexStream (mkSource bytes) with
+  | .error _ => none
+  | .ok stream =>
+    match (run stream.parserView).2 with
+    | some (.ok out) =>
+      match IntegratedCore.elaborate sliceOne out with
+      | .ok (.pending _ (.one src) _) =>
+        some (SurfacePreparation.firstRefusal (SurfacePreparation.preparationChecks src))
+      | _ => none
+    | _ => none
+
+private theorem spec_eq_sparse (bytes : ByteArray) :
+    specWith (sliceParser sliceOne).run bytes = specWith Parse.KernelEval.runEarlySparse bytes := by
+  rw [funext (Parse.KernelEval.sliceParser_run_eq_sparse_for sliceOne)]
+
+/-- Stage priority (`FirstApplicableRefusal`): preparation precedes Core. In `256 + y` the unbound
+`y` is refused at preparation (`LocalBound@1`) although Core would reject the earlier-written
+literal `256`; the written-order specification selects the same check.
+`fn main() -> u8 { let x: u8 = 256 + y; return x; }` -/
+theorem preparation_before_core :
+    let bytes := "fn main() -> u8 { let x: u8 = 256 + y; return x; }".toUTF8
+    owedWith (sliceParser sliceOne).run bytes = some (.surface (.unknownLocal "y" (at_ 36 37))) ∧
+      specWith (sliceParser sliceOne).run bytes = some (some (.surface (.unknownLocal "y" (at_ 36 37)))) := by
+  refine ⟨?_, ?_⟩
+  · rw [owed_eq_sparse]; decide +kernel
+  · rw [spec_eq_sparse]; decide +kernel
+
+/-- Negative control: the Core refusal of the literal `256` at its operand slot, which `256 + 1`
+does receive, is not what admission reports for `256 + y`; the two programs differ only in the
+right operand. -/
+theorem preparation_before_core_core_refusal_suppressed :
+    let reason := Admission.Refusal.atPosition 0
+      (.additionOperandType (.int .u8 256) (.atomFailure (.outOfRange .u8 256)))
+    owedWith (sliceParser sliceOne).run "fn main() -> u8 { let x: u8 = 256 + 1; return x; }".toUTF8 =
+        some (.core .returning (file_ 30 33) [] reason) ∧
+      owedWith (sliceParser sliceOne).run "fn main() -> u8 { let x: u8 = 256 + y; return x; }".toUTF8 ≠
+        some (.core .returning (file_ 30 33) [] reason) := by
+  intro reason
+  refine ⟨?_, ?_⟩ <;> (rw [owed_eq_sparse]; decide +kernel)
+
+/-- The specification holds on a program that prepares: every written check passes.
+`struct S {}` then `fn main() -> u8 { let t: S = S {}; let S {} = move t; return 2; }` -/
+theorem consume_every_check_holds :
+    specWith (sliceParser sliceOne).run
+        "struct S {}\nfn main() -> u8 { let t: S = S {}; let S {} = move t; return 2; }".toUTF8 =
+      some none := by
+  rw [spec_eq_sparse]; decide +kernel
+
 end ConcreteChecks.StageInterfaces.Frontend.Slice1Preparation

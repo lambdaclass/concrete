@@ -989,4 +989,85 @@ theorem checkProgramWith_runtime_error {p : Program} {r : Admission.Refusal}
       cases h
       exact .inl heq
 
+/-- A body is refused exactly at its earliest refused position: the statements before it are
+admitted in turn, and the statement there, or the terminator, is refused. -/
+theorem checkCoreBodyWith_error_iff (policy : ArithmeticPolicy) (Δ : Decls) (ending : Terminator) :
+    ∀ (ss : List Stmt) (Γ : Ctx) (pos : Nat) (r : Admission.Refusal),
+      checkCoreBodyWith policy Δ Γ pos ss ending = .error r ↔
+        ∃ k Γ' reason, k ≤ ss.length ∧ AdmitsPrefix policy.permits Δ Γ (ss.take k) Γ' ∧
+          RefusedAt policy.permits Δ Γ' ending ss[k]? reason ∧
+          r = .atPosition (pos + k) reason
+  | [], Γ, pos, r => by
+    constructor
+    · intro h
+      simp only [checkCoreBodyWith] at h
+      split at h
+      · cases h
+      · rename_i reason hend
+        cases h
+        exact ⟨0, Γ, reason, Nat.le_refl _, rfl, by simpa [RefusedAt] using hend, rfl⟩
+    · rintro ⟨k, Γ', reason, hk, hpre, hend, rfl⟩
+      have hk0 : k = 0 := Nat.le_zero.mp hk
+      subst hk0
+      cases hpre
+      simp only [List.getElem?_nil, RefusedAt] at hend
+      simp [checkCoreBodyWith, hend]
+  | s :: ss, Γ, pos, r => by
+    cases hs : checkStmtWith policy.permits Δ Γ s with
+    | error e =>
+      constructor
+      · intro h
+        simp only [checkCoreBodyWith, hs, Except.error.injEq] at h
+        subst h
+        exact ⟨0, Γ, e, Nat.zero_le _, rfl, by simpa [RefusedAt] using hs, rfl⟩
+      · rintro ⟨k, Γ', reason, hk, hpre, hat, rfl⟩
+        cases k with
+        | zero =>
+          cases hpre
+          simp only [List.getElem?_cons_zero, RefusedAt] at hat
+          rw [hs] at hat
+          cases hat
+          simp [checkCoreBodyWith, hs]
+        | succ j =>
+          obtain ⟨Γ₁, hok, -⟩ := hpre
+          rw [hs] at hok
+          cases hok
+    | ok Γ₁ =>
+      have ih := checkCoreBodyWith_error_iff policy Δ ending ss Γ₁ (pos + 1) r
+      have hbody : checkCoreBodyWith policy Δ Γ pos (s :: ss) ending = .error r ↔
+          checkCoreBodyWith policy Δ Γ₁ (pos + 1) ss ending = .error r := by
+        simp only [checkCoreBodyWith, hs]
+        split <;> simp_all
+      rw [hbody, ih]
+      constructor
+      · rintro ⟨k, Γ', reason, hk, hpre, hat, rfl⟩
+        refine ⟨k + 1, Γ', reason, Nat.succ_le_succ hk, ⟨Γ₁, hs, hpre⟩, by simpa using hat, ?_⟩
+        rw [Nat.add_assoc, Nat.add_comm 1 k]
+      · rintro ⟨k, Γ', reason, hk, hpre, hat, rfl⟩
+        cases k with
+        | zero =>
+          cases hpre
+          simp only [List.getElem?_cons_zero, RefusedAt] at hat
+          rw [hs] at hat
+          cases hat
+        | succ j =>
+          obtain ⟨Γ₂, hok, hpre⟩ := hpre
+          rw [hs] at hok
+          cases hok
+          refine ⟨j, Γ', reason, Nat.le_of_succ_le_succ hk, hpre, by simpa using hat, ?_⟩
+          rw [Nat.add_assoc, Nat.add_comm 1 j]
+
+/-- **Earliest Core refusal.** Core admission refuses a program exactly with the refusal
+`CoreFirstRefusal` owes it: the first refused declaration, else the earliest refused position. -/
+theorem checkProgramWith_error_iff (policy : ArithmeticPolicy) (p : Program) (r : Admission.Refusal) :
+    checkProgramWith policy p = .error r ↔ CoreFirstRefusal policy p r := by
+  unfold checkProgramWith CoreFirstRefusal
+  cases hd : checkDecls p.decls with
+  | error e => simp
+  | ok u =>
+    cases u
+    simp only [reduceCtorEq, false_or, true_and]
+    rw [checkCoreBodyWith_error_iff policy p.decls p.ending p.body [] 0 r]
+    simp only [Nat.zero_add]
+
 end ConcreteSpec

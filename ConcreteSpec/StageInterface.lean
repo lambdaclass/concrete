@@ -1799,6 +1799,82 @@ def prepareSurface1 (src : Surface1.SourceProgram) (_purpose : Purpose := .admis
 theorem prepareSurface1_purpose_indep (src : Surface1.SourceProgram) (p₁ p₂ : Purpose) :
     prepareSurface1 src p₁ = prepareSurface1 src p₂ := rfl
 
+/-! ### Written refusal order
+
+`preparationChecks` lists every check Slice 1 preparation makes, in written order, with the
+refusal each raises when it fails (`none` when it holds). It is computed from the written syntax
+alone: a check's scope is the locals written before it, and a Core position is the written slot
+(`Surface1.bindingSlots`). Declarations come first, by index, then the entry name, then each
+statement in turn. Within a statement the checks follow the written order of what they inspect:
+the binder, then the annotation or destructured struct name, then the operand's leaves from left
+to right. Where two checks inspect the same token the tie priority is explicit: a binder's
+freshness (`FreshLocal`) precedes its reservation (`UnreservedLocal`). A `return` or `abort()` is
+followed by one reachability check on the next statement, and a body that runs out is checked for
+fallthrough at its closing brace. Preparation refuses with the first failing check and succeeds
+exactly when every check holds (`Proofs.Surface1Preparation.prepareSurface1_refusalOf`). -/
+
+/-- The refusal a stage result carries, if any. -/
+def refusalOf {α : Type} : Except RefusalCause α → Option RefusalCause
+  | .error r => some r
+  | .ok _ => none
+
+/-- The first failing check of a written-order check list. -/
+def firstRefusal (checks : List (Option RefusalCause)) : Option RefusalCause :=
+  checks.findSome? id
+
+/-- The checks of a written expression, at its leaves from left to right: an integer's suffix,
+and each local or moved name's resolution among the locals `bound` before it. -/
+def exprChecks (bound : List String) : Surface1.Expr → List (Option RefusalCause)
+  | .integer _ suffix span => [suffix.map fun _ => .surface (.integerSuffix span)]
+  | .local name span | .move name _ span =>
+    [if name ∈ bound then none else some (.surface (.unknownLocal name span))]
+  | .construct .. => []
+  | .add left right _ => exprChecks bound left ++ exprChecks bound right
+
+/-- The checks of a local binder: none for the wildcard; otherwise freshness among the declared
+structs and earlier locals, then reservation. -/
+def binderChecks (decls bound : List String) (name : String) (span : Surface0.Span) :
+    List (Option RefusalCause) :=
+  if name = "_" then []
+  else [if name ∈ decls ++ bound then some (.surface (.duplicateBinder name span)) else none,
+    if UnreservedLocalName name then none else some (.surface (.reservedBinder name span))]
+
+/-- The check after a terminating statement: nothing may follow it. -/
+def reachableCheck : List Surface1.Statement → Option RefusalCause
+  | [] => none
+  | next :: _ => some (.surface (.unreachable next.span))
+
+/-- The checks of a body, from the written slot `position` with the locals `bound` in scope. -/
+def bodyChecks (decls : List String) (context : CoreContext) (closeBrace : Surface0.Span) :
+    List String → Nat → List Surface1.Statement → List (Option RefusalCause)
+  | _, _, [] => [some (.surface (.fallthrough closeBrace))]
+  | bound, position, .bind name (.typed ty tySpan) rhs nameSpan _ _ :: rest =>
+    binderChecks decls bound name nameSpan ++
+      refusalOf (annotation decls context position tySpan ty) :: exprChecks bound rhs ++
+      bodyChecks decls context closeBrace (if name = "_" then bound else name :: bound)
+        (position + Surface1.bindingSlots rhs) rest
+  | bound, position, .bind name (.destructure _) rhs nameSpan _ _ :: rest =>
+    (if name ∈ decls then none else some (structUndeclared context position name nameSpan)) ::
+      exprChecks bound rhs ++
+      bodyChecks decls context closeBrace bound (position + Surface1.bindingSlots rhs) rest
+  | bound, _, .ret value _ _ :: rest => exprChecks bound value ++ [reachableCheck rest]
+  | _, _, .call name site _ :: rest =>
+    [if name = "abort" then none else some (.surface (.unknownLocal name site)), reachableCheck rest]
+
+/-- The reservation check of each struct declaration, by index. -/
+def declChecks (context : CoreContext) : Nat → List Surface1.Decl → List (Option RefusalCause)
+  | _, [] => []
+  | index, d :: rest =>
+    (if UnreservedLocalName d.name then none
+      else some (.core context (surfaceFileSpan d.nameSpan) [] (.reservedStructName index ⟨d.name⟩))) ::
+      declChecks context (index + 1) rest
+
+/-- Every preparation check of a Slice 1 program, in written order. -/
+def preparationChecks (src : Surface1.SourceProgram) : List (Option RefusalCause) :=
+  declChecks (bodyContext src.body) 0 src.decls ++
+    (if src.name = "main" then none else some (.surface (.unexpectedEntry src.nameSpan))) ::
+    bodyChecks src.declNames (bodyContext src.body) src.closeBrace [] 0 src.body
+
 /-- All integer literals in a Slice 0 surface expression, in left-to-right source order. -/
 def exprLiterals : Surface0.Expr → List (Nat × Surface0.Span)
   | .integer n _ span => [(n, span)]
@@ -2696,6 +2772,16 @@ theorem AdmissionInput.Ready.prepared {language slice purpose output} {input : A
     rw [ran] at locations
     exact ⟨locations, pending_inFragment project source eq ran⟩
 
+/-- The refusal Slice 1 admission owes a source. Preparation precedes Core: the first failing
+written preparation check (`SurfacePreparation.preparationChecks`), else the earliest Core refusal
+of the prepared program (`CoreFirstRefusal`) rendered at its typed selectors, which fixes the
+rule's kind and revision, the primary span and every labelled related span. -/
+def FirstApplicableRefusal (src : Surface1.SourceProgram) (r : RefusalCause) : Prop :=
+  SurfacePreparation.firstRefusal (SurfacePreparation.preparationChecks src) = some r ∨
+    ∃ p reason, SurfacePreparation.prepareSurface1 src = .ok p ∧
+      CoreFirstRefusal .static (AdmissionView.one p).program reason ∧
+      (AdmissionView.one p).render reason = some r
+
 def AdmissionInput.CheckerRefuses {language} (input : AdmissionInput language) (r : RefusalCause) : Prop :=
   match input.prepare with
   | .error canonical => r = canonical
@@ -2818,3 +2904,12 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.stmtOperations.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlyOperation._sparseCasesOn_3.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlyOperation._sparseCasesOn_4.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.bodyChecks.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.bodyChecks.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declChecks.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declChecks.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.exprChecks.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.exprChecks.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.firstRefusal.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.preparationChecks.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.refusalOf.eq_1

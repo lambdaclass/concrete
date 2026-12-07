@@ -1953,6 +1953,7 @@ Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgramWith_error	Quot.
 Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgram_error	Quot.sound propext
 Concrete.IntegratedCore.DischargeTransfer.validDischarges_of_terminates	Quot.sound propext
 Concrete.IntegratedCore.DischargeTransfer.view_program_eq	propext
+Concrete.IntegratedCore.admissionEntry_one_error_iff	Classical.choice Quot.sound propext	+2 simp auxiliaries
 Concrete.IntegratedCore.admissionEntry_validated	Quot.sound propext
 Concrete.IntegratedCore.admission_sound	Classical.choice Quot.sound propext
 Concrete.IntegratedCore.admission_validated	Classical.choice Quot.sound propext
@@ -7895,6 +7896,10 @@ _private.Concrete.Frontend.Validate.0.List.filterMap.match_1.eq_2
 _private.Concrete.IntegratedCore.0.Concrete.IntegratedCore.fromTree_corresponds	Quot.sound propext
 _private.Concrete.IntegratedCore.0.Concrete.Interfaces.SliceElaboration.match_1.eq_1	propext
 _private.Concrete.IntegratedCore.0.Concrete.Interfaces.SliceElaboration.match_1.eq_2	propext
+_private.Concrete.IntegratedCore.0.ConcreteSpec.Admission.checkInput.match_1.eq_1	propext
+_private.Concrete.IntegratedCore.0.ConcreteSpec.Admission.checkInput.match_1.eq_2	propext
+_private.Concrete.IntegratedCore.0.Except.map.match_1.eq_1	
+_private.Concrete.IntegratedCore.0.Except.map.match_1.eq_2	
 _private.Concrete.IntegratedCore.Agreement.0.Concrete.IntegratedCore.Agreement.Cell.Valid.eq_1	
 _private.Concrete.IntegratedCore.Agreement.0.Concrete.IntegratedCore.Agreement.Cell.mk.inj	
 _private.Concrete.IntegratedCore.Agreement.0.Concrete.IntegratedCore.Agreement.Cell.mk.injEq	propext

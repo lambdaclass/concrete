@@ -150,7 +150,7 @@ def checkInput {language} (input : CoreInput language) :
   let some evidence := batch.encode batch.batch.discharges | throw .unmappedEvidence
   return evidence
 
-private theorem checkInput_of_checkProgram_error {language} {input : CoreInput language}
+theorem checkInput_of_checkProgram_error {language} {input : CoreInput language}
     {view : AdmissionView} {reason : Refusal} {cause : RefusalCause}
     (hdec : input.decode = .ok view)
     (hchk : checkProgram view.program = .error reason)
@@ -278,3 +278,4 @@ end ConcreteSpec.Admission
 -- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Admission.InputBatch.encode._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Admission.InputBatch.encode._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Admission.checkInput._sparseCasesOn_1.else_eq
