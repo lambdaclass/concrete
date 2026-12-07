@@ -477,4 +477,273 @@ theorem bodyOkB_iff {Δ : Decls} {Γ : Ctx} {ss : List Stmt} {r : Terminator} :
 theorem check_iff (p : Program) : check p = true ↔ Checked p := by
   rw [check, except_isOk_iff, checkProgram_iff]
 
+/-! ### Checked and unchecked admission: the arithmetic policy split
+
+The static (checked) and runtime (unchecked) policies run the same checker. They differ only in the
+arithmetic evidence premise, which the runtime policy grants. So they agree on every statement
+before the first addition the static policy cannot discharge: a non-arithmetic refusal is the same
+refusal under both policies, static success implies runtime success with no discharges, and after
+a static evidence refusal at position `k` the runtime policy either admits or refuses at a position
+`≥ k`. Conversely, a runtime refusal is the static refusal, or comes no earlier than a static
+evidence refusal. -/
+
+private theorem checkStmtExprWith_runtime_ok {ev : Ctx → Expr → Bool} {Δ : Decls} {Γ : Ctx}
+    {t : Ty} {e : Expr} {next : Ctx} (h : checkStmtExprWith ev Δ Γ t e = .ok next) :
+    checkStmtExprWith (fun _ _ => true) Δ Γ t e = .ok next := by
+  unfold checkStmtExprWith at h ⊢
+  cases hr : requireExprType Δ Γ.tys t e with
+  | error => simp [hr, bind, Except.bind] at h
+  | ok u =>
+    cases ha : readAtoms Δ Γ e.atoms with
+    | error => simp [hr, ha, bind, Except.bind] at h
+    | ok n =>
+      simp only [hr, ha, bind, Except.bind] at h ⊢
+      split at h
+      · exact h
+      · cases h
+
+private theorem checkStmtExprWith_runtime_error {ev : Ctx → Expr → Bool} {Δ : Decls} {Γ : Ctx}
+    {t : Ty} {e : Expr} {r : Admission.Reason} (h : checkStmtExprWith ev Δ Γ t e = .error r)
+    (hr : r ≠ .additionOverflowUnproven) :
+    checkStmtExprWith (fun _ _ => true) Δ Γ t e = .error r := by
+  unfold checkStmtExprWith at h ⊢
+  cases hreq : requireExprType Δ Γ.tys t e with
+  | error => simpa [hreq, bind, Except.bind] using h
+  | ok u =>
+    cases ha : readAtoms Δ Γ e.atoms with
+    | error => simpa [hreq, ha, bind, Except.bind] using h
+    | ok n =>
+      simp only [hreq, ha, bind, Except.bind] at h
+      split at h
+      · cases h
+      · cases h; exact absurd rfl hr
+
+private theorem checkStmtWith_runtime_ok {ev : Ctx → Expr → Bool} {Δ : Decls} {Γ Γ' : Ctx}
+    {s : Stmt} (h : checkStmtWith ev Δ Γ s = .ok Γ') :
+    checkStmtWith (fun _ _ => true) Δ Γ s = .ok Γ' := by
+  cases s with
+  | let_ b t e =>
+    cases b with
+    | name x =>
+      simp only [checkStmtWith, bind, Except.bind] at h ⊢
+      by_cases hf : Fresh Γ x
+      · simp only [hf, ↓reduceIte] at h ⊢
+        cases he : checkStmtExprWith ev Δ Γ t e with
+        | error => simp [he] at h
+        | ok n => simp only [he] at h; simp only [checkStmtExprWith_runtime_ok he]; exact h
+      · simp [hf] at h
+    | wild =>
+      simp only [checkStmtWith, bind, Except.bind] at h ⊢
+      cases he : checkStmtExprWith ev Δ Γ t e with
+      | error => simp [he] at h
+      | ok n => simp only [he] at h; simp only [checkStmtExprWith_runtime_ok he]; exact h
+  | letStruct name pat e =>
+    simp only [checkStmtWith, bind, Except.bind] at h ⊢
+    cases he : checkStmtExprWith ev Δ Γ (.struct name) e with
+    | error => simp [he] at h
+    | ok n => simp only [he] at h; simp only [checkStmtExprWith_runtime_ok he]; exact h
+
+private theorem checkStmtWith_runtime_error {ev : Ctx → Expr → Bool} {Δ : Decls} {Γ : Ctx}
+    {s : Stmt} {r : Admission.Reason} (h : checkStmtWith ev Δ Γ s = .error r)
+    (hr : r ≠ .additionOverflowUnproven) :
+    checkStmtWith (fun _ _ => true) Δ Γ s = .error r := by
+  cases s with
+  | let_ b t e =>
+    cases b with
+    | name x =>
+      simp only [checkStmtWith, bind, Except.bind] at h ⊢
+      by_cases hf : Fresh Γ x
+      · simp only [hf, ↓reduceIte] at h ⊢
+        cases he : checkStmtExprWith ev Δ Γ t e with
+        | error r' =>
+          simp only [he, Except.error.injEq] at h
+          subst h
+          simp only [checkStmtExprWith_runtime_error he hr]
+        | ok n => simp only [he] at h; simp only [checkStmtExprWith_runtime_ok he]; exact h
+      · simp only [hf, ↓reduceIte] at h ⊢; exact h
+    | wild =>
+      simp only [checkStmtWith, bind, Except.bind] at h ⊢
+      cases he : checkStmtExprWith ev Δ Γ t e with
+      | error r' =>
+        simp only [he, Except.error.injEq] at h
+        subst h
+        simp only [checkStmtExprWith_runtime_error he hr]
+      | ok n => simp only [he] at h; simp only [checkStmtExprWith_runtime_ok he]; exact h
+  | letStruct name pat e =>
+    simp only [checkStmtWith, bind, Except.bind] at h ⊢
+    cases he : checkStmtExprWith ev Δ Γ (.struct name) e with
+    | error r' =>
+      simp only [he, Except.error.injEq] at h
+      subst h
+      simp only [checkStmtExprWith_runtime_error he hr]
+    | ok n => simp only [he] at h; simp only [checkStmtExprWith_runtime_ok he]; exact h
+
+/-- Body refusals are located at or after the starting position. -/
+theorem checkCoreBodyWith_error_position {policy : ArithmeticPolicy} {Δ : Decls} {Γ : Ctx}
+    {position : Nat} {ss : List Stmt} {ending : Terminator} {r : Admission.Refusal}
+    (h : checkCoreBodyWith policy Δ Γ position ss ending = .error r) :
+    ∃ k reason, r = .atPosition k reason ∧ position ≤ k := by
+  induction ss generalizing Γ position with
+  | nil =>
+    unfold checkCoreBodyWith at h
+    split at h
+    · cases h
+    · cases h; exact ⟨_, _, rfl, Nat.le_refl _⟩
+  | cons s ss ih =>
+    unfold checkCoreBodyWith at h
+    split at h
+    · cases h; exact ⟨_, _, rfl, Nat.le_refl _⟩
+    · split at h
+      · cases h
+        obtain ⟨k, reason, rfl, hk⟩ := ih (by assumption)
+        exact ⟨k, reason, rfl, Nat.le_of_succ_le hk⟩
+      · cases h
+
+private theorem permits_runtime : ArithmeticPolicy.runtime.permits = fun _ _ => true := rfl
+
+/-- The runtime policy issues no discharges. -/
+theorem checkCoreBodyWith_runtime_ok {Δ : Decls} {Γ : Ctx} {position : Nat} {ss : List Stmt}
+    {ending : Terminator} {ds : List Admission.Discharge}
+    (h : checkCoreBodyWith .runtime Δ Γ position ss ending = .ok ds) : ds = [] := by
+  induction ss generalizing Γ position ds with
+  | nil =>
+    simp only [checkCoreBodyWith] at h
+    cases hc : checkEnd Δ Γ ending with
+    | ok => simp only [hc, Except.ok.injEq] at h; exact h.symm
+    | error => simp [hc] at h
+  | cons s ss ih =>
+    unfold checkCoreBodyWith at h
+    split at h
+    · cases h
+    · split at h
+      · cases h
+      · rename_i tail htail
+        cases h
+        simp [ArithmeticPolicy.discharge, ih htail]
+
+/-- **Policy split, body.** -/
+theorem checkCoreBodyWith_policy_split (Δ : Decls) (ss : List Stmt) (ending : Terminator) :
+    ∀ (Γ : Ctx) (position : Nat),
+      match checkCoreBodyWith .static Δ Γ position ss ending with
+      | .ok _ => checkCoreBodyWith .runtime Δ Γ position ss ending = .ok []
+      | .error (.atPosition k .additionOverflowUnproven) =>
+        ∀ r, checkCoreBodyWith .runtime Δ Γ position ss ending = .error r →
+          ∃ k' reason, r = .atPosition k' reason ∧ k ≤ k'
+      | .error r => checkCoreBodyWith .runtime Δ Γ position ss ending = .error r := by
+  induction ss with
+  | nil =>
+    intro Γ position
+    simp only [checkCoreBodyWith]
+    cases checkEnd Δ Γ ending with
+    | ok => rfl
+    | error reason =>
+      simp only
+      split
+      · rename_i heq; cases heq
+      · rename_i heq; cases heq; intro r hr; cases hr; exact ⟨_, _, rfl, Nat.le_refl _⟩
+      · rename_i heq; exact heq
+  | cons s ss ih =>
+    intro Γ position
+    cases hs : checkStmtWith ArithmeticPolicy.static.permits Δ Γ s with
+    | error reason =>
+      have hstatic : checkCoreBodyWith .static Δ Γ position (s :: ss) ending =
+          .error (.atPosition position reason) := by
+        simp [checkCoreBodyWith, hs]
+      rw [hstatic]
+      by_cases hr : reason = .additionOverflowUnproven
+      · subst hr
+        intro r hrun
+        obtain ⟨k', reason', rfl, hk⟩ := checkCoreBodyWith_error_position hrun
+        exact ⟨k', reason', rfl, hk⟩
+      · have hrun : checkStmtWith ArithmeticPolicy.runtime.permits Δ Γ s = .error reason :=
+          checkStmtWith_runtime_error hs hr
+        have : checkCoreBodyWith .runtime Δ Γ position (s :: ss) ending =
+            .error (.atPosition position reason) := by
+          simp [checkCoreBodyWith, hrun]
+        split
+        · rename_i heq; cases heq
+        · rename_i k heq; cases heq; exact absurd rfl hr
+        · rename_i heq; rw [this]; exact heq
+    | ok Γ₁ =>
+      have hrun : checkStmtWith ArithmeticPolicy.runtime.permits Δ Γ s = .ok Γ₁ :=
+        checkStmtWith_runtime_ok hs
+      have hstatic : checkCoreBodyWith .static Δ Γ position (s :: ss) ending =
+          match checkCoreBodyWith .static Δ Γ₁ (position + 1) ss ending with
+          | .error refusal => .error refusal
+          | .ok tail => .ok ((ArithmeticPolicy.static.discharge position Γ s).toList ++ tail) := by
+        rw [checkCoreBodyWith, hs]; rfl
+      have hruntime : checkCoreBodyWith .runtime Δ Γ position (s :: ss) ending =
+          match checkCoreBodyWith .runtime Δ Γ₁ (position + 1) ss ending with
+          | .error refusal => .error refusal
+          | .ok tail => .ok ((ArithmeticPolicy.runtime.discharge position Γ s).toList ++ tail) := by
+        rw [checkCoreBodyWith, hrun]; rfl
+      have ih' := ih Γ₁ (position + 1)
+      rw [hstatic, hruntime]
+      cases htail : checkCoreBodyWith .static Δ Γ₁ (position + 1) ss ending with
+      | ok tail =>
+        rw [htail] at ih'
+        simp [ih', ArithmeticPolicy.discharge]
+      | error refusal =>
+        rw [htail] at ih'
+        simp only
+        split at ih'
+        · rename_i heq; cases heq
+        · rename_i k heq
+          cases heq
+          intro r hr
+          cases hrt' : checkCoreBodyWith .runtime Δ Γ₁ (position + 1) ss ending with
+          | ok => rw [hrt'] at hr; cases hr
+          | error r' =>
+            rw [hrt'] at hr
+            cases hr
+            exact ih' _ hrt'
+        · rw [ih']
+
+/-- **Checked/unchecked agreement through the shared prefix, with the arithmetic policy split.**
+Static (checked) admission and runtime (unchecked) admission of the same Core program agree except
+where the static policy cannot discharge an addition: static success is runtime success with no
+discharges; a static refusal other than missing arithmetic evidence is the runtime refusal,
+verbatim; and after a static evidence refusal at position `k`, any runtime refusal is located at a
+position `≥ k`, so both policies admit the same prefix before `k`. -/
+theorem checkProgramWith_policy_split (p : Program) :
+    match checkProgram p with
+    | .ok _ => checkProgramWith .runtime p = .ok []
+    | .error (.atPosition k .additionOverflowUnproven) =>
+      ∀ r, checkProgramWith .runtime p = .error r → ∃ k' reason, r = .atPosition k' reason ∧ k ≤ k'
+    | .error r => checkProgramWith .runtime p = .error r := by
+  unfold checkProgram checkProgramWith
+  cases hd : checkDecls p.decls with
+  | error reason =>
+    simp only
+    split
+    · rename_i heq; cases heq
+    · rename_i heq; cases heq; intro r hr; cases hr; exact ⟨_, _, rfl, Nat.le_refl _⟩
+    · rename_i heq; exact heq
+  | ok u => exact checkCoreBodyWith_policy_split p.decls p.body p.ending [] 0
+
+/-- A runtime (unchecked) refusal is the static (checked) refusal, or comes no earlier than a
+static refusal for missing arithmetic evidence. -/
+theorem checkProgramWith_runtime_error {p : Program} {r : Admission.Refusal}
+    (h : checkProgramWith .runtime p = .error r) :
+    checkProgram p = .error r ∨
+      ∃ k k' reason, checkProgram p = .error (.atPosition k .additionOverflowUnproven) ∧
+        r = .atPosition k' reason ∧ k ≤ k' := by
+  have split := checkProgramWith_policy_split p
+  cases hs : checkProgram p with
+  | ok ds => rw [hs] at split; try simp only at split
+             rw [split] at h; cases h
+  | error r₀ =>
+    rw [hs] at split
+    try simp only at split
+    split at split
+    · rename_i heq; cases heq
+    · rename_i k heq
+      cases heq
+      obtain ⟨k', reason, rfl, hk⟩ := split r h
+      exact .inr ⟨k, k', reason, rfl, rfl, hk⟩
+    · rename_i heq
+      rw [split] at h
+      cases h
+      exact .inl heq
+
 end ConcreteSpec
