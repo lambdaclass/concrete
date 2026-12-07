@@ -51,7 +51,10 @@ gate reads the registration as data and names no slice, key count or instance of
    the key's bundle at the field's IR point and its coverage is the block's soundness from that
    certification. Every theorem in the coverage of a field is bound at that field by some key
    whose route contains it.
-7. Gaps: every continuation link is a catalog premise with its catalog proposition, or a gap on
+7. Gaps: every continuation link is typed by the key's backend's artifacts (`NativePoint`; the
+   module pair is an LLVM point). A premise link names a catalog premise the catalog applies on
+   the key's backend, on the closed premise-link allow-list at its backend and endpoints, with
+   its pinned contract (no Slice 0 premise is registered as a link). Otherwise it is a gap on
    the closed allow-list below at exactly its endpoints. A gap's statement is a proposition about
    one run of a bundle at a route (`Concrete.Premises.NativeRun`, whose fields the gate checks
    are the run's input, output and successful run), so its endpoints are that run's artifacts and
@@ -369,8 +372,8 @@ endpoints and its pinned contract, a proposition about one run of a bundle at a 
 structure AllowedGap where
   backend : BackendKind
   issue : String
-  source : NativePoint
-  target : NativePoint
+  source : NativePoint backend
+  target : NativePoint backend
   contract : Name
 
 /-- The closed allow-list of registered gaps. -/
@@ -380,6 +383,35 @@ def allowedGaps : List AllowedGap :=
    ⟨.llvm, "ISS-0156", .source, .modules, ``TheoremChainContracts.llvmSourceModules⟩,
    ⟨.llvm, "ISS-0157", .modules, .image, ``TheoremChainContracts.llvmHandoffImage⟩,
    ⟨.llvm, "ISS-0159", .source, .image, ``TheoremChainContracts.llvmImage⟩]
+
+/-- A catalog premise the closed allow-list admits as a native continuation link: the backend
+whose chains carry it, its catalog id, its endpoints and its pinned contract, a proposition about
+one run of a bundle at a route (as for gaps). -/
+structure AllowedPremiseLink where
+  backend : BackendKind
+  id : String
+  source : NativePoint backend
+  target : NativePoint backend
+  contract : Name
+
+/-- The closed allow-list of premise links. No catalog premise is registered as a native link of
+a Slice 0 chain: the native premises of each backend enter through the hypotheses of the gaps'
+pinned statements (`RegistryLCBPremises`, `RegistryLLVMPremises`), and `P_print` is the LLVM
+emitter stage's named premise, assumed by the spine. -/
+def allowedPremiseLinks : List AllowedPremiseLink := []
+
+/-- The lowering paths of the premise catalog (`Concrete.ImageTheorem.LoweringPath`) a backend's
+builds take. -/
+def backendPaths : BackendKind → List Concrete.ImageTheorem.LoweringPath
+  | .lcb => [.lcbVerified, .lcbCompatibility]
+  | .llvm => [.llvm]
+
+/-- The catalog applies premise `id` on `backend`: some catalog image premise with that id lists
+one of the backend's lowering paths. -/
+def premiseAppliesOn (id : String) (backend : BackendKind) : Bool :=
+  Concrete.Premises.external.any fun e =>
+    let entry := Concrete.Premises.image e
+    entry.premise.id == id && entry.paths.any (backendPaths backend).contains
 
 /-- The selection domain of a registration's instance selector: exactly its keys. -/
 def SelectionDomainOf
@@ -488,6 +520,7 @@ structure Inputs where
   selector : Name := ``select
   selection : Name := ``select_ok_iff
   gaps : List AllowedGap := allowedGaps
+  premiseLinks : List AllowedPremiseLink := allowedPremiseLinks
   coverage : List Concrete.Premises.StageCoverage := Concrete.Premises.stageCoverage
   catalog : List Concrete.Premises.Premise := Concrete.Premises.all
 
@@ -1082,12 +1115,6 @@ private def checkCoverage (inputs : Inputs) : MetaM (Except String Unit) := do
         return .error s!"{name}: registered for {cov.field} but absent from every applicable chain"
   return .ok ()
 
-private def pointName : NativePoint → String
-  | .source => "source"
-  | .output => "output"
-  | .modules => "modules"
-  | .image => "image"
-
 /-- The run the continuation statements are about binds the bundle's run: its fields are the
 input, the output on the backend at the profile the native profile selects, and the successful
 run of the bundle at the route from that input to that output. The constructor inspected is the
@@ -1122,20 +1149,21 @@ def checkNativeRun (run : Name) : MetaM (Except String Unit) := do
       return .error s!"{run}: at {backendName b} its run is not the successful run of the bundle at the route from its input to its output"
   return .ok ()
 
-/-- A gap's statement is a proposition about one run of a bundle on the gap's backend at a route,
-and, instantiated at the chain's own bundle and route, its body is the gap's pinned contract. -/
-private def checkGapBody (entry : ChainEntry) (g : AllowedGap) (statement : Name) :
+/-- A link's statement is a proposition about one run of a bundle on the chain's backend at a
+route, and, instantiated at the chain's own bundle and route, its body is the link's pinned
+contract. `what` names the link in diagnostics. -/
+private def checkLinkBody (entry : ChainEntry) (what : String) (contract statement : Name) :
     MetaM (Except String Unit) := do
   let some info := (← getEnv).find? statement
-    | return .error s!"{entry.spine}: gap {g.issue}: no statement {statement}"
-  let backend := Lean.mkConst (backendCtor g.backend)
+    | return .error s!"{entry.spine}: {what}: no statement {statement}"
+  let backend := Lean.mkConst (backendCtor entry.key.backend)
   let expectedTy ← withLocalDeclD `passes (Lean.mkConst ``TheoremChainContracts.CheckerBundle) fun passes =>
     withLocalDeclD `route (Lean.mkConst ``Route) fun route =>
     withLocalDeclD `profile (Lean.mkConst ``Concrete.ImageTheorem.Profile) fun profile => do
       let runTy := mkAppN (Lean.mkConst ``TheoremChainContracts.CheckerRun) #[backend, passes, route, profile]
       mkForallFVars #[passes, route, profile] (← mkArrow runTy (mkSort .zero))
   unless ← isDefEq info.type expectedTy do
-    return .error s!"{entry.spine}: gap {g.issue}: {statement} is not a proposition about a run of a bundle"
+    return .error s!"{entry.spine}: {what}: {statement} is not a proposition about a run of a bundle"
   let pinned ← try
       withLocalDeclD `profile (Lean.mkConst ``Concrete.ImageTheorem.Profile) fun profile => do
         let bundle := Lean.mkConst entry.passes
@@ -1143,36 +1171,46 @@ private def checkGapBody (entry : ChainEntry) (g : AllowedGap) (statement : Name
         let runTy := mkAppN (Lean.mkConst ``TheoremChainContracts.CheckerRun) #[backend, bundle, route, profile]
         withLocalDeclD `run runTy fun run => do
           let args := #[bundle, route, profile, run]
-          withDefault <| isDefEq (mkAppN (Lean.mkConst statement) args) (mkAppN (Lean.mkConst g.contract) args)
+          withDefault <| isDefEq (mkAppN (Lean.mkConst statement) args) (mkAppN (Lean.mkConst contract) args)
     catch _ => pure false
   unless pinned do
-    return .error s!"{entry.spine}: widened gap {g.issue}: {statement} at {keyName entry.key} is not its pinned contract"
+    return .error s!"{entry.spine}: widened {what}: {statement} at {keyName entry.key} is not its pinned contract"
   return .ok ()
 
-/-- Every continuation link is a catalog premise with its catalog proposition, or an allowed gap
-of the key's backend at its endpoints whose statement, at the chain's bundle and route, is its
-pinned contract; every allowed gap of the key's backend appears exactly once. -/
+/-- Every continuation link is typed by the key's backend's artifacts (`NativePoint`). A premise
+link names a unique catalog premise that the catalog applies on the key's backend
+(`premiseAppliesOn`), on the premise-link allow-list at exactly its backend and endpoints, whose
+statement, at the chain's bundle and route, is its pinned contract. A gap link is an allowed gap
+of the key's backend at its endpoints whose statement is its pinned contract; every allowed gap of
+the key's backend appears exactly once. -/
 private def checkGaps (inputs : Inputs) (entry : ChainEntry) : MetaM (Except String Unit) := do
-  let allowed := inputs.gaps.filter (·.backend == entry.key.backend)
+  let backend := entry.key.backend
+  let allowed := inputs.gaps.filter (·.backend == backend)
   for link in entry.continuation do
+    let ends := s!"{NativePoint.name link.source} -> {NativePoint.name link.target}"
     match link.link with
     | .premise id statement =>
-      let [p] := inputs.catalog.filter (·.id == id)
+      let [_] := inputs.catalog.filter (·.id == id)
         | return .error s!"{entry.spine}: {id} is not a unique catalog premise"
-      unless p.stageProposition == some statement do
-        return .error s!"{entry.spine}: premise link {id} is bound to {statement}, not its catalog proposition"
+      unless premiseAppliesOn id backend do
+        return .error s!"{entry.spine}: premise link {id}: the catalog does not apply it on {backendName backend}"
+      let some p := inputs.premiseLinks.find? fun p =>
+          p.backend == backend && p.id == id &&
+            p.source.name == link.source.name && p.target.name == link.target.name
+        | return .error s!"{entry.spine}: premise link {id} at {backendName backend} {ends} is no allowed native premise link"
+      if let .error e ← checkLinkBody entry s!"premise link {id}" p.contract statement then return .error e
     | .gap issue statement =>
       unless allowed.any (·.issue == issue) do
         return .error s!"{entry.spine}: unregistered gap {issue}"
       let some g := allowed.find? fun g =>
-          g.issue == issue && g.source == link.source && g.target == link.target
-        | return .error s!"{entry.spine}: gap {issue} at other endpoints ({pointName link.source} -> {pointName link.target})"
-      if let .error e ← checkGapBody entry g statement then return .error e
+          g.issue == issue && g.source.name == link.source.name && g.target.name == link.target.name
+        | return .error s!"{entry.spine}: gap {issue} at other endpoints ({ends})"
+      if let .error e ← checkLinkBody entry s!"gap {issue}" g.contract statement then return .error e
   for g in allowed do
     let present := entry.continuation.filter fun l =>
-      (l.gap?.map (·.1)) == some g.issue && l.source == g.source && l.target == g.target
+      (l.gap?.map (·.1)) == some g.issue && l.source.name == g.source.name && l.target.name == g.target.name
     unless present.length == 1 do
-      return .error s!"{entry.spine}: missing gap {g.issue} ({pointName g.source} -> {pointName g.target})"
+      return .error s!"{entry.spine}: missing gap {g.issue} ({g.source.name} -> {g.target.name})"
   return .ok ()
 
 private def checkAxioms (names : List Name) : MetaM (Except String Unit) := do
@@ -1203,7 +1241,8 @@ def trustedDeclarations (inputs : Inputs) : MetaM (List Name) := do
         | .premise _ statement => statement
         | .gap _ statement => statement
   return (inputs.chains.map (·.spine) ++ [inputs.selector, inputs.selection] ++ perChain ++
-    inputs.gaps.map (·.contract) ++ (← chainDeclarations)).eraseDups
+    inputs.gaps.map (·.contract) ++ inputs.premiseLinks.map (·.contract) ++
+    (← chainDeclarations)).eraseDups
 
 /-- The registered executable bundles: each chain's bundle and the executable bundle it
 unfolds to (`fun profile => bundle profile`). -/
@@ -1757,25 +1796,25 @@ open TheoremChain in
       { base with chains := editChain lcbChecked fun e =>
           { e with continuation := e.continuation.map fun l =>
             if l.gap? == some ("ISS-0159", ``Concrete.Premises.LCBImageBridge) then
-              ⟨.source, .image, .gap "ISS-0159" ``Concrete.Premises.Slice0LCBImageGap⟩ else l } },
+              l.restate ``Concrete.Premises.Slice0LCBImageGap else l } },
       "Concrete.Slice0EndToEnd.checkedLCBSpine: gap ISS-0159: Concrete.Premises.Slice0LCBImageGap is not a proposition about a run of a bundle"),
     ("a gap statement replaced by True",
       { base with chains := editChain lcbChecked fun e =>
           { e with continuation := e.continuation.map fun l =>
             if l.gap? == some ("ISS-0159", ``Concrete.Premises.LCBImageGap) then
-              ⟨.output, .image, .gap "ISS-0159" ``TheoremChainControls.trueLCBImageGap⟩ else l } },
+              l.restate ``TheoremChainControls.trueLCBImageGap else l } },
       "Concrete.Slice0EndToEnd.checkedLCBSpine: widened gap ISS-0159: TheoremChainControls.trueLCBImageGap at slice 0 lcb checked is not its pinned contract"),
     ("a widened gap body (the tool handoff without maximal refinement)",
       { base with chains := editChain llvmChecked fun e =>
           { e with continuation := e.continuation.map fun l =>
             if l.gap?.map (·.1) == some "ISS-0157" then
-              ⟨.modules, .image, .gap "ISS-0157" ``TheoremChainControls.widenedHandoffGap⟩ else l } },
+              l.restate ``TheoremChainControls.widenedHandoffGap else l } },
       "Concrete.Slice0EndToEnd.checkedLLVMSpine: widened gap ISS-0157: TheoremChainControls.widenedHandoffGap at slice 0 llvm checked is not its pinned contract"),
     ("a gap whose handoff consumes another output than the run's",
       { base with chains := editChain lcbChecked fun e =>
           { e with continuation := e.continuation.map fun l =>
             if l.gap? == some ("ISS-0159", ``Concrete.Premises.LCBImageGap) then
-              ⟨.output, .image, .gap "ISS-0159" ``TheoremChainControls.foreignHandoffGap⟩ else l } },
+              l.restate ``TheoremChainControls.foreignHandoffGap else l } },
       "Concrete.Slice0EndToEnd.checkedLCBSpine: widened gap ISS-0159: TheoremChainControls.foreignHandoffGap at slice 0 lcb checked is not its pinned contract"),
     ("a gap at other endpoints",
       { base with chains := editChain llvmChecked fun e =>
@@ -1790,8 +1829,18 @@ open TheoremChain in
     ("another backend's gap",
       { base with chains := editChain lcbChecked fun e =>
           { e with continuation := e.continuation ++
-            [⟨.source, .modules, .gap "ISS-0156" ``Concrete.Premises.LLVMSourceToModules⟩] } },
-      "Concrete.Slice0EndToEnd.checkedLCBSpine: unregistered gap ISS-0156")]
+            [⟨.source, .image, .gap "ISS-0156" ``Concrete.Premises.LLVMSourceToModules⟩] } },
+      "Concrete.Slice0EndToEnd.checkedLCBSpine: unregistered gap ISS-0156"),
+    ("P_print as an image-to-source premise link on an LCB chain (Codex's probe)",
+      { base with chains := editChain lcbChecked fun e =>
+          { e with continuation := e.continuation ++
+            [⟨.image, .source, .premise "P_print" ``Concrete.Premises.P_registered_print⟩] } },
+      "Concrete.Slice0EndToEnd.checkedLCBSpine: premise link P_print: the catalog does not apply it on lcb"),
+    ("P_print as an image-to-source premise link on an LLVM chain, where the catalog applies it",
+      { base with chains := editChain llvmChecked fun e =>
+          { e with continuation := e.continuation ++
+            [⟨.image, .source, .premise "P_print" ``Concrete.Premises.P_registered_print⟩] } },
+      "Concrete.Slice0EndToEnd.checkedLLVMSpine: premise link P_print at llvm image -> source is no allowed native premise link")]
   for (what, inputs, diagnostic) in controls do
     let .error message ← check inputs
       | throwError "theorem chain accepted {what}"
@@ -1866,7 +1915,7 @@ open TheoremChain in
   let reused := second.chains.map fun e => if e.key != decliningKey then e else
     { e with continuation := e.continuation.map fun l =>
         if l.gap? == some ("ISS-0159", ``Concrete.Premises.LCBImageGap) then
-          ⟨.output, .image, .gap "ISS-0159" ``TheoremChainControls.productionBoundGap⟩ else l }
+          l.restate ``TheoremChainControls.productionBoundGap else l }
   let expectedReuse := s!"{``ConcreteChecks.StageInterfaces.SecondInstanceControl.decliningSpine}: widened gap ISS-0159: TheoremChainControls.productionBoundGap at slice 0 lcb checked is not its pinned contract"
   match ← check { second with chains := reused } with
   | .ok () => throwError "control: the theorem chain accepted a second registration's gap bound to the production bundle"
@@ -1942,3 +1991,18 @@ private def elabWitness (stx : TermElabM Syntax) : TermElabM (Option String) := 
     unless ["RegistrySlot.Contract", "RegistrySlot.buildSSA"].all fun d => (message.splitOn d).length > 1 do
       throwError "theorem chain control a weakened contract: expected the buildSSA contract mismatch, got {message}"
   IO.println "ok   control: the theorem chain rejects a weakened contract at the buildSSA contract"
+  -- Continuation endpoints are typed by the backend's artifacts: the module pair is an LLVM
+  -- endpoint, so an LCB link cannot name it.
+  let llvmLink ← elabWitness `(term|
+    (⟨.source, .modules, .gap "ISS-0156" ``Concrete.Premises.LLVMSourceToModules⟩ :
+      Concrete.Driver.AnyLink .llvm))
+  if let some message := llvmLink then
+    throwError "theorem chain baseline: an LLVM link to the module pair does not elaborate: {message}"
+  match ← elabWitness `(term|
+      (⟨.source, .modules, .gap "ISS-0156" ``Concrete.Premises.LLVMSourceToModules⟩ :
+        Concrete.Driver.AnyLink .lcb)) with
+  | none => throwError "theorem chain accepted an LCB link to the module pair"
+  | some message =>
+    unless (message.splitOn "NativePoint.modules").length > 1 do
+      throwError "theorem chain control an LCB link to the module pair: got {message}"
+  IO.println "ok   control: an LCB continuation link cannot name the LLVM module pair"

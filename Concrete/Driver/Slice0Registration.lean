@@ -67,35 +67,71 @@ structure PremiseBinding where
   proposition : Lean.Name
   deriving Repr, BEq
 
-/-- The artifact endpoints of the native continuation of one registered run
+/-- The artifact endpoints of the native continuation of one registered run on `backend`
 (`Concrete.Premises.NativeRun`): the input the run reads, its registered output, the exact module
-pair `concrete build` writes for an LLVM output, and the image a pinned build of those bytes
-links. -/
-inductive NativePoint where
-  | source | output | modules | image
-  deriving DecidableEq, Repr
+pair `concrete build` writes for an LLVM output (a point only the LLVM backend has), and the image
+a pinned build of those bytes links. -/
+inductive NativePoint : BackendKind → Type where
+  | source {backend : BackendKind} : NativePoint backend
+  | output {backend : BackendKind} : NativePoint backend
+  | modules : NativePoint .llvm
+  | image {backend : BackendKind} : NativePoint backend
 
-/-- A link of the native continuation, indexed by the artifacts it connects. Its statement is a
-proposition about one run of the chain's bundle at the chain's route
-(`Concrete.Premises.NativeLinkStatement`), so the artifacts and bytes at its endpoints are that
-run's, and adjacent links share them. A premise link applies a catalog premise's proposition; a
-gap link names its issue and its fixed statement and blocks composition at that link until a
-later step discharges it. -/
-inductive NativeLink : NativePoint → NativePoint → Type where
-  | premise {a b : NativePoint} (id : String) (statement : Lean.Name) : NativeLink a b
-  | gap {a b : NativePoint} (issue : String) (statement : Lean.Name) : NativeLink a b
+/-- The type of the artifact a point denotes for a run at a native profile. -/
+abbrev NativePoint.Artifact {backend : BackendKind} (profile : Concrete.ImageTheorem.Profile) :
+    NativePoint backend → Type
+  | .source => Source
+  | .output => BackendOutput (Concrete.Premises.nativeProfile backend profile)
+  | .modules => ByteArray × ByteArray
+  | .image => ByteArray
 
-/-- A link with its endpoints, for inventories. -/
-structure AnyLink where
-  source : NativePoint
-  target : NativePoint
-  link : NativeLink source target
+/-- The artifact a point denotes for one run: its input, its registered output, the two module
+byte arrays of its LLVM output (`LLVMInput.bytesAt`); the image is a build's, which a link's
+statement binds through its pinned handoff of exactly those bytes, so the run alone does not
+determine it. -/
+def NativePoint.ofRun {backend : BackendKind} {passes : Concrete.Premises.Bundle} {route : Route}
+    {profile : Concrete.ImageTheorem.Profile} (run : Concrete.Premises.NativeRun backend passes route profile) :
+    (p : NativePoint backend) → Option (p.Artifact profile)
+  | .source => some run.input
+  | .output => some run.output
+  | .modules => some (run.llvm.bytesAt .component, run.llvm.bytesAt .launcher)
+  | .image => none
+
+/-- The name of a point, for reports. -/
+def NativePoint.name {backend : BackendKind} : NativePoint backend → String
+  | .source => "source"
+  | .output => "output"
+  | .modules => "modules"
+  | .image => "image"
+
+/-- A link of the native continuation on `backend`, indexed by the artifacts it connects. Its
+statement is a proposition about one run of the chain's bundle at the chain's route
+(`Concrete.Premises.NativeLinkStatement backend`), so the artifacts and bytes at its endpoints are
+that run's (`NativePoint.ofRun`), and adjacent links share them. A premise link names a catalog
+premise and its statement; a gap link names its issue and its fixed statement and blocks
+composition at that link until a later step discharges it. -/
+inductive NativeLink (backend : BackendKind) : NativePoint backend → NativePoint backend → Type where
+  | premise {a b : NativePoint backend} (id : String) (statement : Lean.Name) : NativeLink backend a b
+  | gap {a b : NativePoint backend} (issue : String) (statement : Lean.Name) : NativeLink backend a b
+
+/-- A link on `backend` with its endpoints, for inventories. -/
+structure AnyLink (backend : BackendKind) where
+  source : NativePoint backend
+  target : NativePoint backend
+  link : NativeLink backend source target
 
 /-- The issue and statement of a gap link. -/
-def AnyLink.gap? (l : AnyLink) : Option (String × Lean.Name) :=
+def AnyLink.gap? {backend : BackendKind} (l : AnyLink backend) : Option (String × Lean.Name) :=
   match l.link with
   | .gap issue statement => some (issue, statement)
   | .premise _ _ => none
+
+/-- The link with its statement replaced, at the same endpoints and of the same kind. -/
+def AnyLink.restate {backend : BackendKind} (l : AnyLink backend) (statement : Lean.Name) :
+    AnyLink backend :=
+  ⟨l.source, l.target, match l.link with
+    | .gap issue _ => .gap issue statement
+    | .premise id _ => .premise id statement⟩
 
 /-- One registered chain. -/
 structure ChainEntry where
@@ -121,8 +157,8 @@ structure ChainEntry where
   /-- The driver theorem transferring the root to the typed run of the key's selected instance
   (the run `concrete build` executes), and its statement. Every chain has one. -/
   driver : Lean.Name × Lean.Name
-  /-- The continuation after the registered output. -/
-  continuation : List AnyLink
+  /-- The continuation after the registered output, over the key's backend's artifacts. -/
+  continuation : List (AnyLink key.backend)
 
 /-- The binding of each slot of the Slice 0 chains. The emitter's depends on the backend; every
 pass block is certified by the production bundle's empty pass lists. -/
@@ -152,17 +188,22 @@ def printPremise : PremiseBinding := ⟨"P_print", ``Concrete.Premises.P_registe
 /-- The LCB continuation of a run: ISS-0159's image obligation from the output to the image, and,
 as a separate link from the source to the image, the bridge composing `registered_refines` with
 it. Each statement is stated over the chain's own run, at any registered bundle. -/
-def lcbContinuation : List AnyLink :=
+def lcbContinuation : List (AnyLink .lcb) :=
   [⟨.output, .image, .gap "ISS-0159" ``Concrete.Premises.LCBImageGap⟩,
    ⟨.source, .image, .gap "ISS-0159" ``Concrete.Premises.LCBImageBridge⟩]
 
 /-- The LLVM continuation of a run: ISS-0156's source composition to the exact module pair,
 ISS-0157's module-to-image tool handoff, and ISS-0159's image obligation from the source to the
 image. -/
-def llvmContinuation : List AnyLink :=
+def llvmContinuation : List (AnyLink .llvm) :=
   [⟨.source, .modules, .gap "ISS-0156" ``Concrete.Premises.LLVMSourceToModules⟩,
    ⟨.modules, .image, .gap "ISS-0157" ``Concrete.Premises.LLVMImageHandoffGap⟩,
    ⟨.source, .image, .gap "ISS-0159" ``Concrete.Premises.LLVMImageGap⟩]
+
+/-- The continuation of each backend. -/
+def slice0Continuation : (backend : BackendKind) → List (AnyLink backend)
+  | .lcb => lcbContinuation
+  | .llvm => llvmContinuation
 
 private def slice0Adapters : List Lean.Name :=
   [``Concrete.Slice0EndToEnd.checkedSpine, ``Concrete.Slice0EndToEnd.uncheckedSpine,
@@ -184,7 +225,7 @@ def slice0Chain (key : InstanceKey) : ChainEntry :=
       root := ``Concrete.Slice0EndToEnd.registered_refines
       rootStatement := ``Concrete.Premises.Slice0SourceToLCB
       driver := (``Concrete.Driver.run_refines, ``Concrete.Premises.Slice0DriverRefines)
-      continuation := lcbContinuation }
+      continuation := slice0Continuation key.backend }
   | .llvm, route =>
     { key, passes := ``Concrete.Slice0EndToEnd.passes, binding := slice0Binding .llvm
       spine := match route with
@@ -195,7 +236,7 @@ def slice0Chain (key : InstanceKey) : ChainEntry :=
       root := ``Concrete.Slice0EndToEnd.registered_realizes_llvm
       rootStatement := ``Concrete.Premises.RegistryLLVMRealizes
       driver := (``Concrete.Driver.run_realizes_llvm, ``Concrete.Premises.Slice0DriverLLVMRealizes)
-      continuation := llvmContinuation }
+      continuation := slice0Continuation key.backend }
 
 /-- The registered chain of every registered key. -/
 def chains : List ChainEntry := registeredKeys.map slice0Chain
@@ -242,13 +283,7 @@ def ChainEntry.theorems (entry : ChainEntry) : List Lean.Name :=
     (routeSlots entry.key.route).slots.flatMap fun s =>
       [(entry.binding s).witness, (entry.binding s).coverage]
 
-private def NativePoint.name : NativePoint → String
-  | .source => "source"
-  | .output => "output"
-  | .modules => "modules"
-  | .image => "image"
-
-private def AnyLink.render (l : AnyLink) : String :=
+private def AnyLink.render {backend : BackendKind} (l : AnyLink backend) : String :=
   let ends := s!"{l.source.name} -> {l.target.name}"
   match l.link with
   | .premise id statement => s!"premise {id} {statement} ({ends})"
