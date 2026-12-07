@@ -71,7 +71,8 @@ else
   no "cannot enumerate the test inventory"
 fi
 
-if out=$(nix develop "$ROOT_DIR" --command lake -d "$ROOT_DIR" lean "$ROOT_DIR/scripts/checks/lib/Slice0ReviewInventory.lean" -- -M 16000 --run "$ROOT_DIR/scripts/checks/lib/Slice0ReviewInventory.lean" "$TEST_PARENT/tests/slice0" "$REVIEW_INVENTORY" "$TMP/rows" "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" 2>&1); then
+# Root CI builds ConcreteSpec.Spec.Rules once after verifying Lake sources.
+if out=$(LEAN_PATH="$ROOT_DIR/.lake/build/lib/lean" lean -M 16000 --run "$ROOT_DIR/scripts/checks/lib/Slice0ReviewInventory.lean" "$TEST_PARENT/tests/slice0" "$REVIEW_INVENTORY" "$TMP/rows" "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" 2>&1); then
   ok "$out"
 else
   no "$out"
