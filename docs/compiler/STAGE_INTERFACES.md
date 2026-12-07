@@ -866,7 +866,7 @@ repository root, and line numbers are at the branch tip.
 | `PreservesOwnerMutability` | mutability follows the Core binders that each MIR root retains at its binding sites | none; the statement changes its numbering, not its strength | (b) |
 | `Memory.VirtualRootsCopy` | read through `classAt` and `rootType` | `virtualRootsCopy_iff_mem` (`Concrete/Memory.lean:334`) | (b) |
 
-#### 1. `LowersMemory` (`Contracts.lean:2855`)
+#### 1. `LowersMemory` (`Contracts.lean:2917`)
 
 Old:
 
@@ -928,7 +928,7 @@ Controls:
   division-by-zero mutant in `Traps.lean`, the wrong return in `AddressRefinement.lean`, and
   the invalid terminator in `Core/Lowering.lean` (through `TablesWF`).
 
-#### 2. `ResidualAddsMatch` (`Contracts.lean:4969`)
+#### 2. `ResidualAddsMatch` (`Contracts.lean:5031`)
 
 The body of `ResidualAddsMatch` is unchanged. Its pair predicate `CheckedAddPair` changes.
 
@@ -950,7 +950,7 @@ the last instruction of its block, its result and flag registers are distinct, t
 branches on the flag to an empty, parameterless `.trap .overflow origin` block, and the result
 is passed to the continuation as a block parameter.
 
-New (`Contracts.lean:4949`):
+New (`Contracts.lean:5011`):
 
 ```lean
 def CheckedAddPair (memory) (ssa) (source target : Occurrence) : Prop :=
@@ -991,7 +991,7 @@ Controls (`ConcreteChecks/StageInterfaces/CheckedAddControls.lean`):
   `BuildsBIR` through `TrapsMatch`. The `SSARenaming/Fixtures.lean` wrong-guard fixture states
   `GuardedAddPair`.
 
-#### 3. `BIR.EntryMatches` (`Contracts.lean:5006`)
+#### 3. `BIR.EntryMatches` (`Contracts.lean:5068`)
 
 Old:
 
@@ -1009,7 +1009,7 @@ def BIR.EntryMatches (ssa) (bir) : Prop :=
   bir.entry = ssa.entry ∧ bir.declarations = ssa.declarations
 ```
 
-`BuildsBIR` (`Contracts.lean:5020`) is unchanged in form:
+`BuildsBIR` (`Contracts.lean:5082`) is unchanged in form:
 
 ```lean
 bir.project = ssa.project ∧ bir.TrapSlotsWF ∧ bir.TrapsMatch ssa ∧ PreservesOrigins ssa.origins bir.origins ∧
@@ -1052,7 +1052,7 @@ Controls:
   `ConcreteChecks/StageInterfaces/TrapsMatch.lean`). The substituted origin in
   `CheckedAddControls` (2f) and the abort kind in `Traps.lean` are refused through `TrapsMatch`.
 
-#### 4. `PreservesOwnerMutability` (`Contracts.lean:2770–2837`)
+#### 4. `PreservesOwnerMutability` (`Contracts.lean:2828–2899`)
 
 Old:
 
@@ -1158,8 +1158,8 @@ roots instructions bind, which contain every root that retains a binder
 `preservesOwnerMutability_of_immutable` (`:295`, `:306`) prove the contract when no Core binder
 is mutable, no MIR root is marked mutable and the occurrences are exact. The slice 0/1 lowering
 proves the contract through `lowerWith_preservesOwnerMutability`
-(`Concrete/Core/LowerMIR.lean:2231`). Its one root per site comes from `rootsAtSite_unique`
-(`:2196`), which combines distinct instruction sites with at most one bound root per lowered
+(`Concrete/Core/LowerMIR.lean:2234`). Its one root per site comes from `rootsAtSite_unique`
+(`:2199`), which combines distinct instruction sites with at most one bound root per lowered
 binding (`lowerBindings_boundRoots`, `:2097`). Its one binder per root comes from the
 producer's naming: every root a lowered row binds is named after the Core binder that row
 targets (`lowerBinding_rootTarget`, `lowerBindings_rootTarget`, `:2125`, `:2140`), and the Core
@@ -1245,12 +1245,74 @@ refuse it (`shadowed_lookup_refuses`, `:50`). The table is outside `TablesWF`
 (`shadowed_not_tablesWF`, `:67`). This change drops no shape clause, so it needs no positive
 control: every `TablesWF` carrier keeps its verdict.
 
+#### 6. The shared source semantic interface (`ConcreteSpec/Spec/Transition.lean`)
+
+Old: the observation and diagnostic vocabulary, process events, `Steps`, `Semantics` and trace
+prefixes were defined in `Concrete/Contracts.lean` (`Concrete.Contracts`), and `renderTrapLine` in
+`Carriers.lean`. The specification could not use them, so the Slice 0 source semantics kept its
+own `Path` and rebuilt the trap site after the run by replaying the slot-reporting evaluator
+(`sourceResult`).
+
+New: `ConcreteSpec/Spec/Transition.lean` (`ConcreteSpec.Transition`), a specification leaf that
+imports only identifiers and trap kinds, defines them once, adds `Steps.trans`, and adds the
+source terminal and its observation:
+
+```lean
+inductive SourceOutcome (Site : Type) where
+  | returned : Fin 256 → SourceOutcome Site
+  | trapped : TrapKind → Site → SourceOutcome Site
+
+def projectObservation {Site : Type} (resolve : Site → Option DiagnosticSite) :
+    SourceOutcome Site → Option Observation
+  | .returned code => some (.returned (UInt8.ofNat code.val) ByteArray.empty)
+  | .trapped kind site => (resolve site).map fun resolved =>
+      .trapped trapStatus kind resolved (renderTrapLine kind resolved).toUTF8
+```
+
+`projectObservation_returned_ne_trapped` proves that an ordinary return, 134 included, never
+observes as a trap; the module's examples check ordinary 134 with empty stderr against an
+overflow and an abort. The definitions keep their meaning; only their namespace changes, and
+every reference is renamed. `Concrete/Contracts.lean` keeps the refinement notions
+(`PrefixSafety`, `MaximalRefinement`, `Refines`, edge contracts, simulations).
+
+Core observation is the same projection: `CoreInput.observeHosted_eq_project` proves
+`observeHosted core h = projectObservation (CoreInput.siteResolver core) (HostedResult.outcome h)`
+for every `h` the hosted entry produces, using `CoreLanguage.hostedResult_trapped_status`
+(`StageInterface.lean`: every hosted trap has status 134). `CoreInput.observeHosted_trapped`
+states a hosted trap through the resolver.
+
+Slice 0 (`Spec/Slice0SmallStep.lean`, `Spec/Slice0Observation.lean`): the small-step states carry
+the structural slot of the written syntax (`operandSlots`, `leftSlots`, `bindingSlots`), and an
+addition carries its slot through its continuation. `eval_adequate` relates
+`Steps Step (start p) (.done r)` to `eval p = r` (the slot-reporting evaluator);
+`step_deterministic` and `done_unique` make the terminal unique; `eval_erases` recovers `run`.
+`terminal` maps a terminal to `SourceOutcome Site` (slot and operator span), guarded to exit codes
+`0..255`; stuck terminals have none. `observe` is `projectObservation` of it, so no observation
+replays the program. `Concrete/SourceCoreRefinement.lean` proves exact terminal agreement before
+projection (`prepareSurface0_terminal_agrees`: the source terminal, read with Core sites, is the
+Core observation through Core's resolver, and each source site resolves as its Core site,
+`resolver_agrees`) and the refinement through it. `Agreement.Observable`'s exit case now carries
+the bound `n < 256` that `located_agreement` already establishes; the source guard needs it
+together with `eval_nonneg`.
+
+Dependents: every module that named a moved declaration (renamed), the audit's three `Semantics`
+matches (`stage_end_to_end_audit.lean:826`, `:984`, `:1724`), `SourceExecution`,
+`SourceCoreRefinement`, `LowerMIR` (`hobsEq`), `D5Core`, `IntegratedCore/Controls`,
+`Slice0EndToEnd` and `Frontend/SourceCore`. Controls (`Spec/Slice0Observation.lean`): raw `-1`
+and `256` have no observation, `0` and `255` do; `(200 + 100) + 1` traps at slot 0,
+`1 + (200 + 100)` at slot 1 (the atomic left operand reserves slot 0), `(1 + 2) + (200 + 55)` at
+the outer slot 2, and a preceding binding shifts `255 + 1` to slot 1. The registered controls
+`swappedOperandsRejected` and `droppedOverflowCheckRejected` (`Frontend/SourceCore.lean`) now
+observe the stamped site directly. `Transition.lean` joins the sealed inventory (22 to 23) with
+the final re-pin.
+
 #### Equation ownership and manifest
 
 The equation-owner lines of the Contracts and Pipeline definitions move back into their
 definers. `Concrete.SealedEquations.Interfaces.{Contracts,Pipeline}` are deleted, and their
 five importers drop the import. `import_fidelity_reseal.tsv` stays empty. The Formation and
-Carriers owner modules stay, because those definers are not resealed.
+Carriers owner modules stay. `ConcreteSpec/Spec/Transition.lean` owns the equations of its
+definitions.
 `scripts/checks/lib/stage_interfaces.sha256` is re-pinned once, in the last commit, after the
 dependent checks pass.
 
