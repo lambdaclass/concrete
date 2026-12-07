@@ -32,6 +32,7 @@ lake-manifest.json
 lakefile.toml
 lean-toolchain
 legacy
+nix
 required-checks.txt
 scripts
 tests
