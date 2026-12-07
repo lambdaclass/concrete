@@ -484,7 +484,7 @@ arithmetic evidence premise, which the runtime policy grants. So they agree on e
 before the first addition the static policy cannot discharge: a non-arithmetic refusal is the same
 refusal under both policies, static success implies runtime success with no discharges, and after
 a static evidence refusal at position `k` the runtime policy either admits or refuses at a position
-`≥ k`. Conversely, a runtime refusal is the static refusal, or comes no earlier than a static
+`> k`. Conversely, a runtime refusal is the static refusal, or comes strictly after a static
 evidence refusal. -/
 
 private theorem checkStmtExprWith_runtime_ok {ev : Ctx → Expr → Bool} {Δ : Decls} {Γ : Ctx}
@@ -578,6 +578,241 @@ private theorem checkStmtWith_runtime_error {ev : Ctx → Expr → Bool} {Δ : D
       simp only [checkStmtExprWith_runtime_error he hr]
     | ok n => simp only [he] at h; simp only [checkStmtExprWith_runtime_ok he]; exact h
 
+/-! ### An addition without evidence passes every later check in its own statement
+
+The evidence test is the only source of `additionOverflowUnproven`: no typing, read or pattern check
+produces it. So a statement the static policy refuses for missing evidence is an addition whose
+typing and reads succeeded, and the runtime policy, which has no evidence test, admits it. -/
+
+private abbrev NotEvidence (r : Admission.Reason) : Prop := r ≠ .additionOverflowUnproven
+
+private theorem bind_error {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {e : ε}
+    (h : (x >>= f) = .error e) : x = .error e ∨ ∃ a, x = .ok a ∧ f a = .error e := by
+  cases x with
+  | error a => exact .inl (by simpa [bind, Except.bind] using h)
+  | ok a => exact .inr ⟨a, rfl, h⟩
+
+private theorem mapError_error {ε ε' α : Type} {g : ε → ε'} {x : Except ε α} {e : ε'}
+    (h : x.mapError g = .error e) : ∃ e₀, x = .error e₀ ∧ e = g e₀ := by
+  cases x with
+  | error e₀ => cases h; exact ⟨e₀, rfl, rfl⟩
+  | ok => cases h
+
+private theorem rejectFound_not_evidence {α : Type} {found : Option α}
+    {reason : α → Admission.Reason} {r : Admission.Reason}
+    (h : rejectFound found reason = .error r) (hr : ∀ a, NotEvidence (reason a)) :
+    NotEvidence r := by
+  cases found with
+  | none => cases h
+  | some a => cases h; exact hr a
+
+private theorem inferAddOperand_not_evidence {Γ : TyCtx} {a : Atom} {r : Admission.Reason}
+    (h : inferAddOperand Γ a = .error r) : NotEvidence r := by
+  unfold inferAddOperand at h
+  split at h <;> cases h <;> nofun
+
+private theorem checkFieldTypes_not_evidence {Γ : TyCtx} {d : StructDecl} :
+    ∀ {fs : List (Name × Atom)} {r : Admission.Reason},
+      checkFieldTypes Γ d fs = .error r → NotEvidence r
+  | [], _, h => by cases h
+  | (field, atom) :: rest, r, h => by
+    simp only [checkFieldTypes] at h
+    split at h
+    · rcases bind_error h with h | ⟨actual, _, h⟩
+      · obtain ⟨_, _, rfl⟩ := mapError_error h; nofun
+      · split at h
+        · exact checkFieldTypes_not_evidence h
+        · cases h; nofun
+    · cases h; nofun
+
+private theorem checkFields_not_evidence {Γ : TyCtx} {d : StructDecl} {fs : List (Name × Atom)}
+    {r : Admission.Reason} (h : checkFields Γ d fs = .error r) : NotEvidence r := by
+  simp only [checkFields] at h
+  rcases bind_error h with h | ⟨_, _, h⟩
+  · exact rejectFound_not_evidence h (fun _ => nofun)
+  rcases bind_error h with h | ⟨_, _, h⟩
+  · exact checkFieldTypes_not_evidence h
+  · exact rejectFound_not_evidence h (fun _ => nofun)
+
+private theorem inferExprType_not_evidence {Δ : Decls} {Γ : TyCtx} {e : Expr}
+    {r : Admission.Reason} (h : inferExprType Δ Γ e = .error r) : NotEvidence r := by
+  cases e with
+  | atom a =>
+    obtain ⟨cause, _, rfl⟩ := mapError_error h
+    cases cause <;> simp [NotEvidence]
+  | add l r =>
+    simp only [inferExprType] at h
+    rcases bind_error h with h | ⟨_, _, h⟩
+    · exact inferAddOperand_not_evidence h
+    rcases bind_error h with h | ⟨_, _, h⟩
+    · exact inferAddOperand_not_evidence h
+    · split at h
+      · cases h
+      · cases h; nofun
+  | mk s fs =>
+    simp only [inferExprType] at h
+    split at h
+    · rcases bind_error h with h | ⟨_, _, h⟩
+      · exact checkFields_not_evidence h
+      · cases h
+    · cases h; nofun
+
+private theorem requireExprType_not_evidence {Δ : Decls} {Γ : TyCtx} {t : Ty} {e : Expr}
+    {r : Admission.Reason} (h : requireExprType Δ Γ t e = .error r) : NotEvidence r := by
+  simp only [requireExprType] at h
+  rcases bind_error h with h | ⟨_, _, h⟩
+  · exact inferExprType_not_evidence h
+  · split at h
+    · cases h
+    · cases h; nofun
+
+private theorem useAtom_not_evidence {Δ : Decls} {Γ : Ctx} {a : Atom} {r : Admission.Reason}
+    (h : useAtom Δ Γ a = .error r) : NotEvidence r := by
+  cases a <;> simp only [useAtom] at h <;> (repeat' split at h) <;> cases h <;> simp [NotEvidence]
+
+private theorem readAtoms_not_evidence {Δ : Decls} :
+    ∀ {Γ : Ctx} {as : List Atom} {r : Admission.Reason},
+      readAtoms Δ Γ as = .error r → NotEvidence r
+  | _, [], _, h => by cases h
+  | Γ, a :: as, r, h => by
+    simp only [readAtoms] at h
+    split at h
+    · exact readAtoms_not_evidence h
+    · rename_i hu; cases h; exact useAtom_not_evidence hu
+
+private theorem checkPattern_not_evidence {d : StructDecl} {pat : List (Name × Binder)}
+    {r : Admission.Reason} (h : checkPattern d pat = .error r) : NotEvidence r := by
+  simp only [checkPattern] at h
+  rcases bind_error h with h | ⟨_, _, h⟩
+  · exact rejectFound_not_evidence h (fun _ => nofun)
+  rcases bind_error h with h | ⟨_, _, h⟩
+  · exact rejectFound_not_evidence h (fun _ => nofun)
+  · exact rejectFound_not_evidence h (fun _ => nofun)
+
+private theorem checkPatternBinders_not_evidence {Γ : Ctx} {pat : List (Name × Binder)}
+    {r : Admission.Reason} (h : checkPatternBinders Γ pat = .error r) : NotEvidence r := by
+  simp only [checkPatternBinders] at h
+  rcases bind_error h with h | ⟨_, _, h⟩
+  · exact rejectFound_not_evidence h (fun _ => nofun)
+  · exact rejectFound_not_evidence h (fun _ => nofun)
+
+private theorem finishChecks_not_evidence {Δ : Decls} {atReturn : Bool} :
+    ∀ {Γ : Ctx} {r : Admission.Reason}, finishChecks Δ atReturn Γ = .error r → NotEvidence r
+  | [], _, h => by cases h
+  | (x, entry) :: rest, r, h => by
+    simp only [finishChecks] at h
+    split at h
+    · cases h; nofun
+    · split at h
+      · exact finishChecks_not_evidence h
+      · cases h; nofun
+
+/-- The terminator's checks never refuse for missing arithmetic evidence. -/
+private theorem checkEnd_not_evidence {Δ : Decls} {Γ : Ctx} {ending : Terminator}
+    {r : Admission.Reason} (h : checkEnd Δ Γ ending = .error r) : NotEvidence r := by
+  cases ending with
+  | abort => exact finishChecks_not_evidence h
+  | ret a =>
+    simp only [checkEnd] at h
+    rcases bind_error h with h | ⟨_, _, h⟩
+    · exact requireExprType_not_evidence h
+    rcases bind_error h with h | ⟨_, _, h⟩
+    · exact useAtom_not_evidence h
+    · exact finishChecks_not_evidence h
+
+/-- Declaration checks refuse at a declaration, never at a body position. -/
+private theorem checkDecls_not_atPosition (k : Nat) (reason : Admission.Reason) :
+    ∀ {seen : List Name} {index : Nat} {Δ : Decls},
+      checkDeclsFrom seen index Δ ≠ .error (.atPosition k reason)
+  | _, _, [], h => by cases h
+  | seen, index, d :: rest, h => by
+    simp only [checkDeclsFrom] at h
+    split at h
+    · cases h
+    · split at h
+      · cases h
+      · rcases bind_error h with h | ⟨_, _, h⟩
+        · cases hf : firstRepeated? (d.fields.map Prod.fst) <;> simp [hf, rejectFound] at h
+        · exact checkDecls_not_atPosition k reason h
+
+/-- **The missing lemma.** A statement the static policy refuses for missing arithmetic evidence
+passes every check the runtime policy makes in that statement. -/
+theorem checkStmtWith_evidence_refusal {Δ : Decls} {Γ : Ctx} {s : Stmt}
+    (h : checkStmtWith ArithmeticPolicy.static.permits Δ Γ s = .error .additionOverflowUnproven) :
+    ∃ Γ₁, checkStmtWith ArithmeticPolicy.runtime.permits Δ Γ s = .ok Γ₁ := by
+  -- The statement's expression check: typing and reads succeed, and only the evidence fails, so
+  -- the expression is an addition at an integer type.
+  have expr : ∀ {t e}, checkStmtExprWith admitted Δ Γ t e = .error .additionOverflowUnproven →
+      (∃ lt, t = .scalar (.int lt)) ∧
+        ∃ next, checkStmtExprWith (fun _ _ => true) Δ Γ t e = .ok next := by
+    intro t e he
+    unfold checkStmtExprWith at he ⊢
+    cases hreq : requireExprType Δ Γ.tys t e with
+    | error r' =>
+      simp only [hreq, bind, Except.bind, Except.error.injEq] at he
+      exact absurd he (requireExprType_not_evidence hreq)
+    | ok u =>
+      cases ha : readAtoms Δ Γ e.atoms with
+      | error r' =>
+        simp only [hreq, ha, bind, Except.bind, Except.error.injEq] at he
+        exact absurd he (readAtoms_not_evidence ha)
+      | ok n =>
+        simp only [hreq, ha, bind, Except.bind] at he
+        split at he
+        · cases he
+        · rename_i hev
+          refine ⟨?_, n, rfl⟩
+          cases e with
+          | add l r =>
+            obtain ⟨ty, hty, he⟩ := bind_ok_iff.mp hreq
+            have : ty = t := by split at he <;> first | exact (by assumption) | cases he
+            subst this
+            simp only [inferExprType] at hty
+            obtain ⟨lt, -, hty⟩ := bind_ok_iff.mp hty
+            obtain ⟨rt, -, hty⟩ := bind_ok_iff.mp hty
+            split at hty
+            · cases hty; exact ⟨lt, rfl⟩
+            · cases hty
+          | atom => simp [admitted] at hev
+          | mk => simp [admitted] at hev
+  cases s with
+  | let_ b t e =>
+    cases b with
+    | name x =>
+      simp only [checkStmtWith, bind, Except.bind] at h ⊢
+      by_cases hf : Fresh Γ x
+      · simp only [hf, ↓reduceIte] at h ⊢
+        split at h
+        · rename_i he
+          cases h
+          obtain ⟨_, next, hn⟩ := expr he
+          simp only [ArithmeticPolicy.permits, hn]
+          exact ⟨_, rfl⟩
+        · cases h
+      · simp [hf] at h
+    | wild =>
+      simp only [checkStmtWith, bind, Except.bind] at h ⊢
+      split at h
+      · rename_i he
+        cases h
+        obtain ⟨⟨lt, rfl⟩, next, hn⟩ := expr he
+        simp only [ArithmeticPolicy.permits, hn, Ty.isCopy, ↓reduceIte]
+        exact ⟨_, rfl⟩
+      · split at h <;> cases h
+  | letStruct name pat e =>
+    simp only [checkStmtWith, ArithmeticPolicy.permits] at h
+    rcases bind_error h with he | ⟨next, he, h⟩
+    · obtain ⟨⟨lt, hty⟩, _⟩ := expr he
+      cases hty
+    · exfalso
+      split at h
+      · rcases bind_error h with hp | ⟨_, _, h⟩
+        · exact checkPattern_not_evidence hp rfl
+        · rcases bind_error h with hb | ⟨_, _, h⟩
+          · exact checkPatternBinders_not_evidence hb rfl
+          · cases h
+      · cases h
+
 /-- Body refusals are located at or after the starting position. -/
 theorem checkCoreBodyWith_error_position {policy : ArithmeticPolicy} {Δ : Decls} {Γ : Ctx}
     {position : Nat} {ss : List Stmt} {ending : Terminator} {r : Admission.Refusal}
@@ -628,19 +863,19 @@ theorem checkCoreBodyWith_policy_split (Δ : Decls) (ss : List Stmt) (ending : T
       | .ok _ => checkCoreBodyWith .runtime Δ Γ position ss ending = .ok []
       | .error (.atPosition k .additionOverflowUnproven) =>
         ∀ r, checkCoreBodyWith .runtime Δ Γ position ss ending = .error r →
-          ∃ k' reason, r = .atPosition k' reason ∧ k ≤ k'
+          ∃ k' reason, r = .atPosition k' reason ∧ k < k'
       | .error r => checkCoreBodyWith .runtime Δ Γ position ss ending = .error r := by
   induction ss with
   | nil =>
     intro Γ position
     simp only [checkCoreBodyWith]
-    cases checkEnd Δ Γ ending with
+    cases hend : checkEnd Δ Γ ending with
     | ok => rfl
     | error reason =>
       simp only
       split
       · rename_i heq; cases heq
-      · rename_i heq; cases heq; intro r hr; cases hr; exact ⟨_, _, rfl, Nat.le_refl _⟩
+      · rename_i heq; cases heq; exact absurd rfl (checkEnd_not_evidence hend)
       · rename_i heq; exact heq
   | cons s ss ih =>
     intro Γ position
@@ -653,7 +888,14 @@ theorem checkCoreBodyWith_policy_split (Δ : Decls) (ss : List Stmt) (ending : T
       by_cases hr : reason = .additionOverflowUnproven
       · subst hr
         intro r hrun
-        obtain ⟨k', reason', rfl, hk⟩ := checkCoreBodyWith_error_position hrun
+        obtain ⟨Γ₁, hpass⟩ := checkStmtWith_evidence_refusal hs
+        have htail : checkCoreBodyWith .runtime Δ Γ₁ (position + 1) ss ending = .error r := by
+          rw [checkCoreBodyWith, hpass] at hrun
+          simp only at hrun
+          cases hc : checkCoreBodyWith .runtime Δ Γ₁ (position + 1) ss ending with
+          | error e => rw [hc] at hrun; exact hrun
+          | ok => rw [hc] at hrun; cases hrun
+        obtain ⟨k', reason', rfl, hk⟩ := checkCoreBodyWith_error_position htail
         exact ⟨k', reason', rfl, hk⟩
       · have hrun : checkStmtWith ArithmeticPolicy.runtime.permits Δ Γ s = .error reason :=
           checkStmtWith_runtime_error hs hr
@@ -703,13 +945,14 @@ theorem checkCoreBodyWith_policy_split (Δ : Decls) (ss : List Stmt) (ending : T
 Static (checked) admission and runtime (unchecked) admission of the same Core program agree except
 where the static policy cannot discharge an addition: static success is runtime success with no
 discharges; a static refusal other than missing arithmetic evidence is the runtime refusal,
-verbatim; and after a static evidence refusal at position `k`, any runtime refusal is located at a
-position `≥ k`, so both policies admit the same prefix before `k`. -/
+verbatim; and after a static evidence refusal at position `k`, any runtime refusal is located
+strictly after `k`: the runtime policy admits the same prefix before `k` and the statement at `k`
+itself (`checkStmtWith_evidence_refusal`). -/
 theorem checkProgramWith_policy_split (p : Program) :
     match checkProgram p with
     | .ok _ => checkProgramWith .runtime p = .ok []
     | .error (.atPosition k .additionOverflowUnproven) =>
-      ∀ r, checkProgramWith .runtime p = .error r → ∃ k' reason, r = .atPosition k' reason ∧ k ≤ k'
+      ∀ r, checkProgramWith .runtime p = .error r → ∃ k' reason, r = .atPosition k' reason ∧ k < k'
     | .error r => checkProgramWith .runtime p = .error r := by
   unfold checkProgram checkProgramWith
   cases hd : checkDecls p.decls with
@@ -717,17 +960,17 @@ theorem checkProgramWith_policy_split (p : Program) :
     simp only
     split
     · rename_i heq; cases heq
-    · rename_i heq; cases heq; intro r hr; cases hr; exact ⟨_, _, rfl, Nat.le_refl _⟩
+    · rename_i heq; cases heq; exact absurd hd (checkDecls_not_atPosition _ _)
     · rename_i heq; exact heq
   | ok u => exact checkCoreBodyWith_policy_split p.decls p.body p.ending [] 0
 
-/-- A runtime (unchecked) refusal is the static (checked) refusal, or comes no earlier than a
-static refusal for missing arithmetic evidence. -/
+/-- A runtime (unchecked) refusal is the static (checked) refusal, or comes strictly after a static
+refusal for missing arithmetic evidence. -/
 theorem checkProgramWith_runtime_error {p : Program} {r : Admission.Refusal}
     (h : checkProgramWith .runtime p = .error r) :
     checkProgram p = .error r ∨
       ∃ k k' reason, checkProgram p = .error (.atPosition k .additionOverflowUnproven) ∧
-        r = .atPosition k' reason ∧ k ≤ k' := by
+        r = .atPosition k' reason ∧ k < k' := by
   have split := checkProgramWith_policy_split p
   cases hs : checkProgram p with
   | ok ds => rw [hs] at split; try simp only at split

@@ -1418,8 +1418,9 @@ Step 5, second part (round 9):
 - Checked/unchecked agreement. `checkProgramWith_policy_split` (`ConcreteSpec/Proofs/Checker.lean`):
   static success is runtime success with no discharges; a static refusal other than
   `additionOverflowUnproven` is the runtime refusal verbatim; after a static evidence refusal at
-  position `k`, any runtime refusal is at a position `≥ k`. `checkProgramWith_runtime_error` is the
-  converse reading.
+  position `k`, any runtime refusal is at a position `> k`, because the statement at `k` passes
+  every runtime check (`checkStmtWith_evidence_refusal`: the evidence test is the only source of
+  `additionOverflowUnproven`). `checkProgramWith_runtime_error` is the converse reading.
 
 Step 5 obligations still open (not yet stated as theorems): `run = .error r ↔
 firstApplicableRefusal … r` with tie priorities; ordered operand slots on
