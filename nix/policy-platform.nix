@@ -9,9 +9,12 @@ in {
     (pkgs.darwinMinVersionHook deploymentTarget)
   ];
   leanModule = pkgs.writeText "PolicyPlatform.lean" ''
+    import Concrete.Native.Policy
+
     namespace Concrete.NativePolicy
 
-    def macOSDeploymentTarget : String := "${deploymentTarget}"
+    -- The job constructors' deployment target is the one the package and its tools build for.
+    example : macOSDeploymentTarget = "${deploymentTarget}" := rfl
 
     def macOSDeploymentVersion : Nat :=
       ${pkgs.lib.versions.major deploymentTarget} * 65536 + ${pkgs.lib.versions.minor deploymentTarget} * 256

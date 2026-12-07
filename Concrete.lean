@@ -14,6 +14,7 @@ import Concrete.Backend.LCBRefusal
 import Concrete.Backend.LCBWordLemmas
 import Concrete.Backend.ValidateEmit
 import Concrete.Premises
+import Concrete.Native.Policy
 import Concrete.Lex
 import Concrete.Refusal
 import Concrete.Profile
