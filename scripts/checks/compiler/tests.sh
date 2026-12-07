@@ -49,56 +49,6 @@ if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   build "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
 fi
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
-  # The generator checks its mechanics before these cases enter the registered routes.
-  fuzz_generator=scripts/checks/compiler/diff_fuzz/Slice0.lean
-  build diff-fuzz-self-test "$work/diff-fuzz-self-test.log" bounded 60 \
-    lake env lean -M 16000 --run "$fuzz_generator" self-test
-  fuzz_cases="$work/diff-fuzz-cases"
-  build diff-fuzz-generate "$work/diff-fuzz-generate.log" bounded 60 \
-    lake env lean -M 16000 --run "$fuzz_generator" generate slice0-v2:20261207:0 103 "$fuzz_cases"
-
-  fuzz_emit() {
-    local index=$1
-    shift
-    local output="$work/diff-fuzz-output/$index"
-    mkdir -p "$output"
-    "${emitter[@]}" source "src/fuzz-$index.con" "$fuzz_cases/$index/source.con" "$output" "$target" "$@"
-  }
-  fuzz_reject() {
-    local expected_status=$1
-    shift
-    local status=0
-    fuzz_emit "$@" || status=$?
-    if [[ $status != "$expected_status" ]]; then
-      echo "FAIL diff-fuzz control: expected status $expected_status, got $status for $*" >&2
-      return 1
-    fi
-  }
-
-  fuzz_emit 10 exit 42
-  fuzz_emit 11 llvm exit 42 lcb resource definitions 480 484
-  fuzz_emit 12 llvm exit 42 lcb resource definitions 480 488
-  fuzz_emit 13 llvm exit 42 lcb resource values 488 492
-  fuzz_reject 15 12 llvm exit 42 lcb resource values 488 488
-
-  fuzz_emit 14 source-literal-out-of-range
-  fuzz_emit 15 scanner-digit-limit 1024
-  fuzz_reject 13 14 scanner-digit-limit 1024
-  fuzz_reject 13 15 source-literal-out-of-range
-
-  fuzz_emit 45 exit 0
-  fuzz_reject 10 45 exit 1
-  fuzz_emit 37 pending-refusal 1 unsupported_form
-  fuzz_emit 102 pending-refusal 1 syntax
-  mkdir -p "$fuzz_cases/repaired-multiply" "$fuzz_cases/repaired-return"
-  sed 's/ \* 1;$/;/' "$fuzz_cases/37/source.con" >"$fuzz_cases/repaired-multiply/source.con"
-  sed 's/return v1 + v0$/&;/' "$fuzz_cases/102/source.con" >"$fuzz_cases/repaired-return/source.con"
-  fuzz_emit repaired-multiply exit 7
-  fuzz_emit repaired-return exit 3
-  fuzz_reject 13 repaired-multiply pending-refusal 1 unsupported_form
-  fuzz_reject 13 repaired-return pending-refusal 1 syntax
-  echo "ok   differential corpus generator, scanner and LCB boundaries, and seeded mutations"
-
   # Exercise the standalone certificate before the census builds the full spec.
   build grammar-certificate "$work/grammar-certificate.log" bounded 240 \
     lake lean scripts/spec/grammar_certificate.lean -- --run scripts/spec/grammar_certificate.lean

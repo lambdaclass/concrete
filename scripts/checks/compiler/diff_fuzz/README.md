@@ -47,11 +47,21 @@ local minimum under the implemented reductions. Pass it to `writeCase` to save
 `minimized.con`, `minimizedSource`, and `minimizedExpected` alongside the original
 and its replay key. In generation and replay, the minimized record fields are null.
 
-The compiler gates shard runs the generator self-test, then checks the generated
-boundary and mutation bytes through the registered routes. Its controls swap
-scanner and source expectations, require the wrong LCB limit label to fail, and
-repair the generated syntax and unsupported-operator cases to recover their
-expected results.
+The generated corpus gate runs as a separate step in the CI gates shard.
+After building `Concrete`, run it locally with:
+
+```sh
+nix develop -c env LEAN_NUM_THREADS=4 bash scripts/checks/compiler/diff_fuzz/gate.sh
+```
+
+The gate runs the generator self-test and submits replayed bytes to the
+production registry. It checks returns on registered Memory carriers for
+accepted inputs, and checks typed scanner, source and LCB limit observations.
+The negative controls swap scanner and source expectations, change the LCB
+resource name, and plant an incorrect return value. Mutation controls render
+the unmutated producer tree with its original layout, then require successful
+returns under the same registry as the refusal cases. The gate uses the
+x86-64 Linux profile as a fixed target for these in-process checks.
 
 ## Integration dependencies
 
