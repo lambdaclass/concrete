@@ -6,7 +6,7 @@ import LeanCompilerBackend.Verified.BuildIdentity
 
 namespace Concrete.ImageTheorem
 
-open Contracts Backend
+open Contracts ConcreteSpec.Transition Backend
 open ConcreteSpec.StageInterface.SurfacePreparation (Purpose Scope)
 open LeanCompilerBackend.Verified
 open ConcreteSpec.Surface0 (Token Derives Lexes Program Expr Span Binding BinderLegal checkBody)

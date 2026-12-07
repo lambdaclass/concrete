@@ -348,7 +348,7 @@ private theorem fullSplitReturns (project : Project) :
       (.returned 42 ByteArray.empty) ∧
     (∃ start finish : MemoryRegisters twoFieldLanguage fullSplitProfile,
       (fullSplitMemory project).Initial start ∧
-      Concrete.Contracts.Steps (fullSplitMemory project).Step start finish ∧
+      ConcreteSpec.Transition.Steps (fullSplitMemory project).Step start finish ∧
       (fullSplitMemory project).terminalObservation finish = some (.returned 42 ByteArray.empty)) := by
   let bir := fullSplitBIR project
   let exec := BIR.Execution (language := twoFieldLanguage) (lang := testLowering) (profile := fullSplitProfile)

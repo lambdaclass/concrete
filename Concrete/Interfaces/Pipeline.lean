@@ -637,7 +637,7 @@ def At.WF {slice : Slice} {profile : Profile} {k : IRPoint} (x : At slice profil
   AtLang.WF (language := sliceLanguage slice) x
 
 def AtLang.Execution {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
-    {profile : Profile} : (k : IRPoint) → Concrete.Contracts.Semantics (AtLang lang profile k) language.operands.Event
+    {profile : Profile} : (k : IRPoint) → ConcreteSpec.Transition.Semantics (AtLang lang profile k) language.operands.Event
   | .mir => MIR.Execution (language := language)
   | .memory => Memory.Execution (language := language)
   | .ssa => SSA.Execution (language := language)
@@ -920,8 +920,8 @@ private theorem prependStageOverPasses_validated
 /-- Maximal observations of the external LLVM execution. The event type is
 fixed by the source language at this edge. -/
 inductive Behavior (E : Type) where
-  | terminates (result : Concrete.Contracts.Observation) (trace : List (Concrete.Contracts.ProcessEvent E))
-  | diverges (trace : Nat → List (Concrete.Contracts.ProcessEvent E))
+  | terminates (result : ConcreteSpec.Transition.Observation) (trace : List (ConcreteSpec.Transition.ProcessEvent E))
+  | diverges (trace : Nat → List (ConcreteSpec.Transition.ProcessEvent E))
   | wrong
 
 /-- Trusted interpretation boundary for the exact emitted two-module LLVM package
@@ -938,7 +938,7 @@ def P_print (bir : BIR lang profile) (output : LLVMInput profile) : Prop :=
         ∃ p, source.finite bir p ∧ source.result bir p result ∧ source.trace bir p = trace
       | .diverges trace =>
         ∃ run, source.diverges bir run ∧
-          Concrete.Contracts.SameInfiniteTrace (fun i => source.trace bir (run i)) trace
+          ConcreteSpec.Transition.SameInfiniteTrace (fun i => source.trace bir (run i)) trace
       | .wrong => False
 
 private def LCBInput.validateJobs (output : LCBInput profile) :

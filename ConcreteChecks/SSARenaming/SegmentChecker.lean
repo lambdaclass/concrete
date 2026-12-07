@@ -9,7 +9,7 @@ namespace ConcreteChecks.SSARenaming
 
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Memory.SSARenaming Concrete.Memory
-open Concrete.Contracts (Steps)
+open ConcreteSpec.Transition (Steps)
 open SSARenamingCheck ReferenceSSA
 
 def restoredCaller {language : CoreLanguage} {profile : Profile}
@@ -73,7 +73,7 @@ end ConcreteChecks.SSARenaming
 namespace ConcreteChecks.SSARenaming
 
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Contracts (Steps)
+open ConcreteSpec.Transition (Steps)
 open Concrete.Memory.ReferenceSSA Concrete.Memory.ReferenceSSA.Register
 open Concrete.Memory.SSARenaming Concrete.Memory.SSARenamingCheck
 open StageInterfaceControls.EntryReentry (profile low L origin u8 helper src)

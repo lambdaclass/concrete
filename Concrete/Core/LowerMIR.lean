@@ -24,7 +24,7 @@ open ConcreteSpec
 open ConcreteSpec.Core
 open ConcreteSpec.Core.SourcePathSpan
 open ConcreteSpec.StageInterface
-open Concrete.Contracts
+open Concrete.Contracts ConcreteSpec.Transition
 open Concrete.Interfaces
 open Concrete.IntegratedCore
 
@@ -3004,7 +3004,7 @@ private theorem core_observes_trapped_reaches {slice : Slice}
             | none => simp [hr] at hcoreRes
             | some resolved =>
               simp only [hr, Pure.pure, Option.some.injEq,
-                Concrete.Contracts.Observation.trapped.injEq] at hcoreRes
+                ConcreteSpec.Transition.Observation.trapped.injEq] at hcoreRes
               obtain ⟨_, rfl, hresEq, _⟩ := hcoreRes
               have hsiEq : si = site := by
                 unfold runtimeSite at hr
@@ -3148,7 +3148,7 @@ private inductive DetChain {slice : Slice} {profile : Profile}
 
 private theorem detChain_all_states {slice : Slice} {profile : Profile}
     {mir : MIR (sliceLoweringLanguage slice) profile}
-    {a b s : MemoryRegisters (sliceLanguage slice) profile} {obs : Concrete.Contracts.Observation}
+    {a b s : MemoryRegisters (sliceLanguage slice) profile} {obs : ConcreteSpec.Transition.Observation}
     (h : DetChain mir a b)
     (hres : (MIR.Execution (language := sliceLanguage slice)).result mir b obs)
     (hreached : Steps ((MIR.Execution (language := sliceLanguage slice)).step mir) a s) :
@@ -3169,7 +3169,7 @@ private theorem detChain_all_states {slice : Slice} {profile : Profile}
 
 private theorem detChain_no_diverges {slice : Slice} {profile : Profile}
     {mir : MIR (sliceLoweringLanguage slice) profile}
-    {a b : MemoryRegisters (sliceLanguage slice) profile} {obs : Concrete.Contracts.Observation}
+    {a b : MemoryRegisters (sliceLanguage slice) profile} {obs : ConcreteSpec.Transition.Observation}
     (h : DetChain mir a b)
     (hres : (MIR.Execution (language := sliceLanguage slice)).result mir b obs)
     (run : Nat → MemoryRegisters (sliceLanguage slice) profile)
@@ -3190,7 +3190,7 @@ private theorem core_mir_trace_eq {slice : Slice} {profile : Profile}
     {core : CoreInput (sliceLanguage slice)}
     {mir : MIR (sliceLoweringLanguage slice) profile}
     {p : CoreInput.Execution.State} {q : MemoryRegisters (sliceLanguage slice) profile}
-    {obs : Concrete.Contracts.Observation}
+    {obs : ConcreteSpec.Transition.Observation}
     (hp : CoreInput.Execution.result core p obs)
     (hq : (MIR.Execution (language := sliceLanguage slice)).result mir q obs) :
     CoreInput.Execution.trace core p = (MIR.Execution (language := sliceLanguage slice)).trace mir q := by
@@ -3204,7 +3204,7 @@ private theorem behaviorRefinement_of_detChain {slice : Slice} {profile : Profil
     {core : CoreInput (sliceLanguage slice)}
     {mir : MIR (sliceLoweringLanguage slice) profile}
     {s0 sFinal : MemoryRegisters (sliceLanguage slice) profile}
-    {obs : Concrete.Contracts.Observation}
+    {obs : ConcreteSpec.Transition.Observation}
     (hinit : ∀ s, (MIR.Execution (language := sliceLanguage slice)).initial mir s ↔ s = s0)
     (hchain : DetChain mir s0 sFinal)
     (hres : (MIR.Execution (language := sliceLanguage slice)).result mir sFinal obs)
@@ -4459,7 +4459,7 @@ private theorem sbm_result_ret (hsbm : SingleBlockMir mir mirLocals block)
 
 private def ObservableAt {language : CoreLanguage} (core : CoreInput language)
     (Δ : Decls) (env : Env) (pos : Nat) (stmts : List ConcreteSpec.Stmt)
-    (outcome : Outcome) (obs : Concrete.Contracts.Observation) : Prop :=
+    (outcome : Outcome) (obs : ConcreteSpec.Transition.Observation) : Prop :=
   match outcome with
   | .exit n => obs = .returned (UInt8.ofNat n) ByteArray.empty
   | .trap .arithmeticOverflow =>

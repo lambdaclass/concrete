@@ -27,7 +27,7 @@ universally across every slice and compilation profile.
 namespace Concrete.Memory.Validate
 
 open Concrete.Memory Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Contracts (Steps Semantics TracePrefix SameInfiniteTrace)
+open ConcreteSpec.Transition (Steps Semantics TracePrefix SameInfiniteTrace)
 
 /-! ### 1. `Materializable` guarantees `prepareGraph` succeeds -/
 
@@ -2880,7 +2880,7 @@ private theorem mir_initial_iff {language : CoreLanguage}
 
 private theorem mir_result_iff {language : CoreLanguage}
     {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
-    (mir : MIR lang profile) (s : MemoryRegisters language profile) (o : Concrete.Contracts.Observation) :
+    (mir : MIR lang profile) (s : MemoryRegisters language profile) (o : ConcreteSpec.Transition.Observation) :
     (Interfaces.MIR.Execution (language := language)).result mir s o ↔
       Interfaces.Memory.hostedResult (mir.logicalView (language := language)) s = some o := by
   with_unfolding_all exact Iff.rfl
@@ -3142,12 +3142,12 @@ private theorem MIRCovering.trace_eq {language : CoreLanguage}
       (Interfaces.MIR.Execution (language := language)).trace src (projectState proj s2) := by
   have hRes := h.hostedResult_eq hvb
   with_unfolding_all
-    change s2.effects.map Concrete.Contracts.ProcessEvent.effect ++
+    change s2.effects.map ConcreteSpec.Transition.ProcessEvent.effect ++
         ((Interfaces.Memory.hostedResult (dst.logicalView (language := language)) s2).map fun o =>
-          o.stderr.data.toList.map Concrete.Contracts.ProcessEvent.stderr).getD [] =
-      (projectState proj s2).effects.map Concrete.Contracts.ProcessEvent.effect ++
+          o.stderr.data.toList.map ConcreteSpec.Transition.ProcessEvent.stderr).getD [] =
+      (projectState proj s2).effects.map ConcreteSpec.Transition.ProcessEvent.effect ++
         ((Interfaces.Memory.hostedResult (src.logicalView (language := language)) (projectState proj s2)).map fun o =>
-          o.stderr.data.toList.map Concrete.Contracts.ProcessEvent.stderr).getD []
+          o.stderr.data.toList.map ConcreteSpec.Transition.ProcessEvent.stderr).getD []
     rw [hRes]; rfl
 
 private theorem MIRCovering.instructionAt_eq {language : CoreLanguage}

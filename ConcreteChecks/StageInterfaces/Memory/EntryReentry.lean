@@ -6,7 +6,7 @@ import ConcreteChecks.StageInterfaces.D5Core
 import Concrete.BIR.Build
 import ConcreteChecks.StageInterfaces.Refusals
 
-open Concrete Concrete.Memory Concrete.Interfaces Concrete.Contracts ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete Concrete.Memory Concrete.Interfaces Concrete.Contracts ConcreteSpec.Transition ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Memory.ReferenceSSA
 set_option maxRecDepth 8000
 namespace StageInterfaceControls.EntryReentry

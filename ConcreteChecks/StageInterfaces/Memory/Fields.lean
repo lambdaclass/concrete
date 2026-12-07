@@ -73,7 +73,7 @@ set_option maxHeartbeats 1000000 in
 example :
     let program := partialMIR [secondSplitField]
     (program.logicalView (language := twoFieldLanguage)).Initial storeInitial ∧
-    Concrete.Contracts.Steps (program.Step (language := twoFieldLanguage)) storeInitial bothMoved ∧
+    ConcreteSpec.Transition.Steps (program.Step (language := twoFieldLanguage)) storeInitial bothMoved ∧
     (program.logicalView (language := twoFieldLanguage)).canEnd firstMoved storeRoot = false ∧
     (program.logicalView (language := twoFieldLanguage)).canEnd bothMoved storeRoot = true ∧
     (∀ next, ¬ (partialMIR [splitField]).Step (language := twoFieldLanguage) firstMoved next) ∧

@@ -70,17 +70,17 @@ private theorem coreWrongBody : ¬ LowersCore (language := testLanguage) ⟨abor
     · exact stuck.2.1 coreTrapped coreAbortTick
     · exact stuck.2.2 _ terminal
   let target := MIR.Execution (language := testLanguage) (lang := testLowering) (profile := testProfile)
-  let answer := Concrete.Contracts.Observation.returned 42 ByteArray.empty
+  let answer := ConcreteSpec.Transition.Observation.returned 42 ByteArray.empty
   have returns : target.result wrongCoreMIR storeInitial answer := by with_unfolding_all rfl
   obtain ⟨q, finite, result, _⟩ := (lowered.2.2.2.2.2 safe).1 storeInitial answer
     ⟨storeInitial, by with_unfolding_all rfl, .nil _⟩ returns
   rcases reached q finite with rfl | rfl
-  · have absent : (none : Option Concrete.Contracts.Observation) = some answer := by
+  · have absent : (none : Option ConcreteSpec.Transition.Observation) = some answer := by
       with_unfolding_all exact result
     cases absent
   · have wrong : some (helperTrap .abort) = some answer := by with_unfolding_all exact result
     have eq := Option.some.inj wrong
-    change Concrete.Contracts.Observation.trapped _ _ _ _ = .returned 42 ByteArray.empty at eq
+    change ConcreteSpec.Transition.Observation.trapped _ _ _ _ = .returned 42 ByteArray.empty at eq
     cases eq
 
 def abortMIR (kind : TrapKind) : MIR testLowering testProfile :=

@@ -6,7 +6,7 @@ namespace Concrete
 
 open ConcreteSpec ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
 open Concrete.Interfaces
-open Concrete.Contracts
+open Concrete.Contracts ConcreteSpec.Transition
 open Concrete.IntegratedCore.Agreement
 
 abbrev Slice0Core := CoreInput (sliceLanguage slice0)
@@ -84,7 +84,7 @@ private theorem diagnostic_agrees {project : Project} {p : EarlyProgram} {i : Na
   rfl
 
 private theorem core_terminal_trace {core : Slice0Core} {q : CoreInput.Execution.State}
-    {o : Contracts.Observation} (observed : CoreInput.Execution.result core q o) :
+    {o : ConcreteSpec.Transition.Observation} (observed : CoreInput.Execution.result core q o) :
     CoreInput.Execution.trace core q = o.stderr.data.toList.map .stderr := by
   have empty (events : List Empty) : events = [] := by
     cases events with
@@ -92,7 +92,7 @@ private theorem core_terminal_trace {core : Slice0Core} {q : CoreInput.Execution
     | cons event => exact event.elim
   change (q.2.map ProcessEvent.effect ++ _) = _
   rw [empty q.2]
-  change (((_ : Option Contracts.Observation)).map fun result => result.stderr.data.toList.map ProcessEvent.stderr).getD [] = _
+  change (((_ : Option ConcreteSpec.Transition.Observation)).map fun result => result.stderr.data.toList.map ProcessEvent.stderr).getD [] = _
   change _ = some o at observed
   rw [observed]
   rfl

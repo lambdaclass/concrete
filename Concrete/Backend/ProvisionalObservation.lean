@@ -12,7 +12,7 @@ frozen `Concrete.Backend.Observation`. Retired at post-freeze CLI cutover alongs
 
 namespace Concrete.Backend
 
-open Contracts
+open Contracts ConcreteSpec.Transition
 open LeanCompilerBackend.Verified
 
 /-- Source byte offsets are erased at this boundary. The runtime prints the diagnostic ID,

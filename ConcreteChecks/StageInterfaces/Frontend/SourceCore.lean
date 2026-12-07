@@ -202,7 +202,7 @@ theorem wrongElaboratorRejected :
       (Concrete.Frontend.Validate.elaborator_sound mutantE1 wiring)⟩
 
 private theorem preparedObservation {project : Project} {ast : Surface0.Program} {core : Slice0Core}
-    {o : Concrete.Contracts.Observation} (valid : ProgramSpansBind project ast)
+    {o : ConcreteSpec.Transition.Observation} (valid : ProgramSpansBind project ast)
     (acceptedCore : accepted project ast = some core)
     (seen : Slice0Source.observe (project, ast) (.done (Slice0Source.run ast)) = some o) :
     PreparedSlice0Refines project ast core ∧ CoreInput.Execution.observes core o := by
@@ -221,7 +221,7 @@ private theorem preparedObservation {project : Project} {ast : Surface0.Program}
   exact ⟨refines, (observes o).mpr same.symm⟩
 
 private theorem mutatedObservation {project : Project} {ast : Surface0.Program} {core : Slice0Core}
-    {o wrong : Concrete.Contracts.Observation}
+    {o wrong : ConcreteSpec.Transition.Observation}
     (expected : Slice0Source.observe (project, ast) (.done (Slice0Source.run ast)) = some o)
     (observed : CoreInput.Execution.observes core wrong) (different : o ≠ wrong) :
     ¬ PreparedSlice0Refines project ast core := by
@@ -230,9 +230,9 @@ private theorem mutatedObservation {project : Project} {ast : Surface0.Program} 
   obtain ⟨s, path, result, _⟩ := (refines safe).1 q wrong reached finished
   exact different (Option.some.inj (expected.symm.trans (Slice0Source.observes_iff.mp ⟨s, path, result⟩)))
 
-private def trapAt (position column : Nat) : Concrete.Contracts.Observation :=
-  let site : Concrete.Contracts.DiagnosticSite := ⟨⟨position⟩, ⟨"main.con", 1, column⟩⟩
-  .trapped 134 .overflow site (renderTrapLine .overflow site).toUTF8
+private def trapAt (position column : Nat) : ConcreteSpec.Transition.Observation :=
+  let site : ConcreteSpec.Transition.DiagnosticSite := ⟨⟨position⟩, ⟨"main.con", 1, column⟩⟩
+  .trapped 134 .overflow site (ConcreteSpec.Transition.renderTrapLine .overflow site).toUTF8
 
 private def orderCore := (accepted orderProject orderAst).get (by decide +kernel)
 private def swappedCore := (accepted orderProject swappedAst).get (by decide +kernel)
@@ -248,7 +248,7 @@ theorem swappedOperandsRejected :
   have mutant := preparedObservation swappedSpans (core := swappedCore) (o := trapAt 0 55) rfl rfl
   exact ⟨original.1, original.2, mutant.2, mutatedObservation (o := trapAt 1 42) rfl mutant.2 (by
     intro same
-    have position := congrArg (fun o : Concrete.Contracts.Observation => match o with
+    have position := congrArg (fun o : ConcreteSpec.Transition.Observation => match o with
       | .trapped _ _ site _ => site.id.id
       | _ => 0) same
     change (1 : Nat) = 0 at position
@@ -284,7 +284,7 @@ private def overflowMutant := dropProducedOverflowCheck overflowPrepared
 private def silentPrefix {O : Exec.Operands} (program : Exec.Program O) (fuel : Nat)
     (start : Exec.Config O) :
     { stop : Exec.Config O //
-      Concrete.Contracts.Steps (fun p q => Exec.step program p = some (.next q)) start stop } :=
+      ConcreteSpec.Transition.Steps (fun p q => Exec.step program p = some (.next q)) start stop } :=
   match fuel with
   | 0 => ⟨start, .nil _⟩
   | fuel + 1 =>

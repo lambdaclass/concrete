@@ -11,7 +11,8 @@ import ConcreteSpec.StageGrammar
 namespace Concrete.Interfaces
 
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
-open Concrete.Contracts (ProcessEvent Semantics EvidenceKind Graph)
+open Concrete.Contracts (EvidenceKind Graph)
+open ConcreteSpec.Transition (ProcessEvent Semantics)
 
 inductive Observation where
   | returned (status : UInt8) (stderr : ByteArray)
@@ -2186,17 +2187,17 @@ theorem addWithOverflow_pair_spec (t : IntTy) (x y : Int) :
     fun h => plain_add_eq_trap_of_overflow t x y h⟩
 
 /-- Render the hosted trap diagnostic from the originating source location using the
-single canonical format `Carriers.renderTrapLine`. -/
+single canonical format `ConcreteSpec.Transition.renderTrapLine`. -/
 def trapDiagnostic (project : Project) (kind : TrapKind) (site : SiteId)
     (span : FileSpan) : ByteArray :=
   ((project.fileAt span.file).map fun file =>
-    (renderTrapLine kind ⟨site, ⟨file.path.render.text, span.line, span.col⟩⟩).toUTF8)
+    (ConcreteSpec.Transition.renderTrapLine kind ⟨site, ⟨file.path.render.text, span.line, span.col⟩⟩).toUTF8)
     |>.getD ByteArray.empty
 
 theorem trapDiagnostic_origin (project : Project) (kind : TrapKind) (origin : Origin) :
     trapDiagnostic project kind origin.operation origin.lexical =
       ((runtimeSite project origin).map fun site =>
-        (renderTrapLine kind site).toUTF8).getD ByteArray.empty := by
+        (ConcreteSpec.Transition.renderTrapLine kind site).toUTF8).getD ByteArray.empty := by
   unfold trapDiagnostic runtimeSite
   cases project.fileAt origin.lexical.file <;> rfl
 
@@ -2205,15 +2206,15 @@ def coreTrapDiagnostic {language : CoreLanguage} (core : CoreInput language)
   match AList.lookup core.machineProgram.origins site with
   | some origin =>
     ((runtimeSite core.project {origin with operation := site}).map fun resolved =>
-      (renderTrapLine kind resolved).toUTF8).getD ByteArray.empty
+      (ConcreteSpec.Transition.renderTrapLine kind resolved).toUTF8).getD ByteArray.empty
   | none => ByteArray.empty
 
 theorem coreTrapDiagnostic_of_origin {language : CoreLanguage} {core : CoreInput language}
     {kind : TrapKind} {site : SiteId} {origin : Origin}
-    {resolved : Concrete.Contracts.DiagnosticSite}
+    {resolved : ConcreteSpec.Transition.DiagnosticSite}
     (hOrigin : AList.lookup core.machineProgram.origins site = some origin)
     (hSite : runtimeSite core.project {origin with operation := site} = some resolved) :
-    coreTrapDiagnostic core kind site = (renderTrapLine kind resolved).toUTF8 := by
+    coreTrapDiagnostic core kind site = (ConcreteSpec.Transition.renderTrapLine kind resolved).toUTF8 := by
   simp [coreTrapDiagnostic, hOrigin, hSite]
 
 /-- A hosted observation comes from the terminator at the current PC. Return
@@ -2475,7 +2476,8 @@ end Concrete.Memory
 namespace Concrete.Interfaces
 
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.StageInterface
-open Concrete.Contracts (ProcessEvent Semantics EvidenceKind Graph Steps)
+open Concrete.Contracts (EvidenceKind Graph)
+open ConcreteSpec.Transition (ProcessEvent Semantics Steps)
 
 /-- The logical graph classified exactly as it is in Memory before lifetime placement.
 This projection is total even for a MIR whose physical layout cannot be computed. -/
@@ -2510,7 +2512,7 @@ def Memory.entryState (memory : Memory lang profile) (arity : Nat := 0) :
   ⟨⟨memory.entry, id, pc, [], [], [], [], [], [], []⟩, Mem.Memory.empty, [], [], {}, 0, false⟩
 
 def Memory.hostedResult (memory : Memory lang profile) (state : MemoryRegisters language profile) :
-    Option Concrete.Contracts.Observation := do
+    Option ConcreteSpec.Transition.Observation := do
   match ← memory.terminalObservation state with
   | .returned status bytes => return .returned status bytes
   | .trapped status kind _ bytes =>
@@ -2527,7 +2529,7 @@ def Memory.hostedResult (memory : Memory lang profile) (state : MemoryRegisters 
 
 private def traceFor {A S E : Type}
     (effects : S → List E)
-    (result : A → S → Option Concrete.Contracts.Observation)
+    (result : A → S → Option ConcreteSpec.Transition.Observation)
     (a : A) (state : S) :
     List (ProcessEvent E) :=
   (effects state).map .effect ++
@@ -2537,14 +2539,14 @@ private def traceFor {A S E : Type}
 private def hostedExecution {A S E : Type} (effects : S → List E)
     (step : A → S → S → Prop)
     (start : A → S)
-    (observe : A → S → Option Concrete.Contracts.Observation) :
+    (observe : A → S → Option ConcreteSpec.Transition.Observation) :
     Semantics A E where
   State := S
   initial a state := state = start a
   initialized _ := ⟨_, rfl⟩
   step a state next :=
     observe a state = none ∧ step a state next ∧
-      Concrete.Contracts.TracePrefix (traceFor effects observe a state) (traceFor effects observe a next)
+      ConcreteSpec.Transition.TracePrefix (traceFor effects observe a state) (traceFor effects observe a next)
   result a state result := observe a state = some result
   terminal _ _ _ h _ tick := by
     have impossible := h.symm.trans tick.1
@@ -2552,7 +2554,7 @@ private def hostedExecution {A S E : Type} (effects : S → List E)
   safe a state :=
     (observe a state).isSome = true ∨
     ∃ next, observe a state = none ∧ step a state next ∧
-      Concrete.Contracts.TracePrefix (traceFor effects observe a state) (traceFor effects observe a next)
+      ConcreteSpec.Transition.TracePrefix (traceFor effects observe a state) (traceFor effects observe a next)
   trace := traceFor effects observe
   permitted _ _ := True
   resultTrace := by
@@ -2561,7 +2563,7 @@ private def hostedExecution {A S E : Type} (effects : S → List E)
     rw [h]
     simp only [Option.map_some, Option.getD_some]
     have stderrExact : ∀ effects : List E, ∀ bytes : List UInt8,
-        Concrete.Contracts.stderrBytes (effects.map ProcessEvent.effect ++ bytes.map ProcessEvent.stderr) = bytes := by
+        ConcreteSpec.Transition.stderrBytes (effects.map ProcessEvent.effect ++ bytes.map ProcessEvent.stderr) = bytes := by
       intro effects bytes
       induction effects with
       | nil => induction bytes with
@@ -2574,7 +2576,7 @@ private def hostedExecution {A S E : Type} (effects : S → List E)
 private def graphExecution {A : Type}
     (step : A → MemoryRegisters language profile → MemoryRegisters language profile → Prop)
     (start : A → MemoryRegisters language profile)
-    (observe : A → MemoryRegisters language profile → Option Concrete.Contracts.Observation) :
+    (observe : A → MemoryRegisters language profile → Option ConcreteSpec.Transition.Observation) :
     Semantics A language.operands.Event :=
   hostedExecution (fun state => state.effects) step start observe
 
@@ -2583,7 +2585,7 @@ private abbrev CoreState (language : CoreLanguage) :=
     List language.operands.Event
 
 /-- Render a Core result using the single runtime diagnostic site resolution on the executing input. -/
-def CoreInput.observeHosted (core : CoreInput language) : HostedResult → Option Concrete.Contracts.Observation
+def CoreInput.observeHosted (core : CoreInput language) : HostedResult → Option ConcreteSpec.Transition.Observation
   | .returned status => some <| .returned status ByteArray.empty
   | .trapped status kind site => do
     let origin ← AList.lookup core.machineProgram.origins site
@@ -2592,15 +2594,57 @@ def CoreInput.observeHosted (core : CoreInput language) : HostedResult → Optio
 
 theorem CoreInput.observeHosted_trapped_eq {core : CoreInput language}
     {status : UInt8} {kind : TrapKind} {site : SiteId} {origin : Origin}
-    {resolved : Concrete.Contracts.DiagnosticSite}
+    {resolved : ConcreteSpec.Transition.DiagnosticSite}
     (hOrigin : AList.lookup core.machineProgram.origins site = some origin)
     (hSite : runtimeSite core.project {origin with operation := site} = some resolved) :
     CoreInput.observeHosted core (.trapped status kind site) =
-      some (.trapped status kind resolved (renderTrapLine kind resolved).toUTF8) := by
+      some (.trapped status kind resolved (ConcreteSpec.Transition.renderTrapLine kind resolved).toUTF8) := by
   simp [CoreInput.observeHosted, hOrigin, hSite, coreTrapDiagnostic_of_origin hOrigin hSite]
 
+/-- The source terminal a hosted Core result denotes: its exit code, or its trap kind and site.
+The trap status is not part of it: every trap the hosted entry produces has `trapStatus`
+(`CoreLanguage.hostedResult_trapStatus`). -/
+def HostedResult.outcome : HostedResult → ConcreteSpec.Transition.SourceOutcome SiteId
+  | .returned status => .returned status.toFin
+  | .trapped _ kind site => .trapped kind site
+
+/-- Resolve a Core site to its runtime diagnostic site through the input's origin table, as
+`CoreInput.observeHosted` does. -/
+def CoreInput.siteResolver (core : CoreInput language) (site : SiteId) :
+    Option ConcreteSpec.Transition.DiagnosticSite := do
+  let origin ← AList.lookup core.machineProgram.origins site
+  runtimeSite core.project {origin with operation := site}
+
+/-- Every trap of the hosted entry has the trap status. -/
+theorem CoreLanguage.hostedResult_trapStatus {final : Exec.Final language.operands.Val}
+    {status : UInt8} {kind : TrapKind} {site : SiteId}
+    (hosted : language.hostedResult final = some (.trapped status kind site)) :
+    status = ConcreteSpec.Transition.trapStatus :=
+  CoreLanguage.hostedResult_trapped_status hosted
+
+/-- Core observation is the shared source projection (`projectObservation`) of the hosted
+terminal's outcome, for every result the language's hosted entry produces. -/
+theorem CoreInput.observeHosted_eq_project (core : CoreInput language)
+    {final : Exec.Final language.operands.Val} {hosted : HostedResult}
+    (produced : language.hostedResult final = some hosted) :
+    CoreInput.observeHosted core hosted =
+      ConcreteSpec.Transition.projectObservation (CoreInput.siteResolver core) (HostedResult.outcome hosted) := by
+  cases hosted with
+  | returned status =>
+    simp [CoreInput.observeHosted, HostedResult.outcome, ConcreteSpec.Transition.projectObservation]
+  | trapped status kind site =>
+    obtain rfl := CoreLanguage.hostedResult_trapStatus produced
+    simp only [CoreInput.observeHosted, HostedResult.outcome, ConcreteSpec.Transition.projectObservation,
+      CoreInput.siteResolver]
+    cases hOrigin : AList.lookup core.machineProgram.origins site with
+    | none => rfl
+    | some origin =>
+      cases hSite : runtimeSite core.project {origin with operation := site} with
+      | none => simp [hSite]
+      | some resolved => simp [hSite, coreTrapDiagnostic_of_origin hOrigin hSite]
+
 private def coreHostedResult (core : CoreInput language) (state : CoreState language) :
-    Option Concrete.Contracts.Observation := do
+    Option ConcreteSpec.Transition.Observation := do
   let outcome ← state.1.2.final?
   CoreInput.observeHosted core (← language.hostedResult outcome)
 
@@ -2632,7 +2676,7 @@ private theorem silent_progress {core : CoreInput language} {p q : Exec.Config c
   have unseen : coreHostedResult core (coreStateAt core p) = none := by simp [coreHostedResult, unfinished, coreStateAt]
   constructor
   · exact ⟨unseen, ⟨p, q, .silent, rfl, rfl, .silent tick, rfl⟩,
-      by simp [Concrete.Contracts.TracePrefix, traceFor, unseen, coreStateAt]⟩
+      by simp [ConcreteSpec.Transition.TracePrefix, traceFor, unseen, coreStateAt]⟩
   · rintro r ⟨_, ⟨before, after, label, start, stop, step, effects⟩, _⟩
     have eq : p = before := by simpa using start
     subst before
@@ -2731,7 +2775,7 @@ def Memory.Execution : Semantics (Memory lang profile) language.operands.Event :
 /-- Ordinary hosted results carry the MIR matching obligation. A failed physical
 reservation has its own typed observation in Execution. -/
 def Memory.MatchingResult (memory : Memory lang profile) (q : MemoryRegisters language profile)
-    (o : Concrete.Contracts.Observation) : Prop :=
+    (o : ConcreteSpec.Transition.Observation) : Prop :=
   if q.resourceExhausted then False else Memory.Execution.result memory q o
 
 theorem Memory.silent_step {memory : Memory lang profile} {q next : MemoryRegisters language profile}
@@ -2739,7 +2783,7 @@ theorem Memory.silent_step {memory : Memory lang profile} {q next : MemoryRegist
     (effects : next.effects = q.effects) : Memory.Execution.step memory q next := by
   have absent : Memory.hostedResult memory q = none := by simp [Memory.hostedResult, ready]
   refine ⟨absent, tick, ?_⟩
-  change Concrete.Contracts.TracePrefix (traceFor _ _ memory q) (traceFor _ _ memory next)
+  change ConcreteSpec.Transition.TracePrefix (traceFor _ _ memory q) (traceFor _ _ memory next)
   unfold traceFor
   rw [absent]
   simp only [Option.map_none, Option.getD_none, List.append_nil]
@@ -2963,14 +3007,14 @@ def LCBInput.RuntimeMatches (output : LCBInput profile) (project : Project) : Pr
     output.runtimeInput = (Backend.Runtime.qbeDiagnostics diagnostics).toUTF8
 
 private def LCBInput.runtimeResult (project : Project) (output : LCBInput profile) :
-    LeanCompilerBackend.Verified.Source.Value → Option Concrete.Contracts.Observation
+    LeanCompilerBackend.Verified.Source.Value → Option ConcreteSpec.Transition.Observation
   | .word word => do
     if word.toNat < 256 then
       return .returned (UInt8.ofNat word.toNat) ByteArray.empty
     else
       let entry ← output.sites[word.toNat - 256]?
       let site ← runtimeSite project entry.origin
-      return .trapped 134 entry.kind site (renderTrapLine entry.kind site).toUTF8
+      return .trapped 134 entry.kind site (ConcreteSpec.Transition.renderTrapLine entry.kind site).toUTF8
   | _ => none
 
 def LCBInput.Execution (E : Type) (project : Project) : Semantics (LCBInput profile) E :=
@@ -3303,7 +3347,7 @@ def RegView.trapOrigin (rv : RegView lang profile) (state : MemoryRegisters lang
 
 /-- The hosted result of a terminal observation, with the trap origin read only for a trap. -/
 def hostedOf (project : SourcePathSpan.Project) (obs : Option Observation) (origin : Option Origin) :
-    Option Concrete.Contracts.Observation := do
+    Option ConcreteSpec.Transition.Observation := do
   match ← obs with
   | .returned status bytes => return .returned status bytes
   | .trapped status kind _ bytes =>
@@ -3316,7 +3360,7 @@ def hostedOf (project : SourcePathSpan.Project) (obs : Option Observation) (orig
 /-- **The register view's hosted result**: `hostedOf` its terminal observation and its trap
 origin, read from the lowered body at its own PC. -/
 def RegView.hostedResult (rv : RegView lang profile) (q : MemoryRegisters language profile) :
-    Option Concrete.Contracts.Observation :=
+    Option ConcreteSpec.Transition.Observation :=
   hostedOf rv.metaView.project (rv.terminalObservation q) (rv.trapOrigin q)
 
 def registerExecution : Semantics (RegView lang profile) language.operands.Event :=
@@ -3732,13 +3776,13 @@ theorem Memory.hostedResult_none_of_step {memory : Memory lang profile}
 
 private theorem hostedExecution_step_iff {A S E : Type} {effects : S → List E}
     {step : A → S → S → Prop} {start : A → S}
-    {observe : A → S → Option Concrete.Contracts.Observation}
+    {observe : A → S → Option ConcreteSpec.Transition.Observation}
     (hGrow : ∀ a s n, step a s n → ∃ l, effects n = effects s ++ l)
     (hNone : ∀ a s n, step a s n → observe a s = none) {a : A} {s n : S} :
     (hostedExecution effects step start observe).step a s n ↔ step a s n := by
   refine ⟨fun h => h.2.1, fun h => ⟨hNone _ _ _ h, h, ?_⟩⟩
   obtain ⟨l, hl⟩ := hGrow _ _ _ h
-  show Concrete.Contracts.TracePrefix (traceFor effects observe a s) (traceFor effects observe a n)
+  show ConcreteSpec.Transition.TracePrefix (traceFor effects observe a s) (traceFor effects observe a n)
   unfold traceFor
   rw [hNone _ _ _ h, hl]
   exact ⟨l.map ProcessEvent.effect ++ ((observe a n).map fun o =>
@@ -3764,14 +3808,14 @@ theorem Memory.execution_step_iff {mem : Memory lang profile} {p n : MemoryRegis
   · intro _ _ _ h; exact Memory.hostedResult_none_of_step h
 
 theorem SSA.execution_result_iff {ssa : SSA lang profile} {q : MemoryRegisters language profile}
-    {o : Concrete.Contracts.Observation} :
+    {o : ConcreteSpec.Transition.Observation} :
     (SSA.Execution (language := language)).result ssa q o ↔ ssa.regView.hostedResult q = some o :=
   Iff.rfl
 
 /-- **`Memory`'s hosted result is the public mirror of its result** (through
 `memory_execution_eq`). -/
 theorem Memory.execution_result_iff {mem : Memory lang profile} {q : MemoryRegisters language profile}
-    {o : Concrete.Contracts.Observation} :
+    {o : ConcreteSpec.Transition.Observation} :
     (Memory.Execution (language := language)).result mem q o ↔ Memory.hostedResult mem q = some o :=
   Iff.rfl
 
@@ -3826,7 +3870,7 @@ theorem BIR.execution_step_iff {bir : BIR lang profile} {q q' : MemoryRegisters 
   · intro _ _ _ h; exact RegView.hostedResult_none_of_step h
 
 theorem BIR.execution_result_iff {bir : BIR lang profile} {state : MemoryRegisters language profile}
-    {result : Concrete.Contracts.Observation} :
+    {result : ConcreteSpec.Transition.Observation} :
     (BIR.Execution (language := language)).result bir state result ↔
       bir.regView.hostedResult state = some result :=
   Iff.rfl
@@ -5254,3 +5298,6 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.opSignatureOk.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.MemoryInst.opSignatureOk.eq_2
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.BIR.origins._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.HostedResult.outcome.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.HostedResult.outcome.eq_2
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.CoreInput.siteResolver.eq_1

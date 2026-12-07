@@ -210,7 +210,7 @@ theorem lcb_return_word {profile : Profile} {Event : Type} (project : Project) (
   dsimp only [Bind.bind, Option.bind]
   rw [step]
   change (if (BitVec.ofNat 32 status.toNat).toNat < 256 then
-    some (Contracts.Observation.returned (UInt8.ofNat (BitVec.ofNat 32 status.toNat).toNat) ByteArray.empty)
+    some (ConcreteSpec.Transition.Observation.returned (UInt8.ofNat (BitVec.ofNat 32 status.toNat).toNat) ByteArray.empty)
     else _) = _
   have bounded : status.toNat < 256 := status.toFin.isLt
   simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (show status.toNat < 2 ^ 32 by omega),

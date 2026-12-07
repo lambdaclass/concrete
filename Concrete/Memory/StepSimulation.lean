@@ -8,7 +8,7 @@ import ConcreteSpec.StageInterface
 namespace Concrete.Memory
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Contracts (Steps Semantics TracePrefix)
+open ConcreteSpec.Transition (Steps Semantics TracePrefix)
 open Concrete.Interfaces.Memory (applyOperation_id discardRemainder_of_noMoved operationStore_addressed_nil)
 
 /-!
@@ -1211,7 +1211,7 @@ private theorem validPlace_reclass {mir : MIR lang profile} {memory : Interfaces
     simp [hdstCls, hsrcCls, hvir]
 
 private def observeHosted (memory : Interfaces.Memory lang profile)
-    (state : MemoryRegisters language profile) : Option Concrete.Contracts.Observation := do
+    (state : MemoryRegisters language profile) : Option ConcreteSpec.Transition.Observation := do
   match ← memory.terminalObservation state with
   | .returned status bytes => return .returned status bytes
   | .trapped status kind _ bytes =>
@@ -1227,12 +1227,12 @@ private def observeHosted (memory : Interfaces.Memory lang profile)
   | .resourceExhausted => return .resourceExhausted
 
 private theorem src_result_iff (mir : MIR lang profile) (p : MemoryRegisters language profile)
-    (o : Concrete.Contracts.Observation) :
+    (o : ConcreteSpec.Transition.Observation) :
     Src.result mir p o ↔ observeHosted mir.logicalView p = some o := by
   with_unfolding_all exact Iff.rfl
 
 private theorem dst_result_iff (memory : Interfaces.Memory lang profile) (q : MemoryRegisters language profile)
-    (o : Concrete.Contracts.Observation) :
+    (o : ConcreteSpec.Transition.Observation) :
     Dst.result memory q o ↔ observeHosted memory q = some o := by
   with_unfolding_all exact Iff.rfl
 
@@ -5911,7 +5911,7 @@ private theorem src_step_of_raw {mir : MIR lang profile} {p p' : MemoryRegisters
     (heff : p.effects = []) : Src.step mir p p' := by
   with_unfolding_all
     refine ⟨hobs, hraw, ?_⟩
-    change TracePrefix (p.effects.map Concrete.Contracts.ProcessEvent.effect ++ ((observeHosted mir.logicalView p).map _).getD []) _
+    change TracePrefix (p.effects.map ConcreteSpec.Transition.ProcessEvent.effect ++ ((observeHosted mir.logicalView p).map _).getD []) _
     rw [heff, hobs]
     exact ⟨_, rfl⟩
 
@@ -5921,7 +5921,7 @@ private theorem dst_step_of_raw {memory : Interfaces.Memory lang profile}
     (heff : q.effects = []) : Dst.step memory q q' := by
   with_unfolding_all
     refine ⟨hobs, hraw, ?_⟩
-    change TracePrefix (q.effects.map Concrete.Contracts.ProcessEvent.effect ++ ((observeHosted memory q).map _).getD []) _
+    change TracePrefix (q.effects.map ConcreteSpec.Transition.ProcessEvent.effect ++ ((observeHosted memory q).map _).getD []) _
     rw [heff, hobs]
     exact ⟨_, rfl⟩
 
@@ -6300,7 +6300,7 @@ private theorem correspondence_finish (hl : StepLanguage language profile ValidV
     {mir : MIR lang profile} {memory : Interfaces.Memory lang profile}
     (ok : lowerGraph (language := language) mir = .ok memory)
     (sourceWF : mir.logicalView.ViewWF (language := language)) (safe : ProgramSafe Src mir)
-    (p q : MemoryRegisters language profile) (o : Concrete.Contracts.Observation)
+    (p q : MemoryRegisters language profile) (o : ConcreteSpec.Transition.Observation)
     (hp : Src.finite mir p) (hq : Dst.finite memory q)
     (hr : Related memory p q) (hmatch : memory.MatchingResult q o) :
     Src.result mir p o := by
@@ -8605,7 +8605,7 @@ private theorem trace_at_result_local {mir : MIR lang profile} {memory : Interfa
     {p q : MemoryRegisters language profile} {o} (r : Related memory p q)
     (hs : Src.result mir p o) (ht : Dst.result memory q o) :
     Src.trace mir p = Dst.trace memory q := by
-  change (_ : Option Concrete.Contracts.Observation) = some o at hs ht
+  change (_ : Option ConcreteSpec.Transition.Observation) = some o at hs ht
   change p.effects.map _ ++ (Option.map _ _).getD [] =
     q.effects.map _ ++ (Option.map _ _).getD []
   rw [hs, ht, r.effects]
@@ -8617,7 +8617,7 @@ private theorem correspondence_divergence (hl : StepLanguage language profile Va
     {run : Nat → MemoryRegisters language profile}
     (infinite : Dst.diverges memory run) :
     ∃ matching, Src.diverges mir matching ∧
-      Concrete.Contracts.SameInfiniteTrace
+      ConcreteSpec.Transition.SameInfiniteTrace
         (fun i => Src.trace mir (matching i)) (fun i => Dst.trace memory (run i)) := by
   obtain ⟨_, srcGraph, physGraph, srcEntry, physEntry, hbc, _, hpeId,
     _, _, hsrcInit, hdstInit⟩ := entry_no_params ok sourceWF safe

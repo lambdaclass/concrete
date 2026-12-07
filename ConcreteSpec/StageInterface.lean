@@ -670,6 +670,22 @@ def CoreLanguage.hostedResult (language : CoreLanguage) :
   | .trapped kind site =>
     some (.trapped (UInt8.ofNat (Observe.Observation.aborted site).status) kind site)
 
+/-- Every trap of the hosted entry has status 134. -/
+theorem CoreLanguage.hostedResult_trapped_status {language : CoreLanguage}
+    {final : Exec.Final language.operands.Val} {status : UInt8} {kind : TrapKind} {site : SiteId}
+    (hosted : language.hostedResult final = some (.trapped status kind site)) : status = 134 := by
+  unfold CoreLanguage.hostedResult at hosted
+  revert hosted
+  split
+  · simp
+  · split
+    · split <;> simp
+    · simp
+  · simp only [Option.some.injEq, HostedResult.trapped.injEq, and_imp]
+    intro same _ _
+    rw [← same]
+    rfl
+
 abbrev CoreLanguage.instrumented (language : CoreLanguage)
     (ownership : AList Var Own.Descriptor) (declarations : Declarations := []) : Exec.Operands :=
   Own.instrumentOperands {language.operands with eval := language.evalIn declarations} (AList.lookup ownership) (language.permit ownership)

@@ -14,7 +14,7 @@ carriers from the entry invariant the theorem establishes (`carriers_bir_wf`,
 
 namespace Concrete.Driver
 
-open Concrete.Interfaces Concrete.Contracts
+open Concrete.Interfaces Concrete.Contracts ConcreteSpec.Transition
 open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 
 private theorem bind_eq {ε α β : Type _} (x : Except ε α) (f : α → Except ε β) :

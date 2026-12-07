@@ -175,7 +175,7 @@ private def literalBIR : BIR returnLowering testProfile :=
 private def literalRegisters : MemoryRegisters earlyFixtureLanguage testProfile :=
   {ownerFixtureStart with frame := earlyEntry}
 
-private def literalResult : Concrete.Contracts.Observation := .returned 42 ByteArray.empty
+private def literalResult : ConcreteSpec.Transition.Observation := .returned 42 ByteArray.empty
 
 private def literalRegisterSSA : SSA returnLowering testProfile :=
   ⟨elaborationSource.project, earlyEntry, literalSignatures,
@@ -230,7 +230,7 @@ private theorem literalCoreReaches :
         change Option.bind p.final? _ = none
         rw [active]
         rfl
-    · change Concrete.Contracts.TracePrefix (literalCoreExecution.trace literalCore (frame p))
+    · change ConcreteSpec.Transition.TracePrefix (literalCoreExecution.trace literalCore (frame p))
           (literalCoreExecution.trace literalCore (frame (next p)))
       rw [trace, afterTrace]
       exact ⟨[], rfl⟩

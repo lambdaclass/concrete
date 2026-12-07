@@ -13,7 +13,7 @@ namespace ConcreteChecks.SSARenaming
 
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 open Concrete.Memory.SSARenaming Concrete.Memory
-open Concrete.Contracts (Steps)
+open ConcreteSpec.Transition (Steps)
 open SSARenamingCheck ReferenceSSA
 
 private theorem transferLoadInterval {slice : Slice}
@@ -236,7 +236,7 @@ end ConcreteChecks.SSARenaming
 namespace ConcreteChecks.SSARenaming
 
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Contracts (Steps)
+open ConcreteSpec.Transition (Steps)
 open Concrete.Memory.ReferenceSSA Concrete.Memory.SSARenaming
 open Concrete.Memory.SSARenamingCheck
 open StageInterfaceControls.EntryReentry (profile low L base origin u8 helper)

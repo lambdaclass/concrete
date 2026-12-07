@@ -47,7 +47,7 @@ open ConcreteSpec.Core.SourcePathSpan
 open ConcreteSpec.StageInterface
 open ConcreteSpec.StageGrammar
 open Concrete
-open Concrete.Contracts
+open Concrete.Contracts ConcreteSpec.Transition
 open Concrete.Interfaces
 
 /-! ### Compilation profiles and production pass bundles -/
@@ -360,7 +360,7 @@ private theorem mkCore_uncheckedWF (v : AdmissionView) (hwf : (mkCore v).WF)
 extract the exact unique observation of any lowered MIR directly from `ConcreteSpec.run`. -/
 private theorem mir_observes_exact {v : AdmissionView} {profile : Profile}
     {discharges : Discharges (sliceLanguage v.slice)} {mir : MIR (sliceLoweringLanguage v.slice) profile}
-    {obs : Concrete.Contracts.Observation}
+    {obs : ConcreteSpec.Transition.Observation}
     (hunchecked : (mkCore v).UncheckedWF)
     (hdisch : ValidDischarges (mkCore v) discharges)
     (hok : Concrete.Core.LowerMIR.lowerWith (mkCore v) discharges = .ok mir)
@@ -386,7 +386,7 @@ private theorem mir_observes_exact {v : AdmissionView} {profile : Profile}
 /-- Extract `CoreInput.Execution.observes` from `LowersCore` and a MIR observation. -/
 private theorem core_observes_of_lowersCore {slice : Slice} {profile : Profile}
     {input : Admitted (sliceLanguage slice)} {mir : MIR (sliceLoweringLanguage slice) profile}
-    {obs : Concrete.Contracts.Observation}
+    {obs : ConcreteSpec.Transition.Observation}
     (hsafe : ProgramSafe CoreInput.Execution input.core)
     (hlow : LowersCore (language := sliceLanguage slice) input mir)
     (hobs : (MIR.Execution (language := sliceLanguage slice)).observes mir obs) :
@@ -663,12 +663,12 @@ private theorem abortAdmitted_valid : abortAdmitted.Valid := by
 
 /-! ### Expected exact observations for each fixture -/
 
-private def overflowExpectedObs : Concrete.Contracts.Observation :=
+private def overflowExpectedObs : ConcreteSpec.Transition.Observation :=
   .trapped 134 .overflow
     ⟨⟨0⟩, ⟨mainSourcePath.render.text, 1, 19⟩⟩
     (trapDiagnostic fixtureProject .overflow ⟨0⟩ (surfaceFileSpan spanMain))
 
-private def abortExpectedObs : Concrete.Contracts.Observation :=
+private def abortExpectedObs : ConcreteSpec.Transition.Observation :=
   .trapped 134 .abort
     ⟨⟨0⟩, ⟨mainSourcePath.render.text, 1, 40⟩⟩
     (trapDiagnostic fixtureProject .abort ⟨0⟩ (surfaceFileSpan spanRet))
@@ -994,7 +994,7 @@ theorem mutant_lowerCore_wrong_return (profile : Profile) :
     IntegratedCore.Agreement.unchecked_agreement addOkCore_uncheckedWF addOkView (mkCore_represents addOkView)
   have hcore43 := core_observes_of_lowersCore hsafe hlowMut hobs43
   have h42 : coreObs = .returned 42 ByteArray.empty := hcoreObsable
-  have h43eq42 : (Concrete.Contracts.Observation.returned 43 ByteArray.empty) =
+  have h43eq42 : (ConcreteSpec.Transition.Observation.returned 43 ByteArray.empty) =
       .returned 42 ByteArray.empty :=
     ((hcoreIff _).mp hcore43).trans h42
   cases h43eq42
@@ -1125,7 +1125,7 @@ theorem mutant_lowerUnchecked_suppress_overflow_trap (profile : Profile) :
   have hcore0 := core_observes_of_lowersCore hsafe hlowMut.2 hobs0
   have htrap : coreObs = overflowExpectedObs :=
     Option.some.inj (hcoreObsable.symm.trans overflow_observable)
-  have heq : (Concrete.Contracts.Observation.returned 0 ByteArray.empty) = overflowExpectedObs :=
+  have heq : (ConcreteSpec.Transition.Observation.returned 0 ByteArray.empty) = overflowExpectedObs :=
     ((hcoreIff _).mp hcore0).trans htrap
   cases heq
 
@@ -1148,7 +1148,7 @@ theorem mutant_lowerUnchecked_wrong_return (profile : Profile) :
     IntegratedCore.Agreement.unchecked_agreement addOkCore_uncheckedWF addOkView (mkCore_represents addOkView)
   have hcore43 := core_observes_of_lowersCore hsafe hlowMut.2 hobs43
   have h42 : coreObs = .returned 42 ByteArray.empty := hcoreObsable
-  have h43eq42 : (Concrete.Contracts.Observation.returned 43 ByteArray.empty) =
+  have h43eq42 : (ConcreteSpec.Transition.Observation.returned 43 ByteArray.empty) =
       .returned 42 ByteArray.empty :=
     ((hcoreIff _).mp hcore43).trans h42
   cases h43eq42
@@ -1199,7 +1199,7 @@ theorem mutant_lowerCore_slice1_wrong_return (profile : Profile) :
     IntegratedCore.Agreement.unchecked_agreement nominalCore_uncheckedWF nominalView (mkCore_represents nominalView)
   have hcore8 := core_observes_of_lowersCore hsafe hlowMut hobs8
   have h7 : coreObs = .returned 7 ByteArray.empty := hcoreObsable
-  have h8eq7 : (Concrete.Contracts.Observation.returned 8 ByteArray.empty) =
+  have h8eq7 : (ConcreteSpec.Transition.Observation.returned 8 ByteArray.empty) =
       .returned 7 ByteArray.empty :=
     ((hcoreIff _).mp hcore8).trans h7
   cases h8eq7
@@ -1223,7 +1223,7 @@ theorem mutant_lowerUnchecked_slice1_drop_abort (profile : Profile) :
   have hcore0 := core_observes_of_lowersCore hsafe hlowMut.2 hobs0
   have habort : coreObs = abortExpectedObs :=
     Option.some.inj (hcoreObsable.symm.trans abort_observable)
-  have heq : (Concrete.Contracts.Observation.returned 0 ByteArray.empty) = abortExpectedObs :=
+  have heq : (ConcreteSpec.Transition.Observation.returned 0 ByteArray.empty) = abortExpectedObs :=
     ((hcoreIff _).mp hcore0).trans habort
   cases heq
 

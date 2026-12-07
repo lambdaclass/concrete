@@ -1,97 +1,8 @@
-import ConcreteSpec.Spec.Ident
-import ConcreteSpec.Spec.Outcome
+import ConcreteSpec.Spec.Transition
 
 namespace Concrete.Contracts
 
-/-- Source path and 1-based line and column reported by the runtime diagnostic boundary. -/
-structure DiagnosticLocation where
-  path : String
-  line : Nat
-  col : Nat
-  deriving DecidableEq, Repr
-
-/-- The diagnostic identity carried by the runtime. Source byte ranges belong to provenance. -/
-structure DiagnosticSite where
-  id : ConcreteSpec.Core.SiteId
-  location : DiagnosticLocation
-  deriving DecidableEq, Repr
-
-/-- Terminal observations preserve the distinction between normal exit and a runtime trap. -/
-inductive Observation where
-  | returned (status : UInt8) (stderr : ByteArray)
-  | trapped (status : UInt8) (kind : ConcreteSpec.Core.TrapKind) (site : DiagnosticSite)
-      (stderr : ByteArray)
-  | startupRefused (status : UInt8) (stderr : ByteArray)
-  /-- A physical lifetime could not reserve backing in any target address space. -/
-  | resourceExhausted
-
-/-- Stderr is observable on every profile. The extension carries additional
-events, including the grant and operation information used by its authority judgment. -/
-inductive ProcessEvent (Extension : Type) where
-  | stderr (byte : UInt8)
-  | effect (event : Extension)
-
-abbrev Event := ProcessEvent Empty
-
-def Observation.stderr : Observation → ByteArray
-  | .returned _ bytes | .trapped _ _ _ bytes | .startupRefused _ bytes => bytes
-  | .resourceExhausted => ByteArray.empty
-
-def stderrBytes {E : Type} (events : List (ProcessEvent E)) : List UInt8 :=
-  events.filterMap fun
-    | .stderr byte => some byte
-    | .effect _ => none
-
-/-- Reflexive transitive closure of a small-step relation, including the empty path. -/
-inductive Steps {S : Type} (step : S → S → Prop) : S → S → Prop where
-  | nil (s : S) : Steps step s s
-  | cons {a b c : S} : step a b → Steps step b c → Steps step a c
-
-/-- All execution judgments use the same initial states and transitions. States carry the
-cumulative visible trace. Terminal states have no successors. -/
-structure Semantics (A : Type) (E : Type := Empty) where
-  State : Type
-  initial : A → State → Prop
-  initialized : ∀ a, ∃ q, initial a q
-  step : A → State → State → Prop
-  result : A → State → Observation → Prop
-  terminal : ∀ a q o, result a q o → ∀ q', ¬ step a q q'
-  safe : A → State → Prop
-  trace : A → State → List (ProcessEvent E)
-  permitted : A → ProcessEvent E → Prop
-  resultTrace : ∀ a q o, result a q o → stderrBytes (trace a q) = o.stderr.data.toList
-  traceGrows : ∀ a q q', step a q q' → ∃ suffix, trace a q ++ suffix = trace a q'
-
-def Semantics.onInput {A B E : Type} (s : Semantics A E) (f : B → A) : Semantics B E where
-  State := s.State
-  initial b := s.initial (f b)
-  initialized b := s.initialized (f b)
-  step b := s.step (f b)
-  result b := s.result (f b)
-  terminal b := s.terminal (f b)
-  safe b := s.safe (f b)
-  trace b := s.trace (f b)
-  permitted b := s.permitted (f b)
-  resultTrace b := s.resultTrace (f b)
-  traceGrows b := s.traceGrows (f b)
-
-def Semantics.finite {A E : Type} (s : Semantics A E) (a : A) (q : s.State) : Prop :=
-  ∃ start, s.initial a start ∧ Steps (s.step a) start q
-
-def Semantics.observes {A E : Type} (s : Semantics A E) (a : A) (o : Observation) : Prop :=
-  ∃ q, s.finite a q ∧ s.result a q o
-
-def Semantics.diverges {A E : Type} (s : Semantics A E) (a : A) (run : Nat → s.State) : Prop :=
-  s.initial a (run 0) ∧ ∀ i, s.step a (run i) (run (i + 1))
-
-def Semantics.stuck {A E : Type} (s : Semantics A E) (a : A) (q : s.State) : Prop :=
-  s.finite a q ∧ (∀ next, ¬ s.step a q next) ∧ (∀ o, ¬ s.result a q o)
-
-def TracePrefix {E : Type} (left right : List E) : Prop := ∃ suffix, left ++ suffix = right
-
-/-- Equality of the projected traces of two infinite executions, allowing different timings. -/
-def SameInfiniteTrace {E : Type} (left right : Nat → List E) : Prop :=
-  ∀ events, (∃ i, TracePrefix events (left i)) ↔ (∃ j, TracePrefix events (right j))
+open ConcreteSpec.Transition
 
 def PrefixSafety {A B E : Type} (s : Semantics A E) (t : Semantics B E) (a : A) (b : B) : Prop :=
   ∀ q, t.finite b q → t.safe b q ∧
@@ -165,12 +76,6 @@ structure Simulates {A B E : Type} (s : Semantics A E) (t : Semantics B E) (a : 
     ∃ source, s.diverges a source ∧
       SameInfiniteTrace (fun i => s.trace a (source i)) (fun i => t.trace b (target i))
 
-theorem Steps.append {S : Type} {step : S → S → Prop} {a b c : S}
-    (left : Steps step a b) (right : Steps step b c) : Steps step a c := by
-  induction left with
-  | nil => exact right
-  | cons h _ ih => exact .cons h (ih right)
-
 theorem Simulates.refines {A B E : Type} {s : Semantics A E} {t : Semantics B E}
     {a : A} {b : B} (sim : Simulates s t a b) : Refines s t a b := by
   have matchReachable (q : t.State) (h : t.finite b q) :
@@ -229,16 +134,6 @@ inductive Evaluation where
   | running
   | finished (o : Observation)
   | stuck
-
-def Observation.events (o : Observation) : List Event :=
-  o.stderr.data.toList.map ProcessEvent.stderr
-
-theorem Observation.stderr_events (o : Observation) : stderrBytes o.events = o.stderr.data.toList := by
-  unfold Observation.events
-  generalize o.stderr.data.toList = bytes
-  induction bytes with
-  | nil => rfl
-  | cons b rest ih => simp [stderrBytes] at ih ⊢; exact ih
 
 /-- Slice 0 grants stderr to the runtime diagnostic boundary. -/
 def runtimePermitted : Event → Prop
@@ -368,4 +263,3 @@ def evaluatorSimulation {A B : Type} {left : A → Nat → Evaluation} {right : 
 
 end Concrete.Contracts
 #guard_msgs (drop info) in #print axioms Concrete.Contracts.Graph.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Contracts.TracePrefix.eq_1

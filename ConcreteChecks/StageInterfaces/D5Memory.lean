@@ -40,7 +40,7 @@ pass through the registered `(registry passes).lowerMemory` stage:
 namespace StageInterfaceControls.D5Memory
 
 open Concrete Concrete.Memory Concrete.Memory.Validate
-open Concrete.Contracts (Steps Semantics)
+open ConcreteSpec.Transition (Steps Semantics)
 open Concrete.Interfaces
 open ConcreteSpec Core Core.SourcePathSpan StageInterface
 
@@ -77,7 +77,7 @@ private def val42 : s0Lang.operands.Val := .scalar (.int .u8 42)
 private def startState : State :=
   ⟨⟨mainFn, ⟨0⟩, 0, [], [], [], [], [], [], []⟩, .empty, [], [], {}, 0, false⟩
 
-private def overflowTrapObs : Concrete.Contracts.Observation :=
+private def overflowTrapObs : ConcreteSpec.Transition.Observation :=
   .trapped 134 .overflow
     ⟨⟨orig.operation.id⟩, ⟨mainSourcePath.render.text, orig.lexical.line, orig.lexical.col⟩⟩
     (trapDiagnostic base.project .overflow orig.operation orig.lexical)
@@ -1112,10 +1112,10 @@ example :
             cases bad
       · exact (Src.terminal base _ (.returned 42 ByteArray.empty) (by with_unfolding_all rfl) next tick).elim
     rcases hCases with rfl | rfl
-    · have bad : none = some (Concrete.Contracts.Observation.returned 43 ByteArray.empty) := by with_unfolding_all exact hpRes
+    · have bad : none = some (ConcreteSpec.Transition.Observation.returned 43 ByteArray.empty) := by with_unfolding_all exact hpRes
       cases bad
-    · have bad : some (Concrete.Contracts.Observation.returned 42 ByteArray.empty) =
-          some (Concrete.Contracts.Observation.returned 43 ByteArray.empty) := by
+    · have bad : some (ConcreteSpec.Transition.Observation.returned 42 ByteArray.empty) =
+          some (ConcreteSpec.Transition.Observation.returned 43 ByteArray.empty) := by
         with_unfolding_all exact hpRes
       cases bad
   · cases hBad
@@ -1536,7 +1536,7 @@ private theorem immediate_no_checkpoints :
     ⟨_, base_starts, .nil _⟩ targetReach related immediate_returns
   cases path with
   | nil =>
-    have absent : none = some (Concrete.Contracts.Observation.returned 42 ByteArray.empty) := by
+    have absent : none = some (ConcreteSpec.Transition.Observation.returned 42 ByteArray.empty) := by
       with_unfolding_all exact result
     cases absent
   | @cons _ next _ tick _ =>

@@ -3,7 +3,7 @@ import ConcreteChecks.SSARenaming.Execution
 namespace ConcreteChecks.SSARenaming
 
 open Concrete Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Contracts (Steps)
+open ConcreteSpec.Transition (Steps)
 open Concrete.Memory.ReferenceSSA Concrete.Memory.SSARenaming
 open StageInterfaceControls.EntryReentry (profile low L base origin u8)
 

@@ -190,7 +190,7 @@ local macro "sourceInstruction" rule:ident instruction:tactic : tactic =>
 private abbrev view := ssa.regView (language := L)
 
 local macro "targetInstruction" instruction:tactic : tactic =>
-  `(tactic| (refine Concrete.Contracts.Steps.cons (b := ?_) (targetTick (out := ssa) ?_ ?_ ?_) ?_
+  `(tactic| (refine ConcreteSpec.Transition.Steps.cons (b := ?_) (targetTick (out := ssa) ?_ ?_ ?_) ?_
              rotate_left
              · refine ⟨_, _, rfl, rfl, ?_⟩
                $instruction:tactic
@@ -235,7 +235,7 @@ local macro "fixtureBranch" : tactic =>
 
 private def abortSite := runtimeSite input.project origin
 private theorem abortSiteOk : abortSite.isSome = true := by kernel_rfl
-private def abortObservation : Concrete.Contracts.Observation :=
+private def abortObservation : ConcreteSpec.Transition.Observation :=
   .trapped 134 .abort (abortSite.get abortSiteOk)
     (trapDiagnostic input.project .abort origin.operation origin.lexical)
 
@@ -275,12 +275,12 @@ private theorem ssaAborts : (SSA.Execution (language := L)).observes ssa abortOb
       targetInstruction fixtureOperation
       targetInstruction fixtureAdd
       targetInstruction fixtureBranch
-      refine Concrete.Contracts.Steps.nil _
+      refine ConcreteSpec.Transition.Steps.nil _
     · apply SSA.execution_result_iff.mpr
       kernel_rfl
 
 private theorem observesBuiltBIR {out : Register.EarlySSA slice0 P} {binary : BIR low P}
-    {observation : Concrete.Contracts.Observation}
+    {observation : ConcreteSpec.Transition.Observation}
     (built : route.buildBIR.run out = .ok binary)
     (seen : (SSA.Execution (language := L)).observes out observation) :
     targetExecution.observes binary observation := by

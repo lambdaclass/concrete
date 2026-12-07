@@ -5,7 +5,7 @@ import Concrete.Memory.SSARenamingSim.Frames
 namespace Concrete.Memory.SSARenaming
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface SSARenamingCheck
-open Concrete.Contracts (Steps)
+open ConcreteSpec.Transition (Steps)
 
 def enterCallee {language : CoreLanguage} {profile : Profile}
     (caller : MemoryRegisters language profile) (callee : FnId) (entry : BlockId)

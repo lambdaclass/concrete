@@ -173,7 +173,7 @@ private def uncheckedRun (text : String) : Option (Except Driver.Failure (LCBInp
 /-- The trap kind and resolved diagnostic site of each entry: what the runtime input and the
 LLVM launcher render. -/
 private def rendered (project : Project) (sites : TrapTable) :
-    List (TrapKind × Option Contracts.DiagnosticSite) :=
+    List (TrapKind × Option ConcreteSpec.Transition.DiagnosticSite) :=
   sites.toList.map fun (entry : TrapEntry) => (entry.kind, runtimeSite project entry.origin)
 
 private def trapSitesSparse : Bool :=
