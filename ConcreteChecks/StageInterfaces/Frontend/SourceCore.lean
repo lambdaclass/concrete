@@ -204,7 +204,7 @@ theorem wrongElaboratorRejected :
 private theorem preparedObservation {project : Project} {ast : Surface0.Program} {core : Slice0Core}
     {o : ConcreteSpec.Transition.Observation} (valid : ProgramSpansBind project ast)
     (acceptedCore : accepted project ast = some core)
-    (seen : Slice0Source.observe (project, ast) (.done (Slice0Source.run ast)) = some o) :
+    (seen : Slice0Source.observe (project, ast) (.done (Slice0Source.eval ast)) = some o) :
     PreparedSlice0Refines project ast core ∧ CoreInput.Execution.observes core o := by
   have ready := Frontend.Validate.programSpansBind_ready valid
   obtain ⟨prepared, eligible, typed⟩ := accepted_edges acceptedCore
@@ -222,7 +222,7 @@ private theorem preparedObservation {project : Project} {ast : Surface0.Program}
 
 private theorem mutatedObservation {project : Project} {ast : Surface0.Program} {core : Slice0Core}
     {o wrong : ConcreteSpec.Transition.Observation}
-    (expected : Slice0Source.observe (project, ast) (.done (Slice0Source.run ast)) = some o)
+    (expected : Slice0Source.observe (project, ast) (.done (Slice0Source.eval ast)) = some o)
     (observed : CoreInput.Execution.observes core wrong) (different : o ≠ wrong) :
     ¬ PreparedSlice0Refines project ast core := by
   rintro ⟨safe, refines⟩

@@ -56,11 +56,13 @@ private theorem binding_origin {p : EarlyProgram} {i : Nat} {b : LocatedBinding}
     obtain ⟨rfl, loc⟩ := projection
     exact ⟨origin, List.mem_append_left _ (List.mem_of_getElem? h), loc⟩
 
-private theorem diagnostic_agrees {project : Project} {p : EarlyProgram} {i : Nat}
+/-- Each prepared Core site resolves as the located source site of its binding: the slot, at the
+binding's operator span. -/
+private theorem resolver_agrees {project : Project} {p : EarlyProgram} {i : Nat}
     {b : LocatedBinding} (wf : (preparedCore project p).WF)
     (index : p.bindings[i]? = some b) :
-    CoreInput.observeHosted (preparedCore project p) (.trapped 134 .overflow ⟨i⟩) =
-      Slice0Source.diagnostic project i b.operationSpan := by
+    CoreInput.siteResolver (preparedCore project p) ⟨i⟩ =
+      Slice0Source.resolveSite project ⟨i, b.operationSpan⟩ := by
   obtain ⟨origin, member, loc⟩ := binding_origin index
   have found := AList.lookup_of_mem wf.1.1 member
   change AList.lookup (preparedCore project p).machineProgram.origins ⟨i⟩ = some origin at found
@@ -79,8 +81,26 @@ private theorem diagnostic_agrees {project : Project} {p : EarlyProgram} {i : Na
       some ⟨⟨i⟩, ⟨file.path.render.text, b.operationSpan.line, b.operationSpan.column⟩⟩) = some site
     rw [hf]
     rfl
-  rw [CoreInput.observeHosted_trapped_eq found resolved]
-  simp [Slice0Source.diagnostic, Slice0Source.trapResult, hf, site]
+  have source : Slice0Source.resolveSite project ⟨i, b.operationSpan⟩ = some site := by
+    unfold Slice0Source.resolveSite
+    change (project.fileAt b.operationSpan.fileId >>= fun file =>
+      some ⟨⟨i⟩, ⟨file.path.render.text, b.operationSpan.line, b.operationSpan.column⟩⟩) = some site
+    rw [hf]
+    rfl
+  rw [source]
+  change (AList.lookup (preparedCore project p).machineProgram.origins ⟨i⟩ >>= fun origin =>
+    runtimeSite (preparedCore project p).project {origin with operation := ⟨i⟩}) = some site
+  rw [found]
+  exact resolved
+
+/-- An overflow at a prepared binding's site is observed as the source projection of the trap at
+the located source site. -/
+private theorem diagnostic_agrees {project : Project} {p : EarlyProgram} {i : Nat}
+    {b : LocatedBinding} (wf : (preparedCore project p).WF)
+    (index : p.bindings[i]? = some b) :
+    CoreInput.observeHosted (preparedCore project p) (.trapped 134 .overflow ⟨i⟩) =
+      projectObservation (Slice0Source.resolveSite project) (.trapped .overflow ⟨i, b.operationSpan⟩) := by
+  rw [CoreInput.observeHosted_trapped, resolver_agrees wf index]
   rfl
 
 private theorem core_terminal_trace {core : Slice0Core} {q : CoreInput.Execution.State}
@@ -96,6 +116,58 @@ private theorem core_terminal_trace {core : Slice0Core} {q : CoreInput.Execution
   change _ = some o at observed
   rw [observed]
   rfl
+
+/-- Exact source/Core terminal agreement before projection. The source terminal of a prepared
+program exists; read with Core sites (its slot), it is the outcome the prepared Core observes
+through Core's own site resolution; and the source projection of the located terminal is that
+same observation. -/
+theorem prepareSurface0_terminal_agrees
+    {project : Project} {ast : Surface0.Program}
+    {purpose : SurfacePreparation.Purpose} {p : EarlyProgram}
+    (hp : SurfacePreparation.prepareSurface0 ast purpose = .ok p)
+    (typed : (preparedCore project p).UncheckedWF) :
+    ∃ outcome o, Slice0Source.terminal (.done (Slice0Source.eval ast)) = some outcome ∧
+      projectObservation (CoreInput.siteResolver (preparedCore project p))
+        (outcome.mapSite fun site => ⟨site.slot⟩) = some o ∧
+      projectObservation (Slice0Source.resolveSite project) outcome = some o ∧
+      ProgramSafe CoreInput.Execution (preparedCore project p) ∧
+      (¬ ∃ run, CoreInput.Execution.diverges (preparedCore project p) run) ∧
+      ∀ result, CoreInput.Execution.observes (preparedCore project p) result ↔ result = o := by
+  let view := AdmissionView.zero p
+  obtain ⟨safeCore, finiteCore, o, hosted, resultCore⟩ :=
+    unchecked_finite_agreement typed view ⟨rfl, rfl, rfl⟩
+  have outcome := SurfacePreparation.prepareSurface0_preservesExecution ast purpose hp
+  change Slice0Source.outcome (Slice0Source.run ast) =
+    run view.program (view.program.body.length + 1) at outcome
+  rw [← outcome] at hosted
+  have erase := Slice0Source.eval_erases ast
+  cases hs : Slice0Source.eval ast with
+  | ok n =>
+    rw [hs] at erase
+    change Except.ok n = Slice0Source.run ast at erase
+    rw [← erase] at hosted
+    obtain ⟨bound, rfl⟩ := hosted
+    have bounds : 0 ≤ n ∧ n < 256 := ⟨Slice0Source.eval_nonneg hs, by omega⟩
+    exact ⟨_, _, Slice0Source.terminal_ok bounds, rfl, rfl, safeCore, finiteCore, resultCore⟩
+  | error pair =>
+    obtain ⟨slot, fault⟩ := pair
+    rw [hs] at erase
+    change Except.error fault = Slice0Source.run ast at erase
+    rw [← erase] at hosted
+    cases fault with
+    | stuck => cases hosted
+    | trap kind span =>
+      cases kind
+      obtain ⟨site, b, index, loc⟩ := SurfacePreparation.prepareSurface0_reportedTrap ast purpose hp hs
+      change ((firstTrapSite [] [] 0 view.program.body).bind
+        (fun i => CoreInput.observeHosted (preparedCore project p) (.trapped 134 .overflow i))) = some o at hosted
+      rw [site] at hosted
+      change CoreInput.observeHosted (preparedCore project p) (.trapped 134 .overflow ⟨slot⟩) = some o at hosted
+      rw [diagnostic_agrees typed.1 index, loc] at hosted
+      refine ⟨_, o, rfl, ?_, hosted, safeCore, finiteCore, resultCore⟩
+      change ((CoreInput.siteResolver (preparedCore project p) ⟨slot⟩).map _) = some o
+      rw [resolver_agrees typed.1 index, loc]
+      exact hosted
 
 theorem prepareSurface0_refines
     {project : Project} {ast : Surface0.Program}
@@ -114,44 +186,11 @@ theorem prepareSurface0_refines
     rw [hp] at prepared
     have coreEq : preparedCore project p = core := Except.ok.inj prepared
     subst core
-    let view := AdmissionView.zero p
-    obtain ⟨safeCore, finiteCore, o, hosted, resultCore⟩ :=
-      unchecked_finite_agreement typed view ⟨rfl, rfl, rfl⟩
-    have outcome := SurfacePreparation.prepareSurface0_preservesExecution ast purpose hp
-    change Slice0Source.outcome (Slice0Source.run ast) =
-      run view.program (view.program.body.length + 1) at outcome
-    rw [← outcome] at hosted
-    have observed : Slice0Source.observe (project, ast) (.done (Slice0Source.run ast)) = some o := by
-      cases hs : Slice0Source.run ast with
-      | ok n =>
-        rw [hs] at hosted
-        change o = .returned (UInt8.ofNat n.toNat) ByteArray.empty at hosted
-        rw [hosted]
-        rfl
-      | error fault =>
-        cases fault with
-        | stuck => rw [hs] at hosted; cases hosted
-        | trap kind span =>
-          cases kind
-          rw [hs] at hosted
-          have erase := Slice0Source.body_report_fault [] 0 ast.body
-          change _ = Slice0Source.run ast at erase
-          rw [hs] at erase
-          cases report : Slice0Source.evalBodyWith Prod.mk [] 0 ast.body with
-          | ok value => rw [report] at erase; cases erase
-          | error pair =>
-            obtain ⟨slot, fault⟩ := pair
-            rw [report] at erase
-            have eq : fault = .trap .arithmeticOverflow span := Except.error.inj erase
-            subst fault
-            obtain ⟨site, b, index, loc⟩ :=
-              SurfacePreparation.prepareSurface0_reportedTrap ast purpose hp report
-            change ((firstTrapSite [] [] 0 view.program.body).bind
-              (fun i => CoreInput.observeHosted (preparedCore project p) (.trapped 134 .overflow i))) = some o at hosted
-            rw [site] at hosted
-            change CoreInput.observeHosted (preparedCore project p) (.trapped 134 .overflow ⟨slot⟩) = some o at hosted
-            rw [diagnostic_agrees typed.1 index, loc] at hosted
-            rwa [Slice0Source.observe_trap report]
+    obtain ⟨outcome, o, terminal, _, projected, safeCore, finiteCore, resultCore⟩ :=
+      prepareSurface0_terminal_agrees hp typed
+    have observed : Slice0Source.observe (project, ast) (.done (Slice0Source.eval ast)) = some o := by
+      simp only [Slice0Source.observe, terminal, Option.bind_some]
+      exact projected
     obtain ⟨safeSource, sourceResult⟩ := Slice0Source.safe_of_observation observed
     refine ⟨safeSource, fun _ => ⟨?_, ?_, safeCore⟩⟩
     · intro q result reached finished

@@ -5109,30 +5109,20 @@ private theorem lowerWith_behaviorRefinement {slice : Slice} {profile : Profile}
   obtain ⟨_, coreObs, hcoreObsable, hcoreObsIff⟩ := Agreement.unchecked_agreement hunchecked v hrep
   have hobsEq : obs = coreObs := by
     have hprog := view_program_eq v
-    have hobsAtV : Agreement.Observable core v.program
-        (ConcreteSpec.run v.program (v.program.body.length + 1)) obs := by
-      unfold ConcreteSpec.run Agreement.Observable
-      rw [hprog]
-      simp only [List.length_map] at hobsAt ⊢
-      generalize ConcreteSpec.runBody (List.map Prod.snd v.located.decls)
-        (v.located.bindings.length + 1) []
-        (List.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement) v.located.bindings)
-        (v.located.ending.toCore v.located.endingOrigin.1) = out at hobsAt ⊢
-      cases out with
-      | exit n => exact hobsAt
-      | aborted site => exact hobsAt
-      | stuck _ | outOfFuel => exact False.elim hobsAt
-      | trap k =>
-        cases k with
-        | arithmeticOverflow => exact hobsAt
-    generalize hout : ConcreteSpec.run v.program (v.program.body.length + 1) = out at hobsAtV hcoreObsable
+    unfold ConcreteSpec.run at hcoreObsable
+    rw [hprog] at hcoreObsable
+    simp only [List.length_map] at hobsAt hcoreObsable
+    generalize ConcreteSpec.runBody (List.map Prod.snd v.located.decls)
+      (v.located.bindings.length + 1) []
+      (List.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement) v.located.bindings)
+      (v.located.ending.toCore v.located.endingOrigin.1) = out at hobsAt hcoreObsable
     cases out with
-    | exit n => exact hobsAtV.trans hcoreObsable.symm
-    | aborted site => exact Option.some.inj (hobsAtV.symm.trans hcoreObsable)
-    | stuck _ | outOfFuel => exact False.elim hobsAtV
+    | exit n => exact hobsAt.trans hcoreObsable.2.symm
+    | aborted site => exact Option.some.inj (hobsAt.symm.trans hcoreObsable)
+    | stuck _ | outOfFuel => exact False.elim hobsAt
     | trap k =>
       cases k with
-      | arithmeticOverflow => exact Option.some.inj (hobsAtV.symm.trans hcoreObsable)
+      | arithmeticOverflow => exact Option.some.inj (hobsAt.symm.trans hcoreObsable)
   subst hobsEq
   have hbeh := behaviorRefinement_of_detChain (sbm_initial_iff hsbm) hchain hres ((hcoreObsIff obs).mpr rfl)
   refine ⟨hbeh, fun o => ⟨?_, ?_⟩⟩

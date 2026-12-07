@@ -749,7 +749,7 @@ private theorem view_agrees (v : AdmissionView) (decls : DeclsOk v.program.decls
 actual Core operation's source location; explicit abort already has a site. -/
 def Observable {language : CoreLanguage} (i : CoreInput language) (program : ConcreteSpec.Program) :
     Outcome → ConcreteSpec.Transition.Observation → Prop
-  | .exit n, o => o = .returned (UInt8.ofNat n) ByteArray.empty
+  | .exit n, o => n < 256 ∧ o = .returned (UInt8.ofNat n) ByteArray.empty
   | .trap .arithmeticOverflow, o => (firstTrapSite program.decls [] 0 program.body).bind
       (fun site => CoreInput.observeHosted i (.trapped 134 .overflow site)) = some o
   | .aborted site, o => CoreInput.observeHosted i (.trapped 134 .abort site) = some o
@@ -796,7 +796,7 @@ private theorem located_agreement (v : AdmissionView) (project : Project)
           some (.returned (UInt8.ofNat n.toNat)) := by
         simp [CoreLanguage.hostedResult, bounds, Observe.Observation.status]
       obtain ⟨safe, observed⟩ := CoreInput.safe_of_silent_path (core := core) path fin hosted rfl
-      exact ⟨safe, CoreInput.noDivergesOfSilentPath path fin hosted rfl, _, rfl, observed⟩
+      exact ⟨safe, CoreInput.noDivergesOfSilentPath path fin hosted rfl, _, ⟨by omega, rfl⟩, observed⟩
     | overflow located =>
       obtain ⟨obs, render⟩ := trap fin
       obtain ⟨safe, observed⟩ := CoreInput.safe_of_silent_path (core := core) path fin rfl render

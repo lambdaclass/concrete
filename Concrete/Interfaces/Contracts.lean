@@ -2615,6 +2615,20 @@ def CoreInput.siteResolver (core : CoreInput language) (site : SiteId) :
   let origin ← AList.lookup core.machineProgram.origins site
   runtimeSite core.project {origin with operation := site}
 
+/-- A hosted trap is observed at its resolved site with the canonical trap line. -/
+theorem CoreInput.observeHosted_trapped (core : CoreInput language) (status : UInt8)
+    (kind : TrapKind) (site : SiteId) :
+    CoreInput.observeHosted core (.trapped status kind site) =
+      (CoreInput.siteResolver core site).map fun resolved =>
+        .trapped status kind resolved (ConcreteSpec.Transition.renderTrapLine kind resolved).toUTF8 := by
+  simp only [CoreInput.observeHosted, CoreInput.siteResolver]
+  cases hOrigin : AList.lookup core.machineProgram.origins site with
+  | none => rfl
+  | some origin =>
+    cases hSite : runtimeSite core.project {origin with operation := site} with
+    | none => simp [hSite]
+    | some resolved => simp [hSite, coreTrapDiagnostic_of_origin hOrigin hSite]
+
 /-- Every trap of the hosted entry has the trap status. -/
 theorem CoreLanguage.hostedResult_trapStatus {final : Exec.Final language.operands.Val}
     {status : UInt8} {kind : TrapKind} {site : SiteId}
