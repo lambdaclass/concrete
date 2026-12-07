@@ -87,12 +87,13 @@ private def mkNode {In : Type} (tag : SurfaceNode) (fields : List (Action In Syn
 
 /-- Strictly constructor-only first-order CST action for each of the 78 catalog
 productions. Emits flat located tail spines (`sumTail`, `productTail`) and
-distinct `letAnnotated` vs `letDestructure` nodes. -/
+distinct `letAnnotated` vs `letDestructure` nodes. Struct declarations keep their keyword and
+braces, and a destructuring pattern keeps its braces, so the decoded extents are exact. -/
 def earlyAction : (id : ProductionId) →
     Action (ActionArgs earlyValue (earlyRhs id)) (earlyValue (earlyNt id.row.lhs))
   -- Program & struct declarations
   | .program => .inl (mkNode .program [a0, .leaf a2, a6, a8, .leaf a9])
-  | .emptyStruct => mkNode .declList [mkNode .structDecl [.leaf a1], a4]
+  | .emptyStruct => mkNode .declList [mkNode .structDecl [.leaf a0, .leaf a1, .leaf a2, .leaf a3], a4]
   | .endDecls => mkNode .declList []
   -- Return types
   | .retU8 | .retI8 | .retI16 | .retI32 | .retI64
@@ -113,7 +114,7 @@ def earlyAction : (id : ProductionId) →
   | .wildcard => mkNode .letHead [.leaf a0, mkNode .letAnnotated [a2]]
   | .mutable => mkNode (.extension 0) [.leaf a0, .leaf a1, a3]
   | .annotated => mkNode .letAnnotated [a1]
-  | .destructure => mkNode .letDestructure []
+  | .destructure => mkNode .letDestructure [.leaf a0, .leaf a1]
   -- Conditionals (Slice 3+)
   | .conditional => mkNode (.extension 1) [.leaf a0, a1, a3, a5]
   | .otherwise => mkNode (.extension 2) [.leaf a0, a1]
@@ -228,7 +229,8 @@ def earlyUnsupportedLiteralRule : RegisteredRule :=
 
 /-! ## Authoritative one-pass left-folding CST decoders -/
 
-private def toSurfaceSpan (span : FileSpan) : Surface0.Span :=
+/-- Project a `FileSpan` to the `Surface0.Span` the decoded ASTs carry. -/
+def toSurfaceSpan (span : FileSpan) : Surface0.Span :=
   ⟨span.startOffset, span.endOffset, span.line, span.col, span.file⟩
 
 mutual
@@ -306,41 +308,48 @@ def decodeSurface0 : SyntaxTree → Option Surface0.Program
 
 mutual
   /-- Decode a Slice 1 atom node (decimal integer, local read, struct construct,
-  move, or grouped expression). -/
-  def decodeAtom1 : SyntaxTree → Option Surface1.Expr
-    | .leaf ⟨_, .integer value .decimal suffix⟩ =>
-      some (.integer value suffix)
-    | .node .construct [.leaf ⟨_, .name name⟩, .node .construct []] =>
-      some (.local name)
-    | .node .construct [.leaf ⟨_, .name name⟩,
-        .node .construct [.leaf ⟨_, .fixed .lbrace _⟩, .leaf ⟨_, .fixed .rbrace _⟩]] =>
-      some (.construct name)
-    | .node .move_ [.leaf ⟨_, .fixed .move_ _⟩, .leaf ⟨_, .name name⟩] =>
-      some (.move name)
-    | .node .group [.leaf ⟨_, .fixed .lparen _⟩, inner, .leaf ⟨_, .fixed .rparen _⟩] =>
-      decodeExpr1 inner
+  move, or grouped expression) with its exact written extent. -/
+  def decodeAtom1 : SyntaxTree → Option (Surface1.Expr × Surface0.Span)
+    | .leaf ⟨span, .integer value .decimal suffix⟩ =>
+      some (.integer value suffix (toSurfaceSpan span), toSurfaceSpan span)
+    | .node .construct [.leaf ⟨span, .name name⟩, .node .construct []] =>
+      some (.local name (toSurfaceSpan span), toSurfaceSpan span)
+    | .node .construct [.leaf ⟨span, .name name⟩,
+        .node .construct [.leaf ⟨_, .fixed .lbrace _⟩, .leaf ⟨rb, .fixed .rbrace _⟩]] =>
+      let extent := Surface1.extent (toSurfaceSpan span) (toSurfaceSpan rb)
+      some (.construct name (toSurfaceSpan span) extent, extent)
+    | .node .move_ [.leaf ⟨keyword, .fixed .move_ _⟩, .leaf ⟨span, .name name⟩] =>
+      some (.move name (toSurfaceSpan keyword) (toSurfaceSpan span),
+        Surface1.extent (toSurfaceSpan keyword) (toSurfaceSpan span))
+    | .node .group [.leaf ⟨lp, .fixed .lparen _⟩, inner, .leaf ⟨rp, .fixed .rparen _⟩] =>
+      match decodeExpr1 inner with
+      | none => none
+      | some (e, _) => some (e, Surface1.extent (toSurfaceSpan lp) (toSurfaceSpan rp))
     | _ => none
 
   /-- Decode a Slice 1 product node (empty `productTail` only). -/
-  def decodeProduct1 : SyntaxTree → Option Surface1.Expr
+  def decodeProduct1 : SyntaxTree → Option (Surface1.Expr × Surface0.Span)
     | .node .product [atomTree, .node .productTail []] => decodeAtom1 atomTree
     | _ => none
 
-  /-- Left-fold a Slice 1 `sumTail` spine of `+` operands in one linear pass. -/
-  def decodeSumTail1 (lhs : Surface1.Expr) : SyntaxTree → Option Surface1.Expr
-    | .node .sumTail [] => some lhs
+  /-- Left-fold a Slice 1 `sumTail` spine of `+` operands in one linear pass, extending the
+  extent of the left operand to each right operand. -/
+  def decodeSumTail1 (lhs : Surface1.Expr) (lhsSpan : Surface0.Span) :
+      SyntaxTree → Option (Surface1.Expr × Surface0.Span)
+    | .node .sumTail [] => some (lhs, lhsSpan)
     | .node .sumTail [.leaf ⟨opSpan, .fixed .plus _⟩, rhsProd, rest] =>
       match decodeProduct1 rhsProd with
       | none => none
-      | some rhs => decodeSumTail1 (.add lhs rhs (toSurfaceSpan opSpan)) rest
+      | some (rhs, rhsSpan) =>
+        decodeSumTail1 (.add lhs rhs (toSurfaceSpan opSpan)) (Surface1.extent lhsSpan rhsSpan) rest
     | _ => none
 
-  /-- Decode a Slice 1 expression node. -/
-  def decodeExpr1 : SyntaxTree → Option Surface1.Expr
+  /-- Decode a Slice 1 expression node with its exact written extent. -/
+  def decodeExpr1 : SyntaxTree → Option (Surface1.Expr × Surface0.Span)
     | .node .expr [headProd, tail] =>
       match decodeProduct1 headProd with
       | none => none
-      | some head => decodeSumTail1 head tail
+      | some (head, headSpan) => decodeSumTail1 head headSpan tail
     | _ => none
 end
 
@@ -350,33 +359,47 @@ def decodeType1 : SyntaxTree → Option ConcreteSpec.Ty
   | .leaf ⟨_, .name name⟩ => some (.struct ⟨name⟩)
   | _ => none
 
+/-- The written span of a type leaf. -/
+def leafSpan : SyntaxTree → Option Surface0.Span
+  | .leaf ⟨span, _⟩ => some (toSurfaceSpan span)
+  | _ => none
+
 /-- Decode a Slice 1 statement node (typed binding, destructure, wildcard,
-return, or zero-argument call statement). -/
+return, or zero-argument call statement), keeping its written locations. -/
 def decodeStatement1 : SyntaxTree → Option Surface1.Statement
-  | .node .binding [.leaf ⟨_, .fixed .let_ _⟩,
+  | .node .binding [.leaf ⟨letSpan, .fixed .let_ _⟩,
       .node .letHead [.leaf ⟨nameSpan, .name name⟩, .node .letAnnotated [tyTree]],
-      rhsTree, .leaf ⟨_, .fixed .semi _⟩] =>
-    match decodeType1 tyTree, decodeExpr1 rhsTree with
-    | some ty, some rhs => some (.bind name (.typed ty) rhs (toSurfaceSpan nameSpan))
-    | _, _ => none
-  | .node .binding [.leaf ⟨_, .fixed .let_ _⟩,
-      .node .letHead [.leaf ⟨nameSpan, .name name⟩, .node .letDestructure []],
-      rhsTree, .leaf ⟨_, .fixed .semi _⟩] =>
+      rhsTree, .leaf ⟨semiSpan, .fixed .semi _⟩] =>
+    match decodeType1 tyTree, leafSpan tyTree, decodeExpr1 rhsTree with
+    | some ty, some tySpan, some (rhs, rhsSpan) =>
+      some (.bind name (.typed ty tySpan) rhs (toSurfaceSpan nameSpan) rhsSpan
+        (Surface1.extent (toSurfaceSpan letSpan) (toSurfaceSpan semiSpan)))
+    | _, _, _ => none
+  | .node .binding [.leaf ⟨letSpan, .fixed .let_ _⟩,
+      .node .letHead [.leaf ⟨nameSpan, .name name⟩,
+        .node .letDestructure [.leaf ⟨_, .fixed .lbrace _⟩, .leaf ⟨rb, .fixed .rbrace _⟩]],
+      rhsTree, .leaf ⟨semiSpan, .fixed .semi _⟩] =>
     match decodeExpr1 rhsTree with
-    | some rhs => some (.bind name .destructure rhs (toSurfaceSpan nameSpan))
+    | some (rhs, rhsSpan) =>
+      some (.bind name (.destructure (toSurfaceSpan rb)) rhs (toSurfaceSpan nameSpan) rhsSpan
+        (Surface1.extent (toSurfaceSpan letSpan) (toSurfaceSpan semiSpan)))
     | none => none
-  | .node .binding [.leaf ⟨_, .fixed .let_ _⟩,
+  | .node .binding [.leaf ⟨letSpan, .fixed .let_ _⟩,
       .node .letHead [.leaf ⟨markSpan, .fixed .wildcard _⟩, .node .letAnnotated [tyTree]],
-      rhsTree, .leaf ⟨_, .fixed .semi _⟩] =>
-    match decodeType1 tyTree, decodeExpr1 rhsTree with
-    | some ty, some rhs => some (.bind "_" (.typed ty) rhs (toSurfaceSpan markSpan))
-    | _, _ => none
-  | .node .return_ [.leaf ⟨_, .fixed .return_ _⟩, valTree, .leaf ⟨_, .fixed .semi _⟩] =>
+      rhsTree, .leaf ⟨semiSpan, .fixed .semi _⟩] =>
+    match decodeType1 tyTree, leafSpan tyTree, decodeExpr1 rhsTree with
+    | some ty, some tySpan, some (rhs, rhsSpan) =>
+      some (.bind "_" (.typed ty tySpan) rhs (toSurfaceSpan markSpan) rhsSpan
+        (Surface1.extent (toSurfaceSpan letSpan) (toSurfaceSpan semiSpan)))
+    | _, _, _ => none
+  | .node .return_ [.leaf ⟨retSpan, .fixed .return_ _⟩, valTree, .leaf ⟨semiSpan, .fixed .semi _⟩] =>
     match decodeExpr1 valTree with
-    | some val => some (.ret val)
+    | some (val, operand) =>
+      some (.ret val operand (Surface1.extent (toSurfaceSpan retSpan) (toSurfaceSpan semiSpan)))
     | none => none
-  | .node .callStmt [.leaf ⟨siteSpan, .name name⟩, .leaf ⟨_, .fixed .semi _⟩] =>
-    some (.call name (toSurfaceSpan siteSpan))
+  | .node .callStmt [.leaf ⟨siteSpan, .name name⟩, .leaf ⟨semiSpan, .fixed .semi _⟩] =>
+    some (.call name (toSurfaceSpan siteSpan)
+      (Surface1.extent (toSurfaceSpan siteSpan) (toSurfaceSpan semiSpan)))
   | _ => none
 
 /-- Decode a Slice 1 right-recursive `body` spine. -/
@@ -388,22 +411,27 @@ def decodeBody1 : SyntaxTree → Option (List Surface1.Statement)
     | _, _ => none
   | _ => none
 
-/-- Decode a Slice 1 right-recursive `declList` spine of empty struct names. -/
-def decodeDecls1 : SyntaxTree → Option (List String)
+/-- Decode a Slice 1 right-recursive `declList` spine of empty struct declarations. -/
+def decodeDecls1 : SyntaxTree → Option (List Surface1.Decl)
   | .node .declList [] => some []
-  | .node .declList [.node .structDecl [.leaf ⟨_, .name name⟩], rest] =>
+  | .node .declList [.node .structDecl [.leaf ⟨keyword, .fixed .struct_ _⟩,
+      .leaf ⟨nameSpan, .name name⟩, .leaf ⟨_, .fixed .lbrace _⟩, .leaf ⟨rb, .fixed .rbrace _⟩],
+      rest] =>
     match decodeDecls1 rest with
-    | some names => some (name :: names)
+    | some decls =>
+      some (⟨name, toSurfaceSpan nameSpan, Surface1.extent (toSurfaceSpan keyword) (toSurfaceSpan rb)⟩
+        :: decls)
     | none => none
   | _ => none
 
-/-- Single authoritative one-pass left-folding decoder from the shared CST to
+/-- Single authoritative one-pass left-folding decoder from the shared CST to the located
 `Surface1.SourceProgram`. -/
 def decodeSurface1 : SyntaxTree → Option Surface1.SourceProgram
-  | .node .program [declsTree, .leaf ⟨_, .name name⟩, .leaf ⟨_, .fixed .u8 _⟩,
-      bodyTree, .leaf ⟨_, .fixed .rbrace _⟩] =>
+  | .node .program [declsTree, .leaf ⟨nameSpan, .name name⟩, .leaf ⟨_, .fixed .u8 _⟩,
+      bodyTree, .leaf ⟨closeSpan, .fixed .rbrace _⟩] =>
     match decodeDecls1 declsTree, decodeBody1 bodyTree with
-    | some decls, some stmts => some ⟨decls, name, stmts⟩
+    | some decls, some stmts =>
+      some ⟨decls, name, toSurfaceSpan nameSpan, stmts, toSurfaceSpan closeSpan⟩
     | _, _ => none
   | _ => none
 
@@ -428,3 +456,5 @@ end ConcreteSpec.StageGrammar
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.earlyProductionFirstSlice.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.earlyUnsupportedLiteralRule.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.earlyUnsupportedProductionRule.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.leafSpan.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageGrammar.toSurfaceSpan.eq_1

@@ -59,11 +59,11 @@ private def add (site : Span) (lhs rhs : Int) : Except Fault Value :=
 failed operand determines the result, before the enclosing addition is attempted. -/
 def evalExpr (decls : List String) (env : Env) :
     Surface1.Expr → Except Fault (Value × Env)
-  | .integer n suffix =>
+  | .integer n suffix _ =>
     if suffix.isNone then .ok (.byte n, env) else .error (.stuck .typeError)
-  | .local name => read env name false
-  | .move name => read env name true
-  | .construct name =>
+  | .local name _ => read env name false
+  | .move name _ _ => read env name true
+  | .construct name _ _ =>
     if decls.contains name then .ok (.emptyStruct name, env)
     else .error (.stuck .typeError)
   | .add lhs rhs site => do
@@ -77,28 +77,28 @@ def execBind (decls : List String) (env : Env) (name : String)
     (tail : Surface1.LetTail) (rhs : Surface1.Expr) : Except Fault Env := do
   let (value, next) ← evalExpr decls env rhs
   match tail with
-  | .destructure =>
+  | .destructure _ =>
     if value.ty = .struct ⟨name⟩ then return next else throw (.stuck .typeError)
-  | .typed ty =>
+  | .typed ty _ =>
     unless value.ty = ty do throw (.stuck .typeError)
     return if name = "_" then next else (name, some value) :: next
 
 /-- A final return evaluates its operand. A final abort reports the written call
 span and performs no further evaluation. -/
 def evalBody (decls : List String) (env : Env) : List Statement → Result
-  | .bind name tail rhs _ :: rest =>
+  | .bind name tail rhs _ _ _ :: rest =>
     match execBind decls env name tail rhs with
     | .ok next => evalBody decls next rest
     | .error fault => .failed fault
-  | [.ret rhs] =>
+  | [.ret rhs _ _] =>
     match evalExpr decls env rhs with
     | .ok (.byte value, _) => .exit value.toNat
     | .ok _ => .failed (.stuck .typeError)
     | .error fault => .failed fault
-  | [.call name span] =>
+  | [.call name span _] =>
     if name = "abort" then .aborted span else .failed (.stuck .typeError)
   | _ => .failed (.stuck .typeError)
 
-def run (src : SourceProgram) : Result := evalBody src.decls [] src.body
+def run (src : SourceProgram) : Result := evalBody src.declNames [] src.body
 
 end ConcreteSpec.Slice1Source
