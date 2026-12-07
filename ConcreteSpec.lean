@@ -34,6 +34,7 @@ import ConcreteSpec.StageGrammar
 import ConcreteSpec.Proofs.StageParser
 import ConcreteSpec.Surface1Elaboration
 import ConcreteSpec.Proofs.Surface1Preparation
+import ConcreteSpec.Proofs.Surface1Execution
 import ConcreteSpec.Admission
 import ConcreteSpec.Admission.Controls
 import ConcreteSpec.IntegratedCore

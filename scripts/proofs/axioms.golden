@@ -5360,6 +5360,70 @@ ConcreteSpec.Project.selectLanguage.eq_2	propext
 ConcreteSpec.Project.selectLanguage.eq_def	propext
 ConcreteSpec.Project.selectLanguage_correct	propext
 ConcreteSpec.Project.selectLanguage_ok	propext
+ConcreteSpec.Proofs.Surface1Execution.ExprSim.eq_1	
+ConcreteSpec.Proofs.Surface1Execution.ExprSim.eq_2	
+ConcreteSpec.Proofs.Surface1Execution.ExprSim.eq_3	
+ConcreteSpec.Proofs.Surface1Execution.Frame.mono	
+ConcreteSpec.Proofs.Surface1Execution.Frame.push	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.Frame.push._proof_1_1	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.Frame.refl	
+ConcreteSpec.Proofs.Surface1Execution.Frame.trans	
+ConcreteSpec.Proofs.Surface1Execution.Frame.update	propext
+ConcreteSpec.Proofs.Surface1Execution.Inv.bind	Classical.choice Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.Inv.inj	
+ConcreteSpec.Proofs.Surface1Execution.Inv.lt	
+ConcreteSpec.Proofs.Surface1Execution.Inv.mono	
+ConcreteSpec.Proofs.Surface1Execution.Inv.move	propext
+ConcreteSpec.Proofs.Surface1Execution.Inv.push	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.Inv.push._proof_1_1	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.Inv.slot	
+ConcreteSpec.Proofs.Surface1Execution.Seq.append	propext
+ConcreteSpec.Proofs.Surface1Execution.Seq.brecOn	propext
+ConcreteSpec.Proofs.Surface1Execution.Seq.exec	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.Seq.single	propext
+ConcreteSpec.Proofs.Surface1Execution.Seq.trap	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.TrapIn.after	propext
+ConcreteSpec.Proofs.Surface1Execution.TrapIn.append	propext
+ConcreteSpec.Proofs.Surface1Execution.TrapIn.nil	propext
+ConcreteSpec.Proofs.Surface1Execution.TrapIn.src	propext
+ConcreteSpec.Proofs.Surface1Execution.add_sim	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.asAtom_cases	propext
+ConcreteSpec.Proofs.Surface1Execution.bindTemp_eq	propext
+ConcreteSpec.Proofs.Surface1Execution.body_uncons	propext
+ConcreteSpec.Proofs.Surface1Execution.copy_kept	propext
+ConcreteSpec.Proofs.Surface1Execution.coreOf.eq_1	
+ConcreteSpec.Proofs.Surface1Execution.coreOf_append	propext
+ConcreteSpec.Proofs.Surface1Execution.coreOf_cons	
+ConcreteSpec.Proofs.Surface1Execution.coreOf_snoc	propext
+ConcreteSpec.Proofs.Surface1Execution.coreOf_split	propext
+ConcreteSpec.Proofs.Surface1Execution.evalAtom_slice0_env	propext
+ConcreteSpec.Proofs.Surface1Execution.expr1_add	propext
+ConcreteSpec.Proofs.Surface1Execution.expr1_materialized	propext
+ConcreteSpec.Proofs.Surface1Execution.expr1_plain	propext
+ConcreteSpec.Proofs.Surface1Execution.expr1_state	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.expr1_state._proof_1_1	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.expr1_state._proof_1_4	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.expr_sim	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.expr_sim._proof_1_10	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.expr_sim._proof_1_11	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.expr_sim._proof_1_12	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.expr_sim._proof_1_13	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.expr_sim._proof_1_6	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.expr_sim._proof_1_7	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.expr_sim._proof_1_8	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.expr_sim._proof_1_9	Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.kept_sim	propext
+ConcreteSpec.Proofs.Surface1Execution.lookup_cons_ne	propext
+ConcreteSpec.Proofs.Surface1Execution.lookup_cons_self	Classical.choice Quot.sound propext
+ConcreteSpec.Proofs.Surface1Execution.readVar_copy_env	
+ConcreteSpec.Proofs.Surface1Execution.read_sim	propext
+ConcreteSpec.Proofs.Surface1Execution.rhs_frame	propext
+ConcreteSpec.Proofs.Surface1Execution.src_add_left_error	propext
+ConcreteSpec.Proofs.Surface1Execution.src_add_left_ok	propext
+ConcreteSpec.Proofs.Surface1Execution.src_add_left_ok._sparseCasesOn_1.else_eq	propext
+ConcreteSpec.Proofs.Surface1Execution.struct_not_copy	propext
+ConcreteSpec.Proofs.Surface1Execution.tempBinding.eq_1	
+ConcreteSpec.Proofs.Surface1Execution.temp_sim	Quot.sound propext
 ConcreteSpec.Proofs.Surface1Preparation.bindingSites_append	propext
 ConcreteSpec.Proofs.Surface1Preparation.elaborate_abort	Quot.sound propext
 ConcreteSpec.Proofs.Surface1Preparation.prepareSurface1_error_iff	Classical.choice Quot.sound propext
@@ -9544,6 +9608,35 @@ _private.ConcreteSpec.Proofs.Surface1.0.ConcreteSpec.Surface1.Witness.punctuatio
 _private.ConcreteSpec.Proofs.Surface1.0.ConcreteSpec.Surface1.Witness.tokenStream	Classical.choice Quot.sound propext
 _private.ConcreteSpec.Proofs.Surface1.0.ConcreteSpec.Surface1.Witness.triviaFrom	Quot.sound propext
 _private.ConcreteSpec.Proofs.Surface1.0.ConcreteSpec.Surface1.Witness.validPieces	Classical.choice Quot.sound propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.Proofs.Surface1Execution.ExprSim.match_1.eq_1	
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.Proofs.Surface1Execution.ExprSim.match_1.eq_2	
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.Proofs.Surface1Execution.ExprSim.match_1.eq_3	
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.Proofs.Surface1Execution.src_add_left_ok.match_1.eq_1	propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.Proofs.Surface1Execution.src_add_left_ok.match_1.eq_2	propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.Proofs.Surface1Execution.src_add_left_ok.match_1.eq_3	propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.Slice1Source.add.match_1.eq_1	propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.Slice1Source.add.match_1.eq_2	propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.Slice1Source.add.match_1.eq_3	propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.Slice1Source.evalExpr.match_1.eq_1	propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.Slice1Source.evalExpr.match_1.eq_2	propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.StageInterface.SurfacePreparation.expr.match_3.eq_1	
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.StageInterface.SurfacePreparation.expr.match_3.eq_2	
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.evalAtom.match_1.eq_1	propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.evalAtom.match_1.eq_2	propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.evalAtom.match_1.eq_3	propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.evalAtom.match_1.eq_4	propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.evalExpr.match_1.eq_1	
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.evalExpr.match_1.eq_2	
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.evalExpr.match_1.eq_3	
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.evalExpr.match_3.eq_1	propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.evalExpr.match_3.eq_2	propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.evalExpr.match_3.eq_3	propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.evalExpr.match_3.eq_4	propext
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.readVar.match_1.eq_1	
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.readVar.match_1.eq_2	
+_private.ConcreteSpec.Proofs.Surface1Execution.0.ConcreteSpec.readVar.match_1.eq_3	
+_private.ConcreteSpec.Proofs.Surface1Execution.0.Except.map.match_1.eq_1	
+_private.ConcreteSpec.Proofs.Surface1Execution.0.Except.map.match_1.eq_2	
 _private.ConcreteSpec.Proofs.Surface1Preparation.0.ConcreteSpec.Proofs.Surface1Preparation.Rhs1.traps_destructure	propext
 _private.ConcreteSpec.Proofs.Surface1Preparation.0.ConcreteSpec.Proofs.Surface1Preparation.Rhs1.traps_expr	propext
 _private.ConcreteSpec.Proofs.Surface1Preparation.0.ConcreteSpec.Proofs.Surface1Preparation.asAtom_spec	propext
