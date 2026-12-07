@@ -1350,6 +1350,60 @@ independently written byte offsets:
 - an atomic left operand reserving a slot, and two compound operands;
 - struct, destructure and abort locations.
 
+#### 8. Located Slice 1 preparation and registered elaboration (brief-v2 step 5, first part)
+
+Old: `SourceForm` had only `.zero`. `SliceElaboration` (`Interfaces/Contracts.lean:374`) refused
+every slice but 0 with `.unsupportedSlice`, so a Slice 1 program accepted by `sliceParser
+sliceOne` stopped at the registered elaborator (`w7`).
+
+New:
+
+- `SourceForm.one (program : Surface1.SourceProgram) : SourceForm sliceOne`
+  (`StageInterface.lean:2422`), dispatched by `AdmissionInput.prepare` (`:2443`) to
+  `SurfacePreparation.prepareSurface1` (`:1592`), which yields the canonical straight-line view
+  `AdmissionView.one`.
+- `prepareSurface1` checks reserved struct names, then the entry name, then the body in one
+  left-to-right pass (`body1`, `:1552`). Within a binding it checks the binder
+  (`FreshLocal` over declared structs and earlier locals, then `UnreservedLocal@2`), the
+  annotation (`Surface1.StructDeclared@1` at the type), then resolves the right-hand side
+  (`expr1`, `:1496`; `LocalBound@1`, `ExpectedTypeLiteral@1`). A destructure checks
+  `StructDeclared@1` at the pattern name before its right-hand side. A call other than `abort`
+  is an unresolved name. Typing, read modes, ownership, literal range and arithmetic evidence are
+  left to Core. `StructDeclared` and reserved struct names are reported as `.core` refusals in the
+  context of the body's first terminator, at the Core position of the statement being prepared.
+- Operands other than integers and local reads are materialized; a scalar left operand is
+  materialized before a materialized right operand. `Surface1.operandSlots`/`leftSlots`
+  (`Surface1.lean:264`, `Expr.materialized`) count the same slots, so moves and constructors used
+  as addition operands (always refused by Core) keep their refusals in written order.
+- `SliceElaboration` (`Contracts.lean:382`) gives Slice 1 the rule "`decodeSurface1 tree = some
+  program` and the result is `.pending project (.one program)`"; slices above 1 stay unsupported.
+  `IntegratedCore.fromTree` implements it (`IntegratedCore.lean:24`).
+
+Proofs:
+
+- `straightView_wf` (`Frontend/Validate.lean:981`) proves `CoreInput.LocationsWF` and
+  `ArgumentsWF` for any straight-line view from its binding names and operation and ending
+  locations; the Slice 0 lemma now derives from it.
+- `prepareSurface1_inv` (`:1571`) and `surface1SpansBind_ready` (`:1607`): when every retained
+  location of the Slice 1 source binds, the pending input is `Ready sliceOne` for both purposes.
+- `earlyParser_slice1_spansBind` (`Proofs/SliceGrammar.lean:3319`) gives the binding from the
+  parser stage's own token-order premise, so `sliceParser_elaborationDomain` (`Validate.lean:1652`)
+  covers Slice 1 and `registeredElaboratorStage_validated` holds for every slice.
+
+Controls: `D5Frontend.w7_slice1_elaborates_and_prepare_refuses` (registered elaboration succeeds;
+preparation refuses `Option` with `StructDeclared@1` at `[22, 28)` on both purposes; mutant E4 still
+rejected) and `Frontend/Slice1Preparation.lean` (bytes through the registered route: fallthrough,
+post-terminal statement, unknown destructure after a binding with a swapped-span negative control,
+aborting context, binder/annotation/RHS order, unknown call, reserved struct name,
+`256 + (257 + 1)` at the written slots, `consume` admitted, use-after-move left to Core).
+
+Step 5 obligations still open (not yet stated as theorems): `Surface1.elaborate` as the erasure
+of `prepareSurface1`; exact successful preparation (prepared trap sites equal
+`SourceProgram.writtenSites`); `run = .error r ↔ firstApplicableRefusal … r` with tie priorities;
+ordered operand slots on `LocatedStraightBinding`, a result span on `StraightEnd.ret` and typed
+refusal selectors; checked/unchecked agreement through the shared prefix; structural work bounds
+for `prepareSurface1` and `checkProgramWith`.
+
 #### Equation ownership and manifest
 
 The equation-owner lines of the Contracts and Pipeline definitions move back into their
