@@ -2180,12 +2180,15 @@ private theorem machineBody_bindingSites {slice : Slice} {owners : AList Concret
       ∃ k < rows.length, ∃ row, rows[k]? = some row ∧ site = ⟨i + k⟩ ∧
         owner = row.statement.target fresh (i + k)
   | [], _, _, _, member => by
-    simp [StraightProgram.machineBody, noBind] at member
+    change (_, _) ∈ stmtBindingSites ending at member
+    rw [noBind] at member
+    cases member
   | row :: rest, i, owner, site, member => by
-    simp only [StraightProgram.machineBody, stmtBindingSites, List.mem_append, List.mem_singleton,
-      Prod.mk.injEq] at member
-    rcases member with ⟨rfl, rfl⟩ | member
-    · exact ⟨0, Nat.zero_lt_succ _, row, rfl, rfl, rfl⟩
+    change (owner, site) ∈ (row.statement.target fresh i, (⟨i⟩ : SiteId)) ::
+      stmtBindingSites (StraightProgram.machineBody fresh ending rest (i + 1)) at member
+    rcases List.mem_cons.mp member with same | member
+    · cases same
+      exact ⟨0, Nat.zero_lt_succ _, row, rfl, rfl, rfl⟩
     · obtain ⟨k, hk, row', found, atSite, named⟩ := machineBody_bindingSites fresh ending noBind rest (i + 1)
         owner site member
       refine ⟨k + 1, Nat.succ_lt_succ hk, row', found, ?_, ?_⟩
