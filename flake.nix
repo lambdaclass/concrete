@@ -34,7 +34,7 @@
             "x86_64-linux"   = { name = "linux";          sha256 = "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d"; };
             "aarch64-linux"  = { name = "linux_aarch64";  sha256 = "c8f0f8a3920e839718b1343e6781fd80a3e9b1024fbcd7078eb30f54e806b028"; };
           }.${sys};
-        in pkgs.stdenv.mkDerivation {
+        in assert builtins.readFile ./lean-toolchain == "leanprover/lean4:v4.35.0\n"; pkgs.stdenv.mkDerivation {
           pname = "lean4-release";
           version = "4.35.0";
           src = pkgs.fetchurl {
@@ -56,7 +56,7 @@
       releases = nixpkgs.lib.genAttrs releaseSystems (system:
         let
           pkgs = import nixpkgs { inherit system; };
-          native = import ./nix/native-policy.nix { inherit pkgs; };
+          native = import ./nix/native-policy.nix { inherit pkgs; lean = leanFor pkgs; };
           concrete = import ./nix/concrete.nix {
             inherit pkgs;
             lean = leanFor pkgs;
@@ -73,7 +73,7 @@
         let app = {
           type = "app";
           program = "${release.concrete}/bin/concrete";
-          meta.description = "Run the Concrete compiler";
+          meta.description = "Run the Concrete CLI (native build pending 7d.2)";
         };
         in { concrete = app; default = app; }) releases;
       checks = nixpkgs.lib.mapAttrs (_: release: {

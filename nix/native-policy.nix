@@ -1,73 +1,49 @@
-{ pkgs }:
+{ pkgs, lean }:
 let
-  inherit (pkgs) lib;
   llvm = pkgs.llvmPackages_21;
   linux = pkgs.stdenv.hostPlatform.isLinux;
-  arm = pkgs.stdenv.hostPlatform.isAarch64;
   musl = pkgs.pkgsStatic.musl;
   sdk = pkgs.apple-sdk_15;
-  triple = if linux then
-    (if arm then "aarch64" else "x86_64") + "-unknown-linux-musl"
-    else "arm64-apple-macosx15.0";
-  clang = "${llvm.clang-unwrapped}/bin/clang";
-  files = {
-    clangDriver = clang;
-    compiler = clang;
-    assembler = clang;
-    linker = "${llvm.lld}/bin/${if linux then "ld.lld" else "ld64.lld"}";
-    objdump = "${llvm.llvm}/bin/llvm-objdump";
-  } // (if linux then {
-    inspector = "${llvm.llvm}/bin/llvm-readelf";
-    sysroot = "${lib.getDev musl}";
-    crt1 = "${musl}/lib/crt1.o";
-    crti = "${musl}/lib/crti.o";
-    crtn = "${musl}/lib/crtn.o";
-    libc = "${musl}/lib/libc.a";
-  } else {
-    sysroot = sdk.sdkroot;
-    libSystem = "${sdk.sdkroot}/usr/lib/libSystem.tbd";
-  });
-  plan = {
-    schemaVersion = 1;
-    target = if linux then pkgs.stdenv.hostPlatform.system else "aarch64-macos";
-    targetTriple = triple;
-    # The unwrapped driver uses its own integrated compiler and assembler.
-    clangWrapperConfig = null;
-    compileFlags = [
-      "--no-default-config" "--target=${triple}" "--sysroot=${files.sysroot}"
-      "-fintegrated-as" "-nostdinc" "-c" "-O0" "-g0" "-w"
-      "-ffile-prefix-map={stage}=." "-fdebug-prefix-map={stage}=." "-fdebug-compilation-dir=."
-    ];
-    linkFlags = if linux then [
-      "-static" "--build-id=none" "--sysroot=${files.sysroot}"
-    ] else [
-      "-arch" "arm64" "-platform_version" "macos" "15.0" "15.0"
-      "-no_uuid" "-adhoc_codesign" "-syslibroot" files.sysroot
-    ];
-    linkOrder = if linux then [ "crt1" "crti" "{objects}" "libc" "crtn" ]
-      else [ "{objects}" "libSystem" ];
-    environment = { LC_ALL = "C"; TZ = "UTC"; SOURCE_DATE_EPOCH = "1"; ZERO_AR_DATE = "1"; };
-    executionAssumptions = lib.optionals (!linux) [ "P_macos_dyld" "P_macos_libsystem" ];
-    inherit files;
-  };
-  roots = [ llvm.clang-unwrapped llvm.lld llvm.llvm ]
-    ++ (if linux then [ musl (lib.getDev musl) ] else [ sdk ]);
-  policyBuild = name: extra: command: pkgs.runCommand name ({
+  policyTool = module: program: import ./policy-tools.nix { inherit pkgs lean module program; };
+  roots = [ llvm.clang-unwrapped llvm.lld llvm.llvm ] ++ (if linux then [ musl ] else [ sdk ]);
+  systemName = pkgs.stdenv.hostPlatform.system;
+in {
+  policy = pkgs.runCommand "concrete-native-tool-policy" {
     __structuredAttrs = true;
-    nativeBuildInputs = [ pkgs.python3 pkgs.nix ];
+    nativeBuildInputs = [ (policyTool "GeneratePolicy" "generate-policy") ];
     exportReferencesGraph.nativeClosure = roots;
-    inherit plan;
-  } // extra) (lib.optionalString (command == "check") ''
-    python3 -I ${./check-policy-schema.py} ${extra.candidate}
-  '' + ''
-    python3 -I ${./native-policy.py} ${command} "''${outputs[out]}"
-  '');
-in rec {
-  policy = policyBuild "concrete-native-tool-policy" {} "generate";
-  check = concrete: policyBuild "concrete-native-tool-policy-check" {
+    inherit systemName;
+    nativeInputs = {
+      clang = "${llvm.clang-unwrapped}/bin/clang";
+      linker = "${llvm.lld}/bin/${if linux then "ld.lld" else "ld64.lld"}";
+      objdump = "${llvm.llvm}/bin/llvm-objdump";
+      sysroot = if linux then "${musl}" else sdk.sdkroot;
+      revision = llvm.llvm.version;
+    } // pkgs.lib.optionalAttrs linux {
+      readelf = "${llvm.llvm}/bin/llvm-readelf";
+    };
+  } ''
+    generate-policy "$NIX_ATTRS_JSON_FILE" "''${outputs[out]}"
+  '';
+  check = concrete: pkgs.runCommand "concrete-native-tool-policy-check" ({
+    __structuredAttrs = true;
+    nativeBuildInputs = [ (policyTool "QualifyPolicy" "qualify-policy") ];
     exportReferencesGraph = { nativeClosure = roots; packageClosure = [ concrete ]; };
-    candidate = "${concrete}/share/concrete/tool-policy.json";
-    cli = "${concrete}/bin/concrete";
-    fixture = ../tests/slice0/answer.con;
-  } "check";
+    inherit systemName;
+    package = "${concrete}";
+    fixtures = "${concrete.fixtures}";
+    qualificationRoots = {
+      clang = "${llvm.clang-unwrapped}";
+      lld = "${llvm.lld}";
+      llvm = "${llvm.llvm}";
+      sysroot = if linux then "${musl}" else sdk.sdkroot;
+      revision = llvm.llvm.version;
+    };
+  } // pkgs.lib.optionalAttrs (!linux) {
+    __impureHostDeps = [ "/usr/bin/codesign" ];
+  }) ''
+    mkdir -p installation/bin installation/share/concrete
+    cp -p ${concrete}/bin/concrete installation/bin/
+    qualify-policy "$NIX_ATTRS_JSON_FILE" "''${outputs[out]}"
+  '';
 }
