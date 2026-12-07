@@ -104,7 +104,7 @@ theorem carriers_bir_wf {profile : Profile} {route : Route} {input : Source}
         ((r.buildBIR.run ssa').mapError Failure.stage).bind fun bir =>
         ((r.birPasses.run bir).mapError Failure.pass).bind fun bir' =>
         ((r.emit.run bir').mapError Failure.stage).bind fun output =>
-          pure ⟨lowered, memory, ssa, bir, output⟩) = .ok c →
+          pure ⟨mir, memory', ssa', bir', output⟩) = .ok c →
       c.bir.WF (language := sliceLanguage slice0) := by
     intro lowered loweredWF ran
     obtain ⟨mir, mirPasses, ran⟩ := mapError_bind_ok ran
@@ -170,6 +170,8 @@ theorem carriers_unchecked_mir {profile : Profile} {input : Source} {c : Carrier
   obtain ⟨core, typed, ran⟩ := mapError_bind_ok ran
   obtain ⟨lowered, lowerUnchecked, ran⟩ := mapError_bind_ok ran
   obtain ⟨mir, mirPasses, ran⟩ := mapError_bind_ok ran
+  -- The production bundle registers no MIR pass, so the block hands on the lowered MIR.
+  obtain rfl : lowered = mir := Except.ok.inj (mirPasses : Except.ok lowered = Except.ok mir)
   obtain ⟨memory, _, ran⟩ := mapError_bind_ok ran
   obtain ⟨memory', _, ran⟩ := mapError_bind_ok ran
   obtain ⟨ssa, _, ran⟩ := mapError_bind_ok ran

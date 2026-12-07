@@ -495,8 +495,9 @@ private theorem bind_assoc' {ε α β γ : Type _} (x : Except ε α) (f : α �
     (g : β → Except ε γ) : (x.bind f).bind g = x.bind fun a => (f a).bind g := by
   cases x <;> rfl
 
-/-- The carriers a checked run hands from stage to stage after admission, each the output of
-its registered stage. -/
+/-- The carriers a run hands on after the front end: the MIR, Memory, SSA and BIR programs each
+pass block hands to the next stage (the post-pass programs, so the BIR is the emitter's input),
+and the emitted output. -/
 structure Carriers (slice : Slice) (profile : Profile) where
   mir : MIR (sliceLoweringLanguage slice) profile
   memory : Memory (sliceLoweringLanguage slice) profile
@@ -504,7 +505,7 @@ structure Carriers (slice : Slice) (profile : Profile) where
   bir : BIR (sliceLoweringLanguage slice) profile
   output : BackendOutput profile
 
-/-- `afterAdmission`, keeping each stage's output. -/
+/-- `afterAdmission`, keeping each pass block's output and the emitted output. -/
 def afterAdmissionCarriers {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (admitted : Admitted (sliceLanguage slice)) : Except Failure (Carriers slice profile) := do
   let r := registry passes
@@ -517,7 +518,7 @@ def afterAdmissionCarriers {slice : Slice} {profile : Profile} (passes : Passes 
   let bir ← (r.buildBIR.run ssa').mapError .stage
   let bir' ← (r.birPasses.run bir).mapError .pass
   let output ← (r.emit.run bir').mapError .stage
-  return ⟨lowered, memory, ssa, bir, output⟩
+  return ⟨mir, memory', ssa', bir', output⟩
 
 private theorem bind_map' {ε α β γ : Type _} (x : Except ε α) (f : α → Except ε β)
     (g : β → γ) : (x.bind f).map g = x.bind fun a => (f a).map g := by
@@ -538,7 +539,7 @@ private theorem bind_congr' {ε α β : Type _} {x : Except ε α} {f g : α →
   · rfl
   · exact h _
 
-/-- The carriers of a run of either route, each the output of its registered stage. The
+/-- The carriers of a run of either route, each pass block's output and the emitted output. The
 checked route's are its front end followed by `afterAdmissionCarriers` (`carriers_checked`);
 their final output is the run's (`carriers_output`). -/
 def carriers {slice : Slice} {profile : Profile} (passes : Passes slice profile) (route : Route)
@@ -563,7 +564,7 @@ def carriers {slice : Slice} {profile : Profile} (passes : Passes slice profile)
   let bir ← (r.buildBIR.run ssa').mapError .stage
   let bir' ← (r.birPasses.run bir).mapError .pass
   let output ← (r.emit.run bir').mapError .stage
-  return ⟨lowered, memory, ssa, bir, output⟩
+  return ⟨mir, memory', ssa', bir', output⟩
 
 /-- The carriers' final output is the run's output, on either route. -/
 theorem carriers_output {slice : Slice} {profile : Profile} (passes : Passes slice profile)
@@ -610,7 +611,7 @@ def carriersAfterParse {slice : Slice} {profile : Profile} (passes : Passes slic
   let bir ← (r.buildBIR.run ssa').mapError .stage
   let bir' ← (r.birPasses.run bir).mapError .pass
   let output ← (r.emit.run bir').mapError .stage
-  return ⟨lowered, memory, ssa, bir, output⟩
+  return ⟨mir, memory', ssa', bir', output⟩
 
 theorem carriers_eq_afterParse {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (route : Route) (input : Source) :
