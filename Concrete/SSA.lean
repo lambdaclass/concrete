@@ -89,11 +89,11 @@ private def assign (path : String) (s : State) (stmt : Memory.Store) :
         insts := .bin .add .u8 dest lhs rhs :: s.insts }
     else riskyAdd path s slot lhs rhs origin
 
-/-- The legacy BIR exits with the natural-number reading of the returned value, and its site table
-records the trap kind but not the Core position, so a trap relates to the source trap of that kind
-at some position. -/
+/-- A BIR exit relates only to a source return of the same in-range status. The legacy BIR site
+table records the trap kind but not the Core position, so a trap relates to the source trap of that
+kind at some position. A stuck source relates to no BIR outcome. -/
 private def RelatedOutcome (p : BIR.Program) (source : ConcreteSpec.Outcome) : BIR.Outcome → Prop
-  | .exited n => ∃ v : Int, source = MIR.exitOutcome v ∧ n = v.toNat
+  | .exited n => ∃ h : n < 256, source = .done (.returned ⟨n, h⟩)
   | .trapped site => ∃ entry, p.sites[site]? = some entry ∧
       ∃ position, source = .done (.trapped entry.kind.kind ⟨position⟩)
   | _ => False
@@ -108,15 +108,18 @@ The source store and the lowering environment use newest-first lookup. Register 
 read from the current BIR execution environment.
 -/
 
+/-- Every named slot holds an in-range `u8` value, and its operand reads that value. -/
 private def Represents (slots : List (ConcreteSpec.Var × Int)) (names : Names)
     (regs : BIR.Env) : Prop :=
   ∀ x op, names[x.id]? = some op →
-    ∃ n, slots.lookup x = some n ∧ BIR.evalOp regs op = some (.int .u8 n)
+    ∃ n, slots.lookup x = some n ∧ ConcreteSpec.IntTy.u8.inRange n = true ∧
+      BIR.evalOp regs op = some (.int .u8 n)
 
 private theorem operand_correct {slots : List (ConcreteSpec.Var × Int)} {names : Names}
     {regs : BIR.Env} (hrep : Represents slots names regs) {a : Core.Atom} {op : Operand}
     (h : operand names a = .ok op) :
-    ∃ n, MIR.value slots a = .ok n ∧ BIR.evalOp regs op = some (.int .u8 n) := by
+    ∃ n, MIR.value slots a = .ok n ∧ ConcreteSpec.IntTy.u8.inRange n = true ∧
+      BIR.evalOp regs op = some (.int .u8 n) := by
   cases a with
   | lit n =>
     by_cases hr : n < 256
@@ -126,7 +129,7 @@ private theorem operand_correct {slots : List (ConcreteSpec.Var × Int)} {names 
         simp [ConcreteSpec.IntTy.inRange, ConcreteSpec.IntTy.min, ConcreteSpec.IntTy.max,
           ConcreteSpec.IntTy.signed, ConcreteSpec.IntTy.bits]
         omega
-      exact ⟨n, rfl, by simp [BIR.evalOp, hRange]⟩
+      exact ⟨n, rfl, hRange, by simp [BIR.evalOp, hRange]⟩
     · simp [operand, hr] at h
   | var x =>
     cases hv : names[x.id]? with
@@ -134,12 +137,13 @@ private theorem operand_correct {slots : List (ConcreteSpec.Var × Int)} {names 
     | some v =>
       simp [operand, hv] at h
       subst op
-      obtain ⟨n, hs, he⟩ := hrep x v hv
-      exact ⟨n, by simp [MIR.value, hs], he⟩
+      obtain ⟨n, hs, hr, he⟩ := hrep x v hv
+      exact ⟨n, by simp [MIR.value, hs], hr, he⟩
 
 private theorem represents_cons {slots : List (ConcreteSpec.Var × Int)} {names : Names}
     {regs : BIR.Env} (hrep : Represents slots names regs) (x : ConcreteSpec.Var)
-    {op : Operand} {n : Int} (he : BIR.evalOp regs op = some (.int .u8 n)) :
+    {op : Operand} {n : Int} (hr : ConcreteSpec.IntTy.u8.inRange n = true)
+    (he : BIR.evalOp regs op = some (.int .u8 n)) :
     Represents ((x, n) :: slots) (names.insert x.id op) regs := by
   intro y v hv
   rw [Std.HashMap.getElem?_insert] at hv
@@ -147,16 +151,16 @@ private theorem represents_cons {slots : List (ConcreteSpec.Var × Int)} {names 
   · subst y
     simp at hv
     subst v
-    exact ⟨n, by simp, he⟩
+    exact ⟨n, by simp, hr, he⟩
   · have hid : (x.id == y.id) = false := by
       apply beq_false_of_ne
       cases x
       cases y
       simpa using Ne.symm hxy
     simp only [hid, Bool.false_eq_true, ↓reduceIte] at hv
-    obtain ⟨m, hs, hm⟩ := hrep y v hv
+    obtain ⟨m, hs, hmr, hm⟩ := hrep y v hv
     have hne : (y == x) = false := beq_false_of_ne hxy
-    exact ⟨m, by simpa [List.lookup, hne] using hs, hm⟩
+    exact ⟨m, by simpa [List.lookup, hne] using hs, hmr, hm⟩
 
 private theorem discharged_add_correct {slots : List (ConcreteSpec.Var × Int)} {regs : BIR.Env}
     {lhs rhs : Core.Atom} {a b : Operand} {x y : Int}
@@ -164,8 +168,9 @@ private theorem discharged_add_correct {slots : List (ConcreteSpec.Var × Int)} 
     (hea : BIR.evalOp regs a = some (.int .u8 x)) (heb : BIR.evalOp regs b = some (.int .u8 y))
     (origin : Elab.SourceSite) (evidence : Int) (dest : Reg) :
     ∃ n, MIR.evalOp slots (.add lhs rhs origin (some evidence)) = .ok n ∧
+      ConcreteSpec.IntTy.u8.inRange n = true ∧
       BIR.execInst regs (.bin .add .u8 dest a b) = some ((dest, .int .u8 n) :: regs) := by
-  refine ⟨BIR.wrap .u8 (x + y), ?_, ?_⟩
+  refine ⟨BIR.wrap .u8 (x + y), ?_, BIR.wrap_inRange _ _, ?_⟩
   · simp [MIR.evalOp, ha, hb, bind, Except.bind, Pure.pure, Except.pure, BIR.ScalarBridge.wrap,
       BIR.ScalarBridge.toCore]
   · simp [BIR.execInst, BIR.intArgs, hea, heb, BIR.BinOp.exact]
@@ -176,6 +181,7 @@ private theorem checked_add_correct {slots : List (ConcreteSpec.Var × Int)} {re
     (hea : BIR.evalOp regs a = some (.int .u8 x)) (heb : BIR.evalOp regs b = some (.int .u8 y))
     (origin : Elab.SourceSite) (dest flag : Reg) :
     (∃ n, MIR.evalOp slots (.add lhs rhs origin none) = .ok n ∧
+      ConcreteSpec.IntTy.u8.inRange n = true ∧
       BIR.execInst regs (.binOvf .add .u8 dest flag a b) =
         some ((flag, .bool false) :: (dest, .int .u8 n) :: regs)) ∨
     (MIR.evalOp slots (.add lhs rhs origin none) = .error (.trap .arithmeticOverflow) ∧
@@ -190,7 +196,7 @@ private theorem checked_add_correct {slots : List (ConcreteSpec.Var × Int)} {re
     · simp [BIR.execInst, BIR.intArgs, hea, heb, BIR.BinOp.exact, hr]
   | true =>
     left
-    refine ⟨x + y, ?_, ?_⟩
+    refine ⟨x + y, ?_, hr, ?_⟩
     · simp [MIR.evalOp, ha, hb, bind, Except.bind, Pure.pure, Except.pure, ConcreteSpec.checkedAdd, hr]
     · simp [BIR.execInst, BIR.intArgs, hea, heb, BIR.BinOp.exact, hr, BIR.wrap_of_inRange _ _ hr]
 
@@ -227,8 +233,8 @@ private theorem represents_fresh_reg {slots : List (ConcreteSpec.Var × Int)} {n
     {regs : BIR.Env} (hrep : Represents slots names regs) (dest : Reg) (v : Val)
     (hf : ∀ (x : Nat), names[x]? ≠ some (Operand.reg dest)) : Represents slots names ((dest, v) :: regs) := by
   intro x op hx
-  obtain ⟨m, hs, he⟩ := hrep x op hx
-  refine ⟨m, hs, ?_⟩
+  obtain ⟨m, hs, hmr, he⟩ := hrep x op hx
+  refine ⟨m, hs, hmr, ?_⟩
   cases op with
   | imm => exact he
   | reg r =>
@@ -241,7 +247,7 @@ private theorem represents_fresh_reg {slots : List (ConcreteSpec.Var × Int)} {n
 private theorem represents_insert_existing {slots : List (ConcreteSpec.Var × Int)}
     {names : Names} {regs : BIR.Env} (hrep : Represents slots names regs)
     {x : ConcreteSpec.Var} {op : Operand} {n : Int} (hs : slots.lookup x = some n)
-    (hv : BIR.evalOp regs op = some (.int .u8 n)) :
+    (hr : ConcreteSpec.IntTy.u8.inRange n = true) (hv : BIR.evalOp regs op = some (.int .u8 n)) :
     Represents slots (names.insert x.id op) regs := by
   intro y o ho
   rw [Std.HashMap.getElem?_insert] at ho
@@ -255,7 +261,7 @@ private theorem represents_insert_existing {slots : List (ConcreteSpec.Var × In
       rfl
     cases hxy
     cases ho
-    exact ⟨n, hs, hv⟩
+    exact ⟨n, hs, hr, hv⟩
   · exact hrep y o ho
 
 private theorem operand_scoped {names : Names} {next : Nat} {a : Core.Atom} {r : Reg}
@@ -274,8 +280,8 @@ private theorem assign_copy_correct {slots : List (ConcreteSpec.Var × Int)} {na
     {regs : BIR.Env} {a : Core.Atom} {op : Operand} (x : ConcreteSpec.Var)
     (hrep : Represents slots names regs) (ha : operand names a = .ok op) :
     ∃ n, MIR.evalOp slots (.copy a) = .ok n ∧ Represents ((x, n) :: slots) (names.insert x.id op) regs := by
-  obtain ⟨n, hn, he⟩ := operand_correct hrep ha
-  exact ⟨n, hn, represents_cons hrep x he⟩
+  obtain ⟨n, hn, hr, he⟩ := operand_correct hrep ha
+  exact ⟨n, hn, represents_cons hrep x hr he⟩
 
 private theorem assign_discharged_correct {slots : List (ConcreteSpec.Var × Int)} {names : Names}
     {regs : BIR.Env} {lhs rhs : Core.Atom} {a b : Operand}
@@ -285,10 +291,10 @@ private theorem assign_discharged_correct {slots : List (ConcreteSpec.Var × Int
     ∃ n, MIR.evalOp slots (.add lhs rhs origin (some evidence)) = .ok n ∧
       BIR.execInst regs (.bin .add .u8 dest a b) = some ((dest, .int .u8 n) :: regs) ∧
       Represents ((x, n) :: slots) (names.insert x.id (.reg dest)) ((dest, .int .u8 n) :: regs) := by
-  obtain ⟨m, hm, hea⟩ := operand_correct hrep ha
-  obtain ⟨k, hk, heb⟩ := operand_correct hrep hb
-  obtain ⟨n, hn, hi⟩ := discharged_add_correct hm hk hea heb origin evidence dest
-  refine ⟨n, hn, hi, represents_cons (represents_fresh_reg hrep dest _ ?_) x ?_⟩
+  obtain ⟨m, hm, -, hea⟩ := operand_correct hrep ha
+  obtain ⟨k, hk, -, heb⟩ := operand_correct hrep hb
+  obtain ⟨n, hn, hnr, hi⟩ := discharged_add_correct hm hk hea heb origin evidence dest
+  refine ⟨n, hn, hi, represents_cons (represents_fresh_reg hrep dest _ ?_) x hnr ?_⟩
   · exact fun y hy => (Nat.lt_irrefl dest) (hs y dest hy)
   · simp [BIR.evalOp, ConcreteSpec.Core.AList.lookup]
 
@@ -305,16 +311,16 @@ private theorem assign_checked_correct {slots : List (ConcreteSpec.Var × Int)} 
     (MIR.evalOp slots (.add lhs rhs origin none) = .error (.trap .arithmeticOverflow) ∧
       ∃ n, BIR.execInst regs (.binOvf .add .u8 dest flag a b) =
         some ((flag, .bool true) :: (dest, .int .u8 n) :: regs)) := by
-  obtain ⟨m, hm, hea⟩ := operand_correct hrep ha
-  obtain ⟨k, hk, heb⟩ := operand_correct hrep hb
-  rcases checked_add_correct hm hk hea heb origin dest flag with ⟨n, hn, hi⟩ | ⟨ht, hi⟩
+  obtain ⟨m, hm, -, hea⟩ := operand_correct hrep ha
+  obtain ⟨k, hk, -, heb⟩ := operand_correct hrep hb
+  rcases checked_add_correct hm hk hea heb origin dest flag with ⟨n, hn, hnr, hi⟩ | ⟨ht, hi⟩
   · left
     have freshDest : ∀ (y : Nat), names[y]? ≠ some (Operand.reg dest) :=
       fun y hy => (Nat.lt_irrefl dest) (hs y dest hy)
     have freshFlag : ∀ (y : Nat), names[y]? ≠ some (Operand.reg flag) :=
       fun y hy => (Nat.lt_irrefl flag) (Nat.lt_trans (hs y flag hy) hdf)
     refine ⟨n, hn, hi, represents_cons
-      (represents_fresh_reg (represents_fresh_reg hrep dest _ freshDest) flag _ freshFlag) x ?_⟩
+      (represents_fresh_reg (represents_fresh_reg hrep dest _ freshDest) flag _ freshFlag) x hnr ?_⟩
     simp [BIR.evalOp, ConcreteSpec.Core.AList.lookup, Nat.ne_of_gt hdf]
   · exact Or.inr ⟨ht, _, hi⟩
 
@@ -357,7 +363,7 @@ private theorem transfer_correct {before after : Names} {slots : List (ConcreteS
     cases hop : before[x.id]? with
     | none => simp [transfer, hop] at h
     | some op =>
-      obtain ⟨n, hn, hv⟩ := hrep x op hop
+      obtain ⟨n, hn, hnr, hv⟩ := hrep x op hop
       cases op with
       | imm ty value =>
         cases ht : transfer before xs params args first with
@@ -368,7 +374,7 @@ private theorem transfer_correct {before after : Names} {slots : List (ConcreteS
           obtain ⟨rfl, rfl⟩ := h
           obtain ⟨hle, habove, hscope, harity, vals, hvals, hrelated⟩ := ih ht
           exact ⟨hle, above_insert habove (by simp), scoped_insert hscope (by simp),
-            harity, vals, hvals, represents_insert_existing hrelated hn hv⟩
+            harity, vals, hvals, represents_insert_existing hrelated hn hnr hv⟩
       | reg r =>
         cases params with
         | nil => simp [transfer, hop] at h
@@ -397,7 +403,7 @@ private theorem transfer_correct {before after : Names} {slots : List (ConcreteS
                     by simp [harity], .int .u8 n :: vals, ?_, ?_⟩
                   · simp [List.mapM_cons, hv, hvals]
                   · exact represents_insert_existing (represents_fresh_reg hrelated p _ hfresh)
-                      hn (by simp [BIR.evalOp, ConcreteSpec.Core.AList.lookup])
+                      hn hnr (by simp [BIR.evalOp, ConcreteSpec.Core.AList.lookup])
 
 /-- Consume the current block's instructions, then the following blocks and sites
 in emission order. The slice-0 layout puts each trap immediately before its
@@ -512,15 +518,20 @@ private theorem checkStores_correct {path : String} {p : BIR.Program} {result : 
     cases insts <;> cases term <;> cases blocks <;> cases sites <;> cases edges <;>
       simp [checkStores] at hc
     rename_i op
-    obtain ⟨n, hn, he⟩ := operand_correct hrep hc
+    obtain ⟨n, hn, hnr, he⟩ := operand_correct hrep hc
     cases fuel with
     | zero => omega
     | succ k =>
       have hexec := execInsts_append (rest := []) hpre
       simp only [List.append_nil, BIR.execInsts] at hexec
       have horig : original = pre := by simpa using hinsts
-      simp only [BIR.runBlock, block_at hblocks, horig, hexec, he, RelatedOutcome, Memory.runFrom, hn]
-      exact ⟨n, rfl, rfl⟩
+      have hb : 0 ≤ n ∧ n < 256 := by
+        simp [ConcreteSpec.IntTy.inRange, ConcreteSpec.IntTy.min, ConcreteSpec.IntTy.max,
+          ConcreteSpec.IntTy.signed, ConcreteSpec.IntTy.bits] at hnr
+        omega
+      simp only [BIR.runBlock, block_at hblocks, horig, hexec, he, RelatedOutcome, Memory.runFrom, hn,
+        MIR.exitOutcome, hb, and_self, ↓reduceDIte]
+      exact ⟨by omega, trivial⟩
   | cons stmt stores ih =>
     obtain ⟨dest, value⟩ := stmt
     cases value with
@@ -713,5 +724,21 @@ theorem lower_wf {path : String} {p : Memory.Program} {bir : BIR.Program}
 theorem lower_correct {path : String} {p : Memory.Program} {bir : BIR.Program}
     (h : lower path p = .ok bir) : Preserves p bir :=
   (lower_validated h).2
+
+/-- A BIR exit pins the source return to the same in-range status. -/
+theorem preserves_exited {mem : Memory.Program} {bir : BIR.Program} {n : Nat}
+    (h : Preserves mem bir) (hrun : BIR.run bir (bir.blocks.length + 1) = .exited n) :
+    ∃ hn : n < 256, Memory.run mem = .done (.returned ⟨n, hn⟩) := by
+  unfold Preserves at h
+  rw [hrun] at h
+  exact h
+
+/-- A stuck source relates to no BIR outcome, so no lowering of it is accepted. -/
+theorem preserves_not_stuck {mem : Memory.Program} {bir : BIR.Program}
+    (h : Preserves mem bir) (w : ConcreteSpec.Stuck) : Memory.run mem ≠ .stuck w := by
+  intro hs
+  unfold Preserves at h
+  rw [hs] at h
+  cases hr : BIR.run bir (bir.blocks.length + 1) <;> rw [hr] at h <;> simp [RelatedOutcome] at h
 
 end Concrete.SSA
