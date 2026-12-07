@@ -61,12 +61,11 @@ obligations (`LaunchReady`, `RunReady`) and conditional observation progress exp
 backends, composed link by link with adjacent links bound to the same artifact bytes, where every
 link is a proved theorem in the chain, a named premise in the premise catalog, or a typed
 registered gap with a fixed proposition. `RegistryLLVMModuleBehaviors` is pending the CLI cutover.
-The allowed gaps are exactly: for LCB, ISS-0159's image obligation
-(`Concrete.Premises.Slice0LCBImageGap`, which starts from an `LCBInput.Execution` and concludes
-prefix safety, maximal refinement and conditional observation progress for the process, including
-its open `additionalJobs` and job-validation obligations), and, as a separate typed link, the
-bridge that composes `registered_refines`' behavioral refinement with that gap's starting point
-(including the transfer of observation existence); for LLVM, ISS-0156's source composition, stated
+For LCB there is no allowed gap: the conditional output-to-image link (`lcb_outputImage`) and the
+source-to-image bridge (`lcb_sourceImage`) are proved in the chain under the named native premises
+(amended 2026-12-07 at 7d.1 round 7; Claude, Codex and agy agree: `LCBInput.Execution` and the
+selected body premise concern only the entry body, so no `additionalJobs` requirement applies to
+this link). The allowed gaps are exactly: for LLVM, ISS-0156's source composition, stated
 as a fixed proposition over the production run, both routes, `P_print` and the exact module pair
 (including safety and event permission on the matched BIR prefix, which
 `RegistryLLVMModuleBehaviors` does not supply), ISS-0157's module-to-image tool handoff, and
@@ -161,9 +160,10 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
    The native continuation still needs module well-formedness, interpretation and
    toolchain/image premises. Report the module and native endpoints distinctly in the generated
    chain.
-   Prove the conditional registered LCB image link (ISS-0159): prove the single-entry,
-   no-additional-jobs and validated-body facts from the actual successful run, and compose the
-   exact assembly, runtime, object and image handoffs under the named native premises. Audit the
+   The conditional registered LCB image link is proved in 7d.1 (amended 2026-12-07): the
+   validated-body fact comes from the actual successful run, and no additional-jobs requirement
+   applies because the link concerns only the entry body. Compose the exact assembly, runtime,
+   object and image handoffs under the named native premises. Audit the
    source-to-image bridge separately within the chain; any residual prefix-safety,
    maximal-refinement or observation-progress premise must be explicit, with an exact
    proposition and owner. Publish remaining native gaps and qualify the staged whole-path gate.
