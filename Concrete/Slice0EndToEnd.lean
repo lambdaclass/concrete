@@ -177,8 +177,8 @@ theorem registered_refines {target : Backend.LCB.Target} {maxSlots maxStack maxW
       Concrete.Elab.surfaceProgram tree = some program ∧
       SourceLCBRefines input.project program output := by
   cases route with
-  | checked => exact Chain.checked_refines rfl rfl (checkedLCBSpine.realize (ready ran) ran)
-  | unchecked => exact Chain.unchecked_refines rfl (uncheckedLCBSpine.realize (ready ran) ran)
+  | checked => exact Chain.checked_refines (checkedLCBSpine.realize (ready ran) ran)
+  | unchecked => exact Chain.unchecked_refines (uncheckedLCBSpine.realize (ready ran) ran)
 
 /-- **Registered LLVM run correspondence.** Under the exact printer premise, a successful run
 of either Slice 0 route on an LLVM profile is realized slot by slot by that route's LLVM spine,

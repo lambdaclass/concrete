@@ -10,9 +10,8 @@ import Concrete.Backend.ValidateEmit
 A realized chain (`SlotSeq.Realizes`, obtained from a chain witness by
 `SlotChainProof.realize`) hands an exact value from slot to slot, with each stage's run
 and accepted contract. This module composes those handoffs into source safety and
-behavioral refinement by the emitted LCB output, for every Slice 0 bundle whose
-elaborator (and, on the checked route, Core checker) is the registered implementation and
-on any pass lists: each pass block's postcondition (`PassPostLang`) preserves the project
+behavioral refinement by the emitted LCB output, for every Slice 0 bundle and on any pass
+lists, from the realized handoffs alone: each pass block's postcondition (`PassPostLang`) preserves the project
 and refines its input (`foldPasses_refines`).
 
 The LCB observation model has no exhaustion observation (`lcbResult_ne_resourceExhausted`),
@@ -204,24 +203,23 @@ def SourceToLCB {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     SourceLCBRefines input.project program output
 
 /-- **Checked route composition.** The realized checked chain composes the admitted
-source-to-Core bridge (`registeredSlice0ParsedAdmitted_refines`), the Core lowering contract
-and the realized lowering suffix. -/
+source-to-Core bridge over the accepted elaboration and admission handoffs
+(`acceptedSlice0ParsedAdmitted_refines`), the Core lowering contract and the realized lowering
+suffix. Every stage fact comes from the realized chain. -/
 theorem checked_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     {passes : Passes slice0 (LCBProfile target maxSlots maxStack maxWork)}
-    (wiring : passes.elaborate = IntegratedCore.elaborate slice0)
-    (checker : passes.checkCore = ConcreteSpec.Admission.checkInput)
     {input : Source} {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
     (realized : (routeSlots .checked).Realizes (registry passes) input output) :
     SourceToLCB passes input output := by
   obtain ⟨stream, lexer, ast, parser, pending, elaborator, admitted, admission, mir, lowerCore,
     lowering⟩ := realized
   obtain ⟨lexed, -, lexes, -⟩ := stage_corresponds lexer
-  obtain ⟨parsed, domain, ⟨-, parses, -⟩, -⟩ := stage_corresponds parser
-  have elaborated := (stage_corresponds elaborator).1
-  have accepted := (stage_corresponds admission).1
+  obtain ⟨parsed, -, ⟨-, parses, -⟩, -⟩ := stage_corresponds parser
+  have elaborated := (stage_corresponds elaborator).2
+  have accepted := (stage_corresponds admission).2
   have lowersCore := (stage_corresponds lowerCore).2.2.1
   obtain ⟨tree, program, shape, decoded, sourceCore, coreProject⟩ :=
-    registeredSlice0ParsedAdmitted_refines passes wiring checker domain elaborated accepted
+    acceptedSlice0ParsedAdmitted_refines passes elaborated accepted
   have astSource : ast.source = input := parses.1.trans lexes.1
   rw [astSource] at sourceCore coreProject
   have mirProject : mir.project = input.project := lowersCore.1.trans coreProject
@@ -231,25 +229,24 @@ theorem checked_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork
     sourceCore.1, behaviorTrans sourceCore.2 (behaviorTrans lowersCore.2.2.2.2.2 mirLCB)⟩
 
 /-- **Unchecked route composition.** The realized unchecked chain composes the prepared
-source-to-Core bridge (`registeredSlice0Parsed_refines`), the unchecked lowering contract and
-the realized lowering suffix. -/
+source-to-Core bridge over the accepted elaboration, eligibility and typing handoffs
+(`acceptedSlice0Parsed_refines`), the unchecked lowering contract and the realized lowering
+suffix. Every stage fact comes from the realized chain. -/
 theorem unchecked_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     {passes : Passes slice0 (LCBProfile target maxSlots maxStack maxWork)}
-    (wiring : passes.elaborate = IntegratedCore.elaborate slice0)
     {input : Source} {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}
     (realized : (routeSlots .unchecked).Realizes (registry passes) input output) :
     SourceToLCB passes input output := by
   obtain ⟨stream, lexer, ast, parser, pending, elaborator, prepared, eligibility, core, typing,
     mir, lowerUnchecked, lowering⟩ := realized
   obtain ⟨lexed, -, lexes, -⟩ := stage_corresponds lexer
-  obtain ⟨parsed, domain, ⟨-, parses, -⟩, -⟩ := stage_corresponds parser
-  have elaborated := (stage_corresponds elaborator).1
-  have eligible := (stage_corresponds eligibility).1
-  have typed := (stage_corresponds typing).1
+  obtain ⟨parsed, -, ⟨-, parses, -⟩, -⟩ := stage_corresponds parser
+  have elaborated := (stage_corresponds elaborator).2
+  have eligible := (stage_corresponds eligibility).2
+  have typed := (stage_corresponds typing).2
   have lowersCore := (stage_corresponds lowerUnchecked).2.2.1.2
-  obtain ⟨tree, program, shape, decoded, sourceCore⟩ :=
-    registeredSlice0Parsed_refines passes wiring domain elaborated eligible typed
-  have coreProject := registeredSlice0Parsed_project passes wiring domain elaborated eligible typed
+  obtain ⟨tree, program, shape, decoded, sourceCore, coreProject⟩ :=
+    acceptedSlice0Parsed_refines passes elaborated eligible typed
   have astSource : ast.source = input := parses.1.trans lexes.1
   rw [astSource] at sourceCore coreProject
   have mirProject : mir.project = input.project := lowersCore.1.trans coreProject

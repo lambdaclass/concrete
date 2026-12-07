@@ -40,11 +40,9 @@ theorem run_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : N
       ParsesWith (sliceParser slice0) stream.parserView ast ∧
       cast (sliceGrammarStartShape slice0) ast.tree = .inl tree ∧
       Concrete.Elab.surfaceProgram tree = some program ∧
-      Slice0EndToEnd.SourceLCBRefines input.project program output := by
-  have erased := run_erase (production (Slice0EndToEnd.LCBProfile target maxSlots maxStack maxWork))
-    route input
-  rw [ran] at erased
-  exact Slice0EndToEnd.registered_refines route erased.symm
+      Slice0EndToEnd.SourceLCBRefines input.project program output :=
+  Slice0EndToEnd.registered_refines route
+    ((congrArg (Except.mapError Failure.erase) ran).symm.trans (run_erase _ route input)).symm
 
 private theorem mapError_bind_ok {ε ε' α β : Type _} {x : Except ε α} {f : ε → ε'}
     {g : α → Except ε' β} {c : β} (h : (x.mapError f).bind g = .ok c) :

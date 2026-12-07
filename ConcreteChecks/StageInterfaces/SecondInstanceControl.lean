@@ -123,7 +123,7 @@ theorem runFor_ran :
 /-- **The chain derives the source theorem for the second instance**: its witness realizes the
 exact run and the shared composition applies. -/
 theorem refines : SourceToLCB (declining lcbProfile.val) source output :=
-  checked_refines rfl rfl (decliningSpine.realize ((ready_iff _ _ _).mpr ((ready_iff _ _ _).mp
+  checked_refines (decliningSpine.realize ((ready_iff _ _ _).mpr ((ready_iff _ _ _).mp
     (Concrete.Slice0EndToEnd.ready (ConcreteChecks.StageInterfaces.Slice0EndToEnd.ran .checked)))) ran)
 
 /-! ## The registered LLVM instance through the same selection and run binding -/
