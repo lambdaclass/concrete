@@ -76,6 +76,7 @@ import Concrete.Chain.Compose
 import Concrete.Premises.Print
 import Concrete.Driver.Registry
 import Concrete.Driver.Refines
+import Concrete.Driver.Slice0Registration
 import Concrete.IntegratedCore
 import Concrete.IntegratedCore.Controls
 

@@ -1787,6 +1787,9 @@ Concrete.Core.LowerMIR.validDischarges_nil_of_uncheckedWF	Quot.sound propext
 Concrete.Driver.Carriers.mk.inj	Quot.sound propext
 Concrete.Driver.Carriers.mk.injEq	Quot.sound propext
 Concrete.Driver.Carriers.mk.sizeOf_spec	Quot.sound propext
+Concrete.Driver.ChainEntry.mk.inj	
+Concrete.Driver.ChainEntry.mk.injEq	propext
+Concrete.Driver.ChainEntry.mk.sizeOf_spec	
 Concrete.Driver.ExecutableInstance.mk.inj	Quot.sound propext
 Concrete.Driver.ExecutableInstance.mk.injEq	Quot.sound propext
 Concrete.Driver.ExecutableInstance.mk.sizeOf_spec	Quot.sound propext
@@ -1829,6 +1832,12 @@ Concrete.Driver.KernelEval.source_refusal_of_sparse	Classical.choice Quot.sound 
 Concrete.Driver.KernelEval.target_ok_of_sparse	Classical.choice Quot.sound propext
 Concrete.Driver.KernelEval.target_refusal_of_sparse	Classical.choice Quot.sound propext
 Concrete.Driver.KernelEval.uncheckedCore_of_sparse	Classical.choice Quot.sound propext
+Concrete.Driver.Link.gap.inj	
+Concrete.Driver.Link.gap.injEq	propext
+Concrete.Driver.Link.gap.sizeOf_spec	
+Concrete.Driver.Link.premise.inj	
+Concrete.Driver.Link.premise.injEq	propext
+Concrete.Driver.Link.premise.sizeOf_spec	
 Concrete.Driver.ProfileFor.select?_eq_some	
 Concrete.Driver.Project.Coverage.mk.inj	
 Concrete.Driver.Project.Coverage.mk.injEq	propext
@@ -5879,13 +5888,11 @@ Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_8
 Concrete.Premises.instDecidableEqImagePremiseUse.decEq._proof_9	
 Concrete.Premises.instDecidableEqTrust._proof_1	
 Concrete.Premises.instDecidableEqTrust._proof_2	
-Concrete.Premises.registeredBirPasses_validated	Classical.choice Quot.sound propext
-Concrete.Premises.registeredEligibility_validated	Classical.choice Quot.sound propext
-Concrete.Premises.registeredMemoryPasses_validated	Classical.choice Quot.sound propext
+Concrete.Premises.registeredBirPasses_sound	Classical.choice Quot.sound propext
+Concrete.Premises.registeredMemoryPasses_sound	Classical.choice Quot.sound propext
 Concrete.Premises.registeredMemorySSA_refines	Classical.choice Quot.sound propext
-Concrete.Premises.registeredMirPasses_validated	Classical.choice Quot.sound propext
-Concrete.Premises.registeredSsaPasses_validated	Classical.choice Quot.sound propext
-Concrete.Premises.registeredTyping_validated	Classical.choice Quot.sound propext
+Concrete.Premises.registeredMirPasses_sound	Classical.choice Quot.sound propext
+Concrete.Premises.registeredSsaPasses_sound	Classical.choice Quot.sound propext
 Concrete.Premises.registered_print_iff_emit	Classical.choice Quot.sound propext
 Concrete.Refusal.backendProfile.inj	
 Concrete.Refusal.backendProfile.injEq	propext

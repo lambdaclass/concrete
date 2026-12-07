@@ -22,6 +22,7 @@ import Concrete.SourceCoreRefinement
 import Concrete.Memory.ReferenceSSAStage
 import Concrete.Slice0EndToEnd
 import Concrete.Driver.Refines
+import Concrete.Driver.Slice0Registration
 
 namespace Concrete
 
@@ -285,40 +286,27 @@ abbrev Slice0LCBImageGap : Prop :=
       ((∃ o, source.observes output o) →
         ∀ env, RunReady n build.image env → ∃ o, n.process.observes (build.image, env) o)
 
-theorem registeredEligibility_validated {slice : Slice} {profile : Concrete.Interfaces.Profile}
-    (passes : Passes slice profile) : (registry passes).eligibility.Validated :=
-  eligibilityEntry_validated (sliceLanguage slice) slice
-
-theorem registeredTyping_validated {slice : Slice} {profile : Concrete.Interfaces.Profile}
-    (passes : Passes slice profile) : (registry passes).typing.Validated :=
-  Concrete.IntegratedCore.typingEntry_validated (sliceLanguage slice) slice
-
-private def PassesCertified {slice : Slice} {profile : Concrete.Interfaces.Profile} {k : IRPoint}
-    (passes : Passes slice profile) : Prop :=
-  ∀ pass ∈ passes.passesAt k, ∀ input candidate account,
-    AtLang.WF (language := sliceLanguage slice) input →
-    pass input = some (candidate, account) →
-    ∃ acc, PassPostLang (language := sliceLanguage slice) input candidate acc
-
-theorem registeredMirPasses_validated
+/-- The four pass blocks' soundness from the ordered certification of their members
+(`Chain.PassesCertified`), on every bundle. -/
+theorem registeredMirPasses_sound
     {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile)
-    (certified : PassesCertified (k := .mir) passes) : (registry passes).mirPasses.Validated :=
-  (foldPasses_validated_iff (language := sliceLanguage slice) _).mpr certified
+    (certified : Chain.PassesCertified passes .mir) : (registry passes).mirPasses.Sound :=
+  Chain.RegistrySlot.sound .mirPasses certified
 
-theorem registeredMemoryPasses_validated
+theorem registeredMemoryPasses_sound
     {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile)
-    (certified : PassesCertified (k := .memory) passes) : (registry passes).memoryPasses.Validated :=
-  (foldPasses_validated_iff (language := sliceLanguage slice) _).mpr certified
+    (certified : Chain.PassesCertified passes .memory) : (registry passes).memoryPasses.Sound :=
+  Chain.RegistrySlot.sound .memoryPasses certified
 
-theorem registeredSsaPasses_validated
+theorem registeredSsaPasses_sound
     {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile)
-    (certified : PassesCertified (k := .ssa) passes) : (registry passes).ssaPasses.Validated :=
-  (foldPasses_validated_iff (language := sliceLanguage slice) _).mpr certified
+    (certified : Chain.PassesCertified passes .ssa) : (registry passes).ssaPasses.Sound :=
+  Chain.RegistrySlot.sound .ssaPasses certified
 
-theorem registeredBirPasses_validated
+theorem registeredBirPasses_sound
     {slice : Slice} {profile : Concrete.Interfaces.Profile} (passes : Passes slice profile)
-    (certified : PassesCertified (k := .bir) passes) : (registry passes).birPasses.Validated :=
-  (foldPasses_validated_iff (language := sliceLanguage slice) _).mpr certified
+    (certified : Chain.PassesCertified passes .bir) : (registry passes).birPasses.Sound :=
+  Chain.RegistrySlot.sound .birPasses certified
 
 /-- Coverage is indexed by projection name so the gate can compare it with
 every field of the sealed Registry, including the intra-IR pipelines. -/
@@ -327,25 +315,24 @@ structure StageCoverage where
   theoremNames : List Lean.Name := []
   premise : Option String := none
 
-def stageCoverage : List StageCoverage := [
-  ⟨`lexer, [``Concrete.Frontend.Validate.lexer_sound], none⟩,
-  ⟨`parser, [``Concrete.Frontend.Validate.parser_sound], none⟩,
-  ⟨`elaborator, [``Concrete.Frontend.Validate.elaborator_sound], none⟩,
-  ⟨`eligibility, [``registeredEligibility_validated], none⟩,
-  ⟨`typing, [``registeredTyping_validated], none⟩,
-  ⟨`admission, [``Concrete.IntegratedCore.admission_sound], none⟩,
-  ⟨`lowerCore, [``Concrete.Core.LowerMIR.lowerCore_sound], none⟩,
-  ⟨`lowerUnchecked, [``Concrete.Core.LowerMIR.lowerUnchecked_sound], none⟩,
-  ⟨`mirPasses, [``registeredMirPasses_validated], none⟩,
-  ⟨`lowerMemory, [``Concrete.Memory.Validate.lowerMemory_sound], none⟩,
-  ⟨`memoryPasses, [``registeredMemoryPasses_validated], none⟩,
-  ⟨`buildSSA, [``Concrete.Memory.ReferenceSSA.buildSSA_sound], none⟩,
-  ⟨`ssaPasses, [``registeredSsaPasses_validated], none⟩,
-  ⟨`buildBIR, [``Concrete.BIR.Build.build_registered_sound], none⟩,
-  ⟨`birPasses, [``registeredBirPasses_validated], none⟩,
-  ⟨`emit, [``Concrete.Backend.ValidateEmit.emit_sound_lcb,
-    ``Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print], some "P_print"⟩
-]
+/-- The generic theorems covering one registry slot: the slot's theorem in the registered
+chains (`Driver.slotTheorem`) for a stage edge, both backends' theorems for the emitter, and
+the block soundness theorem for a pass block. -/
+def coverageTheorems {a b : Chain.Point} (slot : Chain.RegistrySlot a b) : List Lean.Name :=
+  match slot.kind with
+  | .passes .mir => [``registeredMirPasses_sound]
+  | .passes .memory => [``registeredMemoryPasses_sound]
+  | .passes .ssa => [``registeredSsaPasses_sound]
+  | .passes .bir => [``registeredBirPasses_sound]
+  | .stage .emit => [Driver.slotTheorem .lcb slot, Driver.slotTheorem .llvm slot]
+  | .stage _ => [Driver.slotTheorem .lcb slot]
+
+/-- Registry stage coverage, derived from the chain descriptor's slot inventory. The emitter's
+LLVM theorem is conditional on the catalog premise `P_print`. -/
+def stageCoverage : List StageCoverage :=
+  Chain.allSlots.map fun s =>
+    { field := s.slot.field, theoremNames := coverageTheorems s.slot
+      premise := if s.slot.kind == .stage .emit then some "P_print" else none }
 
 /-- The headline theorems, whose axioms the golden records. -/
 def theorems : List Lean.Name := [
@@ -376,6 +363,17 @@ def theorems : List Lean.Name := [
   ``Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted,
   ``Concrete.Slice0EndToEnd.LowersMemory.refines_through,
   ``Concrete.Slice0EndToEnd.registered_refines,
+  -- The ordered chain: the descriptor equals the sealed routes, the witness realizes a run,
+  -- and the named spines from which the end-to-end theorems are derived.
+  ``Concrete.Chain.assemble_routeSlots,
+  ``Concrete.Chain.SlotChainProof.realize,
+  ``Concrete.Chain.checked_refines,
+  ``Concrete.Chain.unchecked_refines,
+  ``Concrete.Slice0EndToEnd.checkedLCBSpine,
+  ``Concrete.Slice0EndToEnd.uncheckedLCBSpine,
+  ``Concrete.Slice0EndToEnd.checkedLLVMSpine,
+  ``Concrete.Slice0EndToEnd.uncheckedLLVMSpine,
+  ``Concrete.Slice0EndToEnd.registered_realizes_llvm,
   -- The driver's run: the production bundle, its typed run and the refusal map.
   ``Concrete.Driver.production_eq,
   ``Concrete.Driver.run_erase,
@@ -551,6 +549,7 @@ def trustedBaseLines : List String :=
   all.map Premise.line ++
     discharges.map (fun entry => s!"premise {entry.id} discharged by {entry.theoremName}") ++
     composed.map ComposedTheorem.line ++
+    Driver.chains.map Driver.ChainEntry.line ++
     [buildRoute, imageObligation]
 
 open Lean in
