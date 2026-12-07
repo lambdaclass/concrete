@@ -6643,6 +6643,11 @@ ConcreteSpec.StageInterface.SurfacePreparation.bodyChecks.eq_3	propext
 ConcreteSpec.StageInterface.SurfacePreparation.bodyChecks.eq_4	propext
 ConcreteSpec.StageInterface.SurfacePreparation.bodyChecks.eq_5	propext
 ConcreteSpec.StageInterface.SurfacePreparation.bodyChecks.eq_def	propext
+ConcreteSpec.StageInterface.SurfacePreparation.bodyContext.eq_1	
+ConcreteSpec.StageInterface.SurfacePreparation.bodyContext.eq_2	
+ConcreteSpec.StageInterface.SurfacePreparation.bodyContext.eq_3	
+ConcreteSpec.StageInterface.SurfacePreparation.bodyContext.eq_4	
+ConcreteSpec.StageInterface.SurfacePreparation.bodyContext.eq_def	
 ConcreteSpec.StageInterface.SurfacePreparation.bodyLiterals.eq_1	
 ConcreteSpec.StageInterface.SurfacePreparation.bodyLiterals.eq_2	
 ConcreteSpec.StageInterface.SurfacePreparation.bodyLiterals.eq_3	
@@ -7404,6 +7409,7 @@ ConcreteSpec.Surface0.TokenValue.name.inj
 ConcreteSpec.Surface0.TokenValue.name.injEq	propext
 ConcreteSpec.Surface0.TokenValue.name.sizeOf_spec	
 ConcreteSpec.Surface0.Trivia.brecOn	
+ConcreteSpec.Surface0.UnreservedLocalName.eq_1	propext
 ConcreteSpec.Surface0.Utf8.Decodes.brecOn	propext
 ConcreteSpec.Surface0.Utf8.Encodes._sparseCasesOn_1.else_eq	propext
 ConcreteSpec.Surface0.Utf8.Encodes._sparseCasesOn_2.else_eq	propext
@@ -7724,6 +7730,7 @@ ConcreteSpec.Surface1.ProcessResult.mk.inj
 ConcreteSpec.Surface1.ProcessResult.mk.injEq	propext
 ConcreteSpec.Surface1.ProcessResult.mk.sizeOf_spec	
 ConcreteSpec.Surface1.SourcePermitted.eq_1	propext
+ConcreteSpec.Surface1.SourceProgram.declNames.eq_1	
 ConcreteSpec.Surface1.SourceProgram.mk.inj	
 ConcreteSpec.Surface1.SourceProgram.mk.injEq	propext
 ConcreteSpec.Surface1.SourceProgram.mk.sizeOf_spec	
@@ -11295,6 +11302,10 @@ _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.SurfacePrepar
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.SurfacePreparation.bodyChecks.match_1.eq_3	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.SurfacePreparation.bodyChecks.match_1.eq_4	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.SurfacePreparation.bodyChecks.match_1.eq_5	
+_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.SurfacePreparation.bodyContext.match_1.eq_1	
+_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.SurfacePreparation.bodyContext.match_1.eq_2	
+_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.SurfacePreparation.bodyContext.match_1.eq_3	
+_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.SurfacePreparation.bodyContext.match_1.eq_4	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.SurfacePreparation.body_spec	Classical.choice Quot.sound propext	+2 simp auxiliaries
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.SurfacePreparation.checkCoreBody_first_bad_literal	Classical.choice Quot.sound propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.SurfacePreparation.checkStmt_bad_literal	Quot.sound propext	+1 simp auxiliaries

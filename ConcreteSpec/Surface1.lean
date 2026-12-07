@@ -385,3 +385,4 @@ end ConcreteSpec.Surface1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.operandSlots.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.operandSlots.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.operandSlots._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Surface1.SourceProgram.declNames.eq_1

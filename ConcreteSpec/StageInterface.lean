@@ -2913,3 +2913,5 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.firstRefusal.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.preparationChecks.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.refusalOf.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.bodyContext.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.bodyContext.eq_def

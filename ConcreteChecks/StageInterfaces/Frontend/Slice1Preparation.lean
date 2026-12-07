@@ -4,6 +4,7 @@ import ConcreteSpec.Surface1
 import Concrete.Lex
 import Concrete.Parse
 import Concrete.IntegratedCore
+import Concrete.Frontend.Work
 
 /-! Controls for registered Slice 1 preparation (brief-v2 step 5).
 
@@ -335,5 +336,52 @@ theorem consume_every_check_holds :
         "struct S {}\nfn main() -> u8 { let t: S = S {}; let S {} = move t; return 2; }".toUTF8 =
       some none := by
   rw [spec_eq_sparse]; decide +kernel
+
+/-- The metered preparation of the source the registered front end decodes: its run under the
+structural budget, and that budget. -/
+private def workWith (run : ParserView →
+    Nat × Option (Except ParseRefusal (Parsed (earlySharedGrammar.value earlySharedGrammar.start))))
+    (budget : Option Nat) (bytes : ByteArray) :
+    Option ((Validation.Verdict RefusalCause Unit StraightProgram × Nat) × Nat) :=
+  match Lex.lexStream (mkSource bytes) with
+  | .error _ => none
+  | .ok stream =>
+    match (run stream.parserView).2 with
+    | some (.ok out) =>
+      match IntegratedCore.elaborate sliceOne out with
+      | .ok (.pending _ (.one src) _) =>
+        let bound := Frontend.Work.prepareUnits src * Frontend.Work.prepareScan src
+        some ((Frontend.Work.prepareSurface1W src).run (budget.getD bound), bound)
+      | _ => none
+    | _ => none
+
+private theorem work_eq_sparse (budget : Option Nat) (bytes : ByteArray) :
+    workWith (sliceParser sliceOne).run budget bytes = workWith Parse.KernelEval.runEarlySparse budget bytes := by
+  rw [funext (Parse.KernelEval.sliceParser_run_eq_sparse_for sliceOne)]
+
+/-- A metered verdict: `none` when the budget ran out, else the refusal if any. -/
+private def verdictKind : Validation.Verdict RefusalCause Unit StraightProgram → Option (Option RefusalCause)
+  | .ok _ => some none
+  | .reject r _ => some (some r)
+  | .outOfBudget => none
+
+/-- Metered preparation of the `consume` fixture succeeds within its structural budget (1360) and
+reports its exact cost, 166 steps; one step less runs out, so the count is the computation's own. -/
+theorem consume_work_exact :
+    let bytes := "struct S {}\nfn main() -> u8 { let t: S = S {}; let S {} = move t; return 2; }".toUTF8
+    (workWith (sliceParser sliceOne).run none bytes).map (fun ((v, c), b) => (verdictKind v, c, b)) =
+        some (some none, 166, 1360) ∧
+      (workWith (sliceParser sliceOne).run (some 165) bytes).map (fun ((v, _), _) => verdictKind v) =
+        some none := by
+  refine ⟨?_, ?_⟩ <;> (rw [work_eq_sparse]; decide +kernel)
+
+/-- Metered preparation refuses `256 + y` with preparation's own refusal, within its structural
+budget (1014), after 85 steps. -/
+theorem refusal_work_exact :
+    (workWith (sliceParser sliceOne).run none
+        "fn main() -> u8 { let x: u8 = 256 + y; return x; }".toUTF8).map
+        (fun ((v, c), b) => (verdictKind v, c, b)) =
+      some (some (some (.surface (.unknownLocal "y" (at_ 36 37)))), 85, 1014) := by
+  rw [work_eq_sparse]; decide +kernel
 
 end ConcreteChecks.StageInterfaces.Frontend.Slice1Preparation

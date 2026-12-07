@@ -1834,6 +1834,97 @@ Concrete.Frontend.Validate.registeredParserStage_checks	Classical.choice Quot.so
 Concrete.Frontend.Validate.registeredParserStage_validated	Classical.choice Quot.sound propext
 Concrete.Frontend.Validate.sliceParser_elaborationDomain	Classical.choice Quot.sound propext
 Concrete.Frontend.Validate.surface1SpansBind_ready	Classical.choice Quot.sound propext	+2 simp auxiliaries
+Concrete.Frontend.Work.annotationW._sparseCasesOn_1.else_eq	propext
+Concrete.Frontend.Work.annotationW._sparseCasesOn_2.else_eq	propext
+Concrete.Frontend.Work.annotationW_cost	Quot.sound propext
+Concrete.Frontend.Work.annotationW_cost._proof_1_3	Quot.sound propext
+Concrete.Frontend.Work.annotationW_outcome	Quot.sound propext
+Concrete.Frontend.Work.binderW_cost	Quot.sound propext
+Concrete.Frontend.Work.binderW_cost._proof_1_2	Quot.sound propext
+Concrete.Frontend.Work.binderW_cost._proof_1_4	Quot.sound propext
+Concrete.Frontend.Work.binderW_outcome	Quot.sound propext
+Concrete.Frontend.Work.body1W.eq_1	propext
+Concrete.Frontend.Work.body1W.eq_2	propext
+Concrete.Frontend.Work.body1W.eq_3	propext
+Concrete.Frontend.Work.body1W.eq_4	propext
+Concrete.Frontend.Work.body1W.eq_5	propext
+Concrete.Frontend.Work.body1W.eq_6	propext
+Concrete.Frontend.Work.body1W.eq_def	propext
+Concrete.Frontend.Work.body1W_cost	Quot.sound propext
+Concrete.Frontend.Work.body1W_cost._proof_1_10	Quot.sound propext
+Concrete.Frontend.Work.body1W_cost._proof_1_11	Quot.sound propext
+Concrete.Frontend.Work.body1W_cost._proof_1_12	Quot.sound propext
+Concrete.Frontend.Work.body1W_cost._proof_1_17	Quot.sound propext
+Concrete.Frontend.Work.body1W_cost._proof_1_18	Quot.sound propext
+Concrete.Frontend.Work.body1W_cost._proof_1_19	Quot.sound propext
+Concrete.Frontend.Work.body1W_cost._proof_1_20	Quot.sound propext
+Concrete.Frontend.Work.body1W_cost._proof_1_21	Quot.sound propext
+Concrete.Frontend.Work.body1W_cost._proof_1_22	Quot.sound propext
+Concrete.Frontend.Work.body1W_outcome	Quot.sound propext
+Concrete.Frontend.Work.bodyContextW.eq_1	
+Concrete.Frontend.Work.bodyContextW.eq_2	
+Concrete.Frontend.Work.bodyContextW.eq_3	
+Concrete.Frontend.Work.bodyContextW.eq_4	
+Concrete.Frontend.Work.bodyContextW.eq_def	
+Concrete.Frontend.Work.bodyContextW_cost	Quot.sound propext
+Concrete.Frontend.Work.bodyContextW_outcome	propext
+Concrete.Frontend.Work.bodyUnits.eq_1	propext
+Concrete.Frontend.Work.declsReservedW.eq_1	propext
+Concrete.Frontend.Work.declsReservedW.eq_2	propext
+Concrete.Frontend.Work.declsReservedW.eq_def	propext
+Concrete.Frontend.Work.declsReservedW_cost	Quot.sound propext
+Concrete.Frontend.Work.declsReservedW_cost._proof_1_4	Quot.sound propext
+Concrete.Frontend.Work.declsReservedW_outcome	Quot.sound propext
+Concrete.Frontend.Work.expr1W.eq_1	propext
+Concrete.Frontend.Work.expr1W.eq_2	propext
+Concrete.Frontend.Work.expr1W.eq_3	propext
+Concrete.Frontend.Work.expr1W.eq_4	propext
+Concrete.Frontend.Work.expr1W.eq_5	propext
+Concrete.Frontend.Work.expr1W.eq_6	propext
+Concrete.Frontend.Work.expr1W.eq_def	propext
+Concrete.Frontend.Work.expr1W_cost	Quot.sound propext
+Concrete.Frontend.Work.expr1W_cost._proof_1_12	Quot.sound propext
+Concrete.Frontend.Work.expr1W_cost._proof_1_13	Quot.sound propext
+Concrete.Frontend.Work.expr1W_cost._proof_1_14	Quot.sound propext
+Concrete.Frontend.Work.expr1W_cost._proof_1_15	Quot.sound propext
+Concrete.Frontend.Work.expr1W_outcome	Quot.sound propext
+Concrete.Frontend.Work.exprUnits._sparseCasesOn_1.else_eq	propext
+Concrete.Frontend.Work.exprUnits.eq_1	propext
+Concrete.Frontend.Work.exprUnits.eq_2	propext
+Concrete.Frontend.Work.exprUnits.eq_def	propext
+Concrete.Frontend.Work.exprUnits_pos	Quot.sound propext
+Concrete.Frontend.Work.listLookupW.eq_1	
+Concrete.Frontend.Work.listLookupW.eq_2	
+Concrete.Frontend.Work.listLookupW.eq_def	
+Concrete.Frontend.Work.listLookupW_cost	Quot.sound propext
+Concrete.Frontend.Work.listLookupW_cost._proof_1_4	Quot.sound propext
+Concrete.Frontend.Work.listLookupW_outcome	Quot.sound propext
+Concrete.Frontend.Work.memW.congr_simp	Quot.sound
+Concrete.Frontend.Work.memW.eq_1	
+Concrete.Frontend.Work.memW.eq_2	
+Concrete.Frontend.Work.memW.eq_def	
+Concrete.Frontend.Work.memW_cost	Quot.sound propext
+Concrete.Frontend.Work.memW_cost._proof_1_4	Quot.sound propext
+Concrete.Frontend.Work.memW_outcome	Quot.sound propext	+1 simp auxiliaries
+Concrete.Frontend.Work.prepareSurface1W.eq_1	propext
+Concrete.Frontend.Work.prepareSurface1W_cost	Quot.sound propext
+Concrete.Frontend.Work.prepareSurface1W_cost._proof_1_2	Quot.sound propext
+Concrete.Frontend.Work.prepareSurface1W_cost._proof_1_3	Quot.sound propext
+Concrete.Frontend.Work.prepareSurface1W_cost._proof_1_4	Quot.sound propext
+Concrete.Frontend.Work.prepareSurface1W_outcome	Quot.sound propext
+Concrete.Frontend.Work.prepareSurface1W_run	Quot.sound propext
+Concrete.Frontend.Work.refuse.eq_1	
+Concrete.Frontend.Work.reservedW.eq_1	propext
+Concrete.Frontend.Work.reservedW_cost	Quot.sound propext
+Concrete.Frontend.Work.reservedW_cost._proof_1_1	Quot.sound propext
+Concrete.Frontend.Work.reservedW_cost._proof_1_2	Quot.sound propext
+Concrete.Frontend.Work.reservedW_cost._proof_1_3	Quot.sound propext
+Concrete.Frontend.Work.reservedW_outcome	Quot.sound propext
+Concrete.Frontend.Work.stmtUnits.eq_1	propext
+Concrete.Frontend.Work.stmtUnits.eq_2	propext
+Concrete.Frontend.Work.stmtUnits.eq_3	propext
+Concrete.Frontend.Work.verdictOf.eq_1	
+Concrete.Frontend.Work.verdictOf.eq_2	
 Concrete.FrontendPremises.parse_discharged	Quot.sound propext
 Concrete.ImageTheorem.Elaborates.originWellFormed	propext
 Concrete.ImageTheorem.ElaboratesBindings.brecOn	propext
@@ -5878,8 +5969,24 @@ Concrete.Validation.Checker.bind.eq_2
 Concrete.Validation.Checker.bind.eq_3	
 Concrete.Validation.Checker.bind.eq_def	
 Concrete.Validation.Checker.brecOn.eq	
+Concrete.Validation.Checker.cost.eq_1	
+Concrete.Validation.Checker.cost.eq_2	
+Concrete.Validation.Checker.cost.eq_3	
+Concrete.Validation.Checker.cost.eq_def	
+Concrete.Validation.Checker.cost_bind	Quot.sound propext
+Concrete.Validation.Checker.cost_bind._proof_1_14	Quot.sound propext
+Concrete.Validation.Checker.cost_bind._sparseCasesOn_1.else_eq	propext
+Concrete.Validation.Checker.cost_bind_le	Quot.sound propext
+Concrete.Validation.Checker.cost_bind_le._proof_1_1	Quot.sound propext
+Concrete.Validation.Checker.cost_bind_le._proof_1_2	Quot.sound propext
 Concrete.Validation.Checker.guard.eq_1	
 Concrete.Validation.Checker.guard_sound	Quot.sound propext
+Concrete.Validation.Checker.outcome.eq_1	
+Concrete.Validation.Checker.outcome.eq_2	
+Concrete.Validation.Checker.outcome.eq_3	
+Concrete.Validation.Checker.outcome.eq_def	
+Concrete.Validation.Checker.outcome_bind	propext
+Concrete.Validation.Checker.outcome_ne_outOfBudget	propext
 Concrete.Validation.Checker.pure.inj	
 Concrete.Validation.Checker.pure.injEq	propext
 Concrete.Validation.Checker.pure.sizeOf_spec	
@@ -5895,6 +6002,9 @@ Concrete.Validation.Checker.run_bind	Quot.sound propext
 Concrete.Validation.Checker.run_bind._proof_1_4	Quot.sound propext
 Concrete.Validation.Checker.run_bind._proof_1_5	Quot.sound propext
 Concrete.Validation.Checker.run_bind._proof_1_6	Quot.sound propext
+Concrete.Validation.Checker.run_of_cost_le	Quot.sound propext
+Concrete.Validation.Checker.run_of_cost_le._proof_1_1	Quot.sound propext
+Concrete.Validation.Checker.run_of_lt_cost	Quot.sound propext
 Concrete.Validation.Checker.run_step_succ	Quot.sound propext
 Concrete.Validation.Checker.run_step_succ._proof_1_8	Quot.sound propext
 Concrete.Validation.Checker.spent_le_budget	propext
@@ -7893,6 +8003,61 @@ _private.Concrete.Frontend.Validate.0.Except.map.match_1.eq_1
 _private.Concrete.Frontend.Validate.0.Except.map.match_1.eq_2	
 _private.Concrete.Frontend.Validate.0.List.filterMap.match_1.eq_1	
 _private.Concrete.Frontend.Validate.0.List.filterMap.match_1.eq_2	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.annotationW.match_1.eq_1	propext
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.annotationW.match_1.eq_2	propext
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.annotationW.match_1.eq_3	propext
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.body1W.match_1.eq_1	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.body1W.match_3.eq_1	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.body1W.match_3.eq_2	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.body1W.match_5.eq_1	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.body1W.match_5.eq_2	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.body1W.match_7.eq_1	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.body1W.match_7.eq_2	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.body1W.match_7.eq_3	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.body1W.match_7.eq_4	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.body1W.match_7.eq_5	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.bodyContextW.match_1.eq_1	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.bodyContextW.match_1.eq_2	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.bodyContextW.match_1.eq_3	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.bodyContextW.match_1.eq_4	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.declsReservedW.match_1.eq_1	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.declsReservedW.match_1.eq_2	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.expr1W.match_1.eq_1	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.expr1W.match_1.eq_2	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.expr1W.match_3.eq_1	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.expr1W.match_3.eq_2	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.expr1W.match_5.eq_1	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.expr1W.match_7.eq_1	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.expr1W.match_9.eq_1	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.expr1W.match_9.eq_2	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.expr1W.match_9.eq_3	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.expr1W.match_9.eq_4	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.expr1W.match_9.eq_5	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.exprUnits.match_1.eq_1	propext
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.exprUnits.match_1.eq_2	propext
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.listLookupW.match_1.eq_1	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.listLookupW.match_1.eq_2	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.memW.match_1.eq_1	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.memW.match_1.eq_2	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.stmtUnits.match_1.eq_1	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.stmtUnits.match_1.eq_2	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.stmtUnits.match_1.eq_3	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.verdictOf.match_1.eq_1	
+_private.Concrete.Frontend.Work.0.Concrete.Frontend.Work.verdictOf.match_1.eq_2	
+_private.Concrete.Frontend.Work.0.Concrete.Validation.Checker.outcome_bind.match_1.eq_1	
+_private.Concrete.Frontend.Work.0.Concrete.Validation.Checker.outcome_bind.match_1.eq_2	
+_private.Concrete.Frontend.Work.0.Concrete.Validation.Checker.outcome_bind.match_1.eq_3	
+_private.Concrete.Frontend.Work.0.ConcreteSpec.StageInterface.SurfacePreparation.annotation.match_1.eq_1	propext
+_private.Concrete.Frontend.Work.0.ConcreteSpec.StageInterface.SurfacePreparation.annotation.match_1.eq_2	propext
+_private.Concrete.Frontend.Work.0.ConcreteSpec.StageInterface.SurfacePreparation.annotation.match_1.eq_3	propext
+_private.Concrete.Frontend.Work.0.ConcreteSpec.StageInterface.SurfacePreparation.body1.match_1.eq_1	
+_private.Concrete.Frontend.Work.0.ConcreteSpec.StageInterface.SurfacePreparation.body1.match_1.eq_2	
+_private.Concrete.Frontend.Work.0.ConcreteSpec.StageInterface.SurfacePreparation.body1.match_3.eq_1	propext
+_private.Concrete.Frontend.Work.0.ConcreteSpec.StageInterface.SurfacePreparation.body1.match_3.eq_2	propext
+_private.Concrete.Frontend.Work.0.ConcreteSpec.StageInterface.SurfacePreparation.expr.match_3.eq_1	
+_private.Concrete.Frontend.Work.0.ConcreteSpec.StageInterface.SurfacePreparation.expr.match_3.eq_2	
+_private.Concrete.Frontend.Work.0.Except.map.match_1.eq_1	
+_private.Concrete.Frontend.Work.0.Except.map.match_1.eq_2	
 _private.Concrete.IntegratedCore.0.Concrete.IntegratedCore.fromTree_corresponds	Quot.sound propext
 _private.Concrete.IntegratedCore.0.Concrete.Interfaces.SliceElaboration.match_1.eq_1	propext
 _private.Concrete.IntegratedCore.0.Concrete.Interfaces.SliceElaboration.match_1.eq_2	propext
@@ -12132,6 +12297,11 @@ _private.Concrete.Theorem.0.Concrete.ImageTheorem.coreEvaluationWith.match_1.eq_
 _private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.bind.match_1.eq_1	
 _private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.bind.match_1.eq_2	
 _private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.bind.match_1.eq_3	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.cost_bind.match_1.eq_1	propext
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.cost_bind.match_1.eq_2	propext
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.outcome_bind.match_1.eq_1	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.outcome_bind.match_1.eq_2	
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.outcome_bind.match_1.eq_3	
 _private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.run.match_1.eq_1	propext
 _private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.run.match_1.eq_2	propext
 _private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining.eq_1	
@@ -12147,6 +12317,11 @@ _private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining_
 _private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining_bind.match_1.eq_2	
 _private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining_bind.match_1.eq_3	
 _private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining_le	Quot.sound propext
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining_of_cost_le	Quot.sound propext
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining_of_cost_le._proof_1_14	Quot.sound propext
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining_of_cost_le._proof_1_15	Quot.sound propext
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining_of_lt_cost	Quot.sound propext
+_private.Concrete.Validation.Checker.0.Concrete.Validation.Checker.runRemaining_of_lt_cost._proof_1_10	Quot.sound propext
 _private.Concrete.Validation.Lockstep.0.Concrete.Validation.foldPairs.match_1.eq_1	propext
 _private.Concrete.Validation.Lockstep.0.Concrete.Validation.foldPairs.match_1.eq_2	propext
 _private.Concrete.Validation.Lockstep.0.Concrete.Validation.foldPairs.match_1.eq_3	propext
