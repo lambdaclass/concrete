@@ -153,6 +153,97 @@ inductive Derives : List Token → SourceProgram → Prop
         fixed .rparen rp, fixed .arrow arrow, fixed .u8 ty, fixed .lbrace lb] ++
         body ++ [fixed .rbrace rb]) ⟨decls, name, nameSpan, statements, rb⟩
 
+/-! ## Retained locations
+
+Every location the decoded program keeps, and the exact-extent law: each derived extent runs
+from its first written token's start to its last written token's end. -/
+
+def Expr.spans : Expr → List Span
+  | .integer _ _ span | .local _ span => [span]
+  | .construct _ nameSpan extent => [nameSpan, extent]
+  | .move _ keyword nameSpan => [keyword, nameSpan]
+  | .add left right site => left.spans ++ right.spans ++ [site]
+
+def LetTail.spans : LetTail → List Span
+  | .typed _ tySpan => [tySpan]
+  | .destructure close => [close]
+
+def Statement.spans : Statement → List Span
+  | .bind _ tail rhs nameSpan rhsSpan span => nameSpan :: tail.spans ++ rhs.spans ++ [rhsSpan, span]
+  | .ret rhs operand span => rhs.spans ++ [operand, span]
+  | .call _ site span => [site, span]
+
+def Decl.spans (decl : Decl) : List Span := [decl.nameSpan, decl.span]
+
+/-- Every location retained by a decoded program, in written order. -/
+def SourceProgram.spans (src : SourceProgram) : List Span :=
+  src.decls.flatMap Decl.spans ++ src.nameSpan :: src.body.flatMap Statement.spans ++
+    [src.closeBrace]
+
+/-- The written extent of a nonempty token sequence. -/
+def tokensExtent (tokens : List Token) : Option Span := do
+  let first ← tokens.head?
+  let last ← tokens.getLast?
+  return extent first.span last.span
+
+theorem extent_self (span : Span) : extent span span = span := rfl
+
+theorem extent_extent (a b c : Span) : extent (extent a b) c = extent a c := rfl
+
+private theorem getLast?_cons_append {α : Type} (a : α) (xs ys : List α) {x : α}
+    (h : xs.getLast? = some x) :
+    (a :: (xs ++ ys)).getLast? = some (ys.getLast?.getD x) := by
+  rw [List.getLast?_cons, List.getLast?_append, h]
+  cases ys.getLast? <;> rfl
+
+mutual
+  theorem ExprDerives.extent_exact : ∀ {tokens : List Token} {e : Expr} {span : Span},
+      ExprDerives tokens e span → tokensExtent tokens = some span
+    | _, _, _, .expr (head := head) (tail := tail) hAtom hMore => by
+      have ha := AtomDerives.extent_exact hAtom
+      have hm := MoreDerives.extent_exact hMore
+      unfold tokensExtent at ha ⊢
+      cases hh : head.head? with
+      | none => rw [hh] at ha; cases ha
+      | some first =>
+        cases hl : head.getLast? with
+        | none => rw [hh, hl] at ha; cases ha
+        | some last =>
+          rw [hh, hl] at ha
+          cases Option.some.inj ha
+          rw [List.head?_append, hh, List.getLast?_append, hl, hm]
+          cases tail.getLast? <;> rfl
+
+  /-- A `+` tail ends at its last written token, or where its left operand ends. -/
+  theorem MoreDerives.extent_exact : ∀ {lhs : Expr} {lhsSpan : Span} {tokens : List Token}
+      {result : Expr} {span : Span}, MoreDerives lhs lhsSpan tokens result span →
+      span = extent lhsSpan ((tokens.getLast?.map Token.span).getD lhsSpan)
+    | _, _, _, _, _, .nil _ _ => rfl
+    | _, lhsSpan, _, _, _, .more (head := head) (tail := tail) (rhsSpan := rhsSpan) hAtom hMore => by
+      have ha := AtomDerives.extent_exact hAtom
+      have hm := MoreDerives.extent_exact hMore
+      unfold tokensExtent at ha
+      cases hh : head.head? with
+      | none => rw [hh] at ha; cases ha
+      | some first =>
+        cases hl : head.getLast? with
+        | none => rw [hh, hl] at ha; cases ha
+        | some last =>
+          rw [hh, hl] at ha
+          cases Option.some.inj ha
+          rw [hm, getLast?_cons_append _ _ _ hl]
+          cases tail.getLast? <;> rfl
+
+  theorem AtomDerives.extent_exact : ∀ {tokens : List Token} {e : Expr} {span : Span},
+      AtomDerives tokens e span → tokensExtent tokens = some span
+    | _, _, _, .integer .. | _, _, _, .local .. | _, _, _, .construct .. | _, _, _, .move .. => rfl
+    | _, _, _, .group (inner := inner) lp rp _ => by
+      unfold tokensExtent
+      simp only [List.head?_cons, List.getLast?_cons, List.getLast?_append, Option.some_or,
+        Option.getD_some]
+      rfl
+end
+
 /-- The builtin type spellings reserved by the shared lexical specification. -/
 abbrev builtinTypeNames : List String := Surface0.builtinTypeNames
 
