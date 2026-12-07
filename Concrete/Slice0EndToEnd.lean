@@ -40,7 +40,7 @@ def passes (profile : Profile) : Passes slice0 profile := Driver.production prof
 
 /-- The production bundle registers no intra-IR passes, so every pass block is certified. -/
 theorem passes_certified (profile : Profile) (k : IRPoint) : PassesCertified (passes profile) k :=
-  fun _ member => nomatch member
+  (passesCertified_iff_mem _ _).mpr fun _ member => nomatch member
 
 /-- The shared lowering suffix of every Slice 0 spine, given the emitter's contract. -/
 theorem loweringSpine {profile : Profile} (emit : Stage.Sound (passes profile) .emit) :

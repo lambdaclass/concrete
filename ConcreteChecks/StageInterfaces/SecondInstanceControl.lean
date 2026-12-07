@@ -38,6 +38,7 @@ def decliningInstance : Driver.ExecutableInstance ⟨slice0, .lcb, .checked⟩ :
 
 theorem declining_certified (profile : Profile) (k : IRPoint) :
     PassesCertified (declining profile) k := by
+  refine (passesCertified_iff_mem _ _).mpr ?_
   intro pass member _ _ _ _ accepted
   cases k <;> simp only [declining, Concrete.Slice0EndToEnd.passes] at member <;> cases member
   · simp at accepted

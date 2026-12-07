@@ -1643,6 +1643,7 @@ Concrete.Chain.instDecidableEqSlotKind.decEq._proof_4
 Concrete.Chain.instDecidableEqSlotKind.decEq._proof_5	
 Concrete.Chain.instDecidableEqSlotKind.decEq._proof_6	
 Concrete.Chain.lowering_refines	Classical.choice Quot.sound propext
+Concrete.Chain.passesCertified_iff_mem	Quot.sound propext
 Concrete.Chain.ready_iff	Classical.choice Quot.sound propext
 Concrete.Chain.typing_sound	Classical.choice Quot.sound propext
 Concrete.Chain.unchecked_refines	Classical.choice Quot.sound propext

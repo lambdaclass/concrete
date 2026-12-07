@@ -18,9 +18,9 @@ private def soundEdge (edge : Edge)
 
 private def passCertified {slice : Slice} {profile : Concrete.Interfaces.Profile}
     (passes : Passes slice profile) (k : IRPoint) : Prop :=
-  ∀ pass ∈ passes.passesAt k, ∀ input candidate account,
+  ∀ (i : Nat) (_ : i < (passes.passesAt k).length) input candidate account,
     AtLang.WF (language := sliceLanguage slice) input →
-    pass input = some (candidate, account) →
+    (passes.passesAt k)[i] input = some (candidate, account) →
     ∃ acc, PassPostLang (language := sliceLanguage slice) input candidate acc
 
 private def lexerWitness := soundEdge .lexer (fun p => p.lex = Concrete.Lex.lexStream)

@@ -1,5 +1,6 @@
 import Lean.Elab.Command
 import Concrete.Premises
+import ConcreteChecks.SemanticBinders
 
 /-!
 Theorem-chain gate (R-0743 step 7d.1). For every registered chain (`Concrete.Driver.chains`) it
@@ -37,6 +38,10 @@ gate reads the registration as data and names no slice, key count or instance of
    of the key's backend appears exactly once; every pinned statement is a proposition.
 8. Axioms: the roots, spines, compositions, driver theorems and every `Concrete.Chain`
    declaration depend only on propext, Quot.sound and Classical.choice.
+9. Semantic binders: the shared engine of the frozen audit (`ConcreteChecks.SemanticBinders`)
+   finds no open semantic binder in the spines, compositions, driver theorems, semantically
+   composed roots and their statements, the realization and the pass-block contract, with the
+   registered bundles audited as data (`auditedDeclarations`, `checkBinders`).
 
 Controls run the same checker on mutated inputs and require the targeted diagnostic.
 -/
@@ -485,6 +490,49 @@ def productionRoots (inputs : Inputs) : List Name :=
   (inputs.chains.flatMap fun c =>
     [c.spine, c.root] ++ c.compose.toList ++ (c.driver.map (·.1)).toList).eraseDups
 
+/-- The registered executable bundles: each chain's bundle and the executable bundle it
+unfolds to (`fun profile => bundle profile`). -/
+def bundles (inputs : Inputs) : MetaM (List Name) := do
+  let mut names := []
+  for c in inputs.chains do
+    names := names ++ [c.passes]
+    if let some value := (← getConstInfo c.passes).value? then
+      let body ← lambdaTelescope value fun _ b => pure b
+      if let some head := body.getAppFn.constName? then names := names ++ [head]
+  return names.eraseDups
+
+/-- The declarations whose statements the semantic-binder audit inspects: every spine, shared
+composition and driver theorem with its statement; every root that composes its realized chain
+semantically, with its statement; the realization every root goes through and the pass-block
+contract; and every slot theorem of the `Concrete.Chain` namespace. A root without a composition
+concludes only the structural realization of its run (`SlotSeq.Realizes`), whose stage contracts
+its audited spine already carries. The native gap statements quantify over native models by
+design and are checked by name, endpoints and kind instead. -/
+def auditedDeclarations (inputs : Inputs) : List Name :=
+  (inputs.chains.flatMap (fun c =>
+    [c.spine] ++ c.compose.toList ++ (c.driver.map fun d => [d.1, d.2]).toList.flatten ++
+      (if c.compose.isSome then [c.root, c.rootStatement] else []) ++
+      ((routeSlots c.key.route).slots.map (c.binding · |>.witness)).filter (`Concrete.Chain).isPrefixOf) ++
+    [``SlotChainProof.realize, ``PassesCertified]).eraseDups
+
+/-- No audited declaration has an open semantic binder. The registered bundles are audited as
+data: their executable fields' types are audited by `badRegisteredPasses`, and their code is not
+a statement, so they are made irreducible for the audit and their bodies are not scanned. A
+successful registered run with a data output may be a hypothesis of an audited statement. -/
+def checkBinders (atoms names : List Name) : MetaM (Except String Unit) := do
+  let env ← getEnv
+  for a in atoms do setReducibilityStatus a .irreducible
+  let (result, _) ← (do
+    if let some (field, reason) ← EndToEndAudit.badRegisteredPasses then
+      return Except.error s!"the registered pass field {field} contains an open semantic model: {reason}"
+    for name in names do
+      if let some (origin, binder) ← EndToEndAudit.checkDecl name then
+        return Except.error s!"{name}: open semantic binder {binder} in {origin}"
+    return .ok () : EndToEndAudit.AuditM (Except String Unit)).run
+      { opaqueData := atoms, runOrigins := names }
+  setEnv env
+  return result
+
 /-- The whole gate. -/
 def check (inputs : Inputs) : MetaM (Except String Unit) := do
   let steps : List (MetaM (Except String Unit)) :=
@@ -493,7 +541,8 @@ def check (inputs : Inputs) : MetaM (Except String Unit) := do
     inputs.chains.map (checkSpine inputs) ++ [checkAxioms (inputs.chains.map (·.spine))] ++
     inputs.chains.map (checkComposition inputs) ++
     inputs.chains.map (checkRoot inputs) ++ inputs.chains.map (checkDriver inputs) ++
-    [do checkAxioms (productionRoots inputs ++ (← chainDeclarations))]
+    [do checkAxioms (productionRoots inputs ++ (← chainDeclarations)),
+     do checkBinders (← bundles inputs) (auditedDeclarations inputs)]
   for step in steps do
     if let .error message ← step then return .error message
   return .ok ()
@@ -613,6 +662,11 @@ theorem bypassDriver : Concrete.Premises.Slice0DriverRefines := by
   exact bypassRefines route
     ((congrArg (Except.mapError Failure.erase) ran).symm.trans (run_erase _ route input)).symm
 
+/-- The public statement under a caller-selected decoder: an open semantic binder. -/
+def PlantedBinderStatement : Prop :=
+  ∀ decode : ByteArray → Option UInt8, decode ByteArray.empty ≠ none →
+    Concrete.Premises.Slice0SourceToLCB
+
 end TheoremChainControls
 
 /-! ## Run -/
@@ -720,6 +774,13 @@ open TheoremChain in
     unless (message.splitOn diagnostic).length > 1 do
       throwError "theorem chain control {what}: expected {diagnostic}, got {message}"
     IO.println s!"ok   control: the theorem chain rejects {what}"
+  -- The production semantic-binder audit rejects a caller-selected decoder in a statement over
+  -- the registered bundle.
+  let .error message ← checkBinders (← bundles base) [``TheoremChainControls.PlantedBinderStatement]
+    | throwError "theorem chain accepted an open semantic binder"
+  unless (message.splitOn "open semantic binder decode").length > 1 do
+    throwError "theorem chain control an open semantic binder: got {message}"
+  IO.println "ok   control: the theorem chain rejects an open semantic binder in a production statement"
   IO.println "ok   theorem chain: every registered route and backend derives its theorem from its ordered witness"
 
 /-! ## Ill-typed witnesses

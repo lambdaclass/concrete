@@ -138,13 +138,29 @@ theorem RegistrySlot.bridged {slice : Slice} {profile : Profile} (passes : Passe
 /-! ## Expected slot contracts -/
 
 /-- Ordered certification of the passes registered at `k`: every accepted candidate of each
-member pass, from a well-formed input, satisfies the pass postcondition. -/
+member pass, by its position in the registered list, from a well-formed input, satisfies the
+pass postcondition. -/
 def PassesCertified {slice : Slice} {profile : Profile} (passes : Passes slice profile)
     (k : IRPoint) : Prop :=
-  ∀ pass ∈ passes.passesAt k, ∀ input candidate account,
+  ∀ (i : Nat) (member : i < (passes.passesAt k).length) input candidate account,
     AtLang.WF (language := sliceLanguage slice) input →
-    pass input = some (candidate, account) →
+    (passes.passesAt k)[i] input = some (candidate, account) →
     ∃ acc, PassPostLang (language := sliceLanguage slice) input candidate acc
+
+/-- Certification by position is certification of every member. -/
+theorem passesCertified_iff_mem {slice : Slice} {profile : Profile} (passes : Passes slice profile)
+    (k : IRPoint) :
+    PassesCertified passes k ↔
+      ∀ pass ∈ passes.passesAt k, ∀ input candidate account,
+        AtLang.WF (language := sliceLanguage slice) input →
+        pass input = some (candidate, account) →
+        ∃ acc, PassPostLang (language := sliceLanguage slice) input candidate acc := by
+  constructor
+  · intro h pass member
+    obtain ⟨i, bound, rfl⟩ := List.getElem_of_mem member
+    exact h i bound
+  · intro h i bound
+    exact h _ (List.getElem_mem bound)
 
 /-- The exact contract each slot must meet: `Stage.Sound` of its edge, or the ordered
 certification of its pass block. -/
@@ -163,7 +179,7 @@ theorem RegistrySlot.sound {slice : Slice} {profile : Profile} {passes : Passes 
   | _, _, .lowerMemory, h | _, _, .buildSSA, h | _, _, .buildBIR, h | _, _, .emit, h =>
     ⟨.last h.1, h.2, trivial⟩
   | _, _, .mirPasses, h | _, _, .memoryPasses, h | _, _, .ssaPasses, h | _, _, .birPasses, h =>
-    ⟨(foldPasses_validated_iff _).mpr h, foldPasses_trusted _⟩
+    ⟨(foldPasses_validated_iff _).mpr ((passesCertified_iff_mem _ _).mp h), foldPasses_trusted _⟩
 
 /-! ## The witness -/
 
@@ -236,7 +252,7 @@ example {slice : Slice} {profile : Profile} (passes : Passes slice profile) :
       ∃ edge : Stage (Carrier slice profile .ssa) StageFailure (Carrier slice profile .ssa),
         (RegistrySlot.ssaPasses.pipeline (registry declining)) = .next edge .done := by
   intro declining
-  refine ⟨fun _ member _ _ _ _ declined => ?_, _, rfl⟩
+  refine ⟨(passesCertified_iff_mem _ _).mpr fun _ member _ _ _ _ declined => ?_, _, rfl⟩
   simp only [declining, List.mem_singleton] at member
   subst member
   simp at declined
