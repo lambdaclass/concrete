@@ -248,8 +248,11 @@ end
 
 Statement-order site numbering from written syntax, in the `Slice0Source.operandSlots`
 convention. Each Core statement the written program emits occupies one slot, in emission
-order. An atomic left operand takes a slot of its own when its right sibling is compound,
-because it is materialized before the right operand is lowered. An addition's site is the slot
+order. An operand other than an integer or a local read (an addition, a move or a
+constructor) is materialized into a temporary of its own. A scalar left operand takes a slot of
+its own when its right sibling is materialized, because it is materialized before the right
+operand is lowered. A move or constructor operand of an addition is always refused by Core
+typing or read modes; its slot keeps those refusals in written order. An addition's site is the slot
 of the statement that performs it, and a call's site is the slot after every statement emitted
 before it. Preparation (`prepareSurface1`) is specified against these slots. -/
 
@@ -257,16 +260,22 @@ def Expr.compound : Expr → Bool
   | .add .. => true
   | _ => false
 
+/-- An operand that is materialized into a temporary: anything but an integer or a local read. -/
+def Expr.materialized : Expr → Bool
+  | .integer .. | .local .. => false
+  | _ => true
+
 /-- Slots occupied by an expression used as an operand. -/
 def operandSlots : Expr → Nat
   | .add left right _ =>
-    operandSlots left + (if !left.compound && right.compound then 1 else 0) +
+    operandSlots left + (if !left.materialized && right.materialized then 1 else 0) +
       operandSlots right + 1
+  | .move .. | .construct .. => 1
   | _ => 0
 
 /-- Slots taken before the right operand of `left + right` starts. -/
 def leftSlots (left right : Expr) : Nat :=
-  operandSlots left + (if !left.compound && right.compound then 1 else 0)
+  operandSlots left + (if !left.materialized && right.materialized then 1 else 0)
 
 /-- A binding emits its own statement; a compound right-hand side is that statement. -/
 def bindingSlots (rhs : Expr) : Nat :=

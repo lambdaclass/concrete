@@ -1439,6 +1439,168 @@ def prepareSurface0 (ast : Surface0.Program) (_purpose : Purpose := .admission) 
 theorem prepareSurface0_purpose_indep (ast : Surface0.Program) (p₁ p₂ : Purpose) :
     prepareSurface0 ast p₁ = prepareSurface0 ast p₂ := rfl
 
+/-! ### Slice 1 preparation
+
+`prepareSurface1` resolves names in one left-to-right traversal of the located Slice 1 AST and
+emits the canonical straight-line fragment. Within a binding it checks the binder, then the
+annotation, then the right-hand side, in written order. It keeps `Surface1.StructDeclared` for
+annotations and destructure patterns; expression typing, read modes, ownership, literal range and
+arithmetic evidence are left to Core. -/
+
+/-- The emitted bindings (reversed) and the next fresh variable. -/
+structure State1 where
+  next : Nat := 0
+  bindings : List LocatedStraightBinding := []
+
+/-- A lowered Slice 1 operand: a scalar right-hand side, a move or an empty constructor, each with
+the span of the written operation. -/
+inductive Rhs1 where
+  | scalar (rhs : Rhs)
+  | move (x : Var) (span : Surface0.Span)
+  | construct (name : Name) (span : Surface0.Span)
+
+def Rhs1.expr : Rhs1 → StraightExpr
+  | .scalar (.atom a) => .scalar (.atom a.atom)
+  | .scalar (.add l r _) => .scalar (.add l.atom r.atom)
+  | .move x _ => .move x
+  | .construct name _ => .construct name
+
+/-- The written operation: an atom's own span, an addition's operator, the moved name, or a
+constructor's extent. -/
+def Rhs1.span : Rhs1 → Surface0.Span
+  | .scalar (.atom a) => a.span
+  | .scalar (.add _ _ site) => site
+  | .move _ span | .construct _ span => span
+
+def State1.emit (s : State1) (statement : StraightBinding) (operation declaration : Surface0.Span)
+    (name : ConstructName) : State1 :=
+  { s with bindings := ⟨statement, operation, declaration, name⟩ :: s.bindings }
+
+def State1.fresh (s : State1) : Var × State1 :=
+  (⟨s.next⟩, { s with next := s.next + 1 })
+
+/-- Materialize an operand as a `u8` temporary at the operand's written operation. -/
+def Rhs1.bindTemp (rhs : Rhs1) (s : State1) : LocatedAtom × State1 :=
+  let (x, s) := s.fresh
+  (⟨.var x, rhs.span⟩, s.emit (.bind (.name x) .u8 rhs.expr) rhs.span rhs.span (.unnamed none))
+
+/-- A scalar atom is read in place; every other operand is materialized first. -/
+def Rhs1.asAtom (rhs : Rhs1) (s : State1) : LocatedAtom × State1 :=
+  match rhs with
+  | .scalar (.atom a) => (a, s)
+  | _ => rhs.bindTemp s
+
+/-- Lower a written expression, resolving each read in `scope`. The left operand of an addition
+whose right operand is materialized is itself materialized first, so A-normalization keeps the
+written evaluation and checking order. -/
+def expr1 (scope : Scope) (s : State1) : Surface1.Expr → Except RefusalCause (Rhs1 × State1)
+  | .integer n suffix span =>
+    letI : Decidable (Slice0Rules.ExpectedTypeLiteral suffix) := inferInstanceAs (Decidable (suffix = none))
+    if ¬ Slice0Rules.ExpectedTypeLiteral suffix then throw (.surface (.integerSuffix span))
+    else .ok (.scalar (.atom ⟨.lit n, span⟩), s)
+  | .local name span =>
+    match scope.lookup name with
+    | some x => .ok (.scalar (.atom ⟨.var x, span⟩), s)
+    | none => throw (.surface (.unknownLocal name span))
+  | .move name _ nameSpan =>
+    match scope.lookup name with
+    | some x => .ok (.move x nameSpan, s)
+    | none => throw (.surface (.unknownLocal name nameSpan))
+  | .construct name _ extent => .ok (.construct ⟨name⟩ extent, s)
+  | .add left right site => do
+    let (lhs, s) ← expr1 scope s left
+    let (a, s) := if right.materialized then lhs.bindTemp s else lhs.asAtom s
+    let (rhs, s) ← expr1 scope s right
+    let (b, s) := rhs.asAtom s
+    return (.scalar (.add a b site), s)
+
+/-- The Core context a refusal is reported in: that of the body's first terminator. -/
+def bodyContext : List Surface1.Statement → CoreContext
+  | [] | .ret .. :: _ => .returning
+  | .call .. :: _ => .aborting
+  | .bind .. :: rest => bodyContext rest
+
+/-- `Surface1.StructDeclared` refused at the written name, at the Core position of the
+statement being prepared. -/
+def structUndeclared (context : CoreContext) (position : Nat) (name : String)
+    (span : Surface0.Span) : RefusalCause :=
+  .core context (surfaceFileSpan span) [] (.atPosition position (.unknownStruct ⟨name⟩))
+
+/-- A written annotation: `u8`, or a declared struct. -/
+def annotation (decls : List String) (context : CoreContext) (position : Nat)
+    (span : Surface0.Span) : Ty → Except RefusalCause StraightType
+  | .scalar (.int .u8) => .ok .u8
+  | .struct name =>
+    if name.text ∈ decls then .ok (.nominal name)
+    else .error (structUndeclared context position name.text span)
+  | _ => .error (.parser .outsideProduction span)
+
+/-- A local binder must be fresh among the names in scope (declared structs and earlier locals)
+and unreserved. The wildcard binds nothing. -/
+def binder (decls : List String) (scope : Scope) (name : String) (span : Surface0.Span) :
+    Except RefusalCause (Option String) :=
+  if name = "_" then .ok none
+  else
+    letI : Decidable (Slice0Rules.FreshLocal (name, decls ++ scope.map Prod.fst)) :=
+      inferInstanceAs (Decidable (name ∉ _))
+    letI : Decidable (Slice0Rules.UnreservedLocal name) := inferInstanceAs (Decidable (UnreservedLocalName name))
+    if ¬ Slice0Rules.FreshLocal (name, decls ++ scope.map Prod.fst) then
+      .error (.surface (.duplicateBinder name span))
+    else if ¬ Slice0Rules.UnreservedLocal name then .error (.surface (.reservedBinder name span))
+    else .ok (some name)
+
+def body1 (decls : List String) (declarations : List (Name × Surface0.Span))
+    (context : CoreContext) (closeBrace : Surface0.Span) :
+    Scope → State1 → List Surface1.Statement → Except RefusalCause StraightProgram
+  | _, _, [] => throw (.surface (.fallthrough closeBrace))
+  | scope, s, .bind name (.typed ty tySpan) rhs nameSpan _ _ :: rest => do
+    let bound ← binder decls scope name nameSpan
+    let ty ← annotation decls context s.bindings.length tySpan ty
+    let (rhs, s) ← expr1 scope s rhs
+    match bound with
+    | none =>
+      body1 decls declarations context closeBrace scope
+        (s.emit (.bind .wild ty rhs.expr) rhs.span nameSpan (.unnamed none)) rest
+    | some written =>
+      let (x, s) := s.fresh
+      body1 decls declarations context closeBrace ((written, x) :: scope)
+        (s.emit (.bind (.name x) ty rhs.expr) rhs.span nameSpan (.named ⟨written⟩)) rest
+  | scope, s, .bind name (.destructure _) rhs nameSpan _ _ :: rest => do
+    unless name ∈ decls do throw (structUndeclared context s.bindings.length name nameSpan)
+    let (rhs, s) ← expr1 scope s rhs
+    body1 decls declarations context closeBrace scope
+      (s.emit (.destructure ⟨name⟩ rhs.expr) rhs.span nameSpan (.unnamed none)) rest
+  | scope, s, .ret value _ span :: rest => do
+    let (rhs, s) ← expr1 scope s value
+    let (ret, s) := rhs.asAtom s
+    if let next :: _ := rest then throw (.surface (.unreachable next.span))
+    return ⟨declarations, s.bindings.reverse, .ret ret.atom, span⟩
+  | _, s, .call name site _ :: rest => do
+    unless name = "abort" do throw (.surface (.unknownLocal name site))
+    if let next :: _ := rest then throw (.surface (.unreachable next.span))
+    return ⟨declarations, s.bindings.reverse, .abort, site⟩
+
+/-- Reserved names may not be declared as structs (OD153). The index locates the declaration. -/
+def declsReserved (context : CoreContext) : Nat → List Surface1.Decl → Except RefusalCause Unit
+  | _, [] => .ok ()
+  | index, d :: rest =>
+    if UnreservedLocalName d.name then declsReserved context (index + 1) rest
+    else .error (.core context (surfaceFileSpan d.nameSpan) [] (.reservedStructName index ⟨d.name⟩))
+
+/-- Prepare a located Slice 1 program in written order: declarations, the entry name, then the
+body in one pass. Core checking runs only after preparation succeeds. -/
+def prepareSurface1 (src : Surface1.SourceProgram) (_purpose : Purpose := .admission) :
+    Except RefusalCause StraightProgram := do
+  let context := bodyContext src.body
+  declsReserved context 0 src.decls
+  letI : Decidable (Slice0Rules.EntryName src.name) := inferInstanceAs (Decidable (src.name = "main"))
+  unless Slice0Rules.EntryName src.name do throw (.surface (.unexpectedEntry src.nameSpan))
+  body1 src.declNames (src.decls.map fun d => (⟨d.name⟩, d.nameSpan)) context src.closeBrace
+    [] {} src.body
+
+theorem prepareSurface1_purpose_indep (src : Surface1.SourceProgram) (p₁ p₂ : Purpose) :
+    prepareSurface1 src p₁ = prepareSurface1 src p₂ := rfl
+
 /-- All integer literals in a Slice 0 surface expression, in left-to-right source order. -/
 def exprLiterals : Surface0.Expr → List (Nat × Surface0.Span)
   | .integer n _ span => [(n, span)]
@@ -2259,6 +2421,7 @@ def CoreInput.CheckerRefuses {language} (input : CoreInput language) (failure : 
 No diagnostic can be supplied on this handoff. -/
 inductive SourceForm : Slice → Type where
   | zero (program : ConcreteSpec.Surface0.Program) : SourceForm slice0
+  | one (program : ConcreteSpec.Surface1.SourceProgram) : SourceForm sliceOne
 
 inductive AdmissionInput (language : CoreLanguage) where
   | core (input : CoreInput language)
@@ -2277,6 +2440,10 @@ def AdmissionInput.prepare {language} (input : AdmissionInput language)
     match SurfacePreparation.prepareSurface0 source purpose with
     | .error issue => .error issue
     | .ok body => .ok ⟨project, slice0, .straightLine (.zero body) eq⟩
+  | .pending project (.one source) eq =>
+    match SurfacePreparation.prepareSurface1 source purpose with
+    | .error issue => .error issue
+    | .ok body => .ok ⟨project, sliceOne, .straightLine (.one body) eq⟩
 
 theorem AdmissionInput.preparedSlice {language} (input : AdmissionInput language)
     {purpose output} (h : input.prepare purpose = .ok output) : output.slice = input.slice := by
@@ -2288,6 +2455,12 @@ theorem AdmissionInput.preparedSlice {language} (input : AdmissionInput language
       change (match SurfacePreparation.prepareSurface0 ast purpose with
         | .error issue => Except.error issue
         | .ok body => .ok (CoreInput.mk project slice0 (.straightLine (.zero body) eq))) = .ok output at h
+      split at h <;> cases h
+      rfl
+    | one src =>
+      change (match SurfacePreparation.prepareSurface1 src purpose with
+        | .error issue => Except.error issue
+        | .ok body => .ok (CoreInput.mk project sliceOne (.straightLine (.one body) eq))) = .ok output at h
       split at h <;> cases h
       rfl
 
@@ -2302,6 +2475,14 @@ theorem AdmissionInput.pending_inFragment {language slice} (project : Project)
     change (match SurfacePreparation.prepareSurface0 ast purpose with
       | .error issue => Except.error issue
       | .ok body => .ok (CoreInput.mk project slice0 (.straightLine (.zero body) eq))) = .ok output at prepared
+    split at prepared
+    · contradiction
+    · cases prepared
+      exact ⟨_, rfl, eq, rfl⟩
+  | one src =>
+    change (match SurfacePreparation.prepareSurface1 src purpose with
+      | .error issue => Except.error issue
+      | .ok body => .ok (CoreInput.mk project sliceOne (.straightLine (.one body) eq))) = .ok output at prepared
     split at prepared
     · contradiction
     · cases prepared
