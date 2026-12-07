@@ -8,7 +8,7 @@ import ConcreteSpec.Proofs.StageParser
 import Concrete.Lex
 import Concrete.Lex.StreamProofs
 import Concrete.Parse
-import Concrete.Stages
+import Concrete.Driver.Registry
 import Concrete.Refusal
 import Concrete.Interfaces.Pipeline
 import Concrete.Interfaces.SurfaceElaboration
@@ -27,6 +27,22 @@ open Concrete.Interfaces
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan
 open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 open ConcreteSpec.GrammarData (ProductionId)
+
+/-- The production bundle `concrete build` runs, on an LCB profile. -/
+private abbrev lcbProfile : Profile := Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork
+
+/-- The checked and unchecked runs of `concrete build`'s pipeline on `bytes` as `main.con`. -/
+private def checkedRun (bytes : ByteArray) :=
+  Driver.loadRun .lcb (Driver.production lcbProfile) .checked "main.con" bytes
+
+private def uncheckedRun (bytes : ByteArray) :=
+  Driver.loadRun .lcb (Driver.production lcbProfile) .unchecked "main.con" bytes
+
+private def checkedRefusalSparse (bytes : ByteArray) :=
+  Driver.KernelEval.loadRefusalSparse .lcb (Driver.production lcbProfile) .checked "main.con" bytes
+
+private def uncheckedRefusalSparse (bytes : ByteArray) :=
+  Driver.KernelEval.loadRefusalSparse .lcb (Driver.production lcbProfile) .unchecked "main.con" bytes
 
 /-! ## Shared standalone front-end runners and sparse-lookup bridges -/
 
@@ -132,21 +148,21 @@ driver routes report the exact same lexical cause and registered rule. -/
 private def LexRefusalPrecedence (bytes : ByteArray) (cause : RefusalCause) (rule : RuleId) : Prop :=
   Lex.lexStream (mkSource slice0 bytes) = .error (.source cause) ∧
   Lex.lexStream (mkSource sliceOne bytes) = .error (.source cause) ∧
-  ((Stages.Input.load "main.con" bytes).bind Stages.compile) = .error (.source cause) ∧
-  ((Stages.Input.load "main.con" bytes).bind Stages.unchecked) = .error (.source cause) ∧
+  checkedRun bytes = .error (.source cause) ∧
+  uncheckedRun bytes = .error (.source cause) ∧
   cause.rule = rule
 
 private theorem lexRefusalPrecedence_of_sparse {bytes : ByteArray} {cause : RefusalCause}
     {rule : RuleId}
     (h0 : frontLexCause? (runFrontSparse slice0 bytes) = some cause)
     (h1 : frontLexCause? (runFrontSparse sliceOne bytes) = some cause)
-    (hc : Stages.KernelEval.loadCompileErrorSparse "main.con" bytes = some (.source cause))
-    (hu : Stages.KernelEval.loadUncheckedErrorSparse "main.con" bytes = some (.source cause))
+    (hc : checkedRefusalSparse bytes = some (some (.source cause)))
+    (hu : uncheckedRefusalSparse bytes = some (some (.source cause)))
     (hr : cause.rule = rule) :
     LexRefusalPrecedence bytes cause rule :=
   ⟨front_lex_of_sparse h0, front_lex_of_sparse h1,
-   Stages.KernelEval.load_compile_eq_error_of_sparse hc,
-   Stages.KernelEval.load_unchecked_eq_error_of_sparse hu, hr⟩
+   Driver.KernelEval.load_refusal_of_sparse hc,
+   Driver.KernelEval.load_refusal_of_sparse hu, hr⟩
 
 /-- Assert that both Slice 0 and Slice 1 registered parsers report the exact same
 `ParseRefusal`, and both Slice 0 checked/unchecked driver routes transport it verbatim. -/
@@ -154,8 +170,8 @@ private def MalformedPrecedence (bytes : ByteArray) (refusal : ParseRefusal)
     (cause : RefusalCause) (rule : RuleId) : Prop :=
   runFront slice0 bytes = .parseError refusal ∧
   runFront sliceOne bytes = .parseError refusal ∧
-  ((Stages.Input.load "main.con" bytes).bind Stages.compile) = .error (.source cause) ∧
-  ((Stages.Input.load "main.con" bytes).bind Stages.unchecked) = .error (.source cause) ∧
+  checkedRun bytes = .error (.source cause) ∧
+  uncheckedRun bytes = .error (.source cause) ∧
   refusal.ruleId = rule ∧
   cause.rule = rule
 
@@ -163,13 +179,13 @@ private theorem malformedPrecedence_of_sparse {bytes : ByteArray} {refusal : Par
     {cause : RefusalCause} {rule : RuleId}
     (h0 : frontParseRefusal? (runFrontSparse slice0 bytes) = some refusal)
     (h1 : frontParseRefusal? (runFrontSparse sliceOne bytes) = some refusal)
-    (hc : Stages.KernelEval.loadCompileErrorSparse "main.con" bytes = some (.source cause))
-    (hu : Stages.KernelEval.loadUncheckedErrorSparse "main.con" bytes = some (.source cause))
+    (hc : checkedRefusalSparse bytes = some (some (.source cause)))
+    (hu : uncheckedRefusalSparse bytes = some (some (.source cause)))
     (hr1 : refusal.ruleId = rule) (hr2 : cause.rule = rule) :
     MalformedPrecedence bytes refusal cause rule :=
   ⟨front_parse_of_sparse h0, front_parse_of_sparse h1,
-   Stages.KernelEval.load_compile_eq_error_of_sparse hc,
-   Stages.KernelEval.load_unchecked_eq_error_of_sparse hu, hr1, hr2⟩
+   Driver.KernelEval.load_refusal_of_sparse hc,
+   Driver.KernelEval.load_refusal_of_sparse hu, hr1, hr2⟩
 
 /-- Run Slice 1 front end through `Lex.lexStream`, `sliceParser sliceOne`, `decodeSurface1`,
 and `ConcreteSpec.Surface1.elaborateChecked`. -/
@@ -251,11 +267,11 @@ theorem fixture2_parse_missing_semi :
 theorem fixture2_neighbor_complete_localBound :
     let bytes := r"fn main() -> u8 { return missing; }".toUTF8
     let cause : RefusalCause := .surface (.unknownLocal "missing" ⟨25, 32, 1, 26, ⟨0⟩⟩)
-    ((Stages.Input.load "main.con" bytes).bind Stages.compile) = .error (.source cause) ∧
-    ((Stages.Input.load "main.con" bytes).bind Stages.unchecked) = .error (.source cause) ∧
+    checkedRun bytes = .error (.source cause) ∧
+    uncheckedRun bytes = .error (.source cause) ∧
     cause.rule = ⟨``Slice0Rules.LocalBound, 1⟩ :=
-  ⟨Stages.KernelEval.load_compile_eq_error_of_sparse (by decide +kernel),
-   Stages.KernelEval.load_unchecked_eq_error_of_sparse (by decide +kernel), rfl⟩
+  ⟨Driver.KernelEval.load_refusal_of_sparse (by decide +kernel),
+   Driver.KernelEval.load_refusal_of_sparse (by decide +kernel), rfl⟩
 
 -- Neighbor 2b: `return missing @ }` stops at lexer (`Lexed@2` at `@` [33,34)).
 theorem fixture2_neighbor_lex :
@@ -306,12 +322,11 @@ theorem fixture3_neighbor_complete_checked_vs_unchecked :
     let bytes := r"fn main() -> u8 { return 255 + 1; }".toUTF8
     let cause : RefusalCause :=
       .core .slice0 ⟨⟨0⟩, 29, 30, 1, 30⟩ [] (.atPosition 0 .additionOverflowUnproven)
-    ((Stages.Input.load "main.con" bytes).bind Stages.compile) = .error (.source cause) ∧
+    checkedRun bytes = .error (.source cause) ∧
     cause.rule = ⟨``Slice0Rules.AdditionFits, 1⟩ ∧
-    ((Stages.Input.load "main.con" bytes).bind Stages.unchecked).isOk = true := by
-  refine ⟨Stages.KernelEval.load_compile_eq_error_of_sparse (by decide +kernel), rfl, ?_⟩
-  rw [Stages.KernelEval.load_unchecked_eq_sparse]
-  decide +kernel
+    (uncheckedRun bytes).isOk = true :=
+  ⟨Driver.KernelEval.load_refusal_of_sparse (by decide +kernel), rfl,
+    Driver.KernelEval.load_ok_of_sparse (by decide +kernel)⟩
 
 -- Fixture 4 (Slice 0): `fn main() -> u8 { let Option {} = 1; return 0; }`
 -- reports AdmittedProduction@3, cause `.production .destructure`, at `{` [29,30), required = sliceOne.
@@ -323,12 +338,12 @@ theorem fixture4_slice0_destructure_unsupported :
     let cause : RefusalCause := .parser .outsideProduction ⟨29, 30, 1, 30, ⟨0⟩⟩
     runFront slice0 bytes = .parseError refusal ∧
     refusal.ruleId = ⟨``Slice0Rules.AdmittedProduction, 3⟩ ∧
-    ((Stages.Input.load "main.con" bytes).bind Stages.compile) = .error (.source cause) ∧
-    ((Stages.Input.load "main.con" bytes).bind Stages.unchecked) = .error (.source cause) ∧
+    checkedRun bytes = .error (.source cause) ∧
+    uncheckedRun bytes = .error (.source cause) ∧
     cause.rule = ⟨``Slice0Rules.AdmittedProduction, 3⟩ :=
   ⟨front_parse_of_sparse (by decide +kernel), rfl,
-   Stages.KernelEval.load_compile_eq_error_of_sparse (by decide +kernel),
-   Stages.KernelEval.load_unchecked_eq_error_of_sparse (by decide +kernel), rfl⟩
+   Driver.KernelEval.load_refusal_of_sparse (by decide +kernel),
+   Driver.KernelEval.load_refusal_of_sparse (by decide +kernel), rfl⟩
 
 -- Fixture 4 (Slice 1): passes `sliceParser sliceOne` and `decodeSurface1`, then Slice 1 surface
 -- elaboration refuses undeclared struct `Option` at [22,28) citing `StructDeclared@1`.
@@ -346,11 +361,11 @@ theorem fixture4_slice1_unknown_destructured_struct :
 theorem fixture4_neighbor_colon_unreserved :
     let bytes := r"fn main() -> u8 { let Option: u8 = 1; return Option; }".toUTF8
     let cause : RefusalCause := .surface (.reservedBinder "Option" ⟨22, 28, 1, 23, ⟨0⟩⟩)
-    ((Stages.Input.load "main.con" bytes).bind Stages.compile) = .error (.source cause) ∧
-    ((Stages.Input.load "main.con" bytes).bind Stages.unchecked) = .error (.source cause) ∧
+    checkedRun bytes = .error (.source cause) ∧
+    uncheckedRun bytes = .error (.source cause) ∧
     cause.rule = ⟨``Slice0Rules.UnreservedLocal, 2⟩ :=
-  ⟨Stages.KernelEval.load_compile_eq_error_of_sparse (by decide +kernel),
-   Stages.KernelEval.load_unchecked_eq_error_of_sparse (by decide +kernel), rfl⟩
+  ⟨Driver.KernelEval.load_refusal_of_sparse (by decide +kernel),
+   Driver.KernelEval.load_refusal_of_sparse (by decide +kernel), rfl⟩
 
 -- Neighbor 4b: truncated after `1` -> Parsed@1 at EOF [35,35) on both Slice 0 and Slice 1.
 theorem fixture4_neighbor_eof_malformed :
@@ -390,12 +405,11 @@ private def groupedAnswerExpected : ConcreteSpec.Surface0.Program :=
 theorem fixture5_grouped_return_parity :
     let bytes := r"fn main() -> u8 { return (42); }".toUTF8
     Parse.parseBytes bytes = .ok groupedAnswerExpected ∧
-    ((Stages.Input.load "main.con" bytes).bind Stages.compile).isOk = true ∧
-    ((Stages.Input.load "main.con" bytes).bind Stages.unchecked).isOk = true := by
-  refine ⟨Parse.KernelEval.parseBytes_eq_ok_of_sparse (by decide +kernel),
-    Stages.KernelEval.load_compile_isOk_of_sparse (by decide +kernel), ?_⟩
-  rw [Stages.KernelEval.load_unchecked_eq_sparse]
-  decide +kernel
+    (checkedRun bytes).isOk = true ∧
+    (uncheckedRun bytes).isOk = true :=
+  ⟨Parse.KernelEval.parseBytes_eq_ok_of_sparse (by decide +kernel),
+    Driver.KernelEval.load_ok_of_sparse (by decide +kernel),
+    Driver.KernelEval.load_ok_of_sparse (by decide +kernel)⟩
 
 /-! ## Surface preparation span controls (Codex 5 & agy note 2) -/
 
@@ -407,23 +421,23 @@ theorem codex5_empty_body_closeBrace_fallthrough :
       ⟨"main", ⟨3, 7, 1, 4, ⟨0⟩⟩, [], ⟨18, 19, 1, 19, ⟨0⟩⟩⟩
     let cause : RefusalCause := .surface (.fallthrough ⟨18, 19, 1, 19, ⟨0⟩⟩)
     Parse.parseBytes bytes = .ok expectedAst ∧
-    ((Stages.Input.load "main.con" bytes).bind Stages.compile) = .error (.source cause) ∧
-    ((Stages.Input.load "main.con" bytes).bind Stages.unchecked) = .error (.source cause) ∧
+    checkedRun bytes = .error (.source cause) ∧
+    uncheckedRun bytes = .error (.source cause) ∧
     cause.rule = ⟨``Slice0Rules.Returns, 1⟩ :=
   ⟨Parse.KernelEval.parseBytes_eq_ok_of_sparse (by decide +kernel),
-   Stages.KernelEval.load_compile_eq_error_of_sparse (by decide +kernel),
-   Stages.KernelEval.load_unchecked_eq_error_of_sparse (by decide +kernel), rfl⟩
+   Driver.KernelEval.load_refusal_of_sparse (by decide +kernel),
+   Driver.KernelEval.load_refusal_of_sparse (by decide +kernel), rfl⟩
 
 -- agy note 2: unreachable statement after `return` cites `ReachableBody@1` with full
 -- statement span `[29, 43)` covering `let x: u8 = 1;`.
 theorem agy_note2_unreachable_full_statement_span :
     let bytes := r"fn main() -> u8 { return 42; let x: u8 = 1; }".toUTF8
     let cause : RefusalCause := .surface (.unreachable ⟨29, 43, 1, 30, ⟨0⟩⟩)
-    ((Stages.Input.load "main.con" bytes).bind Stages.compile) = .error (.source cause) ∧
-    ((Stages.Input.load "main.con" bytes).bind Stages.unchecked) = .error (.source cause) ∧
+    checkedRun bytes = .error (.source cause) ∧
+    uncheckedRun bytes = .error (.source cause) ∧
     cause.rule = ⟨``Slice0Rules.ReachableBody, 1⟩ :=
-  ⟨Stages.KernelEval.load_compile_eq_error_of_sparse (by decide +kernel),
-   Stages.KernelEval.load_unchecked_eq_error_of_sparse (by decide +kernel), rfl⟩
+  ⟨Driver.KernelEval.load_refusal_of_sparse (by decide +kernel),
+   Driver.KernelEval.load_refusal_of_sparse (by decide +kernel), rfl⟩
 
 /-! ## Carry-over #1 control: `if` cites `.conditional`, never scaffolding `.ifStmt` -/
 
@@ -437,13 +451,13 @@ theorem carryover_if_cites_conditional_not_ifStmt :
     let cause : RefusalCause := .parser .outsideProduction ⟨18, 20, 1, 19, ⟨0⟩⟩
     runFront slice0 bytes = .parseError refusal ∧
     runFront sliceOne bytes = .parseError refusal ∧
-    ((Stages.Input.load "main.con" bytes).bind Stages.compile) = .error (.source cause) ∧
-    ((Stages.Input.load "main.con" bytes).bind Stages.unchecked) = .error (.source cause) ∧
+    checkedRun bytes = .error (.source cause) ∧
+    uncheckedRun bytes = .error (.source cause) ∧
     cause.rule = ⟨``Slice0Rules.AdmittedProduction, 3⟩ :=
   ⟨front_parse_of_sparse (by decide +kernel),
    front_parse_of_sparse (by decide +kernel),
-   Stages.KernelEval.load_compile_eq_error_of_sparse (by decide +kernel),
-   Stages.KernelEval.load_unchecked_eq_error_of_sparse (by decide +kernel), rfl⟩
+   Driver.KernelEval.load_refusal_of_sparse (by decide +kernel),
+   Driver.KernelEval.load_refusal_of_sparse (by decide +kernel), rfl⟩
 
 -- Malformed `if` stays malformed (`Parsed@1` at `}` [21,22)), never `.unsupported`.
 theorem carryover_malformed_if_stays_malformed :

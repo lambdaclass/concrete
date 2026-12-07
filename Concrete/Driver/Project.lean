@@ -1,8 +1,16 @@
+import Concrete.Artifact.Encoding
 import Concrete.Lex
 import Concrete.MIR
 import ConcreteSpec.Spec.ProjectPolicy
 
-/-! Project-file I/O at the compiler boundary. Wire decoding is held until the schema review. -/
+/-! Project-file I/O at the compiler boundary: the root manifest is read once, then its pin gated and
+the selected version's schema decoded (`decodeManifest`) and its identity taken (`resolve`), the
+same function for `concrete build` and for certificate replay.
+
+Discovery: the manifest is the file `Concrete.toml` in the project root, the directory
+`concrete build` runs in (`checkInvocation`), and nothing else. No parent directory's manifest is
+merged, and no environment variable or command-line option changes what it means
+(docs/decisions.md#decided-2026-12-06-language-rules-pin). -/
 
 namespace Concrete.Driver.Project
 open ConcreteSpec.Core (PackageId FnId)
@@ -20,14 +28,42 @@ def manifestText (bytes : ByteArray) : Except ManifestRefusal String := do
   | .error error => throw (.encoding ⟨error.offset, min (error.offset + 1) bytes.size⟩)
 
 
+/-- Recognize the bounded syntax supported by the configuration boundary, returning the
+document's table headers and assignments. -/
+def manifestDocument (text : String) : Except ManifestRefusal Manifest.Document :=
+  if ¬ Manifest.SizeAccepted text.utf8ByteSize then .error .size
+  else (Manifest.parse manifestDepthLimit text).mapError ManifestRefusal.invalid
+
 /-- Check the bounded syntax supported by the configuration boundary. -/
 def parseManifest (text : String) : Except ManifestRefusal Unit :=
-  if ¬ Manifest.SizeAccepted text.utf8ByteSize then .error .size
-  else (Manifest.validate manifestDepthLimit text).mapError ManifestRefusal.invalid
+  (manifestDocument text).map fun _ => ()
 
-/-- Only an absent directory entry denotes single-file mode. Symlinks, inaccessible
-entries and special files are refused. -/
-def readManifest (path : System.FilePath) : IO (Except ManifestRefusal (Option String)) := do
+/-- What the root manifest's bytes determine, in the decided order
+(docs/decisions.md#decided-2026-12-06-language-rules-pin): the byte envelope and the bounded,
+version-independent TOML syntax; then the pin gate, which reads the root `language-rules-version`
+alone (`Manifest.pin?`) and selects the language-rules version (`selectLanguage`), citing a missing
+pin at the document and an unsupported one at its value; and only then the selected version's whole
+schema (`Manifest.schemaOf?`). A manifest pinning a version this compiler does not declare is
+refused for its pin whatever tables or keys it holds. -/
+def decodeManifest (bytes : ByteArray) :
+    Except ManifestRefusal (LanguageRulesVersion × Manifest.Settings) := do
+  let text ← manifestText bytes
+  let doc ← manifestDocument text
+  let pin ← (Manifest.pin? doc).mapError ManifestRefusal.schema
+  let span := (pin.map Manifest.Pin.span).getD ⟨0, 0⟩
+  let version ← (selectLanguage supportedLanguage (.project (pin.map Manifest.Pin.version))).mapError
+    (.languagePin · span)
+  -- A selected version is declared, so it has a pin and a schema (`selectLanguage_ok`,
+  -- `Manifest.schemaOf?_supported`); otherwise the pin is not one this compiler supports.
+  let some accepted := pin | throw (.languagePin .missing span)
+  let some schema := Manifest.schemaOf? version
+    | throw (.languagePin (.unsupported version supportedLanguage) span)
+  let settings ← (schema accepted doc).mapError ManifestRefusal.schema
+  return (version, settings)
+
+/-- Only an absent directory entry denotes single-file mode. Symlinks, inaccessible entries and
+special files are refused. The read is bounded by one byte beyond the size limit. -/
+def readManifest (path : System.FilePath) : IO (Except ManifestRefusal (Option ByteArray)) := do
   let metadata ← path.symlinkMetadata.toBaseIO
   match metadata with
   | .error (.noFileOrDirectory ..) => return .ok none
@@ -43,18 +79,135 @@ def readManifest (path : System.FilePath) : IO (Except ManifestRefusal (Option S
         let block ← handle.read remaining.toUSize
         if block.isEmpty then break
         bytes := bytes ++ block
-      return (manifestText bytes).map some
+      return .ok (some bytes)
     catch e =>
       return .error (.read (toString e))
 
-/-- A present manifest cannot be treated as a single-file build while wire decoding is pending. -/
-def checkInvocation (path : System.FilePath) :
-    IO (Except ManifestRefusal LanguageRulesVersion) := do
+/-- The manifest a certificate's build identity records (`Certificate.BuildIdentity.manifest`):
+`absent` in single-file mode, otherwise the domain-separated SHA-256 of the manifest's exact bytes
+(`Artifact.digest .manifest 0`), so any byte change, whitespace included, is another manifest. -/
+inductive ManifestIdentity where
+  | absent
+  | present (sha256 : ByteArray)
+  deriving DecidableEq
+
+/-- The identity of a manifest's bytes, or of their absence; none only for an input SHA-256
+refuses (2^61 bytes or more), which the size limit already excludes. -/
+def ManifestIdentity.of? : Option ByteArray → Option ManifestIdentity
+  | none => some .absent
+  | some bytes => (Artifact.digest .manifest 0 bytes).map fun digest => .present digest.bytes
+
+/-- What resolving an invocation's project gives: the manifest's identity, the selected
+language-rules version and the manifest's settings. -/
+structure Resolution where
+  identity : ManifestIdentity
+  version : LanguageRulesVersion
+  settings : Manifest.Settings
+
+/-- The invocation's project configuration: the manifest's selected language-rules version and
+settings (`decodeManifest`), and the manifest's identity. Single-file mode (`none`) selects the
+supported version and has no settings. `concrete build` resolves the root manifest's bytes once,
+before compilation, and certificate replay binds the recorded manifest identity, version and SSA
+work limit to this same function of the replayed manifest's bytes. -/
+def resolve : Option ByteArray → Except ManifestRefusal Resolution
+  | none => do
+    let version ← (selectLanguage supportedLanguage .standalone).mapError (.languagePin · ⟨0, 0⟩)
+    return ⟨.absent, version, ⟨none, none⟩⟩
+  | some bytes => do
+    let (version, decoded) ← decodeManifest bytes
+    let some identity := ManifestIdentity.of? (some bytes) | throw .size
+    return ⟨identity, version, decoded⟩
+
+/-- Every manifest the decoder accepts selects the supported version. -/
+theorem decodeManifest_supported {bytes : ByteArray} {version : LanguageRulesVersion}
+    {decoded : Manifest.Settings} (accepted : decodeManifest bytes = .ok (version, decoded)) :
+    version = supportedLanguage := by
+  unfold decodeManifest at accepted
+  cases hText : manifestText bytes with
+  | error _ => simp [hText, bind, Except.bind] at accepted
+  | ok text =>
+    cases hDoc : manifestDocument text with
+    | error _ => simp [hText, hDoc, bind, Except.bind] at accepted
+    | ok doc =>
+      cases hPin : Manifest.pin? doc with
+      | error _ => simp [hText, hDoc, hPin, Except.mapError, bind, Except.bind] at accepted
+      | ok pin =>
+        cases selected : selectLanguage supportedLanguage (.project (pin.map Manifest.Pin.version)) with
+        | error _ =>
+          simp [hText, hDoc, hPin, selected, Except.mapError, bind, Except.bind] at accepted
+        | ok v =>
+          have := selectLanguage_ok selected
+          subst this
+          cases pin with
+          | none =>
+            simp only [Option.map_none] at selected
+            simp [hText, hDoc, hPin, selected, Except.mapError, bind, Except.bind,
+              throw, throwThe, MonadExceptOf.throw] at accepted
+          | some p =>
+            simp only [hText, hDoc, hPin, selected, Except.mapError, bind, Except.bind,
+              Manifest.schemaOf?_supported] at accepted
+            cases hSchema : Manifest.schemaV0_1 p doc <;>
+              simp [hSchema, pure, Except.pure] at accepted
+            exact accepted.1.symm
+
+/-- A manifest whose bytes decode to `version` and `decoded` and whose identity is `identity`
+resolves to them. Controls use it to evaluate the decoding and the digest apart. -/
+theorem resolve_ok {bytes : ByteArray} {decoded : Manifest.Settings} {version : LanguageRulesVersion}
+    {identity : ManifestIdentity} (decodes : decodeManifest bytes = .ok (version, decoded))
+    (hashed : ManifestIdentity.of? (some bytes) = some identity) :
+    resolve (some bytes) = .ok ⟨identity, version, decoded⟩ := by
+  simp [resolve, decodes, hashed, bind, Except.bind, pure, Except.pure]
+
+/-- Every resolution selects the supported version. -/
+theorem resolve_supported {manifest : Option ByteArray} {resolution : Resolution}
+    (resolved : resolve manifest = .ok resolution) : resolution.version = supportedLanguage := by
+  cases manifest with
+  | none =>
+    cases selected : selectLanguage supportedLanguage .standalone with
+    | error _ => simp [resolve, selected, Except.mapError, bind, Except.bind] at resolved
+    | ok v =>
+      simp [resolve, selected, Except.mapError, bind, Except.bind, pure, Except.pure] at resolved
+      exact resolved ▸ selectLanguage_ok selected
+  | some bytes =>
+    cases decoded : decodeManifest bytes with
+    | error _ => simp [resolve, decoded, bind, Except.bind] at resolved
+    | ok d =>
+      cases identity : ManifestIdentity.of? (some bytes) with
+      | none =>
+        simp [resolve, decoded, identity, bind, Except.bind, throw, throwThe,
+          MonadExceptOf.throw] at resolved
+      | some m =>
+        simp [resolve, decoded, identity, bind, Except.bind, pure, Except.pure] at resolved
+        exact resolved ▸ decodeManifest_supported decoded
+
+/-- A resolution records the identity of the manifest it resolved. -/
+theorem resolve_identity {manifest : Option ByteArray} {resolution : Resolution}
+    (resolved : resolve manifest = .ok resolution) :
+    ManifestIdentity.of? manifest = some resolution.identity := by
+  cases manifest with
+  | none =>
+    cases selected : selectLanguage supportedLanguage .standalone with
+    | error _ => simp [resolve, selected, Except.mapError, bind, Except.bind] at resolved
+    | ok v =>
+      simp [resolve, selected, Except.mapError, bind, Except.bind, pure, Except.pure] at resolved
+      rw [← resolved]; rfl
+  | some bytes =>
+    cases decoded : decodeManifest bytes with
+    | error _ => simp [resolve, decoded, bind, Except.bind] at resolved
+    | ok d =>
+      cases identity : ManifestIdentity.of? (some bytes) with
+      | none =>
+        simp [resolve, decoded, identity, bind, Except.bind, throw, throwThe,
+          MonadExceptOf.throw] at resolved
+      | some m =>
+        simp [resolve, decoded, identity, bind, Except.bind, pure, Except.pure] at resolved
+        rw [← resolved]
+
+/-- Read the root manifest at `path` once and resolve it. -/
+def checkInvocation (path : System.FilePath) : IO (Except ManifestRefusal Resolution) := do
   match ← readManifest path with
   | .error e => return .error e
-  | .ok none => return (selectLanguage supportedLanguage .standalone).mapError fun _ => .schemaPending
-  | .ok (some text) =>
-    return parseManifest text >>= fun _ => .error .schemaPending
+  | .ok manifest => return resolve manifest
 
 /-- Slice 0 MIR contains a single straight-line function. Classify its operations exhaustively
 so that adding an operation requires revisiting the policy facts. Stack usage requires backend
@@ -101,3 +254,12 @@ where
       return (← checkScope effective dependency) ++ (← visit effective rest)
 
 end Concrete.Driver.Project
+
+-- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
+-- `Concrete.Certificate` evaluates `resolve` in the kernel, so its equation lemmas are realized here.
+#guard_msgs (drop info) in #print axioms Concrete.Driver.Project.manifestDocument.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Driver.Project.manifestText.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Driver.Project.ManifestIdentity.of?.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Driver.Project.resolve.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Driver.Project.decodeManifest._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Driver.Project.decodeManifest.eq_1

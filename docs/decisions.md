@@ -255,6 +255,7 @@ excludes exhaustion for the execution matched to a terminating LCB run. Reuse th
 observation argument at endpoints where it applies. A runtime capacity
 guarantee needs its own profile-indexed theorem, distinct from the compile-time SSA tick bound.
 
+<a id="decided-2026-12-06-language-rules-pin"></a>
 <a id="converged-2026-12-06-pin-design"></a>
 ## Decided 2026-12-06 — Manifest pin design for slices 0 and 1
 
@@ -362,6 +363,123 @@ This implements the [November 7 owner decision](#decided-2026-11-07-stack-random
    Require replay to reject controls that tamper only with `maxImageStackBytes`. On both backends, accept a budget equal to the established
    bound, refuse a budget one byte below it, and refuse an unanalyzable image. This qualifies
    the stack half of ISS-0155. Disposition `productionBIRSlots` separately to close the issue.
+
+### Implementation (step 7c)
+
+`Driver.Project.decodeManifest` runs the bounded recognizer, `Manifest.pin?` and then
+`Manifest.schemaOf?` in that order. `Manifest.languageRulesVersionPath` names the root key.
+`Manifest.languageRulesVersion?` decodes it into `Manifest.Settings.pin`.
+`Manifest.budgetsPath` names the table, and `Manifest.ssaWorkTicksPath` names the key decoded by
+`Manifest.ssaWorkTicks?` into `Manifest.Settings.ssaWorkTicks`. The step 7c allowlist admits the
+pin and optional `[budgets] ssa-work-ticks`. The stack-budget amendment adds
+`[policy] max-stack-bytes` with its enforcement at slice 0 closure.
+
+`LanguagePinAccepted` remains at revision 1. `SchemaItemKnown@1` already accepted `[budgets]` and `budgets.ssa-work-ticks`;
+`SchemaItemKnown@2` added the root `language-rules-version` key and stopped setting `[policy]`
+and `[assumptions]` apart as pending.
+`SchemaItemKnown@3` also judges arrays of tables and refuses every such header, including
+`[[budgets]]`. `Manifest.integer?` validates and decodes TOML integers. The bounded TOML 1.0.0
+recognizer (`SyntaxAccepted@3`) handles all string forms, floats including exponents, `inf` and
+`nan` (`Manifest.float?`), all four date and time forms (`Manifest.dateTime?`), nested, mixed and
+multiline arrays, inline tables and arrays of tables.
+
+The date and time parser checks calendar dates against the proleptic Gregorian calendar, hours
+through 23, minutes through 59, and offsets through ±23:59. Fractional seconds require at least
+one digit. It accepts second 60 in an offset date-time only when applying the offset gives
+23:59 UTC on the last day of a month (`Manifest.leapSecondAt`). In a local date-time it accepts
+second 60 when some offset in the allowed range could give that UTC minute: on the last day of
+a month, or on its first day before 23:59 (`Manifest.leapSecondLocal`). It accepts second 60 in
+any minute of a local time and uses no leap-second table. It always admits second 59 in
+otherwise valid dates and times.
+
+Manifest refusals exit with status 1 before compilation and leave prior output in place.
+Value spans include the full token, including delimiters. Malformed bare values such as
+`1__0`, `01`, `2023-02-29` or `1979-05-27T07:32:60Z` produce `MANIFEST-SYNTAX`
+at the whole token. A syntactically valid float, date-time or array assigned to
+`budgets.ssa-work-ticks` produces `MANIFEST-VALUE`.
+
+| Input | Diagnostic | Rule | Span |
+|---|---|---|---|
+| Missing pin | `MANIFEST-PIN` | `LanguagePinAccepted@1` | Document start (bytes 0..0) |
+| Unsupported pin | `MANIFEST-PIN` | `LanguagePinAccepted@1` | Whole pin value |
+| Pin of wrong type or noncanonical text | `MANIFEST-VALUE` | `LanguageRulesVersionValueAccepted@1` | Whole pin value |
+| Unknown table, array of tables or key after an accepted pin | `MANIFEST-KEY` | `SchemaItemKnown@3` | Table or array-of-tables header, or key |
+
+`Certificate.BuildIdentity.languageRules` encodes the effective version as canonical text
+(`"0.1"`), including for single-file builds. `Certificate.BuildIdentity.manifest` records
+`absent` or the domain-separated SHA-256 of the exact bytes (role `manifest`, slot 0).
+`Certificate.ProjectMatches` binds these fields and the SSA work limit to `Driver.Project.resolve`
+in LLVM pre-link checks, LCB receipt checks and target-stage refusal replay; the shared
+(source-stage) branch of `RefusalStage.ProjectMatches` checks the manifest identity and language
+version directly. The LCB receipt binds
+the pre-link certificate by digest. The paths that record a target profile also bind
+`ImageTheorem.Profile.maxSSAWork`. [Kernel controls](../Concrete/Certificate.lean) cover
+whitespace-only substitutions, swaps between standalone and project mode in either direction,
+and changes to the recorded digest, version or effective limit.
+
+ISS-0161 and ISS-0162 are closed in the [issue ledger](../ISSUES.tsv).
+[CLI controls](../scripts/checks/compiler/tests.sh) exercise both backends. The over-default
+program builds at 200,000,000 ticks, reports version 0.1 and returns 40 when executed. At a limit
+of 1,000 ticks the build exits with status 2 and reports attempted tick 1,001. Missing,
+unsupported and malformed pins and unknown tables exit with status 1 and preserve output.
+A valid TOML manifest with an unsupported pin reaches `MANIFEST-PIN` even when it contains
+reserved tables or TOML forms outside the selected schema.
+
+<a id="decided-2026-12-06-ssa-work-ticks"></a>
+## Decided 2026-12-06 — The SSA work limit is `[budgets] ssa-work-ticks` in `Concrete.toml`
+
+Status: decided
+Source: Decided by Codex at owner delegation
+
+Context: the [SSA work budget decision](#decided-2026-12-05-ssa-work-budget) makes the 64,000,000
+tick default raiseable without naming the interface. Budgets and policies live only in
+`Concrete.toml`, not in command-line flags ([row](#decided-project-concrete-toml)). The owner
+delegated the spelling to Codex.
+
+Decided:
+
+```toml
+[budgets]
+ssa-work-ticks = 64000000
+```
+
+1. **Spelling.** The table `[budgets]` and the key `ssa-work-ticks` in the project root's
+   `Concrete.toml`. The unit is in the key because the limit counts deterministic ticks of the SSA
+   checker and has no wall-clock meaning. A dedicated table gives compiler resource limits one home
+   and keeps `[policy]` for requirements checked against program facts. Renaming it later would
+   force a manifest migration or a second spelling; the R-0589/R-0603 schema review
+   ([language-rules pin](#decided-2026-12-06-language-rules-pin)) keeps it.
+2. **Type and range.** A TOML integer from 1 through 9,223,372,036,854,775,807, the portable signed
+   64-bit TOML ceiling, decoded into a `Nat` after validation. Every accepted value is a finite
+   limit, and a smaller value deliberately tightens it. The default is 64,000,000 when the
+   manifest, the table or the key is absent; the explicit default and the omitted key select
+   identical profiles.
+3. **Validation.** The root manifest is decoded once through the bounded project-file boundary,
+   before compilation. Wrong types, zero, negatives, overflow, unknown keys or tables and
+   redefinitions are refused with a typed manifest diagnostic naming the path and its location;
+   an invalid value names `budgets.ssa-work-ticks` and its range. A float, like a date-time or any
+   other well-formed value of the wrong type, is refused as `MANIFEST-VALUE` at the whole value
+   (clarified 2026-12-07 with the [pin decision](#decided-2026-12-06-language-rules-pin)'s decode
+   order, which parses all of TOML 1.0.0 before the pin gate; ISS-0162).
+4. **Refusal.** The checker allows exactly the configured count and refuses the first excess tick
+   with the typed resource rule `Profile.maxSSAWork` and status 2, for example
+   ``BACKEND-LIMIT: incomplete (LCB backend: SSA checking: attempted tick 64,000,001 exceeds `budgets.ssa-work-ticks` = 64,000,000 in `Concrete.toml`)``.
+   The attempted tick is the first excess, not the total work the program needs.
+5. **Certificates.** The versioned certificate profile records the effective limit, also when it
+   is the default. Replay derives the registered run's limit from that field for success and for
+   LCB, LLVM and target-stage refusal replay, and binds it to the limit the replayed manifest
+   selects: a certificate whose recorded limit differs is refused, even when both limits admit the
+   program.
+6. **Other bounds.** If the owner exposes the BIR frame-slot ceiling of ISS-0155, it is spelled
+   `budgets.bir-frame-slots`. The image stack budget constrains the produced executable, so it
+   stays with the project's stack policy and its final-image admission. The [stack-budget amendment](#amendment-2026-12-06-stack-budget)
+   specifies the stack key and its enforcement at slice 0 closure.
+
+A manifest build also requires the language-rules pin
+([item 4](#decided-2026-11-25-slice1-delegated)), whose key and the slice 0 schema around this table
+are [decided separately](#decided-2026-12-06-language-rules-pin): a manifest that sets
+`ssa-work-ticks` also carries `language-rules-version = "0.1"`, and the certificate's recorded limit
+is bound together with its recorded language-rules version.
 
 <a id="planned-2026-12-06-packages"></a>
 ## Planned 2026-12-06 — Manifest frame now, dependency identity before slice 8, package manager in Phase G

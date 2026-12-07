@@ -10,7 +10,7 @@ import Concrete.BIR.Progress
 import Concrete.Backend.LCB
 import Concrete.Backend.LLVM
 import Concrete.Lex
-import Concrete.Stages
+import Concrete.SSA
 import Concrete.Theorem
 import Concrete.Frontend.Validate
 import Concrete.IntegratedCore
@@ -21,6 +21,7 @@ import Concrete.Backend.ValidateEmit
 import Concrete.SourceCoreRefinement
 import Concrete.Memory.ReferenceSSAStage
 import Concrete.Slice0EndToEnd
+import Concrete.Driver.Refines
 
 namespace Concrete
 
@@ -124,7 +125,9 @@ theorem registeredMemorySSA_refines {slice : Slice} {profile : Concrete.Interfac
 /-- Source safety and behavioral refinement by the emitted LCB output for every
 successful run of either Slice 0 route of the reference registry bundle on an LCB
 profile, with the exact lexer and parser runs that produce the source program. The
-shipped `concrete build` runs `Stages.compile` instead, pending the CLI cutover. -/
+shipped `concrete build` runs the checked route of this bundle: `Driver.production` is
+`Slice0EndToEnd.passes` (`Driver.production_eq`), and `Driver.run_refines` instantiates
+this statement at the driver's own run on `Driver.productionProfile`. -/
 abbrev Slice0SourceToLCB : Prop :=
   ∀ {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat} (route : Route)
     {input : Source}
@@ -148,8 +151,9 @@ abbrev Slice0SourceToLCB : Prop :=
 example : Slice0SourceToLCB := Concrete.Slice0EndToEnd.registered_refines
 
 /-- The Interfaces LCB profile that a native image profile selects for the registry. -/
-abbrev RegistryLCBProfile (profile : ImageTheorem.Profile) (maxWork : Nat) : Concrete.Interfaces.Profile :=
-  Concrete.Slice0EndToEnd.LCBProfile profile.target profile.maxBIRSlots profile.maxImageStackBytes maxWork
+abbrev RegistryLCBProfile (profile : ImageTheorem.Profile) : Concrete.Interfaces.Profile :=
+  Concrete.Slice0EndToEnd.LCBProfile profile.target profile.maxBIRSlots profile.maxImageStackBytes
+    profile.maxSSAWork
 
 /-- Native artifacts built from a registered LCB output. The output itself supplies the
 body, sites and runtime input, so the build records only what the tools produce. -/
@@ -163,14 +167,14 @@ structure RegistryLCBBuild where
   linkInputs : List ByteArray
   image : ByteArray
 
-/-- The handoff from the exact registered LCB `output` to the exact image, in the form of
-`ImageTheorem.LCBHandoffs`: the pinned backend revision and compiler identity, the
+/-- The handoff from the exact registered LCB `output` to the exact image: the pinned
+backend revision and compiler identity, the
 in-process body assembly of `output` (`EmitLCB.assemble`), the runtime lowering of the
 output's own `runtimeInput` (its sites are bound by the emit contract's
 `LCBInput.RuntimeMatches`), both assembler invocations, and the ordered link of the two
 objects into `build.image`. Every tool step is a pinned invocation of the resolved binary. -/
-def RegistryLCBHandoffs (profile : ImageTheorem.Profile) {maxWork : Nat} (tools : NativeTools)
-    (resolve : ToolResolver) (output : LCBInput (RegistryLCBProfile profile maxWork))
+def RegistryLCBHandoffs (profile : ImageTheorem.Profile) (tools : NativeTools)
+    (resolve : ToolResolver) (output : LCBInput (RegistryLCBProfile profile))
     (build : RegistryLCBBuild) : Prop :=
   pinnedLCBRevision = some build.revision ∧
   build.compilerIdentity = LeanCompilerBackend.Verified.compilerBuildIdentity ∧
@@ -188,11 +192,11 @@ def RegistryLCBHandoffs (profile : ImageTheorem.Profile) {maxWork : Nat} (tools 
 /-- The named LCB-path premises (`P_lcb_native` or `P_lcb_compatibility`,
 `P_lcb_runtime_lowering`, `P_assembler`, `P_link_inputs`, and the image premises of
 `ImageTheorem.ImagePremises`) instantiated at the registered output, observed through
-`LCBInput.Execution` in the source project instead of the scalar `lcbSemantics`. -/
+`LCBInput.Execution` in the source project. -/
 def RegistryLCBPremises {Env : Type} {profile : ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
-    {maxWork : Nat} (project : ConcreteSpec.Core.SourcePathSpan.Project)
-    (output : LCBInput (RegistryLCBProfile profile maxWork)) (build : RegistryLCBBuild) : Prop :=
+    (project : ConcreteSpec.Core.SourcePathSpan.Project)
+    (output : LCBInput (RegistryLCBProfile profile)) (build : RegistryLCBBuild) : Prop :=
   let source := LCBInput.Execution Empty project
   -- `P_lcb_native` and `P_lcb_compatibility`, selected by the target's lowering path.
   (LeanCompilerBackend.Verified.validateJob (Backend.LCB.job output.body) = .ok () →
@@ -211,25 +215,94 @@ def RegistryLCBPremises {Env : Type} {profile : ImageTheorem.Profile}
   -- The linker, decoder, loader, runtime and trap-rendering premises at the exact image.
   ImagePremises n build.linkInputs build.image
 
-/-- The open step after `Slice0SourceToLCB`, in the shape of `ImageTheorem.LCBCorrect` with the
-registry run in place of `Stages.compile` and the conclusion of `ImageTheorem.ImageCorrect`.
+/-- The Interfaces LLVM profile that a native image profile selects for the registry. -/
+abbrev RegistryLLVMProfile (profile : ImageTheorem.Profile) : Concrete.Interfaces.Profile :=
+  ⟨.llvm, profile.target, profile.maxBIRSlots, profile.maxImageStackBytes, profile.maxSSAWork⟩
+
+/-- Native artifacts built from a registered LLVM output, whose two modules are the bytes
+`concrete build` writes (`LLVMInput.bytesAt`). -/
+structure RegistryLLVMBuild where
+  componentObject : ByteArray
+  launcherObject : ByteArray
+  linkInputs : List ByteArray
+  image : ByteArray
+
+/-- `P_llvm_module_wf`: the two modules `concrete build` writes for a registered LLVM
+output (`LLVMInput.bytesAt`) are well formed in the native LLVM model. This is the
+antecedent under which `P_toolchain[llvm]` yields object refinement. The retired scalar
+printer contract supplied it as its output invariant; `P_print` does not establish it. -/
+def RegistryLLVMWellFormed {Env : Type} {profile : ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    (output : LLVMInput (RegistryLLVMProfile profile)) : Prop :=
+  n.llvmWellFormed (output.bytesAt .component, output.bytesAt .launcher)
+
+/-- `P_llvm_module_semantics`: the native LLVM model `n.llvmModule` on the exact module
+pair behaves only as `P_print`'s opaque `llvmBehaviors` interprets `output.packageBytes`
+(the same two byte arrays, `LLVMInput.packageBytes`). Every finite execution is safe, its
+events are permitted by the model, and its trace is a prefix of an interpreted behavior;
+every terminating execution is the interpreted termination with the same result and
+trace; every divergent execution has the same visible trace as an interpreted divergence;
+and a stuck execution is the interpreted `.wrong`. `P_print` speaks only of `llvmBehaviors`,
+so without this link it says nothing about `n.llvmModule`. With `P_print` and
+`ProgramSafe` of the BIR it gives maximal refinement of the BIR by `n.llvmModule` on the
+pair and the trace-prefix part of prefix safety; the BIR-side safety and permission of the
+matched prefix are not supplied here. -/
+def RegistryLLVMModuleBehaviors {Env : Type} {profile : ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    (output : LLVMInput (RegistryLLVMProfile profile)) : Prop :=
+  let modules := (output.bytesAt .component, output.bytesAt .launcher)
+  let m := n.llvmModule
+  let interpreted := llvmBehaviors (E := Empty) output.packageBytes
+  (∀ q, m.finite modules q → m.safe modules q ∧ (∀ e ∈ m.trace modules q, m.permitted modules e) ∧
+    ∃ behavior, interpreted behavior ∧
+      match behavior with
+      | .terminates _ trace => Contracts.TracePrefix (m.trace modules q) trace
+      | .diverges trace => ∃ i, Contracts.TracePrefix (m.trace modules q) (trace i)
+      | .wrong => True) ∧
+  (∀ q o, m.finite modules q → m.result modules q o →
+    interpreted (.terminates o (m.trace modules q))) ∧
+  (∀ run, m.diverges modules run → ∃ trace, interpreted (.diverges trace) ∧
+    Contracts.SameInfiniteTrace (fun i => m.trace modules (run i)) trace) ∧
+  (∀ q, m.stuck modules q → interpreted .wrong)
+
+/-- The named LLVM-path premises after `P_print` at the exact module bytes of the
+registered output: `P_llvm_module_wf` and `P_llvm_module_semantics`, which a native
+composition owes beyond `P_print`, then `P_toolchain[llvm]`, `P_link_inputs`, and the image
+premises of `ImageTheorem.ImagePremises`. -/
+def RegistryLLVMPremises {Env : Type} {profile : ImageTheorem.Profile}
+    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
+    (output : LLVMInput (RegistryLLVMProfile profile))
+    (build : RegistryLLVMBuild) : Prop :=
+  let modules := (output.bytesAt .component, output.bytesAt .launcher)
+  -- `P_llvm_module_wf` and `P_llvm_module_semantics`.
+  RegistryLLVMWellFormed n output ∧
+  RegistryLLVMModuleBehaviors n output ∧
+  -- `P_toolchain[llvm]`.
+  (n.llvmWellFormed modules →
+    Contracts.Refines n.llvmModule n.objectOperands modules
+      [build.componentObject, build.launcherObject]) ∧
+  -- `P_link_inputs`.
+  Contracts.Refines n.objectOperands n.objects [build.componentObject, build.launcherObject]
+    build.linkInputs ∧
+  ImagePremises n build.linkInputs build.image
+
+/-- The open step after `Slice0SourceToLCB`, from the registered LCB output that
+`concrete build` writes to its native image, in the shape of `ImageTheorem.ImageCorrect`.
 For every successful run of a registered Slice 0 route on the LCB profile that a native
 profile selects, every build whose handoff consumes that exact output
 (`RegistryLCBHandoffs`) and satisfies the named LCB-path premises at it
 (`RegistryLCBPremises`) yields an image that refines the output's LCB semantics in the
-input's project. Neither a theorem nor a catalog premise states it yet: `ImageTheorem.LCBCorrect`
-and the certificate cover `Stages.compile`, and `concrete build` does not run the
-registry. R-0743 step 7 / CLI integration must prove it or name it as a premise. That
-proof owes, from the registry run: (a) `output.additionalJobs = []`, since
-`EmitLCB.assemble` assembles only the body (Slice 0 BIR has the single entry function,
-and `EmitsLCB` keys the additional jobs by the non-entry functions); (b) job validation
-of `output.body` from `EmitsLCB`. Composing it with `Slice0EndToEnd.registered_refines`
-also needs a bridge from `BehaviorRefinement` to `PrefixSafety` and `MaximalRefinement`. -/
+input's project. Neither a theorem nor a catalog premise states it yet. A proof owes, from
+the registry run: (a) `output.additionalJobs = []`, since `EmitLCB.assemble` assembles only
+the body (Slice 0 BIR has the single entry function, and `EmitsLCB` keys the additional
+jobs by the non-entry functions); (b) job validation of `output.body` from `EmitsLCB`.
+Composing it with `Slice0EndToEnd.registered_refines` also needs a bridge from
+`BehaviorRefinement` to `PrefixSafety` and `MaximalRefinement`. -/
 abbrev Slice0LCBImageGap : Prop :=
   ∀ {Env : Type} {profile : ImageTheorem.Profile} {platform : TargetReference Env profile.target}
-    (n : NativeModels Env profile platform) (tools : NativeTools) {maxWork : Nat} (route : Route)
-    {input : Source} {output : LCBInput (RegistryLCBProfile profile maxWork)},
-    (Registry.pipeline (Concrete.Slice0EndToEnd.passes (RegistryLCBProfile profile maxWork)) route).run
+    (n : NativeModels Env profile platform) (tools : NativeTools) (route : Route)
+    {input : Source} {output : LCBInput (RegistryLCBProfile profile)},
+    (Registry.pipeline (Concrete.Slice0EndToEnd.passes (RegistryLCBProfile profile)) route).run
       input = .ok output →
     ∀ resolve build, RegistryLCBHandoffs profile tools resolve output build →
       RegistryLCBPremises n input.project output build →
@@ -332,6 +405,13 @@ def theorems : List Lean.Name := [
   ``Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted,
   ``Concrete.Slice0EndToEnd.LowersMemory.refines_through,
   ``Concrete.Slice0EndToEnd.registered_refines,
+  -- The driver's run: the production bundle, its typed run and the refusal map.
+  ``Concrete.Driver.production_eq,
+  ``Concrete.Driver.run_erase,
+  ``Concrete.Driver.run_refines,
+  ``Concrete.Driver.build_eq_phases,
+  ``Concrete.Driver.finish_lcb_ran,
+  ``Concrete.Interfaces.StageFailure.toRefusal_exitCode,
   ``Concrete.ImageTheorem.ElaborationContract.sound,
   ``Concrete.ImageTheorem.sourceTrap_coreObservation,
   ``ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_preservesLocated,
@@ -346,8 +426,6 @@ def theorems : List Lean.Name := [
   ``Concrete.Lex.lex_projection,
   ``Concrete.Lex.lexLossless_roundTrip,
   ``Concrete.Lex.LosslessStream.reconstruct_eq,
-  ``Concrete.Stages.compile_lexes,
-  ``Concrete.Stages.compile_parses,
   ``Concrete.Admission.admit_checked,
   ``Concrete.Admission.check_evidence,
   ``Concrete.Admission.admit_never_traps,
@@ -356,13 +434,9 @@ def theorems : List Lean.Name := [
   ``Concrete.Memory.lower_correct,
   ``Concrete.Memory.lower_admitted_correct,
   ``Concrete.Memory.lower_unchecked_correct,
-  ``Concrete.Stages.compile_core_correct,
   ``Concrete.SSA.lower_wf,
   ``Concrete.SSA.validate_correct,
   ``Concrete.SSA.lower_correct,
-  ``Concrete.Stages.compile_ssa_correct,
-  ``Concrete.Stages.compile_of_edges,
-  ``Concrete.Stages.prepareLCB_of_edges,
   ``Concrete.Lex.checkSource_ok_iff,
   ``Concrete.Lex.checkSource_error_offset_iff,
   ``Concrete.Lex.checkSource_error_complete,
@@ -495,40 +569,18 @@ def Premise.line (p : Premise) : String :=
 def runtimeReceipt : String :=
   "\n".intercalate (runtimePremises.map Premise.line) ++ "\n"
 
-/-- A production discharge entry must bind an actual registered reference and
-the correctness proof for the same profile. -/
-abbrev ImageDischarge := { profile : ImageTheorem.Profile // ImageTheorem.ProductionDischarge profile }
-
-def imageDischarges : List ImageDischarge := []
-
-private def imageDischargeLines (entries : List ImageDischarge) : List String :=
-  entries.map fun entry => s!"production image claim witnessed: {reprStr entry.val}"
-
 def imageObligation : String :=
-  "image claim open [LP0 / R-0505]: production reference registration and joint backend non-vacuity witnesses for the same profile, reference, policy, models and tools"
-
-/-- Even a vacuous conditional proof cannot populate the report while every
-production target lookup is empty. This exercises the input to the report's
-discharge renderer, including attempted alternative entries. -/
-example (entries : List ImageDischarge) : imageDischargeLines entries = [] := by
-  cases entries with
-  | nil => rfl
-  | cons entry _ =>
-    obtain ⟨profile, ⟨env, reference, _, _, _, _, registered, _⟩⟩ := entry
-    have missing : ImageTheorem.nativeReference profile.target = none := by
-      cases profile.target <;> rfl
-    rw [missing] at registered
-    cases registered
+  "image claim open [LP0 / R-0505]: no theorem or catalog premise relates the files concrete build writes to its native image (on LCB the assembly EmitLCB.assemble produces from the registered output's body and the output's runtime-input bytes, whose step is the open statement Concrete.Premises.Slice0LCBImageGap; the LLVM route has no composed source theorem, and its native premises, including P_llvm_module_wf and P_llvm_module_semantics that P_print does not supply, are stated at the registered output by Concrete.Premises.RegistryLLVMPremises), and no production native reference is registered"
 
 def buildRoute : String :=
-  "build route: concrete build runs Stages.compile and Stages.prepareLCB, not the reference registry bundle that slice0_source_to_lcb covers; the interfaces registry cutover is pending R-0743 step 7 / CLI integration"
+  s!"build route: concrete build runs Concrete.Driver.build (as Concrete.Driver.sourcePhase then Concrete.Driver.finish, Concrete.Driver.build_eq_phases), the checked route of Concrete.Driver.production (equal to Concrete.Slice0EndToEnd.passes by Concrete.Driver.production_eq) at Concrete.Driver.productionProfile, and writes files determined by its output; {lcbCoverage}; on LLVM profiles it writes the two modules' bytes (LLVMInput.bytesAt), and slice0_source_to_lcb does not cover the LLVM output: {llvmCoverage}"
 
  /-- Shared output for the runtime facts command and the build-time golden. -/
 def trustedBaseLines : List String :=
   all.map Premise.line ++
     discharges.map (fun entry => s!"premise {entry.id} discharged by {entry.theoremName}") ++
     composed.map ComposedTheorem.line ++
-    [buildRoute, imageObligation] ++ imageDischargeLines imageDischarges
+    [buildRoute, imageObligation]
 
 open Lean in
 /-- The trusted-base report: one line per premise, then for each theorem its sorted axioms, then

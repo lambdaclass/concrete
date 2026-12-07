@@ -16,8 +16,36 @@ inductive ManifestRefusal where
   | size
   | encoding (span : Manifest.ByteSpan)
   | invalid (error : Manifest.Error)
-  | schemaPending
+  /-- The recognized document's pin is not a canonical version string (`Manifest.pin?`), or the
+  document fails the selected version's schema (`Manifest.schemaOf?`). -/
+  | schema (error : Manifest.SchemaError)
+  /-- The recognized manifest does not select the supported language-rules version, which the pin
+  gate checks before any other key or table: its pin is missing, cited at the document (`⟨0, 0⟩`),
+  or requests another version, cited at its value. -/
+  | languagePin (refusal : PinRefusal) (span : Manifest.ByteSpan)
   deriving DecidableEq, Repr
+
+/-- A natural number with its digits grouped in threes by commas, as in `64,000,000`. -/
+def groupedDigits (n : Nat) : String :=
+  let digits := (toString n).toList.reverse
+  let rec group : List Char → List Char
+    | a :: b :: c :: d :: rest => a :: b :: c :: ',' :: group (d :: rest)
+    | rest => rest
+  String.ofList (group digits).reverse
+
+private def dotted (path : List String) : String := ".".intercalate path
+
+private def describeValue : Manifest.Value → String
+  | .integer value => toString value
+  | .float => "a float"
+  | .boolean => "a boolean"
+  | .string _ => "a string"
+  | .offsetDateTime => "an offset date-time"
+  | .localDateTime => "a local date-time"
+  | .localDate => "a local date"
+  | .localTime => "a local time"
+  | .array => "an array"
+  | .inlineTable => "an inline table"
 
 /-- Driver diagnostics for the pre-admission boundary. -/
 def ManifestRefusal.code : ManifestRefusal → String
@@ -25,16 +53,24 @@ def ManifestRefusal.code : ManifestRefusal → String
   | .size => "MANIFEST-SIZE"
   | .encoding _ => "MANIFEST-ENCODING"
   | .invalid (.depth _) => "MANIFEST-DEPTH"
-  | .invalid (.malformed _) => "MANIFEST-SYNTAX"
-  | .schemaPending => "MANIFEST-SCHEMA"
+  | .invalid (.malformed _) | .invalid (.redefined ..) => "MANIFEST-SYNTAX"
+  | .schema (.unknown ..) => "MANIFEST-KEY"
+  | .schema (.languageRulesVersion ..) | .schema (.ssaWorkTicks ..) => "MANIFEST-VALUE"
+  | .languagePin .. => "MANIFEST-PIN"
 
 /-- Manifest diagnostics cite the exact registered rule for the refusal. -/
 private def ManifestRefusal.reference : ManifestRefusal → Option (RegisteredRule × Manifest.ByteSpan)
   | .size => some (⟨Manifest.sizeRule, by decide⟩, ⟨Manifest.byteLimit, Manifest.byteLimit + 1⟩)
   | .encoding span => some (⟨Manifest.encodingRule, by decide⟩, span)
   | .invalid (.depth span) => some (⟨Manifest.depthRule, by decide⟩, span)
-  | .invalid (.malformed span) => some (⟨Manifest.syntaxRule, by decide⟩, span)
-  | .read _ | .schemaPending => none
+  | .invalid (.malformed span) | .invalid (.redefined _ span) =>
+    some (⟨Manifest.syntaxRule, by decide⟩, span)
+  | .schema (.unknown _ span) => some (⟨Manifest.schemaItemRule, by decide⟩, span)
+  | .schema (.languageRulesVersion _ span) =>
+    some (⟨Manifest.languageRulesVersionValueRule, by decide⟩, span)
+  | .schema (.ssaWorkTicks _ span) => some (⟨Manifest.ssaWorkTicksRule, by decide⟩, span)
+  | .languagePin _ span => some (⟨languagePinRule, by decide⟩, span)
+  | .read _ => none
 
 def ManifestRefusal.ruleId (refusal : ManifestRefusal) : Option RuleId :=
   refusal.reference.map (·.1.val)
@@ -45,7 +81,23 @@ def ManifestRefusal.message : ManifestRefusal → String
   | .encoding _ => "Concrete.toml must be UTF-8"
   | .invalid (.depth _) => s!"Concrete.toml exceeds the nesting limit of {Manifest.depthLimit}"
   | .invalid (.malformed _) => "Concrete.toml is malformed"
-  | .schemaPending => "Concrete.toml requires an approved manifest schema"
+  | .invalid (.redefined path _) => s!"Concrete.toml defines `{dotted path}` more than once"
+  | .schema (.unknown (.table path) _) => s!"Concrete.toml has unknown table '[{dotted path}]'"
+  | .schema (.unknown (.arrayTable path) _) =>
+    s!"Concrete.toml has unknown array of tables '[[{dotted path}]]'"
+  | .schema (.unknown (.key path) _) => s!"Concrete.toml has unknown key '{dotted path}'"
+  | .schema (.languageRulesVersion ..) =>
+    s!"Concrete.toml key '{dotted Manifest.languageRulesVersionPath}' must be a string in canonical \
+      MAJOR.MINOR form, for example \"{supportedLanguage.canonical}\""
+  | .schema (.ssaWorkTicks value _) =>
+    s!"Concrete.toml: `{dotted Manifest.ssaWorkTicksPath}` must be an integer from 1 to \
+      {groupedDigits Manifest.ssaWorkTicksMax}, found {describeValue value}"
+  | .languagePin .missing _ =>
+    s!"Concrete.toml is missing required key '{dotted Manifest.languageRulesVersionPath}' \
+      (supported value \"{supportedLanguage.canonical}\")"
+  | .languagePin (.unsupported requested supported) _ =>
+    s!"Concrete.toml key '{dotted Manifest.languageRulesVersionPath}' requests \
+      \"{requested.canonical}\". This compiler supports \"{supported.canonical}\"."
 
 
 open ConcreteSpec.StageInterface (RefusalCause ParserIssue Surface0Issue ParseRefusal
@@ -102,6 +154,9 @@ inductive Refusal where
   | path (failure : SourcePath.Refusal)
   | missingLocation (reason : ConcreteSpec.Admission.Refusal)
   | backendResource (backend resource : String) (measured limit : Nat)
+  /-- The SSA checker attempted tick `attempted`, the first beyond the effective
+  `budgets.ssa-work-ticks` limit `limit` (`Profile.maxSSAWork`). -/
+  | ssaWork (backend : String) (attempted limit : Nat)
   | backendProfile (backend reason : String)
   | toolFailure (reason : String)
   | manifest (refusal : ManifestRefusal)
@@ -113,7 +168,7 @@ def Refusal.code : Refusal → String
   | .source cause => RefusalCause.code cause
   | .path .. => "SYNTAX"
   | .missingLocation _ => "INTERNAL"
-  | .backendResource .. => "BACKEND-LIMIT"
+  | .backendResource .. | .ssaWork .. => "BACKEND-LIMIT"
   | .backendProfile .. => "BACKEND-PROFILE"
   | .toolFailure _ => "TOOL-FAILURE"
   | .manifest refusal => refusal.code
@@ -124,7 +179,7 @@ def Refusal.exitCode : Refusal → UInt32
   | .source (.parser (.internal _) _) | .missingLocation _ => 4
   | .source (.lexical (.digitLimit _) _) => 2
   | .source _ | .path .. | .manifest .. => 1
-  | .backendResource .. | .backendProfile .. | .toolFailure _ => 2
+  | .backendResource .. | .ssaWork .. | .backendProfile .. | .toolFailure _ => 2
   | .usageError _ => 3
   | .internal _ => 4
 
@@ -144,6 +199,9 @@ def Refusal.message : Refusal → String
   | .missingLocation _ => "compiler failure: missing source location for Core refusal"
   | .backendResource backend resource measured limit =>
     s!"incomplete ({backend} backend: {resource}: {measured} exceeds limit {limit})"
+  | .ssaWork backend attempted limit =>
+    s!"incomplete ({backend} backend: SSA checking: attempted tick {groupedDigits attempted} \
+      exceeds `{".".intercalate Manifest.ssaWorkTicksPath}` = {groupedDigits limit} in `Concrete.toml`)"
   | .backendProfile backend reason => s!"incomplete ({backend} backend: {reason})"
   | .toolFailure reason => s!"incomplete ({reason})"
   | .manifest refusal => refusal.message
@@ -172,7 +230,7 @@ private def Refusal.reference : Refusal → Option (RegisteredRule × Diagnostic
     let rule : RegisteredRule := ⟨reason.ruleId, by cases reason <;> decide⟩
     some (rule, .path loc.offset (min (loc.offset + 1) loc.stop))
   | .manifest detail => detail.reference.map fun (rule, span) => (rule, .manifest span)
-  | .missingLocation _ | .backendResource .. | .backendProfile .. | .toolFailure _
+  | .missingLocation _ | .backendResource .. | .ssaWork .. | .backendProfile .. | .toolFailure _
   | .usageError _ | .internal _ => none
 
 /-- The public renderer consumes the same citation as diagnostic validation. -/

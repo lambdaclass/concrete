@@ -30,7 +30,7 @@ import ConcreteSpec.StageGrammar
 import ConcreteSpec.StageGrammarCore
 import ConcreteSpec.StageInterface
 import ConcreteSpec.Surface1
-import Concrete.Driver.Launcher
+import Concrete.Driver.Registry
 import Concrete.Driver.Project
 import Concrete.Driver.Reference
 import Concrete.Stages
@@ -108,21 +108,28 @@ private def requireRefusal (clause : Clause) (bad : FunctionFacts) (source : Evi
   let source := r"fn main() -> u8 { return 42; }"
   let .ok input := Concrete.Stages.Input.load "answer.con" source.toUTF8
     | throw (IO.userError "fixture source did not load")
-  let .ok out := Concrete.Stages.compile input
-    | throw (IO.userError "real source did not compile")
-  let actual := Project.mirFacts function out.mir
+  -- `Project.mirFacts` reads the scalar MIR, which the admitted Core of this source lowers to.
+  let .ok ast := Concrete.Parse.parseBytes input.source
+    | throw (IO.userError "real source did not parse")
+  let .ok mir := Concrete.Admission.prepareParsed .admission ast >>= Concrete.Admission.check >>=
+      Concrete.MIR.lower
+    | throw (IO.userError "real source did not lower to MIR")
+  let actual := Project.mirFacts function mir
   let .ok [coverage] := Project.checkScope [] (.resolved (predictable []) [actual] [])
     | throw (IO.userError "compiled function did not satisfy predictable")
   expect "coverage names the function and all checked requirements"
     (decide (coverage.function = function ∧ coverage.requirements = predictable []))
   requireRefusal .stackBound actual .function .unknown
 
-open Concrete.Stages in
+private abbrev lcbProfile : Concrete.Interfaces.Profile := productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork
+
 example :
-    let input := Input.load "main.con" r"fn main() -> u8 { return '!x'; }".toUTF8
+    let bytes := r"fn main() -> u8 { return '!x'; }".toUTF8
     let cause := ConcreteSpec.StageInterface.RefusalCause.lexical (.byte .unterminated) ⟨27, 28, 1, 28, ⟨0⟩⟩
-    input.bind compile = .error (.source cause) ∧ input.bind unchecked = .error (.source cause) := by
-  with_unfolding_all exact ⟨rfl, rfl⟩
+    loadRun .lcb (production lcbProfile) .checked "main.con" bytes = .error (.source cause) ∧
+      loadRun .lcb (production lcbProfile) .unchecked "main.con" bytes = .error (.source cause) :=
+  ⟨KernelEval.load_refusal_of_sparse (by decide +kernel),
+    KernelEval.load_refusal_of_sparse (by decide +kernel)⟩
 
 -- A comment cannot add a seventeenth path segment.
 example :
@@ -167,10 +174,12 @@ private def manifestRule (text : String) :=
 #eval show IO Unit from do
   let valid := Project.parseManifest "[policy]\n[assumptions]\n"
   expect "valid TOML table syntax" valid.isOk
-  for text in ["[policy\n", "[policy]\nx = true\nx = false\n"] do
-    match Project.parseManifest text with
-    | .error (.invalid (.malformed _)) => pure ()
-    | _ => expect "malformed or duplicate assignment" false
+  match Project.parseManifest "[policy\n" with
+  | .error (.invalid (.malformed _)) => pure ()
+  | _ => expect "malformed header" false
+  match Project.parseManifest "[policy]\nx = true\nx = false\n" with
+  | .error (.invalid (.redefined ["policy", "x"] ⟨18, 19⟩)) => pure ()
+  | _ => expect "duplicate assignment names its path at the second definition" false
   let quotes := String.ofList (List.replicate 40 '[')
   let quoted := Project.parseManifest s!"x = \"{quotes}\" # {quotes}\n"
   expect "brackets in quoted values and comments" quoted.isOk
@@ -264,10 +273,25 @@ open ConcreteSpec.Core.Exec in
 #eval IO.FS.withTempDir fun dir => do
   let path := dir / "Concrete.toml"
   expect "missing directory entry permits standalone" ((← Project.checkInvocation path).isOk)
+  IO.FS.writeFile path "language-rules-version = \"0.1\"\n"
+  match ← Project.checkInvocation path with
+  | .ok r =>
+    expect "a pinned manifest selects the supported version"
+      (r.version == ConcreteSpec.Project.supportedLanguage)
+    let digest := Concrete.Artifact.digest .manifest 0 "language-rules-version = \"0.1\"\n".toUTF8
+    expect "a pinned manifest records the digest of its exact bytes"
+      (match digest with
+        | some d => r.identity == Project.ManifestIdentity.present d.bytes
+        | none => false)
+  | .error _ => expect "a pinned manifest resolves" false
+  IO.FS.writeFile path "language-rules-version = \"0.1\"\n[policy]\n[assumptions]\n"
+  match ← Project.checkInvocation path with
+  | .error (.schema (.unknown (.table ["policy"]) _)) => pure ()
+  | _ => expect "the policy table is unknown in slice 0" false
   IO.FS.writeFile path "[policy]\n[assumptions]\n"
   match ← Project.checkInvocation path with
-  | .error .schemaPending => pure ()
-  | _ => expect "present table awaits approved schema" false
+  | .error (.languagePin .missing _) => pure ()
+  | _ => expect "an unpinned manifest is refused for its pin before its tables" false
   IO.FS.writeFile path "[policy\n"
   match ← Project.checkInvocation path with
   | .error (.invalid (.malformed _)) => pure ()
@@ -277,6 +301,314 @@ open ConcreteSpec.Core.Exec in
   match ← Project.checkInvocation path with
   | .error (.read _) => pure ()
   | _ => expect "non-file project entry refused" false
+
+-- The slice 0 manifest schema (the required `language-rules-version` pin and `[budgets]
+-- ssa-work-ticks`, decided 2026-12-06), through the compiler's own resolver on manifest bytes
+-- (`Project.resolve`, which `concrete build` and certificate replay both run).
+#eval show IO Unit from do
+  let resolved (text : String) := Project.resolve (some text.toUTF8)
+  let pin := "language-rules-version = \"0.1\"\n"
+  let ticks (text : String) : Option Nat :=
+    match resolved text with
+    | .ok r => r.settings.ssaWorkTicks
+    | .error _ => none
+  let refusal (text : String) : Option Concrete.ManifestRefusal :=
+    match resolved text with
+    | .ok _ => none
+    | .error e => some e
+  let render (e : Concrete.ManifestRefusal) := (Concrete.Refusal.manifest e).render
+  let key := pin ++ "[budgets]\nssa-work-ticks = "
+  -- Both endpoints are accepted.
+  expect "accepts the least limit" (ticks (key ++ "1\n") == some 1)
+  expect "accepts the 64-bit ceiling"
+    (ticks (key ++ "9223372036854775807\n") == some 9223372036854775807)
+  expect "accepts a dotted key at the root" (ticks (pin ++ "budgets.ssa-work-ticks = 7\n") == some 7)
+  expect "accepts the pin after the table's keys"
+    (ticks ("budgets.ssa-work-ticks = 7\n" ++ pin) == some 7)
+  -- The header, dotted-key and inline-table forms of `budgets` are the same table.
+  for text in [key ++ "7\n", pin ++ "budgets.ssa-work-ticks = 7\n",
+      pin ++ "budgets = { ssa-work-ticks = 7 }\n", "budgets = {ssa-work-ticks=7}\n" ++ pin] do
+    expect s!"{repr text} selects the limit 7" (ticks text == some 7)
+  -- An inline table is closed: no header or dotted key may add to it.
+  for text in [pin ++ "budgets = {}\n[budgets]\n", pin ++ "budgets = {}\nbudgets.ssa-work-ticks = 7\n",
+      pin ++ "budgets = { ssa-work-ticks = 7, ssa-work-ticks = 8 }\n"] do
+    match refusal text with
+    | some (.invalid (.redefined ..)) | some (.invalid (.malformed _)) => pure ()
+    | _ => expect s!"{repr text} is refused by the bounded syntax" false
+  -- A pin alone, an empty table and the explicit default select single-file mode's version and
+  -- profile.
+  let selected := fun (manifest : Option ByteArray) =>
+    match Project.resolve manifest with
+    | .ok r =>
+      some (r.version, Concrete.Driver.productionProfile .lcb .x86_64Linux (Concrete.Driver.ssaWorkOf r.settings))
+    | .error _ => none
+  let standalone := selected none
+  expect "single-file mode selects the supported version and the default limit"
+    (standalone.map (·.1) == some ConcreteSpec.Project.supportedLanguage &&
+      standalone.map (·.2.maxSSAWork) == some 64000000)
+  for text in [pin, pin ++ "[budgets]\n", pin ++ "budgets = {}\n", key ++ "64000000\n"] do
+    let chosen := selected (some text.toUTF8)
+    expect s!"{repr text} selects the single-file version and profile"
+      (chosen.isSome && chosen.map (·.1) == standalone.map (·.1) &&
+        chosen.map (·.2.maxSSAWork) == standalone.map (·.2.maxSSAWork) &&
+        chosen.map (·.2.maxBIRSlots) == standalone.map (·.2.maxBIRSlots) &&
+        chosen.map (·.2.maxImageStackBytes) == standalone.map (·.2.maxImageStackBytes))
+  -- Every TOML string form of the canonical text is the pin.
+  for quoted in ["'0.1'", "\"\"\"0.1\"\"\"", "'''0.1'''", "\"\\u0030.1\""] do
+    expect s!"the pin {quoted} selects the supported version"
+      ((selected (some s!"language-rules-version = {quoted}\n".toUTF8)).map (·.1) ==
+        some ConcreteSpec.Project.supportedLanguage)
+  -- A missing pin is cited at the document, before the schema, also beside an override and beside
+  -- tables and keys the schema refuses.
+  for text in ["", "[budgets]\n", "[budgets]\nssa-work-ticks = 200000000\n", "[policy]\n",
+      "[budgets]\nlanguage-rules-version = \"0.1\"\n", "x = { language-rules-version = \"0.1\" }\n",
+      "[budgets]\nssa-work-ticks = 0\n", "[budgets]\nssa-work-ticks = 1.5\n",
+      "[[workspace.members]]\nname = 'a'\n"] do
+    match refusal text with
+    | some e@(.languagePin .missing ⟨0, 0⟩) =>
+      expect s!"{repr text} names the missing pin"
+        (render e == "MANIFEST-PIN: Concrete.toml is missing required key 'language-rules-version' \
+          (supported value \"0.1\") [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 0..0]")
+    | _ => expect s!"{repr text} refuses for the missing pin" false
+  -- A well-formed unsupported pin is cited at its whole value, delimiters included.
+  match refusal ("language-rules-version = \"0.2\"\n[budgets]\nssa-work-ticks = 200000000\n") with
+  | some e@(.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 30⟩) =>
+    expect "an unsupported pin names both versions"
+      (render e == "MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". \
+        This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]")
+  | _ => expect "an unsupported pin is refused at its value" false
+  -- The pin gate reads the pin before any table or key: a pin this compiler does not declare is
+  -- refused for its pin beside tables a later version could define and values this version refuses.
+  -- The bounded parse reads the whole TOML 1.0.0 grammar before the pin gate, so every value and
+  -- header form a later version could use reaches the gate: floats (exponents, inf and nan),
+  -- every date-time type, nested, mixed and multi-line arrays, every string form and arrays of
+  -- tables, also in place of a version 0.1 key.
+  for rest in ["[policy]\nx = 1\n", "[tool.formatter]\nwidth = 2\n", "dependencies = {}\n",
+      "[budgets]\nssa-work-ticks = 0\nbir-frame-slots = 9\n",
+      "[policy]\nx = 1.5\n", "[policy]\nx = 6.626e-34\ny = -inf\nz = nan\n",
+      "[policy]\nwhen = 1979-05-27T07:32:00-07:00\nutc = 1979-05-27 07:32:00Z\n",
+      "[policy]\nlocal = 1979-05-27T07:32:00.999\nday = 1979-05-27\nat = 07:32:00\n",
+      -- Leap seconds where one can occur: 23:59:60 UTC on a month's last day, after the offset; a
+      -- local date-time some offset puts there; a local time in any minute; a leap day.
+      "[policy]\nend = 2016-12-31T23:59:60Z\neast = 2017-01-01T00:59:60+01:00\nwest = 2016-12-31T15:59:60-08:00\n",
+      "[policy]\nlocal = 2017-01-01T07:32:60\nat = 07:32:60\nleap = 2024-02-29\n",
+      "[policy]\nx = [[1, 2.5], ['a', \"b\", '''c''', \"\"\"d\"\"\"], [1979-05-27, 07:32:00]]\n",
+      "[policy]\nx = [\n  1, # one\n  2,\n]\n",
+      "[[workspace.members]]\nname = 'a'\n[[workspace.members]]\nname = 'b'\n",
+      "[budgets]\nssa-work-ticks = 1.5\n", "budgets.ssa-work-ticks = 1979-05-27\n"] do
+    match refusal ("language-rules-version = \"0.2\"\n" ++ rest) with
+    | some e@(.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 30⟩) =>
+      expect s!"0.2 with {repr rest} is refused for its pin"
+        ((render e).startsWith "MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\"")
+    | _ => expect s!"0.2 with {repr rest} is refused for its pin at its value" false
+  -- A second 60 where no leap second can occur, or a day its month lacks, is not TOML: the bounded
+  -- syntax refuses it at the whole value before the pin gate reads the pin, so even a version 0.2
+  -- manifest is `MANIFEST-SYNTAX`, not `MANIFEST-PIN`. Each value differs from an accepted one only
+  -- in the field the leap-second or calendar rule judges.
+  let gated := "language-rules-version = \"0.2\"\n[policy]\nwhen = "
+  for value in ["1979-05-27T07:32:60Z", "2016-12-30T23:59:60Z", "2016-12-31T23:59:60+01:00",
+      "2017-01-01T23:59:60", "2017-01-02T07:32:60", "2023-02-29", "1900-02-29"] do
+    match refusal (gated ++ value ++ "\n") with
+    | some e@(.invalid (.malformed span)) =>
+      expect s!"0.2 with {value} is refused at its whole value before the pin gate"
+        (span == ⟨gated.utf8ByteSize, gated.utf8ByteSize + value.utf8ByteSize⟩)
+      expect s!"0.2 with {value} is a syntax refusal"
+        ((render e).startsWith "MANIFEST-SYNTAX: Concrete.toml is malformed [rule \
+          ConcreteSpec.Project.Manifest.SyntaxAccepted@3")
+    | _ => expect s!"0.2 with {value} is refused by the bounded syntax before the pin gate" false
+  -- A malformed pin is a value refusal, also before the tables.
+  match refusal "language-rules-version = \"0.01\"\n[policy]\n" with
+  | some (.schema (.languageRulesVersion _ ⟨25, 31⟩)) => pure ()
+  | _ => expect "a malformed pin is refused before an unknown table" false
+  match refusal ("language-rules-version = '''0.2'''\n") with
+  | some (.languagePin (.unsupported ⟨0, 2⟩ _) ⟨25, 34⟩) => pure ()
+  | _ => expect "an unsupported multi-line literal pin is cited at its whole value" false
+  -- A malformed or wrongly typed pin is a value refusal, cited at the whole value.
+  for value in ["\"00.1\"", "\"0.01\"", "\"0.1.0\"", "\"1\"", "\"0.1 \"", "\"v0.1\"", "\"\"", "1",
+      "true", "[\"0.1\"]", "{ major = 0 }", "[\n  \"0.1\",\n]", "0.1", "1e0", "inf",
+      "1979-05-27", "1979-05-27T07:32:00Z", "07:32:00"] do
+    match refusal s!"language-rules-version = {value}\n" with
+    | some e@(.schema (.languageRulesVersion _ span)) =>
+      expect s!"the pin {value} is refused at its whole value"
+        (span == ⟨25, 25 + value.utf8ByteSize⟩)
+      expect s!"the pin {value} names the canonical form"
+        ((render e).startsWith "MANIFEST-VALUE: Concrete.toml key 'language-rules-version' must be a \
+          string in canonical MAJOR.MINOR form, for example \"0.1\" [rule \
+          ConcreteSpec.Project.Manifest.LanguageRulesVersionValueAccepted@1")
+    | _ => expect s!"the pin {value} is refused as a value" false
+  -- A float pin is a value of the wrong type.
+  match refusal "language-rules-version = 0.1\n" with
+  | some (.schema (.languageRulesVersion .float ⟨25, 28⟩)) => pure ()
+  | _ => expect "a float pin is refused as a value at its whole value" false
+  match refusal (pin ++ pin) with
+  | some (.invalid (.redefined ["language-rules-version"] _)) => pure ()
+  | _ => expect "a duplicate pin is refused" false
+  -- Out-of-range and wrongly typed values name the key, with the value's span.
+  let valueRefused (label value : String) (expected : ConcreteSpec.Project.Manifest.Value) := do
+    let text := key ++ value ++ "\n"
+    let start := key.utf8ByteSize
+    match refusal text with
+    | some (.schema (.ssaWorkTicks found span)) =>
+      expect s!"{label} is refused with its value and whole span"
+        (found == expected && span == ⟨start, start + value.utf8ByteSize⟩)
+      let rendered := (Concrete.Refusal.manifest (.schema (.ssaWorkTicks found span))).render
+      expect s!"{label} names the key and the range"
+        (rendered.startsWith "MANIFEST-VALUE: Concrete.toml: `budgets.ssa-work-ticks` must be an integer from 1 to 9,223,372,036,854,775,807")
+    | _ => expect s!"{label} is refused as a budget value" false
+  valueRefused "zero" "0" (.integer 0)
+  valueRefused "a negative integer" "-1" (.integer (-1))
+  valueRefused "negative zero" "-0" (.integer 0)
+  valueRefused "one above the ceiling" "9223372036854775808" (.integer 9223372036854775808)
+  valueRefused "one above the ceiling, in hexadecimal" "0x8000000000000000" (.integer 9223372036854775808)
+  valueRefused "a negative integer with separators" "-1_000" (.integer (-1000))
+  valueRefused "a string" "\"64000000\"" (.string "64000000")
+  valueRefused "a boolean" "true" .boolean
+  valueRefused "an array" "[1]" .array
+  valueRefused "an inline table" "{ a = 1 }" .inlineTable
+  -- Every other TOML 1.0.0 value is well-formed, so it is a value refusal at its whole value.
+  valueRefused "a float" "1.5" .float
+  valueRefused "a float with an exponent" "6.4e7" .float
+  valueRefused "a float with separators and a signed exponent" "+64_000.000_1E-0_3" .float
+  valueRefused "infinity" "inf" .float
+  valueRefused "negative infinity" "-inf" .float
+  valueRefused "not a number" "nan" .float
+  valueRefused "an offset date-time" "1979-05-27T07:32:00Z" .offsetDateTime
+  valueRefused "an offset date-time with a fraction and an offset" "1979-05-27T00:32:00.999999-07:00"
+    .offsetDateTime
+  valueRefused "an offset date-time with a space" "1979-05-27 07:32:00+01:30" .offsetDateTime
+  valueRefused "a local date-time" "1979-05-27T07:32:00" .localDateTime
+  valueRefused "a local date-time with a space" "1979-05-27 00:32:00.5" .localDateTime
+  valueRefused "a leap second at the end of a month" "2016-12-31T23:59:60Z" .offsetDateTime
+  valueRefused "a leap second at 23:59 UTC after the offset" "2017-01-01T00:59:60+01:00" .offsetDateTime
+  valueRefused "second 59 at a local 23:59 that is not 23:59 UTC" "2016-12-31T23:59:59+01:00"
+    .offsetDateTime
+  valueRefused "a local date-time leap second some offset reaches" "2017-01-01T07:32:60" .localDateTime
+  valueRefused "a local time leap second" "07:32:60" .localTime
+  valueRefused "a local date" "1979-05-27" .localDate
+  valueRefused "a leap day" "2000-02-29" .localDate
+  valueRefused "a local time" "07:32:00" .localTime
+  valueRefused "a local time with a fraction" "00:32:00.999999" .localTime
+  valueRefused "a nested array" "[[1], [2.5, 1979-05-27]]" .array
+  valueRefused "a multi-line array" "[\n  1, # one\n  2,\n]" .array
+  valueRefused "a literal string" "'64000000'" (.string "64000000")
+  valueRefused "a multi-line string" "\"\"\"\n64000000\"\"\"" (.string "64000000")
+  -- Every TOML 1.0.0 integer form decodes to its value: digit separators, `+`, and the
+  -- hexadecimal, octal and binary forms, with either case of hexadecimal digit.
+  for (value, n) in [("64_000_000", 64000000), ("+64000000", 64000000), ("0x3D09000", 64000000),
+      ("0x3d09000", 64000000), ("0o364110000", 64000000), ("0b11110100001001000000000000", 64000000),
+      ("9_223_372_036_854_775_807", 9223372036854775807), ("0x7FFF_FFFF_FFFF_FFFF", 9223372036854775807)] do
+    expect s!"accepts the TOML integer {value}" (ticks (key ++ value ++ "\n") == some n)
+  -- Text outside the TOML 1.0.0 grammar is not a TOML value: the bounded syntax refuses it
+  -- (MANIFEST-SYNTAX, `SyntaxAccepted@3`) at the whole bare value, before the schema reads the key:
+  -- malformed integers and floats, impossible dates and times, a second 60 where no leap second can
+  -- occur, and a time without seconds.
+  for value in ["1__0", "_1", "1_", "01", "1x", "00", "+01", "0X10", "0x", "0x_1", "+0x1", "-0b1",
+      "0o8", "0b2", "1_000_", "0xG", "1.", "1.e5", "00.5", "1e", "1e_1", "Inf", "1_.0", "1.5.5",
+      "1979-02-30", "1900-02-29", "1979-13-01", "24:00:00", "07:60:00", "07:32", "1979-05-27T07:32",
+      "1979-05-27T07:32:00+24:00", "1979-05-27T07:32:00.", "1979-05-27 07:32",
+      "1979-05-27T07:32:60Z", "2016-12-30T23:59:60Z", "2016-12-31T23:59:60+01:00",
+      "2017-01-01T23:59:60", "2017-01-02T07:32:60", "2023-02-29", "1979-05-27T07:32:61"] do
+    match refusal (key ++ value ++ "\n") with
+    | some e@(.invalid (.malformed span)) =>
+      expect s!"{value} is refused at its whole bare value"
+        (span == ⟨key.utf8ByteSize, key.utf8ByteSize + value.utf8ByteSize⟩)
+      expect s!"{value} is a syntax refusal"
+        ((render e).startsWith "MANIFEST-SYNTAX: Concrete.toml is malformed [rule \
+          ConcreteSpec.Project.Manifest.SyntaxAccepted@3")
+    | _ => expect s!"{value} is refused by the bounded syntax" false
+  -- `[tool]` is refused like every unlisted table until a slice defines it.
+  match refusal (pin ++ "[tool]\n") with
+  | some (.schema (.unknown (.table ["tool"]) _)) => pure ()
+  | _ => expect "the tool table is unknown in slice 0" false
+  match refusal (pin ++ "tool.x = 1\n") with
+  | some (.schema (.unknown (.key ["tool", "x"]) _)) => pure ()
+  | _ => expect "a tool key is unknown in slice 0" false
+  -- An array of tables is a header version 0.1 does not know, even at the budgets path.
+  match refusal (pin ++ "[[budgets]]\nssa-work-ticks = 5\n") with
+  | some e@(.schema (.unknown (.arrayTable ["budgets"]) span)) =>
+    expect "an array of tables is cited at its first path segment" (span == ⟨pin.utf8ByteSize + 2, pin.utf8ByteSize + 9⟩)
+    expect "an array of tables is named"
+      ((render e).startsWith "MANIFEST-KEY: Concrete.toml has unknown array of tables '[[budgets]]' \
+        [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@3")
+  | _ => expect "an array of tables is refused as unknown" false
+  -- Arrays of tables follow TOML's definition rules: a second element may redefine what the first
+  -- defined below the path, and the path may not also be a table or a key.
+  match refusal (pin ++ "[[x]]\n[x]\n") with
+  | some (.invalid (.redefined ["x"] _)) => pure ()
+  | _ => expect "a table at an array of tables' path is a redefinition" false
+  match refusal (pin ++ "x = [1]\n[[x]]\n") with
+  | some (.invalid (.redefined ["x"] _)) => pure ()
+  | _ => expect "an array of tables at a key's path is a redefinition" false
+  match refusal (pin ++ "[[x]]\n[x.y]\n[[x]]\n[x.y]\n") with
+  | some (.schema (.unknown (.arrayTable ["x"]) _)) => pure ()
+  | _ => expect "a second element may redefine its subtables" false
+  -- A duplicate definition names the key.
+  match refusal (key ++ "5\nssa-work-ticks = 6\n") with
+  | some (.invalid (.redefined path _)) => expect "a duplicate key names its path" (path == ["budgets", "ssa-work-ticks"])
+  | _ => expect "a duplicate key is refused" false
+  match refusal (pin ++ "[budgets]\n[budgets]\n") with
+  | some (.invalid (.redefined path _)) => expect "a duplicate table names its path" (path == ["budgets"])
+  | _ => expect "a duplicate table is refused" false
+  -- Misspelled keys and tables, keys outside their table and every other table, including
+  -- `[policy]`, `[assumptions]` and `[package]` with empty headers, are unknown, before the pin.
+  match refusal (pin ++ "[budgets]\nssa-work-tick = 5\n") with
+  | some e@(.schema (.unknown (.key ["budgets", "ssa-work-tick"]) span)) =>
+    expect "a misspelled key is cited at the key" (span.start == pin.utf8ByteSize + 10)
+    expect "a misspelled key is named"
+      ((render e).startsWith "MANIFEST-KEY: Concrete.toml has unknown key 'budgets.ssa-work-tick' \
+        [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@3")
+  | _ => expect "a misspelled key is refused" false
+  match refusal (pin ++ "[budget]\nssa-work-ticks = 5\n") with
+  | some (.schema (.unknown (.table ["budget"]) span)) =>
+    expect "a misspelled table is cited at the header" (span.start == pin.utf8ByteSize + 1)
+  | _ => expect "a misspelled table is refused" false
+  match refusal (pin ++ "ssa-work-ticks = 5\n") with
+  | some (.schema (.unknown (.key ["ssa-work-ticks"]) _)) => pure ()
+  | _ => expect "the key outside its table is refused" false
+  match refusal (pin ++ "[budgets]\nlanguage-rules-version = \"0.1\"\n") with
+  | some (.schema (.unknown (.key ["budgets", "language-rules-version"]) _)) => pure ()
+  | _ => expect "a second pin inside a table is unknown" false
+  match refusal (pin ++ "budgets = 5\n") with
+  | some (.schema (.unknown (.key ["budgets"]) _)) => pure ()
+  | _ => expect "a value other than a table assigned to budgets is unknown" false
+  match refusal (pin ++ "budgets = { ssa-work-tick = 5 }\n") with
+  | some (.schema (.unknown (.key ["budgets", "ssa-work-tick"]) span)) =>
+    expect "a misspelled key in an inline table is cited at the key" (span.start == pin.utf8ByteSize + 12)
+  | _ => expect "a misspelled key in an inline table is refused" false
+  match refusal (pin ++ "budgets = { ssa-work-ticks = 0 }\n") with
+  | some (.schema (.ssaWorkTicks (.integer 0) span)) =>
+    expect "an inline value is cited at its value" (span == ⟨pin.utf8ByteSize + 29, pin.utf8ByteSize + 30⟩)
+  | _ => expect "an out-of-range inline value is refused" false
+  -- Every reserved table is refused as unknown in every TOML form until a version defines it.
+  expect "the reserved tables" (Manifest.reservedTables ==
+    ["policy", "assumptions", "package", "dependencies", "workspace", "tool"])
+  for table in Manifest.reservedTables do
+    match refusal (pin ++ s!"[{table}]\n") with
+    | some e@(.schema (.unknown (.table [t]) _)) =>
+      expect s!"[{table}] names the unknown table"
+        (t == table && (render e).startsWith s!"MANIFEST-KEY: Concrete.toml has unknown table '[{table}]'")
+    | _ => expect s!"[{table}] is refused as an unknown table" false
+    match refusal (pin ++ s!"{table} = \{}\n") with
+    | some (.schema (.unknown (.table [t]) _)) => expect s!"{table} = \{} names the table" (t == table)
+    | _ => expect s!"{table} as an inline table is refused as an unknown table" false
+    match refusal (pin ++ s!"{table}.x = 1\n") with
+    | some (.schema (.unknown (.key [t, "x"]) _)) => expect s!"{table}.x names the key" (t == table)
+    | _ => expect s!"{table}.x is refused as an unknown key" false
+    match refusal (pin ++ s!"[[{table}]]\n") with
+    | some (.schema (.unknown (.arrayTable [t]) _)) => expect s!"[[{table}]] names the array" (t == table)
+    | _ => expect s!"[[{table}]] is refused as an unknown array of tables" false
+    match refusal s!"[{table}]\n" with
+    | some (.languagePin .missing ⟨0, 0⟩) => pure ()
+    | _ => expect s!"an unpinned [{table}] is refused for its missing pin" false
+  match refusal (pin ++ "schema-version = 1\n") with
+  | some (.schema (.unknown (.key ["schema-version"]) _)) => pure ()
+  | _ => expect "a global schema version key is unknown" false
+  match Project.resolve none with
+  | .ok r =>
+    expect "single-file mode selects the supported version and no override, recording no manifest"
+      (r.version == ConcreteSpec.Project.supportedLanguage && r.settings == ⟨none, none⟩ &&
+        r.identity == Project.ManifestIdentity.absent)
+  | .error _ => expect "single-file mode resolves" false
 
 namespace Slice1Corpus
 open ConcreteSpec
@@ -470,17 +802,56 @@ def main (args : List String) : IO Unit := do
   let [dir] := args | throw (IO.userError "expected a scratch directory")
   let dir := System.FilePath.mk dir
   Slice1Corpus.run
-  let some good := Launcher.prepareLLVM Concrete.BIR.Examples.answerDischarged
-    | throw (IO.userError "answer BIR refused")
-  let some trapping := Launcher.prepareLLVM Concrete.BIR.Examples.overflow
-    | throw (IO.userError "trap control BIR refused")
-  let invalid := { Concrete.BIR.Examples.answerDischarged with blocks := [] }
-  expect "malformed BIR cannot prepare a launcher" (Launcher.prepareLLVM invalid).isNone
-  expect "prepared launcher and component match" (good.matches good.component good.launcher)
-  expect "planted launcher substitution" (!good.matches good.component trapping.launcher)
-  expect "planted component substitution" (!good.matches trapping.component good.launcher)
+  -- The split LLVM link inputs are the module bytes `concrete build` writes for each source.
+  let host := (← IO.Process.run { cmd := "bash", args := #["scripts/checks/lib/slice0_native.sh", "target"] }).trimAscii.toString
+  let some target := Concrete.Backend.LCB.Target.ofName host
+    | throw (IO.userError s!"native helper returned an unknown target: {host}")
+  let registered (route : Concrete.Interfaces.Route) (text : String) :
+      Except Concrete.Refusal (Concrete.Interfaces.LLVMInput (productionProfile .llvm target Concrete.Driver.productionSSAWork)) :=
+    loadRun .llvm (production (productionProfile .llvm target Concrete.Driver.productionSSAWork)) route "tests/slice0/sum.con" text.toUTF8
+  let .ok good := registered .checked "fn main() -> u8 { return 20 + 22; }\n"
+    | throw (IO.userError "answer source refused")
+  let .ok trapping := registered .unchecked "// overflow control\nfn main() -> u8 {\nreturn 250 + 6;\n}\n"
+    | throw (IO.userError "trap control source refused")
+  expect "a refused source has no link inputs"
+    (registered .checked "fn main() -> u8 { return 250 + 6; }\n").isOk.not
+  -- A malformed BIR carrier gets no link inputs: the registered LLVM emitter refuses it for
+  -- `BIR.WF`, while the run's own carrier (well formed, `Driver.carriers_bir_wf`) emits.
+  let llvmPasses := production (productionProfile .llvm target Concrete.Driver.productionSSAWork)
+  let .ok answerInput := Concrete.Stages.Input.load "tests/slice0/sum.con"
+      "fn main() -> u8 { return 20 + 22; }\n".toUTF8
+    | throw (IO.userError "answer source did not load")
+  let .ok carriers := carriers llvmPasses .checked answerInput.stageSource
+    | throw (IO.userError "answer source refused")
+  let emitLLVM := (Concrete.Interfaces.registry llvmPasses).emit.run
+  expect "the run's own BIR carrier emits" (emitLLVM carriers.bir).isOk
+  let refusedForWF (bir : Concrete.Interfaces.BIR _ (productionProfile .llvm target Concrete.Driver.productionSSAWork)) : Bool :=
+    match emitLLVM bir with
+    | .error (.invalidInput rule) => rule == ⟨``Concrete.Interfaces.BIR.WF, 1⟩
+    | _ => false
+  expect "malformed BIR (no functions) cannot prepare link inputs"
+    (refusedForWF { carriers.bir with functions := [] })
+  expect "malformed BIR (no blocks) cannot prepare link inputs"
+    (refusedForWF { carriers.bir with functions := List.map (fun (fn, locals, graph) =>
+      (fn, locals, ({ graph with blocks := #[] } :
+        Concrete.Interfaces.BIRGraph (Concrete.Interfaces.sliceLoweringLanguage ConcreteSpec.StageInterface.slice0)))) carriers.bir.functions })
+  -- The link inputs are bound to one registered output by its exact bytes: the pair
+  -- `(bytesAt .component, bytesAt .launcher)` at which the LLVM-path premises are stated
+  -- (`Premises.RegistryLLVMPremises`). Each output's own pair binds; a pair mixing the two
+  -- outputs' modules binds to neither.
+  let binds (out : Concrete.Interfaces.LLVMInput (productionProfile .llvm target Concrete.Driver.productionSSAWork))
+      (component launcher : ByteArray) : Bool :=
+    out.bytesAt .component == component && out.bytesAt .launcher == launcher
+  expect "the written launcher and component bind to their output"
+    (binds good (good.bytesAt .component) (good.bytesAt .launcher) &&
+      binds trapping (trapping.bytesAt .component) (trapping.bytesAt .launcher))
+  for out in [good, trapping] do
+    expect "planted launcher substitution"
+      (!binds out (good.bytesAt .component) (trapping.bytesAt .launcher))
+    expect "planted component substitution"
+      (!binds out (trapping.bytesAt .component) (good.bytesAt .launcher))
   for (name, inputs) in [("answer", good), ("trap", trapping)] do
     let dest := dir / name
     IO.FS.createDirAll dest
-    IO.FS.writeFile (dest / "component.ll") inputs.component
-    IO.FS.writeFile (dest / "launcher.ll") inputs.launcher
+    IO.FS.writeBinFile (dest / "component.ll") (inputs.bytesAt .component)
+    IO.FS.writeBinFile (dest / "launcher.ll") (inputs.bytesAt .launcher)

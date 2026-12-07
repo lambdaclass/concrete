@@ -7,7 +7,8 @@
 #   capped (a command prefix, an array): run under a 64 GiB address-space cap of its own, so
 #     every build and analysis command is capped whatever the gate's cap;
 #   bounded SECS CMD...: CMD under capped and bounded_run (the gates' only time bound);
-#   root, work (removed on exit), lcb, target, emitter (the Lean emitter command, an array);
+#   root, work (removed on exit), lcb, target, emitter (the Lean emitter command, an array, run
+#     from its once-elaborated olean; compiled_emitter compiles a variant the same way);
 #   expected_timeout CMD...: CMD with its bounded runs logged apart (a control expecting a timeout);
 #   observe EXE OUT SECS RETRY [MEM_MB [ENV...]]: run EXE under bounded_run (and limited_exec.sh
 #     MEM_MB, default 1024) with ENV assignments; OUT.status (exit status, timeout or runner failure),
@@ -64,7 +65,25 @@ esac
 # The time bounds of the emit step (the Lean emitter) and the native step (slice0_native.sh).
 emit_secs=120
 native_secs=300
-emitter=(bounded "$emit_secs" lake lean scripts/checks/compiler/slice0_bir.lean -- --run scripts/checks/compiler/slice0_bir.lean)
+# compiled_emitter DIR FILE: elaborate FILE once, as module `Emitter` under DIR with the package's
+# options (`lake lean` applies `warningAsError`), so its examples and guards are checked once; then
+# set `compiled` to the command that runs its `main` from that olean (`lean --run` on a file that
+# only imports it). Every run of an emitter goes through such a compiled copy, never a fresh
+# elaboration of its source.
+compiled_emitter() {
+  local dir=$1
+  local file=$2
+  mkdir -p "$dir"
+  cp "$file" "$dir/Emitter.lean"
+  echo 'import Emitter' >"$dir/Run.lean"
+  bounded 600 lake env lean -DwarningAsError=true --root="$dir" -o "$dir/Emitter.olean" \
+    "$dir/Emitter.lean" >"$dir/elaborate.log" 2>&1 ||
+    { cat "$dir/elaborate.log" >&2; echo "slice0: elaborating $file failed" >&2; exit 1; }
+  compiled=(bounded "$emit_secs" lake env bash -c \
+    'LEAN_PATH="$1:$LEAN_PATH" exec lean --run "$1/Run.lean" "${@:2}"' _ "$dir")
+}
+compiled_emitter "$work/emitter" scripts/checks/compiler/slice0_bir.lean
+emitter=("${compiled[@]}")
 
 # expected_timeout CMD...: run CMD (a function or command) with its bounded runs logged apart, for
 # a control whose expected observation IS a timeout (the diverging body): its INCOMPLETE runs are

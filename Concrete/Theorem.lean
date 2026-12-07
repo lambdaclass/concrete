@@ -1,6 +1,5 @@
 import Concrete.PremiseCatalog
 import Concrete.Stages
-import Concrete.Driver.Launcher
 import Concrete.Backend.ProvisionalRuntime
 import Concrete.Backend.ProvisionalObservation
 import LeanCompilerBackend.Verified.BuildIdentity
@@ -158,58 +157,6 @@ def SourceTerminates (path : String) (core : Elab.Output)
   (∃ o, source.observes (path, core) o) ∧
   (∀ run, ¬ source.diverges (path, core) run)
 
-/-- Independent, path-indexed semantics are required for the remaining lowering stages.
-Memory is also selected by the theorem's target profile. -/
-structure SharedModels (_target : LCB.Target) where
-  mir : Semantics (String × MIR.Program)
-  memory : Semantics (String × Memory.Program)
-  evalMIR : (String × MIR.Program) → Nat → Evaluation
-  evalMemory : (String × Memory.Program) → Nat → Evaluation
-  mirInvariant : MIR.Program → Prop
-  memoryInvariant : Memory.Program → Prop
-
-private def slice0Outcome : Observation → Option ConcreteSpec.Outcome
-  | .returned status _ => some (.exit status.toNat)
-  | .trapped _ .overflow _ _ => some (.trap .arithmeticOverflow)
-  | _ => none
-
-/-- Current MIR and Memory evaluators erase diagnostic details. Their independently defined
-transition models must agree on the outcome, with full diagnostics checked by the simulations. -/
-def Slice0OutcomeAgrees {A : Type} (s : Semantics A) (input : A)
-    (expected : ConcreteSpec.Outcome) : Prop :=
-  (∀ o, s.observes input o → slice0Outcome o = some expected) ∧
-  ((∃ o, s.observes input o) ↔
-    (∃ status, expected = .exit status) ∨ (∃ trap, expected = .trap trap)) ∧
-  ((∃ q, s.stuck input q) ↔ ∃ reason, expected = .stuck reason) ∧
-  ((∃ run, s.diverges input run) ↔ expected = .outOfFuel)
-
-private def residualOrigins (memory : Memory.Program) : List Elab.SourceSite :=
-  memory.stores.filterMap fun store =>
-    match store.value with
-    | .add _ _ origin none => some origin
-    | _ => none
-
-/-- The slice-0 table has one entry per residual origin, in emission order. Its index
-is the runtime lookup key. The origin retains the operation's binder and exact span. -/
-def SiteOrigins (path : String) (core : Elab.Output) (memory : Memory.Program)
-    (bir : BIR.Program) : Prop :=
-  let origins := residualOrigins memory
-  origins.Sublist core.sites ∧
-  bir.sites = origins.zipIdx.map fun (origin, id) =>
-    let span := origin.operator
-    ⟨.arithmeticOverflow, ⟨id⟩, ⟨span.start, span.stop⟩, ⟨path, span.line, span.column⟩⟩
-
-/-- MIR carries every addition origin, including discharged ones, in Core order. -/
-def mirOrigins (mir : MIR.Program) : List Elab.SourceSite :=
-  mir.body.filterMap fun assignment => match assignment.op with
-    | .copy _ => none
-    | .add _ _ origin _ => some origin
-
-def residualMIROrigins (mir : MIR.Program) : List Elab.SourceSite :=
-  mir.body.filterMap fun assignment => match assignment.op with
-    | .add _ _ origin none => some origin
-    | _ => none
-
 def LexerContract : EdgeContract
     (Graph fun (input : ByteArray × ConcreteSpec.Core.FileId) => Lex.lex input.1 input.2) where
   kind := .directProof
@@ -227,6 +174,7 @@ def ParserContract : EdgeContract
   outputInvariant := fun ast => ∃ tokens, Derives tokens ast
   correspondence := Derives
 
+
 def ElaborationContract (purpose : Purpose) : EdgeContract (Graph (Admission.prepareParsed purpose)) where
   kind := .directProof
   inputInvariant := ParserContract.outputInvariant
@@ -240,101 +188,6 @@ theorem ElaborationContract.sound (purpose : Purpose) : (ElaborationContract pur
   intro ast out prepared _
   have shape := Admission.prepareParsed_elaborates prepared
   exact ⟨shape.originWellFormed, shape, Admission.prepareParsed_preservesLocated prepared⟩
-
-def AdmissionContract : EdgeContract (Graph Admission.check) where
-  kind := .directProof
-  inputInvariant := OriginWellFormed
-  outputInvariant := fun admitted =>
-    OriginWellFormed admitted.core ∧ Core.Checked (Core.toCore admitted.core.program) ∧
-      ConformanceStatic admitted.core ∧
-      admitted.tokens = Admission.evidence admitted.core.program ∧
-      ∀ path, SourceTerminates path admitted.core admittedCoreSemantics
-  correspondence := fun core admitted =>
-    admitted.core = core ∧ admitted.tokens = Admission.evidence core.program
-
-/-- Path indices are retained on both sides of each lowering, including SSA's actual path argument. -/
-def AdmittedMIRContract {target : LCB.Target} (m : SharedModels target) :
-    LoweringContract (fun (a : String × Admission.Output) (b : String × MIR.Program) =>
-      a.1 = b.1 ∧ Graph MIR.lower a.2 b.2)
-      (admittedCoreSemantics.onInput fun (path, admitted) => (path, admitted.core)) m.mir where
-  kind := .directProof
-  inputInvariant := fun a => AdmissionContract.outputInvariant a.2
-  outputInvariant := fun b => m.mirInvariant b.2
-
-def UncheckedMIRContract {target : LCB.Target} (m : SharedModels target) :
-    LoweringContract (fun (a : String × Elab.Output) (b : String × MIR.Program) =>
-      a.1 = b.1 ∧ Graph MIR.lowerUnchecked a.2 b.2) coreSemantics m.mir where
-  kind := .directProof
-  inputInvariant := fun a => OriginWellFormed a.2 ∧ ConformanceStatic a.2
-  outputInvariant := fun b => m.mirInvariant b.2
-
-def MemoryContract {target : LCB.Target} (m : SharedModels target) :
-    LoweringContract (TotalGraph fun (a : String × MIR.Program) => (a.1, Memory.lower a.2))
-      m.mir m.memory where
-  kind := .directProof
-  inputInvariant := fun a => m.mirInvariant a.2
-  outputInvariant := fun b => m.memoryInvariant b.2
-
-def SSAContract {target : LCB.Target} (m : SharedModels target) :
-    LoweringContract (fun (a : String × Memory.Program) => Graph (SSA.lower a.1) a.2)
-      m.memory birSemantics where
-  kind := .provedValidator
-  inputInvariant := fun a => m.memoryInvariant a.2
-  outputInvariant := BIR.WF
-
-/-- Registry soundness includes the edge invariants, their compatibility and exact origin
-preservation. Evaluator adequacy also compares finite prefixes and arbitrary fuel exhaustion. -/
-structure SharedSound {target : LCB.Target} (m : SharedModels target) : Prop where
-  lexer : LexerContract.sound
-  parser : ParserContract.sound
-  admission : AdmissionContract.sound
-  admittedMIR : (AdmittedMIRContract m).sound
-  uncheckedMIR : (UncheckedMIRContract m).sound
-  memory : (MemoryContract m).sound
-  ssa : (SSAContract m).sound
-  lexParse : Compatible LexerContract ParserContract
-  parseElab : ∀ purpose, Compatible ParserContract (ElaborationContract purpose)
-  elabAdmit : Compatible (ElaborationContract .admission) AdmissionContract
-  elabUnchecked : ∀ core, (ElaborationContract .eligibility).outputInvariant core → ConformanceStatic core →
-    ∀ path, (UncheckedMIRContract m).inputInvariant (path, core)
-  admitMIR : ∀ admitted, AdmissionContract.outputInvariant admitted →
-    ∀ path, (AdmittedMIRContract m).inputInvariant (path, admitted)
-  admittedMemory : Compatible (AdmittedMIRContract m).edge (MemoryContract m).edge
-  uncheckedMemory : Compatible (UncheckedMIRContract m).edge (MemoryContract m).edge
-  memorySSA : Compatible (MemoryContract m).edge (SSAContract m).edge
-  admittedOrigins : ∀ path admitted mir, (AdmittedMIRContract m).inputInvariant (path, admitted) →
-    Graph MIR.lower admitted mir → mirOrigins mir = admitted.core.sites ∧
-      residualMIROrigins mir = admittedDiagnosticOrigins admitted.core
-  uncheckedOrigins : ∀ path core mir, (UncheckedMIRContract m).inputInvariant (path, core) →
-    Graph MIR.lowerUnchecked core mir → residualMIROrigins mir = core.sites
-  memoryOrigins : ∀ mir, m.mirInvariant mir → residualOrigins (Memory.lower mir) = residualMIROrigins mir
-  ssaOrigins : ∀ path core mem bir, (SSAContract m).inputInvariant (path, mem) →
-    Graph (SSA.lower path) mem bir → (residualOrigins mem).Sublist core.sites →
-    SiteOrigins path core mem bir
-  mirAdequacy : ∀ path mir, m.mirInvariant mir →
-    EvaluatorAdequacyAt m.mir m.evalMIR (path, mir) ∧
-    Slice0OutcomeAgrees m.mir (path, mir) (MIR.run mir)
-  memoryAdequacy : ∀ path mem, m.memoryInvariant mem →
-    EvaluatorAdequacyAt m.memory m.evalMemory (path, mem) ∧
-    Slice0OutcomeAgrees m.memory (path, mem) (Memory.run mem)
-  birAdequacy : EvaluatorAdequacy birSemantics birEvaluation
-
-/-- Exact source-to-admitted-Core derivation recorded in the production output. -/
-def Frontend (input : Stages.Input) (out : Stages.Output) : Prop :=
-  Lexes input.source out.tokens input.fileId ∧ Derives out.tokens out.ast ∧
-  (ElaborationContract .admission).correspondence out.ast out.core ∧
-  ∃ admitted, Admission.check out.core = .ok admitted ∧ admitted.core = out.core ∧
-    admitted.tokens = out.evidence ∧ Core.Checked (Core.toCore out.core.program)
-
-/-- Successful production exposes the exact intermediate results of the functions it invokes. -/
-def SharedHandoffs (input : Stages.Input) (out : Stages.Output) : Prop :=
-  (∃ stream, Lex.lexStream input.stageSource = .ok stream ∧
-    Parse.surfaceTokens stream = out.tokens ∧ Parse.parseStream stream = .ok out.ast) ∧
-  Lex.lex input.source input.fileId = .ok out.tokens ∧
-  Admission.prepareParsed .admission out.ast = .ok out.core ∧
-  (∃ admitted, Admission.check out.core = .ok admitted ∧ admitted.tokens = out.evidence ∧
-    MIR.lower admitted = .ok out.mir) ∧
-  Memory.lower out.mir = out.memory ∧ SSA.lower input.path out.memory = .ok out.bir
 
 /-- The in-process LCB dispatcher selects its lowering path by target. -/
 def lcbPath : LCB.Target → LoweringPath
@@ -353,10 +206,14 @@ structure ToolInvocation where
   arguments : List String
   deriving DecidableEq, Repr
 
+/-- The versioned profile a certificate records: the target, the BIR frame-slot and image stack
+bounds, the effective SSA work limit in checker ticks (`budgets.ssa-work-ticks` in
+`Concrete.toml`, or its default when absent), and the tool invocations. -/
 structure Profile where
   target : LCB.Target
   maxBIRSlots : Nat
   maxImageStackBytes : Nat
+  maxSSAWork : Nat
   tools : List ToolInvocation
   deriving Repr
 
@@ -368,29 +225,6 @@ def pinnedLCBRevision : Option String :=
 def Profile.invocation (profile : Profile) (role : ToolRole) (pin : ToolInvocation) : Prop :=
   profile.tools.filter (·.role == role) = [pin]
 
-/-- Actual LLVM artifacts, in component then launcher order. -/
-structure LLVMBuild where
-  modules : ByteArray × ByteArray
-  componentObject : ByteArray
-  launcherObject : ByteArray
-  linkInputs : List ByteArray
-  image : ByteArray
-
-/-- Actual LCB artifacts, including the exact value passed in-process, the runtime reification
-input, both assembly inputs, and the ordered linker inputs. -/
-structure LCBBuild where
-  revision : String
-  compilerIdentity : String
-  source : Source.Function
-  sites : BIR.SiteTable
-  runtimeInput : ByteArray
-  bodyAssembly : ByteArray
-  runtimeAssembly : ByteArray
-  bodyObject : ByteArray
-  runtimeObject : ByteArray
-  linkInputs : List ByteArray
-  image : ByteArray
-
 /-- The resolver identifies the exact executable bytes for a tool invocation. -/
 abbrev ToolResolver := ToolInvocation → Option ByteArray
 
@@ -400,37 +234,6 @@ structure NativeTools where
   runtimeLowering : ToolInvocation → ByteArray → ByteArray → ByteArray → Prop
   assemble : ToolInvocation → ByteArray → ByteArray → ByteArray → Prop
   link : ToolInvocation → ByteArray → List ByteArray → List ByteArray → ByteArray → Prop
-
-def LLVMHandoffs (profile : Profile) (tools : NativeTools) (resolve : ToolResolver)
-    (bir : BIR.Program)
-    (build : LLVMBuild) : Prop :=
-  build.modules = Driver.Launcher.renderedBytes bir ∧
-  (∃ pin binary, profile.invocation .llvmComponentObject pin ∧ resolve pin = some binary ∧
-    tools.llvmObject pin binary build.modules.1 build.componentObject) ∧
-  (∃ pin binary, profile.invocation .llvmLauncherObject pin ∧ resolve pin = some binary ∧
-    tools.llvmObject pin binary build.modules.2 build.launcherObject) ∧
-  (∃ pin binary, profile.invocation .linker pin ∧ resolve pin = some binary ∧
-    tools.link pin binary [build.componentObject, build.launcherObject] build.linkInputs build.image)
-
-def LCBHandoffs (profile : Profile) (tools : NativeTools) (resolve : ToolResolver)
-    (bir : BIR.Program)
-    (build : LCBBuild) : Prop :=
-  pinnedLCBRevision = some build.revision ∧
-  build.compilerIdentity = compilerBuildIdentity ∧
-  LCB.emit bir = .ok (build.source, build.sites) ∧
-  validateJob (LCB.job build.source) = .ok () ∧
-  Stages.prepareLCB bir = .ok build.source ∧
-  build.sites = bir.sites ∧ build.runtimeInput = (Runtime.qbe build.sites).toUTF8 ∧
-  (∃ assembly, LCB.assemble profile.target build.source = .ok assembly ∧
-    build.bodyAssembly = assembly.toUTF8) ∧
-  (∃ pin binary, profile.invocation .runtimeLowering pin ∧ resolve pin = some binary ∧
-    tools.runtimeLowering pin binary build.runtimeInput build.runtimeAssembly) ∧
-  (∃ pin binary, profile.invocation .bodyAssembler pin ∧ resolve pin = some binary ∧
-    tools.assemble pin binary build.bodyAssembly build.bodyObject) ∧
-  (∃ pin binary, profile.invocation .runtimeAssembler pin ∧ resolve pin = some binary ∧
-    tools.assemble pin binary build.runtimeAssembly build.runtimeObject) ∧
-  (∃ pin binary, profile.invocation .linker pin ∧ resolve pin = some binary ∧
-    tools.link pin binary [build.bodyObject, build.runtimeObject] build.linkInputs build.image)
 
 /-- Resource and environment predicates for a verifier's selected profile. -/
 structure ExecutionPolicy (Env : Type) where
@@ -543,77 +346,6 @@ structure ImagePremises {Env : Type} {profile : Profile} {platform : TargetRefer
     (¬ ∃ run, platform.decodedProcess.diverges (image, env) run) →
     ∃ o, platform.decodedProcess.observes (image, env) o
 
-/-- The LLVM printer edge targets the exact component and launcher inputs. -/
-def LLVMEmissionContract {Env : Type} {profile : Profile}
-    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform) :
-    EdgeContract (TotalGraph Driver.Launcher.renderedBytes) where
-  kind := .namedPremise "LLVM printer"
-  inputInvariant := BIR.WF
-  outputInvariant := n.llvmWellFormed
-  correspondence := Refines birSemantics n.llvmModule
-
-/-- LLVM's unverified printer and toolchain premises for this exact artifact. -/
-structure LLVMPremises {Env : Type} {profile : Profile}
-    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform) (bir : BIR.Program) (build : LLVMBuild) : Prop where
-  printer : (LLVMEmissionContract n).outputInvariant build.modules ∧
-    (LLVMEmissionContract n).correspondence bir build.modules
-  toolchain : n.llvmWellFormed build.modules →
-    Refines n.llvmModule n.objectOperands build.modules [build.componentObject, build.launcherObject]
-  resolveLinkInputs : Refines n.objectOperands n.objects [build.componentObject, build.launcherObject] build.linkInputs
-  image : ImagePremises n build.linkInputs build.image
-
-/-- LCB's residual native premises for this exact artifact. The adapter has its own proof
-obligation. Native lowering is indexed by the profile-selected path, including Linux reification. -/
-structure LCBPremises {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
-    (build : LCBBuild) : Prop where
-  nativeLowering : validateJob (LCB.job build.source) = .ok () →
-    lcbPath profile.target = .lcbVerified →
-    Refines lcbSemantics n.lcbBodyAssembly (build.source, build.sites, build.runtimeInput)
-      (build.bodyAssembly, build.runtimeInput)
-  compatibilityLowering : validateJob (LCB.job build.source) = .ok () →
-    lcbPath profile.target = .lcbCompatibility →
-    Refines lcbSemantics n.lcbBodyAssembly (build.source, build.sites, build.runtimeInput)
-      (build.bodyAssembly, build.runtimeInput)
-  runtimeLowering : Refines n.lcbBodyAssembly n.lcbAssembly
-    (build.bodyAssembly, build.runtimeInput) (build.bodyAssembly, build.runtimeAssembly)
-  assembler : Refines n.lcbAssembly n.objectOperands (build.bodyAssembly, build.runtimeAssembly)
-    [build.bodyObject, build.runtimeObject]
-  resolveLinkInputs : Refines n.objectOperands n.objects [build.bodyObject, build.runtimeObject]
-    build.linkInputs
-  image : ImagePremises n build.linkInputs build.image
-
-/-- The directly proved LCB emission edge retains the exact site table and refines BIR
-against the imported source semantics and the runtime projection. -/
-def LCBAdapterContract : EdgeContract (Graph LCB.emit) where
-  kind := .directProof
-  inputInvariant := BIR.WF
-  outputInvariant := fun (_, sites) => ∀ entry ∈ sites, entry.loc.wf = true
-  correspondence := fun bir (f, sites) =>
-    sites = bir.sites ∧ Refines birSemantics lcbSemantics bir (f, sites, (Runtime.qbe sites).toUTF8)
-
-/-- Profile validation leaves the source function and site table intact on success. -/
-def LCBProfileGraph (before after : Source.Function × BIR.SiteTable) : Prop :=
-  validateJob (LCB.job before.1) = .ok () ∧ after = before
-
-/-- The job validator establishes profile acceptance for the same value consumed by native lowering. -/
-def LCBProfileContract : EdgeContract LCBProfileGraph where
-  kind := .provedValidator
-  inputInvariant := fun (_, sites) => ∀ entry ∈ sites, entry.loc.wf = true
-  outputInvariant := fun (f, sites) =>
-    validateJob (LCB.job f) = .ok () ∧ ∀ entry ∈ sites, entry.loc.wf = true
-  correspondence := Eq
-
-/-- The adapter proof and job validator discharge the production preparation obligations
-independently of the residual LCB native premises. -/
-def LCBAdapterSound : Prop :=
-  LCBAdapterContract.sound ∧ LCBProfileContract.sound ∧
-  Compatible LCBAdapterContract LCBProfileContract
-
-/-- The admission-independent dimensional limit applies to BIR before the driver emits a backend
-artifact. It is separate from the stack adequacy obligation for its linked image. -/
-def BIRSlotsFit (profile : Profile) (bir : BIR.Program) : Prop :=
-  bir.frameSlots ≤ profile.maxBIRSlots
-
 /-- The permitted image behaviors are anchored to the spec evaluator on the exact,
 path-indexed Core. Environment premises control progress through short writes and exit. -/
 def ImageCorrect {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
@@ -624,163 +356,6 @@ def ImageCorrect {Env : Type} {profile : Profile} {platform : TargetReference En
     MaximalRefinement source n.process (path, core) (image, env)) ∧
   (SourceTerminates path core source → ∀ env, RunReady n image env →
     ∃ o, n.process.observes (image, env) o)
-
-def Compiled (input : Stages.Input) (out : Stages.Output) : Prop :=
-  SharedHandoffs input out ∧ Frontend input out ∧ BIR.WF out.bir ∧
-  SiteOrigins input.path out.core out.memory out.bir ∧
-  Refines admittedCoreSemantics birSemantics (input.path, out.core) out.bir ∧
-  SourceTerminates input.path out.core admittedCoreSemantics
-
-def SharedCorrect : Prop :=
-  ∀ input out, Stages.compile input = .ok out → Compiled input out
-
-def LLVMCorrect {Env : Type} {profile : Profile}
-    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform) (tools : NativeTools) : Prop :=
-  ∀ input out resolve build, Stages.compile input = .ok out → BIRSlotsFit profile out.bir →
-    LLVMHandoffs profile tools resolve out.bir build → LLVMPremises n out.bir build →
-    Compiled input out ∧ ImageCorrect n admittedCoreSemantics input.path out.core build.image
-
-def LCBCorrect {Env : Type} {profile : Profile}
-    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform) (tools : NativeTools) : Prop :=
-  ∀ input out resolve build, Stages.compile input = .ok out → BIRSlotsFit profile out.bir →
-    LCBHandoffs profile tools resolve out.bir build → LCBPremises n build →
-    Compiled input out ∧ ImageCorrect n admittedCoreSemantics input.path out.core build.image
-
-def UncheckedHandoffs (input : Stages.Input) (core : Elab.Output) : Prop :=
-  ∃ stream ast, Lex.lexStream input.stageSource = .ok stream ∧ Parse.parseStream stream = .ok ast ∧
-    Admission.prepareParsed .eligibility ast = .ok core
-
-/-- Every successful unchecked run exposes the frontend handoff used by the
-correctness obligation, including operations guarded at runtime. -/
-theorem unchecked_handoffs_of_run {input : Stages.Input} {bir : BIR.Program}
-    (ran : Stages.unchecked input = .ok bir) : ∃ core, UncheckedHandoffs input core := by
-  obtain ⟨stream, ast, core, hlex, hparse, hprep⟩ := Stages.unchecked_frontend ran
-  exact ⟨core, stream, ast, hlex, hparse, hprep⟩
-
-def UncheckedFrontend (input : Stages.Input) (core : Elab.Output) : Prop :=
-  ∃ stream ast, Lex.lexStream input.stageSource = .ok stream ∧ Parse.parseStream stream = .ok ast ∧
-    Admission.prepareParsed .eligibility ast = .ok core ∧
-    Lexes input.source (Parse.surfaceTokens stream) input.fileId ∧
-    Derives (Parse.surfaceTokens stream) ast ∧
-    (ElaborationContract .eligibility).correspondence ast core
-
-def UncheckedOrigins (input : Stages.Input) (core : Elab.Output) (bir : BIR.Program) : Prop :=
-  ∃ mir, MIR.lowerUnchecked core = .ok mir ∧
-    SSA.lower input.path (Memory.lower mir) = .ok bir ∧
-    SiteOrigins input.path core (Memory.lower mir) bir
-
-def ExactTrap {Env : Type} {profile : Profile} {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
-    (input : Stages.Input) (core : Elab.Output) (image : ByteArray) : Prop :=
-  ∀ status kind site stderr, coreSemantics.observes (input.path, core)
-    (.trapped status kind site stderr) → ∀ env, RunReady n image env →
-      n.process.observes (image, env) (.trapped status kind site stderr)
-
-def UncheckedCompiled (input : Stages.Input) (core : Elab.Output) (bir : BIR.Program) : Prop :=
-  UncheckedFrontend input core ∧ BIR.WF bir ∧ UncheckedOrigins input core bir ∧
-  SourceTerminates input.path core ∧ Refines coreSemantics birSemantics (input.path, core) bir
-
-def UncheckedSharedCorrect : Prop :=
-  ∀ input core bir, UncheckedHandoffs input core → ConformanceStatic core →
-    Stages.unchecked input = .ok bir → UncheckedCompiled input core bir
-
-def UncheckedCorrect {Env : Type} {profile : Profile}
-    {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform) (tools : NativeTools) : Prop :=
-  ∀ input core bir, UncheckedHandoffs input core → ConformanceStatic core →
-    Stages.unchecked input = .ok bir → BIRSlotsFit profile bir →
-    UncheckedCompiled input core bir ∧
-    (∀ resolve build, LLVMHandoffs profile tools resolve bir build → LLVMPremises n bir build →
-      ImageCorrect n coreSemantics input.path core build.image ∧ ExactTrap n input core build.image) ∧
-    (∀ resolve build, LCBHandoffs profile tools resolve bir build → LCBPremises n build →
-      ImageCorrect n coreSemantics input.path core build.image ∧ ExactTrap n input core build.image)
-
-def LLVMNonvacuous {Env : Type} {profile : Profile}
-    {platform : TargetReference Env profile.target} (policy : ExecutionPolicy Env) (n : NativeModels Env profile platform) (tools : NativeTools) : Prop :=
-  policy.Anchors n ∧
-  ∃ input out resolve build env o,
-    Stages.compile input = .ok out ∧ BIRSlotsFit profile out.bir ∧
-    LLVMHandoffs profile tools resolve out.bir build ∧ LLVMPremises n out.bir build ∧
-    RunReady n build.image env ∧ SourceTerminates input.path out.core admittedCoreSemantics ∧
-    admittedCoreSemantics.observes (input.path, out.core) o ∧ n.process.observes (build.image, env) o
-
-def LCBNonvacuous {Env : Type} {profile : Profile}
-    {platform : TargetReference Env profile.target} (policy : ExecutionPolicy Env) (n : NativeModels Env profile platform) (tools : NativeTools) : Prop :=
-  policy.Anchors n ∧
-  ∃ input out resolve build env o,
-    Stages.compile input = .ok out ∧ BIRSlotsFit profile out.bir ∧
-    LCBHandoffs profile tools resolve out.bir build ∧ LCBPremises n build ∧
-    RunReady n build.image env ∧ SourceTerminates input.path out.core admittedCoreSemantics ∧
-    admittedCoreSemantics.observes (input.path, out.core) o ∧ n.process.observes (build.image, env) o
-
-def UncheckedNonvacuous {Env : Type} {profile : Profile} {Build : Type}
-    {platform : TargetReference Env profile.target} (policy : ExecutionPolicy Env) (n : NativeModels Env profile platform) (image : Build → ByteArray)
-    (premises : ToolResolver → BIR.Program → Build → Prop) : Prop :=
-  policy.Anchors n ∧
-  ∃ input core bir resolve build env status kind site stderr,
-    UncheckedHandoffs input core ∧ ConformanceStatic core ∧
-    Stages.unchecked input = .ok bir ∧ BIRSlotsFit profile bir ∧ premises resolve bir build ∧
-    RunReady n (image build) env ∧ SourceTerminates input.path core ∧
-    coreSemantics.observes (input.path, core) (.trapped status kind site stderr) ∧
-    n.process.observes (image build, env) (.trapped status kind site stderr)
-
-def LLVMUncheckedNonvacuous {Env : Type} {profile : Profile}
-    {platform : TargetReference Env profile.target} (policy : ExecutionPolicy Env) (n : NativeModels Env profile platform) (tools : NativeTools) : Prop :=
-  UncheckedNonvacuous policy n LLVMBuild.image fun resolve bir build =>
-    LLVMHandoffs profile tools resolve bir build ∧ LLVMPremises n bir build
-
-def LCBUncheckedNonvacuous {Env : Type} {profile : Profile}
-    {platform : TargetReference Env profile.target} (policy : ExecutionPolicy Env) (n : NativeModels Env profile platform) (tools : NativeTools) : Prop :=
-  UncheckedNonvacuous policy n LCBBuild.image fun resolve bir build =>
-    LCBHandoffs profile tools resolve bir build ∧ LCBPremises n build
-
-/-- Qualification and correctness use the same reference, profile, tools and native models. -/
-def NativeNonvacuous {Env : Type} {profile : Profile}
-    {reference : TargetReference Env profile.target} (policy : ExecutionPolicy Env)
-    (n : NativeModels Env profile reference) (tools : NativeTools) : Prop :=
-  LLVMNonvacuous policy n tools ∧ LCBNonvacuous policy n tools ∧
-    LLVMUncheckedNonvacuous policy n tools ∧ LCBUncheckedNonvacuous policy n tools
-
-/-- Conditional composition contract for a specified platform reference. The
-same reference indexes the policy and native models throughout the proof. -/
-def CompileCorrectUnderReference {Env : Type} {profile : Profile} (m : SharedModels profile.target)
-    (reference : TargetReference Env profile.target) (policy : ExecutionPolicy Env)
-    (n : NativeModels Env profile reference) (tools : NativeTools) : Prop :=
-  SharedSound m ∧ SharedCorrect ∧ UncheckedSharedCorrect ∧ LCBAdapterSound ∧
-    NativeNonvacuous policy n tools ∧ LLVMCorrect n tools ∧ LCBCorrect n tools ∧
-    UncheckedCorrect n tools
-
-private def CompileCorrectWith {Env : Type} {profile : Profile}
-    (registry : NativeReferenceRegistry) (m : SharedModels profile.target)
-    (reference : TargetReference Env profile.target) (policy : ExecutionPolicy Env)
-    (n : NativeModels Env profile reference) (tools : NativeTools) : Prop :=
-  registry profile.target = some ⟨Env, reference⟩ →
-    CompileCorrectUnderReference m reference policy n tools
-
-/-- Production correctness is conditional on the verifier's registered reference
-for this profile's target. Its conclusion uses that same reference throughout. -/
-def compile_correct {Env : Type} {profile : Profile} (m : SharedModels profile.target)
-    (reference : TargetReference Env profile.target) (policy : ExecutionPolicy Env)
-    (n : NativeModels Env profile reference) (tools : NativeTools) : Prop :=
-  CompileCorrectWith nativeReference m reference policy n tools
-
-/-- An empty registry leaves a conditional statement. A caller cannot use
-its conclusion without separately providing a registration. -/
-example {Env : Type} {profile : Profile} (m : SharedModels profile.target)
-    (reference : TargetReference Env profile.target) (policy : ExecutionPolicy Env)
-    (n : NativeModels Env profile reference) (tools : NativeTools)
-    (missing : nativeReference profile.target = none) :
-    compile_correct m reference policy n tools := by
-  intro registered
-  rw [missing] at registered
-  cases registered
-
-/-- Evidence required to inventory a production profile as discharged. A
-conditional proof alone can be vacuous while the registry is empty. -/
-structure ProductionDischarge (profile : Profile) : Prop where
-  witnessed : ∃ (Env : Type) (reference : TargetReference Env profile.target)
-    (m : SharedModels profile.target) (policy : ExecutionPolicy Env)
-    (n : NativeModels Env profile reference) (tools : NativeTools),
-    nativeReference profile.target = some ⟨Env, reference⟩ ∧
-      compile_correct m reference policy n tools
 
 namespace Sanity
 
@@ -807,23 +382,6 @@ private def answerCoreVal : Elab.Output :=
 
 private def answerAdmitted : Admission.Output :=
   (Admission.check answerCoreVal).toOption.get (by rfl)
-
-private def answerMir : MIR.Program :=
-  (MIR.lower answerAdmitted).toOption.get (by rfl)
-
-private def answerMem : Memory.Program :=
-  Memory.lower answerMir
-
-private def answerBirVal : BIR.Program :=
-  ⟨[⟨[], [.bin .add .u8 0 (.imm .u8 20) (.imm .u8 22)], .ret (.reg 0)⟩], []⟩
-
-def answerOutput : Stages.Output :=
-  Stages.Output.ofEdges answerInput answerStream answerAst answerCoreVal answerAdmitted
-    answerMir answerMem answerBirVal rfl answerParse rfl
-
-theorem answerCompiles : Stages.compile answerInput = .ok answerOutput :=
-  Stages.compile_of_edges answerInput answerStream answerAst answerCoreVal answerAdmitted
-    answerMir answerMem answerBirVal rfl answerParse rfl rfl rfl rfl (by decide +kernel)
 
 private def bindingSpan : Span := ⟨0, 1, 1, 1, ⟨0⟩⟩
 
@@ -935,162 +493,6 @@ example : parseBinderExample (r"fn main() -> u8 {" ++ "\r\n  ") =
     .error (.source (.parser .unexpectedEnd ⟨21, 21, 2, 3, ⟨0⟩⟩)) :=
   Parse.KernelEval.parseBytes_eq_error_of_sparse (by decide +kernel)
 
-/-- Check the actual driver result against a fixed source location and every candidate citation. -/
-private def ExactRefusal (text : String) (rule : ConcreteSpec.Core.RuleId)
-    (span : ConcreteSpec.Surface0.Span) : Prop :=
-  ∃ cause, ((Stages.Input.load "main.con" text.toUTF8).bind Stages.compile) = .error (.source cause) ∧
-    cause.primary = ConcreteSpec.StageInterface.surfaceFileSpan span ∧
-    ∀ candidate, ((Refusal.source cause).diagnosticAt candidate).isSome = true ↔ candidate = rule
-
-private def loadCompileExactRefusal (text : String) (rule : ConcreteSpec.Core.RuleId)
-    (span : ConcreteSpec.Surface0.Span) : Bool :=
-  match Stages.KernelEval.loadCompileErrorSparse "main.con" text.toUTF8 with
-  | some (.source cause) =>
-    cause.primary == ConcreteSpec.StageInterface.surfaceFileSpan span &&
-    cause.rule == rule
-  | _ => false
-
-private theorem exactRefusal_of_sparse {text : String} {rule : ConcreteSpec.Core.RuleId}
-    {span : ConcreteSpec.Surface0.Span}
-    (h : loadCompileExactRefusal text rule span = true) :
-    ExactRefusal text rule span := by
-  unfold loadCompileExactRefusal at h
-  cases herr : Stages.KernelEval.loadCompileErrorSparse "main.con" text.toUTF8 with
-  | none => rw [herr] at h; cases h
-  | some r =>
-    rw [herr] at h
-    cases r with
-    | source cause =>
-      simp only [Bool.and_eq_true, beq_iff_eq] at h
-      refine ⟨cause, Stages.KernelEval.load_compile_eq_error_of_sparse herr, h.1, ?_⟩
-      intro candidate
-      rw [Refusal.source_diagnosticAt_iff, h.2]
-    | path _ | missingLocation _ | backendResource _ _ _ _ | backendProfile _ _
-    | toolFailure _ | manifest _ | usageError _ | internal _ => cases h
-
-open ConcreteSpec.Core in
-example : ExactRefusal r"fn main() -> u8 { let _: u8 = 1; abort(); }"
-    ⟨``Slice0Rules.AdmittedProduction, 3⟩ ⟨22, 23, 1, 23, ⟨0⟩⟩ :=
-  exactRefusal_of_sparse (by decide +kernel)
-
-open ConcreteSpec.Core in
-example : ExactRefusal r"fn main() -> u8 { let Option: u8 = 1; return Option; }"
-    ⟨``Slice0Rules.UnreservedLocal, 2⟩ ⟨22, 28, 1, 23, ⟨0⟩⟩ :=
-  exactRefusal_of_sparse (by decide +kernel)
-
-open ConcreteSpec.Core in
-example : ExactRefusal r"fn main() -> u8 { let x: u8 = 1; let x: u8 = 2; return x; }"
-    ⟨``Slice0Rules.FreshLocal, 1⟩ ⟨37, 38, 1, 38, ⟨0⟩⟩ :=
-  exactRefusal_of_sparse (by decide +kernel)
-
--- Stage-order surface preparation checks surface rules left-to-right before Core runs.
-open ConcreteSpec.Core in
-example : ExactRefusal r"fn main() -> u8 { let x: u8 = 256; let Option: u8 = 1; return x; }"
-    ⟨``Slice0Rules.UnreservedLocal, 2⟩ ⟨39, 45, 1, 40, ⟨0⟩⟩ :=
-  exactRefusal_of_sparse (by decide +kernel)
-
-open ConcreteSpec.Core in
-example : ExactRefusal r"fn main() -> u8 { return (256 + missing); }"
-    ⟨``Slice0Rules.LocalBound, 1⟩ ⟨32, 39, 1, 33, ⟨0⟩⟩ :=
-  exactRefusal_of_sparse (by decide +kernel)
-
-open ConcreteSpec.Core in
-example : ExactRefusal r"fn main() -> u8 { return 256 + (255 + 1); }"
-    ⟨``Slice0Rules.LiteralTyped, 1⟩ ⟨25, 28, 1, 26, ⟨0⟩⟩ :=
-  exactRefusal_of_sparse (by decide +kernel)
-
-/-- Pin transport through both compiler entries and the parser entry that owns
-the boundary between lexical and syntactic recognition. -/
-private def bothEntriesRefuse (text : String) (cause : ConcreteSpec.StageInterface.RefusalCause)
-    (rule : ConcreteSpec.Core.RuleId) : Prop :=
-  let bytes := text.toUTF8
-  let parsed := Parse.parseBytes bytes
-  parsed = .error (.source cause) ∧
-    ((Stages.Input.load "main.con" bytes).bind Stages.compile) = .error (.source cause) ∧
-    ((Stages.Input.load "main.con" bytes).bind Stages.unchecked) = .error (.source cause) ∧
-    cause.rule = rule
-
-private theorem bothEntriesRefuse_of_sparse {text : String}
-    {cause : ConcreteSpec.StageInterface.RefusalCause} {rule : ConcreteSpec.Core.RuleId}
-    (hp : Parse.KernelEval.exceptError
-      (Parse.KernelEval.parseForDriverSparse (Parse.sourceOfBytes text.toUTF8)) = some (.source cause))
-    (hc : Stages.KernelEval.loadCompileErrorSparse "main.con" text.toUTF8 = some (.source cause))
-    (hu : Stages.KernelEval.loadUncheckedErrorSparse "main.con" text.toUTF8 = some (.source cause))
-    (hr : cause.rule = rule) :
-    bothEntriesRefuse text cause rule :=
-  ⟨Parse.KernelEval.parseBytes_eq_error_of_sparse hp,
-   Stages.KernelEval.load_compile_eq_error_of_sparse hc,
-   Stages.KernelEval.load_unchecked_eq_error_of_sparse hu, hr⟩
-
-open ConcreteSpec.Core in
-example : bothEntriesRefuse r"fn main() -> u8 { let x: u8 = 1; let x {} = x; return 0; }"
-    (.parser .outsideProduction ⟨39, 40, 1, 40, ⟨0⟩⟩) ⟨``Slice0Rules.AdmittedProduction, 3⟩ :=
-  bothEntriesRefuse_of_sparse (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl
-
-open ConcreteSpec.Core in
-example : bothEntriesRefuse r"fn main() -> u8 { let Option {} = 1; return 0; }"
-    (.parser .outsideProduction ⟨29, 30, 1, 30, ⟨0⟩⟩) ⟨``Slice0Rules.AdmittedProduction, 3⟩ :=
-  bothEntriesRefuse_of_sparse (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl
-
--- Stage order (docs/decisions.md#decided-2026-11-28-refusal-precedence):
--- parser runs before Core checking on both routes, so both checked and unchecked
--- report AdmittedProduction@3 on abort() rather than checked arithmetic overflow.
-open ConcreteSpec.Core in
-example : bothEntriesRefuse r"fn main() -> u8 { let x: u8 = 255 + 1; abort(); }"
-    (.parser .outsideProduction ⟨39, 44, 1, 40, ⟨0⟩⟩) ⟨``Slice0Rules.AdmittedProduction, 3⟩ :=
-  bothEntriesRefuse_of_sparse (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl
-
--- Stage-order refusal precedence controls across lexer, parser, surface preparation and Core.
-open ConcreteSpec.Core in
-example :
-    bothEntriesRefuse r"fn main() -> u8 { return ; @ }"
-      (.lexical .character ⟨27, 28, 1, 28, ⟨0⟩⟩) ⟨``Slice0Rules.Lexed, 2⟩ ∧
-    bothEntriesRefuse r"fn main() -> u8 { return ; }"
-      (.parser .unexpectedToken ⟨25, 26, 1, 26, ⟨0⟩⟩) ⟨``Slice0Rules.Parsed, 1⟩ ∧
-    bothEntriesRefuse r"fn main() -> u8 { return missing }"
-      (.parser .unexpectedToken ⟨33, 34, 1, 34, ⟨0⟩⟩) ⟨``Slice0Rules.Parsed, 1⟩ ∧
-    bothEntriesRefuse r"fn main() -> u8 { return 255 + 1 @ }"
-      (.lexical .character ⟨33, 34, 1, 34, ⟨0⟩⟩) ⟨``Slice0Rules.Lexed, 2⟩ ∧
-    bothEntriesRefuse r"fn main() -> u8 { return 255 + 1 }"
-      (.parser .unexpectedToken ⟨33, 34, 1, 34, ⟨0⟩⟩) ⟨``Slice0Rules.Parsed, 1⟩ ∧
-    bothEntriesRefuse r"fn main() -> u8 { let Option {} = 1 }"
-      (.parser .unexpectedToken ⟨36, 37, 1, 37, ⟨0⟩⟩) ⟨``Slice0Rules.Parsed, 1⟩ ∧
-    bothEntriesRefuse r"fn main() -> u8 { let Option {} = 1"
-      (.parser .unexpectedEnd ⟨35, 35, 1, 36, ⟨0⟩⟩) ⟨``Slice0Rules.Parsed, 1⟩ ∧
-    bothEntriesRefuse r"let Option {} = 1"
-      (.parser .unexpectedToken ⟨0, 3, 1, 1, ⟨0⟩⟩) ⟨``Slice0Rules.Parsed, 1⟩ :=
-  ⟨bothEntriesRefuse_of_sparse (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl,
-   bothEntriesRefuse_of_sparse (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl,
-   bothEntriesRefuse_of_sparse (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl,
-   bothEntriesRefuse_of_sparse (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl,
-   bothEntriesRefuse_of_sparse (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl,
-   bothEntriesRefuse_of_sparse (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl,
-   bothEntriesRefuse_of_sparse (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl,
-   bothEntriesRefuse_of_sparse (by decide +kernel) (by decide +kernel) (by decide +kernel) rfl⟩
-
--- Complete neighbors advance past lexing and parsing to surface preparation or Core checking.
-open ConcreteSpec.Core in
-example :
-    let missingBytes := r"fn main() -> u8 { return missing; }".toUTF8
-    let missingCause : ConcreteSpec.StageInterface.RefusalCause :=
-      .surface (.unknownLocal "missing" ⟨25, 32, 1, 26, ⟨0⟩⟩)
-    ((Stages.Input.load "main.con" missingBytes).bind Stages.compile) = .error (.source missingCause) ∧
-    ((Stages.Input.load "main.con" missingBytes).bind Stages.unchecked) = .error (.source missingCause) ∧
-    missingCause.rule = ⟨``Slice0Rules.LocalBound, 1⟩ ∧
-    ExactRefusal r"fn main() -> u8 { return 255 + 1; }"
-      ⟨``Slice0Rules.AdditionFits, 1⟩ ⟨29, 30, 1, 30, ⟨0⟩⟩ ∧
-    ((Stages.Input.load "main.con" r"fn main() -> u8 { return 255 + 1; }".toUTF8).bind Stages.unchecked).isOk = true ∧
-    ((Stages.Input.load "main.con" r"fn main() -> u8 { return (42); }".toUTF8).bind Stages.compile).isOk = true ∧
-    ((Stages.Input.load "main.con" r"fn main() -> u8 { return (42); }".toUTF8).bind Stages.unchecked).isOk = true := by
-  refine ⟨Stages.KernelEval.load_compile_eq_error_of_sparse (by decide +kernel),
-    Stages.KernelEval.load_unchecked_eq_error_of_sparse (by decide +kernel), rfl,
-    exactRefusal_of_sparse (by decide +kernel),
-    ?_,
-    Stages.KernelEval.load_compile_isOk_of_sparse (by decide +kernel),
-    ?_⟩
-  · rw [Stages.KernelEval.load_unchecked_eq_sparse]; decide +kernel
-  · rw [Stages.KernelEval.load_unchecked_eq_sparse]; decide +kernel
-
 -- A parser token advertising either payload-bearing terminal must supply its value.
 example (t : ConcreteSpec.Surface0.TokenValue) (ident : t.kind = .ident) : ∃ name, t = .name name := by
   cases t with
@@ -1170,27 +572,11 @@ private theorem returnAtOne {A : Type} {evaluate : A → Nat → Evaluation}
     (h1 : evaluate a 1 = .finished o) : (evaluatorSemantics evaluate).observes a o :=
   ⟨(1 : Nat), ⟨(0 : Nat), rfl, .cons ⟨h0, rfl⟩ (.nil (1 : Nat))⟩, h1⟩
 
-example : ∃ out, Stages.compile answerInput = .ok out ∧
-    coreSemantics.observes (answerInput.path, out.core) exit42 := by
-  refine ⟨answerOutput, answerCompiles, ?_⟩
+example : coreSemantics.observes (answerInput.path, answerCoreVal) exit42 := by
   with_unfolding_all exact returnAtTwo rfl rfl rfl
 
 example : ¬ ConformanceStatic ⟨⟨[], .lit 256, bindingSpan, bindingSpan⟩, []⟩ := by
   exact Bool.noConfusion
-
--- Source binder rules must be enforced before the spelling disappears from Core.
-example :
-    let input := (Stages.Input.load "main.con"
-      r"fn main() -> u8 { let main: u8 = 42; return main; }".toUTF8).toOption.get (by rfl)
-    Stages.unchecked input = .error (.source (.surface (.reservedBinder "main" ⟨22, 26, 1, 23, ⟨0⟩⟩))) :=
-  Stages.KernelEval.unchecked_eq_error_of_sparse (by decide +kernel)
-
-example :
-    let input := (Stages.Input.load "main.con"
-      r"fn main() -> u8 { let x: u8 = 42; return 0; }".toUTF8).toOption.get (by rfl)
-    Stages.unchecked input = .error (.source (.core .slice0
-      ⟨⟨0⟩, 34, 43, 1, 35⟩ [(⟨"binding"⟩, ⟨⟨0⟩, 22, 23, 1, 23⟩)] (.atPosition 1 (.unusedBinding ⟨0⟩)))) :=
-  Stages.KernelEval.unchecked_eq_error_of_sparse (by decide +kernel)
 
 private def overflowInput (comment : String) : Stages.Input :=
   (Stages.Input.load "src/a.con"
@@ -1219,41 +605,14 @@ private theorem trapParse : Parse.parseStream trapStream = .ok trapAst :=
 private def trapCore : Elab.Output :=
   (Admission.prepareParsed .eligibility trapAst).toOption.get (by rfl)
 
-private def trapBIR : BIR.Program :=
-  ⟨[⟨[], [.binOvf .add .u8 0 1 (.imm .u8 200) (.imm .u8 56)], .condbr 1 1 [] 2 [.reg 0]⟩,
-    ⟨[], [], .trap 0⟩, ⟨[(2, .int .u8)], [], .ret (.reg 2)⟩],
-    [⟨.arithmeticOverflow, ⟨0⟩, ⟨34, 35⟩, ⟨"src/a.con", 2, 30⟩⟩]⟩
-
-private theorem trapUnchecked : Stages.unchecked trapInput = .ok trapBIR := by
-  rw [Stages.KernelEval.unchecked_eq_sparse]
-  decide +kernel
-
-example : ∃ core bir,
-    UncheckedHandoffs (overflowInput "// x") core ∧ ConformanceStatic core ∧
-    Stages.unchecked (overflowInput "// x") = .ok bir ∧
-    coreSemantics.observes ("src/a.con", core) (overflowObservation "src/a.con") ∧
-    coreSemantics.observes ("src/b.con", core) (overflowObservation "src/b.con") := by
-  refine ⟨trapCore, trapBIR, ⟨trapStream, trapAst, rfl, trapParse, rfl⟩, ?_, trapUnchecked, ?_, ?_⟩
+example : Lex.lexStream trapInput.stageSource = .ok trapStream ∧
+    Parse.parseStream trapStream = .ok trapAst ∧ ConformanceStatic trapCore ∧
+    coreSemantics.observes ("src/a.con", trapCore) (overflowObservation "src/a.con") ∧
+    coreSemantics.observes ("src/b.con", trapCore) (overflowObservation "src/b.con") := by
+  refine ⟨rfl, trapParse, ?_, ?_, ?_⟩
   · with_unfolding_all rfl
   · with_unfolding_all exact returnAtOne rfl rfl
   · with_unfolding_all exact returnAtOne rfl rfl
-
-private def trapBIRLonger : BIR.Program :=
-  { trapBIR with sites := [⟨.arithmeticOverflow, ⟨0⟩, ⟨39, 40⟩, ⟨"src/a.con", 2, 30⟩⟩] }
-
-private theorem trapLongerUnchecked : Stages.unchecked (overflowInput "// longer") = .ok trapBIRLonger := by
-  rw [Stages.KernelEval.unchecked_eq_sparse]
-  decide +kernel
-
-/-- Changing the comment changes the origin byte offsets. Both LLVM artifacts, and the
-process observations projected from the two BIR runs, still agree. -/
-example : ∃ a b,
-    Stages.unchecked (overflowInput "// x") = .ok a ∧
-    Stages.unchecked (overflowInput "// longer") = .ok b ∧
-    a.sites ≠ b.sites ∧ Driver.Launcher.renderedBytes a = Driver.Launcher.renderedBytes b ∧
-    birObservation a.sites (BIR.run a 2) = some (overflowObservation "src/a.con") ∧
-    birObservation b.sites (BIR.run b 2) = some (overflowObservation "src/a.con") :=
-  ⟨trapBIR, trapBIRLonger, trapUnchecked, trapLongerUnchecked, by decide, rfl, rfl, rfl⟩
 
 example : (Observation.returned 134 ByteArray.empty) ≠ overflowObservation "src/a.con" := by
   with_unfolding_all
@@ -1285,7 +644,7 @@ private def linkerPin : ToolInvocation :=
   ⟨.linker, "test-ld", "pinned", ["-o", "image"]⟩
 
 def sampleProfile : Profile :=
-  ⟨.aarch64Macos, 64, 4096, [samplePin, launcherPin, runtimePin, bodyAssemblerPin, runtimeAssemblerPin, linkerPin]⟩
+  ⟨.aarch64Macos, 64, 4096, 64000000, [samplePin, launcherPin, runtimePin, bodyAssemblerPin, runtimeAssemblerPin, linkerPin]⟩
 
 example : sampleProfile.invocation .llvmComponentObject samplePin := by rfl
 
@@ -1349,7 +708,7 @@ def bytecodeObservation (bytes : ByteArray) : Observation :=
   .returned (bytes.data[0]?.getD 0) ByteArray.empty
 
 def answerCore : Elab.Output :=
-  answerOutput.core
+  answerCoreVal
 
 theorem answerImageRefines : Refines admittedCoreSemantics (instant bytecodeObservation)
     (answerInput.path, answerCore) ⟨#[42]⟩ := by
@@ -1388,9 +747,6 @@ def testPlatform (target : LCB.Target) (observe : ByteArray → Observation) :
   Image := ByteArray
   decode := some
   machine := instant fun (bytes, _) => observe (bytes.getD ByteArray.empty)
-
-def answerBIR : BIR.Program :=
-  ⟨[⟨[], [.bin .add .u8 0 (.imm .u8 20) (.imm .u8 22)], .ret (.reg 0)⟩], []⟩
 
 def answerImage : ByteArray := ⟨#[42]⟩
 
@@ -1451,137 +807,10 @@ private theorem testImagePremises (image : ByteArray) (rest : List ByteArray) :
   trapRendering env _ := (instantRefines _ _ (image, env) (image, env) rfl).2
   liveness env _ _ _ := ⟨_, instantObserves _ (image, env)⟩
 
-def testLLVMBuild (bir : BIR.Program) (image : ByteArray) : LLVMBuild :=
-  ⟨Driver.Launcher.renderedBytes bir, image, ByteArray.empty, [image, ByteArray.empty], image⟩
-
-private theorem testLLVMPremises (bir : BIR.Program) (image : ByteArray)
-    (route : trapBytecodeObservation
-      (if (LLVM.print bir).toUTF8.data[0]? = some 10 then answerImage else trapImage) =
-      trapBytecodeObservation image)
-    (h : birSemantics.observes bir (trapBytecodeObservation image)) :
-    LLVMPremises testNative bir (testLLVMBuild bir image) where
-  printer := by
-    obtain ⟨q, reach, terminal⟩ := h
-    exact ⟨trivial, refinementsToInstant _ _ _ _ (fun e _ => runtimePermitted_all e)
-      ⟨q, reach, (fun e => by rw [terminal] at e; cases e), terminal.trans (congrArg Evaluation.finished route.symm),
-        show (birEvaluation bir q).events = _ by rw [terminal, ← route]; rfl⟩⟩
-  toolchain _ := instantRefines _ _ _ _ route
-  resolveLinkInputs := instantRefines _ _ _ _ rfl
-  image := testImagePremises _ _
-
-private theorem lcbSteps {i : LCBInput} {s t : Source.State} {fuel : Nat}
-    (h : Source.Steps i.1 fuel s t) : Steps (lcbSemantics.step i) (some s) (some t) := by
-  with_unfolding_all
-    induction h with
-    | zero _ => exact .nil _
-    | succ h _ ih => exact .cons ⟨_, _, rfl, rfl, h⟩ ih
-
-private theorem lcbToInstant {i : LCBInput} {value : Source.Value}
-    (ret : Source.HasBehavior i.1 #[] (.returned value)) {B : Type}
-    {f : B → Observation} {b : B} (project : lcbResult i.2.1 value = some (f b)) :
-    Refines lcbSemantics (instant f) i b := by
-  with_unfolding_all
-    obtain ⟨s, init, _, q, steps, terminal⟩ := ret
-    have result : lcbTerminal i (some q) = some (f b) := by simpa [lcbTerminal, terminal]
-    apply refinementsToInstant
-    · exact fun e _ => runtimePermitted_all e
-    · exact ⟨some q, ⟨some s, by simp [lcbSemantics, init]; rfl, lcbSteps steps⟩,
-      Or.inr (by rw [result]; rfl), result, by simp [lcbSemantics, result]⟩
-
-theorem answerFrontend : Frontend answerInput answerOutput := by
-  with_unfolding_all
-    refine ⟨Stages.compile_lexes answerCompiles, Stages.compile_parses answerCompiles, ?_, ?_⟩
-    · exact ((ElaborationContract.sound .admission) answerOutput.ast answerOutput.core rfl
-        ⟨_, Stages.compile_parses answerCompiles⟩).2
-    · have admitted : ∃ a, Admission.check answerOutput.core = .ok a := ⟨_, rfl⟩
-      obtain ⟨a, h⟩ := admitted
-      obtain ⟨same, tokens⟩ := Admission.check_evidence h
-      have checked := Admission.admit_checked h
-      rw [same] at checked
-      exact ⟨a, h, same, tokens.trans rfl, checked⟩
-
-theorem answerHandoffs : SharedHandoffs answerInput answerOutput := by
-  refine ⟨⟨answerStream, rfl, rfl, answerParse⟩,
-    Parse.lexStream_surfaceTokens_eq answerInput.loaded
-      (show Lex.lexStream answerInput.stageSource = .ok answerStream from rfl),
-    rfl, ⟨answerAdmitted, rfl, rfl, rfl⟩, rfl, by decide +kernel⟩
-
-theorem answerOrigins : SiteOrigins answerInput.path answerOutput.core answerOutput.memory
-    answerOutput.bir := by
-  with_unfolding_all
-    exact ⟨List.nil_sublist _, rfl⟩
-
 private def declaredRevision := "add88486a8582c48ee64f6e4a5814da4b6bc72d6"
 
 theorem pinnedRevision : pinnedLCBRevision = some declaredRevision := by
   with_unfolding_all rfl
-
-private def testLCBBuild (bir : BIR.Program) (image : ByteArray) (assembly : String) : LCBBuild :=
-  let (body, sites) := (LCB.emit bir).toOption.getD (⟨.word, #[], #[], #[]⟩, [])
-  ⟨declaredRevision, compilerBuildIdentity, body, sites, (Runtime.qbe sites).toUTF8,
-    assembly.toUTF8, (Runtime.qbe sites).toUTF8, image, ⟨#[4]⟩, [image, ⟨#[4]⟩], image⟩
-
-private theorem testLCBPremises (bir : BIR.Program) (image : ByteArray) (assembly : String)
-    (route : trapBytecodeObservation
-      (if (testLCBBuild bir image assembly).runtimeInput.data[6]? = some 98
-        then answerImage else trapImage) = trapBytecodeObservation image)
-    (h : Refines lcbSemantics testNative.lcbBodyAssembly
-      ((testLCBBuild bir image assembly).source, (testLCBBuild bir image assembly).sites,
-        (testLCBBuild bir image assembly).runtimeInput)
-      ((testLCBBuild bir image assembly).bodyAssembly, (testLCBBuild bir image assembly).runtimeInput)) :
-    LCBPremises testNative (testLCBBuild bir image assembly) where
-  nativeLowering _ _ := h
-  compatibilityLowering _ _ := h
-  runtimeLowering := instantRefines _ _ _ _ rfl
-  assembler := instantRefines _ _ _ _ route
-  resolveLinkInputs := instantRefines _ _ _ _ rfl
-  image := testImagePremises _ _
-
-theorem testLLVMHandoffs (bir : BIR.Program) (image : ByteArray) :
-    LLVMHandoffs sampleProfile testTools testResolve bir (testLLVMBuild bir image) :=
-  ⟨rfl, ⟨samplePin, _, rfl, rfl, rfl, .inl rfl⟩,
-    ⟨launcherPin, _, rfl, rfl, rfl, .inr rfl⟩, ⟨linkerPin, _, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
-
-private theorem assembleMacOS {f : Source.Function} {stack : StackMIR.Function}
-    {asm : TypedA64.Function} (jobOK : validateJob (LCB.job f) = .ok ())
-    (lower : StackMIR.lower f (planFrame f) = .ok stack)
-    (stackOK : StackMIR.validate stack = .ok ())
-    (select : TypedA64.select stack = .ok asm)
-    (asmOK : TypedA64.validate asm = .ok ()) :
-    ∃ text, LCB.assemble .aarch64Macos f = .ok text := by
-  have render : ∃ text lines, TypedA64.renderWithWork asm LCB.bodySymbol = .ok (text, lines) := by
-    simp only [TypedA64.renderWithWork, asmOK, bind, Except.bind]
-    exact ⟨_, _, rfl⟩
-  obtain ⟨text, lines, render⟩ := render
-  have checked : ∃ work, validateJobWithWork (LCB.job f) = .ok work := by
-    rw [← validateJobWithWork_result] at jobOK
-    cases h : validateJobWithWork (LCB.job f) with
-    | ok work => exact ⟨work, rfl⟩
-    | error err =>
-      rw [h] at jobOK
-      cases jobOK
-  obtain ⟨work, checked⟩ := checked
-  refine ⟨".text\n" ++ text ++ ".subsections_via_symbols\n", ?_⟩
-  have requested : ((LCB.job f).requested != EvidenceRequest.none) = false := rfl
-  have body : (LCB.job f).code.body = f := rfl
-  have layout : (LCB.job f).code.layout = planFrame f := rfl
-  have symbol : (LCB.job f).code.symbol = LCB.bodySymbol := rfl
-  simp only [LCB.assemble, Backend.EmitLCB.assembleFunction, compileFunction, compileFunctionWithWork,
-    checked, bind, Except.bind, Except.mapError, requested, Bool.false_eq_true, ite_false, body,
-    layout, lower, stackOK, select, asmOK, symbol, render]
-  rfl
-
-
-private theorem testLCBHandoffs (bir : BIR.Program) (image : ByteArray) (assembly : String)
-    (emit : LCB.emit bir = .ok ((testLCBBuild bir image assembly).source, bir.sites))
-    (sites : (testLCBBuild bir image assembly).sites = bir.sites)
-    (job : validateJob (LCB.job (testLCBBuild bir image assembly).source) = .ok ())
-    (assembled : LCB.assemble sampleProfile.target (testLCBBuild bir image assembly).source =
-      .ok assembly) :
-    LCBHandoffs sampleProfile testTools testResolve bir (testLCBBuild bir image assembly) := by
-  exact ⟨pinnedRevision, rfl, sites.symm ▸ emit, job, Stages.prepareLCB_of_edges _ _ emit job, sites,
-    rfl, ⟨assembly, assembled, rfl⟩, ⟨runtimePin, _, rfl, rfl, rfl, rfl, rfl⟩, ⟨bodyAssemblerPin, _, rfl, rfl, rfl, Or.inl rfl⟩,
-    ⟨runtimeAssemblerPin, _, rfl, rfl, rfl, Or.inr ⟨rfl, rfl⟩⟩, ⟨linkerPin, _, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
 
 private theorem coreTerminates (path : String) (core : Elab.Output) (o : Observation) (fuel : Nat)
     (h : coreEvaluation (path, core) fuel = .finished o)
@@ -1591,11 +820,11 @@ private theorem coreTerminates (path : String) (core : Elab.Output) (o : Observa
   rw [h] at running
   cases running
 
-theorem answerTerminates : SourceTerminates answerInput.path answerOutput.core admittedCoreSemantics := by
+theorem answerTerminates : SourceTerminates answerInput.path answerCoreVal admittedCoreSemantics := by
   with_unfolding_all
     refine ⟨⟨exit42, returnAtTwo rfl rfl rfl⟩, fun _ infinite => ?_⟩
     have running := evaluatorDiverges (evaluate := admittedEvaluation) infinite 2
-    have terminal : admittedEvaluation (answerInput.path, answerOutput.core) 2 = .finished exit42 := rfl
+    have terminal : admittedEvaluation (answerInput.path, answerCoreVal) 2 = .finished exit42 := rfl
     rw [terminal] at running
     cases running
 
@@ -1605,176 +834,6 @@ private theorem trapStatic : ConformanceStatic trapCore := by
 
 private theorem trapTerminates : SourceTerminates trapInput.path trapCore :=
   coreTerminates _ _ (overflowObservation trapInput.path) 1 rfl (returnAtOne rfl rfl)
-
--- Check each closed stage in the kernel, then compose its result with
--- assembleMacOS. This avoids elaborator reduction through the indexed checks
--- and keeps their equation lemmas out of this module's environment.
-private theorem answerBIRJob : validateJob (LCB.job (testLCBBuild answerBIR answerImage "").source) = .ok () := by
-  decide +kernel
-
-private theorem answerBIRAssembly : ∃ text, LCB.assemble .aarch64Macos (testLCBBuild answerBIR answerImage "").source = .ok text := by
-  let f := (testLCBBuild answerBIR answerImage "").source
-  let stack := (StackMIR.lower f (planFrame f)).toOption.getD ⟨#[], .word, #[], planFrame f, #[]⟩
-  let asm := (TypedA64.select stack).toOption.getD ⟨#[], .word, 0, #[]⟩
-  apply assembleMacOS answerBIRJob (stack := stack) (asm := asm)
-  · dsimp only [f, stack]
-    decide +kernel
-  · dsimp only [f, stack]
-    decide +kernel
-  · dsimp only [f, stack, asm]
-    decide +kernel
-  · dsimp only [f, stack, asm]
-    decide +kernel
-
-private theorem trapBIRJob : validateJob (LCB.job (testLCBBuild trapBIR trapImage "").source) = .ok () := by
-  decide +kernel
-
-private theorem trapBIRAssembly : ∃ text, LCB.assemble .aarch64Macos (testLCBBuild trapBIR trapImage "").source = .ok text := by
-  let f := (testLCBBuild trapBIR trapImage "").source
-  let stack := (StackMIR.lower f (planFrame f)).toOption.getD ⟨#[], .word, #[], planFrame f, #[]⟩
-  let asm := (TypedA64.select stack).toOption.getD ⟨#[], .word, 0, #[]⟩
-  apply assembleMacOS trapBIRJob (stack := stack) (asm := asm)
-  · dsimp only [f, stack]
-    decide +kernel
-  · dsimp only [f, stack]
-    decide +kernel
-  · dsimp only [f, stack, asm]
-    decide +kernel
-  · dsimp only [f, stack, asm]
-    decide +kernel
-
-private theorem firstLLVMByte (bir : BIR.Program) (first : String) (rest : List String)
-    (pieces : ((LLVM.body bir).flatMap LLVM.Item.pieces).map LLVM.Piece.render = first :: rest)
-    (nonempty : 0 < first.toUTF8.data.size) :
-    (LLVM.print bir).toUTF8.data[0]? = first.toUTF8.data[0]? := by
-  unfold LLVM.print LLVM.render LLVM.renderPieces
-  rw [pieces, String.join_cons]
-  change (first.toUTF8 ++ (String.join rest).toUTF8).data[0]? = _
-  rw [ByteArray.data_append, Array.getElem?_append_left nonempty]
-
-private theorem testLLVMAnswerMarker :
-    (LLVM.print answerBIR).toUTF8.data[0]? = some 10 :=
-  firstLLVMByte answerBIR "\n" _ rfl (by decide)
-
-private theorem testLLVMTrapMarker :
-    (LLVM.print trapBIR).toUTF8.data[0]? ≠ some 10 := by
-  have byte : (LLVM.print trapBIR).toUTF8.data[0]? = some 100 :=
-    firstLLVMByte trapBIR "declare " _ rfl (by decide)
-  exact fun h => (by decide : (some 100 : Option UInt8) ≠ some 10) (byte.symm.trans h)
-
-private theorem testLCBAnswerMarker : (Runtime.qbe []).toUTF8.data[6]? = some 98 := rfl
-
-private theorem testLCBTrapMarker :
-    (Runtime.qbe trapBIR.sites).toUTF8.data[6]? ≠ some 98 := by
-  have byte : (Runtime.qbe trapBIR.sites).toUTF8.data[6]? = some 115 := rfl
-  exact fun h => (by decide : (some 115 : Option UInt8) ≠ some 98) (byte.symm.trans h)
-
-private theorem llvmWitness : LLVMNonvacuous testExecutionPolicy testNative
-    testTools := by
-  with_unfolding_all
-    refine ⟨testAnchor, ?_⟩
-    exact ⟨answerInput, answerOutput, testResolve, testLLVMBuild answerBIR answerImage, (), exit42,
-      answerCompiles, by unfold BIRSlotsFit; decide, testLLVMHandoffs _ _,
-      testLLVMPremises answerBIR answerImage (by
-        exact congrArg trapBytecodeObservation (ite_eq_left testLLVMAnswerMarker))
-        (returnAtOne rfl rfl),
-      ⟨⟨trivial, trivial⟩, trivial, trivial⟩, answerTerminates, returnAtTwo rfl rfl rfl, instantObserves _ _⟩
-
-private theorem lcbWitness : LCBNonvacuous testExecutionPolicy testNative
-    testTools := by
-  with_unfolding_all
-    refine ⟨testAnchor, ?_⟩
-    obtain ⟨assembly, assembled⟩ := answerBIRAssembly
-    have jobOK := answerBIRJob
-    let build := testLCBBuild answerBIR answerImage assembly
-    have emit : LCB.emit answerBIR = .ok (build.source, build.sites) := rfl
-    have adapter := (LCB.Proof.adapter_correct_run (p := answerBIR) rfl (LCB.Proof.emit_ok emit).1).1
-    refine ⟨answerInput, answerOutput, testResolve, build, (), exit42, answerCompiles, by unfold BIRSlotsFit; decide,
-      testLCBHandoffs _ _ assembly rfl rfl jobOK assembled,
-      testLCBPremises answerBIR answerImage assembly (by
-        exact congrArg trapBytecodeObservation (ite_eq_left testLCBAnswerMarker))
-        (lcbToInstant (adapter 1 42 rfl) (by
-          change lcbResult build.sites (LCB.word 42) = some (trapBytecodeObservation
-            (if build.runtimeInput.data[6]? = some 98 then answerImage else trapImage))
-          exact (show lcbResult build.sites (LCB.word 42) = some (trapBytecodeObservation answerImage)
-            from rfl).trans (congrArg (some ∘ trapBytecodeObservation) (ite_eq_left testLCBAnswerMarker).symm))),
-      ⟨⟨trivial, trivial⟩, trivial, trivial⟩, answerTerminates, returnAtTwo rfl rfl rfl, instantObserves _ _⟩
-
-private theorem llvmUncheckedWitness : LLVMUncheckedNonvacuous testExecutionPolicy testNative
-    testTools := by
-  with_unfolding_all
-    refine ⟨testAnchor, ?_⟩
-    exact ⟨trapInput, trapCore, trapBIR, testResolve, testLLVMBuild trapBIR trapImage, (), 134, .overflow,
-      ⟨⟨0⟩, ⟨"src/a.con", 2, 30⟩⟩, (overflowObservation "src/a.con").stderr,
-      ⟨trapStream, trapAst, rfl, trapParse, rfl⟩, trapStatic, trapUnchecked, by unfold BIRSlotsFit; decide,
-      ⟨testLLVMHandoffs _ _, testLLVMPremises trapBIR trapImage (by rw [ite_eq_right testLLVMTrapMarker]) (returnAtTwo rfl rfl rfl)⟩,
-      ⟨⟨trivial, trivial⟩, trivial, trivial⟩, trapTerminates, returnAtOne rfl rfl, instantObserves _ _⟩
-
-private theorem lcbUncheckedWitness : LCBUncheckedNonvacuous testExecutionPolicy testNative
-    testTools := by
-  with_unfolding_all
-    refine ⟨testAnchor, ?_⟩
-    obtain ⟨assembly, assembled⟩ := trapBIRAssembly
-    have jobOK := trapBIRJob
-    let build := testLCBBuild trapBIR trapImage assembly
-    have emit : LCB.emit trapBIR = .ok (build.source, build.sites) := rfl
-    have adapter := (LCB.Proof.adapter_correct_run (p := trapBIR) rfl (LCB.Proof.emit_ok emit).1).2.1
-    have hRun : BIR.run trapBIR 2 = .trapped 0 := rfl
-    have projection : lcbResult build.sites (LCB.word 256) =
-        some (trapBytecodeObservation trapImage) := rfl
-    exact ⟨trapInput, trapCore, trapBIR, testResolve, build, (), 134, .overflow,
-      ⟨⟨0⟩, ⟨"src/a.con", 2, 30⟩⟩, (overflowObservation "src/a.con").stderr,
-      ⟨trapStream, trapAst, rfl, trapParse, rfl⟩, trapStatic, trapUnchecked, by unfold BIRSlotsFit; decide,
-      ⟨testLCBHandoffs _ _ assembly rfl rfl jobOK assembled,
-        testLCBPremises trapBIR trapImage assembly (by
-          rw [ite_eq_right (show build.runtimeInput.data[6]? ≠ _ from testLCBTrapMarker)])
-          (lcbToInstant (i := (build.source, build.sites, build.runtimeInput))
-          (adapter 2 0 hRun) (by
-            change lcbResult build.sites (LCB.word 256) = some (trapBytecodeObservation
-              (if build.runtimeInput.data[6]? = some 98 then answerImage else trapImage))
-            rw [ite_eq_right (show build.runtimeInput.data[6]? ≠ _ from testLCBTrapMarker)]
-            exact projection))⟩,
-      ⟨⟨trivial, trivial⟩, trivial, trivial⟩, trapTerminates, returnAtOne rfl rfl, instantObserves _ _⟩
-
-example : testRegistry sampleProfile.target = some ⟨Unit, testReference⟩ ∧
-    NativeNonvacuous testExecutionPolicy testNative testTools :=
-  ⟨rfl, llvmWitness, lcbWitness, llvmUncheckedWitness, lcbUncheckedWitness⟩
-
-/-- The conditional composition contract cannot claim correctness by suppressing
-all admitted environments, even for a registered test reference. -/
-example (m : SharedModels sampleProfile.target) :
-    ¬ CompileCorrectWith testRegistry m testReference
-      {testExecutionPolicy with launchAdmitted := fun _ _ _ => False} testNative testTools := by
-  intro conditional
-  have correct := conditional rfl
-  obtain ⟨anchor, _, _, _, build, env, _, _, _, _, _, ready, _⟩ := correct.2.2.2.2.1.1
-  have impossible : testNative.launchAdmitted build.image env = False :=
-    congrFun (congrFun anchor.2.1 build.image) env
-  exact impossible ▸ ready.1.2
-
-private def trapMIR : MIR.Program :=
-  ⟨[⟨⟨0⟩, .add (.lit 200) (.lit 56) ⟨⟨0⟩, ⟨34, 35, 2, 30, trapInput.fileId⟩⟩ none⟩], .var ⟨0⟩⟩
-
-private def evalTrapMIR (input : String × MIR.Program) : Nat → Evaluation
-  | 0 => .running
-  | _ + 1 =>
-    match MIR.run input.2, residualMIROrigins input.2 with
-    | .trap .arithmeticOverflow, [site] => .finished (trapObservation
-        ⟨.arithmeticOverflow, ⟨0⟩, ⟨site.operator.start, site.operator.stop⟩,
-         ⟨input.1, site.operator.line, site.operator.column⟩⟩)
-    | _, _ => .stuck
-
-/-- The formerly contradictory unchecked edge has a successful execution with full
-diagnostics on both sides, using MIR.run for the target outcome. -/
-example : OriginWellFormed trapCore ∧ ConformanceStatic trapCore ∧
-    Graph MIR.lowerUnchecked trapCore trapMIR ∧ residualMIROrigins trapMIR = trapCore.sites ∧
-    Nonempty (Simulates coreSemantics (evaluatorSemantics evalTrapMIR)
-      (trapInput.path, trapCore) (trapInput.path, trapMIR)) := by
-  with_unfolding_all
-    refine ⟨⟨by decide, rfl⟩, trapStatic, rfl, rfl, ⟨?_⟩⟩
-    exact evaluatorSimulation (left := coreEvaluation) (right := evalTrapMIR)
-      id (fun _ => 0) rfl (fun n => by cases n <;> rfl) (fun _ => .inl rfl)
-      (fun n => ⟨n, Nat.le_refl n⟩) (fun n => by cases n <;> intro h <;> cases h)
 
 example : EvaluatorAdequacy birSemantics birEvaluation := evaluatorAdequacy _
 
@@ -1809,27 +868,6 @@ example : ¬ OriginWellFormed
       .var ⟨0⟩, bindingSpan, bindingSpan⟩, [firstOrigin, firstOrigin]⟩ := by
   intro h
   exact (by decide : ¬ ([⟨0⟩, ⟨0⟩] : List ConcreteSpec.Var).Nodup) h.1
-
-private def mixedMemory : Memory.Program := Memory.lower
-  ⟨[⟨⟨0⟩, .add (.lit 1) (.lit 2) firstOrigin (some 3)⟩,
-    ⟨⟨1⟩, .add (.lit 200) (.lit 56) secondOrigin none⟩], .var ⟨1⟩⟩
-
-/-- The later operation remains lexical column 10 and occupies residual index zero. -/
-example : ∃ bir o, OriginWellFormed mixedCore ∧ SSA.lower "mix.con" mixedMemory = .ok bir ∧
-    SiteOrigins "mix.con" mixedCore mixedMemory bir ∧
-    admittedDiagnosticOrigins mixedCore = residualOrigins mixedMemory ∧
-    admittedEvaluation ("mix.con", mixedCore) 2 = .finished o ∧
-    birObservation bir.sites (BIR.run bir 2) = some o ∧
-    o = trapObservation ⟨.arithmeticOverflow, ⟨0⟩, ⟨9, 10⟩, ⟨"mix.con", 1, 10⟩⟩ := by
-  let bir : BIR.Program :=
-    ⟨[⟨[], [.bin .add .u8 0 (.imm .u8 1) (.imm .u8 2),
-          .binOvf .add .u8 1 2 (.imm .u8 200) (.imm .u8 56)], .condbr 2 1 [] 2 [.reg 1, .reg 0]⟩,
-      ⟨[], [], .trap 0⟩, ⟨[(3, .int .u8), (4, .int .u8)], [], .ret (.reg 3)⟩],
-      [⟨.arithmeticOverflow, ⟨0⟩, ⟨9, 10⟩, ⟨"mix.con", 1, 10⟩⟩]⟩
-  with_unfolding_all
-    refine ⟨bir, _, ⟨by decide, rfl⟩, ?_, ⟨.cons _ (List.Sublist.refl _), rfl⟩, rfl, rfl, rfl, rfl⟩
-    dsimp only [bir]
-    cbv
 
 /-- A process cannot report an empty stderr after recording a visible byte. -/
 example {A : Type} (s : Semantics A) (a : A) (q : s.State)

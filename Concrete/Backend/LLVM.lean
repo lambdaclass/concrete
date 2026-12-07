@@ -7,8 +7,9 @@ import ConcreteSpec.Proofs.Scalar
 /-!
 # BIR → LLVM text (UNVERIFIED)
 
-PROVISIONAL (slice 0). The printer is labelled unverified: what its text means is premise
-`P_print_scalar` (`Concrete/README.md`), and LLVM itself is inside `P_toolchain[llvm]`. It prints `main`'s
+PROVISIONAL (slice 0). The printer is unverified, and no shipped path uses it: `concrete build`
+writes the registered emitter's modules, under `P_print`. The hand-written BIR examples of the test
+manifest still print through it. It prints `main`'s
 body as `define i32 @concrete_body()` returning the result word; the runtime entry
 (`Runtime.llvmItems`) is linked with it.
 

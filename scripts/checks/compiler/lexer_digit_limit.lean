@@ -1,4 +1,4 @@
-import Concrete.Stages
+import Concrete.Driver.Registry
 
 open Concrete ConcreteSpec.Surface0
 
@@ -22,9 +22,10 @@ def main : IO Unit := do
     let source := ("// note\r\n" ++ radixPrefix ++ String.ofList (List.replicate (limit + 1) digit)).toUTF8
     let offset := 9 + radixPrefix.utf8ByteSize + limit
     let expected := Refusal.source (.lexical (.digitLimit limit) ⟨offset, offset + 1, 2, offset - 8, ⟨0⟩⟩)
-    let .ok input := Stages.Input.load "digit-limit.con" source
-      | throw (IO.userError "failed to load the digit-limit fixture")
-    match Lex.lexLossless source, Stages.compile input with
+    -- The checked route of the pipeline `concrete build` runs, with its refusal map.
+    let compiled := Driver.loadRun .lcb (Driver.production (Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork))
+      .checked "digit-limit.con" source
+    match Lex.lexLossless source, compiled with
     | .error lexer, .error compiler =>
       unless lexer == expected && compiler == expected && compiler.code == "RESOURCE" &&
           compiler.exitCode == 2 &&

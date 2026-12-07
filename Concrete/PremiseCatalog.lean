@@ -8,7 +8,7 @@ inductive LoweringPath where
   deriving DecidableEq
 
 inductive ExternalPremise where
-  | llvmPrinter | llvmObject | lcbNative | lcbCompatibility | runtimeLowering
+  | llvmPrinter | llvmModuleWellFormed | llvmModuleSemantics | llvmObject | lcbNative | lcbCompatibility | runtimeLowering
   | assembler | linkInputs | linker | decoder | loader | runtime | trapRendering
   | imageStack | launch | osLiveness | stderrProgress | isa
   | buildOrchestration | digestBinding
@@ -68,32 +68,42 @@ structure ImagePremise where
 
 def image : ExternalPremise → ImagePremise
   | .llvmPrinter => ⟨"LLVM printer", [.llvm], .notNeededForCheckedImage,
-    ⟨"P_print_scalar", .implementation, "Continuing LLVM premise",
-    [.declaration `Concrete.ImageTheorem.LLVMPremises.printer],
-    "on the checked BIR.WF scalar build, Driver.Launcher.renderedBytes (component then launcher) is well formed in the supplied LLVM model and Refines BIR, including safety of every finite initial segment of the run and maximal refinement", none⟩⟩
+    ⟨"P_print", .implementation, "Continuing LLVM premise",
+    [.declaration `Concrete.Interfaces.P_print,
+      .declaration `Concrete.Premises.P_registered_print,
+      .declaration `Concrete.Premises.registered_print_iff_emit],
+    "for ProgramSafe BIR, the opaque llvmBehaviors on LLVMInput.packageBytes (both modules with profile target headers) match terminating observations and divergent traces and exclude wrong behavior", some `Concrete.Premises.P_registered_print⟩⟩
+  | .llvmModuleWellFormed => ⟨"LLVM module well-formedness", [.llvm], .notNeededForCheckedImage,
+    ⟨"P_llvm_module_wf", .implementation, "Continuing LLVM premise",
+    [.declaration `Concrete.Premises.RegistryLLVMWellFormed],
+    "the two LLVM modules concrete build writes for a registered output (LLVMInput.bytesAt) are well formed in the native LLVM model, the antecedent of P_toolchain[llvm]; P_print does not establish it", none⟩⟩
+  | .llvmModuleSemantics => ⟨"LLVM module semantics", [.llvm], .notNeededForCheckedImage,
+    ⟨"P_llvm_module_semantics", .implementation, "Continuing LLVM premise",
+    [.declaration `Concrete.Premises.RegistryLLVMModuleBehaviors],
+    "the native LLVM module model on the exact module pair behaves only as P_print's opaque llvmBehaviors interprets LLVMInput.packageBytes: finite executions are safe, permitted and prefixes of interpreted behaviors, terminations and divergences are interpreted ones, and a stuck execution is the interpreted wrong behavior", none⟩⟩
   | .llvmObject => ⟨"LLVM object compilation", [.llvm], .notNeededForCheckedImage,
     ⟨"P_toolchain[llvm]", .toolchain, "Continuing LLVM premise",
-    [.declaration `Concrete.ImageTheorem.LLVMPremises.toolchain],
-    "compiling both LLVM inputs preserves behavior in their ordered object pair", none⟩⟩
+    [.declaration `Concrete.Premises.RegistryLLVMPremises],
+    "given P_llvm_module_wf, compiling both LLVM inputs preserves behavior in their ordered object pair", none⟩⟩
   | .lcbNative => ⟨"LCB verified native lowering", [.lcbVerified], .notNeededForCheckedImage,
     ⟨"P_lcb_native", .toolchain, "LP0 / R-0505",
-    [.declaration `Concrete.ImageTheorem.LCBPremises.nativeLowering],
+    [.declaration `Concrete.Premises.RegistryLCBPremises],
     "LCB native lowering including MIR-to-assembly preserves behavior", none⟩⟩
   | .lcbCompatibility => ⟨"LCB Linux compatibility lowering", [.lcbCompatibility], .notNeededForCheckedImage,
     ⟨"P_lcb_compatibility", .toolchain, "Continuing Linux compatibility premise",
-    [.declaration `Concrete.ImageTheorem.LCBPremises.compatibilityLowering],
+    [.declaration `Concrete.Premises.RegistryLCBPremises],
     "the Linux compatibility path preserves behavior", none⟩⟩
   | .runtimeLowering => ⟨"LCB runtime lowering", [.lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
     ⟨"P_lcb_runtime_lowering", .toolchain, "R-0621",
-    [.declaration `Concrete.ImageTheorem.LCBPremises.runtimeLowering],
+    [.declaration `Concrete.Premises.RegistryLCBPremises],
     "lowering the LCB runtime input to assembly preserves behavior", none⟩⟩
   | .assembler => ⟨"assembler", [.lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
     ⟨"P_assembler", .toolchain, "R-0517 / R-0505",
-    [.declaration `Concrete.ImageTheorem.LCBPremises.assembler],
+    [.declaration `Concrete.Premises.RegistryLCBPremises],
     "assembling the LCB body and runtime preserves behavior", none⟩⟩
   | .linkInputs => ⟨"driver-resolved linker inputs", [.llvm, .lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
     ⟨"P_link_inputs", .toolchain, "R-0517 / R-0505",
-    [.declaration `Concrete.ImageTheorem.LLVMPremises.resolveLinkInputs, .declaration `Concrete.ImageTheorem.LCBPremises.resolveLinkInputs],
+    [.declaration `Concrete.Premises.RegistryLLVMPremises, .declaration `Concrete.Premises.RegistryLCBPremises],
     "the driver-resolved link inputs preserve the behavior of the backend objects", none⟩⟩
   | .linker => ⟨"linker", [.llvm, .lcbVerified, .lcbCompatibility], .notNeededForCheckedImage,
     ⟨"P_linker", .toolchain, "R-0517 / R-0505",
@@ -148,7 +158,7 @@ def image : ExternalPremise → ImagePremise
     [.declaration `Concrete.ImageTheorem.TargetReference.machine],
     "the selected machine model agrees with the target ISA and hardware", none⟩⟩
   | .buildOrchestration => ⟨"build orchestration", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
-    ⟨"P_build_orchestration", .implementation, "R-0743 step 7 / CLI integration",
+    ⟨"P_build_orchestration", .implementation, "LP0 / R-0505",
     [.privateDeclaration `Main `buildNative,
       .file "scripts/checks/lib/slice0_native.sh",
       .declaration `Concrete.ImageTheorem.ToolResolver],
@@ -188,11 +198,21 @@ structure ComposedTheorem where
   /-- Catalog premises that stay open between the conclusion and the running image. -/
   openBeyond : List String
 
+/-- What covers the LLVM output `concrete build` writes, shared verbatim by the composed
+theorem's scope, the build-route line and `Concrete/README.md`. -/
+def llvmCoverage : String :=
+  "on LLVM profiles the registered edges before emit are validated, Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print covers the registered LLVM emitter at the exact bytes written conditionally on P_print (Concrete.Premises.P_registered_print), and no theorem composes the source-to-LLVM run under P_print (ISS-0156)"
+
+/-- What `concrete build` writes on LCB profiles and what the composed theorem covers of it, shared
+verbatim by the composed theorem's scope and the build-route line. -/
+def lcbCoverage : String :=
+  "on LCB profiles concrete build writes lcb_body.s, the assembly EmitLCB.assemble produces from the registered output's body, and lcb_rt.ssa, the output's runtime-input bytes; slice0_source_to_lcb concludes refinement by that output as the LCBInput carrier (Concrete.Driver.finish_lcb_ran, Concrete.Driver.run_refines), not by those files, and relating them to the native image is the open statement Concrete.Premises.Slice0LCBImageGap"
+
 def composed : List ComposedTheorem := [
   ⟨"slice0_source_to_lcb", `Concrete.Premises.Slice0SourceToLCB,
     `Concrete.Slice0EndToEnd.registered_refines,
-    "both Slice 0 routes of the reference registry bundle Concrete.Slice0EndToEnd.passes on LCB profiles: source safety and behavioral refinement by the emitted LCB output, with no premise. The shipped concrete build is not covered: it runs Stages.compile and Stages.prepareLCB, a different lowering sequence, until the registry cutover (R-0743 step 7 / CLI integration). LCBInput.Execution observes only returns and traps (Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted), so its model cannot express resource exhaustion: the proof shows only that the Memory execution matched to a terminating LCB execution does not end in .resourceExhausted (Concrete.Slice0EndToEnd.LowersMemory.refines_through), and it does not establish ReferenceSSA.NoMemoryResourceExhaustion for the intermediate Memory program",
-    "no theorem or premise yet relates the registered LCB output to a native image. The open statement quantifies over successful registry runs and builds whose handoff consumes that exact output (Concrete.Premises.RegistryLCBHandoffs: pinned revision and compiler identity, body assembly, runtime lowering of its runtime input, both assemblers, the ordered link to the image) under the LCB-path premises at that output (Concrete.Premises.RegistryLCBPremises). Concrete.ImageTheorem.LCBCorrect requires a successful Stages.compile run and applies ImageCorrect to its output, and concrete build does not run the registry (R-0743 step 7 / CLI integration)",
+    s!"both Slice 0 routes of the reference registry bundle Concrete.Slice0EndToEnd.passes on LCB profiles: source safety and behavioral refinement by the emitted LCB output, with no premise. concrete build runs the checked route of this bundle (Concrete.Driver.production_eq): {lcbCoverage}. It does not cover the LLVM output concrete build writes: {llvmCoverage}. LCBInput.Execution observes only returns and traps (Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted), so its model cannot express resource exhaustion: the proof shows only that the Memory execution matched to a terminating LCB execution does not end in .resourceExhausted (Concrete.Slice0EndToEnd.LowersMemory.refines_through), and it does not establish ReferenceSSA.NoMemoryResourceExhaustion for the intermediate Memory program",
+    "no theorem or premise yet relates the registered LCB output to a native image. The open statement quantifies over successful registry runs and builds whose handoff consumes that exact output (Concrete.Premises.RegistryLCBHandoffs: pinned revision and compiler identity, body assembly, runtime lowering of its runtime input, both assemblers, the ordered link to the image) under the LCB-path premises at that output (Concrete.Premises.RegistryLCBPremises). concrete build passes that exact output to EmitLCB.assemble and the native helper under P_build_orchestration",
     `Concrete.Premises.Slice0LCBImageGap,
     ["P_lcb_native", "P_lcb_compatibility", "P_lcb_runtime_lowering", "P_assembler", "P_link_inputs",
       "P_linker", "P_image_decode", "P_loader", "P_rt", "P_trap_site", "P_image_stack", "P_launch",
@@ -205,11 +225,6 @@ def ComposedTheorem.line (entry : ComposedTheorem) : String :=
 
 /-- Open trust boundaries for both Slice 0 build paths and the distributed tool. -/
 def all : List Premise :=
-  [⟨"P_print", .implementation, "Continuing LLVM premise",
-    [.declaration `Concrete.Interfaces.P_print,
-      .declaration `Concrete.Premises.P_registered_print,
-      .declaration `Concrete.Premises.registered_print_iff_emit],
-    "for ProgramSafe BIR, the opaque llvmBehaviors on LLVMInput.packageBytes (both modules with profile target headers) match terminating observations and divergent traces and exclude wrong behavior", some `Concrete.Premises.P_registered_print⟩] ++
   external.map (fun p => (image p).premise) ++ [
   ⟨"P_lean_kernel", .implementation, "Continuing proof-checking trust",
     [.external],

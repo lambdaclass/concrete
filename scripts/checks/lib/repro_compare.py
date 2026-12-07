@@ -11,8 +11,14 @@ import hashlib
 import sys
 from pathlib import Path
 
-STAGES = ['bir.txt', 'llvm.ll', 'lcb_job.txt', 'lcb_source.txt', 'lcb_body.ssa', 'lcb_body.s',
-          'lcb_rt.ssa', 'lcb_rt.s', 'llvm.o', 'lcb_body.o', 'lcb_rt.o', 'llvm.exe', 'lcb.exe']
+# A hand-written BIR example and a source built through the registered pipeline (the link inputs
+# `concrete build` writes) have different stage inventories. A registered source also writes its
+# run's own BIR carrier, LCB source function and LCB jobs (slice0_bir.lean `emitRegistered`).
+BIR_STAGES = ['bir.txt', 'llvm.ll', 'lcb_job.txt', 'lcb_source.txt', 'lcb_body.ssa', 'lcb_body.s',
+              'lcb_rt.ssa', 'lcb_rt.s', 'llvm.o', 'lcb_body.o', 'lcb_rt.o', 'llvm.exe', 'lcb.exe']
+REGISTERED_STAGES = ['bir.txt', 'lcb_job.txt', 'lcb_source.txt', 'lcb_body.ssa',
+                     'component.ll', 'launcher.ll', 'lcb_body.s', 'lcb_rt.ssa', 'lcb_rt.s',
+                     'component.o', 'launcher.o', 'lcb_body.o', 'lcb_rt.o', 'llvm.exe', 'lcb.exe']
 
 
 def main(argv):
@@ -26,7 +32,8 @@ def main(argv):
         sys.exit('FAIL slice0_repro: no examples')
     lines = identity.read_text().splitlines()
     for name in names.decode().splitlines():
-        for stage in STAGES:
+        registered = any((d / 'out' / name / 'component.ll').exists() for d in (a, b))
+        for stage in REGISTERED_STAGES if registered else BIR_STAGES:
             try:
                 hashes = [hashlib.sha256((d / 'out' / name / stage).read_bytes()).hexdigest()
                           for d in (a, b)]

@@ -14,22 +14,41 @@
 # its only CI entry point.
 # The emitter imports the narrow Concrete.Stages; every output it writes must equal the output of
 # the same emitter under `import Concrete` (the library root), row by row.
+#
+# Shards (the CI Tests matrix, one job per platform and shard): `tests.sh gates` runs the builds
+# and the standalone controls (rule registry through the lexer controls, import fidelity, stage
+# interfaces, the CLI input and native split-build controls); `tests.sh rows` runs the manifest
+# controls, every manifest row, the CLI publication and emitter-equality controls and the
+# dual-route harness. The reserved-binder fixture comparison runs in `gates`, the manifest/emitter
+# inventory check in `rows`. Both build the driver. With no argument (`all`) it runs both in one process.
+# The two shards partition the gate: every check runs in exactly one of them.
 set -euo pipefail
+shard=${1:-all}
+case "$shard" in
+  all|gates|rows) ;;
+  *) echo "usage: tests.sh [all|gates|rows]" >&2; exit 2 ;;
+esac
 # shellcheck source=scripts/checks/lib/slice0_common.sh
 source scripts/checks/lib/slice0_common.sh
 # shellcheck source=scripts/checks/lib/has_match.sh
 source scripts/checks/lib/has_match.sh
 
-# The trap row exercises exactly the expression masked by the reserved-binder refusal.
+# The trap row exercises exactly the expression masked by the reserved-binder refusal
+# (gates shard).
 fixture_dir=$(dirname "$test_manifest")
-sed 's/\bOption\b/number/g' "$fixture_dir/slice0/reserved_binder_trap.con" >"$work/legal-binder-trap.con"
-diff -u "$work/legal-binder-trap.con" "$fixture_dir/slice0/legal_binder_trap.con"
+if [[ $shard != rows ]]; then
+  sed 's/\bOption\b/number/g' "$fixture_dir/slice0/reserved_binder_trap.con" >"$work/legal-binder-trap.con"
+  diff -u "$work/legal-binder-trap.con" "$fixture_dir/slice0/legal_binder_trap.con"
+  echo "ok   reserved-binder trap fixture masks exactly the legal-binder expression"
+fi
 
 # Lake builds each control's imports from its header. For executable controls,
 # Lean also needs the file as the argument to --run.
 # Emit-only runs validate fixture expectations without building native executables.
 if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 ]]; then
   build "concrete driver" "$work/cli-build.log" bounded 1800 lake build concrete
+fi
+if [[ ${CONCRETE_TEST_EMIT_ONLY:-0} != 1 && $shard != rows ]]; then
   # Exercise the standalone certificate before the census builds the full spec.
   build grammar-certificate "$work/grammar-certificate.log" bounded 240 \
     lake lean scripts/spec/grammar_certificate.lean -- --run scripts/spec/grammar_certificate.lean
@@ -256,7 +275,7 @@ LEAN
   echo "ok   SSA metering rejects planted traversals, recursive eliminators and structural equality"
   bash scripts/checks/compiler/ssa_work_budget.sh
   # The specification and interface mutation controls run no native code: they are the Linux-only
-  # legs of scripts/checks/compiler/mutation_controls.sh (CI job "Mutation controls (Lean)").
+  # legs of scripts/checks/compiler/mutation_controls.sh (CI jobs "Mutation controls (Lean, shard K of 2)").
   missing_import="$work/missing_import.lean"
   printf '%s\n' 'import ConcreteSpec.NoSuchControlModule' >"$missing_import"
   missing_rc=0
@@ -415,15 +434,22 @@ check_cli_case() {
   case "$program" in
     cli:invalid-backend) backend=invalid ;;
     cli:invalid-path) source="./$source" ;;
-    cli:unknown-target|cli:native-helper-failure|cli:build-input-write-failure)
+    cli:unknown-target|cli:native-helper-failure|cli:build-input-write-failure|cli:source-before-target-*|cli:target-failure)
       local project="$d/project"
       local installation="$d/installation"
       local helper="$installation/scripts/checks/lib/slice0_native.sh"
+      case "$program" in
+        cli:source-before-target-*) source=tests/slice0/malformed_if.con; backend=${program##*-} ;;
+      esac
       mkdir -p "$project/tests/slice0"
       cp "$root/$source" "$project/$source"
       private_cli_installation "$installation"
       cli=(bash -c 'cd "$1" && shift && exec "$@"' _ "$project" "$installation/.lake/build/bin/concrete")
-      if [ "$program" = cli:unknown-target ]; then
+      if [ "$program" = cli:target-failure ] || [ "${program#cli:source-before-target-}" != "$program" ]; then
+        # Every helper invocation fails, the target query included. A source refusal must
+        # still win (Driver.sourcePhase runs first); with a valid source the query failure shows.
+        printf '%s\n' 'echo "target helper control" >&2' 'exit 3' >"$helper"
+      elif [ "$program" = cli:unknown-target ]; then
         printf '%s\n' '[ "$1" = target ] || exit 99' 'echo invalid-target' >"$helper"
       elif [ "$program" = cli:build-input-write-failure ]; then
         backend=llvm
@@ -431,7 +457,8 @@ check_cli_case() {
         local device=/dev/full
         if [ ! -c "$device" ]; then device=/dev/null; fi
         ln -s "$device" "$d/out/component.ll"
-        printf '%s\n' ': > helper-invoked' >"$helper"
+        # The LLVM output carries the target header, so the build queries the target first.
+        printf '%s\n' "if [ \"\$1\" = target ]; then echo '$target'; exit; fi" ': > helper-invoked' >"$helper"
       else
         printf '%s\n' "if [ \"\$1\" = target ]; then echo '$target'; exit; fi" \
           'printf partial >"$2/lcb.exe"' 'echo "native helper control" >&2' 'exit 17' >"$helper"
@@ -487,6 +514,22 @@ cli_resource_refused() {
   [ "$2" = 2 ] && [ ! -s "$dir/lcb.stdout" ] &&
     [ ! -e "$dir/lcb" ] && [ ! -L "$dir/lcb" ] &&
     cmp -s "$3" "$dir/lcb.stderr"
+}
+
+# A valid slice 0 program whose SSA check needs more than the default 64,000,000 ticks and
+# fewer than 200,000,000 (`budgets.ssa-work-ticks`, docs/decisions.md#decided-2026-12-06-ssa-work-ticks):
+# forty bindings of 1 with 7,000-character names, all live in the returned sum (40), within the LCB
+# value limit.
+write_ssa_budget_program() {
+  python3 -I -c '
+import sys
+names = ["x" * 7000 + str(i) for i in range(40)]
+body = "".join(f"    let {n}: u8 = 1;\n" for n in names)
+expr = names[0]
+for n in names[1:]:
+    expr = f"({expr} + {n})"
+sys.stdout.write("fn main() -> u8 {\n" + body + f"    return {expr};\n}}\n")
+' >"$1"
 }
 
 # The backend-specific expectation exercises the public driver and its native build policy.
@@ -562,7 +605,11 @@ check_backend_limit() {
   fi
 }
 
-rows=$(manifest_rows)
+# The manifest/emitter inventory check (manifest_rows) runs in the rows shard, its only consumer.
+if [ "$shard" != gates ]; then
+  rows=$(manifest_rows)
+  echo "ok   manifest bir: inventory equals the emitter's program list"
+fi
 
 mutate_field() {
   awk -F '\t' -v OFS='\t' -v id="$2" -v index_to_change="$3" -v value="$4" '
@@ -621,7 +668,7 @@ manifest_control() {
   fi
 }
 mkdir -p "$work/ctl"
-if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
+if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ] && [ "$shard" != gates ]; then
   manifest_control wrong-expectation 10 mutate_field answer "" 2 41
   manifest_control wrong-bir-exit-stderr 16 mutate_field answer "" 3 0a
   manifest_control wrong-source-exit-stderr 16 mutate_field source_answer "" 3 0a
@@ -666,6 +713,57 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
     fail=1
   fi
   rc=0
+  "${emitter[@]}" control-memory-oracle tests/slice0/bindings.con \
+    "$fixture_dir/slice0/bindings.con" "$target" 42 || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo "ok   Memory oracle: a different expectation or returned literal is a mismatch"
+  else
+    echo "FAIL Memory oracle control: expected status 0, got $rc"
+    fail=1
+  fi
+  for bir_control in "bindings checked" "bindings unchecked" "two_site_second_trap unchecked"; do
+    read -r bir_fixture bir_route <<<"$bir_control"
+    case "$bir_fixture" in
+      bindings) bir_expectation=(exit 42 -) ;;
+      *)
+        read -r -a bir_expectation <<<"$(awk -F '\t' -v id="source_$bir_fixture" '$1 == id { print $3 }' "$test_manifest")"
+        ;;
+    esac
+    rc=0
+    "${emitter[@]}" control-bir-oracle "tests/slice0/$bir_fixture.con" \
+      "$fixture_dir/slice0/$bir_fixture.con" "$target" "$bir_route" "${bir_expectation[@]}" || rc=$?
+    if [ "$rc" = 0 ]; then
+      echo "ok   BIR oracle ($bir_fixture, $bir_route): a different expectation, carrier or LCB word is a mismatch"
+    else
+      echo "FAIL BIR oracle control ($bir_fixture, $bir_route): expected status 0, got $rc"
+      fail=1
+    fi
+  done
+  rc=0
+  "${emitter[@]}" control-comment-offsets "$target" || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo "ok   comment offsets: the moved trap origin leaves link inputs and runtime input unchanged; each BIR run gives the specified overflow observation and the slot-0 trap word"
+  else
+    echo "FAIL comment offsets control: expected status 0, got $rc"
+    fail=1
+  fi
+  rc=0
+  "${emitter[@]}" control-mixed-residual "$target" || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo "ok   mixed residual sites: with one addition discharged, the other keeps its location at residual slot 0 (BIR, LCB, LLVM) and traps there"
+  else
+    echo "FAIL mixed residual sites control: expected status 0, got $rc"
+    fail=1
+  fi
+  rc=0
+  "${emitter[@]}" control-pinned-bir "$target" || rc=$?
+  if [ "$rc" = 0 ]; then
+    echo "ok   pinned BIR: the registered checked answer and unchecked overflow carriers are the pinned BIR"
+  else
+    echo "FAIL pinned BIR: expected status 0, got $rc"
+    fail=1
+  fi
+  rc=0
   "${emitter[@]}" control-unsupported-lcb-profile || rc=$?
   if [ "$rc" = 17 ]; then
     echo "ok   unsupported LCB profile is distinct from a resource mismatch"
@@ -683,20 +781,119 @@ if [ "${CONCRETE_TEST_MANIFEST_SKIP_CONTROLS:-0}" != 1 ]; then
   fi
 fi
 
-if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ]; then
+if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   bounded 60 python3 -B scripts/checks/compiler/refusal_cli.py
   echo "ok   CLI refusal causes, revisions and byte spans"
   project_dir="$work/project-control"
   mkdir -p "$project_dir"
   printf 'fn main() -> u8 { return 42; }\n' >"$project_dir/answer.con"
   cli=(bash -c 'cd "$1" && shift && exec "$@"' _ "$project_dir" "$root/.lake/build/bin/concrete")
-  for manifest_case in schema malformed comment quote_after_key quote_value triple_key array_eof array_depth array_comment \
+  pin='language-rules-version = "0.1"\n'
+  for manifest_case in policy package pin_missing pin_unsupported pin_gate pin_gate_value pin_value \
+      pin_type pin_duplicate reserved_inline reserved_dotted \
+      budget_value budget_string budget_key budget_table budget_duplicate \
+      'integer:1__0' 'integer:_1' 'integer:1_' 'integer:01' 'integer:1x' tool \
+      'budget_type:1.5:a float' 'budget_type:-inf:a float' 'budget_type:6.4e7:a float' \
+      'budget_type:1979-05-27T07:32:00Z:an offset date-time' \
+      'budget_type:1979-05-27 07:32:00.5:a local date-time' \
+      'budget_type:1979-05-27:a local date' 'budget_type:07:32:00:a local time' \
+      'budget_type:[[1], [2.5]]:an array' \
+      'syntax:1.e5' 'syntax:00.5' 'syntax:Inf' 'syntax:1979-02-30' 'syntax:24:00:00' 'syntax:07:32' \
+      'syntax:1979-05-27T07:32:60Z' 'syntax:2016-12-31T23:59:60+01:00' 'syntax:2023-02-29' \
+      pin_gate_float pin_gate_datetime pin_gate_leap pin_gate_array pin_gate_array_table pin_float array_table \
+      malformed comment quote_after_key quote_value triple_key array_eof array_depth array_comment \
       depth 'depth:"' 'depth:""' 'depth:"""' size encoding directory symlink; do
     project_file="$project_dir/Concrete.toml"
     case "$manifest_case" in
-      schema)
-        printf '[policy]\n[assumptions]\n' >"$project_file"
-        expected='Concrete.toml requires an approved manifest schema' ;;
+      policy)
+        printf "$pin"'[policy]\n[assumptions]\n' >"$project_file"
+        expected="Concrete.toml has unknown table '[policy]'" ;;
+      package)
+        printf "$pin"'[package]\n' >"$project_file"
+        expected="Concrete.toml has unknown table '[package]'" ;;
+      pin_missing)
+        printf '[budgets]\nssa-work-ticks = 200000000\n' >"$project_file"
+        expected="Concrete.toml is missing required key 'language-rules-version' (supported value \"0.1\")" ;;
+      pin_unsupported)
+        printf 'language-rules-version = "0.2"\n[budgets]\nssa-work-ticks = 200000000\n' >"$project_file"
+        expected="Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\"." ;;
+      pin_gate)
+        # The pin gate reads the pin before any table: a future version's table is not reached.
+        printf 'language-rules-version = "0.2"\n[policy]\nx = 1\n' >"$project_file"
+        expected="Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\"." ;;
+      pin_gate_float)
+        # The bounded parse reads every TOML 1.0.0 value before the pin gate.
+        printf 'language-rules-version = "0.2"\n[policy]\nx = 1.5\ny = 6.626e-34\nz = -inf\nw = nan\n' >"$project_file"
+        expected="Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\"." ;;
+      pin_gate_datetime)
+        printf 'language-rules-version = "0.2"\n[policy]\na = 1979-05-27T07:32:00-07:00\nb = 1979-05-27 07:32:00Z\nc = 1979-05-27T07:32:00.999\nd = 1979-05-27\ne = 07:32:00\nf = 2016-12-31T23:59:60Z\ng = 2017-01-01T00:59:60+01:00\nh = 2017-01-01T07:32:60\ni = 07:32:60\nj = 2024-02-29\n' >"$project_file"
+        expected="Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\"." ;;
+      pin_gate_leap)
+        # A second 60 where no leap second can occur is not TOML: a syntax refusal before the pin gate.
+        printf 'language-rules-version = "0.2"\n[policy]\nwhen = 1979-05-27T07:32:60Z\n' >"$project_file"
+        expected='Concrete.toml is malformed' ;;
+      pin_gate_array)
+        printf '%s\n' 'language-rules-version = "0.2"' '[policy]' \
+          "x = [[1, 2.5], ['a', \"b\", '''c''', \"\"\"d\"\"\"], [1979-05-27, 07:32:00]]" \
+          'y = [' '  1, # one' '  2,' ']' >"$project_file"
+        expected="Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\"." ;;
+      pin_gate_array_table)
+        printf 'language-rules-version = "0.2"\n[[workspace.members]]\nname = "a"\n[[workspace.members]]\nname = "b"\n' >"$project_file"
+        expected="Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\"." ;;
+      pin_float)
+        printf 'language-rules-version = 0.1\n' >"$project_file"
+        expected="Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example \"0.1\"" ;;
+      array_table)
+        printf "$pin"'[[budgets]]\nssa-work-ticks = 5\n' >"$project_file"
+        expected="Concrete.toml has unknown array of tables '[[budgets]]'" ;;
+      budget_type:*)
+        # Every TOML 1.0.0 value is well-formed: a value of another type is a value refusal.
+        value=${manifest_case#budget_type:}; found=${value##*:}; value=${value%:*}
+        printf "$pin"'[budgets]\nssa-work-ticks = %s\n' "$value" >"$project_file"
+        expected="Concrete.toml: \`budgets.ssa-work-ticks\` must be an integer from 1 to 9,223,372,036,854,775,807, found $found" ;;
+      syntax:*)
+        # Outside the TOML 1.0.0 grammar (a malformed float, an impossible date or time), the value
+        # is not TOML: a syntax refusal at the whole bare value.
+        printf "$pin"'[budgets]\nssa-work-ticks = %s\n' "${manifest_case#syntax:}" >"$project_file"
+        expected='Concrete.toml is malformed' ;;
+      pin_gate_value)
+        printf 'language-rules-version = "0.01"\n[policy]\n' >"$project_file"
+        expected="Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example \"0.1\"" ;;
+      reserved_inline)
+        printf "$pin"'dependencies = {}\n' >"$project_file"
+        expected="Concrete.toml has unknown table '[dependencies]'" ;;
+      reserved_dotted)
+        printf "$pin"'workspace.members = []\n' >"$project_file"
+        expected="Concrete.toml has unknown key 'workspace.members'" ;;
+      pin_value|pin_type)
+        if [ "$manifest_case" = pin_value ]; then value='"0.01"'; else value=1; fi
+        printf 'language-rules-version = %s\n' "$value" >"$project_file"
+        expected="Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example \"0.1\"" ;;
+      pin_duplicate)
+        printf "$pin$pin" >"$project_file"
+        expected='Concrete.toml defines `language-rules-version` more than once' ;;
+      budget_value)
+        printf "$pin"'[budgets]\nssa-work-ticks = 0\n' >"$project_file"
+        expected='Concrete.toml: `budgets.ssa-work-ticks` must be an integer from 1 to 9,223,372,036,854,775,807, found 0' ;;
+      budget_string)
+        printf "$pin"'[budgets]\nssa-work-ticks = "64000000"\n' >"$project_file"
+        expected='Concrete.toml: `budgets.ssa-work-ticks` must be an integer from 1 to 9,223,372,036,854,775,807, found a string' ;;
+      budget_key)
+        printf "$pin"'[budgets]\nssa-work-tick = 5\n' >"$project_file"
+        expected="Concrete.toml has unknown key 'budgets.ssa-work-tick'" ;;
+      budget_table)
+        printf "$pin"'[budget]\nssa-work-ticks = 5\n' >"$project_file"
+        expected="Concrete.toml has unknown table '[budget]'" ;;
+      budget_duplicate)
+        printf "$pin"'[budgets]\nssa-work-ticks = 5\nssa-work-ticks = 6\n' >"$project_file"
+        expected='Concrete.toml defines `budgets.ssa-work-ticks` more than once' ;;
+      integer:*)
+        # Outside the TOML 1.0.0 integer grammar, the value is not TOML: a syntax refusal.
+        printf "$pin"'[budgets]\nssa-work-ticks = %s\n' "${manifest_case#integer:}" >"$project_file"
+        expected='Concrete.toml is malformed' ;;
+      tool)
+        printf "$pin"'[tool]\n' >"$project_file"
+        expected="Concrete.toml has unknown table '[tool]'" ;;
       malformed)
         printf 'a = "open\n' >"$project_file"
         expected='Concrete.toml is malformed' ;;
@@ -743,23 +940,55 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ]; then
     esac
     rule=
     revision=1
+    namespace=ConcreteSpec.Project.Manifest
     case "$manifest_case" in
-      malformed) span=9..10; rule=SyntaxAccepted ;;
-      comment) span=37..38; rule=SyntaxAccepted ;;
-      quote_after_key|triple_key) span=2..3; rule=SyntaxAccepted ;;
-      quote_value) span=9..9; rule=SyntaxAccepted ;;
-      array_eof) span=7..7; rule=SyntaxAccepted ;;
-      array_comment) span=23..24; rule=SyntaxAccepted ;;
-      array_depth) span=17..18; rule=DepthAccepted; revision=2 ;;
-      depth|depth:*) span=34..35; rule=DepthAccepted; revision=2 ;;
+      # The pin line is 31 bytes; a value is cited from its first byte through its last, a string
+      # with its delimiters.
+      policy) span=32..38; rule=SchemaItemKnown; revision=3 ;;
+      reserved_inline) span=31..43; rule=SchemaItemKnown; revision=3 ;;
+      reserved_dotted) span=31..40; rule=SchemaItemKnown; revision=3 ;;
+      pin_gate|pin_gate_float|pin_gate_datetime|pin_gate_array|pin_gate_array_table)
+        span=25..30; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
+      pin_float) span=25..28; rule=LanguageRulesVersionValueAccepted ;;
+      array_table) span=33..40; rule=SchemaItemKnown; revision=3 ;;
+      budget_type:*) value=${manifest_case#budget_type:}; value=${value%:*}
+        span=58..$((58 + ${#value})); rule=SSAWorkTicksAccepted ;;
+      syntax:*) value=${manifest_case#syntax:}; span=58..$((58 + ${#value})); rule=SyntaxAccepted; revision=3 ;;
+      pin_gate_leap) span=47..67; rule=SyntaxAccepted; revision=3 ;;
+      pin_gate_value) span=25..31; rule=LanguageRulesVersionValueAccepted ;;
+      package) span=32..39; rule=SchemaItemKnown; revision=3 ;;
+      tool) span=32..36; rule=SchemaItemKnown; revision=3 ;;
+      pin_missing) span=0..0; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
+      pin_unsupported) span=25..30; rule=LanguagePinAccepted; namespace=ConcreteSpec.Project ;;
+      pin_value) span=25..31; rule=LanguageRulesVersionValueAccepted ;;
+      pin_type) span=25..26; rule=LanguageRulesVersionValueAccepted ;;
+      pin_duplicate) span=31..53; rule=SyntaxAccepted; revision=3 ;;
+      budget_value) span=58..59; rule=SSAWorkTicksAccepted ;;
+      budget_string) span=58..68; rule=SSAWorkTicksAccepted ;;
+      integer:*) value=${manifest_case#integer:}; span=58..$((58 + ${#value})); rule=SyntaxAccepted; revision=3 ;;
+      budget_key) span=41..54; rule=SchemaItemKnown; revision=3 ;;
+      budget_table) span=32..38; rule=SchemaItemKnown; revision=3 ;;
+      budget_duplicate) span=60..74; rule=SyntaxAccepted; revision=3 ;;
+      malformed) span=9..10; rule=SyntaxAccepted; revision=3 ;;
+      comment) span=37..38; rule=SyntaxAccepted; revision=3 ;;
+      quote_after_key|triple_key) span=2..3; rule=SyntaxAccepted; revision=3 ;;
+      quote_value) span=9..9; rule=SyntaxAccepted; revision=3 ;;
+      array_eof) span=7..7; rule=SyntaxAccepted; revision=3 ;;
+      array_comment) span=23..24; rule=SyntaxAccepted; revision=3 ;;
+      array_depth) span=17..18; rule=DepthAccepted; revision=3 ;;
+      depth|depth:*) span=34..35; rule=DepthAccepted; revision=3 ;;
       size) span=65536..65537; rule=SizeAccepted ;;
       encoding) span=2..3; rule=EncodingAccepted ;;
     esac
-    if [ -n "$rule" ]; then expected+=" [rule ConcreteSpec.Project.Manifest.$rule@$revision, Concrete.toml, bytes $span]"; fi
+    if [ -n "$rule" ]; then expected+=" [rule $namespace.$rule@$revision, Concrete.toml, bytes $span]"; fi
     case "$manifest_case" in
       directory|symlink) code=READ ;;
       array_depth|depth:*) code=DEPTH ;;
-      malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment) code=SYNTAX ;;
+      malformed|comment|quote_after_key|quote_value|triple_key|array_eof|array_comment|budget_duplicate|pin_duplicate|integer:*|syntax:*|pin_gate_leap)
+        code=SYNTAX ;;
+      pin_missing|pin_unsupported|pin_gate|pin_gate_float|pin_gate_datetime|pin_gate_array|pin_gate_array_table) code=PIN ;;
+      pin_value|pin_type|pin_float|pin_gate_value|budget_value|budget_string|budget_type:*) code=VALUE ;;
+      policy|package|tool|budget_key|budget_table|reserved_inline|reserved_dotted|array_table) code=KEY ;;
       *) code=${manifest_case^^} ;;
     esac
     rc=0
@@ -772,7 +1001,134 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ]; then
     cmp "$project_dir/expected-stderr" "$project_dir/stderr"
     if [ "$manifest_case" = directory ]; then rmdir "$project_file"; else rm -- "$project_file"; fi
   done
-  echo "ok   malformed, over-limit, non-file and pending-schema inputs refuse before output"
+  echo "ok   malformed, over-limit, non-file, unknown-table, pin and budget inputs refuse before output"
+  # Without a manifest the CLI applies the default SSA work limit on both backends: a valid program
+  # over it ends incomplete (status 2) with the typed refusal naming budgets.ssa-work-ticks.
+  write_ssa_budget_program "$project_dir/budget.con"
+  for backend in llvm lcb; do
+    rc=0
+    bounded "$native_secs" "${cli[@]}" build budget.con -o "budget-$backend/" --backend "$backend" \
+      >"$project_dir/stdout" 2>"$project_dir/stderr" || rc=$?
+    display=LLVM
+    [ "$backend" = lcb ] && display=LCB
+    printf 'BACKEND-LIMIT: incomplete (%s backend: SSA checking: attempted tick 64,000,001 exceeds `budgets.ssa-work-ticks` = 64,000,000 in `Concrete.toml`)\n' \
+      "$display" >"$project_dir/expected-stderr"
+    if [ "$rc" = 2 ] && [ ! -e "$project_dir/budget-$backend" ] && [ ! -s "$project_dir/stdout" ] &&
+        cmp -s "$project_dir/expected-stderr" "$project_dir/stderr"; then
+      echo "ok   CLI SSA work limit [$backend]: over the default refused with status 2 naming the key"
+    else
+      echo "FAIL CLI SSA work limit [$backend]: expected status 2 and the SSA refusal, got $rc"
+      cat "$project_dir/stderr"
+      fail=1
+    fi
+  done
+  rm -f "$project_dir/budget.con"
+  # The SSA work limit override through the CLI (docs/decisions.md#decided-2026-12-06-language-rules-pin),
+  # on each backend with the same over-default program: a tight override trips Profile.maxSSAWork
+  # (status 2, the attempted tick and the configured limit); a sufficient one above the default,
+  # written with TOML digit separators (200_000_000), publishes a runnable executable that returns
+  # 40 and reports version 0.1; and the missing-pin, unsupported-pin (also beside a table only a
+  # later version could define), malformed-pin and unknown-table manifests refuse with status 1
+  # before compilation, leaving that published output unchanged.
+  pinned_dir="$work/project-pinned"
+  mkdir -p "$pinned_dir"
+  write_ssa_budget_program "$pinned_dir/budget.con"
+  pinned_cli=(bash -c 'cd "$1" && shift && exec "$@"' _ "$pinned_dir" "$root/.lake/build/bin/concrete")
+  pin='language-rules-version = "0.1"\n'
+  for backend in llvm lcb; do
+    display=LLVM
+    [ "$backend" = lcb ] && display=LCB
+    out="override-$backend"
+    # The header, dotted-key and inline-table forms of the budgets table set the same limit.
+    for form in '[budgets]\nssa-work-ticks = 1000\n' 'budgets.ssa-work-ticks = 1000\n' \
+        'budgets = { ssa-work-ticks = 1_000 }\n'; do
+      printf "$pin$form" >"$pinned_dir/Concrete.toml"
+      rc=0
+      bounded "$native_secs" "${pinned_cli[@]}" build budget.con -o "$out/" --backend "$backend" \
+        >"$pinned_dir/stdout" 2>"$pinned_dir/stderr" || rc=$?
+      printf 'BACKEND-LIMIT: incomplete (%s backend: SSA checking: attempted tick 1,001 exceeds `budgets.ssa-work-ticks` = 1,000 in `Concrete.toml`)\n' \
+        "$display" >"$pinned_dir/expected-stderr"
+      if [ "$rc" = 2 ] && [ ! -e "$pinned_dir/$out" ] && [ ! -s "$pinned_dir/stdout" ] &&
+          cmp -s "$pinned_dir/expected-stderr" "$pinned_dir/stderr"; then
+        echo "ok   CLI SSA work override [$backend]: a tight budgets.ssa-work-ticks ($form) refuses with status 2"
+      else
+        echo "FAIL CLI SSA work override [$backend]: expected status 2 at 1,000 ticks ($form), got $rc"
+        cat "$pinned_dir/stderr"
+        fail=1
+      fi
+    done
+    printf "$pin"'[budgets]\nssa-work-ticks = 200_000_000\n' >"$pinned_dir/Concrete.toml"
+    rc=0
+    bounded "$native_secs" "${pinned_cli[@]}" build budget.con -o "$out/" --backend "$backend" \
+      >"$pinned_dir/stdout" 2>"$pinned_dir/stderr" || rc=$?
+    status=missing
+    if [ "$rc" = 0 ] && [ -x "$pinned_dir/$out/$backend.exe" ]; then
+      observe "$pinned_dir/$out/$backend.exe" "$pinned_dir/native" 10 20
+      status=$(cat "$pinned_dir/native.status")
+    fi
+    if [ "$rc" = 0 ] && [ ! -s "$pinned_dir/stderr" ] &&
+        [ "$(cat "$pinned_dir/stdout")" = 'language-rules version 0.1' ] &&
+        (cd "$pinned_dir/$out" && sha256sum --quiet -c "$backend.link.sha256") &&
+        [ "$status" = 40 ] && [ ! -s "$pinned_dir/native.stdout" ] && [ ! -s "$pinned_dir/native.stderr" ]; then
+      echo "ok   CLI SSA work override [$backend]: budgets.ssa-work-ticks above the default publishes a runnable executable"
+    else
+      echo "FAIL CLI SSA work override [$backend]: expected status 0, version 0.1 and exit 40, got $rc and $status"
+      cat "$pinned_dir/stdout" "$pinned_dir/stderr"
+      fail=1
+    fi
+    if [ "$rc" = 0 ]; then
+      (cd "$pinned_dir/$out" && find . -type f -print0 | sort -z | xargs -0 sha256sum) >"$pinned_dir/published"
+      for refused in missing unsupported future future_values malformed unknown; do
+        case "$refused" in
+          missing)
+            printf '[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
+            expected="MANIFEST-PIN: Concrete.toml is missing required key 'language-rules-version' (supported value \"0.1\") [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 0..0]" ;;
+          unsupported)
+            printf 'language-rules-version = "0.2"\n[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
+            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]" ;;
+          future)
+            printf 'language-rules-version = "0.2"\n[policy]\n' >"$pinned_dir/Concrete.toml"
+            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]" ;;
+          future_values)
+            printf 'language-rules-version = "0.2"\n[policy]\nx = 1.5\nwhen = 1979-05-27T07:32:00Z\n[[workspace.members]]\n' >"$pinned_dir/Concrete.toml"
+            expected="MANIFEST-PIN: Concrete.toml key 'language-rules-version' requests \"0.2\". This compiler supports \"0.1\". [rule ConcreteSpec.Project.LanguagePinAccepted@1, Concrete.toml, bytes 25..30]" ;;
+          malformed)
+            printf 'language-rules-version = "0.1.0"\n[budgets]\nssa-work-ticks = 200000000\n' >"$pinned_dir/Concrete.toml"
+            expected="MANIFEST-VALUE: Concrete.toml key 'language-rules-version' must be a string in canonical MAJOR.MINOR form, for example \"0.1\" [rule ConcreteSpec.Project.Manifest.LanguageRulesVersionValueAccepted@1, Concrete.toml, bytes 25..32]" ;;
+          unknown)
+            printf "$pin"'[budgets]\nssa-work-ticks = 200000000\n[policy]\n' >"$pinned_dir/Concrete.toml"
+            expected="MANIFEST-KEY: Concrete.toml has unknown table '[policy]' [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@3, Concrete.toml, bytes 69..75]" ;;
+        esac
+        rc=0
+        bounded "$native_secs" "${pinned_cli[@]}" build budget.con -o "$out/" --backend "$backend" \
+          >"$pinned_dir/stdout" 2>"$pinned_dir/stderr" || rc=$?
+        printf '%s\n' "$expected" >"$pinned_dir/expected-stderr"
+        if [ "$rc" = 1 ] && [ ! -s "$pinned_dir/stdout" ] && cmp -s "$pinned_dir/expected-stderr" "$pinned_dir/stderr" &&
+            (cd "$pinned_dir/$out" && find . -type f -print0 | sort -z | xargs -0 sha256sum) |
+              cmp -s "$pinned_dir/published" -; then
+          echo "ok   CLI manifest refusal [$backend]: $refused pin or table refuses with status 1, publishing nothing"
+        else
+          echo "FAIL CLI manifest refusal [$backend]: $refused: expected status 1 and the diagnostic, got $rc"
+          cat "$pinned_dir/stderr"
+          fail=1
+        fi
+      done
+    fi
+  done
+  # A pin-only manifest builds with the default limit on each backend and reports version 0.1.
+  printf "$pin" >"$pinned_dir/Concrete.toml"
+  printf 'fn main() -> u8 { return 42; }\n' >"$pinned_dir/answer.con"
+  for backend in llvm lcb; do
+    build "pin-only manifest ($backend)" "$pinned_dir/pin-only-$backend.log" bounded "$native_secs" \
+      "${pinned_cli[@]}" build answer.con -o "pin-only-$backend/" --backend "$backend"
+    has_match -Fx 'language-rules version 0.1' <"$pinned_dir/pin-only-$backend.log"
+    (cd "$pinned_dir/pin-only-$backend" && sha256sum -c "$backend.link.sha256")
+    observe "$pinned_dir/pin-only-$backend/$backend.exe" "$pinned_dir/native" 10 20
+    test "$(cat "$pinned_dir/native.status")" = 42
+    test ! -s "$pinned_dir/native.stdout"
+    test ! -s "$pinned_dir/native.stderr"
+  done
+  echo "ok   pin-only manifest builds both backends with version 0.1"
   check_bound_build() {
     local dest=$1
     shift
@@ -897,6 +1253,10 @@ EOF
   done
   echo "ok   standalone version, native split build, failure and substitution before publication"
 fi
+if [ "$shard" = gates ]; then
+  echo "tests: gates shard, $count backend runs (controls included)"
+  exit "$fail"
+fi
 # The emitter imports the narrow `Concrete.Stages`, not the library root `Concrete`. Every emitted
 # output (each file, the status and both streams) of every manifest row, the loop and the invalid
 # control must equal the output of the same emitter under `import Concrete`: no module outside the
@@ -909,7 +1269,8 @@ sed '1s/^import Concrete\.Stages$/import Concrete/' "$emitter_file" >"$full_emit
 [ "$(head -1 "$full_emitter_file")" = "import Concrete" ] &&
   cmp -s <(tail -n +2 "$emitter_file") <(tail -n +2 "$full_emitter_file") ||
   { echo "FAIL emitter import: the full-import variant differs beyond its import"; exit 1; }
-full_emitter=(bounded "$emit_secs" lake lean "$full_emitter_file" -- --run "$full_emitter_file")
+compiled_emitter "$work/emitter-full" "$full_emitter_file"
+full_emitter=("${compiled[@]}")
 emit_compared=0
 # emit_twice NAME NARROW-DIR FULL-DIR CMD...: run CMD (an emit through the `emitter` array) with the
 # narrow emitter into NARROW-DIR and with the full-import emitter into FULL-DIR, capturing each run's
@@ -1021,7 +1382,9 @@ cp "$root/tests/slice0/answer.con" "$helper_project/tests/slice0/"
 private_cli_installation "$helper_install"
 publish_lib="$helper_install/scripts/checks/lib"
 publish_cli=(bash -c 'cd "$1" && shift && exec "$@"' _ "$helper_project" "$helper_install/.lake/build/bin/concrete")
-printf '%s\n' 'head -c 65536 /dev/zero | tr "\000" x' >"$publish_lib/slice0_native.sh"
+# The CLI asks the helper for the target first; the fake answers that from the real helper.
+printf '%s\n' "[ \"\${1:-}\" != target ] || exec bash '$root/scripts/checks/lib/slice0_native.sh' target" \
+  'head -c 65536 /dev/zero | tr "\000" x' >"$publish_lib/slice0_native.sh"
 check_cli_output_failure cli-helper-stdout 1 "${publish_cli[@]}" \
   build tests/slice0/answer.con -o "$helper_project/out" --backend llvm
 cp "$root/scripts/checks/lib/slice0_native.sh" "$publish_lib/"
@@ -1170,7 +1533,9 @@ fi
 new_output="$helper_project/new-parent/nested/out"
 log="$work/ctl/publication-lookup-unknown-new"
 cp "$publish_lib/slice0_native.sh" "$work/ctl/native-success.sh"
-printf '%s\n' 'touch native-ran-before-lookup' 'exit 99' >"$publish_lib/slice0_native.sh"
+# The target query precedes the lookup probe; only a native build would be out of order.
+printf '%s\n' "[ \"\${1:-}\" != target ] || exec bash '$work/ctl/native-success.sh' target" \
+  'touch native-ran-before-lookup' 'exit 99' >"$publish_lib/slice0_native.sh"
 check_cli_diagnostic "CLI first build with unknown lookup rules" "$log" "refuse 2 TOOL-FAILURE" \
   env PUBLICATION_CONTROL=lookup-unknown-new "${publish_cli[@]}" \
   build tests/slice0/answer.con -o "$new_output" --backend llvm
@@ -1274,7 +1639,8 @@ IFS=$'\t' read -r _ answer_program answer_expect < <(grep -P '^answer\t' <<<"$ro
 planted_rc=0
 (
   fail=0
-  full_emitter=(bounded "$emit_secs" lake lean "$planted_emitter_file" -- --run "$planted_emitter_file")
+  compiled_emitter "$work/emitter-planted" "$planted_emitter_file"
+  full_emitter=("${compiled[@]}")
   emit_twice control-planted "$work/ctl/planted" "$work/full/control-planted" emit_row_into \
     "$test_manifest" "$answer_program" "$target" "$answer_expect"
   [ "$fail" = 1 ]

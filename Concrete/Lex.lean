@@ -3092,7 +3092,7 @@ def lexStream (source : ConcreteSpec.StageInterface.Source) :
       match e with
       | .source cause@(.lexical ..) => .error (.source cause)
       | .source (.parser ..) | .source (.surface ..) | .source (.core ..)
-      | .path .. | .missingLocation _ | .backendResource .. | .backendProfile ..
+      | .path .. | .missingLocation _ | .backendResource .. | .ssaWork .. | .backendProfile ..
       | .toolFailure _ | .manifest _ | .usageError _ | .internal _ => False.elim hf
 
 end Concrete.Lex
@@ -3103,3 +3103,9 @@ end Concrete.Lex
 #guard_msgs (drop info) in #print axioms Concrete.Lex.Bridge.Runs.stream.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Lex.Bridge.fileSpan.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Lex.Bridge.retain.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.ScalarStep.chunk.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.ScalarStep.rest.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.ScalarStep.value.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.decodeAt.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.decodeLoop.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Lex.decodeUtf8.eq_1

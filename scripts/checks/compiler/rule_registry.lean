@@ -1,5 +1,5 @@
 import ConcreteSpec.Spec.Slice0Layout
-import Concrete.Stages
+import Concrete.Driver.Registry
 
 open Concrete ConcreteSpec.Core
 open ConcreteSpec.Project
@@ -38,8 +38,21 @@ example : ((Refusal.manifest .size).diagnosticAt {Manifest.sizeRule with rev := 
     true := by decide
 example : ((Refusal.manifest .size).diagnosticAt Manifest.depthRule).isNone = true :=
   by decide
-example : ((Refusal.manifest .schemaPending).diagnosticAt Manifest.sizeRule).isNone = true :=
-  by decide
+example : ((Refusal.manifest (.schema (.unknown (.table ["policy"]) ⟨1, 7⟩))).diagnosticAt
+    Manifest.sizeRule).isNone = true := by decide
+-- The slice 0 schema refusals cite their own rules, and a redefinition cites the syntax rule.
+example : ((Refusal.manifest (.schema (.unknown (.key ["budgets", "x"]) ⟨10, 11⟩))).diagnosticAt
+    Manifest.schemaItemRule).isSome = true := by decide
+example : ((Refusal.manifest (.schema (.ssaWorkTicks (.integer 0) ⟨27, 28⟩))).diagnosticAt
+    Manifest.ssaWorkTicksRule).isSome = true := by decide
+example : ((Refusal.manifest (.schema (.languageRulesVersion (.string "0.01") ⟨25, 31⟩))).diagnosticAt
+    Manifest.languageRulesVersionValueRule).isSome = true := by decide
+example : ((Refusal.manifest (.invalid (.redefined ["budgets"] ⟨11, 18⟩))).diagnosticAt
+    Manifest.syntaxRule).isSome = true := by decide
+example : ((Refusal.manifest (.languagePin .missing ⟨0, 0⟩)).diagnosticAt
+    ConcreteSpec.Project.languagePinRule).isSome = true := by decide
+example : ((Refusal.manifest (.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 30⟩)).diagnosticAt
+    ConcreteSpec.Project.languagePinRule).isSome = true := by decide
 
 -- The changed judgments have new live revisions. Older diagnostics remain identifiable.
 example : Slice0Rules.AdmittedProduction .endDecls ∧
@@ -48,10 +61,27 @@ example : Slice0Rules.AdmittedProduction .endDecls ∧
 
 example : (validateRule ⟨``Slice0Rules.AdmittedProduction, 3⟩).isSome ∧
     (validateRule ⟨``Slice0Rules.AdmittedProduction, 2⟩).isNone := by decide
-example : (validateRule ⟨``Manifest.DepthAccepted, 2⟩).isSome ∧
+-- The depth rule reaches array-of-tables headers and containers after floats from revision 3.
+example : (validateRule ⟨``Manifest.DepthAccepted, 3⟩).isSome ∧
+    (validateRule ⟨``Manifest.DepthAccepted, 2⟩).isNone ∧
     (validateRule ⟨``Manifest.DepthAccepted, 1⟩).isNone := by decide
 example : ⟨``Slice0Rules.AdmittedProduction, 2⟩ ∈ retiredRuleIds ∧
-    ⟨``Manifest.DepthAccepted, 1⟩ ∈ retiredRuleIds := by decide
+    ⟨``Manifest.DepthAccepted, 1⟩ ∈ retiredRuleIds ∧
+    ⟨``Manifest.DepthAccepted, 2⟩ ∈ retiredRuleIds := by decide
+-- The schema rule's accepted paths changed with the language-rules pin (2026-12-06), and it judges
+-- arrays of tables from revision 3.
+example : (validateRule ⟨``Manifest.SchemaItemKnown, 3⟩).isSome ∧
+    (validateRule ⟨``Manifest.SchemaItemKnown, 2⟩).isNone ∧
+    (validateRule ⟨``Manifest.SchemaItemKnown, 1⟩).isNone ∧
+    ⟨``Manifest.SchemaItemKnown, 1⟩ ∈ retiredRuleIds ∧
+    ⟨``Manifest.SchemaItemKnown, 2⟩ ∈ retiredRuleIds := by decide
+-- The syntax rule accepts every TOML 1.0.0 integer form from revision 2 (2026-12-06), and the whole
+-- TOML 1.0.0 grammar (floats, date-times, arrays of tables) from revision 3.
+example : (validateRule ⟨``Manifest.SyntaxAccepted, 3⟩).isSome ∧
+    (validateRule ⟨``Manifest.SyntaxAccepted, 2⟩).isNone ∧
+    (validateRule ⟨``Manifest.SyntaxAccepted, 1⟩).isNone ∧
+    ⟨``Manifest.SyntaxAccepted, 1⟩ ∈ retiredRuleIds ∧
+    ⟨``Manifest.SyntaxAccepted, 2⟩ ∈ retiredRuleIds := by decide
 
 -- A literal-range or generic admission example cannot stand in for OWN-5.
 example : ((rulesForSlice ⟨0⟩).getD []).any
@@ -146,18 +176,22 @@ private def bomSource : ByteArray := "\uFEFFfn main() -> u8 { return 42; }".toUT
 private def nulSource : ByteArray := ByteArray.mk (#[0] ++ "fn main() -> u8 { return 42; }".toUTF8.data)
 private def badUtf8Source : ByteArray := ByteArray.mk (#[0xFF] ++ "fn main() -> u8 { return 42; }".toUTF8.data)
 
+private abbrev lcbProfile : Concrete.Interfaces.Profile :=
+  Concrete.Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork
+
+/-- The run of `concrete build`'s pipeline on `bytes` as `main.con`, with its refusal map. -/
+private def driverRun (route : Concrete.Interfaces.Route) (bytes : ByteArray) :=
+  Concrete.Driver.loadRun .lcb (Concrete.Driver.production lcbProfile) route "main.con" bytes
+
 example :
-    ((Concrete.Stages.Input.load "main.con" crlfSource).bind Concrete.Stages.compile).isOk = true ∧
-    ((Concrete.Stages.Input.load "main.con" crlfSource).bind Concrete.Stages.unchecked).isOk = true ∧
-    ((Concrete.Stages.Input.load "main.con" bomSource).bind Concrete.Stages.compile) =
-      .error (.source (.lexical (.encoding .bom) ⟨0, 1, 1, 1, ⟨0⟩⟩)) ∧
-    ((Concrete.Stages.Input.load "main.con" nulSource).bind Concrete.Stages.compile) =
-      .error (.source (.lexical (.encoding .nul) ⟨0, 1, 1, 1, ⟨0⟩⟩)) ∧
-    ((Concrete.Stages.Input.load "main.con" badUtf8Source).bind Concrete.Stages.compile) =
-      .error (.source (.lexical (.encoding .tooLarge) ⟨0, 1, 1, 1, ⟨0⟩⟩)) := by
-  refine ⟨Concrete.Stages.KernelEval.load_compile_isOk_of_sparse (by decide +kernel), ?_,
-    Concrete.Stages.KernelEval.load_compile_eq_error_of_sparse (by decide +kernel),
-    Concrete.Stages.KernelEval.load_compile_eq_error_of_sparse (by decide +kernel),
-    Concrete.Stages.KernelEval.load_compile_eq_error_of_sparse (by decide +kernel)⟩
-  rw [Concrete.Stages.KernelEval.load_unchecked_eq_sparse]
-  decide +kernel
+    (driverRun .checked crlfSource).isOk = true ∧
+    (driverRun .unchecked crlfSource).isOk = true ∧
+    driverRun .checked bomSource = .error (.source (.lexical (.encoding .bom) ⟨0, 1, 1, 1, ⟨0⟩⟩)) ∧
+    driverRun .checked nulSource = .error (.source (.lexical (.encoding .nul) ⟨0, 1, 1, 1, ⟨0⟩⟩)) ∧
+    driverRun .checked badUtf8Source =
+      .error (.source (.lexical (.encoding .tooLarge) ⟨0, 1, 1, 1, ⟨0⟩⟩)) :=
+  ⟨Concrete.Driver.KernelEval.load_ok_of_sparse (by decide +kernel),
+    Concrete.Driver.KernelEval.load_ok_of_sparse (by decide +kernel),
+    Concrete.Driver.KernelEval.load_refusal_of_sparse (by decide +kernel),
+    Concrete.Driver.KernelEval.load_refusal_of_sparse (by decide +kernel),
+    Concrete.Driver.KernelEval.load_refusal_of_sparse (by decide +kernel)⟩

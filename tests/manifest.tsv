@@ -46,9 +46,9 @@ two_sites_ok	bir:two_sites_ok	exit 42 -	slice0
 source_answer	con:tests/slice0/answer.con	exit 42 -	slice0
 source_grouped_answer	con:tests/slice0/grouped_answer.con	exit 42 -	slice0
 source_overflow	con:tests/slice0/overflow.con	pending-refusal 1 checker	slice0
-source_trap	con:tests/slice0/trap.con	trap arithmeticOverflow 1 636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f736c696365302f747261702e636f6e3a343a31342028736974652031290a	slice0
+source_trap	con:tests/slice0/trap.con	trap arithmeticOverflow 1 636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f736c696365302f747261702e636f6e3a343a31342028736974652032290a	slice0
 source_reserved_binder_trap	con:tests/slice0/reserved_binder_trap.con	refuse 1 reserved_binder UnreservedLocal@2 22:28:1:23 -	slice0
-source_legal_binder_trap	con:tests/slice0/legal_binder_trap.con	trap arithmeticOverflow 0 636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f736c696365302f6c6567616c5f62696e6465725f747261702e636f6e3a313a35352028736974652030290a	slice0
+source_legal_binder_trap	con:tests/slice0/legal_binder_trap.con	trap arithmeticOverflow 0 636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f736c696365302f6c6567616c5f62696e6465725f747261702e636f6e3a313a35352028736974652031290a	slice0
 source_two_site_first_trap	con:tests/slice0/two_site_first_trap.con	trap arithmeticOverflow 0 636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f736c696365302f74776f5f736974655f66697273745f747261702e636f6e3a323a32312028736974652030290a	slice0
 source_two_site_second_trap	con:tests/slice0/two_site_second_trap.con	trap arithmeticOverflow 1 636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f736c696365302f74776f5f736974655f7365636f6e645f747261702e636f6e3a333a31342028736974652031290a	slice0
 source_zero	con:tests/slice0/zero.con	exit 0 -	slice0
@@ -90,4 +90,7 @@ cli_invalid_backend	cli:invalid-backend	diagnostic 3 USAGE usage: concrete build
 cli_invalid_path	cli:invalid-path	diagnostic 1 SYNTAX syntax error: expected a canonical project-relative source path [rule ConcreteSpec.Core.SourcePath.NoSingleDot@1, path, bytes 0..1]	slice0
 cli_unknown_target	cli:unknown-target	diagnostic 4 INTERNAL compiler failure: native helper returned an unknown target: invalid-target	slice0
 cli_native_helper_failure	cli:native-helper-failure	diagnostic 2 TOOL-FAILURE incomplete (native build helper exited with status 17: native helper control)	slice0
+cli_source_before_target_llvm	cli:source-before-target-llvm	diagnostic 1 SYNTAX syntax error: unexpected token at byte 21 [rule ConcreteSpec.Core.Slice0Rules.Parsed@1, file 0, bytes 21..22]	slice0
+cli_source_before_target_lcb	cli:source-before-target-lcb	diagnostic 1 SYNTAX syntax error: unexpected token at byte 21 [rule ConcreteSpec.Core.Slice0Rules.Parsed@1, file 0, bytes 21..22]	slice0
+cli_target_failure	cli:target-failure	diagnostic 2 TOOL-FAILURE	slice0
 cli_build_input_write_failure	cli:build-input-write-failure	diagnostic 2 TOOL-FAILURE	slice0

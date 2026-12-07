@@ -58,7 +58,7 @@ def main(catalog: Path) -> int:
     def names_in(text: bytes, allowed: set[bytes]) -> set[bytes]:
         return {name for _, name in unresolved(text, allowed)}
 
-    for name in (b"P_print_scalar", b"P_toolchain[llvm]"):
+    for name in (b"P_print", b"P_toolchain[llvm]"):
         if names_in(name, active):
             raise ValueError(f"reference control rejected {name.decode()}")
     # Check the qualified spelling as a whole and reject retired IDs in active files.

@@ -4,21 +4,21 @@ PROVISIONAL. The Slice 0 prototype compiles standalone `.con` files through both
 
 ## Running the current slice
 
-The driver accepts a canonical project-relative `.con` path in a project without `Concrete.toml`. From the repository root, enter `nix develop` and run:
+The driver accepts a canonical project-relative `.con` path. A root `Concrete.toml` is optional. If present, it must pin the language rules with `language-rules-version = "0.1"`, and it may raise or tighten the SSA checker's work limit with `[budgets] ssa-work-ticks` ([decision](../docs/decisions.md#decided-2026-12-06-language-rules-pin)). Step 7c refuses every other table or key before compilation. The [stack-budget amendment](../docs/decisions.md#amendment-2026-12-06-stack-budget) adds `[policy] max-stack-bytes` with its enforcement at slice 0 closure. From the repository root, enter `nix develop` and run:
 
 ```sh
 LEAN_NUM_THREADS=2 lake build concrete
 .lake/build/bin/concrete build tests/slice0/answer.con -o build/answer
 ```
 
-On success, `build/answer` contains `llvm.exe` and `lcb.exe`. Both return 42 for the checked-in file, whose last byte is a newline. The [Lean compilation witness](#supporting-theorems) uses an embedded string ending at the closing brace.
+On success, `build/answer` contains `llvm.exe` and `lcb.exe`. Both return 42 for the checked-in file, whose last byte is a newline. The [kernel-checked driver controls](#supporting-theorems) run the same registered pipeline on embedded sources.
 Use `--backend llvm` or `--backend lcb` for a single executable. The driver uses the pinned
 native build helper and the LCB executable built by Lake. It compiles and links in a private
 directory beside the destination, checks that the retained link inputs match the generated inputs,
 and replays the retained native build with the pinned reference clang before publishing by
 atomically installing or exchanging the directory. The Lake-built CLI locates its build
 helpers and LCB relative to its own installation. After verification, the CLI writes and
-flushes the selected standalone language-rules version before attempting publication.
+flushes the selected language-rules version before attempting publication.
 Use exit status 0 to confirm publication.
 Each backend retains a SHA-256 inventory of its inputs, objects and image. The build receipt
 `runtime-premises.txt` lists the open environment premises for loading, launch admission,
@@ -27,13 +27,16 @@ OS liveness, stderr and exit progress, and agreement with the target ISA.
 ### Slice 1 driver follow-ups
 
 - R-0576, R-0589 and
-  R-0603 own the project decoder, its approved key spellings and revisions,
+  R-0603 own the project decoder beyond the step 7c allowlist (the pin and `[budgets]`; slice 0's `[policy] max-stack-bytes`
+  lands with its enforcement at slice 0 closure), its later
+  key spellings and revisions,
   project and dependency identity resolution, and the CI requirement for a recorded assumption
-  diff. The current recognizer bounds bytes and decoded nesting in the TOML syntax used by the
-  fixtures. R-0589 owns full TOML conformance, including arrays of tables, indexed key and table
-  lookups, the admission judgment, and correspondence theorems for the driver checks.
-  R-0589 also tracks distinguishing valid TOML outside the supported subset from malformed input
-  in CLI diagnostics. Until then, a present manifest produces a structured driver refusal. The Lean policy checker
+  diff. The recognizer accepts the whole TOML 1.0.0 grammar within its byte and nesting bounds
+  (floats, date-times, arrays of tables and every other value and header form) and classifies each
+  value by type, so valid TOML outside the selected schema is a pin, key or value refusal
+  (`MANIFEST-PIN`, `MANIFEST-KEY`, `MANIFEST-VALUE`), and only text that is not TOML is
+  `MANIFEST-SYNTAX`. R-0589 owns indexed key and table lookups, the admission judgment, and
+  correspondence theorems for the driver checks. The Lean policy checker
   can exercise typed requirements against slice 0 MIR and returns per-function coverage. It reports
   missing stack evidence explicitly. Inherited policy conjunction has a regression control.
   Independent compiler fact derivations and their soundness belong to R-0575.
@@ -96,7 +99,9 @@ The conformance manifest includes hand-written BIR programs, Concrete source fil
 
 ## The pipeline
 
-The driver lexes and parses source, prepares the Slice 0 Core fragment, checks admission, lowers to MIR and Memory, and runs SSA construction to produce BIR. The shared output contains the project, file ID, tokens, AST, elaborated Core, admission evidence, MIR, Memory, BIR and a provenance proof. The driver prepares LLVM or LCB inputs after shared compilation.
+`concrete build` runs one pipeline: the checked route of the registered Slice 0 pipeline (`Concrete/Interfaces/Pipeline.lean`) on the production bundle `Driver.production`, at `Driver.productionProfile backend target` ([driver adoption](../docs/compiler/STAGE_INTERFACES.md#driver-adoption-r-0743-step-7c)). The kernel checks `Driver.production = Slice0EndToEnd.passes` by `rfl` (`Driver.production_eq`). The driver loads the input (`Stages.Input`), runs the registered front end (lexer, parser, elaborator, admission) as `Driver.sourcePhase` before it asks the native helper for the target, so a source refusal wins over a tool failure, and then runs the rest of the chain (MIR, Memory, SSA, BIR, emission) as `Driver.finish` once per backend. `Driver.build_eq_phases` proves the two phases are exactly `Driver.build`, and `Driver.run_erase` that the driver's typed run is the registry's run. Registry failures map to CLI refusals through the total `StageFailure.toRefusal`, which keeps each failure's exit code. The files written are determined by the registered output: `component.ll` and `launcher.ll` are its bytes (`LLVMInput.bytesAt`), `lcb_body.s` is the assembly `EmitLCB.assemble` produces from the LCB output's body and `lcb_rt.ssa` is its `runtimeInput`.
+
+The scalar modules (`MIR.lean`, `Memory.lean`, `SSA.lean`, `BIR.lean`, `Backend/LLVM.lean`, `Backend/LCB.lean`) no longer feed `concrete build`. They remain as test oracles and audited theorems for the `bir:` manifest rows and several checks (ISS-0158). The rest of this section describes them where it says scalar.
 
 **CheckedCore and lowering.** The scalar prototype embeds the spec’s Slice 0 fragment into Core. Admission records a binder and known value for each discharged addition. MIR projects the matching token to an optional integer. Scalar Memory evaluates ordered stores over a table of local values. The indexed interfaces specify the richer memory, occurrence and provenance contracts for cutover.
 
@@ -109,12 +114,13 @@ The compiler imports `Slice0.Program` and `Slice0.toCore` through `Concrete/Core
 | Lexer | Successful lexing implies the lexical judgment (`Lex.lex_correct`). |
 | Parser | Proved directly by the certified `sliceParser slice0` + frozen `Elab.surfaceProgram` cutover (`Parse.parseStream_derives`, `Parse.parseStream_parity`, `Parse.parseStreamWithRefusal_ne_error_none`, `FrontendPremises.parse_discharged`). The parser premise is discharged. |
 | Elaboration | `Frontend.Validate.elaborator_sound` covers the registered elaborator when wired to `IntegratedCore.elaborate`. `registeredSlice0Parsed_refines` discharges `P_source_core` from the registered parse tree through elaboration, eligibility and typing for `ConcreteSpec.Slice0Source.Execution`. `registeredSlice0ParsedAdmitted_refines` covers the checked route through registered admission. |
-| Admission, MIR and Memory | `MIR.lower_correct` uses `Admission.admit_never_traps`. Successful compilation preserves the Core outcome through Memory (`Stages.compile_core_correct`). |
+| Admission, MIR and Memory | `MIR.lower_correct` uses `Admission.admit_never_traps`. `Memory.lower_correct` and `Memory.lower_admitted_correct` preserve the Core outcome through the scalar Memory lowering. |
 | Registered Memory → SSA | `ssaRenaming_refines` proves whole-program behavioral refinement from the renaming check and Memory handoff invariant. `ReferenceSSA.buildSSA_validated` discharges the registry’s SSA validation premise for the reference producer, and `Premises.registeredMemorySSA_refines` discharges `P_memory_ssa`. |
-| Registered source → LCB | `Slice0EndToEnd.registered_refines` composes both Slice 0 routes of the reference registry bundle (`Slice0EndToEnd.passes`) on LCB profiles, from the parsed source to the emitted LCB output: source safety and behavioral refinement, with no premise. It does not cover the shipped `concrete build`, which runs `Stages.compile` and `Stages.prepareLCB` until the CLI cutover. LCB's observation model has no resource-exhaustion observation, so the theorem says nothing about exhaustion; it excludes exhaustion only in the Memory execution matched to a terminating LCB execution. It does not reach the native image: `Premises.Slice0LCBImageGap` states that step over the handoff from the exact registered output to the image (`Premises.RegistryLCBHandoffs`). |
-| Scalar SSA → BIR | The SSA validator proves BIR well-formedness and the return value or trap kind on the recorded Memory/BIR pair. `SSA.lower_wf` and `Stages.compile_ssa_correct` give the two results. Exact source provenance is a separate obligation. |
+| Registered source → LCB | `Slice0EndToEnd.registered_refines` composes both Slice 0 routes of the reference registry bundle (`Slice0EndToEnd.passes`) on LCB profiles, from the parsed source to the emitted LCB output: source safety and behavioral refinement, with no premise. `concrete build` runs this bundle on the checked route (`Driver.production_eq`), and the theorem covers that run's output as the `LCBInput` carrier (`Driver.finish_lcb_ran`, `Driver.run_refines`), not the files written from it (the assembly of its body and its runtime input). LCB's observation model has no resource-exhaustion observation, so the theorem says nothing about exhaustion; it excludes exhaustion only in the Memory execution matched to a terminating LCB execution. It does not reach the native image: `Premises.Slice0LCBImageGap` states that step over the handoff from the exact registered output to the image (`Premises.RegistryLCBHandoffs`). |
+| Scalar SSA → BIR | The SSA validator proves BIR well-formedness and the return value or trap kind on the recorded Memory/BIR pair. `SSA.lower_wf` and `SSA.lower_correct` give the two results. Exact source provenance is a separate obligation. |
 | BIR → LCB adapter | The LCB adapter theorem applies to well-formed BIR that the adapter accepts. |
-| Native | `Sanity.answerCompiles` witnesses shared compilation of the embedded answer example. The native conformance test builds the checked-in file. Production native correctness requires the registered reference and named native premises. |
+| Registered source → LLVM | On LLVM profiles every registered edge before `emit` is validated, and the emitter edge is trusted under `P_print` at the exact bytes written (`Premises.P_registered_print`). No theorem composes the source-to-LLVM run under `P_print` (ISS-0156). |
+| Native | No theorem relates the output `concrete build` writes to its native image. For LCB the open step is `Premises.Slice0LCBImageGap`, over the handoff `Premises.RegistryLCBHandoffs`. For LLVM, `Premises.RegistryLLVMPremises` states the native premises at the written module pair, including `P_llvm_module_wf` and `P_llvm_module_semantics`, which `P_print` does not supply. No production native reference is registered. The native conformance test builds the checked-in fixtures on both backends. |
 
 **The scalar BIR contract.** BIR defines integer and flag values, the site table used to decode trap results, and a frame-slot count. Final-image stack bytes require separate evidence about the native artifact and launcher.
 BIR is the one boundary that both backends read. It is designed for both from the start:
@@ -127,7 +133,7 @@ The LLVM emitter uses overflow intrinsics. For supported widths the LCB adapter 
 
 **Both backends run in slice 0.**
 
-The **LLVM printer** is unverified. The registered interfaces use `P_print`, and the scalar image claim uses `P_print_scalar` for the bytes emitted by the CLI.
+The **LLVM printer** is unverified. `P_print` covers the bytes the CLI writes (`LLVMInput.packageBytes`).
 
 The **BIR → LCB-IR adapter** is the first backend proof target. `adapter_correct` states that the adapter's output, under **LCB's own semantics** (`LeanCompilerBackend.Verified.Source`, the `ssa-int-v2` profile, imported and never restated), has the BIR behaviour. It is proved (`Proof.adapter_correct`) for every WF program the adapter accepts (`adapt p = .ok f`). The backend contract is complete (owner, 2026-11-08): `LCB.emit : Program → Except Refusal (Source.Function × SiteTable)` represents adaptation failure, `LCB.artifact` builds only from a successful `emit`, and `Proof.emit_correct` (success implies correctness), `Proof.artifact_of_emit_error` (a refusal produces no artifact, for every target) and `Proof.artifact_correct` (every artifact comes from a correct `emit`) state it.
 
@@ -168,23 +174,23 @@ Both launchers call `concrete_body` and decode its word using the runtime emitte
 | `256 + i`, with an entry at index `i` | Attempt to write the entry's trap line and a newline to fd 2, then exit 134 even if the write returns zero or an error. |
 | `256 + i`, with no entry at index `i` | Attempt to write `concrete: runtime: invalid result word` and a newline to fd 2, then call `abort()`. The Lean decoder gives `.stuck`. |
 
-The scalar image theorem uses `ImagePremises.runtimeSafety` and `runtime` for runtime refinement, and `trapRenderingSafety` and `trapRendering` for the specified trap and stderr observation. Launch admission, stack adequacy, and run readiness qualify the final image claim. [Generated trusted-base table](../docs/compiler/STAGE_INTERFACES.md#slice-0-trusted-base).
+The image proposition `ImageCorrect` uses `ImagePremises.runtimeSafety` and `runtime` for runtime refinement, and `trapRenderingSafety` and `trapRendering` for the specified trap and stderr observation. Launch admission, stack adequacy, and run readiness qualify the final image claim. [Generated trusted-base table](../docs/compiler/STAGE_INTERFACES.md#slice-0-trusted-base).
 
 
 ## Layout (lean root, few cohesive folders)
 
-Main.lean at the repository root implements the CLI. Concrete/Stages.lean implements scalar compilation, Concrete/PremiseCatalog.lean lists its premises, which `concrete facts` reports. Concrete/Theorem.lean states the image claim, and Concrete/Certificate.lean defines receipt validation and its open premises. The per-build Lean certificate emitter is planned.
+Main.lean at the repository root implements the CLI. Concrete/Driver/Registry.lean runs the registered pipeline after Concrete/Stages.lean loads the input; it does not import the source-to-LCB theorem, which Concrete/Driver/Refines.lean connects to it (`Driver.production_eq`, `Driver.run_refines`). Concrete/PremiseCatalog.lean lists its premises, which `concrete facts` reports. Concrete/Theorem.lean states the image claim, and Concrete/Certificate.lean defines the receipt schema and its open premises. The per-build Lean certificate emitter is planned.
 
 | Files under `Concrete/` | Purpose |
 |---|---|
 | `Lex.lean`, `Parse.lean`, `LL1.lean` | Lexer, table parser, and compatibility re-export of the spec's LL(1) definitions. |
 | `Core.lean`, `Elab.lean`, `Admission.lean`, `Refusal.lean` | Core embedding, surface sites, preparation and admission, and diagnostics. |
 | `MIR.lean`, `Memory.lean`, `SSA.lean` | Scalar lowering and validation. Memory proves `lower_correct`, `lower_admitted_correct` and `lower_unchecked_correct`. |
-| `BIR.lean`, `BIR/Progress.lean` | Backend IR, `binOvf_spec`, and progress for well-formed BIR. |
-| `CFG.lean`, `Origins.lean`, `Memory/Lowering.lean`, `Memory/Placement.lean`, `Memory/Refinement.lean`, `Memory/RunLemmas.lean`, `IntegratedCore.lean`, `IntegratedCore/` | CFGs, provenance, indexed Memory lowering, placement and exhaustion proofs, generic run lemmas, and the integrated Core bridge. |
+| `BIR.lean`, `BIR/Progress.lean`, `BIR/Evaluate.lean` | Backend IR, `binOvf_spec`, progress for well-formed BIR, and a fuel-bounded evaluator for the Slice 0 BIR subset (`Evaluate.evaluate_sound`: a successful evaluation is an execution of `Interfaces.BIR.Execution` with that observation; the conformance suite and the dual-route gate check each registered run's BIR carrier with it, whose `BIR.WF` is `Driver.carriers_bir_wf`). |
+| `CFG.lean`, `Origins.lean`, `Memory/Lowering.lean`, `Memory/Placement.lean`, `Memory/Refinement.lean`, `Memory/RunLemmas.lean`, `Memory/Evaluate.lean`, `IntegratedCore.lean`, `IntegratedCore/` | CFGs, provenance, indexed Memory lowering, placement and exhaustion proofs, generic run lemmas, a fuel-bounded evaluator for the Slice 0 Memory subset (`Evaluate.evaluate_sound`: a successful evaluation is an execution of `Interfaces.Memory.Execution` with that observation; the conformance suite checks each fixture's registered Memory carrier with it), and the integrated Core bridge. |
 | `Interfaces/` — `Behavior.lean`, `Carriers.lean`, `Contracts.lean`, `Pipeline.lean`, `SurfaceElaboration.lean` | Slice-indexed refinement, IR types, stage contracts, registry and structural elaboration. |
 | `Backend/` | LLVM IR and printer (`LLVMIR.lean`, `LLVM.lean`), LCB adapter, runtime and observation bridge. |
-| `Driver/` | Project, reference and launcher boundaries in `Project.lean`, `Reference.lean` and `Launcher.lean`. |
+| `Driver/` | Project and reference boundaries in `Project.lean` and `Reference.lean`, and the registered pipeline the CLI runs in `Registry.lean`. |
 | `Artifact/` | Canonical framing and digests in `Encoding.lean` and `Sha256.lean`. |
 | `Validation/` | Nat-keyed radix tries, deterministic step budgets and lockstep list checks. |
 
@@ -221,16 +227,33 @@ The native helper recognizes x86-64 Linux, AArch64 Linux and AArch64 macOS.
 LCB adapter correctness uses the imported source semantics. Native image correctness
 still requires a production platform reference and the named image premises.
 
-## The end-to-end theorem (`Concrete/Theorem.lean`)
+## The end-to-end theorem
 
-[`Concrete/Theorem.lean`](Theorem.lean) states `ImageTheorem.compile_correct` as a proposition.
-It binds the exact input bytes to declarative lexing, parsing and name-parametric elaboration.
-Both binding rules and the compiler use the spec’s named-binder judgment. It excludes the
-wildcard, the entry point, intrinsic and builtin type names, and earlier locals.
-The conclusion includes the shared stage obligations and the directly proved LCB adapter obligation.
-The LLVM handoff binds the exact `component.ll` and `launcher.ll` bytes to two
-pinned compilation invocations and their ordered object pair to the linked image.
-The conditional image proposition keeps toolchain, runtime and launch premises.
+On LCB profiles the shipped build is covered by `Concrete.Slice0EndToEnd.registered_refines`
+([source-to-LCB theorem](Slice0EndToEnd.lean)): every successful run of either Slice 0
+route of the reference registry bundle on an LCB profile gives source safety and
+behavioral refinement of the source program by the emitted LCB output, with no premise.
+`Driver.finish_lcb_ran` and `Driver.run_refines` carry it to the LCB output of the run `concrete
+build` makes. The theorem stops at that output, the `LCBInput` carrier: the files the CLI writes
+are the assembly `EmitLCB.assemble` produces from its body and its runtime-input bytes, and
+relating them to the native image is the open
+statement `Premises.Slice0LCBImageGap`, quantified over builds whose handoff consumes that
+exact output (`Premises.RegistryLCBHandoffs`) under the LCB-path premises at it
+(`Premises.RegistryLCBPremises`). The theorem does not cover the LLVM output: on LLVM
+profiles the registered edges before emit are validated,
+`Concrete.Backend.ValidateEmit.emit_sound_llvm_of_print` covers the registered LLVM emitter at
+the exact bytes written conditionally on `P_print` (`Concrete.Premises.P_registered_print`),
+and no theorem composes the source-to-LLVM run under `P_print` (ISS-0156). The LLVM output's
+native premises are stated at the written bytes by `Premises.RegistryLLVMPremises`. `concrete facts` reports this boundary and every open
+premise.
+
+[`Concrete/Theorem.lean`](Theorem.lean) keeps the native vocabulary these statements use: tool
+pins and resolution (`Profile`, `ToolInvocation`, `NativeTools`), the verifier's native
+reference registry (`nativeReference`, empty until R-0505 registers a production target), the
+native semantic models (`NativeModels`), launch and run readiness, the residual image
+premises (`ImagePremises`) and the image-correctness shape (`ImageCorrect`). The composed
+image theorem stated over the retired scalar run (`compile_correct` and the
+`CompileCorrectUnderReference` obligations) retired with that run in R-0743 step 7c.
 
 [`Concrete/Contracts.lean`](Contracts.lean) derives reachable prefixes, terminal and stuck
 states, and infinite runs from initialized transition systems. The lowering simulations
@@ -244,58 +267,74 @@ stderr bytes. The separate origin relation binds the table entries to source byt
 The BIR slot limit applies before emission. Final-image stack adequacy and launch admission
 govern finite-prefix safety. Maximal behavior also needs OS liveness and progress through
 short stderr writes and exit. The verifier selects the decoder, decoded-machine semantics and
-raw-byte process semantics from its native target registry. The registration for the
-profile's target is a hypothesis of `compile_correct`. Its conclusion requires both
-backend claims, the unchecked claim and joint witnesses under the same reference, profile,
-execution policy, models and tools. B0a and LP0 use the composition obligations stated in
-`CompileCorrectUnderReference` with their specified platform reference and named residual
-premises. The production registry is empty and the trusted-base inventory records no
-witnessed production profiles. LP0 / R-0505 owns production registration and the joint
-non-vacuity witnesses for those profiles. The registered synthetic profile already has
-joint witnesses for both backends, including their unchecked trap claims.
-The per-path premise list records dispositions for the remaining obligations. The unchecked path requires static typing and
-scope, and uses empty discharge evidence. Its conclusion requires the exact trap observation
-under the run premises. Each backend has joint witness obligations for both production and
-trapping conformance builds.
+raw-byte process semantics from its native target registry, which has no production entry;
+LP0 / R-0505 owns production registration.
 
-[`Concrete/Certificate.lean`](Certificate.lean) defines propositions for pre-link certificates, optional
-notes, external receipts and refusal certificates. The validation propositions bind exact payload digests, resolved pins and evidence to fixed obligations.
-The certificate design uses a single acyclic evidence graph to identify dependencies for revocation. Note or image validation
-requires a registered reference and the verifier's policy. A driver-attested receipt without a
-note requires equality to the linked bytes. An image-validation witness applies to the final bytes.
-Driver-attested receipts retain the per-stage premises for their build path. Checked final-image
-claims prove correctness directly for the executable, so LLVM printer and object-pair refinement,
-other backend handoffs, and the separate decoding, runtime, and trap-rendering contracts are
-unnecessary for that claim. A conditional stack claim retains the stack premise. A proved-stack
-claim discharges it: the replay establishes `ImageTheorem.ImageStackAdequate`, the catalog
-proposition of `P_image_stack`, for each admitted launch of the exact executable at the profile's
-stack bound; driver-attested receipts assume it per launch environment through `LaunchReady`.
-Loader behavior, launch, OS liveness, stderr and exit progress, ISA correspondence, build
-orchestration, and digest binding stay open on both image-validated receipts. `P_loader` is the
-modeled refinement from the `linked` view to the `loaded` view. The checked claim proves
-correctness over the reference's `platform.process` instead. Receipts keep `P_loader` open because
-the catalog classifies it as residual. Registering a `TargetReference` would supply neither that
-refinement nor a correspondence between `platform.process` and real OS execution. No target
-registers one yet, so no production receipt is image-validated today. The fidelity of
-`platform.process` to real execution is a separate open obligation under R-0505, not a catalog
-premise. Canonical framing and
-hashing have implementations. General certificate emission and bounded offline replay remain roadmap work.
+[`Concrete/Certificate.lean`](Certificate.lean) defines the receipt schema: pre-link
+certificates, optional executable notes, external receipts and refusal certificates, with a
+single acyclic evidence graph that identifies dependencies for revocation. The validation
+propositions indexed by the retired scalar run retired with it. What does not depend on
+that run is stated at the registered evidence boundary, with controls:
+`PreLinkToolsMatch` binds the certificate's tool pins to the replay resolver and to the
+handoff from the exact registered LCB output (`Premises.RegistryLCBHandoffs`);
+`NoteMatches` binds a note to the build's linked image; `ReceiptGraphChecks` validates
+the receipt's evidence graph, including the exact final-image dependencies;
+`ReceiptEnvelope` checks the schema version, executable and pre-link certificate digests,
+replay commands and execution trust against the replay context; `PreLinkEnvelope` checks the
+certificate's schema version, build identity, lowering path and LCB input digests (including
+the trap table's) against the input, the context, the registered output and its build;
+`RegistryLLVMPreLinkChecks` checks an LLVM certificate's envelope, the digests of the exact
+module bytes of the registered LLVM output and of the build's two objects, its tool pins and
+link inputs; `RegistryReceiptChecks`
+composes these for LCB builds of the registered run. Both bind the BIR carrier and output to the
+registered checked run at the profile the certificate records (`RegistryRunAt`), and the BIR and
+trap-table digests are of that run's carriers. What that binds differs by profile field: the
+recorded target selects the run's emitter, so a certificate whose target disagrees with the run
+is refused; the SSA work limit is bound exactly to the replayed project's (`ProjectMatches`); the
+BIR slot bound is a lower bound the run enforces, so a recorded bound below the program's frame is
+refused (the run refuses there), while any recorded bound the frame fits passes with the same run;
+and the image stack bound is not read by the run and not bound by these checks, so a certificate
+recording any image stack bound passes. The stack budget constrains the produced image and is
+bound with its enforcement at the image step (`Premises.Slice0LCBImageGap`, ISS-0157);
+`RegistryRefusalChecks` validates a
+refusal certificate by replaying the refusal at its recorded stage and profile through the
+registered driver (`RegistryRefusalAt`: the source phase, or the stage of the target phase,
+`Driver.stagedAfterAdmission`, at exactly the recorded profile), which is `concrete build`'s
+refusal whenever that build selects the stage (`RegistryRefusalAt.build`, `.of_build`); and `DriverAttestedReplay`
+requires the published bytes to preserve the linked image's decoding, admission, readiness
+and behavior. Still open (ISS-0157): the frontend, BIR and backend correspondence evidence
+over registered values, the
+image-validated claim over the source program and its composition into receipt validity,
+and the LLVM route's handoff. Checked final-image claims (`ImageClaim`)
+prove correctness directly for the executable, so intermediate backend contracts are
+unnecessary for that claim. A conditional stack claim retains the stack premise. A
+proved-stack claim discharges it: the replay establishes `ImageTheorem.ImageStackAdequate`,
+the catalog proposition of `P_image_stack`, for each admitted launch of the exact executable
+at the profile's stack bound; driver-attested receipts assume it per launch environment
+through `LaunchReady`. Loader behavior, launch, OS liveness, stderr and exit progress, ISA
+correspondence, build orchestration, and digest binding stay open on both image-validated
+receipts. `P_loader` is the modeled refinement from the `linked` view to the `loaded` view.
+The checked claim proves correctness over the reference's `platform.process` instead.
+Receipts keep `P_loader` open because the catalog classifies it as residual. Registering a
+`TargetReference` would supply neither that refinement nor a correspondence between
+`platform.process` and real OS execution. No target registers one yet, so no production
+receipt is image-validated today. The fidelity of `platform.process` to real execution is a
+separate open obligation under R-0505, not a catalog premise. Canonical framing and hashing have implementations. Certificate emission and
+bounded offline replay remain roadmap work (R-0552).
 
 The structural SSA validator checks operands, fresh definitions, ordered continuation
 arguments, the complete trap-site entry, and the return. `SSA.lower_wf` establishes BIR
-well-formedness, and `Stages.compile_ssa_correct` applies `SSA.lower_correct` to the recorded
-Memory and BIR programs. Forward edges give the validator's block-count fuel bound.
+well-formedness, and `SSA.lower_correct` relates the recorded Memory and BIR programs. Forward edges give the validator's block-count fuel bound.
 
 ### Supporting theorems
 
 - `BIR.binOvf_spec` gives the wrapped result and the exact out-of-range flag when the operands resolve to the two integer arguments.
 - `LCB.Proof.adapter_correct` and `emit_correct` apply to accepted well-formed BIR against LCB's imported `Source.Function` semantics.
-- `Stages.prepareLCB_of_edges` composes successful emission of the function and its site table with job validation.
-- The full statement is `theorem answerCompiles : Stages.compile answerInput = .ok answerOutput`. It has no hypotheses. `ImageTheorem.Sanity.answerInput` loads the literal `r#"fn main() -> u8 { return 20 + 22; }"#.toUTF8` with the fixture's path as its name. The native test reads the file from disk, including its trailing newline. Editing the file does not change the theorem's input. [Theorem and embedded input](Theorem.lean) · [Native fixture](../tests/slice0/answer.con).
+- `ConcreteChecks.StageInterfaces.DriverRefusals` checks in the kernel, with no hypotheses, the refusals and acceptances of fixed sources on the pipeline `concrete build` runs (`Driver.run` on `Driver.production`). [Driver controls](../ConcreteChecks/StageInterfaces/DriverRefusals.lean).
 
 ## Per-compilation certificate emission (proposed)
 
-**Proposed certificate emission under R-0552.** The sketch would emit a Lean module per compilation and have the kernel check it:
+**Proposed certificate emission under R-0552.** The sketch would emit a Lean module per compilation and have the kernel check it. It names the scalar pipeline that preceded the registry cutover (`Stages.compile`, retired in R-0743 step 7c); a certificate for the shipped build binds the registered run (`Driver.run`) instead:
 
 ```lean
 def srcBytes : ByteArray := ...      -- the exact input
@@ -320,7 +359,7 @@ The certificate keeps `e_lex` to establish the exact lexer output and derives `c
 A **refusal certificate** proves the relevant stage returned `.error r` for each refused example.
 
 **What is proved and what is attested:**
-- The kernel would prove that the exact source maps to the shared output and check the requested backend inputs.
+- The kernel would prove that the exact source maps to the registered output and check the requested backend inputs.
 - The driver would compare the ordered LLVM link inputs (`component.ll`, `launcher.ll`) with their expected renderings, or hand LCB the checked value, and record the toolchain store paths and image digest.
 - The association between the source, the text, the toolchain and the image, and therefore `Built`, is **attested** by the driver plus the nix store, and listed in the trust inventory. A digest is identity, not correspondence.
 
@@ -525,7 +564,7 @@ R-0575 extends the facts command with per-file and per-function reports.
 7. **Certificates.** General acceptance and refusal certificate emission is a roadmap obligation.
 8. **Reproducibility.** CI compares the emitted fixture artifacts from independent builds and compares the manifests from two Linux runners. See [Reproducible builds](#reproducible-builds-owner-2026-11-07).
 9. **Trusted base.** The gate checks registry stage coverage, the stage-interface table, and `Premises.report` with the theorem axiom closure and toolchain pins against `tests/golden/slice0_trusted_base.txt`.
-10. **Sanitizers** (owner, 2026-11-07; UBSan dropped by the owner, 2026-11-08; implemented in `scripts/checks/compiler/slice0_artifacts.sh`): each paired executable fixture also runs built with LLVM ASan in CI, and must give the same observation with no sanitizer report. ASan instruments only functions marked `sanitize_address`, which clang's C front end adds and the printed IR lacks, so the sanitizer build adds it to every definition (the native helper's sanitizer mode); a control body with an out-of-bounds load must be reported. There is no UBSan leg: UBSan's checks are inserted by clang's C front end, so on LLVM IR input it checks nothing. No C is compiled in slice 0, and the scalar printer premise `P_print_scalar` covers LLVM-level undefined behaviour in the printed IR, including poison and `unreachable`.
+10. **Sanitizers** (owner, 2026-11-07; UBSan dropped by the owner, 2026-11-08; implemented in `scripts/checks/compiler/slice0_artifacts.sh`): each paired executable fixture also runs built with LLVM ASan in CI, and must give the same observation with no sanitizer report. ASan instruments only functions marked `sanitize_address`, which clang's C front end adds and the printed IR lacks, so the sanitizer build adds it to every definition (the native helper's sanitizer mode); a control body with an out-of-bounds load must be reported. There is no UBSan leg: UBSan's checks are inserted by clang's C front end, so on LLVM IR input it checks nothing. No C is compiled in slice 0, and the printer premise `P_print` covers LLVM-level undefined behaviour in the printed IR, including poison and `unreachable`.
 11. **Binary size** (owner, 2026-11-07; implemented, same script): the size of each paired fixture's executable (bytes and text size, pinned `llvm-size`), per backend and target, is recorded per run in `sizes.tsv`, uploaded with the job. Report-only: it never fails a run. **Compile time** (owner, 2026-11-08; same script, report-only): each example's emit step (the Lean emitter, Lean start-up included) and native step (clang and LCB's command line) in wall-clock milliseconds, next to its budget (the step's time bound), in `compile_times.tsv`.
 12. **Stack bound** (owner, 2026-11-07; implemented in the same script and `lib/stack_bound.py`; the `aarch64-macos` run check with LLDB, 2026-11-08): a stack bound for the analyzed Concrete code in each paired fixture's linked executables, checked against a run on the two CI targets. The analysis follows every path of the Concrete-owned code, instruction by instruction from an explicit set of modelled instructions, (`main`, `concrete_rt_write_all`, `concrete_body`) over the disassembly's control-flow graph, tracking the stack and frame pointers' depth below `main`'s entry and every byte addressed relative to them (so the red zone), refusing an access deeper than the target's red zone below the stack pointer (128 bytes on x86-64 System V and on Apple arm64, none under AAPCS64 on Linux: deeper bytes may be overwritten by a signal handler), and fails closed on anything it does not model (an instruction outside the set, another stack-pointer write, frame- or link-register writeback, an indirect branch or call, a stack pointer copied out, an indexed stack address, a stack read of bytes the function has not itself written on every path since its last call (so no stale saved frame pointer is ever loaded), a saved slot read other than by the modelled restore, two depths meeting, recursion, a call to a function neither owned nor a PLT/stub). The external calls (`write`, `_exit`, `abort`) are listed with the depth at their entry; their own use, and that `_exit` and `abort` do not return, are the libc premise. On x86-64 Linux the run check single-steps the owned code under the pinned gdb and requires the measured depth to be within the bound, for a complete run only (stopped first at `main`, back at each external call's return address, no signal, the expected exit status). The measured depth is the lowest of the stack pointer and every stack byte a stepped instruction addresses (`lib/stack_access.py` evaluates each memory operand), so a red-zone access is counted, and one deeper than the red zone is an error. A control links a `main` that stores at the red zone's edge without moving the stack pointer and requires bound 128 and measured 128 (on AArch64 it first allocates and frees a 144-byte frame with a pre-indexed store, judged against the new stack pointer, so 144); with a 120-byte red zone the same run gives no measurement. On Mach-O each stub entry's imported symbol comes from the indirect symbol table (the Mach-O indirect-symbol view of `llvm-objdump`), since the disassembly names only the `__stubs` section. On `aarch64-macos` the run check is the same, under Apple's LLDB (`/usr/bin/lldb`, `lib/stack_measure_lldb.py`; an external call's return address is the link register); LLDB is not pinned (Apple's signed debugserver is the only one allowed to attach), so its version is printed in the gate log. `stack.tsv` records bound, measurement and externals.
 
@@ -638,7 +677,7 @@ needs a verified path that supports them, before the adapter can lower slice 2's
 - Mono Core.
 - Grants, the launcher's startup refusal (125) and events.
 - The LP0 proven path: LCB's own theorems composed with `adapter_correct`, discharging the verified path's native lowering premise. It comes right after the functions-and-calls slice (slice 4 in the earlier numbering, slice 5 now). In slice 0 LCB already runs, unverified, with the adapter proof first.
-- An LLVM-IR semantics. An LLVM-IR model and proofs for the exact emitted bytes are needed to discharge `P_print` and `P_print_scalar`.
+- An LLVM-IR semantics. An LLVM-IR model and proofs for the exact emitted bytes are needed to discharge `P_print`.
 - Information flow and constant time are deferred to [after 1.0](../ROADMAP.md#after-10).
 
 ## Reproducible builds (owner, 2026-11-07)

@@ -90,14 +90,27 @@ def registeredRules : List RuleId :=
    ⟨``SourcePathSpan.EndInSource, 2⟩, ⟨``SourcePathSpan.LineMatches, 2⟩,
    ⟨``SourcePathSpan.ColumnMatches, 2⟩, Project.languagePinRule, Project.clauseRule,
    Project.tableVersionRule, Project.Manifest.sizeRule, Project.Manifest.encodingRule,
-   Project.Manifest.depthRule, Project.Manifest.syntaxRule] ++ slice0Rules ++ BackendPolicy.rules
+   Project.Manifest.depthRule, Project.Manifest.syntaxRule, Project.Manifest.schemaItemRule,
+   Project.Manifest.languageRulesVersionValueRule, Project.Manifest.ssaWorkTicksRule] ++ slice0Rules ++ BackendPolicy.rules
 
 /-- Historical diagnostic IDs retained when a dependency changed the judgment.
 DepthAccepted@2 checks path depth in source order, including before later malformed text.
+DepthAccepted@3 also reaches array-of-tables headers and containers after floats and date-times,
+which revision 2's recognizer refused as malformed first.
+SchemaItemKnown@2 knows the root key `language-rules-version` and no longer sets `[policy]` and
+`[assumptions]` apart as pending (docs/decisions.md#decided-2026-12-06-language-rules-pin).
+SchemaItemKnown@3 also judges arrays of tables (`Manifest.Item.arrayTable`), none known in 0.1.
+SyntaxAccepted@2 accepts every TOML 1.0.0 integer form (`Manifest.integer?`: underscores between
+digits, `0x`, `0o` and `0b`), where revision 1 accepted only signed decimal digits.
+SyntaxAccepted@3 accepts the whole TOML 1.0.0 grammar within the bounds: floats
+(`Manifest.float?`), date-times (`Manifest.dateTime?`) and arrays of tables (ISS-0162).
 AdmittedProduction@3 delegates to `GrammarData.AdmittedAt 0`, admitting the shared
 grammar's slice-0 productions including empty declarations (`.endDecls`). -/
 def retiredRuleIds : List RuleId :=
-  [⟨`ConcreteSpec.Project.Manifest.DepthAccepted, 1⟩, ⟨`ConcreteSpec.Core.Slice0Rules.AdmittedProduction, 2⟩]
+  [⟨`ConcreteSpec.Project.Manifest.DepthAccepted, 1⟩, ⟨`ConcreteSpec.Core.Slice0Rules.AdmittedProduction, 2⟩,
+   ⟨`ConcreteSpec.Project.Manifest.SchemaItemKnown, 1⟩, ⟨`ConcreteSpec.Project.Manifest.SyntaxAccepted, 1⟩,
+   ⟨`ConcreteSpec.Project.Manifest.DepthAccepted, 2⟩, ⟨`ConcreteSpec.Project.Manifest.SchemaItemKnown, 2⟩,
+   ⟨`ConcreteSpec.Project.Manifest.SyntaxAccepted, 2⟩]
 
 /-- A rule reference whose exact name and revision occur in the registry. -/
 abbrev RegisteredRule := { rule : RuleId // rule ∈ registeredRules }

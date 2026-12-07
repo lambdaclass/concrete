@@ -10,6 +10,11 @@ library does not compile, is a harness error (exit 2) and never counts as a reje
 
 The gate checks the working audit. For differential qualification, pass audit files from other
 revisions as positional arguments to the same command.
+
+`--shard K/N` (before any audit file) builds and judges only shard K of the N shards `shards`
+assigns: each variant to exactly one shard, by its planned module builds, the same partition on
+every run of the same tree. CI runs every shard of one N in its own job (`.github/workflows/
+lean_action_ci.yml`, "Mutation controls (Lean, shard K of N)"), so no variant is dropped.
 """
 
 from pathlib import Path
@@ -612,9 +617,36 @@ def validation_cases():
     ]
 
 
+def shards(cases, count):
+    """`count` lists that partition `cases`, each in the cases' order. Each case's weight is its
+    variant's planned module builds; the heaviest case not yet placed goes to the lightest shard
+    (ties by label, then by shard number), so the partition depends on the import graph and the
+    labels alone."""
+    loads, members = [0] * count, [[] for _ in range(count)]
+    for n in sorted(range(len(cases)), key=lambda n: (-len(cases[n].variant.rebuilt), cases[n].variant.label)):
+        k = min(range(count), key=lambda k: (loads[k], k))
+        members[k].append(n)
+        loads[k] += len(cases[n].variant.rebuilt)
+    placed = sorted(n for shard in members for n in shard)
+    if placed != list(range(len(cases))):
+        raise HarnessError("the shards do not place every variant exactly once")
+    return [[cases[n] for n in sorted(shard)] for shard in members]
+
+
+def shard_argument(arguments):
+    """(K, N, remaining arguments) for a leading `--shard K/N`, else (1, 1, arguments)."""
+    if arguments[:1] != ["--shard"]:
+        return 1, 1, arguments
+    match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", arguments[1] if len(arguments) > 1 else "")
+    if match is None or int(match[1]) > int(match[2]):
+        raise HarnessError("usage: refusal_mutation_controls.py [--shard K/N] [AUDIT...] with 1 <= K <= N")
+    return int(match[1]), int(match[2]), arguments[2:]
+
+
 def main():
     configure(MEASUREMENTS)
-    audits = [Path(path).resolve() for path in sys.argv[1:]] + [AUDIT.resolve()]
+    index, count, arguments = shard_argument(sys.argv[1:])
+    audits = [Path(path).resolve() for path in arguments] + [AUDIT.resolve()]
     cases = [
         *audit_cases(audits), *unreachable_cases(), *backend_policy_cases(),
         *stage_failure_cases(), *stage_success_cases(), *build_ssa_reachability_cases(),
@@ -623,6 +655,10 @@ def main():
     observers = {case.variant.label: case.observe for case in cases}
     if len(observers) != len(cases):
         raise HarnessError("two variants share a label")
+    planned = sum(len(case.variant.rebuilt) for case in cases)
+    cases = shards(cases, count)[index - 1]
+    print(f"refusal shard {index} of {count}: {len(cases)} of {len(observers)} variants, "
+          f"{sum(len(case.variant.rebuilt) for case in cases)} of {planned} module builds", flush=True)
     results = build_variants([case.variant for case in cases],
                              lambda variant: observers[variant.label](variant))
     for case, result in zip(cases, results):

@@ -28,10 +28,8 @@ execution matched to a terminating LCB execution does not end in exhaustion
 may exhaust their resources, and the theorem says nothing about exhaustion of the
 program as run.
 
-Scope: `passes` is the reference registry bundle. The shipped `concrete build` calls
-`Stages.compile`, whose lowering sequence differs, and then `Stages.prepareLCB`. The
-theorem covers the reference registry bundle pending the CLI cutover (R-0743 step 7),
-not the shipped CLI.
+Scope: `passes` is the reference registry bundle, which `concrete build` runs on the
+checked route (`Driver.production_eq`, `Driver.run_refines`).
 -/
 
 namespace Concrete.Slice0EndToEnd
@@ -42,7 +40,7 @@ open ConcreteSpec.StageGrammar
 
 /-- The reference Slice 0 registry bundle: each registry field is wired to the stage
 implementation that its registered validation theorem covers, with no intra-IR passes.
-The shipped `concrete build` does not run it yet; it calls `Stages.compile`. -/
+`concrete build` runs it (`Driver.production_eq`). -/
 def passes (profile : Profile) : Passes slice0 profile where
   lex := Concrete.Lex.lexStream
   elaborate := Concrete.IntegratedCore.elaborate slice0
@@ -250,8 +248,8 @@ LCB execution has a divergent source execution with the same visible trace, and 
 output is safe. Observations use the LCB runtime convention in the input's project,
 which has no resource-exhaustion observation.
 
-The theorem covers the reference registry bundle pending the CLI cutover. The shipped
-`concrete build` runs `Stages.compile` and `Stages.prepareLCB`, which it does not cover. -/
+`Driver.run_refines` instantiates the theorem at the run whose output `concrete build`
+writes. -/
 theorem registered_refines {target : Backend.LCB.Target} {maxSlots maxStack maxWork : Nat}
     (route : Route) {input : Source}
     {output : LCBInput (LCBProfile target maxSlots maxStack maxWork)}

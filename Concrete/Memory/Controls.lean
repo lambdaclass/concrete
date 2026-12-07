@@ -1,6 +1,7 @@
 import Concrete.Memory.Refinement
 import Concrete.Memory.StepSimulation
 import Concrete.Memory.Validate
+import Concrete.Memory.Evaluate
 import ConcreteSpec.Proofs.Memory
 
 namespace Concrete.Memory
@@ -83,6 +84,16 @@ theorem observes_42 : ∃ m, lowerGraph (language := Language) mir = .ok m ∧
     target.observes m (.returned 42 ByteArray.empty) := by
   exact ⟨memory, lowered, _, ⟨start, by with_unfolding_all rfl,
     .cons opens (.cons binds (.nil _))⟩, by with_unfolding_all rfl⟩
+
+/-- The executable evaluator reaches the same observation on the lowering result, and
+`Evaluate.evaluate_sound` turns that evaluation into the hosted execution. -/
+theorem evaluates_42 : ∃ m, lowerGraph (language := Language) mir = .ok m ∧
+    Evaluate.evaluate m 3 = .ok result ∧ target.observes m result :=
+  ⟨memory, lowered, by with_unfolding_all rfl, Evaluate.evaluate_sound (fuel := 3) (by with_unfolding_all rfl)⟩
+
+/-- One step short of the return, the evaluator refuses for fuel instead of guessing. -/
+theorem evaluate_short_fuel : Evaluate.evaluate memory 2 = .error .fuel := by
+  with_unfolding_all rfl
 
 private def unplaced : M := {mir.logicalView with layouts := [(mir.entry, [])]}
 

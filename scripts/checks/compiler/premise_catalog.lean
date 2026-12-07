@@ -181,11 +181,11 @@ private theorem boundedToLCB :
 
 -- The image step after the composed theorem, written independently: a build is admitted
 -- only through a handoff that consumes the exact registered output and produces the image.
-private abbrev imageProfile (profile : Concrete.ImageTheorem.Profile) (maxWork : Nat) : Concrete.Interfaces.Profile :=
-  ⟨.lcb, profile.target, profile.maxBIRSlots, profile.maxImageStackBytes, maxWork⟩
+private abbrev imageProfile (profile : Concrete.ImageTheorem.Profile) : Concrete.Interfaces.Profile :=
+  ⟨.lcb, profile.target, profile.maxBIRSlots, profile.maxImageStackBytes, profile.maxSSAWork⟩
 
-private def checkerHandoff (profile : Concrete.ImageTheorem.Profile) {maxWork : Nat} (tools : NativeTools)
-    (resolve : ToolResolver) (output : LCBInput (imageProfile profile maxWork))
+private def checkerHandoff (profile : Concrete.ImageTheorem.Profile) (tools : NativeTools)
+    (resolve : ToolResolver) (output : LCBInput (imageProfile profile))
     (build : RegistryLCBBuild) : Prop :=
   pinnedLCBRevision = some build.revision ∧
   build.compilerIdentity = LeanCompilerBackend.Verified.compilerBuildIdentity ∧
@@ -202,8 +202,8 @@ private def checkerHandoff (profile : Concrete.ImageTheorem.Profile) {maxWork : 
 
 private def checkerLCBPremises {Env : Type} {profile : Concrete.ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
-    {maxWork : Nat} (project : ConcreteSpec.Core.SourcePathSpan.Project)
-    (output : LCBInput (imageProfile profile maxWork)) (build : RegistryLCBBuild) : Prop :=
+    (project : ConcreteSpec.Core.SourcePathSpan.Project)
+    (output : LCBInput (imageProfile profile)) (build : RegistryLCBBuild) : Prop :=
   (LeanCompilerBackend.Verified.validateJob (Concrete.Backend.LCB.job output.body) = .ok () →
     lcbPath profile.target = .lcbVerified →
     Concrete.Contracts.Refines (LCBInput.Execution Empty project) n.lcbBodyAssembly output
@@ -222,8 +222,8 @@ private def checkerLCBPremises {Env : Type} {profile : Concrete.ImageTheorem.Pro
 
 private def imageConclusion {Env : Type} {profile : Concrete.ImageTheorem.Profile}
     {platform : TargetReference Env profile.target} (n : NativeModels Env profile platform)
-    {maxWork : Nat} (project : ConcreteSpec.Core.SourcePathSpan.Project)
-    (output : LCBInput (imageProfile profile maxWork)) (image : ByteArray) : Prop :=
+    (project : ConcreteSpec.Core.SourcePathSpan.Project)
+    (output : LCBInput (imageProfile profile)) (image : ByteArray) : Prop :=
   (∀ env, LaunchReady n image env →
     Concrete.Contracts.PrefixSafety (LCBInput.Execution Empty project) n.process output (image, env)) ∧
   (∀ env, RunReady n image env →
@@ -233,9 +233,9 @@ private def imageConclusion {Env : Type} {profile : Concrete.ImageTheorem.Profil
 
 private def imageGapContract : Prop :=
   ∀ {Env : Type} {profile : Concrete.ImageTheorem.Profile} {platform : TargetReference Env profile.target}
-    (n : NativeModels Env profile platform) (tools : NativeTools) {maxWork : Nat} (route : Route)
-    {input : Source} {output : LCBInput (imageProfile profile maxWork)},
-    (Registry.pipeline (checkerPasses (imageProfile profile maxWork)) route).run input = .ok output →
+    (n : NativeModels Env profile platform) (tools : NativeTools) (route : Route)
+    {input : Source} {output : LCBInput (imageProfile profile)},
+    (Registry.pipeline (checkerPasses (imageProfile profile)) route).run input = .ok output →
     ∀ resolve build, checkerHandoff profile tools resolve output build →
       checkerLCBPremises n input.project output build →
       imageConclusion n input.project output build.image
@@ -244,19 +244,19 @@ private def imageGapContract : Prop :=
 -- handoff that consumes a different output than the one the registry produced.
 private def unboundImageGap : Prop :=
   ∀ {Env : Type} {profile : Concrete.ImageTheorem.Profile} {platform : TargetReference Env profile.target}
-    (n : NativeModels Env profile platform) (_tools : NativeTools) {maxWork : Nat} (route : Route)
-    {input : Source} {output : LCBInput (imageProfile profile maxWork)},
-    (Registry.pipeline (checkerPasses (imageProfile profile maxWork)) route).run input = .ok output →
+    (n : NativeModels Env profile platform) (_tools : NativeTools) (route : Route)
+    {input : Source} {output : LCBInput (imageProfile profile)},
+    (Registry.pipeline (checkerPasses (imageProfile profile)) route).run input = .ok output →
     ∀ (_resolve : ToolResolver) build,
       checkerLCBPremises n input.project output build →
       imageConclusion n input.project output build.image
 
 private def foreignHandoffImageGap : Prop :=
   ∀ {Env : Type} {profile : Concrete.ImageTheorem.Profile} {platform : TargetReference Env profile.target}
-    (n : NativeModels Env profile platform) (tools : NativeTools) {maxWork : Nat} (route : Route)
-    {input : Source} {output : LCBInput (imageProfile profile maxWork)},
-    (Registry.pipeline (checkerPasses (imageProfile profile maxWork)) route).run input = .ok output →
-    ∀ (other : LCBInput (imageProfile profile maxWork)) resolve build,
+    (n : NativeModels Env profile platform) (tools : NativeTools) (route : Route)
+    {input : Source} {output : LCBInput (imageProfile profile)},
+    (Registry.pipeline (checkerPasses (imageProfile profile)) route).run input = .ok output →
+    ∀ (other : LCBInput (imageProfile profile)) resolve build,
       checkerHandoff profile tools resolve other build →
       checkerLCBPremises n input.project output build →
       imageConclusion n input.project output build.image
@@ -268,7 +268,7 @@ private def commonValidated : List ExternalPremise :=
   [.loader, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration, .digestBinding]
 
 private def driverOnly : LoweringPath → List ExternalPremise
-  | .llvm => [.llvmPrinter, .llvmObject]
+  | .llvm => [.llvmPrinter, .llvmModuleWellFormed, .llvmModuleSemantics, .llvmObject]
   | .lcbVerified => [.lcbNative, .runtimeLowering, .assembler]
   | .lcbCompatibility => [.lcbCompatibility, .runtimeLowering, .assembler]
 

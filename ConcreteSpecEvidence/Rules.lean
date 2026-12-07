@@ -865,6 +865,12 @@ theorem depthRefused : RuleRefused Project.Manifest.DepthAccepted "[a.b.c.d.e.f.
   unfold RuleRefused
   cbv <;> decide
 
+/-- Revision 3: an array-of-tables header spends the same path budget as a table header. -/
+theorem depthArrayTableRefused : RuleRefused Project.Manifest.DepthAccepted
+    "[[a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p.q]]" := by
+  unfold RuleRefused
+  cbv <;> decide
+
 theorem syntaxAccepted : RuleAccepted Project.Manifest.SyntaxAccepted "a = true" := by
   unfold RuleAccepted
   cbv <;> decide
@@ -872,6 +878,138 @@ theorem syntaxAccepted : RuleAccepted Project.Manifest.SyntaxAccepted "a = true"
 theorem syntaxRefused : RuleRefused Project.Manifest.SyntaxAccepted "a = " := by
   unfold RuleRefused
   cbv <;> decide
+
+/-- Revision 2: every TOML 1.0.0 integer form is accepted, and a bare value outside that grammar
+is refused. -/
+theorem syntaxIntegerAccepted : RuleAccepted Project.Manifest.SyntaxAccepted "a = 0x3D09000" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+theorem syntaxIntegerRefused : RuleRefused Project.Manifest.SyntaxAccepted "a = 1__0" := by
+  unfold RuleRefused
+  cbv <;> decide
+
+/-- Revision 3: the whole TOML 1.0.0 grammar is accepted, floats, date-times and arrays of tables
+included, and a bare value outside it, such as an impossible date, is refused. -/
+theorem syntaxFloatAccepted : RuleAccepted Project.Manifest.SyntaxAccepted "a = 6.626e-34" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+theorem syntaxDateTimeAccepted : RuleAccepted Project.Manifest.SyntaxAccepted
+    "a = 1979-05-27 07:32:00.5-07:00" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+theorem syntaxArrayTableAccepted : RuleAccepted Project.Manifest.SyntaxAccepted "[[a]]\n[[a]]" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+theorem syntaxDateRefused : RuleRefused Project.Manifest.SyntaxAccepted "a = 1979-02-30" := by
+  unfold RuleRefused
+  cbv <;> decide
+
+/-- A day its month lacks in that year is refused: February 29 only in a leap year. -/
+theorem syntaxLeapDayRefused : RuleRefused Project.Manifest.SyntaxAccepted
+    "a = 2023-02-29" := by
+  unfold RuleRefused
+  cbv <;> decide
+
+theorem syntaxLeapDayAccepted : RuleAccepted Project.Manifest.SyntaxAccepted
+    "a = 2024-02-29" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+/-- A second 60 is a leap second, accepted only where one can occur: at 23:59 UTC on the last day
+of a month, after the offset. The paired controls differ only in the field the rule judges. -/
+theorem syntaxSecondSixtyRefused : RuleRefused Project.Manifest.SyntaxAccepted
+    "a = 1979-05-27T07:32:60Z" := by
+  unfold RuleRefused
+  cbv <;> decide
+
+theorem syntaxSecondFiftyNineAccepted : RuleAccepted Project.Manifest.SyntaxAccepted
+    "a = 1979-05-27T07:32:59Z" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+theorem syntaxLeapSecondAccepted : RuleAccepted Project.Manifest.SyntaxAccepted
+    "a = 2016-12-31T23:59:60Z" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+/-- At `+01:00`, local 00:59 on January 1 is 23:59 UTC on December 31: a leap second can occur. -/
+theorem syntaxLeapSecondOffsetAccepted : RuleAccepted Project.Manifest.SyntaxAccepted
+    "a = 2017-01-01T00:59:60+01:00" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+/-- At `+01:00`, local 23:59 on December 31 is 22:59 UTC: no leap second can occur. -/
+theorem syntaxLeapSecondLocalOnlyRefused : RuleRefused Project.Manifest.SyntaxAccepted
+    "a = 2016-12-31T23:59:60+01:00" := by
+  unfold RuleRefused
+  cbv <;> decide
+
+theorem syntaxLeapSecondLocalOnlyFiftyNineAccepted : RuleAccepted Project.Manifest.SyntaxAccepted
+    "a = 2016-12-31T23:59:59+01:00" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+/-- A local date-time's second 60 is accepted where some offset puts it at 23:59 UTC on a month's
+last day (`leapSecondLocal_iff`), and refused where none does; a local time's in every minute. -/
+theorem syntaxLeapSecondLocalDateTimeAccepted : RuleAccepted Project.Manifest.SyntaxAccepted
+    "a = 2017-01-01T07:32:60" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+theorem syntaxLeapSecondLocalDateTimeRefused : RuleRefused Project.Manifest.SyntaxAccepted
+    "a = 2017-01-02T07:32:60" := by
+  unfold RuleRefused
+  cbv <;> decide
+
+theorem syntaxLeapSecondLocalTimeAccepted : RuleAccepted Project.Manifest.SyntaxAccepted
+    "a = 07:32:60" := by
+  unfold RuleAccepted
+  cbv <;> decide
+
+theorem schemaItemAccepted : RuleAccepted Project.Manifest.SchemaItemKnown
+    (.key ["language-rules-version"]) := by
+  unfold RuleAccepted
+  decide
+
+theorem schemaItemRefused : RuleRefused Project.Manifest.SchemaItemKnown
+    (.table ["policy"]) := by
+  unfold RuleRefused
+  decide
+
+/-- Revision 3: no array of tables is known to version 0.1, not even one at the budgets path. -/
+theorem schemaArrayTableRefused : RuleRefused Project.Manifest.SchemaItemKnown
+    (.arrayTable ["budgets"]) := by
+  unfold RuleRefused
+  decide
+
+theorem languageRulesVersionAccepted : RuleAccepted Project.Manifest.LanguageRulesVersionValueAccepted
+    (.string "0.1") := by
+  unfold RuleAccepted
+  decide
+
+theorem languageRulesVersionRefused : RuleRefused Project.Manifest.LanguageRulesVersionValueAccepted
+    (.string "0.01") := by
+  unfold RuleRefused
+  decide
+
+theorem ssaWorkTicksAccepted : RuleAccepted Project.Manifest.SSAWorkTicksAccepted
+    (.integer 9223372036854775807) := by
+  unfold RuleAccepted
+  decide
+
+theorem ssaWorkTicksRefused : RuleRefused Project.Manifest.SSAWorkTicksAccepted
+    (.integer 9223372036854775808) := by
+  unfold RuleRefused
+  decide
+
+/-- A float is a well-formed value of the wrong type. -/
+theorem ssaWorkTicksFloatRefused : RuleRefused Project.Manifest.SSAWorkTicksAccepted .float := by
+  unfold RuleRefused
+  decide
 
 end ProjectRegistry
 
@@ -1073,8 +1211,23 @@ def registeredRuleExamples : List RuleExample :=
    ⟨``Project.Manifest.EncodingAccepted, ``ProjectRegistry.encodingRefused⟩,
    ⟨``Project.Manifest.DepthAccepted, ``ProjectRegistry.depthAccepted⟩,
    ⟨``Project.Manifest.DepthAccepted, ``ProjectRegistry.depthRefused⟩,
+   ⟨``Project.Manifest.DepthAccepted, ``ProjectRegistry.depthArrayTableRefused⟩,
    ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxAccepted⟩,
-   ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxRefused⟩] ++
+   ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxRefused⟩,
+   ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxIntegerAccepted⟩,
+   ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxIntegerRefused⟩,
+   ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxFloatAccepted⟩,
+   ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxDateTimeAccepted⟩,
+   ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxArrayTableAccepted⟩,
+   ⟨``Project.Manifest.SyntaxAccepted, ``ProjectRegistry.syntaxDateRefused⟩,
+   ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaItemAccepted⟩,
+   ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaItemRefused⟩,
+   ⟨``Project.Manifest.SchemaItemKnown, ``ProjectRegistry.schemaArrayTableRefused⟩,
+   ⟨``Project.Manifest.LanguageRulesVersionValueAccepted, ``ProjectRegistry.languageRulesVersionAccepted⟩,
+   ⟨``Project.Manifest.LanguageRulesVersionValueAccepted, ``ProjectRegistry.languageRulesVersionRefused⟩,
+   ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksAccepted⟩,
+   ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksRefused⟩,
+   ⟨``Project.Manifest.SSAWorkTicksAccepted, ``ProjectRegistry.ssaWorkTicksFloatRefused⟩] ++
   [⟨``Slice0Rules.Lexed, ``Slice0Rules.lexAccepted⟩,
    ⟨``Slice0Rules.Lexed, ``Slice0Rules.lexRefused⟩,
    ⟨``Slice0Rules.ParserCanStep, ``Slice0Rules.parserStepAccepted⟩,

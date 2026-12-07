@@ -1,4 +1,4 @@
-import Concrete.Stages
+import Concrete.Driver.Registry
 import ConcreteSpecEvidence.Ident
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
@@ -88,66 +88,141 @@ private def checkLexer : IO Unit := do
       tokens.all (fun t => decide (t.span.fileId = fileId)) do
     throw (IO.userError s!"lexer reported unexpected spans: {repr tokens}")
 
+private abbrev lcbProfile : Concrete.Interfaces.Profile :=
+  Concrete.Driver.productionProfile .lcb .x86_64Linux Concrete.Driver.productionSSAWork
+
+/-- The trap table of the unchecked run of `concrete build`'s pipeline on `input`, which keeps
+every addition origin. -/
+private def registeredSites (input : Concrete.Stages.Input) :
+    Except Concrete.Refusal Concrete.Interfaces.TrapTable :=
+  ((Concrete.Driver.run (Concrete.Driver.production lcbProfile) .unchecked input.stageSource).map
+    (fun (output : Concrete.Interfaces.LCBInput lcbProfile) => output.sites)).mapError
+    (Concrete.Driver.Failure.toRefusal .lcb)
+
+/-- The site's lexical origin, projected into `project` with its recorded coordinates. -/
+private def originSpan (project : Project) (origin : ConcreteSpec.StageInterface.FileSpan) :
+    Option (ScopedSpan project) := do
+  let projected ← projectSpanAt project origin.file origin.startOffset origin.endOffset
+  if projected.line = origin.line ∧ projected.col = origin.col then some projected else none
+
+/-- The BIR carrier of the checked run of `concrete build`'s pipeline on `input`: the run's
+own stage output (`Driver.afterAdmissionCarriers`, whose final output is the run's,
+`Driver.afterAdmissionCarriers_output`). BIR keeps its project. -/
+private def registeredBIR (input : Concrete.Stages.Input) :
+    Except Concrete.Refusal
+      (Concrete.Interfaces.BIR (Concrete.Interfaces.sliceLoweringLanguage
+        ConcreteSpec.StageInterface.slice0) lcbProfile) :=
+  (((Concrete.Driver.front (Concrete.Driver.production lcbProfile) input.stageSource).bind
+    (Concrete.Driver.afterAdmissionCarriers (Concrete.Driver.production lcbProfile))).map
+      (·.bir)).mapError (Concrete.Driver.Failure.toRefusal .lcb)
+
+/-- The project-substitution control at the registered carrier: the BIR the run produces
+binds its operator origin to the source's bytes through its own project, and rebuilding it
+with `replacement`'s project and the original payload loses that binding. -/
+private def checkCarrierProject (input : Concrete.Stages.Input) (replacement : Project)
+    (op : ConcreteSpec.StageInterface.FileSpan) : IO Unit := do
+  let .ok bir := registeredBIR input
+    | throw (IO.userError "the checked run refused the source")
+  unless bir.origins.any (·.lexical == op) do
+    throw (IO.userError "the BIR carrier lost the operator origin")
+  let some span := originSpan bir.project op
+    | throw (IO.userError "the BIR carrier's project does not issue the operator span")
+  unless (bindSource bir.project input.project span).isSome &&
+      (bindSource bir.project replacement span).isNone do
+    throw (IO.userError "the BIR carrier's project is not the source project")
+  let swapped : Concrete.Interfaces.BIR _ lcbProfile := { bir with project := replacement }
+  let some reissued := originSpan swapped.project op
+    | throw (IO.userError "the edited project does not issue the operator range")
+  unless (bindSource swapped.project input.project reissued).isNone do
+    throw (IO.userError "a carrier rebuilt under an edited project still binds to the source")
+
+/-- The `+` leaves of a registered parse tree, in order. -/
+private partial def plusLeaves : ConcreteSpec.StageInterface.SyntaxTree →
+    List ConcreteSpec.StageInterface.FileSpan
+  | .leaf token => if token.value.kind == .plus then [token.span] else []
+  | .node _ fields => fields.flatMap plusLeaves
+
+/-- The per-stage correspondence of one addition's span on the registered front end
+(`Driver.front` of `concrete build`'s pipeline: its lexer, parser, elaborator and admission
+stages, run one at a time): the lexer's `+` token span, the parse tree's `+` leaf, the
+elaborated return statement's operator span, and the admitted Core operation's lexical origin
+are one span, and the return statement's span names `fileId`. Returns that span. -/
+private def checkFrontSpans (input : Concrete.Stages.Input) (fileId : FileId) (index : Nat) :
+    IO ConcreteSpec.StageInterface.FileSpan := do
+  let r := Concrete.Interfaces.registry (Concrete.Driver.production lcbProfile)
+  let .ok stream := r.lexer.run input.stageSource
+    | throw (IO.userError s!"registered lexer refused file {index}")
+  let [token] := (stream.tokens.toList.filter (·.decoded.value.kind == .plus)).map (·.decoded.span)
+    | throw (IO.userError s!"expected one addition token in file {index}")
+  let .ok parsed := r.parser.run stream
+    | throw (IO.userError s!"registered parser refused file {index}")
+  let .inl tree := cast (ConcreteSpec.StageGrammar.sliceGrammarStartShape _) parsed.tree
+    | throw (IO.userError s!"registered parser returned no syntax tree for file {index}")
+  let [leaf] := plusLeaves tree
+    | throw (IO.userError s!"expected one addition leaf in the parse tree of file {index}")
+  let .ok pending := r.elaborator.run parsed
+    | throw (IO.userError s!"registered elaborator refused file {index}")
+  let .pending _ (.zero program) _ := pending
+    | throw (IO.userError s!"registered elaborator gave no Slice 0 program for file {index}")
+  let [.ret (.add _ _ operator) statement] := program.body
+    | throw (IO.userError s!"expected one return addition in file {index}")
+  let .ok admitted := r.admission.run pending
+    | throw (IO.userError s!"registered admission refused file {index}")
+  let adds := admitted.core.machineProgram.operations.filterMap fun (site, op) =>
+    match op with
+    | .expression (.add ..) => some site
+    | _ => none
+  let [site] := adds
+    | throw (IO.userError s!"expected one admitted Core addition in file {index}")
+  let some origin := admitted.core.machineProgram.origins.find? (·.1 == site)
+    | throw (IO.userError s!"the admitted Core addition of file {index} has no origin")
+  let ast := ConcreteSpec.StageInterface.surfaceFileSpan operator
+  unless decide (token = leaf ∧ leaf = ast ∧ ast = origin.2.lexical ∧ statement.fileId = fileId ∧
+      token.file = fileId) do
+    throw (IO.userError s!"the registered front end changed the operator's source span in file {index}")
+  return token
+
 private def checkCompilerFiles : IO Unit := do
   let source := SourceText.ofBytes "fn main() -> u8 { return 20 + 22; }".toUTF8.data.toList
   let project ← loadFiles 2 source
   let edited := SourceText.ofBytes "fn main() -> u8 { return 20 + 23; }".toUTF8.data.toList
   let editedProject ← loadFiles 2 edited
-  if (Concrete.Stages.compileFile project ⟨2⟩).isOk then
+  if ((Concrete.Stages.Input.resolve project ⟨2⟩).bind registeredSites).isOk then
     throw (IO.userError "compiler accepted an out-of-range file ID")
   let mut sites := []
   for index in [:2] do
     let fileId : FileId := ⟨index⟩
-    let .ok out := Concrete.Stages.compileFile project fileId
+    let .ok input := Concrete.Stages.Input.resolve project fileId
+      | throw (IO.userError s!"loader refused file {index}")
+    let .ok table := registeredSites input
       | throw (IO.userError s!"compiler refused file {index}")
-    let [site] := out.core.sites
+    let #[entry] := table
       | throw (IO.userError s!"expected one addition site in file {index}")
-    let [.ret (.add _ _ parsed) statement] := out.ast.body
-      | throw (IO.userError s!"expected one return addition in file {index}")
-    let some token := out.tokens.find? (fun t => t.value.kind == .plus)
-      | throw (IO.userError s!"missing addition token in file {index}")
-    unless decide (token.span = parsed ∧ parsed = site.operator ∧ statement.fileId = fileId) do
-      throw (IO.userError "parser or elaborator changed the source span")
-    let op := site.operator
-    let some projected := out.operatorSpan 0
+    let front ← checkFrontSpans input fileId index
+    let op := entry.origin.lexical
+    unless decide (front = op) do
+      throw (IO.userError "the pipeline changed the operator's source span after admission")
+    let some projected := originSpan project op
       | throw (IO.userError "operator range could not be projected")
-    let some bound := bindSource out.project project projected
+    let some bound := bindSource project project projected
       | throw (IO.userError "operator range could not be bound")
     -- Reissuing the raw range in the edited table reproduces the old false acceptance.
-    let some reissued := projectSpanAt editedProject op.fileId op.start op.stop
+    let some reissued := projectSpanAt editedProject op.file op.startOffset op.endOffset
       | throw (IO.userError "edited fixture changed the operator range")
     unless decide (reissued.toSpan = projected.toSpan) &&
         (bindSource editedProject editedProject reissued).isSome do
       throw (IO.userError "edited fixture did not reproduce raw-range rebinding")
-    unless (bindSource out.project editedProject projected).isNone do
+    unless (bindSource project editedProject projected).isNone do
       throw (IO.userError "compiled operator span rebound to changed bytes at the same path")
+    checkCarrierProject input editedProject op
     let expected ← pathFor index
-    unless decide (op.fileId = fileId ∧ bound.path = expected ∧
-        op.line = projected.line ∧ op.column = projected.col) do
+    unless decide (bound.path = expected) do
       throw (IO.userError "operator site did not resolve to its issuing file and coordinates")
     sites := op :: sites
   let [second, first] := sites | throw (IO.userError "missing operator sites")
-  unless decide (first ≠ second ∧ first.start = second.start ∧ first.stop = second.stop ∧
-      first.line = second.line ∧ first.column = second.column) do
+  unless decide (first ≠ second ∧ first.startOffset = second.startOffset ∧
+      first.endOffset = second.endOffset ∧ first.line = second.line ∧ first.col = second.col) do
     throw (IO.userError "identical text in different files must have distinct operator spans")
-
--- Rebuilding an output with an edited project and the original payload must fail.
-example (_out : Concrete.Stages.Output) (_replacement : Concrete.Stages.Input) : True := by
-  fail_if_success
-    have _swapped : Concrete.Stages.Output := by
-      constructor
-      case project => exact _replacement.project
-      case fileId => exact _out.fileId
-      case tokens => exact _out.tokens
-      case ast => exact _out.ast
-      case core => exact _out.core
-      case evidence => exact _out.evidence
-      case mir => exact _out.mir
-      case memory => exact _out.memory
-      case bir => exact _out.bir
-      all_goals first | exact _out.provenance | trivial
-    trivial
-  trivial
 
 private def checkSingleFile : IO Unit := do
   let source := "fn main() -> u8 { return 20 + 22; }".toUTF8
@@ -156,13 +231,16 @@ private def checkSingleFile : IO Unit := do
     | throw (IO.userError "single-file loader refused the source")
   let .ok replacement := Concrete.Stages.Input.load "main.con" edited
     | throw (IO.userError "single-file loader refused the edited source")
-  let .ok out := Concrete.Stages.compile input
+  let .ok table := registeredSites input
     | throw (IO.userError "compiler refused the single-file source")
-  let some span := out.operatorSpan 0
-    | throw (IO.userError "single-file compile lost the elaborated operator site")
-  unless (bindSource out.project input.project span).isSome &&
-      (bindSource out.project replacement.project span).isNone do
+  let some entry := table[0]?
+    | throw (IO.userError "single-file compile lost the operator site")
+  let some span := originSpan input.project entry.origin.lexical
+    | throw (IO.userError "single-file compile lost the operator's coordinates")
+  unless (bindSource input.project input.project span).isSome &&
+      (bindSource input.project replacement.project span).isNone do
     throw (IO.userError "single-file compile lost the issuing source bytes")
+  checkCarrierProject input replacement.project entry.origin.lexical
 
 private def checkSpan {project : Project} (id : FileId) (offset : Nat)
     (result : Option (ScopedSpan project)) : IO (ScopedSpan project) := do
