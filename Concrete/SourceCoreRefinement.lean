@@ -39,7 +39,8 @@ private theorem binding_origin {p : EarlyProgram} {i : Nat} {b : LocatedBinding}
       origin.lexical = surfaceFileSpan b.operationSpan := by
   let rows := (AdmissionView.zero p).located.bindings
   let origins := (AdmissionView.zero p).located.bindingOrigins
-  have atRow : rows[i]? = some ⟨.slice0 b.statement, b.operationSpan, b.declarationSpan, b.name⟩ := by
+  have atRow : rows[i]? = some ⟨.slice0 b.statement, b.operationSpan, b.declarationSpan,
+      b.readSpans.map Prod.snd, b.name⟩ := by
     simp [rows, AdmissionView.located, List.getElem?_map, index]
   have projection :
       (origins[i]?).map (fun entry => (entry.1, entry.2.lexical)) =

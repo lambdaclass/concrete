@@ -921,7 +921,8 @@ structure LocatedBinding where
     | .add .. => Surface0.Span × Surface0.Span
   name : ConstructName := .unnamed none
 
-private def LocatedBinding.readSpans (b : LocatedBinding) : List (ConcreteSpec.Atom × Surface0.Span) :=
+/-- The Core reads of a Slice 0 binding with the written span of each, in read order. -/
+def LocatedBinding.readSpans (b : LocatedBinding) : List (ConcreteSpec.Atom × Surface0.Span) :=
   match b with
   | ⟨⟨_, .atom a⟩, span, _, _, _⟩ => [(a.toCore, span)]
   | ⟨⟨_, .add l r⟩, _, _, (ls, rs), _⟩ => [(l.toCore, ls), (r.toCore, rs)]
@@ -967,14 +968,18 @@ inductive StraightBinding where
   | bind (binder : ConcreteSpec.Binder) (ty : StraightType) (rhs : StraightExpr)
   | destructure (name : Name) (rhs : StraightExpr)
 
+/-- A body's terminator. A return carries the span of its written result operand. -/
 inductive StraightEnd where
-  | ret (atom : ConcreteSpec.Slice0.Atom)
+  | ret (atom : ConcreteSpec.Slice0.Atom) (result : Surface0.Span)
   | abort
 
+/-- A located binding. `operandSpans` holds the ordered operand slots: the written operand of each
+Core read of the operation, in the checker's read order (`StraightBinding.reads`). -/
 structure LocatedStraightBinding where
   statement : StraightBinding
   operationSpan : Surface0.Span
   declarationSpan : Surface0.Span
+  operandSpans : List Surface0.Span
   name : ConstructName := .unnamed none
 
 structure StraightProgram where
@@ -994,8 +999,8 @@ def AdmissionView.slice : AdmissionView → Slice
 def AdmissionView.located : AdmissionView → StraightProgram
   | .one p => p
   | .zero p => ⟨[], p.bindings.map (fun b =>
-      ⟨.slice0 b.statement, b.operationSpan, b.declarationSpan, b.name⟩),
-      .ret p.ret, p.returnSpan⟩
+      ⟨.slice0 b.statement, b.operationSpan, b.declarationSpan, b.readSpans.map Prod.snd, b.name⟩),
+      .ret p.ret p.resultSpan, p.returnSpan⟩
 
 def StraightType.toCore : StraightType → Ty
   | .u8 => .scalar (.int .u8)
@@ -1019,11 +1024,11 @@ def AdmissionView.program : AdmissionView → ConcreteSpec.Program
   | .one p =>
     ⟨List.map Prod.snd p.decls, p.bindings.map (StraightBinding.toCore ∘ LocatedStraightBinding.statement),
       match p.ending with
-      | .ret a => .ret a.toCore
+      | .ret a _ => .ret a.toCore
       | .abort => .abort ⟨p.bindings.length⟩⟩
 
 def StraightProgram.endingOrigin (p : StraightProgram) : SiteId × Origin :=
-  let endKey : KeyConstruct := ⟨(match p.ending with | .ret _ => .return | .abort => .abort), .unnamed none, []⟩
+  let endKey : KeyConstruct := ⟨(match p.ending with | .ret .. => .return | .abort => .abort), .unnamed none, []⟩
   earlyOrigin ⟨p.bindings.length⟩ p.endSpan earlyEntry (endKey.key [])
 
 def StraightProgram.bindingOrigins (p : StraightProgram) : AList SiteId Origin :=
@@ -1046,6 +1051,24 @@ def StraightBinding.rhs : StraightBinding → StraightExpr
   | .slice0 s => .scalar s.e
   | .bind _ _ rhs | .destructure _ rhs => rhs
 
+/-- The Core reads of a binding's operation, in the checker's read order. -/
+def StraightBinding.reads (b : StraightBinding) : List ConcreteSpec.Atom := b.rhs.toCore.atoms
+
+/-- Every Core read of a binding has exactly one written operand slot. -/
+def LocatedStraightBinding.SlotsWF (b : LocatedStraightBinding) : Prop :=
+  b.operandSpans.length = b.statement.reads.length
+
+/-- The written result operand of a returning ending. -/
+def StraightEnd.resultSpan : StraightEnd → Option Surface0.Span
+  | .ret _ result => some result
+  | .abort => none
+
+/-- The located program's diagnostic spans beyond its operation origins: declaration names,
+binders, the result operand and every operand slot. -/
+def StraightProgram.diagnosticSpans (p : StraightProgram) : List Surface0.Span :=
+  p.declarations.map Prod.snd ++ p.bindings.map (·.declarationSpan) ++ p.ending.resultSpan.toList ++
+    p.bindings.flatMap (·.operandSpans)
+
 /-- A binding whose operation is a checked addition, the only binding that can trap. -/
 def StraightBinding.traps (b : StraightBinding) : Bool :=
   match b.rhs with
@@ -1066,7 +1089,7 @@ def StraightProgram.trapSites (p : StraightProgram) : List (Nat × Surface0.Span
   bindingSites 0 p.bindings ++
     match p.ending with
     | .abort => [(p.bindings.length, p.endSpan)]
-    | .ret _ => []
+    | .ret .. => []
 
 def StraightExpr.integrated : StraightExpr → EarlyExpr
   | .scalar e => earlyExpression e
@@ -1093,7 +1116,7 @@ def StraightBinding.bound (b : StraightBinding) : Nat :=
 
 def StraightProgram.freshBase (p : StraightProgram) : Nat :=
   p.bindings.foldr (fun b n => max b.statement.bound n)
-    (match p.ending with | .ret a => atomBound a | .abort => 0)
+    (match p.ending with | .ret a _ => atomBound a | .abort => 0)
 
 def StraightBinding.target (b : StraightBinding) (fresh position : Nat) : Var :=
   b.destination.getD ⟨fresh + position⟩
@@ -1109,13 +1132,13 @@ def StraightProgram.owners (fresh : Nat) : List LocatedStraightBinding → Nat �
 
 def StraightEnd.toCore (ending : StraightEnd) (site : SiteId) : Terminator :=
   match ending with
-  | .ret a => .ret a.toCore
+  | .ret a _ => .ret a.toCore
   | .abort => .abort site
 
 def StraightEnd.machine {slice owners decls} (ending : StraightEnd) (site : SiteId) :
     Exec.Stmt ((sliceLanguage slice).instrumented owners decls) :=
   match ending with
-  | .ret a => .ret (.read (earlyOperand a)) site
+  | .ret a _ => .ret (.read (earlyOperand a)) site
   | .abort => .abort site
 
 def StraightProgram.machineBody {slice owners decls} (fresh : Nat)
@@ -1217,16 +1240,22 @@ def CoreInput.LocationsWF {language : CoreLanguage} (input : CoreInput language)
   ∀ (site : SiteId) (origin : Origin), (site, origin) ∈ input.machineProgram.origins →
     site = origin.operation ∧ ∃ span, origin.lexical.Binds input.project span
 
-/-- Diagnostic spans in addition to the machine's operation origins. -/
+/-- A Slice 0 binding carries one written span per Core read, so its located view has one operand
+slot per read. -/
+theorem AdmissionView.zero_slotsWF (p : EarlyProgram) :
+    ∀ b ∈ (AdmissionView.zero p).located.bindings, b.SlotsWF := by
+  intro b hb
+  obtain ⟨⟨⟨_, e⟩, _, _, _, _⟩, -, rfl⟩ := List.mem_map.mp hb
+  cases e <;> rfl
+
+/-- Diagnostic spans in addition to the machine's operation origins: every binding has one operand
+slot per Core read, and every declaration, binder, result and operand span binds in the project. -/
 def CoreInput.DiagnosticLocationsWF {language} (input : CoreInput language) : Prop :=
   match input.payload with
   | .integrated _ => True
   | .straightLine v _ =>
-    let reads := match v with
-      | .zero p => p.resultSpan :: p.bindings.flatMap (fun b => b.readSpans.map Prod.snd)
-      | .one _ => []
-    ∀ location ∈ List.map Prod.snd v.located.declarations ++ v.located.bindings.map (·.declarationSpan) ++ reads,
-      ∃ span, (surfaceFileSpan location).Binds input.project span
+    (∀ b ∈ v.located.bindings, b.SlotsWF) ∧
+    ∀ location ∈ v.located.diagnosticSpans, ∃ span, (surfaceFileSpan location).Binds input.project span
 
 def CoreInput.WF {language : CoreLanguage} (input : CoreInput language) : Prop :=
   input.LocationsWF ∧ input.ArgumentsWF ∧ input.DiagnosticLocationsWF
@@ -1316,7 +1345,7 @@ private def EarlyProgram.readsAt (p : EarlyProgram) (position : Nat) :=
 private def AdmissionView.context : AdmissionView → CoreContext
   | .zero _ => .slice0
   | .one p => match p.ending with
-    | .ret _ => .returning
+    | .ret .. => .returning
     | .abort => .aborting
 
 /-- Operand-type refusals point to the rejected read in the checker's traversal order. -/
@@ -1487,6 +1516,23 @@ def Rhs1.expr : Rhs1 → StraightExpr
   | .move x _ => .move x
   | .construct name _ => .construct name
 
+/-- The operand slots of a lowered operand, one per Core read in read order: an atom's own span,
+both operands of an addition, or the moved name. A constructor reads nothing. -/
+def Rhs1.operands : Rhs1 → List Surface0.Span
+  | .scalar (.atom a) => [a.span]
+  | .scalar (.add l r _) => [l.span, r.span]
+  | .move _ span => [span]
+  | .construct .. => []
+
+/-- A lowered operand has one operand slot per Core read of any binding of it. -/
+theorem Rhs1.operands_bind (rhs : Rhs1) (binder : ConcreteSpec.Binder) (ty : StraightType) :
+    rhs.operands.length = (StraightBinding.bind binder ty rhs.expr).reads.length := by
+  rcases rhs with (⟨_⟩ | ⟨_, _, _⟩) | _ | _ <;> rfl
+
+theorem Rhs1.operands_destructure (rhs : Rhs1) (name : Name) :
+    rhs.operands.length = (StraightBinding.destructure name rhs.expr).reads.length := by
+  rcases rhs with (⟨_⟩ | ⟨_, _, _⟩) | _ | _ <;> rfl
+
 /-- The written operation: an atom's own span, an addition's operator, the moved name, or a
 constructor's extent. -/
 def Rhs1.span : Rhs1 → Surface0.Span
@@ -1495,8 +1541,8 @@ def Rhs1.span : Rhs1 → Surface0.Span
   | .move _ span | .construct _ span => span
 
 def State1.emit (s : State1) (statement : StraightBinding) (operation declaration : Surface0.Span)
-    (name : ConstructName) : State1 :=
-  { s with bindings := ⟨statement, operation, declaration, name⟩ :: s.bindings }
+    (operands : List Surface0.Span) (name : ConstructName) : State1 :=
+  { s with bindings := ⟨statement, operation, declaration, operands, name⟩ :: s.bindings }
 
 def State1.fresh (s : State1) : Var × State1 :=
   (⟨s.next⟩, { s with next := s.next + 1 })
@@ -1504,7 +1550,7 @@ def State1.fresh (s : State1) : Var × State1 :=
 /-- Materialize an operand as a `u8` temporary at the operand's written operation. -/
 def Rhs1.bindTemp (rhs : Rhs1) (s : State1) : LocatedAtom × State1 :=
   let (x, s) := s.fresh
-  (⟨.var x, rhs.span⟩, s.emit (.bind (.name x) .u8 rhs.expr) rhs.span rhs.span (.unnamed none))
+  (⟨.var x, rhs.span⟩, s.emit (.bind (.name x) .u8 rhs.expr) rhs.span rhs.span rhs.operands (.unnamed none))
 
 /-- A scalar atom is read in place; every other operand is materialized first. -/
 def Rhs1.asAtom (rhs : Rhs1) (s : State1) : LocatedAtom × State1 :=
@@ -1582,21 +1628,21 @@ def body1 (decls : List String) (declarations : List (Name × Surface0.Span))
     match bound with
     | none =>
       body1 decls declarations context closeBrace scope
-        (s.emit (.bind .wild ty rhs.expr) rhs.span nameSpan (.unnamed none)) rest
+        (s.emit (.bind .wild ty rhs.expr) rhs.span nameSpan rhs.operands (.unnamed none)) rest
     | some written =>
       let (x, s) := s.fresh
       body1 decls declarations context closeBrace ((written, x) :: scope)
-        (s.emit (.bind (.name x) ty rhs.expr) rhs.span nameSpan (.named ⟨written⟩)) rest
+        (s.emit (.bind (.name x) ty rhs.expr) rhs.span nameSpan rhs.operands (.named ⟨written⟩)) rest
   | scope, s, .bind name (.destructure _) rhs nameSpan _ _ :: rest => do
     unless name ∈ decls do throw (structUndeclared context s.bindings.length name nameSpan)
     let (rhs, s) ← expr1 scope s rhs
     body1 decls declarations context closeBrace scope
-      (s.emit (.destructure ⟨name⟩ rhs.expr) rhs.span nameSpan (.unnamed none)) rest
+      (s.emit (.destructure ⟨name⟩ rhs.expr) rhs.span nameSpan rhs.operands (.unnamed none)) rest
   | scope, s, .ret value _ span :: rest => do
     let (rhs, s) ← expr1 scope s value
     let (ret, s) := rhs.asAtom s
     if let next :: _ := rest then throw (.surface (.unreachable next.span))
-    return ⟨declarations, s.bindings.reverse, .ret ret.atom, span⟩
+    return ⟨declarations, s.bindings.reverse, .ret ret.atom ret.span, span⟩
   | _, s, .call name site _ :: rest => do
     unless name = "abort" do throw (.surface (.unknownLocal name site))
     if let next :: _ := rest then throw (.surface (.unreachable next.span))

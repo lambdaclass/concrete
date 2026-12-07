@@ -140,7 +140,7 @@ by the terminator itself. -/
 def lowerEnding {slice : Slice} (p : StraightProgram) :
     MIRTerm slice × List Origin :=
   match p.ending with
-  | .ret a => (.ret (some ⟨byteTy, lowerAtom a⟩), [p.endingOrigin.2])
+  | .ret a _ => (.ret (some ⟨byteTy, lowerAtom a⟩), [p.endingOrigin.2])
   | .abort => (.trap .abort p.endingOrigin.2, [])
 
 /-- Lower a canonical `StraightProgram` and discharge table into a single-block MIR module. -/
@@ -575,7 +575,7 @@ private theorem execution_operations_eq (v : AdmissionView) :
       (v.located.bindings.zipIdx.map fun (row, i) =>
         (⟨i⟩, CoreOperation.expression row.statement.expression)) ++
       [match v.located.ending with
-       | .ret a => (v.located.endingOrigin.1, .expression (.read (earlyOperand a)))
+       | .ret a _ => (v.located.endingOrigin.1, .expression (.read (earlyOperand a)))
        | .abort => (v.located.endingOrigin.1, .abort)] := by
   have hbody : ∀ (rows : List LocatedStraightBinding) (i : Nat)
       (endStmt : Exec.Stmt ((sliceLanguage v.slice).instrumented
@@ -622,7 +622,7 @@ private theorem execution_operations_nonAbort_at (v : AdmissionView)
     (hmem : (site, op) ∈ v.execution.operations) :
     (∃ pos row, site = ⟨pos⟩ ∧ v.located.bindings[pos]? = some row ∧
       op = .expression row.statement.expression) ∨
-    (∃ a, v.located.ending = .ret a ∧ site = v.located.endingOrigin.1 ∧
+    (∃ a result, v.located.ending = .ret a result ∧ site = v.located.endingOrigin.1 ∧
       op = .expression (.read (earlyOperand a))) := by
   rw [execution_operations_eq] at hmem
   rcases List.mem_append.mp hmem with hbind | hend
@@ -640,9 +640,9 @@ private theorem execution_operations_nonAbort_at (v : AdmissionView)
     | abort =>
       simp only [hending, List.mem_singleton, Prod.mk.injEq] at hend
       exact False.elim (hnotAbort hend.2)
-    | ret a =>
+    | ret a result =>
       simp only [hending, List.mem_singleton, Prod.mk.injEq] at hend
-      exact ⟨a, rfl, hend.1, hend.2⟩
+      exact ⟨a, result, rfl, hend.1, hend.2⟩
 
 private theorem earlyOperand_inj {a b : Slice0.Atom} (h : earlyOperand a = earlyOperand b) : a = b := by
   cases a with
@@ -1759,7 +1759,7 @@ private theorem lowerBinding_prefix {slice : Slice} {Γ Γ' cls locals env} (p :
 private def EndPrefix (slice : Slice) (ending : StraightEnd) (cls : PlaceId → StorageClass)
     (locals : LocalTypes EarlyTy) (env : PlaceId → Option EarlyTy) : Prop :=
   match ending with
-  | .ret a =>
+  | .ret a _ =>
     let read := projectedRead cls (lowerAtom a)
     read.formationOperand.check (sliceLanguage slice) locals = true ∧ BindingEvent.Run env read.bindingEvents env
   | .abort => True
@@ -1785,7 +1785,7 @@ private theorem lowerBindings_prefix {slice : Slice} (p : StraightProgram) (prof
       refine ⟨env, (fun _ mem => nomatch mem), .nil _, ?_⟩
       cases h : p.ending with
       | abort => trivial
-      | ret a =>
+      | ret a _ =>
         rw [h] at body
         cases body with | ret ht hu _ =>
         cases hu with | atom use =>
@@ -1819,7 +1819,7 @@ private theorem lowerBindings_prefix {slice : Slice} (p : StraightProgram) (prof
 private def classifiedEnding {slice : Slice} (p : StraightProgram) (cls : PlaceId → StorageClass) :
     MemoryTerm (sliceLoweringLanguage slice) :=
   match p.ending with
-  | .ret a => .ret (some ⟨byteTy, projectedRead cls (lowerAtom a)⟩)
+  | .ret a _ => .ret (some ⟨byteTy, projectedRead cls (lowerAtom a)⟩)
   | .abort => .trap .abort p.endingOrigin.2
 
 private theorem lowerProgram_promotion {slice : Slice} {profile : Profile} (p : StraightProgram)
@@ -1847,7 +1847,7 @@ private theorem lowerProgram_promotion {slice : Slice} {profile : Profile} (p : 
       List.map_cons, List.map_nil]
     cases h : p.ending with
     | abort => simp [block, classifiedEnding, lowerEnding, h, cls] <;> rfl
-    | ret a => cases a <;> simp [block, classifiedEnding, lowerEnding, h, cls, classifyCoreInst, projectedRead, lowerAtom] <;> rfl
+    | ret a _ => cases a <;> simp [block, classifiedEnding, lowerEnding, h, cls, classifyCoreInst, projectedRead, lowerAtom] <;> rfl
   have declEq : mem.declarations = p.decls := by
     unfold lowerProgram at ok
     simp only [binds, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at ok
@@ -1873,7 +1873,7 @@ private theorem lowerProgram_promotion {slice : Slice} {profile : Profile} (p : 
       change operand ∈ MemoryTerm.formationOperands (classifiedEnding p cls) at member
       cases h : p.ending with
       | abort => simp [classifiedEnding, h, MemoryTerm.formationOperands] at member
-      | ret a =>
+      | ret a _ =>
         simp only [classifiedEnding, h, MemoryTerm.formationOperands, Option.toList_some, List.map_cons,
           List.map_nil, List.mem_singleton] at member
         subst operand
@@ -1891,7 +1891,7 @@ private theorem lowerProgram_promotion {slice : Slice} {profile : Profile} (p : 
       rw [eq]; exact run
     · cases h : p.ending with
       | abort => simp [block, classifiedEnding, h]
-      | ret a =>
+      | ret a _ =>
         rw [h] at ending
         simp only [block, classifiedEnding, h, Option.toList_some, List.flatMap_cons, List.flatMap_nil, List.append_nil]
         exact ⟨_, ending.2⟩
@@ -1932,7 +1932,7 @@ private theorem lowerWith_handoffWF {slice : Slice} {profile : Profile}
     subst hmirEq
     unfold Memory.origins MIR.origins MIR.logicalView CFG.origins lowerEnding
     cases hpe : p.ending with
-    | ret a =>
+    | ret a _ =>
       simp only [AList.map, List.map_cons, List.map_nil, List.flatMap_cons, List.flatMap_nil,
         List.append_nil, Array.toList_map, List.map_map, Function.comp_def, Terminator.origins]
       with_unfolding_all
@@ -1975,7 +1975,7 @@ private theorem lowerWith_handoffWF {slice : Slice} {profile : Profile}
             simp only [Array.toList_map, List.map_cons, List.map_nil, List.mem_singleton] at hblk
             subst hblk
             cases hpe : p.ending with
-            | ret a =>
+            | ret a _ =>
               simp only [lowerEnding, hpe] at hedge
               with_unfolding_all
                 change edge ∈ [] at hedge
@@ -1993,7 +1993,7 @@ private theorem lowerWith_handoffWF {slice : Slice} {profile : Profile}
           subst hblk
           refine ⟨?_, ?_⟩
           · cases hpe : p.ending with
-            | ret a =>
+            | ret a _ =>
               simp only [lowerEnding, hpe]
               with_unfolding_all
                 change some byteTy = some byteTy
@@ -2543,7 +2543,7 @@ private theorem lowerWith_consumesEvidence {slice : Slice} {profile : Profile}
     obtain ⟨coreOp, hcoreOpMem, hnotAbort, rfl, rfl⟩ := hcond
     rw [hcoreOps] at hcoreOpMem
     rcases execution_operations_nonAbort_at v (fun h => by rw [h] at hnotAbort; exact hnotAbort) hcoreOpMem with
-      ⟨pos, row, rfl, hget, rfl⟩ | ⟨a, _, _, rfl⟩
+      ⟨pos, row, rfl, hget, rfl⟩ | ⟨a, _, _, _, rfl⟩
     · cases hex : row.statement.expression with
       | read _ | constructEmpty _ | consumeEmpty _ _ =>
         rw [hex] at hne; exact False.elim (hne rfl)
@@ -2659,7 +2659,7 @@ private theorem lowerWith_consumesEvidence {slice : Slice} {profile : Profile}
     obtain ⟨coreOp', hcoreOp'Mem, hnotAbort, _, rfl⟩ := hcondAt'
     have hcoreOp'V : (site, coreOp') ∈ v.execution.operations := hcoreOps ▸ hcoreOp'Mem
     rcases execution_operations_nonAbort_at v (fun h => by rw [h] at hnotAbort; exact hnotAbort) hcoreOp'V with
-      ⟨pos, row, rfl, hrowGet, rfl⟩ | ⟨a, _, _, rfl⟩
+      ⟨pos, row, rfl, hrowGet, rfl⟩ | ⟨a, _, _, _, rfl⟩
     · cases hex : row.statement.expression with
       | read _ | constructEmpty _ | consumeEmpty _ _ =>
         rw [hex] at hdInConds; cases hdInConds
@@ -4516,7 +4516,7 @@ private theorem mir_simulate_rows {core : CoreInput (sliceLanguage slice)} {v : 
       have hpcEq : pc = block.body.length := by simpa using hlenEnd
       subst hpcEq
       cases hend : v.located.ending with
-      | ret a =>
+      | ret a _ =>
         rw [hend] at hbody
         cases hbody with
         | ret ht hu hdisch =>

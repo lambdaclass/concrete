@@ -50,9 +50,9 @@ private theorem Rhs1.traps_destructure (rhs : Rhs1) (name) :
     (StraightBinding.destructure name rhs.expr).traps = (isAdd rhs) := by
   rcases rhs with (⟨_⟩ | ⟨_, _, _⟩) | _ | _ <;> rfl
 
-private theorem emit_bindings (s : State1) (statement operation declaration name) :
-    (s.emit statement operation declaration name).bindings.reverse =
-      s.bindings.reverse ++ [⟨statement, operation, declaration, name⟩] := by
+private theorem emit_bindings (s : State1) (statement operation declaration operands name) :
+    (s.emit statement operation declaration operands name).bindings.reverse =
+      s.bindings.reverse ++ [⟨statement, operation, declaration, operands, name⟩] := by
   simp [State1.emit]
 
 /-- Materializing an operand emits one binding at its operation location, a trap iff the operand is
@@ -60,7 +60,7 @@ an addition. -/
 private theorem bindTemp_spec (rhs : Rhs1) (s : State1) :
     ∃ b : LocatedStraightBinding, (rhs.bindTemp s).2.bindings.reverse = s.bindings.reverse ++ [b] ∧
       b.statement.traps = (isAdd rhs) ∧ b.operationSpan = rhs.span := by
-  refine ⟨_, emit_bindings _ _ _ _ _, Rhs1.traps_expr rhs _ _, rfl⟩
+  refine ⟨_, emit_bindings _ _ _ _ _ _, Rhs1.traps_expr rhs _ _, rfl⟩
 
 /-- The bindings an operand's consumer emits: none for an atom, otherwise its materialization. -/
 private theorem asAtom_spec (rhs : Rhs1) (s : State1) :
@@ -201,7 +201,7 @@ private theorem binding_step {e : Surface1.Expr} {r : Rhs1} {s s₁ s₂ : State
 private def endSites (p : StraightProgram) : List (Nat × Surface0.Span) :=
   match p.ending with
   | .abort => [(p.bindings.length, p.endSpan)]
-  | .ret _ => []
+  | .ret .. => []
 
 /-- Preparing a body emits bindings whose trap sites, followed by the ending's, are the written
 sites of the body from the current position. -/
@@ -237,21 +237,21 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
               | none =>
                 simp only at h
                 obtain ⟨hrev, hl, hs⟩ := binding_step hnew hlen hadd hsites _
-                  (emit_bindings s₁ (.bind .wild sty r.expr) r.span nameSpan (.unnamed none))
+                  (emit_bindings s₁ (.bind .wild sty r.expr) r.span nameSpan r.operands (.unnamed none))
                   (Rhs1.traps_expr r _ _) rfl
                 obtain ⟨new', hp, hsites'⟩ := ih _ _ p h
                 refine ⟨new ++ [_] ++ new', by rw [hp, hrev, List.append_assoc], ?_⟩
                 rw [bindingSites_append, hs, List.append_assoc]
                 simp only [bodySites, List.length_append, List.length_singleton]
                 have : s.bindings.length + (new.length + 1) =
-                    (s₁.emit (.bind .wild sty r.expr) r.span nameSpan (.unnamed none)).bindings.length := by
+                    (s₁.emit (.bind .wild sty r.expr) r.span nameSpan r.operands (.unnamed none)).bindings.length := by
                   rw [hl, ← bindingSlots_succ rhs _ hlen]
                 rw [this, hsites', hl]
               | some written =>
                 simp only at h
                 obtain ⟨hrev, hl, hs⟩ := binding_step hnew hlen hadd hsites _
                   (emit_bindings s₁.fresh.2 (.bind (.name s₁.fresh.1) sty r.expr) r.span nameSpan
-                    (.named ⟨written⟩))
+                    r.operands (.named ⟨written⟩))
                   (Rhs1.traps_expr r _ _) rfl
                 obtain ⟨new', hp, hsites'⟩ := ih _ _ p h
                 refine ⟨new ++ [_] ++ new', by rw [hp, hrev, List.append_assoc], ?_⟩
@@ -259,7 +259,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
                 simp only [bodySites, List.length_append, List.length_singleton]
                 have : s.bindings.length + (new.length + 1) =
                     (s₁.fresh.2.emit (.bind (.name s₁.fresh.1) sty r.expr) r.span nameSpan
-                      (.named ⟨written⟩)).bindings.length := by
+                      r.operands (.named ⟨written⟩)).bindings.length := by
                   rw [hl, ← bindingSlots_succ rhs _ hlen]
                 rw [this, hsites', hl]
       | destructure close =>
@@ -273,7 +273,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
             obtain ⟨new, hnew, hlen, -, hadd, hsites⟩ := expr1_spec scope rhs s r s₁ he
             simp only [he] at h
             obtain ⟨hrev, hl, hs⟩ := binding_step hnew hlen hadd hsites _
-              (emit_bindings s₁ (.destructure ⟨name⟩ r.expr) r.span nameSpan (.unnamed none))
+              (emit_bindings s₁ (.destructure ⟨name⟩ r.expr) r.span nameSpan r.operands (.unnamed none))
               (Rhs1.traps_destructure r _) rfl
             obtain ⟨new', hp, hsites'⟩ := ih _ _ p h
             refine ⟨new ++ [_] ++ new', by rw [hp, hrev, List.append_assoc], ?_⟩
@@ -281,7 +281,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
             simp only [bodySites, List.length_append, List.length_singleton]
             have : s.bindings.length + (new.length + 1) =
                 (s₁.emit (.destructure ⟨name⟩ r.expr) r.span nameSpan
-                  (.unnamed none)).bindings.length := by
+                  r.operands (.unnamed none)).bindings.length := by
               rw [hl, ← bindingSlots_succ rhs _ hlen]
             rw [this, hsites', hl]
         · simp [hd] at h

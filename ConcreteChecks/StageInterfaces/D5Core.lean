@@ -276,13 +276,6 @@ private theorem traceSafe_sound {language : CoreLanguage} (m : MachineProgram la
               exact ih next state _ kind site hsafe rest trapped
             | prim s _ _ => rw [hst] at s; cases s
 
-private def viewReadSpans : AdmissionView → List Surface0.Span
-  | .zero p => p.resultSpan :: p.bindings.flatMap fun b =>
-      match b with
-      | ⟨⟨_, .atom _⟩, span, _, _, _⟩ => [span]
-      | ⟨⟨_, .add _ _⟩, _, _, (ls, rs), _⟩ => [ls, rs]
-  | .one _ => []
-
 def mkCore (v : AdmissionView) : CoreInput (sliceLanguage v.slice) :=
   ⟨fixtureProject, v.slice, .straightLine v rfl⟩
 
@@ -297,10 +290,10 @@ private theorem mkCore_wf (v : AdmissionView) (fuel : Nat)
     (hsafe : traceSafe v.execution fuel v.execution.initial = true)
     (horigs : v.execution.origins.all (fun p => p.1 == p.2.operation && knownFileSpan p.2.lexical) = true)
     (hargs : v.execution.operations.all (fun p => match p.2 with | .expression _ | .abort => true | _ => false) = true)
-    (hdiag : (List.map Prod.snd v.located.declarations ++ v.located.bindings.map (·.declarationSpan) ++
-        viewReadSpans v).all knownSpan = true) :
+    (hslots : v.located.bindings.all (fun b => b.operandSpans.length == b.statement.reads.length) = true)
+    (hdiag : v.located.diagnosticSpans.all knownSpan = true) :
     (mkCore v).WF := by
-  refine ⟨⟨hnodupOrig, hnodupOps, hnodupKeys, ?_, ?_, ?_⟩, ?_, ?_⟩
+  refine ⟨⟨hnodupOrig, hnodupOps, hnodupKeys, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
   · intro site op hmem
     have hb := List.all_eq_true.mp hops (site, op) hmem
     cases hl : AList.lookup v.execution.origins site with
@@ -317,32 +310,10 @@ private theorem mkCore_wf (v : AdmissionView) (fuel : Nat)
     cases op with
     | expression _ | abort => trivial
     | call _ _ | primitive _ _ => cases hb
+  · intro b hb
+    exact beq_iff_eq.mp (List.all_eq_true.mp hslots b hb)
   · intro loc hmem
-    have hdiag' := List.all_eq_true.mp hdiag
-    apply knownSpan_binds
-    cases v with
-    | one _ => exact hdiag' loc hmem
-    | zero p =>
-      refine hdiag' loc ?_
-      have hflat : p.bindings.flatMap (fun b =>
-          (match b with
-          | ⟨⟨_, .atom a⟩, span, _, _, _⟩ => [(a.toCore, span)]
-          | ⟨⟨_, .add l r⟩, _, _, (ls, rs), _⟩ => [(l.toCore, ls), (r.toCore, rs)]).map Prod.snd) =
-          p.bindings.flatMap (fun b =>
-            match b with
-            | ⟨⟨_, .atom _⟩, span, _, _, _⟩ => [span]
-            | ⟨⟨_, .add _ _⟩, _, _, (ls, rs), _⟩ => [ls, rs]) := by
-        congr 1; funext b
-        rcases b with ⟨⟨_, e⟩, _, _, _, _⟩
-        cases e <;> rfl
-      change loc ∈ List.map Prod.snd (AdmissionView.zero p).located.declarations ++
-        (AdmissionView.zero p).located.bindings.map (·.declarationSpan) ++
-        (p.resultSpan :: p.bindings.flatMap (fun b =>
-          (match b with
-          | ⟨⟨_, .atom a⟩, span, _, _, _⟩ => [(a.toCore, span)]
-          | ⟨⟨_, .add l r⟩, _, _, (ls, rs), _⟩ => [(l.toCore, ls), (r.toCore, rs)]).map Prod.snd)) at hmem
-      rw [hflat] at hmem
-      exact hmem
+    exact knownSpan_binds (List.all_eq_true.mp hdiag loc hmem)
 
 /-- Derive `CoreInput.UncheckedWF` directly from `WF` and the decidable static checker
 `ConcreteSpec.checkProgramWith .runtime`. -/
@@ -454,12 +425,12 @@ private def nominalView : AdmissionView :=
   .one {
     declarations := [(tokenName, spanDecl)]
     bindings := [
-      ⟨.bind (.name ⟨0⟩) (.nominal tokenName) (.construct tokenName), spanMain, spanDecl, .unnamed none⟩,
-      ⟨.bind (.name ⟨1⟩) (.nominal tokenName) (.move ⟨0⟩), spanMain, spanDecl, .unnamed none⟩,
-      ⟨.destructure tokenName (.move ⟨1⟩), spanMain, spanDecl, .unnamed none⟩,
-      ⟨.destructure tokenName (.construct tokenName), spanMain, spanDecl, .unnamed none⟩
+      ⟨.bind (.name ⟨0⟩) (.nominal tokenName) (.construct tokenName), spanMain, spanDecl, [], .unnamed none⟩,
+      ⟨.bind (.name ⟨1⟩) (.nominal tokenName) (.move ⟨0⟩), spanMain, spanDecl, [spanMain], .unnamed none⟩,
+      ⟨.destructure tokenName (.move ⟨1⟩), spanMain, spanDecl, [spanMain], .unnamed none⟩,
+      ⟨.destructure tokenName (.construct tokenName), spanMain, spanDecl, [], .unnamed none⟩
     ]
-    ending := .ret (.lit 7)
+    ending := .ret (.lit 7) spanRet
     endSpan := spanRet
   }
 
@@ -468,7 +439,7 @@ private def nominal8View : AdmissionView :=
   .one {
     declarations := [(tokenName, spanDecl)]
     bindings := []
-    ending := .ret (.lit 8)
+    ending := .ret (.lit 8) spanRet
     endSpan := spanRet
   }
 
@@ -486,7 +457,7 @@ private def ret0OneView : AdmissionView :=
   .one {
     declarations := []
     bindings := []
-    ending := .ret (.lit 0)
+    ending := .ret (.lit 0) spanRet
     endSpan := spanRet
   }
 
@@ -500,28 +471,28 @@ private def abortCore : CoreInput (sliceLanguage sliceOne) := mkCore abortView
 private def ret0OneCore : CoreInput (sliceLanguage sliceOne) := mkCore ret0OneView
 
 private theorem addOkCore_wf : addOkCore.WF :=
-  mkCore_wf addOkView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  mkCore_wf addOkView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 private theorem add43Core_wf : add43Core.WF :=
-  mkCore_wf add43View 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  mkCore_wf add43View 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 private theorem ret0Core_wf : ret0Core.WF :=
-  mkCore_wf ret0View 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  mkCore_wf ret0View 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 private theorem overflowCore_wf : overflowCore.WF :=
-  mkCore_wf overflowView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  mkCore_wf overflowView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 private theorem nominalCore_wf : nominalCore.WF :=
-  mkCore_wf nominalView 40 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  mkCore_wf nominalView 40 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 private theorem nominal8Core_wf : nominal8Core.WF :=
-  mkCore_wf nominal8View 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  mkCore_wf nominal8View 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 private theorem abortCore_wf : abortCore.WF :=
-  mkCore_wf abortView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  mkCore_wf abortView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 private theorem ret0OneCore_wf : ret0OneCore.WF :=
-  mkCore_wf ret0OneView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+  mkCore_wf ret0OneView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
 
 private theorem addOkCore_uncheckedWF : addOkCore.UncheckedWF :=
   mkCore_uncheckedWF addOkView addOkCore_wf (by decide)
@@ -540,7 +511,7 @@ def ownerPairCore : CoreInput (sliceLanguage slice0) := mkCore ownerPairView
 theorem ownerPairCore_uncheckedWF : ownerPairCore.UncheckedWF :=
   mkCore_uncheckedWF ownerPairView
     (mkCore_wf ownerPairView 20 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
-      (by decide) (by decide))
+      (by decide) (by decide) (by decide))
     (by decide)
 
 private theorem nominalCore_uncheckedWF : nominalCore.UncheckedWF :=

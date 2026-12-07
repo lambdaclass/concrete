@@ -960,7 +960,7 @@ private theorem render_atPosition_some (v : AdmissionView) (pos : Nat) (reason :
       change (Option.bind (AdmissionView.bindingAt _ x) fun span => some _) = _
       dsimp only [AdmissionView.bindingAt]; rw [hb', Option.map_some, Option.bind_some]; rfl
     | one p =>
-      refine ⟨RefusalCause.core (match p.ending with | .ret _ => .returning | .abort => .aborting)
+      refine ⟨RefusalCause.core (match p.ending with | .ret .. => .returning | .abort => .aborting)
         origin.lexical [(Name.mk "binding", surfaceFileSpan b'.declarationSpan)] (.atPosition pos (.unusedBinding x)), ?_⟩
       change (Option.bind (AdmissionView.bindingAt _ x) fun span => some _) = _
       dsimp only [AdmissionView.bindingAt]; rw [hb', Option.map_some, Option.bind_some]; rfl
@@ -976,7 +976,7 @@ private theorem render_atPosition_some (v : AdmissionView) (pos : Nat) (reason :
       change (Option.bind (AdmissionView.bindingAt _ x) fun span => some _) = _
       dsimp only [AdmissionView.bindingAt]; rw [hb', Option.map_some, Option.bind_some]; rfl
     | one p =>
-      refine ⟨RefusalCause.core (match p.ending with | .ret _ => .returning | .abort => .aborting)
+      refine ⟨RefusalCause.core (match p.ending with | .ret .. => .returning | .abort => .aborting)
         origin.lexical [(Name.mk "binding", surfaceFileSpan b'.declarationSpan)] (.atPosition pos (.liveLinearBinding x)), ?_⟩
       change (Option.bind (AdmissionView.bindingAt _ x) fun span => some _) = _
       dsimp only [AdmissionView.bindingAt]; rw [hb', Option.map_some, Option.bind_some]; rfl

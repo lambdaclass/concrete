@@ -211,13 +211,6 @@ private theorem knownFixtureSpan_binds {loc : Surface0.Span} (h : knownFixtureSp
   · exact s0LeftSpan_binds
   · exact s0RightSpan_binds
 
-private def fixtureReadSpans : AdmissionView → List Surface0.Span
-  | .zero p => p.resultSpan :: p.bindings.flatMap fun b =>
-      match b with
-      | ⟨⟨_, .atom _⟩, span, _, _, _⟩ => [span]
-      | ⟨⟨_, .add _ _⟩, _, _, (ls, rs), _⟩ => [ls, rs]
-  | .one _ => []
-
 private theorem straightLine_wf_of_checks (v : AdmissionView) (fuel : Nat)
     (hnodupOrig : (List.map Prod.fst v.execution.origins).Nodup)
     (hnodupOps : (List.map Prod.fst v.execution.operations).Nodup)
@@ -226,10 +219,10 @@ private theorem straightLine_wf_of_checks (v : AdmissionView) (fuel : Nat)
     (hsafe : traceSafe v.execution fuel v.execution.initial = true)
     (horigs : v.execution.origins.all (fun p => p.1 == p.2.operation && p.2.lexical == surfaceFileSpan s0Span) = true)
     (hargs : v.execution.operations.all (fun p => match p.2 with | .expression _ | .abort => true | _ => false) = true)
-    (hdiag : (List.map Prod.snd v.located.declarations ++ v.located.bindings.map (·.declarationSpan) ++
-        fixtureReadSpans v).all knownFixtureSpan = true) :
+    (hslots : v.located.bindings.all (fun b => b.operandSpans.length == b.statement.reads.length) = true)
+    (hdiag : v.located.diagnosticSpans.all knownFixtureSpan = true) :
     CoreInput.WF (language := sliceLanguage v.slice) ⟨elaborationSource.project, v.slice, .straightLine v rfl⟩ := by
-  refine ⟨⟨hnodupOrig, hnodupOps, hnodupKeys, ?_, ?_, ?_⟩, ?_, ?_⟩
+  refine ⟨⟨hnodupOrig, hnodupOps, hnodupKeys, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
   · intro site op hmem
     have hb := List.all_eq_true.mp hops (site, op) hmem
     cases hl : AList.lookup v.execution.origins site with
@@ -246,33 +239,10 @@ private theorem straightLine_wf_of_checks (v : AdmissionView) (fuel : Nat)
     cases op with
     | expression _ | abort => trivial
     | call _ _ | primitive _ _ => cases hb
+  · intro b hb
+    exact beq_iff_eq.mp (List.all_eq_true.mp hslots b hb)
   · intro loc hmem
-    have hdiag' := List.all_eq_true.mp hdiag
-    have hl : knownFixtureSpan loc = true := by
-      cases v with
-      | one _ => exact hdiag' loc hmem
-      | zero p =>
-        refine hdiag' loc ?_
-        have hflat : p.bindings.flatMap (fun b =>
-            (match b with
-            | ⟨⟨_, .atom a⟩, span, _, _, _⟩ => [(a.toCore, span)]
-            | ⟨⟨_, .add l r⟩, _, _, (ls, rs), _⟩ => [(l.toCore, ls), (r.toCore, rs)]).map Prod.snd) =
-            p.bindings.flatMap (fun b =>
-              match b with
-              | ⟨⟨_, .atom _⟩, span, _, _, _⟩ => [span]
-              | ⟨⟨_, .add _ _⟩, _, _, (ls, rs), _⟩ => [ls, rs]) := by
-          congr 1; funext b
-          rcases b with ⟨⟨_, e⟩, _, _, _, _⟩
-          cases e <;> rfl
-        change loc ∈ List.map Prod.snd (AdmissionView.zero p).located.declarations ++
-          (AdmissionView.zero p).located.bindings.map (·.declarationSpan) ++
-          (p.resultSpan :: p.bindings.flatMap (fun b =>
-            (match b with
-            | ⟨⟨_, .atom a⟩, span, _, _, _⟩ => [(a.toCore, span)]
-            | ⟨⟨_, .add l r⟩, _, _, (ls, rs), _⟩ => [(l.toCore, ls), (r.toCore, rs)]).map Prod.snd)) at hmem
-        rw [hflat] at hmem
-        exact hmem
-    exact knownFixtureSpan_binds hl
+    exact knownFixtureSpan_binds (List.all_eq_true.mp hdiag loc hmem)
 
 /-! ### Positive control 1: Slice 0 two-addition program (full and partial discharge subsets) -/
 
@@ -308,6 +278,7 @@ private theorem twoAdd_wf : twoAddCore.WF :=
   straightLine_wf_of_checks twoAddView 20 (by with_unfolding_all decide) (by with_unfolding_all decide)
     (by with_unfolding_all decide) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
     (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl)
 
 -- Check that `checkInput` encodes both discharges, and that full, singleton, and
 -- empty subsets all transfer to `ValidDischarges` via `Agreement.dischargeTransfer`.
@@ -347,21 +318,21 @@ example :
 
 private def tokName : ConcreteSpec.Name := ⟨"Token"⟩
 private def s1Intro : LocatedStraightBinding :=
-  ⟨.bind (.name ⟨0⟩) (.nominal tokName) (.construct tokName), s0Span, s0DeclSpan, .named ⟨"t"⟩⟩
+  ⟨.bind (.name ⟨0⟩) (.nominal tokName) (.construct tokName), s0Span, s0DeclSpan, [], .named ⟨"t"⟩⟩
 private def s1Take : LocatedStraightBinding :=
-  ⟨.destructure tokName (.move ⟨0⟩), s0Span, s0Span, .unnamed none⟩
+  ⟨.destructure tokName (.move ⟨0⟩), s0Span, s0Span, [s0Span], .unnamed none⟩
 private def s1AddBoundary : LocatedStraightBinding :=
-  ⟨.bind (.name ⟨1⟩) .u8 (.scalar (.add (.lit 200) (.lit 55))), s0Span, s0DeclSpan, .named ⟨"x"⟩⟩
+  ⟨.bind (.name ⟨1⟩) .u8 (.scalar (.add (.lit 200) (.lit 55))), s0Span, s0DeclSpan, [s0Span, s0Span], .named ⟨"x"⟩⟩
 
 private def s1ReturnView : AdmissionView :=
-  .one ⟨[(tokName, s0DeclSpan)], [s1Intro, s1Take, s1AddBoundary], .ret (.var ⟨1⟩), s0Span⟩
+  .one ⟨[(tokName, s0DeclSpan)], [s1Intro, s1Take, s1AddBoundary], .ret (.var ⟨1⟩) s0Span, s0Span⟩
 private def s1ReturnCore : CoreInput (sliceLanguage sliceOne) :=
   ⟨elaborationSource.project, sliceOne, .straightLine s1ReturnView rfl⟩
 
 private def s1AbortAdd : LocatedStraightBinding :=
-  ⟨.bind (.name ⟨0⟩) .u8 (.scalar (.add (.lit 20) (.lit 22))), s0Span, s0DeclSpan, .named ⟨"x"⟩⟩
+  ⟨.bind (.name ⟨0⟩) .u8 (.scalar (.add (.lit 20) (.lit 22))), s0Span, s0DeclSpan, [s0Span, s0Span], .named ⟨"x"⟩⟩
 private def s1UseX : LocatedStraightBinding :=
-  ⟨.bind .wild .u8 (.scalar (.atom (.var ⟨0⟩))), s0Span, s0Span, .unnamed none⟩
+  ⟨.bind .wild .u8 (.scalar (.atom (.var ⟨0⟩))), s0Span, s0Span, [s0Span], .unnamed none⟩
 private def s1AbortView : AdmissionView :=
   .one ⟨[], [s1AbortAdd, s1UseX], .abort, s0Span⟩
 private def s1AbortCore : CoreInput (sliceLanguage sliceOne) :=
@@ -372,12 +343,14 @@ private theorem s1Return_wf : s1ReturnCore.WF :=
   straightLine_wf_of_checks s1ReturnView 20 (by with_unfolding_all decide) (by with_unfolding_all decide)
     (by with_unfolding_all decide) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
     (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl)
 
 set_option maxRecDepth 4096 in
 private theorem s1Abort_wf : s1AbortCore.WF :=
   straightLine_wf_of_checks s1AbortView 20 (by with_unfolding_all decide) (by with_unfolding_all decide)
     (by with_unfolding_all decide) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
     (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl)
 
 -- Both Slice 1 programs (including explicit `abort` after a discharged addition)
 -- and the literal return fixture admit cleanly with `ValidDischarges`.
@@ -438,6 +411,7 @@ private theorem overflowAdd_wf : overflowAddCore.WF :=
   straightLine_wf_of_checks overflowAddView 10 (by with_unfolding_all decide) (by with_unfolding_all decide)
     (by with_unfolding_all decide) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
     (by with_unfolding_all rfl) (by with_unfolding_all rfl) (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl)
 
 private def forgedOverflowDischarge : StageInterface.Discharge earlyFixtureLanguage :=
   { operation := ⟨0⟩
@@ -540,7 +514,7 @@ private def unusedBindingCore : CoreInput earlyFixtureLanguage :=
 
 private def liveLinearCore : CoreInput (sliceLanguage sliceOne) :=
   ⟨elaborationSource.project, sliceOne, .straightLine (.one
-    ⟨[(tokName, s0DeclSpan)], [s1Intro], .ret (.lit 42), s0Span⟩) rfl⟩
+    ⟨[(tokName, s0DeclSpan)], [s1Intro], .ret (.lit 42) s0Span, s0Span⟩) rfl⟩
 
 private def dupStructCore : CoreInput (sliceLanguage sliceOne) :=
   ⟨elaborationSource.project, sliceOne, .straightLine (.one

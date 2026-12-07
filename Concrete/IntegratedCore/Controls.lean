@@ -222,11 +222,11 @@ private def tokenId : DeclId := ⟨earlyEntry.module, tokenName⟩
 private def binderSpan : ConcreteSpec.Surface0.Span := ⟨3, 7, 1, 4, ⟨0⟩⟩
 private def useSpan : ConcreteSpec.Surface0.Span := ⟨25, 27, 1, 26, ⟨0⟩⟩
 private def introToken : LocatedStraightBinding :=
-  ⟨.bind (.name ⟨0⟩) (.nominal tokenName) (.construct tokenName), useSpan, binderSpan, .unnamed none⟩
+  ⟨.bind (.name ⟨0⟩) (.nominal tokenName) (.construct tokenName), useSpan, binderSpan, [], .unnamed none⟩
 private def takeToken : LocatedStraightBinding :=
-  ⟨.destructure tokenName (.move ⟨0⟩), useSpan, useSpan, .unnamed none⟩
+  ⟨.destructure tokenName (.move ⟨0⟩), useSpan, useSpan, [useSpan], .unnamed none⟩
 private def tokenView (bindings : List LocatedStraightBinding) : AdmissionView :=
-  .one ⟨[(tokenName, binderSpan)], bindings, .ret (.lit 42), useSpan⟩
+  .one ⟨[(tokenName, binderSpan)], bindings, .ret (.lit 42) useSpan, useSpan⟩
 private def tokenInput (bindings : List LocatedStraightBinding) : CoreInput (sliceLanguage sliceOne) :=
   ⟨source.project, sliceOne, .straightLine (tokenView bindings) rfl⟩
 
@@ -244,10 +244,10 @@ example : (ConcreteSpec.Admission.admitInput (tokenInput [introToken, takeToken]
   with_unfolding_all exact ⟨rfl, rfl, rfl, rfl⟩
 
 private def wildToken : LocatedStraightBinding :=
-  ⟨.bind .wild (.nominal tokenName) (.construct tokenName), useSpan, binderSpan, .unnamed none⟩
+  ⟨.bind .wild (.nominal tokenName) (.construct tokenName), useSpan, binderSpan, [], .unnamed none⟩
 
 private def wildByte : LocatedStraightBinding :=
-  ⟨.bind .wild .u8 (.scalar (.atom (.lit 1))), useSpan, binderSpan, .unnamed none⟩
+  ⟨.bind .wild .u8 (.scalar (.atom (.lit 1))), useSpan, binderSpan, [useSpan], .unnamed none⟩
 
 -- Retain the source declarations and both operation origins in a one-block
 -- candidate whose only executable operation returns the chosen byte.
@@ -293,10 +293,10 @@ private theorem refusedStatic {v pos why rule} (typed : ConcreteSpec.Admission.S
     contradiction
 
 private def byteBinding (x value : Nat) : LocatedStraightBinding :=
-  ⟨.bind (.name ⟨x⟩) .u8 (.scalar (.atom (.lit value))), useSpan, binderSpan, .unnamed none⟩
+  ⟨.bind (.name ⟨x⟩) .u8 (.scalar (.atom (.lit value))), useSpan, binderSpan, [useSpan], .unnamed none⟩
 
 private def moveByte : LocatedStraightBinding :=
-  ⟨.bind (.name ⟨1⟩) .u8 (.move ⟨0⟩), useSpan, binderSpan, .unnamed none⟩
+  ⟨.bind (.name ⟨1⟩) .u8 (.move ⟨0⟩), useSpan, binderSpan, [useSpan], .unnamed none⟩
 
 private def duplicateView : AdmissionView :=
   let bind (n : Nat) : LocatedBinding := ⟨⟨⟨0⟩, .atom (.lit n)⟩, useSpan, binderSpan, (), .unnamed none⟩
@@ -309,13 +309,15 @@ private def duplicateBinderAt (n : Nat) : Prop :=
   let file := Project.singleton mainSourcePath (SourceText.ofBytes text.toUTF8.data.toList)
   let first := {byteBinding 0 1 with
     operationSpan := ⟨30, 31, 1, 31, ⟨0⟩⟩
-    declarationSpan := ⟨22, 23, 1, 23, ⟨0⟩⟩}
+    declarationSpan := ⟨22, 23, 1, 23, ⟨0⟩⟩
+    operandSpans := [⟨30, 31, 1, 31, ⟨0⟩⟩]}
   let binder : ConcreteSpec.Surface0.Span := ⟨37, 38, 1, 38, ⟨0⟩⟩
   let stop := 45 + (toString n).length
   let second := {byteBinding 0 n with
     operationSpan := ⟨45, stop, 1, 46, ⟨0⟩⟩
-    declarationSpan := binder}
-  let view : AdmissionView := .one ⟨[], [first, second], .ret (.var ⟨0⟩), ⟨stop + 2, stop + 11, 1, stop + 3, ⟨0⟩⟩⟩
+    declarationSpan := binder
+    operandSpans := [⟨45, stop, 1, 46, ⟨0⟩⟩]}
+  let view : AdmissionView := .one ⟨[], [first, second], .ret (.var ⟨0⟩) ⟨stop + 9, stop + 10, 1, stop + 10, ⟨0⟩⟩, ⟨stop + 2, stop + 11, 1, stop + 3, ⟨0⟩⟩⟩
   let input : CoreInput (sliceLanguage sliceOne) := ⟨file, sliceOne, .straightLine view rfl⟩
   let why := ConcreteSpec.Admission.Refusal.atPosition 1 (.duplicateBinding ⟨0⟩)
   let cause := RefusalCause.core .returning (surfaceFileSpan binder) [] why
@@ -327,10 +329,10 @@ example : duplicateBinderAt 1 ∧ duplicateBinderAt 256 := by
 
 private def converseView : AdmissionView :=
   .one ⟨[(tokenName, binderSpan)], [introToken, takeToken, byteBinding 0 42, moveByte],
-    .ret (.var ⟨1⟩), useSpan⟩
+    .ret (.var ⟨1⟩) useSpan, useSpan⟩
 
 private def copyToken : LocatedStraightBinding :=
-  ⟨.bind (.name ⟨1⟩) (.nominal tokenName) (.scalar (.atom (.var ⟨0⟩))), useSpan, binderSpan, .unnamed none⟩
+  ⟨.bind (.name ⟨1⟩) (.nominal tokenName) (.scalar (.atom (.var ⟨0⟩))), useSpan, binderSpan, [useSpan], .unnamed none⟩
 
 private theorem typedTokenConstruct :
     ConcreteSpec.HasType [⟨tokenName, false, []⟩] [] (.mk tokenName []) (.struct tokenName) :=
@@ -572,8 +574,8 @@ example :
 -- This unbound return names the ID a wildcard used to acquire.
 example :
     let wildcard : LocatedStraightBinding :=
-      ⟨.bind .wild .u8 (.scalar (.atom (.lit 42))), binderSpan, binderSpan, .unnamed none⟩
-    let view := AdmissionView.one ⟨[], [wildcard], .ret (.var ⟨0⟩), useSpan⟩
+      ⟨.bind .wild .u8 (.scalar (.atom (.lit 42))), binderSpan, binderSpan, [binderSpan], .unnamed none⟩
+    let view := AdmissionView.one ⟨[], [wildcard], .ret (.var ⟨0⟩) useSpan, useSpan⟩
     let machine := view.execution
     ConcreteSpec.run view.program 8 = .stuck .unbound ∧
     (Exec.run machine.body (fun _ prim => nomatch prim) 32 machine.initial).ending = .stuck := by
@@ -582,10 +584,10 @@ example :
 -- A later RHS can also read an unbound ID. The terminator here contains no variables.
 example :
     let wildcard : LocatedStraightBinding :=
-      ⟨.bind .wild .u8 (.scalar (.atom (.lit 42))), binderSpan, binderSpan, .unnamed none⟩
+      ⟨.bind .wild .u8 (.scalar (.atom (.lit 42))), binderSpan, binderSpan, [binderSpan], .unnamed none⟩
     let useMissing : LocatedStraightBinding :=
-      ⟨.bind .wild .u8 (.scalar (.add (.lit 0) (.var ⟨0⟩))), useSpan, useSpan, .unnamed none⟩
-    let view := AdmissionView.one ⟨[], [wildcard, useMissing], .ret (.lit 42), useSpan⟩
+      ⟨.bind .wild .u8 (.scalar (.add (.lit 0) (.var ⟨0⟩))), useSpan, useSpan, [useSpan, useSpan], .unnamed none⟩
+    let view := AdmissionView.one ⟨[], [wildcard, useMissing], .ret (.lit 42) useSpan, useSpan⟩
     let machine := view.execution
     ConcreteSpec.run view.program 8 = .stuck .unbound ∧
     (Exec.run machine.body (fun _ prim => nomatch prim) 32 machine.initial).ending = .stuck := by
@@ -768,7 +770,7 @@ private theorem overflowWF : overflowCore.WF := by
     rcases List.mem_cons.mp mem with eq | mem
     · cases eq; trivial
     · cases List.mem_singleton.mp mem; trivial
-  · intro span mem
+  · refine ⟨AdmissionView.zero_slotsWF _, fun span mem => ?_⟩
     change span ∈ [plus, plus, ⟨25, 28, 1, 26, ⟨0⟩⟩, ⟨31, 32, 1, 32, ⟨0⟩⟩] at mem
     simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
     rcases mem with rfl | rfl | rfl | rfl

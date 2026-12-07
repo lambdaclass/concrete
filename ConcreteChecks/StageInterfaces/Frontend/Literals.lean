@@ -135,7 +135,7 @@ theorem returnedCoreWF (n : Nat) : (elaboratedReturn n).WF := by
     change (site, op) ∈ [(⟨0⟩, .expression (.read (.literal (.int .u8 n))))] at member
     cases List.mem_singleton.mp member
     trivial
-  · intro location member
+  · refine ⟨AdmissionView.zero_slotsWF _, fun location member => ?_⟩
     change location ∈ [resultSpan] at member
     cases List.mem_singleton.mp member
     exact ⟨⟨⟨0⟩, 25, 27, by decide, 1, 26, by decide, by decide⟩, _, rfl, rfl, by decide, rfl, rfl, rfl, rfl⟩

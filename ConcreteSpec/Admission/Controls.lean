@@ -506,15 +506,15 @@ theorem checkStatic_rich_controls (project : Project) :
     let overflowInput : CoreInput (sliceLanguage slice0) := ⟨project, slice0, .straightLine overflowView rfl⟩
     let liveLinearView : AdmissionView :=
       .one ⟨[(token, declSpan)],
-        [⟨.bind (.name x) (.nominal token) (.construct token), opSpan, declSpan, .unnamed none⟩],
-        .ret (.lit 0), endSpan⟩
+        [⟨.bind (.name x) (.nominal token) (.construct token), opSpan, declSpan, [], .unnamed none⟩],
+        .ret (.lit 0) endSpan, endSpan⟩
     let liveLinearInput : CoreInput (sliceLanguage sliceOne) := ⟨project, sliceOne, .straightLine liveLinearView rfl⟩
     let liveLinearReason := Refusal.atPosition 1 (.liveLinearBinding x)
     let liveLinearCause := RefusalCause.core .returning (surfaceFileSpan endSpan)
       [(⟨"binding"⟩, surfaceFileSpan declSpan)] liveLinearReason
     let unknownStructView : AdmissionView :=
-      .one ⟨[], [⟨.destructure token (.construct token), opSpan, declSpan, .unnamed none⟩],
-        .ret (.lit 0), endSpan⟩
+      .one ⟨[], [⟨.destructure token (.construct token), opSpan, declSpan, [], .unnamed none⟩],
+        .ret (.lit 0) endSpan, endSpan⟩
     let unknownStructInput : CoreInput (sliceLanguage sliceOne) := ⟨project, sliceOne, .straightLine unknownStructView rfl⟩
     let unknownStructReason := Refusal.atPosition 0 (.unknownStruct token)
     let unknownStructCause := RefusalCause.core .returning (surfaceFileSpan opSpan) [] unknownStructReason
