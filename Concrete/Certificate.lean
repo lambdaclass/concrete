@@ -1116,12 +1116,13 @@ private def registeredReceipt (c : PreLinkCertificate) (build : Premises.Registr
     ImageClaim.openPremises c.loweringPath .conditionalStack,
     receiptContext.executionTrust, receiptContext.commands⟩
 
-/-- The receipt of the registered build of `input`'s run. -/
+/-- The receipt of the registered build of `input`'s run, its certificate recording the manifest
+identity `manifest` (single-file mode's absent manifest unless given). -/
 private abbrev receiptOf (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile))
-    (assembly : String) : Receipt :=
-  registeredReceipt (registeredCertificate input bir output (registeredBuild output assembly))
+    (assembly : String) (manifest : Driver.Project.ManifestIdentity := .absent) : Receipt :=
+  registeredReceipt (registeredCertificate input bir output (registeredBuild output assembly) manifest)
     (registeredBuild output assembly)
 
 open Interfaces in
@@ -1129,15 +1130,20 @@ open Interfaces in
 checked run whose body the in-process assembler accepts, the receipt of its build passes the
 receipt and certificate envelopes (with the run's BIR carrier and output), tool-pin and handoff,
 note and evidence-graph checks against the replay context, and its carriers are the registered
-run's at the certificate's profile. -/
+run's at the certificate's profile; replayed against a project that resolves to the recorded
+manifest identity, the supported version and the receipt profile's limit, it passes the project
+binding too (single-file mode: `projectMatches_standalone`). -/
 private theorem registeredReceiptChecks (input : Stages.Input)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLCBProfile sampleProfile)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLCBProfile sampleProfile))
       .checked input.stageSource = .ok c)
-    {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly) :
-    RegistryReceiptChecks testCodec receiptContext testTools (testNoteFormat answerImage) input none
-      (receiptOf input c.bir c.output assembly) c.bir c.output (registeredBuild c.output assembly)
-      answerImage := by
+    {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly)
+    {manifest : Option ByteArray} {identity : Driver.Project.ManifestIdentity}
+    (project : ProjectMatches manifest identity ConcreteSpec.Project.supportedLanguage
+      sampleProfile.maxSSAWork) :
+    RegistryReceiptChecks testCodec receiptContext testTools (testNoteFormat answerImage) input
+      manifest (receiptOf input c.bir c.output assembly identity) c.bir c.output
+      (registeredBuild c.output assembly) answerImage := by
   have output : Driver.run (Driver.production (Premises.RegistryLCBProfile sampleProfile))
       .checked input.stageSource = .ok c.output := by
     rw [← Driver.carriers_output, ran]; rfl
@@ -1146,7 +1152,7 @@ private theorem registeredReceiptChecks (input : Stages.Input)
   rw [output, Driver.production_eq] at erased
   refine ⟨⟨rfl, rfl, rfl, rfl, rfl⟩,
     ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
-    registeredToolsMatch .checked erased.symm assembled, ⟨rfl, rfl⟩, ?_, ⟨c, ran, rfl, rfl⟩, rfl⟩
+    registeredToolsMatch .checked erased.symm assembled, ⟨rfl, rfl⟩, ?_, ⟨c, ran, rfl, rfl⟩, project⟩
   with_unfolding_all
     refine ⟨?_, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
     · simp [OrderedGraph, receiptOf, registeredReceipt, registeredCertificate, registeredPreLink,
@@ -2366,6 +2372,15 @@ private theorem spacedOnly_project :
       Driver.productionSSAWork :=
   projectMatches_of (ticks := none) (by cbv) (by decide +kernel)
 
+/-- The pin-only manifest with only its pin changed: removed (the empty manifest), or requesting
+the unsupported version 0.2. Read past the pin gate, both would select the default limit, so the
+pin gate alone refuses them. -/
+private def unpinnedOnly : Option ByteArray := some "".toUTF8
+private def unsupportedOnly : Option ByteArray := some "language-rules-version = \"0.2\"\n".toUTF8
+
+private theorem unpinnedOnly_refused : manifestSelection unpinnedOnly = none := by cbv
+private theorem unsupportedOnly_refused : manifestSelection unsupportedOnly = none := by cbv
+
 /-- The two manifests' identities differ from each other and from the absent marker. -/
 private theorem pinnedOnly_ne_spaced : recorded pinnedOnly ≠ recorded spacedOnly := by decide +kernel
 private theorem pinnedOnly_ne_absent : recorded pinnedOnly ≠ .absent := by decide +kernel
@@ -2493,18 +2508,18 @@ private theorem unknownLocalRefused :
   · cases evaluated
 
 /-- **Source-phase refusal.** Its certificate recording the pin-only manifest passes against that
-manifest; it is refused against the whitespace-only variant, and against a manifest without the
-pin or pinning 0.2 even recording that manifest's identity, because the CLI fails at resolving the
-invocation before the source phase runs. -/
+manifest; it is refused against the whitespace-only variant, and against that manifest with only
+its pin removed or changed to 0.2, even recording that manifest's identity, because the CLI fails
+at resolving the invocation before the source phase runs. -/
 example : ∃ refusal,
     RegistryRefusalChecks testCodec testContext unknownLocalInput pinnedOnly
       (refusalCertificate unknownLocalInput .shared refusal (recorded pinnedOnly)) ∧
     ¬ RegistryRefusalChecks testCodec testContext unknownLocalInput spacedOnly
       (refusalCertificate unknownLocalInput .shared refusal (recorded pinnedOnly)) ∧
-    ¬ RegistryRefusalChecks testCodec testContext unknownLocalInput unpinnedRaised
-      (refusalCertificate unknownLocalInput .shared refusal (recorded unpinnedRaised)) ∧
-    ¬ RegistryRefusalChecks testCodec testContext unknownLocalInput unsupportedRaised
-      (refusalCertificate unknownLocalInput .shared refusal (recorded unsupportedRaised)) := by
+    ¬ RegistryRefusalChecks testCodec testContext unknownLocalInput unpinnedOnly
+      (refusalCertificate unknownLocalInput .shared refusal (recorded unpinnedOnly)) ∧
+    ¬ RegistryRefusalChecks testCodec testContext unknownLocalInput unsupportedOnly
+      (refusalCertificate unknownLocalInput .shared refusal (recorded unsupportedOnly)) := by
   obtain ⟨refusal, source⟩ := unknownLocalRefused
   have shared : RefusalStage.ProjectMatches pinnedOnly (recorded pinnedOnly)
       ConcreteSpec.Project.supportedLanguage .shared := by
@@ -2518,13 +2533,13 @@ example : ∃ refusal,
     exact pinnedOnly_ne_spaced (congrArg (·.1) (Option.some.inj bound)).symm
   · intro h
     have bound := h.2.2.2.2.2
-    change (manifestSelection unpinnedRaised).map (fun s => (s.1, s.2.1)) = _ at bound
-    rw [unpinnedRaised_refused] at bound
+    change (manifestSelection unpinnedOnly).map (fun s => (s.1, s.2.1)) = _ at bound
+    rw [unpinnedOnly_refused] at bound
     cases bound
   · intro h
     have bound := h.2.2.2.2.2
-    change (manifestSelection unsupportedRaised).map (fun s => (s.1, s.2.1)) = _ at bound
-    rw [unsupportedRaised_refused] at bound
+    change (manifestSelection unsupportedOnly).map (fun s => (s.1, s.2.1)) = _ at bound
+    rw [unsupportedOnly_refused] at bound
     cases bound
 
 /-- A shared-stage refusal certificate binds only the identity and version its project resolves to. -/
@@ -2663,24 +2678,35 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (asse
   fun h => projectMatches_standalone.ne (recordedIdentity := .absent) (recordedVersion := ⟨0, 2⟩)
     (recorded := Driver.productionSSAWork) (by decide) h.2.2.2.2.2.2
 
-/-- **Missing or unsupported pin (LCB receipt).** The receipt of a registered answer run whose
-certificate records the identity of a manifest without the pin, or pinning 0.2, is refused against
-that manifest for every BIR carrier and output: the resolver refuses both. -/
+/-- The receipt of a registered answer run recording the pin-only manifest's identity passes against
+that manifest, at the receipt profile's default limit, which that manifest selects. -/
+example (input : Stages.Input)
+    {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLCBProfile sampleProfile)}
+    (ran : Driver.carriers (Driver.production (Premises.RegistryLCBProfile sampleProfile))
+      .checked input.stageSource = .ok c)
+    {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly) :
+    RegistryReceiptChecks testCodec receiptContext testTools (testNoteFormat answerImage) input
+      pinnedOnly (receiptOf input c.bir c.output assembly (recorded pinnedOnly)) c.bir c.output
+      (registeredBuild c.output assembly) answerImage :=
+  registeredReceiptChecks input ran assembled pinnedOnly_project
+
+/-- **Missing or unsupported pin (LCB receipt).** That passing receipt, with the manifest changed
+only in its pin (removed, or requesting 0.2) and the recorded identity updated to the changed
+manifest's, is refused for every BIR carrier and output: the limit and every other recorded field
+still agree, and the resolver refuses both manifests at the pin gate. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) :
     ¬ RegistryReceiptChecks testCodec receiptContext testTools
-      (testNoteFormat answerImage) answerInput unpinnedRaised
-      (withCertificate answerInput c.bir c.output assembly
-        fun cert => { cert with identity := { cert.identity with manifest := recorded unpinnedRaised } })
+      (testNoteFormat answerImage) answerInput unpinnedOnly
+      (receiptOf answerInput c.bir c.output assembly (recorded unpinnedOnly))
       bir output (registeredBuild c.output assembly) answerImage ∧
     ¬ RegistryReceiptChecks testCodec receiptContext testTools
-      (testNoteFormat answerImage) answerInput unsupportedRaised
-      (withCertificate answerInput c.bir c.output assembly
-        fun cert => { cert with identity := { cert.identity with manifest := recorded unsupportedRaised } })
+      (testNoteFormat answerImage) answerInput unsupportedOnly
+      (receiptOf answerInput c.bir c.output assembly (recorded unsupportedOnly))
       bir output (registeredBuild c.output assembly) answerImage :=
-  ⟨fun h => ProjectMatches.refused unpinnedRaised_refused h.2.2.2.2.2.2,
-   fun h => ProjectMatches.refused unsupportedRaised_refused h.2.2.2.2.2.2⟩
+  ⟨fun h => ProjectMatches.refused unpinnedOnly_refused h.2.2.2.2.2.2,
+   fun h => ProjectMatches.refused unsupportedOnly_refused h.2.2.2.2.2.2⟩
 
 /-- **Absence only (LCB receipt).** The receipt of a registered answer run, which passes in
 single-file mode, is refused against the pin-only manifest, which selects the same version and
