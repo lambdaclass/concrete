@@ -22,9 +22,16 @@ and the individual shared library identities. The Darwin policy also binds the S
 
 Use `verifyFiles` before starting native jobs, and execute the same validated
 policy for build and replay. The immutable Nix store provides stable path
-resolution and bytes between verification and use. Process startup relies on
-the operating system loader. Native child jobs specify their complete
-environment and disable inheritance.
+resolution and bytes between verification and use. The Linux CLI is a static
+PIE linked with pinned Nix glibc and has no ELF interpreter. Its generated Linux
+programs use static musl. The pinned Lean archives depend on glibc-specific
+symbols including `__fprintf_chk` and `gnu_get_libc_version`.
+
+The **trusted macOS process startup** assumption covers dyld and Apple system
+libraries loaded before Lean starts the CLI or its native tools. The Darwin CLI
+rejects loader overrides it can observe before dispatch. The startup assumption
+also requires the caller to exclude loader overrides before dyld starts.
+Native child jobs specify their complete environment and disable inheritance.
 
 `Policy.compile` consumes LLVM IR and `Policy.assemble` consumes assembly.
 Both use the pinned unwrapped clang with the integrated assembler and disable
@@ -59,20 +66,22 @@ handoff. Publication remains part of the 7d.3 cutover.
 ## Qualification
 
 Run `nix build .#concrete .#checks.<system>.native-tool-policy` on the native
-host. The qualification derivation checks the installed policy against
-independently exported native and package reference graphs. Its controls
-replace the policy beside a copy of the installed CLI and put changed tool,
-CRT, archive, and SDK input bytes in a writable mirror. The installed CLI
-checks those bytes with the same identity verifier. The mirror command only
-checks a file so it can run without modifying the Nix store. The check also
-poisons shell startup and tool override variables, then verifies the
-installed CLI's native-build refusal.
+host. The package builds a second installation of the same entry point with a
+digest anchored to writable copies of the pinned inputs. After a successful
+`check-native-policy`, it changes one input at a time and requires that command
+to identify the changed path. This covers the SDK stubs reached through
+reexports. The qualification derivation also substitutes the policy JSON beside
+a copy of the release executable and checks the loader environment controls.
 
-The qualification derivation runs both registered producers and native jobs from
-two different work directories and compares their retained files. The linker
-dependency audit checks the ordered ELF inputs and rejects undeclared Mach-O
-inputs, including SDK dependencies. It executes the checked answer and unchecked overflow
-fixtures, checks static ELF headers on Linux, and verifies the Darwin load
-commands and ad-hoc signatures with the host's code-signing verifier. CI runs
-this check on each release target. Two independent hosts per target remain
-the release reproducibility requirement.
+Generation takes the runtime identities from the ELF loader listing or Mach-O
+dylib listing. Qualification independently resolves ELF dependencies from
+dynamic entries and Mach-O dependencies from the load commands. On Darwin,
+generation records SDK inputs opened by ld64.lld and qualification derives
+the SDK dependencies and order from the pinned TAPI stubs. The smoke checks
+compare the linker's observed inputs against independently derived expectations.
+
+Both registered producers run in two work directories. The check compares
+retained files, executes the answer and overflow fixtures, checks static ELF
+headers, and verifies the Darwin load commands and ad-hoc SHA-256 page hashes
+in Lean. CI runs this check on each release target. Two independent hosts per
+target remain the release reproducibility requirement.

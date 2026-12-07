@@ -1,4 +1,4 @@
-import PolicyGraph
+import NativePolicy
 
 open Lean System Concrete NativePolicy
 
@@ -25,14 +25,168 @@ private def rejected (output : IO.Process.Output) (diagnostic : String) : IO Uni
   ensure (output.exitCode != 0 && has output.stderr diagnostic)
     s!"expected rejection '{diagnostic}', received {output.exitCode}: {output.stderr}"
 
+private def dynamicField (line tag : String) : Option String := do
+  let [_, body] := line.splitOn tag | none
+  let [_, value] := body.splitOn "[" | none
+  let [result, _] := value.splitOn "]" | none
+  some result
+
+/-- Resolve the pinned ELF files' DT_NEEDED names from the requesting file's DT_RUNPATH.
+    The pinned tools use absolute RUNPATH entries and do not use inherited RPATH. -/
+private def elfLibraries (readelf : FilePath) (tools : Array FilePath) (cwd : FilePath) :
+    IO (Array FilePath) := do
+  let mut all : Std.TreeSet String := {}
+  for tool in tools do
+    let headers ← success (← child readelf #["--program-headers", tool.toString] cwd)
+    let [interp] := (headers.splitOn "\n").filterMap
+      (fun line => match line.splitOn "interpreter: " with
+        | [_, value] => some (value.splitOn "]").head!
+        | _ => none)
+      | throw (IO.userError s!"expected one ELF interpreter in {tool}")
+    all := all.insert interp |>.insert (← IO.FS.realPath (FilePath.mk interp)).toString
+    let mut queue := #[tool]
+    let mut loaded : Std.TreeSet String := {}
+    let mut index := 0
+    while index < queue.size do
+      let current := queue[index]!
+      index := index + 1
+      let table ← success (← child readelf #["--dynamic-table", current.toString] cwd)
+      ensure (!has table "(RPATH)") s!"unexpected ELF RPATH: {current}"
+      let lines := table.splitOn "\n"
+      let runpaths : List String := (lines.filterMap (fun line => dynamicField line "(RUNPATH)")).filter (!·.isEmpty) |>.flatMap
+        (·.splitOn ":")
+      for directory in runpaths do discard (IO.ofExcept (storeRoot (FilePath.mk directory)))
+      for name in lines.filterMap (fun line => dynamicField line "(NEEDED)") do
+        if loaded.contains name then continue
+        let paths := if name.startsWith "/" then [FilePath.mk name]
+          else runpaths.map (fun dir => FilePath.mk dir / name)
+        let some resolved ← paths.findM? (fun path => do return ← path.pathExists)
+          | throw (IO.userError s!"unresolved ELF dependency {name} in {current}")
+        discard (IO.ofExcept (storeRoot resolved))
+        loaded := loaded.insert name
+        all := all.insert resolved.toString
+        queue := queue.push resolved
+  return all.toArray.map FilePath.mk
+
+private def word (bytes : ByteArray) (offset : Nat) (bigEndian := false) : Nat :=
+  (List.range 4).foldl (fun n i =>
+    n * 256 + bytes[offset + (if bigEndian then i else 3 - i)]!.toNat) 0
+
+private def darwinLibraries (tools : Array FilePath) : IO (Array FilePath) := do
+  let mut paths : Std.TreeSet String := {}
+  let mut queue := tools
+  let mut index := 0
+  while index < queue.size do
+    let file := queue[index]!
+    index := index + 1
+    let bytes ← IO.FS.readBinFile file
+    let header (offset : Nat) := word bytes offset
+    ensure (bytes.size ≥ 32 && header 0 == 0xfeedfacf && header 4 == 0x0100000c &&
+      header 12 == (if index ≤ tools.size then 2 else 6))
+      s!"expected a native arm64 Mach-O image: {file}"
+    let limit := 32 + header 20
+    ensure (limit ≤ bytes.size) s!"truncated load commands: {file}"
+    let mut offset := 32
+    for _ in [:header 16] do
+      ensure (offset + 8 ≤ limit) s!"truncated load command: {file}"
+      let cmd := header offset
+      let size := header (offset + 4)
+      ensure (size ≥ 8 && offset + size ≤ limit) s!"invalid load command extent: {file}"
+      if #[0xc, 0x80000018, 0x8000001f, 0x20, 0x80000023].contains cmd then
+        ensure (size ≥ 24) s!"truncated dylib command: {file}"
+        let nameStart := header (offset + 8)
+        ensure (nameStart ≥ 24 && nameStart < size) s!"invalid dylib name offset: {file}"
+        let name := (bytes.extract (offset + nameStart) (offset + size)).data
+        let some ending := name.findIdx? (· == 0)
+          | throw (IO.userError s!"unterminated dylib name: {file}")
+        let some path := String.fromUTF8? ⟨name.extract 0 ending⟩
+          | throw (IO.userError s!"invalid dylib name: {file}")
+        if !(path.startsWith "/usr/lib/" || path.startsWith "/System/Library/Frameworks/") then
+          discard (IO.ofExcept (storeRoot path))
+          if !paths.contains path then
+            paths := paths.insert path
+            queue := queue.push (FilePath.mk path)
+      offset := offset + size
+    ensure (offset == limit) s!"incorrect Mach-O load command size: {file}"
+  return paths.toArray.map FilePath.mk
+
+private def flowList (s : String) : IO (List String) := do
+  let [_, tail] := s.splitOn "[" | throw (IO.userError "expected TAPI flow sequence")
+  let [values, _] := tail.splitOn "]" | throw (IO.userError "unterminated TAPI flow sequence")
+  return (values.splitOn ",").map (·.trimAscii.toString)
+
+private def stubReexports (path : FilePath) : IO (Array String) := do
+  let raw ← IO.FS.readFile path
+  let mut paths : Std.TreeSet String := {}
+  let some document := (raw.splitOn "--- !tapi-tbd\n")[1]?
+    | throw (IO.userError s!"invalid TAPI header: {path}")
+  let lines := document.splitOn "\n"
+  ensure (lines.any fun line => line.startsWith "tbd-version:" && line.trimAscii.toString.endsWith "4")
+    s!"unsupported TAPI version: {path}"
+  let reexports := (lines.dropWhile (· != "reexported-libraries:")).drop 1 |>.takeWhile (·.startsWith " ")
+  for group in (("\n".intercalate reexports).splitOn "  - targets:").drop 1 do
+    let [targets, libraries] := group.splitOn "libraries:"
+      | throw (IO.userError s!"unsupported TAPI reexport group: {path}")
+    if (← flowList targets).contains "arm64-macos" then
+      for quoted in ← flowList libraries do
+        ensure (quoted.startsWith "'/usr/lib/" && quoted.endsWith ".dylib'")
+          s!"unsupported TAPI reexport path: {quoted}"
+        paths := paths.insert ((quoted.drop 2).dropEnd 7).toString
+  return paths.toArray
+
+private partial def visitSdk (sdk path : FilePath) (seen : Std.TreeSet String) :
+    IO (Std.TreeSet String × Array FilePath) := do
+  if seen.contains path.toString then return (seen, #[])
+  let mut seen := seen.insert path.toString
+  let mut files := #[path]
+  for name in ← stubReexports path do
+    let (visited, children) ← visitSdk sdk (sdk / (name ++ ".tbd")) seen
+    seen := visited
+    files := files ++ children
+  return (seen, files)
+
+private def sdkOrder (sysroot : FilePath) : IO (Array FilePath) := do
+  let (_, paths) ← visitSdk sysroot (sysroot / "usr/lib/libSystem.tbd") {}
+  ensure (paths.size > 1) "TAPI inspection found no libSystem reexports"
+  return paths
+
+/-- Compare the policy's hexadecimal digests to the Nix graph numerically. Nix uses
+    reversed byte significance in its base32 spelling, whereas policy hex uses byte order. -/
+private def graphDigests (attrs : Json) (key : String) : IO (Std.TreeMap String Nat) := do
+  let alphabet := "0123456789abcdfghijklmnpqrsvwxyz".toList.toArray
+  let entries : Array Json ← IO.ofExcept (field attrs key)
+  let mut graph : Std.TreeMap String Nat := {}
+  for entry in entries do
+    let path : String ← IO.ofExcept (field entry "path")
+    let digest : String ← IO.ofExcept (field entry "narHash")
+    ensure (digest.startsWith "sha256:" && digest.length == 59 && !graph.contains path)
+      s!"invalid Nix SHA-256 graph entry: {path}"
+    let mut numeric := 0
+    for ch in (digest.drop 7).toString.toList do
+      let some digit := alphabet.findIdx? (· == ch)
+        | throw (IO.userError s!"invalid base32 digit in Nix graph entry: {path}")
+      numeric := numeric * 32 + digit
+    ensure (numeric < 2^256) s!"oversized digest in Nix graph entry: {path}"
+    graph := graph.insert path numeric
+  return graph
+
+private def policyDigest (hex : String) : Nat := Id.run do
+  let digits := "0123456789abcdef".toList.toArray
+  let chars := hex.toList.toArray
+  let mut sum := 0
+  for i in [:32] do
+    let hi := (digits.findIdx? (· == chars[i * 2]!)).getD 0
+    let lo := (digits.findIdx? (· == chars[i * 2 + 1]!)).getD 0
+    sum := sum + (hi * 16 + lo) * 256^i
+  return sum
+
 private def graphCheck (p : Policy) (attrs : Json) : IO Unit := do
-  let native ← IO.ofExcept (PolicyGraph.read attrs "nativeClosure")
-  let installed ← IO.ofExcept (PolicyGraph.read attrs "packageClosure")
-  ensure (p.closure.toList == native.toList) "policy differs from the native Nix graph"
+  let native ← graphDigests attrs "nativeClosure"
+  let installed ← graphDigests attrs "packageClosure"
+  ensure (p.closure.toList.map (fun (path, digest) => (path, policyDigest digest)) == native.toList)
+    "policy differs from the native Nix graph"
   for (path, digest) in native.toList do
     ensure (installed.get? path == some digest) s!"installed package is missing native output: {path}"
-  let libs ← PolicyGraph.libraries native
-  ensure (p.runtimeLibraries.map (·.path) == libs) "policy omits a native shared library"
   -- Check the named entry points against the independently selected output roots. File digests
   -- and real paths are checked by the installed executable before any of these tools are run.
   let roots : Json ← IO.ofExcept (field attrs "qualificationRoots")
@@ -48,10 +202,18 @@ private def graphCheck (p : Policy) (attrs : Json) : IO Unit := do
   ensure (p.sysroot == (← root "sysroot")) "incorrect native sysroot"
   match p.platform with
   | .armDarwin sdk =>
-    ensure (sdk.stubs.map (·.path) == (← PolicyGraph.sdkStubs p.sysroot)) "policy omits an SDK stub"
+    let libs ← darwinLibraries #[p.clang.identity.path, p.linker.identity.path, p.objdump.identity.path]
+    ensure (p.runtimeLibraries.map (·.path) == libs) "policy differs from the resolved Mach-O dependency set"
+    let stubs := (← sdkOrder p.sysroot).toList.drop 1 |>.toArray
+    ensure (sdk.stubs.map (·.path) == stubs.qsort (fun a b => a.toString < b.toString))
+      "policy differs from the SDK reexport set"
   | .x86Linux m | .armLinux m =>
     ensure (m.readelf.identity.path == llvm / "bin/llvm-readelf" && m.readelf.revision == revision)
       "incorrect ELF inspector"
+    let libs ← elfLibraries m.readelf.identity.path
+      #[p.clang.identity.path, p.linker.identity.path, p.objdump.identity.path, m.readelf.identity.path]
+      (← IO.currentDir)
+    ensure (p.runtimeLibraries.map (·.path) == libs) "policy differs from the resolved ELF dependency set"
 
 private def schemaControls (target : Target) (raw : String) : IO Unit := do
   let parsed ← IO.ofExcept (Json.parse raw)
@@ -139,10 +301,6 @@ private def installedControls (p : Policy) (cli copy : FilePath) (raw : String) 
   rejected (← child copiedCli #["check-native-policy"] work poison) "native tool policy digest mismatch"
   IO.FS.writeFile policyFile raw
   discard (success (← child copiedCli #["check-native-policy"] work poison))
-
-private def word (bytes : ByteArray) (offset : Nat) (bigEndian := false) : Nat :=
-  (List.range 4).foldl (fun n i =>
-    n * 256 + bytes[offset + (if bigEndian then i else 3 - i)]!.toNat) 0
 
 /-- The pinned ld64.lld emits one SHA-256 CodeDirectory in its ad-hoc superblob. -/
 private def codeSignature (image : ByteArray) (start size : Nat) : IO Unit := do
@@ -245,15 +403,20 @@ private def machoDependencies (data : ByteArray) : IO (Array String) := do
     cursor := cursor + 1
   return inputs
 
-private def auditLink (p : Policy) (job : Job) (image : FilePath) : IO Unit := do
+private def auditLink (p : Policy) (job : Job) (image : FilePath)
+    (objects : Array FilePath) : IO Unit := do
   let dep := image.toString ++ ".deps"
   let inspectArgv := match p.platform with
     | .x86Linux _ | .armLinux _ => #["--dependency-file=" ++ dep]
-    | .armDarwin _ => #["-dependency_info", dep]
+    | .armDarwin _ => #["-dependency_info", dep, "-t"]
   let original ← IO.FS.readBinFile (job.cwd / image)
-  discard (success (← ({ job with argv := job.argv ++ inspectArgv }).run))
+  let trace ← success (← ({ job with argv := job.argv ++ inspectArgv }).run)
   ensure ((← IO.FS.readBinFile (job.cwd / image)) == original) "dependency auditing changed the image"
-  let expected := job.orderedInputs.map Input.path
+  let expected := match p.target with
+    | .armDarwin => objects.push (p.sysroot / "usr/lib/libSystem.tbd")
+    | .x86Linux | .armLinux =>
+      let lib := p.sysroot / "lib"
+      #[lib / "crt1.o", lib / "crti.o"] ++ objects ++ #[lib / "libc.a", lib / "crtn.o"]
   match p.platform with
   | .x86Linux _ | .armLinux _ =>
     let raw ← IO.FS.readFile (job.cwd / dep)
@@ -261,16 +424,13 @@ private def auditLink (p : Policy) (job : Job) (image : FilePath) : IO Unit := d
     let paths := (rule.splitOn "\n").tail.map fun line =>
       FilePath.mk ((line.replace "\\" "").trimAscii.toString)
     ensure (paths.toArray == expected) "ELF linker consumed different ordered inputs"
-  | .armDarwin sdk =>
-    let paths ← machoDependencies (← IO.FS.readBinFile (job.cwd / dep))
-    let resolve (path : FilePath) := IO.FS.realPath (job.cwd / path)
-    let required ← expected.mapM resolve
-    let actual ← paths.mapM fun path => resolve (FilePath.mk path)
-    let allowed := required ++ sdk.stubs.map (·.resolved)
-    for path in actual do
-      ensure (allowed.contains path) s!"Mach-O linker consumed an unpinned input: {path}"
-    for path in required do
-      ensure (actual.contains path) s!"Mach-O linker omitted an ordered input: {path}"
+  | .armDarwin _ =>
+    let expected := (objects ++ (← sdkOrder p.sysroot)).map (·.toString)
+    let declared ← machoDependencies (← IO.FS.readBinFile (job.cwd / dep))
+    ensure (declared == expected.qsort (· < ·)) "Mach-O linker consumed different dependencies"
+    let opened := ((trace.splitOn "\n").filter (!·.isEmpty)).toArray.map
+      (fun line => (line.splitOn "(").head!)
+    ensure (opened == expected) "Mach-O linker consumed different ordered inputs"
 
 private def smoke (p : Policy) (fixtures work : FilePath) : IO Unit := do
   let llvm := #["component", "launcher"]
@@ -289,10 +449,31 @@ private def smoke (p : Policy) (fixtures work : FilePath) : IO Unit := do
         discard (success (← (p.assemble cwd (FilePath.mk (name ++ ".s")) (name ++ ".o")).run))
       for (backend, objects) in [("llvm", llvm), ("lcb", lcb)] do
         let image := FilePath.mk (backend ++ ".exe")
-        let job := p.link cwd (objects.map fun n => FilePath.mk (n ++ ".o")) image
+        let objectPaths := objects.map fun n => FilePath.mk (n ++ ".o")
+        let job := p.link cwd objectPaths image
         discard (success (← job.run))
-        auditLink p job image
+        auditLink p job image objectPaths
+        if fixture == "answer" && dir == "first" && backend == "llvm" then
+          let reordered := p.link cwd objectPaths.reverse "reordered.exe"
+          discard (success (← reordered.run))
+          let failure ← try
+            auditLink p reordered "reordered.exe" objectPaths
+            pure none
+          catch e => pure (some e.toString)
+          let format := if p.target == .armDarwin then "Mach-O" else "ELF"
+          ensure (failure.any (· == s!"{format} linker consumed different ordered inputs"))
+            s!"link audit accepted reordered {format} inputs"
         inspect p cwd (cwd / image)
+        if p.target == .armDarwin && fixture == "answer" && dir == "first" && backend == "llvm" then
+          let bytes ← IO.FS.readBinFile (cwd / image)
+          -- The reserved header byte is outside the validated load command fields.
+          let damaged := bytes.set! 28 (bytes[28]! ^^^ 1)
+          let diagnostic ← try
+            inspectMachO damaged
+            pure none
+          catch e => pure (some e.toString)
+          ensure (diagnostic == some "Mach-O signature page hash mismatch: 0")
+            "image inspection accepted an altered signed Mach-O page"
         let result ← child (cwd / image) #[] cwd
         let expected := if fixture == "answer" then 42 else 134
         let stderr := if fixture == "answer" then ""
@@ -317,8 +498,14 @@ def main (args : List String) : IO Unit := do
   let raw ← IO.FS.readFile (package / "share/concrete/tool-policy.json")
   let target ← IO.ofExcept (Target.decode (← IO.ofExcept (field attrs "systemName")))
   let p ← IO.ofExcept (decode target raw)
-  graphCheck p attrs
   schemaControls target raw
   installedControls p (package / "bin/concrete") (work / "installation") raw work
+  graphCheck p attrs
+  if target != .armDarwin then
+    let diagnostic ← try
+      inspect p work (← IO.appPath)
+      pure none
+    catch e => pure (some e.toString)
+    ensure (diagnostic == some "static ELF contains INTERP") "image inspection accepted a dynamic ELF"
   smoke p (← path "fixtures") work
   IO.FS.writeFile out s!"{target.name}: installed policy, substitution controls, and two-directory native builds passed\n"

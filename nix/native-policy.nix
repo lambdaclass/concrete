@@ -25,21 +25,31 @@ in {
   } ''
     generate-policy "$NIX_ATTRS_JSON_FILE" "''${outputs[out]}"
   '';
-  check = concrete: pkgs.runCommand "concrete-native-tool-policy-check" {
-    __structuredAttrs = true;
-    nativeBuildInputs = [ (policyTool "QualifyPolicy" "qualify-policy") ];
-    exportReferencesGraph = { nativeClosure = roots; packageClosure = [ concrete ]; };
-    inherit systemName;
-    package = "${concrete}";
-    fixtures = "${concrete.fixtures}";
-    qualificationRoots = {
-      clang = "${llvm.clang-unwrapped}";
-      lld = "${llvm.lld}";
-      llvm = "${llvm.llvm}";
-      sysroot = if linux then "${musl}" else sdk.sdkroot;
-      revision = llvm.llvm.version;
-    };
-  } ''
-    qualify-policy "$NIX_ATTRS_JSON_FILE" "''${outputs[out]}"
-  '';
+  check = concrete:
+    let
+      expectedCompiler = pkgs.llvmPackages_21.clang-unwrapped;
+      expectedLinker = pkgs.llvmPackages_21.lld;
+      expectedTools = pkgs.llvmPackages_21.llvm;
+      platform = pkgs.stdenv.hostPlatform;
+      expectedSysroot = if platform.isLinux then pkgs.pkgsStatic.musl else pkgs.apple-sdk_15;
+    in pkgs.runCommand "concrete-native-tool-policy-check" {
+      __structuredAttrs = true;
+      nativeBuildInputs = [ (policyTool "QualifyPolicy" "qualify-policy") ];
+      exportReferencesGraph = {
+        nativeClosure = [ expectedCompiler expectedLinker expectedTools expectedSysroot ];
+        packageClosure = [ concrete ];
+      };
+      systemName = platform.system;
+      package = "${concrete}";
+      fixtures = "${concrete.fixtures}";
+      qualificationRoots = {
+        clang = "${expectedCompiler}";
+        lld = "${expectedLinker}";
+        llvm = "${expectedTools}";
+        sysroot = if platform.isLinux then "${expectedSysroot}" else expectedSysroot.sdkroot;
+        revision = expectedTools.version;
+      };
+    } ''
+      qualify-policy "$NIX_ATTRS_JSON_FILE" "''${outputs[out]}"
+    '';
 }

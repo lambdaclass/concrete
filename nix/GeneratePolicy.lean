@@ -10,6 +10,70 @@ private def identityJson (path : FilePath) : IO Json := do
 private def toolJson (path : FilePath) (revision : String) : IO Json := do
   return Json.mkObj [("file", ← identityJson path), ("revision", toJson revision)]
 
+private def run (cmd : FilePath) (args : Array String) : IO String := do
+  let result ← IO.Process.output {
+    cmd := cmd.toString
+    args
+    inheritEnv := false
+    env := environment.map fun (key, value) => (key, some value)
+  }
+  unless result.exitCode == 0 do throw (IO.userError result.stderr)
+  return result.stdout
+
+private def linuxLibraries (readelf : FilePath) (tools : Array FilePath) : IO (Array FilePath) := do
+  let mut paths : Std.TreeSet String := {}
+  for tool in tools do
+    let headers ← run readelf #["-l", "-W", tool.toString]
+    let marker := "Requesting program interpreter: "
+    let [_, entry] := headers.splitOn marker
+      | throw (IO.userError s!"expected native ELF interpreter: {tool}")
+    let interp := (entry.splitOn "]").head!
+    discard (IO.ofExcept (storeRoot interp))
+    paths := paths.insert interp
+    let listing ← run interp #["--list", tool.toString]
+    for line in listing.splitOn "\n" do
+      let text := line.trimAscii.toString
+      if text.isEmpty || text.startsWith "linux-vdso.so.1 (" then continue
+      let resolved := ((text.splitOn " => ").getLast!.splitOn " (").head!
+      discard (IO.ofExcept (storeRoot resolved))
+      paths := paths.insert resolved
+  return paths.toArray.map FilePath.mk
+
+private def darwinLibraries (objdump : FilePath) (tools : Array FilePath) : IO (Array FilePath) := do
+  let mut paths : Std.TreeSet String := {}
+  let mut queue := tools
+  let mut index := 0
+  while index < queue.size do
+    let file := queue[index]!
+    index := index + 1
+    let output ← run objdump #["--macho", "--dylibs-used", file.toString]
+    for line in (output.splitOn "\n").drop 1 do
+      let text := line.trimAscii.toString
+      if text.isEmpty then continue
+      let [path, _] := text.splitOn " (compatibility version "
+        | throw (IO.userError s!"invalid Mach-O dependency: {text}")
+      if path.startsWith "/usr/lib/" || path.startsWith "/System/Library/Frameworks/" then continue
+      discard (IO.ofExcept (storeRoot path))
+      if paths.contains path then continue
+      paths := paths.insert path
+      queue := queue.push path
+  return paths.toArray.map FilePath.mk
+
+private def sdkInputs (linker sdk : FilePath) : IO (Array FilePath) := do
+  let libSystem := sdk / "usr/lib/libSystem.tbd"
+  let trace ← run linker #["-dylib", "-arch", "arm64", "-platform_version", "macos", "15.0", "15.0",
+    "-Z", "-syslibroot", sdk.toString, "-t", libSystem.toString, "-o", "sdk.dylib"]
+  let mut inputs := #[]
+  for line in trace.splitOn "\n" do
+    if line.isEmpty then continue
+    let [path, _] := line.splitOn "(" | throw (IO.userError s!"invalid SDK link trace: {line}")
+    unless path.startsWith (sdk.toString ++ "/usr/lib/") && path.endsWith ".tbd" do
+      throw (IO.userError s!"SDK link opened an unexpected input: {path}")
+    inputs := inputs.push (FilePath.mk path)
+  unless inputs[0]? == some libSystem && inputs.size > 1 do
+    throw (IO.userError "SDK link did not resolve libSystem reexports")
+  return (inputs.extract 1 inputs.size).qsort (fun a b => a.toString < b.toString)
+
 def main (args : List String) : IO Unit := do
   let [attrsFile, output] := args | throw (IO.userError "expected Nix attributes and output")
   let attrs ← IO.ofExcept (Json.parse (← IO.FS.readFile attrsFile))
@@ -20,7 +84,7 @@ def main (args : List String) : IO Unit := do
   let revision : String ← IO.ofExcept (field inputs "revision")
   let sysroot ← path "sysroot"
   let platform ← if target == .armDarwin then do
-    let stubs ← (← Concrete.PolicyGraph.sdkStubs sysroot).mapM identityJson
+    let stubs ← (← sdkInputs (← path "linker") sysroot).mapM identityJson
     pure [("libSystem", ← identityJson (sysroot / "usr/lib/libSystem.tbd")), ("stubs", .arr stubs)]
   else
     pure [("readelf", ← toolJson (← path "readelf") revision),
@@ -28,7 +92,11 @@ def main (args : List String) : IO Unit := do
       ("crti", ← identityJson (sysroot / "lib/crti.o")),
       ("crtn", ← identityJson (sysroot / "lib/crtn.o")),
       ("libc", ← identityJson (sysroot / "lib/libc.a"))]
-  let runtime ← (← Concrete.PolicyGraph.libraries graph).mapM identityJson
+  let tools := #[← path "clang", ← path "linker", ← path "objdump"]
+  let libraries ← if target == .armDarwin then darwinLibraries (← path "objdump") tools else do
+    let readelf ← path "readelf"
+    linuxLibraries readelf (tools.push readelf)
+  let runtime ← libraries.mapM identityJson
   let json := Json.mkObj [
     ("schemaVersion", toJson (2 : Nat)), ("target", toJson target.name),
     ("clang", ← toolJson (← path "clang") revision),

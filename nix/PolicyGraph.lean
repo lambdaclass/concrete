@@ -31,29 +31,4 @@ def read (attrs : Json) (key : String) : Except String (Std.TreeMap String Strin
     result := result.insert path (← narDigest (← field entry "narHash"))
   return result
 
-/-- Include the real shared-library files from the native graph. A library's containing NAR
-    additionally binds the loader aliases, search layout and other files in the output. -/
-def libraries (closure : Std.TreeMap String String) : IO (Array FilePath) := do
-  let mut paths : Std.TreeSet String := {}
-  for (root, _) in closure.toList do
-    for subdir in ["lib", "lib64"] do
-      let lib := FilePath.mk root / subdir
-      if ← lib.isDir then
-        for entry in (← lib.readDir) do
-          let name := entry.fileName
-          if name.endsWith ".dylib" || name.endsWith ".so" || (name.splitOn ".so.").length > 1 then
-            let path ← IO.FS.realPath entry.path
-            if (← path.metadata).type == .file then
-              paths := paths.insert path.toString
-  return paths.toArray.map FilePath.mk
-
-/-- SDK stubs under the only library search tree available to the link. Include aliases
-    because ld64 resolves reexports by install name. The explicit umbrella stub has its own role. -/
-def sdkStubs (sysroot : FilePath) : IO (Array FilePath) := do
-  let dir := sysroot / "usr/lib"
-  let entries ← dir.walkDir fun path => pure (path.toString.startsWith dir.toString)
-  return (entries.filter fun path =>
-    path.toString.endsWith ".tbd" && path != dir / "libSystem.tbd").qsort
-      (fun x y => x.toString < y.toString)
-
 end Concrete.PolicyGraph
