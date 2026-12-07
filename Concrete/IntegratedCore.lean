@@ -119,7 +119,8 @@ refusal renders to the single `.admission (.refused cause)` form backed by
 theorem typingEntry_validated (language : CoreLanguage) (slice : Slice) :
     (typingEntry language slice).Validated :=
   Concrete.Interfaces.typingEntry_validated_of_render language slice
-    (fun v _ herr => Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgramWith_error .runtime v herr)
+    (fun v _ slots herr =>
+      Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgramWith_error .runtime v slots herr)
 
 /-- Constructive stage validation for `passes.admissionEntry slice` when wired to
 `ConcreteSpec.Admission.checkInput` (independent of `registry`, zero `Classical.choice`). -/

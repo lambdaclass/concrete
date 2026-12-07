@@ -1285,6 +1285,14 @@ structure Admitted (language : CoreLanguage) where
 def AdmissionView.Represents {language} (v : AdmissionView) (i : CoreInput language) : Prop :=
   i.slice = v.slice ∧ ∃ eq, i.payload = .straightLine v eq
 
+/-- A well-formed input's straight-line view has one operand slot per read. -/
+theorem AdmissionView.Represents.slotsWF {language} {v : AdmissionView} {i : CoreInput language}
+    (hv : v.Represents i) (wf : i.DiagnosticLocationsWF) : ∀ b ∈ v.located.bindings, b.SlotsWF := by
+  obtain ⟨_, _, hp⟩ := hv
+  unfold CoreInput.DiagnosticLocationsWF at wf
+  rw [hp] at wf
+  exact wf.1
+
 inductive BridgeRefusal where
   | unsupportedSlice (slice : Slice)
   | sliceMismatch (expected actual : Slice)
@@ -1338,43 +1346,148 @@ def CoreInput.UncheckedWF {language} (input : CoreInput language) : Prop :=
 def CoreInput.Accepted {language} (input : CoreInput language) : Prop :=
   input.UncheckedWF ∧ ∃ view : AdmissionView, view.Represents input ∧ Checked view.program
 
-private def EarlyProgram.readsAt (p : EarlyProgram) (position : Nat) :=
-  if position = p.bindings.length then [(p.ret.toCore, p.resultSpan)]
-  else (p.bindings[position]?.map LocatedBinding.readSpans).getD []
-
 private def AdmissionView.context : AdmissionView → CoreContext
   | .zero _ => .slice0
   | .one p => match p.ending with
     | .ret .. => .returning
     | .abort => .aborting
 
-/-- Operand-type refusals point to the rejected read in the checker's traversal order. -/
-private def rejectedLiteral : Admission.Reason → Option ConcreteSpec.Atom
+/-! ### Typed refusal selectors
+
+A Core refusal's spans are selected, never searched for: each refusal names the written occurrence
+its primary span comes from, and each labelled related span names its own. `StraightProgram.locate`
+resolves an occurrence in the located program, so a span can only be the one at the selected
+occurrence. -/
+
+/-- A written occurrence in a located straight-line program. -/
+inductive WrittenOccurrence where
+  /-- The name of the struct declaration at an index. -/
+  | declaration (index : Nat)
+  /-- The binder written at a body position. -/
+  | binder (position : Nat)
+  /-- The operation at a body position; the ending at the position after the last binding. -/
+  | operation (position : Nat)
+  /-- The written operand of a Core read of the operation at a position, by read order. -/
+  | operand (position slot : Nat)
+  /-- The binder that introduced a local. -/
+  | binding (x : Var)
+  deriving DecidableEq
+
+/-- The Core reads of the operation at a position, each with its operand slot, in read order. -/
+def StraightProgram.readsAt (p : StraightProgram) (position : Nat) : List (ConcreteSpec.Atom × Surface0.Span) :=
+  if position = p.bindings.length then
+    match p.ending with
+    | .ret a result => [(a.toCore, result)]
+    | .abort => []
+  else (p.bindings[position]?.map fun b => b.statement.reads.zip b.operandSpans).getD []
+
+/-- The span of a written occurrence. -/
+def StraightProgram.locate (p : StraightProgram) : WrittenOccurrence → Option Surface0.Span
+  | .declaration index => p.declarations[index]?.map Prod.snd
+  | .binder position => p.bindings[position]?.map (·.declarationSpan)
+  | .operation position =>
+    if position = p.bindings.length then some p.endSpan
+    else p.bindings[position]?.map (·.operationSpan)
+  | .operand position slot => (p.readsAt position)[slot]?.map Prod.snd
+  | .binding x => (p.bindings.find? (fun b => b.statement.destination == some x)).map (·.declarationSpan)
+
+/-- The literal an operand-type refusal rejects. -/
+def rejectedLiteral : Admission.Reason → Option ConcreteSpec.Atom
   | .literalOutOfRange ty n | .additionOperandType _ (.atomFailure (.outOfRange ty n)) => some (.int ty n)
   | _ => none
 
-def AdmissionView.render (v : AdmissionView) (r : Admission.Refusal) : Option RefusalCause := do
-  match r with
-  | .atPosition pos reason =>
-    let origin ← v.originAt pos
-    let primary ← match reason with
-      | .duplicateBinding _ => do
-        let binding ← v.located.bindings[pos]?
-        pure (surfaceFileSpan binding.declarationSpan)
-      | _ => match v, rejectedLiteral reason with
-        | .zero p, some atom => do
-          let (_, span) ← (p.readsAt pos).find? (fun read => read.1 == atom)
-          pure (surfaceFileSpan span)
-        | _, _ => pure origin.lexical
-    let related ← match reason with
-      | .unusedBinding x | .liveLinearBinding x => do
-        let span ← v.bindingAt x
-        pure [(⟨"binding"⟩, surfaceFileSpan span)]
-      | _ => pure []
-    return .core v.context primary related r
+/-- The occurrence a refusal's primary span is selected from. A repeated binder is reported at
+itself, a rejected literal at the first operand slot that reads it (the read the checker's
+left-to-right traversal rejects, `primaryOccurrence_operand`), every other body refusal at its
+operation, and a declaration refusal at the declaration's name. -/
+def StraightProgram.primaryOccurrence (p : StraightProgram) : Admission.Refusal → WrittenOccurrence
+  | .atPosition position (.duplicateBinding _) => .binder position
+  | .atPosition position reason => match rejectedLiteral reason with
+    | some atom => .operand position ((p.readsAt position).findIdx (fun read => read.1 == atom))
+    | none => .operation position
   | .duplicateStructName index _ | .reservedStructName index _ | .duplicateDeclaredField index _ _ =>
-    let (_, span) ← v.located.declarations[index]?
-    return .core v.context (surfaceFileSpan span) [] r
+    .declaration index
+
+/-- The labelled occurrences a refusal's related spans are selected from: an unused or undischarged
+local is related to its binder. -/
+def relatedOccurrences : Admission.Refusal → List (Name × WrittenOccurrence)
+  | .atPosition _ (.unusedBinding x) | .atPosition _ (.liveLinearBinding x) => [(⟨"binding"⟩, .binding x)]
+  | _ => []
+
+theorem rejectedLiteral_some {reason : Admission.Reason} {atom : ConcreteSpec.Atom}
+    (h : rejectedLiteral reason = some atom) :
+    ∃ ty n, atom = .int ty n ∧ (reason = .literalOutOfRange ty n ∨
+      ∃ op, reason = .additionOperandType op (.atomFailure (.outOfRange ty n))) := by
+  cases reason with
+  | literalOutOfRange ty n => cases h; exact ⟨ty, n, rfl, .inl rfl⟩
+  | additionOperandType op cause =>
+    cases cause with
+    | wrongType => cases h
+    | atomFailure af =>
+      cases af with
+      | outOfRange ty n => cases h; exact ⟨ty, n, rfl, .inr ⟨op, rfl⟩⟩
+      | _ => cases h
+  | _ => cases h
+
+/-- Away from a repeated binder, the primary occurrence is a rejected literal's operand slot or
+the operation. -/
+theorem StraightProgram.primaryOccurrence_of_not_duplicate (p : StraightProgram) {position : Nat}
+    {reason : Admission.Reason} (h : ∀ x, reason ≠ .duplicateBinding x) :
+    p.primaryOccurrence (.atPosition position reason) = match rejectedLiteral reason with
+      | some atom => .operand position ((p.readsAt position).findIdx (fun read => read.1 == atom))
+      | none => .operation position := by
+  cases reason <;> first | exact absurd rfl (h _) | rfl
+
+/-- A Slice 0 view reads each binding's operands at their written spans, and the result at the
+result span. -/
+theorem AdmissionView.zero_readsAt (p : EarlyProgram) (position : Nat) :
+    (AdmissionView.zero p).located.readsAt position =
+      if position = p.bindings.length then [(p.ret.toCore, p.resultSpan)]
+      else (p.bindings[position]?.map LocatedBinding.readSpans).getD [] := by
+  simp only [StraightProgram.readsAt, AdmissionView.located, List.length_map, List.getElem?_map]
+  split
+  · rfl
+  · cases p.bindings[position]? with
+    | none => rfl
+    | some b =>
+      rcases b with ⟨⟨_, e⟩, _, _, _, _⟩
+      cases e <;> rfl
+
+/-- Render a checker refusal at its selected occurrences. -/
+def AdmissionView.render (v : AdmissionView) (r : Admission.Refusal) : Option RefusalCause := do
+  let primary ← v.located.locate (v.located.primaryOccurrence r)
+  let related ← (relatedOccurrences r).mapM fun (label, occurrence) =>
+    (v.located.locate occurrence).map fun span => (label, surfaceFileSpan span)
+  return .core v.context (surfaceFileSpan primary) related r
+
+/-- **Selector correctness for rejected literals.** The selected operand slot reads the rejected
+literal, and no earlier read of the operation does. -/
+theorem StraightProgram.primaryOccurrence_operand (p : StraightProgram) {position : Nat}
+    {reason : Admission.Reason} {atom : ConcreteSpec.Atom} (rejected : rejectedLiteral reason = some atom)
+    (read : ∃ span, (atom, span) ∈ p.readsAt position) :
+    ∃ slot span, p.primaryOccurrence (.atPosition position reason) = .operand position slot ∧
+      (p.readsAt position)[slot]? = some (atom, span) ∧
+      ∀ j < slot, ∀ entry, (p.readsAt position)[j]? = some entry → entry.1 ≠ atom := by
+  have hnotdup : ∀ x, reason ≠ .duplicateBinding x := by
+    intro x h; subst h; cases rejected
+  have hsel : p.primaryOccurrence (.atPosition position reason) =
+      .operand position ((p.readsAt position).findIdx (fun read => read.1 == atom)) := by
+    cases reason <;> first | exact absurd rfl (hnotdup _) | simp_all [primaryOccurrence, rejectedLiteral]
+  obtain ⟨span₀, hmem⟩ := read
+  have hlt : (p.readsAt position).findIdx (fun read => read.1 == atom) < (p.readsAt position).length :=
+    List.findIdx_lt_length_of_exists ⟨_, hmem, by simp⟩
+  let slot := (p.readsAt position).findIdx (fun read => read.1 == atom)
+  refine ⟨slot, ((p.readsAt position)[slot]'hlt).2, hsel, ?_, ?_⟩
+  · have hfound := List.findIdx_getElem (w := hlt)
+    rw [List.getElem?_eq_getElem hlt]
+    simp only [beq_iff_eq] at hfound
+    exact congrArg some (Prod.ext hfound rfl)
+  · intro j hj entry hentry
+    have hjlt : j < (p.readsAt position).length := Nat.lt_trans hj hlt
+    rw [List.getElem?_eq_getElem hjlt, Option.some.injEq] at hentry
+    have := List.not_of_lt_findIdx hj
+    subst hentry
+    simpa using this
 
 def atomLiterals (a : Slice0.Atom) (span : Surface0.Span) : List (Nat × Surface0.Span) :=
   match a with
@@ -2429,34 +2542,26 @@ theorem SurfacePreparation.prepareSurface0_checkProgramWith_first_bad_literal
   have hcheckRun : checkProgramWith .runtime (AdmissionView.zero p).program = .error (.atPosition k reason) := by
     rw [hprog]
     simpa [checkProgramWith, checkDecls, checkDeclsFrom] using hrun
-  obtain ⟨origin, horigin⟩ := originAt_isSome_early p hk
   have hrender : (AdmissionView.zero p).render (.atPosition k reason) =
       some (.core .slice0 (surfaceFileSpan span) [] (.atPosition k reason)) := by
-    unfold AdmissionView.render
-    simp only [horigin, Bind.bind, Option.bind]
-    cases reason with
-    | duplicateBinding x => exact False.elim (hndup x rfl)
-    | unusedBinding x => exact False.elim ((hnun x).1 rfl)
-    | liveLinearBinding x => exact False.elim ((hnun x).2 rfl)
-    | literalOutOfRange ty m =>
-      simp only [rejectedLiteral, Option.some.injEq, Atom.int.injEq] at hrej
-      obtain ⟨rfl, hm⟩ := hrej
-      have hreads' : (p.readsAt k).find? (fun read => read.1 == .int .u8 m) = some (.int .u8 m, span) := by
-        simpa [EarlyProgram.readsAt, hm] using hreads
-      simp [rejectedLiteral, hreads', AdmissionView.context, Pure.pure]
-    | additionOperandType a fail =>
-      cases fail with
-      | wrongType _ => cases hrej
-      | atomFailure af =>
-        cases af with
-        | unbound _ => cases hrej
-        | outOfRange ty m =>
-          simp only [rejectedLiteral, Option.some.injEq, Atom.int.injEq] at hrej
-          obtain ⟨rfl, hm⟩ := hrej
-          have hreads' : (p.readsAt k).find? (fun read => read.1 == .int .u8 m) = some (.int .u8 m, span) := by
-            simpa [EarlyProgram.readsAt, hm] using hreads
-          simp [rejectedLiteral, hreads', AdmissionView.context, Pure.pure]
-    | _ => cases hrej
+    have hreads' : ((AdmissionView.zero p).located.readsAt k).find? (fun read => read.1 == .int .u8 n) =
+        some (.int .u8 n, span) := by
+      rw [AdmissionView.zero_readsAt]; exact hreads
+    have hlocate : (AdmissionView.zero p).located.locate
+        ((AdmissionView.zero p).located.primaryOccurrence (.atPosition k reason)) = some span := by
+      have hsel : (AdmissionView.zero p).located.primaryOccurrence (.atPosition k reason) =
+          .operand k (((AdmissionView.zero p).located.readsAt k).findIdx (fun read => read.1 == .int .u8 n)) := by
+        cases reason with
+        | duplicateBinding x => exact False.elim (hndup x rfl)
+        | _ => simp_all [StraightProgram.primaryOccurrence, rejectedLiteral]
+      rw [hsel]
+      simp only [StraightProgram.locate, ← List.find?_eq_getElem?_findIdx, hreads', Option.map_some]
+    have hrel : relatedOccurrences (.atPosition k reason) = [] := by
+      cases reason with
+      | unusedBinding x => exact False.elim ((hnun x).1 rfl)
+      | liveLinearBinding x => exact False.elim ((hnun x).2 rfl)
+      | _ => rfl
+    simp [AdmissionView.render, hlocate, hrel, AdmissionView.context, Bind.bind, Option.bind, Pure.pure]
   refine ⟨.atPosition k reason, hcheckRun, hrender, by simpa [RefusalCause.rule, RefusalCause.citation] using hrule, ?_⟩
   rcases hstatic with hsame | ⟨j, hj, hov, hprefix⟩
   · left

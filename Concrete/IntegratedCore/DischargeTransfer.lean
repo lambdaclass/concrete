@@ -778,66 +778,6 @@ private theorem inferAtomType_outOfRange {Γ : TyCtx} {a : Slice0.Atom}
     simp only [Slice0.Atom.toCore, inferAtomType] at h
     cases hl : AList.lookup Γ x <;> rw [hl] at h <;> cases h
 
-private theorem inferAddOperand_slice0_outOfRange {Γ : TyCtx} {a : Slice0.Atom}
-    {r : Reason} {ty : ConcreteSpec.IntTy} {n : Int}
-    (h : inferAddOperand Γ a.toCore = .error r) (hl : IsOutOfRangeReason ty n r) :
-    a.toCore = .int ty n := by
-  simp only [inferAddOperand] at h
-  cases ha : inferAtomType Γ a.toCore with
-  | ok ty' =>
-    rw [ha] at h
-    cases ty' with
-    | struct _ => cases h; rcases hl with h | ⟨_, h⟩ <;> cases h
-    | scalar st => cases st with
-      | int _ => cases h
-      | bool => cases h; rcases hl with h | ⟨_, h⟩ <;> cases h
-  | error _ =>
-    rw [ha] at h; cases h
-    rcases hl with h | ⟨_, h⟩
-    · cases h
-    · cases h; exact inferAtomType_outOfRange ha
-
-private theorem checkStmtWith_slice0_outOfRange {ev : Ctx → Expr → Bool} {Δ : Decls} {Γ : Ctx}
-    {s : Slice0.Stmt} {r : Reason} {ty : ConcreteSpec.IntTy} {n : Int}
-    (h : checkStmtWith ev Δ Γ s.toCore = .error r) (hlit : IsOutOfRangeReason ty n r) :
-    match s.e with
-    | .atom a => a.toCore = .int ty n
-    | .add l r' => l.toCore = .int ty n ∨ r'.toCore = .int ty n := by
-  simp only [Slice0.Stmt.toCore, checkStmtWith] at h
-  by_cases hf : Fresh Γ s.x
-  · rw [ite_eq_left hf] at h
-    rcases bind_error_iff.mp h with hse | ⟨_, _, hok⟩
-    · simp only [checkStmtExprWith] at hse
-      rcases bind_error_iff.mp hse with hreq | ⟨_, _, h1⟩
-      · simp only [requireExprType] at hreq
-        rcases bind_error_iff.mp hreq with hi | ⟨actual, _, hcmp⟩
-        · cases s with | mk _ e => cases e with
-          | atom _ =>
-            simp only [Slice0.Expr.toCore, inferExprType] at hi
-            obtain ⟨c, ha, hc⟩ := mapError_error_iff.mp hi
-            cases c with
-            | unbound _ => subst hc; rcases hlit with h | ⟨_, h⟩ <;> cases h
-            | outOfRange _ _ => subst hc; rcases hlit with h | ⟨_, h⟩ <;> cases h; exact inferAtomType_outOfRange ha
-          | add _ _ =>
-            simp only [Slice0.Expr.toCore, inferExprType] at hi
-            rcases bind_error_iff.mp hi with hl | ⟨lt, _, h2⟩
-            · exact .inl (inferAddOperand_slice0_outOfRange hl hlit)
-            · rcases bind_error_iff.mp h2 with hr | ⟨rt, _, h3⟩
-              · exact .inr (inferAddOperand_slice0_outOfRange hr hlit)
-              · by_cases heq : lt = rt
-                · rw [ite_eq_left heq] at h3; cases h3
-                · rw [ite_eq_right heq] at h3; cases h3; rcases hlit with h | ⟨_, h⟩ <;> cases h
-        · by_cases heq : actual = .scalar (.int .u8)
-          · rw [ite_eq_left heq] at hcmp; cases hcmp
-          · rw [ite_eq_right heq] at hcmp; cases hcmp; rcases hlit with h | ⟨_, h⟩ <;> cases h
-      · rcases bind_error_iff.mp h1 with hread | ⟨_, _, h2⟩
-        · exact (readReason_not_outOfRange (readAtoms_error_read hread) hlit).elim
-        · cases hev : ev Γ s.e.toCore with
-          | true => rw [hev] at h2; cases h2
-          | false => rw [hev] at h2; cases h2; rcases hlit with h | ⟨_, h⟩ <;> cases h
-    · cases hok
-  · rw [ite_eq_right hf] at h; cases h; rcases hlit with h | ⟨_, h⟩ <;> cases h
-
 private theorem checkEnd_slice0_outOfRange {Δ : Decls} {Γ : Ctx} {a : Slice0.Atom}
     {r : Reason} {ty : ConcreteSpec.IntTy} {n : Int}
     (h : checkEnd Δ Γ (.ret a.toCore) = .error r) (hlit : IsOutOfRangeReason ty n r) :
@@ -898,124 +838,233 @@ private theorem checkCoreBodyWith_straight_error {policy : ArithmeticPolicy} {Δ
         · exact .inl ⟨idx + 1, row, Γ', by omega, hrow, hst⟩
         · exact .inr ⟨Γ', by simp; omega, hend, hinv'⟩
 
-private theorem find?_pair_fst_some {α β : Type} [BEq α] [LawfulBEq α]
-    {xs : List (α × β)} {a : α} {b : β} (hmem : (a, b) ∈ xs) :
-    ∃ p, xs.find? (fun pair => pair.1 == a) = some p :=
-  find?_isSome_of_mem ⟨(a, b), hmem, beq_self_eq_true a⟩
+private theorem inferAtomType_rejects {Γ : TyCtx} {a : ConcreteSpec.Atom} {ty : ConcreteSpec.IntTy} {n : Int}
+    (h : inferAtomType Γ a = .error (.outOfRange ty n)) : a = .int ty n := by
+  cases a with
+  | int t m =>
+    simp only [inferAtomType] at h
+    by_cases hin : t.inRange m = true
+    · rw [ite_eq_left hin] at h; cases h
+    · rw [ite_eq_right hin] at h; cases h; rfl
+  | bool _ => cases h
+  | copy x | move x =>
+    simp only [inferAtomType] at h
+    cases hl : AList.lookup Γ x <;> rw [hl] at h <;> cases h
 
-private theorem zero_readsAt_find?_isSome (p : EarlyProgram) {pos : Nat}
-    {ty : ConcreteSpec.IntTy} {n : Int}
-    (h : (pos = p.bindings.length ∧ p.ret.toCore = .int ty n) ∨
-      (pos < p.bindings.length ∧ ∃ lb, p.bindings[pos]? = some lb ∧
-        match lb.statement.e with
-        | .atom a => a.toCore = .int ty n
-        | .add l r => l.toCore = .int ty n ∨ r.toCore = .int ty n)) :
-    ∃ pair, (if pos = p.bindings.length then [(p.ret.toCore, p.resultSpan)]
-      else (p.bindings[pos]?.map fun b =>
-        match b with
-        | ⟨⟨_, .atom a⟩, span, _, _, _⟩ => [(a.toCore, span)]
-        | ⟨⟨_, .add l r⟩, _, _, (ls, rs), _⟩ => [(l.toCore, ls), (r.toCore, rs)]).getD []).find?
-      (fun read => read.1 == ConcreteSpec.Atom.int ty n) = some pair := by
-  rcases h with ⟨hpos, hret⟩ | ⟨hlt, lb, hlb, hcase⟩
-  · rw [ite_eq_left hpos, hret]; exact find?_pair_fst_some (List.Mem.head _)
-  · rw [ite_eq_right (Nat.ne_of_lt hlt), hlb]; simp only [Option.map_some, Option.getD_some]
-    cases lb with | mk stmt _ _ opSpans _ => cases stmt with | mk _ e => cases e with
-      | atom _ => dsimp only at hcase ⊢; rw [hcase]; exact find?_pair_fst_some (List.Mem.head _)
-      | add _ _ =>
-        cases opSpans with | mk _ _ =>
-          dsimp only at hcase ⊢
-          rcases hcase with hl | hr
-          · rw [hl]; exact find?_pair_fst_some (List.Mem.head _)
-          · rw [hr]; exact find?_pair_fst_some (.tail _ (List.Mem.head _))
+private theorem inferAddOperand_rejects {Γ : TyCtx} {a : ConcreteSpec.Atom} {r : Reason}
+    {ty : ConcreteSpec.IntTy} {n : Int} (h : inferAddOperand Γ a = .error r)
+    (hl : IsOutOfRangeReason ty n r) : a = .int ty n := by
+  simp only [inferAddOperand] at h
+  cases ha : inferAtomType Γ a with
+  | ok ty' =>
+    rw [ha] at h
+    cases ty' with
+    | struct _ => cases h; rcases hl with h | ⟨_, h⟩ <;> cases h
+    | scalar st => cases st with
+      | int _ => cases h
+      | bool => cases h; rcases hl with h | ⟨_, h⟩ <;> cases h
+  | error _ =>
+    rw [ha] at h; cases h
+    rcases hl with h | ⟨_, h⟩
+    · cases h
+    · cases h; exact inferAtomType_rejects ha
+
+private theorem checkFieldTypes_not_outOfRange {Γ : TyCtx} {d : StructDecl}
+    {fs : List (Name × ConcreteSpec.Atom)} {r : Reason} {ty : ConcreteSpec.IntTy} {n : Int}
+    (h : checkFieldTypes Γ d fs = .error r) : ¬ IsOutOfRangeReason ty n r := by
+  induction fs with
+  | nil => cases h
+  | cons pair rest ih =>
+    obtain ⟨field, atom⟩ := pair
+    simp only [checkFieldTypes] at h
+    cases hf : AList.lookup d.fields field with
+    | none => rw [hf] at h; cases h; intro hl; rcases hl with h | ⟨_, h⟩ <;> cases h
+    | some expected =>
+      rw [hf] at h
+      rcases bind_error_iff.mp h with ha | ⟨actual, _, hrest⟩
+      · obtain ⟨_, _, rfl⟩ := mapError_error_iff.mp ha; intro hl; rcases hl with h | ⟨_, h⟩ <;> cases h
+      · by_cases heq : actual = .scalar expected
+        · rw [ite_eq_left heq] at hrest; exact ih hrest
+        · rw [ite_eq_right heq] at hrest; cases hrest; intro hl; rcases hl with h | ⟨_, h⟩ <;> cases h
+
+/-- A literal the expression check rejects is one of the expression's reads. -/
+private theorem checkStmtExprWith_rejects {ev : Ctx → Expr → Bool} {Δ : Decls} {Γ : Ctx}
+    {t : Ty} {e : Expr} {r : Reason} {ty : ConcreteSpec.IntTy} {n : Int}
+    (h : checkStmtExprWith ev Δ Γ t e = .error r) (hl : IsOutOfRangeReason ty n r) :
+    ConcreteSpec.Atom.int ty n ∈ e.atoms := by
+  simp only [checkStmtExprWith] at h
+  rcases bind_error_iff.mp h with hreq | ⟨_, _, h1⟩
+  · simp only [requireExprType] at hreq
+    rcases bind_error_iff.mp hreq with hi | ⟨actual, _, hcmp⟩
+    · cases e with
+      | atom a =>
+        simp only [inferExprType] at hi
+        obtain ⟨c, ha, hc⟩ := mapError_error_iff.mp hi
+        cases c with
+        | unbound _ => subst hc; rcases hl with h | ⟨_, h⟩ <;> cases h
+        | outOfRange _ _ =>
+          subst hc; rcases hl with h | ⟨_, h⟩ <;> cases h
+          rw [inferAtomType_rejects ha]; exact List.mem_singleton_self _
+      | add l r' =>
+        simp only [inferExprType] at hi
+        rcases bind_error_iff.mp hi with hL | ⟨lt, _, h2⟩
+        · rw [inferAddOperand_rejects hL hl]; exact List.mem_cons_self
+        · rcases bind_error_iff.mp h2 with hR | ⟨rt, _, h3⟩
+          · rw [inferAddOperand_rejects hR hl]; exact List.mem_cons_of_mem _ List.mem_cons_self
+          · by_cases heq : lt = rt
+            · rw [ite_eq_left heq] at h3; cases h3
+            · rw [ite_eq_right heq] at h3; cases h3; rcases hl with h | ⟨_, h⟩ <;> cases h
+      | mk s _ =>
+        simp only [inferExprType] at hi
+        cases hd : findDecl Δ s with
+        | none => rw [hd] at hi; cases hi; rcases hl with h | ⟨_, h⟩ <;> cases h
+        | some d =>
+          rw [hd] at hi
+          rcases bind_error_iff.mp hi with hcf | ⟨_, _, hret⟩
+          · simp only [checkFields] at hcf
+            rcases bind_error_iff.mp hcf with hr1 | ⟨_, _, hcf2⟩
+            · obtain ⟨_, rfl⟩ := rejectFound_error_of hr1; rcases hl with h | ⟨_, h⟩ <;> cases h
+            · rcases bind_error_iff.mp hcf2 with hft | ⟨_, _, hr2⟩
+              · exact (checkFieldTypes_not_outOfRange hft hl).elim
+              · obtain ⟨_, rfl⟩ := rejectFound_error_of hr2; rcases hl with h | ⟨_, h⟩ <;> cases h
+          · cases hret
+    · by_cases heq : actual = t
+      · rw [ite_eq_left heq] at hcmp; cases hcmp
+      · rw [ite_eq_right heq] at hcmp; cases hcmp; rcases hl with h | ⟨_, h⟩ <;> cases h
+  · rcases bind_error_iff.mp h1 with hread | ⟨_, _, h2⟩
+    · exact (readReason_not_outOfRange (readAtoms_error_read hread) hl).elim
+    · cases hev : ev Γ e with
+      | true => rw [hev] at h2; cases h2
+      | false => rw [hev] at h2; cases h2; rcases hl with h | ⟨_, h⟩ <;> cases h
+
+/-- A literal a binding's statement check rejects is one of the binding's reads. -/
+private theorem checkStmtWith_straight_rejects {ev : Ctx → Expr → Bool} {Δ : Decls} {Γ : Ctx}
+    {b : StraightBinding} {r : Reason} {ty : ConcreteSpec.IntTy} {n : Int}
+    (h : checkStmtWith ev Δ Γ b.toCore = .error r) (hl : IsOutOfRangeReason ty n r) :
+    ConcreteSpec.Atom.int ty n ∈ b.reads := by
+  cases b with
+  | slice0 st =>
+    simp only [StraightBinding.toCore, Slice0.Stmt.toCore, checkStmtWith] at h
+    by_cases hf : Fresh Γ st.x
+    · rw [ite_eq_left hf] at h
+      rcases bind_error_iff.mp h with hse | ⟨_, _, hok⟩
+      · exact checkStmtExprWith_rejects hse hl
+      · cases hok
+    · rw [ite_eq_right hf] at h; cases h
+      rcases hl with h | ⟨_, h⟩ <;> cases h
+  | bind binder sty rhs =>
+    cases binder with
+    | name y =>
+      simp only [StraightBinding.toCore, checkStmtWith] at h
+      by_cases hf : Fresh Γ y
+      · rw [ite_eq_left hf] at h
+        rcases bind_error_iff.mp h with hse | ⟨_, _, hok⟩
+        · exact checkStmtExprWith_rejects hse hl
+        · cases hok
+      · rw [ite_eq_right hf] at h; cases h
+        rcases hl with h | ⟨_, h⟩ <;> cases h
+    | wild =>
+      simp only [StraightBinding.toCore, checkStmtWith] at h
+      rcases bind_error_iff.mp h with hse | ⟨_, _, hcp⟩
+      · exact checkStmtExprWith_rejects hse hl
+      · cases hc : sty.toCore.isCopy Δ with
+        | true => rw [hc] at hcp; cases hcp
+        | false =>
+          rw [hc] at hcp; cases hcp
+          rcases hl with h | ⟨_, h⟩ <;> cases h
+  | destructure name rhs =>
+    simp only [StraightBinding.toCore, checkStmtWith] at h
+    rcases bind_error_iff.mp h with hse | ⟨_, _, h1⟩
+    · exact checkStmtExprWith_rejects hse hl
+    · cases hd : findDecl Δ name with
+      | none =>
+        rw [hd] at h1; cases h1
+        rcases hl with h | ⟨_, h⟩ <;> cases h
+      | some d =>
+        rw [hd] at h1
+        rcases bind_error_iff.mp h1 with hp | ⟨_, _, h2⟩
+        · simp only [checkPattern] at hp
+          rcases bind_error_iff.mp hp with hp | ⟨_, _, hp⟩
+          · obtain ⟨_, rfl⟩ := rejectFound_error_of hp
+            rcases hl with h | ⟨_, h⟩ <;> cases h
+          rcases bind_error_iff.mp hp with hp | ⟨_, _, hp⟩
+          · obtain ⟨_, rfl⟩ := rejectFound_error_of hp
+            rcases hl with h | ⟨_, h⟩ <;> cases h
+          · obtain ⟨_, rfl⟩ := rejectFound_error_of hp
+            rcases hl with h | ⟨_, h⟩ <;> cases h
+        · rcases bind_error_iff.mp h2 with hb | ⟨_, _, hok⟩
+          · simp only [checkPatternBinders] at hb
+            rcases bind_error_iff.mp hb with hb | ⟨_, _, hb⟩
+            · obtain ⟨_, rfl⟩ := rejectFound_error_of hb
+              rcases hl with h | ⟨_, h⟩ <;> cases h
+            · obtain ⟨_, rfl⟩ := rejectFound_error_of hb
+              rcases hl with h | ⟨_, h⟩ <;> cases h
+          · cases hok
+
+/-- A read with as many operand slots as reads has a slot. -/
+private theorem mem_zip_of_mem {α β : Type} {xs : List α} {ys : List β} {a : α}
+    (hmem : a ∈ xs) (hlen : ys.length = xs.length) : ∃ b, (a, b) ∈ xs.zip ys := by
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hmem
+  have hiy : i < ys.length := hlen ▸ hi
+  refine ⟨ys[i], ?_⟩
+  have hz : i < (xs.zip ys).length := by
+    rw [List.length_zip]; exact Nat.lt_min.mpr ⟨hi, hiy⟩
+  have := List.getElem_mem hz
+  simpa using this
 
 private theorem render_atPosition_some (v : AdmissionView) (pos : Nat) (reason : Reason)
     (hpos : pos ≤ v.located.bindings.length)
     (hdup : ∀ x, reason = .duplicateBinding x → pos < v.located.bindings.length)
-    (hlit : ∀ (p : EarlyProgram) (ty : ConcreteSpec.IntTy) (n : Int),
-      v = .zero p → IsOutOfRangeReason ty n reason →
-      (pos = p.bindings.length ∧ p.ret.toCore = .int ty n) ∨
-      (pos < p.bindings.length ∧ ∃ lb, p.bindings[pos]? = some lb ∧
-        match lb.statement.e with
-        | .atom a => a.toCore = .int ty n
-        | .add l r => l.toCore = .int ty n ∨ r.toCore = .int ty n))
+    (hlit : ∀ ty n, IsOutOfRangeReason ty n reason →
+      ∃ span, (ConcreteSpec.Atom.int ty n, span) ∈ v.located.readsAt pos)
     (hend : ∀ x, (reason = .unusedBinding x ∨ reason = .liveLinearBinding x) →
       ∃ b ∈ v.located.bindings, b.statement.destination = some x) :
     ∃ diagnostic, v.render (.atPosition pos reason) = some diagnostic := by
-  obtain ⟨origin, horigin⟩ := originAt_isSome v hpos
-  dsimp only [AdmissionView.render]
-  rw [horigin, option_bind_some]
-  cases reason with
-  | duplicateBinding x =>
-    obtain ⟨b, hb⟩ := getElem?_some_of_lt v.located.bindings (hdup x rfl)
-    dsimp only; rw [hb, option_bind_some]; exact ⟨_, rfl⟩
-  | unusedBinding x =>
-    obtain ⟨b, hb, hdest⟩ := hend x (.inl rfl)
-    obtain ⟨b', hb'⟩ := find?_isSome_of_mem
-      (p := fun b : LocatedStraightBinding => b.statement.destination == some x)
-      ⟨b, hb, by rw [hdest]; exact beq_self_eq_true (some x)⟩
-    cases v with
-    | zero _ =>
-      refine ⟨RefusalCause.core .slice0 origin.lexical
-        [(Name.mk "binding", surfaceFileSpan b'.declarationSpan)] (.atPosition pos (.unusedBinding x)), ?_⟩
-      change (Option.bind (AdmissionView.bindingAt _ x) fun span => some _) = _
-      dsimp only [AdmissionView.bindingAt]; rw [hb', Option.map_some, Option.bind_some]; rfl
-    | one p =>
-      refine ⟨RefusalCause.core (match p.ending with | .ret .. => .returning | .abort => .aborting)
-        origin.lexical [(Name.mk "binding", surfaceFileSpan b'.declarationSpan)] (.atPosition pos (.unusedBinding x)), ?_⟩
-      change (Option.bind (AdmissionView.bindingAt _ x) fun span => some _) = _
-      dsimp only [AdmissionView.bindingAt]; rw [hb', Option.map_some, Option.bind_some]; rfl
-  | liveLinearBinding x =>
-    obtain ⟨b, hb, hdest⟩ := hend x (.inr rfl)
-    obtain ⟨b', hb'⟩ := find?_isSome_of_mem
-      (p := fun b : LocatedStraightBinding => b.statement.destination == some x)
-      ⟨b, hb, by rw [hdest]; exact beq_self_eq_true (some x)⟩
-    cases v with
-    | zero _ =>
-      refine ⟨RefusalCause.core .slice0 origin.lexical
-        [(Name.mk "binding", surfaceFileSpan b'.declarationSpan)] (.atPosition pos (.liveLinearBinding x)), ?_⟩
-      change (Option.bind (AdmissionView.bindingAt _ x) fun span => some _) = _
-      dsimp only [AdmissionView.bindingAt]; rw [hb', Option.map_some, Option.bind_some]; rfl
-    | one p =>
-      refine ⟨RefusalCause.core (match p.ending with | .ret .. => .returning | .abort => .aborting)
-        origin.lexical [(Name.mk "binding", surfaceFileSpan b'.declarationSpan)] (.atPosition pos (.liveLinearBinding x)), ?_⟩
-      change (Option.bind (AdmissionView.bindingAt _ x) fun span => some _) = _
-      dsimp only [AdmissionView.bindingAt]; rw [hb', Option.map_some, Option.bind_some]; rfl
-  | literalOutOfRange ty n =>
-    cases v with
-    | one _ => exact ⟨_, rfl⟩
-    | zero p =>
-      obtain ⟨⟨_, span⟩, hq⟩ := zero_readsAt_find?_isSome p (hlit p ty n rfl (.inl rfl))
-      refine ⟨RefusalCause.core .slice0 (surfaceFileSpan span) [] (.atPosition pos (.literalOutOfRange ty n)), ?_⟩
-      change (Option.bind (List.find? (fun read => read.1 == ConcreteSpec.Atom.int ty n)
-        (if pos = p.bindings.length then [(p.ret.toCore, p.resultSpan)]
-         else (p.bindings[pos]?.map fun b => match b with
-           | ⟨⟨_, .atom a⟩, span, _, _, _⟩ => [(a.toCore, span)]
-           | ⟨⟨_, .add l r⟩, _, _, (ls, rs), _⟩ => [(l.toCore, ls), (r.toCore, rs)]).getD [])) _) = _
-      rw [hq, Option.bind_some]; rfl
-  | additionOperandType op cause =>
-    cases cause with
-    | wrongType _ => cases v <;> exact ⟨_, rfl⟩
-    | atomFailure af =>
-      cases af with
-      | unbound _ => cases v <;> exact ⟨_, rfl⟩
-      | outOfRange ty n =>
-        cases v with
-        | one _ => exact ⟨_, rfl⟩
-        | zero p =>
-          obtain ⟨⟨_, span⟩, hq⟩ := zero_readsAt_find?_isSome p (hlit p ty n rfl (.inr ⟨op, rfl⟩))
-          refine ⟨RefusalCause.core .slice0 (surfaceFileSpan span) []
-            (.atPosition pos (.additionOperandType op (.atomFailure (.outOfRange ty n)))), ?_⟩
-          change (Option.bind (List.find? (fun read => read.1 == ConcreteSpec.Atom.int ty n)
-            (if pos = p.bindings.length then [(p.ret.toCore, p.resultSpan)]
-             else (p.bindings[pos]?.map fun b => match b with
-               | ⟨⟨_, .atom a⟩, span, _, _, _⟩ => [(a.toCore, span)]
-               | ⟨⟨_, .add l r⟩, _, _, (ls, rs), _⟩ => [(l.toCore, ls), (r.toCore, rs)]).getD [])) _) = _
-          rw [hq, Option.bind_some]; rfl
-  | _ => cases v <;> exact ⟨_, rfl⟩
+  have hprimary : ∃ span, v.located.locate (v.located.primaryOccurrence (.atPosition pos reason)) =
+      some span := by
+    by_cases hd : ∃ x, reason = .duplicateBinding x
+    · obtain ⟨x, rfl⟩ := hd
+      obtain ⟨b, hb⟩ := getElem?_some_of_lt v.located.bindings (hdup x rfl)
+      exact ⟨b.declarationSpan, by simp [StraightProgram.primaryOccurrence, StraightProgram.locate, hb]⟩
+    · have hnd : ∀ x, reason ≠ .duplicateBinding x := fun x h => hd ⟨x, h⟩
+      cases hrl : rejectedLiteral reason with
+      | some atom =>
+        obtain ⟨ty, n, rfl, hshape⟩ := ConcreteSpec.StageInterface.rejectedLiteral_some hrl
+        obtain ⟨slot, span, hsel, hget, -⟩ :=
+          v.located.primaryOccurrence_operand hrl (hlit ty n hshape)
+        exact ⟨span, by rw [hsel]; simp [StraightProgram.locate, hget]⟩
+      | none =>
+        rw [v.located.primaryOccurrence_of_not_duplicate hnd, hrl]
+        by_cases heq : pos = v.located.bindings.length
+        · exact ⟨v.located.endSpan, by simp [StraightProgram.locate, heq]⟩
+        · obtain ⟨b, hb⟩ := getElem?_some_of_lt v.located.bindings (Nat.lt_of_le_of_ne hpos heq)
+          exact ⟨b.operationSpan, by simp [StraightProgram.locate, heq, hb]⟩
+  have hrelated : ∃ related, ((relatedOccurrences (.atPosition pos reason)).mapM fun (label, occurrence) =>
+      (v.located.locate occurrence).map fun span => (label, surfaceFileSpan span)) = some related := by
+    have binding : ∀ x, (reason = .unusedBinding x ∨ reason = .liveLinearBinding x) →
+        ∃ span, v.located.locate (.binding x) = some span := by
+      intro x hx
+      obtain ⟨b, hb, hdest⟩ := hend x hx
+      obtain ⟨b', hb'⟩ := find?_isSome_of_mem
+        (p := fun b : LocatedStraightBinding => b.statement.destination == some x)
+        ⟨b, hb, by rw [hdest]; exact beq_self_eq_true (some x)⟩
+      exact ⟨b'.declarationSpan, by simp [StraightProgram.locate, hb']⟩
+    cases reason with
+    | unusedBinding x =>
+      obtain ⟨span, hs⟩ := binding x (.inl rfl)
+      exact ⟨[(⟨"binding"⟩, surfaceFileSpan span)], by simp [relatedOccurrences, hs]⟩
+    | liveLinearBinding x =>
+      obtain ⟨span, hs⟩ := binding x (.inr rfl)
+      exact ⟨[(⟨"binding"⟩, surfaceFileSpan span)], by simp [relatedOccurrences, hs]⟩
+    | _ => exact ⟨[], rfl⟩
+  obtain ⟨span, hs⟩ := hprimary
+  obtain ⟨related, hr⟩ := hrelated
+  exact ⟨_, by simp only [AdmissionView.render, hs, hr]; rfl⟩
 
-/-- Every checker refusal of an early-fragment program renders to a located
-diagnostic; `AdmissionView.render` never loses a location on a checker error. -/
+/-- Every checker refusal of a program whose bindings have one operand slot per read renders to a
+located diagnostic; `AdmissionView.render` never loses a location on a checker error. -/
 theorem render_of_checkProgramWith_error (policy : ArithmeticPolicy) (v : AdmissionView)
+    (slots : ∀ b ∈ v.located.bindings, b.SlotsWF)
     {r : ConcreteSpec.Admission.Refusal} (herr : checkProgramWith policy v.program = .error r) :
     ∃ diagnostic, v.render r = some diagnostic := by
   unfold checkProgramWith at herr
@@ -1028,7 +1077,8 @@ theorem render_of_checkProgramWith_error (policy : ArithmeticPolicy) (v : Admiss
     rw [Nat.zero_add, hlen] at hlt
     obtain ⟨⟨_, span⟩, hget⟩ := getElem?_some_of_lt v.located.declarations hlt
     rcases hshape with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl⟩
-    all_goals exact ⟨_, by simp [AdmissionView.render, hget]; rfl⟩
+    all_goals exact ⟨_, by simp [AdmissionView.render, StraightProgram.primaryOccurrence,
+      StraightProgram.locate, relatedOccurrences, hget]; rfl⟩
   | ok _ =>
     rw [hd] at herr; rw [view_program_eq] at herr
     obtain ⟨pos, reason, rfl, hcase⟩ := checkCoreBodyWith_straight_error
@@ -1037,27 +1087,39 @@ theorem render_of_checkProgramWith_error (policy : ArithmeticPolicy) (v : Admiss
     · rw [Nat.zero_add] at hpos; subst pos
       have hlt : idx < v.located.bindings.length := lt_of_getElem?_eq_some hrow
       refine render_atPosition_some v idx reason (Nat.le_of_lt hlt) (fun _ _ => hlt) ?_ ?_
-      · intro p ty n hv hlit; subst hv
-        simp only [AdmissionView.located, List.getElem?_map] at hrow
-        cases hlb : p.bindings[idx]? with
-        | none => rw [hlb] at hrow; cases hrow
-        | some lb =>
-          rw [hlb] at hrow; cases hrow
-          exact .inr ⟨lt_of_getElem?_eq_some hlb, lb, rfl, checkStmtWith_slice0_outOfRange hst hlit⟩
+      · intro ty n hlit
+        have hread := checkStmtWith_straight_rejects hst hlit
+        have hslot := slots row (List.mem_of_getElem? hrow)
+        obtain ⟨span, hmem⟩ := mem_zip_of_mem hread hslot
+        refine ⟨span, ?_⟩
+        simp only [StraightProgram.readsAt, Nat.ne_of_lt hlt, ↓reduceIte, hrow, Option.map_some,
+          Option.getD_some]
+        exact hmem
       · intro _ hx
         have hne := checkStmtWith_error_not_end hst
         rcases hx with rfl | rfl <;> exact (hne trivial).elim
     · rw [Nat.zero_add] at hpos; subst pos
       obtain ⟨hndup, hendMem⟩ := checkEnd_error_spec hend
       refine render_atPosition_some v v.located.bindings.length reason (Nat.le_refl _)
-        (fun x heq => (hndup x heq).elim)
-        (fun p _ _ hv hlit => by subst hv; exact .inl ⟨List.length_map _, checkEnd_slice0_outOfRange hend hlit⟩)
-        (fun x hx => hinv x (hendMem x hx))
+        (fun x heq => (hndup x heq).elim) ?_ (fun x hx => hinv x (hendMem x hx))
+      intro ty n hlit
+      cases hending : v.located.ending with
+      | abort =>
+        rw [hending] at hend
+        obtain ⟨_, _, hshape⟩ := finishChecks_error_spec hend
+        rcases hshape with rfl | rfl <;> rcases hlit with h | ⟨_, h⟩ <;> cases h
+      | ret a result =>
+        rw [hending] at hend
+        refine ⟨result, ?_⟩
+        simp only [StraightProgram.readsAt, ↓reduceIte, hending]
+        rw [checkEnd_slice0_outOfRange hend hlit]
+        exact List.mem_singleton_self _
 
-theorem render_of_checkProgram_error (v : AdmissionView) {r : ConcreteSpec.Admission.Refusal}
+theorem render_of_checkProgram_error (v : AdmissionView)
+    (slots : ∀ b ∈ v.located.bindings, b.SlotsWF) {r : ConcreteSpec.Admission.Refusal}
     (herr : checkProgram v.program = .error r) :
     ∃ diagnostic, v.render r = some diagnostic :=
-  render_of_checkProgramWith_error .static v herr
+  render_of_checkProgramWith_error .static v slots herr
 
 /-! ### Deterministic `Exec.Steps` non-trapping transfer -/
 
@@ -1255,7 +1317,7 @@ theorem admissionSound_of_transfer
     · intro _ hok; rw [hcheck] at hok; cases hok; exact ⟨hacc.1, transfer input ib ds out wf henc⟩
     · intro _ herr; rw [hcheck] at herr; cases herr
   | error reason =>
-    obtain ⟨diagnostic, hren⟩ := render_of_checkProgram_error v hchk
+    obtain ⟨diagnostic, hren⟩ := render_of_checkProgram_error v (hv.slotsWF wf.2.2) hchk
     have hadmit : admitInput input = .error (.refused diagnostic) := by
       unfold admitInput
       split

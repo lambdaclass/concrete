@@ -178,6 +178,63 @@ theorem atomic_left_prepared :
     checkProgram prog = .error (.atPosition 0 (.literalOutOfRange .u8 256)) := by
   refine ⟨?_, ?_, by decide⟩ <;> (rw [prepareFront_eq_sparse]; decide +kernel)
 
+/-- The registered Slice 1 front end through Core admission (`ConcreteSpec.Admission.checkInput`):
+the admission refusal, if admission refused. -/
+private def admitWith (run : ParserView →
+    Nat × Option (Except ParseRefusal (Parsed (earlySharedGrammar.value earlySharedGrammar.start))))
+    (bytes : ByteArray) : Option RefusalCause :=
+  match Lex.lexStream (mkSource bytes) with
+  | .error _ => none
+  | .ok stream =>
+    match (run stream.parserView).2 with
+    | some (.ok out) =>
+      match IntegratedCore.elaborate sliceOne out with
+      | .error _ => none
+      | .ok input =>
+        match input.prepare .admission with
+        | .error _ => none
+        | .ok core => match ConcreteSpec.Admission.checkInput core with
+          | .error (.refused cause) => some cause
+          | _ => none
+    | _ => none
+
+private theorem admit_eq_sparse (bytes : ByteArray) :
+    admitWith (sliceParser sliceOne).run bytes = admitWith Parse.KernelEval.runEarlySparse bytes := by
+  rw [funext (Parse.KernelEval.sliceParser_run_eq_sparse_for sliceOne)]
+
+/-- Typed selector: a rejected literal is reported at the operand slot that reads it. In
+`1 + 256` Core rejects the right operand, and the primary span is the written `256`, not the
+operator. `fn main() -> u8 { let x: u8 = 1 + 256; return x; }` -/
+theorem rejected_operand_at_its_slot :
+    admitWith (sliceParser sliceOne).run "fn main() -> u8 { let x: u8 = 1 + 256; return x; }".toUTF8 =
+      some (.core .returning (file_ 34 37) []
+        (.atPosition 0 (.additionOperandType (.int .u8 256) (.atomFailure (.outOfRange .u8 256))))) := by
+  rw [admit_eq_sparse]
+  decide +kernel
+
+/-- Typed selector with a repeated atom: in `300 + 300` the checker rejects the left read first,
+and the selected slot is the left operand. -/
+theorem repeated_operand_selects_first_read :
+    admitWith (sliceParser sliceOne).run "fn main() -> u8 { let x: u8 = 300 + 300; return x; }".toUTF8 =
+      some (.core .returning (file_ 30 33) []
+        (.atPosition 0 (.additionOperandType (.int .u8 300) (.atomFailure (.outOfRange .u8 300))))) := by
+  rw [admit_eq_sparse]
+  decide +kernel
+
+/-- Negative control: the same refusal at the right operand, or at the operator, is not what
+admission reports; only the span differs from the positive control. -/
+theorem repeated_operand_swapped_span_refused :
+    let reason := Admission.Refusal.atPosition 0
+      (.additionOperandType (.int .u8 300) (.atomFailure (.outOfRange .u8 300)))
+    let reported := admitWith (sliceParser sliceOne).run
+      "fn main() -> u8 { let x: u8 = 300 + 300; return x; }".toUTF8
+    reported ≠ some (.core .returning (file_ 36 39) [] reason) ∧
+      reported ≠ some (.core .returning (file_ 34 35) [] reason) := by
+  intro reason reported
+  rw [show reported = admitWith Parse.KernelEval.runEarlySparse
+    "fn main() -> u8 { let x: u8 = 300 + 300; return x; }".toUTF8 from admit_eq_sparse _]
+  constructor <;> decide +kernel
+
 /-- The `consume` fixture prepares to the Core program its statements denote, and Core admits it.
 `struct S {}` then `fn main() -> u8 { let t: S = S {}; let S {} = move t; return 2; }` -/
 theorem consume_prepared_and_admitted :

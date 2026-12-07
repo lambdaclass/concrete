@@ -439,6 +439,7 @@ def typingEntry (language : CoreLanguage) (slice : Slice) :
 
 theorem typingEntry_validated_of_render (language : CoreLanguage) (slice : Slice)
     (renderTotal : ∀ (v : AdmissionView) (r : ConcreteSpec.Admission.Refusal),
+      (∀ b ∈ v.located.bindings, b.SlotsWF) →
       ConcreteSpec.checkProgramWith .runtime v.program = .error r →
         ∃ cause, v.render r = some cause) :
     (typingEntry language slice).Validated := by
@@ -468,7 +469,7 @@ theorem typingEntry_validated_of_render (language : CoreLanguage) (slice : Slice
           Pure.pure, Except.pure]
       simp [hok, Except.map, Except.mapError] at ran
     | error reason =>
-      obtain ⟨cause, hren⟩ := renderTotal v reason hchk
+      obtain ⟨cause, hren⟩ := renderTotal v reason (hv.slotsWF ready.2.1.2.2) hchk
       have herr : i.checkStatic = .error (.refused cause) := by
         simp [CoreInput.checkStatic, hdec, hchk, AdmissionView.failure, hren,
           Except.mapError, Bind.bind, Except.bind]

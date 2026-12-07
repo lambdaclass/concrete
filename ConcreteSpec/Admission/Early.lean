@@ -217,11 +217,14 @@ theorem checkInput_and_checkStatic_first_bad_literal
   · left
     exact checkInput_of_checkProgram_error hdec hsame hren
   · right
-    obtain ⟨origin, horigin⟩ := StageInterface.originAt_isSome_early p (Nat.le_of_lt hj)
-    let causeOverflow : RefusalCause := .core .slice0 origin.lexical [] (.atPosition j .additionOverflowUnproven)
+    obtain ⟨b, hb⟩ : ∃ b, p.bindings[j]? = some b := ⟨_, List.getElem?_eq_getElem hj⟩
+    let causeOverflow : RefusalCause :=
+      .core .slice0 (surfaceFileSpan b.operationSpan) [] (.atPosition j .additionOverflowUnproven)
     have hrenOv : (AdmissionView.zero p).render (.atPosition j .additionOverflowUnproven) =
         some causeOverflow := by
-      simp [AdmissionView.render, horigin, causeOverflow]
+      simp [AdmissionView.render, StraightProgram.primaryOccurrence, StageInterface.rejectedLiteral,
+        StraightProgram.locate, AdmissionView.located, Nat.ne_of_lt hj, hb, relatedOccurrences,
+        causeOverflow]
       rfl
     exact ⟨j, hj, causeOverflow, checkInput_of_checkProgram_error hdec hov hrenOv, rfl, hprefix⟩
 
