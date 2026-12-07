@@ -43,10 +43,7 @@ jobs:
 
       - name: Install Nix (GitHub-hosted only)
         if: runner.environment != 'self-hosted'
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Root checks (scripts/checks/run.sh)
         run: bash scripts/checks/run.sh
@@ -68,10 +65,7 @@ jobs:
 
       - name: Install Nix (GitHub-hosted only)
         if: runner.environment != 'self-hosted'
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
@@ -120,10 +114,7 @@ jobs:
 
       - name: Install Nix (GitHub-hosted only)
         if: runner.environment != 'self-hosted'
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
@@ -165,7 +156,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: cachix/install-nix-action@v31
+      - uses: ./.github/actions/install-nix
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: Check catalog, ballot and compatibility projections
@@ -188,10 +179,7 @@ jobs:
 
       - name: Install Nix (GitHub-hosted only)
         if: runner.environment != 'self-hosted'
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
@@ -246,10 +234,7 @@ jobs:
 
       - name: Install Nix (GitHub-hosted only)
         if: runner.environment != 'self-hosted'
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
@@ -289,10 +274,7 @@ jobs:
 
       - name: Install Nix (GitHub-hosted only)
         if: runner.environment != 'self-hosted'
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
@@ -338,10 +320,7 @@ jobs:
 
       - name: Install Nix (GitHub-hosted only)
         if: runner.environment != 'self-hosted'
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Cache pinned external tools (lean4export, con-leche, nanoda)
         uses: actions/cache@v4
@@ -390,10 +369,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: "Oracle fetch (missing, corrupt or unverifiable artifact is INCOMPLETE; negative controls)"
         run: bash scripts/checks/oracle_fetch.sh
@@ -446,7 +422,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: ./.github/actions/install-nix
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: Manifest tests (LLVM and LCB, native; shard ${{ matrix.shard }})
@@ -481,7 +457,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: ./.github/actions/install-nix
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: Mutation controls (${{ matrix.legs }})
@@ -511,7 +487,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: ./.github/actions/install-nix
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: LLVM mutation controls
@@ -539,7 +515,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: ./.github/actions/install-nix
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: Sanitizers, binary size (report-only) and stack bound (gates 10, 11, 12)
@@ -573,7 +549,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: ./.github/actions/install-nix
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: Trusted-base golden (premises, axioms, toolchain and LCB pin)
@@ -602,7 +578,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: cachix/install-nix-action@v31
+      - uses: ./.github/actions/install-nix
       - name: Restore and verify pinned Lake dependency sources
         uses: ./.github/actions/lake-packages
       - name: Compare every stage in distinct build directories
@@ -656,10 +632,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+      - uses: ./.github/actions/install-nix
       - name: Build package and qualify the installed policy and native images
         env:
           CONCRETE_NIX_SYSTEM: ${{ matrix.system }}

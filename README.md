@@ -119,6 +119,9 @@ until they migrate; [RETENTION.tsv](RETENTION.tsv) records each one.
 
 ## Building
 
+Use the Nix release pinned in [the CI installer](.github/actions/install-nix/action.yml)
+to run the flake locally.
+
 ```sh
 nix develop -c lake build                  # specification and compiler library
 nix develop -c lake build concrete         # CLI executable (.lake/build/bin/concrete)
