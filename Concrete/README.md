@@ -285,9 +285,16 @@ the trap table's) against the input, the context, the registered output and its 
 module bytes of the registered LLVM output and of the build's two objects, its tool pins and
 link inputs; `RegistryReceiptChecks`
 composes these for LCB builds of the registered run. Both bind the BIR carrier and output to the
-registered checked run at the profile the certificate records (`RegistryRunAt`), so a
-certificate whose target, slot bound or stack bound disagrees with the run is refused, and the
-BIR and trap-table digests are of that run's carriers; `RegistryRefusalChecks` validates a
+registered checked run at the profile the certificate records (`RegistryRunAt`), and the BIR and
+trap-table digests are of that run's carriers. What that binds differs by profile field: the
+recorded target selects the run's emitter, so a certificate whose target disagrees with the run
+is refused; the SSA work limit is bound exactly to the replayed project's (`ProjectMatches`); the
+BIR slot bound is a lower bound the run enforces, so a recorded bound below the program's frame is
+refused (the run refuses there), while any recorded bound the frame fits passes with the same run;
+and the image stack bound is not read by the run and not bound by these checks, so a certificate
+recording any image stack bound passes. The stack budget constrains the produced image and is
+bound with its enforcement at the image step (`Premises.Slice0LCBImageGap`, ISS-0157);
+`RegistryRefusalChecks` validates a
 refusal certificate by replaying the refusal at its recorded stage and profile through the
 registered driver (`RegistryRefusalAt`: the source phase, or the stage of the target phase,
 `Driver.stagedAfterAdmission`, at exactly the recorded profile), which is `concrete build`'s

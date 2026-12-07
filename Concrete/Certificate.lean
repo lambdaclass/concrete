@@ -1938,11 +1938,17 @@ example : ¬ RegistryRefusalChecks testCodec testContext answerInput none
 /-! #### Profile binding of pre-link certificates
 
 A pre-link check states the carriers at the profile its certificate records and requires them to
-be the registered run's there (`RegistryRunAt`), so the recorded target, BIR slot bound and stack
-bound cannot disagree with the run. The witnesses are the LLVM invocations of `return 20 + 22`
-at the production profile, at a slot bound of one and at a slot bound of zero (which the
-registered target phase refuses, `answerNoSlot`). Each control changes only the certificate's
-recorded profile. -/
+be the registered run's there (`RegistryRunAt`). That binds each recorded field only as the run
+reads it: the recorded target selects the run's emitter, so a target that disagrees with the run
+is refused; the BIR slot bound is a lower bound the run enforces, so a recorded bound below the
+program's frame is refused (the run refuses there) while any bound the frame fits passes with the
+same run (the one-slot certificate below); and the image stack bound is not read by the run, so
+these checks do not bind it and a certificate recording any image stack bound passes
+(`registeredLLVMPreLinkChecks` holds at every native profile). The stack budget is bound with its
+enforcement at the image step (`Premises.Slice0LCBImageGap`, ISS-0157). The witnesses are the LLVM
+invocations of `return 20 + 22` at the production profile, at a slot bound of one and at a slot
+bound of zero (which the registered target phase refuses, `answerNoSlot`). Each control changes
+only the certificate's recorded profile. -/
 
 /-- A target phase that refuses at `profile` leaves the checked route there without carriers. -/
 private theorem no_carriers_of_refusal {profile : Interfaces.Profile} {input : Stages.Input}
