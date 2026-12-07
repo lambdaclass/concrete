@@ -10159,6 +10159,7 @@ _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.eq_1
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.eq_2	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.eq_3	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.eq_4	propext
+_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.eq_def	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.match_1.eq_1	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.match_1.eq_2	propext
 _private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.match_3.eq_1	propext

@@ -974,6 +974,7 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.fullDate?.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.joined.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.offset?.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.offset?.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.leapSecondAt.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.leapSecondLocal.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.partialTime?.eq_1

@@ -1859,7 +1859,6 @@ UInt32.sub.eq_1
 UInt32.toBitVec.eq_1	
 UInt8.toBitVec.eq_1	
 UInt8.toUInt32.eq_1	
-_private.ConcreteSpec.Spec.Manifest.0.ConcreteSpec.Project.Manifest.offset?.eq_def	propext
 _private.ConcreteSpecEvidence.Accounting.0.ConcreteSpec.Core.Leak.Evidence.resetBytes.match_1.eq_1	
 _private.ConcreteSpecEvidence.Accounting.0.ConcreteSpec.Core.Leak.Evidence.resetBytes.match_1.eq_2	
 _private.ConcreteSpecEvidence.Accounting.0.ConcreteSpec.Core.Leak.Evidence.run.match_1.eq_1	
