@@ -1,6 +1,7 @@
 import Lean.Elab.Command
 import Concrete.Certificate
 import Concrete.Premises
+import ConcreteChecks.NativeBoundary
 
 open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate
 
@@ -286,6 +287,13 @@ private def sameInventory (actual expected : List ExternalPremise) : Bool :=
 
 example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     (ImageBinding.imageValidated claim digest).openPremises path = claim.openPremises path := rfl
+
+-- The native vocabulary the restated image step below is written over (`NativeModels`,
+-- `ImagePremises`, the launch and run conditions, the profile and tools) is pinned against the
+-- independent restatement `ConcreteChecks.NativeBoundary`, so the two sides of these comparisons
+-- cannot move together. Silent on success: this script's output is the identifier inventory.
+#eval show CommandElabM Unit from liftTermElabM do
+  if let .error e ← ConcreteChecks.NativeBoundary.check then throwError e
 
 #eval show CommandElabM Unit from do
   let env ← getEnv

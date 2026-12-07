@@ -1,6 +1,8 @@
 import Lean.Elab.Command
 import Concrete.Premises
 import ConcreteChecks.SemanticBinders
+import ConcreteChecks.NativeBoundary
+import ConcreteChecks.StageInterfaces.NativeNonvacuity
 import ConcreteChecks.StageInterfaces.SecondInstanceControl
 
 /-!
@@ -86,6 +88,14 @@ pins the run conclusion, every gap and the image conclusion), its axioms and its
    registered bundles audited as data whose registered pass lists the audit follows
    (`auditedDeclarations`, `checkBinders`). A successful run equation is a carrier only at a
    sealed refusal type.
+
+11. Native boundary: the native vocabulary both sides of the comparisons above are written over
+   (`Concrete.ImageTheorem`: the profile and tools, the target reference, the native models, the
+   launch and run conditions and the image premises) is by body the independent restatement of
+   `ConcreteChecks.NativeBoundary`, so it cannot change on both sides at once. The LCB native
+   antecedent is inhabited for the registered checked run of the answer source
+   (`ConcreteChecks.StageInterfaces.NativeNonvacuity.answer_native_antecedent`), whose statement
+   is by body the gate's antecedent (`TheoremChainContracts.lcbAntecedent`) at that run.
 
 Controls run the same checker on mutated inputs, or on mutated copies of the declarations it
 inspects, and require the targeted diagnostic next to a passing baseline. A second registration
@@ -361,6 +371,17 @@ def llvmImagePost (passes : CheckerBundle) (profile : Concrete.ImageTheorem.Prof
     llvmHandoff profile tools resolve output build →
     llvmPremises n output build →
     sourceImageOf n (passes (checkerProfile .llvm profile)) input build.image
+
+/-- The LCB native antecedent at one output, in the gate's own terms: a build whose pinned handoff
+consumes the output under the named LCB-path premises, and an environment satisfying the run
+conditions (`ConcreteChecks.NativeBoundary.runReadySpec`). -/
+def lcbAntecedent (profile : Concrete.ImageTheorem.Profile)
+    (project : ConcreteSpec.Core.SourcePathSpan.Project)
+    (output : LCBInput (checkerProfile .lcb profile)) : Prop :=
+  ∃ (build : Concrete.Premises.RegistryLCBBuild) (Env : Type) (platform : TargetReference Env profile.target)
+    (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver) (env : Env),
+    lcbHandoff profile tools resolve output build ∧ lcbPremises n project output build ∧
+    ConcreteChecks.NativeBoundary.runReadySpec n build.image env
 
 end TheoremChainContracts
 
@@ -1251,6 +1272,26 @@ def checkBinders (atoms names : List Name) : MetaM (Except String Unit) := do
   finally
     setEnv env
 
+/-- The non-vacuity witness of the native antecedent (`witness`) states, by body, the gate's LCB
+antecedent at the run it names (`run`, a `Concrete.Premises.NativeRun` of the bundle of a
+registered LCB chain), and depends only on the standard axioms. -/
+def checkNonvacuity (witness run : Name) : MetaM (Except String Unit) := do
+  let some info := (← getEnv).find? witness | return .error s!"{witness}: no witness"
+  unless info matches .thmInfo _ do return .error s!"{witness}: not a theorem"
+  let runTy ← whnf (← inferType (mkConst run))
+  let registered := (Concrete.Driver.chains.filter (·.key.backend == .lcb)).map (·.passes)
+  unless runTy.isAppOfArity ``Concrete.Premises.NativeRun 4 && (runTy.getArg! 0).isConstOf ``BackendKind.lcb &&
+      registered.any (runTy.getArg! 1).isConstOf do
+    return .error s!"{run}: not a run of a registered LCB bundle"
+  let profile := runTy.getArg! 3
+  let input ← mkAppM ``Concrete.Premises.NativeRun.input #[mkConst run]
+  let output ← mkAppM ``Concrete.Premises.NativeRun.output #[mkConst run]
+  let expected ← mkAppM ``TheoremChainContracts.lcbAntecedent
+    #[profile, ← mkAppM ``ConcreteSpec.StageInterface.Source.project #[input], output]
+  let same ← try withDefault <| isDefEq info.type expected catch _ => pure false
+  unless same do return .error s!"{witness}: it is not the gate's LCB native antecedent at {run}"
+  checkAxioms [witness]
+
 /-- The checks of the composer and its continuation, which no registration input reaches. -/
 def checkComposition : MetaM (Except String Unit) := do
   if let .error e ← checkComposer ``Concrete.Chain.compose then return .error e
@@ -1259,6 +1300,10 @@ def checkComposition : MetaM (Except String Unit) := do
   if let .error e ← checkProvedLinks .lcb (provedLinks .lcb) ``Concrete.Chain.compose then return .error e
   if let .error e ← checkProvedLinks .llvm (provedLinks .llvm) ``Concrete.Chain.compose then return .error e
   if let .error e ← checkNativeRun ``Concrete.Premises.NativeRun then return .error e
+  if let .error e ← ConcreteChecks.NativeBoundary.check then return .error e
+  if let .error e ← checkNonvacuity
+      ``ConcreteChecks.StageInterfaces.NativeNonvacuity.answer_native_antecedent
+      ``ConcreteChecks.StageInterfaces.NativeNonvacuity.answerRun then return .error e
   for (name, fields) in expectedBuilds do
     if let .error e ← checkStructure name fields then return .error e
   return .ok ()
@@ -1738,6 +1783,101 @@ structure RestrictedLLVMBuild where
 def iteBundle (profile : Profile) : Passes slice0 profile :=
   if profile.maxSSAWork = 0 then passes profile else passes profile
 
+/-- A field-for-field copy of `Concrete.ImageTheorem.ImagePremises`: the baseline of the boundary
+pin. -/
+structure CopiedImagePremises {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : Concrete.ImageTheorem.TargetReference Env profile.target}
+    (n : Concrete.ImageTheorem.NativeModels Env profile platform)
+    (inputs : List ByteArray) (image : ByteArray) : Prop where
+  linker : Concrete.Contracts.Refines n.objects n.linked inputs image
+  decoder : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
+    (∃ decoded, platform.decode image = some decoded) ∧
+    Concrete.Contracts.PrefixSafety platform.decodedProcess n.process (image, env) (image, env)
+  decodedExecution : ∀ env, Concrete.ImageTheorem.RunReady n image env →
+    Concrete.Contracts.MaximalRefinement platform.decodedProcess n.process (image, env) (image, env)
+  decodedLiveness : ∀ env, Concrete.ImageTheorem.RunReady n image env →
+    (∃ o, platform.decodedProcess.observes (image, env) o) →
+    ∃ o, n.process.observes (image, env) o
+  loader : ∀ env, n.stackAdequate image env profile.maxImageStackBytes →
+    n.launchAdmitted image env → Concrete.Contracts.Refines n.linked n.loaded image (image, env)
+  runtimeSafety : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
+    Concrete.Contracts.PrefixSafety n.loaded n.runtime (image, env) (image, env)
+  trapRenderingSafety : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
+    Concrete.Contracts.PrefixSafety n.runtime platform.decodedProcess (image, env) (image, env)
+  runtime : ∀ env, Concrete.ImageTheorem.RunReady n image env →
+    Concrete.Contracts.MaximalRefinement n.loaded n.runtime (image, env) (image, env)
+  trapRendering : ∀ env, Concrete.ImageTheorem.RunReady n image env →
+    Concrete.Contracts.MaximalRefinement n.runtime platform.decodedProcess (image, env) (image, env)
+  liveness : ∀ env, Concrete.ImageTheorem.RunReady n image env →
+    Concrete.Contracts.PrefixSafety n.linked platform.decodedProcess image (image, env) →
+    (¬ ∃ run, platform.decodedProcess.diverges (image, env) run) →
+    ∃ o, platform.decodedProcess.observes (image, env) o
+
+/-- `ImagePremises` with an impossible extra field (Codex's probe): every native antecedent that
+requires it is uninhabited. -/
+structure ImpossibleImagePremises {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : Concrete.ImageTheorem.TargetReference Env profile.target}
+    (n : Concrete.ImageTheorem.NativeModels Env profile platform)
+    (inputs : List ByteArray) (image : ByteArray) : Prop extends CopiedImagePremises n inputs image where
+  impossible : False
+
+/-- `ImagePremises` whose liveness premise is replaced by `False`, with the same fields. -/
+structure FalseLivenessImagePremises {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : Concrete.ImageTheorem.TargetReference Env profile.target}
+    (n : Concrete.ImageTheorem.NativeModels Env profile platform)
+    (inputs : List ByteArray) (image : ByteArray) : Prop where
+  linker : Concrete.Contracts.Refines n.objects n.linked inputs image
+  decoder : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
+    (∃ decoded, platform.decode image = some decoded) ∧
+    Concrete.Contracts.PrefixSafety platform.decodedProcess n.process (image, env) (image, env)
+  decodedExecution : ∀ env, Concrete.ImageTheorem.RunReady n image env →
+    Concrete.Contracts.MaximalRefinement platform.decodedProcess n.process (image, env) (image, env)
+  decodedLiveness : ∀ env, Concrete.ImageTheorem.RunReady n image env →
+    (∃ o, platform.decodedProcess.observes (image, env) o) →
+    ∃ o, n.process.observes (image, env) o
+  loader : ∀ env, n.stackAdequate image env profile.maxImageStackBytes →
+    n.launchAdmitted image env → Concrete.Contracts.Refines n.linked n.loaded image (image, env)
+  runtimeSafety : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
+    Concrete.Contracts.PrefixSafety n.loaded n.runtime (image, env) (image, env)
+  trapRenderingSafety : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
+    Concrete.Contracts.PrefixSafety n.runtime platform.decodedProcess (image, env) (image, env)
+  runtime : ∀ env, Concrete.ImageTheorem.RunReady n image env →
+    Concrete.Contracts.MaximalRefinement n.loaded n.runtime (image, env) (image, env)
+  trapRendering : ∀ env, Concrete.ImageTheorem.RunReady n image env →
+    Concrete.Contracts.MaximalRefinement n.runtime platform.decodedProcess (image, env) (image, env)
+  liveness : False
+
+/-- A copy of `Concrete.ImageTheorem.LaunchReady`: the baseline of the launch pin. -/
+def CopiedLaunchReady {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : Concrete.ImageTheorem.TargetReference Env profile.target}
+    (n : Concrete.ImageTheorem.NativeModels Env profile platform) (image : ByteArray) (env : Env) :
+    Prop :=
+  n.stackAdequate image env profile.maxImageStackBytes ∧ n.launchAdmitted image env
+
+/-- `LaunchReady` with launch admission suppressed: no launch is ever ready, so every launch and
+run obligation holds vacuously. -/
+def SuppressedLaunchReady {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : Concrete.ImageTheorem.TargetReference Env profile.target}
+    (n : Concrete.ImageTheorem.NativeModels Env profile platform) (image : ByteArray) (env : Env) :
+    Prop :=
+  n.stackAdequate image env profile.maxImageStackBytes ∧ False
+
+/-- The witness without its run conditions: a build satisfying the handoff and the premises, with
+no environment that launches it. -/
+theorem launchlessAntecedent :
+    ∃ (build : Concrete.Premises.RegistryLCBBuild) (Env : Type)
+      (platform : Concrete.ImageTheorem.TargetReference Env
+        ConcreteChecks.StageInterfaces.NativeNonvacuity.imageProfile.target)
+      (n : Concrete.ImageTheorem.NativeModels Env ConcreteChecks.StageInterfaces.NativeNonvacuity.imageProfile platform)
+      (tools : Concrete.ImageTheorem.NativeTools) (resolve : Concrete.ImageTheorem.ToolResolver),
+      Concrete.Premises.RegistryLCBHandoffs ConcreteChecks.StageInterfaces.NativeNonvacuity.imageProfile tools resolve
+        ConcreteChecks.StageInterfaces.NativeNonvacuity.answerRun.lcb build ∧
+      Concrete.Premises.RegistryLCBPremises n ConcreteChecks.StageInterfaces.NativeNonvacuity.answerRun.input.project
+        ConcreteChecks.StageInterfaces.NativeNonvacuity.answerRun.lcb build := by
+  obtain ⟨build, Env, platform, n, tools, resolve, _, handoffs, premises, _⟩ :=
+    ConcreteChecks.StageInterfaces.NativeNonvacuity.answer_native_antecedent
+  exact ⟨build, Env, platform, n, tools, resolve, handoffs, premises⟩
+
 end TheoremChainControls
 
 /-! ## Run -/
@@ -1996,6 +2136,34 @@ open TheoremChain in
   expectFailure "proved links the composition does not use (a composer that is only the checked run conclusion)"
     "lcb continuation: Concrete.Chain.checked_refines does not use Concrete.Chain.lcb_sourceImage (source -> image)"
     (← checkProvedLinks .lcb (provedLinks .lcb) ``Concrete.Chain.checked_refines)
+  -- The shared native boundary is pinned against the gate's own restatement
+  -- (`ConcreteChecks.NativeBoundary`): field-for-field copies of `ImagePremises` and
+  -- `LaunchReady` pass, and Codex's impossible field, a premise replaced by `False` and a
+  -- suppressed launch admission fail.
+  for (live, spec, shape) in [
+      (``TheoremChainControls.CopiedImagePremises, ``ConcreteChecks.NativeBoundary.ImagePremisesSpec,
+        ConcreteChecks.NativeBoundary.Shape.structure),
+      (``TheoremChainControls.CopiedLaunchReady, ``ConcreteChecks.NativeBoundary.launchReadySpec, .definition)] do
+    if let .error e ← ConcreteChecks.NativeBoundary.checkPin live spec shape then
+      throwError "theorem chain baseline: a copy of the native boundary fails its pin: {e}"
+  expectFailure "an impossible field in ImagePremises (Codex's probe)"
+    "TheoremChainControls.ImpossibleImagePremises: its fields are"
+    (← ConcreteChecks.NativeBoundary.checkPin ``TheoremChainControls.ImpossibleImagePremises
+      ``ConcreteChecks.NativeBoundary.ImagePremisesSpec .structure)
+  expectFailure "an image premise replaced by False"
+    "TheoremChainControls.FalseLivenessImagePremises: field liveness is False"
+    (← ConcreteChecks.NativeBoundary.checkPin ``TheoremChainControls.FalseLivenessImagePremises
+      ``ConcreteChecks.NativeBoundary.ImagePremisesSpec .structure)
+  expectFailure "a suppressed launch admission"
+    "TheoremChainControls.SuppressedLaunchReady: its body is not the boundary's restatement"
+    (← ConcreteChecks.NativeBoundary.checkPin ``TheoremChainControls.SuppressedLaunchReady
+      ``ConcreteChecks.NativeBoundary.launchReadySpec .definition)
+  -- The native antecedent is inhabited for the registered run of the answer source; a witness
+  -- that drops the run conditions is not the gate's antecedent.
+  expectFailure "a non-vacuity witness without the run conditions"
+    "TheoremChainControls.launchlessAntecedent: it is not the gate's LCB native antecedent"
+    (← checkNonvacuity ``TheoremChainControls.launchlessAntecedent
+      ``ConcreteChecks.StageInterfaces.NativeNonvacuity.answerRun)
   -- The run the continuation is stated over must bind the bundle's run. A field-for-field copy of
   -- the registered run passes through its own constructor; the copy with only `ran` loosened fails.
   if let .error message ← checkNativeRun ``TheoremChainControls.ExactCopyRun then
