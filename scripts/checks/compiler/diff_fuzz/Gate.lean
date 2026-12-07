@@ -169,18 +169,30 @@ wait "$!"
 private def forkProbe : String := r#"
 ulimit -Su && ulimit -Hu || exit 1
 children=()
-cleanup() {
-  if (( ${#children[@]} )); then
-    kill "${children[@]}"
-    wait "${children[@]}"
-  fi
-}
-trap cleanup EXIT
 for ((i = 0; i < 8; i++)); do
-  "$CONCRETE_FUZZ_SLEEP" 30 &
+  "$CONCRETE_FUZZ_SLEEP" 1 &
   children+=("$!")
 done
-exit 0
+for child in "${children[@]}"; do
+  wait "$child" || exit 1
+done
+"#
+
+-- Darwin refuses to set RLIMIT_AS below the current VM map, which can
+-- include large shared mappings. Find an acceptable cap with enough room
+-- to exec Bash, but less than the allocation the probe will request.
+private def addressProbeCap : String := r#"
+low=0
+high=${ ulimit -Hv; } || exit 1
+while (( low < high )); do
+  mid=$(( (low + high) / 2 ))
+  if ulimit -Sv "$mid" 2>/dev/null; then
+    high=$mid
+  else
+    low=$((mid + 1))
+  fi
+done
+printf '%s' "$((low + 32768))"
 "#
 
 private def describe (result : Option Output) : String :=
@@ -203,29 +215,45 @@ private def controls (runner : Runner) : IO Unit := do
     unless result.any (fun (retried, output) => retried && output.exitCode == 0 &&
         output.stderr.size == 0) do
       throw (IO.userError "watchdog retry could not acquire the TERM-ignoring grandchild's lock")
-  let forkBaseline ← attempt runner 10000 (bashCommand runner forkProbe)
+  let forkBaseline ← attempt runner 25000 (bashCommand runner forkProbe)
   let forkCapped ← attempt { runner with processCap := 1 } 25000 (bashCommand runner forkProbe)
   -- Bash takes its fork-failure exit after retrying EAGAIN.
   unless forkBaseline.any (·.exitCode == 0) && forkCapped.any (fun output =>
       output.exitCode == 254 && output.stdout == "1\n1\n".toUTF8) do
     throw (IO.userError s!"watchdog fork probes: baseline {describe forkBaseline}, capped {describe forkCapped}")
-  let allocation := bashCommand runner "ulimit -Sv && ulimit -Hv || exit 1; printf -v buffer '%*s' 67108864 ''; exit 0"
+  let calibration ← attempt runner 3000 (bashCommand runner addressProbeCap)
+  let some addressCap := calibration.bind fun output =>
+      if output.exitCode == 0 then (String.fromUTF8! output.stdout).toNat? else none
+    | throw (IO.userError s!"watchdog address-space calibration: {describe calibration}")
+  let allocation := bashCommand runner
+    "ulimit -Sv && ulimit -Hv || exit 1; printf -v buffer '%*s' 67108864 ''; exit 0"
   let addressBaseline ← attempt runner 3000 allocation
-  let addressCapped ← attempt { runner with addressKiB := 32768 } 3000 allocation
+  let addressCapped ← attempt { runner with addressKiB := addressCap } 3000 allocation
   unless addressBaseline.any (·.exitCode == 0) && addressCapped.any (fun output =>
-      output.exitCode == 2 && output.stdout == "32768\n32768\n".toUTF8) do
+      output.exitCode == 2 && output.stdout == s!"{addressCap}\n{addressCap}\n".toUTF8) do
     throw (IO.userError s!"watchdog allocation probes: baseline {describe addressBaseline}, capped {describe addressCapped}")
   IO.FS.withTempDir fun work => do
-    let command := bashCommand runner
-      (r#"ulimit -Su 64 && ulimit -Hu 128 && ulimit -Sv 131072 && ulimit -Hv 262144 ||
-          exit 1
-          exec "$@""#)
-    let check := bashCommand runner "ulimit -Su && ulimit -Hu && ulimit -Sv && ulimit -Hv"
+    let command := bashCommand runner (r#"
+check_limit() {
+  local flag=$1 target=$2 actual
+  actual=${ ulimit "$flag"; } || return
+  if [[ $actual == unlimited || $actual -gt $target ]]; then
+    ulimit "$flag" "$target" || return
+    actual=$target
+  fi
+  printf '%s\n' "$actual"
+}
+check_limit -Sv 65011712 && check_limit -Hv 66060288 &&
+  check_limit -Su 64 && check_limit -Hu 128 || exit 1
+exec "$@"
+"#)
+    let check := bashCommand runner "ulimit -Sv && ulimit -Hv && ulimit -Su && ulimit -Hu"
     let result ← attempt runner 3000
       (command ++ bashCommand runner launcher ++ #[(work / "out").toString, (work / "err").toString,
         (work / "ready").toString, toString runner.processCap, toString runner.addressKiB] ++ check)
-    unless result.any (·.exitCode == 0) && (← (work / "out").pathExists) &&
-        (← IO.FS.readFile (work / "out")) == "64\n128\n131072\n262144\n" do
+    let observed ← if ← (work / "out").pathExists then IO.FS.readBinFile (work / "out") else pure ByteArray.empty
+    unless result.any (fun output => output.exitCode == 0 && output.stdout.size > 0 &&
+        output.stdout == observed) do
       throw (IO.userError "watchdog launcher changed tighter inherited limits")
   IO.println "Slice 0 watchdog controls passed"
 
