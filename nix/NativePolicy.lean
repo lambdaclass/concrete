@@ -3,6 +3,8 @@ import Concrete.Artifact.Sha256
 
 open Lean System
 
+set_option autoImplicit false
+
 namespace Concrete.NativePolicy
 
 inductive Target where
@@ -76,7 +78,7 @@ def fields (j : Json) (names : List String) : Except String Unit := do
   require (obj.size == names.length && names.all obj.contains)
     s!"expected fields {names}, found {obj.toList.map Prod.fst}"
 
-def field [FromJson α] (j : Json) (key : String) : Except String α :=
+def field {α : Type} [FromJson α] (j : Json) (key : String) : Except String α :=
   (j.getObjValAs? α key).mapError fun e => s!"{key}: {e}"
 
 private def nix32 (c : Char) : Bool := "0123456789abcdfghijklmnpqrsvwxyz".contains c
@@ -158,11 +160,13 @@ def decode (expected : Target) (raw : String) : Except String Policy := do
       fields platform ["readelf", "crt1", "crti", "crtn", "libc"]
       let m : Musl := ⟨← decodeTool (← field platform "readelf"), ← input "crt1", ← input "crti",
         ← input "crtn", ← input "libc"⟩
+      require (m.readelf.identity.path.fileName == some "llvm-readelf") "invalid readelf basename"
       for (entry, basename) in [(m.crt1, "crt1.o"), (m.crti, "crti.o"), (m.crtn, "crtn.o"),
           (m.libc, "libc.a")] do
         require (entry.path == sysroot / "lib" / basename) s!"invalid musl input: {basename}"
       pure (if expected == .x86Linux then .x86Linux m else .armLinux m)
   let runtime ← decodeFiles (← field j "runtimeLibraries")
+  require (!runtime.isEmpty) "empty runtime library list"
   let mut closure : Std.TreeMap String String := {}
   for (path, value) in (← (← field (α := Json) j "storeClosure").getObj?).toList do
     require ((← storeRoot (FilePath.mk path)).toString == path) "closure key is not a store root"

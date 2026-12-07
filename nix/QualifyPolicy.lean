@@ -71,6 +71,23 @@ private def schemaControls (target : Target) (raw : String) : IO Unit := do
   refuse (.obj (obj.insert "clang" (.obj (tool.insert "file"
     (.obj (file.insert "sha256" (.str "invalid"))))))) "invalid file SHA-256"
   refuse (.obj (obj.insert "storeClosure" (Json.mkObj []))) "outside native policy closure"
+  refuse (.obj (obj.insert "sysroot" (.str "/nix/store/invalid"))) "noncanonical Nix store path"
+  let libraries : Array Json ← IO.ofExcept (field parsed "runtimeLibraries")
+  refuse (.obj (obj.insert "runtimeLibraries" (.arr #[]))) "empty runtime library list"
+  refuse (.obj (obj.insert "runtimeLibraries" (.arr (libraries ++ libraries))))
+    "file paths must be unique and sorted"
+  let closure ← IO.ofExcept (parsed.getObjVal? "storeClosure" >>= Json.getObj?)
+  let some (root, _) := closure.toList.head? | throw (IO.userError "empty positive control closure")
+  refuse (.obj (obj.insert "storeClosure" (.obj (closure.insert root (.str "invalid")))))
+    "invalid NAR SHA-256"
+  if target != .armDarwin then
+    let readelf ← IO.ofExcept ((Json.obj platform).getObjVal? "readelf" >>= Json.getObj?)
+    let identity ← IO.ofExcept ((Json.obj readelf).getObjVal? "file" >>= Json.getObj?)
+    let path : String ← IO.ofExcept (field (.obj identity) "path")
+    let changed := identity.insert "path" (.str (path.replace "/llvm-readelf" "/wrong"))
+    let changedTool := readelf.insert "file" (.obj changed)
+    refuse (.obj (obj.insert "platform" (.obj (platform.insert "readelf" (.obj changedTool)))))
+      "invalid readelf basename"
   ensure ((decode target (raw ++ "\n")).toOption.isNone) "decoder accepted noncanonical JSON"
 
 private def installedControls (p : Policy) (cli copy : FilePath) (raw : String) (work : FilePath) :
