@@ -16,8 +16,9 @@ still passes.
 This module restates that boundary independently, written here against `Concrete.Contracts`
 (sealed) and the pinned backend package only, and `check` compares each live definition with its
 restatement by body: a definition by `isDefEq` of the two constants, a structure field by field
-(same parameters, same field names, each field's type definitionally the restatement's at the
-same parameters and earlier fields), an enumeration constructor by constructor. The restated
+(no universe parameters, the same type, so the same parameters and sort, the same field names,
+each field's type definitionally the restatement's at the same parameters and earlier fields), an
+enumeration constructor by constructor. The restated
 structures reference the live structures they are nested in (`ImagePremises` over the live
 `NativeModels`); each of those is pinned by its own entry, so the nesting does not let a change
 through.
@@ -184,13 +185,21 @@ def checkDefinition (live spec : Name) : MetaM (Except String Unit) := do
   unless same do return .error s!"{live}: its body is not the boundary's restatement {spec}"
   return .ok ()
 
-/-- A structure is its restatement field by field: the same number of parameters, the same field
-names in order, and each field's type, at the same parameters and earlier fields, definitionally
-the restatement's. -/
+/-- A structure is its restatement field by field: neither is universe-polymorphic, both have
+the same type (parameters and sort, so a `Prop` structure is not restated by a `Type` one), the
+same field names in order, and each field's type, at the same parameters and earlier fields, is
+definitionally the restatement's. -/
 def checkStructure (live spec : Name) : MetaM (Except String Unit) := do
   let env ← getEnv
   unless isStructure env live do return .error s!"{live}: not a structure"
   unless isStructure env spec do return .error s!"{spec}: not a structure"
+  let some (.inductInfo liveInfo) := env.find? live | return .error s!"{live}: not an inductive type"
+  let some (.inductInfo specInfo) := env.find? spec | return .error s!"{spec}: not an inductive type"
+  unless liveInfo.levelParams.isEmpty do return .error s!"{live}: universe-polymorphic"
+  unless specInfo.levelParams.isEmpty do return .error s!"{spec}: universe-polymorphic"
+  let sameType ← try withDefault <| isDefEq liveInfo.type specInfo.type catch _ => pure false
+  unless sameType do
+    return .error s!"{live}: its type {← ppExpr liveInfo.type} is not the boundary's {← ppExpr specInfo.type}"
   let liveFields := getStructureFields env live
   let specFields := getStructureFields env spec
   unless liveFields == specFields do

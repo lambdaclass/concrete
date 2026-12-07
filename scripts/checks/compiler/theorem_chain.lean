@@ -1773,6 +1773,44 @@ structure CopiedImagePremises {Env : Type} {profile : Concrete.ImageTheorem.Prof
     (¬ ∃ run, platform.decodedProcess.diverges (image, env) run) →
     ∃ o, platform.decodedProcess.observes (image, env) o
 
+/-- `ImagePremises` with the same fields in `Type` instead of `Prop` (agy's note): its fields
+and parameters pass, its sort does not. -/
+structure TypeImagePremises {Env : Type} {profile : Concrete.ImageTheorem.Profile}
+    {platform : Concrete.ImageTheorem.TargetReference Env profile.target}
+    (n : Concrete.ImageTheorem.NativeModels Env profile platform)
+    (inputs : List ByteArray) (image : ByteArray) : Type where
+  linker : Concrete.Contracts.Refines n.objects n.linked inputs image
+  decoder : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
+    (∃ decoded, platform.decode image = some decoded) ∧
+    Concrete.Contracts.PrefixSafety platform.decodedProcess n.process (image, env) (image, env)
+  decodedExecution : ∀ env, Concrete.ImageTheorem.RunReady n image env →
+    Concrete.Contracts.MaximalRefinement platform.decodedProcess n.process (image, env) (image, env)
+  decodedLiveness : ∀ env, Concrete.ImageTheorem.RunReady n image env →
+    (∃ o, platform.decodedProcess.observes (image, env) o) →
+    ∃ o, n.process.observes (image, env) o
+  loader : ∀ env, n.stackAdequate image env profile.maxImageStackBytes →
+    n.launchAdmitted image env → Concrete.Contracts.Refines n.linked n.loaded image (image, env)
+  runtimeSafety : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
+    Concrete.Contracts.PrefixSafety n.loaded n.runtime (image, env) (image, env)
+  trapRenderingSafety : ∀ env, Concrete.ImageTheorem.LaunchReady n image env →
+    Concrete.Contracts.PrefixSafety n.runtime platform.decodedProcess (image, env) (image, env)
+  runtime : ∀ env, Concrete.ImageTheorem.RunReady n image env →
+    Concrete.Contracts.MaximalRefinement n.loaded n.runtime (image, env) (image, env)
+  trapRendering : ∀ env, Concrete.ImageTheorem.RunReady n image env →
+    Concrete.Contracts.MaximalRefinement n.runtime platform.decodedProcess (image, env) (image, env)
+  liveness : ∀ env, Concrete.ImageTheorem.RunReady n image env →
+    Concrete.Contracts.PrefixSafety n.linked platform.decodedProcess image (image, env) →
+    (¬ ∃ run, platform.decodedProcess.diverges (image, env) run) →
+    ∃ o, platform.decodedProcess.observes (image, env) o
+
+universe u in
+/-- `ToolInvocation` with the same fields, universe-polymorphic. -/
+structure PolyToolInvocation : Type u where
+  role : Concrete.ImageTheorem.ToolRole
+  tool : String
+  revision : String
+  arguments : List String
+
 /-- `ImagePremises` with an impossible extra field (Codex's probe): every native antecedent that
 requires it is uninhabited. -/
 structure ImpossibleImagePremises {Env : Type} {profile : Concrete.ImageTheorem.Profile}
@@ -2103,8 +2141,8 @@ open TheoremChain in
     (← checkProvedLinks .lcb (provedLinks .lcb) ``Concrete.Chain.checked_refines)
   -- The shared native boundary is pinned against the gate's own restatement
   -- (`ConcreteChecks.NativeBoundary`): field-for-field copies of `ImagePremises` and
-  -- `LaunchReady` pass, and Codex's impossible field, a premise replaced by `False` and a
-  -- suppressed launch admission fail.
+  -- `LaunchReady` pass, and Codex's impossible field, a premise replaced by `False`, a copy in
+  -- another sort, a universe-polymorphic copy and a suppressed launch admission fail.
   for (live, spec, shape) in [
       (``TheoremChainControls.CopiedImagePremises, ``ConcreteChecks.NativeBoundary.ImagePremisesSpec,
         ConcreteChecks.NativeBoundary.Shape.structure),
@@ -2119,6 +2157,14 @@ open TheoremChain in
     "TheoremChainControls.FalseLivenessImagePremises: field liveness is False"
     (← ConcreteChecks.NativeBoundary.checkPin ``TheoremChainControls.FalseLivenessImagePremises
       ``ConcreteChecks.NativeBoundary.ImagePremisesSpec .structure)
+  expectFailure "image premises restated in Type instead of Prop (agy's note)"
+    "TheoremChainControls.TypeImagePremises: its type"
+    (← ConcreteChecks.NativeBoundary.checkPin ``TheoremChainControls.TypeImagePremises
+      ``ConcreteChecks.NativeBoundary.ImagePremisesSpec .structure)
+  expectFailure "a universe-polymorphic tool invocation (agy's note)"
+    "TheoremChainControls.PolyToolInvocation: universe-polymorphic"
+    (← ConcreteChecks.NativeBoundary.checkPin ``TheoremChainControls.PolyToolInvocation
+      ``ConcreteChecks.NativeBoundary.ToolInvocationSpec .structure)
   expectFailure "a suppressed launch admission"
     "TheoremChainControls.SuppressedLaunchReady: its body is not the boundary's restatement"
     (← ConcreteChecks.NativeBoundary.checkPin ``TheoremChainControls.SuppressedLaunchReady
