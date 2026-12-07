@@ -829,6 +829,113 @@ theorem build_eq_phases (backend : BackendKind) (target : Backend.LCB.Target) (s
   rw [← sourcePhaseOf_slice0 backend]
   exact runFor_eq_phases _ (slice0Instance_uniform backend .checked) rfl _ _ input
 
+/-! ### The selection build and replay share
+
+A registration (`ClaimRegistry`) selects, for a key, the executable instance and the claim the key
+registers with its codec. `concrete build` and certificate replay select through the same
+function (`selectClaim`), at the key and a full profile of the key's backend, and requesting the
+same claim identity (statement, format and evidence version). The result (`ClaimSelection`) is
+indexed by the key and the full profile, so the build's phases (`ClaimSelection.sourcePhase`,
+`ClaimSelection.finish`) and replay's run binding (`Certificate.InstanceRunAt`) run the selected
+instance at exactly that profile. The codec family is a parameter: replay uses
+`Certificate.ClaimCodec`, and the CLI, which records no evidence before step 7d.4 (ISS-0160),
+registers no codec (`cliClaims`). -/
+
+/-- The claim a key registers and its codec. -/
+structure ClaimEntry (Codec : Slice → Type) (key : InstanceKey) where
+  claim : ClaimId
+  codec : Codec key.slice
+
+/-- A registration build and replay share: the executable instance each key selects (`select`
+for the CLI's), the claim and codec each key registers, if any, and the format a codec writes. -/
+structure ClaimRegistry (Codec : Slice → Type) where
+  select : (key : InstanceKey) → Except Refusal (ExecutableInstance key)
+  claims : (key : InstanceKey) → Option (ClaimEntry Codec key)
+  format : {slice : Slice} → Codec slice → Nat
+
+/-- The selection of build and replay at a key and a full profile of its backend: the key's
+executable instance, its registered claim and its codec. -/
+structure ClaimSelection (Codec : Slice → Type) (key : InstanceKey)
+    (profile : ProfileFor key.backend) where
+  inst : ExecutableInstance key
+  claim : ClaimId
+  codec : Codec key.slice
+
+/-- The full profile a selection was made at. -/
+abbrev ClaimSelection.profile {Codec : Slice → Type} {key : InstanceKey}
+    {p : ProfileFor key.backend} (_ : ClaimSelection Codec key p) : ProfileFor key.backend := p
+
+/-- The shared selection of build and replay: the registration's instance for the key, and the
+key's registered claim and codec, at a full profile of the key's backend. The registered claim
+must be of the key and in its codec's format, and the requested claim identity (statement,
+format and evidence version) must be it. -/
+def selectClaim {Codec : Slice → Type} (registry : ClaimRegistry Codec) (key : InstanceKey)
+    (profile : ProfileFor key.backend) (claim : ClaimId) :
+    Except Refusal (ClaimSelection Codec key profile) := do
+  let inst ← registry.select key
+  let some entry := registry.claims key
+    | throw (.internal "no registered claim for the selected key")
+  unless entry.claim.key = key ∧ entry.claim.format = registry.format entry.codec do
+    throw (.internal "the key's registered claim is not of its key and its codec's format")
+  if claim = entry.claim then pure ⟨inst, claim, entry.codec⟩
+  else throw (.internal "the claim, format or evidence version is not the key's registered claim")
+
+/-- A selection is the registration's: its instance is the one the registration selects for the
+key, and its claim and codec are the key's registered claim, in the codec's format, and the
+requested one. -/
+theorem selectClaim_ok {Codec : Slice → Type} {registry : ClaimRegistry Codec}
+    {key : InstanceKey} {profile : ProfileFor key.backend} {claim : ClaimId}
+    {sel : ClaimSelection Codec key profile}
+    (selected : selectClaim registry key profile claim = .ok sel) :
+    registry.select key = .ok sel.inst ∧ registry.claims key = some ⟨claim, sel.codec⟩ ∧
+      sel.claim = claim ∧ claim.key = key ∧ claim.format = registry.format sel.codec := by
+  unfold selectClaim at selected
+  cases inst : registry.select key with
+  | error _ => rw [inst] at selected; cases selected
+  | ok inst' =>
+    rw [inst] at selected
+    cases entry : registry.claims key with
+    | none => rw [entry] at selected; cases selected
+    | some e =>
+      rw [entry] at selected
+      by_cases wf : e.claim.key = key ∧ e.claim.format = registry.format e.codec
+      · simp only [wf] at selected
+        by_cases same : claim = e.claim
+        · simp only [same, ite_true] at selected
+          cases selected
+          subst same
+          exact ⟨rfl, rfl, rfl, wf.1, wf.2⟩
+        · simp only [same, ite_false] at selected
+          cases selected
+      · simp only [wf] at selected
+        cases selected
+
+/-- The build's source phase at a selection: the selected instance's front end at the
+selection's profile. -/
+def ClaimSelection.sourcePhase {Codec : Slice → Type} {key : InstanceKey}
+    {p : ProfileFor key.backend} (sel : ClaimSelection Codec key p) (input : Source) :
+    Except Refusal (Admitted (sliceLanguage key.slice)) :=
+  sourcePhaseOf sel.inst p input
+
+/-- The build's target phase at a selection: the rest of the selected instance's checked chain at
+the selection's profile. -/
+def ClaimSelection.finish {Codec : Slice → Type} {key : InstanceKey}
+    {p : ProfileFor key.backend} (sel : ClaimSelection Codec key p)
+    (admitted : Admitted (sliceLanguage key.slice)) : Except Refusal (BackendOutput p.val) :=
+  finishOf sel.inst p admitted
+
+/-- A build at a selection of a checked key whose instance has a uniform front end: the source
+phase at any selection of the key, then the target phase at this one, is the selected instance's
+run at this selection's profile. -/
+theorem ClaimSelection.phases_eq_run {Codec : Slice → Type} {key : InstanceKey}
+    {p q : ProfileFor key.backend} (sel : ClaimSelection Codec key p)
+    (front : ClaimSelection Codec key q) (same : front.inst = sel.inst)
+    (uniform : sel.inst.UniformFront) (checked : key.route = .checked) (input : Source) :
+    (front.sourcePhase input).bind sel.finish =
+      (runFor sel.inst p input).mapError (Failure.toRefusal key.backend) := by
+  unfold ClaimSelection.sourcePhase ClaimSelection.finish
+  rw [same, runFor_eq_phases sel.inst uniform checked p q]
+
 /-- The LCB output of the CLI's two phases is the output of a successful registered run,
 so `run_refines` covers it. -/
 theorem finish_lcb_ran {target : Backend.LCB.Target} {ssaWork : Nat} {input : Source}

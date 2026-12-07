@@ -112,7 +112,7 @@ structure PreLinkCertificate where
   tools : List PinnedInvocation
   evidenceGraph : List EvidenceNode
   /-- The claim the build recorded: the key, the claim's statement, the format and the evidence
-  version, by which replay selects the instance and the codec (`selectClaim`). -/
+  version, by which replay selects the instance and the codec (`Driver.selectClaim`). -/
   claim : Driver.ClaimId
 
 /-- Where `concrete build`'s checked route refused: in the source phase, which is the same at
@@ -218,53 +218,22 @@ structure ClaimCodec (slice : ConcreteSpec.StageInterface.Slice) where
   bir : {profile : Interfaces.Profile} →
     Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) profile → ByteArray
 
-/-- The claim a key registers and the codec that writes and reads its evidence. -/
-structure ClaimEntry (key : Driver.InstanceKey) where
-  claim : Driver.ClaimId
-  codec : ClaimCodec key.slice
+/-- A registration build and replay share, over claim codecs (`Driver.ClaimRegistry`). -/
+abbrev ClaimRegistry := Driver.ClaimRegistry ClaimCodec
 
-/-- A registration that build and replay share: the executable instance each key selects
-(`Driver.select` for the CLI's) and the claim and codec each key registers, if any. -/
-structure ClaimRegistry where
-  select : (key : Driver.InstanceKey) → Except Refusal (Driver.ExecutableInstance key)
-  claims : (key : Driver.InstanceKey) → Option (ClaimEntry key)
+/-- The selection build and replay share at a key and a full profile of its backend, over claim
+codecs (`Driver.ClaimSelection`, made by `Driver.selectClaim`). -/
+abbrev ClaimSelection (key : Driver.InstanceKey) (p : Driver.ProfileFor key.backend) :=
+  Driver.ClaimSelection ClaimCodec key p
 
-/-- The instance, claim and codec a build and its replay select. -/
-structure ClaimSelection (key : Driver.InstanceKey) where
-  inst : Driver.ExecutableInstance key
-  claim : Driver.ClaimId
-  codec : ClaimCodec key.slice
+/-- The format a claim codec writes: its version. -/
+def ClaimCodec.format {slice : ConcreteSpec.StageInterface.Slice} (codec : ClaimCodec slice) : Nat :=
+  codec.codec.version
 
-/-- The shared selection of build and replay: the key's registered executable instance
-(the registration's `select`), a full profile of the key's backend, and the key's registered claim and codec,
-whose claim identity (statement, format and evidence version) must be the requested one. -/
-def selectClaim (registry : ClaimRegistry) (key : Driver.InstanceKey) (profile : Interfaces.Profile)
-    (claim : Driver.ClaimId) : Except Refusal (ClaimSelection key) := do
-  let inst ← registry.select key
-  let some _ := Driver.ProfileFor.select? key.backend profile
-    | throw (.internal "the profile names another backend than the selected key")
-  let some entry := registry.claims key
-    | throw (.internal "no registered claim for the selected key")
-  if claim = entry.claim then pure ⟨inst, claim, entry.codec⟩
-  else throw (.internal "the claim, format or evidence version is not the key's registered claim")
-
-/-- The evidence version of the Slice 0 claims. -/
-def slice0EvidenceVersion : Nat := 1
-
-/-- The Slice 0 claim of `key` in `format`: the root statement its chain derives
-(`Driver.slice0Chain`) and the Slice 0 evidence version. -/
-def slice0Claim (format : Nat) (key : Driver.InstanceKey) : Driver.ClaimId :=
-  ⟨key, (Driver.slice0Chain key).rootStatement, format, slice0EvidenceVersion⟩
-
-/-- The Slice 0 registration over a Slice 0 codec: the CLI's instance selection
-(`Driver.select`), and each Slice 0 key's claim in the codec's format. The canonical Slice 0 codec
-belongs to step 7d.4 (ISS-0160). -/
-def slice0Claims (codec : ClaimCodec ConcreteSpec.StageInterface.slice0) : ClaimRegistry where
-  select := Driver.select
-  claims key :=
-    if h : key.slice = ConcreteSpec.StageInterface.slice0 then
-      some ⟨slice0Claim codec.codec.version key, cast (congrArg ClaimCodec h.symm) codec⟩
-    else none
+/-- The Slice 0 registration over a Slice 0 claim codec (`Driver.slice0Claims`). The canonical
+Slice 0 codec belongs to step 7d.4 (ISS-0160). -/
+def slice0Claims (codec : ClaimCodec ConcreteSpec.StageInterface.slice0) : ClaimRegistry :=
+  Driver.slice0Claims ClaimCodec.format codec
 
 /-- Build identity and binary resolution are supplied by the replay environment, which
 must verify the exact compiler, spec and external tool binaries. -/
@@ -541,7 +510,7 @@ def RegistryInputsMatch {profile : Interfaces.Profile} (codec : Codec) (inputs :
   | .llvm _ => False
 
 /-- The registered run whose carriers a certificate records: the run of the instance the
-certificate's claim selects (`selectClaim`), at a full profile of its backend, on the input's
+certificate's claim selects (`Driver.selectClaim`), at a full profile of its backend, on the input's
 stage source for the key's slice, succeeded with exactly the BIR carrier `bir` and the backend
 output `output`. For Slice 0 this is the checked route of the production bundle, the route
 `concrete build` runs (`Driver.build`). A check states it at the profile its certificate records (`Premises.RegistryLCBProfile`,
@@ -577,34 +546,6 @@ theorem InstanceRunAt.unique {key : Driver.InstanceKey} {inst : Driver.Executabl
   obtain ⟨c', ran', rfl, rfl⟩ := run'
   cases ran.symm.trans ran'
   exact ⟨rfl, rfl⟩
-
-/-- A replay's selection is the build's: the instance is the one the registration selects for
-the key (for Slice 0, `Driver.select`, the instance `concrete build` runs), the profile is one of
-the key's backend, and the claim is the requested one. -/
-theorem selectClaim_ok {registry : ClaimRegistry} {key : Driver.InstanceKey}
-    {profile : Interfaces.Profile} {claim : Driver.ClaimId} {sel : ClaimSelection key}
-    (selected : selectClaim registry key profile claim = .ok sel) :
-    registry.select key = .ok sel.inst ∧ profile.backend = key.backend ∧ sel.claim = claim := by
-  unfold selectClaim at selected
-  cases inst : registry.select key with
-  | error _ => rw [inst] at selected; cases selected
-  | ok inst' =>
-    rw [inst] at selected
-    unfold Driver.ProfileFor.select? at selected
-    by_cases backend : profile.backend = key.backend
-    · simp only [backend, dite_true] at selected
-      cases entry : registry.claims key with
-      | none => rw [entry] at selected; cases selected
-      | some e =>
-        rw [entry] at selected
-        by_cases same : claim = e.claim
-        · simp only [same, ite_true] at selected
-          cases selected
-          exact ⟨rfl, backend, same.symm⟩
-        · simp only [same, ite_false] at selected
-          cases selected
-    · simp only [backend, dite_false] at selected
-      cases selected
 
 /-- The pre-link certificate's envelope at the registered LCB run: its schema version, its build
 identity against the input and the context, its LCB lowering path for the profile's target, its
@@ -644,10 +585,10 @@ the bytes rendered at that profile, whose header names its target (`LLVMInput.by
 run's SSA work limit is the certificate's recorded `c.profile.maxSSAWork`, which with its
 recorded manifest identity and language-rules version must be the replayed project's `manifest`
 selection (`ProjectMatches`). The certificate's recorded claim is the selection's. The codec is
-the selection's (`selectClaim`, `SelectedLLVMPreLinkChecks`). -/
+the selection's (`Driver.selectClaim`, `SelectedLLVMPreLinkChecks`). -/
 def RegistryLLVMPreLinkChecks {slice : ConcreteSpec.StageInterface.Slice} {route : Interfaces.Route}
-    (sel : ClaimSelection ⟨slice, .llvm, route⟩) (ctx : ReplayContext)
-    (input : Stages.Input) (manifest : Option ByteArray) (c : PreLinkCertificate)
+    (ctx : ReplayContext) (input : Stages.Input) (manifest : Option ByteArray) (c : PreLinkCertificate)
+    (sel : ClaimSelection ⟨slice, .llvm, route⟩ ⟨Premises.RegistryLLVMProfile c.profile, rfl⟩)
     (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice)
       (Premises.RegistryLLVMProfile c.profile))
     (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile c.profile))
@@ -657,13 +598,13 @@ def RegistryLLVMPreLinkChecks {slice : ConcreteSpec.StageInterface.Slice} {route
   RegistryLLVMInputsMatch sel.codec.codec c.inputs output build ∧
   ToolPinsMatch sel.codec.codec ctx c ∧
   c.orderedLinkInputs = build.linkInputs.map (sel.codec.codec.hash .linkInput) ∧
-  InstanceRunAt sel.inst ⟨Premises.RegistryLLVMProfile c.profile, rfl⟩ input bir output ∧
+  InstanceRunAt sel.inst sel.profile input bir output ∧
   ProjectMatches manifest c.identity.manifest c.identity.languageRules c.profile.maxSSAWork ∧
   c.claim = sel.claim
 
 /-- LLVM pre-link replay at the shared selection: the certificate's recorded claim and the LLVM
 profile its recorded profile selects choose the instance and the codec from the registration
-(`selectClaim`), and the certificate passes the checks at that selection. -/
+(`Driver.selectClaim`), and the certificate passes the checks at that selection. -/
 def SelectedLLVMPreLinkChecks (registry : ClaimRegistry) {slice : ConcreteSpec.StageInterface.Slice}
     (route : Interfaces.Route) (ctx : ReplayContext) (input : Stages.Input) (manifest : Option ByteArray)
     (c : PreLinkCertificate)
@@ -671,9 +612,9 @@ def SelectedLLVMPreLinkChecks (registry : ClaimRegistry) {slice : ConcreteSpec.S
       (Premises.RegistryLLVMProfile c.profile))
     (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile c.profile))
     (build : Premises.RegistryLLVMBuild) : Prop :=
-  ∃ sel, selectClaim registry ⟨slice, .llvm, route⟩ (Premises.RegistryLLVMProfile c.profile)
+  ∃ sel, Driver.selectClaim registry ⟨slice, .llvm, route⟩ ⟨Premises.RegistryLLVMProfile c.profile, rfl⟩
       c.claim = .ok sel ∧
-    RegistryLLVMPreLinkChecks sel ctx input manifest c bir output build
+    RegistryLLVMPreLinkChecks ctx input manifest c sel bir output build
 
 /-- The replay of a refusal at its recorded stage through the registered driver: a `shared`
 refusal is the CLI's source phase refusing (`Driver.sourcePhase`); a target-phase refusal at
@@ -793,11 +734,12 @@ manifest identity and language-rules version must be the replayed project's sele
 (`ProjectMatches` against the root `manifest`). The frontend, BIR and backend
 correspondence evidence, the certificate's own evidence-graph shape over those obligations
 and the image-validated replay stay with ISS-0157. The certificate's recorded claim is the
-selection's, and every codec is the selection's (`selectClaim`, `SelectedReceiptChecks`). -/
+selection's, and every codec is the selection's (`Driver.selectClaim`, `SelectedReceiptChecks`). -/
 def RegistryReceiptChecks {slice : ConcreteSpec.StageInterface.Slice} {route : Interfaces.Route}
-    (sel : ClaimSelection ⟨slice, .lcb, route⟩) (ctx : ReplayContext)
+    (ctx : ReplayContext)
     (tools : NativeTools) (format : NoteFormat) (input : Stages.Input) (manifest : Option ByteArray)
     (r : Receipt)
+    (sel : ClaimSelection ⟨slice, .lcb, route⟩ ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩)
     (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice)
       (Premises.RegistryLCBProfile r.certificate.profile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile r.certificate.profile))
@@ -807,14 +749,14 @@ def RegistryReceiptChecks {slice : ConcreteSpec.StageInterface.Slice} {route : I
   PreLinkToolsMatch sel.codec.codec ctx tools r.certificate output build ∧
   NoteMatches sel.codec.codec format r.certificate .lcb build.image exe r.note ∧
   ReceiptGraphChecks r ∧
-  InstanceRunAt sel.inst ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩ input bir output ∧
+  InstanceRunAt sel.inst sel.profile input bir output ∧
   ProjectMatches manifest r.certificate.identity.manifest r.certificate.identity.languageRules
     r.certificate.profile.maxSSAWork ∧
   r.certificate.claim = sel.claim
 
 /-- Receipt replay at the shared selection: the certificate's recorded claim and the LCB profile
 its recorded profile selects choose the instance and the codec from the registration
-(`selectClaim`), and the receipt passes the checks at that selection. -/
+(`Driver.selectClaim`), and the receipt passes the checks at that selection. -/
 def SelectedReceiptChecks (registry : ClaimRegistry) {slice : ConcreteSpec.StageInterface.Slice}
     (route : Interfaces.Route) (ctx : ReplayContext) (tools : NativeTools) (format : NoteFormat)
     (input : Stages.Input) (manifest : Option ByteArray) (r : Receipt)
@@ -822,9 +764,9 @@ def SelectedReceiptChecks (registry : ClaimRegistry) {slice : ConcreteSpec.Stage
       (Premises.RegistryLCBProfile r.certificate.profile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile r.certificate.profile))
     (build : Premises.RegistryLCBBuild) (exe : ByteArray) : Prop :=
-  ∃ sel, selectClaim registry ⟨slice, .lcb, route⟩ (Premises.RegistryLCBProfile r.certificate.profile)
-      r.certificate.claim = .ok sel ∧
-    RegistryReceiptChecks sel ctx tools format input manifest r bir output build exe
+  ∃ sel, Driver.selectClaim registry ⟨slice, .lcb, route⟩
+      ⟨Premises.RegistryLCBProfile r.certificate.profile, rfl⟩ r.certificate.claim = .ok sel ∧
+    RegistryReceiptChecks ctx tools format input manifest r sel bir output build exe
 
 example : OrderedGraph [⟨0, .frontend, .driverAttested, []⟩,
     ⟨1, .bir, .driverAttested, [0]⟩] := by
@@ -1038,10 +980,11 @@ private abbrev checkedKey (backend : Interfaces.BackendKind) : Driver.InstanceKe
 
 /-- The claim a checked Slice 0 build of `backend` records under the test codec. -/
 private abbrev testClaim (backend : Interfaces.BackendKind) : Driver.ClaimId :=
-  slice0Claim testCodec.version (checkedKey backend)
+  Driver.slice0Claim testCodec.version (checkedKey backend)
 
 /-- The test selection of the checked Slice 0 instance of `backend`. -/
-private def testSelection (backend : Interfaces.BackendKind) : ClaimSelection (checkedKey backend) :=
+private def testSelection (backend : Interfaces.BackendKind) {p : Driver.ProfileFor backend} :
+    ClaimSelection (checkedKey backend) p :=
   ⟨Driver.slice0Instance backend .checked, testClaim backend, testClaimCodec⟩
 
 private def testContext : ReplayContext :=
@@ -1304,7 +1247,7 @@ private theorem registeredReceiptChecks (input : Stages.Input)
     {manifest : Option ByteArray} {identity : Driver.Project.ManifestIdentity}
     (project : ProjectMatches manifest identity ConcreteSpec.Project.supportedLanguage
       sampleProfile.maxSSAWork) :
-    RegistryReceiptChecks (testSelection .lcb) receiptContext testTools (testNoteFormat answerImage) input
+    RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools (testNoteFormat answerImage) input
       manifest (receiptOf input c.bir c.output assembly identity) c.bir c.output
       (registeredBuild c.output assembly) answerImage := by
   have output : Driver.run (Driver.production (Premises.RegistryLCBProfile sampleProfile))
@@ -1341,7 +1284,7 @@ private abbrev checksOf (input : Stages.Input)
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile))
     (assembly : String) (r : Receipt)
     (same : r.certificate.profile = sampleProfile := by rfl) : Prop :=
-  RegistryReceiptChecks (testSelection .lcb) receiptContext testTools
+  RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
     (testNoteFormat answerImage) input none r (same ▸ bir) (same ▸ output) (registeredBuild output assembly)
     answerImage
 
@@ -1835,7 +1778,7 @@ private theorem registeredLLVMPreLinkChecks (native : ImageTheorem.Profile) (inp
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile native)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLLVMProfile native))
       .checked input.stageSource = .ok c) :
-    RegistryLLVMPreLinkChecks (testSelection .llvm) testContext input manifest
+    RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext input manifest
       (registeredLLVMCertificate native input c.bir c.output registeredLLVMBuild identity) c.bir c.output
       registeredLLVMBuild := by
   refine ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, ⟨?_, ?_⟩, rfl, ⟨c, ran, rfl, rfl⟩,
@@ -1850,38 +1793,42 @@ private theorem registeredLLVMPreLinkChecks (native : ImageTheorem.Profile) (inp
 /-! #### Shared claim and codec selection
 
 The certificate's recorded claim and profile select the instance and the codec from the
-registration (`selectClaim`). The checked Slice 0 LLVM claim selects the build's instance and the
+registration (`Driver.selectClaim`). The checked Slice 0 LLVM claim selects the build's instance and the
 test codec; a claim in another format, at another evidence version, for another statement or
 key, a profile of the other backend and an unregistered slice are refused at selection, and a
 certificate recording such a claim fails the selected checks. -/
 
 -- The registered LLVM claim selects the checked LLVM instance and the registered codec.
 example (native : ImageTheorem.Profile) :
-    selectClaim testClaims (checkedKey .llvm) (Premises.RegistryLLVMProfile native) (testClaim .llvm) =
-      .ok (testSelection .llvm) := rfl
+    Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
+      (testClaim .llvm) = .ok (testSelection .llvm) := rfl
 
 -- Another format, evidence version, statement or key is refused at selection.
 example (native : ImageTheorem.Profile) :
-    (selectClaim testClaims (checkedKey .llvm) (Premises.RegistryLLVMProfile native)
+    (Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
         { testClaim .llvm with format := testCodec.version + 1 }).toBool = false ∧
-    (selectClaim testClaims (checkedKey .llvm) (Premises.RegistryLLVMProfile native)
-        { testClaim .llvm with evidenceVersion := slice0EvidenceVersion + 1 }).toBool = false ∧
-    (selectClaim testClaims (checkedKey .llvm) (Premises.RegistryLLVMProfile native)
+    (Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
+        { testClaim .llvm with evidenceVersion := Driver.slice0EvidenceVersion + 1 }).toBool = false ∧
+    (Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
         { testClaim .llvm with statement := (testClaim .lcb).statement }).toBool = false ∧
-    (selectClaim testClaims (checkedKey .llvm) (Premises.RegistryLLVMProfile native)
+    (Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
         (testClaim .lcb)).toBool = false ∧
-    (selectClaim testClaims (checkedKey .llvm) (Premises.RegistryLLVMProfile native)
-        (slice0Claim testCodec.version ⟨ConcreteSpec.StageInterface.slice0, .llvm, .unchecked⟩)).toBool =
+    (Driver.selectClaim testClaims (checkedKey .llvm) ⟨Premises.RegistryLLVMProfile native, rfl⟩
+        (Driver.slice0Claim testCodec.version ⟨ConcreteSpec.StageInterface.slice0, .llvm, .unchecked⟩)).toBool =
       false :=
   ⟨rfl, rfl, rfl, rfl, rfl⟩
 
--- A profile of the other backend, and a slice without a registered instance, are refused.
+-- A profile of the other backend is no full profile of the key's backend, a slice without a
+-- registered instance is refused, and so is a registration whose claim is not in its codec's
+-- format.
 example (native : ImageTheorem.Profile) :
-    (selectClaim testClaims (checkedKey .llvm) (Premises.RegistryLCBProfile native)
-        (testClaim .llvm)).toBool = false ∧
-    (selectClaim testClaims ⟨⟨⟨1, by decide⟩⟩, .llvm, .checked⟩ (Premises.RegistryLLVMProfile native)
-        { testClaim .llvm with key := ⟨⟨⟨1, by decide⟩⟩, .llvm, .checked⟩ }).toBool = false :=
-  ⟨rfl, rfl⟩
+    Driver.ProfileFor.select? (checkedKey .llvm).backend (Premises.RegistryLCBProfile native) = none ∧
+    (Driver.selectClaim testClaims ⟨⟨⟨1, by decide⟩⟩, .llvm, .checked⟩
+        ⟨Premises.RegistryLLVMProfile native, rfl⟩
+        { testClaim .llvm with key := ⟨⟨⟨1, by decide⟩⟩, .llvm, .checked⟩ }).toBool = false ∧
+    (Driver.selectClaim { testClaims with format := fun c => c.codec.version + 1 } (checkedKey .llvm)
+        ⟨Premises.RegistryLLVMProfile native, rfl⟩ (testClaim .llvm)).toBool = false :=
+  ⟨rfl, rfl, rfl⟩
 
 open Interfaces in
 /-- **Positive LLVM pre-link replay at the shared selection.** The registered certificate's claim
@@ -1904,7 +1851,7 @@ example (native : ImageTheorem.Profile) (input : Stages.Input)
     (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) :
     ¬ SelectedLLVMPreLinkChecks testClaims .checked testContext input none
       { registeredLLVMCertificate native input bir output registeredLLVMBuild with
-        claim := { testClaim .llvm with evidenceVersion := slice0EvidenceVersion + 1 } }
+        claim := { testClaim .llvm with evidenceVersion := Driver.slice0EvidenceVersion + 1 } }
       bir output registeredLLVMBuild := by
   rintro ⟨_, selected, _⟩
   cases selected
@@ -1913,7 +1860,7 @@ example (native : ImageTheorem.Profile) (input : Stages.Input)
 example (native : ImageTheorem.Profile) (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
     (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) :
-    ¬ RegistryLLVMPreLinkChecks (testSelection .llvm) testContext input none
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext input none
       { registeredLLVMCertificate native input bir output registeredLLVMBuild with
         claim := testClaim .lcb }
       bir output registeredLLVMBuild :=
@@ -1924,7 +1871,7 @@ private abbrev llvmChecksWith (native : ImageTheorem.Profile) (input : Stages.In
     (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
     (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native))
     (f : LLVMInputs → LLVMInputs) : Prop :=
-  RegistryLLVMPreLinkChecks (testSelection .llvm) testContext input none
+  RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext input none
     { registeredLLVMCertificate native input bir output registeredLLVMBuild with
       inputs := match (registeredLLVMCertificate native input bir output registeredLLVMBuild).inputs with
         | .llvm i => .llvm (f i)
@@ -1935,7 +1882,7 @@ private abbrev llvmChecksWith (native : ImageTheorem.Profile) (input : Stages.In
 example (native : ImageTheorem.Profile) (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
     (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) :
-    ¬ RegistryLLVMPreLinkChecks (testSelection .llvm) testContext input none
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext input none
       { registeredLLVMCertificate native input bir output registeredLLVMBuild with
         bir := ⟨testClaimCodec.bir bir ++ ⟨#[0]⟩⟩ } bir output registeredLLVMBuild :=
   fun h => append_byte_ne _ (congrArg Digest.bytes h.2.2.2.1)
@@ -2289,7 +2236,7 @@ example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 ll
     (ran : Driver.carriers (Driver.production llvmProduction) .checked answerInput.stageSource = .ok answer)
     (ranOverflow : Driver.carriers (Driver.production llvmProduction) .unchecked overflowInput.stageSource =
       .ok overflow) :
-    ¬ RegistryLLVMPreLinkChecks (testSelection .llvm) testContext answerInput none
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput none
       { registeredLLVMCertificate nativeProduction answerInput answer.bir answer.output registeredLLVMBuild with
         bir := testCodec.hash .bir (testClaimCodec.bir overflow.bir) }
       answer.bir answer.output registeredLLVMBuild := by
@@ -2309,7 +2256,7 @@ example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmP
     (ran : Driver.carriers (Driver.production llvmProduction) .checked answerInput.stageSource = .ok answer)
     (ranOther : Driver.carriers (Driver.production llvmProduction) .checked answerOtherInput.stageSource =
       .ok other) :
-    ¬ RegistryLLVMPreLinkChecks (testSelection .llvm) testContext answerInput none
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput none
       { registeredLLVMCertificate nativeProduction answerInput answer.bir answer.output registeredLLVMBuild with
         bir := testCodec.hash .bir (testClaimCodec.bir other.bir) }
       answer.bir answer.output registeredLLVMBuild := by
@@ -2363,7 +2310,7 @@ example (input : Stages.Input)
       .checked input.stageSource = .ok c)
     (bir : RegistryBIR (Premises.RegistryLLVMProfile nativeMacos))
     (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile nativeMacos)) :
-    ¬ RegistryLLVMPreLinkChecks (testSelection .llvm) testContext input none
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext input none
       { registeredLLVMCertificate nativeProduction input c.bir c.output registeredLLVMBuild with
         profile := nativeMacos } bir output registeredLLVMBuild :=
   fun h => bytesAt_x86_ne_macos rfl rfl c.output output .component .component
@@ -2375,7 +2322,7 @@ carrier and output, because the registered run at the zero-slot profile refuses.
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction}
     (_ran : Driver.carriers (Driver.production llvmProduction) .checked answerInput.stageSource = .ok c)
     (bir : RegistryBIR llvmNoSlot) (output : Interfaces.LLVMInput llvmNoSlot) :
-    ¬ RegistryLLVMPreLinkChecks (testSelection .llvm) testContext answerInput none
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput none
       { registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild with
         profile := nativeNoSlot } bir output registeredLLVMBuild := by
   intro h
@@ -2385,7 +2332,7 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction}
 
 /-- The certificate of the registered one-slot answer run at the one-slot profile passes. -/
 example : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmOneSlot,
-    RegistryLLVMPreLinkChecks (testSelection .llvm) testContext
+    RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext
     answerInput none (registeredLLVMCertificate nativeOneSlot answerInput c.bir c.output registeredLLVMBuild)
     c.bir c.output registeredLLVMBuild :=
   let ⟨c, ran, _⟩ := answerOneSlotCarriers
@@ -2397,7 +2344,7 @@ registered driver refuses, is refused for every BIR carrier and output. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmOneSlot}
     (_ran : Driver.carriers (Driver.production llvmOneSlot) .checked answerInput.stageSource = .ok c)
     (bir : RegistryBIR llvmNoSlot) (output : Interfaces.LLVMInput llvmNoSlot) :
-    ¬ RegistryLLVMPreLinkChecks (testSelection .llvm) testContext answerInput none
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput none
       { registeredLLVMCertificate nativeOneSlot answerInput c.bir c.output registeredLLVMBuild with
         profile := nativeNoSlot } bir output registeredLLVMBuild := by
   intro h
@@ -2582,7 +2529,7 @@ private theorem answerRaisedCarriers :
 
 /-- At the raised limit, against a manifest that selects it, the certificate passes. -/
 example : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised,
-    RegistryLLVMPreLinkChecks (testSelection .llvm) testContext answerInput raisedManifest
+    RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput raisedManifest
       (registeredLLVMCertificate nativeRaised answerInput c.bir c.output registeredLLVMBuild
         (recorded raisedManifest))
       c.bir c.output registeredLLVMBuild :=
@@ -2593,7 +2540,7 @@ example : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised,
 replayed against single-file mode with the default limit, is refused although both limits admit the
 program. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised} :
-    ¬ RegistryLLVMPreLinkChecks (testSelection .llvm) testContext answerInput none
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput none
       (registeredLLVMCertificate nativeRaised answerInput c.bir c.output registeredLLVMBuild)
       c.bir c.output registeredLLVMBuild :=
   fun h => projectMatches_standalone.ne (recordedIdentity := .absent)
@@ -2605,7 +2552,7 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised} :
 recording the raising manifest's identity, replayed against the raising manifest is refused,
 although that run passes against the default. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} :
-    ¬ RegistryLLVMPreLinkChecks (testSelection .llvm) testContext answerInput raisedManifest
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput raisedManifest
       (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild
         (recorded raisedManifest))
       c.bir c.output registeredLLVMBuild :=
@@ -2617,11 +2564,11 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} 
 refused when that manifest lacks its pin or pins version 0.2, even recording that manifest's
 identity: the resolver refuses both. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised} :
-    ¬ RegistryLLVMPreLinkChecks (testSelection .llvm) testContext answerInput unpinnedRaised
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput unpinnedRaised
       (registeredLLVMCertificate nativeRaised answerInput c.bir c.output registeredLLVMBuild
         (recorded unpinnedRaised))
       c.bir c.output registeredLLVMBuild ∧
-    ¬ RegistryLLVMPreLinkChecks (testSelection .llvm) testContext answerInput unsupportedRaised
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput unsupportedRaised
       (registeredLLVMCertificate nativeRaised answerInput c.bir c.output registeredLLVMBuild
         (recorded unsupportedRaised))
       c.bir c.output registeredLLVMBuild :=
@@ -2632,7 +2579,7 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised} :
 profile, which passes in single-file mode, is refused there once it records version 0.2, although
 the program still compiles at the recorded profile. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} :
-    ¬ RegistryLLVMPreLinkChecks (testSelection .llvm) testContext answerInput none
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput none
       { registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild with
         identity := { (registeredLLVMCertificate nativeProduction answerInput c.bir c.output
           registeredLLVMBuild).identity with languageRules := ⟨0, 2⟩ } }
@@ -2674,7 +2621,7 @@ private theorem pinnedOnly_ne_absent : recorded pinnedOnly ≠ .absent := by dec
 
 /-- The certificate recording the pin-only manifest's identity passes against that manifest. -/
 example : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction,
-    RegistryLLVMPreLinkChecks (testSelection .llvm) testContext answerInput pinnedOnly
+    RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput pinnedOnly
       (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild
         (recorded pinnedOnly))
       c.bir c.output registeredLLVMBuild :=
@@ -2684,7 +2631,7 @@ example : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduct
 /-- **Manifest bytes only.** That certificate is refused against the whitespace-only variant, which
 selects the same version and limit: a different manifest. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} :
-    ¬ RegistryLLVMPreLinkChecks (testSelection .llvm) testContext answerInput spacedOnly
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput spacedOnly
       (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild
         (recorded pinnedOnly))
       c.bir c.output registeredLLVMBuild :=
@@ -2694,11 +2641,11 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} 
 /-- **Absence only.** It is refused in single-file mode, and the single-file certificate, recording
 the absent manifest, is refused against the pin-only manifest: absence is bound. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} :
-    ¬ RegistryLLVMPreLinkChecks (testSelection .llvm) testContext answerInput none
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput none
       (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild
         (recorded pinnedOnly))
       c.bir c.output registeredLLVMBuild ∧
-    ¬ RegistryLLVMPreLinkChecks (testSelection .llvm) testContext answerInput pinnedOnly
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput pinnedOnly
       (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild)
       c.bir c.output registeredLLVMBuild :=
   ⟨fun h => projectMatches_standalone.ne (fun same => pinnedOnly_ne_absent (congrArg (·.1) same).symm)
@@ -2856,7 +2803,7 @@ private theorem pinnedOnly_ne_tampered : recorded pinnedOnly ≠ tamperedDigest 
 
 /-- **Tampered digest (LLVM).** -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} :
-    ¬ RegistryLLVMPreLinkChecks (testSelection .llvm) testContext answerInput pinnedOnly
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput pinnedOnly
       (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild
         tamperedDigest)
       c.bir c.output registeredLLVMBuild :=
@@ -2913,17 +2860,17 @@ the pin-only manifest is refused against its whitespace-only variant and in sing
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) :
-    ¬ RegistryReceiptChecks (testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput pinnedOnly
       (withCertificate answerInput c.bir c.output assembly
         fun cert => { cert with identity := { cert.identity with manifest := tamperedDigest } })
       bir output (registeredBuild c.output assembly) answerImage ∧
-    ¬ RegistryReceiptChecks (testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput spacedOnly
       (withCertificate answerInput c.bir c.output assembly
         fun cert => { cert with identity := { cert.identity with manifest := recorded pinnedOnly } })
       bir output (registeredBuild c.output assembly) answerImage ∧
-    ¬ RegistryReceiptChecks (testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput none
       (withCertificate answerInput c.bir c.output assembly
         fun cert => { cert with identity := { cert.identity with manifest := recorded pinnedOnly } })
@@ -2943,7 +2890,7 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (asse
       { sampleProfile with maxSSAWork := Driver.productionSSAWork + 1 }))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile
       { sampleProfile with maxSSAWork := Driver.productionSSAWork + 1 })) :
-    ¬ RegistryReceiptChecks (testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput none
       (withCertificate answerInput c.bir c.output assembly
         ({ · with profile := { sampleProfile with maxSSAWork := Driver.productionSSAWork + 1 } }))
@@ -2957,7 +2904,7 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (asse
 in single-file mode (`registeredReceiptChecks`), is refused there once its certificate records
 version 0.2. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String) :
-    ¬ RegistryReceiptChecks (testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput none
       (withCertificate answerInput c.bir c.output assembly
         fun cert => { cert with identity := { cert.identity with languageRules := ⟨0, 2⟩ } })
@@ -2972,7 +2919,7 @@ example (input : Stages.Input)
     (ran : Driver.carriers (Driver.production (Premises.RegistryLCBProfile sampleProfile))
       .checked input.stageSource = .ok c)
     {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly) :
-    RegistryReceiptChecks (testSelection .lcb) receiptContext testTools (testNoteFormat answerImage) input
+    RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools (testNoteFormat answerImage) input
       pinnedOnly (receiptOf input c.bir c.output assembly (recorded pinnedOnly)) c.bir c.output
       (registeredBuild c.output assembly) answerImage :=
   registeredReceiptChecks input ran assembled pinnedOnly_project
@@ -2984,11 +2931,11 @@ still agree, and the resolver refuses both manifests at the pin gate. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) :
-    ¬ RegistryReceiptChecks (testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput unpinnedOnly
       (receiptOf answerInput c.bir c.output assembly (recorded unpinnedOnly))
       bir output (registeredBuild c.output assembly) answerImage ∧
-    ¬ RegistryReceiptChecks (testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput unsupportedOnly
       (receiptOf answerInput c.bir c.output assembly (recorded unsupportedOnly))
       bir output (registeredBuild c.output assembly) answerImage :=
@@ -3001,7 +2948,7 @@ limit, for every BIR carrier and output. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) :
-    ¬ RegistryReceiptChecks (testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput pinnedOnly
       (receiptOf answerInput c.bir c.output assembly)
       bir output (registeredBuild c.output assembly) answerImage :=
@@ -3029,7 +2976,7 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (assembly : String)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleNoSlot))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleNoSlot)) :
-    ¬ RegistryReceiptChecks (testSelection .lcb) receiptContext testTools
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput none
       (withCertificate answerInput c.bir c.output assembly ({ · with profile := sampleNoSlot }))
       bir output (registeredBuild c.output assembly) answerImage := by

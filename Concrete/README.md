@@ -288,8 +288,9 @@ module bytes of the registered LLVM output and of the build's two objects, its t
 link inputs; `RegistryReceiptChecks`
 composes these for LCB builds of the registered run. Both take the instance and codec the
 certificate's recorded claim (key, statement, format and evidence version) and profile select from
-the claim registration (`selectClaim`, `SelectedReceiptChecks`, `SelectedLLVMPreLinkChecks`): the
-instance is the one `concrete build` selects for the key (`Driver.select`, `selectClaim_ok`). Both
+the claim registration through the selection `concrete build` shares (`Driver.selectClaim`,
+`SelectedReceiptChecks`, `SelectedLLVMPreLinkChecks`): the instance is the registration's for the
+key (`Driver.selectClaim_ok`; the CLI's registration is `Driver.cliClaims`). Both
 bind the BIR carrier and output to that instance's run at the profile the certificate records
 (`InstanceRunAt`), and the BIR and trap-table digests are of that run's carriers. What that binds differs by profile field: the
 recorded target selects the run's emitter, so a certificate whose target disagrees with the run

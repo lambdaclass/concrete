@@ -41,7 +41,7 @@ structure ExecutableInstance (key : InstanceKey) where
 
 /-- The claim a build records and a replay selects: the key, the claim's statement, the
 receipt format and the evidence version. Build and replay select the instance, the claim and its
-codec together by this identity and the full profile (`Certificate.selectClaim`). -/
+codec together by this identity and the full profile (`Driver.selectClaim`). -/
 structure ClaimId where
   key : InstanceKey
   statement : Lean.Name

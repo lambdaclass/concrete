@@ -199,6 +199,41 @@ def slice0Chain (key : InstanceKey) : ChainEntry :=
 /-- The registered chain of every registered key. -/
 def chains : List ChainEntry := registeredKeys.map slice0Chain
 
+/-! ### The Slice 0 claims -/
+
+/-- The evidence version of the Slice 0 claims. -/
+def slice0EvidenceVersion : Nat := 1
+
+/-- The Slice 0 claim of `key` in `format`: the root statement its chain derives (`slice0Chain`)
+and the Slice 0 evidence version. -/
+def slice0Claim (format : Nat) (key : InstanceKey) : ClaimId :=
+  ⟨key, (slice0Chain key).rootStatement, format, slice0EvidenceVersion⟩
+
+/-- The Slice 0 registration over a Slice 0 codec of a codec family whose format is `format`: the
+CLI's instance selection (`select`), and each Slice 0 key's claim in the codec's format. -/
+def slice0Claims {Codec : Slice → Type} (format : {slice : Slice} → Codec slice → Nat)
+    (codec : Codec slice0) : ClaimRegistry Codec where
+  select := select
+  claims key :=
+    if h : key.slice = slice0 then
+      some ⟨slice0Claim (format codec) key, cast (congrArg Codec h.symm) codec⟩
+    else none
+  format := format
+
+/-- The registration `concrete build` selects through: the Slice 0 claims, without a codec, since
+the CLI records no evidence before step 7d.4 (ISS-0160), in format 0. -/
+def cliClaims : ClaimRegistry (fun _ => Unit) := slice0Claims (fun _ => 0) ()
+
+/-- The claim `concrete build` requests at a key. -/
+def cliClaim (key : InstanceKey) : ClaimId := slice0Claim 0 key
+
+/-- The CLI's selection at a Slice 0 key and a full profile is the registered instance
+`concrete build` runs (`build_eq_phases`), with the key's claim. -/
+theorem cliClaims_select (backend : BackendKind) (route : Route) (p : ProfileFor backend) :
+    selectClaim cliClaims ⟨slice0, backend, route⟩ p (cliClaim ⟨slice0, backend, route⟩) =
+      .ok ⟨slice0Instance backend route, cliClaim ⟨slice0, backend, route⟩, ()⟩ := by
+  cases backend <;> cases route <;> rfl
+
 /-- The theorems of a chain whose axioms the inventory records: the spine, the root, the shared
 composition, the driver theorem and every slot's theorems. -/
 def ChainEntry.theorems (entry : ChainEntry) : List Lean.Name :=

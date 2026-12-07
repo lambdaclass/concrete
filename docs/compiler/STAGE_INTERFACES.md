@@ -492,11 +492,15 @@ And one code path keeps one profile type and one refusal map. `BackendOutput` is
 indexed by the profile's backend. The checked route's front end (lexer, parser,
 elaborator, admission) does not depend on the profile:
 `Driver.front_production` shows by `rfl` that it is the same function at every
-profile. The driver selects each backend's checked instance by its key
-(`Driver.select`). It runs the front end once, as `Driver.sourcePhaseOf` of the
-first backend's instance, before it locates the installation or asks the native
-helper for the target, then runs the rest of the chain (`Driver.finishOf`) once per
-backend at the profile that target selects. `Driver.runFor_eq_phases` proves that
+profile. The driver selects each backend's checked instance and claim by its key
+and a full profile through the selection certificate replay shares
+(`Driver.selectClaim` over `Driver.cliClaims`; `Driver.cliClaims_select` shows it
+selects the registered instance). It runs the front end once, as the source phase
+(`Driver.ClaimSelection.sourcePhase`) of the first backend's selection at its source
+profile, before it locates the installation or asks the native helper for the target,
+then runs the rest of the chain (`Driver.ClaimSelection.finish`) once per backend at
+its selection at the profile that target selects;
+`Driver.ClaimSelection.phases_eq_run` relates the phases of a selection to its run. `Driver.runFor_eq_phases` proves that
 the two phases are the run of any checked instance whose front end is uniform,
 `Driver.sourcePhaseOf_slice0` that either backend's source phase is
 `Driver.sourcePhase`, `Driver.build_eq_phases` that the two phases are exactly `Driver.build`, and
