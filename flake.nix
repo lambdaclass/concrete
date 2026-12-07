@@ -55,6 +55,20 @@
               unpackPhase = "tar --zstd -xf $src";
               installPhase = "mkdir -p $out && cp -R lean-4.35.0-${asset.name}/. $out/";
             };
+          fuzzGate = pkgs.runCommandCC "concrete-slice0-fuzz" {
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+          } ''
+            mkdir -p "$out/bin" "$out/libexec"
+            flags="-std=gnu11 -Wall -Wextra -Werror"
+            $CC $flags ${./scripts/checks/compiler/diff_fuzz/posix.c} -o "$out/libexec/fuzz-child"
+            $CC $flags -Wno-unused-parameter -DLEAN_WATCHDOG \
+              -I${leanRelease}/include -c ${./scripts/checks/compiler/diff_fuzz/posix.c} -o watchdog.o
+            LEAN_NUM_THREADS=4 ${leanRelease}/bin/lean -M 16000 -DwarningAsError=true \
+              --root=${./scripts/checks/compiler/diff_fuzz} --c=Gate.c ${./scripts/checks/compiler/diff_fuzz}/Gate.lean
+            LEAN_CC="$CC" ${leanRelease}/bin/leanc Gate.c watchdog.o -L${leanRelease}/lib -o "$out/libexec/fuzz-gate"
+            makeWrapper "$out/libexec/fuzz-gate" "$out/bin/concrete-slice0-fuzz" \
+              --set CONCRETE_FUZZ_CHILD "$out/libexec/fuzz-child"
+          '';
           # pyyaml so scripts/tests/check_workflow_yaml.sh can actually run: it needs pyyaml or ruby
           # and FAILS (rather than skips) without either. The only non-stdlib module any gate imports.
           python = pkgs.python3.withPackages (ps: [ ps.pyyaml ]);
@@ -137,6 +151,8 @@
           } // pkgs.lib.optionalAttrs pkgs.stdenv.isDarwin {
             CONCRETE_SLICE0_LLDB = "/usr/bin/lldb";
           } // gatesMarker);
+
+          fuzz = pkgs.mkShell ({ packages = base ++ [ fuzzGate ]; } // gatesMarker);
 
           # `nix develop .#gates` — what CI runs every gate step in: the gate userland, the marker,
           # and no compiler toolchain (mkShellNoCC, so not even stdenv's cc). Lean and the C
