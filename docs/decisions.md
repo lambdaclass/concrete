@@ -100,6 +100,11 @@ host-failure durability claim unless an explicit filesystem contract is stated f
 commit point; if these primitives cannot give a needed guarantee (for example no-follow opens),
 7d.3 states it as an explicit, typed limitation or brings a narrow exception to the owner, never
 foreign code by default.
+For first publication, the commit must install the staged generation only if the destination
+is absent at the commit point. If another process creates any entry there after the initial
+absence check, including an empty directory, publication must fail and preserve that entry.
+Checking absence immediately before ordinary rename leaves a race because rename can replace
+an empty directory created between the check and the commit.
 
 **7d.4** The existing Lean SHA-256 (`Concrete/Artifact/Sha256.lean`, with its executable
 specification and test vectors) and canonical framing (`Concrete/Artifact/Encoding.lean`),

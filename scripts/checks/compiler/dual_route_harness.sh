@@ -236,8 +236,9 @@ if (cd -- "$answer_root" &&
     no "CLI checked answer: published inventory or runtime receipt check failed"
     cli_answer_ok=0
   fi
-  if ! dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run \
-    "$root/scripts/checks/compiler/native_trace_check.lean" "$cli_answer"; then
+  if ! dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env bash -c \
+    'cd "$1" && shift && exec lean --run "$@"' _ "$answer_root" \
+    "$root/scripts/checks/compiler/native_trace_check.lean" "$cli_answer" "$answer_rel"; then
     no "CLI checked answer: published native traces failed validation"
     cli_answer_ok=0
   fi

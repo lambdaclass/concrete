@@ -275,6 +275,20 @@ def Policy.link (p : Policy) (cwd : FilePath) (objects : Array FilePath) (output
   ⟨p.linker, flags ++ inputs.map (·.path.toString) ++ #["-o", output.toString],
     environment.push ("TMPDIR", "."), cwd, #[output], inputs ++ p.linkReexports, p.launcher⟩
 
+/-- The platform's complete ordered consumption of the backend's objects and policy pins. -/
+def Platform.orderedLinkInputs (platform : Platform) (objects : Array FilePath) : Array Input :=
+  match platform with
+  | .x86Linux m | .armLinux m =>
+    #[.pinned m.crt1, .pinned m.crti] ++ objects.map Input.local ++ #[.pinned m.libc, .pinned m.crtn]
+  | .armDarwin sdk =>
+    (objects.map Input.local).push (.pinned sdk.libSystem) ++ sdk.stubs.map Input.pinned
+
+theorem Policy.link_orderedInputs (p : Policy) (cwd : FilePath) (objects : Array FilePath)
+    (output : FilePath) :
+    (p.link cwd objects output).orderedInputs = p.platform.orderedLinkInputs objects := by
+  rcases p with ⟨_, _, _, _, platform, _, _⟩
+  cases platform <;> rfl
+
 theorem Policy.compile_eq (p : Policy) : p.compile = p.codeJob "ir" := rfl
 
 theorem Policy.assemble_eq (p : Policy) : p.assemble = p.codeJob "assembler" := rfl
@@ -292,9 +306,9 @@ theorem Policy.link_outputs (p : Policy) (cwd : FilePath) (objects : Array FileP
 theorem Policy.link_orderedInputs_locals (p : Policy) (cwd : FilePath) (objects : Array FilePath)
     (output : FilePath) :
     (p.link cwd objects output).orderedInputs.toList.filterMap Input.localPath? = objects.toList := by
-  rcases p with ⟨_, _, _, _, platform, _, _⟩
+  rw [p.link_orderedInputs]
   have local_ : Input.localPath? ∘ Input.local = some := rfl
-  cases platform <;> simp [Policy.link, Policy.linkInputs, Policy.linkReexports, List.filterMap_map,
+  cases p.platform <;> simp [Platform.orderedLinkInputs, List.filterMap_map,
     local_, List.filterMap_cons, Input.localPath?, Function.comp_def]
 
 def Policy.inspect (p : Policy) (cwd image : FilePath) : Job :=

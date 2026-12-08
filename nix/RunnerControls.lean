@@ -88,6 +88,10 @@ private def checkLinkEvidence (selection : Selection) (p : Policy) (backend : St
     identity := { identity with digest := pin.digest } } }
   expectReason s!"{backend} executable bytes" (inPlan plan index withDigest) trace
     (.executableBytes index)
+  if let some launcher := link.launcher then
+    ensure (launcher.digest != pin.digest) "control requires distinct launcher and input digests"
+    let changed := processStep linkStep { link with launcher := some { launcher with digest := pin.digest } }
+    expectReason s!"{backend} launcher bytes" (inPlan plan index changed) trace (.launcherBytes index)
   let withInvocation := processStep linkStep { link with env := link.env.push ("CONTROL", "1") }
   expectReason s!"{backend} invocation" (inPlan plan index withInvocation) trace
     (.invocation index)
@@ -193,8 +197,24 @@ def main (args : List String) : IO Unit := do
   let plan ← planOf selection p stage "llvm"
   let analysis : Step := ⟨.analysis, .process (p.disassemble stage "llvm.exe")⟩
   let trace ← runSteps stage plan.roots (plan.steps ++ [analysis])
+  let alternate ← stageFor "alternate-cwd"
+  writeNew (alternate / "llvm.exe") (← IO.FS.readBinFile (stage / "llvm.exe"))
+  let mismatched : Step := ⟨.analysis, .process (p.disassemble alternate "llvm.exe")⟩
+  let matched ← mismatched.run alternate
+  ensure (matched.exitCode == 0) s!"working-directory baseline failed: {matched.stderr}"
+  let outcome ← try
+    discard (mismatched.run stage)
+    pure none
+  catch e => pure (some (toString e))
+  ensure (outcome == some s!"job directory does not match its stage: {stage}")
+    s!"cwd mismatch did not trigger the runner's directory refusal: {outcome}"
   expectReason "extra job" plan trace (.extraJob 3 .analysis)
   let some disassembly := trace.records.getLast? | throw (IO.userError "no analysis record")
+  let analysisPlan : Plan := { plan with steps := plan.steps ++ [analysis] }
+  checkBaseline "analysis with no file output" analysisPlan trace
+  let extraOutput := { disassembly with outputs := [disassembly.stdout.toUTF8] }
+  expectReason "analysis with an extra file output" analysisPlan
+    { records := trace.records.set plan.steps.length extraOutput } (.outputCount plan.steps.length)
   let hasMain := (disassembly.stdout.splitOn "\n").any fun line =>
     let label := line.trimAscii.toString
     if target == .armDarwin then label == "_main:" || label.endsWith " <_main>:"

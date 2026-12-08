@@ -233,4 +233,34 @@ theorem lcbPlan_ok {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
       · cases assembled
       · next h => cases assembled; cases planned; exact ⟨_, h, rfl⟩
 
+/-- A produced LLVM plan ends with the link of the full platform input sequence. -/
+theorem llvmPlan_linkInputs {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
+    {output : Interfaces.LLVMInput profile} {plan : Plan} (planned : llvmPlan p cwd output = .ok plan) :
+    plan.steps.getLast?.map Step.inputs =
+      some (p.platform.orderedLinkInputs #["component.o", "launcher.o"]).toList := by
+  rw [llvmPlan_ok planned]
+  change some (p.link cwd #["component.o", "launcher.o"] "llvm.exe").orderedInputs.toList = _
+  rw [p.link_orderedInputs]
+
+/-- A produced LCB plan ends with the link of the full platform input sequence. -/
+theorem lcbPlan_linkInputs {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
+    {output : Interfaces.LCBInput profile} {plan : Plan}
+    (planned : lcbPlan p cwd output = .ok plan) :
+    plan.steps.getLast?.map Step.inputs =
+      some (p.platform.orderedLinkInputs #["lcb_body.o", "lcb_rt.o"]).toList := by
+  obtain ⟨_, _, shape⟩ := lcbPlan_ok planned
+  rw [shape]
+  change some (p.link cwd #["lcb_body.o", "lcb_rt.o"] "lcb.exe").orderedInputs.toList = _
+  rw [p.link_orderedInputs]
+
+/-- Reusing the selected assembly preserves the final link's full platform input sequence. -/
+theorem lcbPlanSelected_linkInputs {p : Policy} {cwd : FilePath} {profile : Interfaces.Profile}
+    {output : Interfaces.LCBInput profile} {plan : Plan}
+    {body : {body : String // Backend.EmitLCB.assemble output = .ok body}}
+    (planned : lcbPlanSelected p cwd output body = .ok plan) :
+    plan.steps.getLast?.map Step.inputs =
+      some (p.platform.orderedLinkInputs #["lcb_body.o", "lcb_rt.o"]).toList := by
+  rw [lcbPlanSelected_eq] at planned
+  exact lcbPlan_linkInputs planned
+
 end Concrete.Native

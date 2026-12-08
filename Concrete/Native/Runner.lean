@@ -35,7 +35,7 @@ private def readInput (stage : FilePath) : Input → IO ByteArray
 def Step.run (stage : FilePath) (s : Step) : IO Record := do
   match s.action with
   | .process job =>
-    unless job.cwd == some stage do
+    unless job.cwd == stage do
       throw (IO.userError s!"job directory does not match its stage: {stage}")
     let inputs ← s.inputs.mapM (readInput stage)
     let binary ← readPinned job.executable.identity

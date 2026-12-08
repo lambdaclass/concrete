@@ -450,9 +450,17 @@ private def installedControls (p : Policy) (cli copy : FilePath) (raw : String) 
   IO.FS.writeFile (work / "answer.con") "fn main() -> u8 { return 20 + 22; }\n"
   let build ← child cli #["build", "answer.con", "-o", "out/"] work poison
   discard (checkedOutput s!"{cli} build control" build)
+  let replay := work / "installed-replay"
+  IO.FS.createDir replay
+  IO.FS.writeBinFile (replay / "answer.con") (← IO.FS.readBinFile (work / "answer.con"))
+  discard (checkedChild cli #["build", "answer.con", "-o", "out"] replay poison)
   ensure (!has build.stderr "unexpected-shell-startup" && !has build.stdout "unexpected-shell-startup")
     "the installed build entered a shell"
   for backend in ["llvm", "lcb"] do
+    let trace := s!"{backend}.trace"
+    ensure ((← IO.FS.readBinFile (work / "out" / trace)) ==
+      (← IO.FS.readBinFile (replay / "out" / trace)))
+      s!"installed {backend} traces differ across build directories"
     for file in [s!"{backend}.exe", s!"{backend}.link.sha256", s!"{backend}.trace"] do
       ensure (← (work / "out" / file).pathExists) s!"the installed build did not write {file}"
     let image ← child (work / "out" / s!"{backend}.exe") #[] work poison
@@ -602,6 +610,8 @@ private def auditLink (p : Policy) (job : Job) (image : FilePath)
     let paths := (rule.splitOn "\n").tail.map fun line =>
       FilePath.mk ((line.replace "\\" "").trimAscii.toString)
     ensure (paths.toArray == expected) "ELF linker consumed different ordered inputs"
+    ensure (job.orderedInputs.map Input.path == paths.toArray)
+      "ELF linker opened inputs outside the ordered plan"
   | .armDarwin _ =>
     let expected := (objects ++ (← sdkOrder p.sysroot)).map (·.toString)
     let declared ← withContext s!"parse Mach-O link dependencies {job.cwd / dep}" do
@@ -610,6 +620,8 @@ private def auditLink (p : Policy) (job : Job) (image : FilePath)
     let opened := ((trace.splitOn "\n").filter (!·.isEmpty)).toArray.map
       (fun line => (line.splitOn "(").head!)
     ensure (opened == expected) "Mach-O linker consumed different ordered inputs"
+    ensure (job.orderedInputs.map (·.path.toString) == opened)
+      "Mach-O linker opened inputs outside the ordered plan"
 
 private def smoke (p : Policy) (fixtures work : FilePath) : IO Unit := do
   let llvm := #["component", "launcher"]

@@ -68,10 +68,14 @@ def freshSibling (dir : FilePath) (label : String) : IO FilePath := do
     let candidate := parent / s!".concrete-{label}-{pid}-{attempt}"
     try
       IO.FS.createDir candidate
-      return ← IO.FS.realPath candidate
     catch e =>
-      if attempt ≥ 64 then throw e
-      attempt := attempt + 1
+      match e with
+      | .alreadyExists .. =>
+        if attempt ≥ 64 then throw e
+        attempt := attempt + 1
+        continue
+      | _ => throw e
+    return ← IO.FS.realPath candidate
   throw (IO.userError "unreachable")
 
 private def verifyRetained (stage : FilePath) (builds : List AcceptedBuild) :
@@ -145,8 +149,8 @@ def buildInto (p : Policy) (dir : FilePath) (selection : Selection) :
     let built ← buildSelection p stage selection
     let plans := built.map fun b => (b.backend, b.plan)
     toolIO "verify the stage inventory" (verifyStageInventory stage (artifactNames plans))
-    publishNew stage dir
     writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"
+    publishNew stage dir
   finally
     if ← stage.pathExists then
       try IO.FS.removeDirAll stage catch _ => pure ()

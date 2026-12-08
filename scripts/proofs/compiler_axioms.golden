@@ -6050,11 +6050,14 @@ Concrete.Native.lcbIdentity_eq
 Concrete.Native.lcbPlan.eq_1	Classical.choice Quot.sound propext
 Concrete.Native.lcbPlanSelected.eq_1	Classical.choice Quot.sound propext
 Concrete.Native.lcbPlanSelected_eq	Classical.choice Quot.sound propext
+Concrete.Native.lcbPlanSelected_linkInputs	Classical.choice Quot.sound propext
+Concrete.Native.lcbPlan_linkInputs	Classical.choice Quot.sound propext
 Concrete.Native.lcbPlan_ok	Classical.choice Quot.sound propext
 Concrete.Native.lcb_handoffs	Classical.choice Quot.sound propext
 Concrete.Native.lcb_runtimeLowered	Classical.choice Quot.sound propext
 Concrete.Native.lcb_tracedImage	Classical.choice Quot.sound propext
 Concrete.Native.llvmPlan.eq_1	Classical.choice Quot.sound propext
+Concrete.Native.llvmPlan_linkInputs	Classical.choice Quot.sound propext
 Concrete.Native.llvmPlan_ok	Classical.choice Quot.sound propext
 Concrete.Native.llvm_handoffs	Classical.choice Quot.sound propext
 Concrete.Native.llvm_tracedImage	Classical.choice Quot.sound propext
@@ -6094,6 +6097,9 @@ Concrete.NativePolicy.Platform.armDarwin.sizeOf_spec
 Concrete.NativePolicy.Platform.armLinux.inj	
 Concrete.NativePolicy.Platform.armLinux.injEq	propext
 Concrete.NativePolicy.Platform.armLinux.sizeOf_spec	
+Concrete.NativePolicy.Platform.orderedLinkInputs.eq_1	propext
+Concrete.NativePolicy.Platform.orderedLinkInputs.eq_2	propext
+Concrete.NativePolicy.Platform.orderedLinkInputs.eq_3	propext
 Concrete.NativePolicy.Platform.x86Linux.inj	
 Concrete.NativePolicy.Platform.x86Linux.injEq	propext
 Concrete.NativePolicy.Platform.x86Linux.sizeOf_spec	
@@ -6101,9 +6107,7 @@ Concrete.NativePolicy.Policy.assemble_eq	Classical.choice Quot.sound propext
 Concrete.NativePolicy.Policy.codeJob_orderedInputs	Classical.choice Quot.sound propext
 Concrete.NativePolicy.Policy.codeJob_outputs	Classical.choice Quot.sound propext
 Concrete.NativePolicy.Policy.compile_eq	Classical.choice Quot.sound propext
-Concrete.NativePolicy.Policy.link.eq_1	Classical.choice Quot.sound propext
-Concrete.NativePolicy.Policy.linkInputs.eq_1	Classical.choice Quot.sound propext
-Concrete.NativePolicy.Policy.linkReexports.eq_1	Classical.choice Quot.sound propext
+Concrete.NativePolicy.Policy.link_orderedInputs	Classical.choice Quot.sound propext
 Concrete.NativePolicy.Policy.link_orderedInputs_locals	Classical.choice Quot.sound propext
 Concrete.NativePolicy.Policy.link_outputs	Classical.choice Quot.sound propext
 Concrete.NativePolicy.Policy.mk.inj	Classical.choice Quot.sound propext
@@ -12190,6 +12194,9 @@ _private.Concrete.Native.Handoff.0.Concrete.Native.lcb_accepted	Classical.choice
 _private.Concrete.Native.Handoff.0.Concrete.Native.map_some_inj	Quot.sound propext
 _private.Concrete.Native.Plan.0.Except.map.match_1.eq_1	
 _private.Concrete.Native.Plan.0.Except.map.match_1.eq_2	
+_private.Concrete.Native.Policy.0.Concrete.NativePolicy.Policy.target.match_1.eq_1	
+_private.Concrete.Native.Policy.0.Concrete.NativePolicy.Policy.target.match_1.eq_2	
+_private.Concrete.Native.Policy.0.Concrete.NativePolicy.Policy.target.match_1.eq_3	
 _private.Concrete.Native.Policy.0.Concrete.NativePolicy.instReprInput.repr.match_1.eq_1	
 _private.Concrete.Native.Policy.0.Concrete.NativePolicy.instReprInput.repr.match_1.eq_2	
 _private.Concrete.Native.Trace.0.Concrete.Native.AcceptedFrom.ordered	Classical.choice Quot.sound propext

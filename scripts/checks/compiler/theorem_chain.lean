@@ -410,7 +410,7 @@ def traceLCBBuild (t : Concrete.Native.Trace) : Concrete.Premises.RegistryLCBBui
 
 section OrderedTraceContract
 
-open Concrete.Native Concrete.NativePolicy System
+open Concrete Concrete.Native Concrete.NativePolicy System
 
 variable (avail : List (FilePath × ByteArray)) (inputs : List Input) (bytes : List ByteArray)
 
@@ -429,7 +429,7 @@ example (r : Record) (rs : List Record) : OrderedJobs avail [] (r :: rs) = False
 example (s : Step) (ss : List Step) : OrderedJobs avail (s :: ss) [] = False := rfl
 example (s : Step) (ss : List Step) (r : Record) (rs : List Record) :
     OrderedJobs avail (s :: ss) (r :: rs) =
-      (r.step = s ∧ r.exitCode = 0 ∧
+      (r.step = s ∧ r.exitCode = 0 ∧ r.outputs.length = s.outputs.length ∧
         (match s.action with
          | .process job => hexDigest r.binary = some job.executable.identity.digest
          | .lowerRuntime .. => r.binary = lcbIdentity.toUTF8) ∧
@@ -445,6 +445,33 @@ example (s : Step) (ss : List Step) (r : Record) (rs : List Record) :
 def tracedJobs : Prop :=
   ∀ {plan : Plan} {trace : Trace},
     check plan trace = .ok () → OrderedJobs plan.roots plan.steps trace.records
+
+example (p : Policy) (cwd : FilePath) {profile : Interfaces.Profile}
+    (output : Interfaces.LLVMInput profile) (plan : Plan)
+    (planned : llvmPlan p cwd output = .ok plan) :
+    plan.steps.getLast?.map Step.inputs = some (match p.platform with
+      | .x86Linux m | .armLinux m =>
+        [.pinned m.crt1, .pinned m.crti, .local "component.o", .local "launcher.o",
+          .pinned m.libc, .pinned m.crtn]
+      | .armDarwin sdk =>
+        [.local "component.o", .local "launcher.o", .pinned sdk.libSystem] ++
+          sdk.stubs.toList.map Input.pinned) := by
+  rw [llvmPlan_linkInputs planned]
+  cases p.platform <;> simp [Platform.orderedLinkInputs]
+
+example (p : Policy) (cwd : FilePath) {profile : Interfaces.Profile}
+    (output : Interfaces.LCBInput profile) (plan : Plan)
+    (body : {body : String // Concrete.Backend.EmitLCB.assemble output = .ok body})
+    (planned : lcbPlanSelected p cwd output body = .ok plan) :
+    plan.steps.getLast?.map Step.inputs = some (match p.platform with
+      | .x86Linux m | .armLinux m =>
+        [.pinned m.crt1, .pinned m.crti, .local "lcb_body.o", .local "lcb_rt.o",
+          .pinned m.libc, .pinned m.crtn]
+      | .armDarwin sdk =>
+        [.local "lcb_body.o", .local "lcb_rt.o", .pinned sdk.libSystem] ++
+          sdk.stubs.toList.map Input.pinned) := by
+  rw [lcbPlanSelected_linkInputs planned]
+  cases p.platform <;> simp [Platform.orderedLinkInputs]
 
 end OrderedTraceContract
 

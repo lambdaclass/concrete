@@ -287,7 +287,7 @@ def OrderedInputs (avail : List (FilePath × ByteArray)) : List Input → List B
 def OrderedJobs : List (FilePath × ByteArray) → List Step → List Record → Prop
   | _, [], [] => True
   | avail, s :: steps, r :: records =>
-    r.step = s ∧ r.exitCode = 0 ∧
+    r.step = s ∧ r.exitCode = 0 ∧ r.outputs.length = s.outputs.length ∧
     (match s.action with
      | .process job => hexDigest r.binary = some job.executable.identity.digest
      | .lowerRuntime .. => r.binary = lcbIdentity.toUTF8) ∧
@@ -314,7 +314,7 @@ private theorem AcceptedFrom.ordered :
   | _, [], _ :: _, h => h
   | _, _ :: _, [], h => h
   | _, s :: _, r :: _, ⟨job, rest⟩ =>
-    ⟨job.step, job.exit, by
+    ⟨job.step, job.exit, job.outputs, by
        have ok := job.binary
        cases action : s.action <;> simpa [Step.binaryOk, action] using ok,
      by
