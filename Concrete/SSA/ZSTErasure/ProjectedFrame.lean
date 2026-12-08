@@ -128,8 +128,18 @@ private theorem framePlaceImage_omits_root {certificate : List ZSTComponent} {ss
   have localRoot := local_lt_graphBase (g := graph) (AList.lookup_mem rootType)
   simp [framePlaceImage, placeImage, localRoot, List.contains_eq_mem, erased]
 
-/-- Starting a certified root is an actual silent source step. The source step is
-obtained from program safety, and every projected frame field agrees at the endpoint. -/
+/-- A silent source step advances the source cursor and preserves the projected state. -/
+def SourceStutters (certificate : List ZSTComponent) (locals : LocalTypes language.operands.Ty)
+    (graph : SSAGraph lang) (block : SSABlock lang) (ssa : SSA lang profile)
+    (q : MemoryRegisters language profile) : Prop :=
+  ∃ next, (SSA.Execution (language := language)).step ssa q next ∧ next.instruction = q.instruction + 1 ∧
+    frameImage certificate locals graph block next.toMemoryFrame =
+      frameImage certificate locals graph block q.toMemoryFrame ∧
+    next.bytes = q.bytes ∧ next.callers = q.callers ∧ next.effects = q.effects ∧
+    next.ownership = q.ownership ∧ next.nextAddressId = q.nextAddressId ∧
+    next.resourceExhausted = q.resourceExhausted
+
+/-- Starting a certified root is silent and preserves the projected frame. -/
 theorem begin_stutters {certificate : List ZSTComponent} {ssa : SSA lang profile}
     (valid : ZSTValid language ssa certificate) {q : MemoryRegisters language profile}
     (reached : (SSA.Execution (language := language)).finite ssa q)
@@ -141,12 +151,7 @@ theorem begin_stutters {certificate : List ZSTComponent} {ssa : SSA lang profile
     (fetched : block.body[q.instruction]? = some (.located origin (.beginLifetime root)))
     {component : ZSTComponent}
     (selected : owner certificate q.frame (.located origin (.beginLifetime root) : SSAOp lang) = some component) :
-    ∃ next, (SSA.Execution (language := language)).step ssa q next ∧
-      frameImage certificate locals graph block next.toMemoryFrame =
-        frameImage certificate locals graph block q.toMemoryFrame ∧
-      next.bytes = q.bytes ∧ next.callers = q.callers ∧ next.effects = q.effects ∧
-      next.ownership = q.ownership ∧ next.nextAddressId = q.nextAddressId ∧
-      next.resourceExhausted = q.resourceExhausted := by
+    SourceStutters certificate locals graph block ssa q := by
   obtain ⟨member, frame, rootMember, erased⟩ := erased_root_of_single_mention selected rfl rfl rfl
   obtain ⟨next, safeStep, ran⟩ :=
     source_step_at_erased_fetch valid reached safe running functionFound blockFound fetched selected
@@ -157,7 +162,7 @@ theorem begin_stutters {certificate : List ZSTComponent} {ssa : SSA lang profile
   have actual := (begin_zero_step (valid.1 component member) frame rootMember before origin).2.1 next ran
   rw [actual] at safeStep
   refine ⟨MemoryRegisters.advance ({q with live := root :: q.live} : MemoryRegisters language profile),
-    safeStep, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    safeStep, rfl, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have noName := framePlaceImage_omits_root (valid.1 component member) functionFound frame rootMember erased
   have pc := projectedPC_advance (kept := fun op => (owner certificate q.frame op).isNone) fetched
   simp only [selected, Option.isNone_some, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at pc
@@ -177,12 +182,7 @@ theorem end_stutters {certificate : List ZSTComponent} {ssa : SSA lang profile}
     (fetched : block.body[q.instruction]? = some (.located origin (.endLifetime root)))
     {component : ZSTComponent}
     (selected : owner certificate q.frame (.located origin (.endLifetime root) : SSAOp lang) = some component) :
-    ∃ next, (SSA.Execution (language := language)).step ssa q next ∧
-      frameImage certificate locals graph block next.toMemoryFrame =
-        frameImage certificate locals graph block q.toMemoryFrame ∧
-      next.bytes = q.bytes ∧ next.callers = q.callers ∧ next.effects = q.effects ∧
-      next.ownership = q.ownership ∧ next.nextAddressId = q.nextAddressId ∧
-      next.resourceExhausted = q.resourceExhausted := by
+    SourceStutters certificate locals graph block ssa q := by
   obtain ⟨member, frame, rootMember, erased⟩ := erased_root_of_single_mention selected rfl rfl rfl
   obtain ⟨next, safeStep, ran⟩ :=
     source_step_at_erased_fetch valid reached safe running functionFound blockFound fetched selected
@@ -191,7 +191,7 @@ theorem end_stutters {certificate : List ZSTComponent} {ssa : SSA lang profile}
   let dead := endedRoot q root
   change next = MemoryRegisters.advance dead at actual
   rw [actual] at safeStep
-  refine ⟨MemoryRegisters.advance dead, safeStep, ?_, rfl, rfl, rfl, ?_, rfl, rfl⟩
+  refine ⟨MemoryRegisters.advance dead, safeStep, rfl, ?_, rfl, rfl, rfl, ?_, rfl, rfl⟩
   · have noName := framePlaceImage_omits_root (valid.1 component member) functionFound frame rootMember erased
     have pc := projectedPC_advance (kept := fun op => (owner certificate q.frame op).isNone) fetched
     simp only [selected, Option.isNone_some, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at pc
@@ -286,12 +286,7 @@ theorem constructor_stutters {certificate : List ZSTComponent} {ssa : SSA lang p
     {component : ZSTComponent}
     (selected : owner certificate q.frame
       (.located origin (.op (.place ⟨root, []⟩) operator .nil [] []) : SSAOp lang) = some component) :
-    ∃ next, (SSA.Execution (language := language)).step ssa q next ∧
-      frameImage certificate locals graph block next.toMemoryFrame =
-        frameImage certificate locals graph block q.toMemoryFrame ∧
-      next.bytes = q.bytes ∧ next.callers = q.callers ∧ next.effects = q.effects ∧
-      next.ownership = q.ownership ∧ next.nextAddressId = q.nextAddressId ∧
-      next.resourceExhausted = q.resourceExhausted := by
+    SourceStutters certificate locals graph block ssa q := by
   obtain ⟨member, frame, rootMember, erased⟩ := erased_root_of_single_mention selected rfl rfl rfl
   let raw : SSAOp lang := .located origin (.op (.place ⟨root, []⟩) operator .nil [] [])
   have mentioned : raw.mentionsZST component = true := by
@@ -320,7 +315,7 @@ theorem constructor_stutters {certificate : List ZSTComponent} {ssa : SSA lang p
   have saved := zero_param_endpoint classified declared empty detached placed
   rw [advanced, saved] at sourceStep
   refine ⟨MemoryRegisters.advance (markZeroRoot (startZeroRoot q root) root unit), sourceStep,
-    ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    rfl, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have noName := framePlaceImage_omits_root (valid.1 component member) functionFound frame rootMember erased
   have pc := projectedPC_advance (kept := fun op => (owner certificate q.frame op).isNone) fetched
   simp only [selected, Option.isNone_some, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at pc
@@ -522,16 +517,6 @@ private theorem read_class {memory : Memory lang profile}
       exact (of_decide_eq_true valid).1
   · simp at loaded
 
-def SourceStutters (certificate : List ZSTComponent) (locals : LocalTypes language.operands.Ty)
-    (graph : SSAGraph lang) (block : SSABlock lang) (ssa : SSA lang profile)
-    (q : MemoryRegisters language profile) : Prop :=
-  ∃ next, (SSA.Execution (language := language)).step ssa q next ∧
-    frameImage certificate locals graph block next.toMemoryFrame =
-      frameImage certificate locals graph block q.toMemoryFrame ∧
-    next.bytes = q.bytes ∧ next.callers = q.callers ∧ next.effects = q.effects ∧
-    next.ownership = q.ownership ∧ next.nextAddressId = q.nextAddressId ∧
-    next.resourceExhausted = q.resourceExhausted
-
 private theorem empty_destructure_stutters_at {certificate : List ZSTComponent} {ssa : SSA lang profile}
     {q next : MemoryRegisters language profile} {locals : LocalTypes language.operands.Ty}
     {graph : SSAGraph lang} {block : SSABlock lang} {origin : Origin} {op : SSAOp lang}
@@ -550,14 +535,14 @@ private theorem empty_destructure_stutters_at {certificate : List ZSTComponent} 
   cases placed
   rcases erased_read_endpoint (detached (read_class readDone)) readDone with rfl | rfl
   · subst next
-    exact ⟨_, sourceStep, frameImage_advance_erased _ fetched selected,
+    exact ⟨_, sourceStep, rfl, frameImage_advance_erased _ fetched selected,
       rfl, rfl, rfl, rfl, rfl, rfl⟩
   · subst next
     let cursor := forgetWholeRead q root
     have before : frameImage certificate locals graph block cursor.toMemoryFrame =
         frameImage certificate locals graph block q.toMemoryFrame :=
       frameImage_forgetWholeRead q omitted
-    exact ⟨_, sourceStep, (frameImage_advance_erased cursor fetched selected).trans before,
+    exact ⟨_, sourceStep, rfl, (frameImage_advance_erased cursor fetched selected).trans before,
       rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- An erased empty destructure of a materialized root preserves the frame image
@@ -653,7 +638,7 @@ theorem load_stutters {certificate : List ZSTComponent} {ssa : SSA lang profile}
   subst stored
   subst next
   let written := markVirtualRoot (startZeroRoot read regRoot) regRoot value
-  refine ⟨_, sourceStep, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨_, sourceStep, rfl, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact (frameImage_advance_erased written fetched selected).trans
     ((frameImage_markVirtualRoot read value regOmitted).trans (frameImage_forgetWholeRead q rootOmitted))
 
@@ -701,7 +686,7 @@ theorem store_stutters {certificate : List ZSTComponent} {ssa : SSA lang profile
     have saved := zero_write_endpoint zero detachedRoot writtenDone.2.2.1
     subst written
     subst next
-    refine ⟨_, sourceStep, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    refine ⟨_, sourceStep, rfl, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
     exact (frameImage_advance_erased (markZeroRoot q root value) fetched selected).trans
       (frameImage_markZeroRoot q value rootOmitted)
   · subst read
@@ -709,7 +694,7 @@ theorem store_stutters {certificate : List ZSTComponent} {ssa : SSA lang profile
     have saved := zero_write_endpoint (q := cursor) zero detachedRoot writtenDone.2.2.1
     subst written
     subst next
-    refine ⟨_, sourceStep, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    refine ⟨_, sourceStep, rfl, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
     exact (frameImage_advance_erased (markZeroRoot cursor root value) fetched selected).trans
       ((frameImage_markZeroRoot cursor value rootOmitted).trans (frameImage_forgetWholeRead q regOmitted))
 
@@ -763,5 +748,87 @@ theorem erased_stutters {certificate : List ZSTComponent} {ssa : SSA lang profil
         cases path <;> cases args <;> cases checks <;> cases addresses <;>
           simp [zstAction] at action
         exact constructor_stutters valid reached safe running functionFound blockFound fetched selected
+
+private theorem atEnd_of_safe_no_fetch {ssa : SSA lang profile}
+    {q : MemoryRegisters language profile} {locals : LocalTypes language.operands.Ty}
+    {graph : SSAGraph lang} {block : SSABlock lang}
+    (reached : (SSA.Execution (language := language)).finite ssa q)
+    (safe : ProgramSafe (SSA.Execution (language := language)) ssa)
+    (running : q.resourceExhausted = false)
+    (functionFound : AList.lookup ssa.functions q.frame = some (locals, graph))
+    (blockFound : graph.blocks.toList.find? (·.id == q.block) = some block)
+    (noFetch : block.body[q.instruction]? = none) : q.instruction = block.body.length := by
+  by_cases atEnd : q.instruction = block.body.length
+  · exact atEnd
+  · exfalso
+    obtain ⟨body, header⟩ := registerView_block_lookup functionFound blockFound
+    have noDecoded : (block.body.map (decodeRegOp (graphBase locals graph)))[q.instruction]? = none := by
+      simp [noFetch]
+    have impossible {next : MemoryRegisters language profile} {exhausting : Bool} :
+        ¬ ssa.regView.StepOutcome q next exhausting := by
+      intro ran
+      obtain ⟨actual, _, located, _, step⟩ := ran
+      rw [body] at located
+      cases Option.some.inj located
+      rw [noDecoded] at step
+      exact atEnd (step.1.trans (List.length_map _))
+    apply safe q
+    refine ⟨reached, ?_, ?_⟩
+    · intro next ran
+      have executed : ssa.regView.Step q next := ran.2.1
+      unfold RegView.Step at executed
+      rw [running] at executed
+      cases exhausted : next.resourceExhausted <;> simp only [exhausted, Bool.false_eq_true, ↓reduceIte] at executed
+      · exact impossible executed
+      · obtain ⟨_, _, step⟩ := executed
+        exact impossible step
+    · intro obs result
+      change ssa.regView.hostedResult q = some obs at result
+      simp [RegView.hostedResult, RegView.terminalObservation, running, body, header,
+        noDecoded, atEnd, hostedOf] at result
+
+/-- A safe source reaches the next retained instruction or the actual terminator
+by a finite path of erased instructions. The path preserves the frame image and
+all shared machine state. Its rank is the remaining length of the original body. -/
+theorem reach_retained_cursor {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (safe : ProgramSafe (SSA.Execution (language := language)) ssa)
+    {q : MemoryRegisters language profile} {locals graph} {block : SSABlock lang}
+    (reached : (SSA.Execution (language := language)).finite ssa q)
+    (running : q.resourceExhausted = false)
+    (functionFound : AList.lookup ssa.functions q.frame = some (locals, graph))
+    (blockFound : graph.blocks.toList.find? (·.id == q.block) = some block) :
+    ∃ next, ConcreteSpec.Transition.Steps ((SSA.Execution (language := language)).step ssa) q next ∧
+      (next.instruction = block.body.length ∨
+        ∃ op, block.body[next.instruction]? = some op ∧ owner certificate next.frame op = none) ∧
+      frameImage certificate locals graph block next.toMemoryFrame =
+        frameImage certificate locals graph block q.toMemoryFrame ∧
+      next.bytes = q.bytes ∧ next.callers = q.callers ∧ next.effects = q.effects ∧
+      next.ownership = q.ownership ∧ next.nextAddressId = q.nextAddressId ∧
+      next.resourceExhausted = q.resourceExhausted := by
+  generalize rankEq : block.body.length - q.instruction = rank
+  induction rank using Nat.strongRecOn generalizing q with
+  | ind rank recur =>
+    cases fetched : block.body[q.instruction]? with
+    | none =>
+      exact ⟨q, .nil _, .inl (atEnd_of_safe_no_fetch reached safe running functionFound blockFound fetched),
+        rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    | some op =>
+      cases selected : owner certificate q.frame op with
+      | none => exact ⟨q, .nil _, .inr ⟨op, fetched, selected⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      | some component =>
+        obtain ⟨more, tick, pc, image, bytes, callers, effects, own, addresses, exhausted⟩ :=
+          erased_stutters valid reached safe running functionFound blockFound fetched selected
+        have frame : more.frame = q.frame := by
+          simpa only [frameImage] using congrArg MemoryFrame.frame image
+        have blockId : more.block = q.block := by
+          simpa only [frameImage] using congrArg MemoryFrame.block image
+        have lower : block.body.length - more.instruction < rank := by
+          rw [pc, ← rankEq]
+          exact skipped_measure_decreases fetched
+        obtain ⟨last, path, stopped, image', bytes', callers', effects', own', addresses', exhausted'⟩ :=
+          recur _ lower (Concrete.Memory.finite_next reached tick) (exhausted.trans running)
+            (frame.symm ▸ functionFound) (blockId.symm ▸ blockFound) rfl
+        exact ⟨last, .cons tick path, stopped, image'.trans image, bytes'.trans bytes, callers'.trans callers,
+          effects'.trans effects, own'.trans own, addresses'.trans addresses, exhausted'.trans exhausted⟩
 
 end Concrete.SSA.ZSTErasure
