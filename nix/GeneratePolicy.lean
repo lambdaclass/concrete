@@ -13,7 +13,7 @@ private def toolJson (path : FilePath) (revision : String) : IO Json := do
 private def run (cmd : FilePath) (args : Array String) : IO String := do
   -- Darwin policy generation runs directly before the launcher is bound.
   let env := if Platform.isOSX then #[] else environment
-  checkedOutput (commandContext cmd args none) (← processOutput cmd args none env)
+  checkedOutput (commandContext cmd args none) (← processOutput ⟨none⟩ cmd args none env)
 
 private def linuxLibraries (readelf : FilePath) (tools : Array FilePath) : IO (Array FilePath) := do
   let mut paths : Std.TreeSet String := {}
@@ -68,7 +68,7 @@ private def sdkInputs (linker sdk : FilePath) : IO (Array FilePath) := do
     inputs := inputs.push (FilePath.mk path)
   unless inputs[0]? == some libSystem && inputs.size > 1 do
     throw (IO.userError s!"SDK link did not resolve reexports of {libSystem}")
-  return (inputs.extract 1 inputs.size).qsort (fun a b => a.toString < b.toString)
+  return inputs.extract 1 inputs.size
 
 private def generate (attrsFile output : String) : IO Unit := do
   let attrs ← IO.ofExcept (Json.parse (← IO.FS.readFile attrsFile))
@@ -80,8 +80,7 @@ private def generate (attrsFile output : String) : IO Unit := do
   let sysroot ← path "sysroot"
   let platform ← if target == .armDarwin then do
     let stubs ← (← sdkInputs (← path "linker") sysroot).mapM identityJson
-    pure [("libSystem", ← identityJson (sysroot / "usr/lib/libSystem.tbd")), ("stubs", .arr stubs),
-      ("launcher", ← identityJson (← path "launcher"))]
+    pure [("launcher", ← identityJson (← path "launcher")), ("libSystem", ← identityJson (sysroot / "usr/lib/libSystem.tbd")), ("stubs", .arr stubs)]
   else
     pure [("readelf", ← toolJson (← path "readelf") revision),
       ("crt1", ← identityJson (sysroot / "lib/crt1.o")),
@@ -89,9 +88,7 @@ private def generate (attrsFile output : String) : IO Unit := do
       ("crtn", ← identityJson (sysroot / "lib/crtn.o")),
       ("libc", ← identityJson (sysroot / "lib/libc.a"))]
   let tools := #[← path "clang", ← path "linker", ← path "objdump"]
-  let libraries ← if target == .armDarwin then
-    darwinLibraries (← path "objdump") (tools.push (← path "launcher"))
-  else do
+  let libraries ← if target == .armDarwin then darwinLibraries (← path "objdump") (tools.push (← path "launcher")) else do
     let readelf ← path "readelf"
     linuxLibraries readelf (tools.push readelf)
   let runtime ← libraries.mapM identityJson

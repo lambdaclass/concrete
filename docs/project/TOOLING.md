@@ -19,6 +19,7 @@ Paths are relative to `scripts/`.
 - `proofs/test_lean_lex.py` Exercises token handling to protect the source checks.
 - `proofs/theorems.lean` Reads theorem and axiom dependencies from the built environment.
 - `proofs/trust_ban.sh` Rejects proof shortcuts such as `sorry` and `native_decide`.
+  Include this gate in every proof validation run.
 - `proofs/validation-kernel-bench.sh` Times Lean kernel admission of metered lockstep checks with a Nat trie, association-list scan and array indexing.
 
 ## Specification

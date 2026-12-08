@@ -159,13 +159,14 @@ def image : ExternalPremise → ImagePremise
     "the selected machine model agrees with the target ISA and hardware", none⟩⟩
   | .buildOrchestration => ⟨"build orchestration", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_build_orchestration", .implementation, "LP0 / R-0505",
-    [.privateDeclaration `Main `buildNative,
-      .file "scripts/checks/lib/slice0_native.sh",
+    [.declaration `Concrete.Native.run, .declaration `Concrete.Native.buildSelection,
+      .declaration `Concrete.Native.publishNew, .declaration `Concrete.NativePolicy.verifyFiles,
       .declaration `Concrete.ImageTheorem.ToolResolver],
-    "the driver, Bash helper and tool resolution bind the actual invocations and retained inputs to the exact build handoffs", none⟩⟩
+    "the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs)", none⟩⟩
   | .digestBinding => ⟨"digest binding", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_digest_binding", .implementation, "Continuing artifact identity premise",
-    [.declaration `Concrete.Certificate.Codec.hash, .file "scripts/checks/lib/slice0_native.sh"],
+    [.declaration `Concrete.Certificate.Codec.hash, .declaration `Concrete.Native.check,
+      .declaration `Concrete.Native.Trace.inventory],
     "digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs", none⟩⟩
 
 /-- Enumerate the typed cases using Lean's constructor indices. The coverage
@@ -214,7 +215,7 @@ def composed : List ComposedTheorem := [
   ⟨"slice0_source_to_lcb", `Concrete.Premises.Slice0SourceToLCB,
     `Concrete.Slice0EndToEnd.registered_refines,
     s!"both Slice 0 routes of the reference registry bundle Concrete.Slice0EndToEnd.passes on LCB profiles: source safety and behavioral refinement by the emitted LCB output, with no premise. concrete build runs the checked route of this bundle (Concrete.Driver.production_eq): {lcbCoverage}. It does not cover the LLVM output concrete build writes: {llvmCoverage}. LCBInput.Execution observes only returns and traps (Concrete.Slice0EndToEnd.lcbResult_ne_resourceExhausted), so its model cannot express resource exhaustion: the proof shows only that the Memory execution matched to a terminating LCB execution does not end in .resourceExhausted (Concrete.Slice0EndToEnd.LowersMemory.refines_through), and it does not establish ReferenceSSA.NoMemoryResourceExhaustion for the intermediate Memory program",
-    "the registered LCB output refines the native image of every build whose handoff consumes that exact output (Concrete.Premises.RegistryLCBHandoffs: pinned revision and compiler identity, body assembly, runtime lowering of its runtime input, both assemblers, the ordered link to the image) under the LCB-path premises at that output (Concrete.Premises.RegistryLCBPremises), on every successful registry run; the handoff's assembly validates the body job, so the selected body premise applies (Concrete.Chain.lcb_outputImage). concrete build passes that exact output to EmitLCB.assemble and the native helper under P_build_orchestration, and no production native reference is registered (ISS-0159)",
+    "the registered LCB output refines the native image of every build whose handoff consumes that exact output (Concrete.Premises.RegistryLCBHandoffs: pinned revision and compiler identity, body assembly, runtime lowering of its runtime input, both assemblers, the ordered link to the image) under the LCB-path premises at that output (Concrete.Premises.RegistryLCBPremises), on every successful registry run; the handoff's assembly validates the body job, so the selected body premise applies (Concrete.Chain.lcb_outputImage). Concrete.Native.lcb_tracedImage supplies that handoff from an accepted run of the build plan under P_build_orchestration, and no production native reference is registered (ISS-0159)",
     `Concrete.Premises.Slice0LCBImage,
     `Concrete.Slice0EndToEnd.registered_lcb_image,
     ["P_lcb_native", "P_lcb_compatibility", "P_lcb_runtime_lowering", "P_assembler", "P_link_inputs",

@@ -497,7 +497,7 @@ and a full profile through the selection certificate replay shares
 (`Driver.selectClaim` over `Driver.cliClaims`; `Driver.cliClaims_select` shows it
 selects the registered instance). It runs the front end once, as the source phase
 (`Driver.ClaimSelection.sourcePhase`) of the first backend's selection at its source
-profile, before it locates the installation or asks the native helper for the target,
+profile, before it locates the installation or reads the configured native target,
 then runs the rest of the chain (`Driver.ClaimSelection.finish`) once per backend at
 its selection at the profile that target selects;
 `Driver.ClaimSelection.phases_eq_run` relates the phases of a selection to its run, and
@@ -547,8 +547,7 @@ so the step from the output to the image is `Concrete.Premises.Slice0LCBImage`,
 proved under the named LCB-path premises (`Concrete.Slice0EndToEnd.registered_lcb_image`).
 The driver writes bytes, with no conversion in between.
 
-The target comes from the native helper's `target` query, the same authority that
-selects the clang and LCB targets, for both backends: the LLVM output now carries the
+The native policy fixes the target for the LLVM and LCB plans: the LLVM output now carries the
 profile's target header. The work limit is the manifest's `budgets.ssa-work-ticks`, by
 default the decided 64,000,000 SSA ticks. No
 Slice 0 stage consults the image stack budget, and the BIR slot limit had no
@@ -596,7 +595,7 @@ Observable changes:
   header and the registered lowering's blocks, and `lcb_body.s` is assembled from
   the registered output. Artifact names, exit codes, stderr bytes and the built
   executables' observations are unchanged on every fixture;
-- an LLVM-only build queries the native helper for the target, as a default build
+- an LLVM-only build reads the configured native target, as a default build
   already did, before the publication lookup probe and before any native build;
 - refusal order: a lexer, parser, elaborator or admission refusal still wins over
   installation and target failures, as before the cutover (control:
@@ -689,8 +688,8 @@ intermediate Memory program
 | `P_live` | environment | Concrete.ImageTheorem.RunReady; Concrete.ImageTheorem.ImagePremises.liveness | the OS schedules the launch and a safe nondiverging execution reaches an observation | Continuing environment premise | open on image-validated receipts |
 | `P_stderr_exit` | environment | Concrete.ImageTheorem.RunReady | stderr writes and exit can make progress | Continuing environment premise | open on image-validated receipts |
 | `P_isa` | environment | Concrete.ImageTheorem.TargetReference.machine | the selected machine model agrees with the target ISA and hardware | R-0746 | open on image-validated receipts |
-| `P_build_orchestration` | implementation | Main.lean#buildNative; scripts/checks/lib/slice0_native.sh; Concrete.ImageTheorem.ToolResolver | the driver, Bash helper and tool resolution bind the actual invocations and retained inputs to the exact build handoffs | LP0 / R-0505 | open on image-validated receipts |
-| `P_digest_binding` | implementation | Concrete.Certificate.Codec.hash; scripts/checks/lib/slice0_native.sh | digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs | Continuing artifact identity premise | open on image-validated receipts |
+| `P_build_orchestration` | implementation | Concrete.Native.run; Concrete.Native.buildSelection; Concrete.Native.publishNew; Concrete.NativePolicy.verifyFiles; Concrete.ImageTheorem.ToolResolver | the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs) | LP0 / R-0505 | open on image-validated receipts |
+| `P_digest_binding` | implementation | Concrete.Certificate.Codec.hash; Concrete.Native.check; Concrete.Native.Trace.inventory | digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs | Continuing artifact identity premise | open on image-validated receipts |
 | `P_lean_kernel` | implementation | external | the Lean kernel checks the stated theorems correctly | Continuing proof-checking trust | — |
 | `P_lean_compiler` | toolchain | external | the pinned Lean compiler and its native toolchain faithfully build the concrete executable | R-0521 / R-0552 (artifact correspondence) | — |
 | `P_lean_runtime` | environment | external | the Lean runtime faithfully runs concrete, including its IO | R-0521 / R-0552 (artifact correspondence) | — |
@@ -822,10 +821,10 @@ premise: `LCBInput.Execution` runs only the body, the body premise is stated ove
 that execution, and `EmitsLCB` fixes that no call is reachable from the entry
 (`requiresLCBLinking = false`). `Concrete.Chain.lcb_sourceImage` composes it with
 `registered_refines` into the source program's correspondence with the image, and
-the chain composer concludes that correspondence with no LCB gap. The CLI hands the
-exact output to `EmitLCB.assemble` and the native helper, under
-`P_build_orchestration`; no registered image claim binds the written files to the
-step, and no production native reference is registered (ISS-0159).
+the chain composer concludes that correspondence with no LCB gap. The CLI builds a typed plan from the selected output.
+`Concrete.Native.lcb_tracedImage` supplies the handoff from an accepted trace under
+`P_build_orchestration`. The LLVM counterpart is `Concrete.Native.llvm_tracedImage`,
+which still consumes ISS-0156 and `P_print`. No production native reference is registered (ISS-0159).
 The image premises of the LCB paths and the Lean kernel, compiler
 and runtime premises stay open beyond the theorem, as the catalog's
 `composed` entry lists. The LLVM profiles are outside the theorem. Their emitter

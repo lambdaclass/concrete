@@ -56,13 +56,14 @@ private def stage (raw : String) (target : Target) (root install : FilePath) : I
   | .armDarwin _ =>
     let launcher ← IO.ofExcept (platform.getObjVal? "launcher")
     let path : String ← IO.ofExcept (field launcher "path")
-    let relocated ← relocate (← IO.ofExcept (storeRoot (FilePath.mk path))) (root / "launcher") launcher
-    IO.FS.writeFile "staged-launcher" (← IO.ofExcept (field relocated "path"))
-    platformFields := platformFields.insert "launcher" relocated
+    let stagedLauncher ← relocate (← IO.ofExcept (storeRoot (FilePath.mk path)))
+      (root / "launcher") launcher
+    IO.FS.writeFile "staged-launcher" (← IO.ofExcept (field stagedLauncher "path"))
     let system ← relocate policy.sysroot destSysroot (← IO.ofExcept (platform.getObjVal? "libSystem"))
     let stubs : Array Json ← IO.ofExcept (field platform "stubs")
     let relocated ← stubs.mapM (relocate policy.sysroot destSysroot)
-    platformFields := (platformFields.insert "libSystem" system).insert "stubs" (.arr relocated)
+    platformFields := platformFields.insert "launcher" stagedLauncher |>.insert "libSystem" system
+      |>.insert "stubs" (.arr relocated)
   let closure ← object (← IO.ofExcept (json.getObjVal? "storeClosure"))
   let outputRoot ← IO.ofExcept (storeRoot root)
   let narArgs := #["--extra-experimental-features", "nix-command", "hash", "path", "--type", "sha256",
@@ -89,11 +90,11 @@ private def check (target : Target) (install root : FilePath) : IO Unit := do
   let raw ← IO.FS.readFile policyFile
   let p ← IO.ofExcept (decode target raw)
   let cli := install / "bin/concrete"
-  let run := processOutput cli #["check-native-policy"] none #[]
+  let run := processOutput ⟨none⟩ cli #["check-native-policy"] none #[]
   let reject (file : Identity) : IO Unit := do
     let result ← run
-    unless result.exitCode == 1 && result.stderr.trimAscii.toString ==
-        s!"native tool identity mismatch: {file.path}" do
+    unless result.exitCode == 2 && result.stderr.trimAscii.toString ==
+        s!"TOOL-FAILURE: incomplete (check the native tool policy: native tool identity mismatch: {file.path})" do
       throw (IO.userError s!"substitution at {file.path}: {result.exitCode}: {result.stderr}")
   discard (checkedOutput s!"positive substitution control using {cli} and {policyFile}" (← run))
   let files := p.files.filter (fun id => id.path.toString.startsWith (root.toString ++ "/"))

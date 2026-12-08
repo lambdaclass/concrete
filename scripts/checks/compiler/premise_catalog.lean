@@ -1,6 +1,7 @@
 import Lean.Elab.Command
 import Concrete.Certificate
 import Concrete.Premises
+import Concrete.Native.Build
 import ConcreteChecks.NativeBoundary
 
 open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate

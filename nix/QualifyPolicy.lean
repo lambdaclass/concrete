@@ -9,7 +9,7 @@ private def has (s part : String) : Bool := (s.splitOn part).length > 1
 
 private def child (cmd : FilePath) (args : Array String) (cwd : FilePath)
     (env : Array (String × String) := environment) : IO IO.Process.Output :=
-  processOutput cmd args cwd env
+  processOutput (if env.isEmpty then ⟨none⟩ else Concrete.NativePolicy.host) cmd args cwd env
 
 private def checkedChild (cmd : FilePath) (args : Array String) (cwd : FilePath)
     (env : Array (String × String) := environment) : IO String := do
@@ -339,8 +339,8 @@ private def graphCheck (p : Policy) (attrs : Json) : IO Unit := do
     ensure (p.runtimeLibraries.map (·.path) == libs)
       s!"policy Mach-O dependency paths differ: expected {libs}, found {p.runtimeLibraries.map (·.path)}"
     let stubs := (← sdkOrder p.sysroot).toList.drop 1 |>.toArray
-    ensure (sdk.stubs.map (·.path) == stubs.qsort (fun a b => a.toString < b.toString))
-      s!"policy differs from the SDK reexport set of {sdk.libSystem.path}"
+    ensure (sdk.stubs.map (·.path) == stubs)
+      s!"policy differs from the SDK reexport order of {sdk.libSystem.path}"
   | .x86Linux m | .armLinux m =>
     ensure (m.readelf.identity.path == llvm / "bin/llvm-readelf" && m.readelf.revision == revision)
       "incorrect ELF inspector"
@@ -409,21 +409,25 @@ private def dispatchControls (p : Policy) (work : FilePath) : IO Unit := do
     IO.setAccessRights path { user := { read := true, execution := true } }
     let executable := { job.executable with identity := ← identify path }
     let candidate := { job with executable }
-    ensure ((← { candidate with env := #[] : Job }.runChecked) == expected)
+    ensure ((← { candidate with env := #[], launcher := none : Job }.runChecked) == expected)
       "direct dispatch did not execute the literal command path"
     refuse candidate "environment launcher command path contains '='"
 
-private def installedControls (p : Policy) (cli copy : FilePath) (raw : String) (work : FilePath) :
-    IO Unit := do
+private def installedControls (p : Policy) (cli copy redirfd : FilePath) (raw : String)
+    (work : FilePath) : IO Unit := do
   let startup := work / "startup"
   IO.FS.writeFile startup "echo unexpected-shell-startup >&2\n"
   let poison := environment ++ #[("BASH_ENV", startup.toString), ("ENV", startup.toString),
     ("CONCRETE_SLICE0_CLANG", "/invalid-clang"), ("CONCRETE_SLICE0_REFERENCE_CLANG", "/invalid-clang"),
-    ("PATH", "/invalid-path"), ("HOME", "/invalid-home")]
+    ("PATH", "/invalid-path"), ("HOME", "/invalid-home"),
+    ("CONCRETE_NATIVE_LAUNCHER", "/invalid-launcher")]
   for args in [#["help"], #["facts"], #["check-native-policy"]] do
     let result ← child cli args work poison
     discard (checkedOutput (commandContext cli args work) result)
     ensure (result.stderr.isEmpty) s!"unexpected CLI diagnostic: {result.stderr}"
+  let usage ← child cli #["build", "answer.con", "-o", "out", "--backend", "invalid"] work poison
+  ensure (usage.exitCode == 3 && usage.stdout.isEmpty && usage.stderr.startsWith "USAGE: ")
+    "the installed CLI did not report the usage refusal"
   for name in ["LD_PRELOAD", "DYLD_INSERT_LIBRARIES"] do
     -- A dynamic ELF loader diagnoses this absent input before it enters Lean.
     let value := if p.target == .armDarwin then "" else "/absent-preload-control"
@@ -441,10 +445,40 @@ private def installedControls (p : Policy) (cli copy : FilePath) (raw : String) 
   | .armDarwin _ => pure ()
   let version ← checkedChild cli #["--version"] work poison
   ensure (version == "0.1.0\n") "incorrect installed Concrete version"
-  let build ← child cli #["build", "answer.con", "-o", "out"] work poison
-  rejected s!"{cli} build control" build "native build is unavailable until the 7d.2 Lean runner lands"
-  ensure (!has build.stderr "unexpected-shell-startup" && !(← (work / "out").pathExists))
-    "the installed build entered a helper or created an output"
+  -- The installed build runs the typed plan through the Lean runner: no shell, no PATH lookup and
+  -- no compiler named by the environment. Both images run the fixture's answer.
+  IO.FS.writeFile (work / "answer.con") "fn main() -> u8 { return 20 + 22; }\n"
+  let build ← child cli #["build", "answer.con", "-o", "out/"] work poison
+  discard (checkedOutput s!"{cli} build control" build)
+  let replay := work / "installed-replay"
+  IO.FS.createDir replay
+  IO.FS.writeBinFile (replay / "answer.con") (← IO.FS.readBinFile (work / "answer.con"))
+  discard (checkedChild cli #["build", "answer.con", "-o", "out"] replay poison)
+  ensure (!has build.stderr "unexpected-shell-startup" && !has build.stdout "unexpected-shell-startup")
+    "the installed build entered a shell"
+  for backend in ["llvm", "lcb"] do
+    let trace := s!"{backend}.trace"
+    ensure ((← IO.FS.readBinFile (work / "out" / trace)) ==
+      (← IO.FS.readBinFile (replay / "out" / trace)))
+      s!"installed {backend} traces differ across build directories"
+    for file in [s!"{backend}.exe", s!"{backend}.link.sha256", s!"{backend}.trace"] do
+      ensure (← (work / "out" / file).pathExists) s!"the installed build did not write {file}"
+    let image ← child (work / "out" / s!"{backend}.exe") #[] work poison
+    ensure (image.exitCode == 42) s!"the installed {backend} image exited {image.exitCode}"
+  let occupied ← child cli #["build", "answer.con", "-o", "out/"] work poison
+  rejected s!"{cli} build into an existing output" occupied "output directory exists"
+  ensure (occupied.exitCode == 2 && occupied.stdout.isEmpty) "the occupied output leaked a success receipt"
+  -- Darwin has no /dev/full. A read-only descriptor also makes the receipt write fail.
+  let (mode, device) := if ← (FilePath.mk "/dev/full").pathExists then ("-w", "/dev/full")
+    else ("-r", "/dev/null")
+  let failed ← child redirfd #[mode, "1", device, cli.toString, "build", "answer.con", "-o",
+    "failed-receipt", "--backend", "llvm"] work poison
+  ensure (failed.exitCode == 2 && failed.stderr.startsWith "TOOL-FAILURE: incomplete (write stdout: ")
+    s!"expected installed build stdout failure, received {failed.exitCode}: {failed.stderr}"
+  let entries ← work.readDir
+  ensure (entries.all fun entry =>
+    entry.fileName != "failed-receipt" && !entry.fileName.startsWith ".concrete-build-")
+    "installed build left a destination or staging entry after the stdout failure"
   let policyFile := copy / "share/concrete/tool-policy.json"
   let copiedCli := copy / "bin/concrete"
   IO.FS.createDirAll (copy / "bin")
@@ -587,6 +621,8 @@ private def auditLink (p : Policy) (job : Job) (image : FilePath)
     let paths := (rule.splitOn "\n").tail.map fun line =>
       FilePath.mk ((line.replace "\\" "").trimAscii.toString)
     ensure (paths.toArray == expected) "ELF linker consumed different ordered inputs"
+    ensure (job.orderedInputs.map Input.path == paths.toArray)
+      "ELF linker opened inputs outside the ordered plan"
   | .armDarwin _ =>
     let expected := (objects ++ (← sdkOrder p.sysroot)).map (·.toString)
     let declared ← withContext s!"parse Mach-O link dependencies {job.cwd / dep}" do
@@ -595,6 +631,8 @@ private def auditLink (p : Policy) (job : Job) (image : FilePath)
     let opened := ((trace.splitOn "\n").filter (!·.isEmpty)).toArray.map
       (fun line => (line.splitOn "(").head!)
     ensure (opened == expected) "Mach-O linker consumed different ordered inputs"
+    ensure (job.orderedInputs.map (·.path.toString) == opened)
+      "Mach-O linker opened inputs outside the ordered plan"
 
 private def smoke (p : Policy) (fixtures work : FilePath) : IO Unit := do
   let llvm := #["component", "launcher"]
@@ -667,7 +705,7 @@ private def qualify (attrsPath out : String) : IO Unit := do
   discard (checkedChild cli #["check-native-policy"] work #[])
   withContext s!"qualify the dependency graph of {policyPath}" (graphCheck p attrs)
   dispatchControls p work
-  installedControls p cli (work / "installation") raw work
+  installedControls p cli (work / "installation") (← path "redirfd") raw work
   if target != .armDarwin then
     let diagnostic ← try
       inspect p work (← IO.appPath)

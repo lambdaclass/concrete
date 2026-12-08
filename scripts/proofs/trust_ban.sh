@@ -269,7 +269,6 @@ exe = cfg.get("lean_exe", [])
 expected_exe = {
     "name": "concrete",
     "root": "Main",
-    "needs": ["lean-compiler-backend/lcb"],
     "leanOptions": {"autoImplicit": False},
 }
 if exe != [expected_exe]:
