@@ -53,6 +53,7 @@ def lcbRevision : String := pinnedLCBRevision.getD ""
 /-- The identity of the in-process lowering: the build identity of the pinned LCB library linked
 into this compiler. The trace records its UTF-8 bytes as the step's executable bytes. -/
 def lcbIdentity : String := LeanCompilerBackend.Verified.compilerBuildIdentity
+theorem lcbIdentity_eq : lcbIdentity = LeanCompilerBackend.Verified.compilerBuildIdentity := rfl
 
 /-- The LCB runtime lowering, in process: the pinned backend parses the runtime shim's SSA text,
 constructs SSA and emits validated assembly for the target, exactly as the pinned `lcb` executable

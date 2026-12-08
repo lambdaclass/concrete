@@ -6046,7 +6046,7 @@ Concrete.Native.instDecidableEqRole.decEq._proof_4
 Concrete.Native.instDecidableEqStep.decEq._proof_1	
 Concrete.Native.instDecidableEqStep.decEq._proof_2	
 Concrete.Native.instDecidableEqStep.decEq._proof_3	
-Concrete.Native.lcbIdentity.eq_1	
+Concrete.Native.lcbIdentity_eq	
 Concrete.Native.lcbPlan.eq_1	Classical.choice Quot.sound propext
 Concrete.Native.lcbPlanSelected.eq_1	Classical.choice Quot.sound propext
 Concrete.Native.lcbPlanSelected_eq	Classical.choice Quot.sound propext

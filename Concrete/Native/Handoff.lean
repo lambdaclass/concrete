@@ -188,7 +188,7 @@ private theorem lcb_accepted {p : Policy} {cwd : FilePath} {profile : ImageTheor
   all_goals first
     | exact invocation_of (by rw [Plan.profile_tools, Plan.pins_eq]; simp [Step.pin?_handoff])
     | (simp [Trace.resolve, Step.pin?_handoff]; done)
-    | simp [Trace.lcbBuild, Trace.lcbBuildIdentity, runtimeIdentity, lcbIdentity, Trace.produced,
+    | simp [Trace.lcbBuild, Trace.lcbBuildIdentity, runtimeIdentity, lcbIdentity_eq, Trace.produced,
         Trace.inputsOf, Record.localInputs_eq, h3, lowered,
         Step.outputs_process, Step.outputs_lower, Policy.assemble_eq, Policy.codeJob_outputs,
         Policy.link_outputs]
