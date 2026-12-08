@@ -3,8 +3,6 @@ import PolicyPlatform
 
 open Lean System
 
-set_option autoImplicit false
-
 /-!
 The package's view of the native tool policy: loading the anchored bytes and running a typed `Job`
 on this platform. The pure types, decoder and job constructors are `Concrete.Native.Policy`; process

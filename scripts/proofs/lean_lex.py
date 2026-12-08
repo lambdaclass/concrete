@@ -846,7 +846,7 @@ def check_tactics_whitelist(text, header_end_line, quot_spans):
 
 
 def scan(pattern, paths, header=HEADER, code_pattern=None, allow_quotations=False,
-         first_command=FIRST_COMMAND, tactics_whitelist=False):
+         first_command=FIRST_COMMAND, tactics_whitelist=False, required_tail=None):
     word, rc = re.compile(pattern, re.M), 0
     code_word = re.compile(code_pattern, re.M) if code_pattern else None
     for path in paths:
@@ -858,6 +858,12 @@ def scan(pattern, paths, header=HEADER, code_pattern=None, allow_quotations=Fals
             code_lines = code_text.split("\n")
         except (OSError, UnicodeDecodeError, LexError) as e:
             print(f"error: {path}: {e}", file=sys.stderr); rc = 3; continue
+        scanned = text
+        if required_tail is not None:
+            if text.rstrip().endswith("\n" + required_tail):
+                scanned = text.rstrip()[:-len(required_tail)]
+            else:
+                print(f"{path}: missing fixed package spawn audit")
         lines = text.split("\n")
         # Lean lets an import list continue (`import A B`, or B on the next line), so the first
         # line after the header must be a command at column 0.
@@ -865,7 +871,7 @@ def scan(pattern, paths, header=HEADER, code_pattern=None, allow_quotations=Fals
         while k < len(lines) and (not lines[k].strip() or header.match(lines[k])): k += 1
         if k < len(lines) and not first_command.match(lines[k]):
             print(f"{path}:{k + 1}: {lines[k].strip()} (the import header must end in a command at column 0)")
-        hits = {text.count("\n", 0, m.start()) + 1 for m in word.finditer(text)}
+        hits = {text.count("\n", 0, m.start()) + 1 for m in word.finditer(scanned)}
         if code_word is not None:
             hits |= {code_text.count("\n", 0, m.start()) + 1 for m in code_word.finditer(code_text)}
         # Banned trust words include literal payloads. Imports and keyword bans are Lean code tokens.
@@ -878,6 +884,33 @@ def scan(pattern, paths, header=HEADER, code_pattern=None, allow_quotations=Fals
                 vline, vmsg = violation
                 vtext = lines[vline - 1].strip() if 1 <= vline <= len(lines) else ""
                 print(f"{path}:{vline}: {vtext} (tactics whitelist: {vmsg})")
+    return rc
+
+
+# Package imports are built in nix/concrete.nix. Keep the extra import rights local
+# to their consumers and pin the only compile-time command in the installed CLI.
+PACKAGE_IMPORTS = {
+    "nix/NativePolicy.lean": {"PolicyPlatform"},
+    "nix/PackageMain.lean": {"NativePolicy", "PolicyAnchor", "PackageVersion"},
+}
+PACKAGE_SPAWN_AUDIT = (
+    "run_cmd\n"
+    "  match Concrete.Native.checkSpawnBoundary (← Lean.getEnv) #[``main] with\n"
+    "  | .ok () => pure ()\n"
+    "  | .error message => Lean.logError message"
+)
+
+
+def scan_compiler(pattern, paths, code_pattern=None):
+    header = compiler_header()
+    rc = scan(pattern, (p for p in paths if p not in PACKAGE_IMPORTS),
+              header, code_pattern=code_pattern)
+    for path in paths:
+        if path not in PACKAGE_IMPORTS:
+            continue
+        rc |= scan(pattern, [path], ModuleHeader(header.modules | PACKAGE_IMPORTS[path]),
+                   code_pattern=code_pattern,
+                   required_tail=PACKAGE_SPAWN_AUDIT if path == "nix/PackageMain.lean" else None)
     return rc
 
 
@@ -946,7 +979,7 @@ if __name__ == "__main__":
     try:
         if sys.argv[1] == "scan-compiler":
             code_re, pat, files = _parse_scan_args(sys.argv)
-            sys.exit(scan(pat, files, compiler_header(), code_pattern=code_re))
+            sys.exit(scan_compiler(pat, files, code_pattern=code_re))
         if sys.argv[1] == "scan-evidence":
             code_re, pat, files = _parse_scan_args(sys.argv)
             sys.exit(scan(pat, files, EVIDENCE_HEADER, code_pattern=code_re))
