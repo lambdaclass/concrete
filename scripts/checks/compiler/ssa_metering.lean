@@ -212,6 +212,7 @@ private def reviewedRecursion (parent name : Name) : Bool :=
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.bodyContextWithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.reverseRowsWithWork ||
+      parent == `ConcreteSpec.StageInterface.SurfacePreparation.body1WithWork ||
       [static ++ `matchFunctionAdds, static ++ `checkFrameRows].contains parent ||
       [`checkBlocks, `checkFunctions, `checkPlanRows, `walk, `indexClosureRows,
        `CheckEnv.checkBindings, `CheckEnv.ofSlotsMetered, `checkOperands,
@@ -253,6 +254,16 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   -- This projection recognizes only the outer expression constructor.
   (parent == `ConcreteSpec.Surface1.Expr.materialized._sparseCasesOn_1 &&
     name == `ConcreteSpec.Surface1.Expr.rec) ||
+  -- The only string comparisons at these sites use fixed grammar spellings.
+  (name == `instDecidableEqString &&
+    [`ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork,
+     `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork._aux_1,
+     `ConcreteSpec.StageInterface.SurfacePreparation.body1WithWork._f,
+     `ConcreteSpec.StageInterface.SurfacePreparation.checkBinderWithWork].contains parent) ||
+  -- The same fixed reservation tables are charged at the declaration and binder checks.
+  (name == `ConcreteSpec.Surface0.instDecidableUnreservedLocalName &&
+    [`ConcreteSpec.StageInterface.SurfacePreparation.checkDeclaration,
+     `ConcreteSpec.StageInterface.SurfacePreparation.checkBinderWithWork].contains parent) ||
   singleCase || paidEquality || (tagEquality && name == `instDecidableEqNat) ||
     (parent == `Concrete.Memory.SSAStaticCheck.orderSources && name == `Nat.beq) ||
     (name == `Nat.mul &&
@@ -304,6 +315,7 @@ private def audit (plant : Option Name) : MetaM Unit := do
   let roots := plant.elim [ns ++ `checkRenaming, ns ++ `checkProducerRenaming,
     `ConcreteSpec.NameTrie.indexDeclarations,
     `ConcreteSpec.StageInterface.SurfacePreparation.bodyContext,
+    `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.declaredWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.resolveLocalWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.extendLocalsWithWork,
