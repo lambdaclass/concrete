@@ -17,8 +17,6 @@ at an absent output path, by one rename.
 
 open System
 
-set_option autoImplicit false
-
 namespace Concrete.Native
 
 open NativePolicy Driver

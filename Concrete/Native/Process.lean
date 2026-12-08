@@ -11,8 +11,6 @@ and digest.
 
 open System
 
-set_option autoImplicit false
-
 namespace Concrete.NativePolicy
 
 /-- How this host starts a child with a complete environment. Lean 4.35.0 clears Darwin's

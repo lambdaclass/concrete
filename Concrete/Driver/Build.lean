@@ -14,8 +14,6 @@ the typed plan and runner (`Concrete.Native`).
 
 open System
 
-set_option autoImplicit false
-
 namespace Concrete.Driver
 
 open Concrete.Backend

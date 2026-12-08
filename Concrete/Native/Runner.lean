@@ -23,8 +23,6 @@ analyzer), whose product is the recorded standard output.
 
 open System
 
-set_option autoImplicit false
-
 namespace Concrete.Native
 
 open NativePolicy

@@ -24,8 +24,6 @@ trace.
 
 open System
 
-set_option autoImplicit false
-
 namespace Concrete.NativePolicy
 
 /-- The LCB target a policy target builds for. -/

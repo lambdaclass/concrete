@@ -15,8 +15,6 @@ environment, working directory, ordered inputs and outputs (nix/README.md, "7d.2
 
 open Lean System
 
-set_option autoImplicit false
-
 namespace Concrete.NativePolicy
 
 /-- Lean 4.35.0 bundles libcrypto objects built for macOS 15.0. `nix/policy-platform.nix`

@@ -19,8 +19,6 @@ orchestration premise (`P_build_orchestration`); this module proves what the tra
 
 open System
 
-set_option autoImplicit false
-
 namespace Concrete.Native
 
 open NativePolicy

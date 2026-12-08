@@ -29,8 +29,6 @@ That a trace records what the operating system actually ran is `P_build_orchestr
 
 open System
 
-set_option autoImplicit false
-
 namespace Concrete.Native
 
 open NativePolicy ImageTheorem Premises Interfaces
