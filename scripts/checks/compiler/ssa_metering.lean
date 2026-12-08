@@ -206,13 +206,14 @@ private inductive Mutation where
   | unusedLength
   | bareNameKey
   | forcedContext
+  | finishBodyContext
 
 private def Mutation.owner : Mutation → Name
   | .canceledLength owner => owner
   | .reverseCoreRows => `ConcreteSpec.StageInterface.convertCoreRowsFrom._f
   | .reverseAccumulator => `ConcreteSpec.Admission.emitSelectionWork._f
   | .forcedContext => `ConcreteSpec.StageInterface.projectPosition
-  | .reverseBody | .discardedWork | .unusedLength | .bareNameKey =>
+  | .reverseBody | .discardedWork | .unusedLength | .bareNameKey | .finishBodyContext =>
     `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork
 
 private def doubleReverse (rows : Expr) : MetaM Expr := do
@@ -273,6 +274,15 @@ private def mutate (mutation : Mutation) (args : Array Expr) (body : Expr) : Met
     let name ← mkAppM `ConcreteSpec.Name.mk #[spelling]
     let unpaid ← mkAppM `ConcreteSpec.NameTrie.key #[name]
     pure (.letE `unused (← inferType unpaid) unpaid body true)
+  | .finishBodyContext =>
+    let preparation := `ConcreteSpec.StageInterface.SurfacePreparation
+    let rows ← mkAppM `ConcreteSpec.Surface1.SourceProgram.body #[← sourceProgramArg args]
+    let measured ← mkAppM (preparation ++ `bodyContextWithWork) #[rows]
+    let unpaid ← mkAppM (preparation ++ `bodyContext) #[rows]
+    let replacement ← mkAppM `ConcreteSpec.WorkM.pure #[unpaid]
+    let planted := body.replace fun term => if term == measured then some replacement else none
+    if planted == body then throwError "finish control did not replace the measured diagnostic pre-scan"
+    pure planted
   | .forcedContext =>
     let some row := args[0]? | throwError "position projection control has no discharge argument"
     let env ← getEnv
@@ -395,11 +405,6 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
     [`ConcreteSpec.StageInterface.SurfacePreparation.body0Work._aux_1,
      `ConcreteSpec.StageInterface.SurfacePreparation.checkDeclaration,
      `ConcreteSpec.StageInterface.SurfacePreparation.checkBinderWithWork].contains parent) ||
-  (name == `ConcreteSpec.WorkM.finish &&
-    [`ConcreteSpec.StageInterface.CoreInput.checkStatic, `ConcreteSpec.Admission.checkInput,
-     `ConcreteSpec.StageInterface.AdmissionInput.prepare,
-     `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1,
-     `ConcreteSpec.StageInterface.SurfacePreparation.bodyContext].contains parent) ||
   -- These compatibility boundaries expose both components to the existing
   -- pair-based callers. Lean also reduces bind into its fields in the listed
   -- recursive workers' generated bodies.
@@ -503,6 +508,11 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
       [check ++ `instructionEvents, check ++ `argumentEvents._f].contains parent) ||
     (name == `List.flatMap && [check ++ `instructionEvents, check ++ `terminatorEvents].contains parent)
 
+private def publicAdmissionEntry (name : Name) : Bool :=
+  [`ConcreteSpec.StageInterface.CoreInput.checkStatic, `ConcreteSpec.Admission.checkInput,
+   `ConcreteSpec.StageInterface.AdmissionInput.prepare,
+   `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1].contains name
+
 private partial def traversals (names : List Name) (seen : NameSet := {}) (path : List Name := [])
     (strict : Bool := false) (mutation : Option Mutation := none) :
     MetaM (NameSet × List (List Name)) := do
@@ -510,6 +520,8 @@ private partial def traversals (names : List Name) (seen : NameSet := {}) (path 
   let mut seen := seen
   let mut findings := []
   for name in names do
+    if name == `ConcreteSpec.WorkM.finish && path.length == 1 &&
+        path.head?.any publicAdmissionEntry then continue
     if boundedDependency env (path.head?.getD .anonymous) name ||
         (path.head?.any (fun parent => reviewedRecursion parent name)) then continue
     if privateToUserName name == `Concrete.Memory.SSARenamingCheck.evaluateBindingRequirements then
@@ -539,7 +551,7 @@ private def audit (plant : Option Name) : MetaM Unit := do
     `ConcreteSpec.IndexedContext.bindWithWork,
     `ConcreteSpec.IndexedContext.markWithWork,
     `ConcreteSpec.IndexedContext.snapshotWithWork,
-    `ConcreteSpec.StageInterface.SurfacePreparation.bodyContext,
+    `ConcreteSpec.StageInterface.SurfacePreparation.bodyContextWithWork,
     `ConcreteSpec.StageInterface.AdmissionInput.prepare,
     `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1,
     `ConcreteSpec.StageInterface.AdmissionView.renderWithWork,
@@ -579,6 +591,8 @@ private def runAudit (plant : Option Name) : MetaM Unit :=
       auditMutation `ConcreteSpec.Admission.checkInput .reverseAccumulator `List.reverse
       auditMutation `ConcreteSpec.Admission.checkInput .forcedContext `ConcreteSpec.IndexedContext.snapshot
       auditMutation `ConcreteSpec.StageInterface.AdmissionInput.prepare .bareNameKey `ConcreteSpec.NameTrie.key
+      auditMutation `ConcreteSpec.StageInterface.AdmissionInput.prepare
+        .finishBodyContext `ConcreteSpec.WorkM.finish
 
 elab "#ssa_metering" : command => liftTermElabM (runAudit none)
 
