@@ -97,13 +97,21 @@ private theorem bits_inj {cs ds : List UInt8} (h : cs.flatMap byteBits = ds.flat
   | nil =>
     cases ds with
     | nil => rfl
-    | cons d ds => have e := congrArg List.length h; simp [byteBits] at e
+    | cons d ds =>
+      have e := congrArg List.length h
+      simp only [List.flatMap_nil, List.flatMap_cons, List.length_nil, List.length_append,
+        byteBits, List.length_ofFn] at e
+      omega
   | cons c cs ih =>
     cases ds with
-    | nil => have e := congrArg List.length h; simp [byteBits] at e
+    | nil =>
+      have e := congrArg List.length h
+      simp only [List.flatMap_nil, List.flatMap_cons, List.length_nil, List.length_append,
+        byteBits, List.length_ofFn] at e
+      omega
     | cons d ds =>
       simp only [List.flatMap_cons] at h
-      have e := (List.append_eq_append_iff_of_size_eq_left (by simp [byteBits])).mp h
+      have e := List.append_inj h (by simp only [byteBits, List.length_ofFn])
       rw [byteBits_inj e.1, ih e.2]
 
 theorem key_inj {s t : String} : key s = key t ↔ s = t := by
