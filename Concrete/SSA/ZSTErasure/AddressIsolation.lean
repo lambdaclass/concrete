@@ -413,10 +413,10 @@ private theorem prepareAddresses_frame (q : MemoryRegisters language profile)
     by_cases found : (q.addressIds.lookup address.2.logical.root).isSome = true <;>
       simp only [found] <;> exact ih _
 
-private theorem resolved_not_virtual {view : RegView lang profile} {q next : MemoryRegisters language profile}
+private theorem resolved_materialized {view : RegView lang profile} {q next : MemoryRegisters language profile}
     {inst : MemoryInst lang}
     (step : view.metaView.InstructionStepWith q next false true inst false) :
-    AddressesOutside (fun fn key => view.metaView.classAt fn key = some .virtual) q.frame inst := by
+    AddressesOutside (fun fn key => view.metaView.classAt fn key ≠ some .materialized) q.frame inst := by
   cases inst with
   | op dst opcode args checks addresses =>
     obtain ⟨_, afterRead, _, _, _, _, _, reads, _, resolved, _, _, _, _⟩ := step
@@ -426,24 +426,63 @@ private theorem resolved_not_virtual {view : RegView lang profile} {q next : Mem
     obtain ⟨address, found⟩ := mapMSuccess _ resolved member
     have physical := physical_resolution_class found
     rw [prepareAddresses_frame, readFrame.frame] at physical
-    intro virtual
-    cases virtual.symm.trans physical
+    intro nonphysical
+    exact nonphysical physical
   | _ => exact trivial
+
+private theorem reachable_address_classes {view : RegView lang profile} {q : MemoryRegisters language profile}
+    (reached : registerExecution.finite view q) :
+    Avoids (fun fn key => view.metaView.classAt fn key ≠ some .materialized) q :=
+  Concrete.Memory.finite_invariant registerExecution view
+    (Avoids (fun fn key => view.metaView.classAt fn key ≠ some .materialized))
+    (fun start initial => by
+      have eq : start = view.entryState := initial
+      subst start
+      exact ⟨fun _ _ => rfl, fun _ impossible => by cases impossible⟩)
+    (fun _ _ prior step => avoids_regStep prior (fun _ _ _ _ _ => fun {_} ran => resolved_materialized ran)
+      step.2.1) reached
+
+/-- Every address installed by a reachable register execution names materialized storage. -/
+theorem address_materialized {view : RegView lang profile} {q : MemoryRegisters language profile}
+    (reached : registerExecution.finite view q) {root : PlaceId} {address : Hybrid.Place}
+    (found : AList.lookup q.addressIds root = some address) :
+    view.metaView.classAt q.frame root = some .materialized := by
+  by_cases materialized : view.metaView.classAt q.frame root = some .materialized
+  · exact materialized
+  · have none := (reachable_address_classes reached).active root materialized
+    rw [found] at none
+    contradiction
 
 /-- A reachable register view never installs an address for a virtual register.
 Physical resolution of an actual step checks the address operand's storage class. -/
 theorem virtual_not_addressed {view : RegView lang profile} {q : MemoryRegisters language profile}
     (reached : registerExecution.finite view q) {root : PlaceId}
     (virtual : view.metaView.classAt q.frame root = some .virtual) :
-    AList.lookup q.addressIds root = none := by
-  have stays := Concrete.Memory.finite_invariant registerExecution view
-    (Avoids (fun fn key => view.metaView.classAt fn key = some .virtual))
-    (fun start initial => by
-      have eq : start = view.entryState := initial
-      subst start
-      exact ⟨fun _ _ => rfl, fun _ impossible => by cases impossible⟩)
-    (fun _ _ prior step => avoids_regStep prior (fun _ _ _ _ _ => fun {_} ran => resolved_not_virtual ran)
-      step.2.1) reached
-  exact stays.active root virtual
+    AList.lookup q.addressIds root = none :=
+  (reachable_address_classes reached).active root fun materialized => by
+    cases virtual.symm.trans materialized
+
+/-- Suspended frames retain the same address class invariant as the active one. -/
+theorem caller_address_materialized {view : RegView lang profile} {q : MemoryRegisters language profile}
+    (reached : registerExecution.finite view q)
+    {continuation : MemoryContinuation language.operands.Ty language.operands.Val}
+    (member : continuation ∈ q.callers) {root : PlaceId} {address : Hybrid.Place}
+    (found : AList.lookup continuation.caller.addressIds root = some address) :
+    view.metaView.classAt continuation.caller.frame root = some .materialized := by
+  by_cases materialized : view.metaView.classAt continuation.caller.frame root = some .materialized
+  · exact materialized
+  · have none := (reachable_address_classes reached).callers continuation member root materialized
+    rw [found] at none
+    contradiction
+
+/-- No projected root of a suspended function has an installed address. -/
+theorem caller_root_not_addressed {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) {q : MemoryRegisters language profile}
+    (reached : (SSA.Execution (language := language)).finite ssa q)
+    {continuation : MemoryContinuation language.operands.Ty language.operands.Val}
+    (member : continuation ∈ q.callers) {root : PlaceId}
+    (erased : root ∈ erasedRoots certificate continuation.caller.frame) :
+    AList.lookup continuation.caller.addressIds root = none :=
+  (reachable_avoids_addresses valid reached).callers continuation member root erased
 
 end Concrete.SSA.ZSTErasure
