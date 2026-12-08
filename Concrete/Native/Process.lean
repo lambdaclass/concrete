@@ -1,5 +1,4 @@
 import Concrete.Native.Policy
-import Std.Sync.Mutex
 
 /-!
 # Process start and pinned reads
@@ -108,25 +107,23 @@ private structure Sweep where
 private def Sweep.shouldStop (s : Sweep) (index : Nat) : Bool :=
   s.failure.any fun (failed, _) => failed < index
 
-private def verifyWorker (files : Array Identity) (sweep : Std.Mutex Sweep) : IO Unit := do
+-- Both claiming an index and lowering the failure index are atomic reference updates.
+private def verifyWorker (files : Array Identity) (sweep : IO.Ref Sweep) : IO Unit := do
   repeat
-    let claim ← sweep.atomically do
-      let s ← get
-      if s.failure.isSome then return none
-      let some file := files[s.next]? | return none
-      set { s with next := s.next + 1 }
-      return some (s.next, file)
+    let claim ← sweep.modifyGet fun s =>
+      if s.failure.isSome then (none, s)
+      else match files[s.next]? with
+        | none => (none, s)
+        | some file => (some (s.next, file), { s with next := s.next + 1 })
     let some (index, file) := claim | break
     let checkSweep : IO Unit := do
-      if ← sweep.atomically (return (← get).shouldStop index) then
+      if (← sweep.get).shouldStop index then
         throw (IO.userError "pin verification stopped after an earlier failure")
     try
       discard (checkPinned file false checkSweep)
     catch e =>
-      sweep.atomically do
-        let s ← get
-        unless s.shouldStop index do
-          set { s with failure := some (index, e) }
+      sweep.modify fun s =>
+        if s.shouldStop index then s else { s with failure := some (index, e) }
 
 /-- Workers claim pins in policy order. On failure, every earlier claim can finish and later
 claims stop between reads. Join all workers before returning the lowest-index error.
@@ -134,11 +131,12 @@ The regular-file check rejects special files already present. Lean's file API ca
 interrupt a read in progress or atomically combine the file-type check with open. -/
 def verifyFiles (p : Policy) : IO Unit := do
   let files := p.files
-  let sweep ← Std.Mutex.new ({} : Sweep)
+  let sweep ← IO.mkRef ({} : Sweep)
   let tasks ← (List.range (min 4 files.size)).mapM fun _ =>
     IO.asTask (verifyWorker files sweep)
   let results ← tasks.mapM fun task => IO.wait task
-  if let some (_, e) ← sweep.atomically (return (← get).failure) then throw e
+  let failure := (← sweep.get).failure
+  if let some (_, e) := failure then throw e
   for result in results do
     IO.ofExcept result
 
