@@ -213,7 +213,7 @@ private def Mutation.owner : Mutation → Name
   | .reverseAccumulator => `ConcreteSpec.Admission.emitSelectionWork._f
   | .forcedContext => `ConcreteSpec.StageInterface.projectPosition
   | .reverseBody | .discardedWork | .unusedLength | .bareNameKey =>
-    `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1
+    `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork
 
 private def doubleReverse (rows : Expr) : MetaM Expr := do
   let backwards ← mkAppM ``List.reverse #[rows]
@@ -317,6 +317,8 @@ private def reviewedRecursion (parent name : Name) : Bool :=
   let parent := privateToUserName parent
   (name == `List.brecOn &&
     (parent == `ConcreteSpec.NameTrie.indexDeclarationsWork ||
+      parent == `ConcreteSpec.NameTrie.lookupWithWork ||
+      parent == `ConcreteSpec.NameTrie.insertWithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.bodyContextFrom ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.body1WithWork ||
@@ -395,6 +397,7 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
      `ConcreteSpec.StageInterface.SurfacePreparation.checkBinderWithWork].contains parent) ||
   (name == `ConcreteSpec.WorkM.finish &&
     [`ConcreteSpec.StageInterface.CoreInput.checkStatic, `ConcreteSpec.Admission.checkInput,
+     `ConcreteSpec.StageInterface.AdmissionInput.prepare,
      `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1,
      `ConcreteSpec.StageInterface.SurfacePreparation.bodyContext].contains parent) ||
   -- These compatibility boundaries expose both components to the existing
@@ -404,6 +407,10 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
     [`ConcreteSpec.WorkM.bind,
      `ConcreteSpec.IndexedContext.inspectBindingTypeWithWork,
      `ConcreteSpec.IndexedContext.useBindingWithWork,
+     `ConcreteSpec.IndexedContext.readAtomsWithWork,
+     `ConcreteSpec.IndexedContext.readAtomsFromWithWork._f,
+     `ConcreteSpec.IndexedContext.finishRowsWithWork._f,
+     `ConcreteSpec.IndexedContext.checkStraightRowsWithWork._f,
      `ConcreteSpec.IndexedContext.knownAtomWithWork,
      `ConcreteSpec.IndexedContext.fieldsOfBindingWithWork,
      `ConcreteSpec.IndexedContext.atomBoundsWithWork,
@@ -455,7 +462,7 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   (name == `Array.push &&
     [`ConcreteSpec.StageInterface.AdmissionView.originTableWithWork,
      `ConcreteSpec.StageInterface.bindingOriginsFrom._f,
-     `ConcreteSpec.StageInterface.straightOperationsFrom._f].contains parent) ||
+     `ConcreteSpec.StageInterface.appendOperation].contains parent) ||
   (name == `Nat.mul &&
     [`ConcreteSpec.IndexedContext.inferAtomTypeWithWork,
      `ConcreteSpec.IndexedContext.knownAddWithWork,
