@@ -3913,3 +3913,9 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Args.formationOperands.eq_2
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.Args.formationOperands.eq_def
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.InstructionFacts.check.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.zstAction.eq_1
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.zstAction._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.zstAction._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.zstAction._sparseCasesOn_3.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.zstAction._sparseCasesOn_4.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.zstAction._sparseCasesOn_5.else_eq
