@@ -1732,7 +1732,7 @@ def resolveAddress (memory : Memory lang profile)
       let _ ← state.bytes.access profile.memoryTarget range.ptr range.extent range.align
       return ⟨operand.1, place.logical.root, place.logical.path, some range, provenance, .bytes⟩
 
-private def addressedValues (logical : Bool) (frame : MemoryFrame language.operands.Val) :
+def addressedValues (logical : Bool) (frame : MemoryFrame language.operands.Val) :
     AList Hybrid.Place language.operands.Val :=
   let values := if logical then frame.virtualValues else frame.zeroValues
   frame.addressIds.filterMap fun (root, id) =>
@@ -1744,7 +1744,7 @@ def operationStore (state : MemoryRegisters language profile) (logical : Bool) :
     addressedValues logical state.toMemoryFrame ++
       state.callers.flatMap fun continuation => addressedValues logical continuation.caller⟩
 
-private def updateAddressed (logical : Bool) (values : AList Hybrid.Place language.operands.Val)
+def updateAddressed (logical : Bool) (values : AList Hybrid.Place language.operands.Val)
     (frame : MemoryFrame language.operands.Val) : MemoryFrame language.operands.Val :=
   let update := List.map fun (root, value) =>
     let changed := (AList.lookup frame.addressIds root).bind (AList.lookup values)

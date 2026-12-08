@@ -197,4 +197,210 @@ theorem frameImage_caller_addresses {certificate : List ZSTComponent} {ssa : SSA
     (caller_address_materialized (show registerExecution.finite ssa.regView q from reached) member)
     (caller_root_not_addressed valid reached member)
 
+/-- The target frame uses the source function's declaration, translating register
+keys between the two bases and counting retained instructions at its cursor. -/
+structure FrameRenaming (certificate : List ZSTComponent) (ssa : SSA lang profile)
+    (source target : MemoryFrame language.operands.Val) : Prop where
+  image : ∃ locals graph block,
+    AList.lookup ssa.functions source.frame = some (locals, graph) ∧
+    graph.blocks.toList.find? (·.id == source.block) = some block ∧
+    target = frameImage certificate locals graph block source
+  addresses : ∀ row ∈ source.addressIds, ∃ locals graph ty,
+    AList.lookup ssa.functions source.frame = some (locals, graph) ∧
+    AList.lookup locals row.1 = some ty ∧ row.1 ∉ erasedRoots certificate source.frame
+
+/-- A suspended destination is decoded in the caller's register namespace.
+The place has the same type, storage class, and field path on both sides. -/
+def DestinationRenaming (renumber : PlaceId → Option PlaceId) :
+    Option (Sigma (MemoryPlace language.operands.Ty)) →
+    Option (Sigma (MemoryPlace language.operands.Ty)) → Prop
+  | none, none => True
+  | some source, some target =>
+    target = ⟨source.1, {source.2 with logical := {source.2.logical with root := target.2.logical.root}}⟩ ∧
+    renumber source.2.logical.root = some target.2.logical.root
+  | _, _ => False
+
+structure ContinuationRenaming (certificate : List ZSTComponent) (ssa : SSA lang profile)
+    (source target : MemoryContinuation language.operands.Ty language.operands.Val) : Prop where
+  frame : FrameRenaming certificate ssa source.caller target.caller
+  destination : ∀ locals graph, AList.lookup ssa.functions source.caller.frame = some (locals, graph) →
+    DestinationRenaming (framePlaceImage certificate source.caller.frame locals graph)
+      source.destination target.destination
+
+inductive CallerRenaming {α β : Type} (related : α → β → Prop) : List α → List β → Prop
+  | nil : CallerRenaming related [] []
+  | cons {source : α} {target : β} {sources : List α} {targets : List β} : related source target → CallerRenaming related sources targets →
+      CallerRenaming related (source :: sources) (target :: targets)
+
+/-- All activations share the same physical store, ownership state and address
+supply. Each activation uses the same frame relation, including suspended callers. -/
+structure RegisterRenaming (certificate : List ZSTComponent) (ssa : SSA lang profile)
+    (source target : MemoryRegisters language profile) : Prop where
+  frame : FrameRenaming certificate ssa source.toMemoryFrame target.toMemoryFrame
+  callers : CallerRenaming (ContinuationRenaming certificate ssa) source.callers target.callers
+  bytes : target.bytes = source.bytes
+  ownership : target.ownership = source.ownership
+  nextAddressId : target.nextAddressId = source.nextAddressId
+  effects : target.effects = source.effects
+  exhausted : target.resourceExhausted = source.resourceExhausted
+
+private theorem FrameRenaming.addressKey {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryFrame language.operands.Val}
+    (related : FrameRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {row : PlaceId × Hybrid.Place} (member : row ∈ source.addressIds) :
+    framePlaceImage certificate source.frame locals graph row.1 = some row.1 ∧
+    ∀ key, framePlaceImage certificate source.frame locals graph key = some row.1 → key = row.1 := by
+  obtain ⟨otherLocals, otherGraph, ty, other, declared, kept⟩ := related.addresses row member
+  rw [found] at other
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj other)
+  have image : framePlaceImage certificate source.frame locals graph row.1 = some row.1 :=
+    placeImage_of_local certificate source.frame _ _ row.1
+      (local_lt_graphBase (g := graph) (AList.lookup_mem declared)) kept
+  refine ⟨image, fun key hit => ?_⟩
+  by_cases low : key.id < graphBase locals graph
+  · unfold framePlaceImage placeImage at hit
+    simp only [low, ite_true] at hit
+    split at hit
+    · contradiction
+    · exact Option.some.inj hit
+  · have mapped := placeImage_virtual_key certificate source.frame _ _ key (Nat.le_of_not_gt low) hit
+    have member' : (row.1, ty) ∈
+        locals.filter (fun item => !(erasedRoots certificate source.frame).contains item.1) :=
+      List.mem_filter.mpr ⟨AList.lookup_mem declared, by
+        simp only [List.contains_eq_mem, Bool.not_eq_true', decide_eq_false_iff_not]
+        exact kept⟩
+    have bound := local_lt_graphBase
+      (g := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}) member'
+    rw [mapped] at bound
+    exact (Nat.not_lt_of_ge (Nat.le_add_right _ _) bound).elim
+
+private theorem FrameRenaming.addressTable {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryFrame language.operands.Val}
+    (related : FrameRenaming certificate ssa source target) : target.addressIds = source.addressIds := by
+  obtain ⟨locals, graph, block, found, _, image⟩ := related.image
+  rw [image]
+  exact projectRows_preserved _ _ fun _ member => (related.addressKey found member).1
+
+private theorem filterMap_congrOn {A B : Type} {left right : A → Option B} (rows : List A)
+    (equal : ∀ row ∈ rows, left row = right row) :
+    rows.filterMap left = rows.filterMap right := by
+  induction rows with
+  | nil => rfl
+  | cons row rest ih =>
+    rw [List.filterMap_cons, List.filterMap_cons, equal row List.mem_cons_self,
+      ih (fun item member => equal item (List.mem_cons_of_mem _ member))]
+
+/-- Both frames publish the same values at their stable address identities. -/
+theorem FrameRenaming.addressedValues {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryFrame language.operands.Val}
+    (related : FrameRenaming certificate ssa source target) (logical : Bool) :
+    Memory.addressedValues logical target = Memory.addressedValues logical source := by
+  obtain ⟨locals, graph, block, found, _, image⟩ := related.image
+  unfold Memory.addressedValues
+  rw [related.addressTable]
+  have lookup (row : PlaceId × Hybrid.Place) (member : row ∈ source.addressIds)
+      (table : AList PlaceId language.operands.Val) :=
+    lookup_projectRows _ table (related.addressKey found member).1
+      fun item _ hit => (related.addressKey found member).2 item.1 hit
+  apply filterMap_congrOn
+  rintro ⟨root, id⟩ member
+  cases logical <;> simp [image, frameImage, lookup (root, id) member]
+
+private theorem projectRows_mapValues {V : Type} (renumber : PlaceId → Option PlaceId)
+    (source target : PlaceId → V → V) (rows : AList PlaceId V)
+    (equal : ∀ key image, renumber key = some image → ∀ value, target image value = source key value) :
+    projectRows renumber (List.map (fun row => (row.1, source row.1 row.2)) rows) =
+      List.map (fun row => (row.1, target row.1 row.2)) (projectRows renumber rows) := by
+  induction rows with
+  | nil => rfl
+  | cons row tail ih =>
+    obtain ⟨key, value⟩ := row
+    cases mapped : renumber key with
+    | none => simpa [projectRows, mapped] using ih
+    | some image =>
+      simp only [projectRows, List.map_cons, List.filterMap_cons, mapped, Option.map_some,
+        equal key image mapped]
+      exact congrArg ((image, source key value) :: ·) ih
+
+/-- Installing a store updates each surviving addressed value in its own
+activation. Register keys may move, but cannot alias an address-table key. -/
+theorem FrameRenaming.updateAddressed {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryFrame language.operands.Val}
+    (related : FrameRenaming certificate ssa source target) (logical : Bool)
+    (values : AList Hybrid.Place language.operands.Val) :
+    FrameRenaming certificate ssa (Memory.updateAddressed logical values source)
+      (Memory.updateAddressed logical values target) := by
+  obtain ⟨locals, graph, block, found, blockFound, image⟩ := related.image
+  let renumber := framePlaceImage certificate source.frame locals graph
+  have lookup (key new : PlaceId) (mapped : renumber key = some new) :
+      AList.lookup target.addressIds new = AList.lookup source.addressIds key := by
+    rw [related.addressTable]
+    cases hit : AList.lookup source.addressIds new with
+    | some address =>
+      have member := AList.lookup_mem hit
+      have same : key = new := (related.addressKey found member).2 key mapped
+      rw [same, hit]
+    | none =>
+      cases old : AList.lookup source.addressIds key with
+      | none => rfl
+      | some address =>
+        have member := AList.lookup_mem old
+        have same : key = new := Option.some.inj ((related.addressKey found member).1.symm.trans mapped)
+        rw [same, hit] at old
+        contradiction
+  have commute (rows : AList PlaceId language.operands.Val) :=
+    projectRows_mapValues renumber
+      (fun root value => ((AList.lookup source.addressIds root).bind (AList.lookup values)).getD value)
+      (fun root value => ((AList.lookup target.addressIds root).bind (AList.lookup values)).getD value)
+      rows (fun key new mapped value => by rw [lookup key new mapped])
+  cases logical <;> refine ⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.addresses⟩
+  · simp only [Memory.updateAddressed, Bool.false_eq_true, ↓reduceIte, frameImage]
+    have table : target.zeroValues = projectRows renumber source.zeroValues :=
+      congrArg MemoryFrame.zeroValues image
+    rw [table, ← commute source.zeroValues]
+    simp [image, frameImage, renumber]
+  · simp only [Memory.updateAddressed, ↓reduceIte, frameImage]
+    have table : target.virtualValues = projectRows renumber source.virtualValues :=
+      congrArg MemoryFrame.virtualValues image
+    rw [table, ← commute source.virtualValues]
+    simp [image, frameImage, renumber]
+
+/-- The evaluator receives exactly the same store, including values held by
+suspended activations and the ordering of their addresses. -/
+theorem RegisterRenaming.operationStore {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) (logical : Bool) :
+    Memory.operationStore target logical = Memory.operationStore source logical := by
+  have callers : target.callers.flatMap (fun c => Memory.addressedValues logical c.caller) =
+      source.callers.flatMap (fun c => Memory.addressedValues logical c.caller) := by
+    have stack := related.callers
+    generalize source.callers = sources at stack ⊢
+    generalize target.callers = targets at stack ⊢
+    induction stack with
+    | nil => rfl
+    | cons head _ ih => simp only [List.flatMap_cons, head.frame.addressedValues logical, ih]
+  simp only [Memory.operationStore, related.bytes, related.ownership,
+    related.frame.addressedValues logical, callers]
+
+/-- The evaluator's resulting store is installed in both active and suspended
+frames, leaving their continuation destinations related. -/
+theorem RegisterRenaming.applyOperation {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) (logical : Bool)
+    (store : OperationStore language.operands.Val) :
+    RegisterRenaming certificate ssa (Memory.applyOperation source logical store)
+      (Memory.applyOperation target logical store) := by
+  refine ⟨related.frame.updateAddressed logical store.addressedValues, ?_, rfl, rfl,
+    related.nextAddressId, related.effects, related.exhausted⟩
+  change CallerRenaming _ (List.map _ source.callers) (List.map _ target.callers)
+  have stack := related.callers
+  generalize source.callers = sources at stack ⊢
+  generalize target.callers = targets at stack ⊢
+  induction stack with
+  | nil => exact .nil
+  | cons head _ ih =>
+    exact .cons ⟨head.frame.updateAddressed logical store.addressedValues, by
+      cases logical <;> exact head.destination⟩ ih
+
 end Concrete.SSA.ZSTErasure
