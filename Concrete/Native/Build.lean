@@ -130,8 +130,9 @@ private def requireAbsent (dir : FilePath) : ExceptT Refusal IO Unit := do
     throw (.toolFailure (s!"output directory exists: {dir}; replacing a published build " ++
       "is not available until the publication transaction lands"))
 
-/-- Interim publication until 7d.3: move a completed stage to `dir` by one rename, only when `dir`
-does not exist. Replacing a published generation needs 7d.3's transaction. -/
+/-- Interim publication checks that `dir` is absent before renaming the completed stage. The
+rename can replace an empty directory created after the check. Step 7d.3 owns the
+absent-at-commit guarantee and replacement of published generations. -/
 def publishNew (stage dir : FilePath) : ExceptT Refusal IO Unit := do
   requireAbsent dir
   toolIO "publish the build" (IO.FS.rename stage dir)

@@ -88,10 +88,15 @@ private def checkLinkEvidence (selection : Selection) (p : Policy) (backend : St
     identity := { identity with digest := pin.digest } } }
   expectReason s!"{backend} executable bytes" (inPlan plan index withDigest) trace
     (.executableBytes index)
-  if let some launcher := link.launcher then
+  match p.platform with
+  | .armDarwin _ =>
+    let some launcher := link.launcher | throw (IO.userError "expected a Darwin link launcher")
     ensure (launcher.digest != pin.digest) "control requires distinct launcher and input digests"
     let changed := processStep linkStep { link with launcher := some { launcher with digest := pin.digest } }
     expectReason s!"{backend} launcher bytes" (inPlan plan index changed) trace (.launcherBytes index)
+  | .x86Linux _ | .armLinux _ =>
+    ensure link.launcher.isNone "expected no Linux link launcher"
+    IO.println s!"ok   {backend}: Linux link has no launcher for the launcherBytes control"
   let withInvocation := processStep linkStep { link with env := link.env.push ("CONTROL", "1") }
   expectReason s!"{backend} invocation" (inPlan plan index withInvocation) trace
     (.invocation index)

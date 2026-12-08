@@ -45,6 +45,7 @@ in {
       systemName = platform.system;
       package = "${concrete}";
       fixtures = "${concrete.fixtures}";
+      redirfd = "${pkgs.execline}/bin/redirfd";
       qualificationRoots = {
         clang = "${expectedCompiler}";
         lld = "${expectedLinker}";

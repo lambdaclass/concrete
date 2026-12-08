@@ -1311,19 +1311,6 @@ if [ -e "$first_out" ]; then
   echo "FAIL CLI version write: failed first build installed a generation"
   fail=1
 fi
-if [ -n "${CONCRETE_NATIVE_TARGET:-}" ]; then
-  build "installed concrete" "$work/ctl/installed-concrete.log" bounded 1800 \
-    nix build --cores 4 --max-jobs 1 --out-link "$work/ctl/installed-concrete" "$root#concrete"
-  installed_out="$helper_project/installed-first-output"
-  check_cli_output_failure installed-cli-version-stdout-first 1 \
-    bash -c 'cd "$1" && shift && exec "$@"' _ "$helper_project" "$work/ctl/installed-concrete/bin/concrete" \
-    build tests/slice0/answer.con -o "$installed_out" --backend llvm
-  if [ -e "$installed_out" ] || [ -L "$installed_out" ]; then
-    echo "FAIL installed CLI version write: failed first build installed a generation"
-    fail=1
-  fi
-fi
-
 # Rebuild over a known generation. Inject publication faults through a private installation.
 publish_out="$helper_project/out"
 publish_build=(build tests/slice0/answer.con -o "$publish_out" --backend llvm)

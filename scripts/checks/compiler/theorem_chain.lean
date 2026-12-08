@@ -446,6 +446,12 @@ def tracedJobs : Prop :=
   ∀ {plan : Plan} {trace : Trace},
     check plan trace = .ok () → OrderedJobs plan.roots plan.steps trace.records
 
+example (p : Policy) (lang : String) (cwd input output : FilePath) :
+    (p.codeJob lang cwd input output).launcher = p.launcher := rfl
+
+example (p : Policy) (cwd : FilePath) (objects : Array FilePath) (output : FilePath) :
+    (p.link cwd objects output).launcher = p.launcher := rfl
+
 example (p : Policy) (cwd : FilePath) {profile : Interfaces.Profile}
     (output : Interfaces.LLVMInput profile) (plan : Plan)
     (planned : llvmPlan p cwd output = .ok plan) :

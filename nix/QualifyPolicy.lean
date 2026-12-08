@@ -413,8 +413,8 @@ private def dispatchControls (p : Policy) (work : FilePath) : IO Unit := do
       "direct dispatch did not execute the literal command path"
     refuse candidate "environment launcher command path contains '='"
 
-private def installedControls (p : Policy) (cli copy : FilePath) (raw : String) (work : FilePath) :
-    IO Unit := do
+private def installedControls (p : Policy) (cli copy redirfd : FilePath) (raw : String)
+    (work : FilePath) : IO Unit := do
   let startup := work / "startup"
   IO.FS.writeFile startup "echo unexpected-shell-startup >&2\n"
   let poison := environment ++ #[("BASH_ENV", startup.toString), ("ENV", startup.toString),
@@ -468,6 +468,17 @@ private def installedControls (p : Policy) (cli copy : FilePath) (raw : String) 
   let occupied ← child cli #["build", "answer.con", "-o", "out/"] work poison
   rejected s!"{cli} build into an existing output" occupied "output directory exists"
   ensure (occupied.exitCode == 2 && occupied.stdout.isEmpty) "the occupied output leaked a success receipt"
+  -- Darwin has no /dev/full. A read-only descriptor also makes the receipt write fail.
+  let (mode, device) := if ← (FilePath.mk "/dev/full").pathExists then ("-w", "/dev/full")
+    else ("-r", "/dev/null")
+  let failed ← child redirfd #[mode, "1", device, cli.toString, "build", "answer.con", "-o",
+    "failed-receipt", "--backend", "llvm"] work poison
+  ensure (failed.exitCode == 2 && failed.stderr.startsWith "TOOL-FAILURE: incomplete (write stdout: ")
+    s!"expected installed build stdout failure, received {failed.exitCode}: {failed.stderr}"
+  let entries ← work.readDir
+  ensure (entries.all fun entry =>
+    entry.fileName != "failed-receipt" && !entry.fileName.startsWith ".concrete-build-")
+    "installed build left a destination or staging entry after the stdout failure"
   let policyFile := copy / "share/concrete/tool-policy.json"
   let copiedCli := copy / "bin/concrete"
   IO.FS.createDirAll (copy / "bin")
@@ -694,7 +705,7 @@ private def qualify (attrsPath out : String) : IO Unit := do
   discard (checkedChild cli #["check-native-policy"] work #[])
   withContext s!"qualify the dependency graph of {policyPath}" (graphCheck p attrs)
   dispatchControls p work
-  installedControls p cli (work / "installation") raw work
+  installedControls p cli (work / "installation") (← path "redirfd") raw work
   if target != .armDarwin then
     let diagnostic ← try
       inspect p work (← IO.appPath)
