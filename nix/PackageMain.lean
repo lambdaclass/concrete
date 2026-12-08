@@ -27,8 +27,8 @@ private def build (source dir : FilePath) (backend : Option Interfaces.BackendKi
   Driver.toolIO "verify the native tool policy" (verifyFiles policy)
   Native.buildInto host policy dir selection
 
-def main (args : List String) : IO UInt32 := do
-  try
+private def dispatch (args : List String) : ExceptT Refusal IO Unit := do
+  Driver.toolIO "check loader environment" do
     if nativePolicyTarget == "aarch64-darwin" then
       for name in ["LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
           "DYLD_FALLBACK_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH", "DYLD_FALLBACK_FRAMEWORK_PATH",
@@ -36,24 +36,23 @@ def main (args : List String) : IO UInt32 := do
           "DYLD_ROOT_PATH", "DYLD_FORCE_FLAT_NAMESPACE", "DYLD_SHARED_REGION"] do
         if (← IO.getEnv name).isSome then
           throw (IO.userError s!"loader override is present: {name}")
-    let built (backend : Option Interfaces.BackendKind) (source dir : String) : IO UInt32 := do
-      match ← (build source dir backend).run with
-      | .ok () => return 0
-      | .error refusal =>
-        IO.eprintln refusal.render
-        return refusal.exitCode
-    match args with
-    | ["help"] | ["--help"] => IO.println usage
-    | ["--version"] => IO.println packageVersion
-    | ["facts"] => IO.println ("\n".intercalate Premises.trustedBaseLines)
-    | ["check-native-policy"] => verifyFiles (← installedPolicy)
-    | ["build", source, "-o", dir] => return ← built none source dir
-    | ["build", source, "-o", dir, "--backend", "llvm"] => return ← built (some .llvm) source dir
-    | ["build", source, "-o", dir, "--backend", "lcb"] => return ← built (some .lcb) source dir
-    | _ =>
-      IO.eprintln usage
-      return 2
-    return 0
-  catch e =>
-    IO.eprintln e
-    return 1
+  let printLine (s : String) := Driver.writeOutput "stdout" IO.getStdout (s.push '\n')
+  match args with
+  | ["help"] | ["--help"] => printLine usage
+  | ["--version"] => printLine packageVersion
+  | ["facts"] => printLine ("\n".intercalate Premises.trustedBaseLines)
+  | ["check-native-policy"] =>
+    Driver.toolIO "check the native tool policy" (installedPolicy >>= verifyFiles)
+  | ["build", source, "-o", dir] => build source dir none
+  | ["build", source, "-o", dir, "--backend", "llvm"] => build source dir (some .llvm)
+  | ["build", source, "-o", dir, "--backend", "lcb"] => build source dir (some .lcb)
+  | _ => throw (.usageError usage)
+
+def main (args : List String) : IO UInt32 := do
+  let result ← try (dispatch args).run catch e => pure (.error (.internal (toString e)))
+  match result with
+  | .ok () => return 0
+  | .error refusal =>
+    match ← (Driver.writeOutput "stderr" IO.getStderr (refusal.render.push '\n')).run with
+    | .ok () => return refusal.exitCode
+    | .error outputFailure => return outputFailure.exitCode
