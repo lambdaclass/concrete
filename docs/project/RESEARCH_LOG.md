@@ -11,8 +11,9 @@ it changed. The roadmap cites a paper only when a row's design depends on it.
   The [Lean package](https://github.com/zasdfgbnm/int-div) is Apache-2.0 and needs Mathlib.
   R-0753 restates and proves the needed truncating laws in core Lean under OD114.
 - **ADOPT — [Garbage In, Verified Out: When the Verifier Is Wrong](https://arxiv.org/abs/2612.05155).**
-  Six models made 10,090 repairs to satisfy a wrong verifier. R-0699 and R-0272 test
-  over-refusal so a wrong verdict does not send writers to change correct code.
+  Six models made 10,090 person-level repairs to household travel-survey records to satisfy
+  a verifier that computed speeds from the wrong column. We infer that a wrong refusal can
+  send an LLM writer to repair correct code. R-0699 and R-0272 test over-refusal.
 - **ADOPT (method) — [Who Checks the Model Checkers: Hardened Testing of TLA+ Tools](https://arxiv.org/abs/2612.06013).**
   FuzzTLA uses generated tests and differential verdicts to expose checker defects.
   R-0272 applies the method at each refusal boundary.
