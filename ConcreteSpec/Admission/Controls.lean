@@ -16,15 +16,37 @@ theorem return42_admitted : (admitView (.zero return42)).isOk = true := rfl
 theorem return256_refused :
     admitView (.zero return256) = .error (.atPosition 0 (.operand 0) (.literalOutOfRange .u8 256)) := rfl
 
-private def addition : Program :=
-  ⟨[], [.let_ (.name ⟨0⟩) (.scalar (.int .u8)) (.add (.int .u8 19) (.int .u8 23))],
-    .ret (.copy ⟨0⟩)⟩
+private def x : Var := ⟨0⟩
+private def y : Var := ⟨1⟩
+private def u8 : Ty := .scalar (.int .u8)
 
-private def issued : Discharge := ⟨0, .u8, .int .u8 19, .int .u8 23, []⟩
+private def additionView : StageInterface.AdmissionView :=
+  let span := return42.returnSpan
+  .zero ⟨[⟨⟨x, .add (.lit 19) (.lit 23)⟩, span, span, (span, span), .unnamed none⟩],
+    .var x, span, span⟩
 
-private def batch : Batch addition := ⟨[issued], rfl⟩
+private def batch : Batch additionView.program :=
+  (admitView additionView).toOption.get (by with_unfolding_all rfl)
 
-theorem issued_admitted : admitProgram addition = .ok batch := rfl
+private def issued : Discharge := batch.discharges[0]'(by with_unfolding_all decide)
+
+private def bind41 : Stmt := .let_ (.name x) u8 (.atom (.int .u8 41))
+private def addOne : Stmt := .let_ (.name y) u8 (.add (.copy x) (.int .u8 1))
+
+private def afterBindingView : StageInterface.AdmissionView :=
+  let span := return42.returnSpan
+  .zero ⟨[⟨⟨x, .atom (.lit 41)⟩, span, span, (), .unnamed none⟩,
+          ⟨⟨y, .add (.var x) (.lit 1)⟩, span, span, (span, span), .unnamed none⟩],
+    .var y, span, span⟩
+
+private def afterBinding : Program := afterBindingView.program
+
+private def afterBindingBatch : Batch afterBinding :=
+  (admitView afterBindingView).toOption.get (by with_unfolding_all rfl)
+
+private def afterBindingDischarge : Discharge := afterBindingBatch.discharges[0]'(by with_unfolding_all decide)
+
+theorem issued_admitted : admitView additionView = .ok batch := rfl
 
 theorem issued_valid : batch.validates [issued] = true := by decide
 
@@ -36,19 +58,17 @@ theorem wrong_operand_refused :
     batch.validates [{ issued with left := issued.right, right := issued.left }] = false := by decide
 
 theorem wrong_context_refused :
-    batch.validates [{ issued with context := [(⟨0⟩, ⟨.scalar (.int .u8), true, true, none, []⟩)] }]
+    batch.validates [{ issued with context := afterBindingDischarge.context }]
       = false := by decide
 
 theorem duplicate_refused : batch.validates [issued, issued] = false := by decide
 
 -- The same batch binds exact source reads to the integrated operation and key.
 example (project : Core.SourcePathSpan.Project) :
-    let span := return42.returnSpan
-    let view := StageInterface.AdmissionView.zero
-      ⟨[⟨⟨⟨0⟩, .add (.lit 19) (.lit 23)⟩, span, span, (span, span), .unnamed none⟩], .var ⟨0⟩, span, span⟩
+    let view := additionView
     let input : StageInterface.CoreInput (StageInterface.sliceLanguage view.slice) :=
       ⟨project, view.slice, .straightLine view rfl⟩
-    let exactBatch : InputBatch input := ⟨view, ⟨rfl, rfl, rfl⟩, batch⟩
+    let exactBatch := (admitInput input).toOption.get (by with_unfolding_all rfl)
     let origin := view.originAt 0
     let encoded := exactBatch.encode [issued]
     (encoded.bind List.head?).map Prod.fst = some ⟨0⟩ ∧
@@ -56,9 +76,6 @@ example (project : Core.SourcePathSpan.Project) :
     exactBatch.encode [] = some [] ∧ exactBatch.encode [issued, issued] = none := by
   with_unfolding_all exact ⟨rfl, rfl, rfl, rfl⟩
 
-private def x : Var := ⟨0⟩
-private def y : Var := ⟨1⟩
-private def u8 : Ty := .scalar (.int .u8)
 private def token : Name := ⟨"Token"⟩
 private def item : Name := ⟨"Item"⟩
 private def flag : Name := ⟨"flag"⟩
@@ -171,20 +188,16 @@ theorem overflow_refused :
 
 theorem overflow_traps : run overflow 2 = .done (.trapped .overflow ⟨0⟩) := rfl
 
-private def bind41 : Stmt := .let_ (.name x) u8 (.atom (.int .u8 41))
-private def addOne : Stmt := .let_ (.name y) u8 (.add (.copy x) (.int .u8 1))
-private def afterBinding : Program := ⟨[], [bind41, addOne], .ret (.copy y)⟩
 private def beforeAdd : Env := [(x, .val (.scalar (.int .u8 41)))]
-private def afterBindingDischarge : Discharge :=
-  ⟨1, .u8, .copy x, .int .u8 1, [(x, ⟨u8, true, false, some (.int .u8 41), []⟩)]⟩
-private def afterBindingBatch : Batch afterBinding := ⟨[afterBindingDischarge], rfl⟩
 
 theorem discharge_after_binding :
     Corr afterBinding.decls afterBindingDischarge.context beforeAdd ∧
     ∃ next, execStmt afterBinding.decls beforeAdd addOne = .ok next := by
   have reached : Reaches afterBinding.decls [] afterBinding.body 1 addOne beforeAdd :=
     .next (s := bind41) (env' := beforeAdd) rfl .here
-  have h := afterBindingBatch.dischargeSafety (d := afterBindingDischarge) (by simp [afterBindingBatch]) reached
+  have issued : afterBindingDischarge ∈ afterBindingBatch.discharges :=
+    List.mem_of_getElem? (i := 0) (by with_unfolding_all rfl)
+  have h := afterBindingBatch.dischargeSafety issued reached
   exact ⟨h.2.1, h.2.2.2.2⟩
 
 /-! ### Freeze F1a stage-boundary controls -/

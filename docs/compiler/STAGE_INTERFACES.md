@@ -1509,12 +1509,16 @@ Step 5, fourth part (round 11):
   in `StageInterface.lean`.
   `SurfacePreparation.State1` tracks the number of emitted bindings for
   annotation and destructure diagnostics. The registered Core admission
-  and static entries use `AdmissionView.checkIndexedWithWork` in
-  `Admission/CheckerWork.lean` for both policies. Result equalities relate
-  that implementation through `Spec/IndexedChecker.lean` to the reference
-  list-context checker in `Spec/Slice1Checker.lean`.
-  The whole-entry Core tick bounds are polynomial. The work model still
-  includes declaration scans and discharge-context snapshots.
+  and static entries project positions through the same located checker in
+  `Admission/CheckerWork.lean`. The proof-facing issuer projects full
+  discharges from that traversal. Result equalities relate these projections
+  through `Spec/IndexedChecker.lean` to the reference list-context checker
+  in `Spec/Slice1Checker.lean`.
+  Core retains the declaration index for struct lookups. Evidence emission
+  consumes only positions and reverses its output once in `WorkM`. The diagnostic
+  renderer budgets candidate identity widths. The whole-entry Core bounds
+  remain polynomial, including the cost of encoding variable-width numeric
+  keys and the finishing pass over the final context.
 
 #### 9. Slice 1 execution (brief-v2 step 6)
 

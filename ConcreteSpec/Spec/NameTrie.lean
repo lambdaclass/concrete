@@ -1,4 +1,5 @@
 import ConcreteSpec.Spec.Basics
+import ConcreteSpec.Spec.Work
 
 namespace ConcreteSpec
 
@@ -146,19 +147,69 @@ theorem Represents.insert {tree : NameTrie Unit} {names : List Name} (h : tree.R
   · simp [e]
   · simpa [key_inj, List.mem_cons, e] using h query
 
+/-- Encoding a name walks its UTF-8 bytes and emits eight bits per byte. -/
+def encode (name : Name) : WorkM (List Bool) := do
+  WorkM.charge (25 * name.text.utf8ByteSize)
+  return key name
+
+/-- Obtain a lookup result with both the encoding and the trie visits charged. -/
+def lookupName (name : Name) (tree : NameTrie α) : WorkM (Option α) := do
+  let path ← encode name
+  WorkM.account (lookup path tree)
+
+def insertName (name : Name) (value : α) (tree : NameTrie α) : WorkM (NameTrie α) := do
+  let path ← encode name
+  WorkM.account (insert value path tree)
+
+theorem lookupName_result (name : Name) (tree : NameTrie α) :
+    (lookupName name tree).result = (lookup (key name) tree).1 := rfl
+
+theorem lookupName_cost (name : Name) (tree : NameTrie α) :
+    (lookupName name tree).cost = 25 * name.text.utf8ByteSize + (lookup (key name) tree).2 := rfl
+
+theorem insertName_result (name : Name) (value : α) (tree : NameTrie α) :
+    (insertName name value tree).result = (insert value (key name) tree).1 := rfl
+
+theorem insertName_cost (name : Name) (value : α) (tree : NameTrie α) :
+    (insertName name value tree).cost = 25 * name.text.utf8ByteSize + (insert value (key name) tree).2 := rfl
+
 /-- A declaration's identifier processing allowance: an allowance per UTF-8 byte for
 encoding and walking the key, plus a constant per declaration visit. -/
 def declarationBudget (name : Name) : Nat :=
   49 * name.text.utf8ByteSize + 4
 
-/-- Encode once, check novelty, then check the declaration before inserting the
-key. Success releases the completed index. Refusal retains the work already
-performed, including the producer-supplied charge for a declaration check. -/
-def indexDeclarations {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
+/-- Encode each name once. Bind charges encoding, lookup, checking and
+insertion, including the work already spent on a refused declaration. -/
+private def indexDeclarationsWork {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
     (check : Nat → δ → Except ε Unit × Nat) :
-    NameTrie Unit → Nat → List δ → Except ε (NameTrie Unit) × Nat
-  | seen, _, [] => (.ok seen, 0)
-  | seen, i, d :: rest =>
+    NameTrie Unit → Nat → List δ → WorkM (Except ε (NameTrie Unit))
+  | seen, _, [] => pure (.ok seen)
+  | seen, i, d :: rest => do
+    let path ← encode (name d)
+    WorkM.charge 1
+    let found ← WorkM.account (lookup path seen)
+    if found.isSome then
+      return .error (duplicate i d)
+    else
+      match ← WorkM.account (check i d) with
+      | .error issue => return .error issue
+      | .ok () =>
+        let next ← WorkM.account (insert () path seen)
+        indexDeclarationsWork name duplicate check next (i + 1) rest
+
+def indexDeclarations {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
+    (check : Nat → δ → Except ε Unit × Nat) (seen : NameTrie Unit) (i : Nat) (decls : List δ) :
+    Except ε (NameTrie Unit) × Nat :=
+  let indexed := indexDeclarationsWork name duplicate check seen i decls
+  (indexed.result, indexed.cost)
+
+theorem indexDeclarations_nil {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
+    (check : Nat → δ → Except ε Unit × Nat) (seen : NameTrie Unit) (i : Nat) :
+    indexDeclarations name duplicate check seen i [] = (.ok seen, 0) := rfl
+
+theorem indexDeclarations_cons {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
+    (check : Nat → δ → Except ε Unit × Nat) (seen : NameTrie Unit) (i : Nat) (d : δ) (rest : List δ) :
+    indexDeclarations name duplicate check seen i (d :: rest) =
     let written := name d
     let path := key written
     let (found, looked) := lookup path seen
@@ -170,7 +221,16 @@ def indexDeclarations {δ ε : Type} (name : δ → Name) (duplicate : Nat → �
       | (.ok (), checked) =>
         let (next, inserted) := insert () path seen
         let (result, tail) := indexDeclarations name duplicate check next (i + 1) rest
-        (result, work + checked + inserted + tail)
+        (result, work + checked + inserted + tail) := by
+  simp only [indexDeclarations, indexDeclarationsWork, Bind.bind, Pure.pure, encode,
+    WorkM.bind, WorkM.charge, WorkM.pure, WorkM.account]
+  by_cases found : (lookup (key (name d)) seen).1.isSome = true
+  · simp only [found, ↓reduceIte, Nat.add_zero, Nat.add_assoc]
+  · cases h : check i d with
+    | mk result spent =>
+      cases result with
+      | error => simp [found, Nat.add_assoc]
+      | ok u => cases u; simp [found, Nat.add_assoc]
 
 /-- A caller needing only validation projects away the completed index. -/
 def checkDeclarations {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
@@ -194,7 +254,7 @@ theorem checkDeclarations_cons {δ ε : Type} (name : δ → Name) (duplicate : 
           let (next, inserted) := insert () path seen
           let (result, tail) := checkDeclarations name duplicate check next (i + 1) rest
           (result, work + checked + inserted + tail) := by
-  simp only [checkDeclarations, indexDeclarations]
+  simp only [checkDeclarations, indexDeclarations_cons]
   split
   · rfl
   · split <;> rfl
@@ -207,7 +267,7 @@ theorem indexDeclarations_represents {δ ε : Type} (name : δ → Name) (duplic
   induction decls generalizing seen names i with
   | nil => cases built; simpa using represents
   | cons d rest ih =>
-    simp only [indexDeclarations] at built
+    simp only [indexDeclarations_cons] at built
     split at built
     · contradiction
     · split at built
@@ -228,7 +288,7 @@ theorem indexDeclarations_work_le {δ ε : Type} (name : δ → Name) (duplicate
     have inserted := insert_work_eq () (key (name d)) seen
     have checked := check_work i d
     have length := key_length (name d)
-    simp only [indexDeclarations, List.map_cons, List.sum_cons, declarationBudget]
+    simp only [indexDeclarations_cons, List.map_cons, List.sum_cons, declarationBudget]
     split
     · omega
     · cases hc : check i d with

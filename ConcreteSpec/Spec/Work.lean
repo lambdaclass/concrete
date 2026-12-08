@@ -90,3 +90,7 @@ theorem except_bind_cost {ε : Type} (a : ExceptT ε WorkM α) (f : α → Excep
 
 end WorkM
 end ConcreteSpec
+
+#guard_msgs (drop info) in #print axioms ConcreteSpec.WorkM.account.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.WorkM.charge.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.WorkM.pure.eq_1

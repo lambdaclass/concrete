@@ -261,20 +261,14 @@ private def twoAddView : AdmissionView := .zero twoAddProgram
 private def twoAddCore : CoreInput earlyFixtureLanguage :=
   ⟨elaborationSource.project, slice0, .straightLine twoAddView rfl⟩
 
-private def twoAddBatch : ConcreteSpec.Admission.Batch twoAddView.program :=
-  ⟨[⟨2, .u8, .copy ⟨0⟩, .copy ⟨1⟩,
-      [(⟨1⟩, ⟨.scalar (.int .u8), true, false, some (.int .u8 23), []⟩),
-       (⟨0⟩, ⟨.scalar (.int .u8), true, false, some (.int .u8 19), []⟩)]⟩,
-    ⟨3, .u8, .copy ⟨2⟩, .int .u8 1,
-      [(⟨2⟩, ⟨.scalar (.int .u8), true, false, some (.int .u8 42), []⟩),
-       (⟨1⟩, ⟨.scalar (.int .u8), true, true, some (.int .u8 23), []⟩),
-       (⟨0⟩, ⟨.scalar (.int .u8), true, true, some (.int .u8 19), []⟩)]⟩], rfl⟩
-
 private def twoAddInputBatch : ConcreteSpec.Admission.InputBatch twoAddCore :=
-  ⟨twoAddView, ⟨rfl, rfl, rfl⟩, twoAddBatch⟩
+  (ConcreteSpec.Admission.admitInput twoAddCore).toOption.get (by with_unfolding_all rfl)
 
-private def dAdd2 : ConcreteSpec.Admission.Discharge := twoAddBatch.discharges[0]'(by decide)
-private def dAdd3 : ConcreteSpec.Admission.Discharge := twoAddBatch.discharges[1]'(by decide)
+private def dAdd2 : ConcreteSpec.Admission.Discharge :=
+  twoAddInputBatch.batch.discharges[0]'(by decide +kernel)
+
+private def dAdd3 : ConcreteSpec.Admission.Discharge :=
+  twoAddInputBatch.batch.discharges[1]'(by decide +kernel)
 
 set_option maxRecDepth 4096 in
 private theorem twoAdd_wf : twoAddCore.WF :=

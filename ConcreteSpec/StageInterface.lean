@@ -1512,13 +1512,35 @@ private theorem rowWithWork_work {α : Type} (xs : List α) (n : Nat) :
     | zero => simp [rowWithWork]
     | succ n => simpa [rowWithWork] using ih n
 
+def StraightBinding.destinationWidth (binding : StraightBinding) : Nat :=
+  (binding.destination.map fun x => x.id.log2 + 1).getD 0
+
+def StraightProgram.destinationWidths (program : StraightProgram) : Nat :=
+  (program.bindings.map (·.statement.destinationWidth)).sum
+
+/-- The width check bounds the identity comparison by the width of the
+candidate. A diagnostic naming a wider variable still scans the rows once. -/
+private def hasBinding (x : Var) (candidate : Option Var) : Bool :=
+  candidate.any fun y => y.id.log2 == x.id.log2 && y == x
+
+private theorem hasBinding_eq (x : Var) (candidate : Option Var) :
+    hasBinding x candidate = (candidate == some x) := by
+  cases candidate with
+  | none => rfl
+  | some y =>
+    by_cases same : y = x
+    · subst y; simp [hasBinding]
+    · have unequal : (y == x) = false := by simp [same]
+      simp [hasBinding, unequal]
+
 private def findBindingWithWork (x : Var) : List LocatedStraightBinding → Option Surface0.Span × Nat
   | [] => (none, 1)
   | row :: rest =>
-    if row.statement.destination == some x then (some row.declarationSpan, 1)
+    let work := row.statement.destinationWidth + 1
+    if hasBinding x row.statement.destination then (some row.declarationSpan, work)
     else
-      let (span, work) := findBindingWithWork x rest
-      (span, work + 1)
+      let (span, tail) := findBindingWithWork x rest
+      (span, work + tail)
 
 private theorem findBindingWithWork_result (x : Var) (bindings : List LocatedStraightBinding) :
     (findBindingWithWork x bindings).1 =
@@ -1526,15 +1548,16 @@ private theorem findBindingWithWork_result (x : Var) (bindings : List LocatedStr
   induction bindings with
   | nil => rfl
   | cons row rest ih =>
-    simp only [findBindingWithWork, List.find?_cons]
+    simp only [findBindingWithWork, hasBinding_eq, List.find?_cons]
     split <;> simp [*, Option.map]
 
 private theorem findBindingWithWork_work_le (x : Var) (bindings : List LocatedStraightBinding) :
-    (findBindingWithWork x bindings).2 ≤ bindings.length + 1 := by
+    (findBindingWithWork x bindings).2 ≤
+      bindings.length + (bindings.map (·.statement.destinationWidth)).sum + 1 := by
   induction bindings with
   | nil => exact Nat.le_refl _
   | cons row rest ih =>
-    simp only [findBindingWithWork, List.length_cons]
+    simp only [findBindingWithWork, List.length_cons, List.map_cons, List.sum_cons]
     split <;> omega
 
 private def StraightBinding.diagnosticReads (b : StraightBinding) : List ConcreteSpec.Atom :=
@@ -1604,7 +1627,7 @@ theorem StraightProgram.locateWithWork_result (p : StraightProgram) (occurrence 
     rowWithWork_end, decide_eq_true_eq, findBindingWithWork_result, StraightBinding.diagnosticReads_eq]
 
 theorem StraightProgram.locateWithWork_work_le (p : StraightProgram) (occurrence : WrittenOccurrence) :
-    (p.locateWithWork occurrence).2 ≤ p.declarations.length + p.bindings.length + 6 := by
+    (p.locateWithWork occurrence).2 ≤ p.declarations.length + p.bindings.length + p.destinationWidths + 6 := by
   cases occurrence with
   | declaration i =>
     have bound := rowWithWork_work p.declarations i
@@ -1617,7 +1640,7 @@ theorem StraightProgram.locateWithWork_work_le (p : StraightProgram) (occurrence
   | annotation pos => simp [locateWithWork]
   | binding x =>
     have bound := findBindingWithWork_work_le x p.bindings
-    simp only [locateWithWork]
+    simp only [locateWithWork, StraightProgram.destinationWidths]
     omega
   | operand pos slot =>
     unfold locateWithWork
@@ -1741,7 +1764,7 @@ private theorem relatedWithWork_result (p : StraightProgram) (items : List (Name
       cases (relatedWithWork p rest).1 <;> rfl
 
 private theorem relatedWithWork_work_le (p : StraightProgram) (items : List (Name × WrittenOccurrence)) :
-    (relatedWithWork p items).2 ≤ items.length * (p.declarations.length + p.bindings.length + 7) := by
+    (relatedWithWork p items).2 ≤ items.length * (p.declarations.length + p.bindings.length + p.destinationWidths + 7) := by
   induction items with
   | nil => simp [relatedWithWork]
   | cons item rest ih =>
@@ -1785,11 +1808,13 @@ theorem AdmissionView.render_eq (v : AdmissionView) (r : Admission.Refusal) :
       (v.located.locate occurrence).map (fun span => (label, surfaceFileSpan span))) (relatedOccurrences r)) <;> rfl
 
 theorem AdmissionView.render_work_le (v : AdmissionView) (r : Admission.Refusal) :
-    (v.renderWithWork r).2 ≤ 2 * v.located.declarations.length + 7 * v.located.bindings.length + 14 := by
+    (v.renderWithWork r).2 ≤
+      2 * v.located.declarations.length + 7 * v.located.bindings.length +
+        2 * v.located.destinationWidths + 14 := by
   have convert := v.locatedWithWork_work_le
   have locate := v.located.locateWithWork_work_le (primaryOccurrence r)
   have related := relatedWithWork_work_le v.located (relatedOccurrences r)
-  have sub := Nat.mul_le_mul_right (v.located.declarations.length + v.located.bindings.length + 7)
+  have sub := Nat.mul_le_mul_right (v.located.declarations.length + v.located.bindings.length + v.located.destinationWidths + 7)
     (relatedOccurrences_length r)
   rw [Nat.one_mul] at sub
   simp only [renderWithWork, locatedWithWork_result]
@@ -2413,8 +2438,8 @@ theorem declarationOrigins_work (decls : List Surface1.Decl)
 /-- Query the validated declaration index and charge UTF-8 key encoding and
 trie nodes inspected. -/
 def declaredWithWork (index : NameTrie Unit) (name : String) : Bool × Nat :=
-  let (entry, work) := NameTrie.lookup (NameTrie.key ⟨name⟩) index
-  (entry.isSome, 25 * name.utf8ByteSize + work)
+  let checked := NameTrie.lookupName ⟨name⟩ index
+  (checked.result.isSome, checked.cost)
 
 theorem declared_work_le (index : NameTrie Unit) (name : String) :
     (declaredWithWork index name).2 ≤ 33 * name.utf8ByteSize + 1 := by
@@ -2427,8 +2452,8 @@ theorem declared_work_le (index : NameTrie Unit) (name : String) :
 /-- Encoding a written local costs 25 ticks per UTF-8 byte. Trie lookup
 then charges for the actual nodes visited. -/
 def resolveLocalWithWork (index : NameTrie Var) (name : String) : Option Var × Nat :=
-  let (value, work) := NameTrie.lookup (NameTrie.key ⟨name⟩) index
-  (value, 25 * name.utf8ByteSize + work)
+  let checked := NameTrie.lookupName ⟨name⟩ index
+  (checked.result, checked.cost)
 
 theorem resolveLocal_work_le (index : NameTrie Var) (name : String) :
     (resolveLocalWithWork index name).2 ≤ 33 * name.utf8ByteSize + 1 := by
@@ -2439,12 +2464,12 @@ theorem resolveLocal_work_le (index : NameTrie Var) (name : String) :
   exact Nat.le_trans (Nat.add_le_add_left bound _) (by omega)
 
 def extendLocalsWithWork (name : String) (x : Var) (index : NameTrie Var) : NameTrie Var × Nat :=
-  let (next, work) := NameTrie.insert x (NameTrie.key ⟨name⟩) index
-  (next, 25 * name.utf8ByteSize + work)
+  let inserted := NameTrie.insertName ⟨name⟩ x index
+  (inserted.result, inserted.cost)
 
 theorem extendLocals_work (name : String) (x : Var) (index : NameTrie Var) :
     (extendLocalsWithWork name x index).2 = 41 * name.utf8ByteSize + 2 := by
-  simp only [extendLocalsWithWork, NameTrie.insert_work_eq, NameTrie.key_length]
+  simp only [extendLocalsWithWork, NameTrie.insertName_cost, NameTrie.insert_work_eq, NameTrie.key_length]
   change 25 * name.utf8ByteSize + 2 * (8 * name.utf8ByteSize + 1) = _
   omega
 
@@ -2453,11 +2478,12 @@ private theorem resolveLocal_extend (scope : Scope) (index : NameTrie Var)
     (name : String) (x : Var) (query : String) :
     (resolveLocalWithWork (extendLocalsWithWork name x index).1 query).1 =
       ((name, x) :: scope).lookup query := by
-  simp only [resolveLocalWithWork, extendLocalsWithWork, NameTrie.lookup_insert, NameTrie.key_inj, List.lookup_cons]
+  simp only [resolveLocalWithWork, extendLocalsWithWork, NameTrie.lookupName_result, NameTrie.insertName_result,
+    NameTrie.lookup_insert, NameTrie.key_inj, List.lookup_cons]
   by_cases eq : query = name
   · simp [eq]
   · have unequal : (query == name) = false := by simp [eq]
-    simpa [resolveLocalWithWork, eq, unequal] using represents query
+    simpa [resolveLocalWithWork, NameTrie.lookupName_result, eq, unequal] using represents query
 
 private def lowerLeft0 (rhs : Rhs) (s : State) (right : Surface0.Expr) : LocatedAtom × State :=
   match right with
@@ -2589,7 +2615,7 @@ theorem prepareSurface0Work_result (ast : Surface0.Program) (purpose : Purpose) 
   · simp only [prepareSurface0Work, prepareSurface0Reference, entry, ↓reduceIte,
       WorkM.except_lift, WorkM.except_bind, WorkM.except_pure, Bind.bind, Except.bind, Pure.pure, Except.pure]
     exact body0Work_result [] .empty (fun n => by
-      unfold resolveLocalWithWork
+      simp only [resolveLocalWithWork, NameTrie.lookupName_result]
       cases NameTrie.key ⟨n⟩ <;> rfl) _ _ _
   · simp only [prepareSurface0Work, prepareSurface0Reference, entry, ↓reduceIte,
       WorkM.except_lift, WorkM.except_bind, WorkM.except_throw, Bind.bind, Except.bind]
@@ -3201,7 +3227,7 @@ theorem prepareSurface1_eq (src : Surface1.SourceProgram) (purpose : Purpose) :
       simp [Surface1.SourceProgram.declNames, List.mem_map]
     have localEq := body1Using_localIndex (fun name => (declaredWithWork index name).1)
       (declarationOriginsWithWork src.decls [] 0).1 context src.closeBrace [] .empty
-      (fun name => by unfold resolveLocalWithWork; cases NameTrie.key ⟨name⟩ <;> rfl) {} src.body
+      (fun name => by simp only [resolveLocalWithWork, NameTrie.lookupName_result]; cases NameTrie.key ⟨name⟩ <;> rfl) {} src.body
     simp only [Except.map, Bind.bind, Except.bind, body1, body1WithWork_result]
     by_cases main : Slice0Rules.EntryName src.name
     · simp only [main, not_true_eq_false, ↓reduceIte, Pure.pure, Except.pure]
@@ -4345,3 +4371,6 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlySafetyWithWork.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.sliceLanguage._sparseCasesOn_11.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.sliceLanguage._sparseCasesOn_12.else_eq
+
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightBinding.destinationWidth.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.destinationWidths.eq_1
