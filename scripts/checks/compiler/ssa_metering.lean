@@ -213,6 +213,8 @@ private def reviewedRecursion (parent name : Name) : Bool :=
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.reverseRowsWithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.body1WithWork ||
+      [`ConcreteSpec.StageInterface.rowWithWork, `ConcreteSpec.StageInterface.findBindingWithWork,
+       `ConcreteSpec.StageInterface.locatedRowsWithWork, `ConcreteSpec.StageInterface.relatedWithWork].contains parent ||
       [static ++ `matchFunctionAdds, static ++ `checkFrameRows].contains parent ||
       [`checkBlocks, `checkFunctions, `checkPlanRows, `walk, `indexClosureRows,
        `CheckEnv.checkBindings, `CheckEnv.ofSlotsMetered, `checkOperands,
@@ -264,6 +266,12 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   (name == `ConcreteSpec.Surface0.instDecidableUnreservedLocalName &&
     [`ConcreteSpec.StageInterface.SurfacePreparation.checkDeclaration,
      `ConcreteSpec.StageInterface.SurfacePreparation.checkBinderWithWork].contains parent) ||
+  -- One Var comparison per visited binding. Every converted Slice 0 row
+  -- reserves work for its two possible operand spans and the final reversal.
+  (parent == `ConcreteSpec.StageInterface.findBindingWithWork._f &&
+    name == `ConcreteSpec.instDecidableEqVar) ||
+  (parent == `ConcreteSpec.StageInterface.locatedRowsWithWork._f &&
+    [`List.map, `List.reverse].contains name) ||
   singleCase || paidEquality || (tagEquality && name == `instDecidableEqNat) ||
     (parent == `Concrete.Memory.SSAStaticCheck.orderSources && name == `Nat.beq) ||
     (name == `Nat.mul &&
@@ -316,6 +324,7 @@ private def audit (plant : Option Name) : MetaM Unit := do
     `ConcreteSpec.NameTrie.indexDeclarations,
     `ConcreteSpec.StageInterface.SurfacePreparation.bodyContext,
     `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork,
+    `ConcreteSpec.StageInterface.AdmissionView.renderWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.declaredWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.resolveLocalWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.extendLocalsWithWork,

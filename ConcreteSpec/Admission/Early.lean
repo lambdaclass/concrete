@@ -261,7 +261,7 @@ theorem checkInput_and_checkStatic_first_bad_literal
       have hlocate : (AdmissionView.zero p).located.locate (.operation j) = some b.operationSpan := by
         rw [StraightProgram.locate, ite_eq_right (by rw [hlen]; exact Nat.ne_of_lt hj), hget]
       have hrel : relatedOccurrences (.atPosition j .operation .additionOverflowUnproven) = [] := rfl
-      simp only [AdmissionView.render, hsel, hlocate, hrel]
+      simp only [AdmissionView.render_eq, hsel, hlocate, hrel]
       rfl
     exact ⟨j, hj, causeOverflow, checkInput_of_checkProgram_error hdec hov hrenOv, rfl, hprefix⟩
 

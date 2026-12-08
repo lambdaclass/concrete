@@ -890,7 +890,7 @@ private theorem render_atPosition_some (v : AdmissionView) (pos : Nat) (locus : 
     | _ => exact ⟨[], rfl⟩
   obtain ⟨span, hs⟩ := hprimary
   obtain ⟨related, hr⟩ := hrelated
-  exact ⟨_, by simp only [AdmissionView.render, primaryOccurrence, hs, hr]; rfl⟩
+  exact ⟨_, by simp only [AdmissionView.render_eq, primaryOccurrence, hs, hr]; rfl⟩
 
 /-- A refused binding's named occurrence is located: its operation, binder, operand slot or
 constructor name. -/
@@ -931,7 +931,7 @@ theorem render_of_checkProgramWith_error (policy : ArithmeticPolicy) (v : Admiss
     rw [Nat.zero_add, hlen] at hlt
     obtain ⟨⟨_, span⟩, hget⟩ := getElem?_some_of_lt v.located.declarations hlt
     rcases hshape with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, _, rfl⟩
-    all_goals exact ⟨_, by simp [AdmissionView.render, primaryOccurrence,
+    all_goals exact ⟨_, by simp [AdmissionView.render_eq, primaryOccurrence,
       StraightProgram.locate, relatedOccurrences, hget]; rfl⟩
   | ok _ =>
     rw [hd] at herr; rw [view_program_eq] at herr

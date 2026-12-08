@@ -1432,6 +1432,83 @@ def StraightProgram.readsAt (p : StraightProgram) (position : Nat) : List (Concr
     | .abort => []
   else (p.bindings[position]?.map fun b => b.statement.reads.zip b.operandSpans).getD []
 
+/-- An indexed read distinguishes the slot immediately after the last row
+from indices beyond it. The work counts the visited cells or empty case. -/
+private def rowWithWork {α : Type} : List α → Nat → Option α × Bool × Nat
+  | [], 0 => (none, true, 1)
+  | [], _ + 1 => (none, false, 1)
+  | row :: _, 0 => (some row, false, 1)
+  | _ :: tail, n + 1 =>
+    let (row, atEnd, work) := rowWithWork tail n
+    (row, atEnd, work + 1)
+
+private theorem rowWithWork_value {α : Type} (xs : List α) (n : Nat) :
+    (rowWithWork xs n).1 = xs[n]? := by
+  induction xs generalizing n with
+  | nil => cases n <;> rfl
+  | cons x xs ih => cases n <;> simp [rowWithWork, ih]
+
+private theorem rowWithWork_end {α : Type} (xs : List α) (n : Nat) :
+    (rowWithWork xs n).2.1 = decide (n = xs.length) := by
+  induction xs generalizing n with
+  | nil => cases n <;> rfl
+  | cons x xs ih => cases n <;> simp [rowWithWork, ih]
+
+private theorem rowWithWork_work {α : Type} (xs : List α) (n : Nat) :
+    (rowWithWork xs n).2.2 ≤ xs.length + 1 := by
+  induction xs generalizing n with
+  | nil => cases n <;> exact Nat.le_refl _
+  | cons x xs ih =>
+    cases n with
+    | zero => simp [rowWithWork]
+    | succ n => simpa [rowWithWork] using ih n
+
+private def findBindingWithWork (x : Var) : List LocatedStraightBinding → Option Surface0.Span × Nat
+  | [] => (none, 1)
+  | row :: rest =>
+    if row.statement.destination == some x then (some row.declarationSpan, 1)
+    else
+      let (span, work) := findBindingWithWork x rest
+      (span, work + 1)
+
+private theorem findBindingWithWork_result (x : Var) (bindings : List LocatedStraightBinding) :
+    (findBindingWithWork x bindings).1 =
+      (bindings.find? (fun b => b.statement.destination == some x)).map (·.declarationSpan) := by
+  induction bindings with
+  | nil => rfl
+  | cons row rest ih =>
+    simp only [findBindingWithWork, List.find?_cons]
+    split <;> simp [*, Option.map]
+
+private theorem findBindingWithWork_work_le (x : Var) (bindings : List LocatedStraightBinding) :
+    (findBindingWithWork x bindings).2 ≤ bindings.length + 1 := by
+  induction bindings with
+  | nil => exact Nat.le_refl _
+  | cons row rest ih =>
+    simp only [findBindingWithWork, List.length_cons]
+    split <;> omega
+
+private def StraightBinding.diagnosticReads (b : StraightBinding) : List ConcreteSpec.Atom :=
+  match b.rhs with
+  | .scalar (.atom a) => [a.toCore]
+  | .scalar (.add l r) => [l.toCore, r.toCore]
+  | .move x => [.move x]
+  | .construct _ => []
+
+private theorem StraightBinding.diagnosticReads_eq (b : StraightBinding) :
+    b.diagnosticReads = b.reads := by
+  unfold diagnosticReads StraightBinding.reads
+  cases b.rhs with
+  | scalar e => cases e <;> rfl
+  | move | construct => rfl
+
+private theorem StraightBinding.diagnosticReads_length_le (b : StraightBinding) :
+    b.diagnosticReads.length ≤ 2 := by
+  unfold diagnosticReads
+  cases b.rhs with
+  | scalar e => cases e <;> simp
+  | move | construct => simp
+
 /-- The span of a written occurrence. -/
 def StraightProgram.locate (p : StraightProgram) : WrittenOccurrence → Option Surface0.Span
   | .declaration index => p.declarations[index]?.map Prod.snd
@@ -1443,6 +1520,76 @@ def StraightProgram.locate (p : StraightProgram) : WrittenOccurrence → Option 
   | .constructorName position => p.bindings[position]?.bind (·.constructorSpan)
   | .annotation _ => none
   | .binding x => (p.bindings.find? (fun b => b.statement.destination == some x)).map (·.declarationSpan)
+
+/-- Meter the lookup named by a refusal. The end sentinel removes a
+separate length traversal when locating an operation or its operand. -/
+def StraightProgram.locateWithWork (p : StraightProgram) :
+    WrittenOccurrence → Option Surface0.Span × Nat
+  | .declaration index =>
+    let (row, _, work) := rowWithWork p.declarations index
+    (row.map Prod.snd, work)
+  | .binder position =>
+    let (row, _, work) := rowWithWork p.bindings position
+    (row.map (·.declarationSpan), work)
+  | .operation position =>
+    let (row, atEnd, work) := rowWithWork p.bindings position
+    (if atEnd then some p.endSpan else row.map (·.operationSpan), work)
+  | .operand position slot =>
+    let (row, atEnd, work) := rowWithWork p.bindings position
+    let reads := if atEnd then
+      match p.ending with
+      | .ret a result => [(a.toCore, result)]
+      | .abort => []
+    else (row.map fun b => b.statement.diagnosticReads.zip b.operandSpans).getD []
+    let (operand, _, indexed) := rowWithWork reads slot
+    (operand.map Prod.snd, work + indexed + 2)
+  | .constructorName position =>
+    let (row, _, work) := rowWithWork p.bindings position
+    (row.bind (·.constructorSpan), work)
+  | .annotation _ => (none, 1)
+  | .binding x => findBindingWithWork x p.bindings
+
+theorem StraightProgram.locateWithWork_result (p : StraightProgram) (occurrence : WrittenOccurrence) :
+    (p.locateWithWork occurrence).1 = p.locate occurrence := by
+  cases occurrence <;> simp only [locateWithWork, locate, readsAt, rowWithWork_value,
+    rowWithWork_end, decide_eq_true_eq, findBindingWithWork_result, StraightBinding.diagnosticReads_eq]
+
+theorem StraightProgram.locateWithWork_work_le (p : StraightProgram) (occurrence : WrittenOccurrence) :
+    (p.locateWithWork occurrence).2 ≤ p.declarations.length + p.bindings.length + 6 := by
+  cases occurrence with
+  | declaration i =>
+    have bound := rowWithWork_work p.declarations i
+    change (rowWithWork p.declarations i).2.2 ≤ _
+    omega
+  | binder pos | operation pos | constructorName pos =>
+    have bound := rowWithWork_work p.bindings pos
+    change (rowWithWork p.bindings pos).2.2 ≤ _
+    omega
+  | annotation pos => simp [locateWithWork]
+  | binding x =>
+    have bound := findBindingWithWork_work_le x p.bindings
+    simp only [locateWithWork]
+    omega
+  | operand pos slot =>
+    unfold locateWithWork
+    let reads := if (rowWithWork p.bindings pos).2.1 then
+      match p.ending with
+      | .ret a result => [(a.toCore, result)]
+      | .abort => []
+    else ((rowWithWork p.bindings pos).1.map fun b => b.statement.diagnosticReads.zip b.operandSpans).getD []
+    have size : reads.length ≤ 2 := by
+      unfold reads
+      split
+      · cases p.ending <;> simp
+      · cases (rowWithWork p.bindings pos).1 with
+        | none => decide
+        | some row =>
+          simp only [Option.map_some, Option.getD_some, List.length_zip]
+          exact Nat.le_trans (Nat.min_le_left _ _) row.statement.diagnosticReads_length_le
+    have base := rowWithWork_work p.bindings pos
+    have indexed := rowWithWork_work reads slot
+    change (rowWithWork p.bindings pos).2.2 + (rowWithWork reads slot).2.2 + 2 ≤ _
+    omega
 
 /-- The occurrence a locus names at a body position. -/
 def occurrenceAt (position : Nat) : Admission.Locus → WrittenOccurrence
@@ -1480,12 +1627,124 @@ theorem AdmissionView.zero_readsAt (p : EarlyProgram) (position : Nat) :
       rcases b with ⟨⟨_, e⟩, _, _, _, _⟩
       cases e <;> rfl
 
-/-- Render a checker refusal at its selected occurrences. -/
-def AdmissionView.render (v : AdmissionView) (r : Admission.Refusal) : Option RefusalCause := do
-  let primary ← v.located.locate (primaryOccurrence r)
-  let related ← (relatedOccurrences r).mapM fun (label, occurrence) =>
-    (v.located.locate occurrence).map fun span => (label, surfaceFileSpan span)
-  return .core v.context (surfaceFileSpan primary) related r
+private def locatedRowsWithWork :
+    List LocatedBinding → List LocatedStraightBinding → Nat → List LocatedStraightBinding × Nat
+  | [], acc, work => (acc.reverse, work)
+  | b :: rest, acc, work =>
+    let row : LocatedStraightBinding := ⟨.slice0 b.statement, b.operationSpan, b.declarationSpan,
+      b.readSpans.map Prod.snd, b.name, none⟩
+    locatedRowsWithWork rest (row :: acc) (work + 5)
+
+private theorem locatedRows_result (bindings : List LocatedBinding) (acc : List LocatedStraightBinding)
+    (work : Nat) :
+    (locatedRowsWithWork bindings acc work).1 = acc.reverse ++ bindings.map (fun b =>
+      ⟨.slice0 b.statement, b.operationSpan, b.declarationSpan, b.readSpans.map Prod.snd, b.name, none⟩) := by
+  induction bindings generalizing acc work with
+  | nil => simp [locatedRowsWithWork]
+  | cons row rest ih => simp [locatedRowsWithWork, ih, List.reverse_cons, List.append_assoc]
+
+private theorem locatedRows_work (bindings : List LocatedBinding) (acc : List LocatedStraightBinding)
+    (work : Nat) :
+    (locatedRowsWithWork bindings acc work).2 = work + 5 * bindings.length := by
+  induction bindings generalizing acc work with
+  | nil => simp [locatedRowsWithWork]
+  | cons row rest ih => simp [locatedRowsWithWork, ih]; omega
+
+/-- Locate a view once. Slice 0 charges for row visits, its at most two
+operand spans per row, emission, and the reversal. Slice 1 already has the
+located representation. -/
+def AdmissionView.locatedWithWork : AdmissionView → StraightProgram × Nat
+  | .one p => (p, 0)
+  | .zero p =>
+    let (bindings, work) := locatedRowsWithWork p.bindings [] 0
+    (⟨[], bindings, .ret p.ret p.resultSpan, p.returnSpan⟩, work)
+
+theorem AdmissionView.locatedWithWork_result (v : AdmissionView) :
+    v.locatedWithWork.1 = v.located := by
+  cases v <;> simp [locatedWithWork, located, locatedRows_result]
+
+theorem AdmissionView.locatedWithWork_work_le (v : AdmissionView) :
+    v.locatedWithWork.2 ≤ 5 * v.located.bindings.length := by
+  cases v <;> simp [locatedWithWork, located, locatedRows_work]
+
+private def relatedWithWork (p : StraightProgram) :
+    List (Name × WrittenOccurrence) → Option (List (Name × FileSpan)) × Nat
+  | [] => (some [], 0)
+  | (label, occurrence) :: rest =>
+    let (located, work) := p.locateWithWork occurrence
+    match located with
+    | none => (none, work + 1)
+    | some span =>
+      let (tail, emitted) := relatedWithWork p rest
+      (tail.map ((label, surfaceFileSpan span) :: ·), work + emitted + 1)
+
+private theorem relatedWithWork_result (p : StraightProgram) (items : List (Name × WrittenOccurrence)) :
+    (relatedWithWork p items).1 = items.mapM (fun (label, occurrence) =>
+      (p.locate occurrence).map (fun span => (label, surfaceFileSpan span))) := by
+  induction items with
+  | nil => rfl
+  | cons item rest ih =>
+    obtain ⟨label, occurrence⟩ := item
+    simp only [relatedWithWork, StraightProgram.locateWithWork_result, List.mapM_cons]
+    cases p.locate occurrence
+    · rfl
+    · rw [← ih]
+      cases (relatedWithWork p rest).1 <;> rfl
+
+private theorem relatedWithWork_work_le (p : StraightProgram) (items : List (Name × WrittenOccurrence)) :
+    (relatedWithWork p items).2 ≤ items.length * (p.declarations.length + p.bindings.length + 7) := by
+  induction items with
+  | nil => simp [relatedWithWork]
+  | cons item rest ih =>
+    obtain ⟨label, occurrence⟩ := item
+    have bound := p.locateWithWork_work_le occurrence
+    simp only [relatedWithWork, List.length_cons, Nat.add_mul, Nat.one_mul]
+    split <;> omega
+
+private theorem relatedOccurrences_length (r : Admission.Refusal) :
+    (relatedOccurrences r).length ≤ 1 := by
+  cases r
+  case atPosition _ _ reason => cases reason <;> simp [relatedOccurrences]
+  all_goals simp [relatedOccurrences]
+
+/-- Render the primary and related occurrences from the same located view. -/
+def AdmissionView.renderWithWork (v : AdmissionView) (r : Admission.Refusal) :
+    Option RefusalCause × Nat :=
+  let (p, converted) := v.locatedWithWork
+  let (primary, inspected) := p.locateWithWork (primaryOccurrence r)
+  match primary with
+  | none => (none, converted + inspected + 1)
+  | some span =>
+    let (related, work) := relatedWithWork p (relatedOccurrences r)
+    (related.map (fun rows => .core v.context (surfaceFileSpan span) rows r), converted + inspected + work + 1)
+
+def AdmissionView.render (v : AdmissionView) (r : Admission.Refusal) : Option RefusalCause :=
+  (v.renderWithWork r).1
+
+theorem AdmissionView.render_eq (v : AdmissionView) (r : Admission.Refusal) :
+    v.render r = (do
+      let primary ← v.located.locate (primaryOccurrence r)
+      let related ← (relatedOccurrences r).mapM fun (label, occurrence) =>
+        (v.located.locate occurrence).map fun span => (label, surfaceFileSpan span)
+      return .core v.context (surfaceFileSpan primary) related r) := by
+  simp only [render, renderWithWork, locatedWithWork_result, StraightProgram.locateWithWork_result,
+    relatedWithWork_result, Bind.bind, Option.bind]
+  cases v.located.locate (primaryOccurrence r) with
+  | none => rfl
+  | some span =>
+    cases (List.mapM (fun (label, occurrence) =>
+      (v.located.locate occurrence).map (fun span => (label, surfaceFileSpan span))) (relatedOccurrences r)) <;> rfl
+
+theorem AdmissionView.render_work_le (v : AdmissionView) (r : Admission.Refusal) :
+    (v.renderWithWork r).2 ≤ 2 * v.located.declarations.length + 7 * v.located.bindings.length + 14 := by
+  have convert := v.locatedWithWork_work_le
+  have locate := v.located.locateWithWork_work_le (primaryOccurrence r)
+  have related := relatedWithWork_work_le v.located (relatedOccurrences r)
+  have sub := Nat.mul_le_mul_right (v.located.declarations.length + v.located.bindings.length + 7)
+    (relatedOccurrences_length r)
+  rw [Nat.one_mul] at sub
+  simp only [renderWithWork, locatedWithWork_result]
+  split <;> omega
 
 /-- A payload has the primary span selected by the fault and the spans of all selected related
 occurrences, in label order. The Core context and refusal identify the cited rule. -/
@@ -1497,7 +1756,7 @@ def AdmissionView.RefusalAt (v : AdmissionView) (r : Admission.Refusal) (cause :
 
 theorem AdmissionView.render_eq_some_iff (v : AdmissionView) (r : Admission.Refusal)
     (cause : RefusalCause) : v.render r = some cause ↔ v.RefusalAt r cause := by
-  simp [render, RefusalAt, Bind.bind, Option.bind_eq_some_iff, Pure.pure, eq_comm (a := cause)]
+  simp [render_eq, RefusalAt, Bind.bind, Option.bind_eq_some_iff, Pure.pure, eq_comm (a := cause)]
 
 def atomLiterals (a : Slice0.Atom) (span : Surface0.Span) : List (Nat × Surface0.Span) :=
   match a with
@@ -3457,7 +3716,7 @@ theorem SurfacePreparation.prepareSurface0_checkProgramWith_first_bad_literal
       | unusedBinding x => exact False.elim ((hnun x).1 rfl)
       | liveLinearBinding x => exact False.elim ((hnun x).2 rfl)
       | _ => rfl
-    simp only [AdmissionView.render, hlocate, hrel]
+    simp only [AdmissionView.render_eq, hlocate, hrel]
     rfl
   refine ⟨.atPosition k (.operand slot) reason, hcheckRun, hrender,
     by simpa [RefusalCause.rule, RefusalCause.citation] using hrule, ?_⟩
@@ -3660,7 +3919,7 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.binder.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.execution.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.failure.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.render.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.renderWithWork.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.slice.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.CoreInput.checkStatic.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.CoreInput.machineProgram.eq_1
