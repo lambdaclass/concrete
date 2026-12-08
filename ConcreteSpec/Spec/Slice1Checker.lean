@@ -1,3 +1,4 @@
+import ConcreteSpec.Spec.NameTrie
 import ConcreteSpec.Spec.Slice1Semantics
 import ConcreteSpec.Spec.Slice1Refusal
 import ConcreteSpec.Admission.Types
@@ -205,8 +206,9 @@ def checkCoreBodyWith (policy : ArithmeticPolicy) (Δ : Decls) (Γ : Ctx) (posit
 
 abbrev checkCoreBody := checkCoreBodyWith .static
 
-/-- The index selects the offending occurrence in the located declaration table. -/
-def checkDeclsFrom (seen : List Name) (index : Nat) : Decls → Except Refusal Unit
+/-- Reference specification for declaration priority. The index selects the
+offending occurrence in the located declaration table. -/
+noncomputable def checkDeclsFrom (seen : List Name) (index : Nat) : Decls → Except Refusal Unit
   | [] => .ok ()
   | d :: rest =>
     if d.name ∈ seen then .error (.duplicateStructName index d.name)
@@ -215,7 +217,104 @@ def checkDeclsFrom (seen : List Name) (index : Nat) : Decls → Except Refusal U
       rejectFound (firstRepeated? (d.fields.map Prod.fst)) (.duplicateDeclaredField index d.name)
       checkDeclsFrom (d.name :: seen) (index + 1) rest
 
-def checkDecls := checkDeclsFrom [] 0
+/-- A field check uses the same ordered novelty scan as the declaration table. -/
+def checkDeclarationFields (index : Nat) (d : StructDecl) :
+    Except Refusal Unit × Nat :=
+  NameTrie.checkDeclarations (fun field : Name × STy => field.1.text)
+    (fun _ field => .duplicateDeclaredField index d.name field.1)
+    (fun _ _ => (.ok (), 0)) .empty 0 d.fields
+
+def checkDeclaration (index : Nat) (d : StructDecl) : Except Refusal Unit × Nat :=
+  if d.name = ⟨"main"⟩ then (.error (.reservedStructName index d.name), 1)
+  else
+    let (result, work) := checkDeclarationFields index d
+    (result, work + 1)
+
+def checkDeclsWithWork : Decls → Except Refusal Unit × Nat :=
+  NameTrie.checkDeclarations (·.name.text)
+    (fun index d => .duplicateStructName index d.name) checkDeclaration .empty 0
+
+def checkDecls (decls : Decls) : Except Refusal Unit :=
+  (checkDeclsWithWork decls).1
+
+private theorem mem_nameTexts (name : Name) (names : List Name) :
+    name.text ∈ names.map Name.text ↔ name ∈ names := by
+  simp only [List.mem_map]
+  constructor
+  · rintro ⟨n, hn, e⟩
+    have same : n = name := by cases n; cases name; simpa using e
+    simpa [same] using hn
+  · intro h
+    exact ⟨name, h, rfl⟩
+
+private theorem fields_eq_firstRepeated (index : Nat) (owner : Name)
+    (fields : List (Name × STy)) (seen : NameTrie Unit) (names : List Name)
+    (represented : seen.Represents (names.map Name.text)) (i : Nat) :
+    (NameTrie.checkDeclarations (fun field : Name × STy => field.1.text)
+      (fun _ field => Refusal.duplicateDeclaredField index owner field.1)
+      (fun _ _ => (.ok (), 0)) seen i fields).1 =
+      rejectFound (firstRepeated? (fields.map Prod.fst) names) (Refusal.duplicateDeclaredField index owner) := by
+  induction fields generalizing seen names i with
+  | nil => rfl
+  | cons d rest ih =>
+    simp only [NameTrie.checkDeclarations, represented d.1.text, decide_eq_true_eq, mem_nameTexts,
+      List.map_cons, firstRepeated?]
+    by_cases h : d.1 ∈ names
+    · simp [h, rejectFound]
+    · simp only [h, ↓reduceIte]
+      exact ih _ (d.1 :: names) (represented.insert _) (i + 1)
+
+private theorem checkDeclsTrie_eq_reference (decls : Decls) (seen : NameTrie Unit)
+    (names : List Name) (represented : seen.Represents (names.map Name.text)) (i : Nat) :
+    (NameTrie.checkDeclarations (fun d : StructDecl => d.name.text)
+      (fun index d => .duplicateStructName index d.name) checkDeclaration seen i decls).1 =
+      checkDeclsFrom names i decls := by
+  induction decls generalizing seen names i with
+  | nil => rfl
+  | cons d rest ih =>
+    simp only [NameTrie.checkDeclarations, represented d.name.text, decide_eq_true_eq, mem_nameTexts,
+      checkDeclsFrom]
+    by_cases h : d.name ∈ names
+    · simp [h]
+    · simp only [h, ↓reduceIte, checkDeclaration]
+      by_cases hm : d.name = ⟨"main"⟩
+      · simp [hm]
+      · simp only [hm, ↓reduceIte]
+        have hf := fields_eq_firstRepeated i d.name d.fields .empty [] NameTrie.represents_empty 0
+        change (checkDeclarationFields i d).1 = _ at hf
+        cases hc : checkDeclarationFields i d with
+        | mk result work =>
+          cases result with
+          | error err => simp [hc, ← hf, bind, Except.bind]
+          | ok u =>
+            cases u
+            simp only [hc, ← hf, bind, Except.bind]
+            exact ih _ (d.name :: names) (represented.insert _) (i + 1)
+
+theorem checkDecls_eq_reference (decls : Decls) : checkDecls decls = checkDeclsFrom [] 0 decls :=
+  checkDeclsTrie_eq_reference decls .empty [] NameTrie.represents_empty 0
+
+@[simp] theorem checkDecls_nil : checkDecls [] = .ok () := rfl
+
+theorem checkDeclaration_work_le (i : Nat) (d : StructDecl) :
+    (checkDeclaration i d).2 ≤
+      1 + (d.fields.map fun field => NameTrie.declarationBudget field.1.text).sum := by
+  unfold checkDeclaration
+  split
+  · omega
+  · have fields := NameTrie.checkDeclarations_work_le
+      (fun field : Name × STy => field.1.text)
+      (fun _ field => Refusal.duplicateDeclaredField i d.name field.1)
+      (fun _ _ => (.ok (), 0)) (fun _ => 0) (fun _ _ => Nat.le_refl _) .empty 0 d.fields
+    simp only [Nat.add_zero] at fields
+    change (checkDeclarationFields i d).2 + 1 ≤ _
+    simpa [checkDeclarationFields, Nat.add_comm] using Nat.succ_le_succ fields
+
+theorem checkDecls_work_le (decls : Decls) :
+    (checkDeclsWithWork decls).2 ≤ (decls.map fun d =>
+      NameTrie.declarationBudget d.name.text +
+        (1 + (d.fields.map fun field => NameTrie.declarationBudget field.1.text).sum)).sum :=
+  NameTrie.checkDeclarations_work_le _ _ _ _ checkDeclaration_work_le .empty 0 decls
 
 /-- The sole executable Core checker for the straight-line fragment. -/
 def checkProgramWith (policy : ArithmeticPolicy) (p : Program) : Except Refusal (List Discharge) :=

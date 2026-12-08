@@ -1546,7 +1546,7 @@ theorem prepareSurface1_checkDecls {src : Surface1.SourceProgram} {purpose : Pur
   have hcore : List.map Prod.snd p.decls =
       src.decls.map fun d => ({ name := ⟨d.name⟩, copy := false, fields := [] } : StructDecl) := by
     simp [StraightProgram.decls, hdecl, Function.comp_def]
-  rw [hcore]
+  rw [hcore, checkDecls_eq_reference]
   exact declsChecked_checkDeclsFrom src.decls .empty [] NameTrie.represents_empty 0 (prepare_decls h)
 
 /-- A prepared program's Core declarations are its written structs, all linear. -/

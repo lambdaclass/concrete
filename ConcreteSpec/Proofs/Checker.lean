@@ -456,7 +456,7 @@ theorem checkDeclsFrom_iff (Δ : Decls) (seen : List Name) (index : Nat) :
           · exact hseen d' (Or.inr hd') hmem
 
 theorem checkDecls_iff (Δ : Decls) : checkDecls Δ = .ok () ↔ DeclsOk Δ := by
-  simp [checkDecls, checkDeclsFrom_iff]
+  simp [checkDecls_eq_reference, checkDeclsFrom_iff]
 
 theorem checkProgramWith_iff (policy : ArithmeticPolicy) (p : Program) :
     (∃ ds, checkProgramWith policy p = .ok ds) ↔
@@ -982,7 +982,7 @@ theorem checkProgramWith_policy_split (p : Program) :
     simp only
     split
     · rename_i heq; cases heq
-    · rename_i heq; cases heq; exact absurd hd (checkDecls_not_atPosition _ _ _)
+    · rename_i heq; cases heq; exact absurd (checkDecls_eq_reference _ ▸ hd) (checkDecls_not_atPosition _ _ _)
     · rename_i heq; exact heq
   | ok u => exact checkCoreBodyWith_policy_split p.decls p.body p.ending [] 0
 

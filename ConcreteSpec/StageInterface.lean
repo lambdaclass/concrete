@@ -2691,7 +2691,7 @@ theorem SurfacePreparation.prepareSurface0_checkProgramWith_first_bad_literal
   have hcheckRun : checkProgramWith .runtime (AdmissionView.zero p).program =
       .error (.atPosition k (.operand slot) reason) := by
     rw [hprog]
-    simpa [checkProgramWith, checkDecls, checkDeclsFrom] using hrun
+    simpa [checkProgramWith] using hrun
   have hrender : (AdmissionView.zero p).render (.atPosition k (.operand slot) reason) =
       some (.core .slice0 (surfaceFileSpan span) [] (.atPosition k (.operand slot) reason)) := by
     have hlocate : (AdmissionView.zero p).located.locate
@@ -2710,11 +2710,11 @@ theorem SurfacePreparation.prepareSurface0_checkProgramWith_first_bad_literal
   rcases hstatic with hsame | ⟨j, hj, hov, hprefix⟩
   · left
     rw [hprog]
-    simpa [checkProgramWith, checkDecls, checkDeclsFrom] using hsame
+    simpa [checkProgramWith] using hsame
   · right
     refine ⟨j, hj, ?_, hprefix⟩
     rw [hprog]
-    simpa [checkProgramWith, checkDecls, checkDeclsFrom] using hov
+    simpa [checkProgramWith] using hov
 
 def AdmissionView.failure (v : AdmissionView) (reason : Admission.Refusal) : AdmissionFailure :=
   match v.render reason with

@@ -125,7 +125,10 @@ private def reviewedPrimitive (env : Environment) (name : Name) : Bool :=
      `instDistinctKeyBindingNode, `instDistinctKeyBlockId, `instDistinctKeyFnId,
      `instDistinctKeyNat, `instDistinctKeyOccurrence, `instDistinctKeyOrigin,
      `instDistinctKeyPlaceId
-    ].any (fun op => name == ns ++ op))
+    ].any (fun op => name == ns ++ op)) ||
+  (owner == some `ConcreteSpec.Spec.NameTrie &&
+    [`ConcreteSpec.NameTrie.lookup, `ConcreteSpec.NameTrie.insert,
+     `ConcreteSpec.NameTrie.key].contains name)
 
 private def metersEquality (env : Environment) (name : Name) : Bool :=
   let ns := `Concrete.Memory.SSARenamingCheck
@@ -205,7 +208,8 @@ private def reviewedRecursion (parent name : Name) : Bool :=
   let static := `Concrete.Memory.SSAStaticCheck
   let parent := privateToUserName parent
   (name == `List.brecOn &&
-    ([static ++ `matchFunctionAdds, static ++ `checkFrameRows].contains parent ||
+    (parent == `ConcreteSpec.NameTrie.checkDeclarations ||
+      [static ++ `matchFunctionAdds, static ++ `checkFrameRows].contains parent ||
       [`checkBlocks, `checkFunctions, `checkPlanRows, `walk, `indexClosureRows,
        `CheckEnv.checkBindings, `CheckEnv.ofSlotsMetered, `checkOperands,
        `Terminal.checkParams, `Terminal.checkSlots, `Terminal.checkPlaces
@@ -239,7 +243,8 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
     (parent == check ++ `starts && name == `ConcreteSpec.Core.instDecidableEqBlockId)
   singleCase || paidEquality || (tagEquality && name == `instDecidableEqNat) ||
     (parent == `Concrete.Memory.SSAStaticCheck.orderSources && name == `Nat.beq) ||
-    (parent == check ++ `reachUsing && name == `Nat.mul) ||
+    (name == `Nat.mul &&
+      [check ++ `reachUsing, `ConcreteSpec.NameTrie.checkDeclarations._f].contains parent) ||
     ([`Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_1,
       `Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_2].contains parent &&
       name == `ConcreteSpec.StageInterface.LayoutFields.rec) ||
@@ -281,7 +286,8 @@ private partial def traversals (names : List Name) (seen : NameSet := {}) (path 
 
 private def audit (plant : Option Name) : MetaM Unit := do
   let ns := `Concrete.Memory.SSARenamingCheck
-  let roots := plant.elim [ns ++ `checkRenaming, ns ++ `checkProducerRenaming] (fun name => [name])
+  let roots := plant.elim [ns ++ `checkRenaming, ns ++ `checkProducerRenaming,
+    `ConcreteSpec.NameTrie.checkDeclarations] (fun name => [name])
   let mut seen : NameSet := {}
   for root in roots do
     let (visited, operations) ← traversals [root] seen

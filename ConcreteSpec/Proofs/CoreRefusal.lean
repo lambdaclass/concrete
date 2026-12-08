@@ -997,7 +997,7 @@ theorem checkDeclsFrom_error_iff :
 /-- **Declarations.** `checkDecls` refuses exactly with the refusal `DeclsRefused` owes. -/
 theorem checkDecls_error_iff (Δ : Decls) (r : Refusal) : checkDecls Δ = .error r ↔ DeclsRefused Δ r := by
   have := checkDeclsFrom_error_iff Δ 0 [] (r := r) ⟨.nil, by simp⟩
-  simpa [checkDecls, DeclsRefused] using this
+  simpa [checkDecls_eq_reference, DeclsRefused] using this
 
 /-! ### Programs -/
 

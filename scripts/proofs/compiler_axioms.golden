@@ -7,8 +7,8 @@ Char.ofNatAux.eq_1
 Concrete.Admission.Token.mk.inj	
 Concrete.Admission.Token.mk.injEq	propext
 Concrete.Admission.Token.mk.sizeOf_spec	
-Concrete.Admission.admit_checked	Quot.sound propext
-Concrete.Admission.admit_never_traps	Quot.sound propext
+Concrete.Admission.admit_checked	Classical.choice Quot.sound propext
+Concrete.Admission.admit_never_traps	Classical.choice Quot.sound propext
 Concrete.Admission.check.eq_1	propext
 Concrete.Admission.checkWith.eq_1	propext
 Concrete.Admission.check_evidence	propext
@@ -1930,29 +1930,29 @@ Concrete.IntegratedCore.Agreement.Matches._proof_1	Quot.sound propext
 Concrete.IntegratedCore.Agreement.Observable._sparseCasesOn_1.else_eq	propext
 Concrete.IntegratedCore.Agreement.Observable.eq_1	Quot.sound propext
 Concrete.IntegratedCore.Agreement.Observable.eq_2	Quot.sound propext
-Concrete.IntegratedCore.Agreement.admissionSound	Quot.sound propext
-Concrete.IntegratedCore.Agreement.dischargeTransfer	Quot.sound propext
+Concrete.IntegratedCore.Agreement.admissionSound	Classical.choice Quot.sound propext
+Concrete.IntegratedCore.Agreement.dischargeTransfer	Classical.choice Quot.sound propext
 Concrete.IntegratedCore.Agreement.lowered_observations	Quot.sound propext
 Concrete.IntegratedCore.Agreement.unchecked_agreement	Quot.sound propext
 Concrete.IntegratedCore.Agreement.unchecked_finite_agreement	Quot.sound propext
 Concrete.IntegratedCore.Agreement.unchecked_programSafe	Quot.sound propext
-Concrete.IntegratedCore.Agreement.validDischarges_encoded	Quot.sound propext
-Concrete.IntegratedCore.DischargeTransfer.admissionSound_of_transfer	Quot.sound propext
+Concrete.IntegratedCore.Agreement.validDischarges_encoded	Classical.choice Quot.sound propext
+Concrete.IntegratedCore.DischargeTransfer.admissionSound_of_transfer	Classical.choice Quot.sound propext
 Concrete.IntegratedCore.DischargeTransfer.encode_issued_isSome	Quot.sound propext
 Concrete.IntegratedCore.DischargeTransfer.encode_validated_isSome	Quot.sound propext
 Concrete.IntegratedCore.DischargeTransfer.originAt_isSome	propext
 Concrete.IntegratedCore.DischargeTransfer.originAt_spec	Quot.sound propext
-Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgramWith_error	Quot.sound propext
-Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgram_error	Quot.sound propext
-Concrete.IntegratedCore.DischargeTransfer.validDischarges_of_terminates	Quot.sound propext
+Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgramWith_error	Classical.choice Quot.sound propext
+Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgram_error	Classical.choice Quot.sound propext
+Concrete.IntegratedCore.DischargeTransfer.validDischarges_of_terminates	Classical.choice Quot.sound propext
 Concrete.IntegratedCore.DischargeTransfer.view_program_eq	propext
 Concrete.IntegratedCore.admissionEntry_one_error	Classical.choice Quot.sound propext
 Concrete.IntegratedCore.admissionEntry_one_error_iff	Classical.choice Quot.sound propext	+3 simp auxiliaries
 Concrete.IntegratedCore.admissionEntry_one_failure_iff	Classical.choice Quot.sound propext
-Concrete.IntegratedCore.admissionEntry_validated	Quot.sound propext
+Concrete.IntegratedCore.admissionEntry_validated	Classical.choice Quot.sound propext
 Concrete.IntegratedCore.admission_sound	Classical.choice Quot.sound propext
 Concrete.IntegratedCore.admission_validated	Classical.choice Quot.sound propext
-Concrete.IntegratedCore.checkInput_error_refused	Quot.sound propext
+Concrete.IntegratedCore.checkInput_error_refused	Classical.choice Quot.sound propext
 Concrete.IntegratedCore.elaborate.eq_1	Quot.sound propext
 Concrete.IntegratedCore.elaborate_slice0_inl	Quot.sound propext
 Concrete.IntegratedCore.elaborate_sliceOne_inl	Quot.sound propext
@@ -1968,7 +1968,7 @@ Concrete.IntegratedCore.lowerUncheckedEntry_validated	Quot.sound propext
 Concrete.IntegratedCore.lowerUnchecked_sound	Classical.choice Quot.sound propext
 Concrete.IntegratedCore.lowerUnchecked_validated	Classical.choice Quot.sound propext
 Concrete.IntegratedCore.routes_one_agree	Classical.choice Quot.sound propext
-Concrete.IntegratedCore.typingEntry_validated	Quot.sound propext
+Concrete.IntegratedCore.typingEntry_validated	Classical.choice Quot.sound propext
 Concrete.IntegratedCore.unchecked_one_failure_iff	Classical.choice Quot.sound propext	+4 simp auxiliaries
 Concrete.IntegratedCore.validated	Classical.choice Quot.sound propext
 Concrete.Interfaces.Account.Equiv.refl	
@@ -3983,7 +3983,7 @@ Concrete.Interfaces.trace_agree	Quot.sound propext
 Concrete.Interfaces.trapDiagnostic.eq_1	Quot.sound propext
 Concrete.Interfaces.trapDiagnostic_origin	Quot.sound propext
 Concrete.Interfaces.typeValid.eq_1	propext
-Concrete.Interfaces.typingEntry_validated_of_render	Quot.sound propext
+Concrete.Interfaces.typingEntry_validated_of_render	Classical.choice Quot.sound propext
 Concrete.Interfaces.wrapping_add_eq_of_no_overflow	Quot.sound propext
 Concrete.Interfaces.wrapping_add_inRange	Quot.sound propext
 Concrete.Lex.Allowed.eq_1	
@@ -4318,7 +4318,7 @@ Concrete.MIR.exitOutcome._proof_1	Quot.sound propext
 Concrete.MIR.exitOutcome._proof_2	Quot.sound propext
 Concrete.MIR.exitOutcome.eq_1	Quot.sound propext
 Concrete.MIR.lowerUnchecked_correct	Quot.sound propext
-Concrete.MIR.lower_correct	Quot.sound propext
+Concrete.MIR.lower_correct	Classical.choice Quot.sound propext
 Concrete.MIR.run.eq_1	Quot.sound propext
 Concrete.MIR.runFrom.eq_1	Quot.sound propext
 Concrete.MIR.runFrom.eq_2	Quot.sound propext
@@ -5763,7 +5763,7 @@ Concrete.Memory.lowerGraph_ok_of_unambiguous	Quot.sound propext
 Concrete.Memory.lowerGraph_promotionPlacesWF	Quot.sound propext
 Concrete.Memory.lowerGraph_refines	Classical.choice Quot.sound propext
 Concrete.Memory.lowerGraph_virtualParamsWF	Quot.sound propext
-Concrete.Memory.lower_admitted_correct	Quot.sound propext
+Concrete.Memory.lower_admitted_correct	Classical.choice Quot.sound propext
 Concrete.Memory.lower_correct	Quot.sound propext
 Concrete.Memory.lower_unchecked_correct	Quot.sound propext
 Concrete.Memory.move_root_consumes	Classical.choice Quot.sound propext
@@ -7943,7 +7943,7 @@ _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.body1_inv.match
 _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.body1_inv.match_1.eq_2	
 _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.bool_rec_const_false	
 _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.coreRefusal1_binds	Quot.sound propext
-_private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.declsChecked_inv	Quot.sound propext
+_private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.declsChecked_inv	Classical.choice Quot.sound propext
 _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.declsChecked_inv.match_1.eq_1	
 _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.declsChecked_inv.match_1.eq_2	
 _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.earlyProgram_coreInput_wf	Quot.sound propext	+5 simp auxiliaries
@@ -8049,9 +8049,9 @@ _private.Concrete.Frontend.Validate.0.Except.map.match_1.eq_2
 _private.Concrete.Frontend.Validate.0.List.filterMap.match_1.eq_1	
 _private.Concrete.Frontend.Validate.0.List.filterMap.match_1.eq_2	
 _private.Concrete.IntegratedCore.0.Concrete.IntegratedCore.fromTree_corresponds	Quot.sound propext
-_private.Concrete.IntegratedCore.0.Concrete.IntegratedCore.runtime_after_evidence	Quot.sound propext
-_private.Concrete.IntegratedCore.0.Concrete.IntegratedCore.runtime_of_static_error	Quot.sound propext
-_private.Concrete.IntegratedCore.0.Concrete.IntegratedCore.runtime_of_static_ok	Quot.sound propext
+_private.Concrete.IntegratedCore.0.Concrete.IntegratedCore.runtime_after_evidence	Classical.choice Quot.sound propext
+_private.Concrete.IntegratedCore.0.Concrete.IntegratedCore.runtime_of_static_error	Classical.choice Quot.sound propext
+_private.Concrete.IntegratedCore.0.Concrete.IntegratedCore.runtime_of_static_ok	Classical.choice Quot.sound propext
 _private.Concrete.IntegratedCore.0.Concrete.Interfaces.SliceElaboration.match_1.eq_1	propext
 _private.Concrete.IntegratedCore.0.Concrete.Interfaces.SliceElaboration.match_1.eq_2	propext
 _private.Concrete.IntegratedCore.0.ConcreteSpec.Admission.admitInput.match_1.eq_1	
@@ -8158,7 +8158,7 @@ _private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.inputOf._pro
 _private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.inputOf.eq_1	Quot.sound propext
 _private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.overflowConsumes	Quot.sound propext
 _private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.overflowHandoff	Quot.sound propext
-_private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.overflowLowers	Quot.sound propext
+_private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.overflowLowers	Classical.choice Quot.sound propext
 _private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.overflowLowers._proof_1_1	Quot.sound propext
 _private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.overflowWF	Quot.sound propext	+2 simp auxiliaries
 _private.Concrete.IntegratedCore.Controls.0.Concrete.IntegratedCore.pendingSource_eq_sparse	Classical.choice Quot.sound propext

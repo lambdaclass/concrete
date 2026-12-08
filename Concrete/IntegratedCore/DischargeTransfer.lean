@@ -925,7 +925,7 @@ theorem render_of_checkProgramWith_error (policy : ArithmeticPolicy) (v : Admiss
   cases hd : checkDecls v.program.decls with
   | error _ =>
     rw [hd] at herr; cases herr
-    obtain ⟨idx, _, hlt, hshape⟩ := checkDeclsFrom_error hd
+    obtain ⟨idx, _, hlt, hshape⟩ := checkDeclsFrom_error (checkDecls_eq_reference _ ▸ hd)
     have hlen : v.program.decls.length = v.located.declarations.length := by
       rw [view_program_eq]; simp [StraightProgram.decls]
     rw [Nat.zero_add, hlen] at hlt
