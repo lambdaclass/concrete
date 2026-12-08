@@ -2246,12 +2246,12 @@ open Lean Elab Command in
 run_cmd do
   for (cmd, args) in [
       ("lake", #["--no-cache", "build", "concrete"]),
-      ("python3", #["scripts/proofs/lean_lex.py", "audit-emitted-cli", ".lake/build/bin/concrete",
-        "--controls"])] do
+      ("lake", #["-d", "scripts/checks/compiler/spawn-audit", "--no-cache", "build", "audit-spawn"]),
+      (".lake/spawn-audit/bin/audit-spawn", #["Main", "--controls"])] do
     let result ← IO.Process.output { cmd, args }
     unless result.exitCode == 0 do
       throwError "development CLI audit ({cmd}):\n{result.stdout}{result.stderr}"
-    if cmd == "python3" then IO.print result.stdout
+    if cmd == ".lake/spawn-audit/bin/audit-spawn" then IO.print result.stdout
 
 -- The semantic-binder audit of the LLVM roots and statements follows the registered pass lists
 -- through every slot's realized handoff; the production audit and its controls need more than

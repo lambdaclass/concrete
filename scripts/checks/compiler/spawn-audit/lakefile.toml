@@ -1,0 +1,14 @@
+name = "concrete-spawn-audit"
+buildDir = "../../../../.lake/spawn-audit"
+
+[leanOptions]
+warningAsError = true
+autoImplicit = false
+
+[[lean_lib]]
+name = "SpawnAudit"
+globs = ["SpawnAudit.+"]
+
+[[lean_exe]]
+name = "audit-spawn"
+root = "AuditSpawn"

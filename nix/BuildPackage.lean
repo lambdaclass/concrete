@@ -26,9 +26,10 @@ private def writePlatform (source : FilePath) (launcher : String) : IO Unit := d
   IO.FS.writeFile "PolicyPlatform.lean" ((← IO.FS.readFile source) ++
     s!"def Concrete.NativePolicy.cleanEnvironmentLauncher : Option String := {path}\n")
 
-private def checkPackageSpawn (env : Array (String × Option String)) : IO Unit := do
-  run "python3" #["scripts/proofs/lean_lex.py", "audit-emitted-cli",
-    ".lake/build/bin/packaged-concrete"] env
+private def checkPackageSpawn (env : Array (String × Option String)) (glibcStatic : String) :
+    IO Unit := do
+  let args := #["PackageMain"]
+  run ".lake/spawn-audit/bin/audit-spawn" (if glibcStatic.isEmpty then args else args.push glibcStatic) env
 
 def main (args : List String) : IO Unit := do
   match args with
@@ -39,7 +40,7 @@ def main (args : List String) : IO Unit := do
       if file.fileName.endsWith ".lean" then copy file.path file.fileName
     run "lake" #["--no-cache", "--fail-fast", "build", program] (← compilerEnv)
     installExecutable (FilePath.mk ".lake/build/bin" / program) (FilePath.mk out / "bin" / program)
-  | ["package", config, platform, launcher, version, policy, lcb, overrides, system, out, fixtures] =>
+  | ["package", config, platform, launcher, version, policy, lcb, overrides, system, out, fixtures, glibcStatic] =>
     copy config "lakefile.toml"
     writePlatform platform launcher
     copy version "PackageVersion.lean"
@@ -57,7 +58,9 @@ def main (args : List String) : IO Unit := do
     let build := #["--no-cache", "--fail-fast", "--packages=" ++ overrides, "build"]
     run "lake" (build ++ #["packaged-concrete", "emit-policy-fixtures", "policy-controls",
       "runner-controls"]) env
-    checkPackageSpawn env
+    run "lake" #["-d", "scripts/checks/compiler/spawn-audit", "--no-cache", "--fail-fast",
+      "build", "audit-spawn"] env
+    checkPackageSpawn env glibcStatic
     installExecutable ".lake/build/bin/packaged-concrete" (FilePath.mk out / "bin/concrete")
     copy (FilePath.mk policy / "tool-policy.json") (FilePath.mk out / "share/concrete/tool-policy.json")
     let root ← IO.currentDir
@@ -80,7 +83,7 @@ def main (args : List String) : IO Unit := do
       controlRoot.toString, controlInstall.toString]
     writePlatform platform (← IO.FS.readFile "staged-launcher")
     run "lake" (build.push "packaged-concrete") env
-    checkPackageSpawn env
+    checkPackageSpawn env glibcStatic
     installExecutable ".lake/build/bin/packaged-concrete" (controlInstall / "bin/concrete")
     run controls #["check", system, controlRoot.toString, controlInstall.toString]
   | _ => throw (IO.userError "invalid package build arguments")

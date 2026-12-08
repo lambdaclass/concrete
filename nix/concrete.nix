@@ -74,11 +74,12 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
     fileset = lib.fileset.unions [
       ../Concrete ../ConcreteSpec ../ConcreteSpec.lean ../lakefile.toml ../lake-manifest.json
       ../lean-toolchain ./PackageMain.lean ./NativePolicy.lean ./EmitPolicyFixtures.lean ./BuildPackage.lean
-      ./PolicyControls.lean ./PolicyHarness.lean ./RunnerControls.lean ../scripts/proofs/lean_lex.py
+      ./PolicyControls.lean ./PolicyHarness.lean ./RunnerControls.lean
+      ../scripts/checks/compiler/spawn-audit
       ../tests/slice0/answer.con ../tests/slice0/trap.con
     ];
   };
-  nativeBuildInputs = [ lean pkgs.nix pkgs.coreutils pkgs.python3 ];
+  nativeBuildInputs = [ lean pkgs.nix pkgs.coreutils ];
   inherit (platform) buildInputs;
   LEAN_NUM_THREADS = "4";
   LC_ALL = "C";
@@ -87,9 +88,11 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
   SOURCE_DATE_EPOCH = "1";
   dontConfigure = true;
   dontStrip = true;
+  # Keep the installed executable byte-identical to the one recorded by the spawn audit.
+  dontPatchELF = true;
   dontBuild = true;
   installPhase = ''
-    lean -DautoImplicit=false --run nix/BuildPackage.lean package ${config} ${platform.leanModule} "${platform.launcher}" ${versionModule} ${policy} ${lcbSource} ${overrides} ${pkgs.stdenv.hostPlatform.system} "$out" "$fixtures"
+    lean -DautoImplicit=false --run nix/BuildPackage.lean package ${config} ${platform.leanModule} "${platform.launcher}" ${versionModule} ${policy} ${lcbSource} ${overrides} ${pkgs.stdenv.hostPlatform.system} "$out" "$fixtures" "${lib.optionalString linux "${pkgs.glibc.static}/lib"}"
   '';
   meta.mainProgram = "concrete";
 }
