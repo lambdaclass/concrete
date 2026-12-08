@@ -1146,7 +1146,8 @@ theorem admissionSound_of_transfer
       · rename_i _ heq; rw [hdec] at heq; cases heq
         change (match admitView v with | .ok batch => Except.ok (⟨v, _, batch⟩ : InputBatch input) | .error _ => _) = _
         have hav : admitView v = .ok b := by
-          unfold admitView admitProgram
+          rw [admitView_eq]
+          unfold admitProgram admitProgramAs
           split
           · rename_i _ h'; rw [checkProgramIndexed_eq, ← checkProgram.eq_1, hchk] at h'; cases h'; rfl
           · rename_i _ h'; rw [checkProgramIndexed_eq, ← checkProgram.eq_1, hchk] at h'; cases h'
@@ -1171,7 +1172,8 @@ theorem admissionSound_of_transfer
             | some d => .error (AdmissionFailure.refused d)
             | none => .error (AdmissionFailure.missingLocation reason')) = _
         have hav : admitView v = .error reason := by
-          unfold admitView admitProgram
+          rw [admitView_eq]
+          unfold admitProgram admitProgramAs
           split
           · rename_i _ h'; rw [checkProgramIndexed_eq, ← checkProgram.eq_1, hchk] at h'; cases h'
           · rename_i _ h'; rw [checkProgramIndexed_eq, ← checkProgram.eq_1, hchk] at h'; cases h'; rfl

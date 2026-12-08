@@ -8,11 +8,15 @@ open Core (SiteId)
 /-- Preserve the represented program in the result type, including the evidence
 batch issued by its one checker traversal. -/
 def admitView (view : AdmissionView) : Except Refusal (Batch view.program) :=
-  admitProgram view.program
+  admitProgramAs view.programWithWork.1 view.programWithWork_result
+
+theorem admitView_eq (view : AdmissionView) : admitView view = admitProgram view.program :=
+  admitProgramAs_eq _ _
 
 theorem admitView_iff (view : AdmissionView) :
-    (∃ batch, admitView view = .ok batch) ↔ Checked view.program :=
-  admitProgram_iff _
+    (∃ batch, admitView view = .ok batch) ↔ Checked view.program := by
+  rw [admitView_eq]
+  exact admitProgram_iff _
 
 structure InputBatch {language : CoreLanguage} (input : CoreInput language) where
   view : AdmissionView
@@ -108,7 +112,8 @@ theorem admitInput_refused {language} {input : CoreInput language} {failure}
       · rename_i diagnostic rendered
         cases ran
         have checked : checkProgram view.program = .error reason := by
-          unfold admitView admitProgram at rejected
+          rw [admitView_eq] at rejected
+          unfold admitProgram admitProgramAs at rejected
           split at rejected
           · contradiction
           · cases rejected
@@ -337,13 +342,15 @@ theorem checkInput_of_checkProgram_error {language} {input : CoreInput language}
       cases heq
       split
       · rename_i _ hok
-        unfold admitView admitProgram at hok
+        rw [admitView_eq] at hok
+        unfold admitProgram admitProgramAs at hok
         split at hok
         · rename_i hok'; rw [checkProgramIndexed_eq, ← checkProgram.eq_1, hchk] at hok'; cases hok'
         · cases hok
       · rename_i r herr
         have hr : r = reason := by
-          unfold admitView admitProgram at herr
+          rw [admitView_eq] at herr
+          unfold admitProgram admitProgramAs at herr
           split at herr
           · cases herr
           · rename_i herr'; rw [checkProgramIndexed_eq, ← checkProgram.eq_1, hchk] at herr'; cases herr'; cases herr; rfl

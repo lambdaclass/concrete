@@ -13,15 +13,27 @@ structure Batch (program : Program) where
   discharges : List Discharge
   issued : checkProgram program = .ok discharges
 
-/-- Run admission and retain the equality that binds the evidence to this program. -/
-def admitProgram (program : Program) : Except Refusal (Batch program) :=
-  match h : checkProgramIndexed .static program with
-  | .ok discharges => .ok ⟨discharges, (checkProgramIndexed_eq .static program).symm.trans h⟩
+/-- Run the checker on the converted program and retain the equality binding
+the evidence to its reference program. -/
+def admitProgramAs (converted : Program) {reference : Program}
+    (same : converted = reference) : Except Refusal (Batch reference) :=
+  match ran : checkProgramIndexed .static converted with
+  | .ok discharges => .ok ⟨discharges, by
+      rw [same] at ran
+      exact (checkProgramIndexed_eq .static reference).symm.trans ran⟩
   | .error refusal => .error refusal
+
+def admitProgram (program : Program) : Except Refusal (Batch program) :=
+  admitProgramAs program rfl
+
+theorem admitProgramAs_eq (converted : Program) {reference : Program} (same : converted = reference) :
+    admitProgramAs converted same = admitProgram reference := by
+  subst converted
+  rfl
 
 theorem admitProgram_iff (program : Program) : (∃ batch, admitProgram program = .ok batch) ↔ Checked program := by
   rw [← checkProgram_iff]
-  unfold admitProgram
+  unfold admitProgram admitProgramAs
   split
   · rename_i discharges ran
     exact ⟨fun _ => ⟨discharges, (checkProgramIndexed_eq .static program).symm.trans ran⟩,

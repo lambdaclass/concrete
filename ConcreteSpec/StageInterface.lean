@@ -1066,6 +1066,64 @@ def AdmissionView.program : AdmissionView → ConcreteSpec.Program
       | .ret a _ => .ret a.toCore
       | .abort => .abort ⟨p.bindings.length⟩⟩
 
+/-- Convert rows in order and count each input visit and output row. The count
+also supplies the terminator's position, without a separate length traversal. -/
+private def convertCoreRowsFrom {α β : Type} (convert : α → β) :
+    List α → List β → Nat → List β × Nat
+  | [], out, count => (out.reverse, count)
+  | row :: rest, out, count =>
+    convertCoreRowsFrom convert rest (convert row :: out) (count + 1)
+
+private theorem convertCoreRowsFrom_eq {α β : Type} (convert : α → β) (rows : List α)
+    (out : List β) (count : Nat) :
+    convertCoreRowsFrom convert rows out count = (out.reverse ++ rows.map convert, count + rows.length) := by
+  induction rows generalizing out count with
+  | nil => simp [convertCoreRowsFrom]
+  | cons row rest ih =>
+    simp only [convertCoreRowsFrom, ih, List.reverse_cons, List.append_assoc,
+      List.map_cons, List.singleton_append, List.length_cons]
+    congr 1
+    omega
+
+private def convertCoreRows {α β : Type} (convert : α → β) (rows : List α) :
+    List β × Nat :=
+  convertCoreRowsFrom convert rows [] 0
+
+private theorem convertCoreRows_eq {α β : Type} (convert : α → β) (rows : List α) :
+    convertCoreRows convert rows = (rows.map convert, rows.length) := by
+  simp [convertCoreRows, convertCoreRowsFrom_eq]
+
+/-- Translate the located carrier once. The declaration and statement
+translations each have fixed constructor depth in the straight-line fragment. -/
+def AdmissionView.programWithWork : AdmissionView → ConcreteSpec.Program × Nat
+  | .zero p =>
+    let (body, bindings) := convertCoreRows (Slice0.Stmt.toCore ∘ LocatedBinding.statement) p.bindings
+    (⟨[], body, .ret p.ret.toCore⟩, 16 * bindings + 8)
+  | .one p =>
+    let (decls, declarations) := convertCoreRows
+      (fun row => ({ name := row.1, copy := false, fields := [] } : StructDecl)) p.declarations
+    let (body, bindings) :=
+      convertCoreRows (StraightBinding.toCore ∘ LocatedStraightBinding.statement) p.bindings
+    let ending := match p.ending with
+      | .ret a _ => .ret a.toCore
+      | .abort => .abort ⟨bindings⟩
+    (⟨decls, body, ending⟩, 16 * (declarations + bindings) + 8)
+
+theorem AdmissionView.programWithWork_result (view : AdmissionView) :
+    view.programWithWork.1 = view.program := by
+  cases view with
+  | zero =>
+    simp only [programWithWork, program, convertCoreRows_eq, EarlyProgram.eraseLocations,
+      Slice0.toCore, List.map_map]
+  | one =>
+    simp only [programWithWork, program, convertCoreRows_eq, StraightProgram.decls, List.map_map,
+      Function.comp_def]
+
+theorem AdmissionView.programWithWork_bound (view : AdmissionView) :
+    view.programWithWork.2 = 16 * (view.located.declarations.length + view.located.bindings.length) + 8 := by
+  cases view <;> simp only [programWithWork, convertCoreRows_eq, located, List.length_map,
+    List.length_nil, Nat.zero_add]
+
 def StraightProgram.endingOrigin (p : StraightProgram) : SiteId × Origin :=
   let endKey : KeyConstruct := ⟨(match p.ending with | .ret .. => .return | .abort => .abort), .unnamed none, []⟩
   earlyOrigin ⟨p.bindings.length⟩ p.endSpan earlyEntry (endKey.key [])

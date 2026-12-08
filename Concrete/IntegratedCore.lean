@@ -264,7 +264,8 @@ theorem checkInput_error_refused {language : CoreLanguage} {input : CoreInput la
         · cases ha; exact ⟨_, rfl⟩
         · rename_i rendered
           have checked : ConcreteSpec.checkProgramWith .static v.program = .error reason := by
-            unfold ConcreteSpec.Admission.admitView ConcreteSpec.Admission.admitProgram at rejected
+            rw [ConcreteSpec.Admission.admitView_eq] at rejected
+            unfold ConcreteSpec.Admission.admitProgram ConcreteSpec.Admission.admitProgramAs at rejected
             split at rejected
             · cases rejected
             · cases rejected

@@ -8062,8 +8062,8 @@ _private.Concrete.IntegratedCore.0.ConcreteSpec.Admission.admitInput.match_3.eq_
 _private.Concrete.IntegratedCore.0.ConcreteSpec.Admission.admitInput.match_3.eq_2	propext
 _private.Concrete.IntegratedCore.0.ConcreteSpec.Admission.admitInput.match_5.eq_1	
 _private.Concrete.IntegratedCore.0.ConcreteSpec.Admission.admitInput.match_5.eq_2	
-_private.Concrete.IntegratedCore.0.ConcreteSpec.Admission.admitProgram.match_1.eq_1	
-_private.Concrete.IntegratedCore.0.ConcreteSpec.Admission.admitProgram.match_1.eq_2	
+_private.Concrete.IntegratedCore.0.ConcreteSpec.Admission.admitProgramAs.match_1.eq_1	
+_private.Concrete.IntegratedCore.0.ConcreteSpec.Admission.admitProgramAs.match_1.eq_2	
 _private.Concrete.IntegratedCore.0.ConcreteSpec.Admission.checkInput.match_1.eq_1	propext
 _private.Concrete.IntegratedCore.0.ConcreteSpec.Admission.checkInput.match_1.eq_2	propext
 _private.Concrete.IntegratedCore.0.ConcreteSpec.StageInterface.AdmissionView.failure.match_1.eq_1	
@@ -8254,8 +8254,8 @@ _private.Concrete.IntegratedCore.DischargeTransfer.0.ConcreteSpec.Admission.Inpu
 _private.Concrete.IntegratedCore.DischargeTransfer.0.ConcreteSpec.Admission.InputBatch.emitRowsWithWork.match_1.eq_2	propext
 _private.Concrete.IntegratedCore.DischargeTransfer.0.ConcreteSpec.Admission.admitInput.match_5.eq_1	
 _private.Concrete.IntegratedCore.DischargeTransfer.0.ConcreteSpec.Admission.admitInput.match_5.eq_2	
-_private.Concrete.IntegratedCore.DischargeTransfer.0.ConcreteSpec.Admission.admitProgram.match_1.eq_1	
-_private.Concrete.IntegratedCore.DischargeTransfer.0.ConcreteSpec.Admission.admitProgram.match_1.eq_2	
+_private.Concrete.IntegratedCore.DischargeTransfer.0.ConcreteSpec.Admission.admitProgramAs.match_1.eq_1	
+_private.Concrete.IntegratedCore.DischargeTransfer.0.ConcreteSpec.Admission.admitProgramAs.match_1.eq_2	
 _private.Concrete.IntegratedCore.DischargeTransfer.0.ConcreteSpec.StageInterface.MachineProgram.operations.match_1.eq_1	propext
 _private.Concrete.IntegratedCore.DischargeTransfer.0.ConcreteSpec.StageInterface.MachineProgram.operations.match_1.eq_2	propext
 _private.Concrete.IntegratedCore.DischargeTransfer.0.ConcreteSpec.StageInterface.MachineProgram.operations.match_1.eq_3	propext

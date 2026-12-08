@@ -3,7 +3,6 @@ import ConcreteSpec.Proofs.Checker
 import ConcreteSpec.Spec.Basics
 import ConcreteSpec.Spec.Ident
 import ConcreteSpec.Spec.IndexedChecker
-import ConcreteSpec.Spec.NameTrie
 import ConcreteSpec.Spec.Slice1Checker
 import ConcreteSpec.Spec.Slice1Context
 import ConcreteSpec.Spec.Slice1Ownership
@@ -26,7 +25,7 @@ structure Represents (ctx : IndexedContext) (Γ : Ctx) : Prop where
 theorem represents_empty : empty.Represents [] := by
   refine ⟨?_, rfl, List.nodup_nil⟩
   intro x
-  cases h : key x <;> simp [lookup, empty, h, NameTrie.lookup, AList.lookup]
+  exact lookup_empty x
 
 private theorem lookup_none_iff (Γ : Ctx) (x : Var) :
     AList.lookup Γ x = none ↔ x ∉ List.map Prod.fst Γ := by
@@ -39,10 +38,9 @@ private theorem lookup_none_iff (Γ : Ctx) (x : Var) :
 theorem Represents.bind {ctx : IndexedContext} {Γ : Ctx} (h : ctx.Represents Γ)
     {x : Var} (fresh : Fresh Γ x) (entry : Entry) :
     (ctx.bind x entry).Represents ((x, entry) :: Γ) := by
-  refine ⟨?_, by simp [IndexedContext.bind, h.order], ?_⟩
+  refine ⟨?_, by simp [bind_order, h.order], ?_⟩
   · intro q
-    simp only [IndexedContext.bind, IndexedContext.lookup, NameTrie.lookup_insert, key_inj, AList.lookup]
-    rw [show (NameTrie.lookup (key q) ctx.entries).1 = AList.lookup Γ q from h.lookup q]
+    simp only [lookup_bind, AList.lookup, h.lookup]
     by_cases same : q = x <;> simp [same, Ne.symm]
   · exact List.nodup_cons.mpr ⟨(lookup_none_iff Γ x).mp fresh, h.unique⟩
 
@@ -57,11 +55,10 @@ private theorem update_keys (Γ : Ctx) (x : Var) (f : Entry → Entry) :
 theorem Represents.mark {ctx : IndexedContext} {Γ : Ctx} (h : ctx.Represents Γ)
     {x : Var} {entry : Entry} (found : ctx.lookup x = some entry) (moved : Bool) :
     (ctx.mark x moved entry).Represents (ctxMark Γ x moved) := by
-  refine ⟨?_, by rw [ctxMark, update_keys]; exact h.order, by rw [ctxMark, update_keys]; exact h.unique⟩
+  refine ⟨?_, by rw [mark_order, ctxMark, update_keys]; exact h.order,
+    by rw [ctxMark, update_keys]; exact h.unique⟩
   intro q
-  simp only [IndexedContext.mark, IndexedContext.lookup, NameTrie.lookup_insert, key_inj,
-    ctxMark, AList.lookup_update]
-  change (if q = x then _ else ctx.lookup q) = _
+  simp only [lookup_mark, ctxMark, AList.lookup_update]
   rw [h.lookup q]
   split
   · subst q
@@ -82,7 +79,7 @@ private theorem list_snapshot (Γ : Ctx) (unique : (List.map Prod.fst Γ).Nodup)
 
 theorem Represents.snapshot {ctx : IndexedContext} {Γ : Ctx} (h : ctx.Represents Γ) :
     ctx.snapshot = Γ := by
-  simp only [IndexedContext.snapshot, h.order, h.lookup]
+  simp only [snapshot_eq, h.order, h.lookup]
   exact list_snapshot Γ h.unique Γ (fun _ mem => mem)
 
 variable {index : IndexedContext} {Γ : Ctx}

@@ -214,6 +214,8 @@ private def reviewedRecursion (parent name : Name) : Bool :=
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.reverseRowsWithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.body1WithWork ||
       parent == `ConcreteSpec.Admission.emitSelectionWithWork ||
+      parent == `ConcreteSpec.IndexedContext.snapshotRowsWithWork ||
+      parent == `ConcreteSpec.StageInterface.convertCoreRowsFrom ||
       [`ConcreteSpec.StageInterface.rowWithWork, `ConcreteSpec.StageInterface.findBindingWithWork,
        `ConcreteSpec.StageInterface.locatedRowsWithWork, `ConcreteSpec.StageInterface.relatedWithWork].contains parent ||
       [static ++ `matchFunctionAdds, static ++ `checkFrameRows].contains parent ||
@@ -224,6 +226,7 @@ private def reviewedRecursion (parent name : Name) : Bool :=
   (parent == `ConcreteSpec.StageInterface.SurfacePreparation.expr1WithWork &&
     name == `ConcreteSpec.Surface1.Expr.brecOn) ||
   (parent == static ++ `equalLayout && name == `ConcreteSpec.StageInterface.Layout.brecOn) ||
+  (parent == `ConcreteSpec.IndexedContext.bitsWithWork && name == `Nat.brecOn) ||
   (parent == check ++ `flood && name == `Nat.brecOn) ||
   (parent == check ++ `argumentEvents && name == `Concrete.Interfaces.Args.brecOn)
 
@@ -275,6 +278,14 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
     [`List.map, `List.reverse].contains name) ||
   -- A successful evidence row reserves its final reversal before recursion.
   (parent == `ConcreteSpec.Admission.emitSelectionWithWork._f && name == `List.reverse) ||
+  -- A Core context snapshot and carrier conversion reserve reversal as they visit rows.
+  (name == `List.reverse &&
+    [`ConcreteSpec.IndexedContext.snapshotRowsWithWork._f,
+     `ConcreteSpec.StageInterface.convertCoreRowsFrom._f].contains parent) ||
+  -- The key worker accounts for the width of each small-divisor operation.
+  (parent == `ConcreteSpec.IndexedContext.bitsWithWork._f &&
+    [`Nat.div, `Nat.mod, `Nat.modCore, `Nat.beq].contains name) ||
+  (parent == `ConcreteSpec.StageInterface.AdmissionView.programWithWork && name == `Nat.mul) ||
   singleCase || paidEquality || (tagEquality && name == `instDecidableEqNat) ||
     (parent == `Concrete.Memory.SSAStaticCheck.orderSources && name == `Nat.beq) ||
     (name == `Nat.mul &&
@@ -325,6 +336,10 @@ private def audit (plant : Option Name) : MetaM Unit := do
   let ns := `Concrete.Memory.SSARenamingCheck
   let roots := plant.elim [ns ++ `checkRenaming, ns ++ `checkProducerRenaming,
     `ConcreteSpec.NameTrie.indexDeclarations,
+    `ConcreteSpec.IndexedContext.bindWithWork,
+    `ConcreteSpec.IndexedContext.markWithWork,
+    `ConcreteSpec.IndexedContext.snapshotWithWork,
+    `ConcreteSpec.StageInterface.AdmissionView.programWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.bodyContext,
     `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork,
     `ConcreteSpec.StageInterface.AdmissionView.renderWithWork,
