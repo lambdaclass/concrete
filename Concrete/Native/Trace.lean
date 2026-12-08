@@ -81,8 +81,9 @@ def Reason.render : Reason → String
   | .lowering i => s!"job {i}'s output is not the pinned backend's lowering of its input"
 
 /-- The executable component of an action, compared before the rest of the invocation. -/
-def Action.executable : Action → Option Tool
-  | .process job => some job.executable
+def Action.executable : Action → Option (FilePath × FilePath × String)
+  | .process job => some (job.executable.identity.path, job.executable.identity.resolved,
+      job.executable.revision)
   | .lowerRuntime _ _ _ => none
 
 /-- The executable bytes have the step's pinned identity. -/
@@ -151,7 +152,6 @@ def checkStep (index : Nat) (avail : List (FilePath × ByteArray)) (s : Step) (r
     Except Reason Unit :=
   if r.step.role ≠ s.role then .error (.jobOrder index s.role r.step.role)
   else if r.step.action.executable ≠ s.action.executable then .error (.executable index)
-  else if r.step ≠ s then .error (.invocation index)
   else if r.exitCode ≠ 0 then .error (.exit index r.exitCode)
   else if s.binaryOk r.binary = false then .error (.executableBytes index)
   else if s.launcherOk r.launcher = false then .error (.launcherBytes index)
@@ -160,6 +160,7 @@ def checkStep (index : Nat) (avail : List (FilePath × ByteArray)) (s : Step) (r
     | .ok () =>
       if r.outputs.length ≠ s.outputs.length then .error (.outputCount index)
       else if s.loweringOk r.inputs r.outputs = false then .error (.lowering index)
+      else if r.step ≠ s then .error (.invocation index)
       else .ok ()
 
 /-- The stage files available after a step: those before it and its outputs. -/
@@ -223,8 +224,6 @@ theorem checkStep_sound {index : Nat} {avail : List (FilePath × ByteArray)} {s 
   split at h; · cases h
   split at h; · cases h
   split at h; · cases h
-  next _ _ hstep =>
-  split at h; · cases h
   next hexit =>
   split at h; · cases h
   next hbinary =>
@@ -237,6 +236,8 @@ theorem checkStep_sound {index : Nat} {avail : List (FilePath × ByteArray)} {s 
   next houtputs =>
   split at h; · cases h
   next hlowering =>
+  split at h; · cases h
+  next hstep =>
   exact ⟨Classical.not_not.mp hstep, Classical.not_not.mp hexit, by simpa using hbinary,
     by simpa using hlauncher, checkInputs_sound hinputs, Classical.not_not.mp houtputs, by simpa using hlowering⟩
 
