@@ -65,6 +65,7 @@ import Concrete.SSA.ZSTErasure.AddressIsolation
 import Concrete.SSA.ZSTErasure.StoreKeys
 import Concrete.SSA.ZSTErasure.ProjectedFrame
 import Concrete.SSA.ZSTErasure.Retained
+import Concrete.SSA.ZSTErasure.Initial
 import Concrete.Stages
 import Concrete.Theorem
 import Concrete.Certificate

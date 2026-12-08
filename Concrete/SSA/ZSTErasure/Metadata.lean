@@ -302,4 +302,84 @@ theorem registerView_body_inv {ssa : SSA lang profile} {fn : FnId} {id : BlockId
     obtain ⟨block, blockFound, decoded⟩ := Option.map_eq_some_iff.mp found
     exact ⟨locals, graph, block, rfl, blockFound, decoded.symm⟩
 
+/-- At a safe top-level return the source itself supplies the actual operand
+read and authorizes ending every live local after that read. -/
+theorem source_return_of_safe {ssa : SSA lang profile} {q : MemoryRegisters language profile}
+    (reached : (SSA.Execution (language := language)).finite ssa q)
+    (safe : ProgramSafe (SSA.Execution (language := language)) ssa)
+    (running : q.resourceExhausted = false) (top : q.callers = [])
+    {locals graph} (functionFound : AList.lookup ssa.functions q.frame = some (locals, graph))
+    {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == q.block) = some block)
+    (atEnd : q.instruction = block.body.length)
+    {operand : Sigma (SSARead language.operands.Ty lang.literal)}
+    (ending : block.ending = .ret (some operand)) :
+    ∃ value afterRead code, q.frame = ssa.entry ∧
+      ssa.regView.metaView.readValue q (BIR.registerRead (graphBase locals graph) operand.2) = some (value, afterRead) ∧
+      afterRead.live.all (ssa.regView.metaView.canEnd afterRead) = true ∧
+      language.hostedResult (.returned value) = some (.returned code) ∧
+      ssa.regView.hostedResult q = some (.returned (UInt8.ofNat code.val) ByteArray.empty) := by
+  obtain ⟨body, header⟩ := registerView_block_lookup functionFound blockFound
+  have fetch : (block.body.map (decodeRegOp (graphBase locals graph)))[q.instruction]? = none := by
+    simp [atEnd]
+  have decodedRet : (decodeHeader (graphBase locals graph) block).ending =
+      .ret (some (BIR.operand (graphBase locals graph) operand)) := by
+    simp [decodeHeader, ending, lowerSSATerm]
+  have noOutcome {next : MemoryRegisters language profile} {exhausting : Bool} :
+      ¬ ssa.regView.StepOutcome q next exhausting := by
+    intro ran
+    obtain ⟨decoded, blockMeta, row, blockRow, step⟩ := ran
+    rw [body] at row
+    rw [header] at blockRow
+    cases Option.some.inj row
+    cases Option.some.inj blockRow
+    rw [fetch] at step
+    have control := step.2
+    rw [decodedRet] at control
+    obtain ⟨_, _, _, _, _, callerPresent, _⟩ := control
+    rw [top] at callerPresent
+    cases callerPresent
+  have noStep (next : MemoryRegisters language profile) :
+      ¬ (SSA.Execution (language := language)).step ssa q next := by
+    intro ran
+    have step : ssa.regView.Step q next := ran.2.1
+    unfold RegView.Step at step
+    rw [running] at step
+    cases stopped : next.resourceExhausted <;>
+      simp only [stopped, Bool.false_eq_true, ↓reduceIte] at step
+    · exact noOutcome step
+    · obtain ⟨_, _, actual⟩ := step
+      exact noOutcome actual
+  have resultExists : ∃ obs, ssa.regView.hostedResult q = some obs := by
+    apply Classical.byContradiction
+    intro noResult
+    exact safe q ⟨reached, noStep, fun obs ran => noResult ⟨obs, ran⟩⟩
+  obtain ⟨obs, appears⟩ := resultExists
+  have clearPC : q.instruction = (block.body.map (decodeRegOp (graphBase locals graph))).length := by
+    simp [atEnd]
+  have observation := appears
+  simp only [RegView.hostedResult, RegView.terminalObservation, RegView.trapOrigin, running, body, header,
+    clearPC, decodedRet, top, Bool.false_eq_true, ↓reduceIte, Bind.bind, Option.bind,
+    bne_self_eq_false, List.isEmpty_nil, Bool.not_true, Bool.false_or, BIR.operand] at observation
+  by_cases entry : q.frame = ssa.entry
+  · have entryKey : q.frame = ssa.regView.metaView.entry := entry
+    simp only [entryKey, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at observation
+    cases read : ssa.regView.metaView.readValue q (BIR.registerRead (graphBase locals graph) operand.2) with
+    | none => simp [read, hostedOf] at observation
+    | some pair =>
+      obtain ⟨value, readState⟩ := pair
+      simp only [read] at observation
+      cases canEnd : readState.live.all (ssa.regView.metaView.canEnd readState)
+      · simp [canEnd, hostedOf] at observation
+      · cases result : language.hostedResult (.returned value) with
+        | none => simp [canEnd, result, hostedOf] at observation
+        | some hosted =>
+          cases hosted with
+          | returned code =>
+            have equal : some (.returned (UInt8.ofNat code.val) ByteArray.empty) = some obs := by
+              simpa [canEnd, result, hostedOf] using observation
+            exact ⟨value, readState, code, entry, rfl, canEnd, result, appears.trans equal.symm⟩
+          | trapped => simp [canEnd, result, hostedOf] at observation
+  · have entryKey : q.frame ≠ ssa.regView.metaView.entry := entry
+    simp [entryKey, hostedOf] at observation
+
 end Concrete.SSA.ZSTErasure

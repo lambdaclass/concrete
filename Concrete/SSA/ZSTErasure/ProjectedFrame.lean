@@ -751,7 +751,8 @@ theorem erased_stutters {certificate : List ZSTComponent} {ssa : SSA lang profil
           simp [zstAction] at action
         exact constructor_stutters valid reached safe running functionFound blockFound fetched selected
 
-private theorem atEnd_of_safe_no_fetch {ssa : SSA lang profile}
+/-- A reachable safe cursor beyond all fetches is at the actual terminator. -/
+theorem atEnd_of_safe_no_fetch {ssa : SSA lang profile}
     {q : MemoryRegisters language profile} {locals : LocalTypes language.operands.Ty}
     {graph : SSAGraph lang} {block : SSABlock lang}
     (reached : (SSA.Execution (language := language)).finite ssa q)
