@@ -25,9 +25,11 @@ it changed. The roadmap cites a paper only when a row's design depends on it.
   It checks polyhedral transformations in a verified compilation chain. Compare with the
   adopted checker-first strategy R-0744 and the BIR validator R-0732.
 - **STUDY — [Checking Tensor Index Transformations with Independent Contracts](https://arxiv.org/abs/2612.08140) (CIVIC).**
-  It derives expected index mappings from source semantics. The paper makes no verification
-  claim for the checker. For R-0744 and R-0732, derive each witness independently of the pass
-  it checks.
+  CIVIC derives expected index mappings from source semantics and checks them against
+  accesses recovered from compiler output. The paper makes no verification claim for the checker.
+  For R-0744 and R-0732, define the expected result independently of the pass, from the spec
+  semantics or an independent derivation. A proved validator can check an optimizer-supplied
+  witness against that expectation. A witness that only restates the optimizer's claim establishes nothing.
 - **STUDY — [Tacit Research](https://tacitresearch.com/blog/proved-faster-machine-code/).**
   An agent rewrites Arm64 and produces a Lean equivalence proof per function. Tacit reports
   a 1.33× speedup. Compare the per-function approach with R-0744 and R-0732.
