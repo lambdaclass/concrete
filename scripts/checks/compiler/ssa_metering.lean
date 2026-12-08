@@ -213,6 +213,7 @@ private def reviewedRecursion (parent name : Name) : Bool :=
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.reverseRowsWithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.body1WithWork ||
+      parent == `ConcreteSpec.Admission.emitSelectionWithWork ||
       [`ConcreteSpec.StageInterface.rowWithWork, `ConcreteSpec.StageInterface.findBindingWithWork,
        `ConcreteSpec.StageInterface.locatedRowsWithWork, `ConcreteSpec.StageInterface.relatedWithWork].contains parent ||
       [static ++ `matchFunctionAdds, static ++ `checkFrameRows].contains parent ||
@@ -272,6 +273,8 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
     name == `ConcreteSpec.instDecidableEqVar) ||
   (parent == `ConcreteSpec.StageInterface.locatedRowsWithWork._f &&
     [`List.map, `List.reverse].contains name) ||
+  -- A successful evidence row reserves its final reversal before recursion.
+  (parent == `ConcreteSpec.Admission.emitSelectionWithWork._f && name == `List.reverse) ||
   singleCase || paidEquality || (tagEquality && name == `instDecidableEqNat) ||
     (parent == `Concrete.Memory.SSAStaticCheck.orderSources && name == `Nat.beq) ||
     (name == `Nat.mul &&

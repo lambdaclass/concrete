@@ -300,7 +300,7 @@ example :
       unfold ConcreteSpec.Admission.checkInput
       have had : ConcreteSpec.Admission.admitInput twoAddCore = .ok twoAddInputBatch := by
         with_unfolding_all rfl
-      simp [had, henc, Bind.bind, Except.bind, Pure.pure, Except.pure]
+      simp [had, Admission.InputBatch.encodeIssued_eq_encode, henc, Bind.bind, Except.bind, Pure.pure, Except.pure]
     have hkeys : List.map Prod.fst out = [⟨2⟩, ⟨3⟩] := by
       have hmap : (twoAddInputBatch.encode twoAddInputBatch.batch.discharges).map (List.map Prod.fst) =
           some [⟨2⟩, ⟨3⟩] := by

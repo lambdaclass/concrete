@@ -3,6 +3,7 @@ import ConcreteSpec.StageInterface
 
 namespace ConcreteSpec.Admission
 open StageInterface
+open Core (SiteId)
 
 /-- Preserve the represented program in the result type, including the evidence
 batch issued by its one checker traversal. -/
@@ -128,17 +129,156 @@ theorem declarationsOfTyped {language} {i : CoreInput language} (typed : i.Stati
   simp only [CoreInput.machineProgram, code, Payload.execution]
   cases v <;> exact decls
 
+/-- Materialize the ordered origin table once for an evidence batch. Each
+selected position then indexes the same table. -/
+private def originLookup (view : AdmissionView) : Nat → Option Origin :=
+  let located := view.located
+  let last := located.bindings.length
+  let ending := located.endingOrigin.2
+  let origins := located.bindingOrigins.toArray
+  fun position => if position = last then some ending else origins[position]?.map Prod.snd
+
+private theorem originLookup_eq (view : AdmissionView) (position : Nat) :
+    originLookup view position = view.originAt position := by
+  simp [originLookup, AdmissionView.originAt]
+
+private inductive OperationOrder {α : Type} : Nat → List (SiteId × α) → Prop where
+  | nil (i : Nat) : OperationOrder i []
+  | cons {i : Nat} {op : α} {ops : List (SiteId × α)} :
+      OperationOrder (i + 1) ops → OperationOrder i ((⟨i⟩, op) :: ops)
+
+private theorem OperationOrder.map {α β : Type} (f : SiteId × α → SiteId × β)
+    (keepsSite : ∀ row, (f row).1 = row.1) {start : Nat} {ops : List (SiteId × α)}
+    (ordered : OperationOrder start ops) : OperationOrder start (ops.map f) := by
+  induction ordered with
+  | nil => exact .nil _
+  | @cons i op rest _ ih =>
+    simp only [List.map_cons]
+    rcases h : f (⟨i⟩, op) with ⟨site, mapped⟩
+    have eq := keepsSite (⟨i⟩, op)
+    rw [h] at eq
+    change site = ⟨i⟩ at eq
+    cases eq
+    exact .cons ih
+
+private theorem OperationOrder.lookup {α : Type} {start : Nat} {ops : List (SiteId × α)}
+    (ordered : OperationOrder start ops) (query : SiteId) (afterStart : start ≤ query.id) :
+    Core.AList.lookup ops query = (ops[query.id - start]?).map Prod.snd := by
+  induction ordered with
+  | nil => rfl
+  | @cons i op rest _ ih =>
+    by_cases start : query.id = i
+    · have eq : query = ⟨i⟩ := by cases query; cases start; rfl
+      subst query
+      simp [Core.AList.lookup]
+    · have neq : (⟨i⟩ : SiteId) ≠ query := fun eq => start (congrArg SiteId.id eq.symm)
+      have pos : query.id - i = (query.id - (i + 1)) + 1 := by omega
+      simp only [Core.AList.lookup, neq, ↓reduceIte, pos, List.getElem?_cons_succ]
+      exact ih (by omega)
+
+private theorem machineBody_operationOrder {slice owners decls fresh} (ending : StraightEnd)
+    (rows : List LocatedStraightBinding) (start : Nat) :
+    OperationOrder start (stmtOperations (StraightProgram.machineBody (slice := slice)
+      (owners := owners) (decls := decls) fresh
+      (ending.machine (slice := slice) (owners := owners) (decls := decls) ⟨start + rows.length⟩) rows start)) := by
+  induction rows generalizing start with
+  | nil => cases ending <;> exact .cons (.nil _)
+  | cons row rest ih =>
+    simp only [StraightProgram.machineBody, stmtOperations, List.singleton_append]
+    apply OperationOrder.cons
+    simpa only [List.length_cons, Nat.add_assoc, Nat.add_comm rest.length 1] using ih (start + 1)
+
+private theorem view_operationOrder (view : AdmissionView) :
+    OperationOrder 0 view.execution.operations := by
+  have order := machineBody_operationOrder (slice := view.slice) (owners := view.execution.ownership)
+    (decls := view.execution.declarations) (fresh := view.located.freshBase)
+    view.located.ending view.located.bindings 0
+  unfold MachineProgram.operations AdmissionView.execution
+  simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+  apply OperationOrder.map
+  · intro row
+    rfl
+  · have endSite : view.located.endingOrigin.1 = ⟨view.located.bindings.length⟩ := rfl
+    unfold AdmissionView.execution at order
+    simpa only [Nat.zero_add, endSite] using order
+
+/-- The represented early fragment produces consecutive operation sites in
+machine-body order. Evidence encoding can index that table directly. -/
+private def operationLookup {language} (input : CoreInput language) :
+    SiteId → Option (CoreOperation language.operands) :=
+  let operations := input.machineProgram.operations.toArray
+  fun site => operations[site.id]?.map Prod.snd
+
+private theorem operationLookup_eq {language} {input : CoreInput language} {view : AdmissionView}
+    (represented : view.Represents input) (site : SiteId) :
+    operationLookup input site = Core.AList.lookup input.machineProgram.operations site := by
+  obtain ⟨_, eq, payload⟩ := represented
+  cases eq
+  unfold operationLookup CoreInput.machineProgram
+  rw [payload]
+  simp only [Payload.execution, List.getElem?_toArray]
+  exact ((view_operationOrder view).lookup site (Nat.zero_le _)).symm
+
+/-- Visit an evidence selection once. Reserve one tick for the visit and
+one for restoring each emitted row to selection order. -/
+private def emitSelectionWithWork {α β : Type} (emit : α → Option β) :
+    List α → List β → Nat → Option (List β) × Nat
+  | [], acc, work => (some acc.reverse, work)
+  | item :: rest, acc, work =>
+    match emit item with
+    | none => (none, work + 1)
+    | some row => emitSelectionWithWork emit rest (row :: acc) (work + 2)
+
+private theorem emitRows_result {α β : Type} (emit : α → Option β)
+    (items : List α) (acc : List β) (work : Nat) :
+    (emitSelectionWithWork emit items acc work).1 = (items.mapM emit).map (acc.reverse ++ ·) := by
+  induction items generalizing acc work with
+  | nil => simp [emitSelectionWithWork, Option.map]
+  | cons item rest ih =>
+    simp only [emitSelectionWithWork, List.mapM_cons, Bind.bind, Option.bind]
+    cases h : emit item with
+    | none => rfl
+    | some row =>
+      rw [ih]
+      cases rest.mapM emit <;> simp [Option.map, List.reverse_cons, List.append_assoc]
+
+private theorem emitRows_work {α β : Type} (emit : α → Option β)
+    (items : List α) (acc : List β) (work : Nat) :
+    (emitSelectionWithWork emit items acc work).2 ≤ work + 2 * items.length := by
+  induction items generalizing acc work with
+  | nil => simp [emitSelectionWithWork]
+  | cons item rest ih =>
+    simp only [emitSelectionWithWork, List.length_cons]
+    split
+    · omega
+    · rename_i row _
+      have bound := ih (row :: acc) (work + 2)
+      omega
+
 /-- Encode rows from an already authorized selection of the issuer's evidence. -/
-private def InputBatch.encodeRows {language} {input : CoreInput language} (checked : InputBatch input)
-    (selected : List Discharge) : Option (StageInterface.Discharges language) := do
-  let operations := input.machineProgram.operations
-  selected.mapM fun d => do
-    let origin ← checked.view.originAt d.position
-    let op ← Core.AList.lookup operations origin.operation
+def InputBatch.emitRowsWithWork {language} {input : CoreInput language} (checked : InputBatch input)
+    (selected : List Discharge) : Option (StageInterface.Discharges language) × Nat :=
+  let originAt := originLookup checked.view
+  let operationAt := operationLookup input
+  emitSelectionWithWork (fun d => do
+    let origin ← originAt d.position
+    let op ← operationAt origin.operation
     let [condition] := language.safety op | none
     if condition.trap != .overflow then none else
     return (origin.operation, [⟨origin.operation, origin.evidenceKey,
-      ⟨origin.operation, .safety, condition.discriminator⟩, condition.trap, condition.operands⟩])
+      ⟨origin.operation, .safety, condition.discriminator⟩, condition.trap, condition.operands⟩])) selected [] 0
+
+/-- Bounds visits and output reversal for both outcomes of emission after
+constructing the operation and origin tables. -/
+theorem InputBatch.emitRows_work_le {language} {input : CoreInput language}
+    (checked : InputBatch input) (selected : List Discharge) :
+    (checked.emitRowsWithWork selected).2 ≤ 2 * selected.length := by
+  unfold InputBatch.emitRowsWithWork
+  exact Nat.le_trans (emitRows_work _ selected [] 0) (by simp)
+
+private def InputBatch.encodeRows {language} {input : CoreInput language} (checked : InputBatch input)
+    (selected : List Discharge) : Option (StageInterface.Discharges language) :=
+  (checked.emitRowsWithWork selected).1
 
 /-- A caller-supplied selection must be an ordered subset of the issuer's batch. -/
 def InputBatch.encode {language} {input : CoreInput language} (checked : InputBatch input)
@@ -156,7 +296,9 @@ theorem InputBatch.encode_eq {language} {input : CoreInput language} (checked : 
         let [condition] := language.safety op | none
         if condition.trap != .overflow then none else
         return (origin.operation, [⟨origin.operation, origin.evidenceKey,
-          ⟨origin.operation, .safety, condition.discriminator⟩, condition.trap, condition.operands⟩])) := rfl
+          ⟨origin.operation, .safety, condition.discriminator⟩, condition.trap, condition.operands⟩])) := by
+  simp only [encode, encodeRows, InputBatch.emitRowsWithWork, emitRows_result, List.reverse_nil,
+    List.nil_append, Option.map_id_apply', originLookup_eq, operationLookup_eq checked.represents]
 
 /-- The checked entry emits the very batch returned by admission. Its producer
 equality already authorizes every row, so it need not compare the batch against
@@ -304,6 +446,6 @@ end ConcreteSpec.Admission
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
 -- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
 -- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Admission.InputBatch.encodeRows._sparseCasesOn_1.else_eq
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Admission.InputBatch.encodeRows._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Admission.InputBatch.emitRowsWithWork._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Admission.InputBatch.emitRowsWithWork._sparseCasesOn_2.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Admission.checkInput._sparseCasesOn_1.else_eq
