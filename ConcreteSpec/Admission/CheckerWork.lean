@@ -136,31 +136,34 @@ theorem useAtomWithWork_result (decls : StraightDeclIndex) (ctx : IndexedContext
         simp [live, Ty.isCopyWithWork_result, copy, markWithWork_result]
 
 private def readAtomsFromWithWork (decls : StraightDeclIndex) :
-    IndexedContext → Nat → List Atom → Nat → Except Fault IndexedContext × Nat
-  | ctx, _, [], work => (.ok ctx, work)
+    IndexedContext → Nat → List Atom → WorkM Unit → WorkM (Except Fault IndexedContext)
+  | ctx, _, [], work => work.bind fun _ => pure (.ok ctx)
   | ctx, slot, atom :: rest, work =>
-    let checked := useAtomWithWork decls ctx atom
-    match checked.1 with
-    | .error reason => (.error (.operand slot, reason), work + checked.2 + 1)
-    | .ok next => readAtomsFromWithWork decls next (slot + 1) rest (work + checked.2 + 1)
+    let checked := work.bind fun _ => WorkM.account (useAtomWithWork decls ctx atom)
+    let spent := checked.bind fun _ => WorkM.charge 1
+    match checked.result with
+    | .error reason => spent.bind fun _ => pure (.error (.operand slot, reason))
+    | .ok next => readAtomsFromWithWork decls next (slot + 1) rest spent
 
 def readAtomsWithWork (decls : StraightDeclIndex) (ctx : IndexedContext) (slot : Nat) (atoms : List Atom) :
     Except Fault IndexedContext × Nat :=
-  readAtomsFromWithWork decls ctx slot atoms 0
+  let checked := readAtomsFromWithWork decls ctx slot atoms (pure ())
+  (checked.result, checked.cost)
 
 private theorem readAtomsFromWithWork_result (decls : StraightDeclIndex) (ctx : IndexedContext)
-    (slot : Nat) (atoms : List Atom) (work : Nat) :
-    (readAtomsFromWithWork decls ctx slot atoms work).1 = readAtoms decls ctx slot atoms := by
+    (slot : Nat) (atoms : List Atom) (work : WorkM Unit) :
+    (readAtomsFromWithWork decls ctx slot atoms work).result = readAtoms decls ctx slot atoms := by
   induction atoms generalizing ctx slot work with
   | nil => rfl
   | cons atom rest ih =>
-    simp only [readAtomsFromWithWork, useAtomWithWork_result, readAtoms]
+    simp only [readAtomsFromWithWork, WorkM.bind, WorkM.account, WorkM.charge, Pure.pure,
+      WorkM.pure, useAtomWithWork_result, readAtoms]
     cases useAtom decls ctx atom <;> simp [ih]
 
-theorem readAtomsWithWork_result (decls : StraightDeclIndex) (ctx : IndexedContext) (slot : Nat) (atoms : List Atom) :
+theorem readAtomsWithWork_result (decls : StraightDeclIndex) (ctx : IndexedContext)
+    (slot : Nat) (atoms : List Atom) :
     (readAtomsWithWork decls ctx slot atoms).1 = readAtoms decls ctx slot atoms :=
-  readAtomsFromWithWork_result decls ctx slot atoms 0
-
+  readAtomsFromWithWork_result decls ctx slot atoms (pure ())
 
 private def passWork {ε α β : Type} (ran : Except ε α × Nat)
     (next : α → Except ε β × Nat) : Except ε β × Nat :=
@@ -522,34 +525,38 @@ theorem checkStraightBindingWithWork_result (policy : ArithmeticPolicy) (decls :
   | destructure name expr => exact checkDestructureWithWork_result policy decls ctx name expr
 
 private def finishRowsWithWork (decls : StraightDeclIndex) (atReturn : Bool) :
-    Ctx → Nat → Except Reason Unit × Nat
-  | [], work => (.ok (), work)
+    Ctx → WorkM Unit → WorkM (Except Reason Unit)
+  | [], work => work.bind fun _ => pure (.ok ())
   | (x, entry) :: rest, work =>
-    let copy := if atReturn then entry.ty.isCopyWithWork decls else (true, 0)
-    let spent := work + copy.2 + 1
-    if atReturn && !copy.1 && entry.live then (.error (.liveLinearBinding x), spent)
+    let copy := work.bind fun _ =>
+      if atReturn then WorkM.account (entry.ty.isCopyWithWork decls) else pure true
+    let spent := copy.bind fun _ => WorkM.charge 1
+    if atReturn && !copy.result && entry.live then
+      spent.bind fun _ => pure (.error (.liveLinearBinding x))
     else if entry.used then finishRowsWithWork decls atReturn rest spent
-    else (.error (.unusedBinding x), spent)
+    else spent.bind fun _ => pure (.error (.unusedBinding x))
 
-private theorem finishRowsWithWork_result (decls : StraightDeclIndex) (atReturn : Bool) (ctx : Ctx) (work : Nat) :
-    (finishRowsWithWork decls atReturn ctx work).1 = finishChecks decls atReturn ctx := by
+private theorem finishRowsWithWork_result (decls : StraightDeclIndex) (atReturn : Bool) (ctx : Ctx)
+    (work : WorkM Unit) :
+    (finishRowsWithWork decls atReturn ctx work).result = finishChecks decls atReturn ctx := by
   induction ctx generalizing work with
   | nil => rfl
   | cons row rest ih =>
     obtain ⟨x, entry⟩ := row
     cases atReturn <;> cases used : entry.used <;> cases live : entry.live <;>
       cases copy : entry.ty.isCopy decls <;>
-      simp [finishRowsWithWork, finishChecks, Ty.isCopyWithWork_result, used, live, copy, ih]
+      simp [finishRowsWithWork, finishChecks, WorkM.bind, WorkM.account, WorkM.charge,
+        Pure.pure, WorkM.pure, Ty.isCopyWithWork_result, used, live, copy, ih]
 
 private def finishIndexedWithWork (decls : StraightDeclIndex) (atReturn : Bool) (ctx : IndexedContext) :
     Except Fault Unit × Nat :=
-  let snapshot := ctx.snapshotWithWork
-  passFault ((.operation, ·)) (finishRowsWithWork decls atReturn snapshot.result snapshot.cost)
+  let checked := ctx.snapshotWithWork.bind fun rows => finishRowsWithWork decls atReturn rows (pure ())
+  (checked.result.mapError ((.operation, ·)), checked.cost)
 
 private theorem finishIndexedWithWork_result (decls : StraightDeclIndex) (atReturn : Bool) (ctx : IndexedContext) :
     (finishIndexedWithWork decls atReturn ctx).1 =
       (finishChecks decls atReturn ctx.snapshot).mapError ((.operation, ·)) := by
-  simp [finishIndexedWithWork, passFault, finishRowsWithWork_result, snapshot]
+  simp [finishIndexedWithWork, WorkM.bind, finishRowsWithWork_result, snapshot]
 
 def checkStraightEndWithWork (decls : StraightDeclIndex) (ctx : IndexedContext) :
     StraightEnd → Except Fault Unit × Nat
@@ -1221,19 +1228,20 @@ private theorem passWork_budget {ε α β : Type} (ran : Except ε α × Nat)
     exact Nat.add_le_add head (tail value success)
 
 private theorem readAtomsFrom_budget (decls : StraightDeclIndex) (ctx : IndexedContext) (slot : Nat)
-    (atoms : List Atom) (work size : Nat) (fits : ∀ atom ∈ atoms, atomWorkWidth atom ≤ size) :
-    (readAtomsFromWithWork decls ctx slot atoms work).2 ≤ work + atoms.length * (3 * unitBudget size + 4) := by
+    (atoms : List Atom) (work : WorkM Unit) (size : Nat) (fits : ∀ atom ∈ atoms, atomWorkWidth atom ≤ size) :
+    (readAtomsFromWithWork decls ctx slot atoms work).cost ≤ work.cost + atoms.length * (3 * unitBudget size + 4) := by
   induction atoms generalizing ctx slot work with
-  | nil => simp [readAtomsFromWithWork]
+  | nil => simp [readAtomsFromWithWork, WorkM.bind, Pure.pure, WorkM.pure]
   | cons atom rest ih =>
     have head := useAtom_budget decls ctx atom size (fits atom List.mem_cons_self)
-    simp only [readAtomsFromWithWork, List.length_cons, Nat.add_mul, Nat.one_mul]
+    simp only [readAtomsFromWithWork, WorkM.bind, WorkM.account, WorkM.charge, Pure.pure, WorkM.pure, List.length_cons, Nat.add_mul, Nat.one_mul]
     split
     · simp only
       omega
     · rename_i next _
-      have tail := ih next (slot + 1) (work + (useAtomWithWork decls ctx atom).2 + 1)
+      have tail := ih next (slot + 1) (WorkM.charge (work.cost + (useAtomWithWork decls ctx atom).2 + 1))
         (fun item included => fits item (List.mem_cons_of_mem _ included))
+      simp only [WorkM.charge] at tail
       exact Nat.le_trans tail (by omega)
 
 private theorem scalarAtom_toCore_width (atom : Slice0.Atom) :
@@ -1278,11 +1286,11 @@ private theorem straightAtoms_count (expr : StraightExpr) : (straightAtoms expr)
 private theorem readStraightAtoms_budget (decls : StraightDeclIndex) (ctx : IndexedContext) (expr : StraightExpr)
     (size : Nat) (fits : straightExpressionSize expr ≤ size) :
     (readAtomsWithWork decls ctx 0 (straightAtoms expr)).2 ≤ 6 * unitBudget size + 8 := by
-  have work := readAtomsFrom_budget decls ctx 0 (straightAtoms expr) 0 size
+  have work := readAtomsFrom_budget decls ctx 0 (straightAtoms expr) (pure ()) size
     (straightAtoms_fit expr size fits)
   have count := Nat.mul_le_mul_right (3 * unitBudget size + 4) (straightAtoms_count expr)
   unfold readAtomsWithWork
-  simp only [Nat.zero_add] at work
+  simp only [Pure.pure, WorkM.pure, Nat.zero_add] at work
   exact Nat.le_trans work (Nat.le_trans count (by omega))
 
 
@@ -1628,31 +1636,31 @@ private theorem checkStraightBinding_preserves (policy : ArithmeticPolicy) (decl
 
 open StageInterface (StraightEnd)
 
-private theorem finishRows_budget (decls : StraightDeclIndex) (atReturn : Bool) (ctx : Ctx) (work : Nat) :
-    (finishRowsWithWork decls atReturn ctx work).2 ≤ work + 2 * ctx.length := by
+private theorem finishRows_budget (decls : StraightDeclIndex) (atReturn : Bool) (ctx : Ctx) (work : WorkM Unit) :
+    (finishRowsWithWork decls atReturn ctx work).cost ≤ work.cost + 2 * ctx.length := by
   induction ctx generalizing work with
-  | nil => simp [finishRowsWithWork]
+  | nil => simp [finishRowsWithWork, WorkM.bind, Pure.pure, WorkM.pure]
   | cons row rest ih =>
     obtain ⟨x, entry⟩ := row
     have copy := isCopy_cost decls entry.ty
     cases atReturn with
     | false =>
       by_cases used : entry.used = true
-      · have tail := ih (work + 1)
-        simp only [finishRowsWithWork, Bool.false_eq_true, ↓reduceIte, Bool.false_and,
+      · have tail := ih (WorkM.charge (work.cost + 1))
+        simp only [finishRowsWithWork, WorkM.charge, WorkM.bind, Pure.pure, WorkM.pure, Bool.false_eq_true, ↓reduceIte, Bool.false_and,
           Nat.add_zero, used, List.length_cons]
-        exact Nat.le_trans tail (by omega)
-      · simp [finishRowsWithWork, used]
+        exact Nat.le_trans tail (by simp only [WorkM.charge]; omega)
+      · simp [finishRowsWithWork, WorkM.charge, WorkM.bind, Pure.pure, WorkM.pure, used]
         omega
     | true =>
       by_cases live : (!((entry.ty.isCopyWithWork decls).1) && entry.live) = true
-      · simp only [finishRowsWithWork, ↓reduceIte, Bool.true_and, live, List.length_cons]
+      · simp only [finishRowsWithWork, WorkM.account, WorkM.charge, WorkM.bind, Pure.pure, WorkM.pure, ↓reduceIte, Bool.true_and, live, List.length_cons]
         omega
       · by_cases used : entry.used = true
-        · have tail := ih (work + (entry.ty.isCopyWithWork decls).2 + 1)
-          simp only [finishRowsWithWork, ↓reduceIte, Bool.true_and, live, used, List.length_cons]
-          exact Nat.le_trans tail (by omega)
-        · simp [finishRowsWithWork, live, used]
+        · have tail := ih (WorkM.charge (work.cost + (entry.ty.isCopyWithWork decls).2 + 1))
+          simp only [finishRowsWithWork, WorkM.account, WorkM.charge, WorkM.bind, Pure.pure, WorkM.pure, ↓reduceIte, Bool.true_and, live, used, List.length_cons]
+          exact Nat.le_trans tail (by simp only [WorkM.charge]; omega)
+        · simp [finishRowsWithWork, WorkM.account, WorkM.charge, WorkM.bind, Pure.pure, WorkM.pure, live, used]
           omega
 
 private theorem finishIndexed_budget (decls : StraightDeclIndex) (atReturn : Bool) (ctx : IndexedContext) :
@@ -1666,8 +1674,9 @@ private theorem finishIndexed_budget (decls : StraightDeclIndex) (atReturn : Boo
     | nil => exact Nat.le_refl 0
     | cons x rest ih => simp only [List.length_cons, snapshotBudget]; omega
   have slots := visits ctx.order
-  have finish := finishRows_budget decls atReturn ctx.snapshot ctx.snapshotWithWork.cost
-  change (finishRowsWithWork decls atReturn ctx.snapshot ctx.snapshotWithWork.cost).2 ≤ _
+  have finish := finishRows_budget decls atReturn ctx.snapshot (pure ())
+  change ctx.snapshotWithWork.cost + (finishRowsWithWork decls atReturn ctx.snapshot (pure ())).cost ≤ _
+  change (finishRowsWithWork decls atReturn ctx.snapshot (pure ())).cost ≤ 0 + 2 * ctx.snapshot.length at finish
   omega
 
 private def terminalBudget (size : Nat) : Nat :=
