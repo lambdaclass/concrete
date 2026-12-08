@@ -14,57 +14,69 @@ variable {α : Type}
 
 /-- Look up a key and count the nodes inspected, including the terminal
 or empty node. -/
-def lookup : List Bool → NameTrie α → Option α × Nat
-  | _, .empty => (none, 1)
-  | [], .node value _ _ => (value, 1)
+def lookupWithWork : List Bool → NameTrie α → WorkM (Option α)
+  | _, .empty => (WorkM.charge 1).bind fun _ => pure none
+  | [], .node value _ _ => (WorkM.charge 1).bind fun _ => pure value
   | bit :: rest, .node _ zero one =>
-    let (value, work) := lookup rest (if bit then one else zero)
-    (value, work + 1)
+    (lookupWithWork rest (if bit then one else zero)).bind fun value =>
+      (WorkM.charge 1).bind fun _ => pure value
 
 /-- Replace the value at a key and count the nodes visited and rebuilt.
 Each branch charges a constant tick for the visit and a tick for the rebuild. -/
-def insert (value : α) : List Bool → NameTrie α → NameTrie α × Nat
-  | [], .empty => (.node (some value) .empty .empty, 2)
-  | [], .node _ zero one => (.node (some value) zero one, 2)
+def insertWithWork (value : α) : List Bool → NameTrie α → WorkM (NameTrie α)
+  | [], .empty => (WorkM.charge 2).bind fun _ => pure (.node (some value) .empty .empty)
+  | [], .node _ zero one => (WorkM.charge 2).bind fun _ => pure (.node (some value) zero one)
   | bit :: rest, tree =>
     let (old, zero, one) := match tree with
       | .empty => (none, .empty, .empty)
       | .node old zero one => (old, zero, one)
     if bit then
-      let (one', work) := insert value rest one
-      (.node old zero one', work + 2)
+      (insertWithWork value rest one).bind fun next =>
+        (WorkM.charge 2).bind fun _ => pure (.node old zero next)
     else
-      let (zero', work) := insert value rest zero
-      (.node old zero' one, work + 2)
+      (insertWithWork value rest zero).bind fun next =>
+        (WorkM.charge 2).bind fun _ => pure (.node old next one)
+
+def lookup (key : List Bool) (tree : NameTrie α) : Option α × Nat :=
+  let run := lookupWithWork key tree
+  (run.result, run.cost)
+
+def insert (value : α) (key : List Bool) (tree : NameTrie α) : NameTrie α × Nat :=
+  let run := insertWithWork value key tree
+  (run.result, run.cost)
 
 theorem lookup_work_le (key : List Bool) (tree : NameTrie α) :
     (lookup key tree).2 ≤ key.length + 1 := by
+  change (lookupWithWork key tree).cost ≤ _
   induction key generalizing tree with
-  | nil => cases tree <;> simp [lookup]
+  | nil => cases tree <;> simp [lookupWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   | cons bit rest ih =>
     cases tree with
-    | empty => simp [lookup]
-    | node value zero one => simpa [lookup] using ih (if bit then one else zero)
+    | empty => simp [lookupWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+    | node value zero one => simpa [lookupWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] using ih (if bit then one else zero)
 
 theorem insert_work_eq (value : α) (key : List Bool) (tree : NameTrie α) :
     (insert value key tree).2 = 2 * (key.length + 1) := by
+  change (insertWithWork value key tree).cost = _
   induction key generalizing tree with
   | nil => cases tree <;> rfl
   | cons bit rest ih =>
-    cases tree <;> cases bit <;> simp [insert, ih] <;> omega
+    cases tree <;> cases bit <;> simp [insertWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, ih] <;> omega
 
 theorem lookup_insert (value : α) (key query : List Bool) (tree : NameTrie α) :
     (lookup query (insert value key tree).1).1 =
       if query = key then some value else (lookup query tree).1 := by
+  change (lookupWithWork query (insertWithWork value key tree).result).result =
+    if query = key then some value else (lookupWithWork query tree).result
   induction key generalizing query tree with
   | nil => cases query with
     | nil => cases tree <;> rfl
-    | cons bit rest => cases tree <;> cases bit <;> simp [insert, lookup]
+    | cons bit rest => cases tree <;> cases bit <;> simp [insertWithWork, lookupWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   | cons bit rest ih =>
     cases query with
     | nil => cases tree <;> cases bit <;> rfl
     | cons head tail =>
-      cases tree <;> cases bit <;> cases head <;> simp [insert, lookup, ih]
+      cases tree <;> cases bit <;> cases head <;> simp [insertWithWork, lookupWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, ih]
 
 private def byteBits (c : UInt8) : List Bool :=
   List.ofFn fun i : Fin 8 => c.toNat.testBit i
@@ -155,11 +167,11 @@ def encode (name : Name) : WorkM (List Bool) := do
 /-- Obtain a lookup result with both the encoding and the trie visits charged. -/
 def lookupName (name : Name) (tree : NameTrie α) : WorkM (Option α) := do
   let path ← encode name
-  WorkM.account (lookup path tree)
+  lookupWithWork path tree
 
 def insertName (name : Name) (value : α) (tree : NameTrie α) : WorkM (NameTrie α) := do
   let path ← encode name
-  WorkM.account (insert value path tree)
+  insertWithWork value path tree
 
 theorem lookupName_result (name : Name) (tree : NameTrie α) :
     (lookupName name tree).result = (lookup (key name) tree).1 := rfl
@@ -187,14 +199,14 @@ private def indexDeclarationsWork {δ ε : Type} (name : δ → Name) (duplicate
   | seen, i, d :: rest => do
     let path ← encode (name d)
     WorkM.charge 1
-    let found ← WorkM.account (lookup path seen)
+    let found ← lookupWithWork path seen
     if found.isSome then
       return .error (duplicate i d)
     else
       match ← WorkM.account (check i d) with
       | .error issue => return .error issue
       | .ok () =>
-        let next ← WorkM.account (insert () path seen)
+        let next ← insertWithWork () path seen
         indexDeclarationsWork name duplicate check next (i + 1) rest
 
 def indexDeclarations {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
@@ -223,8 +235,8 @@ theorem indexDeclarations_cons {δ ε : Type} (name : δ → Name) (duplicate : 
         let (result, tail) := indexDeclarations name duplicate check next (i + 1) rest
         (result, work + checked + inserted + tail) := by
   simp only [indexDeclarations, indexDeclarationsWork, Bind.bind, Pure.pure, encode,
-    WorkM.bind, WorkM.charge, WorkM.pure, WorkM.account]
-  by_cases found : (lookup (key (name d)) seen).1.isSome = true
+    WorkM.bind, WorkM.charge, WorkM.pure, WorkM.account, lookup, insert]
+  by_cases found : (lookupWithWork (key (name d)) seen).result.isSome = true
   · simp only [found, ↓reduceIte, Nat.add_zero, Nat.add_assoc]
   · cases h : check i d with
     | mk result spent =>

@@ -324,7 +324,7 @@ namespace IndexedContext
 def order (ctx : IndexedContext) : List Var := ctx.bindings.map (·.identity)
 
 private def lookupEncoded (ctx : IndexedContext) (key : List Bool) : WorkM (Option Entry) :=
-  WorkM.account (NameTrie.lookup key ctx.entries)
+  NameTrie.lookupWithWork key ctx.entries
 
 private theorem lookupEncoded_bound (ctx : IndexedContext) (key : List Bool) :
     (ctx.lookupEncoded key).cost ≤ key.length + 1 :=
@@ -337,14 +337,14 @@ def lookupWithWork (ctx : IndexedContext) (x : Var) : WorkM (Option Entry) :=
 
 def bindWithWork (ctx : IndexedContext) (x : Var) (entry : Entry) : WorkM IndexedContext :=
   WorkM.bind (keyWork x).attach fun ⟨encoded, same⟩ =>
-    WorkM.bind (WorkM.account (NameTrie.insert entry encoded ctx.entries)) fun entries =>
+    WorkM.bind (NameTrie.insertWithWork entry encoded ctx.entries) fun entries =>
       WorkM.bind (WorkM.charge 1) fun _ =>
         pure ⟨entries, ⟨x, encoded, same.symm⟩ :: ctx.bindings⟩
 
 def markWithWork (ctx : IndexedContext) (x : Var) (moved : Bool) (entry : Entry) :
     WorkM IndexedContext :=
   WorkM.bind (keyWork x) fun encoded =>
-    WorkM.bind (WorkM.account (NameTrie.insert (entry.read moved) encoded ctx.entries)) fun entries =>
+    WorkM.bind (NameTrie.insertWithWork (entry.read moved) encoded ctx.entries) fun entries =>
       WorkM.bind (WorkM.charge 1) fun _ => pure ⟨entries, ctx.bindings⟩
 
 def lookup (ctx : IndexedContext) (x : Var) : Option Entry :=
