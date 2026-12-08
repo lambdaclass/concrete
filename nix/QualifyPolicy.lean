@@ -414,27 +414,36 @@ private def dispatchControls (p : Policy) (work : FilePath) : IO Unit := do
     refuse candidate "environment launcher command path contains '='"
 
 private def duringPublication (cli work : FilePath) (output : String)
-    (intervene : FilePath → IO Unit → IO Unit) : IO IO.Process.Output := do
-  let build ← IO.Process.spawn {
-    cmd := cli.toString, args := #["build", "answer.con", "-o", output, "--backend", "llvm"]
-    cwd := work, stdin := .null, stdout := .piped, stderr := .piped, inheritEnv := false
-  }
-  let stage := work / s!".concrete-build-{build.pid}-0"
-  try
-    let mut found := false
-    for _ in [:3000] do
-      if ← stage.isDir then
-        found := true
-        break
-      if (← build.tryWait).isSome then break
-      IO.sleep 10
-    ensure found "installed CLI did not acquire a stage before the control intervened"
-    intervene stage build.kill
-    return ⟨← build.wait, ← build.stdout.readToEnd, ← build.stderr.readToEnd⟩
-  finally
-    if (← build.tryWait).isNone then
-      build.kill
-      discard build.wait
+    (intervene : FilePath → IO Unit → IO Unit) : IO IO.Process.Output :=
+  withContext s!"intervene before publishing {output}" do
+    let build ← IO.Process.spawn {
+      cmd := cli.toString, args := #["build", "answer.con", "-o", output, "--backend", "llvm"]
+      cwd := work, stdin := .null, stdout := .piped, stderr := .piped, inheritEnv := false
+    }
+    let stage := work / s!".concrete-build-{build.pid}-0"
+    let reaped ← IO.mkRef false
+    let stdout ← IO.asTask build.stdout.readToEnd .dedicated
+    let stderr ← IO.asTask build.stderr.readToEnd .dedicated
+    try
+      let mut found := false
+      for _ in [:3000] do
+        if ← stage.isDir then
+          found := true
+          break
+        if (← build.tryWait).isSome then
+          reaped.set true
+          break
+        IO.sleep 10
+      ensure found "installed CLI did not acquire a stage before the control intervened"
+      intervene stage build.kill
+      let status ← build.wait
+      reaped.set true
+      return ⟨status, ← IO.ofExcept stdout.get, ← IO.ofExcept stderr.get⟩
+    finally
+      unless ← reaped.get do
+        if (← build.tryWait).isNone then
+          build.kill
+          discard build.wait
 
 private def checkInstalledPublication (cli work ln : FilePath)
     (env : Array (String × String)) : IO Unit := do
