@@ -88,7 +88,7 @@ private def check (target : Target) (install root : FilePath) : IO Unit := do
   let reject (file : Identity) : IO Unit := do
     let result ← run
     unless result.exitCode == 2 && result.stderr.trimAscii.toString ==
-        s!"TOOL-FAILURE: check the native tool policy: native tool identity mismatch: {file.path}" do
+        s!"TOOL-FAILURE: incomplete (check the native tool policy: native tool identity mismatch: {file.path})" do
       throw (IO.userError s!"substitution at {file.path}: {result.exitCode}: {result.stderr}")
   discard (checkedOutput s!"positive substitution control using {cli} and {policyFile}" (← run))
   let files := p.files.filter (fun id => id.path.toString.startsWith (root.toString ++ "/"))
