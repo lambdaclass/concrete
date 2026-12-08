@@ -1,6 +1,4 @@
 import Concrete.Native.Build
-import Concrete.Native.SpawnBoundary
-import Lean.Elab.Command
 import NativePolicy
 import PolicyAnchor
 import PackageVersion
@@ -58,8 +56,3 @@ def main (args : List String) : IO UInt32 := do
     match ← (Driver.writeOutput "stderr" IO.getStderr (refusal.render.push '\n')).run with
     | .ok () => return refusal.exitCode
     | .error outputFailure => return outputFailure.exitCode
-
-run_cmd
-  match Concrete.Native.checkSpawnBoundary (← Lean.getEnv) #[``main] with
-  | .ok () => pure ()
-  | .error message => Lean.logError message

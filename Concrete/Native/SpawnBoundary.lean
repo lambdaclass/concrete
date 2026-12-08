@@ -1,57 +1,91 @@
 import Lean.Compiler.ExternAttr
 import Lean.Compiler.ImplementedByAttr
+import Lean.Compiler.CSimpAttr
+import Lean.Compiler.Old
+import Lean.OriginalConstKind
+import Lean.Setup
 import Lean.Util.FoldConsts
+import Concrete.Native.RuntimePrimitives
 import Concrete.Native.Process
 
 open Lean
 
 namespace Concrete.Native
 
-private def isProjectModule (name : Name) : Bool :=
-  #[`Concrete, `ConcreteSpec, `ConcreteSpecEvidence, `ConcreteChecks].any (·.isPrefixOf name) ||
-    #[`Main, `PackageMain, `NativePolicy, `PolicyPlatform, `PolicyAnchor, `PackageVersion].contains name
+private def compilerReplacements (env : Environment) : NameMap (Array Name) := Id.run do
+  let mut replacements := {}
+  -- Read serialized entries directly. Importing the audited module need not run initializers
+  -- or load plugins. Include scoped and overwritten entries, which earlier code may have used.
+  for idx in [:env.allImportedModuleNames.size] do
+    for entry in Compiler.CSimp.ext.ext.getModuleEntries env idx (level := .private) do
+      let replacement := match entry with
+        | .global entry | .scoped _ entry => entry
+      let targets := (replacements.find? replacement.fromDeclName).getD #[]
+      replacements := replacements.insert replacement.fromDeclName (targets.push replacement.toDeclName)
+  return replacements
 
-/-- Follow reachable declaration bodies across module boundaries, including external Lean
-wrappers. The only permitted spawn edge is the authorized runner's call to Process.output.
-In the pinned runtime, getPID is the only process FFI leaf needed outside that edge.
-Project definitions must expose the same executable body to this audit and to codegen. -/
-def checkSpawnBoundary (env : Environment) (roots : Array Name) : Except String Unit := do
-  let entryModules := roots.map env.getModuleIdxFor?
-  let mut pending := roots
-  let mut seen : Std.HashSet Name := {}
-  let mut reached := false
-  while let some name := pending.back? do
+/-- Audit compiled roots in a private-level import environment. Follow compiler replacements
+as well as Lean bodies, and check each foreign leaf against the exact runtime symbol table.
+Track authorization per path so a shared wrapper cannot hide a second route to spawn. -/
+def checkSpawnBoundary (env : Environment) (roots : Array Name) (requireSpawn : Bool := true) :
+    Except String Unit := do
+  for root in roots do
+    unless (env.getModuleIdxFor? root).isSome do
+      throw s!"spawn-boundary root {root} must come from a compiled module"
+  let replacements := compilerReplacements env
+  let mut pending := roots.map fun name => (name, false)
+  let mut seen : Std.HashSet (Name × Bool) := {}
+  let mut reachedSpawn := false
+  while let some item@(name, authorized) := pending.back? do
     pending := pending.pop
-    if seen.contains name then continue
-    seen := seen.insert name
+    if seen.contains item then continue
+    seen := seen.insert item
     let some info := env.find? name | throw s!"missing spawn-boundary declaration {name}"
-    let moduleIdx := env.getModuleIdxFor? name
-    let project := entryModules.contains moduleIdx ||
-      (moduleIdx.bind fun idx => env.allImportedModuleNames[idx.toNat]?).any isProjectModule
-    let implementation := Lean.Compiler.getImplementedBy? env name
-    let foreign := Lean.isExtern env name
-    if project then
-      if info.isUnsafe || implementation.isSome || foreign then
-        throw s!"{name} has an unchecked implementation in the authorized spawn call graph"
-      if (info matches .opaqueInfo _) && !info.type.getForallBody.isSort then
-        throw s!"{name} is opaque in the authorized spawn call graph"
-    if name == ``IO.Process.output || name == ``IO.Process.run ||
-        ((`IO.Process).isPrefixOf name && foreign && name != ``IO.Process.getPID) then
-      throw s!"reached unauthorized process operation {name}"
-    if let some implementation := implementation then
-      pending := pending.push implementation
+    let foreign := getExternAttrData? env name
+    if let some data := foreign then
+      unless permittedRuntimePrimitives.find? name == some data.entries do
+        throw s!"unlisted runtime primitive {name}"
+      if name == ``IO.Process.spawn then
+        unless authorized do throw s!"unauthorized process creation {name}"
+        reachedSpawn := true
+    let implementation := Compiler.getImplementedBy? env name
+    let recursive := Compiler.mkUnsafeRecName name
+    let mut replacementsForName := (replacements.find? name).getD #[]
+    if let some target := implementation then replacementsForName := replacementsForName.push target
+    if env.contains recursive then replacementsForName := replacementsForName.push recursive
+    for called in replacementsForName do
+      pending := pending.push (called, authorized)
+    -- All allowed foreign entries supply the compiled implementation for every backend.
+    if foreign.isSome then continue
     let body := match info with
       | .defnInfo definition => some definition.value
-      | .opaqueInfo definition => some definition.value
+      | .opaqueInfo definition =>
+        if definition.value.getAppFn.isConstOf name then none else some definition.value
       | _ => none
     if let some body := body then
       for called in body.getUsedConstants do
-        if called == ``IO.Process.output || called == ``IO.Process.spawn || called == ``IO.Process.run then
-          unless name == ``Concrete.NativePolicy.AuthorizedJob.start && called == ``IO.Process.output do
-            throw s!"{name} bypasses the authorized spawn boundary through {called}"
-          reached := true
-        else
-          pending := pending.push called
-  unless reached do throw "the production runner does not reach its authorized spawn boundary"
+        pending := pending.push (called, authorized ||
+          (name == ``Concrete.NativePolicy.AuthorizedJob.start && called == ``IO.Process.output))
+    else if replacementsForName.isEmpty &&
+        (getOriginalConstKind? env name matches some .opaque | some .defn) then
+      throw s!"unlisted opaque runtime primitive {name}"
+  if requireSpawn && !reachedSpawn then
+    throw "the production runner does not reach its authorized spawn boundary"
+
+/-- Import the artifact Lake built, including private bodies, without executing initializers. -/
+def importSpawnModule (moduleName : Name) : IO Environment := do
+  let path := "/".intercalate (moduleName.components.map toString)
+  let setup ← ModuleSetup.load s!".lake/build/ir/{path}.setup.json"
+  let artifacts := setup.importArts.insert moduleName
+    ⟨#[#[s!".lake/build/lib/lean/{path}.olean"]]⟩
+  importModules #[{ module := moduleName }] {} (arts := artifacts)
+
+/-- Audit the unqualified executable root owned by the compiled module. -/
+def auditSpawnModule (moduleName : Name) : IO (Except String Unit) := do
+  let env ← importSpawnModule moduleName
+  let owner := (env.getModuleIdxFor? `main).bind (fun idx => env.allImportedModuleNames[idx.toNat]?)
+  unless owner == some moduleName do
+    return .error s!"{moduleName} does not define the executable root main"
+  return checkSpawnBoundary env #[`main]
 
 end Concrete.Native

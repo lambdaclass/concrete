@@ -87,19 +87,102 @@ example (before : Void IO.RealWorld) :
     (executeBaseIO (publicationResult (pure (.ok ("/output" : System.FilePath))))).run before =
       (.ok ⟨"/output"⟩, before) := rfl
 
--- An actual BaseIO interpreter admits the premise on the CLI's early refusal path.
--- The retry controls below exercise the contracts after successful resolution.
-example (p : Policy) (selection : Selection) (destination : System.FilePath)
-    (occupied invalid : Refusal) (before : Void IO.RealWorld) :
-    LeanRuntimePublication executeBaseIO (fun _ _ => none) (fun _ _ => False)
-      (fun _ => 0) (fun _ => ⟨0, fun _ => none⟩) p selection "" destination
-      occupied invalid before before := by
-  intro resolution
-  have refused :
-      (executeBaseIO (publicationResult (resolveDestination "").run)).run before =
-        (.error (.toolFailure "invalid output directory: "), before) := rfl
-  rw [refused] at resolution
-  cases resolution
+namespace PublicationRuntimeControl
+
+open System
+
+-- Model a resolved, already occupied destination. The interpreter supplies the results
+-- of resolution and the occupancy probe, and the transaction refuses before allocation.
+private def destination : FilePath := "/output"
+private def occupied : Refusal := .toolFailure "destination occupied"
+private inductive World where
+  | before
+  | resolved
+
+private def view (_ : World) : Filesystem := fun path =>
+  if path == destination then some (.directory []) else none
+private def active (world : World) (stage : Option FilePath) : Prop :=
+  world = .resolved ∧ stage = none
+private def created (_ : World) : Acquisition := ⟨0, view .resolved⟩
+
+private noncomputable def execute {α : Type} (action : BaseIO α) : StateM World α := by
+  classical
+  exact fun world =>
+    let fallback := ((executeBaseIO action).run (Classical.choice inferRealWorld)).1
+    match world with
+    | .before =>
+      (if path : Except Refusal FilePath = α then cast path (.ok destination) else fallback, .resolved)
+    | .resolved =>
+      (if flag : Except Refusal Bool = α then cast flag (.ok true) else fallback, .resolved)
+where
+  inferRealWorld : Nonempty (Void IO.RealWorld) := (Void.nonemptyType IO.RealWorld).property
+
+private noncomputable def ops (p : Policy) (selection : Selection) :=
+  (publicationIO p selection).interpret execute
+
+private theorem resolution :
+    (execute (publicationResult (resolveDestination destination).run)).run .before =
+      (.ok destination, .resolved) := by
+  simp [execute, StateT.run]
+
+private theorem laws (p : Policy) (selection : Selection) :
+    Contracts (ops p selection) view active created destination := by
+  constructor
+  · intro stage world inScope
+    obtain ⟨rfl, rfl⟩ := inScope
+    refine ⟨rfl, fun _ _ => rfl, ?_, ⟨rfl, rfl⟩⟩
+    intro present h
+    simp [ops, Ops.interpret, execute] at h
+    simp [view, h, eq_comm]
+  · intro world _ absent
+    simp [view] at absent
+  all_goals intros
+  all_goals rename_i ready
+  all_goals have absent := ready.1
+  all_goals simp [view] at absent
+
+private theorem probeOccupied (p : Policy) (selection : Selection) :
+    ((ops p selection).occupied destination none).run .resolved = (.ok true, .resolved) := by
+  simp [ops, Ops.interpret, StateT.run, execute]
+
+private theorem runBind {α β : Type} (action : ExceptT Refusal (StateM World) α)
+    (next : α → ExceptT Refusal (StateM World) β) (world : World) :
+    ((action >>= next).run).run world =
+      (let (result, after) := action.run.run world
+       (ExceptT.bindCont next result).run after) := rfl
+
+private theorem exclusive (p : Policy) (selection : Selection) :
+    (executionWindow (ops p selection) (fun _ _ => False) (fun _ => 0)
+      created occupied occupied destination .before .resolved).Exclusive destination := by
+  refine ⟨Nat.le_refl _, ?_, fun _ _ _ _ changed => changed.elim⟩
+  have refused : ((acquire (ops p selection) occupied destination).run).run .resolved =
+      (.error occupied, .resolved) := by
+    rw [acquire, runBind, requireAbsent, runBind]
+    have probe : (ExceptT.mk ((ops p selection).occupied destination none)).run.run
+        World.resolved = (.ok true, .resolved) := probeOccupied p selection
+    rw [probe]
+    rfl
+  intro owned mem
+  simp [executionWindow, refused, Except.toOption] at mem
+
+example (p : Policy) (selection : Selection) :
+    let (result, after) := (transaction (ops p selection) occupied occupied destination).run .resolved
+    TransactionPost destination (view .before) result (view after) := by
+  have runtime : LeanRuntimePublication execute view (fun _ _ => False) (fun _ => 0)
+      created p selection destination destination occupied occupied .before .resolved := by
+    exact fun _ _ => ⟨rfl, active, ⟨rfl, rfl⟩, laws p selection⟩
+  exact publicationIO_contract (execute := @execute) (p := p) (selection := selection)
+    occupied occupied World.before World.resolved runtime resolution (exclusive p selection)
+
+-- The same antecedents refute the premise with its consequent replaced by False.
+example (p : Policy) (selection : Selection) :
+    ¬ ((execute (publicationResult (resolveDestination destination).run)).run .before =
+        (.ok destination, .resolved) →
+      (executionWindow (ops p selection) (fun _ _ => False) (fun _ => 0)
+        created occupied occupied destination .before .resolved).Exclusive destination → False) :=
+  fun mutant => mutant resolution (exclusive p selection)
+
+end PublicationRuntimeControl
 
 example {ε World : Type} {ops : Ops (StateM World) ε} {view : World → Filesystem}
     {active : World → Option System.FilePath → Prop} {created : World → Acquisition} {destination stage : System.FilePath}

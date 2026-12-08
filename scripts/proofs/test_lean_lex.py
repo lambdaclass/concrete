@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
     "lean_lex", os.environ.get("LEAN_LEX_PATH", str(Path(__file__).with_name("lean_lex.py"))))
@@ -237,6 +238,36 @@ end Witness{index}
                     rc = lexer.scan(r"\b(set_option|sorry)\b", [path], header)
                 self.assertEqual(rc, 0)
                 self.assertIn(command, output.getvalue())
+
+    def test_package_imports_and_embedded_audit(self):
+        path = "nix/PackageMain.lean"
+        imports = ("import Concrete.Native.Build\nimport NativePolicy\n"
+                   "import PolicyAnchor\nimport PackageVersion\n")
+        body = "def main : IO Unit := pure ()\n"
+        old_audit = (
+            "run_cmd\n"
+            "  match Concrete.Native.checkSpawnBoundary (← Lean.getEnv) #[``main] with\n"
+            "  | .ok () => pure ()\n"
+            "  | .error message => Lean.logError message\n"
+        )
+        for source, rejected in (
+            (imports + body, None),
+            ("import PolicyPlatform\n" + imports + body, "import PolicyPlatform"),
+            (imports + "import Std\n" + body, "import Std"),
+            (imports + body + old_audit, "run_cmd"),
+            (imports + body + "namespace Shadow\n" + body + old_audit + "end Shadow\n",
+             "run_cmd"),
+            (imports + body + "#guard_msgs in\n" + old_audit, "run_cmd"),
+        ):
+            with self.subTest(source=source), patch.object(Path, "read_text", return_value=source):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(lexer.scan_compiler(r"\brun_cmd\b", [path]), 0)
+                if rejected is None:
+                    self.assertEqual(output.getvalue(), "")
+                else:
+                    self.assertTrue(any(line.startswith(f"{path}:") and rejected in line
+                                        for line in output.getvalue().splitlines()))
 
     def test_tactics_quotations_and_code_pattern(self):
         good_macro = 'namespace ConcreteSpec.Tactics\nmacro "ok_rfl" : tactic => `(tactic| rfl)\nend ConcreteSpec.Tactics\n'

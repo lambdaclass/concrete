@@ -71,7 +71,7 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
     fileset = lib.fileset.unions [
       ../Concrete ../ConcreteSpec ../ConcreteSpec.lean ../lakefile.toml ../lake-manifest.json
       ../lean-toolchain ./PackageMain.lean ./NativePolicy.lean ./EmitPolicyFixtures.lean ./BuildPackage.lean
-      ./PolicyControls.lean ./RunnerControls.lean
+      ./PolicyControls.lean ./RunnerControls.lean ./CheckPackageSpawn.lean
       ../tests/slice0/answer.con ../tests/slice0/trap.con
     ];
   };

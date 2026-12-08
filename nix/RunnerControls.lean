@@ -140,11 +140,39 @@ private def absent (path : FilePath) : IO Bool := do
   | .error (.noFileOrDirectory ..) => return true
   | .error e => throw e
 
+private def checkSamePIDCollision (p : Policy) (selection : Selection) (dir : FilePath) :
+    IO Unit := do
+  IO.FS.createDir dir
+  let parent ← IO.FS.realPath dir
+  let out := parent / "out"
+  let pid ← IO.Process.getPID
+  let first := parent / s!".concrete-build-{pid}-0"
+  let next := parent / s!".concrete-build-{pid}-1"
+  let marker := first / "keep"
+  IO.FS.createDir first
+  writeNew marker "same-PID generation".toUTF8
+  -- Block every later candidate so a successful publish must have used -1.
+  let later := (siblingCandidates parent "out" "build" pid).drop 2
+  for path in later do IO.FS.createDir path
+  match ← (buildInto p out selection).run with
+  | .ok () => pure ()
+  | .error e => throw (IO.userError e.render)
+  ensure ((← first.readDir).toList.map (·.fileName) == ["keep"] &&
+    (← IO.FS.readFile marker) == "same-PID generation" && (← absent next))
+    "same-PID publication changed -0 or left -1 behind"
+  for path in later do
+    ensure ((← path.readDir).isEmpty) s!"same-PID publication touched {path}"
+  for file in ["llvm.exe", "lcb.exe", "runtime-premises.txt"] do
+    ensure ((← (out / file).symlinkMetadata).type == .file)
+      s!"same-PID publication omitted {file}"
+  IO.println "ok   same-PID publication uses -1 and preserves the occupied -0 stage"
+
 private def checkPublication (p : Policy) (selection : Selection) (targetName policyPath : String) :
     IO Unit := do
   let dir : FilePath := "publication-controls"
   let out := dir / "out"
   IO.FS.createDir dir
+  checkSamePIDCollision p selection (dir / "same-pid")
   let pid ← IO.Process.getPID
   for name in [s!".CONCRETE-BUILD-{pid}-0", s!".0-CONCRETE-BUILD-{pid}-0"] do
     let destination := dir / name

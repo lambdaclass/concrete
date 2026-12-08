@@ -1,10 +1,10 @@
 import Lean.Elab.Command
-import Lake.Util.Proc
 import Concrete.Premises
 import Concrete.Native.Handoff
 import Concrete.Native.Build
 import ConcreteChecks.SemanticBinders
 import ConcreteChecks.NativeBoundary
+import ConcreteChecks.SpawnBoundaryControls
 import Concrete.Native.SpawnBoundary
 import ConcreteChecks.StageInterfaces.NativeNonvacuity
 import ConcreteChecks.StageInterfaces.SecondInstanceControl
@@ -1433,29 +1433,6 @@ def checkNativeRun (run : Name) : MetaM (Except String Unit) := do
       return .error s!"{run}: at {backendName b} its run is not the successful run of the bundle at the route from its input to its output"
   return .ok ()
 
-private def spawnBoundaryControl : IO IO.Process.Output :=
-  IO.Process.output { cmd := "unauthorized-control" }
-
-private def lakeSpawnBoundaryControl := Lake.rawProc { cmd := "unauthorized-lake-control" }
-
-private def sysrootSpawnBoundaryControl : IO System.FilePath := Lean.findSysroot
-
-private def importedSpawnBoundaryControl : IO IO.Process.Output :=
-  SpawnBoundaryControls.importedSpawn
-
-private def overriddenSpawnBoundaryControl : IO Unit :=
-  SpawnBoundaryControls.overridden
-
-namespace Concrete.Native
-
-private partial def opaqueSpawnBoundaryControl (remaining : Nat) : IO IO.Process.Output :=
-  if remaining == 0 then spawnBoundaryControl else opaqueSpawnBoundaryControl (remaining - 1)
-
-end Concrete.Native
-
-private def opaqueSpawnBoundaryCaller : IO IO.Process.Output :=
-  Concrete.Native.opaqueSpawnBoundaryControl 1
-
 private def checkAxioms (names : List Name) : MetaM (Except String Unit) := do
   for name in names do
     for ax in ← collectAxioms name do
@@ -1608,28 +1585,6 @@ def checkComposition : MetaM (Except String Unit) := do
   for b in [BackendKind.lcb, .llvm] do
     if let .error e ← checkTraced b (Concrete.Native.tracedLinks b) ``Concrete.Chain.compose then
       return .error e
-  let env ← getEnv
-  let roots := #[``Concrete.Native.buildInto, ``Concrete.Native.buildSelection,
-    ``Concrete.Native.run, ``Concrete.Native.Step.run]
-  if let .error e := Concrete.Native.checkSpawnBoundary env roots then return .error e
-  unless Concrete.Native.checkSpawnBoundary env (roots.push ``spawnBoundaryControl) ==
-      .error s!"{``spawnBoundaryControl} bypasses the authorized spawn boundary through {``IO.Process.output}" do
-    return .error "spawn-boundary negative control did not detect a raw spawn"
-  unless Concrete.Native.checkSpawnBoundary env (roots.push ``opaqueSpawnBoundaryCaller) ==
-      .error s!"{``Concrete.Native.opaqueSpawnBoundaryControl} is opaque in the authorized spawn call graph" do
-    return .error "spawn-boundary negative control did not detect an opaque call"
-  for (control, diagnostic) in
-      [(``lakeSpawnBoundaryControl,
-        s!"{``Lake.rawProc} bypasses the authorized spawn boundary through {``IO.Process.output}"),
-       (``sysrootSpawnBoundaryControl,
-        s!"{``Lean.findSysroot} bypasses the authorized spawn boundary through {``IO.Process.run}"),
-       (``importedSpawnBoundaryControl,
-        s!"{``SpawnBoundaryControls.importedSpawn} bypasses the authorized spawn boundary through {``IO.Process.output}"),
-       (``overriddenSpawnBoundaryControl,
-        s!"{``SpawnBoundaryControls.overridden} has an unchecked implementation in the authorized spawn call graph")] do
-    let result := Concrete.Native.checkSpawnBoundary env (roots.push control)
-    unless result == .error diagnostic do
-      return .error s!"spawn-boundary control {control}: expected {diagnostic}, got {repr result}"
   for (name, statement) in
       [(``Concrete.Native.Step.run_unauthorized, ``TheoremChainContracts.unauthorizedStep),
        (``Concrete.Native.runSteps_spawns_authorized, ``TheoremChainContracts.authorizedSteps),
@@ -2293,12 +2248,26 @@ run_cmd do
   let build ← IO.Process.output { cmd := "lake", args := #["build", "Main"] }
   unless build.exitCode == 0 do
     throwError "cannot build the development CLI for its spawn check:\n{build.stdout}{build.stderr}"
-  let setup ← ModuleSetup.load ".lake/build/ir/Main.setup.json"
-  let artifacts := setup.importArts.insert `Main ⟨#[#[".lake/build/lib/lean/Main.olean"]]⟩
-  let env ← Lean.importModules #[{ module := `Main }] {} (arts := artifacts)
-  match Concrete.Native.checkSpawnBoundary env #[`main] with
+  match ← Concrete.Native.auditSpawnModule `Main with
   | .ok () => IO.println "ok   development CLI reaches only the authorized spawn boundary"
   | .error message => throwError "development CLI: {message}"
+
+open Lean Elab Command in
+run_cmd do
+  let env ← Concrete.Native.importSpawnModule `ConcreteChecks.SpawnBoundaryControls
+  for (control, expected) in
+      [(``SpawnBoundaryControls.rawSpawn, "unauthorized process creation IO.Process.spawn"),
+       (``SpawnBoundaryControls.partialEntry, "unauthorized process creation IO.Process.spawn"),
+       (``SpawnBoundaryControls.implementedEntry, "unauthorized process creation IO.Process.spawn"),
+       (``SpawnBoundaryControls.csimpEntry, "unauthorized process creation IO.Process.spawn"),
+       (``SpawnBoundaryControls.dynamicLoad, "unlisted runtime primitive Lean.Dynlib.load"),
+       (``SpawnBoundaryControls.unlisted, "unlisted runtime primitive SpawnBoundaryControls.unlisted"),
+       (``SpawnBoundaryControls.lakeSpawn, "unauthorized process creation IO.Process.spawn"),
+       (``SpawnBoundaryControls.sysrootSpawn, "unauthorized process creation IO.Process.spawn")] do
+    let result := Concrete.Native.checkSpawnBoundary env #[control] (requireSpawn := false)
+    unless result == .error expected do
+      throwError "spawn-boundary control {control}: expected {expected}, got {repr result}"
+    IO.println s!"ok   spawn boundary rejects {control}"
 
 -- The semantic-binder audit of the LLVM roots and statements follows the registered pass lists
 -- through every slot's realized handoff; the production audit and its controls need more than
