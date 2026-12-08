@@ -954,58 +954,37 @@ private def typeWidth : Ty → Nat
   | .scalar _ => 1
   | .struct name => name.text.utf8ByteSize + 1
 
-private structure ContextSized (ctx : IndexedContext) (size : Nat) : Prop where
-  count : ctx.order.length ≤ size
-  keys : ∀ x ∈ ctx.order, variableWidth x ≤ size
-  values : ∀ x entry, ctx.lookup x = some entry →
-    typeWidth entry.ty ≤ size ∧ knownWidth entry.known ≤ 65
+private def ContextKnown (ctx : IndexedContext) : Prop :=
+  ∀ x entry, ctx.lookup x = some entry → knownWidth entry.known ≤ 65
 
-private theorem ContextSized.empty (size : Nat) : ContextSized .empty size := by
-  refine ⟨Nat.zero_le _, ?_, ?_⟩
-  · simp [IndexedContext.empty, IndexedContext.order]
-  · intro x entry found
-    rw [lookup_empty] at found
-    contradiction
+private theorem ContextKnown.empty : ContextKnown .empty := by
+  intro x entry found
+  rw [lookup_empty] at found
+  contradiction
 
-private theorem ContextSized.mark {ctx : IndexedContext} {size : Nat} (h : ContextSized ctx size)
+private theorem ContextKnown.mark {ctx : IndexedContext} (known : ContextKnown ctx)
     {x : Var} {entry : Entry} (found : ctx.lookup x = some entry) (moved : Bool) :
-    ContextSized (ctx.mark x moved entry) size := by
-  refine ⟨by simpa only [mark_order] using h.count, by simpa only [mark_order] using h.keys, ?_⟩
+    ContextKnown (ctx.mark x moved entry) := by
   intro q result looked
   rw [lookup_mark] at looked
   by_cases same : q = x
   · rw [ite_eq_left same] at looked
     cases looked
-    exact h.values x entry found
+    exact known x entry found
   · rw [ite_eq_right same] at looked
-    exact h.values q result looked
+    exact known q result looked
 
-private theorem ContextSized.bind {ctx : IndexedContext} {size : Nat} (h : ContextSized ctx size)
-    (room : ctx.order.length < size) {x : Var} {entry : Entry}
-    (key : variableWidth x ≤ size) (fields : typeWidth entry.ty ≤ size ∧ knownWidth entry.known ≤ 65) :
-    ContextSized (ctx.bind x entry) size := by
-  refine ⟨by simpa only [bind_order, List.length_cons] using Nat.succ_le_of_lt room, ?_, ?_⟩
-  · intro q present
-    rw [bind_order, List.mem_cons] at present
-    rcases present with rfl | present
-    · exact key
-    · exact h.keys q present
-  · intro q result looked
-    rw [lookup_bind] at looked
-    by_cases same : q = x
-    · rw [ite_eq_left same] at looked
-      cases looked
-      exact fields
-    · rw [ite_eq_right same] at looked
-      exact h.values q result looked
-
-
-private def ContextKnown (ctx : IndexedContext) : Prop :=
-  ∀ x entry, ctx.lookup x = some entry → knownWidth entry.known ≤ 65
-
-private theorem ContextSized.known {ctx : IndexedContext} {size : Nat} (sized : ContextSized ctx size) :
-    ContextKnown ctx :=
-  fun x entry found => (sized.values x entry found).2
+private theorem ContextKnown.bind {ctx : IndexedContext} (known : ContextKnown ctx)
+    {x : Var} {entry : Entry} (fits : knownWidth entry.known ≤ 65) :
+    ContextKnown (ctx.bind x entry) := by
+  intro q result looked
+  rw [lookup_bind] at looked
+  by_cases same : q = x
+  · rw [ite_eq_left same] at looked
+    cases looked
+    exact fits
+  · rw [ite_eq_right same] at looked
+    exact known q result looked
 
 private theorem knownStraight_width (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ctx next : IndexedContext) (ty : Ty) (expr : StraightExpr) (known : ContextKnown ctx)
@@ -1040,13 +1019,13 @@ private theorem knownStraight_width (policy : ArithmeticPolicy) (decls : Straigh
         · decide
       · decide
 
-private theorem useAtom_sized (decls : StraightDeclIndex) (ctx next : IndexedContext) (atom : Atom)
-    (size : Nat) (sized : ContextSized ctx size)
-    (ran : useAtom decls ctx atom = .ok next) : ContextSized next size ∧ next.order = ctx.order := by
+private theorem useAtom_preserves (decls : StraightDeclIndex) (ctx next : IndexedContext) (atom : Atom)
+    (known : ContextKnown ctx)
+    (ran : useAtom decls ctx atom = .ok next) : ContextKnown next ∧ next.order = ctx.order := by
   cases atom with
   | int | bool =>
     cases ran
-    exact ⟨sized, rfl⟩
+    exact ⟨known, rfl⟩
   | copy x | move x =>
     simp only [useAtom] at ran
     cases found : ctx.lookup x with
@@ -1057,30 +1036,30 @@ private theorem useAtom_sized (decls : StraightDeclIndex) (ctx next : IndexedCon
       · split at ran <;> try contradiction
         all_goals
           cases ran
-          exact ⟨sized.mark found _, mark_order ctx x _ entry⟩
+          exact ⟨known.mark found _, mark_order ctx x _ entry⟩
       · contradiction
 
-private theorem readAtoms_sized (decls : StraightDeclIndex) (ctx next : IndexedContext) (slot : Nat)
-    (atoms : List Atom) (size : Nat) (sized : ContextSized ctx size)
-    (ran : readAtoms decls ctx slot atoms = .ok next) : ContextSized next size ∧ next.order = ctx.order := by
+private theorem readAtoms_preserves (decls : StraightDeclIndex) (ctx next : IndexedContext) (slot : Nat)
+    (atoms : List Atom) (known : ContextKnown ctx)
+    (ran : readAtoms decls ctx slot atoms = .ok next) : ContextKnown next ∧ next.order = ctx.order := by
   induction atoms generalizing ctx slot with
   | nil =>
     cases ran
-    exact ⟨sized, rfl⟩
+    exact ⟨known, rfl⟩
   | cons atom rest ih =>
     simp only [readAtoms] at ran
     split at ran
     · rename_i intermediate checked
-      obtain ⟨stillSized, same⟩ := useAtom_sized decls ctx intermediate atom size sized checked
+      obtain ⟨stillSized, same⟩ := useAtom_preserves decls ctx intermediate atom known checked
       obtain ⟨done, order⟩ := ih intermediate (slot + 1) stillSized ran
       exact ⟨done, order.trans same⟩
     · contradiction
 
-private theorem checkStraightExpr_sized (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
-    (ctx next : IndexedContext) (ty : Ty) (expr : StraightExpr) (size : Nat)
-    (sized : ContextSized ctx size)
+private theorem checkStraightExpr_preserves (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
+    (ctx next : IndexedContext) (ty : Ty) (expr : StraightExpr)
+    (known : ContextKnown ctx)
     (ran : (checkStraightExprWithWork policy decls ctx ty expr).1 = .ok next) :
-    ContextSized next size ∧ next.order = ctx.order := by
+    ContextKnown next ∧ next.order = ctx.order := by
   rw [checkStraightExprWithWork_result] at ran
   simp only [checkStmtExprWith, Bind.bind] at ran
   cases typed : requireExprType decls ctx ty expr.toCore with
@@ -1094,7 +1073,7 @@ private theorem checkStraightExpr_sized (policy : ArithmeticPolicy) (decls : Str
       simp only [reads] at ran
       split at ran
       · cases ran
-        exact readAtoms_sized decls ctx next 0 expr.toCore.atoms size sized reads
+        exact readAtoms_preserves decls ctx next 0 expr.toCore.atoms known reads
       · contradiction
 
 
@@ -1110,25 +1089,6 @@ private theorem findDecl_unitBudget (decls : StraightDeclIndex) (name : Name) (s
 private theorem isCopy_cost (decls : StraightDeclIndex) (ty : Ty) :
     (ty.isCopyWithWork decls).2 = 1 := by
   cases ty <;> rfl
-
-private theorem snapshot_sized_budget (ctx : IndexedContext) (size : Nat)
-    (sized : ContextSized ctx size) :
-    ctx.snapshotWithWork.cost ≤ ctx.order.length * (unitBudget size + 2) := by
-  apply Nat.le_trans (snapshotWithWork_bound ctx)
-  have budget (rows : List Var) (fits : ∀ x ∈ rows, variableWidth x ≤ size) :
-      snapshotBudget rows ≤ rows.length * (unitBudget size + 2) := by
-    induction rows with
-    | nil => simp [snapshotBudget]
-    | cons x rest ih =>
-      have width := fits x List.mem_cons_self
-      have key := key_index_budget x size width
-      have length := key_length x
-      change (x.id + 1).log2 + 1 ≤ size at width
-      have tail := ih (fun candidate included => fits candidate (List.mem_cons_of_mem _ included))
-      simp only [snapshotBudget, List.length_cons, Nat.add_mul, Nat.one_mul]
-      unfold unitBudget at *
-      omega
-  exact budget ctx.order sized.keys
 
 private theorem lookup_unitBudget (ctx : IndexedContext) (x : Var) (size : Nat)
     (fits : variableWidth x ≤ size) :
@@ -1590,13 +1550,11 @@ private theorem checkStraightBinding_budget (policy : ArithmeticPolicy) (decls :
     exact checkDestructure_budget policy decls ctx name expr size
       (by omega) (by omega) large known
 
-private theorem checkNamedBinding_sized (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
-    (ctx next : IndexedContext) (x : Var) (ty : Ty) (expr : StraightExpr) (size : Nat)
-    (keyFit : variableWidth x ≤ size) (tyFit : typeWidth ty ≤ size)
-    (_exprFit : straightExpressionSize expr ≤ size) (_large : 65 ≤ size)
-    (sized : ContextSized ctx size) (room : ctx.order.length < size)
+private theorem checkNamedBinding_preserves (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
+    (ctx next : IndexedContext) (x : Var) (ty : Ty) (expr : StraightExpr)
+    (known : ContextKnown ctx)
     (ran : (checkNamedBindingWithWork policy decls ctx x ty expr).1 = .ok next) :
-    ContextSized next size ∧ next.order.length ≤ ctx.order.length + 1 := by
+    ContextKnown next ∧ next.order = x :: ctx.order := by
   simp only [checkNamedBindingWithWork, bindWithWork_result] at ran
   split at ran
   · contradiction
@@ -1606,16 +1564,15 @@ private theorem checkNamedBinding_sized (policy : ArithmeticPolicy) (decls : Str
     | ok intermediate =>
       simp only [checked, Except.bind, Except.ok.injEq] at ran
       subst next
-      have ⟨still, order⟩ := checkStraightExpr_sized policy decls ctx intermediate ty expr size sized checked
-      refine ⟨still.bind (by rwa [order]) keyFit ⟨tyFit, knownStraight_width policy decls ctx intermediate ty expr sized.known checked⟩, ?_⟩
-      rw [bind_order, List.length_cons, order]
-      exact Nat.le_refl _
+      have ⟨still, order⟩ := checkStraightExpr_preserves policy decls ctx intermediate ty expr known checked
+      exact ⟨still.bind (knownStraight_width policy decls ctx intermediate ty expr known checked),
+        (bind_order _ _ _).trans (congrArg (x :: ·) order)⟩
 
-private theorem checkWildBinding_sized (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
-    (ctx next : IndexedContext) (ty : Ty) (expr : StraightExpr) (size : Nat)
-    (sized : ContextSized ctx size)
+private theorem checkWildBinding_preserves (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
+    (ctx next : IndexedContext) (ty : Ty) (expr : StraightExpr) 
+    (known : ContextKnown ctx)
     (ran : (checkWildBindingWithWork policy decls ctx ty expr).1 = .ok next) :
-    ContextSized next size ∧ next.order.length ≤ ctx.order.length + 1 := by
+    ContextKnown next ∧ next.order = ctx.order := by
   simp only [checkWildBindingWithWork, passWork_result] at ran
   cases checked : (checkStraightExprWithWork policy decls ctx ty expr).1 with
   | error => simp [checked, Except.bind] at ran
@@ -1623,15 +1580,14 @@ private theorem checkWildBinding_sized (policy : ArithmeticPolicy) (decls : Stra
     simp only [checked, Except.bind] at ran
     split at ran <;> try contradiction
     cases ran
-    obtain ⟨still, order⟩ := checkStraightExpr_sized policy decls ctx next ty expr size sized checked
-    rw [order]
-    exact ⟨still, Nat.le_succ _⟩
+    obtain ⟨still, order⟩ := checkStraightExpr_preserves policy decls ctx next ty expr known checked
+    exact ⟨still, order⟩
 
-private theorem checkDestructure_sized (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
-    (ctx next : IndexedContext) (name : Name) (expr : StraightExpr) (size : Nat)
-    (sized : ContextSized ctx size)
+private theorem checkDestructure_preserves (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
+    (ctx next : IndexedContext) (name : Name) (expr : StraightExpr) 
+    (known : ContextKnown ctx)
     (ran : (checkDestructureWithWork policy decls ctx name expr).1 = .ok next) :
-    ContextSized next size ∧ next.order.length ≤ ctx.order.length + 1 := by
+    ContextKnown next ∧ next.order = ctx.order := by
   simp only [checkDestructureWithWork, passWork_result] at ran
   cases checked : (checkStraightExprWithWork policy decls ctx (.struct name) expr).1 with
   | error => simp [checked, Except.bind] at ran
@@ -1641,106 +1597,89 @@ private theorem checkDestructure_sized (policy : ArithmeticPolicy) (decls : Stra
     · contradiction
     · split at ran <;> try contradiction
       cases ran
-      obtain ⟨still, order⟩ := checkStraightExpr_sized policy decls ctx next (.struct name) expr size sized checked
-      rw [order]
-      exact ⟨still, Nat.le_succ _⟩
+      obtain ⟨still, order⟩ := checkStraightExpr_preserves policy decls ctx next (.struct name) expr known checked
+      exact ⟨still, order⟩
 
-private theorem checkStraightBinding_sized (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
-    (ctx next : IndexedContext) (binding : StraightBinding) (size : Nat)
-    (fits : straightBindingSize binding ≤ size) (large : 65 ≤ size)
-    (sized : ContextSized ctx size) (room : ctx.order.length < size)
+private theorem checkStraightBinding_preserves (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
+    (ctx next : IndexedContext) (binding : StraightBinding) (known : ContextKnown ctx)
     (ran : (checkStraightBindingWithWork policy decls ctx binding).1 = .ok next) :
-    ContextSized next size ∧ next.order.length ≤ ctx.order.length + 1 := by
+    ContextKnown next ∧ snapshotBudget next.order ≤
+      snapshotBudget ctx.order + straightBindingSize binding + 2 := by
   cases binding with
   | slice0 statement =>
-    change 1 + variableWidth statement.x + scalarExpressionSize statement.e ≤ size at fits
-    exact checkNamedBinding_sized policy decls ctx next statement.x (.scalar (.int .u8))
-      (.scalar statement.e) size (by omega) (show 1 ≤ size by omega)
-      (show scalarExpressionSize statement.e ≤ size by omega) large sized room ran
+    obtain ⟨still, order⟩ := checkNamedBinding_preserves policy decls ctx next statement.x
+      (.scalar (.int .u8)) (.scalar statement.e) known ran
+    refine ⟨still, ?_⟩
+    simp only [order, snapshotBudget, straightBindingSize, variableWidth]
+    omega
   | bind binder ty expr =>
-    have width := straightType_width ty
-    change 1 + binder.workSize + ty.workSize + straightExpressionSize expr ≤ size at fits
     cases binder with
     | name x =>
-      change 1 + variableWidth x + ty.workSize + straightExpressionSize expr ≤ size at fits
-      exact checkNamedBinding_sized policy decls ctx next x ty.toCore expr size
-        (by omega) (by omega) (by omega) large sized room ran
-    | wild => exact checkWildBinding_sized policy decls ctx next ty.toCore expr size sized ran
-  | destructure name expr => exact checkDestructure_sized policy decls ctx next name expr size sized ran
-
+      obtain ⟨still, order⟩ := checkNamedBinding_preserves policy decls ctx next x ty.toCore expr known ran
+      refine ⟨still, ?_⟩
+      simp only [order, snapshotBudget, straightBindingSize, Binder.workSize, variableWidth]
+      omega
+    | wild =>
+      obtain ⟨still, order⟩ := checkWildBinding_preserves policy decls ctx next ty.toCore expr known ran
+      exact ⟨still, order ▸ by omega⟩
+  | destructure name expr =>
+    obtain ⟨still, order⟩ := checkDestructure_preserves policy decls ctx next name expr known ran
+    exact ⟨still, order ▸ by omega⟩
 
 open StageInterface (StraightEnd)
 
-private theorem snapshot_fieldsFit (ctx : IndexedContext) (size : Nat)
-    (sized : ContextSized ctx size) :
-    ∀ row ∈ ctx.snapshot, typeWidth row.2.ty ≤ size := by
-  intro row included
-  rw [snapshot_eq, List.mem_filterMap] at included
-  obtain ⟨key, _, emitted⟩ := included
-  cases found : ctx.lookup key with
-  | none => simp [found] at emitted
-  | some entry =>
-    simp [found] at emitted
-    subst row
-    exact (sized.values key entry found).1
-
-private theorem finishRows_budget (decls : StraightDeclIndex) (atReturn : Bool) (ctx : Ctx) (work size : Nat)
-    (_declsFit : nameTotal decls ≤ size) (fieldsFit : ∀ row ∈ ctx, typeWidth row.2.ty ≤ size) :
-    (finishRowsWithWork decls atReturn ctx work).2 ≤ work + ctx.length * (unitBudget size + 2) := by
+private theorem finishRows_budget (decls : StraightDeclIndex) (atReturn : Bool) (ctx : Ctx) (work : Nat) :
+    (finishRowsWithWork decls atReturn ctx work).2 ≤ work + 2 * ctx.length := by
   induction ctx generalizing work with
   | nil => simp [finishRowsWithWork]
   | cons row rest ih =>
     obtain ⟨x, entry⟩ := row
     have copy := isCopy_cost decls entry.ty
-    have restFits : ∀ item ∈ rest, typeWidth item.2.ty ≤ size :=
-      fun item included => fieldsFit item (List.mem_cons_of_mem _ included)
     cases atReturn with
     | false =>
       by_cases used : entry.used = true
-      · have tail := ih (work + 1) restFits
+      · have tail := ih (work + 1)
         simp only [finishRowsWithWork, Bool.false_eq_true, ↓reduceIte, Bool.false_and,
-          Nat.add_zero, used, List.length_cons, Nat.add_mul, Nat.one_mul]
+          Nat.add_zero, used, List.length_cons]
         exact Nat.le_trans tail (by omega)
-      · simp [finishRowsWithWork, used, Nat.add_mul]
+      · simp [finishRowsWithWork, used]
         omega
     | true =>
       by_cases live : (!((entry.ty.isCopyWithWork decls).1) && entry.live) = true
-      · simp only [finishRowsWithWork, ↓reduceIte, Bool.true_and, live, List.length_cons,
-          Nat.add_mul, Nat.one_mul]
+      · simp only [finishRowsWithWork, ↓reduceIte, Bool.true_and, live, List.length_cons]
         omega
       · by_cases used : entry.used = true
-        · have tail := ih (work + (entry.ty.isCopyWithWork decls).2 + 1) restFits
-          simp only [finishRowsWithWork, ↓reduceIte, Bool.true_and, live, used, List.length_cons,
-            Nat.add_mul, Nat.one_mul]
+        · have tail := ih (work + (entry.ty.isCopyWithWork decls).2 + 1)
+          simp only [finishRowsWithWork, ↓reduceIte, Bool.true_and, live, used, List.length_cons]
           exact Nat.le_trans tail (by omega)
-        · simp [finishRowsWithWork, live, used, Nat.add_mul]
+        · simp [finishRowsWithWork, live, used]
           omega
 
-private theorem finishIndexed_budget (decls : StraightDeclIndex) (atReturn : Bool) (ctx : IndexedContext)
-    (size : Nat) (declsFit : nameTotal decls ≤ size) (sized : ContextSized ctx size) :
-    (finishIndexedWithWork decls atReturn ctx).2 ≤ 2 * size * (unitBudget size + 2) := by
-  have fieldsFit := snapshot_fieldsFit ctx size sized
-  have snapshot := snapshot_sized_budget ctx size sized
+private theorem finishIndexed_budget (decls : StraightDeclIndex) (atReturn : Bool) (ctx : IndexedContext) :
+    (finishIndexedWithWork decls atReturn ctx).2 ≤ 2 * snapshotBudget ctx.order := by
+  have snapshot := snapshotWithWork_bound ctx
   have count : ctx.snapshot.length ≤ ctx.order.length := by
     rw [snapshot_eq]
     apply List.length_filterMap_le
-  have finish := finishRows_budget decls atReturn ctx.snapshot ctx.snapshotWithWork.cost size declsFit fieldsFit
-  have slots := Nat.mul_le_mul_right (unitBudget size + 2) (Nat.le_trans count sized.count)
-  have rowCap := Nat.mul_le_mul_right (unitBudget size + 2) sized.count
+  have visits (rows : List Var) : 2 * rows.length ≤ snapshotBudget rows := by
+    induction rows with
+    | nil => exact Nat.le_refl 0
+    | cons x rest ih => simp only [List.length_cons, snapshotBudget]; omega
+  have slots := visits ctx.order
+  have finish := finishRows_budget decls atReturn ctx.snapshot ctx.snapshotWithWork.cost
   change (finishRowsWithWork decls atReturn ctx.snapshot ctx.snapshotWithWork.cost).2 ≤ _
-  rw [show 2 * size = size + size by omega, Nat.add_mul]
   omega
 
 private def terminalBudget (size : Nat) : Nat :=
-  2 * size * (unitBudget size + 2) + 6 * unitBudget size + 8
+  6 * unitBudget size + 8
 
 private theorem checkStraightEnd_budget (decls : StraightDeclIndex) (ctx : IndexedContext) (ending : StraightEnd)
-    (size : Nat) (declsFit : nameTotal decls ≤ size) (sized : ContextSized ctx size)
+    (size : Nat) (known : ContextKnown ctx)
     (large : 65 ≤ size) (fits : straightEndSize ending ≤ size) :
-    (checkStraightEndWithWork decls ctx ending).2 ≤ terminalBudget size := by
+    (checkStraightEndWithWork decls ctx ending).2 ≤ 2 * snapshotBudget ctx.order + terminalBudget size := by
   cases ending with
   | abort =>
-    have bound := finishIndexed_budget decls false ctx size declsFit sized
+    have bound := finishIndexed_budget decls false ctx
     change (finishIndexedWithWork decls false ctx).2 ≤ _
     unfold terminalBudget
     omega
@@ -1753,24 +1692,50 @@ private theorem checkStraightEnd_budget (decls : StraightDeclIndex) (ctx : Index
     have used := useAtom_budget decls ctx atom.toCore size atomFit
     simp only [checkStraightEndWithWork, terminalBudget]
     apply Nat.le_trans (m := (3 * unitBudget size + 5) +
-      ((3 * unitBudget size + 3) + 2 * size * (unitBudget size + 2)))
+      ((3 * unitBudget size + 3) + 2 * snapshotBudget ctx.order))
     · apply passWork_budget
       · exact typed
       · intro _ _
         apply passWork_budget (headBudget := 3 * unitBudget size + 3)
-          (tailBudget := 2 * size * (unitBudget size + 2))
+          (tailBudget := 2 * snapshotBudget ctx.order)
         · exact used
         · intro next ran
           simp only [passFault, useAtomWithWork_result] at ran
           have successful : useAtom decls ctx atom.toCore = .ok next := by
             cases actual : useAtom decls ctx atom.toCore <;> simp [actual, Except.mapError] at ran ⊢
             exact ran
-          have still := (useAtom_sized decls ctx next atom.toCore size sized successful).1
-          exact finishIndexed_budget decls true next size declsFit still
+          have order := (useAtom_preserves decls ctx next atom.toCore known successful).2
+          rw [← order]
+          exact finishIndexed_budget decls true next
     · omega
 
 
-private def statementBudget (size : Nat) : Nat := 18 * unitBudget size + 17
+-- The global depth allowance is multiplied by each row's own width.
+private def rowUnitFactor (size : Nat) : Nat :=
+  (64 * (size.log2 + 2) + 160) * 65
+
+private theorem unitBudget_row (size width : Nat) (large : 65 ≤ size)
+    (fits : width ≤ size) (positive : 1 ≤ width) :
+    unitBudget (max 65 width) ≤ rowUnitFactor size * width := by
+  let localSize := max 65 width
+  have localFit : localSize ≤ size := Nat.max_le_of_le_of_le large fits
+  have localPos : localSize ≠ 0 := by dsimp [localSize]; omega
+  have depth : localSize.log2 ≤ size.log2 :=
+    (Nat.le_log2 (by omega : size ≠ 0)).2 (Nat.le_trans (Nat.log2_self_le localPos) localFit)
+  have widthFit : localSize ≤ 65 * width := by
+    dsimp only [localSize]
+    exact Nat.max_le_of_le_of_le (by omega) (by omega)
+  have split := Nat.mul_le_mul_left (64 * localSize) (Nat.add_le_add_right depth 2)
+  have scaled := Nat.mul_le_mul_left (64 * (size.log2 + 2) + 160) widthFit
+  have localBound : unitBudget localSize ≤ (64 * (size.log2 + 2) + 160) * localSize := by
+    unfold unitBudget indexWidthBudget
+    rw [Nat.add_mul, Nat.mul_comm (64 * (size.log2 + 2)), ← Nat.mul_assoc,
+      Nat.mul_comm localSize 64]
+    have : 1 ≤ localSize := by omega
+    omega
+  exact Nat.le_trans localBound (by simpa only [rowUnitFactor, Nat.mul_assoc] using scaled)
+
+private def statementFactor (size : Nat) : Nat := 18 * rowUnitFactor size + 24
 
 private theorem emitPending_cost {β : Type} (emit : PendingDischarge → WorkM β)
     (free : ∀ row, (emit row).cost = 0)
@@ -1786,17 +1751,17 @@ private theorem checkStraightRows_budget {β : Type} (emit : PendingDischarge �
     (free : ∀ row, (emit row).cost = 0) (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ending : StraightEnd) {α : Type} (bindingOf : α → StraightBinding) (rows : List α)
     (ctx : IndexedContext) (position : Nat) (pending : List PendingDischarge) (work : WorkM Unit) (size : Nat)
-    (large : 65 ≤ size) (declsFit : nameTotal decls ≤ size)
+    (large : 65 ≤ size)
     (endingFit : straightEndSize ending ≤ size)
     (fits : ∀ item ∈ rows, straightBindingSize (bindingOf item) ≤ size)
-    (sized : ContextSized ctx size) (capacity : ctx.order.length + rows.length ≤ size) :
+    (known : ContextKnown ctx) :
     (checkStraightRowsWithWork emit policy decls ending bindingOf rows ctx position pending work).cost ≤
-      work.cost + rows.length * (statementBudget size + 1) +
+      work.cost + (rows.map (straightBindingSize ∘ bindingOf)).sum * statementFactor size + 2 * snapshotBudget ctx.order +
         pending.length + terminalBudget size + 1 := by
   induction rows generalizing ctx position pending work with
   | nil =>
-    have budget := checkStraightEnd_budget decls ctx ending size declsFit sized large endingFit
-    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, WorkM.account, Pure.pure, WorkM.pure, Nat.add_zero, List.length_nil, Nat.zero_mul]
+    have budget := checkStraightEnd_budget decls ctx ending size known large endingFit
+    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, WorkM.account, Pure.pure, WorkM.pure, Nat.add_zero, List.map_nil, List.sum_nil, Nat.zero_mul]
     split
     · simp only
       omega
@@ -1808,46 +1773,54 @@ private theorem checkStraightRows_budget {β : Type} (emit : PendingDischarge �
     have rowFit := fits row List.mem_cons_self
     have restFits : ∀ item ∈ rest, straightBindingSize (bindingOf item) ≤ size :=
       fun item included => fits item (List.mem_cons_of_mem _ included)
-    have budget := checkStraightBinding_budget policy decls ctx (bindingOf row) size
-      rowFit large sized.known
-    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, WorkM.account, Pure.pure, WorkM.pure, Nat.add_zero, List.length_cons, Nat.add_mul, Nat.one_mul]
+    let width := straightBindingSize (bindingOf row)
+    have positive : 1 ≤ width := by
+      dsimp [width]
+      cases bindingOf row <;> simp only [straightBindingSize] <;> omega
+    have rowBudget := checkStraightBinding_budget policy decls ctx (bindingOf row) (max 65 width)
+      (Nat.le_max_right _ _) (Nat.le_max_left _ _) known
+    have unit := unitBudget_row size width large rowFit positive
+    have charged : (checkStraightBindingWithWork policy decls ctx (bindingOf row)).2 + 2 * (width + 2) + 2 ≤
+        width * statementFactor size := by
+      unfold statementFactor
+      have variablePart : width * (18 * rowUnitFactor size) = 18 * (rowUnitFactor size * width) := by
+        rw [Nat.mul_comm width, Nat.mul_assoc]
+      rw [show width * (18 * rowUnitFactor size + 24) =
+        18 * (rowUnitFactor size * width) + 24 * width by
+        rw [Nat.mul_add, variablePart, Nat.mul_comm width 24]]
+      omega
+    dsimp only [width] at charged
+    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, WorkM.account, Pure.pure, WorkM.pure, Nat.add_zero, List.map_cons, List.sum_cons, Function.comp_apply, Nat.add_mul]
     split
     · simp only
-      unfold statementBudget
       omega
     · rename_i next checked
-      have room : ctx.order.length < size := by
-        simp only [List.length_cons] at capacity
-        omega
-      have ⟨still, nextCount⟩ := checkStraightBinding_sized policy decls ctx next (bindingOf row)
-        size rowFit large sized room checked
-      have nextCapacity : next.order.length + rest.length ≤ size := by
-        simp only [List.length_cons] at capacity
-        omega
+      have ⟨still, growth⟩ := checkStraightBinding_preserves policy decls ctx next
+        (bindingOf row) known checked
       cases seen : pendingDischarge ctx position policy (bindingOf row).toCore with
       | none =>
         simp only
-        exact Nat.le_trans (ih next (position + 1) pending _ restFits still nextCapacity)
-          (by dsimp only [WorkM.charge]; unfold statementBudget; omega)
+        exact Nat.le_trans (ih next (position + 1) pending _ restFits still)
+          (by dsimp only [WorkM.charge]; omega)
       | some item =>
         simp only
         have tail := ih next (position + 1) (item :: pending)
           (WorkM.charge (work.cost + (checkStraightBindingWithWork policy decls ctx (bindingOf row)).2 + 1))
-          restFits still nextCapacity
+          restFits still
         simp only [List.length_cons, WorkM.charge] at tail
-        exact Nat.le_trans tail (by unfold statementBudget; omega)
+        exact Nat.le_trans tail (by omega)
 
 theorem checkStraightBodyWithWork_budget {β : Type} (emit : PendingDischarge → WorkM β)
     (free : ∀ row, (emit row).cost = 0) (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ending : StraightEnd) {α : Type} (bindingOf : α → StraightBinding) (rows : List α) (size : Nat)
-    (large : 65 ≤ size) (declsFit : nameTotal decls ≤ size) (endingFit : straightEndSize ending ≤ size)
-    (fits : ∀ item ∈ rows, straightBindingSize (bindingOf item) ≤ size) (count : rows.length ≤ size) :
+    (large : 65 ≤ size) (endingFit : straightEndSize ending ≤ size)
+    (fits : ∀ item ∈ rows, straightBindingSize (bindingOf item) ≤ size) (total : (rows.map (straightBindingSize ∘ bindingOf)).sum ≤ size) :
     (checkStraightBodyWithWork emit policy decls ending bindingOf rows).cost ≤
-      size * (statementBudget size + 1) + terminalBudget size + 1 := by
+      size * statementFactor size + terminalBudget size + 1 := by
   have body := checkStraightRows_budget emit free policy decls ending bindingOf rows .empty 0 [] (pure ()) size
-    large declsFit endingFit fits (.empty size) (by simpa [empty, order] using count)
-  simp only [List.length_nil, Nat.add_zero, Nat.zero_add, Pure.pure, WorkM.pure] at body
-  have scaled := Nat.mul_le_mul_right (statementBudget size + 1) count
+    large endingFit fits ContextKnown.empty
+  simp only [List.length_nil, Nat.add_zero, Nat.zero_add, Pure.pure, WorkM.pure, empty, order, List.map_nil, snapshotBudget, Nat.mul_zero] at body
+  have scaled := Nat.mul_le_mul_right (statementFactor size) total
   exact Nat.le_trans body (by omega)
 
 end ConcreteSpec.IndexedContext
@@ -1934,12 +1907,6 @@ private theorem length_le_total {α : Type} (rows : List α) (cost : α → Nat)
 private theorem straightBindingSize_positive (row : StraightBinding) : 1 ≤ straightBindingSize row := by
   cases row <;> simp only [straightBindingSize] <;> omega
 
-private theorem convertedDecls_nameTotal (rows : List (Name × Surface0.Span)) :
-    nameTotal (convertDeclarations rows).result = (rows.map declarationInputSize).sum := by
-  simp only [convertDeclarations_result, nameTotal,
-    List.map_map]
-  rfl
-
 private theorem convertDecls_checkWork (rows : List (Name × Surface0.Span)) :
     (checkedDeclIndex (convertDeclarations rows).result).2 ≤
       50 * (rows.map declarationInputSize).sum := by
@@ -1962,7 +1929,7 @@ private theorem convertDecls_checkWork (rows : List (Name × Surface0.Span)) :
 /-- A single formula reserves declaration indexing, each statement and
 terminator, and the ordered discharge rows issued on success. -/
 def admissionWorkBudget (size : Nat) : Nat :=
-  size * (statementBudget size + 1) + terminalBudget size + 63 * size + 2
+  size * statementFactor size + terminalBudget size + 63 * size + 2
 
 theorem AdmissionView.checkPositionsWithWork_bound (view : AdmissionView) (policy : ArithmeticPolicy) :
     (view.checkPositionsWithWork policy).cost ≤ admissionWorkBudget view.workSize := by
@@ -1977,9 +1944,6 @@ theorem AdmissionView.checkPositionsWithWork_bound (view : AdmissionView) (polic
   have declCount : p.declarations.length ≤ size := by
     have tally := length_le_total p.declarations declarationInputSize
       (fun row _ => by unfold declarationInputSize; omega)
-    omega
-  have declSize : nameTotal (convertDeclarations p.declarations).result ≤ size := by
-    rw [convertedDecls_nameTotal]
     omega
   have fit : ∀ row ∈ p.bindings, straightBindingSize row.statement ≤ size := by
     intro row included
@@ -2001,7 +1965,7 @@ theorem AdmissionView.checkPositionsWithWork_bound (view : AdmissionView) (polic
     let index : StraightDeclIndex := ⟨(convertDeclarations p.declarations).result, table,
       checkedDeclIndex_represents _ checked, convertedDecls_emptyLinear p.declarations⟩
     have body := checkStraightBodyWithWork_budget projectPosition (fun _ => rfl) policy index p.ending
-      LocatedStraightBinding.statement p.bindings size (by omega) declSize (by omega) fit count
+      LocatedStraightBinding.statement p.bindings size (by omega) (by omega) fit (by change (p.bindings.map locatedBindingSize).sum ≤ size; omega)
     change view.locatedWithWork.cost + (8 * p.declarations.length +
       (1 + ((checkedDeclIndex (convertDeclarations p.declarations).result).2 +
       (checkStraightBodyWithWork projectPosition policy index p.ending LocatedStraightBinding.statement p.bindings).cost))) ≤ _
@@ -2042,6 +2006,19 @@ private theorem straightBinding_safetyWidth (binding : StraightBinding) :
       1 + binder.workSize + ty.workSize + straightExpressionSize expr
     omega
   | destructure name expr => exact Nat.zero_le _
+
+theorem AdmissionView.bindingSafetyWidths_le (view : AdmissionView) :
+    (view.located.bindings.map (fun binding =>
+      earlyOperationWorkSize (.expression binding.statement.expression))).sum ≤ view.workSize := by
+  have total (bindings : List LocatedStraightBinding) :
+      (bindings.map (fun binding =>
+        earlyOperationWorkSize (.expression binding.statement.expression))).sum ≤
+      (bindings.map locatedBindingSize).sum := by
+    induction bindings with
+    | nil => exact Nat.le_refl 0
+    | cons binding rest ih =>
+      exact Nat.add_le_add (straightBinding_safetyWidth binding.statement) ih
+  exact Nat.le_trans (total view.located.bindings) (by unfold workSize; omega)
 
 theorem AdmissionView.bindingSafetyWidth_le (view : AdmissionView) (binding : LocatedStraightBinding)
     (included : binding ∈ view.located.bindings) :
