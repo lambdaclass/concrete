@@ -8905,6 +8905,12 @@ _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.BIRTerm.successors.
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.DefPoint.strictlyBefore.match_1.eq_1	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.DefPoint.strictlyBefore.match_1.eq_2	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.DefPoint.strictlyBefore.match_1.eq_3	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.InstructionAction.check.match_7.eq_1	propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.InstructionAction.check.match_7.eq_2	propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.InstructionAction.check.match_7.eq_3	propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.InstructionAction.check.match_7.eq_4	propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.InstructionAction.check.match_7.eq_5	propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.InstructionAction.check.match_7.eq_6	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.MemoryInst.addressOperands.match_1.eq_1	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.MemoryInst.addressOperands.match_1.eq_2	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.MemoryInst.formationFacts.match_3.eq_1	
@@ -8986,6 +8992,15 @@ _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.SSAOp.collapseStora
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.SSAOp.collapseStorageForms.match_1.eq_2	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.SSAOp.collapseStorageForms.match_1.eq_3	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.SSAOp.collapseStorageForms.match_1.eq_4	propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_1	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_2	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_3	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_4	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_5	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_6	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_7	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_8	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_9	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.SSAOp.regUses.match_1.eq_1	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.SSAOp.regUses.match_1.eq_2	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.SSAOp.regUses.match_1.eq_3	
@@ -12399,12 +12414,6 @@ _private.Concrete.SSA.ZSTErasure.Metadata.0.Concrete.SSA.ZSTErasure.registerView
 _private.Concrete.SSA.ZSTErasure.Metadata.0.Concrete.SSA.ZSTErasure.registerView_hostedTrap.match_1.eq_2	propext
 _private.Concrete.SSA.ZSTErasure.Metadata.0.Option.bind.match_1.eq_1	
 _private.Concrete.SSA.ZSTErasure.Metadata.0.Option.bind.match_1.eq_2	
-_private.Concrete.SSA.ZSTErasure.OperationProjection.0.Concrete.Interfaces.InstructionAction.check.match_7.eq_1	propext
-_private.Concrete.SSA.ZSTErasure.OperationProjection.0.Concrete.Interfaces.InstructionAction.check.match_7.eq_2	propext
-_private.Concrete.SSA.ZSTErasure.OperationProjection.0.Concrete.Interfaces.InstructionAction.check.match_7.eq_3	propext
-_private.Concrete.SSA.ZSTErasure.OperationProjection.0.Concrete.Interfaces.InstructionAction.check.match_7.eq_4	propext
-_private.Concrete.SSA.ZSTErasure.OperationProjection.0.Concrete.Interfaces.InstructionAction.check.match_7.eq_5	propext
-_private.Concrete.SSA.ZSTErasure.OperationProjection.0.Concrete.Interfaces.InstructionAction.check.match_7.eq_6	propext
 _private.Concrete.SSA.ZSTErasure.OperationProjection.0.Concrete.Interfaces.RegView.StepOutcome.match_1.eq_1	propext
 _private.Concrete.SSA.ZSTErasure.OperationProjection.0.Concrete.Interfaces.RegView.StepOutcome.match_1.eq_2	propext
 _private.Concrete.SSA.ZSTErasure.OperationProjection.0.Concrete.Interfaces.RegView.opStep.match_1.eq_1	propext
@@ -12481,15 +12490,6 @@ _private.Concrete.SSA.ZSTErasure.Projection.0.Concrete.SSA.ZSTErasure.replay_at_
 _private.Concrete.SSA.ZSTErasure.Projection.0.Concrete.SSA.ZSTErasure.zstReplay_append	Quot.sound propext
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSADest.formationOperands.match_1.eq_1	
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSADest.formationOperands.match_1.eq_2	
-_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_1	
-_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_2	
-_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_3	
-_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_4	
-_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_5	
-_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_6	
-_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_7	
-_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_8	
-_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_9	
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.zstAction.match_1.eq_1	propext
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.zstAction.match_1.eq_2	propext
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.zstAction.match_1.eq_3	propext
