@@ -246,10 +246,10 @@ structure Job where
 def Policy.codeJob (p : Policy) (lang : String) (cwd input output : FilePath) : Job :=
   let flags := #["--no-default-config", "--target=" ++ p.target.triple,
     "-fintegrated-as", "-nostdinc", "-c", "-O0", "-g0", "-w",
-    s!"-ffile-prefix-map={cwd}=.", s!"-fdebug-prefix-map={cwd}=.", "-fdebug-compilation-dir=.",
+    "-fdebug-compilation-dir=.",
     "-x", lang]
   ⟨p.clang, flags ++ #[input.toString, "-o", output.toString],
-    environment.push ("TMPDIR", cwd.toString), cwd, #[output], #[.local input], p.launcher⟩
+    environment.push ("TMPDIR", "."), cwd, #[output], #[.local input], p.launcher⟩
 
 def Policy.compile (p : Policy) := p.codeJob "ir"
 def Policy.assemble (p : Policy) := p.codeJob "assembler"
@@ -275,7 +275,7 @@ def Policy.linkReexports (p : Policy) : Array Input :=
 def Policy.link (p : Policy) (cwd : FilePath) (objects : Array FilePath) (output : FilePath) : Job :=
   let (flags, inputs) := p.linkInputs objects
   ⟨p.linker, flags ++ inputs.map (·.path.toString) ++ #["-o", output.toString],
-    environment.push ("TMPDIR", cwd.toString), cwd, #[output], inputs ++ p.linkReexports, p.launcher⟩
+    environment.push ("TMPDIR", "."), cwd, #[output], inputs ++ p.linkReexports, p.launcher⟩
 
 theorem Policy.compile_eq (p : Policy) : p.compile = p.codeJob "ir" := rfl
 

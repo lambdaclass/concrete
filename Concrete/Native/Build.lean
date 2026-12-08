@@ -88,7 +88,9 @@ def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
   try
     let replayed ← runAccepted replay (← liftExcept (selectionPlans selection p replay))
     verifyRetained replay replayed
-    for ((backend, _, trace), (_, _, again)) in built.zip replayed do
+    for ((backend, plan, trace), (_, replayPlan, again)) in built.zip replayed do
+      unless plan.pins == replayPlan.pins do
+        throw (.toolFailure s!"{backend} native build tool pins differ from its pinned replay")
       unless trace.records.map (·.outputs) == again.records.map (·.outputs) do
         throw (.toolFailure s!"{backend} native build differs from its pinned replay")
   finally
@@ -97,7 +99,7 @@ def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
   toolIO "write the build records" do
     for (backend, plan, trace) in built do
       writeNew (stage / s!"{backend}.link.sha256") (trace.inventory plan).toUTF8
-      writeNew (stage / s!"{backend}.trace") (trace.render stage).toUTF8
+      writeNew (stage / s!"{backend}.trace") trace.render.toUTF8
     writeNew (stage / "runtime-premises.txt") Premises.runtimeReceipt.toUTF8
 
 private def verifyStageInventory (stage : FilePath) (names : Array String) : IO Unit := do
