@@ -2309,27 +2309,10 @@ theorem binderUsing_list (decls : List String) (scope : Scope) (name : String)
     simp [binderUsing, binder, Slice0Rules.FreshLocal, Slice0Rules.UnreservedLocal, List.mem_append,
       hdecl, hlocal, hreserved, localEq]
 
-/-- Restore written order and count one tick for each emitted row visited. -/
-def reverseRowsWithWork {α : Type} : List α → List α → Nat → List α × Nat
-  | [], rows, work => (rows, work)
-  | row :: rest, rows, work => reverseRowsWithWork rest (row :: rows) (work + 1)
-
-theorem reverseRows_result {α : Type} (input rows : List α) (work : Nat) :
-    (reverseRowsWithWork input rows work).1 = input.reverse ++ rows := by
-  induction input generalizing rows work with
-  | nil => rfl
-  | cons row rest ih => simp [reverseRowsWithWork, ih, List.reverse_cons, List.append_assoc]
-
-theorem reverseRows_work {α : Type} (input rows : List α) (work : Nat) :
-    (reverseRowsWithWork input rows work).2 = work + input.length := by
-  induction input generalizing rows work with
-  | nil => simp [reverseRowsWithWork]
-  | cons row rest ih => simp [reverseRowsWithWork, ih]; omega
-
 /-- Final binding emission uses the count carried by preparation's state. -/
 theorem State1.finishBindings_work (s : State1) :
-    (reverseRowsWithWork s.bindings [] 0).2 = s.emitted.val := by
-  rw [reverseRows_work, Nat.zero_add, s.emitted_eq]
+    (WorkM.reverse s.bindings).cost = s.emitted.val := by
+  rw [WorkM.reverse_cost, s.emitted_eq]
 
 noncomputable def body1Using {ScopeIndex : Type} (resolve : ScopeIndex → String → Option Var × Nat)
     (extend : String → Var → ScopeIndex → ScopeIndex) (declared : String → Bool) (declarations : List (Name × Surface0.Span))
@@ -2359,11 +2342,11 @@ noncomputable def body1Using {ScopeIndex : Type} (resolve : ScopeIndex → Strin
     let (rhs, s) ← expr1Using (resolve scope) s value
     let (ret, s) := rhs.asAtom s
     if let next :: _ := rest then throw (.surface (.unreachable next.span))
-    return ⟨declarations, (reverseRowsWithWork s.bindings [] 0).1, .ret ret.atom ret.span, span⟩
+    return ⟨declarations, (WorkM.reverse s.bindings).result, .ret ret.atom ret.span, span⟩
   | _, s, .call name site _ :: rest => do
     unless name = "abort" do throw (.surface (.unknownLocal name site))
     if let next :: _ := rest then throw (.surface (.unreachable next.span))
-    return ⟨declarations, (reverseRowsWithWork s.bindings [] 0).1, .abort, site⟩
+    return ⟨declarations, (WorkM.reverse s.bindings).result, .abort, site⟩
 
 noncomputable def body1 (decls : List String) :=
   body1Using (fun scope name => (scope.lookup name, 0)) (fun name x scope => (name, x) :: scope)
@@ -2424,24 +2407,24 @@ theorem declsChecked_cons (context : CoreContext) (seen : NameTrie Unit) (names 
 /-- Emit declaration origins, charging one tick per declaration and one per
 origin visited when restoring written order. -/
 def declarationOriginsWithWork :
-    List Surface1.Decl → List (Name × Surface0.Span) → Nat → List (Name × Surface0.Span) × Nat
-  | [], rows, work => reverseRowsWithWork rows [] work
+    List Surface1.Decl → List (Name × Surface0.Span) → Nat → WorkM (List (Name × Surface0.Span))
+  | [], rows, work => WorkM.bind (WorkM.charge work) fun _ => WorkM.reverse rows
   | d :: rest, rows, work =>
     declarationOriginsWithWork rest ((⟨d.name⟩, d.nameSpan) :: rows) (work + 1)
 
 theorem declarationOrigins_result (decls : List Surface1.Decl)
     (rows : List (Name × Surface0.Span)) (work : Nat) :
-    (declarationOriginsWithWork decls rows work).1 =
+    (declarationOriginsWithWork decls rows work).result =
       rows.reverse ++ decls.map (fun d => (⟨d.name⟩, d.nameSpan)) := by
   induction decls generalizing rows work with
-  | nil => simp [declarationOriginsWithWork, reverseRows_result]
+  | nil => simp [declarationOriginsWithWork, WorkM.bind]
   | cons d rest ih => simp [declarationOriginsWithWork, ih, List.reverse_cons, List.append_assoc]
 
 theorem declarationOrigins_work (decls : List Surface1.Decl)
     (rows : List (Name × Surface0.Span)) (work : Nat) :
-    (declarationOriginsWithWork decls rows work).2 = work + rows.length + 2 * decls.length := by
+    (declarationOriginsWithWork decls rows work).cost = work + rows.length + 2 * decls.length := by
   induction decls generalizing rows work with
-  | nil => simp [declarationOriginsWithWork, reverseRows_work]
+  | nil => simp [declarationOriginsWithWork, WorkM.bind, WorkM.charge]
   | cons d rest ih => simp [declarationOriginsWithWork, ih]; omega
 
 /-- Query the validated declaration index and charge UTF-8 key encoding and
@@ -2932,15 +2915,15 @@ def body1WithWork {ScopeIndex : Type} (resolve : ScopeIndex → String → Optio
       match rest with
       | stmt :: _ => (.error (.surface (.unreachable stmt.span)), spent + exprWork + 3)
       | [] =>
-        let (bindings, emittedWork) := reverseRowsWithWork next.bindings [] 0
-        (.ok ⟨declarations, bindings, .ret ret.atom ret.span, span⟩, spent + exprWork + emittedWork + 3)
+        let bindings := WorkM.reverse next.bindings
+        (.ok ⟨declarations, bindings.result, .ret ret.atom ret.span, span⟩, spent + exprWork + bindings.cost + 3)
   | spent, _, s, .call name site _ :: rest =>
     if name ≠ "abort" then (.error (.surface (.unknownLocal name site)), spent + 6)
     else match rest with
     | next :: _ => (.error (.surface (.unreachable next.span)), spent + 7)
     | [] =>
-      let (bindings, emittedWork) := reverseRowsWithWork s.bindings [] 0
-      (.ok ⟨declarations, bindings, .abort, site⟩, spent + emittedWork + 7)
+      let bindings := WorkM.reverse s.bindings
+      (.ok ⟨declarations, bindings.result, .abort, site⟩, spent + bindings.cost + 7)
 
 theorem body1WithWork_result {ScopeIndex : Type} (resolve : ScopeIndex → String → Option Var × Nat)
     (extend : String → Var → ScopeIndex → ScopeIndex × Nat) (declared : String → Bool × Nat)
@@ -3153,10 +3136,10 @@ def prepareSurface1WithWork (src : Surface1.SourceProgram) :
     letI : Decidable (Slice0Rules.EntryName src.name) := inferInstanceAs (Decidable (src.name = "main"))
     if ¬ Slice0Rules.EntryName src.name then (.error (.surface (.unexpectedEntry src.nameSpan)), work + 4)
     else
-      let (declarations, emissionWork) := declarationOriginsWithWork src.decls [] 0
+      let declarations := declarationOriginsWithWork src.decls [] 0
       let (result, bodyWork) := body1WithWork resolveLocalWithWork extendLocalsWithWork
-        (declaredWithWork index) declarations context src.closeBrace 0 .empty { emitted := ⟨0, rfl⟩ } src.body
-      (result, work + 4 + emissionWork + bodyWork)
+        (declaredWithWork index) declarations.result context src.closeBrace 0 .empty { emitted := ⟨0, rfl⟩ } src.body
+      (result, work + 4 + declarations.cost + bodyWork)
 
 /-- The registered preparation result is the projection of the measured entry. -/
 def prepareSurface1 (src : Surface1.SourceProgram) (_purpose : Purpose := .admission) :
@@ -3189,10 +3172,10 @@ theorem prepareSurface1_work_le (src : Surface1.SourceProgram) :
       if ¬ Slice0Rules.EntryName src.name then
         (Except.error (RefusalCause.surface (.unexpectedEntry src.nameSpan)), (bodyContextWithWork src.body).2 + scan.2 + 4)
       else
-        let (origins, emission) := declarationOriginsWithWork src.decls [] 0
+        let origins := declarationOriginsWithWork src.decls [] 0
         let (result, bodyWork) := body1WithWork resolveLocalWithWork extendLocalsWithWork
-          (declaredWithWork index) origins context src.closeBrace 0 .empty {} src.body
-        (result, (bodyContextWithWork src.body).2 + scan.2 + 4 + emission + bodyWork)).2 ≤ _
+          (declaredWithWork index) origins.result context src.closeBrace 0 .empty {} src.body
+        (result, (bodyContextWithWork src.body).2 + scan.2 + 4 + origins.cost + bodyWork)).2 ≤ _
   split
   · omega
   · rename_i index _
@@ -3200,11 +3183,11 @@ theorem prepareSurface1_work_le (src : Surface1.SourceProgram) :
     · omega
     · have body := body1_work_le resolveLocalWithWork extendLocalsWithWork (declaredWithWork index)
         resolveLocal_work_le (fun n x i => Nat.le_of_eq (extendLocals_work n x i))
-        (declared_work_le index) (declarationOriginsWithWork src.decls [] 0).1
+        (declared_work_le index) (declarationOriginsWithWork src.decls [] 0).result
         context src.closeBrace 0 .empty {} src.body
       simp only [declarationOrigins_work, List.length_nil, Nat.add_zero, Nat.zero_add]
       let run := body1WithWork resolveLocalWithWork extendLocalsWithWork (declaredWithWork index)
-        (declarationOriginsWithWork src.decls [] 0).1 context src.closeBrace 0 .empty {} src.body
+        (declarationOriginsWithWork src.decls [] 0).result context src.closeBrace 0 .empty {} src.body
       change run.2 ≤ 0 + (src.body.map bodyStatementBudget).sum + 1 at body
       change (bodyContextWithWork src.body).2 + scan.2 + 4 + 2 * src.decls.length + run.2 ≤ _
       omega
@@ -3216,7 +3199,7 @@ theorem prepareSurface1_eq (src : Surface1.SourceProgram) (purpose : Purpose) :
       letI : Decidable (Slice0Rules.EntryName src.name) :=
         inferInstanceAs (Decidable (src.name = "main"))
       unless Slice0Rules.EntryName src.name do throw (.surface (.unexpectedEntry src.nameSpan))
-      body1 src.declNames (declarationOriginsWithWork src.decls [] 0).1 context src.closeBrace
+      body1 src.declNames (declarationOriginsWithWork src.decls [] 0).result context src.closeBrace
         [] {} src.body) := by
   unfold prepareSurface1 declsChecked declsCheckedWithWork NameTrie.checkDeclarations
   simp only [prepareSurface1WithWork, bodyContext]
@@ -3235,7 +3218,7 @@ theorem prepareSurface1_eq (src : Surface1.SourceProgram) (purpose : Purpose) :
       rw [represents]
       simp [Surface1.SourceProgram.declNames, List.mem_map]
     have localEq := body1Using_localIndex (fun name => (declaredWithWork index name).1)
-      (declarationOriginsWithWork src.decls [] 0).1 context src.closeBrace [] .empty
+      (declarationOriginsWithWork src.decls [] 0).result context src.closeBrace [] .empty
       (fun name => by simp only [resolveLocalWithWork, NameTrie.lookupName_result]; cases NameTrie.key ⟨name⟩ <;> rfl) {} src.body
     simp only [Except.map, Bind.bind, Except.bind, body1, body1WithWork_result]
     by_cases main : Slice0Rules.EntryName src.name
@@ -4371,7 +4354,6 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.bodyContextWithWork.eq_1
 
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.reverseRowsWithWork.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.MachineProgram.operations.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightEnd.machine.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlySafety.eq_1

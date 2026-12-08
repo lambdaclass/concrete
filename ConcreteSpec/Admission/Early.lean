@@ -7,29 +7,31 @@ import ConcreteSpec.StageInterface
 namespace ConcreteSpec.StageInterface
 
 def CoreInput.checkStaticWithWork {language} (input : CoreInput language) :
-    Except AdmissionFailure Unit × Nat :=
-  match input.decode with
-  | .error refusal => (.error (.fragment refusal), 2)
-  | .ok view =>
-    let checked := view.checkPositionsWithWork .runtime
-    match checked.1 with
-    | .ok _ => (.ok (), 2 + checked.2)
-    | .error refusal =>
-      let rendered := view.renderWithWork refusal
-      (match rendered.1 with
-       | some cause => .error (.refused cause)
-       | none => .error (.missingLocation refusal), 2 + checked.2 + rendered.2)
+    WorkM (Except AdmissionFailure Unit) :=
+  WorkM.bind (WorkM.charge 2) fun _ =>
+    match input.decode with
+    | .error refusal => pure (.error (.fragment refusal))
+    | .ok view =>
+      WorkM.bind (WorkM.account (view.checkPositionsWithWork .runtime)) fun checked =>
+        match checked with
+        | .ok _ => pure (.ok ())
+        | .error refusal =>
+          WorkM.bind (WorkM.account (view.renderWithWork refusal)) fun rendered =>
+            pure (match rendered with
+              | some cause => .error (.refused cause)
+              | none => .error (.missingLocation refusal))
 
 /-- Run the runtime-policy checker and retain its exact preparation refusal. -/
 def CoreInput.checkStatic {language} (input : CoreInput language) : Except AdmissionFailure Unit :=
-  input.checkStaticWithWork.1
+  input.checkStaticWithWork.result
 
 theorem CoreInput.checkStatic_eq {language} (input : CoreInput language) :
     input.checkStatic = (do
       let view ← input.decode.mapError AdmissionFailure.fragment
       let _ ← (checkProgramIndexed .runtime view.program).mapError view.failure
       pure ()) := by
-  simp only [checkStaticWithWork, checkStatic, Except.mapError, Bind.bind, Except.bind]
+  dsimp only [checkStaticWithWork, checkStatic, WorkM.bind, WorkM.charge, WorkM.account,
+    WorkM.pure, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
   cases decoded : input.decode with
   | error => rfl
   | ok view =>
@@ -591,64 +593,52 @@ private theorem admitView_positions (view : AdmissionView) :
     AdmissionView.checkPositionsWithWork_result]
 
 private def admitPositionsWithWork {language} (input : CoreInput language) :
-    Except AdmissionFailure (List Nat) × Nat :=
-  match input.decode with
-  | .error refusal => (.error (.fragment refusal), 2)
-  | .ok view =>
-    let admitted := view.checkPositionsWithWork .static
-    match admitted.1 with
-    | .error refusal =>
-      let rendered := view.renderWithWork refusal
-      (match rendered.1 with
-       | some cause => .error (.refused cause)
-       | none => .error (.missingLocation refusal),
-       2 + admitted.2 + rendered.2)
-    | .ok positions => (.ok positions, 2 + admitted.2)
+    WorkM (Except AdmissionFailure (List Nat)) :=
+  WorkM.bind (WorkM.charge 2) fun _ =>
+    match input.decode with
+    | .error refusal => pure (.error (.fragment refusal))
+    | .ok view =>
+      WorkM.bind (WorkM.account (view.checkPositionsWithWork .static)) fun admitted =>
+        match admitted with
+        | .error refusal =>
+          WorkM.bind (WorkM.account (view.renderWithWork refusal)) fun rendered =>
+            pure (match rendered with
+              | some cause => .error (.refused cause)
+              | none => .error (.missingLocation refusal))
+        | .ok positions => pure (.ok positions)
 
 private theorem admitPositionsWithWork_result {language} (input : CoreInput language) :
-    (admitPositionsWithWork input).1 =
+    (admitPositionsWithWork input).result =
       (admitInput input).map (fun issued => issued.batch.discharges.map Discharge.position) := by
-  unfold admitPositionsWithWork admitInput
+  unfold admitInput
   split
   · rename_i refusal decoded
-    split
-    · rename_i other otherDecoded
-      rw [decoded] at otherDecoded
-      cases otherDecoded
-      rfl
-    · rename_i view impossible
-      rw [decoded] at impossible
-      contradiction
+    simp [admitPositionsWithWork, decoded, WorkM.bind, WorkM.charge, WorkM.pure, Pure.pure, Except.map]
   · rename_i view decoded
-    split
-    · rename_i refusal impossible
-      rw [decoded] at impossible
-      contradiction
-    · rename_i other otherDecoded
-      rw [decoded] at otherDecoded
-      cases otherDecoded
-      simp only [admitView_positions, AdmissionView.render]
-      cases admitView view with
-      | ok batch => rfl
-      | error refusal =>
-        simp only [Except.map]
-        cases (view.renderWithWork refusal).1 <;> rfl
+    simp only [admitPositionsWithWork, decoded, WorkM.bind, WorkM.charge,
+      WorkM.account, admitView_positions, AdmissionView.render]
+    cases admitView view with
+    | ok batch => rfl
+    | error refusal =>
+      simp only [Except.map]
+      cases (view.renderWithWork refusal).1 <;> rfl
 
 def checkInputWithWork {language} (input : CoreInput language) :
-    Except AdmissionFailure (StageInterface.Discharges language) × Nat :=
-  let admitted := admitPositionsWithWork input
-  match admitted.1 with
-  | .error refusal => (.error refusal, admitted.2)
-  | .ok positions =>
-    let emitted := emitInputRowsWithWork input positions
-    (match emitted.1 with
-     | some rows => .ok rows
-     | none => .error .unmappedEvidence,
-     admitted.2 + emitted.2)
+    WorkM (Except AdmissionFailure (StageInterface.Discharges language)) :=
+  WorkM.bind (admitPositionsWithWork input) fun admitted =>
+    match admitted with
+    | .error refusal => pure (.error refusal)
+    | .ok positions =>
+      WorkM.bind (WorkM.account (emitInputRowsWithWork input positions)) fun emitted =>
+        pure (match emitted with
+          | some rows => .ok rows
+          | none => .error .unmappedEvidence)
 
 private theorem checkInputWithWork_eq_reference {language} (input : CoreInput language) :
-    (checkInputWithWork input).1 = checkInputReference input := by
-  simp only [checkInputWithWork, admitPositionsWithWork_result, checkInputReference, Bind.bind, Except.bind]
+    (checkInputWithWork input).result = checkInputReference input := by
+  dsimp only [checkInputWithWork, WorkM.bind, WorkM.account, Pure.pure, WorkM.pure,
+    checkInputReference, Bind.bind, Except.bind]
+  rw [admitPositionsWithWork_result]
   cases admitInput input with
   | error => rfl
   | ok batch =>
@@ -658,7 +648,7 @@ private theorem checkInputWithWork_eq_reference {language} (input : CoreInput la
 /-- Executable checked entry for the early fragment. -/
 def checkInput {language} (input : CoreInput language) :
     Except AdmissionFailure (StageInterface.Discharges language) :=
-  (checkInputWithWork input).1
+  (checkInputWithWork input).result
 
 theorem checkInput_eq {language} (input : CoreInput language) :
     checkInput input = (do
@@ -680,8 +670,9 @@ def staticEntryBudget (size : Nat) : Nat :=
   admissionWorkBudget size + 9 * size + 16
 
 theorem CoreInput.checkStaticWithWork_bound {language} (input : CoreInput language) :
-    input.checkStaticWithWork.2 ≤ staticEntryBudget input.admissionWorkSize := by
-  unfold checkStaticWithWork staticEntryBudget
+    input.checkStaticWithWork.cost ≤ staticEntryBudget input.admissionWorkSize := by
+  dsimp only [checkStaticWithWork, staticEntryBudget, WorkM.bind, WorkM.charge, WorkM.account,
+    Pure.pure, WorkM.pure]
   cases decoded : input.decode with
   | error => simp only; omega
   | ok view =>
@@ -693,11 +684,12 @@ theorem CoreInput.checkStaticWithWork_bound {language} (input : CoreInput langua
     rw [size]
     simp only
     split
-    · omega
+    · change 2 + ((view.checkPositionsWithWork .runtime).2 + 0) ≤ _
+      omega
     · rename_i refusal failed
       have render := view.render_work_le refusal
       have width := view.destinationWidths_le_workSize
-      change 2 + (view.checkPositionsWithWork .runtime).2 + (view.renderWithWork refusal).2 ≤ _
+      change 2 + ((view.checkPositionsWithWork .runtime).2 + ((view.renderWithWork refusal).2 + 0)) ≤ _
       omega
 
 end ConcreteSpec.StageInterface
@@ -716,10 +708,12 @@ def checkedEntryBudget (size : Nat) : Nat :=
   admissionWorkBudget size + size * (16 * size + 70) + 34 * size + 21
 
 private theorem admitPositionsWithWork_budget {language} (input : CoreInput language) :
-    (admitPositionsWithWork input).2 ≤ admissionWorkBudget input.admissionWorkSize + 9 * input.admissionWorkSize + 16 := by
-  unfold admitPositionsWithWork
+    (admitPositionsWithWork input).cost ≤ admissionWorkBudget input.admissionWorkSize + 9 * input.admissionWorkSize + 16 := by
+  dsimp only [admitPositionsWithWork, WorkM.bind, WorkM.charge, WorkM.account,
+    Pure.pure, WorkM.pure]
   split
-  · omega
+  · change 2 ≤ _
+    omega
   · rename_i view decoded
     have size := admissionWorkSize_eq ((input.decode_iff view).mp decoded)
     have scan := view.checkPositionsWithWork_bound .static
@@ -730,16 +724,17 @@ private theorem admitPositionsWithWork_budget {language} (input : CoreInput lang
     · rename_i refusal refused
       have render := view.render_work_le refusal
       have width := view.destinationWidths_le_workSize
-      change 2 + (view.checkPositionsWithWork .static).2 + (view.renderWithWork refusal).2 ≤ _
+      change 2 + ((view.checkPositionsWithWork .static).2 + ((view.renderWithWork refusal).2 + 0)) ≤ _
       omega
-    · change 2 + (view.checkPositionsWithWork .static).2 ≤ _
+    · change 2 + ((view.checkPositionsWithWork .static).2 + 0) ≤ _
       omega
 
 private theorem admitPositionsWithWork_success {language} {input : CoreInput language}
-    {positions : List Nat} (ran : (admitPositionsWithWork input).1 = .ok positions) :
+    {positions : List Nat} (ran : (admitPositionsWithWork input).result = .ok positions) :
     ∃ view : AdmissionView, view.Represents input ∧ positions.length ≤ view.located.bindings.length ∧
-      (admitPositionsWithWork input).2 ≤ admissionWorkBudget input.admissionWorkSize + 2 := by
-  unfold admitPositionsWithWork at ran
+      (admitPositionsWithWork input).cost ≤ admissionWorkBudget input.admissionWorkSize + 2 := by
+  dsimp only [admitPositionsWithWork, WorkM.bind, WorkM.charge, WorkM.account,
+    Pure.pure, WorkM.pure] at ran
   split at ran
   · contradiction
   · rename_i view decoded
@@ -751,17 +746,19 @@ private theorem admitPositionsWithWork_success {language} {input : CoreInput lan
     · rename_i evidence issued
       cases ran
       refine ⟨view, represented, view.checkPositionsWithWork_count .static issued, ?_⟩
-      unfold admitPositionsWithWork
+      dsimp only [admitPositionsWithWork, WorkM.bind, WorkM.charge, WorkM.account,
+        Pure.pure, WorkM.pure]
       rw [decoded]
       simp only [issued]
-      change 2 + (view.checkPositionsWithWork .static).2 ≤ _
+      change 2 + ((view.checkPositionsWithWork .static).2 + 0) ≤ _
       have check := view.checkPositionsWithWork_bound .static
       rw [size]
       omega
 
 theorem checkInputWithWork_bound {language} (input : CoreInput language) :
-    (checkInputWithWork input).2 ≤ checkedEntryBudget input.admissionWorkSize := by
-  simp only [checkInputWithWork, checkedEntryBudget]
+    (checkInputWithWork input).cost ≤ checkedEntryBudget input.admissionWorkSize := by
+  dsimp only [checkInputWithWork, checkedEntryBudget, WorkM.bind, WorkM.account,
+    Pure.pure, WorkM.pure]
   split
   · have bound := admitPositionsWithWork_budget input
     simp only

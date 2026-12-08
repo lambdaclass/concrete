@@ -318,7 +318,6 @@ private def reviewedRecursion (parent name : Name) : Bool :=
     (parent == `ConcreteSpec.NameTrie.indexDeclarationsWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.bodyContextWithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork ||
-      parent == `ConcreteSpec.StageInterface.SurfacePreparation.reverseRowsWithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.body1WithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.body0Work ||
       parent == `ConcreteSpec.WorkM.reverseInto ||
@@ -395,9 +394,18 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   -- recursive workers' generated bodies.
   (name == `ConcreteSpec.WorkM.result &&
     [`ConcreteSpec.WorkM.bind,
-     `ConcreteSpec.IndexedContext.lookupWithWork,
-     `ConcreteSpec.IndexedContext.bindWithWork,
-     `ConcreteSpec.IndexedContext.markWithWork,
+     `ConcreteSpec.IndexedContext.inspectBindingTypeWithWork,
+     `ConcreteSpec.IndexedContext.useBindingWithWork,
+     `ConcreteSpec.IndexedContext.knownAtomWithWork,
+     `ConcreteSpec.IndexedContext.fieldsOfBindingWithWork,
+     `ConcreteSpec.IndexedContext.atomBoundsWithWork,
+     `ConcreteSpec.IndexedContext.checkNamedBindingWithWork,
+     `ConcreteSpec.IndexedContext.finishIndexedWithWork,
+     `ConcreteSpec.IndexedContext.keyWork,
+     `ConcreteSpec.StageInterface.checkLocatedWork,
+     `ConcreteSpec.StageInterface.CoreInput.checkStatic,
+     `ConcreteSpec.Admission.checkInput,
+     `ConcreteSpec.StageInterface.projectDischarge,
      `ConcreteSpec.NameTrie.indexDeclarations,
      `ConcreteSpec.NameTrie.indexDeclarationsWork._f,
      `ConcreteSpec.StageInterface.SurfacePreparation.resolveLocalWithWork,
@@ -406,6 +414,8 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
      `ConcreteSpec.findDeclWithWork,
      `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0,
      `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0Work,
+     `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork,
+     `ConcreteSpec.StageInterface.SurfacePreparation.body1WithWork._f,
      `ConcreteSpec.StageInterface.SurfacePreparation.body0Work._f,
      `ConcreteSpec.StageInterface.SurfacePreparation.expr0Work._f,
      `ConcreteSpec.WorkM.attach,
@@ -421,10 +431,9 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   -- Each converted Slice 0 row reserves its at most two operand spans and reversal.
   (parent == `ConcreteSpec.StageInterface.locatedRowsWithWork._f &&
     [`List.map, `List.reverse].contains name) ||
-  -- A Core context snapshot and carrier conversion reserve reversal as they visit rows.
+  -- Carrier conversion reserves reversal as it visits rows.
   (name == `List.reverse &&
-    [`ConcreteSpec.IndexedContext.snapshotRowsWithWork._f,
-     `ConcreteSpec.StageInterface.straightOperationsFrom._f,
+    [`ConcreteSpec.StageInterface.straightOperationsFrom._f,
      `ConcreteSpec.Core.KeyConstruct.mapSiblingKeysFromWithWork._f].contains parent) ||
   -- The fixed-width key worker charges each indexed bit query.
   (parent == `ConcreteSpec.IndexedContext.bitsWork._f && name == `Nat.testBit) ||
@@ -536,8 +545,7 @@ private def audit (plant : Option Name) : MetaM Unit := do
     `ConcreteSpec.StageInterface.SurfacePreparation.resolveLocalWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.extendLocalsWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.expr1WithWork,
-    `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork,
-    `ConcreteSpec.StageInterface.SurfacePreparation.reverseRowsWithWork] (fun name => [name])
+    `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork] (fun name => [name])
   let mut seen : NameSet := {}
   for root in roots do
     let strict := (`ConcreteSpec).isPrefixOf root

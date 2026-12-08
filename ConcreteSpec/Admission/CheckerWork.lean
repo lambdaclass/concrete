@@ -78,10 +78,10 @@ open Admission (AtomTypeFailure Reason Fault)
 private def inspectBindingTypeWithWork (ctx : IndexedContext) (x : Var) :
     Except AtomTypeFailure Ty × Nat :=
   let found := ctx.lookupWithWork x
-  let result := match found.1.map Entry.ty with
+  let result := match found.result.map Entry.ty with
     | some ty => .ok ty
     | none => .error (.unbound x)
-  (result, found.2 + 1)
+  (result, found.cost + 1)
 
 def inferAtomTypeWithWork (ctx : IndexedContext) : Atom → Except AtomTypeFailure Ty × Nat
   | .int ty value =>
@@ -102,18 +102,18 @@ theorem inferAtomTypeWithWork_result (ctx : IndexedContext) (atom : Atom) :
 private def useBindingWithWork (decls : StraightDeclIndex) (ctx : IndexedContext) (x : Var) (moved : Bool) :
     Except Reason IndexedContext × Nat :=
   let found := ctx.lookupWithWork x
-  match found.1 with
-  | none => (.error (.unknownBinding x), found.2 + 1)
+  match found.result with
+  | none => (.error (.unknownBinding x), found.cost + 1)
   | some entry =>
     if entry.live then
       let copy := entry.ty.isCopyWithWork decls
-      let work := found.2 + copy.2 + 2
+      let work := found.cost + copy.2 + 2
       if copy.1 == moved then
         (.error (if moved then .moveOfCopy x else .copyOfLinear x), work)
       else
         let next := ctx.markWithWork x moved entry
-        (.ok next.1, work + next.2)
-    else (.error (.movedBinding x), found.2 + 2)
+        (.ok next.result, work + next.cost)
+    else (.error (.movedBinding x), found.cost + 2)
 
 def useAtomWithWork (decls : StraightDeclIndex) (ctx : IndexedContext) : Atom → Except Reason IndexedContext × Nat
   | .int _ _ | .bool _ => (.ok ctx, 1)
@@ -259,7 +259,7 @@ private def knownAtomWithWork (ctx : IndexedContext) : Atom → Option Scalar ×
   | .bool value => (some (.bool value), 1)
   | .copy x =>
     let found := ctx.lookupWithWork x
-    (found.1.bind Entry.known, found.2 + 1)
+    (found.result.bind Entry.known, found.cost + 1)
   | .move _ => (none, 1)
 
 private theorem knownAtomWithWork_result (ctx : IndexedContext) (atom : Atom) :
@@ -308,7 +308,7 @@ theorem knownStraightExprWithWork_result (ctx : IndexedContext) (expr : Straight
 private def fieldsOfBindingWithWork (ctx : IndexedContext) (x : Var) :
     List (Name × Option Scalar) × Nat :=
   let found := ctx.lookupWithWork x
-  ((found.1.map Entry.kfields).getD [], found.2 + 1)
+  ((found.result.map Entry.kfields).getD [], found.cost + 1)
 
 def knownStraightFieldsWithWork (ctx : IndexedContext) : StraightExpr → List (Name × Option Scalar) × Nat
   | .scalar (.atom (.var x)) | .move x => fieldsOfBindingWithWork ctx x
@@ -338,13 +338,13 @@ private def atomBoundsWithWork (ctx : IndexedContext) : Atom → Option (IntTy �
   | .bool _ | .move _ => (none, 1)
   | .copy x =>
     let found := ctx.lookupWithWork x
-    let result := match found.1 with
+    let result := match found.result with
       | some entry => match entry.ty, entry.known with
         | .scalar (.int ty), some (.int _ n) => some (ty, n, n)
         | .scalar (.int ty), _ => some (ty, ty.min, ty.max)
         | _, _ => none
       | none => none
-    (result, found.2 + 1)
+    (result, found.cost + 1)
 
 private theorem atomBoundsWithWork_result (ctx : IndexedContext) (atom : Atom) :
     (atomBoundsWithWork ctx atom).1 = atomBounds ctx atom := by
@@ -437,16 +437,16 @@ open StageInterface (StraightBinding StraightEnd)
 private def checkNamedBindingWithWork (policy : ArithmeticPolicy) (decls : StraightDeclIndex) (ctx : IndexedContext)
     (x : Var) (ty : Ty) (expr : StraightExpr) : Except Fault IndexedContext × Nat :=
   let found := ctx.lookupWithWork x
-  if found.1.isSome then (.error (.binder, .duplicateBinding x), found.2 + 1)
+  if found.result.isSome then (.error (.binder, .duplicateBinding x), found.cost + 1)
   else
     let checked := checkStraightExprWithWork policy decls ctx ty expr
-    let head := (checked.1, found.2 + checked.2 + 1)
+    let head := (checked.1, found.cost + checked.2 + 1)
     passWork head fun next =>
       let value := knownStraightExprWithWork ctx expr
       let fields := knownStraightFieldsWithWork ctx expr
       let bound := next.bindWithWork x
         { ty := ty, live := true, used := false, known := value.1, kfields := fields.1 }
-      (.ok bound.1, value.2 + fields.2 + bound.2 + 1)
+      (.ok bound.result, value.2 + fields.2 + bound.cost + 1)
 
 private theorem checkNamedBindingWithWork_result (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ctx : IndexedContext) (x : Var) (ty : Ty) (expr : StraightExpr) :
@@ -541,7 +541,7 @@ private theorem finishRowsWithWork_result (decls : StraightDeclIndex) (atReturn 
 private def finishIndexedWithWork (decls : StraightDeclIndex) (atReturn : Bool) (ctx : IndexedContext) :
     Except Fault Unit × Nat :=
   let snapshot := ctx.snapshotWithWork
-  passFault ((.operation, ·)) (finishRowsWithWork decls atReturn snapshot.1 snapshot.2)
+  passFault ((.operation, ·)) (finishRowsWithWork decls atReturn snapshot.result snapshot.cost)
 
 private theorem finishIndexedWithWork_result (decls : StraightDeclIndex) (atReturn : Bool) (ctx : IndexedContext) :
     (finishIndexedWithWork decls atReturn ctx).1 =
@@ -768,7 +768,7 @@ private def straightWorkSize (decls : Decls) (rows : List StraightBinding) (endi
 
 private theorem lookup_index_budget (ctx : IndexedContext) (x : Var) (size : Nat)
     (fits : variableWidth x ≤ size) :
-    (ctx.lookupWithWork x).2 ≤ 9 * size := by
+    (ctx.lookupWithWork x).cost ≤ 9 * size := by
   have charged := IndexedContext.lookupWithWork_bound ctx x
   have key := IndexedContext.keyBudget_work_eq x
   have len := IndexedContext.key_length x
@@ -777,7 +777,7 @@ private theorem lookup_index_budget (ctx : IndexedContext) (x : Var) (size : Nat
 
 private theorem bind_index_budget (ctx : IndexedContext) (x : Var) (entry : Entry) (size : Nat)
     (fits : variableWidth x ≤ size) :
-    (ctx.bindWithWork x entry).2 ≤ 10 * size := by
+    (ctx.bindWithWork x entry).cost ≤ 10 * size := by
   have charged := IndexedContext.bindWithWork_cost ctx x entry
   have key := IndexedContext.keyBudget_work_eq x
   have len := IndexedContext.key_length x
@@ -846,7 +846,7 @@ private def projectPosition (row : PendingDischarge) : Nat × Nat :=
 
 private def projectDischarge (row : PendingDischarge) : Admission.Discharge × Nat :=
   let snapshot := row.context.snapshotWithWork
-  (⟨row.position, row.type, row.left, row.right, snapshot.1⟩, snapshot.2 + 1)
+  (⟨row.position, row.type, row.left, row.right, snapshot.result⟩, snapshot.cost + 1)
 
 /-- Positions are all the registered emission and static entries consume. -/
 def AdmissionView.checkPositionsWithWork (view : AdmissionView) (policy : ArithmeticPolicy) :
@@ -1081,7 +1081,7 @@ private theorem isCopy_unitBudget (decls : StraightDeclIndex) (ty : Ty) (size : 
 
 private theorem snapshot_sized_budget (ctx : IndexedContext) (size : Nat)
     (sized : ContextSized ctx size) :
-    ctx.snapshotWithWork.2 ≤ ctx.order.length * (unitBudget size + 2) := by
+    ctx.snapshotWithWork.cost ≤ ctx.order.length * (unitBudget size + 2) := by
   apply Nat.le_trans (snapshotWithWork_bound ctx)
   have budget (rows : List Var) (fits : ∀ x ∈ rows, variableWidth x ≤ size) :
       snapshotBudget rows ≤ rows.length * (unitBudget size + 2) := by
@@ -1100,21 +1100,21 @@ private theorem snapshot_sized_budget (ctx : IndexedContext) (size : Nat)
 
 private theorem lookup_unitBudget (ctx : IndexedContext) (x : Var) (size : Nat)
     (fits : variableWidth x ≤ size) :
-    (ctx.lookupWithWork x).2 ≤ unitBudget size := by
+    (ctx.lookupWithWork x).cost ≤ unitBudget size := by
   have work := lookup_index_budget ctx x size fits
   unfold unitBudget
   omega
 
 private theorem bind_unitBudget (ctx : IndexedContext) (x : Var) (entry : Entry) (size : Nat)
     (fits : variableWidth x ≤ size) :
-    (ctx.bindWithWork x entry).2 ≤ unitBudget size := by
+    (ctx.bindWithWork x entry).cost ≤ unitBudget size := by
   have work := bind_index_budget ctx x entry size fits
   unfold unitBudget
   omega
 
 private theorem mark_unitBudget (ctx : IndexedContext) (x : Var) (moved : Bool) (entry : Entry)
     (size : Nat) (fits : variableWidth x ≤ size) :
-    (ctx.markWithWork x moved entry).2 ≤ unitBudget size := by
+    (ctx.markWithWork x moved entry).cost ≤ unitBudget size := by
   rw [markWithWork_cost, ← bindWithWork_cost ctx x (entry.read moved)]
   exact bind_unitBudget ctx x (entry.read moved) size fits
 
@@ -1757,10 +1757,10 @@ private theorem finishIndexed_budget (decls : StraightDeclIndex) (atReturn : Boo
   have count : ctx.snapshot.length ≤ ctx.order.length := by
     rw [snapshot_eq]
     apply List.length_filterMap_le
-  have finish := finishRows_budget decls atReturn ctx.snapshot ctx.snapshotWithWork.2 size declsFit fieldsFit
+  have finish := finishRows_budget decls atReturn ctx.snapshot ctx.snapshotWithWork.cost size declsFit fieldsFit
   have slots := Nat.mul_le_mul_right (unitBudget size + 2) (Nat.le_trans count sized.count)
   have rowCap := Nat.mul_le_mul_right (unitBudget size + 2) sized.count
-  change (finishRowsWithWork decls atReturn ctx.snapshot ctx.snapshotWithWork.2).2 ≤ _
+  change (finishRowsWithWork decls atReturn ctx.snapshot ctx.snapshotWithWork.cost).2 ≤ _
   rw [show 2 * size = size + size by omega, Nat.add_mul]
   omega
 
