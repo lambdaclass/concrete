@@ -19,12 +19,16 @@ import json
 import sys
 
 
-def records(path):
-    with open(path, encoding="utf-8") as f:
+def record_lines(path):
+    with open(path, "rb") as f:
         for line in f:
             line = line.strip()
             if line:
-                yield json.loads(line)
+                yield line
+
+
+def records(path):
+    return (json.loads(line.decode("utf-8")) for line in record_lines(path))
 
 
 def name_table(path, encoded=False):
@@ -52,7 +56,7 @@ def lstr(s):
     return f"{len(s.encode('utf-8'))}:{s}"
 
 
-def decls(path):
+def decls(path, emit):
     """Every declaration of the stream in the canonical declaration form theorems.lean renders from
     Lean's own environment (PROOF_MODE=decls; change both or neither): declarations in name order,
     each field's expression before the next field and an expression's children left to right; each
@@ -61,13 +65,16 @@ def decls(path):
     `nondep` flag and metadata are erased: the kernel ignores them, and lean4export shares one index
     among expressions equal under Lean's `Expr` BEq, which ignores exactly those."""
     names, lvrec, exrec, consts = name_table(path, encoded=True), {0: None}, {}, {}
-    for r in records(path):
+    for line in record_lines(path):
+        r = json.loads(line.decode("utf-8"))
         if "in" in r:
             continue                    # names: name_table above
         elif "il" in r:
             lvrec[r["il"]] = r
         elif "ie" in r:
-            exrec[r["ie"]] = r
+            # Keep serialized records until the DAG traversal needs them. Retaining millions of
+            # nested Python dictionaries at once dominates the compiler export's memory use.
+            exrec[r["ie"]] = line
         elif "inductive" in r:
             ind = r["inductive"]
             for t in ind["types"]: consts.setdefault(names[t["name"]], []).append(("inductive", t))
@@ -100,25 +107,25 @@ def decls(path):
         if "proj" in r: return [r["proj"]["struct"]]
         return []
 
-    ids, num, out = {}, {}, []
+    ids, num = {}, {}
 
     def node(text):
         if text not in ids:
             ids[text] = len(ids)
-            out.append(f"{ids[text]}\t{text}")
+            emit(f"{ids[text]}\t{text}")
         return ids[text]
 
     def dag(root):
         # iterative post-order, children left to right: terms nest far deeper than Python's recursion
-        stack = [(root, False)]
+        stack = [(root, None)]
         while stack:
-            i, expanded = stack.pop()
+            i, r = stack.pop()
             if i in num:
                 continue
-            r = exrec[i]
-            if not expanded:
-                stack.append((i, True))
-                stack.extend((c, False) for c in reversed(children(r)))
+            if r is None:
+                r = json.loads(exrec.pop(i).decode("utf-8"))
+                stack.append((i, r))
+                stack.extend((c, None) for c in reversed(children(r)))
                 continue
             c = [num[j] for j in children(r)]
             if "bvar" in r: num[i] = node(f"(b {r['bvar']})")
@@ -182,8 +189,7 @@ def decls(path):
                 f" all=[{nms(d['all'])}] params={d['numParams']} indices={d['numIndices']}"
                 f" motives={d['numMotives']} minors={d['numMinors']} k={flag(d['k'])}"
                 f" unsafe={flag(d['isUnsafe'])} rules=[{rules}]")
-        out.append(line)
-    return out
+        emit(line)
 
 
 def decl_names_all(path):
@@ -214,7 +220,7 @@ def main(argv):
     elif cmd == "theorems":
         print("\n".join(decl_names(path, "thm", encoded=True)))
     elif cmd == "decls":
-        print("\n".join(decls(path)))
+        decls(path, print)
     elif cmd == "encode":
         print("\n".join(v for k, v in sorted(name_table(path, encoded=True).items()) if k))
     elif cmd == "names":
