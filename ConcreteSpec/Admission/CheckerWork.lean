@@ -766,20 +766,39 @@ private def bodyTotal (rows : List StraightBinding) : Nat :=
 private def straightWorkSize (decls : Decls) (rows : List StraightBinding) (ending : StraightEnd) : Nat :=
   16 + nameTotal decls + bodyTotal rows + straightEndSize ending
 
+private def indexWidthBudget (size : Nat) : Nat :=
+  64 * size * (size.log2 + 2)
+
+private theorem key_index_budget (x : Var) (size : Nat) (fits : variableWidth x ≤ size) :
+    IndexedContext.keyBudget x ≤ indexWidthBudget size + 4 * size + 1 := by
+  let width := (x.id + 1).log2
+  have widthFit : width + 1 ≤ size := fits
+  have depth : width.log2 ≤ size.log2 := by
+    by_cases zero : width = 0
+    · simp [zero]
+    · exact (Nat.le_log2 (by omega : size ≠ 0)).2
+        (Nat.le_trans (Nat.log2_self_le zero) (by omega))
+  have scaled := Nat.mul_le_mul (Nat.mul_le_mul_left 64 (show width ≤ size by omega))
+    (Nat.add_le_add_right depth 2)
+  have budget := IndexedContext.keyBudget_work_le x
+  change IndexedContext.keyBudget x ≤ 64 * width * (width.log2 + 2) + 4 * (width + 1) + 1 at budget
+  unfold indexWidthBudget
+  omega
+
 private theorem lookup_index_budget (ctx : IndexedContext) (x : Var) (size : Nat)
     (fits : variableWidth x ≤ size) :
-    (ctx.lookupWithWork x).cost ≤ 9 * size := by
+    (ctx.lookupWithWork x).cost ≤ indexWidthBudget size + 6 * size := by
   have charged := IndexedContext.lookupWithWork_bound ctx x
-  have key := IndexedContext.keyBudget_work_eq x
+  have key := key_index_budget x size fits
   have len := IndexedContext.key_length x
   have width : (x.id + 1).log2 + 1 ≤ size := fits
   omega
 
 private theorem bind_index_budget (ctx : IndexedContext) (x : Var) (entry : Entry) (size : Nat)
     (fits : variableWidth x ≤ size) :
-    (ctx.bindWithWork x entry).cost ≤ 10 * size := by
+    (ctx.bindWithWork x entry).cost ≤ indexWidthBudget size + 8 * size := by
   have charged := IndexedContext.bindWithWork_cost ctx x entry
-  have key := IndexedContext.keyBudget_work_eq x
+  have key := key_index_budget x size fits
   have len := IndexedContext.key_length x
   have width : (x.id + 1).log2 + 1 ≤ size := fits
   omega
@@ -1062,7 +1081,7 @@ private theorem checkStraightExpr_sized (policy : ArithmeticPolicy) (decls : Str
       · contradiction
 
 
-private def unitBudget (size : Nat) : Nat := 80 * size + 80
+private def unitBudget (size : Nat) : Nat := indexWidthBudget size + 80 * size + 80
 
 private theorem findDecl_unitBudget (decls : StraightDeclIndex) (name : Name) (size : Nat)
     (_declsFit : nameTotal decls ≤ size) (nameFit : name.text.utf8ByteSize + 1 ≤ size) :
@@ -1089,7 +1108,7 @@ private theorem snapshot_sized_budget (ctx : IndexedContext) (size : Nat)
     | nil => simp [snapshotBudget]
     | cons x rest ih =>
       have width := fits x List.mem_cons_self
-      have key := keyBudget_work_eq x
+      have key := key_index_budget x size width
       have length := key_length x
       change (x.id + 1).log2 + 1 ≤ size at width
       have tail := ih (fun candidate included => fits candidate (List.mem_cons_of_mem _ included))

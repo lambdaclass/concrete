@@ -18,69 +18,263 @@ private def bits : Nat → Nat → List Bool
   | 0, _ => []
   | fuel + 1, n => (n % 2 == 1) :: bits fuel (n / 2)
 
-/-- Walk the fixed-width indices backwards so that cons produces the original
-least-significant-bit first order. The metering model counts indexed bit queries. -/
-private def bitsWork (n : Nat) : Nat → WorkM (List Bool) → WorkM (List Bool)
-  | 0, acc => acc
-  | fuel + 1, acc =>
-    let next := WorkM.bind acc fun rows =>
-      WorkM.bind (WorkM.charge 4) fun _ => pure (n.testBit fuel :: rows)
-    bitsWork n fuel next
-
-private theorem bits_succ (fuel n : Nat) :
-    bits (fuel + 1) n = bits fuel n ++ [n.testBit fuel] := by
-  induction fuel generalizing n with
-  | zero =>
-    simp only [bits, List.nil_append, Nat.testBit_zero]
-    congr 1
-  | succ fuel ih =>
-    change (n % 2 == 1) :: bits (fuel + 1) (n / 2) =
-      ((n % 2 == 1) :: bits fuel (n / 2)) ++ [n.testBit (fuel + 1)]
-    rw [← Nat.testBit_div_two, List.cons_append, ← ih (n / 2)]
-
-private theorem bitsWork_result (n fuel : Nat) (acc : WorkM (List Bool)) :
-    (bitsWork n fuel acc).result = bits fuel n ++ acc.result := by
-  induction fuel generalizing acc with
+private theorem bits_length (width n : Nat) : (bits width n).length = width := by
+  induction width generalizing n with
   | zero => rfl
-  | succ fuel ih =>
-    simp only [bitsWork, ih, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, bits_succ,
+  | succ width ih => simp [bits, ih]
+
+private theorem bits_at (width n i : Nat) :
+    (bits width n)[i]? = if i < width then some (n.testBit i) else none := by
+  induction width generalizing n i with
+  | zero => simp [bits]
+  | succ width ih =>
+    cases i with
+    | zero =>
+      simp only [bits, List.getElem?_cons_zero, Nat.zero_lt_succ, ite_eq_left, Nat.testBit_zero]
+      congr 1
+    | succ i =>
+      simp only [bits, List.getElem?_cons_succ, ih, Nat.testBit_div_two, Nat.succ_lt_succ_iff]
+
+private theorem bits_split (low high n : Nat) :
+    bits (low + high) n = bits low (n &&& ((1 <<< low) - 1)) ++ bits high (n >>> low) := by
+  apply List.ext_getElem?
+  intro i
+  by_cases inside : i < low
+  · rw [List.getElem?_append_left (by rwa [bits_length])]
+    rw [bits_at, bits_at, ite_eq_left inside, ite_eq_left (by omega : i < low + high)]
+    simp [Nat.one_shiftLeft, Nat.testBit_mod_two_pow, inside]
+  · rw [List.getElem?_append_right (by simpa [bits_length] using Nat.le_of_not_gt inside)]
+    rw [bits_length, bits_at, bits_at, Nat.shiftRight_eq_div_pow, Nat.testBit_div_two_pow]
+    rw [show i - low + low = i by omega]
+    by_cases full : i < low + high
+    · rw [ite_eq_left full, ite_eq_left (by omega : i - low < high)]
+    · rw [ite_eq_right full, ite_eq_right (by omega : ¬ i - low < high)]
+
+private def zeroBitsWork : Nat → WorkM (List Bool) → WorkM (List Bool)
+  | 0, acc => acc
+  | width + 1, acc =>
+    let next := WorkM.bind acc fun rows =>
+      WorkM.bind (WorkM.charge 1) fun _ => pure (false :: rows)
+    zeroBitsWork width next
+
+private theorem zeroBitsWork_result (width : Nat) (acc : WorkM (List Bool)) :
+    (zeroBitsWork width acc).result = bits width 0 ++ acc.result := by
+  induction width generalizing acc with
+  | zero => rfl
+  | succ width ih =>
+    have split : bits (width + 1) 0 = bits width 0 ++ [false] := by
+      simpa [bits] using bits_split width 1 0
+    simp only [zeroBitsWork, ih, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, split,
       List.append_assoc, List.singleton_append]
 
-private theorem bitsWork_cost (n fuel : Nat) (acc : WorkM (List Bool)) :
-    (bitsWork n fuel acc).cost = acc.cost + 4 * fuel := by
-  induction fuel generalizing acc with
-  | zero => simp [bitsWork]
-  | succ fuel ih =>
-    simp only [bitsWork, ih, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.mul_succ]
+private theorem zeroBitsWork_cost (width : Nat) (acc : WorkM (List Bool)) :
+    (zeroBitsWork width acc).cost = acc.cost + width := by
+  induction width generalizing acc with
+  | zero => simp [zeroBitsWork]
+  | succ width ih =>
+    simp only [zeroBitsWork, ih, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
     omega
+
+/-- Each split uses a mask and a shift on a number at most one bit wider
+than its part. Charge their limb work, rather than a constant per shift. -/
+private def bitsWork : Nat → Nat → Nat → WorkM (List Bool) → WorkM (List Bool)
+  | _, 0, _, acc => acc
+  | _, 1, value, acc =>
+    WorkM.bind acc fun rows =>
+      WorkM.bind (WorkM.charge 32) fun _ => pure (value.testBit 0 :: rows)
+  | 0, _ + 2, _, acc => acc
+  | depth + 1, width + 2, value, acc =>
+    if value == 0 then zeroBitsWork (width + 2) acc
+    else
+      let low := (width + 2) / 2
+      let high := width + 2 - low
+      let paid := WorkM.bind acc fun rows =>
+        WorkM.bind (WorkM.charge (32 * (width + 3))) fun _ => pure rows
+      let rows := bitsWork depth high (value >>> low) paid
+      bitsWork depth low (Nat.land value ((1 <<< low) - 1)) rows
+
+private theorem split_fits (width depth : Nat) (fits : width + 2 ≤ 2 ^ (depth + 1)) :
+    (width + 2) / 2 ≤ 2 ^ depth ∧ width + 2 - (width + 2) / 2 ≤ 2 ^ depth := by
+  rw [Nat.pow_succ] at fits
+  omega
+
+private theorem bitsWork_result (depth width value : Nat) (acc : WorkM (List Bool))
+    (fits : width ≤ 2 ^ depth) :
+    (bitsWork depth width value acc).result = bits width value ++ acc.result := by
+  induction depth generalizing width value acc with
+  | zero =>
+    cases width with
+    | zero => rfl
+    | succ width =>
+      have zero : width = 0 := by simp at fits; omega
+      subst width
+      simp [bitsWork, bits, Nat.testBit_zero, WorkM.bind, Pure.pure, WorkM.pure]; congr 1
+  | succ depth ih =>
+    cases width with
+    | zero => rfl
+    | succ width =>
+      cases width with
+      | zero =>
+        simp [bitsWork, bits, Nat.testBit_zero, WorkM.bind, Pure.pure, WorkM.pure]
+        congr 1
+      | succ width =>
+        have ⟨lowFit, highFit⟩ := split_fits width depth fits
+        let low := (width + 2) / 2
+        let high := width + 2 - low
+        have total : low + high = width + 2 := by dsimp [low, high]; omega
+        simp only [bitsWork]
+        split
+        · rename_i zero
+          simp only [beq_iff_eq] at zero
+          subst value
+          rw [zeroBitsWork_result]
+        · simp only [ih _ _ _ lowFit, ih _ _ _ highFit, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+          change bits low (value &&& ((1 <<< low) - 1)) ++ (bits high (value >>> low) ++ acc.result) = _
+          rw [← List.append_assoc, ← bits_split, total]
+
+private theorem split_value_bound (low high value : Nat) (fits : value < 2 ^ (low + high + 1)) :
+    value &&& ((1 <<< low) - 1) < 2 ^ low ∧ value >>> low < 2 ^ (high + 1) := by
+  constructor
+  · rw [Nat.one_shiftLeft, Nat.and_two_pow_sub_one_eq_mod]
+    exact Nat.mod_lt _ (Nat.two_pow_pos _)
+  · rw [Nat.shiftRight_eq_div_pow]
+    apply Nat.div_lt_of_lt_mul
+    simpa only [← Nat.pow_add, Nat.add_assoc] using fits
+
+private theorem bitsWork_cost (depth width value : Nat) (acc : WorkM (List Bool))
+    (fits : width ≤ 2 ^ depth) (valueFit : value < 2 ^ (width + 1)) :
+    (bitsWork depth width value acc).cost ≤ acc.cost + 64 * width * (depth + 1) := by
+  induction depth generalizing width value acc with
+  | zero =>
+    cases width with
+    | zero => exact Nat.le_refl _
+    | succ width =>
+      have zero : width = 0 := by simp at fits; omega
+      subst width
+      simp [bitsWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+  | succ depth ih =>
+    cases width with
+    | zero => simp [bitsWork]
+    | succ width =>
+      cases width with
+      | zero =>
+        simp [bitsWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+        omega
+      | succ width =>
+        simp only [bitsWork]
+        split
+        · rw [zeroBitsWork_cost, Nat.mul_succ]
+          omega
+        · have ⟨lowFit, highFit⟩ := split_fits width depth fits
+          let low := (width + 2) / 2
+          let high := width + 2 - low
+          let paid := WorkM.bind acc fun rows =>
+            WorkM.bind (WorkM.charge (32 * (width + 3))) fun _ => pure rows
+          let rows := bitsWork depth high (value >>> low) paid
+          have total : low + high = width + 2 := by dsimp [low, high]; omega
+          have ⟨lowValue, highValue⟩ := split_value_bound low high value (total.symm ▸ valueFit)
+          have highCost := ih high (value >>> low) paid highFit highValue
+          have lowCost := ih low (value &&& ((1 <<< low) - 1)) rows lowFit
+            (Nat.lt_trans lowValue (by simp [Nat.pow_succ]; have := Nat.two_pow_pos low; omega))
+          have combined : 64 * low * (depth + 1) + 64 * high * (depth + 1) =
+              64 * (width + 2) * (depth + 1) := by
+            rw [← Nat.add_mul, ← Nat.mul_add, total]
+          change (bitsWork depth low (value &&& ((1 <<< low) - 1)) rows).cost ≤ _
+          change rows.cost ≤ acc.cost + 32 * (width + 3) + 64 * high * (depth + 1) at highCost
+          change _ ≤ acc.cost + 64 * (width + 2) * ((depth + 1) + 1)
+          rw [Nat.mul_succ]
+          omega
+
+private theorem bitsWork_zero_cost (depth width : Nat) (acc : WorkM (List Bool)) :
+    (bitsWork depth width 0 acc).cost ≤ acc.cost + 32 * width := by
+  cases depth <;> cases width with
+  | zero => exact Nat.le_refl _
+  | succ width =>
+    cases width <;>
+      simp [bitsWork, zeroBitsWork_cost, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] <;> omega
+
+private theorem bitsWork_power_cost (depth width : Nat) (acc : WorkM (List Bool))
+    (fits : width ≤ 2 ^ depth) :
+    (bitsWork depth width (2 ^ width) acc).cost ≤ acc.cost + 256 * width := by
+  induction depth generalizing width acc with
+  | zero =>
+    cases width with
+    | zero => exact Nat.le_refl _
+    | succ width =>
+      have zero : width = 0 := by simp at fits; omega
+      subst width
+      simp [bitsWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+  | succ depth ih =>
+    cases width with
+    | zero => exact Nat.le_refl _
+    | succ width =>
+      cases width with
+      | zero =>
+        simp [bitsWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+      | succ width =>
+        have ⟨_, highFit⟩ := split_fits width depth fits
+        let low := (width + 2) / 2
+        let high := width + 2 - low
+        have total : low + high = width + 2 := by dsimp [low, high]; omega
+        have shifted : (2 ^ (width + 2)) >>> low = 2 ^ high := by
+          rw [Nat.shiftRight_eq_div_pow, ← total, Nat.pow_add, Nat.mul_div_cancel_left _ (Nat.two_pow_pos _)]
+        have masked : (2 ^ (width + 2)) &&& ((1 <<< low) - 1) = 0 := by
+          rw [Nat.one_shiftLeft, Nat.and_two_pow_sub_one_eq_mod, ← total, Nat.pow_add, Nat.mul_mod_right]
+        have nonzero : ((2 ^ (width + 2)) == 0) = false := by
+          simp
+        let paid := WorkM.bind acc fun rows =>
+          WorkM.bind (WorkM.charge (32 * (width + 3))) fun _ => pure rows
+        let rows := bitsWork depth high (2 ^ high) paid
+        simp only [bitsWork, nonzero, Bool.false_eq_true, ↓reduceIte]
+        change (bitsWork depth low ((2 ^ (width + 2)) &&& ((1 <<< low) - 1))
+          (bitsWork depth high ((2 ^ (width + 2)) >>> low) paid)).cost ≤ _
+        rw [shifted, masked]
+        have lowCost := bitsWork_zero_cost depth low rows
+        have highCost := ih high paid highFit
+        change rows.cost ≤ acc.cost + 32 * (width + 3) + 256 * high at highCost
+        exact Nat.le_trans lowCost (by dsimp [low, high] at *; omega)
+
+private theorem keyDepth_fits (width : Nat) : width ≤ 2 ^ (width.log2 + 1) :=
+  Nat.le_of_lt Nat.lt_log2_self
+
+private def keySetup (width : Nat) : WorkM (List Bool) :=
+  WorkM.bind (WorkM.charge (4 + width + width + width + width + 1)) fun _ => pure []
 
 private def keyWork (x : Var) : WorkM (List Bool) :=
   let positive := x.id + 1
-  let lowBits := positive.log2
-  let setup := WorkM.bind (WorkM.charge (4 + lowBits + lowBits + lowBits + lowBits + 1))
-    fun _ => pure []
-  bitsWork positive lowBits setup
+  let width := positive.log2
+  bitsWork (width.log2 + 1) width positive (keySetup width)
 
 def key (x : Var) : List Bool := (keyWork x).result
 
 def keyBudget (x : Var) : Nat := (keyWork x).cost
 
 theorem key_eq_bits (x : Var) : key x = bits (x.id + 1).log2 (x.id + 1) := by
-  simp [key, keyWork, bitsWork_result, WorkM.bind, Pure.pure, WorkM.pure]
-
-private theorem bits_length (fuel n : Nat) : (bits fuel n).length = fuel := by
-  induction fuel generalizing n with
-  | zero => rfl
-  | succ fuel ih =>
-    change (bits fuel (n / 2)).length + 1 = fuel + 1
-    rw [ih]
+  simp [key, keyWork, bitsWork_result _ _ _ _ (keyDepth_fits _), keySetup, WorkM.bind, Pure.pure, WorkM.pure]
 
 theorem key_length (x : Var) : (key x).length = (x.id + 1).log2 := by
   rw [key_eq_bits, bits_length]
 
-theorem keyBudget_work_eq (x : Var) :
-    keyBudget x = 8 * (x.id + 1).log2 + 5 := by
-  simp only [keyBudget, keyWork, bitsWork_cost, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+theorem keyBudget_work_le (x : Var) :
+    keyBudget x ≤ 64 * (x.id + 1).log2 * ((x.id + 1).log2.log2 + 2) + 4 * ((x.id + 1).log2 + 1) + 1 := by
+  let width := (x.id + 1).log2
+  have cost := bitsWork_cost (width.log2 + 1) width (x.id + 1) (keySetup width)
+    (keyDepth_fits width) Nat.lt_log2_self
+  change (bitsWork (width.log2 + 1) width (x.id + 1) (keySetup width)).cost ≤ _
+  change _ ≤ (4 + width + width + width + width + 1) + 64 * width * (width.log2 + 2) at cost
+  change _ ≤ 64 * width * (width.log2 + 2) + 4 * (width + 1) + 1
+  omega
+
+private theorem keyBudget_power_le (width : Nat) :
+    keyBudget ⟨2 ^ width - 1⟩ ≤ 260 * width + 5 := by
+  have positive : 1 ≤ 2 ^ width := Nat.two_pow_pos width
+  have id : 2 ^ width - 1 + 1 = 2 ^ width := by omega
+  unfold keyBudget keyWork
+  change (bitsWork (((2 ^ width - 1 + 1).log2).log2 + 1)
+    (2 ^ width - 1 + 1).log2 (2 ^ width - 1 + 1) (keySetup (2 ^ width - 1 + 1).log2)).cost ≤ _
+  rw [id, Nat.log2_two_pow]
+  have cost := bitsWork_power_cost (width.log2 + 1) width (keySetup width) (keyDepth_fits width)
+  change _ ≤ (4 + width + width + width + width + 1) + 256 * width at cost
   omega
 
 private def decode : List Bool → Nat
@@ -182,16 +376,14 @@ theorem lookupWithWork_bound (ctx : IndexedContext) (x : Var) :
 
 /-- Before the first binding, a novelty check charges the encoder and one empty
 trie probe, even at the upper end of each identity width. -/
-theorem lookup_empty_power_cost (width : Nat) :
-    (empty.lookupWithWork ⟨2 ^ width - 1⟩).cost = 8 * width + 6 := by
-  have positive : 1 ≤ 2 ^ width := Nat.two_pow_pos width
-  have id : 2 ^ width - 1 + 1 = 2 ^ width := by omega
+theorem lookup_empty_power_bound (width : Nat) :
+    (empty.lookupWithWork ⟨2 ^ width - 1⟩).cost ≤ 260 * width + 6 := by
   have probe (encoded : List Bool) : (NameTrie.lookup (α := Entry) encoded .empty).2 = 1 := by
     cases encoded <;> rfl
-  change keyBudget ⟨2 ^ width - 1⟩ + (NameTrie.lookup (key ⟨2 ^ width - 1⟩) .empty).2 = _
-  rw [probe, keyBudget_work_eq]
-  change 8 * (2 ^ width - 1 + 1).log2 + 5 + 1 = _
-  rw [id, Nat.log2_two_pow]
+  change keyBudget ⟨2 ^ width - 1⟩ + (NameTrie.lookup (key ⟨2 ^ width - 1⟩) .empty).2 ≤ _
+  rw [probe]
+  have bound := keyBudget_power_le width
+  omega
 
 theorem bindWithWork_cost (ctx : IndexedContext) (x : Var) (entry : Entry) :
     (ctx.bindWithWork x entry).cost = keyBudget x + 2 * ((key x).length + 1) + 1 := by

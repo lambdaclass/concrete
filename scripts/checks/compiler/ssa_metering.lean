@@ -345,7 +345,8 @@ private def reviewedRecursion (parent name : Name) : Bool :=
     name == `ConcreteSpec.Surface1.Expr.brecOn) ||
   (parent == static ++ `equalLayout && name == `ConcreteSpec.StageInterface.Layout.brecOn) ||
   (name == `Nat.brecOn &&
-    [`ConcreteSpec.IndexedContext.bitsWork, `ConcreteSpec.StageInterface.earlyLiteralBytes].contains parent) ||
+    [`ConcreteSpec.IndexedContext.bitsWork, `ConcreteSpec.IndexedContext.zeroBitsWork,
+     `ConcreteSpec.StageInterface.earlyLiteralBytes].contains parent) ||
   (parent == check ++ `flood && name == `Nat.brecOn) ||
   (parent == check ++ `argumentEvents && name == `Concrete.Interfaces.Args.brecOn)
 
@@ -430,8 +431,10 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   -- Refusal rendering compares identities only after checking their widths.
   ([`ConcreteSpec.StageInterface.hasBinding, `ConcreteSpec.StageInterface.hasBinding._lam_0].contains parent &&
     [`ConcreteSpec.instDecidableEqVar, `Nat.beq].contains name) ||
-  -- The fixed-width key worker charges each indexed bit query.
-  (parent == `ConcreteSpec.IndexedContext.bitsWork._f && name == `Nat.testBit) ||
+  -- Each balanced split pays for both limb operations on its current
+  -- width. At width one the proved input width is at most two bits.
+  (parent == `ConcreteSpec.IndexedContext.bitsWork._f &&
+    [`Nat.testBit, `Nat.shiftLeft, `Nat.shiftRight, `Nat.land, `Nat.beq, `Nat.div, `Nat.mul].contains name) ||
   -- These projected types describe early operands; the corresponding evaluator is unused.
   (name == `ConcreteSpec.StageInterface.earlyOperands &&
     [`ConcreteSpec.StageInterface.earlySafety.match_3,
