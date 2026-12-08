@@ -2263,6 +2263,20 @@ private def expectFailure (what diagnostic : String) (result : Except String Uni
     throwError "theorem chain control {what}: expected {diagnostic}, got {message}"
   IO.println s!"ok   control: the theorem chain rejects {what}"
 
+-- The pinned backend also has a Main module. Load the development CLI's own artifact
+-- explicitly so the checked declaration is the one built by this workspace.
+open Lean Elab Command in
+run_cmd do
+  let build ← IO.Process.output { cmd := "lake", args := #["build", "Main"] }
+  unless build.exitCode == 0 do
+    throwError "cannot build the development CLI for its spawn check:\n{build.stdout}{build.stderr}"
+  let setup ← ModuleSetup.load ".lake/build/ir/Main.setup.json"
+  let artifacts := setup.importArts.insert `Main ⟨#[#[".lake/build/lib/lean/Main.olean"]]⟩
+  let env ← Lean.importModules #[{ module := `Main }] {} (arts := artifacts)
+  match Concrete.Native.checkSpawnBoundary env #[`main] with
+  | .ok () => IO.println "ok   development CLI reaches only the authorized spawn boundary"
+  | .error message => throwError "development CLI: {message}"
+
 -- The semantic-binder audit of the LLVM roots and statements follows the registered pass lists
 -- through every slot's realized handoff; the production audit and its controls need more than
 -- the default budget.

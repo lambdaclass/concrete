@@ -3,8 +3,6 @@ import Concrete.Premises
 import Concrete.Driver.Project
 import Concrete.Driver.Registry
 import Concrete.Native.Build
-import Concrete.Native.SpawnBoundary
-import Lean.Elab.Command
 
 open Concrete Concrete.Driver Concrete.NativePolicy System
 
@@ -55,8 +53,3 @@ def main (args : List String) : IO UInt32 := do
   match result with
   | .ok () => return 0
   | .error e => report e
-
-run_cmd
-  match Concrete.Native.checkSpawnBoundary (← Lean.getEnv) #[``main] with
-  | .ok () => pure ()
-  | .error message => Lean.logError message

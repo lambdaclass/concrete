@@ -10,6 +10,7 @@ namespace Concrete.Native
 Inspect opaque type and predicate bodies too. Refuse opaque executable declarations,
 whose compiled bodies can differ from what the kernel sees. -/
 def checkSpawnBoundary (env : Environment) (roots : Array Name) : Except String Unit := do
+  let entryModules := roots.map env.getModuleIdxFor?
   let mut pending := roots
   let mut seen : Std.HashSet Name := {}
   let mut reached := false
@@ -30,7 +31,7 @@ def checkSpawnBoundary (env : Environment) (roots : Array Name) : Except String 
           unless name == ``Concrete.NativePolicy.AuthorizedJob.start && called == ``IO.Process.output do
             throw s!"{name} bypasses the authorized spawn boundary through {called}"
           reached := true
-        let localToEntry := !env.isImportedConst called
+        let localToEntry := entryModules.contains (env.getModuleIdxFor? called)
         if localToEntry || (`Concrete).isPrefixOf (privateToUserName called) then
           pending := pending.push called
   unless reached do throw "the production runner does not reach its authorized spawn boundary"
