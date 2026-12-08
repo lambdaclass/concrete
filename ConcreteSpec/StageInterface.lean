@@ -788,9 +788,7 @@ def earlyEvaluate (env : Declarations) (locals : AList Var EarlyValue)
     (store : Hybrid.State) (expr : EarlyExpr) : Res (EarlyValue × Hybrid.State) :=
   (earlyEval env locals expr).map fun value => (value, store)
 
-/-- Closed scalar and nominal semantics for the implemented early fragments. -/
-def sliceLanguage (_slice : Slice) : CoreLanguage where
-  operands := {
+abbrev earlyOperands : Exec.Operands := {
     Val := EarlyValue
     Ty := EarlyTy
     Expr := EarlyExpr
@@ -804,6 +802,34 @@ def sliceLanguage (_slice : Slice) : CoreLanguage where
     life := fun _ store => some store
     test := fun | .scalar (.bool value) => some value | _ => none
     allows := fun _ _ _ _ => false }
+
+def earlySafety : CoreOperation earlyOperands → List (SafetyCondition earlyOperands.Ty)
+  | .expression (.add ty left right) =>
+    match earlyIntRead ty left, earlyIntRead ty right with
+    | some l, some r => [⟨0, .overflow, [l, r]⟩]
+    | _, _ => []
+  | .abort => [⟨0, .abort, []⟩]
+  | _ => []
+
+/-- Width of the data inspected when constructing an early operand descriptor. -/
+def EarlyOperand.safetyWidth : EarlyOperand → Nat
+  | .literal (.int _ value) => value.natAbs.log2 + 1
+  | .copy x => (x.id + 1).log2 + 1
+  | _ => 1
+
+def earlyOperationWorkSize : CoreOperation earlyOperands → Nat
+  | .expression (.add _ left right) => left.safetyWidth + right.safetyWidth
+  | _ => 0
+
+/-- An integer descriptor writes at most eight bytes. Reserve the work of
+its fixed-width remainder using the observed input width. -/
+def earlySafetyWithWork (op : CoreOperation earlyOperands) :
+    List (SafetyCondition earlyOperands.Ty) × Nat :=
+  (earlySafety op, 16 * earlyOperationWorkSize op + 64)
+
+/-- Closed scalar and nominal semantics for the implemented early fragments. -/
+def sliceLanguage (_slice : Slice) : CoreLanguage where
+  operands := earlyOperands
   hybridStore := rfl
   evalIn := earlyEvaluate
   expressionOperator
@@ -869,13 +895,7 @@ def sliceLanguage (_slice : Slice) : CoreLanguage where
   replaceField := fun _ _ _ => none
   encodeOther := fun _ _ _ => none
   decodeOther := fun _ _ _ => none
-  safety
-    | .expression (.add ty left right) =>
-      match earlyIntRead ty left, earlyIntRead ty right with
-      | some l, some r => [⟨0, .overflow, [l, r]⟩]
-      | _, _ => []
-    | .abort => [⟨0, .abort, []⟩]
-    | _ => []
+  safety := earlySafety
   permit _ _ expr own := earlyPermit own expr
   zeroSizedConstructor env op inputs output :=
     match op, inputs, output with
@@ -981,7 +1001,7 @@ def earlyExpression : ConcreteSpec.Slice0.Expr → EarlyExpr
   | .atom atom => .read (earlyOperand atom)
   | .add left right => .add .u8 (earlyOperand left) (earlyOperand right)
 
-private def earlyOrigin (site : SiteId) (span : Surface0.Span) (entry : FnId)
+def earlyOrigin (site : SiteId) (span : Surface0.Span) (entry : FnId)
     (key : FunctionRelativeKey) : SiteId × Origin :=
   (site, ⟨site, ⟨span.fileId, span.start, span.stop, span.line, span.column⟩, ⟨.function entry, key⟩⟩)
 
@@ -4036,8 +4056,6 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlyRead.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.slice0.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.sliceLanguage.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.sliceLanguage._sparseCasesOn_16.else_eq
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.sliceLanguage._sparseCasesOn_17.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.sliceOne.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.stmtOperations.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlyOperation._sparseCasesOn_3.else_eq

@@ -297,7 +297,7 @@ example :
   refine ⟨?_, ?_, ?_, ?_, rfl⟩
   · obtain ⟨out, henc⟩ := IntegratedCore.DischargeTransfer.encode_issued_isSome twoAddInputBatch
     have hok : ConcreteSpec.Admission.checkInput twoAddCore = .ok out := by
-      unfold ConcreteSpec.Admission.checkInput
+      rw [ConcreteSpec.Admission.checkInput_eq]
       have had : ConcreteSpec.Admission.admitInput twoAddCore = .ok twoAddInputBatch := by
         with_unfolding_all rfl
       simp [had, Admission.InputBatch.encodeIssued_eq_encode, henc, Bind.bind, Except.bind, Pure.pure, Except.pure]
@@ -533,7 +533,7 @@ private theorem refused_of_admit {language : CoreLanguage} {input : CoreInput la
     (had : ConcreteSpec.Admission.admitInput input = .error (.refused diagnostic)) :
     ConcreteSpec.Admission.checkInput input = .error (.refused diagnostic) ∧
       input.CheckerRefuses diagnostic :=
-  ⟨by simp [ConcreteSpec.Admission.checkInput, had, Bind.bind, Except.bind],
+  ⟨by simp [ConcreteSpec.Admission.checkInput_eq, had, Bind.bind, Except.bind],
    ConcreteSpec.Admission.admitInput_refused had⟩
 
 set_option maxRecDepth 4096 in

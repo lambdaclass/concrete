@@ -223,9 +223,9 @@ theorem admissionEntry_one_error_iff {profile : Profile} (passes : Passes sliceO
         cases h : ConcreteSpec.Admission.checkInput input <;> simp_all [Except.map]
       have hadmit : ConcreteSpec.Admission.admitInput input = .error (.refused r) := by
         cases ha : ConcreteSpec.Admission.admitInput input with
-        | error e => simpa [ConcreteSpec.Admission.checkInput, ha, Bind.bind, Except.bind] using hchk
+        | error e => simpa [ConcreteSpec.Admission.checkInput_eq, ha, Bind.bind, Except.bind] using hchk
         | ok b =>
-          simp only [ConcreteSpec.Admission.checkInput, ha, Bind.bind, Except.bind] at hchk
+          simp only [ConcreteSpec.Admission.checkInput_eq, ha, Bind.bind, Except.bind] at hchk
           split at hchk <;> simp_all [Pure.pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
       obtain ⟨-, v, reason, hv, hrun, hren⟩ := ConcreteSpec.Admission.admitInput_refused hadmit
       cases AdmissionView.unique hv hrep
@@ -244,7 +244,7 @@ theorem checkInput_error_refused {language : CoreLanguage} {input : CoreInput la
     {v : AdmissionView} (hdec : input.decode = .ok v) (slots : ∀ b ∈ v.located.bindings, b.SlotsWF)
     {e : AdmissionFailure} (h : ConcreteSpec.Admission.checkInput input = .error e) :
     ∃ cause, e = .refused cause := by
-  unfold ConcreteSpec.Admission.checkInput at h
+  rw [ConcreteSpec.Admission.checkInput_eq] at h
   cases ha : ConcreteSpec.Admission.admitInput input with
   | ok batch =>
     obtain ⟨out, hout⟩ := Concrete.IntegratedCore.DischargeTransfer.encode_issued_isSome batch

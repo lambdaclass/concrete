@@ -1154,7 +1154,7 @@ theorem admissionSound_of_transfer
         rw [hav]
     obtain ⟨out, henc⟩ := encode_issued_isSome ib
     have hcheck : checkInput input = .ok out := by
-      simp [checkInput, hadmit, InputBatch.encodeIssued_eq_encode, henc, Bind.bind, Except.bind, Pure.pure, Except.pure]
+      simp [checkInput_eq, hadmit, InputBatch.encodeIssued_eq_encode, henc, Bind.bind, Except.bind, Pure.pure, Except.pure]
     have hacc : input.Accepted := ib.accepted wf
     refine ⟨⟨fun _ => ⟨out, hcheck⟩, fun _ => hacc⟩, ?_, ?_⟩
     · intro _ hok; rw [hcheck] at hok; cases hok; exact ⟨hacc.1, transfer input ib ds out wf henc⟩
@@ -1179,7 +1179,7 @@ theorem admissionSound_of_transfer
           · rename_i _ h'; rw [checkProgramIndexed_eq, ← checkProgram.eq_1, hchk] at h'; cases h'; rfl
         simp only [hav, hren]
     have hcheck : checkInput input = .error (.refused diagnostic) := by
-      simp [checkInput, hadmit, Bind.bind, Except.bind]
+      simp [checkInput_eq, hadmit, Bind.bind, Except.bind]
     have hnotAcc : ¬ input.Accepted := by
       rintro ⟨_, w, hw, hcw⟩
       cases v.unique hv hw

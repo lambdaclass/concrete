@@ -3109,7 +3109,7 @@ private theorem discharged_site_not_overflow {slice : Slice}
               | read _ | constructEmpty _ | consumeEmpty _ _ => cases hdInConds
               | add ty l r =>
                 change d.condition ∈ (sliceLanguage slice).safety (.expression (.add ty l r)) at hdInConds
-                simp only [sliceLanguage] at hdInConds
+                simp only [sliceLanguage, earlySafety] at hdInConds
                 split at hdInConds
                 · exact congrArg SafetyCondition.trap (List.mem_singleton.mp hdInConds)
                 · cases hdInConds

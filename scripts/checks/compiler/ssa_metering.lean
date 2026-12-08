@@ -67,6 +67,9 @@ private def equalityDictionary (env : Environment) (name : Name) : Bool :=
 the caller. A higher-order primitive's executable callback is scanned. -/
 private def specificationArgument (name : Name) (binder : Name) : Bool :=
   let ns := `Concrete.Memory.SSARenamingCheck
+  (privateToUserName name == `ConcreteSpec.Admission.packBatch && binder == `program) ||
+  ([`ConcreteSpec.Admission.dischargeRow, `ConcreteSpec.Admission.rowFromConditions].contains
+    (privateToUserName name) && binder == `language) ||
   (name == ns ++ `WorkPlan.mk && binder == `spec) ||
     ((name == ns ++ `requireSome || name == ns ++ `WorkPlan.observe) && binder == `expected) ||
     (privateToUserName name == ns ++ `checkProgram && binder == `witness) ||
@@ -126,6 +129,8 @@ private def reviewedPrimitive (env : Environment) (name : Name) : Bool :=
      `instDistinctKeyNat, `instDistinctKeyOccurrence, `instDistinctKeyOrigin,
      `instDistinctKeyPlaceId
     ].any (fun op => name == ns ++ op)) ||
+  (owner == some `ConcreteSpec.Admission.Early &&
+    privateToUserName name == `ConcreteSpec.Admission.coreTableAt) ||
   (owner == some `ConcreteSpec.Spec.NameTrie &&
     [`ConcreteSpec.NameTrie.lookup, `ConcreteSpec.NameTrie.insert,
      `ConcreteSpec.NameTrie.key].contains name)
@@ -137,52 +142,56 @@ private def metersEquality (env : Environment) (name : Name) : Bool :=
       `checkDistinctIndexed, `KeySet.build, `KeySet.insert, `KeySet.requireMember,
       `reach, `reachUsing, `flood].any fun op => privateToUserName name == ns ++ op)
 
-private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Name) := do
+private partial def scan (term : Expr) (seen : List Name := []) (strict : Bool := false) : MetaM (List Name) := do
   if (← isProof term) || (← isType term) then return seen
   match term with
   | .lam name type body info =>
-    withLocalDecl name info type fun arg => scan (body.instantiate1 arg) seen
+    withLocalDecl name info type fun arg => scan (body.instantiate1 arg) seen strict
   | .letE name type value body nondep =>
-    withLetDecl name type value (fun arg => scan (body.instantiate1 arg) seen) nondep
+    let seen ← if strict then scan value seen strict else pure seen
+    withLetDecl name type value (fun arg => scan (body.instantiate1 arg) seen strict) nondep
   | .fvar id =>
-    if let some value := (← id.getDecl).value? then scan value seen else return seen
-  | .mdata _ body => scan body seen
+    if let some value := (← id.getDecl).value? then scan value seen strict else return seen
+  | .mdata _ body => scan body seen strict
   | .proj _ _ body =>
     let reduced ← withTransparency .default (whnf term)
-    if reduced == term then scan body seen else scan reduced seen
+    let seen ← if strict then scan body seen strict else pure seen
+    if reduced == term then scan body seen strict else scan reduced seen strict
   | .app .. =>
     let fn := term.getAppFn
     let callee := fn.constName?.getD .anonymous
     if let some (index, arity) := transportValue callee then
       if let some value := term.getAppArgs[index]? then
-        let mut names ← scan value seen
+        let mut names ← scan value seen strict
         for arg in term.getAppArgs.toList.drop arity do
-          names ← scan arg names
+          names ← scan arg names strict
         return names
     let env ← getEnv
+    let projection := env.getProjectionFnInfo? callee
     if !denied callee && !reviewedPrimitive env callee &&
-        callee != `Concrete.Memory.SSARenamingCheck.EqualityWork.charge && (env.getProjectionFnInfo? callee).isSome then
-      let reduced ← withTransparency .default (whnf term)
-      if reduced != term then return ← scan reduced seen
-    let mut names ← scan fn seen
+        callee != `Concrete.Memory.SSARenamingCheck.EqualityWork.charge then
+      if projection.any (fun info => !strict || info.fromClass) then
+        let reduced ← withTransparency .default (whnf term)
+        if reduced != term then return ← scan reduced seen strict
+    let mut names ← scan fn seen strict
     let mut type ← inferType fn
-    let constructorParameters := match env.find? callee with
+    let erasedParameters := match env.find? callee with
       | some (.ctorInfo info) => info.numParams
-      | _ => 0
+      | _ => (projection.map (·.numParams)).getD 0
     for (arg, index) in term.getAppArgs.toList.zipIdx do
       let .forallE binder domain body _ ← whnf type | throwError "invalid application {term}"
       -- A Work equality operation charges the decision procedure with its
       -- EqualityWork dictionary, which is still scanned.
-      unless index < constructorParameters || specificationArgument callee binder ||
+      unless index < erasedParameters || specificationArgument callee binder ||
           (metersEquality env callee &&
             (domain.isAppOf `DecidableEq || domain.isAppOf `BEq)) do
-        names ← scan arg names
+        names ← scan arg names strict
       type := body.instantiate1 arg
     return names
   | .const name _ => return name :: seen
   | _ => return seen
 
-private def dependencies (name : Name) : MetaM (List Name) := do
+private def dependencies (name : Name) (strict : Bool) (mutation : Option Name) : MetaM (List Name) := do
   let env ← getEnv
   let some info := env.find? name | return []
   let replacement ← Compiler.CSimp.replaceConstant? env
@@ -190,8 +199,18 @@ private def dependencies (name : Name) : MetaM (List Name) := do
   let runtime := (Compiler.getImplementedBy? env name).toList ++
     (replacement.bind Expr.constName?).toList
   match info with
-  | .defnInfo defn => scan defn.value runtime
-  | .opaqueInfo defn => scan defn.value runtime
+  | .defnInfo defn =>
+    if mutation != some (privateToUserName name) then
+      scan defn.value runtime strict
+    else
+      lambdaTelescope defn.value fun args body => do
+        let some rows ← args.findM? (fun arg => do pure ((← inferType arg).isAppOf `List))
+          | throwError m!"metering control has no list argument in {name}"
+        let unpaid ← mkAppM ``List.length #[rows]
+        -- Inject an unpaid observation of the producer's input into its actual executable
+        -- body. Its result is unused, so it cannot change the producer's result or charge.
+        scan (.letE `unpaid (mkConst ``Nat) unpaid (body.liftLooseBVars 0 1) true) runtime strict
+  | .opaqueInfo defn => scan defn.value runtime strict
   | _ => pure runtime
 
 /-- These compiler primitives bypass their logical recursion. The Nat
@@ -216,6 +235,14 @@ private def reviewedRecursion (parent name : Name) : Bool :=
       parent == `ConcreteSpec.Admission.emitSelectionWithWork ||
       parent == `ConcreteSpec.IndexedContext.snapshotRowsWithWork ||
       parent == `ConcreteSpec.StageInterface.convertCoreRowsFrom ||
+      [`ConcreteSpec.IndexedContext.checkStraightRowsWithWork,
+       `ConcreteSpec.IndexedContext.readAtomsFromWithWork,
+       `ConcreteSpec.IndexedContext.emitPendingWithWork,
+       `ConcreteSpec.IndexedContext.finishRowsWithWork,
+       `ConcreteSpec.StageInterface.convertDeclsFromWithWork,
+       `ConcreteSpec.StageInterface.straightOperationsFrom,
+       `ConcreteSpec.Core.KeyConstruct.mapSiblingKeysFromWithWork,
+       `ConcreteSpec.findDeclWithWork].contains parent ||
       [`ConcreteSpec.StageInterface.rowWithWork, `ConcreteSpec.StageInterface.findBindingWithWork,
        `ConcreteSpec.StageInterface.locatedRowsWithWork, `ConcreteSpec.StageInterface.relatedWithWork].contains parent ||
       [static ++ `matchFunctionAdds, static ++ `checkFrameRows].contains parent ||
@@ -281,11 +308,56 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   -- A Core context snapshot and carrier conversion reserve reversal as they visit rows.
   (name == `List.reverse &&
     [`ConcreteSpec.IndexedContext.snapshotRowsWithWork._f,
-     `ConcreteSpec.StageInterface.convertCoreRowsFrom._f].contains parent) ||
+     `ConcreteSpec.StageInterface.convertCoreRowsFrom._f,
+     `ConcreteSpec.StageInterface.convertDeclsFromWithWork._f,
+     `ConcreteSpec.StageInterface.straightOperationsFrom._f,
+     `ConcreteSpec.Core.KeyConstruct.mapSiblingKeysFromWithWork._f].contains parent) ||
   -- The key worker accounts for the width of each small-divisor operation.
   (parent == `ConcreteSpec.IndexedContext.bitsWithWork._f &&
     [`Nat.div, `Nat.mod, `Nat.modCore, `Nat.beq].contains name) ||
   (parent == `ConcreteSpec.StageInterface.AdmissionView.programWithWork && name == `Nat.mul) ||
+  (parent == `ConcreteSpec.findDeclWithWork._f && name == `ConcreteSpec.instDecidableEqName) ||
+  -- These projected types describe early operands; the corresponding evaluator is unused.
+  (name == `ConcreteSpec.StageInterface.earlyOperands &&
+    [`ConcreteSpec.StageInterface.earlySafety.match_3,
+     `ConcreteSpec.StageInterface.earlyOperationWorkSize.match_1].contains parent) ||
+  -- The early safety check looks at an outer expression tag. Its integer
+  -- descriptor reserves the input width and a fixed maximum of eight bytes.
+  (parent == `ConcreteSpec.StageInterface.earlySafety._sparseCasesOn_4 &&
+    name == `ConcreteSpec.StageInterface.EarlyExpr.rec) ||
+  (parent == `ConcreteSpec.StageInterface.earlyIntRead &&
+    [`ConcreteSpec.Core.toBits, `ConcreteSpec.Core.Mem.leBytes, `ConcreteSpec.Core.IntTy.byteSize, `UInt8.ofNat, `List.map,
+     `ConcreteSpec.Core.instDecidableEqIntTy].contains name) ||
+  (parent == `ConcreteSpec.IndexedContext.requireStraightTypeWithWork &&
+    name == `ConcreteSpec.instDecidableEqTy) ||
+  (parent == `ConcreteSpec.IndexedContext.permitsAdditionWithWork &&
+    [`ConcreteSpec.instDecidableEqIntTy, `ConcreteSpec.IntTy.min, `ConcreteSpec.IntTy.max].contains name) ||
+
+  (parent == `ConcreteSpec.StageInterface.CoreInput.decode && name == `ConcreteSpec.Core.instDecidableEqSliceId) ||
+  (parent == `ConcreteSpec.StageInterface.StraightProgram.locateWithWork && name == `List.zip) ||
+  (parent == `ConcreteSpec.Admission.emitKnownRowsWithWork && [`List.toArray, `Nat.mul].contains name) ||
+  (parent == `ConcreteSpec.StageInterface.AdmissionView.originTableWithWork &&
+    [`List.zipIdx, `List.toArray, `Array.push, `Nat.mul].contains name) ||
+  (name == `Nat.mul &&
+    [`ConcreteSpec.IndexedContext.inferAtomTypeWithWork,
+     `ConcreteSpec.IndexedContext.knownAddWithWork,
+     `ConcreteSpec.IndexedContext.permitsAdditionWithWork].contains parent) ||
+
+  -- A safety row requires an exact singleton, so these projections inspect at most two cells.
+  (name == `List.rec && [`ConcreteSpec.Admission.rowFromConditions._sparseCasesOn_1,
+    `ConcreteSpec.Admission.rowFromConditions._sparseCasesOn_2].contains parent) ||
+  (parent == `ConcreteSpec.StageInterface.earlySafetyWithWork && name == `Nat.mul) ||
+  (parent == `ConcreteSpec.Core.KeyConstruct.countsToward &&
+    name == `ConcreteSpec.Core.instDecidableEqConstructKind) ||
+  (parent == `ConcreteSpec.checkDeclaration && name == `ConcreteSpec.instDecidableEqName) ||
+  (parent == `ConcreteSpec.IndexedContext.atomBoundsWithWork &&
+    [`ConcreteSpec.IntTy.min, `ConcreteSpec.IntTy.max].contains name) ||
+  (name == `ConcreteSpec.instDecidableEqIntTy && [
+    `ConcreteSpec.IndexedContext.inferStraightAddWithWork,
+    `ConcreteSpec.IndexedContext.knownAddWithWork].contains parent) ||
+  (name == `ConcreteSpec.IntTy.inRange && [
+    `ConcreteSpec.IndexedContext.inferAtomTypeWithWork,
+    `ConcreteSpec.IndexedContext.knownAddWithWork].contains parent) ||
   singleCase || paidEquality || (tagEquality && name == `instDecidableEqNat) ||
     (parent == `Concrete.Memory.SSAStaticCheck.orderSources && name == `Nat.beq) ||
     (name == `Nat.mul &&
@@ -309,7 +381,8 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
       [check ++ `instructionEvents, check ++ `argumentEvents._f].contains parent) ||
     (name == `List.flatMap && [check ++ `instructionEvents, check ++ `terminatorEvents].contains parent)
 
-private partial def traversals (names : List Name) (seen : NameSet := {}) (path : List Name := []) :
+private partial def traversals (names : List Name) (seen : NameSet := {}) (path : List Name := [])
+    (strict : Bool := false) (mutation : Option Name := none) :
     MetaM (NameSet × List (List Name)) := do
   let env ← getEnv
   let mut seen := seen
@@ -327,7 +400,7 @@ private partial def traversals (names : List Name) (seen : NameSet := {}) (path 
       findings := (name :: path).reverse :: findings
       continue
     if reviewedPrimitive env name || toolchainPrimitive name then continue
-    let (visited, found) ← traversals (← dependencies name) seen (name :: path)
+    let (visited, found) ← traversals (← dependencies name strict mutation) seen (name :: path) strict mutation
     seen := visited
     findings := found ++ findings
   return (seen, findings)
@@ -335,6 +408,9 @@ private partial def traversals (names : List Name) (seen : NameSet := {}) (path 
 private def audit (plant : Option Name) : MetaM Unit := do
   let ns := `Concrete.Memory.SSARenamingCheck
   let roots := plant.elim [ns ++ `checkRenaming, ns ++ `checkProducerRenaming,
+    `ConcreteSpec.Admission.checkInput,
+    `ConcreteSpec.Admission.checkInputWithWork,
+    `ConcreteSpec.StageInterface.AdmissionView.checkIndexedWithWork,
     `ConcreteSpec.NameTrie.indexDeclarations,
     `ConcreteSpec.IndexedContext.bindWithWork,
     `ConcreteSpec.IndexedContext.markWithWork,
@@ -351,13 +427,27 @@ private def audit (plant : Option Name) : MetaM Unit := do
     `ConcreteSpec.StageInterface.SurfacePreparation.reverseRowsWithWork] (fun name => [name])
   let mut seen : NameSet := {}
   for root in roots do
-    let (visited, operations) ← traversals [root] seen
+    let strict := [`ConcreteSpec.Admission.checkInput, `ConcreteSpec.Admission.checkInputWithWork,
+      `ConcreteSpec.StageInterface.AdmissionView.checkIndexedWithWork].contains root
+    unless (← getEnv).contains root do
+      throwError m!"missing metering audit root {root}"
+    let (visited, operations) ← traversals [root] (if strict then {} else seen) [] strict
     seen := visited
     for operation in operations.reverse do
       logError m!"unmetered SSA traversal in {root}: {String.intercalate " → " (operation.drop 1 |>.map toString)}"
 
+private def auditCoreMutation (root owner : Name) : MetaM Unit := do
+  let (_, findings) ← traversals [root] {} [] true (some owner)
+  let paths := findings.map (List.map privateToUserName)
+  unless paths.length == 1 && paths.any (fun path => path.head? == some root &&
+      path.reverse.take 2 == [`List.length, owner]) do
+    throwError m!"expected only the planted unpaid traversal from {root} through {owner}, found {paths}"
+
 private def runAudit (plant : Option Name) : MetaM Unit :=
-  withTheReader Core.Context (fun ctx => {ctx with maxHeartbeats := 0}) (audit plant)
+  withTheReader Core.Context (fun ctx => {ctx with maxHeartbeats := 0}) do
+    audit plant
+    if plant.isNone then
+      auditCoreMutation `ConcreteSpec.Admission.checkInput `ConcreteSpec.Admission.emitKnownRowsWithWork
 
 elab "#ssa_metering" : command => liftTermElabM (runAudit none)
 

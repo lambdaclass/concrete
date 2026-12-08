@@ -1977,6 +1977,51 @@ theorem AdmissionView.checkIndexedWithWork_bound (view : AdmissionView) (policy 
   dsimp only [p] at *
   split <;> simp only <;> omega
 
+private theorem earlyOperand_safetyWidth (atom : Slice0.Atom) :
+    (earlyOperand atom).safetyWidth = scalarAtomWidth atom := by
+  cases atom <;> rfl
+
+private theorem earlyExpression_safetyWidth (expr : Slice0.Expr) :
+    earlyOperationWorkSize (.expression (earlyExpression expr)) ≤ scalarExpressionSize expr := by
+  cases expr with
+  | atom atom => exact Nat.zero_le _
+  | add left right =>
+    change (earlyOperand left).safetyWidth + (earlyOperand right).safetyWidth ≤ _
+    rw [earlyOperand_safetyWidth, earlyOperand_safetyWidth]
+    change scalarAtomWidth left + scalarAtomWidth right ≤
+      1 + scalarAtomWidth left + scalarAtomWidth right
+    omega
+
+private theorem integratedExpression_safetyWidth (expr : StraightExpr) :
+    earlyOperationWorkSize (.expression expr.integrated) ≤ straightExpressionSize expr := by
+  cases expr with
+  | scalar expr => exact earlyExpression_safetyWidth expr
+  | move | construct => exact Nat.zero_le _
+
+private theorem straightBinding_safetyWidth (binding : StraightBinding) :
+    earlyOperationWorkSize (.expression binding.expression) ≤ straightBindingSize binding := by
+  cases binding with
+  | slice0 statement =>
+    have smaller := earlyExpression_safetyWidth statement.e
+    change earlyOperationWorkSize (.expression (earlyExpression statement.e)) ≤
+      1 + variableWidth statement.x + scalarExpressionSize statement.e
+    omega
+  | bind binder ty expr =>
+    have smaller := integratedExpression_safetyWidth expr
+    change earlyOperationWorkSize (.expression expr.integrated) ≤
+      1 + binder.workSize + ty.workSize + straightExpressionSize expr
+    omega
+  | destructure name expr => exact Nat.zero_le _
+
+theorem AdmissionView.bindingSafetyWidth_le (view : AdmissionView) (binding : LocatedStraightBinding)
+    (included : binding ∈ view.located.bindings) :
+    earlyOperationWorkSize (.expression binding.statement.expression) ≤ view.workSize := by
+  have tally := rowCost_le_total view.located.bindings locatedBindingSize binding included
+  have expression := straightBinding_safetyWidth binding.statement
+  change straightBindingSize binding.statement ≤ _ at tally
+  unfold workSize
+  omega
+
 theorem AdmissionView.workSize_cardinalities (view : AdmissionView) :
     view.located.declarations.length + view.located.bindings.length ≤ view.workSize := by
   have declarations := length_le_total view.located.declarations declarationInputSize
