@@ -42,6 +42,8 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    register bases, projection of continuations across calls and nested returns, and
    reflection of terminal results and resource exhaustion. The address tables of the
    active frame and suspended frames agree by `ZSTErasure/Retained`.
+   `ZSTErasure/AddressProjection.erase_prepare_and_resolve` preserves the actual
+   preparation and resolution of a retained materialized address batch.
 2. `theorem pass_postLang (released : pass language input = some (output, witness))
       (formed : SSA.WF (language := language) input) :
       PassPostLang (language := language) (k := .ssa) input output witness`

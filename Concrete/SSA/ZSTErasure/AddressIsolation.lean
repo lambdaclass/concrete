@@ -402,7 +402,8 @@ private theorem mapMSuccess {A B : Type} (f : A → Option B)
     · exact ⟨y, here⟩
     · exact ih rest inTail
 
-private theorem prepareAddresses_frame (q : MemoryRegisters language profile)
+/-- Installing address identities keeps the active function. -/
+theorem prepareAddresses_frame (q : MemoryRegisters language profile)
     (operands : List (Sigma (MemoryPlace language.operands.Ty))) :
     (Memory.prepareAddresses q operands).frame = q.frame := by
   induction operands generalizing q with
