@@ -397,6 +397,13 @@ def TransactionPost {ε : Type} (destination : FilePath) (before : Filesystem)
       | .removed stage => Separate stage destination ∧ (∀ path, Beneath stage path → after path = none)
       | .failed stage _ => Separate stage destination
 
+/-- The postcondition observes only the destination in the initial filesystem. -/
+theorem TransactionPost.withBefore {ε : Type} {destination : FilePath}
+    {before observed after : Filesystem} {result : Outcome ε}
+    (same : observed destination = before destination) (post : TransactionPost destination observed result after) :
+    TransactionPost destination before result after := by
+  cases result <;> simpa only [TransactionPost, same] using post
+
 private theorem run_state_bind {α β World : Type} (operation : StateM World α)
     (next : α → StateM World β) (before : World) :
     (operation >>= next).run before =

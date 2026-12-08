@@ -5949,6 +5949,7 @@ Concrete.Native.Publication.TransactionPost.eq_1	Classical.choice Quot.sound pro
 Concrete.Native.Publication.TransactionPost.eq_2	Classical.choice Quot.sound propext
 Concrete.Native.Publication.TransactionPost.eq_3	Classical.choice Quot.sound propext
 Concrete.Native.Publication.TransactionPost.eq_4	Classical.choice Quot.sound propext
+Concrete.Native.Publication.TransactionPost.withBefore	Classical.choice Quot.sound propext
 Concrete.Native.Publication.Window.mk.inj	
 Concrete.Native.Publication.Window.mk.injEq	propext
 Concrete.Native.Publication.Window.mk.sizeOf_spec	
@@ -12259,11 +12260,6 @@ _private.Concrete.Memory.Validate.0.List.filter.match_1.eq_1
 _private.Concrete.Memory.Validate.0.List.filter.match_1.eq_2	
 _private.Concrete.Memory.Validate.0.Option.bind.match_1.eq_1	
 _private.Concrete.Memory.Validate.0.Option.bind.match_1.eq_2	
-_private.Concrete.Native.Build.0.Concrete.Native.Publication.TransactionPost.match_1.eq_1	
-_private.Concrete.Native.Build.0.Concrete.Native.Publication.TransactionPost.match_1.eq_2	
-_private.Concrete.Native.Build.0.Concrete.Native.Publication.TransactionPost.match_1.eq_3	
-_private.Concrete.Native.Build.0.Concrete.Native.Publication.TransactionPost.match_3.eq_1	
-_private.Concrete.Native.Build.0.Concrete.Native.Publication.TransactionPost.match_3.eq_2	
 _private.Concrete.Native.Handoff.0.Concrete.Native.invocation_of	
 _private.Concrete.Native.Handoff.0.Concrete.Native.lcb_accepted	Classical.choice Quot.sound propext
 _private.Concrete.Native.Handoff.0.Concrete.Native.map_some_inj	Quot.sound propext
@@ -12276,6 +12272,11 @@ _private.Concrete.Native.Policy.0.Concrete.NativePolicy.instReprInput.repr.match
 _private.Concrete.Native.Policy.0.Concrete.NativePolicy.instReprInput.repr.match_1.eq_2	
 _private.Concrete.Native.Process.0.Concrete.NativePolicy.dispatchArgs.match_3.eq_1	
 _private.Concrete.Native.Process.0.Concrete.NativePolicy.dispatchArgs.match_3.eq_2	
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.TransactionPost.match_1.eq_1	
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.TransactionPost.match_1.eq_2	
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.TransactionPost.match_1.eq_3	
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.TransactionPost.match_3.eq_1	
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.TransactionPost.match_3.eq_2	
 _private.Concrete.Native.Publication.0.Concrete.Native.Publication.commit_contract.match_1.eq_1	
 _private.Concrete.Native.Publication.0.Concrete.Native.Publication.prepareStage_ready	Classical.choice Quot.sound propext
 _private.Concrete.Native.Publication.0.Concrete.Native.Publication.publishNew_contract	Classical.choice Quot.sound propext

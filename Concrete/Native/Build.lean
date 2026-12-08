@@ -254,6 +254,6 @@ theorem publicationIO_contract {World : Type} {execute : {α : Type} → IO α �
   generalize (transaction ((publicationIO p selection).interpret execute)
     occupied invalid destination).run resolved = execution at post ⊢
   obtain ⟨result, after⟩ := execution
-  cases result <;> simpa only [TransactionPost, same] using post
+  exact TransactionPost.withBefore same post
 
 end Concrete.Native
