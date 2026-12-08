@@ -35,9 +35,11 @@ private def readInput (stage : FilePath) : Input → IO ByteArray
 
 /-- Run one step in the stage directory and record it. -/
 def Step.run (host : Host) (stage : FilePath) (s : Step) : IO Record := do
-  let inputs ← s.inputs.mapM (readInput stage)
   match s.action with
   | .process job =>
+    unless job.cwd == some stage do
+      throw (IO.userError s!"job directory does not match its stage: {stage}")
+    let inputs ← s.inputs.mapM (readInput stage)
     let binary ← readPinned job.executable.identity
     for output in job.outputs do
       if ← (stage / output).pathExists then
@@ -49,6 +51,7 @@ def Step.run (host : Host) (stage : FilePath) (s : Step) : IO Record := do
       else pure []
     return ⟨s, binary, inputs, outputs, result.stdout, result.stderr, result.exitCode⟩
   | .lowerRuntime target _ output =>
+    let inputs ← s.inputs.mapM (readInput stage)
     let some input := inputs.head? | throw (IO.userError "runtime lowering has no input")
     match lowerRuntime target input with
     | .ok lowered =>
