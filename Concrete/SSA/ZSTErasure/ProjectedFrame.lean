@@ -329,4 +329,204 @@ theorem constructor_stutters {certificate : List ZSTComponent} {ssa : SSA lang p
   by_cases live : q.live.contains root = true <;> by_cases initialized : q.initialized.contains root = true <;>
     simp only [live, initialized, Bool.false_eq_true, ↓reduceIte, List.filterMap_cons, noName]
 
+private def forgetWholeRead (state : MemoryRegisters language profile) (root : PlaceId) :
+    MemoryRegisters language profile :=
+  {state with initialized := state.initialized.erase root
+              virtualValues := AList.erase state.virtualValues root
+              zeroValues := AList.erase state.zeroValues root}
+
+private theorem whole_move_endpoint {memory : Memory lang profile}
+    {q read : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {root : PlaceId} {storage : StorageClass} {value : language.operands.Val}
+    (detached : AList.lookup q.addressIds root = none)
+    (ran : memory.readValue q (.move (ty := ty) ⟨⟨root, []⟩, storage⟩) = some (value, read)) :
+    read = forgetWholeRead q root := by
+  simp only [Memory.readValue, Bind.bind, Option.bind] at ran
+  split at ran
+  · contradiction
+  · split at ran
+    · contradiction
+    · cases hload : memory.loadValue q (ty := ty) ⟨⟨root, []⟩, storage⟩ <;> simp only [hload] at ran
+      · contradiction
+      · have actual := (Prod.mk.inj (Option.some.inj ran)).2.symm
+        change read = {q with
+          ownership := (match AList.lookup q.addressIds root with | none => q.ownership | some id => _)
+          initialized := q.initialized.erase root
+          virtualValues := AList.erase q.virtualValues root
+          zeroValues := AList.erase q.zeroValues root} at actual
+        rw [detached] at actual
+        exact actual
+
+private theorem erased_read_endpoint {memory : Memory lang profile}
+    {q read : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {root : PlaceId} {storage : StorageClass} {value : language.operands.Val}
+    (detached : AList.lookup q.addressIds root = none)
+    (ran : memory.readValue q (ty := ty)
+      (if language.operands.isCopy ty then .copy ⟨⟨root, []⟩, storage⟩ else .move ⟨⟨root, []⟩, storage⟩) =
+        some (value, read)) :
+    read = q ∨ read = forgetWholeRead q root := by
+  split at ran
+  · exact .inl ((Memory.copyRead_iff memory q _ _ _).mp ran).2.2.2
+  · exact .inr (whole_move_endpoint detached ran)
+
+private theorem frameImage_forgetWholeRead {certificate : List ZSTComponent}
+    {locals : LocalTypes language.operands.Ty} {graph : SSAGraph lang}
+    {block : SSABlock lang} (q : MemoryRegisters language profile) {root : PlaceId}
+    (omitted : framePlaceImage certificate q.frame locals graph root = none) :
+    frameImage certificate locals graph block (forgetWholeRead q root).toMemoryFrame =
+      frameImage certificate locals graph block q.toMemoryFrame := by
+  simp only [frameImage, forgetWholeRead, projectRows_erase _ _ omitted, projectValues_erase _ _ omitted]
+
+private theorem frameImage_omits_register {certificate : List ZSTComponent} {fn : FnId}
+    {locals : LocalTypes language.operands.Ty} {graph : SSAGraph lang}
+    {ty : language.operands.Ty} {reg : SSAValue _ ty}
+    (erased : reg.id ∈ erasedRegisters certificate fn) :
+    framePlaceImage certificate fn locals graph (BIR.register (graphBase locals graph) reg).logical.root = none := by
+  have bound : ¬ graphBase locals graph + reg.id < graphBase locals graph := by omega
+  simp [framePlaceImage, placeImage, BIR.register, bound, List.contains_eq_mem, erased]
+
+private theorem frameImage_advance_erased {certificate : List ZSTComponent}
+    {locals : LocalTypes language.operands.Ty} {graph : SSAGraph lang} {block : SSABlock lang}
+    (q : MemoryRegisters language profile) {op : SSAOp lang} {component : ZSTComponent}
+    (fetched : block.body[q.instruction]? = some op) (selected : owner certificate q.frame op = some component) :
+    frameImage certificate locals graph block q.advance.toMemoryFrame =
+      frameImage certificate locals graph block q.toMemoryFrame := by
+  have pc := projectedPC_advance (kept := fun instruction => (owner certificate q.frame instruction).isNone) fetched
+  simp only [selected, Option.isNone_some, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at pc
+  simp only [frameImage, MemoryRegisters.advance, pc]
+
+private theorem checked_action {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) {fn : FnId} {locals graph}
+    (functionFound : AList.lookup ssa.functions fn = some (locals, graph))
+    {block : SSABlock lang} (blockFound : block ∈ graph.blocks.toList) {op : SSAOp lang}
+    (fetched : op ∈ block.body) {component : ZSTComponent}
+    (selected : owner certificate fn op = some component) :
+    component ∈ certificate ∧ fn = component.fn ∧
+      ∃ ty, (zstAction language ssa.declarations ty component op).isSome = true := by
+  unfold owner at selected
+  have member := List.mem_of_find?_eq_some selected
+  have found := List.find?_some selected
+  obtain ⟨frame, mentions⟩ := Bool.and_eq_true_iff.mp found
+  have equal : fn = component.fn := (eq_of_beq frame).symm
+  obtain ⟨locals', graph', ty, found, _, checked⟩ := valid.1 component member
+  rw [← equal, functionFound] at found
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found)
+  exact ⟨member, equal, ty, (checked.2.2.2.2.1 block blockFound).2.1 op fetched mentions⟩
+
+private theorem selected_register {certificate : List ZSTComponent} {fn : FnId} {component : ZSTComponent}
+    (member : component ∈ certificate) (frame : fn = component.fn) {reg : Nat}
+    (present : reg ∈ component.values) : reg ∈ erasedRegisters certificate fn :=
+  List.mem_flatMap.mpr ⟨component, List.mem_filter.mpr ⟨member, beq_iff_eq.mpr frame.symm⟩, present⟩
+
+private theorem read_class {memory : Memory lang profile}
+    {q read : MemoryRegisters language profile} {ty : language.operands.Ty}
+    {place : MemoryPlace _ ty} {value : language.operands.Val}
+    (ran : memory.readValue q (if language.operands.isCopy ty then .copy place else .move place) =
+      some (value, read)) :
+    memory.classAt q.frame place.logical.root = some place.storage := by
+  have loaded : (memory.loadValue q place).isSome = true := by
+    split at ran
+    · rw [((Memory.copyRead_iff memory q place value read).mp ran).2.2.1]
+      rfl
+    · exact ((Memory.moveRead_iff memory q place).mp (by rw [ran]; rfl)).2
+  unfold Memory.loadValue at loaded
+  split at loaded
+  · unfold Memory.loadBacking at loaded
+    split at loaded
+    · simp at loaded
+    · rename_i ok
+      have valid : memory.validPlace q place = true := by simpa using ok
+      letI := language.typeDecidableEq
+      exact (of_decide_eq_true valid).1
+  · simp at loaded
+
+def SourceStutters (certificate : List ZSTComponent) (locals : LocalTypes language.operands.Ty)
+    (graph : SSAGraph lang) (block : SSABlock lang) (ssa : SSA lang profile)
+    (q : MemoryRegisters language profile) : Prop :=
+  ∃ next, (SSA.Execution (language := language)).step ssa q next ∧
+    frameImage certificate locals graph block next.toMemoryFrame =
+      frameImage certificate locals graph block q.toMemoryFrame ∧
+    next.bytes = q.bytes ∧ next.callers = q.callers ∧ next.effects = q.effects ∧
+    next.ownership = q.ownership ∧ next.nextAddressId = q.nextAddressId ∧
+    next.resourceExhausted = q.resourceExhausted
+
+private theorem empty_destructure_stutters_at {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {q next : MemoryRegisters language profile} {locals : LocalTypes language.operands.Ty}
+    {graph : SSAGraph lang} {block : SSABlock lang} {origin : Origin} {op : SSAOp lang}
+    {component : ZSTComponent} {ty : language.operands.Ty} {root : PlaceId} {storage : StorageClass}
+    (fetched : block.body[q.instruction]? = some op) (selected : owner certificate q.frame op = some component)
+    (sourceStep : (SSA.Execution (language := language)).step ssa q next)
+    (ran : ssa.regView.opStep q next
+      (.located origin (.destructure (ty := ty) ⟨⟨root, []⟩, storage⟩ [])) false)
+    (omitted : framePlaceImage certificate q.frame locals graph root = none)
+    (detached : ssa.regView.metaView.classAt q.frame root = some storage → AList.lookup q.addressIds root = none) :
+    SourceStutters certificate locals graph block ssa q := by
+  obtain ⟨value, read, fields, stored, readDone, _, fieldValues, placed, final⟩ := ran
+  change some [] = some fields at fieldValues
+  cases Option.some.inj fieldValues
+  change ssa.regView.metaView.WriteParams [] [] read stored false at placed
+  cases placed
+  rcases erased_read_endpoint (detached (read_class readDone)) readDone with rfl | rfl
+  · subst next
+    exact ⟨_, sourceStep, frameImage_advance_erased _ fetched selected,
+      rfl, rfl, rfl, rfl, rfl, rfl⟩
+  · subst next
+    let cursor := forgetWholeRead q root
+    have before : frameImage certificate locals graph block cursor.toMemoryFrame =
+        frameImage certificate locals graph block q.toMemoryFrame :=
+      frameImage_forgetWholeRead q omitted
+    exact ⟨_, sourceStep, (frameImage_advance_erased cursor fetched selected).trans before,
+      rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- An erased empty destructure of a materialized root preserves the frame image
+and physical state through the actual read and empty placement. -/
+theorem destructRoot_stutters {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) {q : MemoryRegisters language profile}
+    (reached : (SSA.Execution (language := language)).finite ssa q)
+    (safe : ProgramSafe (SSA.Execution (language := language)) ssa)
+    (running : q.resourceExhausted = false) {locals graph}
+    (functionFound : AList.lookup ssa.functions q.frame = some (locals, graph))
+    {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == q.block) = some block)
+    {ty : language.operands.Ty} {root : PlaceId} {origin : Origin}
+    (fetched : block.body[q.instruction]? =
+      some (.located origin (.destructure (ty := ty) (.materialized ⟨root, []⟩) [])))
+    {component : ZSTComponent}
+    (selected : owner certificate q.frame
+      (.located origin (.destructure (ty := ty) (.materialized ⟨root, []⟩) []) : SSAOp lang) = some component) :
+    SourceStutters certificate locals graph block ssa q := by
+  obtain ⟨member, frame, rootMember, erased⟩ := erased_root_of_single_mention selected rfl rfl rfl
+  obtain ⟨next, sourceStep, ran⟩ :=
+    source_step_at_erased_fetch valid reached safe running functionFound blockFound fetched selected
+  exact empty_destructure_stutters_at fetched selected sourceStep ran
+    (framePlaceImage_omits_root (valid.1 component member) functionFound frame rootMember erased)
+    (fun _ => component_root_not_addressed valid reached erased)
+
+/-- An erased empty destructure of a register derives its storage class from the
+actual read, then projects away its endpoint. -/
+theorem destructToken_stutters {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) {q : MemoryRegisters language profile}
+    (reached : (SSA.Execution (language := language)).finite ssa q)
+    (safe : ProgramSafe (SSA.Execution (language := language)) ssa)
+    (running : q.resourceExhausted = false) {locals graph}
+    (functionFound : AList.lookup ssa.functions q.frame = some (locals, graph))
+    {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == q.block) = some block)
+    {ty : language.operands.Ty} {reg : SSAValue _ ty} {origin : Origin}
+    (fetched : block.body[q.instruction]? = some (.located origin (.destructure (.register reg) [])))
+    {component : ZSTComponent}
+    (selected : owner certificate q.frame
+      (.located origin (.destructure (.register reg) []) : SSAOp lang) = some component) :
+    SourceStutters certificate locals graph block ssa q := by
+  obtain ⟨member, frame, nominal, action⟩ := checked_action valid functionFound
+    (List.mem_of_find?_eq_some blockFound) (List.mem_of_getElem? fetched) selected
+  have registerMember : reg.id ∈ component.values := by
+    by_cases present : reg.id ∈ component.values
+    · exact present
+    · simp [zstAction, List.contains_eq_mem, present] at action
+  obtain ⟨next, sourceStep, ran⟩ :=
+    source_step_at_erased_fetch valid reached safe running functionFound blockFound fetched selected
+  exact empty_destructure_stutters_at fetched selected sourceStep ran
+    (frameImage_omits_register (selected_register member frame registerMember))
+    (virtual_not_addressed (show registerExecution.finite ssa.regView q from reached))
+
+
 end Concrete.SSA.ZSTErasure
