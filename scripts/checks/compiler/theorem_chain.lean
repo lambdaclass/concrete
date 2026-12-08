@@ -422,7 +422,8 @@ example (policy : Policy) (job : Job) :
         | .armDarwin _ => [])) ∧
        job.launcher = (match policy.platform with
         | .x86Linux _ | .armLinux _ => none
-        | .armDarwin sdk => some sdk.launcher)) := rfl
+        | .armDarwin sdk => some sdk.launcher)) := by
+  cases h : policy.platform <;> simp [Policy.authorizes, Policy.executables, Policy.launcher, h]
 
 def unauthorizedStep : Prop :=
   ∀ (p : Policy) (stage : FilePath) (role : Role) (job : Job),
