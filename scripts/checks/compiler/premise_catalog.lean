@@ -859,12 +859,27 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
        "Concrete.Native.publicationIO", "Concrete.Native.LeanRuntimePublication",
        "Concrete.Native.publicationIO_contract", "Concrete.Native.buildInto"] do
     throwError "wrong output-directory exclusivity contract or citations"
+  let [orchestration] := all.filter (·.id == "P_build_orchestration")
+    | throwError "expected exactly one build orchestration premise"
+  unless orchestration.trust == .implementation && orchestration.locations.map Location.render ==
+      ["Concrete.Native.run", "Concrete.Native.buildSelection", "Concrete.Native.Publication.publishNew",
+       "Concrete.NativePolicy.verifyFiles", "Concrete.ImageTheorem.ToolResolver",
+       "Concrete.NativePolicy.AuthorizedJob.start", "Concrete.NativePolicy.AuthorizedJob.spawnArgs_dispatch",
+       "Concrete.Native.run_spawns_authorized"] &&
+      orchestration.statement == "the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every child-process start by either pinned CLI, including at startup, dispatches an exact policy-authorized job through Concrete.NativePolicy.AuthorizedJob.start. The audit is a regression check for accidental process creation or dynamic loading in the Lean compilation closure. The linked binary and adversarial repository code are outside the audit evidence" do
+    throwError "wrong build orchestration confinement statement or citations"
+  let [leanCompiler] := all.filter (·.id == "P_lean_compiler")
+    | throwError "expected exactly one Lean compiler premise"
+  unless leanCompiler.trust == .toolchain && leanCompiler.locations.map Location.render == ["external"] &&
+      leanCompiler.statement == "the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading" do
+    throwError "wrong Lean compiler process and loading statement or citations"
   let [leanRuntime] := all.filter (·.id == "P_lean_runtime")
     | throwError "expected exactly one Lean runtime premise"
   unless leanRuntime.trust == .environment && leanRuntime.locations.map Location.render ==
       ["external", "Concrete.Native.LeanRuntimePublication",
-       "Concrete.Native.publicationIO_contract"] do
-    throwError "wrong Lean runtime publication citations"
+       "Concrete.Native.publicationIO_contract"] &&
+      leanRuntime.statement == "the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, and complete successful readDir enumeration" do
+    throwError "wrong Lean runtime process, loading and publication statement or citations"
   for p in all do
     if p.locations.isEmpty then
       throwError "{p.id}: missing boundary citation"

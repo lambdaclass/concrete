@@ -161,8 +161,11 @@ def image : ExternalPremise → ImagePremise
     ⟨"P_build_orchestration", .implementation, "LP0 / R-0505",
     [.declaration `Concrete.Native.run, .declaration `Concrete.Native.buildSelection,
       .declaration `Concrete.Native.Publication.publishNew, .declaration `Concrete.NativePolicy.verifyFiles,
-      .declaration `Concrete.ImageTheorem.ToolResolver],
-    "the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs)", none⟩⟩
+      .declaration `Concrete.ImageTheorem.ToolResolver,
+      .declaration `Concrete.NativePolicy.AuthorizedJob.start,
+      .declaration `Concrete.NativePolicy.AuthorizedJob.spawnArgs_dispatch,
+      .declaration `Concrete.Native.run_spawns_authorized],
+    "the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs); every child-process start by either pinned CLI, including at startup, dispatches an exact policy-authorized job through Concrete.NativePolicy.AuthorizedJob.start. The audit is a regression check for accidental process creation or dynamic loading in the Lean compilation closure. The linked binary and adversarial repository code are outside the audit evidence", none⟩⟩
   | .digestBinding => ⟨"digest binding", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_digest_binding", .implementation, "Continuing artifact identity premise",
     [.declaration `Concrete.Certificate.Codec.hash, .declaration `Concrete.Native.check,
@@ -273,11 +276,11 @@ def all : List Premise :=
     "the Lean kernel checks the stated theorems correctly", none⟩,
   ⟨"P_lean_compiler", .toolchain, "R-0521 / R-0552 (artifact correspondence)",
     [.external],
-    "the pinned Lean compiler and its native toolchain faithfully build the concrete executable", none⟩,
+    "the pinned Lean compiler, its C emitter, headers, prebuilt sysroot archives, C compiler and linker faithfully build the concrete executable without introducing unmodeled process creation or dynamic loading", none⟩,
   ⟨"P_lean_runtime", .environment, "R-0521 / R-0552 (artifact correspondence)",
     [.external, .declaration `Concrete.Native.LeanRuntimePublication,
       .declaration `Concrete.Native.publicationIO_contract],
-    "the Lean runtime faithfully runs concrete, including the publication filesystem and stream effects in LeanRuntimePublication and complete successful readDir enumeration", none⟩,
+    "the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, and complete successful readDir enumeration", none⟩,
   outputDirectoryExclusive
 ]
 
