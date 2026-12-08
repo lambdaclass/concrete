@@ -234,3 +234,5 @@ end ConcreteSpec
 #guard_msgs (drop info) in #print axioms ConcreteSpec.IndexedContext.requireExprType.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.IndexedContext.useAtom.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.checkProgramIndexed.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.IndexedContext.inferAddOperand._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.IndexedContext.inferAddOperand._sparseCasesOn_2.else_eq

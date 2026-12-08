@@ -4037,3 +4037,11 @@ end ConcreteSpec.StageInterface
 
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.reverseRowsWithWork.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.MachineProgram.operations.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightEnd.machine.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlySafety.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlySafety._sparseCasesOn_3.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlySafety._sparseCasesOn_4.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.earlySafetyWithWork.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.sliceLanguage._sparseCasesOn_11.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.sliceLanguage._sparseCasesOn_12.else_eq
