@@ -377,37 +377,54 @@ private theorem scratch_eq (w : Array UInt32) (p : ByteArray) (off : Nat) (size 
     initialWords j hj''
 
 
-private def fastBlocks (initialState : Array UInt32) (p : ByteArray) (count : Nat) :
+private def fastBlocks (initialState : Array UInt32) (p : ByteArray) (count : Nat) (offset : Nat := 0) :
     Array UInt32 := Id.run do
   let mut w : Array UInt32 := Array.replicate 64 0
   let mut h := initialState
   for blk in [0:count] do
-    w := extendSchedule (fillWords w p (64 * blk))
+    w := extendSchedule (fillWords w p (offset + 64 * blk))
     h := scalarRounds h w 0 64 h[0]! h[1]! h[2]! h[3]! h[4]! h[5]! h[6]! h[7]!
   return h
 
-private def blockStep (p : ByteArray) (acc : Array UInt32 × Array UInt32) (blk : Nat) :
+private def blockStep (p : ByteArray) (offset : Nat) (acc : Array UInt32 × Array UInt32) (blk : Nat) :
     Array UInt32 × Array UInt32 :=
-  let w := extendSchedule (fillWords acc.1 p (64 * blk))
+  let w := extendSchedule (fillWords acc.1 p (offset + 64 * blk))
   let h := acc.2
   (w, scalarRounds h w 0 64 h[0]! h[1]! h[2]! h[3]! h[4]! h[5]! h[6]! h[7]!)
 
-private theorem blockFold_eq (p : ByteArray) (indices : List Nat) (w h : Array UInt32)
+private theorem blockFold_eq (p : ByteArray) (offset : Nat) (indices : List Nat) (w h : Array UInt32)
     (size : w.size = 64) :
-    (indices.foldl (blockStep p) (w, h)).2 =
-      indices.foldl (fun state blk => compress state p (64 * blk)) h := by
+    (indices.foldl (blockStep p offset) (w, h)).2 =
+      indices.foldl (fun state blk => compress state p (offset + 64 * blk)) h := by
   induction indices generalizing w h with
   | nil => rfl
   | cons blk indices ih =>
     simp only [List.foldl_cons, blockStep]
-    rw [ih _ _ (by rw [filledSize, size]), scratch_eq w p (64 * blk) size]
+    rw [ih _ _ (by rw [filledSize, size]), scratch_eq w p (offset + 64 * blk) size]
     rw [compress, rounds_eq_scalar]
+
+private theorem fastBlocks_fold (h : Array UInt32) (p : ByteArray) (count offset : Nat) :
+    fastBlocks h p count offset =
+      (List.range count).foldl (fun s blk => compress s p (offset + 64 * blk)) h := by
+  simp [fastBlocks, Std.Legacy.Range.size, ← List.range_eq_range']
+  exact blockFold_eq p offset _ _ _ (by simp)
 
 private theorem fastBlocks_eq (h : Array UInt32) (p : ByteArray) (count : Nat) :
     fastBlocks h p count = blocks h p count := by
-  rw [blocks_fold]
-  simp [fastBlocks, Std.Legacy.Range.size, ← List.range_eq_range']
-  exact blockFold_eq p _ _ _ (by simp)
+  simp [fastBlocks_fold, blocks_fold]
+
+private theorem fastBlocks_at_eq (h : Array UInt32) (p : ByteArray) (offset count : Nat)
+    (fits : offset + 64 * count ≤ p.size) :
+    fastBlocks h p count offset = blocks h (p.extract offset p.size) count := by
+  rw [fastBlocks_fold, blocks_fold]
+  apply foldl_congr_on
+  intro blk member state
+  have i := List.mem_range.mp member
+  apply compress_congr
+  intro k hk
+  have size : (p.extract offset p.size).size = p.size - offset := by simp
+  rw [getBang _ _ (by omega), getBang _ _ (by omega), ByteArray.getElem_extract]
+  simp only [Nat.add_assoc]
 
 /-- The state after a sequence of byte chunks, with only the last partial block buffered. -/
 structure Stream where
@@ -419,10 +436,70 @@ structure Stream where
 def Stream.empty : Stream := ⟨initial, ByteArray.empty, 0⟩
 
 def Stream.update (s : Stream) (chunk : ByteArray) : Stream :=
-  let available := if s.tail.size = 0 then chunk else s.tail ++ chunk
-  let count := available.size / 64
-  ⟨fastBlocks s.state available count, available.extract (64 * count) available.size,
-    s.length + chunk.size⟩
+  let length := s.length + chunk.size
+  if s.tail.size = 0 then
+    let count := chunk.size / 64
+    ⟨fastBlocks s.state chunk count, chunk.extract (64 * count) chunk.size, length⟩
+  else
+    let needed := 64 - s.tail.size
+    if chunk.size < needed then
+      ⟨s.state, s.tail ++ chunk, length⟩
+    else
+      let boundary := chunk.copySlice 0 s.tail s.tail.size needed
+      let count := (chunk.size - needed) / 64
+      ⟨fastBlocks (fastBlocks s.state boundary 1) chunk count needed,
+        chunk.extract (needed + 64 * count) chunk.size, length⟩
+
+private theorem update_spec (s : Stream) (chunk : ByteArray) (tailBound : s.tail.size < 64) :
+    s.update chunk =
+      let bytes := s.tail ++ chunk
+      let count := bytes.size / 64
+      ⟨blocks s.state bytes count, bytes.extract (64 * count) bytes.size,
+        s.length + chunk.size⟩ := by
+  unfold Stream.update
+  split
+  · rename_i empty
+    simp [ByteArray.size_eq_zero_iff.mp empty, fastBlocks_eq]
+  · rename_i nonempty
+    dsimp only
+    split
+    · rename_i short
+      have count : (s.tail ++ chunk).size / 64 = 0 := by
+        rw [ByteArray.size_append]
+        omega
+      rw [count]
+      simp [blocks_fold, -ByteArray.size_append, ByteArray.extract_zero_size]
+    · rename_i enough
+      let needed := 64 - s.tail.size
+      let n := (chunk.size - needed) / 64
+      let first := s.tail ++ chunk.extract 0 needed
+      let rest := chunk.extract needed chunk.size
+      have fit : needed ≤ chunk.size := by omega
+      have size : first.size = 64 := by
+        simp [first, ByteArray.size_extract, Nat.min_eq_left fit, needed]
+        omega
+      have restSize : rest.size = chunk.size - needed := by simp [rest]
+      have splitBytes : s.tail ++ chunk = first ++ rest := by
+        simp [first, rest, ByteArray.append_assoc, Nat.max_eq_right fit]
+      have count : (s.tail ++ chunk).size / 64 = 1 + n := by
+        rw [ByteArray.size_append]
+        dsimp [n, needed]
+        omega
+      have copied : chunk.copySlice 0 s.tail s.tail.size needed = first := by
+        simp [ByteArray.copySlice_eq_append, first]
+      change Stream.mk (fastBlocks (fastBlocks s.state _ 1) chunk n needed) _ _ = _
+      rw [copied, fastBlocks_at_eq _ _ _ _ (by dsimp [n]; omega), fastBlocks_eq, count,
+        splitBytes, blocks_append _ _ _ _ _ (by simpa using size) (by rw [restSize]; dsimp [n]; omega)]
+      have tail : (first ++ rest).extract (64 * (1 + n)) (first ++ rest).size =
+          chunk.extract (needed + 64 * n) chunk.size := by
+        rw [ByteArray.size_append, size, show 64 * (1 + n) = 64 + 64 * n by omega,
+          ByteArray.extract_append_size_add' size.symm]
+        dsimp only [rest]
+        rw [ByteArray.extract_extract]
+        rw [← show rest = chunk.extract needed chunk.size from rfl, restSize]
+        congr 1
+        omega
+      rw [tail]
 
 def Stream.finish (s : Stream) : Option ByteArray :=
   if s.length ≥ 2^61 then none else
@@ -460,8 +537,9 @@ private theorem finishFrom (msg tail : ByteArray) (m : Nat)
 theorem hashStreaming_eq_hash (msg : ByteArray) : hashStreaming msg = hash msg := by
   by_cases bound : msg.size ≥ 2^61
   · simp [hashStreaming, hash, bound]
-  · simp only [hashStreaming, hash, bound, ite_false, Stream.empty, Stream.update,
-      Stream.finish, fastBlocks_eq, ByteArray.size_empty, ite_eq_left, Nat.zero_add]
+  · rw [hashStreaming, ite_eq_right bound, update_spec _ _ (by decide)]
+    simp only [hash, bound, ite_false, Stream.empty,
+      Stream.finish, fastBlocks_eq, ByteArray.empty_append, Nat.zero_add]
     rw [finishFrom msg _ _ rfl rfl]
 
 
@@ -476,25 +554,20 @@ private theorem update_bytes (msg chunk : ByteArray) :
   change full ++ rest = msg at split
   have joined : msg ++ chunk = full ++ (rest ++ chunk) := by
     rw [← ByteArray.append_assoc, split]
-  have available : (if rest.size = 0 then chunk else rest ++ chunk) = rest ++ chunk := by
-    split
-    · rename_i zero
-      simp [ByteArray.size_eq_zero_iff.mp zero]
-    · rfl
   have total : (msg ++ chunk).size = 64 * m + (rest ++ chunk).size := by
     rw [joined, ByteArray.size_append, size]
   let n := (rest ++ chunk).size / 64
   have count : (msg ++ chunk).size / 64 = m + n := by dsimp [n]; omega
-  simp only [Stream.update, Stream.empty, fastBlocks_eq, ByteArray.size_empty, ite_eq_left, Nat.zero_add]
-  change
-    (show Stream from
-    ⟨blocks (blocks initial msg m) (if rest.size = 0 then chunk else rest ++ chunk) _,
-      (if rest.size = 0 then chunk else rest ++ chunk).extract _ _, msg.size + chunk.size⟩) =
-    (show Stream from
-    ⟨blocks initial (msg ++ chunk) ((msg ++ chunk).size / 64),
-      (msg ++ chunk).extract (64 * ((msg ++ chunk).size / 64)) (msg ++ chunk).size,
-      (msg ++ chunk).size⟩)
-  rw [available, count, total]
+  have firstUpdate : Stream.empty.update msg =
+      ⟨blocks initial msg m, rest, msg.size⟩ := by
+    rw [update_spec _ _ (by decide)]
+    simp [Stream.empty, m, rest]
+  have tailBound : rest.size < 64 := by
+    simp [rest, ByteArray.size_extract]
+    omega
+  rw [firstUpdate, update_spec _ _ tailBound, update_spec Stream.empty _ (by decide)]
+  simp only [Stream.empty, ByteArray.empty_append, Nat.zero_add]
+  rw [count, total]
   have state : blocks initial (msg ++ chunk) (m + n) =
       blocks (blocks initial msg m) (rest ++ chunk) n := by
     rw [joined, blocks_append _ _ _ _ _ size (by dsimp [n]; omega),
@@ -518,7 +591,8 @@ theorem updateChunks_eq (chunks : List ByteArray) :
     | cons chunk chunks ih =>
       simp only [List.foldl_cons, update_bytes, ih]
   have empty : Stream.empty.update ByteArray.empty = Stream.empty := by
-    simp [Stream.update, Stream.empty, fastBlocks_eq, blocks_fold, ByteArray.size_empty]
+    rw [update_spec _ _ (by decide)]
+    simp [Stream.empty, blocks_fold, ByteArray.size_empty]
   simpa only [empty] using invariant ByteArray.empty
 
 /-- Finalization agrees with the specification for any sequence of chunks. -/
@@ -528,7 +602,8 @@ theorem hashChunks_eq_hash (chunks : List ByteArray) :
   rw [updateChunks_eq]
   generalize chunks.foldl (· ++ ·) ByteArray.empty = msg
   by_cases bound : msg.size ≥ 2^61
-  · simp [hash, Stream.update, Stream.empty, Stream.finish, bound, ByteArray.size_empty]
+  · rw [update_spec _ _ (by decide)]
+    simp [hash, Stream.empty, Stream.finish, bound]
   · simpa only [hashStreaming, bound, ite_false] using hashStreaming_eq_hash msg
 
 
