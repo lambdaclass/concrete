@@ -73,7 +73,7 @@
         let app = {
           type = "app";
           program = "${release.concrete}/bin/concrete";
-          meta.description = "Run the Concrete CLI (native build pending 7d.2)";
+          meta.description = "Run the Concrete CLI";
         };
         in { concrete = app; default = app; }) releases;
       checks = nixpkgs.lib.mapAttrs (_: release: {
@@ -82,6 +82,12 @@
       devShells = forAllSystems ({ pkgs }:
         let
           leanRelease = leanFor pkgs;
+          system = pkgs.stdenv.hostPlatform.system;
+          nativeBuildEnv = pkgs.lib.optionalAttrs (builtins.hasAttr system releases) {
+            CONCRETE_NATIVE_TARGET = system;
+            CONCRETE_NATIVE_POLICY = "${releases.${system}.native.policy}/tool-policy.json";
+            CONCRETE_NATIVE_LAUNCHER = (import ./nix/policy-platform.nix { inherit pkgs; }).launcher;
+          };
           # pyyaml so scripts/tests/check_workflow_yaml.sh can actually run: it needs pyyaml or ruby
           # and FAILS (rather than skips) without either. The only non-stdlib module any gate imports.
           python = pkgs.python3.withPackages (ps: [ ps.pyyaml ]);
@@ -150,7 +156,7 @@
           # pays for them unless they run `--report multi-kernel`.
           default = pkgs.mkShell ({
             packages = base;
-            # Slice-0 native builds name their compiler explicitly (scripts/checks/lib/slice0_native.sh),
+            # Independent native checks name their compiler explicitly (scripts/checks/lib/slice0_native.sh),
             # pinned here so the shell's general clang can move without changing their identity.
             CONCRETE_SLICE0_CLANG = "${pkgs.llvmPackages_21.clang}/bin/clang";
             CONCRETE_SLICE0_REFERENCE_CLANG = "${pkgs.llvmPackages_21.clang}/bin/clang";
@@ -163,7 +169,7 @@
             CONCRETE_SLICE0_GDB = "${pkgs.gdb}/bin/gdb";
           } // pkgs.lib.optionalAttrs pkgs.stdenv.isDarwin {
             CONCRETE_SLICE0_LLDB = "/usr/bin/lldb";
-          } // gatesMarker);
+          } // gatesMarker // nativeBuildEnv);
 
           # `nix develop .#gates` — what CI runs every gate step in: the gate userland, the marker,
           # and no compiler toolchain (mkShellNoCC, so not even stdenv's cc). Lean and the C

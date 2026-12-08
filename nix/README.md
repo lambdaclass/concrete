@@ -2,11 +2,47 @@
 
 Nix is the supported installation route for `x86_64-linux`, `aarch64-linux`, and
 `aarch64-darwin`. Install with `nix profile add .#concrete` or run
-`nix run .#concrete -- help`. The package currently provides `help`, `facts`,
-`--version`, and `check-native-policy`. **Native `build` is unavailable until the 7d.2 Lean
-runner lands.** The app starts the Lean executable directly.
+`nix run .#concrete -- help`. The package provides `build`, `help`, `facts`,
+`--version`, and `check-native-policy`. The app starts the Lean executable directly, and
+`concrete build` runs no shell or Python: it selects the registered outputs, verifies the
+anchored policy, and runs the typed build plan through the Lean runner.
 
-## 7d.2 runner contract
+## Build plan and runner (7d.2)
+
+`concrete build SOURCE.con -o DIR [--backend llvm|lcb]` uses the development CLI's selection
+(`Concrete.Driver.selectBuild`). [Plan.lean](../Concrete/Native/Plan.lean) builds each backend's
+plan from the selected output and the policy: LLVM compiles `component.ll` and `launcher.ll` and
+links the two objects; LCB assembles the body `EmitLCB.assemble` produces, lowers the runtime shim
+in process through the pinned LCB library (no `lcb` executable), assembles it and links the two
+objects. [Runner.lean](../Concrete/Native/Runner.lean) runs the plan in a private stage beside
+`DIR` and records a trace: each job's step, executable bytes, ordered input bytes, output bytes,
+stdout, stderr and exit status. [Trace.lean](../Concrete/Native/Trace.lean) accepts a trace
+only if it ran the plan's jobs in order, each exiting 0, every executable and pinned input of the
+policy's digest and every stage input the registered root or the earlier output of its name;
+otherwise it names the first failing job and reason. The plans are run a second time in a sibling
+directory and must write the same bytes. The runner also re-reads every retained artifact after
+both backends finish, before preparing the inventories.
+[Handoff.lean](../Concrete/Native/Handoff.lean) proves
+that an accepted trace establishes `RegistryLLVMHandoffs` and `RegistryLCBHandoffs` (ISS-0157)
+at the plan's profile and composes them with the chain composer into the traced image's source
+correspondence; the theorem-chain gate pins those statements. That a trace records what the
+operating system ran remains `P_build_orchestration`.
+
+`DIR` receives the roots, the objects and images, each backend's `sha256sum` inventory
+(`<backend>.link.sha256`) and trace (`<backend>.trace`, with the stage directory written `.`),
+and `runtime-premises.txt`. Until 7d.3's publication transaction, the stage is published by one
+rename in the installed CLI and only when `DIR` does not exist. The development CLI
+(`nix develop -c lake exe concrete`) uses the same runner with the Nix shell's policy and retains
+the existing publication helper, including atomic replacement. The Bash native helper serves the
+independent compiler checks.
+
+`nix/RunnerControls.lean` runs in the package build: both backends' real runs are accepted and
+their images exit 42 with empty streams. Each negative control checks its exact rejection reason
+for reordered jobs, a substituted object on disk, a missing link, a link record claiming clang's
+identity, an extra analysis job or unpinned linker bytes. The extra job is the stack analyzer's pinned `llvm-objdump` disassembly
+(`Policy.disassemble`, `Role.analysis`), run through the same runner.
+
+## Native policy contract
 
 Import [NativePolicy.lean](NativePolicy.lean). At startup, resolve the
 executable's installation root and read `share/concrete/tool-policy.json`.
@@ -18,10 +54,13 @@ and NAR digests are lowercase hexadecimal SHA-256. A file entry binds the
 declared path, fully resolved path, and bytes. A tool entry adds its pinned
 LLVM revision. The decoder selects a typed platform with Linux musl inputs or
 the macOS SDK input. The policy records the Nix reference graph's NAR hashes
-and the individual shared library identities. The Darwin policy also binds the SDK library stubs that can be reached through reexports.
+and the individual shared library identities. The Darwin policy also binds the SDK library stubs reached through reexports, in linker traversal order.
 
 Use `verifyFiles` before starting native jobs, and execute the same validated
-policy for build and replay. The immutable Nix store provides stable path
+policy for build and replay. The pure policy types, decoder and job constructors are
+[Concrete/Native/Policy.lean](../Concrete/Native/Policy.lean); process start and pinned reads are
+[Concrete/Native/Process.lean](../Concrete/Native/Process.lean), shared by the policy tools and
+the runner. The immutable Nix store provides stable path
 resolution and bytes between verification and use. The Linux CLI is a static
 PIE linked with pinned Nix glibc and has no ELF interpreter. Its generated Linux
 programs use static musl. The pinned Lean archives depend on glibc-specific
@@ -54,18 +93,18 @@ returns a `Job` with these fields.
 
 Linux link order is `crt1.o`, `crti.o`, the supplied objects, `libc.a`,
 `crtn.o`. All four pinned inputs come from musl's runtime output.
-Darwin links the supplied objects and the SDK's `libSystem.tbd`. The linked
+Darwin links the supplied objects and the SDK's `libSystem.tbd`. The trace also records
+the SDK reexports read implicitly by the linker, in traversal order. The linked
 Mach-O uses the host's `/usr/lib/dyld` and `/usr/lib/libSystem.B.dylib`.
-7d.2 owns the exact execution premises for those components and their
-registration in the receipt consumed by replay. The package records the
-paths here without assigning premise IDs ahead of that receipt contract.
+The typed link job records these inputs. The image theorems still take the named
+platform premises, including the loader and runtime premises. Replay of the image
+receipt belongs to 7d.4.
 
-7d.2 must record the LLVM component and launcher, the LCB body and runtime SSA
+The trace records the LLVM component and launcher, the LCB body and runtime SSA
 input, the in-process lowering of that runtime input to assembly, and their
-respective object and image bytes. Bind the complete typed jobs and their
-input/output identities to build and replay. The current policy qualification
-uses the registered producers and the pinned LCB library to exercise this
-handoff. Publication remains part of the 7d.3 cutover.
+respective object and image bytes, with the complete typed jobs and their
+input/output identities; the replay reruns the same plans. Publication remains
+part of the 7d.3 cutover.
 
 ## Qualification
 

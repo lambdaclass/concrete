@@ -99,7 +99,7 @@ The conformance manifest includes hand-written BIR programs, Concrete source fil
 
 ## The pipeline
 
-`concrete build` runs one pipeline: the checked route of the registered Slice 0 pipeline (`Concrete/Interfaces/Pipeline.lean`) on the production bundle `Driver.production`, at `Driver.productionProfile backend target` ([driver adoption](../docs/compiler/STAGE_INTERFACES.md#driver-adoption-r-0743-step-7c)). The kernel checks `Driver.production = Slice0EndToEnd.passes` by `rfl` (`Driver.production_eq`). The driver loads the input (`Stages.Input`), runs the registered front end (lexer, parser, elaborator, admission) as `Driver.sourcePhase` before it asks the native helper for the target, so a source refusal wins over a tool failure, and then runs the rest of the chain (MIR, Memory, SSA, BIR, emission) as `Driver.finish` once per backend. `Driver.build_eq_phases` proves the two phases are exactly `Driver.build`, and `Driver.run_erase` that the driver's typed run is the registry's run. Registry failures map to CLI refusals through the total `StageFailure.toRefusal`, which keeps each failure's exit code. The files written are determined by the registered output: `component.ll` and `launcher.ll` are its bytes (`LLVMInput.bytesAt`), `lcb_body.s` is the assembly `EmitLCB.assemble` produces from the LCB output's body and `lcb_rt.ssa` is its `runtimeInput`.
+`concrete build` runs one pipeline: the checked route of the registered Slice 0 pipeline (`Concrete/Interfaces/Pipeline.lean`) on the production bundle `Driver.production`, at `Driver.productionProfile backend target` ([driver adoption](../docs/compiler/STAGE_INTERFACES.md#driver-adoption-r-0743-step-7c)). The kernel checks `Driver.production = Slice0EndToEnd.passes` by `rfl` (`Driver.production_eq`). The driver loads the input (`Stages.Input`), runs the registered front end (lexer, parser, elaborator, admission) as `Driver.sourcePhase` before it reads the configured native target, so a source refusal wins over a tool failure, and then runs the rest of the chain (MIR, Memory, SSA, BIR, emission) as `Driver.finish` once per backend. `Driver.build_eq_phases` proves the two phases are exactly `Driver.build`, and `Driver.run_erase` that the driver's typed run is the registry's run. Registry failures map to CLI refusals through the total `StageFailure.toRefusal`, which keeps each failure's exit code. The files written are determined by the registered output: `component.ll` and `launcher.ll` are its bytes (`LLVMInput.bytesAt`), `lcb_body.s` is the assembly `EmitLCB.assemble` produces from the LCB output's body and `lcb_rt.ssa` is its `runtimeInput`.
 
 The scalar modules (`MIR.lean`, `Memory.lean`, `SSA.lean`, `BIR.lean`, `Backend/LLVM.lean`, `Backend/LCB.lean`) no longer feed `concrete build`. They remain as test oracles and audited theorems for the `bir:` manifest rows and several checks (ISS-0158). The rest of this section describes them where it says scalar.
 
@@ -218,12 +218,16 @@ The root inventory (`scripts/checks/root_inventory.txt`) lists each new root ent
 
 Scalar Core, MIR and Memory are compared on outcomes. BIR's `behaviour` distinguishes exits, traps, divergence and stuck executions. The image proposition also compares observable traces and the diagnostic bytes reported by a native process. Its launch and liveness premises are listed below.
 
+Both CLI entry points now run the typed plans described in [the Nix build
+contract](../nix/README.md#build-plan-and-runner-7d2). The Bash build helper drives
+the independent fixture, sanitizer, reproducibility, mutation and dual-route checks.
+
 ## Premises and target profile
 
 The Slice 0 trusted base is registered in [PremiseCatalog.lean](PremiseCatalog.lean)
 and listed with its Lean boundaries in the [stage interfaces](../docs/compiler/STAGE_INTERFACES.md).
 Run `concrete facts` to report these assumptions. LLVM builds are unproven.
-The native helper recognizes x86-64 Linux, AArch64 Linux and AArch64 macOS.
+The native build policy supports x86-64 Linux, AArch64 Linux and AArch64 macOS.
 LCB adapter correctness uses the imported source semantics. Native image correctness
 still requires a production platform reference and the named image premises.
 
@@ -552,7 +556,7 @@ R-0575 extends the facts command with per-file and per-function reports.
 
    The `llvm exit STATUS lcb resource RESOURCE BOUND MEASURED` row runs the public build command in each backend mode and checks the native LLVM exit and the LCB resource diagnostic. The CLI
    diagnostic rows check the diagnostic and exit status for an invalid backend, a non-canonical
-   source path, an unknown target reported by the native helper, a failed native helper, and a failed build-input write.
+   source path, an unknown native target, a failed native policy load, and a failed build-input write.
 
    The compiler CLI exits 0 for a successful build or help, 1 for a source refusal
    (`SYNTAX`, `SLICE-0`, `CORE-CHECK`, or a `MANIFEST-*` refusal), 2 for an incomplete build

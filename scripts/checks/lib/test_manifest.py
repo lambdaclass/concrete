@@ -23,7 +23,7 @@ CLI_CASES = {
     "cli:invalid-backend",
     "cli:invalid-path",
     "cli:unknown-target",
-    "cli:native-helper-failure",
+    "cli:native-policy-failure",
     "cli:build-input-write-failure",
     "cli:source-before-target-llvm",
     "cli:source-before-target-lcb",

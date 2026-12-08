@@ -72,10 +72,13 @@ def run (host : Host) (stage : FilePath) (plan : Plan) : IO Trace := do
 
 private def hex (bytes : ByteArray) : String := (hexDigest bytes).getD "unhashable"
 
-/-- The `sha256sum` inventory of a run: the roots, then each job's outputs, in order. -/
+/-- The roots, then each job's outputs, in order. -/
+def Trace.files (trace : Trace) (plan : Plan) : List (FilePath × ByteArray) :=
+  plan.roots ++ trace.records.flatMap fun r => r.step.outputs.zip r.outputs
+
+/-- The `sha256sum` inventory of a run. -/
 def Trace.inventory (plan : Plan) (trace : Trace) : String :=
-  let files := plan.roots ++ trace.records.flatMap fun r => r.step.outputs.zip r.outputs
-  String.join (files.map fun (path, bytes) => s!"{hex bytes}  {path}\n")
+  String.join ((trace.files plan).map fun (path, bytes) => s!"{hex bytes}  {path}\n")
 
 /-- One line per job: role, executable identity and digest, argv, environment, input and output
 digests and exit status. The stage directory, which a run renames into place, is written `.`. -/
@@ -85,12 +88,13 @@ def Trace.render (stage : FilePath) (trace : Trace) : String :=
     let (tool, revision) := r.step.tool
     let inputs := (r.step.inputs.zip r.inputs).map fun (i, b) => s!"{i.path}={hex b}"
     let outputs := (r.step.outputs.zip r.outputs).map fun (o, b) => s!"{o}={hex b}"
-    let (argv, env) : List String × List String := match r.step.action with
+    let (argv, env, cwd) : List String × List String × Option String := match r.step.action with
       | .process job =>
-        (job.argv.toList.map local_, job.env.toList.map fun (k, v) => k ++ "=" ++ local_ v)
-      | .lowerRuntime _ _ _ => (r.step.arguments, [])
+        (job.argv.toList.map local_, job.env.toList.map (fun (k, v) => k ++ "=" ++ local_ v),
+          some (local_ job.cwd.toString))
+      | .lowerRuntime _ _ _ => (r.step.arguments, [], some ".")
     s!"job {r.step.role.name.replace " " "-"} tool={tool} revision={revision} sha256={hex r.binary} " ++
-      s!"argv={repr argv} env={repr env} inputs={repr inputs} outputs={repr outputs} " ++
+      s!"argv={repr argv} env={repr env} cwd={repr cwd} inputs={repr inputs} outputs={repr outputs} " ++
       s!"exit={r.exitCode}\n"
 
 end Concrete.Native

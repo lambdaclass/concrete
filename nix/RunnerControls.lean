@@ -12,7 +12,7 @@ and requires `check` to reject the trace with its exact reason, next to the pass
 * a substituted input: the component object is replaced on disk, before the link, by a valid object
   compiled from the same module at another optimization level;
 * a missing job: the run stops before the link;
-* a wrong executable identity: the link job runs clang instead of the pinned linker;
+* a wrong executable identity: the link record declares clang's identity instead of the pinned linker's;
 * an extra job: the stack analyzer's pinned disassembly runs after the link;
 * unpinned executable bytes: a policy whose linker digest differs is refused before the job runs.
 
@@ -37,7 +37,9 @@ private def runSteps (host : Host) (stage : FilePath) (roots : List (FilePath ×
   let mut records := #[]
   for (s, i) in steps.zipIdx do
     between i
-    records := records.push (← s.run host stage)
+    let record ← s.run host stage
+    ensure (record.exitCode == 0) s!"control job {i} exited {record.exitCode}: {record.stderr}"
+    records := records.push record
   return ⟨records.toList⟩
 
 private def expectReason (label : String) (plan : Plan) (trace : Trace) (expected : Reason) :
@@ -79,9 +81,9 @@ def main (args : List String) : IO Unit := do
     | .error reason => throw (IO.userError s!"baseline {backend} rejected: {reason.render}")
     let image ← IO.Process.output { cmd := (stage / s!"{backend}.exe").toString, inheritEnv := false }
     observed := observed.push (image.exitCode, image.stdout, image.stderr)
-  ensure (observed.size == 2 && observed[0]! == observed[1]!)
-    s!"the two backends' images differ: {repr observed}"
-  IO.println s!"ok   both images exit {observed[0]!.1}"
+  ensure (observed == #[(42, "", ""), (42, "", "")])
+    s!"expected both images to exit 42 with empty streams: {repr observed}"
+  IO.println "ok   both images exit 42 with empty streams"
   let stage ← stageFor "reordered"
   let plan ← planOf selection p stage "llvm"
   let [s0, s1, s2] := plan.steps | throw (IO.userError "unexpected LLVM plan shape")
@@ -110,8 +112,13 @@ def main (args : List String) : IO Unit := do
   let plan ← planOf selection p stage "llvm"
   let [s0, s1, s2] := plan.steps | throw (IO.userError "unexpected LLVM plan shape")
   let .process link := s2.action | throw (IO.userError "unexpected link step")
+  let trace ← runSteps host stage plan.roots [s0, s1, s2]
+  ensure ((check plan trace).isOk) "executable identity control baseline was rejected"
+  let [r0, r1, r2] := trace.records | throw (IO.userError "unexpected LLVM trace shape")
   let clangLink : Step := { s2 with action := .process { link with executable := p.clang } }
-  expectReason "wrong executable identity" plan (← runSteps host stage plan.roots [s0, s1, clangLink])
+  -- Mutate the claimed identity in the real record. Running clang with the linker's argv
+  -- would also change the exit status and remove the output, confounding this check.
+  expectReason "wrong executable identity" plan ⟨[r0, r1, { r2 with step := clangLink }]⟩
     (.executable 2)
   let stage ← stageFor "extra"
   let plan ← planOf selection p stage "llvm"
@@ -119,7 +126,11 @@ def main (args : List String) : IO Unit := do
   let trace ← runSteps host stage plan.roots (plan.steps ++ [analysis])
   expectReason "extra job" plan trace (.extraJob 3 .analysis)
   let some disassembly := trace.records.getLast? | throw (IO.userError "no analysis record")
-  ensure (disassembly.exitCode == 0 && (disassembly.stdout.splitOn "<main>").length > 1)
+  let hasMain := (disassembly.stdout.splitOn "\n").any fun line =>
+    let label := line.trimAscii.toString
+    if target == .armDarwin then label == "_main:" || label.endsWith " <_main>:"
+    else label.endsWith " <main>:"
+  ensure (disassembly.exitCode == 0 && hasMain)
     "the pinned disassembly through the runner does not show main"
   IO.println "ok   the stack analyzer's pinned disassembly runs through the runner"
   -- A policy whose linker digest differs is refused before the linker runs.

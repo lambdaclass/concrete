@@ -34,6 +34,13 @@ def selectionPlans (selection : Selection) (p : Policy) (stage : FilePath) :
     | none => pure []
   return llvm ++ lcb
 
+/-- Outputs published for these plans, in addition to the shared premise receipt. -/
+def artifactNames (plans : List (String × Plan)) : Array String :=
+  (plans.flatMap fun (backend, plan) =>
+    plan.roots.map (fun (path, _) => path.toString) ++
+    (plan.steps.flatMap (fun step => step.outputs.map FilePath.toString)) ++
+    [s!"{backend}.link.sha256", s!"{backend}.trace"]).toArray.push "runtime-premises.txt"
+
 /-- Run each plan in `stage` and accept its trace. -/
 def runAccepted (host : Host) (stage : FilePath) (plans : List (String × Plan)) :
     ExceptT Refusal IO (List (String × Plan × Trace)) :=
@@ -62,6 +69,15 @@ def freshSibling (dir : FilePath) (label : String) : IO FilePath := do
       attempt := attempt + 1
   throw (IO.userError "unreachable")
 
+private def verifyRetained (stage : FilePath) (builds : List (String × Plan × Trace)) :
+    ExceptT Refusal IO Unit :=
+  toolIO "verify retained build files" do
+    for (_, plan, trace) in builds do
+      for (path, bytes) in trace.files plan do
+        let retained ← IO.FS.readBinFile (stage / path)
+        unless retained == bytes do
+          throw (IO.userError s!"retained build file changed during native build: {path}")
+
 /-- Run the selection's plans in `stage`, replay them in a fresh sibling directory, require the
 same bytes at every output, and write the inventories, traces and runtime premise receipt into
 `stage`. -/
@@ -71,11 +87,13 @@ def buildSelection (host : Host) (p : Policy) (stage : FilePath) (selection : Se
   let replay ← toolIO "create the replay directory" (freshSibling stage "replay")
   try
     let replayed ← runAccepted host replay (← liftExcept (selectionPlans selection p replay))
+    verifyRetained replay replayed
     for ((backend, _, trace), (_, _, again)) in built.zip replayed do
       unless trace.records.map (·.outputs) == again.records.map (·.outputs) do
         throw (.toolFailure s!"{backend} native build differs from its pinned replay")
   finally
     try IO.FS.removeDirAll replay catch _ => pure ()
+  verifyRetained stage built
   toolIO "write the build records" do
     for (backend, plan, trace) in built do
       writeNew (stage / s!"{backend}.link.sha256") (trace.inventory plan).toUTF8
