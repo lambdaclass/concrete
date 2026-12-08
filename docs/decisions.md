@@ -24,7 +24,7 @@ Owner, 2026-12-06, verbatim: "we need to make sure all teh theorems are called o
 
 Decided by the owner: every stage theorem is composed into the end-to-end theorem in pipeline order, checked by a gate; a gate covers the whole path from source to the executable `concrete build` publishes; build orchestration, replay and publication move from Bash and Python helpers to Lean.
 
-The [step 7d plan below](#step-7d-implementation-and-whole-path-gate) carries this out for [R-0743](../ROADMAP.md#r-0743) before slice 0 closes. It is the coordinator's plan, reviewed by Codex and agy, and is not a recorded design decision: each sub-step's design is reviewed when it lands, and any choice that needs a ruling (for example 7d.3's publication commit point) goes through the normal agreement of Claude, Codex and agy, or to the owner. The issue rows and the LLVM module contract the plan cites (ISS-0156, ISS-0157, ISS-0159, ISS-0160, `RegistryLLVMModuleBehaviors`) are pending the CLI cutover. The [before-slice-1 agreement](#decided-2026-12-06-before-slice1) sets the required claims and closure checks.
+The [step 7d plan below](#step-7d-implementation-and-whole-path-gate) carries this out for [R-0743](../ROADMAP.md#r-0743) before slice 0 closes. It is the coordinator's plan, reviewed by Codex and agy, and is not a recorded design decision: each sub-step's design is reviewed when it lands, and any open choice that needs a ruling goes through the normal agreement of Claude, Codex and agy, or to the owner. The owner settled 7d.3’s publication commit point on 2026-12-07. The issue rows and the LLVM module contract the plan cites (ISS-0156, ISS-0157, ISS-0159, ISS-0160, `RegistryLLVMModuleBehaviors`) are pending the CLI cutover. The [before-slice-1 agreement](#decided-2026-12-06-before-slice1) sets the required claims and closure checks.
 
 ### Step 7d implementation and whole-path gate
 
@@ -87,24 +87,19 @@ literal argv, environment, working directory and ordered inputs and outputs), wi
 accepted trace runs the required jobs in order on the registered bytes and links the exact ordered
 objects, replacing the production path of `scripts/checks/lib/slice0_native.sh`.
 
-**7d.3** Tool authorization against a Lean policy and the staging and atomic publication
-transaction in Lean, replacing `slice0_publish.py` and `slice0_write.py`, using only the Lean
-runtime's own primitives (exclusive creation, file locks, atomic rename) under the existing
-`P_lean_runtime` premise; the trust ban on `extern` and `unsafe` in compiler sources stays. An
-ordinary rename cannot replace an existing nonempty output directory, which the current publisher
-does by atomic exchange, so the replacement commit point and reader protocol are not yet chosen:
-7d.3 begins with a design review (Claude, Codex and agy) that picks them (one candidate is
-immutable generation directories with an atomically replaced generation pointer), states that
-crash recovery covers process interruption and preserves the previous generation, and makes no
-host-failure durability claim unless an explicit filesystem contract is stated for the chosen
-commit point; if these primitives cannot give a needed guarantee (for example no-follow opens),
-7d.3 states it as an explicit, typed limitation or brings a narrow exception to the owner, never
-foreign code by default.
-For first publication, the commit must install the staged generation only if the destination
-is absent at the commit point. If another process creates any entry there after the initial
-absence check, including an empty directory, publication must fail and preserve that entry.
-Checking absence immediately before ordinary rename leaves a race because rename can replace
-an empty directory created between the check and the commit.
+**7d.3** Tool authorization against the authenticated Lean native policy and one publication
+transaction shared by the development and installed CLIs. Owner decision, 2026-12-07:
+
+1. Use pure Lean and the Lean runtime under `P_lean_runtime`. No C, `extern` or `unsafe`.
+2. Build in a fresh temporary directory beside the destination. Refuse an existing non-empty
+   `-o DIR` and any other existing entry. Replacing a published generation is refused.
+3. Validate the exact file inventory, flush output and publish by a single rename to an absent
+   target. `P_output_directory_exclusive` assumes no other process modifies the output directory,
+   the private stage or the paths to them during the build. It covers the race between checking
+   absence and renaming: an empty directory created concurrently in that interval may be
+   replaced, while a non-empty directory makes rename fail and the build refuses.
+4. No fsync or host-failure durability claim. Replay catches incomplete output after power loss.
+   Process interruption can leave a stale stage. A later build allocates its own fresh stage.
 
 **7d.4** The existing Lean SHA-256 (`Concrete/Artifact/Sha256.lean`, with its executable
 specification and test vectors) and canonical framing (`Concrete/Artifact/Encoding.lean`),
@@ -218,8 +213,7 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
 
 <a id="step-7d-estimate"></a>
 The base 7d work is estimated at 2,000–4,000 Lean lines and 500–1,200 gate lines.
-It adds no foreign code. The trust ban in 7d.3 excludes foreign code unless the owner grants
-a narrow exception. Allow roughly 4–8 additional engineering days for proof, codec
+It adds no foreign code. The 2026-12-07 owner decision keeps 7d.3 in pure Lean. Allow roughly 4–8 additional engineering days for proof, codec
 and control work. The plan's other estimates: finishing 7c 1–3 engineering days; 7d.1 3–5 days;
 exact-SHA closure 1–3 days plus CI and sign-off; the combined reseal 1–2 engineering weeks
 including the spike. All estimates exclude CI queue time and review time.

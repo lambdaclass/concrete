@@ -1,5 +1,6 @@
 import Concrete.Native.Runner
 import Concrete.Driver.Build
+import Concrete.Native.Publication
 
 /-!
 # The native build of a selection (R-0743 step 7d.2)
@@ -7,12 +8,11 @@ import Concrete.Driver.Build
 `buildSelection` runs the native continuation of the outputs one `concrete build` selects
 (`Driver.selectBuild`): for each backend it builds the plan (`llvmPlan`, `lcbPlan`) for the stage
 directory, runs it (`run`), and accepts the trace (`check`) or reports the exact reason. A second
-run of the same plans in a sibling replay directory must write the same bytes at every output.
+run of the same plans in a private replay directory must write the same bytes at every output.
 The stage then holds the roots, the jobs' outputs, each backend's `sha256sum` inventory
 (`<backend>.link.sha256`) and trace (`<backend>.trace`), and the runtime premise receipt.
 
-Publication is 7d.3's transaction; until then `publishNew` moves a completed stage into place only
-at an absent output path, by one rename.
+Both CLIs use `buildInto` to publish the completed, validated stage by one rename.
 -/
 
 open System
@@ -61,11 +61,14 @@ def runAccepted (policy : Policy) (stage : FilePath) (plans : List (String × Pl
 
 /-- A fresh directory beside `dir`, created exclusively. -/
 def freshSibling (dir : FilePath) (label : String) : IO FilePath := do
-  let parent := (dir.parent.getD ".")
+  let parent ← IO.FS.realPath (dir.parent.getD ".")
+  -- Keep the destination distinct even on case-insensitive filesystems.
+  let stagePrefix := if (dir.fileName.getD "").toLower.startsWith ".concrete-" then
+    ".stage-concrete-" else ".concrete-"
   let pid ← IO.Process.getPID
   let mut attempt := 0
   repeat
-    let candidate := parent / s!".concrete-{label}-{pid}-{attempt}"
+    let candidate := parent / s!"{stagePrefix}{label}-{pid}-{attempt}"
     try
       IO.FS.createDir candidate
     catch e =>
@@ -75,7 +78,7 @@ def freshSibling (dir : FilePath) (label : String) : IO FilePath := do
         attempt := attempt + 1
         continue
       | _ => throw e
-    return ← IO.FS.realPath candidate
+    return candidate
   throw (IO.userError "unreachable")
 
 private def verifyRetained (stage : FilePath) (builds : List AcceptedBuild) :
@@ -93,7 +96,7 @@ same bytes at every output, and write the inventories, traces and runtime premis
 def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
     ExceptT Refusal IO (List AcceptedBuild) := do
   let built ← runAccepted p stage (← liftExcept (selectionPlans selection p stage))
-  let replay ← toolIO "create the replay directory" (freshSibling stage "replay")
+  let replay ← toolIO "create the replay directory" (freshSibling (stage / "replay") "replay")
   try
     let replayed ← runAccepted p replay (← liftExcept (selectionPlans selection p replay))
     verifyRetained replay replayed
@@ -103,7 +106,7 @@ def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
       unless build.trace.records.map (·.outputs) == again.trace.records.map (·.outputs) do
         throw (.toolFailure s!"{build.backend} native build differs from its pinned replay")
   finally
-    try IO.FS.removeDirAll replay catch _ => pure ()
+    toolIO "remove the replay directory" (IO.FS.removeDirAll replay)
   verifyRetained stage built
   toolIO "write the build records" do
     for build in built do
@@ -112,13 +115,16 @@ def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
     writeNew (stage / "runtime-premises.txt") Premises.runtimeReceipt.toUTF8
   return built
 
-private def verifyStageInventory (stage : FilePath) (names : Array String) : IO Unit := do
+private def verifyStageInventory (stage : FilePath) (names : Array String) :
+    IO Publication.Inventory := do
   let entries ← stage.readDir
-  unless entries.size == names.size do
-    throw (IO.userError "stage contains an unexpected number of artifacts")
+  let actual := entries.toList.map (·.fileName)
+  unless Publication.validate names.toList actual do
+    throw (IO.userError "stage contains an unexpected artifact inventory")
   for entry in entries do
-    unless names.contains entry.fileName && (← entry.path.symlinkMetadata).type == .file do
+    unless (← entry.path.symlinkMetadata).type == .file do
       throw (IO.userError s!"unexpected stage entry: {entry.fileName}")
+  return actual
 
 private def requireAbsent (dir : FilePath) : ExceptT Refusal IO Unit := do
   let occupied ← toolIO "inspect the output directory" do
@@ -127,33 +133,41 @@ private def requireAbsent (dir : FilePath) : ExceptT Refusal IO Unit := do
     | .error (.noFileOrDirectory ..) => pure false
     | .error e => throw e
   if occupied then
-    throw (.toolFailure (s!"output directory exists: {dir}; replacing a published build " ++
-      "is not available until the publication transaction lands"))
+    throw (.toolFailure (s!"output directory exists: {dir}; replacing a published generation " ++
+      "is refused; choose an absent output path"))
 
-/-- Interim publication checks that `dir` is absent before renaming the completed stage. The
-rename can replace an empty directory created after the check. Step 7d.3 owns the
-absent-at-commit guarantee and replacement of published generations. -/
+/-- Commit by a single rename. Under `P_output_directory_exclusive` the absence check
+remains valid at commit. The runtime's rename does not provide a durability guarantee. -/
 def publishNew (stage dir : FilePath) : ExceptT Refusal IO Unit := do
   requireAbsent dir
   toolIO "publish the build" (IO.FS.rename stage dir)
 
-/-- `concrete build` after selection: build in a fresh stage beside `dir`, then publish. -/
-def buildInto (p : Policy) (dir : FilePath) (selection : Selection) :
+/-- Shared CLI transaction. `P_output_directory_exclusive` protects the destination and stage
+while the authenticated plans run, their records are flushed, and the stage is renamed.
+`flush` is the final output action before commit. -/
+def buildInto (p : Policy) (dir : FilePath) (selection : Selection)
+    (flush : ExceptT Refusal IO Unit :=
+      writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n") :
     ExceptT Refusal IO Unit := do
   let normalized := dir.toString.dropEndWhile (· == FilePath.pathSeparator) |>.toString
-  if normalized.isEmpty then
-    throw (.toolFailure s!"invalid output directory: {dir}")
   let dir := FilePath.mk normalized
+  let some name := dir.fileName | throw (.toolFailure s!"invalid output directory: {dir}")
+  if normalized.contains (Char.ofNat 0) then
+    throw (.toolFailure s!"invalid output directory: {dir}")
   requireAbsent dir
+  let parent ← toolIO "prepare the output parent" do
+    let parent := dir.parent.getD "."
+    IO.FS.createDirAll parent
+    IO.FS.realPath parent
+  let dir := parent / name
   let stage ← toolIO "create the build stage" (freshSibling dir "build")
-  try
+  let prepare : ExceptT Refusal IO Publication.Inventory := do
     let built ← buildSelection p stage selection
+    -- Step 7d.4 writes the receipt here, using the accepted builds before inventory validation.
     let plans := built.map fun b => (b.backend, b.plan)
     toolIO "verify the stage inventory" (verifyStageInventory stage (artifactNames plans))
-    writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"
-    publishNew stage dir
-  finally
-    if ← stage.pathExists then
-      try IO.FS.removeDirAll stage catch _ => pure ()
+  ExceptT.mk <| Publication.complete prepare.run flush.run
+    (fun _ => (publishNew stage dir).run)
+    (toolIO "remove the build stage" (IO.FS.removeDirAll stage)).run
 
 end Concrete.Native

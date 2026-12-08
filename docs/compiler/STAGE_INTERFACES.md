@@ -693,6 +693,7 @@ intermediate Memory program
 | `P_lean_kernel` | implementation | external | the Lean kernel checks the stated theorems correctly | Continuing proof-checking trust | — |
 | `P_lean_compiler` | toolchain | external | the pinned Lean compiler and its native toolchain faithfully build the concrete executable | R-0521 / R-0552 (artifact correspondence) | — |
 | `P_lean_runtime` | environment | external | the Lean runtime faithfully runs concrete, including its IO | R-0521 / R-0552 (artifact correspondence) | — |
+| `P_output_directory_exclusive` | environment | Concrete.Premises.P_output_directory_exclusive; Concrete.Native.Publication.model_success; Concrete.Native.Publication.model_failure; Concrete.Native.buildInto | no other process modifies the output directory, the private stage or the paths to them during the build | Continuing build environment premise | — |
 
 The production platform reference registry is empty (LP0 / R-0505). The Lean kernel, Lean compiler, and Lean
 runtime assumptions apply to checking proofs and executing the distributed tool.

@@ -227,6 +227,20 @@ def composed : List ComposedTheorem := [
 def ComposedTheorem.line (entry : ComposedTheorem) : String :=
   s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope}; image step: {entry.image} [{entry.imageStatement} proved by {entry.imageTheorem}]; open beyond its conclusion: {", ".intercalate entry.openBeyond}"
 
+/-- Other processes leave the destination and the build's private stage unchanged, including
+the directory entries through which the transaction reaches them. The publication model
+projects those paths to its local filesystem state. -/
+def P_output_directory_exclusive {State : Type} (interfere : State → State) : Prop :=
+  ∀ state, interfere state = state
+
+def outputDirectoryExclusive : Premise :=
+  ⟨"P_output_directory_exclusive", .environment, "Continuing build environment premise",
+    [.declaration `Concrete.Premises.P_output_directory_exclusive,
+      .declaration `Concrete.Native.Publication.model_success,
+      .declaration `Concrete.Native.Publication.model_failure,
+      .declaration `Concrete.Native.buildInto],
+    "no other process modifies the output directory, the private stage or the paths to them during the build", none⟩
+
 /-- Open trust boundaries for both Slice 0 build paths and the distributed tool. -/
 def all : List Premise :=
   external.map (fun p => (image p).premise) ++ [
@@ -238,7 +252,8 @@ def all : List Premise :=
     "the pinned Lean compiler and its native toolchain faithfully build the concrete executable", none⟩,
   ⟨"P_lean_runtime", .environment, "R-0521 / R-0552 (artifact correspondence)",
     [.external],
-    "the Lean runtime faithfully runs concrete, including its IO", none⟩
+    "the Lean runtime faithfully runs concrete, including its IO", none⟩,
+  outputDirectoryExclusive
 ]
 
 /-- The environment assumptions left open even after image validation and stack proof. -/

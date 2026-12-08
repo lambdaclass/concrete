@@ -6,6 +6,9 @@ import ConcreteChecks.NativeBoundary
 
 open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate
 
+example {State : Type} (interfere : State → State) :
+    P_output_directory_exclusive interfere ↔ ∀ state, interfere state = state := Iff.rfl
+
 private def locationExists (env : Environment) (id : String) : Location → IO Bool
   | .declaration name => pure (env.contains name)
   | .privateDeclaration mod name => do
@@ -363,6 +366,12 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   if (← liftTermElabM <| stageDischargeMatches ``P_source_core
       ``Concrete.registeredSlice0Frontend_refines) then
     throwError "discharge control accepted refinement starting after elaboration"
+  let [publication] := all.filter (·.id == "P_output_directory_exclusive")
+    | throwError "expected exactly one output-directory exclusivity premise"
+  unless publication.trust == .environment && publication.locations.map Location.render ==
+      ["Concrete.Premises.P_output_directory_exclusive", "Concrete.Native.Publication.model_success",
+       "Concrete.Native.Publication.model_failure", "Concrete.Native.buildInto"] do
+    throwError "wrong output-directory exclusivity contract or citations"
   for p in all do
     if p.locations.isEmpty then
       throwError "{p.id}: missing boundary citation"

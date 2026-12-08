@@ -128,16 +128,75 @@ private def checkLinkEvidence (selection : Selection) (p : Policy) (backend : St
   checkBaseline s!"{backend} with substituted pin and its own digest" actual trace
   expectReason s!"{backend} substituted pinned input" expected trace (.substitutedInput index path)
 
+private def publicationStages (dir : FilePath) : IO (List FilePath) := do
+  return (← dir.readDir).toList.filterMap fun entry =>
+    if entry.fileName.startsWith ".concrete-build-" then some entry.path else none
+
+private def checkPublication (p : Policy) (selection : Selection) (targetName policyPath : String) :
+    IO Unit := do
+  let dir : FilePath := "publication-controls"
+  let out := dir / "out"
+  IO.FS.createDir dir
+  let occupied := dir / "occupied"
+  IO.FS.createDir occupied
+  writeNew (occupied / "keep") "previous generation".toUTF8
+  let file := dir / "file"
+  writeNew file "existing file".toUTF8
+  let dangling := dir / "dangling"
+  let link ← IO.Process.output { cmd := "ln", args := #["-s", "missing-target", dangling.toString] }
+  ensure (link.exitCode == 0) s!"create the dangling control: {link.stderr}"
+  for path in [occupied, file, dangling] do
+    match ← (buildInto p path selection).run with
+    | .ok () => throw (IO.userError s!"publication replaced {path}")
+    | .error (.toolFailure reason) =>
+      ensure (reason == (s!"output directory exists: {path}; replacing a published generation " ++
+        "is refused; choose an absent output path")) s!"wrong publication refusal for {path}: {reason}"
+    | .error refusal => throw (IO.userError s!"wrong publication refusal for {path}: {refusal.render}")
+  ensure ((← occupied.readDir).toList.map (·.fileName) == ["keep"] &&
+    (← IO.FS.readFile (occupied / "keep")) == "previous generation" &&
+    (← IO.FS.readFile file) == "existing file" &&
+    (← dangling.symlinkMetadata).type == .symlink && !(← dangling.pathExists))
+    "publication changed an existing destination"
+  let injected := Refusal.toolFailure "injected failure before publication rename"
+  let result ← (buildInto p out selection (throw injected)).run
+  match result with
+  | .error refusal => ensure (refusal.render == injected.render) s!"publication fault: {refusal.render}"
+  | .ok () => throw (IO.userError "publication ignored the pre-rename failure")
+  ensure (!(← out.pathExists) && (← publicationStages dir).isEmpty)
+    "pre-rename failure left a destination or stage"
+  let interrupted ← IO.Process.output {
+    cmd := (← IO.appPath).toString, args := #["interrupt", targetName, policyPath] }
+  ensure (interrupted.exitCode == 71 && !(← out.pathExists))
+    s!"interrupted publication reached the destination: {interrupted.stderr}"
+  let [stale] ← publicationStages dir
+    | throw (IO.userError "interrupted publication did not leave exactly one stage")
+  let marker := stale / "interrupted"
+  writeNew marker "stale generation".toUTF8
+  match ← (buildInto p out selection).run with
+  | .ok () => pure ()
+  | .error e => throw (IO.userError e.render)
+  ensure ((← publicationStages dir) == [stale] && (← IO.FS.readFile marker) == "stale generation" &&
+    !(← (out / "interrupted").pathExists)) "the next build touched the interrupted stage"
+  for backend in ["llvm", "lcb"] do
+    ensure (← (out / s!"{backend}.exe").pathExists) "the next build failed to publish its own image"
+  IO.println "ok   publication cleans up on refusal and ignores interrupted stages"
+
 def main (args : List String) : IO Unit := do
-  let [targetName, policyPath] := args
+  let interrupt := args.head? == some "interrupt"
+  let [targetName, policyPath] := if interrupt then args.drop 1 else args
     | throw (IO.userError "usage: runner-controls TARGET POLICY")
   let target ← IO.ofExcept (Target.decode targetName)
   let p ← IO.ofExcept (decode target (← IO.FS.readFile policyPath))
   verifyFiles p
-  IO.FS.createDirAll "controls"
   let selection ← match ← (selectBuild "answer.con" none (pure target.lcb)).run with
     | .ok selection => pure selection
     | .error refusal => throw (IO.userError refusal.render)
+  if interrupt then
+    match ← (buildInto p "publication-controls/out" selection (liftM (IO.Process.exit 71))).run with
+    | .ok () => throw (IO.userError "interruption returned")
+    | .error refusal => throw (IO.userError refusal.render)
+  checkPublication p selection targetName policyPath
+  IO.FS.createDirAll "controls"
   -- Baselines: both backends' real runs are accepted, and their images behave alike.
   let mut observed := #[]
   for backend in ["llvm", "lcb"] do
