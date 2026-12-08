@@ -15,6 +15,7 @@ private def denied (name : Name) : Bool :=
   let name := privateToUserName name
   name == `Concrete.Memory.SSARenamingCheck.WorkPlan.spec ||
   name == `ConcreteSpec.WorkM.result ||
+  name == `ConcreteSpec.WorkM.finish ||
   name == `ConcreteSpec.NameTrie.key ||
   name == `ConcreteSpec.IndexedContext.snapshot ||
   name == `Concrete.Memory.SSARenamingCheck.DistinctKey.path ||
@@ -316,7 +317,7 @@ private def reviewedRecursion (parent name : Name) : Bool :=
   let parent := privateToUserName parent
   (name == `List.brecOn &&
     (parent == `ConcreteSpec.NameTrie.indexDeclarationsWork ||
-      parent == `ConcreteSpec.StageInterface.SurfacePreparation.bodyContextWithWork ||
+      parent == `ConcreteSpec.StageInterface.SurfacePreparation.bodyContextFrom ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.body1WithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.body0Work ||
@@ -329,7 +330,7 @@ private def reviewedRecursion (parent name : Name) : Bool :=
        `ConcreteSpec.IndexedContext.emitPendingWithWork,
        `ConcreteSpec.IndexedContext.finishRowsWithWork,
        `ConcreteSpec.StageInterface.straightOperationsFrom,
-       `ConcreteSpec.Core.KeyConstruct.mapSiblingKeysFromWithWork].contains parent ||
+       `ConcreteSpec.StageInterface.bindingOriginsFrom].contains parent ||
       [`ConcreteSpec.StageInterface.rowWithWork, `ConcreteSpec.StageInterface.findBindingWithWork,
        `ConcreteSpec.StageInterface.locatedRowsWithWork, `ConcreteSpec.StageInterface.relatedWithWork].contains parent ||
       [static ++ `matchFunctionAdds, static ++ `checkFrameRows].contains parent ||
@@ -371,7 +372,7 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
     (parent == check ++ `starts && name == `ConcreteSpec.Core.instDecidableEqBlockId)
   -- The only string comparison in the diagnostic pre-scan is with the
   -- fixed spelling `abort`. The pre-scan charges its bytes at that call.
-  (parent == `ConcreteSpec.StageInterface.SurfacePreparation.bodyContextWithWork._f &&
+  (parent == `ConcreteSpec.StageInterface.SurfacePreparation.bodyContextFrom._f &&
     name == `instDecidableEqString) ||
   -- This projection recognizes only the outer expression constructor.
   (parent == `ConcreteSpec.Surface1.Expr.materialized._sparseCasesOn_1 &&
@@ -389,6 +390,10 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
     [`ConcreteSpec.StageInterface.SurfacePreparation.body0Work._aux_1,
      `ConcreteSpec.StageInterface.SurfacePreparation.checkDeclaration,
      `ConcreteSpec.StageInterface.SurfacePreparation.checkBinderWithWork].contains parent) ||
+  (name == `ConcreteSpec.WorkM.finish &&
+    [`ConcreteSpec.StageInterface.CoreInput.checkStatic, `ConcreteSpec.Admission.checkInput,
+     `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1,
+     `ConcreteSpec.StageInterface.SurfacePreparation.bodyContext].contains parent) ||
   -- These compatibility boundaries expose both components to the existing
   -- pair-based callers. Lean also reduces bind into its fields in the listed
   -- recursive workers' generated bodies.
@@ -401,10 +406,7 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
      `ConcreteSpec.IndexedContext.atomBoundsWithWork,
      `ConcreteSpec.IndexedContext.checkNamedBindingWithWork,
      `ConcreteSpec.IndexedContext.finishIndexedWithWork,
-     `ConcreteSpec.IndexedContext.keyWork,
-     `ConcreteSpec.StageInterface.checkLocatedWork,
-     `ConcreteSpec.StageInterface.CoreInput.checkStatic,
-     `ConcreteSpec.Admission.checkInput,
+
      `ConcreteSpec.StageInterface.projectDischarge,
      `ConcreteSpec.NameTrie.indexDeclarations,
      `ConcreteSpec.NameTrie.indexDeclarationsWork._f,
@@ -414,7 +416,6 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
      `ConcreteSpec.findDeclWithWork,
      `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0,
      `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0Work,
-     `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork,
      `ConcreteSpec.StageInterface.SurfacePreparation.body1WithWork._f,
      `ConcreteSpec.StageInterface.SurfacePreparation.body0Work._f,
      `ConcreteSpec.StageInterface.SurfacePreparation.expr0Work._f,
@@ -431,10 +432,6 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   -- Each converted Slice 0 row reserves its at most two operand spans and reversal.
   (parent == `ConcreteSpec.StageInterface.locatedRowsWithWork._f &&
     [`List.map, `List.reverse].contains name) ||
-  -- Carrier conversion reserves reversal as it visits rows.
-  (name == `List.reverse &&
-    [`ConcreteSpec.StageInterface.straightOperationsFrom._f,
-     `ConcreteSpec.Core.KeyConstruct.mapSiblingKeysFromWithWork._f].contains parent) ||
   -- The fixed-width key worker charges each indexed bit query.
   (parent == `ConcreteSpec.IndexedContext.bitsWork._f && name == `Nat.testBit) ||
   -- These projected types describe early operands; the corresponding evaluator is unused.
@@ -455,9 +452,10 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
 
   (parent == `ConcreteSpec.StageInterface.CoreInput.decode && name == `ConcreteSpec.Core.instDecidableEqSliceId) ||
   (parent == `ConcreteSpec.StageInterface.StraightProgram.locateWithWork && name == `List.zip) ||
-  (parent == `ConcreteSpec.Admission.emitKnownRowsWithWork && [`List.toArray, `Nat.mul].contains name) ||
-  (parent == `ConcreteSpec.StageInterface.AdmissionView.originTableWithWork &&
-    [`List.zipIdx, `List.toArray, `Array.push, `Nat.mul].contains name) ||
+  (name == `Array.push &&
+    [`ConcreteSpec.StageInterface.AdmissionView.originTableWithWork,
+     `ConcreteSpec.StageInterface.bindingOriginsFrom._f,
+     `ConcreteSpec.StageInterface.straightOperationsFrom._f].contains parent) ||
   (name == `Nat.mul &&
     [`ConcreteSpec.IndexedContext.inferAtomTypeWithWork,
      `ConcreteSpec.IndexedContext.knownAddWithWork,

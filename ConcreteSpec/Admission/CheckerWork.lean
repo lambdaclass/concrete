@@ -822,18 +822,18 @@ private theorem convertedDecls_emptyLinear (rows : List (Name × Surface0.Span))
   exact ⟨rfl, rfl⟩
 
 private def checkLocatedWork {β : Type} (emit : PendingDischarge → β × Nat)
-    (located : StraightProgram) (policy : ArithmeticPolicy) : WorkM (Except Refusal (List β)) := do
-  let ⟨declarations, converted⟩ ← (convertDeclarations located.declarations).attach
-  WorkM.charge 1
-  let validated := checkedDeclIndex declarations
-  WorkM.charge validated.2
-  match checked : validated.1 with
-  | .error refusal => pure (.error refusal)
-  | .ok table =>
-    let index : StraightDeclIndex := ⟨declarations, table, checkedDeclIndex_represents _ checked,
-      converted ▸ convertedDecls_emptyLinear located.declarations⟩
-    WorkM.account (checkStraightBodyWithWork emit policy index located.ending
-      LocatedStraightBinding.statement located.bindings)
+    (located : StraightProgram) (policy : ArithmeticPolicy) : WorkM (Except Refusal (List β)) :=
+  WorkM.bind (convertDeclarations located.declarations).attach fun ⟨declarations, converted⟩ =>
+    WorkM.bind (WorkM.charge 1) fun _ =>
+      let validated := checkedDeclIndex declarations
+      WorkM.bind (WorkM.charge validated.2) fun _ =>
+        match checked : validated.1 with
+        | .error refusal => pure (.error refusal)
+        | .ok table =>
+          let index : StraightDeclIndex := ⟨declarations, table, checkedDeclIndex_represents _ checked,
+            converted ▸ convertedDecls_emptyLinear located.declarations⟩
+          WorkM.account (checkStraightBodyWithWork emit policy index located.ending
+            LocatedStraightBinding.statement located.bindings)
 
 private def checkViewWithWork {β : Type} (emit : PendingDischarge → β × Nat)
     (view : AdmissionView) (policy : ArithmeticPolicy) : Except Refusal (List β) × Nat :=
@@ -882,7 +882,7 @@ private theorem checkViewWithWork_result {β : Type} (emit : PendingDischarge �
   have ref : checkDecls decls = ((checkedDeclIndex decls).1.map (fun _ => ())) := rfl
   simp only [checkViewWithWork, AdmissionView.locatedWithWork_result]
   change (checkLocatedWork emit view.located policy).result = _
-  simp only [checkLocatedWork, WorkM.attach, Bind.bind, WorkM.bind, WorkM.charge,
+  simp only [checkLocatedWork, WorkM.attach, WorkM.bind, WorkM.charge,
     checkProgramIndexed, coreProgram_shape]
   rw [← convertDeclarations_result, ref]
   dsimp only [decls, rows] at *
@@ -2025,7 +2025,7 @@ theorem AdmissionView.checkPositionsWithWork_bound (view : AdmissionView) (polic
   simp only [checkPositionsWithWork, checkViewWithWork, locatedWithWork_result]
   change view.locatedWithWork.2 + (checkLocatedWork projectPosition p policy).cost ≤ _
   unfold checkLocatedWork admissionWorkBudget
-  simp only [WorkM.attach, Bind.bind, WorkM.bind, WorkM.charge, convertDeclarations_cost]
+  simp only [WorkM.attach, WorkM.bind, WorkM.charge, convertDeclarations_cost]
   split
   · simp only [Pure.pure, WorkM.pure]
     omega
@@ -2098,7 +2098,7 @@ theorem AdmissionView.checkPositionsWithWork_count (view : AdmissionView) (polic
     discharges.length ≤ view.located.bindings.length := by
   simp only [checkPositionsWithWork, checkViewWithWork, locatedWithWork_result] at ran
   change (checkLocatedWork projectPosition view.located policy).result = _ at ran
-  simp only [checkLocatedWork, WorkM.attach, Bind.bind, WorkM.bind, WorkM.charge] at ran
+  simp only [checkLocatedWork, WorkM.attach, WorkM.bind, WorkM.charge] at ran
   split at ran
   · contradiction
   · exact checkStraightBodyWithWork_dischargeCount projectPosition policy _ view.located.ending

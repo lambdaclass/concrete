@@ -2224,31 +2224,42 @@ theorem expr1_equation (scope : Scope) (s : State1) (expr : Surface1.Expr) :
 /-- Find the first terminator kind for preparation diagnostics. Charge one tick
 for inspecting a list cell and five ticks for comparing a call with the fixed
 UTF-8 spelling `abort`. The empty-list branch also costs one tick. -/
-def bodyContextWithWork : List Surface1.Statement → CoreContext × Nat
-  | [] | .ret .. :: _ => (.returning, 1)
-  | .call name .. :: rest =>
-    if name = "abort" then (.aborting, 6)
-    else
-      let (context, work) := bodyContextWithWork rest
-      (context, work + 6)
-  | .bind .. :: rest =>
-    let (context, work) := bodyContextWithWork rest
-    (context, work + 1)
+private def bodyContextFrom : List Surface1.Statement → Nat → WorkM CoreContext
+  | [], work | .ret .. :: _, work =>
+    WorkM.bind (WorkM.charge (work + 1)) fun _ => pure .returning
+  | .call name .. :: rest, work =>
+    if name = "abort" then
+      WorkM.bind (WorkM.charge (work + 6)) fun _ => pure .aborting
+    else bodyContextFrom rest (work + 6)
+  | .bind .. :: rest, work => bodyContextFrom rest (work + 1)
+
+def bodyContextWithWork (body : List Surface1.Statement) : WorkM CoreContext :=
+  bodyContextFrom body 0
 
 def bodyContext (body : List Surface1.Statement) : CoreContext :=
-  (bodyContextWithWork body).1
+  (bodyContextWithWork body).finish
+
+private theorem bodyContextFrom_work_le (body : List Surface1.Statement) (work : Nat) :
+    (bodyContextFrom body work).cost ≤ work + 6 * body.length + 1 := by
+  induction body generalizing work with
+  | nil => exact Nat.le_refl _
+  | cons statement rest ih =>
+    cases statement <;> simp only [bodyContextFrom, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure,
+      List.length_cons]
+    · have tail := ih (work + 1)
+      omega
+    · omega
+    · split
+      · change work + 6 ≤ _
+        omega
+      · have tail := ih (work + 6)
+        omega
 
 /-- The diagnostic pre-scan is bounded even when preparation subsequently
 refuses before reaching the body. -/
 theorem bodyContext_work_le (body : List Surface1.Statement) :
-    (bodyContextWithWork body).2 ≤ 6 * body.length + 1 := by
-  induction body with
-  | nil => decide
-  | cons statement rest ih =>
-    cases statement <;> simp only [bodyContextWithWork, List.length_cons]
-    · omega
-    · omega
-    · split <;> omega
+    (bodyContextWithWork body).cost ≤ 6 * body.length + 1 := by
+  simpa [bodyContextWithWork] using bodyContextFrom_work_le body 0
 
 /-- `Surface1.StructDeclared` refused at the written name, at the Core position of the
 statement being prepared: an annotation's name (`annotation`) or a destructure's struct name
@@ -3124,33 +3135,33 @@ theorem body1_work_le {ScopeIndex : Type} (resolve : ScopeIndex → String → O
 /-- Measure preparation in written order. Refusal retains the diagnostic
 pre-scan, declaration and body work executed before the first failure. -/
 def prepareSurface1WithWork (src : Surface1.SourceProgram) :
-    Except RefusalCause StraightProgram × Nat :=
-  let (context, diagnosticWork) := bodyContextWithWork src.body
-  let (indexed, declarationWork) := NameTrie.indexDeclarations (fun d : Surface1.Decl => ⟨d.name⟩)
-    (fun i d => declRefusal context d (.duplicateStructName i ⟨d.name⟩))
-    (checkDeclaration context) .empty 0 src.decls
-  let work := diagnosticWork + declarationWork
-  match indexed with
-  | .error issue => (.error issue, work)
-  | .ok index =>
-    letI : Decidable (Slice0Rules.EntryName src.name) := inferInstanceAs (Decidable (src.name = "main"))
-    if ¬ Slice0Rules.EntryName src.name then (.error (.surface (.unexpectedEntry src.nameSpan)), work + 4)
-    else
-      let declarations := declarationOriginsWithWork src.decls [] 0
-      let (result, bodyWork) := body1WithWork resolveLocalWithWork extendLocalsWithWork
-        (declaredWithWork index) declarations.result context src.closeBrace 0 .empty { emitted := ⟨0, rfl⟩ } src.body
-      (result, work + 4 + declarations.cost + bodyWork)
+    WorkM (Except RefusalCause StraightProgram) :=
+  WorkM.bind (bodyContextWithWork src.body) fun context =>
+    let indexed := NameTrie.indexDeclarations (fun d : Surface1.Decl => ⟨d.name⟩)
+      (fun i d => declRefusal context d (.duplicateStructName i ⟨d.name⟩))
+      (checkDeclaration context) .empty 0 src.decls
+    WorkM.bind (WorkM.account indexed) fun index =>
+      match index with
+      | .error issue => pure (.error issue)
+      | .ok index =>
+        WorkM.bind (WorkM.charge 4) fun _ =>
+          letI : Decidable (Slice0Rules.EntryName src.name) := inferInstanceAs (Decidable (src.name = "main"))
+          if ¬ Slice0Rules.EntryName src.name then pure (.error (.surface (.unexpectedEntry src.nameSpan)))
+          else
+            WorkM.bind (declarationOriginsWithWork src.decls [] 0) fun declarations =>
+              WorkM.account (body1WithWork resolveLocalWithWork extendLocalsWithWork
+                (declaredWithWork index) declarations context src.closeBrace 0 .empty {} src.body)
 
 /-- The registered preparation result is the projection of the measured entry. -/
 def prepareSurface1 (src : Surface1.SourceProgram) (_purpose : Purpose := .admission) :
     Except RefusalCause StraightProgram :=
-  (prepareSurface1WithWork src).1
+  (prepareSurface1WithWork src).finish
 
 /-- Closed structural budget from statement count, written identifier bytes,
 expression shape, declarations and emitted rows. The same bound covers all
 refusal branches and success. -/
 theorem prepareSurface1_work_le (src : Surface1.SourceProgram) :
-    (prepareSurface1WithWork src).2 ≤
+    (prepareSurface1WithWork src).cost ≤
       6 * src.body.length +
       (src.decls.map fun d => 49 * d.name.utf8ByteSize + 4 + declarationReservationWork).sum +
       2 * src.decls.length + (src.body.map bodyStatementBudget).sum + 6 := by
@@ -3165,22 +3176,14 @@ theorem prepareSurface1_work_le (src : Surface1.SourceProgram) :
     (checkDeclaration context) (fun _ => declarationReservationWork)
     (fun _ _ => Nat.le_refl _) NameTrie.empty 0 src.decls
   change scan.2 ≤ (src.decls.map fun d => 49 * d.name.utf8ByteSize + 4 + declarationReservationWork).sum at declarations
-  simp only [prepareSurface1WithWork]
-  change (match scan.1 with
-    | .error issue => (Except.error issue, (bodyContextWithWork src.body).2 + scan.2)
-    | .ok index =>
-      if ¬ Slice0Rules.EntryName src.name then
-        (Except.error (RefusalCause.surface (.unexpectedEntry src.nameSpan)), (bodyContextWithWork src.body).2 + scan.2 + 4)
-      else
-        let origins := declarationOriginsWithWork src.decls [] 0
-        let (result, bodyWork) := body1WithWork resolveLocalWithWork extendLocalsWithWork
-          (declaredWithWork index) origins.result context src.closeBrace 0 .empty {} src.body
-        (result, (bodyContextWithWork src.body).2 + scan.2 + 4 + origins.cost + bodyWork)).2 ≤ _
+  dsimp only [prepareSurface1WithWork, WorkM.bind, WorkM.charge, WorkM.account, Pure.pure, WorkM.pure]
   split
-  · omega
+  · change (bodyContextWithWork src.body).cost + (scan.2 + 0) ≤ _
+    omega
   · rename_i index _
     split
-    · omega
+    · change (bodyContextWithWork src.body).cost + (scan.2 + (4 + 0)) ≤ _
+      omega
     · have body := body1_work_le resolveLocalWithWork extendLocalsWithWork (declaredWithWork index)
         resolveLocal_work_le (fun n x i => Nat.le_of_eq (extendLocals_work n x i))
         (declared_work_le index) (declarationOriginsWithWork src.decls [] 0).result
@@ -3189,7 +3192,8 @@ theorem prepareSurface1_work_le (src : Surface1.SourceProgram) :
       let run := body1WithWork resolveLocalWithWork extendLocalsWithWork (declaredWithWork index)
         (declarationOriginsWithWork src.decls [] 0).result context src.closeBrace 0 .empty {} src.body
       change run.2 ≤ 0 + (src.body.map bodyStatementBudget).sum + 1 at body
-      change (bodyContextWithWork src.body).2 + scan.2 + 4 + 2 * src.decls.length + run.2 ≤ _
+      change (bodyContextWithWork src.body).cost +
+        (scan.2 + (4 + (2 * src.decls.length + run.2))) ≤ _
       omega
 
 theorem prepareSurface1_eq (src : Surface1.SourceProgram) (purpose : Purpose) :
@@ -3202,8 +3206,9 @@ theorem prepareSurface1_eq (src : Surface1.SourceProgram) (purpose : Purpose) :
       body1 src.declNames (declarationOriginsWithWork src.decls [] 0).result context src.closeBrace
         [] {} src.body) := by
   unfold prepareSurface1 declsChecked declsCheckedWithWork NameTrie.checkDeclarations
-  simp only [prepareSurface1WithWork, bodyContext]
-  generalize hc : (bodyContextWithWork src.body).1 = context
+  dsimp only [prepareSurface1WithWork, bodyContext, WorkM.finish, WorkM.bind, WorkM.account,
+    WorkM.charge, Pure.pure, WorkM.pure]
+  generalize hc : (bodyContextWithWork src.body).result = context
   cases hi : (NameTrie.indexDeclarations (fun d : Surface1.Decl => ⟨d.name⟩)
     (fun i d => declRefusal context d (.duplicateStructName i ⟨d.name⟩))
     (checkDeclaration context) .empty 0 src.decls).1 with
@@ -3222,10 +3227,9 @@ theorem prepareSurface1_eq (src : Surface1.SourceProgram) (purpose : Purpose) :
       (fun name => by simp only [resolveLocalWithWork, NameTrie.lookupName_result]; cases NameTrie.key ⟨name⟩ <;> rfl) {} src.body
     simp only [Except.map, Bind.bind, Except.bind, body1, body1WithWork_result]
     by_cases main : Slice0Rules.EntryName src.name
-    · simp only [main, not_true_eq_false, ↓reduceIte, Pure.pure, Except.pure]
+    · simp only [main, not_true_eq_false, ↓reduceIte, Except.pure]
       rw [lookupEq] at localEq
-      have initial : ({ emitted := ⟨0, rfl⟩ } : State1) = {} := rfl
-      rw [initial, lookupEq]
+      rw [lookupEq]
       exact localEq
     · simp [main, throw, throwThe, MonadExceptOf.throw]
 

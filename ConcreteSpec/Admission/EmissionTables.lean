@@ -1,69 +1,55 @@
 import ConcreteSpec.Admission.CheckerWork
 
-namespace ConcreteSpec.Core.KeyConstruct
-
-private def mapSiblingKeysFromWithWork {α β : Type}
-    (kind : ConstructKind) (name : α → ConstructName) (emit : α → FunctionRelativeKey → β) :
-    Nat → List α → List β → Nat → List β × Nat
-  | _, [], reversed, work => (reversed.reverse, work)
-  | ordinal, item :: rest, reversed, work =>
-    let root : KeyConstruct := ⟨kind, name item, []⟩
-    let next := if root.countsToward kind then ordinal + 1 else ordinal
-    mapSiblingKeysFromWithWork kind name emit next rest
-      (emit item ⟨[root.segmentAtOrdinal ordinal]⟩ :: reversed) (work + 8)
-
-private theorem mapSiblingKeysFrom_result {α β : Type}
-    (kind : ConstructKind) (name : α → ConstructName) (emit : α → FunctionRelativeKey → β)
-    (preceding : List KeyConstruct) (items : List α) (reversed : List β) (work : Nat) :
-    (mapSiblingKeysFromWithWork kind name emit (preceding.filter (countsToward kind)).length
-      items reversed work).1 =
-      reversed.reverse ++ mapSiblingKeys kind name emit preceding items := by
-  induction items generalizing preceding reversed work with
-  | nil => simp [mapSiblingKeysFromWithWork, mapSiblingKeys]
-  | cons item rest ih =>
-    let root : KeyConstruct := ⟨kind, name item, []⟩
-    have ordinal : ((preceding ++ [root]).filter (countsToward kind)).length =
-        if root.countsToward kind then (preceding.filter (countsToward kind)).length + 1
-        else (preceding.filter (countsToward kind)).length := by
-      cases p : root.countsToward kind <;> simp [List.filter_append, p]
-    simp only [mapSiblingKeysFromWithWork, mapSiblingKeys]
-    change (mapSiblingKeysFromWithWork kind name emit
-      (if root.countsToward kind then _ else _) rest
-      (emit item (root.key preceding) :: reversed) (work + 8)).1 =
-      reversed.reverse ++ (emit item (root.key preceding) ::
-        mapSiblingKeys kind name emit (preceding ++ [root]) rest)
-    rw [← ordinal, ih]
-    simp [List.reverse_cons, List.append_assoc]
-
-private theorem mapSiblingKeysFrom_cost {α β : Type}
-    (kind : ConstructKind) (name : α → ConstructName) (emit : α → FunctionRelativeKey → β)
-    (ordinal : Nat) (items : List α) (reversed : List β) (work : Nat) :
-    (mapSiblingKeysFromWithWork kind name emit ordinal items reversed work).2 =
-      work + 8 * items.length := by
-  induction items generalizing ordinal reversed work with
-  | nil => simp [mapSiblingKeysFromWithWork]
-  | cons item rest ih =>
-    simp only [mapSiblingKeysFromWithWork, ih, List.length_cons]
-    omega
-
-def mapSiblingKeysWithWork {α β : Type} (kind : ConstructKind) (name : α → ConstructName)
-    (emit : α → FunctionRelativeKey → β) (items : List α) : List β × Nat :=
-  mapSiblingKeysFromWithWork kind name emit 0 items [] 0
-
-theorem mapSiblingKeysWithWork_result {α β : Type} (kind : ConstructKind) (name : α → ConstructName)
-    (emit : α → FunctionRelativeKey → β) (items : List α) :
-    (mapSiblingKeysWithWork kind name emit items).1 = mapSiblingKeys kind name emit [] items := by
-  simpa [mapSiblingKeysWithWork] using mapSiblingKeysFrom_result kind name emit [] items [] 0
-
-theorem mapSiblingKeysWithWork_cost {α β : Type} (kind : ConstructKind) (name : α → ConstructName)
-    (emit : α → FunctionRelativeKey → β) (items : List α) :
-    (mapSiblingKeysWithWork kind name emit items).2 = 8 * items.length := by
-  simpa [mapSiblingKeysWithWork] using mapSiblingKeysFrom_cost kind name emit 0 items [] 0
-
-end ConcreteSpec.Core.KeyConstruct
-
 namespace ConcreteSpec.StageInterface
 open Core (SiteId KeyConstruct FunctionRelativeKey)
+
+private def bindingOrigin (binding : LocatedStraightBinding) (position : Nat) (key : FunctionRelativeKey) :
+    SiteId × Origin :=
+  earlyOrigin ⟨position⟩ binding.operationSpan earlyEntry key
+
+/-- Carry the ordinal used by stable keys and the position used by the table.
+Each visit appends its row directly, in written order. -/
+private def bindingOriginsFrom : List LocatedStraightBinding → Nat → Nat →
+    Array (SiteId × Origin) → Nat → WorkM (Array (SiteId × Origin))
+  | [], _, _, rows, spent => WorkM.bind (WorkM.charge spent) fun _ => pure rows
+  | binding :: rest, position, ordinal, rows, spent =>
+    let root : KeyConstruct := ⟨.binding, binding.name, []⟩
+    let next := if root.countsToward .binding then ordinal + 1 else ordinal
+    let row := bindingOrigin binding position ⟨[root.segmentAtOrdinal ordinal]⟩
+    bindingOriginsFrom rest (position + 1) next (rows.push row) (spent + 12)
+
+private theorem bindingOriginsFrom_result (items : List LocatedStraightBinding) (position : Nat)
+    (preceding : List KeyConstruct) (rows : Array (SiteId × Origin)) (spent : Nat) :
+    (bindingOriginsFrom items position (preceding.filter (KeyConstruct.countsToward .binding)).length
+      rows spent).result.toList =
+      rows.toList ++ KeyConstruct.mapSiblingKeys .binding (fun row => row.1.name)
+        (fun (binding, site) key => bindingOrigin binding site key) preceding (items.zipIdx position) := by
+  induction items generalizing position preceding rows spent with
+  | nil => simp [bindingOriginsFrom, WorkM.bind, Pure.pure, WorkM.pure, KeyConstruct.mapSiblingKeys]
+  | cons binding rest ih =>
+    let root : KeyConstruct := ⟨.binding, binding.name, []⟩
+    have ordinal : ((preceding ++ [root]).filter (KeyConstruct.countsToward .binding)).length =
+        if root.countsToward .binding then (preceding.filter (KeyConstruct.countsToward .binding)).length + 1
+        else (preceding.filter (KeyConstruct.countsToward .binding)).length := by
+      cases p : root.countsToward .binding <;> simp [List.filter_append, p]
+    simp only [bindingOriginsFrom, List.zipIdx_cons, KeyConstruct.mapSiblingKeys]
+    change (bindingOriginsFrom rest (position + 1)
+      (if root.countsToward .binding then _ else _)
+      (rows.push (bindingOrigin binding position (root.key preceding))) (spent + 12)).result.toList =
+      rows.toList ++ (bindingOrigin binding position (root.key preceding) ::
+        KeyConstruct.mapSiblingKeys .binding (fun row => row.1.name)
+          (fun (binding, site) key => bindingOrigin binding site key) (preceding ++ [root]) (rest.zipIdx (position + 1)))
+    rw [← ordinal, ih]
+    simp [List.append_assoc]
+
+private theorem bindingOriginsFrom_cost (items : List LocatedStraightBinding) (position ordinal : Nat)
+    (rows : Array (SiteId × Origin)) (spent : Nat) :
+    (bindingOriginsFrom items position ordinal rows spent).cost = spent + 12 * items.length := by
+  induction items generalizing position ordinal rows spent with
+  | nil => simp [bindingOriginsFrom, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+  | cons item rest ih =>
+    simp only [bindingOriginsFrom, ih, List.length_cons]
+    omega
 
 private def originAtEnd (p : StraightProgram) (position : Nat) : SiteId × Origin :=
   let construct : KeyConstruct := ⟨(match p.ending with | .ret .. => .return | .abort => .abort), .unnamed none, []⟩
@@ -77,13 +63,10 @@ private theorem originAtEnd_eq (p : StraightProgram) :
 /-- Build the stable origin rows once, then use their sequential positions.
 The positional array includes the terminating occurrence. -/
 def AdmissionView.originTableWithWork (view : AdmissionView) :
-    Array (SiteId × Origin) × Nat :=
-  let located := view.locatedWithWork
-  let rows := KeyConstruct.mapSiblingKeysWithWork .binding (fun row : LocatedStraightBinding × Nat => row.1.name)
-    (fun (binding, position) => earlyOrigin ⟨position⟩ binding.operationSpan earlyEntry)
-    located.1.bindings.zipIdx
-  let table := rows.1.toArray
-  (table.push (originAtEnd located.1 table.size), located.2 + rows.2 + 4 * table.size + 8)
+    WorkM (Array (SiteId × Origin)) :=
+  WorkM.bind (WorkM.account view.locatedWithWork) fun located =>
+    WorkM.bind (bindingOriginsFrom located.bindings 0 0 (Array.mkEmpty 0) 0) fun table =>
+      WorkM.bind (WorkM.charge 8) fun _ => pure (table.push (originAtEnd located table.size))
 
 private theorem bindingOrigins_length (p : StraightProgram) : p.bindingOrigins.length = p.bindings.length := by
   have mapped {α β : Type} (kind : Core.ConstructKind) (name : α → Core.ConstructName)
@@ -94,11 +77,16 @@ private theorem bindingOrigins_length (p : StraightProgram) : p.bindingOrigins.l
     | cons row rest ih => simp [KeyConstruct.mapSiblingKeys, ih]
   simp [StraightProgram.bindingOrigins, mapped]
 
+private theorem bindingOriginsFrom_array (p : StraightProgram) :
+    (bindingOriginsFrom p.bindings 0 0 (Array.mkEmpty 0) 0).result = p.bindingOrigins.toArray := by
+  apply Array.toList_inj.mp
+  simpa [StraightProgram.bindingOrigins, bindingOrigin] using
+    bindingOriginsFrom_result p.bindings 0 [] #[] 0
+
 theorem AdmissionView.originTableWithWork_result (view : AdmissionView) (position : Nat) :
-    (view.originTableWithWork.1[position]?).map Prod.snd = view.originAt position := by
-  simp only [originTableWithWork, locatedWithWork_result, KeyConstruct.mapSiblingKeysWithWork_result]
-  change (((view.located.bindingOrigins.toArray).push
-    (originAtEnd view.located view.located.bindingOrigins.toArray.size))[position]?).map Prod.snd = _
+    (view.originTableWithWork.result[position]?).map Prod.snd = view.originAt position := by
+  simp only [originTableWithWork, WorkM.bind, WorkM.account_result, locatedWithWork_result, Pure.pure, WorkM.pure,
+    bindingOriginsFrom_array]
   rw [List.size_toArray, bindingOrigins_length, originAtEnd_eq]
   simp only [AdmissionView.originAt, Array.getElem?_push, List.size_toArray, bindingOrigins_length,
     List.getElem?_toArray]
@@ -106,13 +94,10 @@ theorem AdmissionView.originTableWithWork_result (view : AdmissionView) (positio
   all_goals simp [same]
 
 theorem AdmissionView.originTableWithWork_budget (view : AdmissionView) :
-    view.originTableWithWork.2 ≤ 17 * view.located.bindings.length + 8 := by
+    view.originTableWithWork.cost ≤ 17 * view.located.bindings.length + 8 := by
   have located := view.locatedWithWork_work_le
-  simp only [originTableWithWork, locatedWithWork_result, KeyConstruct.mapSiblingKeysWithWork_cost,
-    KeyConstruct.mapSiblingKeysWithWork_result, List.length_zipIdx, List.size_toArray]
-  change view.locatedWithWork.2 + 8 * view.located.bindings.length +
-    4 * view.located.bindingOrigins.length + 8 ≤ _
-  rw [bindingOrigins_length]
+  simp only [originTableWithWork, WorkM.bind, WorkM.account_cost, WorkM.account_result,
+    locatedWithWork_result, bindingOriginsFrom_cost, Pure.pure, WorkM.pure, WorkM.charge_cost]
   omega
 
 end ConcreteSpec.StageInterface
@@ -129,13 +114,14 @@ private def straightEndOperation (slice : Slice) (ending : StraightEnd) :
 /-- The operation projection only needs each binding's expression and site.
 Transport, ownership and generated destinations are irrelevant to these rows. -/
 private def straightOperationsFrom (slice : Slice) (ending : StraightEnd) :
-    List LocatedStraightBinding → Nat → List (SiteId × CoreOperation (sliceLanguage slice).operands) →
-      Nat → List (SiteId × CoreOperation (sliceLanguage slice).operands) × Nat
-  | [], position, reversed, work =>
-    (((⟨position⟩, straightEndOperation slice ending) :: reversed).reverse, work + 8)
-  | binding :: rest, position, reversed, work =>
+    List LocatedStraightBinding → Nat → Array (SiteId × CoreOperation (sliceLanguage slice).operands) →
+      Nat → WorkM (Array (SiteId × CoreOperation (sliceLanguage slice).operands))
+  | [], position, rows, work =>
+    WorkM.bind (WorkM.charge (work + 8)) fun _ =>
+      pure (rows.push (⟨position⟩, straightEndOperation slice ending))
+  | binding :: rest, position, rows, work =>
     straightOperationsFrom slice ending rest (position + 1)
-      ((⟨position⟩, .expression binding.statement.expression) :: reversed) (work + 8)
+      (rows.push (⟨position⟩, .expression binding.statement.expression)) (work + 8)
 
 private def uninstrumentOperation {language : CoreLanguage} {owners decls} :
     (SiteId × CoreOperation (language.instrumented owners decls)) →
@@ -147,61 +133,62 @@ private def uninstrumentOperation {language : CoreLanguage} {owners decls} :
     | .abort => .abort)
 
 private theorem straightOperationsFrom_result {slice owners decls}
-    (ending : StraightEnd) (rows : List LocatedStraightBinding) (position fresh work : Nat)
-    (reversed : List (SiteId × CoreOperation (sliceLanguage slice).operands)) :
-    (straightOperationsFrom slice ending rows position reversed work).1 =
-      reversed.reverse ++ (stmtOperations (StraightProgram.machineBody (slice := slice)
-        (owners := owners) (decls := decls) fresh (ending.machine ⟨position + rows.length⟩)
-        rows position)).map uninstrumentOperation := by
-  induction rows generalizing position work reversed with
+    (ending : StraightEnd) (bindings : List LocatedStraightBinding) (position fresh work : Nat)
+    (rows : Array (SiteId × CoreOperation (sliceLanguage slice).operands)) :
+    (straightOperationsFrom slice ending bindings position rows work).result.toList =
+      rows.toList ++ (stmtOperations (StraightProgram.machineBody (slice := slice)
+        (owners := owners) (decls := decls) fresh (ending.machine ⟨position + bindings.length⟩)
+        bindings position)).map uninstrumentOperation := by
+  induction bindings generalizing position work rows with
   | nil =>
     cases ending <;> simp [straightOperationsFrom, straightEndOperation, StraightProgram.machineBody,
-      StraightEnd.machine, stmtOperations, List.reverse_cons, uninstrumentOperation]
+      StraightEnd.machine, stmtOperations, uninstrumentOperation, WorkM.bind, Pure.pure, WorkM.pure]
   | cons row rest ih =>
-    simp only [straightOperationsFrom, ih, List.reverse_cons, List.append_assoc, List.singleton_append,
+    simp only [straightOperationsFrom, ih, Array.toList_push, List.append_assoc, List.singleton_append,
       StraightProgram.machineBody, stmtOperations, List.length_cons,
       List.map_cons, uninstrumentOperation]
     rw [show position + (rest.length + 1) = position + 1 + rest.length by omega]
 
 private theorem straightOperationsFrom_cost (slice : Slice) (ending : StraightEnd)
-    (rows : List LocatedStraightBinding) (position work : Nat)
-    (reversed : List (SiteId × CoreOperation (sliceLanguage slice).operands)) :
-    (straightOperationsFrom slice ending rows position reversed work).2 =
-      work + 8 * (rows.length + 1) := by
-  induction rows generalizing position work reversed with
+    (bindings : List LocatedStraightBinding) (position work : Nat)
+    (rows : Array (SiteId × CoreOperation (sliceLanguage slice).operands)) :
+    (straightOperationsFrom slice ending bindings position rows work).cost =
+      work + 8 * (bindings.length + 1) := by
+  induction bindings generalizing position work rows with
   | nil => rfl
   | cons row rest ih =>
     simp only [straightOperationsFrom, ih, List.length_cons]
     omega
 
 private theorem straightOperationsFrom_count (slice : Slice) (ending : StraightEnd)
-    (rows : List LocatedStraightBinding) (position work : Nat)
-    (reversed : List (SiteId × CoreOperation (sliceLanguage slice).operands)) :
-    (straightOperationsFrom slice ending rows position reversed work).1.length =
-      rows.length + 1 + reversed.length := by
-  induction rows generalizing position work reversed with
-  | nil => simp [straightOperationsFrom, Nat.add_comm]
+    (bindings : List LocatedStraightBinding) (position work : Nat)
+    (rows : Array (SiteId × CoreOperation (sliceLanguage slice).operands)) :
+    (straightOperationsFrom slice ending bindings position rows work).result.size =
+      bindings.length + 1 + rows.size := by
+  induction bindings generalizing position work rows with
+  | nil => simp [straightOperationsFrom, WorkM.bind, Pure.pure, WorkM.pure, Nat.add_comm]
   | cons row rest ih =>
-    simp only [straightOperationsFrom, ih, List.length_cons]
+    simp only [straightOperationsFrom, ih, List.length_cons, Array.size_push]
     omega
 
 def AdmissionView.operationsWithWork (view : AdmissionView) :
-    List (SiteId × CoreOperation (sliceLanguage view.slice).operands) × Nat :=
-  let (p, located) := view.locatedWithWork
-  let (rows, converted) := straightOperationsFrom view.slice p.ending p.bindings 0 [] 0
-  (rows, located + converted)
+    WorkM (Array (SiteId × CoreOperation (sliceLanguage view.slice).operands)) :=
+  WorkM.bind (WorkM.account view.locatedWithWork) fun p =>
+    straightOperationsFrom view.slice p.ending p.bindings 0 (Array.mkEmpty 0) 0
 
 theorem AdmissionView.operationsWithWork_result (view : AdmissionView) :
-    view.operationsWithWork.1 = view.execution.operations := by
-  simp only [operationsWithWork, locatedWithWork_result, MachineProgram.operations,
-    AdmissionView.execution, List.flatMap_cons, List.flatMap_nil, List.append_nil]
+    view.operationsWithWork.result = view.execution.operations.toArray := by
+  apply Array.toList_inj.mp
+  simp only [operationsWithWork, WorkM.bind, WorkM.account_result, locatedWithWork_result,
+    MachineProgram.operations, AdmissionView.execution, List.flatMap_cons,
+    List.flatMap_nil, List.append_nil]
   have result := straightOperationsFrom_result (slice := view.slice)
     (owners := StraightProgram.owners view.located.freshBase view.located.bindings 0)
     (decls := view.located.decls) view.located.ending view.located.bindings 0
-    view.located.freshBase 0 []
+    view.located.freshBase 0 #[]
   have endSite : view.located.endingOrigin.1 = ⟨view.located.bindings.length⟩ := rfl
   rw [endSite]
-  simp only [List.reverse_nil, List.nil_append, Nat.zero_add] at result
+  simp only [List.nil_append, Nat.zero_add] at result
   refine result.trans ?_
   congr 1
   funext row
@@ -209,46 +196,47 @@ theorem AdmissionView.operationsWithWork_result (view : AdmissionView) :
   cases operation <;> rfl
 
 theorem AdmissionView.operationsWithWork_bound (view : AdmissionView) :
-    view.operationsWithWork.2 ≤
-      13 * view.located.bindings.length + 8 := by
+    view.operationsWithWork.cost ≤ 13 * view.located.bindings.length + 8 := by
   have located := view.locatedWithWork_work_le
-  simp only [operationsWithWork, locatedWithWork_result, straightOperationsFrom_cost]
+  simp only [operationsWithWork, WorkM.bind, WorkM.account_cost, WorkM.account_result,
+    locatedWithWork_result, straightOperationsFrom_cost]
   omega
 
 theorem AdmissionView.operationsWithWork_count (view : AdmissionView) :
-    view.operationsWithWork.1.length = view.located.bindings.length + 1 := by
-  simp [operationsWithWork, locatedWithWork_result, straightOperationsFrom_count]
+    view.operationsWithWork.result.size = view.located.bindings.length + 1 := by
+  simp [operationsWithWork, WorkM.bind, WorkM.account_result, locatedWithWork_result,
+    straightOperationsFrom_count]
 
 private theorem straightOperationsFrom_width (slice : Slice) (ending : StraightEnd)
-    (rows : List LocatedStraightBinding) (position work size : Nat)
-    (reversed : List (SiteId × CoreOperation (sliceLanguage slice).operands))
-    (bindingFits : ∀ row ∈ rows, earlyOperationWorkSize (.expression row.statement.expression) ≤ size)
-    (reversedFits : ∀ row ∈ reversed, earlyOperationWorkSize row.2 ≤ size) :
-    ∀ row ∈ (straightOperationsFrom slice ending rows position reversed work).1,
+    (bindings : List LocatedStraightBinding) (position work size : Nat)
+    (rows : Array (SiteId × CoreOperation (sliceLanguage slice).operands))
+    (bindingFits : ∀ row ∈ bindings, earlyOperationWorkSize (.expression row.statement.expression) ≤ size)
+    (rowsFit : ∀ row ∈ rows, earlyOperationWorkSize row.2 ≤ size) :
+    ∀ row ∈ (straightOperationsFrom slice ending bindings position rows work).result,
       earlyOperationWorkSize row.2 ≤ size := by
-  induction rows generalizing position work reversed with
+  induction bindings generalizing position work rows with
   | nil =>
     intro row included
-    simp only [straightOperationsFrom, List.mem_reverse, List.mem_cons] at included
-    rcases included with rfl | earlier
+    simp only [straightOperationsFrom, WorkM.bind, Pure.pure, WorkM.pure, Array.mem_push] at included
+    rcases included with earlier | rfl
+    · exact rowsFit row earlier
     · cases ending <;> exact Nat.zero_le _
-    · exact reversedFits row earlier
   | cons row rest ih =>
     simp only [straightOperationsFrom]
     apply ih
     · exact fun item included => bindingFits item (List.mem_cons_of_mem _ included)
     · intro added included
-      simp only [List.mem_cons] at included
-      rcases included with rfl | earlier
+      simp only [Array.mem_push] at included
+      rcases included with earlier | rfl
+      · exact rowsFit added earlier
       · exact bindingFits row List.mem_cons_self
-      · exact reversedFits added earlier
 
 theorem AdmissionView.operationsWithWork_width (view : AdmissionView)
     (row : SiteId × CoreOperation (sliceLanguage view.slice).operands)
-    (included : row ∈ view.operationsWithWork.1) :
+    (included : row ∈ view.operationsWithWork.result) :
     earlyOperationWorkSize row.2 ≤ view.workSize := by
-  simp only [operationsWithWork, locatedWithWork_result] at included
+  simp only [operationsWithWork, WorkM.bind, WorkM.account_result, locatedWithWork_result] at included
   exact straightOperationsFrom_width view.slice view.located.ending view.located.bindings 0 0
-    view.workSize [] view.bindingSafetyWidth_le (by simp) row included
+    view.workSize #[] view.bindingSafetyWidth_le (by simp) row included
 
 end ConcreteSpec.StageInterface

@@ -118,22 +118,20 @@ theorem key_inj {x y : Var} : key x = key y ↔ x = y := by
 
 def empty : IndexedContext := ⟨.empty, []⟩
 
-def lookupWithWork (ctx : IndexedContext) (x : Var) : WorkM (Option Entry) := do
-  let encoded ← keyWork x
-  WorkM.account (NameTrie.lookup encoded ctx.entries)
+def lookupWithWork (ctx : IndexedContext) (x : Var) : WorkM (Option Entry) :=
+  WorkM.bind (keyWork x) fun encoded =>
+    WorkM.account (NameTrie.lookup encoded ctx.entries)
 
-def bindWithWork (ctx : IndexedContext) (x : Var) (entry : Entry) : WorkM IndexedContext := do
-  let encoded ← keyWork x
-  let entries ← WorkM.account (NameTrie.insert entry encoded ctx.entries)
-  WorkM.charge 1
-  pure ⟨entries, x :: ctx.order⟩
+def bindWithWork (ctx : IndexedContext) (x : Var) (entry : Entry) : WorkM IndexedContext :=
+  WorkM.bind (keyWork x) fun encoded =>
+    WorkM.bind (WorkM.account (NameTrie.insert entry encoded ctx.entries)) fun entries =>
+      WorkM.bind (WorkM.charge 1) fun _ => pure ⟨entries, x :: ctx.order⟩
 
 def markWithWork (ctx : IndexedContext) (x : Var) (moved : Bool) (entry : Entry) :
-    WorkM IndexedContext := do
-  let encoded ← keyWork x
-  let entries ← WorkM.account (NameTrie.insert (entry.read moved) encoded ctx.entries)
-  WorkM.charge 1
-  pure ⟨entries, ctx.order⟩
+    WorkM IndexedContext :=
+  WorkM.bind (keyWork x) fun encoded =>
+    WorkM.bind (WorkM.account (NameTrie.insert (entry.read moved) encoded ctx.entries)) fun entries =>
+      WorkM.bind (WorkM.charge 1) fun _ => pure ⟨entries, ctx.order⟩
 
 def lookup (ctx : IndexedContext) (x : Var) : Option Entry :=
   (ctx.lookupWithWork x).result
@@ -211,11 +209,11 @@ theorem markWithWork_cost (ctx : IndexedContext) (x : Var) (moved : Bool) (entry
 /-- Charge each lookup and visit. The terminal reversal charges the emitted rows. -/
 private def snapshotRowWork (ctx : IndexedContext) (x : Var) (acc : WorkM Ctx) : WorkM Ctx :=
   WorkM.bind acc fun reversed =>
-    WorkM.bind (ctx.lookupWithWork x) fun found => do
-      WorkM.charge 1
-      pure (match found with
-        | some entry => (x, entry) :: reversed
-        | none => reversed)
+    WorkM.bind (ctx.lookupWithWork x) fun found =>
+      WorkM.bind (WorkM.charge 1) fun _ =>
+        pure (match found with
+          | some entry => (x, entry) :: reversed
+          | none => reversed)
 
 private def snapshotRowsWithWork (ctx : IndexedContext) :
     List Var → WorkM Ctx → WorkM Ctx
@@ -235,7 +233,7 @@ private theorem snapshotRows_result (ctx : IndexedContext) (rows : List Var) (ac
   induction rows generalizing acc with
   | nil => simp [snapshotRowsWithWork, WorkM.bind]
   | cons x rest ih =>
-    simp only [snapshotRowsWithWork, ih, snapshotRowWork, WorkM.bind, Bind.bind, WorkM.charge,
+    simp only [snapshotRowsWithWork, ih, snapshotRowWork, WorkM.bind, WorkM.charge,
       Pure.pure, WorkM.pure, lookupWithWork_result, List.filterMap_cons]
     cases ctx.lookup x <;> simp [List.reverse_cons, List.append_assoc]
 
@@ -257,7 +255,7 @@ private theorem snapshotRows_bound (ctx : IndexedContext) (rows : List Var) (acc
     have head := lookupWithWork_bound ctx x
     simp only [snapshotRowsWithWork, snapshotBudget]
     apply Nat.le_trans (ih _)
-    simp only [snapshotRowWork, WorkM.bind, Bind.bind, WorkM.charge, Pure.pure, WorkM.pure]
+    simp only [snapshotRowWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
     cases (ctx.lookupWithWork x).result <;> simp only [List.length_cons] <;> omega
 
 theorem snapshotWithWork_bound (ctx : IndexedContext) :

@@ -23,6 +23,9 @@ instance : Monad WorkM where
 
 def charge (work : Nat) : WorkM Unit := ⟨(), work⟩
 
+/-- Project the result at a registered execution boundary. -/
+def finish (measured : WorkM α) : α := measured.result
+
 /-- Carry a producer's result equation through a dependent bind. -/
 def attach (measured : WorkM α) : WorkM {a : α // measured.result = a} :=
   ⟨⟨measured.result, rfl⟩, measured.cost⟩

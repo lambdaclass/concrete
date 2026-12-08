@@ -23,14 +23,14 @@ def CoreInput.checkStaticWithWork {language} (input : CoreInput language) :
 
 /-- Run the runtime-policy checker and retain its exact preparation refusal. -/
 def CoreInput.checkStatic {language} (input : CoreInput language) : Except AdmissionFailure Unit :=
-  input.checkStaticWithWork.result
+  input.checkStaticWithWork.finish
 
 theorem CoreInput.checkStatic_eq {language} (input : CoreInput language) :
     input.checkStatic = (do
       let view ← input.decode.mapError AdmissionFailure.fragment
       let _ ← (checkProgramIndexed .runtime view.program).mapError view.failure
       pure ()) := by
-  dsimp only [checkStaticWithWork, checkStatic, WorkM.bind, WorkM.charge, WorkM.account,
+  dsimp only [checkStaticWithWork, checkStatic, WorkM.finish, WorkM.bind, WorkM.charge, WorkM.account,
     WorkM.pure, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
   cases decoded : input.decode with
   | error => rfl
@@ -480,7 +480,7 @@ private theorem knownDischargeRowWithWork_result (view : AdmissionView) (origins
 
 private theorem knownDischargeRowWithWork_budget (view : AdmissionView) (origins : Array (SiteId × Origin))
     (position : Nat) :
-    (knownDischargeRowWithWork view origins view.operationsWithWork.1.toArray position).2 ≤
+    (knownDischargeRowWithWork view origins view.operationsWithWork.result position).2 ≤
       16 * view.workSize + 68 := by
   simp only [knownDischargeRowWithWork]
   cases coreTableAt origins position with
@@ -488,12 +488,11 @@ private theorem knownDischargeRowWithWork_budget (view : AdmissionView) (origins
   | some pair =>
     obtain ⟨site, origin⟩ := pair
     simp only
-    cases found : coreTableAt view.operationsWithWork.1.toArray origin.operation.id with
+    cases found : coreTableAt view.operationsWithWork.result origin.operation.id with
     | none => simp only; omega
     | some pair =>
-      have included : pair ∈ view.operationsWithWork.1 := by
-        simp only [coreTableAt, List.getElem?_toArray] at found
-        exact List.mem_of_getElem? found
+      have included : pair ∈ view.operationsWithWork.result :=
+        Array.mem_of_getElem? found
       have fit := view.operationsWithWork_width pair included
       rcases pair with ⟨position, op⟩
       simp only at fit
@@ -501,40 +500,38 @@ private theorem knownDischargeRowWithWork_budget (view : AdmissionView) (origins
       omega
 
 private def emitKnownRowsWithWork (view : AdmissionView) (selected : List Nat) :
-    Option (StageInterface.Discharges (sliceLanguage view.slice)) × Nat :=
-  let origins := view.originTableWithWork
-  let operations := view.operationsWithWork
-  let table := operations.1.toArray
-  let rows := emitSelectionWithWork (knownDischargeRowWithWork view origins.1 table) selected [] 0
-  (rows.1, origins.2 + operations.2 + 2 * table.size + rows.2 + 1)
+    WorkM (Option (StageInterface.Discharges (sliceLanguage view.slice))) :=
+  WorkM.bind view.originTableWithWork fun origins =>
+    WorkM.bind view.operationsWithWork fun operations =>
+      WorkM.bind (WorkM.charge 1) fun _ =>
+        emitSelectionWork (fun item => WorkM.account
+          (knownDischargeRowWithWork view origins operations item)) selected []
 
 private theorem emitKnownRowsWithWork_budget (view : AdmissionView) (selected : List Nat) :
-    (emitKnownRowsWithWork view selected).2 ≤
+    (emitKnownRowsWithWork view selected).cost ≤
       32 * view.located.bindings.length + selected.length * (16 * view.workSize + 70) + 19 := by
   have origin := view.originTableWithWork_budget
   have operation := view.operationsWithWork_bound
-  have count := view.operationsWithWork_count
-  unfold emitKnownRowsWithWork
-  simp only [List.size_toArray, count]
-  have rows := emitRows_work
-    (knownDischargeRowWithWork view view.originTableWithWork.1 view.operationsWithWork.1.toArray)
-    selected 0 (16 * view.workSize + 68) (fun item _ =>
-      knownDischargeRowWithWork_budget view view.originTableWithWork.1 item)
-  simp only [Nat.zero_add, Nat.add_assoc] at rows
+  have rows := emitSelectionWork_cost
+    (fun item => WorkM.account (knownDischargeRowWithWork view
+      view.originTableWithWork.result view.operationsWithWork.result item))
+    selected [] (16 * view.workSize + 68) (fun item _ =>
+      knownDischargeRowWithWork_budget view view.originTableWithWork.result item)
+  simp only [List.length_nil, Nat.zero_add, Nat.add_assoc] at rows
   rw [show (68 : Nat) + 2 = 70 from rfl] at rows
+  simp only [emitKnownRowsWithWork, WorkM.bind, WorkM.charge]
   omega
 
 private def emitInputRowsWithWork {language} (input : CoreInput language) (selected : List Nat) :
-    Option (StageInterface.Discharges language) × Nat :=
+    WorkM (Option (StageInterface.Discharges language)) :=
   match input.payload with
-  | .integrated _ => (none, 1)
+  | .integrated _ => WorkM.bind (WorkM.charge 1) fun _ => pure none
   | .straightLine view eq =>
-    let result := emitKnownRowsWithWork view selected
-    (eq.symm ▸ result.1, result.2)
+    WorkM.bind (emitKnownRowsWithWork view selected) fun rows => pure (eq.symm ▸ rows)
 
 private theorem emitInputRowsWithWork_result {language} {input : CoreInput language} {view : AdmissionView}
     (represented : view.Represents input) (selected : List Discharge) :
-    (emitInputRowsWithWork input (selected.map Discharge.position)).1 =
+    (emitInputRowsWithWork input (selected.map Discharge.position)).result =
       (emitSelectionWithWork (fun item =>
         (dischargeRow language.safety (originLookup view) (operationLookup input) item, 0))
         selected [] 0).1 := by
@@ -547,30 +544,31 @@ private theorem emitInputRowsWithWork_result {language} {input : CoreInput langu
     rw [payload]
     rfl
   have originEq : originLookup view =
-      (fun position => (view.originTableWithWork.1[position]?).map Prod.snd) := by
+      (fun position => (view.originTableWithWork.result[position]?).map Prod.snd) := by
     funext position
     rw [originLookup_eq, view.originTableWithWork_result]
   unfold emitInputRowsWithWork
   rw [payload, operationEq, originEq]
-  simp only [emitKnownRowsWithWork, emitRows_result, List.mapM_map, Function.comp_def, knownDischargeRowWithWork_result,
+  simp only [emitKnownRowsWithWork, workBind_result, workPure_result, emitSelectionWork_result,
+    emitRows_result, WorkM.account_result, List.mapM_map, Function.comp_def, knownDischargeRowWithWork_result,
     AdmissionView.operationsWithWork_result]
   rfl
 
 private theorem emitIssuedPositions_result {language} {input : CoreInput language}
     (checked : InputBatch input) :
-    (emitInputRowsWithWork input (checked.batch.discharges.map Discharge.position)).1 =
+    (emitInputRowsWithWork input (checked.batch.discharges.map Discharge.position)).result =
       checked.encodeIssued :=
   emitInputRowsWithWork_result checked.represents checked.batch.discharges
 
 private theorem emitInputRowsWithWork_budget {language} {input : CoreInput language} {view : AdmissionView}
     (represented : view.Represents input) (selected : List Nat) :
-    (emitInputRowsWithWork input selected).2 ≤
+    (emitInputRowsWithWork input selected).cost ≤
       32 * view.located.bindings.length + selected.length * (16 * view.workSize + 70) + 19 := by
   obtain ⟨_, eq, payload⟩ := represented
   cases eq
   unfold emitInputRowsWithWork
   rw [payload]
-  exact emitKnownRowsWithWork_budget view selected
+  simpa only [WorkM.bind, workPure_cost, Nat.add_zero] using emitKnownRowsWithWork_budget view selected
 
 /-- Executable checked entry for the early fragment. The result distinguishes a
 language refusal from missing bridge support or failure to encode issued evidence. -/
@@ -629,7 +627,7 @@ def checkInputWithWork {language} (input : CoreInput language) :
     match admitted with
     | .error refusal => pure (.error refusal)
     | .ok positions =>
-      WorkM.bind (WorkM.account (emitInputRowsWithWork input positions)) fun emitted =>
+      WorkM.bind (emitInputRowsWithWork input positions) fun emitted =>
         pure (match emitted with
           | some rows => .ok rows
           | none => .error .unmappedEvidence)
@@ -648,7 +646,7 @@ private theorem checkInputWithWork_eq_reference {language} (input : CoreInput la
 /-- Executable checked entry for the early fragment. -/
 def checkInput {language} (input : CoreInput language) :
     Except AdmissionFailure (StageInterface.Discharges language) :=
-  (checkInputWithWork input).result
+  (checkInputWithWork input).finish
 
 theorem checkInput_eq {language} (input : CoreInput language) :
     checkInput input = (do
