@@ -24,7 +24,7 @@ private def build (source dir : FilePath) (backend : Option Interfaces.BackendKi
   let target ← liftExcept ((Target.decode nativePolicyTarget).mapError Refusal.internal)
   let selection ← Driver.selectBuild source backend (pure target.lcb)
   let policy ← Driver.toolIO "load the native tool policy" installedPolicy
-  Driver.toolIO "verify the native tool policy" (verifyFiles policy)
+  Driver.toolIO "verify the native tool policy" (verifyInstalledFiles policy)
   Native.buildInto policy dir selection
 
 private def dispatch (args : List String) : ExceptT Refusal IO Unit := do
@@ -42,7 +42,7 @@ private def dispatch (args : List String) : ExceptT Refusal IO Unit := do
   | ["--version"] => printLine packageVersion
   | ["facts"] => printLine ("\n".intercalate Premises.trustedBaseLines)
   | ["check-native-policy"] =>
-    Driver.toolIO "check the native tool policy" (installedPolicy >>= verifyFiles)
+    Driver.toolIO "check the native tool policy" (installedPolicy >>= verifyInstalledFiles)
   | ["build", source, "-o", dir] => build source dir none
   | ["build", source, "-o", dir, "--backend", "llvm"] => build source dir (some .llvm)
   | ["build", source, "-o", dir, "--backend", "lcb"] => build source dir (some .lcb)

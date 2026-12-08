@@ -9,7 +9,7 @@ private def has (s part : String) : Bool := (s.splitOn part).length > 1
 
 private def child (cmd : FilePath) (args : Array String) (cwd : FilePath)
     (env : Array (String × String) := environment) : IO IO.Process.Output :=
-  processOutput Concrete.NativePolicy.host cmd args cwd env
+  processOutput (if env.isEmpty then ⟨none⟩ else Concrete.NativePolicy.host) cmd args cwd env
 
 private def checkedChild (cmd : FilePath) (args : Array String) (cwd : FilePath)
     (env : Array (String × String) := environment) : IO String := do
@@ -333,7 +333,7 @@ private def graphCheck (p : Policy) (attrs : Json) : IO Unit := do
   ensure (p.sysroot == (← root "sysroot")) "incorrect native sysroot"
   match p.platform with
   | .armDarwin sdk =>
-    ensure (sdk.launcher.path == (← root "launcher")) "incorrect Darwin launcher path"
+    ensure (sdk.launcher.path == (← root "coreutils") / "bin/env") "incorrect environment launcher"
     let libs ← darwinLibraries
       #[p.clang.identity.path, p.linker.identity.path, p.objdump.identity.path, sdk.launcher.path]
     ensure (p.runtimeLibraries.map (·.path) == libs)
@@ -386,6 +386,32 @@ private def schemaControls (target : Target) (raw : String) : IO Unit := do
     refuse (.obj (obj.insert "platform" (.obj (platform.insert "readelf" (.obj changedTool)))))
       "invalid readelf basename"
   ensure ((decode target (raw ++ "\n")).toOption.isNone) "decoder accepted noncanonical JSON"
+
+private def dispatchControls (p : Policy) (work : FilePath) : IO Unit := do
+  let job := { p.inspect work "unused" with argv := #["--version"] }
+  let expected ← job.runChecked
+  let refuse (candidate : Job) (diagnostic : String) : IO Unit := do
+    let error ← try
+      discard candidate.run
+      pure ""
+    catch e => pure e.toString
+    ensure (error.endsWith diagnostic) s!"expected {diagnostic}, got: {error}"
+  for key in ["", "NAME=VALUE"] do
+    refuse { job with env := job.env.push (key, "control") } s!"invalid environment key: {repr key}"
+  if let .armDarwin sdk := p.platform then
+    let env := #[("LC_ALL", "C"), ("CONCRETE_CONTROL", "one=two")]
+    let listing ← checkedChild sdk.launcher.path #[] work env
+    let entries := ((listing.splitOn "\n").filter (fun line => !line.isEmpty)).toArray.qsort (· < ·)
+    ensure (entries == #["CONCRETE_CONTROL=one=two", "LC_ALL=C"])
+      "the launcher changed the requested environment"
+    let path := work / "tool=control"
+    IO.FS.writeBinFile path (← IO.FS.readBinFile job.executable.identity.path)
+    IO.setAccessRights path { user := { read := true, execution := true } }
+    let executable := { job.executable with identity := ← identify path }
+    let candidate := { job with executable }
+    ensure ((← { candidate with env := #[], launcher := none : Job }.runChecked) == expected)
+      "direct dispatch did not execute the literal command path"
+    refuse candidate "environment launcher command path contains '='"
 
 private def installedControls (p : Policy) (cli copy : FilePath) (raw : String) (work : FilePath) :
     IO Unit := do
@@ -652,8 +678,11 @@ private def qualify (attrsPath out : String) : IO Unit := do
   let target ← IO.ofExcept (Target.decode (← IO.ofExcept (field attrs "systemName")))
   let p ← withContext s!"decode {target.name} policy {policyPath}" (IO.ofExcept (decode target raw))
   withContext s!"check schema controls for {policyPath}" (schemaControls target raw)
-  installedControls p (package / "bin/concrete") (work / "installation") raw work
+  let cli := package / "bin/concrete"
+  discard (checkedChild cli #["check-native-policy"] work #[])
   withContext s!"qualify the dependency graph of {policyPath}" (graphCheck p attrs)
+  dispatchControls p work
+  installedControls p cli (work / "installation") raw work
   if target != .armDarwin then
     let diagnostic ← try
       inspect p work (← IO.appPath)

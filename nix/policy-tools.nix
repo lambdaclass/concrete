@@ -45,6 +45,6 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
   dontConfigure = true;
   dontBuild = true;
   installPhase = ''
-    lean -DautoImplicit=false --run nix/BuildPackage.lean tools ${config} ${platform.leanModule} ${program} "$out"
+    lean -DautoImplicit=false --run nix/BuildPackage.lean tools ${config} "${platform.leanModule}" "${if module == "GeneratePolicy" then "" else platform.launcher}" ${program} "$out"
   '';
 }

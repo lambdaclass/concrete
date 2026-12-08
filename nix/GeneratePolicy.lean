@@ -11,7 +11,9 @@ private def toolJson (path : FilePath) (revision : String) : IO Json := do
   return Json.mkObj [("file", ← identityJson path), ("revision", toJson revision)]
 
 private def run (cmd : FilePath) (args : Array String) : IO String := do
-  checkedOutput (commandContext cmd args none) (← processOutput Concrete.NativePolicy.host cmd args none environment)
+  -- Darwin policy generation runs directly before the launcher is bound.
+  let env := if Platform.isOSX then #[] else environment
+  checkedOutput (commandContext cmd args none) (← processOutput ⟨none⟩ cmd args none env)
 
 private def linuxLibraries (readelf : FilePath) (tools : Array FilePath) : IO (Array FilePath) := do
   let mut paths : Std.TreeSet String := {}

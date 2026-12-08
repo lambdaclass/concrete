@@ -30,7 +30,13 @@ def commandContext (cmd : FilePath) (args : Array String) (cwd : Option FilePath
 def processOutput (host : Host) (cmd : FilePath) (args : Array String) (cwd : Option FilePath)
     (env : Array (String × String)) : IO IO.Process.Output :=
   withContext s!"run {commandContext cmd args cwd}" do
+    for (key, _) in env do
+      if key.isEmpty || key.contains '=' || key.contains (Char.ofNat 0) then
+        throw (IO.userError s!"invalid environment key: {repr key}")
     if let some launcher := host.launcher then
+      -- GNU env recognizes assignments after '--' until it sees the command.
+      if cmd.toString.contains '=' then
+        throw (IO.userError "environment launcher command path contains '='")
       IO.Process.output {
         cmd := launcher.toString
         args := #["-i", "--"] ++ env.map (fun (k, v) => k ++ "=" ++ v) ++ #[cmd.toString] ++ args

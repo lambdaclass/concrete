@@ -54,7 +54,9 @@ and NAR digests are lowercase hexadecimal SHA-256. A file entry binds the
 declared path, fully resolved path, and bytes. A tool entry adds its pinned
 LLVM revision. The decoder selects a typed platform with Linux musl inputs or
 the macOS SDK input. The policy records the Nix reference graph's NAR hashes
-and the individual shared library identities. The Darwin policy also binds the SDK library stubs reached through reexports, in linker traversal order.
+and the individual shared library identities. The Darwin policy binds the
+environment launcher's declared path, resolved target and bytes, and the SDK
+library stubs reached through reexports in linker traversal order.
 
 Use `verifyFiles` before starting native jobs, and execute the same validated
 policy for build and replay. The pure policy types, decoder and job constructors are
@@ -71,10 +73,15 @@ libraries loaded before Lean starts the CLI or its native tools. The Darwin CLI
 rejects loader overrides it can observe before dispatch. The startup assumption
 also requires the caller to exclude loader overrides before dyld starts.
 Native child jobs specify their complete environment and disable inheritance.
-On Darwin the policy pins the identity of `env` and the runner records its verified bytes.
-`env -i` populates the environment after exec, avoiding the pinned Lean runtime's pre-exec
-`setenv` call with a null environment. The package tools and native jobs
-share the deployment target in `policy-platform.nix`.
+On Darwin, policy jobs supply their environment through policy-verified GNU
+`env -i` after exec, avoiding Lean 4.35.0's pre-exec `setenv` call with a
+null environment. Verification checks that the installed launcher path matches
+the compiled-in path and checks the launcher and its Nix dylibs alongside the
+other pinned files. The runner records the verified launcher bytes. Dispatch
+rejects malformed environment keys and, under GNU `env`, command paths
+containing `=`, which the launcher would interpret as assignments.
+Linux jobs spawn directly. The package tools and native jobs share the
+deployment target in `policy-platform.nix`.
 
 `Policy.compile` consumes LLVM IR and `Policy.assemble` consumes assembly.
 Both use the pinned unwrapped clang with the integrated assembler and disable
@@ -114,8 +121,10 @@ host. The package builds a second installation of the same entry point with a
 digest anchored to writable copies of the pinned inputs. After a successful
 `check-native-policy`, it changes one input at a time and requires that command
 to identify the changed path. This covers the SDK stubs reached through
-reexports. The qualification derivation also substitutes the policy JSON beside
-a copy of the release executable and checks the loader environment controls.
+reexports and, on Darwin, launcher byte substitution, symlink retargeting and
+dylib byte substitution. The qualification derivation also substitutes the
+policy JSON beside a copy of the release executable and checks dispatch and
+loader environment controls.
 
 Generation takes the runtime identities from the ELF loader listing or Mach-O
 dylib listing. Qualification independently resolves ELF dependencies from

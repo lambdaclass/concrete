@@ -33,30 +33,36 @@ private def stage (raw : String) (target : Target) (root install : FilePath) : I
     let tool ← relocateTool role (← IO.ofExcept (json.getObjVal? role))
     fields := fields.insert role tool
   let libraries : Array Json ← IO.ofExcept (field json "runtimeLibraries")
-  let some first := libraries[0]? | throw (IO.userError "missing runtime library control")
-  let path : String ← IO.ofExcept (field first "path")
-  let library ← relocate (← IO.ofExcept (storeRoot (FilePath.mk path))) (root / "runtime") first
-  let keyed ← (libraries.set! 0 library).mapM fun entry => do
+  let keyed ← libraries.mapIdxM fun index entry => do
     let path : String ← IO.ofExcept (field entry "path")
-    return (path, entry)
+    if target == .armDarwin || index == 0 then
+      let relocated ← relocate (← IO.ofExcept (storeRoot (FilePath.mk path)))
+        (root / "runtime" / toString index) entry
+      return (← IO.ofExcept (field (α := String) relocated "path"), relocated)
+    else
+      return (path, entry)
   fields := fields.insert "runtimeLibraries" (.arr ((keyed.qsort (·.1 < ·.1)).map Prod.snd))
   let platform ← IO.ofExcept (json.getObjVal? "platform")
   let destSysroot := root / "sysroot"
   let mut platformFields ← object platform
   match policy.platform with
   | .x86Linux _ | .armLinux _ =>
+    IO.FS.writeFile "staged-launcher" ""
     let readelf ← relocateTool "readelf" (← IO.ofExcept (platform.getObjVal? "readelf"))
     platformFields := platformFields.insert "readelf" readelf
     for role in ["crt1", "crti", "crtn", "libc"] do
       let file ← relocate policy.sysroot destSysroot (← IO.ofExcept (platform.getObjVal? role))
       platformFields := platformFields.insert role file
-  | .armDarwin sdk =>
-    let launcherRoot ← IO.ofExcept (storeRoot sdk.launcher.path)
-    let launcher ← relocate launcherRoot (root / "launcher") (← IO.ofExcept (platform.getObjVal? "launcher"))
+  | .armDarwin _ =>
+    let launcher ← IO.ofExcept (platform.getObjVal? "launcher")
+    let path : String ← IO.ofExcept (field launcher "path")
+    let stagedLauncher ← relocate (← IO.ofExcept (storeRoot (FilePath.mk path)))
+      (root / "launcher") launcher
+    IO.FS.writeFile "staged-launcher" (← IO.ofExcept (field stagedLauncher "path"))
     let system ← relocate policy.sysroot destSysroot (← IO.ofExcept (platform.getObjVal? "libSystem"))
     let stubs : Array Json ← IO.ofExcept (field platform "stubs")
     let relocated ← stubs.mapM (relocate policy.sysroot destSysroot)
-    platformFields := platformFields.insert "launcher" launcher |>.insert "libSystem" system
+    platformFields := platformFields.insert "launcher" stagedLauncher |>.insert "libSystem" system
       |>.insert "stubs" (.arr relocated)
   let closure ← object (← IO.ofExcept (json.getObjVal? "storeClosure"))
   let outputRoot ← IO.ofExcept (storeRoot root)
@@ -84,7 +90,7 @@ private def check (target : Target) (install root : FilePath) : IO Unit := do
   let raw ← IO.FS.readFile policyFile
   let p ← IO.ofExcept (decode target raw)
   let cli := install / "bin/concrete"
-  let run := processOutput Concrete.NativePolicy.host cli #["check-native-policy"] none #[]
+  let run := processOutput ⟨none⟩ cli #["check-native-policy"] none #[]
   let reject (file : Identity) : IO Unit := do
     let result ← run
     unless result.exitCode == 2 && result.stderr.trimAscii.toString ==
@@ -98,13 +104,17 @@ private def check (target : Target) (install root : FilePath) : IO Unit := do
     reject file
     IO.FS.writeBinFile file.path bytes
   -- A symlink to the same bytes isolates the resolved-path check.
-  let clang := p.clang.identity
-  let moved := clang.path.addExtension "original"
-  IO.FS.rename clang.path moved
-  let link ← IO.Process.output { cmd := "ln", args := #["-s", moved.toString, clang.path.toString] }
-  discard (checkedOutput s!"symlink substitution control for {clang.path}, target {moved}" link)
-  reject clang
-  IO.println s!"{target.name}: installed verifier rejected {files.size} byte substitutions and a symlink retarget"
+  let retarget (file : Identity) : IO Unit := do
+    let moved := file.path.addExtension "original"
+    IO.FS.rename file.path moved
+    let link ← IO.Process.output { cmd := "ln", args := #["-s", moved.toString, file.path.toString] }
+    discard (checkedOutput s!"symlink substitution control for {file.path}, target {moved}" link)
+    reject file
+    IO.FS.removeFile file.path
+    IO.FS.rename moved file.path
+  retarget p.clang.identity
+  if let .armDarwin sdk := p.platform then retarget sdk.launcher
+  IO.println s!"{target.name}: installed verifier rejected {files.size} byte substitutions and checked symlink retargeting"
   IO.FS.removeDirAll root
 
 def main (args : List String) : IO Unit := do

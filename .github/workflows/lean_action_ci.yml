@@ -45,8 +45,12 @@ jobs:
         if: runner.environment != 'self-hosted'
         uses: ./.github/actions/install-nix
 
+      - name: Restore and verify pinned Lake dependency sources
+        uses: ./.github/actions/lake-packages
+      - name: Build the Slice 0 inventory imports
+        run: LEAN_NUM_THREADS=4 nix develop --command lake build ConcreteSpec.Spec.Rules
       - name: Root checks (scripts/checks/run.sh)
-        run: bash scripts/checks/run.sh
+        run: LEAN_NUM_THREADS=4 nix develop --command bash scripts/checks/run.sh
 
   # THE LEAN WORKSPACE IS BUILT ONCE PER RUN (R-0724 item 4). This job only builds: the default
   # targets and every lean_lib, warnings refused, published as an artifact keyed by the exact commit
@@ -429,7 +433,7 @@ jobs:
         run: nix develop --command bash scripts/checks/compiler/tests.sh ${{ matrix.shard }}
       - name: Slice 0 generated corpus controls
         if: matrix.shard == 'gates'
-        run: nix develop --command bash scripts/checks/compiler/diff_fuzz/gate.sh
+        run: LEAN_NUM_THREADS=4 nix develop --command bash -ec 'source scripts/checks/lib/gate_env.sh; gate_limits 64 40000; exec bash scripts/checks/lib/bounded.sh 180 lean -M 16000 -DwarningAsError=true --run scripts/checks/compiler/diff_fuzz/Gate.lean'
 
   # The specification and interface mutation controls (scripts/checks/compiler/mutation_controls.sh): each
   # mutant rebuilds, in a variant library, every module that imports the mutated one and checks

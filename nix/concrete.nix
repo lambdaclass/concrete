@@ -86,7 +86,7 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
   dontStrip = true;
   dontBuild = true;
   installPhase = ''
-    lean -DautoImplicit=false --run nix/BuildPackage.lean package ${config} ${platform.leanModule} ${versionModule} ${policy} ${lcbSource} ${overrides} ${pkgs.stdenv.hostPlatform.system} "$out" "$fixtures"
+    lean -DautoImplicit=false --run nix/BuildPackage.lean package ${config} ${platform.leanModule} "${platform.launcher}" ${versionModule} ${policy} ${lcbSource} ${overrides} ${pkgs.stdenv.hostPlatform.system} "$out" "$fixtures"
   '';
   meta.mainProgram = "concrete";
 }

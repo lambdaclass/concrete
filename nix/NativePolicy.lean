@@ -16,6 +16,11 @@ namespace Concrete.NativePolicy
 /-- This platform's process start (`PolicyPlatform.cleanEnvironmentLauncher`). -/
 def host : Host := ⟨cleanEnvironmentLauncher.map FilePath.mk⟩
 
+def verifyInstalledFiles (p : Policy) : IO Unit := do
+  unless p.launcher.map (·.path) == host.launcher do
+    throw (IO.userError "native policy launcher differs from configured launcher")
+  verifyFiles p
+
 def sha256 (bytes : ByteArray) : IO String := do
   let some digest := hexDigest bytes | throw (IO.userError "SHA-256 input too large")
   return digest
