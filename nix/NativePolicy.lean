@@ -39,7 +39,7 @@ def checkedOutput (context : String) (result : IO.Process.Output) : IO String :=
   return result.stdout
 
 def Job.run (job : Job) : IO IO.Process.Output :=
-  processOutput host job.executable.identity.path job.argv job.cwd job.env
+  (·.2) <$> job.start
 
 def Job.runChecked (job : Job) : IO String := do
   checkedOutput (commandContext job.executable.identity.path job.argv job.cwd) (← job.run)

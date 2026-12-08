@@ -88,9 +88,9 @@ theorem llvm_handoffs {p : Policy} {cwd : FilePath} {profile : ImageTheorem.Prof
   subst shape
   obtain ⟨records⟩ := trace
   have acc := checkFrom_sound accepted
-  obtain ⟨⟨s0, b0, i0, o0, _, _, e0⟩, rest, rfl, a0, acc⟩ := acc.cons_inv
-  obtain ⟨⟨s1, b1, i1, o1, _, _, e1⟩, rest, rfl, a1, acc⟩ := acc.cons_inv
-  obtain ⟨⟨s2, b2, i2, o2, _, _, e2⟩, rest, rfl, a2, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s0, b0, i0, o0, _, _, e0, _⟩, rest, rfl, a0, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s1, b1, i1, o1, _, _, e1, _⟩, rest, rfl, a1, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s2, b2, i2, o2, _, _, e2, _⟩, rest, rfl, a2, acc⟩ := acc.cons_inv
   cases acc.nil_inv
   cases a0.step; cases a1.step; cases a2.step
   -- The two compiles read the roots and write one object each.
@@ -135,10 +135,10 @@ private theorem lcb_accepted {p : Policy} {cwd : FilePath} {profile : ImageTheor
   subst shape
   obtain ⟨records⟩ := trace
   have acc := checkFrom_sound accepted
-  obtain ⟨⟨s0, b0, i0, o0, _, _, e0⟩, rest, rfl, a0, acc⟩ := acc.cons_inv
-  obtain ⟨⟨s1, b1, i1, o1, _, _, e1⟩, rest, rfl, a1, acc⟩ := acc.cons_inv
-  obtain ⟨⟨s2, b2, i2, o2, _, _, e2⟩, rest, rfl, a2, acc⟩ := acc.cons_inv
-  obtain ⟨⟨s3, b3, i3, o3, _, _, e3⟩, rest, rfl, a3, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s0, b0, i0, o0, _, _, e0, _⟩, rest, rfl, a0, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s1, b1, i1, o1, _, _, e1, _⟩, rest, rfl, a1, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s2, b2, i2, o2, _, _, e2, _⟩, rest, rfl, a2, acc⟩ := acc.cons_inv
+  obtain ⟨⟨s3, b3, i3, o3, _, _, e3, _⟩, rest, rfl, a3, acc⟩ := acc.cons_inv
   cases acc.nil_inv
   cases a0.step; cases a1.step; cases a2.step; cases a3.step
   -- The body assembler reads the body root and writes the body object.

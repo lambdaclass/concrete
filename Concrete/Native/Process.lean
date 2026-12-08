@@ -59,6 +59,13 @@ def readPinned (expected : Identity) : IO ByteArray := do
     throw (IO.userError s!"native tool identity mismatch: {expected.path}")
   return bytes
 
+/-- Start a planned process using only its authenticated launcher, when one is required. -/
+def Job.start (job : Job) : IO (Option ByteArray × IO.Process.Output) := do
+  let launcher ← job.launcher.mapM readPinned
+  let result ← processOutput ⟨job.launcher.map (·.path)⟩
+    job.executable.identity.path job.argv job.cwd job.env
+  return (launcher, result)
+
 /-- Verify every file of the policy before making any native tool available to a run. -/
 def verifyFiles (p : Policy) : IO Unit :=
   p.files.forM fun file => discard (readPinned file)

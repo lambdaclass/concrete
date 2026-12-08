@@ -34,7 +34,7 @@ private def readInput (stage : FilePath) : Input → IO ByteArray
   | .local path => withContext s!"read stage input {path}" (IO.FS.readBinFile (stage / path))
 
 /-- Run one step in the stage directory and record it. -/
-def Step.run (host : Host) (stage : FilePath) (s : Step) : IO Record := do
+def Step.run (stage : FilePath) (s : Step) : IO Record := do
   match s.action with
   | .process job =>
     unless job.cwd == some stage do
@@ -44,29 +44,29 @@ def Step.run (host : Host) (stage : FilePath) (s : Step) : IO Record := do
     for output in job.outputs do
       if ← (stage / output).pathExists then
         throw (IO.userError s!"stage output exists before its job ran: {output}")
-    let result ← processOutput host job.executable.identity.path job.argv job.cwd job.env
+    let (launcher, result) ← job.start
     let outputs ← if result.exitCode == 0 then
         job.outputs.toList.mapM fun output =>
           withContext s!"read job output {output}" (IO.FS.readBinFile (stage / output))
       else pure []
-    return ⟨s, binary, inputs, outputs, result.stdout, result.stderr, result.exitCode⟩
+    return ⟨s, binary, inputs, outputs, result.stdout, result.stderr, result.exitCode, launcher⟩
   | .lowerRuntime target _ output =>
     let inputs ← s.inputs.mapM (readInput stage)
     let some input := inputs.head? | throw (IO.userError "runtime lowering has no input")
     match lowerRuntime target input with
     | .ok lowered =>
       writeNew (stage / output) lowered
-      return ⟨s, lcbIdentity.toUTF8, inputs, [lowered], "", "", 0⟩
-    | .error message => return ⟨s, lcbIdentity.toUTF8, inputs, [], "", message, 1⟩
+      return ⟨s, lcbIdentity.toUTF8, inputs, [lowered], "", "", 0, none⟩
+    | .error message => return ⟨s, lcbIdentity.toUTF8, inputs, [], "", message, 1, none⟩
 
 /-- Run `plan` in the empty stage directory `stage` and record its trace. Every process job of the
 plan names `stage` as its working directory. -/
-def run (host : Host) (stage : FilePath) (plan : Plan) : IO Trace := do
+def run (stage : FilePath) (plan : Plan) : IO Trace := do
   for (path, bytes) in plan.roots do
     writeNew (stage / path) bytes
   let mut records := #[]
   for s in plan.steps do
-    let record ← s.run host stage
+    let record ← s.run stage
     records := records.push record
     if record.exitCode != 0 then break
   return ⟨records.toList⟩
@@ -96,8 +96,11 @@ def Trace.render (stage : FilePath) (trace : Trace) : String :=
         (job.argv.toList.map local_, job.env.toList.map (fun (k, v) => k ++ "=" ++ local_ v),
           some (local_ job.cwd.toString))
       | .lowerRuntime _ _ _ => (r.step.arguments, [], some ".")
+    let launcher := match r.step.action, r.launcher with
+      | .process job, some bytes => job.launcher.map fun (id : Identity) => s!"{id.path}={hex bytes}"
+      | _, _ => none
     s!"job {r.step.role.name.replace " " "-"} tool={tool} revision={revision} sha256={hex r.binary} " ++
-      s!"argv={repr argv} env={repr env} cwd={repr cwd} inputs={repr inputs} outputs={repr outputs} " ++
+      s!"launcher={repr launcher} argv={repr argv} env={repr env} cwd={repr cwd} inputs={repr inputs} outputs={repr outputs} " ++
       s!"exit={r.exitCode}\n"
 
 end Concrete.Native

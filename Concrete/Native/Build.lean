@@ -42,10 +42,10 @@ def artifactNames (plans : List (String × Plan)) : Array String :=
     [s!"{backend}.link.sha256", s!"{backend}.trace"]).toArray.push "runtime-premises.txt"
 
 /-- Run each plan in `stage` and accept its trace. -/
-def runAccepted (host : Host) (stage : FilePath) (plans : List (String × Plan)) :
+def runAccepted (stage : FilePath) (plans : List (String × Plan)) :
     ExceptT Refusal IO (List (String × Plan × Trace)) :=
   plans.mapM fun (backend, plan) => do
-    let trace ← toolIO s!"run the {backend} native build" (run host stage plan)
+    let trace ← toolIO s!"run the {backend} native build" (run stage plan)
     match check plan trace with
     | .ok () => pure (backend, plan, trace)
     | .error reason =>
@@ -81,12 +81,12 @@ private def verifyRetained (stage : FilePath) (builds : List (String × Plan × 
 /-- Run the selection's plans in `stage`, replay them in a fresh sibling directory, require the
 same bytes at every output, and write the inventories, traces and runtime premise receipt into
 `stage`. -/
-def buildSelection (host : Host) (p : Policy) (stage : FilePath) (selection : Selection) :
+def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
     ExceptT Refusal IO Unit := do
-  let built ← runAccepted host stage (← liftExcept (selectionPlans selection p stage))
+  let built ← runAccepted stage (← liftExcept (selectionPlans selection p stage))
   let replay ← toolIO "create the replay directory" (freshSibling stage "replay")
   try
-    let replayed ← runAccepted host replay (← liftExcept (selectionPlans selection p replay))
+    let replayed ← runAccepted replay (← liftExcept (selectionPlans selection p replay))
     verifyRetained replay replayed
     for ((backend, _, trace), (_, _, again)) in built.zip replayed do
       unless trace.records.map (·.outputs) == again.records.map (·.outputs) do
@@ -125,7 +125,7 @@ def publishNew (stage dir : FilePath) : ExceptT Refusal IO Unit := do
   toolIO "publish the build" (IO.FS.rename stage dir)
 
 /-- `concrete build` after selection: build in a fresh stage beside `dir`, then publish. -/
-def buildInto (host : Host) (p : Policy) (dir : FilePath) (selection : Selection) :
+def buildInto (p : Policy) (dir : FilePath) (selection : Selection) :
     ExceptT Refusal IO Unit := do
   let normalized := dir.toString.dropEndWhile (· == FilePath.pathSeparator) |>.toString
   if normalized.isEmpty then
@@ -135,7 +135,7 @@ def buildInto (host : Host) (p : Policy) (dir : FilePath) (selection : Selection
   let plans ← liftExcept (selectionPlans selection p dir)
   let stage ← toolIO "create the build stage" (freshSibling dir "build")
   try
-    buildSelection host p stage selection
+    buildSelection p stage selection
     toolIO "verify the stage inventory" (verifyStageInventory stage (artifactNames plans))
     publishNew stage dir
     writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"

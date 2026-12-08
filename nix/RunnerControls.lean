@@ -16,7 +16,7 @@ and requires `check` to reject the trace with its exact reason, next to the pass
 * an extra job: the stack analyzer's pinned disassembly runs after the link;
 * unpinned executable bytes: a policy whose linker digest differs is refused before the job runs.
 
-Usage: `runner-controls TARGET POLICY [LAUNCHER]`, in a directory holding `answer.con`.
+Usage: `runner-controls TARGET POLICY`, in a directory holding `answer.con`.
 -/
 
 open System Concrete Concrete.Native Concrete.NativePolicy Concrete.Driver
@@ -31,13 +31,13 @@ private def stageFor (label : String) : IO FilePath := do
   let stage ← freshSibling (FilePath.mk "controls" / label) label
   return stage
 
-private def runSteps (host : Host) (stage : FilePath) (roots : List (FilePath × ByteArray))
+private def runSteps (stage : FilePath) (roots : List (FilePath × ByteArray))
     (steps : List Step) (between : Nat → IO Unit := fun _ => pure ()) : IO Trace := do
   for (path, bytes) in roots do writeNew (stage / path) bytes
   let mut records := #[]
   for (s, i) in steps.zipIdx do
     between i
-    let record ← s.run host stage
+    let record ← s.run stage
     ensure (record.exitCode == 0) s!"control job {i} exited {record.exitCode}: {record.stderr}"
     records := records.push record
   return ⟨records.toList⟩
@@ -58,11 +58,8 @@ private def planOf (selection : Selection) (p : Policy) (stage : FilePath) (back
   return plan
 
 def main (args : List String) : IO Unit := do
-  let (targetName, policyPath, launcher) ← match args with
-    | [t, p] => pure (t, p, none)
-    | [t, p, l] => pure (t, p, some (FilePath.mk l))
-    | _ => throw (IO.userError "usage: runner-controls TARGET POLICY [LAUNCHER]")
-  let host : Host := ⟨launcher⟩
+  let [targetName, policyPath] := args
+    | throw (IO.userError "usage: runner-controls TARGET POLICY")
   let target ← IO.ofExcept (Target.decode targetName)
   let p ← IO.ofExcept (decode target (← IO.FS.readFile policyPath))
   verifyFiles p
@@ -75,7 +72,7 @@ def main (args : List String) : IO Unit := do
   for backend in ["llvm", "lcb"] do
     let stage ← stageFor s!"baseline-{backend}"
     let plan ← planOf selection p stage backend
-    let trace ← run host stage plan
+    let trace ← run stage plan
     match check plan trace with
     | .ok () => IO.println s!"ok   baseline {backend}: accepted {trace.records.length} jobs"
     | .error reason => throw (IO.userError s!"baseline {backend} rejected: {reason.render}")
@@ -87,7 +84,7 @@ def main (args : List String) : IO Unit := do
   let stage ← stageFor "reordered"
   let plan ← planOf selection p stage "llvm"
   let [s0, s1, s2] := plan.steps | throw (IO.userError "unexpected LLVM plan shape")
-  expectReason "reordered jobs" plan (← runSteps host stage plan.roots [s1, s0, s2])
+  expectReason "reordered jobs" plan (← runSteps stage plan.roots [s1, s0, s2])
     (.jobOrder 0 (.handoff .llvmComponentObject) (.handoff .llvmLauncherObject))
   let stage ← stageFor "substituted"
   let plan ← planOf selection p stage "llvm"
@@ -96,23 +93,23 @@ def main (args : List String) : IO Unit := do
     if i == 2 then
       let original ← IO.FS.readBinFile (stage / "component.o")
       let job := p.compile stage "component.ll" "substitute.o"
-      discard (Step.run host stage ⟨.analysis, .process
+      discard (Step.run stage ⟨.analysis, .process
         { job with argv := job.argv.map fun a => if a == "-O0" then "-O1" else a }⟩)
       let other ← IO.FS.readBinFile (stage / "substitute.o")
       ensure (other != original) "the substitute object has the original's bytes"
       IO.FS.removeFile (stage / "component.o")
       writeNew (stage / "component.o") other
-  expectReason "substituted input" plan (← runSteps host stage plan.roots [s0, s1, s2] substitute)
+  expectReason "substituted input" plan (← runSteps stage plan.roots [s0, s1, s2] substitute)
     (.substitutedInput 2 "component.o")
   let stage ← stageFor "missing"
   let plan ← planOf selection p stage "llvm"
-  expectReason "missing job" plan (← runSteps host stage plan.roots (plan.steps.take 2))
+  expectReason "missing job" plan (← runSteps stage plan.roots (plan.steps.take 2))
     (.missingJob 2 (.handoff .linker))
   let stage ← stageFor "executable"
   let plan ← planOf selection p stage "llvm"
   let [s0, s1, s2] := plan.steps | throw (IO.userError "unexpected LLVM plan shape")
   let .process link := s2.action | throw (IO.userError "unexpected link step")
-  let trace ← runSteps host stage plan.roots [s0, s1, s2]
+  let trace ← runSteps stage plan.roots [s0, s1, s2]
   ensure ((check plan trace).isOk) "executable identity control baseline was rejected"
   let [r0, r1, r2] := trace.records | throw (IO.userError "unexpected LLVM trace shape")
   let clangLink : Step := { s2 with action := .process { link with executable := p.clang } }
@@ -123,7 +120,7 @@ def main (args : List String) : IO Unit := do
   let stage ← stageFor "extra"
   let plan ← planOf selection p stage "llvm"
   let analysis : Step := ⟨.analysis, .process (p.disassemble stage "llvm.exe")⟩
-  let trace ← runSteps host stage plan.roots (plan.steps ++ [analysis])
+  let trace ← runSteps stage plan.roots (plan.steps ++ [analysis])
   expectReason "extra job" plan trace (.extraJob 3 .analysis)
   let some disassembly := trace.records.getLast? | throw (IO.userError "no analysis record")
   let hasMain := (disassembly.stdout.splitOn "\n").any fun line =>
@@ -140,7 +137,7 @@ def main (args : List String) : IO Unit := do
   let plan ← planOf selection altered stage "llvm"
   let expected := s!"native tool identity mismatch: {p.linker.identity.path}"
   try
-    discard (run host stage plan)
+    discard (run stage plan)
     throw (IO.userError "unpinned executable bytes: the runner ran an unpinned linker")
   catch e =>
     ensure (toString e == expected) s!"unpinned executable bytes: {e}"

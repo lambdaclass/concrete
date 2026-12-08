@@ -18,14 +18,14 @@ private def outputTransaction (lib : System.FilePath) (operation : String) (args
       throw (IO.userError result.stderr.trimAscii.toString)
     return result.stdout
 
-private def buildNative (lib dir : FilePath) (host : Host) (policy : Policy)
+private def buildNative (lib dir : FilePath) (policy : Policy)
     (selection : Selection) : ExceptT Refusal IO Unit := do
   let plans ← liftExcept (Native.selectionPlans selection policy ".")
   let names := Native.artifactNames plans
   let path ← outputTransaction lib "prepare build outputs" (#["prepare", dir.toString] ++ names)
   let staging := FilePath.mk (path.dropEnd 1 |>.toString)
   try
-    Native.buildSelection host policy staging selection
+    Native.buildSelection policy staging selection
     writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"
     discard <| outputTransaction lib "publish build outputs"
       (#["publish", dir.toString, staging.toString] ++ names)
@@ -53,17 +53,16 @@ private def build (source dir : System.FilePath) (backend : Option String) :
     selectedTarget.set (some target)
     return target.lcb
   let some target ← selectedTarget.get | throw (.internal "cannot determine the native target")
-  let (host, policy) ← toolIO "load the development native tool policy" do
+  let policy ← toolIO "load the development native tool policy" do
     let path ← requiredEnv "CONCRETE_NATIVE_POLICY"
     discard (IO.ofExcept (storeRoot path))
     let policy ← IO.ofExcept (decode target (← IO.FS.readFile path))
     verifyFiles policy
-    let launcher ← requiredEnv "CONCRETE_NATIVE_LAUNCHER"
-    return (⟨if launcher == "-" then none else some (FilePath.mk launcher)⟩, policy)
+    return policy
   let executable ← toolIO "resolve compiler installation" (IO.appPath >>= IO.FS.realPath)
   let some installation := executable.parent >>= (·.parent) >>= (·.parent) >>= (·.parent)
     | throw (.internal "cannot locate the compiler installation")
-  buildNative (installation / "scripts/checks/lib") dir host policy selection
+  buildNative (installation / "scripts/checks/lib") dir policy selection
 
 def main (args : List String) : IO UInt32 := do
   let result ← try

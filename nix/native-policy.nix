@@ -5,7 +5,7 @@ let
   musl = pkgs.pkgsStatic.musl;
   sdk = pkgs.apple-sdk_15;
   policyTool = module: program: import ./policy-tools.nix { inherit pkgs lean module program; };
-  roots = [ llvm.clang-unwrapped llvm.lld llvm.llvm ] ++ (if linux then [ musl ] else [ sdk ]);
+  roots = [ llvm.clang-unwrapped llvm.lld llvm.llvm ] ++ (if linux then [ musl ] else [ sdk pkgs.coreutils ]);
   systemName = pkgs.stdenv.hostPlatform.system;
 in {
   policy = pkgs.runCommand "concrete-native-tool-policy" {
@@ -21,6 +21,8 @@ in {
       revision = llvm.llvm.version;
     } // pkgs.lib.optionalAttrs linux {
       readelf = "${llvm.llvm}/bin/llvm-readelf";
+    } // pkgs.lib.optionalAttrs (!linux) {
+      launcher = "${pkgs.coreutils}/bin/env";
     };
   } ''
     generate-policy "$NIX_ATTRS_JSON_FILE" "''${outputs[out]}"
@@ -36,7 +38,8 @@ in {
       __structuredAttrs = true;
       nativeBuildInputs = [ (policyTool "QualifyPolicy" "qualify-policy") ];
       exportReferencesGraph = {
-        nativeClosure = [ expectedCompiler expectedLinker expectedTools expectedSysroot ];
+        nativeClosure = [ expectedCompiler expectedLinker expectedTools expectedSysroot ]
+          ++ pkgs.lib.optionals platform.isDarwin [ pkgs.coreutils ];
         packageClosure = [ concrete ];
       };
       systemName = platform.system;
@@ -50,6 +53,8 @@ in {
         revision = expectedTools.version;
       } // pkgs.lib.optionalAttrs platform.isLinux {
         patchelf = "${pkgs.patchelf}/bin/patchelf";
+      } // pkgs.lib.optionalAttrs platform.isDarwin {
+        launcher = "${pkgs.coreutils}/bin/env";
       };
     } ''
       qualify-policy "$NIX_ATTRS_JSON_FILE" "''${outputs[out]}"

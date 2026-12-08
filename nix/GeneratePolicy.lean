@@ -78,7 +78,7 @@ private def generate (attrsFile output : String) : IO Unit := do
   let sysroot ← path "sysroot"
   let platform ← if target == .armDarwin then do
     let stubs ← (← sdkInputs (← path "linker") sysroot).mapM identityJson
-    pure [("libSystem", ← identityJson (sysroot / "usr/lib/libSystem.tbd")), ("stubs", .arr stubs)]
+    pure [("launcher", ← identityJson (← path "launcher")), ("libSystem", ← identityJson (sysroot / "usr/lib/libSystem.tbd")), ("stubs", .arr stubs)]
   else
     pure [("readelf", ← toolJson (← path "readelf") revision),
       ("crt1", ← identityJson (sysroot / "lib/crt1.o")),
@@ -86,7 +86,7 @@ private def generate (attrsFile output : String) : IO Unit := do
       ("crtn", ← identityJson (sysroot / "lib/crtn.o")),
       ("libc", ← identityJson (sysroot / "lib/libc.a"))]
   let tools := #[← path "clang", ← path "linker", ← path "objdump"]
-  let libraries ← if target == .armDarwin then darwinLibraries (← path "objdump") tools else do
+  let libraries ← if target == .armDarwin then darwinLibraries (← path "objdump") (tools.push (← path "launcher")) else do
     let readelf ← path "readelf"
     linuxLibraries readelf (tools.push readelf)
   let runtime ← libraries.mapM identityJson

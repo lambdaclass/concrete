@@ -30,7 +30,7 @@ def main (args : List String) : IO Unit := do
       if file.fileName.endsWith ".lean" then copy file.path file.fileName
     run "lake" #["--no-cache", "--fail-fast", "build", program] (← compilerEnv)
     installExecutable (FilePath.mk ".lake/build/bin" / program) (FilePath.mk out / "bin" / program)
-  | ["package", config, platform, version, policy, lcb, overrides, system, out, fixtures, launcher] =>
+  | ["package", config, platform, version, policy, lcb, overrides, system, out, fixtures] =>
     copy config "lakefile.toml"
     copy platform "PolicyPlatform.lean"
     copy version "PackageVersion.lean"
@@ -62,8 +62,7 @@ def main (args : List String) : IO Unit := do
     IO.FS.createDirAll runnerWork
     copy (root / "tests/slice0/answer.con") (runnerWork / "answer.con")
     run (root / ".lake/build/bin/runner-controls").toString
-      (#[system, (FilePath.mk policy / "tool-policy.json").toString] ++
-        (if launcher == "-" then #[] else #[launcher])) #[] (some runnerWork)
+      #[system, (FilePath.mk policy / "tool-policy.json").toString] #[] (some runnerWork)
     let controlRoot := FilePath.mk fixtures / "substitution-inputs"
     let controlInstall := root / "substitution-install"
     let controls := (root / ".lake/build/bin/policy-controls").toString

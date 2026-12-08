@@ -86,7 +86,6 @@
           nativeBuildEnv = pkgs.lib.optionalAttrs (builtins.hasAttr system releases) {
             CONCRETE_NATIVE_TARGET = system;
             CONCRETE_NATIVE_POLICY = "${releases.${system}.native.policy}/tool-policy.json";
-            CONCRETE_NATIVE_LAUNCHER = (import ./nix/policy-platform.nix { inherit pkgs; }).launcher;
           };
           # pyyaml so scripts/tests/check_workflow_yaml.sh can actually run: it needs pyyaml or ruby
           # and FAILS (rather than skips) without either. The only non-stdlib module any gate imports.

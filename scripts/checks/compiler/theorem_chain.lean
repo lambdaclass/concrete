@@ -430,6 +430,12 @@ example (s : Step) (ss : List Step) (r : Record) (rs : List Record) :
         (match s.action with
          | .process job => hexDigest r.binary = some job.executable.identity.digest
          | .lowerRuntime .. => r.binary = lcbIdentity.toUTF8) ∧
+        (match (match s.action with
+                | .process job => job.launcher
+                | .lowerRuntime .. => none), r.launcher with
+         | none, none => True
+         | some id, some bytes => hexDigest bytes = some id.digest
+         | _, _ => False) ∧
         OrderedInputs avail s.inputs r.inputs ∧
         OrderedJobs (avail ++ s.outputs.zip r.outputs) ss rs) := rfl
 

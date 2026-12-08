@@ -63,6 +63,7 @@ structure Musl where
   libc : Identity
 
 structure DarwinSDK where
+  launcher : Identity
   libSystem : Identity
   stubs : Array Identity
 
@@ -137,11 +138,16 @@ private def decodeTool (j : Json) : Except String Tool := do
     "invalid tool revision"
   return ⟨← decodeIdentity (← field j "file"), revision⟩
 
+def Policy.launcher (p : Policy) : Option Identity :=
+  match p.platform with
+  | .armDarwin sdk => some sdk.launcher
+  | .x86Linux _ | .armLinux _ => none
+
 def Policy.files (p : Policy) : Array Identity :=
   #[p.clang.identity, p.linker.identity, p.objdump.identity] ++
   (match p.platform with
   | .x86Linux m | .armLinux m => #[m.readelf.identity, m.crt1, m.crti, m.crtn, m.libc]
-  | .armDarwin sdk => #[sdk.libSystem] ++ sdk.stubs) ++ p.runtimeLibraries
+  | .armDarwin sdk => #[sdk.launcher, sdk.libSystem] ++ sdk.stubs) ++ p.runtimeLibraries
 
 private def decodeFiles (entries : Array Json) : Except String (Array Identity) := do
   let files ← entries.mapM decodeIdentity
@@ -166,7 +172,9 @@ def decode (expected : Target) (raw : String) : Except String Policy := do
   let input (role : String) := do decodeIdentity (← field platform role)
   let plat ← match expected with
     | .armDarwin => do
-      fields platform ["libSystem", "stubs"]
+      fields platform ["launcher", "libSystem", "stubs"]
+      let launcher ← input "launcher"
+      require (launcher.path.fileName == some "env") "invalid Darwin launcher basename"
       let dylib ← input "libSystem"
       require (dylib.path == sysroot / "usr/lib/libSystem.tbd") "invalid SDK linker input"
       let entries : Array Json ← field platform "stubs"
@@ -177,7 +185,7 @@ def decode (expected : Target) (raw : String) : Except String Policy := do
       for stub in stubs do
         require (stub.path.toString.startsWith stubPrefix && stub.path.toString.endsWith ".tbd" &&
           stub.path != dylib.path) s!"invalid SDK stub path {stub.path} for sysroot {sysroot}"
-      pure (.armDarwin ⟨dylib, stubs⟩)
+      pure (.armDarwin ⟨launcher, dylib, stubs⟩)
     | .x86Linux | .armLinux => do
       fields platform ["readelf", "crt1", "crti", "crtn", "libc"]
       let m : Musl := ⟨← decodeTool (← field platform "readelf"), ← input "crt1", ← input "crti",
@@ -232,6 +240,7 @@ structure Job where
   cwd : FilePath
   outputs : Array FilePath
   orderedInputs : Array Input
+  launcher : Option Identity
   deriving DecidableEq, Repr
 
 def Policy.codeJob (p : Policy) (lang : String) (cwd input output : FilePath) : Job :=
@@ -240,7 +249,7 @@ def Policy.codeJob (p : Policy) (lang : String) (cwd input output : FilePath) : 
     s!"-ffile-prefix-map={cwd}=.", s!"-fdebug-prefix-map={cwd}=.", "-fdebug-compilation-dir=.",
     "-x", lang]
   ⟨p.clang, flags ++ #[input.toString, "-o", output.toString],
-    environment.push ("TMPDIR", cwd.toString), cwd, #[output], #[.local input]⟩
+    environment.push ("TMPDIR", cwd.toString), cwd, #[output], #[.local input], p.launcher⟩
 
 def Policy.compile (p : Policy) := p.codeJob "ir"
 def Policy.assemble (p : Policy) := p.codeJob "assembler"
@@ -266,7 +275,7 @@ def Policy.linkReexports (p : Policy) : Array Input :=
 def Policy.link (p : Policy) (cwd : FilePath) (objects : Array FilePath) (output : FilePath) : Job :=
   let (flags, inputs) := p.linkInputs objects
   ⟨p.linker, flags ++ inputs.map (·.path.toString) ++ #["-o", output.toString],
-    environment.push ("TMPDIR", cwd.toString), cwd, #[output], inputs ++ p.linkReexports⟩
+    environment.push ("TMPDIR", cwd.toString), cwd, #[output], inputs ++ p.linkReexports, p.launcher⟩
 
 theorem Policy.compile_eq (p : Policy) : p.compile = p.codeJob "ir" := rfl
 
@@ -294,11 +303,11 @@ def Policy.inspect (p : Policy) (cwd image : FilePath) : Job :=
   let (tool, flags) := match p.platform with
     | .x86Linux m | .armLinux m => (m.readelf, #["-l", "-S", "-d", "-W"])
     | .armDarwin _ => (p.objdump, #["--macho", "--private-headers"])
-  ⟨tool, flags.push image.toString, environment, cwd, #[], #[.local image]⟩
+  ⟨tool, flags.push image.toString, environment, cwd, #[], #[.local image], p.launcher⟩
 
 /-- The pinned disassembly of an image, the stack analyzer's sole analysis tool (decisions.md,
 stack-budget amendment): its product is the process's standard output. -/
 def Policy.disassemble (p : Policy) (cwd image : FilePath) : Job :=
-  ⟨p.objdump, #["--no-show-raw-insn", "-d", image.toString], environment, cwd, #[], #[.local image]⟩
+  ⟨p.objdump, #["--no-show-raw-insn", "-d", image.toString], environment, cwd, #[], #[.local image], p.launcher⟩
 
 end Concrete.NativePolicy

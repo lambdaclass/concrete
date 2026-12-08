@@ -333,7 +333,9 @@ private def graphCheck (p : Policy) (attrs : Json) : IO Unit := do
   ensure (p.sysroot == (← root "sysroot")) "incorrect native sysroot"
   match p.platform with
   | .armDarwin sdk =>
-    let libs ← darwinLibraries #[p.clang.identity.path, p.linker.identity.path, p.objdump.identity.path]
+    ensure (sdk.launcher.path == (← root "launcher")) "incorrect Darwin launcher path"
+    let libs ← darwinLibraries
+      #[p.clang.identity.path, p.linker.identity.path, p.objdump.identity.path, sdk.launcher.path]
     ensure (p.runtimeLibraries.map (·.path) == libs)
       s!"policy Mach-O dependency paths differ: expected {libs}, found {p.runtimeLibraries.map (·.path)}"
     let stubs := (← sdkOrder p.sysroot).toList.drop 1 |>.toArray

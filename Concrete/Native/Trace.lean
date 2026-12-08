@@ -35,6 +35,7 @@ structure Record where
   stdout : String
   stderr : String
   exitCode : UInt32
+  launcher : Option ByteArray
 
 /-- The records of one run of a plan, in execution order. -/
 structure Trace where
@@ -48,6 +49,7 @@ inductive Reason where
   | executable (index : Nat)
   | invocation (index : Nat)
   | exit (index : Nat) (code : UInt32)
+  | launcherBytes (index : Nat)
   | executableBytes (index : Nat)
   | inputCount (index : Nat)
   | substitutedInput (index : Nat) (path : FilePath)
@@ -71,6 +73,7 @@ def Reason.render : Reason → String
   | .executable i => s!"job {i} ran another executable than the plan's"
   | .invocation i => s!"job {i} ran with other arguments, environment, directory, inputs or outputs"
   | .exit i c => s!"job {i} exited with status {c}"
+  | .launcherBytes i => s!"job {i}'s launcher bytes do not have the pinned identity"
   | .executableBytes i => s!"job {i}'s executable bytes do not have the pinned identity"
   | .inputCount i => s!"job {i} read another number of inputs than it names"
   | .substitutedInput i p => s!"job {i} read other bytes for {p} than the registered ones"
@@ -87,6 +90,17 @@ def Step.binaryOk (s : Step) (binary : ByteArray) : Bool :=
   match s.action with
   | .process job => hexDigest binary == some job.executable.identity.digest
   | .lowerRuntime _ _ _ => decide (binary = lcbIdentity.toUTF8)
+
+def Step.launcher (s : Step) : Option Identity :=
+  match s.action with
+  | .process job => job.launcher
+  | .lowerRuntime .. => none
+
+def Step.launcherOk (s : Step) (bytes : Option ByteArray) : Bool :=
+  match s.launcher, bytes with
+  | none, none => true
+  | some id, some bytes => hexDigest bytes == some id.digest
+  | _, _ => false
 
 /-- The bytes of a stage path among the available stage files (structural path equality). -/
 def lookupPath (path : FilePath) : List (FilePath × ByteArray) → Option ByteArray
@@ -140,6 +154,7 @@ def checkStep (index : Nat) (avail : List (FilePath × ByteArray)) (s : Step) (r
   else if r.step ≠ s then .error (.invocation index)
   else if r.exitCode ≠ 0 then .error (.exit index r.exitCode)
   else if s.binaryOk r.binary = false then .error (.executableBytes index)
+  else if s.launcherOk r.launcher = false then .error (.launcherBytes index)
   else match checkInputs index avail s.inputs r.inputs with
     | .error e => .error e
     | .ok () =>
@@ -178,6 +193,7 @@ structure StepAccepted (avail : List (FilePath × ByteArray)) (s : Step) (r : Re
   step : r.step = s
   exit : r.exitCode = 0
   binary : s.binaryOk r.binary = true
+  launcher : s.launcherOk r.launcher = true
   inputs : InputsOk avail s.inputs r.inputs
   outputs : r.outputs.length = s.outputs.length
   lowering : s.loweringOk r.inputs r.outputs = true
@@ -212,6 +228,8 @@ theorem checkStep_sound {index : Nat} {avail : List (FilePath × ByteArray)} {s 
   next hexit =>
   split at h; · cases h
   next hbinary =>
+  split at h; · cases h
+  next hlauncher =>
   split at h
   · cases h
   next hinputs =>
@@ -220,7 +238,7 @@ theorem checkStep_sound {index : Nat} {avail : List (FilePath × ByteArray)} {s 
   split at h; · cases h
   next hlowering =>
   exact ⟨Classical.not_not.mp hstep, Classical.not_not.mp hexit, by simpa using hbinary,
-    checkInputs_sound hinputs, Classical.not_not.mp houtputs, by simpa using hlowering⟩
+    by simpa using hlauncher, checkInputs_sound hinputs, Classical.not_not.mp houtputs, by simpa using hlowering⟩
 
 theorem checkFrom_sound :
     ∀ {index : Nat} {avail : List (FilePath × ByteArray)} {steps : List Step}
@@ -274,6 +292,10 @@ def OrderedJobs : List (FilePath × ByteArray) → List Step → List Record →
     (match s.action with
      | .process job => hexDigest r.binary = some job.executable.identity.digest
      | .lowerRuntime .. => r.binary = lcbIdentity.toUTF8) ∧
+    (match s.launcher, r.launcher with
+     | none, none => True
+     | some id, some bytes => hexDigest bytes = some id.digest
+     | _, _ => False) ∧
     OrderedInputs avail s.inputs r.inputs ∧ OrderedJobs (s.produce avail r) steps records
   | _, _, _ => False
 
@@ -292,10 +314,14 @@ private theorem AcceptedFrom.ordered :
   | _, [], [], _ => trivial
   | _, [], _ :: _, h => h
   | _, _ :: _, [], h => h
-  | _, s :: _, _ :: _, ⟨job, rest⟩ =>
+  | _, s :: _, r :: _, ⟨job, rest⟩ =>
     ⟨job.step, job.exit, by
        have ok := job.binary
        cases action : s.action <;> simpa [Step.binaryOk, action] using ok,
+     by
+       have ok := job.launcher
+       cases launcher : s.launcher <;> cases bytes : r.launcher <;>
+         simp [Step.launcherOk, launcher, bytes] at ok ⊢ <;> exact ok,
      job.inputs.ordered, AcceptedFrom.ordered rest⟩
 
 theorem check_orderedJobs {plan : Plan} {trace : Trace} (accepted : check plan trace = .ok ()) :
