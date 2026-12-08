@@ -68,6 +68,7 @@ import Concrete.SSA.ZSTErasure.Retained
 import Concrete.SSA.ZSTErasure.Initial
 import Concrete.SSA.ZSTErasure.AddressProjection
 import Concrete.SSA.ZSTErasure.WriteProjection
+import Concrete.SSA.ZSTErasure.OperationProjection
 import Concrete.Stages
 import Concrete.Theorem
 import Concrete.Certificate

@@ -43,6 +43,9 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    the call and return checkpoints before parameter placement.
    `ZSTErasure/AddressProjection.RegisterRenaming.prepareAndResolve` transports the
    actual preparation and physical resolution of retained addresses.
+   `ZSTErasure/OperationProjection.RegisterRenaming.registerOpOutcome` proves
+   the two-way fetched step for a retained operation with a register destination,
+   from decoded operands through the resulting observed effects.
 
    The retained-step proof still needs the following local obligations:
    - Apply `retained_instruction_use` and `retained_terminator_use` to the
@@ -50,6 +53,8 @@ output's formation and the account check (`pass_sound`). It is not registered ye
      call destination. These witnesses come from formation and the certificate.
    - `ZSTErasure/WriteProjection.RegisterRenaming.writeRegister` transports
      `Memory.Writes`, including its `StoresValue` check, for virtual destinations.
+     `RegisterRenaming.registerParam` transports singleton register placement
+     and excludes exhaustion of a virtual destination.
      Transport retained materialized reads (including field moves) and materialized
      writes using the declared place's key image. Lift the lifetime and write rules
      to `Memory.ParamOutcome`, proving the placement and exhaustion cases in both

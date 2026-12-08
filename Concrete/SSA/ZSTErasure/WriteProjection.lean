@@ -3,7 +3,7 @@ import Concrete.SSA.ZSTErasure.Retained
 namespace Concrete.SSA.ZSTErasure
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
-open Concrete.Memory.SSARenaming (storeVirtualRoot VirtualRootReady)
+open Concrete.Memory.SSARenaming (storeVirtualRoot VirtualRootReady paramSpace_of_live_or_virtual)
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
@@ -289,5 +289,126 @@ theorem RegisterRenaming.writeRegister {certificate : List ZSTComponent} {ssa : 
     subst saved
     exact ⟨_, ((related.registerWriteReady valid formed found defined kept owners ceiling).mp ready).writes value,
       related.storeRegister found reg kept value owners⟩
+
+private def openVirtual (state : MemoryRegisters language profile) (root : PlaceId) :
+    MemoryRegisters language profile :=
+  if state.live.contains root then state else {state with live := root :: state.live}
+
+private theorem beginVirtual_iff {memory : Memory lang profile} {state opened : MemoryRegisters language profile}
+    {root : PlaceId} (classified : memory.classAt state.frame root = some .virtual) {ceiling : Nat} :
+    (if state.live.contains root then opened = state else memory.Begins state root opened ceiling) ↔
+      opened = openVirtual state root := by
+  by_cases live : root ∈ state.live
+  · simp [openVirtual, live]
+  · simp [openVirtual, live, Memory.Begins, classified]
+
+private theorem openVirtual_frame (state : MemoryRegisters language profile) (root : PlaceId) :
+    (openVirtual state root).frame = state.frame := by
+  unfold openVirtual
+  split <;> rfl
+
+private theorem RegisterRenaming.openRegister {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {src dst : PlaceId} (maps : framePlaceImage certificate source.frame locals graph src = some dst) :
+    RegisterRenaming certificate ssa (openVirtual source src) (openVirtual target dst) := by
+  obtain ⟨ls, cfg, block, found', blockFound, image⟩ := related.frame.image
+  change AList.lookup ssa.functions source.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  let renumber := framePlaceImage certificate source.frame locals graph
+  have live : target.live.contains dst = source.live.contains src := by
+    rw [show target.live = source.live.filterMap renumber from congrArg MemoryFrame.live image]
+    exact projectNames_contains _ _ maps (fun _ hit => framePlaceImage_kept_injective hit maps)
+  unfold openVirtual
+  rw [live]
+  split
+  · exact related
+  · refine ⟨⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.frame.addresses⟩,
+      related.callers, related.bytes, related.ownership, related.nextAddressId, related.effects, related.exhausted⟩
+    change {target.toMemoryFrame with live := dst :: target.live} =
+      frameImage certificate locals graph block {source.toMemoryFrame with live := src :: source.live}
+    simp only [image, frameImage, List.filterMap_cons, maps]
+
+/-- A retained register parameter may open a virtual lifetime before its
+write. Both steps transport and the singleton never exhausts byte storage. -/
+theorem RegisterRenaming.registerParam {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {ty : language.operands.Ty} {reg : SSAValue _ ty}
+    (defined : ⟨ty, reg⟩ ∈ graphDefs graph) (kept : reg.id ∉ erasedRegisters certificate source.frame)
+    (value : language.operands.Val) (exhausting : Bool) :
+    let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+    let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+    let src := BIR.register (graphBase locals graph) reg
+    let dst := BIR.register (graphBase projectedLocals projected) reg
+    let old := ssa.regView.metaView
+    let new := (erase certificate ssa).regView.metaView
+    (∀ saved, old.ParamOutcome [⟨ty, src⟩] [value] source saved exhausting →
+      ∃ saved', new.ParamOutcome [⟨ty, dst⟩] [value] target saved' exhausting ∧
+        RegisterRenaming certificate ssa saved saved') ∧
+    (∀ saved', new.ParamOutcome [⟨ty, dst⟩] [value] target saved' exhausting →
+      ∃ saved, old.ParamOutcome [⟨ty, src⟩] [value] source saved exhausting ∧
+        RegisterRenaming certificate ssa saved saved') := by
+  let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+  let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+  let src := BIR.register (graphBase locals graph) reg
+  let dst := BIR.register (graphBase projectedLocals projected) reg
+  let old := ssa.regView.metaView
+  let new := (erase certificate ssa).regView.metaView
+  have fr : target.frame = source.frame := by
+    obtain ⟨_, _, _, _, _, image⟩ := related.frame.image
+    simpa only [frameImage] using congrArg MemoryFrame.frame image
+  have sourceClass : old.classAt source.frame src.logical.root = some .virtual :=
+    Concrete.Memory.SSARenaming.registerClass_of_def found defined
+  have targetClass : new.classAt target.frame dst.logical.root = some .virtual :=
+    fr.symm ▸ (erase_keptRegister_metadata valid formed found defined kept).2.1
+  cases exhausting with
+  | true =>
+    have fits₁ : old.ParamSpaceFits [⟨ty, src⟩] source := by
+      apply paramSpace_of_live_or_virtual
+      intro p member
+      obtain rfl := List.mem_singleton.mp member
+      exact .inr sourceClass
+    have fits₂ : new.ParamSpaceFits [⟨ty, dst⟩] target := by
+      apply paramSpace_of_live_or_virtual
+      intro p member
+      obtain rfl := List.mem_singleton.mp member
+      exact .inr targetClass
+    exact ⟨fun _ ran => (fits₁.not_exhausted ran).elim, fun _ ran => (fits₂.not_exhausted ran).elim⟩
+  | false =>
+    have maps : framePlaceImage certificate source.frame locals graph src.logical.root = some dst.logical.root :=
+      placeImage_of_register certificate source.frame _ _ reg kept
+    have opened := related.openRegister found maps
+    have openedFn := openVirtual_frame source src.logical.root
+    have writes := opened.writeRegister valid formed (openedFn.symm ▸ found) defined
+      (openedFn.symm ▸ kept) value profile.memoryTarget.addressCeiling
+    dsimp only at writes
+    simp only [openedFn] at writes
+    constructor
+    · intro saved ran
+      change old.WriteParams [⟨ty, src⟩] [value] source saved false at ran
+      cases ran with
+      | cons started write more =>
+        cases more with
+        | nil =>
+          have eq := (beginVirtual_iff sourceClass).mp started
+          subst eq
+          obtain ⟨saved', wrote, related⟩ := writes.1 _ write
+          exact ⟨saved', .cons ((beginVirtual_iff targetClass).mpr rfl) wrote (.nil _), related⟩
+    · intro saved ran
+      change new.WriteParams [⟨ty, dst⟩] [value] target saved false at ran
+      cases ran with
+      | cons started write more =>
+        cases more with
+        | nil =>
+          have eq := (beginVirtual_iff targetClass).mp started
+          subst eq
+          obtain ⟨saved', wrote, related⟩ := writes.2 _ write
+          exact ⟨saved', .cons ((beginVirtual_iff sourceClass).mpr rfl) wrote (.nil _), related⟩
+
 
 end Concrete.SSA.ZSTErasure
