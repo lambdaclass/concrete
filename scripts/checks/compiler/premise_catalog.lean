@@ -9,7 +9,9 @@ open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certific
 example (changed : Nat → System.FilePath → Prop) (destination : System.FilePath)
     (stage : Option (System.FilePath × Nat)) (first last : Nat) :
     P_output_directory_exclusive changed destination stage first last ↔
-      let components (path : System.FilePath) := path.components.filter (!·.isEmpty)
+      let components (path : System.FilePath) :=
+        (List.splitOnPTR (· == '/') path.toString.toList).filterMap fun part =>
+          if part.isEmpty then none else some (String.ofList part)
       first ≤ last ∧ (∀ owned ∈ stage, first ≤ owned.2 ∧ owned.2 ≤ last) ∧
       ∀ time path, first ≤ time → time ≤ last → changed time path →
         ¬ components path <+: components destination ∧
@@ -21,12 +23,9 @@ example (changed : Nat → System.FilePath → Prop) (destination : System.FileP
 open Concrete Concrete.Native Concrete.NativePolicy Concrete.Driver Concrete.Native.Publication
 
 example {ε World : Type} {ops : Ops (StateM World) ε} {view : World → Filesystem}
-    {destination : System.FilePath} {window : Window}
-    (runtime : P_output_directory_exclusive window.changed destination window.acquired
-      window.resolveStart window.finish → Contracts ops view destination window)
-    (exclusive : P_output_directory_exclusive window.changed destination window.acquired
-      window.resolveStart window.finish)
-    (occupied invalid : ε) (before : World) :
+    {active : World → Option System.FilePath → Prop} {created : World → Acquisition} {destination : System.FilePath}
+    (laws : Contracts ops view active created destination)
+    (occupied invalid : ε) (before : World) (inScope : active before none) :
     let (result, after) := (transaction ops occupied invalid destination).run before
     match result with
     | .published expected =>
@@ -40,18 +39,248 @@ example {ε World : Type} {ops : Ops (StateM World) ε} {view : World → Filesy
         | .removed stage => Separate stage destination ∧
             (∀ path, Beneath stage path → view after path = none)
         | .failed stage _ => Separate stage destination :=
-  transaction_contract runtime exclusive occupied invalid before
+  transaction_contract laws occupied invalid before inScope
 
 example {World : Type} (execute : {α : Type} → IO α → StateM World α)
-    (view : World → Filesystem) (p : Policy) (selection : Selection)
-    (original destination : System.FilePath) (window : Window) :
-    LeanRuntimePublication execute view p selection original destination window ↔
-      (P_output_directory_exclusive window.changed destination window.acquired
-        window.resolveStart window.finish →
-        (∀ before after, (execute (resolveDestination original).run).run before =
-          (.ok destination, after) → view after destination = view before destination) ∧
-        Contracts ((publicationIO p selection).interpret execute) view destination window) :=
-  Iff.rfl
+    (view : World → Filesystem) (changed : Nat → System.FilePath → Prop) (time : World → Nat) (created : World → Acquisition)
+    (p : Policy) (selection : Selection) (original destination : System.FilePath)
+    (occupied invalid : Refusal) (before resolved : World) :
+    LeanRuntimePublication execute view changed time created p selection original destination
+        occupied invalid before resolved ↔
+      ((execute (resolveDestination original).run).run before = (.ok destination, resolved) →
+        let ops := (publicationIO p selection).interpret execute
+        let acquisition := (acquire ops occupied destination).run.run resolved
+        let stage := acquisition.1.toOption.map fun path => (path, (created acquisition.2).time)
+        P_output_directory_exclusive changed destination stage (time before)
+          (time ((transaction ops occupied invalid destination).run resolved).2) →
+        view resolved destination = view before destination ∧
+          ∃ active, active resolved none ∧ Contracts ops view active created destination) := by
+  rfl
+
+example {World : Type} {execute : {α : Type} → IO α → StateM World α}
+    {view : World → Filesystem} {changed : Nat → System.FilePath → Prop} {time : World → Nat} {created : World → Acquisition}
+    {p : Policy} {selection : Selection} {original destination : System.FilePath}
+    (occupied invalid : Refusal) (before resolved : World)
+    (runtime : LeanRuntimePublication execute view changed time created p selection
+      original destination occupied invalid before resolved)
+    (resolution : (execute (resolveDestination original).run).run before = (.ok destination, resolved))
+    (exclusive : (executionWindow ((publicationIO p selection).interpret execute)
+      changed time created occupied invalid destination before resolved).Exclusive destination) :
+    let (result, after) :=
+      (transaction ((publicationIO p selection).interpret execute) occupied invalid destination).run resolved
+    TransactionPost destination (view before) result (view after) :=
+  publicationIO_contract occupied invalid before resolved runtime resolution exclusive
+
+example {ε World : Type} {ops : Ops (StateM World) ε} {view : World → Filesystem}
+    {active : World → Option System.FilePath → Prop} {created : World → Acquisition} {destination stage : System.FilePath}
+    (laws : Contracts ops view active created destination) (before : World)
+    (ready : Ready view active destination stage before) :
+    let (result, after) := (ops.inspect stage).run before
+    ∀ actual, result = .ok actual →
+      ∃ children, actual = entries children ∧ view after stage = some (.directory children) :=
+  laws.enumerationComplete stage before ready
+
+example {m : Type → Type} [Monad m] {ε : Type}
+    (ops : Ops m ε) (occupied invalid : ε) (destination : System.FilePath) :
+    transaction ops occupied invalid destination = (do
+      match ← (acquire ops occupied destination).run with
+      | .error primary => return .refused primary
+      | .ok stage =>
+        match ← (commit ops occupied invalid stage destination).run with
+        | .ok inventory => return .published inventory
+        | .error primary => return finishRefusal primary stage (← ops.remove stage)) := rfl
+
+namespace PublicationRetryControl
+
+set_option maxRecDepth 4096
+
+open System
+
+private structure World where
+  fs : Filesystem
+  time : Nat
+  created : Acquisition
+  stage : Option FilePath
+
+private def destination : FilePath := "/output"
+private def candidates : List FilePath := siblingCandidates "/" "output" "build" 42
+private def mkdir (path : FilePath) : StateM World (Except IO.Error Unit) := fun before =>
+  let time := before.time + 1
+  if (before.fs path).isNone then
+    (.ok (), ⟨fun entry => if entry = path then some (.directory []) else before.fs entry, time, ⟨time, before.fs⟩, some path⟩)
+  else
+    (.error (.alreadyExists (some path.toString) 17 ""), {before with time})
+
+private theorem runBind {α β : Type} (action : StateM World α)
+    (next : α → StateM World β) (before : World) :
+    (action >>= next).run before =
+      let (result, after) := action.run before
+      (next result).run after := rfl
+
+private theorem mkdir_fresh (paths : List FilePath)
+    (separate : ∀ path ∈ paths, Separate path destination) (before : World) :
+    let (result, after) := (createFirstSibling mkdir paths).run before
+    after.fs destination = before.fs destination ∧
+      ∀ stage, result = .ok stage →
+        Separate stage destination ∧ after.created.beforeCreate stage = none ∧
+          after.fs stage = some (.directory []) ∧ after.stage = some stage := by
+  induction paths generalizing before with
+  | nil => exact ⟨rfl, fun _ h => nomatch h⟩
+  | cons path rest ih =>
+    have apart := separate path (by simp)
+    have different : destination ≠ path := fun h =>
+      apart.1 (h ▸ List.prefix_rfl)
+    have remaining := fun entry mem => separate entry (List.mem_cons_of_mem _ mem)
+    rw [createFirstSibling, runBind]
+    by_cases absent : (before.fs path).isNone = true
+    · have effect : (mkdir path).run before = (.ok (),
+          ⟨fun entry => if entry = path then some (.directory []) else before.fs entry,
+            before.time + 1, ⟨before.time + 1, before.fs⟩, some path⟩) := by
+        simp [mkdir, StateT.run, absent]
+      rw [effect]
+      change (if destination = path then some (.directory []) else before.fs destination) =
+        before.fs destination ∧ _
+      refine ⟨ite_eq_right different, ?_⟩
+      intro stage found
+      cases found
+      exact ⟨apart, Option.isNone_iff_eq_none.mp absent, ite_eq_left rfl, rfl⟩
+    · have effect : (mkdir path).run before =
+          (.error (.alreadyExists (some path.toString) 17 ""), {before with time := before.time + 1}) := by
+        simp [mkdir, StateT.run, absent]
+      rw [effect]
+      cases rest with
+      | nil => exact ⟨rfl, fun _ h => nomatch h⟩
+      | cons next tail => exact ih remaining {before with time := before.time + 1}
+
+private def removeTree (stage : FilePath) (before : World) : World :=
+  { before with
+    fs := fun path => if (components stage).isPrefixOf (components path) then none else before.fs path
+    time := before.time + 1
+    stage := none }
+
+private def error : IO.Error := IO.userError "producer refused"
+
+-- This returning execution models a producer refusal followed by successful cleanup.
+-- Allocation uses the production candidate generator and retries the same exclusive mkdir.
+private def ops : Ops (StateM World) IO.Error where
+  occupied path _ := fun before => (.ok (before.fs path).isSome, {before with time := before.time + 1})
+  allocate _ := createFirstSibling mkdir candidates
+  prepare _ := pure (.error error)
+  write _ _ := pure (.error error)
+  inspect stage := fun before =>
+    (match before.fs stage with
+      | some (.directory children) => .ok (entries children)
+      | _ => .error error, before)
+  flush _ := pure (.ok ())
+  rename stage target := fun before =>
+    let after := removeTree stage before
+    (.ok (), {after with fs := fun path => if path = target then before.fs stage else after.fs path})
+  remove stage := fun before => (.ok (), removeTree stage before)
+
+private def active (world : World) (stage : Option FilePath) : Prop :=
+  world.stage = stage
+
+private theorem laws : Contracts ops World.fs active World.created destination := by
+  constructor
+  · intro stage before inScope
+    refine ⟨rfl, fun _ _ => rfl, ?_, inScope⟩
+    intro present h
+    change Except.ok (before.fs destination).isSome = Except.ok present at h
+    cases h
+    cases before.fs destination <;> simp
+  · intro before _ absent
+    have separate : ∀ path ∈ candidates, Separate path destination := by
+      unfold Separate Beneath
+      decide +kernel
+    have effect := mkdir_fresh candidates separate before
+    refine ⟨effect.1.trans absent, ?_⟩
+    intro stage found
+    obtain ⟨apart, fresh, created, owned⟩ := effect.2 stage found
+    exact ⟨apart, fresh, created, owned⟩
+  · intro stage before apart ready
+    exact ready
+  · intro stage records before apart ready
+    exact ready
+  · intro stage before ready
+    exact ready
+  · intro stage before ready actual result
+    obtain ⟨children, listing⟩ := ready.2.1
+    change (match before.fs stage with
+      | some (.directory children) => Except.ok (ε := IO.Error) (entries children)
+      | _ => Except.error error) = Except.ok actual at result
+    rw [listing] at result
+    cases result
+    exact ⟨children, rfl, listing⟩
+  · intro stage before ready
+    exact ⟨rfl, rfl, ready.2.2⟩
+  · intro stage before apart ready
+    refine ⟨by simp [ops], ?_⟩
+    intro path beneath
+    have different : path ≠ destination := fun h => apart.1 (h ▸ beneath)
+    have inside := List.isPrefixOf_iff_prefix.mpr beneath
+    change (if path = destination then before.fs stage else (removeTree stage before).fs path) = none
+    simp only [different, ite_false, removeTree, inside, ite_true]
+  · intro stage before apart ready
+    change (removeTree stage before).fs destination = before.fs destination ∧
+      (∀ path, Beneath stage path → (removeTree stage before).fs path ≠ none → before.fs path ≠ none) ∧
+      (Except.ok (ε := IO.Error) () = .ok () → ∀ path, Beneath stage path → (removeTree stage before).fs path = none)
+    have outside : (components stage).isPrefixOf (components destination) ≠ true :=
+      fun inside => apart.1 (List.isPrefixOf_iff_prefix.mp inside)
+    refine ⟨ite_eq_right outside, ?_, ?_⟩
+    · intro path beneath remains
+      have inside := List.isPrefixOf_iff_prefix.mpr beneath
+      exact False.elim (remains (ite_eq_left inside))
+    · intro _ path beneath
+      simp only [removeTree, List.isPrefixOf_iff_prefix.mpr beneath, ite_true]
+
+private def first : FilePath := "/.concrete-build-42-0"
+private def next : FilePath := "/.concrete-build-42-1"
+private def initial : World := ⟨fun _ => none, 0, ⟨0, fun _ => none⟩, none⟩
+private def resolved : World := {initial with time := 1}
+-- Resolve the second invocation after the first allocation has left an occupied sibling.
+private def stale : World := ((ops.allocate destination).run resolved).2
+private def withStale : World := {stale with time := stale.time + 1, stage := none}
+
+private def window (start ready : World) : Window :=
+  executionWindow ops (fun _ _ => False) World.time World.created error error destination start ready
+
+example : ((ops.allocate destination).run resolved).1.toOption = some first := by decide +kernel
+example : ((ops.allocate destination).run stale).1.toOption = some next := by decide +kernel
+example : (window initial resolved).acquired = some (first, 3) := by decide +kernel
+
+private theorem retryAcquisition : (window stale withStale).acquired = some (next, 6) := by
+  decide +kernel
+
+example : ((window stale withStale).resolveStart, (window stale withStale).finish) = (2, 7) := by
+  decide +kernel
+
+example : (window stale withStale).Exclusive destination := by
+  refine ⟨by decide +kernel, ?_, fun _ _ _ _ changed => changed.elim⟩
+  intro owned mem
+  rw [retryAcquisition] at mem
+  obtain rfl : owned = (next, 6) := by simpa using mem.symm
+  exact ⟨by decide +kernel, by decide +kernel⟩
+
+private def retryResult := (transaction ops error error destination).run withStale
+
+example : TransactionPost destination withStale.fs retryResult.1 retryResult.2.fs :=
+  transaction_contract laws error error withStale rfl
+
+example :
+    (match retryResult.1 with
+      | .refused _ (.removed stage) => some stage
+      | _ => none) = some next ∧
+    (retryResult.2.fs first).isSome = true ∧ (retryResult.2.fs next).isNone = true := by
+  decide +kernel
+
+end PublicationRetryControl
+
+example (destination : System.FilePath) (label : String) :
+    freshSibling destination label = (do
+      let parent ← IO.FS.realPath (destination.parent.getD ".")
+      let pid ← IO.Process.getPID
+      IO.ofExcept (← createFirstSibling (fun path => (IO.FS.createDir path).toBaseIO)
+        (siblingCandidates parent (destination.fileName.getD "") label pid))) := rfl
 
 example (p : Policy) (selection : Selection) :
     publicationIO p selection = {
@@ -113,14 +342,16 @@ example {ε : Type} (primary cleanup : ε) (stage : System.FilePath) :
     finishRefusal primary stage (.error cleanup) = .refused primary (.failed stage cleanup) := rfl
 
 example {ε : Type} {ops : Ops (StateM Filesystem) ε} {destination stage : System.FilePath}
-    {window : Window} (laws : Contracts ops id destination window) (before : Filesystem)
-    (separated : Separate stage destination) (ready : Ready window before destination stage)
+    {active : Filesystem → Option System.FilePath → Prop} {created : Filesystem → Acquisition}
+    (laws : Contracts ops id active created destination) (before : Filesystem)
+    (separated : Separate stage destination) (ready : Ready id active destination stage before)
     (noRename : (ops.rename stage destination).run before = (.ok (), before)) : False := by
   have effect := laws.rename stage before separated ready
   rw [noRename] at effect
   obtain ⟨children, directory⟩ := ready.2.1
   have erased := effect.2 stage (List.prefix_rfl)
   change before stage = none at erased
+  change before stage = some (.directory children) at directory
   rw [directory] at erased
   contradiction
 

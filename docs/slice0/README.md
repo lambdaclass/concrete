@@ -135,10 +135,15 @@ Run `.lake/build/bin/concrete facts` for the current theorem coverage and premis
 - The distributed tool relies on `P_lean_kernel`, `P_lean_compiler` and
   `P_lean_runtime`. The [premise catalog](../../Concrete/PremiseCatalog.lean)
   records the current identities and their scope.
-- Day-one publication assumes no other process modifies the output directory
-  during the build. The planned pure Lean CLI stages output in a fresh directory
-  and publishes by rename to an absent destination. It will refuse non-empty
-  destinations. The publication contract does not guarantee power-loss durability.
+- The CLI stages output in a fresh sibling directory, checks its inventory, flushes
+  the receipt and publishes by one rename to an absent destination. It refuses any
+  existing destination. The exact inventory guarantee assumes both
+  `P_output_directory_exclusive` and complete successful directory enumeration under
+  `P_lean_runtime`. Lean 4.35's POSIX `readDir` accepts a null `readdir` result as
+  the end of the listing without checking for an enumeration error. Its pure Lean
+  filesystem API supplies no separate completeness check. Publication provides no
+  power-loss durability guarantee.
+  [Lean 4.35 runtime source](https://github.com/leanprover/lean4/blob/v4.35.0/src/runtime/io.cpp#L1076-L1097)
 
 ## Unsupported
 

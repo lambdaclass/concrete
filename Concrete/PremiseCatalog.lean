@@ -227,6 +227,11 @@ def composed : List ComposedTheorem := [
 def ComposedTheorem.line (entry : ComposedTheorem) : String :=
   s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope}; image step: {entry.image} [{entry.imageStatement} proved by {entry.imageTheorem}]; open beyond its conclusion: {", ".intercalate entry.openBeyond}"
 
+/-- Publication runs on POSIX paths, with aliases recorded by the filesystem interpreter. -/
+def outputPathComponents (path : System.FilePath) : List String :=
+  (List.splitOnPTR (· == '/') path.toString.toList).filterMap fun part =>
+    if part.isEmpty then none else some (String.ofList part)
+
 /-- Other processes leave the resolved destination's entry and tree and its resolved
 ancestors' entries unchanged from the start of destination resolution until rename or cleanup returns.
 The same protection applies to the owned stage from acquisition. `changed` records edits
@@ -236,7 +241,7 @@ folding and Unicode normalization. Edits to unrelated siblings remain allowed. -
 def P_output_directory_exclusive (changed : Nat → System.FilePath → Prop)
     (destination : System.FilePath) (stage : Option (System.FilePath × Nat))
     (first last : Nat) : Prop :=
-  let components (path : System.FilePath) := path.components.filter (!·.isEmpty)
+  let components := outputPathComponents
   first ≤ last ∧ (∀ owned ∈ stage, first ≤ owned.2 ∧ owned.2 ≤ last) ∧
   ∀ time path, first ≤ time → time ≤ last → changed time path →
     ¬ components path <+: components destination ∧
@@ -272,7 +277,7 @@ def all : List Premise :=
   ⟨"P_lean_runtime", .environment, "R-0521 / R-0552 (artifact correspondence)",
     [.external, .declaration `Concrete.Native.LeanRuntimePublication,
       .declaration `Concrete.Native.publicationIO_contract],
-    "the Lean runtime faithfully runs concrete, including the publication filesystem and stream effects in LeanRuntimePublication", none⟩,
+    "the Lean runtime faithfully runs concrete, including the publication filesystem and stream effects in LeanRuntimePublication and complete successful readDir enumeration", none⟩,
   outputDirectoryExclusive
 ]
 

@@ -62,29 +62,33 @@ def runAccepted (policy : Policy) (stage : FilePath) (plans : List (String × Pl
 private def childPath (parent : FilePath) (name : String) : FilePath :=
   if parent == FilePath.mk "/" then FilePath.mk ("/" ++ name) else parent / name
 
-/-- A fresh directory beside `dir`, created exclusively. -/
-def freshSibling (dir : FilePath) (label : String) : IO FilePath := do
-  let parent ← IO.FS.realPath (dir.parent.getD ".")
-  -- A leading dot and ASCII digits distinguish entries even with APFS case folding
-  -- and canonical Unicode normalization.
-  let name := dir.fileName.getD ""
+/-- The bounded, ordered sibling names tried by the allocator. A leading dot and ASCII
+digits distinguish the prefix from the destination even with APFS case folding and
+canonical Unicode normalization. -/
+def siblingCandidates (parent : FilePath) (name label : String) (pid : UInt32) : List FilePath :=
   let stagePrefix := if name.startsWith ".0" then ".1-concrete-"
     else if name.startsWith "." then ".0-concrete-" else ".concrete-"
+  (List.range 65).map fun attempt => childPath parent s!"{stagePrefix}{label}-{pid}-{attempt}"
+
+/-- Retry exclusive creation only on EEXIST, preserving the final error on exhaustion. -/
+def createFirstSibling {m : Type → Type} [Monad m]
+    (mkdir : FilePath → m (Except IO.Error Unit)) :
+    List FilePath → m (Except IO.Error FilePath)
+  | [] => pure (.error (IO.userError "no stage candidates"))
+  | candidate :: rest => do
+    match ← mkdir candidate with
+    | .ok () => return .ok candidate
+    | .error e@(.alreadyExists ..) =>
+      if rest.isEmpty then return .error e
+      else createFirstSibling mkdir rest
+    | .error e => return .error e
+
+/-- A fresh directory beside dir, created exclusively. -/
+def freshSibling (dir : FilePath) (label : String) : IO FilePath := do
+  let parent ← IO.FS.realPath (dir.parent.getD ".")
   let pid ← IO.Process.getPID
-  let mut attempt := 0
-  repeat
-    let candidate := childPath parent s!"{stagePrefix}{label}-{pid}-{attempt}"
-    try
-      IO.FS.createDir candidate
-    catch e =>
-      match e with
-      | .alreadyExists .. =>
-        if attempt ≥ 64 then throw e
-        attempt := attempt + 1
-        continue
-      | _ => throw e
-    return candidate
-  throw (IO.userError "unreachable")
+  IO.ofExcept (← createFirstSibling (fun path => (IO.FS.createDir path).toBaseIO)
+    (siblingCandidates parent (dir.fileName.getD "") label pid))
 
 private def verifyRetained (stage : FilePath) (builds : List AcceptedBuild) :
     ExceptT Refusal IO Unit :=
@@ -222,35 +226,42 @@ def buildInto (p : Policy) (original : FilePath) (selection : Selection) :
   buildIntoWith (publicationIO p selection) original
 
 open Publication in
-/-- The filesystem clause of `P_lean_runtime` for publication. The external execution
-model interprets the concrete IO actions and their ordering on returning runs. The window
-starts at the first operation of resolveDestination and ends after rename or cleanup.
-Resolution uses cwd, lstat and realpath without changing the filesystem. Contracts
-documents the POSIX/Lean effects for each subsequent operation. The runtime interpretation
-includes the pinned native producer's stage-local creation of artifacts and the inherited
-stream behavior described by Contracts. -/
+/-- The publication clause of P_lean_runtime for one returning execution. The interpreter
+preserves the order of the concrete IO actions. Its clock observes resolution entry and
+transaction return, and created reads the successful exclusive mkdir time and its
+preceding filesystem snapshot from the allocator's resulting state. The change history records edits by other processes using
+the alias convention in P_output_directory_exclusive.
+
+After successful resolution, exclusivity licenses the operation contracts on these
+resolved paths. This also relies on P_build_orchestration for stage-local effects of the
+policy-verified native producer, on inherited stream behavior, and on complete successful
+readDir enumeration (Contracts.enumerationComplete). -/
 def LeanRuntimePublication {World : Type} (execute : {α : Type} → IO α → StateM World α)
-    (view : World → Filesystem) (p : Policy) (selection : Selection)
-    (original destination : FilePath) (window : Window) : Prop :=
-  window.Exclusive destination →
-    (∀ before after, (execute (resolveDestination original).run).run before =
-      (.ok destination, after) → view after destination = view before destination) ∧
-    Contracts ((publicationIO p selection).interpret execute) view destination window
+    (view : World → Filesystem) (changed : Nat → FilePath → Prop) (time : World → Nat) (created : World → Acquisition)
+    (p : Policy) (selection : Selection) (original destination : FilePath)
+    (occupied invalid : Refusal) (before resolved : World) : Prop :=
+  let ops := (publicationIO p selection).interpret execute
+  (execute (resolveDestination original).run).run before = (.ok destination, resolved) →
+  (executionWindow ops changed time created occupied invalid destination before resolved).Exclusive destination →
+  view resolved destination = view before destination ∧
+    ∃ active, active resolved none ∧ Contracts ops view active created destination
 
 open Publication in
 theorem publicationIO_contract {World : Type} {execute : {α : Type} → IO α → StateM World α}
-    {view : World → Filesystem} {p : Policy} {selection : Selection}
-    {original destination : FilePath} {window : Window}
-    (runtime : LeanRuntimePublication execute view p selection original destination window)
-    (exclusive : window.Exclusive destination) (occupied invalid : Refusal)
-    (before resolved : World)
-    (resolution : (execute (resolveDestination original).run).run before = (.ok destination, resolved)) :
+    {view : World → Filesystem} {changed : Nat → FilePath → Prop} {time : World → Nat}
+    {created : World → Acquisition}
+    {p : Policy} {selection : Selection} {original destination : FilePath}
+    (occupied invalid : Refusal) (before resolved : World)
+    (runtime : LeanRuntimePublication execute view changed time created p selection
+      original destination occupied invalid before resolved)
+    (resolution : (execute (resolveDestination original).run).run before = (.ok destination, resolved))
+    (exclusive : (executionWindow ((publicationIO p selection).interpret execute)
+      changed time created occupied invalid destination before resolved).Exclusive destination) :
     let (result, after) :=
       (transaction ((publicationIO p selection).interpret execute) occupied invalid destination).run resolved
     TransactionPost destination (view before) result (view after) := by
-  have ⟨resolveFrame, contracts⟩ := runtime exclusive
-  have post := transaction_contract (fun _ => contracts) exclusive occupied invalid resolved
-  have same := resolveFrame before resolved resolution
+  have ⟨same, _, inScope, contracts⟩ := runtime resolution exclusive
+  have post := transaction_contract contracts occupied invalid resolved inScope
   generalize (transaction ((publicationIO p selection).interpret execute)
     occupied invalid destination).run resolved = execution at post ⊢
   obtain ⟨result, after⟩ := execution

@@ -5901,6 +5901,9 @@ Concrete.Native.Plan.mk.injEq	propext
 Concrete.Native.Plan.mk.sizeOf_spec	
 Concrete.Native.Plan.pins_eq	
 Concrete.Native.Plan.profile_tools	
+Concrete.Native.Publication.Acquisition.mk.inj	
+Concrete.Native.Publication.Acquisition.mk.injEq	propext
+Concrete.Native.Publication.Acquisition.mk.sizeOf_spec	
 Concrete.Native.Publication.Cleanup.failed.inj	
 Concrete.Native.Publication.Cleanup.failed.injEq	propext
 Concrete.Native.Publication.Cleanup.failed.sizeOf_spec	
@@ -5909,6 +5912,7 @@ Concrete.Native.Publication.Cleanup.removed.injEq	propext
 Concrete.Native.Publication.Cleanup.removed.sizeOf_spec	
 Concrete.Native.Publication.Cleanup.unallocated.sizeOf_spec	
 Concrete.Native.Publication.Contracts.allocate	Classical.choice Quot.sound propext
+Concrete.Native.Publication.Contracts.enumerationComplete	Classical.choice Quot.sound propext
 Concrete.Native.Publication.Contracts.flush	Classical.choice Quot.sound propext
 Concrete.Native.Publication.Contracts.inspect	Classical.choice Quot.sound propext
 Concrete.Native.Publication.Contracts.occupied	Classical.choice Quot.sound propext
@@ -12277,6 +12281,7 @@ _private.Concrete.Native.Publication.0.Concrete.Native.Publication.TransactionPo
 _private.Concrete.Native.Publication.0.Concrete.Native.Publication.TransactionPost.match_1.eq_3	
 _private.Concrete.Native.Publication.0.Concrete.Native.Publication.TransactionPost.match_3.eq_1	
 _private.Concrete.Native.Publication.0.Concrete.Native.Publication.TransactionPost.match_3.eq_2	
+_private.Concrete.Native.Publication.0.Concrete.Native.Publication.acquire_contract	Classical.choice Quot.sound propext
 _private.Concrete.Native.Publication.0.Concrete.Native.Publication.commit_contract.match_1.eq_1	
 _private.Concrete.Native.Publication.0.Concrete.Native.Publication.prepareStage_ready	Classical.choice Quot.sound propext
 _private.Concrete.Native.Publication.0.Concrete.Native.Publication.publishNew_contract	Classical.choice Quot.sound propext
