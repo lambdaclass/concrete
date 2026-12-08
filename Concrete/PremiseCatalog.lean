@@ -159,11 +159,14 @@ def image : ExternalPremise → ImagePremise
     "the selected machine model agrees with the target ISA and hardware", none⟩⟩
   | .buildOrchestration => ⟨"build orchestration", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_build_orchestration", .implementation, "LP0 / R-0505",
-    [.declaration `Concrete.Native.run, .declaration `Concrete.ImageTheorem.ToolResolver],
+    [.declaration `Concrete.Native.run, .declaration `Concrete.Native.buildSelection,
+      .declaration `Concrete.Native.publishNew, .declaration `Concrete.NativePolicy.verifyFiles,
+      .declaration `Concrete.ImageTheorem.ToolResolver],
     "the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs)", none⟩⟩
   | .digestBinding => ⟨"digest binding", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_digest_binding", .implementation, "Continuing artifact identity premise",
-    [.declaration `Concrete.Certificate.Codec.hash, .declaration `Concrete.Native.Trace.inventory],
+    [.declaration `Concrete.Certificate.Codec.hash, .declaration `Concrete.Native.check,
+      .declaration `Concrete.Native.Trace.inventory],
     "digest-based replay and published inventories rely on collision resistance over canonical, domain-specific inputs", none⟩⟩
 
 /-- Enumerate the typed cases using Lean's constructor indices. The coverage

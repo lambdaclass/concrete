@@ -393,11 +393,15 @@ private def installedControls (p : Policy) (cli copy : FilePath) (raw : String) 
   IO.FS.writeFile startup "echo unexpected-shell-startup >&2\n"
   let poison := environment ++ #[("BASH_ENV", startup.toString), ("ENV", startup.toString),
     ("CONCRETE_SLICE0_CLANG", "/invalid-clang"), ("CONCRETE_SLICE0_REFERENCE_CLANG", "/invalid-clang"),
-    ("PATH", "/invalid-path"), ("HOME", "/invalid-home")]
+    ("PATH", "/invalid-path"), ("HOME", "/invalid-home"),
+    ("CONCRETE_NATIVE_LAUNCHER", "/invalid-launcher")]
   for args in [#["help"], #["facts"], #["check-native-policy"]] do
     let result ← child cli args work poison
     discard (checkedOutput (commandContext cli args work) result)
     ensure (result.stderr.isEmpty) s!"unexpected CLI diagnostic: {result.stderr}"
+  let usage ← child cli #["build", "answer.con", "-o", "out", "--backend", "invalid"] work poison
+  ensure (usage.exitCode == 3 && usage.stdout.isEmpty && usage.stderr.startsWith "USAGE: ")
+    "the installed CLI did not report the usage refusal"
   for name in ["LD_PRELOAD", "DYLD_INSERT_LIBRARIES"] do
     -- A dynamic ELF loader diagnoses this absent input before it enters Lean.
     let value := if p.target == .armDarwin then "" else "/absent-preload-control"
@@ -418,7 +422,7 @@ private def installedControls (p : Policy) (cli copy : FilePath) (raw : String) 
   -- The installed build runs the typed plan through the Lean runner: no shell, no PATH lookup and
   -- no compiler named by the environment. Both images run the fixture's answer.
   IO.FS.writeFile (work / "answer.con") "fn main() -> u8 { return 20 + 22; }\n"
-  let build ← child cli #["build", "answer.con", "-o", "out"] work poison
+  let build ← child cli #["build", "answer.con", "-o", "out/"] work poison
   discard (checkedOutput s!"{cli} build control" build)
   ensure (!has build.stderr "unexpected-shell-startup" && !has build.stdout "unexpected-shell-startup")
     "the installed build entered a shell"
@@ -427,8 +431,9 @@ private def installedControls (p : Policy) (cli copy : FilePath) (raw : String) 
       ensure (← (work / "out" / file).pathExists) s!"the installed build did not write {file}"
     let image ← child (work / "out" / s!"{backend}.exe") #[] work poison
     ensure (image.exitCode == 42) s!"the installed {backend} image exited {image.exitCode}"
-  rejected s!"{cli} build into an existing output" (← child cli #["build", "answer.con", "-o", "out"] work poison)
-    "output directory exists"
+  let occupied ← child cli #["build", "answer.con", "-o", "out/"] work poison
+  rejected s!"{cli} build into an existing output" occupied "output directory exists"
+  ensure (occupied.exitCode == 2 && occupied.stdout.isEmpty) "the occupied output leaked a success receipt"
   let policyFile := copy / "share/concrete/tool-policy.json"
   let copiedCli := copy / "bin/concrete"
   IO.FS.createDirAll (copy / "bin")
