@@ -56,15 +56,17 @@ OS liveness, stderr and exit progress, and agreement with the target ISA.
 
 Choose an absent output path. The CLI resolves ancestor symlinks and rejects an existing
 entry at the destination, including an empty directory, a file or a dangling symlink.
-Replacing a published generation is refused. The CLI creates missing parent directories
-before building, so those parents can remain after a failed build.
+Replacing a published generation is refused. After checking that the normalized destination
+is absent, the CLI creates missing parent directories. Those parents can remain after a failed
+build.
 
 Both CLIs build in a fresh sibling stage, validate its exact regular-file inventory and
 flush output before publishing it with one directory rename. Under
-`P_output_directory_exclusive`, other processes leave the destination and the private
-stage alone during the build. The runtime reports a refusal if preparation or publication
-fails, and removes the owned stage when cleanup succeeds. An interrupted build or a
-cleanup failure can leave a private stage. A later build allocates a fresh stage.
+`P_output_directory_exclusive`, other processes preserve the resolved destination and its
+ancestor entries from the first absence check through rename or cleanup, and the owned stage
+from acquisition. A failed build preserves its primary refusal. Successful cleanup removes
+the owned stage. Interruption or cleanup failure can leave a private stage, and a later build
+allocates a fresh one.
 The transaction provides atomic visibility during normal execution. It uses no fsync
 and makes no host-failure durability claim. Replay catches incomplete output after power loss.
 

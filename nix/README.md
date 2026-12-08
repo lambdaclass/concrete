@@ -30,10 +30,11 @@ operating system ran remains `P_build_orchestration`.
 
 `DIR` receives the roots, the objects and images, each backend's `sha256sum` inventory
 (`<backend>.link.sha256`) and trace (`<backend>.trace`, with the stage directory written `.`),
-and `runtime-premises.txt`. Both CLIs build in a private replay directory, validate the
+and `runtime-premises.txt`. Both CLIs build in a fresh sibling stage, validate the
 file inventory, flush output and rename the stage once to an absent `DIR`. An existing
-entry is refused, including a published generation. `P_output_directory_exclusive` is
-the build's assumption that other processes leave these paths alone. A process interruption
+entry is refused, including a published generation. `P_output_directory_exclusive` protects
+the resolved destination and its ancestor entries from the first absence check through
+rename or cleanup, and protects the owned stage from acquisition. A process interruption
 can leave a stale stage, which later builds never reuse. There is no fsync or host-failure
 durability guarantee. Replay catches incomplete output after power loss. The Bash native
 helper and its Python writer serve the independent compiler checks.
