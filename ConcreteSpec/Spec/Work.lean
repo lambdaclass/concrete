@@ -95,6 +95,57 @@ theorem except_bind_cost {ε : Type} (a : ExceptT ε WorkM α) (f : α → Excep
   simp only [ExceptT.bind, ExceptT.run, Bind.bind, ExceptT.mk, WorkM.bind, ExceptT.bindCont]
   cases a.result <;> rfl
 
+variable {σ : Type}
+
+private def loopFrom (step : σ → α → List α → WorkM (Sum β σ))
+    (done : σ → WorkM β) : Nat → σ → List α → WorkM β
+  | spent, state, [] => (charge spent).bind fun _ => done state
+  | spent, state, row :: rest =>
+    let checked := step state row rest
+    let spent := spent + checked.cost
+    match checked.result with
+    | .inl result => (charge spent).bind fun _ => pure result
+    | .inr next => loopFrom step done spent next rest
+
+/-- Run the metered step of a list traversal with constant stack space.
+A left result terminates before visiting the remaining rows. -/
+def loop (step : σ → α → List α → WorkM (Sum β σ))
+    (done : σ → WorkM β) (state : σ) (rows : List α) : WorkM β :=
+  loopFrom step done 0 state rows
+
+private theorem loopFrom_add_cost (step : σ → α → List α → WorkM (Sum β σ))
+    (done : σ → WorkM β) (spent prior : Nat) (state : σ) (rows : List α) :
+    loopFrom step done (prior + spent) state rows =
+      (charge prior).bind fun _ => loopFrom step done spent state rows := by
+  induction rows generalizing spent state with
+  | nil =>
+    simp only [loopFrom, WorkM.bind, charge, Nat.add_assoc]
+  | cons row rest ih =>
+    simp only [loopFrom]
+    cases h : (step state row rest).result with
+    | inl result =>
+      simp only [WorkM.bind, charge, Pure.pure, WorkM.pure, Nat.add_assoc]
+    | inr next =>
+      rw [Nat.add_assoc]
+      exact ih _ _
+
+@[simp] theorem loop_nil (step : σ → α → List α → WorkM (Sum β σ))
+    (done : σ → WorkM β) (state : σ) :
+    loop step done state [] = done state := by
+  simp [loop, loopFrom, WorkM.bind, charge]
+
+theorem loop_cons (step : σ → α → List α → WorkM (Sum β σ))
+    (done : σ → WorkM β) (state : σ) (row : α) (rest : List α) :
+    loop step done state (row :: rest) =
+      (step state row rest).bind fun
+        | .inl result => pure result
+        | .inr next => loop step done next rest := by
+  simp only [loop, loopFrom, Nat.zero_add, WorkM.bind]
+  cases h : (step state row rest).result with
+  | inl result => rfl
+  | inr next => simpa [WorkM.bind, charge] using
+      loopFrom_add_cost step done 0 (step state row rest).cost next rest
+
 end WorkM
 end ConcreteSpec
 

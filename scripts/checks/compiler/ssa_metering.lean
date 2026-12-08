@@ -132,7 +132,7 @@ private def reviewedPrimitive (env : Environment) (name : Name) : Bool :=
     ].any (fun op => name == ns ++ op)) ||
   (owner == some `ConcreteSpec.Spec.Work &&
     [`ConcreteSpec.WorkM.instMonad, `ConcreteSpec.WorkM.bind,
-     `ConcreteSpec.WorkM.attach].contains name) ||
+     `ConcreteSpec.WorkM.attach, `ConcreteSpec.WorkM.loop].contains name) ||
   (owner == some (ns ++ `KeyIndex) &&
     [`BlockIndex.build, `BlockIndex.find, `KeyBuckets.build, `KeyBuckets.find,
      `KeyIndex.build, `KeyIndex.buildUnique, `KeyIndex.find, `KeySet.build, `KeySet.contains,
@@ -384,16 +384,13 @@ private def reviewedRecursion (parent name : Name) : Bool :=
       parent == `ConcreteSpec.NameTrie.insertWithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.bodyContextFrom ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork ||
-      parent == `ConcreteSpec.StageInterface.SurfacePreparation.body1WithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.body0Work ||
       parent == `ConcreteSpec.WorkM.reverseInto ||
       parent == `ConcreteSpec.Admission.emitSelectionWork ||
       parent == `ConcreteSpec.IndexedContext.snapshotRowsWithWork ||
       parent == `ConcreteSpec.StageInterface.convertCoreRowsFrom ||
-      [`ConcreteSpec.IndexedContext.checkStraightRowsWithWork,
-       `ConcreteSpec.IndexedContext.readAtomsWithWork,
+      [`ConcreteSpec.IndexedContext.readAtomsWithWork,
        `ConcreteSpec.IndexedContext.emitPendingWithWork,
-       `ConcreteSpec.IndexedContext.finishRowsWithWork,
        `ConcreteSpec.StageInterface.operandSpanWithWork,
        `ConcreteSpec.StageInterface.straightOperationsFrom,
        `ConcreteSpec.StageInterface.bindingOriginsFrom].contains parent ||
@@ -452,7 +449,7 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
      `ConcreteSpec.StageInterface.SurfacePreparation.body0Work._f,
      `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork,
      `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork._aux_1,
-     `ConcreteSpec.StageInterface.SurfacePreparation.body1WithWork._f,
+     `ConcreteSpec.StageInterface.SurfacePreparation.body1RowWithWork,
      `ConcreteSpec.StageInterface.SurfacePreparation.checkBinderWithWork].contains parent) ||
   -- The same fixed reservation tables are charged at the declaration and binder checks.
   (name == `ConcreteSpec.Surface0.instDecidableUnreservedLocalName &&

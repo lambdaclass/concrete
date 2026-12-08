@@ -3088,76 +3088,86 @@ theorem checkAnnotation_result (declared : String → WorkM Bool) (context : Cor
   | scalar sty => cases sty with | bool => rfl | int t => cases t <;> rfl
   | struct => rfl
 
+private def body1RowWithWork {ScopeIndex : Type} (resolve : ScopeIndex → String → WorkM (Option Var))
+    (extend : String → Var → ScopeIndex → WorkM ScopeIndex) (declared : String → WorkM Bool)
+    (declarations : List (Name × Surface0.Span)) (context : CoreContext) :
+    ScopeIndex × State1 → Surface1.Statement → List Surface1.Statement →
+      WorkM (Sum (Except RefusalCause StraightProgram) (ScopeIndex × State1))
+  | (scope, s), .bind name (.typed ty tySpan) rhs nameSpan _ _, _ =>
+    (checkBinderWithWork declared (occupiedWithWork (resolve scope)) name nameSpan).bind fun checked =>
+      match checked with
+      | .error err => (WorkM.charge 1).bind fun _ => pure (.inl (.error err))
+      | .ok bound =>
+        (checkAnnotationWithWork declared context s.emitted.val tySpan ty).bind fun annotated =>
+          match annotated with
+          | .error err => (WorkM.charge 1).bind fun _ => pure (.inl (.error err))
+          | .ok ty =>
+            (expr1Work (resolve scope) s rhs).bind fun lowered =>
+              (WorkM.charge 2).bind fun _ =>
+                match lowered with
+                | .error err => pure (.inl (.error err))
+                | .ok (rhs, s) =>
+                  let extended := match bound with
+                    | none => pure scope
+                    | some written => extend written ⟨s.next⟩ scope
+                  extended.bind fun nextScope =>
+                    let (binder, constructed) : Binder × ConstructName := match bound with
+                      | none => (.wild, .unnamed none)
+                      | some written => (.name ⟨s.next⟩, .named ⟨written⟩)
+                    let s := match bound with | none => s | some _ => s.fresh.2
+                    let next := s.emit (.bind binder ty rhs.expr) rhs.span nameSpan rhs.operands constructed rhs.constructorSpan
+                    pure (.inr (nextScope, next))
+  | (scope, s), .bind name (.destructure _) rhs nameSpan _ _, _ =>
+    (declared name).bind fun found =>
+      if !found then
+        (WorkM.charge 1).bind fun _ =>
+          pure (.inl (.error (structUndeclared context s.emitted.val .binder name nameSpan)))
+      else
+        (expr1Work (resolve scope) s rhs).bind fun lowered =>
+          match lowered with
+          | .error err => (WorkM.charge 1).bind fun _ => pure (.inl (.error err))
+          | .ok (rhs, s) =>
+            let next := s.emit (.destructure ⟨name⟩ rhs.expr) rhs.span nameSpan rhs.operands (.unnamed none)
+              rhs.constructorSpan
+            (WorkM.charge 2).bind fun _ => pure (.inr (scope, next))
+  | (scope, s), .ret value _ span, rest =>
+    (expr1Work (resolve scope) s value).bind fun lowered =>
+      match lowered with
+      | .error err => (WorkM.charge 1).bind fun _ => pure (.inl (.error err))
+      | .ok (rhs, s) =>
+        let (ret, next) := rhs.asAtom s
+        match rest with
+        | stmt :: _ =>
+          (WorkM.charge 3).bind fun _ => pure (.inl (.error (.surface (.unreachable stmt.span))))
+        | [] =>
+          (WorkM.reverse next.bindings).bind fun bindings =>
+            (WorkM.charge 3).bind fun _ =>
+              pure (.inl (.ok ⟨declarations, bindings, .ret ret.atom ret.span, span⟩))
+  | (_, s), .call name site _, rest =>
+    if name ≠ "abort" then
+      (WorkM.charge 6).bind fun _ => pure (.inl (.error (.surface (.unknownLocal name site))))
+    else match rest with
+    | next :: _ =>
+      (WorkM.charge 7).bind fun _ => pure (.inl (.error (.surface (.unreachable next.span))))
+    | [] =>
+      (WorkM.reverse s.bindings).bind fun bindings =>
+        (WorkM.charge 7).bind fun _ => pure (.inl (.ok ⟨declarations, bindings, .abort, site⟩))
+
+private def surfaceFallthroughWithWork (closeBrace : Surface0.Span) :
+    WorkM (Except RefusalCause StraightProgram) :=
+  (WorkM.charge 1).bind fun _ => pure (.error (.surface (.fallthrough closeBrace)))
+
 /-- Each refusal preserves work already performed by the statement and its
 predecessors. The terminal case charges for reversing the emitted bindings. -/
 def body1WithWork {ScopeIndex : Type} (resolve : ScopeIndex → String → WorkM (Option Var))
     (extend : String → Var → ScopeIndex → WorkM ScopeIndex) (declared : String → WorkM Bool)
-    (declarations : List (Name × Surface0.Span)) (context : CoreContext) (closeBrace : Surface0.Span) :
-    WorkM Unit → ScopeIndex → State1 → List Surface1.Statement → WorkM (Except RefusalCause StraightProgram)
-  | spent, _, _, [] =>
-    spent.bind fun _ => (WorkM.charge 1).bind fun _ => pure (.error (.surface (.fallthrough closeBrace)))
-  | spent, scope, s, .bind name (.typed ty tySpan) rhs nameSpan _ _ :: rest =>
-    spent.bind fun _ =>
-      (checkBinderWithWork declared (occupiedWithWork (resolve scope)) name nameSpan).bind fun checked =>
-        match checked with
-        | .error err => (WorkM.charge 1).bind fun _ => pure (.error err)
-        | .ok bound =>
-          (checkAnnotationWithWork declared context s.emitted.val tySpan ty).bind fun annotated =>
-            match annotated with
-            | .error err => (WorkM.charge 1).bind fun _ => pure (.error err)
-            | .ok ty =>
-              (expr1Work (resolve scope) s rhs).bind fun lowered =>
-                (WorkM.charge 2).bind fun _ =>
-                  match lowered with
-                  | .error err => pure (.error err)
-                  | .ok (rhs, s) =>
-                    let extended := match bound with
-                      | none => pure scope
-                      | some written => extend written ⟨s.next⟩ scope
-                    extended.bind fun nextScope =>
-                      let (binder, constructed) : Binder × ConstructName := match bound with
-                        | none => (.wild, .unnamed none)
-                        | some written => (.name ⟨s.next⟩, .named ⟨written⟩)
-                      let s := match bound with | none => s | some _ => s.fresh.2
-                      let next := s.emit (.bind binder ty rhs.expr) rhs.span nameSpan rhs.operands constructed rhs.constructorSpan
-                      body1WithWork resolve extend declared declarations context closeBrace (pure ()) nextScope next rest
-  | spent, scope, s, .bind name (.destructure _) rhs nameSpan _ _ :: rest =>
-    spent.bind fun _ =>
-      (declared name).bind fun found =>
-        if !found then
-          (WorkM.charge 1).bind fun _ =>
-            pure (.error (structUndeclared context s.emitted.val .binder name nameSpan))
-        else
-          (expr1Work (resolve scope) s rhs).bind fun lowered =>
-            match lowered with
-            | .error err => (WorkM.charge 1).bind fun _ => pure (.error err)
-            | .ok (rhs, s) =>
-              let next := s.emit (.destructure ⟨name⟩ rhs.expr) rhs.span nameSpan rhs.operands (.unnamed none)
-                rhs.constructorSpan
-              (WorkM.charge 2).bind fun _ =>
-                body1WithWork resolve extend declared declarations context closeBrace (pure ()) scope next rest
-  | spent, scope, s, .ret value _ span :: rest =>
-    spent.bind fun _ =>
-      (expr1Work (resolve scope) s value).bind fun lowered =>
-        match lowered with
-        | .error err => (WorkM.charge 1).bind fun _ => pure (.error err)
-        | .ok (rhs, s) =>
-          let (ret, next) := rhs.asAtom s
-          match rest with
-          | stmt :: _ =>
-            (WorkM.charge 3).bind fun _ => pure (.error (.surface (.unreachable stmt.span)))
-          | [] =>
-            (WorkM.reverse next.bindings).bind fun bindings =>
-              (WorkM.charge 3).bind fun _ => pure (.ok ⟨declarations, bindings, .ret ret.atom ret.span, span⟩)
-  | spent, _, s, .call name site _ :: rest =>
-    if name ≠ "abort" then
-      spent.bind fun _ => (WorkM.charge 6).bind fun _ => pure (.error (.surface (.unknownLocal name site)))
-    else match rest with
-    | next :: _ =>
-      spent.bind fun _ => (WorkM.charge 7).bind fun _ => pure (.error (.surface (.unreachable next.span)))
-    | [] =>
-      spent.bind fun _ => (WorkM.reverse s.bindings).bind fun bindings =>
-        (WorkM.charge 7).bind fun _ => pure (.ok ⟨declarations, bindings, .abort, site⟩)
+    (declarations : List (Name × Surface0.Span)) (context : CoreContext) (closeBrace : Surface0.Span)
+    (spent : WorkM Unit) (scope : ScopeIndex) (s : State1) (body : List Surface1.Statement) :
+    WorkM (Except RefusalCause StraightProgram) :=
+  spent.bind fun _ =>
+    WorkM.loop (body1RowWithWork resolve extend declared declarations context)
+      (fun _ => surfaceFallthroughWithWork closeBrace)
+      (scope, s) body
 
 theorem body1WithWork_result {ScopeIndex : Type} (resolve : ScopeIndex → String → WorkM (Option Var))
     (extend : String → Var → ScopeIndex → WorkM ScopeIndex) (declared : String → WorkM Bool)
@@ -3173,7 +3183,7 @@ theorem body1WithWork_result {ScopeIndex : Type} (resolve : ScopeIndex → Strin
     | bind name tail rhs nameSpan rhsSpan span =>
       cases tail with
       | typed ty tySpan =>
-        simp only [body1WithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, ← expr1WithWork_resultProjection, ← expr1WithWork_costProjection, body1Using, Bind.bind, Except.bind]
+        simp only [body1WithWork, WorkM.loop_cons, body1RowWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, ← expr1WithWork_resultProjection, ← expr1WithWork_costProjection, body1Using, Bind.bind, Except.bind]
         have binder := checkBinder_result declared (occupiedWithWork (resolve scope)) name nameSpan
         change _ = binderUsing _ (fun n => (resolve scope n).result.isSome) _ _ at binder
         rw [← binder]
@@ -3189,23 +3199,26 @@ theorem body1WithWork_result {ScopeIndex : Type} (resolve : ScopeIndex → Strin
             | error => rfl
             | ok pair =>
               obtain ⟨lowered, state⟩ := pair
-              cases bound <;> exact ih _ _ _
+              cases bound <;>
+                simpa only [body1WithWork, State1.fresh, WorkM.bind, Pure.pure, WorkM.pure] using ih (pure ()) _ _
       | destructure close =>
-        simp only [body1WithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, ← expr1WithWork_resultProjection, ← expr1WithWork_costProjection, body1Using, Bind.bind, Except.bind, Bool.not_eq_true', expr1Using]
+        simp only [body1WithWork, WorkM.loop_cons, body1RowWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, ← expr1WithWork_resultProjection, ← expr1WithWork_costProjection, body1Using, Bind.bind, Except.bind, Bool.not_eq_true', expr1Using]
         by_cases found : (declared name).result = true
         · simp only [found, Bool.true_eq_false, ↓reduceIte]
           cases he : (expr1WithWork (resolve scope) s rhs).1 with
           | error => rfl
-          | ok pair => obtain ⟨lowered, state⟩ := pair; exact ih _ _ _
+          | ok pair =>
+            obtain ⟨lowered, state⟩ := pair
+            simpa only [body1WithWork, WorkM.bind, Pure.pure, WorkM.pure] using ih (pure ()) _ _
         · have absent : (declared name).result = false := by cases eq : (declared name).result <;> simp_all
           simp [absent, throw, throwThe, MonadExceptOf.throw]
     | ret value operand span =>
-      simp only [body1WithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, ← expr1WithWork_resultProjection, ← expr1WithWork_costProjection, body1Using, expr1Using, Bind.bind, Except.bind]
+      simp only [body1WithWork, WorkM.loop_cons, body1RowWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, ← expr1WithWork_resultProjection, ← expr1WithWork_costProjection, body1Using, expr1Using, Bind.bind, Except.bind]
       cases he : (expr1WithWork (resolve scope) s value).1 with
       | error => rfl
       | ok pair => cases pair; cases rest <;> rfl
     | call name site span =>
-      simp only [body1WithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, body1Using, Bind.bind, Except.bind]
+      simp only [body1WithWork, WorkM.loop_cons, body1RowWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, body1Using, Bind.bind, Except.bind]
       by_cases h : name = "abort"
       · subst name; cases rest <;> rfl
       · simp [h, Ne, throw, throwThe, MonadExceptOf.throw]
@@ -3265,7 +3278,7 @@ theorem body1_work_le {ScopeIndex : Type} (resolve : ScopeIndex → String → W
     (body1WithWork resolve extend declared declarations context closeBrace spent scope s body).cost ≤
       spent.cost + s.emitted.val + (body.map bodyStatementBudget).sum + 1 := by
   induction body generalizing spent scope s with
-  | nil => simp [body1WithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+  | nil => simp [body1WithWork, surfaceFallthroughWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   | cons stmt rest ih =>
     simp only [List.map_cons, List.sum_cons]
     cases stmt with
@@ -3276,7 +3289,7 @@ theorem body1_work_le {ScopeIndex : Type} (resolve : ScopeIndex → String → W
         let occ := occupiedWithWork (resolve scope)
         have bind := checkBinder_work_le declared occ lookupDecl (fun n => by simpa only [occ, occupiedWithWork_cost] using look scope n) name nameSpan
         have anno := checkAnnotation_work_le declared lookupDecl context s.emitted.val tySpan ty
-        simp only [body1WithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, ← expr1WithWork_resultProjection, ← expr1WithWork_costProjection, bodyStatementBudget]
+        simp only [body1WithWork, WorkM.loop_cons, body1RowWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, ← expr1WithWork_resultProjection, ← expr1WithWork_costProjection, bodyStatementBudget]
         cases hb : (checkBinderWithWork declared occ name nameSpan).result with
         | error =>
           simp only [occ] at hb bind
@@ -3300,7 +3313,7 @@ theorem body1_work_le {ScopeIndex : Type} (resolve : ScopeIndex → String → W
               | none =>
                 have tail := ih (pure ()) scope (state.emit (.bind .wild checked rhs'.expr) rhs'.span nameSpan
                   rhs'.operands (.unnamed none) rhs'.constructorSpan)
-                simp only [State1.emit, Pure.pure, WorkM.pure] at tail ⊢
+                simp only [body1WithWork, WorkM.bind, State1.emit, Pure.pure, WorkM.pure, Nat.zero_add] at tail ⊢
                 omega
               | some written =>
                 have same := binderName written rfl
@@ -3309,11 +3322,11 @@ theorem body1_work_le {ScopeIndex : Type} (resolve : ScopeIndex → String → W
                 have tail := ih (pure ()) (extend name ⟨state.next⟩ scope).result
                   (state.fresh.2.emit (.bind (.name ⟨state.next⟩) checked rhs'.expr) rhs'.span
                     nameSpan rhs'.operands (.named ⟨name⟩) rhs'.constructorSpan)
-                simp only [State1.emit, State1.fresh, Pure.pure, WorkM.pure] at tail ⊢
+                simp only [body1WithWork, WorkM.bind, State1.emit, State1.fresh, Pure.pure, WorkM.pure, Nat.zero_add] at tail ⊢
                 omega
       | destructure close =>
         have decl := lookupDecl name
-        simp only [body1WithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, ← expr1WithWork_resultProjection, ← expr1WithWork_costProjection, bodyStatementBudget]
+        simp only [body1WithWork, WorkM.loop_cons, body1RowWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, ← expr1WithWork_resultProjection, ← expr1WithWork_costProjection, bodyStatementBudget]
         by_cases missing : (!(declared name).result) = true
         · simp only [missing, ↓reduceIte]
           change spent.cost + (declared name).cost + 1 ≤ _
@@ -3327,11 +3340,11 @@ theorem body1_work_le {ScopeIndex : Type} (resolve : ScopeIndex → String → W
             have tail := ih (pure ())
               scope (state.emit (.destructure ⟨name⟩ rhs'.expr) rhs'.span nameSpan
               rhs'.operands (.unnamed none) rhs'.constructorSpan)
-            simp only [State1.emit, Pure.pure, WorkM.pure] at tail ⊢
+            simp only [body1WithWork, WorkM.bind, State1.emit, Pure.pure, WorkM.pure, Nat.zero_add] at tail ⊢
             omega
     | ret value operand span =>
       have expr := expr1_work_le (resolve scope) (look scope) value s
-      simp only [body1WithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, ← expr1WithWork_resultProjection, ← expr1WithWork_costProjection, bodyStatementBudget]
+      simp only [body1WithWork, WorkM.loop_cons, body1RowWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, ← expr1WithWork_resultProjection, ← expr1WithWork_costProjection, bodyStatementBudget]
       cases he : (expr1WithWork (resolve scope) s value).1 with
       | error =>
         change spent.cost + (expr1WithWork (resolve scope) s value).2 + 1 ≤ _
@@ -3346,7 +3359,7 @@ theorem body1_work_le {ScopeIndex : Type} (resolve : ScopeIndex → String → W
         · change spent.cost + (expr1WithWork (resolve scope) s value).2 + 3 ≤ _
           omega
     | call name site span =>
-      simp only [body1WithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, bodyStatementBudget]
+      simp only [body1WithWork, WorkM.loop_cons, body1RowWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, bodyStatementBudget]
       split
       · change spent.cost + 6 ≤ _; omega
       · cases rest

@@ -512,16 +512,37 @@ theorem checkStraightBindingWithWork_result (policy : ArithmeticPolicy) (decls :
     · exact checkWildBindingWithWork_result policy decls ctx ty.toCore expr
   | destructure name expr => exact checkDestructureWithWork_result policy decls ctx name expr
 
-private def finishRowsWithWork (decls : StraightDeclIndex) (atReturn : Bool) :
-    Ctx → WorkM Unit → WorkM (Except Reason Unit)
-  | [], work => work.bind fun _ => pure (.ok ())
-  | (x, entry) :: rest, work =>
-    work.bind fun _ =>
-      (if atReturn then entry.ty.isCopyWithWork decls else pure true).bind fun copy =>
-        (WorkM.charge 1).bind fun _ =>
-          if atReturn && !copy && entry.live then pure (.error (.liveLinearBinding x))
-          else if entry.used then finishRowsWithWork decls atReturn rest (pure ())
-          else pure (.error (.unusedBinding x))
+private def checkFinishRow (decls : StraightDeclIndex) (atReturn : Bool)
+    (x : Var) (entry : Entry) : WorkM (Sum (Except Reason Unit) Unit) :=
+  (if atReturn then entry.ty.isCopyWithWork decls else pure true).bind fun copy =>
+    (WorkM.charge 1).bind fun _ =>
+      if atReturn && !copy && entry.live then pure (.inl (.error (.liveLinearBinding x)))
+      else if entry.used then pure (.inr ())
+      else pure (.inl (.error (.unusedBinding x)))
+
+private def finishRowsWithWork (decls : StraightDeclIndex) (atReturn : Bool)
+    (rows : Ctx) (work : WorkM Unit) : WorkM (Except Reason Unit) :=
+  work.bind fun _ =>
+    WorkM.loop (fun _ (x, entry) _ => checkFinishRow decls atReturn x entry)
+      (fun _ => pure (.ok ())) () rows
+
+private theorem finishRowsWithWork_cons (decls : StraightDeclIndex) (atReturn : Bool)
+    (x : Var) (entry : Entry) (rest : Ctx) (work : WorkM Unit) :
+    finishRowsWithWork decls atReturn ((x, entry) :: rest) work =
+      work.bind fun _ =>
+        (if atReturn then entry.ty.isCopyWithWork decls else pure true).bind fun copy =>
+          (WorkM.charge 1).bind fun _ =>
+            if atReturn && !copy && entry.live then pure (.error (.liveLinearBinding x))
+            else if entry.used then finishRowsWithWork decls atReturn rest (pure ())
+            else pure (.error (.unusedBinding x)) := by
+  simp only [finishRowsWithWork, WorkM.loop_cons, checkFinishRow, WorkM.bind, WorkM.charge,
+    Pure.pure, WorkM.pure, Nat.zero_add]
+  by_cases live : (atReturn &&
+      !(if atReturn then entry.ty.isCopyWithWork decls else pure true).result && entry.live) = true
+  · simp only [Pure.pure, WorkM.pure] at live
+    simp [live]
+  · simp only [Pure.pure, WorkM.pure] at live
+    by_cases used : entry.used = true <;> simp [live, used, Nat.add_assoc]
 
 private theorem finishRowsWithWork_result (decls : StraightDeclIndex) (atReturn : Bool) (ctx : Ctx)
     (work : WorkM Unit) :
@@ -532,7 +553,7 @@ private theorem finishRowsWithWork_result (decls : StraightDeclIndex) (atReturn 
     obtain ⟨x, entry⟩ := row
     cases atReturn <;> cases used : entry.used <;> cases live : entry.live <;>
       cases copy : entry.ty.isCopy decls <;>
-      simp [finishRowsWithWork, finishChecks, WorkM.bind, WorkM.charge,
+      simp [finishRowsWithWork_cons, finishChecks, WorkM.bind, WorkM.charge,
         Pure.pure, WorkM.pure, Ty.isCopyWithWork_result, used, live, copy, ih]
 
 private def finishIndexedWithWork (decls : StraightDeclIndex) (atReturn : Bool) (ctx : IndexedContext) :
@@ -616,29 +637,68 @@ private theorem emitPendingWithWork_result {β : Type} (emit : PendingDischarge 
 
 private def checkStraightRowsWithWork {β : Type} (emit : PendingDischarge → WorkM β)
     (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
-    (ending : StraightEnd) {α : Type} (bindingOf : α → StraightBinding) :
-    List α → IndexedContext → Nat → List PendingDischarge → WorkM Unit →
-      WorkM (Except Refusal (List β))
-  | [], ctx, position, pending, work =>
-    work.bind fun _ =>
-      (checkStraightEndWithWork decls ctx ending).bind fun checked =>
-        (WorkM.charge 1).bind fun _ =>
-          match checked with
-          | .error (locus, reason) => pure (.error (.atPosition position locus reason))
-          | .ok () =>
-            (emitPendingWithWork emit pending (pure [])).bind fun rows => pure (.ok rows)
-  | row :: rest, ctx, position, pending, work =>
-    let binding := bindingOf row
-    work.bind fun _ =>
-      (checkStraightBindingWithWork policy decls ctx binding).bind fun checked =>
-        (WorkM.charge 1).bind fun _ =>
-          match checked with
-          | .error (locus, reason) => pure (.error (.atPosition position locus reason))
-          | .ok next =>
-            let pending := match pendingDischarge ctx position policy binding.toCore with
-              | some item => item :: pending
-              | none => pending
-            checkStraightRowsWithWork emit policy decls ending bindingOf rest next (position + 1) pending (pure ())
+    (ending : StraightEnd) {α : Type} (bindingOf : α → StraightBinding)
+    (rows : List α) (ctx : IndexedContext) (position : Nat) (pending : List PendingDischarge)
+    (work : WorkM Unit) : WorkM (Except Refusal (List β)) :=
+  work.bind fun _ =>
+    WorkM.loop
+      (fun (ctx, position, pending) row _ =>
+        let binding := bindingOf row
+        (checkStraightBindingWithWork policy decls ctx binding).bind fun checked =>
+          (WorkM.charge 1).bind fun _ =>
+            match checked with
+            | .error (locus, reason) => pure (.inl (.error (.atPosition position locus reason)))
+            | .ok next =>
+              let pending := match pendingDischarge ctx position policy binding.toCore with
+                | some item => item :: pending
+                | none => pending
+              pure (.inr (next, position + 1, pending)))
+      (fun (ctx, position, pending) =>
+        (checkStraightEndWithWork decls ctx ending).bind fun checked =>
+          (WorkM.charge 1).bind fun _ =>
+            match checked with
+            | .error (locus, reason) => pure (.error (.atPosition position locus reason))
+            | .ok () =>
+              (emitPendingWithWork emit pending (pure [])).bind fun rows => pure (.ok rows))
+      (ctx, position, pending) rows
+
+private theorem checkStraightRowsWithWork_nil {β : Type} (emit : PendingDischarge → WorkM β)
+    (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
+    (ending : StraightEnd) {α : Type} (bindingOf : α → StraightBinding)
+    (ctx : IndexedContext) (position : Nat) (pending : List PendingDischarge) (work : WorkM Unit) :
+    checkStraightRowsWithWork emit policy decls ending bindingOf [] ctx position pending work =
+      work.bind fun _ =>
+        (checkStraightEndWithWork decls ctx ending).bind fun checked =>
+          (WorkM.charge 1).bind fun _ =>
+            match checked with
+            | .error (locus, reason) => pure (.error (.atPosition position locus reason))
+            | .ok () =>
+              (emitPendingWithWork emit pending (pure [])).bind fun rows => pure (.ok rows) := by
+  simp only [checkStraightRowsWithWork, WorkM.loop_nil]
+
+private theorem checkStraightRowsWithWork_cons {β : Type} (emit : PendingDischarge → WorkM β)
+    (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
+    (ending : StraightEnd) {α : Type} (bindingOf : α → StraightBinding) (row : α)
+    (rest : List α) (ctx : IndexedContext) (position : Nat) (pending : List PendingDischarge)
+    (work : WorkM Unit) :
+    checkStraightRowsWithWork emit policy decls ending bindingOf (row :: rest) ctx position pending work =
+      let binding := bindingOf row
+      work.bind fun _ =>
+        (checkStraightBindingWithWork policy decls ctx binding).bind fun checked =>
+          (WorkM.charge 1).bind fun _ =>
+            match checked with
+            | .error (locus, reason) => pure (.error (.atPosition position locus reason))
+            | .ok next =>
+              let pending := match pendingDischarge ctx position policy binding.toCore with
+                | some item => item :: pending
+                | none => pending
+              checkStraightRowsWithWork emit policy decls ending bindingOf rest next
+                (position + 1) pending (pure ()) := by
+  simp only [checkStraightRowsWithWork, WorkM.loop_cons, WorkM.bind, WorkM.charge,
+    Pure.pure, WorkM.pure, Nat.zero_add]
+  cases (checkStraightBindingWithWork policy decls ctx (bindingOf row)).result with
+  | error fault => cases fault; simp
+  | ok next => simp [Nat.add_assoc]
 
 private theorem checkStraightRowsWithWork_result {β : Type} (emit : PendingDischarge → WorkM β)
     (project : Discharge → β) (projects : ∀ row, (emit row).result = project row.toDischarge) (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
@@ -651,7 +711,7 @@ private theorem checkStraightRowsWithWork_result {β : Type} (emit : PendingDisc
           (pending.map (fun item => (emit item).result)).reverse ++ rows.map project) := by
   induction rows generalizing ctx position pending work with
   | nil =>
-    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, checkStraightEndWithWork_result _ _ _ site, List.map_nil,
+    simp only [checkStraightRowsWithWork_nil, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, checkStraightEndWithWork_result _ _ _ site, List.map_nil,
       checkCoreBodyWith]
     cases checkEnd decls ctx (ending.toCore site) with
     | error fault => cases fault; rfl
@@ -659,7 +719,7 @@ private theorem checkStraightRowsWithWork_result {β : Type} (emit : PendingDisc
       cases result
       simp [emitPendingWithWork_result, Except.map]
   | cons row rest ih =>
-    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, checkStraightBindingWithWork_result, List.map_cons, Function.comp_apply,
+    simp only [checkStraightRowsWithWork_cons, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, checkStraightBindingWithWork_result, List.map_cons, Function.comp_apply,
       checkCoreBodyWith]
     cases checked : checkStmtWith policy decls ctx (bindingOf row).toCore with
     | error fault => cases fault; rfl
@@ -698,14 +758,14 @@ private theorem dischargeCount_rows {β : Type} (emit : PendingDischarge → Wor
     discharges.length ≤ pending.length + rows.length := by
   induction rows generalizing ctx position pending work with
   | nil =>
-    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at ran
+    simp only [checkStraightRowsWithWork_nil, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at ran
     split at ran
     · contradiction
     · simp only [Except.ok.injEq, emitPendingWithWork_result, List.append_nil] at ran
       subst discharges
       simp
   | cons row rest ih =>
-    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at ran
+    simp only [checkStraightRowsWithWork_cons, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at ran
     split at ran
     · contradiction
     · have count := ih _ _ _ _ ran
@@ -1640,7 +1700,7 @@ private theorem finishRows_budget (decls : StraightDeclIndex) (atReturn : Bool) 
     simp only [Pure.pure, WorkM.pure, Nat.zero_add] at tail
     cases atReturn <;> cases used : entry.used <;> cases live : entry.live <;>
       cases copied : (entry.ty.isCopyWithWork decls).result <;>
-      simp only [finishRowsWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure,
+      simp only [finishRowsWithWork_cons, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure,
         used, live, copied, copy, Bool.and_true, Bool.and_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte, List.length_cons] <;> omega
 
 private theorem finishIndexed_budget (decls : StraightDeclIndex) (atReturn : Bool) (ctx : IndexedContext) :
@@ -1750,7 +1810,7 @@ private theorem checkStraightRows_budget {β : Type} (emit : PendingDischarge �
   induction rows generalizing ctx position pending work with
   | nil =>
     have budget := checkStraightEnd_budget decls ctx ending size known large endingFit
-    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, List.map_nil, List.sum_nil, Nat.zero_mul]
+    simp only [checkStraightRowsWithWork_nil, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, List.map_nil, List.sum_nil, Nat.zero_mul]
     split
     · simp only
       omega
@@ -1777,7 +1837,7 @@ private theorem checkStraightRows_budget {β : Type} (emit : PendingDischarge �
         rw [Nat.mul_add, variablePart, Nat.mul_comm width 24]]
       omega
     dsimp only [width] at charged
-    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, List.map_cons, List.sum_cons, Function.comp_apply, Nat.add_mul]
+    simp only [checkStraightRowsWithWork_cons, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, List.map_cons, List.sum_cons, Function.comp_apply, Nat.add_mul]
     split
     · simp only
       omega
