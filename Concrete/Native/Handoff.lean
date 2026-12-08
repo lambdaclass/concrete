@@ -250,7 +250,7 @@ theorem llvm_tracedImage {bundle : Bundle} {route : Route} {profile : ImageTheor
 handoff an accepted trace establishes, and its composition with the chain composer into the traced
 image. -/
 def tracedLinks : BackendKind → List Lean.Name
-  | .lcb => [``lcb_handoffs, ``lcb_tracedImage]
-  | .llvm => [``llvm_handoffs, ``llvm_tracedImage]
+  | .lcb => [``check_orderedJobs, ``lcb_runtimeLowered, ``lcb_handoffs, ``lcb_tracedImage]
+  | .llvm => [``check_orderedJobs, ``llvm_handoffs, ``llvm_tracedImage]
 
 end Concrete.Native

@@ -405,6 +405,47 @@ def traceLCBBuild (t : Concrete.Native.Trace) : Concrete.Premises.RegistryLCBBui
     traceProduced t "lcb_body.o", traceProduced t "lcb_rt.o", traceInputs t .linker,
     traceProduced t "lcb.exe"⟩
 
+section OrderedTraceContract
+
+open Concrete.Native Concrete.NativePolicy System
+
+variable (avail : List (FilePath × ByteArray)) (inputs : List Input) (bytes : List ByteArray)
+
+example : OrderedInputs avail [] [] := trivial
+example (b : ByteArray) : OrderedInputs avail [] (b :: bytes) = False := rfl
+example (i : Input) : OrderedInputs avail (i :: inputs) [] = False := rfl
+example (i : Identity) (b : ByteArray) :
+    OrderedInputs avail (.pinned i :: inputs) (b :: bytes) =
+      (hexDigest b = some i.digest ∧ OrderedInputs avail inputs bytes) := rfl
+example (p : FilePath) (b : ByteArray) :
+    OrderedInputs avail (.local p :: inputs) (b :: bytes) =
+      (lookupPath p avail = some b ∧ OrderedInputs avail inputs bytes) := rfl
+
+example : OrderedJobs avail [] [] := trivial
+example (r : Record) (rs : List Record) : OrderedJobs avail [] (r :: rs) = False := rfl
+example (s : Step) (ss : List Step) : OrderedJobs avail (s :: ss) [] = False := rfl
+example (s : Step) (ss : List Step) (r : Record) (rs : List Record) :
+    OrderedJobs avail (s :: ss) (r :: rs) =
+      (r.step = s ∧ r.exitCode = 0 ∧
+        (match s.action with
+         | .process job => hexDigest r.binary = some job.executable.identity.digest
+         | .lowerRuntime .. => r.binary = lcbIdentity.toUTF8) ∧
+        OrderedInputs avail s.inputs r.inputs ∧
+        OrderedJobs (avail ++ s.outputs.zip r.outputs) ss rs) := rfl
+
+def tracedJobs : Prop :=
+  ∀ {plan : Plan} {trace : Trace},
+    check plan trace = .ok () → OrderedJobs plan.roots plan.steps trace.records
+
+end OrderedTraceContract
+
+def lcbTracedRuntime : Prop :=
+  ∀ {p : Concrete.NativePolicy.Policy} {cwd : System.FilePath} {profile : Concrete.ImageTheorem.Profile}
+    {output : LCBInput (checkerProfile .lcb profile)} {plan : Concrete.Native.Plan}
+    {trace : Concrete.Native.Trace},
+    Concrete.Native.lcbPlan p cwd output = .ok plan → Concrete.Native.check plan trace = .ok () →
+    Concrete.Native.lowerRuntime profile.target output.runtimeInput = .ok (traceLCBBuild trace).runtimeAssembly
+
 /-- An accepted trace of the plan of an LLVM output establishes the output's handoff at the plan's
 profile, for the runs it records. -/
 def llvmTracedHandoff : Prop :=
@@ -1381,9 +1422,12 @@ def checkNonvacuity (witness run : Name) : MetaM (Except String Unit) := do
 handoff an accepted trace establishes and its composition into the traced image, each with the
 gate's contract. -/
 def tracedOf : BackendKind → List (Name × Name)
-  | .lcb => [(``Concrete.Native.lcb_handoffs, ``TheoremChainContracts.lcbTracedHandoff),
+  | .lcb => [(``Concrete.Native.check_orderedJobs, ``TheoremChainContracts.tracedJobs),
+      (``Concrete.Native.lcb_runtimeLowered, ``TheoremChainContracts.lcbTracedRuntime),
+      (``Concrete.Native.lcb_handoffs, ``TheoremChainContracts.lcbTracedHandoff),
       (``Concrete.Native.lcb_tracedImage, ``TheoremChainContracts.lcbTracedImage)]
-  | .llvm => [(``Concrete.Native.llvm_handoffs, ``TheoremChainContracts.llvmTracedHandoff),
+  | .llvm => [(``Concrete.Native.check_orderedJobs, ``TheoremChainContracts.tracedJobs),
+      (``Concrete.Native.llvm_handoffs, ``TheoremChainContracts.llvmTracedHandoff),
       (``Concrete.Native.llvm_tracedImage, ``TheoremChainContracts.llvmTracedImage)]
 
 /-- The traced-link inventory on `backend` (`links`, `Concrete.Native.tracedLinks` in production) is
@@ -1402,12 +1446,17 @@ def checkTraced (backend : BackendKind) (links : List Name) (composer : Name)
     let same ← try withDefault <| isDefEq info.type (mkConst contract) catch _ => pure false
     unless same do
       return .error s!"{backendName backend} traced links: {thm} is not the gate's contract {contract}"
-  match expected with
-  | [(handoff, _), (image, _)] =>
+  match expected.reverse with
+  | (image, _) :: (handoff, _) :: _ =>
     let some value := (← getEnv).find? image >>= (·.value? (allowOpaque := true))
       | return .error s!"{backendName backend} traced links: no proof of {image}"
-    let used := value.getUsedConstants
-    unless used.contains composer && used.contains handoff do
+    let applied ← lambdaTelescope value fun _ body => do
+      let body := peel body
+      let args := body.getAppArgs
+      let composerHead := mkAppN body.getAppFn (args.extract 0 (args.size - 8))
+      return (peel composerHead).getUsedConstants.contains composer &&
+        (args[args.size - 2]?.map (fun arg => (peel arg).getAppFn.isConstOf handoff)).getD false
+    unless applied do
       return .error s!"{backendName backend} traced links: {image} does not apply {composer} to {handoff}"
   | _ => return .error s!"{backendName backend} traced links: malformed inventory"
   checkAxioms links

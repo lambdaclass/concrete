@@ -256,6 +256,52 @@ theorem check_steps {plan : Plan} {trace : Trace} (accepted : check plan trace =
     trace.records.map Record.step = plan.steps ∧ ∀ r ∈ trace.records, r.exitCode = 0 :=
   (checkFrom_sound accepted).steps
 
+/-- Position-by-position binding of the full input list, including platform libraries and SDK
+stubs. Local inputs refer to the roots or outputs of preceding records. -/
+def OrderedInputs (avail : List (FilePath × ByteArray)) : List Input → List ByteArray → Prop
+  | [], [] => True
+  | input :: inputs, bytes :: rest =>
+    (match input with
+     | .pinned file => hexDigest bytes = some file.digest
+     | .local path => lookupPath path avail = some bytes) ∧ OrderedInputs avail inputs rest
+  | _, _ => False
+
+/-- The planned invocation and recorded executable and inputs at each position of a trace. -/
+def OrderedJobs : List (FilePath × ByteArray) → List Step → List Record → Prop
+  | _, [], [] => True
+  | avail, s :: steps, r :: records =>
+    r.step = s ∧ r.exitCode = 0 ∧
+    (match s.action with
+     | .process job => hexDigest r.binary = some job.executable.identity.digest
+     | .lowerRuntime .. => r.binary = lcbIdentity.toUTF8) ∧
+    OrderedInputs avail s.inputs r.inputs ∧ OrderedJobs (s.produce avail r) steps records
+  | _, _, _ => False
+
+private theorem InputsOk.ordered {avail : List (FilePath × ByteArray)} :
+    ∀ {inputs bytes}, InputsOk avail inputs bytes → OrderedInputs avail inputs bytes
+  | [], [], _ => trivial
+  | [], _ :: _, h => h
+  | _ :: _, [], h => h
+  | .pinned _ :: _, _ :: _, ⟨ok, rest⟩ =>
+    ⟨by simpa [inputOk] using ok, InputsOk.ordered rest⟩
+  | .local _ :: _, _ :: _, ⟨ok, rest⟩ =>
+    ⟨by simpa [inputOk] using ok, InputsOk.ordered rest⟩
+
+private theorem AcceptedFrom.ordered :
+    ∀ {avail steps records}, AcceptedFrom avail steps records → OrderedJobs avail steps records
+  | _, [], [], _ => trivial
+  | _, [], _ :: _, h => h
+  | _, _ :: _, [], h => h
+  | _, s :: _, _ :: _, ⟨job, rest⟩ =>
+    ⟨job.step, job.exit, by
+       have ok := job.binary
+       cases action : s.action <;> simpa [Step.binaryOk, action] using ok,
+     job.inputs.ordered, AcceptedFrom.ordered rest⟩
+
+theorem check_orderedJobs {plan : Plan} {trace : Trace} (accepted : check plan trace = .ok ()) :
+    OrderedJobs plan.roots plan.steps trace.records :=
+  (checkFrom_sound accepted).ordered
+
 /-! ## Inversion lemmas (owned here, used by `Concrete.Native.Handoff`) -/
 
 /-- The bytes of the stage inputs among ordered inputs, in order. -/
