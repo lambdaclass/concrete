@@ -12,6 +12,7 @@ import ConcreteSpec.Spec.Slice1Syntax
 import ConcreteSpec.Spec.Statics
 import ConcreteSpec.Spec.Surface0
 import ConcreteSpec.Spec.Transition
+import ConcreteSpec.Spec.Work
 import ConcreteSpec.Surface1
 import ConcreteSpec.Proofs.Basics
 import ConcreteSpec.Proofs.Slice1
