@@ -1,4 +1,5 @@
 import ConcreteSpec.Spec.Slice1Semantics
+import ConcreteSpec.Spec.Slice1Refusal
 import ConcreteSpec.Admission.Types
 
 /-!
@@ -123,11 +124,6 @@ def checkPatternBinders (Γ : Ctx) (pat : List (Name × Binder)) : Except Reason
   rejectFound (firstRepeated? names) .repeatedPatternBinder
   rejectFound (names.find? (fun x => (AList.lookup Γ x).isSome)) .patternBinderAlreadyBound
 
-def Expr.atoms : Expr → List Atom
-  | .atom a => [a]
-  | .add l r => [l, r]
-  | .mk _ fs => fs.map Prod.snd
-
 /-- Read atoms in evaluation order and report the exact rejected read at its slot. -/
 def readAtoms (Δ : Decls) (Γ : Ctx) (slot : Nat) : List Atom → Except Fault Ctx
   | [] => .ok Γ
@@ -240,13 +236,13 @@ def RefusedAt (evidence : Ctx → Expr → Bool) (Δ : Decls) (Γ : Ctx) (ending
   | some s, fault => checkStmtWith evidence Δ Γ s = .error fault
   | none, fault => checkEnd Δ Γ ending = .error fault
 
-/-- The refusal Core admission owes a program: the first refused declaration (`checkDecls`, by
-index); otherwise the earliest refused Core position `k`, where every statement before `k` is
-admitted and the statement at `k`, or the terminator when `k` is the body's length, is refused.
-Within one statement the tie priority is the checker's order: binder freshness, expression
-typing, reads in operand order, arithmetic evidence, then disposal or the pattern; at the
-terminator, typing, the result read, then the finishing checks
-(`checkProgramWith_error_iff`, `ConcreteSpec/Proofs/Checker.lean`). -/
+/-- The checker's own account of its first refusal: the first refused declaration (`checkDecls`,
+by index); otherwise the earliest refused Core position `k`, where every statement before `k` is
+admitted and the statement at `k`, or the terminator when `k` is the body's length, is refused
+(`checkProgramWith_error_iff`, `ConcreteSpec/Proofs/Checker.lean`). It is stated with the checker,
+so it is a proof step, not the specification: `CoreRefused` (`Spec/Slice1Refusal.lean`) states the
+refusal a program owes with the judgments alone, and `checkProgramWith_error_iff_refused`
+(`Proofs/CoreRefusal.lean`) proves the checker meets it. -/
 def CoreFirstRefusal (policy : ArithmeticPolicy) (p : Program) (r : Refusal) : Prop :=
   checkDecls p.decls = .error r ∨
     (checkDecls p.decls = .ok () ∧ ∃ k Γ locus reason, k ≤ p.body.length ∧
@@ -270,8 +266,10 @@ end ConcreteSpec
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
 -- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
 -- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.AdmitsPrefix.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.AdmitsPrefix.eq_2
+#guard_msgs (drop info) in #print axioms ConcreteSpec.AdmitsPrefix.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.ArithmeticPolicy.discharge.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Expr.atoms.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.bodyOkB.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.check.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.checkCoreBodyWith.eq_1

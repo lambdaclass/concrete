@@ -20,6 +20,7 @@ import ConcreteSpec.Spec.Statics
 import ConcreteSpec.Spec.Slice1Ownership
 import ConcreteSpec.Spec.Slice1Semantics
 import ConcreteSpec.Spec.Slice1SourceSemantics
+import ConcreteSpec.Spec.Slice1Refusal
 import ConcreteSpec.Spec.Slice1Checker
 import ConcreteSpec.Spec.Examples
 import ConcreteSpec.Spec.Slice0

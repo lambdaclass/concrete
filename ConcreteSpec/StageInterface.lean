@@ -2754,12 +2754,14 @@ theorem AdmissionInput.Ready.prepared {language slice purpose output} {input : A
 
 /-- The refusal Slice 1 admission owes a source. Preparation precedes Core: the first failing
 written preparation check (`SurfacePreparation.preparationChecks`), else the earliest Core refusal
-of the prepared program (`CoreFirstRefusal`) rendered at its typed selectors, which fixes the
-rule's kind and revision, the primary span and every labelled related span. -/
-def FirstApplicableRefusal (src : Surface1.SourceProgram) (r : RefusalCause) : Prop :=
+of the prepared program (`CoreRefused`, the declarative specification of `Spec/Slice1Refusal.lean`)
+rendered at its typed selectors, which fixes the rule's kind and revision, the primary span and
+every labelled related span. -/
+def FirstApplicableRefusal (src : Surface1.SourceProgram) (r : RefusalCause)
+    (policy : ArithmeticPolicy := .static) : Prop :=
   SurfacePreparation.firstRefusal (SurfacePreparation.preparationChecks src) = some r ∨
     ∃ p reason, SurfacePreparation.prepareSurface1 src = .ok p ∧
-      CoreFirstRefusal .static (AdmissionView.one p).program reason ∧
+      CoreRefused policy (AdmissionView.one p).program reason ∧
       (AdmissionView.one p).render reason = some r
 
 def AdmissionInput.CheckerRefuses {language} (input : AdmissionInput language) (r : RefusalCause) : Prop :=

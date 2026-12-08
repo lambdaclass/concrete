@@ -317,6 +317,69 @@ theorem unknown_constructor_at_its_name :
     "fn main() -> u8 { let x: u8 = T {}; return x; }".toUTF8 from admit_eq_sparse _]
   refine ⟨?_, ?_⟩ <;> decide +kernel
 
+/-- The registered Slice 1 front end through the unchecked route's `eligibility` and `typing`
+edges: `some (some cause)` when either refuses with `.admission (.refused cause)`, `some none`
+when both succeed, and `none` otherwise. -/
+private def uncheckedWith (run : ParserView →
+    Nat × Option (Except ParseRefusal (Parsed (earlySharedGrammar.value earlySharedGrammar.start))))
+    (bytes : ByteArray) : Option (Option RefusalCause) :=
+  match Lex.lexStream (mkSource bytes) with
+  | .error _ => none
+  | .ok stream =>
+    match (run stream.parserView).2 with
+    | some (.ok out) =>
+      match IntegratedCore.elaborate sliceOne out with
+      | .error _ => none
+      | .ok input =>
+        match (Interfaces.eligibilityEntry _ sliceOne).run input >>=
+            (Interfaces.typingEntry _ sliceOne).run with
+        | .error (.admission (.refused cause)) => some (some cause)
+        | .error _ => none
+        | .ok _ => some none
+    | _ => none
+
+private theorem unchecked_eq_sparse (bytes : ByteArray) :
+    uncheckedWith (sliceParser sliceOne).run bytes = uncheckedWith Parse.KernelEval.runEarlySparse bytes := by
+  rw [funext (Parse.KernelEval.sliceParser_run_eq_sparse_for sliceOne)]
+
+/-- Route agreement (`IntegratedCore.routes_one_agree`), shared refusal: a refusal other than
+missing evidence is the same payload on both registered routes. In `1 + 256` both routes refuse
+the right operand's literal at its written span.
+`fn main() -> u8 { let x: u8 = 1 + 256; return x; }` -/
+theorem routes_refuse_with_the_same_payload :
+    let cause : RefusalCause := .core .returning (file_ 34 37) []
+      (.atPosition 0 (.operand 1) (.additionOperandType (.int .u8 256) (.atomFailure (.outOfRange .u8 256))))
+    let bytes := "fn main() -> u8 { let x: u8 = 1 + 256; return x; }".toUTF8
+    admitWith (sliceParser sliceOne).run bytes = some cause ∧
+      uncheckedWith (sliceParser sliceOne).run bytes = some (some cause) := by
+  intro cause bytes
+  rw [admit_eq_sparse, unchecked_eq_sparse]
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- Route agreement, evidence: checked admission stops at position 0 for missing evidence on
+`255 + 1`; the unchecked route admits that statement and refuses the out-of-range literal of
+position 1, strictly later. -/
+theorem unchecked_refuses_strictly_later_after_missing_evidence :
+    let bytes := "fn main() -> u8 { let x: u8 = 255 + 1; let _: u8 = 256; return x; }".toUTF8
+    admitWith (sliceParser sliceOne).run bytes =
+        some (.core .returning (file_ 34 35) [] (.atPosition 0 .operation .additionOverflowUnproven)) ∧
+      uncheckedWith (sliceParser sliceOne).run bytes = some (some
+        (.core .returning (file_ 51 54) [] (.atPosition 1 (.operand 0) (.literalOutOfRange .u8 256)))) := by
+  intro bytes
+  rw [admit_eq_sparse, unchecked_eq_sparse]
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- Changing only the later literal to an in-range value leaves checked admission's evidence
+refusal intact and makes unchecked typing succeed. -/
+theorem unchecked_later_refusal_is_the_literal :
+    let bytes := "fn main() -> u8 { let x: u8 = 255 + 1; let _: u8 = 255; return x; }".toUTF8
+    admitWith (sliceParser sliceOne).run bytes =
+        some (.core .returning (file_ 34 35) [] (.atPosition 0 .operation .additionOverflowUnproven)) ∧
+      uncheckedWith (sliceParser sliceOne).run bytes = some none := by
+  intro bytes
+  rw [admit_eq_sparse, unchecked_eq_sparse]
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
 /-- The `consume` fixture prepares to the Core program its statements denote, and Core admits it.
 `struct S {}` then `fn main() -> u8 { let t: S = S {}; let S {} = move t; return 2; }` -/
 theorem consume_prepared_and_admitted :

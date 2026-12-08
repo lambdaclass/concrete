@@ -1461,25 +1461,49 @@ Step 5, third part (round 10):
   (`checkStmtWith_straight_fault`, `checkEnd_error_spec`). Controls on the registered route:
   `t + t` with `t : S` is refused at the left `t`, not the right `t` or `+`; `return t;` at `t`,
   not the statement; an undeclared `T {}` at `T`, not the extent.
+- Declarative Core refusal (round 13). `CoreRefused policy p r` (`Spec/Slice1Refusal.lean`)
+  states the refusal Core owes with the judgments alone (`HasType`, `AtomTy`, `UseAtom`, `Uses`,
+  `StmtOkWith`, `PatOk`, `PatFresh`, `DeclsOk`), never the checker: per construct, the applicable
+  failures in tie priority, each later one assuming the earlier obligations (binder freshness,
+  then typing with atoms in operand order, then reads in operand order, then evidence, then
+  disposal or the pattern; a return's typing, read, then the finishing checks in context order;
+  declarations by index). `checkProgramWith_error_iff_refused` (`Proofs/CoreRefusal.lean`) proves
+  the checker refuses exactly with it, under either policy, layer by layer (`requireExprType`,
+  `readAtoms`, `checkStmtWith`, `checkEnd`, `checkDecls`). `FirstApplicableRefusal` now names
+  `CoreRefused`; `CoreFirstRefusal` remains the checker's own account, a proof step.
+- All admission errors (round 14). On a ready Slice 1 source,
+  `IntegratedCore.admissionEntry_one_failure_iff` and `IntegratedCore.unchecked_one_failure_iff`
+  characterize every error by `FirstApplicableRefusal src r` at the corresponding arithmetic
+  policy and recover the exact stage-error wrapper. Decoding cannot fail, every checker refusal
+  renders and issued evidence always encodes.
+- Registered route agreement (round 13). `IntegratedCore.routes_one_agree`: the checked route
+  (`admission`) and the unchecked route (`eligibility` then `typing`) share preparation, so a
+  preparation refusal is the same payload on both; checked success is unchecked success on the
+  same Core input; a checked refusal owed for any reason other than missing evidence is the
+  unchecked refusal with the same rendered payload; after a checked evidence refusal at `k`, the
+  unchecked route succeeds or refuses with the `CoreRefused .runtime` refusal at `k' > k`.
+  Controls (`Frontend/Slice1Preparation.lean`): `1 + 256` refuses identically on both routes;
+  `255 + 1` then `256` is an evidence refusal at 0 on the checked route and the literal at 1 on
+  the unchecked route, with a negative control changing only the literal.
 
 Step 5, fourth part (round 11):
 
 - Refusal equivalence. `FirstApplicableRefusal src r` (`StageInterface.lean`) is the first failing
   check of the written-order preparation specification `SurfacePreparation.preparationChecks`
   (per declaration and statement, in written order; at one binder, freshness before the reserved
-  name), else, after a successful preparation, Core's first refusal `CoreFirstRefusal`
-  (`Spec/Slice1Checker.lean`: declarations, then the first refused statement after an admitted
-  prefix, then the end) rendered at its written occurrence. Preparation precedes Core.
+  name), else, after a successful preparation, Core's first refusal (round 13: the declarative
+  `CoreRefused` of `Spec/Slice1Refusal.lean`; declarations, then the first refused statement
+  after an admitted prefix, then the end) rendered at its written occurrence. Preparation precedes Core.
   `IntegratedCore.admissionEntry_one_error_iff` proves the registered Slice 1 admission entry
   refuses with `r` exactly when `FirstApplicableRefusal src r`, from
   `prepareSurface1_refusalOf` (`Proofs/Surface1Preparation.lean`) and
-  `checkProgramWith_error_iff` (`Proofs/Checker.lean`). Controls: in `256 + y` the unbound `y`
+  `checkProgramWith_error_iff_refused` (`Proofs/CoreRefusal.lean`). Controls: in `256 + y` the unbound `y`
   is refused at preparation although Core would reject the earlier literal.
 - Structural work bounds (removed in round 13). `Concrete/Frontend/Work.lean` and
   `Concrete/Frontend/CoreWork.lean` metered copies of `prepareSurface1` and `checkProgramWith`
   that no registered stage ran, and their outcome theorems equated results only; the copies also
   left `length`, `reverse` and prefix scans uncharged. Both modules and their controls are
-  deleted; the replacement meters the registered traversal itself (see round 13).
+  deleted. The cost interpretation of the registered traversals remains open.
 
 #### 9. Slice 1 execution (brief-v2 step 6)
 

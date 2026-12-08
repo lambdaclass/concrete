@@ -31,7 +31,7 @@ private theorem bind_unit_ok_iff {ε α : Type} {r : Except ε Unit} {s : Except
     x.mapError f = .ok a ↔ x = .ok a := by
   cases x <;> simp [Except.mapError]
 
-private theorem firstRepeated_eq_none {α : Type} [DecidableEq α] (xs : List α) :
+theorem firstRepeated_eq_none {α : Type} [DecidableEq α] (xs : List α) :
     firstRepeated? xs = none ↔ xs.Nodup := by
   suffices h : ∀ seen, firstRepeated? xs seen = none ↔ xs.Nodup ∧ ∀ x ∈ xs, x ∉ seen by
     simpa using h []
@@ -89,7 +89,7 @@ theorem atomTy_iff {Γ : TyCtx} {a : Atom} {st : STy} :
   exact ⟨fun h => by cases h <;> constructor <;> assumption,
     fun h => by cases h <;> constructor <;> assumption⟩
 
-private theorem inferAddOperand_iff {Γ : TyCtx} {a : Atom} {t : IntTy} :
+theorem inferAddOperand_iff {Γ : TyCtx} {a : Atom} {t : IntTy} :
     inferAddOperand Γ a = .ok t ↔ AtomTy Γ a (.int t) := by
   rw [← atomTy_iff]
   constructor
@@ -116,7 +116,7 @@ theorem covers_iff {α β : Type} {l : List (Name × α)} {m : List (Name × β)
     simp only [Option.isSome_iff_exists] at this
     exact this
 
-private theorem checkFieldTypes_iff {Γ : TyCtx} {d : StructDecl} {fs : List (Name × Atom)} {slot : Nat} :
+theorem checkFieldTypes_iff {Γ : TyCtx} {d : StructDecl} {fs : List (Name × Atom)} {slot : Nat} :
     checkFieldTypes Γ d slot fs = .ok () ↔
       ∀ p ∈ fs, ∃ st, AList.lookup d.fields p.1 = some st ∧ AtomTy Γ p.2 st := by
   induction fs generalizing slot with
@@ -135,13 +135,13 @@ private theorem checkFieldTypes_iff {Γ : TyCtx} {d : StructDecl} {fs : List (Na
           simp [checkFieldTypes, hf, ha, ht, Except.mapError, Bind.bind, Except.bind,
             ← atomTy_iff, ih]
 
-private theorem findMissing_eq_none {α β : Type} {l : List (Name × α)} {m : List (Name × β)} :
+theorem findMissing_eq_none {α β : Type} {l : List (Name × α)} {m : List (Name × β)} :
     l.find? (fun q => (AList.lookup m q.1).isNone) = none ↔
       (∀ f a, AList.lookup l f = some a → ∃ b, AList.lookup m f = some b) := by
   rw [covers_iff, List.all_eq_true, List.find?_eq_none]
   simp [Option.isSome_iff_ne_none]
 
-private theorem checkFields_iff {Γ : TyCtx} {d : StructDecl} {fs : List (Name × Atom)} :
+theorem checkFields_iff {Γ : TyCtx} {d : StructDecl} {fs : List (Name × Atom)} :
     checkFields Γ d fs = .ok () ↔ FieldsTy Γ d fs := by
   simp only [checkFields, bind_unit_ok_iff, rejectFound_ok_iff,
     firstRepeated_eq_none, checkFieldTypes_iff, findMissing_eq_none]
@@ -187,7 +187,7 @@ theorem inferExprType_iff {Δ : Decls} {Γ : TyCtx} {e : Expr} {ty : Ty} :
     | mk hd hf =>
       simp [inferExprType, hd, checkFields_iff.mpr hf, Bind.bind, Except.bind]
 
-private theorem requireExprType_iff {Δ : Decls} {Γ : TyCtx} {e : Expr} {ty : Ty} :
+theorem requireExprType_iff {Δ : Decls} {Γ : TyCtx} {e : Expr} {ty : Ty} :
     requireExprType Δ Γ ty e = .ok () ↔ HasType Δ Γ e ty := by
   rw [← inferExprType_iff]
   constructor
@@ -287,7 +287,7 @@ theorem checkPatternBinders_iff {Γ : Ctx} {pat : List (Name × Binder)} :
   simp [checkPatternBinders, bind_unit_ok_iff, rejectFound_ok_iff, firstRepeated_eq_none,
     List.find?_eq_none, PatFresh, Fresh]
 
-private theorem checkStmtExpr_iff {evidence : Ctx → Expr → Bool} {Δ : Decls} {Γ Γ' : Ctx} {t : Ty} {e : Expr} :
+theorem checkStmtExpr_iff {evidence : Ctx → Expr → Bool} {Δ : Decls} {Γ Γ' : Ctx} {t : Ty} {e : Expr} :
     checkStmtExprWith evidence Δ Γ t e = .ok Γ' ↔
       HasType Δ Γ.tys e t ∧ Uses Δ Γ e Γ' ∧ evidence Γ e = true := by
   constructor
@@ -301,7 +301,7 @@ private theorem checkStmtExpr_iff {evidence : Ctx → Expr → Bool} {Δ : Decls
   · rintro ⟨ht, hu, ha⟩
     simp [checkStmtExprWith, requireExprType_iff.mpr ht, reads_iff.mpr hu, ha, Bind.bind, Except.bind]
 
-private theorem uses_fresh {Δ Γ e Γ' x} (h : Uses Δ Γ e Γ') : Fresh Γ' x ↔ Fresh Γ x := by
+theorem uses_fresh {Δ Γ e Γ' x} (h : Uses Δ Γ e Γ') : Fresh Γ' x ↔ Fresh Γ x := by
   have same := congrArg (fun ctx => AList.lookup ctx x) (uses_tys h)
   simp only [Ctx.tys, AList.lookup_map] at same
   unfold Fresh
@@ -421,7 +421,7 @@ theorem checkBodyWith_iff {policy : ArithmeticPolicy} {Δ : Decls} {Γ : Ctx} {s
 theorem checkBody_iff {Δ : Decls} {Γ : Ctx} {ss : List Stmt} {r : Terminator} (position : Nat) :
     (∃ ds, checkCoreBody Δ Γ position ss r = .ok ds) ↔ BodyOk Δ Γ ss r := checkBodyWith_iff (policy := .static) position
 
-private theorem checkDeclsFrom_iff (Δ : Decls) (seen : List Name) (index : Nat) :
+theorem checkDeclsFrom_iff (Δ : Decls) (seen : List Name) (index : Nat) :
     checkDeclsFrom seen index Δ = .ok () ↔ DeclsOk Δ ∧ ∀ d ∈ Δ, d.name ∉ seen := by
   induction Δ generalizing seen index with
   | nil => simp [checkDeclsFrom, DeclsOk]

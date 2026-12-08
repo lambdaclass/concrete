@@ -3,6 +3,7 @@ import Concrete.IntegratedCore.Agreement
 import Concrete.Core.LowerMIR
 import ConcreteSpec.StageInterface
 import ConcreteSpec.Proofs.Surface1Preparation
+import ConcreteSpec.Proofs.CoreRefusal
 
 /-! The elaboration implementation for the frozen slice-indexed Core handoff. -/
 
@@ -227,11 +228,305 @@ theorem admissionEntry_one_error_iff {profile : Profile} (passes : Passes sliceO
           split at hchk <;> simp_all [Pure.pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
       obtain ⟨-, v, reason, hv, hrun, hren⟩ := ConcreteSpec.Admission.admitInput_refused hadmit
       cases AdmissionView.unique hv hrep
-      exact ⟨reason, (ConcreteSpec.checkProgramWith_error_iff .static _ reason).mp hrun, hren⟩
+      exact ⟨reason, (ConcreteSpec.checkProgramWith_error_iff_refused .static _ reason).mp hrun, hren⟩
     · rintro ⟨reason, hcore, hren⟩
       rw [ConcreteSpec.Admission.checkInput_of_checkProgram_error hdec
-        ((ConcreteSpec.checkProgramWith_error_iff .static _ reason).mpr hcore) hren]
+        ((ConcreteSpec.checkProgramWith_error_iff_refused .static _ reason).mpr hcore) hren]
       rfl
+
+/-- The registered checked entry stops only with a language refusal on an input whose decode
+succeeds and whose bindings keep their operand slots: decoding cannot fail, every checker refusal
+renders (`render_of_checkProgramWith_error`) and issued evidence always encodes
+(`encode_issued_isSome`), so neither `.fragment`, `.missingLocation` nor `.unmappedEvidence`
+occurs. -/
+theorem checkInput_error_refused {language : CoreLanguage} {input : CoreInput language}
+    {v : AdmissionView} (hdec : input.decode = .ok v) (slots : ∀ b ∈ v.located.bindings, b.SlotsWF)
+    {e : AdmissionFailure} (h : ConcreteSpec.Admission.checkInput input = .error e) :
+    ∃ cause, e = .refused cause := by
+  unfold ConcreteSpec.Admission.checkInput at h
+  cases ha : ConcreteSpec.Admission.admitInput input with
+  | ok batch =>
+    obtain ⟨out, hout⟩ := Concrete.IntegratedCore.DischargeTransfer.encode_issued_isSome batch
+    simp [ha, hout, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  | error e' =>
+    simp only [ha, Bind.bind, Except.bind, Except.error.injEq] at h
+    subst h
+    unfold ConcreteSpec.Admission.admitInput at ha
+    split at ha
+    · rename_i heq; rw [hdec] at heq; cases heq
+    · rename_i v' heq
+      rw [hdec] at heq; cases heq
+      split at ha
+      · cases ha
+      · rename_i reason rejected
+        split at ha
+        · cases ha; exact ⟨_, rfl⟩
+        · rename_i rendered
+          have checked : ConcreteSpec.checkProgramWith .static v.program = .error reason := by
+            unfold ConcreteSpec.Admission.admitView ConcreteSpec.Admission.admitProgram at rejected
+            split at rejected
+            · cases rejected
+            · cases rejected; assumption
+          obtain ⟨d, hd⟩ :=
+            Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgramWith_error .static v slots checked
+          rw [hd] at rendered; cases rendered
+
+/-- **Every error of registered Slice 1 admission is the refusal it owes.** On a ready Slice 1
+source the registered admission run fails only with `.refused r`, and `r` is
+`FirstApplicableRefusal src r`; it never reports a fragment mismatch, a missing location or
+unmapped evidence. -/
+theorem admissionEntry_one_error {profile : Profile} (passes : Passes sliceOne profile)
+    (implementation : passes.checkCore = ConcreteSpec.Admission.checkInput)
+    (project : ConcreteSpec.Core.SourcePathSpan.Project) (src : ConcreteSpec.Surface1.SourceProgram)
+    (ready : (AdmissionInput.pending project (.one src) rfl : AdmissionInput (sliceLanguage sliceOne)).Ready
+      sliceOne)
+    {e : AdmissionFailure}
+    (ran : (passes.admissionEntry sliceOne).run (.pending project (.one src) rfl) = .error e) :
+    ∃ r, e = .refused r ∧ FirstApplicableRefusal src r := by
+  suffices h : ∃ r, e = .refused r by
+    obtain ⟨r, rfl⟩ := h
+    exact ⟨r, rfl, (admissionEntry_one_error_iff passes implementation project src r).mp ran⟩
+  have hrun : (passes.admissionEntry sliceOne).run (.pending project (.one src) rfl) =
+      (do
+        let prepared ← (match SurfacePreparation.prepareSurface1 src .admission with
+          | .error issue => Except.error issue
+          | .ok body => .ok (⟨project, sliceOne, .straightLine (.one body) rfl⟩ :
+              CoreInput (sliceLanguage sliceOne))).mapError AdmissionFailure.refused
+        (passes.checkCore prepared).map fun discharges => (⟨prepared, discharges⟩ : Admitted _)) :=
+    rfl
+  rw [hrun, implementation] at ran
+  cases hprep : SurfacePreparation.prepareSurface1 src .admission with
+  | error cause =>
+    simp only [hprep, Except.mapError, Bind.bind, Except.bind, Except.error.injEq] at ran
+    exact ⟨cause, ran.symm⟩
+  | ok p =>
+    let input : CoreInput (sliceLanguage sliceOne) := ⟨project, sliceOne, .straightLine (.one p) rfl⟩
+    have hdec : input.decode = .ok (.one p) := by
+      simp [input, CoreInput.decode, AdmissionView.slice]
+    have hrep := (input.decode_iff (.one p)).mp hdec
+    have hprepared : (AdmissionInput.pending project (.one src) rfl :
+        AdmissionInput (sliceLanguage sliceOne)).prepare .admission = .ok input := by
+      change (match SurfacePreparation.prepareSurface1 src .admission with
+        | .error issue => Except.error issue
+        | .ok body => .ok (⟨project, sliceOne, .straightLine (.one body) rfl⟩ :
+            CoreInput (sliceLanguage sliceOne))) = _
+      rw [hprep]
+    obtain ⟨hwf, -⟩ := ready.prepared hprepared
+    simp only [hprep, Except.mapError, Bind.bind, Except.bind] at ran
+    change (ConcreteSpec.Admission.checkInput input).map _ = _ at ran
+    cases hchk : ConcreteSpec.Admission.checkInput input with
+    | ok _ => simp [hchk, Except.map] at ran
+    | error e' =>
+      simp only [hchk, Except.map, Except.error.injEq] at ran
+      subst ran
+      exact checkInput_error_refused hdec (hrep.slotsWF hwf.2.2) hchk
+
+/-- Every checked error on a ready Slice 1 source is the rendered static refusal. -/
+theorem admissionEntry_one_failure_iff {profile : Profile} (passes : Passes sliceOne profile)
+    (implementation : passes.checkCore = ConcreteSpec.Admission.checkInput)
+    (project : ConcreteSpec.Core.SourcePathSpan.Project) (src : ConcreteSpec.Surface1.SourceProgram)
+    (ready : (AdmissionInput.pending project (.one src) rfl : AdmissionInput (sliceLanguage sliceOne)).Ready
+      sliceOne)
+    (e : AdmissionFailure) :
+    (passes.admissionEntry sliceOne).run (.pending project (.one src) rfl) = .error e ↔
+      ∃ r, e = .refused r ∧ FirstApplicableRefusal src r .static := by
+  refine ⟨admissionEntry_one_error passes implementation project src ready, ?_⟩
+  rintro ⟨r, rfl, owed⟩
+  exact (admissionEntry_one_error_iff passes implementation project src r).mpr owed
+
+/-- Every unchecked error on a ready Slice 1 source is the rendered runtime refusal. -/
+theorem unchecked_one_failure_iff
+    (project : ConcreteSpec.Core.SourcePathSpan.Project) (src : ConcreteSpec.Surface1.SourceProgram)
+    (ready : (AdmissionInput.pending project (.one src) rfl : AdmissionInput (sliceLanguage sliceOne)).Ready
+      sliceOne)
+    (e : StageFailure) :
+    ((eligibilityEntry _ sliceOne).run
+        (.pending project (.one src) rfl : AdmissionInput (sliceLanguage sliceOne)) >>=
+      (typingEntry _ sliceOne).run) = .error e ↔
+      ∃ r, e = .admission (.refused r) ∧ FirstApplicableRefusal src r .runtime := by
+  unfold FirstApplicableRefusal
+  simp only [← ConcreteSpec.Proofs.Surface1Preparation.prepareSurface1_error_iff src .eligibility]
+  change (((match SurfacePreparation.prepareSurface1 src .eligibility with
+      | .error issue => Except.error issue
+      | .ok body => .ok (⟨project, sliceOne, .straightLine (.one body) rfl⟩ :
+          CoreInput (sliceLanguage sliceOne))).mapError
+      (fun cause => StageFailure.admission (.refused cause))) >>= (typingEntry _ sliceOne).run) = _ ↔ _
+  rw [SurfacePreparation.prepareSurface1_purpose_indep src .admission .eligibility]
+  cases hprep : SurfacePreparation.prepareSurface1 src .eligibility with
+  | error cause =>
+    simp [Except.mapError, Bind.bind, Except.bind, eq_comm]
+  | ok p =>
+    let core : CoreInput (sliceLanguage sliceOne) := ⟨project, sliceOne, .straightLine (.one p) rfl⟩
+    let v := AdmissionView.one p
+    have hdec : core.decode = .ok v := by simp [core, v, CoreInput.decode, AdmissionView.slice]
+    have hprepared : (AdmissionInput.pending project (.one src) rfl :
+        AdmissionInput (sliceLanguage sliceOne)).prepare .eligibility = .ok core := by
+      change (match SurfacePreparation.prepareSurface1 src .eligibility with
+        | .error issue => Except.error issue
+        | .ok body => .ok (⟨project, sliceOne, .straightLine (.one body) rfl⟩ :
+            CoreInput (sliceLanguage sliceOne))) = _
+      rw [hprep]
+    have slots := ((core.decode_iff v).mp hdec).slotsWF (ready.prepared hprepared).1.2.2
+    have htyping : (typingEntry _ sliceOne).run core =
+        ((core.checkStatic).map (fun _ => core)).mapError StageFailure.admission := rfl
+    simp only [Except.mapError, Bind.bind, Except.bind]
+    change (typingEntry _ sliceOne).run core = _ ↔ _
+    rw [htyping]
+    unfold CoreInput.checkStatic
+    rw [hdec]
+    simp only [Except.mapError, Bind.bind, Except.bind, reduceCtorEq, false_or, Except.ok.injEq,
+      exists_and_left, exists_eq_left', ← ConcreteSpec.checkProgramWith_error_iff_refused .runtime]
+    cases hc : ConcreteSpec.checkProgramWith .runtime v.program with
+    | ok _ =>
+      simp [Except.map, Pure.pure, Except.pure]
+    | error fault =>
+      obtain ⟨cause, rendered⟩ :=
+        Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgramWith_error .runtime v slots hc
+      simp [Except.map, AdmissionView.failure, v] at rendered ⊢
+      simp [rendered, eq_comm]
+
+private theorem runtime_of_static_error {p : ConcreteSpec.Program} {r : ConcreteSpec.Admission.Refusal}
+    (hs : ConcreteSpec.checkProgramWith .static p = .error r)
+    (hne : ∀ k locus, r ≠ .atPosition k locus .additionOverflowUnproven) :
+    ConcreteSpec.checkProgramWith .runtime p = .error r := by
+  have split := ConcreteSpec.checkProgramWith_policy_split p
+  change (match ConcreteSpec.checkProgramWith .static p with
+    | .ok _ => _ | .error (.atPosition k _ .additionOverflowUnproven) => _ | .error r => _) at split
+  rw [hs] at split
+  cases r with
+  | atPosition k locus reason =>
+    cases reason <;> first | exact absurd rfl (hne _ _) | exact split
+  | _ => exact split
+
+private theorem runtime_after_evidence {p : ConcreteSpec.Program} {k : Nat}
+    {locus : ConcreteSpec.Admission.Locus}
+    (hs : ConcreteSpec.checkProgramWith .static p = .error (.atPosition k locus .additionOverflowUnproven))
+    {r : ConcreteSpec.Admission.Refusal} (hr : ConcreteSpec.checkProgramWith .runtime p = .error r) :
+    ∃ k' locus' reason', r = .atPosition k' locus' reason' ∧ k < k' := by
+  have split := ConcreteSpec.checkProgramWith_policy_split p
+  change (match ConcreteSpec.checkProgramWith .static p with
+    | .ok _ => _ | .error (.atPosition k _ .additionOverflowUnproven) => _ | .error r => _) at split
+  rw [hs] at split
+  exact split r hr
+
+private theorem runtime_of_static_ok {p : ConcreteSpec.Program} {ds}
+    (hs : ConcreteSpec.checkProgramWith .static p = .ok ds) :
+    ConcreteSpec.checkProgramWith .runtime p = .ok [] := by
+  have split := ConcreteSpec.checkProgramWith_policy_split p
+  change (match ConcreteSpec.checkProgramWith .static p with
+    | .ok _ => _ | .error (.atPosition k _ .additionOverflowUnproven) => _ | .error r => _) at split
+  rw [hs] at split
+  exact split
+
+/-- **The registered Slice 1 routes agree.** The checked route (`admission`) and the unchecked
+route (`eligibility` then `typing`) share preparation, so a preparation refusal is the same payload
+on both. After preparation they run the same Core checker under the two arithmetic policies over
+the same prepared view: checked success is unchecked success on the same Core input; a checked
+refusal owed for any reason other than missing arithmetic evidence is the unchecked refusal,
+with exactly the same rendered payload; and after a checked refusal for missing evidence at
+position `k`, the unchecked route either succeeds or refuses with the Core refusal the runtime
+policy owes, at a position strictly after `k`. -/
+theorem routes_one_agree {profile : Profile} (passes : Passes sliceOne profile)
+    (implementation : passes.checkCore = ConcreteSpec.Admission.checkInput)
+    (project : ConcreteSpec.Core.SourcePathSpan.Project) (src : ConcreteSpec.Surface1.SourceProgram)
+    (ready : (AdmissionInput.pending project (.one src) rfl : AdmissionInput (sliceLanguage sliceOne)).Ready
+      sliceOne) :
+    let input : AdmissionInput (sliceLanguage sliceOne) := .pending project (.one src) rfl
+    let checked := (passes.admissionEntry sliceOne).run input
+    let unchecked := (eligibilityEntry _ sliceOne).run input >>= (typingEntry _ sliceOne).run
+    (∀ cause, SurfacePreparation.prepareSurface1 src = .error cause →
+      checked = .error (.refused cause) ∧ unchecked = .error (.admission (.refused cause))) ∧
+    ∀ p, SurfacePreparation.prepareSurface1 src = .ok p →
+      let core : CoreInput (sliceLanguage sliceOne) := ⟨project, sliceOne, .straightLine (.one p) rfl⟩
+      let v := AdmissionView.one p
+      ((∃ out, checked = .ok out) → unchecked = .ok core) ∧
+      ∀ reason, ConcreteSpec.CoreRefused .static v.program reason →
+        ((∀ k locus, reason ≠ .atPosition k locus .additionOverflowUnproven) →
+          ∃ cause, v.render reason = some cause ∧ checked = .error (.refused cause) ∧
+            unchecked = .error (.admission (.refused cause))) ∧
+        (∀ k locus, reason = .atPosition k locus .additionOverflowUnproven →
+          ∀ e, unchecked = .error e →
+            ∃ k' locus' reason' cause', k < k' ∧
+              ConcreteSpec.CoreRefused .runtime v.program (.atPosition k' locus' reason') ∧
+              v.render (.atPosition k' locus' reason') = some cause' ∧ e = .admission (.refused cause')) := by
+  intro input checked unchecked
+  have hrun : checked =
+      (do
+        let prepared ← (match SurfacePreparation.prepareSurface1 src .admission with
+          | .error issue => Except.error issue
+          | .ok body => .ok (⟨project, sliceOne, .straightLine (.one body) rfl⟩ :
+              CoreInput (sliceLanguage sliceOne))).mapError AdmissionFailure.refused
+        (passes.checkCore prepared).map fun discharges => (⟨prepared, discharges⟩ : Admitted _)) :=
+    rfl
+  rw [implementation] at hrun
+  have hunchecked : unchecked =
+      ((match SurfacePreparation.prepareSurface1 src .eligibility with
+          | .error issue => Except.error issue
+          | .ok body => .ok (⟨project, sliceOne, .straightLine (.one body) rfl⟩ :
+              CoreInput (sliceLanguage sliceOne))).mapError fun cause => StageFailure.admission (.refused cause))
+        >>= (typingEntry _ sliceOne).run :=
+    rfl
+  refine ⟨fun cause hprep => ?_, fun p hprep => ?_⟩
+  · have hprep' : SurfacePreparation.prepareSurface1 src .eligibility = .error cause := hprep
+    rw [hrun, hunchecked]
+    simp [hprep, hprep', Except.mapError, Bind.bind, Except.bind]
+  · intro core v
+    have hprep' : SurfacePreparation.prepareSurface1 src .eligibility = .ok p := hprep
+    have hdec : core.decode = .ok v := by simp [core, v, CoreInput.decode, AdmissionView.slice]
+    have hrep := (core.decode_iff v).mp hdec
+    have hprepared : input.prepare .admission = .ok core := by
+      change (match SurfacePreparation.prepareSurface1 src .admission with
+        | .error issue => Except.error issue
+        | .ok body => .ok (⟨project, sliceOne, .straightLine (.one body) rfl⟩ :
+            CoreInput (sliceLanguage sliceOne))) = _
+      rw [hprep]
+    have slots := hrep.slotsWF (ready.prepared hprepared).1.2.2
+    have hchecked : checked = (ConcreteSpec.Admission.checkInput core).map
+        (fun discharges => (⟨core, discharges⟩ : Admitted _)) := by
+      rw [hrun]; simp [hprep, Except.mapError, Bind.bind, Except.bind, core]
+    have hstatic : ∀ r, ConcreteSpec.checkProgramWith .runtime v.program = r →
+        unchecked = (r.mapError fun reason => StageFailure.admission (v.failure reason)).map
+          (fun _ => core) := by
+      rintro r rfl
+      have htyping : ∀ i : CoreInput (sliceLanguage sliceOne), (typingEntry _ sliceOne).run i =
+          if i.slice = sliceOne then (i.checkStatic.map (fun _ => i)).mapError StageFailure.admission
+          else .error (.invalidInput ⟨``CoreInput.slice, 1⟩) := fun _ => rfl
+      rw [hunchecked]
+      cases hr : ConcreteSpec.checkProgramWith .runtime v.program <;>
+        simp [hprep', hr, hdec, htyping, CoreInput.checkStatic, core, Except.mapError, Except.map,
+          Bind.bind, Except.bind, Pure.pure, Except.pure]
+    refine ⟨fun ⟨out, hout⟩ => ?_, fun reason hcore => ?_⟩
+    · have hok : ∃ ds, ConcreteSpec.checkProgramWith .static v.program = .ok ds := by
+        cases hs : ConcreteSpec.checkProgramWith .static v.program with
+        | ok ds => exact ⟨ds, rfl⟩
+        | error r =>
+          obtain ⟨c, hc⟩ :=
+            Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgramWith_error .static v slots hs
+          rw [hchecked, ConcreteSpec.Admission.checkInput_of_checkProgram_error hdec hs hc] at hout
+          cases hout
+      obtain ⟨ds, hds⟩ := hok
+      rw [hstatic _ (runtime_of_static_ok hds)]
+      rfl
+    · have hs := (ConcreteSpec.checkProgramWith_error_iff_refused .static v.program reason).mpr hcore
+      obtain ⟨c, hc⟩ :=
+        Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgramWith_error .static v slots hs
+      have hck : checked = .error (.refused c) := by
+        rw [hchecked, ConcreteSpec.Admission.checkInput_of_checkProgram_error hdec hs hc]; rfl
+      refine ⟨fun hne => ⟨c, hc, hck, ?_⟩, fun k locus heq e he => ?_⟩
+      · rw [hstatic _ (runtime_of_static_error hs hne)]
+        simp [AdmissionView.failure, hc, Except.mapError, Except.map]
+      · subst heq
+        cases hr : ConcreteSpec.checkProgramWith .runtime v.program with
+        | ok ds =>
+          rw [hstatic _ hr] at he; simp [Except.mapError, Except.map] at he
+        | error r =>
+          obtain ⟨k', locus', reason', rfl, hk⟩ := runtime_after_evidence hs hr
+          obtain ⟨c', hc'⟩ :=
+            Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgramWith_error .runtime v slots hr
+          rw [hstatic _ hr] at he
+          simp only [Except.mapError, Except.map, AdmissionView.failure, hc', Except.error.injEq] at he
+          exact ⟨k', locus', reason', c', hk,
+            (ConcreteSpec.checkProgramWith_error_iff_refused .runtime v.program _).mp hr, hc', he.symm⟩
 
 /-- Production checked-route Core-to-MIR lowering (`Admitted` → `MIR`). -/
 abbrev lowerCore {slice : Slice} {profile : Profile} :
