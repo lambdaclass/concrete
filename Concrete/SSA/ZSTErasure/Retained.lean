@@ -473,6 +473,32 @@ def ReadRenaming {V : Type} (certificate : List ZSTComponent) (ssa : SSA lang pr
     value = value' ∧ RegisterRenaming certificate ssa state state'
   | _, _ => False
 
+theorem ReadRenaming.forward {V : Type} {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {a b : Option (V × MemoryRegisters language profile)}
+    (related : ReadRenaming certificate ssa a b)
+    {vs state} (ran : a = some (vs, state)) :
+    ∃ state', b = some (vs, state') ∧ RegisterRenaming certificate ssa state state' := by
+  rw [ran] at related
+  cases b with
+  | none => exact (show False from related).elim
+  | some other =>
+    obtain ⟨vs', state'⟩ := other
+    obtain ⟨rfl, after⟩ := (show vs = vs' ∧ RegisterRenaming certificate ssa state state' from related)
+    exact ⟨state', rfl, after⟩
+
+theorem ReadRenaming.backward {V : Type} {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {a b : Option (V × MemoryRegisters language profile)}
+    (related : ReadRenaming certificate ssa a b)
+    {vs state} (ran : b = some (vs, state)) :
+    ∃ state', a = some (vs, state') ∧ RegisterRenaming certificate ssa state' state := by
+  rw [ran] at related
+  cases a with
+  | none => exact (show False from related).elim
+  | some other =>
+    obtain ⟨vs', state'⟩ := other
+    obtain ⟨rfl, after⟩ := (show vs' = vs ∧ RegisterRenaming certificate ssa state' state from related)
+    exact ⟨state', rfl, after⟩
+
 theorem RegisterRenaming.readLiteral {certificate : List ZSTComponent} {ssa : SSA lang profile}
     {source target : MemoryRegisters language profile}
     (related : RegisterRenaming certificate ssa source target) {ty : language.operands.Ty}

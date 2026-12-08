@@ -14,19 +14,6 @@ private theorem typedArgs_ssaReads {types : List language.operands.Ty}
   | nil => rfl
   | cons arg rest ih => simp only [Concrete.Memory.SSARenaming.typedArgs, Args.ssaReads, ih]
 
-private theorem pairedRead {certificate : List ZSTComponent} {ssa : SSA lang profile}
-    {a b : Option (List language.operands.Val × MemoryRegisters language profile)}
-    (related : ReadRenaming certificate ssa a b)
-    {vs state} (ran : a = some (vs, state)) :
-    ∃ state', b = some (vs, state') ∧ RegisterRenaming certificate ssa state state' := by
-  rw [ran] at related
-  cases b with
-  | none => exact (show False from related).elim
-  | some other =>
-    obtain ⟨vs', state'⟩ := other
-    obtain ⟨rfl, after⟩ := (show vs = vs' ∧ RegisterRenaming certificate ssa state state' from related)
-    exact ⟨state', rfl, after⟩
-
 private theorem preparePosition (q : MemoryRegisters language profile)
     (operands : List (Sigma (MemoryPlace language.operands.Ty))) :
     let ready := Memory.prepareAddresses q operands
@@ -158,7 +145,7 @@ theorem RegisterRenaming.registerOpStep {certificate : List ZSTComponent} {ssa :
     simp only [Memory.InstructionStepWith, decodeInst, decodeDest, Bool.false_or, ite_true] at ran
     obtain ⟨values, afterReads, resolved, result, effects, changed, saved, read, trap, addr,
       evaluated, stores, wrote, rfl⟩ := ran
-    obtain ⟨read', readRun', readImage⟩ := pairedRead reads read
+    obtain ⟨read', readRun', readImage⟩ := reads.forward read
     obtain ⟨prep, resolve, frame, blockId, pc⟩ := prepare read readImage
     have eval := prep.operation (operands := resolved) (opcode := opcode) (types := types)
       (ty := ty) (values := values) (result := result) (effects := effects) (changed := changed)
@@ -179,29 +166,24 @@ theorem RegisterRenaming.registerOpStep {certificate : List ZSTComponent} {ssa :
     simp only [Memory.InstructionStepWith, decodeInst, decodeDest, Bool.false_or, ite_true] at ran
     obtain ⟨values, afterReads, resolved, result, effects, changed, saved, read, trap, addr,
       evaluated, stores, wrote, rfl⟩ := ran
-    rw [read] at reads
-    rcases readRun : old.readArgs (decodeArgs base args) source with _ | ⟨actual, left⟩
-    · rw [readRun] at reads
-      exact (show False from reads).elim
-    · rw [readRun] at reads
-      obtain ⟨rfl, readImage⟩ := (show actual = values ∧ RegisterRenaming certificate ssa left afterReads from reads)
-      obtain ⟨prep, resolve, frame, blockId, pc⟩ := prepare readRun readImage
-      have eval := prep.operation (operands := resolved) (opcode := opcode) (types := types)
-        (ty := ty) (values := actual) (result := result) (effects := effects) (changed := changed)
-      have frameNew : (Memory.applyOperation (Memory.prepareAddresses left addressPlaces) false changed).frame =
-          source.frame := frame
-      have writes := eval.2.registerParam valid formed (frameNew.symm ▸ found) defined
-        (frameNew.symm ▸ kept) result exhausting
-      dsimp only at writes
-      simp only [frameNew] at writes
-      obtain ⟨saved', wrote', savedImage⟩ := writes.2 _ wrote
-      refine ⟨_, ⟨actual, left, resolved, result, effects, changed, saved', readRun, trap,
-        resolve.symm.trans addr, eval.1.mp evaluated, ?_, wrote', rfl⟩,
-        finish frameNew blockId pc wrote' savedImage⟩
-      change List.map Prod.fst changed.addressedValues =
-        List.map Prod.fst (Memory.operationStore (Memory.prepareAddresses left addressPlaces) false).addressedValues
-      rw [← prep.operationStore false]
-      exact stores
+    obtain ⟨left, readRun, readImage⟩ := reads.backward read
+    obtain ⟨prep, resolve, frame, blockId, pc⟩ := prepare readRun readImage
+    have eval := prep.operation (operands := resolved) (opcode := opcode) (types := types)
+      (ty := ty) (values := values) (result := result) (effects := effects) (changed := changed)
+    have frameNew : (Memory.applyOperation (Memory.prepareAddresses left addressPlaces) false changed).frame =
+        source.frame := frame
+    have writes := eval.2.registerParam valid formed (frameNew.symm ▸ found) defined
+      (frameNew.symm ▸ kept) result exhausting
+    dsimp only at writes
+    simp only [frameNew] at writes
+    obtain ⟨saved', wrote', savedImage⟩ := writes.2 _ wrote
+    refine ⟨_, ⟨values, left, resolved, result, effects, changed, saved', readRun, trap,
+      resolve.symm.trans addr, eval.1.mp evaluated, ?_, wrote', rfl⟩,
+      finish frameNew blockId pc wrote' savedImage⟩
+    change List.map Prod.fst changed.addressedValues =
+      List.map Prod.fst (Memory.operationStore (Memory.prepareAddresses left addressPlaces) false).addressedValues
+    rw [← prep.operationStore false]
+    exact stores
 
 
 /-- The real view fetches the same retained register-result operation at its
