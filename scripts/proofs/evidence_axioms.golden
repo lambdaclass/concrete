@@ -1787,8 +1787,6 @@ List.decidableBAll.eq_2
 List.decidableBAll.eq_def	
 List.findFinIdx?.go.eq_1	
 List.findFinIdx?.go.eq_2	
-List.head?.eq_1	
-List.head?.eq_2	
 List.instBEq.eq_1	
 List.instMembership.eq_1	
 List.minOn?.eq_1	
