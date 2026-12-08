@@ -239,7 +239,6 @@ private def reviewedRecursion (parent name : Name) : Bool :=
        `ConcreteSpec.IndexedContext.readAtomsFromWithWork,
        `ConcreteSpec.IndexedContext.emitPendingWithWork,
        `ConcreteSpec.IndexedContext.finishRowsWithWork,
-       `ConcreteSpec.StageInterface.convertDeclsFromWithWork,
        `ConcreteSpec.StageInterface.straightOperationsFrom,
        `ConcreteSpec.Core.KeyConstruct.mapSiblingKeysFromWithWork,
        `ConcreteSpec.findDeclWithWork].contains parent ||
@@ -309,13 +308,12 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   (name == `List.reverse &&
     [`ConcreteSpec.IndexedContext.snapshotRowsWithWork._f,
      `ConcreteSpec.StageInterface.convertCoreRowsFrom._f,
-     `ConcreteSpec.StageInterface.convertDeclsFromWithWork._f,
      `ConcreteSpec.StageInterface.straightOperationsFrom._f,
      `ConcreteSpec.Core.KeyConstruct.mapSiblingKeysFromWithWork._f].contains parent) ||
   -- The key worker accounts for the width of each small-divisor operation.
   (parent == `ConcreteSpec.IndexedContext.bitsWithWork._f &&
     [`Nat.div, `Nat.mod, `Nat.modCore, `Nat.beq].contains name) ||
-  (parent == `ConcreteSpec.StageInterface.AdmissionView.programWithWork && name == `Nat.mul) ||
+  (parent == `ConcreteSpec.StageInterface.convertDeclsWithWork && name == `Nat.mul) ||
   (parent == `ConcreteSpec.findDeclWithWork._f && name == `ConcreteSpec.instDecidableEqName) ||
   -- These projected types describe early operands; the corresponding evaluator is unused.
   (name == `ConcreteSpec.StageInterface.earlyOperands &&
@@ -410,12 +408,13 @@ private def audit (plant : Option Name) : MetaM Unit := do
   let roots := plant.elim [ns ++ `checkRenaming, ns ++ `checkProducerRenaming,
     `ConcreteSpec.Admission.checkInput,
     `ConcreteSpec.Admission.checkInputWithWork,
+    `ConcreteSpec.StageInterface.CoreInput.checkStatic,
+    `ConcreteSpec.StageInterface.CoreInput.checkStaticWithWork,
     `ConcreteSpec.StageInterface.AdmissionView.checkIndexedWithWork,
     `ConcreteSpec.NameTrie.indexDeclarations,
     `ConcreteSpec.IndexedContext.bindWithWork,
     `ConcreteSpec.IndexedContext.markWithWork,
     `ConcreteSpec.IndexedContext.snapshotWithWork,
-    `ConcreteSpec.StageInterface.AdmissionView.programWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.bodyContext,
     `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1WithWork,
     `ConcreteSpec.StageInterface.AdmissionView.renderWithWork,
@@ -428,6 +427,7 @@ private def audit (plant : Option Name) : MetaM Unit := do
   let mut seen : NameSet := {}
   for root in roots do
     let strict := [`ConcreteSpec.Admission.checkInput, `ConcreteSpec.Admission.checkInputWithWork,
+      `ConcreteSpec.StageInterface.CoreInput.checkStatic, `ConcreteSpec.StageInterface.CoreInput.checkStaticWithWork,
       `ConcreteSpec.StageInterface.AdmissionView.checkIndexedWithWork].contains root
     unless (← getEnv).contains root do
       throwError m!"missing metering audit root {root}"
@@ -448,6 +448,8 @@ private def runAudit (plant : Option Name) : MetaM Unit :=
     audit plant
     if plant.isNone then
       auditCoreMutation `ConcreteSpec.Admission.checkInput `ConcreteSpec.Admission.emitKnownRowsWithWork
+      auditCoreMutation `ConcreteSpec.StageInterface.CoreInput.checkStatic
+        `ConcreteSpec.StageInterface.convertCoreRows
 
 elab "#ssa_metering" : command => liftTermElabM (runAudit none)
 

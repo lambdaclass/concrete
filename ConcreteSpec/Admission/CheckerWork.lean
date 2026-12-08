@@ -787,38 +787,24 @@ namespace ConcreteSpec.StageInterface
 open Admission (Discharge Refusal)
 open IndexedContext
 
-private def convertDeclsFromWithWork :
-    List (Name × Surface0.Span) → Decls → Nat → Decls × Nat
-  | [], out, work => (out.reverse, work)
-  | (name, _) :: rest, out, work =>
-    convertDeclsFromWithWork rest (⟨name, false, []⟩ :: out) (work + 8)
+private def convertDeclsWithWork (rows : List (Name × Surface0.Span)) : Decls × Nat :=
+  let converted := convertCoreRows (fun row => (⟨row.1, false, []⟩ : StructDecl)) rows
+  (converted.1, 8 * converted.2)
 
-private theorem convertDeclsFromWithWork_result (rows : List (Name × Surface0.Span))
-    (out : Decls) (work : Nat) :
-    (convertDeclsFromWithWork rows out work).1 =
-      out.reverse ++ rows.map (fun row => ⟨row.1, false, []⟩) := by
-  induction rows generalizing out work with
-  | nil => simp [convertDeclsFromWithWork]
-  | cons row rest ih =>
-    cases row
-    simp [convertDeclsFromWithWork, ih, List.reverse_cons, List.append_assoc]
+private theorem convertDeclsWithWork_result (rows : List (Name × Surface0.Span)) :
+    (convertDeclsWithWork rows).1 = rows.map (fun row => ⟨row.1, false, []⟩) := by
+  simp [convertDeclsWithWork, convertCoreRows_eq]
 
-private theorem convertDeclsFromWithWork_cost (rows : List (Name × Surface0.Span))
-    (out : Decls) (work : Nat) :
-    (convertDeclsFromWithWork rows out work).2 = work + 8 * rows.length := by
-  induction rows generalizing out work with
-  | nil => simp [convertDeclsFromWithWork]
-  | cons row rest ih =>
-    cases row
-    simp only [convertDeclsFromWithWork, ih, List.length_cons]
-    omega
+private theorem convertDeclsWithWork_cost (rows : List (Name × Surface0.Span)) :
+    (convertDeclsWithWork rows).2 = 8 * rows.length := by
+  simp [convertDeclsWithWork, convertCoreRows_eq]
 
 /-- The bridge carries only scalar and empty nominal expressions. The measured
 checker consumes that shape directly and keeps the same declaration priority. -/
 def AdmissionView.checkIndexedWithWork (view : AdmissionView) (policy : ArithmeticPolicy) :
     Except Refusal (List Admission.Discharge) × Nat :=
   let located := view.locatedWithWork
-  let converted := convertDeclsFromWithWork located.1.declarations [] 0
+  let converted := convertDeclsWithWork located.1.declarations
   let validated := checkDeclsWithWork converted.1
   let work := located.2 + converted.2 + validated.2 + 1
   match validated.1 with
@@ -844,8 +830,8 @@ private theorem coreProgram_shape (view : AdmissionView) :
 
 theorem AdmissionView.checkIndexedWithWork_result (view : AdmissionView) (policy : ArithmeticPolicy) :
     (view.checkIndexedWithWork policy).1 = checkProgramIndexed policy view.program := by
-  simp only [checkIndexedWithWork, locatedWithWork_result, convertDeclsFromWithWork_result,
-    List.reverse_nil, List.nil_append, checkStraightBodyWithWork_result _ _ _ ⟨view.located.bindings.length⟩,
+  simp only [checkIndexedWithWork, locatedWithWork_result, convertDeclsWithWork_result,
+    checkStraightBodyWithWork_result _ _ _ ⟨view.located.bindings.length⟩,
     ← checkDecls.eq_1, checkProgramIndexed, coreProgram_shape]
   cases checkDecls (view.located.declarations.map (fun row => ⟨row.1, false, []⟩)) with
   | error => rfl
@@ -1911,18 +1897,18 @@ private theorem straightBindingSize_positive (row : StraightBinding) : 1 ≤ str
   cases row <;> simp only [straightBindingSize] <;> omega
 
 private theorem convertedDecls_nameTotal (rows : List (Name × Surface0.Span)) :
-    nameTotal (convertDeclsFromWithWork rows [] 0).1 = (rows.map declarationInputSize).sum := by
-  simp only [convertDeclsFromWithWork_result, List.reverse_nil, List.nil_append, nameTotal,
+    nameTotal (convertDeclsWithWork rows).1 = (rows.map declarationInputSize).sum := by
+  simp only [convertDeclsWithWork_result, nameTotal,
     List.map_map]
   rfl
 
 private theorem convertDecls_checkWork (rows : List (Name × Surface0.Span)) :
-    (checkDeclsWithWork (convertDeclsFromWithWork rows [] 0).1).2 ≤
+    (checkDeclsWithWork (convertDeclsWithWork rows).1).2 ≤
       50 * (rows.map declarationInputSize).sum := by
-  have checked := checkDecls_work_le (convertDeclsFromWithWork rows [] 0).1
-  simp only [convertDeclsFromWithWork_result, List.reverse_nil, List.nil_append, List.map_map,
+  have checked := checkDecls_work_le (convertDeclsWithWork rows).1
+  simp only [convertDeclsWithWork_result, List.map_map,
     Function.comp_def, List.map_nil, List.sum_nil, Nat.add_zero] at checked
-  simp only [convertDeclsFromWithWork_result, List.reverse_nil, List.nil_append]
+  simp only [convertDeclsWithWork_result]
   apply Nat.le_trans checked
   clear checked
   induction rows with
@@ -1953,7 +1939,7 @@ theorem AdmissionView.checkIndexedWithWork_bound (view : AdmissionView) (policy 
     have tally := length_le_total p.declarations declarationInputSize
       (fun row _ => by unfold declarationInputSize; omega)
     omega
-  have declSize : nameTotal (convertDeclsFromWithWork p.declarations [] 0).1 ≤ size := by
+  have declSize : nameTotal (convertDeclsWithWork p.declarations).1 ≤ size := by
     rw [convertedDecls_nameTotal]
     omega
   have fit : ∀ row ∈ p.bindings, straightBindingSize row.statement ≤ size := by
@@ -1961,17 +1947,17 @@ theorem AdmissionView.checkIndexedWithWork_bound (view : AdmissionView) (policy 
     have tally := rowCost_le_total p.bindings locatedBindingSize row included
     change locatedBindingSize row ≤ size
     omega
-  have body := checkStraightBodyWithWork_budget policy (convertDeclsFromWithWork p.declarations [] 0).1
+  have body := checkStraightBodyWithWork_budget policy (convertDeclsWithWork p.declarations).1
     p.ending LocatedStraightBinding.statement p.bindings size (by omega) declSize (by omega) fit count
   have metered := convertDecls_checkWork p.declarations
   have location := view.locatedWithWork_work_le
   change view.locatedWithWork.2 ≤ 5 * p.bindings.length at location
   unfold checkIndexedWithWork
-  simp only [locatedWithWork_result, convertDeclsFromWithWork_cost, Nat.zero_add]
-  change (match (checkDeclsWithWork (convertDeclsFromWithWork p.declarations [] 0).1).1 with
+  simp only [locatedWithWork_result, convertDeclsWithWork_cost]
+  change (match (checkDeclsWithWork (convertDeclsWithWork p.declarations).1).1 with
     | .error refusal => (Except.error (α := List Admission.Discharge) refusal, _)
     | .ok () =>
-      ((checkStraightBodyWithWork policy (convertDeclsFromWithWork p.declarations [] 0).1
+      ((checkStraightBodyWithWork policy (convertDeclsWithWork p.declarations).1
         p.ending LocatedStraightBinding.statement p.bindings).1, _)).2 ≤ admissionWorkBudget size
   unfold admissionWorkBudget
   dsimp only [p] at *

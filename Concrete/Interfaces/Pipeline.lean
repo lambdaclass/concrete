@@ -465,13 +465,13 @@ theorem typingEntry_validated_of_render (language : CoreLanguage) (slice : Slice
     cases hchk : ConcreteSpec.checkProgramWith .runtime v.program with
     | ok _ =>
       have hok : i.checkStatic = .ok () := by
-        simp [CoreInput.checkStatic, hdec, hchk, Except.mapError, Bind.bind, Except.bind,
+        simp [CoreInput.checkStatic_eq, hdec, hchk, Except.mapError, Bind.bind, Except.bind,
           Pure.pure, Except.pure]
       simp [hok, Except.map, Except.mapError] at ran
     | error reason =>
       obtain ⟨cause, hren⟩ := renderTotal v reason (hv.slotsWF ready.2.1.2.2) hchk
       have herr : i.checkStatic = .error (.refused cause) := by
-        simp [CoreInput.checkStatic, hdec, hchk, AdmissionView.failure, hren,
+        simp [CoreInput.checkStatic_eq, hdec, hchk, AdmissionView.failure, hren,
           Except.mapError, Bind.bind, Except.bind]
       have hstatic : i.StaticRefuses cause := ConcreteSpec.Admission.checkStatic_refused herr
       refine ⟨cause, herr, hstatic, ?_⟩

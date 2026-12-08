@@ -3,6 +3,45 @@ import ConcreteSpec.Admission.EmissionTables
 import ConcreteSpec.Admission
 import ConcreteSpec.StageInterface
 
+
+namespace ConcreteSpec.StageInterface
+
+def CoreInput.checkStaticWithWork {language} (input : CoreInput language) :
+    Except AdmissionFailure Unit × Nat :=
+  match input.decode with
+  | .error refusal => (.error (.fragment refusal), 2)
+  | .ok view =>
+    let checked := view.checkIndexedWithWork .runtime
+    match checked.1 with
+    | .ok _ => (.ok (), 2 + checked.2)
+    | .error refusal =>
+      let rendered := view.renderWithWork refusal
+      (match rendered.1 with
+       | some cause => .error (.refused cause)
+       | none => .error (.missingLocation refusal), 2 + checked.2 + rendered.2)
+
+/-- Run the runtime-policy checker and retain its exact preparation refusal. -/
+def CoreInput.checkStatic {language} (input : CoreInput language) : Except AdmissionFailure Unit :=
+  input.checkStaticWithWork.1
+
+theorem CoreInput.checkStatic_eq {language} (input : CoreInput language) :
+    input.checkStatic = (do
+      let view ← input.decode.mapError AdmissionFailure.fragment
+      let _ ← (checkProgramIndexed .runtime view.program).mapError view.failure
+      pure ()) := by
+  simp only [checkStaticWithWork, checkStatic, Except.mapError, Bind.bind, Except.bind]
+  cases decoded : input.decode with
+  | error => rfl
+  | ok view =>
+    simp only [AdmissionView.checkIndexedWithWork_result, checkProgramIndexed_eq]
+    cases checked : checkProgramWith .runtime view.program with
+    | ok => rfl
+    | error refusal =>
+      simp only [AdmissionView.failure, AdmissionView.render]
+      cases (view.renderWithWork refusal).1 <;> rfl
+
+end ConcreteSpec.StageInterface
+
 namespace ConcreteSpec.Admission
 open StageInterface
 open Core (SiteId)
@@ -57,7 +96,7 @@ theorem checkStatic_iff {language} {input : CoreInput language} (wf : input.WF) 
   cases h : input.decode with
   | error reason =>
     constructor
-    · simp [CoreInput.checkStatic, h, Except.mapError, Bind.bind, Except.bind]
+    · simp [CoreInput.checkStatic_eq, h, Except.mapError, Bind.bind, Except.bind]
     · rintro ⟨_, _, v, hv, _⟩
       rw [(input.decode_iff v).2 hv] at h
       contradiction
@@ -67,10 +106,10 @@ theorem checkStatic_iff {language} {input : CoreInput language} (wf : input.WF) 
     | ok ds =>
       obtain ⟨decls, body⟩ := (checkProgramWith_iff .runtime _).1 ⟨_, ran⟩
       exact ⟨fun _ => ⟨wf, ⟨v, represented, decls, body_staticallyTyped body⟩, v, represented, body⟩,
-        fun _ => by simp [CoreInput.checkStatic, h, ran, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]⟩
+        fun _ => by simp [CoreInput.checkStatic_eq, h, ran, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]⟩
     | error reason =>
       constructor
-      · simp [CoreInput.checkStatic, h, ran, Except.mapError, Bind.bind, Except.bind]
+      · simp [CoreInput.checkStatic_eq, h, ran, Except.mapError, Bind.bind, Except.bind]
       · rintro ⟨_, ⟨t, ht, decls, _⟩, w, hw, body⟩
         cases t.unique ht represented
         cases w.unique hw represented
@@ -84,14 +123,14 @@ theorem checkStatic_refused {language} {input : CoreInput language} {failure}
     (ran : input.checkStatic = .error (.refused failure)) : input.StaticRefuses failure := by
   cases decoded : input.decode with
   | error r =>
-    simp [CoreInput.checkStatic, decoded, Except.mapError, Bind.bind, Except.bind] at ran
+    simp [CoreInput.checkStatic_eq, decoded, Except.mapError, Bind.bind, Except.bind] at ran
   | ok view =>
     have exactView := (input.decode_iff view).mp decoded
     cases checked : checkProgramWith .runtime view.program with
     | ok ds =>
-      simp [CoreInput.checkStatic, decoded, checked, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure] at ran
+      simp [CoreInput.checkStatic_eq, decoded, checked, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure] at ran
     | error reason =>
-      simp only [CoreInput.checkStatic, checkProgramIndexed_eq, decoded, checked, AdmissionView.failure, Except.mapError,
+      simp only [CoreInput.checkStatic_eq, checkProgramIndexed_eq, decoded, checked, AdmissionView.failure, Except.mapError,
         Bind.bind, Except.bind] at ran
       cases rendered : view.render reason with
       | none => simp [rendered] at ran
@@ -582,6 +621,39 @@ def _root_.ConcreteSpec.StageInterface.CoreInput.admissionWorkSize {language} (i
   | .integrated _ => 65
   | .straightLine view _ => view.workSize
 
+end ConcreteSpec.Admission
+
+namespace ConcreteSpec.StageInterface
+
+def staticEntryBudget (size : Nat) : Nat :=
+  admissionWorkBudget size + 7 * size + 16
+
+theorem CoreInput.checkStaticWithWork_bound {language} (input : CoreInput language) :
+    input.checkStaticWithWork.2 ≤ staticEntryBudget input.admissionWorkSize := by
+  unfold checkStaticWithWork staticEntryBudget
+  cases decoded : input.decode with
+  | error => simp only; omega
+  | ok view =>
+    obtain ⟨_, _, payload⟩ := (input.decode_iff view).mp decoded
+    have size : input.admissionWorkSize = view.workSize := by
+      simp [CoreInput.admissionWorkSize, payload]
+    have check := view.checkIndexedWithWork_bound .runtime
+    have counts := view.workSize_cardinalities
+    rw [size]
+    simp only
+    split
+    · omega
+    · rename_i refusal failed
+      have render := view.render_work_le refusal
+      change 2 + (view.checkIndexedWithWork .runtime).2 + (view.renderWithWork refusal).2 ≤ _
+      omega
+
+end ConcreteSpec.StageInterface
+
+namespace ConcreteSpec.Admission
+open StageInterface
+open Core (SiteId)
+
 private theorem admissionWorkSize_eq {language} {input : CoreInput language} {view : AdmissionView}
     (represented : view.Represents input) :
     input.admissionWorkSize = view.workSize := by
@@ -725,7 +797,7 @@ theorem checkInput_and_checkStatic_first_bad_literal
   have hdec : input.decode = .ok (.zero p) := by
     simp [input, CoreInput.decode, AdmissionView.slice]
   have hcheckStatic : input.checkStatic = .error (.refused causeStatic) := by
-    simp [causeStatic, CoreInput.checkStatic, hdec, hrun,
+    simp [causeStatic, CoreInput.checkStatic_eq, hdec, hrun,
       AdmissionView.failure, hren, Except.mapError, Bind.bind, Except.bind]
   refine ⟨causeStatic, hcheckStatic, hrule, rfl, ?_⟩
   rcases hstatic with hsame | ⟨j, hj, hov, hprefix⟩

@@ -1105,44 +1105,13 @@ private theorem convertCoreRowsFrom_eq {α β : Type} (convert : α → β) (row
     congr 1
     omega
 
-private def convertCoreRows {α β : Type} (convert : α → β) (rows : List α) :
+def convertCoreRows {α β : Type} (convert : α → β) (rows : List α) :
     List β × Nat :=
   convertCoreRowsFrom convert rows [] 0
 
-private theorem convertCoreRows_eq {α β : Type} (convert : α → β) (rows : List α) :
+theorem convertCoreRows_eq {α β : Type} (convert : α → β) (rows : List α) :
     convertCoreRows convert rows = (rows.map convert, rows.length) := by
   simp [convertCoreRows, convertCoreRowsFrom_eq]
-
-/-- Translate the located carrier once. The declaration and statement
-translations each have fixed constructor depth in the straight-line fragment. -/
-def AdmissionView.programWithWork : AdmissionView → ConcreteSpec.Program × Nat
-  | .zero p =>
-    let (body, bindings) := convertCoreRows (Slice0.Stmt.toCore ∘ LocatedBinding.statement) p.bindings
-    (⟨[], body, .ret p.ret.toCore⟩, 16 * bindings + 8)
-  | .one p =>
-    let (decls, declarations) := convertCoreRows
-      (fun row => ({ name := row.1, copy := false, fields := [] } : StructDecl)) p.declarations
-    let (body, bindings) :=
-      convertCoreRows (StraightBinding.toCore ∘ LocatedStraightBinding.statement) p.bindings
-    let ending := match p.ending with
-      | .ret a _ => .ret a.toCore
-      | .abort => .abort ⟨bindings⟩
-    (⟨decls, body, ending⟩, 16 * (declarations + bindings) + 8)
-
-theorem AdmissionView.programWithWork_result (view : AdmissionView) :
-    view.programWithWork.1 = view.program := by
-  cases view with
-  | zero =>
-    simp only [programWithWork, program, convertCoreRows_eq, EarlyProgram.eraseLocations,
-      Slice0.toCore, List.map_map]
-  | one =>
-    simp only [programWithWork, program, convertCoreRows_eq, StraightProgram.decls, List.map_map,
-      Function.comp_def]
-
-theorem AdmissionView.programWithWork_bound (view : AdmissionView) :
-    view.programWithWork.2 = 16 * (view.located.declarations.length + view.located.bindings.length) + 8 := by
-  cases view <;> simp only [programWithWork, convertCoreRows_eq, located, List.length_map,
-    List.length_nil, Nat.zero_add]
 
 def StraightProgram.endingOrigin (p : StraightProgram) : SiteId × Origin :=
   let endKey : KeyConstruct := ⟨(match p.ending with | .ret .. => .return | .abort => .abort), .unnamed none, []⟩
@@ -3817,11 +3786,6 @@ def AdmissionView.failure (v : AdmissionView) (reason : Admission.Refusal) : Adm
   | some cause => .refused cause
   | none => .missingLocation reason
 
-def CoreInput.checkStatic {language} (input : CoreInput language) : Except AdmissionFailure Unit := do
-  let view ← input.decode.mapError AdmissionFailure.fragment
-  let _ ← (checkProgramIndexed .runtime view.program).mapError view.failure
-  pure ()
-
 def CoreInput.StaticRefuses {language} (input : CoreInput language) (failure : RefusalCause) : Prop :=
   ¬ input.UncheckedWF ∧ ∃ (v : AdmissionView) (reason : Admission.Refusal), v.Represents input ∧
     checkProgramWith .runtime v.program = .error reason ∧ v.render reason = some failure
@@ -4005,7 +3969,6 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.originAt.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.renderWithWork.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionView.slice.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.CoreInput.checkStatic.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.CoreInput.machineProgram.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.CoreLanguage.emptyStore.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.CoreLanguage.hostedResult.eq_1

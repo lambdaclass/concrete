@@ -377,7 +377,7 @@ theorem unchecked_one_failure_iff
     simp only [Except.mapError, Bind.bind, Except.bind]
     change (typingEntry _ sliceOne).run core = _ ↔ _
     rw [htyping]
-    unfold CoreInput.checkStatic
+    rw [CoreInput.checkStatic_eq]
     rw [hdec]
     simp only [ConcreteSpec.checkProgramIndexed_eq]
     simp only [Except.mapError, Bind.bind, Except.bind, reduceCtorEq, false_or, Except.ok.injEq,
@@ -500,7 +500,7 @@ theorem routes_one_agree {profile : Profile} (passes : Passes sliceOne profile)
           else .error (.invalidInput ⟨``CoreInput.slice, 1⟩) := fun _ => rfl
       rw [hunchecked]
       cases hr : ConcreteSpec.checkProgramWith .runtime v.program <;>
-        simp [hprep', hr, hdec, htyping, CoreInput.checkStatic, core, Except.mapError, Except.map,
+        simp [hprep', hr, hdec, htyping, CoreInput.checkStatic_eq, core, Except.mapError, Except.map,
           Bind.bind, Except.bind, Pure.pure, Except.pure]
     refine ⟨fun out hout => ?_, fun reason hcore => ?_⟩
     · have hok : ∃ ds, ConcreteSpec.checkProgramWith .static v.program = .ok ds := by

@@ -282,7 +282,7 @@ private theorem refusedStatic {v pos locus why rule} (typed : ConcreteSpec.Admis
     (cited : cause.rule = rule := by rfl) (registered : rule ∈ registeredRules := by decide) :
     RefusedStatic v pos locus why rule := by
   have rejected : (inputOf v).checkStatic = .error (.refused cause) := by
-    simp [CoreInput.checkStatic, inputOf, CoreInput.decode, failed, AdmissionView.failure, rendered, Except.mapError,
+    simp [CoreInput.checkStatic_eq, inputOf, CoreInput.decode, failed, AdmissionView.failure, rendered, Except.mapError,
       Except.bind, Bind.bind]
   refine ⟨⟨⟨v, ⟨rfl, rfl, rfl⟩, typed⟩, registered⟩, failed, ⟨cause, cited, ?_, ?_⟩, ?_⟩
   · change (if v.slice = v.slice then _ else _) = Except.error (StageFailure.admission (.refused cause))
