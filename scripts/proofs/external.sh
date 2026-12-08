@@ -121,7 +121,7 @@ nanoda() {
 check_export() {
   local root=$1
   local export_name=$2
-  local definition_prefix=$3
+  local control_prefix=$3
   local started=$SECONDS
   local -a inventories
   shift 3
@@ -243,12 +243,21 @@ check_export() {
   echo "=== X: corrupted export, a theorem handed another's proof ==="
   # The pair must have statements that are not definitionally equal, or a correct checker would
   # accept the swap: different statements as written are not enough (`True` and `id True` are
-  # equal). So the pair is the first two universe-monomorphic theorems of the population whose
-  # statements are applications of DIFFERENT inductive types (PROOF_MODE=heads): such statements are
-  # in weak head normal form, and no reduction makes them equal.
-  population heads > "$TMP/heads.tsv" 2> "$TMP/heads.err" || no "PROOF_MODE=heads failed: $(head -2 "$TMP/heads.err" | tr '\n' ' ')"
-  read -r SWAP_A SWAP_B < <(sort "$TMP/heads.tsv" | awk -F'\t' '!a { a = $1; h = $2; next } $2 != h { print a, $1; exit }')
-  read -r RECEIVER DONOR _ _ < <($INV swap "$EXPORT" "$SWAP_A" "$SWAP_B" "$TMP/swapped.ndjson")
+  # equal). Choose two universe-monomorphic theorems in the library namespace. Their statements
+  # are applications of different inductive types (PROOF_MODE=heads), so they are already in weak
+  # head normal form and no reduction makes them equal.
+  population heads > "$TMP/heads.tsv" 2> "$TMP/heads.err" \
+    || { no "PROOF_MODE=heads failed: $(head -2 "$TMP/heads.err" | tr '\n' ' ')"; finish; }
+  SWAP_PAIR=$(sort "$TMP/heads.tsv" | awk -F'\t' -v prefix="$control_prefix" '
+    index($1, prefix) != 1 { next }
+    !a { a = $1; h = $2; next }
+    !printed && $2 != h { print a, $1; printed = 1 }
+  ') || { no "could not select the swap candidates"; finish; }
+  read -r SWAP_A SWAP_B <<< "$SWAP_PAIR"
+  [ -n "$SWAP_B" ] || { no "no swap candidates with different inductive heads in $PROOF_PKG"; finish; }
+  SWAPPED=$($INV swap "$EXPORT" "$SWAP_A" "$SWAP_B" "$TMP/swapped.ndjson") \
+    || { no "could not write the swapped export"; finish; }
+  read -r RECEIVER DONOR _ _ <<< "$SWAPPED"
   conleche "$TMP/swapped.ndjson" > "$TMP/cx.out" 2>&1; rc=$?
   [ -n "${RECEIVER:-}" ] && [ "$rc" = 1 ] && has_match -F "type mismatch in theorem $RECEIVER " < "$TMP/cx.out" \
     && ok "con-leche rejects a proof of $DONOR handed in as $RECEIVER, as a type mismatch there" \
@@ -291,7 +300,7 @@ PY
   # universe parameter gets one, the anonymous name (encoded as the empty string, so a list that did
   # not delimit its names would render [] and [anonymous] alike). No theorem's statement changes.
   forge() {
-    python3 - "$EXPORT" "$2" "$1" "$definition_prefix" <<'PY'
+    python3 - "$EXPORT" "$2" "$1" "$control_prefix" <<'PY'
 import json, sys
 sys.path.insert(0, "scripts/proofs")
 from export_inventory import name_table, records
