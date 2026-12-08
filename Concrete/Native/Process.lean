@@ -1,4 +1,5 @@
 import Concrete.Native.Policy
+import Std.Sync.Mutex
 
 /-!
 # Process start and pinned reads
@@ -52,13 +53,19 @@ def processOutput (host : Host) (cmd : FilePath) (args : Array String) (cwd : Op
         env := env.map fun (k, v) => (k, some v)
       }
 
-/-- Read to EOF using bounded buffers. Retain bytes only for callers that consume them. -/
-def readWithDigest (path : FilePath) (retain : Bool) : IO (ByteArray × Option String) := do
-  let metadata ← path.metadata
+/-- Read to EOF using bounded buffers. Check the path itself before opening it.
+Pin aliases are resolved and compared with the policy before reaching this function. -/
+private def digestFile (path : FilePath) (retain : Bool) (stop : IO Bool) :
+    IO (ByteArray × Option String) := do
+  let metadata ← path.symlinkMetadata
+  unless metadata.type == .file do
+    throw (IO.userError s!"not a regular file: {path}")
+  if ← stop then return (ByteArray.empty, none)
   let handle ← IO.FS.Handle.mk path .read
   let mut stream := Artifact.Sha256.Stream.empty
   let mut bytes := ByteArray.emptyWithCapacity (if retain then metadata.byteSize.toNat else 0)
   repeat
+    if ← stop then return (ByteArray.empty, none)
     let chunk ← handle.read (64 * 1024)
     if chunk.isEmpty then break
     stream := stream.update chunk
@@ -66,12 +73,17 @@ def readWithDigest (path : FilePath) (retain : Bool) : IO (ByteArray × Option S
       bytes := bytes ++ chunk
   return (bytes, stream.finish.map digestHex)
 
-private def checkPinned (expected : Identity) (retain : Bool) : IO ByteArray := do
+/-- Read a regular file, optionally retaining the exact bytes passed to the digest. -/
+def readWithDigest (path : FilePath) (retain : Bool) : IO (ByteArray × Option String) :=
+  digestFile path retain (pure false)
+
+private def checkPinned (expected : Identity) (retain : Bool)
+    (stop : IO Bool := pure false) : IO ByteArray := do
   let resolved ← withContext s!"resolve pinned input {expected.path}" (IO.FS.realPath expected.path)
   unless resolved == expected.resolved do
     throw (IO.userError s!"native tool identity mismatch: {expected.path}")
   let (bytes, digest) ← withContext s!"read pinned input {expected.path}"
-    (readWithDigest resolved retain)
+    (digestFile resolved retain stop)
   unless digest == some expected.digest do
     throw (IO.userError s!"native tool identity mismatch: {expected.path}")
   return bytes
@@ -87,19 +99,45 @@ def Job.start (job : Job) : IO (Option ByteArray × IO.Process.Output) := do
     job.executable.identity.path job.argv job.cwd job.env
   return (launcher, result)
 
-/-- Verify every file of the policy before making any native tool available to a run.
-Join each batch in policy order so the first refusal is independent of task completion order. -/
+private structure Sweep where
+  next : Nat := 0
+  failure : Option (Nat × IO.Error) := none
+
+private def Sweep.shouldStop (s : Sweep) (index : Nat) : Bool :=
+  s.failure.any fun (failed, _) => failed < index
+
+private def verifyWorker (files : Array Identity) (sweep : Std.Mutex Sweep) : IO Unit := do
+  repeat
+    let claim ← sweep.atomically do
+      let s ← get
+      if s.failure.isSome then return none
+      let some file := files[s.next]? | return none
+      set { s with next := s.next + 1 }
+      return some (s.next, file)
+    let some (index, file) := claim | break
+    let stop := sweep.atomically (return (← get).shouldStop index)
+    try
+      unless ← stop do
+        discard (checkPinned file false stop)
+    catch e =>
+      sweep.atomically do
+        let s ← get
+        unless s.shouldStop index do
+          set { s with failure := some (index, e) }
+
+/-- Workers claim pins in policy order. On failure, every earlier claim can finish and later
+claims stop between reads. Join all workers before returning the lowest-index error.
+The regular-file check rejects special files already present. Lean's file API cannot
+interrupt a read in progress or atomically combine the file-type check with open. -/
 def verifyFiles (p : Policy) : IO Unit := do
   let files := p.files
-  for start in [0:files.size:4] do
-    let mut tasks := #[]
-    for file in files.extract start (start + 4) do
-      tasks := tasks.push (← IO.asTask (discard (checkPinned file false)))
-    let mut failure := none
-    for task in tasks do
-      if let .error e ← IO.wait task then
-        failure := failure.or (some e)
-    if let some e := failure then throw e
+  let sweep ← Std.Mutex.new ({} : Sweep)
+  let tasks ← (List.range (min 4 files.size)).mapM fun _ =>
+    IO.asTask (verifyWorker files sweep)
+  let results ← tasks.mapM fun task => IO.wait task
+  if let some (_, e) ← sweep.atomically (return (← get).failure) then throw e
+  for result in results do
+    IO.ofExcept result
 
 /-- Write a new file; fail if the path exists. -/
 def writeNew (path : FilePath) (bytes : ByteArray) : IO Unit :=

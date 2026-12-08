@@ -128,40 +128,64 @@ private def checkLinkEvidence (selection : Selection) (p : Policy) (backend : St
   checkBaseline s!"{backend} with substituted pin and its own digest" actual trace
   expectReason s!"{backend} substituted pinned input" expected trace (.substitutedInput index path)
 
+private def sweepFailure (policy : Policy) : IO (Option String) := do
+  try
+    verifyFiles policy
+    return none
+  catch e => return some (toString e)
+
 private def checkFreshPins (p : Policy) : IO Unit := do
   let stage ← stageFor "fresh-pins"
   let firstPath := stage / "first-tool"
-  let secondPath := stage / "second-tool"
+  let laterPath := stage / "later-library"
   let first : ByteArray := ⟨Array.replicate (64 * 1024 + 65) 0x9a⟩
-  let second := "second tool".toUTF8
+  let later := "later library".toUTF8
   writeNew firstPath first
-  writeNew secondPath second
+  writeNew laterPath later
   let some firstDigest := hexDigest first | throw (IO.userError "first tool digest refused")
-  let some secondDigest := hexDigest second | throw (IO.userError "second tool digest refused")
+  let some laterDigest := hexDigest later | throw (IO.userError "later library digest refused")
   let firstPin : Identity := ⟨firstPath, ← IO.FS.realPath firstPath, firstDigest⟩
-  let secondPin : Identity := ⟨secondPath, ← IO.FS.realPath secondPath, secondDigest⟩
+  let laterPin : Identity := ⟨laterPath, ← IO.FS.realPath laterPath, laterDigest⟩
   let policy := { p with clang := { p.clang with identity := firstPin },
-                         linker := { p.linker with identity := secondPin } }
+                         runtimeLibraries := #[laterPin] ++ p.runtimeLibraries }
+  ensure (decide (policy.files[0]? = some firstPin) &&
+    (policy.files.extract 4 policy.files.size).any (fun pin => decide (pin = laterPin)))
+    "control requires pins at least four indices apart"
   verifyFiles policy
   ensure ((← readPinned firstPin) == first) "pinned read lost bytes at a chunk boundary"
+  IO.FS.writeBinFile laterPath (later.set! 0 0x41)
+  let laterFailure := some s!"native tool identity mismatch: {laterPath}"
+  ensure ((← sweepFailure policy) == laterFailure) "sweep missed the later changed pin"
   IO.FS.writeBinFile firstPath (first.set! (64 * 1024) 0x9b)
-  IO.FS.writeBinFile secondPath (second.set! 0 0x41)
-  let failure ← try
-    verifyFiles policy
-    pure none
-  catch e => pure (some (toString e))
-  ensure (failure == some s!"native tool identity mismatch: {firstPath}")
-    s!"fresh verification failed to report the first changed tool: {failure}"
+  let firstFailure := some s!"native tool identity mismatch: {firstPath}"
+  ensure ((← sweepFailure policy) == firstFailure)
+    "sweep failed to report the first changed pin across worker claims"
   IO.println "ok   the per-build sweep detects changed tool bytes in policy order"
 
+  -- Put the FIFO within the initial four claims, with no writer to unblock an accidental open.
+  IO.FS.removeFile laterPath
+  let mkfifo ← IO.Process.output { cmd := "mkfifo", args := #[laterPath.toString] }
+  ensure (mkfifo.exitCode == 0) s!"cannot create FIFO control: {mkfifo.stderr}"
+  let fifoPolicy := { p with clang := { p.clang with identity := firstPin },
+                             linker := { p.linker with identity := laterPin } }
+  ensure ((← sweepFailure fifoPolicy) == firstFailure)
+    "later FIFO hid the first changed pin"
+  IO.FS.writeBinFile firstPath first
+  ensure ((← sweepFailure fifoPolicy) ==
+    some s!"read pinned input {laterPath}: not a regular file: {laterPin.resolved}")
+    "sweep did not reject the FIFO as a non-regular file"
+  IO.println "ok   the sweep rejects a FIFO promptly and preserves earlier failures"
+
 def main (args : List String) : IO Unit := do
-  let [targetName, policyPath] := args
-    | throw (IO.userError "usage: runner-controls TARGET POLICY")
+  let (targetName, policyPath, freshOnly) ← match args with
+    | [targetName, policyPath] => pure (targetName, policyPath, false)
+    | [targetName, policyPath, "fresh-pins"] => pure (targetName, policyPath, true)
+    | _ => throw (IO.userError "usage: runner-controls TARGET POLICY [fresh-pins]")
   let target ← IO.ofExcept (Target.decode targetName)
   let p ← IO.ofExcept (decode target (← IO.FS.readFile policyPath))
-  verifyFiles p
   IO.FS.createDirAll "controls"
-  checkFreshPins p
+  if freshOnly then return ← checkFreshPins p
+  verifyFiles p
   let selection ← match ← (selectBuild "answer.con" none (pure target.lcb)).run with
     | .ok selection => pure selection
     | .error refusal => throw (IO.userError refusal.render)
