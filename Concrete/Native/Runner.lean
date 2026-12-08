@@ -141,7 +141,7 @@ private theorem spawn_authorized {policy : Policy} {events : List (AuthorizedJob
     {event : Job} (observed : event ∈ events.map Subtype.val) :
     event.executable ∈ policy.executables ∧ event.launcher = policy.launcher := by
   obtain ⟨checked, _, rfl⟩ := List.mem_map.mp observed
-  simpa [Policy.authorizes] using checked.property
+  exact of_decide_eq_true checked.property
 
 /-- Every spawn attempt observed in the very same step runner, including on refusal, names
 an executable and launcher authorized together by the policy. -/

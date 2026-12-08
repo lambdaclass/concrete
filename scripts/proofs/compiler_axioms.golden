@@ -6160,7 +6160,6 @@ Concrete.NativePolicy.Platform.x86Linux.inj
 Concrete.NativePolicy.Platform.x86Linux.injEq	propext
 Concrete.NativePolicy.Platform.x86Linux.sizeOf_spec	
 Concrete.NativePolicy.Policy.assemble_eq	Classical.choice Quot.sound propext
-Concrete.NativePolicy.Policy.authorizes.eq_1	Classical.choice Quot.sound propext
 Concrete.NativePolicy.Policy.codeJob_orderedInputs	Classical.choice Quot.sound propext
 Concrete.NativePolicy.Policy.codeJob_outputs	Classical.choice Quot.sound propext
 Concrete.NativePolicy.Policy.compile_eq	Classical.choice Quot.sound propext
