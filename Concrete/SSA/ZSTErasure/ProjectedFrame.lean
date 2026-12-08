@@ -131,16 +131,21 @@ private theorem framePlaceImage_omits_root {certificate : List ZSTComponent} {ss
   have localRoot := local_lt_graphBase (g := graph) (AList.lookup_mem rootType)
   simp [framePlaceImage, placeImage, localRoot, List.contains_eq_mem, erased]
 
-/-- A silent source step advances the source cursor and preserves the projected state. -/
-def SourceStutters (certificate : List ZSTComponent) (locals : LocalTypes language.operands.Ty)
-    (graph : SSAGraph lang) (block : SSABlock lang) (ssa : SSA lang profile)
-    (q : MemoryRegisters language profile) : Prop :=
-  ∃ next, (SSA.Execution (language := language)).step ssa q next ∧ next.instruction = q.instruction + 1 ∧
+private def ProjectedEndpoint (certificate : List ZSTComponent) (locals : LocalTypes language.operands.Ty)
+    (graph : SSAGraph lang) (block : SSABlock lang) (q next : MemoryRegisters language profile) : Prop :=
+  next.instruction = q.instruction + 1 ∧
     frameImage certificate locals graph block next.toMemoryFrame =
       frameImage certificate locals graph block q.toMemoryFrame ∧
     next.bytes = q.bytes ∧ next.callers = q.callers ∧ next.effects = q.effects ∧
     next.ownership = q.ownership ∧ next.nextAddressId = q.nextAddressId ∧
     next.resourceExhausted = q.resourceExhausted
+
+/-- A silent source step advances the source cursor and preserves the projected state. -/
+def SourceStutters (certificate : List ZSTComponent) (locals : LocalTypes language.operands.Ty)
+    (graph : SSAGraph lang) (block : SSABlock lang) (ssa : SSA lang profile)
+    (q : MemoryRegisters language profile) : Prop :=
+  ∃ next, (SSA.Execution (language := language)).step ssa q next ∧
+    ProjectedEndpoint certificate locals graph block q next
 
 /-- Starting a certified root is silent and preserves the projected frame. -/
 theorem begin_stutters {certificate : List ZSTComponent} {ssa : SSA lang profile}
@@ -521,17 +526,16 @@ private theorem read_class {memory : Memory lang profile}
       exact (of_decide_eq_true valid).1
   · simp at loaded
 
-private theorem empty_destructure_stutters_at {certificate : List ZSTComponent} {ssa : SSA lang profile}
+private theorem empty_destructure_endpoint {certificate : List ZSTComponent} {ssa : SSA lang profile}
     {q next : MemoryRegisters language profile} {locals : LocalTypes language.operands.Ty}
     {graph : SSAGraph lang} {block : SSABlock lang} {origin : Origin} {op : SSAOp lang}
     {component : ZSTComponent} {ty : language.operands.Ty} {root : PlaceId} {storage : StorageClass}
     (fetched : block.body[q.instruction]? = some op) (selected : owner certificate q.frame op = some component)
-    (sourceStep : (SSA.Execution (language := language)).step ssa q next)
     (ran : ssa.regView.opStep q next
       (.located origin (.destructure (ty := ty) ⟨⟨root, []⟩, storage⟩ [])) false)
     (omitted : framePlaceImage certificate q.frame locals graph root = none)
     (detached : ssa.regView.metaView.classAt q.frame root = some storage → AList.lookup q.addressIds root = none) :
-    SourceStutters certificate locals graph block ssa q := by
+    ProjectedEndpoint certificate locals graph block q next := by
   obtain ⟨value, read, fields, stored, readDone, _, fieldValues, placed, final⟩ := ran
   change some [] = some fields at fieldValues
   cases Option.some.inj fieldValues
@@ -539,14 +543,14 @@ private theorem empty_destructure_stutters_at {certificate : List ZSTComponent} 
   cases placed
   rcases erased_read_endpoint (detached (read_class readDone)) readDone with rfl | rfl
   · subst next
-    exact ⟨_, sourceStep, rfl, frameImage_advance_erased _ fetched selected,
+    exact ⟨rfl, frameImage_advance_erased _ fetched selected,
       rfl, rfl, rfl, rfl, rfl, rfl⟩
   · subst next
     let cursor := forgetWholeRead q root
     have before : frameImage certificate locals graph block cursor.toMemoryFrame =
         frameImage certificate locals graph block q.toMemoryFrame :=
       frameImage_forgetWholeRead q omitted
-    exact ⟨_, sourceStep, rfl, (frameImage_advance_erased cursor fetched selected).trans before,
+    exact ⟨rfl, (frameImage_advance_erased cursor fetched selected).trans before,
       rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- An erased empty destructure of a materialized root preserves the frame image
@@ -568,9 +572,9 @@ theorem destructRoot_stutters {certificate : List ZSTComponent} {ssa : SSA lang 
   obtain ⟨member, frame, rootMember, erased⟩ := erased_root_of_single_mention selected rfl rfl rfl
   obtain ⟨next, sourceStep, ran⟩ :=
     source_step_at_erased_fetch valid reached safe running functionFound blockFound fetched selected
-  exact empty_destructure_stutters_at fetched selected sourceStep ran
+  exact ⟨next, sourceStep, empty_destructure_endpoint fetched selected ran
     (framePlaceImage_omits_root (valid.1 component member) functionFound frame rootMember erased)
-    (fun _ => component_root_not_addressed valid reached erased)
+    (fun _ => component_root_not_addressed valid reached erased)⟩
 
 /-- An erased empty destructure of a register derives its storage class from the
 actual read, then projects away its endpoint. -/
@@ -595,9 +599,9 @@ theorem destructToken_stutters {certificate : List ZSTComponent} {ssa : SSA lang
     · simp [zstAction, List.contains_eq_mem, present] at action
   obtain ⟨next, sourceStep, ran⟩ :=
     source_step_at_erased_fetch valid reached safe running functionFound blockFound fetched selected
-  exact empty_destructure_stutters_at fetched selected sourceStep ran
+  exact ⟨next, sourceStep, empty_destructure_endpoint fetched selected ran
     (frameImage_omits_register (selected_register member frame registerMember))
-    (virtual_not_addressed (show registerExecution.finite ssa.regView q from reached))
+    (virtual_not_addressed (show registerExecution.finite ssa.regView q from reached))⟩
 
 /-- An erased whole-root move follows the actual materialized read, the virtual
 register start and write, and the decoded instruction advance. -/

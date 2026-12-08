@@ -133,4 +133,68 @@ theorem terminator_register_kept {certificate : List ZSTComponent} {ssa : SSA la
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found)
   exact ((checked.2.2.2.2.1 block blockFound).2.2 use referenced) belongs
 
+private theorem materialized_lookup_local {ssa : SSA lang profile} {fn : FnId} {locals graph}
+    (functionFound : AList.lookup ssa.functions fn = some (locals, graph)) {root : PlaceId}
+    (materialized : ssa.regView.metaView.classAt fn root = some .materialized) :
+    ∃ ty, AList.lookup locals root = some ty := by
+  rw [Concrete.Memory.SSARenaming.registerClass_at functionFound, AList.lookup_append,
+    AList.lookup_map, AList.lookup_map] at materialized
+  cases localType : AList.lookup locals root with
+  | none => cases AList.lookup (registerDecls (graphBase locals graph) graph) root <;>
+      simp [localType] at materialized
+  | some ty => exact ⟨ty, rfl⟩
+
+private theorem projectRows_preserved {V : Type} (renumber : PlaceId → Option PlaceId)
+    (table : AList PlaceId V) (kept : ∀ row ∈ table, renumber row.1 = some row.1) :
+    projectRows renumber table = table := by
+  induction table with
+  | nil => rfl
+  | cons row tail ih =>
+    have head := kept row List.mem_cons_self
+    have rest := ih (fun other member => kept other (List.mem_cons_of_mem _ member))
+    obtain ⟨root, value⟩ := row
+    change renumber root = some root at head
+    unfold projectRows at rest ⊢
+    simp only [List.filterMap_cons, head, Option.map_some, rest]
+
+private theorem project_address_table {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (frame : MemoryFrame language.operands.Val) {locals graph} {block : SSABlock lang}
+    (functionFound : AList.lookup ssa.functions frame.frame = some (locals, graph))
+    (materialized : ∀ {root id}, AList.lookup frame.addressIds root = some id →
+      ssa.regView.metaView.classAt frame.frame root = some .materialized)
+    (omitted : ∀ {root}, root ∈ erasedRoots certificate frame.frame → AList.lookup frame.addressIds root = none) :
+    (frameImage certificate locals graph block frame).addressIds = frame.addressIds := by
+  apply projectRows_preserved
+  rintro ⟨root, id⟩ member
+  obtain ⟨address, found⟩ := AList.lookup_isSome_of_mem member
+  obtain ⟨ty, declared⟩ := materialized_lookup_local functionFound (materialized found)
+  have kept : root ∉ erasedRoots certificate frame.frame := fun erased => by
+    have absent := omitted erased
+    rw [found] at absent
+    contradiction
+  exact placeImage_of_local _ _ _ _ _ (local_lt_graphBase (AList.lookup_mem declared)) kept
+
+/-- Projection preserves the exact address table, in order, of the reachable active
+frame. No register key can occur in this table. -/
+theorem frameImage_active_addresses {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) {q : MemoryRegisters language profile}
+    (reached : (SSA.Execution (language := language)).finite ssa q) {locals graph} {block : SSABlock lang}
+    (functionFound : AList.lookup ssa.functions q.frame = some (locals, graph)) :
+    (frameImage certificate locals graph block q.toMemoryFrame).addressIds = q.addressIds :=
+  project_address_table q.toMemoryFrame functionFound
+    (address_materialized (show registerExecution.finite ssa.regView q from reached))
+    (component_root_not_addressed valid reached)
+
+/-- Projection also preserves the exact address table of a suspended activation. -/
+theorem frameImage_caller_addresses {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) {q : MemoryRegisters language profile}
+    (reached : (SSA.Execution (language := language)).finite ssa q)
+    {continuation : MemoryContinuation language.operands.Ty language.operands.Val}
+    (member : continuation ∈ q.callers) {locals graph} {block : SSABlock lang}
+    (functionFound : AList.lookup ssa.functions continuation.caller.frame = some (locals, graph)) :
+    (frameImage certificate locals graph block continuation.caller).addressIds = continuation.caller.addressIds :=
+  project_address_table continuation.caller functionFound
+    (caller_address_materialized (show registerExecution.finite ssa.regView q from reached) member)
+    (caller_root_not_addressed valid reached member)
+
 end Concrete.SSA.ZSTErasure

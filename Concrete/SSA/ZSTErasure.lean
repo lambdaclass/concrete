@@ -34,6 +34,14 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    and at terminators in every typestate, and the normal return's `canEnd` check against the
    discharged typestate. `ZSTErasure/Projection` proves the PC mapping and recovers the
    typestate at a fetch from the producer's certificate.
+   `ZSTErasure/Initial.erase_initial_image` establishes the initial frame,
+   `ZSTErasure/ProjectedFrame.reach_retained_cursor` supplies the ranked silent prefix,
+   and `ZSTErasure/Metadata.source_return_of_safe` derives the top-level source return
+   read and lifetime authorization from safety. The remaining local simulation obligations
+   are transport of retained reads, operation evaluation and destination writes across
+   register bases, projection of continuations across calls and nested returns, and
+   reflection of terminal results and resource exhaustion. The address tables of the
+   active frame and suspended frames agree by `ZSTErasure/Retained`.
 2. `theorem pass_postLang (released : pass language input = some (output, witness))
       (formed : SSA.WF (language := language) input) :
       PassPostLang (language := language) (k := .ssa) input output witness`
