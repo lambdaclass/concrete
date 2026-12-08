@@ -33,16 +33,20 @@ it changed. The roadmap cites a paper only when a row's design depends on it.
   witness against that expectation. A witness that only restates the optimizer's claim establishes nothing.
 - **STUDY — [Tacit Research](https://tacitresearch.com/blog/proved-faster-machine-code/).**
   An agent rewrites Arm64 and produces a Lean equivalence proof per function. Tacit reports
-  a 1.33× speedup. Compare the per-function approach with R-0744 and R-0732.
-- **STUDY — [Mk no-alias hints](https://x.com/t64_bv/status/2128570894813684099).**
-  An unmeasured precedent for the no-alias facts already planned in R-0711.
+  an average whole-program speedup of 1.33× across unzip, ICU and libsignal. Compare the
+  per-function approach with R-0744 and R-0732.
+- **STUDY — [Mk v0.9.0 release notes](https://github.com/zerodayokay/Mk-Lang/releases/tag/v0.9.0).**
+  Borrow information drives LLVM `!alias.scope` and `!noalias` metadata, an unmeasured
+  precedent for the no-alias facts in R-0711.
 - **STUDY — [Google DeepMind formal-papers](https://github.com/google-deepmind/formal-papers).**
-  `@[megatheorem]` and `lake exe axioms` list assumptions per theorem. R-0694 owns this work
-  in Slice 10. [slice0_trusted_base.sh](../../scripts/checks/compiler/slice0_trusted_base.sh)
+  `@[megatheorem]` marks axiom-backed declarations. Tools such as `lake exe axioms` report
+  theorem dependencies on those declarations. R-0694 owns this work in Slice 10.
+  [slice0_trusted_base.sh](../../scripts/checks/compiler/slice0_trusted_base.sh)
   already covers the headline theorems.
 - **STUDY — [CertiRocq](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/).**
   Its verified compiler is a model for composing the top-level verified-compilation theorem.
 - **STUDY — [LeanExe](https://github.com/exaspec/leanexe).**
   Its verified executable artifacts from a Lean subset offer another model for composing that theorem.
-- **STUDY — Relational Hyper Hoare Logic.** Study its relational reasoning as internal Lean
-  theory only. Its `∀` and `∃` stay out of contract syntax under OD117.
+- **STUDY — [Hyper Hoare Logic, Relationally (Extended version)](https://arxiv.org/abs/2612.08364).**
+  Study its relational reasoning as internal Lean theory only. Its `∀` and `∃` stay out of
+  contract syntax under OD117.
