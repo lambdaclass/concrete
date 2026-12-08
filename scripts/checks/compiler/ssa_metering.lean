@@ -15,6 +15,7 @@ private def denied (name : Name) : Bool :=
   let name := privateToUserName name
   name == `Concrete.Memory.SSARenamingCheck.WorkPlan.spec ||
   name == `ConcreteSpec.WorkM.result ||
+  name == `ConcreteSpec.WorkM.account ||
   name == `ConcreteSpec.WorkM.finish ||
   [`ConcreteSpec.WorkM.casesOn, `ConcreteSpec.WorkM.rec,
    `ConcreteSpec.WorkM.recOn].contains name ||
@@ -390,7 +391,7 @@ private def reviewedRecursion (parent name : Name) : Bool :=
       parent == `ConcreteSpec.IndexedContext.snapshotRowsWithWork ||
       parent == `ConcreteSpec.StageInterface.convertCoreRowsFrom ||
       [`ConcreteSpec.IndexedContext.checkStraightRowsWithWork,
-       `ConcreteSpec.IndexedContext.readAtomsFromWithWork,
+       `ConcreteSpec.IndexedContext.readAtomsWithWork,
        `ConcreteSpec.IndexedContext.emitPendingWithWork,
        `ConcreteSpec.IndexedContext.finishRowsWithWork,
        `ConcreteSpec.StageInterface.operandSpanWithWork,
@@ -458,25 +459,6 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
     [`ConcreteSpec.StageInterface.SurfacePreparation.body0Work._aux_1,
      `ConcreteSpec.StageInterface.SurfacePreparation.checkDeclarationWork,
      `ConcreteSpec.StageInterface.SurfacePreparation.checkBinderWithWork].contains parent) ||
-  -- These compatibility sites still project a measured result for callers
-  -- using work pairs or for loops carrying an explicit work accumulator.
-  (name == `ConcreteSpec.WorkM.result &&
-    [`ConcreteSpec.IndexedContext.inspectBindingTypeWithWork,
-     `ConcreteSpec.IndexedContext.useBindingWithWork,
-     `ConcreteSpec.IndexedContext.readAtomsWithWork,
-     `ConcreteSpec.IndexedContext.readAtomsFromWithWork._f,
-     `ConcreteSpec.IndexedContext.finishRowsWithWork._f,
-     `ConcreteSpec.IndexedContext.checkStraightRowsWithWork._f,
-     `ConcreteSpec.IndexedContext.knownAtomWithWork,
-     `ConcreteSpec.IndexedContext.fieldsOfBindingWithWork,
-     `ConcreteSpec.IndexedContext.atomBoundsWithWork,
-     `ConcreteSpec.IndexedContext.checkNamedBindingWithWork,
-     `ConcreteSpec.IndexedContext.finishIndexedWithWork,
-     `ConcreteSpec.StageInterface.SurfacePreparation.resolveLocalWithWork,
-     `ConcreteSpec.StageInterface.SurfacePreparation.extendLocalsWithWork,
-     `ConcreteSpec.StageInterface.SurfacePreparation.declaredWithWork,
-     `ConcreteSpec.findDeclWithWork,
-     `ConcreteSpec.StageInterface.SurfacePreparation.body1WithWork._f].contains parent) ||
   -- Refusal rendering compares identities only after checking their widths.
   ([`ConcreteSpec.StageInterface.hasBinding, `ConcreteSpec.StageInterface.hasBinding._lam_0].contains parent &&
     [`ConcreteSpec.instDecidableEqVar, `Nat.beq].contains name) ||
@@ -552,6 +534,14 @@ private def publicAdmissionEntry (name : Name) : Bool :=
    `ConcreteSpec.StageInterface.AdmissionInput.prepare,
    `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1].contains name
 
+private def returnsWorkPair (env : Environment) (name : Name) : Bool :=
+  (`ConcreteSpec).isPrefixOf (privateToUserName name) &&
+    match env.find? name with
+    | some (.defnInfo info) =>
+      let result := info.type.getForallBody
+      result.isAppOf `Prod && result.getAppArgs[1]?.any (·.isConstOf `Nat)
+    | _ => false
+
 private partial def traversals (names : List Name) (seen : NameSet := {}) (path : List Name := [])
     (strict : Bool := false) (mutation : Option Mutation := none) :
     MetaM (NameSet × List (List Name)) := do
@@ -573,7 +563,8 @@ private partial def traversals (names : List Name) (seen : NameSet := {}) (path 
       continue
     if seen.contains name then continue
     seen := seen.insert name
-    if denied name || recursiveEliminator env name || equalityDictionary env name then
+    if denied name || (strict && returnsWorkPair env name) ||
+        recursiveEliminator env name || equalityDictionary env name then
       findings := (name :: path).reverse :: findings
       continue
     if reviewedPrimitive env name || toolchainPrimitive name then continue

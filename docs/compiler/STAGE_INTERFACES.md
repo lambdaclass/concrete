@@ -1517,10 +1517,16 @@ Step 5, fourth part (round 11):
   Core retains the declaration index for struct lookups. Evidence emission
   consumes only positions and reverses its output once in `WorkM`. The diagnostic
   renderer budgets candidate identity widths. Preparation is bounded by
-  `1200 * preparationWorkSize`. For Core, `staticEntryBudget` and
-  `checkedEntryBudget` are both O(n log n) in `admissionWorkSize` n.
-  The balanced-split encoder charges O(k) work per level across a k-bit
-  identity, with O(log k) levels. The finishing pass reuses stored keys.
+  `1200 * preparationWorkSize`. For Core, let `n = admissionWorkSize`,
+  `U = 64 * n * (n.log2 + 2) + 80 * n + 80`, and
+  `F = 18 * (64 * (n.log2 + 2) + 160) * 65 + 24`.
+  The proved static bound is `n * F + 6 * U + 72 * n + 26`.
+  The proved checked bound is `n * F + 6 * U + 179 * n + 93`.
+  Both are O(n log n). Raw identities still incur encoding at the operand
+  and binder lookup sites. On the family `x.id = 2^k - 2`, the bits of
+  `x.id + 1` are all set. At each of Θ(log k) split levels the nonzero
+  segments have combined width Θ(k), so encoding charges Θ(k log k)
+  ticks. The finishing pass reuses stored keys.
 
 #### 9. Slice 1 execution (brief-v2 step 6)
 

@@ -1,5 +1,6 @@
 import ConcreteSpec.StageInterface
 
+
 namespace ConcreteSpec
 
 /-- String equality compares contents only after the byte lengths agree.
@@ -17,12 +18,12 @@ structure StraightDeclIndex where
 
 instance : Coe StraightDeclIndex Decls := ⟨StraightDeclIndex.rows⟩
 
-def findDeclWithWork (name : Name) (index : StraightDeclIndex) : Option StructDecl × Nat :=
-  let found := NameTrie.lookupName name index.table
-  (found.result.map (fun _ => ⟨name, false, []⟩), found.cost)
+def findDeclWithWork (name : Name) (index : StraightDeclIndex) : WorkM (Option StructDecl) :=
+  (NameTrie.lookupName name index.table).bind fun found =>
+    pure (found.map (fun _ => ⟨name, false, []⟩))
 
 theorem findDeclWithWork_result (decls : StraightDeclIndex) (name : Name) :
-    (findDeclWithWork name decls).1 = findDecl decls name := by
+    (findDeclWithWork name decls).result = findDecl decls name := by
   have member : (findDecl decls name).isSome = true ↔ name ∈ decls.rows.map StructDecl.name := by
     change ((findDecl decls name).isSome : Prop) ↔ _
     rw [findDecl, List.find?_isSome, List.mem_map]
@@ -33,7 +34,7 @@ theorem findDeclWithWork_result (decls : StraightDeclIndex) (name : Name) :
     have absent : name ∉ decls.rows.map StructDecl.name := fun present => by
       have impossible := member.mpr present
       simp [query] at impossible
-    simp only [findDeclWithWork, NameTrie.lookupName_result]
+    simp only [findDeclWithWork, NameTrie.lookupName_result, WorkM.bind, Pure.pure, WorkM.pure]
     cases key : (NameTrie.lookup (NameTrie.key name) decls.table).1 with
     | none => rfl
     | some hit => simp [key, absent] at valid
@@ -44,28 +45,28 @@ theorem findDeclWithWork_result (decls : StraightDeclIndex) (name : Name) :
     have eq := eq_of_beq equal
     obtain ⟨copy, fields⟩ := decls.emptyLinear hit (List.mem_of_find?_eq_some query)
     have exactRow : hit = ⟨name, false, []⟩ := by cases hit; simp_all
-    simp only [findDeclWithWork, NameTrie.lookupName_result]
+    simp only [findDeclWithWork, NameTrie.lookupName_result, WorkM.bind, Pure.pure, WorkM.pure]
     cases key : (NameTrie.lookup (NameTrie.key name) decls.table).1 with
     | none => simp [key, present] at valid
     | some _ => simpa only [key, Option.map_some, Option.some.injEq] using exactRow.symm
 
 theorem findDeclWithWork_bound (decls : StraightDeclIndex) (name : Name) :
-    (findDeclWithWork name decls).2 ≤ 33 * name.text.utf8ByteSize + 1 := by
+    (findDeclWithWork name decls).cost ≤ 33 * name.text.utf8ByteSize + 1 := by
   have nodes := NameTrie.lookup_work_le (NameTrie.key name) decls.table
   rw [NameTrie.key_length] at nodes
-  simp only [findDeclWithWork, NameTrie.lookupName_cost]
+  simp only [findDeclWithWork, NameTrie.lookupName_cost, WorkM.bind, Pure.pure, WorkM.pure]
   omega
 
-def Ty.isCopyWithWork (_decls : StraightDeclIndex) : Ty → Bool × Nat
-  | .scalar _ => (true, 1)
-  | .struct _ => (false, 1)
+def Ty.isCopyWithWork (_decls : StraightDeclIndex) (ty : Ty) : WorkM Bool :=
+  (WorkM.charge 1).bind fun _ =>
+    pure (match ty with | .scalar _ => true | .struct _ => false)
 
 theorem Ty.isCopyWithWork_result (decls : StraightDeclIndex) (ty : Ty) :
-    (ty.isCopyWithWork decls).1 = ty.isCopy decls := by
+    (ty.isCopyWithWork decls).result = ty.isCopy decls := by
   cases ty with
   | scalar => rfl
   | struct name =>
-    simp only [isCopyWithWork, isCopy]
+    simp only [isCopyWithWork, isCopy, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
     cases found : findDecl decls name with
     | none => rfl
     | some declaration =>
@@ -79,127 +80,110 @@ namespace ConcreteSpec.IndexedContext
 open Admission (AtomTypeFailure Reason Fault)
 
 private def inspectBindingTypeWithWork (ctx : IndexedContext) (x : Var) :
-    Except AtomTypeFailure Ty × Nat :=
-  let found := ctx.lookupWithWork x
-  let result := match found.result.map Entry.ty with
-    | some ty => .ok ty
-    | none => .error (.unbound x)
-  (result, found.cost + 1)
+    WorkM (Except AtomTypeFailure Ty) :=
+  (ctx.lookupWithWork x).bind fun found =>
+    (WorkM.charge 1).bind fun _ =>
+      pure (match found.map Entry.ty with
+        | some ty => .ok ty
+        | none => .error (.unbound x))
 
-def inferAtomTypeWithWork (ctx : IndexedContext) : Atom → Except AtomTypeFailure Ty × Nat
+def inferAtomTypeWithWork (ctx : IndexedContext) : Atom → WorkM (Except AtomTypeFailure Ty)
   | .int ty value =>
     let width := value.natAbs.log2 + 1
-    let result := if ty.inRange value then .ok (.scalar (.int ty)) else .error (.outOfRange ty value)
-    (result, 4 * width + 4)
-  | .bool _ => (.ok (.scalar .bool), 1)
+    (WorkM.charge (4 * width + 4)).bind fun _ =>
+      pure (if ty.inRange value then .ok (.scalar (.int ty)) else .error (.outOfRange ty value))
+  | .bool _ => (WorkM.charge 1).bind fun _ => pure (.ok (.scalar .bool))
   | .copy x | .move x => inspectBindingTypeWithWork ctx x
 
 theorem inferAtomTypeWithWork_result (ctx : IndexedContext) (atom : Atom) :
-    (inferAtomTypeWithWork ctx atom).1 = inferAtomType ctx atom := by
+    (inferAtomTypeWithWork ctx atom).result = inferAtomType ctx atom := by
   cases atom with
   | int | bool => rfl
   | copy x | move x =>
-    simp only [inferAtomTypeWithWork, inspectBindingTypeWithWork, lookupWithWork_result, inferAtomType]
+    simp only [inferAtomTypeWithWork, inspectBindingTypeWithWork, lookupWithWork_result, inferAtomType, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
     cases (ctx.lookup x).map Entry.ty <;> rfl
 
 private def useBindingWithWork (decls : StraightDeclIndex) (ctx : IndexedContext) (x : Var) (moved : Bool) :
-    Except Reason IndexedContext × Nat :=
-  let packed := packVar x
-  let key := packed.result
-  let found := ctx.lookupPackedWithWork key
-  let spent := packed.cost + found.cost
-  match found.result with
-  | none => (.error (.unknownBinding x), spent + 1)
-  | some entry =>
-    if entry.live then
-      let copy := entry.ty.isCopyWithWork decls
-      let work := spent + copy.2 + 2
-      if copy.1 == moved then
-        (.error (if moved then .moveOfCopy x else .copyOfLinear x), work)
-      else
-        let next := ctx.markPackedWithWork key moved entry
-        (.ok next.result, work + next.cost)
-    else (.error (.movedBinding x), spent + 2)
+    WorkM (Except Reason IndexedContext) :=
+  (packVar x).bind fun key =>
+    (ctx.lookupPackedWithWork key).bind fun found =>
+      match found with
+      | none => (WorkM.charge 1).bind fun _ => pure (.error (.unknownBinding x))
+      | some entry =>
+        (WorkM.charge 2).bind fun _ =>
+          if entry.live then
+            (entry.ty.isCopyWithWork decls).bind fun copy =>
+              if copy == moved then pure (.error (if moved then .moveOfCopy x else .copyOfLinear x))
+              else (ctx.markPackedWithWork key moved entry).bind fun next => pure (.ok next)
+          else pure (.error (.movedBinding x))
 
-def useAtomWithWork (decls : StraightDeclIndex) (ctx : IndexedContext) : Atom → Except Reason IndexedContext × Nat
-  | .int _ _ | .bool _ => (.ok ctx, 1)
+def useAtomWithWork (decls : StraightDeclIndex) (ctx : IndexedContext) : Atom → WorkM (Except Reason IndexedContext)
+  | .int _ _ | .bool _ => (WorkM.charge 1).bind fun _ => pure (.ok ctx)
   | .copy x => useBindingWithWork decls ctx x false
   | .move x => useBindingWithWork decls ctx x true
 
 theorem useAtomWithWork_result (decls : StraightDeclIndex) (ctx : IndexedContext) (atom : Atom) :
-    (useAtomWithWork decls ctx atom).1 = useAtom decls ctx atom := by
+    (useAtomWithWork decls ctx atom).result = useAtom decls ctx atom := by
   cases atom with
   | int | bool => rfl
   | copy x | move x =>
     simp only [useAtomWithWork, useBindingWithWork, lookupPackedWithWork_result,
-      packVar_identity, useAtom]
+      packVar_identity, useAtom, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
     cases found : ctx.lookup x with
     | none => rfl
     | some entry =>
       cases live : entry.live <;> cases copy : entry.ty.isCopy decls <;>
         simp [live, Ty.isCopyWithWork_result, copy, markPackedWithWork_result]
 
-private def readAtomsFromWithWork (decls : StraightDeclIndex) :
-    IndexedContext → Nat → List Atom → WorkM Unit → WorkM (Except Fault IndexedContext)
-  | ctx, _, [], work => work.bind fun _ => pure (.ok ctx)
-  | ctx, slot, atom :: rest, work =>
-    let checked := work.bind fun _ => WorkM.account (useAtomWithWork decls ctx atom)
-    let spent := checked.bind fun _ => WorkM.charge 1
-    match checked.result with
-    | .error reason => spent.bind fun _ => pure (.error (.operand slot, reason))
-    | .ok next => readAtomsFromWithWork decls next (slot + 1) rest spent
-
-def readAtomsWithWork (decls : StraightDeclIndex) (ctx : IndexedContext) (slot : Nat) (atoms : List Atom) :
-    Except Fault IndexedContext × Nat :=
-  let checked := readAtomsFromWithWork decls ctx slot atoms (pure ())
-  (checked.result, checked.cost)
-
-private theorem readAtomsFromWithWork_result (decls : StraightDeclIndex) (ctx : IndexedContext)
-    (slot : Nat) (atoms : List Atom) (work : WorkM Unit) :
-    (readAtomsFromWithWork decls ctx slot atoms work).result = readAtoms decls ctx slot atoms := by
-  induction atoms generalizing ctx slot work with
-  | nil => rfl
-  | cons atom rest ih =>
-    simp only [readAtomsFromWithWork, WorkM.bind, WorkM.account, WorkM.charge, Pure.pure,
-      WorkM.pure, useAtomWithWork_result, readAtoms]
-    cases useAtom decls ctx atom <;> simp [ih]
+def readAtomsWithWork (decls : StraightDeclIndex) :
+    IndexedContext → Nat → List Atom → WorkM (Except Fault IndexedContext)
+  | ctx, _, [] => pure (.ok ctx)
+  | ctx, slot, atom :: rest =>
+    (useAtomWithWork decls ctx atom).bind fun checked =>
+      (WorkM.charge 1).bind fun _ =>
+        match checked with
+        | .error reason => pure (.error (.operand slot, reason))
+        | .ok next => readAtomsWithWork decls next (slot + 1) rest
 
 theorem readAtomsWithWork_result (decls : StraightDeclIndex) (ctx : IndexedContext)
     (slot : Nat) (atoms : List Atom) :
-    (readAtomsWithWork decls ctx slot atoms).1 = readAtoms decls ctx slot atoms :=
-  readAtomsFromWithWork_result decls ctx slot atoms (pure ())
+    (readAtomsWithWork decls ctx slot atoms).result = readAtoms decls ctx slot atoms := by
+  induction atoms generalizing ctx slot with
+  | nil => rfl
+  | cons atom rest ih =>
+    simp only [readAtomsWithWork, WorkM.bind, WorkM.charge, Pure.pure,
+      WorkM.pure, useAtomWithWork_result, readAtoms]
+    cases useAtom decls ctx atom <;> simp [ih]
 
-private def passWork {ε α β : Type} (ran : Except ε α × Nat)
-    (next : α → Except ε β × Nat) : Except ε β × Nat :=
-  match ran.1 with
-  | .error why => (.error why, ran.2)
-  | .ok value =>
-    let tail := next value
-    (tail.1, ran.2 + tail.2)
+private def passWork {ε α β : Type} (ran : WorkM (Except ε α))
+    (next : α → WorkM (Except ε β)) : WorkM (Except ε β) :=
+  ran.bind fun result =>
+    match result with
+    | .error why => pure (.error why)
+    | .ok value => next value
 
-private theorem passWork_result {ε α β : Type} (ran : Except ε α × Nat)
-    (next : α → Except ε β × Nat) :
-    (passWork ran next).1 = ran.1.bind (fun value => (next value).1) := by
-  rcases ran with ⟨result, work⟩
-  cases result <;> rfl
+private theorem passWork_result {ε α β : Type} (ran : WorkM (Except ε α))
+    (next : α → WorkM (Except ε β)) :
+    (passWork ran next).result = ran.result.bind (fun value => (next value).result) := by
+  simp only [passWork, WorkM.bind, Except.bind, Pure.pure, WorkM.pure]
+  cases ran.result <;> rfl
 
-private def passFault {ε ε' α : Type} (convert : ε → ε') (result : Except ε α × Nat) :
-    Except ε' α × Nat :=
-  (result.1.mapError convert, result.2)
+private def passFault {ε ε' α : Type} (convert : ε → ε') (result : WorkM (Except ε α)) :
+    WorkM (Except ε' α) :=
+  result.bind fun value => pure (value.mapError convert)
 
 private def inferAddOperandWithWork (ctx : IndexedContext) (atom : Atom) :
-    Except Reason IntTy × Nat :=
-  let typed := inferAtomTypeWithWork ctx atom
-  let result :=
-    match typed.1 with
-    | .ok (.scalar (.int ty)) => .ok ty
-    | .ok actual => .error (.additionOperandType atom (.wrongType actual))
-    | .error cause => .error (.additionOperandType atom (.atomFailure cause))
-  (result, typed.2 + 1)
+    WorkM (Except Reason IntTy) :=
+  (inferAtomTypeWithWork ctx atom).bind fun typed =>
+    (WorkM.charge 1).bind fun _ =>
+      pure (match typed with
+        | .ok (.scalar (.int ty)) => .ok ty
+        | .ok actual => .error (.additionOperandType atom (.wrongType actual))
+        | .error cause => .error (.additionOperandType atom (.atomFailure cause)))
 
 private theorem inferAddOperandWithWork_result (ctx : IndexedContext) (atom : Atom) :
-    (inferAddOperandWithWork ctx atom).1 = inferAddOperand ctx atom := by
-  simp only [inferAddOperandWithWork, inferAtomTypeWithWork_result, inferAddOperand]
+    (inferAddOperandWithWork ctx atom).result = inferAddOperand ctx atom := by
+  simp only [inferAddOperandWithWork, inferAtomTypeWithWork_result, inferAddOperand, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   cases inferAtomType ctx atom with
   | error => rfl
   | ok value =>
@@ -210,20 +194,19 @@ private theorem inferAddOperandWithWork_result (ctx : IndexedContext) (atom : At
 
 open StageInterface (StraightExpr)
 
-private def inferConstructWithWork (decls : StraightDeclIndex) (name : Name) : Except Fault Ty × Nat :=
-  let found := findDeclWithWork name decls
-  let result :=
-    match found.1 with
-    | none => .error (.constructorName, .unknownStruct name)
-    | some d =>
-      match d.fields with
-      | [] => .ok (.struct name)
-      | field :: _ => .error (.operation, .missingStructField d.name field.1)
-  (result, found.2 + 2)
+private def inferConstructWithWork (decls : StraightDeclIndex) (name : Name) : WorkM (Except Fault Ty) :=
+  (findDeclWithWork name decls).bind fun found =>
+    (WorkM.charge 2).bind fun _ =>
+      pure (match found with
+        | none => .error (.constructorName, .unknownStruct name)
+        | some d =>
+          match d.fields with
+          | [] => .ok (.struct name)
+          | field :: _ => .error (.operation, .missingStructField d.name field.1))
 
 private theorem inferConstructWithWork_result (decls : StraightDeclIndex) (ctx : IndexedContext) (name : Name) :
-    (inferConstructWithWork decls name).1 = inferExprType decls ctx (.mk name []) := by
-  simp only [inferConstructWithWork, findDeclWithWork_result, inferExprType]
+    (inferConstructWithWork decls name).result = inferExprType decls ctx (.mk name []) := by
+  simp only [inferConstructWithWork, findDeclWithWork_result, inferExprType, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   cases found : findDecl decls name with
   | none => rfl
   | some declaration =>
@@ -231,65 +214,66 @@ private theorem inferConstructWithWork_result (decls : StraightDeclIndex) (ctx :
       simp [checkFields, firstRepeated?, rejectFound, checkFieldTypes, fields,
         Core.AList.lookup, Bind.bind, Except.bind]
 
-private def inferStraightAtomWithWork (ctx : IndexedContext) (atom : Atom) : Except Fault Ty × Nat :=
+private def inferStraightAtomWithWork (ctx : IndexedContext) (atom : Atom) : WorkM (Except Fault Ty) :=
   passFault (fun
     | .unbound x => (.operand 0, .unknownBinding x)
     | .outOfRange ty n => (.operand 0, .literalOutOfRange ty n)) (inferAtomTypeWithWork ctx atom)
 
-private def inferStraightAddWithWork (ctx : IndexedContext) (left right : Atom) : Except Fault Ty × Nat :=
+private def inferStraightAddWithWork (ctx : IndexedContext) (left right : Atom) : WorkM (Except Fault Ty) :=
   passWork (passFault ((.operand 0, ·)) (inferAddOperandWithWork ctx left)) fun leftTy =>
     passWork (passFault ((.operand 1, ·)) (inferAddOperandWithWork ctx right)) fun rightTy =>
-      (if leftTy = rightTy then .ok (.scalar (.int leftTy))
-        else .error (.operation, .additionTypeMismatch left right leftTy rightTy), 1)
+      (WorkM.charge 1).bind fun _ =>
+        pure (if leftTy = rightTy then .ok (.scalar (.int leftTy))
+          else .error (.operation, .additionTypeMismatch left right leftTy rightTy))
 
 def inferStraightExprWithWork (decls : StraightDeclIndex) (ctx : IndexedContext) :
-    StraightExpr → Except Fault Ty × Nat
+    StraightExpr → WorkM (Except Fault Ty)
   | .scalar (.atom atom) => inferStraightAtomWithWork ctx atom.toCore
   | .scalar (.add left right) => inferStraightAddWithWork ctx left.toCore right.toCore
   | .move x => inferStraightAtomWithWork ctx (.move x)
   | .construct name => inferConstructWithWork decls name
 
 theorem inferStraightExprWithWork_result (decls : StraightDeclIndex) (ctx : IndexedContext) (expr : StraightExpr) :
-    (inferStraightExprWithWork decls ctx expr).1 = inferExprType decls ctx expr.toCore := by
+    (inferStraightExprWithWork decls ctx expr).result = inferExprType decls ctx expr.toCore := by
   cases expr with
   | scalar expr =>
     cases expr <;> simp [inferStraightExprWithWork, StraightExpr.toCore, Slice0.Expr.toCore,
       inferStraightAtomWithWork, inferStraightAddWithWork, inferExprType, passFault, passWork_result,
-      inferAtomTypeWithWork_result, inferAddOperandWithWork_result, Bind.bind]
+      inferAtomTypeWithWork_result, inferAddOperandWithWork_result, Bind.bind, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
     all_goals rfl
   | move x =>
     simp only [inferStraightExprWithWork, StraightExpr.toCore, inferStraightAtomWithWork,
-      inferExprType, passFault, inferAtomTypeWithWork_result]
+      inferExprType, passFault, inferAtomTypeWithWork_result, WorkM.bind, Pure.pure, WorkM.pure]
     rfl
   | construct name => exact inferConstructWithWork_result decls ctx name
 
 
-private def knownAtomWithWork (ctx : IndexedContext) : Atom → Option Scalar × Nat
-  | .int ty value => (some (.int ty value), 1)
-  | .bool value => (some (.bool value), 1)
+private def knownAtomWithWork (ctx : IndexedContext) : Atom → WorkM (Option Scalar)
+  | .int ty value => (WorkM.charge 1).bind fun _ => pure (some (.int ty value))
+  | .bool value => (WorkM.charge 1).bind fun _ => pure (some (.bool value))
   | .copy x =>
-    let found := ctx.lookupWithWork x
-    (found.result.bind Entry.known, found.cost + 1)
-  | .move _ => (none, 1)
+    (ctx.lookupWithWork x).bind fun found =>
+      (WorkM.charge 1).bind fun _ => pure (found.bind Entry.known)
+  | .move _ => (WorkM.charge 1).bind fun _ => pure none
 
 private theorem knownAtomWithWork_result (ctx : IndexedContext) (atom : Atom) :
-    (knownAtomWithWork ctx atom).1 = knownAtom ctx atom := by
-  cases atom <;> simp [knownAtomWithWork, knownAtom, lookupWithWork_result]
+    (knownAtomWithWork ctx atom).result = knownAtom ctx atom := by
+  cases atom <;> simp [knownAtomWithWork, knownAtom, lookupWithWork_result, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
 
-private def knownAddWithWork (ctx : IndexedContext) (left right : Atom) : Option Scalar × Nat :=
-  let l := knownAtomWithWork ctx left
-  let r := knownAtomWithWork ctx right
-  let spent := l.2 + r.2 + 1
-  match l.1, r.1 with
-  | some (.int ty a), some (.int other b) =>
-    let width := a.natAbs.log2 + b.natAbs.log2 + 2
-    let result := if ty = other ∧ ty.inRange (a + b) = true then some (.int ty (a + b)) else none
-    (result, spent + 16 * width)
-  | _, _ => (none, spent)
+private def knownAddWithWork (ctx : IndexedContext) (left right : Atom) : WorkM (Option Scalar) :=
+  (knownAtomWithWork ctx left).bind fun l =>
+    (knownAtomWithWork ctx right).bind fun r =>
+      (WorkM.charge 1).bind fun _ =>
+        match l, r with
+        | some (.int ty a), some (.int other b) =>
+          let width := a.natAbs.log2 + b.natAbs.log2 + 2
+          (WorkM.charge (16 * width)).bind fun _ =>
+            pure (if ty = other ∧ ty.inRange (a + b) = true then some (.int ty (a + b)) else none)
+        | _, _ => pure none
 
 private theorem knownAddWithWork_result (ctx : IndexedContext) (left right : Atom) :
-    (knownAddWithWork ctx left right).1 = knownExpr ctx (.add left right) := by
-  simp only [knownAddWithWork, knownAtomWithWork_result, knownExpr]
+    (knownAddWithWork ctx left right).result = knownExpr ctx (.add left right) := by
+  simp only [knownAddWithWork, knownAtomWithWork_result, knownExpr, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   cases knownAtom ctx left with
   | none => rfl
   | some value =>
@@ -300,13 +284,13 @@ private theorem knownAddWithWork_result (ctx : IndexedContext) (left right : Ato
       | none => rfl
       | some value => cases value <;> rfl
 
-def knownStraightExprWithWork (ctx : IndexedContext) : StraightExpr → Option Scalar × Nat
+def knownStraightExprWithWork (ctx : IndexedContext) : StraightExpr → WorkM (Option Scalar)
   | .scalar (.atom atom) => knownAtomWithWork ctx atom.toCore
   | .scalar (.add left right) => knownAddWithWork ctx left.toCore right.toCore
-  | .move _ | .construct _ => (none, 1)
+  | .move _ | .construct _ => (WorkM.charge 1).bind fun _ => pure none
 
 theorem knownStraightExprWithWork_result (ctx : IndexedContext) (expr : StraightExpr) :
-    (knownStraightExprWithWork ctx expr).1 = knownExpr ctx expr.toCore := by
+    (knownStraightExprWithWork ctx expr).result = knownExpr ctx expr.toCore := by
   cases expr with
   | scalar scalar =>
     cases scalar <;>
@@ -316,16 +300,16 @@ theorem knownStraightExprWithWork_result (ctx : IndexedContext) (expr : Straight
   | move | construct => rfl
 
 private def fieldsOfBindingWithWork (ctx : IndexedContext) (x : Var) :
-    List (Name × Option Scalar) × Nat :=
-  let found := ctx.lookupWithWork x
-  ((found.result.map Entry.kfields).getD [], found.cost + 1)
+    WorkM (List (Name × Option Scalar)) :=
+  (ctx.lookupWithWork x).bind fun found =>
+    (WorkM.charge 1).bind fun _ => pure ((found.map Entry.kfields).getD [])
 
-def knownStraightFieldsWithWork (ctx : IndexedContext) : StraightExpr → List (Name × Option Scalar) × Nat
+def knownStraightFieldsWithWork (ctx : IndexedContext) : StraightExpr → WorkM (List (Name × Option Scalar))
   | .scalar (.atom (.var x)) | .move x => fieldsOfBindingWithWork ctx x
-  | _ => ([], 1)
+  | _ => (WorkM.charge 1).bind fun _ => pure []
 
 theorem knownStraightFieldsWithWork_result (ctx : IndexedContext) (expr : StraightExpr) :
-    (knownStraightFieldsWithWork ctx expr).1 = knownFields ctx expr.toCore := by
+    (knownStraightFieldsWithWork ctx expr).result = knownFields ctx expr.toCore := by
   cases expr with
   | scalar scalar =>
     cases scalar with
@@ -335,64 +319,64 @@ theorem knownStraightFieldsWithWork_result (ctx : IndexedContext) (expr : Straig
       | lit => rfl
       | var x =>
         simp only [knownStraightFieldsWithWork, fieldsOfBindingWithWork, lookupWithWork_result,
-          StraightExpr.toCore, Slice0.Expr.toCore, Slice0.Atom.toCore, knownFields, knownFieldsAtom]
+          StraightExpr.toCore, Slice0.Expr.toCore, Slice0.Atom.toCore, knownFields, knownFieldsAtom, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
         cases ctx.lookup x <;> rfl
   | construct => rfl
   | move x =>
     simp only [knownStraightFieldsWithWork, fieldsOfBindingWithWork, lookupWithWork_result,
-      StraightExpr.toCore, knownFields, knownFieldsAtom]
+      StraightExpr.toCore, knownFields, knownFieldsAtom, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
     cases ctx.lookup x <;> rfl
 
-private def atomBoundsWithWork (ctx : IndexedContext) : Atom → Option (IntTy × Int × Int) × Nat
-  | .int ty n => (some (ty, n, n), 1)
-  | .bool _ | .move _ => (none, 1)
+private def atomBoundsWithWork (ctx : IndexedContext) : Atom → WorkM (Option (IntTy × Int × Int))
+  | .int ty n => (WorkM.charge 1).bind fun _ => pure (some (ty, n, n))
+  | .bool _ | .move _ => (WorkM.charge 1).bind fun _ => pure none
   | .copy x =>
-    let found := ctx.lookupWithWork x
-    let result := match found.result with
-      | some entry => match entry.ty, entry.known with
-        | .scalar (.int ty), some (.int _ n) => some (ty, n, n)
-        | .scalar (.int ty), _ => some (ty, ty.min, ty.max)
-        | _, _ => none
-      | none => none
-    (result, found.cost + 1)
+    (ctx.lookupWithWork x).bind fun found =>
+      (WorkM.charge 1).bind fun _ =>
+        pure (match found with
+          | some entry => match entry.ty, entry.known with
+            | .scalar (.int ty), some (.int _ n) => some (ty, n, n)
+            | .scalar (.int ty), _ => some (ty, ty.min, ty.max)
+            | _, _ => none
+          | none => none)
 
 private theorem atomBoundsWithWork_result (ctx : IndexedContext) (atom : Atom) :
-    (atomBoundsWithWork ctx atom).1 = atomBounds ctx atom := by
-  cases atom <;> simp [atomBoundsWithWork, atomBounds, lookupWithWork_result]
+    (atomBoundsWithWork ctx atom).result = atomBounds ctx atom := by
+  cases atom <;> simp [atomBoundsWithWork, atomBounds, lookupWithWork_result, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   all_goals rfl
 
-private def permitsAdditionWithWork (ctx : IndexedContext) (left right : Atom) : Bool × Nat :=
-  let l := atomBoundsWithWork ctx left
-  let r := atomBoundsWithWork ctx right
-  let spent := l.2 + r.2 + 1
-  match l.1, r.1 with
-  | some (ty, a, b), some (other, c, d) =>
-    let width := a.natAbs.log2 + b.natAbs.log2 + c.natAbs.log2 + d.natAbs.log2 + 4
-    let result := decide (ty = other ∧ ty.min ≤ a + c ∧ b + d ≤ ty.max)
-    (result, spent + 16 * width)
-  | _, _ => (false, spent)
+private def permitsAdditionWithWork (ctx : IndexedContext) (left right : Atom) : WorkM Bool :=
+  (atomBoundsWithWork ctx left).bind fun l =>
+    (atomBoundsWithWork ctx right).bind fun r =>
+      (WorkM.charge 1).bind fun _ =>
+        match l, r with
+        | some (ty, a, b), some (other, c, d) =>
+          let width := a.natAbs.log2 + b.natAbs.log2 + c.natAbs.log2 + d.natAbs.log2 + 4
+          (WorkM.charge (16 * width)).bind fun _ =>
+            pure (decide (ty = other ∧ ty.min ≤ a + c ∧ b + d ≤ ty.max))
+        | _, _ => pure false
 
 private theorem permitsAdditionWithWork_result (ctx : IndexedContext) (left right : Atom) :
-    (permitsAdditionWithWork ctx left right).1 = admitted ctx (.add left right) := by
-  simp only [permitsAdditionWithWork, atomBoundsWithWork_result, admitted]
+    (permitsAdditionWithWork ctx left right).result = admitted ctx (.add left right) := by
+  simp only [permitsAdditionWithWork, atomBoundsWithWork_result, admitted, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   cases atomBounds ctx left <;> cases atomBounds ctx right <;> rfl
 
 def permitsStraightWithWork (policy : ArithmeticPolicy) (ctx : IndexedContext) :
-    StraightExpr → Bool × Nat
+    StraightExpr → WorkM Bool
   | .scalar (.add left right) =>
     match policy with
     | .static => permitsAdditionWithWork ctx left.toCore right.toCore
-    | .runtime => (true, 1)
-  | _ => (true, 1)
+    | .runtime => (WorkM.charge 1).bind fun _ => pure true
+  | _ => (WorkM.charge 1).bind fun _ => pure true
 
 theorem permitsStraightWithWork_result (policy : ArithmeticPolicy) (ctx : IndexedContext)
     (expr : StraightExpr) :
-    (permitsStraightWithWork policy ctx expr).1 = permits policy ctx expr.toCore := by
+    (permitsStraightWithWork policy ctx expr).result = permits policy ctx expr.toCore := by
   cases policy <;> cases expr with
   | scalar scalar =>
     cases scalar <;>
       simp [permitsStraightWithWork, permits, StraightExpr.toCore, Slice0.Expr.toCore,
-        permitsAdditionWithWork_result, admitted]
+        permitsAdditionWithWork_result, admitted, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
     all_goals rfl
   | move | construct => rfl
 
@@ -402,17 +386,17 @@ private def tyComparisonWork (left right : Ty) : Nat :=
   | _, _ => 1
 
 def requireStraightTypeWithWork (decls : StraightDeclIndex) (ctx : IndexedContext) (expected : Ty)
-    (expr : StraightExpr) : Except Fault Unit × Nat :=
+    (expr : StraightExpr) : WorkM (Except Fault Unit) :=
   passWork (inferStraightExprWithWork decls ctx expr) fun actual =>
-    (if actual = expected then .ok ()
-      else .error (expr.toCore.resultLocus, .expressionType expected actual),
-      tyComparisonWork actual expected)
+    (WorkM.charge (tyComparisonWork actual expected)).bind fun _ =>
+      pure (if actual = expected then .ok ()
+        else .error (expr.toCore.resultLocus, .expressionType expected actual))
 
 theorem requireStraightTypeWithWork_result (decls : StraightDeclIndex) (ctx : IndexedContext) (expected : Ty)
     (expr : StraightExpr) :
-    (requireStraightTypeWithWork decls ctx expected expr).1 = requireExprType decls ctx expected expr.toCore := by
+    (requireStraightTypeWithWork decls ctx expected expr).result = requireExprType decls ctx expected expr.toCore := by
   simp [requireStraightTypeWithWork, passWork_result, inferStraightExprWithWork_result,
-    requireExprType, Bind.bind]
+    requireExprType, Bind.bind, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
 
 private def straightAtoms : StraightExpr → List Atom
   | .scalar (.atom atom) => [atom.toCore]
@@ -427,77 +411,77 @@ private theorem straightAtoms_result (expr : StraightExpr) :
   | move | construct => rfl
 
 def checkStraightExprWithWork (policy : ArithmeticPolicy) (decls : StraightDeclIndex) (ctx : IndexedContext)
-    (ty : Ty) (expr : StraightExpr) : Except Fault IndexedContext × Nat :=
+    (ty : Ty) (expr : StraightExpr) : WorkM (Except Fault IndexedContext) :=
   passWork (requireStraightTypeWithWork decls ctx ty expr) fun _ =>
     passWork (readAtomsWithWork decls ctx 0 (straightAtoms expr)) fun next =>
-      let permits := permitsStraightWithWork policy ctx expr
-      (if permits.1 then .ok next else .error (.operation, .additionOverflowUnproven), permits.2)
+      (permitsStraightWithWork policy ctx expr).bind fun permits =>
+        pure (if permits then .ok next else .error (.operation, .additionOverflowUnproven))
 
 theorem checkStraightExprWithWork_result (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ctx : IndexedContext) (ty : Ty) (expr : StraightExpr) :
-    (checkStraightExprWithWork policy decls ctx ty expr).1 =
+    (checkStraightExprWithWork policy decls ctx ty expr).result =
       checkStmtExprWith policy decls ctx ty expr.toCore := by
   simp [checkStraightExprWithWork, passWork_result, straightAtoms_result,
     requireStraightTypeWithWork_result, readAtomsWithWork_result, permitsStraightWithWork_result,
-    checkStmtExprWith, Bind.bind]
+    checkStmtExprWith, Bind.bind, WorkM.bind, Pure.pure, WorkM.pure]
 
 
 open StageInterface (StraightBinding StraightEnd)
 
 private def checkNamedBindingWithWork (policy : ArithmeticPolicy) (decls : StraightDeclIndex) (ctx : IndexedContext)
-    (x : Var) (ty : Ty) (expr : StraightExpr) : Except Fault IndexedContext × Nat :=
-  let found := ctx.lookupWithWork x
-  if found.result.isSome then (.error (.binder, .duplicateBinding x), found.cost + 1)
-  else
-    let checked := checkStraightExprWithWork policy decls ctx ty expr
-    let head := (checked.1, found.cost + checked.2 + 1)
-    passWork head fun next =>
-      let value := knownStraightExprWithWork ctx expr
-      let fields := knownStraightFieldsWithWork ctx expr
-      let bound := next.bindWithWork x
-        { ty := ty, live := true, used := false, known := value.1, kfields := fields.1 }
-      (.ok bound.result, value.2 + fields.2 + bound.cost + 1)
+    (x : Var) (ty : Ty) (expr : StraightExpr) : WorkM (Except Fault IndexedContext) :=
+  (ctx.lookupWithWork x).bind fun found =>
+    (WorkM.charge 1).bind fun _ =>
+      if found.isSome then pure (.error (.binder, .duplicateBinding x))
+      else
+        passWork (checkStraightExprWithWork policy decls ctx ty expr) fun next =>
+          (knownStraightExprWithWork ctx expr).bind fun value =>
+            (knownStraightFieldsWithWork ctx expr).bind fun fields =>
+              (next.bindWithWork x
+                { ty := ty, live := true, used := false, known := value, kfields := fields }).bind fun bound =>
+                  (WorkM.charge 1).bind fun _ => pure (.ok bound)
 
 private theorem checkNamedBindingWithWork_result (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ctx : IndexedContext) (x : Var) (ty : Ty) (expr : StraightExpr) :
-    (checkNamedBindingWithWork policy decls ctx x ty expr).1 =
+    (checkNamedBindingWithWork policy decls ctx x ty expr).result =
       checkStmtWith policy decls ctx (.let_ (.name x) ty expr.toCore) := by
-  simp only [checkNamedBindingWithWork, lookupWithWork_result, checkStmtWith]
+  simp only [checkNamedBindingWithWork, lookupWithWork_result, checkStmtWith, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   by_cases absent : ctx.lookup x = none <;>
     simp [absent, Option.isSome_iff_ne_none, passWork_result, checkStraightExprWithWork_result, knownStraightExprWithWork_result,
       knownStraightFieldsWithWork_result, bindWithWork_result, Bind.bind, Except.bind]
 
 private def checkWildBindingWithWork (policy : ArithmeticPolicy) (decls : StraightDeclIndex) (ctx : IndexedContext)
-    (ty : Ty) (expr : StraightExpr) : Except Fault IndexedContext × Nat :=
+    (ty : Ty) (expr : StraightExpr) : WorkM (Except Fault IndexedContext) :=
   passWork (checkStraightExprWithWork policy decls ctx ty expr) fun next =>
-    let copy := ty.isCopyWithWork decls
-    (if copy.1 then .ok next else .error (.binder, .discardLinear ty), copy.2 + 1)
+    (ty.isCopyWithWork decls).bind fun copy =>
+      (WorkM.charge 1).bind fun _ =>
+        pure (if copy then .ok next else .error (.binder, .discardLinear ty))
 
 private theorem checkWildBindingWithWork_result (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ctx : IndexedContext) (ty : Ty) (expr : StraightExpr) :
-    (checkWildBindingWithWork policy decls ctx ty expr).1 =
+    (checkWildBindingWithWork policy decls ctx ty expr).result =
       checkStmtWith policy decls ctx (.let_ .wild ty expr.toCore) := by
   simp [checkWildBindingWithWork, passWork_result, checkStraightExprWithWork_result,
-    Ty.isCopyWithWork_result, checkStmtWith, Bind.bind]
+    Ty.isCopyWithWork_result, checkStmtWith, Bind.bind, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
 
 private def checkDestructureWithWork (policy : ArithmeticPolicy) (decls : StraightDeclIndex) (ctx : IndexedContext)
-    (name : Name) (expr : StraightExpr) : Except Fault IndexedContext × Nat :=
+    (name : Name) (expr : StraightExpr) : WorkM (Except Fault IndexedContext) :=
   passWork (checkStraightExprWithWork policy decls ctx (.struct name) expr) fun next =>
-    let found := findDeclWithWork name decls
-    let result := match found.1 with
-      | none => .error (.binder, .unknownStruct name)
-      | some declaration =>
-        match declaration.fields with
-        | [] => .ok next
-        | field :: _ => .error (.binder, .missingPatternField declaration.name field.1)
-    (result, found.2 + 2)
+    (findDeclWithWork name decls).bind fun found =>
+      (WorkM.charge 2).bind fun _ =>
+        pure (match found with
+          | none => .error (.binder, .unknownStruct name)
+          | some declaration =>
+            match declaration.fields with
+            | [] => .ok next
+            | field :: _ => .error (.binder, .missingPatternField declaration.name field.1))
 
 private theorem checkDestructureWithWork_result (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ctx : IndexedContext) (name : Name) (expr : StraightExpr) :
-    (checkDestructureWithWork policy decls ctx name expr).1 =
+    (checkDestructureWithWork policy decls ctx name expr).result =
       checkStmtWith policy decls ctx (.letStruct name [] expr.toCore) := by
   simp only [checkDestructureWithWork, passWork_result, checkStraightExprWithWork_result,
-    findDeclWithWork_result, checkStmtWith, Bind.bind]
+    findDeclWithWork_result, checkStmtWith, Bind.bind, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   cases checkStmtExprWith policy decls ctx (.struct name) expr.toCore
   · rfl
   · cases found : findDecl decls name with
@@ -508,7 +492,7 @@ private theorem checkDestructureWithWork_result (policy : ArithmeticPolicy) (dec
           firstRepeated?, rejectFound, fields, Core.AList.lookup, bindPat]
 
 def checkStraightBindingWithWork (policy : ArithmeticPolicy) (decls : StraightDeclIndex) (ctx : IndexedContext) :
-    StraightBinding → Except Fault IndexedContext × Nat
+    StraightBinding → WorkM (Except Fault IndexedContext)
   | .slice0 stmt => checkNamedBindingWithWork policy decls ctx stmt.x (.scalar (.int .u8)) (.scalar stmt.e)
   | .bind (.name x) ty expr => checkNamedBindingWithWork policy decls ctx x ty.toCore expr
   | .bind .wild ty expr => checkWildBindingWithWork policy decls ctx ty.toCore expr
@@ -516,7 +500,7 @@ def checkStraightBindingWithWork (policy : ArithmeticPolicy) (decls : StraightDe
 
 theorem checkStraightBindingWithWork_result (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ctx : IndexedContext) (binding : StraightBinding) :
-    (checkStraightBindingWithWork policy decls ctx binding).1 =
+    (checkStraightBindingWithWork policy decls ctx binding).result =
       checkStmtWith policy decls ctx binding.toCore := by
   cases binding with
   | slice0 statement =>
@@ -532,13 +516,12 @@ private def finishRowsWithWork (decls : StraightDeclIndex) (atReturn : Bool) :
     Ctx → WorkM Unit → WorkM (Except Reason Unit)
   | [], work => work.bind fun _ => pure (.ok ())
   | (x, entry) :: rest, work =>
-    let copy := work.bind fun _ =>
-      if atReturn then WorkM.account (entry.ty.isCopyWithWork decls) else pure true
-    let spent := copy.bind fun _ => WorkM.charge 1
-    if atReturn && !copy.result && entry.live then
-      spent.bind fun _ => pure (.error (.liveLinearBinding x))
-    else if entry.used then finishRowsWithWork decls atReturn rest spent
-    else spent.bind fun _ => pure (.error (.unusedBinding x))
+    work.bind fun _ =>
+      (if atReturn then entry.ty.isCopyWithWork decls else pure true).bind fun copy =>
+        (WorkM.charge 1).bind fun _ =>
+          if atReturn && !copy && entry.live then pure (.error (.liveLinearBinding x))
+          else if entry.used then finishRowsWithWork decls atReturn rest (pure ())
+          else pure (.error (.unusedBinding x))
 
 private theorem finishRowsWithWork_result (decls : StraightDeclIndex) (atReturn : Bool) (ctx : Ctx)
     (work : WorkM Unit) :
@@ -549,21 +532,21 @@ private theorem finishRowsWithWork_result (decls : StraightDeclIndex) (atReturn 
     obtain ⟨x, entry⟩ := row
     cases atReturn <;> cases used : entry.used <;> cases live : entry.live <;>
       cases copy : entry.ty.isCopy decls <;>
-      simp [finishRowsWithWork, finishChecks, WorkM.bind, WorkM.account, WorkM.charge,
+      simp [finishRowsWithWork, finishChecks, WorkM.bind, WorkM.charge,
         Pure.pure, WorkM.pure, Ty.isCopyWithWork_result, used, live, copy, ih]
 
 private def finishIndexedWithWork (decls : StraightDeclIndex) (atReturn : Bool) (ctx : IndexedContext) :
-    Except Fault Unit × Nat :=
-  let checked := ctx.snapshotWithWork.bind fun rows => finishRowsWithWork decls atReturn rows (pure ())
-  (checked.result.mapError ((.operation, ·)), checked.cost)
+    WorkM (Except Fault Unit) :=
+  passFault ((.operation, ·))
+    (ctx.snapshotWithWork.bind fun rows => finishRowsWithWork decls atReturn rows (pure ()))
 
 private theorem finishIndexedWithWork_result (decls : StraightDeclIndex) (atReturn : Bool) (ctx : IndexedContext) :
-    (finishIndexedWithWork decls atReturn ctx).1 =
+    (finishIndexedWithWork decls atReturn ctx).result =
       (finishChecks decls atReturn ctx.snapshot).mapError ((.operation, ·)) := by
-  simp [finishIndexedWithWork, WorkM.bind, finishRowsWithWork_result, snapshot]
+  simp [finishIndexedWithWork, passFault, WorkM.bind, finishRowsWithWork_result, snapshot, Pure.pure, WorkM.pure]
 
 def checkStraightEndWithWork (decls : StraightDeclIndex) (ctx : IndexedContext) :
-    StraightEnd → Except Fault Unit × Nat
+    StraightEnd → WorkM (Except Fault Unit)
   | .abort => finishIndexedWithWork decls false ctx
   | .ret atom _ =>
     passWork (requireStraightTypeWithWork decls ctx (.scalar (.int .u8)) (.scalar (.atom atom))) fun _ =>
@@ -572,10 +555,10 @@ def checkStraightEndWithWork (decls : StraightDeclIndex) (ctx : IndexedContext) 
 
 theorem checkStraightEndWithWork_result (decls : StraightDeclIndex) (ctx : IndexedContext) (ending : StraightEnd)
     (site : Core.SiteId) :
-    (checkStraightEndWithWork decls ctx ending).1 = checkEnd decls ctx (ending.toCore site) := by
+    (checkStraightEndWithWork decls ctx ending).result = checkEnd decls ctx (ending.toCore site) := by
   cases ending <;> simp [checkStraightEndWithWork, StraightEnd.toCore, passWork_result, passFault,
     requireStraightTypeWithWork_result, useAtomWithWork_result, finishIndexedWithWork_result,
-    checkEnd, StraightExpr.toCore, Slice0.Expr.toCore, Bind.bind]
+    checkEnd, StraightExpr.toCore, Slice0.Expr.toCore, Bind.bind, WorkM.bind, Pure.pure, WorkM.pure]
 
 end ConcreteSpec.IndexedContext
 
@@ -637,25 +620,25 @@ private def checkStraightRowsWithWork {β : Type} (emit : PendingDischarge → W
     List α → IndexedContext → Nat → List PendingDischarge → WorkM Unit →
       WorkM (Except Refusal (List β))
   | [], ctx, position, pending, work =>
-    let checked := work.bind fun _ => WorkM.account (checkStraightEndWithWork decls ctx ending)
-    let spent := checked.bind fun _ => WorkM.charge 1
-    match checked.result with
-    | .error (locus, reason) => spent.bind fun _ => pure (.error (.atPosition position locus reason))
-    | .ok () =>
-      let emitted := emitPendingWithWork emit pending (spent.bind fun _ => pure [])
-      emitted.bind fun rows => pure (.ok rows)
+    work.bind fun _ =>
+      (checkStraightEndWithWork decls ctx ending).bind fun checked =>
+        (WorkM.charge 1).bind fun _ =>
+          match checked with
+          | .error (locus, reason) => pure (.error (.atPosition position locus reason))
+          | .ok () =>
+            (emitPendingWithWork emit pending (pure [])).bind fun rows => pure (.ok rows)
   | row :: rest, ctx, position, pending, work =>
     let binding := bindingOf row
-    let checked := work.bind fun _ =>
-      WorkM.account (checkStraightBindingWithWork policy decls ctx binding)
-    let spent := checked.bind fun _ => WorkM.charge 1
-    match checked.result with
-    | .error (locus, reason) => spent.bind fun _ => pure (.error (.atPosition position locus reason))
-    | .ok next =>
-      let pending := match pendingDischarge ctx position policy binding.toCore with
-        | some item => item :: pending
-        | none => pending
-      checkStraightRowsWithWork emit policy decls ending bindingOf rest next (position + 1) pending spent
+    work.bind fun _ =>
+      (checkStraightBindingWithWork policy decls ctx binding).bind fun checked =>
+        (WorkM.charge 1).bind fun _ =>
+          match checked with
+          | .error (locus, reason) => pure (.error (.atPosition position locus reason))
+          | .ok next =>
+            let pending := match pendingDischarge ctx position policy binding.toCore with
+              | some item => item :: pending
+              | none => pending
+            checkStraightRowsWithWork emit policy decls ending bindingOf rest next (position + 1) pending (pure ())
 
 private theorem checkStraightRowsWithWork_result {β : Type} (emit : PendingDischarge → WorkM β)
     (project : Discharge → β) (projects : ∀ row, (emit row).result = project row.toDischarge) (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
@@ -668,7 +651,7 @@ private theorem checkStraightRowsWithWork_result {β : Type} (emit : PendingDisc
           (pending.map (fun item => (emit item).result)).reverse ++ rows.map project) := by
   induction rows generalizing ctx position pending work with
   | nil =>
-    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, WorkM.account, Pure.pure, WorkM.pure, checkStraightEndWithWork_result _ _ _ site, List.map_nil,
+    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, checkStraightEndWithWork_result _ _ _ site, List.map_nil,
       checkCoreBodyWith]
     cases checkEnd decls ctx (ending.toCore site) with
     | error fault => cases fault; rfl
@@ -676,7 +659,7 @@ private theorem checkStraightRowsWithWork_result {β : Type} (emit : PendingDisc
       cases result
       simp [emitPendingWithWork_result, Except.map]
   | cons row rest ih =>
-    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, WorkM.account, Pure.pure, WorkM.pure, checkStraightBindingWithWork_result, List.map_cons, Function.comp_apply,
+    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, checkStraightBindingWithWork_result, List.map_cons, Function.comp_apply,
       checkCoreBodyWith]
     cases checked : checkStmtWith policy decls ctx (bindingOf row).toCore with
     | error fault => cases fault; rfl
@@ -715,14 +698,14 @@ private theorem dischargeCount_rows {β : Type} (emit : PendingDischarge → Wor
     discharges.length ≤ pending.length + rows.length := by
   induction rows generalizing ctx position pending work with
   | nil =>
-    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, WorkM.account, Pure.pure, WorkM.pure] at ran
+    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at ran
     split at ran
     · contradiction
     · simp only [Except.ok.injEq, emitPendingWithWork_result, List.append_nil] at ran
       subst discharges
       simp
   | cons row rest ih =>
-    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, WorkM.account, Pure.pure, WorkM.pure] at ran
+    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at ran
     split at ran
     · contradiction
     · have count := ih _ _ _ _ ran
@@ -1002,8 +985,8 @@ private theorem ContextKnown.bind {ctx : IndexedContext} (known : ContextKnown c
 
 private theorem knownStraight_width (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ctx next : IndexedContext) (ty : Ty) (expr : StraightExpr) (known : ContextKnown ctx)
-    (checked : (checkStraightExprWithWork policy decls ctx ty expr).1 = .ok next) :
-    knownWidth (knownStraightExprWithWork ctx expr).1 ≤ 65 := by
+    (checked : (checkStraightExprWithWork policy decls ctx ty expr).result = .ok next) :
+    knownWidth (knownStraightExprWithWork ctx expr).result ≤ 65 := by
   rw [knownStraightExprWithWork_result]
   cases expr with
   | move | construct => exact (by decide : 1 ≤ 65)
@@ -1072,7 +1055,7 @@ private theorem readAtoms_preserves (decls : StraightDeclIndex) (ctx next : Inde
 private theorem checkStraightExpr_preserves (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ctx next : IndexedContext) (ty : Ty) (expr : StraightExpr)
     (known : ContextKnown ctx)
-    (ran : (checkStraightExprWithWork policy decls ctx ty expr).1 = .ok next) :
+    (ran : (checkStraightExprWithWork policy decls ctx ty expr).result = .ok next) :
     ContextKnown next ∧ next.order = ctx.order := by
   rw [checkStraightExprWithWork_result] at ran
   simp only [checkStmtExprWith, Bind.bind] at ran
@@ -1095,13 +1078,13 @@ private def unitBudget (size : Nat) : Nat := indexWidthBudget size + 80 * size +
 
 private theorem findDecl_unitBudget (decls : StraightDeclIndex) (name : Name) (size : Nat)
     (nameFit : name.text.utf8ByteSize + 1 ≤ size) :
-    (findDeclWithWork name decls).2 ≤ unitBudget size := by
+    (findDeclWithWork name decls).cost ≤ unitBudget size := by
   have cost := findDeclWithWork_bound decls name
   unfold unitBudget
   omega
 
 private theorem isCopy_cost (decls : StraightDeclIndex) (ty : Ty) :
-    (ty.isCopyWithWork decls).2 = 1 := by
+    (ty.isCopyWithWork decls).cost = 1 := by
   cases ty <;> rfl
 
 private theorem lookup_unitBudget (ctx : IndexedContext) (x : Var) (size : Nat)
@@ -1132,23 +1115,23 @@ private def atomWorkWidth : Atom → Nat
 
 private theorem inferAtomType_budget (ctx : IndexedContext) (atom : Atom) (size : Nat)
     (fits : atomWorkWidth atom ≤ size) :
-    (inferAtomTypeWithWork ctx atom).2 ≤ unitBudget size + 1 := by
+    (inferAtomTypeWithWork ctx atom).cost ≤ unitBudget size + 1 := by
   cases atom with
   | int ty value =>
     change intWidth value ≤ size at fits
     change 4 * intWidth value + 4 ≤ _
     unfold unitBudget
     omega
-  | bool => simp [inferAtomTypeWithWork, unitBudget]
+  | bool => simp [inferAtomTypeWithWork, unitBudget, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   | copy x | move x =>
     exact Nat.succ_le_succ (lookup_unitBudget ctx x size fits)
 
 private theorem useBinding_budget (decls : StraightDeclIndex) (ctx : IndexedContext) (x : Var) (moved : Bool)
     (size : Nat) (keysFit : variableWidth x ≤ size) :
-    (useBindingWithWork decls ctx x moved).2 ≤ 3 * unitBudget size + 3 := by
+    (useBindingWithWork decls ctx x moved).cost ≤ 3 * unitBudget size + 3 := by
   have lookup : (packVar x).cost + (ctx.lookupPackedWithWork (packVar x).result).cost ≤
       unitBudget size := lookup_unitBudget ctx x size keysFit
-  simp only [useBindingWithWork, lookupPackedWithWork_result, packVar_identity]
+  simp only [useBindingWithWork, lookupPackedWithWork_result, packVar_identity, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   cases found : ctx.lookup x with
   | none => simp only; omega
   | some entry =>
@@ -1162,25 +1145,25 @@ private theorem useBinding_budget (decls : StraightDeclIndex) (ctx : IndexedCont
       omega
     split
     · split <;> simp only <;> omega
-    · omega
+    · simp only; omega
 
 private theorem useAtom_budget (decls : StraightDeclIndex) (ctx : IndexedContext) (atom : Atom) (size : Nat)
     (fits : atomWorkWidth atom ≤ size) :
-    (useAtomWithWork decls ctx atom).2 ≤ 3 * unitBudget size + 3 := by
+    (useAtomWithWork decls ctx atom).cost ≤ 3 * unitBudget size + 3 := by
   cases atom with
-  | int | bool => simp [useAtomWithWork, unitBudget]
+  | int | bool => simp [useAtomWithWork, unitBudget, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   | copy x | move x => exact useBinding_budget decls ctx x _ size fits
 
 private theorem knownAtom_budget (ctx : IndexedContext) (atom : Atom) (size : Nat)
     (fits : atomWorkWidth atom ≤ size) :
-    (knownAtomWithWork ctx atom).2 ≤ unitBudget size + 1 := by
+    (knownAtomWithWork ctx atom).cost ≤ unitBudget size + 1 := by
   cases atom with
-  | int | bool | move => simp [knownAtomWithWork, unitBudget]
+  | int | bool | move => simp [knownAtomWithWork, unitBudget, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   | copy x => exact Nat.succ_le_succ (lookup_unitBudget ctx x size fits)
 
 private theorem knownAtom_width (ctx : IndexedContext) (atom : Atom) (size : Nat)
     (fit : atomWorkWidth atom ≤ size) (large : 65 ≤ size) (known : ContextKnown ctx) :
-    knownWidth (knownAtomWithWork ctx atom).1 ≤ size := by
+    knownWidth (knownAtomWithWork ctx atom).result ≤ size := by
   rw [knownAtomWithWork_result]
   cases atom with
   | int => exact fit
@@ -1193,9 +1176,9 @@ private theorem knownAtom_width (ctx : IndexedContext) (atom : Atom) (size : Nat
 
 private theorem atomBounds_budget (ctx : IndexedContext) (atom : Atom) (size : Nat)
     (fits : atomWorkWidth atom ≤ size) :
-    (atomBoundsWithWork ctx atom).2 ≤ unitBudget size + 1 := by
+    (atomBoundsWithWork ctx atom).cost ≤ unitBudget size + 1 := by
   cases atom with
-  | int | bool | move => simp [atomBoundsWithWork, unitBudget]
+  | int | bool | move => simp [atomBoundsWithWork, unitBudget, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   | copy x => exact Nat.succ_le_succ (lookup_unitBudget ctx x size fits)
 
 private theorem min_inRange (ty : IntTy) : ty.inRange ty.min = true := by cases ty <;> decide
@@ -1204,7 +1187,7 @@ private theorem max_inRange (ty : IntTy) : ty.inRange ty.max = true := by cases 
 private theorem atomBounds_width (ctx : IndexedContext) (atom : Atom) (size : Nat)
     (fits : atomWorkWidth atom ≤ size) (large : 65 ≤ size) (known : ContextKnown ctx)
     {ty : IntTy} {lo hi : Int}
-    (bounds : (atomBoundsWithWork ctx atom).1 = some (ty, lo, hi)) :
+    (bounds : (atomBoundsWithWork ctx atom).result = some (ty, lo, hi)) :
     intWidth lo ≤ size ∧ intWidth hi ≤ size := by
   rw [atomBoundsWithWork_result] at bounds
   cases atom with
@@ -1229,33 +1212,33 @@ private theorem atomBounds_width (ctx : IndexedContext) (atom : Atom) (size : Na
       · contradiction
 
 
-private theorem passWork_budget {ε α β : Type} (ran : Except ε α × Nat)
-    (next : α → Except ε β × Nat) (headBudget tailBudget : Nat)
-    (head : ran.2 ≤ headBudget)
-    (tail : ∀ value, ran.1 = .ok value → (next value).2 ≤ tailBudget) :
-    (passWork ran next).2 ≤ headBudget + tailBudget := by
-  unfold passWork
+private theorem passWork_budget {ε α β : Type} (ran : WorkM (Except ε α))
+    (next : α → WorkM (Except ε β)) (headBudget tailBudget : Nat)
+    (head : ran.cost ≤ headBudget)
+    (tail : ∀ value, ran.result = .ok value → (next value).cost ≤ tailBudget) :
+    (passWork ran next).cost ≤ headBudget + tailBudget := by
+  simp only [passWork, WorkM.bind]
   split
-  · exact Nat.le_trans head (Nat.le_add_right _ _)
+  · simpa [Pure.pure, WorkM.pure] using Nat.le_trans head (Nat.le_add_right headBudget tailBudget)
   · rename_i value success
     exact Nat.add_le_add head (tail value success)
 
-private theorem readAtomsFrom_budget (decls : StraightDeclIndex) (ctx : IndexedContext) (slot : Nat)
-    (atoms : List Atom) (work : WorkM Unit) (size : Nat) (fits : ∀ atom ∈ atoms, atomWorkWidth atom ≤ size) :
-    (readAtomsFromWithWork decls ctx slot atoms work).cost ≤ work.cost + atoms.length * (3 * unitBudget size + 4) := by
-  induction atoms generalizing ctx slot work with
-  | nil => simp [readAtomsFromWithWork, WorkM.bind, Pure.pure, WorkM.pure]
+private theorem readAtoms_budget (decls : StraightDeclIndex) (ctx : IndexedContext) (slot : Nat)
+    (atoms : List Atom) (size : Nat) (fits : ∀ atom ∈ atoms, atomWorkWidth atom ≤ size) :
+    (readAtomsWithWork decls ctx slot atoms).cost ≤ atoms.length * (3 * unitBudget size + 4) := by
+  induction atoms generalizing ctx slot with
+  | nil => simp [readAtomsWithWork, Pure.pure, WorkM.pure]
   | cons atom rest ih =>
     have head := useAtom_budget decls ctx atom size (fits atom List.mem_cons_self)
-    simp only [readAtomsFromWithWork, WorkM.bind, WorkM.account, WorkM.charge, Pure.pure, WorkM.pure, List.length_cons, Nat.add_mul, Nat.one_mul]
+    simp only [readAtomsWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure,
+      List.length_cons, Nat.add_mul, Nat.one_mul]
     split
     · simp only
       omega
     · rename_i next _
-      have tail := ih next (slot + 1) (WorkM.charge (work.cost + (useAtomWithWork decls ctx atom).2 + 1))
+      have tail := ih next (slot + 1)
         (fun item included => fits item (List.mem_cons_of_mem _ included))
-      simp only [WorkM.charge] at tail
-      exact Nat.le_trans tail (by omega)
+      omega
 
 private theorem scalarAtom_toCore_width (atom : Slice0.Atom) :
     atomWorkWidth atom.toCore = scalarAtomWidth atom := by
@@ -1298,36 +1281,34 @@ private theorem straightAtoms_count (expr : StraightExpr) : (straightAtoms expr)
 
 private theorem readStraightAtoms_budget (decls : StraightDeclIndex) (ctx : IndexedContext) (expr : StraightExpr)
     (size : Nat) (fits : straightExpressionSize expr ≤ size) :
-    (readAtomsWithWork decls ctx 0 (straightAtoms expr)).2 ≤ 6 * unitBudget size + 8 := by
-  have work := readAtomsFrom_budget decls ctx 0 (straightAtoms expr) (pure ()) size
+    (readAtomsWithWork decls ctx 0 (straightAtoms expr)).cost ≤ 6 * unitBudget size + 8 := by
+  have work := readAtoms_budget decls ctx 0 (straightAtoms expr) size
     (straightAtoms_fit expr size fits)
   have count := Nat.mul_le_mul_right (3 * unitBudget size + 4) (straightAtoms_count expr)
-  unfold readAtomsWithWork
-  simp only [Pure.pure, WorkM.pure, Nat.zero_add] at work
   exact Nat.le_trans work (Nat.le_trans count (by omega))
 
 
 private theorem inferAddOperand_budget (ctx : IndexedContext) (atom : Atom) (size : Nat)
     (fits : atomWorkWidth atom ≤ size) :
-    (inferAddOperandWithWork ctx atom).2 ≤ unitBudget size + 2 := by
+    (inferAddOperandWithWork ctx atom).cost ≤ unitBudget size + 2 := by
   exact Nat.succ_le_succ (inferAtomType_budget ctx atom size fits)
 
 private theorem inferStraightExpr_budget (decls : StraightDeclIndex) (ctx : IndexedContext) (expr : StraightExpr)
     (size : Nat) (fits : straightExpressionSize expr ≤ size) :
-    (inferStraightExprWithWork decls ctx expr).2 ≤ 2 * unitBudget size + 5 := by
+    (inferStraightExprWithWork decls ctx expr).cost ≤ 2 * unitBudget size + 5 := by
   have atomFits := straightAtoms_fit expr size fits
   cases expr with
   | scalar written =>
     cases written with
     | atom atom =>
       have budget := inferAtomType_budget ctx atom.toCore size (atomFits _ List.mem_cons_self)
-      change (inferAtomTypeWithWork ctx atom.toCore).2 ≤ _
+      change (inferAtomTypeWithWork ctx atom.toCore).cost ≤ _
       omega
     | add left right =>
       have first := inferAddOperand_budget ctx left.toCore size (atomFits _ List.mem_cons_self)
       have second := inferAddOperand_budget ctx right.toCore size
         (atomFits _ (List.mem_cons_of_mem _ List.mem_cons_self))
-      simp only [inferStraightExprWithWork, inferStraightAddWithWork]
+      simp only [inferStraightExprWithWork, inferStraightAddWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
       apply Nat.le_trans (m := (unitBudget size + 2) + (unitBudget size + 3))
       · apply passWork_budget
         · exact first
@@ -1339,12 +1320,12 @@ private theorem inferStraightExpr_budget (decls : StraightDeclIndex) (ctx : Inde
       · omega
   | move x =>
     have budget := inferAtomType_budget ctx (.move x) size (atomFits _ List.mem_cons_self)
-    change (inferAtomTypeWithWork ctx (.move x)).2 ≤ _
+    change (inferAtomTypeWithWork ctx (.move x)).cost ≤ _
     omega
   | construct name =>
     change 1 + name.text.utf8ByteSize ≤ size at fits
     have budget := findDecl_unitBudget decls name size (by omega)
-    change (findDeclWithWork name decls).2 + 2 ≤ _
+    change (findDeclWithWork name decls).cost + 2 ≤ _
     omega
 
 private theorem tyComparison_budget (left right : Ty) (size : Nat)
@@ -1359,7 +1340,7 @@ private theorem tyComparison_budget (left right : Ty) (size : Nat)
 private theorem requireStraightType_budget (decls : StraightDeclIndex) (ctx : IndexedContext) (expected : Ty)
     (expr : StraightExpr) (size : Nat) (fits : straightExpressionSize expr ≤ size)
     (expectedFit : typeWidth expected ≤ size) :
-    (requireStraightTypeWithWork decls ctx expected expr).2 ≤ 3 * unitBudget size + 5 := by
+    (requireStraightTypeWithWork decls ctx expected expr).cost ≤ 3 * unitBudget size + 5 := by
   unfold requireStraightTypeWithWork
   have head := inferStraightExpr_budget decls ctx expr size fits
   apply Nat.le_trans (m := (2 * unitBudget size + 5) + unitBudget size)
@@ -1369,10 +1350,10 @@ private theorem requireStraightType_budget (decls : StraightDeclIndex) (ctx : In
 private theorem permitsAddition_budget (ctx : IndexedContext) (left right : Atom) (size : Nat)
     (leftFit : atomWorkWidth left ≤ size) (rightFit : atomWorkWidth right ≤ size)
     (large : 65 ≤ size) (known : ContextKnown ctx) :
-    (permitsAdditionWithWork ctx left right).2 ≤ 3 * unitBudget size := by
+    (permitsAdditionWithWork ctx left right).cost ≤ 3 * unitBudget size := by
   have leftCost := atomBounds_budget ctx left size leftFit
   have rightCost := atomBounds_budget ctx right size rightFit
-  simp only [permitsAdditionWithWork]
+  simp only [permitsAdditionWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   split
   · rename_i ty a b other c d leftEq rightEq
     have leftWidth := atomBounds_width ctx left size leftFit large known leftEq
@@ -1390,12 +1371,12 @@ private theorem permitsAddition_budget (ctx : IndexedContext) (left right : Atom
 private theorem knownAdd_budget (ctx : IndexedContext) (left right : Atom) (size : Nat)
     (leftFit : atomWorkWidth left ≤ size) (rightFit : atomWorkWidth right ≤ size)
     (large : 65 ≤ size) (known : ContextKnown ctx) :
-    (knownAddWithWork ctx left right).2 ≤ 3 * unitBudget size := by
+    (knownAddWithWork ctx left right).cost ≤ 3 * unitBudget size := by
   have leftCost := knownAtom_budget ctx left size leftFit
   have rightCost := knownAtom_budget ctx right size rightFit
   have leftWidth := knownAtom_width ctx left size leftFit large known
   have rightWidth := knownAtom_width ctx right size rightFit large known
-  simp only [knownAddWithWork]
+  simp only [knownAddWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   split
   · rename_i ty a other b leftEq rightEq
     simp only [leftEq, knownWidth, intWidth] at leftWidth
@@ -1410,16 +1391,16 @@ private theorem knownAdd_budget (ctx : IndexedContext) (left right : Atom) (size
 private theorem permitsStraight_budget (policy : ArithmeticPolicy) (ctx : IndexedContext)
     (expr : StraightExpr) (size : Nat) (fits : straightExpressionSize expr ≤ size)
     (large : 65 ≤ size) (known : ContextKnown ctx) :
-    (permitsStraightWithWork policy ctx expr).2 ≤ 3 * unitBudget size := by
+    (permitsStraightWithWork policy ctx expr).cost ≤ 3 * unitBudget size := by
   have atomFits := straightAtoms_fit expr size fits
   cases expr with
-  | move | construct => simp [permitsStraightWithWork, unitBudget] <;> omega
+  | move | construct => simp [permitsStraightWithWork, unitBudget, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] <;> omega
   | scalar scalar =>
     cases scalar with
-    | atom => simp [permitsStraightWithWork, unitBudget] <;> omega
+    | atom => simp [permitsStraightWithWork, unitBudget, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] <;> omega
     | add left right =>
       cases policy with
-      | runtime => simp [permitsStraightWithWork, unitBudget] <;> omega
+      | runtime => simp [permitsStraightWithWork, unitBudget, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] <;> omega
       | static =>
         exact permitsAddition_budget ctx left.toCore right.toCore size
           (atomFits _ List.mem_cons_self) (atomFits _ (List.mem_cons_of_mem _ List.mem_cons_self))
@@ -1428,15 +1409,15 @@ private theorem permitsStraight_budget (policy : ArithmeticPolicy) (ctx : Indexe
 private theorem knownStraight_budget (ctx : IndexedContext) (expr : StraightExpr)
     (size : Nat) (fits : straightExpressionSize expr ≤ size)
     (large : 65 ≤ size) (known : ContextKnown ctx) :
-    (knownStraightExprWithWork ctx expr).2 ≤ 3 * unitBudget size := by
+    (knownStraightExprWithWork ctx expr).cost ≤ 3 * unitBudget size := by
   have atomFits := straightAtoms_fit expr size fits
   cases expr with
-  | move | construct => simp [knownStraightExprWithWork, unitBudget] <;> omega
+  | move | construct => simp [knownStraightExprWithWork, unitBudget, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] <;> omega
   | scalar scalar =>
     cases scalar with
     | atom atom =>
       have work := knownAtom_budget ctx atom.toCore size (atomFits _ List.mem_cons_self)
-      change (knownAtomWithWork ctx atom.toCore).2 ≤ _
+      change (knownAtomWithWork ctx atom.toCore).cost ≤ _
       unfold unitBudget at *
       omega
     | add left right =>
@@ -1446,24 +1427,24 @@ private theorem knownStraight_budget (ctx : IndexedContext) (expr : StraightExpr
 
 private theorem knownStraightFields_budget (ctx : IndexedContext) (expr : StraightExpr)
     (size : Nat) (fits : straightExpressionSize expr ≤ size) :
-    (knownStraightFieldsWithWork ctx expr).2 ≤ unitBudget size + 1 := by
+    (knownStraightFieldsWithWork ctx expr).cost ≤ unitBudget size + 1 := by
   have atomFits := straightAtoms_fit expr size fits
   cases expr with
   | scalar scalar =>
     cases scalar with
-    | add => simp [knownStraightFieldsWithWork, unitBudget]
+    | add => simp [knownStraightFieldsWithWork, unitBudget, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
     | atom atom =>
       cases atom with
-      | lit => simp [knownStraightFieldsWithWork, unitBudget]
+      | lit => simp [knownStraightFieldsWithWork, unitBudget, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
       | var x => exact Nat.succ_le_succ (lookup_unitBudget ctx x size (atomFits _ List.mem_cons_self))
   | move x => exact Nat.succ_le_succ (lookup_unitBudget ctx x size (atomFits _ List.mem_cons_self))
-  | construct => simp [knownStraightFieldsWithWork, unitBudget]
+  | construct => simp [knownStraightFieldsWithWork, unitBudget, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
 
 private theorem checkStraightExpr_budget (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ctx : IndexedContext) (ty : Ty) (expr : StraightExpr) (size : Nat)
     (fits : straightExpressionSize expr ≤ size) (tyFit : typeWidth ty ≤ size)
     (large : 65 ≤ size) (known : ContextKnown ctx) :
-    (checkStraightExprWithWork policy decls ctx ty expr).2 ≤ 12 * unitBudget size + 13 := by
+    (checkStraightExprWithWork policy decls ctx ty expr).cost ≤ 12 * unitBudget size + 13 := by
   unfold checkStraightExprWithWork
   apply Nat.le_trans (m := (3 * unitBudget size + 5) +
     ((6 * unitBudget size + 8) + 3 * unitBudget size))
@@ -1492,32 +1473,31 @@ private theorem checkNamedBinding_budget (policy : ArithmeticPolicy) (decls : St
     (keyFit : variableWidth x ≤ size) (tyFit : typeWidth ty ≤ size)
     (exprFit : straightExpressionSize expr ≤ size)
     (large : 65 ≤ size) (known : ContextKnown ctx) :
-    (checkNamedBindingWithWork policy decls ctx x ty expr).2 ≤ 18 * unitBudget size + 16 := by
+    (checkNamedBindingWithWork policy decls ctx x ty expr).cost ≤ 18 * unitBudget size + 16 := by
   have lookup := lookup_unitBudget ctx x size keyFit
   have check := checkStraightExpr_budget policy decls ctx ty expr size exprFit tyFit large known
   have knownCost := knownStraight_budget ctx expr size exprFit large known
   have fields := knownStraightFields_budget ctx expr size exprFit
-  simp only [checkNamedBindingWithWork]
+  simp only [checkNamedBindingWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   split
   · simp only
     omega
-  · apply Nat.le_trans (m := (13 * unitBudget size + 14) + (5 * unitBudget size + 2))
-    · apply passWork_budget
-      · simp only
-        omega
-      · intro next _
-        have bind := bind_unitBudget next x
-          { ty := ty, live := true, used := false, known := (knownStraightExprWithWork ctx expr).1,
-            kfields := (knownStraightFieldsWithWork ctx expr).1 } size keyFit
-        simp only
-        omega
-    · omega
+  · simp only [passWork, WorkM.bind]
+    split
+    · simp only [Pure.pure, WorkM.pure]
+      omega
+    · rename_i next _
+      have bind := bind_unitBudget next x
+        { ty := ty, live := true, used := false, known := (knownStraightExprWithWork ctx expr).result,
+          kfields := (knownStraightFieldsWithWork ctx expr).result } size keyFit
+      simp only
+      omega
 
 private theorem checkWildBinding_budget (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ctx : IndexedContext) (ty : Ty) (expr : StraightExpr) (size : Nat)
     (tyFit : typeWidth ty ≤ size) (exprFit : straightExpressionSize expr ≤ size)
     (large : 65 ≤ size) (known : ContextKnown ctx) :
-    (checkWildBindingWithWork policy decls ctx ty expr).2 ≤ 18 * unitBudget size + 16 := by
+    (checkWildBindingWithWork policy decls ctx ty expr).cost ≤ 18 * unitBudget size + 16 := by
   have check := checkStraightExpr_budget policy decls ctx ty expr size exprFit tyFit large known
   have copy := isCopy_cost decls ty
   unfold checkWildBindingWithWork
@@ -1525,7 +1505,7 @@ private theorem checkWildBinding_budget (policy : ArithmeticPolicy) (decls : Str
   · apply passWork_budget
     · exact check
     · intro next _
-      simp only
+      simp only [WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
       omega
   · omega
 
@@ -1533,7 +1513,7 @@ private theorem checkDestructure_budget (policy : ArithmeticPolicy) (decls : Str
     (ctx : IndexedContext) (name : Name) (expr : StraightExpr) (size : Nat)
     (nameFit : name.text.utf8ByteSize + 1 ≤ size) (exprFit : straightExpressionSize expr ≤ size)
     (large : 65 ≤ size) (known : ContextKnown ctx) :
-    (checkDestructureWithWork policy decls ctx name expr).2 ≤ 18 * unitBudget size + 16 := by
+    (checkDestructureWithWork policy decls ctx name expr).cost ≤ 18 * unitBudget size + 16 := by
   have check := checkStraightExpr_budget policy decls ctx (.struct name) expr size exprFit nameFit large known
   have lookup := findDecl_unitBudget decls name size nameFit
   unfold checkDestructureWithWork
@@ -1541,7 +1521,7 @@ private theorem checkDestructure_budget (policy : ArithmeticPolicy) (decls : Str
   · apply passWork_budget
     · exact check
     · intro next _
-      simp only
+      simp only [WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
       omega
   · omega
 
@@ -1549,7 +1529,7 @@ private theorem checkStraightBinding_budget (policy : ArithmeticPolicy) (decls :
     (ctx : IndexedContext) (binding : StraightBinding) (size : Nat)
     (fits : straightBindingSize binding ≤ size)
     (large : 65 ≤ size) (known : ContextKnown ctx) :
-    (checkStraightBindingWithWork policy decls ctx binding).2 ≤ 18 * unitBudget size + 16 := by
+    (checkStraightBindingWithWork policy decls ctx binding).cost ≤ 18 * unitBudget size + 16 := by
   cases binding with
   | slice0 statement =>
     change 1 + variableWidth statement.x + scalarExpressionSize statement.e ≤ size at fits
@@ -1574,13 +1554,13 @@ private theorem checkStraightBinding_budget (policy : ArithmeticPolicy) (decls :
 private theorem checkNamedBinding_preserves (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ctx next : IndexedContext) (x : Var) (ty : Ty) (expr : StraightExpr)
     (known : ContextKnown ctx)
-    (ran : (checkNamedBindingWithWork policy decls ctx x ty expr).1 = .ok next) :
+    (ran : (checkNamedBindingWithWork policy decls ctx x ty expr).result = .ok next) :
     ContextKnown next ∧ next.order = x :: ctx.order := by
-  simp only [checkNamedBindingWithWork, bindWithWork_result] at ran
+  simp only [checkNamedBindingWithWork, bindWithWork_result, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at ran
   split at ran
   · contradiction
   · simp only [passWork_result] at ran
-    cases checked : (checkStraightExprWithWork policy decls ctx ty expr).1 with
+    cases checked : (checkStraightExprWithWork policy decls ctx ty expr).result with
     | error => simp [checked, Except.bind] at ran
     | ok intermediate =>
       simp only [checked, Except.bind, Except.ok.injEq] at ran
@@ -1592,10 +1572,10 @@ private theorem checkNamedBinding_preserves (policy : ArithmeticPolicy) (decls :
 private theorem checkWildBinding_preserves (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ctx next : IndexedContext) (ty : Ty) (expr : StraightExpr) 
     (known : ContextKnown ctx)
-    (ran : (checkWildBindingWithWork policy decls ctx ty expr).1 = .ok next) :
+    (ran : (checkWildBindingWithWork policy decls ctx ty expr).result = .ok next) :
     ContextKnown next ∧ next.order = ctx.order := by
-  simp only [checkWildBindingWithWork, passWork_result] at ran
-  cases checked : (checkStraightExprWithWork policy decls ctx ty expr).1 with
+  simp only [checkWildBindingWithWork, passWork_result, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at ran
+  cases checked : (checkStraightExprWithWork policy decls ctx ty expr).result with
   | error => simp [checked, Except.bind] at ran
   | ok intermediate =>
     simp only [checked, Except.bind] at ran
@@ -1607,10 +1587,10 @@ private theorem checkWildBinding_preserves (policy : ArithmeticPolicy) (decls : 
 private theorem checkDestructure_preserves (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ctx next : IndexedContext) (name : Name) (expr : StraightExpr) 
     (known : ContextKnown ctx)
-    (ran : (checkDestructureWithWork policy decls ctx name expr).1 = .ok next) :
+    (ran : (checkDestructureWithWork policy decls ctx name expr).result = .ok next) :
     ContextKnown next ∧ next.order = ctx.order := by
-  simp only [checkDestructureWithWork, passWork_result] at ran
-  cases checked : (checkStraightExprWithWork policy decls ctx (.struct name) expr).1 with
+  simp only [checkDestructureWithWork, passWork_result, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at ran
+  cases checked : (checkStraightExprWithWork policy decls ctx (.struct name) expr).result with
   | error => simp [checked, Except.bind] at ran
   | ok intermediate =>
     simp only [checked, Except.bind] at ran
@@ -1623,7 +1603,7 @@ private theorem checkDestructure_preserves (policy : ArithmeticPolicy) (decls : 
 
 private theorem checkStraightBinding_preserves (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ctx next : IndexedContext) (binding : StraightBinding) (known : ContextKnown ctx)
-    (ran : (checkStraightBindingWithWork policy decls ctx binding).1 = .ok next) :
+    (ran : (checkStraightBindingWithWork policy decls ctx binding).result = .ok next) :
     ContextKnown next ∧ snapshotBudget next.order ≤
       snapshotBudget ctx.order + straightBindingSize binding + 2 := by
   cases binding with
@@ -1656,28 +1636,15 @@ private theorem finishRows_budget (decls : StraightDeclIndex) (atReturn : Bool) 
   | cons row rest ih =>
     obtain ⟨x, entry⟩ := row
     have copy := isCopy_cost decls entry.ty
-    cases atReturn with
-    | false =>
-      by_cases used : entry.used = true
-      · have tail := ih (WorkM.charge (work.cost + 1))
-        simp only [finishRowsWithWork, WorkM.charge, WorkM.bind, Pure.pure, WorkM.pure, Bool.false_eq_true, ↓reduceIte, Bool.false_and,
-          Nat.add_zero, used, List.length_cons]
-        exact Nat.le_trans tail (by simp only [WorkM.charge]; omega)
-      · simp [finishRowsWithWork, WorkM.charge, WorkM.bind, Pure.pure, WorkM.pure, used]
-        omega
-    | true =>
-      by_cases live : (!((entry.ty.isCopyWithWork decls).1) && entry.live) = true
-      · simp only [finishRowsWithWork, WorkM.account, WorkM.charge, WorkM.bind, Pure.pure, WorkM.pure, ↓reduceIte, Bool.true_and, live, List.length_cons]
-        omega
-      · by_cases used : entry.used = true
-        · have tail := ih (WorkM.charge (work.cost + (entry.ty.isCopyWithWork decls).2 + 1))
-          simp only [finishRowsWithWork, WorkM.account, WorkM.charge, WorkM.bind, Pure.pure, WorkM.pure, ↓reduceIte, Bool.true_and, live, used, List.length_cons]
-          exact Nat.le_trans tail (by simp only [WorkM.charge]; omega)
-        · simp [finishRowsWithWork, WorkM.account, WorkM.charge, WorkM.bind, Pure.pure, WorkM.pure, live, used]
-          omega
+    have tail := ih (pure ())
+    simp only [Pure.pure, WorkM.pure, Nat.zero_add] at tail
+    cases atReturn <;> cases used : entry.used <;> cases live : entry.live <;>
+      cases copied : (entry.ty.isCopyWithWork decls).result <;>
+      simp only [finishRowsWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure,
+        used, live, copied, copy, Bool.and_true, Bool.and_false, Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte, List.length_cons] <;> omega
 
 private theorem finishIndexed_budget (decls : StraightDeclIndex) (atReturn : Bool) (ctx : IndexedContext) :
-    (finishIndexedWithWork decls atReturn ctx).2 ≤ 2 * snapshotBudget ctx.order := by
+    (finishIndexedWithWork decls atReturn ctx).cost ≤ 2 * snapshotBudget ctx.order := by
   have snapshot := snapshotWithWork_bound ctx
   have count : ctx.snapshot.length ≤ ctx.order.length := by
     rw [snapshot_eq]
@@ -1698,11 +1665,11 @@ private def terminalBudget (size : Nat) : Nat :=
 private theorem checkStraightEnd_budget (decls : StraightDeclIndex) (ctx : IndexedContext) (ending : StraightEnd)
     (size : Nat) (known : ContextKnown ctx)
     (large : 65 ≤ size) (fits : straightEndSize ending ≤ size) :
-    (checkStraightEndWithWork decls ctx ending).2 ≤ 2 * snapshotBudget ctx.order + terminalBudget size := by
+    (checkStraightEndWithWork decls ctx ending).cost ≤ 2 * snapshotBudget ctx.order + terminalBudget size := by
   cases ending with
   | abort =>
     have bound := finishIndexed_budget decls false ctx
-    change (finishIndexedWithWork decls false ctx).2 ≤ _
+    change (finishIndexedWithWork decls false ctx).cost ≤ _
     unfold terminalBudget
     omega
   | ret atom span =>
@@ -1722,7 +1689,7 @@ private theorem checkStraightEnd_budget (decls : StraightDeclIndex) (ctx : Index
           (tailBudget := 2 * snapshotBudget ctx.order)
         · exact used
         · intro next ran
-          simp only [passFault, useAtomWithWork_result] at ran
+          simp only [passFault, useAtomWithWork_result, WorkM.bind, Pure.pure, WorkM.pure] at ran
           have successful : useAtom decls ctx atom.toCore = .ok next := by
             cases actual : useAtom decls ctx atom.toCore <;> simp [actual, Except.mapError] at ran ⊢
             exact ran
@@ -1783,13 +1750,11 @@ private theorem checkStraightRows_budget {β : Type} (emit : PendingDischarge �
   induction rows generalizing ctx position pending work with
   | nil =>
     have budget := checkStraightEnd_budget decls ctx ending size known large endingFit
-    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, WorkM.account, Pure.pure, WorkM.pure, Nat.add_zero, List.map_nil, List.sum_nil, Nat.zero_mul]
+    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, Nat.add_zero, List.map_nil, List.sum_nil, Nat.zero_mul]
     split
     · simp only
       omega
-    · simp only
-      rw [emitPending_cost emit free]
-      change work.cost + (checkStraightEndWithWork decls ctx ending).2 + 1 + pending.length ≤ _
+    · simp only [emitPending_cost emit free, Nat.zero_add]
       omega
   | cons row rest ih =>
     have rowFit := fits row List.mem_cons_self
@@ -1802,7 +1767,7 @@ private theorem checkStraightRows_budget {β : Type} (emit : PendingDischarge �
     have rowBudget := checkStraightBinding_budget policy decls ctx (bindingOf row) (max 65 width)
       (Nat.le_max_right _ _) (Nat.le_max_left _ _) known
     have unit := unitBudget_row size width large rowFit positive
-    have charged : (checkStraightBindingWithWork policy decls ctx (bindingOf row)).2 + 2 * (width + 2) + 2 ≤
+    have charged : (checkStraightBindingWithWork policy decls ctx (bindingOf row)).cost + 2 * (width + 2) + 2 ≤
         width * statementFactor size := by
       unfold statementFactor
       have variablePart : width * (18 * rowUnitFactor size) = 18 * (rowUnitFactor size * width) := by
@@ -1812,7 +1777,7 @@ private theorem checkStraightRows_budget {β : Type} (emit : PendingDischarge �
         rw [Nat.mul_add, variablePart, Nat.mul_comm width 24]]
       omega
     dsimp only [width] at charged
-    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, WorkM.account, Pure.pure, WorkM.pure, Nat.add_zero, List.map_cons, List.sum_cons, Function.comp_apply, Nat.add_mul]
+    simp only [checkStraightRowsWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, List.map_cons, List.sum_cons, Function.comp_apply, Nat.add_mul]
     split
     · simp only
       omega
@@ -1821,16 +1786,15 @@ private theorem checkStraightRows_budget {β : Type} (emit : PendingDischarge �
         (bindingOf row) known checked
       cases seen : pendingDischarge ctx position policy (bindingOf row).toCore with
       | none =>
+        have tail := ih next (position + 1) pending (pure ()) restFits still
+        simp only [Pure.pure, WorkM.pure, Nat.zero_add] at tail
         simp only
-        exact Nat.le_trans (ih next (position + 1) pending _ restFits still)
-          (by dsimp only [WorkM.charge]; omega)
+        omega
       | some item =>
+        have tail := ih next (position + 1) (item :: pending) (pure ()) restFits still
+        simp only [List.length_cons, Pure.pure, WorkM.pure, Nat.zero_add] at tail
         simp only
-        have tail := ih next (position + 1) (item :: pending)
-          (WorkM.charge (work.cost + (checkStraightBindingWithWork policy decls ctx (bindingOf row)).2 + 1))
-          restFits still
-        simp only [List.length_cons, WorkM.charge] at tail
-        exact Nat.le_trans tail (by omega)
+        omega
 
 theorem checkStraightBodyWithWork_budget {β : Type} (emit : PendingDischarge → WorkM β)
     (free : ∀ row, (emit row).cost = 0) (policy : ArithmeticPolicy) (decls : StraightDeclIndex)

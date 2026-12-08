@@ -301,6 +301,9 @@ theorem checkDecls_eq_reference (decls : Decls) : checkDecls decls = checkDeclsF
 
 @[simp] theorem checkDecls_nil : checkDecls [] = .ok () := rfl
 
+/-- The declaration scan pays once per declaration and once per field name.
+The closed Core entry bounds, which also include the body checks, are
+`StageInterface.staticEntryBudget` and `Admission.checkedEntryBudget`. -/
 theorem checkDeclaration_work_le (i : Nat) (d : StructDecl) :
     (checkDeclaration i d).2 ≤
       1 + (d.fields.map fun field => NameTrie.declarationBudget field.1).sum := by
