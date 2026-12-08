@@ -462,74 +462,51 @@ private def coreTableAt {α : Type} (table : Array α) (position : Nat) : Option
   table[position]?
 
 private def knownDischargeRowWithWork (view : AdmissionView) (origins : Array (SiteId × Origin))
-    (operations : Array (SiteId × CoreOperation (sliceLanguage view.slice).operands)) (position : Nat) :
-    Option (SiteId × List (StageInterface.Discharge (sliceLanguage view.slice))) × Nat :=
-  match coreTableAt origins position with
-  | none => (none, 1)
-  | some (_, origin) =>
-    match coreTableAt operations origin.operation.id with
-    | none => (none, 2)
-    | some (_, op) =>
-      let safety := earlySafetyWithWork op
-      (rowFromConditions origin safety.1, safety.2 + 4)
+    (safety : Array (SiteId × List (SafetyCondition earlyOperands.Ty)))
+    (position : Nat) : WorkM (Option (SiteId × List (StageInterface.Discharge (sliceLanguage view.slice)))) :=
+  (WorkM.charge 4).bind fun _ =>
+    pure (do
+      let (_, origin) ← coreTableAt origins position
+      let (_, conditions) ← coreTableAt safety origin.operation.id
+      rowFromConditions origin conditions)
 
-private theorem knownDischargeRowWithWork_result (view : AdmissionView) (origins : Array (SiteId × Origin))
-    (operations : Array (SiteId × CoreOperation (sliceLanguage view.slice).operands)) (d : Discharge) :
-    (knownDischargeRowWithWork view origins operations d.position).1 =
+private theorem knownDischargeRowWithWork_result (view : AdmissionView)
+    (origins : Array (SiteId × Origin)) (d : Discharge) :
+    (knownDischargeRowWithWork view origins view.operationSafetyWithWork.result d.position).result =
       dischargeRow (language := sliceLanguage view.slice) earlySafety
         (fun position => (coreTableAt origins position).map Prod.snd)
-        (fun site => (coreTableAt operations site.id).map Prod.snd) d := by
-  simp only [knownDischargeRowWithWork, dischargeRow, Bind.bind, Option.bind]
-  cases coreTableAt origins d.position with
+        (fun site => (coreTableAt view.execution.operations.toArray site.id).map Prod.snd) d := by
+  simp only [knownDischargeRowWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure,
+    dischargeRow, Bind.bind, Option.bind]
+  cases found : coreTableAt origins d.position with
   | none => rfl
   | some pair =>
     obtain ⟨site, origin⟩ := pair
     simp only [Option.map_some]
-    cases coreTableAt operations origin.operation.id with
-    | none => rfl
-    | some pair => cases pair; rfl
-
-private theorem knownDischargeRowWithWork_budget (view : AdmissionView) (origins : Array (SiteId × Origin))
-    (position : Nat) :
-    (knownDischargeRowWithWork view origins view.operationsWithWork.result position).2 ≤
-      16 * view.workSize + 68 := by
-  simp only [knownDischargeRowWithWork]
-  cases coreTableAt origins position with
-  | none => simp only; omega
-  | some pair =>
-    obtain ⟨site, origin⟩ := pair
-    simp only
-    cases found : coreTableAt view.operationsWithWork.result origin.operation.id with
-    | none => simp only; omega
-    | some pair =>
-      have included : pair ∈ view.operationsWithWork.result :=
-        Array.mem_of_getElem? found
-      have fit := view.operationsWithWork_width pair included
-      rcases pair with ⟨position, op⟩
-      simp only at fit
-      simp only [earlySafetyWithWork]
-      omega
+    have same := view.operationSafetyWithWork_result origin.operation.id
+    change (coreTableAt view.operationSafetyWithWork.result origin.operation.id).map Prod.snd =
+      (coreTableAt view.execution.operations.toArray origin.operation.id).map
+        (fun row => earlySafety row.2) at same
+    cases measured : coreTableAt view.operationSafetyWithWork.result origin.operation.id <;>
+      cases reference : coreTableAt view.execution.operations.toArray origin.operation.id <;>
+      simp_all
 
 private def emitKnownRowsWithWork (view : AdmissionView) (selected : List Nat) :
     WorkM (Option (StageInterface.Discharges (sliceLanguage view.slice))) :=
   WorkM.bind view.originTableWithWork fun origins =>
-    WorkM.bind view.operationsWithWork fun operations =>
+    WorkM.bind view.operationSafetyWithWork fun safety =>
       WorkM.bind (WorkM.charge 1) fun _ =>
-        emitSelectionWork (fun item => WorkM.account
-          (knownDischargeRowWithWork view origins operations item)) selected []
+        emitSelectionWork (knownDischargeRowWithWork view origins safety) selected []
 
 private theorem emitKnownRowsWithWork_budget (view : AdmissionView) (selected : List Nat) :
     (emitKnownRowsWithWork view selected).cost ≤
-      32 * view.located.bindings.length + selected.length * (16 * view.workSize + 70) + 19 := by
+      94 * view.located.bindings.length + 16 * view.workSize + 6 * selected.length + 81 := by
   have origin := view.originTableWithWork_budget
-  have operation := view.operationsWithWork_bound
+  have operation := view.operationSafetyWithWork_bound
   have rows := emitSelectionWork_cost
-    (fun item => WorkM.account (knownDischargeRowWithWork view
-      view.originTableWithWork.result view.operationsWithWork.result item))
-    selected [] (16 * view.workSize + 68) (fun item _ =>
-      knownDischargeRowWithWork_budget view view.originTableWithWork.result item)
-  simp only [List.length_nil, Nat.zero_add, Nat.add_assoc] at rows
-  rw [show (68 : Nat) + 2 = 70 from rfl] at rows
+    (knownDischargeRowWithWork view view.originTableWithWork.result view.operationSafetyWithWork.result)
+    selected [] 4 (fun _ _ => Nat.le_refl 4)
+  simp only [List.length_nil, Nat.zero_add] at rows
   simp only [emitKnownRowsWithWork, WorkM.bind, WorkM.charge]
   omega
 
@@ -561,8 +538,7 @@ private theorem emitInputRowsWithWork_result {language} {input : CoreInput langu
   unfold emitInputRowsWithWork
   rw [payload, operationEq, originEq]
   simp only [emitKnownRowsWithWork, workBind_result, workPure_result, emitSelectionWork_result,
-    emitRows_result, WorkM.account_result, List.mapM_map, Function.comp_def, knownDischargeRowWithWork_result,
-    AdmissionView.operationsWithWork_result]
+    emitRows_result, List.mapM_map, Function.comp_def, knownDischargeRowWithWork_result]
   rfl
 
 private theorem emitIssuedPositions_result {language} {input : CoreInput language}
@@ -574,7 +550,7 @@ private theorem emitIssuedPositions_result {language} {input : CoreInput languag
 private theorem emitInputRowsWithWork_budget {language} {input : CoreInput language} {view : AdmissionView}
     (represented : view.Represents input) (selected : List Nat) :
     (emitInputRowsWithWork input selected).cost ≤
-      32 * view.located.bindings.length + selected.length * (16 * view.workSize + 70) + 19 := by
+      94 * view.located.bindings.length + 16 * view.workSize + 6 * selected.length + 81 := by
   obtain ⟨_, eq, payload⟩ := represented
   cases eq
   unfold emitInputRowsWithWork
@@ -714,7 +690,7 @@ private theorem admissionWorkSize_eq {language} {input : CoreInput language} {vi
   simp [CoreInput.admissionWorkSize, payload]
 
 def checkedEntryBudget (size : Nat) : Nat :=
-  admissionWorkBudget size + size * (16 * size + 70) + 34 * size + 21
+  admissionWorkBudget size + 116 * size + 83
 
 private theorem admitPositionsWithWork_budget {language} (input : CoreInput language) :
     (admitPositionsWithWork input).cost ≤ admissionWorkBudget input.admissionWorkSize + 9 * input.admissionWorkSize + 16 := by
@@ -779,8 +755,6 @@ theorem checkInputWithWork_bound {language} (input : CoreInput language) :
     have card := view.workSize_cardinalities
     have bindings : view.located.bindings.length ≤ input.admissionWorkSize := by omega
     rw [← size] at encoded
-    have scaled := Nat.mul_le_mul_right (16 * input.admissionWorkSize + 70)
-      (Nat.le_trans count bindings)
     simp only
     omega
 
