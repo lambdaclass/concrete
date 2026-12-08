@@ -860,43 +860,19 @@ else
 fi
 
 # --- 6. Checked-publication negative controls (unchecked lowering behind admission) ---
-# 6a. Reviewer's exact mutation: keep checked admission in the CLI, feed
-#     unchecked lowering to both backends after admission succeeds, build and
-#     verify with real slice0_native.sh, and confirm the full harness FAILS.
+# 6a. Keep checked admission and run both registered unchecked outputs through the Lean runner.
 mut_cli_dir="$work/ctl/mutated-cli-both"
 mkdir -p "$mut_cli_dir"
-mut_cli="$mut_cli_dir/concrete-unchecked-after-admission"
-{
-  printf '#!/usr/bin/env bash\n'
-  printf 'set -euo pipefail\n'
-  printf 'ROOT=%q\n' "$root"
-  printf 'EMITTER=%q\n' "$DUAL_ROUTE_EMITTER_LEAN"
-  printf 'NATIVE=%q\n' "$DUAL_ROUTE_NATIVE"
-  printf 'RECEIPT=%q\n' "$DUAL_ROUTE_RUNTIME_PREMISES"
-  printf 'LCB=%q\n' "$DUAL_ROUTE_LCB"
-  printf 'TARGET=%q\n' "$DUAL_ROUTE_TARGET"
-  cat <<'MUTCLI'
-[ "$#" = 4 ] && [ "$1" = build ] && [ "$3" = -o ] || { echo "USAGE: mutated cli" >&2; exit 3; }
-rel_path=$2
-out_dir=$4
-src_path="$PWD/$rel_path"
-staging=$(mktemp -d "$(dirname -- "$out_dir")/.mut-stage.XXXXXXXX")
-trap 'rm -rf -- "$staging"' EXIT
-rc=0
-(cd -- "$ROOT" && lake env lean --run "$EMITTER" \
-  emit-unchecked-after-admission both "$rel_path" "$src_path" "$staging" "$TARGET") || rc=$?
-if [ "$rc" -ne 0 ]; then
-  exit "$rc"
+ln -s -- "$root" "$mut_cli_dir/workspace"
+cp -- "$root/scripts/checks/compiler/native_unchecked_control.lean" "$mut_cli_dir/Main.lean"
+cp -- "$root/scripts/checks/compiler/native_unchecked_control.toml" "$mut_cli_dir/lakefile.toml"
+cp -- "$root/lean-toolchain" "$mut_cli_dir/lean-toolchain"
+if ! dual_route_bounded 1800 lake -d "$mut_cli_dir" build >"$mut_cli_dir/build.log" 2>&1; then
+  cat "$mut_cli_dir/build.log" >&2
+  echo "dual_route_harness: could not build the checked-publication control" >&2
+  exit 1
 fi
-cp -- "$RECEIPT" "$staging/runtime-premises.txt"
-bash "$NATIVE" bound "$staging" "$LCB" >/dev/null
-bash "$NATIVE" verify "$staging" "$LCB" <"$RECEIPT" >/dev/null
-rm -rf -- "$out_dir"
-mv -- "$staging" "$out_dir"
-printf '%s\n' 'language-rules version 0.1'
-MUTCLI
-} >"$mut_cli"
-chmod +x "$mut_cli"
+mut_cli="$mut_cli_dir/.lake/build/bin/native-unchecked-control"
 
 mut_rc=0
 CONCRETE_DUAL_ROUTE_CLI="$mut_cli" \
