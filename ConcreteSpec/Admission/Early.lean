@@ -1,3 +1,4 @@
+import ConcreteSpec.Admission.CheckerWork
 import ConcreteSpec.Admission
 import ConcreteSpec.StageInterface
 
@@ -5,13 +6,33 @@ namespace ConcreteSpec.Admission
 open StageInterface
 open Core (SiteId)
 
+private def packBatch (program : Program) (result : Except Refusal (List Discharge))
+    (same : result = checkProgramIndexed .static program) : Except Refusal (Batch program) :=
+  match result, same with
+  | .error refusal, _ => .error refusal
+  | .ok discharges, checked => .ok ⟨discharges,
+      (checkProgramIndexed_eq .static program).symm.trans checked.symm⟩
+
+private theorem packBatch_eq (program : Program) (result : Except Refusal (List Discharge))
+    (same : result = checkProgramIndexed .static program) :
+    packBatch program result same = admitProgram program := by
+  subst result
+  unfold packBatch admitProgram admitProgramAs
+  split <;> rename_i ran _
+  all_goals
+    split <;> rename_i other checked <;> rw [ran] at checked <;> cases checked <;> rfl
+
+def admitViewWithWork (view : AdmissionView) : Except Refusal (Batch view.program) × Nat :=
+  let attempt := view.checkIndexedWithWork .static
+  (packBatch view.program attempt.1 (view.checkIndexedWithWork_result .static), attempt.2)
+
 /-- Preserve the represented program in the result type, including the evidence
 batch issued by its one checker traversal. -/
 def admitView (view : AdmissionView) : Except Refusal (Batch view.program) :=
-  admitProgramAs view.programWithWork.1 view.programWithWork_result
+  (admitViewWithWork view).1
 
 theorem admitView_eq (view : AdmissionView) : admitView view = admitProgram view.program :=
-  admitProgramAs_eq _ _
+  packBatch_eq _ _ _
 
 theorem admitView_iff (view : AdmissionView) :
     (∃ batch, admitView view = .ok batch) ↔ Checked view.program := by

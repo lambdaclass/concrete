@@ -182,6 +182,13 @@ def checkEnd (Δ : Decls) (Γ : IndexedContext) : Terminator → Except Fault Un
     let next ← (useAtom Δ Γ r).mapError ((.operand 0, ·))
     (finishChecks Δ true next.snapshot).mapError ((.operation, ·))
 
+def issueDischarge (ctx : IndexedContext) (position : Nat) :
+    ArithmeticPolicy → Stmt → List Discharge
+  | .runtime, _ => []
+  | .static, .let_ _ (.scalar (.int ty)) (.add left right) =>
+    [⟨position, ty, left, right, ctx.snapshot⟩]
+  | .static, _ => []
+
 def checkCoreBodyWith (policy : ArithmeticPolicy) (Δ : Decls) (Γ : IndexedContext) (position : Nat) :
     List Stmt → Terminator → Except Refusal (List Discharge)
   | [], ending => match checkEnd Δ Γ ending with
@@ -191,11 +198,7 @@ def checkCoreBodyWith (policy : ArithmeticPolicy) (Δ : Decls) (Γ : IndexedCont
     | .error (locus, reason) => .error (.atPosition position locus reason)
     | .ok Γ₁ => match checkCoreBodyWith policy Δ Γ₁ (position + 1) ss ending with
       | .error refusal => .error refusal
-      | .ok tail => .ok ((match policy with
-        | .runtime => []
-        | .static => match s with
-          | .let_ _ (.scalar (.int t)) (.add l r) => [⟨position, t, l, r, Γ.snapshot⟩]
-          | _ => []) ++ tail)
+      | .ok tail => .ok (issueDischarge Γ position policy s ++ tail)
 
 end IndexedContext
 
