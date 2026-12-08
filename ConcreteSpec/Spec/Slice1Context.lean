@@ -305,47 +305,58 @@ theorem key_inj {x y : Var} : key x = key y ↔ x = y := by
 
 end IndexedContext
 
-/-- A binding retains the exact trie key produced at insertion. The proof
-makes the cached key interchangeable with the reference encoding. -/
-private structure IndexedBinding where
+/-- A numeric identity and its canonical trie path. The producer's equation
+is erased at runtime. -/
+structure PackedVar where
+  private mk ::
   identity : Var
   encoded : List Bool
   canonical : encoded = IndexedContext.key identity
+
+def IndexedContext.packVar (identity : Var) : WorkM PackedVar :=
+  (keyWork identity).attach.bind fun ⟨encoded, same⟩ => pure ⟨identity, encoded, same.symm⟩
+
+@[simp] theorem IndexedContext.packVar_identity (identity : Var) :
+    (packVar identity).result.identity = identity := rfl
 
 /-- The Core checker indexes numeric binding identities and retains their insertion order
 separately. Updating an entry leaves that order intact. -/
 structure IndexedContext where
   private mk ::
   entries : NameTrie Entry
-  private bindings : List IndexedBinding
+  private bindings : List PackedVar
 
 namespace IndexedContext
 
 def order (ctx : IndexedContext) : List Var := ctx.bindings.map (·.identity)
 
-private def lookupEncoded (ctx : IndexedContext) (key : List Bool) : WorkM (Option Entry) :=
-  NameTrie.lookupWithWork key ctx.entries
+def lookupPackedWithWork (ctx : IndexedContext) (key : PackedVar) : WorkM (Option Entry) :=
+  NameTrie.lookupWithWork key.encoded ctx.entries
 
-private theorem lookupEncoded_bound (ctx : IndexedContext) (key : List Bool) :
-    (ctx.lookupEncoded key).cost ≤ key.length + 1 :=
-  NameTrie.lookup_work_le key ctx.entries
+theorem lookupPackedWithWork_bound (ctx : IndexedContext) (key : PackedVar) :
+    (ctx.lookupPackedWithWork key).cost ≤ key.encoded.length + 1 :=
+  NameTrie.lookup_work_le key.encoded ctx.entries
 
 def empty : IndexedContext := ⟨.empty, []⟩
 
 def lookupWithWork (ctx : IndexedContext) (x : Var) : WorkM (Option Entry) :=
-  WorkM.bind (keyWork x) (lookupEncoded ctx)
+  WorkM.bind (packVar x) (lookupPackedWithWork ctx)
+
+def bindPackedWithWork (ctx : IndexedContext) (key : PackedVar) (entry : Entry) : WorkM IndexedContext :=
+  WorkM.bind (NameTrie.insertWithWork entry key.encoded ctx.entries) fun entries =>
+    WorkM.bind (WorkM.charge 1) fun _ => pure ⟨entries, key :: ctx.bindings⟩
 
 def bindWithWork (ctx : IndexedContext) (x : Var) (entry : Entry) : WorkM IndexedContext :=
-  WorkM.bind (keyWork x).attach fun ⟨encoded, same⟩ =>
-    WorkM.bind (NameTrie.insertWithWork entry encoded ctx.entries) fun entries =>
-      WorkM.bind (WorkM.charge 1) fun _ =>
-        pure ⟨entries, ⟨x, encoded, same.symm⟩ :: ctx.bindings⟩
+  WorkM.bind (packVar x) fun key => ctx.bindPackedWithWork key entry
+
+def markPackedWithWork (ctx : IndexedContext) (key : PackedVar) (moved : Bool) (entry : Entry) :
+    WorkM IndexedContext :=
+  WorkM.bind (NameTrie.insertWithWork (entry.read moved) key.encoded ctx.entries) fun entries =>
+    WorkM.bind (WorkM.charge 1) fun _ => pure ⟨entries, ctx.bindings⟩
 
 def markWithWork (ctx : IndexedContext) (x : Var) (moved : Bool) (entry : Entry) :
     WorkM IndexedContext :=
-  WorkM.bind (keyWork x) fun encoded =>
-    WorkM.bind (NameTrie.insertWithWork (entry.read moved) encoded ctx.entries) fun entries =>
-      WorkM.bind (WorkM.charge 1) fun _ => pure ⟨entries, ctx.bindings⟩
+  WorkM.bind (packVar x) fun key => ctx.markPackedWithWork key moved entry
 
 def lookup (ctx : IndexedContext) (x : Var) : Option Entry :=
   (ctx.lookupWithWork x).result
@@ -419,16 +430,16 @@ theorem markWithWork_cost (ctx : IndexedContext) (x : Var) (moved : Bool) (entry
 
 
 /-- Charge each cached lookup and visit. The terminal reversal charges the emitted rows. -/
-private def snapshotRowWork (ctx : IndexedContext) (binding : IndexedBinding) (acc : WorkM Ctx) : WorkM Ctx :=
+private def snapshotRowWork (ctx : IndexedContext) (binding : PackedVar) (acc : WorkM Ctx) : WorkM Ctx :=
   WorkM.bind acc fun reversed =>
-    WorkM.bind (ctx.lookupEncoded binding.encoded) fun found =>
+    WorkM.bind (ctx.lookupPackedWithWork binding) fun found =>
       WorkM.bind (WorkM.charge 1) fun _ =>
         pure (match found with
           | some entry => (binding.identity, entry) :: reversed
           | none => reversed)
 
 private def snapshotRowsWithWork (ctx : IndexedContext) :
-    List IndexedBinding → WorkM Ctx → WorkM Ctx
+    List PackedVar → WorkM Ctx → WorkM Ctx
   | [], acc => WorkM.bind acc WorkM.reverse
   | binding :: rest, acc => snapshotRowsWithWork ctx rest (snapshotRowWork ctx binding acc)
 
@@ -439,12 +450,24 @@ def snapshotWithWork (ctx : IndexedContext) : WorkM Ctx :=
 and discharge issuance. -/
 def snapshot (ctx : IndexedContext) : Ctx := ctx.snapshotWithWork.result
 
-private theorem lookupEncoded_result (ctx : IndexedContext) (binding : IndexedBinding) :
-    (ctx.lookupEncoded binding.encoded).result = ctx.lookup binding.identity := by
+theorem lookupPackedWithWork_result (ctx : IndexedContext) (binding : PackedVar) :
+    (ctx.lookupPackedWithWork binding).result = ctx.lookup binding.identity := by
+  change (NameTrie.lookupWithWork binding.encoded ctx.entries).result =
+    (NameTrie.lookupWithWork (key binding.identity) ctx.entries).result
   rw [binding.canonical]
+
+theorem markPackedWithWork_result (ctx : IndexedContext) (key : PackedVar) (moved : Bool) (entry : Entry) :
+    (ctx.markPackedWithWork key moved entry).result = ctx.mark key.identity moved entry := by
+  unfold markPackedWithWork
+  rw [key.canonical]
   rfl
 
-private theorem snapshotRows_result (ctx : IndexedContext) (rows : List IndexedBinding) (acc : WorkM Ctx) :
+theorem markPackedWithWork_cost (ctx : IndexedContext) (key : PackedVar) (moved : Bool) (entry : Entry) :
+    (ctx.markPackedWithWork key moved entry).cost = 2 * (key.encoded.length + 1) + 1 := by
+  change (NameTrie.insert (entry.read moved) key.encoded ctx.entries).2 + 1 = _
+  rw [NameTrie.insert_work_eq]
+
+private theorem snapshotRows_result (ctx : IndexedContext) (rows : List PackedVar) (acc : WorkM Ctx) :
     (snapshotRowsWithWork ctx rows acc).result =
       acc.result.reverse ++
         (rows.map (·.identity)).filterMap (fun x => (ctx.lookup x).map (x, ·)) := by
@@ -452,7 +475,7 @@ private theorem snapshotRows_result (ctx : IndexedContext) (rows : List IndexedB
   | nil => simp [snapshotRowsWithWork, WorkM.bind]
   | cons binding rest ih =>
     simp only [snapshotRowsWithWork, ih, snapshotRowWork, WorkM.bind, WorkM.charge,
-      Pure.pure, WorkM.pure, lookupEncoded_result, List.map_cons, List.filterMap_cons]
+      Pure.pure, WorkM.pure, lookupPackedWithWork_result, List.map_cons, List.filterMap_cons]
     cases ctx.lookup binding.identity <;> simp [List.reverse_cons, List.append_assoc]
 
 theorem snapshot_eq (ctx : IndexedContext) :
@@ -465,19 +488,19 @@ def snapshotBudget : List Var → Nat
   | [] => 0
   | x :: rest => (x.id + 1).log2 + 3 + snapshotBudget rest
 
-private theorem snapshotRows_bound (ctx : IndexedContext) (rows : List IndexedBinding) (acc : WorkM Ctx) :
+private theorem snapshotRows_bound (ctx : IndexedContext) (rows : List PackedVar) (acc : WorkM Ctx) :
     (snapshotRowsWithWork ctx rows acc).cost ≤
       acc.cost + acc.result.length + snapshotBudget (rows.map (·.identity)) := by
   induction rows generalizing acc with
   | nil => simp [snapshotRowsWithWork, snapshotBudget, WorkM.bind]
   | cons binding rest ih =>
-    have head := lookupEncoded_bound ctx binding.encoded
+    have head := lookupPackedWithWork_bound ctx binding
     have width := congrArg List.length binding.canonical
     rw [key_length] at width
     simp only [snapshotRowsWithWork, List.map_cons, snapshotBudget]
     apply Nat.le_trans (ih _)
     simp only [snapshotRowWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
-    cases (ctx.lookupEncoded binding.encoded).result <;> simp only [List.length_cons] <;> omega
+    cases (ctx.lookupPackedWithWork binding).result <;> simp only [List.length_cons] <;> omega
 
 theorem snapshotWithWork_bound (ctx : IndexedContext) :
     ctx.snapshotWithWork.cost ≤ snapshotBudget ctx.order := by

@@ -218,17 +218,27 @@ noncomputable def checkDeclsFrom (seen : List Name) (index : Nat) : Decls → Ex
       checkDeclsFrom (d.name :: seen) (index + 1) rest
 
 /-- A field check uses the same ordered novelty scan as the declaration table. -/
-def checkDeclarationFields (index : Nat) (d : StructDecl) :
-    Except Refusal Unit × Nat :=
-  NameTrie.checkDeclarations (fun field : Name × STy => field.1)
+def checkDeclarationFieldsWork (index : Nat) (d : StructDecl) :
+    WorkM (Except Refusal Unit) :=
+  (NameTrie.indexDeclarationsWork (fun field : Name × STy => field.1)
     (fun _ field => .duplicateDeclaredField index d.name field.1)
-    (fun _ _ => (.ok (), 0)) .empty 0 d.fields
+    (fun _ _ => pure (.ok ())) .empty 0 d.fields).bind fun checked =>
+      pure (checked.map (fun _ => ()))
+
+def checkDeclarationFields (index : Nat) (d : StructDecl) : Except Refusal Unit × Nat :=
+  let checked := checkDeclarationFieldsWork index d
+  (checked.result, checked.cost)
+
+def checkDeclarationWork (index : Nat) (d : StructDecl) : WorkM (Except Refusal Unit) :=
+  if d.name = ⟨"main"⟩ then
+    (WorkM.charge 1).bind fun _ => pure (.error (.reservedStructName index d.name))
+  else
+    (checkDeclarationFieldsWork index d).bind fun checked =>
+      (WorkM.charge 1).bind fun _ => pure checked
 
 def checkDeclaration (index : Nat) (d : StructDecl) : Except Refusal Unit × Nat :=
-  if d.name = ⟨"main"⟩ then (.error (.reservedStructName index d.name), 1)
-  else
-    let (result, work) := checkDeclarationFields index d
-    (result, work + 1)
+  let checked := checkDeclarationWork index d
+  (checked.result, checked.cost)
 
 def checkDeclsWithWork : Decls → Except Refusal Unit × Nat :=
   NameTrie.checkDeclarations (·.name)
@@ -266,19 +276,24 @@ private theorem checkDeclsTrie_eq_reference (decls : Decls) (seen : NameTrie Uni
       checkDeclsFrom]
     by_cases h : d.name ∈ names
     · simp [h]
-    · simp only [h, ↓reduceIte, checkDeclaration]
+    · simp only [h, ↓reduceIte, checkDeclaration, checkDeclarationWork]
       by_cases hm : d.name = ⟨"main"⟩
-      · simp [hm]
-      · simp only [hm, ↓reduceIte]
+      · simp [hm, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+      · simp only [hm, ↓reduceIte, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
         have hf := fields_eq_firstRepeated i d.name d.fields .empty [] NameTrie.represents_empty 0
         change (checkDeclarationFields i d).1 = _ at hf
         cases hc : checkDeclarationFields i d with
         | mk result work =>
           cases result with
-          | error err => simp [hc, ← hf, bind, Except.bind]
+          | error err =>
+            have result := congrArg Prod.fst hc
+            change (checkDeclarationFieldsWork i d).result = .error err at result
+            simp [result, hc, ← hf, bind, Except.bind]
           | ok u =>
             cases u
-            simp only [hc, ← hf, bind, Except.bind]
+            have result := congrArg Prod.fst hc
+            change (checkDeclarationFieldsWork i d).result = .ok () at result
+            simp only [result, hc, ← hf, bind, Except.bind]
             exact ih _ (d.name :: names) (represented.insert _) (i + 1)
 
 theorem checkDecls_eq_reference (decls : Decls) : checkDecls decls = checkDeclsFrom [] 0 decls :=
@@ -289,16 +304,17 @@ theorem checkDecls_eq_reference (decls : Decls) : checkDecls decls = checkDeclsF
 theorem checkDeclaration_work_le (i : Nat) (d : StructDecl) :
     (checkDeclaration i d).2 ≤
       1 + (d.fields.map fun field => NameTrie.declarationBudget field.1).sum := by
-  unfold checkDeclaration
+  unfold checkDeclaration checkDeclarationWork
   split
-  · omega
+  · exact Nat.le_add_right _ _
   · have fields := NameTrie.checkDeclarations_work_le
       (fun field : Name × STy => field.1)
       (fun _ field => Refusal.duplicateDeclaredField i d.name field.1)
       (fun _ _ => (.ok (), 0)) (fun _ => 0) (fun _ _ => Nat.le_refl _) .empty 0 d.fields
     simp only [Nat.add_zero] at fields
     change (checkDeclarationFields i d).2 + 1 ≤ _
-    simpa [checkDeclarationFields, Nat.add_comm] using Nat.succ_le_succ fields
+    change (checkDeclarationFields i d).2 ≤ _ at fields
+    omega
 
 theorem checkDecls_work_le (decls : Decls) :
     (checkDeclsWithWork decls).2 ≤ (decls.map fun d =>
@@ -306,7 +322,7 @@ theorem checkDecls_work_le (decls : Decls) :
         (1 + (d.fields.map fun field => NameTrie.declarationBudget field.1).sum)).sum :=
   NameTrie.checkDeclarations_work_le _ _ _ _ checkDeclaration_work_le .empty 0 decls
 
-/-- The sole executable Core checker for the straight-line fragment. -/
+/-- The reference list-context Core checker for the straight-line fragment. -/
 def checkProgramWith (policy : ArithmeticPolicy) (p : Program) : Except Refusal (List Discharge) :=
   match checkDecls p.decls with
   | .ok () => checkCoreBodyWith policy p.decls [] 0 p.body p.ending

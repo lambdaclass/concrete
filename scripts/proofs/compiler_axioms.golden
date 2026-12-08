@@ -9,9 +9,8 @@ Concrete.Admission.Token.mk.injEq	propext
 Concrete.Admission.Token.mk.sizeOf_spec	
 Concrete.Admission.admit_checked	Classical.choice Quot.sound propext
 Concrete.Admission.admit_never_traps	Classical.choice Quot.sound propext
-Concrete.Admission.check.eq_1	propext
-Concrete.Admission.checkWith.eq_1	propext
-Concrete.Admission.check_evidence	propext
+Concrete.Admission.check.eq_1	Quot.sound propext
+Concrete.Admission.check_evidence	Quot.sound propext
 Concrete.Admission.instDecidableEqToken.decEq._proof_1	
 Concrete.Admission.instDecidableEqToken.decEq._proof_2	
 Concrete.Admission.instDecidableEqToken.decEq._proof_3	
@@ -6420,6 +6419,7 @@ String.toUTF8.eq_1
 _private.Concrete.Admission.0.Concrete.Admission.Output.mk.inj	
 _private.Concrete.Admission.0.Concrete.Admission.Output.mk.injEq	propext
 _private.Concrete.Admission.0.Concrete.Admission.Output.mk.sizeOf_spec	
+_private.Concrete.Admission.0.Concrete.Admission.checkWith_eq	Classical.choice Quot.sound propext
 _private.Concrete.Artifact.Encoding.0.Concrete.Artifact.appendFrame.eq_1	
 _private.Concrete.Artifact.Encoding.0.Concrete.Artifact.appendFrames.eq_1	
 _private.Concrete.Artifact.Encoding.0.Concrete.Artifact.appendFrames_prefix	Quot.sound propext
@@ -12716,7 +12716,7 @@ _private.Concrete.SourcePreparationProof.0.ConcreteSpec.runBody.match_1.eq_2
 _private.Concrete.SourcePreparationProof.0.ConcreteSpec.runBody.match_1.eq_3	
 _private.Concrete.SourcePreparationProof.0.Except.map.match_1.eq_1	
 _private.Concrete.SourcePreparationProof.0.Except.map.match_1.eq_2	
-_private.Concrete.Theorem.0.Concrete.ImageTheorem.Sanity.answerAdmitted._proof_1	propext
+_private.Concrete.Theorem.0.Concrete.ImageTheorem.Sanity.answerAdmitted._proof_1	Quot.sound propext
 _private.Concrete.Theorem.0.Concrete.ImageTheorem.Sanity.answerCoreVal._proof_1	propext
 _private.Concrete.Theorem.0.Concrete.ImageTheorem.Sanity.answerParse	Classical.choice Quot.sound propext
 _private.Concrete.Theorem.0.Concrete.ImageTheorem.Sanity.answerParse._proof_1_1	Classical.choice Quot.sound propext

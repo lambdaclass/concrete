@@ -1,4 +1,5 @@
 import ConcreteSpec.Proofs.IndexedChecker
+import ConcreteSpec.Admission.CheckerWork
 import Concrete.Elab
 import Concrete.SourcePreparationProof
 
@@ -73,7 +74,16 @@ private def refusal (out : Elab.Output) (reason : ConcreteSpec.Admission.Refusal
   | none => .missingLocation reason
 
 def checkWith (policy : ConcreteSpec.ArithmeticPolicy) (out : Elab.Output) :=
-  (ConcreteSpec.checkProgramIndexed policy (Core.toCore out.program)).mapError (refusal out)
+  let view := ConcreteSpec.StageInterface.AdmissionView.zero out.located
+  ((view.checkIndexedWithWork policy).1).mapError (refusal out)
+
+private theorem checkWith_eq (policy : ConcreteSpec.ArithmeticPolicy) (out : Elab.Output) :
+    checkWith policy out =
+      (ConcreteSpec.checkProgramWith policy (Core.toCore out.program)).mapError (refusal out) := by
+  dsimp only [checkWith]
+  rw [ConcreteSpec.StageInterface.AdmissionView.checkIndexedWithWork_result,
+    ConcreteSpec.checkProgramIndexed_eq]
+  rfl
 
 def check (out : Elab.Output) : Except Refusal Output := do
   let _ ← checkWith .static out
@@ -91,7 +101,7 @@ theorem admit_checked {src : Elab.Output} {out : Output} (h : check src = .ok ou
   apply (ConcreteSpec.checkProgram_iff _).1
   cases ran : ConcreteSpec.checkProgram (Core.toCore src.program) with
   | ok evidence => exact ⟨_, rfl⟩
-  | error r => simp [check, checkWith, ConcreteSpec.checkProgram] at h ran
+  | error r => simp [check, checkWith_eq, ConcreteSpec.checkProgram] at h ran
                rw [ran] at h
                cases h
 

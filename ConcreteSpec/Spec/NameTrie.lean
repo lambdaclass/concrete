@@ -192,8 +192,8 @@ def declarationBudget (name : Name) : Nat :=
 
 /-- Encode each name once. Bind charges encoding, lookup, checking and
 insertion, including the work already spent on a refused declaration. -/
-private def indexDeclarationsWork {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
-    (check : Nat → δ → Except ε Unit × Nat) :
+def indexDeclarationsWork {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
+    (check : Nat → δ → WorkM (Except ε Unit)) :
     NameTrie Unit → Nat → List δ → WorkM (Except ε (NameTrie Unit))
   | seen, _, [] => pure (.ok seen)
   | seen, i, d :: rest => do
@@ -203,7 +203,7 @@ private def indexDeclarationsWork {δ ε : Type} (name : δ → Name) (duplicate
     if found.isSome then
       return .error (duplicate i d)
     else
-      match ← WorkM.account (check i d) with
+      match ← check i d with
       | .error issue => return .error issue
       | .ok () =>
         let next ← insertWithWork () path seen
@@ -212,7 +212,7 @@ private def indexDeclarationsWork {δ ε : Type} (name : δ → Name) (duplicate
 def indexDeclarations {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
     (check : Nat → δ → Except ε Unit × Nat) (seen : NameTrie Unit) (i : Nat) (decls : List δ) :
     Except ε (NameTrie Unit) × Nat :=
-  let indexed := indexDeclarationsWork name duplicate check seen i decls
+  let indexed := indexDeclarationsWork name duplicate (fun n d => WorkM.account (check n d)) seen i decls
   (indexed.result, indexed.cost)
 
 theorem indexDeclarations_nil {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)

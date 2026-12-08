@@ -104,19 +104,22 @@ theorem inferAtomTypeWithWork_result (ctx : IndexedContext) (atom : Atom) :
 
 private def useBindingWithWork (decls : StraightDeclIndex) (ctx : IndexedContext) (x : Var) (moved : Bool) :
     Except Reason IndexedContext × Nat :=
-  let found := ctx.lookupWithWork x
+  let packed := packVar x
+  let key := packed.result
+  let found := ctx.lookupPackedWithWork key
+  let spent := packed.cost + found.cost
   match found.result with
-  | none => (.error (.unknownBinding x), found.cost + 1)
+  | none => (.error (.unknownBinding x), spent + 1)
   | some entry =>
     if entry.live then
       let copy := entry.ty.isCopyWithWork decls
-      let work := found.cost + copy.2 + 2
+      let work := spent + copy.2 + 2
       if copy.1 == moved then
         (.error (if moved then .moveOfCopy x else .copyOfLinear x), work)
       else
-        let next := ctx.markWithWork x moved entry
+        let next := ctx.markPackedWithWork key moved entry
         (.ok next.result, work + next.cost)
-    else (.error (.movedBinding x), found.cost + 2)
+    else (.error (.movedBinding x), spent + 2)
 
 def useAtomWithWork (decls : StraightDeclIndex) (ctx : IndexedContext) : Atom → Except Reason IndexedContext × Nat
   | .int _ _ | .bool _ => (.ok ctx, 1)
@@ -128,12 +131,13 @@ theorem useAtomWithWork_result (decls : StraightDeclIndex) (ctx : IndexedContext
   cases atom with
   | int | bool => rfl
   | copy x | move x =>
-    simp only [useAtomWithWork, useBindingWithWork, lookupWithWork_result, useAtom]
+    simp only [useAtomWithWork, useBindingWithWork, lookupPackedWithWork_result,
+      packVar_identity, useAtom]
     cases found : ctx.lookup x with
     | none => rfl
     | some entry =>
       cases live : entry.live <;> cases copy : entry.ty.isCopy decls <;>
-        simp [live, Ty.isCopyWithWork_result, copy, markWithWork_result]
+        simp [live, Ty.isCopyWithWork_result, copy, markPackedWithWork_result]
 
 private def readAtomsFromWithWork (decls : StraightDeclIndex) :
     IndexedContext → Nat → List Atom → WorkM Unit → WorkM (Except Fault IndexedContext)
@@ -834,12 +838,12 @@ private theorem convertDeclarations_cost (rows : List (Name × Surface0.Span)) :
     (convertDeclarations rows).cost = 8 * rows.length :=
   convertCoreRows_cost _ _
 
-private def checkedDeclIndex (decls : Decls) : Except Refusal (NameTrie Unit) × Nat :=
-  NameTrie.indexDeclarations StructDecl.name (fun index d => .duplicateStructName index d.name)
-    checkDeclaration .empty 0 decls
+private def checkedDeclIndex (decls : Decls) : WorkM (Except Refusal (NameTrie Unit)) :=
+  NameTrie.indexDeclarationsWork StructDecl.name (fun index d => .duplicateStructName index d.name)
+    checkDeclarationWork .empty 0 decls
 
 private theorem checkedDeclIndex_represents (decls : Decls) {table : NameTrie Unit}
-    (checked : (checkedDeclIndex decls).1 = .ok table) :
+    (checked : (checkedDeclIndex decls).result = .ok table) :
     table.Represents (decls.map StructDecl.name) := by
   have represented := NameTrie.indexDeclarations_represents StructDecl.name
     (fun i d => Refusal.duplicateStructName i d.name) checkDeclaration
@@ -858,9 +862,8 @@ private def checkLocatedWork {β : Type} (emit : PendingDischarge → WorkM β)
     (located : StraightProgram) (policy : ArithmeticPolicy) : WorkM (Except Refusal (List β)) :=
   WorkM.bind (convertDeclarations located.declarations).attach fun ⟨declarations, converted⟩ =>
     WorkM.bind (WorkM.charge 1) fun _ =>
-      let validated := checkedDeclIndex declarations
-      WorkM.bind (WorkM.charge validated.2) fun _ =>
-        match checked : validated.1 with
+      (checkedDeclIndex declarations).attach.bind fun ⟨validated, checked⟩ =>
+        match validated with
         | .error refusal => pure (.error refusal)
         | .ok table =>
           let index : StraightDeclIndex := ⟨declarations, table, checkedDeclIndex_represents _ checked,
@@ -912,15 +915,19 @@ private theorem checkViewWork_result {β : Type} (emit : PendingDischarge → Wo
       (checkProgramIndexed policy view.program).map (List.map project) := by
   let rows := view.located.declarations
   let decls := (convertDeclarations rows).result
-  have ref : checkDecls decls = ((checkedDeclIndex decls).1.map (fun _ => ())) := rfl
+  have ref : checkDecls decls = ((checkedDeclIndex decls).result.map (fun _ => ())) := rfl
   simp only [checkViewWork, WorkM.bind, AdmissionView.locatedWithWork_result]
   change (checkLocatedWork emit view.located policy).result = _
   simp only [checkLocatedWork, WorkM.attach, WorkM.bind, WorkM.charge,
     checkProgramIndexed, coreProgram_shape]
   rw [← convertDeclarations_result, ref]
   dsimp only [decls, rows] at *
-  split <;> simp_all only [Except.map, Pure.pure, WorkM.pure,
-    checkStraightBodyWithWork_result emit project projects _ _ _ ⟨view.located.bindings.length⟩]
+  split
+  · rename_i refusal _ same _
+    simp only [same, Except.map, Pure.pure, WorkM.pure]
+  · rename_i table _ same _
+    simp only [same, Except.map,
+      checkStraightBodyWithWork_result emit project projects _ _ _ ⟨view.located.bindings.length⟩]
 
 theorem AdmissionView.checkIndexedWithWork_result (view : AdmissionView) (policy : ArithmeticPolicy) :
     (view.checkIndexedWithWork policy).1 = checkProgramIndexed policy view.program := by
@@ -1139,14 +1146,20 @@ private theorem inferAtomType_budget (ctx : IndexedContext) (atom : Atom) (size 
 private theorem useBinding_budget (decls : StraightDeclIndex) (ctx : IndexedContext) (x : Var) (moved : Bool)
     (size : Nat) (keysFit : variableWidth x ≤ size) :
     (useBindingWithWork decls ctx x moved).2 ≤ 3 * unitBudget size + 3 := by
-  have lookup := lookup_unitBudget ctx x size keysFit
-  simp only [useBindingWithWork, lookupWithWork_result]
+  have lookup : (packVar x).cost + (ctx.lookupPackedWithWork (packVar x).result).cost ≤
+      unitBudget size := lookup_unitBudget ctx x size keysFit
+  simp only [useBindingWithWork, lookupPackedWithWork_result, packVar_identity]
   cases found : ctx.lookup x with
   | none => simp only; omega
   | some entry =>
     simp only
     have copy := isCopy_cost decls entry.ty
-    have mark := mark_unitBudget ctx x moved entry size keysFit
+    have mark : (ctx.markPackedWithWork (packVar x).result moved entry).cost ≤ unitBudget size := by
+      have raw := mark_unitBudget ctx x moved entry size keysFit
+      rw [markWithWork_cost] at raw
+      rw [markPackedWithWork_cost]
+      change 2 * ((key x).length + 1) + 1 ≤ _
+      omega
     split
     · split <;> simp only <;> omega
     · omega
@@ -1917,7 +1930,7 @@ private theorem straightBindingSize_positive (row : StraightBinding) : 1 ≤ str
   cases row <;> simp only [straightBindingSize] <;> omega
 
 private theorem convertDecls_checkWork (rows : List (Name × Surface0.Span)) :
-    (checkedDeclIndex (convertDeclarations rows).result).2 ≤
+    (checkedDeclIndex (convertDeclarations rows).result).cost ≤
       50 * (rows.map declarationInputSize).sum := by
   have checked := checkDecls_work_le (convertDeclarations rows).result
   simp only [convertDeclarations_result, List.map_map,
@@ -1970,13 +1983,13 @@ theorem AdmissionView.checkPositionsWithWork_bound (view : AdmissionView) (polic
   split
   · simp only [Pure.pure, WorkM.pure]
     omega
-  · rename_i table checked
+  · rename_i table checked _ _
     let index : StraightDeclIndex := ⟨(convertDeclarations p.declarations).result, table,
       checkedDeclIndex_represents _ checked, convertedDecls_emptyLinear p.declarations⟩
     have body := checkStraightBodyWithWork_budget projectPosition (fun _ => rfl) policy index p.ending
       LocatedStraightBinding.statement p.bindings size (by omega) (by omega) fit (by change (p.bindings.map locatedBindingSize).sum ≤ size; omega)
     change view.locatedWithWork.cost + (8 * p.declarations.length +
-      (1 + ((checkedDeclIndex (convertDeclarations p.declarations).result).2 +
+      (1 + ((checkedDeclIndex (convertDeclarations p.declarations).result).cost +
       (checkStraightBodyWithWork projectPosition policy index p.ending LocatedStraightBinding.statement p.bindings).cost))) ≤ _
     omega
 
