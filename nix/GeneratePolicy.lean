@@ -66,7 +66,7 @@ private def sdkInputs (linker sdk : FilePath) : IO (Array FilePath) := do
     inputs := inputs.push (FilePath.mk path)
   unless inputs[0]? == some libSystem && inputs.size > 1 do
     throw (IO.userError s!"SDK link did not resolve reexports of {libSystem}")
-  return (inputs.extract 1 inputs.size).qsort (fun a b => a.toString < b.toString)
+  return inputs.extract 1 inputs.size
 
 private def generate (attrsFile output : String) : IO Unit := do
   let attrs ← IO.ofExcept (Json.parse (← IO.FS.readFile attrsFile))

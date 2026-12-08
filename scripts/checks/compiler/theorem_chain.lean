@@ -1,5 +1,6 @@
 import Lean.Elab.Command
 import Concrete.Premises
+import Concrete.Native.Handoff
 import ConcreteChecks.SemanticBinders
 import ConcreteChecks.NativeBoundary
 import ConcreteChecks.StageInterfaces.NativeNonvacuity
@@ -98,6 +99,19 @@ pins the run conclusion, every gap and the image conclusion), its axioms and its
    antecedent is inhabited for the registered checked run of the answer source
    (`ConcreteChecks.StageInterfaces.NativeNonvacuity.answer_native_antecedent`), whose statement
    is by body the gate's antecedent (`TheoremChainContracts.lcbAntecedent`) at that run.
+
+12. Traced links (step 7d.2, ISS-0157): the handoff hypothesis of each image conclusion is
+   discharged for real builds. The production inventory (`Concrete.Native.tracedLinks`) is exactly
+   the gate's (`tracedOf`): on each backend, the theorem that an accepted trace of the plan of a
+   registered output establishes that output's handoff at the plan's profile, for the runs the
+   trace records (`Concrete.Native.llvm_handoffs`, `lcb_handoffs`), and its composition with the
+   composer into the traced image's source correspondence (`llvm_tracedImage`,
+   `lcb_tracedImage`). Each statement is by body the gate's contract, written over the gate's own
+   handoffs, premises and source correspondence and its own restatement of what a trace attests
+   (`traceTools`, `traceResolve`, `traceLLVMBuild`, `traceLCBBuild`), so an attestation that admits
+   unrecorded runs fails; each traced image applies the composer to its traced handoff; and each
+   depends only on the standard axioms. That a trace records what the operating system ran stays
+   `P_build_orchestration`.
 
 Controls run the same checker on mutated inputs, or on mutated copies of the declarations it
 inspects, and require the targeted diagnostic next to a passing baseline. A second registration
@@ -351,6 +365,101 @@ def lcbAntecedent (profile : Concrete.ImageTheorem.Profile)
     (n : NativeModels Env profile platform) (tools : NativeTools) (resolve : ToolResolver) (env : Env),
     lcbHandoff profile tools resolve output build ∧ lcbPremises n project output build ∧
     ConcreteChecks.NativeBoundary.runReadySpec n build.image env
+
+/-! ### Traced handoffs (step 7d.2)
+
+What a build's trace attests, restated: a record ran the pin with the executable bytes on the
+stage objects among its ordered inputs, wrote the outputs and exited 0; a pin resolves to the
+executable bytes of the first record that ran it; the build records are the bytes the jobs wrote.
+An attestation weakened to admit runs the trace does not record, or a build read from other
+bytes, is not these by body. -/
+
+def traceRan (t : Concrete.Native.Trace) (pin : ToolInvocation) (binary : ByteArray)
+    (objects inputs outputs : List ByteArray) : Prop :=
+  ∃ r ∈ t.records, r.step.pin? = some pin ∧ r.binary = binary ∧ r.localInputs = objects ∧
+    r.inputs = inputs ∧ r.outputs = outputs ∧ r.exitCode = 0
+
+def traceTools (t : Concrete.Native.Trace) : NativeTools :=
+  ⟨fun pin binary input output => traceRan t pin binary [input] [input] [output],
+   fun pin binary input output => traceRan t pin binary [input] [input] [output],
+   fun pin binary input output => traceRan t pin binary [input] [input] [output],
+   fun pin binary objects inputs image => traceRan t pin binary objects inputs [image]⟩
+
+def traceResolve (t : Concrete.Native.Trace) : ToolResolver :=
+  fun pin => (t.records.find? (·.step.pin? == some pin)).map (·.binary)
+
+def traceProduced (t : Concrete.Native.Trace) (path : System.FilePath) : ByteArray :=
+  (Concrete.Native.lookupPath path (t.records.flatMap fun r => r.step.outputs.zip r.outputs)).getD
+    .empty
+
+def traceInputs (t : Concrete.Native.Trace) (role : ToolRole) : List ByteArray :=
+  ((t.records.find? (·.step.role == .handoff role)).map (·.inputs)).getD []
+
+def traceLLVMBuild (t : Concrete.Native.Trace) : Concrete.Premises.RegistryLLVMBuild :=
+  ⟨traceProduced t "component.o", traceProduced t "launcher.o", traceInputs t .linker,
+    traceProduced t "llvm.exe"⟩
+
+def traceLCBBuild (t : Concrete.Native.Trace) : Concrete.Premises.RegistryLCBBuild :=
+  ⟨Concrete.Native.lcbRevision, LeanCompilerBackend.Verified.compilerBuildIdentity,
+    (traceInputs t .bodyAssembler).headD .empty, traceProduced t "lcb_rt.s",
+    traceProduced t "lcb_body.o", traceProduced t "lcb_rt.o", traceInputs t .linker,
+    traceProduced t "lcb.exe"⟩
+
+/-- An accepted trace of the plan of an LLVM output establishes the output's handoff at the plan's
+profile, for the runs it records. -/
+def llvmTracedHandoff : Prop :=
+  ∀ {p : Concrete.NativePolicy.Policy} {cwd : System.FilePath} {profile : Concrete.ImageTheorem.Profile}
+    {output : LLVMInput (checkerProfile .llvm profile)} {plan : Concrete.Native.Plan}
+    {trace : Concrete.Native.Trace},
+    Concrete.Native.llvmPlan p cwd output = .ok plan → Concrete.Native.check plan trace = .ok () →
+    llvmHandoff (plan.profile profile) (traceTools trace) (traceResolve trace) output
+      (traceLLVMBuild trace)
+
+/-- An accepted trace of the plan of an LCB output establishes the output's handoff at the plan's
+profile, for the runs it records. -/
+def lcbTracedHandoff : Prop :=
+  ∀ {p : Concrete.NativePolicy.Policy} {cwd : System.FilePath} {profile : Concrete.ImageTheorem.Profile}
+    {output : LCBInput (checkerProfile .lcb profile)} {plan : Concrete.Native.Plan}
+    {trace : Concrete.Native.Trace},
+    Concrete.Native.lcbPlan p cwd output = .ok plan → Concrete.Native.check plan trace = .ok () →
+    lcbHandoff (plan.profile profile) (traceTools trace) (traceResolve trace) output
+      (traceLCBBuild trace)
+
+/-- For a run of an LCB chain from a ready input, the image an accepted trace of the run's plan
+linked corresponds with the source program under the named LCB-path premises at the traced
+build. -/
+def lcbTracedImage : Prop :=
+  ∀ {bundle : CheckerBundle} {route : Route} {profile : Concrete.ImageTheorem.Profile},
+    Concrete.Chain.SlotChainProof (bundle (checkerProfile .lcb profile))
+      (Concrete.Chain.routeSlots route) →
+    ∀ (run : CheckerRun .lcb bundle route profile),
+    (Registry.pipeline (bundle (checkerProfile .lcb profile)) route).Ready run.input →
+    ∀ {p : Concrete.NativePolicy.Policy} {cwd : System.FilePath} {plan : Concrete.Native.Plan}
+      {trace : Concrete.Native.Trace},
+    Concrete.Native.lcbPlan p cwd (lcbOut run) = .ok plan → Concrete.Native.check plan trace = .ok () →
+    ∀ {Env : Type} {platform : TargetReference Env profile.target}
+      (n : NativeModels Env (plan.profile profile) platform),
+    lcbPremises n run.input.project (lcbOut (profile := profile) run) (traceLCBBuild trace) →
+    sourceImageOf n (bundle (checkerProfile .lcb profile)) run.input (traceLCBBuild trace).image
+
+/-- For a run of an LLVM chain from a ready input, under ISS-0156 at the run and the bundle's
+printer premise, the image an accepted trace of the run's plan linked corresponds with the source
+program under the named LLVM-path premises at the traced build. -/
+def llvmTracedImage : Prop :=
+  ∀ {bundle : CheckerBundle} {route : Route} {profile : Concrete.ImageTheorem.Profile},
+    Concrete.Chain.SlotChainProof (bundle (checkerProfile .llvm profile))
+      (Concrete.Chain.routeSlots route) →
+    ∀ (run : CheckerRun .llvm bundle route profile),
+    (Registry.pipeline (bundle (checkerProfile .llvm profile)) route).Ready run.input →
+    llvmSourceModules bundle route profile run →
+    registeredPrint (bundle (checkerProfile .llvm profile)) →
+    ∀ {p : Concrete.NativePolicy.Policy} {cwd : System.FilePath} {plan : Concrete.Native.Plan}
+      {trace : Concrete.Native.Trace},
+    Concrete.Native.llvmPlan p cwd (llvmOut run) = .ok plan → Concrete.Native.check plan trace = .ok () →
+    ∀ {Env : Type} {platform : TargetReference Env profile.target}
+      (n : NativeModels Env (plan.profile profile) platform),
+    llvmPremises n (llvmOut (profile := profile) run) (traceLLVMBuild trace) →
+    sourceImageOf n (bundle (checkerProfile .llvm profile)) run.input (traceLLVMBuild trace).image
 
 end TheoremChainContracts
 
@@ -1268,6 +1377,41 @@ def checkNonvacuity (witness run : Name) : MetaM (Except String Unit) := do
   unless same do return .error s!"{witness}: it is not the gate's LCB native antecedent at {run}"
   checkAxioms [witness]
 
+/-- The traced links of each backend the gate's inventory admits (step 7d.2, ISS-0157): the
+handoff an accepted trace establishes and its composition into the traced image, each with the
+gate's contract. -/
+def tracedOf : BackendKind → List (Name × Name)
+  | .lcb => [(``Concrete.Native.lcb_handoffs, ``TheoremChainContracts.lcbTracedHandoff),
+      (``Concrete.Native.lcb_tracedImage, ``TheoremChainContracts.lcbTracedImage)]
+  | .llvm => [(``Concrete.Native.llvm_handoffs, ``TheoremChainContracts.llvmTracedHandoff),
+      (``Concrete.Native.llvm_tracedImage, ``TheoremChainContracts.llvmTracedImage)]
+
+/-- The traced-link inventory on `backend` (`links`, `Concrete.Native.tracedLinks` in production) is
+exactly the gate's (`tracedOf`, in order); each is a theorem whose statement is by body the gate's
+contract; the traced image applies the composer (`composer`) and the traced handoff; and each
+depends only on the standard axioms. -/
+def checkTraced (backend : BackendKind) (links : List Name) (composer : Name)
+    (expected : List (Name × Name) := tracedOf backend) : MetaM (Except String Unit) := do
+  unless links == expected.map (·.1) do
+    return .error s!"{backendName backend} traced links: not the gate's inventory"
+  for (thm, contract) in expected do
+    let some info := (← getEnv).find? thm
+      | return .error s!"{backendName backend} traced links: no theorem {thm}"
+    unless info matches .thmInfo _ do
+      return .error s!"{backendName backend} traced links: {thm} is not a theorem"
+    let same ← try withDefault <| isDefEq info.type (mkConst contract) catch _ => pure false
+    unless same do
+      return .error s!"{backendName backend} traced links: {thm} is not the gate's contract {contract}"
+  match expected with
+  | [(handoff, _), (image, _)] =>
+    let some value := (← getEnv).find? image >>= (·.value? (allowOpaque := true))
+      | return .error s!"{backendName backend} traced links: no proof of {image}"
+    let used := value.getUsedConstants
+    unless used.contains composer && used.contains handoff do
+      return .error s!"{backendName backend} traced links: {image} does not apply {composer} to {handoff}"
+  | _ => return .error s!"{backendName backend} traced links: malformed inventory"
+  checkAxioms links
+
 /-- The checks of the composer and its continuation, which no registration input reaches. -/
 def checkComposition : MetaM (Except String Unit) := do
   if let .error e ← checkComposer ``Concrete.Chain.compose then return .error e
@@ -1275,6 +1419,9 @@ def checkComposition : MetaM (Except String Unit) := do
   if let .error e ← checkContinuation .llvm (continuation .llvm) ``Concrete.Chain.Gaps then return .error e
   if let .error e ← checkProvedLinks .lcb (provedLinks .lcb) ``Concrete.Chain.compose then return .error e
   if let .error e ← checkProvedLinks .llvm (provedLinks .llvm) ``Concrete.Chain.compose then return .error e
+  for b in [BackendKind.lcb, .llvm] do
+    if let .error e ← checkTraced b (Concrete.Native.tracedLinks b) ``Concrete.Chain.compose then
+      return .error e
   if let .error e ← checkNativeRun ``Concrete.Premises.NativeRun then return .error e
   if let .error e ← ConcreteChecks.NativeBoundary.check then return .error e
   if let .error e ← checkNonvacuity
@@ -1304,6 +1451,24 @@ end TheoremChain
 namespace TheoremChainControls
 
 open Concrete.Slice0EndToEnd
+
+/-- An attestation that admits every run, whether or not a trace records it. -/
+def vacuousTools : Concrete.ImageTheorem.NativeTools :=
+  ⟨fun _ _ _ _ => True, fun _ _ _ _ => True, fun _ _ _ _ => True, fun _ _ _ _ _ => True⟩
+
+/-- The traced LLVM handoff at the vacuous attestation: proved from the production theorem, but
+not the gate's contract (the attestation no longer binds the runs to the trace). -/
+theorem weakLLVMHandoff {p : Concrete.NativePolicy.Policy} {cwd : System.FilePath}
+    {profile : Concrete.ImageTheorem.Profile}
+    {output : LLVMInput (TheoremChainContracts.checkerProfile .llvm profile)}
+    {plan : Concrete.Native.Plan} {trace : Concrete.Native.Trace}
+    (planned : Concrete.Native.llvmPlan p cwd output = .ok plan)
+    (accepted : Concrete.Native.check plan trace = .ok ()) :
+    TheoremChainContracts.llvmHandoff (plan.profile profile) vacuousTools
+      (TheoremChainContracts.traceResolve trace) output (TheoremChainContracts.traceLLVMBuild trace) := by
+  obtain ⟨⟨p0, b0, i0, r0, _⟩, ⟨p1, b1, i1, r1, _⟩, ⟨p2, b2, i2, r2, _⟩⟩ :=
+    Concrete.Native.llvm_handoffs planned accepted
+  exact ⟨⟨p0, b0, i0, r0, trivial⟩, ⟨p1, b1, i1, r1, trivial⟩, ⟨p2, b2, i2, r2, trivial⟩⟩
 
 /-- A sequence with the empty SSA pass block dropped: well typed, but not the route. -/
 def droppedSlots : SlotSeq .source .output :=
@@ -2139,6 +2304,23 @@ open TheoremChain in
   expectFailure "proved links the composition does not use (a composer that is only the checked run conclusion)"
     "lcb continuation: Concrete.Chain.checked_refines does not use Concrete.Chain.lcb_output_linkInputs (output -> link inputs)"
     (← checkProvedLinks .lcb (provedLinks .lcb) ``Concrete.Chain.checked_refines)
+  -- The traced links (7d.2): the inventory is the gate's, each statement is its contract by body,
+  -- and the traced image applies the composer to the traced handoff.
+  for b in [BackendKind.lcb, .llvm] do
+    if let .error e ← checkTraced b (Concrete.Native.tracedLinks b) ``Concrete.Chain.compose then
+      throwError "theorem chain baseline: the traced links fail: {e}"
+  expectFailure "a dropped traced link (the LLVM traced image)"
+    "llvm traced links: not the gate's inventory"
+    (← checkTraced .llvm ((Concrete.Native.tracedLinks .llvm).take 1) ``Concrete.Chain.compose)
+  expectFailure "a traced image that does not apply the composer"
+    "lcb traced links: Concrete.Native.lcb_tracedImage does not apply Concrete.Chain.checked_refines"
+    (← checkTraced .lcb (Concrete.Native.tracedLinks .lcb) ``Concrete.Chain.checked_refines)
+  expectFailure "a traced handoff whose attestation admits runs the trace does not record"
+    "llvm traced links: TheoremChainControls.weakLLVMHandoff is not the gate's contract"
+    (← checkTraced .llvm [``TheoremChainControls.weakLLVMHandoff, ``Concrete.Native.llvm_tracedImage]
+      ``Concrete.Chain.compose
+      [(``TheoremChainControls.weakLLVMHandoff, ``TheoremChainContracts.llvmTracedHandoff),
+       (``Concrete.Native.llvm_tracedImage, ``TheoremChainContracts.llvmTracedImage)])
   -- The shared native boundary is pinned against the gate's own restatement
   -- (`ConcreteChecks.NativeBoundary`): field-for-field copies of `ImagePremises` and
   -- `LaunchReady` pass, and Codex's impossible field, a premise replaced by `False`, a copy in

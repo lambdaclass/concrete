@@ -1978,6 +1978,9 @@ Concrete.Driver.Reference.Run.mk.sizeOf_spec
 Concrete.Driver.Reference.instDecidableEqRun.decEq._proof_1	
 Concrete.Driver.Reference.instDecidableEqRun.decEq._proof_2	
 Concrete.Driver.Reference.instDecidableEqRun.decEq._proof_3	
+Concrete.Driver.Selection.mk.inj	Classical.choice Quot.sound propext
+Concrete.Driver.Selection.mk.injEq	Classical.choice Quot.sound propext
+Concrete.Driver.Selection.mk.sizeOf_spec	Classical.choice Quot.sound propext
 Concrete.Driver.SlotBinding.passes.inj	
 Concrete.Driver.SlotBinding.passes.injEq	propext
 Concrete.Driver.SlotBinding.passes.sizeOf_spec	
@@ -2043,6 +2046,8 @@ Concrete.Driver.run_erase	Classical.choice Quot.sound propext
 Concrete.Driver.run_realizes_llvm	Classical.choice Quot.sound propext
 Concrete.Driver.run_refines	Classical.choice Quot.sound propext
 Concrete.Driver.select.eq_1	Classical.choice Quot.sound propext
+Concrete.Driver.selectBuild._proof_1	
+Concrete.Driver.selectBuild._proof_2	
 Concrete.Driver.selectClaim_ok	Quot.sound propext
 Concrete.Driver.select_ok_iff	Classical.choice Quot.sound propext	+2 simp auxiliaries
 Concrete.Driver.select_slice0	Classical.choice Quot.sound propext
@@ -5876,6 +5881,242 @@ Concrete.Memory.walkEntries.match_1.congr_eq_2
 Concrete.Memory.walkEntries_closed	Quot.sound propext
 Concrete.Memory.walkEntries_invariant	Quot.sound propext
 Concrete.Memory.write_refused_under_loan	Quot.sound propext
+Concrete.Native.AcceptedFrom.cons_inv	Classical.choice Quot.sound propext
+Concrete.Native.AcceptedFrom.nil_inv	Classical.choice Quot.sound propext
+Concrete.Native.AcceptedFrom.steps	Classical.choice Quot.sound propext
+Concrete.Native.Action.lowerRuntime.inj	
+Concrete.Native.Action.lowerRuntime.injEq	propext
+Concrete.Native.Action.lowerRuntime.sizeOf_spec	
+Concrete.Native.Action.process.inj	
+Concrete.Native.Action.process.injEq	propext
+Concrete.Native.Action.process.sizeOf_spec	
+Concrete.Native.InputsOk.localBytes	Classical.choice Quot.sound propext
+Concrete.Native.InputsOk.single	Classical.choice Quot.sound propext
+Concrete.Native.Plan.mk.inj	
+Concrete.Native.Plan.mk.injEq	propext
+Concrete.Native.Plan.mk.sizeOf_spec	
+Concrete.Native.Plan.pins_eq	
+Concrete.Native.Plan.profile_tools	
+Concrete.Native.Reason.executable.inj	
+Concrete.Native.Reason.executable.injEq	propext
+Concrete.Native.Reason.executable.sizeOf_spec	
+Concrete.Native.Reason.executableBytes.inj	
+Concrete.Native.Reason.executableBytes.injEq	propext
+Concrete.Native.Reason.executableBytes.sizeOf_spec	
+Concrete.Native.Reason.exit.inj	
+Concrete.Native.Reason.exit.injEq	propext
+Concrete.Native.Reason.exit.sizeOf_spec	
+Concrete.Native.Reason.extraJob.inj	
+Concrete.Native.Reason.extraJob.injEq	propext
+Concrete.Native.Reason.extraJob.sizeOf_spec	
+Concrete.Native.Reason.inputCount.inj	
+Concrete.Native.Reason.inputCount.injEq	propext
+Concrete.Native.Reason.inputCount.sizeOf_spec	
+Concrete.Native.Reason.invocation.inj	
+Concrete.Native.Reason.invocation.injEq	propext
+Concrete.Native.Reason.invocation.sizeOf_spec	
+Concrete.Native.Reason.jobOrder.inj	
+Concrete.Native.Reason.jobOrder.injEq	propext
+Concrete.Native.Reason.jobOrder.sizeOf_spec	
+Concrete.Native.Reason.lowering.inj	
+Concrete.Native.Reason.lowering.injEq	propext
+Concrete.Native.Reason.lowering.sizeOf_spec	
+Concrete.Native.Reason.missingJob.inj	
+Concrete.Native.Reason.missingJob.injEq	propext
+Concrete.Native.Reason.missingJob.sizeOf_spec	
+Concrete.Native.Reason.outputCount.inj	
+Concrete.Native.Reason.outputCount.injEq	propext
+Concrete.Native.Reason.outputCount.sizeOf_spec	
+Concrete.Native.Reason.substitutedInput.inj	
+Concrete.Native.Reason.substitutedInput.injEq	propext
+Concrete.Native.Reason.substitutedInput.sizeOf_spec	
+Concrete.Native.Record.localInputs_eq	propext
+Concrete.Native.Record.mk.inj	
+Concrete.Native.Record.mk.injEq	propext
+Concrete.Native.Record.mk.sizeOf_spec	
+Concrete.Native.Role.analysis.sizeOf_spec	
+Concrete.Native.Role.handoff.inj	
+Concrete.Native.Role.handoff.injEq	propext
+Concrete.Native.Role.handoff.sizeOf_spec	
+Concrete.Native.Step.inputs_lower	
+Concrete.Native.Step.inputs_process	
+Concrete.Native.Step.loweringOk._sparseCasesOn_3.else_eq	propext
+Concrete.Native.Step.loweringOk._sparseCasesOn_4.else_eq	propext
+Concrete.Native.Step.loweringOk.eq_1	Classical.choice Quot.sound propext
+Concrete.Native.Step.loweringOk.eq_2	Classical.choice Quot.sound propext
+Concrete.Native.Step.loweringOk.eq_3	Classical.choice Quot.sound propext
+Concrete.Native.Step.mk.inj	
+Concrete.Native.Step.mk.injEq	propext
+Concrete.Native.Step.mk.sizeOf_spec	
+Concrete.Native.Step.outputs_lower	
+Concrete.Native.Step.outputs_process	
+Concrete.Native.Step.pin?_handoff	
+Concrete.Native.Step.produce.eq_1	
+Concrete.Native.Step.tool_lower	
+Concrete.Native.StepAccepted.binary	Classical.choice Quot.sound propext
+Concrete.Native.StepAccepted.exit	Classical.choice Quot.sound propext
+Concrete.Native.StepAccepted.inputs	Classical.choice Quot.sound propext
+Concrete.Native.StepAccepted.lowered	Classical.choice Quot.sound propext
+Concrete.Native.StepAccepted.lowering	Classical.choice Quot.sound propext
+Concrete.Native.StepAccepted.output	Classical.choice Quot.sound propext
+Concrete.Native.StepAccepted.outputs	Classical.choice Quot.sound propext
+Concrete.Native.StepAccepted.step	Classical.choice Quot.sound propext
+Concrete.Native.Trace.inputsOf.eq_1	
+Concrete.Native.Trace.lcbBuild.eq_1	
+Concrete.Native.Trace.llvmBuild.eq_1	
+Concrete.Native.Trace.mk.inj	
+Concrete.Native.Trace.mk.injEq	propext
+Concrete.Native.Trace.mk.sizeOf_spec	
+Concrete.Native.Trace.produced.eq_1	
+Concrete.Native.Trace.resolve.eq_1	
+Concrete.Native.checkFrom.eq_1	Classical.choice Quot.sound propext
+Concrete.Native.checkFrom.eq_2	Classical.choice Quot.sound propext
+Concrete.Native.checkFrom.eq_3	Classical.choice Quot.sound propext
+Concrete.Native.checkFrom.eq_4	Classical.choice Quot.sound propext
+Concrete.Native.checkFrom.eq_def	Classical.choice Quot.sound propext
+Concrete.Native.checkFrom_sound	Classical.choice Quot.sound propext
+Concrete.Native.checkInputs.eq_1	Classical.choice Quot.sound propext
+Concrete.Native.checkInputs.eq_2	Classical.choice Quot.sound propext
+Concrete.Native.checkInputs.eq_3	Classical.choice Quot.sound propext
+Concrete.Native.checkInputs.eq_def	Classical.choice Quot.sound propext
+Concrete.Native.checkInputs_sound	Classical.choice Quot.sound propext
+Concrete.Native.checkStep_sound	Classical.choice Quot.sound propext
+Concrete.Native.check_steps	Classical.choice Quot.sound propext
+Concrete.Native.inputOk.eq_1	Classical.choice Quot.sound propext
+Concrete.Native.inputOk.eq_2	Classical.choice Quot.sound propext
+Concrete.Native.instDecidableEqAction.decEq._proof_1	
+Concrete.Native.instDecidableEqAction.decEq._proof_2	
+Concrete.Native.instDecidableEqAction.decEq._proof_3	
+Concrete.Native.instDecidableEqAction.decEq._proof_4	
+Concrete.Native.instDecidableEqAction.decEq._proof_5	
+Concrete.Native.instDecidableEqAction.decEq._proof_6	
+Concrete.Native.instDecidableEqAction.decEq._proof_7	
+Concrete.Native.instDecidableEqAction.decEq._proof_8	
+Concrete.Native.instDecidableEqReason.decEq._proof_1	
+Concrete.Native.instDecidableEqReason.decEq._proof_10	
+Concrete.Native.instDecidableEqReason.decEq._proof_11	
+Concrete.Native.instDecidableEqReason.decEq._proof_12	
+Concrete.Native.instDecidableEqReason.decEq._proof_13	
+Concrete.Native.instDecidableEqReason.decEq._proof_14	
+Concrete.Native.instDecidableEqReason.decEq._proof_15	
+Concrete.Native.instDecidableEqReason.decEq._proof_16	
+Concrete.Native.instDecidableEqReason.decEq._proof_17	
+Concrete.Native.instDecidableEqReason.decEq._proof_18	
+Concrete.Native.instDecidableEqReason.decEq._proof_19	
+Concrete.Native.instDecidableEqReason.decEq._proof_2	
+Concrete.Native.instDecidableEqReason.decEq._proof_20	
+Concrete.Native.instDecidableEqReason.decEq._proof_21	
+Concrete.Native.instDecidableEqReason.decEq._proof_22	
+Concrete.Native.instDecidableEqReason.decEq._proof_23	
+Concrete.Native.instDecidableEqReason.decEq._proof_24	
+Concrete.Native.instDecidableEqReason.decEq._proof_25	
+Concrete.Native.instDecidableEqReason.decEq._proof_26	
+Concrete.Native.instDecidableEqReason.decEq._proof_27	
+Concrete.Native.instDecidableEqReason.decEq._proof_28	
+Concrete.Native.instDecidableEqReason.decEq._proof_29	
+Concrete.Native.instDecidableEqReason.decEq._proof_3	
+Concrete.Native.instDecidableEqReason.decEq._proof_4	
+Concrete.Native.instDecidableEqReason.decEq._proof_5	
+Concrete.Native.instDecidableEqReason.decEq._proof_6	
+Concrete.Native.instDecidableEqReason.decEq._proof_7	
+Concrete.Native.instDecidableEqReason.decEq._proof_8	
+Concrete.Native.instDecidableEqReason.decEq._proof_9	
+Concrete.Native.instDecidableEqRole.decEq._proof_1	
+Concrete.Native.instDecidableEqRole.decEq._proof_2	
+Concrete.Native.instDecidableEqRole.decEq._proof_3	
+Concrete.Native.instDecidableEqRole.decEq._proof_4	
+Concrete.Native.instDecidableEqStep.decEq._proof_1	
+Concrete.Native.instDecidableEqStep.decEq._proof_2	
+Concrete.Native.instDecidableEqStep.decEq._proof_3	
+Concrete.Native.lcbPlan.eq_1	Classical.choice Quot.sound propext
+Concrete.Native.lcbPlan_ok	Classical.choice Quot.sound propext
+Concrete.Native.lcb_handoffs	Classical.choice Quot.sound propext
+Concrete.Native.lcb_runtimeLowered	Classical.choice Quot.sound propext
+Concrete.Native.lcb_tracedImage	Classical.choice Quot.sound propext
+Concrete.Native.llvmPlan.eq_1	Classical.choice Quot.sound propext
+Concrete.Native.llvmPlan_ok	Classical.choice Quot.sound propext
+Concrete.Native.llvm_handoffs	Classical.choice Quot.sound propext
+Concrete.Native.llvm_tracedImage	Classical.choice Quot.sound propext
+Concrete.Native.localBytes.eq_1	propext
+Concrete.Native.localBytes.eq_2	propext
+Concrete.Native.localBytes.eq_def	propext
+Concrete.Native.lookupPath_append	propext
+Concrete.Native.lookupPath_cons	
+Concrete.Native.lookupPath_nil	
+Concrete.Native.pinnedLCBRevision_eq	
+Concrete.NativePolicy.DarwinSDK.mk.inj	
+Concrete.NativePolicy.DarwinSDK.mk.injEq	propext
+Concrete.NativePolicy.DarwinSDK.mk.sizeOf_spec	
+Concrete.NativePolicy.Host.mk.inj	
+Concrete.NativePolicy.Host.mk.injEq	propext
+Concrete.NativePolicy.Host.mk.sizeOf_spec	
+Concrete.NativePolicy.Identity.mk.inj	
+Concrete.NativePolicy.Identity.mk.injEq	propext
+Concrete.NativePolicy.Identity.mk.sizeOf_spec	
+Concrete.NativePolicy.Input.local.inj	
+Concrete.NativePolicy.Input.local.injEq	propext
+Concrete.NativePolicy.Input.local.sizeOf_spec	
+Concrete.NativePolicy.Input.localPath?.eq_1	
+Concrete.NativePolicy.Input.localPath?.eq_2	
+Concrete.NativePolicy.Input.pinned.inj	
+Concrete.NativePolicy.Input.pinned.injEq	propext
+Concrete.NativePolicy.Input.pinned.sizeOf_spec	
+Concrete.NativePolicy.Job.mk.inj	
+Concrete.NativePolicy.Job.mk.injEq	propext
+Concrete.NativePolicy.Job.mk.sizeOf_spec	
+Concrete.NativePolicy.Musl.mk.inj	
+Concrete.NativePolicy.Musl.mk.injEq	propext
+Concrete.NativePolicy.Musl.mk.sizeOf_spec	
+Concrete.NativePolicy.Platform.armDarwin.inj	
+Concrete.NativePolicy.Platform.armDarwin.injEq	propext
+Concrete.NativePolicy.Platform.armDarwin.sizeOf_spec	
+Concrete.NativePolicy.Platform.armLinux.inj	
+Concrete.NativePolicy.Platform.armLinux.injEq	propext
+Concrete.NativePolicy.Platform.armLinux.sizeOf_spec	
+Concrete.NativePolicy.Platform.x86Linux.inj	
+Concrete.NativePolicy.Platform.x86Linux.injEq	propext
+Concrete.NativePolicy.Platform.x86Linux.sizeOf_spec	
+Concrete.NativePolicy.Policy.assemble_eq	Classical.choice Quot.sound propext
+Concrete.NativePolicy.Policy.codeJob_orderedInputs	Classical.choice Quot.sound propext
+Concrete.NativePolicy.Policy.codeJob_outputs	Classical.choice Quot.sound propext
+Concrete.NativePolicy.Policy.compile_eq	Classical.choice Quot.sound propext
+Concrete.NativePolicy.Policy.link.eq_1	Classical.choice Quot.sound propext
+Concrete.NativePolicy.Policy.linkInputs.eq_1	Classical.choice Quot.sound propext
+Concrete.NativePolicy.Policy.linkReexports.eq_1	Classical.choice Quot.sound propext
+Concrete.NativePolicy.Policy.link_orderedInputs_locals	Classical.choice Quot.sound propext
+Concrete.NativePolicy.Policy.link_outputs	Classical.choice Quot.sound propext
+Concrete.NativePolicy.Policy.mk.inj	Classical.choice Quot.sound propext
+Concrete.NativePolicy.Policy.mk.injEq	Classical.choice Quot.sound propext
+Concrete.NativePolicy.Policy.mk.sizeOf_spec	Classical.choice Quot.sound propext
+Concrete.NativePolicy.Target.armDarwin.sizeOf_spec	
+Concrete.NativePolicy.Target.armLinux.sizeOf_spec	
+Concrete.NativePolicy.Target.ofNat_ctorIdx	
+Concrete.NativePolicy.Target.x86Linux.sizeOf_spec	
+Concrete.NativePolicy.Tool.mk.inj	
+Concrete.NativePolicy.Tool.mk.injEq	propext
+Concrete.NativePolicy.Tool.mk.sizeOf_spec	
+Concrete.NativePolicy.instDecidableEqIdentity.decEq._proof_1	
+Concrete.NativePolicy.instDecidableEqIdentity.decEq._proof_2	
+Concrete.NativePolicy.instDecidableEqIdentity.decEq._proof_3	
+Concrete.NativePolicy.instDecidableEqIdentity.decEq._proof_4	
+Concrete.NativePolicy.instDecidableEqInput.decEq._proof_1	
+Concrete.NativePolicy.instDecidableEqInput.decEq._proof_2	
+Concrete.NativePolicy.instDecidableEqInput.decEq._proof_3	
+Concrete.NativePolicy.instDecidableEqInput.decEq._proof_4	
+Concrete.NativePolicy.instDecidableEqInput.decEq._proof_5	
+Concrete.NativePolicy.instDecidableEqInput.decEq._proof_6	
+Concrete.NativePolicy.instDecidableEqJob.decEq._proof_1	
+Concrete.NativePolicy.instDecidableEqJob.decEq._proof_2	
+Concrete.NativePolicy.instDecidableEqJob.decEq._proof_3	
+Concrete.NativePolicy.instDecidableEqJob.decEq._proof_4	
+Concrete.NativePolicy.instDecidableEqJob.decEq._proof_5	
+Concrete.NativePolicy.instDecidableEqJob.decEq._proof_6	
+Concrete.NativePolicy.instDecidableEqJob.decEq._proof_7	
+Concrete.NativePolicy.instDecidableEqTarget._proof_1	
+Concrete.NativePolicy.instDecidableEqTarget._proof_2	
+Concrete.NativePolicy.instDecidableEqTool.decEq._proof_1	
+Concrete.NativePolicy.instDecidableEqTool.decEq._proof_2	
+Concrete.NativePolicy.instDecidableEqTool.decEq._proof_3	
 Concrete.Origins.appendTrap.eq_1	
 Concrete.Origins.appendTrap_binds	Quot.sound propext
 Concrete.Origins.appendTrap_preserves_lookup	Classical.choice Quot.sound propext
@@ -11922,6 +12163,35 @@ _private.Concrete.Memory.Validate.0.List.filter.match_1.eq_1
 _private.Concrete.Memory.Validate.0.List.filter.match_1.eq_2	
 _private.Concrete.Memory.Validate.0.Option.bind.match_1.eq_1	
 _private.Concrete.Memory.Validate.0.Option.bind.match_1.eq_2	
+_private.Concrete.Native.Handoff.0.Concrete.Native.invocation_of	
+_private.Concrete.Native.Handoff.0.Concrete.Native.lcb_accepted	Classical.choice Quot.sound propext
+_private.Concrete.Native.Handoff.0.Concrete.Native.map_some_inj	Quot.sound propext
+_private.Concrete.Native.Plan.0.Except.map.match_1.eq_1	
+_private.Concrete.Native.Plan.0.Except.map.match_1.eq_2	
+_private.Concrete.Native.Policy.0.Concrete.NativePolicy.instReprInput.repr.match_1.eq_1	
+_private.Concrete.Native.Policy.0.Concrete.NativePolicy.instReprInput.repr.match_1.eq_2	
+_private.Concrete.Native.Trace.0.Concrete.Native.Step.loweringOk.match_1.eq_1	
+_private.Concrete.Native.Trace.0.Concrete.Native.Step.loweringOk.match_1.eq_2	
+_private.Concrete.Native.Trace.0.Concrete.Native.Step.loweringOk.match_3.eq_1	propext
+_private.Concrete.Native.Trace.0.Concrete.Native.Step.loweringOk.match_3.eq_2	propext
+_private.Concrete.Native.Trace.0.Concrete.Native.Step.loweringOk.match_3.eq_3	propext
+_private.Concrete.Native.Trace.0.Concrete.Native.checkFrom.match_1.eq_1	
+_private.Concrete.Native.Trace.0.Concrete.Native.checkFrom.match_1.eq_2	
+_private.Concrete.Native.Trace.0.Concrete.Native.checkFrom.match_1.eq_3	
+_private.Concrete.Native.Trace.0.Concrete.Native.checkFrom.match_1.eq_4	
+_private.Concrete.Native.Trace.0.Concrete.Native.checkInputs.match_1.eq_1	propext
+_private.Concrete.Native.Trace.0.Concrete.Native.checkInputs.match_1.eq_2	propext
+_private.Concrete.Native.Trace.0.Concrete.Native.checkInputs.match_1.eq_3	propext
+_private.Concrete.Native.Trace.0.Concrete.Native.checkStep.match_1.eq_1	
+_private.Concrete.Native.Trace.0.Concrete.Native.checkStep.match_1.eq_2	
+_private.Concrete.Native.Trace.0.Concrete.Native.inputOk.match_1.eq_1	
+_private.Concrete.Native.Trace.0.Concrete.Native.inputOk.match_1.eq_2	
+_private.Concrete.Native.Trace.0.Concrete.Native.localBytes.match_1.eq_1	
+_private.Concrete.Native.Trace.0.Concrete.Native.localBytes.match_1.eq_2	
+_private.Concrete.Native.Trace.0.Concrete.Native.localBytes.match_3.eq_1	propext
+_private.Concrete.Native.Trace.0.Concrete.Native.localBytes.match_3.eq_2	propext
+_private.Concrete.Native.Trace.0.Except.map.match_1.eq_1	
+_private.Concrete.Native.Trace.0.Except.map.match_1.eq_2	
 _private.Concrete.Origins.0.Concrete.Origins.validateLocation.match_1.eq_1	Quot.sound propext
 _private.Concrete.Origins.0.Concrete.Origins.validateLocation.match_1.eq_2	Quot.sound propext
 _private.Concrete.Parse.0.Concrete.Lex.lexStream.match_3.eq_1	Classical.choice Quot.sound propext

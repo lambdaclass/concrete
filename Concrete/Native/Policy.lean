@@ -169,7 +169,10 @@ def decode (expected : Target) (raw : String) : Except String Policy := do
       fields platform ["libSystem", "stubs"]
       let dylib ← input "libSystem"
       require (dylib.path == sysroot / "usr/lib/libSystem.tbd") "invalid SDK linker input"
-      let stubs ← decodeFiles (← field platform "stubs")
+      let entries : Array Json ← field platform "stubs"
+      let stubs ← entries.mapM decodeIdentity
+      let paths := stubs.toList.map (·.path)
+      require (paths.eraseDups.length == paths.length) "duplicate SDK reexport path"
       let stubPrefix := (sysroot / "usr/lib").toString ++ "/"
       for stub in stubs do
         require (stub.path.toString.startsWith stubPrefix && stub.path.toString.endsWith ".tbd" &&
@@ -254,10 +257,16 @@ def Policy.linkInputs (p : Policy) (objects : Array FilePath) : Array String × 
       "-no_uuid", "-adhoc_codesign", "-Z", "-syslibroot", p.sysroot.toString],
       objects.push (.pinned sdk.libSystem))
 
+/-- Implicit Darwin link inputs in linker traversal order. Only the explicit inputs become argv. -/
+def Policy.linkReexports (p : Policy) : Array Input :=
+  match p.platform with
+  | .armDarwin sdk => sdk.stubs.map Input.pinned
+  | .x86Linux _ | .armLinux _ => #[]
+
 def Policy.link (p : Policy) (cwd : FilePath) (objects : Array FilePath) (output : FilePath) : Job :=
   let (flags, inputs) := p.linkInputs objects
   ⟨p.linker, flags ++ inputs.map (·.path.toString) ++ #["-o", output.toString],
-    environment.push ("TMPDIR", cwd.toString), cwd, #[output], inputs⟩
+    environment.push ("TMPDIR", cwd.toString), cwd, #[output], inputs ++ p.linkReexports⟩
 
 theorem Policy.compile_eq (p : Policy) : p.compile = p.codeJob "ir" := rfl
 
@@ -269,19 +278,17 @@ theorem Policy.codeJob_orderedInputs (p : Policy) (lang : String) (cwd input out
 theorem Policy.codeJob_outputs (p : Policy) (lang : String) (cwd input output : FilePath) :
     (p.codeJob lang cwd input output).outputs = #[output] := rfl
 
-theorem Policy.link_orderedInputs (p : Policy) (cwd : FilePath) (objects : Array FilePath)
-    (output : FilePath) : (p.link cwd objects output).orderedInputs = (p.linkInputs objects).2 := rfl
-
 theorem Policy.link_outputs (p : Policy) (cwd : FilePath) (objects : Array FilePath)
     (output : FilePath) : (p.link cwd objects output).outputs = #[output] := rfl
 
 /-- The stage inputs of a link are exactly the backend's objects, in order. -/
-theorem Policy.linkInputs_locals (p : Policy) (objects : Array FilePath) :
-    (p.linkInputs objects).2.toList.filterMap Input.localPath? = objects.toList := by
+theorem Policy.link_orderedInputs_locals (p : Policy) (cwd : FilePath) (objects : Array FilePath)
+    (output : FilePath) :
+    (p.link cwd objects output).orderedInputs.toList.filterMap Input.localPath? = objects.toList := by
   rcases p with ⟨_, _, _, _, platform, _, _⟩
   have local_ : Input.localPath? ∘ Input.local = some := rfl
-  cases platform <;> simp [Policy.linkInputs, List.filterMap_map, local_, List.filterMap_cons,
-    Input.localPath?]
+  cases platform <;> simp [Policy.link, Policy.linkInputs, Policy.linkReexports, List.filterMap_map,
+    local_, List.filterMap_cons, Input.localPath?, Function.comp_def]
 
 def Policy.inspect (p : Policy) (cwd image : FilePath) : Job :=
   let (tool, flags) := match p.platform with

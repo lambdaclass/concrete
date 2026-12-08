@@ -337,8 +337,8 @@ private def graphCheck (p : Policy) (attrs : Json) : IO Unit := do
     ensure (p.runtimeLibraries.map (·.path) == libs)
       s!"policy Mach-O dependency paths differ: expected {libs}, found {p.runtimeLibraries.map (·.path)}"
     let stubs := (← sdkOrder p.sysroot).toList.drop 1 |>.toArray
-    ensure (sdk.stubs.map (·.path) == stubs.qsort (fun a b => a.toString < b.toString))
-      s!"policy differs from the SDK reexport set of {sdk.libSystem.path}"
+    ensure (sdk.stubs.map (·.path) == stubs)
+      s!"policy differs from the SDK reexport order of {sdk.libSystem.path}"
   | .x86Linux m | .armLinux m =>
     ensure (m.readelf.identity.path == llvm / "bin/llvm-readelf" && m.readelf.revision == revision)
       "incorrect ELF inspector"

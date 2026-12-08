@@ -111,8 +111,7 @@ theorem llvm_handoffs {p : Policy} {cwd : FilePath} {profile : ImageTheorem.Prof
   simp at lc ll
   subst lc ll
   have h2 : localBytes _ i2 = [c0, c1] := map_some_inj (by
-    rw [InputsOk.localBytes a2.inputs, Step.inputs_process, Policy.link_orderedInputs,
-      Policy.linkInputs_locals]
+    rw [InputsOk.localBytes a2.inputs, Step.inputs_process, Policy.link_orderedInputs_locals]
     simp)
   refine ⟨⟨_, b0, ?_, ?_, ⟨_, List.mem_cons_self .., Step.pin?_handoff _ _, rfl, rfl, rfl, ?_, a0.exit⟩⟩,
     ⟨_, b1, ?_, ?_, ⟨_, List.mem_cons_of_mem _ (List.mem_cons_self ..), Step.pin?_handoff _ _, rfl,
@@ -168,8 +167,7 @@ private theorem lcb_accepted {p : Policy} {cwd : FilePath} {profile : ImageTheor
   subst lb lr ls
   -- The link reads exactly the two objects, in order.
   have h3 : localBytes _ i3 = [ob, orr] := map_some_inj (by
-    rw [InputsOk.localBytes a3.inputs, Step.inputs_process, Policy.link_orderedInputs,
-      Policy.linkInputs_locals]
+    rw [InputsOk.localBytes a3.inputs, Step.inputs_process, Policy.link_orderedInputs_locals]
     simp)
   refine ⟨⟨pinnedLCBRevision_eq, rfl, ⟨body, assembled, ?_⟩,
     ⟨_, b1, ?_, ?_, ⟨_, List.mem_cons_of_mem _ (List.mem_cons_self ..), Step.pin?_handoff _ _, rfl,
@@ -247,5 +245,12 @@ theorem llvm_tracedImage {bundle : Bundle} {route : Route} {profile : ImageTheor
     Chain.SourceImage n (bundle (nativeProfile .llvm profile)) run.input trace.llvmBuild.image :=
   (Chain.compose (profile := plan.profile profile) spine (retool plan run) ready).2 gap print n
     trace.tools trace.resolve trace.llvmBuild (llvm_handoffs planned accepted) premises
+
+/-- The traced links of each backend's continuation (ISS-0157), for the theorem-chain gate: the
+handoff an accepted trace establishes, and its composition with the chain composer into the traced
+image. -/
+def tracedLinks : BackendKind → List Lean.Name
+  | .lcb => [``lcb_handoffs, ``lcb_tracedImage]
+  | .llvm => [``llvm_handoffs, ``llvm_tracedImage]
 
 end Concrete.Native
