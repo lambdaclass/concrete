@@ -938,4 +938,129 @@ theorem framePlaceImage_lookup {V : Type} {certificate : List ZSTComponent} {fn 
   lookup_projectRows _ table image fun row member hit =>
     framePlaceImage_kept_injective (declared row member) sourceDeclared hit image
 
+private theorem materialized_key_preimage {certificate : List ZSTComponent} {fn : FnId}
+    {locals : LocalTypes language.operands.Ty} {graph : SSAGraph lang} {root : PlaceId}
+    (below : root.id < graphBase (locals.filter (fun row => !(erasedRoots certificate fn).contains row.1))
+      {graph with blocks := graph.blocks.map (eraseBlock certificate fn)})
+    {key : PlaceId} (image : framePlaceImage certificate fn locals graph key = some root) : key = root := by
+  by_cases localKey : key.id < graphBase locals graph
+  · unfold framePlaceImage placeImage at image
+    simp only [localKey, ↓reduceIte] at image
+    split at image
+    · contradiction
+    · exact Option.some.inj image
+  · have keyId := placeImage_virtual_key certificate fn _ _ key (Nat.le_of_not_gt localKey) image
+    change root.id = graphBase (locals.filter (fun row => !(erasedRoots certificate fn).contains row.1))
+      {graph with blocks := graph.blocks.map (eraseBlock certificate fn)} +
+        (key.id - graphBase locals graph) at keyId
+    omega
+
+private theorem projectRows_any {V : Type} (renumber : PlaceId → Option PlaceId)
+    (table : AList PlaceId V) (root : PlaceId) (predicate : V → Bool)
+    (fixed : renumber root = some root) (preimage : ∀ name, renumber name = some root → name = root) :
+    (projectRows renumber table).any (fun (owner, value) => owner == root && predicate value) =
+      table.any (fun (owner, value) => owner == root && predicate value) := by
+  induction table with
+  | nil => rfl
+  | cons row tail ih =>
+    obtain ⟨owner, value⟩ := row
+    by_cases equal : owner = root
+    · subst owner
+      unfold projectRows at ih ⊢
+      simp only [List.filterMap_cons, fixed, Option.map_some, List.any_cons, ih]
+    · have unequal : (owner == root) = false := beq_eq_false_iff_ne.mpr equal
+      cases image : renumber owner with
+      | none =>
+        unfold projectRows at ih ⊢
+        simp only [List.filterMap_cons, image, Option.map_none, List.any_cons, unequal,
+          Bool.false_and, Bool.false_or, ih]
+      | some renamed =>
+        have distinct : renamed ≠ root := fun same => equal (preimage owner (same ▸ image))
+        have different : (renamed == root) = false := beq_eq_false_iff_ne.mpr distinct
+        unfold projectRows at ih ⊢
+        simp only [List.filterMap_cons, image, Option.map_some, List.any_cons, unequal, different,
+          Bool.false_and, Bool.false_or, ih]
+
+private theorem projectNames_contains (renumber : PlaceId → Option PlaceId)
+    (keys : List PlaceId) (root : PlaceId)
+    (fixed : renumber root = some root) (preimage : ∀ name, renumber name = some root → name = root) :
+    (keys.filterMap renumber).contains root = keys.contains root := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [List.contains_iff_mem, List.mem_filterMap]
+  constructor
+  · rintro ⟨key, member, image⟩
+    exact preimage key image ▸ member
+  · exact fun member => ⟨root, member, fixed⟩
+
+/-- A retained materialized address resolves identically once the actual source
+checkpoint has been projected. This includes liveness, partial moves, address
+identity, layout and byte-range checks. -/
+theorem erase_resolve_materialized {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {p q : MemoryRegisters language profile} {locals graph} {block : SSABlock lang}
+    (functionFound : AList.lookup ssa.functions p.frame = some (locals, graph))
+    (frame : q.toMemoryFrame = frameImage certificate locals graph block p.toMemoryFrame)
+    (bytes : q.bytes = p.bytes) {ty : language.operands.Ty} {place : Place _ ty} {nominal : language.operands.Ty}
+    (declared : AList.lookup locals place.root = some nominal)
+    (kept : place.root ∉ erasedRoots certificate p.frame) :
+    (erase certificate ssa).regView.metaView.resolveAddress q false ⟨ty, ⟨place, .materialized⟩⟩ =
+      ssa.regView.metaView.resolveAddress p false ⟨ty, ⟨place, .materialized⟩⟩ := by
+  let source := ssa.regView.metaView
+  let target := (erase certificate ssa).regView.metaView
+  let root := place.root
+  let renumber := framePlaceImage certificate p.frame locals graph
+  have rootBound := local_lt_graphBase (g := graph) (AList.lookup_mem declared)
+  have fixed : renumber root = some root := placeImage_of_local _ _ _ _ _ rootBound kept
+  have keptRow : (root, nominal) ∈ locals.filter (fun row => !(erasedRoots certificate p.frame).contains row.1) :=
+    List.mem_filter.mpr ⟨AList.lookup_mem declared, by simpa [root, List.contains_eq_mem] using kept⟩
+  have targetBound := local_lt_graphBase
+    (g := {graph with blocks := graph.blocks.map (eraseBlock certificate p.frame)}) keptRow
+  have preimage : ∀ key, renumber key = some root → key = root :=
+    fun _ image => materialized_key_preimage targetBound image
+  have frameFn : q.frame = p.frame := by simpa only [frameImage] using congrArg MemoryFrame.frame frame
+  have live : q.live.contains root = p.live.contains root := by
+    simpa only [frameImage] using
+      (congrArg (fun f : MemoryFrame _ => f.live.contains root) frame).trans
+        (projectNames_contains renumber p.live root fixed preimage)
+  have initialized : q.initialized.contains root = p.initialized.contains root := by
+    simpa only [frameImage] using
+      (congrArg (fun f : MemoryFrame _ => f.initialized.contains root) frame).trans
+        (projectNames_contains renumber p.initialized root fixed preimage)
+  have moved : q.movedFields.any (fun (owner, suffix) => owner == root && pathsOverlap place.path suffix) =
+      p.movedFields.any (fun (owner, suffix) => owner == root && pathsOverlap place.path suffix) := by
+    simpa only [frameImage] using (congrArg (fun f : MemoryFrame _ =>
+      f.movedFields.any (fun (owner, suffix) => owner == root && pathsOverlap place.path suffix)) frame).trans
+        (projectRows_any renumber p.movedFields root _ fixed preimage)
+  have provenance : AList.lookup q.addressIds root = AList.lookup p.addressIds root := by
+    simpa only [frameImage] using (congrArg (fun f : MemoryFrame _ => AList.lookup f.addressIds root) frame).trans
+      (lookup_projectRows renumber p.addressIds fixed (fun row _ hit => preimage row.1 hit))
+  have rangeRoot : AList.lookup q.materialized root = AList.lookup p.materialized root := by
+    simpa only [frameImage] using (congrArg (fun f : MemoryFrame _ => AList.lookup f.materialized root) frame).trans
+      (lookup_projectRows renumber p.materialized fixed (fun row _ hit => preimage row.1 hit))
+  have layout : target.layoutAt q.frame root = source.layoutAt p.frame root :=
+    frameFn.symm ▸ erase_layoutAt_kept certificate ssa p.frame root kept
+  have range : target.rangeAt q place = source.rangeAt p place := by
+    unfold Memory.rangeAt
+    rw [rangeRoot, layout]
+  have zero : target.zeroRoot q.frame root = source.zeroRoot p.frame root := by
+    unfold Memory.zeroRoot
+    rw [layout]
+  have init : Memory.initializedAt q root place.path = Memory.initializedAt p root place.path := by
+    unfold Memory.initializedAt
+    rw [initialized, moved]
+  obtain ⟨targetTy, targetClass⟩ := erase_keptLocal_metadata functionFound declared kept
+  have sourceTy := Concrete.Memory.SSARenaming.registerType_of_local functionFound declared
+  have sourceClass := Concrete.Memory.SSARenaming.registerClass_of_local functionFound declared
+  have valid : target.validPlace q ⟨place, .materialized⟩ = source.validPlace p ⟨place, .materialized⟩ := by
+    letI := language.typeDecidableEq
+    unfold Memory.validPlace
+    rw [frameFn]
+    change decide (target.classAt p.frame root = some .materialized ∧ _) =
+      decide (source.classAt p.frame root = some .materialized ∧ _)
+    rw [targetClass, sourceClass, targetTy, sourceTy]
+  change target.resolveAddress q false ⟨ty, ⟨place, .materialized⟩⟩ =
+    source.resolveAddress p false ⟨ty, ⟨place, .materialized⟩⟩
+  unfold Memory.resolveAddress
+  dsimp only
+  rw [valid, live, init, provenance, zero, layout, range, bytes]
+
 end Concrete.SSA.ZSTErasure

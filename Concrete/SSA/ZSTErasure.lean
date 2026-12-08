@@ -273,4 +273,6 @@ theorem pass_sound {language : CoreLanguage} {lang : LoweringLanguage language.o
         exact ⟨srcRoots, source, (List.mem_filter.mp kept).1⟩
       · cases released
 
+#guard_msgs (drop info) in #print axioms eraseBlock.eq_1
+
 end Concrete.SSA.ZSTErasure
