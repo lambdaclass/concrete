@@ -217,6 +217,8 @@ private def reviewedRecursion (parent name : Name) : Bool :=
        `CheckEnv.checkBindings, `CheckEnv.ofSlotsMetered, `checkOperands,
        `Terminal.checkParams, `Terminal.checkSlots, `Terminal.checkPlaces
       ].any (fun op => parent == check ++ op))) ||
+  (parent == `ConcreteSpec.StageInterface.SurfacePreparation.expr1WithWork &&
+    name == `ConcreteSpec.Surface1.Expr.brecOn) ||
   (parent == static ++ `equalLayout && name == `ConcreteSpec.StageInterface.Layout.brecOn) ||
   (parent == check ++ `flood && name == `Nat.brecOn) ||
   (parent == check ++ `argumentEvents && name == `Concrete.Interfaces.Args.brecOn)
@@ -248,6 +250,9 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   -- fixed spelling `abort`. The pre-scan charges its bytes at that call.
   (parent == `ConcreteSpec.StageInterface.SurfacePreparation.bodyContextWithWork._f &&
     name == `instDecidableEqString) ||
+  -- This projection recognizes only the outer expression constructor.
+  (parent == `ConcreteSpec.Surface1.Expr.materialized._sparseCasesOn_1 &&
+    name == `ConcreteSpec.Surface1.Expr.rec) ||
   singleCase || paidEquality || (tagEquality && name == `instDecidableEqNat) ||
     (parent == `Concrete.Memory.SSAStaticCheck.orderSources && name == `Nat.beq) ||
     (name == `Nat.mul &&
@@ -302,6 +307,7 @@ private def audit (plant : Option Name) : MetaM Unit := do
     `ConcreteSpec.StageInterface.SurfacePreparation.declaredWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.resolveLocalWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.extendLocalsWithWork,
+    `ConcreteSpec.StageInterface.SurfacePreparation.expr1WithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.reverseRowsWithWork] (fun name => [name])
   let mut seen : NameSet := {}

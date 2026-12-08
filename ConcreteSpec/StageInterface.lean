@@ -1692,35 +1692,114 @@ def Rhs1.asAtom (rhs : Rhs1) (s : State1) : LocatedAtom × State1 :=
   | .scalar (.atom a) => (a, s)
   | _ => rhs.bindTemp s
 
-/-- Lower a written expression, resolving each read in `scope`. The left operand of an addition
-whose right operand is materialized is itself materialized first, so A-normalization keeps the
-written evaluation and checking order. -/
-def expr1Using (resolve : String → Option Var) (s : State1) : Surface1.Expr → Except RefusalCause (Rhs1 × State1)
+/-- Lower one expression and retain the work even when a read or suffix check
+refuses. Each node visit costs one tick. An addition reserves two more ticks
+for materializing its operands. -/
+def expr1WithWork (resolve : String → Option Var × Nat) (s : State1) :
+    Surface1.Expr → Except RefusalCause (Rhs1 × State1) × Nat
   | .integer n suffix span =>
     letI : Decidable (Slice0Rules.ExpectedTypeLiteral suffix) := inferInstanceAs (Decidable (suffix = none))
-    if ¬ Slice0Rules.ExpectedTypeLiteral suffix then throw (.surface (.integerSuffix span))
-    else .ok (.scalar (.atom ⟨.lit n, span⟩), s)
+    (if ¬ Slice0Rules.ExpectedTypeLiteral suffix then .error (.surface (.integerSuffix span))
+     else .ok (.scalar (.atom ⟨.lit n, span⟩), s), 1)
   | .local name span =>
-    match resolve name with
-    | some x => .ok (.scalar (.atom ⟨.var x, span⟩), s)
-    | none => throw (.surface (.unknownLocal name span))
+    let (value, work) := resolve name
+    (match value with
+     | some x => .ok (.scalar (.atom ⟨.var x, span⟩), s)
+     | none => .error (.surface (.unknownLocal name span)), work + 1)
   | .move name _ nameSpan =>
-    match resolve name with
-    | some x => .ok (.move x nameSpan, s)
-    | none => throw (.surface (.unknownLocal name nameSpan))
-  | .construct name nameSpan extent => .ok (.construct ⟨name⟩ nameSpan extent, s)
-  | .add left right site => do
-    let (lhs, s) ← expr1Using resolve s left
-    let (a, s) := if right.materialized then lhs.bindTemp s else lhs.asAtom s
-    let (rhs, s) ← expr1Using resolve s right
-    let (b, s) := rhs.asAtom s
-    return (.scalar (.add a b site), s)
+    let (value, work) := resolve name
+    (match value with
+     | some x => .ok (.move x nameSpan, s)
+     | none => .error (.surface (.unknownLocal name nameSpan)), work + 1)
+  | .construct name nameSpan extent => (.ok (.construct ⟨name⟩ nameSpan extent, s), 1)
+  | .add left right site =>
+    match expr1WithWork resolve s left with
+    | (.error err, work) => (.error err, work + 1)
+    | (.ok (lhs, s), leftWork) =>
+      let (a, s) := if right.materialized then lhs.bindTemp s else lhs.asAtom s
+      match expr1WithWork resolve s right with
+      | (.error err, rightWork) => (.error err, leftWork + rightWork + 2)
+      | (.ok (rhs, s), rightWork) =>
+        let (b, s) := rhs.asAtom s
+        (.ok (.scalar (.add a b site), s), leftWork + rightWork + 3)
+
+def expr1Using (resolve : String → Option Var × Nat) (s : State1) (expr : Surface1.Expr) :
+    Except RefusalCause (Rhs1 × State1) :=
+  (expr1WithWork resolve s expr).1
 
 def expr1 (scope : Scope) :=
-  expr1Using (fun name => scope.lookup name)
+  expr1Using (fun name => (scope.lookup name, 0))
 
 theorem expr1Using_list (scope : Scope) (s : State1) (expr : Surface1.Expr) :
-    expr1Using (fun name => scope.lookup name) s expr = expr1 scope s expr := rfl
+    expr1Using (fun name => (scope.lookup name, 0)) s expr = expr1 scope s expr := rfl
+
+theorem expr1Using_congr {r₁ r₂ : String → Option Var × Nat}
+    (same : ∀ n, (r₁ n).1 = (r₂ n).1) (expr : Surface1.Expr) (s : State1) :
+    expr1Using r₁ s expr = expr1Using r₂ s expr := by
+  induction expr generalizing s with
+  | integer | construct => rfl
+  | «local» name span => simp only [expr1Using, expr1WithWork, same]
+  | move name token span => simp only [expr1Using, expr1WithWork, same]
+  | add left right site ihL ihR =>
+    have eqL := ihL s
+    simp only [expr1Using, expr1WithWork]
+    cases left₁ : expr1WithWork r₁ s left with
+    | mk result₁ ticks₁ =>
+      cases left₂ : expr1WithWork r₂ s left with
+      | mk result₂ ticks₂ =>
+        simp only [expr1Using, left₁, left₂] at eqL
+        subst result₂
+        cases result₁ with
+        | error => rfl
+        | ok pair =>
+          obtain ⟨lhs, next⟩ := pair
+          let materialized := (if right.materialized then lhs.bindTemp next else lhs.asAtom next).2
+          have eqR := ihR materialized
+          dsimp only
+          generalize h₁ : expr1WithWork r₁ materialized right = result₁
+          generalize h₂ : expr1WithWork r₂ materialized right = result₂
+          cases result₁ with
+          | mk value₁ work₁ =>
+            cases result₂ with
+            | mk value₂ work₂ =>
+              simp only [expr1Using, h₁, h₂] at eqR
+              subst value₂
+              cases value₁ <;> rfl
+
+/-- A bound in terms of expression visits, materialization slots and the
+UTF-8 lengths of local reads. -/
+def expr1Budget : Surface1.Expr → Nat
+  | .local name _ | .move name .. => 33 * name.utf8ByteSize + 2
+  | .add left right _ => expr1Budget left + expr1Budget right + 3
+  | _ => 1
+
+theorem expr1_work_le (resolve : String → Option Var × Nat)
+    (lookupBound : ∀ n, (resolve n).2 ≤ 33 * n.utf8ByteSize + 1)
+    (expr : Surface1.Expr) (s : State1) :
+    (expr1WithWork resolve s expr).2 ≤ expr1Budget expr := by
+  induction expr generalizing s with
+  | integer | construct => exact Nat.le_refl _
+  | «local» name span | move name _ span =>
+    simp only [expr1WithWork, expr1Budget]
+    exact Nat.add_le_add_right (lookupBound name) 1
+  | add left right site ihL ihR =>
+    have leftBound := ihL s
+    simp only [expr1WithWork, expr1Budget]
+    cases hL : expr1WithWork resolve s left with
+    | mk result leftWork =>
+      simp only [hL] at leftBound
+      cases result with
+      | error =>
+        change leftWork + 1 ≤ _
+        omega
+      | ok pair =>
+        obtain ⟨lhs, next⟩ := pair
+        let next := (if right.materialized then lhs.bindTemp next else lhs.asAtom next).2
+        have rightBound := ihR next
+        cases hR : expr1WithWork resolve next right with
+        | mk result rightWork =>
+          simp only [hR] at rightBound
+          cases result <;> simp only [next] at hR <;> simp only [hR] <;> omega
 
 theorem expr1_equation (scope : Scope) (s : State1) (expr : Surface1.Expr) :
     expr1 scope s expr = (match expr with
@@ -1743,7 +1822,16 @@ theorem expr1_equation (scope : Scope) (s : State1) (expr : Surface1.Expr) :
     let (rhs, s) ← expr1 scope s right
     let (b, s) := rhs.asAtom s
     return (.scalar (.add a b site), s)) := by
-  cases expr <;> rfl
+  cases expr with
+  | add left right site =>
+    simp only [expr1, expr1Using, expr1WithWork, Bind.bind, Except.bind]
+    split <;> rename_i eq
+    · rw [eq]
+    · rename_i lhs newState work _
+      split <;> rename_i eqR
+      · simp only [eq, eqR]
+      · simp only [eq, eqR]; rfl
+  | _ => rfl
 
 /-- Find the first terminator kind for preparation diagnostics. Charge one tick
 for inspecting a list cell and five ticks for comparing a call with the fixed
@@ -1855,13 +1943,13 @@ theorem State1.finishBindings_work (s : State1) :
     (reverseRowsWithWork s.bindings [] 0).2 = s.emitted.val := by
   rw [reverseRows_work, Nat.zero_add, s.emitted_eq]
 
-def body1Using {ScopeIndex : Type} (resolve : ScopeIndex → String → Option Var)
+def body1Using {ScopeIndex : Type} (resolve : ScopeIndex → String → Option Var × Nat)
     (extend : String → Var → ScopeIndex → ScopeIndex) (declared : String → Bool) (declarations : List (Name × Surface0.Span))
     (context : CoreContext) (closeBrace : Surface0.Span) :
     ScopeIndex → State1 → List Surface1.Statement → Except RefusalCause StraightProgram
   | _, _, [] => throw (.surface (.fallthrough closeBrace))
   | scope, s, .bind name (.typed ty tySpan) rhs nameSpan _ _ :: rest => do
-    let bound ← binderUsing declared (fun n => (resolve scope n).isSome) name nameSpan
+    let bound ← binderUsing declared (fun n => (resolve scope n).1.isSome) name nameSpan
     let ty ← annotationUsing declared context s.emitted.val tySpan ty
     let (rhs, s) ← expr1Using (resolve scope) s rhs
     match bound with
@@ -1890,7 +1978,7 @@ def body1Using {ScopeIndex : Type} (resolve : ScopeIndex → String → Option V
     return ⟨declarations, (reverseRowsWithWork s.bindings [] 0).1, .abort, site⟩
 
 def body1 (decls : List String) :=
-  body1Using (fun scope name => scope.lookup name) (fun name x scope => (name, x) :: scope)
+  body1Using (fun scope name => (scope.lookup name, 0)) (fun name x scope => (name, x) :: scope)
     (fun name => decide (name ∈ decls))
 
 /-- A declaration refusal of Core's `ProgramPermitted@1`, at the declaration's written name. -/
@@ -2022,14 +2110,15 @@ private theorem body1Using_localIndex (declared : String → Bool)
     (scope : Scope) (index : NameTrie Var)
     (represents : ∀ name, (resolveLocalWithWork index name).1 = scope.lookup name)
     (state : State1) (body : List Surface1.Statement) :
-    body1Using (fun i n => (resolveLocalWithWork i n).1) (fun n x i => (extendLocalsWithWork n x i).1)
+    body1Using resolveLocalWithWork (fun n x i => (extendLocalsWithWork n x i).1)
       declared declarations context closeBrace index state body =
-    body1Using (fun s n => s.lookup n) (fun n x s => (n, x) :: s)
+    body1Using (fun s n => (s.lookup n, 0)) (fun n x s => (n, x) :: s)
       declared declarations context closeBrace scope state body := by
   induction body generalizing scope index state with
   | nil => rfl
   | cons st rest ih =>
-    have lookupEq : (fun n => (resolveLocalWithWork index n).1) = (fun n => scope.lookup n) := funext represents
+    have lookupEq := expr1Using_congr (r₁ := resolveLocalWithWork index)
+      (r₂ := fun n => (scope.lookup n, 0)) represents
     have occupiedEq : (fun n => (resolveLocalWithWork index n).1.isSome) =
         (fun n => (scope.lookup n).isSome) := funext fun n => congrArg Option.isSome (represents n)
     cases st with
@@ -2071,7 +2160,7 @@ def prepareSurface1 (src : Surface1.SourceProgram) (_purpose : Purpose := .admis
     (checkDeclaration context) .empty 0 src.decls).1
   letI : Decidable (Slice0Rules.EntryName src.name) := inferInstanceAs (Decidable (src.name = "main"))
   unless Slice0Rules.EntryName src.name do throw (.surface (.unexpectedEntry src.nameSpan))
-  body1Using (fun i n => (resolveLocalWithWork i n).1) (fun n x i => (extendLocalsWithWork n x i).1)
+  body1Using resolveLocalWithWork (fun n x i => (extendLocalsWithWork n x i).1)
     (fun name => (declaredWithWork index name).1) (declarationOriginsWithWork src.decls [] 0).1
     context src.closeBrace .empty {} src.body
 
@@ -3147,7 +3236,7 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.bindingSites.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.trapSites.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.asAtom.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.expr1Using.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.expr1WithWork.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionInput.CheckerRefuses.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.asAtom._sparseCasesOn_1.else_eq
@@ -3158,7 +3247,7 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.body1Using.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.body1Using.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declsChecked.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.expr1Using.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.expr1WithWork.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.bindTemp.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.expr.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.State1.fresh.eq_1
