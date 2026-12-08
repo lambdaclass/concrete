@@ -1501,7 +1501,7 @@ theorem prepare_body {src : Surface1.SourceProgram} {p : StraightProgram}
 
 private theorem declsChecked_checkDeclsFrom {context : CoreContext} :
     ∀ (ds : List Surface1.Decl) (seen : NameTrie Unit) (names : List String),
-      seen.Represents names → ∀ index,
+      seen.Represents (names.map ConcreteSpec.Name.mk) → ∀ index,
       declsChecked context seen index ds = .ok () →
       checkDeclsFrom (names.map Name.mk) index
         (ds.map fun d => ({ name := ⟨d.name⟩, copy := false, fields := [] } : StructDecl)) = .ok () := by
@@ -1523,7 +1523,7 @@ private theorem declsChecked_checkDeclsFrom {context : CoreContext} :
         have hmain : (⟨d.name⟩ : Name) ≠ ⟨"main"⟩ := fun heq => hu.1 (congrArg Name.text heq)
         simp only [List.map_cons, checkDeclsFrom, hseen, hmain, ↓reduceIte, List.map_nil,
           firstRepeated?, rejectFound, bind, Except.bind]
-        exact ih _ _ (represented.insert _) (index + 1) h
+        exact ih _ (d.name :: names) (represented.insert ⟨d.name⟩) (index + 1) h
       · simp [hd, hu] at h
 
 /-- A prepared program passed preparation's declaration pass. -/

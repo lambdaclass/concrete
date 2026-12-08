@@ -656,7 +656,7 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
       · simp [hn, refusalOf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
 
 private theorem declsChecked_refusalOf (context : CoreContext) (decls : List Surface1.Decl) :
-    ∀ (seen : NameTrie Unit) names, seen.Represents names → ∀ index,
+    ∀ (seen : NameTrie Unit) names, seen.Represents (names.map ConcreteSpec.Name.mk) → ∀ index,
       refusalOf (declsChecked context seen index decls) =
         firstRefusal (declChecks context names index decls) := by
   induction decls with

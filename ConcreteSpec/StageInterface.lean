@@ -1807,7 +1807,7 @@ the tie priority at one declaration is Core's (`checkDeclsFrom`): the repeat, th
 `seen` holds the earlier names. Slice 1 structs have no fields, so Core's field check has nothing
 to refuse (`Proofs.Surface1Preparation.prepareSurface1_checkDecls`). -/
 def declsCheckedWithWork (context : CoreContext) :=
-  NameTrie.checkDeclarations Surface1.Decl.name
+  NameTrie.checkDeclarations (fun d : Surface1.Decl => ⟨d.name⟩)
     (fun index d => declRefusal context d (.duplicateStructName index ⟨d.name⟩))
     (checkDeclaration context)
 
@@ -1818,20 +1818,22 @@ def declsChecked (context : CoreContext) (seen : NameTrie Unit) (index : Nat)
 theorem declsChecked_work_le (context : CoreContext) (seen : NameTrie Unit) (index : Nat)
     (decls : List Surface1.Decl) :
     (declsCheckedWithWork context seen index decls).2 ≤
-      (decls.map fun d => NameTrie.declarationBudget d.name + declarationReservationWork).sum :=
+      (decls.map fun d => NameTrie.declarationBudget ⟨d.name⟩ + declarationReservationWork).sum :=
   NameTrie.checkDeclarations_work_le _ _ _ (fun _ => declarationReservationWork)
     (fun _ _ => Nat.le_refl _) seen index decls
 
 theorem declsChecked_cons (context : CoreContext) (seen : NameTrie Unit) (names : List String)
-    (represents : seen.Represents names) (index : Nat) (d : Surface1.Decl)
+    (represents : seen.Represents (names.map Name.mk)) (index : Nat) (d : Surface1.Decl)
     (rest : List Surface1.Decl) :
     declsChecked context seen index (d :: rest) =
       if d.name ∈ names then .error (declRefusal context d (.duplicateStructName index ⟨d.name⟩))
       else if UnreservedLocalName d.name then
-        declsChecked context (NameTrie.insert () (NameTrie.key d.name) seen).1 (index + 1) rest
+        declsChecked context (NameTrie.insert () (NameTrie.key ⟨d.name⟩) seen).1 (index + 1) rest
       else .error (declRefusal context d (.reservedStructName index ⟨d.name⟩)) := by
-  simp only [declsChecked, declsCheckedWithWork, NameTrie.checkDeclarations, represents d.name,
-    decide_eq_true_eq, checkDeclaration]
+  have member : (⟨d.name⟩ : Name) ∈ names.map Name.mk ↔ d.name ∈ names := by
+    simp [List.mem_map]
+  simp only [declsChecked, declsCheckedWithWork, NameTrie.checkDeclarations, represents ⟨d.name⟩,
+    decide_eq_true_eq, member, checkDeclaration]
   split
   · rfl
   · by_cases h : UnreservedLocalName d.name <;> simp [h]

@@ -1610,7 +1610,7 @@ private theorem body1_inv {project : Project} {decls : List String}
 
 private theorem declsChecked_inv {project : Project} {context : CoreContext} :
     ∀ (seen : ConcreteSpec.NameTrie Unit) (names : List String),
-      seen.Represents names → ∀ (index : Nat) (decls : List ConcreteSpec.Surface1.Decl),
+      seen.Represents (names.map ConcreteSpec.Name.mk) → ∀ (index : Nat) (decls : List ConcreteSpec.Surface1.Decl),
       (∀ d ∈ decls, SurfaceSpanBinds project d.nameSpan) →
       match declsChecked context seen index decls with
       | .ok () => True
@@ -1625,7 +1625,7 @@ private theorem declsChecked_inv {project : Project} {context : CoreContext} :
       exact coreRefusal1_binds (h d List.mem_cons_self)
     · by_cases hu : UnreservedLocalName d.name
       · simp only [declsChecked_cons context seen names represented, hd, hu, ↓reduceIte]
-        exact ih _ _ (represented.insert _) (index + 1) (fun d' hd' => h d' (List.mem_cons_of_mem _ hd'))
+        exact ih _ (d.name :: names) (represented.insert ⟨d.name⟩) (index + 1) (fun d' hd' => h d' (List.mem_cons_of_mem _ hd'))
       · simp only [declsChecked_cons context seen names represented, hd, hu, ↓reduceIte]
         exact coreRefusal1_binds (h d List.mem_cons_self)
 

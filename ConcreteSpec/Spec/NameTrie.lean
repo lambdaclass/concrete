@@ -1,6 +1,4 @@
-import Init.Data.String.Lemmas.Basic
-import Init.Data.List.OfFn
-import Init.Data.Nat.Bitwise.Lemmas
+import ConcreteSpec.Spec.Basics
 
 namespace ConcreteSpec
 
@@ -81,9 +79,9 @@ private theorem byteBits_inj {c d : UInt8} (h : byteBits c = byteBits d) : c = d
       Nat.lt_of_lt_of_le k.toBitVec.isLt (Nat.pow_le_pow_right (by decide) (by omega))
     rw [Nat.testBit_lt_two_pow (bound c), Nat.testBit_lt_two_pow (bound d)]
 
-def key (s : String) : List Bool := s.toByteArray.data.toList.flatMap byteBits
+def key (name : Name) : List Bool := name.text.toByteArray.data.toList.flatMap byteBits
 
-theorem key_length (s : String) : (key s).length = 8 * s.utf8ByteSize := by
+theorem key_length (name : Name) : (key name).length = 8 * name.text.utf8ByteSize := by
   have length (bytes : List UInt8) : (bytes.flatMap byteBits).length = 8 * bytes.length := by
     induction bytes with
     | nil => rfl
@@ -114,30 +112,34 @@ private theorem bits_inj {cs ds : List UInt8} (h : cs.flatMap byteBits = ds.flat
       have e := List.append_inj h (by simp only [byteBits, List.length_ofFn])
       rw [byteBits_inj e.1, ih e.2]
 
-theorem key_inj {s t : String} : key s = key t ↔ s = t := by
+theorem key_inj {s t : Name} : key s = key t ↔ s = t := by
   constructor
   · intro h
-    apply String.toByteArray_inj.mp
-    cases hs : s.toByteArray with
-    | mk bs =>
-      cases ht : t.toByteArray with
-      | mk bt =>
-        simp only [key, hs, ht] at h
-        exact congrArg ByteArray.mk (Array.toList_inj.mp (bits_inj h))
+    have text : s.text = t.text := by
+      apply String.toByteArray_inj.mp
+      cases hs : s.text.toByteArray with
+      | mk bs =>
+        cases ht : t.text.toByteArray with
+        | mk bt =>
+          simp only [key, hs, ht] at h
+          exact congrArg ByteArray.mk (Array.toList_inj.mp (bits_inj h))
+    cases s
+    cases t
+    exact congrArg Name.mk text
   · rintro rfl
     rfl
 
 /-- The membership invariant used by ordered declaration checks. -/
-def Represents (tree : NameTrie Unit) (names : List String) : Prop :=
+def Represents (tree : NameTrie Unit) (names : List Name) : Prop :=
   ∀ name, (lookup (key name) tree).1.isSome = decide (name ∈ names)
 
 theorem represents_empty : Represents .empty [] := by
   intro name
   unfold key
-  cases name.toByteArray.data.toList <;> rfl
+  cases name.text.toByteArray.data.toList <;> rfl
 
-theorem Represents.insert {tree : NameTrie Unit} {names : List String} (h : tree.Represents names)
-    (name : String) : (insert () (key name) tree).1.Represents (name :: names) := by
+theorem Represents.insert {tree : NameTrie Unit} {names : List Name} (h : tree.Represents names)
+    (name : Name) : (insert () (key name) tree).1.Represents (name :: names) := by
   intro query
   rw [lookup_insert]
   by_cases e : query = name
@@ -146,13 +148,13 @@ theorem Represents.insert {tree : NameTrie Unit} {names : List String} (h : tree
 
 /-- A declaration's identifier processing allowance: an allowance per UTF-8 byte for
 encoding and walking the key, plus a constant per declaration visit. -/
-def declarationBudget (name : String) : Nat :=
-  49 * name.utf8ByteSize + 4
+def declarationBudget (name : Name) : Nat :=
+  49 * name.text.utf8ByteSize + 4
 
 /-- Encode once, check novelty, then check the declaration before inserting
 the key. Both refusal and success retain all work already performed. The
 caller supplies the declaration-specific check and its own charge. -/
-def checkDeclarations {δ ε : Type} (name : δ → String) (duplicate : Nat → δ → ε)
+def checkDeclarations {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
     (check : Nat → δ → Except ε Unit × Nat) :
     NameTrie Unit → Nat → List δ → Except ε Unit × Nat
   | _, _, [] => (.ok (), 0)
@@ -160,7 +162,7 @@ def checkDeclarations {δ ε : Type} (name : δ → String) (duplicate : Nat →
     let written := name d
     let path := key written
     let (found, looked) := lookup path seen
-    let work := 25 * written.utf8ByteSize + 1 + looked
+    let work := 25 * written.text.utf8ByteSize + 1 + looked
     if found.isSome then (.error (duplicate i d), work)
     else
       match check i d with
@@ -170,7 +172,7 @@ def checkDeclarations {δ ε : Type} (name : δ → String) (duplicate : Nat →
         let (result, tail) := checkDeclarations name duplicate check next (i + 1) rest
         (result, work + checked + inserted + tail)
 
-theorem checkDeclarations_work_le {δ ε : Type} (name : δ → String) (duplicate : Nat → δ → ε)
+theorem checkDeclarations_work_le {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
     (check : Nat → δ → Except ε Unit × Nat) (checkBudget : δ → Nat)
     (check_work : ∀ i d, (check i d).2 ≤ checkBudget d)
     (seen : NameTrie Unit) (i : Nat) (decls : List δ) :

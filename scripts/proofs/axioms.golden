@@ -6837,7 +6837,7 @@ ConcreteSpec.StageInterface.SurfacePreparation.declChecks.eq_2	propext
 ConcreteSpec.StageInterface.SurfacePreparation.declChecks.eq_def	propext
 ConcreteSpec.StageInterface.SurfacePreparation.declsChecked.eq_1	propext
 ConcreteSpec.StageInterface.SurfacePreparation.declsCheckedWithWork.eq_1	propext
-ConcreteSpec.StageInterface.SurfacePreparation.declsChecked_cons	propext
+ConcreteSpec.StageInterface.SurfacePreparation.declsChecked_cons	Quot.sound propext	+1 simp auxiliaries
 ConcreteSpec.StageInterface.SurfacePreparation.declsChecked_work_le	Quot.sound propext
 ConcreteSpec.StageInterface.SurfacePreparation.expr1.eq_1	propext
 ConcreteSpec.StageInterface.SurfacePreparation.expr1.eq_2	propext
@@ -11248,7 +11248,7 @@ _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.checkCoreBodyWith.match_
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.checkCoreBodyWith.match_7.eq_2	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.checkDeclsFrom.match_1.eq_1	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.checkDeclsFrom.match_1.eq_2	
-_private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.checkDeclsTrie_eq_reference	Quot.sound propext	+1 simp auxiliaries
+_private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.checkDeclsTrie_eq_reference	Quot.sound propext
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.checkEnd.match_1.eq_1	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.checkEnd.match_1.eq_2	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.checkFieldTypes.match_1.eq_1	propext
@@ -11258,7 +11258,7 @@ _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.checkFieldTypes.match_4.
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.checkStmtWith.match_1.eq_1	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.checkStmtWith.match_1.eq_2	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.checkStmtWith.match_1.eq_3	
-_private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.fields_eq_firstRepeated	Quot.sound propext	+1 simp auxiliaries
+_private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.fields_eq_firstRepeated	Quot.sound propext
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.finishChecks.match_1.eq_1	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.finishChecks.match_1.eq_2	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.firstRepeated?.match_1.eq_1	
@@ -11270,7 +11270,6 @@ _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.inferAtomType.match_3.eq
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.inferExprType.match_5.eq_1	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.inferExprType.match_5.eq_2	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.inferExprType.match_5.eq_3	
-_private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.mem_nameTexts	Quot.sound propext	+1 simp auxiliaries
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.readAtoms.match_1.eq_1	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.readAtoms.match_1.eq_2	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.readAtoms.match_3.eq_1	
