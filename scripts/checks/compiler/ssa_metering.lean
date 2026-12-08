@@ -341,7 +341,7 @@ private def reviewedRecursion (parent name : Name) : Bool :=
       ].any (fun op => parent == check ++ op))) ||
   (parent == `ConcreteSpec.StageInterface.SurfacePreparation.expr0Work &&
     name == `ConcreteSpec.Surface0.Expr.brecOn) ||
-  (parent == `ConcreteSpec.StageInterface.SurfacePreparation.expr1WithWork &&
+  (parent == `ConcreteSpec.StageInterface.SurfacePreparation.expr1Work &&
     name == `ConcreteSpec.Surface1.Expr.brecOn) ||
   (parent == static ++ `equalLayout && name == `ConcreteSpec.StageInterface.Layout.brecOn) ||
   (name == `Nat.brecOn &&
@@ -538,7 +538,7 @@ private def audit (plant : Option Name) : MetaM Unit := do
     `ConcreteSpec.StageInterface.SurfacePreparation.declaredWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.resolveLocalWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.extendLocalsWithWork,
-    `ConcreteSpec.StageInterface.SurfacePreparation.expr1WithWork,
+    `ConcreteSpec.StageInterface.SurfacePreparation.expr1Work,
     `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork] (fun name => [name])
   let mut seen : NameSet := {}
   for root in roots do
