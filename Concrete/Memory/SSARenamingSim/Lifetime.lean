@@ -1,4 +1,5 @@
 import Concrete.Memory.SSARenamingSim.Frames
+import Concrete.Memory.RegisterOwnership
 
 namespace Concrete.Memory.SSARenaming
 
@@ -258,48 +259,13 @@ theorem InstructionPoint.afterVirtualBegin {source target : Memory lang profile}
           List.mem_cons, same] <;> rfl
   · cases classified.symm.trans physical
 
-/-- An unaddressed lifetime uses a fresh implicit owner. It can be retired
-when its value is Copy or the root is already uninitialized. -/
 private theorem canEnd_unaddressed {target : Memory lang profile}
     {q : MemoryRegisters language profile} {root ty}
     (typed : target.rootType q.frame root = some ty) (plain : q.addressIds = [])
     (bounded : Own.OwnIdsBounded q.ownership)
     (available : q.initialized.contains root = true → language.operands.isCopy ty = true) :
-    target.canEnd q root = true := by
-  let id : Hybrid.Place := ⟨max q.nextAddressId q.ownership.nextPlace⟩
-  have slotApart (slot : Own.Slot) (member : slot ∈ q.ownership.slots) : slot.place ≠ id := by
-    intro eq
-    have small := bounded.1 slot member
-    rw [eq] at small
-    exact (Nat.not_lt_of_ge (Nat.le_max_right _ _)) small
-  have loanApart (loan) (member : loan ∈ q.ownership.loans) : loan.root ≠ id := by
-    intro eq
-    have small := bounded.2 loan member
-    rw [eq] at small
-    exact (Nat.not_lt_of_ge (Nat.le_max_right _ _)) small
-  have fresh : Own.slot q.ownership id = none :=
-    List.find?_eq_none.mpr fun slot member eq => slotApart slot member (eq_of_beq eq)
-  have drops (status : Own.Status)
-      (ready : language.operands.isCopy ty = true ∨ status = .moved) :
-      Own.canDropPlaces (target.ownerView q root ty status).1
-        [(target.ownerView q root ty status).2] = true := by
-    unfold Memory.ownerView
-    rw [plain]
-    dsimp only [AList.lookup, Option.getD_none]
-    rw [show Own.slot q.ownership ⟨max q.nextAddressId q.ownership.nextPlace⟩ = none from fresh]
-    rcases ready with copy | rfl <;> simp [Own.canDropPlaces, ← show id = ⟨max q.nextAddressId q.ownership.nextPlace⟩ from rfl,
-      *]
-    all_goals
-      exact ⟨fun slot member => .inr (.inl (.inl (slotApart slot member))), loanApart⟩
-  unfold Memory.canEnd Memory.endOwnerView
-  rw [typed]
-  simp only [Option.map_some, Option.any_some]
-  cases h : q.initialized.contains root
-  · simp only [Bool.not_false, Bool.true_or, ite_true]
-    exact drops .moved (.inr rfl)
-  · split
-    · exact drops .moved (.inr rfl)
-    · exact drops .owned (.inl (available h))
+    target.canEnd q root = true :=
+  Concrete.Memory.canEnd_of_detached typed (by rw [plain]; rfl) bounded available
 
 private def VirtualCleanupReady (target : Memory lang profile)
     (q : MemoryRegisters language profile) : Prop :=

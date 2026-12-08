@@ -1267,6 +1267,78 @@ theorem write_authorized (memory : Memory lang profile) (state : MemoryRegisters
       exact fun _ => Or.inr (Bool.and_eq_true_iff.mp permitted)
     · cases Own.reinitialize owners id <;> simp
 
+private theorem commitOwner_bounded {q : MemoryRegisters language profile} {root : PlaceId}
+    {owners : Own.State} (before : Own.OwnIdsBounded q.ownership) :
+    Own.OwnIdsBounded (commitOwner q root owners) := by
+  unfold commitOwner
+  split
+  · exact before
+  · refine ⟨?_, before.2⟩
+    intro slot member
+    obtain ⟨old, belongs, rfl⟩ := List.mem_map.mp member
+    split <;> exact before.1 old belongs
+
+theorem markWritten_preserves_ownIdsBounded {q : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {place : MemoryPlace _ ty} {owners : Own.State}
+    (before : Own.OwnIdsBounded q.ownership) :
+    Own.OwnIdsBounded (markWritten q place owners).ownership := by
+  change Own.OwnIdsBounded (if place.logical.path.isEmpty then
+    commitOwner q place.logical.root owners else q.ownership)
+  split
+  · exact commitOwner_bounded before
+  · exact before
+
+theorem readValue_preserves_ownIdsBounded {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {ty value} {operand : MemoryRead _ lang.literal ty}
+    (before : Own.OwnIdsBounded q.ownership)
+    (read : memory.readValue q operand = some (value, next)) : Own.OwnIdsBounded next.ownership := by
+  cases operand with
+  | literal =>
+    obtain ⟨_, _, eq⟩ := Option.bind_eq_some_iff.mp read
+    cases eq
+    exact before
+  | copy place =>
+    obtain rfl := ((memory.copyRead_iff q place value next).mp read).2.2.2
+    exact before
+  | move place =>
+    simp only [readValue] at read
+    generalize memory.ownerView q place.logical.root ty .owned = view at read
+    obtain ⟨owners, id⟩ := view
+    obtain ⟨_, _, body⟩ := Option.bind_eq_some_iff.mp read
+    obtain ⟨_, _, saved⟩ := Option.bind_eq_some_iff.mp body
+    split at saved
+    · cases saved
+      exact before
+    · cases saved
+      exact commitOwner_bounded before
+
+theorem writeValue_preserves_ownIdsBounded {memory : Memory lang profile}
+    {q next : MemoryRegisters language profile} {ty value ceiling} {place : MemoryPlace _ ty}
+    (before : Own.OwnIdsBounded q.ownership)
+    (written : memory.writeValue q place value ceiling = some next) :
+    Own.OwnIdsBounded next.ownership := by
+  simp only [writeValue] at written
+  split at written
+  · cases written
+  · obtain ⟨owners, _, body⟩ := Option.bind_eq_some_iff.mp written
+    have marked := markWritten_preserves_ownIdsBounded (place := place) (owners := owners) before
+    generalize storedEq : markWritten q place owners = stored at marked body
+    cases cls : place.storage
+    · simp only [cls] at body
+      obtain ⟨_, _, saved⟩ := Option.bind_eq_some_iff.mp body
+      cases saved
+      exact marked
+    · simp only [cls] at body
+      split at body
+      · obtain ⟨_, _, saved⟩ := Option.bind_eq_some_iff.mp body
+        cases saved
+        exact marked
+      · obtain ⟨_, _, rangeBody⟩ := Option.bind_eq_some_iff.mp body
+        obtain ⟨_, _, runsBody⟩ := Option.bind_eq_some_iff.mp rangeBody
+        obtain ⟨_, _, saved⟩ := Option.bind_eq_some_iff.mp runsBody
+        cases saved
+        exact marked
+
 def Writes (memory : Memory lang profile)
     (state : MemoryRegisters language profile) {ty : language.operands.Ty}
     (place : MemoryPlace _ ty) (value : language.operands.Val)
@@ -1725,6 +1797,61 @@ theorem applyOperation_id {s : MemoryRegisters language profile} {logical : Bool
           callers := s.callers.map fun c => {c with caller := (applyOperation (profile := profile) {s with toMemoryFrame := c.caller}
             logical ⟨s.bytes, s.ownership, []⟩).toMemoryFrame}} := rfl
     _ = s := by simp only [hframe, List.map_id']
+
+/-- Applying the physical addressed-value store to the state it was read from is
+identity whenever the addresses and the backing value tables have unique keys. -/
+theorem applyOperation_ownPhysicalStore {q : MemoryRegisters language profile}
+    (addresses : (List.map Prod.fst (operationStore q false).addressedValues).Nodup)
+    (active : (List.map Prod.fst q.zeroValues).Nodup)
+    (suspended : ∀ c ∈ q.callers, (List.map Prod.fst c.caller.zeroValues).Nodup) :
+    applyOperation q false (operationStore q false) = q := by
+  let values := (operationStore q false).addressedValues
+  have restore (frame : MemoryFrame language.operands.Val)
+      (frameKeys : (List.map Prod.fst frame.zeroValues).Nodup)
+      (included : ∀ row ∈ addressedValues false frame, row ∈ values) :
+      updateAddressed false values frame = frame := by
+    have table : List.map (fun (root, value) =>
+        (root, ((AList.lookup frame.addressIds root).bind (AList.lookup values)).getD value))
+        frame.zeroValues =
+        frame.zeroValues := by
+      conv => rhs; rw [← List.map_id frame.zeroValues]
+      apply List.map_congr_left
+      rintro ⟨root, value⟩ present
+      cases address : AList.lookup frame.addressIds root with
+      | none => simp [address]
+      | some id =>
+        have load := alist_lookup_of_mem_local frameKeys present
+        have localEntry : (id, value) ∈ addressedValues false frame := by
+          apply List.mem_filterMap.mpr
+          exact ⟨(root, id), alist_lookup_mem_local address, by simp [load]⟩
+        have stored : AList.lookup values id = some value :=
+          alist_lookup_of_mem_local addresses (included _ localEntry)
+        simp [address, stored]
+    unfold updateAddressed
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    change {frame with zeroValues := _} = frame
+    rw [table]
+  have frame : updateAddressed false values q.toMemoryFrame = q.toMemoryFrame :=
+    restore _ active (fun row found => List.mem_append_left _ found)
+  have callers : (q.callers.map fun continuation =>
+      {continuation with caller := updateAddressed false values continuation.caller}) = q.callers := by
+    conv => rhs; rw [← List.map_id q.callers]
+    apply List.map_congr_left
+    intro continuation member
+    have included (row) (found : row ∈ addressedValues false continuation.caller) :
+        row ∈ values :=
+      List.mem_append_right _ (List.mem_flatMap.mpr ⟨continuation, member, found⟩)
+    rw [restore continuation.caller (suspended continuation member) included]
+    cases continuation
+    rfl
+  unfold applyOperation
+  dsimp only [operationStore]
+  change ({q with
+    toMemoryFrame := updateAddressed false values q.toMemoryFrame
+    callers := q.callers.map (fun continuation =>
+      {continuation with caller := updateAddressed false values continuation.caller})} :
+      MemoryRegisters language profile) = q
+  rw [frame, callers]
 
 /-- A state whose frames hold no address ids addresses nothing. Each frame's addressed values are
 reached by unfolding the public `operationStore`; the private per-frame helper is matched by `show`. -/
