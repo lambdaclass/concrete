@@ -121,10 +121,10 @@ ConcreteSpec.Admission.Controls.freeing_operation_violates_preservesResidentHand
 ConcreteSpec.Admission.Controls.initializer_duplicate_field	propext
 ConcreteSpec.Admission.Controls.initializer_unbound	propext
 ConcreteSpec.Admission.Controls.initializer_wrong_type	propext
-ConcreteSpec.Admission.Controls.issued_admitted	propext
+ConcreteSpec.Admission.Controls.issued_admitted	Quot.sound propext
 ConcreteSpec.Admission.Controls.issued_valid	propext
 ConcreteSpec.Admission.Controls.layout_wellFormed_strict_and_disjoint	Quot.sound propext
-ConcreteSpec.Admission.Controls.overflow_refused	propext
+ConcreteSpec.Admission.Controls.overflow_refused	Quot.sound propext
 ConcreteSpec.Admission.Controls.overflow_statically_typed	
 ConcreteSpec.Admission.Controls.overflow_traps	Quot.sound propext
 ConcreteSpec.Admission.Controls.parserView_locations_and_eof	Quot.sound propext
@@ -136,8 +136,8 @@ ConcreteSpec.Admission.Controls.pattern_second_binder_already_bound	propext
 ConcreteSpec.Admission.Controls.pattern_unknown_field	propext
 ConcreteSpec.Admission.Controls.prepareSurface0_stage_order	propext
 ConcreteSpec.Admission.Controls.residual_valid	propext
-ConcreteSpec.Admission.Controls.return256_refused	propext
-ConcreteSpec.Admission.Controls.return42_admitted	propext
+ConcreteSpec.Admission.Controls.return256_refused	Quot.sound propext
+ConcreteSpec.Admission.Controls.return42_admitted	Quot.sound propext
 ConcreteSpec.Admission.Controls.return_live_linear	propext
 ConcreteSpec.Admission.Controls.return_unused_copy	propext
 ConcreteSpec.Admission.Controls.scalar_literal_is_copy	Quot.sound propext
@@ -259,6 +259,7 @@ ConcreteSpec.Admission.Refusal.reservedStructName.injEq	propext
 ConcreteSpec.Admission.Refusal.reservedStructName.sizeOf_spec	
 ConcreteSpec.Admission.admitInput._proof_1	Quot.sound propext
 ConcreteSpec.Admission.admitInput_refused	Quot.sound propext
+ConcreteSpec.Admission.admitProgram._proof_1	Quot.sound propext
 ConcreteSpec.Admission.admitProgram_iff	Quot.sound propext
 ConcreteSpec.Admission.admitView_iff	Quot.sound propext
 ConcreteSpec.Admission.bindTypes.eq_1	
@@ -4990,6 +4991,84 @@ ConcreteSpec.GrammarVerification.valid_fact_address._proof_1_7	Quot.sound propex
 ConcreteSpec.GrammarVerification.valid_fact_address._proof_1_8	Quot.sound propext
 ConcreteSpec.GrammarVerification.valid_fact_address._proof_1_9	Quot.sound propext
 ConcreteSpec.GrammarVerification.valid_of_representable	propext
+ConcreteSpec.IndexedContext.Represents.bind	Quot.sound propext	+2 simp auxiliaries
+ConcreteSpec.IndexedContext.Represents.lookup	
+ConcreteSpec.IndexedContext.Represents.mark	Quot.sound propext	+1 simp auxiliaries
+ConcreteSpec.IndexedContext.Represents.order	
+ConcreteSpec.IndexedContext.Represents.snapshot	Quot.sound propext
+ConcreteSpec.IndexedContext.Represents.unique	
+ConcreteSpec.IndexedContext.admitted._sparseCasesOn_3.else_eq	propext
+ConcreteSpec.IndexedContext.admitted.eq_1	propext
+ConcreteSpec.IndexedContext.admitted.eq_2	propext
+ConcreteSpec.IndexedContext.atomBounds.eq_1	propext
+ConcreteSpec.IndexedContext.atomBounds.eq_2	propext
+ConcreteSpec.IndexedContext.atomBounds.eq_3	propext
+ConcreteSpec.IndexedContext.atomBounds.eq_4	propext
+ConcreteSpec.IndexedContext.bind.eq_1	
+ConcreteSpec.IndexedContext.bindPat.eq_1	
+ConcreteSpec.IndexedContext.bindPat.eq_2	
+ConcreteSpec.IndexedContext.bindPat.eq_3	
+ConcreteSpec.IndexedContext.bindPat.eq_def	
+ConcreteSpec.IndexedContext.checkCoreBodyWith._sparseCasesOn_3.else_eq	propext
+ConcreteSpec.IndexedContext.checkCoreBodyWith.eq_1	propext
+ConcreteSpec.IndexedContext.checkCoreBodyWith.eq_2	propext
+ConcreteSpec.IndexedContext.checkCoreBodyWith.eq_3	propext
+ConcreteSpec.IndexedContext.checkCoreBodyWith.eq_4	Quot.sound propext
+ConcreteSpec.IndexedContext.checkCoreBodyWith.eq_def	propext
+ConcreteSpec.IndexedContext.checkCoreBodyWith_eq	Quot.sound propext
+ConcreteSpec.IndexedContext.checkEnd.eq_1	propext
+ConcreteSpec.IndexedContext.checkEnd.eq_2	propext
+ConcreteSpec.IndexedContext.checkFieldTypes._sparseCasesOn_1.else_eq	propext
+ConcreteSpec.IndexedContext.checkFieldTypes.eq_1	propext
+ConcreteSpec.IndexedContext.checkFieldTypes.eq_2	propext
+ConcreteSpec.IndexedContext.checkFieldTypes.eq_def	propext
+ConcreteSpec.IndexedContext.checkFields.eq_1	propext
+ConcreteSpec.IndexedContext.checkPatternBinders.eq_1	propext
+ConcreteSpec.IndexedContext.checkStmtExprWith.eq_1	propext
+ConcreteSpec.IndexedContext.checkStmtWith.eq_1	propext
+ConcreteSpec.IndexedContext.checkStmtWith.eq_2	propext
+ConcreteSpec.IndexedContext.checkStmtWith.eq_3	propext
+ConcreteSpec.IndexedContext.empty.eq_1	
+ConcreteSpec.IndexedContext.inferAddOperand._sparseCasesOn_1.else_eq	propext
+ConcreteSpec.IndexedContext.inferAddOperand._sparseCasesOn_2.else_eq	propext
+ConcreteSpec.IndexedContext.inferAddOperand.eq_1	propext
+ConcreteSpec.IndexedContext.inferAtomType.eq_1	
+ConcreteSpec.IndexedContext.inferAtomType.eq_2	
+ConcreteSpec.IndexedContext.inferAtomType.eq_3	
+ConcreteSpec.IndexedContext.inferAtomType.eq_4	
+ConcreteSpec.IndexedContext.inferExprType.eq_1	propext
+ConcreteSpec.IndexedContext.inferExprType.eq_2	propext
+ConcreteSpec.IndexedContext.inferExprType.eq_3	propext
+ConcreteSpec.IndexedContext.key_inj	Quot.sound propext
+ConcreteSpec.IndexedContext.knownAtom.eq_1	
+ConcreteSpec.IndexedContext.knownAtom.eq_2	
+ConcreteSpec.IndexedContext.knownAtom.eq_3	
+ConcreteSpec.IndexedContext.knownAtom.eq_4	
+ConcreteSpec.IndexedContext.knownExpr._sparseCasesOn_1.else_eq	propext
+ConcreteSpec.IndexedContext.knownExpr.eq_1	propext
+ConcreteSpec.IndexedContext.knownExpr.eq_2	propext
+ConcreteSpec.IndexedContext.knownExpr.eq_3	propext
+ConcreteSpec.IndexedContext.knownFields.eq_1	
+ConcreteSpec.IndexedContext.knownFields.eq_2	
+ConcreteSpec.IndexedContext.knownFields.eq_3	
+ConcreteSpec.IndexedContext.knownFieldsAtom.eq_1	
+ConcreteSpec.IndexedContext.knownFieldsAtom.eq_2	
+ConcreteSpec.IndexedContext.knownFieldsAtom.eq_3	
+ConcreteSpec.IndexedContext.knownFieldsAtom.eq_4	
+ConcreteSpec.IndexedContext.lookup.eq_1	
+ConcreteSpec.IndexedContext.mark.eq_1	
+ConcreteSpec.IndexedContext.permits.eq_1	propext
+ConcreteSpec.IndexedContext.permits.eq_2	propext
+ConcreteSpec.IndexedContext.readAtoms.eq_1	
+ConcreteSpec.IndexedContext.readAtoms.eq_2	
+ConcreteSpec.IndexedContext.readAtoms.eq_def	
+ConcreteSpec.IndexedContext.represents_empty	propext
+ConcreteSpec.IndexedContext.requireExprType.eq_1	propext
+ConcreteSpec.IndexedContext.snapshot.eq_1	
+ConcreteSpec.IndexedContext.useAtom.eq_1	
+ConcreteSpec.IndexedContext.useAtom.eq_2	
+ConcreteSpec.IndexedContext.useAtom.eq_3	
+ConcreteSpec.IndexedContext.useAtom.eq_4	
 ConcreteSpec.IntTy.bits.eq_1	
 ConcreteSpec.IntTy.bits.eq_2	
 ConcreteSpec.IntTy.bits.eq_3	
@@ -8324,6 +8403,9 @@ ConcreteSpec.checkPatternBinders_error_iff	Classical.choice Quot.sound propext	+
 ConcreteSpec.checkPatternBinders_iff	Quot.sound propext	+4 simp auxiliaries
 ConcreteSpec.checkPattern_error_iff	Classical.choice Quot.sound propext
 ConcreteSpec.checkPattern_iff	Quot.sound propext	+6 simp auxiliaries
+ConcreteSpec.checkProgram.eq_1	propext
+ConcreteSpec.checkProgramIndexed.eq_1	propext
+ConcreteSpec.checkProgramIndexed_eq	Quot.sound propext
 ConcreteSpec.checkProgramWith.eq_1	propext
 ConcreteSpec.checkProgramWith_error_iff	Quot.sound propext
 ConcreteSpec.checkProgramWith_error_iff_refused	Classical.choice Quot.sound propext	+2 simp auxiliaries
@@ -9372,6 +9454,86 @@ _private.ConcreteSpec.Proofs.Ident.0.List.splitOnPPrepend.match_1.eq_1
 _private.ConcreteSpec.Proofs.Ident.0.List.splitOnPPrepend.match_1.eq_2	
 _private.ConcreteSpec.Proofs.Ident.0.Option.bind.match_1.eq_1	
 _private.ConcreteSpec.Proofs.Ident.0.Option.bind.match_1.eq_2	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.ResultsAgree._sparseCasesOn_1.else_eq	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.ResultsAgree._sparseCasesOn_2.else_eq	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.ResultsAgree.eq_1	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.ResultsAgree.eq_2	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.ResultsAgree.eq_3	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.ResultsAgree.match_1.eq_1	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.ResultsAgree.match_1.eq_2	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.ResultsAgree.match_1.eq_3	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.admitted.match_1.eq_1	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.admitted.match_1.eq_2	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.atomBounds.match_1.eq_1	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.atomBounds.match_1.eq_2	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.atomBounds.match_1.eq_3	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.bindPat_represents	Quot.sound propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_1.eq_1	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_1.eq_2	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_3.eq_1	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_3.eq_2	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_6.eq_1	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_6.eq_2	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_8.eq_1	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_8.eq_2	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.checkEnd_eq	Quot.sound propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.checkFieldTypes.match_1.eq_1	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.checkFieldTypes.match_1.eq_2	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.checkFieldTypes_eq	Quot.sound propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.checkPatternBinders_eq	Quot.sound propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.checkStmtExpr_agrees	Quot.sound propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.checkStmt_agrees	Quot.sound propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.inferAddOperand.match_1.eq_1	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.inferAddOperand.match_1.eq_2	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.inferAddOperand.match_1.eq_3	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.inferAddOperand_eq	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.inferAtomType.match_1.eq_1	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.inferAtomType.match_1.eq_2	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.inferAtomType_eq	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.inferExprType.match_1.eq_1	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.inferExprType.match_1.eq_2	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.inferExprType.match_3.eq_1	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.inferExprType.match_3.eq_2	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.knownAtom_eq	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.knownExpr.match_1.eq_1	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.knownExpr.match_1.eq_2	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.knownExpr_eq	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.knownFields_eq	Quot.sound propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.list_snapshot	Quot.sound propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.lookup_none_iff	Quot.sound propext	+1 simp auxiliaries
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.permits_eq	Quot.sound propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.readAtoms_agrees	Quot.sound propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.requireExprType_eq	Quot.sound propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.update_keys	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.useAtom.match_1.eq_1	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.useAtom.match_1.eq_2	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.IndexedContext.useAtom_agrees	Quot.sound propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.admitted.match_1.eq_1	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.admitted.match_1.eq_2	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.atomBounds.match_1.eq_1	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.atomBounds.match_1.eq_2	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.atomBounds.match_1.eq_3	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.checkCoreBodyWith.match_1.eq_1	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.checkCoreBodyWith.match_1.eq_2	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.checkCoreBodyWith.match_3.eq_1	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.checkCoreBodyWith.match_3.eq_2	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.checkFieldTypes.match_1.eq_1	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.checkFieldTypes.match_1.eq_2	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.inferAddOperand.match_1.eq_1	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.inferAddOperand.match_1.eq_2	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.inferAddOperand.match_1.eq_3	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.inferAtomType.match_1.eq_1	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.inferAtomType.match_1.eq_2	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.inferExprType.match_1.eq_1	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.inferExprType.match_1.eq_2	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.inferExprType.match_3.eq_1	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.inferExprType.match_3.eq_2	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.knownExpr.match_1.eq_1	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.knownExpr.match_1.eq_2	propext
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.knownFieldsAtom.match_1.eq_1	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.ConcreteSpec.knownFieldsAtom.match_1.eq_2	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.Except.map.match_1.eq_1	
+_private.ConcreteSpec.Proofs.IndexedChecker.0.Except.map.match_1.eq_2	
 _private.ConcreteSpec.Proofs.Memory.0.ConcreteSpec.Core.Mem.Memory.access.match_1.eq_1	
 _private.ConcreteSpec.Proofs.Memory.0.ConcreteSpec.Core.Mem.Memory.access.match_1.eq_2	
 _private.ConcreteSpec.Proofs.Memory.0.ConcreteSpec.Core.Mem.Memory.access.match_3.eq_1	
@@ -10888,6 +11050,47 @@ _private.ConcreteSpec.Spec.Ident.0.List.get?Internal.match_1.eq_1	propext
 _private.ConcreteSpec.Spec.Ident.0.List.get?Internal.match_1.eq_2	propext
 _private.ConcreteSpec.Spec.Ident.0.List.get?Internal.match_1.eq_3	propext
 _private.ConcreteSpec.Spec.Ident.0.PSigma.casesOn._arg_pusher	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.admitted.match_3.eq_1	propext
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.admitted.match_3.eq_2	propext
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.bindPat.match_1.eq_1	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.bindPat.match_1.eq_2	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.bindPat.match_3.eq_1	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.bindPat.match_3.eq_2	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.bindPat.match_3.eq_3	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_1.eq_1	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_1.eq_2	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_10.eq_1	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_10.eq_2	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_12.eq_1	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_12.eq_2	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_3.eq_1	propext
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_3.eq_2	propext
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_6.eq_1	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_6.eq_2	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_8.eq_1	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkCoreBodyWith.match_8.eq_2	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkEnd.match_1.eq_1	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkEnd.match_1.eq_2	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkFieldTypes.match_1.eq_1	propext
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkFieldTypes.match_1.eq_2	propext
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkFieldTypes.match_4.eq_1	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkFieldTypes.match_4.eq_2	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkStmtWith.match_1.eq_1	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkStmtWith.match_1.eq_2	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.checkStmtWith.match_1.eq_3	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.inferAtomType.match_3.eq_1	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.inferAtomType.match_3.eq_2	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.inferAtomType.match_3.eq_3	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.inferAtomType.match_3.eq_4	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.inferExprType.match_5.eq_1	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.inferExprType.match_5.eq_2	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.inferExprType.match_5.eq_3	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.permits.match_1.eq_1	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.permits.match_1.eq_2	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.readAtoms.match_1.eq_1	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.readAtoms.match_1.eq_2	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.readAtoms.match_3.eq_1	
+_private.ConcreteSpec.Spec.IndexedChecker.0.ConcreteSpec.IndexedContext.readAtoms.match_3.eq_2	
 _private.ConcreteSpec.Spec.LL1.0.Concrete.LL1.firstSeqB.match_1.eq_1	
 _private.ConcreteSpec.Spec.LL1.0.Concrete.LL1.firstSeqB.match_1.eq_2	
 _private.ConcreteSpec.Spec.LL1.0.Concrete.LL1.firstSeqB.match_1.eq_3	
@@ -11422,6 +11625,17 @@ _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.readAtoms.match_3.eq_1
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.readAtoms.match_3.eq_2	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.rejectFound.match_1.eq_1	
 _private.ConcreteSpec.Spec.Slice1Checker.0.ConcreteSpec.rejectFound.match_1.eq_2	
+_private.ConcreteSpec.Spec.Slice1Context.0.ConcreteSpec.IndexedContext.decode_bits	Quot.sound propext	+1 simp auxiliaries
+_private.ConcreteSpec.Spec.Slice1Context.0.ConcreteSpec.IndexedContext.decode_bits._proof_1_1	Quot.sound propext
+_private.ConcreteSpec.Spec.Slice1Context.0.ConcreteSpec.IndexedContext.decode_bits._proof_1_2	Quot.sound propext
+_private.ConcreteSpec.Spec.Slice1Context.0.ConcreteSpec.IndexedContext.decode_bits._proof_1_3	Quot.sound propext
+_private.ConcreteSpec.Spec.Slice1Context.0.ConcreteSpec.IndexedContext.decode_bits._proof_1_5	Quot.sound propext
+_private.ConcreteSpec.Spec.Slice1Context.0.ConcreteSpec.IndexedContext.decode_bits._proof_1_6	Quot.sound propext
+_private.ConcreteSpec.Spec.Slice1Context.0.ConcreteSpec.IndexedContext.decode_key	Quot.sound propext
+_private.ConcreteSpec.Spec.Slice1Context.0.ConcreteSpec.IndexedContext.decode_key._proof_1_1	Quot.sound propext
+_private.ConcreteSpec.Spec.Slice1Context.0.ConcreteSpec.IndexedContext.mk.inj	
+_private.ConcreteSpec.Spec.Slice1Context.0.ConcreteSpec.IndexedContext.mk.injEq	propext
+_private.ConcreteSpec.Spec.Slice1Context.0.ConcreteSpec.IndexedContext.mk.sizeOf_spec	
 _private.ConcreteSpec.Spec.Slice1Ownership.0.ConcreteSpec.ArithmeticPolicy.permits.match_1.eq_1	
 _private.ConcreteSpec.Spec.Slice1Ownership.0.ConcreteSpec.ArithmeticPolicy.permits.match_1.eq_2	
 _private.ConcreteSpec.Spec.Slice1Ownership.0.ConcreteSpec.admitted.match_3.eq_1	propext

@@ -1148,8 +1148,8 @@ theorem admissionSound_of_transfer
         have hav : admitView v = .ok b := by
           unfold admitView admitProgram
           split
-          · rename_i _ h'; rw [hchk] at h'; cases h'; rfl
-          · rename_i _ h'; rw [hchk] at h'; cases h'
+          · rename_i _ h'; rw [checkProgramIndexed_eq, ← checkProgram.eq_1, hchk] at h'; cases h'; rfl
+          · rename_i _ h'; rw [checkProgramIndexed_eq, ← checkProgram.eq_1, hchk] at h'; cases h'
         rw [hav]
     obtain ⟨out, henc⟩ := encode_issued_isSome ib
     have hcheck : checkInput input = .ok out := by
@@ -1173,8 +1173,8 @@ theorem admissionSound_of_transfer
         have hav : admitView v = .error reason := by
           unfold admitView admitProgram
           split
-          · rename_i _ h'; rw [hchk] at h'; cases h'
-          · rename_i _ h'; rw [hchk] at h'; cases h'; rfl
+          · rename_i _ h'; rw [checkProgramIndexed_eq, ← checkProgram.eq_1, hchk] at h'; cases h'
+          · rename_i _ h'; rw [checkProgramIndexed_eq, ← checkProgram.eq_1, hchk] at h'; cases h'; rfl
         simp only [hav, hren]
     have hcheck : checkInput input = .error (.refused diagnostic) := by
       simp [checkInput, hadmit, Bind.bind, Except.bind]

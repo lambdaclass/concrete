@@ -370,6 +370,7 @@ end ConcreteSpec
 #guard_msgs (drop info) in #print axioms ConcreteSpec.checkPattern.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.checkPatternBinders.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.checkProgramWith.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.checkProgram.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.checkStmtExprWith.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.checkStmtWith.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.finishChecks.eq_1

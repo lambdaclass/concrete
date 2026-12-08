@@ -1,3 +1,5 @@
+import ConcreteSpec.Proofs.IndexedChecker
+import ConcreteSpec.Spec.IndexedChecker
 import ConcreteSpec.Proofs.Checker
 import ConcreteSpec.Proofs.Slice1
 import ConcreteSpec.Admission.Statics
@@ -13,14 +15,20 @@ structure Batch (program : Program) where
 
 /-- Run admission and retain the equality that binds the evidence to this program. -/
 def admitProgram (program : Program) : Except Refusal (Batch program) :=
-  match h : checkProgram program with
-  | .ok discharges => .ok ⟨discharges, h⟩
+  match h : checkProgramIndexed .static program with
+  | .ok discharges => .ok ⟨discharges, (checkProgramIndexed_eq .static program).symm.trans h⟩
   | .error refusal => .error refusal
 
 theorem admitProgram_iff (program : Program) : (∃ batch, admitProgram program = .ok batch) ↔ Checked program := by
   rw [← checkProgram_iff]
   unfold admitProgram
-  split <;> simp_all
+  split
+  · rename_i discharges ran
+    exact ⟨fun _ => ⟨discharges, (checkProgramIndexed_eq .static program).symm.trans ran⟩,
+      fun _ => ⟨_, rfl⟩⟩
+  · rename_i refusal ran
+    rw [checkProgramIndexed_eq] at ran
+    simp [checkProgram, ran]
 
 /-- Check an ordered subset of the issued evidence. Matching consumes the
 issued occurrence and compares the site, type, operands and context together. -/
@@ -234,3 +242,6 @@ theorem Batch.validatedMember {program : Program} (batch : Batch program) {propo
   ((batch.validates_iff proposed).mp h).subset member
 
 end ConcreteSpec.Admission
+
+-- Realize this constructor congruence in its defining module.
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Admission.Batch.mk.congr_simp

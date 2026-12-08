@@ -1,3 +1,4 @@
+import ConcreteSpec.Proofs.IndexedChecker
 import Concrete.Elab
 import Concrete.SourcePreparationProof
 
@@ -72,7 +73,7 @@ private def refusal (out : Elab.Output) (reason : ConcreteSpec.Admission.Refusal
   | none => .missingLocation reason
 
 def checkWith (policy : ConcreteSpec.ArithmeticPolicy) (out : Elab.Output) :=
-  (ConcreteSpec.checkProgramWith policy (Core.toCore out.program)).mapError (refusal out)
+  (ConcreteSpec.checkProgramIndexed policy (Core.toCore out.program)).mapError (refusal out)
 
 def check (out : Elab.Output) : Except Refusal Output := do
   let _ ← checkWith .static out

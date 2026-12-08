@@ -1,6 +1,7 @@
 import ConcreteSpec.Spec.Slice0Layout
 import ConcreteSpec.Spec.Slice0Syntax
 import ConcreteSpec.Spec.Slice1Checker
+import ConcreteSpec.Spec.IndexedChecker
 import ConcreteSpec.Spec.NameTrie
 import ConcreteSpec.Admission.Statics
 import ConcreteSpec.Spec.Rules
@@ -3740,7 +3741,7 @@ def AdmissionView.failure (v : AdmissionView) (reason : Admission.Refusal) : Adm
 
 def CoreInput.checkStatic {language} (input : CoreInput language) : Except AdmissionFailure Unit := do
   let view ← input.decode.mapError AdmissionFailure.fragment
-  let _ ← (checkProgramWith .runtime view.program).mapError view.failure
+  let _ ← (checkProgramIndexed .runtime view.program).mapError view.failure
   pure ()
 
 def CoreInput.StaticRefuses {language} (input : CoreInput language) (failure : RefusalCause) : Prop :=

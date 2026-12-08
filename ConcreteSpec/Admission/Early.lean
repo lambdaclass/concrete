@@ -65,7 +65,7 @@ theorem checkStatic_refused {language} {input : CoreInput language} {failure}
     | ok ds =>
       simp [CoreInput.checkStatic, decoded, checked, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure] at ran
     | error reason =>
-      simp only [CoreInput.checkStatic, decoded, checked, AdmissionView.failure, Except.mapError,
+      simp only [CoreInput.checkStatic, checkProgramIndexed_eq, decoded, checked, AdmissionView.failure, Except.mapError,
         Bind.bind, Except.bind] at ran
       cases rendered : view.render reason with
       | none => simp [rendered] at ran
@@ -111,7 +111,8 @@ theorem admitInput_refused {language} {input : CoreInput language} {failure}
           unfold admitView admitProgram at rejected
           split at rejected
           · contradiction
-          · cases rejected; assumption
+          · cases rejected
+            simpa [checkProgram] using (checkProgramIndexed_eq .static view.program).symm.trans ‹_›
         refine ⟨?_, view, reason, exactView, checked, rendered⟩
         rintro ⟨_, other, represents, accepted⟩
         cases view.unique exactView represents
@@ -338,14 +339,14 @@ theorem checkInput_of_checkProgram_error {language} {input : CoreInput language}
       · rename_i _ hok
         unfold admitView admitProgram at hok
         split at hok
-        · rename_i hok'; rw [hchk] at hok'; cases hok'
+        · rename_i hok'; rw [checkProgramIndexed_eq, ← checkProgram.eq_1, hchk] at hok'; cases hok'
         · cases hok
       · rename_i r herr
         have hr : r = reason := by
           unfold admitView admitProgram at herr
           split at herr
           · cases herr
-          · rename_i herr'; rw [hchk] at herr'; cases herr'; cases herr; rfl
+          · rename_i herr'; rw [checkProgramIndexed_eq, ← checkProgram.eq_1, hchk] at herr'; cases herr'; cases herr; rfl
         subst hr
         simp [hren]
   simp [checkInput, hadmit, Bind.bind, Except.bind]

@@ -267,7 +267,9 @@ theorem checkInput_error_refused {language : CoreLanguage} {input : CoreInput la
             unfold ConcreteSpec.Admission.admitView ConcreteSpec.Admission.admitProgram at rejected
             split at rejected
             · cases rejected
-            · cases rejected; assumption
+            · cases rejected
+              simpa only [ConcreteSpec.checkProgramIndexed_eq] using
+                (show ConcreteSpec.checkProgramIndexed .static v.program = .error reason from by assumption)
           obtain ⟨d, hd⟩ :=
             Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgramWith_error .static v slots checked
           rw [hd] at rendered; cases rendered
@@ -376,6 +378,7 @@ theorem unchecked_one_failure_iff
     rw [htyping]
     unfold CoreInput.checkStatic
     rw [hdec]
+    simp only [ConcreteSpec.checkProgramIndexed_eq]
     simp only [Except.mapError, Bind.bind, Except.bind, reduceCtorEq, false_or, Except.ok.injEq,
       exists_and_left, exists_eq_left', ← ConcreteSpec.checkProgramWith_error_iff_refused .runtime]
     cases hc : ConcreteSpec.checkProgramWith .runtime v.program with
