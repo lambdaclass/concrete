@@ -186,7 +186,7 @@ private def checkPublication (p : Policy) (selection : Selection) (targetName po
         throw (.toolFailure s!"missing staged artifact before the injected failure: {file}")
     throw injected
   let result ← (buildIntoWith { publicationIO p selection with
-    flush := fun stage => (refuseBeforeRename stage).run } out).run
+    flush := fun stage => publicationResult (refuseBeforeRename stage).run } out).run
   match result with
   | .error refusal => ensure (refusal.render == injected.render) s!"publication fault: {refusal.render}"
   | .ok () => throw (IO.userError "publication ignored the pre-rename failure")
@@ -194,7 +194,7 @@ private def checkPublication (p : Policy) (selection : Selection) (targetName po
     "pre-rename failure left a destination or stage"
   let cleanup := Refusal.toolFailure "injected cleanup failure"
   let withCleanupFailure := { publicationIO p selection with
-    flush := fun stage => (refuseBeforeRename stage).run
+    flush := fun stage => publicationResult (refuseBeforeRename stage).run
     remove := fun _ => pure (.error cleanup) }
   match ← (buildIntoWith withCleanupFailure out).run with
   | .error refusal =>
@@ -239,7 +239,7 @@ def main (args : List String) : IO Unit := do
     | .error refusal => throw (IO.userError refusal.render)
   if interrupt then
     match ← (buildIntoWith { publicationIO p selection with
-      flush := fun _ => IO.Process.exit 71 } "publication-controls/out").run with
+      flush := fun _ => publicationResult (IO.Process.exit 71) } "publication-controls/out").run with
     | .ok () => throw (IO.userError "interruption returned")
     | .error refusal => throw (IO.userError refusal.render)
   checkPublication p selection targetName policyPath

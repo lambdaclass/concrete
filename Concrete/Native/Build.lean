@@ -146,10 +146,11 @@ components can be normalized through `..` without creating them. The final entry
 unresolved so that the absence check also detects dangling symlinks. -/
 def resolveDestination (original : FilePath) : ExceptT Refusal IO FilePath := do
   let raw := original.toString
+  let invalid := Refusal.toolFailure s!"invalid output directory: {original}"
+  if raw.isEmpty then throw invalid
   let normalized := (if raw.startsWith "/" then
       "/" ++ (raw.dropWhile (· == '/')).toString else raw).dropEndWhile (· == '/') |>.toString
   let dir := FilePath.mk normalized
-  let invalid := Refusal.toolFailure s!"invalid output directory: {original}"
   let some name := dir.fileName | throw invalid
   if normalized.contains (Char.ofNat 0) then throw invalid
   toolIO s!"resolve the output directory {original}" do
@@ -178,38 +179,46 @@ def publicationReceipt (selection : Selection) : ExceptT Refusal IO Unit := do
     unless command == "publish\n" do
       throw (.toolFailure "publication control did not release the build")
 
+/-- Convert uncaught IO errors at the publication boundary to the same internal refusal
+used by both CLI handlers. BaseIO preserves the final world on either outcome, so the
+transaction can clean up an acquired stage even after an uncaught IO error. -/
+def publicationResult {α : Type} (action : IO (Except Refusal α)) : BaseIO (Except Refusal α) := do
+  match ← action.toBaseIO with
+  | .ok result => pure result
+  | .error error => pure (.error (.internal (toString error)))
+
 /-- The concrete operations interpreted by `LeanRuntimePublication` under
 `P_output_directory_exclusive`. -/
 def publicationIO (p : Policy) (selection : Selection) :
-    Publication.Ops IO Refusal where
-  occupied path _ := (toolIO "inspect the output directory" (occupiedPath path)).run
-  allocate dir := (toolIO "create the build stage" do
+    Publication.Ops BaseIO Refusal where
+  occupied path _ := publicationResult <| (toolIO "inspect the output directory" (occupiedPath path)).run
+  allocate dir := publicationResult <| (toolIO "create the build stage" do
     IO.FS.createDirAll (dir.parent.getD ".")
     freshSibling dir "build").run
-  prepare stage := (do
+  prepare stage := publicationResult <| (do
     let built ← buildSelection p stage selection
     -- Step 7d.4 adds receipt records here, using these accepted builds.
     let plans := built.map fun build => (build.backend, build.plan)
     return ⟨(artifactNames plans).toList, buildRecords built⟩
     : ExceptT Refusal IO Publication.Prepared).run
-  write stage records := (toolIO "write the build records" do
+  write stage records := publicationResult <| (toolIO "write the build records" do
     for (path, bytes) in records do
       let name := path.toString
       if name.isEmpty || name == "." || name == ".." || name.contains '/' ||
           name.contains (Char.ofNat 0) then
         throw (IO.userError s!"invalid publication record name: {repr name}")
       writeNew (stage / path) bytes).run
-  inspect stage := (toolIO "verify the stage inventory" do
+  inspect stage := publicationResult <| (toolIO "verify the stage inventory" do
     (← stage.readDir).toList.mapM fun entry => do
       return ⟨entry.fileName, (← entry.path.symlinkMetadata).type == .file⟩).run
-  flush _ := (publicationReceipt selection).run
-  rename stage dir := (toolIO "publish the build" (IO.FS.rename stage dir)).run
-  remove stage := (toolIO "remove the build stage" (IO.FS.removeDirAll stage)).run
+  flush _ := publicationResult <| (publicationReceipt selection).run
+  rename stage dir := publicationResult <| (toolIO "publish the build" (IO.FS.rename stage dir)).run
+  remove stage := publicationResult <| (toolIO "remove the build stage" (IO.FS.removeDirAll stage)).run
 
 /-- Run the publication transaction and preserve its primary refusal when cleanup fails. -/
-def buildIntoWith (ops : Publication.Ops IO Refusal) (original : FilePath) :
+def buildIntoWith (ops : Publication.Ops BaseIO Refusal) (original : FilePath) :
     ExceptT Refusal IO Unit := do
-  let dir ← resolveDestination original
+  let dir ← ExceptT.mk (liftM (publicationResult (resolveDestination original).run))
   let occupied := Refusal.toolFailure (s!"output directory exists: {original}; replacing a published generation " ++
     "is refused; choose an absent output path")
   let invalid := Refusal.toolFailure "verify the stage inventory: unexpected artifact inventory"
@@ -227,34 +236,35 @@ def buildInto (p : Policy) (original : FilePath) (selection : Selection) :
 
 open Publication in
 /-- The publication clause of P_lean_runtime for one returning execution. The interpreter
-preserves the order of the concrete IO actions. Its clock observes resolution entry and
-transaction return, and created reads the successful exclusive mkdir time and its
-preceding filesystem snapshot from the allocator's resulting state. The change history records edits by other processes using
-the alias convention in P_output_directory_exclusive.
+preserves the order of the concrete BaseIO actions. Each action already returns either
+a value or a refusal, including errors raised by its underlying IO. The clock observes
+resolution entry and transaction return. The allocator's resulting state records the time
+of successful exclusive mkdir and the preceding filesystem snapshot. The change history
+records edits by other processes using the alias convention in P_output_directory_exclusive.
 
 After successful resolution, exclusivity licenses the operation contracts on these
 resolved paths. This also relies on P_build_orchestration for stage-local effects of the
 policy-verified native producer, on inherited stream behavior, and on complete successful
 readDir enumeration (Contracts.enumerationComplete). -/
-def LeanRuntimePublication {World : Type} (execute : {α : Type} → IO α → StateM World α)
+def LeanRuntimePublication {World : Type} (execute : {α : Type} → BaseIO α → StateM World α)
     (view : World → Filesystem) (changed : Nat → FilePath → Prop) (time : World → Nat) (created : World → Acquisition)
     (p : Policy) (selection : Selection) (original destination : FilePath)
     (occupied invalid : Refusal) (before resolved : World) : Prop :=
   let ops := (publicationIO p selection).interpret execute
-  (execute (resolveDestination original).run).run before = (.ok destination, resolved) →
+  (execute (publicationResult (resolveDestination original).run)).run before = (.ok destination, resolved) →
   (executionWindow ops changed time created occupied invalid destination before resolved).Exclusive destination →
   view resolved destination = view before destination ∧
     ∃ active, active resolved none ∧ Contracts ops view active created destination
 
 open Publication in
-theorem publicationIO_contract {World : Type} {execute : {α : Type} → IO α → StateM World α}
+theorem publicationIO_contract {World : Type} {execute : {α : Type} → BaseIO α → StateM World α}
     {view : World → Filesystem} {changed : Nat → FilePath → Prop} {time : World → Nat}
     {created : World → Acquisition}
     {p : Policy} {selection : Selection} {original destination : FilePath}
     (occupied invalid : Refusal) (before resolved : World)
     (runtime : LeanRuntimePublication execute view changed time created p selection
       original destination occupied invalid before resolved)
-    (resolution : (execute (resolveDestination original).run).run before = (.ok destination, resolved))
+    (resolution : (execute (publicationResult (resolveDestination original).run)).run before = (.ok destination, resolved))
     (exclusive : (executionWindow ((publicationIO p selection).interpret execute)
       changed time created occupied invalid destination before resolved).Exclusive destination) :
     let (result, after) :=

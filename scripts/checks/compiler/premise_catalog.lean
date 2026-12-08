@@ -41,13 +41,13 @@ example {ε World : Type} {ops : Ops (StateM World) ε} {view : World → Filesy
         | .failed stage _ => Separate stage destination :=
   transaction_contract laws occupied invalid before inScope
 
-example {World : Type} (execute : {α : Type} → IO α → StateM World α)
+example {World : Type} (execute : {α : Type} → BaseIO α → StateM World α)
     (view : World → Filesystem) (changed : Nat → System.FilePath → Prop) (time : World → Nat) (created : World → Acquisition)
     (p : Policy) (selection : Selection) (original destination : System.FilePath)
     (occupied invalid : Refusal) (before resolved : World) :
     LeanRuntimePublication execute view changed time created p selection original destination
         occupied invalid before resolved ↔
-      ((execute (resolveDestination original).run).run before = (.ok destination, resolved) →
+      ((execute (publicationResult (resolveDestination original).run)).run before = (.ok destination, resolved) →
         let ops := (publicationIO p selection).interpret execute
         let acquisition := (acquire ops occupied destination).run.run resolved
         let stage := acquisition.1.toOption.map fun path => (path, (created acquisition.2).time)
@@ -57,19 +57,49 @@ example {World : Type} (execute : {α : Type} → IO α → StateM World α)
           ∃ active, active resolved none ∧ Contracts ops view active created destination) := by
   rfl
 
-example {World : Type} {execute : {α : Type} → IO α → StateM World α}
+example {World : Type} {execute : {α : Type} → BaseIO α → StateM World α}
     {view : World → Filesystem} {changed : Nat → System.FilePath → Prop} {time : World → Nat} {created : World → Acquisition}
     {p : Policy} {selection : Selection} {original destination : System.FilePath}
     (occupied invalid : Refusal) (before resolved : World)
     (runtime : LeanRuntimePublication execute view changed time created p selection
       original destination occupied invalid before resolved)
-    (resolution : (execute (resolveDestination original).run).run before = (.ok destination, resolved))
+    (resolution : (execute (publicationResult (resolveDestination original).run)).run before = (.ok destination, resolved))
     (exclusive : (executionWindow ((publicationIO p selection).interpret execute)
       changed time created occupied invalid destination before resolved).Exclusive destination) :
     let (result, after) :=
       (transaction ((publicationIO p selection).interpret execute) occupied invalid destination).run resolved
     TransactionPost destination (view before) result (view after) :=
   publicationIO_contract occupied invalid before resolved runtime resolution exclusive
+
+private def executeBaseIO {α : Type} (action : BaseIO α) :
+    StateM (Void IO.RealWorld) α := fun before =>
+  let result := action before
+  (result.val, result.state)
+
+example : Nonempty (Void IO.RealWorld) := (Void.nonemptyType IO.RealWorld).property
+
+example (before : Void IO.RealWorld) :
+    (executeBaseIO (publicationResult (throw (IO.userError "boom")
+      : IO (Except Refusal Empty)))).run before =
+        (.error (.internal (toString (IO.userError "boom"))), before) := rfl
+
+example (before : Void IO.RealWorld) :
+    (executeBaseIO (publicationResult (pure (.ok ("/output" : System.FilePath))))).run before =
+      (.ok ⟨"/output"⟩, before) := rfl
+
+-- An actual BaseIO interpreter admits the premise on the CLI's early refusal path.
+-- The retry controls below exercise the contracts after successful resolution.
+example (p : Policy) (selection : Selection) (destination : System.FilePath)
+    (occupied invalid : Refusal) (before : Void IO.RealWorld) :
+    LeanRuntimePublication executeBaseIO (fun _ _ => none) (fun _ _ => False)
+      (fun _ => 0) (fun _ => ⟨0, fun _ => none⟩) p selection "" destination
+      occupied invalid before before := by
+  intro resolution
+  have refused :
+      (executeBaseIO (publicationResult (resolveDestination "").run)).run before =
+        (.error (.toolFailure "invalid output directory: "), before) := rfl
+  rw [refused] at resolution
+  cases resolution
 
 example {ε World : Type} {ops : Ops (StateM World) ε} {view : World → Filesystem}
     {active : World → Option System.FilePath → Prop} {created : World → Acquisition} {destination stage : System.FilePath}
@@ -160,18 +190,22 @@ private def removeTree (stage : FilePath) (before : World) : World :=
 
 private def error : IO.Error := IO.userError "producer refused"
 
--- This returning execution models a producer refusal followed by successful cleanup.
--- Allocation uses the production candidate generator and retries the same exclusive mkdir.
-private def ops : Ops (StateM World) IO.Error where
+-- Both executions use the production candidate generator and retry the same exclusive mkdir.
+-- The producer outcome selects either cleanup or publication.
+private def ops (accept : Bool) : Ops (StateM World) IO.Error where
   occupied path _ := fun before => (.ok (before.fs path).isSome, {before with time := before.time + 1})
   allocate _ := createFirstSibling mkdir candidates
-  prepare _ := pure (.error error)
-  write _ _ := pure (.error error)
+  prepare _ := pure (if accept then .ok ⟨(artifactNames []).toList, buildRecords []⟩
+    else .error error)
+  write stage records := fun before =>
+    let children := records.map fun (path, bytes) => (path.toString, Node.file bytes)
+    (.ok (), {before with fs := fun path =>
+      if path = stage then some (.directory children) else before.fs path})
   inspect stage := fun before =>
     (match before.fs stage with
       | some (.directory children) => .ok (entries children)
       | _ => .error error, before)
-  flush _ := pure (.ok ())
+  flush _ := fun before => (.ok (), {before with time := before.time + 1})
   rename stage target := fun before =>
     let after := removeTree stage before
     (.ok (), {after with fs := fun path => if path = target then before.fs stage else after.fs path})
@@ -180,7 +214,7 @@ private def ops : Ops (StateM World) IO.Error where
 private def active (world : World) (stage : Option FilePath) : Prop :=
   world.stage = stage
 
-private theorem laws : Contracts ops World.fs active World.created destination := by
+private theorem laws (accept : Bool) : Contracts (ops accept) World.fs active World.created destination := by
   constructor
   · intro stage before inScope
     refine ⟨rfl, fun _ _ => rfl, ?_, inScope⟩
@@ -200,7 +234,9 @@ private theorem laws : Contracts ops World.fs active World.created destination :
   · intro stage before apart ready
     exact ready
   · intro stage records before apart ready
-    exact ready
+    refine ⟨?_, ⟨_, ite_eq_left rfl⟩, ready.2.2⟩
+    have different : destination ≠ stage := fun h => apart.1 (h ▸ List.prefix_rfl)
+    exact (ite_eq_right different).trans ready.1
   · intro stage before ready
     exact ready
   · intro stage before ready actual result
@@ -238,39 +274,57 @@ private def next : FilePath := "/.concrete-build-42-1"
 private def initial : World := ⟨fun _ => none, 0, ⟨0, fun _ => none⟩, none⟩
 private def resolved : World := {initial with time := 1}
 -- Resolve the second invocation after the first allocation has left an occupied sibling.
-private def stale : World := ((ops.allocate destination).run resolved).2
+private def stale : World := (((ops false).allocate destination).run resolved).2
 private def withStale : World := {stale with time := stale.time + 1, stage := none}
 
-private def window (start ready : World) : Window :=
-  executionWindow ops (fun _ _ => False) World.time World.created error error destination start ready
+private def window (accept : Bool) (start ready : World) : Window :=
+  executionWindow (ops accept) (fun _ _ => False) World.time World.created error error destination start ready
 
-example : ((ops.allocate destination).run resolved).1.toOption = some first := by decide +kernel
-example : ((ops.allocate destination).run stale).1.toOption = some next := by decide +kernel
-example : (window initial resolved).acquired = some (first, 3) := by decide +kernel
+example : (((ops false).allocate destination).run resolved).1.toOption = some first := by decide +kernel
+example : (((ops false).allocate destination).run stale).1.toOption = some next := by decide +kernel
+example : (window false initial resolved).acquired = some (first, 3) := by decide +kernel
 
-private theorem retryAcquisition : (window stale withStale).acquired = some (next, 6) := by
+private theorem retryAcquisition (accept : Bool) :
+    (window accept stale withStale).acquired = some (next, 6) := by
+  cases accept <;> decide +kernel
+
+example : ((window false stale withStale).resolveStart, (window false stale withStale).finish) = (2, 7) := by
   decide +kernel
 
-example : ((window stale withStale).resolveStart, (window stale withStale).finish) = (2, 7) := by
-  decide +kernel
+example (accept : Bool) : (window accept stale withStale).Exclusive destination := by
+  refine ⟨?_, ?_, fun _ _ _ _ changed => changed.elim⟩
+  · cases accept <;> decide +kernel
+  · intro owned mem
+    rw [retryAcquisition] at mem
+    obtain rfl : owned = (next, 6) := by simpa using mem.symm
+    cases accept <;> decide +kernel
 
-example : (window stale withStale).Exclusive destination := by
-  refine ⟨by decide +kernel, ?_, fun _ _ _ _ changed => changed.elim⟩
-  intro owned mem
-  rw [retryAcquisition] at mem
-  obtain rfl : owned = (next, 6) := by simpa using mem.symm
-  exact ⟨by decide +kernel, by decide +kernel⟩
-
-private def retryResult := (transaction ops error error destination).run withStale
+private def retryResult := (transaction (ops false) error error destination).run withStale
 
 example : TransactionPost destination withStale.fs retryResult.1 retryResult.2.fs :=
-  transaction_contract laws error error withStale rfl
+  transaction_contract (laws false) error error withStale rfl
 
 example :
     (match retryResult.1 with
       | .refused _ (.removed stage) => some stage
       | _ => none) = some next ∧
     (retryResult.2.fs first).isSome = true ∧ (retryResult.2.fs next).isNone = true := by
+  decide +kernel
+
+private def published := (transaction (ops true) error error destination).run withStale
+
+example : TransactionPost destination withStale.fs published.1 published.2.fs :=
+  transaction_contract (laws true) error error withStale rfl
+
+example :
+    (match published.1 with
+      | .published inventory => inventory
+      | .refused .. => []) = ["runtime-premises.txt"] ∧
+    (match published.2.fs destination with
+      | some (.directory children) => (entries children).map (·.name)
+      | _ => []) = ["runtime-premises.txt"] ∧
+    (published.2.fs first).isSome = true ∧ (published.2.fs next).isNone = true ∧
+    published.2.time = 9 := by
   decide +kernel
 
 end PublicationRetryControl
@@ -284,28 +338,28 @@ example (destination : System.FilePath) (label : String) :
 
 example (p : Policy) (selection : Selection) :
     publicationIO p selection = {
-  occupied path _ := (toolIO "inspect the output directory" (occupiedPath path)).run
-  allocate dir := (toolIO "create the build stage" do
+  occupied path _ := publicationResult <| (toolIO "inspect the output directory" (occupiedPath path)).run
+  allocate dir := publicationResult <| (toolIO "create the build stage" do
     IO.FS.createDirAll (dir.parent.getD ".")
     freshSibling dir "build").run
-  prepare stage := (do
+  prepare stage := publicationResult <| (do
     let built ← buildSelection p stage selection
     let plans := built.map fun build => (build.backend, build.plan)
     return ⟨(artifactNames plans).toList, buildRecords built⟩
     : ExceptT Refusal IO Publication.Prepared).run
-  write stage records := (toolIO "write the build records" do
+  write stage records := publicationResult <| (toolIO "write the build records" do
     for (path, bytes) in records do
       let name := path.toString
       if name.isEmpty || name == "." || name == ".." || name.contains '/' ||
           name.contains (Char.ofNat 0) then
         throw (IO.userError s!"invalid publication record name: {repr name}")
       writeNew (stage / path) bytes).run
-  inspect stage := (toolIO "verify the stage inventory" do
+  inspect stage := publicationResult <| (toolIO "verify the stage inventory" do
     (← stage.readDir).toList.mapM fun entry => do
       return ⟨entry.fileName, (← entry.path.symlinkMetadata).type == .file⟩).run
-  flush _ := (publicationReceipt selection).run
-  rename stage dir := (toolIO "publish the build" (IO.FS.rename stage dir)).run
-  remove stage := (toolIO "remove the build stage" (IO.FS.removeDirAll stage)).run
+  flush _ := publicationResult <| (publicationReceipt selection).run
+  rename stage dir := publicationResult <| (toolIO "publish the build" (IO.FS.rename stage dir)).run
+  remove stage := publicationResult <| (toolIO "remove the build stage" (IO.FS.removeDirAll stage)).run
   } := rfl
 
 example (stage : System.FilePath) (cleanup : Refusal) :
@@ -325,9 +379,9 @@ example (selection : Selection) :
 example (p : Policy) (original : System.FilePath) (selection : Selection) :
     buildInto p original selection = buildIntoWith (publicationIO p selection) original := rfl
 
-example (ops : Ops IO Refusal) (original : System.FilePath) :
+example (ops : Ops BaseIO Refusal) (original : System.FilePath) :
     buildIntoWith ops original = (do
-  let dir ← resolveDestination original
+  let dir ← ExceptT.mk (liftM (publicationResult (resolveDestination original).run))
   let occupied := Refusal.toolFailure (s!"output directory exists: {original}; replacing a published generation " ++
     "is refused; choose an absent output path")
   let invalid := Refusal.toolFailure "verify the stage inventory: unexpected artifact inventory"

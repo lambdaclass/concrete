@@ -64,7 +64,10 @@ Both CLIs build in a fresh sibling stage, validate its exact regular-file invent
 flush output before publishing it with one directory rename. Under
 `P_output_directory_exclusive`, other processes preserve the resolved destination and its
 ancestor entries from destination resolution through rename or cleanup, and the owned stage
-from acquisition, including filesystem aliases. A failed build preserves its primary refusal. Successful cleanup removes
+from acquisition, including filesystem aliases. The exact inventory guarantee also requires
+`P_lean_runtime` to supply complete successful `readDir` listings. Lean 4.35's POSIX
+`readDir` can report success after a partial enumeration. A failed build preserves its
+primary refusal. Successful cleanup removes
 the owned stage. Interruption or cleanup failure can leave a private stage, and a later build
 allocates a fresh one.
 The transaction provides atomic visibility during normal execution. It uses no fsync
