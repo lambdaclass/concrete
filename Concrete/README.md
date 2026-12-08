@@ -15,7 +15,7 @@ On success, `build/answer` contains `llvm.exe` and `lcb.exe`. Both return 42 for
 Use `--backend llvm` or `--backend lcb` for a single executable. The Lean runner executes the
 native tool policy's jobs in a stage, lowers the LCB runtime shim in process, verifies the retained
 files, and requires a replay in another directory to agree. The Lake-built CLI flushes the selected
-language-rules version before its existing publication transaction. Use exit status 0 to confirm
+language-rules version before publication. Use exit status 0 to confirm
 publication. Each backend retains an ordered job trace and a SHA-256 inventory of its inputs,
 objects and image. The build receipt
 `runtime-premises.txt` lists the open environment premises for loading, launch admission,

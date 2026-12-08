@@ -160,7 +160,7 @@ def image : ExternalPremise → ImagePremise
   | .buildOrchestration => ⟨"build orchestration", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_build_orchestration", .implementation, "LP0 / R-0505",
     [.declaration `Concrete.Native.run, .declaration `Concrete.Native.buildSelection,
-      .declaration `Concrete.Native.publishNew, .declaration `Concrete.NativePolicy.verifyFiles,
+      .declaration `Concrete.Native.Publication.publishNew, .declaration `Concrete.NativePolicy.verifyFiles,
       .declaration `Concrete.ImageTheorem.ToolResolver],
     "the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs)", none⟩⟩
   | .digestBinding => ⟨"digest binding", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
@@ -221,25 +221,40 @@ def composed : List ComposedTheorem := [
     ["P_lcb_native", "P_lcb_compatibility", "P_lcb_runtime_lowering", "P_assembler", "P_link_inputs",
       "P_linker", "P_image_decode", "P_loader", "P_rt", "P_trap_site", "P_image_stack", "P_launch",
       "P_live", "P_stderr_exit", "P_isa", "P_build_orchestration", "P_digest_binding",
-      "P_lean_kernel", "P_lean_compiler", "P_lean_runtime"]⟩
+      "P_lean_kernel", "P_lean_compiler", "P_lean_runtime", "P_output_directory_exclusive"]⟩
 ]
 
 def ComposedTheorem.line (entry : ComposedTheorem) : String :=
   s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope}; image step: {entry.image} [{entry.imageStatement} proved by {entry.imageTheorem}]; open beyond its conclusion: {", ".intercalate entry.openBeyond}"
 
-/-- Other processes leave the destination and the build's private stage unchanged, including
-the directory entries through which the transaction reaches them. The publication model
-projects those paths to its local filesystem state. -/
-def P_output_directory_exclusive {State : Type} (interfere : State → State) : Prop :=
-  ∀ state, interfere state = state
+/-- Other processes leave the resolved destination's entry and tree and its resolved
+ancestors' entries unchanged from the first absence check until rename or cleanup returns.
+The same protection applies to the owned stage from acquisition. `changed` records edits
+to individual entries by their resolved names, including edits through aliases. Edits to
+unrelated siblings remain allowed. -/
+def P_output_directory_exclusive (changed : Nat → System.FilePath → Prop)
+    (destination : System.FilePath) (stage : Option (System.FilePath × Nat))
+    (first last : Nat) : Prop :=
+  let components (path : System.FilePath) := path.components.filter (!·.isEmpty)
+  ∀ time path, first ≤ time → time ≤ last → changed time path →
+    ¬ components path <+: components destination ∧
+    ¬ components destination <+: components path ∧
+    ∀ owned ∈ stage, owned.2 ≤ time →
+      ¬ components path <+: components owned.1 ∧ ¬ components owned.1 <+: components path
 
 def outputDirectoryExclusive : Premise :=
   ⟨"P_output_directory_exclusive", .environment, "Continuing build environment premise",
     [.declaration `Concrete.Premises.P_output_directory_exclusive,
-      .declaration `Concrete.Native.Publication.model_success,
-      .declaration `Concrete.Native.Publication.model_failure,
+      .declaration `Concrete.Native.Publication.publishNew,
+      .declaration `Concrete.Native.Publication.commit,
+      .declaration `Concrete.Native.Publication.transaction,
+      .declaration `Concrete.Native.Publication.Contracts,
+      .declaration `Concrete.Native.Publication.commit_contract,
+      .declaration `Concrete.Native.Publication.transaction_contract,
+      .declaration `Concrete.Native.buildSelection,
+      .declaration `Concrete.Native.publicationIO,
       .declaration `Concrete.Native.buildInto],
-    "no other process modifies the output directory, the private stage or the paths to them during the build", none⟩
+    "other processes preserve the resolved destination and its ancestor entries from first absence check through rename or cleanup, and likewise the owned stage from acquisition", none⟩
 
 /-- Open trust boundaries for both Slice 0 build paths and the distributed tool. -/
 def all : List Premise :=

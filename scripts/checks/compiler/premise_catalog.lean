@@ -6,8 +6,59 @@ import ConcreteChecks.NativeBoundary
 
 open Lean Elab Command Concrete.Premises Concrete.ImageTheorem Concrete.Certificate
 
-example {State : Type} (interfere : State → State) :
-    P_output_directory_exclusive interfere ↔ ∀ state, interfere state = state := Iff.rfl
+example (changed : Nat → System.FilePath → Prop) (destination : System.FilePath)
+    (stage : Option (System.FilePath × Nat)) (first last : Nat) :
+    P_output_directory_exclusive changed destination stage first last ↔
+      let components (path : System.FilePath) := path.components.filter (!·.isEmpty)
+      ∀ time path, first ≤ time → time ≤ last → changed time path →
+        ¬ components path <+: components destination ∧
+        ¬ components destination <+: components path ∧
+        ∀ owned ∈ stage, owned.2 ≤ time →
+          ¬ components path <+: components owned.1 ∧ ¬ components owned.1 <+: components path :=
+  Iff.rfl
+
+open Concrete.Native.Publication in
+example {ε World : Type} {ops : Ops (StateM World) ε} {view : World → Filesystem}
+    {destination : System.FilePath} (laws : Contracts ops view destination)
+    (occupied invalid : ε) (before : World) :
+    let (result, after) := (transaction ops occupied invalid destination).run before
+    match result with
+    | .published expected =>
+      ∃ stage children, view before destination = none ∧ stage ≠ destination ∧
+        validate expected (entries children) = true ∧ view after destination = some (.directory children) ∧ view after stage = none
+    | .refused _ cleanup =>
+      view after destination = view before destination ∧
+        match cleanup with
+        | .unallocated => True
+        | .removed stage => stage ≠ destination ∧ view after stage = none
+        | .failed stage _ => stage ≠ destination :=
+  transaction_contract laws occupied invalid before
+
+open Concrete Concrete.Native Concrete.NativePolicy Concrete.Driver in
+example (policy : Policy) (selection : Selection) (flush : ExceptT Refusal IO Unit)
+    (stage dir : System.FilePath) :
+    (publicationIO policy selection flush).rename stage dir =
+      (toolIO "publish the build" (IO.FS.rename stage dir)).run := rfl
+
+open Concrete Concrete.Native Concrete.NativePolicy Concrete.Driver in
+example (_policy : Policy) (_selection : Selection) (_flush : ExceptT Refusal IO Unit)
+    (_stage _dir : System.FilePath) : True := by
+  fail_if_success
+    have : (publicationIO _policy _selection _flush).rename _stage _dir = pure (.ok ()) := rfl
+  trivial
+
+open Concrete.Native.Publication in
+example {ε : Type} (primary cleanup : ε) (stage : System.FilePath) :
+    finishRefusal primary stage (.error cleanup) = .refused primary (.failed stage cleanup) := rfl
+
+open Concrete.Native.Publication in
+example {ε : Type} {ops : Ops (StateM Filesystem) ε} {destination stage : System.FilePath}
+    (laws : Contracts ops id destination) (before : Filesystem)
+    (absent : before destination = none) (owned : before stage ≠ none)
+    (noRename : (ops.rename stage destination).run before = (.ok (), before)) : False := by
+  have effect := laws.rename stage before absent
+  rw [noRename] at effect
+  exact owned effect.2
 
 private def locationExists (env : Environment) (id : String) : Location → IO Bool
   | .declaration name => pure (env.contains name)
@@ -324,7 +375,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     throwError "contract control: distinct contracts compared equal"
   let lcbPremises := (external.filter fun key =>
       (image key).paths.contains .lcbVerified || (image key).paths.contains .lcbCompatibility).map
-    (fun key => (image key).premise.id) ++ ["P_lean_kernel", "P_lean_compiler", "P_lean_runtime"]
+    (fun key => (image key).premise.id) ++ ["P_lean_kernel", "P_lean_compiler", "P_lean_runtime", "P_output_directory_exclusive"]
   unless composed.map (·.id) == ["slice0_source_to_lcb"] do
     throwError "composed theorem inventory: expected exactly slice0_source_to_lcb"
   for entry in composed do
@@ -335,7 +386,7 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
     unless (← liftTermElabM <| stageDischargeMatches entry.proposition entry.theoremName) do
       throwError "{entry.id}: {entry.theoremName} does not establish {entry.proposition}"
     unless entry.openBeyond == lcbPremises do
-      throwError "{entry.id}: open premises must be exactly the catalog's LCB-path and Lean premises"
+      throwError "{entry.id}: open premises must be exactly the catalog's LCB-path, Lean and publication premises"
     for id in entry.openBeyond do
       unless all.any (·.id == id) do
         throwError "{entry.id}: {id} is not an active premise"
@@ -369,8 +420,11 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
   let [publication] := all.filter (·.id == "P_output_directory_exclusive")
     | throwError "expected exactly one output-directory exclusivity premise"
   unless publication.trust == .environment && publication.locations.map Location.render ==
-      ["Concrete.Premises.P_output_directory_exclusive", "Concrete.Native.Publication.model_success",
-       "Concrete.Native.Publication.model_failure", "Concrete.Native.buildInto"] do
+      ["Concrete.Premises.P_output_directory_exclusive", "Concrete.Native.Publication.publishNew",
+       "Concrete.Native.Publication.commit", "Concrete.Native.Publication.transaction",
+       "Concrete.Native.Publication.Contracts", "Concrete.Native.Publication.commit_contract",
+       "Concrete.Native.Publication.transaction_contract", "Concrete.Native.buildSelection",
+       "Concrete.Native.publicationIO", "Concrete.Native.buildInto"] do
     throwError "wrong output-directory exclusivity contract or citations"
   for p in all do
     if p.locations.isEmpty then

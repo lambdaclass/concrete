@@ -94,8 +94,9 @@ transaction shared by the development and installed CLIs. Owner decision, 2026-1
 2. Build in a fresh temporary directory beside the destination. Refuse an existing non-empty
    `-o DIR` and any other existing entry. Replacing a published generation is refused.
 3. Validate the exact file inventory, flush output and publish by a single rename to an absent
-   target. `P_output_directory_exclusive` assumes no other process modifies the output directory,
-   the private stage or the paths to them during the build. It covers the race between checking
+   target. `P_output_directory_exclusive` protects the resolved destination and its ancestor
+   entries from the first absence check through rename or cleanup, and likewise the owned stage
+   from acquisition. It covers the race between checking
    absence and renaming: an empty directory created concurrently in that interval may be
    replaced, while a non-empty directory makes rename fail and the build refuses.
 4. No fsync or host-failure durability claim. Replay catches incomplete output after power loss.

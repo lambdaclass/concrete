@@ -123,34 +123,40 @@ def RunnerOps.observe {m : Type → Type} [Monad m] {policy : Policy}
   readOutput stage path := ExceptT.mk (liftM (ops.readOutput stage path).run)
   writeNew path bytes := ExceptT.mk (liftM (ops.writeNew path bytes).run)
 
+private def observedJobs {policy : Policy} {α : Type}
+    (result : α × List (AuthorizedJob policy)) : α × List Job :=
+  (result.1, result.2.map Subtype.val)
+
 def runStepsObserved {m : Type → Type} [Monad m] {policy : Policy}
     (ops : RunnerOps (ExceptT IO.Error m) policy) (stage : FilePath) (steps : List Step) :
-    m (Except IO.Error (List Record) × List (AuthorizedJob policy)) :=
-  ((runSteps ops.observe stage steps).run.run [])
+    m (Except IO.Error (List Record) × List Job) :=
+  observedJobs <$> (runSteps ops.observe stage steps).run.run []
 
 def runObserved {m : Type → Type} [Monad m] {policy : Policy}
     (ops : RunnerOps (ExceptT IO.Error m) policy) (stage : FilePath) (plan : Plan) :
-    m (Except IO.Error Trace × List (AuthorizedJob policy)) :=
-  ((runWith ops.observe stage plan).run.run [])
+    m (Except IO.Error Trace × List Job) :=
+  observedJobs <$> (runWith ops.observe stage plan).run.run []
 
-private theorem spawn_authorized {policy : Policy} (event : AuthorizedJob policy) :
-    event.val.executable ∈ policy.executables ∧ event.val.launcher = policy.launcher := by
-  simpa [Policy.authorizes] using event.property
+private theorem spawn_authorized {policy : Policy} {events : List (AuthorizedJob policy)}
+    {event : Job} (observed : event ∈ events.map Subtype.val) :
+    event.executable ∈ policy.executables ∧ event.launcher = policy.launcher := by
+  obtain ⟨checked, _, rfl⟩ := List.mem_map.mp observed
+  simpa [Policy.authorizes] using checked.property
 
 /-- Every spawn attempt observed in the very same step runner, including on refusal, names
 an executable and launcher authorized together by the policy. -/
 theorem runSteps_spawns_authorized {policy : Policy}
     (ops : RunnerOps (ExceptT IO.Error Id) policy) (stage : FilePath) (steps : List Step)
-    (event : AuthorizedJob policy) (_observed : event ∈ (runStepsObserved ops stage steps).2) :
-    event.val.executable ∈ policy.executables ∧ event.val.launcher = policy.launcher :=
-  spawn_authorized event
+    (event : Job) (observed : event ∈ (runStepsObserved ops stage steps).2) :
+    event.executable ∈ policy.executables ∧ event.launcher = policy.launcher :=
+  spawn_authorized observed
 
 /-- Root creation and all steps of a plan share the same authorized spawn boundary. -/
 theorem run_spawns_authorized {policy : Policy}
     (ops : RunnerOps (ExceptT IO.Error Id) policy) (stage : FilePath) (plan : Plan)
-    (event : AuthorizedJob policy) (_observed : event ∈ (runObserved ops stage plan).2) :
-    event.val.executable ∈ policy.executables ∧ event.val.launcher = policy.launcher :=
-  spawn_authorized event
+    (event : Job) (observed : event ∈ (runObserved ops stage plan).2) :
+    event.executable ∈ policy.executables ∧ event.launcher = policy.launcher :=
+  spawn_authorized observed
 
 /-! ## Rendering -/
 
