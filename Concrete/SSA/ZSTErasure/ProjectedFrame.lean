@@ -8,7 +8,8 @@ open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
-private def erasedRegisters (certificate : List ZSTComponent) (fn : FnId) : List Nat :=
+/-- Register names removed from this original function by the certificate. -/
+def erasedRegisters (certificate : List ZSTComponent) (fn : FnId) : List Nat :=
   (certificate.filter (·.fn == fn)).flatMap (·.values)
 
 /-- Materialized names retain their original identity. A virtual name is decoded again
@@ -467,7 +468,8 @@ private theorem frameImage_advance_erased {certificate : List ZSTComponent}
   simp only [selected, Option.isNone_some, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at pc
   simp only [frameImage, MemoryRegisters.advance, pc]
 
-private theorem checked_action {certificate : List ZSTComponent} {ssa : SSA lang profile}
+/-- The selected owner supplies an applicable action for the actual stored operation. -/
+theorem checked_action {certificate : List ZSTComponent} {ssa : SSA lang profile}
     (valid : ZSTValid language ssa certificate) {fn : FnId} {locals graph}
     (functionFound : AList.lookup ssa.functions fn = some (locals, graph))
     {block : SSABlock lang} (blockFound : block ∈ graph.blocks.toList) {op : SSAOp lang}
