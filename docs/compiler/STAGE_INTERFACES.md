@@ -1519,11 +1519,12 @@ Step 5, fourth part (round 11):
   renderer budgets candidate identity widths. Preparation is bounded by
   `1200 * preparationWorkSize`. For Core, let `n = admissionWorkSize`,
   `U = 64 * n * (n.log2 + 2) + 80 * n + 80`, and
-  `F = 18 * (64 * (n.log2 + 2) + 160) * 65 + 24`.
-  The proved static bound is `n * F + 6 * U + 72 * n + 26`.
-  The proved checked bound is `n * F + 6 * U + 179 * n + 93`.
-  Both are O(n log n). Raw identities still incur encoding at the operand
-  and binder lookup sites. On the family `x.id = 2^k - 2`, the bits of
+  `F = 20 * (64 * (n.log2 + 2) + 160) * 65 + 24`.
+  The proved static bound is `n * F + 7 * U + 72 * n + 26`.
+  The proved checked bound is `n * F + 7 * U + 179 * n + 93`.
+  Both are O(n log n). The raw Core boundary packs each operand occurrence once for all of its
+  checking passes. A named binder also shares one packed key between
+  its novelty check and insertion. The boundary still pays for encoding. On the family `x.id = 2^k - 2`, the bits of
   `x.id + 1` are all set. At each of Θ(log k) split levels the nonzero
   segments have combined width Θ(k), so encoding charges Θ(k log k)
   ticks. The finishing pass reuses stored keys.

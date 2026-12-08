@@ -23,6 +23,7 @@ private def denied (name : Name) : Bool :=
   [`ConcreteSpec.NameTrie.lookup, `ConcreteSpec.NameTrie.insert,
    `ConcreteSpec.NameTrie.indexDeclarations].contains name ||
   name == `ConcreteSpec.IndexedContext.snapshot ||
+  name == `ConcreteSpec.IndexedContext.lookupWithWork ||
   name == `Concrete.Memory.SSARenamingCheck.DistinctKey.path ||
   name == `Concrete.Memory.SSARenamingCheck.PathCodec.prepend ||
   [`List.sum, `List.isPerm, `Nat.fold, `Nat.decEq, `Nat.beq, `Int.decEq, `String.beq, `String.decEq,
@@ -390,6 +391,7 @@ private def reviewedRecursion (parent name : Name) : Bool :=
       parent == `ConcreteSpec.IndexedContext.snapshotRowsWithWork ||
       parent == `ConcreteSpec.StageInterface.convertCoreRowsFrom ||
       [`ConcreteSpec.IndexedContext.readAtomsWithWork,
+       `ConcreteSpec.IndexedContext.prepareAtomKeys,
        `ConcreteSpec.IndexedContext.emitPendingWithWork,
        `ConcreteSpec.StageInterface.operandSpanWithWork,
        `ConcreteSpec.StageInterface.straightOperationsFrom,
