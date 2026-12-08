@@ -3,6 +3,7 @@ import ConcreteSpec.Spec.Slice0Syntax
 import ConcreteSpec.Spec.Slice1Checker
 import ConcreteSpec.Spec.IndexedChecker
 import ConcreteSpec.Spec.NameTrie
+import ConcreteSpec.Spec.Work
 import ConcreteSpec.Admission.Statics
 import ConcreteSpec.Spec.Rules
 import ConcreteSpec.Spec.Hybrid
@@ -1911,14 +1912,11 @@ private def body (scope : Scope) (s : State) (closeBrace : Surface0.Span) :
 each binding and return RHS in source order, immediate unreachable refusal after
 a return, and fallthrough at the closing brace. Core checking runs only after
 surface preparation succeeds. -/
-def prepareSurface0 (ast : Surface0.Program) (_purpose : Purpose := .admission) :
+def prepareSurface0Reference (ast : Surface0.Program) (_purpose : Purpose := .admission) :
     Except RefusalCause EarlyProgram := do
   letI : Decidable (Slice0Rules.EntryName ast.name) := inferInstanceAs (Decidable (ast.name = "main"))
   unless Slice0Rules.EntryName ast.name do throw (.surface (.unexpectedEntry ast.nameSpan))
   body [] {} ast.closeBrace ast.body
-
-theorem prepareSurface0_purpose_indep (ast : Surface0.Program) (p₁ p₂ : Purpose) :
-    prepareSurface0 ast p₁ = prepareSurface0 ast p₂ := rfl
 
 /-! ### Slice 1 preparation
 
@@ -2460,6 +2458,307 @@ private theorem resolveLocal_extend (scope : Scope) (index : NameTrie Var)
   · simp [eq]
   · have unequal : (query == name) = false := by simp [eq]
     simpa [resolveLocalWithWork, eq, unequal] using represents query
+
+private def lowerLeft0 (rhs : Rhs) (s : State) (right : Surface0.Expr) : LocatedAtom × State :=
+  match right with
+  | .add .. =>
+    let ((x, span), s) := rhs.bind s
+    (⟨.var x, span⟩, s)
+  | .integer .. | .local .. => rhs.asAtom s
+
+private def expr0Work (scope : NameTrie Var) (s : State) :
+    Surface0.Expr → ExceptT RefusalCause WorkM (Rhs × State)
+  | .integer n suffix span => do
+    WorkM.charge 1
+    if suffix.isSome then throw (.surface (.integerSuffix span))
+    else return (.atom ⟨.lit n, span⟩, s)
+  | .local name span => do
+    let found ← liftM (WorkM.account (resolveLocalWithWork scope name))
+    match found with
+    | some x => return (.atom ⟨.var x, span⟩, s)
+    | none => throw (.surface (.unknownLocal name span))
+  | .add left right site => do
+    WorkM.charge 3
+    let (lhs, s) ← expr0Work scope s left
+    let (a, s) := lowerLeft0 lhs s right
+    let (rhs, s) ← expr0Work scope s right
+    let (b, s) := rhs.asAtom s
+    return (.add a b site, s)
+
+private def body0Work (scope : NameTrie Var) (s : State) (closeBrace : Surface0.Span) :
+    List Statement → ExceptT RefusalCause WorkM EarlyProgram
+  | [] => do
+    WorkM.charge 1
+    throw (.surface (.fallthrough closeBrace))
+  | .bind binding _ :: rest => do
+    WorkM.charge (declarationReservationWork + 2)
+    letI : Decidable (Slice0Rules.NamedBinding binding.name) := inferInstanceAs (Decidable (binding.name ≠ "_"))
+    unless Slice0Rules.NamedBinding binding.name do throw (.surface (.wildcard binding.span))
+    let existing ← liftM (WorkM.account (resolveLocalWithWork scope binding.name))
+    if existing.isSome then throw (.surface (.duplicateBinder binding.name binding.span))
+    letI : Decidable (Slice0Rules.UnreservedLocal binding.name) := inferInstanceAs (Decidable (UnreservedLocalName binding.name))
+    unless Slice0Rules.UnreservedLocal binding.name do throw (.surface (.reservedBinder binding.name binding.span))
+    let (rhs, s) ← expr0Work scope s binding.rhs
+    let ((x, _), s) := rhs.bind s (some binding.span) (.named ⟨binding.name⟩)
+    let scope ← liftM (WorkM.account (extendLocalsWithWork binding.name x scope))
+    body0Work scope s closeBrace rest
+  | .ret value span :: rest => do
+    WorkM.charge 2
+    let (rhs, s) ← expr0Work scope s value
+    let (ret, s) := rhs.asAtom s
+    if let next :: _ := rest then
+      throw (.surface (.unreachable next.span))
+    let rows ← liftM (WorkM.reverse s.bindings)
+    return ⟨rows, ret.atom, span, ret.span⟩
+
+/-- The production Slice 0 preparation, with a persistent index of written
+locals and one metered reversal of the emitted rows. -/
+def prepareSurface0Work (ast : Surface0.Program) : WorkM (Except RefusalCause EarlyProgram) :=
+  ExceptT.run do
+    WorkM.charge 2
+    letI : Decidable (Slice0Rules.EntryName ast.name) := inferInstanceAs (Decidable (ast.name = "main"))
+    unless Slice0Rules.EntryName ast.name do throw (.surface (.unexpectedEntry ast.nameSpan))
+    body0Work .empty {} ast.closeBrace ast.body
+
+private theorem expr0Work_result (scope : Scope) (index : NameTrie Var)
+    (represents : ∀ name, (resolveLocalWithWork index name).1 = scope.lookup name)
+    (e : Surface0.Expr) (s : State) :
+    (expr0Work index s e).run.result = expr scope s e := by
+  induction e generalizing s with
+  | integer n suffix span => cases suffix <;> rfl
+  | «local» name span =>
+    simp [expr0Work, expr, WorkM.account, WorkM.bind, ExceptT.bind,
+      ExceptT.mk, ExceptT.run, Bind.bind, Pure.pure, represents]
+    cases scope.lookup name <;> rfl
+  | add left right site ihL ihR =>
+    simp only [expr0Work, expr, WorkM.except_lift, WorkM.except_bind, WorkM.except_pure, ihL,
+      Bind.bind, Except.bind, Pure.pure, Except.pure]
+    cases expr scope s left with
+    | error => rfl
+    | ok pair =>
+      rcases pair with ⟨lhs, s⟩
+      cases right <;> simp only [lowerLeft0, ihR] <;>
+        split <;> rfl
+
+private theorem body0Work_result (scope : Scope) (index : NameTrie Var)
+    (represents : ∀ name, (resolveLocalWithWork index name).1 = scope.lookup name)
+    (statements : List Statement) (s : State) (closeBrace : Surface0.Span) :
+    (body0Work index s closeBrace statements).run.result = body scope s closeBrace statements := by
+  induction statements generalizing scope index s with
+  | nil => rfl
+  | cons statement rest ih =>
+    cases statement with
+    | bind b span =>
+      have occupied : (scope.lookup b.name).isSome = true ↔ b.name ∈ scope.map Prod.fst := by
+        rw [show ((scope.lookup b.name).isSome = true) = ((scope.lookup b.name).isSome : Prop) from rfl,
+          List.lookup_isSome_iff, List.mem_map]
+        simp only [beq_iff_eq]
+        exact ⟨fun ⟨p, hp, eq⟩ => ⟨p, hp, eq.symm⟩,
+          fun ⟨p, hp, eq⟩ => ⟨p, hp, eq.symm⟩⟩
+      by_cases named : Slice0Rules.NamedBinding b.name
+      · by_cases fresh : b.name ∈ scope.map Prod.fst
+        · simp only [body0Work, body, named, ↓reduceIte, WorkM.except_bind, WorkM.except_lift,
+            WorkM.except_pure, WorkM.account_result, represents, occupied, fresh, WorkM.except_throw,
+            Bind.bind, Except.bind, Pure.pure, Except.pure]
+          rfl
+        · by_cases legal : Slice0Rules.UnreservedLocal b.name
+          · simp only [body0Work, body, named, legal, ↓reduceIte, WorkM.except_bind,
+              WorkM.except_lift, WorkM.except_pure, WorkM.account_result, represents, occupied, fresh,
+              Bind.bind, Except.bind, Pure.pure, Except.pure, expr0Work_result scope index represents]
+            split
+            · rfl
+            · exact ih _ _ (resolveLocal_extend scope index represents _ _) _
+          · simp only [body0Work, body, named, legal, ↓reduceIte, WorkM.except_bind,
+              WorkM.except_lift, WorkM.except_pure, WorkM.account_result, represents, occupied, fresh,
+              WorkM.except_throw, Bind.bind, Except.bind, Pure.pure, Except.pure]
+            rfl
+      · simp only [body0Work, body, named, ↓reduceIte, WorkM.except_bind,
+          WorkM.except_lift, WorkM.except_throw, Bind.bind, Except.bind]
+        rfl
+    | ret e span =>
+      simp only [body0Work, body, WorkM.except_lift, WorkM.except_bind,
+        expr0Work_result _ _ represents, Bind.bind, Except.bind]
+      split
+      · rfl
+      · cases rest <;> simp only [WorkM.except_bind, WorkM.except_lift,
+          WorkM.reverse_result] <;> rfl
+
+theorem prepareSurface0Work_result (ast : Surface0.Program) (purpose : Purpose) :
+    (prepareSurface0Work ast).result = prepareSurface0Reference ast purpose := by
+  by_cases entry : Slice0Rules.EntryName ast.name
+  · simp only [prepareSurface0Work, prepareSurface0Reference, entry, ↓reduceIte,
+      WorkM.except_lift, WorkM.except_bind, WorkM.except_pure, Bind.bind, Except.bind, Pure.pure, Except.pure]
+    exact body0Work_result [] .empty (fun n => by
+      unfold resolveLocalWithWork
+      cases NameTrie.key ⟨n⟩ <;> rfl) _ _ _
+  · simp only [prepareSurface0Work, prepareSurface0Reference, entry, ↓reduceIte,
+      WorkM.except_lift, WorkM.except_bind, WorkM.except_throw, Bind.bind, Except.bind]
+    rfl
+
+/-- Check Slice 0 surface rules left to right, including temporary
+materialization and the written spans of all emitted operations. -/
+def prepareSurface0 (ast : Surface0.Program) (_purpose : Purpose := .admission) :
+    Except RefusalCause EarlyProgram :=
+  (prepareSurface0Work ast).result
+
+theorem prepareSurface0_eq_reference (ast : Surface0.Program) (purpose : Purpose) :
+    prepareSurface0 ast purpose = prepareSurface0Reference ast purpose :=
+  prepareSurface0Work_result ast purpose
+
+theorem prepareSurface0_purpose_indep (ast : Surface0.Program) (p₁ p₂ : Purpose) :
+    prepareSurface0 ast p₁ = prepareSurface0 ast p₂ := rfl
+
+/-- The budget counts visits, temporary emissions and written lookup bytes. -/
+def expr0Budget : Surface0.Expr → Nat
+  | .integer .. => 1
+  | .local name _ => 33 * name.utf8ByteSize + 1
+  | .add lhs rhs _ => 5 + expr0Budget lhs + expr0Budget rhs
+
+private def State.rowCount (s : State) : Nat := s.bindings.length
+
+private theorem bind_rowCount (rhs : Rhs) (s : State)
+    (decl : Option Surface0.Span) (name : ConstructName) :
+    (rhs.bind s decl name).2.rowCount = s.rowCount + 1 := by
+  cases rhs <;> rfl
+
+private theorem asAtom_rowCount (rhs : Rhs) (s : State) :
+    (rhs.asAtom s).2.rowCount ≤ s.rowCount + 1 := by
+  cases rhs <;> simp [Rhs.asAtom, bind_rowCount]
+
+private theorem expr0Work_bound (index : NameTrie Var) (e : Surface0.Expr) (s : State) :
+    let run := (expr0Work index s e).run
+    run.cost + (match run.result with | .error _ => 0 | .ok (_, next) => next.rowCount) ≤
+      s.rowCount + expr0Budget e := by
+  dsimp only
+  induction e generalizing s with
+  | integer n suffix span =>
+    cases suffix with
+    | none => exact Nat.le_of_eq (Nat.add_comm 1 s.rowCount)
+    | some => exact Nat.le_add_left 1 s.rowCount
+  | «local» name span =>
+    have looked := resolveLocal_work_le index name
+    simp only [expr0Work, Bind.bind, Pure.pure, WorkM.except_bind_cost, WorkM.except_lift,
+      WorkM.except_lift_cost, WorkM.account_result, WorkM.account_cost, expr0Budget,
+      WorkM.except_bind, Except.bind]
+    cases (resolveLocalWithWork index name).1 with
+    | none =>
+      change (resolveLocalWithWork index name).2 + 0 + 0 + 0 ≤ _
+      omega
+    | some _ =>
+      change (resolveLocalWithWork index name).2 + 0 + 0 + s.rowCount ≤ _
+      omega
+  | add left right site ihL ihR =>
+    have leftBound := ihL s
+    simp only [expr0Work, Bind.bind, Pure.pure, WorkM.except_bind_cost, WorkM.except_lift,
+      WorkM.except_lift_cost, WorkM.charge_cost, WorkM.except_bind, Except.bind]
+    cases leftResult : (expr0Work index s left).run.result with
+    | error =>
+      simp only [leftResult, expr0Budget] at leftBound ⊢
+      omega
+    | ok pair =>
+      obtain ⟨lhs, next⟩ := pair
+      have loweredBound : (lowerLeft0 lhs next right).2.rowCount ≤ next.rowCount + 1 := by
+        cases right with
+        | add => exact Nat.le_of_eq (bind_rowCount lhs next _ _)
+        | integer | «local» => exact asAtom_rowCount lhs next
+      simp only [leftResult, expr0Budget, WorkM.except_pure_cost, WorkM.except_pure] at leftBound ⊢
+      have rightBound := ihR (lowerLeft0 lhs next right).2
+      cases rightResult : (expr0Work index (lowerLeft0 lhs next right).2 right).run.result with
+      | error =>
+        simp only [rightResult] at rightBound ⊢
+        omega
+      | ok pair =>
+        obtain ⟨rhs, after⟩ := pair
+        have final := asAtom_rowCount rhs after
+        simp only [rightResult] at rightBound ⊢
+        omega
+
+/-- Allowance for a left-to-right pass. A binding reserves the fixed grammar
+checks, one lookup and insertion by written byte length, and one emitted row. -/
+def body0Budget : List Statement → Nat
+  | [] => 1
+  | .bind b _ :: rest =>
+    declarationReservationWork + 6 + 74 * b.name.utf8ByteSize + expr0Budget b.rhs + body0Budget rest
+  | .ret e _ :: _ => 3 + expr0Budget e
+
+private theorem body0Work_bound (index : NameTrie Var) (s : State) (closeBrace : Surface0.Span)
+    (statements : List Statement) :
+    (body0Work index s closeBrace statements).run.cost ≤ s.rowCount + body0Budget statements := by
+  induction statements generalizing index s with
+  | nil =>
+    have cost : (body0Work index s closeBrace []).run.cost = 1 := rfl
+    rw [cost, body0Budget]
+    omega
+  | cons statement rest ih =>
+    cases statement with
+    | bind b span =>
+      have looked := resolveLocal_work_le index b.name
+      have rhsBound := expr0Work_bound index b.rhs s
+      dsimp only at rhsBound
+      simp only [body0Work, body0Budget, Bind.bind, Pure.pure, WorkM.except_bind_cost,
+        WorkM.except_lift, WorkM.except_lift_cost, WorkM.account_result, WorkM.account_cost,
+        WorkM.charge_cost, Nat.add_zero]
+      by_cases named : Slice0Rules.NamedBinding b.name
+      · simp only [named, ↓reduceIte, WorkM.except_pure, WorkM.except_pure_cost, Nat.zero_add]
+        split
+        · simp only [WorkM.except_bind_cost, WorkM.except_throw, WorkM.except_throw_cost, Nat.zero_add]
+          omega
+        · simp only [WorkM.except_bind_cost]
+          by_cases legal : Slice0Rules.UnreservedLocal b.name
+          · simp only [legal, ↓reduceIte, WorkM.except_pure, WorkM.except_pure_cost, Nat.zero_add]
+            cases rhsResult : (expr0Work index s b.rhs).run.result with
+            | error =>
+              simp only [rhsResult] at rhsBound ⊢
+              omega
+            | ok pair =>
+              obtain ⟨rhs, next⟩ := pair
+              simp only [rhsResult, WorkM.except_lift, WorkM.except_lift_cost,
+                WorkM.account_result, WorkM.account_cost, Nat.add_zero, extendLocals_work] at rhsBound ⊢
+              let bound := rhs.bind next (some b.span) (.named ⟨b.name⟩)
+              let updated := (extendLocalsWithWork b.name bound.1.1 index).1
+              let tail := (body0Work updated bound.2 closeBrace rest).run.cost
+              have remaining : tail ≤ next.rowCount + 1 + body0Budget rest := by
+                exact bind_rowCount rhs next _ _ ▸ ih updated bound.2
+              change declarationReservationWork + 2 + ((resolveLocalWithWork index b.name).2 +
+                ((expr0Work index s b.rhs).run.cost + (41 * b.name.utf8ByteSize + 2 + tail))) ≤ _
+              omega
+          · simp only [legal, ↓reduceIte, WorkM.except_throw_cost, WorkM.except_throw, Nat.zero_add]
+            omega
+      · simp only [named, ↓reduceIte, WorkM.except_throw_cost, WorkM.except_throw, Nat.zero_add]
+        omega
+    | ret e span =>
+      have rhsBound := expr0Work_bound index e s
+      dsimp only at rhsBound
+      simp only [body0Work, body0Budget, Bind.bind, WorkM.except_bind_cost,
+        WorkM.except_lift, WorkM.except_lift_cost, WorkM.charge_cost, Nat.add_zero]
+      cases rhsResult : (expr0Work index s e).run.result with
+      | error =>
+        simp only [rhsResult] at rhsBound ⊢
+        omega
+      | ok pair =>
+        obtain ⟨rhs, next⟩ := pair
+        have final := asAtom_rowCount rhs next
+        simp only [rhsResult] at rhsBound ⊢
+        cases rest with
+        | nil =>
+          simp only [WorkM.except_bind_cost, WorkM.except_lift_cost, WorkM.except_lift,
+            WorkM.except_pure_cost, Pure.pure, Nat.add_zero, WorkM.reverse_cost]
+          change 2 + ((expr0Work index s e).run.cost + (rhs.asAtom next).2.rowCount) ≤ _
+          omega
+        | cons hd tl =>
+          change 2 + ((expr0Work index s e).run.cost + 0) ≤ _
+          omega
+
+theorem prepareSurface0_work_le (ast : Surface0.Program) :
+    (prepareSurface0Work ast).cost ≤ 2 + body0Budget ast.body := by
+  simp only [prepareSurface0Work, Bind.bind, WorkM.except_bind_cost, WorkM.except_lift,
+    WorkM.except_lift_cost, WorkM.charge_cost, Nat.add_zero]
+  by_cases entry : Slice0Rules.EntryName ast.name
+  · simp only [entry, ↓reduceIte, Pure.pure, WorkM.except_pure, WorkM.except_pure_cost, Nat.zero_add]
+    have body := body0Work_bound .empty {} ast.closeBrace ast.body
+    simpa [State.rowCount] using Nat.add_le_add_left body 2
+  · simp only [entry, ↓reduceIte, WorkM.except_throw, WorkM.except_throw_cost, Nat.zero_add]
+    omega
 
 private theorem body1Using_localIndex (declared : String → Bool)
     (declarations : List (Name × Surface0.Span)) (context : CoreContext) (closeBrace : Surface0.Span)
@@ -3382,7 +3681,8 @@ theorem prepareSurface0_spec (ast : Surface0.Program) (purpose : Purpose) {p : E
     BindingsWellScoped [] p.bindings ∧
     atomBoundIn (p.bindings.map (·.statement.x)) p.ret ∧
     p.literals = programLiterals ast := by
-  unfold prepareSurface0 at h
+  rw [prepareSurface0_eq_reference] at h
+  unfold prepareSurface0Reference at h
   by_cases hname : Slice0Rules.EntryName ast.name
   · simp only [hname, ↓reduceIte, Pure.pure, Except.pure, Bind.bind, Except.bind] at h
     have hinit : StateWF [] {} := ⟨(fun _ hm => nomatch hm), trivial, (fun _ hm => nomatch hm)⟩

@@ -1502,13 +1502,19 @@ Step 5, fourth part (round 11):
   `prepareSurface1_refusalOf` (`Proofs/Surface1Preparation.lean`) and
   `checkProgramWith_error_iff_refused` (`Proofs/CoreRefusal.lean`). Controls: in `256 + y` the unbound `y`
   is refused at preparation although Core would reject the earlier literal.
-- Structural work bounds (removed in round 13). `Concrete/Frontend/Work.lean` and
-  `Concrete/Frontend/CoreWork.lean` metered copies of `prepareSurface1` and `checkProgramWith`
-  that no registered stage ran, and their outcome theorems equated results only; the copies also
-  left `length`, `reverse` and prefix scans uncharged. Both modules and their controls are
-  deleted. `SurfacePreparation.State1` maintains its emitted binding count on each emission,
-  and preparation uses the count for annotation and destructure diagnostics. The cost
-  interpretation of the registered traversals remains open.
+- Structural work bounds. Slice 0 preparation uses a trie of written locals,
+  accumulates work through `WorkM` and reverses the emitted rows once. Its tick
+  bound is linear in visited syntax and written identifier bytes. Slice 1
+  preparation uses the measured declaration, expression and body traversals
+  in `StageInterface.lean`.
+  `SurfacePreparation.State1` tracks the number of emitted bindings for
+  annotation and destructure diagnostics. The registered Core admission
+  and static entries use `AdmissionView.checkIndexedWithWork` in
+  `Admission/CheckerWork.lean` for both policies. Result equalities relate
+  that implementation through `Spec/IndexedChecker.lean` to the reference
+  list-context checker in `Spec/Slice1Checker.lean`.
+  The whole-entry Core tick bounds are polynomial. The work model still
+  includes declaration scans and discharge-context snapshots.
 
 #### 9. Slice 1 execution (brief-v2 step 6)
 

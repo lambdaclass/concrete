@@ -98,7 +98,8 @@ private theorem except_bind_congr {ε α β : Type} {x y : Except ε α} {f g : 
 
 private theorem prepareSurface0_eq_mirror (ast : Program) (purpose : Purpose) :
     prepareSurface0 ast purpose = mirrorPrepareSurface0 ast := by
-  unfold prepareSurface0 mirrorPrepareSurface0
+  rw [prepareSurface0_eq_reference]
+  unfold prepareSurface0Reference mirrorPrepareSurface0
   letI : Decidable (Slice0Rules.EntryName ast.name) := inferInstanceAs (Decidable (ast.name = "main"))
   if hname : Slice0Rules.EntryName ast.name then
     simp only [hname, ↓reduceIte, Pure.pure, Except.pure, Bind.bind, Except.bind]

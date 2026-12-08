@@ -112,7 +112,7 @@ private def bodyWorker :
           unless Core.Slice0Rules.EntryName ast.name do
             throw (.surface (.unexpectedEntry ast.nameSpan))
           lower [] {} ast.closeBrace ast.body) } :=
-  ⟨_, fun _ => rfl⟩
+  ⟨_, fun ast => prepareSurface0_eq_reference ast .admission⟩
 
 private abbrev lowerBody := bodyWorker.1
 
