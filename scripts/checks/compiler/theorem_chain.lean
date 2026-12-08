@@ -1,4 +1,5 @@
 import Lean.Elab.Command
+import Lake.Util.Proc
 import Concrete.Premises
 import Concrete.Native.Handoff
 import Concrete.Native.Build
@@ -1435,6 +1436,16 @@ def checkNativeRun (run : Name) : MetaM (Except String Unit) := do
 private def spawnBoundaryControl : IO IO.Process.Output :=
   IO.Process.output { cmd := "unauthorized-control" }
 
+private def lakeSpawnBoundaryControl := Lake.rawProc { cmd := "unauthorized-lake-control" }
+
+private def sysrootSpawnBoundaryControl : IO System.FilePath := Lean.findSysroot
+
+private def importedSpawnBoundaryControl : IO IO.Process.Output :=
+  SpawnBoundaryControls.importedSpawn
+
+private def overriddenSpawnBoundaryControl : IO Unit :=
+  SpawnBoundaryControls.overridden
+
 namespace Concrete.Native
 
 private partial def opaqueSpawnBoundaryControl (remaining : Nat) : IO IO.Process.Output :=
@@ -1607,6 +1618,18 @@ def checkComposition : MetaM (Except String Unit) := do
   unless Concrete.Native.checkSpawnBoundary env (roots.push ``opaqueSpawnBoundaryCaller) ==
       .error s!"{``Concrete.Native.opaqueSpawnBoundaryControl} is opaque in the authorized spawn call graph" do
     return .error "spawn-boundary negative control did not detect an opaque call"
+  for (control, diagnostic) in
+      [(``lakeSpawnBoundaryControl,
+        s!"{``Lake.rawProc} bypasses the authorized spawn boundary through {``IO.Process.output}"),
+       (``sysrootSpawnBoundaryControl,
+        s!"{``Lean.findSysroot} bypasses the authorized spawn boundary through {``IO.Process.run}"),
+       (``importedSpawnBoundaryControl,
+        s!"{``SpawnBoundaryControls.importedSpawn} bypasses the authorized spawn boundary through {``IO.Process.output}"),
+       (``overriddenSpawnBoundaryControl,
+        s!"{``SpawnBoundaryControls.overridden} has an unchecked implementation in the authorized spawn call graph")] do
+    let result := Concrete.Native.checkSpawnBoundary env (roots.push control)
+    unless result == .error diagnostic do
+      return .error s!"spawn-boundary control {control}: expected {diagnostic}, got {repr result}"
   for (name, statement) in
       [(``Concrete.Native.Step.run_unauthorized, ``TheoremChainContracts.unauthorizedStep),
        (``Concrete.Native.runSteps_spawns_authorized, ``TheoremChainContracts.authorizedSteps),

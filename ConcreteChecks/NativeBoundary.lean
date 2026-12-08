@@ -253,3 +253,15 @@ def check : MetaM (Except String Unit) := do
   return .ok ()
 
 end ConcreteChecks.NativeBoundary
+
+namespace SpawnBoundaryControls
+
+def importedSpawn : IO IO.Process.Output :=
+  IO.Process.output { cmd := "unauthorized-imported-control" }
+
+private def replacement : IO Unit := discard importedSpawn
+
+@[implemented_by replacement]
+def overridden : IO Unit := pure ()
+
+end SpawnBoundaryControls
