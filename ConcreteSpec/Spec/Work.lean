@@ -99,5 +99,6 @@ end WorkM
 end ConcreteSpec
 
 #guard_msgs (drop info) in #print axioms ConcreteSpec.WorkM.account.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.WorkM.attach.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.WorkM.charge.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.WorkM.pure.eq_1
