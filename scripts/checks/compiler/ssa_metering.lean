@@ -201,12 +201,14 @@ private inductive Mutation where
   | reverseBody
   | discardedWork
   | reverseAccumulator
+  | reverseCoreRows
   | unusedLength
   | bareNameKey
   | forcedContext
 
 private def Mutation.owner : Mutation → Name
   | .canceledLength owner => owner
+  | .reverseCoreRows => `ConcreteSpec.StageInterface.convertCoreRowsFrom._f
   | .reverseAccumulator => `ConcreteSpec.Admission.emitSelectionWork._f
   | .forcedContext => `ConcreteSpec.StageInterface.projectPosition
   | .reverseBody | .discardedWork | .unusedLength | .bareNameKey =>
@@ -239,6 +241,11 @@ private def mutate (mutation : Mutation) (args : Array Expr) (body : Expr) : Met
     let unpaid ← mkAppM ``List.length #[rows]
     -- The extra traversal contributes zero to the reported work.
     let delta ← mkAppM ``Nat.sub #[unpaid, unpaid]
+    if (← inferType body).isAppOf `ConcreteSpec.WorkM then
+      let unpaidWork ← mkAppM `ConcreteSpec.WorkM.charge #[delta]
+      let next ← withLocalDeclD `ignored (mkConst ``Unit) fun ignored =>
+        mkLambdaFVars #[ignored] body
+      return ← mkAppM `ConcreteSpec.WorkM.bind #[unpaidWork, next]
     let value ← mkAppM ``Prod.fst #[body]
     let work ← mkAppM ``Prod.snd #[body]
     let spent ← mkAppM ``Nat.add #[work, delta]
@@ -251,7 +258,7 @@ private def mutate (mutation : Mutation) (args : Array Expr) (body : Expr) : Met
         ← withLocalDeclD `backwards (← inferType rows) fun arg => do
           mkLambdaFVars #[arg] (← mkAppM `ConcreteSpec.WorkM.reverse #[arg])]
       mkAppM `ConcreteSpec.WorkM.result #[restored]
-  | .reverseAccumulator =>
+  | .reverseAccumulator | .reverseCoreRows =>
     let lists ← args.filterM fun arg => do pure ((← inferType arg).isAppOf `List)
     let some acc := lists[1]?
       | throwError "reversal control has no accumulator"
@@ -387,7 +394,8 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   -- pair-based callers. Lean also reduces bind into its fields in the listed
   -- recursive workers' generated bodies.
   (name == `ConcreteSpec.WorkM.result &&
-    [`ConcreteSpec.NameTrie.indexDeclarations,
+    [`ConcreteSpec.WorkM.bind,
+     `ConcreteSpec.NameTrie.indexDeclarations,
      `ConcreteSpec.NameTrie.indexDeclarationsWork._f,
      `ConcreteSpec.StageInterface.SurfacePreparation.resolveLocalWithWork,
      `ConcreteSpec.StageInterface.SurfacePreparation.extendLocalsWithWork,
@@ -397,6 +405,7 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
      `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0Work,
      `ConcreteSpec.StageInterface.SurfacePreparation.body0Work._f,
      `ConcreteSpec.StageInterface.SurfacePreparation.expr0Work._f,
+     `ConcreteSpec.StageInterface.convertDeclsWithWork,
      `ConcreteSpec.Admission.emitSelectionWithWork,
      `ConcreteSpec.Admission.emitSelectionWork._f].contains parent) ||
   -- Slice 0 tests whether anything follows a return by inspecting the next list cell.
@@ -411,13 +420,11 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   -- A Core context snapshot and carrier conversion reserve reversal as they visit rows.
   (name == `List.reverse &&
     [`ConcreteSpec.IndexedContext.snapshotRowsWithWork._f,
-     `ConcreteSpec.StageInterface.convertCoreRowsFrom._f,
      `ConcreteSpec.StageInterface.straightOperationsFrom._f,
      `ConcreteSpec.Core.KeyConstruct.mapSiblingKeysFromWithWork._f].contains parent) ||
   -- The key worker accounts for the width of each small-divisor operation.
   (parent == `ConcreteSpec.IndexedContext.bitsWithWork._f &&
     [`Nat.div, `Nat.mod, `Nat.modCore, `Nat.beq].contains name) ||
-  (parent == `ConcreteSpec.StageInterface.convertDeclsWithWork && name == `Nat.mul) ||
   -- These projected types describe early operands; the corresponding evaluator is unused.
   (name == `ConcreteSpec.StageInterface.earlyOperands &&
     [`ConcreteSpec.StageInterface.earlySafety.match_3,
@@ -553,6 +560,7 @@ private def runAudit (plant : Option Name) : MetaM Unit :=
         (.canceledLength `ConcreteSpec.Admission.emitKnownRowsWithWork) `List.length
       auditMutation `ConcreteSpec.StageInterface.CoreInput.checkStatic
         (.canceledLength `ConcreteSpec.StageInterface.convertCoreRows) `List.length
+      auditMutation `ConcreteSpec.StageInterface.CoreInput.checkStatic .reverseCoreRows `List.reverse
       auditMutation `ConcreteSpec.StageInterface.AdmissionInput.prepare .reverseBody `List.reverse
       auditMutation `ConcreteSpec.StageInterface.AdmissionInput.prepare .unusedLength `List.length
       auditMutation `ConcreteSpec.StageInterface.AdmissionInput.prepare .discardedWork `ConcreteSpec.WorkM.result

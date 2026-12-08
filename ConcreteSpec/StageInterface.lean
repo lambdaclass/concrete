@@ -1087,32 +1087,41 @@ def AdmissionView.program : AdmissionView → ConcreteSpec.Program
       | .ret a _ => .ret a.toCore
       | .abort => .abort ⟨p.bindings.length⟩⟩
 
-/-- Convert rows in order and count each input visit and output row. The count
-also supplies the terminator's position, without a separate length traversal. -/
+/-- Convert rows in order, charging for each visit and for restoring the order. -/
 private def convertCoreRowsFrom {α β : Type} (convert : α → β) :
-    List α → List β → Nat → List β × Nat
-  | [], out, count => (out.reverse, count)
-  | row :: rest, out, count =>
-    convertCoreRowsFrom convert rest (convert row :: out) (count + 1)
+    List α → List β → WorkM Unit → WorkM (List β)
+  | [], out, spent => WorkM.bind spent fun _ => WorkM.reverse out
+  | row :: rest, out, spent =>
+    convertCoreRowsFrom convert rest (convert row :: out)
+      (WorkM.bind spent fun _ => WorkM.charge 7)
 
-private theorem convertCoreRowsFrom_eq {α β : Type} (convert : α → β) (rows : List α)
-    (out : List β) (count : Nat) :
-    convertCoreRowsFrom convert rows out count = (out.reverse ++ rows.map convert, count + rows.length) := by
-  induction rows generalizing out count with
-  | nil => simp [convertCoreRowsFrom]
+private theorem convertCoreRowsFrom_result {α β : Type} (convert : α → β) (rows : List α)
+    (out : List β) (spent : WorkM Unit) :
+    (convertCoreRowsFrom convert rows out spent).result = out.reverse ++ rows.map convert := by
+  induction rows generalizing out spent with
+  | nil => simp [convertCoreRowsFrom, WorkM.bind]
   | cons row rest ih =>
-    simp only [convertCoreRowsFrom, ih, List.reverse_cons, List.append_assoc,
-      List.map_cons, List.singleton_append, List.length_cons]
-    congr 1
+    simp [convertCoreRowsFrom, ih, List.reverse_cons, List.append_assoc]
+
+private theorem convertCoreRowsFrom_cost {α β : Type} (convert : α → β) (rows : List α)
+    (out : List β) (spent : WorkM Unit) :
+    (convertCoreRowsFrom convert rows out spent).cost = spent.cost + out.length + 8 * rows.length := by
+  induction rows generalizing out spent with
+  | nil => simp [convertCoreRowsFrom, WorkM.bind]
+  | cons row rest ih =>
+    simp [convertCoreRowsFrom, WorkM.bind, ih]
     omega
 
-def convertCoreRows {α β : Type} (convert : α → β) (rows : List α) :
-    List β × Nat :=
-  convertCoreRowsFrom convert rows [] 0
+def convertCoreRows {α β : Type} (convert : α → β) (rows : List α) : WorkM (List β) :=
+  convertCoreRowsFrom convert rows [] (WorkM.pure ())
 
-theorem convertCoreRows_eq {α β : Type} (convert : α → β) (rows : List α) :
-    convertCoreRows convert rows = (rows.map convert, rows.length) := by
-  simp [convertCoreRows, convertCoreRowsFrom_eq]
+theorem convertCoreRows_result {α β : Type} (convert : α → β) (rows : List α) :
+    (convertCoreRows convert rows).result = rows.map convert := by
+  simp [convertCoreRows, convertCoreRowsFrom_result]
+
+theorem convertCoreRows_cost {α β : Type} (convert : α → β) (rows : List α) :
+    (convertCoreRows convert rows).cost = 8 * rows.length := by
+  simp [convertCoreRows, convertCoreRowsFrom_cost, WorkM.pure]
 
 def StraightProgram.endingOrigin (p : StraightProgram) : SiteId × Origin :=
   let endKey : KeyConstruct := ⟨(match p.ending with | .ret .. => .return | .abort => .abort), .unnamed none, []⟩

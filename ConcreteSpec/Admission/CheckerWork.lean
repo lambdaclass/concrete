@@ -794,15 +794,15 @@ open IndexedContext
 
 private def convertDeclsWithWork (rows : List (Name × Surface0.Span)) : Decls × Nat :=
   let converted := convertCoreRows (fun row => (⟨row.1, false, []⟩ : StructDecl)) rows
-  (converted.1, 8 * converted.2)
+  (converted.result, converted.cost)
 
 private theorem convertDeclsWithWork_result (rows : List (Name × Surface0.Span)) :
     (convertDeclsWithWork rows).1 = rows.map (fun row => ⟨row.1, false, []⟩) := by
-  simp [convertDeclsWithWork, convertCoreRows_eq]
+  simp [convertDeclsWithWork, convertCoreRows_result, convertCoreRows_cost]
 
 private theorem convertDeclsWithWork_cost (rows : List (Name × Surface0.Span)) :
     (convertDeclsWithWork rows).2 = 8 * rows.length := by
-  simp [convertDeclsWithWork, convertCoreRows_eq]
+  simp [convertDeclsWithWork, convertCoreRows_result, convertCoreRows_cost]
 
 private def checkedDeclIndex (decls : Decls) : Except Refusal (NameTrie Unit) × Nat :=
   NameTrie.indexDeclarations StructDecl.name (fun index d => .duplicateStructName index d.name)
