@@ -61,6 +61,7 @@ import Concrete.SSA.ZSTErasure
 import Concrete.SSA.ZSTErasure.Projection
 import Concrete.SSA.ZSTErasure.Lifetime
 import Concrete.SSA.ZSTErasure.Metadata
+import Concrete.SSA.ZSTErasure.AddressIsolation
 import Concrete.Stages
 import Concrete.Theorem
 import Concrete.Certificate

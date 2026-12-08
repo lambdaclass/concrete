@@ -280,4 +280,26 @@ theorem source_step_at_erased_fetch {certificate : List ZSTComponent} {ssa : SSA
     exact (erasedOperation_noExhaust valid functionFound (List.mem_of_find?_eq_some blockFound)
       (List.mem_of_getElem? fetched) removed (actualStep ran)).elim
 
+
+/-- Invert the decoded body lookup to the original stored SSA block and its exact frame base. -/
+theorem registerView_body_inv {ssa : SSA lang profile} {fn : FnId} {id : BlockId}
+    {body : List (MemoryViewOp lang)} (found : ssa.regView.bodyAt fn id = some body) :
+    ∃ locals graph block,
+      AList.lookup ssa.functions fn = some (locals, graph) ∧
+      graph.blocks.toList.find? (·.id == id) = some block ∧
+      body = block.body.map (decodeRegOp (graphBase locals graph)) := by
+  simp only [RegView.bodyAt, SSA.regView, registerView, List.map_map, Function.comp_def] at found
+  change ((AList.lookup (AList.map (fun (ls, g) =>
+    g.blocks.toList.map fun b => (b.id, b.body.map (decodeRegOp (graphBase ls g))))
+    ssa.functions) fn).bind fun blocks => AList.lookup blocks id) = some body at found
+  rw [AList.lookup_map] at found
+  cases functionFound : AList.lookup ssa.functions fn with
+  | none => simp [functionFound] at found
+  | some entry =>
+    rcases entry with ⟨locals, graph⟩
+    simp only [functionFound, Option.map_some, Option.bind_some] at found
+    rw [lookup_block_rows] at found
+    obtain ⟨block, blockFound, decoded⟩ := Option.map_eq_some_iff.mp found
+    exact ⟨locals, graph, block, rfl, blockFound, decoded.symm⟩
+
 end Concrete.SSA.ZSTErasure
