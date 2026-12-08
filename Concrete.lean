@@ -58,6 +58,7 @@ import Concrete.Memory.TransferRollbackControl
 import Concrete.Memory.TransferControl
 import Concrete.SSA
 import Concrete.SSA.ZSTErasure
+import Concrete.SSA.ZSTErasure.Projection
 import Concrete.Stages
 import Concrete.Theorem
 import Concrete.Certificate

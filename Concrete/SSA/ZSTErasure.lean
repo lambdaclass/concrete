@@ -32,7 +32,8 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    of the root) is projected away, the frame metadata of the erased roots is recomputed, and
    kept PCs are mapped across the removed operations. It must cover traps inside instructions
    and at terminators in every typestate, and the normal return's `canEnd` check against the
-   discharged typestate.
+   discharged typestate. `ZSTErasure/Projection` proves the PC mapping and recovers the
+   typestate at a fetch from the producer's certificate.
 2. `theorem pass_postLang (released : pass language input = some (output, witness))
       (formed : SSA.WF (language := language) input) :
       PassPostLang (language := language) (k := .ssa) input output witness`
@@ -44,7 +45,8 @@ output's formation and the account check (`pass_sound`). It is not registered ye
 4. Registration once, immediately after `buildSSA`, in a Slice 1 pass bundle (the production
    bundle is Slice 0 only, `Driver.production`). Also release on the generated fragment, with
    `BIR.WF` and `firstUnsupported = none` through `buildBIR` proved rather than controlled, and
-   receipt replay bound to the ordered endpoints.
+   receipt replay bound to the ordered endpoints. `ZSTErasure/Projection.pass_buildBIR` proves
+   `BIR.WF` on release at the existing frame-slot boundary.
 -/
 
 namespace Concrete.SSA.ZSTErasure
