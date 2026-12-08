@@ -899,7 +899,7 @@ theorem body1_ret {scope : Scope} {s : State1} {value : Surface1.Expr} {operand 
     ∃ rhs' s₁, expr1 scope s value = .ok (rhs', s₁) ∧ rest = [] ∧
       p = ⟨declarations, (rhs'.asAtom s₁).2.bindings.reverse,
         .ret (rhs'.asAtom s₁).1.atom (rhs'.asAtom s₁).1.span, sp⟩ := by
-  simp only [body1, bind, Except.bind] at h
+  simp only [body1, reverseRows_result, List.append_nil, bind, Except.bind] at h
   cases he : expr1 scope s value with
   | error e => rw [he] at h; cases h
   | ok q =>
@@ -915,7 +915,7 @@ theorem body1_call {scope : Scope} {s : State1} {name : String} {site sp : Surfa
     {rest : List Surface1.Statement} {p : StraightProgram}
     (h : body1 decls declarations context closeBrace scope s (.call name site sp :: rest) = .ok p) :
     name = "abort" ∧ rest = [] ∧ p = ⟨declarations, s.bindings.reverse, .abort, site⟩ := by
-  simp only [body1, bind, Except.bind] at h
+  simp only [body1, reverseRows_result, List.append_nil, bind, Except.bind] at h
   by_cases hn : name = "abort"
   · simp only [hn, ↓reduceIte, pure, Except.pure] at h
     cases rest with
@@ -1490,7 +1490,7 @@ theorem prepare_body {src : Surface1.SourceProgram} {p : StraightProgram}
     (h : prepareSurface1 src = .ok p) :
     body1 src.declNames (src.decls.map fun d => (⟨d.name⟩, d.nameSpan)) (bodyContext src.body)
       src.closeBrace [] {} src.body = .ok p := by
-  simp only [prepareSurface1, bind, Except.bind] at h
+  simp only [prepareSurface1, declarationOrigins_result, List.reverse_nil, List.nil_append, bind, Except.bind] at h
   cases hr : declsChecked (bodyContext src.body) .empty 0 src.decls with
   | error e => rw [hr] at h; cases h
   | ok u =>
@@ -1530,7 +1530,7 @@ private theorem declsChecked_checkDeclsFrom {context : CoreContext} :
 theorem prepare_decls {src : Surface1.SourceProgram} {purpose : Purpose} {p : StraightProgram}
     (h : prepareSurface1 src purpose = .ok p) :
     declsChecked (bodyContext src.body) .empty 0 src.decls = .ok () := by
-  simp only [prepareSurface1, bind, Except.bind] at h
+  simp only [prepareSurface1, declarationOrigins_result, List.reverse_nil, List.nil_append, bind, Except.bind] at h
   cases hr : declsChecked (bodyContext src.body) .empty 0 src.decls with
   | error e => rw [hr] at h; cases h
   | ok u => rfl

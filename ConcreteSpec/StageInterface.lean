@@ -1775,6 +1775,28 @@ def binder (decls : List String) (scope : Scope) (name : String) (span : Surface
     else if ¬ Slice0Rules.UnreservedLocal name then .error (.surface (.reservedBinder name span))
     else .ok (some name)
 
+/-- Restore written order and count one tick for each emitted row visited. -/
+def reverseRowsWithWork {α : Type} : List α → List α → Nat → List α × Nat
+  | [], rows, work => (rows, work)
+  | row :: rest, rows, work => reverseRowsWithWork rest (row :: rows) (work + 1)
+
+theorem reverseRows_result {α : Type} (input rows : List α) (work : Nat) :
+    (reverseRowsWithWork input rows work).1 = input.reverse ++ rows := by
+  induction input generalizing rows work with
+  | nil => rfl
+  | cons row rest ih => simp [reverseRowsWithWork, ih, List.reverse_cons, List.append_assoc]
+
+theorem reverseRows_work {α : Type} (input rows : List α) (work : Nat) :
+    (reverseRowsWithWork input rows work).2 = work + input.length := by
+  induction input generalizing rows work with
+  | nil => simp [reverseRowsWithWork]
+  | cons row rest ih => simp [reverseRowsWithWork, ih]; omega
+
+/-- Final binding emission uses the count carried by preparation's state. -/
+theorem State1.finishBindings_work (s : State1) :
+    (reverseRowsWithWork s.bindings [] 0).2 = s.emitted.val := by
+  rw [reverseRows_work, Nat.zero_add, s.emitted_eq]
+
 def body1 (decls : List String) (declarations : List (Name × Surface0.Span))
     (context : CoreContext) (closeBrace : Surface0.Span) :
     Scope → State1 → List Surface1.Statement → Except RefusalCause StraightProgram
@@ -1802,11 +1824,11 @@ def body1 (decls : List String) (declarations : List (Name × Surface0.Span))
     let (rhs, s) ← expr1 scope s value
     let (ret, s) := rhs.asAtom s
     if let next :: _ := rest then throw (.surface (.unreachable next.span))
-    return ⟨declarations, s.bindings.reverse, .ret ret.atom ret.span, span⟩
+    return ⟨declarations, (reverseRowsWithWork s.bindings [] 0).1, .ret ret.atom ret.span, span⟩
   | _, s, .call name site _ :: rest => do
     unless name = "abort" do throw (.surface (.unknownLocal name site))
     if let next :: _ := rest then throw (.surface (.unreachable next.span))
-    return ⟨declarations, s.bindings.reverse, .abort, site⟩
+    return ⟨declarations, (reverseRowsWithWork s.bindings [] 0).1, .abort, site⟩
 
 /-- A declaration refusal of Core's `ProgramPermitted@1`, at the declaration's written name. -/
 def declRefusal (context : CoreContext) (d : Surface1.Decl) (refusal : Admission.Refusal) :
@@ -1860,6 +1882,29 @@ theorem declsChecked_cons (context : CoreContext) (seen : NameTrie Unit) (names 
   · rfl
   · by_cases h : UnreservedLocalName d.name <;> simp [h]
 
+/-- Emit declaration origins, charging one tick per declaration and one per
+origin visited when restoring written order. -/
+def declarationOriginsWithWork :
+    List Surface1.Decl → List (Name × Surface0.Span) → Nat → List (Name × Surface0.Span) × Nat
+  | [], rows, work => reverseRowsWithWork rows [] work
+  | d :: rest, rows, work =>
+    declarationOriginsWithWork rest ((⟨d.name⟩, d.nameSpan) :: rows) (work + 1)
+
+theorem declarationOrigins_result (decls : List Surface1.Decl)
+    (rows : List (Name × Surface0.Span)) (work : Nat) :
+    (declarationOriginsWithWork decls rows work).1 =
+      rows.reverse ++ decls.map (fun d => (⟨d.name⟩, d.nameSpan)) := by
+  induction decls generalizing rows work with
+  | nil => simp [declarationOriginsWithWork, reverseRows_result]
+  | cons d rest ih => simp [declarationOriginsWithWork, ih, List.reverse_cons, List.append_assoc]
+
+theorem declarationOrigins_work (decls : List Surface1.Decl)
+    (rows : List (Name × Surface0.Span)) (work : Nat) :
+    (declarationOriginsWithWork decls rows work).2 = work + rows.length + 2 * decls.length := by
+  induction decls generalizing rows work with
+  | nil => simp [declarationOriginsWithWork, reverseRows_work]
+  | cons d rest ih => simp [declarationOriginsWithWork, ih]; omega
+
 /-- Prepare a located Slice 1 program in written order: declarations, the entry name, then the
 body in one pass. Core checking runs only after preparation succeeds. -/
 def prepareSurface1 (src : Surface1.SourceProgram) (_purpose : Purpose := .admission) :
@@ -1868,7 +1913,7 @@ def prepareSurface1 (src : Surface1.SourceProgram) (_purpose : Purpose := .admis
   declsChecked context .empty 0 src.decls
   letI : Decidable (Slice0Rules.EntryName src.name) := inferInstanceAs (Decidable (src.name = "main"))
   unless Slice0Rules.EntryName src.name do throw (.surface (.unexpectedEntry src.nameSpan))
-  body1 src.declNames (src.decls.map fun d => (⟨d.name⟩, d.nameSpan)) context src.closeBrace
+  body1 src.declNames (declarationOriginsWithWork src.decls [] 0).1 context src.closeBrace
     [] {} src.body
 
 theorem prepareSurface1_purpose_indep (src : Surface1.SourceProgram) (p₁ p₂ : Purpose) :
@@ -3000,3 +3045,6 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.refusalOf.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.bodyContext.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.bodyContextWithWork.eq_1
+
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.reverseRowsWithWork.eq_1

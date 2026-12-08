@@ -288,7 +288,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
             rw [this, hsites', hl]
         · simp [hd] at h
     | ret value operand span =>
-      simp only [body1, bind, Except.bind] at h
+      simp only [body1, reverseRows_result, List.append_nil, bind, Except.bind] at h
       cases he : expr1 scope s value with
       | error => simp [he] at h
       | ok pe =>
@@ -307,7 +307,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
           simp only [endSites, List.append_nil, bodySites, bindingSites_append, hsites_R, hadd]
           rw [← hsites]
     | call name site span =>
-      simp only [body1, bind, Except.bind] at h
+      simp only [body1, reverseRows_result, List.append_nil, bind, Except.bind] at h
       by_cases hn : name = "abort"
       · subst hn
         cases rest with
@@ -324,7 +324,7 @@ slots its written syntax assigns (`Surface1.SourceProgram.writtenSites`). -/
 theorem prepareSurface1_trapSites {src : Surface1.SourceProgram} {purpose : Purpose}
     {p : StraightProgram} (h : prepareSurface1 src purpose = .ok p) :
     p.trapSites = src.writtenSites := by
-  simp only [prepareSurface1, bind, Except.bind] at h
+  simp only [prepareSurface1, declarationOrigins_result, List.reverse_nil, List.nil_append, bind, Except.bind] at h
   cases hd : declsChecked (bodyContext src.body) .empty 0 src.decls with
   | error => simp [hd] at h
   | ok u =>
@@ -389,7 +389,7 @@ private theorem body1_abort (decls : List String) (declarations : List (Name × 
             exact ⟨st, getLast?_cons_of hl⟩
         · simp [hd] at h
     | ret value operand span =>
-      simp only [body1, bind, Except.bind] at h
+      simp only [body1, reverseRows_result, List.append_nil, bind, Except.bind] at h
       cases he : expr1 scope s value with
       | error => simp [he] at h
       | ok pe =>
@@ -401,7 +401,7 @@ private theorem body1_abort (decls : List String) (declarations : List (Name × 
           subst h
           cases hend
     | call name site span =>
-      simp only [body1, bind, Except.bind] at h
+      simp only [body1, reverseRows_result, List.append_nil, bind, Except.bind] at h
       by_cases hn : name = "abort"
       · subst hn
         cases rest with
@@ -462,7 +462,7 @@ theorem elaborate_abort {src : Surface1.SourceProgram} {out : Surface1.Elaborate
         Terminator.abort.injEq] at he
       subst he
       have hprep := hp
-      simp only [prepareSurface1, bind, Except.bind] at hprep
+      simp only [prepareSurface1, declarationOrigins_result, List.reverse_nil, List.nil_append, bind, Except.bind] at hprep
       cases hd : declsChecked (bodyContext src.body) .empty 0 src.decls with
       | error => simp [hd] at hprep
       | ok u =>
@@ -640,7 +640,7 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
             exact ih _ _
         · simp [hd, refusalOf, throw, throwThe, MonadExceptOf.throw]
     | ret value operand span =>
-      simp only [body1, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
+      simp only [body1, reverseRows_result, List.append_nil, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
       rw [← expr1_refusalOf scope value s]
       cases he : expr1 scope s value with
       | error r => rfl
@@ -649,7 +649,7 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
         simp only [refusalOf, Option.none_or]
         cases rest <;> rfl
     | call name site span =>
-      simp only [body1, bodyChecks, firstRefusal_cons]
+      simp only [body1, reverseRows_result, List.append_nil, bodyChecks, firstRefusal_cons]
       by_cases hn : name = "abort"
       · subst hn
         cases rest <;> rfl
@@ -676,7 +676,7 @@ entry name, then each statement's checks in written order with the binder tie pr
 succeeds exactly when every check holds. -/
 theorem prepareSurface1_refusalOf (src : Surface1.SourceProgram) (purpose : Purpose) :
     refusalOf (prepareSurface1 src purpose) = firstRefusal (preparationChecks src) := by
-  simp only [prepareSurface1, preparationChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
+  simp only [prepareSurface1, declarationOrigins_result, List.reverse_nil, List.nil_append, preparationChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
   rw [← declsChecked_refusalOf _ _ .empty [] NameTrie.represents_empty]
   cases declsChecked (bodyContext src.body) .empty 0 src.decls with
   | error r => rfl

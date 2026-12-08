@@ -1577,7 +1577,7 @@ private theorem body1_inv {project : Project} {decls : List String}
       have hv : ∀ sp ∈ value.spans, SurfaceSpanBinds project sp :=
         fun sp h => hst sp (by simp [ConcreteSpec.Surface1.Statement.spans, h])
       have he := expr1_inv value s hs hv
-      simp only [body1, Bind.bind, Except.bind]
+      simp only [body1, reverseRows_result, List.append_nil, Bind.bind, Except.bind]
       cases hE : expr1 scope s value with
       | error r => rw [hE] at he; exact he
       | ok pair =>
@@ -1595,7 +1595,7 @@ private theorem body1_inv {project : Project} {decls : List String}
           exact surfaceRefusal1_binds (hrest next List.mem_cons_self _ (Statement.span_mem_spans next)) rfl
     | call name site span =>
       have hsite := hst site (by simp [ConcreteSpec.Surface1.Statement.spans])
-      simp only [body1, Bind.bind, Except.bind]
+      simp only [body1, reverseRows_result, List.append_nil, Bind.bind, Except.bind]
       by_cases ha : name = "abort"
       · simp only [ha, ↓reduceIte, Pure.pure, Except.pure]
         cases rest with
@@ -1647,7 +1647,7 @@ private theorem prepareSurface1_inv {project : Project} {src : ConcreteSpec.Surf
       simp only [ConcreteSpec.Surface1.SourceProgram.spans, List.mem_append, List.mem_cons,
         List.mem_flatMap]
       exact .inl (.inr (.inr ⟨st, hst, hsp⟩)))
-  unfold prepareSurface1
+  simp only [prepareSurface1, declarationOrigins_result, List.reverse_nil, List.nil_append]
   simp only [Bind.bind, Except.bind]
   have hr := declsChecked_inv (context := bodyContext src.body) .empty [] ConcreteSpec.NameTrie.represents_empty 0 src.decls hdecl
   cases hR : declsChecked (bodyContext src.body) .empty 0 src.decls with

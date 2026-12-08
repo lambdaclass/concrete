@@ -210,6 +210,8 @@ private def reviewedRecursion (parent name : Name) : Bool :=
   (name == `List.brecOn &&
     (parent == `ConcreteSpec.NameTrie.checkDeclarations ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.bodyContextWithWork ||
+      parent == `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork ||
+      parent == `ConcreteSpec.StageInterface.SurfacePreparation.reverseRowsWithWork ||
       [static ++ `matchFunctionAdds, static ++ `checkFrameRows].contains parent ||
       [`checkBlocks, `checkFunctions, `checkPlanRows, `walk, `indexClosureRows,
        `CheckEnv.checkBindings, `CheckEnv.ofSlotsMetered, `checkOperands,
@@ -293,7 +295,9 @@ private def audit (plant : Option Name) : MetaM Unit := do
   let ns := `Concrete.Memory.SSARenamingCheck
   let roots := plant.elim [ns ++ `checkRenaming, ns ++ `checkProducerRenaming,
     `ConcreteSpec.NameTrie.checkDeclarations,
-    `ConcreteSpec.StageInterface.SurfacePreparation.bodyContext] (fun name => [name])
+    `ConcreteSpec.StageInterface.SurfacePreparation.bodyContext,
+    `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork,
+    `ConcreteSpec.StageInterface.SurfacePreparation.reverseRowsWithWork] (fun name => [name])
   let mut seen : NameSet := {}
   for root in roots do
     let (visited, operations) ← traversals [root] seen
