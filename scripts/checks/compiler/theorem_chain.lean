@@ -4,8 +4,6 @@ import Concrete.Native.Handoff
 import Concrete.Native.Build
 import ConcreteChecks.SemanticBinders
 import ConcreteChecks.NativeBoundary
-import ConcreteChecks.SpawnBoundaryControls
-import Concrete.Native.SpawnBoundary
 import ConcreteChecks.StageInterfaces.NativeNonvacuity
 import ConcreteChecks.StageInterfaces.SecondInstanceControl
 
@@ -457,10 +455,12 @@ example {p : Policy} (checked : AuthorizedJob p) :
     let job := checked.val
     checked.start = (do
       let launcher ← job.launcher.mapM readPinned
-      let result ← withContext s!"run {commandContext job.executable.identity.path job.argv job.cwd}" do
+      try
         checked.checkEnvironment
-        IO.Process.output checked.spawnArgs
-      return (launcher, result)) := rfl
+        let result ← IO.Process.output checked.spawnArgs
+        return (launcher, result)
+      catch e =>
+        throw (IO.userError s!"run {commandContext job.executable.identity.path job.argv job.cwd}: {e}")) := rfl
 
 example {p : Policy} (checked : AuthorizedJob p) :
     let job := checked.val
@@ -2241,34 +2241,17 @@ private def expectFailure (what diagnostic : String) (result : Except String Uni
     throwError "theorem chain control {what}: expected {diagnostic}, got {message}"
   IO.println s!"ok   control: the theorem chain rejects {what}"
 
--- The pinned backend also has a Main module. Load the development CLI's own artifact
--- explicitly so the checked declaration is the one built by this workspace.
+-- Build and audit the development executable using its native link inputs.
 open Lean Elab Command in
 run_cmd do
-  let build ← IO.Process.output { cmd := "lake", args := #["build", "Main"] }
-  unless build.exitCode == 0 do
-    throwError "cannot build the development CLI for its spawn check:\n{build.stdout}{build.stderr}"
-  match ← Concrete.Native.auditSpawnModule `Main with
-  | .ok () => IO.println "ok   development CLI reaches only the authorized spawn boundary"
-  | .error message => throwError "development CLI: {message}"
-
-open Lean Elab Command in
-run_cmd do
-  let env ← Concrete.Native.importSpawnModule `ConcreteChecks.SpawnBoundaryControls
-  for (control, expected) in
-      [(``SpawnBoundaryControls.rawSpawn, "unauthorized process creation IO.Process.spawn"),
-       (``SpawnBoundaryControls.partialEntry, "unauthorized process creation IO.Process.spawn"),
-       (``SpawnBoundaryControls.implementedEntry, "unauthorized process creation IO.Process.spawn"),
-       (``SpawnBoundaryControls.csimpEntry, "unauthorized process creation IO.Process.spawn"),
-       (``SpawnBoundaryControls.localCSimpEntry, "unauthorized process creation IO.Process.spawn"),
-       (``SpawnBoundaryControls.dynamicLoad, "unlisted runtime primitive Lean.Dynlib.load"),
-       (``SpawnBoundaryControls.unlisted, "unlisted runtime primitive SpawnBoundaryControls.unlisted"),
-       (``SpawnBoundaryControls.lakeSpawn, "unauthorized process creation IO.Process.spawn"),
-       (``SpawnBoundaryControls.sysrootSpawn, "unauthorized process creation IO.Process.spawn")] do
-    let result := Concrete.Native.checkSpawnBoundary env #[control] (requireSpawn := false)
-    unless result == .error expected do
-      throwError "spawn-boundary control {control}: expected {expected}, got {repr result}"
-    IO.println s!"ok   spawn boundary rejects {control}"
+  for (cmd, args) in [
+      ("lake", #["--no-cache", "build", "concrete"]),
+      ("python3", #["scripts/proofs/lean_lex.py", "audit-emitted-cli", ".lake/build/bin/concrete",
+        "--controls"])] do
+    let result ← IO.Process.output { cmd, args }
+    unless result.exitCode == 0 do
+      throwError "development CLI audit ({cmd}):\n{result.stdout}{result.stderr}"
+    if cmd == "python3" then IO.print result.stdout
 
 -- The semantic-binder audit of the LLVM roots and statements follows the registered pass lists
 -- through every slot's realized handoff; the production audit and its controls need more than

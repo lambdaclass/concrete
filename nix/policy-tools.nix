@@ -24,6 +24,9 @@ let
     name = "NativePolicy"
 
     [[lean_lib]]
+    name = "PolicyHarness"
+
+    [[lean_lib]]
     name = "PolicyGraph"
 
     [[lean_exe]]
@@ -35,7 +38,7 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
   version = "2";
   src = pkgs.lib.fileset.toSource {
     root = ../.;
-    fileset = pkgs.lib.fileset.unions [ ./BuildPackage.lean ./NativePolicy.lean ./PolicyGraph.lean
+    fileset = pkgs.lib.fileset.unions [ ./BuildPackage.lean ./NativePolicy.lean ./PolicyGraph.lean ./PolicyHarness.lean
       (./. + "/${module}.lean") ../Concrete/Artifact/Sha256.lean ../Concrete/Native/Policy.lean
       ../Concrete/Native/Process.lean ];
   };

@@ -36,6 +36,9 @@ let
     leanOptions = { autoImplicit = false }
 
     [[lean_lib]]
+    name = "PolicyHarness"
+
+    [[lean_lib]]
     name = "PolicyAnchor"
 
     [[lean_lib]]
@@ -71,11 +74,11 @@ in pkgs.llvmPackages_21.stdenv.mkDerivation {
     fileset = lib.fileset.unions [
       ../Concrete ../ConcreteSpec ../ConcreteSpec.lean ../lakefile.toml ../lake-manifest.json
       ../lean-toolchain ./PackageMain.lean ./NativePolicy.lean ./EmitPolicyFixtures.lean ./BuildPackage.lean
-      ./PolicyControls.lean ./RunnerControls.lean ./CheckPackageSpawn.lean
+      ./PolicyControls.lean ./PolicyHarness.lean ./RunnerControls.lean ../scripts/proofs/lean_lex.py
       ../tests/slice0/answer.con ../tests/slice0/trap.con
     ];
   };
-  nativeBuildInputs = [ lean pkgs.nix pkgs.coreutils ];
+  nativeBuildInputs = [ lean pkgs.nix pkgs.coreutils pkgs.python3 ];
   inherit (platform) buildInputs;
   LEAN_NUM_THREADS = "4";
   LC_ALL = "C";

@@ -1,4 +1,4 @@
-import NativePolicy
+import PolicyHarness
 
 open Lean System Concrete NativePolicy
 

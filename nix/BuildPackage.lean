@@ -26,8 +26,9 @@ private def writePlatform (source : FilePath) (launcher : String) : IO Unit := d
   IO.FS.writeFile "PolicyPlatform.lean" ((← IO.FS.readFile source) ++
     s!"def Concrete.NativePolicy.cleanEnvironmentLauncher : Option String := {path}\n")
 
-private def checkPackageSpawn (overrides : String) : IO Unit := do
-  run "lake" #["--packages=" ++ overrides, "env", "lean", "--run", "nix/CheckPackageSpawn.lean"]
+private def checkPackageSpawn (env : Array (String × Option String)) : IO Unit := do
+  run "python3" #["scripts/proofs/lean_lex.py", "audit-emitted-cli",
+    ".lake/build/bin/packaged-concrete"] env
 
 def main (args : List String) : IO Unit := do
   match args with
@@ -43,7 +44,7 @@ def main (args : List String) : IO Unit := do
     writePlatform platform launcher
     copy version "PackageVersion.lean"
     copy (FilePath.mk policy / "PolicyAnchor.lean") "PolicyAnchor.lean"
-    for module in ["NativePolicy", "PackageMain", "EmitPolicyFixtures", "PolicyControls",
+    for module in ["NativePolicy", "PackageMain", "EmitPolicyFixtures", "PolicyControls", "PolicyHarness",
         "RunnerControls"] do
       copy (FilePath.mk "nix" / (module ++ ".lean")) (module ++ ".lean")
     let lcbRoot := FilePath.mk lcb
@@ -55,8 +56,8 @@ def main (args : List String) : IO Unit := do
     let env := (← compilerEnv).push ("NIX_LDFLAGS", some ldFlags)
     let build := #["--no-cache", "--fail-fast", "--packages=" ++ overrides, "build"]
     run "lake" (build ++ #["packaged-concrete", "emit-policy-fixtures", "policy-controls",
-      "runner-controls", "Concrete.Native.SpawnBoundary"]) env
-    checkPackageSpawn overrides
+      "runner-controls"]) env
+    checkPackageSpawn env
     installExecutable ".lake/build/bin/packaged-concrete" (FilePath.mk out / "bin/concrete")
     copy (FilePath.mk policy / "tool-policy.json") (FilePath.mk out / "share/concrete/tool-policy.json")
     let root ← IO.currentDir
@@ -79,7 +80,7 @@ def main (args : List String) : IO Unit := do
       controlRoot.toString, controlInstall.toString]
     writePlatform platform (← IO.FS.readFile "staged-launcher")
     run "lake" (build.push "packaged-concrete") env
-    checkPackageSpawn overrides
+    checkPackageSpawn env
     installExecutable ".lake/build/bin/packaged-concrete" (controlInstall / "bin/concrete")
     run controls #["check", system, controlRoot.toString, controlInstall.toString]
   | _ => throw (IO.userError "invalid package build arguments")

@@ -88,10 +88,12 @@ def AuthorizedJob.start {policy : Policy} (authorized : AuthorizedJob policy) :
     IO (Option ByteArray × IO.Process.Output) := do
   let job := authorized.val
   let launcher ← job.launcher.mapM readPinned
-  let result ← withContext s!"run {commandContext job.executable.identity.path job.argv job.cwd}" do
+  try
     authorized.checkEnvironment
-    IO.Process.output authorized.spawnArgs
-  return (launcher, result)
+    let result ← IO.Process.output authorized.spawnArgs
+    return (launcher, result)
+  catch e =>
+    throw (IO.userError s!"run {commandContext job.executable.identity.path job.argv job.cwd}: {e}")
 
 /-- Verify every file of the policy before making any native tool available to a run. -/
 def verifyFiles (p : Policy) : IO Unit :=

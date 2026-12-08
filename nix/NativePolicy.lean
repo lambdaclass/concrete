@@ -11,13 +11,6 @@ start and pinned reads are `Concrete.Native.Process`, shared with the build runn
 
 namespace Concrete.NativePolicy
 
-/-- Start a qualification harness child, such as the installed CLI or a fixture image. -/
-def harnessChild (cmd : FilePath) (args : Array String) (cwd : Option FilePath)
-    (env : Array (String × String)) : IO IO.Process.Output :=
-  withContext s!"run {commandContext cmd args cwd}" do
-    let launcher := cleanEnvironmentLauncher.filter (fun _ => !env.isEmpty)
-    IO.Process.output (dispatchArgs cmd (launcher.map FilePath.mk) args cwd env)
-
 def verifyInstalledFiles (p : Policy) : IO Unit := do
   unless p.launcher.map (·.path) == cleanEnvironmentLauncher.map FilePath.mk do
     throw (IO.userError "native policy launcher differs from configured launcher")
