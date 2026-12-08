@@ -187,4 +187,6 @@ theorem constructor_zero_step_iff {view : RegView lang profile}
       (meaning _ _ _ _ _ _ _).mpr ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl, placed,
       by cases stored; simp only [List.append_nil, MemoryRegisters.advance]⟩
 
+#guard_msgs (drop info) in #print axioms endedRoot.eq_1
+
 end Concrete.SSA.ZSTErasure

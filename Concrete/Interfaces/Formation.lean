@@ -3919,3 +3919,4 @@ end Concrete.Interfaces
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.zstAction._sparseCasesOn_3.else_eq
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.zstAction._sparseCasesOn_4.else_eq
 #guard_msgs (drop info) in #print axioms Concrete.Interfaces.zstAction._sparseCasesOn_5.else_eq
+#guard_msgs (drop info) in #print axioms Concrete.Interfaces.SSAOp.mentionsZST.eq_1
