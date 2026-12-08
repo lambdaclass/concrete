@@ -67,8 +67,13 @@ output's formation and the account check (`pass_sound`). It is not registered ye
      directions for calls and returns. At return, transport `Memory.EndLocals`
      and use the saved `DestinationRenaming` from `CallerRenaming.returnCheckpoint`
      for the placement.
-   - Assemble the retained steps and reflect terminal results and resource exhaustion
-     before applying finite stuttering refinement.
+   - Cover the remaining retained instructions: operations with place destinations,
+     add-with-overflow, register and materialized destructures, assignments, lifetime
+     starts and ends, and synthetic transfers and loads. Transport located instruction
+     traps through `RegView.opTrap` as well as ordinary instruction outcomes.
+   - Lift exhausting outcomes to the actual exhaustion transition in `RegView.Step`.
+     Assemble the ranked stuttering simulation and prove target safety, finite
+     result matching, and infinite-trace matching.
 
 2. `theorem pass_postLang (released : pass language input = some (output, witness))
       (formed : SSA.WF (language := language) input) :

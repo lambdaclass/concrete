@@ -1516,9 +1516,11 @@ Step 5, fourth part (round 11):
   in `Spec/Slice1Checker.lean`.
   Core retains the declaration index for struct lookups. Evidence emission
   consumes only positions and reverses its output once in `WorkM`. The diagnostic
-  renderer budgets candidate identity widths. The whole-entry Core bounds
-  remain polynomial, including the cost of encoding variable-width numeric
-  keys and the finishing pass over the final context.
+  renderer budgets candidate identity widths. Preparation is bounded by
+  `1200 * preparationWorkSize`. For Core, `staticEntryBudget` and
+  `checkedEntryBudget` are both O(n log n) in `admissionWorkSize` n.
+  The balanced-split encoder charges O(k) work per level across a k-bit
+  identity, with O(log k) levels. The finishing pass reuses stored keys.
 
 #### 9. Slice 1 execution (brief-v2 step 6)
 
