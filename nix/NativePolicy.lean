@@ -13,6 +13,38 @@ start and pinned reads are `Concrete.Native.Process`, shared with the build runn
 
 namespace Concrete.NativePolicy
 
+/-- How this host starts a child with a complete environment. Lean 4.35.0 clears Darwin's
+`environ` to NULL before calling `setenv`, so on Darwin the package passes the Nix-pinned `env`
+(`PolicyPlatform.cleanEnvironmentLauncher`), which populates the empty environment after exec. -/
+structure Host where
+  launcher : Option FilePath
+
+/-- Start `cmd` with exactly `args`, `cwd` and the complete environment `env`. -/
+def processOutput (host : Host) (cmd : FilePath) (args : Array String) (cwd : Option FilePath)
+    (env : Array (String × String)) : IO IO.Process.Output :=
+  withContext s!"run {commandContext cmd args cwd}" do
+    for (key, _) in env do
+      if key.isEmpty || key.contains '=' || key.contains (Char.ofNat 0) then
+        throw (IO.userError s!"invalid environment key: {repr key}")
+    if let some launcher := host.launcher then
+      -- GNU env recognizes assignments after '--' until it sees the command.
+      if cmd.toString.contains '=' then
+        throw (IO.userError "environment launcher command path contains '='")
+      IO.Process.output {
+        cmd := launcher.toString
+        args := #["-i", "--"] ++ env.map (fun (k, v) => k ++ "=" ++ v) ++ #[cmd.toString] ++ args
+        cwd
+        inheritEnv := false
+      }
+    else
+      IO.Process.output {
+        cmd := cmd.toString
+        args
+        cwd
+        inheritEnv := false
+        env := env.map fun (k, v) => (k, some v)
+      }
+
 /-- This platform's process start (`PolicyPlatform.cleanEnvironmentLauncher`). -/
 def host : Host := ⟨cleanEnvironmentLauncher.map FilePath.mk⟩
 
@@ -43,8 +75,10 @@ def checkedOutput (context : String) (result : IO.Process.Output) : IO String :=
     throw (IO.userError s!"{context}: process exited {result.exitCode}\nstdout: {result.stdout}\nstderr: {result.stderr}")
   return result.stdout
 
-def Job.run (job : Job) : IO IO.Process.Output :=
-  (·.2) <$> job.start
+-- Qualification deliberately compares jobs with modified environments and launchers.
+def Job.run (job : Job) : IO IO.Process.Output := do
+  discard (job.launcher.mapM readPinned)
+  processOutput ⟨job.launcher.map (·.path)⟩ job.executable.identity.path job.argv job.cwd job.env
 
 def Job.runChecked (job : Job) : IO String := do
   checkedOutput (commandContext job.executable.identity.path job.argv job.cwd) (← job.run)
