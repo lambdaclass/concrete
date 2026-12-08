@@ -208,7 +208,7 @@ private def reviewedRecursion (parent name : Name) : Bool :=
   let static := `Concrete.Memory.SSAStaticCheck
   let parent := privateToUserName parent
   (name == `List.brecOn &&
-    (parent == `ConcreteSpec.NameTrie.checkDeclarations ||
+    (parent == `ConcreteSpec.NameTrie.indexDeclarations ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.bodyContextWithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.reverseRowsWithWork ||
@@ -251,7 +251,8 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   singleCase || paidEquality || (tagEquality && name == `instDecidableEqNat) ||
     (parent == `Concrete.Memory.SSAStaticCheck.orderSources && name == `Nat.beq) ||
     (name == `Nat.mul &&
-      [check ++ `reachUsing, `ConcreteSpec.NameTrie.checkDeclarations._f].contains parent) ||
+      [check ++ `reachUsing, `ConcreteSpec.NameTrie.indexDeclarations._f,
+       `ConcreteSpec.StageInterface.SurfacePreparation.declaredWithWork].contains parent) ||
     ([`Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_1,
       `Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_2].contains parent &&
       name == `ConcreteSpec.StageInterface.LayoutFields.rec) ||
@@ -294,8 +295,9 @@ private partial def traversals (names : List Name) (seen : NameSet := {}) (path 
 private def audit (plant : Option Name) : MetaM Unit := do
   let ns := `Concrete.Memory.SSARenamingCheck
   let roots := plant.elim [ns ++ `checkRenaming, ns ++ `checkProducerRenaming,
-    `ConcreteSpec.NameTrie.checkDeclarations,
+    `ConcreteSpec.NameTrie.indexDeclarations,
     `ConcreteSpec.StageInterface.SurfacePreparation.bodyContext,
+    `ConcreteSpec.StageInterface.SurfacePreparation.declaredWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.reverseRowsWithWork] (fun name => [name])
   let mut seen : NameSet := {}

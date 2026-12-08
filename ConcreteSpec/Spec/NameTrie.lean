@@ -151,13 +151,13 @@ encoding and walking the key, plus a constant per declaration visit. -/
 def declarationBudget (name : Name) : Nat :=
   49 * name.text.utf8ByteSize + 4
 
-/-- Encode once, check novelty, then check the declaration before inserting
-the key. Both refusal and success retain all work already performed. The
-caller supplies the declaration-specific check and its own charge. -/
-def checkDeclarations {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
+/-- Encode once, check novelty, then check the declaration before inserting the
+key. Success releases the completed index. Refusal retains the work already
+performed, including the producer-supplied charge for a declaration check. -/
+def indexDeclarations {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
     (check : Nat → δ → Except ε Unit × Nat) :
-    NameTrie Unit → Nat → List δ → Except ε Unit × Nat
-  | _, _, [] => (.ok (), 0)
+    NameTrie Unit → Nat → List δ → Except ε (NameTrie Unit) × Nat
+  | seen, _, [] => (.ok seen, 0)
   | seen, i, d :: rest =>
     let written := name d
     let path := key written
@@ -169,14 +169,57 @@ def checkDeclarations {δ ε : Type} (name : δ → Name) (duplicate : Nat → �
       | (.error err, checked) => (.error err, work + checked)
       | (.ok (), checked) =>
         let (next, inserted) := insert () path seen
-        let (result, tail) := checkDeclarations name duplicate check next (i + 1) rest
+        let (result, tail) := indexDeclarations name duplicate check next (i + 1) rest
         (result, work + checked + inserted + tail)
 
-theorem checkDeclarations_work_le {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
+/-- A caller needing only validation projects away the completed index. -/
+def checkDeclarations {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
+    (check : Nat → δ → Except ε Unit × Nat) (seen : NameTrie Unit) (i : Nat) (decls : List δ) :
+    Except ε Unit × Nat :=
+  let (result, work) := indexDeclarations name duplicate check seen i decls
+  (result.map (fun _ => ()), work)
+
+theorem checkDeclarations_cons {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
+    (check : Nat → δ → Except ε Unit × Nat) (seen : NameTrie Unit) (i : Nat) (d : δ) (rest : List δ) :
+    checkDeclarations name duplicate check seen i (d :: rest) =
+      let written := name d
+      let path := key written
+      let (found, looked) := lookup path seen
+      let work := 25 * written.text.utf8ByteSize + 1 + looked
+      if found.isSome then (.error (duplicate i d), work)
+      else
+        match check i d with
+        | (.error err, checked) => (.error err, work + checked)
+        | (.ok (), checked) =>
+          let (next, inserted) := insert () path seen
+          let (result, tail) := checkDeclarations name duplicate check next (i + 1) rest
+          (result, work + checked + inserted + tail) := by
+  simp only [checkDeclarations, indexDeclarations]
+  split
+  · rfl
+  · split <;> rfl
+
+theorem indexDeclarations_represents {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
+    (check : Nat → δ → Except ε Unit × Nat) (seen : NameTrie Unit) (names : List Name)
+    (represents : seen.Represents names) (i : Nat) (decls : List δ) {index : NameTrie Unit}
+    (built : (indexDeclarations name duplicate check seen i decls).1 = .ok index) :
+    index.Represents (decls.reverse.map name ++ names) := by
+  induction decls generalizing seen names i with
+  | nil => cases built; simpa using represents
+  | cons d rest ih =>
+    simp only [indexDeclarations] at built
+    split at built
+    · contradiction
+    · split at built
+      · contradiction
+      · simpa [List.reverse_cons, List.map_append, List.append_assoc] using
+          ih _ _ (represents.insert (name d)) (i + 1) built
+
+theorem indexDeclarations_work_le {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
     (check : Nat → δ → Except ε Unit × Nat) (checkBudget : δ → Nat)
     (check_work : ∀ i d, (check i d).2 ≤ checkBudget d)
     (seen : NameTrie Unit) (i : Nat) (decls : List δ) :
-    (checkDeclarations name duplicate check seen i decls).2 ≤
+    (indexDeclarations name duplicate check seen i decls).2 ≤
       (decls.map fun d => declarationBudget (name d) + checkBudget d).sum := by
   induction decls generalizing seen i with
   | nil => exact Nat.le_refl 0
@@ -185,7 +228,7 @@ theorem checkDeclarations_work_le {δ ε : Type} (name : δ → Name) (duplicate
     have inserted := insert_work_eq () (key (name d)) seen
     have checked := check_work i d
     have length := key_length (name d)
-    simp only [checkDeclarations, List.map_cons, List.sum_cons, declarationBudget]
+    simp only [indexDeclarations, List.map_cons, List.sum_cons, declarationBudget]
     split
     · omega
     · cases hc : check i d with
@@ -201,8 +244,16 @@ theorem checkDeclarations_work_le {δ ε : Type} (name : δ → Name) (duplicate
           simp only [declarationBudget] at tail
           omega
 
+theorem checkDeclarations_work_le {δ ε : Type} (name : δ → Name) (duplicate : Nat → δ → ε)
+    (check : Nat → δ → Except ε Unit × Nat) (checkBudget : δ → Nat)
+    (check_work : ∀ i d, (check i d).2 ≤ checkBudget d)
+    (seen : NameTrie Unit) (i : Nat) (decls : List δ) :
+    (checkDeclarations name duplicate check seen i decls).2 ≤
+      (decls.map fun d => declarationBudget (name d) + checkBudget d).sum :=
+  indexDeclarations_work_le name duplicate check checkBudget check_work seen i decls
+
 end NameTrie
 end ConcreteSpec
 
 -- Realize the traversal equations at their definer for the stage proofs.
-#guard_msgs (drop info) in #print axioms ConcreteSpec.NameTrie.checkDeclarations.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.NameTrie.indexDeclarations.eq_1

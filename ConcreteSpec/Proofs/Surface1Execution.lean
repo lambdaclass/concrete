@@ -853,7 +853,7 @@ theorem body1_typed {scope : Scope} {s : State1} {name : String} {ty : Ty} {tySp
           ((written, ⟨s₁.next⟩) :: scope)
           ({ s₁ with next := s₁.next + 1 }.emit (.bind (.name ⟨s₁.next⟩) ty' rhs'.expr) rhs'.span nameSpan
             rhs'.operands (.named ⟨written⟩) rhs'.constructorSpan) rest = .ok p) := by
-  simp only [body1, State1.emitted_eq, bind, Except.bind] at h
+  simp only [body1, body1Using, binderUsing_list, annotationUsing_list, State1.emitted_eq, bind, Except.bind] at h
   cases hb : binder decls scope name nameSpan with
   | error e => rw [hb] at h; cases h
   | ok bound =>
@@ -881,7 +881,7 @@ theorem body1_destructure {scope : Scope} {s : State1} {name : String} {close : 
       body1 decls declarations context closeBrace scope
         (s₁.emit (.destructure ⟨name⟩ rhs'.expr) rhs'.span nameSpan rhs'.operands (.unnamed none)
             rhs'.constructorSpan) rest = .ok p := by
-  simp only [body1, bind, Except.bind] at h
+  simp only [body1, body1Using, decide_eq_true_eq, bind, Except.bind] at h
   by_cases hd : name ∈ decls
   · simp only [hd, ↓reduceIte] at h
     cases he : expr1 scope s rhs with
@@ -899,7 +899,7 @@ theorem body1_ret {scope : Scope} {s : State1} {value : Surface1.Expr} {operand 
     ∃ rhs' s₁, expr1 scope s value = .ok (rhs', s₁) ∧ rest = [] ∧
       p = ⟨declarations, (rhs'.asAtom s₁).2.bindings.reverse,
         .ret (rhs'.asAtom s₁).1.atom (rhs'.asAtom s₁).1.span, sp⟩ := by
-  simp only [body1, reverseRows_result, List.append_nil, bind, Except.bind] at h
+  simp only [body1, body1Using, reverseRows_result, List.append_nil, bind, Except.bind] at h
   cases he : expr1 scope s value with
   | error e => rw [he] at h; cases h
   | ok q =>
@@ -915,7 +915,7 @@ theorem body1_call {scope : Scope} {s : State1} {name : String} {site sp : Surfa
     {rest : List Surface1.Statement} {p : StraightProgram}
     (h : body1 decls declarations context closeBrace scope s (.call name site sp :: rest) = .ok p) :
     name = "abort" ∧ rest = [] ∧ p = ⟨declarations, s.bindings.reverse, .abort, site⟩ := by
-  simp only [body1, reverseRows_result, List.append_nil, bind, Except.bind] at h
+  simp only [body1, body1Using, reverseRows_result, List.append_nil, bind, Except.bind] at h
   by_cases hn : name = "abort"
   · simp only [hn, ↓reduceIte, pure, Except.pure] at h
     cases rest with
@@ -938,7 +938,7 @@ theorem body1_shape (stmts : List Surface1.Statement) :
       body1 decls declarations context closeBrace scope s stmts = .ok p →
       p.declarations = declarations ∧ ∃ new, p.bindings = s.bindings.reverse ++ new := by
   induction stmts with
-  | nil => intro scope s p h; simp [body1, throw, throwThe, MonadExceptOf.throw] at h
+  | nil => intro scope s p h; simp [body1, body1Using, throw, throwThe, MonadExceptOf.throw] at h
   | cons stmt rest ih =>
     intro scope s p h
     cases stmt with
@@ -1134,7 +1134,7 @@ theorem annotation_ok {decls : List String} {context : CoreContext} {position : 
     {span : Surface0.Span} {ty : Ty} {ty' : StraightType}
     (h : annotation decls context position span ty = .ok ty') :
     (ty = Surface1.u8 ∧ ty' = .u8) ∨ ∃ name, ty = .struct name ∧ ty' = .nominal name := by
-  unfold annotation at h
+  unfold annotation annotationUsing at h
   split at h
   · cases h; exact .inl ⟨rfl, rfl⟩
   · split at h
@@ -1263,7 +1263,7 @@ theorem body_sim {Δ : Decls} (hΔ : Linear Δ) {ev : Ctx → Expr → Bool} {de
       ∃ o, Exec Δ s.bindings.length cenv (coreOf new) (endingOf p) o ∧
         Matches p.trapSites o (Slice1Source.evalBody decls senv stmts) := by
   induction stmts with
-  | nil => intro scope s senv cenv Γ new h; simp [body1, throw, throwThe, MonadExceptOf.throw] at h
+  | nil => intro scope s senv cenv Γ new h; simp [body1, body1Using, throw, throwThe, MonadExceptOf.throw] at h
   | cons stmt rest ih =>
     intro scope s senv cenv Γ new h hp hinv hc hb
     cases stmt with
@@ -1490,7 +1490,7 @@ theorem prepare_body {src : Surface1.SourceProgram} {p : StraightProgram}
     (h : prepareSurface1 src = .ok p) :
     body1 src.declNames (src.decls.map fun d => (⟨d.name⟩, d.nameSpan)) (bodyContext src.body)
       src.closeBrace [] {} src.body = .ok p := by
-  simp only [prepareSurface1, declarationOrigins_result, List.reverse_nil, List.nil_append, bind, Except.bind] at h
+  simp only [prepareSurface1_eq, declarationOrigins_result, List.reverse_nil, List.nil_append, bind, Except.bind] at h
   cases hr : declsChecked (bodyContext src.body) .empty 0 src.decls with
   | error e => rw [hr] at h; cases h
   | ok u =>
@@ -1530,7 +1530,7 @@ private theorem declsChecked_checkDeclsFrom {context : CoreContext} :
 theorem prepare_decls {src : Surface1.SourceProgram} {purpose : Purpose} {p : StraightProgram}
     (h : prepareSurface1 src purpose = .ok p) :
     declsChecked (bodyContext src.body) .empty 0 src.decls = .ok () := by
-  simp only [prepareSurface1, declarationOrigins_result, List.reverse_nil, List.nil_append, bind, Except.bind] at h
+  simp only [prepareSurface1_eq, declarationOrigins_result, List.reverse_nil, List.nil_append, bind, Except.bind] at h
   cases hr : declsChecked (bodyContext src.body) .empty 0 src.decls with
   | error e => rw [hr] at h; cases h
   | ok u => rfl

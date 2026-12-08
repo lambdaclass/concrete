@@ -1753,16 +1753,32 @@ def structUndeclared (context : CoreContext) (position : Nat) (locus : Admission
   .core context (surfaceFileSpan span) [] (.atPosition position locus (.unknownStruct ⟨name⟩))
 
 /-- A written annotation: `u8`, or a declared struct. -/
-def annotation (decls : List String) (context : CoreContext) (position : Nat)
+def annotationUsing (declared : String → Bool) (context : CoreContext) (position : Nat)
     (span : Surface0.Span) : Ty → Except RefusalCause StraightType
   | .scalar (.int .u8) => .ok .u8
   | .struct name =>
-    if name.text ∈ decls then .ok (.nominal name)
+    if declared name.text then .ok (.nominal name)
     else .error (structUndeclared context position .annotation name.text span)
   | _ => .error (.parser .outsideProduction span)
 
-/-- A local binder must be fresh among the names in scope (declared structs and earlier locals)
-and unreserved. The wildcard binds nothing. -/
+def annotation (decls : List String) :=
+  annotationUsing (fun name => decide (name ∈ decls))
+
+theorem annotationUsing_list (decls : List String) (context : CoreContext) (position : Nat)
+    (span : Surface0.Span) (ty : Ty) :
+    annotationUsing (fun name => decide (name ∈ decls)) context position span ty =
+      annotation decls context position span ty := rfl
+
+/-- A local binder must differ from declared structs and earlier locals and
+be unreserved. The wildcard binds nothing. -/
+def binderUsing (declared : String → Bool) (scope : Scope) (name : String) (span : Surface0.Span) :
+    Except RefusalCause (Option String) :=
+  if name = "_" then .ok none
+  else if declared name || decide (name ∈ scope.map Prod.fst) then
+    .error (.surface (.duplicateBinder name span))
+  else if ¬ UnreservedLocalName name then .error (.surface (.reservedBinder name span))
+  else .ok (some name)
+
 def binder (decls : List String) (scope : Scope) (name : String) (span : Surface0.Span) :
     Except RefusalCause (Option String) :=
   if name = "_" then .ok none
@@ -1774,6 +1790,14 @@ def binder (decls : List String) (scope : Scope) (name : String) (span : Surface
       .error (.surface (.duplicateBinder name span))
     else if ¬ Slice0Rules.UnreservedLocal name then .error (.surface (.reservedBinder name span))
     else .ok (some name)
+
+theorem binderUsing_list (decls : List String) (scope : Scope) (name : String)
+    (span : Surface0.Span) :
+    binderUsing (fun n => decide (n ∈ decls)) scope name span = binder decls scope name span := by
+  by_cases hdecl : name ∈ decls <;> by_cases hlocal : name ∈ scope.map Prod.fst <;>
+    by_cases hreserved : UnreservedLocalName name <;>
+    simp [binderUsing, binder, Slice0Rules.FreshLocal, Slice0Rules.UnreservedLocal, List.mem_append,
+      hdecl, hlocal, hreserved]
 
 /-- Restore written order and count one tick for each emitted row visited. -/
 def reverseRowsWithWork {α : Type} : List α → List α → Nat → List α × Nat
@@ -1797,27 +1821,27 @@ theorem State1.finishBindings_work (s : State1) :
     (reverseRowsWithWork s.bindings [] 0).2 = s.emitted.val := by
   rw [reverseRows_work, Nat.zero_add, s.emitted_eq]
 
-def body1 (decls : List String) (declarations : List (Name × Surface0.Span))
+def body1Using (declared : String → Bool) (declarations : List (Name × Surface0.Span))
     (context : CoreContext) (closeBrace : Surface0.Span) :
     Scope → State1 → List Surface1.Statement → Except RefusalCause StraightProgram
   | _, _, [] => throw (.surface (.fallthrough closeBrace))
   | scope, s, .bind name (.typed ty tySpan) rhs nameSpan _ _ :: rest => do
-    let bound ← binder decls scope name nameSpan
-    let ty ← annotation decls context s.emitted.val tySpan ty
+    let bound ← binderUsing declared scope name nameSpan
+    let ty ← annotationUsing declared context s.emitted.val tySpan ty
     let (rhs, s) ← expr1 scope s rhs
     match bound with
     | none =>
-      body1 decls declarations context closeBrace scope
+      body1Using declared declarations context closeBrace scope
         (s.emit (.bind .wild ty rhs.expr) rhs.span nameSpan rhs.operands (.unnamed none) rhs.constructorSpan) rest
     | some written =>
       let (x, s) := s.fresh
-      body1 decls declarations context closeBrace ((written, x) :: scope)
+      body1Using declared declarations context closeBrace ((written, x) :: scope)
         (s.emit (.bind (.name x) ty rhs.expr) rhs.span nameSpan rhs.operands (.named ⟨written⟩)
           rhs.constructorSpan) rest
   | scope, s, .bind name (.destructure _) rhs nameSpan _ _ :: rest => do
-    unless name ∈ decls do throw (structUndeclared context s.emitted.val .binder name nameSpan)
+    unless declared name do throw (structUndeclared context s.emitted.val .binder name nameSpan)
     let (rhs, s) ← expr1 scope s rhs
-    body1 decls declarations context closeBrace scope
+    body1Using declared declarations context closeBrace scope
       (s.emit (.destructure ⟨name⟩ rhs.expr) rhs.span nameSpan rhs.operands (.unnamed none)
         rhs.constructorSpan) rest
   | scope, s, .ret value _ span :: rest => do
@@ -1829,6 +1853,9 @@ def body1 (decls : List String) (declarations : List (Name × Surface0.Span))
     unless name = "abort" do throw (.surface (.unknownLocal name site))
     if let next :: _ := rest then throw (.surface (.unreachable next.span))
     return ⟨declarations, (reverseRowsWithWork s.bindings [] 0).1, .abort, site⟩
+
+def body1 (decls : List String) :=
+  body1Using (fun name => decide (name ∈ decls))
 
 /-- A declaration refusal of Core's `ProgramPermitted@1`, at the declaration's written name. -/
 def declRefusal (context : CoreContext) (d : Surface1.Decl) (refusal : Admission.Refusal) :
@@ -1876,7 +1903,7 @@ theorem declsChecked_cons (context : CoreContext) (seen : NameTrie Unit) (names 
       else .error (declRefusal context d (.reservedStructName index ⟨d.name⟩)) := by
   have member : (⟨d.name⟩ : Name) ∈ names.map Name.mk ↔ d.name ∈ names := by
     simp [List.mem_map]
-  simp only [declsChecked, declsCheckedWithWork, NameTrie.checkDeclarations, represents ⟨d.name⟩,
+  simp only [declsChecked, declsCheckedWithWork, NameTrie.checkDeclarations_cons, represents ⟨d.name⟩,
     decide_eq_true_eq, member, checkDeclaration]
   split
   · rfl
@@ -1905,16 +1932,58 @@ theorem declarationOrigins_work (decls : List Surface1.Decl)
   | nil => simp [declarationOriginsWithWork, reverseRows_work]
   | cons d rest ih => simp [declarationOriginsWithWork, ih]; omega
 
+/-- Query the validated declaration index and charge UTF-8 key encoding and
+trie nodes inspected. -/
+def declaredWithWork (index : NameTrie Unit) (name : String) : Bool × Nat :=
+  let (entry, work) := NameTrie.lookup (NameTrie.key ⟨name⟩) index
+  (entry.isSome, 25 * name.utf8ByteSize + work)
+
+theorem declared_work_le (index : NameTrie Unit) (name : String) :
+    (declaredWithWork index name).2 ≤ 33 * name.utf8ByteSize + 1 := by
+  have bound := NameTrie.lookup_work_le (NameTrie.key ⟨name⟩) index
+  rw [NameTrie.key_length] at bound
+  change _ ≤ 8 * name.utf8ByteSize + 1 at bound
+  change 25 * name.utf8ByteSize + _ ≤ _
+  exact Nat.le_trans (Nat.add_le_add_left bound _) (by omega)
+
 /-- Prepare a located Slice 1 program in written order: declarations, the entry name, then the
 body in one pass. Core checking runs only after preparation succeeds. -/
 def prepareSurface1 (src : Surface1.SourceProgram) (_purpose : Purpose := .admission) :
     Except RefusalCause StraightProgram := do
   let context := bodyContext src.body
-  declsChecked context .empty 0 src.decls
+  let index ← (NameTrie.indexDeclarations (fun d : Surface1.Decl => ⟨d.name⟩)
+    (fun i d => declRefusal context d (.duplicateStructName i ⟨d.name⟩))
+    (checkDeclaration context) .empty 0 src.decls).1
   letI : Decidable (Slice0Rules.EntryName src.name) := inferInstanceAs (Decidable (src.name = "main"))
   unless Slice0Rules.EntryName src.name do throw (.surface (.unexpectedEntry src.nameSpan))
-  body1 src.declNames (declarationOriginsWithWork src.decls [] 0).1 context src.closeBrace
+  body1Using (fun name => (declaredWithWork index name).1) (declarationOriginsWithWork src.decls [] 0).1 context src.closeBrace
     [] {} src.body
+
+theorem prepareSurface1_eq (src : Surface1.SourceProgram) (purpose : Purpose) :
+    prepareSurface1 src purpose = (do
+      let context := bodyContext src.body
+      declsChecked context .empty 0 src.decls
+      letI : Decidable (Slice0Rules.EntryName src.name) :=
+        inferInstanceAs (Decidable (src.name = "main"))
+      unless Slice0Rules.EntryName src.name do throw (.surface (.unexpectedEntry src.nameSpan))
+      body1 src.declNames (declarationOriginsWithWork src.decls [] 0).1 context src.closeBrace
+        [] {} src.body) := by
+  unfold prepareSurface1 declsChecked declsCheckedWithWork NameTrie.checkDeclarations
+  generalize hc : bodyContext src.body = context
+  cases hi : (NameTrie.indexDeclarations (fun d : Surface1.Decl => ⟨d.name⟩)
+    (fun i d => declRefusal context d (.duplicateStructName i ⟨d.name⟩))
+    (checkDeclaration context) .empty 0 src.decls).1 with
+  | error err => simp [Except.map, hi, Bind.bind, Except.bind]
+  | ok index =>
+    have represents := NameTrie.indexDeclarations_represents _ _ _ .empty []
+      NameTrie.represents_empty 0 _ hi
+    have lookupEq : (fun name => (declaredWithWork index name).1) =
+        (fun name => decide (name ∈ src.declNames)) := by
+      funext name
+      change (NameTrie.lookup (NameTrie.key ⟨name⟩) index).1.isSome = _
+      rw [represents]
+      simp [Surface1.SourceProgram.declNames, List.mem_map]
+    simp [Except.map, hi, Bind.bind, Except.bind, body1, lookupEq] <;> rfl
 
 theorem prepareSurface1_purpose_indep (src : Surface1.SourceProgram) (p₁ p₂ : Purpose) :
     prepareSurface1 src p₁ = prepareSurface1 src p₂ := rfl
@@ -1983,7 +2052,7 @@ theorem annotationCheck_eq (decls : List String) (context : CoreContext) (positi
     | bool => rfl
     | int t => cases t <;> rfl
   | struct name =>
-    by_cases declared : name.text ∈ decls <;> simp [annotationCheck, annotation, declared, refusalOf]
+    by_cases declared : name.text ∈ decls <;> simp [annotationCheck, annotation, annotationUsing, declared, refusalOf]
 
 /-- The checks of a body, from the written slot `position` with the locals `bound` in scope. -/
 def bodyChecks (decls : List String) (context : CoreContext) (closeBrace : Surface0.Span) :
@@ -2963,10 +3032,10 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.asAtom._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.asAtom._sparseCasesOn_2.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.State1.emit.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.annotation._sparseCasesOn_1.else_eq
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.annotation._sparseCasesOn_2.else_eq
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.body1.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.body1.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.annotationUsing._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.annotationUsing._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.body1Using.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.body1Using.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declsChecked.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.expr1.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.bindTemp.eq_1

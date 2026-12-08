@@ -215,14 +215,14 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
         StraightProgram.bindingSites s.bindings.length new ++ endSites p =
           bodySites s.bindings.length body := by
   induction body with
-  | nil => intro scope s p h; simp [body1] at h
+  | nil => intro scope s p h; simp [body1, body1Using] at h
   | cons stmt rest ih =>
     intro scope s p h
     cases stmt with
     | bind name tail rhs nameSpan rhsSpan span =>
       cases tail with
       | typed ty tySpan =>
-        simp only [body1, State1.emitted_eq, bind, Except.bind] at h
+        simp only [body1, body1Using, binderUsing_list, annotationUsing_list, State1.emitted_eq, bind, Except.bind] at h
         cases hb : binder decls scope name nameSpan with
         | error => simp [hb] at h
         | ok bound =>
@@ -265,7 +265,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
                   rw [hl, ← bindingSlots_succ rhs _ hlen]
                 rw [this, hsites', hl]
       | destructure close =>
-        simp only [body1, bind, Except.bind] at h
+        simp only [body1, body1Using, decide_eq_true_eq, bind, Except.bind] at h
         by_cases hd : name ∈ decls
         · simp only [hd, ↓reduceIte] at h
           cases he : expr1 scope s rhs with
@@ -288,7 +288,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
             rw [this, hsites', hl]
         · simp [hd] at h
     | ret value operand span =>
-      simp only [body1, reverseRows_result, List.append_nil, bind, Except.bind] at h
+      simp only [body1, body1Using, reverseRows_result, List.append_nil, bind, Except.bind] at h
       cases he : expr1 scope s value with
       | error => simp [he] at h
       | ok pe =>
@@ -307,7 +307,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
           simp only [endSites, List.append_nil, bodySites, bindingSites_append, hsites_R, hadd]
           rw [← hsites]
     | call name site span =>
-      simp only [body1, reverseRows_result, List.append_nil, bind, Except.bind] at h
+      simp only [body1, body1Using, reverseRows_result, List.append_nil, bind, Except.bind] at h
       by_cases hn : name = "abort"
       · subst hn
         cases rest with
@@ -324,7 +324,7 @@ slots its written syntax assigns (`Surface1.SourceProgram.writtenSites`). -/
 theorem prepareSurface1_trapSites {src : Surface1.SourceProgram} {purpose : Purpose}
     {p : StraightProgram} (h : prepareSurface1 src purpose = .ok p) :
     p.trapSites = src.writtenSites := by
-  simp only [prepareSurface1, declarationOrigins_result, List.reverse_nil, List.nil_append, bind, Except.bind] at h
+  simp only [prepareSurface1_eq, declarationOrigins_result, List.reverse_nil, List.nil_append, bind, Except.bind] at h
   cases hd : declsChecked (bodyContext src.body) .empty 0 src.decls with
   | error => simp [hd] at h
   | ok u =>
@@ -352,14 +352,14 @@ private theorem body1_abort (decls : List String) (declarations : List (Name × 
       body1 decls declarations context closeBrace scope s body = .ok p → p.ending = .abort →
       ∃ statement, body.getLast? = some (.call "abort" p.endSpan statement) := by
   induction body with
-  | nil => intro scope s p h; simp [body1] at h
+  | nil => intro scope s p h; simp [body1, body1Using] at h
   | cons stmt rest ih =>
     intro scope s p h hend
     cases stmt with
     | bind name tail rhs nameSpan rhsSpan span =>
       cases tail with
       | typed ty tySpan =>
-        simp only [body1, State1.emitted_eq, bind, Except.bind] at h
+        simp only [body1, body1Using, binderUsing_list, annotationUsing_list, State1.emitted_eq, bind, Except.bind] at h
         cases hb : binder decls scope name nameSpan with
         | error => simp [hb] at h
         | ok bound =>
@@ -378,7 +378,7 @@ private theorem body1_abort (decls : List String) (declarations : List (Name × 
                 obtain ⟨st, hl⟩ := ih _ _ p h hend
                 exact ⟨st, getLast?_cons_of hl⟩
       | destructure close =>
-        simp only [body1, bind, Except.bind] at h
+        simp only [body1, body1Using, decide_eq_true_eq, bind, Except.bind] at h
         by_cases hd : name ∈ decls
         · simp only [hd, ↓reduceIte] at h
           cases he : expr1 scope s rhs with
@@ -389,7 +389,7 @@ private theorem body1_abort (decls : List String) (declarations : List (Name × 
             exact ⟨st, getLast?_cons_of hl⟩
         · simp [hd] at h
     | ret value operand span =>
-      simp only [body1, reverseRows_result, List.append_nil, bind, Except.bind] at h
+      simp only [body1, body1Using, reverseRows_result, List.append_nil, bind, Except.bind] at h
       cases he : expr1 scope s value with
       | error => simp [he] at h
       | ok pe =>
@@ -401,7 +401,7 @@ private theorem body1_abort (decls : List String) (declarations : List (Name × 
           subst h
           cases hend
     | call name site span =>
-      simp only [body1, reverseRows_result, List.append_nil, bind, Except.bind] at h
+      simp only [body1, body1Using, reverseRows_result, List.append_nil, bind, Except.bind] at h
       by_cases hn : name = "abort"
       · subst hn
         cases rest with
@@ -462,7 +462,7 @@ theorem elaborate_abort {src : Surface1.SourceProgram} {out : Surface1.Elaborate
         Terminator.abort.injEq] at he
       subst he
       have hprep := hp
-      simp only [prepareSurface1, declarationOrigins_result, List.reverse_nil, List.nil_append, bind, Except.bind] at hprep
+      simp only [prepareSurface1_eq, declarationOrigins_result, List.reverse_nil, List.nil_append, bind, Except.bind] at hprep
       cases hd : declsChecked (bodyContext src.body) .empty 0 src.decls with
       | error => simp [hd] at hprep
       | ok u =>
@@ -588,7 +588,7 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
       cases tail with
       | typed ty tySpan =>
         obtain ⟨hbref, hbval⟩ := binder_refusalOf decls scope name nameSpan
-        simp only [body1, State1.emitted_eq, bodyChecks, annotationCheck_eq, bind, Except.bind, firstRefusal_append,
+        simp only [body1, body1Using, binderUsing_list, annotationUsing_list, State1.emitted_eq, bodyChecks, annotationCheck_eq, bind, Except.bind, firstRefusal_append,
           firstRefusal_cons]
         cases hb : binder decls scope name nameSpan with
         | error r => rw [hb] at hbref; rw [← hbref]; rfl
@@ -623,7 +623,7 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
                 rw [← hl]
                 exact ih _ _
       | destructure close =>
-        simp only [body1, State1.emitted_eq, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
+        simp only [body1, body1Using, decide_eq_true_eq, State1.emitted_eq, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
         by_cases hd : name ∈ decls
         · simp only [hd, ↓reduceIte, Option.none_or]
           rw [← expr1_refusalOf scope rhs s]
@@ -640,7 +640,7 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
             exact ih _ _
         · simp [hd, refusalOf, throw, throwThe, MonadExceptOf.throw]
     | ret value operand span =>
-      simp only [body1, reverseRows_result, List.append_nil, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
+      simp only [body1, body1Using, reverseRows_result, List.append_nil, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
       rw [← expr1_refusalOf scope value s]
       cases he : expr1 scope s value with
       | error r => rfl
@@ -649,7 +649,7 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
         simp only [refusalOf, Option.none_or]
         cases rest <;> rfl
     | call name site span =>
-      simp only [body1, reverseRows_result, List.append_nil, bodyChecks, firstRefusal_cons]
+      simp only [body1, body1Using, reverseRows_result, List.append_nil, bodyChecks, firstRefusal_cons]
       by_cases hn : name = "abort"
       · subst hn
         cases rest <;> rfl
@@ -676,7 +676,7 @@ entry name, then each statement's checks in written order with the binder tie pr
 succeeds exactly when every check holds. -/
 theorem prepareSurface1_refusalOf (src : Surface1.SourceProgram) (purpose : Purpose) :
     refusalOf (prepareSurface1 src purpose) = firstRefusal (preparationChecks src) := by
-  simp only [prepareSurface1, declarationOrigins_result, List.reverse_nil, List.nil_append, preparationChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
+  simp only [prepareSurface1_eq, declarationOrigins_result, List.reverse_nil, List.nil_append, preparationChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
   rw [← declsChecked_refusalOf _ _ .empty [] NameTrie.represents_empty]
   cases declsChecked (bodyContext src.body) .empty 0 src.decls with
   | error r => rfl

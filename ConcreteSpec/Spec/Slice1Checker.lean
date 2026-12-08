@@ -247,7 +247,7 @@ private theorem fields_eq_firstRepeated (index : Nat) (owner : Name)
   induction fields generalizing seen names i with
   | nil => rfl
   | cons d rest ih =>
-    simp only [NameTrie.checkDeclarations, represented d.1, decide_eq_true_eq,
+    simp only [NameTrie.checkDeclarations_cons, represented d.1, decide_eq_true_eq,
       List.map_cons, firstRepeated?]
     by_cases h : d.1 ∈ names
     · simp [h, rejectFound]
@@ -262,7 +262,7 @@ private theorem checkDeclsTrie_eq_reference (decls : Decls) (seen : NameTrie Uni
   induction decls generalizing seen names i with
   | nil => rfl
   | cons d rest ih =>
-    simp only [NameTrie.checkDeclarations, represented d.name, decide_eq_true_eq,
+    simp only [NameTrie.checkDeclarations_cons, represented d.name, decide_eq_true_eq,
       checkDeclsFrom]
     by_cases h : d.name ∈ names
     · simp [h]
