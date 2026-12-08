@@ -248,7 +248,7 @@ theorem checkInput_error_refused {language : CoreLanguage} {input : CoreInput la
   cases ha : ConcreteSpec.Admission.admitInput input with
   | ok batch =>
     obtain ⟨out, hout⟩ := Concrete.IntegratedCore.DischargeTransfer.encode_issued_isSome batch
-    simp [ha, hout, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+    simp [ha, ConcreteSpec.Admission.InputBatch.encodeIssued_eq_encode, hout, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   | error e' =>
     simp only [ha, Bind.bind, Except.bind, Except.error.injEq] at h
     subst h

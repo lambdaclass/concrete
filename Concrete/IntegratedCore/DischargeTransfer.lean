@@ -395,7 +395,7 @@ theorem encode_validated_isSome {language : CoreLanguage} {input : CoreInput lan
     have hi := b.issued
     unfold checkProgram checkProgramWith at hi
     cases hd : checkDecls v.program.decls <;> (rw [hd] at hi; first | exact hi | cases hi)
-  unfold InputBatch.encode
+  rw [InputBatch.encode_eq]
   rw [hval]
   simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
   apply mapM_option_isSome
@@ -1071,7 +1071,7 @@ theorem validDischarges_of_terminates
   rcases input with ⟨project, sl, payload⟩
   rcases batch with ⟨v, ⟨hs, eq, hp⟩, b⟩
   dsimp only at hs hp; cases hs; cases eq; cases hp
-  unfold InputBatch.encode at encoded
+  rw [InputBatch.encode_eq] at encoded
   cases hval : b.validates selected with
   | false => simp [hval] at encoded
   | true =>
@@ -1153,7 +1153,7 @@ theorem admissionSound_of_transfer
         rw [hav]
     obtain ⟨out, henc⟩ := encode_issued_isSome ib
     have hcheck : checkInput input = .ok out := by
-      simp [checkInput, hadmit, henc, Bind.bind, Except.bind, Pure.pure, Except.pure]
+      simp [checkInput, hadmit, InputBatch.encodeIssued_eq_encode, henc, Bind.bind, Except.bind, Pure.pure, Except.pure]
     have hacc : input.Accepted := ib.accepted wf
     refine ⟨⟨fun _ => ⟨out, hcheck⟩, fun _ => hacc⟩, ?_, ?_⟩
     · intro _ hok; rw [hcheck] at hok; cases hok; exact ⟨hacc.1, transfer input ib ds out wf henc⟩

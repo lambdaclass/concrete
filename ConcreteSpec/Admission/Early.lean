@@ -128,11 +128,9 @@ theorem declarationsOfTyped {language} {i : CoreInput language} (typed : i.Stati
   simp only [CoreInput.machineProgram, code, Payload.execution]
   cases v <;> exact decls
 
-/-- The issuer fixes the pre-read context and operands in the dependent batch.
-Only an ordered subset of that batch can cross into operation-keyed evidence. -/
-def InputBatch.encode {language} {input : CoreInput language} (checked : InputBatch input)
+/-- Encode rows from an already authorized selection of the issuer's evidence. -/
+private def InputBatch.encodeRows {language} {input : CoreInput language} (checked : InputBatch input)
     (selected : List Discharge) : Option (StageInterface.Discharges language) := do
-  if !checked.batch.validates selected then none else
   let operations := input.machineProgram.operations
   selected.mapM fun d => do
     let origin ← checked.view.originAt d.position
@@ -142,12 +140,43 @@ def InputBatch.encode {language} {input : CoreInput language} (checked : InputBa
     return (origin.operation, [⟨origin.operation, origin.evidenceKey,
       ⟨origin.operation, .safety, condition.discriminator⟩, condition.trap, condition.operands⟩])
 
+/-- A caller-supplied selection must be an ordered subset of the issuer's batch. -/
+def InputBatch.encode {language} {input : CoreInput language} (checked : InputBatch input)
+    (selected : List Discharge) : Option (StageInterface.Discharges language) :=
+  if !checked.batch.validates selected then none else checked.encodeRows selected
+
+theorem InputBatch.encode_eq {language} {input : CoreInput language} (checked : InputBatch input)
+    (selected : List Discharge) :
+    checked.encode selected = (do
+      if !checked.batch.validates selected then none else
+      let operations := input.machineProgram.operations
+      selected.mapM fun d => do
+        let origin ← checked.view.originAt d.position
+        let op ← Core.AList.lookup operations origin.operation
+        let [condition] := language.safety op | none
+        if condition.trap != .overflow then none else
+        return (origin.operation, [⟨origin.operation, origin.evidenceKey,
+          ⟨origin.operation, .safety, condition.discriminator⟩, condition.trap, condition.operands⟩])) := rfl
+
+/-- The checked entry emits the very batch returned by admission. Its producer
+equality already authorizes every row, so it need not compare the batch against
+itself, including the context in each discharge. -/
+def InputBatch.encodeIssued {language} {input : CoreInput language} (checked : InputBatch input) :
+    Option (StageInterface.Discharges language) :=
+  checked.encodeRows checked.batch.discharges
+
+theorem InputBatch.encodeIssued_eq_encode {language} {input : CoreInput language}
+    (checked : InputBatch input) :
+    checked.encodeIssued = checked.encode checked.batch.discharges := by
+  have valid := (checked.batch.validates_iff _).2 (List.Sublist.refl _)
+  simp [encodeIssued, encode, valid]
+
 /-- Executable checked entry for the early fragment. The result distinguishes a
 language refusal from missing bridge support or failure to encode issued evidence. -/
 def checkInput {language} (input : CoreInput language) :
     Except AdmissionFailure (StageInterface.Discharges language) := do
   let batch ← admitInput input
-  let some evidence := batch.encode batch.batch.discharges | throw .unmappedEvidence
+  let some evidence := batch.encodeIssued | throw .unmappedEvidence
   return evidence
 
 theorem checkInput_of_checkProgram_error {language} {input : CoreInput language}
@@ -275,6 +304,6 @@ end ConcreteSpec.Admission
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
 -- this module realizes the equation lemmas of its definitions, once, so every importer shares one realization.
 -- One line per lemma family that any module uses; `eq_1` realizes every `eq_<n>`.
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Admission.InputBatch.encode._sparseCasesOn_1.else_eq
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Admission.InputBatch.encode._sparseCasesOn_2.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Admission.InputBatch.encodeRows._sparseCasesOn_1.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Admission.InputBatch.encodeRows._sparseCasesOn_2.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Admission.checkInput._sparseCasesOn_1.else_eq
