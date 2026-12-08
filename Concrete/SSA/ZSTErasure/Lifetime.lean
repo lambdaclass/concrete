@@ -111,7 +111,7 @@ theorem erasedOperation_noTrap {ssa : SSA lang profile} {certificate : List ZSTC
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found)
   exact action_noTrap ((checked.2.2.2.2.1 block blockFound).2.1 op opFound mentions)
 
-private def endedRoot (q : MemoryRegisters language profile) (root : PlaceId) :
+def endedRoot (q : MemoryRegisters language profile) (root : PlaceId) :
     MemoryRegisters language profile :=
   { q with
     ownership := match AList.lookup q.addressIds root with
