@@ -54,7 +54,7 @@ def runAccepted (host : Host) (stage : FilePath) (plans : List (String × Plan))
         | none => ""
       throw (.toolFailure s!"{backend} native build rejected: {reason.render}{detail}")
 
-/-- A fresh private directory beside `dir`, created exclusively. -/
+/-- A fresh directory beside `dir`, created exclusively. -/
 def freshSibling (dir : FilePath) (label : String) : IO FilePath := do
   let parent := (dir.parent.getD ".")
   let pid ← IO.Process.getPID
@@ -100,22 +100,45 @@ def buildSelection (host : Host) (p : Policy) (stage : FilePath) (selection : Se
       writeNew (stage / s!"{backend}.trace") (trace.render stage).toUTF8
     writeNew (stage / "runtime-premises.txt") Premises.runtimeReceipt.toUTF8
 
+private def verifyStageInventory (stage : FilePath) (names : Array String) : IO Unit := do
+  let entries ← stage.readDir
+  unless entries.size == names.size do
+    throw (IO.userError "stage contains an unexpected number of artifacts")
+  for entry in entries do
+    unless names.contains entry.fileName && (← entry.path.symlinkMetadata).type == .file do
+      throw (IO.userError s!"unexpected stage entry: {entry.fileName}")
+
+private def requireAbsent (dir : FilePath) : ExceptT Refusal IO Unit := do
+  let occupied ← toolIO "inspect the output directory" do
+    match ← dir.symlinkMetadata.toBaseIO with
+    | .ok _ => pure true
+    | .error (.noFileOrDirectory ..) => pure false
+    | .error e => throw e
+  if occupied then
+    throw (.toolFailure (s!"output directory exists: {dir}; replacing a published build " ++
+      "is not available until the publication transaction lands"))
+
 /-- Interim publication until 7d.3: move a completed stage to `dir` by one rename, only when `dir`
 does not exist. Replacing a published generation needs 7d.3's transaction. -/
 def publishNew (stage dir : FilePath) : ExceptT Refusal IO Unit := do
-  if ← toolIO "inspect the output directory" (dir.pathExists) then
-    throw (.toolFailure (s!"output directory exists: {dir}; replacing a published build " ++
-      "is not available until the publication transaction lands"))
+  requireAbsent dir
   toolIO "publish the build" (IO.FS.rename stage dir)
 
 /-- `concrete build` after selection: build in a fresh stage beside `dir`, then publish. -/
 def buildInto (host : Host) (p : Policy) (dir : FilePath) (selection : Selection) :
     ExceptT Refusal IO Unit := do
+  let normalized := dir.toString.dropEndWhile (· == FilePath.pathSeparator) |>.toString
+  if normalized.isEmpty then
+    throw (.toolFailure s!"invalid output directory: {dir}")
+  let dir := FilePath.mk normalized
+  requireAbsent dir
+  let plans ← liftExcept (selectionPlans selection p dir)
   let stage ← toolIO "create the build stage" (freshSibling dir "build")
   try
     buildSelection host p stage selection
-    writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"
+    toolIO "verify the stage inventory" (verifyStageInventory stage (artifactNames plans))
     publishNew stage dir
+    writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"
   finally
     if ← stage.pathExists then
       try IO.FS.removeDirAll stage catch _ => pure ()
