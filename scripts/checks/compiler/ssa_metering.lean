@@ -207,9 +207,14 @@ private def dependencies (name : Name) (strict : Bool) (mutation : Option Name) 
         let some rows ← args.findM? (fun arg => do pure ((← inferType arg).isAppOf `List))
           | throwError m!"metering control has no list argument in {name}"
         let unpaid ← mkAppM ``List.length #[rows]
-        -- Inject an unpaid observation of the producer's input into its actual executable
-        -- body. Its result is unused, so it cannot change the producer's result or charge.
-        scan (.letE `unpaid (mkConst ``Nat) unpaid (body.liftLooseBVars 0 1) true) runtime strict
+        -- The extra traversal contributes zero to the reported work because
+        -- both operands of the subtraction measure the same producer input.
+        let delta ← mkAppM ``Nat.sub #[unpaid, unpaid]
+        let value ← mkAppM ``Prod.fst #[body]
+        let work ← mkAppM ``Prod.snd #[body]
+        let spent ← mkAppM ``Nat.add #[work, delta]
+        let mutant ← mkAppM ``Prod.mk #[value, spent]
+        scan mutant runtime strict
   | .opaqueInfo defn => scan defn.value runtime strict
   | _ => pure runtime
 
