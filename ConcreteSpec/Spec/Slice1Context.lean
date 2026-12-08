@@ -4,13 +4,6 @@ import ConcreteSpec.Spec.Slice1Ownership
 namespace ConcreteSpec
 open Core (AList)
 
-/-- The Core checker indexes numeric binding identities and retains their insertion order
-separately. Updating an entry leaves that order intact. -/
-structure IndexedContext where
-  private mk ::
-  entries : NameTrie Entry
-  order : List Var
-
 namespace IndexedContext
 
 /-- Reference order: low bits first, omitting the leading one. -/
@@ -310,22 +303,49 @@ theorem key_inj {x y : Var} : key x = key y ↔ x = y := by
   · rintro rfl
     rfl
 
+end IndexedContext
+
+/-- A binding retains the exact trie key produced at insertion. The proof
+makes the cached key interchangeable with the reference encoding. -/
+private structure IndexedBinding where
+  identity : Var
+  encoded : List Bool
+  canonical : encoded = IndexedContext.key identity
+
+/-- The Core checker indexes numeric binding identities and retains their insertion order
+separately. Updating an entry leaves that order intact. -/
+structure IndexedContext where
+  private mk ::
+  entries : NameTrie Entry
+  private bindings : List IndexedBinding
+
+namespace IndexedContext
+
+def order (ctx : IndexedContext) : List Var := ctx.bindings.map (·.identity)
+
+private def lookupEncoded (ctx : IndexedContext) (key : List Bool) : WorkM (Option Entry) :=
+  WorkM.account (NameTrie.lookup key ctx.entries)
+
+private theorem lookupEncoded_bound (ctx : IndexedContext) (key : List Bool) :
+    (ctx.lookupEncoded key).cost ≤ key.length + 1 :=
+  NameTrie.lookup_work_le key ctx.entries
+
 def empty : IndexedContext := ⟨.empty, []⟩
 
 def lookupWithWork (ctx : IndexedContext) (x : Var) : WorkM (Option Entry) :=
-  WorkM.bind (keyWork x) fun encoded =>
-    WorkM.account (NameTrie.lookup encoded ctx.entries)
+  WorkM.bind (keyWork x) (lookupEncoded ctx)
 
 def bindWithWork (ctx : IndexedContext) (x : Var) (entry : Entry) : WorkM IndexedContext :=
-  WorkM.bind (keyWork x) fun encoded =>
+  WorkM.bind (keyWork x).attach fun ⟨encoded, same⟩ =>
     WorkM.bind (WorkM.account (NameTrie.insert entry encoded ctx.entries)) fun entries =>
-      WorkM.bind (WorkM.charge 1) fun _ => pure ⟨entries, x :: ctx.order⟩
+      WorkM.bind (WorkM.charge 1) fun _ =>
+        pure ⟨entries, ⟨x, encoded, same.symm⟩ :: ctx.bindings⟩
 
 def markWithWork (ctx : IndexedContext) (x : Var) (moved : Bool) (entry : Entry) :
     WorkM IndexedContext :=
   WorkM.bind (keyWork x) fun encoded =>
     WorkM.bind (WorkM.account (NameTrie.insert (entry.read moved) encoded ctx.entries)) fun entries =>
-      WorkM.bind (WorkM.charge 1) fun _ => pure ⟨entries, ctx.order⟩
+      WorkM.bind (WorkM.charge 1) fun _ => pure ⟨entries, ctx.bindings⟩
 
 def lookup (ctx : IndexedContext) (x : Var) : Option Entry :=
   (ctx.lookupWithWork x).result
@@ -398,61 +418,70 @@ theorem markWithWork_cost (ctx : IndexedContext) (x : Var) (moved : Bool) (entry
   omega
 
 
-/-- Charge each lookup and visit. The terminal reversal charges the emitted rows. -/
-private def snapshotRowWork (ctx : IndexedContext) (x : Var) (acc : WorkM Ctx) : WorkM Ctx :=
+/-- Charge each cached lookup and visit. The terminal reversal charges the emitted rows. -/
+private def snapshotRowWork (ctx : IndexedContext) (binding : IndexedBinding) (acc : WorkM Ctx) : WorkM Ctx :=
   WorkM.bind acc fun reversed =>
-    WorkM.bind (ctx.lookupWithWork x) fun found =>
+    WorkM.bind (ctx.lookupEncoded binding.encoded) fun found =>
       WorkM.bind (WorkM.charge 1) fun _ =>
         pure (match found with
-          | some entry => (x, entry) :: reversed
+          | some entry => (binding.identity, entry) :: reversed
           | none => reversed)
 
 private def snapshotRowsWithWork (ctx : IndexedContext) :
-    List Var → WorkM Ctx → WorkM Ctx
+    List IndexedBinding → WorkM Ctx → WorkM Ctx
   | [], acc => WorkM.bind acc WorkM.reverse
-  | x :: rest, acc => snapshotRowsWithWork ctx rest (snapshotRowWork ctx x acc)
+  | binding :: rest, acc => snapshotRowsWithWork ctx rest (snapshotRowWork ctx binding acc)
 
 def snapshotWithWork (ctx : IndexedContext) : WorkM Ctx :=
-  snapshotRowsWithWork ctx ctx.order (pure [])
+  snapshotRowsWithWork ctx ctx.bindings (pure [])
 
 /-- Recover the reference context in newest-first order for finishing checks
 and discharge issuance. -/
 def snapshot (ctx : IndexedContext) : Ctx := ctx.snapshotWithWork.result
 
-private theorem snapshotRows_result (ctx : IndexedContext) (rows : List Var) (acc : WorkM Ctx) :
+private theorem lookupEncoded_result (ctx : IndexedContext) (binding : IndexedBinding) :
+    (ctx.lookupEncoded binding.encoded).result = ctx.lookup binding.identity := by
+  rw [binding.canonical]
+  rfl
+
+private theorem snapshotRows_result (ctx : IndexedContext) (rows : List IndexedBinding) (acc : WorkM Ctx) :
     (snapshotRowsWithWork ctx rows acc).result =
-      acc.result.reverse ++ rows.filterMap (fun x => (ctx.lookup x).map (x, ·)) := by
+      acc.result.reverse ++
+        (rows.map (·.identity)).filterMap (fun x => (ctx.lookup x).map (x, ·)) := by
   induction rows generalizing acc with
   | nil => simp [snapshotRowsWithWork, WorkM.bind]
-  | cons x rest ih =>
+  | cons binding rest ih =>
     simp only [snapshotRowsWithWork, ih, snapshotRowWork, WorkM.bind, WorkM.charge,
-      Pure.pure, WorkM.pure, lookupWithWork_result, List.filterMap_cons]
-    cases ctx.lookup x <;> simp [List.reverse_cons, List.append_assoc]
+      Pure.pure, WorkM.pure, lookupEncoded_result, List.map_cons, List.filterMap_cons]
+    cases ctx.lookup binding.identity <;> simp [List.reverse_cons, List.append_assoc]
 
 theorem snapshot_eq (ctx : IndexedContext) :
     ctx.snapshot = ctx.order.filterMap (fun x => (ctx.lookup x).map (x, ·)) := by
-  simp [snapshot, snapshotWithWork, snapshotRows_result, Pure.pure, WorkM.pure]
+  simp [snapshot, order, snapshotWithWork, snapshotRows_result, Pure.pure, WorkM.pure]
 
-/-- The allowance is a number computed from the indexed identities. -/
+/-- Snapshot work accounts only for trie probes, visits and the reversal.
+The binding producer has already paid for the encoding. -/
 def snapshotBudget : List Var → Nat
   | [] => 0
-  | x :: rest => keyBudget x + (key x).length + 3 + snapshotBudget rest
+  | x :: rest => (x.id + 1).log2 + 3 + snapshotBudget rest
 
-private theorem snapshotRows_bound (ctx : IndexedContext) (rows : List Var) (acc : WorkM Ctx) :
+private theorem snapshotRows_bound (ctx : IndexedContext) (rows : List IndexedBinding) (acc : WorkM Ctx) :
     (snapshotRowsWithWork ctx rows acc).cost ≤
-      acc.cost + acc.result.length + snapshotBudget rows := by
+      acc.cost + acc.result.length + snapshotBudget (rows.map (·.identity)) := by
   induction rows generalizing acc with
   | nil => simp [snapshotRowsWithWork, snapshotBudget, WorkM.bind]
-  | cons x rest ih =>
-    have head := lookupWithWork_bound ctx x
-    simp only [snapshotRowsWithWork, snapshotBudget]
+  | cons binding rest ih =>
+    have head := lookupEncoded_bound ctx binding.encoded
+    have width := congrArg List.length binding.canonical
+    rw [key_length] at width
+    simp only [snapshotRowsWithWork, List.map_cons, snapshotBudget]
     apply Nat.le_trans (ih _)
     simp only [snapshotRowWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
-    cases (ctx.lookupWithWork x).result <;> simp only [List.length_cons] <;> omega
+    cases (ctx.lookupEncoded binding.encoded).result <;> simp only [List.length_cons] <;> omega
 
 theorem snapshotWithWork_bound (ctx : IndexedContext) :
     ctx.snapshotWithWork.cost ≤ snapshotBudget ctx.order := by
-  simpa [snapshotWithWork, Pure.pure, WorkM.pure] using snapshotRows_bound ctx ctx.order (pure [])
+  simpa [snapshotWithWork, order, Pure.pure, WorkM.pure] using snapshotRows_bound ctx ctx.bindings (pure [])
 
 end IndexedContext
 end ConcreteSpec

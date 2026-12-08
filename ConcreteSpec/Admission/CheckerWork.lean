@@ -56,19 +56,22 @@ theorem findDeclWithWork_bound (decls : StraightDeclIndex) (name : Name) :
   simp only [findDeclWithWork, NameTrie.lookupName_cost]
   omega
 
-def Ty.isCopyWithWork (decls : StraightDeclIndex) : Ty → Bool × Nat
+def Ty.isCopyWithWork (_decls : StraightDeclIndex) : Ty → Bool × Nat
   | .scalar _ => (true, 1)
-  | .struct name =>
-    let found := findDeclWithWork name decls
-    ((found.1.map (·.copy)).getD false, found.2 + 1)
+  | .struct _ => (false, 1)
 
 theorem Ty.isCopyWithWork_result (decls : StraightDeclIndex) (ty : Ty) :
     (ty.isCopyWithWork decls).1 = ty.isCopy decls := by
   cases ty with
   | scalar => rfl
   | struct name =>
-    simp only [isCopyWithWork, isCopy, findDeclWithWork_result]
-    cases findDecl decls name <;> rfl
+    simp only [isCopyWithWork, isCopy]
+    cases found : findDecl decls name with
+    | none => rfl
+    | some declaration =>
+      have included : declaration ∈ decls.rows :=
+        List.mem_of_find?_eq_some found
+      exact (decls.emptyLinear declaration included).1.symm
 
 end ConcreteSpec
 
@@ -959,7 +962,7 @@ private structure ContextSized (ctx : IndexedContext) (size : Nat) : Prop where
 
 private theorem ContextSized.empty (size : Nat) : ContextSized .empty size := by
   refine ⟨Nat.zero_le _, ?_, ?_⟩
-  · simp [IndexedContext.empty]
+  · simp [IndexedContext.empty, IndexedContext.order]
   · intro x entry found
     rw [lookup_empty] at found
     contradiction
@@ -1094,13 +1097,9 @@ private theorem findDecl_unitBudget (decls : StraightDeclIndex) (name : Name) (s
   unfold unitBudget
   omega
 
-private theorem isCopy_unitBudget (decls : StraightDeclIndex) (ty : Ty) (size : Nat)
-    (declsFit : nameTotal decls ≤ size) (tyFit : typeWidth ty ≤ size) :
-    (ty.isCopyWithWork decls).2 ≤ unitBudget size + 1 := by
-  cases ty with
-  | scalar => simp [Ty.isCopyWithWork, unitBudget]
-  | struct name =>
-    exact Nat.succ_le_succ (findDecl_unitBudget decls name size declsFit tyFit)
+private theorem isCopy_cost (decls : StraightDeclIndex) (ty : Ty) :
+    (ty.isCopyWithWork decls).2 = 1 := by
+  cases ty <;> rfl
 
 private theorem snapshot_sized_budget (ctx : IndexedContext) (size : Nat)
     (sized : ContextSized ctx size) :
@@ -1161,8 +1160,8 @@ private theorem inferAtomType_budget (ctx : IndexedContext) (atom : Atom) (size 
     exact Nat.succ_le_succ (lookup_unitBudget ctx x size fits)
 
 private theorem useBinding_budget (decls : StraightDeclIndex) (ctx : IndexedContext) (x : Var) (moved : Bool)
-    (size : Nat) (keysFit : variableWidth x ≤ size) (declsFit : nameTotal decls ≤ size)
-    (sized : ContextSized ctx size) :
+    (size : Nat) (keysFit : variableWidth x ≤ size) (_declsFit : nameTotal decls ≤ size)
+    (_sized : ContextSized ctx size) :
     (useBindingWithWork decls ctx x moved).2 ≤ 3 * unitBudget size + 3 := by
   have lookup := lookup_unitBudget ctx x size keysFit
   simp only [useBindingWithWork, lookupWithWork_result]
@@ -1170,7 +1169,7 @@ private theorem useBinding_budget (decls : StraightDeclIndex) (ctx : IndexedCont
   | none => simp only; omega
   | some entry =>
     simp only
-    have copy := isCopy_unitBudget decls entry.ty size declsFit (sized.values x entry found).1
+    have copy := isCopy_cost decls entry.ty
     have mark := mark_unitBudget ctx x moved entry size keysFit
     split
     · split <;> simp only <;> omega
@@ -1594,7 +1593,7 @@ private theorem checkWildBinding_budget (policy : ArithmeticPolicy) (decls : Str
     (declsFit : nameTotal decls ≤ size) (large : 65 ≤ size) (sized : ContextSized ctx size) :
     (checkWildBindingWithWork policy decls ctx ty expr).2 ≤ 18 * unitBudget size + 16 := by
   have check := checkStraightExpr_budget policy decls ctx ty expr size exprFit tyFit declsFit large sized
-  have copy := isCopy_unitBudget decls ty size declsFit tyFit
+  have copy := isCopy_cost decls ty
   unfold checkWildBindingWithWork
   apply Nat.le_trans (m := (12 * unitBudget size + 13) + (unitBudget size + 2))
   · apply passWork_budget
@@ -1741,13 +1740,13 @@ private theorem snapshot_fieldsFit (ctx : IndexedContext) (size : Nat)
     exact (sized.values key entry found).1
 
 private theorem finishRows_budget (decls : StraightDeclIndex) (atReturn : Bool) (ctx : Ctx) (work size : Nat)
-    (declsFit : nameTotal decls ≤ size) (fieldsFit : ∀ row ∈ ctx, typeWidth row.2.ty ≤ size) :
+    (_declsFit : nameTotal decls ≤ size) (fieldsFit : ∀ row ∈ ctx, typeWidth row.2.ty ≤ size) :
     (finishRowsWithWork decls atReturn ctx work).2 ≤ work + ctx.length * (unitBudget size + 2) := by
   induction ctx generalizing work with
   | nil => simp [finishRowsWithWork]
   | cons row rest ih =>
     obtain ⟨x, entry⟩ := row
-    have copy := isCopy_unitBudget decls entry.ty size declsFit (fieldsFit _ List.mem_cons_self)
+    have copy := isCopy_cost decls entry.ty
     have restFits : ∀ item ∈ rest, typeWidth item.2.ty ≤ size :=
       fun item included => fieldsFit item (List.mem_cons_of_mem _ included)
     cases atReturn with
@@ -1901,7 +1900,7 @@ theorem checkStraightBodyWithWork_budget {β : Type} (emit : PendingDischarge �
     (checkStraightBodyWithWork emit policy decls ending bindingOf rows).cost ≤
       size * (statementBudget size + 1) + terminalBudget size + 1 := by
   have body := checkStraightRows_budget emit free policy decls ending bindingOf rows .empty 0 [] (pure ()) size
-    large declsFit endingFit fits (.empty size) (by simpa [empty] using count)
+    large declsFit endingFit fits (.empty size) (by simpa [empty, order] using count)
   simp only [List.length_nil, Nat.add_zero, Nat.zero_add, Pure.pure, WorkM.pure] at body
   have scaled := Nat.mul_le_mul_right (statementBudget size + 1) count
   exact Nat.le_trans body (by omega)
