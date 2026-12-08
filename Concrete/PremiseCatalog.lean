@@ -228,14 +228,16 @@ def ComposedTheorem.line (entry : ComposedTheorem) : String :=
   s!"composed {entry.id} proved by {entry.theoremName} :: {entry.scope}; image step: {entry.image} [{entry.imageStatement} proved by {entry.imageTheorem}]; open beyond its conclusion: {", ".intercalate entry.openBeyond}"
 
 /-- Other processes leave the resolved destination's entry and tree and its resolved
-ancestors' entries unchanged from the first absence check until rename or cleanup returns.
+ancestors' entries unchanged from the start of destination resolution until rename or cleanup returns.
 The same protection applies to the owned stage from acquisition. `changed` records edits
-to individual entries by their resolved names, including edits through aliases. Edits to
-unrelated siblings remain allowed. -/
+to individual entries by their resolved names. On volumes such as case-insensitive APFS,
+an edit is recorded under every equivalent spelling of an entry, including aliases from case
+folding and Unicode normalization. Edits to unrelated siblings remain allowed. -/
 def P_output_directory_exclusive (changed : Nat → System.FilePath → Prop)
     (destination : System.FilePath) (stage : Option (System.FilePath × Nat))
     (first last : Nat) : Prop :=
   let components (path : System.FilePath) := path.components.filter (!·.isEmpty)
+  first ≤ last ∧ (∀ owned ∈ stage, first ≤ owned.2 ∧ owned.2 ≤ last) ∧
   ∀ time path, first ≤ time → time ≤ last → changed time path →
     ¬ components path <+: components destination ∧
     ¬ components destination <+: components path ∧
@@ -253,8 +255,10 @@ def outputDirectoryExclusive : Premise :=
       .declaration `Concrete.Native.Publication.transaction_contract,
       .declaration `Concrete.Native.buildSelection,
       .declaration `Concrete.Native.publicationIO,
+      .declaration `Concrete.Native.LeanRuntimePublication,
+      .declaration `Concrete.Native.publicationIO_contract,
       .declaration `Concrete.Native.buildInto],
-    "other processes preserve the resolved destination and its ancestor entries from first absence check through rename or cleanup, and likewise the owned stage from acquisition", none⟩
+    "other processes preserve the resolved destination and its ancestor entries from destination resolution through rename or cleanup, and likewise the owned stage from acquisition, including edits through filesystem aliases", none⟩
 
 /-- Open trust boundaries for both Slice 0 build paths and the distributed tool. -/
 def all : List Premise :=
@@ -266,8 +270,9 @@ def all : List Premise :=
     [.external],
     "the pinned Lean compiler and its native toolchain faithfully build the concrete executable", none⟩,
   ⟨"P_lean_runtime", .environment, "R-0521 / R-0552 (artifact correspondence)",
-    [.external],
-    "the Lean runtime faithfully runs concrete, including its IO", none⟩,
+    [.external, .declaration `Concrete.Native.LeanRuntimePublication,
+      .declaration `Concrete.Native.publicationIO_contract],
+    "the Lean runtime faithfully runs concrete, including the publication filesystem and stream effects in LeanRuntimePublication", none⟩,
   outputDirectoryExclusive
 ]
 

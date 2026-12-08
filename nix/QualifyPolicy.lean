@@ -9,7 +9,7 @@ private def has (s part : String) : Bool := (s.splitOn part).length > 1
 
 private def child (cmd : FilePath) (args : Array String) (cwd : FilePath)
     (env : Array (String × String) := environment) : IO IO.Process.Output :=
-  processOutput (if env.isEmpty then ⟨none⟩ else Concrete.NativePolicy.host) cmd args cwd env
+  harnessChild cmd args cwd env
 
 private def checkedChild (cmd : FilePath) (args : Array String) (cwd : FilePath)
     (env : Array (String × String) := environment) : IO String := do
@@ -150,7 +150,7 @@ private def elfControls (p : Policy) (readelf patchelf work : FilePath) : IO Uni
   let source := cwd / "entry.ll"
   IO.FS.writeFile source "define void @_start() { unreachable }\n"
   let obj := cwd / "entry.o"
-  discard ((p.compile cwd source obj).runChecked)
+  discard ((p.compile cwd source obj).runChecked p)
   let link (out : FilePath) (args : Array String) : IO Unit := do
     discard (checkedChild p.linker.identity.path
       (#["-o", out.toString, obj.toString, "--no-as-needed"] ++ args) cwd)
@@ -389,15 +389,15 @@ private def schemaControls (target : Target) (raw : String) : IO Unit := do
 
 private def dispatchControls (p : Policy) (work : FilePath) : IO Unit := do
   let job := { p.inspect work "unused" with argv := #["--version"] }
-  let expected ← job.runChecked
-  let refuse (candidate : Job) (diagnostic : String) : IO Unit := do
+  discard (job.runChecked p)
+  let refuse (policy : Policy) (candidate : Job) (diagnostic : String) : IO Unit := do
     let error ← try
-      discard candidate.run
+      discard (candidate.run policy)
       pure ""
     catch e => pure e.toString
     ensure (error.endsWith diagnostic) s!"expected {diagnostic}, got: {error}"
   for key in ["", "NAME=VALUE"] do
-    refuse { job with env := job.env.push (key, "control") } s!"invalid environment key: {repr key}"
+    refuse p { job with env := job.env.push (key, "control") } s!"invalid environment key: {repr key}"
   if let .armDarwin sdk := p.platform then
     let env := #[("LC_ALL", "C"), ("CONCRETE_CONTROL", "one=two")]
     let listing ← checkedChild sdk.launcher.path #[] work env
@@ -409,36 +409,29 @@ private def dispatchControls (p : Policy) (work : FilePath) : IO Unit := do
     IO.setAccessRights path { user := { read := true, execution := true } }
     let executable := { job.executable with identity := ← identify path }
     let candidate := { job with executable }
-    ensure ((← { candidate with env := #[], launcher := none : Job }.runChecked) == expected)
-      "direct dispatch did not execute the literal command path"
-    refuse candidate "environment launcher command path contains '='"
+    refuse { p with objdump := executable } candidate "environment launcher command path contains '='"
 
 private def duringPublication (cli work : FilePath) (output : String)
-    (intervene : FilePath → IO Unit → IO Unit) : IO IO.Process.Output :=
+    (intervene : FilePath → IO Unit → IO Bool) : IO IO.Process.Output :=
   withContext s!"intervene before publishing {output}" do
-    let build ← IO.Process.spawn {
-      cmd := cli.toString, args := #["build", "answer.con", "-o", output, "--backend", "llvm"]
-      cwd := work, stdin := .null, stdout := .piped, stderr := .piped, inheritEnv := false
-    }
+    let args := dispatchArgs cli (cleanEnvironmentLauncher.map FilePath.mk)
+      #["build", "answer.con", "-o", output, "--backend", "llvm"] work
+      #[("CONCRETE_PUBLICATION_CONTROL", "wait")]
+    let build ← IO.Process.spawn { args with stdin := .piped, stdout := .piped, stderr := .piped }
     let stage := work / s!".concrete-build-{build.pid}-0"
-    let reaped ← IO.mkRef false
-    let stdout ← IO.asTask build.stdout.readToEnd .dedicated
     let stderr ← IO.asTask build.stderr.readToEnd .dedicated
+    let reaped ← IO.mkRef false
     try
-      let mut found := false
-      for _ in [:3000] do
-        if ← stage.isDir then
-          found := true
-          break
-        if (← build.tryWait).isSome then
-          reaped.set true
-          break
-        IO.sleep 10
-      ensure found "installed CLI did not acquire a stage before the control intervened"
-      intervene stage build.kill
+      let receipt ← build.stdout.getLine
+      ensure (receipt.startsWith "language-rules version " && (← stage.isDir) &&
+        (← (stage / "llvm.exe").symlinkMetadata).type == .file)
+        "installed CLI did not reach the publication barrier"
+      if ← intervene stage build.kill then
+        build.stdin.putStrLn "publish"
+        build.stdin.flush
       let status ← build.wait
       reaped.set true
-      return ⟨status, ← IO.ofExcept stdout.get, ← IO.ofExcept stderr.get⟩
+      return ⟨status, receipt ++ (← build.stdout.readToEnd), ← IO.ofExcept stderr.get⟩
     finally
       unless ← reaped.get do
         if (← build.tryWait).isNone then
@@ -456,6 +449,14 @@ private def checkInstalledPublication (cli work ln : FilePath)
     let output ← child cli #["build", "answer.con", "-o", path] work env
     rejected s!"{cli} build into {path}" output s!"output directory exists: {path};"
     ensure (output.exitCode == 2 && output.stdout.isEmpty) s!"occupied output {path} leaked a receipt"
+  let absolute := (← IO.FS.realPath work).toString
+  let pastRoot := String.join (List.replicate (absolute.splitOn "/").length "../") ++
+    (absolute.dropWhile (· == '/')).toString ++ "/occupied"
+  let aliases := if ← (work / "OCCUPIED").isDir then ["OCCUPIED"] else []
+  for path in [pastRoot, "/" ++ absolute ++ "/occupied"] ++ aliases do
+    let output ← child cli #["build", "answer.con", "-o", path] work env
+    rejected s!"installed CLI normalized output {path}" output s!"output directory exists: {path};"
+    ensure (output.exitCode == 2 && output.stdout.isEmpty) "normalized refusal leaked a receipt"
   let root ← child cli #["build", "answer.con", "-o", "/"] work env
   rejected "installed CLI root output" root "invalid output directory: /"
   ensure (root.exitCode == 2 && root.stdout.isEmpty) "invalid root output leaked a receipt"
@@ -466,10 +467,14 @@ private def checkInstalledPublication (cli work ln : FilePath)
     (← (work / "dangling").symlinkMetadata).type == .symlink &&
     !(← (work / "dangling").pathExists)) "installed CLI changed an occupied destination"
   let injected := work / "injected"
-  let failure ← duringPublication cli work "injected" fun _ _ => IO.FS.createDir injected
+  let failure ← duringPublication cli work "injected" fun _ _ => do
+    IO.FS.createDir injected
+    IO.FS.writeFile (injected / "keep") "injected entry"
+    return true
   rejected "installed CLI pre-rename destination injection" failure "output directory exists: injected;"
   ensure (failure.exitCode == 2 && failure.stdout.startsWith "language-rules version " &&
-    (← injected.readDir).isEmpty &&
+    (← injected.readDir).toList.map (·.fileName) == ["keep"] &&
+    (← IO.FS.readFile (injected / "keep")) == "injected entry" &&
     (← work.readDir).all (fun entry => !entry.fileName.startsWith ".concrete-build-"))
     "installed CLI failed to clean its validated stage after the pre-rename refusal"
   let staleStage ← IO.mkRef none
@@ -477,6 +482,7 @@ private def checkInstalledPublication (cli work ln : FilePath)
     -- Terminate the actual CLI after allocation. Its stage becomes a sibling of the next build.
     staleStage.set (some stage)
     terminate
+    return false
   let some stale ← staleStage.get | throw (IO.userError "missing interrupted stage")
   let names := (← work.readDir).toList.map (·.fileName)
   ensure (interrupted.exitCode != 0 && !(names.contains "interrupted") && (← stale.isDir))
@@ -648,7 +654,7 @@ private def inspectMachO (image : ByteArray) : IO Unit := do
   codeSignature image start size
 
 private def inspect (p : Policy) (cwd image : FilePath) : IO Unit := do
-  let headers ← (p.inspect cwd image).runChecked
+  let headers ← (p.inspect cwd image).runChecked p
   match p.platform with
   | .x86Linux _ | .armLinux _ =>
     for bad in ["INTERP", "DYNAMIC", ".interp", ".dynamic", ".note.gnu.build-id"] do
@@ -681,7 +687,7 @@ private def auditLink (p : Policy) (job : Job) (image : FilePath)
     | .x86Linux _ | .armLinux _ => #["--dependency-file=" ++ dep]
     | .armDarwin _ => #["-dependency_info", dep, "-t"]
   let original ← IO.FS.readBinFile (job.cwd / image)
-  let trace ← ({ job with argv := job.argv ++ inspectArgv }).runChecked
+  let trace ← ({ job with argv := job.argv ++ inspectArgv }).runChecked p
   ensure ((← IO.FS.readBinFile (job.cwd / image)) == original) "dependency auditing changed the image"
   let expected := match p.target with
     | .armDarwin => objects.push (p.sysroot / "usr/lib/libSystem.tbd")
@@ -720,18 +726,18 @@ private def smoke (p : Policy) (fixtures work : FilePath) : IO Unit := do
       for input in inputs do
         IO.FS.writeBinFile (cwd / input) (← IO.FS.readBinFile (fixtures / dir / fixture / input))
       for name in llvm do
-        discard ((p.compile cwd (FilePath.mk (name ++ ".ll")) (name ++ ".o")).runChecked)
+        discard ((p.compile cwd (FilePath.mk (name ++ ".ll")) (name ++ ".o")).runChecked p)
       for name in lcb do
-        discard ((p.assemble cwd (FilePath.mk (name ++ ".s")) (name ++ ".o")).runChecked)
+        discard ((p.assemble cwd (FilePath.mk (name ++ ".s")) (name ++ ".o")).runChecked p)
       for (backend, objects) in [("llvm", llvm), ("lcb", lcb)] do
         let image := FilePath.mk (backend ++ ".exe")
         let objectPaths := objects.map fun n => FilePath.mk (n ++ ".o")
         let job := p.link cwd objectPaths image
-        discard job.runChecked
+        discard (job.runChecked p)
         withContext s!"audit native link for {cwd / image}" (auditLink p job image objectPaths)
         if fixture == "answer" && dir == "first" && backend == "llvm" then
           let reordered := p.link cwd objectPaths.reverse "reordered.exe"
-          discard reordered.runChecked
+          discard (reordered.runChecked p)
           let failure ← try
             auditLink p reordered "reordered.exe" objectPaths
             pure none

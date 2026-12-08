@@ -40,6 +40,18 @@ structure Ops (m : Type → Type) (ε : Type) where
   rename : FilePath → FilePath → m (Except ε Unit)
   remove : FilePath → m (Except ε Unit)
 
+/-- Interpret each primitive action with an external execution model. -/
+def Ops.interpret {m n : Type → Type} {ε : Type} (ops : Ops m ε)
+    (execute : {α : Type} → m α → n α) : Ops n ε where
+  occupied path stage := execute (ops.occupied path stage)
+  allocate path := execute (ops.allocate path)
+  prepare stage := execute (ops.prepare stage)
+  write stage records := execute (ops.write stage records)
+  inspect stage := execute (ops.inspect stage)
+  flush stage := execute (ops.flush stage)
+  rename stage destination := execute (ops.rename stage destination)
+  remove stage := execute (ops.remove stage)
+
 inductive Cleanup (ε : Type) where
   | unallocated
   | removed (stage : FilePath)
@@ -87,8 +99,13 @@ def finishRefusal {ε : Type} (primary : ε) (stage : FilePath) :
   | .ok () => .refused primary (.removed stage)
   | .error cleanup => .refused primary (.failed stage cleanup)
 
-/-- The shared publication transaction. `P_output_directory_exclusive` applies from its
-first absence check through its last operation. -/
+theorem finishRefusal_primary {ε : Type} (primary : ε) (stage : FilePath)
+    (result : Except ε Unit) :
+    ∃ cleanup, finishRefusal primary stage result = .refused primary cleanup := by
+  cases result <;> exact ⟨_, rfl⟩
+
+/-- The shared publication transaction. The protected window starts before the caller
+resolves the destination and continues through this transaction's last operation. -/
 def transaction {m : Type → Type} [Monad m] {ε : Type}
     (ops : Ops m ε) (occupied invalid : ε) (destination : FilePath) : m (Outcome ε) := do
   match ← (requireAbsent ops occupied destination none).run with
@@ -117,40 +134,91 @@ def entries (children : List (String × Node)) : List Entry :=
 
 abbrev Filesystem := FilePath → Option Node
 
-/-- The operation contracts constrain the filesystem view of an arbitrary execution state.
-They frame the resolved destination and the owned stage, and leave other paths and execution
-state unrestricted. Failed removal may leave any remainder of the stage. -/
+def components (path : FilePath) : List String := path.components.filter (!·.isEmpty)
+
+def Beneath (root path : FilePath) : Prop := components root <+: components path
+
+/-- Paths in the resolved namespace, with no shared subtree. On a filesystem with aliases
+the interpreter must use entry identities consistent with lookup, as required by exclusivity. -/
+def Separate (stage destination : FilePath) : Prop :=
+  ¬ Beneath stage destination ∧ ¬ Beneath destination stage
+
+/-- The complete observation window starts before destination resolution. Acquisition
+records the actual owned entry and the point at which protection of that entry starts. -/
+structure Window where
+  changed : Nat → FilePath → Prop
+  acquired : Option (FilePath × Nat)
+  resolveStart : Nat
+  finish : Nat
+
+def Window.Exclusive (window : Window) (destination : FilePath) : Prop :=
+  Premises.P_output_directory_exclusive window.changed destination window.acquired
+    window.resolveStart window.finish
+
+def Window.Owns (window : Window) (stage : FilePath) : Prop :=
+  window.acquired.map Prod.fst = some stage
+
+def Ready (window : Window) (view : Filesystem) (destination stage : FilePath) : Prop :=
+  view destination = none ∧ (∃ children, view stage = some (.directory children)) ∧ window.Owns stage
+
+/-- The operation contracts describe executions in the protected window.
+
+* Occupancy uses lstat on the destination entry, so dangling symlinks count as occupied.
+* Allocation creates missing ancestors and exclusively creates an empty directory in the
+  resolved parent. A successful allocation records the protected stage. A failed allocation
+  has acquired no stage. The allocator never creates the destination or a directory below it.
+* Prepare runs the authorized build producer with stage-local paths. The native-tool
+  orchestration premise confines its changes to the owned directory. Record writing checks
+  each name is a single child and exclusively creates the file there.
+* Inspection reads directory entries and uses lstat on each child. The acquired root is a
+  directory, and the protected listing describes that tree when inspection returns.
+* Receipt IO writes inherited stdout and can read a control acknowledgement from stdin.
+  At this point the destination is absent. The handles predate acquisition, and the pinned
+  producer creates the stage artifacts as new files, so stdout cannot alias an artifact.
+* POSIX rename of the owned directory to an absent sibling moves the tree in one operation.
+  On error the destination stays absent. This assumes the local POSIX/Darwin filesystem
+  behavior, including that the syscall does not report failure after a successful rename.
+* Lean removeDirAll walks the owned directory, uses lstat to distinguish subdirectories
+  from symlinks, unlinks children and removes the directory last. On failure it may have
+  removed a subset. It creates no entries. The destination lies outside that subtree. -/
 structure Contracts {ε World : Type} (ops : Ops (StateM World) ε) (view : World → Filesystem)
-    (destination : FilePath) : Prop where
-  occupied : ∀ stage before,
+    (destination : FilePath) (window : Window) : Prop where
+  occupied : ∀ stage before, (∀ owned ∈ stage, window.Owns owned) →
     let (result, after) := (ops.occupied destination stage).run before
     view after destination = view before destination ∧
-      (∀ owned ∈ stage, view after owned = view before owned) ∧ (∀ present, result = .ok present → (present = true ↔ view before destination ≠ none))
-  allocate : ∀ before,
+      (∀ owned ∈ stage, view after owned = view before owned) ∧
+      (∀ present, result = .ok present → (present = true ↔ view before destination ≠ none))
+  allocate : ∀ before, view before destination = none →
     let (result, after) := (ops.allocate destination).run before
-    view after destination = view before destination ∧
-      (∀ stage, result = .ok stage →
-        stage ≠ destination ∧ view after stage = some (.directory []))
-  prepare : ∀ stage before,
-    view ((ops.prepare stage).run before).2 destination = view before destination
-  write : ∀ stage records before,
-    view ((ops.write stage records).run before).2 destination = view before destination
-  inspect : ∀ stage before,
+    view after destination = none ∧
+      (∀ stage, result = .ok stage → Separate stage destination ∧
+        view after stage = some (.directory []) ∧ window.Owns stage)
+  prepare : ∀ stage before, Separate stage destination → Ready window (view before) destination stage →
+    Ready window (view ((ops.prepare stage).run before).2) destination stage
+  write : ∀ stage records before, Separate stage destination → Ready window (view before) destination stage →
+    Ready window (view ((ops.write stage records).run before).2) destination stage
+  inspect : ∀ stage before, Ready window (view before) destination stage →
     let (result, after) := (ops.inspect stage).run before
-    view after destination = view before destination ∧
+    Ready window (view after) destination stage ∧
       (∀ actual, result = .ok actual →
         ∃ children, actual = entries children ∧ view after stage = some (.directory children))
-  flush : ∀ stage before,
+  flush : ∀ stage before, Ready window (view before) destination stage →
     view ((ops.flush stage).run before).2 destination = view before destination ∧
     view ((ops.flush stage).run before).2 stage = view before stage
-  rename : ∀ stage before, view before destination = none →
+  rename : ∀ stage before, Separate stage destination → Ready window (view before) destination stage →
     let (result, after) := (ops.rename stage destination).run before
     match result with
-    | .ok () => view after destination = view before stage ∧ view after stage = none
-    | .error _ => view after destination = view before destination
-  remove : ∀ stage before, stage ≠ destination →
+    | .ok () => view after destination = view before stage ∧
+        ∀ path, Beneath stage path → view after path = none
+    | .error _ => Ready window (view after) destination stage
+  remove : ∀ stage before, Separate stage destination → Ready window (view before) destination stage →
     let (result, after) := (ops.remove stage).run before
-    view after destination = view before destination ∧ (result = .ok () → view after stage = none)
+    view after destination = view before destination ∧
+      (∀ path, Beneath stage path → view after path ≠ none → view before path ≠ none) ∧
+      (result = .ok () → ∀ path, Beneath stage path → view after path = none)
+
+theorem separate_not_beneath {stage destination : FilePath}
+    (separate : Separate stage destination) : ¬ Beneath stage destination := separate.1
 
 private theorem run_bind {ε α β World : Type} (operation : ExceptT ε (StateM World) α)
     (next : α → ExceptT ε (StateM World) β) (before : World) :
@@ -169,12 +237,12 @@ private theorem run_mk {ε α World : Type} (operation : StateM World (Except ε
 
 private theorem requireAbsent_contract {ε World : Type} {ops : Ops (StateM World) ε}
     {view : World → Filesystem}
-    {destination : FilePath} (laws : Contracts ops view destination) (occupied : ε)
-    (stage : Option FilePath) (before : World) :
+    {destination : FilePath} {window : Window} (laws : Contracts ops view destination window) (occupied : ε)
+    (stage : Option FilePath) (before : World) (owns : ∀ owned ∈ stage, window.Owns owned) :
     let (result, after) := (requireAbsent ops occupied destination stage).run.run before
     view after destination = view before destination ∧ (∀ owned ∈ stage, view after owned = view before owned) ∧
       (result = .ok () → view after destination = none) := by
-  have effect := laws.occupied stage before
+  have effect := laws.occupied stage before owns
   unfold requireAbsent
   rw [run_bind, run_mk]
   cases h : (ops.occupied destination stage).run before with
@@ -190,40 +258,45 @@ private theorem requireAbsent_contract {ε World : Type} {ops : Ops (StateM Worl
 
 private theorem publishNew_contract {ε World : Type} {ops : Ops (StateM World) ε}
     {view : World → Filesystem}
-    {destination : FilePath} (laws : Contracts ops view destination) (occupied : ε)
-    (stage : FilePath) (before : World) :
+    {destination : FilePath} {window : Window} (laws : Contracts ops view destination window) (occupied : ε)
+    (stage : FilePath) (before : World) (separate : Separate stage destination)
+    (ready : Ready window (view before) destination stage) :
     let (result, after) := (publishNew ops occupied stage destination).run.run before
     match result with
-    | .ok () => view after destination = view before stage ∧ view after stage = none
-    | .error _ => view after destination = view before destination := by
-  have check := requireAbsent_contract laws occupied (some stage) before
+    | .ok () => view after destination = view before stage ∧ (∀ path, Beneath stage path → view after path = none)
+    | .error _ => Ready window (view after) destination stage := by
+  have check := requireAbsent_contract laws occupied (some stage) before (by simpa using ready.2.2)
   unfold publishNew
   rw [run_bind]
   cases h : (requireAbsent ops occupied destination (some stage)).run.run before with
   | mk result after =>
     rw [h] at check
     obtain ⟨dest, owned, absent⟩ := check
+    have stageView := owned stage (by simp)
+    have readyAfter : Ready window (view after) destination stage :=
+      ⟨dest.trans ready.1, stageView.symm ▸ ready.2.1, ready.2.2⟩
     cases result with
-    | error _ => exact dest
+    | error _ => exact readyAfter
     | ok value =>
       cases value
-      have renamed := laws.rename stage after (absent rfl)
+      have renamed := laws.rename stage after separate readyAfter
       dsimp only
       rw [run_mk]
       cases hr : (ops.rename stage destination).run after with
       | mk outcome final =>
         rw [hr] at renamed
         cases outcome with
-        | error _ => exact renamed.trans dest
+        | error _ => exact renamed
         | ok value =>
           cases value
           exact ⟨renamed.1.trans (owned stage (by simp)), renamed.2⟩
 
-private theorem prepareStage_frame {ε World : Type} {ops : Ops (StateM World) ε}
-    {view : World → Filesystem} {destination : FilePath} (laws : Contracts ops view destination)
-    (stage : FilePath) (before : World) :
-    view ((prepareStage ops stage).run.run before).2 destination = view before destination := by
-  have prepared := laws.prepare stage before
+private theorem prepareStage_ready {ε World : Type} {ops : Ops (StateM World) ε}
+    {view : World → Filesystem} {destination : FilePath} {window : Window} (laws : Contracts ops view destination window)
+    (stage : FilePath) (before : World) (separate : Separate stage destination)
+    (ready : Ready window (view before) destination stage) :
+    Ready window (view ((prepareStage ops stage).run.run before).2) destination stage := by
+  have prepared := laws.prepare stage before separate ready
   unfold prepareStage
   rw [run_bind, run_mk]
   cases hp : (ops.prepare stage).run before with
@@ -234,29 +307,31 @@ private theorem prepareStage_frame {ε World : Type} {ops : Ops (StateM World) �
     | ok pending =>
       dsimp only
       rw [run_bind, run_mk]
-      have written := laws.write stage pending.records built
+      have written := laws.write stage pending.records built separate prepared
       cases hw : (ops.write stage pending.records).run built with
       | mk result recorded =>
         rw [hw] at written
-        cases result <;> exact written.trans prepared
+        cases result <;> exact written
 
 /-- On success the inventory is the producer's inventory up to permutation, all entries
 are regular, the exact inspected directory is at the destination, and the stage is gone.
 On failure the destination is unchanged. -/
-def CommitPost {ε : Type} (destination stage : FilePath) (before : Filesystem)
+def CommitPost {ε : Type} (window : Window) (destination stage : FilePath)
     (result : Except ε Inventory) (after : Filesystem) : Prop :=
   match result with
   | .ok inventory => ∃ children, validate inventory (entries children) = true ∧
-      after destination = some (.directory children) ∧ after stage = none
-  | .error _ => after destination = before destination
+      after destination = some (.directory children) ∧
+      (∀ path, Beneath stage path → after path = none)
+  | .error _ => Ready window after destination stage
 
 theorem commit_contract {ε World : Type} {ops : Ops (StateM World) ε}
     {view : World → Filesystem}
-    {destination : FilePath} (laws : Contracts ops view destination) (occupied invalid : ε)
-    (stage : FilePath) (before : World) :
+    {destination : FilePath} {window : Window} (laws : Contracts ops view destination window) (occupied invalid : ε)
+    (stage : FilePath) (before : World) (separate : Separate stage destination)
+    (ready : Ready window (view before) destination stage) :
     let (result, after) := (commit ops occupied invalid stage destination).run.run before
-    CommitPost destination stage (view before) result (view after) := by
-  have prep := prepareStage_frame laws stage before
+    CommitPost window destination stage result (view after) := by
+  have prep := prepareStage_ready laws stage before separate ready
   unfold commit
   rw [run_bind]
   cases hp : (prepareStage ops stage).run.run before with
@@ -267,37 +342,38 @@ theorem commit_contract {ε World : Type} {ops : Ops (StateM World) ε}
     | ok expected =>
       dsimp only
       rw [run_bind, run_mk]
-      have inspection := laws.inspect stage built
+      have inspection := laws.inspect stage built prep
       cases hi : (ops.inspect stage).run built with
       | mk inspected listed =>
         rw [hi] at inspection
-        obtain ⟨inspectedDest, inventory⟩ := inspection
+        obtain ⟨inspectedReady, inventory⟩ := inspection
         cases inspected with
-        | error e => exact inspectedDest.trans prep
+        | error e => exact inspectedReady
         | ok actual =>
           dsimp only
           cases valid : validate expected actual with
-          | false => exact inspectedDest.trans prep
+          | false => exact inspectedReady
           | true =>
             simp only [ite_true]
             rw [run_bind, run_mk]
-            have flushed := laws.flush stage listed
+            have flushed := laws.flush stage listed inspectedReady
             cases hf : (ops.flush stage).run listed with
             | mk result next =>
               rw [hf] at flushed
               obtain ⟨flushedDest, flushedStage⟩ := flushed
-              have untouched := flushedDest.trans (inspectedDest.trans prep)
+              have flushedReady : Ready window (view next) destination stage :=
+                ⟨flushedDest.trans inspectedReady.1, flushedStage.symm ▸ inspectedReady.2.1, inspectedReady.2.2⟩
               cases result with
-              | error e => exact untouched
+              | error e => exact flushedReady
               | ok _ =>
                 dsimp only
                 rw [run_bind]
-                have published := publishNew_contract laws occupied stage next
+                have published := publishNew_contract laws occupied stage next separate flushedReady
                 cases hr : (publishNew ops occupied stage destination).run.run next with
                 | mk result final =>
                   rw [hr] at published
                   cases result with
-                  | error e => exact published.trans untouched
+                  | error e => exact published
                   | ok value =>
                     cases value
                     have ⟨dest, gone⟩ := published
@@ -311,15 +387,15 @@ def TransactionPost {ε : Type} (destination : FilePath) (before : Filesystem)
     (result : Outcome ε) (after : Filesystem) : Prop :=
   match result with
   | .published inventory =>
-    ∃ stage children, before destination = none ∧ stage ≠ destination ∧
+    ∃ stage children, before destination = none ∧ Separate stage destination ∧
       validate inventory (entries children) = true ∧ after destination = some (.directory children) ∧
-      after stage = none
+      (∀ path, Beneath stage path → after path = none)
   | .refused _ cleanup =>
     after destination = before destination ∧
       match cleanup with
       | .unallocated => True
-      | .removed stage => stage ≠ destination ∧ after stage = none
-      | .failed stage _ => stage ≠ destination
+      | .removed stage => Separate stage destination ∧ (∀ path, Beneath stage path → after path = none)
+      | .failed stage _ => Separate stage destination
 
 private theorem run_state_bind {α β World : Type} (operation : StateM World α)
     (next : α → StateM World β) (before : World) :
@@ -331,11 +407,13 @@ private theorem run_state_bind {α β World : Type} (operation : StateM World α
 The IO interpretation uses `P_lean_runtime` and `P_output_directory_exclusive`. -/
 theorem transaction_contract {ε World : Type} {ops : Ops (StateM World) ε}
     {view : World → Filesystem}
-    {destination : FilePath} (laws : Contracts ops view destination)
-    (occupied invalid : ε) (before : World) :
+    {destination : FilePath} {window : Window}
+    (runtime : window.Exclusive destination → Contracts ops view destination window)
+    (exclusive : window.Exclusive destination) (occupied invalid : ε) (before : World) :
     let (result, after) := (transaction ops occupied invalid destination).run before
     TransactionPost destination (view before) result (view after) := by
-  have check := requireAbsent_contract laws occupied none before
+  have laws := runtime exclusive
+  have check := requireAbsent_contract laws occupied none before (by simp)
   unfold transaction
   rw [run_state_bind]
   cases hc : (requireAbsent ops occupied destination none).run.run before with
@@ -348,18 +426,18 @@ theorem transaction_contract {ε World : Type} {ops : Ops (StateM World) ε}
       cases value
       dsimp only
       rw [run_state_bind]
-      have allocation := laws.allocate observed
+      have allocation := laws.allocate observed (absent rfl)
       cases ha : (ops.allocate destination).run observed with
       | mk allocated opened =>
         rw [ha] at allocation
         obtain ⟨openedDest, fresh⟩ := allocation
         cases allocated with
-        | error primary => exact ⟨openedDest.trans observedDest, trivial⟩
+        | error primary => exact ⟨openedDest.trans ((absent rfl).symm.trans observedDest), trivial⟩
         | ok stage =>
-          obtain ⟨distinct, _⟩ := fresh stage rfl
+          obtain ⟨distinct, empty, owns⟩ := fresh stage rfl
           dsimp only
           rw [run_state_bind]
-          have commitResult := commit_contract laws occupied invalid stage opened
+          have commitResult := commit_contract laws occupied invalid stage opened distinct ⟨openedDest, ⟨[], empty⟩, owns⟩
           cases hr : (commit ops occupied invalid stage destination).run.run opened with
           | mk result committed =>
             rw [hr] at commitResult
@@ -370,12 +448,12 @@ theorem transaction_contract {ε World : Type} {ops : Ops (StateM World) ε}
             | error primary =>
               dsimp only
               rw [run_state_bind]
-              have removal := laws.remove stage committed distinct
+              have removal := laws.remove stage committed distinct commitResult
               cases hs : (ops.remove stage).run committed with
               | mk removed final =>
                 rw [hs] at removal
-                obtain ⟨finalDest, gone⟩ := removal
-                have unchanged := finalDest.trans (commitResult.trans (openedDest.trans observedDest))
+                obtain ⟨finalDest, _, gone⟩ := removal
+                have unchanged := finalDest.trans (commitResult.1.trans ((absent rfl).symm.trans observedDest))
                 cases removed with
                 | ok value =>
                   cases value

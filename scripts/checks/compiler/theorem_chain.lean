@@ -1,7 +1,7 @@
 import Lean.Elab.Command
 import Concrete.Premises
 import Concrete.Native.Handoff
-import Concrete.Native.Runner
+import Concrete.Native.Build
 import ConcreteChecks.SemanticBinders
 import ConcreteChecks.NativeBoundary
 import ConcreteChecks.StageInterfaces.NativeNonvacuity
@@ -450,6 +450,28 @@ example (p : Policy) (stage : FilePath) (step : Step) :
 
 example {p : Policy} (checked : AuthorizedJob p) :
     (runnerIO p).start checked = AuthorizedJob.start checked := rfl
+
+example {p : Policy} (checked : AuthorizedJob p) :
+    let job := checked.val
+    checked.start = (do
+      let launcher ← job.launcher.mapM readPinned
+      let result ← withContext s!"run {commandContext job.executable.identity.path job.argv job.cwd}" do
+        checked.checkEnvironment
+        IO.Process.output checked.spawnArgs
+      return (launcher, result)) := rfl
+
+example {p : Policy} (checked : AuthorizedJob p) :
+    let job := checked.val
+    let args := checked.spawnArgs
+    job.executable ∈ p.executables ∧ job.launcher = p.launcher ∧
+      args.cwd = some job.cwd ∧ args.inheritEnv = false ∧
+      match p.launcher with
+      | none => args.cmd = job.executable.identity.path.toString ∧ args.args = job.argv ∧
+          args.env = job.env.map (fun (k, v) => (k, some v))
+      | some launcher => args.cmd = launcher.path.toString ∧ args.env = #[] ∧
+          args.args = #["-i", "--"] ++ job.env.map (fun (k, v) => k ++ "=" ++ v) ++
+            #[job.executable.identity.path.toString] ++ job.argv :=
+  checked.spawnArgs_dispatch
 
 -- Keep the original authorization while attempting to change the job at the spawn boundary.
 example {p : Policy} (checked : AuthorizedJob p) (_other : Job) :
@@ -1409,10 +1431,13 @@ def checkNativeRun (run : Name) : MetaM (Except String Unit) := do
       return .error s!"{run}: at {backendName b} its run is not the successful run of the bundle at the route from its input to its output"
   return .ok ()
 
+private def spawnBoundaryControl : IO IO.Process.Output :=
+  IO.Process.output { cmd := "unauthorized-control" }
+
 /-- The production runner's Lean call graph reaches the raw process API at exactly the
 typed start boundary. Follow compiler definitions, including private helpers. -/
-private def checkSpawnBoundary (env : Environment) : Except String Unit := do
-  let mut pending := #[``Concrete.Native.run, ``Concrete.Native.Step.run]
+private def checkSpawnBoundary (env : Environment) (roots : Array Name) : Except String Unit := do
+  let mut pending := roots
   let mut seen : Std.HashSet Name := {}
   let mut reached := false
   while let some name := pending.back? do
@@ -1580,7 +1605,13 @@ def checkComposition : MetaM (Except String Unit) := do
   for b in [BackendKind.lcb, .llvm] do
     if let .error e ← checkTraced b (Concrete.Native.tracedLinks b) ``Concrete.Chain.compose then
       return .error e
-  if let .error e := checkSpawnBoundary (← getEnv) then return .error e
+  let env ← getEnv
+  let roots := #[``Concrete.Native.buildInto, ``Concrete.Native.buildSelection,
+    ``Concrete.Native.run, ``Concrete.Native.Step.run]
+  if let .error e := checkSpawnBoundary env roots then return .error e
+  unless checkSpawnBoundary env (roots.push ``spawnBoundaryControl) ==
+      .error s!"{``spawnBoundaryControl} bypasses the authorized spawn boundary through {``IO.Process.output}" do
+    return .error "spawn-boundary negative control did not detect a raw spawn"
   for (name, statement) in
       [(``Concrete.Native.Step.run_unauthorized, ``TheoremChainContracts.unauthorizedStep),
        (``Concrete.Native.runSteps_spawns_authorized, ``TheoremChainContracts.authorizedSteps),

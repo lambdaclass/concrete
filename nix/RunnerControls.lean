@@ -130,7 +130,8 @@ private def checkLinkEvidence (selection : Selection) (p : Policy) (backend : St
 
 private def publicationStages (dir : FilePath) : IO (List FilePath) := do
   return (← dir.readDir).toList.filterMap fun entry =>
-    if entry.fileName.startsWith ".concrete-build-" || entry.fileName.startsWith ".stage-concrete-build-" then
+    if [".concrete-build-", ".0-concrete-build-", ".1-concrete-build-"].any
+        (entry.fileName.startsWith ·) then
       some entry.path else none
 
 private def absent (path : FilePath) : IO Bool := do
@@ -144,6 +145,12 @@ private def checkPublication (p : Policy) (selection : Selection) (targetName po
   let dir : FilePath := "publication-controls"
   let out := dir / "out"
   IO.FS.createDir dir
+  let pid ← IO.Process.getPID
+  for name in [s!".CONCRETE-BUILD-{pid}-0", s!".0-CONCRETE-BUILD-{pid}-0"] do
+    let destination := dir / name
+    let stage ← freshSibling destination "build"
+    ensure (← absent destination) s!"the stage aliases its destination: {destination}"
+    IO.FS.removeDir stage
   let occupied := dir / "occupied"
   IO.FS.createDir occupied
   writeNew (occupied / "keep") "previous generation".toUTF8
@@ -154,6 +161,9 @@ private def checkPublication (p : Policy) (selection : Selection) (targetName po
   let dangling := dir / "dangling"
   let link ← IO.Process.output { cmd := "ln", args := #["-s", "missing-target", dangling.toString] }
   ensure (link.exitCode == 0) s!"create the dangling control: {link.stderr}"
+  match ← (resolveDestination "//out").run with
+  | .ok resolved => ensure (resolved.toString == "/out") s!"double-root output resolved to {resolved}"
+  | .error refusal => throw (IO.userError refusal.render)
   for path in [occupied, empty, file, dangling, dir / "missing/../occupied"] do
     match ← (buildInto p path selection).run with
     | .ok () => throw (IO.userError s!"publication replaced {path}")
@@ -168,18 +178,38 @@ private def checkPublication (p : Policy) (selection : Selection) (targetName po
     (← dangling.symlinkMetadata).type == .symlink && !(← dangling.pathExists))
     "publication changed an existing destination"
   let injected := Refusal.toolFailure "injected failure before publication rename"
-  let result ← (buildInto p out selection do
+  let refuseBeforeRename (_ : FilePath) : ExceptT Refusal IO Unit := do
     let [stage] ← toolIO "observe the staged generation" (publicationStages dir)
       | throw (.toolFailure "expected exactly one stage before the injected failure")
     for file in ["llvm.exe", "lcb.exe", "runtime-premises.txt"] do
       unless (← toolIO "observe the staged artifact" (stage / file).symlinkMetadata).type == .file do
         throw (.toolFailure s!"missing staged artifact before the injected failure: {file}")
-    throw injected).run
+    throw injected
+  let result ← (buildIntoWith { publicationIO p selection with
+    flush := fun stage => (refuseBeforeRename stage).run } out).run
   match result with
   | .error refusal => ensure (refusal.render == injected.render) s!"publication fault: {refusal.render}"
   | .ok () => throw (IO.userError "publication ignored the pre-rename failure")
   ensure ((← absent out) && (← publicationStages dir).isEmpty)
     "pre-rename failure left a destination or stage"
+  let cleanup := Refusal.toolFailure "injected cleanup failure"
+  let withCleanupFailure := { publicationIO p selection with
+    flush := fun stage => (refuseBeforeRename stage).run
+    remove := fun _ => pure (.error cleanup) }
+  match ← (buildIntoWith withCleanupFailure out).run with
+  | .error refusal =>
+    ensure (refusal.render == injected.render) s!"cleanup replaced the primary refusal: {refusal.render}"
+  | .ok () => throw (IO.userError "the primary refusal was lost on cleanup failure")
+  let [retained] ← publicationStages dir
+    | throw (IO.userError "failed cleanup did not leave the acquired stage")
+  let escaped := dir / "escaped-record"
+  for path in [FilePath.mk "../escaped-record", (← IO.FS.realPath dir) / "escaped-record"] do
+    match ← (publicationIO p selection).write retained [(path, "escaped".toUTF8)] with
+    | .error (.toolFailure reason) =>
+      ensure ((reason.splitOn "invalid publication record name").length == 2) s!"wrong record refusal: {reason}"
+    | _ => throw (IO.userError s!"publication did not refuse escaping record {path}")
+  ensure (← absent escaped) "publication wrote outside the stage"
+  IO.FS.removeDirAll retained
   let interrupted ← IO.Process.output {
     cmd := (← IO.appPath).toString, args := #["interrupt", targetName, policyPath] }
   ensure (interrupted.exitCode == 71 && (← absent out))
@@ -208,7 +238,8 @@ def main (args : List String) : IO Unit := do
     | .ok selection => pure selection
     | .error refusal => throw (IO.userError refusal.render)
   if interrupt then
-    match ← (buildInto p "publication-controls/out" selection (liftM (IO.Process.exit 71))).run with
+    match ← (buildIntoWith { publicationIO p selection with
+      flush := fun _ => IO.Process.exit 71 } "publication-controls/out").run with
     | .ok () => throw (IO.userError "interruption returned")
     | .error refusal => throw (IO.userError refusal.render)
   checkPublication p selection targetName policyPath

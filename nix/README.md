@@ -33,11 +33,14 @@ operating system ran remains `P_build_orchestration`.
 and `runtime-premises.txt`. Both CLIs build in a fresh sibling stage, validate the
 file inventory, flush output and rename the stage once to an absent `DIR`. An existing
 entry is refused, including a published generation. `P_output_directory_exclusive` protects
-the resolved destination and its ancestor entries from the first absence check through
-rename or cleanup, and protects the owned stage from acquisition. A process interruption
+the resolved destination and its ancestor entries from destination resolution through
+rename or cleanup, and protects the owned stage from acquisition, including filesystem aliases. A process interruption
 can leave a stale stage, which later builds never reuse. There is no fsync or host-failure
 durability guarantee. Replay catches incomplete output after power loss. The Bash native
-helper and its Python writer serve the independent compiler checks.
+helper and its Python writer serve the independent compiler checks. For publication
+qualification, setting `CONCRETE_PUBLICATION_CONTROL=wait` makes either CLI wait after
+flushing the receipt until it reads `publish` on stdin. The controller can inject a
+non-empty destination or terminate the blocked CLI at that point.
 
 `nix/RunnerControls.lean` runs in the package build: both backends' real runs are accepted and
 their images exit 42 with empty streams. Each negative control checks its exact rejection reason

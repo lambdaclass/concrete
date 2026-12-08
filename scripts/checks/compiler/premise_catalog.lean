@@ -10,6 +10,7 @@ example (changed : Nat → System.FilePath → Prop) (destination : System.FileP
     (stage : Option (System.FilePath × Nat)) (first last : Nat) :
     P_output_directory_exclusive changed destination stage first last ↔
       let components (path : System.FilePath) := path.components.filter (!·.isEmpty)
+      first ≤ last ∧ (∀ owned ∈ stage, first ≤ owned.2 ∧ owned.2 ≤ last) ∧
       ∀ time path, first ≤ time → time ≤ last → changed time path →
         ¬ components path <+: components destination ∧
         ¬ components destination <+: components path ∧
@@ -17,48 +18,111 @@ example (changed : Nat → System.FilePath → Prop) (destination : System.FileP
           ¬ components path <+: components owned.1 ∧ ¬ components owned.1 <+: components path :=
   Iff.rfl
 
-open Concrete.Native.Publication in
+open Concrete Concrete.Native Concrete.NativePolicy Concrete.Driver Concrete.Native.Publication
+
 example {ε World : Type} {ops : Ops (StateM World) ε} {view : World → Filesystem}
-    {destination : System.FilePath} (laws : Contracts ops view destination)
+    {destination : System.FilePath} {window : Window}
+    (runtime : P_output_directory_exclusive window.changed destination window.acquired
+      window.resolveStart window.finish → Contracts ops view destination window)
+    (exclusive : P_output_directory_exclusive window.changed destination window.acquired
+      window.resolveStart window.finish)
     (occupied invalid : ε) (before : World) :
     let (result, after) := (transaction ops occupied invalid destination).run before
     match result with
     | .published expected =>
-      ∃ stage children, view before destination = none ∧ stage ≠ destination ∧
-        validate expected (entries children) = true ∧ view after destination = some (.directory children) ∧ view after stage = none
+      ∃ stage children, view before destination = none ∧ Separate stage destination ∧
+        validate expected (entries children) = true ∧ view after destination = some (.directory children) ∧
+        (∀ path, Beneath stage path → view after path = none)
     | .refused _ cleanup =>
       view after destination = view before destination ∧
         match cleanup with
         | .unallocated => True
-        | .removed stage => stage ≠ destination ∧ view after stage = none
-        | .failed stage _ => stage ≠ destination :=
-  transaction_contract laws occupied invalid before
+        | .removed stage => Separate stage destination ∧
+            (∀ path, Beneath stage path → view after path = none)
+        | .failed stage _ => Separate stage destination :=
+  transaction_contract runtime exclusive occupied invalid before
 
-open Concrete Concrete.Native Concrete.NativePolicy Concrete.Driver in
-example (policy : Policy) (selection : Selection) (flush : ExceptT Refusal IO Unit)
-    (stage dir : System.FilePath) :
-    (publicationIO policy selection flush).rename stage dir =
-      (toolIO "publish the build" (IO.FS.rename stage dir)).run := rfl
+example {World : Type} (execute : {α : Type} → IO α → StateM World α)
+    (view : World → Filesystem) (p : Policy) (selection : Selection)
+    (original destination : System.FilePath) (window : Window) :
+    LeanRuntimePublication execute view p selection original destination window ↔
+      (P_output_directory_exclusive window.changed destination window.acquired
+        window.resolveStart window.finish →
+        (∀ before after, (execute (resolveDestination original).run).run before =
+          (.ok destination, after) → view after destination = view before destination) ∧
+        Contracts ((publicationIO p selection).interpret execute) view destination window) :=
+  Iff.rfl
 
-open Concrete Concrete.Native Concrete.NativePolicy Concrete.Driver in
-example (_policy : Policy) (_selection : Selection) (_flush : ExceptT Refusal IO Unit)
-    (_stage _dir : System.FilePath) : True := by
-  fail_if_success
-    have : (publicationIO _policy _selection _flush).rename _stage _dir = pure (.ok ()) := rfl
-  trivial
+example (p : Policy) (selection : Selection) :
+    publicationIO p selection = {
+  occupied path _ := (toolIO "inspect the output directory" (occupiedPath path)).run
+  allocate dir := (toolIO "create the build stage" do
+    IO.FS.createDirAll (dir.parent.getD ".")
+    freshSibling dir "build").run
+  prepare stage := (do
+    let built ← buildSelection p stage selection
+    let plans := built.map fun build => (build.backend, build.plan)
+    return ⟨(artifactNames plans).toList, buildRecords built⟩
+    : ExceptT Refusal IO Publication.Prepared).run
+  write stage records := (toolIO "write the build records" do
+    for (path, bytes) in records do
+      let name := path.toString
+      if name.isEmpty || name == "." || name == ".." || name.contains '/' ||
+          name.contains (Char.ofNat 0) then
+        throw (IO.userError s!"invalid publication record name: {repr name}")
+      writeNew (stage / path) bytes).run
+  inspect stage := (toolIO "verify the stage inventory" do
+    (← stage.readDir).toList.mapM fun entry => do
+      return ⟨entry.fileName, (← entry.path.symlinkMetadata).type == .file⟩).run
+  flush _ := (publicationReceipt selection).run
+  rename stage dir := (toolIO "publish the build" (IO.FS.rename stage dir)).run
+  remove stage := (toolIO "remove the build stage" (IO.FS.removeDirAll stage)).run
+  } := rfl
 
-open Concrete.Native.Publication in
+example (stage : System.FilePath) (cleanup : Refusal) :
+    reportCleanup stage cleanup =
+      (liftM <| discard (writeOutput "stderr" IO.getStderr
+        s!"cleanup of {stage} also failed: {cleanup.render}\n").run) := rfl
+
+example (selection : Selection) :
+    publicationReceipt selection = (do
+      writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"
+      if (← IO.getEnv "CONCRETE_PUBLICATION_CONTROL") == some "wait" then
+        let command ← toolIO "read publication control" do
+          (← IO.getStdin).getLine
+        unless command == "publish\n" do
+          throw (.toolFailure "publication control did not release the build")) := rfl
+
+example (p : Policy) (original : System.FilePath) (selection : Selection) :
+    buildInto p original selection = buildIntoWith (publicationIO p selection) original := rfl
+
+example (ops : Ops IO Refusal) (original : System.FilePath) :
+    buildIntoWith ops original = (do
+  let dir ← resolveDestination original
+  let occupied := Refusal.toolFailure (s!"output directory exists: {original}; replacing a published generation " ++
+    "is refused; choose an absent output path")
+  let invalid := Refusal.toolFailure "verify the stage inventory: unexpected artifact inventory"
+  match ← liftM <| Publication.transaction ops occupied invalid dir with
+  | .published _ => pure ()
+  | .refused primary .unallocated | .refused primary (.removed _) => throw primary
+  | .refused primary (.failed stage cleanup) =>
+    reportCleanup stage cleanup
+    throw primary) := rfl
+
 example {ε : Type} (primary cleanup : ε) (stage : System.FilePath) :
     finishRefusal primary stage (.error cleanup) = .refused primary (.failed stage cleanup) := rfl
 
-open Concrete.Native.Publication in
 example {ε : Type} {ops : Ops (StateM Filesystem) ε} {destination stage : System.FilePath}
-    (laws : Contracts ops id destination) (before : Filesystem)
-    (absent : before destination = none) (owned : before stage ≠ none)
+    {window : Window} (laws : Contracts ops id destination window) (before : Filesystem)
+    (separated : Separate stage destination) (ready : Ready window before destination stage)
     (noRename : (ops.rename stage destination).run before = (.ok (), before)) : False := by
-  have effect := laws.rename stage before absent
+  have effect := laws.rename stage before separated ready
   rw [noRename] at effect
-  exact owned effect.2
+  obtain ⟨children, directory⟩ := ready.2.1
+  have erased := effect.2 stage (List.prefix_rfl)
+  change before stage = none at erased
+  rw [directory] at erased
+  contradiction
 
 private def locationExists (env : Environment) (id : String) : Location → IO Bool
   | .declaration name => pure (env.contains name)
@@ -424,8 +488,15 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
        "Concrete.Native.Publication.commit", "Concrete.Native.Publication.transaction",
        "Concrete.Native.Publication.Contracts", "Concrete.Native.Publication.commit_contract",
        "Concrete.Native.Publication.transaction_contract", "Concrete.Native.buildSelection",
-       "Concrete.Native.publicationIO", "Concrete.Native.buildInto"] do
+       "Concrete.Native.publicationIO", "Concrete.Native.LeanRuntimePublication",
+       "Concrete.Native.publicationIO_contract", "Concrete.Native.buildInto"] do
     throwError "wrong output-directory exclusivity contract or citations"
+  let [leanRuntime] := all.filter (·.id == "P_lean_runtime")
+    | throwError "expected exactly one Lean runtime premise"
+  unless leanRuntime.trust == .environment && leanRuntime.locations.map Location.render ==
+      ["external", "Concrete.Native.LeanRuntimePublication",
+       "Concrete.Native.publicationIO_contract"] do
+    throwError "wrong Lean runtime publication citations"
   for p in all do
     if p.locations.isEmpty then
       throwError "{p.id}: missing boundary citation"

@@ -31,38 +31,66 @@ def readPinned (expected : Identity) : IO ByteArray := do
 /-- The exact job, including its launcher, authorized by the runner's policy. -/
 abbrev AuthorizedJob (policy : Policy) := { job : Job // policy.authorizes job = true }
 
-/-- The runner's sole process boundary. Arguments and launcher come from the same job
-whose authorization was checked. -/
+/-- Construct clean-environment dispatch arguments. On Darwin the pinned env launcher
+installs the environment after exec, avoiding Lean's Darwin environment-reset limitation. -/
+def dispatchArgs (executable : FilePath) (launcher : Option FilePath) (argv : Array String)
+    (cwd : Option FilePath) (env : Array (String × String)) : IO.Process.SpawnArgs :=
+  match launcher with
+  | some launcher => {
+    cmd := launcher.toString
+    args := #["-i", "--"] ++ env.map (fun (k, v) => k ++ "=" ++ v) ++
+      #[executable.toString] ++ argv
+    cwd
+    inheritEnv := false
+  }
+  | none => {
+    cmd := executable.toString
+    args := argv
+    cwd
+    inheritEnv := false
+    env := env.map fun (k, v) => (k, some v)
+  }
+
+/-- The complete dispatch for the exact job checked against the policy. -/
+def AuthorizedJob.spawnArgs {policy : Policy} (authorized : AuthorizedJob policy) :
+    IO.Process.SpawnArgs :=
+  let job := authorized.val
+  dispatchArgs job.executable.identity.path (job.launcher.map (·.path)) job.argv job.cwd job.env
+
+theorem AuthorizedJob.spawnArgs_dispatch {policy : Policy} (authorized : AuthorizedJob policy) :
+    let job := authorized.val
+    let args := authorized.spawnArgs
+    job.executable ∈ policy.executables ∧ job.launcher = policy.launcher ∧
+      args.cwd = some job.cwd ∧ args.inheritEnv = false ∧
+      match policy.launcher with
+      | none => args.cmd = job.executable.identity.path.toString ∧ args.args = job.argv ∧
+          args.env = job.env.map (fun (k, v) => (k, some v))
+      | some launcher => args.cmd = launcher.path.toString ∧ args.env = #[] ∧
+          args.args = #["-i", "--"] ++ job.env.map (fun (k, v) => k ++ "=" ++ v) ++
+            #[job.executable.identity.path.toString] ++ job.argv := by
+  have authorizedFields : authorized.val.executable ∈ policy.executables ∧
+      authorized.val.launcher = policy.launcher := of_decide_eq_true authorized.property
+  refine ⟨authorizedFields.1, authorizedFields.2, ?_⟩
+  cases h : policy.launcher <;> simp [spawnArgs, dispatchArgs, authorizedFields.2, h]
+
+def AuthorizedJob.checkEnvironment {policy : Policy} (authorized : AuthorizedJob policy) :
+    IO Unit := do
+  let job := authorized.val
+  for (key, _) in job.env do
+    if key.isEmpty || key.contains '=' || key.contains (Char.ofNat 0) then
+      throw (IO.userError s!"invalid environment key: {repr key}")
+  -- GNU env recognizes assignments after '--' until it sees the command.
+  if job.launcher.isSome && job.executable.identity.path.toString.contains '=' then
+    throw (IO.userError "environment launcher command path contains '='")
+
+/-- The runner's sole process boundary. -/
 def AuthorizedJob.start {policy : Policy} (authorized : AuthorizedJob policy) :
     IO (Option ByteArray × IO.Process.Output) := do
   let job := authorized.val
-  let cmd := job.executable.identity.path
   let launcher ← job.launcher.mapM readPinned
-  let result ← withContext s!"run {commandContext cmd job.argv job.cwd}" do
-    for (key, _) in job.env do
-      if key.isEmpty || key.contains '=' || key.contains (Char.ofNat 0) then
-        throw (IO.userError s!"invalid environment key: {repr key}")
-    let args : IO.Process.SpawnArgs ←
-      match job.launcher with
-      | some launcher => do
-        -- GNU env recognizes assignments after '--' until it sees the command.
-        if cmd.toString.contains '=' then
-          throw (IO.userError "environment launcher command path contains '='")
-        pure {
-          cmd := launcher.path.toString
-          args := #["-i", "--"] ++ job.env.map (fun (k, v) => k ++ "=" ++ v) ++
-            #[cmd.toString] ++ job.argv
-          cwd := job.cwd
-          inheritEnv := false
-        }
-      | none => pure {
-          cmd := cmd.toString
-          args := job.argv
-          cwd := job.cwd
-          inheritEnv := false
-          env := job.env.map fun (k, v) => (k, some v)
-        }
-    IO.Process.output args
+  let result ← withContext s!"run {commandContext job.executable.identity.path job.argv job.cwd}" do
+    authorized.checkEnvironment
+    IO.Process.output authorized.spawnArgs
   return (launcher, result)
 
 /-- Verify every file of the policy before making any native tool available to a run. -/

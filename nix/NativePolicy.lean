@@ -13,43 +13,15 @@ start and pinned reads are `Concrete.Native.Process`, shared with the build runn
 
 namespace Concrete.NativePolicy
 
-/-- How this host starts a child with a complete environment. Lean 4.35.0 clears Darwin's
-`environ` to NULL before calling `setenv`, so on Darwin the package passes the Nix-pinned `env`
-(`PolicyPlatform.cleanEnvironmentLauncher`), which populates the empty environment after exec. -/
-structure Host where
-  launcher : Option FilePath
-
-/-- Start `cmd` with exactly `args`, `cwd` and the complete environment `env`. -/
-def processOutput (host : Host) (cmd : FilePath) (args : Array String) (cwd : Option FilePath)
+/-- Start a qualification harness child, such as the installed CLI or a fixture image. -/
+def harnessChild (cmd : FilePath) (args : Array String) (cwd : Option FilePath)
     (env : Array (String × String)) : IO IO.Process.Output :=
   withContext s!"run {commandContext cmd args cwd}" do
-    for (key, _) in env do
-      if key.isEmpty || key.contains '=' || key.contains (Char.ofNat 0) then
-        throw (IO.userError s!"invalid environment key: {repr key}")
-    if let some launcher := host.launcher then
-      -- GNU env recognizes assignments after '--' until it sees the command.
-      if cmd.toString.contains '=' then
-        throw (IO.userError "environment launcher command path contains '='")
-      IO.Process.output {
-        cmd := launcher.toString
-        args := #["-i", "--"] ++ env.map (fun (k, v) => k ++ "=" ++ v) ++ #[cmd.toString] ++ args
-        cwd
-        inheritEnv := false
-      }
-    else
-      IO.Process.output {
-        cmd := cmd.toString
-        args
-        cwd
-        inheritEnv := false
-        env := env.map fun (k, v) => (k, some v)
-      }
-
-/-- This platform's process start (`PolicyPlatform.cleanEnvironmentLauncher`). -/
-def host : Host := ⟨cleanEnvironmentLauncher.map FilePath.mk⟩
+    let launcher := cleanEnvironmentLauncher.filter (fun _ => !env.isEmpty)
+    IO.Process.output (dispatchArgs cmd (launcher.map FilePath.mk) args cwd env)
 
 def verifyInstalledFiles (p : Policy) : IO Unit := do
-  unless p.launcher.map (·.path) == host.launcher do
+  unless p.launcher.map (·.path) == cleanEnvironmentLauncher.map FilePath.mk do
     throw (IO.userError "native policy launcher differs from configured launcher")
   verifyFiles p
 
@@ -75,12 +47,13 @@ def checkedOutput (context : String) (result : IO.Process.Output) : IO String :=
     throw (IO.userError s!"{context}: process exited {result.exitCode}\nstdout: {result.stdout}\nstderr: {result.stderr}")
   return result.stdout
 
--- Qualification deliberately compares jobs with modified environments and launchers.
-def Job.run (job : Job) : IO IO.Process.Output := do
-  discard (job.launcher.mapM readPinned)
-  processOutput ⟨job.launcher.map (·.path)⟩ job.executable.identity.path job.argv job.cwd job.env
+def Job.run (job : Job) (policy : Policy) : IO IO.Process.Output := do
+  if authorized : policy.authorizes job = true then
+    (·.2) <$> AuthorizedJob.start (policy := policy) ⟨job, authorized⟩
+  else
+    throw (IO.userError s!"native executable or launcher is not authorized: {job.executable.identity.path}")
 
-def Job.runChecked (job : Job) : IO String := do
-  checkedOutput (commandContext job.executable.identity.path job.argv job.cwd) (← job.run)
+def Job.runChecked (job : Job) (policy : Policy) : IO String := do
+  checkedOutput (commandContext job.executable.identity.path job.argv job.cwd) (← job.run policy)
 
 end Concrete.NativePolicy

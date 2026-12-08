@@ -59,16 +59,21 @@ def runAccepted (policy : Policy) (stage : FilePath) (plans : List (String × Pl
         | none => ""
       throw (.toolFailure s!"{backend} native build rejected: {reason.render}{detail}")
 
+private def childPath (parent : FilePath) (name : String) : FilePath :=
+  if parent == FilePath.mk "/" then FilePath.mk ("/" ++ name) else parent / name
+
 /-- A fresh directory beside `dir`, created exclusively. -/
 def freshSibling (dir : FilePath) (label : String) : IO FilePath := do
   let parent ← IO.FS.realPath (dir.parent.getD ".")
-  -- Keep the destination distinct even on case-insensitive filesystems.
-  let stagePrefix := if (dir.fileName.getD "").toLower.startsWith ".concrete-" then
-    ".stage-concrete-" else ".concrete-"
+  -- A leading dot and ASCII digits distinguish entries even with APFS case folding
+  -- and canonical Unicode normalization.
+  let name := dir.fileName.getD ""
+  let stagePrefix := if name.startsWith ".0" then ".1-concrete-"
+    else if name.startsWith "." then ".0-concrete-" else ".concrete-"
   let pid ← IO.Process.getPID
   let mut attempt := 0
   repeat
-    let candidate := parent / s!"{stagePrefix}{label}-{pid}-{attempt}"
+    let candidate := childPath parent s!"{stagePrefix}{label}-{pid}-{attempt}"
     try
       IO.FS.createDir candidate
     catch e =>
@@ -90,7 +95,7 @@ private def verifyRetained (stage : FilePath) (builds : List AcceptedBuild) :
         unless retained == bytes do
           throw (IO.userError s!"retained build file changed during native build: {path}")
 
-private def reportCleanup (stage : FilePath) (cleanup : Refusal) :
+def reportCleanup (stage : FilePath) (cleanup : Refusal) :
     ExceptT Refusal IO Unit :=
   liftM <| discard (writeOutput "stderr" IO.getStderr
     s!"cleanup of {stage} also failed: {cleanup.render}\n").run
@@ -120,13 +125,13 @@ def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
   verifyRetained stage built
   return built
 
-private def buildRecords (built : List AcceptedBuild) : List (FilePath × ByteArray) :=
+def buildRecords (built : List AcceptedBuild) : List (FilePath × ByteArray) :=
   (built.flatMap fun build =>
     [(FilePath.mk s!"{build.backend}.link.sha256", (build.trace.inventory build.plan).toUTF8),
      (FilePath.mk s!"{build.backend}.trace", build.trace.render.toUTF8)]) ++
     [(FilePath.mk "runtime-premises.txt", Premises.runtimeReceipt.toUTF8)]
 
-private def occupiedPath (path : FilePath) : IO Bool := do
+def occupiedPath (path : FilePath) : IO Bool := do
   match ← path.symlinkMetadata.toBaseIO with
   | .ok _ => pure true
   | .error (.noFileOrDirectory ..) => pure false
@@ -136,30 +141,42 @@ private def occupiedPath (path : FilePath) : IO Bool := do
 components can be normalized through `..` without creating them. The final entry is left
 unresolved so that the absence check also detects dangling symlinks. -/
 def resolveDestination (original : FilePath) : ExceptT Refusal IO FilePath := do
-  let normalized := original.toString.dropEndWhile (· == FilePath.pathSeparator) |>.toString
+  let raw := original.toString
+  let normalized := (if raw.startsWith "/" then
+      "/" ++ (raw.dropWhile (· == '/')).toString else raw).dropEndWhile (· == '/') |>.toString
   let dir := FilePath.mk normalized
   let invalid := Refusal.toolFailure s!"invalid output directory: {original}"
   let some name := dir.fileName | throw invalid
   if normalized.contains (Char.ofNat 0) then throw invalid
   toolIO s!"resolve the output directory {original}" do
-    let root ← IO.FS.realPath (if dir.isAbsolute then "/" else ".")
-    let mut parent := root
+    let root : FilePath := "/"
+    let mut parent ← if dir.isAbsolute then pure root else IO.FS.realPath "."
     for component in (dir.parent.getD ".").components do
       if component == ".." then
         parent := parent.parent.getD root
       else if !component.isEmpty && component != "." then
-        let next := parent / component
+        let next := childPath parent component
         if ← occupiedPath next then
           parent ← IO.FS.realPath next
           unless ← parent.isDir do
             throw (IO.userError s!"output ancestor is not a directory: {next}")
         else
           parent := next
-    return parent / name
+    return childPath parent name
 
-/-- The IO interpretation of publication effects, under `P_lean_runtime` and
-`P_output_directory_exclusive`. The published inventory is read from the owned stage. -/
-def publicationIO (p : Policy) (selection : Selection) (flush : ExceptT Refusal IO Unit) :
+/-- Emit the receipt, then optionally wait on stdin for the publication control. The
+controller reads the receipt before either allowing rename or interrupting the process. -/
+def publicationReceipt (selection : Selection) : ExceptT Refusal IO Unit := do
+  writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"
+  if (← IO.getEnv "CONCRETE_PUBLICATION_CONTROL") == some "wait" then
+    let command ← toolIO "read publication control" do
+      (← IO.getStdin).getLine
+    unless command == "publish\n" do
+      throw (.toolFailure "publication control did not release the build")
+
+/-- The concrete operations interpreted by `LeanRuntimePublication` under
+`P_output_directory_exclusive`. -/
+def publicationIO (p : Policy) (selection : Selection) :
     Publication.Ops IO Refusal where
   occupied path _ := (toolIO "inspect the output directory" (occupiedPath path)).run
   allocate dir := (toolIO "create the build stage" do
@@ -173,29 +190,70 @@ def publicationIO (p : Policy) (selection : Selection) (flush : ExceptT Refusal 
     : ExceptT Refusal IO Publication.Prepared).run
   write stage records := (toolIO "write the build records" do
     for (path, bytes) in records do
+      let name := path.toString
+      if name.isEmpty || name == "." || name == ".." || name.contains '/' ||
+          name.contains (Char.ofNat 0) then
+        throw (IO.userError s!"invalid publication record name: {repr name}")
       writeNew (stage / path) bytes).run
   inspect stage := (toolIO "verify the stage inventory" do
     (← stage.readDir).toList.mapM fun entry => do
       return ⟨entry.fileName, (← entry.path.symlinkMetadata).type == .file⟩).run
-  flush _ := flush.run
+  flush _ := (publicationReceipt selection).run
   rename stage dir := (toolIO "publish the build" (IO.FS.rename stage dir)).run
   remove stage := (toolIO "remove the build stage" (IO.FS.removeDirAll stage)).run
 
-/-- Both CLIs use this transaction. `P_output_directory_exclusive` protects the resolved
-destination and its ancestors and the owned stage from first check through cleanup. -/
-def buildInto (p : Policy) (original : FilePath) (selection : Selection)
-    (flush : ExceptT Refusal IO Unit :=
-      writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n") :
+/-- Run the publication transaction and preserve its primary refusal when cleanup fails. -/
+def buildIntoWith (ops : Publication.Ops IO Refusal) (original : FilePath) :
     ExceptT Refusal IO Unit := do
   let dir ← resolveDestination original
   let occupied := Refusal.toolFailure (s!"output directory exists: {original}; replacing a published generation " ++
     "is refused; choose an absent output path")
   let invalid := Refusal.toolFailure "verify the stage inventory: unexpected artifact inventory"
-  match ← liftM <| Publication.transaction (publicationIO p selection flush) occupied invalid dir with
+  match ← liftM <| Publication.transaction ops occupied invalid dir with
   | .published _ => pure ()
   | .refused primary .unallocated | .refused primary (.removed _) => throw primary
   | .refused primary (.failed stage cleanup) =>
     reportCleanup stage cleanup
     throw primary
+
+/-- Both CLIs select these operations and use the same publication transaction. -/
+def buildInto (p : Policy) (original : FilePath) (selection : Selection) :
+    ExceptT Refusal IO Unit :=
+  buildIntoWith (publicationIO p selection) original
+
+open Publication in
+/-- The filesystem clause of `P_lean_runtime` for publication. The external execution
+model interprets the concrete IO actions and their ordering on returning runs. The window
+starts at the first operation of resolveDestination and ends after rename or cleanup.
+Resolution uses cwd, lstat and realpath without changing the filesystem. Contracts
+documents the POSIX/Lean effects for each subsequent operation. The runtime interpretation
+includes the pinned native producer's stage-local creation of artifacts and the inherited
+stream behavior described by Contracts. -/
+def LeanRuntimePublication {World : Type} (execute : {α : Type} → IO α → StateM World α)
+    (view : World → Filesystem) (p : Policy) (selection : Selection)
+    (original destination : FilePath) (window : Window) : Prop :=
+  window.Exclusive destination →
+    (∀ before after, (execute (resolveDestination original).run).run before =
+      (.ok destination, after) → view after destination = view before destination) ∧
+    Contracts ((publicationIO p selection).interpret execute) view destination window
+
+open Publication in
+theorem publicationIO_contract {World : Type} {execute : {α : Type} → IO α → StateM World α}
+    {view : World → Filesystem} {p : Policy} {selection : Selection}
+    {original destination : FilePath} {window : Window}
+    (runtime : LeanRuntimePublication execute view p selection original destination window)
+    (exclusive : window.Exclusive destination) (occupied invalid : Refusal)
+    (before resolved : World)
+    (resolution : (execute (resolveDestination original).run).run before = (.ok destination, resolved)) :
+    let (result, after) :=
+      (transaction ((publicationIO p selection).interpret execute) occupied invalid destination).run resolved
+    TransactionPost destination (view before) result (view after) := by
+  have ⟨resolveFrame, contracts⟩ := runtime exclusive
+  have post := transaction_contract (fun _ => contracts) exclusive occupied invalid resolved
+  have same := resolveFrame before resolved resolution
+  generalize (transaction ((publicationIO p selection).interpret execute)
+    occupied invalid destination).run resolved = execution at post ⊢
+  obtain ⟨result, after⟩ := execution
+  cases result <;> simpa only [TransactionPost, same] using post
 
 end Concrete.Native

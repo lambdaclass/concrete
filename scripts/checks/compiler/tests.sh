@@ -1168,7 +1168,14 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   printf '%s' 'previous generation' >"$publication_work/occupied/keep"
   printf '%s' 'existing file' >"$publication_work/file"
   ln -s missing-target "$publication_work/dangling"
-  for output in occupied empty file dangling missing/../occupied; do
+  publication_abs=$(cd "$publication_work" && pwd -P)
+  past_root=$(printf '%s' "$publication_abs/" | sed 's|[^/]||g; s|/|../|g')
+  occupied_outputs=(occupied empty file dangling missing/../occupied
+    "$past_root${publication_abs#/}/occupied" "/$publication_abs/occupied")
+  if [ -d "$publication_work/OCCUPIED" ]; then
+    occupied_outputs+=(OCCUPIED)
+  fi
+  for output in "${occupied_outputs[@]}"; do
     rc=0
     (cd "$publication_work" && bounded "$native_secs" "$cli_bin" build answer.con -o "$output") \
       >"$publication_work/stdout" 2>"$publication_work/stderr" || rc=$?
@@ -1208,43 +1215,41 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
     echo "FAIL CLI stdout failure left a destination or stage" >&2
     fail=1
   fi
-  # Intervene only once the real CLI has opened its private stage. The second absence
-  # check must refuse an injected destination and clean only the stage it owns.
+  # The actual CLI writes its receipt after validating the stage and waits for stdin.
   for control in inject interrupt; do
     rc=0
     bounded "$native_secs" bash -c '
       cd "$1" || exit 1
       control=$3
-      "$2" build answer.con -o "$control-out" --backend llvm >"$control.stdout" 2>"$control.stderr" &
-      pid=$!
-      for ((attempt=0; attempt<3000; attempt++)); do
-        stage=".concrete-build-$pid-0"
-        if [ -d "$stage" ]; then
-          if [ "$control" = inject ]; then
-            mkdir "$control-out" || exit 1
-            status=0
-            wait "$pid" || status=$?
-            [ "$status" = 2 ] && [ ! -e "$stage" ] && [ -d "$control-out" ] &&
-              [ -z "$(find "$control-out" -mindepth 1 -print)" ] &&
-              grep -Fq "output directory exists: $control-out;" "$control.stderr" &&
-              grep -q "^language-rules version " "$control.stdout"
-          else
-            kill "$pid" || exit 1
-            status=0
-            wait "$pid" || status=$?
-            [ "$status" = 143 ] && [ -d "$stage" ] && [ ! -e "$control-out" ] &&
-              [ ! -L "$control-out" ] || exit 1
-            printf "%s" "stale generation" >"$stage/interrupted"
-            "$2" build answer.con -o "$control-out" --backend llvm &&
-              [ -f "$control-out/llvm.exe" ] && [ ! -e "$control-out/interrupted" ] &&
-              [ "$(cat "$stage/interrupted")" = "stale generation" ]
-          fi
-          exit $?
-        fi
-        kill -0 "$pid" 2>/dev/null || exit 1
-        sleep 0.01
-      done
-      exit 1
+      coproc BUILD {
+        export CONCRETE_PUBLICATION_CONTROL=wait
+        exec "$2" build answer.con -o "$control-out" --backend llvm 2>"$control.stderr"
+      }
+      pid=$BUILD_PID
+      stage=".concrete-build-$pid-0"
+      IFS= read -r receipt <&"${BUILD[0]}" || exit 1
+      [[ "$receipt" = "language-rules version "* ]] && [ -f "$stage/llvm.exe" ] || exit 1
+      if [ "$control" = inject ]; then
+        mkdir "$control-out" || exit 1
+        printf "%s" "injected entry" >"$control-out/keep" || exit 1
+        printf "publish\n" >&"${BUILD[1]}" || exit 1
+        status=0
+        wait "$pid" || status=$?
+        [ "$status" = 2 ] && [ ! -e "$stage" ] &&
+          [ "$(find "$control-out" -mindepth 1 -print)" = "$control-out/keep" ] &&
+          [ "$(cat "$control-out/keep")" = "injected entry" ] &&
+          grep -Fq "output directory exists: $control-out;" "$control.stderr"
+      else
+        kill "$pid" || exit 1
+        status=0
+        wait "$pid" || status=$?
+        [ "$status" = 143 ] && [ -d "$stage" ] && [ ! -e "$control-out" ] &&
+          [ ! -L "$control-out" ] || exit 1
+        printf "%s" "stale generation" >"$stage/interrupted"
+        "$2" build answer.con -o "$control-out" --backend llvm &&
+          [ -f "$control-out/llvm.exe" ] && [ ! -e "$control-out/interrupted" ] &&
+          [ "$(cat "$stage/interrupted")" = "stale generation" ]
+      fi
     ' _ "$publication_work" "$cli_bin" "$control" || rc=$?
     count=$((count + 1))
     if [ "$rc" = 0 ]; then
