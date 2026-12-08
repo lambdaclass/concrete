@@ -471,7 +471,7 @@ sys.exit(result.returncode)
 ' "${cli[@]}" build "$source" -o "$d/staged-out" --backend "$backend"
     if ! has_match -E '^TOOL-FAILURE: incomplete \(run the llvm native build: create .*/component\.ll:' <"$d/staged.stderr" ||
         [ -e "$d/staged-out" ] ||
-        [ -n "$(find "$d" -maxdepth 1 -name '.concrete-build.*' -print)" ]; then
+        [ -n "$(find "$d" -maxdepth 1 -name '.concrete-build-*' -print)" ]; then
       echo "FAIL $name: staged write failure did not identify the failed input and clean up"
       fail=1
     fi
@@ -1161,6 +1161,100 @@ if [ "${CONCRETE_TEST_EMIT_ONLY:-0}" != 1 ] && [ "$shard" != rows ]; then
   check_bound_build llvm-only --backend llvm
   check_bound_image llvm-only llvm
   test ! -e "$project_dir/project-tool-ran"
+
+  publication_work="$work/ctl/publication"
+  mkdir -p "$publication_work"/{occupied,empty}
+  cp "$root/tests/slice0/answer.con" "$publication_work/answer.con"
+  printf '%s' 'previous generation' >"$publication_work/occupied/keep"
+  printf '%s' 'existing file' >"$publication_work/file"
+  ln -s missing-target "$publication_work/dangling"
+  for output in occupied empty file dangling missing/../occupied; do
+    rc=0
+    (cd "$publication_work" && bounded "$native_secs" "$cli_bin" build answer.con -o "$output") \
+      >"$publication_work/stdout" 2>"$publication_work/stderr" || rc=$?
+    count=$((count + 1))
+    if [ "$rc" = 2 ] && [ ! -s "$publication_work/stdout" ] &&
+        has_match -F "output directory exists: $output;" <"$publication_work/stderr"; then
+      echo "ok   CLI preserves occupied output $output"
+    else
+      echo "FAIL CLI occupied output $output: expected refusal before stdout" >&2
+      cat "$publication_work/stderr" >&2
+      fail=1
+    fi
+  done
+  rc=0
+  (cd "$publication_work" && bounded "$native_secs" "$cli_bin" build answer.con -o /) \
+    >"$publication_work/stdout" 2>"$publication_work/stderr" || rc=$?
+  count=$((count + 1))
+  if [ "$rc" != 2 ] || [ -s "$publication_work/stdout" ] ||
+      ! has_match -F "invalid output directory: /" <"$publication_work/stderr"; then
+    echo "FAIL CLI invalid output lost the original -o path" >&2
+    fail=1
+  fi
+  if [ "$(cat "$publication_work/occupied/keep")" != 'previous generation' ] ||
+      [ "$(cat "$publication_work/file")" != 'existing file' ] ||
+      [ "$(readlink "$publication_work/dangling")" != missing-target ] ||
+      [ ! -d "$publication_work/empty" ] ||
+      [ -n "$(find "$publication_work/empty" -mindepth 1 -print)" ] ||
+      [ -e "$publication_work/missing" ] ||
+      [ -n "$(find "$publication_work" -maxdepth 1 -name '*concrete-build-*' -print)" ]; then
+    echo "FAIL CLI changed an occupied destination or created a stage" >&2
+    fail=1
+  fi
+  check_cli_output_failure cli-build-stdout 1 bash -c 'cd "$1" && shift && exec "$@"' _ \
+    "$publication_work" "$cli_bin" build answer.con -o failed-stdout --backend llvm
+  if [ -e "$publication_work/failed-stdout" ] || [ -L "$publication_work/failed-stdout" ] ||
+      [ -n "$(find "$publication_work" -maxdepth 1 -name '*concrete-build-*' -print)" ]; then
+    echo "FAIL CLI stdout failure left a destination or stage" >&2
+    fail=1
+  fi
+  # Intervene only once the real CLI has opened its private stage. The second absence
+  # check must refuse an injected destination and clean only the stage it owns.
+  for control in inject interrupt; do
+    rc=0
+    bounded "$native_secs" bash -c '
+      cd "$1" || exit 1
+      control=$3
+      "$2" build answer.con -o "$control-out" --backend llvm >"$control.stdout" 2>"$control.stderr" &
+      pid=$!
+      for ((attempt=0; attempt<3000; attempt++)); do
+        stage=".concrete-build-$pid-0"
+        if [ -d "$stage" ]; then
+          if [ "$control" = inject ]; then
+            mkdir "$control-out" || exit 1
+            status=0
+            wait "$pid" || status=$?
+            [ "$status" = 2 ] && [ ! -e "$stage" ] && [ -d "$control-out" ] &&
+              [ -z "$(find "$control-out" -mindepth 1 -print)" ] &&
+              grep -Fq "output directory exists: $control-out;" "$control.stderr" &&
+              grep -q "^language-rules version " "$control.stdout"
+          else
+            kill "$pid" || exit 1
+            status=0
+            wait "$pid" || status=$?
+            [ "$status" = 143 ] && [ -d "$stage" ] && [ ! -e "$control-out" ] &&
+              [ ! -L "$control-out" ] || exit 1
+            printf "%s" "stale generation" >"$stage/interrupted"
+            "$2" build answer.con -o "$control-out" --backend llvm &&
+              [ -f "$control-out/llvm.exe" ] && [ ! -e "$control-out/interrupted" ] &&
+              [ "$(cat "$stage/interrupted")" = "stale generation" ]
+          fi
+          exit $?
+        fi
+        kill -0 "$pid" 2>/dev/null || exit 1
+        sleep 0.01
+      done
+      exit 1
+    ' _ "$publication_work" "$cli_bin" "$control" || rc=$?
+    count=$((count + 1))
+    if [ "$rc" = 0 ]; then
+      echo "ok   CLI publication $control control"
+    else
+      echo "FAIL CLI publication $control control: status $rc" >&2
+      cat "$publication_work/$control.stderr" >&2
+      fail=1
+    fi
+  done
 
   echo "ok   standalone version and both native split builds"
 

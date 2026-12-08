@@ -46,6 +46,7 @@ in {
       package = "${concrete}";
       fixtures = "${concrete.fixtures}";
       redirfd = "${pkgs.execline}/bin/redirfd";
+      ln = "${pkgs.coreutils}/bin/ln";
       qualificationRoots = {
         clang = "${expectedCompiler}";
         lld = "${expectedLinker}";

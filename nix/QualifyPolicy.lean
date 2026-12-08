@@ -413,7 +413,74 @@ private def dispatchControls (p : Policy) (work : FilePath) : IO Unit := do
       "direct dispatch did not execute the literal command path"
     refuse candidate "environment launcher command path contains '='"
 
-private def installedControls (p : Policy) (cli copy redirfd : FilePath) (raw : String)
+private def duringPublication (cli work : FilePath) (output : String)
+    (intervene : FilePath → IO Unit → IO Unit) : IO IO.Process.Output := do
+  let build ← IO.Process.spawn {
+    cmd := cli.toString, args := #["build", "answer.con", "-o", output, "--backend", "llvm"]
+    cwd := work, stdin := .null, stdout := .piped, stderr := .piped, inheritEnv := false
+  }
+  let stage := work / s!".concrete-build-{build.pid}-0"
+  try
+    let mut found := false
+    for _ in [:3000] do
+      if ← stage.isDir then
+        found := true
+        break
+      if (← build.tryWait).isSome then break
+      IO.sleep 10
+    ensure found "installed CLI did not acquire a stage before the control intervened"
+    intervene stage build.kill
+    return ⟨← build.wait, ← build.stdout.readToEnd, ← build.stderr.readToEnd⟩
+  finally
+    if (← build.tryWait).isNone then
+      build.kill
+      discard build.wait
+
+private def checkInstalledPublication (cli work ln : FilePath)
+    (env : Array (String × String)) : IO Unit := do
+  IO.FS.createDir (work / "empty")
+  IO.FS.createDir (work / "occupied")
+  IO.FS.writeFile (work / "occupied/keep") "previous generation"
+  IO.FS.writeFile (work / "file") "existing file"
+  discard (checkedChild ln #["-s", "missing-target", "dangling"] work #[])
+  for path in ["out/", "occupied", "empty", "file", "dangling", "missing/../occupied"] do
+    let output ← child cli #["build", "answer.con", "-o", path] work env
+    rejected s!"{cli} build into {path}" output s!"output directory exists: {path};"
+    ensure (output.exitCode == 2 && output.stdout.isEmpty) s!"occupied output {path} leaked a receipt"
+  let root ← child cli #["build", "answer.con", "-o", "/"] work env
+  rejected "installed CLI root output" root "invalid output directory: /"
+  ensure (root.exitCode == 2 && root.stdout.isEmpty) "invalid root output leaked a receipt"
+  ensure ((← (work / "occupied").readDir).toList.map (·.fileName) == ["keep"] &&
+    (← IO.FS.readFile (work / "occupied/keep")) == "previous generation" &&
+    (← IO.FS.readFile (work / "file")) == "existing file" &&
+    (← (work / "empty").readDir).isEmpty && !(← (work / "missing").pathExists) &&
+    (← (work / "dangling").symlinkMetadata).type == .symlink &&
+    !(← (work / "dangling").pathExists)) "installed CLI changed an occupied destination"
+  let injected := work / "injected"
+  let failure ← duringPublication cli work "injected" fun _ _ => IO.FS.createDir injected
+  rejected "installed CLI pre-rename destination injection" failure "output directory exists: injected;"
+  ensure (failure.exitCode == 2 && failure.stdout.startsWith "language-rules version " &&
+    (← injected.readDir).isEmpty &&
+    (← work.readDir).all (fun entry => !entry.fileName.startsWith ".concrete-build-"))
+    "installed CLI failed to clean its validated stage after the pre-rename refusal"
+  let staleStage ← IO.mkRef none
+  let interrupted ← duringPublication cli work "interrupted" fun stage terminate => do
+    -- Terminate the actual CLI after allocation. Its stage becomes a sibling of the next build.
+    staleStage.set (some stage)
+    terminate
+  let some stale ← staleStage.get | throw (IO.userError "missing interrupted stage")
+  let names := (← work.readDir).toList.map (·.fileName)
+  ensure (interrupted.exitCode != 0 && !(names.contains "interrupted") && (← stale.isDir))
+    "installed CLI interruption did not leave an unpublished stage"
+  IO.FS.writeFile (stale / "interrupted") "stale generation"
+  discard (checkedChild cli #["build", "answer.con", "-o", "interrupted", "--backend", "llvm"] work env)
+  ensure ((← (work / "interrupted/llvm.exe").pathExists) &&
+    !(← (work / "interrupted/interrupted").pathExists) &&
+    (← IO.FS.readFile (stale / "interrupted")) == "stale generation")
+    "installed CLI did not publish independently of the interrupted stage"
+  IO.FS.removeDirAll stale
+
+private def installedControls (p : Policy) (cli copy redirfd ln : FilePath) (raw : String)
     (work : FilePath) : IO Unit := do
   let startup := work / "startup"
   IO.FS.writeFile startup "echo unexpected-shell-startup >&2\n"
@@ -465,9 +532,7 @@ private def installedControls (p : Policy) (cli copy redirfd : FilePath) (raw : 
       ensure (← (work / "out" / file).pathExists) s!"the installed build did not write {file}"
     let image ← child (work / "out" / s!"{backend}.exe") #[] work poison
     ensure (image.exitCode == 42) s!"the installed {backend} image exited {image.exitCode}"
-  let occupied ← child cli #["build", "answer.con", "-o", "out/"] work poison
-  rejected s!"{cli} build into an existing output" occupied "output directory exists"
-  ensure (occupied.exitCode == 2 && occupied.stdout.isEmpty) "the occupied output leaked a success receipt"
+  checkInstalledPublication cli work ln poison
   -- Darwin has no /dev/full. A read-only descriptor also makes the receipt write fail.
   let (mode, device) := if ← (FilePath.mk "/dev/full").pathExists then ("-w", "/dev/full")
     else ("-r", "/dev/null")
@@ -705,7 +770,7 @@ private def qualify (attrsPath out : String) : IO Unit := do
   discard (checkedChild cli #["check-native-policy"] work #[])
   withContext s!"qualify the dependency graph of {policyPath}" (graphCheck p attrs)
   dispatchControls p work
-  installedControls p cli (work / "installation") (← path "redirfd") raw work
+  installedControls p cli (work / "installation") (← path "redirfd") (← path "ln") raw work
   if target != .armDarwin then
     let diagnostic ← try
       inspect p work (← IO.appPath)

@@ -19,8 +19,8 @@ objects. [Runner.lean](../Concrete/Native/Runner.lean) runs the plan in a fresh 
 stdout, stderr and exit status. [Trace.lean](../Concrete/Native/Trace.lean) accepts a trace
 only if it ran the plan's jobs in order, each exiting 0, every executable and pinned input of the
 policy's digest and every stage input the registered root or the earlier output of its name;
-otherwise it names the first failing job and reason. The plans are run a second time in a sibling
-directory and must write the same bytes. The runner also re-reads every retained artifact after
+otherwise it names the first failing job and reason. The plans are run a second time in a private
+replay directory and must write the same bytes. The runner also re-reads every retained artifact after
 both backends finish, before preparing the inventories.
 [Handoff.lean](../Concrete/Native/Handoff.lean) proves
 that an accepted trace establishes `RegistryLLVMHandoffs` and `RegistryLCBHandoffs` (ISS-0157)
@@ -30,7 +30,7 @@ operating system ran remains `P_build_orchestration`.
 
 `DIR` receives the roots, the objects and images, each backend's `sha256sum` inventory
 (`<backend>.link.sha256`) and trace (`<backend>.trace`, with the stage directory written `.`),
-and `runtime-premises.txt`. Both CLIs build in a fresh sibling directory, validate the
+and `runtime-premises.txt`. Both CLIs build in a private replay directory, validate the
 file inventory, flush output and rename the stage once to an absent `DIR`. An existing
 entry is refused, including a published generation. `P_output_directory_exclusive` is
 the build's assumption that other processes leave these paths alone. A process interruption
@@ -45,8 +45,8 @@ path, executable bytes, invocation metadata, LCB lowering and an extra analysis 
 job runs the stack analyzer's pinned `llvm-objdump` disassembly through the same runner.
 The controls also check unauthorized executable and launcher identities, refusal of
 occupied destinations, cleanup on an injected pre-rename failure, and a fresh
-publication after an interruption. The installed CLI qualification checks a
-real stdout failure at the commit boundary.
+publication after an interruption. The installed CLI qualification also exercises occupied paths, a real stdout failure,
+pre-rename refusal, and recovery after interruption.
 
 ## Native policy contract
 

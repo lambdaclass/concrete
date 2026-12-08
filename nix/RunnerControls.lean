@@ -130,7 +130,14 @@ private def checkLinkEvidence (selection : Selection) (p : Policy) (backend : St
 
 private def publicationStages (dir : FilePath) : IO (List FilePath) := do
   return (← dir.readDir).toList.filterMap fun entry =>
-    if entry.fileName.startsWith ".concrete-build-" then some entry.path else none
+    if entry.fileName.startsWith ".concrete-build-" || entry.fileName.startsWith ".stage-concrete-build-" then
+      some entry.path else none
+
+private def absent (path : FilePath) : IO Bool := do
+  match ← path.symlinkMetadata.toBaseIO with
+  | .ok _ => return false
+  | .error (.noFileOrDirectory ..) => return true
+  | .error e => throw e
 
 private def checkPublication (p : Policy) (selection : Selection) (targetName policyPath : String) :
     IO Unit := do
@@ -140,12 +147,14 @@ private def checkPublication (p : Policy) (selection : Selection) (targetName po
   let occupied := dir / "occupied"
   IO.FS.createDir occupied
   writeNew (occupied / "keep") "previous generation".toUTF8
+  let empty := dir / "empty"
+  IO.FS.createDir empty
   let file := dir / "file"
   writeNew file "existing file".toUTF8
   let dangling := dir / "dangling"
   let link ← IO.Process.output { cmd := "ln", args := #["-s", "missing-target", dangling.toString] }
   ensure (link.exitCode == 0) s!"create the dangling control: {link.stderr}"
-  for path in [occupied, file, dangling] do
+  for path in [occupied, empty, file, dangling, dir / "missing/../occupied"] do
     match ← (buildInto p path selection).run with
     | .ok () => throw (IO.userError s!"publication replaced {path}")
     | .error (.toolFailure reason) =>
@@ -154,19 +163,26 @@ private def checkPublication (p : Policy) (selection : Selection) (targetName po
     | .error refusal => throw (IO.userError s!"wrong publication refusal for {path}: {refusal.render}")
   ensure ((← occupied.readDir).toList.map (·.fileName) == ["keep"] &&
     (← IO.FS.readFile (occupied / "keep")) == "previous generation" &&
+    (← empty.readDir).isEmpty && (← absent (dir / "missing")) &&
     (← IO.FS.readFile file) == "existing file" &&
     (← dangling.symlinkMetadata).type == .symlink && !(← dangling.pathExists))
     "publication changed an existing destination"
   let injected := Refusal.toolFailure "injected failure before publication rename"
-  let result ← (buildInto p out selection (throw injected)).run
+  let result ← (buildInto p out selection do
+    let [stage] ← toolIO "observe the staged generation" (publicationStages dir)
+      | throw (.toolFailure "expected exactly one stage before the injected failure")
+    for file in ["llvm.exe", "lcb.exe", "runtime-premises.txt"] do
+      unless (← toolIO "observe the staged artifact" (stage / file).symlinkMetadata).type == .file do
+        throw (.toolFailure s!"missing staged artifact before the injected failure: {file}")
+    throw injected).run
   match result with
   | .error refusal => ensure (refusal.render == injected.render) s!"publication fault: {refusal.render}"
   | .ok () => throw (IO.userError "publication ignored the pre-rename failure")
-  ensure (!(← out.pathExists) && (← publicationStages dir).isEmpty)
+  ensure ((← absent out) && (← publicationStages dir).isEmpty)
     "pre-rename failure left a destination or stage"
   let interrupted ← IO.Process.output {
     cmd := (← IO.appPath).toString, args := #["interrupt", targetName, policyPath] }
-  ensure (interrupted.exitCode == 71 && !(← out.pathExists))
+  ensure (interrupted.exitCode == 71 && (← absent out))
     s!"interrupted publication reached the destination: {interrupted.stderr}"
   let [stale] ← publicationStages dir
     | throw (IO.userError "interrupted publication did not leave exactly one stage")
@@ -268,13 +284,16 @@ def main (args : List String) : IO Unit := do
     ensure (toString e == s!"native executable or launcher is not authorized: {binary.path}")
       s!"unauthorized executable: {e}"
     ensure (!(← (refusedStage / "llvm.exe").pathExists)) "unauthorized linker wrote an image"
-  let launcher := if link.launcher.isSome then none else some link.executable.identity
-  let changedLauncher := processStep s2 { link with launcher, cwd := refusedStage }
-  match ← (changedLauncher.run p refusedStage).toBaseIO with
-  | .ok _ => throw (IO.userError "runner accepted an unauthorized launcher")
-  | .error e =>
-    ensure (toString e == s!"native executable or launcher is not authorized: {link.executable.identity.path}")
-      s!"unauthorized launcher: {e}"
+  let foreignLauncher := some link.executable.identity
+  let launchers := if link.launcher.isSome then [none, foreignLauncher] else [foreignLauncher]
+  for launcher in launchers do
+    ensure (launcher != link.launcher) "launcher substitution must change the identity"
+    let changedLauncher := processStep s2 { link with launcher, cwd := refusedStage }
+    match ← (changedLauncher.run p refusedStage).toBaseIO with
+    | .ok _ => throw (IO.userError "runner accepted an unauthorized launcher")
+    | .error e =>
+      ensure (toString e == s!"native executable or launcher is not authorized: {link.executable.identity.path}")
+        s!"unauthorized launcher: {e}"
   let stage ← stageFor "extra"
   let plan ← planOf selection p stage "llvm"
   let analysis : Step := ⟨.analysis, .process (p.disassemble stage "llvm.exe")⟩
