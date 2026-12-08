@@ -1695,7 +1695,35 @@ def Rhs1.asAtom (rhs : Rhs1) (s : State1) : LocatedAtom × State1 :=
 /-- Lower a written expression, resolving each read in `scope`. The left operand of an addition
 whose right operand is materialized is itself materialized first, so A-normalization keeps the
 written evaluation and checking order. -/
-def expr1 (scope : Scope) (s : State1) : Surface1.Expr → Except RefusalCause (Rhs1 × State1)
+def expr1Using (resolve : String → Option Var) (s : State1) : Surface1.Expr → Except RefusalCause (Rhs1 × State1)
+  | .integer n suffix span =>
+    letI : Decidable (Slice0Rules.ExpectedTypeLiteral suffix) := inferInstanceAs (Decidable (suffix = none))
+    if ¬ Slice0Rules.ExpectedTypeLiteral suffix then throw (.surface (.integerSuffix span))
+    else .ok (.scalar (.atom ⟨.lit n, span⟩), s)
+  | .local name span =>
+    match resolve name with
+    | some x => .ok (.scalar (.atom ⟨.var x, span⟩), s)
+    | none => throw (.surface (.unknownLocal name span))
+  | .move name _ nameSpan =>
+    match resolve name with
+    | some x => .ok (.move x nameSpan, s)
+    | none => throw (.surface (.unknownLocal name nameSpan))
+  | .construct name nameSpan extent => .ok (.construct ⟨name⟩ nameSpan extent, s)
+  | .add left right site => do
+    let (lhs, s) ← expr1Using resolve s left
+    let (a, s) := if right.materialized then lhs.bindTemp s else lhs.asAtom s
+    let (rhs, s) ← expr1Using resolve s right
+    let (b, s) := rhs.asAtom s
+    return (.scalar (.add a b site), s)
+
+def expr1 (scope : Scope) :=
+  expr1Using (fun name => scope.lookup name)
+
+theorem expr1Using_list (scope : Scope) (s : State1) (expr : Surface1.Expr) :
+    expr1Using (fun name => scope.lookup name) s expr = expr1 scope s expr := rfl
+
+theorem expr1_equation (scope : Scope) (s : State1) (expr : Surface1.Expr) :
+    expr1 scope s expr = (match expr with
   | .integer n suffix span =>
     letI : Decidable (Slice0Rules.ExpectedTypeLiteral suffix) := inferInstanceAs (Decidable (suffix = none))
     if ¬ Slice0Rules.ExpectedTypeLiteral suffix then throw (.surface (.integerSuffix span))
@@ -1714,7 +1742,8 @@ def expr1 (scope : Scope) (s : State1) : Surface1.Expr → Except RefusalCause (
     let (a, s) := if right.materialized then lhs.bindTemp s else lhs.asAtom s
     let (rhs, s) ← expr1 scope s right
     let (b, s) := rhs.asAtom s
-    return (.scalar (.add a b site), s)
+    return (.scalar (.add a b site), s)) := by
+  cases expr <;> rfl
 
 /-- Find the first terminator kind for preparation diagnostics. Charge one tick
 for inspecting a list cell and five ticks for comparing a call with the fixed
@@ -1771,10 +1800,10 @@ theorem annotationUsing_list (decls : List String) (context : CoreContext) (posi
 
 /-- A local binder must differ from declared structs and earlier locals and
 be unreserved. The wildcard binds nothing. -/
-def binderUsing (declared : String → Bool) (scope : Scope) (name : String) (span : Surface0.Span) :
+def binderUsing (declared : String → Bool) (occupied : String → Bool) (name : String) (span : Surface0.Span) :
     Except RefusalCause (Option String) :=
   if name = "_" then .ok none
-  else if declared name || decide (name ∈ scope.map Prod.fst) then
+  else if declared name || occupied name then
     .error (.surface (.duplicateBinder name span))
   else if ¬ UnreservedLocalName name then .error (.surface (.reservedBinder name span))
   else .ok (some name)
@@ -1793,11 +1822,16 @@ def binder (decls : List String) (scope : Scope) (name : String) (span : Surface
 
 theorem binderUsing_list (decls : List String) (scope : Scope) (name : String)
     (span : Surface0.Span) :
-    binderUsing (fun n => decide (n ∈ decls)) scope name span = binder decls scope name span := by
+    binderUsing (fun n => decide (n ∈ decls)) (fun n => (scope.lookup n).isSome) name span = binder decls scope name span := by
+  have localEq : (scope.lookup name).isSome = decide (name ∈ scope.map Prod.fst) :=
+    Bool.eq_iff_iff.mpr (by
+      rw [List.lookup_isSome_iff, decide_eq_true_eq, List.mem_map]
+      simp only [beq_iff_eq]
+      exact exists_congr fun p => and_congr_right fun _ => eq_comm)
   by_cases hdecl : name ∈ decls <;> by_cases hlocal : name ∈ scope.map Prod.fst <;>
     by_cases hreserved : UnreservedLocalName name <;>
     simp [binderUsing, binder, Slice0Rules.FreshLocal, Slice0Rules.UnreservedLocal, List.mem_append,
-      hdecl, hlocal, hreserved]
+      hdecl, hlocal, hreserved, localEq]
 
 /-- Restore written order and count one tick for each emitted row visited. -/
 def reverseRowsWithWork {α : Type} : List α → List α → Nat → List α × Nat
@@ -1821,31 +1855,32 @@ theorem State1.finishBindings_work (s : State1) :
     (reverseRowsWithWork s.bindings [] 0).2 = s.emitted.val := by
   rw [reverseRows_work, Nat.zero_add, s.emitted_eq]
 
-def body1Using (declared : String → Bool) (declarations : List (Name × Surface0.Span))
+def body1Using {ScopeIndex : Type} (resolve : ScopeIndex → String → Option Var)
+    (extend : String → Var → ScopeIndex → ScopeIndex) (declared : String → Bool) (declarations : List (Name × Surface0.Span))
     (context : CoreContext) (closeBrace : Surface0.Span) :
-    Scope → State1 → List Surface1.Statement → Except RefusalCause StraightProgram
+    ScopeIndex → State1 → List Surface1.Statement → Except RefusalCause StraightProgram
   | _, _, [] => throw (.surface (.fallthrough closeBrace))
   | scope, s, .bind name (.typed ty tySpan) rhs nameSpan _ _ :: rest => do
-    let bound ← binderUsing declared scope name nameSpan
+    let bound ← binderUsing declared (fun n => (resolve scope n).isSome) name nameSpan
     let ty ← annotationUsing declared context s.emitted.val tySpan ty
-    let (rhs, s) ← expr1 scope s rhs
+    let (rhs, s) ← expr1Using (resolve scope) s rhs
     match bound with
     | none =>
-      body1Using declared declarations context closeBrace scope
+      body1Using resolve extend declared declarations context closeBrace scope
         (s.emit (.bind .wild ty rhs.expr) rhs.span nameSpan rhs.operands (.unnamed none) rhs.constructorSpan) rest
     | some written =>
       let (x, s) := s.fresh
-      body1Using declared declarations context closeBrace ((written, x) :: scope)
+      body1Using resolve extend declared declarations context closeBrace (extend written x scope)
         (s.emit (.bind (.name x) ty rhs.expr) rhs.span nameSpan rhs.operands (.named ⟨written⟩)
           rhs.constructorSpan) rest
   | scope, s, .bind name (.destructure _) rhs nameSpan _ _ :: rest => do
     unless declared name do throw (structUndeclared context s.emitted.val .binder name nameSpan)
-    let (rhs, s) ← expr1 scope s rhs
-    body1Using declared declarations context closeBrace scope
+    let (rhs, s) ← expr1Using (resolve scope) s rhs
+    body1Using resolve extend declared declarations context closeBrace scope
       (s.emit (.destructure ⟨name⟩ rhs.expr) rhs.span nameSpan rhs.operands (.unnamed none)
         rhs.constructorSpan) rest
   | scope, s, .ret value _ span :: rest => do
-    let (rhs, s) ← expr1 scope s value
+    let (rhs, s) ← expr1Using (resolve scope) s value
     let (ret, s) := rhs.asAtom s
     if let next :: _ := rest then throw (.surface (.unreachable next.span))
     return ⟨declarations, (reverseRowsWithWork s.bindings [] 0).1, .ret ret.atom ret.span, span⟩
@@ -1855,7 +1890,8 @@ def body1Using (declared : String → Bool) (declarations : List (Name × Surfac
     return ⟨declarations, (reverseRowsWithWork s.bindings [] 0).1, .abort, site⟩
 
 def body1 (decls : List String) :=
-  body1Using (fun name => decide (name ∈ decls))
+  body1Using (fun scope name => scope.lookup name) (fun name x scope => (name, x) :: scope)
+    (fun name => decide (name ∈ decls))
 
 /-- A declaration refusal of Core's `ProgramPermitted@1`, at the declaration's written name. -/
 def declRefusal (context : CoreContext) (d : Surface1.Decl) (refusal : Admission.Refusal) :
@@ -1946,6 +1982,85 @@ theorem declared_work_le (index : NameTrie Unit) (name : String) :
   change 25 * name.utf8ByteSize + _ ≤ _
   exact Nat.le_trans (Nat.add_le_add_left bound _) (by omega)
 
+/-- Encoding a written local costs 25 ticks per UTF-8 byte. Trie lookup
+then charges for the actual nodes visited. -/
+def resolveLocalWithWork (index : NameTrie Var) (name : String) : Option Var × Nat :=
+  let (value, work) := NameTrie.lookup (NameTrie.key ⟨name⟩) index
+  (value, 25 * name.utf8ByteSize + work)
+
+theorem resolveLocal_work_le (index : NameTrie Var) (name : String) :
+    (resolveLocalWithWork index name).2 ≤ 33 * name.utf8ByteSize + 1 := by
+  have bound := NameTrie.lookup_work_le (NameTrie.key ⟨name⟩) index
+  rw [NameTrie.key_length] at bound
+  change _ ≤ 8 * name.utf8ByteSize + 1 at bound
+  change 25 * name.utf8ByteSize + _ ≤ _
+  exact Nat.le_trans (Nat.add_le_add_left bound _) (by omega)
+
+def extendLocalsWithWork (name : String) (x : Var) (index : NameTrie Var) : NameTrie Var × Nat :=
+  let (next, work) := NameTrie.insert x (NameTrie.key ⟨name⟩) index
+  (next, 25 * name.utf8ByteSize + work)
+
+theorem extendLocals_work (name : String) (x : Var) (index : NameTrie Var) :
+    (extendLocalsWithWork name x index).2 = 41 * name.utf8ByteSize + 2 := by
+  simp only [extendLocalsWithWork, NameTrie.insert_work_eq, NameTrie.key_length]
+  change 25 * name.utf8ByteSize + 2 * (8 * name.utf8ByteSize + 1) = _
+  omega
+
+private theorem resolveLocal_extend (scope : Scope) (index : NameTrie Var)
+    (represents : ∀ n, (resolveLocalWithWork index n).1 = scope.lookup n)
+    (name : String) (x : Var) (query : String) :
+    (resolveLocalWithWork (extendLocalsWithWork name x index).1 query).1 =
+      ((name, x) :: scope).lookup query := by
+  simp only [resolveLocalWithWork, extendLocalsWithWork, NameTrie.lookup_insert, NameTrie.key_inj, List.lookup_cons]
+  by_cases eq : query = name
+  · simp [eq]
+  · have unequal : (query == name) = false := by simp [eq]
+    simpa [resolveLocalWithWork, eq, unequal] using represents query
+
+private theorem body1Using_localIndex (declared : String → Bool)
+    (declarations : List (Name × Surface0.Span)) (context : CoreContext) (closeBrace : Surface0.Span)
+    (scope : Scope) (index : NameTrie Var)
+    (represents : ∀ name, (resolveLocalWithWork index name).1 = scope.lookup name)
+    (state : State1) (body : List Surface1.Statement) :
+    body1Using (fun i n => (resolveLocalWithWork i n).1) (fun n x i => (extendLocalsWithWork n x i).1)
+      declared declarations context closeBrace index state body =
+    body1Using (fun s n => s.lookup n) (fun n x s => (n, x) :: s)
+      declared declarations context closeBrace scope state body := by
+  induction body generalizing scope index state with
+  | nil => rfl
+  | cons st rest ih =>
+    have lookupEq : (fun n => (resolveLocalWithWork index n).1) = (fun n => scope.lookup n) := funext represents
+    have occupiedEq : (fun n => (resolveLocalWithWork index n).1.isSome) =
+        (fun n => (scope.lookup n).isSome) := funext fun n => congrArg Option.isSome (represents n)
+    cases st with
+    | bind name tail rhs nameSpan rhsSpan span =>
+      cases tail with
+      | typed ty tySpan =>
+        simp only [body1Using, lookupEq, occupiedEq, Bind.bind, Except.bind]
+        split <;> rename_i result _
+        · rfl
+        · split
+          · rfl
+          · split
+            · rfl
+            · rename_i row _
+              rcases row with ⟨lowered, next⟩
+              cases result with
+              | none => exact ih _ _ represents _
+              | some name =>
+                exact ih _ _ (resolveLocal_extend _ _ represents _ _) _
+      | destructure close =>
+        simp only [body1Using, lookupEq, Bind.bind, Except.bind]
+        split
+        · split
+          · rfl
+          · rename_i row _
+            rcases row with ⟨lowered, next⟩
+            exact ih _ _ represents _
+        · rfl
+    | ret value span whole => simp only [body1Using, lookupEq]
+    | call name site span => rfl
+
 /-- Prepare a located Slice 1 program in written order: declarations, the entry name, then the
 body in one pass. Core checking runs only after preparation succeeds. -/
 def prepareSurface1 (src : Surface1.SourceProgram) (_purpose : Purpose := .admission) :
@@ -1956,8 +2071,9 @@ def prepareSurface1 (src : Surface1.SourceProgram) (_purpose : Purpose := .admis
     (checkDeclaration context) .empty 0 src.decls).1
   letI : Decidable (Slice0Rules.EntryName src.name) := inferInstanceAs (Decidable (src.name = "main"))
   unless Slice0Rules.EntryName src.name do throw (.surface (.unexpectedEntry src.nameSpan))
-  body1Using (fun name => (declaredWithWork index name).1) (declarationOriginsWithWork src.decls [] 0).1 context src.closeBrace
-    [] {} src.body
+  body1Using (fun i n => (resolveLocalWithWork i n).1) (fun n x i => (extendLocalsWithWork n x i).1)
+    (fun name => (declaredWithWork index name).1) (declarationOriginsWithWork src.decls [] 0).1
+    context src.closeBrace .empty {} src.body
 
 theorem prepareSurface1_eq (src : Surface1.SourceProgram) (purpose : Purpose) :
     prepareSurface1 src purpose = (do
@@ -1983,7 +2099,12 @@ theorem prepareSurface1_eq (src : Surface1.SourceProgram) (purpose : Purpose) :
       change (NameTrie.lookup (NameTrie.key ⟨name⟩) index).1.isSome = _
       rw [represents]
       simp [Surface1.SourceProgram.declNames, List.mem_map]
-    simp [Except.map, hi, Bind.bind, Except.bind, body1, lookupEq] <;> rfl
+    have localEq := body1Using_localIndex (fun name => (declaredWithWork index name).1)
+      (declarationOriginsWithWork src.decls [] 0).1 context src.closeBrace [] .empty
+      (fun name => by unfold resolveLocalWithWork; cases NameTrie.key ⟨name⟩ <;> rfl) {} src.body
+    simp only [Except.map, hi, Bind.bind, Except.bind, body1]
+    rw [localEq, lookupEq]
+    rfl
 
 theorem prepareSurface1_purpose_indep (src : Surface1.SourceProgram) (p₁ p₂ : Purpose) :
     prepareSurface1 src p₁ = prepareSurface1 src p₂ := rfl
@@ -3026,7 +3147,7 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.bindingSites.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.StraightProgram.trapSites.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.asAtom.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.expr1.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.expr1Using.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.AdmissionInput.CheckerRefuses.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.asAtom._sparseCasesOn_1.else_eq
@@ -3037,7 +3158,7 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.body1Using.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.body1Using.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declsChecked.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.expr1.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.expr1Using.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.bindTemp.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.expr.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.State1.fresh.eq_1

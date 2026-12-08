@@ -540,7 +540,8 @@ theorem expr1_add {scope : Scope} {s s' : State1} {l r : Surface1.Expr} {site : 
       rhs = .scalar (.add (if r.materialized then lhs.bindTemp s₁ else lhs.asAtom s₁).1
         (rr.asAtom s₃).1 site) ∧
       s' = (rr.asAtom s₃).2 := by
-  simp only [expr1, bind, Except.bind] at h
+  rw [expr1_equation] at h
+  simp only [bind, Except.bind] at h
   cases hl : expr1 scope s l with
   | error e => rw [hl] at h; cases h
   | ok p =>
@@ -578,25 +579,25 @@ theorem expr1_state {scope : Scope} (e : Surface1.Expr) :
   induction e with
   | integer n suffix span =>
     intro s s' rhs h
-    simp only [expr1] at h
+    simp only [expr1_equation] at h
     split at h
     · cases h
     · cases h; exact ⟨⟨[], by simp⟩, Nat.le_refl _⟩
   | «local» name span =>
     intro s s' rhs h
-    simp only [expr1] at h
+    simp only [expr1_equation] at h
     split at h
     · cases h; exact ⟨⟨[], by simp⟩, Nat.le_refl _⟩
     · cases h
   | move name _ span =>
     intro s s' rhs h
-    simp only [expr1] at h
+    simp only [expr1_equation] at h
     split at h
     · cases h; exact ⟨⟨[], by simp⟩, Nat.le_refl _⟩
     · cases h
   | construct name _ extent =>
     intro s s' rhs h
-    simp only [expr1] at h
+    simp only [expr1_equation] at h
     cases h; exact ⟨⟨[], by simp⟩, Nat.le_refl _⟩
   | add l r site ihl ihr =>
     intro s s' rhs h
@@ -615,11 +616,11 @@ theorem expr1_materialized {scope : Scope} {s s' : State1} {e : Surface1.Expr} {
   | integer => simp [Surface1.Expr.materialized] at hmat
   | «local» => simp [Surface1.Expr.materialized] at hmat
   | move name _ span =>
-    simp only [expr1] at h
+    simp only [expr1_equation] at h
     split at h
     · cases h; rfl
     · cases h
-  | construct => simp only [expr1] at h; cases h; rfl
+  | construct => simp only [expr1_equation] at h; cases h; rfl
   | add l r site => obtain ⟨_, _, _, _, _, _, rfl, rfl⟩ := expr1_add h; rfl
 
 theorem expr1_plain {scope : Scope} {s s' : State1} {e : Surface1.Expr} {rhs : Rhs1}
@@ -627,12 +628,12 @@ theorem expr1_plain {scope : Scope} {s s' : State1} {e : Surface1.Expr} {rhs : R
     s' = s ∧ ∃ a, rhs = .scalar (.atom a) := by
   cases e with
   | integer =>
-    simp only [expr1] at h
+    simp only [expr1_equation] at h
     split at h
     · cases h
     · cases h; exact ⟨rfl, _, rfl⟩
   | «local» =>
-    simp only [expr1] at h
+    simp only [expr1_equation] at h
     split at h
     · cases h; exact ⟨rfl, _, rfl⟩
     · cases h
@@ -696,7 +697,7 @@ theorem expr_sim {Δ : Decls} (hΔ : Linear Δ) {ev : Ctx → Expr → Bool} (de
   induction e with
   | integer n suffix span =>
     intro s s' rhs senv cenv Γ new rest ret hexp hnew _ hinv hc hb
-    simp only [expr1] at hexp
+    simp only [expr1_equation] at hexp
     split at hexp
     · cases hexp
     · rename_i hsuf
@@ -711,7 +712,7 @@ theorem expr_sim {Δ : Decls} (hΔ : Linear Δ) {ev : Ctx → Expr → Bool} (de
       exact .inl ⟨_, _, rfl, .byte _, hinv⟩
   | «local» name span =>
     intro s s' rhs senv cenv Γ new rest ret hexp hnew _ hinv hc hb
-    simp only [expr1] at hexp
+    simp only [expr1_equation] at hexp
     split at hexp
     · rename_i x hx
       cases hexp
@@ -721,7 +722,7 @@ theorem expr_sim {Δ : Decls} (hΔ : Linear Δ) {ev : Ctx → Expr → Bool} (de
     · cases hexp
   | move name _ nameSpan =>
     intro s s' rhs senv cenv Γ new rest ret hexp hnew _ hinv hc hb
-    simp only [expr1] at hexp
+    simp only [expr1_equation] at hexp
     split at hexp
     · rename_i x hx
       cases hexp
@@ -731,7 +732,7 @@ theorem expr_sim {Δ : Decls} (hΔ : Linear Δ) {ev : Ctx → Expr → Bool} (de
     · cases hexp
   | construct name _ extent =>
     intro s s' rhs senv cenv Γ new rest ret hexp hnew _ hinv hc hb
-    simp only [expr1] at hexp
+    simp only [expr1_equation] at hexp
     cases hexp
     have hn : new = [] := by simpa using hnew
     subst hn
@@ -853,7 +854,7 @@ theorem body1_typed {scope : Scope} {s : State1} {name : String} {ty : Ty} {tySp
           ((written, ⟨s₁.next⟩) :: scope)
           ({ s₁ with next := s₁.next + 1 }.emit (.bind (.name ⟨s₁.next⟩) ty' rhs'.expr) rhs'.span nameSpan
             rhs'.operands (.named ⟨written⟩) rhs'.constructorSpan) rest = .ok p) := by
-  simp only [body1, body1Using, binderUsing_list, annotationUsing_list, State1.emitted_eq, bind, Except.bind] at h
+  simp only [body1, body1Using, expr1Using_list, binderUsing_list, annotationUsing_list, State1.emitted_eq, bind, Except.bind] at h
   cases hb : binder decls scope name nameSpan with
   | error e => rw [hb] at h; cases h
   | ok bound =>
@@ -881,7 +882,7 @@ theorem body1_destructure {scope : Scope} {s : State1} {name : String} {close : 
       body1 decls declarations context closeBrace scope
         (s₁.emit (.destructure ⟨name⟩ rhs'.expr) rhs'.span nameSpan rhs'.operands (.unnamed none)
             rhs'.constructorSpan) rest = .ok p := by
-  simp only [body1, body1Using, decide_eq_true_eq, bind, Except.bind] at h
+  simp only [body1, body1Using, expr1Using_list, decide_eq_true_eq, bind, Except.bind] at h
   by_cases hd : name ∈ decls
   · simp only [hd, ↓reduceIte] at h
     cases he : expr1 scope s rhs with
@@ -899,7 +900,7 @@ theorem body1_ret {scope : Scope} {s : State1} {value : Surface1.Expr} {operand 
     ∃ rhs' s₁, expr1 scope s value = .ok (rhs', s₁) ∧ rest = [] ∧
       p = ⟨declarations, (rhs'.asAtom s₁).2.bindings.reverse,
         .ret (rhs'.asAtom s₁).1.atom (rhs'.asAtom s₁).1.span, sp⟩ := by
-  simp only [body1, body1Using, reverseRows_result, List.append_nil, bind, Except.bind] at h
+  simp only [body1, body1Using, expr1Using_list, reverseRows_result, List.append_nil, bind, Except.bind] at h
   cases he : expr1 scope s value with
   | error e => rw [he] at h; cases h
   | ok q =>

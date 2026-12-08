@@ -104,29 +104,29 @@ private theorem expr1_spec (scope : Scope) (e : Surface1.Expr) :
   induction e with
   | integer value suffix span =>
     intro s rhs s' h
-    simp only [expr1] at h
+    simp only [expr1_equation] at h
     split at h
     · cases h
     · cases h; exact ⟨[], by simp, rfl, rfl, rfl, fun _ => rfl⟩
   | «local» name span =>
     intro s rhs s' h
-    simp only [expr1] at h
+    simp only [expr1_equation] at h
     split at h
     · cases h; exact ⟨[], by simp, rfl, rfl, rfl, fun _ => rfl⟩
     · cases h
   | move name keyword nameSpan =>
     intro s rhs s' h
-    simp only [expr1] at h
+    simp only [expr1_equation] at h
     split at h
     · cases h; exact ⟨[], by simp, rfl, rfl, rfl, fun _ => rfl⟩
     · cases h
   | construct name nameSpan extent =>
     intro s rhs s' h
-    simp only [expr1] at h
+    simp only [expr1_equation] at h
     cases h; exact ⟨[], by simp, rfl, rfl, rfl, fun _ => rfl⟩
   | add left right site ihl ihr =>
     intro s rhs s' h
-    simp only [expr1] at h
+    rw [expr1_equation] at h
     cases hl : expr1 scope s left with
     | error => simp [hl, bind, Except.bind] at h
     | ok pl =>
@@ -222,7 +222,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
     | bind name tail rhs nameSpan rhsSpan span =>
       cases tail with
       | typed ty tySpan =>
-        simp only [body1, body1Using, binderUsing_list, annotationUsing_list, State1.emitted_eq, bind, Except.bind] at h
+        simp only [body1, body1Using, expr1Using_list, binderUsing_list, annotationUsing_list, State1.emitted_eq, bind, Except.bind] at h
         cases hb : binder decls scope name nameSpan with
         | error => simp [hb] at h
         | ok bound =>
@@ -265,7 +265,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
                   rw [hl, ← bindingSlots_succ rhs _ hlen]
                 rw [this, hsites', hl]
       | destructure close =>
-        simp only [body1, body1Using, decide_eq_true_eq, bind, Except.bind] at h
+        simp only [body1, body1Using, expr1Using_list, decide_eq_true_eq, bind, Except.bind] at h
         by_cases hd : name ∈ decls
         · simp only [hd, ↓reduceIte] at h
           cases he : expr1 scope s rhs with
@@ -288,7 +288,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
             rw [this, hsites', hl]
         · simp [hd] at h
     | ret value operand span =>
-      simp only [body1, body1Using, reverseRows_result, List.append_nil, bind, Except.bind] at h
+      simp only [body1, body1Using, expr1Using_list, reverseRows_result, List.append_nil, bind, Except.bind] at h
       cases he : expr1 scope s value with
       | error => simp [he] at h
       | ok pe =>
@@ -359,7 +359,7 @@ private theorem body1_abort (decls : List String) (declarations : List (Name × 
     | bind name tail rhs nameSpan rhsSpan span =>
       cases tail with
       | typed ty tySpan =>
-        simp only [body1, body1Using, binderUsing_list, annotationUsing_list, State1.emitted_eq, bind, Except.bind] at h
+        simp only [body1, body1Using, expr1Using_list, binderUsing_list, annotationUsing_list, State1.emitted_eq, bind, Except.bind] at h
         cases hb : binder decls scope name nameSpan with
         | error => simp [hb] at h
         | ok bound =>
@@ -378,7 +378,7 @@ private theorem body1_abort (decls : List String) (declarations : List (Name × 
                 obtain ⟨st, hl⟩ := ih _ _ p h hend
                 exact ⟨st, getLast?_cons_of hl⟩
       | destructure close =>
-        simp only [body1, body1Using, decide_eq_true_eq, bind, Except.bind] at h
+        simp only [body1, body1Using, expr1Using_list, decide_eq_true_eq, bind, Except.bind] at h
         by_cases hd : name ∈ decls
         · simp only [hd, ↓reduceIte] at h
           cases he : expr1 scope s rhs with
@@ -389,7 +389,7 @@ private theorem body1_abort (decls : List String) (declarations : List (Name × 
             exact ⟨st, getLast?_cons_of hl⟩
         · simp [hd] at h
     | ret value operand span =>
-      simp only [body1, body1Using, reverseRows_result, List.append_nil, bind, Except.bind] at h
+      simp only [body1, body1Using, expr1Using_list, reverseRows_result, List.append_nil, bind, Except.bind] at h
       cases he : expr1 scope s value with
       | error => simp [he] at h
       | ok pe =>
@@ -525,7 +525,7 @@ private theorem expr1_refusalOf (scope : Scope) (e : Surface1.Expr) :
   induction e with
   | integer value suffix span =>
     intro s
-    cases suffix <;> simp [expr1, exprChecks, firstRefusal, refusalOf, Core.Slice0Rules.ExpectedTypeLiteral,
+    cases suffix <;> simp [expr1_equation, exprChecks, firstRefusal, refusalOf, Core.Slice0Rules.ExpectedTypeLiteral,
       throw, throwThe, MonadExceptOf.throw]
   | «local» name span =>
     intro s
@@ -538,7 +538,8 @@ private theorem expr1_refusalOf (scope : Scope) (e : Surface1.Expr) :
     rfl
   | add left right site ihl ihr =>
     intro s
-    simp only [expr1, exprChecks, firstRefusal_append, bind, Except.bind]
+    rw [expr1_equation]
+    simp only [exprChecks, firstRefusal_append, bind, Except.bind]
     rw [← ihl s]
     cases hl : expr1 scope s left with
     | error r => rfl
@@ -588,7 +589,7 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
       cases tail with
       | typed ty tySpan =>
         obtain ⟨hbref, hbval⟩ := binder_refusalOf decls scope name nameSpan
-        simp only [body1, body1Using, binderUsing_list, annotationUsing_list, State1.emitted_eq, bodyChecks, annotationCheck_eq, bind, Except.bind, firstRefusal_append,
+        simp only [body1, body1Using, expr1Using_list, binderUsing_list, annotationUsing_list, State1.emitted_eq, bodyChecks, annotationCheck_eq, bind, Except.bind, firstRefusal_append,
           firstRefusal_cons]
         cases hb : binder decls scope name nameSpan with
         | error r => rw [hb] at hbref; rw [← hbref]; rfl
@@ -623,7 +624,7 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
                 rw [← hl]
                 exact ih _ _
       | destructure close =>
-        simp only [body1, body1Using, decide_eq_true_eq, State1.emitted_eq, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
+        simp only [body1, body1Using, expr1Using_list, decide_eq_true_eq, State1.emitted_eq, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
         by_cases hd : name ∈ decls
         · simp only [hd, ↓reduceIte, Option.none_or]
           rw [← expr1_refusalOf scope rhs s]
@@ -640,7 +641,7 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
             exact ih _ _
         · simp [hd, refusalOf, throw, throwThe, MonadExceptOf.throw]
     | ret value operand span =>
-      simp only [body1, body1Using, reverseRows_result, List.append_nil, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
+      simp only [body1, body1Using, expr1Using_list, reverseRows_result, List.append_nil, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
       rw [← expr1_refusalOf scope value s]
       cases he : expr1 scope s value with
       | error r => rfl

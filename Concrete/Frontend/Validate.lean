@@ -1420,14 +1420,14 @@ private theorem expr1_inv {project : Project} {scope : Scope} (e : ConcreteSpec.
   | «local» name span =>
     intro s hs he
     have hspan := he span (by simp [ConcreteSpec.Surface1.Expr.spans])
-    unfold expr1
+    simp only [expr1_equation]
     cases scope.lookup name with
     | some x => exact ⟨hs, hspan, by simpa [Rhs1.operands] using hspan, by simp [Rhs1.constructorSpan]⟩
     | none => exact surfaceRefusal1_binds hspan rfl
   | move name keyword nameSpan =>
     intro s hs he
     have hspan := he nameSpan (by simp [ConcreteSpec.Surface1.Expr.spans])
-    unfold expr1
+    simp only [expr1_equation]
     cases scope.lookup name with
     | some x => exact ⟨hs, hspan, by simpa [Rhs1.operands] using hspan, by simp [Rhs1.constructorSpan]⟩
     | none => exact surfaceRefusal1_binds hspan rfl
@@ -1445,7 +1445,7 @@ private theorem expr1_inv {project : Project} {scope : Scope} (e : ConcreteSpec.
       fun sp h => he sp (by simp [ConcreteSpec.Surface1.Expr.spans, h])
     have hsite := he site (by simp [ConcreteSpec.Surface1.Expr.spans])
     have ihl := ihl s hs hl
-    unfold expr1
+    rw [expr1_equation]
     simp only [Bind.bind, Except.bind, Pure.pure, Except.pure]
     cases hL : expr1 scope s left with
     | error r => rw [hL] at ihl; exact ihl
@@ -1510,7 +1510,7 @@ private theorem body1_inv {project : Project} {decls : List String}
       | typed ty tySpan =>
         have hty := hst tySpan (by simp [ConcreteSpec.Surface1.Statement.spans,
           ConcreteSpec.Surface1.LetTail.spans])
-        simp only [body1, body1Using, binderUsing_list, annotationUsing_list, State1.emitted_eq, Bind.bind, Except.bind]
+        simp only [body1, body1Using, expr1Using_list, binderUsing_list, annotationUsing_list, State1.emitted_eq, Bind.bind, Except.bind]
         cases hB : binder decls scope name nameSpan with
         | error r =>
           unfold binder at hB
@@ -1559,7 +1559,7 @@ private theorem body1_inv {project : Project} {decls : List String}
                 exact ih _ _ (hs₁.fresh.emit_named _ written _ hfresh hspan.1 hname hspan.2.1 hspan.2.2
                   (lowered.operands_bind _ _) (rhs1_constructs_bind _ _ _)) hrest
       | destructure close =>
-        simp only [body1, body1Using, decide_eq_true_eq, Bind.bind, Except.bind]
+        simp only [body1, body1Using, expr1Using_list, decide_eq_true_eq, Bind.bind, Except.bind]
         by_cases hd : name ∈ decls
         · simp only [hd, ↓reduceIte]
           have he := expr1_inv rhs s hs hrhs
@@ -1577,7 +1577,7 @@ private theorem body1_inv {project : Project} {decls : List String}
       have hv : ∀ sp ∈ value.spans, SurfaceSpanBinds project sp :=
         fun sp h => hst sp (by simp [ConcreteSpec.Surface1.Statement.spans, h])
       have he := expr1_inv value s hs hv
-      simp only [body1, body1Using, reverseRows_result, List.append_nil, Bind.bind, Except.bind]
+      simp only [body1, body1Using, expr1Using_list, reverseRows_result, List.append_nil, Bind.bind, Except.bind]
       cases hE : expr1 scope s value with
       | error r => rw [hE] at he; exact he
       | ok pair =>

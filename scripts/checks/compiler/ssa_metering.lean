@@ -252,7 +252,9 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
     (parent == `Concrete.Memory.SSAStaticCheck.orderSources && name == `Nat.beq) ||
     (name == `Nat.mul &&
       [check ++ `reachUsing, `ConcreteSpec.NameTrie.indexDeclarations._f,
-       `ConcreteSpec.StageInterface.SurfacePreparation.declaredWithWork].contains parent) ||
+       `ConcreteSpec.StageInterface.SurfacePreparation.declaredWithWork,
+       `ConcreteSpec.StageInterface.SurfacePreparation.resolveLocalWithWork,
+       `ConcreteSpec.StageInterface.SurfacePreparation.extendLocalsWithWork].contains parent) ||
     ([`Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_1,
       `Concrete.Memory.SSAStaticCheck.equalFields._sparseCasesOn_2].contains parent &&
       name == `ConcreteSpec.StageInterface.LayoutFields.rec) ||
@@ -298,6 +300,8 @@ private def audit (plant : Option Name) : MetaM Unit := do
     `ConcreteSpec.NameTrie.indexDeclarations,
     `ConcreteSpec.StageInterface.SurfacePreparation.bodyContext,
     `ConcreteSpec.StageInterface.SurfacePreparation.declaredWithWork,
+    `ConcreteSpec.StageInterface.SurfacePreparation.resolveLocalWithWork,
+    `ConcreteSpec.StageInterface.SurfacePreparation.extendLocalsWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.reverseRowsWithWork] (fun name => [name])
   let mut seen : NameSet := {}
