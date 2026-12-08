@@ -1514,34 +1514,35 @@ def StraightProgram.readsAt (p : StraightProgram) (position : Nat) : List (Concr
 
 /-- An indexed read distinguishes the slot immediately after the last row
 from indices beyond it. The work counts the visited cells or empty case. -/
-private def rowWithWork {α : Type} : List α → Nat → Option α × Bool × Nat
-  | [], 0 => (none, true, 1)
-  | [], _ + 1 => (none, false, 1)
-  | row :: _, 0 => (some row, false, 1)
-  | _ :: tail, n + 1 =>
-    let (row, atEnd, work) := rowWithWork tail n
-    (row, atEnd, work + 1)
+private def rowWithWork {α : Type} : List α → Nat → WorkM Unit → WorkM (Option α × Bool)
+  | [], 0, work => work.bind fun _ => (WorkM.charge 1).bind fun _ => pure (none, true)
+  | [], _ + 1, work => work.bind fun _ => (WorkM.charge 1).bind fun _ => pure (none, false)
+  | row :: _, 0, work => work.bind fun _ => (WorkM.charge 1).bind fun _ => pure (some row, false)
+  | _ :: tail, n + 1, work => rowWithWork tail n (work.bind fun _ => WorkM.charge 1)
 
-private theorem rowWithWork_value {α : Type} (xs : List α) (n : Nat) :
-    (rowWithWork xs n).1 = xs[n]? := by
-  induction xs generalizing n with
+private theorem rowWithWork_value {α : Type} (xs : List α) (n : Nat) (work : WorkM Unit) :
+    (rowWithWork xs n work).result.1 = xs[n]? := by
+  induction xs generalizing n work with
   | nil => cases n <;> rfl
-  | cons x xs ih => cases n <;> simp [rowWithWork, ih]
+  | cons x xs ih => cases n <;> simp [rowWithWork, ih, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
 
-private theorem rowWithWork_end {α : Type} (xs : List α) (n : Nat) :
-    (rowWithWork xs n).2.1 = decide (n = xs.length) := by
-  induction xs generalizing n with
+private theorem rowWithWork_end {α : Type} (xs : List α) (n : Nat) (work : WorkM Unit) :
+    (rowWithWork xs n work).result.2 = decide (n = xs.length) := by
+  induction xs generalizing n work with
   | nil => cases n <;> rfl
-  | cons x xs ih => cases n <;> simp [rowWithWork, ih]
+  | cons x xs ih => cases n <;> simp [rowWithWork, ih, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
 
-private theorem rowWithWork_work {α : Type} (xs : List α) (n : Nat) :
-    (rowWithWork xs n).2.2 ≤ xs.length + 1 := by
-  induction xs generalizing n with
+private theorem rowWithWork_work {α : Type} (xs : List α) (n : Nat) (work : WorkM Unit) :
+    (rowWithWork xs n work).cost ≤ work.cost + xs.length + 1 := by
+  induction xs generalizing n work with
   | nil => cases n <;> exact Nat.le_refl _
   | cons x xs ih =>
     cases n with
-    | zero => simp [rowWithWork]
-    | succ n => simpa [rowWithWork] using ih n
+    | zero => simp [rowWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+    | succ n =>
+      have tail := ih n (work.bind fun _ => WorkM.charge 1)
+      simp only [rowWithWork, WorkM.bind, WorkM.charge, List.length_cons] at tail ⊢
+      omega
 
 def StraightBinding.destinationWidth (binding : StraightBinding) : Nat :=
   (binding.destination.map fun x => x.id.log2 + 1).getD 0
@@ -1564,32 +1565,38 @@ private theorem hasBinding_eq (x : Var) (candidate : Option Var) :
     · have unequal : (y == x) = false := by simp [same]
       simp [hasBinding, unequal]
 
-private def findBindingWithWork (x : Var) : List LocatedStraightBinding → Option Surface0.Span × Nat
-  | [] => (none, 1)
-  | row :: rest =>
-    let work := row.statement.destinationWidth + 1
-    if hasBinding x row.statement.destination then (some row.declarationSpan, work)
-    else
-      let (span, tail) := findBindingWithWork x rest
-      (span, work + tail)
+private def findBindingWithWork (x : Var) :
+    List LocatedStraightBinding → WorkM Unit → WorkM (Option Surface0.Span)
+  | [], work => work.bind fun _ => (WorkM.charge 1).bind fun _ => pure none
+  | row :: rest, work =>
+    let spent := work.bind fun _ => WorkM.charge (row.statement.destinationWidth + 1)
+    if hasBinding x row.statement.destination then spent.bind fun _ => pure (some row.declarationSpan)
+    else findBindingWithWork x rest spent
 
-private theorem findBindingWithWork_result (x : Var) (bindings : List LocatedStraightBinding) :
-    (findBindingWithWork x bindings).1 =
+private theorem findBindingWithWork_result (x : Var) (bindings : List LocatedStraightBinding)
+    (work : WorkM Unit) :
+    (findBindingWithWork x bindings work).result =
       (bindings.find? (fun b => b.statement.destination == some x)).map (·.declarationSpan) := by
-  induction bindings with
+  induction bindings generalizing work with
   | nil => rfl
   | cons row rest ih =>
     simp only [findBindingWithWork, hasBinding_eq, List.find?_cons]
-    split <;> simp [*, Option.map]
+    split <;> simp [*, Option.map, WorkM.bind, Pure.pure, WorkM.pure]
 
-private theorem findBindingWithWork_work_le (x : Var) (bindings : List LocatedStraightBinding) :
-    (findBindingWithWork x bindings).2 ≤
-      bindings.length + (bindings.map (·.statement.destinationWidth)).sum + 1 := by
-  induction bindings with
+private theorem findBindingWithWork_work_le (x : Var) (bindings : List LocatedStraightBinding)
+    (work : WorkM Unit) :
+    (findBindingWithWork x bindings work).cost ≤
+      work.cost + bindings.length + (bindings.map (·.statement.destinationWidth)).sum + 1 := by
+  induction bindings generalizing work with
   | nil => exact Nat.le_refl _
   | cons row rest ih =>
     simp only [findBindingWithWork, List.length_cons, List.map_cons, List.sum_cons]
-    split <;> omega
+    split
+    · simp only [WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+      omega
+    · have tail := ih (work.bind fun _ => WorkM.charge (row.statement.destinationWidth + 1))
+      simp only [WorkM.bind, WorkM.charge] at tail ⊢
+      omega
 
 private def StraightBinding.diagnosticReads (b : StraightBinding) : List ConcreteSpec.Atom :=
   match b.rhs with
@@ -1694,53 +1701,54 @@ def StraightProgram.locate (p : StraightProgram) : WrittenOccurrence → Option 
 /-- Meter the lookup named by a refusal. The end sentinel removes a
 separate length traversal when locating an operation or its operand. -/
 def StraightProgram.locateWithWork (p : StraightProgram) :
-    WrittenOccurrence → Option Surface0.Span × Nat
+    WrittenOccurrence → WorkM (Option Surface0.Span)
   | .declaration index =>
-    let (row, _, work) := rowWithWork p.declarations index
-    (row.map Prod.snd, work)
+    (rowWithWork p.declarations index (pure ())).bind fun (row, _) => pure (row.map Prod.snd)
   | .binder position =>
-    let (row, _, work) := rowWithWork p.bindings position
-    (row.map (·.declarationSpan), work)
+    (rowWithWork p.bindings position (pure ())).bind fun (row, _) => pure (row.map (·.declarationSpan))
   | .operation position =>
-    let (row, atEnd, work) := rowWithWork p.bindings position
-    (if atEnd then some p.endSpan else row.map (·.operationSpan), work)
+    (rowWithWork p.bindings position (pure ())).bind fun (row, atEnd) =>
+      pure (if atEnd then some p.endSpan else row.map (·.operationSpan))
   | .operand position slot =>
-    let (row, atEnd, work) := rowWithWork p.bindings position
-    let operand := p.operandAtWithWork row atEnd slot
-    (operand.result, work + operand.cost + 2)
+    (rowWithWork p.bindings position (pure ())).bind fun (row, atEnd) =>
+      (WorkM.charge 2).bind fun _ => p.operandAtWithWork row atEnd slot
   | .constructorName position =>
-    let (row, _, work) := rowWithWork p.bindings position
-    (row.bind (·.constructorSpan), work)
-  | .annotation _ => (none, 1)
-  | .binding x => findBindingWithWork x p.bindings
+    (rowWithWork p.bindings position (pure ())).bind fun (row, _) =>
+      pure (row.bind (·.constructorSpan))
+  | .annotation _ => (WorkM.charge 1).bind fun _ => pure none
+  | .binding x => findBindingWithWork x p.bindings (pure ())
 
 theorem StraightProgram.locateWithWork_result (p : StraightProgram) (occurrence : WrittenOccurrence) :
-    (p.locateWithWork occurrence).1 = p.locate occurrence := by
-  cases occurrence <;> simp only [locateWithWork, locate, readsAt, rowWithWork_value,
-    rowWithWork_end, decide_eq_true_eq, findBindingWithWork_result, operandAtWithWork_result]
+    (p.locateWithWork occurrence).result = p.locate occurrence := by
+  cases occurrence <;> simp only [locateWithWork, locate, readsAt, WorkM.bind, WorkM.charge,
+    Pure.pure, WorkM.pure, rowWithWork_value, rowWithWork_end, decide_eq_true_eq,
+    findBindingWithWork_result, operandAtWithWork_result]
 
 theorem StraightProgram.locateWithWork_work_le (p : StraightProgram) (occurrence : WrittenOccurrence) :
-    (p.locateWithWork occurrence).2 ≤ p.declarations.length + p.bindings.length + p.destinationWidths + 6 := by
+    (p.locateWithWork occurrence).cost ≤ p.declarations.length + p.bindings.length + p.destinationWidths + 6 := by
   cases occurrence with
   | declaration i =>
-    have bound := rowWithWork_work p.declarations i
-    change (rowWithWork p.declarations i).2.2 ≤ _
+    have bound := rowWithWork_work p.declarations i (pure ())
+    change (rowWithWork p.declarations i (pure ())).cost + 0 ≤ _
+    change (rowWithWork p.declarations i (pure ())).cost ≤ 0 + p.declarations.length + 1 at bound
     omega
   | binder pos | operation pos | constructorName pos =>
-    have bound := rowWithWork_work p.bindings pos
-    change (rowWithWork p.bindings pos).2.2 ≤ _
+    have bound := rowWithWork_work p.bindings pos (pure ())
+    change (rowWithWork p.bindings pos (pure ())).cost + 0 ≤ _
+    change (rowWithWork p.bindings pos (pure ())).cost ≤ 0 + p.bindings.length + 1 at bound
     omega
-  | annotation pos => simp [locateWithWork]
+  | annotation pos => simp [locateWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   | binding x =>
-    have bound := findBindingWithWork_work_le x p.bindings
-    simp only [locateWithWork, StraightProgram.destinationWidths]
+    have bound := findBindingWithWork_work_le x p.bindings (pure ())
+    simp only [locateWithWork]
+    change (findBindingWithWork x p.bindings (pure ())).cost ≤ 0 + p.bindings.length + p.destinationWidths + 1 at bound
     omega
   | operand pos slot =>
-    have base := rowWithWork_work p.bindings pos
-    have operand := p.operandAtWithWork_bound (rowWithWork p.bindings pos).1
-      (rowWithWork p.bindings pos).2.1 slot
-    change (rowWithWork p.bindings pos).2.2 +
-      (p.operandAtWithWork (rowWithWork p.bindings pos).1 (rowWithWork p.bindings pos).2.1 slot).cost + 2 ≤ _
+    let row := rowWithWork p.bindings pos (pure ())
+    have base := rowWithWork_work p.bindings pos (pure ())
+    have operand := p.operandAtWithWork_bound row.result.1 row.result.2 slot
+    change row.cost + (2 + (p.operandAtWithWork row.result.1 row.result.2 slot).cost) ≤ _
+    change row.cost ≤ 0 + p.bindings.length + 1 at base
     omega
 
 /-- The occurrence a locus names at a body position. -/
@@ -1835,7 +1843,7 @@ private def relatedWithWork (p : StraightProgram) :
     List (Name × WrittenOccurrence) → WorkM (Option (List (Name × FileSpan)))
   | [] => pure (some [])
   | (label, occurrence) :: rest =>
-    WorkM.bind (WorkM.account (p.locateWithWork occurrence)) fun located =>
+    WorkM.bind (p.locateWithWork occurrence) fun located =>
       WorkM.bind (WorkM.charge 1) fun _ =>
         match located with
         | none => pure none
@@ -1850,7 +1858,7 @@ private theorem relatedWithWork_result (p : StraightProgram) (items : List (Name
   | nil => rfl
   | cons item rest ih =>
     obtain ⟨label, occurrence⟩ := item
-    simp only [relatedWithWork, WorkM.bind, WorkM.charge, WorkM.account_result,
+    simp only [relatedWithWork, WorkM.bind, WorkM.charge,
       StraightProgram.locateWithWork_result, List.mapM_cons]
     cases p.locate occurrence
     · rfl
@@ -1864,7 +1872,7 @@ private theorem relatedWithWork_work_le (p : StraightProgram) (items : List (Nam
   | cons item rest ih =>
     obtain ⟨label, occurrence⟩ := item
     have bound := p.locateWithWork_work_le occurrence
-    simp only [relatedWithWork, WorkM.bind, WorkM.charge, WorkM.account_result, WorkM.account_cost,
+    simp only [relatedWithWork, WorkM.bind, WorkM.charge,
       Pure.pure, WorkM.pure, List.length_cons, Nat.add_mul, Nat.one_mul]
     split <;> dsimp only <;> omega
 
@@ -1878,7 +1886,7 @@ private theorem relatedOccurrences_length (r : Admission.Refusal) :
 def AdmissionView.renderWithWork (v : AdmissionView) (r : Admission.Refusal) :
     WorkM (Option RefusalCause) :=
   WorkM.bind v.locatedWithWork fun p =>
-    WorkM.bind (WorkM.account (p.locateWithWork (primaryOccurrence r))) fun primary =>
+    WorkM.bind (p.locateWithWork (primaryOccurrence r)) fun primary =>
       WorkM.bind (WorkM.charge 1) fun _ =>
         match primary with
         | none => pure none
@@ -1895,7 +1903,7 @@ theorem AdmissionView.render_eq (v : AdmissionView) (r : Admission.Refusal) :
       let related ← (relatedOccurrences r).mapM fun (label, occurrence) =>
         (v.located.locate occurrence).map fun span => (label, surfaceFileSpan span)
       return .core v.context (surfaceFileSpan primary) related r) := by
-  simp only [render, renderWithWork, WorkM.bind, WorkM.charge, WorkM.account_result,
+  simp only [render, renderWithWork, WorkM.bind, WorkM.charge,
     locatedWithWork_result, StraightProgram.locateWithWork_result,
     relatedWithWork_result, Bind.bind, Option.bind]
   cases v.located.locate (primaryOccurrence r) with
@@ -1914,7 +1922,7 @@ theorem AdmissionView.render_work_le (v : AdmissionView) (r : Admission.Refusal)
   have sub := Nat.mul_le_mul_right (v.located.declarations.length + v.located.bindings.length + v.located.destinationWidths + 7)
     (relatedOccurrences_length r)
   rw [Nat.one_mul] at sub
-  simp only [renderWithWork, WorkM.bind, WorkM.charge, WorkM.account_result, WorkM.account_cost,
+  simp only [renderWithWork, WorkM.bind, WorkM.charge,
     Pure.pure, WorkM.pure, locatedWithWork_result]
   split <;> dsimp only <;> omega
 
