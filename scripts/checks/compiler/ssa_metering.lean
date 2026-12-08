@@ -538,7 +538,6 @@ private def audit (plant : Option Name) : MetaM Unit := do
     `ConcreteSpec.StageInterface.SurfacePreparation.declaredWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.resolveLocalWithWork,
     `ConcreteSpec.StageInterface.SurfacePreparation.extendLocalsWithWork,
-    `ConcreteSpec.StageInterface.SurfacePreparation.expr1Work,
     `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork] (fun name => [name])
   let mut seen : NameSet := {}
   for root in roots do
