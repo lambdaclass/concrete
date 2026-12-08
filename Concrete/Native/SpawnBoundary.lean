@@ -32,6 +32,9 @@ private def checkPrimitive (name : Name) (data : ExternAttrData) (authorized : B
   if name == ``IO.Process.spawn && !authorized then
     throw s!"unauthorized process creation {name}"
 
+private def irForeignData (decl : IR.Decl) : Option ExternAttrData :=
+  decl.casesOn (fun _ _ _ _ _ => none) (fun _ _ _ data => some data)
+
 -- The emitted IR also preserves edges that cannot be recovered from serialized attributes
 -- (for example a local csimp in a section) and the compiler's synthetic closures and wrappers.
 private def checkEmittedIR (env : Environment) (roots : Array Name) (requireSpawn : Bool) :
@@ -46,7 +49,7 @@ private def checkEmittedIR (env : Environment) (roots : Array Name) (requireSpaw
     if seen.contains item then continue
     seen := seen.insert item
     let some decl := IR.findEnvDecl env name | throw s!"missing compiled spawn-boundary declaration {name}"
-    if let .extern _ _ _ data := decl then
+    if let some data := irForeignData decl then
       checkPrimitive name data authorized
       reachedSpawn := reachedSpawn || name == ``IO.Process.spawn
     let ownedByStart := name == start ||
