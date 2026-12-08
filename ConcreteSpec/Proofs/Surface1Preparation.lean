@@ -288,7 +288,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
             rw [this, hsites', hl]
         · simp [hd] at h
     | ret value operand span =>
-      simp only [body1, body1Using, expr1Using_list, reverseRows_result, List.append_nil, bind, Except.bind] at h
+      simp only [body1, body1Using, expr1Using_list, WorkM.reverse_result, bind, Except.bind] at h
       cases he : expr1 scope s value with
       | error => simp [he] at h
       | ok pe =>
@@ -307,7 +307,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
           simp only [endSites, List.append_nil, bodySites, bindingSites_append, hsites_R, hadd]
           rw [← hsites]
     | call name site span =>
-      simp only [body1, body1Using, reverseRows_result, List.append_nil, bind, Except.bind] at h
+      simp only [body1, body1Using, WorkM.reverse_result, bind, Except.bind] at h
       by_cases hn : name = "abort"
       · subst hn
         cases rest with
@@ -389,7 +389,7 @@ private theorem body1_abort (decls : List String) (declarations : List (Name × 
             exact ⟨st, getLast?_cons_of hl⟩
         · simp [hd] at h
     | ret value operand span =>
-      simp only [body1, body1Using, expr1Using_list, reverseRows_result, List.append_nil, bind, Except.bind] at h
+      simp only [body1, body1Using, expr1Using_list, WorkM.reverse_result, bind, Except.bind] at h
       cases he : expr1 scope s value with
       | error => simp [he] at h
       | ok pe =>
@@ -401,7 +401,7 @@ private theorem body1_abort (decls : List String) (declarations : List (Name × 
           subst h
           cases hend
     | call name site span =>
-      simp only [body1, body1Using, reverseRows_result, List.append_nil, bind, Except.bind] at h
+      simp only [body1, body1Using, WorkM.reverse_result, bind, Except.bind] at h
       by_cases hn : name = "abort"
       · subst hn
         cases rest with
@@ -641,7 +641,7 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
             exact ih _ _
         · simp [hd, refusalOf, throw, throwThe, MonadExceptOf.throw]
     | ret value operand span =>
-      simp only [body1, body1Using, expr1Using_list, reverseRows_result, List.append_nil, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
+      simp only [body1, body1Using, expr1Using_list, WorkM.reverse_result, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
       rw [← expr1_refusalOf scope value s]
       cases he : expr1 scope s value with
       | error r => rfl
@@ -650,7 +650,7 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
         simp only [refusalOf, Option.none_or]
         cases rest <;> rfl
     | call name site span =>
-      simp only [body1, body1Using, reverseRows_result, List.append_nil, bodyChecks, firstRefusal_cons]
+      simp only [body1, body1Using, WorkM.reverse_result, bodyChecks, firstRefusal_cons]
       by_cases hn : name = "abort"
       · subst hn
         cases rest <;> rfl

@@ -376,10 +376,21 @@ private theorem emitRows_work {α β : Type} (emit : α → Option β × Nat)
 private def rowFromConditions {language : CoreLanguage} (origin : Origin)
     (conditions : List (SafetyCondition language.operands.Ty)) :
     Option (SiteId × List (StageInterface.Discharge language)) := do
-  let [condition] := conditions | none
-  if condition.trap != .overflow then none else
+  let condition ← conditions.head?
+  if !conditions.tail.isEmpty || condition.trap != .overflow then none else
   return (origin.operation, [⟨origin.operation, origin.evidenceKey,
     ⟨origin.operation, .safety, condition.discriminator⟩, condition.trap, condition.operands⟩])
+
+private theorem rowFromConditions_eq {language : CoreLanguage} (origin : Origin)
+    (conditions : List (SafetyCondition language.operands.Ty)) :
+    rowFromConditions (language := language) origin conditions = (do
+      let [condition] := conditions | none
+      if condition.trap != .overflow then none else
+      return (origin.operation, [⟨origin.operation, origin.evidenceKey,
+        ⟨origin.operation, .safety, condition.discriminator⟩, condition.trap, condition.operands⟩])) := by
+  cases conditions with
+  | nil => rfl
+  | cons condition rest => cases rest <;> rfl
 
 private def dischargeRow {language : CoreLanguage}
     (safety : CoreOperation language.operands → List (SafetyCondition language.operands.Ty))
@@ -432,7 +443,7 @@ theorem InputBatch.encode_eq {language} {input : CoreInput language} (checked : 
   · rfl
   · congr 1
     funext discharge
-    simp only [dischargeRow, rowFromConditions, originLookup_eq, operationLookup_eq checked.represents]
+    simp only [dischargeRow, rowFromConditions_eq, originLookup_eq, operationLookup_eq checked.represents]
 
 /-- The checked entry emits the very batch returned by admission. Its producer
 equality already authorizes every row, so it need not compare the batch against

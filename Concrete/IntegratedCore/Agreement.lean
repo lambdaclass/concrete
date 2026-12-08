@@ -235,7 +235,8 @@ private theorem decl_model (p : StraightProgram) (ok : DeclsOk (List.map Prod.sn
       have key := List.mem_map_of_mem (f := StructDecl.name) member
       rw [beq_iff_eq.mp same] at key
       simpa [StraightProgram.decls, Function.comp_def] using key
-    unfold Declarations.emptyLinear StraightProgram.decls
+    rw [Declarations.emptyLinear_eq]
+    unfold StraightProgram.decls
     have filt (xs : List (ConcreteSpec.Name × Surface0.Span)) (unique : (xs.map Prod.fst).Nodup) :
         ((xs.map fun (name, _) => (nominal name, decl name)).filter (fun e => e.1 == nominal n)) =
           (if n ∈ xs.map Prod.fst then [(nominal n, decl n)] else []) := by

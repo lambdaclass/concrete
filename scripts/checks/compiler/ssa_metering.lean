@@ -329,6 +329,7 @@ private def reviewedRecursion (parent name : Name) : Bool :=
        `ConcreteSpec.IndexedContext.readAtomsFromWithWork,
        `ConcreteSpec.IndexedContext.emitPendingWithWork,
        `ConcreteSpec.IndexedContext.finishRowsWithWork,
+       `ConcreteSpec.StageInterface.operandSpanWithWork,
        `ConcreteSpec.StageInterface.straightOperationsFrom,
        `ConcreteSpec.StageInterface.bindingOriginsFrom].contains parent ||
       [`ConcreteSpec.StageInterface.rowWithWork, `ConcreteSpec.StageInterface.findBindingWithWork,
@@ -343,7 +344,8 @@ private def reviewedRecursion (parent name : Name) : Bool :=
   (parent == `ConcreteSpec.StageInterface.SurfacePreparation.expr1WithWork &&
     name == `ConcreteSpec.Surface1.Expr.brecOn) ||
   (parent == static ++ `equalLayout && name == `ConcreteSpec.StageInterface.Layout.brecOn) ||
-  (parent == `ConcreteSpec.IndexedContext.bitsWork && name == `Nat.brecOn) ||
+  (name == `Nat.brecOn &&
+    [`ConcreteSpec.IndexedContext.bitsWork, `ConcreteSpec.StageInterface.earlyLiteralBytes].contains parent) ||
   (parent == check ++ `flood && name == `Nat.brecOn) ||
   (parent == check ++ `argumentEvents && name == `Concrete.Interfaces.Args.brecOn)
 
@@ -421,17 +423,13 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
      `ConcreteSpec.StageInterface.SurfacePreparation.expr0Work._f,
      `ConcreteSpec.WorkM.attach,
      `ConcreteSpec.StageInterface.checkViewWithWork,
+     `ConcreteSpec.StageInterface.AdmissionView.locatedWithWork,
+     `ConcreteSpec.StageInterface.StraightProgram.locateWithWork,
      `ConcreteSpec.Admission.emitSelectionWithWork,
      `ConcreteSpec.Admission.emitSelectionWork._f].contains parent) ||
-  -- Slice 0 tests whether anything follows a return by inspecting the next list cell.
-  (name == `List.rec &&
-    parent == `ConcreteSpec.StageInterface.Declarations.emptyLinear._sparseCasesOn_1) ||
   -- Refusal rendering compares identities only after checking their widths.
   ([`ConcreteSpec.StageInterface.hasBinding, `ConcreteSpec.StageInterface.hasBinding._lam_0].contains parent &&
     [`ConcreteSpec.instDecidableEqVar, `Nat.beq].contains name) ||
-  -- Each converted Slice 0 row reserves its at most two operand spans and reversal.
-  (parent == `ConcreteSpec.StageInterface.locatedRowsWithWork._f &&
-    [`List.map, `List.reverse].contains name) ||
   -- The fixed-width key worker charges each indexed bit query.
   (parent == `ConcreteSpec.IndexedContext.bitsWork._f && name == `Nat.testBit) ||
   -- These projected types describe early operands; the corresponding evaluator is unused.
@@ -443,15 +441,16 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   (parent == `ConcreteSpec.StageInterface.earlySafety._sparseCasesOn_4 &&
     name == `ConcreteSpec.StageInterface.EarlyExpr.rec) ||
   (parent == `ConcreteSpec.StageInterface.earlyIntRead &&
-    [`ConcreteSpec.Core.toBits, `ConcreteSpec.Core.Mem.leBytes, `ConcreteSpec.Core.IntTy.byteSize, `UInt8.ofNat, `List.map,
+    [`ConcreteSpec.Core.toBits, `ConcreteSpec.Core.IntTy.byteSize,
      `ConcreteSpec.Core.instDecidableEqIntTy].contains name) ||
+  (parent == `ConcreteSpec.StageInterface.earlyLiteralBytes._f &&
+    [`Nat.div, `Nat.mod, `Nat.modCore, `UInt8.ofNat].contains name) ||
   (parent == `ConcreteSpec.IndexedContext.requireStraightTypeWithWork &&
     name == `ConcreteSpec.instDecidableEqTy) ||
   (parent == `ConcreteSpec.IndexedContext.permitsAdditionWithWork &&
     [`ConcreteSpec.instDecidableEqIntTy, `ConcreteSpec.IntTy.min, `ConcreteSpec.IntTy.max].contains name) ||
 
   (parent == `ConcreteSpec.StageInterface.CoreInput.decode && name == `ConcreteSpec.Core.instDecidableEqSliceId) ||
-  (parent == `ConcreteSpec.StageInterface.StraightProgram.locateWithWork && name == `List.zip) ||
   (name == `Array.push &&
     [`ConcreteSpec.StageInterface.AdmissionView.originTableWithWork,
      `ConcreteSpec.StageInterface.bindingOriginsFrom._f,
@@ -461,9 +460,6 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
      `ConcreteSpec.IndexedContext.knownAddWithWork,
      `ConcreteSpec.IndexedContext.permitsAdditionWithWork].contains parent) ||
 
-  -- A safety row requires an exact singleton, so these projections inspect at most two cells.
-  (name == `List.rec && [`ConcreteSpec.Admission.rowFromConditions._sparseCasesOn_1,
-    `ConcreteSpec.Admission.rowFromConditions._sparseCasesOn_2].contains parent) ||
   (parent == `ConcreteSpec.StageInterface.earlySafetyWithWork && name == `Nat.mul) ||
   (parent == `ConcreteSpec.Core.KeyConstruct.countsToward &&
     name == `ConcreteSpec.Core.instDecidableEqConstructKind) ||

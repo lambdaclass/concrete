@@ -900,7 +900,7 @@ theorem body1_ret {scope : Scope} {s : State1} {value : Surface1.Expr} {operand 
     ∃ rhs' s₁, expr1 scope s value = .ok (rhs', s₁) ∧ rest = [] ∧
       p = ⟨declarations, (rhs'.asAtom s₁).2.bindings.reverse,
         .ret (rhs'.asAtom s₁).1.atom (rhs'.asAtom s₁).1.span, sp⟩ := by
-  simp only [body1, body1Using, expr1Using_list, reverseRows_result, List.append_nil, bind, Except.bind] at h
+  simp only [body1, body1Using, expr1Using_list, WorkM.reverse_result, bind, Except.bind] at h
   cases he : expr1 scope s value with
   | error e => rw [he] at h; cases h
   | ok q =>
@@ -916,7 +916,7 @@ theorem body1_call {scope : Scope} {s : State1} {name : String} {site sp : Surfa
     {rest : List Surface1.Statement} {p : StraightProgram}
     (h : body1 decls declarations context closeBrace scope s (.call name site sp :: rest) = .ok p) :
     name = "abort" ∧ rest = [] ∧ p = ⟨declarations, s.bindings.reverse, .abort, site⟩ := by
-  simp only [body1, body1Using, reverseRows_result, List.append_nil, bind, Except.bind] at h
+  simp only [body1, body1Using, WorkM.reverse_result, bind, Except.bind] at h
   by_cases hn : name = "abort"
   · simp only [hn, ↓reduceIte, pure, Except.pure] at h
     cases rest with

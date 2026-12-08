@@ -561,9 +561,20 @@ abbrev Declarations := AList DeclId StructDecl
 /-- Resolve a unique declared, non-Copy, empty struct. Both the qualified
 identity and the spec declaration must agree. -/
 def Declarations.emptyLinear (env : Declarations) (id : DeclId) : Bool :=
-  match env.filter (fun entry => entry.1 == id) with
-  | [(_, decl)] => decl.name == id.name && !decl.copy && decl.fields.isEmpty
-  | _ => false
+  let selected := env.filter (fun entry => entry.1 == id)
+  match selected.head? with
+  | some (_, decl) => selected.tail.isEmpty && decl.name == id.name && !decl.copy && decl.fields.isEmpty
+  | none => false
+
+theorem Declarations.emptyLinear_eq (env : Declarations) (id : DeclId) :
+    env.emptyLinear id =
+      (match env.filter (fun entry => entry.1 == id) with
+       | [(_, decl)] => decl.name == id.name && !decl.copy && decl.fields.isEmpty
+       | _ => false) := by
+  unfold emptyLinear
+  cases env.filter (fun entry => entry.1 == id) with
+  | nil => rfl
+  | cons entry rest => cases entry; cases rest <;> rfl
 
 abbrev LayoutOf (Ty : Type) := Declarations → Target → Ty → Option Layout
 
@@ -758,11 +769,22 @@ def earlyPermit (own : Own.State) : EarlyExpr → Option Own.State
   | .constructEmpty _ => some own
   | .consumeEmpty _ rhs => earlyPermit own rhs
 
+/-- Emit the same little-endian octets as the logical memory encoder. On the
+safety path the count is the scalar type's byte size, at most eight. -/
+private def earlyLiteralBytes : Nat → Nat → List UInt8
+  | 0, _ => []
+  | count + 1, value => UInt8.ofNat (value % 256) :: earlyLiteralBytes count (value / 256)
+
+private theorem earlyLiteralBytes_eq (count value : Nat) :
+    earlyLiteralBytes count value = (Mem.leBytes count value).map (fun b => UInt8.ofNat b.val) := by
+  induction count generalizing value with
+  | zero => rfl
+  | succ count ih => simp only [earlyLiteralBytes, Mem.leBytes, List.map_cons, ih]
+
 private def earlyIntRead (ty : Core.IntTy) : EarlyOperand → Option (EarlyTy × OperandRead)
   | .literal (.int actual n) =>
     if ty = actual then
-      some (.scalar (.int ty), .literal ((Mem.leBytes ty.byteSize (toBits ty n)).map
-        fun b => UInt8.ofNat b.val))
+      some (.scalar (.int ty), .literal (earlyLiteralBytes ty.byteSize (toBits ty n)))
     else none
   | .copy localId => some (.scalar (.int ty), .copy ⟨localId.id⟩ [])
   | _ => none
@@ -1590,6 +1612,73 @@ private theorem StraightBinding.diagnosticReads_length_le (b : StraightBinding) 
   | scalar e => cases e <;> simp
   | move | construct => simp
 
+/-- Walk the reads and spans together, stopping as soon as either ends. -/
+private def operandSpanWithWork :
+    List ConcreteSpec.Atom → List Surface0.Span → Nat → WorkM (Option Surface0.Span)
+  | [], _, _ | _, [], _ => WorkM.bind (WorkM.charge 1) fun _ => pure none
+  | _ :: _, span :: _, 0 => WorkM.bind (WorkM.charge 1) fun _ => pure (some span)
+  | _ :: reads, _ :: spans, slot + 1 =>
+    WorkM.bind (WorkM.charge 1) fun _ => operandSpanWithWork reads spans slot
+
+private theorem operandSpanWithWork_result (reads : List ConcreteSpec.Atom)
+    (spans : List Surface0.Span) (slot : Nat) :
+    (operandSpanWithWork reads spans slot).result = ((reads.zip spans)[slot]?).map Prod.snd := by
+  induction reads generalizing spans slot with
+  | nil => cases spans <;> cases slot <;> rfl
+  | cons read rest ih =>
+    cases spans <;> cases slot <;> simp [operandSpanWithWork, WorkM.bind, Pure.pure, WorkM.pure, ih]
+
+private theorem operandSpanWithWork_bound (reads : List ConcreteSpec.Atom)
+    (spans : List Surface0.Span) (slot : Nat) :
+    (operandSpanWithWork reads spans slot).cost ≤ reads.length + 1 := by
+  induction reads generalizing spans slot with
+  | nil => cases spans <;> cases slot <;> exact Nat.le_refl _
+  | cons read rest ih =>
+    cases spans <;> cases slot <;> simp only [operandSpanWithWork, WorkM.bind, WorkM.charge,
+      Pure.pure, WorkM.pure, List.length_cons]
+    · omega
+    · omega
+    · omega
+    · rename_i spans slot
+      have tail := ih spans slot
+      omega
+
+private def StraightProgram.operandAtWithWork (p : StraightProgram)
+    (row : Option LocatedStraightBinding) (atEnd : Bool) (slot : Nat) :
+    WorkM (Option Surface0.Span) :=
+  if atEnd then
+    match p.ending with
+    | .ret a result => operandSpanWithWork [a.toCore] [result] slot
+    | .abort => operandSpanWithWork [] [] slot
+  else
+    match row with
+    | some b => operandSpanWithWork b.statement.diagnosticReads b.operandSpans slot
+    | none => operandSpanWithWork [] [] slot
+
+private theorem StraightProgram.operandAtWithWork_result (p : StraightProgram) (position slot : Nat) :
+    (p.operandAtWithWork p.bindings[position]? (decide (position = p.bindings.length)) slot).result =
+      (p.readsAt position)[slot]?.map Prod.snd := by
+  simp only [operandAtWithWork, readsAt, decide_eq_true_eq]
+  split
+  · cases p.ending <;> simp [operandSpanWithWork_result]
+  · cases p.bindings[position]? <;> simp [operandSpanWithWork_result, StraightBinding.diagnosticReads_eq]
+
+private theorem StraightProgram.operandAtWithWork_bound (p : StraightProgram)
+    (row : Option LocatedStraightBinding) (atEnd : Bool) (slot : Nat) :
+    (p.operandAtWithWork row atEnd slot).cost ≤ 3 := by
+  cases atEnd
+  · cases row with
+    | none =>
+      exact Nat.le_trans (operandSpanWithWork_bound [] [] slot) (by decide)
+    | some binding =>
+      exact Nat.le_trans (operandSpanWithWork_bound _ _ _) (by
+        have width := binding.statement.diagnosticReads_length_le
+        omega)
+  · unfold operandAtWithWork
+    cases p.ending with
+    | abort => exact Nat.le_trans (operandSpanWithWork_bound [] [] slot) (by decide)
+    | ret a result => exact Nat.le_trans (operandSpanWithWork_bound [a.toCore] [result] slot) (by simp)
+
 /-- The span of a written occurrence. -/
 def StraightProgram.locate (p : StraightProgram) : WrittenOccurrence → Option Surface0.Span
   | .declaration index => p.declarations[index]?.map Prod.snd
@@ -1617,13 +1706,8 @@ def StraightProgram.locateWithWork (p : StraightProgram) :
     (if atEnd then some p.endSpan else row.map (·.operationSpan), work)
   | .operand position slot =>
     let (row, atEnd, work) := rowWithWork p.bindings position
-    let reads := if atEnd then
-      match p.ending with
-      | .ret a result => [(a.toCore, result)]
-      | .abort => []
-    else (row.map fun b => b.statement.diagnosticReads.zip b.operandSpans).getD []
-    let (operand, _, indexed) := rowWithWork reads slot
-    (operand.map Prod.snd, work + indexed + 2)
+    let operand := p.operandAtWithWork row atEnd slot
+    (operand.result, work + operand.cost + 2)
   | .constructorName position =>
     let (row, _, work) := rowWithWork p.bindings position
     (row.bind (·.constructorSpan), work)
@@ -1633,7 +1717,7 @@ def StraightProgram.locateWithWork (p : StraightProgram) :
 theorem StraightProgram.locateWithWork_result (p : StraightProgram) (occurrence : WrittenOccurrence) :
     (p.locateWithWork occurrence).1 = p.locate occurrence := by
   cases occurrence <;> simp only [locateWithWork, locate, readsAt, rowWithWork_value,
-    rowWithWork_end, decide_eq_true_eq, findBindingWithWork_result, StraightBinding.diagnosticReads_eq]
+    rowWithWork_end, decide_eq_true_eq, findBindingWithWork_result, operandAtWithWork_result]
 
 theorem StraightProgram.locateWithWork_work_le (p : StraightProgram) (occurrence : WrittenOccurrence) :
     (p.locateWithWork occurrence).2 ≤ p.declarations.length + p.bindings.length + p.destinationWidths + 6 := by
@@ -1652,24 +1736,11 @@ theorem StraightProgram.locateWithWork_work_le (p : StraightProgram) (occurrence
     simp only [locateWithWork, StraightProgram.destinationWidths]
     omega
   | operand pos slot =>
-    unfold locateWithWork
-    let reads := if (rowWithWork p.bindings pos).2.1 then
-      match p.ending with
-      | .ret a result => [(a.toCore, result)]
-      | .abort => []
-    else ((rowWithWork p.bindings pos).1.map fun b => b.statement.diagnosticReads.zip b.operandSpans).getD []
-    have size : reads.length ≤ 2 := by
-      unfold reads
-      split
-      · cases p.ending <;> simp
-      · cases (rowWithWork p.bindings pos).1 with
-        | none => decide
-        | some row =>
-          simp only [Option.map_some, Option.getD_some, List.length_zip]
-          exact Nat.le_trans (Nat.min_le_left _ _) row.statement.diagnosticReads_length_le
     have base := rowWithWork_work p.bindings pos
-    have indexed := rowWithWork_work reads slot
-    change (rowWithWork p.bindings pos).2.2 + (rowWithWork reads slot).2.2 + 2 ≤ _
+    have operand := p.operandAtWithWork_bound (rowWithWork p.bindings pos).1
+      (rowWithWork p.bindings pos).2.1 slot
+    change (rowWithWork p.bindings pos).2.2 +
+      (p.operandAtWithWork (rowWithWork p.bindings pos).1 (rowWithWork p.bindings pos).2.1 slot).cost + 2 ≤ _
     omega
 
 /-- The occurrence a locus names at a body position. -/
@@ -1708,28 +1779,40 @@ theorem AdmissionView.zero_readsAt (p : EarlyProgram) (position : Nat) :
       rcases b with ⟨⟨_, e⟩, _, _, _, _⟩
       cases e <;> rfl
 
+private def locatedBindingOperandSpans : LocatedBinding → List Surface0.Span
+  | ⟨⟨_, .atom _⟩, span, _, _, _⟩ => [span]
+  | ⟨⟨_, .add ..⟩, _, _, (left, right), _⟩ => [left, right]
+
+private theorem locatedBindingOperandSpans_eq (b : LocatedBinding) :
+    locatedBindingOperandSpans b = b.readSpans.map Prod.snd := by
+  rcases b with ⟨⟨_, expr⟩, _, _, _, _⟩
+  cases expr <;> rfl
+
 private def locatedRowsWithWork :
-    List LocatedBinding → List LocatedStraightBinding → Nat → List LocatedStraightBinding × Nat
-  | [], acc, work => (acc.reverse, work)
+    List LocatedBinding → List LocatedStraightBinding → Nat → WorkM (List LocatedStraightBinding)
+  | [], acc, work => WorkM.bind (WorkM.charge work) fun _ => WorkM.reverse acc
   | b :: rest, acc, work =>
     let row : LocatedStraightBinding := ⟨.slice0 b.statement, b.operationSpan, b.declarationSpan,
-      b.readSpans.map Prod.snd, b.name, none⟩
-    locatedRowsWithWork rest (row :: acc) (work + 5)
+      locatedBindingOperandSpans b, b.name, none⟩
+    locatedRowsWithWork rest (row :: acc) (work + 4)
 
 private theorem locatedRows_result (bindings : List LocatedBinding) (acc : List LocatedStraightBinding)
     (work : Nat) :
-    (locatedRowsWithWork bindings acc work).1 = acc.reverse ++ bindings.map (fun b =>
+    (locatedRowsWithWork bindings acc work).result = acc.reverse ++ bindings.map (fun b =>
       ⟨.slice0 b.statement, b.operationSpan, b.declarationSpan, b.readSpans.map Prod.snd, b.name, none⟩) := by
   induction bindings generalizing acc work with
-  | nil => simp [locatedRowsWithWork]
-  | cons row rest ih => simp [locatedRowsWithWork, ih, List.reverse_cons, List.append_assoc]
+  | nil => simp [locatedRowsWithWork, WorkM.bind]
+  | cons row rest ih =>
+    simp [locatedRowsWithWork, ih, locatedBindingOperandSpans_eq, List.reverse_cons, List.append_assoc]
 
 private theorem locatedRows_work (bindings : List LocatedBinding) (acc : List LocatedStraightBinding)
     (work : Nat) :
-    (locatedRowsWithWork bindings acc work).2 = work + 5 * bindings.length := by
+    (locatedRowsWithWork bindings acc work).cost = work + acc.length + 5 * bindings.length := by
   induction bindings generalizing acc work with
-  | nil => simp [locatedRowsWithWork]
-  | cons row rest ih => simp [locatedRowsWithWork, ih]; omega
+  | nil => simp [locatedRowsWithWork, WorkM.bind, WorkM.charge]
+  | cons row rest ih =>
+    simp only [locatedRowsWithWork, ih, List.length_cons]
+    omega
 
 /-- Locate a view once. Slice 0 charges for row visits, its at most two
 operand spans per row, emission, and the reversal. Slice 1 already has the
@@ -1737,8 +1820,8 @@ located representation. -/
 def AdmissionView.locatedWithWork : AdmissionView → StraightProgram × Nat
   | .one p => (p, 0)
   | .zero p =>
-    let (bindings, work) := locatedRowsWithWork p.bindings [] 0
-    (⟨[], bindings, .ret p.ret p.resultSpan, p.returnSpan⟩, work)
+    let bindings := locatedRowsWithWork p.bindings [] 0
+    (⟨[], bindings.result, .ret p.ret p.resultSpan, p.returnSpan⟩, bindings.cost)
 
 theorem AdmissionView.locatedWithWork_result (v : AdmissionView) :
     v.locatedWithWork.1 = v.located := by
@@ -3150,7 +3233,7 @@ def prepareSurface1WithWork (src : Surface1.SourceProgram) :
           else
             WorkM.bind (declarationOriginsWithWork src.decls [] 0) fun declarations =>
               WorkM.account (body1WithWork resolveLocalWithWork extendLocalsWithWork
-                (declaredWithWork index) declarations context src.closeBrace 0 .empty {} src.body)
+                (declaredWithWork index) declarations context src.closeBrace 0 .empty { emitted := ⟨0, rfl⟩ } src.body)
 
 /-- The registered preparation result is the projection of the measured entry. -/
 def prepareSurface1 (src : Surface1.SourceProgram) (_purpose : Purpose := .admission) :
@@ -3229,7 +3312,8 @@ theorem prepareSurface1_eq (src : Surface1.SourceProgram) (purpose : Purpose) :
     by_cases main : Slice0Rules.EntryName src.name
     · simp only [main, not_true_eq_false, ↓reduceIte, Except.pure]
       rw [lookupEq] at localEq
-      rw [lookupEq]
+      have initial : ({ emitted := ⟨0, rfl⟩ } : State1) = {} := rfl
+      rw [initial, lookupEq]
       exact localEq
     · simp [main, throw, throwThe, MonadExceptOf.throw]
 
@@ -4295,7 +4379,6 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.CoreLanguage.emptyStore.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.CoreLanguage.hostedResult.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.Declarations.emptyLinear.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.Declarations.emptyLinear._sparseCasesOn_2.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.MachineProgram.activeOperation.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.MachineProgram.initial.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.MachineProgram.initial?.eq_1
