@@ -128,6 +128,32 @@ private def checkLinkEvidence (selection : Selection) (p : Policy) (backend : St
   checkBaseline s!"{backend} with substituted pin and its own digest" actual trace
   expectReason s!"{backend} substituted pinned input" expected trace (.substitutedInput index path)
 
+private def checkFreshPins (p : Policy) : IO Unit := do
+  let stage ← stageFor "fresh-pins"
+  let firstPath := stage / "first-tool"
+  let secondPath := stage / "second-tool"
+  let first : ByteArray := ⟨Array.replicate (64 * 1024 + 65) 0x9a⟩
+  let second := "second tool".toUTF8
+  writeNew firstPath first
+  writeNew secondPath second
+  let some firstDigest := hexDigest first | throw (IO.userError "first tool digest refused")
+  let some secondDigest := hexDigest second | throw (IO.userError "second tool digest refused")
+  let firstPin : Identity := ⟨firstPath, ← IO.FS.realPath firstPath, firstDigest⟩
+  let secondPin : Identity := ⟨secondPath, ← IO.FS.realPath secondPath, secondDigest⟩
+  let policy := { p with clang := { p.clang with identity := firstPin },
+                         linker := { p.linker with identity := secondPin } }
+  verifyFiles policy
+  ensure ((← readPinned firstPin) == first) "pinned read lost bytes at a chunk boundary"
+  IO.FS.writeBinFile firstPath (first.set! (64 * 1024) 0x9b)
+  IO.FS.writeBinFile secondPath (second.set! 0 0x41)
+  let failure ← try
+    verifyFiles policy
+    pure none
+  catch e => pure (some (toString e))
+  ensure (failure == some s!"native tool identity mismatch: {firstPath}")
+    s!"fresh verification failed to report the first changed tool: {failure}"
+  IO.println "ok   the per-build sweep detects changed tool bytes in policy order"
+
 def main (args : List String) : IO Unit := do
   let [targetName, policyPath] := args
     | throw (IO.userError "usage: runner-controls TARGET POLICY")
@@ -135,6 +161,7 @@ def main (args : List String) : IO Unit := do
   let p ← IO.ofExcept (decode target (← IO.FS.readFile policyPath))
   verifyFiles p
   IO.FS.createDirAll "controls"
+  checkFreshPins p
   let selection ← match ← (selectBuild "answer.con" none (pure target.lcb)).run with
     | .ok selection => pure selection
     | .error refusal => throw (IO.userError refusal.render)

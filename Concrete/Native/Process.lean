@@ -52,16 +52,33 @@ def processOutput (host : Host) (cmd : FilePath) (args : Array String) (cwd : Op
         env := env.map fun (k, v) => (k, some v)
       }
 
-/-- The bytes of a pinned file, after checking that its declared path resolves to the policy's
-resolved path and that the bytes have the policy's digest. -/
-def readPinned (expected : Identity) : IO ByteArray := do
+/-- Read to EOF using bounded buffers. Retain bytes only for callers that consume them. -/
+def readWithDigest (path : FilePath) (retain : Bool) : IO (ByteArray × Option String) := do
+  let metadata ← path.metadata
+  let handle ← IO.FS.Handle.mk path .read
+  let mut stream := Artifact.Sha256.Stream.empty
+  let mut bytes := ByteArray.emptyWithCapacity (if retain then metadata.byteSize.toNat else 0)
+  repeat
+    let chunk ← handle.read (64 * 1024)
+    if chunk.isEmpty then break
+    stream := stream.update chunk
+    if retain then
+      bytes := bytes ++ chunk
+  return (bytes, stream.finish.map digestHex)
+
+private def checkPinned (expected : Identity) (retain : Bool) : IO ByteArray := do
   let resolved ← withContext s!"resolve pinned input {expected.path}" (IO.FS.realPath expected.path)
   unless resolved == expected.resolved do
     throw (IO.userError s!"native tool identity mismatch: {expected.path}")
-  let bytes ← withContext s!"read pinned input {expected.path}" (IO.FS.readBinFile resolved)
-  unless hexDigest bytes == some expected.digest do
+  let (bytes, digest) ← withContext s!"read pinned input {expected.path}"
+    (readWithDigest resolved retain)
+  unless digest == some expected.digest do
     throw (IO.userError s!"native tool identity mismatch: {expected.path}")
   return bytes
+
+/-- The bytes of a pinned file, after checking its resolved path and the digest of those bytes. -/
+def readPinned (expected : Identity) : IO ByteArray :=
+  checkPinned expected true
 
 /-- Start a planned process using only its authenticated launcher, when one is required. -/
 def Job.start (job : Job) : IO (Option ByteArray × IO.Process.Output) := do
@@ -70,9 +87,19 @@ def Job.start (job : Job) : IO (Option ByteArray × IO.Process.Output) := do
     job.executable.identity.path job.argv job.cwd job.env
   return (launcher, result)
 
-/-- Verify every file of the policy before making any native tool available to a run. -/
-def verifyFiles (p : Policy) : IO Unit :=
-  p.files.forM fun file => discard (readPinned file)
+/-- Verify every file of the policy before making any native tool available to a run.
+Join each batch in policy order so the first refusal is independent of task completion order. -/
+def verifyFiles (p : Policy) : IO Unit := do
+  let files := p.files
+  for start in [0:files.size:4] do
+    let mut tasks := #[]
+    for file in files.extract start (start + 4) do
+      tasks := tasks.push (← IO.asTask (discard (checkPinned file false)))
+    let mut failure := none
+    for task in tasks do
+      if let .error e ← IO.wait task then
+        failure := failure.or (some e)
+    if let some e := failure then throw e
 
 /-- Write a new file; fail if the path exists. -/
 def writeNew (path : FilePath) (bytes : ByteArray) : IO Unit :=

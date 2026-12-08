@@ -33,22 +33,34 @@ private def padWithLength (msg : ByteArray) (len : Nat) : ByteArray := Id.run do
 
 private def pad (msg : ByteArray) : ByteArray := padWithLength msg msg.size
 
-private def loadWords (p : ByteArray) (off : Nat) : Array UInt32 := Id.run do
-  let mut w : Array UInt32 := Array.replicate 64 0
+@[inline] private def inputWord (p : ByteArray) (off j : Nat) : UInt32 :=
+  let b i := (p.get! (off + 4 * j + i)).toUInt32
+  (b 0 <<< 24) ||| (b 1 <<< 16) ||| (b 2 <<< 8) ||| b 3
+
+private def fillWords (scratch : Array UInt32) (p : ByteArray) (off : Nat) : Array UInt32 := Id.run do
+  let mut w := scratch
   for j in [0:16] do
-    let b i := (p.get! (off + 4 * j + i)).toUInt32
-    w := w.set! j ((b 0 <<< 24) ||| (b 1 <<< 16) ||| (b 2 <<< 8) ||| b 3)
+    w := w.set! j (inputWord p off j)
   return w
 
-/-- Compress the 64-byte block at `off` into `h`. -/
-private def compress (h : Array UInt32) (p : ByteArray) (off : Nat) : Array UInt32 := Id.run do
-  let mut w := loadWords p off
+private def loadWords (p : ByteArray) (off : Nat) : Array UInt32 :=
+  fillWords (Array.replicate 64 0) p off
+
+@[inline] private def scheduleWord (w : Array UInt32) (i : Nat) : UInt32 :=
+  let x := w[i - 15]!
+  let y := w[i - 2]!
+  let s0 := rotr x 7 ^^^ rotr x 18 ^^^ (x >>> 3)
+  let s1 := rotr y 17 ^^^ rotr y 19 ^^^ (y >>> 10)
+  s1 + w[i - 7]! + s0 + w[i - 16]!
+
+private def extendSchedule (loaded : Array UInt32) : Array UInt32 := Id.run do
+  let mut w := loaded
   for i in [16:64] do
-    let x := w[i - 15]!
-    let y := w[i - 2]!
-    let s0 := rotr x 7 ^^^ rotr x 18 ^^^ (x >>> 3)
-    let s1 := rotr y 17 ^^^ rotr y 19 ^^^ (y >>> 10)
-    w := w.set! i (s1 + w[i - 7]! + s0 + w[i - 16]!)
+    w := w.set! i (scheduleWord w i)
+  return w
+
+/-- Apply the reference rounds and feed the result forward into the chaining state. -/
+private def rounds (h w : Array UInt32) : Array UInt32 := Id.run do
   let mut a := h[0]!
   let mut b := h[1]!
   let mut c := h[2]!
@@ -71,6 +83,10 @@ private def compress (h : Array UInt32) (p : ByteArray) (off : Nat) : Array UInt
     a := t1 + t2
   return #[h[0]! + a, h[1]! + b, h[2]! + c, h[3]! + d,
            h[4]! + e, h[5]! + f, h[6]! + g, h[7]! + hh]
+
+/-- Compress the 64-byte block at `off` into `h`. -/
+private def compress (h : Array UInt32) (p : ByteArray) (off : Nat) : Array UInt32 :=
+  rounds h (extendSchedule (loadWords p off))
 
 private def initial : Array UInt32 := #[0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
                                 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
@@ -114,14 +130,14 @@ private theorem compress_congr (h : Array UInt32) (a b : ByteArray) (i j : Nat)
     (same : ∀ k < 64, a.get! (i + k) = b.get! (j + k)) :
     compress h a i = compress h b j := by
   suffices loadWords a i = loadWords b j by simp only [compress, this]
-  simp [loadWords, Std.Legacy.Range.size, ← List.range_eq_range']
+  simp [loadWords, fillWords, Std.Legacy.Range.size, ← List.range_eq_range']
   apply foldl_congr_on
   intro x hx w
   have hx' : x < 16 := by
     simp at hx
     exact hx
-  simp only [Nat.add_assoc]
-  rw [same (4*x) (by omega), same (4*x+1) (by omega), same (4*x+2) (by omega),
+  simp only [inputWord, Nat.add_assoc]
+  rw [same (4*x+0) (by omega), same (4*x+1) (by omega), same (4*x+2) (by omega),
     same (4*x+3) (by omega)]
 
 
@@ -192,6 +208,207 @@ private theorem blocks_extract (h : Array UInt32) (msg : ByteArray) (m : Nat)
   rw [getBang _ _ bound', getBang _ _ bound, ByteArray.getElem_extract]
   simp only [Nat.zero_add]
 
+@[inline] private def addState (h : Array UInt32) (a b c d e f g hh : UInt32) : Array UInt32 :=
+  let a := h[0]! + a
+  let b := h[1]! + b
+  let c := h[2]! + c
+  let d := h[3]! + d
+  let e := h[4]! + e
+  let f := h[5]! + f
+  let g := h[6]! + g
+  let hh := h[7]! + hh
+  if h.size = 8 then
+    h.set! 0 a |>.set! 1 b |>.set! 2 c |>.set! 3 d
+      |>.set! 4 e |>.set! 5 f |>.set! 6 g |>.set! 7 hh
+  else
+    #[a, b, c, d, e, f, g, hh]
+
+private theorem addState_eq (h : Array UInt32) (a b c d e f g hh : UInt32) :
+    addState h a b c d e f g hh =
+      #[h[0]! + a, h[1]! + b, h[2]! + c, h[3]! + d,
+        h[4]! + e, h[5]! + f, h[6]! + g, h[7]! + hh] := by
+  unfold addState
+  split
+  · rename_i size
+    dsimp only
+    apply Array.ext (by simp [size])
+    generalize h[0]! + a = a', h[1]! + b = b', h[2]! + c = c', h[3]! + d = d',
+      h[4]! + e = e', h[5]! + f = f', h[6]! + g = g', h[7]! + hh = hh'
+    intro i _ hi
+    have indices : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7 := by
+      simp at hi
+      omega
+    rcases indices with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      (simp (disch := simp [size]) only [Array.set!_eq_setIfInBounds,
+        Array.getElem_setIfInBounds_self, Array.getElem_setIfInBounds_ne]; rfl)
+  · rfl
+
+private def scalarRounds (h : Array UInt32) (w : @& Array UInt32) (i : Nat) (fuel : Nat)
+    (a b c d e f g hh : UInt32) : Array UInt32 :=
+  match fuel with
+  | 0 => addState h a b c d e f g hh
+  | fuel + 1 =>
+    let t1 := hh + (rotr e 6 ^^^ rotr e 11 ^^^ rotr e 25) + ((e &&& f) ^^^ ((~~~e) &&& g))
+              + k[i]! + w[i]!
+    let t2 := (rotr a 2 ^^^ rotr a 13 ^^^ rotr a 22) + ((a &&& b) ^^^ (a &&& c) ^^^ (b &&& c))
+    scalarRounds h w (i + 1) fuel (t1 + t2) a b c (d + t1) e f g
+
+private abbrev Registers := UInt32 × UInt32 × UInt32 × UInt32 × UInt32 × UInt32 × UInt32 × UInt32
+
+private def roundStep (w : Array UInt32) (r : Registers) (i : Nat) : Registers :=
+  let a := r.1
+  let b := r.2.1
+  let c := r.2.2.1
+  let d := r.2.2.2.1
+  let e := r.2.2.2.2.1
+  let f := r.2.2.2.2.2.1
+  let g := r.2.2.2.2.2.2.1
+  let hh := r.2.2.2.2.2.2.2
+  let t1 := hh + (rotr e 6 ^^^ rotr e 11 ^^^ rotr e 25) + ((e &&& f) ^^^ ((~~~e) &&& g))
+            + k[i]! + w[i]!
+  let t2 := (rotr a 2 ^^^ rotr a 13 ^^^ rotr a 22) + ((a &&& b) ^^^ (a &&& c) ^^^ (b &&& c))
+  (t1 + t2, a, b, c, d + t1, e, f, g)
+
+private def feedForward (h : Array UInt32) (r : Registers) : Array UInt32 :=
+  let a := r.1
+  let b := r.2.1
+  let c := r.2.2.1
+  let d := r.2.2.2.1
+  let e := r.2.2.2.2.1
+  let f := r.2.2.2.2.2.1
+  let g := r.2.2.2.2.2.2.1
+  let hh := r.2.2.2.2.2.2.2
+  #[h[0]! + a, h[1]! + b, h[2]! + c, h[3]! + d,
+    h[4]! + e, h[5]! + f, h[6]! + g, h[7]! + hh]
+
+private theorem scalarRounds_fold (h w : Array UInt32) (i n : Nat)
+    (a b c d e f g hh : UInt32) :
+    scalarRounds h w i n a b c d e f g hh =
+      feedForward h ((List.range' i n).foldl (roundStep w) (a, b, c, d, e, f, g, hh)) := by
+  induction n generalizing i a b c d e f g hh with
+  | zero => simp [scalarRounds, addState_eq, feedForward]
+  | succ n ih =>
+    rw [scalarRounds, List.range'_succ, List.foldl_cons]
+    simp only [roundStep]
+    apply ih
+
+private theorem rounds_eq_scalar (h w : Array UInt32) :
+    rounds h w = scalarRounds h w 0 64 h[0]! h[1]! h[2]! h[3]! h[4]! h[5]! h[6]! h[7]! := by
+  rw [scalarRounds_fold]
+  simp [rounds, Std.Legacy.Range.size]
+  generalize List.range' 0 64 = indices
+  rfl
+
+
+private def overwrite (word : Array UInt32 → Nat → UInt32) (w : Array UInt32) (i : Nat) :
+    Array UInt32 := w.set! i (word w i)
+
+private theorem overwriteFold_size (word : Array UInt32 → Nat → UInt32)
+    (xs : List Nat) (w : Array UInt32) :
+    (xs.foldl (overwrite word) w).size = w.size := by
+  induction xs generalizing w with
+  | nil => rfl
+  | cons i xs ih => simp [overwrite, ih]
+
+/-- A schedule step reads only the words already overwritten for the current block. -/
+private theorem overwriteFold_agree {startMin : Nat} (word : Array UInt32 → Nat → UInt32)
+    (readsEarlier : ∀ (i : Nat), startMin ≤ i → ∀ (x y : Array UInt32),
+      (∀ j < i, x[j]! = y[j]!) → word x i = word y i)
+    (start count : Nat) (startBound : startMin ≤ start) (x y : Array UInt32)
+    (hx : start + count ≤ x.size) (hy : start + count ≤ y.size)
+    (agree : ∀ j < start, x[j]! = y[j]!) :
+    ∀ j < start + count,
+      ((List.range' start count).foldl (overwrite word) x)[j]! =
+        ((List.range' start count).foldl (overwrite word) y)[j]! := by
+  induction count generalizing start x y with
+  | zero => simpa using agree
+  | succ count ih =>
+    rw [List.range'_succ, List.foldl_cons, List.foldl_cons]
+    have bound : start + (count + 1) = start + 1 + count := by omega
+    rw [bound]
+    apply ih
+    · omega
+    · simp [overwrite]; omega
+    · simp [overwrite]; omega
+    · intro j hj
+      by_cases same : start = j
+      · subst j
+        simp [overwrite, show start < x.size by omega,
+          show start < y.size by omega, readsEarlier start startBound x y agree]
+      · simpa only [overwrite, Array.getElem!_set!_ne _ _ _ _ same] using agree j (by omega)
+
+private theorem fillWords_fold (w : Array UInt32) (p : ByteArray) (off : Nat) :
+    fillWords w p off = (List.range' 0 16).foldl (overwrite fun _ => inputWord p off) w := by
+  simp [fillWords, Std.Legacy.Range.size]
+  rfl
+
+private theorem extendSchedule_fold (w : Array UInt32) :
+    extendSchedule w = (List.range' 16 48).foldl (overwrite scheduleWord) w := by
+  simp [extendSchedule, Std.Legacy.Range.size]
+  rfl
+
+private theorem filledSize (w : Array UInt32) (p : ByteArray) (off : Nat) :
+    (extendSchedule (fillWords w p off)).size = w.size := by
+  simp only [extendSchedule_fold, fillWords_fold, overwriteFold_size]
+
+private theorem scratch_eq (w : Array UInt32) (p : ByteArray) (off : Nat) (size : w.size = 64) :
+    extendSchedule (fillWords w p off) = extendSchedule (loadWords p off) := by
+  let zeroes := Array.replicate 64 (0 : UInt32)
+  change extendSchedule (fillWords w p off) = extendSchedule (fillWords zeroes p off)
+  have zeroSize : zeroes.size = 64 := by simp [zeroes]
+  have initialWords : ∀ j < 16, (fillWords w p off)[j]! = (fillWords zeroes p off)[j]! := by
+    rw [fillWords_fold, fillWords_fold]
+    exact overwriteFold_agree (startMin := 0) (fun _ => inputWord p off)
+      (fun _ _ _ _ _ => rfl) 0 16 (by decide) w zeroes (by omega) (by omega) (by simp)
+  have recurrence (i : Nat) (hi : 16 ≤ i) (x y : Array UInt32)
+      (agree : ∀ j < i, x[j]! = y[j]!) : scheduleWord x i = scheduleWord y i := by
+    simp [scheduleWord, agree (i - 15) (by omega), agree (i - 2) (by omega),
+      agree (i - 7) (by omega), agree (i - 16) (by omega)]
+  apply Array.ext (by simp [filledSize, size, zeroSize])
+  intro j hj hj'
+  have hj'' : j < 16 + 48 := by simpa [filledSize, size] using hj
+  rw [← getElem!_pos (extendSchedule (fillWords w p off)) j hj,
+    ← getElem!_pos (extendSchedule (fillWords zeroes p off)) j hj']
+  rw [extendSchedule_fold, extendSchedule_fold]
+  exact overwriteFold_agree (startMin := 16) scheduleWord recurrence 16 48 (by decide)
+    (fillWords w p off) (fillWords zeroes p off)
+    (by simp [fillWords_fold, overwriteFold_size, size])
+    (by simp [fillWords_fold, overwriteFold_size, zeroSize])
+    initialWords j hj''
+
+
+private def fastBlocks (initialState : Array UInt32) (p : ByteArray) (count : Nat) :
+    Array UInt32 := Id.run do
+  let mut w : Array UInt32 := Array.replicate 64 0
+  let mut h := initialState
+  for blk in [0:count] do
+    w := extendSchedule (fillWords w p (64 * blk))
+    h := scalarRounds h w 0 64 h[0]! h[1]! h[2]! h[3]! h[4]! h[5]! h[6]! h[7]!
+  return h
+
+private def blockStep (p : ByteArray) (acc : Array UInt32 × Array UInt32) (blk : Nat) :
+    Array UInt32 × Array UInt32 :=
+  let w := extendSchedule (fillWords acc.1 p (64 * blk))
+  let h := acc.2
+  (w, scalarRounds h w 0 64 h[0]! h[1]! h[2]! h[3]! h[4]! h[5]! h[6]! h[7]!)
+
+private theorem blockFold_eq (p : ByteArray) (indices : List Nat) (w h : Array UInt32)
+    (size : w.size = 64) :
+    (indices.foldl (blockStep p) (w, h)).2 =
+      indices.foldl (fun state blk => compress state p (64 * blk)) h := by
+  induction indices generalizing w h with
+  | nil => rfl
+  | cons blk indices ih =>
+    simp only [List.foldl_cons, blockStep]
+    rw [ih _ _ (by rw [filledSize, size]), scratch_eq w p (64 * blk) size]
+    rw [compress, rounds_eq_scalar]
+
+private theorem fastBlocks_eq (h : Array UInt32) (p : ByteArray) (count : Nat) :
+    fastBlocks h p count = blocks h p count := by
+  rw [blocks_fold]
+  simp [fastBlocks, Std.Legacy.Range.size, ← List.range_eq_range']
+  exact blockFold_eq p _ _ _ (by simp)
+
 /-- The state after a sequence of byte chunks, with only the last partial block buffered. -/
 structure Stream where
   private mk ::
@@ -204,17 +421,17 @@ def Stream.empty : Stream := ⟨initial, ByteArray.empty, 0⟩
 def Stream.update (s : Stream) (chunk : ByteArray) : Stream :=
   let available := if s.tail.size = 0 then chunk else s.tail ++ chunk
   let count := available.size / 64
-  ⟨blocks s.state available count, available.extract (64 * count) available.size,
+  ⟨fastBlocks s.state available count, available.extract (64 * count) available.size,
     s.length + chunk.size⟩
 
 def Stream.finish (s : Stream) : Option ByteArray :=
   if s.length ≥ 2^61 then none else
     let padding := padWithLength s.tail s.length
-    some (serialize (blocks s.state padding (padding.size / 64)))
+    some (serialize (fastBlocks s.state padding (padding.size / 64)))
 
 /-- Hash an in-memory message through the same streaming interface as a file. -/
 def hashStreaming (msg : ByteArray) : Option ByteArray :=
-  (Stream.empty.update msg).finish
+  if msg.size ≥ 2^61 then none else (Stream.empty.update msg).finish
 
 
 private theorem splitMessage (msg : ByteArray) (m : Nat) (hm : 64 * m ≤ msg.size) :
@@ -241,12 +458,11 @@ private theorem finishFrom (msg tail : ByteArray) (m : Nat)
 
 /-- The in-memory streaming hash agrees with the executable specification for every byte array. -/
 theorem hashStreaming_eq_hash (msg : ByteArray) : hashStreaming msg = hash msg := by
-  simp only [hashStreaming, Stream.empty, Stream.update, Stream.finish, ByteArray.size_empty,
-    ite_eq_left, Nat.zero_add]
-  unfold hash
-  split
-  · rfl
-  · rw [finishFrom msg _ _ rfl rfl]
+  by_cases bound : msg.size ≥ 2^61
+  · simp [hashStreaming, hash, bound]
+  · simp only [hashStreaming, hash, bound, ite_false, Stream.empty, Stream.update,
+      Stream.finish, fastBlocks_eq, ByteArray.size_empty, ite_eq_left, Nat.zero_add]
+    rw [finishFrom msg _ _ rfl rfl]
 
 
 private theorem update_bytes (msg chunk : ByteArray) :
@@ -269,7 +485,7 @@ private theorem update_bytes (msg chunk : ByteArray) :
     rw [joined, ByteArray.size_append, size]
   let n := (rest ++ chunk).size / 64
   have count : (msg ++ chunk).size / 64 = m + n := by dsimp [n]; omega
-  simp only [Stream.update, Stream.empty, ByteArray.size_empty, ite_eq_left, Nat.zero_add]
+  simp only [Stream.update, Stream.empty, fastBlocks_eq, ByteArray.size_empty, ite_eq_left, Nat.zero_add]
   change
     (show Stream from
     ⟨blocks (blocks initial msg m) (if rest.size = 0 then chunk else rest ++ chunk) _,
@@ -302,7 +518,7 @@ theorem updateChunks_eq (chunks : List ByteArray) :
     | cons chunk chunks ih =>
       simp only [List.foldl_cons, update_bytes, ih]
   have empty : Stream.empty.update ByteArray.empty = Stream.empty := by
-    simp [Stream.update, Stream.empty, blocks_fold, ByteArray.size_empty]
+    simp [Stream.update, Stream.empty, fastBlocks_eq, blocks_fold, ByteArray.size_empty]
   simpa only [empty] using invariant ByteArray.empty
 
 /-- Finalization agrees with the specification for any sequence of chunks. -/
@@ -310,6 +526,11 @@ theorem hashChunks_eq_hash (chunks : List ByteArray) :
     (chunks.foldl Stream.update Stream.empty).finish =
       hash (chunks.foldl (· ++ ·) ByteArray.empty) := by
   rw [updateChunks_eq]
-  exact hashStreaming_eq_hash _
+  generalize chunks.foldl (· ++ ·) ByteArray.empty = msg
+  by_cases bound : msg.size ≥ 2^61
+  · simp [hash, Stream.update, Stream.empty, Stream.finish, bound, ByteArray.size_empty]
+  · simpa only [hashStreaming, bound, ite_false] using hashStreaming_eq_hash msg
+
+
 
 end Concrete.Artifact.Sha256

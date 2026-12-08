@@ -27,8 +27,9 @@ def sha256 (bytes : ByteArray) : IO String := do
 
 def load (target : Target) (digest : String) (path : FilePath) : IO Policy := do
   withContext s!"load native tool policy {path}" do
-    let bytes ← IO.FS.readBinFile path
-    unless (← sha256 bytes) == digest do
+    let (bytes, actual) ← readWithDigest path true
+    let some actual := actual | throw (IO.userError "SHA-256 input too large")
+    unless actual == digest do
       throw (IO.userError "native tool policy digest mismatch")
     let some raw := String.fromUTF8? bytes | throw (IO.userError "invalid native tool policy UTF-8")
     IO.ofExcept (decode target raw)
@@ -36,7 +37,9 @@ def load (target : Target) (digest : String) (path : FilePath) : IO Policy := do
 def identify (path : FilePath) : IO Identity := do
   withContext s!"identify native policy input {path}" do
     let resolved ← IO.FS.realPath path
-    return ⟨path, resolved, ← sha256 (← IO.FS.readBinFile resolved)⟩
+    let (_, digest) ← readWithDigest resolved false
+    let some digest := digest | throw (IO.userError "SHA-256 input too large")
+    return ⟨path, resolved, digest⟩
 
 def checkedOutput (context : String) (result : IO.Process.Output) : IO String := do
   unless result.exitCode == 0 do

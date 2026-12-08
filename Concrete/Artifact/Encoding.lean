@@ -246,7 +246,7 @@ theorem Digest.ofBytes_eq_none_iff (role : PayloadRole) (slot : Nat) (bytes : By
 
 /-- Full SHA-256 over the encoded preimage. Driver evaluation uses the Lean runtime. -/
 def digest (role : PayloadRole) (slot : Nat) (payload : ByteArray) : Option (Digest role slot) :=
-  (Sha256.hash (digestInput role slot payload)).bind (Digest.ofBytes role slot)
+  (Sha256.hashStreaming (digestInput role slot payload)).bind (Digest.ofBytes role slot)
 
 /-- Compare against a separately obtained digest in the same domain. -/
 def matchesDigest (role : PayloadRole) (slot : Nat) (payload : ByteArray)
@@ -265,6 +265,6 @@ theorem matchesDigest_of_rejected_length {role : PayloadRole} {slot : Nat}
     (h : (digestInput role slot payload).size ≥ 2^61) :
     matchesDigest role slot payload expected = false := by
   apply matchesDigest_of_none
-  simp [digest, Sha256.hash_eq_none_iff.mpr h]
+  simp [digest, Sha256.hashStreaming_eq_hash, Sha256.hash_eq_none_iff.mpr h]
 
 end Concrete.Artifact
