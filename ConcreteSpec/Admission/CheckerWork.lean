@@ -430,25 +430,29 @@ open StageInterface (StraightBinding StraightEnd)
 
 private def checkNamedBindingWithWork (policy : ArithmeticPolicy) (decls : StraightDeclIndex) (ctx : IndexedContext)
     (x : Var) (ty : Ty) (expr : StraightExpr) : WorkM (Except Fault IndexedContext) :=
-  (ctx.lookupWithWork x).bind fun found =>
-    (WorkM.charge 1).bind fun _ =>
-      if found.isSome then pure (.error (.binder, .duplicateBinding x))
-      else
-        passWork (checkStraightExprWithWork policy decls ctx ty expr) fun next =>
-          (knownStraightExprWithWork ctx expr).bind fun value =>
-            (knownStraightFieldsWithWork ctx expr).bind fun fields =>
-              (next.bindWithWork x
-                { ty := ty, live := true, used := false, known := value, kfields := fields }).bind fun bound =>
-                  (WorkM.charge 1).bind fun _ => pure (.ok bound)
+  (packVar x).bind fun key =>
+    (ctx.lookupPackedWithWork key).bind fun found =>
+      (WorkM.charge 1).bind fun _ =>
+        if found.isSome then pure (.error (.binder, .duplicateBinding x))
+        else
+          passWork (checkStraightExprWithWork policy decls ctx ty expr) fun next =>
+            (knownStraightExprWithWork ctx expr).bind fun value =>
+              (knownStraightFieldsWithWork ctx expr).bind fun fields =>
+                (next.bindPackedWithWork key
+                  { ty := ty, live := true, used := false, known := value, kfields := fields }).bind fun bound =>
+                    (WorkM.charge 1).bind fun _ => pure (.ok bound)
+
+private theorem bindPacked_packVar_result (ctx : IndexedContext) (x : Var) (entry : Entry) :
+    (ctx.bindPackedWithWork (packVar x).result entry).result = ctx.bind x entry := rfl
 
 private theorem checkNamedBindingWithWork_result (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
     (ctx : IndexedContext) (x : Var) (ty : Ty) (expr : StraightExpr) :
     (checkNamedBindingWithWork policy decls ctx x ty expr).result =
       checkStmtWith policy decls ctx (.let_ (.name x) ty expr.toCore) := by
-  simp only [checkNamedBindingWithWork, lookupWithWork_result, checkStmtWith, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+  simp only [checkNamedBindingWithWork, lookupPackedWithWork_result, packVar_identity, checkStmtWith, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
   by_cases absent : ctx.lookup x = none <;>
     simp [absent, Option.isSome_iff_ne_none, passWork_result, checkStraightExprWithWork_result, knownStraightExprWithWork_result,
-      knownStraightFieldsWithWork_result, bindWithWork_result, Bind.bind, Except.bind]
+      knownStraightFieldsWithWork_result, bindPacked_packVar_result, Bind.bind, Except.bind]
 
 private def checkWildBindingWithWork (policy : ArithmeticPolicy) (decls : StraightDeclIndex) (ctx : IndexedContext)
     (ty : Ty) (expr : StraightExpr) : WorkM (Except Fault IndexedContext) :=
@@ -1534,7 +1538,8 @@ private theorem checkNamedBinding_budget (policy : ArithmeticPolicy) (decls : St
     (exprFit : straightExpressionSize expr ≤ size)
     (large : 65 ≤ size) (known : ContextKnown ctx) :
     (checkNamedBindingWithWork policy decls ctx x ty expr).cost ≤ 18 * unitBudget size + 16 := by
-  have lookup := lookup_unitBudget ctx x size keyFit
+  have lookup : (packVar x).cost + (ctx.lookupPackedWithWork (packVar x).result).cost ≤ unitBudget size :=
+    lookup_unitBudget ctx x size keyFit
   have check := checkStraightExpr_budget policy decls ctx ty expr size exprFit tyFit large known
   have knownCost := knownStraight_budget ctx expr size exprFit large known
   have fields := knownStraightFields_budget ctx expr size exprFit
@@ -1547,10 +1552,14 @@ private theorem checkNamedBinding_budget (policy : ArithmeticPolicy) (decls : St
     · simp only [Pure.pure, WorkM.pure]
       omega
     · rename_i next _
-      have bind := bind_unitBudget next x
+      let entry : Entry :=
         { ty := ty, live := true, used := false, known := (knownStraightExprWithWork ctx expr).result,
-          kfields := (knownStraightFieldsWithWork ctx expr).result } size keyFit
+          kfields := (knownStraightFieldsWithWork ctx expr).result }
+      have raw := bind_unitBudget next x entry size keyFit
+      change (packVar x).cost + (next.bindPackedWithWork (packVar x).result entry).cost ≤ _ at raw
+      have bind : (next.bindPackedWithWork (packVar x).result entry).cost ≤ unitBudget size := by omega
       simp only
+      dsimp only [entry] at bind
       omega
 
 private theorem checkWildBinding_budget (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
@@ -1616,7 +1625,7 @@ private theorem checkNamedBinding_preserves (policy : ArithmeticPolicy) (decls :
     (known : ContextKnown ctx)
     (ran : (checkNamedBindingWithWork policy decls ctx x ty expr).result = .ok next) :
     ContextKnown next ∧ next.order = x :: ctx.order := by
-  simp only [checkNamedBindingWithWork, bindWithWork_result, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at ran
+  simp only [checkNamedBindingWithWork, bindPacked_packVar_result, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at ran
   split at ran
   · contradiction
   · simp only [passWork_result] at ran
