@@ -100,7 +100,7 @@ def productionBIRSlots : Nat := 2 ^ 32
 stack limit on the supported hosts (ISS-0155). -/
 def productionImageStackBytes : Nat := 8 * 1024 * 1024
 
-/-- The profile of a `concrete build` for one backend on the native helper's target, at the
+/-- The profile of a `concrete build` for one backend at the selected native target, at the
 effective SSA work limit `ssaWork` of the project's manifest (`ssaWorkOf`). -/
 abbrev productionProfile (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat) :
     Profile :=
@@ -464,8 +464,8 @@ theorem build_lcb_ran {target : Backend.LCB.Target} {ssaWork : Nat} {input : Sou
 /-! ## Source refusals before the target
 
 The checked route's front end (lexer, parser, elaborator, admission) runs stages whose
-types and values do not depend on the profile. `concrete build` runs it before it asks the
-native helper for the target, so a source refusal wins over a target failure, and then
+types and values do not depend on the profile. `concrete build` runs it before it selects the
+native target, so a source refusal wins over a target failure, and then
 runs the rest of the same chain at the profile that target selects. `build_eq_phases` shows
 that the two phases are exactly `build`. -/
 

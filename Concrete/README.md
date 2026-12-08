@@ -12,15 +12,12 @@ LEAN_NUM_THREADS=2 lake build concrete
 ```
 
 On success, `build/answer` contains `llvm.exe` and `lcb.exe`. Both return 42 for the checked-in file, whose last byte is a newline. The [kernel-checked driver controls](#supporting-theorems) run the same registered pipeline on embedded sources.
-Use `--backend llvm` or `--backend lcb` for a single executable. The driver uses the pinned
-native build helper and the LCB executable built by Lake. It compiles and links in a private
-directory beside the destination, checks that the retained link inputs match the generated inputs,
-and replays the retained native build with the pinned reference clang before publishing by
-atomically installing or exchanging the directory. The Lake-built CLI locates its build
-helpers and LCB relative to its own installation. After verification, the CLI writes and
-flushes the selected language-rules version before attempting publication.
-Use exit status 0 to confirm publication.
-Each backend retains a SHA-256 inventory of its inputs, objects and image. The build receipt
+Use `--backend llvm` or `--backend lcb` for a single executable. The Lean runner executes the
+native tool policy's jobs in a stage, lowers the LCB runtime shim in process, verifies the retained
+files, and requires a replay in another directory to agree. The Lake-built CLI flushes the selected
+language-rules version before its existing publication transaction. Use exit status 0 to confirm
+publication. Each backend retains an ordered job trace and a SHA-256 inventory of its inputs,
+objects and image. The build receipt
 `runtime-premises.txt` lists the open environment premises for loading, launch admission,
 OS liveness, stderr and exit progress, and agreement with the target ISA.
 

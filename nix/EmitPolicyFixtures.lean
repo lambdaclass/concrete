@@ -1,6 +1,6 @@
 import Concrete.Stages
 import Concrete.Driver.Registry
-import LeanCompilerBackend
+import Concrete.Native.Plan
 
 open Concrete Concrete.Backend System
 
@@ -14,20 +14,13 @@ private def emit (target : LCB.Target) (route : Interfaces.Route) (source output
   let lcb ← IO.ofExcept ((Driver.loadRun .lcb (Driver.production (Driver.productionProfile .lcb target work))
     route path bytes).mapError Refusal.render)
   let body ← IO.ofExcept ((EmitLCB.assemble lcb).mapError fun e => (LCB.assembleRefusal e).render)
-  let some runtime := String.fromUTF8? lcb.runtimeInput
-    | throw (IO.userError "invalid LCB runtime input")
-  let shim ← IO.ofExcept do
-    let mod ← LeanCompilerBackend.Parser.parseModule runtime >>= LeanCompilerBackend.SSA.constructModule
-    match target with
-    | .x86_64Linux => LeanCompilerBackend.AMD64.emitModuleValidated mod false false
-    | .aarch64Linux => LeanCompilerBackend.AArch64.emitModuleValidated mod false false
-    | .aarch64Macos => LeanCompilerBackend.AArch64.emitModuleValidated mod true false
+  let shim ← IO.ofExcept (Native.lowerRuntime target lcb.runtimeInput)
   IO.FS.createDirAll output
   IO.FS.writeBinFile (output / "component.ll") (llvm.bytesAt .component)
   IO.FS.writeBinFile (output / "launcher.ll") (llvm.bytesAt .launcher)
   IO.FS.writeFile (output / "lcb_body.s") body
   IO.FS.writeBinFile (output / "lcb_rt.ssa") lcb.runtimeInput
-  IO.FS.writeFile (output / "lcb_rt.s") shim
+  IO.FS.writeBinFile (output / "lcb_rt.s") shim
 
 def main (args : List String) : IO Unit := do
   let [host, answer, trap, out] := args

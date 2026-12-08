@@ -236,6 +236,11 @@ if (cd -- "$answer_root" &&
     no "CLI checked answer: published inventory or runtime receipt check failed"
     cli_answer_ok=0
   fi
+  if ! dual_route_bounded "$DUAL_ROUTE_EMIT_SECS" lake env lean --run \
+    "$root/scripts/checks/compiler/native_trace_check.lean" "$cli_answer"; then
+    no "CLI checked answer: published native traces failed validation"
+    cli_answer_ok=0
+  fi
   if [ "$cli_answer_ok" = 1 ]; then
     for backend in llvm lcb; do
       dual_route_observe "$cli_answer/$backend.exe" "$work/cli/answer-$backend"

@@ -71,8 +71,8 @@ libraries loaded before Lean starts the CLI or its native tools. The Darwin CLI
 rejects loader overrides it can observe before dispatch. The startup assumption
 also requires the caller to exclude loader overrides before dyld starts.
 Native child jobs specify their complete environment and disable inheritance.
-On Darwin the policy tools populate that environment through Nix-pinned
-`env -i` after exec, avoiding the pinned Lean runtime's pre-exec
+On Darwin the policy pins the identity of `env` and the runner records its verified bytes.
+`env -i` populates the environment after exec, avoiding the pinned Lean runtime's pre-exec
 `setenv` call with a null environment. The package tools and native jobs
 share the deployment target in `policy-platform.nix`.
 
@@ -85,9 +85,10 @@ returns a `Job` with these fields.
 | Field | Meaning |
 | --- | --- |
 | `executable` | Declared path used for argv dispatch, resolved executable path, byte SHA-256, tool revision |
+| `launcher` | Pinned clean-environment launcher on Darwin |
 | `argv` | Literal argument vector, excluding argv[0], with no shell parsing or late substitutions |
 | `env` | Entire environment, including a deterministic locale, time zone and timestamps, with stage-local TMPDIR where needed |
-| `cwd` | Absolute private stage directory |
+| `cwd` | Stage directory, checked against the runner’s directory |
 | `outputs` | Ordered output paths relative to the stage |
 | `orderedInputs` | Typed sequence of stage paths and pinned file identities in consumption order |
 
