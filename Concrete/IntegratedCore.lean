@@ -194,6 +194,7 @@ theorem admissionEntry_one_error_iff {profile : Profile} (passes : Passes sliceO
     (passes.admissionEntry sliceOne).run (.pending project (.one src) rfl) = .error (.refused r) ↔
       FirstApplicableRefusal src r := by
   unfold FirstApplicableRefusal
+  simp only [← AdmissionView.render_eq_some_iff]
   rw [← ConcreteSpec.Proofs.Surface1Preparation.prepareSurface1_error_iff src .admission r]
   have hrun : (passes.admissionEntry sliceOne).run (.pending project (.one src) rfl) =
       (do
@@ -345,6 +346,7 @@ theorem unchecked_one_failure_iff
       (typingEntry _ sliceOne).run) = .error e ↔
       ∃ r, e = .admission (.refused r) ∧ FirstApplicableRefusal src r .runtime := by
   unfold FirstApplicableRefusal
+  simp only [← AdmissionView.render_eq_some_iff]
   simp only [← ConcreteSpec.Proofs.Surface1Preparation.prepareSurface1_error_iff src .eligibility]
   change (((match SurfacePreparation.prepareSurface1 src .eligibility with
       | .error issue => Except.error issue
@@ -439,12 +441,13 @@ theorem routes_one_agree {profile : Profile} (passes : Passes sliceOne profile)
     ∀ p, SurfacePreparation.prepareSurface1 src = .ok p →
       let core : CoreInput (sliceLanguage sliceOne) := ⟨project, sliceOne, .straightLine (.one p) rfl⟩
       let v := AdmissionView.one p
-      ((∃ out, checked = .ok out) → unchecked = .ok core) ∧
+      (∀ out, checked = .ok out → out.core = core ∧ unchecked = .ok core) ∧
       ∀ reason, ConcreteSpec.CoreRefused .static v.program reason →
         ((∀ k locus, reason ≠ .atPosition k locus .additionOverflowUnproven) →
           ∃ cause, v.render reason = some cause ∧ checked = .error (.refused cause) ∧
             unchecked = .error (.admission (.refused cause))) ∧
         (∀ k locus, reason = .atPosition k locus .additionOverflowUnproven →
+          (∃ cause, v.render reason = some cause ∧ checked = .error (.refused cause)) ∧
           ∀ e, unchecked = .error e →
             ∃ k' locus' reason' cause', k < k' ∧
               ConcreteSpec.CoreRefused .runtime v.program (.atPosition k' locus' reason') ∧
@@ -495,7 +498,7 @@ theorem routes_one_agree {profile : Profile} (passes : Passes sliceOne profile)
       cases hr : ConcreteSpec.checkProgramWith .runtime v.program <;>
         simp [hprep', hr, hdec, htyping, CoreInput.checkStatic, core, Except.mapError, Except.map,
           Bind.bind, Except.bind, Pure.pure, Except.pure]
-    refine ⟨fun ⟨out, hout⟩ => ?_, fun reason hcore => ?_⟩
+    refine ⟨fun out hout => ?_, fun reason hcore => ?_⟩
     · have hok : ∃ ds, ConcreteSpec.checkProgramWith .static v.program = .ok ds := by
         cases hs : ConcreteSpec.checkProgramWith .static v.program with
         | ok ds => exact ⟨ds, rfl⟩
@@ -505,14 +508,19 @@ theorem routes_one_agree {profile : Profile} (passes : Passes sliceOne profile)
           rw [hchecked, ConcreteSpec.Admission.checkInput_of_checkProgram_error hdec hs hc] at hout
           cases hout
       obtain ⟨ds, hds⟩ := hok
+      have same : out.core = core := by
+        rw [hchecked] at hout
+        cases hc : ConcreteSpec.Admission.checkInput core <;> simp [hc, Except.map] at hout
+        subst out
+        rfl
       rw [hstatic _ (runtime_of_static_ok hds)]
-      rfl
+      exact ⟨same, rfl⟩
     · have hs := (ConcreteSpec.checkProgramWith_error_iff_refused .static v.program reason).mpr hcore
       obtain ⟨c, hc⟩ :=
         Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgramWith_error .static v slots hs
       have hck : checked = .error (.refused c) := by
         rw [hchecked, ConcreteSpec.Admission.checkInput_of_checkProgram_error hdec hs hc]; rfl
-      refine ⟨fun hne => ⟨c, hc, hck, ?_⟩, fun k locus heq e he => ?_⟩
+      refine ⟨fun hne => ⟨c, hc, hck, ?_⟩, fun k locus heq => ⟨⟨c, hc, hck⟩, fun e he => ?_⟩⟩
       · rw [hstatic _ (runtime_of_static_error hs hne)]
         simp [AdmissionView.failure, hc, Except.mapError, Except.map]
       · subst heq

@@ -1510,7 +1510,7 @@ private theorem body1_inv {project : Project} {decls : List String}
       | typed ty tySpan =>
         have hty := hst tySpan (by simp [ConcreteSpec.Surface1.Statement.spans,
           ConcreteSpec.Surface1.LetTail.spans])
-        simp only [body1, Bind.bind, Except.bind]
+        simp only [body1, State1.emitted_eq, Bind.bind, Except.bind]
         cases hB : binder decls scope name nameSpan with
         | error r =>
           unfold binder at hB

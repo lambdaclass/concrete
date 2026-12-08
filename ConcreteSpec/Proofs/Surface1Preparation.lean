@@ -221,7 +221,7 @@ private theorem body1_spec (decls : List String) (declarations : List (Name × S
     | bind name tail rhs nameSpan rhsSpan span =>
       cases tail with
       | typed ty tySpan =>
-        simp only [body1, bind, Except.bind] at h
+        simp only [body1, State1.emitted_eq, bind, Except.bind] at h
         cases hb : binder decls scope name nameSpan with
         | error => simp [hb] at h
         | ok bound =>
@@ -358,7 +358,7 @@ private theorem body1_abort (decls : List String) (declarations : List (Name × 
     | bind name tail rhs nameSpan rhsSpan span =>
       cases tail with
       | typed ty tySpan =>
-        simp only [body1, bind, Except.bind] at h
+        simp only [body1, State1.emitted_eq, bind, Except.bind] at h
         cases hb : binder decls scope name nameSpan with
         | error => simp [hb] at h
         | ok bound =>
@@ -587,7 +587,8 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
       cases tail with
       | typed ty tySpan =>
         obtain ⟨hbref, hbval⟩ := binder_refusalOf decls scope name nameSpan
-        simp only [body1, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
+        simp only [body1, State1.emitted_eq, bodyChecks, annotationCheck_eq, bind, Except.bind, firstRefusal_append,
+          firstRefusal_cons]
         cases hb : binder decls scope name nameSpan with
         | error r => rw [hb] at hbref; rw [← hbref]; rfl
         | ok bound =>
@@ -621,7 +622,7 @@ private theorem body1_refusalOf (decls : List String) (declarations : List (Name
                 rw [← hl]
                 exact ih _ _
       | destructure close =>
-        simp only [body1, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
+        simp only [body1, State1.emitted_eq, bodyChecks, bind, Except.bind, firstRefusal_append, firstRefusal_cons]
         by_cases hd : name ∈ decls
         · simp only [hd, ↓reduceIte, Option.none_or]
           rw [← expr1_refusalOf scope rhs s]

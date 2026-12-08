@@ -5,6 +5,7 @@ import ConcreteSpec.Proofs.Basics
 import ConcreteSpec.Spec.Basics
 import ConcreteSpec.Spec.Slice1Checker
 import ConcreteSpec.Spec.Slice1Ownership
+import ConcreteSpec.Spec.Slice1Refusal
 import ConcreteSpec.Spec.Slice1Syntax
 import ConcreteSpec.Spec.Statics
 

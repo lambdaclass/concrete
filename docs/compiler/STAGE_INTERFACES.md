@@ -1475,7 +1475,10 @@ Step 5, third part (round 10):
   `IntegratedCore.admissionEntry_one_failure_iff` and `IntegratedCore.unchecked_one_failure_iff`
   characterize every error by `FirstApplicableRefusal src r` at the corresponding arithmetic
   policy and recover the exact stage-error wrapper. Decoding cannot fail, every checker refusal
-  renders and issued evidence always encodes.
+  renders and issued evidence always encodes. `AdmissionView.RefusalAt` specifies the payload
+  from the selected occurrences, with `render_eq_some_iff` proving the rendering matches.
+  The written-order list specifies annotation refusals through `annotationCheck`, and
+  `annotationCheck_eq` relates this check to the preparation traversal.
 - Registered route agreement (round 13). `IntegratedCore.routes_one_agree`: the checked route
   (`admission`) and the unchecked route (`eligibility` then `typing`) share preparation, so a
   preparation refusal is the same payload on both; checked success is unchecked success on the
@@ -1503,7 +1506,9 @@ Step 5, fourth part (round 11):
   `Concrete/Frontend/CoreWork.lean` metered copies of `prepareSurface1` and `checkProgramWith`
   that no registered stage ran, and their outcome theorems equated results only; the copies also
   left `length`, `reverse` and prefix scans uncharged. Both modules and their controls are
-  deleted. The cost interpretation of the registered traversals remains open.
+  deleted. `SurfacePreparation.State1` maintains its emitted binding count on each emission,
+  and preparation uses the count for annotation and destructure diagnostics. The cost
+  interpretation of the registered traversals remains open.
 
 #### 9. Slice 1 execution (brief-v2 step 6)
 

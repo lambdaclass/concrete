@@ -1486,6 +1486,18 @@ def AdmissionView.render (v : AdmissionView) (r : Admission.Refusal) : Option Re
     (v.located.locate occurrence).map fun span => (label, surfaceFileSpan span)
   return .core v.context (surfaceFileSpan primary) related r
 
+/-- A payload has the primary span selected by the fault and the spans of all selected related
+occurrences, in label order. The Core context and refusal identify the cited rule. -/
+def AdmissionView.RefusalAt (v : AdmissionView) (r : Admission.Refusal) (cause : RefusalCause) : Prop :=
+  ∃ primary related, v.located.locate (primaryOccurrence r) = some primary ∧
+    (relatedOccurrences r).mapM (fun (label, occurrence) =>
+      (v.located.locate occurrence).map fun span => (label, surfaceFileSpan span)) = some related ∧
+    cause = .core v.context (surfaceFileSpan primary) related r
+
+theorem AdmissionView.render_eq_some_iff (v : AdmissionView) (r : Admission.Refusal)
+    (cause : RefusalCause) : v.render r = some cause ↔ v.RefusalAt r cause := by
+  simp [render, RefusalAt, Bind.bind, Option.bind_eq_some_iff, Pure.pure, eq_comm (a := cause)]
+
 def atomLiterals (a : Slice0.Atom) (span : Surface0.Span) : List (Nat × Surface0.Span) :=
   match a with
   | .lit n => [(n, span)]
@@ -1608,10 +1620,14 @@ annotation, then the right-hand side, in written order. It keeps `Surface1.Struc
 annotations and destructure patterns; expression typing, read modes, ownership, literal range and
 arithmetic evidence are left to Core. -/
 
-/-- The emitted bindings (reversed) and the next fresh variable. -/
+/-- The emitted bindings (reversed), their count, and the next fresh variable. -/
 structure State1 where
   next : Nat := 0
   bindings : List LocatedStraightBinding := []
+  emitted : { n : Nat // n = bindings.length } := ⟨bindings.length, rfl⟩
+
+theorem State1.emitted_eq (s : State1) : s.emitted.val = s.bindings.length :=
+  s.emitted.property
 
 /-- A lowered Slice 1 operand: a scalar right-hand side, a move or an empty constructor, each with
 the span of the written operation. A constructor also keeps the span of its written struct name. -/
@@ -1657,7 +1673,9 @@ def Rhs1.constructorSpan : Rhs1 → Option Surface0.Span
 
 def State1.emit (s : State1) (statement : StraightBinding) (operation declaration : Surface0.Span)
     (operands : List Surface0.Span) (name : ConstructName) (constructor : Option Surface0.Span) : State1 :=
-  { s with bindings := ⟨statement, operation, declaration, operands, name, constructor⟩ :: s.bindings }
+  { s with
+    bindings := ⟨statement, operation, declaration, operands, name, constructor⟩ :: s.bindings
+    emitted := ⟨s.emitted.val + 1, congrArg (· + 1) s.emitted_eq⟩ }
 
 def State1.fresh (s : State1) : Var × State1 :=
   (⟨s.next⟩, { s with next := s.next + 1 })
@@ -1740,7 +1758,7 @@ def body1 (decls : List String) (declarations : List (Name × Surface0.Span))
   | _, _, [] => throw (.surface (.fallthrough closeBrace))
   | scope, s, .bind name (.typed ty tySpan) rhs nameSpan _ _ :: rest => do
     let bound ← binder decls scope name nameSpan
-    let ty ← annotation decls context s.bindings.length tySpan ty
+    let ty ← annotation decls context s.emitted.val tySpan ty
     let (rhs, s) ← expr1 scope s rhs
     match bound with
     | none =>
@@ -1752,7 +1770,7 @@ def body1 (decls : List String) (declarations : List (Name × Surface0.Span))
         (s.emit (.bind (.name x) ty rhs.expr) rhs.span nameSpan rhs.operands (.named ⟨written⟩)
           rhs.constructorSpan) rest
   | scope, s, .bind name (.destructure _) rhs nameSpan _ _ :: rest => do
-    unless name ∈ decls do throw (structUndeclared context s.bindings.length .binder name nameSpan)
+    unless name ∈ decls do throw (structUndeclared context s.emitted.val .binder name nameSpan)
     let (rhs, s) ← expr1 scope s rhs
     body1 decls declarations context closeBrace scope
       (s.emit (.destructure ⟨name⟩ rhs.expr) rhs.span nameSpan rhs.operands (.unnamed none)
@@ -1844,13 +1862,33 @@ def reachableCheck : List Surface1.Statement → Option RefusalCause
   | [] => none
   | next :: _ => some (.surface (.unreachable next.span))
 
+/-- The refusal owed by a written annotation. -/
+def annotationCheck (decls : List String) (context : CoreContext) (position : Nat)
+    (span : Surface0.Span) : Ty → Option RefusalCause
+  | .scalar (.int .u8) => none
+  | .struct name =>
+    if name.text ∈ decls then none
+    else some (structUndeclared context position .annotation name.text span)
+  | _ => some (.parser .outsideProduction span)
+
+theorem annotationCheck_eq (decls : List String) (context : CoreContext) (position : Nat)
+    (span : Surface0.Span) (ty : Ty) :
+    annotationCheck decls context position span ty = refusalOf (annotation decls context position span ty) := by
+  cases ty with
+  | scalar ty =>
+    cases ty with
+    | bool => rfl
+    | int t => cases t <;> rfl
+  | struct name =>
+    by_cases declared : name.text ∈ decls <;> simp [annotationCheck, annotation, declared, refusalOf]
+
 /-- The checks of a body, from the written slot `position` with the locals `bound` in scope. -/
 def bodyChecks (decls : List String) (context : CoreContext) (closeBrace : Surface0.Span) :
     List String → Nat → List Surface1.Statement → List (Option RefusalCause)
   | _, _, [] => [some (.surface (.fallthrough closeBrace))]
   | bound, position, .bind name (.typed ty tySpan) rhs nameSpan _ _ :: rest =>
     binderChecks decls bound name nameSpan ++
-      refusalOf (annotation decls context position tySpan ty) :: exprChecks bound rhs ++
+      annotationCheck decls context position tySpan ty :: exprChecks bound rhs ++
       bodyChecks decls context closeBrace (if name = "_" then bound else name :: bound)
         (position + Surface1.bindingSlots rhs) rest
   | bound, position, .bind name (.destructure _) rhs nameSpan _ _ :: rest =>
@@ -2762,7 +2800,7 @@ def FirstApplicableRefusal (src : Surface1.SourceProgram) (r : RefusalCause)
   SurfacePreparation.firstRefusal (SurfacePreparation.preparationChecks src) = some r ∨
     ∃ p reason, SurfacePreparation.prepareSurface1 src = .ok p ∧
       CoreRefused policy (AdmissionView.one p).program reason ∧
-      (AdmissionView.one p).render reason = some r
+      (AdmissionView.one p).RefusalAt reason r
 
 def AdmissionInput.CheckerRefuses {language} (input : AdmissionInput language) (r : RefusalCause) : Prop :=
   match input.prepare with

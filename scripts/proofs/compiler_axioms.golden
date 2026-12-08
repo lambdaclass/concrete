@@ -1947,7 +1947,7 @@ Concrete.IntegratedCore.DischargeTransfer.render_of_checkProgram_error	Quot.soun
 Concrete.IntegratedCore.DischargeTransfer.validDischarges_of_terminates	Quot.sound propext
 Concrete.IntegratedCore.DischargeTransfer.view_program_eq	propext
 Concrete.IntegratedCore.admissionEntry_one_error	Classical.choice Quot.sound propext
-Concrete.IntegratedCore.admissionEntry_one_error_iff	Classical.choice Quot.sound propext	+2 simp auxiliaries
+Concrete.IntegratedCore.admissionEntry_one_error_iff	Classical.choice Quot.sound propext	+3 simp auxiliaries
 Concrete.IntegratedCore.admissionEntry_one_failure_iff	Classical.choice Quot.sound propext
 Concrete.IntegratedCore.admissionEntry_validated	Quot.sound propext
 Concrete.IntegratedCore.admission_sound	Classical.choice Quot.sound propext
@@ -1969,7 +1969,7 @@ Concrete.IntegratedCore.lowerUnchecked_sound	Classical.choice Quot.sound propext
 Concrete.IntegratedCore.lowerUnchecked_validated	Classical.choice Quot.sound propext
 Concrete.IntegratedCore.routes_one_agree	Classical.choice Quot.sound propext
 Concrete.IntegratedCore.typingEntry_validated	Quot.sound propext
-Concrete.IntegratedCore.unchecked_one_failure_iff	Classical.choice Quot.sound propext	+3 simp auxiliaries
+Concrete.IntegratedCore.unchecked_one_failure_iff	Classical.choice Quot.sound propext	+4 simp auxiliaries
 Concrete.IntegratedCore.validated	Classical.choice Quot.sound propext
 Concrete.Interfaces.Account.Equiv.refl	
 Concrete.Interfaces.Account.Equiv.symm	

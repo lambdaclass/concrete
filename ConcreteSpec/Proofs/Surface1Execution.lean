@@ -852,7 +852,7 @@ theorem body1_typed {scope : Scope} {s : State1} {name : String} {ty : Ty} {tySp
           ((written, ⟨s₁.next⟩) :: scope)
           ({ s₁ with next := s₁.next + 1 }.emit (.bind (.name ⟨s₁.next⟩) ty' rhs'.expr) rhs'.span nameSpan
             rhs'.operands (.named ⟨written⟩) rhs'.constructorSpan) rest = .ok p) := by
-  simp only [body1, bind, Except.bind] at h
+  simp only [body1, State1.emitted_eq, bind, Except.bind] at h
   cases hb : binder decls scope name nameSpan with
   | error e => rw [hb] at h; cases h
   | ok bound =>
