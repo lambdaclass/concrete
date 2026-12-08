@@ -408,7 +408,8 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
      `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0Work,
      `ConcreteSpec.StageInterface.SurfacePreparation.body0Work._f,
      `ConcreteSpec.StageInterface.SurfacePreparation.expr0Work._f,
-     `ConcreteSpec.StageInterface.convertDeclsWithWork,
+     `ConcreteSpec.WorkM.attach,
+     `ConcreteSpec.StageInterface.checkViewWithWork,
      `ConcreteSpec.Admission.emitSelectionWithWork,
      `ConcreteSpec.Admission.emitSelectionWork._f].contains parent) ||
   -- Slice 0 tests whether anything follows a return by inspecting the next list cell.

@@ -790,17 +790,16 @@ namespace ConcreteSpec.StageInterface
 open Admission (Discharge Refusal)
 open IndexedContext
 
-private def convertDeclsWithWork (rows : List (Name × Surface0.Span)) : Decls × Nat :=
-  let converted := convertCoreRows (fun row => (⟨row.1, false, []⟩ : StructDecl)) rows
-  (converted.result, converted.cost)
+private def convertDeclarations (rows : List (Name × Surface0.Span)) : WorkM Decls :=
+  convertCoreRows (fun row => ⟨row.1, false, []⟩) rows
 
-private theorem convertDeclsWithWork_result (rows : List (Name × Surface0.Span)) :
-    (convertDeclsWithWork rows).1 = rows.map (fun row => ⟨row.1, false, []⟩) := by
-  simp [convertDeclsWithWork, convertCoreRows_result, convertCoreRows_cost]
+private theorem convertDeclarations_result (rows : List (Name × Surface0.Span)) :
+    (convertDeclarations rows).result = rows.map (fun row => ⟨row.1, false, []⟩) :=
+  convertCoreRows_result _ _
 
-private theorem convertDeclsWithWork_cost (rows : List (Name × Surface0.Span)) :
-    (convertDeclsWithWork rows).2 = 8 * rows.length := by
-  simp [convertDeclsWithWork, convertCoreRows_result, convertCoreRows_cost]
+private theorem convertDeclarations_cost (rows : List (Name × Surface0.Span)) :
+    (convertDeclarations rows).cost = 8 * rows.length :=
+  convertCoreRows_cost _ _
 
 private def checkedDeclIndex (decls : Decls) : Except Refusal (NameTrie Unit) × Nat :=
   NameTrie.indexDeclarations StructDecl.name (fun index d => .duplicateStructName index d.name)
@@ -816,32 +815,31 @@ private theorem checkedDeclIndex_represents (decls : Decls) {table : NameTrie Un
   simpa [List.map_reverse] using represented name
 
 private theorem convertedDecls_emptyLinear (rows : List (Name × Surface0.Span)) :
-    ∀ d ∈ (convertDeclsWithWork rows).1, d.copy = false ∧ d.fields = [] := by
-  rw [convertDeclsWithWork_result]
+    ∀ d ∈ (convertDeclarations rows).result, d.copy = false ∧ d.fields = [] := by
+  rw [convertDeclarations_result]
   intro d included
   obtain ⟨row, _, rfl⟩ := List.mem_map.mp included
   exact ⟨rfl, rfl⟩
 
-private def checkLocatedWithWork {β : Type} (emit : PendingDischarge → β × Nat) (located : StraightProgram) (policy : ArithmeticPolicy) :
-    Except Refusal (List β) × Nat :=
-  let converted := convertDeclsWithWork located.declarations
-  let validated := checkedDeclIndex converted.1
-  let work := converted.2 + validated.2 + 1
+private def checkLocatedWork {β : Type} (emit : PendingDischarge → β × Nat)
+    (located : StraightProgram) (policy : ArithmeticPolicy) : WorkM (Except Refusal (List β)) := do
+  let ⟨declarations, converted⟩ ← (convertDeclarations located.declarations).attach
+  WorkM.charge 1
+  let validated := checkedDeclIndex declarations
+  WorkM.charge validated.2
   match checked : validated.1 with
-  | .error refusal => (.error refusal, work)
+  | .error refusal => pure (.error refusal)
   | .ok table =>
-    let index : StraightDeclIndex := ⟨converted.1, table, checkedDeclIndex_represents _ checked,
-      convertedDecls_emptyLinear located.declarations⟩
-    let result := checkStraightBodyWithWork emit policy index located.ending
-      LocatedStraightBinding.statement located.bindings
-    (result.1, work + result.2)
+    let index : StraightDeclIndex := ⟨declarations, table, checkedDeclIndex_represents _ checked,
+      converted ▸ convertedDecls_emptyLinear located.declarations⟩
+    WorkM.account (checkStraightBodyWithWork emit policy index located.ending
+      LocatedStraightBinding.statement located.bindings)
 
-private def checkViewWithWork {β : Type} (emit : PendingDischarge → β × Nat) (view : AdmissionView) (policy : ArithmeticPolicy) :
-    Except Refusal (List β) × Nat :=
+private def checkViewWithWork {β : Type} (emit : PendingDischarge → β × Nat)
+    (view : AdmissionView) (policy : ArithmeticPolicy) : Except Refusal (List β) × Nat :=
   let located := view.locatedWithWork
-  let result := checkLocatedWithWork emit located.1 policy
-  (result.1, located.2 + result.2)
-
+  let checked := checkLocatedWork emit located.1 policy
+  (checked.result, located.2 + checked.cost)
 
 private def projectPosition (row : PendingDischarge) : Nat × Nat :=
   (row.position, 0)
@@ -880,16 +878,16 @@ private theorem checkViewWithWork_result {β : Type} (emit : PendingDischarge �
     (checkViewWithWork emit view policy).1 =
       (checkProgramIndexed policy view.program).map (List.map project) := by
   let rows := view.located.declarations
-  let decls := (convertDeclsWithWork rows).1
+  let decls := (convertDeclarations rows).result
   have ref : checkDecls decls = ((checkedDeclIndex decls).1.map (fun _ => ())) := rfl
   simp only [checkViewWithWork, AdmissionView.locatedWithWork_result]
-  change (checkLocatedWithWork emit view.located policy).1 = _
-  simp only [checkLocatedWithWork,
-    checkStraightBodyWithWork_result emit project projects _ _ _ ⟨view.located.bindings.length⟩,
+  change (checkLocatedWork emit view.located policy).result = _
+  simp only [checkLocatedWork, WorkM.attach, Bind.bind, WorkM.bind, WorkM.charge,
     checkProgramIndexed, coreProgram_shape]
-  rw [← convertDeclsWithWork_result, ref]
+  rw [← convertDeclarations_result, ref]
   dsimp only [decls, rows] at *
-  split <;> simp_all only [Except.map]
+  split <;> simp_all only [Except.map, Pure.pure, WorkM.pure, WorkM.account_result,
+    checkStraightBodyWithWork_result emit project projects _ _ _ ⟨view.located.bindings.length⟩]
 
 theorem AdmissionView.checkIndexedWithWork_result (view : AdmissionView) (policy : ArithmeticPolicy) :
     (view.checkIndexedWithWork policy).1 = checkProgramIndexed policy view.program := by
@@ -1969,18 +1967,18 @@ private theorem straightBindingSize_positive (row : StraightBinding) : 1 ≤ str
   cases row <;> simp only [straightBindingSize] <;> omega
 
 private theorem convertedDecls_nameTotal (rows : List (Name × Surface0.Span)) :
-    nameTotal (convertDeclsWithWork rows).1 = (rows.map declarationInputSize).sum := by
-  simp only [convertDeclsWithWork_result, nameTotal,
+    nameTotal (convertDeclarations rows).result = (rows.map declarationInputSize).sum := by
+  simp only [convertDeclarations_result, nameTotal,
     List.map_map]
   rfl
 
 private theorem convertDecls_checkWork (rows : List (Name × Surface0.Span)) :
-    (checkedDeclIndex (convertDeclsWithWork rows).1).2 ≤
+    (checkedDeclIndex (convertDeclarations rows).result).2 ≤
       50 * (rows.map declarationInputSize).sum := by
-  have checked := checkDecls_work_le (convertDeclsWithWork rows).1
-  simp only [convertDeclsWithWork_result, List.map_map,
+  have checked := checkDecls_work_le (convertDeclarations rows).result
+  simp only [convertDeclarations_result, List.map_map,
     Function.comp_def, List.map_nil, List.sum_nil, Nat.add_zero] at checked
-  simp only [convertDeclsWithWork_result]
+  simp only [convertDeclarations_result]
   change (checkDeclsWithWork _).2 ≤ _
   apply Nat.le_trans checked
   clear checked
@@ -2012,7 +2010,7 @@ theorem AdmissionView.checkPositionsWithWork_bound (view : AdmissionView) (polic
     have tally := length_le_total p.declarations declarationInputSize
       (fun row _ => by unfold declarationInputSize; omega)
     omega
-  have declSize : nameTotal (convertDeclsWithWork p.declarations).1 ≤ size := by
+  have declSize : nameTotal (convertDeclarations p.declarations).result ≤ size := by
     rw [convertedDecls_nameTotal]
     omega
   have fit : ∀ row ∈ p.bindings, straightBindingSize row.statement ≤ size := by
@@ -2025,19 +2023,20 @@ theorem AdmissionView.checkPositionsWithWork_bound (view : AdmissionView) (polic
   change view.locatedWithWork.2 ≤ 5 * p.bindings.length at location
   change _ ≤ admissionWorkBudget size
   simp only [checkPositionsWithWork, checkViewWithWork, locatedWithWork_result]
-  change view.locatedWithWork.2 + (checkLocatedWithWork projectPosition p policy).2 ≤ _
-  unfold checkLocatedWithWork admissionWorkBudget
-  simp only [convertDeclsWithWork_cost]
+  change view.locatedWithWork.2 + (checkLocatedWork projectPosition p policy).cost ≤ _
+  unfold checkLocatedWork admissionWorkBudget
+  simp only [WorkM.attach, Bind.bind, WorkM.bind, WorkM.charge, convertDeclarations_cost]
   split
-  · omega
+  · simp only [Pure.pure, WorkM.pure]
+    omega
   · rename_i table checked
-    let index : StraightDeclIndex := ⟨(convertDeclsWithWork p.declarations).1, table,
+    let index : StraightDeclIndex := ⟨(convertDeclarations p.declarations).result, table,
       checkedDeclIndex_represents _ checked, convertedDecls_emptyLinear p.declarations⟩
     have body := checkStraightBodyWithWork_budget projectPosition (fun _ => rfl) policy index p.ending
       LocatedStraightBinding.statement p.bindings size (by omega) declSize (by omega) fit count
     change view.locatedWithWork.2 + (8 * p.declarations.length +
-      (checkedDeclIndex (convertDeclsWithWork p.declarations).1).2 + 1 +
-      (checkStraightBodyWithWork projectPosition policy index p.ending LocatedStraightBinding.statement p.bindings).2) ≤ _
+      (1 + ((checkedDeclIndex (convertDeclarations p.declarations).result).2 +
+      (checkStraightBodyWithWork projectPosition policy index p.ending LocatedStraightBinding.statement p.bindings).2))) ≤ _
     omega
 
 private theorem earlyOperand_safetyWidth (atom : Slice0.Atom) :
@@ -2098,8 +2097,8 @@ theorem AdmissionView.checkPositionsWithWork_count (view : AdmissionView) (polic
     {discharges : List Nat} (ran : (view.checkPositionsWithWork policy).1 = .ok discharges) :
     discharges.length ≤ view.located.bindings.length := by
   simp only [checkPositionsWithWork, checkViewWithWork, locatedWithWork_result] at ran
-  change (checkLocatedWithWork projectPosition view.located policy).1 = _ at ran
-  simp only [checkLocatedWithWork] at ran
+  change (checkLocatedWork projectPosition view.located policy).result = _ at ran
+  simp only [checkLocatedWork, WorkM.attach, Bind.bind, WorkM.bind, WorkM.charge] at ran
   split at ran
   · contradiction
   · exact checkStraightBodyWithWork_dischargeCount projectPosition policy _ view.located.ending

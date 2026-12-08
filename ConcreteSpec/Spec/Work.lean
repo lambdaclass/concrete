@@ -23,6 +23,10 @@ instance : Monad WorkM where
 
 def charge (work : Nat) : WorkM Unit := ⟨(), work⟩
 
+/-- Carry a producer's result equation through a dependent bind. -/
+def attach (measured : WorkM α) : WorkM {a : α // measured.result = a} :=
+  ⟨⟨measured.result, rfl⟩, measured.cost⟩
+
 def account (measured : α × Nat) : WorkM α := ⟨measured.1, measured.2⟩
 
 private def reverseInto : List α → List α → Nat → WorkM (List α)
