@@ -1609,23 +1609,24 @@ private theorem body1_inv {project : Project} {decls : List String}
         exact surfaceRefusal1_binds hsite rfl
 
 private theorem declsChecked_inv {project : Project} {context : CoreContext} :
-    ∀ (seen : List String) (index : Nat) (decls : List ConcreteSpec.Surface1.Decl),
+    ∀ (seen : ConcreteSpec.NameTrie Unit) (names : List String),
+      seen.Represents names → ∀ (index : Nat) (decls : List ConcreteSpec.Surface1.Decl),
       (∀ d ∈ decls, SurfaceSpanBinds project d.nameSpan) →
       match declsChecked context seen index decls with
       | .ok () => True
       | .error r => RefusalSpansBind project r := by
-  intro seen index decls
-  induction decls generalizing seen index with
+  intro seen names represented index decls
+  induction decls generalizing seen names index with
   | nil => intro _; trivial
   | cons d rest ih =>
     intro h
-    by_cases hd : d.name ∈ seen
-    · simp only [declsChecked, hd, ↓reduceIte]
+    by_cases hd : d.name ∈ names
+    · simp only [declsChecked_cons context seen names represented, hd, ↓reduceIte]
       exact coreRefusal1_binds (h d List.mem_cons_self)
     · by_cases hu : UnreservedLocalName d.name
-      · simp only [declsChecked, hd, hu, ↓reduceIte]
-        exact ih _ (index + 1) (fun d' hd' => h d' (List.mem_cons_of_mem _ hd'))
-      · simp only [declsChecked, hd, hu, ↓reduceIte]
+      · simp only [declsChecked_cons context seen names represented, hd, hu, ↓reduceIte]
+        exact ih _ _ (represented.insert _) (index + 1) (fun d' hd' => h d' (List.mem_cons_of_mem _ hd'))
+      · simp only [declsChecked_cons context seen names represented, hd, hu, ↓reduceIte]
         exact coreRefusal1_binds (h d List.mem_cons_self)
 
 private theorem prepareSurface1_inv {project : Project} {src : ConcreteSpec.Surface1.SourceProgram}
@@ -1648,8 +1649,8 @@ private theorem prepareSurface1_inv {project : Project} {src : ConcreteSpec.Surf
       exact .inl (.inr (.inr ⟨st, hst, hsp⟩)))
   unfold prepareSurface1
   simp only [Bind.bind, Except.bind]
-  have hr := declsChecked_inv (context := bodyContext src.body) [] 0 src.decls hdecl
-  cases hR : declsChecked (bodyContext src.body) [] 0 src.decls with
+  have hr := declsChecked_inv (context := bodyContext src.body) .empty [] ConcreteSpec.NameTrie.represents_empty 0 src.decls hdecl
+  cases hR : declsChecked (bodyContext src.body) .empty 0 src.decls with
   | error r => rw [hR] at hr; exact hr
   | ok _ =>
     by_cases hmain : src.name = "main"

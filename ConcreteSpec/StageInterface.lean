@@ -1,6 +1,7 @@
 import ConcreteSpec.Spec.Slice0Layout
 import ConcreteSpec.Spec.Slice0Syntax
 import ConcreteSpec.Spec.Slice1Checker
+import ConcreteSpec.Spec.NameTrie
 import ConcreteSpec.Admission.Statics
 import ConcreteSpec.Spec.Rules
 import ConcreteSpec.Spec.Hybrid
@@ -1790,24 +1791,57 @@ def declRefusal (context : CoreContext) (d : Surface1.Decl) (refusal : Admission
     RefusalCause :=
   .core context (surfaceFileSpan d.nameSpan) [] refusal
 
+/-- A fixed allowance for the reservation check. The tables are the fixed
+grammar words, intrinsic names and builtin types. Each comparison examines
+at most the bytes of its fixed spelling. -/
+def declarationReservationWork : Nat := 1024
+
+def checkDeclaration (context : CoreContext) (index : Nat) (d : Surface1.Decl) :
+    Except RefusalCause Unit × Nat :=
+  (if UnreservedLocalName d.name then .ok ()
+   else .error (declRefusal context d (.reservedStructName index ⟨d.name⟩)), declarationReservationWork)
+
 /-- Struct declarations, checked once in written order. At each index the name must differ from
 every earlier declaration (`duplicateStructName`) and be unreserved (`reservedStructName`, OD153);
 the tie priority at one declaration is Core's (`checkDeclsFrom`): the repeat, then the reservation.
 `seen` holds the earlier names. Slice 1 structs have no fields, so Core's field check has nothing
 to refuse (`Proofs.Surface1Preparation.prepareSurface1_checkDecls`). -/
-def declsChecked (context : CoreContext) : List String → Nat → List Surface1.Decl → Except RefusalCause Unit
-  | _, _, [] => .ok ()
-  | seen, index, d :: rest =>
-    if d.name ∈ seen then .error (declRefusal context d (.duplicateStructName index ⟨d.name⟩))
-    else if UnreservedLocalName d.name then declsChecked context (d.name :: seen) (index + 1) rest
-    else .error (declRefusal context d (.reservedStructName index ⟨d.name⟩))
+def declsCheckedWithWork (context : CoreContext) :=
+  NameTrie.checkDeclarations Surface1.Decl.name
+    (fun index d => declRefusal context d (.duplicateStructName index ⟨d.name⟩))
+    (checkDeclaration context)
+
+def declsChecked (context : CoreContext) (seen : NameTrie Unit) (index : Nat)
+    (decls : List Surface1.Decl) : Except RefusalCause Unit :=
+  (declsCheckedWithWork context seen index decls).1
+
+theorem declsChecked_work_le (context : CoreContext) (seen : NameTrie Unit) (index : Nat)
+    (decls : List Surface1.Decl) :
+    (declsCheckedWithWork context seen index decls).2 ≤
+      (decls.map fun d => NameTrie.declarationBudget d.name + declarationReservationWork).sum :=
+  NameTrie.checkDeclarations_work_le _ _ _ (fun _ => declarationReservationWork)
+    (fun _ _ => Nat.le_refl _) seen index decls
+
+theorem declsChecked_cons (context : CoreContext) (seen : NameTrie Unit) (names : List String)
+    (represents : seen.Represents names) (index : Nat) (d : Surface1.Decl)
+    (rest : List Surface1.Decl) :
+    declsChecked context seen index (d :: rest) =
+      if d.name ∈ names then .error (declRefusal context d (.duplicateStructName index ⟨d.name⟩))
+      else if UnreservedLocalName d.name then
+        declsChecked context (NameTrie.insert () (NameTrie.key d.name) seen).1 (index + 1) rest
+      else .error (declRefusal context d (.reservedStructName index ⟨d.name⟩)) := by
+  simp only [declsChecked, declsCheckedWithWork, NameTrie.checkDeclarations, represents d.name,
+    decide_eq_true_eq, checkDeclaration]
+  split
+  · rfl
+  · by_cases h : UnreservedLocalName d.name <;> simp [h]
 
 /-- Prepare a located Slice 1 program in written order: declarations, the entry name, then the
 body in one pass. Core checking runs only after preparation succeeds. -/
 def prepareSurface1 (src : Surface1.SourceProgram) (_purpose : Purpose := .admission) :
     Except RefusalCause StraightProgram := do
   let context := bodyContext src.body
-  declsChecked context [] 0 src.decls
+  declsChecked context .empty 0 src.decls
   letI : Decidable (Slice0Rules.EntryName src.name) := inferInstanceAs (Decidable (src.name = "main"))
   unless Slice0Rules.EntryName src.name do throw (.surface (.unexpectedEntry src.nameSpan))
   body1 src.declNames (src.decls.map fun d => (⟨d.name⟩, d.nameSpan)) context src.closeBrace
@@ -2865,7 +2899,6 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.body1.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.body1.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declsChecked.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.declsChecked.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.expr1.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.bindTemp.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.Rhs1.expr.eq_1
