@@ -265,6 +265,6 @@ theorem matchesDigest_of_rejected_length {role : PayloadRole} {slot : Nat}
     (h : (digestInput role slot payload).size ≥ 2^61) :
     matchesDigest role slot payload expected = false := by
   apply matchesDigest_of_none
-  simp [digest, Sha256.hashStreaming_eq_hash, Sha256.hash_eq_none_iff.mpr h]
+  simp [digest, Sha256.hashStreaming, h]
 
 end Concrete.Artifact
