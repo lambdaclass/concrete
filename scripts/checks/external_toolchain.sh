@@ -145,13 +145,12 @@ case "${0##*/} $*" in
     [ "$(cat "$PROOF_SETUP")" = "$2" ]
     echo "population-$PROOF_MODE" >> "$PHASE_LOG"
     if [ "${FIXTURE_EMPTY_SELECTION:-0}" = 1 ] && [ "$PROOF_PKG" = SpecAndEvidence ]; then
-      case "$PROOF_MODE" in theorems|encoded) exit 0 ;; esac
+      [ "$PROOF_MODE" != encoded ] || exit 0
     fi
     if [ "$PROOF_PKG" = Concrete ]; then
       [ "${PROOF_ROOT_ENV:-}" = 1 ] || exit 91
       case "$PROOF_MODE" in
         imported|environment) printf '%s\n' Concrete ;;
-        theorems) for i in $(seq 0 100); do printf 'Concrete.theorem%03d\t\n' "$i"; done ;;
         encoded|root-encoded)
           for i in $(seq 0 100); do
             if [ "$PROOF_MODE" = encoded ] && [ "${FIXTURE_OMIT_COMPILER:-0}" = 1 ] && [ "$i" = 100 ]; then
@@ -183,9 +182,6 @@ case "${0##*/} $*" in
         if [ "${FIXTURE_INCOMPLETE_ENUMERATOR:-0}" = 0 ]; then
           printf '%s\n' ConcreteSpec.SpecificationOnly
         fi ;;
-      theorems)
-        for i in $(seq 0 99); do printf 'ConcreteSpec.theorem%03d\t\n' "$i"; done
-        if [ "${FIXTURE_OMIT_EVIDENCE:-0}" = 0 ]; then printf 'ConcreteSpec.theorem100\t\n'; fi ;;
       encoded)
         if [[ "$2" == */control-* ]]; then
           printf '%s\n' 'ConcreteSpecControl.«a.b»	s19:ConcreteSpecControls3:a.b' 'ConcreteSpecControl.a.b	s19:ConcreteSpecControls1:as1:b' 'ConcreteSpecControl.«λ»	s19:ConcreteSpecControls2:λ'
@@ -344,7 +340,7 @@ rm -rf "$CONCRETE_EXT_TOOLS"
 CONCRETE_EXT_TOOLS=../tools CONCRETE_EXT_ELAN=../bin/elan \
   run_driver 'con-leche runs as --verified --jobs=1 at every call site' 0
 # Check obligations by phase, without relying on the placement of source lines.
-for phase in project population-theorems population-encoded exporter population-decls population-heads conleche-spec.ndjson nanoda-spec.ndjson conleche-compiler.ndjson nanoda-compiler.ndjson; do
+for phase in project population-encoded exporter population-decls population-heads conleche-spec.ndjson nanoda-spec.ndjson conleche-compiler.ndjson nanoda-compiler.ndjson; do
   grep -qxF "$phase" "$PHASE_LOG"
 done
 printf 'lean4export\ncon-leche\nnanoda\n' > "$TMP/expected"
@@ -374,6 +370,14 @@ FIXTURE_OMIT_COMPILER=1 run_driver 'theorems missing from the export selection: 
 head -n -2 "$FIXTURE_COMPILER_STREAM" > "$TMP/incomplete-compiler.ndjson"
 FIXTURE_COMPILER_STREAM="$TMP/incomplete-compiler.ndjson" \
   run_driver 'theorems missing from the export: s8:Concretes10:theorem100'
+# A complete stream still fails when it declares an axiom outside the allowlist.
+{
+  cat "$FIXTURE_COMPILER_STREAM"
+  printf '%s\n' '{"in":104,"str":{"pre":1,"str":"extraAxiom"}}' \
+    '{"axiom":{"name":104,"levelParams":[],"type":1,"isUnsafe":false}}'
+} > "$TMP/extra-axiom.ndjson"
+FIXTURE_COMPILER_STREAM="$TMP/extra-axiom.ndjson" \
+  run_driver 'the export declares non-standard axioms: Concrete.extraAxiom'
 # Cache hits must succeed even when the nanoda upstream is unavailable.
 mv "$TMP/source" "$TMP/source-offline"
 run_driver 'PROOF-EXTERNAL:' 0

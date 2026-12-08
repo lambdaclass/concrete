@@ -18,7 +18,7 @@ source): every constant in the selected library. The proof-integrity checks
   PROOF_MODE=root-encoded …
       the same inventory read independently from the selected export root's import.
   PROOF_ROOT_ENV=1 …
-      use the export root's environment for population queries. Importing evidence alongside
+      use the export root's environment for encoded, heads and environment modes. Importing evidence alongside
       Concrete can assign shared generated equations to a different module (ISS-0085).
   PROOF_MODE=constants …
       one line per constant of ANY kind: `<name>\t<kind>\t<axioms>`. A definition, instance or
@@ -224,7 +224,8 @@ def rowSafe : Name → Bool
       | some path => pure (← ModuleSetup.load path).importArts
       | none => pure {}
     importModules #[{ module := root }] {} (arts := arts)
-  let env ← if (← IO.getEnv "PROOF_ROOT_ENV") == some "1" && mode != "root-encoded" then
+  let env ← if (← IO.getEnv "PROOF_ROOT_ENV") == some "1" &&
+      ["encoded", "heads", "environment"].contains mode then
     importRoot
   else pure env
   if mode == "decls" then
@@ -276,7 +277,7 @@ def rowSafe : Name → Bool
     let consts := env.constants.map₁.toList ++ env.constants.map₂.toList
     for (n, ci) in consts do
       if !inPopulation env n pkg then continue
-      let axs := fun () => withEnv env do
+      let axs := fun () => do
         return " ".intercalate (((← collectAxioms n).map toString).qsort (· < ·)).toList
       if mode == "constants" then
         rows := rows.push s!"{n}\t{kind ci}\t{← axs ()}"

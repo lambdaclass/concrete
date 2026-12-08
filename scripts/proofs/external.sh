@@ -34,10 +34,10 @@
 #      call goes through one function that passes --verified --jobs=1;
 #   I  population: the spec/evidence selection matches the union of their library inventories,
 #      and the compiler selection matches the inventory from importing Concrete alone. Both
-#      comparisons use declaration identity. Every selected theorem is on the standard
-#      axioms (a theorem on any other is refused here, not left out of the export);
+#      comparisons use declaration identity. Selection includes every theorem regardless of its axioms;
 #   A  the export is from this toolchain, holds every theorem of the population, and declares only
-#      the three standard axioms;
+#      the three standard axioms. S and the checkers bind this allowlist to the full dependency
+#      closure of every selected theorem;
 #   S  declaration fidelity: every declaration of the stream (theorem statements and proofs, the
 #      definitions and inductive types they name, Lean core's included) equals Lean's own, in the
 #      kernel's view (lean4export is unverified, and con-leche's theorem is about what it was handed,
@@ -142,14 +142,10 @@ check_export() {
   GAP=$(closure_gap "$TMP/export-environment.txt" "$PROOF_PKG") \
     || { no "export environment module comparison failed"; finish; }
   [ -z "$GAP" ] || { no "source modules outside the export theorem environment: $GAP"; finish; }
-  population theorems > "$TMP/inv.tsv" 2> "$TMP/inv.err" \
-    || { no "the enumerator failed: $(head -3 "$TMP/inv.err" | tr '\n' ' ')"; finish; }
-  NALL=$(grep -c . "$TMP/inv.tsv")
-  NONSTD=$(awk -F'\t' -v std=" $STANDARD_AXIOMS " '{ n = split($2, a, " ")
-    for (i = 1; i <= n; i++) if (index(std, " " a[i] " ") == 0) { print $1; break } }' "$TMP/inv.tsv")
   # Names: lean4export reads them as Lean writes them (`«…»` where needed); everything is compared by
   # the injective encoding both theorems.lean and export_inventory.py produce (PROOF_MODE=encoded).
-  population encoded > "$TMP/encoded.tsv" 2>> "$TMP/inv.err" || { no "PROOF_MODE=encoded failed"; finish; }
+  population encoded > "$TMP/encoded.tsv" 2> "$TMP/inv.err" \
+    || { no "the enumerator failed: $(head -3 "$TMP/inv.err" | tr '\n' ' ')"; finish; }
   cut -f1 "$TMP/encoded.tsv" > "$TMP/population.txt"
   cut -f2 "$TMP/encoded.tsv" | sort -u > "$TMP/population-enc.txt" \
     || { no "could not sort the export selection"; finish; }
@@ -176,8 +172,10 @@ check_export() {
     || { no "could not compare the export selection to the theorem inventories"; finish; }
   [ -z "$EXTRA" ] \
     || { no "theorems outside the library inventories: $(head -c 300 <<< "$EXTRA")"; finish; }
-  [ "$NALL" -ge 100 ] && [ -z "$NONSTD" ] && ok "$NALL theorems, all on the standard axioms" \
-    || no "population: $NALL theorems; on a non-standard axiom: $(echo $NONSTD | cut -c1-300)"
+  NALL=$(wc -l < "$TMP/population.txt")
+  [ "$NALL" -ge 100 ] && [ "$(wc -l < "$TMP/population-enc.txt")" = "$NALL" ] \
+    && ok "$NALL theorems match the independent inventory" \
+    || { no "population: $NALL rows, expected at least 100 distinct theorems"; finish; }
 
   echo "=== A: export ==="
   EXPORT="$TMP/$export_name.ndjson"
@@ -198,13 +196,14 @@ check_export() {
     || { no "could not sort the exported theorems"; finish; }
   MISSING=$(comm -23 "$TMP/expected-enc.txt" "$TMP/exported-enc.txt") \
     || { no "could not compare the export stream to the theorem inventories"; finish; }
-  [ "$(grep -c . "$TMP/population-enc.txt")" = "$NALL" ] && [ -z "$MISSING" ] && ok "every theorem of the population is in the export ($(grep -c . "$TMP/exported.txt") theorems with dependencies)" \
+  [ -z "$MISSING" ] && ok "every theorem of the population is in the export ($(grep -c . "$TMP/exported.txt") theorems with dependencies)" \
     || no "theorems missing from the export: $(echo $MISSING | cut -c1-300)"
   $INV axioms "$EXPORT" > "$TMP/axioms.txt" \
     || { no "the stream's axioms could not be listed"; finish; }
-  EXTRA=$(comm -23 "$TMP/axioms.txt" <(printf '%s\n' $STANDARD_AXIOMS))
+  EXTRA=$(comm -23 "$TMP/axioms.txt" <(printf '%s\n' $STANDARD_AXIOMS)) \
+    || { no "could not compare the stream's axioms to the allowlist"; finish; }
   [ -z "$EXTRA" ] && ok "the export declares only $(echo $(cat "$TMP/axioms.txt"))" \
-    || no "the export declares non-standard axioms: $(echo $EXTRA)"
+    || { no "the export declares non-standard axioms: $(echo $EXTRA)"; finish; }
 
   echo "=== S: declaration fidelity ==="
   # Every declaration in the stream (the population and everything it depends on, Lean core included:
