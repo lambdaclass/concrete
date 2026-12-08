@@ -118,7 +118,16 @@ until they migrate; [RETENTION.tsv](RETENTION.tsv) records each one.
 ```sh
 nix develop -c lake build                  # specification and compiler library
 nix develop -c lake build concrete         # CLI executable (.lake/build/bin/concrete)
-nix develop .#gates -c bash scripts/checks/run.sh
+```
+
+Run the root checks from the repository root on a bounded Linux host. The
+inventory gate imports `ConcreteSpec.Spec.Rules`, so prepare that target first,
+as CI does.
+
+```sh
+nix develop .#gates --command bash --noprofile --norc -eo pipefail scripts/checks/lib/fetch_lake_packages.sh
+LEAN_NUM_THREADS=4 nix develop --command lake build ConcreteSpec.Spec.Rules
+LEAN_NUM_THREADS=4 nix develop --command bash scripts/checks/run.sh
 ```
 
 ## License

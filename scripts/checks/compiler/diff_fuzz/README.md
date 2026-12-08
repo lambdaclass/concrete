@@ -51,8 +51,14 @@ The generated corpus gate runs as a separate step in the CI gates shard.
 After building `Concrete`, run it locally with:
 
 ```sh
-nix develop -c env LEAN_NUM_THREADS=4 bash scripts/checks/compiler/diff_fuzz/gate.sh
+LEAN_NUM_THREADS=4 nix develop --command bash -ec 'source scripts/checks/lib/gate_env.sh; gate_limits 64 40000; exec bash scripts/checks/lib/bounded.sh 180 lean -M 16000 -DwarningAsError=true --run scripts/checks/compiler/diff_fuzz/Gate.lean'
 ```
+
+The standalone shared runner calls `bounded_run` for the whole Lean gate.
+Its 180-second budget combines the previous 60-second generator and 120-second
+corpus budgets. The existing `gate_limits` helper applies the original caps.
+The shared watchdog's deadline and retry controls are in
+[`lake_packages.sh`](../../lake_packages.sh#L533).
 
 The gate runs the generator self-test and submits replayed bytes to the
 production registry. It checks returns on registered Memory carriers for
