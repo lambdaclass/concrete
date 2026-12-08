@@ -6577,11 +6577,18 @@ _private.Concrete.Artifact.Encoding.0.Concrete.Artifact.frame.eq_1
 _private.Concrete.Artifact.Encoding.0.Concrete.Artifact.frameHeader.eq_1	
 _private.Concrete.Artifact.Encoding.0.Concrete.Artifact.frame_cancel	Classical.choice Quot.sound propext	+1 simp auxiliaries
 _private.Concrete.Artifact.Encoding.0.Concrete.Artifact.frame_prefix	Classical.choice Quot.sound propext
+_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.ChainingState.mk.inj	
+_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.ChainingState.mk.injEq	propext
+_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.ChainingState.mk.sizeOf_spec	
+_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.ChainingState.ofArray.eq_1	
+_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.ChainingState.of_to	
+_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.ChainingState.size_toArray	
+_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.ChainingState.toArray.eq_1	
+_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.ChainingState.to_of	Quot.sound propext
+_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.ChainingState.to_of._proof_1_3	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.Stream.mk.inj	
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.Stream.mk.injEq	propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.Stream.mk.sizeOf_spec	
-_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.addState_eq	Quot.sound propext
-_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.addState_eq._proof_1_1	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.blockFold_eq	Classical.choice Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.blockStep.eq_1	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.blocks.eq_1	Quot.sound propext
@@ -6596,12 +6603,14 @@ _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.blocks_extract	Clas
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.blocks_extract._proof_1_1	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.blocks_extract._proof_1_2	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.blocks_fold	Classical.choice Quot.sound propext
+_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.blocks_size	Classical.choice Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.compress.eq_1	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.compress_congr	Classical.choice Quot.sound propext	+1 simp auxiliaries
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.compress_congr._proof_1_10	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.compress_congr._proof_1_7	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.compress_congr._proof_1_8	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.compress_congr._proof_1_9	Quot.sound propext
+_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.compress_size	Classical.choice Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.extendSchedule.eq_1	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.extendSchedule_fold	Classical.choice Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.fastBlocks.eq_1	Quot.sound propext
@@ -6622,6 +6631,7 @@ _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.foldPush_append	Quo
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.foldl_congr_on	propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.getBang	propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.hashBytes.eq_1	Quot.sound propext
+_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.initial.eq_1	
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.inputWord.eq_1	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.loadWords.eq_1	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.overwrite.eq_1	
@@ -6659,8 +6669,8 @@ _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.splitMessage._proof
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.update_bytes	Classical.choice Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.update_bytes._proof_1_1	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.update_bytes._proof_1_2	Quot.sound propext
-_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.update_bytes._proof_1_4	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.update_bytes._proof_1_5	Quot.sound propext
+_private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.update_bytes._proof_1_6	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.update_spec	Classical.choice Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.update_spec._proof_1_1	Quot.sound propext
 _private.Concrete.Artifact.Sha256.0.Concrete.Artifact.Sha256.update_spec._proof_1_2	Quot.sound propext

@@ -208,45 +208,55 @@ private theorem blocks_extract (h : Array UInt32) (msg : ByteArray) (m : Nat)
   rw [getBang _ _ bound', getBang _ _ bound, ByteArray.getElem_extract]
   simp only [Nat.zero_add]
 
-@[inline] private def addState (h : Array UInt32) (a b c d e f g hh : UInt32) : Array UInt32 :=
-  let a := h[0]! + a
-  let b := h[1]! + b
-  let c := h[2]! + c
-  let d := h[3]! + d
-  let e := h[4]! + e
-  let f := h[5]! + f
-  let g := h[6]! + g
-  let hh := h[7]! + hh
-  if h.size = 8 then
-    h.set! 0 a |>.set! 1 b |>.set! 2 c |>.set! 3 d
-      |>.set! 4 e |>.set! 5 f |>.set! 6 g |>.set! 7 hh
-  else
-    #[a, b, c, d, e, f, g, hh]
+-- Scalar fields stay unboxed across blocks. The executable specification still uses arrays.
+private structure ChainingState where
+  a : UInt32
+  b : UInt32
+  c : UInt32
+  d : UInt32
+  e : UInt32
+  f : UInt32
+  g : UInt32
+  hh : UInt32
 
-private theorem addState_eq (h : Array UInt32) (a b c d e f g hh : UInt32) :
-    addState h a b c d e f g hh =
-      #[h[0]! + a, h[1]! + b, h[2]! + c, h[3]! + d,
-        h[4]! + e, h[5]! + f, h[6]! + g, h[7]! + hh] := by
-  unfold addState
-  split
-  · rename_i size
-    dsimp only
-    apply Array.ext (by simp [size])
-    generalize h[0]! + a = a', h[1]! + b = b', h[2]! + c = c', h[3]! + d = d',
-      h[4]! + e = e', h[5]! + f = f', h[6]! + g = g', h[7]! + hh = hh'
-    intro i _ hi
-    have indices : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7 := by
-      simp at hi
-      omega
-    rcases indices with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-      (simp (disch := simp [size]) only [Array.set!_eq_setIfInBounds,
-        Array.getElem_setIfInBounds_self, Array.getElem_setIfInBounds_ne]; rfl)
-  · rfl
+private def ChainingState.toArray (h : ChainingState) : Array UInt32 :=
+  #[h.a, h.b, h.c, h.d, h.e, h.f, h.g, h.hh]
 
-private def scalarRounds (h : Array UInt32) (w : @& Array UInt32) (i : Nat) (fuel : Nat)
-    (a b c d e f g hh : UInt32) : Array UInt32 :=
+private def ChainingState.ofArray (h : Array UInt32) : ChainingState :=
+  ⟨h[0]!, h[1]!, h[2]!, h[3]!, h[4]!, h[5]!, h[6]!, h[7]!⟩
+
+@[simp] private theorem ChainingState.size_toArray (h : ChainingState) : h.toArray.size = 8 := rfl
+
+@[simp] private theorem ChainingState.of_to (h : ChainingState) : ofArray h.toArray = h := by
+  cases h
+  rfl
+
+@[simp] private theorem ChainingState.to_of (h : Array UInt32) (size : h.size = 8) :
+    (ofArray h).toArray = h := by
+  apply Array.ext (by simp [size])
+  intro i hi _
+  have indices : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7 := by
+    simp [ofArray, toArray] at hi
+    omega
+  rcases indices with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    simp [ofArray, toArray, getElem!_pos, size]
+
+@[simp] private theorem compress_size (h : Array UInt32) (p : ByteArray) (off : Nat) :
+    (compress h p off).size = 8 := by
+  simp [compress, rounds, Std.Legacy.Range.size]
+
+@[simp] private theorem blocks_size (h : Array UInt32) (p : ByteArray) (count : Nat)
+    (size : h.size = 8) : (blocks h p count).size = 8 := by
+  rw [blocks_fold]
+  generalize List.range count = indices
+  induction indices generalizing h with
+  | nil => exact size
+  | cons i indices ih => exact ih _ (compress_size _ _ _)
+
+private def scalarRounds (h : ChainingState) (w : @& Array UInt32) (i : Nat) (fuel : Nat)
+    (a b c d e f g hh : UInt32) : ChainingState :=
   match fuel with
-  | 0 => addState h a b c d e f g hh
+  | 0 => ⟨h.a + a, h.b + b, h.c + c, h.d + d, h.e + e, h.f + f, h.g + g, h.hh + hh⟩
   | fuel + 1 =>
     let t1 := hh + (rotr e 6 ^^^ rotr e 11 ^^^ rotr e 25) + ((e &&& f) ^^^ ((~~~e) &&& g))
               + k[i]! + w[i]!
@@ -281,22 +291,23 @@ private def feedForward (h : Array UInt32) (r : Registers) : Array UInt32 :=
   #[h[0]! + a, h[1]! + b, h[2]! + c, h[3]! + d,
     h[4]! + e, h[5]! + f, h[6]! + g, h[7]! + hh]
 
-private theorem scalarRounds_fold (h w : Array UInt32) (i n : Nat)
+private theorem scalarRounds_fold (h : ChainingState) (w : Array UInt32) (i n : Nat)
     (a b c d e f g hh : UInt32) :
-    scalarRounds h w i n a b c d e f g hh =
-      feedForward h ((List.range' i n).foldl (roundStep w) (a, b, c, d, e, f, g, hh)) := by
+    (scalarRounds h w i n a b c d e f g hh).toArray =
+      feedForward h.toArray ((List.range' i n).foldl (roundStep w) (a, b, c, d, e, f, g, hh)) := by
   induction n generalizing i a b c d e f g hh with
-  | zero => simp [scalarRounds, addState_eq, feedForward]
+  | zero => simp [scalarRounds, feedForward, ChainingState.toArray]
   | succ n ih =>
     rw [scalarRounds, List.range'_succ, List.foldl_cons]
     simp only [roundStep]
     apply ih
 
-private theorem rounds_eq_scalar (h w : Array UInt32) :
-    rounds h w = scalarRounds h w 0 64 h[0]! h[1]! h[2]! h[3]! h[4]! h[5]! h[6]! h[7]! := by
+private theorem rounds_eq_scalar (h : ChainingState) (w : Array UInt32) :
+    rounds h.toArray w = (scalarRounds h w 0 64 h.a h.b h.c h.d h.e h.f h.g h.hh).toArray := by
   rw [scalarRounds_fold]
   simp [rounds, Std.Legacy.Range.size]
   generalize List.range' 0 64 = indices
+  cases h
   rfl
 
 
@@ -377,25 +388,26 @@ private theorem scratch_eq (w : Array UInt32) (p : ByteArray) (off : Nat) (size 
     initialWords j hj''
 
 
-private def fastBlocks (initialState : Array UInt32) (p : ByteArray) (count : Nat) (offset : Nat := 0) :
-    Array UInt32 := Id.run do
+private def fastBlocks (initialState : ChainingState) (p : ByteArray) (count : Nat) (offset : Nat := 0) :
+    ChainingState := Id.run do
   let mut w : Array UInt32 := Array.replicate 64 0
   let mut h := initialState
   for blk in [0:count] do
     w := extendSchedule (fillWords w p (offset + 64 * blk))
-    h := scalarRounds h w 0 64 h[0]! h[1]! h[2]! h[3]! h[4]! h[5]! h[6]! h[7]!
+    h := scalarRounds h w 0 64 h.a h.b h.c h.d h.e h.f h.g h.hh
   return h
 
-private def blockStep (p : ByteArray) (offset : Nat) (acc : Array UInt32 × Array UInt32) (blk : Nat) :
-    Array UInt32 × Array UInt32 :=
+private def blockStep (p : ByteArray) (offset : Nat) (acc : Array UInt32 × ChainingState) (blk : Nat) :
+    Array UInt32 × ChainingState :=
   let w := extendSchedule (fillWords acc.1 p (offset + 64 * blk))
   let h := acc.2
-  (w, scalarRounds h w 0 64 h[0]! h[1]! h[2]! h[3]! h[4]! h[5]! h[6]! h[7]!)
+  (w, scalarRounds h w 0 64 h.a h.b h.c h.d h.e h.f h.g h.hh)
 
-private theorem blockFold_eq (p : ByteArray) (offset : Nat) (indices : List Nat) (w h : Array UInt32)
+private theorem blockFold_eq (p : ByteArray) (offset : Nat) (indices : List Nat)
+    (w : Array UInt32) (h : ChainingState)
     (size : w.size = 64) :
-    (indices.foldl (blockStep p offset) (w, h)).2 =
-      indices.foldl (fun state blk => compress state p (offset + 64 * blk)) h := by
+    (indices.foldl (blockStep p offset) (w, h)).2.toArray =
+      indices.foldl (fun state blk => compress state p (offset + 64 * blk)) h.toArray := by
   induction indices generalizing w h with
   | nil => rfl
   | cons blk indices ih =>
@@ -403,20 +415,22 @@ private theorem blockFold_eq (p : ByteArray) (offset : Nat) (indices : List Nat)
     rw [ih _ _ (by rw [filledSize, size]), scratch_eq w p (offset + 64 * blk) size]
     rw [compress, rounds_eq_scalar]
 
-private theorem fastBlocks_fold (h : Array UInt32) (p : ByteArray) (count offset : Nat) :
-    fastBlocks h p count offset =
-      (List.range count).foldl (fun s blk => compress s p (offset + 64 * blk)) h := by
+private theorem fastBlocks_fold (h : ChainingState) (p : ByteArray) (count offset : Nat) :
+    (fastBlocks h p count offset).toArray =
+      (List.range count).foldl (fun s blk => compress s p (offset + 64 * blk)) h.toArray := by
   simp [fastBlocks, Std.Legacy.Range.size, ← List.range_eq_range']
   exact blockFold_eq p offset _ _ _ (by simp)
 
-private theorem fastBlocks_eq (h : Array UInt32) (p : ByteArray) (count : Nat) :
-    fastBlocks h p count = blocks h p count := by
-  simp [fastBlocks_fold, blocks_fold]
+private theorem fastBlocks_eq (h : ChainingState) (p : ByteArray) (count : Nat) :
+    fastBlocks h p count = .ofArray (blocks h.toArray p count) := by
+  rw [← ChainingState.of_to (fastBlocks h p count), fastBlocks_fold, blocks_fold]
+  simp
 
-private theorem fastBlocks_at_eq (h : Array UInt32) (p : ByteArray) (offset count : Nat)
+private theorem fastBlocks_at_eq (h : ChainingState) (p : ByteArray) (offset count : Nat)
     (fits : offset + 64 * count ≤ p.size) :
-    fastBlocks h p count offset = blocks h (p.extract offset p.size) count := by
-  rw [fastBlocks_fold, blocks_fold]
+    fastBlocks h p count offset = .ofArray (blocks h.toArray (p.extract offset p.size) count) := by
+  rw [← ChainingState.of_to (fastBlocks h p count offset), fastBlocks_fold, blocks_fold]
+  apply congrArg ChainingState.ofArray
   apply foldl_congr_on
   intro blk member state
   have i := List.mem_range.mp member
@@ -429,11 +443,11 @@ private theorem fastBlocks_at_eq (h : Array UInt32) (p : ByteArray) (offset coun
 /-- The state after a sequence of byte chunks, with only the last partial block buffered. -/
 structure Stream where
   private mk ::
-  state : Array UInt32
+  state : ChainingState
   tail : ByteArray
   length : Nat
 
-def Stream.empty : Stream := ⟨initial, ByteArray.empty, 0⟩
+def Stream.empty : Stream := ⟨.ofArray initial, ByteArray.empty, 0⟩
 
 def Stream.update (s : Stream) (chunk : ByteArray) : Stream :=
   let length := s.length + chunk.size
@@ -454,7 +468,7 @@ private theorem update_spec (s : Stream) (chunk : ByteArray) (tailBound : s.tail
     s.update chunk =
       let bytes := s.tail ++ chunk
       let count := bytes.size / 64
-      ⟨blocks s.state bytes count, bytes.extract (64 * count) bytes.size,
+      ⟨.ofArray (blocks s.state.toArray bytes count), bytes.extract (64 * count) bytes.size,
         s.length + chunk.size⟩ := by
   unfold Stream.update
   split
@@ -489,6 +503,7 @@ private theorem update_spec (s : Stream) (chunk : ByteArray) (tailBound : s.tail
         simp [ByteArray.copySlice_eq_append, first]
       change Stream.mk (fastBlocks (fastBlocks s.state _ 1) chunk n needed) _ _ = _
       rw [copied, fastBlocks_at_eq _ _ _ _ (by dsimp [n]; omega), fastBlocks_eq, count,
+        ChainingState.to_of _ (blocks_size _ _ _ (ChainingState.size_toArray _)),
         splitBytes, blocks_append _ _ _ _ _ (by simpa using size) (by rw [restSize]; dsimp [n]; omega)]
       have tail : (first ++ rest).extract (64 * (1 + n)) (first ++ rest).size =
           chunk.extract (needed + 64 * n) chunk.size := by
@@ -504,7 +519,7 @@ private theorem update_spec (s : Stream) (chunk : ByteArray) (tailBound : s.tail
 def Stream.finish (s : Stream) : Option ByteArray :=
   if s.length ≥ 2^61 then none else
     let padding := padWithLength s.tail s.length
-    some (serialize (fastBlocks s.state padding (padding.size / 64)))
+    some (serialize (fastBlocks s.state padding (padding.size / 64)).toArray)
 
 /-- Hash an in-memory message through the same streaming interface as a file. -/
 def hashStreaming (msg : ByteArray) : Option ByteArray :=
@@ -540,6 +555,7 @@ theorem hashStreaming_eq_hash (msg : ByteArray) : hashStreaming msg = hash msg :
   · rw [hashStreaming, ite_eq_right bound, update_spec _ _ (by decide)]
     simp only [hash, bound, ite_false, Stream.empty,
       Stream.finish, fastBlocks_eq, ByteArray.empty_append, Nat.zero_add]
+    simp (disch := simp [initial]) only [ChainingState.to_of]
     rw [finishFrom msg _ _ rfl rfl]
 
 
@@ -559,14 +575,15 @@ private theorem update_bytes (msg chunk : ByteArray) :
   let n := (rest ++ chunk).size / 64
   have count : (msg ++ chunk).size / 64 = m + n := by dsimp [n]; omega
   have firstUpdate : Stream.empty.update msg =
-      ⟨blocks initial msg m, rest, msg.size⟩ := by
+      ⟨.ofArray (blocks initial msg m), rest, msg.size⟩ := by
     rw [update_spec _ _ (by decide)]
-    simp [Stream.empty, m, rest]
+    simp [Stream.empty, initial, m, rest]
   have tailBound : rest.size < 64 := by
     simp [rest, ByteArray.size_extract]
     omega
   rw [firstUpdate, update_spec _ _ tailBound, update_spec Stream.empty _ (by decide)]
   simp only [Stream.empty, ByteArray.empty_append, Nat.zero_add]
+  simp (disch := simp [initial]) only [ChainingState.to_of]
   rw [count, total]
   have state : blocks initial (msg ++ chunk) (m + n) =
       blocks (blocks initial msg m) (rest ++ chunk) n := by
@@ -592,7 +609,7 @@ theorem updateChunks_eq (chunks : List ByteArray) :
       simp only [List.foldl_cons, update_bytes, ih]
   have empty : Stream.empty.update ByteArray.empty = Stream.empty := by
     rw [update_spec _ _ (by decide)]
-    simp [Stream.empty, blocks_fold, ByteArray.size_empty]
+    simp [Stream.empty, initial, blocks_fold, ByteArray.size_empty]
   simpa only [empty] using invariant ByteArray.empty
 
 /-- Finalization agrees with the specification for any sequence of chunks. -/

@@ -146,7 +146,7 @@ private def checkFreshPins (p : Policy) : IO Unit := do
   let firstPin ← identify firstPath
   let laterPin ← identify laterPath
   let policy := { p with clang := { p.clang with identity := firstPin },
-                         runtimeLibraries := #[laterPin] ++ p.runtimeLibraries }
+                         runtimeLibraries := #[laterPin] }
   ensure (decide (policy.files[0]? = some firstPin) &&
     (policy.files.extract 4 policy.files.size).any (fun pin => decide (pin = laterPin)))
     "control requires pins at least four indices apart"
@@ -166,7 +166,8 @@ private def checkFreshPins (p : Policy) : IO Unit := do
   let mkfifo ← IO.Process.output { cmd := "mkfifo", args := #[laterPath.toString] }
   ensure (mkfifo.exitCode == 0) s!"cannot create FIFO control: {mkfifo.stderr}"
   let fifoPolicy := { p with clang := { p.clang with identity := firstPin },
-                             linker := { p.linker with identity := laterPin } }
+                             linker := { p.linker with identity := laterPin },
+                             runtimeLibraries := #[] }
   ensure ((← sweepFailure fifoPolicy) == firstFailure)
     "later FIFO hid the first changed pin"
   IO.FS.writeBinFile firstPath first
