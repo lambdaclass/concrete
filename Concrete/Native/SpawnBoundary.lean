@@ -1,6 +1,7 @@
 import Lean.Compiler.ExternAttr
 import Lean.Compiler.ImplementedByAttr
 import Lean.Compiler.CSimpAttr
+import Lean.Compiler.IR
 import Lean.Compiler.Old
 import Lean.OriginalConstKind
 import Lean.Setup
@@ -24,6 +25,37 @@ private def compilerReplacements (env : Environment) : NameMap (Array Name) := I
       replacements := replacements.insert replacement.fromDeclName (targets.push replacement.toDeclName)
   return replacements
 
+private def checkPrimitive (name : Name) (data : ExternAttrData) (authorized : Bool) :
+    Except String Unit := do
+  unless permittedRuntimePrimitives.find? name == some data.entries do
+    throw s!"unlisted runtime primitive {name}"
+  if name == ``IO.Process.spawn && !authorized then
+    throw s!"unauthorized process creation {name}"
+
+-- The emitted IR also preserves edges that cannot be recovered from serialized attributes
+-- (for example a local csimp in a section) and the compiler's synthetic closures and wrappers.
+private def checkEmittedIR (env : Environment) (roots : Array Name) (requireSpawn : Bool) :
+    Except String Unit := do
+  let start := ``Concrete.NativePolicy.AuthorizedJob.start
+  let startModule := env.getModuleIdxFor? start
+  let mut pending := roots.map fun name => (name, false)
+  let mut seen : Std.HashSet (Name × Bool) := {}
+  let mut reachedSpawn := false
+  while let some item@(name, authorized) := pending.back? do
+    pending := pending.pop
+    if seen.contains item then continue
+    seen := seen.insert item
+    let some decl := IR.findEnvDecl env name | throw s!"missing compiled spawn-boundary declaration {name}"
+    if let .extern _ _ _ data := decl then
+      checkPrimitive name data authorized
+      reachedSpawn := reachedSpawn || name == ``IO.Process.spawn
+    let ownedByStart := name == start ||
+      (start.isPrefixOf name && !env.contains name && env.getModuleIdxFor? name == startModule)
+    for called in IR.collectUsedDecls env [decl] do
+      pending := pending.push (called, authorized || (ownedByStart && called == ``IO.Process.output))
+  if requireSpawn && !reachedSpawn then
+    throw "compiled code does not reach the authorized spawn boundary"
+
 /-- Audit compiled roots in a private-level import environment. Follow compiler replacements
 as well as Lean bodies, and check each foreign leaf against the exact runtime symbol table.
 Track authorization per path so a shared wrapper cannot hide a second route to spawn. -/
@@ -43,11 +75,8 @@ def checkSpawnBoundary (env : Environment) (roots : Array Name) (requireSpawn : 
     let some info := env.find? name | throw s!"missing spawn-boundary declaration {name}"
     let foreign := getExternAttrData? env name
     if let some data := foreign then
-      unless permittedRuntimePrimitives.find? name == some data.entries do
-        throw s!"unlisted runtime primitive {name}"
-      if name == ``IO.Process.spawn then
-        unless authorized do throw s!"unauthorized process creation {name}"
-        reachedSpawn := true
+      checkPrimitive name data authorized
+      reachedSpawn := reachedSpawn || name == ``IO.Process.spawn
     let implementation := Compiler.getImplementedBy? env name
     let recursive := Compiler.mkUnsafeRecName name
     let mut replacementsForName := (replacements.find? name).getD #[]
@@ -71,6 +100,7 @@ def checkSpawnBoundary (env : Environment) (roots : Array Name) (requireSpawn : 
       throw s!"unlisted opaque runtime primitive {name}"
   if requireSpawn && !reachedSpawn then
     throw "the production runner does not reach its authorized spawn boundary"
+  checkEmittedIR env roots requireSpawn
 
 /-- Import the artifact Lake built, including private bodies, without executing initializers. -/
 def importSpawnModule (moduleName : Name) : IO Environment := do

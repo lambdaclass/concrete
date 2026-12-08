@@ -25,6 +25,15 @@ theorem replaced_eq : replaced = implementedEntry := rfl
 -- implementedEntry and then the mutual partial implementation.
 def csimpEntry : IO Unit := replaced 1
 
+def onlyLocallyReplaced (_ : Nat) : IO Unit := pure ()
+
+section
+@[local csimp]
+theorem onlyLocallyReplaced_eq : onlyLocallyReplaced = implementedEntry := rfl
+
+def localCSimpEntry : IO Unit := onlyLocallyReplaced 1
+end
+
 def dynamicLoad : IO Unit := discard <| Lean.Dynlib.load "spawn-boundary-control.so"
 
 -- Bind a harmless symbol under a different declaration name. A symbol match alone

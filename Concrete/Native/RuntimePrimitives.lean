@@ -10,7 +10,9 @@ def permittedRuntimePrimitives : NameMap (List ExternEntry) :=
   ([
     (`Array.emptyWithCapacity, "lean_mk_empty_array_with_capacity"), -- Allocate an empty array with reserved capacity.
     (`Array.get!Internal, "lean_array_get"), -- Read an array element or report a bounds error.
+    (`Array.get!InternalBorrowed, "lean_array_get_borrowed"), -- Borrow an indexed element or report a bounds error.
     (`Array.getInternal, "lean_array_fget"), -- Read an array element using a bounds proof.
+    (`Array.getInternalBorrowed, "lean_array_fget_borrowed"), -- Borrow an array element using a bounds proof.
     (`Array.mk, "lean_array_mk"), -- Construct an array from a list.
     (`Array.mkEmpty, "lean_mk_empty_array_with_capacity"), -- Allocate an empty array with reserved capacity.
     (`Array.pop, "lean_array_pop"), -- Remove the last element of arrays.
@@ -23,6 +25,7 @@ def permittedRuntimePrimitives : NameMap (List ExternEntry) :=
     (`Array.swap, "lean_array_fswap"), -- Exchange two array elements.
     (`Array.toList, "lean_array_to_list"), -- Convert an array to a list.
     (`Array.uget, "lean_array_uget"), -- Read an array element by machine index.
+    (`Array.ugetBorrowed, "lean_array_uget_borrowed"), -- Borrow an array element by machine index.
     (`Array.uset, "lean_array_uset"), -- Update an array element by machine index.
     (`Array.usize, "lean_array_size"), -- Read the array size as a machine index.
     (`BaseIO.asTask, "lean_io_as_task"), -- Run an IO action as a runtime task.

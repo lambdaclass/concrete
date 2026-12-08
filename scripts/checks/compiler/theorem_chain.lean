@@ -2260,6 +2260,7 @@ run_cmd do
        (``SpawnBoundaryControls.partialEntry, "unauthorized process creation IO.Process.spawn"),
        (``SpawnBoundaryControls.implementedEntry, "unauthorized process creation IO.Process.spawn"),
        (``SpawnBoundaryControls.csimpEntry, "unauthorized process creation IO.Process.spawn"),
+       (``SpawnBoundaryControls.localCSimpEntry, "unauthorized process creation IO.Process.spawn"),
        (``SpawnBoundaryControls.dynamicLoad, "unlisted runtime primitive Lean.Dynlib.load"),
        (``SpawnBoundaryControls.unlisted, "unlisted runtime primitive SpawnBoundaryControls.unlisted"),
        (``SpawnBoundaryControls.lakeSpawn, "unauthorized process creation IO.Process.spawn"),
