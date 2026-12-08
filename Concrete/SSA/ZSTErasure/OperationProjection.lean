@@ -76,28 +76,7 @@ theorem RegisterRenaming.registerOpStep {certificate : List ZSTComponent} {ssa :
         ⟨(reg.id, ty), List.mem_append_left _ (by simp [op, SSAOp.defs, opDefs, destDefs]),
           List.contains_iff_mem.mpr used⟩))
     exact List.find?_eq_none.mp retained component included (Bool.and_eq_true_iff.mpr ⟨fnEq, mentions⟩)
-  have addressDeclarations : ∀ operand ∈ addresses, ∃ rootTy, AList.lookup locals operand.2.root = some rootTy ∧
-      operand.2.root ∉ erasedRoots certificate source.frame := by
-    have checked : (RegisterIR.ssa ssa).normalize.Formed language := formed
-    have graphCheck := checked.2.2.2.2.2.2.2.2.2.2
-      (source.frame, locals, normalizeSSAGraph graph) (List.mem_map_of_mem (AList.lookup_mem found))
-    obtain ⟨_, _, _, _, _, _, _, _, blocks⟩ := graphCheck
-    have blockCheck := blocks _ (List.mem_map_of_mem inGraph)
-    have opCheck := (blockCheck.2.2.2.2 (op, source.instruction)
-      (List.mk_mem_zipIdx_iff_getElem?.mpr fetch)).1
-    have places : addresses.all (fun p => placeValid language locals p.2) = true := by
-      simp only [op, ssaOpLocalOk, SSAInst.formationFacts, InstructionFacts.check, InstructionAction.check,
-        Bool.and_true, Bool.and_eq_true] at opCheck
-      exact opCheck.2.2.2
-    intro operand member
-    have place := List.all_eq_true.mp places operand member
-    have surviving := keptOperation_root_kept retained (by
-      change operand.2.root ∈ op.placeRoots
-      simp [op, SSAOp.placeRoots, SSADest.roots]
-      exact ⟨operand, member, rfl⟩)
-    cases atRoot : AList.lookup locals operand.2.root with
-    | none => simp [placeValid, atRoot] at place
-    | some rootTy => exact ⟨rootTy, rfl, surviving⟩
+  have addressDeclarations := retained_operation_addresses formed found inGraph fetch retained
   let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
   let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
   let base := graphBase locals graph

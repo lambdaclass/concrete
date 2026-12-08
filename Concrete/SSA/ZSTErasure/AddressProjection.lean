@@ -146,6 +146,40 @@ private theorem option_mapM_eq {A B : Type} (left right : A → Option B) (xs : 
     simp only [List.mapM_cons, each first List.mem_cons_self,
       recur (fun x member => each x (List.mem_cons_of_mem _ member))]
 
+/-- Formation declares every address root of the fetched operation. The
+certificate's retained-operation condition keeps those roots in the projection. -/
+theorem retained_operation_addresses {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (formed : ssa.RegisterFormation (language := language)) {fn : FnId} {locals graph}
+    (found : AList.lookup ssa.functions fn = some (locals, graph))
+    {block : SSABlock lang} (inGraph : block ∈ graph.blocks.toList)
+    {pc : Nat} {origin : Origin} {ty : language.operands.Ty}
+    {destination : SSADest _ ty} {opcode types} {impl : lang.operation opcode types ty}
+    {args : Args (SSARead _ lang.literal) types} {checks : List OperationCheck}
+    {addresses : List (Sigma (Place language.operands.Ty))}
+    (fetch : block.body[pc]? = some (.located origin (.op destination impl args checks addresses)))
+    (retained : owner certificate fn (.located origin (.op destination impl args checks addresses) : SSAOp lang) = none) :
+    ∀ operand ∈ addresses, ∃ rootTy, AList.lookup locals operand.2.root = some rootTy ∧
+      operand.2.root ∉ erasedRoots certificate fn := by
+  let op : SSAOp lang := .located origin (.op destination impl args checks addresses)
+  have checked : (RegisterIR.ssa ssa).normalize.Formed language := formed
+  have graphCheck := checked.2.2.2.2.2.2.2.2.2.2
+    (fn, locals, normalizeSSAGraph graph) (List.mem_map_of_mem (AList.lookup_mem found))
+  obtain ⟨_, _, _, _, _, _, _, _, blocks⟩ := graphCheck
+  have blockCheck := blocks _ (List.mem_map_of_mem inGraph)
+  have opCheck := (blockCheck.2.2.2.2 (op, pc) (List.mk_mem_zipIdx_iff_getElem?.mpr fetch)).1
+  have places : addresses.all (fun p => placeValid language locals p.2) = true := by
+    simp only [op, ssaOpLocalOk, SSAInst.formationFacts, InstructionFacts.check, InstructionAction.check,
+      Bool.and_true, Bool.and_eq_true] at opCheck
+    exact opCheck.2.2.2
+  intro operand member
+  have place := List.all_eq_true.mp places operand member
+  have surviving := keptOperation_root_kept retained (by
+    change operand.2.root ∈ destination.roots ++ addresses.map (·.2.root)
+    exact List.mem_append_right _ (List.mem_map_of_mem member))
+  cases atRoot : AList.lookup locals operand.2.root with
+  | none => simp [placeValid, atRoot] at place
+  | some rootTy => exact ⟨rootTy, rfl, surviving⟩
+
 /-- With the actual address list of a retained operation, the projected
 interpreter publishes the same prepared address supply and observes the
 same resolution, including refusal of an unavailable address. -/

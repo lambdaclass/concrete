@@ -43,6 +43,10 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    the call and return checkpoints before parameter placement.
    `ZSTErasure/AddressProjection.RegisterRenaming.prepareAndResolve` transports the
    actual preparation and physical resolution of retained addresses.
+   `ZSTErasure/AddressProjection.retained_operation_addresses` derives its
+   `kept` premise for a fetched retained operation from register formation
+   and the certificate's retention test. `RegisterRenaming.registerOpStep`
+   uses it after read transport establishes that the frame is unchanged.
    `ZSTErasure/OperationProjection.RegisterRenaming.registerOpOutcome` proves
    the two-way fetched step for a retained operation with a register destination,
    from decoded operands through the resulting effects.
