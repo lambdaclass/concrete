@@ -111,4 +111,80 @@ theorem erasedOperation_noTrap {ssa : SSA lang profile} {certificate : List ZSTC
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found)
   exact action_noTrap ((checked.2.2.2.2.1 block blockFound).2.1 op opFound mentions)
 
+private def endedRoot (q : MemoryRegisters language profile) (root : PlaceId) :
+    MemoryRegisters language profile :=
+  { q with
+    ownership := match AList.lookup q.addressIds root with
+      | none => q.ownership
+      | some id => Own.erasePlaces q.ownership [id]
+    live := q.live.erase root
+    initialized := q.initialized.erase root
+    zeroValues := AList.erase q.zeroValues root
+    virtualValues := AList.erase q.virtualValues root
+    materialized := AList.erase q.materialized root
+    addressIds := AList.erase q.addressIds root
+    movedFields := q.movedFields.filter (fun (owner, _) => owner != root) }
+
+/-- The actual end step of a certified root frees no byte-backed allocation. Its only
+authorization is the interpreter's original `canEnd` check. -/
+theorem end_zero_step_iff {ssa : SSA lang profile} {component : ZSTComponent}
+    (valid : ZSTComponentValid language ssa component) {q : MemoryRegisters language profile}
+    (reached : (SSA.Execution (language := language)).finite ssa q)
+    (frame : q.frame = component.fn) {root : PlaceId} (member : root ∈ component.roots)
+    (origin : Origin) (next : MemoryRegisters language profile) (exhausting : Bool) :
+    ssa.regView.opStep q next (.located origin (.endLifetime root)) exhausting ↔
+      exhausting = false ∧ root ∈ q.live ∧ ssa.regView.metaView.canEnd q root = true ∧
+        next = (endedRoot q root).advance := by
+  cases exhausting with
+  | true => simp [RegView.opStep, Memory.InstructionStepWith]
+  | false =>
+    obtain ⟨_, layout, _, classified, found, empty⟩ := componentRoot_metadata valid member
+    rw [← frame] at classified found
+    have unbacked := componentRoot_unbacked valid reached frame member
+    constructor
+    · intro ran
+      obtain ⟨ended, actual, rfl⟩ := ran
+      refine ⟨rfl, actual.1.1, actual.1.2, ?_⟩
+      rcases actual.2 with ⟨virtual, _⟩ | ⟨_, h⟩
+      · cases virtual.symm.trans classified
+      · rcases h with ⟨_, _, _, rfl⟩ | ⟨_, _, _, stored, _, _, _⟩
+        · rfl
+        · rw [unbacked] at stored
+          cases stored
+    · rintro ⟨_, live, canEnd, rfl⟩
+      exact ⟨endedRoot q root, ⟨⟨live, canEnd⟩, .inr
+        ⟨classified, .inl ⟨layout, found, empty, rfl⟩⟩⟩, rfl⟩
+
+/-- A recognized empty constructor has no evaluation effects. Its register-machine
+step still runs the actual destination placement on the operation's applied store. -/
+theorem constructor_zero_step_iff {view : RegView lang profile}
+    {opcode : Operator} {ty : language.operands.Ty} (operator : lang.operation opcode [] ty)
+    (recognized : language.zeroSizedConstructor view.metaView.declarations opcode [] ty = true)
+    (root : PlaceId) (origin : Origin) :
+    ∃ unit, language.activeFields view.metaView.declarations ty unit = some [] ∧
+      ∀ q next : MemoryRegisters language profile, ∀ exhausting : Bool,
+      view.opStep q next (.located origin (.op ⟨⟨root, []⟩, .materialized⟩ operator .nil [] []))
+        exhausting ↔
+        ∃ stored,
+          view.metaView.ParamOutcome [⟨ty, ⟨⟨root, []⟩, .materialized⟩⟩] [unit]
+            (Memory.applyOperation q false (Memory.operationStore q false)) stored exhausting ∧
+          next = stored.advance := by
+  obtain ⟨_, _, _, token, fields, meaning⟩ :=
+    language.zeroSizedConstructorSound _ _ _ _ recognized
+  refine ⟨token, fields, ?_⟩
+  intro q next exhausting
+  constructor
+  · intro ran
+    obtain ⟨values, read, addresses, result, events, changed, stored, fetched, _, resolved, eval, _, placed, final⟩ := ran
+    change some ([], q) = some (values, read) at fetched
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj fetched)
+    change some [] = some addresses at resolved
+    cases Option.some.inj resolved
+    obtain ⟨_, _, rfl, rfl, rfl⟩ := (meaning _ _ _ _ _ _ _).mp eval
+    exact ⟨stored, placed, by cases stored; simpa only [List.append_nil, MemoryRegisters.advance] using final⟩
+  · rintro ⟨stored, placed, rfl⟩
+    exact ⟨[], q, [], token, [], Memory.operationStore q false, stored, rfl, rfl, rfl,
+      (meaning _ _ _ _ _ _ _).mpr ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl, placed,
+      by cases stored; simp only [List.append_nil, MemoryRegisters.advance]⟩
+
 end Concrete.SSA.ZSTErasure
