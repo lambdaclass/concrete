@@ -768,22 +768,20 @@ private def straightWorkSize (decls : Decls) (rows : List StraightBinding) (endi
 
 private theorem lookup_index_budget (ctx : IndexedContext) (x : Var) (size : Nat)
     (fits : variableWidth x ≤ size) :
-    (ctx.lookupWithWork x).2 ≤ 4 * size * size + size + 2 := by
+    (ctx.lookupWithWork x).2 ≤ 9 * size := by
   have charged := IndexedContext.lookupWithWork_bound ctx x
-  have key := IndexedContext.keyBudget_work_le x
+  have key := IndexedContext.keyBudget_work_eq x
   have len := IndexedContext.key_length x
   have width : (x.id + 1).log2 + 1 ≤ size := fits
-  have big := Nat.mul_le_mul (Nat.mul_le_mul_left 4 width) width
   omega
 
 private theorem bind_index_budget (ctx : IndexedContext) (x : Var) (entry : Entry) (size : Nat)
     (fits : variableWidth x ≤ size) :
-    (ctx.bindWithWork x entry).2 ≤ 4 * size * size + 2 * size + 2 := by
+    (ctx.bindWithWork x entry).2 ≤ 10 * size := by
   have charged := IndexedContext.bindWithWork_cost ctx x entry
-  have key := IndexedContext.keyBudget_work_le x
+  have key := IndexedContext.keyBudget_work_eq x
   have len := IndexedContext.key_length x
   have width : (x.id + 1).log2 + 1 ≤ size := fits
-  have big := Nat.mul_le_mul (Nat.mul_le_mul_left 4 width) width
   omega
 
 end ConcreteSpec
@@ -1066,7 +1064,7 @@ private theorem checkStraightExpr_sized (policy : ArithmeticPolicy) (decls : Str
       · contradiction
 
 
-private def unitBudget (size : Nat) : Nat := 4 * size * size + 80 * size + 80
+private def unitBudget (size : Nat) : Nat := 80 * size + 80
 
 private theorem findDecl_unitBudget (decls : StraightDeclIndex) (name : Name) (size : Nat)
     (_declsFit : nameTotal decls ≤ size) (nameFit : name.text.utf8ByteSize + 1 ≤ size) :
@@ -1093,10 +1091,9 @@ private theorem snapshot_sized_budget (ctx : IndexedContext) (size : Nat)
     | nil => simp [snapshotBudget]
     | cons x rest ih =>
       have width := fits x List.mem_cons_self
-      have key := keyBudget_work_le x
+      have key := keyBudget_work_eq x
       have length := key_length x
       change (x.id + 1).log2 + 1 ≤ size at width
-      have growth := Nat.mul_le_mul (Nat.mul_le_mul_left 4 width) width
       have tail := ih (fun candidate included => fits candidate (List.mem_cons_of_mem _ included))
       simp only [snapshotBudget, List.length_cons, Nat.add_mul, Nat.one_mul]
       unfold unitBudget at *

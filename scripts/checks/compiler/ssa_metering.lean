@@ -343,7 +343,7 @@ private def reviewedRecursion (parent name : Name) : Bool :=
   (parent == `ConcreteSpec.StageInterface.SurfacePreparation.expr1WithWork &&
     name == `ConcreteSpec.Surface1.Expr.brecOn) ||
   (parent == static ++ `equalLayout && name == `ConcreteSpec.StageInterface.Layout.brecOn) ||
-  (parent == `ConcreteSpec.IndexedContext.bitsWithWork && name == `Nat.brecOn) ||
+  (parent == `ConcreteSpec.IndexedContext.bitsWork && name == `Nat.brecOn) ||
   (parent == check ++ `flood && name == `Nat.brecOn) ||
   (parent == check ++ `argumentEvents && name == `Concrete.Interfaces.Args.brecOn)
 
@@ -395,6 +395,9 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   -- recursive workers' generated bodies.
   (name == `ConcreteSpec.WorkM.result &&
     [`ConcreteSpec.WorkM.bind,
+     `ConcreteSpec.IndexedContext.lookupWithWork,
+     `ConcreteSpec.IndexedContext.bindWithWork,
+     `ConcreteSpec.IndexedContext.markWithWork,
      `ConcreteSpec.NameTrie.indexDeclarations,
      `ConcreteSpec.NameTrie.indexDeclarationsWork._f,
      `ConcreteSpec.StageInterface.SurfacePreparation.resolveLocalWithWork,
@@ -422,9 +425,8 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
     [`ConcreteSpec.IndexedContext.snapshotRowsWithWork._f,
      `ConcreteSpec.StageInterface.straightOperationsFrom._f,
      `ConcreteSpec.Core.KeyConstruct.mapSiblingKeysFromWithWork._f].contains parent) ||
-  -- The key worker accounts for the width of each small-divisor operation.
-  (parent == `ConcreteSpec.IndexedContext.bitsWithWork._f &&
-    [`Nat.div, `Nat.mod, `Nat.modCore, `Nat.beq].contains name) ||
+  -- The fixed-width key worker charges each indexed bit query.
+  (parent == `ConcreteSpec.IndexedContext.bitsWork._f && name == `Nat.testBit) ||
   -- These projected types describe early operands; the corresponding evaluator is unused.
   (name == `ConcreteSpec.StageInterface.earlyOperands &&
     [`ConcreteSpec.StageInterface.earlySafety.match_3,

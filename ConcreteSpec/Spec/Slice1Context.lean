@@ -13,32 +13,60 @@ structure IndexedContext where
 
 namespace IndexedContext
 
-private def widthCharge (width : Nat) : Nat :=
-  width + width + width + width
+/-- Reference order: low bits first, omitting the leading one. -/
+private def bits : Nat → Nat → List Bool
+  | 0, _ => []
+  | fuel + 1, n => (n % 2 == 1) :: bits fuel (n / 2)
 
-private theorem widthCharge_eq (width : Nat) : widthCharge width = 4 * width := by
-  unfold widthCharge
-  omega
+/-- Walk the fixed-width indices backwards so that cons produces the original
+least-significant-bit first order. The metering model counts indexed bit queries. -/
+private def bitsWork (n : Nat) : Nat → List Bool → WorkM (List Bool)
+  | 0, acc => pure acc
+  | fuel + 1, acc => do
+    WorkM.charge 4
+    bitsWork n fuel (n.testBit fuel :: acc)
 
-private def bitsWithWork : Nat → Nat → List Bool × Nat
-  | 0, _ => ([], 1)
-  | fuel + 1, n =>
-    let tail := bitsWithWork fuel (n / 2)
-    ((n % 2 == 1) :: tail.1, tail.2 + widthCharge (fuel + 1))
+private theorem bits_succ (fuel n : Nat) :
+    bits (fuel + 1) n = bits fuel n ++ [n.testBit fuel] := by
+  induction fuel generalizing n with
+  | zero =>
+    simp only [bits, List.nil_append, Nat.testBit_zero]
+    congr 1
+  | succ fuel ih =>
+    change (n % 2 == 1) :: bits (fuel + 1) (n / 2) =
+      ((n % 2 == 1) :: bits fuel (n / 2)) ++ [n.testBit (fuel + 1)]
+    rw [← Nat.testBit_div_two, List.cons_append, ← ih (n / 2)]
 
-private def bits (fuel n : Nat) : List Bool := (bitsWithWork fuel n).1
+private theorem bitsWork_result (n fuel : Nat) (acc : List Bool) :
+    (bitsWork n fuel acc).result = bits fuel n ++ acc := by
+  induction fuel generalizing acc with
+  | zero => rfl
+  | succ fuel ih =>
+    change (bitsWork n fuel (n.testBit fuel :: acc)).result = _
+    rw [ih, bits_succ, List.append_assoc]
+    rfl
 
-/-- Encode the low bits of the positive identity once. At each iteration the
-halved numeral's bit width is one less, and bounds its small-divisor arithmetic. -/
-private def keyWithWork (x : Var) : List Bool × Nat :=
+private theorem bitsWork_cost (n fuel : Nat) (acc : List Bool) :
+    (bitsWork n fuel acc).cost = 4 * fuel := by
+  induction fuel generalizing acc with
+  | zero => rfl
+  | succ fuel ih =>
+    change 4 + (bitsWork n fuel (n.testBit fuel :: acc)).cost = _
+    rw [ih, Nat.mul_succ, Nat.add_comm]
+
+private def keyWork (x : Var) : WorkM (List Bool) := do
   let positive := x.id + 1
   let lowBits := positive.log2
-  let encoded := bitsWithWork lowBits positive
-  (encoded.1, encoded.2 + widthCharge (lowBits + 1))
+  WorkM.charge (4 + lowBits + lowBits + lowBits + lowBits + 1)
+  bitsWork positive lowBits []
 
-def key (x : Var) : List Bool := (keyWithWork x).1
+def key (x : Var) : List Bool := (keyWork x).result
 
-def keyBudget (x : Var) : Nat := (keyWithWork x).2
+def keyBudget (x : Var) : Nat := (keyWork x).cost
+
+theorem key_eq_bits (x : Var) : key x = bits (x.id + 1).log2 (x.id + 1) := by
+  change (bitsWork (x.id + 1) (x.id + 1).log2 []).result = _
+  rw [bitsWork_result, List.append_nil]
 
 private theorem bits_length (fuel n : Nat) : (bits fuel n).length = fuel := by
   induction fuel generalizing n with
@@ -47,26 +75,14 @@ private theorem bits_length (fuel n : Nat) : (bits fuel n).length = fuel := by
     change (bits fuel (n / 2)).length + 1 = fuel + 1
     rw [ih]
 
-private theorem bits_work_le (fuel n : Nat) :
-    (bitsWithWork fuel n).2 ≤ 4 * fuel * fuel + 1 := by
-  induction fuel generalizing n with
-  | zero => exact Nat.le_refl 1
-  | succ fuel ih =>
-    have tail := ih (n / 2)
-    change (bitsWithWork fuel (n / 2)).2 + widthCharge (fuel + 1) ≤ _
-    rw [widthCharge_eq, Nat.mul_succ 4 fuel, Nat.add_mul, Nat.mul_succ (4 * fuel) fuel, Nat.mul_succ 4 fuel]
-    omega
+theorem key_length (x : Var) : (key x).length = (x.id + 1).log2 := by
+  rw [key_eq_bits, bits_length]
 
-theorem key_length (x : Var) : (key x).length = (x.id + 1).log2 :=
-  bits_length _ _
-
-theorem keyBudget_work_le (x : Var) :
-    keyBudget x ≤ 4 * ((x.id + 1).log2 + 1) * ((x.id + 1).log2 + 1) + 1 := by
-  generalize widthEq : (x.id + 1).log2 = fuel
-  have work := bits_work_le fuel (x.id + 1)
-  unfold keyBudget keyWithWork
-  simp only [widthEq, widthCharge_eq]
-  rw [Nat.mul_succ 4 fuel, Nat.add_mul, Nat.mul_succ (4 * fuel) fuel]
+theorem keyBudget_work_eq (x : Var) :
+    keyBudget x = 8 * (x.id + 1).log2 + 5 := by
+  change 4 + (x.id + 1).log2 + (x.id + 1).log2 + (x.id + 1).log2 +
+    (x.id + 1).log2 + 1 + (bitsWork (x.id + 1) (x.id + 1).log2 []).cost = _
+  rw [bitsWork_cost]
   omega
 
 private def decode : List Bool → Nat
@@ -90,7 +106,7 @@ private theorem decode_bits (fuel n : Nat) (lo : 2 ^ fuel ≤ n) (hi : n < 2 ^ (
     split <;> omega
 
 private theorem decode_key (x : Var) : decode (key x) = x.id + 1 :=
-  decode_bits _ _ (Nat.log2_self_le (by omega)) Nat.lt_log2_self
+  key_eq_bits x ▸ decode_bits _ _ (Nat.log2_self_le (by omega)) Nat.lt_log2_self
 
 theorem key_inj {x y : Var} : key x = key y ↔ x = y := by
   constructor
@@ -105,20 +121,20 @@ theorem key_inj {x y : Var} : key x = key y ↔ x = y := by
 def empty : IndexedContext := ⟨.empty, []⟩
 
 def lookupWithWork (ctx : IndexedContext) (x : Var) : Option Entry × Nat :=
-  let encoded := keyWithWork x
-  let found := NameTrie.lookup encoded.1 ctx.entries
-  (found.1, encoded.2 + found.2)
+  let encoded := keyWork x
+  let found := NameTrie.lookup encoded.result ctx.entries
+  (found.1, encoded.cost + found.2)
 
 def bindWithWork (ctx : IndexedContext) (x : Var) (entry : Entry) : IndexedContext × Nat :=
-  let encoded := keyWithWork x
-  let inserted := NameTrie.insert entry encoded.1 ctx.entries
-  (⟨inserted.1, x :: ctx.order⟩, encoded.2 + inserted.2 + 1)
+  let encoded := keyWork x
+  let inserted := NameTrie.insert entry encoded.result ctx.entries
+  (⟨inserted.1, x :: ctx.order⟩, encoded.cost + inserted.2 + 1)
 
 def markWithWork (ctx : IndexedContext) (x : Var) (moved : Bool) (entry : Entry) :
     IndexedContext × Nat :=
-  let encoded := keyWithWork x
-  let inserted := NameTrie.insert (entry.read moved) encoded.1 ctx.entries
-  (⟨inserted.1, ctx.order⟩, encoded.2 + inserted.2 + 1)
+  let encoded := keyWork x
+  let inserted := NameTrie.insert (entry.read moved) encoded.result ctx.entries
+  (⟨inserted.1, ctx.order⟩, encoded.cost + inserted.2 + 1)
 
 def lookup (ctx : IndexedContext) (x : Var) : Option Entry :=
   (ctx.lookupWithWork x).1
@@ -166,6 +182,19 @@ theorem lookupWithWork_bound (ctx : IndexedContext) (x : Var) :
   have probes := NameTrie.lookup_work_le (key x) ctx.entries
   change keyBudget x + (NameTrie.lookup (key x) ctx.entries).2 ≤ _
   omega
+
+/-- Before the first binding, a novelty check charges the encoder and one empty
+trie probe, even at the upper end of each identity width. -/
+theorem lookup_empty_power_cost (width : Nat) :
+    (empty.lookupWithWork ⟨2 ^ width - 1⟩).2 = 8 * width + 6 := by
+  have positive : 1 ≤ 2 ^ width := Nat.two_pow_pos width
+  have id : 2 ^ width - 1 + 1 = 2 ^ width := by omega
+  have probe (encoded : List Bool) : (NameTrie.lookup (α := Entry) encoded .empty).2 = 1 := by
+    cases encoded <;> rfl
+  change keyBudget ⟨2 ^ width - 1⟩ + (NameTrie.lookup (key ⟨2 ^ width - 1⟩) .empty).2 = _
+  rw [probe, keyBudget_work_eq]
+  change 8 * (2 ^ width - 1 + 1).log2 + 5 + 1 = _
+  rw [id, Nat.log2_two_pow]
 
 theorem bindWithWork_cost (ctx : IndexedContext) (x : Var) (entry : Entry) :
     (ctx.bindWithWork x entry).2 = keyBudget x + 2 * ((key x).length + 1) + 1 := by
