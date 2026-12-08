@@ -47,10 +47,10 @@ structure AcceptedBuild where
   accepted : check plan trace = .ok ()
 
 /-- Run each plan in `stage` and accept its trace. -/
-def runAccepted (stage : FilePath) (plans : List (String × Plan)) :
+def runAccepted (policy : Policy) (stage : FilePath) (plans : List (String × Plan)) :
     ExceptT Refusal IO (List AcceptedBuild) :=
   plans.mapM fun (backend, plan) => do
-    let trace ← toolIO s!"run the {backend} native build" (run stage plan)
+    let trace ← toolIO s!"run the {backend} native build" (run policy stage plan)
     match accepted : check plan trace with
     | .ok () => pure ⟨backend, plan, trace, accepted⟩
     | .error reason =>
@@ -92,10 +92,10 @@ same bytes at every output, and write the inventories, traces and runtime premis
 `stage`. -/
 def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
     ExceptT Refusal IO (List AcceptedBuild) := do
-  let built ← runAccepted stage (← liftExcept (selectionPlans selection p stage))
+  let built ← runAccepted p stage (← liftExcept (selectionPlans selection p stage))
   let replay ← toolIO "create the replay directory" (freshSibling stage "replay")
   try
-    let replayed ← runAccepted replay (← liftExcept (selectionPlans selection p replay))
+    let replayed ← runAccepted p replay (← liftExcept (selectionPlans selection p replay))
     verifyRetained replay replayed
     for (build, again) in built.zip replayed do
       unless build.plan.pins == again.plan.pins do

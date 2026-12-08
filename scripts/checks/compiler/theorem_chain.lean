@@ -1,6 +1,7 @@
 import Lean.Elab.Command
 import Concrete.Premises
 import Concrete.Native.Handoff
+import Concrete.Native.Runner
 import ConcreteChecks.SemanticBinders
 import ConcreteChecks.NativeBoundary
 import ConcreteChecks.StageInterfaces.NativeNonvacuity
@@ -411,6 +412,24 @@ def traceLCBBuild (t : Concrete.Native.Trace) : Concrete.Premises.RegistryLCBBui
 section OrderedTraceContract
 
 open Concrete Concrete.Native Concrete.NativePolicy System
+
+-- Pin the authorization predicate independently of the runner's refusal theorem.
+example (policy : Policy) (job : Job) :
+    policy.authorizes job = decide
+      (job.executable ∈ ([policy.clang, policy.linker, policy.objdump] ++
+        (match policy.platform with
+        | .x86Linux musl | .armLinux musl => [musl.readelf]
+        | .armDarwin _ => [])) ∧
+       job.launcher = (match policy.platform with
+        | .x86Linux _ | .armLinux _ => none
+        | .armDarwin sdk => some sdk.launcher)) := rfl
+
+def unauthorizedStep : Prop :=
+  ∀ (p : Policy) (stage : FilePath) (role : Role) (job : Job),
+    p.authorizes job = false →
+    (Step.mk role (.process job)).run p stage =
+      throw (IO.userError s!"native executable or launcher is not authorized: {job.executable.identity.path}")
+
 
 variable (avail : List (FilePath × ByteArray)) (inputs : List Input) (bytes : List ByteArray)
 
@@ -1515,6 +1534,12 @@ def checkComposition : MetaM (Except String Unit) := do
   for b in [BackendKind.lcb, .llvm] do
     if let .error e ← checkTraced b (Concrete.Native.tracedLinks b) ``Concrete.Chain.compose then
       return .error e
+  let authorization ← getConstInfo ``Concrete.Native.Step.run_unauthorized
+  unless authorization matches .thmInfo _ do
+    return .error "the runner authorization refusal is not a theorem"
+  unless ← isDefEq authorization.type (mkConst ``TheoremChainContracts.unauthorizedStep) do
+    return .error "the runner authorization refusal changed its contract"
+  if let .error e ← checkAxioms [``Concrete.Native.Step.run_unauthorized] then return .error e
   if let .error e ← checkNativeRun ``Concrete.Premises.NativeRun then return .error e
   if let .error e ← ConcreteChecks.NativeBoundary.check then return .error e
   if let .error e ← checkNonvacuity

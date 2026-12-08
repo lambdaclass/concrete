@@ -13,8 +13,8 @@ inheritance, no shell), and reads the outputs back after exit. The in-process ru
 reads its input, lowers it through the pinned LCB library (`lowerRuntime`) and writes its output
 with exclusive creation. The first failing step ends the run; `check` then names it.
 
-The runner proves nothing itself: `check` accepts or rejects the trace it returns, and
-`Concrete.Native.Handoff` states what acceptance establishes. That the recorded bytes and statuses
+The runner refuses unauthorized jobs before any process IO. `check` accepts or rejects its trace,
+and `Concrete.Native.Handoff` states what acceptance establishes. That the recorded bytes and statuses
 are what the operating system ran is `P_build_orchestration`.
 
 The same runner runs analysis jobs (`Role.analysis`, such as `Policy.disassemble` for the stack
@@ -32,22 +32,25 @@ private def readInput (stage : FilePath) : Input → IO ByteArray
   | .local path => withContext s!"read stage input {path}" (IO.FS.readBinFile (stage / path))
 
 /-- Run one step in the stage directory and record it. -/
-def Step.run (stage : FilePath) (s : Step) : IO Record := do
+def Step.run (policy : Policy) (stage : FilePath) (s : Step) : IO Record := do
   match s.action with
   | .process job =>
-    unless job.cwd == stage do
-      throw (IO.userError s!"job directory does not match its stage: {stage}")
-    let inputs ← s.inputs.mapM (readInput stage)
-    let binary ← readPinned job.executable.identity
-    for output in job.outputs do
-      if ← (stage / output).pathExists then
-        throw (IO.userError s!"stage output exists before its job ran: {output}")
-    let (launcher, result) ← job.start
-    let outputs ← if result.exitCode == 0 then
-        job.outputs.toList.mapM fun output =>
-          withContext s!"read job output {output}" (IO.FS.readBinFile (stage / output))
-      else pure []
-    return ⟨s, binary, inputs, outputs, result.stdout, result.stderr, result.exitCode, launcher⟩
+    if !policy.authorizes job then
+      throw (IO.userError s!"native executable or launcher is not authorized: {job.executable.identity.path}")
+    else
+      unless job.cwd == stage do
+        throw (IO.userError s!"job directory does not match its stage: {stage}")
+      let inputs ← s.inputs.mapM (readInput stage)
+      let binary ← readPinned job.executable.identity
+      for output in job.outputs do
+        if ← (stage / output).pathExists then
+          throw (IO.userError s!"stage output exists before its job ran: {output}")
+      let (launcher, result) ← job.start
+      let outputs ← if result.exitCode == 0 then
+          job.outputs.toList.mapM fun output =>
+            withContext s!"read job output {output}" (IO.FS.readBinFile (stage / output))
+        else pure []
+      return ⟨s, binary, inputs, outputs, result.stdout, result.stderr, result.exitCode, launcher⟩
   | .lowerRuntime target _ output =>
     let inputs ← s.inputs.mapM (readInput stage)
     let some input := inputs.head? | throw (IO.userError "runtime lowering has no input")
@@ -57,14 +60,22 @@ def Step.run (stage : FilePath) (s : Step) : IO Record := do
       return ⟨s, lcbIdentity.toUTF8, inputs, [lowered], "", "", 0, none⟩
     | .error message => return ⟨s, lcbIdentity.toUTF8, inputs, [], "", message, 1, none⟩
 
+/-- An unauthorized process step is exactly a refusal, with no intervening IO or spawn.
+The authorization check covers both the executable and the optional launcher. -/
+theorem Step.run_unauthorized (policy : Policy) (stage : FilePath) (role : Role) (job : Job)
+    (denied : policy.authorizes job = false) :
+    (Step.mk role (.process job)).run policy stage =
+      throw (IO.userError s!"native executable or launcher is not authorized: {job.executable.identity.path}") := by
+  simp [Step.run, denied]
+
 /-- Run `plan` in the empty stage directory `stage` and record its trace. Every process job of the
 plan names `stage` as its working directory. -/
-def run (stage : FilePath) (plan : Plan) : IO Trace := do
+def run (policy : Policy) (stage : FilePath) (plan : Plan) : IO Trace := do
   for (path, bytes) in plan.roots do
     writeNew (stage / path) bytes
   let mut records := #[]
   for s in plan.steps do
-    let record ← s.run stage
+    let record ← s.run policy stage
     records := records.push record
     if record.exitCode != 0 then break
   return ⟨records.toList⟩
