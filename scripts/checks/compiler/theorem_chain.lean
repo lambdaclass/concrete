@@ -4,6 +4,7 @@ import Concrete.Native.Handoff
 import Concrete.Native.Build
 import ConcreteChecks.SemanticBinders
 import ConcreteChecks.NativeBoundary
+import Concrete.Native.SpawnBoundary
 import ConcreteChecks.StageInterfaces.NativeNonvacuity
 import ConcreteChecks.StageInterfaces.SecondInstanceControl
 
@@ -1434,24 +1435,15 @@ def checkNativeRun (run : Name) : MetaM (Except String Unit) := do
 private def spawnBoundaryControl : IO IO.Process.Output :=
   IO.Process.output { cmd := "unauthorized-control" }
 
-/-- The production runner's Lean call graph reaches the raw process API at exactly the
-typed start boundary. Follow compiler definitions, including private helpers. -/
-private def checkSpawnBoundary (env : Environment) (roots : Array Name) : Except String Unit := do
-  let mut pending := roots
-  let mut seen : Std.HashSet Name := {}
-  let mut reached := false
-  while let some name := pending.back? do
-    pending := pending.pop
-    if seen.contains name then continue
-    seen := seen.insert name
-    if let some body := (env.find? name).bind (·.value?) then
-      for called in body.getUsedConstants do
-        if called == ``IO.Process.output || called == ``IO.Process.spawn || called == ``IO.Process.run then
-          unless name == ``Concrete.NativePolicy.AuthorizedJob.start && called == ``IO.Process.output do
-            throw s!"{name} bypasses the authorized spawn boundary through {called}"
-          reached := true
-        if (`Concrete).isPrefixOf (privateToUserName called) then pending := pending.push called
-  unless reached do throw "the production runner does not reach its authorized spawn boundary"
+namespace Concrete.Native
+
+private partial def opaqueSpawnBoundaryControl (remaining : Nat) : IO IO.Process.Output :=
+  if remaining == 0 then spawnBoundaryControl else opaqueSpawnBoundaryControl (remaining - 1)
+
+end Concrete.Native
+
+private def opaqueSpawnBoundaryCaller : IO IO.Process.Output :=
+  Concrete.Native.opaqueSpawnBoundaryControl 1
 
 private def checkAxioms (names : List Name) : MetaM (Except String Unit) := do
   for name in names do
@@ -1608,10 +1600,13 @@ def checkComposition : MetaM (Except String Unit) := do
   let env ← getEnv
   let roots := #[``Concrete.Native.buildInto, ``Concrete.Native.buildSelection,
     ``Concrete.Native.run, ``Concrete.Native.Step.run]
-  if let .error e := checkSpawnBoundary env roots then return .error e
-  unless checkSpawnBoundary env (roots.push ``spawnBoundaryControl) ==
+  if let .error e := Concrete.Native.checkSpawnBoundary env roots then return .error e
+  unless Concrete.Native.checkSpawnBoundary env (roots.push ``spawnBoundaryControl) ==
       .error s!"{``spawnBoundaryControl} bypasses the authorized spawn boundary through {``IO.Process.output}" do
     return .error "spawn-boundary negative control did not detect a raw spawn"
+  unless Concrete.Native.checkSpawnBoundary env (roots.push ``opaqueSpawnBoundaryCaller) ==
+      .error s!"{``Concrete.Native.opaqueSpawnBoundaryControl} is opaque in the authorized spawn call graph" do
+    return .error "spawn-boundary negative control did not detect an opaque call"
   for (name, statement) in
       [(``Concrete.Native.Step.run_unauthorized, ``TheoremChainContracts.unauthorizedStep),
        (``Concrete.Native.runSteps_spawns_authorized, ``TheoremChainContracts.authorizedSteps),

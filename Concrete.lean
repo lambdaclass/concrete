@@ -16,6 +16,7 @@ import Concrete.Backend.ValidateEmit
 import Concrete.Premises
 import Concrete.Native.Handoff
 import Concrete.Native.Build
+import Concrete.Native.SpawnBoundary
 import Concrete.Lex
 import Concrete.Refusal
 import Concrete.Profile
