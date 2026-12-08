@@ -4334,18 +4334,147 @@ def AdmissionInput.slice {language} : AdmissionInput language → Slice
   | .core input => input.slice
   | .pending (slice := s) .. => s
 
+def AdmissionInput.prepareWithWork {language} (input : AdmissionInput language) :
+    WorkM (Except RefusalCause (CoreInput language)) :=
+  (WorkM.charge 1).bind fun _ =>
+    match input with
+    | .core i => pure (.ok i)
+    | .pending project (.zero source) eq =>
+      (SurfacePreparation.prepareSurface0Work source).bind fun prepared =>
+        pure (match prepared with
+          | .error issue => .error issue
+          | .ok body => .ok ⟨project, slice0, .straightLine (.zero body) eq⟩)
+    | .pending project (.one source) eq =>
+      (SurfacePreparation.prepareSurface1WithWork source).bind fun prepared =>
+        pure (match prepared with
+          | .error issue => .error issue
+          | .ok body => .ok ⟨project, sliceOne, .straightLine (.one body) eq⟩)
+
 def AdmissionInput.prepare {language} (input : AdmissionInput language)
-    (purpose : SurfacePreparation.Purpose := .admission) : Except RefusalCause (CoreInput language) :=
-  match input with
-  | .core i => .ok i
-  | .pending project (.zero source) eq =>
-    match SurfacePreparation.prepareSurface0 source purpose with
-    | .error issue => .error issue
-    | .ok body => .ok ⟨project, slice0, .straightLine (.zero body) eq⟩
-  | .pending project (.one source) eq =>
-    match SurfacePreparation.prepareSurface1 source purpose with
-    | .error issue => .error issue
-    | .ok body => .ok ⟨project, sliceOne, .straightLine (.one body) eq⟩
+    (_purpose : SurfacePreparation.Purpose := .admission) : Except RefusalCause (CoreInput language) :=
+  input.prepareWithWork.finish
+
+private def source0ExprSize : Surface0.Expr → Nat
+  | .integer .. => 1
+  | .local name _ => 1 + name.utf8ByteSize
+  | .add left right _ => 1 + source0ExprSize left + source0ExprSize right
+
+private def source0StatementSize : Surface0.Statement → Nat
+  | .bind binding _ => 1 + binding.name.utf8ByteSize + source0ExprSize binding.rhs
+  | .ret value _ => 1 + source0ExprSize value
+
+private def source1ExprSize : Surface1.Expr → Nat
+  | .integer .. => 1
+  | .local name _ | .move name .. | .construct name .. => 1 + name.utf8ByteSize
+  | .add left right _ => 1 + source1ExprSize left + source1ExprSize right
+
+private def annotationSize : Ty → Nat
+  | .struct name => name.text.utf8ByteSize
+  | _ => 0
+
+private def source1StatementSize : Surface1.Statement → Nat
+  | .bind name (.typed ty _) rhs .. => 1 + name.utf8ByteSize + annotationSize ty + source1ExprSize rhs
+  | .bind name (.destructure _) rhs .. => 1 + name.utf8ByteSize + source1ExprSize rhs
+  | .ret value .. => 1 + source1ExprSize value
+  | .call name .. => 1 + name.utf8ByteSize
+
+/-- Preparation reads written identifiers before the Core handoff, where local
+spellings no longer contribute to the checker size. Charge those bytes here. -/
+def AdmissionInput.preparationWorkSize {language} : AdmissionInput language → Nat
+  | .core _ => 1
+  | .pending _ (.zero source) _ => 1 + (source.body.map source0StatementSize).sum
+  | .pending _ (.one source) _ =>
+    1 + (source.body.map source1StatementSize).sum +
+      (source.decls.map (fun decl => 1 + decl.name.utf8ByteSize)).sum
+
+private theorem source0Expr_bound (expr : Surface0.Expr) :
+    SurfacePreparation.expr0Budget expr ≤ 33 * source0ExprSize expr := by
+  induction expr <;> simp only [SurfacePreparation.expr0Budget, source0ExprSize, Nat.mul_add] <;> omega
+
+private theorem source0Body_bound (body : List Surface0.Statement) :
+    SurfacePreparation.body0Budget body ≤ 1 + 1200 * (body.map source0StatementSize).sum := by
+  induction body with
+  | nil => decide
+  | cons statement rest ih =>
+    cases statement with
+    | bind binding span =>
+      have rhs := source0Expr_bound binding.rhs
+      simp only [SurfacePreparation.body0Budget, SurfacePreparation.declarationReservationWork,
+        List.map_cons, List.sum_cons, source0StatementSize, Nat.mul_add]
+      omega
+    | ret value span =>
+      have rhs := source0Expr_bound value
+      simp only [SurfacePreparation.body0Budget, List.map_cons, List.sum_cons, source0StatementSize,
+        Nat.mul_add]
+      omega
+
+private theorem source1Expr_bound (expr : Surface1.Expr) :
+    SurfacePreparation.expr1Budget expr ≤ 33 * source1ExprSize expr := by
+  induction expr <;> simp only [SurfacePreparation.expr1Budget, source1ExprSize, Nat.mul_add] <;> omega
+
+private theorem source1Statement_bound (statement : Surface1.Statement) :
+    6 + SurfacePreparation.bodyStatementBudget statement ≤ 1200 * source1StatementSize statement := by
+  cases statement with
+  | bind name tail rhs nameSpan rhsSpan span =>
+    have rhsCost := source1Expr_bound rhs
+    cases tail with
+    | destructure =>
+      simp only [SurfacePreparation.bodyStatementBudget, source1StatementSize, Nat.mul_add]
+      omega
+    | typed ty =>
+      have annotation : SurfacePreparation.annotationBudget ty ≤ 33 * annotationSize ty + 2 := by
+        cases ty <;> simp [SurfacePreparation.annotationBudget, annotationSize]
+      simp only [SurfacePreparation.bodyStatementBudget, SurfacePreparation.declarationReservationWork,
+        source1StatementSize, Nat.mul_add]
+      omega
+  | ret value =>
+    have rhs := source1Expr_bound value
+    simp only [SurfacePreparation.bodyStatementBudget, source1StatementSize, Nat.mul_add]
+    omega
+  | call =>
+    simp only [SurfacePreparation.bodyStatementBudget, source1StatementSize, Nat.mul_add]
+    omega
+
+theorem AdmissionInput.prepareWithWork_bound {language} (input : AdmissionInput language) :
+    input.prepareWithWork.cost ≤ 1200 * input.preparationWorkSize := by
+  cases input with
+  | core =>
+    change 1 ≤ 1200
+    decide
+  | pending project source eq =>
+    cases source with
+    | zero ast =>
+      have scan := SurfacePreparation.prepareSurface0_work_le ast
+      have body := source0Body_bound ast.body
+      change 1 + ((SurfacePreparation.prepareSurface0Work ast).cost + 0) ≤
+        1200 * (1 + (ast.body.map source0StatementSize).sum)
+      omega
+    | one src =>
+      have scan := SurfacePreparation.prepareSurface1_work_le src
+      have body (rows : List Surface1.Statement) :
+          6 * rows.length + (rows.map SurfacePreparation.bodyStatementBudget).sum ≤
+            1200 * (rows.map source1StatementSize).sum := by
+        induction rows with
+        | nil => decide
+        | cons row rest ih =>
+          have rowCost := source1Statement_bound row
+          simp only [List.length_cons, List.map_cons, List.sum_cons, Nat.mul_add]
+          omega
+      have declarations (rows : List Surface1.Decl) :
+          (rows.map (fun d => 49 * d.name.utf8ByteSize + 4 + SurfacePreparation.declarationReservationWork)).sum +
+            2 * rows.length ≤ 1200 * (rows.map (fun decl => 1 + decl.name.utf8ByteSize)).sum := by
+        induction rows with
+        | nil => decide
+        | cons row rest ih =>
+          simp only [List.length_cons, List.map_cons, List.sum_cons, Nat.mul_add]
+          unfold SurfacePreparation.declarationReservationWork at ih ⊢
+          omega
+      have bodyCost := body src.body
+      have declarationCost := declarations src.decls
+      change 1 + ((SurfacePreparation.prepareSurface1WithWork src).cost + 0) ≤
+        1200 * (1 + (src.body.map source1StatementSize).sum +
+          (src.decls.map (fun decl => 1 + decl.name.utf8ByteSize)).sum)
+      omega
 
 theorem AdmissionInput.preparedSlice {language} (input : AdmissionInput language)
     {purpose output} (h : input.prepare purpose = .ok output) : output.slice = input.slice := by
