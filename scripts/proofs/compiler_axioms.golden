@@ -3244,6 +3244,8 @@ Concrete.Interfaces.SSADest.place.sizeOf_spec
 Concrete.Interfaces.SSADest.reg.inj	
 Concrete.Interfaces.SSADest.reg.injEq	propext
 Concrete.Interfaces.SSADest.reg.sizeOf_spec	
+Concrete.Interfaces.SSADest.roots.eq_1	
+Concrete.Interfaces.SSADest.roots.eq_2	
 Concrete.Interfaces.SSADest.slotCount.eq_1	
 Concrete.Interfaces.SSADest.slotCount.eq_2	
 Concrete.Interfaces.SSAGraph.BlockGuardsAddWithOverflow.eq_1	propext
@@ -3322,6 +3324,15 @@ Concrete.Interfaces.SSAOp.collapseStorageForms.eq_def	propext
 Concrete.Interfaces.SSAOp.defs.eq_1	propext
 Concrete.Interfaces.SSAOp.located_registers_of_collapseStorageForms	Quot.sound propext
 Concrete.Interfaces.SSAOp.mentionsZST.eq_1	propext
+Concrete.Interfaces.SSAOp.placeRoots.eq_1	
+Concrete.Interfaces.SSAOp.placeRoots.eq_2	
+Concrete.Interfaces.SSAOp.placeRoots.eq_3	
+Concrete.Interfaces.SSAOp.placeRoots.eq_4	
+Concrete.Interfaces.SSAOp.placeRoots.eq_5	
+Concrete.Interfaces.SSAOp.placeRoots.eq_6	
+Concrete.Interfaces.SSAOp.placeRoots.eq_7	
+Concrete.Interfaces.SSAOp.placeRoots.eq_8	
+Concrete.Interfaces.SSAOp.placeRoots.eq_9	
 Concrete.Interfaces.SSAOp.regUses.eq_1	propext
 Concrete.Interfaces.SSAOp.regUses.eq_2	propext
 Concrete.Interfaces.SSAOp.regUses.eq_3	propext
@@ -6023,6 +6034,7 @@ Concrete.SSA.ZSTErasure.DestinationRenaming._sparseCasesOn_2.else_eq	propext
 Concrete.SSA.ZSTErasure.FrameRenaming.addressedValues	Quot.sound propext
 Concrete.SSA.ZSTErasure.FrameRenaming.addresses	Quot.sound propext
 Concrete.SSA.ZSTErasure.FrameRenaming.image	Quot.sound propext
+Concrete.SSA.ZSTErasure.FrameRenaming.registerAddressAbsent	Quot.sound propext
 Concrete.SSA.ZSTErasure.FrameRenaming.updateAddressed	Quot.sound propext
 Concrete.SSA.ZSTErasure.ReadRenaming.eq_1	Quot.sound propext
 Concrete.SSA.ZSTErasure.ReadRenaming.eq_2	Quot.sound propext
@@ -6046,9 +6058,12 @@ Concrete.SSA.ZSTErasure.RegisterRenaming.readLiteral	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.readOperands	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.readRegisterCopy	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.readRegisterMove	Quot.sound propext
-Concrete.SSA.ZSTErasure.RegisterRenaming.readRegisterMove._proof_1_1	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.readSSA	Quot.sound propext
+Concrete.SSA.ZSTErasure.RegisterRenaming.readSSAOperands	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.registerAccess	Quot.sound propext
+Concrete.SSA.ZSTErasure.RegisterRenaming.registerWriteReady	Quot.sound propext
+Concrete.SSA.ZSTErasure.RegisterRenaming.storeRegister	Quot.sound propext
+Concrete.SSA.ZSTErasure.RegisterRenaming.writeRegister	Quot.sound propext
 Concrete.SSA.ZSTErasure.address_materialized	Quot.sound propext
 Concrete.SSA.ZSTErasure.atEnd_of_safe_no_fetch	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.begin_stutters	Classical.choice Quot.sound propext
@@ -6128,6 +6143,9 @@ Concrete.SSA.ZSTErasure.reachable_ownPhysicalStore	Quot.sound propext
 Concrete.SSA.ZSTErasure.readWholeMove	Quot.sound propext
 Concrete.SSA.ZSTErasure.registerView_block_lookup	Quot.sound propext
 Concrete.SSA.ZSTErasure.registerView_body_inv	Quot.sound propext
+Concrete.SSA.ZSTErasure.retained_call_destination	Quot.sound propext
+Concrete.SSA.ZSTErasure.retained_instruction_use	Quot.sound propext
+Concrete.SSA.ZSTErasure.retained_terminator_use	Quot.sound propext
 Concrete.SSA.ZSTErasure.rootStatus.eq_1	propext
 Concrete.SSA.ZSTErasure.skipped_measure_decreases	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.skipped_measure_decreases._proof_1_1	Quot.sound propext
@@ -12424,6 +12442,17 @@ _private.Concrete.SSA.ZSTErasure.Projection.0.Concrete.SSA.ZSTErasure.foldl_filt
 _private.Concrete.SSA.ZSTErasure.Projection.0.Concrete.SSA.ZSTErasure.foldl_filter_add_le._proof_1_1	Quot.sound propext
 _private.Concrete.SSA.ZSTErasure.Projection.0.Concrete.SSA.ZSTErasure.replay_at_fetch	Quot.sound propext
 _private.Concrete.SSA.ZSTErasure.Projection.0.Concrete.SSA.ZSTErasure.zstReplay_append	Quot.sound propext
+_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSADest.formationOperands.match_1.eq_1	
+_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSADest.formationOperands.match_1.eq_2	
+_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_1	
+_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_2	
+_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_3	
+_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_4	
+_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_5	
+_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_6	
+_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_7	
+_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_8	
+_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.SSAOp.placeRoots.match_1.eq_9	
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.zstAction.match_1.eq_1	propext
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.zstAction.match_1.eq_2	propext
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.Interfaces.zstAction.match_1.eq_3	propext
@@ -12437,6 +12466,7 @@ _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.SSA.ZSTErasure.FrameRenamin
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.SSA.ZSTErasure.ReadRenaming.match_1.eq_1	propext
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.SSA.ZSTErasure.ReadRenaming.match_1.eq_2	propext
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.SSA.ZSTErasure.ReadRenaming.match_1.eq_3	propext
+_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.SSA.ZSTErasure.definition_of_lookup	Quot.sound propext
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.SSA.ZSTErasure.erased_definition	Quot.sound propext
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.SSA.ZSTErasure.filterMap_congrOn	
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.SSA.ZSTErasure.flatMap_filter_sublist	propext
@@ -12445,6 +12475,7 @@ _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.SSA.ZSTErasure.projectRows_
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.SSA.ZSTErasure.projectRows_preserved	propext
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.SSA.ZSTErasure.project_address_table	Quot.sound propext
 _private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.SSA.ZSTErasure.projected_definitions_sublist	Quot.sound propext
+_private.Concrete.SSA.ZSTErasure.Retained.0.Concrete.SSA.ZSTErasure.source_function_formation	Quot.sound propext
 _private.Concrete.SSA.ZSTErasure.StoreKeys.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_1	
 _private.Concrete.SSA.ZSTErasure.StoreKeys.0.Concrete.Interfaces.Memory.loadBacking.match_1.eq_2	
 _private.Concrete.SSA.ZSTErasure.StoreKeys.0.Concrete.SSA.ZSTErasure.StoreKeys.active	propext
@@ -12472,6 +12503,8 @@ _private.Concrete.SSA.ZSTErasure.StoreKeys.0.Concrete.SSA.ZSTErasure.frameIds.eq
 _private.Concrete.SSA.ZSTErasure.StoreKeys.0.Concrete.SSA.ZSTErasure.stateIds.eq_1	propext
 _private.Concrete.SSA.ZSTErasure.StoreKeys.0.Concrete.SSA.ZSTErasure.zeroKeys_erase	propext
 _private.Concrete.SSA.ZSTErasure.StoreKeys.0.Concrete.SSA.ZSTErasure.zeroKeys_replace	Quot.sound propext
+_private.Concrete.SSA.ZSTErasure.WriteProjection.0.Concrete.SSA.ZSTErasure.erase_eq_filter	propext
+_private.Concrete.SSA.ZSTErasure.WriteProjection.0.Concrete.SSA.ZSTErasure.projected_paths	Quot.sound propext
 _private.Concrete.Slice0EndToEnd.0.Concrete.Backend.lcbTerminalFor.match_1.eq_1	propext
 _private.Concrete.Slice0EndToEnd.0.Concrete.Backend.lcbTerminalFor.match_1.eq_2	propext
 _private.Concrete.Slice0EndToEnd.0.Concrete.Slice0EndToEnd.run_next_ok	

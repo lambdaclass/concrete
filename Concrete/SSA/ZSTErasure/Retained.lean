@@ -488,18 +488,20 @@ theorem RegisterRenaming.readLiteral {certificate : List ZSTComponent} {ssa : SS
 Each read consumes the endpoint of its predecessor, including a move. -/
 theorem RegisterRenaming.readOperands {certificate : List ZSTComponent} {ssa : SSA lang profile}
     (args : List (Sigma (SSARead language.operands.Ty lang.literal))) (sourceBase targetBase : Nat)
-    (read : ∀ arg ∈ args, ∀ {p q}, RegisterRenaming certificate ssa p q →
+    {fn : FnId}
+    (read : ∀ arg ∈ args, ∀ {p q : MemoryRegisters language profile}, p.frame = fn →
+      RegisterRenaming certificate ssa p q →
       ReadRenaming certificate ssa (ssa.regView.metaView.readValue p (BIR.operand sourceBase arg).2)
         ((erase certificate ssa).regView.metaView.readValue q (BIR.operand targetBase arg).2))
     {source target : MemoryRegisters language profile}
-    (related : RegisterRenaming certificate ssa source target) :
+    (atFunction : source.frame = fn) (related : RegisterRenaming certificate ssa source target) :
     ReadRenaming certificate ssa
       (ssa.regView.metaView.readOperands (args.map (BIR.operand sourceBase)) source)
       ((erase certificate ssa).regView.metaView.readOperands (args.map (BIR.operand targetBase)) target) := by
   induction args generalizing source target with
   | nil => exact ⟨rfl, related⟩
   | cons arg args ih =>
-    have head := read arg List.mem_cons_self related
+    have head := read arg List.mem_cons_self atFunction related
     rcases h : ssa.regView.metaView.readValue source (BIR.operand sourceBase arg).2 with _ | ⟨v, p⟩ <;>
       rcases h' : (erase certificate ssa).regView.metaView.readValue target (BIR.operand targetBase arg).2
         with _ | ⟨v', q⟩
@@ -509,7 +511,8 @@ theorem RegisterRenaming.readOperands {certificate : List ZSTComponent} {ssa : S
     · have same : v = v' ∧ RegisterRenaming certificate ssa p q := by
         simpa only [h, h', ReadRenaming] using head
       obtain ⟨rfl, afterRead⟩ := same
-      have rest := ih (fun item member => read item (List.mem_cons_of_mem _ member)) afterRead
+      have sameFrame := (Memory.readValue_frame h).frame.trans atFunction
+      have rest := ih (fun item member => read item (List.mem_cons_of_mem _ member)) sameFrame afterRead
       rcases hs : ssa.regView.metaView.readOperands (List.map (BIR.operand sourceBase) args) p
         with _ | ⟨vs, p'⟩ <;>
         rcases ht : (erase certificate ssa).regView.metaView.readOperands (List.map (BIR.operand targetBase) args) q
@@ -684,6 +687,22 @@ theorem RegisterRenaming.forget {certificate : List ZSTComponent} {ssa : SSA lan
     projectRows_erase_kept _ _ mapped unique]
   simp only [image, frameImage]
 
+theorem FrameRenaming.registerAddressAbsent
+    {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryFrame language.operands.Val}
+    (related : FrameRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {root : PlaceId} (virtual : graphBase locals graph ≤ root.id) :
+    AList.lookup source.addressIds root = none := by
+  cases hit : AList.lookup source.addressIds root with
+  | none => rfl
+  | some id =>
+    obtain ⟨ls, cfg, rootTy, found', declared, _⟩ :=
+      related.addresses _ (AList.lookup_mem hit)
+    rw [found] at found'
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+    exact (Nat.not_lt_of_ge virtual (local_lt_graphBase (g := graph) (AList.lookup_mem declared))).elim
+
 /-- A retained register move checks the same owner and operand value and
 consumes that value at the translated key. Registers are detached by the
 address provenance invariant of the frame relation. -/
@@ -708,18 +727,8 @@ theorem RegisterRenaming.readRegisterMove {certificate : List ZSTComponent} {ssa
     ((erase certificate ssa).regView.metaView.readValue target (.move dst))
   have renames : framePlaceImage certificate source.frame locals graph src.logical.root = some dst.logical.root :=
     placeImage_of_register certificate source.frame _ _ reg kept
-  have detached : AList.lookup source.addressIds src.logical.root = none := by
-    cases hit : AList.lookup source.addressIds src.logical.root with
-    | none => rfl
-    | some id =>
-      obtain ⟨ls, cfg, rootTy, found', declared, _⟩ :=
-        related.frame.addresses _ (AList.lookup_mem hit)
-      change AList.lookup ssa.functions source.frame = some (ls, cfg) at found'
-      rw [found] at found'
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
-      have below := local_lt_graphBase (g := graph) (AList.lookup_mem declared)
-      change graphBase locals graph + reg.id < graphBase locals graph at below
-      omega
+  have detached : AList.lookup source.addressIds src.logical.root = none :=
+    related.frame.registerAddressAbsent found (Nat.le_add_right _ _)
   have detached' : AList.lookup target.addressIds dst.logical.root = none := by
     obtain ⟨ls, cfg, block, found', _, image⟩ := related.frame.image
     change AList.lookup ssa.functions source.frame = some (ls, cfg) at found'
@@ -780,5 +789,151 @@ theorem RegisterRenaming.readSSA {certificate : List ZSTComponent} {ssa : SSA la
     split
     · exact related.readRegisterCopy valid formed found defined kept
     · exact related.readRegisterMove valid formed found defined kept
+
+/-- Operand batches use the declaration of the starting activation throughout.
+Individual reads preserve that activation, so subsequent reads need no
+intermediate declaration witnesses. -/
+theorem RegisterRenaming.readSSAOperands {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    (args : List (Sigma (SSARead language.operands.Ty lang.literal)))
+    (declared : ∀ arg ∈ args, ∀ reg, arg.2 = .value reg →
+      ⟨arg.1, reg⟩ ∈ graphDefs graph ∧ reg.id ∉ erasedRegisters certificate source.frame) :
+    let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+    let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+    ReadRenaming certificate ssa
+      (ssa.regView.metaView.readOperands (args.map (BIR.operand (graphBase locals graph))) source)
+      ((erase certificate ssa).regView.metaView.readOperands
+        (args.map (BIR.operand (graphBase projectedLocals projected))) target) := by
+  apply RegisterRenaming.readOperands args _ _ (fn := source.frame) _ rfl related
+  intro arg member p q same relation
+  have reads := relation.readSSA valid formed (same.symm ▸ found) arg.2
+    (fun reg operand => same.symm ▸ declared arg member reg operand)
+  simpa only [BIR.operand, same] using reads
+
+private theorem definition_of_lookup {graph : SSAGraph lang} {ty : language.operands.Ty}
+    {reg : SSAValue _ ty} {site : DefSite}
+    (found : AList.lookup (registerFunctionDefTable (normalizeSSAGraph graph)) reg.id = some (ty, site)) :
+    ⟨ty, reg⟩ ∈ graphDefs graph := by
+  have member := AList.lookup_mem found
+  obtain ⟨normalized, inGraph, entry⟩ := List.mem_flatMap.mp member
+  simp only [normalizeSSAGraph] at inGraph
+  obtain ⟨block, originalMember, eq⟩ := List.mem_map.mp inGraph
+  subst normalized
+  apply List.mem_flatMap.mpr
+  refine ⟨block, originalMember, ?_⟩
+  rcases List.mem_append.mp entry with param | op
+  · apply List.mem_append_left
+    obtain ⟨⟨actualTy, actual⟩, present, same⟩ := List.mem_map.mp param
+    have tyEq : actualTy = ty := congrArg (fun row : Nat × (language.operands.Ty × DefSite) => row.2.1) same
+    subst actualTy
+    have idEq : actual.id = reg.id := congrArg Prod.fst same
+    have regEq : actual = reg := by cases actual; cases reg; exact congrArg SSAValue.mk idEq
+    exact regEq ▸ present
+  · apply List.mem_append_right
+    obtain ⟨⟨instr, pc⟩, inBody, defs⟩ := List.mem_flatMap.mp op
+    refine List.mem_flatMap.mpr ⟨instr, List.fst_mem_of_mem_zipIdx inBody, ?_⟩
+    obtain ⟨⟨id, declTy⟩, member, same⟩ := List.mem_map.mp defs
+    have idStored : id = reg.id := congrArg Prod.fst same
+    have tyStored : declTy = ty := congrArg (fun row : Nat × (language.operands.Ty × DefSite) => row.2.1) same
+    subst id
+    subst declTy
+    obtain ⟨⟨actualTy, actual⟩, present, same⟩ := List.mem_map.mp member
+    have tyEq : actualTy = ty := congrArg Prod.snd same
+    subst actualTy
+    have idEq : actual.id = reg.id := congrArg Prod.fst same
+    have regEq : actual = reg := by cases actual; cases reg; exact congrArg SSAValue.mk idEq
+    exact regEq ▸ present
+
+private theorem source_function_formation {ssa : SSA lang profile} {fn : FnId} {locals graph}
+    (formed : ssa.RegisterFormation (language := language))
+    (found : AList.lookup ssa.functions fn = some (locals, graph)) :
+    FunctionRegisterFormed language (RegisterIR.ssa ssa).normalize fn locals (normalizeSSAGraph graph) := by
+  have checked : (RegisterIR.ssa ssa).normalize.Formed language := formed
+  exact checked.2.2.2.2.2.2.2.2.2.2 (fn, locals, normalizeSSAGraph graph)
+    (List.mem_map_of_mem (AList.lookup_mem found))
+
+/-- Every register used at a retained fetched instruction has a surviving
+definition of the type of that use. -/
+theorem retained_instruction_use {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (formed : ssa.RegisterFormation (language := language))
+    {fn : FnId} {locals graph} (found : AList.lookup ssa.functions fn = some (locals, graph))
+    {block : SSABlock lang} (inGraph : block ∈ graph.blocks.toList)
+    {pc : Nat} {op : SSAOp lang} (fetch : block.body[pc]? = some op)
+    (retained : owner certificate fn op = none) {ty : language.operands.Ty} {reg : SSAValue _ ty}
+    (use : (reg.id, ty) ∈ op.regUses) :
+    ⟨ty, reg⟩ ∈ graphDefs graph ∧ reg.id ∉ erasedRegisters certificate fn := by
+  have checked := source_function_formation formed found
+  obtain ⟨_, _, _, _, _, _, _, _, blocks⟩ := checked
+  have blockCheck := blocks _ (List.mem_map_of_mem inGraph)
+  obtain ⟨site, definition, _⟩ := (blockCheck.2.2.2.2 (op, pc)
+    (List.mk_mem_zipIdx_iff_getElem?.mpr fetch)).2 _ use
+  exact ⟨definition_of_lookup definition, keptOperation_register_kept retained use⟩
+
+/-- The terminator's test, branch arguments and return operands likewise
+obtain their retained declaration from the validator and the certificate. -/
+theorem retained_terminator_use {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {fn : FnId} {locals graph} (found : AList.lookup ssa.functions fn = some (locals, graph))
+    {block : SSABlock lang} (inGraph : block ∈ graph.blocks.toList)
+    {ty : language.operands.Ty} {reg : SSAValue _ ty}
+    (use : (reg.id, ty) ∈ (RegTerminator.ofSSA block.ending).regUses) :
+    ⟨ty, reg⟩ ∈ graphDefs graph ∧ reg.id ∉ erasedRegisters certificate fn := by
+  have checked := source_function_formation formed found
+  obtain ⟨_, _, _, _, _, _, _, _, blocks⟩ := checked
+  have blockCheck := blocks _ (List.mem_map_of_mem inGraph)
+  obtain ⟨site, definition, _⟩ := blockCheck.2.2.2.1 _ use
+  exact ⟨definition_of_lookup definition, terminator_register_kept valid found inGraph use⟩
+
+/-- The actual decoder puts a retained call destination in the saved caller's
+namespace. Materialized paths retain their key and register destinations use
+the projected base. -/
+theorem retained_call_destination {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (formed : ssa.RegisterFormation (language := language))
+    {fn : FnId} {locals graph} (found : AList.lookup ssa.functions fn = some (locals, graph))
+    {block : SSABlock lang} (inGraph : block ∈ graph.blocks.toList)
+    {pc : Nat} {origin : Origin} {callee : FnId}
+    {destination : Option (Sigma (SSADest language.operands.Ty))} {args checks}
+    (fetch : block.body[pc]? = some (.located origin (.call callee destination args checks)))
+    (retained : owner certificate fn (.located origin (.call callee destination args checks) : SSAOp lang) = none) :
+    let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate fn)}
+    let projectedLocals := locals.filter (fun (root, _) => !(erasedRoots certificate fn).contains root)
+    DestinationRenaming (framePlaceImage certificate fn locals graph)
+      (destination.map (fun d => ⟨d.1, decodeDest (graphBase locals graph) d.2⟩))
+      (destination.map (fun d => ⟨d.1, decodeDest (graphBase projectedLocals projected) d.2⟩)) := by
+  rcases destination with _ | ⟨ty, dest⟩
+  · exact trivial
+  cases dest with
+  | reg reg =>
+    have left : reg.id ∉ erasedRegisters certificate fn := by
+      intro erased
+      obtain ⟨component, member, used⟩ := List.mem_flatMap.mp erased
+      obtain ⟨included, fnEq⟩ := List.mem_filter.mp member
+      have mentions : SSAOp.mentionsZST component
+        (.located origin (.call callee (some ⟨ty, SSADest.reg reg⟩) args checks) : SSAOp lang) = true := by
+        unfold SSAOp.mentionsZST
+        refine Bool.or_eq_true_iff.mpr (.inr (List.any_eq_true.mpr ⟨(reg.id, ty), ?_,
+          List.contains_iff_mem.mpr used⟩))
+        exact List.mem_append_left _ (by simp [SSAOp.defs, opDefs, destDefs])
+      exact List.find?_eq_none.mp retained component included (Bool.and_eq_true_iff.mpr ⟨fnEq, mentions⟩)
+    exact ⟨rfl, placeImage_of_register certificate fn _ _ reg left⟩
+  | place place =>
+    have checked := source_function_formation formed found
+    obtain ⟨_, _, _, _, _, _, _, _, blocks⟩ := checked
+    have blockCheck := blocks _ (List.mem_map_of_mem inGraph)
+    have instrCheck := (blockCheck.2.2.2.2 _ (List.mk_mem_zipIdx_iff_getElem?.mpr fetch)).1
+    have placeCheck : placeValid language locals place = true := by
+      simp only [ssaOpLocalOk, SSAInst.formationFacts, InstructionFacts.check,
+        Option.toList_some, List.flatMap_cons, SSADest.formationOperands, List.flatMap_nil,
+        List.append_nil, List.all_append, List.all_cons, OperandFact.check, List.all_nil,
+        Bool.and_true, Bool.and_eq_true] at instrCheck
+      exact instrCheck.2.1.2
+    have kept : place.root ∉ erasedRoots certificate fn :=
+      keptOperation_root_kept retained (by simp [SSAOp.placeRoots, SSADest.roots])
+    cases declared : AList.lookup locals place.root with
+    | none => simp [placeValid, declared] at placeCheck
+    | some rootTy => exact ⟨rfl, framePlaceImage_of_local declared kept⟩
 
 end Concrete.SSA.ZSTErasure

@@ -45,18 +45,17 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    actual preparation and physical resolution of retained addresses.
 
    The retained-step proof still needs the following local obligations:
-   - For each fetched operand, supply
-     `∀ reg, operand = .value reg → ⟨ty, reg⟩ ∈ graphDefs graph ∧
-       reg.id ∉ erasedRegisters certificate source.frame` to `RegisterRenaming.readSSA`.
-     The definition comes from register formation at the fetch, and retention comes
-     from `keptOperation_register_kept` or `terminator_register_kept`.
-   - Transport retained materialized reads (including field moves) and
-     `Memory.Writes` along `RegisterRenaming` using the declared destination's key image.
-     The write rule must relate actual endpoints and transport its `StoresValue` check.
-     Lift the lifetime and write rules to `Memory.ParamOutcome`, proving in both
-     directions the placement and exhaustion cases for calls, jumps and returns.
-     At return, transport `Memory.EndLocals` and use the saved
-     `DestinationRenaming` from `CallerRenaming.returnCheckpoint` for the placement.
+   - Apply `retained_instruction_use` and `retained_terminator_use` to the
+     decoded operands, and use `retained_call_destination` to save the decoded
+     call destination. These witnesses come from formation and the certificate.
+   - `ZSTErasure/WriteProjection.RegisterRenaming.writeRegister` transports
+     `Memory.Writes`, including its `StoresValue` check, for virtual destinations.
+     Transport retained materialized reads (including field moves) and materialized
+     writes using the declared place's key image. Lift the lifetime and write rules
+     to `Memory.ParamOutcome`, proving the placement and exhaustion cases in both
+     directions for calls, jumps and returns. At return, transport `Memory.EndLocals`
+     and use the saved `DestinationRenaming` from `CallerRenaming.returnCheckpoint`
+     for the placement.
    - Assemble the retained steps and reflect terminal results and resource exhaustion
      before applying finite stuttering refinement.
 
