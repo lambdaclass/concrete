@@ -423,8 +423,6 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
      `ConcreteSpec.StageInterface.SurfacePreparation.body0Work._f,
      `ConcreteSpec.StageInterface.SurfacePreparation.expr0Work._f,
      `ConcreteSpec.WorkM.attach,
-     `ConcreteSpec.StageInterface.checkViewWithWork,
-     `ConcreteSpec.StageInterface.AdmissionView.locatedWithWork,
      `ConcreteSpec.StageInterface.StraightProgram.locateWithWork,
      `ConcreteSpec.Admission.emitSelectionWithWork,
      `ConcreteSpec.Admission.emitSelectionWork._f].contains parent) ||

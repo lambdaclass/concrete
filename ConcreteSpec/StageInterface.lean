@@ -1817,53 +1817,56 @@ private theorem locatedRows_work (bindings : List LocatedBinding) (acc : List Lo
 /-- Locate a view once. Slice 0 charges for row visits, its at most two
 operand spans per row, emission, and the reversal. Slice 1 already has the
 located representation. -/
-def AdmissionView.locatedWithWork : AdmissionView → StraightProgram × Nat
-  | .one p => (p, 0)
+def AdmissionView.locatedWithWork : AdmissionView → WorkM StraightProgram
+  | .one p => pure p
   | .zero p =>
-    let bindings := locatedRowsWithWork p.bindings [] 0
-    (⟨[], bindings.result, .ret p.ret p.resultSpan, p.returnSpan⟩, bindings.cost)
+    WorkM.bind (locatedRowsWithWork p.bindings [] 0) fun bindings =>
+      pure ⟨[], bindings, .ret p.ret p.resultSpan, p.returnSpan⟩
 
 theorem AdmissionView.locatedWithWork_result (v : AdmissionView) :
-    v.locatedWithWork.1 = v.located := by
-  cases v <;> simp [locatedWithWork, located, locatedRows_result]
+    v.locatedWithWork.result = v.located := by
+  cases v <;> simp [locatedWithWork, located, locatedRows_result, WorkM.bind, Pure.pure, WorkM.pure]
 
 theorem AdmissionView.locatedWithWork_work_le (v : AdmissionView) :
-    v.locatedWithWork.2 ≤ 5 * v.located.bindings.length := by
-  cases v <;> simp [locatedWithWork, located, locatedRows_work]
+    v.locatedWithWork.cost ≤ 5 * v.located.bindings.length := by
+  cases v <;> simp [locatedWithWork, located, locatedRows_work, WorkM.bind, Pure.pure, WorkM.pure]
 
 private def relatedWithWork (p : StraightProgram) :
-    List (Name × WrittenOccurrence) → Option (List (Name × FileSpan)) × Nat
-  | [] => (some [], 0)
+    List (Name × WrittenOccurrence) → WorkM (Option (List (Name × FileSpan)))
+  | [] => pure (some [])
   | (label, occurrence) :: rest =>
-    let (located, work) := p.locateWithWork occurrence
-    match located with
-    | none => (none, work + 1)
-    | some span =>
-      let (tail, emitted) := relatedWithWork p rest
-      (tail.map ((label, surfaceFileSpan span) :: ·), work + emitted + 1)
+    WorkM.bind (WorkM.account (p.locateWithWork occurrence)) fun located =>
+      WorkM.bind (WorkM.charge 1) fun _ =>
+        match located with
+        | none => pure none
+        | some span =>
+          WorkM.bind (relatedWithWork p rest) fun tail =>
+            pure (tail.map ((label, surfaceFileSpan span) :: ·))
 
 private theorem relatedWithWork_result (p : StraightProgram) (items : List (Name × WrittenOccurrence)) :
-    (relatedWithWork p items).1 = items.mapM (fun (label, occurrence) =>
+    (relatedWithWork p items).result = items.mapM (fun (label, occurrence) =>
       (p.locate occurrence).map (fun span => (label, surfaceFileSpan span))) := by
   induction items with
   | nil => rfl
   | cons item rest ih =>
     obtain ⟨label, occurrence⟩ := item
-    simp only [relatedWithWork, StraightProgram.locateWithWork_result, List.mapM_cons]
+    simp only [relatedWithWork, WorkM.bind, WorkM.charge, WorkM.account_result,
+      StraightProgram.locateWithWork_result, List.mapM_cons]
     cases p.locate occurrence
     · rfl
     · rw [← ih]
-      cases (relatedWithWork p rest).1 <;> rfl
+      cases (relatedWithWork p rest).result <;> rfl
 
 private theorem relatedWithWork_work_le (p : StraightProgram) (items : List (Name × WrittenOccurrence)) :
-    (relatedWithWork p items).2 ≤ items.length * (p.declarations.length + p.bindings.length + p.destinationWidths + 7) := by
+    (relatedWithWork p items).cost ≤ items.length * (p.declarations.length + p.bindings.length + p.destinationWidths + 7) := by
   induction items with
-  | nil => simp [relatedWithWork]
+  | nil => simp [relatedWithWork, Pure.pure, WorkM.pure]
   | cons item rest ih =>
     obtain ⟨label, occurrence⟩ := item
     have bound := p.locateWithWork_work_le occurrence
-    simp only [relatedWithWork, List.length_cons, Nat.add_mul, Nat.one_mul]
-    split <;> omega
+    simp only [relatedWithWork, WorkM.bind, WorkM.charge, WorkM.account_result, WorkM.account_cost,
+      Pure.pure, WorkM.pure, List.length_cons, Nat.add_mul, Nat.one_mul]
+    split <;> dsimp only <;> omega
 
 private theorem relatedOccurrences_length (r : Admission.Refusal) :
     (relatedOccurrences r).length ≤ 1 := by
@@ -1873,17 +1876,18 @@ private theorem relatedOccurrences_length (r : Admission.Refusal) :
 
 /-- Render the primary and related occurrences from the same located view. -/
 def AdmissionView.renderWithWork (v : AdmissionView) (r : Admission.Refusal) :
-    Option RefusalCause × Nat :=
-  let (p, converted) := v.locatedWithWork
-  let (primary, inspected) := p.locateWithWork (primaryOccurrence r)
-  match primary with
-  | none => (none, converted + inspected + 1)
-  | some span =>
-    let (related, work) := relatedWithWork p (relatedOccurrences r)
-    (related.map (fun rows => .core v.context (surfaceFileSpan span) rows r), converted + inspected + work + 1)
+    WorkM (Option RefusalCause) :=
+  WorkM.bind v.locatedWithWork fun p =>
+    WorkM.bind (WorkM.account (p.locateWithWork (primaryOccurrence r))) fun primary =>
+      WorkM.bind (WorkM.charge 1) fun _ =>
+        match primary with
+        | none => pure none
+        | some span =>
+          WorkM.bind (relatedWithWork p (relatedOccurrences r)) fun related =>
+            pure (related.map (fun rows => .core v.context (surfaceFileSpan span) rows r))
 
 def AdmissionView.render (v : AdmissionView) (r : Admission.Refusal) : Option RefusalCause :=
-  (v.renderWithWork r).1
+  (v.renderWithWork r).result
 
 theorem AdmissionView.render_eq (v : AdmissionView) (r : Admission.Refusal) :
     v.render r = (do
@@ -1891,7 +1895,8 @@ theorem AdmissionView.render_eq (v : AdmissionView) (r : Admission.Refusal) :
       let related ← (relatedOccurrences r).mapM fun (label, occurrence) =>
         (v.located.locate occurrence).map fun span => (label, surfaceFileSpan span)
       return .core v.context (surfaceFileSpan primary) related r) := by
-  simp only [render, renderWithWork, locatedWithWork_result, StraightProgram.locateWithWork_result,
+  simp only [render, renderWithWork, WorkM.bind, WorkM.charge, WorkM.account_result,
+    locatedWithWork_result, StraightProgram.locateWithWork_result,
     relatedWithWork_result, Bind.bind, Option.bind]
   cases v.located.locate (primaryOccurrence r) with
   | none => rfl
@@ -1900,7 +1905,7 @@ theorem AdmissionView.render_eq (v : AdmissionView) (r : Admission.Refusal) :
       (v.located.locate occurrence).map (fun span => (label, surfaceFileSpan span))) (relatedOccurrences r)) <;> rfl
 
 theorem AdmissionView.render_work_le (v : AdmissionView) (r : Admission.Refusal) :
-    (v.renderWithWork r).2 ≤
+    (v.renderWithWork r).cost ≤
       2 * v.located.declarations.length + 7 * v.located.bindings.length +
         2 * v.located.destinationWidths + 14 := by
   have convert := v.locatedWithWork_work_le
@@ -1909,8 +1914,9 @@ theorem AdmissionView.render_work_le (v : AdmissionView) (r : Admission.Refusal)
   have sub := Nat.mul_le_mul_right (v.located.declarations.length + v.located.bindings.length + v.located.destinationWidths + 7)
     (relatedOccurrences_length r)
   rw [Nat.one_mul] at sub
-  simp only [renderWithWork, locatedWithWork_result]
-  split <;> omega
+  simp only [renderWithWork, WorkM.bind, WorkM.charge, WorkM.account_result, WorkM.account_cost,
+    Pure.pure, WorkM.pure, locatedWithWork_result]
+  split <;> dsimp only <;> omega
 
 /-- A payload has the primary span selected by the fault and the spans of all selected related
 occurrences, in label order. The Core context and refusal identify the cited rule. -/

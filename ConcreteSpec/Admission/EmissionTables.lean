@@ -64,7 +64,7 @@ private theorem originAtEnd_eq (p : StraightProgram) :
 The positional array includes the terminating occurrence. -/
 def AdmissionView.originTableWithWork (view : AdmissionView) :
     WorkM (Array (SiteId × Origin)) :=
-  WorkM.bind (WorkM.account view.locatedWithWork) fun located =>
+  WorkM.bind view.locatedWithWork fun located =>
     WorkM.bind (bindingOriginsFrom located.bindings 0 0 (Array.mkEmpty 0) 0) fun table =>
       WorkM.bind (WorkM.charge 8) fun _ => pure (table.push (originAtEnd located table.size))
 
@@ -85,7 +85,7 @@ private theorem bindingOriginsFrom_array (p : StraightProgram) :
 
 theorem AdmissionView.originTableWithWork_result (view : AdmissionView) (position : Nat) :
     (view.originTableWithWork.result[position]?).map Prod.snd = view.originAt position := by
-  simp only [originTableWithWork, WorkM.bind, WorkM.account_result, locatedWithWork_result, Pure.pure, WorkM.pure,
+  simp only [originTableWithWork, WorkM.bind, locatedWithWork_result, Pure.pure, WorkM.pure,
     bindingOriginsFrom_array]
   rw [List.size_toArray, bindingOrigins_length, originAtEnd_eq]
   simp only [AdmissionView.originAt, Array.getElem?_push, List.size_toArray, bindingOrigins_length,
@@ -96,8 +96,7 @@ theorem AdmissionView.originTableWithWork_result (view : AdmissionView) (positio
 theorem AdmissionView.originTableWithWork_budget (view : AdmissionView) :
     view.originTableWithWork.cost ≤ 17 * view.located.bindings.length + 8 := by
   have located := view.locatedWithWork_work_le
-  simp only [originTableWithWork, WorkM.bind, WorkM.account_cost, WorkM.account_result,
-    locatedWithWork_result, bindingOriginsFrom_cost, Pure.pure, WorkM.pure, WorkM.charge_cost]
+  simp only [originTableWithWork, WorkM.bind, locatedWithWork_result, bindingOriginsFrom_cost, Pure.pure, WorkM.pure, WorkM.charge_cost]
   omega
 
 end ConcreteSpec.StageInterface
@@ -173,13 +172,13 @@ private theorem straightOperationsFrom_count (slice : Slice) (ending : StraightE
 
 def AdmissionView.operationsWithWork (view : AdmissionView) :
     WorkM (Array (SiteId × CoreOperation (sliceLanguage view.slice).operands)) :=
-  WorkM.bind (WorkM.account view.locatedWithWork) fun p =>
+  WorkM.bind view.locatedWithWork fun p =>
     straightOperationsFrom view.slice p.ending p.bindings 0 (Array.mkEmpty 0) 0
 
 theorem AdmissionView.operationsWithWork_result (view : AdmissionView) :
     view.operationsWithWork.result = view.execution.operations.toArray := by
   apply Array.toList_inj.mp
-  simp only [operationsWithWork, WorkM.bind, WorkM.account_result, locatedWithWork_result,
+  simp only [operationsWithWork, WorkM.bind, locatedWithWork_result,
     MachineProgram.operations, AdmissionView.execution, List.flatMap_cons,
     List.flatMap_nil, List.append_nil]
   have result := straightOperationsFrom_result (slice := view.slice)
@@ -198,13 +197,12 @@ theorem AdmissionView.operationsWithWork_result (view : AdmissionView) :
 theorem AdmissionView.operationsWithWork_bound (view : AdmissionView) :
     view.operationsWithWork.cost ≤ 13 * view.located.bindings.length + 8 := by
   have located := view.locatedWithWork_work_le
-  simp only [operationsWithWork, WorkM.bind, WorkM.account_cost, WorkM.account_result,
-    locatedWithWork_result, straightOperationsFrom_cost]
+  simp only [operationsWithWork, WorkM.bind, locatedWithWork_result, straightOperationsFrom_cost]
   omega
 
 theorem AdmissionView.operationsWithWork_count (view : AdmissionView) :
     view.operationsWithWork.result.size = view.located.bindings.length + 1 := by
-  simp [operationsWithWork, WorkM.bind, WorkM.account_result, locatedWithWork_result,
+  simp [operationsWithWork, WorkM.bind, locatedWithWork_result,
     straightOperationsFrom_count]
 
 private theorem straightOperationsFrom_width (slice : Slice) (ending : StraightEnd)
@@ -235,7 +233,7 @@ theorem AdmissionView.operationsWithWork_width (view : AdmissionView)
     (row : SiteId × CoreOperation (sliceLanguage view.slice).operands)
     (included : row ∈ view.operationsWithWork.result) :
     earlyOperationWorkSize row.2 ≤ view.workSize := by
-  simp only [operationsWithWork, WorkM.bind, WorkM.account_result, locatedWithWork_result] at included
+  simp only [operationsWithWork, WorkM.bind, locatedWithWork_result] at included
   exact straightOperationsFrom_width view.slice view.located.ending view.located.bindings 0 0
     view.workSize #[] view.bindingSafetyWidth_le (by simp) row included
 

@@ -12,11 +12,11 @@ def CoreInput.checkStaticWithWork {language} (input : CoreInput language) :
     match input.decode with
     | .error refusal => pure (.error (.fragment refusal))
     | .ok view =>
-      WorkM.bind (WorkM.account (view.checkPositionsWithWork .runtime)) fun checked =>
+      WorkM.bind (view.checkPositionsWithWork .runtime) fun checked =>
         match checked with
         | .ok _ => pure (.ok ())
         | .error refusal =>
-          WorkM.bind (WorkM.account (view.renderWithWork refusal)) fun rendered =>
+          WorkM.bind (view.renderWithWork refusal) fun rendered =>
             pure (match rendered with
               | some cause => .error (.refused cause)
               | none => .error (.missingLocation refusal))
@@ -30,7 +30,7 @@ theorem CoreInput.checkStatic_eq {language} (input : CoreInput language) :
       let view ← input.decode.mapError AdmissionFailure.fragment
       let _ ← (checkProgramIndexed .runtime view.program).mapError view.failure
       pure ()) := by
-  dsimp only [checkStaticWithWork, checkStatic, WorkM.finish, WorkM.bind, WorkM.charge, WorkM.account,
+  dsimp only [checkStaticWithWork, checkStatic, WorkM.finish, WorkM.bind, WorkM.charge,
     WorkM.pure, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
   cases decoded : input.decode with
   | error => rfl
@@ -40,7 +40,7 @@ theorem CoreInput.checkStatic_eq {language} (input : CoreInput language) :
     | ok => rfl
     | error refusal =>
       simp only [AdmissionView.failure, AdmissionView.render, Except.map]
-      cases (view.renderWithWork refusal).1 <;> rfl
+      cases (view.renderWithWork refusal).result <;> rfl
 
 end ConcreteSpec.StageInterface
 
@@ -596,7 +596,7 @@ private theorem packBatch_positions (program : Program) (result : Except Refusal
   cases result <;> rfl
 
 private theorem admitView_positions (view : AdmissionView) :
-    (view.checkPositionsWithWork .static).1 =
+    (view.checkPositionsWithWork .static).result =
       (admitView view).map (fun batch => batch.discharges.map Discharge.position) := by
   simp only [admitView, admitViewWithWork, packBatch_positions, AdmissionView.checkIndexedWithWork_result,
     AdmissionView.checkPositionsWithWork_result]
@@ -607,10 +607,10 @@ private def admitPositionsWithWork {language} (input : CoreInput language) :
     match input.decode with
     | .error refusal => pure (.error (.fragment refusal))
     | .ok view =>
-      WorkM.bind (WorkM.account (view.checkPositionsWithWork .static)) fun admitted =>
+      WorkM.bind (view.checkPositionsWithWork .static) fun admitted =>
         match admitted with
         | .error refusal =>
-          WorkM.bind (WorkM.account (view.renderWithWork refusal)) fun rendered =>
+          WorkM.bind (view.renderWithWork refusal) fun rendered =>
             pure (match rendered with
               | some cause => .error (.refused cause)
               | none => .error (.missingLocation refusal))
@@ -625,12 +625,12 @@ private theorem admitPositionsWithWork_result {language} (input : CoreInput lang
     simp [admitPositionsWithWork, decoded, WorkM.bind, WorkM.charge, WorkM.pure, Pure.pure, Except.map]
   · rename_i view decoded
     simp only [admitPositionsWithWork, decoded, WorkM.bind, WorkM.charge,
-      WorkM.account, admitView_positions, AdmissionView.render]
+      admitView_positions, AdmissionView.render]
     cases admitView view with
     | ok batch => rfl
     | error refusal =>
       simp only [Except.map]
-      cases (view.renderWithWork refusal).1 <;> rfl
+      cases (view.renderWithWork refusal).result <;> rfl
 
 def checkInputWithWork {language} (input : CoreInput language) :
     WorkM (Except AdmissionFailure (StageInterface.Discharges language)) :=
@@ -693,12 +693,12 @@ theorem CoreInput.checkStaticWithWork_bound {language} (input : CoreInput langua
     rw [size]
     simp only
     split
-    · change 2 + ((view.checkPositionsWithWork .runtime).2 + 0) ≤ _
+    · change 2 + ((view.checkPositionsWithWork .runtime).cost + 0) ≤ _
       omega
     · rename_i refusal failed
       have render := view.render_work_le refusal
       have width := view.destinationWidths_le_workSize
-      change 2 + ((view.checkPositionsWithWork .runtime).2 + ((view.renderWithWork refusal).2 + 0)) ≤ _
+      change 2 + ((view.checkPositionsWithWork .runtime).cost + ((view.renderWithWork refusal).cost + 0)) ≤ _
       omega
 
 end ConcreteSpec.StageInterface
@@ -733,9 +733,9 @@ private theorem admitPositionsWithWork_budget {language} (input : CoreInput lang
     · rename_i refusal refused
       have render := view.render_work_le refusal
       have width := view.destinationWidths_le_workSize
-      change 2 + ((view.checkPositionsWithWork .static).2 + ((view.renderWithWork refusal).2 + 0)) ≤ _
+      change 2 + ((view.checkPositionsWithWork .static).cost + ((view.renderWithWork refusal).cost + 0)) ≤ _
       omega
-    · change 2 + ((view.checkPositionsWithWork .static).2 + 0) ≤ _
+    · change 2 + ((view.checkPositionsWithWork .static).cost + 0) ≤ _
       omega
 
 private theorem admitPositionsWithWork_success {language} {input : CoreInput language}
@@ -759,7 +759,7 @@ private theorem admitPositionsWithWork_success {language} {input : CoreInput lan
         Pure.pure, WorkM.pure]
       rw [decoded]
       simp only [issued]
-      change 2 + ((view.checkPositionsWithWork .static).2 + 0) ≤ _
+      change 2 + ((view.checkPositionsWithWork .static).cost + 0) ≤ _
       have check := view.checkPositionsWithWork_bound .static
       rw [size]
       omega
