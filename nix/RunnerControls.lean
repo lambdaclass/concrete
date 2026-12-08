@@ -1,4 +1,5 @@
 import Concrete.Native.Build
+import NativePolicy
 
 /-!
 # Runner controls (R-0743 step 7d.2)
@@ -142,10 +143,8 @@ private def checkFreshPins (p : Policy) : IO Unit := do
   let later := "later library".toUTF8
   writeNew firstPath first
   writeNew laterPath later
-  let some firstDigest := hexDigest first | throw (IO.userError "first tool digest refused")
-  let some laterDigest := hexDigest later | throw (IO.userError "later library digest refused")
-  let firstPin : Identity := ⟨firstPath, ← IO.FS.realPath firstPath, firstDigest⟩
-  let laterPin : Identity := ⟨laterPath, ← IO.FS.realPath laterPath, laterDigest⟩
+  let firstPin ← identify firstPath
+  let laterPin ← identify laterPath
   let policy := { p with clang := { p.clang with identity := firstPin },
                          runtimeLibraries := #[laterPin] ++ p.runtimeLibraries }
   ensure (decide (policy.files[0]? = some firstPin) &&

@@ -27,7 +27,7 @@ def sha256 (bytes : ByteArray) : IO String := do
 
 def load (target : Target) (digest : String) (path : FilePath) : IO Policy := do
   withContext s!"load native tool policy {path}" do
-    let (bytes, actual) ← readWithDigest path true
+    let (bytes, actual) ← readWithDigest (← IO.FS.realPath path) true
     let some actual := actual | throw (IO.userError "SHA-256 input too large")
     unless actual == digest do
       throw (IO.userError "native tool policy digest mismatch")

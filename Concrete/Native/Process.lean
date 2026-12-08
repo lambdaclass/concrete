@@ -55,17 +55,18 @@ def processOutput (host : Host) (cmd : FilePath) (args : Array String) (cwd : Op
 
 /-- Read to EOF using bounded buffers. Check the path itself before opening it.
 Pin aliases are resolved and compared with the policy before reaching this function. -/
-private def digestFile (path : FilePath) (retain : Bool) (stop : IO Bool) :
+private def digestFile (path : FilePath) (retain : Bool) (checkSweep : IO Unit) :
     IO (ByteArray × Option String) := do
+  checkSweep
   let metadata ← path.symlinkMetadata
   unless metadata.type == .file do
     throw (IO.userError s!"not a regular file: {path}")
-  if ← stop then return (ByteArray.empty, none)
+  checkSweep
   let handle ← IO.FS.Handle.mk path .read
   let mut stream := Artifact.Sha256.Stream.empty
   let mut bytes := ByteArray.emptyWithCapacity (if retain then metadata.byteSize.toNat else 0)
   repeat
-    if ← stop then return (ByteArray.empty, none)
+    checkSweep
     let chunk ← handle.read (64 * 1024)
     if chunk.isEmpty then break
     stream := stream.update chunk
@@ -75,15 +76,16 @@ private def digestFile (path : FilePath) (retain : Bool) (stop : IO Bool) :
 
 /-- Read a regular file, optionally retaining the exact bytes passed to the digest. -/
 def readWithDigest (path : FilePath) (retain : Bool) : IO (ByteArray × Option String) :=
-  digestFile path retain (pure false)
+  digestFile path retain (pure ())
 
 private def checkPinned (expected : Identity) (retain : Bool)
-    (stop : IO Bool := pure false) : IO ByteArray := do
+    (checkSweep : IO Unit := pure ()) : IO ByteArray := do
+  checkSweep
   let resolved ← withContext s!"resolve pinned input {expected.path}" (IO.FS.realPath expected.path)
   unless resolved == expected.resolved do
     throw (IO.userError s!"native tool identity mismatch: {expected.path}")
   let (bytes, digest) ← withContext s!"read pinned input {expected.path}"
-    (digestFile resolved retain stop)
+    (digestFile resolved retain checkSweep)
   unless digest == some expected.digest do
     throw (IO.userError s!"native tool identity mismatch: {expected.path}")
   return bytes
@@ -115,10 +117,11 @@ private def verifyWorker (files : Array Identity) (sweep : Std.Mutex Sweep) : IO
       set { s with next := s.next + 1 }
       return some (s.next, file)
     let some (index, file) := claim | break
-    let stop := sweep.atomically (return (← get).shouldStop index)
+    let checkSweep : IO Unit := do
+      if ← sweep.atomically (return (← get).shouldStop index) then
+        throw (IO.userError "pin verification stopped after an earlier failure")
     try
-      unless ← stop do
-        discard (checkPinned file false stop)
+      discard (checkPinned file false checkSweep)
     catch e =>
       sweep.atomically do
         let s ← get
