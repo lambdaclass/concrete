@@ -227,22 +227,22 @@ theorem AdmissionView.operationsWithWork_bound (view : AdmissionView) :
 hand. Later evidence selection is a bounded positional lookup. -/
 def AdmissionView.operationSafetyWithWork (view : AdmissionView) :
     WorkM (Array (SiteId × List (SafetyCondition earlyOperands.Ty))) :=
-  view.operationProjectionWithWork (fun op => WorkM.account (earlySafetyWithWork op))
+  view.operationProjectionWithWork earlySafetyWithWork
 
 theorem AdmissionView.operationSafetyWithWork_result (view : AdmissionView) (position : Nat) :
     (view.operationSafetyWithWork.result[position]?).map Prod.snd =
       (view.execution.operations.toArray[position]?).map (fun row => earlySafety row.2) := by
   simp only [operationSafetyWithWork, operationProjectionWithWork_result, Array.getElem?_map,
-    Option.map_map, Function.comp_def, WorkM.account_result, earlySafetyWithWork]
+    Option.map_map, Function.comp_def, earlySafetyWithWork, WorkM.bind, WorkM.pure, Pure.pure]
 
 theorem AdmissionView.operationSafetyWithWork_bound (view : AdmissionView) :
     view.operationSafetyWithWork.cost ≤ 77 * view.located.bindings.length + 16 * view.workSize + 72 := by
   have located := view.locatedWithWork_work_le
   have widths := view.bindingSafetyWidths_le
-  have endingCost : (earlySafetyWithWork (straightEndOperation view.located.ending)).2 = 64 := by
+  have endingCost : (earlySafetyWithWork (straightEndOperation view.located.ending)).cost = 64 := by
     cases view.located.ending <;> rfl
   have rowsCost (rows : List LocatedStraightBinding) :
-      (rows.map (fun row => (earlySafetyWithWork (.expression row.statement.expression)).2)).sum =
+      (rows.map (fun row => (earlySafetyWithWork (.expression row.statement.expression)).cost)).sum =
         16 * (rows.map (fun row => earlyOperationWorkSize (.expression row.statement.expression))).sum +
         64 * rows.length := by
     induction rows with
@@ -250,10 +250,10 @@ theorem AdmissionView.operationSafetyWithWork_bound (view : AdmissionView) :
     | cons row rest ih =>
       simp only [List.map_cons, List.sum_cons, List.length_cons, Nat.mul_add]
       rw [ih]
-      unfold earlySafetyWithWork
+      simp only [earlySafetyWithWork, WorkM.bind, WorkM.charge_cost, Pure.pure, WorkM.pure]
       omega
   simp only [operationSafetyWithWork, operationProjectionWithWork, WorkM.bind, locatedWithWork_result,
-    straightOperationsFrom_cost, Pure.pure, WorkM.pure, WorkM.account_cost, endingCost]
+    straightOperationsFrom_cost, Pure.pure, WorkM.pure, endingCost]
   rw [rowsCost]
   omega
 

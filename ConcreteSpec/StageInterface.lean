@@ -847,8 +847,8 @@ def earlyOperationWorkSize : CoreOperation earlyOperands → Nat
 /-- An integer descriptor writes at most eight bytes. Reserve the work of
 its fixed-width remainder using the observed input width. -/
 def earlySafetyWithWork (op : CoreOperation earlyOperands) :
-    List (SafetyCondition earlyOperands.Ty) × Nat :=
-  (earlySafety op, 16 * earlyOperationWorkSize op + 64)
+    WorkM (List (SafetyCondition earlyOperands.Ty)) :=
+  (WorkM.charge (16 * earlyOperationWorkSize op + 64)).bind fun _ => pure (earlySafety op)
 
 /-- Closed scalar and nominal semantics for the implemented early fragments. -/
 def sliceLanguage (_slice : Slice) : CoreLanguage where

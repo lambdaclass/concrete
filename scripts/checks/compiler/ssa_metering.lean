@@ -476,8 +476,7 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
      `ConcreteSpec.StageInterface.SurfacePreparation.extendLocalsWithWork,
      `ConcreteSpec.StageInterface.SurfacePreparation.declaredWithWork,
      `ConcreteSpec.findDeclWithWork,
-     `ConcreteSpec.StageInterface.SurfacePreparation.body1WithWork._f,
-     `ConcreteSpec.Admission.emitSelectionWithWork].contains parent) ||
+     `ConcreteSpec.StageInterface.SurfacePreparation.body1WithWork._f].contains parent) ||
   -- Refusal rendering compares identities only after checking their widths.
   ([`ConcreteSpec.StageInterface.hasBinding, `ConcreteSpec.StageInterface.hasBinding._lam_0].contains parent &&
     [`ConcreteSpec.instDecidableEqVar, `Nat.beq].contains name) ||
