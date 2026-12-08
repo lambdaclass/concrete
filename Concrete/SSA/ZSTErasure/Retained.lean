@@ -172,7 +172,7 @@ private theorem project_address_table {certificate : List ZSTComponent} {ssa : S
     have absent := omitted erased
     rw [found] at absent
     contradiction
-  exact placeImage_of_local _ _ _ _ _ (local_lt_graphBase (AList.lookup_mem declared)) kept
+  exact framePlaceImage_of_local declared kept
 
 /-- Projection preserves the exact address table, in order, of the reachable active
 frame. No register key can occur in this table. -/
@@ -255,25 +255,9 @@ private theorem FrameRenaming.addressKey {certificate : List ZSTComponent} {ssa 
   rw [found] at other
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj other)
   have image : framePlaceImage certificate source.frame locals graph row.1 = some row.1 :=
-    placeImage_of_local certificate source.frame _ _ row.1
-      (local_lt_graphBase (g := graph) (AList.lookup_mem declared)) kept
-  refine ⟨image, fun key hit => ?_⟩
-  by_cases low : key.id < graphBase locals graph
-  · unfold framePlaceImage placeImage at hit
-    simp only [low, ite_true] at hit
-    split at hit
-    · contradiction
-    · exact Option.some.inj hit
-  · have mapped := placeImage_virtual_key certificate source.frame _ _ key (Nat.le_of_not_gt low) hit
-    have member' : (row.1, ty) ∈
-        locals.filter (fun item => !(erasedRoots certificate source.frame).contains item.1) :=
-      List.mem_filter.mpr ⟨AList.lookup_mem declared, by
-        simp only [List.contains_eq_mem, Bool.not_eq_true', decide_eq_false_iff_not]
-        exact kept⟩
-    have bound := local_lt_graphBase
-      (g := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}) member'
-    rw [mapped] at bound
-    exact (Nat.not_lt_of_ge (Nat.le_add_right _ _) bound).elim
+    framePlaceImage_of_local declared kept
+  exact ⟨image, fun _ hit => framePlaceImage_kept_injective hit image⟩
+
 
 private theorem FrameRenaming.addressTable {certificate : List ZSTComponent} {ssa : SSA lang profile}
     {source target : MemoryFrame language.operands.Val}
@@ -402,5 +386,399 @@ theorem RegisterRenaming.applyOperation {certificate : List ZSTComponent} {ssa :
   | cons head _ ih =>
     exact .cons ⟨head.frame.updateAddressed logical store.addressedValues, by
       cases logical <;> exact head.destination⟩ ih
+
+/-- A retained fetch advances both program counters, even when earlier
+instructions in the source block were erased. -/
+theorem RegisterRenaming.advance {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph} {block : SSABlock lang}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    (blockFound : graph.blocks.toList.find? (·.id == source.block) = some block)
+    {op : SSAOp lang} (fetch : block.body[source.instruction]? = some op)
+    (retained : owner certificate source.frame op = none) :
+    RegisterRenaming certificate ssa source.advance target.advance := by
+  obtain ⟨ls, cfg, body, found', blockFound', image⟩ := related.frame.image
+  change AList.lookup ssa.functions source.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  change graph.blocks.toList.find? (·.id == source.block) = some body at blockFound'
+  rw [blockFound] at blockFound'
+  cases Option.some.inj blockFound'
+  refine ⟨⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.frame.addresses⟩,
+    related.callers, related.bytes, related.ownership, related.nextAddressId, related.effects,
+    related.exhausted⟩
+  have pc := projectedPC_advance (kept := fun ins => (owner certificate source.frame ins).isNone) fetch
+  simp only [retained, Option.isNone_none, ↓reduceIte] at pc
+  rw [MemoryRegisters.advance_toMemoryFrame, MemoryRegisters.advance_toMemoryFrame, image]
+  simp only [frameImage, pc]
+
+/-- At the call's parameter-placement checkpoint, the freshly entered frame
+has no contents, and the suspended frame retains its projected resume cursor
+and its destination in its own register namespace. -/
+theorem RegisterRenaming.callCheckpoint {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target)
+    {srcDst dstDst : Option (Sigma (MemoryPlace language.operands.Ty))}
+    (saved : ContinuationRenaming certificate ssa
+      ⟨source.advance.toMemoryFrame, srcDst⟩ ⟨target.advance.toMemoryFrame, dstDst⟩)
+    {callee : FnId} {locals graph} {entry : SSABlock lang}
+    (found : AList.lookup ssa.functions callee = some (locals, graph))
+    (entryFound : graph.blocks.toList.find? (·.id == graph.entry) = some entry) :
+    RegisterRenaming certificate ssa
+      { toMemoryFrame := ⟨callee, graph.entry, 0, [], [], [], [], [], [], []⟩
+        bytes := source.bytes
+        ownership := source.ownership
+        nextAddressId := source.nextAddressId
+        effects := source.effects
+        callers := ⟨source.advance.toMemoryFrame, srcDst⟩ :: source.callers }
+      { toMemoryFrame := ⟨callee, graph.entry, 0, [], [], [], [], [], [], []⟩
+        bytes := target.bytes
+        ownership := target.ownership
+        nextAddressId := target.nextAddressId
+        effects := target.effects
+        callers := ⟨target.advance.toMemoryFrame, dstDst⟩ :: target.callers } := by
+  refine ⟨⟨⟨locals, graph, entry, found, entryFound, rfl⟩, ?_⟩, .cons saved related.callers,
+    related.bytes, related.ownership, related.nextAddressId, related.effects, rfl⟩
+  intro row member
+  cases member
+
+/-- Restoring the caller before parameter placement restores its register base
+and pairs the two return destinations in that base. -/
+theorem CallerRenaming.returnCheckpoint {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryContinuation language.operands.Ty language.operands.Val}
+    {sources targets : List (MemoryContinuation language.operands.Ty language.operands.Val)}
+    (stack : CallerRenaming (ContinuationRenaming certificate ssa) (source :: sources) (target :: targets))
+    {ended ended' : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa ended ended') :
+    (∀ locals graph, AList.lookup ssa.functions source.caller.frame = some (locals, graph) →
+      DestinationRenaming (framePlaceImage certificate source.caller.frame locals graph)
+        source.destination target.destination) ∧
+    RegisterRenaming certificate ssa
+      { toMemoryFrame := source.caller, bytes := ended.bytes, callers := sources, effects := ended.effects,
+        ownership := ended.ownership, nextAddressId := ended.nextAddressId }
+      { toMemoryFrame := target.caller, bytes := ended'.bytes, callers := targets, effects := ended'.effects,
+        ownership := ended'.ownership, nextAddressId := ended'.nextAddressId } := by
+  cases stack with
+  | cons head rest =>
+    exact ⟨head.destination, head.frame, rest, related.bytes, related.ownership, related.nextAddressId,
+      related.effects, rfl⟩
+
+/-- Preserve both successful operand reads and refusal at the same operand.
+A successful pair has the same value and related post-read states. -/
+def ReadRenaming {V : Type} (certificate : List ZSTComponent) (ssa : SSA lang profile) :
+    Option (V × MemoryRegisters language profile) →
+    Option (V × MemoryRegisters language profile) → Prop
+  | none, none => True
+  | some (value, state), some (value', state') =>
+    value = value' ∧ RegisterRenaming certificate ssa state state'
+  | _, _ => False
+
+theorem RegisterRenaming.readLiteral {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {ty : language.operands.Ty}
+    (literal : lang.literal ty) :
+    ReadRenaming certificate ssa (ssa.regView.metaView.readValue source (.literal literal))
+      ((erase certificate ssa).regView.metaView.readValue target (.literal literal)) := by
+  simp only [Memory.readLiteral_eq]
+  cases language.literal ty literal.encoding
+  · exact trivial
+  · exact ⟨rfl, related⟩
+
+/-- Transport the ordered absolute operand reads using the per-operand rule.
+Each read consumes the endpoint of its predecessor, including a move. -/
+theorem RegisterRenaming.readOperands {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (args : List (Sigma (SSARead language.operands.Ty lang.literal))) (sourceBase targetBase : Nat)
+    (read : ∀ arg ∈ args, ∀ {p q}, RegisterRenaming certificate ssa p q →
+      ReadRenaming certificate ssa (ssa.regView.metaView.readValue p (BIR.operand sourceBase arg).2)
+        ((erase certificate ssa).regView.metaView.readValue q (BIR.operand targetBase arg).2))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) :
+    ReadRenaming certificate ssa
+      (ssa.regView.metaView.readOperands (args.map (BIR.operand sourceBase)) source)
+      ((erase certificate ssa).regView.metaView.readOperands (args.map (BIR.operand targetBase)) target) := by
+  induction args generalizing source target with
+  | nil => exact ⟨rfl, related⟩
+  | cons arg args ih =>
+    have head := read arg List.mem_cons_self related
+    rcases h : ssa.regView.metaView.readValue source (BIR.operand sourceBase arg).2 with _ | ⟨v, p⟩ <;>
+      rcases h' : (erase certificate ssa).regView.metaView.readValue target (BIR.operand targetBase arg).2
+        with _ | ⟨v', q⟩
+    · simp [List.map_cons, Memory.readOperands, h, h', ReadRenaming]
+    · simp only [h, h', ReadRenaming] at head
+    · simp only [h, h', ReadRenaming] at head
+    · have same : v = v' ∧ RegisterRenaming certificate ssa p q := by
+        simpa only [h, h', ReadRenaming] using head
+      obtain ⟨rfl, afterRead⟩ := same
+      have rest := ih (fun item member => read item (List.mem_cons_of_mem _ member)) afterRead
+      rcases hs : ssa.regView.metaView.readOperands (List.map (BIR.operand sourceBase) args) p
+        with _ | ⟨vs, p'⟩ <;>
+        rcases ht : (erase certificate ssa).regView.metaView.readOperands (List.map (BIR.operand targetBase) args) q
+          with _ | ⟨vs', q'⟩
+      · simp [List.map_cons, Memory.readOperands, h, h', hs, ht, ReadRenaming]
+      · simp only [hs, ht, ReadRenaming] at rest
+      · simp only [hs, ht, ReadRenaming] at rest
+      · have same : vs = vs' ∧ RegisterRenaming certificate ssa p' q' := by
+          simpa only [hs, ht, ReadRenaming] using rest
+        obtain ⟨rfl, final⟩ := same
+        simpa [List.map_cons, Memory.readOperands, h, h', hs, ht, ReadRenaming] using final
+
+/-- Evaluating the same decoded operation on related prepared states has the
+same relation of results, effects and stores. Installing any resulting store
+preserves the renaming before the destination write. -/
+theorem RegisterRenaming.operation {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target)
+    {opcode types ty values operands result effects changed} :
+    (language.operation (erase certificate ssa).regView.metaView.declarations opcode types ty
+      values profile.memoryTarget operands (Memory.operationStore target false) result effects changed ↔
+    language.operation ssa.regView.metaView.declarations opcode types ty
+      values profile.memoryTarget operands (Memory.operationStore source false) result effects changed) ∧
+    RegisterRenaming certificate ssa (Memory.applyOperation source false changed)
+      (Memory.applyOperation target false changed) := by
+  refine ⟨?_, related.applyOperation false changed⟩
+  rw [related.operationStore false]
+  rfl
+
+/-- Load and owner checks for a retained register agree across the decoded
+bases. The compiler's register definition provides both views' metadata. -/
+theorem RegisterRenaming.registerAccess {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {ty : language.operands.Ty} {reg : SSAValue _ ty}
+    (defined : ⟨ty, reg⟩ ∈ graphDefs graph) (kept : reg.id ∉ erasedRegisters certificate source.frame) :
+    let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+    let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+    let src := BIR.register (graphBase locals graph) reg
+    let dst := BIR.register (graphBase projectedLocals projected) reg
+    let old := ssa.regView.metaView
+    let new := (erase certificate ssa).regView.metaView
+    new.loadValue target dst = old.loadValue source src ∧
+    new.ownerView target dst.logical.root ty .owned = old.ownerView source src.logical.root ty .owned := by
+  let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+  let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+  let src := BIR.register (graphBase locals graph) reg
+  let dst := BIR.register (graphBase projectedLocals projected) reg
+  let old := ssa.regView.metaView
+  let new := (erase certificate ssa).regView.metaView
+  change new.loadValue target dst = old.loadValue source src ∧
+    new.ownerView target dst.logical.root ty .owned = old.ownerView source src.logical.root ty .owned
+  obtain ⟨ls, cfg, block, found', _, image⟩ := related.frame.image
+  change AList.lookup ssa.functions source.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  have fr : target.frame = source.frame := by simpa only [frameImage] using congrArg MemoryFrame.frame image
+  have renames : framePlaceImage certificate source.frame locals graph src.logical.root = some dst.logical.root :=
+    placeImage_of_register certificate source.frame _ _ reg kept
+  let renumber := framePlaceImage certificate source.frame locals graph
+  have unique (key) (hit : renumber key = some dst.logical.root) : key = src.logical.root :=
+    framePlaceImage_kept_injective hit renames
+  have live : target.live.contains dst.logical.root = source.live.contains src.logical.root := by
+    rw [show target.live = source.live.filterMap renumber from congrArg MemoryFrame.live image]
+    exact projectNames_contains _ _ renames unique
+  have init : Memory.initializedAt target dst.logical.root [] =
+      Memory.initializedAt source src.logical.root [] := by
+    unfold Memory.initializedAt
+    rw [show target.initialized = source.initialized.filterMap renumber from congrArg MemoryFrame.initialized image,
+      show target.movedFields = projectRows renumber source.movedFields from congrArg MemoryFrame.movedFields image,
+      projectNames_contains _ _ renames unique,
+      projectRows_any _ _ (fun moved => pathsOverlap [] moved) renames unique]
+  have slots : AList.lookup target.virtualValues dst.logical.root =
+      AList.lookup source.virtualValues src.logical.root := by
+    rw [show target.virtualValues = projectRows renumber source.virtualValues from
+      congrArg MemoryFrame.virtualValues image]
+    exact framePlaceImage_lookup _ renames
+  have addresses : AList.lookup target.addressIds dst.logical.root =
+      AList.lookup source.addressIds src.logical.root := by
+    rw [show target.addressIds = projectRows renumber source.addressIds from
+      congrArg MemoryFrame.addressIds image]
+    exact framePlaceImage_lookup _ renames
+  have typed : old.rootType source.frame src.logical.root = some ty :=
+    Concrete.Memory.SSARenaming.registerType_of_def found
+      (formed.formed.defsNodup _ (AList.lookup_mem found)) defined
+  have cls : old.classAt source.frame src.logical.root = some .virtual :=
+    Concrete.Memory.SSARenaming.registerClass_of_def found defined
+  have mutableRoot : ((old.mutableLocals.lookup source.frame).getD []).contains src.logical.root = true :=
+    Concrete.Memory.SSARenaming.registerMutable_of_def found defined
+  obtain ⟨typed', cls', mut'⟩ := erase_keptRegister_metadata valid formed found defined kept
+  letI := language.typeDecidableEq
+  have validOld : old.validPlace source src = true := by
+    unfold Memory.validPlace
+    change decide (old.classAt source.frame src.logical.root = some .virtual ∧
+      (old.rootType source.frame src.logical.root >>= (fun root => List.foldlM language.fieldType root [])) = some ty) = true
+    simp [cls, typed]
+  have validNew : new.validPlace target dst = true := by
+    unfold Memory.validPlace
+    change decide (new.classAt target.frame dst.logical.root = some .virtual ∧
+      (new.rootType target.frame dst.logical.root >>= (fun root => List.foldlM language.fieldType root [])) = some ty) = true
+    rw [fr]
+    simp [show new.classAt source.frame dst.logical.root = some .virtual from cls',
+      show new.rootType source.frame dst.logical.root = some ty from typed']
+  constructor
+  · unfold Memory.loadValue
+    change (if Memory.initializedAt target dst.logical.root [] then new.loadBacking target dst _ else none) =
+      (if Memory.initializedAt source src.logical.root [] then old.loadBacking source src _ else none)
+    rw [init]
+    congr 1
+    unfold Memory.loadBacking
+    rw [validNew, validOld, live]
+    simp [dst, src, BIR.register] at slots ⊢
+    rw [slots]
+  · unfold Memory.ownerView
+    rw [addresses, related.nextAddressId, related.ownership, fr, mutableRoot,
+      show ((new.mutableLocals.lookup source.frame).getD []).contains dst.logical.root = true from mut']
+
+/-- A retained register copy has the same success or refusal in the two views.
+The successful read leaves both frames at the same related checkpoint. -/
+theorem RegisterRenaming.readRegisterCopy {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {ty : language.operands.Ty} {reg : SSAValue _ ty}
+    (defined : ⟨ty, reg⟩ ∈ graphDefs graph) (kept : reg.id ∉ erasedRegisters certificate source.frame) :
+    let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+    let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+    ReadRenaming certificate ssa
+      (ssa.regView.metaView.readValue source (.copy (BIR.register (graphBase locals graph) reg)))
+      ((erase certificate ssa).regView.metaView.readValue target
+        (.copy (BIR.register (graphBase projectedLocals projected) reg))) := by
+  obtain ⟨load, owners⟩ := related.registerAccess valid formed found defined kept
+  dsimp only at load owners ⊢
+  simp only [Memory.readValue, load, owners]
+  split
+  · exact trivial
+  · cases ssa.regView.metaView.loadValue source (BIR.register (graphBase locals graph) reg)
+    · exact trivial
+    · exact ⟨rfl, related⟩
+
+/-- Removing a whole value and its initialization entry preserves the relation
+at the actual post-move checkpoint. -/
+theorem RegisterRenaming.forget {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {old new : PlaceId} (mapped : framePlaceImage certificate source.frame locals graph old = some new) :
+    RegisterRenaming certificate ssa (forgetWholeRead source old) (forgetWholeRead target new) := by
+  obtain ⟨ls, cfg, block, found', blockFound, image⟩ := related.frame.image
+  change AList.lookup ssa.functions source.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  refine ⟨⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.frame.addresses⟩,
+    related.callers, related.bytes, related.ownership, related.nextAddressId, related.effects,
+    related.exhausted⟩
+  let renumber := framePlaceImage certificate source.frame locals graph
+  have unique (key) (hit : renumber key = some new) : key = old :=
+    framePlaceImage_kept_injective hit mapped
+  change ({target.toMemoryFrame with
+    initialized := target.initialized.erase new
+    virtualValues := AList.erase target.virtualValues new
+    zeroValues := AList.erase target.zeroValues new}) =
+    frameImage certificate locals graph block {source.toMemoryFrame with
+      initialized := source.initialized.erase old
+      virtualValues := AList.erase source.virtualValues old
+      zeroValues := AList.erase source.zeroValues old}
+  simp only [frameImage]
+  rw [projectNames_erase_kept _ _ mapped unique, projectRows_erase_kept _ _ mapped unique,
+    projectRows_erase_kept _ _ mapped unique]
+  simp only [image, frameImage]
+
+/-- A retained register move checks the same owner and operand value and
+consumes that value at the translated key. Registers are detached by the
+address provenance invariant of the frame relation. -/
+theorem RegisterRenaming.readRegisterMove {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {ty : language.operands.Ty} {reg : SSAValue _ ty}
+    (defined : ⟨ty, reg⟩ ∈ graphDefs graph) (kept : reg.id ∉ erasedRegisters certificate source.frame) :
+    let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+    let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+    ReadRenaming certificate ssa
+      (ssa.regView.metaView.readValue source (.move (BIR.register (graphBase locals graph) reg)))
+      ((erase certificate ssa).regView.metaView.readValue target
+        (.move (BIR.register (graphBase projectedLocals projected) reg))) := by
+  let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+  let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+  let src := BIR.register (graphBase locals graph) reg
+  let dst := BIR.register (graphBase projectedLocals projected) reg
+  change ReadRenaming certificate ssa (ssa.regView.metaView.readValue source (.move src))
+    ((erase certificate ssa).regView.metaView.readValue target (.move dst))
+  have renames : framePlaceImage certificate source.frame locals graph src.logical.root = some dst.logical.root :=
+    placeImage_of_register certificate source.frame _ _ reg kept
+  have detached : AList.lookup source.addressIds src.logical.root = none := by
+    cases hit : AList.lookup source.addressIds src.logical.root with
+    | none => rfl
+    | some id =>
+      obtain ⟨ls, cfg, rootTy, found', declared, _⟩ :=
+        related.frame.addresses _ (AList.lookup_mem hit)
+      change AList.lookup ssa.functions source.frame = some (ls, cfg) at found'
+      rw [found] at found'
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+      have below := local_lt_graphBase (g := graph) (AList.lookup_mem declared)
+      change graphBase locals graph + reg.id < graphBase locals graph at below
+      omega
+  have detached' : AList.lookup target.addressIds dst.logical.root = none := by
+    obtain ⟨ls, cfg, block, found', _, image⟩ := related.frame.image
+    change AList.lookup ssa.functions source.frame = some (ls, cfg) at found'
+    rw [found] at found'
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+    have table := congrArg MemoryFrame.addressIds image
+    change target.addressIds = projectRows (framePlaceImage certificate source.frame locals graph)
+      source.addressIds at table
+    rw [table, framePlaceImage_lookup _ renames, detached]
+  obtain ⟨load, owners⟩ := related.registerAccess valid formed found defined kept
+  let old := ssa.regView.metaView
+  let new := (erase certificate ssa).regView.metaView
+  let srcOwner := old.ownerView source src.logical.root ty .owned
+  let dstOwner := new.ownerView target dst.logical.root ty .owned
+  rw [show old.readValue source (.move src) = _ from
+    readWholeMove (ty := ty) (storage := .virtual) detached,
+    show new.readValue target (.move dst) = _ from
+    readWholeMove (ty := ty) (storage := .virtual) detached']
+  change ReadRenaming certificate ssa
+    (do
+      let _ ← Own.move srcOwner.1 srcOwner.2
+      let value ← old.loadValue source src
+      return (value, forgetWholeRead source src.logical.root))
+    (do
+      let _ ← Own.move dstOwner.1 dstOwner.2
+      let value ← new.loadValue target dst
+      return (value, forgetWholeRead target dst.logical.root))
+  rw [show new.loadValue target dst = old.loadValue source src from load,
+    show dstOwner = srcOwner from owners]
+  cases Own.move srcOwner.1 srcOwner.2 with
+  | none => exact trivial
+  | some permission =>
+    cases old.loadValue source src with
+    | none => exact trivial
+    | some value => exact ⟨rfl, related.forget found renames⟩
+
+/-- The real register-view decoder selects the literal, copy, or move rule.
+A well-formed surviving definition supplies the metadata for either register rule. -/
+theorem RegisterRenaming.readSSA {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {ty : language.operands.Ty} (operand : SSARead _ lang.literal ty)
+    (declared : ∀ reg, operand = .value reg →
+      ⟨ty, reg⟩ ∈ graphDefs graph ∧ reg.id ∉ erasedRegisters certificate source.frame) :
+    let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+    let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+    ReadRenaming certificate ssa
+      (ssa.regView.metaView.readValue source (BIR.registerRead (graphBase locals graph) operand))
+      ((erase certificate ssa).regView.metaView.readValue target
+        (BIR.registerRead (graphBase projectedLocals projected) operand)) := by
+  cases operand with
+  | literal literal => exact related.readLiteral literal
+  | value reg =>
+    obtain ⟨defined, kept⟩ := declared reg rfl
+    dsimp only [BIR.registerRead]
+    split
+    · exact related.readRegisterCopy valid formed found defined kept
+    · exact related.readRegisterMove valid formed found defined kept
 
 end Concrete.SSA.ZSTErasure

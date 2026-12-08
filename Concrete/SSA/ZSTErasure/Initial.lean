@@ -1,4 +1,4 @@
-import Concrete.SSA.ZSTErasure.ProjectedFrame
+import Concrete.SSA.ZSTErasure.Retained
 
 namespace Concrete.SSA.ZSTErasure
 
@@ -109,5 +109,19 @@ theorem erase_initial_image {certificate : List ZSTComponent} {ssa : SSA lang pr
         block.body ssa.regView.entryState.instruction, [], [], [], [], [], [], []⟩
   rw [sourceFn, sourceBlock, sourceZero, targetFn, targetBlock, targetZero]
   rfl
+
+/-- The execution's real entry states satisfy the same relation used for active
+and suspended activations. No continuations or addresses exist at entry. -/
+theorem erase_initial_renaming {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (formed : ssa.RegisterFormation (language := language))
+    (safe : ProgramSafe (SSA.Execution (language := language)) ssa) :
+    RegisterRenaming certificate ssa ssa.regView.entryState (erase certificate ssa).regView.entryState := by
+  obtain ⟨locals, graph, block, found, blockFound, image⟩ :=
+    erase_initial_image (certificate := certificate) formed safe
+  obtain ⟨fn, blockId⟩ := entryState_at_function found
+  refine ⟨⟨⟨locals, graph, block, fn.symm ▸ found, blockId.symm ▸ blockFound, image⟩, ?_⟩,
+    .nil, rfl, rfl, rfl, rfl, rfl⟩
+  intro row member
+  exact (List.not_mem_nil member).elim
 
 end Concrete.SSA.ZSTErasure

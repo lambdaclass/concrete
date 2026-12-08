@@ -17,16 +17,16 @@ at the projected function's register base, with certified register names omitted
 def placeImage (certificate : List ZSTComponent) (fn : FnId) (sourceBase targetBase : Nat)
     (root : PlaceId) : Option PlaceId :=
   if root.id < sourceBase then
-    if (erasedRoots certificate fn).contains root then none else some root
+    if root.id < targetBase ∧ root ∉ erasedRoots certificate fn then some root else none
   else
     let reg := root.id - sourceBase
     if (erasedRegisters certificate fn).contains reg then none else some ⟨targetBase + reg⟩
 
 theorem placeImage_of_local (certificate : List ZSTComponent) (fn : FnId)
     (sourceBase targetBase : Nat) (root : PlaceId)
-    (localRoot : root.id < sourceBase) (retained : root ∉ erasedRoots certificate fn) :
+    (localRoot : root.id < sourceBase) (targetLocal : root.id < targetBase) (retained : root ∉ erasedRoots certificate fn) :
     placeImage certificate fn sourceBase targetBase root = some root := by
-  simp [placeImage, localRoot, List.contains_eq_mem, retained]
+  simp [placeImage, localRoot, targetLocal, retained]
 
 theorem placeImage_of_register (certificate : List ZSTComponent) (fn : FnId)
     (sourceBase targetBase : Nat) {ty : language.operands.Ty} (reg : SSAValue _ ty)
@@ -41,6 +41,47 @@ def projectRows {V : Type} (renumber : PlaceId → Option PlaceId)
     (rows : AList PlaceId V) : AList PlaceId V :=
   rows.filterMap fun (root, value) => (renumber root).map fun name => (name, value)
 
+/-- A predicate at a surviving root sees the same rows, including moved paths. -/
+theorem projectRows_any {V : Type} (renumber : PlaceId → Option PlaceId)
+    (table : AList PlaceId V) {source target : PlaceId} (predicate : V → Bool)
+    (mapped : renumber source = some target)
+    (preimage : ∀ key, renumber key = some target → key = source) :
+    (projectRows renumber table).any (fun (owner, value) => owner == target && predicate value) =
+      table.any (fun (owner, value) => owner == source && predicate value) := by
+  induction table with
+  | nil => rfl
+  | cons row tail ih =>
+    obtain ⟨owner, value⟩ := row
+    by_cases equal : owner = source
+    · subst owner
+      unfold projectRows at ih ⊢
+      simp only [List.filterMap_cons, mapped, Option.map_some, List.any_cons, beq_self_eq_true, ih]
+    · have unequal : (owner == source) = false := beq_eq_false_iff_ne.mpr equal
+      cases image : renumber owner with
+      | none =>
+        unfold projectRows at ih ⊢
+        simp only [List.filterMap_cons, image, Option.map_none, List.any_cons, unequal,
+          Bool.false_and, Bool.false_or, ih]
+      | some renamed =>
+        have distinct : renamed ≠ target := fun same => equal (preimage owner (same ▸ image))
+        have different : (renamed == target) = false := beq_eq_false_iff_ne.mpr distinct
+        unfold projectRows at ih ⊢
+        simp only [List.filterMap_cons, image, Option.map_some, List.any_cons, unequal, different,
+          Bool.false_and, Bool.false_or, ih]
+
+/-- A surviving key has the same membership before and after projection. -/
+theorem projectNames_contains (renumber : PlaceId → Option PlaceId)
+    (keys : List PlaceId) {source target : PlaceId}
+    (mapped : renumber source = some target)
+    (preimage : ∀ key, renumber key = some target → key = source) :
+    (keys.filterMap renumber).contains target = keys.contains source := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [List.contains_iff_mem, List.mem_filterMap]
+  constructor
+  · rintro ⟨key, member, image⟩
+    exact preimage key image ▸ member
+  · exact fun member => ⟨source, member, mapped⟩
+
 private theorem projectRows_erase {V : Type} (renumber : PlaceId → Option PlaceId)
     (table : AList PlaceId V) {root : PlaceId} (omitted : renumber root = none) :
     projectRows renumber (AList.erase table root) = projectRows renumber table := by
@@ -53,6 +94,44 @@ private theorem projectRows_erase {V : Type} (renumber : PlaceId → Option Plac
       simpa [projectRows, AList.erase, omitted] using ih
     · simp only [AList.erase, equal, ↓reduceIte, projectRows, List.filterMap_cons]
       rw [show (List.filterMap _ (AList.erase rest root)) = List.filterMap _ rest from ih]
+
+/-- Removing a surviving slot commutes with projecting its key. -/
+theorem projectRows_erase_kept {V : Type} (renumber : PlaceId → Option PlaceId)
+    (table : AList PlaceId V) {source target : PlaceId} (mapped : renumber source = some target)
+    (preimage : ∀ key, renumber key = some target → key = source) :
+    projectRows renumber (AList.erase table source) = AList.erase (projectRows renumber table) target := by
+  induction table with
+  | nil => rfl
+  | cons row tail ih =>
+    obtain ⟨key, value⟩ := row
+    by_cases same : key = source
+    · subst key
+      simpa [AList.erase, projectRows, mapped] using ih
+    · cases mappedKey : renumber key with
+      | none => simpa [AList.erase, projectRows, same, mappedKey] using ih
+      | some translated =>
+        have distinct : translated ≠ target := fun eq => same (preimage key (eq ▸ mappedKey))
+        simp only [AList.erase, same, ↓reduceIte, projectRows, List.filterMap_cons,
+          mappedKey, Option.map_some, distinct]
+        exact congrArg ((translated, value) :: ·) ih
+
+/-- Erasing the first surviving name takes out the corresponding first
+occurrence on the target side. -/
+theorem projectNames_erase_kept (renumber : PlaceId → Option PlaceId)
+    (keys : List PlaceId) {source target : PlaceId} (mapped : renumber source = some target)
+    (preimage : ∀ key, renumber key = some target → key = source) :
+    (keys.erase source).filterMap renumber = (keys.filterMap renumber).erase target := by
+  induction keys with
+  | nil => rfl
+  | cons key tail ih =>
+    by_cases same : key = source
+    · subst key
+      simp [mapped]
+    · cases mappedKey : renumber key with
+      | none => simpa [List.erase_cons, beq_false_of_ne same, mappedKey] using ih
+      | some translated =>
+        have distinct : translated ≠ target := fun eq => same (preimage key (eq ▸ mappedKey))
+        simp [beq_false_of_ne same, beq_false_of_ne distinct, mappedKey, ih]
 
 private theorem projectRows_filter_removed {V : Type} (renumber : PlaceId → Option PlaceId)
     (table : AList PlaceId V) {root : PlaceId} (omitted : renumber root = none) :
@@ -84,6 +163,15 @@ def framePlaceImage (certificate : List ZSTComponent) (fn : FnId)
   let locals' := locals.filter (fun (root, _) => !(erasedRoots certificate fn).contains root)
   let graph' := {graph with blocks := graph.blocks.map (eraseBlock certificate fn)}
   placeImage certificate fn (graphBase locals graph) (graphBase locals' graph')
+
+/-- Valid retained materialized names are below both register bases. -/
+theorem framePlaceImage_of_local {certificate : List ZSTComponent} {fn : FnId}
+    {locals : LocalTypes language.operands.Ty} {graph : SSAGraph lang} {root : PlaceId} {ty}
+    (declared : AList.lookup locals root = some ty) (kept : root ∉ erasedRoots certificate fn) :
+    framePlaceImage certificate fn locals graph root = some root := by
+  apply placeImage_of_local _ _ _ _ _ (local_lt_graphBase (AList.lookup_mem declared)) _ kept
+  apply local_lt_graphBase
+  exact List.mem_filter.mpr ⟨AList.lookup_mem declared, by simpa [List.contains_eq_mem] using kept⟩
 
 /-- The active (or suspended) frame with certified roots and registers projected away.
 The original frame's graph determines the instruction block and register base. -/
@@ -129,7 +217,7 @@ private theorem framePlaceImage_omits_root {certificate : List ZSTComponent} {ss
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj stored)
   have rootType := (within.2.2.2.1 root rootMember).1
   have localRoot := local_lt_graphBase (g := graph) (AList.lookup_mem rootType)
-  simp [framePlaceImage, placeImage, localRoot, List.contains_eq_mem, erased]
+  simp [framePlaceImage, placeImage, localRoot, erased]
 
 private def ProjectedEndpoint (certificate : List ZSTComponent) (locals : LocalTypes language.operands.Ty)
     (graph : SSAGraph lang) (block : SSABlock lang) (q next : MemoryRegisters language profile) : Prop :=
@@ -332,7 +420,8 @@ theorem constructor_stutters {certificate : List ZSTComponent} {ssa : SSA lang p
   by_cases live : q.live.contains root = true <;> by_cases initialized : q.initialized.contains root = true <;>
     simp only [live, initialized, Bool.false_eq_true, ↓reduceIte, List.filterMap_cons, noName]
 
-private def forgetWholeRead (state : MemoryRegisters language profile) (root : PlaceId) :
+/-- State after consuming an unaddressed whole-place operand. -/
+def forgetWholeRead (state : MemoryRegisters language profile) (root : PlaceId) :
     MemoryRegisters language profile :=
   {state with initialized := state.initialized.erase root
               virtualValues := AList.erase state.virtualValues root
@@ -359,6 +448,33 @@ private theorem whole_move_endpoint {memory : Memory lang profile}
           zeroValues := AList.erase q.zeroValues root} at actual
         rw [detached] at actual
         exact actual
+
+/-- A detached whole-place move changes only the value and initialization tables. -/
+theorem readWholeMove {memory : Memory lang profile} {q : MemoryRegisters language profile}
+    {ty : language.operands.Ty} {root : PlaceId} {storage : StorageClass}
+    (detached : AList.lookup q.addressIds root = none) :
+    let place : MemoryPlace _ ty := ⟨⟨root, []⟩, storage⟩
+    let owner := memory.ownerView q root ty .owned
+    memory.readValue q (.move place) = do
+      let _ ← Own.move owner.1 owner.2
+      let value ← memory.loadValue q place
+      return (value, forgetWholeRead q root) := by
+  dsimp only
+  simp only [Memory.readValue]
+  cases permission : Own.move (memory.ownerView q root ty .owned).1
+      (memory.ownerView q root ty .owned).2 with
+  | none => rfl
+  | some owners =>
+    cases loaded : memory.loadValue q (ty := ty) ⟨⟨root, []⟩, storage⟩ with
+    | none => rfl
+    | some value =>
+      change some (value, {q with
+        ownership := (match AList.lookup q.addressIds root with | none => q.ownership | some id => _)
+        initialized := q.initialized.erase root
+        virtualValues := AList.erase q.virtualValues root
+        zeroValues := AList.erase q.zeroValues root}) = _
+      rw [detached]
+      rfl
 
 private theorem erased_read_endpoint {memory : Memory lang profile}
     {q read : MemoryRegisters language profile} {ty : language.operands.Ty}
@@ -854,29 +970,21 @@ theorem placeImage_virtual_key (certificate : List ZSTComponent) (fn : FnId)
 private theorem framePlaceImage_local_key {certificate : List ZSTComponent} {fn : FnId}
     {locals : LocalTypes language.operands.Ty} {graph : SSAGraph lang} {root target : PlaceId}
     (localBound : root.id < graphBase locals graph)
-    (declared : ∃ ty, (root, ty) ∈ locals)
     (image : framePlaceImage certificate fn locals graph root = some target) :
     target = root ∧
       target.id < graphBase (locals.filter (fun row => !(erasedRoots certificate fn).contains row.1))
         {graph with blocks := graph.blocks.map (eraseBlock certificate fn)} := by
   unfold framePlaceImage placeImage at image
   simp only [localBound, ↓reduceIte] at image
-  cases erased : (erasedRoots certificate fn).contains root <;> simp only [erased, Bool.false_eq_true, ↓reduceIte] at image
+  split at image
   · cases Option.some.inj image
-    obtain ⟨ty, declared⟩ := declared
-    exact ⟨rfl, local_lt_graphBase (List.mem_filter.mpr ⟨declared, by
-      change (!(erasedRoots certificate fn).contains root) = true
-      rw [erased]
-      rfl⟩)⟩
+    exact ⟨rfl, ‹_ ∧ _›.1⟩
   · contradiction
 
-/-- The projected name map separates surviving declared names. A low key must
-name a materialized local. Every key in the register namespace is translated
-by the unique difference between frame bases. -/
+/-- Surviving materialized keys remain below the target register base.
+The translated register namespace begins at that base, so no surviving keys alias. -/
 theorem framePlaceImage_kept_injective {certificate : List ZSTComponent} {fn : FnId}
     {locals : LocalTypes language.operands.Ty} {graph : SSAGraph lang} {left right target : PlaceId}
-    (leftDeclared : left.id < graphBase locals graph → ∃ ty, (left, ty) ∈ locals)
-    (rightDeclared : right.id < graphBase locals graph → ∃ ty, (right, ty) ∈ locals)
     (leftImage : framePlaceImage certificate fn locals graph left = some target)
     (rightImage : framePlaceImage certificate fn locals graph right = some target) :
     left = right := by
@@ -884,9 +992,9 @@ theorem framePlaceImage_kept_injective {certificate : List ZSTComponent} {fn : F
   let targetBase := graphBase (locals.filter (fun row => !(erasedRoots certificate fn).contains row.1))
     {graph with blocks := graph.blocks.map (eraseBlock certificate fn)}
   by_cases leftLocal : left.id < base
-  · obtain ⟨leftKey, leftBound⟩ := framePlaceImage_local_key leftLocal (leftDeclared leftLocal) leftImage
+  · obtain ⟨leftKey, leftBound⟩ := framePlaceImage_local_key leftLocal leftImage
     by_cases rightLocal : right.id < base
-    · obtain ⟨rightKey, _⟩ := framePlaceImage_local_key rightLocal (rightDeclared rightLocal) rightImage
+    · obtain ⟨rightKey, _⟩ := framePlaceImage_local_key rightLocal rightImage
       exact leftKey.symm.trans rightKey
     · have h := placeImage_virtual_key certificate fn base targetBase right (Nat.le_of_not_gt rightLocal) rightImage
       change target.id < targetBase at leftBound
@@ -894,7 +1002,7 @@ theorem framePlaceImage_kept_injective {certificate : List ZSTComponent} {fn : F
 
   · have leftKey := placeImage_virtual_key certificate fn base targetBase left (Nat.le_of_not_gt leftLocal) leftImage
     by_cases rightLocal : right.id < base
-    · obtain ⟨_, rightBound⟩ := framePlaceImage_local_key rightLocal (rightDeclared rightLocal) rightImage
+    · obtain ⟨_, rightBound⟩ := framePlaceImage_local_key rightLocal rightImage
       change target.id < targetBase at rightBound
       omega
 
@@ -928,16 +1036,13 @@ theorem lookup_projectRows {V : Type} (renumber : PlaceId → Option PlaceId)
         simpa [projectRows, chosen, AList.lookup, same, different] using more
 
 /-- Looking up a surviving name in projected rows yields the original value,
-even when keys repeat. The only names considered are those of the source frame. -/
+even when keys repeat. -/
 theorem framePlaceImage_lookup {V : Type} {certificate : List ZSTComponent} {fn : FnId}
     {locals : LocalTypes language.operands.Ty} {graph : SSAGraph lang}
     (table : AList PlaceId V) {source target : PlaceId}
-    (image : framePlaceImage certificate fn locals graph source = some target)
-    (sourceDeclared : source.id < graphBase locals graph → ∃ ty, (source, ty) ∈ locals)
-    (declared : ∀ row ∈ table, row.1.id < graphBase locals graph → ∃ ty, (row.1, ty) ∈ locals) :
+    (image : framePlaceImage certificate fn locals graph source = some target) :
     AList.lookup (projectRows (framePlaceImage certificate fn locals graph) table) target =
       AList.lookup table source :=
-  lookup_projectRows _ table image fun row member hit =>
-    framePlaceImage_kept_injective (declared row member) sourceDeclared hit image
+  lookup_projectRows _ table image fun _ _ hit => framePlaceImage_kept_injective hit image
 
 end Concrete.SSA.ZSTErasure

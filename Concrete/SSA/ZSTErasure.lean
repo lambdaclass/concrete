@@ -34,16 +34,32 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    and at terminators in every typestate, and the normal return's `canEnd` check against the
    discharged typestate. `ZSTErasure/Projection` proves the PC mapping and recovers the
    typestate at a fetch from the producer's certificate.
-   `ZSTErasure/Initial.erase_initial_image` establishes the initial frame,
+   `ZSTErasure/Initial.erase_initial_renaming` relates the real entry states,
    `ZSTErasure/ProjectedFrame.reach_retained_cursor` supplies the ranked silent prefix,
-   and `ZSTErasure/Metadata.source_return_of_safe` derives the top-level source return
-   read and lifetime authorization from safety. The remaining local simulation obligations
-   are transport of retained reads, operation evaluation and destination writes across
-   register bases, projection of continuations across calls and nested returns, and
-   reflection of terminal results and resource exhaustion. The address tables of the
-   active frame and suspended frames agree by `ZSTErasure/Retained`.
-   `ZSTErasure/AddressProjection.erase_prepare_and_resolve` preserves the actual
-   preparation and resolution of a retained materialized address batch.
+   and `ZSTErasure/Metadata.source_return_of_safe` derives the top-level return read
+   and lifetime authorization from safety. `ZSTErasure/Retained.RegisterRenaming`
+   relates active and suspended frames. It transports decoded literal and register
+   reads, evaluation and store installation, retained cursor advancement, and
+   the call and return checkpoints before parameter placement.
+   `ZSTErasure/AddressProjection.RegisterRenaming.prepareAndResolve` transports the
+   actual preparation and physical resolution of retained addresses.
+
+   The retained-step proof still needs the following local obligations:
+   - For each fetched operand, supply
+     `∀ reg, operand = .value reg → ⟨ty, reg⟩ ∈ graphDefs graph ∧
+       reg.id ∉ erasedRegisters certificate source.frame` to `RegisterRenaming.readSSA`.
+     The definition comes from register formation at the fetch, and retention comes
+     from `keptOperation_register_kept` or `terminator_register_kept`.
+   - Transport retained materialized reads (including field moves) and
+     `Memory.Writes` along `RegisterRenaming` using the declared destination's key image.
+     The write rule must relate actual endpoints and transport its `StoresValue` check.
+     Lift the lifetime and write rules to `Memory.ParamOutcome`, proving in both
+     directions the placement and exhaustion cases for calls, jumps and returns.
+     At return, transport `Memory.EndLocals` and use the saved
+     `DestinationRenaming` from `CallerRenaming.returnCheckpoint` for the placement.
+   - Assemble the retained steps and reflect terminal results and resource exhaustion
+     before applying finite stuttering refinement.
+
 2. `theorem pass_postLang (released : pass language input = some (output, witness))
       (formed : SSA.WF (language := language) input) :
       PassPostLang (language := language) (k := .ssa) input output witness`
