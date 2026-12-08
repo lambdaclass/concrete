@@ -30,7 +30,7 @@ def selectionPlans (selection : Selection) (p : Policy) (stage : FilePath) :
     | some output => do pure [("llvm", ← llvmPlan p stage output)]
     | none => pure []
   let lcb ← match selection.lcb with
-    | some ⟨output, _, _⟩ => do pure [("lcb", ← lcbPlan p stage output)]
+    | some ⟨output, body⟩ => do pure [("lcb", ← lcbPlanSelected p stage output body)]
     | none => pure []
   return llvm ++ lcb
 
@@ -41,13 +41,20 @@ def artifactNames (plans : List (String × Plan)) : Array String :=
     (plan.steps.flatMap (fun step => step.outputs.map FilePath.toString)) ++
     [s!"{backend}.link.sha256", s!"{backend}.trace"]).toArray.push "runtime-premises.txt"
 
+/-- The planned and recorded build handed to publication and receipt generation. -/
+structure AcceptedBuild where
+  backend : String
+  plan : Plan
+  trace : Trace
+  accepted : check plan trace = .ok ()
+
 /-- Run each plan in `stage` and accept its trace. -/
 def runAccepted (stage : FilePath) (plans : List (String × Plan)) :
-    ExceptT Refusal IO (List (String × Plan × Trace)) :=
+    ExceptT Refusal IO (List AcceptedBuild) :=
   plans.mapM fun (backend, plan) => do
     let trace ← toolIO s!"run the {backend} native build" (run stage plan)
-    match check plan trace with
-    | .ok () => pure (backend, plan, trace)
+    match accepted : check plan trace with
+    | .ok () => pure ⟨backend, plan, trace, accepted⟩
     | .error reason =>
       let detail := match trace.records.getLast? with
         | some r => if r.exitCode != 0 then s!": {r.stderr.trimAscii}" else ""
@@ -69,11 +76,11 @@ def freshSibling (dir : FilePath) (label : String) : IO FilePath := do
       attempt := attempt + 1
   throw (IO.userError "unreachable")
 
-private def verifyRetained (stage : FilePath) (builds : List (String × Plan × Trace)) :
+private def verifyRetained (stage : FilePath) (builds : List AcceptedBuild) :
     ExceptT Refusal IO Unit :=
   toolIO "verify retained build files" do
-    for (_, plan, trace) in builds do
-      for (path, bytes) in trace.files plan do
+    for build in builds do
+      for (path, bytes) in build.trace.files build.plan do
         let retained ← IO.FS.readBinFile (stage / path)
         unless retained == bytes do
           throw (IO.userError s!"retained build file changed during native build: {path}")
@@ -82,25 +89,26 @@ private def verifyRetained (stage : FilePath) (builds : List (String × Plan × 
 same bytes at every output, and write the inventories, traces and runtime premise receipt into
 `stage`. -/
 def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
-    ExceptT Refusal IO Unit := do
+    ExceptT Refusal IO (List AcceptedBuild) := do
   let built ← runAccepted stage (← liftExcept (selectionPlans selection p stage))
   let replay ← toolIO "create the replay directory" (freshSibling stage "replay")
   try
     let replayed ← runAccepted replay (← liftExcept (selectionPlans selection p replay))
     verifyRetained replay replayed
-    for ((backend, plan, trace), (_, replayPlan, again)) in built.zip replayed do
-      unless plan.pins == replayPlan.pins do
-        throw (.toolFailure s!"{backend} native build tool pins differ from its pinned replay")
-      unless trace.records.map (·.outputs) == again.records.map (·.outputs) do
-        throw (.toolFailure s!"{backend} native build differs from its pinned replay")
+    for (build, again) in built.zip replayed do
+      unless build.plan.pins == again.plan.pins do
+        throw (.toolFailure s!"{build.backend} native build tool pins differ from its pinned replay")
+      unless build.trace.records.map (·.outputs) == again.trace.records.map (·.outputs) do
+        throw (.toolFailure s!"{build.backend} native build differs from its pinned replay")
   finally
     try IO.FS.removeDirAll replay catch _ => pure ()
   verifyRetained stage built
   toolIO "write the build records" do
-    for (backend, plan, trace) in built do
-      writeNew (stage / s!"{backend}.link.sha256") (trace.inventory plan).toUTF8
-      writeNew (stage / s!"{backend}.trace") trace.render.toUTF8
+    for build in built do
+      writeNew (stage / s!"{build.backend}.link.sha256") (build.trace.inventory build.plan).toUTF8
+      writeNew (stage / s!"{build.backend}.trace") build.trace.render.toUTF8
     writeNew (stage / "runtime-premises.txt") Premises.runtimeReceipt.toUTF8
+  return built
 
 private def verifyStageInventory (stage : FilePath) (names : Array String) : IO Unit := do
   let entries ← stage.readDir
@@ -134,10 +142,10 @@ def buildInto (p : Policy) (dir : FilePath) (selection : Selection) :
     throw (.toolFailure s!"invalid output directory: {dir}")
   let dir := FilePath.mk normalized
   requireAbsent dir
-  let plans ← liftExcept (selectionPlans selection p dir)
   let stage ← toolIO "create the build stage" (freshSibling dir "build")
   try
-    buildSelection p stage selection
+    let built ← buildSelection p stage selection
+    let plans := built.map fun b => (b.backend, b.plan)
     toolIO "verify the stage inventory" (verifyStageInventory stage (artifactNames plans))
     publishNew stage dir
     writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"

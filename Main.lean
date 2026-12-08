@@ -25,7 +25,7 @@ private def buildNative (lib dir : FilePath) (policy : Policy)
   let path ← outputTransaction lib "prepare build outputs" (#["prepare", dir.toString] ++ names)
   let staging := FilePath.mk (path.dropEnd 1 |>.toString)
   try
-    Native.buildSelection policy staging selection
+    discard (Native.buildSelection policy staging selection)
     writeOutput "stdout" IO.getStdout s!"language-rules version {selection.version.canonical}\n"
     discard <| outputTransaction lib "publish build outputs"
       (#["publish", dir.toString, staging.toString] ++ names)

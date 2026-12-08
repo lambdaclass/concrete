@@ -139,20 +139,35 @@ def llvmPlan (p : Policy) (cwd : FilePath) {profile : Interfaces.Profile}
       ⟨.handoff .llvmLauncherObject, .process (p.compile cwd "launcher.ll" "launcher.o")⟩,
       ⟨.handoff .linker, .process (p.link cwd #["component.o", "launcher.o"] "llvm.exe")⟩] }
 
-/-- The LCB plan of a registered LCB output: assemble the body `EmitLCB.assemble` produces from the
-output, lower the output's runtime input in process, assemble the runtime, and link the two objects
-in order with the platform's pinned inputs. -/
-def lcbPlan (p : Policy) (cwd : FilePath) {profile : Interfaces.Profile}
-    (output : Interfaces.LCBInput profile) : Except Refusal Plan := do
-  sameTarget p profile
-  let body ← (Backend.EmitLCB.assemble output).mapError Backend.LCB.assembleRefusal
-  return {
+private def lcbJobs (p : Policy) (cwd : FilePath) {profile : Interfaces.Profile}
+    (output : Interfaces.LCBInput profile) (body : String) : Plan :=
+  {
     roots := [("lcb_body.s", body.toUTF8), ("lcb_rt.ssa", output.runtimeInput)]
     steps := [
       ⟨.handoff .bodyAssembler, .process (p.assemble cwd "lcb_body.s" "lcb_body.o")⟩,
       ⟨.handoff .runtimeLowering, .lowerRuntime profile.backendTarget "lcb_rt.ssa" "lcb_rt.s"⟩,
       ⟨.handoff .runtimeAssembler, .process (p.assemble cwd "lcb_rt.s" "lcb_rt.o")⟩,
       ⟨.handoff .linker, .process (p.link cwd #["lcb_body.o", "lcb_rt.o"] "lcb.exe")⟩] }
+
+/-- Plan the native continuation using assembly already produced by the selected backend. -/
+def lcbPlanSelected (p : Policy) (cwd : FilePath) {profile : Interfaces.Profile}
+    (output : Interfaces.LCBInput profile)
+    (body : {body : String // Backend.EmitLCB.assemble output = .ok body}) : Except Refusal Plan := do
+  sameTarget p profile
+  return lcbJobs p cwd output body.val
+
+/-- Plan the LCB build of a registered output, including the in-process runtime lowering. -/
+def lcbPlan (p : Policy) (cwd : FilePath) {profile : Interfaces.Profile}
+    (output : Interfaces.LCBInput profile) : Except Refusal Plan := do
+  sameTarget p profile
+  let body ← (Backend.EmitLCB.assemble output).mapError Backend.LCB.assembleRefusal
+  return lcbJobs p cwd output body
+
+theorem lcbPlanSelected_eq (p : Policy) (cwd : FilePath) {profile : Interfaces.Profile}
+    (output : Interfaces.LCBInput profile)
+    (body : {body : String // Backend.EmitLCB.assemble output = .ok body}) :
+    lcbPlanSelected p cwd output body = lcbPlan p cwd output := by
+  simp [lcbPlanSelected, lcbPlan, body.property, Except.mapError, bind, Except.bind]
 
 /-! ## Shape lemmas (owned here, used by `Concrete.Native.Handoff`) -/
 

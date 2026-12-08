@@ -9,8 +9,7 @@ import Concrete.Driver.Registry
 installed CLI (`nix/PackageMain.lean`): it admits the source, resolves the root manifest once, and
 selects each requested backend's registered output through the shared claim selection of build and
 replay (`Driver.selectClaim` over `Driver.cliClaims`). The native continuation of those outputs is
-the caller's: the typed plan and runner (`Concrete.Native`) or, until the development CLI's cutover,
-its Bash helper.
+the typed plan and runner (`Concrete.Native`).
 -/
 
 open System
@@ -45,6 +44,8 @@ structure Selection where
   llvm : Option (Interfaces.LLVMInput (productionProfile .llvm target ssaWork))
   lcb : Option ((output : Interfaces.LCBInput (productionProfile .lcb target ssaWork)) ×
     {body : String // EmitLCB.assemble output = .ok body})
+  input : Stages.Input
+  manifest : Project.ManifestIdentity
 
 /-- Admit `source` and select the requested backends' registered outputs (both when `backend` is
 `none`). `target` runs only after the source phase, so a source refusal wins over installation and
@@ -92,6 +93,6 @@ def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
   let llvm ← if backend == some .lcb then pure none else do
     let sel ← selectAt .llvm ⟨productionProfile .llvm target ssaWork, rfl⟩
     some <$> liftExcept (sel.finish admitted)
-  return ⟨resolution.version, target, ssaWork, llvm, lcb⟩
+  return ⟨resolution.version, target, ssaWork, llvm, lcb, input, resolution.identity⟩
 
 end Concrete.Driver
