@@ -14,7 +14,7 @@ anchored policy, and runs the typed build plan through the Lean runner.
 plan from the selected output and the policy: LLVM compiles `component.ll` and `launcher.ll` and
 links the two objects; LCB assembles the body `EmitLCB.assemble` produces, lowers the runtime shim
 in process through the pinned LCB library (no `lcb` executable), assembles it and links the two
-objects. [Runner.lean](../Concrete/Native/Runner.lean) runs the plan in a private stage beside
+objects. [Runner.lean](../Concrete/Native/Runner.lean) runs the plan in a fresh stage beside
 `DIR` and records a trace: each job's step, executable bytes, ordered input bytes, output bytes,
 stdout, stderr and exit status. [Trace.lean](../Concrete/Native/Trace.lean) accepts a trace
 only if it ran the plan's jobs in order, each exiting 0, every executable and pinned input of the
@@ -38,9 +38,9 @@ independent compiler checks.
 
 `nix/RunnerControls.lean` runs in the package build: both backends' real runs are accepted and
 their images exit 42 with empty streams. Each negative control checks its exact rejection reason
-for reordered jobs, a substituted object on disk, a missing link, a link record claiming clang's
-identity, an extra analysis job or unpinned linker bytes. The extra job is the stack analyzer's pinned `llvm-objdump` disassembly
-(`Policy.disassemble`, `Role.analysis`), run through the same runner.
+for reordered jobs, substituted local and pinned link inputs, a missing job, an alternate linker
+path, executable bytes, invocation metadata, LCB lowering and an extra analysis job. The extra
+job runs the stack analyzer's pinned `llvm-objdump` disassembly through the same runner.
 
 ## Native policy contract
 

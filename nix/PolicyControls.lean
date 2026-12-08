@@ -50,11 +50,14 @@ private def stage (raw : String) (target : Target) (root install : FilePath) : I
     for role in ["crt1", "crti", "crtn", "libc"] do
       let file ← relocate policy.sysroot destSysroot (← IO.ofExcept (platform.getObjVal? role))
       platformFields := platformFields.insert role file
-  | .armDarwin _ =>
+  | .armDarwin sdk =>
+    let launcherRoot ← IO.ofExcept (storeRoot sdk.launcher.path)
+    let launcher ← relocate launcherRoot (root / "launcher") (← IO.ofExcept (platform.getObjVal? "launcher"))
     let system ← relocate policy.sysroot destSysroot (← IO.ofExcept (platform.getObjVal? "libSystem"))
     let stubs : Array Json ← IO.ofExcept (field platform "stubs")
     let relocated ← stubs.mapM (relocate policy.sysroot destSysroot)
-    platformFields := (platformFields.insert "libSystem" system).insert "stubs" (.arr relocated)
+    platformFields := platformFields.insert "launcher" launcher |>.insert "libSystem" system
+      |>.insert "stubs" (.arr relocated)
   let closure ← object (← IO.ofExcept (json.getObjVal? "storeClosure"))
   let outputRoot ← IO.ofExcept (storeRoot root)
   let narArgs := #["--extra-experimental-features", "nix-command", "hash", "path", "--type", "sha256",
