@@ -269,6 +269,38 @@ end Witness{index}
                     self.assertTrue(any(line.startswith(f"{path}:") and rejected in line
                                         for line in output.getvalue().splitlines()))
 
+    def test_package_import_rights_are_file_local(self):
+        package_main = "nix/PackageMain.lean"
+        native_policy = "nix/NativePolicy.lean"
+        ordinary = "Concrete/Native/Process.lean"
+        for owner, modules in ((package_main, ("NativePolicy", "PolicyAnchor", "PackageVersion")),
+                               (native_policy, ("PolicyPlatform",))):
+            for module in modules:
+                for path in (package_main, native_policy, ordinary):
+                    with self.subTest(path=path, module=module):
+                        source = f"import {module}\ndef x := 0\n"
+                        with patch.object(Path, "read_text", return_value=source):
+                            output = io.StringIO()
+                            with contextlib.redirect_stdout(output):
+                                self.assertEqual(lexer.scan_compiler(r"\bsorry\b", iter([path])), 0)
+                        self.assertEqual(bool(output.getvalue()), path != owner)
+
+    def test_compiler_init_attributes(self):
+        for source, rejected in (
+            ("@[init] def x : IO Unit := pure ()", True),
+            ("@[init f] opaque x : Unit", True),
+            ("@[builtin_init] def x : IO Unit := pure ()", True),
+            ("attribute [inline, /- split -/\n local «init» f] x", True),
+            ("attribute [builtin_init] x", True),
+            ('def x := "@[init]"', False),
+            ("def init := 0\n-- attribute [init] x", False),
+        ):
+            with self.subTest(source=source), patch.object(Path, "read_text", return_value=source):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(lexer.scan_compiler(r"\bsorry\b", ["C.lean"]), 0)
+                self.assertEqual(bool(output.getvalue()), rejected)
+
     def test_tactics_quotations_and_code_pattern(self):
         good_macro = 'namespace ConcreteSpec.Tactics\nmacro "ok_rfl" : tactic => `(tactic| rfl)\nend ConcreteSpec.Tactics\n'
         with self.assertRaises(lexer.LexError):
