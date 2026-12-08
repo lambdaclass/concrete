@@ -400,7 +400,10 @@ def traceLLVMBuild (t : Concrete.Native.Trace) : Concrete.Premises.RegistryLLVMB
     traceProduced t "llvm.exe"⟩
 
 def traceLCBBuild (t : Concrete.Native.Trace) : Concrete.Premises.RegistryLCBBuild :=
-  ⟨Concrete.Native.lcbRevision, LeanCompilerBackend.Verified.compilerBuildIdentity,
+  let identity := LeanCompilerBackend.Verified.compilerBuildIdentity
+  let runtime := t.records.find? (·.step.role == .handoff .runtimeLowering)
+  let recordedIdentity := if runtime.map (·.binary) = some identity.toUTF8 then identity else ""
+  ⟨Concrete.Native.lcbRevision, recordedIdentity,
     (traceInputs t .bodyAssembler).headD .empty, traceProduced t "lcb_rt.s",
     traceProduced t "lcb_body.o", traceProduced t "lcb_rt.o", traceInputs t .linker,
     traceProduced t "lcb.exe"⟩
@@ -1459,9 +1462,11 @@ def checkTraced (backend : BackendKind) (links : List Name) (composer : Name)
     let applied ← lambdaTelescope value fun _ body => do
       let body := peel body
       let args := body.getAppArgs
-      let composerHead := mkAppN body.getAppFn (args.extract 0 (args.size - 8))
-      return (peel composerHead).getUsedConstants.contains composer &&
-        (args[args.size - 2]?.map (fun arg => (peel arg).getAppFn.isConstOf handoff)).getD false
+      -- The image arm is And.right applied to the composer's result, then to its
+      -- premises. The traced handoff supplies the premise immediately before the native premises.
+      return body.getAppFn.isConstOf ``And.right &&
+        (args[2]?.any fun arg => (peel arg).getAppFn.isConstOf composer) &&
+        (args[args.size - 2]?.any fun arg => (peel arg).getAppFn.isConstOf handoff)
     unless applied do
       return .error s!"{backendName backend} traced links: {image} does not apply {composer} to {handoff}"
   | _ => return .error s!"{backendName backend} traced links: malformed inventory"

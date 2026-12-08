@@ -14,8 +14,10 @@ records read from it (`Trace.llvmBuild`, `Trace.lcbBuild`) are the bytes the job
 
 * `llvm_handoffs`, `lcb_handoffs`: an accepted trace of the plan of a registered output
   establishes that output's handoff at the plan's profile (each role pinned exactly once), with
-  the two objects linked in order, every executable and pinned input of the policy's digest, and
-  every stage input the registered root or the earlier output of its name.
+  the two objects linked in order, into the recorded image.
+* `check_orderedJobs`: the records match the plan in order, including the executable and launcher
+  identities, the full ordered input list with every pinned digest, and the exact stage bytes from
+  the roots and preceding jobs.
 * `lcb_runtimeLowered`: the runtime assembly is the pinned backend's in-process lowering of the
   output's runtime input.
 * `lcb_tracedImage`, `llvm_tracedImage`: composed with the chain composer, the image the traced
@@ -63,9 +65,14 @@ def Trace.inputsOf (t : Trace) (role : ToolRole) : List ByteArray :=
 def Trace.llvmBuild (t : Trace) : RegistryLLVMBuild :=
   ⟨t.produced "component.o", t.produced "launcher.o", t.inputsOf .linker, t.produced "llvm.exe"⟩
 
-/-- The LCB build a trace records, with the in-process backend's pinned revision and identity. -/
+/-- The pinned build identity is present only when the runtime lowering records its exact bytes. -/
+def Trace.lcbBuildIdentity (t : Trace) : String :=
+  let runtime := t.records.find? (·.step.role == .handoff .runtimeLowering)
+  if runtime.map (·.binary) = some lcbIdentity.toUTF8 then lcbIdentity else ""
+
+/-- The LCB build a trace records, with the in-process backend's pinned revision. -/
 def Trace.lcbBuild (t : Trace) : RegistryLCBBuild :=
-  ⟨lcbRevision, lcbIdentity, (t.inputsOf .bodyAssembler).headD .empty, t.produced "lcb_rt.s",
+  ⟨lcbRevision, t.lcbBuildIdentity, (t.inputsOf .bodyAssembler).headD .empty, t.produced "lcb_rt.s",
     t.produced "lcb_body.o", t.produced "lcb_rt.o", t.inputsOf .linker, t.produced "lcb.exe"⟩
 
 private theorem invocation_of {profile : ImageTheorem.Profile} {role : ToolRole}
@@ -154,6 +161,7 @@ private theorem lcb_accepted {p : Policy} {cwd : FilePath} {profile : ImageTheor
   obtain ⟨rb, rfl, lr⟩ := InputsOk.single h1
   obtain ⟨ra, rfl, hp1⟩ := a1.output (Step.outputs_lower _ _ _ _)
   have lowered := a1.lowered rfl rfl
+  have runtimeIdentity : b1 = lcbIdentity.toUTF8 := by simpa [Step.binaryOk] using a1.binary
   rw [hp1] at a2 a3
   -- The runtime assembler reads that assembly and writes the runtime object.
   have h2 := a2.inputs
@@ -169,7 +177,7 @@ private theorem lcb_accepted {p : Policy} {cwd : FilePath} {profile : ImageTheor
   have h3 : localBytes _ i3 = [ob, orr] := map_some_inj (by
     rw [InputsOk.localBytes a3.inputs, Step.inputs_process, Policy.link_orderedInputs_locals]
     simp)
-  refine ⟨⟨pinnedLCBRevision_eq, rfl, ⟨body, assembled, ?_⟩,
+  refine ⟨⟨pinnedLCBRevision_eq, ?_, ⟨body, assembled, ?_⟩,
     ⟨_, b1, ?_, ?_, ⟨_, List.mem_cons_of_mem _ (List.mem_cons_self ..), Step.pin?_handoff _ _, rfl,
       rfl, rfl, ?_, a1.exit⟩⟩,
     ⟨_, b0, ?_, ?_, ⟨_, List.mem_cons_self .., Step.pin?_handoff _ _, rfl, rfl, ?_, ?_, a0.exit⟩⟩,
@@ -180,7 +188,8 @@ private theorem lcb_accepted {p : Policy} {cwd : FilePath} {profile : ImageTheor
   all_goals first
     | exact invocation_of (by rw [Plan.profile_tools, Plan.pins_eq]; simp [Step.pin?_handoff])
     | (simp [Trace.resolve, Step.pin?_handoff]; done)
-    | simp [Trace.lcbBuild, Trace.produced, Trace.inputsOf, Record.localInputs_eq, h3, lowered,
+    | simp [Trace.lcbBuild, Trace.lcbBuildIdentity, runtimeIdentity, lcbIdentity, Trace.produced,
+        Trace.inputsOf, Record.localInputs_eq, h3, lowered,
         Step.outputs_process, Step.outputs_lower, Policy.assemble_eq, Policy.codeJob_outputs,
         Policy.link_outputs]
 
@@ -247,8 +256,8 @@ theorem llvm_tracedImage {bundle : Bundle} {route : Route} {profile : ImageTheor
     trace.tools trace.resolve trace.llvmBuild (llvm_handoffs planned accepted) premises
 
 /-- The traced links of each backend's continuation (ISS-0157), for the theorem-chain gate: the
-handoff an accepted trace establishes, and its composition with the chain composer into the traced
-image. -/
+ordered job and input binding, the handoff and its composition into the traced image, and on
+LCB the runtime lowering. -/
 def tracedLinks : BackendKind → List Lean.Name
   | .lcb => [``check_orderedJobs, ``lcb_runtimeLowered, ``lcb_handoffs, ``lcb_tracedImage]
   | .llvm => [``check_orderedJobs, ``llvm_handoffs, ``llvm_tracedImage]
