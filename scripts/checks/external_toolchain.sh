@@ -61,20 +61,25 @@ for i in range(101):
 with open(sys.argv[1], 'w') as f:
     for r in rows: f.write(json.dumps(r)+'\n')
 CONTROL
+sed 's/ConcreteSpec/Concrete/g' "$TMP/stream.ndjson" > "$TMP/compiler.ndjson"
 cat > "$TMP/artifact" <<'CONTROL'
 #!/usr/bin/env bash
 set -eu
 [ "$ELAN_HOME" = "$CALLER_ELAN_HOME" ] || { echo 'CONTROL: artifact home changed' >&2; exit 98; }
 flock -n "$FIXTURE_TOOLS/.lock" true || { echo 'CONTROL: artifact lock held' >&2; exit 99; }
 case "$0" in
-  */lean4export) echo exporter >> "$PHASE_LOG"; cat "$FIXTURE_STREAM"; exit 0 ;;
+  */lean4export) echo exporter >> "$PHASE_LOG"; stream=$FIXTURE_STREAM
+    [ "$1" = ConcreteSpecEvidence ] || stream=$FIXTURE_COMPILER_STREAM
+    cat "$stream"; exit 0 ;;
   */con-leche) file=$3; kind=conleche ;;
   */nanoda_bin) file=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["export_file_path"])' "$1"); kind=nanoda ;;
 esac
+FIXTURE_NAMESPACE=ConcreteSpec
+[ "$PROOF_PKG" != Concrete ] || FIXTURE_NAMESPACE=Concrete
 echo "$kind-$(basename "$file")" >> "$PHASE_LOG"
 case "$file" in
   */swapped.ndjson)
-    if [ "$kind" = conleche ]; then echo 'type mismatch in theorem ConcreteSpec.theorem001 '; else echo 'assertion failed: self.def_eq'; fi
+    if [ "$kind" = conleche ]; then echo "type mismatch in theorem ${FIXTURE_NAMESPACE}.theorem001 "; else echo 'assertion failed: self.def_eq'; fi
     exit 1 ;;
   */cut.ndjson|*/dropped.ndjson) echo 'fixture checker refuses corruption'; exit 1 ;;
 esac
@@ -141,6 +146,24 @@ case "${0##*/} $*" in
     echo "population-$PROOF_MODE" >> "$PHASE_LOG"
     if [ "${FIXTURE_EMPTY_SELECTION:-0}" = 1 ] && [ "$PROOF_PKG" = SpecAndEvidence ]; then
       case "$PROOF_MODE" in theorems|encoded) exit 0 ;; esac
+    fi
+    if [ "$PROOF_PKG" = Concrete ]; then
+      [ "${PROOF_ROOT_ENV:-}" = 1 ] || exit 91
+      case "$PROOF_MODE" in
+        imported|environment) printf '%s\n' Concrete ;;
+        theorems) for i in $(seq 0 100); do printf 'Concrete.theorem%03d\t\n' "$i"; done ;;
+        encoded|root-encoded)
+          for i in $(seq 0 100); do
+            if [ "$PROOF_MODE" = encoded ] && [ "${FIXTURE_OMIT_COMPILER:-0}" = 1 ] && [ "$i" = 100 ]; then
+              continue
+            fi
+            printf 'Concrete.theorem%03d\ts8:Concretes10:theorem%03d\n' "$i" "$i"
+          done ;;
+        decls) python3 scripts/proofs/export_inventory.py decls "$FIXTURE_COMPILER_STREAM" > "$PROOF_OUT" ;;
+        heads) printf 's8:Concretes10:theorem000\tA\ns8:Concretes10:theorem001\tB\n' ;;
+        *) exit 91 ;;
+      esac
+      exit 0
     fi
     case "$PROOF_MODE" in
       imported)
@@ -233,6 +256,7 @@ mkdir "$TMP/proxies"
 for tool in lake lean leanchecker; do ln -s "$TMP/bin/elan" "$TMP/proxies/$tool"; done
 export CALLER_BIN="$TMP/bin"
 export FIXTURE_STREAM="$TMP/stream.ndjson"
+export FIXTURE_COMPILER_STREAM="$TMP/compiler.ndjson"
 export FIXTURE_ARTIFACT="$TMP/artifact"
 if PATH="$TMP/proxies:$TMP/bin:$PATH" bash "$TMP/check-path" > "$TMP/negative" 2>&1; then
   echo 'FAIL: proxy-leak negative control accepted'; exit 1
@@ -320,7 +344,7 @@ rm -rf "$CONCRETE_EXT_TOOLS"
 CONCRETE_EXT_TOOLS=../tools CONCRETE_EXT_ELAN=../bin/elan \
   run_driver 'con-leche runs as --verified --jobs=1 at every call site' 0
 # Check obligations by phase, without relying on the placement of source lines.
-for phase in project population-theorems population-encoded exporter population-decls population-heads conleche-spec.ndjson nanoda-spec.ndjson; do
+for phase in project population-theorems population-encoded exporter population-decls population-heads conleche-spec.ndjson nanoda-spec.ndjson conleche-compiler.ndjson nanoda-compiler.ndjson; do
   grep -qxF "$phase" "$PHASE_LOG"
 done
 printf 'lean4export\ncon-leche\nnanoda\n' > "$TMP/expected"
@@ -345,6 +369,11 @@ FIXTURE_EMPTY_SELECTION=1 run_driver 'theorems missing from the export selection
 # A complete selection also cannot mask an exporter that drops the evidence theorem.
 FIXTURE_STREAM="$TMP/spec-only.ndjson" \
   run_driver 'theorems missing from the export: s12:ConcreteSpecs10:theorem100'
+# Compiler inventory and stream omissions are checked independently of the spec/evidence export.
+FIXTURE_OMIT_COMPILER=1 run_driver 'theorems missing from the export selection: s8:Concretes10:theorem100'
+head -n -2 "$FIXTURE_COMPILER_STREAM" > "$TMP/incomplete-compiler.ndjson"
+FIXTURE_COMPILER_STREAM="$TMP/incomplete-compiler.ndjson" \
+  run_driver 'theorems missing from the export: s8:Concretes10:theorem100'
 # Cache hits must succeed even when the nanoda upstream is unavailable.
 mv "$TMP/source" "$TMP/source-offline"
 run_driver 'PROOF-EXTERNAL:' 0

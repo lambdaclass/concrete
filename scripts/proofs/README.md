@@ -9,9 +9,11 @@ in the header of `axioms.sh`, including its full per-theorem golden comparison.
 
 The proof fixtures and planted controls build as `ConcreteSpecEvidence`, which
 imports `ConcreteSpec`. The specification's import boundary excludes evidence.
-The trust and kernel replay jobs check both libraries. The external check exports
-both theorem populations together, and `axioms.sh` keeps a separate golden for
-each library.
+The external check exports both theorem populations together and exports the
+compiler's `Concrete` theorem population separately. The two exports use their
+own root environments. Each includes private and generated theorems and all the
+declarations they depend on. Selecting every theorem keeps the population
+complete when the dependencies of a headline theorem change.
 
 The governing owner decisions are 2026-11-08, “yes to 6 things”, item 2 (the
 axioms golden becomes a property check over standard axioms, with only named

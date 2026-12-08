@@ -357,7 +357,9 @@ jobs:
           artifact-key: ${{ needs.lean-build.outputs.artifact-key }}
           artifact-sha256: ${{ needs.lean-build.outputs.artifact-sha256 }}
 
-      - name: External re-check (con-leche, nanoda) (scripts/proofs/external.sh)
+      - name: Re-check spec, evidence and compiler proofs (con-leche, nanoda)
+        env:
+          LEAN_NUM_THREADS: '4'
         shell: "nix develop .#extcheck --command bash --noprofile --norc -eo pipefail {0}"
         run: bash scripts/proofs/external.sh
 
