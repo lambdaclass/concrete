@@ -7276,7 +7276,8 @@ ConcreteSpec.StageInterface.WrittenOccurrence.operation.sizeOf_spec
 ConcreteSpec.StageInterface.atomLiterals.eq_1	
 ConcreteSpec.StageInterface.atomLiterals.eq_2	
 ConcreteSpec.StageInterface.convertCoreRows.eq_1	
-ConcreteSpec.StageInterface.convertCoreRows_eq	Quot.sound propext
+ConcreteSpec.StageInterface.convertCoreRows_cost	Quot.sound propext
+ConcreteSpec.StageInterface.convertCoreRows_result	Quot.sound propext
 ConcreteSpec.StageInterface.earlyAddLiteralCondition	Quot.sound propext
 ConcreteSpec.StageInterface.earlyAddOverflow	Quot.sound propext
 ConcreteSpec.StageInterface.earlyEntry._proof_1	
@@ -12878,8 +12879,9 @@ _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.convertCoreRo
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.convertCoreRowsFrom.eq_def	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.convertCoreRowsFrom.match_1.eq_1	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.convertCoreRowsFrom.match_1.eq_2	
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.convertCoreRowsFrom_eq	Quot.sound propext
-_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.convertCoreRowsFrom_eq._proof_1_4	Quot.sound propext
+_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.convertCoreRowsFrom_cost	Quot.sound propext
+_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.convertCoreRowsFrom_cost._proof_1_4	Quot.sound propext
+_private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.convertCoreRowsFrom_result	Quot.sound propext
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_1.eq_1	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_1.eq_2	
 _private.ConcreteSpec.StageInterface.0.ConcreteSpec.StageInterface.earlyEval.match_3.eq_1	propext
