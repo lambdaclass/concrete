@@ -209,6 +209,7 @@ private def reviewedRecursion (parent name : Name) : Bool :=
   let parent := privateToUserName parent
   (name == `List.brecOn &&
     (parent == `ConcreteSpec.NameTrie.checkDeclarations ||
+      parent == `ConcreteSpec.StageInterface.SurfacePreparation.bodyContextWithWork ||
       [static ++ `matchFunctionAdds, static ++ `checkFrameRows].contains parent ||
       [`checkBlocks, `checkFunctions, `checkPlanRows, `walk, `indexClosureRows,
        `CheckEnv.checkBindings, `CheckEnv.ofSlotsMetered, `checkOperands,
@@ -241,6 +242,10 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
       [`instDecidableEqNat, `ConcreteSpec.Core.instDecidableEqBlockId].contains name) ||
     (parent == check ++ `checkIncomingSlots && name == `ConcreteSpec.Core.instDecidableEqPlaceId) ||
     (parent == check ++ `starts && name == `ConcreteSpec.Core.instDecidableEqBlockId)
+  -- The only string comparison in the diagnostic pre-scan is with the
+  -- fixed spelling `abort`. The pre-scan charges its bytes at that call.
+  (parent == `ConcreteSpec.StageInterface.SurfacePreparation.bodyContextWithWork._f &&
+    name == `instDecidableEqString) ||
   singleCase || paidEquality || (tagEquality && name == `instDecidableEqNat) ||
     (parent == `Concrete.Memory.SSAStaticCheck.orderSources && name == `Nat.beq) ||
     (name == `Nat.mul &&
@@ -287,7 +292,8 @@ private partial def traversals (names : List Name) (seen : NameSet := {}) (path 
 private def audit (plant : Option Name) : MetaM Unit := do
   let ns := `Concrete.Memory.SSARenamingCheck
   let roots := plant.elim [ns ++ `checkRenaming, ns ++ `checkProducerRenaming,
-    `ConcreteSpec.NameTrie.checkDeclarations] (fun name => [name])
+    `ConcreteSpec.NameTrie.checkDeclarations,
+    `ConcreteSpec.StageInterface.SurfacePreparation.bodyContext] (fun name => [name])
   let mut seen : NameSet := {}
   for root in roots do
     let (visited, operations) ← traversals [root] seen

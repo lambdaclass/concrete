@@ -1716,12 +1716,34 @@ def expr1 (scope : Scope) (s : State1) : Surface1.Expr → Except RefusalCause (
     let (b, s) := rhs.asAtom s
     return (.scalar (.add a b site), s)
 
-/-- The Core context a refusal is reported in: that of the body's first terminator. Only `return`
-and `abort()` terminate; any other call is refused by preparation and terminates nothing. -/
-def bodyContext : List Surface1.Statement → CoreContext
-  | [] | .ret .. :: _ => .returning
-  | .call name .. :: rest => if name = "abort" then .aborting else bodyContext rest
-  | .bind .. :: rest => bodyContext rest
+/-- Find the first terminator kind for preparation diagnostics. Charge one tick
+for inspecting a list cell and five ticks for comparing a call with the fixed
+UTF-8 spelling `abort`. The empty-list branch also costs one tick. -/
+def bodyContextWithWork : List Surface1.Statement → CoreContext × Nat
+  | [] | .ret .. :: _ => (.returning, 1)
+  | .call name .. :: rest =>
+    if name = "abort" then (.aborting, 6)
+    else
+      let (context, work) := bodyContextWithWork rest
+      (context, work + 6)
+  | .bind .. :: rest =>
+    let (context, work) := bodyContextWithWork rest
+    (context, work + 1)
+
+def bodyContext (body : List Surface1.Statement) : CoreContext :=
+  (bodyContextWithWork body).1
+
+/-- The diagnostic pre-scan is bounded even when preparation subsequently
+refuses before reaching the body. -/
+theorem bodyContext_work_le (body : List Surface1.Statement) :
+    (bodyContextWithWork body).2 ≤ 6 * body.length + 1 := by
+  induction body with
+  | nil => decide
+  | cons statement rest ih =>
+    cases statement <;> simp only [bodyContextWithWork, List.length_cons]
+    · omega
+    · omega
+    · split <;> omega
 
 /-- `Surface1.StructDeclared` refused at the written name, at the Core position of the
 statement being prepared: an annotation's name (`annotation`) or a destructure's struct name
@@ -2977,4 +2999,4 @@ end ConcreteSpec.StageInterface
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.preparationChecks.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.refusalOf.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.bodyContext.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.bodyContext.eq_def
+#guard_msgs (drop info) in #print axioms ConcreteSpec.StageInterface.SurfacePreparation.bodyContextWithWork.eq_1
