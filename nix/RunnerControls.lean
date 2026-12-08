@@ -129,9 +129,9 @@ private def checkLinkEvidence (selection : Selection) (p : Policy) (backend : St
   checkBaseline s!"{backend} with substituted pin and its own digest" actual trace
   expectReason s!"{backend} substituted pinned input" expected trace (.substitutedInput index path)
 
-private def sweepFailure (policy : Policy) : IO (Option String) := do
+private def sweepFailure (sweep : IO Unit) : IO (Option String) := do
   try
-    verifyFiles policy
+    sweep
     return none
   catch e => return some (toString e)
 
@@ -147,19 +147,31 @@ private def checkFreshPins (p : Policy) : IO Unit := do
   let laterPin ← identify laterPath
   let policy := { p with clang := { p.clang with identity := firstPin },
                          runtimeLibraries := #[laterPin] }
-  ensure (decide (policy.files[0]? = some firstPin) &&
-    (policy.files.extract 4 policy.files.size).any (fun pin => decide (pin = laterPin)))
+  let some laterIndex := policy.files.findIdx? (fun pin => decide (pin = laterPin))
+    | throw (IO.userError "control requires the later pin in the sweep")
+  ensure (decide (policy.files[0]? = some firstPin) && laterIndex >= 4)
     "control requires pins at least four indices apart"
   verifyFiles policy
   ensure ((← readPinned firstPin) == first) "pinned read lost bytes at a chunk boundary"
   IO.FS.writeBinFile laterPath (later.set! 0 0x41)
   let laterFailure := some s!"native tool identity mismatch: {laterPath}"
-  ensure ((← sweepFailure policy) == laterFailure) "sweep missed the later changed pin"
+  ensure ((← sweepFailure (verifyFiles policy)) == laterFailure) "sweep missed the later changed pin"
   IO.FS.writeBinFile firstPath (first.set! (64 * 1024) 0x9b)
   let firstFailure := some s!"native tool identity mismatch: {firstPath}"
-  ensure ((← sweepFailure policy) == firstFailure)
-    "sweep failed to report the first changed pin across worker claims"
-  IO.println "ok   the per-build sweep detects changed tool bytes in policy order"
+  let released ← IO.mkRef false
+  let synchronized := verifyFilesWith policy fun index recordedFailure => do
+    if index == 0 then
+      repeat
+        if let some failed ← recordedFailure then
+          ensure (failed == laterIndex) s!"expected the later pin to fail first, got index {failed}"
+          released.set true
+          break
+        IO.sleep 1
+  let failure ← sweepFailure synchronized
+  ensure (← released.get) "sweep did not release pin 0 after recording the later failure"
+  ensure (failure == firstFailure)
+    "sweep failed to report pin 0 after recording the later failure"
+  IO.println "ok   the per-build sweep reports pin 0 after recording the later pin's failure"
 
   -- Put the FIFO within the initial four claims, with no writer to unblock an accidental open.
   IO.FS.removeFile laterPath
@@ -168,10 +180,10 @@ private def checkFreshPins (p : Policy) : IO Unit := do
   let fifoPolicy := { p with clang := { p.clang with identity := firstPin },
                              linker := { p.linker with identity := laterPin },
                              runtimeLibraries := #[] }
-  ensure ((← sweepFailure fifoPolicy) == firstFailure)
+  ensure ((← sweepFailure (verifyFiles fifoPolicy)) == firstFailure)
     "later FIFO hid the first changed pin"
   IO.FS.writeBinFile firstPath first
-  ensure ((← sweepFailure fifoPolicy) ==
+  ensure ((← sweepFailure (verifyFiles fifoPolicy)) ==
     some s!"read pinned input {laterPath}: not a regular file: {laterPin.resolved}")
     "sweep did not reject the FIFO as a non-regular file"
   IO.println "ok   the sweep rejects a FIFO promptly and preserves earlier failures"

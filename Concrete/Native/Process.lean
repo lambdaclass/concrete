@@ -108,7 +108,8 @@ private def Sweep.shouldStop (s : Sweep) (index : Nat) : Bool :=
   s.failure.any fun (failed, _) => failed < index
 
 -- Both claiming an index and lowering the failure index are atomic reference updates.
-private def verifyWorker (files : Array Identity) (sweep : IO.Ref Sweep) : IO Unit := do
+private def verifyWorker (files : Array Identity) (sweep : IO.Ref Sweep)
+    (beforeCheck : Nat → IO (Option Nat) → IO Unit) : IO Unit := do
   repeat
     let claim ← sweep.modifyGet fun s =>
       if s.failure.isSome then (none, s)
@@ -120,25 +121,34 @@ private def verifyWorker (files : Array Identity) (sweep : IO.Ref Sweep) : IO Un
       if (← sweep.get).shouldStop index then
         throw (IO.userError "pin verification stopped after an earlier failure")
     try
+      beforeCheck index (return (← sweep.get).failure.map Prod.fst)
       discard (checkPinned file false checkSweep)
     catch e =>
       sweep.modify fun s =>
         if s.shouldStop index then s else { s with failure := some (index, e) }
 
-/-- Workers claim pins in policy order. On failure, every earlier claim can finish and later
-claims stop between reads. Join all workers before returning the lowest-index error.
-The regular-file check rejects special files already present. Lean's file API cannot
-interrupt a read in progress or atomically combine the file-type check with open. -/
-def verifyFiles (p : Policy) : IO Unit := do
+/-- Run the pin sweep with a scheduling hook for controls. The hook runs before the
+real pin check and can observe the index of the currently recorded failure. -/
+def verifyFilesWith (p : Policy) (beforeCheck : Nat → IO (Option Nat) → IO Unit) : IO Unit := do
   let files := p.files
   let sweep ← IO.mkRef ({} : Sweep)
   let tasks ← (List.range (min 4 files.size)).mapM fun _ =>
-    IO.asTask (verifyWorker files sweep)
+    IO.asTask (verifyWorker files sweep beforeCheck)
   let results ← tasks.mapM fun task => IO.wait task
   let failure := (← sweep.get).failure
   if let some (_, e) := failure then throw e
   for result in results do
     IO.ofExcept result
+
+/-- Workers claim pins in policy order. On failure, every earlier claim can finish and later
+claims stop between reads. Join all workers before returning the lowest-index error.
+The regular-file check rejects special files already present. Lean's file API cannot
+interrupt a read in progress or atomically combine the file-type check with open.
+Pin reads assume store paths are not replaced during the build (`P_build_orchestration`).
+Replacement or a stalled filesystem can make the sweep wait. Acceptance still requires
+the digest of the bytes read to match the pin. -/
+def verifyFiles (p : Policy) : IO Unit :=
+  verifyFilesWith p fun _ _ => pure ()
 
 /-- Write a new file; fail if the path exists. -/
 def writeNew (path : FilePath) (bytes : ByteArray) : IO Unit :=
