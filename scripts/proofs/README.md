@@ -15,6 +15,13 @@ own root environments. Each includes private and generated theorems and all the
 declarations they depend on. Selecting every theorem keeps the population
 complete when the dependencies of a headline theorem change.
 
+On the December 8, 2026 Linux measurement with Lean 4.35.0 and
+`LEAN_NUM_THREADS=4`, the `Concrete` export selected 13,197 theorems and
+contained 45,759 declarations, including 22,824 theorems. The 642,806,224-byte
+stream took 17 seconds to export. Sequential re-checks took 192 seconds for
+con-leche (`--verified --jobs=1`) and 45 seconds for nanoda. These are local
+measurements of the pristine export, before the corruption controls.
+
 The governing owner decisions are 2026-11-08, “yes to 6 things”, item 2 (the
 axioms golden becomes a property check over standard axioms, with only named
 theorems pinned), and 2026-11-09 (exact proof-axiom provenance comes from the
