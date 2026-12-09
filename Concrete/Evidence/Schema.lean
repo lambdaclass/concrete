@@ -50,6 +50,7 @@ structure BuildIdentity where
 structure PinnedInvocation where
   invocation : ToolInvocation
   binary : Digest .tool
+  deriving DecidableEq
 
 /-- Evidence names fixed obligations instead of supplying its own proposition. -/
 inductive Obligation where
@@ -63,6 +64,7 @@ inductive EdgeEvidence where
   | kernelChecked (evidence : Digest .evidence)
   | driverAttested
   | openPremise (name : String)
+  deriving DecidableEq
 
 /-- A dependency node names its obligation, the evidence used at production, and the exact
 nodes on which the obligation depends. Canonical readers will validate the graph and its IDs. -/
@@ -71,6 +73,7 @@ structure EvidenceNode where
   obligation : Obligation
   evidence : EdgeEvidence
   dependencies : List Nat
+  deriving DecidableEq
 
 /-- LLVM evidence binds both tool inputs and their respective objects. -/
 structure LLVMInputs where
@@ -150,32 +153,38 @@ structure ExecutableNote where
 inductive ImageClaim where
   | conditionalStack
   | provedStack
+  deriving DecidableEq
 
 /-- The strength of the receipt's final-image correspondence. -/
 inductive ImageBinding where
   | driverAttested
   | imageValidated (claim : ImageClaim) (evidence : Digest .evidence)
+  deriving DecidableEq
 
 /-- A fact records its production status and the evidence nodes needed to re-evaluate current
 acceptance when a checker or assumption is revoked. -/
 inductive FactStatus where
   | established | conditional | refuted | notEstablished | notApplicable
+  deriving DecidableEq
 
 inductive FactJudgment where
   | sourceCorrespondence | birCorrespondence | llvmModuleCorrespondence
   | lcbAdapterCorrespondence | lcbProfileValidation | buildHandoffs
   | imageCorrespondence
+  deriving DecidableEq
 
 /-- A fact with its production status and its direct dependencies in the evidence graph. -/
 structure Fact where
   judgment : FactJudgment
   productionStatus : FactStatus
   dependencies : List Nat
+  deriving DecidableEq
 
 /-- An offline replay invocation in argument-vector form. -/
 structure ReplayCommand where
   invocation : PinnedInvocation
   workingDirectory : String
+  deriving DecidableEq
 
 /-- Layer (iii), the external receipt. The optional note and the final executable are hashed
 as separate payloads. Upstream inputs and pins remain accessible through the pre-link certificate.

@@ -138,6 +138,12 @@ def ImageDependencies (path : LoweringPath) (binding : ImageBinding) : List Obli
    | .driverAttested => [.toolHandoffs]
    | .imageValidated .. => [.frontend]) ++ (binding.openPremises path).map Obligation.external
 
+/-- The evidence the final-image node of a receipt with `binding` carries: driver attestation, or
+the image-validated claim's kernel-checked evidence. -/
+def ImageBinding.finalEvidence : ImageBinding → EdgeEvidence
+  | .driverAttested => .driverAttested
+  | .imageValidated _ d => .kernelChecked d
+
 /-- Replay selects one of two fixed propositions. The checked claim supplies the
 dependency list, which is never inferred from the receipt's declared premises. -/
 def ImageClaim.proposition {Env : Type} {profile : Profile}
@@ -238,23 +244,64 @@ def DriverAttestedReplay {Env : Type} {profile : Profile}
     (n : NativeModels Env profile platform) (linked exe : ByteArray) : Prop :=
   policy.Anchors n ∧ ImagePreserved n linked exe
 
-/-- The receipt's evidence-graph validation: one acyclic graph over the certificate and
-receipt nodes, facts projected from it, the binding's open premises each with exactly one
-open-premise node, and the final image depending on exactly the obligations its binding
-requires. -/
+/-- The evidence-graph validation of a receipt with certificate graph `certificateGraph`, receipt
+graph `graph`, facts `facts`, open premises `openPremises` and image binding `binding` on lowering
+path `path`: one acyclic graph over the certificate and receipt nodes, facts projected from it,
+the binding's open premises each with exactly one open-premise node, and the final image
+depending on exactly the obligations its binding requires. -/
+def GraphChecks (certificateGraph graph : List EvidenceNode) (facts : List Fact)
+    (openPremises : List ExternalPremise) (binding : ImageBinding) (path : LoweringPath) : Prop :=
+  OrderedGraph (certificateGraph ++ graph) ∧
+  facts = factsFromEvidence (certificateGraph ++ graph) ∧
+  openPremises = binding.openPremises path ∧
+  (∀ p, p ∈ openPremises ↔ HasEvidence graph (.external p) (.openPremise p.name)) ∧
+  (∀ node ∈ graph, node.obligation = .finalImage ∨ ∃ p ∈ openPremises, node.obligation = .external p) ∧
+  (∀ p, HasDependencies (certificateGraph ++ graph) (.external p) []) ∧
+  HasDependencies (certificateGraph ++ graph) .finalImage (ImageDependencies path binding) ∧
+  HasEvidence graph .finalImage binding.finalEvidence
+
+/-- The receipt's evidence-graph validation (`GraphChecks` of its graphs, facts, open premises,
+binding and its certificate's lowering path). -/
 def ReceiptGraphChecks (r : Receipt) : Prop :=
-  OrderedGraph (r.certificate.evidenceGraph ++ r.evidenceGraph) ∧
-  r.facts = factsFromEvidence (r.certificate.evidenceGraph ++ r.evidenceGraph) ∧
-  r.openPremises = r.binding.openPremises r.certificate.loweringPath ∧
-  (∀ p, p ∈ r.openPremises ↔ HasEvidence r.evidenceGraph (.external p) (.openPremise p.name)) ∧
-  (∀ node ∈ r.evidenceGraph, node.obligation = .finalImage ∨
-    ∃ p ∈ r.openPremises, node.obligation = .external p) ∧
-  (∀ p, HasDependencies (r.certificate.evidenceGraph ++ r.evidenceGraph) (.external p) []) ∧
-  HasDependencies (r.certificate.evidenceGraph ++ r.evidenceGraph) .finalImage
-    (ImageDependencies r.certificate.loweringPath r.binding) ∧
-  match r.binding with
-  | .driverAttested => HasEvidence r.evidenceGraph .finalImage .driverAttested
-  | .imageValidated _ d => HasEvidence r.evidenceGraph .finalImage (.kernelChecked d)
+  GraphChecks r.certificate.evidenceGraph r.evidenceGraph r.facts r.openPremises r.binding
+    r.certificate.loweringPath
+
+instance OrderedGraph.decidable (graph : List EvidenceNode) : Decidable (OrderedGraph graph) :=
+  inferInstanceAs (Decidable (_ ∧ _ ∧ _))
+
+instance HasDependencies.decidable (graph : List EvidenceNode) (goal : Obligation)
+    (required : List Obligation) : Decidable (HasDependencies graph goal required) :=
+  inferInstanceAs (Decidable (∀ node ∈ graph, _))
+
+instance HasEvidence.decidable (graph : List EvidenceNode) (goal : Obligation)
+    (evidence : EdgeEvidence) : Decidable (HasEvidence graph goal evidence) :=
+  inferInstanceAs (Decidable (∃ node ∈ graph, _))
+
+/-- Every external premise is in the catalog's enumeration (`Premises.external`). -/
+theorem mem_external (p : ExternalPremise) : p ∈ Premises.external := by
+  cases p <;> decide
+
+/-- **The graph checks are decided**: the two quantifiers over external premises range over the
+catalog's enumeration (`mem_external`), and every other quantifier is bounded by a graph or a list.
+`Replay.check` evaluates this instance in the kernel. -/
+instance GraphChecks.decidable (certificateGraph graph : List EvidenceNode) (facts : List Fact)
+    (openPremises : List ExternalPremise) (binding : ImageBinding) (path : LoweringPath) :
+    Decidable (GraphChecks certificateGraph graph facts openPremises binding path) :=
+  decidable_of_iff (OrderedGraph (certificateGraph ++ graph) ∧
+      facts = factsFromEvidence (certificateGraph ++ graph) ∧
+      openPremises = binding.openPremises path ∧
+      (∀ p ∈ Premises.external,
+        (p ∈ openPremises ↔ HasEvidence graph (.external p) (.openPremise p.name))) ∧
+      (∀ node ∈ graph, node.obligation = .finalImage ∨ ∃ p ∈ openPremises, node.obligation = .external p) ∧
+      (∀ p ∈ Premises.external, HasDependencies (certificateGraph ++ graph) (.external p) []) ∧
+      HasDependencies (certificateGraph ++ graph) .finalImage (ImageDependencies path binding) ∧
+      HasEvidence graph .finalImage binding.finalEvidence)
+    ⟨fun ⟨a, b, c, d, e, f, g, h⟩ => ⟨a, b, c, fun p => d p (mem_external p), e,
+        fun p => f p (mem_external p), g, h⟩,
+      fun ⟨a, b, c, d, e, f, g, h⟩ => ⟨a, b, c, fun p _ => d p, e, fun p _ => f p, g, h⟩⟩
+
+instance ReceiptGraphChecks.decidable (r : Receipt) : Decidable (ReceiptGraphChecks r) :=
+  inferInstanceAs (Decidable (GraphChecks _ _ _ _ _ _))
 
 /-- The certificate's build identity is the replayed source's and the context's compiler and
 spec: source digest and path of the loaded input, compiler and spec digests. -/
@@ -960,7 +1007,7 @@ example : ReceiptGraphChecks (conditionalReceipt [0, 4, 5, 6, 7, 8, 9, 10, 11]) 
     · simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq, testPreLink, HasDependencies]
     · simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq, testPreLink, HasDependencies,
         ImageDependencies, ImageBinding.openPremises, testConditionalPremises]
-    · simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq, HasEvidence]
+    · simp [conditionalReceipt, conditionalGraph, testOpenNodes_eq, HasEvidence, ImageBinding.finalEvidence]
 
 /-- The stack premise is present and the only omitted dependency is its edge. -/
 example : ¬ ReceiptGraphChecks (conditionalReceipt [0, 4, 5, 6, 7, 8, 9, 10]) := by
@@ -1074,7 +1121,7 @@ private theorem registeredReceiptChecks (input : Stages.Input)
     · simp [receiptOf, registeredReceipt, registeredCertificate, registeredPreLink, conditionalGraph,
         testOpenNodes_eq, testPreLink, HasDependencies, ImageDependencies, ImageBinding.openPremises,
         conditionalPremisesLCB]
-    · simp [receiptOf, registeredReceipt, conditionalGraph, testOpenNodes_eq, HasEvidence]
+    · simp [receiptOf, registeredReceipt, conditionalGraph, testOpenNodes_eq, HasEvidence, ImageBinding.finalEvidence]
 
 /-! Each envelope control changes one field of the registered receipt or of its certificate;
 every other conjunct of `RegistryReceiptChecks` is the positive witness's.
