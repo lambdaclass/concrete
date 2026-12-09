@@ -771,6 +771,37 @@ private def smoke (p : Policy) (fixtures work : FilePath) : IO Unit := do
           ensure ((baseline.find? (fun (k, _) => k == key)).map Prod.snd == some bytes)
             s!"different build directories changed {key}"
 
+/-- The digest the spawn audit recorded for the packaged executable. The record's lines are
+`<sha256>  <path>`, and exactly one names the audited `.lake/build/bin/packaged-concrete`. -/
+private def recordedExecutableDigest (record : String) : Except String String := do
+  let entries := (record.splitOn "\n").filter (·.endsWith "/.lake/build/bin/packaged-concrete")
+  let [line] := entries
+    | throw "spawn-audit record must name the packaged executable exactly once"
+  let [digest, _] := line.splitOn "  " | throw "malformed spawn-audit record line"
+  unless validDigest digest do throw "invalid digest in spawn-audit record"
+  return digest
+
+/-- The installed executable must be byte-identical to the one the spawn audit recorded, after
+Nix's fixup on this platform. -/
+private def checkInstalledDigest (record : String) (installed : ByteArray) : Except String Unit := do
+  let recorded ← recordedExecutableDigest record
+  let some actual := hexDigest installed | throw "SHA-256 input too large"
+  unless actual == recorded do throw "installed executable differs from the spawn-audit record"
+
+/-- Check the installed CLI against the package build's spawn-audit record. The control changes
+one byte of the installed bytes and keeps the record, so only the digest comparison can reject it. -/
+private def installedDigestControls (cli fixtures : FilePath) : IO Unit := do
+  let record ← IO.FS.readFile (fixtures / "packaged-concrete.audit.sha256")
+  let installed ← IO.FS.readBinFile cli
+  IO.ofExcept (checkInstalledDigest record installed)
+  ensure (installed.size > 0) s!"installed executable is empty: {cli}"
+  let altered := installed.set! (installed.size / 2) (installed[installed.size / 2]! ^^^ 1)
+  let diagnostic := match checkInstalledDigest record altered with
+    | .ok () => none
+    | .error e => some e
+  ensure (diagnostic == some "installed executable differs from the spawn-audit record")
+    "installed digest check accepted an altered executable"
+
 private def qualify (attrsPath out : String) : IO Unit := do
   let attrs ← IO.ofExcept (Json.parse (← IO.FS.readFile attrsPath))
   let path (key : String) : IO FilePath := return FilePath.mk (← IO.ofExcept (field attrs key))
@@ -782,6 +813,8 @@ private def qualify (attrsPath out : String) : IO Unit := do
   let p ← withContext s!"decode {target.name} policy {policyPath}" (IO.ofExcept (decode target raw))
   withContext s!"check schema controls for {policyPath}" (schemaControls target raw)
   let cli := package / "bin/concrete"
+  withContext s!"compare {cli} with the spawn-audit record"
+    (installedDigestControls cli (← path "fixtures"))
   discard (checkedChild cli #["check-native-policy"] work #[])
   withContext s!"qualify the dependency graph of {policyPath}" (graphCheck p attrs)
   dispatchControls p work
