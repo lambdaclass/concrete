@@ -66,6 +66,37 @@ theorem liveAtOverflow_projected_emits :
     afterPass .unchecked liveAtOverflow = some (some (true, true, true)) := by
   unfold afterPass; rw [ssaOf_eq_sparse]; decide +kernel
 
+/-- Whether the carrier's own BIR lies in the erasure's fragment (`UnsupportedOnlyErased`) for
+`certificate` of the carrier and the work beside it; `none` when the carrier does not build. -/
+def inFragment (certificate : SSA (sliceLoweringLanguage sliceOne) profile → Nat →
+    List ZSTComponent) (route : Route) (bytes : ByteArray) : Option Bool :=
+  (ssaOf route bytes).bind fun (ssa, remaining) =>
+    match Concrete.BIR.Build.build ssa with
+    | .ok input => some (decide (Concrete.SSA.ZSTErasure.UnsupportedOnlyErased (language := language)
+        (certificate ssa remaining) input))
+    | .error _ => none
+
+/-- The certificate the registered pass releases along: discovery from the work beside the
+carrier, filtered by the component check. -/
+def discovered (ssa : SSA (sliceLoweringLanguage sliceOne) profile) (remaining : Nat) :
+    List ZSTComponent :=
+  Concrete.SSA.ZSTErasure.discover language ssa
+    (Concrete.SSA.ZSTErasure.candidates language ssa remaining).1
+
+/-- The premise of `Driver.Slice1.release_supported` holds on the registered route: the
+certificate discovered from the work `buildSSA` left covers every unsupported feature of the
+carrier's own BIR. -/
+theorem moveChain_inFragment : inFragment discovered .checked moveChain = some true := by
+  unfold inFragment discovered; rw [ssaOf_eq_sparse]; decide +kernel
+
+theorem consume_inFragment : inFragment discovered .checked consume = some true := by
+  unfold inFragment discovered; rw [ssaOf_eq_sparse]; decide +kernel
+
+/-- Without a certificate the zero-sized root's operations are not covered, so the premise fails:
+it is not satisfied by every carrier. -/
+theorem consume_uncovered : inFragment (fun _ _ => []) .checked consume = some false := by
+  unfold inFragment; rw [ssaOf_eq_sparse]; decide +kernel
+
 /-- The production profile with SSA work budget `work`. -/
 private abbrev atBudget (work : Nat) : Profile := { profile with maxSSAWork := work }
 

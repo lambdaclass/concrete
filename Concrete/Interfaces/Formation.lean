@@ -1421,6 +1421,360 @@ theorem firstUnsupported_collapseStorageReady {language : CoreLanguage}
     have impossible := List.find?_eq_none.mp ok cause hc
     simp [hbad] at impossible
 
+/-! ### Filtering bodies introduces no unsupported backend feature
+
+An intra-IR pass that only filters block bodies and local declarations (the zero-sized
+erasure) keeps every signature, block parameter and terminator, keeps each surviving operation
+unchanged and only removes call edges. So each unsupported feature the scanner finds in the
+filtered program is found in the original, at the same non-instruction position or at the
+position of the same surviving operation (`featureCandidates_filterBodies`). -/
+
+/-- Keep the operations of each block body that `keep` accepts for the function, and the locals
+`locals` keeps, leaving block ids, parameters, terminators and origins in place. -/
+def filterBodies {Locals Param Op Term : Type} (locals : FnId → Locals → Locals)
+    (keep : FnId → Op → Bool) (row : FnId × Locals × CFG Param Op Term) :
+    FnId × Locals × CFG Param Op Term :=
+  (row.1, locals row.1 row.2.1,
+    ⟨row.2.2.entry, row.2.2.blocks.map fun block => { block with body := block.body.filter (keep row.1) }⟩)
+
+/-- The features of a width cause, wherever it is. -/
+private def typeWidthFeatures (language : CoreLanguage) (ty : language.operands.Ty) :
+    List BackendPolicy.Feature :=
+  match language.scalarType ty with
+  | some (.int intTy) => [.intWidth intTy]
+  | _ => []
+
+private theorem typeWidthCause_features {profile : Profile} (language : CoreLanguage) (fn : FnId)
+    (pos : FeaturePosition) (ty : language.operands.Ty) :
+    (typeWidthCause (profile := profile) language fn pos ty).map FeatureCause.feature =
+      typeWidthFeatures language ty := by
+  unfold typeWidthCause typeWidthFeatures
+  split <;> rfl
+
+private theorem typeWidthCause_at {profile : Profile} {language : CoreLanguage} {fn : FnId}
+    {pos : FeaturePosition} {ty : language.operands.Ty} {cause : FeatureCause profile}
+    (member : cause ∈ typeWidthCause language fn pos ty) : cause.fn = fn ∧ cause.position = pos := by
+  unfold typeWidthCause at member
+  split at member
+  · cases List.mem_singleton.mp member
+    exact ⟨rfl, rfl⟩
+  · cases member
+
+private theorem flatMap_typeWidthCause_at {profile : Profile} {language : CoreLanguage}
+    {α : Type} {fn : FnId} {pos : FeaturePosition} {ty : α → language.operands.Ty} {items : List α}
+    {cause : FeatureCause profile}
+    (member : cause ∈ items.flatMap fun item => typeWidthCause language fn pos (ty item)) :
+    cause.fn = fn ∧ cause.position = pos := by
+  obtain ⟨_, _, inner⟩ := List.mem_flatMap.mp member
+  exact typeWidthCause_at inner
+
+private theorem termFeatureCandidates_at {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {fn : FnId}
+    {pos : FeaturePosition}
+    {ending : BIRTerm (Sigma (SSARead language.operands.Ty lang.literal))
+      (SSARead language.operands.Ty lang.literal lang.bool)} {cause : FeatureCause profile}
+    (member : cause ∈ termFeatureCandidates (language := language) fn pos ending) :
+    cause.fn = fn ∧ cause.position = pos := by
+  unfold termFeatureCandidates at member
+  split at member <;>
+    first | exact flatMap_typeWidthCause_at member | exact typeWidthCause_at member | cases member
+
+/-- Every cause of `causes` is at function `fn` and position `pos`. -/
+private def AllAt {profile : Profile} (fn : FnId) (pos : FeaturePosition)
+    (causes : List (FeatureCause profile)) : Prop :=
+  ∀ cause ∈ causes, cause.fn = fn ∧ cause.position = pos
+
+private theorem allAt_nil {profile : Profile} {fn : FnId} {pos : FeaturePosition} :
+    AllAt (profile := profile) fn pos [] := fun _ member => nomatch member
+
+private theorem allAt_cons {profile : Profile} {fn : FnId} {pos : FeaturePosition}
+    {cause : FeatureCause profile} {causes : List (FeatureCause profile)}
+    (head : cause.fn = fn ∧ cause.position = pos) (tail : AllAt fn pos causes) :
+    AllAt fn pos (cause :: causes) := by
+  intro other member
+  rcases List.mem_cons.mp member with rfl | rest
+  · exact head
+  · exact tail other rest
+
+private theorem allAt_append {profile : Profile} {fn : FnId} {pos : FeaturePosition}
+    {left right : List (FeatureCause profile)} (onLeft : AllAt fn pos left)
+    (onRight : AllAt fn pos right) : AllAt fn pos (left ++ right) := by
+  intro cause member
+  rcases List.mem_append.mp member with inLeft | inRight
+  · exact onLeft cause inLeft
+  · exact onRight cause inRight
+
+private theorem allAt_typeWidthCause {profile : Profile} {language : CoreLanguage} {fn : FnId}
+    {pos : FeaturePosition} {ty : language.operands.Ty} :
+    AllAt (profile := profile) fn pos (typeWidthCause language fn pos ty) :=
+  fun _ member => typeWidthCause_at member
+
+private theorem allAt_flatMap {profile : Profile} {α : Type} {fn : FnId} {pos : FeaturePosition}
+    {items : List α} {causes : α → List (FeatureCause profile)}
+    (each : ∀ item, AllAt fn pos (causes item)) : AllAt fn pos (items.flatMap causes) := by
+  intro cause member
+  obtain ⟨item, _, inner⟩ := List.mem_flatMap.mp member
+  exact each item cause inner
+
+private theorem allAt_storage {profile : Profile} {fn : FnId} {pos : FeaturePosition}
+    {forms : List BackendPolicy.StorageForm} :
+    AllAt (profile := profile) fn pos (forms.map fun form => .unsupportedStorage form fn pos) := by
+  intro cause member
+  obtain ⟨_, _, rfl⟩ := List.mem_map.mp member
+  exact ⟨rfl, rfl⟩
+
+private theorem instFeatureCandidates_at {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {bir : BIR lang profile}
+    {fn : FnId} {reach : Bool} {pos : FeaturePosition} {op : SSAOp lang}
+    {cause : FeatureCause profile}
+    (member : cause ∈ instFeatureCandidates (language := language) bir fn reach pos op) :
+    cause.fn = fn ∧ cause.position = pos := by
+  have all : AllAt fn pos (instFeatureCandidates (language := language) bir fn reach pos op) := by
+    unfold instFeatureCandidates
+    refine allAt_append allAt_storage ?_
+    split
+    all_goals
+      repeat' first
+        | exact ⟨rfl, rfl⟩
+        | exact allAt_nil
+        | exact allAt_typeWidthCause
+        | exact allAt_storage
+        | (intro; exact allAt_typeWidthCause)
+        | apply allAt_append
+        | apply allAt_cons
+        | apply allAt_flatMap
+        | split
+  exact all cause member
+
+/-- A cause whose features list agrees with another's has a counterpart there. -/
+private theorem exists_feature_of_map_eq {profile : Profile} {causes others : List (FeatureCause profile)}
+    (same : causes.map FeatureCause.feature = others.map FeatureCause.feature)
+    {cause : FeatureCause profile} (member : cause ∈ causes) :
+    ∃ other ∈ others, other.feature = cause.feature := by
+  have mapped : cause.feature ∈ others.map FeatureCause.feature :=
+    same ▸ List.mem_map_of_mem member
+  obtain ⟨other, otherMember, feature⟩ := List.mem_map.mp mapped
+  exact ⟨other, otherMember, feature⟩
+
+/-- The scanner's candidates of an operation other than a call do not depend on the program,
+the function, reachability or the position, up to the features they name. -/
+private theorem instFeatureCandidates_features {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} (bir other : BIR lang profile)
+    (fn fn' : FnId) (reach reach' : Bool) (pos pos' : FeaturePosition) (op : SSAOp lang)
+    (notCall : ∀ origin callee dst args checks, op ≠ .located origin (.call callee dst args checks)) :
+    (instFeatureCandidates (language := language) bir fn reach pos op).map FeatureCause.feature =
+      (instFeatureCandidates (language := language) other fn' reach' pos' op).map
+        FeatureCause.feature := by
+  cases op with
+  | synthetic origin inst =>
+    cases inst <;>
+      simp only [instFeatureCandidates, List.map_append, List.map_map, Function.comp_def,
+        FeatureCause.feature, typeWidthCause_features, List.map_nil]
+  | located origin inst =>
+    cases inst with
+    | call callee dst args checks => exact (notCall origin callee dst args checks rfl).elim
+    | _ =>
+      simp only [instFeatureCandidates, List.map_append, List.map_map, Function.comp_def,
+        FeatureCause.feature, List.map_flatMap, typeWidthCause_features, List.map_cons, List.map_nil,
+        apply_ite (List.map FeatureCause.feature)]
+
+/-- An unsupported candidate of an operation in a program whose reachability and function table
+are those of `bir`, or reach less, is a candidate of the operation in `bir` with the same
+feature. -/
+private theorem instFeatureCandidates_relocate {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {bir out : BIR lang profile}
+    {fn : FnId} {reach reach' : Bool} {pos pos' : FeaturePosition} {op : SSAOp lang}
+    {cause : FeatureCause profile}
+    (member : cause ∈ instFeatureCandidates (language := language) out fn reach' pos' op)
+    (unsupported : BackendPolicy.supportsFeature profile.policyProfile cause.feature = false)
+    (reaches : reach' = true → reach = true)
+    (lookup : ∀ callee, (AList.lookup out.functions callee).isSome =
+      (AList.lookup bir.functions callee).isSome) :
+    ∃ source ∈ instFeatureCandidates (language := language) bir fn reach pos op,
+      source.feature = cause.feature := by
+  by_cases call : ∃ origin callee dst args checks, op = .located origin (.call callee dst args checks)
+  · obtain ⟨origin, callee, dst, args, checks, rfl⟩ := call
+    unfold instFeatureCandidates at member ⊢
+    rcases List.mem_append.mp member with storage | rest
+    · obtain ⟨form, formMember, rfl⟩ := List.mem_map.mp storage
+      exact ⟨_, List.mem_append_left _ (List.mem_map_of_mem formMember), rfl⟩
+    · dsimp only at rest ⊢
+      rcases List.mem_cons.mp rest with rfl | widths
+      · have reachable : reach' = true := by
+          cases reach' with
+          | true => rfl
+          | false =>
+            have supported : BackendPolicy.supportsCall profile.policyProfile .unreachableCall = true := by
+              obtain ⟨backend, _⟩ := profile.policyProfile
+              cases backend <;> rfl
+            simp only [Bool.not_false, ↓reduceIte, FeatureCause.feature,
+              BackendPolicy.supportsFeature, supported, Bool.true_eq_false] at unsupported
+        refine ⟨_, List.mem_append_right _ List.mem_cons_self, ?_⟩
+        simp only [reachable, reaches reachable, lookup callee, Bool.not_true, Bool.false_eq_true,
+          ↓reduceIte, FeatureCause.feature]
+      · obtain ⟨other, otherMember, feature⟩ := exists_feature_of_map_eq
+          (others := (dst.toList.flatMap fun d => typeWidthCause language fn pos d.1) ++
+            args.flatMap fun a => typeWidthCause language fn pos a.1)
+          (by simp only [List.map_append, List.map_flatMap, typeWidthCause_features]) widths
+        exact ⟨other, List.mem_append_right _ (List.mem_cons_of_mem _ otherMember), feature⟩
+  · have notCall : ∀ origin callee dst args checks,
+        op ≠ .located origin (.call callee dst args checks) :=
+      fun origin callee dst args checks equal => call ⟨origin, callee, dst, args, checks, equal⟩
+    exact exists_feature_of_map_eq
+      (instFeatureCandidates_features out bir fn fn reach' reach pos' pos op notCall) member
+
+private theorem graphPath_mono_edges {α : Type} {nodes : List α} {edges edges' : List (α × α)}
+    {avoid : Option α} {a b : α} (sub : ∀ edge ∈ edges, edge ∈ edges')
+    (path : GraphPath nodes edges avoid a b) : GraphPath nodes edges' avoid a b := by
+  induction path with
+  | refl member avoided => exact .refl member avoided
+  | snoc _ edge member avoided ih => exact .snoc ih (sub _ edge) member avoided
+
+private theorem reachableBlocks_filter {Ty : Type} {lang : LoweringLanguage Ty}
+    (keep : SSAOp lang → Bool) (graph : BIRGraph lang) :
+    BIR.reachableBlocks (⟨graph.entry, graph.blocks.map fun block =>
+      { block with body := block.body.filter keep }⟩ : BIRGraph lang) =
+      BIR.reachableBlocks graph := by
+  simp only [BIR.reachableBlocks, Array.toList_map, List.map_map, List.flatMap_map,
+    Function.comp_def]
+
+private theorem lookup_filterBodies {Locals Param Op Term : Type}
+    (locals : FnId → Locals → Locals) (keep : FnId → Op → Bool)
+    (rows : AList FnId (Locals × CFG Param Op Term)) (callee : FnId) :
+    (AList.lookup (List.map (filterBodies locals keep) rows) callee).isSome =
+      (AList.lookup rows callee).isSome := by
+  induction rows with
+  | nil => rfl
+  | cons row rest ih =>
+    obtain ⟨fn, decls, graph⟩ := row
+    simp only [List.map_cons, filterBodies, AList.lookup]
+    split <;> simp_all
+
+private theorem reachableFunctions_filterBodies {Ty : Type} {lang : LoweringLanguage Ty}
+    {profile : Profile} {bir out : BIR lang profile} (locals : FnId → LocalTypes Ty → LocalTypes Ty)
+    (keep : FnId → SSAOp lang → Bool)
+    (functions : out.functions = List.map (filterBodies locals keep) bir.functions)
+    (entry : out.entry = bir.entry) {fn : FnId}
+    (member : fn ∈ out.reachableFunctions) : fn ∈ bir.reachableFunctions := by
+  unfold BIR.reachableFunctions at member ⊢
+  rw [mem_reachGraph_iff] at member ⊢
+  rw [entry] at member
+  have names : List.map Prod.fst out.functions = List.map Prod.fst bir.functions := by
+    rw [functions, List.map_map]
+    rfl
+  rw [names] at member
+  refine graphPath_mono_edges ?_ member
+  intro edge edgeMember
+  rw [functions] at edgeMember
+  simp only [List.flatMap_map, List.mem_flatMap] at edgeMember ⊢
+  obtain ⟨⟨source, decls, graph⟩, rowMember, blockEdge⟩ := edgeMember
+  refine ⟨(source, decls, graph), rowMember, ?_⟩
+  simp only [filterBodies, reachableBlocks_filter, Array.toList_map, List.mem_map] at blockEdge ⊢
+  obtain ⟨_, ⟨block, blockMember, rfl⟩, callEdge⟩ := blockEdge
+  refine ⟨block, blockMember, ?_⟩
+  dsimp only at callEdge
+  split at callEdge
+  · rename_i reachable
+    rw [ite_eq_left reachable]
+    obtain ⟨op, opMember, found⟩ := List.mem_filterMap.mp callEdge
+    exact List.mem_filterMap.mpr ⟨op, (List.mem_filter.mp opMember).1, found⟩
+  · cases callEdge
+
+/-- **Filtering bodies introduces no unsupported feature.** Let `out` be `bir` with its block
+bodies and local declarations filtered (signatures unchanged, kept locals among the original
+ones). Each candidate the backend scanner finds in `out` that the profile does not support is
+either a candidate of `bir` at the same position, which is not an instruction, or has the
+feature of a candidate of `bir` at the position of an operation the filter keeps. -/
+theorem featureCandidates_filterBodies {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {profile : Profile} {bir out : BIR lang profile}
+    (locals : FnId → LocalTypes language.operands.Ty → LocalTypes language.operands.Ty)
+    (keep : FnId → SSAOp lang → Bool)
+    (kept : ∀ fn decls, ∀ decl ∈ locals fn decls, decl ∈ decls)
+    (functions : out.functions = List.map (filterBodies locals keep) bir.functions)
+    (entry : out.entry = bir.entry) (signatures : out.signatures = bir.signatures)
+    {cause : FeatureCause profile}
+    (member : cause ∈ out.featureCandidates (language := language))
+    (unsupported : BackendPolicy.supportsFeature profile.policyProfile cause.feature = false) :
+    (cause ∈ bir.featureCandidates (language := language) ∧
+        ∀ block index, cause.position ≠ .instruction block index) ∨
+      ∃ row ∈ bir.functions, row.1 = cause.fn ∧ ∃ block ∈ row.2.2.blocks.toList, ∃ index op,
+        block.body[index]? = some op ∧ keep row.1 op = true ∧
+        ∃ source ∈ bir.featureCandidates (language := language), source.fn = row.1 ∧
+          source.position = .instruction block.id index ∧ source.feature = cause.feature := by
+  unfold BIR.featureCandidates at member
+  rw [functions] at member
+  obtain ⟨_, mapped, inRow⟩ := List.mem_flatMap.mp member
+  obtain ⟨⟨fn, decls, graph⟩, rowMember, rfl⟩ := List.mem_map.mp mapped
+  simp only [filterBodies, signatures, reachableBlocks_filter, Array.toList_map] at inRow
+  have notInstruction : ∀ {other : FeaturePosition}, cause.position = other →
+      (∀ block index, other ≠ .instruction block index) →
+      ∀ block index, cause.position ≠ .instruction block index :=
+    fun same distinct block index equal => distinct block index (same ▸ equal)
+  rcases List.mem_append.mp inRow with sigOrLocal | blocks
+  · left
+    rcases List.mem_append.mp sigOrLocal with sig | localDecl
+    · refine ⟨?_, ?_⟩
+      · unfold BIR.featureCandidates
+        exact List.mem_flatMap.mpr ⟨_, rowMember, List.mem_append_left _ (List.mem_append_left _ sig)⟩
+      split at sig
+      · cases sig
+      · rcases List.mem_append.mp sig with param | result
+        · obtain ⟨_, _, inner⟩ := List.mem_flatMap.mp param
+          exact notInstruction (typeWidthCause_at inner).2 fun _ _ => nofun
+        · obtain ⟨_, _, inner⟩ := List.mem_flatMap.mp result
+          exact notInstruction (typeWidthCause_at inner).2 fun _ _ => nofun
+    · obtain ⟨decl, declMember, inner⟩ := List.mem_flatMap.mp localDecl
+      refine ⟨?_, ?_⟩
+      · unfold BIR.featureCandidates
+        exact List.mem_flatMap.mpr ⟨_, rowMember, List.mem_append_left _ (List.mem_append_right _
+          (List.mem_flatMap.mpr ⟨decl, kept _ _ _ declMember, inner⟩))⟩
+      exact notInstruction (typeWidthCause_at inner).2 fun _ _ => nofun
+  · obtain ⟨_, filtered, inBlock⟩ := List.mem_flatMap.mp blocks
+    obtain ⟨block, blockMember, rfl⟩ := List.mem_map.mp filtered
+    dsimp only at inBlock
+    rcases List.mem_append.mp inBlock with paramOrBody | term
+    · rcases List.mem_append.mp paramOrBody with param | body
+      · left
+        refine ⟨?_, ?_⟩
+        · unfold BIR.featureCandidates
+          exact List.mem_flatMap.mpr ⟨_, rowMember, List.mem_append_right _ (List.mem_flatMap.mpr
+            ⟨block, blockMember, List.mem_append_left _ (List.mem_append_left _ param)⟩)⟩
+        obtain ⟨_, _, inner⟩ := List.mem_flatMap.mp param
+        exact notInstruction (typeWidthCause_at inner).2 fun _ _ => nofun
+      · right
+        obtain ⟨⟨op, filteredIndex⟩, zipMember, inOp⟩ := List.mem_flatMap.mp body
+        have opFiltered := List.mem_of_getElem? (List.mk_mem_zipIdx_iff_getElem?.mp zipMember)
+        obtain ⟨opMember, keeps⟩ := List.mem_filter.mp opFiltered
+        obtain ⟨index, found⟩ := List.mem_iff_getElem?.mp opMember
+        have reaches : (out.reachableFunctions.contains fn &&
+              (BIR.reachableBlocks graph).contains block.id) = true →
+            (bir.reachableFunctions.contains fn &&
+              (BIR.reachableBlocks graph).contains block.id) = true := by
+          simp only [Bool.and_eq_true, List.contains_iff_mem]
+          exact fun ⟨reachable, inGraph⟩ =>
+            ⟨reachableFunctions_filterBodies locals keep functions entry reachable, inGraph⟩
+        have lookup : ∀ callee, (AList.lookup out.functions callee).isSome =
+            (AList.lookup bir.functions callee).isSome := fun callee => by
+          rw [functions]
+          exact lookup_filterBodies locals keep bir.functions callee
+        obtain ⟨source, sourceMember, feature⟩ :=
+          instFeatureCandidates_relocate (pos := .instruction block.id index) inOp unsupported
+            reaches lookup
+        have at_ := instFeatureCandidates_at sourceMember
+        refine ⟨(fn, decls, graph), rowMember, (instFeatureCandidates_at inOp).1.symm, block,
+          blockMember, index, op, found, keeps, source, ?_, at_.1, at_.2, feature⟩
+        unfold BIR.featureCandidates
+        exact List.mem_flatMap.mpr ⟨_, rowMember, List.mem_append_right _ (List.mem_flatMap.mpr
+          ⟨block, blockMember, List.mem_append_left _ (List.mem_append_right _
+            (List.mem_flatMap.mpr ⟨(op, index), List.mk_mem_zipIdx_iff_getElem?.mpr found,
+              sourceMember⟩))⟩)⟩
+    · left
+      refine ⟨?_, ?_⟩
+      · unfold BIR.featureCandidates
+        exact List.mem_flatMap.mpr ⟨_, rowMember, List.mem_append_right _ (List.mem_flatMap.mpr
+          ⟨block, blockMember, List.mem_append_right _ term⟩)⟩
+      exact notInstruction (termFeatureCandidates_at term).2 fun _ _ => nofun
+
 /-! ## `AccountsFor`: intra-IR occurrence accounting with identity and composition laws -/
 
 private def cfgReachableBlocks {P I T : Type} (succs : T → List BlockId)

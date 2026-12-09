@@ -3,6 +3,7 @@ import Concrete.Frontend.Validate
 import Concrete.IntegratedCore
 import Concrete.Memory.ReferenceSSAStage
 import Concrete.SSA.ZSTErasure.Simulation
+import Concrete.SSA.ZSTErasure.Features
 
 /-!
 # The Slice 1 pass bundle
@@ -93,6 +94,28 @@ theorem ssaStage_one_budget (profile : Profile)
   have within := Concrete.Memory.ReferenceSSA.buildSSAWithWork_within built
   exact ⟨Concrete.Memory.ReferenceSSA.buildSSAWithWork_renaming built, rfl, handed, spends, within,
     by omega⟩
+
+/-- **Release on the fragment through the registered bundle.** When the registered SSA passes
+release the erasure of a carrier from the work beside it, and the carrier builds to BIR in the
+fragment of the certificate discovery proposed from that work, the registered `buildBIR` builds
+what the passes hand on to well-formed BIR in which the backend scanner finds nothing
+unsupported. -/
+theorem release_supported (profile : Profile) {ssa output : SSA (sliceLoweringLanguage sliceOne) profile}
+    {input : BIR (sliceLoweringLanguage sliceOne) profile} {remaining left : Nat}
+    (passed : (registry (passes profile)).ssaPasses.run (ssa, remaining) = .ok (output, left))
+    (released : (Concrete.SSA.ZSTErasure.pass (sliceLanguage sliceOne) ssa remaining).1.isSome)
+    (built : Concrete.BIR.Build.build ssa = .ok input)
+    (fragment : Concrete.SSA.ZSTErasure.UnsupportedOnlyErased (language := sliceLanguage sliceOne)
+      (Concrete.SSA.ZSTErasure.discover (sliceLanguage sliceOne) ssa
+        (Concrete.SSA.ZSTErasure.candidates (sliceLanguage sliceOne) ssa remaining).1) input) :
+    ∃ bir, (registry (passes profile)).buildBIR.run (output, left) = .ok bir ∧
+      bir.WF (language := sliceLanguage sliceOne) ∧
+      firstUnsupported (language := sliceLanguage sliceOne) bir = none := by
+  rw [ssaPasses_run] at passed
+  obtain ⟨⟨projected, witness⟩, releasedEq⟩ := Option.isSome_iff_exists.mp released
+  rw [releasedEq] at passed
+  cases passed
+  exact Concrete.SSA.ZSTErasure.release_supported releasedEq built fragment
 
 /-- A released erasure's account witnesses the SSA pass postcondition, at every budget. -/
 theorem zst_certified (profile : Profile) :
