@@ -14,6 +14,81 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-09-top-bar"></a>
+## Decided 2026-12-09 — Slice 0 meets the CakeML/seL4 bar
+
+Status: decided (the owner's directive and approval); the rows' done-when wording is the
+coordinator's plan, reviewed when each row lands; the questions under "Open" are not decided
+Source: owner
+
+Owner, 2026-12-09, verbatim: "slice 0 must meet the CakeML/seL4 standard, or whatever is best in
+formal verification". The owner approved adding the ten items below to slice 0's closure and
+starting them. This follows the [final-image checker decision](#decided-2026-12-09-final-image-checker)
+of the same day, which already made [R-0754](../ROADMAP.md#r-0754) a closure condition.
+
+Decided by the owner: slice 0 does not close before each item meets its done-when.
+
+1. Exhaustive differential testing: every slice-0 program up to a size bound, built by both
+   backends, with the native runs compared with the specification
+   ([R-0756](../ROADMAP.md#r-0756); branch `wip/slice0-exhaustive`).
+2. A wrong-compiler test: a catalogue of realistic miscompilations, each stopped by a theorem or a
+   check; a miscompilation that nothing stops is a finding
+   ([R-0757](../ROADMAP.md#r-0757); branch `wip/slice0-wrong-compiler`).
+3. An independent second semantics written only from the decision records, proved or
+   exhaustively tested equal to the specification
+   ([R-0758](../ROADMAP.md#r-0758); branch `wip/slice0-independent-semantics`).
+4. Kernel-checked builds: `concrete verify` replays each build in the Lean kernel, so that no
+   compiler output depends on `P_lean_compiler`. This sharpens the goal of step 7d.4 of
+   [R-0743](../ROADMAP.md#r-0743) ([amended 7d.4](#step-7d-implementation-and-whole-path-gate)).
+5. Refusal soundness and completeness: the compiler refuses exactly the programs the decided
+   rules forbid, each with its rule ID ([R-0759](../ROADMAP.md#r-0759)).
+6. Source-byte roots (labelled T4 in the owner's list) and parser fuzzing on random bytes and
+   malformed UTF-8 ([R-0760](../ROADMAP.md#r-0760)).
+7. ISA model conformance against real hardware: random instruction vectors on the aarch64
+   server, the Mac mini and an x86 host, compared with the Lean model, together with R-0754
+   (an increment of [R-0746](../ROADMAP.md#r-0746)).
+8. A reproducible from-source toolchain: Lean and LLVM built from source through Nix on two
+   different hosts, byte-identical ([R-0761](../ROADMAP.md#r-0761)).
+9. More independent checkers on the final roots: lean4lean (Mario Carneiro's Lean kernel written
+   in Lean) and Lean's comparator tool (statement pinning in a sandbox), in addition to
+   `leanchecker`, con-leche and nanoda, with every checker run on two CPU architectures
+   ([R-0762](../ROADMAP.md#r-0762)).
+10. A generated one-page trust report (the end theorem in plain words, every premise, everything
+    trusted) and review by outside human experts before release
+    ([R-0763](../ROADMAP.md#r-0763)).
+
+The [before-slice-1 agreement](#decided-2026-12-06-before-slice1)'s closure item 4 gains these
+conditions.
+
+Coordinator's notes (not the owner's words):
+
+- Tests are never counted as proofs. Items 1, 2, 6's fuzzing, 7 and 8 produce test evidence and
+  findings; they qualify named premises or find bugs, and the trust report lists them as tests.
+  Item 3 counts as proved only where the equality is a kernel-checked theorem; the part that is
+  only exhaustively tested is reported with its bound.
+- Item 4 removes `P_lean_compiler` from the claim about each replayed output only. The Lean kernel
+  (`P_lean_kernel`) and whatever reads the compared bytes stay trusted, and the `concrete`
+  executable itself is still built under `P_lean_compiler`; a build that has not been replayed
+  keeps the premise.
+- The roadmap gives items 1–3, 5, 6 and 8–10 their own rows because no existing row owns them:
+  R-0698 and R-0272 sample programs, R-0577 compares outputs, not toolchains built from source,
+  and R-0702 covers only con-leche and nanoda. The rows depend on those rows and leave their
+  meaning unchanged.
+- The brief named "T-gap rows" as a possible home for item 6; no row or record in the repository
+  uses that label, so item 6 has its own row.
+
+Open, not decided:
+
+- Item 7 on the x86 host: an x86 host can only test an x86-64 model. If the first checked target is
+  aarch64-linux (the [open target question](#decided-2026-12-09-final-image-checker)), no x86-64
+  Lean model exists for slice 0, so the x86 run either waits for the x86_64-linux target or
+  covers LCB's x86-64 model only. It awaits the owner with the target question.
+- Who the outside reviewers of item 10 are, and whether "before release" means before slice 0
+  closes or before the first release that publishes slice 0's claims. The roadmap places the
+  review before slice 0 closes, since the owner added it to closure.
+- R-0756's size bound. The coordinator proposes the largest bound whose full run fits the nightly
+  budget on the CI servers, recorded with its program count; any later change is reviewed.
+
 <a id="decided-2026-12-09-final-image-checker"></a>
 ## Decided 2026-12-09 — Slice 0 includes a Lean-proved checker of the exact final native image
 
@@ -185,6 +260,12 @@ external assembly from the verified LCB path, R-0505 discharges only the obligat
 validation covers on the selected profile, and the LLVM code generator and the remaining loader
 and OS obligations stay explicit premises. CI gate drivers may stay in Bash or Python as
 independent checks.
+Amended 2026-12-09 by the [owner's bar decision](#decided-2026-12-09-top-bar), item 4: the offline
+replay checker is `concrete verify`, and it replays each build in the Lean kernel, re-running the
+registered compiler on the exact source by kernel evaluation and comparing the result with the
+exact published carrier bytes, so that the claim about a replayed output does not depend on
+`P_lean_compiler`. The `P_lean_compiler` premise stays for the `concrete` executable itself and for
+any output that has not been replayed.
 
 <a id="decided-2026-12-06-before-slice1"></a>
 ## Decided 2026-12-06 — Gates before slice 1 compiler work
@@ -240,7 +321,9 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
 4. Close slice 0 on the exact candidate SHA. Slice 0 closes only after
    [R-0754](../ROADMAP.md#r-0754)'s image checker meets its done-when, for each target the owner
    requires before slice 0 closes (amended 2026-12-09 by the
-   [owner's decision](#decided-2026-12-09-final-image-checker)).
+   [owner's decision](#decided-2026-12-09-final-image-checker)), and only after
+   R-0756 to R-0763 and R-0746's slice-0 hardware increment meet their done-whens and 7d.4's
+   kernel replay is in place (amended 2026-12-09 by the [owner's bar decision](#decided-2026-12-09-top-bar)).
    Check the merge-queue inventory. Extend the
    existing [external checker export](../scripts/proofs/external.sh) with explicit final compiler
    theorem roots for the published claims. Re-check them with the external checkers and verify
@@ -1899,6 +1982,7 @@ Links only; each item's text lives where it is linked.
 6. [Boolean-to-integer conversion](../ISSUES.tsv) (ISS-0069).
 7. [Lean extraction subset, representation and assumptions](../ROADMAP.md#the-queue) (R-0495 / R-0574).
 8. [The final-image checker's first target, whether slice 0 waits for later targets (raised in review), and slice 0's libc start-up](#decided-2026-12-09-final-image-checker) (R-0754).
+9. [The x86 run of the hardware conformance increment, and who the outside reviewers are and when they review](#decided-2026-12-09-top-bar) (R-0746, R-0763).
 
 Resolved by the [November 25 decision](#decided-2026-11-25-freeze-and-grammar)
 
