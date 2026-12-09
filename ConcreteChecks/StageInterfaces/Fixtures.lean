@@ -151,7 +151,7 @@ def testOrigin : Origin := ⟨testSite, span, ⟨.function Exec.Demo.mainF, ⟨[
 def testCore (project : Project) (body : Exec.Stmt (testLanguage.instrumented []) := .ret () testSite) : CoreInput testLanguage :=
   ⟨project, ⟨0, by decide⟩, .integrated ⟨[], [],
     ⟨[(Exec.Demo.mainF, ⟨[], (), ⟨0⟩, body⟩)]⟩,
-    Exec.Demo.mainF, [(testSite, testOrigin)]⟩⟩
+    Exec.Demo.mainF, [(testSite, testOrigin)]⟩, .empty⟩
 
 def testMIR (project : Project) (checks : List OperationCheck)
     (op : Operator := .arithmetic (.plain .div)) (withCall : Bool := false)

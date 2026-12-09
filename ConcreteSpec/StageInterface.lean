@@ -1345,6 +1345,26 @@ structure CoreInput (language : CoreLanguage) where
   project : Project
   slice : Slice
   payload : Payload language
+  /-- Source-generated keys in identity order. A raw Core input may supply an empty table. -/
+  packedVars : PackedVars := .empty
+
+def AdmissionView.buildPackedVars (view : AdmissionView) : WorkM PackedVars :=
+  match view with
+  | .zero body => PackedVars.build body.bindings
+  | .one body => PackedVars.build body.bindings
+
+theorem AdmissionView.buildPackedVars_size (view : AdmissionView) :
+    view.buildPackedVars.result.keys.size = view.located.bindings.length := by
+  cases view <;> simp [buildPackedVars, located, PackedVars.build_size]
+
+/-- The proof-facing projection of the source producer's Core carrier. -/
+def CoreInput.ofPrepared {language : CoreLanguage} (project : Project) (view : AdmissionView)
+    (compatible : language = sliceLanguage view.slice) : CoreInput language :=
+  ⟨project, view.slice, .straightLine view compatible, view.buildPackedVars.result⟩
+
+@[simp] theorem CoreInput.ofPrepared_slice {language : CoreLanguage} (project : Project)
+    (view : AdmissionView) (compatible : language = sliceLanguage view.slice) :
+    (ofPrepared project view compatible).slice = view.slice := rfl
 
 def CoreInput.machineProgram {language} (input : CoreInput language) := input.payload.execution
 
@@ -1437,6 +1457,11 @@ def CoreInput.decode {language} (i : CoreInput language) : Except BridgeRefusal 
   match i.payload with
   | .integrated _ => .error failure
   | .straightLine v _ => if i.slice = v.slice then .ok v else .error failure
+
+@[simp] theorem CoreInput.ofPrepared_decode {language : CoreLanguage} (project : Project)
+    (view : AdmissionView) (compatible : language = sliceLanguage view.slice) :
+    (ofPrepared project view compatible).decode = .ok view := by
+  simp [ofPrepared, decode]
 
 theorem CoreInput.decode_iff {language} (i : CoreInput language) (v : AdmissionView) :
     i.decode = .ok v ↔ v.Represents i := by
@@ -2820,6 +2845,60 @@ private theorem body0Work_result (scope : Scope) (index : NameTrie Var)
         | nil => simp only [List.head?, WorkM.except_bind, WorkM.except_lift, WorkM.reverse_result]; rfl
         | cons next tail => rfl
 
+private def earlyResultRows : Except RefusalCause EarlyProgram → Nat
+  | .error _ => 0
+  | .ok body => body.bindings.length
+
+private theorem body0Work_result_rows (scope : NameTrie Var) (s : State)
+    (closeBrace : Surface0.Span) (statements : List Statement) :
+    earlyResultRows (body0Work scope s closeBrace statements).run.result ≤
+      (body0Work scope s closeBrace statements).run.cost := by
+  induction statements generalizing scope s with
+  | nil => exact Nat.zero_le _
+  | cons statement rest ih =>
+    cases statement with
+    | bind b span =>
+      by_cases named : Slice0Rules.NamedBinding b.name
+      · by_cases occupied : (resolveLocalWithWork scope b.name).result.isSome = true
+        · simp [body0Work, named, occupied, Bind.bind, Pure.pure, WorkM.pure, WorkM.except_bind,
+            WorkM.except_bind_cost, WorkM.except_pure, WorkM.except_lift, WorkM.except_lift_cost,
+            Except.bind, earlyResultRows]
+        · by_cases legal : Slice0Rules.UnreservedLocal b.name
+          · cases h : (expr0Work scope s b.rhs).run.result with
+            | error =>
+              simp [body0Work, named, occupied, legal, h, Bind.bind, Pure.pure, WorkM.except_bind, WorkM.except_bind_cost, WorkM.except_pure, WorkM.except_lift, WorkM.except_lift_cost,
+                Except.bind, earlyResultRows]
+            | ok pair =>
+              obtain ⟨rhs, next⟩ := pair
+              simp [body0Work, named, occupied, legal, h, Bind.bind, Pure.pure, WorkM.except_bind, WorkM.except_bind_cost, WorkM.except_pure, WorkM.except_lift, WorkM.except_lift_cost,
+                Except.bind]
+              let bound := rhs.bind next (some b.span) (.named ⟨b.name⟩)
+              have tail := ih (extendLocalsWithWork b.name bound.1.1 scope).result bound.2
+              exact Nat.le_trans tail (Nat.le_trans (Nat.le_add_left _ _)
+                (Nat.le_trans (Nat.le_add_left _ _)
+                  (Nat.le_trans (Nat.le_add_left _ _) (Nat.le_add_left _ _))))
+          · simp [body0Work, named, occupied, legal, Bind.bind, Pure.pure, WorkM.pure, WorkM.except_bind,
+              WorkM.except_bind_cost, WorkM.except_pure, WorkM.except_lift, WorkM.except_lift_cost, Except.bind, earlyResultRows]
+      · simp [body0Work, named, Bind.bind, Pure.pure, WorkM.pure, WorkM.except_bind,
+          WorkM.except_bind_cost, WorkM.except_lift, WorkM.except_lift_cost, Except.bind, earlyResultRows]
+    | ret atom span =>
+      cases h : (expr0Work scope s atom).run.result with
+      | error =>
+        simp [body0Work, h, Bind.bind, Pure.pure, WorkM.except_bind, WorkM.except_bind_cost,
+          WorkM.except_lift, WorkM.except_lift_cost, Except.bind, earlyResultRows]
+      | ok pair =>
+        obtain ⟨rhs, next⟩ := pair
+        cases rest <;>
+          simp [body0Work, h, Bind.bind, Pure.pure, WorkM.pure, WorkM.except_bind, WorkM.except_bind_cost,
+            WorkM.except_lift, WorkM.except_lift_cost, Except.bind, WorkM.except_pure, earlyResultRows] <;> omega
+
+theorem prepareSurface0Work_result_rows (ast : Surface0.Program) :
+    earlyResultRows (prepareSurface0Work ast).result ≤ (prepareSurface0Work ast).cost := by
+  simp only [prepareSurface0Work, WorkM.bind, WorkM.charge]
+  split
+  · exact Nat.le_trans (body0Work_result_rows _ _ _ _) (Nat.le_add_left _ _)
+  · exact Nat.zero_le _
+
 theorem prepareSurface0Work_result (ast : Surface0.Program) (purpose : Purpose) :
     (prepareSurface0Work ast).result = prepareSurface0Reference ast purpose := by
   by_cases entry : Slice0Rules.EntryName ast.name
@@ -3169,6 +3248,69 @@ def body1WithWork {ScopeIndex : Type} (resolve : ScopeIndex → String → WorkM
       (fun _ => surfaceFallthroughWithWork closeBrace)
       (scope, s) body
 
+private def straightResultRows : Except RefusalCause StraightProgram → Nat
+  | .error _ => 0
+  | .ok body => body.bindings.length
+
+private theorem body1Row_result_rows {ScopeIndex : Type}
+    (resolve : ScopeIndex → String → WorkM (Option Var))
+    (extend : String → Var → ScopeIndex → WorkM ScopeIndex) (declared : String → WorkM Bool)
+    (declarations : List (Name × Surface0.Span)) (context : CoreContext)
+    (state : ScopeIndex × State1) (row : Surface1.Statement) (rest : List Surface1.Statement)
+    (value : Except RefusalCause StraightProgram)
+    (stopped : (body1RowWithWork resolve extend declared declarations context state row rest).result = .inl value) :
+    straightResultRows value ≤ (body1RowWithWork resolve extend declared declarations context state row rest).cost := by
+  obtain ⟨scope, state⟩ := state
+  cases row with
+  | bind name tail rhs nameSpan rhsSpan span =>
+    cases tail <;>
+      simp only [body1RowWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at stopped ⊢
+    · split at stopped
+      · cases stopped; exact Nat.zero_le _
+      · split at stopped
+        · cases stopped; exact Nat.zero_le _
+        · split at stopped <;> cases stopped
+          exact Nat.zero_le _
+    · split at stopped
+      · cases stopped; exact Nat.zero_le _
+      · split at stopped <;> cases stopped
+        exact Nat.zero_le _
+  | ret valueExpr operand span =>
+    simp only [body1RowWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at stopped ⊢
+    split at stopped
+    · cases stopped; exact Nat.zero_le _
+    · rename_i result next _he
+      cases rest with
+      | cons row tail => cases stopped; exact Nat.zero_le _
+      | nil =>
+        cases stopped
+        simp only [straightResultRows, WorkM.reverse_result, WorkM.reverse_cost, List.length_reverse]
+        omega
+  | call name site span =>
+    simp only [body1RowWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at stopped ⊢
+    split at stopped
+    · cases stopped; exact Nat.zero_le _
+    · rename_i abort
+      cases rest with
+      | cons row tail => cases stopped; exact Nat.zero_le _
+      | nil =>
+        cases stopped
+        simp only [abort, ↓reduceIte, straightResultRows, WorkM.reverse_result, WorkM.reverse_cost, List.length_reverse]
+        omega
+
+private theorem body1WithWork_result_rows {ScopeIndex : Type}
+    (resolve : ScopeIndex → String → WorkM (Option Var))
+    (extend : String → Var → ScopeIndex → WorkM ScopeIndex) (declared : String → WorkM Bool)
+    (declarations : List (Name × Surface0.Span)) (context : CoreContext) (closeBrace : Surface0.Span)
+    (spent : WorkM Unit) (scope : ScopeIndex) (s : State1) (body : List Surface1.Statement) :
+    straightResultRows (body1WithWork resolve extend declared declarations context closeBrace spent scope s body).result ≤
+      (body1WithWork resolve extend declared declarations context closeBrace spent scope s body).cost := by
+  simp only [body1WithWork, WorkM.bind]
+  exact Nat.le_trans
+    (WorkM.loop_resultCost _ _ straightResultRows (fun _ => Nat.zero_le _)
+      (body1Row_result_rows resolve extend declared declarations context) _ _)
+    (Nat.le_add_left _ _)
+
 theorem body1WithWork_result {ScopeIndex : Type} (resolve : ScopeIndex → String → WorkM (Option Var))
     (extend : String → Var → ScopeIndex → WorkM ScopeIndex) (declared : String → WorkM Bool)
     (declarations : List (Name × Surface0.Span)) (context : CoreContext) (closeBrace : Surface0.Span)
@@ -3431,6 +3573,21 @@ theorem prepareSurface1_work_le (src : Surface1.SourceProgram) :
       change (bodyContextWithWork src.body).cost +
         (scan.2 + (4 + (2 * src.decls.length + run.cost))) ≤ _
       omega
+
+theorem prepareSurface1WithWork_result_rows (src : Surface1.SourceProgram) :
+    straightResultRows (prepareSurface1WithWork src).result ≤ (prepareSurface1WithWork src).cost := by
+  dsimp only [prepareSurface1WithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+  split
+  · exact Nat.zero_le _
+  · rename_i index _
+    split
+    · exact Nat.zero_le _
+    · have count := body1WithWork_result_rows resolveLocalWithWork extendLocalsWithWork
+        (declaredWithWork index) (declarationOriginsWithWork src.decls [] 0).result
+        (bodyContextWithWork src.body).result src.closeBrace (pure ()) .empty { emitted := ⟨0, rfl⟩ } src.body
+      exact Nat.le_trans count (Nat.le_trans (Nat.le_add_left _ _)
+        (Nat.le_trans (Nat.le_add_left _ _)
+          (Nat.le_trans (Nat.le_add_left _ _) (Nat.le_add_left _ _))))
 
 theorem prepareSurface1_eq (src : Surface1.SourceProgram) (purpose : Purpose) :
     prepareSurface1 src purpose = (do
@@ -4373,25 +4530,59 @@ def AdmissionInput.slice {language} : AdmissionInput language → Slice
   | .core input => input.slice
   | .pending (slice := s) .. => s
 
+private def prepareZeroWithWork {language} (project : Project) (source : Surface0.Program)
+    (eq : language = sliceLanguage slice0) : WorkM (Except RefusalCause (CoreInput language)) :=
+  (SurfacePreparation.prepareSurface0Work source).bind fun prepared =>
+    match prepared with
+    | .error issue => pure (.error issue)
+    | .ok body =>
+      let view := AdmissionView.zero body
+      view.buildPackedVars.bind fun vars =>
+        pure (.ok ⟨project, slice0, .straightLine view eq, vars⟩)
+
+private def prepareOneWithWork {language} (project : Project) (source : Surface1.SourceProgram)
+    (eq : language = sliceLanguage sliceOne) : WorkM (Except RefusalCause (CoreInput language)) :=
+  (SurfacePreparation.prepareSurface1WithWork source).bind fun prepared =>
+    match prepared with
+    | .error issue => pure (.error issue)
+    | .ok body =>
+      let view := AdmissionView.one body
+      view.buildPackedVars.bind fun vars =>
+        pure (.ok ⟨project, sliceOne, .straightLine view eq, vars⟩)
+
+private def prepareAdmission {language} : AdmissionInput language →
+    WorkM (Except RefusalCause (CoreInput language))
+  | .core i => pure (.ok i)
+  | .pending project (.zero source) eq => prepareZeroWithWork project source eq
+  | .pending project (.one source) eq => prepareOneWithWork project source eq
+
 def AdmissionInput.prepareWithWork {language} (input : AdmissionInput language) :
     WorkM (Except RefusalCause (CoreInput language)) :=
-  (WorkM.charge 1).bind fun _ =>
-    match input with
-    | .core i => pure (.ok i)
-    | .pending project (.zero source) eq =>
-      (SurfacePreparation.prepareSurface0Work source).bind fun prepared =>
-        pure (match prepared with
-          | .error issue => .error issue
-          | .ok body => .ok ⟨project, slice0, .straightLine (.zero body) eq⟩)
-    | .pending project (.one source) eq =>
-      (SurfacePreparation.prepareSurface1WithWork source).bind fun prepared =>
-        pure (match prepared with
-          | .error issue => .error issue
-          | .ok body => .ok ⟨project, sliceOne, .straightLine (.one body) eq⟩)
+  (WorkM.charge 1).bind fun _ => prepareAdmission input
 
 def AdmissionInput.prepare {language} (input : AdmissionInput language)
     (_purpose : SurfacePreparation.Purpose := .admission) : Except RefusalCause (CoreInput language) :=
   input.prepareWithWork.finish
+
+theorem AdmissionInput.prepare_pending_zero {language} (project : Project) (ast : Surface0.Program)
+    (eq : language = sliceLanguage slice0) (purpose : SurfacePreparation.Purpose) :
+    (AdmissionInput.pending project (.zero ast) eq).prepare purpose =
+      match SurfacePreparation.prepareSurface0 ast purpose with
+      | .error issue => .error issue
+      | .ok body => .ok (CoreInput.ofPrepared project (.zero body) eq) := by
+  change (prepareZeroWithWork project ast eq).result = _
+  simp only [prepareZeroWithWork, SurfacePreparation.prepareSurface0, WorkM.finish, WorkM.bind]
+  cases (SurfacePreparation.prepareSurface0Work ast).result <;> rfl
+
+theorem AdmissionInput.prepare_pending_one {language} (project : Project) (src : Surface1.SourceProgram)
+    (eq : language = sliceLanguage sliceOne) (purpose : SurfacePreparation.Purpose) :
+    (AdmissionInput.pending project (.one src) eq).prepare purpose =
+      match SurfacePreparation.prepareSurface1 src purpose with
+      | .error issue => .error issue
+      | .ok body => .ok (CoreInput.ofPrepared project (.one body) eq) := by
+  change (prepareOneWithWork project src eq).result = _
+  simp only [prepareOneWithWork, SurfacePreparation.prepareSurface1, WorkM.finish, WorkM.bind]
+  cases (SurfacePreparation.prepareSurface1WithWork src).result <;> rfl
 
 private def source0ExprSize : Surface0.Expr → Nat
   | .integer .. => 1
@@ -4475,19 +4666,29 @@ private theorem source1Statement_bound (statement : Surface1.Statement) :
     omega
 
 theorem AdmissionInput.prepareWithWork_bound {language} (input : AdmissionInput language) :
-    input.prepareWithWork.cost ≤ 1200 * input.preparationWorkSize := by
+    input.prepareWithWork.cost ≤ 4800 * input.preparationWorkSize := by
   cases input with
   | core =>
-    change 1 ≤ 1200
+    change 1 ≤ 4800
     decide
   | pending project source eq =>
     cases source with
     | zero ast =>
       have scan := SurfacePreparation.prepareSurface0_work_le ast
       have body := source0Body_bound ast.body
-      change 1 + ((SurfacePreparation.prepareSurface0Work ast).cost + 0) ≤
-        1200 * (1 + (ast.body.map source0StatementSize).sum)
-      omega
+      have rows := SurfacePreparation.prepareSurface0Work_result_rows ast
+      change 1 + (prepareZeroWithWork project ast eq).cost ≤ 4800 * (1 + (ast.body.map source0StatementSize).sum)
+      simp only [prepareZeroWithWork, WorkM.bind, Pure.pure, WorkM.pure]
+      cases accepted : (SurfacePreparation.prepareSurface0Work ast).result with
+      | error =>
+        change 1 + ((SurfacePreparation.prepareSurface0Work ast).cost + 0) ≤ _
+        omega
+      | ok program =>
+        have packed := PackedVars.build_budget program.bindings
+        simp only [accepted, SurfacePreparation.earlyResultRows] at rows
+        change 1 + ((SurfacePreparation.prepareSurface0Work ast).cost +
+          ((PackedVars.build program.bindings).cost + 0)) ≤ _
+        omega
     | one src =>
       have scan := SurfacePreparation.prepareSurface1_work_le src
       have body (rows : List Surface1.Statement) :
@@ -4510,10 +4711,20 @@ theorem AdmissionInput.prepareWithWork_bound {language} (input : AdmissionInput 
           omega
       have bodyCost := body src.body
       have declarationCost := declarations src.decls
-      change 1 + ((SurfacePreparation.prepareSurface1WithWork src).cost + 0) ≤
-        1200 * (1 + (src.body.map source1StatementSize).sum +
+      have rows := SurfacePreparation.prepareSurface1WithWork_result_rows src
+      change 1 + (prepareOneWithWork project src eq).cost ≤ 4800 * (1 + (src.body.map source1StatementSize).sum +
           (src.decls.map (fun decl => 1 + decl.name.utf8ByteSize)).sum)
-      omega
+      simp only [prepareOneWithWork, WorkM.bind, Pure.pure, WorkM.pure]
+      cases accepted : (SurfacePreparation.prepareSurface1WithWork src).result with
+      | error =>
+        change 1 + ((SurfacePreparation.prepareSurface1WithWork src).cost + 0) ≤ _
+        omega
+      | ok program =>
+        have packed := PackedVars.build_budget program.bindings
+        simp only [accepted, SurfacePreparation.straightResultRows] at rows
+        change 1 + ((SurfacePreparation.prepareSurface1WithWork src).cost +
+          ((PackedVars.build program.bindings).cost + 0)) ≤ _
+        omega
 
 theorem AdmissionInput.preparedSlice {language} (input : AdmissionInput language)
     {purpose output} (h : input.prepare purpose = .ok output) : output.slice = input.slice := by
@@ -4522,15 +4733,11 @@ theorem AdmissionInput.preparedSlice {language} (input : AdmissionInput language
   | pending project source eq =>
     cases source with
     | zero ast =>
-      change (match SurfacePreparation.prepareSurface0 ast purpose with
-        | .error issue => Except.error issue
-        | .ok body => .ok (CoreInput.mk project slice0 (.straightLine (.zero body) eq))) = .ok output at h
+      rw [prepare_pending_zero] at h
       split at h <;> cases h
       rfl
     | one src =>
-      change (match SurfacePreparation.prepareSurface1 src purpose with
-        | .error issue => Except.error issue
-        | .ok body => .ok (CoreInput.mk project sliceOne (.straightLine (.one body) eq))) = .ok output at h
+      rw [prepare_pending_one] at h
       split at h <;> cases h
       rfl
 
@@ -4542,17 +4749,13 @@ theorem AdmissionInput.pending_inFragment {language slice} (project : Project)
     output.InFragment := by
   cases source with
   | zero ast =>
-    change (match SurfacePreparation.prepareSurface0 ast purpose with
-      | .error issue => Except.error issue
-      | .ok body => .ok (CoreInput.mk project slice0 (.straightLine (.zero body) eq))) = .ok output at prepared
+    rw [prepare_pending_zero] at prepared
     split at prepared
     · contradiction
     · cases prepared
       exact ⟨_, rfl, eq, rfl⟩
   | one src =>
-    change (match SurfacePreparation.prepareSurface1 src purpose with
-      | .error issue => Except.error issue
-      | .ok body => .ok (CoreInput.mk project sliceOne (.straightLine (.one body) eq))) = .ok output at prepared
+    rw [prepare_pending_one] at prepared
     split at prepared
     · contradiction
     · cases prepared

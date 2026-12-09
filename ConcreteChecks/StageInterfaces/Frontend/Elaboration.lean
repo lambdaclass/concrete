@@ -312,7 +312,7 @@ example :
     .pending (literalSource 256).project (.zero prog256) rfl
   let core256 : CoreInput earlyFixtureLanguage :=
     ⟨(literalSource 256).project, slice0,
-      .straightLine (.zero ⟨[], .lit 256, ⟨18, 29, 1, 19, ⟨0⟩⟩, ⟨25, 28, 1, 26, ⟨0⟩⟩⟩) rfl⟩
+      .straightLine (.zero ⟨[], .lit 256, ⟨18, 29, 1, 19, ⟨0⟩⟩, ⟨25, 28, 1, 26, ⟨0⟩⟩⟩) rfl, .empty⟩
   exact registry_pipeline_unchecked_run_to_typing passes (literalSource 256)
     (stream := returnStream 256) (ast := ast256) (elabIn := pending256) (core := core256)
     rfl hparse rfl rfl rfl
@@ -322,7 +322,7 @@ example :
     let program : EarlyProgram :=
       ⟨[⟨⟨⟨0⟩, .add (.lit 255) (.lit 1)⟩, resultSpan, resultSpan, (resultSpan, resultSpan), .unnamed none⟩], .var ⟨0⟩, resultSpan, resultSpan⟩
     let core : CoreInput earlyFixtureLanguage :=
-      ⟨elaborationSource.project, slice0,  .straightLine (.zero program) rfl⟩
+      ⟨elaborationSource.project, slice0,  .straightLine (.zero program) rfl, .empty⟩
     let typing := (registry (returnPasses fixtureElaborate)).typing
     typing.run core = .ok core ∧
     ConcreteSpec.run (AdmissionView.zero program).program 3 = .done (.trapped .overflow ⟨0⟩) ∧

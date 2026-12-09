@@ -200,10 +200,10 @@ theorem admissionEntry_one_error_iff {profile : Profile} (passes : Passes sliceO
       (do
         let prepared ← (match SurfacePreparation.prepareSurface1 src .admission with
           | .error issue => Except.error issue
-          | .ok body => .ok (⟨project, sliceOne, .straightLine (.one body) rfl⟩ :
+          | .ok body => .ok (CoreInput.ofPrepared project (.one body) rfl :
               CoreInput (sliceLanguage sliceOne))).mapError AdmissionFailure.refused
-        (passes.checkCore prepared).map fun discharges => (⟨prepared, discharges⟩ : Admitted _)) :=
-    rfl
+        (passes.checkCore prepared).map fun discharges => (⟨prepared, discharges⟩ : Admitted _)) := by
+    simp [PassFunctions.admissionEntry, AdmissionInput.slice, AdmissionInput.prepare_pending_one] <;> rfl
   rw [hrun]
   rw [implementation]
   cases hprep : SurfacePreparation.prepareSurface1 src .admission with
@@ -212,9 +212,9 @@ theorem admissionEntry_one_error_iff {profile : Profile} (passes : Passes sliceO
   | ok p =>
     simp only [Except.mapError, Bind.bind, Except.bind, reduceCtorEq, false_or, Except.ok.injEq,
       exists_and_left, exists_eq_left']
-    let input : CoreInput (sliceLanguage sliceOne) := ⟨project, sliceOne, .straightLine (.one p) rfl⟩
-    have hdec : input.decode = .ok (.one p) := by
-      simp [input, CoreInput.decode, AdmissionView.slice]
+    let input : CoreInput (sliceLanguage sliceOne) := CoreInput.ofPrepared project (.one p) rfl
+    have hdec : input.decode = .ok (.one p) :=
+      CoreInput.ofPrepared_decode project (.one p) rfl
     have hrep := (input.decode_iff (.one p)).mp hdec
     change (ConcreteSpec.Admission.checkInput input).map _ = _ ↔ _
     constructor
@@ -294,27 +294,23 @@ theorem admissionEntry_one_error {profile : Profile} (passes : Passes sliceOne p
       (do
         let prepared ← (match SurfacePreparation.prepareSurface1 src .admission with
           | .error issue => Except.error issue
-          | .ok body => .ok (⟨project, sliceOne, .straightLine (.one body) rfl⟩ :
+          | .ok body => .ok (CoreInput.ofPrepared project (.one body) rfl :
               CoreInput (sliceLanguage sliceOne))).mapError AdmissionFailure.refused
-        (passes.checkCore prepared).map fun discharges => (⟨prepared, discharges⟩ : Admitted _)) :=
-    rfl
+        (passes.checkCore prepared).map fun discharges => (⟨prepared, discharges⟩ : Admitted _)) := by
+    simp [PassFunctions.admissionEntry, AdmissionInput.slice, AdmissionInput.prepare_pending_one] <;> rfl
   rw [hrun, implementation] at ran
   cases hprep : SurfacePreparation.prepareSurface1 src .admission with
   | error cause =>
     simp only [hprep, Except.mapError, Bind.bind, Except.bind, Except.error.injEq] at ran
     exact ⟨cause, ran.symm⟩
   | ok p =>
-    let input : CoreInput (sliceLanguage sliceOne) := ⟨project, sliceOne, .straightLine (.one p) rfl⟩
-    have hdec : input.decode = .ok (.one p) := by
-      simp [input, CoreInput.decode, AdmissionView.slice]
+    let input : CoreInput (sliceLanguage sliceOne) := CoreInput.ofPrepared project (.one p) rfl
+    have hdec : input.decode = .ok (.one p) :=
+      CoreInput.ofPrepared_decode project (.one p) rfl
     have hrep := (input.decode_iff (.one p)).mp hdec
     have hprepared : (AdmissionInput.pending project (.one src) rfl :
         AdmissionInput (sliceLanguage sliceOne)).prepare .admission = .ok input := by
-      change (match SurfacePreparation.prepareSurface1 src .admission with
-        | .error issue => Except.error issue
-        | .ok body => .ok (⟨project, sliceOne, .straightLine (.one body) rfl⟩ :
-            CoreInput (sliceLanguage sliceOne))) = _
-      rw [hprep]
+      rw [AdmissionInput.prepare_pending_one, hprep]
     obtain ⟨hwf, -⟩ := ready.prepared hprepared
     simp only [hprep, Except.mapError, Bind.bind, Except.bind] at ran
     change (ConcreteSpec.Admission.checkInput input).map _ = _ at ran
@@ -351,26 +347,19 @@ theorem unchecked_one_failure_iff
   unfold FirstApplicableRefusal
   simp only [← AdmissionView.render_eq_some_iff]
   simp only [← ConcreteSpec.Proofs.Surface1Preparation.prepareSurface1_error_iff src .eligibility]
-  change (((match SurfacePreparation.prepareSurface1 src .eligibility with
-      | .error issue => Except.error issue
-      | .ok body => .ok (⟨project, sliceOne, .straightLine (.one body) rfl⟩ :
-          CoreInput (sliceLanguage sliceOne))).mapError
-      (fun cause => StageFailure.admission (.refused cause))) >>= (typingEntry _ sliceOne).run) = _ ↔ _
+  simp only [eligibilityEntry, AdmissionInput.slice, ↓reduceIte, AdmissionInput.prepare_pending_one]
   rw [SurfacePreparation.prepareSurface1_purpose_indep src .admission .eligibility]
   cases hprep : SurfacePreparation.prepareSurface1 src .eligibility with
   | error cause =>
     simp [Except.mapError, Bind.bind, Except.bind, eq_comm]
   | ok p =>
-    let core : CoreInput (sliceLanguage sliceOne) := ⟨project, sliceOne, .straightLine (.one p) rfl⟩
+    let core : CoreInput (sliceLanguage sliceOne) := CoreInput.ofPrepared project (.one p) rfl
     let v := AdmissionView.one p
-    have hdec : core.decode = .ok v := by simp [core, v, CoreInput.decode, AdmissionView.slice]
+    have hdec : core.decode = .ok v :=
+      CoreInput.ofPrepared_decode project (.one p) rfl
     have hprepared : (AdmissionInput.pending project (.one src) rfl :
         AdmissionInput (sliceLanguage sliceOne)).prepare .eligibility = .ok core := by
-      change (match SurfacePreparation.prepareSurface1 src .eligibility with
-        | .error issue => Except.error issue
-        | .ok body => .ok (⟨project, sliceOne, .straightLine (.one body) rfl⟩ :
-            CoreInput (sliceLanguage sliceOne))) = _
-      rw [hprep]
+      rw [AdmissionInput.prepare_pending_one, hprep]
     have slots := ((core.decode_iff v).mp hdec).slotsWF (ready.prepared hprepared).1.2.2
     have htyping : (typingEntry _ sliceOne).run core =
         ((core.checkStatic).map (fun _ => core)).mapError StageFailure.admission := rfl
@@ -443,7 +432,7 @@ theorem routes_one_agree {profile : Profile} (passes : Passes sliceOne profile)
     (∀ cause, SurfacePreparation.prepareSurface1 src = .error cause →
       checked = .error (.refused cause) ∧ unchecked = .error (.admission (.refused cause))) ∧
     ∀ p, SurfacePreparation.prepareSurface1 src = .ok p →
-      let core : CoreInput (sliceLanguage sliceOne) := ⟨project, sliceOne, .straightLine (.one p) rfl⟩
+      let core : CoreInput (sliceLanguage sliceOne) := CoreInput.ofPrepared project (.one p) rfl
       let v := AdmissionView.one p
       (∀ out, checked = .ok out → out.core = core ∧ unchecked = .ok core) ∧
       ∀ reason, ConcreteSpec.CoreRefused .static v.program reason →
@@ -461,32 +450,30 @@ theorem routes_one_agree {profile : Profile} (passes : Passes sliceOne profile)
       (do
         let prepared ← (match SurfacePreparation.prepareSurface1 src .admission with
           | .error issue => Except.error issue
-          | .ok body => .ok (⟨project, sliceOne, .straightLine (.one body) rfl⟩ :
+          | .ok body => .ok (CoreInput.ofPrepared project (.one body) rfl :
               CoreInput (sliceLanguage sliceOne))).mapError AdmissionFailure.refused
-        (passes.checkCore prepared).map fun discharges => (⟨prepared, discharges⟩ : Admitted _)) :=
-    rfl
+        (passes.checkCore prepared).map fun discharges => (⟨prepared, discharges⟩ : Admitted _)) := by
+    simp [checked, input, PassFunctions.admissionEntry, AdmissionInput.slice, AdmissionInput.prepare_pending_one] <;> rfl
   rw [implementation] at hrun
   have hunchecked : unchecked =
       ((match SurfacePreparation.prepareSurface1 src .eligibility with
           | .error issue => Except.error issue
-          | .ok body => .ok (⟨project, sliceOne, .straightLine (.one body) rfl⟩ :
+          | .ok body => .ok (CoreInput.ofPrepared project (.one body) rfl :
               CoreInput (sliceLanguage sliceOne))).mapError fun cause => StageFailure.admission (.refused cause))
-        >>= (typingEntry _ sliceOne).run :=
-    rfl
+        >>= (typingEntry _ sliceOne).run := by
+    simp [unchecked, input, eligibilityEntry, AdmissionInput.slice, AdmissionInput.prepare_pending_one] <;> rfl
   refine ⟨fun cause hprep => ?_, fun p hprep => ?_⟩
   · have hprep' : SurfacePreparation.prepareSurface1 src .eligibility = .error cause := hprep
     rw [hrun, hunchecked]
     simp [hprep, hprep', Except.mapError, Bind.bind, Except.bind]
   · intro core v
     have hprep' : SurfacePreparation.prepareSurface1 src .eligibility = .ok p := hprep
-    have hdec : core.decode = .ok v := by simp [core, v, CoreInput.decode, AdmissionView.slice]
+    have hdec : core.decode = .ok v :=
+      CoreInput.ofPrepared_decode project (.one p) rfl
     have hrep := (core.decode_iff v).mp hdec
     have hprepared : input.prepare .admission = .ok core := by
-      change (match SurfacePreparation.prepareSurface1 src .admission with
-        | .error issue => Except.error issue
-        | .ok body => .ok (⟨project, sliceOne, .straightLine (.one body) rfl⟩ :
-            CoreInput (sliceLanguage sliceOne))) = _
-      rw [hprep]
+      dsimp only [input]
+      rw [AdmissionInput.prepare_pending_one, hprep]
     have slots := hrep.slotsWF (ready.prepared hprepared).1.2.2
     have hchecked : checked = (ConcreteSpec.Admission.checkInput core).map
         (fun discharges => (⟨core, discharges⟩ : Admitted _)) := by
@@ -501,7 +488,7 @@ theorem routes_one_agree {profile : Profile} (passes : Passes sliceOne profile)
       rw [hunchecked]
       cases hr : ConcreteSpec.checkProgramWith .runtime v.program <;>
         simp [hprep', hr, hdec, htyping, CoreInput.checkStatic_eq, core, Except.mapError, Except.map,
-          Bind.bind, Except.bind, Pure.pure, Except.pure]
+          Bind.bind, Except.bind, Pure.pure, Except.pure] <;> rfl
     refine ⟨fun out hout => ?_, fun reason hcore => ?_⟩
     · have hok : ∃ ds, ConcreteSpec.checkProgramWith .static v.program = .ok ds := by
         cases hs : ConcreteSpec.checkProgramWith .static v.program with

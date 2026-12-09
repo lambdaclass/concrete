@@ -319,6 +319,177 @@ def IndexedContext.packVar (identity : Var) : WorkM PackedVar :=
 @[simp] theorem IndexedContext.packVar_identity (identity : Var) :
     (packVar identity).result.identity = identity := rfl
 
+namespace IndexedContext
+
+private theorem decode_pos (key : List Bool) : 0 < decode key := by
+  induction key with
+  | nil => decide
+  | cons bit rest ih => cases bit <;> simp [decode] <;> omega
+
+private theorem decode_injective {left right : List Bool}
+    (eq : decode left = decode right) : left = right := by
+  induction left generalizing right with
+  | nil =>
+    cases right with
+    | nil => rfl
+    | cons bit rest =>
+      have positive := decode_pos rest
+      cases bit <;> simp [decode] at eq <;> omega
+  | cons bit rest ih =>
+    cases right with
+    | nil =>
+      have positive := decode_pos rest
+      cases bit <;> simp [decode] at eq <;> omega
+    | cons other tail =>
+      cases bit <;> cases other <;> simp only [decode, Bool.false_eq_true,
+        ↓reduceIte, Nat.add_zero] at eq
+      · exact congrArg (false :: ·) (ih (by omega))
+      · omega
+      · omega
+      · exact congrArg (true :: ·) (ih (by omega))
+
+private def incrementPath : List Bool → WorkM (List Bool)
+  | [] => (WorkM.charge 1).bind fun _ => pure [false]
+  | false :: rest => (WorkM.charge 1).bind fun _ => pure (true :: rest)
+  | true :: rest =>
+    (incrementPath rest).bind fun carried =>
+      (WorkM.charge 1).bind fun _ => pure (false :: carried)
+
+private theorem incrementPath_decodes (key : List Bool) :
+    decode (incrementPath key).result = decode key + 1 := by
+  induction key with
+  | nil => rfl
+  | cons bit rest ih =>
+    cases bit <;> simp [incrementPath, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, decode, ih]
+    omega
+
+private def setBits : List Bool → Nat
+  | [] => 0
+  | false :: rest => setBits rest
+  | true :: rest => setBits rest + 1
+
+private theorem incrementPath_amortized (key : List Bool) :
+    (incrementPath key).cost + setBits (incrementPath key).result ≤ setBits key + 2 := by
+  induction key with
+  | nil => decide
+  | cons bit rest ih =>
+    cases bit <;> simp only [incrementPath, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, setBits] <;> omega
+
+private def nextPacked (key : PackedVar) :
+    WorkM { next : PackedVar // next.identity.id = key.identity.id + 1 } :=
+  (incrementPath key.encoded).attach.bind fun ⟨encoded, produced⟩ =>
+    let next : Var := ⟨key.identity.id + 1⟩
+    have canonical : encoded = IndexedContext.key next := by
+      apply decode_injective
+      rw [← produced, incrementPath_decodes, key.canonical, decode_key, decode_key]
+    pure ⟨⟨next, encoded, canonical⟩, rfl⟩
+
+private theorem nextPacked_amortized (key : PackedVar) :
+    (nextPacked key).cost + setBits (nextPacked key).result.val.encoded ≤ setBits key.encoded + 2 := by
+  simpa [nextPacked, WorkM.bind, WorkM.attach, Pure.pure, WorkM.pure] using
+    incrementPath_amortized key.encoded
+
+end IndexedContext
+
+/-- Packed keys assigned in numeric order by the source producer. -/
+structure PackedVars where
+  private mk ::
+  keys : Array PackedVar
+  ordered : ∀ i (h : i < keys.size), (keys[i]'h).identity.id = i
+
+namespace PackedVars
+open IndexedContext
+
+def empty : PackedVars := ⟨Array.emptyWithCapacity 0, fun _ h => by simp at h⟩
+
+private def append (vars : PackedVars) (key : PackedVar)
+    (next : key.identity.id = vars.keys.size) : PackedVars :=
+  ⟨vars.keys.push key, fun i h => by
+    rw [Array.getElem_push]
+    split
+    · exact vars.ordered _ _
+    · have limit : i ≤ vars.keys.size := by simpa only [Array.size_push, Nat.lt_succ_iff] using h
+      omega⟩
+
+private structure BuildState where
+  vars : PackedVars
+  next : PackedVar
+  ordered : next.identity.id = vars.keys.size
+
+private def initial : BuildState := ⟨empty, ⟨⟨0⟩, [], rfl⟩, rfl⟩
+
+private def buildStep {α : Type} (state : BuildState) (_row : α) (_rest : List α) :
+    WorkM (Sum PackedVars BuildState) :=
+  (nextPacked state.next).bind fun next =>
+    (WorkM.charge 1).bind fun _ =>
+      pure (.inr ⟨state.vars.append state.next state.ordered, next.val, by
+        rw [next.property, state.ordered]
+        simp [append]⟩)
+
+/-- Assign one key for each emitted binding row. Carry propagation shares the
+unchanged high bits of successive keys. -/
+def build {α : Type} (rows : List α) : WorkM PackedVars :=
+  WorkM.loop buildStep (fun state => pure state.vars) initial rows
+
+private theorem buildFrom_budget {α : Type} (state : BuildState) (rows : List α) :
+    (WorkM.loop buildStep (fun final => pure final.vars) state rows).cost ≤
+      setBits state.next.encoded + 3 * rows.length := by
+  induction rows generalizing state with
+  | nil => simp [Pure.pure, WorkM.pure]
+  | cons row rest ih =>
+    have head := nextPacked_amortized state.next
+    rw [WorkM.loop_cons]
+    simp only [buildStep, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure, List.length_cons]
+    have tail := ih ⟨state.vars.append state.next state.ordered, (nextPacked state.next).result.val, by
+      rw [(nextPacked state.next).result.property, state.ordered]
+      simp [append]⟩
+    simp only [Pure.pure, WorkM.pure] at tail
+    omega
+
+theorem build_budget {α : Type} (rows : List α) : (build rows).cost ≤ 3 * rows.length := by
+  simpa [build, initial, setBits] using buildFrom_budget initial rows
+
+private theorem buildFrom_size {α : Type} (state : BuildState) (rows : List α) :
+    (WorkM.loop buildStep (fun final => pure final.vars) state rows).result.keys.size =
+      state.vars.keys.size + rows.length := by
+  induction rows generalizing state with
+  | nil => simp [Pure.pure, WorkM.pure]
+  | cons row rest ih =>
+    simp only [WorkM.loop_cons, buildStep, WorkM.bind, Pure.pure, WorkM.pure]
+    have tail := ih ⟨state.vars.append state.next state.ordered, (nextPacked state.next).result.val, by
+      rw [(nextPacked state.next).result.property, state.ordered]
+      simp [append]⟩
+    simp only [Pure.pure, WorkM.pure, append, Array.size_push] at tail
+    exact tail.trans (by simp [Nat.add_comm, Nat.add_left_comm])
+
+theorem build_size {α : Type} (rows : List α) : (build rows).result.keys.size = rows.length := by
+  simpa [build, initial, empty] using buildFrom_size initial rows
+
+private def keyAt (vars : PackedVars) (id : Nat) (inside : id < vars.keys.size) : PackedVar :=
+  vars.keys[id]'inside
+
+/-- Retrieve the producer's key when present. Arbitrary direct Core identities
+are packed when crossing into the measured row, before any indexed check. -/
+def resolve (vars : PackedVars) (x : Var) : WorkM { key : PackedVar // key.identity = x } :=
+  (WorkM.charge 1).bind fun _ =>
+    if h : x.id < vars.keys.size then
+      pure ⟨keyAt vars x.id h, by cases x; exact congrArg Var.mk (vars.ordered _ h)⟩
+    else
+      (packVar x).attach.bind fun ⟨key, produced⟩ => pure ⟨key, produced ▸ packVar_identity x⟩
+
+theorem resolve_present_cost (vars : PackedVars) (x : Var) (present : x.id < vars.keys.size) :
+    (vars.resolve x).cost = 1 := by
+  simp [resolve, present, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+
+theorem resolve_bound (vars : PackedVars) (x : Var) : (vars.resolve x).cost ≤ keyBudget x + 1 := by
+  simp only [resolve, WorkM.bind, WorkM.charge]
+  split
+  · simp [Pure.pure, WorkM.pure]
+  · change 1 + (keyBudget x + 0) ≤ _
+    omega
+
+end PackedVars
+
 /-- The Core checker indexes numeric binding identities and retains their insertion order
 separately. Updating an entry leaves that order intact. -/
 structure IndexedContext where
@@ -455,6 +626,20 @@ theorem lookupPackedWithWork_result (ctx : IndexedContext) (binding : PackedVar)
   change (NameTrie.lookupWithWork binding.encoded ctx.entries).result =
     (NameTrie.lookupWithWork (key binding.identity) ctx.entries).result
   rw [binding.canonical]
+
+theorem bindPackedWithWork_result (ctx : IndexedContext) (binding : PackedVar) (entry : Entry) :
+    (ctx.bindPackedWithWork binding entry).result = ctx.bind binding.identity entry := by
+  have same : (packVar binding.identity).result = binding := by
+    obtain ⟨identity, encoded, canonical⟩ := binding
+    subst encoded
+    rfl
+  change _ = (ctx.bindPackedWithWork (packVar binding.identity).result entry).result
+  rw [same]
+
+theorem bindPackedWithWork_cost (ctx : IndexedContext) (key : PackedVar) (entry : Entry) :
+    (ctx.bindPackedWithWork key entry).cost = 2 * (key.encoded.length + 1) + 1 := by
+  change (NameTrie.insert entry key.encoded ctx.entries).2 + 1 = _
+  rw [NameTrie.insert_work_eq]
 
 theorem markPackedWithWork_result (ctx : IndexedContext) (key : PackedVar) (moved : Bool) (entry : Entry) :
     (ctx.markPackedWithWork key moved entry).result = ctx.mark key.identity moved entry := by

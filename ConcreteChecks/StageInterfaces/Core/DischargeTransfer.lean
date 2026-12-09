@@ -222,7 +222,7 @@ private theorem straightLine_wf_of_checks (v : AdmissionView) (fuel : Nat)
     (hslots : v.located.bindings.all (fun b => b.operandSpans.length == b.statement.reads.length &&
       (!b.statement.constructs || b.constructorSpan.isSome)) = true)
     (hdiag : v.located.diagnosticSpans.all knownFixtureSpan = true) :
-    CoreInput.WF (language := sliceLanguage v.slice) ⟨elaborationSource.project, v.slice, .straightLine v rfl⟩ := by
+    CoreInput.WF (language := sliceLanguage v.slice) ⟨elaborationSource.project, v.slice, .straightLine v rfl, .empty⟩ := by
   refine ⟨⟨hnodupOrig, hnodupOps, hnodupKeys, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
   · intro site op hmem
     have hb := List.all_eq_true.mp hops (site, op) hmem
@@ -259,7 +259,7 @@ private def twoAddProgram : EarlyProgram :=
 private def twoAddView : AdmissionView := .zero twoAddProgram
 
 private def twoAddCore : CoreInput earlyFixtureLanguage :=
-  ⟨elaborationSource.project, slice0, .straightLine twoAddView rfl⟩
+  ⟨elaborationSource.project, slice0, .straightLine twoAddView rfl, .empty⟩
 
 private def twoAddInputBatch : ConcreteSpec.Admission.InputBatch twoAddCore :=
   (ConcreteSpec.Admission.admitInput twoAddCore).toOption.get (by with_unfolding_all rfl)
@@ -325,7 +325,7 @@ private def s1AddBoundary : LocatedStraightBinding :=
 private def s1ReturnView : AdmissionView :=
   .one ⟨[(tokName, s0DeclSpan)], [s1Intro, s1Take, s1AddBoundary], .ret (.var ⟨1⟩) s0Span, s0Span⟩
 private def s1ReturnCore : CoreInput (sliceLanguage sliceOne) :=
-  ⟨elaborationSource.project, sliceOne, .straightLine s1ReturnView rfl⟩
+  ⟨elaborationSource.project, sliceOne, .straightLine s1ReturnView rfl, .empty⟩
 
 private def s1AbortAdd : LocatedStraightBinding :=
   ⟨.bind (.name ⟨0⟩) .u8 (.scalar (.add (.lit 20) (.lit 22))), s0Span, s0DeclSpan, [s0Span, s0Span], .named ⟨"x"⟩, none⟩
@@ -334,7 +334,7 @@ private def s1UseX : LocatedStraightBinding :=
 private def s1AbortView : AdmissionView :=
   .one ⟨[], [s1AbortAdd, s1UseX], .abort, s0Span⟩
 private def s1AbortCore : CoreInput (sliceLanguage sliceOne) :=
-  ⟨elaborationSource.project, sliceOne, .straightLine s1AbortView rfl⟩
+  ⟨elaborationSource.project, sliceOne, .straightLine s1AbortView rfl, .empty⟩
 
 set_option maxRecDepth 4096 in
 private theorem s1Return_wf : s1ReturnCore.WF :=
@@ -402,7 +402,7 @@ private def overflowAddProgram : EarlyProgram :=
 private def overflowAddView : AdmissionView := .zero overflowAddProgram
 
 private def overflowAddCore : CoreInput earlyFixtureLanguage :=
-  ⟨elaborationSource.project, slice0, .straightLine overflowAddView rfl⟩
+  ⟨elaborationSource.project, slice0, .straightLine overflowAddView rfl, .empty⟩
 
 set_option maxRecDepth 4096 in
 private theorem overflowAdd_wf : overflowAddCore.WF :=
@@ -492,35 +492,35 @@ example :
 private def badLhsCore : CoreInput earlyFixtureLanguage :=
   ⟨elaborationSource.project, slice0, .straightLine (.zero
     ⟨[⟨⟨⟨0⟩, .add (.lit 256) (.lit 1)⟩, s0Span, s0DeclSpan, (s0LeftSpan, s0RightSpan), .named ⟨"x"⟩⟩],
-     .var ⟨0⟩, s0Span, s0LeftSpan⟩) rfl⟩
+     .var ⟨0⟩, s0Span, s0LeftSpan⟩) rfl, .empty⟩
 
 private def badRhsCore : CoreInput earlyFixtureLanguage :=
   ⟨elaborationSource.project, slice0, .straightLine (.zero
     ⟨[⟨⟨⟨0⟩, .add (.lit 1) (.lit 256)⟩, s0Span, s0DeclSpan, (s0LeftSpan, s0RightSpan), .named ⟨"x"⟩⟩],
-     .var ⟨0⟩, s0Span, s0LeftSpan⟩) rfl⟩
+     .var ⟨0⟩, s0Span, s0LeftSpan⟩) rfl, .empty⟩
 
 private def dupBinderCore : CoreInput earlyFixtureLanguage :=
   ⟨elaborationSource.project, slice0, .straightLine (.zero
     ⟨[⟨⟨⟨0⟩, .atom (.lit 1)⟩, s0Span, s0DeclSpan, (), .named ⟨"a"⟩⟩,
       ⟨⟨⟨0⟩, .atom (.lit 2)⟩, s0Span, s0DeclSpan, (), .named ⟨"a"⟩⟩],
-     .var ⟨0⟩, s0Span, s0LeftSpan⟩) rfl⟩
+     .var ⟨0⟩, s0Span, s0LeftSpan⟩) rfl, .empty⟩
 
 private def unusedBindingCore : CoreInput earlyFixtureLanguage :=
   ⟨elaborationSource.project, slice0, .straightLine (.zero
     ⟨[⟨⟨⟨0⟩, .atom (.lit 1)⟩, s0Span, s0DeclSpan, (), .named ⟨"a"⟩⟩],
-     .lit 42, s0Span, s0LeftSpan⟩) rfl⟩
+     .lit 42, s0Span, s0LeftSpan⟩) rfl, .empty⟩
 
 private def liveLinearCore : CoreInput (sliceLanguage sliceOne) :=
   ⟨elaborationSource.project, sliceOne, .straightLine (.one
-    ⟨[(tokName, s0DeclSpan)], [s1Intro], .ret (.lit 42) s0Span, s0Span⟩) rfl⟩
+    ⟨[(tokName, s0DeclSpan)], [s1Intro], .ret (.lit 42) s0Span, s0Span⟩) rfl, .empty⟩
 
 private def dupStructCore : CoreInput (sliceLanguage sliceOne) :=
   ⟨elaborationSource.project, sliceOne, .straightLine (.one
-    ⟨[(tokName, s0DeclSpan), (tokName, s0DeclSpan)], [], .abort, s0Span⟩) rfl⟩
+    ⟨[(tokName, s0DeclSpan), (tokName, s0DeclSpan)], [], .abort, s0Span⟩) rfl, .empty⟩
 
 private def reservedStructCore : CoreInput (sliceLanguage sliceOne) :=
   ⟨elaborationSource.project, sliceOne, .straightLine (.one
-    ⟨[(⟨"main"⟩, s0DeclSpan)], [], .abort, s0Span⟩) rfl⟩
+    ⟨[(⟨"main"⟩, s0DeclSpan)], [], .abort, s0Span⟩) rfl, .empty⟩
 
 private theorem refused_of_admit {language : CoreLanguage} {input : CoreInput language}
     {diagnostic : RefusalCause}

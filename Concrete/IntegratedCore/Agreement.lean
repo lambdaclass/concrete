@@ -748,16 +748,16 @@ def Observable {language : CoreLanguage} (i : CoreInput language) :
   | .done outcome, o => ConcreteSpec.Transition.projectObservation (CoreInput.siteResolver i) outcome = some o
   | _, _ => False
 
-private theorem located_agreement (v : AdmissionView) (project : Project)
-    (i := (⟨project, v.slice, .straightLine v rfl⟩ : CoreInput (sliceLanguage v.slice)))
-    (same : i = ⟨project, v.slice, .straightLine v rfl⟩)
+private theorem located_agreement (v : AdmissionView) (project : Project) (vars : PackedVars)
+    (i := (⟨project, v.slice, .straightLine v rfl, vars⟩ : CoreInput (sliceLanguage v.slice)))
+    (same : i = ⟨project, v.slice, .straightLine v rfl, vars⟩)
     (wf : i.WF) (decls : DeclsOk v.program.decls)
     (body : BodyOkWith ArithmeticPolicy.runtime.permits v.program.decls [] v.program.body v.program.ending) :
     ProgramSafe CoreInput.Execution i ∧ (¬ ∃ run, CoreInput.Execution.diverges i run) ∧ ∃ o,
       Observable i (ConcreteSpec.run v.program (v.program.body.length + 1)) o ∧
       ∀ result, CoreInput.Execution.observes i result ↔ result = o := by
   subst i
-  let core : CoreInput (sliceLanguage v.slice) := ⟨project, v.slice, .straightLine v rfl⟩
+  let core : CoreInput (sliceLanguage v.slice) := ⟨project, v.slice, .straightLine v rfl, vars⟩
   obtain ⟨q, f, path, final, matched⟩ := view_agrees v decls body
   have toExec {a b} (steps : ConcreteSpec.Transition.Steps (Next v.execution.body) a b) :
       Core.Exec.Steps v.execution.body a [] b := by
@@ -807,9 +807,9 @@ theorem unchecked_finite_agreement {language : CoreLanguage} {i : CoreInput lang
   obtain ⟨wf, ⟨t, ht, decls, _⟩, w, hw, body⟩ := eligible
   cases t.unique ht represents
   cases w.unique hw represents
-  obtain ⟨project, slice, payload⟩ := i
+  obtain ⟨project, slice, payload, vars⟩ := i
   obtain ⟨rfl, rfl, rfl⟩ := represents
-  exact located_agreement _ project _ rfl wf decls body
+  exact located_agreement _ project vars _ rfl wf decls body
 
 theorem unchecked_agreement {language : CoreLanguage} {i : CoreInput language}
     (eligible : i.UncheckedWF) (v : AdmissionView) (represents : v.Represents i) :

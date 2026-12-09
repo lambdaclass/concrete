@@ -45,7 +45,7 @@ example :
       some (rule, ⟨⟨0⟩, 31, 32, 1, 32⟩) := ⟨rfl, rfl⟩
 
 private def expected : CoreInput (sliceLanguage slice0) :=
-  ⟨source.project, slice0, .straightLine (.zero ⟨[], .lit 42, ⟨18, 28, 1, 19, ⟨0⟩⟩, ⟨25, 27, 1, 26, ⟨0⟩⟩⟩) rfl⟩
+  ⟨source.project, slice0, .straightLine (.zero ⟨[], .lit 42, ⟨18, 28, 1, 19, ⟨0⟩⟩, ⟨25, 27, 1, 26, ⟨0⟩⟩⟩) rfl, .empty⟩
 
 -- The source locals 9 and 4 occupy operation positions 0 and 1. C9 indexes their unnamed siblings.
 example :
@@ -229,7 +229,7 @@ private def takeToken : LocatedStraightBinding :=
 private def tokenView (bindings : List LocatedStraightBinding) : AdmissionView :=
   .one ⟨[(tokenName, binderSpan)], bindings, .ret (.lit 42) useSpan, useSpan⟩
 private def tokenInput (bindings : List LocatedStraightBinding) : CoreInput (sliceLanguage sliceOne) :=
-  ⟨source.project, sliceOne, .straightLine (tokenView bindings) rfl⟩
+  ⟨source.project, sliceOne, .straightLine (tokenView bindings) rfl, .empty⟩
 
 -- Normal execution constructs and consumes the logical owner. A second
 -- destructure fails in both the checker and the instrumented machine.
@@ -262,7 +262,7 @@ private def wildcardMIR (status : UInt8) : MIR (sliceLoweringLanguage sliceOne) 
     [(earlyEntry, [], ⟨⟨0⟩, #[block]⟩)], [], core.machineProgram.declarations⟩
 
 private def inputOf (v : AdmissionView) : CoreInput (sliceLanguage v.slice) :=
-  ⟨source.project, v.slice, .straightLine v rfl⟩
+  ⟨source.project, v.slice, .straightLine v rfl, .empty⟩
 
 /-- Check the first offending operation and rule, and exclude *every* MIR.
 These programs satisfy the independent value-typing judgment. -/
@@ -321,7 +321,7 @@ private def duplicateBinderAt (n : Nat) : Prop :=
     declarationSpan := binder
     operandSpans := [⟨45, stop, 1, 46, ⟨0⟩⟩]}
   let view : AdmissionView := .one ⟨[], [first, second], .ret (.var ⟨0⟩) ⟨stop + 9, stop + 10, 1, stop + 10, ⟨0⟩⟩, ⟨stop + 2, stop + 11, 1, stop + 3, ⟨0⟩⟩⟩
-  let input : CoreInput (sliceLanguage sliceOne) := ⟨file, sliceOne, .straightLine view rfl⟩
+  let input : CoreInput (sliceLanguage sliceOne) := ⟨file, sliceOne, .straightLine view rfl, .empty⟩
   let why := ConcreteSpec.Admission.Refusal.atPosition 1 .binder (.duplicateBinding ⟨0⟩)
   let cause := RefusalCause.core .returning (surfaceFileSpan binder) [] why
   (registry (fragmentPasses sliceOne)).typing.run input = .error (.admission (.refused cause)) ∧
@@ -539,7 +539,7 @@ example :
 
 -- Even an independently admissible abort cannot cross into another registry.
 private def abortOnly : CoreInput (sliceLanguage sliceOne) :=
-  ⟨source.project, sliceOne, .straightLine (.one ⟨[], [], .abort, useSpan⟩) rfl⟩
+  ⟨source.project, sliceOne, .straightLine (.one ⟨[], [], .abort, useSpan⟩) rfl, .empty⟩
 
 private def slice2 : Slice := ⟨⟨2, by decide⟩⟩
 
@@ -698,7 +698,7 @@ private def plus : ConcreteSpec.Surface0.Span := ⟨29, 30, 1, 30, ⟨0⟩⟩
 private def overflowView : AdmissionView := .zero
   ⟨[⟨⟨⟨0⟩, .add (.lit 255) (.lit 1)⟩, plus, plus, (⟨25, 28, 1, 26, ⟨0⟩⟩, ⟨31, 32, 1, 32, ⟨0⟩⟩), .unnamed none⟩],
     .var ⟨0⟩, ⟨18, 33, 1, 19, ⟨0⟩⟩, plus⟩
-private def overflowCore : CoreInput (sliceLanguage slice0) := ⟨overflowProject, slice0, .straightLine overflowView rfl⟩
+private def overflowCore : CoreInput (sliceLanguage slice0) := ⟨overflowProject, slice0, .straightLine overflowView rfl, .empty⟩
 private def plusOrigin : Origin := overflowView.located.bindingOrigins[0].2
 private def returnOrigin := overflowView.located.endingOrigin.2
 private abbrev byteTy : (sliceLanguage slice0).operands.Ty := .scalar (.int .u8)

@@ -12,7 +12,7 @@ def CoreInput.checkStaticWithWork {language} (input : CoreInput language) :
     match input.decode with
     | .error refusal => pure (.error (.fragment refusal))
     | .ok view =>
-      WorkM.bind (view.checkPositionsWithWork .runtime) fun checked =>
+      WorkM.bind (view.checkPositionsWithWork .runtime input.packedVars) fun checked =>
         match checked with
         | .ok _ => pure (.ok ())
         | .error refusal =>
@@ -571,8 +571,8 @@ private theorem packBatch_positions (program : Program) (result : Except Refusal
       result.map (List.map Discharge.position) := by
   cases result <;> rfl
 
-private theorem admitView_positions (view : AdmissionView) :
-    (view.checkPositionsWithWork .static).result =
+private theorem admitView_positions (view : AdmissionView) (vars : PackedVars) :
+    (view.checkPositionsWithWork .static vars).result =
       (admitView view).map (fun batch => batch.discharges.map Discharge.position) := by
   simp only [admitView, admitViewWithWork, packBatch_positions, AdmissionView.checkIndexedWithWork_result,
     AdmissionView.checkPositionsWithWork_result]
@@ -583,7 +583,7 @@ private def admitPositionsWithWork {language} (input : CoreInput language) :
     match input.decode with
     | .error refusal => pure (.error (.fragment refusal))
     | .ok view =>
-      WorkM.bind (view.checkPositionsWithWork .static) fun admitted =>
+      WorkM.bind (view.checkPositionsWithWork .static input.packedVars) fun admitted =>
         match admitted with
         | .error refusal =>
           WorkM.bind (view.renderWithWork refusal) fun rendered =>
@@ -664,17 +664,17 @@ theorem CoreInput.checkStaticWithWork_bound {language} (input : CoreInput langua
     obtain ⟨_, _, payload⟩ := (input.decode_iff view).mp decoded
     have size : input.admissionWorkSize = view.workSize := by
       simp [CoreInput.admissionWorkSize, payload]
-    have check := view.checkPositionsWithWork_bound .runtime
+    have check := view.checkPositionsWithWork_bound .runtime input.packedVars
     have counts := view.workSize_cardinalities
     rw [size]
     simp only
     split
-    · change 2 + ((view.checkPositionsWithWork .runtime).cost + 0) ≤ _
+    · change 2 + ((view.checkPositionsWithWork .runtime input.packedVars).cost + 0) ≤ _
       omega
     · rename_i refusal failed
       have render := view.render_work_le refusal
       have width := view.destinationWidths_le_workSize
-      change 2 + ((view.checkPositionsWithWork .runtime).cost + ((view.renderWithWork refusal).cost + 0)) ≤ _
+      change 2 + ((view.checkPositionsWithWork .runtime input.packedVars).cost + ((view.renderWithWork refusal).cost + 0)) ≤ _
       omega
 
 end ConcreteSpec.StageInterface
@@ -701,7 +701,7 @@ private theorem admitPositionsWithWork_budget {language} (input : CoreInput lang
     omega
   · rename_i view decoded
     have size := admissionWorkSize_eq ((input.decode_iff view).mp decoded)
-    have scan := view.checkPositionsWithWork_bound .static
+    have scan := view.checkPositionsWithWork_bound .static input.packedVars
     have cardinalities := view.workSize_cardinalities
     rw [size]
     simp only
@@ -709,9 +709,9 @@ private theorem admitPositionsWithWork_budget {language} (input : CoreInput lang
     · rename_i refusal refused
       have render := view.render_work_le refusal
       have width := view.destinationWidths_le_workSize
-      change 2 + ((view.checkPositionsWithWork .static).cost + ((view.renderWithWork refusal).cost + 0)) ≤ _
+      change 2 + ((view.checkPositionsWithWork .static input.packedVars).cost + ((view.renderWithWork refusal).cost + 0)) ≤ _
       omega
-    · change 2 + ((view.checkPositionsWithWork .static).cost + 0) ≤ _
+    · change 2 + ((view.checkPositionsWithWork .static input.packedVars).cost + 0) ≤ _
       omega
 
 private theorem admitPositionsWithWork_success {language} {input : CoreInput language}
@@ -730,13 +730,13 @@ private theorem admitPositionsWithWork_success {language} {input : CoreInput lan
     · split at ran <;> contradiction
     · rename_i evidence issued
       cases ran
-      refine ⟨view, represented, view.checkPositionsWithWork_count .static issued, ?_⟩
+      refine ⟨view, represented, view.checkPositionsWithWork_count .static input.packedVars issued, ?_⟩
       dsimp only [admitPositionsWithWork, WorkM.bind, WorkM.charge, WorkM.account,
         Pure.pure, WorkM.pure]
       rw [decoded]
       simp only [issued]
-      change 2 + ((view.checkPositionsWithWork .static).cost + 0) ≤ _
-      have check := view.checkPositionsWithWork_bound .static
+      change 2 + ((view.checkPositionsWithWork .static input.packedVars).cost + 0) ≤ _
+      have check := view.checkPositionsWithWork_bound .static input.packedVars
       rw [size]
       omega
 
@@ -802,7 +802,7 @@ theorem checkInput_and_checkStatic_first_bad_literal
     (prepared : SurfacePreparation.prepareSurface0 ast purpose = .ok p)
     (firstBad : (SurfacePreparation.programLiterals ast).find?
       (fun lit => !IntTy.u8.inRange lit.1) = some (n, span)) :
-    let input : CoreInput (sliceLanguage slice0) := ⟨project, slice0, .straightLine (.zero p) rfl⟩
+    let input : CoreInput (sliceLanguage slice0) := ⟨project, slice0, .straightLine (.zero p) rfl, .empty⟩
     ∃ causeStatic,
       input.checkStatic = .error (.refused causeStatic) ∧
       causeStatic.rule = ⟨``Core.Slice0Rules.LiteralTyped, 1⟩ ∧
@@ -856,11 +856,11 @@ theorem checkInput_literalTyped_agrees_with_checkStatic
     (prepared : SurfacePreparation.prepareSurface0 ast purpose = .ok p)
     (firstBad : (SurfacePreparation.programLiterals ast).find?
       (fun lit => !IntTy.u8.inRange lit.1) = some (n, span))
-    (checked : checkInput (⟨project, slice0, .straightLine (.zero p) rfl⟩ :
+    (checked : checkInput (⟨project, slice0, .straightLine (.zero p) rfl, .empty⟩ :
       CoreInput (sliceLanguage slice0)) = .error (.refused cause))
     (isLit : cause.rule = ⟨``Core.Slice0Rules.LiteralTyped, 1⟩) :
     cause.primary = surfaceFileSpan span ∧
-    (⟨project, slice0, .straightLine (.zero p) rfl⟩ : CoreInput (sliceLanguage slice0)).checkStatic =
+    (⟨project, slice0, .straightLine (.zero p) rfl, .empty⟩ : CoreInput (sliceLanguage slice0)).checkStatic =
       .error (.refused cause) := by
   obtain ⟨causeStatic, hstatic, _, hprim, hcases⟩ :=
     checkInput_and_checkStatic_first_bad_literal project ast purpose prepared firstBad

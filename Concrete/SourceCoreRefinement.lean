@@ -18,7 +18,7 @@ def PreparedSlice0Refines (project : Project) (ast : Surface0.Program) (core : S
     BehaviorRefinement src dst src.result dst.result (project, ast) core
 
 private def preparedCore (project : Project) (p : EarlyProgram) : Slice0Core :=
-  ⟨project, slice0, .straightLine (.zero p) rfl⟩
+  CoreInput.ofPrepared project (.zero p) rfl
 
 private theorem sibling_projection {A B C : Type} (kind : ConstructKind) (name : A → ConstructName)
     (emit : A → FunctionRelativeKey → B) (project : B → C) (value : A → C)
@@ -163,9 +163,7 @@ theorem prepareSurface0_refines
         purpose = .ok core)
     (typed : core.UncheckedWF) :
     PreparedSlice0Refines project ast core := by
-  change (match SurfacePreparation.prepareSurface0 ast purpose with
-    | .error cause => Except.error cause
-    | .ok p => Except.ok (preparedCore project p)) = Except.ok core at prepared
+  rw [AdmissionInput.prepare_pending_zero] at prepared
   cases hp : SurfacePreparation.prepareSurface0 ast purpose with
   | error err => rw [hp] at prepared; cases prepared
   | ok p =>
@@ -195,9 +193,7 @@ theorem prepareSurface0_project
       (AdmissionInput.pending project (.zero ast) rfl : AdmissionInput (sliceLanguage slice0)).prepare
         purpose = .ok core) :
     core.project = project := by
-  change (match SurfacePreparation.prepareSurface0 ast purpose with
-    | .error cause => Except.error cause
-    | .ok p => Except.ok (preparedCore project p)) = Except.ok core at prepared
+  rw [AdmissionInput.prepare_pending_zero] at prepared
   cases hp : SurfacePreparation.prepareSurface0 ast purpose with
   | error err => rw [hp] at prepared; cases prepared
   | ok p =>

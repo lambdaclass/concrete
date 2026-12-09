@@ -142,6 +142,8 @@ private def reviewedPrimitive (env : Environment) (name : Name) : Bool :=
      `instDistinctKeyNat, `instDistinctKeyOccurrence, `instDistinctKeyOrigin,
      `instDistinctKeyPlaceId
     ].any (fun op => name == ns ++ op)) ||
+  (owner == some `ConcreteSpec.Spec.Slice1Context &&
+    privateToUserName name == `ConcreteSpec.PackedVars.keyAt) ||
   (owner == some `ConcreteSpec.Admission.Early &&
     privateToUserName name == `ConcreteSpec.Admission.coreTableAt) ||
   (owner == some `ConcreteSpec.Spec.NameTrie &&
@@ -387,6 +389,7 @@ private def reviewedRecursion (parent name : Name) : Bool :=
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.declarationOriginsWithWork ||
       parent == `ConcreteSpec.StageInterface.SurfacePreparation.body0Work ||
       parent == `ConcreteSpec.WorkM.reverseInto ||
+      parent == `ConcreteSpec.IndexedContext.incrementPath ||
       parent == `ConcreteSpec.Admission.emitSelectionWork ||
       parent == `ConcreteSpec.IndexedContext.snapshotRowsWithWork ||
       parent == `ConcreteSpec.StageInterface.convertCoreRowsFrom ||
@@ -487,7 +490,7 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   (name == `Array.push &&
     [`ConcreteSpec.StageInterface.AdmissionView.originTableWithWork,
      `ConcreteSpec.StageInterface.bindingOriginsFrom._f,
-     `ConcreteSpec.StageInterface.appendOperation].contains parent) ||
+     `ConcreteSpec.StageInterface.appendOperation, `ConcreteSpec.PackedVars.append].contains parent) ||
   (name == `Nat.mul &&
     [`ConcreteSpec.IndexedContext.inferAtomTypeWithWork,
      `ConcreteSpec.IndexedContext.knownAddWithWork,

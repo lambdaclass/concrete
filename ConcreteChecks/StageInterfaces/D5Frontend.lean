@@ -116,7 +116,7 @@ private def dummyAst (slice : Slice) (src : Source) :
 
 private def dummyCore (src : Source) : CoreInput (sliceLanguage slice0) :=
   ⟨src.project, slice0,
-    .straightLine (.zero ⟨[], .lit 0, ⟨0, 0, 1, 1, ⟨0⟩⟩, ⟨0, 0, 1, 1, ⟨0⟩⟩⟩) rfl⟩
+    .straightLine (.zero ⟨[], .lit 0, ⟨0, 0, 1, 1, ⟨0⟩⟩, ⟨0, 0, 1, 1, ⟨0⟩⟩⟩) rfl, .empty⟩
 
 private theorem lexStream_eq_ok_of_isOk (src : Source)
     (h : (Concrete.Lex.lexStream src).isOk = true) :

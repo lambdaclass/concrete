@@ -983,8 +983,8 @@ private theorem straightView_wf {project : Project} (v : AdmissionView)
     (hops : ∀ b ∈ v.located.bindings, SurfaceSpanBinds project b.operationSpan)
     (hend : SurfaceSpanBinds project v.located.endSpan)
     (hnames : StraightNamesValid v.located.bindings) :
-    CoreInput.LocationsWF (language := sliceLanguage v.slice) ⟨project, v.slice, .straightLine v rfl⟩ ∧
-    CoreInput.ArgumentsWF (language := sliceLanguage v.slice) ⟨project, v.slice, .straightLine v rfl⟩ := by
+    CoreInput.LocationsWF (language := sliceLanguage v.slice) ⟨project, v.slice, .straightLine v rfl, .empty⟩ ∧
+    CoreInput.ArgumentsWF (language := sliceLanguage v.slice) ⟨project, v.slice, .straightLine v rfl, .empty⟩ := by
   let sp : StraightProgram := v.located
   let n : Nat := sp.bindings.length
   have hspLen : sp.bindings.length = n := rfl
@@ -1179,7 +1179,7 @@ private theorem straightView_wf {project : Project} (v : AdmissionView)
 private theorem earlyProgram_coreInput_wf {project : Project} {p : EarlyProgram}
     (hspans : EarlyProgramSpansBind project p) (hnames : ValidBindingNames p.bindings) :
     CoreInput.WF (language := sliceLanguage slice0)
-      ⟨project, slice0, .straightLine (.zero p) rfl⟩ := by
+      (CoreInput.ofPrepared project (.zero p) rfl) := by
   let v : AdmissionView := .zero p
   let sp : StraightProgram := v.located
   have hvalid : StraightNamesValid sp.bindings := by
@@ -1239,8 +1239,8 @@ private theorem admissionInput_pending_prepare_eq (project : Project) (prog : Pr
     (AdmissionInput.pending (language := sliceLanguage slice0) project (.zero prog) rfl).prepare purpose =
       match prepareSurface0 prog purpose with
       | .error issue => .error issue
-      | .ok body => .ok ⟨project, slice0, .straightLine (.zero body) rfl⟩ := by
-  rfl
+      | .ok body => .ok (CoreInput.ofPrepared project (.zero body) rfl) :=
+  AdmissionInput.prepare_pending_zero project prog rfl purpose
 
 /-- Every Slice 0 surface program whose retained spans bind in `project` yields a
 ready pending `AdmissionInput` for both eligibility and admission preparation modes:
@@ -1674,7 +1674,8 @@ theorem surface1SpansBind_ready {project : Project} {src : ConcreteSpec.Surface1
   have hstep : (AdmissionInput.pending (language := sliceLanguage sliceOne) project (.one src) rfl).prepare
       purpose = match prepareSurface1 src purpose with
         | .error issue => .error issue
-        | .ok body => .ok ⟨project, sliceOne, .straightLine (.one body) rfl⟩ := rfl
+        | .ok body => .ok (CoreInput.ofPrepared project (.one body) rfl) :=
+    AdmissionInput.prepare_pending_one project src rfl purpose
   rw [hstep]
   cases hprep : prepareSurface1 src purpose with
   | error refusal =>

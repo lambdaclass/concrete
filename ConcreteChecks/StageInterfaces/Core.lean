@@ -182,7 +182,7 @@ private def argLowering : LoweringLanguage argLanguage.operands.Ty :=
 
 private def argCore (project : Project) (body : Exec.Stmt (argLanguage.instrumented [])) : CoreInput argLanguage :=
   ⟨project, early, .integrated ⟨[], [], ⟨[(Exec.Demo.mainF, ⟨[], (), ⟨0⟩, body⟩)]⟩,
-    Exec.Demo.mainF, [(testSite, testOrigin), (callSite, callOrigin)]⟩⟩
+    Exec.Demo.mainF, [(testSite, testOrigin), (callSite, callOrigin)]⟩, .empty⟩
 
 private def checkedArgCore (project : Project) : CoreInput argLanguage :=
   argCore project (.seq (.bind argTemp false testSite) (.call none callee [true] callSite))

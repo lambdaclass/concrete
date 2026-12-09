@@ -146,6 +146,24 @@ theorem loop_cons (step : σ → α → List α → WorkM (Sum β σ))
   | inr next => simpa [WorkM.bind, charge] using
       loopFrom_add_cost step done 0 (step state row rest).cost next rest
 
+
+theorem loop_resultCost (step : σ → α → List α → WorkM (Sum β σ))
+    (done : σ → WorkM β) (size : β → Nat)
+    (terminal : ∀ state, size (done state).result ≤ (done state).cost)
+    (stop : ∀ state row rest value, (step state row rest).result = .inl value →
+      size value ≤ (step state row rest).cost) (state : σ) (rows : List α) :
+    size (loop step done state rows).result ≤ (loop step done state rows).cost := by
+  induction rows generalizing state with
+  | nil => simpa only [loop_nil] using terminal state
+  | cons row rest ih =>
+    simp only [loop_cons, WorkM.bind]
+    cases caseStep : (step state row rest).result with
+    | inl value =>
+      simp only [Pure.pure, WorkM.pure, Nat.add_zero]
+      exact stop state row rest value caseStep
+    | inr next =>
+      exact Nat.le_trans (ih next) (Nat.le_add_left _ _)
+
 end WorkM
 end ConcreteSpec
 

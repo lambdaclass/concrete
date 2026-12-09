@@ -1517,17 +1517,23 @@ Step 5, fourth part (round 11):
   Core retains the declaration index for struct lookups. Evidence emission
   consumes only positions and reverses its output once in `WorkM`. The diagnostic
   renderer budgets candidate identity widths. Preparation is bounded by
-  `1200 * preparationWorkSize`. For Core, let `n = admissionWorkSize`,
+  `4800 * preparationWorkSize`, including canonical key production for the
+  returned binding rows. The source handoff carries an array of keys in
+  identity order. Each increment shares the unchanged high bits and the
+  proved aggregate cost is at most three ticks per emitted binding.
+  For Core, let `n = admissionWorkSize`,
   `U = 64 * n * (n.log2 + 2) + 80 * n + 80`, and
   `F = 20 * (64 * (n.log2 + 2) + 160) * 65 + 24`.
   The proved static bound is `n * F + 7 * U + 72 * n + 26`.
   The proved checked bound is `n * F + 7 * U + 179 * n + 93`.
-  Both are O(n log n). The raw Core boundary packs each operand occurrence once for all of its
-  checking passes. A named binder also shares one packed key between
-  its novelty check and insertion. The boundary still pays for encoding. On the family `x.id = 2^k - 2`, the bits of
-  `x.id + 1` are all set. At each of Θ(log k) split levels the nonzero
-  segments have combined width Θ(k), so encoding charges Θ(k log k)
-  ticks. The finishing pass reuses stored keys.
+  Both are O(n log n). Each operand occurrence carries one packed key across
+  its checking passes. A named binder shares one key between its novelty
+  check and insertion. Direct Core inputs encode identities outside the
+  carried array. For an input with an empty array, one literal bound to
+  `x.id = 2^k - 2`, and a return of `x`, the bits of `x.id + 1` are all
+  set. At each of Θ(log k) split levels the nonzero segments have combined
+  width Θ(k), so encoding charges Θ(k log k) ticks. The finishing pass
+  reuses stored keys.
 
 #### 9. Slice 1 execution (brief-v2 step 6)
 
