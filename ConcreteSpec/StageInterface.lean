@@ -1357,9 +1357,16 @@ def AtomKey : Atom → Type
   | .copy x | .move x => KeyFor x
   | .int .. | .bool .. => Unit
 
-def AtomKeys : List Atom → Type
-  | [] => Unit
-  | atom :: rest => AtomKey atom × AtomKeys rest
+/-- Keys in operand order, indexed by the reference operand sequence. -/
+inductive AtomKeys : List Atom → Type where
+  | nil : AtomKeys []
+  | cons {atom rest} : AtomKey atom → AtomKeys rest → AtomKeys (atom :: rest)
+
+def AtomKeys.head {atom : Atom} {rest : List Atom} : AtomKeys (atom :: rest) → AtomKey atom
+  | .cons key _ => key
+
+def AtomKeys.tail {atom : Atom} {rest : List Atom} : AtomKeys (atom :: rest) → AtomKeys rest
+  | .cons _ keys => keys
 
 def straightAtoms : StraightExpr → List Atom
   | .scalar (.atom atom) => [atom.toCore]
@@ -1423,10 +1430,10 @@ private def packAtomKey {eligible : Var → Prop} (resolve : KeyProducer eligibl
 
 private def packAtomKeys {eligible : Var → Prop} (resolve : KeyProducer eligible) :
     (atoms : List Atom) → (∀ atom ∈ atoms, AtomEligible eligible atom) → WorkM (AtomKeys atoms)
-  | [], _ => pure ()
+  | [], _ => pure .nil
   | atom :: rest, valid => (packAtomKey resolve atom (valid atom List.mem_cons_self)).bind fun key =>
     (packAtomKeys resolve rest (fun item included => valid item (List.mem_cons_of_mem _ included))).bind fun keys =>
-      pure (key, keys)
+      pure (.cons key keys)
 
 private def packDestination {eligible : Var → Prop} (resolve : KeyProducer eligible) :
     (binder : Option Var) → DestinationEligible eligible binder → WorkM (BindingKey binder)
@@ -1636,7 +1643,12 @@ private theorem atomKey_eq (atom : Atom) (left right : AtomKey atom) : left = ri
 private theorem atomKeys_eq (atoms : List Atom) (left right : AtomKeys atoms) : left = right := by
   induction atoms with
   | nil => cases left; cases right; rfl
-  | cons atom rest ih => exact Prod.ext (atomKey_eq atom left.1 right.1) (ih left.2 right.2)
+  | cons atom rest ih =>
+    cases left with
+    | cons leftKey leftTail =>
+      cases right with
+      | cons rightKey rightTail =>
+        rw [atomKey_eq atom leftKey rightKey, ih leftTail rightTail]
 
 private theorem bindingKey_eq (binder : Option Var) (left right : BindingKey binder) : left = right := by
   cases binder

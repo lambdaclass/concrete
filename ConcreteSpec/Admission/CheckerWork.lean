@@ -144,11 +144,11 @@ def readAtomsWithWork (decls : StraightDeclIndex) :
       WorkM (Except Fault IndexedContext)
   | ctx, _, [], _ => pure (.ok ctx)
   | ctx, slot, atom :: rest, keys =>
-    (useAtomWithWork decls ctx atom keys.1).bind fun checked =>
+    (useAtomWithWork decls ctx atom keys.head).bind fun checked =>
       (WorkM.charge 1).bind fun _ =>
         match checked with
         | .error reason => pure (.error (.operand slot, reason))
-        | .ok next => readAtomsWithWork decls next (slot + 1) rest keys.2
+        | .ok next => readAtomsWithWork decls next (slot + 1) rest keys.tail
 
 theorem readAtomsWithWork_result (decls : StraightDeclIndex) (ctx : IndexedContext)
     (slot : Nat) (atoms : List Atom) (keys : AtomKeys atoms) :
@@ -242,9 +242,9 @@ private def inferStraightAddWithWork (ctx : IndexedContext) (left right : Atom)
 
 def inferStraightExprWithWork (decls : StraightDeclIndex) (ctx : IndexedContext) :
     (expr : StraightExpr) → ExprKeys expr → WorkM (Except Fault Ty)
-  | .scalar (.atom atom), keys => inferStraightAtomWithWork ctx atom.toCore keys.1
-  | .scalar (.add left right), keys => inferStraightAddWithWork ctx left.toCore right.toCore keys.1 keys.2.1
-  | .move x, keys => inferStraightAtomWithWork ctx (.move x) keys.1
+  | .scalar (.atom atom), keys => inferStraightAtomWithWork ctx atom.toCore keys.head
+  | .scalar (.add left right), keys => inferStraightAddWithWork ctx left.toCore right.toCore keys.head keys.tail.head
+  | .move x, keys => inferStraightAtomWithWork ctx (.move x) keys.head
   | .construct name, _ => inferConstructWithWork decls name
 
 theorem inferStraightExprWithWork_result (decls : StraightDeclIndex) (ctx : IndexedContext)
@@ -306,8 +306,8 @@ private theorem knownAddWithWork_result (ctx : IndexedContext) (left right : Ato
       | some value => cases value <;> rfl
 
 def knownStraightExprWithWork (ctx : IndexedContext) : (expr : StraightExpr) → ExprKeys expr → WorkM (Option Scalar)
-  | .scalar (.atom atom), keys => knownAtomWithWork ctx atom.toCore keys.1
-  | .scalar (.add left right), keys => knownAddWithWork ctx left.toCore right.toCore keys.1 keys.2.1
+  | .scalar (.atom atom), keys => knownAtomWithWork ctx atom.toCore keys.head
+  | .scalar (.add left right), keys => knownAddWithWork ctx left.toCore right.toCore keys.head keys.tail.head
   | .move _, _ | .construct _, _ => (WorkM.charge 1).bind fun _ => pure none
 
 theorem knownStraightExprWithWork_result (ctx : IndexedContext) (expr : StraightExpr) (keys : ExprKeys expr) :
@@ -326,7 +326,7 @@ private def fieldsOfBindingWithWork (ctx : IndexedContext) (x : Var) (key : KeyF
     (WorkM.charge 1).bind fun _ => pure ((found.map Entry.kfields).getD [])
 
 def knownStraightFieldsWithWork (ctx : IndexedContext) : (expr : StraightExpr) → ExprKeys expr → WorkM (List (Name × Option Scalar))
-  | .scalar (.atom (.var x)), keys | .move x, keys => fieldsOfBindingWithWork ctx x keys.1
+  | .scalar (.atom (.var x)), keys | .move x, keys => fieldsOfBindingWithWork ctx x keys.head
   | _, _ => (WorkM.charge 1).bind fun _ => pure []
 
 theorem knownStraightFieldsWithWork_result (ctx : IndexedContext) (expr : StraightExpr) (keys : ExprKeys expr) :
@@ -339,12 +339,14 @@ theorem knownStraightFieldsWithWork_result (ctx : IndexedContext) (expr : Straig
       cases atom with
       | lit => rfl
       | var x =>
-        simp only [knownStraightFieldsWithWork, fieldsOfBindingWithWork, lookupPackedWithWork_result, keys.1.property,
+        change AtomKeys [.copy x] at keys
+        simp only [knownStraightFieldsWithWork, fieldsOfBindingWithWork, lookupPackedWithWork_result,
           StraightExpr.toCore, Slice0.Expr.toCore, Slice0.Atom.toCore, knownFields, knownFieldsAtom, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
+        rw [show (keys.head : KeyFor x).val.identity = x from (keys.head : KeyFor x).property]
         cases ctx.lookup x <;> rfl
   | construct => rfl
   | move x =>
-    simp only [knownStraightFieldsWithWork, fieldsOfBindingWithWork, lookupPackedWithWork_result, keys.1.property,
+    simp only [knownStraightFieldsWithWork, fieldsOfBindingWithWork, lookupPackedWithWork_result, keys.head.property,
       StraightExpr.toCore, knownFields, knownFieldsAtom, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
     cases ctx.lookup x <;> rfl
 
@@ -392,7 +394,7 @@ def permitsStraightWithWork (policy : ArithmeticPolicy) (ctx : IndexedContext) :
     (expr : StraightExpr) → ExprKeys expr → WorkM Bool
   | .scalar (.add left right), keys =>
     match policy with
-    | .static => permitsAdditionWithWork ctx left.toCore right.toCore keys.1 keys.2.1
+    | .static => permitsAdditionWithWork ctx left.toCore right.toCore keys.head keys.tail.head
     | .runtime => (WorkM.charge 1).bind fun _ => pure true
   | _, _ => (WorkM.charge 1).bind fun _ => pure true
 
@@ -585,7 +587,7 @@ def checkStraightEndWithWork (decls : StraightDeclIndex) (ctx : IndexedContext) 
     (ending : StraightEnd) → EndKey ending → WorkM (Except Fault Unit)
   | .abort, _ => finishIndexedWithWork decls false ctx
   | .ret atom _, key =>
-      passWork (requireStraightTypeWithWork decls ctx (.scalar (.int .u8)) (.scalar (.atom atom)) (key, ())) fun _ =>
+      passWork (requireStraightTypeWithWork decls ctx (.scalar (.int .u8)) (.scalar (.atom atom)) (.cons key .nil)) fun _ =>
         passWork (passFault ((.operand 0, ·)) (useAtomWithWork decls ctx atom.toCore key)) fun next =>
           finishIndexedWithWork decls true next
 
@@ -596,7 +598,7 @@ theorem checkStraightEndWithWork_result (decls : StraightDeclIndex) (ctx : Index
   | abort => exact finishIndexedWithWork_result decls false ctx
   | ret atom span =>
     have typed := requireStraightTypeWithWork_result decls ctx (.scalar (.int .u8)) (.scalar (.atom atom))
-      (key, ())
+      (.cons key .nil)
     simp only [checkStraightEndWithWork, StraightEnd.toCore, passWork_result, passFault,
       finishIndexedWithWork_result, checkEnd, Bind.bind, WorkM.bind, Pure.pure, WorkM.pure]
     rw [typed, useAtomWithWork_result decls ctx atom.toCore key]
@@ -1293,14 +1295,14 @@ private theorem readAtoms_budget (decls : StraightDeclIndex) (ctx : IndexedConte
   induction atoms generalizing ctx slot with
   | nil => simp [readAtomsWithWork, Pure.pure, WorkM.pure]
   | cons atom rest ih =>
-    have head := useAtom_budget decls ctx atom keys.1 size (fits atom List.mem_cons_self)
+    have head := useAtom_budget decls ctx atom keys.head size (fits atom List.mem_cons_self)
     simp only [readAtomsWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure,
       List.length_cons, Nat.add_mul, Nat.one_mul]
     split
     · simp only
       omega
     · rename_i next _
-      have tail := ih next (slot + 1) keys.2
+      have tail := ih next (slot + 1) keys.tail
         (fun item included => fits item (List.mem_cons_of_mem _ included))
       omega
 
@@ -1365,12 +1367,12 @@ private theorem inferStraightExpr_budget (decls : StraightDeclIndex) (ctx : Inde
   | scalar written =>
     cases written with
     | atom atom =>
-      have budget := inferAtomType_budget ctx atom.toCore keys.1 size (atomFits _ List.mem_cons_self)
-      change (inferAtomTypeWithWork ctx atom.toCore keys.1).cost ≤ _
+      have budget := inferAtomType_budget ctx atom.toCore keys.head size (atomFits _ List.mem_cons_self)
+      change (inferAtomTypeWithWork ctx atom.toCore keys.head).cost ≤ _
       omega
     | add left right =>
-      have first := inferAddOperand_budget ctx left.toCore keys.1 size (atomFits _ List.mem_cons_self)
-      have second := inferAddOperand_budget ctx right.toCore keys.2.1 size
+      have first := inferAddOperand_budget ctx left.toCore keys.head size (atomFits _ List.mem_cons_self)
+      have second := inferAddOperand_budget ctx right.toCore keys.tail.head size
         (atomFits _ (List.mem_cons_of_mem _ List.mem_cons_self))
       simp only [inferStraightExprWithWork, inferStraightAddWithWork, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
       apply Nat.le_trans (m := (unitBudget size + 2) + (unitBudget size + 3))
@@ -1383,8 +1385,8 @@ private theorem inferStraightExpr_budget (decls : StraightDeclIndex) (ctx : Inde
             split <;> exact Nat.le_refl 1
       · omega
   | move x =>
-    have budget := inferAtomType_budget ctx (.move x) keys.1 size (atomFits _ List.mem_cons_self)
-    change (inferAtomTypeWithWork ctx (.move x) keys.1).cost ≤ _
+    have budget := inferAtomType_budget ctx (.move x) keys.head size (atomFits _ List.mem_cons_self)
+    change (inferAtomTypeWithWork ctx (.move x) keys.head).cost ≤ _
     omega
   | construct name =>
     change 1 + name.text.utf8ByteSize ≤ size at fits
@@ -1466,7 +1468,7 @@ private theorem permitsStraight_budget (policy : ArithmeticPolicy) (ctx : Indexe
       cases policy with
       | runtime => simp [permitsStraightWithWork, unitBudget, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] <;> omega
       | static =>
-        exact permitsAddition_budget ctx left.toCore right.toCore keys.1 keys.2.1 size
+        exact permitsAddition_budget ctx left.toCore right.toCore keys.head keys.tail.head size
           (atomFits _ List.mem_cons_self) (atomFits _ (List.mem_cons_of_mem _ List.mem_cons_self))
           large known
 
@@ -1480,12 +1482,12 @@ private theorem knownStraight_budget (ctx : IndexedContext) (expr : StraightExpr
   | scalar scalar =>
     cases scalar with
     | atom atom =>
-      have work := knownAtom_budget ctx atom.toCore keys.1 size (atomFits _ List.mem_cons_self)
-      change (knownAtomWithWork ctx atom.toCore keys.1).cost ≤ _
+      have work := knownAtom_budget ctx atom.toCore keys.head size (atomFits _ List.mem_cons_self)
+      change (knownAtomWithWork ctx atom.toCore keys.head).cost ≤ _
       unfold unitBudget at *
       omega
     | add left right =>
-      exact knownAdd_budget ctx left.toCore right.toCore keys.1 keys.2.1 size
+      exact knownAdd_budget ctx left.toCore right.toCore keys.head keys.tail.head size
         (atomFits _ List.mem_cons_self) (atomFits _ (List.mem_cons_of_mem _ List.mem_cons_self))
         large known
 
@@ -1500,8 +1502,8 @@ private theorem knownStraightFields_budget (ctx : IndexedContext) (expr : Straig
     | atom atom =>
       cases atom with
       | lit => simp [knownStraightFieldsWithWork, unitBudget, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
-      | var x => exact Nat.succ_le_succ (lookupPacked_unitBudget ctx x keys.1 size (atomFits _ List.mem_cons_self))
-  | move x => exact Nat.succ_le_succ (lookupPacked_unitBudget ctx x keys.1 size (atomFits _ List.mem_cons_self))
+      | var x => exact Nat.succ_le_succ (lookupPacked_unitBudget ctx x keys.head size (atomFits _ List.mem_cons_self))
+  | move x => exact Nat.succ_le_succ (lookupPacked_unitBudget ctx x keys.head size (atomFits _ List.mem_cons_self))
   | construct => simp [knownStraightFieldsWithWork, unitBudget, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
 
 private theorem checkStraightExpr_budget (policy : ArithmeticPolicy) (decls : StraightDeclIndex)
@@ -1734,10 +1736,10 @@ private theorem checkStraightEnd_budget (decls : StraightDeclIndex) (ctx : Index
     have atomFit : atomWorkWidth atom.toCore ≤ size := by rw [scalarAtom_toCore_width]; omega
     have exprFit : straightExpressionSize (.scalar (.atom atom)) ≤ size := fits
     have typed := requireStraightType_budget decls ctx (.scalar (.int .u8)) (.scalar (.atom atom))
-      (key, ()) size exprFit (by exact Nat.le_trans (by decide : 1 ≤ 65) large)
+      (.cons key .nil) size exprFit (by exact Nat.le_trans (by decide : 1 ≤ 65) large)
     have used := useAtom_budget decls ctx atom.toCore key size atomFit
     have checked : (passWork
-        (requireStraightTypeWithWork decls ctx (.scalar (.int .u8)) (.scalar (.atom atom)) (key, ()))
+        (requireStraightTypeWithWork decls ctx (.scalar (.int .u8)) (.scalar (.atom atom)) (.cons key .nil))
         (fun _ => passWork (passFault ((.operand 0, ·)) (useAtomWithWork decls ctx atom.toCore key))
           (fun next => finishIndexedWithWork decls true next))).cost ≤
         (3 * unitBudget size + 5) + ((3 * unitBudget size + 3) + 2 * snapshotBudget ctx.order) := by

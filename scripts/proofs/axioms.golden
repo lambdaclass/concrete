@@ -6575,6 +6575,11 @@ ConcreteSpec.StageInterface.AdmissionView.zero_slotsWF	Quot.sound propext
 ConcreteSpec.StageInterface.Admitted.mk.inj	Quot.sound propext
 ConcreteSpec.StageInterface.Admitted.mk.injEq	Quot.sound propext
 ConcreteSpec.StageInterface.Admitted.mk.sizeOf_spec	Quot.sound propext
+ConcreteSpec.StageInterface.AtomKeys.brecOn.eq	propext
+ConcreteSpec.StageInterface.AtomKeys.cons.inj	propext
+ConcreteSpec.StageInterface.AtomKeys.cons.injEq	propext
+ConcreteSpec.StageInterface.AtomKeys.cons.sizeOf_spec	propext
+ConcreteSpec.StageInterface.AtomKeys.nil.sizeOf_spec	propext
 ConcreteSpec.StageInterface.BridgeRefusal.outsideFragment.sizeOf_spec	
 ConcreteSpec.StageInterface.BridgeRefusal.sliceMismatch.inj	
 ConcreteSpec.StageInterface.BridgeRefusal.sliceMismatch.injEq	propext
