@@ -6,22 +6,27 @@ its pinned LCB dependency) replaced by another. The runner applies one mutant at
 scratch worktree of the revision under test, then records what stops it:
 
 1. the seal (`scripts/checks/stage_interfaces.sh`), which pins 22 interface files byte for byte;
-2. `lake build` of the default targets: the compiler's theorems and the kernel-evaluated fixtures
-   of `Concrete.Certificate` and `ConcreteChecks` (a failing module and the declaration enclosing
-   each reported error). If it fails, the theorem build (`theoremTargets`, without the fixtures)
-   runs; a mutant that passes it goes on to steps 3 and 4, and its verdict names `fixtures` among
-   the checks that stop it (`killed: build` means the theorem build itself fails);
-3. `scripts/checks/compiler/tests.sh rows`: every row of `tests/manifest.tsv` through the
+2. the theorem build, for every mutant: `lake build` of `theoremTargets`, the modules stating the
+   headline theorems and the CLI (a failing module and the declaration enclosing each reported
+   error). If it fails the verdict is `killed: build` and nothing else runs;
+3. otherwise `lake build` of the default targets, which adds the kernel-evaluated fixtures of
+   `Concrete.Certificate` and `ConcreteChecks`; a failure there names `fixtures` among the checks
+   that stop the mutant;
+4. `scripts/checks/compiler/tests.sh rows`: every row of `tests/manifest.tsv` through the
    registered emitter and both native backends, the CLI cases and the dual-route harness, with
    the mutant's witness rows appended after the registered rows;
-4. the mutant's CLI witnesses: `concrete build` on a witness source, both backends, compared with
+5. the mutant's CLI witnesses: `concrete build` on a witness source, both backends, compared with
    the observation the pristine compiler gives.
 
-A mutant whose library builds, that passes the seal and every registered row, and whose witness
-observation differs from the pristine one is a survivor: a finding that the theorems are too weak.
-A mutant stopped only by the seal or the fixtures is reported as such: those checks pin bytes and
-outputs of particular programs, so the theorems themselves admit it.
-The `pristine` entry is the positive control: no change, and every step above must pass.
+A mutant that passes the seal, both builds and every registered row, and whose witness observation
+differs from the pristine one is a survivor (`SURVIVOR: miscompiles`, or `SURVIVOR: refuses a valid
+program` when the only difference is a compile-time refusal of a program the pristine compiler
+accepts). A mutant stopped only by the seal or the fixtures is reported as such: those checks pin
+bytes and outputs of particular programs, so the theorems themselves admit it.
+The `pristine` entry is the positive control: no change, every step above must pass and every
+witness of the catalogue must match. The other controls (`control`) must get their required
+verdict and evidence: a planted survivor must be reported as one, and a planted replay difference
+must be refused by the replay comparison.
 
 Usage, from the repository root inside `nix develop`, after `lake build` and `lake build concrete`:
 
@@ -131,10 +136,13 @@ def trapSlot2 : Witness :=
       "636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f77726f6e675f636f6d70696c65722f747261705f736c6f74322e636f6e3a343a31342028736974652032290a")
 
 /-- `local + itself`, a residual addition on the unchecked route; no accepted source row has it.
-The local is bound to an addition: a local bound to a literal is propagated as that literal, so
-`a + a` would reach the SSA producer as literal + literal. -/
+A trap row runs the unchecked route, where every addition is residual; an exit row's additions
+are discharged and never reach the residual path. The local is bound to an addition: a local bound
+to a literal reaches the SSA producer as that literal. -/
 def selfAdd : Witness :=
-  .row "self_add" "fn main() -> u8 {\n    let a: u8 = 50 + 50;\n    return a + a;\n}\n" "exit 200 -"
+  .row "self_add" "fn main() -> u8 {\n    let a: u8 = 50 + 100;\n    return a + a;\n}\n"
+    ("trap arithmeticOverflow 1 " ++
+      "636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f77726f6e675f636f6d70696c65722f73656c665f6164642e636f6e3a333a31342028736974652031290a")
 
 /-- 120 additions in one expression, more SSA work than any CLI witness above and fewer values
 than the LCB value limit `source_lcb_value_limit` reaches. -/
@@ -410,9 +418,9 @@ def limits : Nat × Nat × Nat × Nat := (300, 2700, 2700, 1200)
 refinement `Slice0EndToEnd.registered_refines`, the CLI's `Driver.run_refines`, the native links
 of `Chain.NativeLinks`), the narrow emitter's `Concrete.Stages` and the CLI. The default targets
 add the kernel-evaluated fixtures (`Concrete.Certificate`, `ConcreteChecks`), which pin outputs
-of particular programs rather than prove a property of every program. When the default build
-fails and this one passes, the mutant is run through the rows and witnesses anyway, so the
-verdict says whether anything beyond the fixtures stops it. -/
+of particular programs rather than prove a property of every program. The theorem build runs
+first for every mutant; when it passes, the mutant goes on to the default build, the rows and the
+witnesses even if the fixtures fail, so the verdict says whether anything beyond them stops it. -/
 def theoremTargets : String :=
   "Concrete.Stages Concrete.Slice0EndToEnd Concrete.Driver.Refines Concrete.Chain.NativeLinks concrete"
 
