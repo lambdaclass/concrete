@@ -55,12 +55,13 @@ def main (args : List String) : IO Unit := do
     let flags := if system == "aarch64-darwin" then " -no_uuid -adhoc_codesign" else " --build-id=none"
     let ldFlags := (← IO.getEnv "NIX_LDFLAGS").getD "" ++ flags
     let env := (← compilerEnv).push ("NIX_LDFLAGS", some ldFlags)
-    let build := #["--no-cache", "--fail-fast", "--packages=" ++ overrides, "build"]
-    run "lake" (build ++ #["packaged-concrete", "emit-policy-fixtures", "policy-controls",
-      "runner-controls"]) env
     run "lake" #["-d", "scripts/checks/compiler/spawn-audit", "--no-cache", "--fail-fast",
       "build", "audit-spawn"] env
+    run ".lake/spawn-audit/bin/audit-spawn" (#["build", "packaged-concrete",
+      "--packages=" ++ overrides, "emit-policy-fixtures", "policy-controls", "runner-controls"]) env
     checkPackageSpawn env glibcStatic
+    copy ".lake/build/bin/packaged-concrete.audit.sha256"
+      (FilePath.mk fixtures / "packaged-concrete.audit.sha256")
     installExecutable ".lake/build/bin/packaged-concrete" (FilePath.mk out / "bin/concrete")
     copy (FilePath.mk policy / "tool-policy.json") (FilePath.mk out / "share/concrete/tool-policy.json")
     let root ← IO.currentDir
@@ -85,7 +86,7 @@ def main (args : List String) : IO Unit := do
     run controls #["stage", system, (FilePath.mk policy / "tool-policy.json").toString,
       controlRoot.toString, controlInstall.toString]
     writePlatform platform (← IO.FS.readFile "staged-launcher")
-    run "lake" (build.push "packaged-concrete") env
+    run ".lake/spawn-audit/bin/audit-spawn" #["build", "packaged-concrete", "--packages=" ++ overrides] env
     checkPackageSpawn env glibcStatic
     installExecutable ".lake/build/bin/packaged-concrete" (controlInstall / "bin/concrete")
     run controls #["check", system, controlRoot.toString, controlInstall.toString]

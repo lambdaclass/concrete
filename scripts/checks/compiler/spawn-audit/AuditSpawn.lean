@@ -24,11 +24,26 @@ private def declsFor (env : Environment) (idx : ModuleIdx) : Array IR.Decl :=
 -- IR references are after implemented_by, csimp (including local rules), lowering of
 -- partial definitions, and boxing. The producer's collector includes both fap and pap.
 private def edges (env : Environment) (decl : IR.Decl) : Array Name :=
-  (IR.CollectUsedDecls.collectDecl decl |>.run env).run {} |>.2.order
+  match decl with
+  | .fdecl (body := body) .. =>
+    ((IR.CollectUsedDecls.collectFnBody body).run env).run {} |>.2.order
+  | .extern .. => #[]
+
+private def fullAttribute {α : Type} [Inhabited α] (attr : ParametricAttribute α) (env : Environment)
+    (name : Name) : Option α := do
+  let idx ← env.getModuleIdxFor? name
+  let entries := attr.ext.getModuleEntries env idx (level := .private)
+  let (_, value) ← if attr.preserveOrder then entries.find? (·.1 == name)
+    else entries.binSearch (name, default) (fun a b => Name.quickLt a.1 b.1)
+  return value
 
 private def foreign (env : Environment) (decl : IR.Decl) : Option (List ExternEntry) :=
-  (getExternAttrData? env decl.name).map (·.entries) <|>
+  (fullAttribute externAttr env decl.name).map (·.entries) <|>
     decl.casesOn (fun _ _ _ _ _ => none) (fun _ _ _ data => some data.entries)
+
+private def initTargets (env : Environment) (name : Name) : Array Name :=
+  #[fullAttribute builtinInitAttr env name, fullAttribute regularInitAttr env name]
+    |>.filterMap fun target => target.filter (! ·.isAnonymous)
 
 private def dispatch : Name := `Concrete.NativePolicy.AuthorizedJob.start
 private def output : Name := `IO.Process.output
@@ -55,7 +70,8 @@ private def isProcessSymbol (symbol : String) : Bool :=
 
 private def isLoaderSymbol (symbol : String) : Bool :=
   ["lean_dynlib_load", "lean_load_dynlib", "lean_load_plugin", "dlopen", "dlmopen",
-    "dlsym", "LoadLibraryA", "LoadLibraryW", "GetProcAddress"].contains symbol
+    "dlsym", "LoadLibraryA", "LoadLibraryW", "GetProcAddress", "lean_dynlib_get",
+    "lean_dynlib_symbol_run_as_init", "lean_run_mod_init_core", "lean_run_init"].contains symbol
 
 private def checkForeign (allowlist : NameMap (List ExternEntry)) (name : Name)
     (entries : List ExternEntry) : Except String Unit := do
@@ -72,7 +88,7 @@ private def checkForeign (allowlist : NameMap (List ExternEntry)) (name : Name)
 /-- Walk project bodies and only the referenced portion of the trusted sysroot archives.
 The latter contain Lean tools and runtime services outside the executable's own code. -/
 private def walk (env : Environment) (decls : NameMap IR.Decl) (worker : Name)
-    (roots : Array Name) (allowlist := permittedRuntimePrimitives) :
+    (roots : Array Name) (allowlist := permittedRuntimePrimitives) (scanBodies := false) :
     Except String (NameSet × Bool) := do
   let mut pending := roots
   let mut seen : NameSet := {}
@@ -83,29 +99,28 @@ private def walk (env : Environment) (decls : NameMap IR.Decl) (worker : Name)
     if seen.contains name then continue
     seen := seen.insert name
     let some decl := decls.find? name | throw s!"unresolved compiled declaration {name}"
-    if let some data := foreign env decl then
+    let binding := foreign env decl
+    if let some data := binding then
       checkForeign allowlist name data
       inventory := inventory.insert name
-    else
-      for target in edges env decl do
-        if target == output && name != worker then
-          throw s!"unauthorized process creation: {name} references {target}"
-        if target == spawn && name != output then
-          throw s!"unauthorized process creation: {name} references {target}"
-        if name == worker && target == output then reachedDispatch := true
-        pending := pending.push target
+    let targets := if scanBodies || binding.isNone then edges env decl else #[]
+    for target in targets ++ initTargets env name do
+      if target == output && name != worker then
+        throw s!"unauthorized process creation: {name} references {target}"
+      if target == spawn && name != output then
+        throw s!"unauthorized process creation: {name} references {target}"
+      if name == worker && target == output then reachedDispatch := true
+      pending := pending.push target
   return (inventory, reachedDispatch && seen.contains spawn)
 
 private def registeredInitRoots (env : Environment) (idx : ModuleIdx) (decls : Array IR.Decl) :
     Except String (Array Name) := do
   let names := decls.foldl (fun (names : NameSet) d => names.insert d.name) {}
   let mut roots := #[]
+  let regular := regularInitAttr.ext.getModuleEntries env idx (level := .private)
   let regularIR := regularInitAttr.ext.getModuleIREntries env idx
-  let regular := if regularIR.isEmpty then
-      regularInitAttr.ext.getModuleEntries env idx (level := .private)
-    else regularIR
   let builtin := builtinInitAttr.ext.getModuleEntries env idx (level := .private)
-  for entries in [regular, builtin] do
+  for entries in [regular, regularIR, builtin] do
     for (name, initializer) in entries do
       let target := if initializer.isAnonymous then name else initializer
       unless names.contains name && names.contains target do
@@ -116,14 +131,14 @@ private def registeredInitRoots (env : Environment) (idx : ModuleIdx) (decls : A
 -- Zero-argument bodies include the values evaluated by the module initializer.
 -- This deliberately includes static and lazy closed values, whose emitter-only
 -- classification is not serialized in the compiled environment.
-private def valueInitRoots (env : Environment) (decls : Array IR.Decl) : Array Name :=
+private def valueInitRoots (decls : Array IR.Decl) : Array Name :=
   decls.foldl (fun roots d =>
-    if d.params.isEmpty && (foreign env d).isNone
+    if d.params.isEmpty && d.casesOn (fun _ _ _ _ _ => true) (fun _ _ _ _ => false)
       then roots.push d.name else roots) #[]
 
 private def initRoots (env : Environment) (idx : ModuleIdx) (decls : Array IR.Decl) :
     Except String (Array Name) := do
-  return (← registeredInitRoots env idx decls) ++ valueInitRoots env decls
+  return (← registeredInitRoots env idx decls) ++ valueInitRoots decls
 
 private def checkMain (env : Environment) (moduleName : Name) : Except String Unit := do
   let owner := (env.getModuleIdxFor? `main).bind (fun idx => env.allImportedModuleNames[idx.toNat]?)
@@ -155,14 +170,21 @@ private def compileFixture (sysroot dir : FilePath) (name : Name) (body : String
     IO Environment := do
   let source := dir / s!"{modulePath name}.lean"
   let olean := source.withExtension "olean"
+  let parts := #[olean, olean.addExtension "server", olean.addExtension "private"]
+  let ir := source.withExtension "ir"
+  let irParts := #[ir.addExtension "sig", ir]
+  for path in parts ++ irParts do
+    if ← path.pathExists then IO.FS.removeFile path
   IO.FS.createDirAll source.parent.get!
   IO.FS.writeFile source body
   let args := #["-R", dir.toString, "-o", olean.toString, "-c",
     (source.withExtension "c").toString, source.toString] ++ setup
   let result ← IO.Process.output { cmd := (sysroot / "bin/lean").toString, args }
   unless result.exitCode == 0 do throw (IO.userError s!"compiling {name}: {result.stdout}{result.stderr}")
-  let arts := artifacts.insert name ⟨#[#[olean]]⟩
-  importModules #[{ module := name }] {} (arts := arts)
+  let parts ← parts.filterM fun path => path.pathExists
+  let irParts ← irParts.filterM fun path => path.pathExists
+  let arts := artifacts.insert name ⟨#[parts, irParts]⟩
+  importModules #[{ module := name }] {} (level := .private) (arts := arts)
 
 private def probeCases : Array (String × String × Name × String) := #[
   ("direct spawn", r#"@[noinline] def helper (cmd : String) : IO Unit :=
@@ -173,12 +195,10 @@ def main : IO Unit := helper "probe""#,
   discard (IO.Process.output { cmd })
 def main : IO Unit := helper "probe""#,
     `main, "unauthorized process creation: helper"),
-  ("shared wrapper via run", r#"@[noinline] def helper (cmd : String) : IO Unit :=
-  discard (IO.Process.run { cmd })
-def main : IO Unit := helper "probe""#,
-    `main, "unauthorized process creation: IO.Process.run"),
   ("captured process function",
-    r#"def captured := @IO.Process.output
+    r#"@[noinline] def keep (operation : IO.Process.SpawnArgs → Option String → IO IO.Process.Output) :=
+  some operation
+@[noinline] def captured (_ : Nat) := keep @IO.Process.output
 def main : IO Unit := pure ()"#,
     `captured, "unauthorized process creation"),
   ("dynamic loading",
@@ -194,6 +214,27 @@ def main : IO Unit := discard probe"#,
 attribute [extern "lean_io_process_spawn"] fallback
 def main : IO Unit := discard (fallback { cmd := "probe" })"#,
     `main, "unauthorized process creation at fallback"),
+  ("late extern fallback body",
+    r#"@[noinline] def fallback (args : IO.Process.SpawnArgs) : IO UInt32 := do
+  discard (IO.Process.spawn args)
+  pure 0
+attribute [extern "lean_io_process_get_pid"] fallback
+def main : IO Unit := pure ()"#,
+    `fallback, "unauthorized process creation: fallback references IO.Process.spawn"),
+  ("foreign initializer edge", r#"import Lean.Compiler.InitAttr
+def boot : IO UInt32 := do
+  discard (IO.Process.spawn { cmd := "probe" })
+  pure 0
+@[extern "lean_io_process_get_pid", init boot] opaque foreignValue : UInt32
+def main : IO Unit := pure ()"#,
+    `foreignValue, "unauthorized process creation: boot references IO.Process.spawn"),
+  ("private late extern",
+    r#"module
+@[noinline] private def fallback (args : IO.Process.SpawnArgs) : IO (IO.Process.Child args.toStdioConfig) :=
+  throw (IO.userError args.cmd)
+attribute [extern "lean_io_process_spawn"] fallback
+public def main : IO Unit := discard (fallback { cmd := "probe" })"#,
+    `main, "unauthorized process creation at _private.Probe"),
   ("local csimp", r#"import Lean.Compiler.CSimpAttr
 @[noinline] def process := @IO.Process.output
 section
@@ -222,34 +263,92 @@ def boot : IO Nat := do
   #[operation]
 def probe := keep @IO.Process.output"#)]
 
-private def controls (sysroot root : FilePath) (worker : Name) : IO Unit := do
+private partial def hasProcessPap : IR.FnBody → Bool
+  | .vdecl _ _ (.pap target _) body =>
+    target == output || target == output ++ `_boxed || hasProcessPap body
+  | .jdecl _ _ value body => hasProcessPap value || hasProcessPap body
+  | .case _ _ _ alternatives => alternatives.any (hasProcessPap ·.body)
+  | body => !body.isTerminal && hasProcessPap body.body
+
+private def rebuildWithoutDispatch (root dir : FilePath) (source : String) : IO Unit := do
+  let isolated := dir / "cli"
+  IO.FS.createDirAll (isolated / ".lake/packages")
+  let copy (paths : Array String) (dest : FilePath) : IO Unit := do
+    let result ← IO.Process.output {
+      cmd := "cp"
+      args := #["-R"] ++ paths ++ #[dest.toString]
+      cwd := some root
+    }
+    unless result.exitCode == 0 do throw (IO.userError s!"copy isolated CLI inputs: {result.stderr}")
+  copy #["Main.lean", "Concrete", "Concrete.lean", "ConcreteSpec", "ConcreteSpec.lean",
+    "lakefile.toml", "lake-manifest.json", "lean-toolchain"] isolated
+  copy #[".lake/packages/lean-compiler-backend"] (isolated / ".lake/packages")
+  -- Cached object traces name the original paths. Build the dependency here as well.
+  let dependencyBuild := isolated / ".lake/packages/lean-compiler-backend/.lake/build"
+  if ← dependencyBuild.pathExists then IO.FS.removeDirAll dependencyBuild
+  IO.FS.writeFile (isolated / "Concrete/Native/Process.lean") source
+  let cmd := (← IO.appPath).toString
+  let built ← IO.Process.output { cmd, args := #["build", "concrete"], cwd := some isolated }
+  unless built.exitCode == 0 do
+    throw (IO.userError s!"building isolated dispatch control: {built.stdout}{built.stderr}")
+  let result ← IO.Process.output { cmd, args := #["Main"], cwd := some isolated }
+  let failure := if result.exitCode == 0 then .ok () else .error result.stderr
+  expectFailure "removed legitimate dispatch" "does not reach its authorized dispatch" failure
+
+private def checkProbe (sysroot dir : FilePath) (fixture : String × String × Name × String) :
+    IO Unit := do
+  let (label, source, entry, message) := fixture
+  let env ← compileFixture sysroot dir `Probe source
+  IO.ofExcept (checkMain env `Probe)
+  let graph := readGraph env
+  if label == "captured process function" then
+    let some idx := env.getModuleIdx? `Probe | throw (IO.userError "missing compiled Probe")
+    unless (declsFor env idx).any (·.casesOn (fun _ _ _ body _ => hasProcessPap body)
+        (fun _ _ _ _ => false)) do
+      throw (IO.userError "captured process control did not emit a process .pap")
+  if label == "late extern at effective caller" then
+    let some decl := graph.find? `fallback | throw (IO.userError "missing late extern declaration")
+    unless decl.casesOn (fun _ _ _ _ _ => true) (fun _ _ _ _ => false) &&
+        (getExternAttrData? env `fallback).isSome do
+      throw (IO.userError "late extern control requires a foreign attribute on an IR body")
+  let allowlist := if label == "late extern fallback body" then
+    permittedRuntimePrimitives.insert `fallback [.standard `all "lean_io_process_get_pid"]
+  else if label == "foreign initializer edge" then
+    permittedRuntimePrimitives.insert `foreignValue [.standard `all "lean_io_process_get_pid"]
+  else permittedRuntimePrimitives
+  if label == "late extern fallback body" then
+    discard <| IO.ofExcept (walk env graph Name.anonymous #[entry] allowlist)
+  expectFailure label message (walk env graph Name.anonymous #[entry] allowlist (scanBodies := true))
+
+private def checkStartup (sysroot dir : FilePath) (fixture : String × String) : IO Unit := do
+  let (label, source) := fixture
+  let env ← compileFixture sysroot dir `Probe (source ++ "\ndef main : IO Unit := pure ()\n")
+  let some idx := env.getModuleIdx? `Probe | throw (IO.userError "missing compiled Probe")
+  let all := readGraph env
+  discard <| IO.ofExcept (walk env all Name.anonymous #[`main])
+  let decls := declsFor env idx
+  let explicit ← IO.ofExcept (registeredInitRoots env idx decls)
+  let startup ← if label == "dead zero-argument initializer" then do
+      unless explicit.isEmpty do throw (IO.userError "unexpected explicit initializer")
+      let emitted ← IO.FS.readFile (dir / "Probe.c")
+      unless (emitted.splitOn "_init_l_probe()").length > 1 do
+        throw (IO.userError "control did not emit an _init_ call for probe")
+      pure (valueInitRoots decls)
+    else pure explicit
+  expectFailure label "unauthorized process creation" (walk env all Name.anonymous startup)
+
+/-- Run each fixture in its own process so its imported compiler environment is
+released before loading the next fixture or rebuilding the isolated CLI. -/
+private def controls (sysroot root : FilePath) : IO Unit := do
   let dir := root / ".lake" / s!"spawn-controls-{← IO.monoNanosNow}"
+  IO.FS.createDirAll dir
   try
-    for (label, source, entry, message) in probeCases do
-      let env ← compileFixture sysroot dir `Probe source
-      IO.ofExcept (checkMain env `Probe)
-      let graph := readGraph env
-      if label == "late extern at effective caller" then
-        let some decl := graph.find? `fallback | throw (IO.userError "missing late extern declaration")
-        unless decl.casesOn (fun _ _ _ _ _ => true) (fun _ _ _ _ => false) &&
-            (getExternAttrData? env `fallback).isSome do
-          throw (IO.userError "late extern control requires a foreign attribute on an IR body")
-      expectFailure label message (walk env graph worker #[entry])
-    for (label, source) in startupCases do
-      let env ← compileFixture sysroot dir `Probe (source ++ "\ndef main : IO Unit := pure ()\n")
-      let some idx := env.getModuleIdx? `Probe | throw (IO.userError "missing compiled Probe")
-      let all := readGraph env
-      discard <| IO.ofExcept (walk env all worker #[`main])
-      let decls := declsFor env idx
-      let explicit ← IO.ofExcept (registeredInitRoots env idx decls)
-      let startup ← if label == "dead zero-argument initializer" then do
-          unless explicit.isEmpty do throw (IO.userError "unexpected explicit initializer")
-          let emitted ← IO.FS.readFile (dir / "Probe.c")
-          unless (emitted.splitOn "_init_l_probe()").length > 1 do
-            throw (IO.userError "control did not emit an _init_ call for probe")
-          pure (valueInitRoots env decls)
-        else pure explicit
-      expectFailure label "unauthorized process creation" (walk env all worker startup)
+    let cmd := (← IO.appPath).toString
+    for (mode, count) in [("probe-control", probeCases.size), ("startup-control", startupCases.size)] do
+      for i in [:count] do
+        let result ← IO.Process.output { cmd, args := #[mode, toString i, dir.toString] }
+        unless result.exitCode == 0 do throw (IO.userError (result.stderr ++ result.stdout))
+        IO.print result.stdout
     let missing ← compileFixture sysroot dir `Probe "def Shadow.main : IO Unit := pure ()"
     expectFailure "missing main" "does not define the executable root main" (checkMain missing `Probe)
     let moduleName := `Concrete.Native.Process
@@ -263,27 +362,25 @@ def AuthorizedJob.start.impostor (s : String) :=
   applyProbe (fun cmd => IO.Process.output { cmd }) s
 end Concrete.NativePolicy
 "#
-    let env ← compileFixture sysroot dir moduleName (source ++ impostor)
+    let shared := r#"
+def unauthorizedSharedWrapper (cmd : String) : IO String := IO.Process.run { cmd }
+"#
+    let env ← compileFixture sysroot dir moduleName (source ++ impostor ++ shared)
       setup.importArts #["--setup", setupPath.toString]
     let all := readGraph env
     let realWorker ← IO.ofExcept (dispatchWorker env all)
     expectFailure "same-module dispatch impostor" "unauthorized process creation"
       (walk env all realWorker #[`Concrete.NativePolicy.AuthorizedJob.start.impostor])
+    let (_, legitimate) ← IO.ofExcept (walk env all realWorker #[dispatch])
+    IO.ofExcept (checkCoverage legitimate)
+    expectFailure "authorized and unauthorized routes through IO.Process.output"
+      "unauthorized process creation: IO.Process.run"
+      (walk env all realWorker #[`unauthorizedSharedWrapper, dispatch])
     let original := "let result ← IO.Process.output authorized.spawnArgs"
     let [before, after] := source.splitOn original
       | throw (IO.userError "dispatch-removal control cannot locate the production edge")
     let altered := before ++ "let result : IO.Process.Output := ⟨0, \"\", \"\"⟩" ++ after
-    discard <| compileFixture sysroot dir moduleName altered setup.importArts
-      #["--setup", setupPath.toString]
-    let cliSetup ← ModuleSetup.load (root / ".lake/build/ir/Main.setup.json")
-    let arts : NameMap ImportArtifacts := cliSetup.importArts
-    let arts := arts.insert `Main ⟨#[#[root / ".lake/build/lib/lean/Main.olean"]]⟩
-    let arts := arts.insert moduleName ⟨#[#[dir / "Concrete/Native/Process.olean"]]⟩
-    let cli ← importModules #[{ module := `Main }] {} (arts := arts)
-    let graph := readGraph cli
-    let alternateWorker ← IO.ofExcept (dispatchWorker cli graph)
-    let (_, reached) ← IO.ofExcept (walk cli graph alternateWorker #[`main])
-    expectFailure "removed legitimate dispatch" "does not reach" (checkCoverage reached)
+    rebuildWithoutDispatch root dir altered
   finally
     IO.FS.removeDirAll dir
 
@@ -293,6 +390,7 @@ private def audit (moduleName : Name) (bin : String) (glibcStatic : Option FileP
     throw (IO.userError "unqualified Lean code generation revision")
   let sysroot ← Lean.findSysroot
   Lean.searchPathRef.set (← Lean.getBuiltinSearchPath sysroot)
+  let install ← Lake.LeanInstall.get sysroot (collocated := true)
   let exe := root / ".lake/build/bin" / bin
   let record := exe.addExtension "audit.sha256"
   if ← record.pathExists then IO.FS.removeFile record
@@ -308,11 +406,11 @@ private def audit (moduleName : Name) (bin : String) (glibcStatic : Option FileP
   for (name, entry) in entries do
     let some olean := entry.olean? | throw (IO.userError s!"missing olean record for {name}")
     let object ← IO.ofExcept (objectPath name olean)
-    let (parts, traces) ← verifyModule name olean object
+    let (parts, traces) ← verifyModule install name olean object
     arts := arts.insert name parts
     files := files ++ parts.toArrays.flatten ++ traces
     objects := objects.push object
-  let env ← importModules #[{ module := moduleName }] {} (loadExts := false) (arts := arts)
+  let env ← importModules #[{ module := moduleName }] {} (loadExts := false) (level := .private) (arts := arts)
   IO.ofExcept (checkMain env moduleName)
   let all := readGraph env
   let mut project := #[]
@@ -328,29 +426,58 @@ private def audit (moduleName : Name) (bin : String) (glibcStatic : Option FileP
       startup := startup ++ (← IO.ofExcept (initRoots env idx decls))
   unless moduleCount == objects.size do
     throw (IO.userError "Lake module artifact records differ from the compiled import closure")
-  let linkFiles ← verifyLink moduleName sysroot exe objects glibcStatic runControls
+  let linkFiles ← verifyLink moduleName install exe objects glibcStatic runControls
   let worker ← IO.ofExcept (dispatchWorker env all)
   discard <| IO.ofExcept (walk env all worker startup)
   let (_, reachedFromMain) ← IO.ofExcept (walk env all worker #[`main])
   IO.ofExcept (checkCoverage reachedFromMain)
   let allowlist := if moduleName == `Main then permittedRuntimePrimitives.erase `IO.appPath
     else permittedRuntimePrimitives
-  let (inventory, _) ← IO.ofExcept (walk env all worker (project ++ startup) allowlist)
+  let (inventory, _) ← IO.ofExcept (walk env all worker (project ++ startup) allowlist (scanBodies := true))
   IO.ofExcept (checkInventory inventory allowlist)
   writeAuditRecord exe (files ++ objects ++ linkFiles)
   IO.println s!"ok   {moduleName}: audited {project.size} project IR declarations"
   if runControls then
     expectFailure "stale inventory" "stale runtime primitive probe"
       (checkInventory inventory (allowlist.insert `probe [.standard `all "lean_io_process_get_pid"]))
-    controls sysroot root worker
+    controls sysroot root
+
+def runFixture (mode index dir : String) : IO Unit := do
+  let some i := index.toNat? | throw (IO.userError "invalid audit fixture index")
+  let sysroot ← Lean.findSysroot
+  Lean.searchPathRef.set (← Lean.getBuiltinSearchPath sysroot)
+  if mode == "probe-control" then
+    let some fixture := probeCases[i]? | throw (IO.userError "unknown probe fixture")
+    checkProbe sysroot ⟨dir⟩ fixture
+  else
+    let some fixture := startupCases[i]? | throw (IO.userError "unknown startup fixture")
+    checkStartup sysroot ⟨dir⟩ fixture
 
 end ConcreteAudit
 
-def main (args : List String) : IO Unit := do
+def main (args : List String) : IO UInt32 := do
   match args with
-  | ["Main"] => ConcreteAudit.audit `Main "concrete"
-  | ["Main", "--controls"] => ConcreteAudit.audit `Main "concrete" (runControls := true)
-  | ["PackageMain"] => ConcreteAudit.audit `PackageMain "packaged-concrete"
-  | ["PackageMain", staticLib] =>
+  | ["Main"] => do
+    ConcreteAudit.audit `Main "concrete"
+    return 0
+  | ["Main", "--controls"] => do
+    ConcreteAudit.audit `Main "concrete" (runControls := true)
+    return 0
+  | ["PackageMain"] => do
+    ConcreteAudit.audit `PackageMain "packaged-concrete"
+    return 0
+  | ["PackageMain", staticLib] => do
     ConcreteAudit.audit `PackageMain "packaged-concrete" (some ⟨staticLib⟩)
-  | _ => throw (IO.userError "usage: audit-spawn ROOT")
+    return 0
+  | ["probe-control", index, dir] | ["startup-control", index, dir] =>
+    ConcreteAudit.runFixture (args.headD "") index dir
+    return 0
+  | "build" :: target :: rest =>
+    let (options, targets) := rest.partition (·.startsWith "--packages=")
+    ConcreteAudit.buildAudited target options.toArray targets.toArray
+    return 0
+  | _ =>
+    let some cc ← IO.getEnv "CONCRETE_AUDIT_REAL_CC"
+      | throw (IO.userError "usage: audit-spawn ROOT | build TARGET")
+    let some target ← IO.getEnv "CONCRETE_AUDIT_TARGET" | throw (IO.userError "missing link target")
+    ConcreteAudit.runCompiler cc target args

@@ -2245,13 +2245,13 @@ private def expectFailure (what diagnostic : String) (result : Except String Uni
 open Lean Elab Command in
 run_cmd do
   for (cmd, args) in [
-      ("lake", #["--no-cache", "build", "concrete"]),
       ("lake", #["-d", "scripts/checks/compiler/spawn-audit", "--no-cache", "build", "audit-spawn"]),
+      (".lake/spawn-audit/bin/audit-spawn", #["build", "concrete"]),
       (".lake/spawn-audit/bin/audit-spawn", #["Main", "--controls"])] do
     let result ← IO.Process.output { cmd, args }
     unless result.exitCode == 0 do
       throwError "development CLI audit ({cmd}):\n{result.stdout}{result.stderr}"
-    if cmd == ".lake/spawn-audit/bin/audit-spawn" then IO.print result.stdout
+    if args == #["Main", "--controls"] then IO.print result.stdout
 
 -- The semantic-binder audit of the LLVM roots and statements follows the registered pass lists
 -- through every slot's realized handoff; the production audit and its controls need more than

@@ -3,10 +3,71 @@ import Lean.Setup
 import Lake.Build.Trace
 import Lake.Build.ModuleArtifacts
 import Lake.Config.InstallPath
+import Lake.Util.Proc
+import Concrete.Artifact.Sha256
 
 open Lean System
 
 namespace ConcreteAudit
+
+private def digestHex (stream : Concrete.Artifact.Sha256.Stream) : IO String := do
+  let some bytes := stream.finish | throw (IO.userError "file exceeds SHA-256 length limit")
+  let hex := "0123456789abcdef".toList.toArray
+  return bytes.data.foldl (fun s b => s.push hex[b.toNat / 16]! |>.push hex[b.toNat % 16]!) ""
+
+private def hashFile (path : FilePath) : IO String := do
+  let handle ← IO.FS.Handle.mk path .read
+  let mut stream := Concrete.Artifact.Sha256.Stream.empty
+  repeat
+    let chunk ← handle.read (64 * 1024)
+    if chunk.isEmpty then break
+    stream := stream.update chunk
+  digestHex stream
+
+private def receiptPath (exe : FilePath) : FilePath := exe.addExtension "link-receipt.json"
+
+/-- Lake invokes this executable as its C driver. For the audited target, the real
+driver receives a fresh snapshot of Lake's response bytes. Record those bytes'
+digest and the resulting executable's digest only after a successful link. -/
+def runCompiler (cc target : String) (args : List String) : IO UInt32 := do
+  if let ["-o", path, response] := args then
+    let exe := FilePath.mk path
+    if exe.fileName == target then
+      let rsp := exe.addExtension "rsp"
+      unless response == s!"@{rsp}" do throw (IO.userError "unexpected Lake driver arguments")
+      let receipt := receiptPath exe
+      if ← receipt.pathExists then IO.FS.removeFile receipt
+      let bytes ← IO.FS.readBinFile rsp
+      let snapshot := exe.addExtension s!"audit-{← IO.monoNanosNow}.rsp"
+      try
+        let handle ← IO.FS.Handle.mk snapshot .writeNew
+        handle.write bytes
+        handle.flush
+        let status ← (← IO.Process.spawn { cmd := cc, args := #["-o", path, s!"@{snapshot}"] }).wait
+        if status != 0 then return status
+        let responseHash ← digestHex (Concrete.Artifact.Sha256.Stream.empty.update bytes)
+        IO.FS.writeFile receipt (toJson (responseHash, ← hashFile exe)).compress
+        return 0
+      finally
+        IO.FS.removeFile snapshot
+  (← IO.Process.spawn { cmd := cc, args := args.toArray }).wait
+
+/-- Force Lake to link the target through the recording driver, retaining its
+normal module/object build, response generation and trace production. -/
+def buildAudited (target : String) (options extraTargets : Array String) : IO Unit := do
+  let some cc ← (do return (← IO.getEnv "LEAN_CC") <|> (← IO.getEnv "CONCRETE_SLICE0_CLANG"))
+    | throw (IO.userError "missing pinned compiler for audited build")
+  let exe := FilePath.mk ".lake/build/bin" / target
+  for path in #[exe, receiptPath exe, exe.addExtension "trace"] do
+    if ← path.pathExists then IO.FS.removeFile path
+  let status ← (← IO.Process.spawn {
+    cmd := "lake"
+    args := #["--no-cache", "--fail-fast"] ++ options ++ #["build", target] ++ extraTargets
+    env := #[("LEAN_CC", some (← IO.appPath).toString),
+      ("CONCRETE_AUDIT_REAL_CC", some cc), ("CONCRETE_AUDIT_TARGET", some target)]
+  }).wait
+  unless status == 0 && (← receiptPath exe |>.pathExists) do
+    throw (IO.userError s!"Lake did not produce a recorded link for {target}")
 
 private def readResponse (contents : String) : Except String (Array String) := do
   let lines := (contents.splitOn "\n").dropLast
@@ -32,31 +93,59 @@ def checkResponse (args : Array String) (objects : Array FilePath) (flags : Arra
   unless args.extract objects.size args.size == flags do
     throw "unexpected non-object link arguments"
 
+private def checkCommand (data : Json) (allowed : Array String) (diagnostic : String) :
+    IO Unit := do
+  let log ← IO.ofExcept (data.getObjValAs? (Array Json) "log")
+  let commands ← log.filterMapM fun entry => do
+    let message ← IO.ofExcept (entry.getObjValAs? String "message")
+    return if message.startsWith ".> " then some message else none
+  let #[command] := commands | throw (IO.userError diagnostic)
+  unless allowed.contains command do throw (IO.userError diagnostic)
+
+private def checkInput (inputs : Array Json) (name caption : String) (hash : Lake.Hash) : IO Unit := do
+  let selected := inputs.filter fun entry =>
+    match entry.getArr? with
+    | .ok fields =>
+      (fields[0]?.bind (·.getStr?.toOption)).any fun label =>
+        label == name || label.startsWith (name ++ ": ")
+    | .error _ => false
+  unless selected == #[toJson (caption, hash.toString)] do
+    throw (IO.userError s!"unexpected Lake trace input {name}")
+
+private def checkPureInput {α : Type} [ToString α] [Lake.ComputeHash α Id] (inputs : Array Json)
+    (label : String) (value : α) : IO Unit :=
+  checkInput inputs label s!"{label}: {value}" (Lake.pureHash value)
+
+private def deploymentTarget : IO (Option String) := do
+  if Platform.isOSX then
+    return some ((← IO.getEnv "MACOSX_DEPLOYMENT_TARGET").getD "99.0")
+  return none
+
 /-- Read Lake's real link command and the exact object hashes recorded by that build. -/
 private def checkTrace (data : Json) (command : String) (moduleName : Name)
-    (exe : FilePath) (objects : Array FilePath) : IO Unit := do
-  let part (j : Json) (field : String) := IO.ofExcept (j.getObjVal? field)
-  unless (← IO.ofExcept ((← part data "synthetic").getBool?)) == false &&
-      (← IO.ofExcept ((← part data "schemaVersion").getStr?)) == "2025-09-10" do
+    (exe : FilePath) (objects : Array FilePath) (exeFlags : Array String)
+    (deployment : Option String) : IO Unit := do
+  unless (data.getObjValAs? Bool "synthetic").toOption == some false &&
+      (data.getObjValAs? String "schemaVersion").toOption == some "2025-09-10" do
     throw (IO.userError "unsupported Lake executable trace")
-  let log ← IO.ofExcept ((← part data "log").getArr?)
-  let commands ← log.filterMapM fun entry => do
-    let message ← IO.ofExcept ((← part entry "message").getStr?)
-    return if message.startsWith ".> " then some message else none
-  unless commands == #[command] do throw (IO.userError "unexpected Lake link invocation")
+  checkCommand data #[command] "unexpected Lake link invocation"
   let digest ← Lake.computeBinFileHash exe
-  unless (← IO.ofExcept ((← part data "outputs").getStr?)) == digest.toString do
+  unless (← IO.ofExcept (data.getObjValAs? String "outputs")) == digest.toString do
     throw (IO.userError "executable bytes differ from Lake trace")
-  let inputs ← IO.ofExcept ((← part data "inputs").getArr?)
+  let inputs ← IO.ofExcept (data.getObjValAs? (Array Json) "inputs")
   let child (children : Array Json) (label : String) : IO (Array Json) := do
     let hits := children.filterMap fun j => do
-      let fields ← j.getArr?.toOption
-      let name ← fields[0]?.bind (·.getStr?.toOption)
-      guard (name == label)
-      fields[1]?.bind (·.getArr?.toOption)
+      let #[name, entries] ← j.getArr?.toOption | none
+      guard (name == .str label)
+      entries.getArr?.toOption
     let #[hit] := hits | throw (IO.userError s!"missing or ambiguous trace input {label}")
     return hit
+  checkPureInput inputs "LeanExe.exeOnlyLinkArgs" exeFlags
+  if let some version := deployment then
+    checkPureInput inputs "MACOSX_DEPLOYMENT_TARGET" version
   let linkInfo ← child inputs s!"{moduleName}:linkInfo"
+  checkPureInput linkInfo "Module.moreLinkArgs" (#[] : Array String)
+  checkInput linkInfo "Module.moreLinkLibs" "Module.moreLinkLibs" Lake.Hash.nil
   let entries ← child linkInfo "Module.moreLinkObjs"
   unless entries.size == objects.size do throw (IO.userError "unexpected Lake link object count")
   for (entry, object) in entries.zip objects do
@@ -67,7 +156,7 @@ private def checkTrace (data : Json) (command : String) (moduleName : Name)
 
 /-- Reconcile the object with the same Lean compile that produced the audited artifacts.
 The C output is identified by Lake's hash in the object trace. Its bytes need no parsing. -/
-def verifyModule (name : Name) (olean object : FilePath) : IO (ImportArtifacts × Array FilePath) := do
+def verifyModule (install : Lake.LeanInstall) (name : Name) (olean object : FilePath) : IO (ImportArtifacts × Array FilePath) := do
   let leanTrace := olean.withExtension "trace"
   let objectTrace := object.addExtension "trace"
   let readTrace (path : FilePath) : IO Json := do
@@ -93,6 +182,16 @@ def verifyModule (name : Name) (olean object : FilePath) : IO (ImportArtifacts �
     throw (IO.userError s!"object bytes differ from compilation trace: {object}")
   let inputs ← IO.ofExcept (build.getObjValAs? (Array Json) "inputs")
   let cFile := FilePath.mk ((object.toString.dropEnd ".o.export".length).toString)
+  let flags := #["-O3", "-DNDEBUG", "-DLEAN_EXPORTING"]
+  checkPureInput inputs "traceArgs" flags
+  let compileCommand (compiler : FilePath) (ccFlags : Array String) :=
+    Lake.mkCmdLog {
+      cmd := compiler.toString
+      args := #["-c", "-o", object.toString, cFile.toString, "-I", install.includeDir.toString] ++
+        ccFlags ++ flags
+    }
+  checkCommand build #[compileCommand install.cc install.ccFlags,
+    compileCommand (← IO.appPath) install.cFlags] s!"unexpected object compilation arguments: {object}"
   let expected := toJson (cFile.toString, outputs.c.hash.toString)
   unless inputs.any (fun input => match input.getArr? with
     | .ok #[.str label, .arr children] => label == s!"{name}:c" && children.contains expected
@@ -114,28 +213,59 @@ private def linkControls (args : Array String) (objects : Array FilePath) (flags
   check "object without audited module" "linked objects do not correspond one-to-one with audited modules"
     (#[extra.toString] ++ args)
 
-def verifyLink (moduleName : Name) (sysroot exe : FilePath) (objects : Array FilePath)
-    (glibcStatic : Option FilePath) (runControls := false) : IO (Array FilePath) := do
-  let install ← Lake.LeanInstall.get sysroot (collocated := true)
+private def verifyLinkInputs (moduleName : Name) (install : Lake.LeanInstall) (exe response : FilePath)
+    (objects : Array FilePath) (packageFlags : Array String) : IO (Array String) := do
   let rsp := exe.addExtension "rsp"
   let trace := exe.addExtension "trace"
-  let args ← IO.ofExcept (readResponse (← IO.FS.readFile rsp))
-  let packageFlags := glibcStatic.toArray.flatMap fun path =>
-    #["-static-pie", s!"-L{path}"]
-  let flags := packageFlags ++ #["-L", install.leanLibDir.toString] ++ install.ccLinkStaticFlags
+  let receipt := receiptPath exe
+  let bytes ← IO.FS.readBinFile response
+  let (responseHash, exeHash) ← IO.ofExcept <|
+    Json.parse (← IO.FS.readFile receipt) >>= fromJson? (α := String × String)
+  unless responseHash == (← digestHex (Concrete.Artifact.Sha256.Stream.empty.update bytes)) &&
+      exeHash == (← hashFile exe) do
+    throw (IO.userError "link response or executable differs from the producer record")
+  let some contents := String.fromUTF8? bytes | throw (IO.userError "link response is not UTF-8")
+  let args ← IO.ofExcept (readResponse contents)
+  let flags := packageFlags ++ #["-L", install.leanLibDir.toString] ++ install.linkStaticFlags
   IO.ofExcept (checkResponse args objects flags)
   let data ← IO.ofExcept (Json.parse (← IO.FS.readFile trace))
-  checkTrace data s!".> {install.cc} -o {exe} @{rsp}" moduleName exe
-    ((args.take objects.size).map FilePath.mk)
-  if runControls then linkControls args objects flags
-  return #[trace, rsp, exe]
+  let deployment ← deploymentTarget
+  let command := Lake.mkCmdLog {
+    cmd := (← IO.appPath).toString
+    args := #["-o", exe.toString, s!"@{rsp}"]
+    env := deployment.toArray.map fun version => ("MACOSX_DEPLOYMENT_TARGET", some version)
+  }
+  checkTrace data command moduleName exe ((args.take objects.size).map FilePath.mk)
+    packageFlags deployment
+  return args
+
+def verifyLink (moduleName : Name) (install : Lake.LeanInstall) (exe : FilePath)
+    (objects : Array FilePath) (glibcStatic : Option FilePath) (runControls := false) :
+    IO (Array FilePath) := do
+  let rsp := exe.addExtension "rsp"
+  let packageFlags := glibcStatic.toArray.flatMap fun path => #["-static-pie", s!"-L{path}"]
+  let args ← verifyLinkInputs moduleName install exe rsp objects packageFlags
+  if runControls then
+    let flags := packageFlags ++ #["-L", install.leanLibDir.toString] ++ install.linkStaticFlags
+    linkControls args objects flags
+    let altered := exe.addExtension s!"control-{← IO.monoNanosNow}.rsp"
+    let first :: second :: rest := (← IO.FS.readFile rsp).splitOn "\n"
+      | throw (IO.userError "response control needs two linked objects")
+    try
+      IO.FS.writeFile altered ("\n".intercalate (second :: first :: rest))
+      let mismatch ← (verifyLinkInputs moduleName install exe altered objects packageFlags).toBaseIO
+      let .error error := mismatch | throw (IO.userError "response mismatch control passed")
+      unless toString error == "link response or executable differs from the producer record" do
+        throw error
+      IO.println "ok   link control: response differs from producer record"
+    finally
+      IO.FS.removeFile altered
+  return #[exe.addExtension "trace", rsp, receiptPath exe, exe]
 
 def writeAuditRecord (exe : FilePath) (files : Array FilePath) : IO Unit := do
   let mut record := #[]
   for file in files do
-    let result ← IO.Process.output { cmd := "sha256sum", args := #[file.toString] }
-    unless result.exitCode == 0 do throw (IO.userError s!"hashing {file}: {result.stderr}")
-    record := record.push result.stdout
+    record := record.push s!"{← hashFile file}  {file}\n"
   IO.FS.writeFile (exe.addExtension "audit.sha256") (String.join record.toList)
 
 end ConcreteAudit
