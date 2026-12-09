@@ -22,10 +22,13 @@ the constructor, the field and the raw projection anywhere outside this module, 
 `CheckM.run` only at the single pinned site of each budget wrapper. The module exposes only
 `Monad`, the charges `tick` and `chargeCount`, the refusal `reject` and the runner. There is no
 `MonadStateOf`, `MonadExceptOf` (so no `tryCatch`, `orElse` or `tryFinally`), `MonadControl` or
-transparent state-passing view. -/
+transparent state-passing view. The private field `spends` makes the budget monotone: a check
+that succeeds never returns more budget than it received (`CheckM.run_le`), so the work a run
+spends is the difference of its budgets. -/
 structure CheckM (α : Type) where
   private mk ::
   private step : Nat → Except CheckFailure (α × Nat)
+  private spends : ∀ budget value remaining, step budget = .ok (value, remaining) → remaining ≤ budget
 
 namespace CheckM
 
@@ -33,14 +36,24 @@ namespace CheckM
 def run (check : CheckM α) (budget : Nat) : Except CheckFailure (α × Nat) :=
   check.step budget
 
+/-- A successful run returns at most the budget it received. -/
+theorem run_le {check : CheckM α} {budget : Nat} {value : α} {remaining : Nat}
+    (ran : check.run budget = .ok (value, remaining)) : remaining ≤ budget :=
+  check.spends budget value remaining ran
+
 protected def pure (a : α) : CheckM α :=
-  ⟨fun remaining => .ok (a, remaining)⟩
+  ⟨fun remaining => .ok (a, remaining), fun _ _ _ ran => by cases ran; exact Nat.le_refl _⟩
 
 protected def bind (first : CheckM α) (next : α → CheckM β) : CheckM β :=
   ⟨fun remaining =>
     match first.step remaining with
     | .ok (a, rest) => (next a).step rest
-    | .error failure => .error failure⟩
+    | .error failure => .error failure, fun budget value remaining ran => by
+    split at ran
+    · rename_i a rest firstRan
+      exact Nat.le_trans ((next a).spends rest value remaining ran)
+        (first.spends budget a rest firstRan)
+    · cases ran⟩
 
 instance instMonad : Monad CheckM where
   pure := CheckM.pure
@@ -57,9 +70,10 @@ theorem run_bind (first : CheckM α) (next : α → CheckM β) (budget : Nat) :
 
 theorem ext {first second : CheckM α} (same : ∀ budget, first.run budget = second.run budget) :
     first = second := by
-  obtain ⟨step⟩ := first
-  obtain ⟨step'⟩ := second
-  exact congrArg CheckM.mk (funext same)
+  obtain ⟨step, _⟩ := first
+  obtain ⟨step', _⟩ := second
+  obtain rfl : step = step' := funext same
+  rfl
 
 instance : LawfulMonad CheckM := LawfulMonad.mk'
   (id_map := fun x => ext fun budget => by
@@ -74,10 +88,16 @@ instance : LawfulMonad CheckM := LawfulMonad.mk'
 end CheckM
 
 def tick (site : Occurrence) : CheckM Unit :=
-  ⟨Validation.Checker.tick ⟨⟨``Validation.Checker.tick, 1⟩, site⟩⟩
+  ⟨Validation.Checker.tick ⟨⟨``Validation.Checker.tick, 1⟩, site⟩, fun budget _ remaining ran => by
+    cases budget with
+    | zero => cases ran
+    | succ budget =>
+      cases (rfl : Validation.Checker.tick (⟨⟨``Validation.Checker.tick, 1⟩, site⟩ : CheckFailure)
+        (budget + 1) = .ok ((), budget)).symm.trans ran
+      exact Nat.le_succ _⟩
 
 def reject {α : Type} (rule : RuleId) (site : Occurrence) : CheckM α :=
-  ⟨fun _ => .error ⟨rule, site⟩⟩
+  ⟨fun _ => .error ⟨rule, site⟩, fun _ _ _ ran => by cases ran⟩
 
 /-- A tick in terms of the shared checker step. It is not `@[simp]`: as a rewrite it would preempt
 `run_tick_zero` and `run_tick_succ`, which state the result for a literal budget without the
@@ -130,7 +150,11 @@ class EqualityWork (α : Type) where
 def chargeCount (site : Occurrence) (count : Nat) : CheckM Unit :=
   ⟨fun remaining =>
     if count ≤ remaining then .ok ((), remaining - count)
-    else .error ⟨⟨``Validation.Checker.tick, 1⟩, site⟩⟩
+    else .error ⟨⟨``Validation.Checker.tick, 1⟩, site⟩, fun budget _ remaining ran => by
+    split at ran
+    · cases ran
+      exact Nat.sub_le budget count
+    · cases ran⟩
 
 theorem CheckM.run_chargeCount (site : Occurrence) (count budget : Nat) :
     (chargeCount site count).run budget =
