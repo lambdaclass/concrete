@@ -3,7 +3,7 @@
 
   export_inventory.py meta FILE            lean version, exporter version, format version
   export_inventory.py theorems FILE        every exported theorem's name (encoded), one per line
-  export_inventory.py axioms FILE          every exported axiom's name (dotted), one per line
+  export_inventory.py axioms FILE          every exported axiom's name (encoded), one per line
   export_inventory.py names FILE           every exported declaration's name (encoded), one per line
   export_inventory.py encode FILE          every name of the stream's name table (encoded), one per line
   export_inventory.py decls FILE           every exported declaration in the canonical declaration
@@ -226,7 +226,8 @@ def main(argv):
     elif cmd == "names":
         print("\n".join(decl_names_all(path)))
     elif cmd == "axioms":
-        print("\n".join(decl_names(path, "axiom")))
+        for name in decl_names(path, "axiom", encoded=True):
+            print(name)
     elif cmd == "swap" and len(argv) == 6:
         a, b, out = argv[3], argv[4], argv[5]
         names, shown = name_table(path, encoded=True), name_table(path)

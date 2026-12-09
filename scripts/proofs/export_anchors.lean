@@ -20,9 +20,14 @@ def encode : Name → String
   | .str p s => encode p ++ s!"s{s.utf8ByteSize}:{s}"
   | .num p n => encode p ++ s!"n{n}:"
 
+def checkControlCharacters (s : String) : IO Unit := do
+  if s.toList.any (fun c => c.toNat < 32 || c.toNat == 127) then
+    throw (IO.userError "control character in anchor name")
+
 def checkedName (s : String) : IO Name := do
   let some n := Syntax.decodeNameLit ("`" ++ s)
     | throw (IO.userError s!"invalid anchor name {s}")
+  checkControlCharacters (encode n)
   return n
 
 def main (args : List String) : IO Unit := do
@@ -35,6 +40,5 @@ def main (args : List String) : IO Unit := do
     for ci in data.constants do
       let .thmInfo thm := ci | continue
       let name := encode thm.name
-      if name.toList.any (fun c => c.toNat < 32 || c.toNat == 127) then
-        throw (IO.userError s!"control character in theorem name from {moduleLabel}")
+      checkControlCharacters name
       IO.println s!"{moduleLabel}\t{name}"

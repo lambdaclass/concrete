@@ -158,22 +158,69 @@ check_export() {
   cut -f2 "$TMP/encoded.tsv" | sort -u > "$TMP/population-enc.txt" \
     || { no "could not sort the export selection"; finish; }
   # Read checked-in names and module-local declarations without importing the export root.
-  : > "$TMP/anchor-modules.txt"
+  : > "$TMP/no-modules.txt"
+  cp "$TMP/no-modules.txt" "$TMP/anchor-modules.txt" \
+    || { no "could not initialize the module anchors"; finish; }
+  read_golden_names() {
+    awk -F '\t' '
+      /^#/ { next }
+      NF < 2 || NF > 3 || $1 == "" || seen[$1]++ { exit 1 }
+      { print $1 }
+      END { if (!NR || !length(seen)) exit 1 }
+    ' "$1"
+  }
   if [ "$PROOF_PKG" = Concrete ]; then
     source_modules Concrete > "$TMP/anchor-modules.txt" \
+      && [ -s "$TMP/anchor-modules.txt" ] \
       || { no "could not list Concrete source modules"; finish; }
-    { cut -f1 scripts/proofs/compiler_axioms.golden | sed '/^#/d' &&
-      awk '$1 == "theorem" && $2 ~ /^Concrete[.]/ { print $2 }' tests/golden/slice0_trusted_base.txt &&
-      # The image theorem is named in the composed claim, outside the theorem ledger.
-      sed -nE 's/^composed .*\[Concrete[.]Premises[.]Slice0LCBImage proved by ([^]]+)\].*/\1/p' tests/golden/slice0_trusted_base.txt
-    } | sort -u > "$TMP/anchor-names.txt" \
+    read_golden_names scripts/proofs/compiler_axioms.golden > "$TMP/golden-names.txt" \
       || { no "could not read compiler theorem goldens"; finish; }
+    # The trusted-base ledger has 186 compiler theorems and one spec grammar theorem.
+    # Both SurfacePreparation theorems are compiler declarations under ConcreteSpec.
+    awk '
+      /^theorem / {
+        if ($3 != "axioms:" || seen[$2]++) exit 1
+        if ($2 == "ConcreteSpec.Surface0.grammar0_ll1") { grammar++; next }
+        if ($2 ~ /^Concrete[.]/) compiler++
+        else if ($2 ~ /^ConcreteSpec[.]StageInterface[.]SurfacePreparation[.]prepareSurface0_(preservesLocated|firstTrap)$/) preparation++
+        else exit 1
+        print $2
+      }
+      END { if (grammar != 1 || compiler != 184 || preparation != 2) exit 1 }
+    ' tests/golden/slice0_trusted_base.txt > "$TMP/trusted-names.txt" \
+      || { no "expected 186 unique compiler theorem rows and one spec grammar row in the Slice 0 trusted base"; finish; }
+    # The image theorem is named in the composed claim, outside the theorem ledger.
+    awk '
+      /^composed / {
+        composed++
+        pattern = "\\[Concrete[.]Premises[.]Slice0LCBImage proved by Concrete[.][[:alnum:]_.]+\\]"
+        if (match($0, pattern)) {
+          image = substr($0, RSTART, RLENGTH)
+          sub(/^.* proved by /, "", image)
+          sub(/]$/, "", image)
+          print image
+          images++
+          if (substr($0, RSTART + RLENGTH) ~ pattern) exit 1
+        }
+      }
+      END { if (composed != 1 || images != 1) exit 1 }
+    ' tests/golden/slice0_trusted_base.txt > "$TMP/image-name.txt" \
+      || { no "expected exactly one Slice 0 image theorem in the composed claim"; finish; }
+    sort -u "$TMP/golden-names.txt" "$TMP/trusted-names.txt" "$TMP/image-name.txt" > "$TMP/anchor-names.txt" \
+      || { no "could not combine compiler theorem anchors"; finish; }
   else
-    cut -f1 scripts/proofs/{axioms,evidence_axioms}.golden | sed '/^#/d' | sort -u > "$TMP/anchor-names.txt" \
+    { read_golden_names scripts/proofs/axioms.golden && read_golden_names scripts/proofs/evidence_axioms.golden; } \
+      | sort -u > "$TMP/anchor-names.txt" \
       || { no "could not read specification and evidence theorem goldens"; finish; }
   fi
   "$LAKE" env lean --run scripts/proofs/export_anchors.lean "$TMP/anchor-names.txt" "$TMP/anchor-modules.txt" > "$TMP/anchors.tsv" \
     || { no "could not encode theorem anchors"; finish; }
+  awk -F '\t' -v expected="$(wc -l < "$TMP/anchor-names.txt")" -v pkg="$PROOF_PKG" '
+    NF != 2 || $2 == "" || seen[$0]++ { exit 1 }
+    $1 == "" { names++; next }
+    { modules++ }
+    END { if (names != expected || (pkg == "Concrete" && !modules)) exit 1 }
+  ' "$TMP/anchors.tsv" || { no "incomplete or ambiguous encoded theorem anchors"; finish; }
 
   NALL=$(wc -l < "$TMP/population.txt")
   [ "$NALL" -ge 100 ] && [ "$(wc -l < "$TMP/population-enc.txt")" = "$NALL" ] \
@@ -216,12 +263,18 @@ check_export() {
     || { no "could not compare the export to the independent anchors"; finish; }
   [ -z "$MISSING" ] && ok "the stream covers the independent theorem anchors" \
     || { no "export missing independent anchors: $(head -c 300 <<< "$MISSING")"; finish; }
+  printf '%s\n' $STANDARD_AXIOMS > "$TMP/standard-axioms.txt"
+  "$LAKE" env lean --run scripts/proofs/export_anchors.lean "$TMP/standard-axioms.txt" "$TMP/no-modules.txt" \
+    | cut -f2 | sort -u > "$TMP/standard-axioms-enc.txt" \
+    || { no "could not encode the standard axiom allowlist"; finish; }
+  [ "$(wc -l < "$TMP/standard-axioms-enc.txt")" = "$(wc -l < "$TMP/standard-axioms.txt")" ] \
+    || { no "incomplete or ambiguous encoded standard axiom allowlist"; finish; }
   $INV axioms "$EXPORT" > "$TMP/axioms.txt" \
     || { no "the stream's axioms could not be listed"; finish; }
-  EXTRA=$(comm -23 "$TMP/axioms.txt" <(printf '%s\n' $STANDARD_AXIOMS)) \
+  EXTRA=$(comm -23 "$TMP/axioms.txt" "$TMP/standard-axioms-enc.txt") \
     || { no "could not compare the stream's axioms to the allowlist"; finish; }
-  [ -z "$EXTRA" ] && ok "the export declares only $(echo $(cat "$TMP/axioms.txt"))" \
-    || { no "the export declares non-standard axioms: $(echo $EXTRA)"; finish; }
+  [ -z "$EXTRA" ] && ok "the export declares only allowed axioms" \
+    || { no "the export declares non-standard axioms (encoded): $(echo $EXTRA)"; finish; }
 
   echo "=== S: declaration fidelity ==="
   # Every declaration in the stream (the population and everything it depends on, Lean core included:

@@ -25,8 +25,8 @@ and removes the pristine stream before the next pass starts. CI runs the two
 jobs in parallel after the Lean build on merge candidates. Pull requests run
 the spec and evidence job.
 
-The December 9, 2026 measurements used commit
-`4d0ec4fd0b52bf962e958ef6f6a78ff4b2e40c0a` on `fede-256gb` (Linux
+The December 9, 2026 measurements used tree
+`d2353fc58d5e5ed76bcdfd9cafb973fef70d2067` on `fede-256gb` (Linux
 6.8.0-147-generic, x86-64, AMD Ryzen 9 9950X3D, 30 CPUs available), with Lean
 4.35.0, `LEAN_NUM_THREADS=4`, and warm build and checker caches. GNU time recorded
 elapsed time and peak process RSS for each complete invocation, including all
@@ -40,8 +40,16 @@ controls.
 The compiler stream covered 12,739 distinct golden names and all 146
 theorem-bearing modules among 154 Concrete source modules. Its pristine export
 took 20 seconds, followed by 207 seconds for con-leche and 46 seconds for
-nanoda. The CI jobs log their own elapsed time and peak RSS so queue runs can
-establish the GitHub-hosted cost.
+nanoda. Exported theorem counts include transitive dependencies. To repeat
+the local measurements on a Linux host with GNU time, measure each target
+from outside its Nix shell:
+
+```sh
+LEAN_NUM_THREADS=4 /usr/bin/time -f 'Elapsed: %e s, peak process RSS: %M KiB' \
+  nix develop .#extcheck --command bash scripts/proofs/external.sh compiler
+```
+
+Use `spec` for the spec and evidence run.
 
 The governing owner decisions are 2026-11-08, “yes to 6 things”, item 2 (the
 axioms golden becomes a property check over standard axioms, with only named

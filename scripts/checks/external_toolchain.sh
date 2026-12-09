@@ -10,6 +10,44 @@ trap 'rm -rf "$TMP"' EXIT
 git_sandbox "$TMP/gitconfig"
 BOUNDED_PARENT="$TMP"
 source "$ROOT/scripts/checks/lib/bounded.sh"
+# Rebuild a tiny real root with and without its leaf. The module-local anchor
+# must survive loss of the import, including declarations from the private part.
+mkdir "$TMP/omission"
+(
+  cd "$TMP/omission"
+  export LEAN_PATH="$PWD"
+  cat > Leaf.lean <<'LEAN'
+module
+public theorem leafProof : True := trivial
+private theorem hiddenProof : True := trivial
+LEAN
+  printf 'import Leaf\n' > Root.lean
+  printf 'import Root\n#check leafProof\n' > Check.lean
+  : > names
+  printf 'Leaf\n' > modules
+  bounded_run 30 -- lean -o Leaf.olean Leaf.lean
+  bounded_run 30 -- lean -o Root.olean Root.lean
+  bounded_run 30 -- lean Check.lean
+  bounded_run 30 -- lean --run "$ROOT/scripts/proofs/export_anchors.lean" names modules > before
+  grep -qxF $'Leaf\ts9:leafProof' before
+  grep -qF 's11:hiddenProof' before
+  printf 'import Init\n' > Root.lean
+  bounded_run 30 -- lean -o Root.olean Root.lean
+  rc=0
+  bounded_run 30 -- lean Check.lean > omitted 2>&1 || rc=$?
+  [ "$rc" = 1 ]
+  grep -F 'Unknown identifier `leafProof`' omitted
+  bounded_run 30 -- lean --run "$ROOT/scripts/proofs/export_anchors.lean" names modules > after
+  cmp before after
+
+  printf 'Concrete.«a\tb»\n' > unsafe-name
+  for inputs in 'unsafe-name modules' 'names unsafe-name'; do
+    rc=0
+    bounded_run 30 -- lean --run "$ROOT/scripts/proofs/export_anchors.lean" $inputs > invalid 2>&1 || rc=$?
+    [ "$rc" = 1 ]
+    grep -qF 'control character in anchor name' invalid
+  done
+)
 mkdir -p "$TMP/source" "$TMP/bin" "$TMP/project/scripts/checks/lib" "$TMP/project/scripts/proofs"
 cp "$ROOT/scripts/proofs/"{external.sh,external.pins,lake_tool.sh,lib.sh,theorems.lean,export_anchors.lean,export_inventory.py} "$TMP/project/scripts/proofs/"
 cp "$ROOT/scripts/checks/lib/"{gate_env.sh,git_sandbox.sh,has_match.sh,limits.sh} "$TMP/project/scripts/checks/lib/"
@@ -22,7 +60,13 @@ printf 'ConcreteSpec.theorem000\t\n' > "$TMP/project/scripts/proofs/axioms.golde
 printf 'ConcreteSpec.theorem100\t\n' > "$TMP/project/scripts/proofs/evidence_axioms.golden"
 printf 'Concrete.theorem100\t\n' > "$TMP/project/scripts/proofs/compiler_axioms.golden"
 mkdir -p "$TMP/project/tests/golden"
-printf 'theorem Concrete.theorem098 axioms:\n' > "$TMP/project/tests/golden/slice0_trusted_base.txt"
+TRUSTED="$TMP/project/tests/golden/slice0_trusted_base.txt"
+{
+  printf '%s\n' 'composed fixture [Concrete.Premises.Slice0LCBImage proved by Concrete.theorem186]'
+  printf '%s\n' 'theorem ConcreteSpec.Surface0.grammar0_ll1 axioms:'
+  printf 'theorem Concrete.theorem%03d axioms:\n' $(seq 0 98) $(seq 101 185)
+  printf 'theorem ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_%s axioms:\n' preservesLocated firstTrap
+} > "$TRUSTED"
 git -C "$TMP/source" init -q
 cp "$TMP/project/lean-toolchain" "$TMP/source/lean-toolchain"
 mkdir "$TMP/source/src"
@@ -53,7 +97,7 @@ PY
 cp "$TMP/project/scripts/proofs/external.pins" "$TMP/pins"
 # A small synthetic stream lets the production inventory and all later driver phases run.
 # Only Lean and the independent checkers are stubbed; this is an environment/locking test.
-python3 - "$TMP/stream.ndjson" <<'CONTROL'
+python3 - "$TMP/stream.ndjson" "$TMP/compiler.ndjson" <<'CONTROL'
 import json, sys
 rows=[{"meta": {k: {"version": v} for k,v in [("lean","4.35.0"),("exporter","fixture"),("format","3.1.0")] }},
       {"in":1,"str":{"pre":0,"str":"ConcreteSpec"}},
@@ -65,8 +109,29 @@ for i in range(101):
              {"thm":{"name":i+3,"levelParams":[],"type":1,"value":2+i%2,"all":[]}}]
 with open(sys.argv[1], 'w') as f:
     for r in rows: f.write(json.dumps(r)+'\n')
+rows[1]["str"]["str"] = "Concrete"
+# Trusted-base dependencies are additional declarations. Keep theorem099 and
+# theorem100 last for the isolated module and exporter omission controls.
+dependencies = [
+    {"in": 105, "str": {"pre": 0, "str": "Classical"}},
+    {"in": 106, "str": {"pre": 105, "str": "choice"}},
+    {"axiom": {"name": 106, "levelParams": [], "type": 1, "isUnsafe": False}},
+]
+next_index = 1000
+for name in [f"Concrete.theorem{i:03}" for i in range(101, 187)] + [
+    f"ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0_{suffix}"
+    for suffix in ("preservesLocated", "firstTrap")
+]:
+    parent = 0
+    for part in name.split("."):
+        dependencies.append({"in": next_index, "str": {"pre": parent, "str": part}})
+        parent = next_index
+        next_index += 1
+    dependencies.append({"thm": {"name": parent, "levelParams": [], "type": 1, "value": 2, "all": []}})
+with open(sys.argv[2], 'w') as f:
+    for r in rows[:-4] + dependencies + rows[-4:]:
+        f.write(json.dumps(r)+'\n')
 CONTROL
-sed 's/ConcreteSpec/Concrete/g' "$TMP/stream.ndjson" > "$TMP/compiler.ndjson"
 cat > "$TMP/artifact" <<'CONTROL'
 #!/usr/bin/env bash
 set -eu
@@ -215,11 +280,10 @@ case "${0##*/} $*" in
     esac ;;
   'lake env lean --run scripts/proofs/export_anchors.lean '*)
     while IFS= read -r name; do
-      case "$name" in
-        ConcreteSpec.theorem*) printf '\ts12:ConcreteSpecs10:%s\n' "${name#*.}" ;;
-        Concrete.theorem*) printf '\ts8:Concretes10:%s\n' "${name#*.}" ;;
-        *) exit 91 ;;
-      esac
+      IFS=. read -ra parts <<< "$name"
+      printf '\t'
+      for part in "${parts[@]}"; do printf 's%d:%s' "${#part}" "$part"; done
+      printf '\n'
     done < "$5"
     if grep -qxF Concrete.CompilerOnly "$6"; then
       printf 'Concrete.CompilerOnly\ts8:Concretes10:theorem099\n'
@@ -318,6 +382,14 @@ context = ''.join(k+'='+shlex.quote(os.environ[k])+'\n' for k in keys)
 context += 'STACK_EXPECTATION='+shlex.quote(sys.argv[2])+'\n'
 p.write_text(p.read_text().replace('set -eu\n', 'set -eu\n'+context, 1))
 CONTROL
+assert_no_phase() {
+  if grep -E "$1" "$PHASE_LOG"; then
+    echo "FAIL: unexpected phase matching $1" >&2
+    exit 1
+  else
+    [ "$?" = 1 ]
+  fi
+}
 run_driver() {
   printf '%s\n' "${FIXTURE_STACK_SIZE:-268_435_456}" > "$TMP/stack-expectation"
   local diagnostic=$1
@@ -385,20 +457,21 @@ cmp "$TMP/expected" "$DISPATCH_LOG"
 # Each library root is complete, but the actual export root misses one spec module.
 : > "$PHASE_LOG"
 FIXTURE_INCOMPLETE_EXPORT=1 run_driver 'source modules outside the export root: ConcreteSpec.SpecificationOnly'
-! grep -qxF exporter "$PHASE_LOG"
+assert_no_phase '^exporter$'
 # Complete roots also cannot mask a theorem query running in a smaller environment.
 : > "$PHASE_LOG"
 FIXTURE_INCOMPLETE_ENUMERATOR=1 run_driver 'source modules outside the export theorem environment: ConcreteSpec.SpecificationOnly'
-! grep -qxF exporter "$PHASE_LOG"
+assert_no_phase '^exporter$'
 # A complete import closure can coexist with an empty evidence arm of the export selector.
 head -n -2 "$FIXTURE_STREAM" > "$TMP/spec-only.ndjson"
 : > "$PHASE_LOG"
 FIXTURE_OMIT_EVIDENCE=1 FIXTURE_STREAM="$TMP/spec-only.ndjson" \
   run_driver 'export missing independent anchors: golden theorem s12:ConcreteSpecs10:theorem100'
-! grep -q '^conleche-' "$PHASE_LOG"
+assert_no_phase '^(conleche|nanoda)-'
 # The gate refuses an entirely empty combined selection before calling the exporter.
+: > "$PHASE_LOG"
 FIXTURE_EMPTY_SELECTION=1 run_driver 'population: 0 rows'
-! grep -qxF exporter "$PHASE_LOG"
+assert_no_phase '^exporter$'
 # A complete selection also cannot mask an exporter that drops the evidence theorem.
 FIXTURE_STREAM="$TMP/spec-only.ndjson" \
   run_driver 'theorems missing from the export: s12:ConcreteSpecs10:theorem100'
@@ -406,14 +479,26 @@ FIXTURE_STREAM="$TMP/spec-only.ndjson" \
 mv "$TMP/project/scripts/proofs/"{compiler_axioms.golden,compiler_axioms.hidden}
 : > "$PHASE_LOG"
 FIXTURE_TARGET=compiler run_driver 'could not read compiler theorem goldens'
-! grep -qxF exporter "$PHASE_LOG"
+assert_no_phase '^exporter$'
 mv "$TMP/project/scripts/proofs/"{compiler_axioms.hidden,compiler_axioms.golden}
+cp "$TRUSTED" "$TMP/trusted-base"
+for image_edit in '/^composed /d' '/^composed /p'; do
+  sed "$image_edit" "$TMP/trusted-base" > "$TRUSTED"
+  : > "$PHASE_LOG"
+  FIXTURE_TARGET=compiler run_driver 'expected exactly one Slice 0 image theorem'
+  assert_no_phase '^exporter$'
+done
+sed '/^theorem ConcreteSpec.*preservesLocated /d' "$TMP/trusted-base" > "$TRUSTED"
+: > "$PHASE_LOG"
+FIXTURE_TARGET=compiler run_driver 'expected 186 unique compiler theorem rows'
+assert_no_phase '^exporter$'
+mv "$TMP/trusted-base" "$TRUSTED"
 # Losing a whole compiler module from the root also removes its theorem from the
 # selector. The source list stays complete and must reject that shared failure.
 : > "$PHASE_LOG"
 FIXTURE_TARGET=compiler FIXTURE_OMIT_COMPILER=1 \
   run_driver 'source modules outside the export root: Concrete.CompilerOnly'
-! grep -qxF exporter "$PHASE_LOG"
+assert_no_phase '^exporter$'
 # If the root still reports the module but loses its theorem, the module-local
 # anchor must fail even when the selector and exporter agree.
 sed '/"str": "theorem099"/,+1d' "$FIXTURE_COMPILER_STREAM" > "$TMP/missing-module-theorem.ndjson"
@@ -428,16 +513,16 @@ sed '/^import json, os, re, sys$/a if sys.argv[1].endswith("/compiler.ndjson"): 
 : > "$PHASE_LOG"
 run_driver 'could not generate the cut export'
 grep -qxF 'conleche-spec-dropped.ndjson' "$PHASE_LOG"
-! grep -xE '(conleche|nanoda)-compiler-(cut|dropped)\.ndjson' "$PHASE_LOG"
+assert_no_phase '^(conleche|nanoda)-compiler-(cut|dropped)\.ndjson$'
 cp "$TMP/driver" "$TMP/project/scripts/proofs/external.sh"
-# A complete stream still fails when it declares an axiom outside the allowlist.
+# A single component with the same dotted spelling as an allowed axiom is distinct.
 {
   cat "$FIXTURE_COMPILER_STREAM"
-  printf '%s\n' '{"in":104,"str":{"pre":1,"str":"extraAxiom"}}' \
+  printf '%s\n' '{"in":104,"str":{"pre":0,"str":"Classical.choice"}}' \
     '{"axiom":{"name":104,"levelParams":[],"type":1,"isUnsafe":false}}'
 } > "$TMP/extra-axiom.ndjson"
 FIXTURE_COMPILER_STREAM="$TMP/extra-axiom.ndjson" \
-  run_driver 'the export declares non-standard axioms: Concrete.extraAxiom'
+  run_driver 'the export declares non-standard axioms (encoded): s16:Classical.choice'
 # Cache hits must succeed even when the nanoda upstream is unavailable.
 mv "$TMP/source" "$TMP/source-offline"
 run_driver 'PROOF-EXTERNAL:' 0
