@@ -19,7 +19,9 @@ work `buildSSA` left and hands on what discovery left (`ssaStage_one_budget`). A
 erasure satisfies the pass postcondition at every budget (`zst_certified`, from
 `SSA.ZSTErasure.pass_certified`), and a declined one falls back to its input. Every edge of
 both routes is therefore validated (`validated`), and on an LCB profile every edge has trivial
-trust (`trusted`).
+trust (`trusted`). On the generated fragment (`SSA.ZSTErasure.UnsupportedOnlyErased`) a released
+erasure's output builds BIR through the registered `buildBIR` that is well formed and passes the
+backend feature scan (`release_supported`).
 -/
 
 namespace Concrete.Driver.Slice1

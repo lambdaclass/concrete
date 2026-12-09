@@ -352,7 +352,8 @@ check; the eliminators `CheckM.casesOn`, `rec` and `recOn` stay public, and the 
 them outside the Work module. The audit requires each reviewer reproducer (try/catch, `orElse`,
 `tryFinally`, state `set`/`modifyGet`, dictionary extraction, state-polymorphic runners and
 forgers) to fail to elaborate. Each budget wrapper has one pinned shape: a single `CheckM.run`
-from its own `profile.maxSSAWork`, not under a lambda or `let`; any other run of a check,
+from its own `profile.maxSSAWork`, or, for the handed wrapper `candidates`, from its `remaining`
+parameter, not under a lambda or `let`; any other run of a check,
 including one in a closure called twice, one from an updated profile and a runner handed to
 metered code, is reported.
 [Audit](../../scripts/checks/compiler/ssa_metering.lean)
@@ -1728,9 +1729,10 @@ registers it.
 - `account` maps kept located instructions to their input indices, maps boundary and trap
   occurrences to themselves, and eliminates removed located instructions with
   `.zeroSizedRepresentation`.
-- `pass` releases the projection only when `checkZST`, `SSA.checkHandoff` and
-  `checkAccountsForLang` all pass. Otherwise it declines to the identity adapter.
-- `pass_sound` proves that a released output is the projection along a valid certificate, is
+- `release` releases the projection only when `checkZST`, `SSA.checkHandoff` and
+  `checkAccountsForLang` all pass. Otherwise it declines to the identity adapter. `pass` runs
+  discovery from the work `buildSSA` left and then `release`.
+- `release_sound` proves that a released output is the projection along a valid certificate, is
   well formed, keeps the project, entry and declarations, invents no mutable local, and is
   accounted for.
 
@@ -1741,20 +1743,25 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
   live-at-overflow program build BIR, pass the scan and emit.
 - The pass declines for a program without zero-sized roots and for an escaping token.
 - The `move-chain` account is checked exactly.
-- Discovery on `move-chain` spends exactly 725 units. At 724 the checker refuses it by its tick
-  rule and the registered bundle keeps the carrier, so the feature scan refuses the BIR; at 725
-  the bundle releases the projection and emits.
+- On `move-chain` the renaming check spends 13363 units and discovery 725 of one budget. At
+  13362 `buildSSA` refuses. At 14087 discovery has 724 units left, the checker refuses it by its
+  tick rule and the registered bundle keeps the carrier, so the feature scan refuses the BIR; at
+  14088 the bundle releases the projection and emits.
+- `inFragment` and `consume_inFragment` decide `UnsupportedOnlyErased` on the generated
+  fragment; `consume_uncovered` shows the carrier without the projection is outside it.
 
 `ZSTErasure/Simulation.refines` proves the execution refinement by two-way finite stuttering, and
-`pass_postLang` the pass postcondition. `pass_exhausted` proves that the pass declines when
-discovery exhausts the budget. Discovery runs from a fresh `maxSSAWork`, not from what
-`buildSSA` left; the module header states what a shared budget requires. The metering audit
-checks discovery from the root `candidates` under the strict discipline. `Driver/Slice1.passes`
+`release_postLang` and `pass_postLang` the pass postcondition. `pass_exhausted` proves that the
+pass declines when discovery exhausts the budget. `buildSSA` hands the carrier with the work it
+left, and discovery runs from that work: `Driver/Slice1.ssaStage_one_budget` proves the SSA
+stage's metered work is at most `profile.maxSSAWork`. `Driver/Slice1.release_supported` proves
+that on the generated fragment (`UnsupportedOnlyErased`) a released output builds BIR that is
+`BIR.WF` with `firstUnsupported = none`. The metering audit checks discovery from the root
+`candidates` under the strict discipline, with its budget pinned to the handed work. `Driver/Slice1.passes`
 registers the pass once, as the only SSA pass, between `buildSSA` and `buildBIR`. Both Slice 1 routes are validated
 (`Driver/Slice1.validated`). The controls project through that registered edge. The open
-obligations are listed in the module header: metering projection and validation in the same
-budget, the `buildSSA` handoff bound, proved release with `BIR.WF` and
-`firstUnsupported = none` on the generated fragment, and receipt replay.
+obligations are listed in the module header: metering `release` in the same budget, release
+completeness on the generated fragment, and receipt replay bound to the ordered endpoints.
 
 #### Equation ownership and manifest
 
