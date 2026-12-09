@@ -461,6 +461,7 @@ def main (args : List String) : IO UInt32 := do
     ConcreteAudit.audit `Main "concrete"
     return 0
   | ["Main", "--controls"] => do
+    ConcreteAudit.checkDriverEnvironment
     ConcreteAudit.audit `Main "concrete" (runControls := true)
     return 0
   | ["PackageMain"] => do
@@ -476,8 +477,4 @@ def main (args : List String) : IO UInt32 := do
     let (options, targets) := rest.partition (·.startsWith "--packages=")
     ConcreteAudit.buildAudited target options.toArray targets.toArray
     return 0
-  | _ =>
-    let some cc ← IO.getEnv "CONCRETE_AUDIT_REAL_CC"
-      | throw (IO.userError "usage: audit-spawn ROOT | build TARGET")
-    let some target ← IO.getEnv "CONCRETE_AUDIT_TARGET" | throw (IO.userError "missing link target")
-    ConcreteAudit.runCompiler cc target args
+  | _ => ConcreteAudit.runCompiler args

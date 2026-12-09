@@ -4,6 +4,7 @@ import Lake.Build.Trace
 import Lake.Build.ModuleArtifacts
 import Lake.Config.InstallPath
 import Lake.Util.Proc
+import Lake.Util.NativeLib
 import Concrete.Artifact.Sha256
 
 open Lean System
@@ -26,13 +27,42 @@ private def hashFile (path : FilePath) : IO String := do
 
 private def receiptPath (exe : FilePath) : FilePath := exe.addExtension "link-receipt.json"
 
-/-- Lake invokes this executable as its C driver. For the audited target, the real
-driver receives a fresh snapshot of Lake's response bytes. Record those bytes'
-digest and the resulting executable's digest only after a successful link. -/
-def runCompiler (cc target : String) (args : List String) : IO UInt32 := do
+private def driverContextVar := "CONCRETE_AUDIT_DRIVER"
+
+private structure DriverContext where
+  cc : String
+  target : String
+  leanCc : Option String
+  previousContext : Option String
+  deriving FromJson, ToJson
+
+private def recordingEnv (cc target : String) : IO (Array (String × Option String)) := do
+  let context : DriverContext := ⟨cc, target, ← IO.getEnv "LEAN_CC", ← IO.getEnv driverContextVar⟩
+  return #[("LEAN_CC", some (← IO.appPath).toString),
+    (driverContextVar, some (toJson context).compress)]
+
+/-- Start the recorded build from the caller of `lake lean`. Lake's
+`prepareLeanCommand` augments the elaborator's environment with Lean's shared
+library path (`DYLD_LIBRARY_PATH` on macOS), which can load Lean's LLVM into Nix
+clang if a build is started from the elaborator. Lake's `compileO` inherits the
+build environment, and `compileExe` may also set `MACOSX_DEPLOYMENT_TARGET`.
+Inherit that command's environment and reverse only the recorder's overrides.
+For the audited link, snapshot Lake's response bytes and record their digest
+and the executable's digest after the driver succeeds. -/
+def runCompiler (args : List String) : IO UInt32 := do
+  let some encoded ← IO.getEnv driverContextVar
+    | throw (IO.userError "usage: audit-spawn ROOT | build TARGET")
+  let context : DriverContext ← IO.ofExcept (Json.parse encoded >>= fromJson?)
+  let invoke := fun args => do
+    let child ← IO.Process.spawn {
+      cmd := context.cc
+      args
+      env := #[("LEAN_CC", context.leanCc), (driverContextVar, context.previousContext)]
+    }
+    child.wait
   if let ["-o", path, response] := args then
     let exe := FilePath.mk path
-    if exe.fileName == target then
+    if exe.fileName == context.target then
       let rsp := exe.addExtension "rsp"
       unless response == s!"@{rsp}" do throw (IO.userError "unexpected Lake driver arguments")
       let receipt := receiptPath exe
@@ -43,14 +73,14 @@ def runCompiler (cc target : String) (args : List String) : IO UInt32 := do
         let handle ← IO.FS.Handle.mk snapshot .writeNew
         handle.write bytes
         handle.flush
-        let status ← (← IO.Process.spawn { cmd := cc, args := #["-o", path, s!"@{snapshot}"] }).wait
+        let status ← invoke #["-o", path, s!"@{snapshot}"]
         if status != 0 then return status
         let responseHash ← digestHex (Concrete.Artifact.Sha256.Stream.empty.update bytes)
         IO.FS.writeFile receipt (toJson (responseHash, ← hashFile exe)).compress
         return 0
       finally
         IO.FS.removeFile snapshot
-  (← IO.Process.spawn { cmd := cc, args := args.toArray }).wait
+  invoke args.toArray
 
 /-- Force Lake to link the target through the recording driver, retaining its
 normal module/object build, response generation and trace production. -/
@@ -65,11 +95,37 @@ def buildAudited (target : String) (options extraTargets : Array String) : IO Un
   let status ← (← IO.Process.spawn {
     cmd := "lake"
     args := #["--no-cache", "--fail-fast"] ++ options ++ #["build", target] ++ extraTargets
-    env := #[("LEAN_CC", some (← IO.appPath).toString),
-      ("CONCRETE_AUDIT_REAL_CC", some cc), ("CONCRETE_AUDIT_TARGET", some target)]
+    env := ← recordingEnv cc target
   }).wait
   unless status == 0 && (← receiptPath exe |>.pathExists) do
     throw (IO.userError s!"Lake did not produce a recorded link for {target}")
+
+/-- Compare the actual environments of a direct and a forwarded driver process.
+Treat the loader path as inherited input and the deployment target as Lake's
+per-command override. Compare in memory so unrelated environment values stay out
+of logs and reproducible audit records. -/
+def checkDriverEnvironment : IO Unit := do
+  let loaderPath := "/concrete-audit-nonexistent"
+  let inherited := #[(Lake.sharedLibPathEnvVar, some loaderPath)]
+  let command := #[("MACOSX_DEPLOYMENT_TARGET", some "99.0")]
+  let probe := fun cmd env => do
+    let result ← IO.Process.output { cmd, env, args := #["-0"] }
+    unless result.exitCode == 0 do throw (IO.userError "driver environment probe failed")
+    return (result.stdout.splitOn (String.singleton (Char.ofNat 0))).toArray.qsort (· < ·)
+  let probeCmd := "env"
+  let recorder ← IO.appPath
+  let direct ← probe probeCmd (inherited ++ command)
+  unless direct.contains s!"{Lake.sharedLibPathEnvVar}={loaderPath}" do
+    throw (IO.userError "direct driver did not receive the loader path control")
+  let recorderEnv := (← recordingEnv probeCmd "concrete") ++ command
+  let recorded ← probe recorder.toString (recorderEnv ++ inherited)
+  unless direct == recorded do
+    throw (IO.userError "recorded driver environment differs from direct invocation")
+  let augmented ← probe recorder.toString (recorderEnv ++
+    #[(Lake.sharedLibPathEnvVar, some s!"/concrete-audit-added:{loaderPath}")])
+  unless augmented != direct do
+    throw (IO.userError "driver environment comparison missed an added loader path")
+  IO.println "ok   recorded driver preserves the direct compiler environment and detects loader path drift"
 
 private def readResponse (contents : String) : Except String (Array String) := do
   let lines := (contents.splitOn "\n").dropLast

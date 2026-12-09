@@ -90,6 +90,13 @@ if ! print_lean scripts/checks/compiler/stage_coverage.lean "$work/coverage"; th
 else
   cat "$work/coverage"
 fi
+# Keep native builds outside the environment that `lake lean` prepares for elaboration.
+audit=.lake/spawn-audit/bin/audit-spawn
+build "native audit tool" "$work/audit-tool" bounded 600 \
+  lake -d scripts/checks/compiler/spawn-audit --no-cache build audit-spawn
+build "recorded development link" "$work/audit-build" bounded 600 "$audit" build concrete
+build "development CLI audit" "$work/audit" bounded 600 "$audit" Main --controls
+cat "$work/audit"
 # The theorem-chain gate (R-0743 step 7d.1): each registered route and backend derives its theorem
 # from an ordered witness of its registered stage theorems; it runs its own negative controls.
 if ! print_lean scripts/checks/compiler/theorem_chain.lean "$work/chain" \
