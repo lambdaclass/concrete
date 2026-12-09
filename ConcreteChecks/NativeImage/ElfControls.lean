@@ -142,114 +142,131 @@ theorem layout :
     readLEFrom img.get 24 8 = 0x201540 ∧ phdrAddress? img = some 0x200040 := by
   decide +kernel
 
-theorem accepted_unpatched : check img = none := by decide +kernel
+
+/-! ### The controls as tables
+
+Each negative control is a row: a header (a real image with one field changed, or a reviewer's
+reproducer), the file size and profile the reader is given, and the exact verdict the reader must
+return (`none`: accepted). One theorem per rule family decides its whole table with a flat
+`List.all`, so the kernel walks the rows one after another and the file elaborates a handful of
+kernel checks rather than one per row (Lean runs each `decide +kernel` theorem on its own thread,
+with a 1 GiB stack reservation, and some 80 of them at once exceed a CI gate's 64 GiB address-space
+cap, `scripts/checks/lib/limits.sh`). A row's `name` is only its label. -/
+
+/-- A reader control: the reader, given `header`, `fileSize` and `profile`, returns `verdict`. -/
+structure Control where
+  name : String
+  header : LEBytes
+  fileSize : Nat := size
+  profile : Profile := x86_64Linux
+  verdict : Option Refusal
+
+/-- The reader returns exactly the control's verdict. -/
+def Control.holds (c : Control) : Bool := decide (check c.header c.fileSize c.profile = c.verdict)
 
 /-! ### Profile and ELF header -/
 
-/-- agy round-1 reproducer A: a zero page size. -/
-theorem zero_page_profile : check img size ⟨62, 0, 65536, 2 ^ 47 - 4096⟩ = some .badProfile := by
-  decide +kernel
-/-- agy round-1 reproducer B: a user limit past `2^64`. -/
-theorem huge_limit_profile : check img size ⟨62, 4096, 65536, 2 ^ 65⟩ = some .badProfile := by
-  decide +kernel
-theorem first_page_mappable_profile : check img size ⟨62, 4096, 0, 2 ^ 47⟩ = some .badProfile := by
-  decide +kernel
+def headerControls : List Control := [
+  { name := "accepted_unpatched", header := img, verdict := none },
+  -- agy round-1 reproducer A: a zero page size.
+  { name := "zero_page_profile", header := img, profile := ⟨62, 0, 65536, 2 ^ 47 - 4096⟩,
+    verdict := some .badProfile },
+  -- agy round-1 reproducer B: a user limit past `2^64`.
+  { name := "huge_limit_profile", header := img, profile := ⟨62, 4096, 65536, 2 ^ 65⟩,
+    verdict := some .badProfile },
+  { name := "first_page_mappable_profile", header := img, profile := ⟨62, 4096, 0, 2 ^ 47⟩,
+    verdict := some .badProfile },
+  { name := "bad_magic", header := patch img 0 1 0, verdict := some .badMagic },
+  { name := "elf32", header := patch img 4 1 1, verdict := some .notElf64 },
+  { name := "big_endian", header := patch img 5 1 2, verdict := some .notLittleEndian },
+  { name := "shared_object", header := patch img 16 2 3, verdict := some (.notExecutable 3) },
+  { name := "bad_phentsize", header := patch img 54 2 32, verdict := some .badHeaderSize },
+  { name := "truncated_file", header := img, fileSize := 63, verdict := some .truncated },
+  { name := "table_outside_file", header := img, fileSize := 400,
+    verdict := some .badProgramHeaderTable },
+  -- `e_phnum` as `load_elf_phdrs` bounds it: 73 rows (4088 bytes) fit a 4 KiB page; 74 do not,
+  -- and neither does `PN_XNUM` (`0xffff`), in a file large enough to hold them.
+  { name := "phnum_page_bound", header := patch img 56 2 74, fileSize := 64 + 74 * 56,
+    verdict := some .badProgramHeaderTable },
+  { name := "phnum_pn_xnum", header := patch img 56 2 0xffff, fileSize := 64 + 0xffff * 56,
+    verdict := some .badProgramHeaderTable },
+  { name := "phnum_zero", header := patch img 56 2 0, verdict := some .badProgramHeaderTable },
+  -- The 64 KiB arm64 profile allows a table up to 65536 bytes; 1171 rows exceed it.
+  { name := "phnum_65536_bound", header := patch aarch64Linux_answer_lcb 56 2 1171,
+    fileSize := 64 + 1171 * 56, profile := aarch64Linux64k,
+    verdict := some .badProgramHeaderTable },
+  -- Each target's images are refused under the other target's profile.
+  { name := "aarch64_image_as_x86", header := aarch64Linux_answer_lcb,
+    fileSize := aarch64Linux_answer_lcb.length, verdict := some (.wrongMachine 183) },
+  { name := "x86_image_as_aarch64", header := img, profile := aarch64Linux,
+    verdict := some (.wrongMachine 62) }]
 
-theorem bad_magic : check (patch img 0 1 0) = some .badMagic := by decide +kernel
-theorem elf32 : check (patch img 4 1 1) = some .notElf64 := by decide +kernel
-theorem big_endian : check (patch img 5 1 2) = some .notLittleEndian := by decide +kernel
-theorem shared_object : check (patch img 16 2 3) = some (.notExecutable 3) := by decide +kernel
-theorem bad_phentsize : check (patch img 54 2 32) = some .badHeaderSize := by decide +kernel
-theorem truncated_file : check img 63 = some .truncated := by decide +kernel
-theorem table_outside_file : check img 400 = some .badProgramHeaderTable := by decide +kernel
-
-/-- `e_phnum` as `load_elf_phdrs` bounds it: 73 rows (4088 bytes) fit a 4 KiB page; 74 do not, and
-neither does `PN_XNUM` (`0xffff`), in a file large enough to hold them. -/
-theorem phnum_page_bound : check (patch img 56 2 74) (64 + 74 * 56) = some .badProgramHeaderTable := by
-  decide +kernel
-theorem phnum_pn_xnum : check (patch img 56 2 0xffff) (64 + 0xffff * 56) =
-    some .badProgramHeaderTable := by decide +kernel
-theorem phnum_zero : check (patch img 56 2 0) = some .badProgramHeaderTable := by decide +kernel
-/-- The 64 KiB arm64 profile allows a table up to 65536 bytes; 1171 rows exceed it. -/
-theorem phnum_65536_bound :
-    check (patch aarch64Linux_answer_lcb 56 2 1171) (64 + 1171 * 56) aarch64Linux64k =
-      some .badProgramHeaderTable := by decide +kernel
-
-/-- Each target's images are refused under the other target's profile. -/
-theorem aarch64_image_as_x86 :
-    check aarch64Linux_answer_lcb aarch64Linux_answer_lcb.length = some (.wrongMachine 183) := by
-  decide +kernel
-theorem x86_image_as_aarch64 : check img size aarch64Linux = some (.wrongMachine 62) := by
-  decide +kernel
+theorem header_controls : headerControls.all Control.holds = true := by decide +kernel
 
 /-! ### Segment rules -/
 
-/-- The text segment moved down one page now shares the read-only segment's page `0x200000`
-(still congruent and aligned, so only the overlap rule refuses it). -/
-theorem overlapping_segments : check (patch img (row 2 + 16) 8 0x200540) = some (.overlap 0 1) := by
-  decide +kernel
+def segmentControls : List Control := [
+  -- The text segment moved down one page now shares the read-only segment's page `0x200000`
+  -- (still congruent and aligned, so only the overlap rule refuses it).
+  { name := "overlapping_segments", header := patch img (row 2 + 16) 8 0x200540,
+    verdict := some (.overlap 0 1) },
+  { name := "writable_text", header := patch img (row 2 + 4) 4 7,
+    verdict := some (.badSegment 2 .writableExecutable) },
+  -- The last RW segment claims `0x2000` file bytes from offset `0x1140`, past the file's end.
+  { name := "segment_outside_file",
+    header := patch (patch img (row 4 + 32) 8 0x2000) (row 4 + 40) 8 0x2000,
+    verdict := some (.badSegment 4 .outOfFile) },
+  { name := "empty_segment", header := patch (patch img (row 1 + 32) 8 0) (row 1 + 40) 8 0,
+    verdict := some (.badSegment 1 .empty) },
+  { name := "file_exceeds_memory", header := patch img (row 3 + 32) 8 0xed0,
+    verdict := some (.badSegment 3 .fileExceedsMemory) },
+  -- The read-only segment moved to `0x1000`: below `vm.mmap_min_addr`.
+  { name := "below_min_address", header := patch img (row 1 + 16) 8 0x1000,
+    verdict := some (.badSegment 1 .belowMinAddress) },
+  -- The last RW segment moved to the top page: it ends past `TASK_SIZE = 2^47 - 4096`.
+  { name := "above_task_size", header := patch img (row 4 + 16) 8 (2 ^ 47 - 4096 + 0x140),
+    verdict := some (.badSegment 4 .aboveUserLimit) },
+  { name := "incongruent_offset", header := patch img (row 2 + 8) 8 0x541,
+    verdict := some (.badSegment 2 .incongruent) },
+  { name := "unknown_flags", header := patch img (row 1 + 4) 4 12,
+    verdict := some (.badSegment 1 .unknownFlags) },
+  { name := "unreadable_segment", header := patch img (row 2 + 4) 4 1,
+    verdict := some (.badSegment 2 .unreadable) },
+  -- The read-only segment given BSS: its memory bytes past the file are never writable.
+  { name := "read_only_bss", header := patch img (row 1 + 40) 8 0x600,
+    verdict := some (.badSegment 1 .readOnlyBss) },
+  { name := "non_power_alignment", header := patch img (row 2 + 48) 8 0x3000,
+    verdict := some (.badSegment 2 .badAlignment) }]
 
-theorem writable_text : check (patch img (row 2 + 4) 4 7) =
-    some (.badSegment 2 .writableExecutable) := by decide +kernel
+theorem segment_controls : segmentControls.all Control.holds = true := by decide +kernel
 
-/-- The last RW segment claims `0x2000` file bytes from offset `0x1140`, past the file's end. -/
-theorem segment_outside_file :
-    check (patch (patch img (row 4 + 32) 8 0x2000) (row 4 + 40) 8 0x2000) =
-      some (.badSegment 4 .outOfFile) := by decide +kernel
+/-! ### Other headers and the entry point -/
 
-theorem empty_segment : check (patch (patch img (row 1 + 32) 8 0) (row 1 + 40) 8 0) =
-    some (.badSegment 1 .empty) := by decide +kernel
-theorem file_exceeds_memory : check (patch img (row 3 + 32) 8 0xed0) =
-    some (.badSegment 3 .fileExceedsMemory) := by decide +kernel
-/-- The read-only segment moved to `0x1000`: below `vm.mmap_min_addr`. -/
-theorem below_min_address : check (patch img (row 1 + 16) 8 0x1000) =
-    some (.badSegment 1 .belowMinAddress) := by decide +kernel
-/-- The last RW segment moved to the top page: it ends past `TASK_SIZE = 2^47 - 4096`. -/
-theorem above_task_size : check (patch img (row 4 + 16) 8 (2 ^ 47 - 4096 + 0x140)) =
-    some (.badSegment 4 .aboveUserLimit) := by decide +kernel
-theorem incongruent_offset : check (patch img (row 2 + 8) 8 0x541) =
-    some (.badSegment 2 .incongruent) := by decide +kernel
-theorem unknown_flags : check (patch img (row 1 + 4) 4 12) = some (.badSegment 1 .unknownFlags) := by
-  decide +kernel
-theorem unreadable_segment : check (patch img (row 2 + 4) 4 1) = some (.badSegment 2 .unreadable) := by
-  decide +kernel
-/-- The read-only segment given BSS: its memory bytes past the file are never writable. -/
-theorem read_only_bss : check (patch img (row 1 + 40) 8 0x600) = some (.badSegment 1 .readOnlyBss) := by
-  decide +kernel
-theorem non_power_alignment : check (patch img (row 2 + 48) 8 0x3000) =
-    some (.badSegment 2 .badAlignment) := by decide +kernel
+def headerKindControls : List Control := [
+  { name := "interpreter", header := patch img (row 6) 4 PT_INTERP,
+    verdict := some (.dynamicLinking 6) },
+  { name := "dynamic", header := patch img (row 6) 4 PT_DYNAMIC, verdict := some (.dynamicLinking 6) },
+  { name := "no_stack_header", header := patch img (row 6) 4 PT_NULL,
+    verdict := some .missingStackHeader },
+  { name := "executable_stack", header := patch img (row 6 + 4) 4 7, verdict := some (.stackHeader 6) },
+  { name := "duplicate_stack", header := patch (patch img (row 5) 4 PT_GNU_STACK) (row 5 + 4) 4 6,
+    verdict := some (.duplicateHeader PT_GNU_STACK) },
+  { name := "unknown_header", header := patch img (row 6) 4 0x60000000,
+    verdict := some (.unsupportedHeader 6 0x60000000) },
+  -- `PT_GNU_PROPERTY` is refused: the arm64 kernel would parse it and may map code with BTI.
+  { name := "gnu_property", header := patch img (row 5) 4 PT_GNU_PROPERTY,
+    verdict := some (.unsupportedHeader 5 PT_GNU_PROPERTY) },
+  -- Entry one byte past the text segment's file bytes.
+  { name := "entry_past_text", header := patch img 24 8 (0x201540 + 0xbf5),
+    verdict := some (.entryNotExecutable (0x201540 + 0xbf5)) },
+  -- Entry in the read-only, non-executable segment.
+  { name := "entry_in_rodata", header := patch img 24 8 0x200000,
+    verdict := some (.entryNotExecutable 0x200000) },
+  -- Boundary: the text segment's last file byte is an accepted entry.
+  { name := "entry_last_text_byte", header := patch img 24 8 (0x201540 + 0xbf5 - 1),
+    verdict := none }]
 
-/-! ### Other headers -/
-
-theorem interpreter : check (patch img (row 6) 4 PT_INTERP) = some (.dynamicLinking 6) := by
-  decide +kernel
-theorem dynamic : check (patch img (row 6) 4 PT_DYNAMIC) = some (.dynamicLinking 6) := by
-  decide +kernel
-theorem no_stack_header : check (patch img (row 6) 4 PT_NULL) = some .missingStackHeader := by
-  decide +kernel
-theorem executable_stack : check (patch img (row 6 + 4) 4 7) = some (.stackHeader 6) := by
-  decide +kernel
-theorem duplicate_stack : check (patch (patch img (row 5) 4 PT_GNU_STACK) (row 5 + 4) 4 6) =
-    some (.duplicateHeader PT_GNU_STACK) := by decide +kernel
-theorem unknown_header : check (patch img (row 6) 4 0x60000000) =
-    some (.unsupportedHeader 6 0x60000000) := by decide +kernel
-/-- `PT_GNU_PROPERTY` is refused: the arm64 kernel would parse it and may map code with BTI. -/
-theorem gnu_property : check (patch img (row 5) 4 PT_GNU_PROPERTY) =
-    some (.unsupportedHeader 5 PT_GNU_PROPERTY) := by decide +kernel
-
-/-! ### Entry point -/
-
-/-- Entry one byte past the text segment's file bytes. -/
-theorem entry_past_text : check (patch img 24 8 (0x201540 + 0xbf5)) =
-    some (.entryNotExecutable (0x201540 + 0xbf5)) := by decide +kernel
-
-/-- Entry in the read-only, non-executable segment. -/
-theorem entry_in_rodata : check (patch img 24 8 0x200000) = some (.entryNotExecutable 0x200000) := by
-  decide +kernel
-
-/-- Boundary: the text segment's last file byte is an accepted entry. -/
-theorem entry_last_text_byte : check (patch img 24 8 (0x201540 + 0xbf5 - 1)) = none := by
-  decide +kernel
+theorem header_kind_controls : headerKindControls.all Control.holds = true := by decide +kernel
 
 /-! ### `AT_PHDR` and the mapped header table -/
 
@@ -259,29 +276,6 @@ def extraLoad (filesz : Nat) : LEBytes :=
   patch (patch (patch (patch (patch (patch (patch img (row 5) 4 PT_LOAD) (row 5 + 4) 4 4)
     (row 5 + 8) 8 0) (row 5 + 16) 8 0x300000) (row 5 + 32) 8 filesz) (row 5 + 40) 8 filesz)
     (row 5 + 48) 8 0x1000
-
-/-- The kernel takes `AT_PHDR` from the **last** load whose file range contains `e_phoff`: with a
-second load holding the whole table, `AT_PHDR` is its copy at `0x300040`, so the real image's
-`PT_PHDR` (`0x200040`) no longer agrees... -/
-theorem phdr_last_load_disagrees : check (extraLoad 0x200) = some .badPhdrHeader := by decide +kernel
-
-/-- ...and with `PT_PHDR` moved to `0x300040` the image is accepted, with the kernel's `AT_PHDR`. -/
-theorem phdr_last_load_accepted :
-    phdrAddress? (patch (extraLoad 0x200) (row 0 + 16) 8 0x300040) = some 0x300040 := by
-  decide +kernel
-
-/-- Claude round-1 reproducer B1 on the real image: the last load containing `e_phoff` holds only
-100 bytes of the 392-byte table. The kernel's `AT_PHDR` points there, so the image is refused. -/
-theorem phdr_last_load_partial : check (extraLoad 100) = some .headerTableNotMapped := by
-  decide +kernel
-
-/-- The read-only segment cut to `0x100` file bytes: it still contains `e_phoff`, so the kernel
-takes `AT_PHDR` from it, but it holds only part of the table. -/
-theorem table_not_held : check (patch (patch img (row 1 + 32) 8 0x100) (row 1 + 40) 8 0x100) =
-    some .headerTableNotMapped := by decide +kernel
-
-theorem phdr_row_disagrees : check (patch img (row 0 + 16) 8 0x200041) = some .badPhdrHeader := by
-  decide +kernel
 
 /-- A synthetic header, built field by field (little-endian `v` in `n` bytes at `off`). -/
 def put (acc : Nat) (off n v : Nat) : Nat := acc + v % 256 ^ n * 256 ^ off
@@ -305,8 +299,6 @@ def claudeB1 : LEBytes :=
     1 PT_LOAD 4 0 0x300000 100 100 0x1000) 2 PT_LOAD 5 0x1000 0x401000 0x100 0x100 0x1000)
     3 PT_GNU_STACK 6 0 0 0 0 0, 288⟩
 
-theorem claude_b1_refused : check claudeB1 0x1200 = some .headerTableNotMapped := by decide +kernel
-
 /-- agy round-1 reproducer 1, verbatim: row 0 `PT_LOAD` R at `0x200000` (file 0..`0x200`), row 1
 `PT_LOAD` R+X at `0x201000` (file 0..`0x80`, contains `e_phoff` only), `PT_GNU_STACK`, `PT_NULL`,
 entry `0x201000`, 512 bytes. -/
@@ -314,7 +306,32 @@ def agy1 : LEBytes :=
   ⟨phdrRow (phdrRow (phdrRow (ehdr 0x201000 4) 0 PT_LOAD 4 0 0x200000 0x200 0x200 0x1000)
     1 PT_LOAD 5 0 0x201000 0x80 0x80 0x1000) 2 PT_GNU_STACK 6 0 0 0 0 0, 288⟩
 
-theorem agy_1_refused : check agy1 512 = some .headerTableNotMapped := by decide +kernel
+def phdrControls : List Control := [
+  -- The kernel takes `AT_PHDR` from the **last** load whose file range contains `e_phoff`: with a
+  -- second load holding the whole table, `AT_PHDR` is its copy at `0x300040`, so the real image's
+  -- `PT_PHDR` (`0x200040`) no longer agrees (`phdr_last_load_accepted` below moves it).
+  { name := "phdr_last_load_disagrees", header := extraLoad 0x200, verdict := some .badPhdrHeader },
+  -- Claude round-1 reproducer B1 on the real image: the last load containing `e_phoff` holds only
+  -- 100 bytes of the 392-byte table. The kernel's `AT_PHDR` points there, so the image is refused.
+  { name := "phdr_last_load_partial", header := extraLoad 100,
+    verdict := some .headerTableNotMapped },
+  -- The read-only segment cut to `0x100` file bytes: it still contains `e_phoff`, so the kernel
+  -- takes `AT_PHDR` from it, but it holds only part of the table.
+  { name := "table_not_held", header := patch (patch img (row 1 + 32) 8 0x100) (row 1 + 40) 8 0x100,
+    verdict := some .headerTableNotMapped },
+  { name := "phdr_row_disagrees", header := patch img (row 0 + 16) 8 0x200041,
+    verdict := some .badPhdrHeader },
+  { name := "claude_b1_refused", header := claudeB1, fileSize := 0x1200,
+    verdict := some .headerTableNotMapped },
+  { name := "agy_1_refused", header := agy1, fileSize := 512, verdict := some .headerTableNotMapped }]
+
+theorem phdr_controls : phdrControls.all Control.holds = true := by decide +kernel
+
+/-- With `PT_PHDR` moved to the second load's copy at `0x300040` the image is accepted, with the
+kernel's `AT_PHDR`. -/
+theorem phdr_last_load_accepted :
+    phdrAddress? (patch (extraLoad 0x200) (row 0 + 16) 8 0x300040) = some 0x300040 := by
+  decide +kernel
 
 /-! ### `PT_TLS` -/
 
@@ -324,24 +341,27 @@ def tls (offset vaddr filesz memsz align : Nat) : LEBytes :=
   patch (patch (patch (patch (patch (patch img (row 5) 4 PT_TLS) (row 5 + 8) 8 offset)
     (row 5 + 16) 8 vaddr) (row 5 + 32) 8 filesz) (row 5 + 40) 8 memsz) (row 5 + 48) 8 align
 
-theorem tls_accepted : check (tls 0x1138 0x203138 8 0x40 8) = none := by decide +kernel
-/-- The image extends past the load's file bytes. -/
-theorem tls_past_load : check (tls 0x1138 0x203138 9 0x40 8) = some .badTls := by decide +kernel
-/-- The image's address and file offset disagree with the load's. -/
-theorem tls_wrong_offset : check (tls 0x1130 0x203138 8 0x40 8) = some .badTls := by decide +kernel
-theorem tls_misaligned : check (tls 0x113c 0x20313c 4 0x40 8) = some .badTls := by decide +kernel
-theorem tls_non_power_alignment : check (tls 0x1138 0x203138 8 0x40 24) = some .badTls := by
-  decide +kernel
-/-- More file bytes than memory bytes: refused by the row check every metadata row passes. -/
-theorem tls_file_exceeds_memory : check (tls 0x1138 0x203138 8 4 8) = some (.metadataOutOfFile 5) := by
-  decide +kernel
-/-- agy round-1 reproducer 3: `p_vaddr = 2^64 - 1`, `p_memsz = 2^64 - 1`, `p_align = 3`. -/
-theorem tls_agy_3 : check (tls 0 (2 ^ 64 - 1) 16 (2 ^ 64 - 1) 3) = some .badTls := by decide +kernel
-/-- Sizes whose sum with the alignment passes `TASK_SIZE`. -/
-theorem tls_overflow : check (tls 0x1138 0x203138 8 (2 ^ 47) 8) = some .badTls := by decide +kernel
-/-- The `PT_PHDR` row turned into a second `PT_TLS` row. -/
-theorem tls_duplicate : check (patch (tls 0x1138 0x203138 8 0x40 8) (row 0) 4 PT_TLS) =
-    some (.duplicateHeader PT_TLS) := by decide +kernel
+def tlsControls : List Control := [
+  { name := "tls_accepted", header := tls 0x1138 0x203138 8 0x40 8, verdict := none },
+  -- The image extends past the load's file bytes.
+  { name := "tls_past_load", header := tls 0x1138 0x203138 9 0x40 8, verdict := some .badTls },
+  -- The image's address and file offset disagree with the load's.
+  { name := "tls_wrong_offset", header := tls 0x1130 0x203138 8 0x40 8, verdict := some .badTls },
+  { name := "tls_misaligned", header := tls 0x113c 0x20313c 4 0x40 8, verdict := some .badTls },
+  { name := "tls_non_power_alignment", header := tls 0x1138 0x203138 8 0x40 24,
+    verdict := some .badTls },
+  -- More file bytes than memory bytes: refused by the row check every metadata row passes.
+  { name := "tls_file_exceeds_memory", header := tls 0x1138 0x203138 8 4 8,
+    verdict := some (.metadataOutOfFile 5) },
+  -- agy round-1 reproducer 3: `p_vaddr = 2^64 - 1`, `p_memsz = 2^64 - 1`, `p_align = 3`.
+  { name := "tls_agy_3", header := tls 0 (2 ^ 64 - 1) 16 (2 ^ 64 - 1) 3, verdict := some .badTls },
+  -- Sizes whose sum with the alignment passes `TASK_SIZE`.
+  { name := "tls_overflow", header := tls 0x1138 0x203138 8 (2 ^ 47) 8, verdict := some .badTls },
+  -- The `PT_PHDR` row turned into a second `PT_TLS` row.
+  { name := "tls_duplicate", header := patch (tls 0x1138 0x203138 8 0x40 8) (row 0) 4 PT_TLS,
+    verdict := some (.duplicateHeader PT_TLS) }]
+
+theorem tls_controls : tlsControls.all Control.holds = true := by decide +kernel
 
 /-! ### aarch64 and page sizes -/
 
@@ -356,34 +376,35 @@ theorem arm_layout :
     readLEFrom armImg.get 24 8 = 0x2105f0 := by
   decide +kernel
 
-/-- The text segment moved to `0x2005f0` (still congruent modulo 64 KiB) shares the read-only
-segment's page under every page size. -/
-theorem arm_overlap : check (patch armImg (row 2 + 16) 8 0x2005f0) armSize aarch64Linux =
-    some (.overlap 0 1) := by decide +kernel
-
 /-- Text (and entry) moved to `0x2015f0` with 4 KiB alignment: congruent with its file offset
 modulo 4 KiB, so a 4 KiB kernel accepts it, but not modulo 16 or 64 KiB, which refuse it. -/
 def armSmallPages : LEBytes :=
   patch (patch (patch armImg (row 2 + 16) 8 0x2015f0) (row 2 + 48) 8 0x1000) 24 8 0x2015f0
 
-theorem arm_small_pages_4k : check armSmallPages armSize aarch64Linux = none := by decide +kernel
-theorem arm_small_pages_16k : check armSmallPages armSize aarch64Linux16k =
-    some (.badSegment 2 .incongruent) := by decide +kernel
-theorem arm_small_pages_64k : check armSmallPages armSize aarch64Linux64k =
-    some (.badSegment 2 .incongruent) := by decide +kernel
+def armControls : List Control := [
+  -- The text segment moved to `0x2005f0` (still congruent modulo 64 KiB) shares the read-only
+  -- segment's page under every page size.
+  { name := "arm_overlap", header := patch armImg (row 2 + 16) 8 0x2005f0, fileSize := armSize,
+    profile := aarch64Linux, verdict := some (.overlap 0 1) },
+  { name := "arm_small_pages_4k", header := armSmallPages, fileSize := armSize,
+    profile := aarch64Linux, verdict := none },
+  { name := "arm_small_pages_16k", header := armSmallPages, fileSize := armSize,
+    profile := aarch64Linux16k, verdict := some (.badSegment 2 .incongruent) },
+  { name := "arm_small_pages_64k", header := armSmallPages, fileSize := armSize,
+    profile := aarch64Linux64k, verdict := some (.badSegment 2 .incongruent) },
+  -- The 64 KiB-aligned image's 64 KiB `p_align` must agree with the offsets: a misaligned offset
+  -- congruent modulo 4 KiB is refused by the alignment rule alone.
+  { name := "arm_align_disagrees",
+    header := patch (patch armImg (row 2 + 16) 8 0x2015f0) 24 8 0x2015f0, fileSize := armSize,
+    profile := aarch64Linux, verdict := some (.badSegment 2 .badAlignment) },
+  { name := "arm_writable_text", header := patch armImg (row 2 + 4) 4 7, fileSize := armSize,
+    profile := aarch64Linux, verdict := some (.badSegment 2 .writableExecutable) },
+  { name := "arm_entry_in_rodata", header := patch armImg 24 8 0x200000, fileSize := armSize,
+    profile := aarch64Linux, verdict := some (.entryNotExecutable 0x200000) },
+  { name := "arm_gnu_property", header := patch armImg (row 5) 4 PT_GNU_PROPERTY,
+    fileSize := armSize, profile := aarch64Linux,
+    verdict := some (.unsupportedHeader 5 PT_GNU_PROPERTY) }]
 
-/-- The 64 KiB-aligned image's 64 KiB `p_align` must agree with the offsets: a misaligned offset
-congruent modulo 4 KiB is refused by the alignment rule alone. -/
-theorem arm_align_disagrees : check (patch (patch armImg (row 2 + 16) 8 0x2015f0) 24 8 0x2015f0)
-    armSize aarch64Linux = some (.badSegment 2 .badAlignment) := by decide +kernel
-
-theorem arm_writable_text : check (patch armImg (row 2 + 4) 4 7) armSize aarch64Linux =
-    some (.badSegment 2 .writableExecutable) := by decide +kernel
-
-theorem arm_entry_in_rodata : check (patch armImg 24 8 0x200000) armSize aarch64Linux =
-    some (.entryNotExecutable 0x200000) := by decide +kernel
-
-theorem arm_gnu_property : check (patch armImg (row 5) 4 PT_GNU_PROPERTY) armSize aarch64Linux =
-    some (.unsupportedHeader 5 PT_GNU_PROPERTY) := by decide +kernel
+theorem arm_controls : armControls.all Control.holds = true := by decide +kernel
 
 end ConcreteChecks.NativeImage.ElfControls
