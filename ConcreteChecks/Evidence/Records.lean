@@ -78,8 +78,8 @@ example : receiptFile.read bytes.dropLast = none := by decide +kernel
 -- Replay refuses a truncated receipt file at its first step, decoding: the checked term returns
 -- `false` before selection, whatever the registry and the other inputs.
 example : Replay.check (slice0Claims ⟨fun _ _ => True⟩)
-    ⟨bytes.dropLast, ImageTheorem.Sanity.answerInput, none, ByteArray.empty, identity.compiler,
-      identity.spec, ⟨Digest.of .assembly "a".toUTF8, Digest.of .objectFile "o".toUTF8,
+    ⟨bytes.dropLast, ImageTheorem.Sanity.answerInput, none, ByteArray.empty, ByteArray.empty,
+      identity.compiler, identity.spec, [], ["fixture"], ⟨Digest.of .objectFile "o".toUTF8,
         Digest.of .objectFile "p".toUTF8, [], receipt.executable⟩⟩ = false := by
   decide +kernel
 

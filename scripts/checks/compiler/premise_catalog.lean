@@ -1,5 +1,6 @@
 import Lean.Elab.Command
 import Concrete.Certificate
+import Concrete.Evidence.Replay
 import Concrete.Premises
 import Concrete.Native.Build
 import ConcreteChecks.NativeBoundary
@@ -879,6 +880,11 @@ example (path : LoweringPath) (claim : ImageClaim) (digest : Digest .evidence) :
        "Concrete.Native.publicationIO_contract"] &&
       leanRuntime.statement == "the Lean runtime faithfully runs concrete, including executing IO.Process.output with AuthorizedJob.spawnArgs without unmodeled process creation or dynamic loading in startup or runtime libraries, the publication filesystem and stream effects in LeanRuntimePublication, and complete successful readDir enumeration" do
     throwError "wrong Lean runtime process, loading and publication statement or citations"
+  let [replayIdentity] := all.filter (·.id == "P_replay_identity")
+    | throwError "expected exactly one replay identity premise"
+  unless replayIdentity.trust == .environment && replayIdentity.locations.map Location.render ==
+      ["Concrete.Evidence.Replay.IdentityOf", "Concrete.Evidence.Replay.sound"] do
+    throwError "wrong replay identity premise citations"
   for p in all do
     if p.locations.isEmpty then
       throwError "{p.id}: missing boundary citation"
