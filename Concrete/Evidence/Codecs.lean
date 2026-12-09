@@ -57,7 +57,7 @@ checkers re-check the exported roots. Three steps happen outside the term, and e
 an explicit field of `Replay.Inputs`, never as an assumption of the checked function:
 
 * **File bytes.** The verifier reads the receipt file, the source file and the root manifest (if
-  any) and the published files the run determines (`lcb_body.s`, `lcb_rt.ssa`) into the term as
+  any) and the published body assembly `lcb_body.s` (which the run determines) into the term as
   bytes, by the fixed names of the publication layout (`Native.Publication.SafeName`, never names
   taken from the receipt). That the bytes are the files' is the file-reading clause of
   `P_lean_runtime`.
@@ -97,8 +97,9 @@ establishes:
    recomputed payload: the BIR carrier, the LCB function, job and trap table (canonical
    encodings), the runtime input, the body assembly, and the certificate's own canonical encoding
    (the receipt's certificate digest). The native file digests are compared with
-   `Replay.NativeDigests`. The published `lcb_body.s` and `lcb_rt.ssa` are compared byte for byte
-   with the recomputed body assembly and runtime input.
+   `Replay.NativeDigests`. The published `lcb_body.s` is compared byte for byte with the
+   recomputed body assembly. (The published `lcb_rt.ssa` is not read: the runtime lowering's
+   input in the native handoff is the output's own `runtimeInput`, whose digest is checked.)
 6. **Envelope.** The claim's format is the library's record format, the lowering path is the LCB
    path of the recorded target, and the claim is the selection's.
 
