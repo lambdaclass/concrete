@@ -863,7 +863,7 @@ private def trapEntryBytes (e : Interfaces.TrapEntry) : ByteArray :=
 
 /-- The test encoding of a trap table: its entry count, then each entry in order. The kernel
 reduces it, so controls can tell registered trap tables apart by evaluation. -/
-private def trapTableBytes (sites : Interfaces.TrapTable) : ByteArray :=
+def trapTableBytes (sites : Interfaces.TrapTable) : ByteArray :=
   natBytes sites.size ++ (sites.toList.map trapEntryBytes).foldl (· ++ ·) ByteArray.empty
 
 /-- A list's length, then each element's encoding in order. -/
@@ -956,7 +956,7 @@ then its canonical text (`BIR.birText`); and the LCB source function and job by 
 The trap-table and instruction-stream parts are kernel-evaluable; the `Repr` renderings are
 not (`Format.pretty` is `partial`), so the controls distinguish carriers by the former (ISS-0160). Its hash
 is the identity, so a digest equation is an equation between encodings. -/
-private def testCodec : Codec where
+def testCodec : Codec where
   version := 1
   hash _ bytes := ⟨bytes⟩
   lcbFunction f := (reprStr f).toUTF8
@@ -968,7 +968,7 @@ private def testCodec : Codec where
   evidence _ _ := True
 
 /-- The test claim codec at Slice 0: the test codec and its BIR encoder. -/
-private def testClaimCodec : ClaimCodec ConcreteSpec.StageInterface.slice0 :=
+def testClaimCodec : ClaimCodec ConcreteSpec.StageInterface.slice0 :=
   ⟨testCodec, fun b => trapTableBytes b.sites ++ (TestBIRBytes.program b ++ (BIR.birText b).toUTF8)⟩
 
 /-- The test claim registration: the Slice 0 claims over the test claim codec. -/
@@ -1042,7 +1042,7 @@ private theorem testConditionalPremises : ImageClaim.openPremises .llvm .conditi
 open Interfaces in
 /-- The test build of a registered LCB output: the tool outputs the test models fix, with
 `answerImage` as the linked image. -/
-private def registeredBuild 
+def registeredBuild 
     (output : LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
     Premises.RegistryLCBBuild :=
   ⟨pinnedLCBRevision.getD "", LeanCompilerBackend.Verified.compilerBuildIdentity, assembly.toUTF8,
@@ -1179,7 +1179,7 @@ example : ¬ ReceiptGraphChecks (conditionalReceipt [0, 4, 5, 6, 7, 8, 9, 10]) :
 /-- A replay context with one replay command per pinned tool and a non-empty execution-trust
 list, so that the envelope's replay and trust fields are constrained. Its resolver is the test
 resolver. -/
-private def receiptContext : ReplayContext :=
+def receiptContext : ReplayContext :=
   { testContext with
     commands := testPreLink.tools.map (⟨·, "."⟩)
     executionTrust := ["test execution trust"] }
@@ -1193,7 +1193,7 @@ private theorem conditionalPremisesLCB :
 the test context's, its BIR digest is the run's BIR carrier's, and its LCB inputs, including the
 trap-table digest, are the output's and the build's. The checked adapter and profile evidence are
 placeholders (ISS-0157). -/
-private def registeredCertificate {profile : Interfaces.Profile} (input : Stages.Input)
+def registeredCertificate {profile : Interfaces.Profile} (input : Stages.Input)
     (bir : RegistryBIR profile) (output : Interfaces.LCBInput profile)
     (build : Premises.RegistryLCBBuild) (manifest : Driver.Project.ManifestIdentity := .absent) :
     PreLinkCertificate :=
@@ -1279,7 +1279,7 @@ private theorem registeredReceiptChecks (input : Stages.Input)
 every other conjunct of `RegistryReceiptChecks` is the positive witness's. -/
 
 /-- The registered receipt check of `r` for the build of `input`'s run. -/
-private abbrev checksOf (input : Stages.Input)
+abbrev checksOf (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile))
     (assembly : String) (r : Receipt)
@@ -1347,7 +1347,7 @@ example (input : Stages.Input)
   exact List.cons_ne_nil _ _ h.1.2.2.2.2.symm
 
 /-- The registered build's receipt with its certificate changed by `f`. -/
-private abbrev withCertificate (input : Stages.Input)
+abbrev withCertificate (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String)
     (f : PreLinkCertificate → PreLinkCertificate) : Receipt :=
@@ -1464,10 +1464,12 @@ The two controls above change a digest's bytes. These record the digest of anoth
 program's carrier instead: the registered unchecked run of the overflow program, whose trap table
 has one entry, against the registered checked run of `return 20 + 22`, whose trap table is
 empty. The test codec's encodings of a trap table and of a BIR carrier begin with the table's
-entry count (`trapTableBytes_count`), which the kernel evaluates on both runs. -/
+entry count (`trapTableBytes_count`), which the kernel evaluates on both runs. The fixtures are
+here; the controls, with the kernel runs of the whole compiler they use, are in
+`ConcreteChecks/Certificate/CarrierSubstitution.lean`. -/
 
 /-- The overflow program of the registered unchecked-route controls. -/
-private def overflowInput : Stages.Input :=
+def overflowInput : Stages.Input :=
   (Stages.Input.load "tests/slice0/sum.con"
     r#"// overflow control
 fn main() -> u8 {
@@ -1492,7 +1494,7 @@ private theorem carriers_of_eval {profile : Interfaces.Profile} {route : Interfa
     | ok c => intro h; exact ⟨c, Driver.KernelEval.carriers_of_sparse sparse, h⟩
 
 /-- The carriers of a successful run are determined by it. -/
-private theorem carriers_unique {profile : Interfaces.Profile} {route : Interfaces.Route}
+theorem carriers_unique {profile : Interfaces.Profile} {route : Interfaces.Route}
     {input : Stages.Input} {c c' : Driver.Carriers ConcreteSpec.StageInterface.slice0 profile}
     (ran : Driver.carriers (Driver.production profile) route input.stageSource = .ok c)
     (ran' : Driver.carriers (Driver.production profile) route input.stageSource = .ok c') : c = c' :=
@@ -1506,7 +1508,7 @@ private theorem trapTableBytes_count (sites : Interfaces.TrapTable) (rest : Byte
   exact ByteArray.extract_append_eq_left rfl
 
 /-- Encodings of trap tables with no entry and with one entry differ, whatever follows them. -/
-private theorem trapTableBytes_ne {sites sites' : Interfaces.TrapTable} (rest rest' : ByteArray)
+theorem trapTableBytes_ne {sites sites' : Interfaces.TrapTable} (rest rest' : ByteArray)
     (empty : sites.size = 0) (one : sites'.size = 1) :
     trapTableBytes sites' ++ rest' ≠ trapTableBytes sites ++ rest := by
   intro same
@@ -1515,22 +1517,22 @@ private theorem trapTableBytes_ne {sites sites' : Interfaces.TrapTable} (rest re
   exact absurd prefixes (by decide)
 
 /-- The LCB profile of the receipt controls, whose recorded SSA work limit is the default. -/
-private abbrev lcbSample : Interfaces.Profile :=
+abbrev lcbSample : Interfaces.Profile :=
   Premises.RegistryLCBProfile sampleProfile
 
 /-- The answer program with another second operand. -/
-private def answerOtherInput : Stages.Input :=
+def answerOtherInput : Stages.Input :=
   (Stages.Input.load "tests/slice0/answer.con"
     r#"fn main() -> u8 { return 20 + 21; }"#.toUTF8).toOption.get (by rfl)
 
 /-- Another overflow program, with its one overflow check at another operation and span. -/
-private def overflowOtherInput : Stages.Input :=
+def overflowOtherInput : Stages.Input :=
   (Stages.Input.load "tests/slice0/overflow.con"
     r#"fn main() -> u8 { return 255 + 1; }"#.toUTF8).toOption.get (by rfl)
 
 /-- Two registered runs the kernel evaluates, as `carriers_of_eval` does one, to carriers
 satisfying a joint `test`. -/
-private theorem carriers_of_eval₂ {profile : Interfaces.Profile} {route route' : Interfaces.Route}
+theorem carriers_of_eval₂ {profile : Interfaces.Profile} {route route' : Interfaces.Route}
     {input input' : Stages.Input}
     {test : Driver.Carriers ConcreteSpec.StageInterface.slice0 profile →
       Driver.Carriers ConcreteSpec.StageInterface.slice0 profile → Bool}
@@ -1558,12 +1560,12 @@ private theorem carriers_of_eval₂ {profile : Interfaces.Profile} {route route'
 
 /-- The kernel-evaluable prefix of a BIR carrier's test encoding: its trap table's encoding,
 then its instruction stream. -/
-private def birPrefix {profile : Interfaces.Profile} (b : RegistryBIR profile) : ByteArray :=
+def birPrefix {profile : Interfaces.Profile} (b : RegistryBIR profile) : ByteArray :=
   trapTableBytes b.sites ++ TestBIRBytes.program b
 
 /-- BIR carriers whose kernel-evaluable prefixes have equal sizes and differ have different test
 encodings, whatever their texts. -/
-private theorem bir_ne {profile profile' : Interfaces.Profile} {b : RegistryBIR profile}
+theorem bir_ne {profile profile' : Interfaces.Profile} {b : RegistryBIR profile}
     {b' : RegistryBIR profile'} (sizes : (birPrefix b).size = (birPrefix b').size)
     (differ : birPrefix b ≠ birPrefix b') : testClaimCodec.bir b ≠ testClaimCodec.bir b' := by
   intro same
@@ -1572,170 +1574,6 @@ private theorem bir_ne {profile profile' : Interfaces.Profile} {b : RegistryBIR 
   simp only [testClaimCodec, ← ByteArray.append_assoc] at prefixes
   rw [ByteArray.extract_append_eq_left rfl, ByteArray.extract_append_eq_left sizes] at prefixes
   exact differ prefixes
-
-/-- The registered checked runs of `return 20 + 22` and `return 20 + 21` at that profile: both
-BIR trap tables empty, the first's output trap table empty, and kernel-evaluable BIR prefixes of
-equal size that differ. -/
-private theorem answerPairLCB :
-    ∃ a b, Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok a ∧
-      Driver.carriers (Driver.production lcbSample) .checked answerOtherInput.stageSource = .ok b ∧
-      (a.output.sites.size == 0 && a.bir.sites.size == 0 && b.bir.sites.size == 0 &&
-        (birPrefix a.bir).size == (birPrefix b.bir).size && decide (birPrefix a.bir ≠ birPrefix b.bir)) = true :=
-  carriers_of_eval₂ (by decide +kernel)
-
-/-- The registered unchecked runs of the two overflow programs at that profile: one entry in
-each BIR trap table and in each output trap table; the outputs' trap-table encodings differ, and
-the kernel-evaluable BIR prefixes have equal sizes and differ. -/
-private theorem overflowPairLCB :
-    ∃ a b, Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource = .ok a ∧
-      Driver.carriers (Driver.production lcbSample) .unchecked overflowOtherInput.stageSource = .ok b ∧
-      (a.bir.sites.size == 1 && b.bir.sites.size == 1 &&
-        a.output.sites.size == 1 && b.output.sites.size == 1 &&
-        decide (testCodec.sites a.output.sites ≠ testCodec.sites b.output.sites) &&
-        (birPrefix a.bir).size == (birPrefix b.bir).size && decide (birPrefix a.bir ≠ birPrefix b.bir)) = true :=
-  carriers_of_eval₂ (by decide +kernel)
-
-/-- **BIR carrier substitution.** The receipt of the registered answer run whose certificate
-records the BIR digest of the registered overflow run's BIR carrier is refused. -/
-example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
-    (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
-    (ranOverflow : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource =
-      .ok overflow) (assembly : String) :
-    ¬ checksOf answerInput answer.bir answer.output assembly
-      (withCertificate answerInput answer.bir answer.output assembly
-        ({ · with bir := testCodec.hash .bir (testClaimCodec.bir overflow.bir) })) := by
-  intro h
-  obtain ⟨a, _, ranA, _, sizesA⟩ := answerPairLCB
-  obtain ⟨o, _, ranO, _, sizesO⟩ := overflowPairLCB
-  cases carriers_unique ran ranA
-  cases carriers_unique ranOverflow ranO
-  simp only [Bool.and_eq_true, beq_iff_eq] at sizesA sizesO
-  exact trapTableBytes_ne _ _ sizesA.1.1.1.2 sizesO.1.1.1.1.1.1 (congrArg Digest.bytes h.2.1.2.2.2.1)
-
-/-- **Trap-table substitution.** The receipt of the registered answer run whose certificate
-records the trap-table digest of the registered overflow run's output is refused. -/
-example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
-    (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
-    (ranOverflow : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource =
-      .ok overflow) (assembly : String) :
-    ¬ checksOf answerInput answer.bir answer.output assembly
-      (withCertificate answerInput answer.bir answer.output assembly fun c => { c with inputs := match c.inputs with
-        | .lcb i => .lcb { i with siteTable := testCodec.hash .siteTable (testCodec.sites overflow.output.sites) }
-        | other => other }) := by
-  intro h
-  obtain ⟨a, _, ranA, _, sizesA⟩ := answerPairLCB
-  obtain ⟨o, _, ranO, _, sizesO⟩ := overflowPairLCB
-  cases carriers_unique ran ranA
-  cases carriers_unique ranOverflow ranO
-  simp only [Bool.and_eq_true, beq_iff_eq] at sizesA sizesO
-  have differ := trapTableBytes_ne ByteArray.empty ByteArray.empty sizesA.1.1.1.1 sizesO.1.1.1.1.2
-  simp only [ByteArray.append_empty] at differ
-  exact differ (congrArg Digest.bytes h.2.1.2.2.2.2.2.2.2.2.1)
-
-/-! #### Content-sensitive substitutions
-
-The two controls above tell the registered carriers apart only by their trap tables' entry
-counts. These pin the content the digests encode.
-
-* The registered checked runs of `return 20 + 22` and `return 20 + 21` have identical trap
-  tables (both empty: each discharges its one overflow check) and instruction streams that
-  differ in an add operand. Recording the second's BIR digest in the first's certificate is
-  refused by the full receipt check, so a BIR encoder that records only the trap table
-  (`trapTableBytes b.sites`), or only its entry count, fails this control.
-* The registered unchecked runs of the overflow program above and of `return 255 + 1` each have
-  one trap-table entry, at different operations and spans, in their BIR carriers and in their
-  outputs. Recording the second's trap-table digest in the first's certificate is refused, so a
-  trap-table encoder that records only the entry count fails this control. Recording the
-  second's BIR digest is refused too; a BIR encoder's trap-table part is not isolated by it,
-  since each trap entry's origin is also its operation's in the instruction stream, so no pair
-  of registered carriers differs in trap entries alone.
-
-The registered checked runs these controls evaluate have empty trap tables, so no checked run
-hosts a same-count, different-entry substitution under `RegistryReceiptChecks`, whose last
-conjunct is the checked run (`InstanceRunAt`). The trap-table content controls are therefore
-stated on `PreLinkEnvelope`, the conjunct of `RegistryReceiptChecks` that carries every digest
-equation, at the registered unchecked runs' certificates, which pass it
-(`registeredEnvelope`). -/
-
-/-- **BIR content substitution.** The receipt of the registered answer run whose certificate
-records the BIR digest of the registered run of `return 20 + 21`, whose trap table is identical
-(both empty), is refused. -/
-example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
-    (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
-    (ranOther : Driver.carriers (Driver.production lcbSample) .checked answerOtherInput.stageSource =
-      .ok other) (assembly : String) :
-    ¬ checksOf answerInput answer.bir answer.output assembly
-      (withCertificate answerInput answer.bir answer.output assembly
-        ({ · with bir := testCodec.hash .bir (testClaimCodec.bir other.bir) })) := by
-  intro h
-  obtain ⟨a, b, ranA, ranB, test⟩ := answerPairLCB
-  cases carriers_unique ran ranA
-  cases carriers_unique ranOther ranB
-  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at test
-  obtain ⟨⟨_, sizes⟩, differ⟩ := test
-  exact bir_ne sizes differ (congrArg Digest.bytes h.2.1.2.2.2.1).symm
-
-/-- The certificate of a registered build passes the envelope: schema version, identity, LCB
-lowering path, BIR digest and LCB inputs. -/
-private theorem registeredEnvelope (input : Stages.Input)
-    (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
-    PreLinkEnvelope testClaimCodec receiptContext input
-      (registeredCertificate input bir output (registeredBuild output assembly)) bir output
-      (registeredBuild output assembly) :=
-  ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-
-/-- The registered unchecked overflow run's certificate passes the envelope. -/
-example : ∃ a : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample,
-    Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource = .ok a ∧
-    ∀ assembly, PreLinkEnvelope testClaimCodec receiptContext overflowInput
-      (registeredCertificate overflowInput a.bir a.output (registeredBuild a.output assembly))
-      a.bir a.output (registeredBuild a.output assembly) :=
-  let ⟨a, _, ranA, _, _⟩ := overflowPairLCB
-  ⟨a, ranA, registeredEnvelope overflowInput a.bir a.output⟩
-
-/-- **Trap-table content substitution.** The certificate of the registered unchecked overflow
-run that records the trap-table digest of the registered unchecked run of `return 255 + 1`,
-whose trap table has as many entries, is refused by the envelope. -/
-example {overflow other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
-    (ran : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource = .ok overflow)
-    (ranOther : Driver.carriers (Driver.production lcbSample) .unchecked overflowOtherInput.stageSource =
-      .ok other) (assembly : String) :
-    ¬ PreLinkEnvelope testClaimCodec receiptContext overflowInput
-      ({ registeredCertificate overflowInput overflow.bir overflow.output
-          (registeredBuild overflow.output assembly) with
-        inputs := match (registeredCertificate overflowInput overflow.bir overflow.output
-            (registeredBuild overflow.output assembly)).inputs with
-          | .lcb i => .lcb { i with siteTable := testCodec.hash .siteTable (testCodec.sites other.output.sites) }
-          | inputs => inputs })
-      overflow.bir overflow.output (registeredBuild overflow.output assembly) := by
-  intro h
-  obtain ⟨a, b, ranA, ranB, test⟩ := overflowPairLCB
-  cases carriers_unique ran ranA
-  cases carriers_unique ranOther ranB
-  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at test
-  obtain ⟨⟨⟨_, differ⟩, _⟩, _⟩ := test
-  exact differ (congrArg Digest.bytes h.2.2.2.2.2.2.2.2.1).symm
-
-/-- **BIR substitution between same-count trap tables.** The certificate of the registered
-unchecked overflow run that records the BIR digest of the registered unchecked run of
-`return 255 + 1`, whose BIR trap table has as many entries, is refused by the envelope. -/
-example {overflow other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
-    (ran : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource = .ok overflow)
-    (ranOther : Driver.carriers (Driver.production lcbSample) .unchecked overflowOtherInput.stageSource =
-      .ok other) (assembly : String) :
-    ¬ PreLinkEnvelope testClaimCodec receiptContext overflowInput
-      ({ registeredCertificate overflowInput overflow.bir overflow.output
-          (registeredBuild overflow.output assembly) with
-        bir := testCodec.hash .bir (testClaimCodec.bir other.bir) })
-      overflow.bir overflow.output (registeredBuild overflow.output assembly) := by
-  intro h
-  obtain ⟨a, b, ranA, ranB, test⟩ := overflowPairLCB
-  cases carriers_unique ran ranA
-  cases carriers_unique ranOther ranB
-  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at test
-  obtain ⟨⟨_, sizes⟩, differ⟩ := test
-  exact bir_ne sizes differ (congrArg Digest.bytes h.2.2.2.1).symm
 
 /-! LLVM pre-link controls: the certificate of a registered LLVM output and build passes
 `RegistryLLVMPreLinkChecks`; changing any one of its four LLVM input digests is refused. -/
@@ -2369,18 +2207,20 @@ from the binding alone: at that limit the registered run succeeds and, with a ma
 it, the certificate passes. The version controls change only the recorded version of a
 certificate that passes, and the identity controls only the manifest's bytes or their presence.
 Each control records the identity of the manifest it is replayed against unless the identity is
-what it changes. -/
+what it changes. The manifest-decoding examples are in
+`ConcreteChecks/Certificate/ManifestDecoding.lean`; the fixtures they share with the replay controls
+are here. -/
 
 open Driver.Project (ManifestIdentity) in
 /-- The identity a test certificate records for `manifest` (`ManifestIdentity.of?`). -/
-private def recorded (manifest : Option ByteArray) : ManifestIdentity :=
+def recorded (manifest : Option ByteArray) : ManifestIdentity :=
   (ManifestIdentity.of? manifest).getD .absent
 
 /-- A manifest whose bytes decode to the supported version and the SSA work limit `ticks`, and whose
 digest SHA-256 computes, binds its identity, the supported version and the effective limit, through
 the resolver (`Driver.Project.resolve_ok`). Controls evaluate the decoding (`cbv`) and the digest
 (`decide +kernel`) apart. -/
-private theorem projectMatches_of {bytes : ByteArray} {ticks : Option Nat}
+theorem projectMatches_of {bytes : ByteArray} {ticks : Option Nat}
     (decodes : (Driver.Project.decodeManifest bytes).toOption.map
       (fun d => (d.1, d.2.ssaWorkTicks)) = some (ConcreteSpec.Project.supportedLanguage, ticks))
     (hashed : (Driver.Project.ManifestIdentity.of? (some bytes)).isSome = true) :
@@ -2398,19 +2238,8 @@ private theorem projectMatches_of {bytes : ByteArray} {ticks : Option Nat}
     simp [Except.toOption, Driver.ssaWorkOf, ticksEq]
 
 /-- A pinned root manifest whose remaining text is `rest`. -/
-private def pinned (rest : String) : Option ByteArray :=
+def pinned (rest : String) : Option ByteArray :=
   some ("language-rules-version = \"0.1\"\n" ++ rest).toUTF8
-
-/-- Pinned manifests whose rest is an inline table (raw strings: the source scanner reads a brace in
-an ordinary string as an interpolation). -/
-private def inlineRaised : Option ByteArray := pinned r#"budgets = {ssa-work-ticks=64000001}
-"#
-private def inlineEmpty : Option ByteArray := pinned r#"budgets = {}
-"#
-private def inlineDependencies : Option ByteArray := pinned r#"dependencies = {}
-"#
-private def inlineZero : Option ByteArray := pinned r#"budgets = { ssa-work-ticks = 0 }
-"#
 
 /-- The root manifest that raises the SSA work limit one tick above the default. -/
 private def raisedManifest : Option ByteArray := pinned "[budgets]\nssa-work-ticks = 64000001\n"
@@ -2419,58 +2248,6 @@ private theorem raisedManifest_project :
     ProjectMatches raisedManifest (recorded raisedManifest) ConcreteSpec.Project.supportedLanguage
       (Driver.productionSSAWork + 1) :=
   projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (by cbv) (by decide +kernel)
-
-/-- The raised limit written through a dotted key and as an inline table: TOML 1.0.0 defines the
-same table, so both select the raised limit, as the header form does, and differ from it only in
-the manifest identity. -/
-example : ProjectMatches (pinned "budgets.ssa-work-ticks = 64000001\n")
-    (recorded (pinned "budgets.ssa-work-ticks = 64000001\n")) ConcreteSpec.Project.supportedLanguage
-    (Driver.productionSSAWork + 1) :=
-  projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (by cbv) (by decide +kernel)
-example : ProjectMatches inlineRaised
-    (recorded inlineRaised) ConcreteSpec.Project.supportedLanguage
-    (Driver.productionSSAWork + 1) :=
-  projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (by cbv) (by decide +kernel)
-
-/-! A pin alone, an omitted key, an empty `[budgets]` table, written as a header or as an inline table,
-and the explicit default in each TOML integer form (decimal, with underscores, hexadecimal) give
-single-file mode's version and limit
-(`projectMatches_standalone`), so they select identical profiles; every TOML string form of the pin
-decodes to the same version. They differ from single-file mode only in the manifest identity they
-bind. The resolver refuses an empty manifest (no pin), a malformed or wrongly typed pin, an unknown
-table and an integer outside the TOML grammar, so none of them binds a certificate. Each is
-evaluated on its own. -/
-
-example : ProjectMatches (pinned "") (recorded (pinned "")) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := none) (by cbv) (by decide +kernel)
-example : ProjectMatches (pinned "[budgets]\n") (recorded (pinned "[budgets]\n"))
-    ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork :=
-  projectMatches_of (ticks := none) (by cbv) (by decide +kernel)
-example : ProjectMatches (pinned "budgets.ssa-work-ticks = 64000000\n")
-    (recorded (pinned "budgets.ssa-work-ticks = 64000000\n")) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (by cbv) (by decide +kernel)
-example : ProjectMatches (pinned "budgets.ssa-work-ticks = 64_000_000\n")
-    (recorded (pinned "budgets.ssa-work-ticks = 64_000_000\n")) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (by cbv) (by decide +kernel)
-example : ProjectMatches (pinned "budgets.ssa-work-ticks = 0x3D09000\n")
-    (recorded (pinned "budgets.ssa-work-ticks = 0x3D09000\n")) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (by cbv) (by decide +kernel)
-example : ProjectMatches inlineEmpty (recorded inlineEmpty)
-    ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork :=
-  projectMatches_of (ticks := none) (by cbv) (by decide +kernel)
-example : ProjectMatches (some "language-rules-version = '0.1'\n".toUTF8)
-    (recorded (some "language-rules-version = '0.1'\n".toUTF8)) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := none) (by cbv) (by decide +kernel)
-example : manifestSelection (some "".toUTF8) = none := by cbv
-example : manifestSelection (some "language-rules-version = \"0.01\"\n".toUTF8) = none := by cbv
-example : manifestSelection (some "language-rules-version = 1\n".toUTF8) = none := by cbv
-example : manifestSelection (pinned "[policy]\n") = none := by cbv
-example : manifestSelection (pinned "[tool]\n") = none := by cbv
-example : manifestSelection inlineDependencies = none := by cbv
-example : manifestSelection (pinned "workspace.members = []\n") = none := by cbv
-example : manifestSelection inlineZero = none := by cbv
-example : manifestSelection (pinned "budgets.ssa-work-ticks = 1__0\n") = none := by cbv
-example : manifestSelection (pinned "budgets.ssa-work-ticks = 01\n") = none := by cbv
 
 /-- The raising manifest without its pin. -/
 private def unpinnedRaised : Option ByteArray := some "[budgets]\nssa-work-ticks = 64000001\n".toUTF8
@@ -2481,45 +2258,6 @@ private def unsupportedRaised : Option ByteArray :=
 
 private theorem unpinnedRaised_refused : manifestSelection unpinnedRaised = none := by cbv
 private theorem unsupportedRaised_refused : manifestSelection unsupportedRaised = none := by cbv
-
-/-- A manifest pinning 0.2 with a table only a later version could define is refused, by the pin
-gate, before its tables are read. -/
-example : manifestSelection (some "language-rules-version = \"0.2\"\n[policy]\nx = 1\n".toUTF8) = none := by
-  cbv
-
-/-! The bounded parse reads the whole TOML 1.0.0 grammar before the pin gate (ISS-0162 closed): a
-0.2 pin beside a float, a date-time or an array of tables is refused at the pin gate, for its pin,
-and under the 0.1 pin a float or a date-time assigned to `budgets.ssa-work-ticks` is a value
-refusal at its whole value and an array of tables at the budgets path an unknown item. -/
-open Driver.Project (decodeManifest) in
-example : (match decodeManifest
-    "language-rules-version = \"0.2\"\n[policy]\nx = 1.5\n".toUTF8 with
-    | .error (.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 30⟩) => true
-    | _ => false) = true := by cbv
-open Driver.Project (decodeManifest) in
-example : (match decodeManifest
-    "language-rules-version = \"0.2\"\nx = 1979-05-27T07:32:00Z\n".toUTF8 with
-    | .error (.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 30⟩) => true
-    | _ => false) = true := by cbv
-open Driver.Project (decodeManifest) in
-example : (match decodeManifest
-    "language-rules-version = \"0.2\"\n[[workspace.members]]\nname = 'a'\n".toUTF8 with
-    | .error (.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 30⟩) => true
-    | _ => false) = true := by cbv
-open Driver.Project (decodeManifest) in
-example : (match decodeManifest
-    "language-rules-version = \"0.1\"\nbudgets.ssa-work-ticks = 1.5\n".toUTF8 with
-    | .error (.schema (.ssaWorkTicks .float ⟨56, 59⟩)) => true
-    | _ => false) = true := by cbv
-open Driver.Project (decodeManifest) in
-example : (match decodeManifest
-    "language-rules-version = \"0.1\"\nbudgets.ssa-work-ticks = 1979-05-27\n".toUTF8 with
-    | .error (.schema (.ssaWorkTicks .localDate ⟨56, 66⟩)) => true
-    | _ => false) = true := by cbv
-open Driver.Project (decodeManifest) in
-example : (match decodeManifest "language-rules-version = \"0.1\"\n[[budgets]]\n".toUTF8 with
-    | .error (.schema (.unknown (.arrayTable ["budgets"]) ⟨33, 40⟩)) => true
-    | _ => false) = true := by cbv
 
 /-- The native and LLVM production profiles at the raised limit. -/
 private abbrev nativeRaised : Profile := { nativeProduction with maxSSAWork := Driver.productionSSAWork + 1 }
