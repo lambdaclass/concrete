@@ -195,9 +195,29 @@ def familyT : List (List String) := Id.run do
       out := out.push m
   return out.toList
 
-/-- The whole space for a bound, in id order. -/
-def enumerate (atoms : Nat) : Array Program :=
+/-- Every program for a bound, in the order A, G, S, T. -/
+def programs (atoms : Nat) : Array Program :=
   let tag (c : Char) (ps : List (List String)) := ps.map fun ts => (⟨c, ts.toArray⟩ : Program)
   (tag 'A' (familyA atoms) ++ tag 'G' familyG ++ tag 'S' familyS ++ tag 'T' familyT).toArray
+
+/-- The two registered routes of slice 0. `concrete build` runs the checked one; the unchecked
+one is built by `Exhaustive.Unchecked`. -/
+inductive Route where
+  | checked | unchecked
+  deriving BEq, Repr
+
+def Route.render : Route → String
+  | .checked => "checked" | .unchecked => "unchecked"
+
+/-- One case of the space: a program built on one route. -/
+structure Case where
+  route : Route
+  program : Program
+
+/-- The whole space for a bound, in id order: every program on the checked route, then every
+program on the unchecked route. -/
+def enumerate (atoms : Nat) : Array Case :=
+  let ps := programs atoms
+  ps.map (⟨.checked, ·⟩) ++ ps.map (⟨.unchecked, ·⟩)
 
 end Exhaustive
