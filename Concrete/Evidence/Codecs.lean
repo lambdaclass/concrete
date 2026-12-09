@@ -1,6 +1,7 @@
 import Concrete.Evidence.Tree
 import Concrete.Evidence.Digest
-import Concrete.Certificate
+import Concrete.Evidence.Schema
+import Concrete.Driver.Registry
 
 /-!
 # Canonical codecs of the evidence schema (R-0743 step 7d.4)
