@@ -518,8 +518,9 @@ def run (args : List String) : IO UInt32 := do
   standing.print
   return standing.status
 
-/-- Merge the shard logs of one directory. The logs must be exactly the shards `0..N-1` of one
-enumeration, the current one, and every case must have a `pass` line. -/
+/-- Merge the shard logs of one directory. Every log must be a shard of one `N`, of the current
+enumeration and harness version, in its own file `shard-I-of-N.tsv`, or the summary is refused.
+A shard without a log counts its cases as not run. -/
 def summary (args : List String) : IO UInt32 := do
   let some dir := args.head? | throw (IO.userError "summary expects a log directory")
   let mut logs : Array (String × Header × Std.HashMap Nat Entry) := #[]
@@ -533,19 +534,20 @@ def summary (args : List String) : IO UInt32 := do
   for (name, h, _) in logs do
     unless { h with index := 0 } == { first with index := 0 } do
       throw (IO.userError s!"{name}: header {h.render} disagrees with {first.render}")
-  let indices := logs.map (·.2.1.index)
-  unless (List.range first.shards).all indices.contains && logs.size == first.shards do
-    throw (IO.userError s!"{dir} holds shards {indices.qsort (· < ·)} of {first.shards}")
   unless first.version == version do throw (IO.userError s!"logs of {first.version}, harness {version}")
   let cases := enumerate first.atoms
   unless first.cases == cases.size && first.space == hex (spaceHash cases) do
     throw (IO.userError s!"the logs were written by another enumeration than the current one at atoms={first.atoms}")
+  -- A shard without a log counts as not run: an incomplete qualification, not a failure.
   let mut standing : Standing := {}
-  for (name, h, m) in logs.qsort (·.2.1.index < ·.2.1.index) do
+  for index in List.range first.shards do
+    let h := { first with index }
+    let name := s!"shard-{index}-of-{first.shards}.tsv"
     let ids := (List.range h.cases).filter h.owns
-    IO.println s!"{name}: {m.size} of {ids.length} cases recorded"
+    let m := ((logs.find? (·.2.1.index == index)).map (·.2.2)).getD {}
+    IO.println s!"{name}: {m.size} of {ids.length} cases recorded{if logs.any (·.2.1.index == index) then "" else " (no log)"}"
     standing := ids.foldl (fun (s : Standing) id => s.add id m s!"{name}\t") standing
-  IO.println s!"{first.render.replace s!" shard=0/{first.shards}" ""} shards={first.shards}"
+  IO.println s!"# {first.version} atoms={first.atoms} cases={first.cases} space={first.space} shards={first.shards}"
   standing.print
   return standing.status
 
