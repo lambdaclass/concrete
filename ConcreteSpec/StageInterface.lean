@@ -4570,8 +4570,11 @@ theorem AdmissionInput.prepare_pending_zero {language} (project : Project) (ast 
       match SurfacePreparation.prepareSurface0 ast purpose with
       | .error issue => .error issue
       | .ok body => .ok (CoreInput.ofPrepared project (.zero body) eq) := by
-  change (prepareZeroWithWork project ast eq).result = _
-  simp only [prepareZeroWithWork, SurfacePreparation.prepareSurface0, WorkM.finish, WorkM.bind]
+  change (prepareZeroWithWork project ast eq).result =
+    match (SurfacePreparation.prepareSurface0Work ast).result with
+    | .error issue => .error issue
+    | .ok body => .ok (CoreInput.ofPrepared project (.zero body) eq)
+  simp only [prepareZeroWithWork, WorkM.bind]
   cases (SurfacePreparation.prepareSurface0Work ast).result <;> rfl
 
 theorem AdmissionInput.prepare_pending_one {language} (project : Project) (src : Surface1.SourceProgram)
@@ -4580,8 +4583,11 @@ theorem AdmissionInput.prepare_pending_one {language} (project : Project) (src :
       match SurfacePreparation.prepareSurface1 src purpose with
       | .error issue => .error issue
       | .ok body => .ok (CoreInput.ofPrepared project (.one body) eq) := by
-  change (prepareOneWithWork project src eq).result = _
-  simp only [prepareOneWithWork, SurfacePreparation.prepareSurface1, WorkM.finish, WorkM.bind]
+  change (prepareOneWithWork project src eq).result =
+    match (SurfacePreparation.prepareSurface1WithWork src).result with
+    | .error issue => .error issue
+    | .ok body => .ok (CoreInput.ofPrepared project (.one body) eq)
+  simp only [prepareOneWithWork, WorkM.bind]
   cases (SurfacePreparation.prepareSurface1WithWork src).result <;> rfl
 
 private def source0ExprSize : Surface0.Expr → Nat

@@ -203,7 +203,12 @@ theorem admissionEntry_one_error_iff {profile : Profile} (passes : Passes sliceO
           | .ok body => .ok (CoreInput.ofPrepared project (.one body) rfl :
               CoreInput (sliceLanguage sliceOne))).mapError AdmissionFailure.refused
         (passes.checkCore prepared).map fun discharges => (⟨prepared, discharges⟩ : Admitted _)) := by
-    simp [PassFunctions.admissionEntry, AdmissionInput.slice, AdmissionInput.prepare_pending_one] <;> rfl
+    change (do
+      let prepared ← ((AdmissionInput.pending project (.one src) rfl :
+        AdmissionInput (sliceLanguage sliceOne)).prepare .admission).mapError AdmissionFailure.refused
+      (passes.checkCore prepared).map fun discharges => (⟨prepared, discharges⟩ : Admitted _)) = _
+    rw [AdmissionInput.prepare_pending_one]
+    rfl
   rw [hrun]
   rw [implementation]
   cases hprep : SurfacePreparation.prepareSurface1 src .admission with
@@ -297,7 +302,12 @@ theorem admissionEntry_one_error {profile : Profile} (passes : Passes sliceOne p
           | .ok body => .ok (CoreInput.ofPrepared project (.one body) rfl :
               CoreInput (sliceLanguage sliceOne))).mapError AdmissionFailure.refused
         (passes.checkCore prepared).map fun discharges => (⟨prepared, discharges⟩ : Admitted _)) := by
-    simp [PassFunctions.admissionEntry, AdmissionInput.slice, AdmissionInput.prepare_pending_one] <;> rfl
+    change (do
+      let prepared ← ((AdmissionInput.pending project (.one src) rfl :
+        AdmissionInput (sliceLanguage sliceOne)).prepare .admission).mapError AdmissionFailure.refused
+      (passes.checkCore prepared).map fun discharges => (⟨prepared, discharges⟩ : Admitted _)) = _
+    rw [AdmissionInput.prepare_pending_one]
+    rfl
   rw [hrun, implementation] at ran
   cases hprep : SurfacePreparation.prepareSurface1 src .admission with
   | error cause =>
@@ -347,7 +357,10 @@ theorem unchecked_one_failure_iff
   unfold FirstApplicableRefusal
   simp only [← AdmissionView.render_eq_some_iff]
   simp only [← ConcreteSpec.Proofs.Surface1Preparation.prepareSurface1_error_iff src .eligibility]
-  simp only [eligibilityEntry, AdmissionInput.slice, ↓reduceIte, AdmissionInput.prepare_pending_one]
+  change ((((AdmissionInput.pending project (.one src) rfl :
+        AdmissionInput (sliceLanguage sliceOne)).prepare .eligibility).mapError
+        (fun cause => StageFailure.admission (.refused cause))) >>= (typingEntry _ sliceOne).run) = _ ↔ _
+  rw [AdmissionInput.prepare_pending_one]
   rw [SurfacePreparation.prepareSurface1_purpose_indep src .admission .eligibility]
   cases hprep : SurfacePreparation.prepareSurface1 src .eligibility with
   | error cause =>
@@ -453,7 +466,12 @@ theorem routes_one_agree {profile : Profile} (passes : Passes sliceOne profile)
           | .ok body => .ok (CoreInput.ofPrepared project (.one body) rfl :
               CoreInput (sliceLanguage sliceOne))).mapError AdmissionFailure.refused
         (passes.checkCore prepared).map fun discharges => (⟨prepared, discharges⟩ : Admitted _)) := by
-    simp [checked, input, PassFunctions.admissionEntry, AdmissionInput.slice, AdmissionInput.prepare_pending_one] <;> rfl
+    change (do
+      let prepared ← ((AdmissionInput.pending project (.one src) rfl :
+        AdmissionInput (sliceLanguage sliceOne)).prepare .admission).mapError AdmissionFailure.refused
+      (passes.checkCore prepared).map fun discharges => (⟨prepared, discharges⟩ : Admitted _)) = _
+    rw [AdmissionInput.prepare_pending_one]
+    rfl
   rw [implementation] at hrun
   have hunchecked : unchecked =
       ((match SurfacePreparation.prepareSurface1 src .eligibility with
@@ -461,7 +479,11 @@ theorem routes_one_agree {profile : Profile} (passes : Passes sliceOne profile)
           | .ok body => .ok (CoreInput.ofPrepared project (.one body) rfl :
               CoreInput (sliceLanguage sliceOne))).mapError fun cause => StageFailure.admission (.refused cause))
         >>= (typingEntry _ sliceOne).run := by
-    simp [unchecked, input, eligibilityEntry, AdmissionInput.slice, AdmissionInput.prepare_pending_one] <;> rfl
+    change ((((AdmissionInput.pending project (.one src) rfl :
+        AdmissionInput (sliceLanguage sliceOne)).prepare .eligibility).mapError
+        (fun cause => StageFailure.admission (.refused cause))) >>= (typingEntry _ sliceOne).run) = _
+    rw [AdmissionInput.prepare_pending_one]
+    rfl
   refine ⟨fun cause hprep => ?_, fun p hprep => ?_⟩
   · have hprep' : SurfacePreparation.prepareSurface1 src .eligibility = .error cause := hprep
     rw [hrun, hunchecked]
