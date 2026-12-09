@@ -4,6 +4,30 @@ This is the home for research digests. Each entry records the external paper or 
 considered, what it shows, our verdict (ADOPT, STUDY or REJECT) and why, and any roadmap row
 it changed. The roadmap cites a paper only when a row's design depends on it.
 
+## 2026-12-09 final-image checker
+
+- **ADOPT (copy selected parts) — [NoCompiler](https://github.com/h5i-dev/NoCompiler) v0.1.5 (Apache-2.0, Lean 4.35.0).**
+  A typed-assembly framework with Lean-proved checkers for memory safety and functional
+  equivalence of machine code (RV64, AArch64, Thumb-2), bound to ELF bytes. The soundness
+  proofs are substantive: the AArch64 function checker's acceptance is proved to give safe,
+  terminating execution, and the ELF binding proves that the checked words are the mapped
+  file bytes. Its high-assurance mode accepts only `propext`, `Classical.choice` and
+  `Quot.sound`; the default CLI mode uses `native_decide` and therefore trusts Lean's
+  compiler. Rust components only propose certificates that Lean re-checks. ISA semantics are
+  tested against QEMU, Sail and LLVM, not proved. In our test on a CI server it built from
+  source in about five minutes and proved its `sum` example in five to six seconds per
+  function in kernel-only mode (about 2 GB peak). It has no proved x86-64 model, and its
+  process model admits any exit code and does not record delivered bytes. R-0754 copies the
+  AArch64 model, the ELF reader and binding proofs, the Linux system-call contract and
+  reusable execution lemmas, and keeps Concrete's own target reference, effects and claim.
+  This favours aarch64-linux as the first checked target.
+- **Bar audit (2026-12-08).** Codex and agy compared slice 0 with CakeML, CompCert, seL4
+  translation validation, Vellvm, CertiCoq, Bedrock2/Rupicola, Fiat Crypto and SPARK. The
+  largest gap was the final image: CakeML and seL4 reach checked machine code, while slice 0
+  stops at named assembler, linker and loader premises. R-0754 records the owner's decision.
+  The audit also found that the external checkers did not re-check the compiler's own proofs;
+  that work extends `scripts/proofs/external.sh` to the `Concrete` library.
+
 ## 2026-12-08 digest
 
 - **ADOPT — [Algebraic Properties of Integer Division for Compilers](https://arxiv.org/abs/2612.09449).**
