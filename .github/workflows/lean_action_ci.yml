@@ -54,7 +54,7 @@ jobs:
 
   # THE LEAN WORKSPACE IS BUILT ONCE PER RUN (R-0724 item 4). This job only builds: the default
   # targets and every lean_lib, warnings refused, published as an artifact keyed by the exact commit
-  # and the installed toolchain. Spec build and the four proof jobs each restore it directly, so a
+  # and the installed toolchain. Spec build and the proof jobs each restore it directly, so a
   # failure in one of them never skips the others. scripts/proofs/shared_build.sh states why no job
   # can read a stale or mismatched build.
   lean-build:
@@ -365,13 +365,15 @@ jobs:
           artifact-key: ${{ needs.lean-build.outputs.artifact-key }}
           artifact-sha256: ${{ needs.lean-build.outputs.artifact-sha256 }}
 
+      - name: Report runner
+        run: |
+          echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs), commit $GITHUB_SHA"
+
       - name: Re-check spec and evidence (con-leche, nanoda)
         env:
           LEAN_NUM_THREADS: '4'
         shell: "nix develop .#extcheck --command bash --noprofile --norc -eo pipefail {0}"
-        run: |
-          echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs), commit $GITHUB_SHA"
-          bash scripts/proofs/external.sh spec
+        run: bash scripts/proofs/external.sh spec
 
   external-recheck-compiler:
     name: External re-check (compiler)
@@ -388,13 +390,15 @@ jobs:
       - *external_wait
       - *external_retry
       - *external_restore
+      - name: Report runner
+        run: |
+          echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs), commit $GITHUB_SHA"
+
       - name: Re-check compiler proofs (con-leche, nanoda)
         env:
           LEAN_NUM_THREADS: '4'
         shell: "nix develop .#extcheck --command bash --noprofile --norc -eo pipefail {0}"
-        run: |
-          echo "Runner: $(hostname) ($(uname -sm), $(nproc) CPUs), commit $GITHUB_SHA"
-          bash scripts/proofs/external.sh compiler
+        run: bash scripts/proofs/external.sh compiler
 
   # The oracle check on a GitHub-hosted runner (ISS-0005, P13; R-0564): proves that a runner other than
   # concrete-ci-2 gets a verified oracle from the release alone. A missing, corrupt or unverifiable

@@ -47,7 +47,7 @@
 # NEGATIVE CONTROLS, each on a corrupted copy of the real export:
 #   X  one theorem handed another's proof: con-leche rejects it as a type mismatch AT that theorem,
 #      nanoda at its definitional-equality check (the reason is checked, never the exit code alone);
-#   T  the export cut inside a record, and D  the export missing one expression record: both refuse;
+#   T  the export cut inside a record, and D  the export missing one expression record: both report the expected parser error;
 #   F  a definition's body replaced, or an (anonymous) universe parameter added to one, while every
 #      statement stays the same: S reports exactly that definition;
 #   N  names whose dotted spellings collide, and a non-ASCII one, are encoded apart and alike by both
@@ -215,12 +215,26 @@ check_export() {
   fi
   "$LAKE" env lean --run scripts/proofs/export_anchors.lean "$TMP/anchor-names.txt" "$TMP/anchor-modules.txt" > "$TMP/anchors.tsv" \
     || { no "could not encode theorem anchors"; finish; }
-  awk -F '\t' -v expected="$(wc -l < "$TMP/anchor-names.txt")" -v pkg="$PROOF_PKG" '
-    NF != 2 || $2 == "" || seen[$0]++ { exit 1 }
-    $1 == "" { names++; next }
-    { modules++ }
-    END { if (names != expected || (pkg == "Concrete" && !modules)) exit 1 }
-  ' "$TMP/anchors.tsv" || { no "incomplete or ambiguous encoded theorem anchors"; finish; }
+  awk -F '\t' -v expected="$(wc -l < "$TMP/anchor-names.txt")" '
+    FILENAME == ARGV[1] { inventory[$0] = 1; next }
+    NF != 2 || seen[$0]++ { exit 1 }
+    $1 == "" && $2 ~ /^[sn]/ { names++; next }
+    !($1 in inventory) || ($1 in completed) { exit 1 }
+    $2 ~ /^[sn]/ { theorems[$1]++; next }
+    $2 ~ /^done:[0-9]+$/ && substr($2, 6) + 0 == theorems[$1] {
+      completed[$1] = 1; next
+    }
+    { exit 1 }
+    END {
+      for (module in inventory)
+        if (!(module in completed)) {
+          print "missing anchor completion for " module > "/dev/stderr"
+          exit 1
+        }
+      if (names != expected) exit 1
+    }
+  ' "$TMP/anchor-modules.txt" "$TMP/anchors.tsv" \
+    || { no "incomplete or ambiguous encoded theorem anchors"; finish; }
 
   NALL=$(wc -l < "$TMP/population.txt")
   [ "$NALL" -ge 100 ] && [ "$(wc -l < "$TMP/population-enc.txt")" = "$NALL" ] \
@@ -257,7 +271,7 @@ check_export() {
   MISSING=$(awk -F '\t' '
     FILENAME == ARGV[1] { exported[$0] = 1; next }
     $1 == "" { if (!($2 in exported)) print "golden theorem " $2; next }
-    { modules[$1] = 1; if ($2 in exported) covered[$1] = 1 }
+    $2 ~ /^[sn]/ { modules[$1] = 1; if ($2 in exported) covered[$1] = 1 }
     END { for (module in modules) if (!(module in covered)) print "source module " module }
   ' "$TMP/exported-enc.txt" "$TMP/anchors.tsv") \
     || { no "could not compare the export to the independent anchors"; finish; }
@@ -343,6 +357,7 @@ check_export() {
   echo "=== T/D: corrupted export, cut mid-record and missing a record ==="
   # A whole-record prefix is valid. Cut one byte inside a record near the midpoint.
   # For the drop, remove the expression used as the first exported theorem's proof.
+  local c con_error nanoda_error nanoda_rc
   for c in cut dropped; do
     python3 - "$EXPORT" "$TMP/$c.ndjson" "$c" <<'PY_CONTROL' || { no "could not generate the $c export"; finish; }
 import json, os, re, sys
@@ -377,14 +392,27 @@ with open(source, "rb") as stream, open(output, "xb") as corrupted:
             raise ValueError("expected one expression referenced by the first theorem's proof")
 PY_CONTROL
     [ -s "$TMP/$c.ndjson" ] || { no "generated $c export is empty"; finish; }
+    # These diagnostics and statuses belong to the checker revisions in external.pins.
+    case "$c" in
+      cut)
+        con_error=":[0-9]+: expected ',' or '}' \(byte 1\)$"
+        nanoda_error='^Error: EOF while parsing an object at line 1 column 1$'
+        nanoda_rc=1 ;;
+      dropped)
+        con_error=':[0-9]+: undefined expr index [0-9]+$'
+        nanoda_error='^assertion failed: \(idx as usize\) < self\.dag\.exprs\.len\(\)$'
+        nanoda_rc=101 ;;
+    esac
     conleche "$TMP/$c.ndjson" > "$TMP/c-$c.out" 2>&1; rc=$?
-    [ "$rc" != 0 ] && ! has_match -E "^con-leche: accepted" < "$TMP/c-$c.out" \
-      && ok "con-leche refuses the $c export (rc=$rc)" \
-      || no "con-leche on the $c export: rc=$rc: $(tail -2 "$TMP/c-$c.out" | tr '\n' ' ')"
+    [ "$rc" = 3 ] && has_match -E "^con-leche: .*$con_error" < "$TMP/c-$c.out" \
+      && ! has_match -E "^con-leche: accepted" < "$TMP/c-$c.out" \
+      && ok "con-leche rejects the $c export with the expected parser diagnostic" \
+      || no "con-leche on the $c export: expected parser rejection, rc=$rc: $(tail -2 "$TMP/c-$c.out" | tr '\n' ' ')"
     nanoda "$TMP/$c.ndjson" > "$TMP/k-$c.out" 2>&1; rc=$?
-    [ "$rc" != 0 ] && ! has_match -E "^Checked [0-9]+ declarations with no errors$" < "$TMP/k-$c.out" \
-      && ok "nanoda refuses the $c export (rc=$rc)" \
-      || no "nanoda on the $c export: rc=$rc: $(tail -2 "$TMP/k-$c.out" | tr '\n' ' ')"
+    [ "$rc" = "$nanoda_rc" ] && has_match -E "$nanoda_error" < "$TMP/k-$c.out" \
+      && ! has_match -E "^Checked [0-9]+ declarations with no errors$" < "$TMP/k-$c.out" \
+      && ok "nanoda rejects the $c export with the expected parser diagnostic" \
+      || no "nanoda on the $c export: expected parser rejection, rc=$rc: $(tail -2 "$TMP/k-$c.out" | tr '\n' ' ')"
     rm -f "$TMP/$c.ndjson"
   done
 

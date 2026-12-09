@@ -37,8 +37,11 @@ def main (args : List String) : IO Unit := do
     IO.println s!"\t{encode (← checkedName line)}"
   for moduleLabel in ← IO.FS.lines modules do
     let data ← readDeclarations (← checkedName moduleLabel)
+    let mut count := 0
     for ci in data.constants do
       let .thmInfo thm := ci | continue
       let name := encode thm.name
       checkControlCharacters name
       IO.println s!"{moduleLabel}\t{name}"
+      count := count + 1
+    IO.println s!"{moduleLabel}\tdone:{count}"

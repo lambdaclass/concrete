@@ -244,6 +244,26 @@ def check_build_wiring(workflow, proof_build_action):
         raise ValueError("\n".join(problems))
 
 
+EXTERNAL_RECHECK_TARGETS = {"external-recheck-spec": "spec", COMPILER_RECHECK: "compiler"}
+EXTERNAL_RECHECK_SHELL = "nix develop .#extcheck --command bash --noprofile --norc -eo pipefail {0}"
+
+
+def check_external_rechecks(workflow):
+    for job_id, target in EXTERNAL_RECHECK_TARGETS.items():
+        command = f"bash scripts/proofs/external.sh {target}"
+        restored = False
+        for step in workflow["jobs"][job_id]["steps"]:
+            if step.get("uses") == PROOF_BUILD_ACTION_USE:
+                restored = True
+            if (restored and step.get("run", "").strip() == command
+                    and step.get("shell") == EXTERNAL_RECHECK_SHELL
+                    and "if" not in step and "continue-on-error" not in step):
+                break
+        else:
+            raise ValueError(f"{WORKFLOW}: {job_id} must run {command} unconditionally "
+                             "in the extcheck shell after restoring the Lean build")
+
+
 def expect_failure(check, diagnostic, *args, label=None, **kwargs):
     try:
         check(*args, **kwargs)
@@ -1539,6 +1559,34 @@ def check_workflows(names):
         raise ValueError(f"missing {PROOF_BUILD_ACTION_DIR}/action.yml")
     check_build_wiring(workflow, proof_build_action)
     print(f"  ok   {BUILD_JOB} wiring ({len(BUILD_READERS)} readers)")
+
+    check_external_rechecks(workflow)
+    for job_id, target in EXTERNAL_RECHECK_TARGETS.items():
+        command = f"bash scripts/proofs/external.sh {target}"
+        other_target = "compiler" if target == "spec" else "spec"
+        for label, replacement in (
+            ("omitted", None),
+            ("wrong target", {"run": f"bash scripts/proofs/external.sh {other_target}"}),
+            ("true", {"run": "true"}),
+            ("conditional", {"if": "always()"}),
+            ("soft-failing", {"continue-on-error": "true"}),
+        ):
+            changed = copy.deepcopy(workflow)
+            steps = changed["jobs"][job_id]["steps"]
+            step = next(step for step in steps if step.get("run", "").strip() == command)
+            if replacement is None:
+                steps.remove(step)
+            else:
+                step.update(replacement)
+            expect_failure(check_external_rechecks, f"must run {command} unconditionally",
+                           changed, label=f"{job_id} with {label} invocation")
+        changed = copy.deepcopy(workflow)
+        steps = changed["jobs"][job_id]["steps"]
+        step = next(step for step in steps if step.get("run", "").strip() == command)
+        steps.remove(step)
+        steps.insert(0, step)
+        expect_failure(check_external_rechecks, f"must run {command} unconditionally",
+                       changed, label=f"{job_id} invoking its target before restoring the artifact")
 
     # Controls on the Lean build handoff: each reader waits for it and restores it with no soft-fail.
     def reader_control(label, diagnostic, edit, job="proof-axioms"):

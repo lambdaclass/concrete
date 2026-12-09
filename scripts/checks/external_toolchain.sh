@@ -24,13 +24,17 @@ LEAN
   printf 'import Leaf\n' > Root.lean
   printf 'import Root\n#check leafProof\n' > Check.lean
   : > names
-  printf 'Leaf\n' > modules
+  printf 'Leaf\nEmpty\n' > modules
+  printf 'def emptyMarker := 0\n' > Empty.lean
+  bounded_run 30 -- lean -o Empty.olean Empty.lean
   bounded_run 30 -- lean -o Leaf.olean Leaf.lean
   bounded_run 30 -- lean -o Root.olean Root.lean
   bounded_run 30 -- lean Check.lean
   bounded_run 30 -- lean --run "$ROOT/scripts/proofs/export_anchors.lean" names modules > before
   grep -qxF $'Leaf\ts9:leafProof' before
   grep -qF 's11:hiddenProof' before
+  grep -qxF $'Leaf\tdone:2' before
+  grep -qxF $'Empty\tdone:0' before
   printf 'import Init\n' > Root.lean
   bounded_run 30 -- lean -o Root.olean Root.lean
   rc=0
@@ -152,7 +156,16 @@ case "$file" in
   */swapped.ndjson)
     if [ "$kind" = conleche ]; then echo "type mismatch in theorem ${FIXTURE_NAMESPACE}.theorem001 "; else echo 'assertion failed: self.def_eq'; fi
     exit 1 ;;
-  */cut.ndjson|*/dropped.ndjson) echo 'fixture checker refuses corruption'; exit 1 ;;
+  */cut.ndjson|*/dropped.ndjson)
+    case "$kind-$(basename "$file")" in
+      conleche-cut.ndjson) rc=3; diagnostic="con-leche: $file:1: expected ',' or '}' (byte 1)" ;;
+      conleche-dropped.ndjson) rc=3; diagnostic="con-leche: $file:1: undefined expr index 1" ;;
+      nanoda-cut.ndjson) rc=1; diagnostic='Error: EOF while parsing an object at line 1 column 1' ;;
+      nanoda-dropped.ndjson) rc=101; diagnostic='assertion failed: (idx as usize) < self.dag.exprs.len()' ;;
+    esac
+    if [ "${FIXTURE_UNRELATED_FAILURE:-0}" = 1 ]; then diagnostic='could not open export: Permission denied'; fi
+    echo "$diagnostic" >&2
+    exit "$rc" ;;
 esac
 if [ "$kind" = conleche ]; then echo 'con-leche: accepted 101 declarations (--verified)'; else echo 'Checked 101 declarations with no errors'; fi
 CONTROL
@@ -285,9 +298,14 @@ case "${0##*/} $*" in
       for part in "${parts[@]}"; do printf 's%d:%s' "${#part}" "$part"; done
       printf '\n'
     done < "$5"
-    if grep -qxF Concrete.CompilerOnly "$6"; then
-      printf 'Concrete.CompilerOnly\ts8:Concretes10:theorem099\n'
-    fi ;;
+    while IFS= read -r module; do
+      if [ "$module" = Concrete.CompilerOnly ]; then
+        if [ "${FIXTURE_OMIT_MODULE_ANCHORS:-0}" = 1 ]; then continue; fi
+        printf '%s\ts8:Concretes10:theorem099\n%s\tdone:1\n' "$module" "$module"
+      else
+        printf '%s\ts8:Concretes10:theorem000\n%s\tdone:1\n' "$module" "$module"
+      fi
+    done < "$6" ;;
   'lake env '*/lean4export*) shift; exec "$@" ;;
   *) echo 'FAIL: ambient lake used for an external tool' >&2; exit 91 ;;
 esac
@@ -499,6 +517,19 @@ mv "$TMP/trusted-base" "$TRUSTED"
 FIXTURE_TARGET=compiler FIXTURE_OMIT_COMPILER=1 \
   run_driver 'source modules outside the export root: Concrete.CompilerOnly'
 assert_no_phase '^exporter$'
+# Keep the root theorem and completion while suppressing every row for the compiler leaf.
+: > "$PHASE_LOG"
+FIXTURE_TARGET=compiler FIXTURE_OMIT_MODULE_ANCHORS=1 \
+  run_driver 'missing anchor completion for Concrete.CompilerOnly'
+assert_no_phase '^exporter$'
+# An unrelated failure with the right status must fail each corruption control.
+FIXTURE_TARGET=spec FIXTURE_UNRELATED_FAILURE=1 \
+  run_driver 'con-leche on the cut export: expected parser rejection'
+for corruption in cut dropped; do
+  for checker in con-leche nanoda; do
+    grep -F "$checker on the $corruption export: expected parser rejection" "$TMP/out"
+  done
+done
 # If the root still reports the module but loses its theorem, the module-local
 # anchor must fail even when the selector and exporter agree.
 sed '/"str": "theorem099"/,+1d' "$FIXTURE_COMPILER_STREAM" > "$TMP/missing-module-theorem.ndjson"
