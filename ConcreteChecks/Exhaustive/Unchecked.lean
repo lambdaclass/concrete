@@ -7,19 +7,23 @@ import Concrete.Native.Build
 prove in range (`AdditionFits`), so no program it builds can trap. The registry also registers
 the unchecked route of slice 0 (`Driver.run (production _) .unchecked`: elaboration, eligibility,
 typing and `lowerUnchecked`, which keeps a runtime check at every addition), whose images trap.
-`buildUnchecked` builds that route's outputs for both backends and publishes them through the
+`build` builds that route's outputs for both backends and publishes them through the
 CLI's own native continuation (`Native.buildInto`, the plans, runner, replay and publication
-transaction of `concrete build`). It differs from `Main.build` in exactly one place: each
-backend's output is the registered unchecked run of the source instead of the checked selection
-(`Driver.selectBuild`). The front matter (canonical project-relative `.con` path, root manifest
-resolved once, the manifest's SSA work limit, the native target and tool policy from the Nix
-shell) is `selectBuild`'s and `Main.build`'s, restated here because `selectBuild` runs the
+transaction of `concrete build`). It differs from `Main.build` in two places: each backend's
+output is the registered unchecked run of the source instead of the checked selection
+(`Driver.selectBuild`), and the native target is read before that run rather than after a
+target-independent source phase, because `Driver.run` takes the full profile (so a missing
+`CONCRETE_NATIVE_TARGET` is reported before a source refusal). The front matter (canonical
+project-relative `.con` path, root manifest resolved once, the manifest's SSA work limit, the
+native target and tool policy from the Nix shell) is `selectBuild`'s and `Main.build`'s, restated here because `selectBuild` runs the
 checked source phase first and so refuses the overflowing programs this route exists for.
 
-The harness runs it in a child process (the `build-unchecked` subcommand of
-`scripts/checks/compiler/slice0_exhaustive.lean`), with the same arguments, exit statuses and
-stderr rendering as `concrete build`, because the selection resolves the project from the
-process's working directory.
+The harness runs it as a compiled child process with the arguments, exit statuses and stderr
+rendering of `concrete build` (`cli`): the selection resolves the project from the process's
+working directory, and `lean --run` would interpret the whole compiler (minutes per program). The
+executable is the root of a separate Lake project that requires this workspace, which the
+harness's `prepare` subcommand writes under `.lake/` and builds, so its `main` is not a second
+`main` of the workspace's targets (the import-fidelity census, ISS-0085, refuses one).
 
 This is the same construction as the checked-publication control
 `scripts/checks/compiler/native_unchecked_control.lean`, which takes the unchecked outputs after a

@@ -1,15 +1,27 @@
 # SLICE 0 EXHAUSTIVE DIFFERENTIAL RUN (owner-approved 2026-12-09).
 #
-# On demand only: every program of the enumerated slice-0 space (ConcreteChecks/Exhaustive/Programs.lean)
-# up to the `atoms` bound goes through `concrete build` on both backends; both native images run, and
-# each observation is compared with the specification's answer (ConcreteChecks/Exhaustive/Expect.lean).
-# The harness is ConcreteChecks/Exhaustive/Harness.lean, entered through scripts/checks/compiler/slice0_exhaustive.lean.
-# A shard fails on any MISMATCH or INFRA line; its log is uploaded either way. It never runs on a push,
-# pull request or merge group, so it gates no landing.
+# On demand only: every case of the enumerated slice-0 space (ConcreteChecks/Exhaustive/Programs.lean)
+# up to the `atoms` bound, each program on the checked route (`concrete build`) and on the unchecked
+# route (the unchecked builder `prepare` compiles), is built for both backends; both native images
+# run, and each observation is compared with the specification's answer
+# (ConcreteChecks/Exhaustive/Expect.lean). The harness is ConcreteChecks/Exhaustive/Harness.lean,
+# entered through scripts/checks/compiler/slice0_exhaustive.lean. A shard fails unless every one of
+# its cases has a `pass` line: a MISMATCH, GAP, TIMEOUT or INFRA line fails it, and so does a case
+# left unrun (exit 3). Its log is uploaded either way and a rerun into the same log resumes it
+# (TIMEOUT and INFRA are retried). It never runs on a push, pull request or merge group, so it gates
+# no landing.
 #
-# x86-64 runs on concrete-ci-2's `concrete` pool when CONCRETE_SELF_HOSTED is true. At most two shards
-# run at once (`max-parallel: 2`), the machine-wide limit on heavy runs (AGENTS.md, ROADMAP R-0543).
-# aarch64 runs on GitHub's ubuntu-24.04-arm runner until an aarch64 self-hosted runner exists.
+# x86-64 runs on concrete-ci-2's `concrete` pool when CONCRETE_SELF_HOSTED is true. `max-parallel: 2`
+# limits only this run's matrix to two shards at once; it does not coordinate with other workflows on
+# the same machine (ROADMAP R-0543 asks for at most two heavy runs per machine, so dispatch this when
+# the pool is otherwise idle). Each shard runs `jobs` builds at once, and every accepted build runs
+# clang and the LCB toolchain twice (the CLI's pinned replay). aarch64 runs on GitHub's
+# ubuntu-24.04-arm runner (4 vCPUs; use jobs 4 there) until an aarch64 self-hosted runner exists.
+#
+# Time. Every shard first builds the compiler and the harness from scratch (Lake caches are off); a
+# build of every library took about 16 minutes on concrete-ci-2 (CI run 48356346424, "Lean build"),
+# and these targets are a subset. With 8 shards in 4 waves of 2 that build repeats 8 times. The
+# cases themselves: see the ESTIMATE line below.
 name: slice0-exhaustive
 
 on:
@@ -22,7 +34,7 @@ on:
         type: choice
         options: [x86-64, aarch64]
       atoms:
-        description: "Leaf bound of family A (4: 286,990 programs; 3: 16,990)"
+        description: "Leaf bound of family A (4: COUNT4 cases; 3: 33,980), each program on both routes"
         required: true
         default: "4"
       shards:
@@ -75,7 +87,10 @@ jobs:
       - name: Build the compiler and the harness
         run: nix develop --command env LEAN_NUM_THREADS=4 lake build concrete ConcreteChecks.Exhaustive.Harness
 
-      - name: Harness controls (planted wrong answers are mismatches)
+      - name: Build the unchecked builder (a separate Lake project under .lake)
+        run: nix develop --command env LEAN_NUM_THREADS=4 lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean prepare
+
+      - name: Harness controls (planted wrong answers and observation faults are reported)
         run: nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean selftest
 
       - name: Run the shard

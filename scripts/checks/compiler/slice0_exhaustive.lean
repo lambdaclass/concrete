@@ -5,6 +5,7 @@ documents the subcommands). From the repository root, inside `nix develop`:
 
 ```
 lake build concrete ConcreteChecks.Exhaustive.Harness
+lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean prepare
 lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean selftest
 lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean run --shard 0/8 --jobs 6 --log logs
 ```

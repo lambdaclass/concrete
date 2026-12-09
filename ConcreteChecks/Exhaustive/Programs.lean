@@ -5,20 +5,24 @@ import Std.Data.HashSet
 
 A program is a list of token spellings. The rendering in `Program.text` separates
 them with one space, or with a line break after `{` and `;`, so no two spellings
-merge. The expected outcome is computed from these spellings by `Exhaustive.Expect`
-through the specification alone.
+merge. The expected outcome is computed from these spellings by `Exhaustive.Expect`.
 
-The space is the union of four families. Its size is fixed by one bound, `atoms`,
-the total number of expression leaves in a family-A program. Every family is
-enumerated in a fixed order. A case id is the index in the concatenation A, G, S, T,
-so an id names the same program for the same enumerator version and bound.
+A case is a program and one of the two registered routes of slice 0: the checked route, which
+`concrete build` runs, and the unchecked route (`Exhaustive.Unchecked`), which keeps a runtime
+check at every addition instead of refusing a possible overflow, so its overflowing programs are
+built and trap. The programs are the union of four families. Their number is fixed by one bound,
+`atoms`, the total number of expression leaves in a family-A program. Every family is enumerated
+in a fixed order. A case id is the index in the concatenation of every program (A, G, S, T) on the
+checked route, then every program on the unchecked route, so an id names the same case for the
+same enumerator version and bound.
 
 * **A, grammar.** `fn main() -> u8 {` then `k ≤ 2` bindings `let X: u8 = E;` with
   `X ∈ {a, b}`, then `return E;` and `}`. Every expression is a nonempty `+` tree
   over the leaves `0 1 42 127 128 254 255 256 a b`, in every bracketing, and the
   total leaf count across the program's expressions is at most `atoms`. A left
   operand is never parenthesized and a compound right operand always is. This
-  family covers acceptance, the exit status, known overflow (`AdditionFits`),
+  family covers acceptance, the exit status, known overflow (`AdditionFits` on the checked
+  route, the overflow trap and its site on the unchecked route),
   out-of-range literals (`LiteralTyped`), unused locals (`LocalsUsed`), unbound
   locals (`LocalBound`) and duplicate binders (`FreshLocal`).
 * **G, grouping.** `fn main() -> u8 { return E; }` where `E` has one to three

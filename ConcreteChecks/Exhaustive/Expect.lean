@@ -28,9 +28,10 @@ specification's `Slice0Source.sourceResult` (status 134, site, path, line, colum
 the decided line `concrete: trap: <kind> at <path>:<line>:<col> (site <id>)`
 (docs/decisions.md#decided-project-runtime-2026-11-06). `ConcreteSpec` itself renders no slice-0
 trap line (spec obligation O4 is open for slice 0; only slice 1's `Surface1.abortLine` exists), so
-this is the closest specification source; the harness writes no part of the line. `expect`
-imports no compiler stage: Concrete.SourceExecution imports only the sealed interfaces
-`Concrete.Interfaces.Carriers` and `Concrete.Interfaces.Behavior`.
+this is the closest specification source; the harness writes no part of the line. Besides
+`ConcreteSpec`, `expect` imports only Concrete.SourceExecution, whose imports are the sealed
+interfaces `Concrete.Interfaces.Carriers` and `Concrete.Interfaces.Behavior` (and their imports);
+it runs no stage of the compiler.
 
 The only step outside the specification is `lex`, which maps the closed spelling
 alphabet of `Exhaustive.Programs` to token values. Its spans come from the
