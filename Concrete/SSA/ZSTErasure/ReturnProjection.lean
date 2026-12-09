@@ -270,7 +270,7 @@ theorem RegisterRenaming.returnOutcome {certificate : List ZSTComponent} {ssa : 
     obtain ⟨forward, backward⟩ := restoredImage.destOutcome valid formed callerFound dest.toList kept values exhausting
     rw [srcEq, dstEq]
     refine ⟨forward, backward, ?_⟩
-    simp only [destParamsAt, List.map_map]
+    simp only [destParamsAt_eq, List.map_map]
     rfl
   constructor
   · rintro after ⟨c, rest, values, afterRead, ended, callers, read, ends, typed, placed⟩

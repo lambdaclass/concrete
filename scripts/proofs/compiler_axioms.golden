@@ -3232,8 +3232,6 @@ Concrete.Interfaces.SSAAggregate.materialized.sizeOf_spec
 Concrete.Interfaces.SSAAggregate.register.inj	
 Concrete.Interfaces.SSAAggregate.register.injEq	propext
 Concrete.Interfaces.SSAAggregate.register.sizeOf_spec	
-Concrete.Interfaces.SSAAggregate.roots.eq_1	
-Concrete.Interfaces.SSAAggregate.roots.eq_2	
 Concrete.Interfaces.SSADest.Disjoint._sparseCasesOn_1.else_eq	propext
 Concrete.Interfaces.SSADest.Disjoint._sparseCasesOn_2.else_eq	propext
 Concrete.Interfaces.SSADest.Disjoint.eq_1	propext
@@ -6171,7 +6169,7 @@ Concrete.SSA.ZSTErasure.constructor_zero_noExhaust	Quot.sound propext
 Concrete.SSA.ZSTErasure.constructor_zero_step_iff	Quot.sound propext
 Concrete.SSA.ZSTErasure.cursorRank.eq_1	Quot.sound propext
 Concrete.SSA.ZSTErasure.cursorRank_at	Quot.sound propext
-Concrete.SSA.ZSTErasure.destParamsAt.eq_1	propext
+Concrete.SSA.ZSTErasure.destParamsAt_eq	propext
 Concrete.SSA.ZSTErasure.destructRoot_stutters	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.destructToken_stutters	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.dischargedRoot_canEnd	Quot.sound propext

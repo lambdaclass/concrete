@@ -1198,7 +1198,7 @@ private theorem destructureCore {certificate : List ZSTComponent} {ssa : SSA lan
   have params (b : Nat) : (bindings.map fun binding =>
       (binding.1, (⟨binding.2.1, decodeDest b binding.2.2⟩ : Sigma (MemoryPlace language.operands.Ty)))).map
         Prod.snd = destParamsAt b (bindings.map Prod.snd) := by
-    simp only [destParamsAt, List.map_map]
+    simp only [destParamsAt_eq, List.map_map]
     rfl
   have placement {value : language.operands.Val} {left right : MemoryRegisters language profile}
       (ran : old.readValue source srcRead = some (value, left))
@@ -1303,7 +1303,7 @@ theorem RegisterRenaming.destructureOutcome {certificate : List ZSTComponent} {s
       exact related.readRegisterMove valid formed found defined regKept
   | materialized place =>
     have rootKept := keptOperation_root_kept retained (root := place.root)
-      (by simp [SSAOp.placeRoots, SSAAggregate.roots])
+      (List.mem_append_left _ (List.mem_singleton_self place.root))
     have localOk := retained_instruction_localOk formed found inGraph fetch
     simp only [ssaOpLocalOk, Bool.and_eq_true, InstructionFacts.check, List.all_eq_true] at localOk
     have placeOk := localOk.1.2.1 (.place place) (by simp [SSAInst.formationFacts])
@@ -1389,7 +1389,7 @@ theorem RegisterRenaming.transferOutcome {certificate : List ZSTComponent} {ssa 
   have reads := related.readSSAOperands valid formed found args declaredArgs
   have params (b : Nat) : (dests.map fun d =>
       (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))) = destParamsAt b slots := by
-    simp only [slots, destParamsAt, List.map_map]
+    simp only [slots, destParamsAt_eq, List.map_map]
     rfl
   have types (b : Nat) : (args.map (BIR.operand (lang := lang) b)).map Sigma.fst = args.map Sigma.fst := by
     simp only [List.map_map]

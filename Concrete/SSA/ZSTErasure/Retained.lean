@@ -226,6 +226,9 @@ def destParamsAt (base : Nat) (dests : List (Sigma (SSADest language.operands.Ty
     List (Sigma (MemoryPlace language.operands.Ty)) :=
   dests.map fun d => ⟨d.1, decodeDest base d.2⟩
 
+theorem destParamsAt_eq (base : Nat) (dests : List (Sigma (SSADest language.operands.Ty))) :
+    destParamsAt base dests = dests.map fun d => ⟨d.1, decodeDest base d.2⟩ := rfl
+
 /-- A suspended destination is the decoded image, at the caller's two register
 bases, of the retained SSA destination of its call. -/
 def DestinationRenaming (certificate : List ZSTComponent) (fn : FnId)
