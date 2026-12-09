@@ -57,7 +57,7 @@ python3 - "$TMP/stream.ndjson" <<'CONTROL'
 import json, sys
 rows=[{"meta": {k: {"version": v} for k,v in [("lean","4.35.0"),("exporter","fixture"),("format","3.1.0")] }},
       {"in":1,"str":{"pre":0,"str":"ConcreteSpec"}},
-      {"ie":1,"sort":0}, {"ie":2,"natVal":0}, {"ie":3,"natVal":1},
+      {"ie":1,"sort":0}, {"natVal":0,"ie":2}, {"natVal":1,"ie":3},
       {"in":2,"str":{"pre":1,"str":"definition"}},
       {"def":{"name":2,"levelParams":[],"type":1,"value":2,"hints":"abbrev","safety":"safe","all":[]}}]
 for i in range(101):
@@ -402,6 +402,12 @@ FIXTURE_EMPTY_SELECTION=1 run_driver 'population: 0 rows'
 # A complete selection also cannot mask an exporter that drops the evidence theorem.
 FIXTURE_STREAM="$TMP/spec-only.ndjson" \
   run_driver 'theorems missing from the export: s12:ConcreteSpecs10:theorem100'
+# A missing input golden must stop before the exporter starts.
+mv "$TMP/project/scripts/proofs/"{compiler_axioms.golden,compiler_axioms.hidden}
+: > "$PHASE_LOG"
+FIXTURE_TARGET=compiler run_driver 'could not read compiler theorem goldens'
+! grep -qxF exporter "$PHASE_LOG"
+mv "$TMP/project/scripts/proofs/"{compiler_axioms.hidden,compiler_axioms.golden}
 # Losing a whole compiler module from the root also removes its theorem from the
 # selector. The source list stays complete and must reject that shared failure.
 : > "$PHASE_LOG"

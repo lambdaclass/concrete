@@ -311,11 +311,12 @@ with open(source, "rb") as stream, open(output, "xb") as corrupted:
             remaining -= len(chunk)
     else:
         theorem = next(json.loads(line)["thm"] for line in stream if line.startswith(b'{"thm"'))
-        proof = re.compile(rb'^\{"ie":\s*' + str(theorem["value"]).encode("ascii") + rb',')
+        proof_index = theorem["value"]
+        proof = re.compile(rb'"ie"\s*:\s*' + str(proof_index).encode("ascii") + rb'\s*[,}]')
         stream.seek(0)
         removed = 0
         for line in stream:
-            if proof.match(line):
+            if proof.search(line) and json.loads(line).get("ie") == proof_index:
                 removed += 1
             else:
                 corrupted.write(line)
