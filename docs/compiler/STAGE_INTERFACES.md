@@ -1642,9 +1642,11 @@ certificate that licenses erasing such a component; step 8 adds the erasure.
   (`AtLang.ZSTEliminates`). The executable `checkAccountsForLang` reads the descriptor from the
   reason and checks both conditions. `checkAccountsForLang_eq_true_iff`, monotonicity,
   `compose_iff` and the pullback composition keep their statements.
-- Candidate discovery (`Concrete/SSA/ZSTErasure.lean`) seeds components at empty-layout roots,
-  closes them under whole-root move links, and propagates the claimed typestates by the
-  checker's own replay. It is untrusted, because `checkZST` decides validity.
+- Candidate discovery (`Concrete/SSA/ZSTErasure/Discovery.lean`) seeds components at
+  empty-layout roots, closes them under whole-root move links by an indexed search, and
+  propagates the claimed typestates over key tries. It runs in the SSA checker's budgeted
+  monad, charged against `profile.maxSSAWork`, and an exhausted budget proposes nothing. It is
+  untrusted, because `checkZST` decides validity.
 - Controls (`ConcreteChecks/StageInterfaces/ZSTCertificate.lean`) take carriers from bytes
   through the registered lexer, parser, elaborator, route lowering, `lowerMemory` and `buildSSA`,
   and take certificates from discovery.
@@ -1661,7 +1663,8 @@ certificate that licenses erasing such a component; step 8 adds the erasure.
 
 #### Zero-sized representation projection (brief-v2 step 8, first part)
 
-`Concrete/SSA/ZSTErasure.lean` adds the projection and an unregistered pass.
+`Concrete/SSA/ZSTErasure.lean` adds the projection and the pass. `Concrete/Driver/Slice1.lean`
+registers it.
 
 - `erase certificate ir` removes every operation that names a certified component. It drops
   the component roots from locals, layouts and mutable locals, and keeps boundary origins and
@@ -1683,9 +1686,16 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
 - The pass declines for a program without zero-sized roots and for an escaping token.
 - The `move-chain` account is checked exactly.
 
-The pass is not registered. The open obligations are listed in the module header: the
-execution refinement `refines` (two-way stuttering), `pass_postLang`, the `maxSSAWork` bound,
-registration in a Slice 1 bundle, and proved release on the generated fragment.
+- A starved budget declines on a carrier the production budget releases.
+
+`ZSTErasure/Simulation.refines` proves the execution refinement by two-way finite stuttering, and
+`pass_postLang` the pass postcondition. `pass_exhausted` proves that the pass declines when
+discovery exhausts the budget. `Driver/Slice1.passes` registers the pass once, as the only SSA
+pass, so it runs directly after `buildSSA`. Both Slice 1 routes are validated
+(`Driver/Slice1.validated`). The controls project through that registered edge. The open
+obligations are listed in the module header: metering projection and validation in the same
+budget, the `buildSSA` handoff bound, proved release with `BIR.WF` and
+`firstUnsupported = none` on the generated fragment, and receipt replay.
 
 #### Equation ownership and manifest
 
