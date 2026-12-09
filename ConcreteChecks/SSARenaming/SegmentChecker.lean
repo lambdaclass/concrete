@@ -104,8 +104,8 @@ private def zeroFuelSegment : Option (Except CheckFailure Unit) := do
       ⟨sourceRow.2.1, AList.lookup residualInput.storage mainFn, congrArg (Option.map Prod.fst) sourceFound, rfl⟩
     return ((checkStoredSegment residualInput output mainFn tables sourceFound target.property
       blocks unique.down (sourceGraph.blocks[0]'(by decide)) (Array.getElem_mem_toList ..) (by rfl) witness witnessIndex supported
-      ⟨[], .nil⟩).run' 0).map (fun _ => ())
-  (setup.run' 50000).toOption
+      ⟨[], .nil⟩).run 0).map (fun _ => ())
+  ((setup.run 50000).map Prod.fst).toOption
 
 -- Zero fuel refuses at the segment boundary site.
 example : zeroFuelSegment =

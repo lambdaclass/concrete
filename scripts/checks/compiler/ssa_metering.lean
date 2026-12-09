@@ -7,7 +7,34 @@ open Lean Meta Elab Command
 
 namespace SSAMetering
 
+-- Helpers for the planted controls, generic in the state type as in the reviewers'
+-- reproducers. They are reached only from controls planted in zero-sized discovery.
+namespace Probe
+
+/-- Run a state-passing action from a chosen state, for any state type. -/
+def runFrom {σ ε α : Type} (action : StateT σ (Except ε) α) (state : σ) : Except ε α :=
+  (action state).map Prod.fst
+
+/-- Forge the next state of a state-passing action, for any state type. -/
+def forge {σ ε : Type} (next : σ → σ) : StateT σ (Except ε) Unit :=
+  fun state => .ok ((), next state)
+
+/-- A state-passing action whose construction the audit does not see. -/
+noncomputable def opaqueAction : StateT Nat (Except Unit) Unit :=
+  Classical.choice ⟨fun state => .ok ((), state)⟩
+
+/-- A budget transition whose construction the audit does not see. -/
+noncomputable def opaqueStep : Nat → Except Concrete.Memory.SSARenamingCheck.CheckFailure (Unit × Nat) :=
+  Classical.choice ⟨fun state => .ok ((), state)⟩
+
+end Probe
+
 private def collections : List Name := [`List, `Array, `ConcreteSpec.Core.AList]
+
+private def checkM : Name := `Concrete.Memory.SSARenamingCheck.CheckM
+
+private def checkInternals : List Name :=
+  [checkM ++ `mk, checkM ++ `step, checkM ++ `rec, checkM ++ `casesOn, checkM ++ `recOn]
 
 /-- Notation elaborates to operations and instance dictionaries, which the
 audit checks using their Lean declaration names. -/
@@ -27,10 +54,10 @@ private def denied (name : Name) : Bool :=
   name == `ConcreteSpec.IndexedContext.lookupWithWork ||
   name == `Concrete.Memory.SSARenamingCheck.DistinctKey.path ||
   name == `Concrete.Memory.SSARenamingCheck.PathCodec.prepend ||
-  -- Metered code never resets or replaces its remaining budget.
-  [`StateT.run', `StateT.set, `StateT.modifyGet, `MonadState.set, `MonadStateOf.set,
-   `MonadState.modifyGet, `MonadStateOf.modifyGet, `set, `modify, `modifyGet, `modifyThe,
-   `modifyGetThe, `getModify].contains name ||
+  -- The SSA budget is private to `CheckM`: its constructor, state-passing field and
+  -- eliminators read, replace or fork the remaining budget. Only the reviewed operations in
+  -- `Work` use them. `CheckM.run` is checked by its caller in `traversals`.
+  checkInternals.contains name ||
   [`List.sum, `List.isPerm, `Nat.fold, `Nat.decEq, `Nat.beq, `Int.decEq, `String.beq, `String.decEq,
    `Substring.Raw.beq, `Lean.Name.beq, `ByteArray.decEq, `ByteArray.beq].contains name ||
   collections.any fun ns =>
@@ -114,7 +141,7 @@ private def reviewedPrimitive (env : Environment) (name : Name) : Bool :=
   let owner := (env.getModuleIdxFor? name).bind (fun i => env.header.moduleNames[i.toNat]?)
   let ns := `Concrete.Memory.SSARenamingCheck
   (owner == some workModule &&
-    [`tick, `reject, `require, `requireEach, `chargeRows, `chargeCount, `chargeNat,
+    [`CheckM.instMonad, `CheckM.pure, `CheckM.bind, `tick, `reject, `require, `requireEach, `chargeRows, `chargeCount, `chargeNat,
      `meteredNameChars, `meteredEq, `meteredBEq, `requireEq, `eachRow, `requireEmpty,
      `reverseRows, `prependReversed, `meteredDisjoint, `meteredLookup, `meteredErase,
      `meteredArrayFind, `meteredArrayRows, `requireSome, `checkDistinctSmall,
@@ -162,34 +189,40 @@ private def metersEquality (env : Environment) (name : Name) : Bool :=
       `checkDistinctIndexed, `KeySet.build, `KeySet.insert, `KeySet.requireMember,
       `reach, `reachUsing, `flood].any fun op => privateToUserName name == ns ++ op)
 
-/-- A state-passing monad: the SSA checker's `CheckM` as written, or any `StateT σ m`. Its
-remaining-budget state is threaded only by the monad's own bind. -/
-private def stateMonad (monad : Expr) : Bool :=
-  monad.isConstOf `Concrete.Memory.SSARenamingCheck.CheckM || monad.isAppOfArity `StateT 2
-
 private def workMonad (monad : Expr) : Bool :=
   monad.isConstOf `ConcreteSpec.WorkM ||
     (monad.isAppOf `ExceptT && (monad.getAppArgs[1]?.bind Expr.constName?) == some `ConcreteSpec.WorkM)
 
-/-- Whether `type` is a budgeted state-passing computation: `CheckM α`, `StateT Nat m α`, or a
-function of a remaining `Nat` budget returning `Except ε (α × Nat)`. Applying such a value to a
-budget runs it from that budget, and a lambda of this type forges the remaining budget. -/
-private def statePassing (type : Expr) : MetaM Bool := do
-  let type ← withReducible (whnf type)
-  if type.isAppOfArity `StateT 3 then
-    return (← withReducible (whnf type.getAppArgs[0]!)).isConstOf `Nat
-  let .forallE _ domain body _ := type | return false
-  if body.hasLooseBVars then return false
-  unless (← withReducible (whnf domain)).isConstOf `Nat do return false
-  let result ← withReducible (whnf body)
-  unless result.isAppOfArity `Except 2 do return false
-  let pair ← withReducible (whnf result.appArg!)
-  return pair.isAppOfArity `Prod 2 && (← withReducible (whnf pair.appArg!)).isConstOf `Nat
+/-- A budgeted monad, possibly behind a reducible alias: specification `WorkM`, the SSA checker's
+`CheckM`, or a state monad `StateT σ m` for any state. Its bind, pure and map are inspected as
+written, because unfolding the implementation would erase a discarded computation. -/
+private def budgetedMonad (monad : Expr) : MetaM Bool := do
+  let monad ← withReducible (whnf monad)
+  return workMonad monad || monad.isConstOf checkM || monad.isAppOfArity `StateT 2
 
-/-- A budgeted action whose result a `let` may discard: a `WorkM` computation or a
-state-passing check. -/
+/-- Whether `type` is a state-passing computation `StateT σ m α`, for any state type `σ` and
+monad `m`. Applying such a value to a state runs it from that state. `CheckM` is not one: its
+state-passing field is private to `Work`, and no bare function converts to it. -/
+private def statePassing (type : Expr) : MetaM Bool := do
+  return (← withReducible (whnf type)).isAppOfArity `StateT 3
+
+/-- Whether `value`, expected at `type`, builds a state-passing computation by hand: `type` is
+`StateT σ m α` for any `σ` and `m`, possibly after parameters that `value` binds, and `value`
+binds the state itself. -/
+private partial def forgesState (type value : Expr) : MetaM Bool := do
+  let type ← withReducible (whnf type)
+  if type.isAppOfArity `StateT 3 then return value.consumeMData.isLambda
+  match type, value.consumeMData with
+  | .forallE name domain body info, .lam _ _ inner _ =>
+    withLocalDecl name info domain fun arg =>
+      forgesState (body.instantiate1 arg) (inner.instantiate1 arg)
+  | _, _ => return false
+
+/-- A budgeted action whose result a `let` may discard: a `WorkM` computation, a `CheckM` check
+or a state-passing computation. -/
 private def budgetedAction (type : Expr) : MetaM Bool := do
-  return (← whnf type).isAppOf `ConcreteSpec.WorkM || (← statePassing type)
+  let type ← whnf type
+  return type.isAppOf `ConcreteSpec.WorkM || type.isAppOf checkM || (← statePassing type)
 
 /-- A configuration value mentions no local other than the compiled slice, a fixed identifier:
 it is a program constant for the compiler configuration, independent of the carrier. Its
@@ -203,19 +236,22 @@ private def configurationValue (term : Expr) : MetaM Bool := do
 /-- Every root is scanned under one term discipline. Every `let` value is scanned where it is
 bound (including the non-dependent join points the `do` elaborator introduces), and a discarded
 budgeted action is a finding. A projection's operand is scanned before the projection reduces.
-Only class projections unfold, and never at a budgeted monad: the action and continuation of a
-`WorkM` or state-monad bind, pure or map are scanned as written, because unfolding the monad
-implementation would erase a discarded computation. Running a state-passing computation from a
-budget (`SSAMetering.budgetRun`) or building one by hand (`SSAMetering.budgetState`) is a
-finding; the reviewed primitives and the monad's own plumbing are the only code that does. -/
+A class projection at a budgeted monad is not unfolded: the action and continuation of a bind,
+pure or map are scanned as written, because unfolding the monad implementation would erase a
+discarded computation. Any other class projection is a call: its operands are scanned as
+arguments, and only the instance's field is unfolded, so an implementation that ignores an
+operand does not erase the operand's work. Running a state-passing computation from a state
+(`SSAMetering.budgetRun`) or building one by hand where one is expected
+(`SSAMetering.budgetState`) is a finding for any state type and monad; reading `CheckM`'s private
+field (`CheckM.step`) is too. -/
 private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Name) := do
   if (← isProof term) || (← isType term) then return seen
   match term with
   | .lam name type body info =>
-    let seen ← if (← withReducible (whnf type)).isConstOf `Nat && (← statePassing (← inferType term))
-      then pure (`SSAMetering.budgetState :: seen) else pure seen
     withLocalDecl name info type fun arg => scan (body.instantiate1 arg) seen
   | .letE name type value body nondep =>
+    let seen ← if ← forgesState type value
+      then pure (`SSAMetering.budgetState :: seen) else pure seen
     -- A closure runs where it is called, so it is scanned at each use. Any other value is
     -- evaluated where it is bound, even when the body never reads it.
     let seen ← if value.consumeMData.isLambda then pure seen else
@@ -232,6 +268,8 @@ private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Na
     scan body (`ConcreteSpec.WorkM.result :: seen)
   | .proj `ConcreteSpec.WorkM 1 body =>
     scan body (`ConcreteSpec.WorkM.cost :: seen)
+  | .proj `Concrete.Memory.SSARenamingCheck.CheckM _ body =>
+    scan body ((checkM ++ `step) :: seen)
   | .proj _ _ body =>
     let reduced ← withTransparency .default (whnf term)
     if reduced != term && (← configurationValue body) then return ← scan reduced seen
@@ -240,25 +278,35 @@ private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Na
   | .app .. =>
     let fn := term.getAppFn
     let callee := fn.constName?.getD .anonymous
+    let args := term.getAppArgs
     if let some (index, arity) := transportValue callee then
-      if let some value := term.getAppArgs[index]? then
+      if let some value := args[index]? then
         let mut names ← scan value seen
-        for arg in term.getAppArgs.toList.drop arity do
+        for arg in args.toList.drop arity do
           names ← scan arg names
         return names
     let env ← getEnv
     let projection := env.getProjectionFnInfo? callee
-    -- Inspect the action and continuation of a budgeted monad operation as written.
-    -- Unfolding the class projection exposes the monad implementation's fields.
-    let budgetedClass := projection.any fun info =>
-      info.fromClass && (term.getAppArgs.extract 0 info.numParams).any fun monad =>
-        workMonad monad || stateMonad monad
+    let budgetedClass ← match projection with
+      | some info => pure info.fromClass <&&> (args.extract 0 info.numParams).anyM budgetedMonad
+      | none => pure false
     if !denied callee && !reviewedPrimitive env callee &&
         callee != `Concrete.Memory.SSARenamingCheck.EqualityWork.charge && !budgetedClass then
-      let configured ← match projection, projection.bind (term.getAppArgs[·.numParams]?) with
+      let classField ← match projection with
+        | some info =>
+          if !info.fromClass then pure none
+          else unfoldProjInst? (mkAppN fn (args.extract 0 (info.numParams + 1)))
+        | none => pure none
+      if let some field := classField then
+        -- The operands are evaluated whatever the instance's field does with them.
+        let mut names ← scan field seen
+        for arg in args.toList.drop (projection.map (·.numParams + 1) |>.getD 0) do
+          names ← scan arg names
+        return names
+      let configured ← match projection, projection.bind (args[·.numParams]?) with
         | some info, some operand => pure (!info.fromClass) <&&> configurationValue operand
         | _, _ => pure false
-      if projection.any (·.fromClass) || configured then
+      if configured then
         let reduced ← withTransparency .default (whnf term)
         if reduced != term then return ← scan reduced seen
     let mut names ← scan fn seen
@@ -266,13 +314,14 @@ private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Na
     let erasedParameters := match env.find? callee with
       | some (.ctorInfo info) => info.numParams
       | _ => (projection.map (·.numParams)).getD 0
-    for (arg, index) in term.getAppArgs.toList.zipIdx do
-      -- `StateT.run` is checked by its caller in `traversals`.
-      if callee != `StateT.run && (← statePassing type) then
+    for (arg, index) in args.toList.zipIdx do
+      if ← statePassing type then
         names := `SSAMetering.budgetRun :: names
       let .forallE binder domain body _ ← whnf type | throwError "invalid application {term}"
       -- A Work equality operation charges the decision procedure with its
       -- EqualityWork dictionary, which is still scanned.
+      if ← forgesState domain arg then
+        names := `SSAMetering.budgetState :: names
       unless index < erasedParameters || specificationArgument callee binder ||
           (metersEquality env callee &&
             (domain.isAppOf `DecidableEq || domain.isAppOf `BEq)) do
@@ -303,17 +352,27 @@ private inductive Mutation where
   | joinPointTraversal
   | unusedValue
   | projectedPair
+  | rawProjection
   | discardedPure
-  | budgetReset
-  | budgetModify
+  | optionBind
+  | exceptBind
+  | identityBind
+  | optionSeqLeft
   | nestedRun
   | appliedBudget
   | forgedBudget
+  | genericRun
+  | genericForge
+  | checkProjection
+  | checkCases
+  | checkConstructor
   | sharedSuccessors
 
 private def Mutation.owner : Mutation → Name
-  | .joinPointTraversal | .unusedValue | .projectedPair | .discardedPure | .budgetReset
-  | .budgetModify | .nestedRun | .appliedBudget | .forgedBudget =>
+  | .joinPointTraversal | .unusedValue | .projectedPair | .rawProjection | .discardedPure
+  | .optionBind | .exceptBind | .identityBind | .optionSeqLeft | .nestedRun | .appliedBudget
+  | .forgedBudget | .genericRun | .genericForge | .checkProjection | .checkCases
+  | .checkConstructor =>
     `Concrete.SSA.ZSTErasure.functionProposal
   | .sharedSuccessors => `Concrete.Interfaces.Terminator.successors
   | .nestedRootFinish => `ConcreteSpec.StageInterface.AdmissionInput.prepare
@@ -350,7 +409,30 @@ private def namedArg (args : Array Expr) (name : Name) : MetaM Expr := do
     | throwError m!"metering control has no argument {name}"
   pure arg
 
-private def checkMonad : Expr := mkConst `Concrete.Memory.SSARenamingCheck.CheckM
+private def checkMonad : Expr := mkConst checkM
+
+private def failureType : Expr := mkConst `Concrete.Memory.SSARenamingCheck.CheckFailure
+
+/-- The declaration of a module-private name, by its user-facing name. -/
+private def privateDecl (name : Name) : MetaM Name := do
+  let found := (← getEnv).constants.fold (init := none) fun found decl _ =>
+    if privateToUserName decl == name then some decl else found
+  let some decl := found | throwError m!"metering control cannot find {name}"
+  pure decl
+
+/-- `let unused := Prod.snd (value, site)`: the value is built and evaluated with the carrier's
+site, but neither run nor discarded as an action, so a control reports only the construction it
+targets. A closed term would be a program constant. -/
+private def evaluated (args : Array Expr) (value body : Expr) (type : Option Expr := none) :
+    MetaM Expr := do
+  let site ← args.findM? (fun arg => do pure ((← arg.fvarId!.getUserName) == `site))
+  let some site := site | throwError "metering control has no argument site"
+  let pair ← mkAppOptM ``Prod.mk #[type, none, value, site]
+  pure (.letE `unused (← inferType site) (← mkAppM ``Prod.snd #[pair]) body true)
+
+/-- `let unused := value` in front of the rest of the body. -/
+private def unusedLet (value body : Expr) : MetaM Expr := do
+  pure (.letE `unused (← inferType value) value body true)
 
 /-- `do let _ ← action; body` in the SSA checker's monad. -/
 private def discardThen (action body : Expr) : MetaM Expr := do
@@ -506,34 +588,81 @@ private def mutate (mutation : Mutation) (args : Array Expr) (body : Expr) : Met
     let planted := body.replaceFVar locals (← mkAppM ``Prod.fst #[pair])
     if planted == body then throwError "projection control did not replace the locals"
     pure planted
+  | .rawProjection =>
+    -- A primitive projection, not the projection function `Prod.fst`.
+    let locals ← namedArg args `locals
+    let pair ← mkAppM ``Prod.mk #[locals, ← mkAppM ``List.reverse #[locals]]
+    let planted := body.replaceFVar locals (.proj ``Prod 0 pair)
+    if planted == body then throwError "raw projection control did not replace the locals"
+    pure planted
   | .discardedPure =>
     let unpaid ← mkAppM ``List.reverse #[← namedArg args `locals]
     discardThen (← mkAppOptM ``Pure.pure #[checkMonad, none, none, unpaid]) body
-  | .budgetReset =>
-    discardThen (← mkAppOptM ``MonadStateOf.set #[mkConst ``Nat, checkMonad, none, mkNatLit 1000000])
-      body
-  | .budgetModify =>
-    let refill ← withLocalDeclD `remaining (mkConst ``Nat) fun remaining => do
-      mkLambdaFVars #[remaining] (← mkAppM ``Prod.mk
-        #[mkConst ``Unit.unit, ← mkAppM ``HAdd.hAdd #[remaining, mkNatLit 1000000]])
-    discardThen (← mkAppOptM ``MonadState.modifyGet #[mkConst ``Nat, checkMonad, none, none, refill])
-      body
+  | .optionBind =>
+    -- `(do let _ ← some locals.reverse; some locals : Option _)`
+    let locals ← namedArg args `locals
+    let unpaid ← mkAppM ``Option.some #[← mkAppM ``List.reverse #[locals]]
+    let next ← withLocalDeclD `discarded (← inferType locals) fun discarded => do
+      mkLambdaFVars #[discarded] (← mkAppM ``Option.some #[locals])
+    unusedLet (← mkAppM ``Bind.bind #[unpaid, next]) body
+  | .exceptBind =>
+    let locals ← namedArg args `locals
+    let ok (value : Expr) := mkAppOptM ``Except.ok #[mkConst ``Unit, none, value]
+    let unpaid ← ok (← mkAppM ``List.reverse #[locals])
+    let next ← withLocalDeclD `discarded (← inferType locals) fun discarded => do
+      mkLambdaFVars #[discarded] (← ok locals)
+    unusedLet (← mkAppM ``Bind.bind #[unpaid, next]) body
+  | .identityBind =>
+    -- `Id.run do let _ ← pure locals.reverse; pure locals`
+    let locals ← namedArg args `locals
+    let identity := mkConst ``Id [Level.zero]
+    let pure (value : Expr) := mkAppOptM ``Pure.pure #[identity, none, none, value]
+    let unpaid ← pure (← mkAppM ``List.reverse #[locals])
+    let next ← withLocalDeclD `discarded (← inferType locals) fun discarded => do
+      mkLambdaFVars #[discarded] (← pure locals)
+    let action ← mkAppOptM ``Bind.bind #[identity, none, none, none, unpaid, next]
+    unusedLet (← mkAppM ``Id.run #[action]) body
+  | .optionSeqLeft =>
+    -- `some locals <* some locals.reverse`
+    let locals ← namedArg args `locals
+    let unpaid ← withLocalDeclD `unit (mkConst ``Unit) fun unit => do
+      mkLambdaFVars #[unit] (← mkAppM ``Option.some #[← mkAppM ``List.reverse #[locals]])
+    unusedLet (← mkAppM ``SeqLeft.seqLeft #[← mkAppM ``Option.some #[locals], unpaid]) body
   | .nestedRun =>
     let charge ← mkAppM `Concrete.Memory.SSARenamingCheck.tick #[← namedArg args `site]
-    let fresh ← mkAppM ``StateT.run #[charge, mkNatLit 1000000]
-    pure (.letE `unused (← inferType fresh) fresh body true)
+    unusedLet (← mkAppM (checkM ++ `run) #[charge, mkNatLit 1000000]) body
   | .appliedBudget =>
-    let charge ← mkAppM `Concrete.Memory.SSARenamingCheck.tick #[← namedArg args `site]
-    let fresh := mkApp charge (mkNatLit 1000000)
-    pure (.letE `unused (← inferType fresh) fresh body true)
+    unusedLet (mkApp (mkConst ``SSAMetering.Probe.opaqueAction) (mkNatLit 1000000)) body
   | .forgedBudget =>
-    let failure := mkConst `Concrete.Memory.SSARenamingCheck.CheckFailure
+    -- A lambda where a state-passing action is expected.
+    let action := mkApp3 (mkConst ``StateT [Level.zero, Level.zero]) (mkConst ``Nat)
+      (mkApp (mkConst ``Except [Level.zero, Level.zero]) (mkConst ``Unit)) (mkConst ``Unit)
     let forged ← withLocalDeclD `remaining (mkConst ``Nat) fun remaining => do
       let pair ← mkAppM ``Prod.mk #[mkConst ``Unit.unit, mkNatLit 1000000]
-      mkLambdaFVars #[remaining] (← mkAppOptM ``Except.ok #[failure, none, pair])
-    let next ← withLocalDeclD `discarded (mkConst ``Unit) fun discarded =>
-      mkLambdaFVars #[discarded] body
-    mkAppOptM ``Bind.bind #[checkMonad, none, mkConst ``Unit, none, forged, next]
+      mkLambdaFVars #[remaining] (← mkAppOptM ``Except.ok #[mkConst ``Unit, none, pair])
+    evaluated args forged body action
+  | .genericRun =>
+    unusedLet (← mkAppM ``SSAMetering.Probe.runFrom
+      #[mkConst ``SSAMetering.Probe.opaqueAction, mkNatLit 1000000]) body
+  | .genericForge =>
+    let next ← withLocalDeclD `remaining (mkConst ``Nat) fun remaining => do
+      mkLambdaFVars #[remaining] (← mkAppM ``HAdd.hAdd #[remaining, mkNatLit 1000000])
+    evaluated args (← mkAppOptM ``SSAMetering.Probe.forge #[none, mkConst ``Unit, next]) body
+  | .checkProjection =>
+    let charge ← mkAppM `Concrete.Memory.SSARenamingCheck.tick #[← namedArg args `site]
+    evaluated args (.proj checkM 0 charge) body
+  | .checkCases =>
+    let charge ← mkAppM `Concrete.Memory.SSARenamingCheck.tick #[← namedArg args `site]
+    let step ← withLocalDeclD `step (← mkArrow (mkConst ``Nat)
+        (mkApp2 (mkConst ``Except [Level.zero, Level.zero]) failureType
+          (mkApp2 (mkConst ``Prod [Level.zero, Level.zero]) (mkConst ``Unit) (mkConst ``Nat)))) fun step =>
+      mkLambdaFVars #[step] (mkNatLit 0)
+    let motive ← withLocalDeclD `check (mkApp checkMonad (mkConst ``Unit)) fun check =>
+      mkLambdaFVars #[check] (mkConst ``Nat)
+    unusedLet (mkApp4 (.const (checkM ++ `casesOn) [Level.one]) (mkConst ``Unit) motive charge step) body
+  | .checkConstructor =>
+    evaluated args (mkApp2 (mkConst (← privateDecl (checkM ++ `mk))) (mkConst ``Unit)
+      (mkConst ``SSAMetering.Probe.opaqueStep)) body
   | .sharedSuccessors => mkAppM ``List.reverse #[body]
 
 private def dependencies (name : Name) (mutation : Option Mutation) : MetaM (List Name) := do
@@ -543,6 +672,11 @@ private def dependencies (name : Name) (mutation : Option Mutation) : MetaM (Lis
     (mkConst name (info.levelParams.map Level.param))
   let runtime := (Compiler.getImplementedBy? env name).toList ++
     (replacement.bind Expr.constName?).toList
+  let runtime ← match info.value? (allowOpaque := true) with
+    | some value => do
+      if ← forgesState info.type value then pure (`SSAMetering.budgetState :: runtime)
+      else pure runtime
+    | none => pure runtime
   match info with
   | .defnInfo defn =>
     if let some plant := mutation.filter (fun item => item.owner == privateToUserName name) then
@@ -555,15 +689,14 @@ private def dependencies (name : Name) (mutation : Option Mutation) : MetaM (Lis
 
 /-- These compiler primitives bypass their logical recursion. The Nat
 operations use runtime integer limbs, and Lean.Name.hash reads a cached hash.
-Budgeting the Nat operands is a separate obligation from bounding traversal.
-The state-access dictionaries are records of the state operations; every call site names the
-operation it projects, and `denied` rejects the operations that replace the budget. -/
+Budgeting the Nat operands is a separate obligation from bounding traversal. -/
 private def toolchainPrimitive (name : Name) : Bool :=
-  [`Nat.ble, `Nat.add, `Nat.sub, `Lean.Name.hash, `Nat.log2, `Array.size, `String.utf8ByteSize,
-   `instMonadStateOfStateTOfMonad, `instMonadStateOfMonadStateOf].contains name
+  [`Nat.ble, `Nat.add, `Nat.sub, `Lean.Name.hash, `Nat.log2, `Array.size,
+   `String.utf8ByteSize].contains name
 
 /-- The recursive definitions below pay per step, including loops paid by
-their callees. Literal operands are reserved later in checkOperands.
+their callees. Operand checks tick once per operand, before a literal read that charges nothing
+else.
 Generated case projections are listed separately in boundedDependency. -/
 private def reviewedRecursion (parent name : Name) : Bool :=
   let check := `Concrete.Memory.SSARenamingCheck
@@ -625,7 +758,7 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   let parent := privateToUserName parent
   let check := `Concrete.Memory.SSARenamingCheck
   let singleCase := name.toString.endsWith ".casesOn" &&
-    name.getPrefix != `ConcreteSpec.WorkM &&
+    name.getPrefix != `ConcreteSpec.WorkM && privateToUserName name.getPrefix != checkM &&
     match env.find? name.getPrefix with
     | some (.inductInfo _) => true
     | _ => false
@@ -777,16 +910,38 @@ private abbrev DependencyCache := IO.Ref (NameMap (List Name))
 
 /-- Specification work runs in `WorkM`, whose cost is a field of the action, so a specification
 function returning a bare `(value, work)` pair reports work outside the monad. The SSA checker and
-zero-sized discovery run in `CheckM`, whose computations are state-passing functions returning
-`(value, remaining)`; the state discipline in `scan` covers them instead. -/
+zero-sized discovery run in `CheckM`, whose remaining budget is private to `Work`; the budget
+wrappers return its `(value, remaining)` result, and the discipline in `scan` covers the rest. -/
 private def workPairRule (root : Name) : Bool := (`ConcreteSpec).isPrefixOf root
 
 /-- The roots that run a `CheckM` computation from the SSA work budget: the renaming checks of
-`buildSSA` and zero-sized discovery. Nothing they reach may run or reset the budget. -/
+`buildSSA` and zero-sized discovery. Nothing they reach may run the budget again. -/
 private def budgetWrapper (name : Name) : Bool :=
   [`Concrete.Memory.SSARenamingCheck.checkRenaming,
    `Concrete.Memory.SSARenamingCheck.checkProducerRenaming,
    `Concrete.SSA.ZSTErasure.candidates].contains name
+
+/-- The occurrences of `CheckM.run` in `term`, and its full applications. -/
+private partial def runSites (term : Expr) : Nat × List Expr :=
+  let here := if term.isAppOfArity (checkM ++ `run) 3 then [term] else []
+  let constant := if term.isConstOf (checkM ++ `run) then 1 else 0
+  let parts := match term with
+    | .app fn arg => [fn, arg]
+    | .lam _ type body _ | .forallE _ type body _ => [type, body]
+    | .letE _ type value body _ => [type, value, body]
+    | .mdata _ body | .proj _ _ body => [body]
+    | _ => []
+  parts.foldl (fun (count, sites) part =>
+    let (more, found) := runSites part
+    (count + more, sites ++ found)) (constant, here)
+
+/-- A budget wrapper names `CheckM.run` once, applied to a check and the profile's whole SSA
+budget, so it runs one check from a full budget and cannot pass the runner elsewhere. -/
+private def singleBudgetRun (wrapper : Name) : MetaM Bool := do
+  let some (.defnInfo info) := (← getEnv).find? wrapper | return false
+  let (count, sites) := runSites info.value
+  return count == 1 && sites.length == 1 &&
+    sites.all fun site => site.appArg!.isAppOfArity `Concrete.Interfaces.Profile.maxSSAWork 1
 
 private partial def traversals (cache : DependencyCache) (names : List Name) (seen : NameSet := {}) (path : List Name := [])
     (workPairs : Bool := false) (mutation : Option Mutation := none) :
@@ -802,8 +957,9 @@ private partial def traversals (cache : DependencyCache) (names : List Name) (se
       findings := (name :: path).reverse :: findings
       continue
     -- Only the wrappers that hand the SSA budget to a checked computation run it.
-    if name == `StateT.run then
-      unless path.length == 1 && path.head?.any budgetWrapper do
+    if name == checkM ++ `run then
+      unless path.length == 1 && path.head?.any budgetWrapper &&
+          (← singleBudgetRun path.head!) do
         findings := (name :: path).reverse :: findings
       continue
     if boundedDependency env (path.head?.getD .anonymous) name ||
@@ -898,11 +1054,76 @@ private def auditSharedMutation (cache : DependencyCache) (root : Name) (mutatio
       path.contains mutation.owner && path.getLast? == some operation) do
     throwError m!"expected only {operation} from {root} through {mutation.owner}, found {paths}"
 
-private def runAudit (plant : Option Name) : MetaM Unit :=
+/-- The reviewers' reproducers that refunded, refilled or forked the SSA budget while `CheckM`
+was a transparent `StateT Nat (Except CheckFailure)`. Each is the body of a check with locals
+`site : Occurrence` and `n : Nat`, and must no longer elaborate: `CheckM` has no state or
+exception instance, no transparent state-passing view and no public constructor. -/
+private def structuralControls : List String := [
+  "try chargeCount site n catch _ => pure ()",
+  "tryCatch (chargeCount site n) (fun _ => pure ())",
+  "tryCatchThe CheckFailure (chargeCount site n) (fun _ => pure ())",
+  "MonadExcept.orElse (chargeCount site n) (pure ())",
+  "do let _ ← observing (chargeCount site n); pure ()",
+  "tryFinally (chargeCount site n) (pure ())",
+  "liftWith (m := Id) fun _ => ()",
+  "MonadStateOf.set (σ := Nat) 1000000",
+  "set (σ := Nat) 1000000",
+  "modifyGet (σ := Nat) fun remaining => ((), remaining + n)",
+  "match (inferInstance : MonadStateOf Nat CheckM) with | ⟨_, set, _⟩ => set 1000000",
+  "(Function.const Nat (.ok ((), 1000000)) : CheckM Unit)",
+  "do let _ := Option.map (chargeCount site n) (some 1000000); pure ()",
+  "do let _ := Except.map (chargeCount site n) (Except.ok (ε := Unit) 1000000); pure ()",
+  "do let _ := SSAMetering.Probe.runFrom (chargeCount site n) 1000000; pure ()",
+  "SSAMetering.Probe.forge (· + 1000000)",
+  "do let _ := chargeCount site n 1000000; pure ()",
+  "fun remaining => .ok ((), remaining + n)",
+  "⟨fun remaining => .ok ((), remaining + n)⟩"]
+
+/-- The same check written without a refund elaborates, so a rejection above is due to the
+encapsulation and not to the harness. -/
+private def structuralPositive : String :=
+  "do tick site; chargeCount site n; let _ ← (pure 1000000 : CheckM Nat); pure ()"
+
+/-- Elaborate `source` as a `CheckM Unit` check over `site` and `n`, returning its first error. -/
+private def elaborationError (source : String) : TermElabM (Option String) := do
+  let stx ← match Parser.runParserCategory (← getEnv) `term source with
+    | .ok stx => pure stx
+    | .error message => throwError m!"structural control does not parse: {source}: {message}"
+  let opened := OpenDecl.simple `Concrete.Memory.SSARenamingCheck [] ::
+    OpenDecl.simple `Concrete.Interfaces [] :: (← getOpenDecls)
+  withTheReader Core.Context (fun ctx => {ctx with openDecls := opened}) do
+  withLocalDeclD `site (mkConst `Concrete.Interfaces.Occurrence) fun _ =>
+  withLocalDeclD `n (mkConst ``Nat) fun _ => do
+    let saved ← saveState
+    let before := (← Core.getMessageLog).toList.length
+    let outcome ← try
+        Term.withoutErrToSorry do
+          let _ ← Term.elabTermEnsuringType stx (mkApp checkMonad (mkConst ``Unit))
+          Term.synthesizeSyntheticMVarsNoPostponing
+        let logged := (← Core.getMessageLog).toList.drop before |>.filter (·.severity == .error)
+        match logged.head? with
+        | some message => pure (some (← message.data.toString))
+        | none => pure none
+      catch failure => pure (some (← failure.toMessageData.toString))
+    saved.restore
+    return outcome
+
+private def auditStructure : TermElabM Unit := do
+  if let some error ← elaborationError structuralPositive then
+    throwError m!"structural positive control does not elaborate: {error}"
+  for source in structuralControls do
+    match ← elaborationError source with
+    | none => throwError m!"budget reproducer elaborates as a check: {source}"
+    | some error =>
+      if ["nknown identifier", "nknown constant", "unknown namespace"].any (error.contains ·) then
+        throwError m!"budget reproducer fails for an unrelated reason: {source}: {error}"
+
+private def runAudit (plant : Option Name) : TermElabM Unit :=
   withTheReader Core.Context (fun ctx => {ctx with maxHeartbeats := 0}) do
     let cache ← IO.mkRef {}
     audit cache plant
     if plant.isNone then
+      auditStructure
       auditMutation cache `ConcreteSpec.Admission.checkInput
         (.canceledLength `ConcreteSpec.Admission.emitKnownRowsWithWork) `List.length
       auditMutation cache `ConcreteSpec.StageInterface.CoreInput.checkStatic
@@ -932,12 +1153,20 @@ private def runAudit (plant : Option Name) : MetaM Unit :=
       auditMutation cache discovery .joinPointTraversal `List.reverse
       auditMutation cache discovery .unusedValue `List.reverse
       auditMutation cache discovery .projectedPair `List.reverse
+      auditMutation cache discovery .rawProjection `List.reverse
       auditMutation cache discovery .discardedPure `List.reverse
-      auditMutation cache discovery .budgetReset `MonadStateOf.set
-      auditMutation cache discovery .budgetModify `MonadState.modifyGet
-      auditMutation cache discovery .nestedRun `StateT.run
+      auditMutation cache discovery .optionBind `List.reverse
+      auditMutation cache discovery .exceptBind `List.reverse
+      auditMutation cache discovery .identityBind `List.reverse
+      auditMutation cache discovery .optionSeqLeft `List.reverse
+      auditMutation cache discovery .nestedRun (checkM ++ `run)
       auditMutation cache discovery .appliedBudget `SSAMetering.budgetRun
       auditMutation cache discovery .forgedBudget `SSAMetering.budgetState
+      auditMutation cache discovery .genericRun `SSAMetering.budgetRun
+      auditMutation cache discovery .genericForge `SSAMetering.budgetState
+      auditMutation cache discovery .checkProjection (checkM ++ `step)
+      auditMutation cache discovery .checkCases (checkM ++ `casesOn)
+      auditMutation cache discovery .checkConstructor (checkM ++ `mk)
       auditSharedMutation cache discovery .sharedSuccessors `List.reverse
 
 elab "#ssa_metering" : command => liftTermElabM (runAudit none)

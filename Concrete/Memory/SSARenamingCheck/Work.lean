@@ -11,13 +11,75 @@ structure CheckFailure where
   rule : RuleId
   site : Occurrence
 
-abbrev CheckM := StateT Nat (Except CheckFailure)
+/-- The SSA checker's monad: a computation from the remaining work budget. The constructor and
+the state-passing field are private to this module, so code elsewhere can neither read, replace,
+refund nor fork the budget. The module exposes only `Monad`, the charges `tick` and
+`chargeCount`, the refusal `reject` and the runner `CheckM.run`. There is no `MonadStateOf`,
+`MonadExceptOf` (so no `tryCatch`, `orElse` or `tryFinally`), `MonadControl` or transparent
+state-passing view. The SSA metering audit allows `CheckM.run` only in the budget wrappers and
+denies the structure's eliminators and projection outside this module. -/
+structure CheckM (α : Type) where
+  private mk ::
+  private step : Nat → Except CheckFailure (α × Nat)
+
+namespace CheckM
+
+/-- Run a check from `budget`: its value and the remaining budget, or its refusal. -/
+def run (check : CheckM α) (budget : Nat) : Except CheckFailure (α × Nat) :=
+  check.step budget
+
+protected def pure (a : α) : CheckM α :=
+  ⟨fun remaining => .ok (a, remaining)⟩
+
+protected def bind (first : CheckM α) (next : α → CheckM β) : CheckM β :=
+  ⟨fun remaining =>
+    match first.step remaining with
+    | .ok (a, rest) => (next a).step rest
+    | .error failure => .error failure⟩
+
+instance instMonad : Monad CheckM where
+  pure := CheckM.pure
+  bind := CheckM.bind
+
+@[simp] theorem run_pure (a : α) (budget : Nat) :
+    (pure a : CheckM α).run budget = .ok (a, budget) := rfl
+
+theorem run_bind (first : CheckM α) (next : α → CheckM β) (budget : Nat) :
+    (first >>= next).run budget =
+      match first.run budget with
+      | .ok (a, rest) => (next a).run rest
+      | .error failure => .error failure := rfl
+
+theorem ext {first second : CheckM α} (same : ∀ budget, first.run budget = second.run budget) :
+    first = second := by
+  obtain ⟨step⟩ := first
+  obtain ⟨step'⟩ := second
+  exact congrArg CheckM.mk (funext same)
+
+instance : LawfulMonad CheckM := LawfulMonad.mk'
+  (id_map := fun x => ext fun budget => by
+    change (x >>= fun a => pure (id a)).run budget = x.run budget
+    rw [run_bind]
+    rcases x.run budget with _ | ⟨_, _⟩ <;> rfl)
+  (pure_bind := fun _ _ => rfl)
+  (bind_assoc := fun x _ _ => ext fun budget => by
+    simp only [run_bind]
+    rcases x.run budget with _ | ⟨_, _⟩ <;> rfl)
+
+end CheckM
 
 def tick (site : Occurrence) : CheckM Unit :=
-  Validation.Checker.tick ⟨⟨``Validation.Checker.tick, 1⟩, site⟩
+  ⟨Validation.Checker.tick ⟨⟨``Validation.Checker.tick, 1⟩, site⟩⟩
 
 def reject {α : Type} (rule : RuleId) (site : Occurrence) : CheckM α :=
-  throw ⟨rule, site⟩
+  ⟨fun _ => .error ⟨rule, site⟩⟩
+
+theorem CheckM.run_tick (site : Occurrence) (budget : Nat) :
+    (tick site).run budget = Validation.Checker.tick ⟨⟨``Validation.Checker.tick, 1⟩, site⟩ budget :=
+  rfl
+
+@[simp] theorem CheckM.run_reject (rule : RuleId) (site : Occurrence) (budget : Nat) :
+    (reject rule site : CheckM α).run budget = .error ⟨rule, site⟩ := rfl
 
 /-- Test a decidable obligation after spending its budget unit. The evidence
 is erased at runtime and is available directly to callers' soundness proofs. -/
@@ -50,9 +112,14 @@ class EqualityWork (α : Type) where
   charge : Occurrence → α → CheckM Unit
 
 def chargeCount (site : Occurrence) (count : Nat) : CheckM Unit :=
-  fun remaining =>
+  ⟨fun remaining =>
     if count ≤ remaining then .ok ((), remaining - count)
-    else .error ⟨⟨``Validation.Checker.tick, 1⟩, site⟩
+    else .error ⟨⟨``Validation.Checker.tick, 1⟩, site⟩⟩
+
+theorem CheckM.run_chargeCount (site : Occurrence) (count budget : Nat) :
+    (chargeCount site count).run budget =
+      if count ≤ budget then .ok ((), budget - count)
+      else .error ⟨⟨``Validation.Checker.tick, 1⟩, site⟩ := rfl
 
 def meteredNameChars (site : Occurrence) (name : ConcreteSpec.Name) :
     CheckM { chars // chars = name.text.toList } := do

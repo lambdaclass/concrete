@@ -143,8 +143,14 @@ reports with its tick rule (`pass_exhausted`).
 
 The SSA metering audit (`scripts/checks/compiler/ssa_metering.lean`) has `candidates` as a root
 under the same strict term discipline as the specification roots: every traversal, recursion
-and structural comparison it reaches must be a reviewed metered operation, and nothing it
-reaches may run or reset the budget. Planted controls reach discovery only through `candidates`.
+and structural comparison it reaches must be a reviewed metered operation. The budget itself is
+encapsulated: `SSARenamingCheck.CheckM` is a structure whose constructor and state-passing field
+are private to `SSARenamingCheck/Work`, with no state, exception or control instance, so no code
+outside `Work` can read, refund, refill or fork the remaining budget (the audit's structural
+controls require every reviewer reproducer to fail to elaborate). The audit allows the runner
+`CheckM.run` only once in each budget wrapper, from the whole `profile.maxSSAWork`, and denies
+`CheckM`'s eliminators and projection elsewhere. Planted controls reach discovery only through
+`candidates`.
 The asymptotic work of discovery (module header of `ZSTErasure/Discovery`) is an informal
 estimate, not a theorem.
 
@@ -167,15 +173,23 @@ Every edge of both routes is validated (`validated`) and, on an LCB profile, tru
    Budget composition: `candidates` runs `proposal` from a fresh `profile.maxSSAWork`,
    independent of what `buildSSA`'s renaming check (`checkProducerRenaming`) spent, so the
    metered work of the SSA stage is at most `2 * profile.maxSSAWork` today. One budget requires
-   `candidates language ir` to run from `profile.maxSSAWork - ir.work`, where the SSA carrier
-   records the spent work (`buildSSA memory = .ok ssa → ssa.work = maxSSAWork - remaining` of
-   its `checkProducerRenaming` run) and a released pass output adds what the pass spent. The
-   renaming certificate (`CheckedRenaming`, through `StaticFacts`, `ProgramRenaming`,
+   `candidates language ir remaining` to run from the budget `buildSSA` left, `remaining =
+   profile.maxSSAWork - spent` of its `checkProducerRenaming` run, and a released pass to hand on
+   what it left in turn. Two designs carry `remaining`:
+   (a) Beside the carrier (preferred): the registered chain types the SSA point as
+   `SSA lang profile × Nat`, so `Registry.buildSSA : Stage (EarlyMem slice profile)
+   (SSA _ profile × Nat)` returns `(ssa, remaining)` (`buildSSA memory = .ok (ssa, remaining) →
+   ∃ checked, checkProducerRenaming memory ssa = .ok (checked, remaining)`), `Registry.ssaPasses`
+   threads the pair, and `buildBIR` reads only the carrier. The carrier and its renaming
+   certificate are unchanged, so `buildSSA_renaming`, `buildSSA_instruction`, `buildSSA_static`,
+   `buildSSA_wf` and `buildSSA_eq_candidate` keep their statements; the cost is re-typing
+   `Registry`, `Pipeline.run` at the SSA point (`Driver/Refines`, `Driver/Slice1.ssaPasses_run`)
+   and the registered controls that run `buildSSA`.
+   (b) In the carrier: a `work` field set by `buildSSA` (`ssa.work = maxSSAWork - remaining`).
+   The renaming certificate (`CheckedRenaming`, through `StaticFacts`, `ProgramRenaming`,
    `CheckedBlockRenames`, `SegmentRenames` and `CheckedInstructionRenames`) is indexed by the
-   carrier, so `buildSSA_renaming`, `buildSSA_instruction`, `buildSSA_static` and `buildSSA_wf`
-   must be re-derived for the carrier with recorded work (a transport through each family) and
-   `buildSSA_eq_candidate` restated with it.
-   Dense claims (ISS-XXXX): the certificate holds one typestate per component and reachable
+   carrier, so each `buildSSA_*` fact above must be transported to the carrier with recorded work.
+   Dense claims (ISS-0174): the certificate holds one typestate per component and reachable
    block, so propagation is `Ω(components · blocks)` even when each component acts in one block;
    a sparse claim format (states only where a component acts or joins) is tracked, not designed.
 2. Release on the generated fragment through the registered bundle (`Driver/Slice1.passes`),
