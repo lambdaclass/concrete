@@ -2492,9 +2492,13 @@ private theorem shared_origin_drop_refines :
       by with_unfolding_all rfl
     rw [result]
     exact ⟨fun h => (Option.some.inj h).symm, fun h => h ▸ rfl⟩
+  -- Each final trace is computed on its own: checking their equality directly makes the kernel
+  -- unfold both executions side by side.
+  have pTrace : exec.trace birSharedOriginTwoOps p2 = [] := by with_unfolding_all rfl
+  have qTrace : exec.trace birSharedOriginDropped q1 = [] := by with_unfolding_all rfl
   exact (DetChain.cons qStep qUnique (.nil q1)).refines
     ⟨q0, by with_unfolding_all rfl, .cons pStep0 (.cons pStep1 (.nil _))⟩
-    (by with_unfolding_all rfl) qInit qEnd (by with_unfolding_all rfl)
+    (by with_unfolding_all rfl) qInit qEnd (pTrace.trans qTrace.symm)
 
 open Classical in
 /-- The shared-origin drop validates with a dead-value witness even when the pass returns
