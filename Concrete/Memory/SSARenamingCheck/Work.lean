@@ -12,12 +12,17 @@ structure CheckFailure where
   site : Occurrence
 
 /-- The SSA checker's monad: a computation from the remaining work budget. The constructor and
-the state-passing field are private to this module, so code elsewhere can neither read, replace,
-refund nor fork the budget. The module exposes only `Monad`, the charges `tick` and
-`chargeCount`, the refusal `reject` and the runner `CheckM.run`. There is no `MonadStateOf`,
-`MonadExceptOf` (so no `tryCatch`, `orElse` or `tryFinally`), `MonadControl` or transparent
-state-passing view. The SSA metering audit allows `CheckM.run` only in the budget wrappers and
-denies the structure's eliminators and projection outside this module. -/
+the state-passing field are private to this module, so the types prevent code elsewhere from
+building a `CheckM` from a function (which would refund, refill or forge the budget), from
+pattern matching on its constructor and from reading the field. They do not prevent reading or
+forking: the generated eliminators `CheckM.casesOn`, `CheckM.rec` and `CheckM.recOn` stay
+public and expose the private step, and the runner `CheckM.run` is public. The SSA metering
+audit (`scripts/checks/compiler/ssa_metering.lean`) adds the rest: it reports the eliminators,
+the constructor, the field and the raw projection anywhere outside this module, and accepts
+`CheckM.run` only at the single pinned site of each budget wrapper. The module exposes only
+`Monad`, the charges `tick` and `chargeCount`, the refusal `reject` and the runner. There is no
+`MonadStateOf`, `MonadExceptOf` (so no `tryCatch`, `orElse` or `tryFinally`), `MonadControl` or
+transparent state-passing view. -/
 structure CheckM (α : Type) where
   private mk ::
   private step : Nat → Except CheckFailure (α × Nat)
@@ -74,9 +79,20 @@ def tick (site : Occurrence) : CheckM Unit :=
 def reject {α : Type} (rule : RuleId) (site : Occurrence) : CheckM α :=
   ⟨fun _ => .error ⟨rule, site⟩⟩
 
+/-- A tick in terms of the shared checker step. It is not `@[simp]`: as a rewrite it would preempt
+`run_tick_zero` and `run_tick_succ`, which state the result for a literal budget without the
+private helper `Validation.Checker.runRemaining`. -/
 theorem CheckM.run_tick (site : Occurrence) (budget : Nat) :
     (tick site).run budget = Validation.Checker.tick ⟨⟨``Validation.Checker.tick, 1⟩, site⟩ budget :=
   rfl
+
+/-- An empty budget refuses a tick with the tick rule at its site. -/
+@[simp] theorem CheckM.run_tick_zero (site : Occurrence) :
+    (tick site).run 0 = .error ⟨⟨``Validation.Checker.tick, 1⟩, site⟩ := rfl
+
+/-- A tick spends exactly one unit of a positive budget. -/
+@[simp] theorem CheckM.run_tick_succ (site : Occurrence) (budget : Nat) :
+    (tick site).run (budget + 1) = .ok ((), budget) := rfl
 
 @[simp] theorem CheckM.run_reject (rule : RuleId) (site : Occurrence) (budget : Nat) :
     (reject rule site : CheckM α).run budget = .error ⟨rule, site⟩ := rfl
