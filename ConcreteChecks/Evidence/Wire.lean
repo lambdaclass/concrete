@@ -40,10 +40,20 @@ example : string.read [3, 0xED, 0xA0, 0x80] = none ∧ string.read [4, 0xF4, 0x9
     string.read [2, 0xE2, 0x82] = none := by decide +kernel
 example : string.read [4, 0xF0, 0x9F, 0x98, 0x80] = some (String.singleton (Char.ofNat 0x1F600)) := by decide +kernel
 
--- Text: the kernel decodes an 8 KiB name in linear time (`utf8Decode`, structural), both one-byte
--- and four-byte scalars, and refuses it when its last byte is invalid.
-example : (string.read (natBytes 8192 ++ List.replicate 8192 0x61)).isSome := by decide +kernel
-example : (string.read (natBytes 8192 ++ (List.replicate 2048 [0xF0, 0x9F, 0x98, 0x80]).flatten)).isSome := by
+-- Text: the kernel decodes an 8 KiB name in linear time (`utf8Valid`, structural, and the bytes
+-- themselves as the text), both one-byte and four-byte scalars, and the decoded text is forced:
+-- its size, a comparison and a round trip through the encoder. (`String.length` is not used: it
+-- decodes scalars by well-founded recursion, which the kernel does not evaluate efficiently.) It refuses the name when its last
+-- byte is invalid.
+example : (string.read (natBytes 8192 ++ List.replicate 8192 0x61)).map (·.utf8ByteSize) = some 8192 := by
+  decide +kernel
+example : (string.read (natBytes 8192 ++ List.replicate 8192 0x61)).map (· == "x") = some false := by
+  decide +kernel
+example : (string.read (natBytes 8192 ++ (List.replicate 2048 [0xF0, 0x9F, 0x98, 0x80]).flatten)).map
+    (·.utf8ByteSize) = some 8192 := by
+  decide +kernel
+example : (string.read (natBytes 8192 ++ List.replicate 8192 0x61)).map string.encode =
+    some (natBytes 8192 ++ List.replicate 8192 0x61) := by
   decide +kernel
 example : string.read (natBytes 8192 ++ List.replicate 8191 0x61 ++ [0xFF]) = none := by decide +kernel
 

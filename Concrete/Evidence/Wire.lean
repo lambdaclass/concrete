@@ -42,9 +42,13 @@ and a list decoder runs at most once per input byte whatever count it reads.
 
 Decoders are structural recursions over the byte list or over a count, with no `partial`
 definition, so the kernel evaluates them: `concrete verify`'s kernel replay decodes a receipt
-inside the kernel (`Concrete.Evidence.Codecs`, "Kernel replay"). Text is validated structurally (`utf8Decode`, proved equal to `String.fromUTF8?`,
-whose own validator is well-founded recursion), in linear time. Byte strings and fixed-width fields are split with `List.take` and `List.drop`, so their
-length costs no stack and only their own bytes are inspected.
+inside the kernel (`Concrete.Evidence.Codecs`, "Kernel replay"). Text is validated structurally
+(`utf8Valid`; `utf8Decode` is proved equal to `String.fromUTF8?`, whose own validator is
+well-founded recursion), in linear time, and the decoded text is the validated bytes themselves.
+Byte strings and fixed-width fields are split with `List.take` and `List.drop` (`takeExact`), so
+only their own bytes are inspected. Compiled code runs `take` and `drop` as loops (their
+tail-recursive `csimp` implementations); the kernel unfolds their structural definitions, whose
+nesting is the field's length.
 
 This module has no notion of schema version: a record stores its format once, in its claim
 (`Concrete.Evidence.Codecs.claimCodec`), and a new field is a new version, never an optional or
@@ -507,14 +511,17 @@ def array (c : Codec α) : Codec (Array α) :=
 
 /-! ### Byte strings and text -/
 
-/-- Split off exactly `n` bytes: `List.take` and `List.drop` run as loops (their tail-recursive
-implementations), so a long byte string costs no stack, and only `n` bytes are inspected. -/
+/-- Split off exactly `n` bytes, inspecting only those. Compiled code runs `List.take` and
+`List.drop` as loops (their tail-recursive `csimp` implementations); kernel reduction unfolds
+their structural definitions, nested `n` deep. -/
 def takeExact (n : Nat) (bytes : List UInt8) : Option (List UInt8 × List UInt8) :=
-  if (bytes.take n).length = n then some (bytes.take n, bytes.drop n) else none
+  let pre := bytes.take n
+  if pre.length = n then some (pre, bytes.drop n) else none
 
 theorem takeExact_eq_some_iff {n : Nat} {bytes pre rest : List UInt8} :
     takeExact n bytes = some (pre, rest) ↔ pre.length = n ∧ bytes = pre ++ rest := by
   unfold takeExact
+  simp only []
   constructor
   · intro h
     split at h
@@ -558,9 +565,11 @@ def byteArray : Codec ByteArray :=
 /-! ### Text
 
 UTF-8 is validated structurally: `utf8Step` reads one scalar with core's decoder
-(`ByteArray.utf8DecodeChar?`) from at most four bytes, and `utf8Decode` repeats it with an
-accumulator, so the kernel evaluates it in linear time without nesting. It is proved equal to
-`String.fromUTF8?` (`utf8Decode_eq_fromUTF8?`), whose validator is well-founded recursion. -/
+(`ByteArray.utf8DecodeChar?`) from at most four bytes, and `utf8Valid` repeats it as a tail call,
+building nothing, so the kernel evaluates it in linear time without nesting. `utf8Decode` then
+takes the bytes themselves as the text (`String.ofByteArray`), so the decoded text is not rebuilt
+from scalars. It is proved equal to `String.fromUTF8?` (`utf8Decode_eq_fromUTF8?`), whose
+validator is well-founded recursion. -/
 
 /-- One UTF-8 scalar at the front of `bytes`, read from at most four bytes. -/
 def utf8Step (bytes : List UInt8) : Option (Char × List UInt8) :=
@@ -647,38 +656,49 @@ theorem utf8Chars_complete (cs : List Char) {fuel : Nat}
     rw [← hbs, utf8Step_complete]
     simp only [ih (fuel := fuel) (by omega), Option.map_some]
 
-/-- `utf8Chars` with an accumulator, the form the kernel evaluates. -/
-def utf8CharsAux : Nat → List UInt8 → List Char → Option (List Char)
-  | _, [], acc => some acc.reverse
-  | 0, _ :: _, _ => none
-  | fuel + 1, b :: bs, acc => match utf8Step (b :: bs) with
-    | some (c, rest) => utf8CharsAux fuel rest (c :: acc)
-    | none => none
+/-- Whether `bytes` are at most `fuel` valid UTF-8 scalars: `utf8Chars` with no scalar list
+built, the form the kernel evaluates (each step is a tail call). -/
+def utf8Valid : Nat → List UInt8 → Bool
+  | _, [] => true
+  | 0, _ :: _ => false
+  | fuel + 1, b :: bs => match utf8Step (b :: bs) with
+    | some (_, rest) => utf8Valid fuel rest
+    | none => false
 
-theorem utf8CharsAux_eq (fuel : Nat) (bytes : List UInt8) (acc : List Char) :
-    utf8CharsAux fuel bytes acc = (utf8Chars fuel bytes).map (acc.reverse ++ ·) := by
-  induction fuel generalizing bytes acc with
-  | zero => cases bytes <;> simp [utf8CharsAux, utf8Chars]
+theorem utf8Valid_eq (fuel : Nat) (bytes : List UInt8) :
+    utf8Valid fuel bytes = (utf8Chars fuel bytes).isSome := by
+  induction fuel generalizing bytes with
+  | zero => cases bytes <;> rfl
   | succ fuel ih =>
     cases bytes with
-    | nil => simp [utf8CharsAux, utf8Chars]
+    | nil => rfl
     | cons b bs =>
-      simp only [utf8CharsAux, utf8Chars]
+      simp only [utf8Valid, utf8Chars]
       split
       · rename_i c rest _
         rw [ih]
-        cases utf8Chars fuel rest <;> simp
+        cases utf8Chars fuel rest <;> rfl
       · rfl
 
-/-- The text whose UTF-8 bytes `bytes` are, if they are valid UTF-8. -/
-def utf8Decode (bytes : List UInt8) : Option String :=
-  (utf8CharsAux bytes.length bytes []).map String.ofList
+private theorem toByteArray_flatMap (cs : List Char) :
+    (⟨(cs.flatMap String.utf8EncodeChar).toArray⟩ : ByteArray) = List.utf8Encode cs := by
+  apply ByteArray.ext
+  simp [List.utf8Encode]
 
-private theorem utf8Decode_eq (bytes : List UInt8) :
-    utf8Decode bytes = (utf8Chars bytes.length bytes).map String.ofList := by
-  unfold utf8Decode
-  rw [utf8CharsAux_eq]
-  cases utf8Chars bytes.length bytes <;> simp
+private theorem isValidUTF8_of_utf8Valid {bytes : List UInt8}
+    (h : utf8Valid bytes.length bytes = true) : ByteArray.IsValidUTF8 ⟨bytes.toArray⟩ := by
+  rw [utf8Valid_eq] at h
+  obtain ⟨cs, hc⟩ := Option.isSome_iff_exists.mp h
+  rw [utf8Chars_sound hc, toByteArray_flatMap]
+  exact ⟨cs, rfl⟩
+
+/-- The text whose UTF-8 bytes `bytes` are, if they are valid UTF-8: the bytes themselves, with
+the validity `utf8Valid` establishes (no scalar list is built or re-encoded, so inspecting the
+decoded text in the kernel costs no more than the bytes). -/
+def utf8Decode (bytes : List UInt8) : Option String :=
+  if h : utf8Valid bytes.length bytes = true then
+    some (String.ofByteArray ⟨bytes.toArray⟩ (isValidUTF8_of_utf8Valid h))
+  else none
 
 private theorem toUTF8_toList (s : String) :
     s.toUTF8.data.toList = s.toList.flatMap String.utf8EncodeChar := by
@@ -687,48 +707,42 @@ private theorem toUTF8_toList (s : String) :
     simp [String.toUTF8_eq_toByteArray]
   rw [e]; simp [List.utf8Encode]
 
+/-- Valid bytes are valid by `utf8Valid`. -/
+private theorem utf8Valid_of_isValidUTF8 {bytes : List UInt8}
+    (valid : ByteArray.IsValidUTF8 ⟨bytes.toArray⟩) : utf8Valid bytes.length bytes = true := by
+  obtain ⟨m, hm⟩ := valid
+  have d : bytes = m.flatMap String.utf8EncodeChar := by
+    have := congrArg (fun b : ByteArray => b.data.toList) hm
+    simpa [List.utf8Encode] using this
+  rw [utf8Valid_eq, d, utf8Chars_complete _ (Nat.le_refl _)]
+  rfl
+
 theorem utf8Decode_toUTF8 (s : String) : utf8Decode s.toUTF8.data.toList = some s := by
-  rw [utf8Decode_eq, toUTF8_toList,
-    utf8Chars_complete _ (Nat.le_refl _), Option.map_some, String.ofList_toList]
+  have valid : ByteArray.IsValidUTF8 ⟨s.toUTF8.data.toList.toArray⟩ := by
+    simpa [String.toUTF8_eq_toByteArray] using s.isValidUTF8
+  unfold utf8Decode
+  simp only [utf8Valid_of_isValidUTF8 valid, ↓reduceDIte, Option.some.injEq]
+  cases s
+  simp [String.toUTF8_eq_toByteArray]
 
 theorem toUTF8_of_utf8Decode {bytes : List UInt8} {s : String} (h : utf8Decode bytes = some s) :
     s.toUTF8.data.toList = bytes := by
-  rw [utf8Decode_eq] at h
-  cases hc : utf8Chars bytes.length bytes with
-  | none => rw [hc] at h; cases h
-  | some cs =>
-    rw [hc, Option.map_some, Option.some.injEq] at h
-    subst h
-    rw [utf8Chars_sound hc, toUTF8_toList, String.toList_ofList]
+  unfold utf8Decode at h
+  split at h
+  · cases h
+    simp [String.toUTF8_eq_toByteArray]
+  · cases h
 
 /-- **The structural decoder is `String.fromUTF8?`.** -/
 theorem utf8Decode_eq_fromUTF8? (bytes : List UInt8) :
     utf8Decode bytes = String.fromUTF8? ⟨bytes.toArray⟩ := by
-  cases h : utf8Decode bytes with
-  | some s =>
-    have e := toUTF8_of_utf8Decode h
-    have arr : (⟨bytes.toArray⟩ : ByteArray) = s.toByteArray := by
-      apply ByteArray.ext
-      apply Array.ext'
-      rw [← e, String.toUTF8_eq_toByteArray]
-    rw [arr]
-    unfold String.fromUTF8?
-    simp only [s.isValidUTF8, ↓reduceDIte]
+  unfold utf8Decode String.fromUTF8?
+  by_cases valid : ByteArray.IsValidUTF8 ⟨bytes.toArray⟩
+  · simp only [utf8Valid_of_isValidUTF8 valid, valid, ↓reduceDIte]
     rfl
-  | none =>
-    unfold String.fromUTF8?
-    split
-    · rename_i valid
-      exfalso
-      obtain ⟨m, hm⟩ := valid
-      have d : bytes = m.flatMap String.utf8EncodeChar := by
-        have := congrArg (fun b : ByteArray => b.data.toList) hm
-        simpa [List.utf8Encode] using this
-      have ok : utf8Decode bytes = some (String.ofList m) := by
-        rw [utf8Decode_eq, d, utf8Chars_complete _ (Nat.le_refl _), Option.map_some]
-      rw [h] at ok
-      cases ok
-    · rfl
+  · have invalid : ¬ utf8Valid bytes.length bytes = true := fun h => valid (isValidUTF8_of_utf8Valid h)
+    simp only [invalid, valid, ↓reduceDIte]
+    rfl
 
 /-- Text: its UTF-8 bytes, as a byte string. The decoder refuses invalid UTF-8 (`utf8Decode`, equal
 to `String.fromUTF8?`). -/
