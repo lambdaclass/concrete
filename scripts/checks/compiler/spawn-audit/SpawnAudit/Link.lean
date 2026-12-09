@@ -46,6 +46,22 @@ private def recordingEnv (cc target : String) (leanLibDirs : List FilePath)
 private def loaderPathDiagnostic :=
   s!"{Lake.sharedLibPathEnvVar} contains a Lean shared-library directory"
 
+/-- Ask the same Lake command used for the build to report its selected Lean.
+An empty project directory keeps the probe independent of workspace configuration.
+Only the build subprocess gets the recorder's compiler override, which does not
+affect installation discovery. -/
+private def lakeInstall
+    (env : Array (String × Option String) := #[]) : IO Lake.LeanInstall :=
+  IO.FS.withTempDir fun dir => do
+    let result ← IO.Process.output { cmd := "lake", args := #["-d", dir.toString, "env"], env }
+    unless result.exitCode == 0 do
+      throw (IO.userError s!"Lake installation discovery failed: {result.stderr}")
+    let roots := (result.stdout.splitOn "\n").filterMap (·.dropPrefix? "LEAN_SYSROOT=")
+    let [root] := roots | throw (IO.userError "Lake did not report exactly one Lean sysroot")
+    let sysroot := FilePath.mk root.toString
+    unless sysroot.isAbsolute do throw (IO.userError "Lake reported a non-absolute Lean sysroot")
+    Lake.LeanInstall.get sysroot (collocated := true)
+
 private def checkLoaderPath (leanLibDirs : List FilePath) : IO Unit := do
   let path ← Lake.getSearchPath Lake.sharedLibPathEnvVar
   -- The Linux loader also accepts semicolons as separators.
@@ -107,7 +123,7 @@ normal module/object build, response generation and trace production. -/
 def buildAudited (target : String) (options extraTargets : Array String) : IO Unit := do
   unless target == "concrete" || target == "packaged-concrete" do
     throw (IO.userError s!"unknown audited executable {target}")
-  let install ← Lake.LeanInstall.get (← Lean.findSysroot) (collocated := true)
+  let install ← lakeInstall
   let leanLibDirs ← install.sharedLibPath.mapM IO.FS.realPath
   checkLoaderPath leanLibDirs
   let leanCc ← IO.getEnv "LEAN_CC"
@@ -129,8 +145,7 @@ Treat the loader path as inherited input and the deployment target as Lake's
 per-command override. Compare in memory so unrelated environment values stay out
 of logs and reproducible audit records. -/
 def checkDriverEnvironment : IO Unit := do
-  let sysroot ← Lean.findSysroot
-  let install ← Lake.LeanInstall.get sysroot (collocated := true)
+  let install ← lakeInstall
   let leanLibDirs ← install.sharedLibPath.mapM IO.FS.realPath
   checkLoaderPath leanLibDirs
   let loaderPath := "/concrete-audit-nonexistent"
@@ -163,20 +178,33 @@ def checkDriverEnvironment : IO Unit := do
     IO.FS.createDirAll (cwd / ".lake/build/bin")
     let outputs := #[exe, receiptPath exe, exe.addExtension "trace"]
     for path in outputs do IO.FS.writeFile path "loader control"
-    let planted := SearchPath.toString (install.sharedLibPath.map (· / "."))
-    let contaminated := #[(Lake.sharedLibPathEnvVar, some planted)]
-    let reject (label : String) (args : Array String) (env : Array (String × Option String)) := do
-      let result ← IO.Process.output { cmd := recorder.toString, args, env := env ++ contaminated, cwd }
-      unless result.exitCode == 1 &&
+    let reject (label : String) (child : IO.Process.SpawnArgs) := do
+      let result ← IO.Process.output child
+      unless result.exitCode == 1 && result.stdout.isEmpty &&
           (result.stderr.splitOn "\n").contains s!"uncaught exception: {loaderPathDiagnostic}" do
         throw (IO.userError s!"{label} did not reject Lean's loader path: {result.stderr}")
       IO.println s!"ok   {label} rejects Lean's loader path"
-    reject "recorded build" #["build", "concrete"]
-      #[("LEAN_SYSROOT", some sysroot.toString), ("LEAN_CC", some probeCmd)]
+    -- Give the fallback installation distinct, existing library directories so
+    -- guarding the fallback would miss the collocated installation's path.
+    let alternate := cwd / "alternate-lean"
+    for dir in (← Lake.LeanInstall.get alternate (collocated := true)).sharedLibPath do
+      IO.FS.createDirAll dir
+    let override := #[("LEAN_SYSROOT", some alternate.toString), ("LAKE_OVERRIDE_LEAN", none)]
+    unless (← lakeInstall override).sysroot == install.sysroot do
+      throw (IO.userError "loader control requires a collocated Lake and Lean")
+    reject "recorded build with a different LEAN_SYSROOT" {
+      cmd := recorder.toString, args := #["build", "concrete"], cwd
+      env := override ++ #[("LEAN_CC", some probeCmd),
+        (Lake.sharedLibPathEnvVar, some (install.systemLibDir / ".").toString)]
+    }
     for path in outputs do
       unless (← IO.FS.readFile path) == "loader control" do
         throw (IO.userError "recorded build touched outputs before rejecting Lean's loader path")
-    reject "recorded driver" #["-0"] (← recordingEnv probeCmd "concrete" leanLibDirs none)
+    reject "recorded driver under lake env" {
+      cmd := "lake", args := #["-d", cwd.toString, "env", recorder.toString, "-0"]
+      env := (← recordingEnv probeCmd "concrete" leanLibDirs none) ++
+        #[(Lake.sharedLibPathEnvVar, none)]
+    }
 
 private def readResponse (contents : String) : Except String (Array String) := do
   let lines := (contents.splitOn "\n").dropLast
