@@ -474,9 +474,11 @@ theorem RegisterRenaming.beginMaterializedExhausted {certificate : List ZSTCompo
     fn.symm ▸ (erase_keptLocal_metadata found declared kept).2
   have layout : new.layoutAt q.frame root = old.layoutAt p.frame root :=
     fn.symm ▸ erase_layoutAt_kept certificate ssa p.frame root kept
-  have ceiling : new.transferCeiling q [root] = old.transferCeiling p [root] := by
-    simp only [Memory.transferCeiling, Memory.freshLayouts, Memory.freshLayoutsFrom,
-      membership, layout, oldClass, newClass]
+  have layouts : new.freshLayoutsFrom q.frame q.live [root] = old.freshLayoutsFrom p.frame p.live [root] := by
+    simp only [Memory.freshLayoutsFrom, membership, layout, oldClass, newClass]
+  have ceiling : new.transferCeiling q [root] = old.transferCeiling p [root] :=
+    congrArg (fun fresh => profile.memoryTarget.addressCeiling + 1 +
+      (fresh.map fun l : Layout => (l.align - 1) + l.size).sum) layouts
   have possible (limit : Nat) :
       (∃ after, new.Begins q root after limit) ↔ (∃ after, old.Begins p root after limit) := by
     obtain ⟨forward, backward⟩ := related.beginMaterialized found declared kept limit

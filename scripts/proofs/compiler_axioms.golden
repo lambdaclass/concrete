@@ -2826,7 +2826,6 @@ Concrete.Interfaces.Memory.terminalObservation_of_branch	Quot.sound propext
 Concrete.Interfaces.Memory.terminalObservation_of_instruction	Quot.sound propext
 Concrete.Interfaces.Memory.terminalObservation_of_jump	Quot.sound propext
 Concrete.Interfaces.Memory.terminalObservation_of_nonEntry_ret	Quot.sound propext
-Concrete.Interfaces.Memory.transferCeiling.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.updateAddressed.eq_1	propext
 Concrete.Interfaces.Memory.validPlace.eq_1	Quot.sound propext
 Concrete.Interfaces.Memory.writeOwnerView.eq_1	Quot.sound propext
