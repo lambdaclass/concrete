@@ -3,12 +3,32 @@ import ConcreteChecks.IndependentSpec.Slice0
 /-!
 # Properties of the independent slice-0 semantics
 
-Conformance examples taken from the decision records, checked by the kernel (`decide`), and
-three theorems relating the two routes. Like `Slice0.lean`, this file imports nothing from the
-existing specification or compiler.
+Conformance examples taken from the decision records, and three theorems relating the two
+routes. Like `Slice0.lean`, this file imports nothing from the existing specification or
+compiler.
+
+Examples are of two kinds. `example … := by decide +kernel` is checked by the kernel. `#guard`
+is evaluated by Lean's interpreter on every build and is a test, not a proof: it is used exactly
+for the files the slice-0 grammar refuses, whose classification runs the general recognizer over
+the twelve grammars of the table (`anySlice`); the kernel would have to reduce the 22,169-byte
+`grammarText` (line splitting, compilation, nullable fixed points) and then the Earley sets, which
+is impractical.
 -/
 
 namespace ConcreteChecks.IndependentSpec.Slice0
+
+/-! ## The grammar table -/
+
+-- The table parses completely into its twelve sections. The section sizes are pinned, so a
+-- change to the table changes this file in the same commit.
+#guard (parseTable grammarText).isSome
+#guard table.length == 12
+#guard (table.map List.length) == [18, 25, 46, 131, 51, 10, 131, 79, 74, 108, 29, 18]
+-- Every terminal of the table is a token this lexer produces (`terminal`).
+#guard (table.flatten.flatMap (·.rhs)).all fun
+  | .t s => ["IDENT", "INTEGER", "BYTE", "STRING", "LABEL", "WILDCARD", "PRIMITIVE"].contains s
+      || reservedWords.any (nameString · == s) || punctuation.any (nameString · == s)
+  | .n _ => true
 
 /-! ## Conformance examples
 
@@ -20,25 +40,32 @@ def pre : String := "fn main() -> u8 { "
 
 /-- `return ; @ }`: `Slice0Rules.Lexed@2` at `@` `[27, 28)`. -/
 example : run .checked (ascii (pre ++ "return ; @ }")) = .refused .lexed 27 := by decide +kernel
-/-- `return ; }`: `Slice0Rules.Parsed@1` at `;` `[25, 26)`. -/
-example : run .checked (ascii (pre ++ "return ; }")) = .refused .syntax 25 := by decide +kernel
-/-- `return missing }`: `Slice0Rules.Parsed@1` at `}` `[33, 34)`. -/
-example : run .checked (ascii (pre ++ "return missing }")) = .refused .syntax 33 := by decide +kernel
+/- `return ; }`: the record says `Slice0Rules.Parsed@1` at `;` `[25, 26)` ("Lex-passing
+neighbor"). This semantics finds a complete derivation in the slice-6 draft section of [GR]
+(the optional return payload, `ReturnValue`), so it refuses as unsupported in slice 0, required
+slice 6, at the same `;`. A finding: the record's row and the draft disagree (Compare.lean F2). -/
+#guard run .checked (ascii (pre ++ "return ; }")) == .refused (.unsupported 6) 25
+/- `return missing }`: `Slice0Rules.Parsed@1` at `}` `[33, 34)`. -/
+#guard run .checked (ascii (pre ++ "return missing }")) == .refused .malformed 33
 /-- `return missing; }`: `Slice0Rules.LocalBound@1` at `missing` `[25, 32)`. -/
 example : run .checked (ascii (pre ++ "return missing; }")) = .refused .unbound 25 := by decide +kernel
 /-- `return 255 + 1 @ }`: `Slice0Rules.Lexed@2` at `@` `[33, 34)`, on both routes. -/
 example : run .unchecked (ascii (pre ++ "return 255 + 1 @ }")) = .refused .lexed 33 := by decide +kernel
-/-- `return 255 + 1 }`: `Slice0Rules.Parsed@1` at `}` `[33, 34)`. -/
-example : run .checked (ascii (pre ++ "return 255 + 1 }")) = .refused .syntax 33 := by decide +kernel
+/- `return 255 + 1 }`: `Slice0Rules.Parsed@1` at `}` `[33, 34)`. -/
+#guard run .checked (ascii (pre ++ "return 255 + 1 }")) == .refused .malformed 33
 /-- `return 255 + 1; }`, checked: `Slice0Rules.AdditionFits@1` at `+` `[29, 30)`. -/
 example : run .checked (ascii (pre ++ "return 255 + 1; }")) = .refused .additionFits 29 := by
   decide +kernel
 /-- `return 255 + 1; }`, unchecked: "compiles and traps at runtime at `+`", exit 134. -/
 example : run .unchecked (ascii (pre ++ "return 255 + 1; }")) = .trap 29 := by decide +kernel
-/-- `let Option {} = 1; return 0; }`, slice 0: `Slice0Rules.AdmittedProduction@3` at `{`
-`[29, 30)` (merged into `syntax`, INTERPRETATION 1). -/
-example : run .checked (ascii (pre ++ "let Option {} = 1; return 0; }")) = .refused .syntax 29 := by
-  decide +kernel
+/- `let Option {} = 1; return 0; }`, slice 0: `Slice0Rules.AdmittedProduction@3` at `{`
+`[29, 30)`; "least grammar slice 1". -/
+#guard run .checked (ascii (pre ++ "let Option {} = 1; return 0; }")) == .refused (.unsupported 1) 29
+/- Its malformed neighbors: ending after `1` → `Slice0Rules.Parsed@1` at EOF `[35, 35)`; ending
+with `1 }` → at `}` `[36, 37)`; bare `let Option {} = 1` → at `let` `[0, 3)`. -/
+#guard run .checked (ascii (pre ++ "let Option {} = 1")) == .refused .malformed 35
+#guard run .checked (ascii (pre ++ "let Option {} = 1 }")) == .refused .malformed 36
+#guard run .checked (ascii "let Option {} = 1") == .refused .malformed 0
 /-- `let Option: u8 = 1; return Option; }`: `Slice0Rules.UnreservedLocal@2` at `Option`
 `[22, 28)`. -/
 example : run .checked (ascii (pre ++ "let Option: u8 = 1; return Option; }"))
@@ -70,10 +97,23 @@ example : run .checked (ascii "fn main() -> u8 { return 1; return 2; }")
 example : run .checked (ascii "fn f() -> u8 { return 0; }") = .refused .entryName 3 := by decide +kernel
 /-- Falling through to `}` is refused. -/
 example : run .checked (ascii "fn main() -> u8 { }") = .refused .noReturn 18 := by decide +kernel
-/-- `0x2A` is a lexical error; `0x2a` is a form of a later slice. -/
+/-- `0x2A` is a lexical error (uppercase hexadecimal digits are refused [BAL item 11], which
+postdates the 2026-11-25 note's `0x2A` example); `0x2a` is a form of slice 2, refused with
+`Slice0Rules.DecimalLiteral@1` [RP item 3], and so is the suffixed `1u8`. -/
 example : run .checked (ascii "fn main() -> u8 { return 0x2A; }") = .refused .lexed 25 := by decide +kernel
-example : run .checked (ascii "fn main() -> u8 { return 0x2a; }") = .refused .syntax 25 := by
-  decide +kernel
+example : run .checked (ascii "fn main() -> u8 { return 0x2a; }")
+    = .refused (.unsupportedLiteral 2) 25 := by decide +kernel
+example : run .checked (ascii "fn main() -> u8 { return 1u8; }")
+    = .refused (.unsupportedLiteral 2) 25 := by decide +kernel
+/- Decided forms of later slices are "not supported in this slice" [UNS], located at the first
+token slice 0 cannot consume, with the least slice of [GR] that derives the file: parameters
+(slice 5), a trailing expression (slice 3), unary minus (slice 2). -/
+#guard run .checked (ascii "fn main(x: u8) -> u8 { return 1; }") == .refused (.unsupported 5) 8
+#guard run .checked (ascii "fn main() -> u8 { x }") == .refused (.unsupported 3) 18
+#guard run .checked (ascii "fn main() -> u8 { return -1; }") == .refused (.unsupported 2) 25
+/- An invalid program is never classified as unsupported [UNS]: `return 1 1;` has no derivation
+in any slice. -/
+#guard run .checked (ascii "fn main() -> u8 { return 1 1; }") == .refused .malformed 27
 /-- No shadowing of a visible local. -/
 example : run .checked (ascii "fn main() -> u8 { let x: u8 = 1; let x: u8 = x; return x; }")
     = .refused .shadowedBinder 37 := by decide +kernel
@@ -160,20 +200,13 @@ theorem evalBody_no_trap_of_core {env : List (Name × Nat)} {body : List Stmt}
 never ends its run in a trap. -/
 theorem checked_never_traps (src : List UInt8) (pos : Nat) : run .checked src ≠ .trap pos := by
   unfold run
-  split
-  · simp
-  · split
-    · simp
-    · split
-      · simp
-      · split
-        · simp
-        · rename_i prog _ _
-          unfold core
-          split
-          · simp
-          · rename_i hcore
-            exact evalBody_no_trap_of_core hcore pos
+  cases hf : front src with
+  | error r => obtain ⟨_, _⟩ := r; simp
+  | ok prog =>
+    simp only
+    cases hc : core .checked prog with
+    | some r => obtain ⟨_, _⟩ := r; simp
+    | none => exact evalBody_no_trap_of_core hc pos
 
 /-- Core checking that passes on the checked route passes on the unchecked route. -/
 theorem coreBody_checked_unchecked {env : List (Name × Nat)} {body : List Stmt}
@@ -201,29 +234,17 @@ theorem coreBody_checked_unchecked {env : List (Name × Nat)} {body : List Stmt}
 theorem checked_exit_unchecked (src : List UInt8) (v : UInt8)
     (h : run .checked src = .exit v) : run .unchecked src = .exit v := by
   unfold run at h ⊢
-  cases hd : decode 0 src with
-  | error _ => simp [hd] at h
-  | ok scalars =>
-    simp only [hd] at h ⊢
-    cases hl : lex scalars with
-    | error _ => simp [hl] at h
-    | ok toks =>
-      simp only [hl] at h ⊢
-      cases hp : parse src.length toks with
-      | error _ => simp [hp] at h
-      | ok prog =>
-        simp only [hp] at h ⊢
-        cases hq : prepare prog with
-        | some r => obtain ⟨_, _⟩ := r; simp [hq] at h
-        | none =>
-          simp only [hq] at h ⊢
-          cases hc : core .checked prog with
-          | some r => obtain ⟨_, _⟩ := r; simp [hc] at h
-          | none =>
-            simp only [hc] at h
-            have hu : core .unchecked prog = none := coreBody_checked_unchecked hc
-            simp only [hu]
-            exact h
+  cases hf : front src with
+  | error r => obtain ⟨_, _⟩ := r; simp [hf] at h
+  | ok prog =>
+    simp only [hf] at h ⊢
+    cases hc : core .checked prog with
+    | some r => obtain ⟨_, _⟩ := r; simp [hc] at h
+    | none =>
+      simp only [hc] at h
+      have hu : core .unchecked prog = none := coreBody_checked_unchecked hc
+      simp only [hu]
+      exact h
 
 /-- An initializer the unchecked route judges either runs to the value the checked route
 computes, or traps at the `+` where the checked route refuses. -/
@@ -309,27 +330,15 @@ the same file traps [RP table, `return 255 + 1; }`]. -/
 theorem unchecked_trap_checked_refuses (src : List UInt8) (pos : Nat)
     (h : run .unchecked src = .trap pos) : run .checked src = .refused .additionFits pos := by
   unfold run at h ⊢
-  cases hd : decode 0 src with
-  | error _ => simp [hd] at h
-  | ok scalars =>
-    simp only [hd] at h ⊢
-    cases hl : lex scalars with
-    | error _ => simp [hl] at h
-    | ok toks =>
-      simp only [hl] at h ⊢
-      cases hp : parse src.length toks with
-      | error _ => simp [hp] at h
-      | ok prog =>
-        simp only [hp] at h ⊢
-        cases hq : prepare prog with
-        | some r => obtain ⟨_, _⟩ := r; simp [hq] at h
-        | none =>
-          simp only [hq] at h ⊢
-          cases hc : core .unchecked prog with
-          | some r => obtain ⟨_, _⟩ := r; simp [hc] at h
-          | none =>
-            simp only [hc] at h
-            have hk : core .checked prog = some (.additionFits, pos) := coreBody_trap_checked hc h
-            simp [hk]
+  cases hf : front src with
+  | error r => obtain ⟨_, _⟩ := r; simp [hf] at h
+  | ok prog =>
+    simp only [hf] at h ⊢
+    cases hc : core .unchecked prog with
+    | some r => obtain ⟨_, _⟩ := r; simp [hc] at h
+    | none =>
+      simp only [hc] at h
+      have hk : core .checked prog = some (.additionFits, pos) := coreBody_trap_checked hc h
+      simp [hk]
 
 end ConcreteChecks.IndependentSpec.Slice0

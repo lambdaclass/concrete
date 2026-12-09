@@ -59,6 +59,15 @@ Every rule below cites the record it implements. Abbreviations:
 * [MAIN] docs/decisions.md, "`main`'s result" (revises OD24): "`main` returns `u8`, and only `u8`."
 * [TRAP] docs/decisions.md, 59-list item 4 (trap names, `overflow`), runtime row (trap line),
   Q7.10 ("a trap exits 134"), and 29-list item 13 (compiler exit codes: 1 refused).
+* [UNS] docs/decisions.md, "The slice-0 surface" (owner, 2026-11-06), lines 2812-2814: "A form the
+  language decides but the current slice does not yet support gets its own refusal, "not
+  supported in this slice", distinct from a refusal of an invalid program, so the two are never
+  confused." The 2026-11-25 grammar note (decisions.md:1220): "Forms decided for later slices,
+  like `0x2A`, `let mut` and `if`, get "not supported in slice 0" instead of a syntax error."
+* [GR] `docs/grammar/slices-0-11.grammar`, the cumulative production table of slices 0–11 ("Each
+  section replaces all preceding rules with the same left-hand side and otherwise adds rules",
+  `docs/grammar/README.md`), read verbatim by `grammarText` below; `docs/grammar/README.md` and
+  TOKEN-BALLOT "Maximal munch preserves `x>>y`, and the parser splits nested generic closers".
 
 ## Files opened while writing this module
 
@@ -74,6 +83,16 @@ import lines of `ConcreteSpecEvidence.lean`, the `kernel_rfl` tactic in
 `ConcreteSpec/`, `Concrete/` or `ConcreteSpecEvidence/`, and no fixture file
 (`docs/grammar/slice0-fixtures.json`, `docs/grammar/slice0-spec-review.md`), was opened.
 
+Round 2 (review fixes) changed the syntax stage of this module: the malformed/unsupported split,
+the token kinds the grammar table needs, `#[`, and integer values. Its writer had by then also
+read, for the comparison module only, `ConcreteSpec/Spec/Slice0SourceSemantics.lean`, the UTF-8
+judgments and AST of `ConcreteSpec/Spec/Surface0.lean`, `Borrow.isScalar`, the parser refusal
+types of `ConcreteSpec/StageInterface.lean` and the kernel-evaluation section of
+`Concrete/Driver/Registry.lean`. None of them describes the slice-0 syntax stage, and nothing
+here is taken from them. For this module it additionally opened `docs/grammar/slices-0-11.grammar`
+(all of it) and, of the draft grammar checker `docs/grammar/Check.lean`, its section reader and its
+generic-closer rule (which nonterminals close generics); `generic closers` below cites that.
+
 The module lives under `ConcreteChecks/` instead of a new top-level `IndependentSpec/`:
 `scripts/proofs/trust_ban.sh` fixes the lakefile's library set, and the `ConcreteChecks` library's
 glob builds every file under that directory. It still imports only Lean core.
@@ -83,11 +102,19 @@ glob builds every file under that directory. It still imports only Lean core.
 Each choice is marked `INTERPRETATION` at its definition. The comparison with the existing
 specification reports every disagreement they cause.
 
-1. Malformed versus unsupported [RP item 3] needs "a complete derivation in any slice". Only the
-   slice 0 and 1 grammars are approved; slices 2–11 are drafts. This semantics therefore merges
-   `Slice0Rules.Parsed@1`, `Slice0Rules.AdmittedProduction@3` and `Slice0Rules.DecimalLiteral@1`
-   into one parser-stage reason, `syntax`, located at the first token the slice-0 grammar cannot
-   consume.
+1. Malformed versus unsupported [RP item 3, UNS] needs "a complete derivation in any slice".
+   Only the slice 0 and 1 sections of [GR] are approved; sections 2–11 are compatibility drafts
+   of decided forms. This semantics counts every section of [GR]: a token stream is derivable in
+   slice `k` when the cumulative slice-`k` grammar derives it (a general context-free recognizer,
+   `recognize`, with integer tokens of every form as `INTEGER`). Then:
+   * no slice derives it: `malformed` (`Parsed@1`) at the first token where no slice's grammar
+     can continue, or the file's end;
+   * the slice-0 grammar derives it and every integer is a plain decimal: eligible;
+   * otherwise `required` is the least deriving slice, raised to 2 if an integer has a later form
+     ([BAL item 11]); the witness is the earlier of the first token the slice-0 grammar cannot
+     consume (`unsupported`, `AdmittedProduction@3`) and the first integer of a later form
+     (`unsupportedLiteral`, `DecimalLiteral@1`). The table row `let Option {} = 1; return 0; }`
+     fixes the first witness at `{` [RP table].
 2. The records give no rule ID for shadowing, unused bindings or out-of-range literals, and do
    not place the unused-binding and literal-range checks in the stage order. This semantics puts
    all binder, read, reachability and return checks in surface preparation [RP item 4] and puts
@@ -98,6 +125,10 @@ specification reports every disagreement they cause.
    `identStart`, `forbiddenInComment` and `stringEscape`.
 4. Resource limits (`Slice0Rules.WithinLimit@1`) have no decided values here; this semantics
    has none.
+5. Token spellings the table needs: `#[` is one token ([GR] terminal `#[`, [BAL item 5]
+   "All attributes use `#[...]`"), and a lone `#` is unrecognized; `>>` stays one token and
+   the recognizer splits it only where a generic-closing nonterminal (`TypeArgs`, `Generics`,
+   `ImplTypeClose`, `ImplCapClose`, generic closers in `docs/grammar/Check.lean`) expects `>`.
 -/
 
 namespace ConcreteChecks.IndependentSpec.Slice0
@@ -111,9 +142,15 @@ inductive Refusal where
   forbidden raw scalar in a literal or comment, an invalid escape, a malformed integer or an
   unterminated literal. -/
   | lexed
-  /-- `Slice0Rules.Parsed@1`, `Slice0Rules.AdmittedProduction@3` or `Slice0Rules.DecimalLiteral@1`
-  [RP item 3], merged (INTERPRETATION 1). -/
-  | syntax
+  /-- `Slice0Rules.Parsed@1` [RP item 3]: no complete derivation in any slice
+  (INTERPRETATION 1). -/
+  | malformed
+  /-- `Slice0Rules.AdmittedProduction@3` [RP item 3, UNS]: a later slice derives the file (least
+  admitting slice `required`); the witness is a production slice 0 does not have. -/
+  | unsupported (required : Nat)
+  /-- `Slice0Rules.DecimalLiteral@1` [RP item 3, CS0 "representable decimal literals"]: as
+  `unsupported`, the witness an integer of a later form (prefix, separator or suffix). -/
+  | unsupportedLiteral (required : Nat)
   /-- `Slice0Rules.EntryName@1` [RP item 4, G0]: the function must be `main`. -/
   | entryName
   /-- `Slice0Rules.UnreservedLocal@2` [BAL Q1, OD153]: a binder named `main`, a builtin type or
@@ -176,7 +213,7 @@ structure Scalar where
 def contIn (b : UInt8) (lo hi : Nat) : Bool := lo ≤ b.toNat && b.toNat ≤ hi
 
 /-- Accept a decoded scalar unless it is NUL or U+FEFF. -/
-def admit (c : Nat) : Bool := c != 0 && c != 0xFEFF
+def scalarAllowed (c : Nat) : Bool := c != 0 && c != 0xFEFF
 
 /-- Decode the bytes starting at offset `off`; the error is the offset of the first refused
 sequence. -/
@@ -185,7 +222,7 @@ def decode (off : Nat) : List UInt8 → Except Nat (List Scalar)
   | b0 :: rest =>
     let x := b0.toNat
     if x < 0x80 then
-      if admit x then (decode (off + 1) rest).map (⟨x, off⟩ :: ·) else .error off
+      if scalarAllowed x then (decode (off + 1) rest).map (⟨x, off⟩ :: ·) else .error off
     else if 0xC2 ≤ x && x ≤ 0xDF then
       match rest with
       | b1 :: rest' =>
@@ -202,7 +239,7 @@ def decode (off : Nat) : List UInt8 → Except Nat (List Scalar)
       | b1 :: b2 :: rest' =>
         if contIn b1 lo hi && contIn b2 0x80 0xBF then
           let c := (x - 0xE0) * 4096 + (b1.toNat - 0x80) * 64 + (b2.toNat - 0x80)
-          if admit c then (decode (off + 3) rest').map (⟨c, off⟩ :: ·) else .error off
+          if scalarAllowed c then (decode (off + 3) rest').map (⟨c, off⟩ :: ·) else .error off
         else .error off
       | _ => .error off
     else if 0xF0 ≤ x && x ≤ 0xF4 then
@@ -230,14 +267,17 @@ inductive Tok where
   | wildcard
   /-- An identifier [R31]. -/
   | ident (n : Name)
-  /-- A plain decimal literal: no prefix, separator or suffix [CS0, ROW0]. -/
-  | decimal (value : Nat)
-  /-- A well-formed integer of a later slice: prefixed, separated or suffixed [BAL item 11, LIT]. -/
-  | laterInteger
+  /-- An integer literal and its value. `plain`: a decimal without prefix, separator or suffix,
+  the only slice-0 form [CS0, ROW0]; the others are slice-2 forms [BAL item 11, LIT]. -/
+  | integer (value : Nat) (plain : Bool)
   /-- A punctuation token [TOKEN-BALLOT "Other punctuation"]. -/
   | punct (p : Name)
-  /-- A byte literal, string literal or loop label (slices 2, 11, 4). -/
-  | laterLiteral
+  /-- A byte literal (slice 2) [LIT (a), BAL item 11]. -/
+  | byte
+  /-- A string literal [BAL item 11]. -/
+  | string
+  /-- A loop label `'name` (slice 4) [TOKEN-BALLOT]. -/
+  | label
   deriving DecidableEq, Repr
 
 structure Token where
@@ -264,11 +304,12 @@ def reservedWords : List Name :=
    "extern", "kept"].map cs
 
 /-- Punctuation of all decided slices, longest first so the scan is maximal munch
-[TOKEN-BALLOT "Other punctuation", README "maximal munch for `>>`"]. -/
+[TOKEN-BALLOT "Other punctuation", README "maximal munch for `>>`"]; the attribute opener is
+the one token `#[` (INTERPRETATION 5). -/
 def punctuation : List Name :=
-  ["->", "::", "==", "=>", "&&", "||", "<<", ">>", "<=", ">=", "!=", "..",
+  ["->", "::", "==", "=>", "&&", "||", "<<", ">>", "<=", ">=", "!=", "..", "#[",
    "(", ")", "{", "}", "[", "]", ":", "=", ";", "+", ",", "-", "*", "/", "%",
-   "&", "|", "^", "<", ">", "!", "~", ".", "#"].map cs
+   "&", "|", "^", "<", ">", "!", "~", "."].map cs
 
 def isDigit (c : Nat) : Bool := 0x30 ≤ c && c ≤ 0x39
 def isLower (c : Nat) : Bool := 0x61 ≤ c && c ≤ 0x7A
@@ -306,22 +347,24 @@ def separatedOk (ds : List Nat) : Bool :=
     d != underscore && ds.getLast? != some underscore
       && !((ds.zip ds.tail).any fun p => p.1 == underscore && p.2 == underscore)
 
-/-- The value of decimal digits. -/
-def decimalValue (ds : List Nat) : Nat := ds.foldl (fun v d => 10 * v + (d - 0x30)) 0
+/-- The value of digits (`0-9`, lowercase `a-f`) in base `base`. -/
+def digitsValue (base : Nat) (ds : List Nat) : Nat :=
+  ds.foldl (fun v d => base * v + (if isDigit d then d - 0x30 else d - 0x57)) 0
 
 /-- Classify one numeric lexeme (a maximal run of identifier characters starting with a digit;
 malformed adjacent text is one refused token [LIT]). -/
 def classifyInteger (lexeme : List Nat) : Option Tok :=
-  let base : Option (Nat → Bool) :=
+  let base : Option (Nat × (Nat → Bool)) :=
     match lexeme with
-    | 0x30 :: 0x78 :: _ => some fun c => isDigit c || (0x61 ≤ c && c ≤ 0x66)  -- 0x, lowercase hex
-    | 0x30 :: 0x62 :: _ => some fun c => c == 0x30 || c == 0x31                -- 0b
-    | 0x30 :: 0x6F :: _ => some fun c => 0x30 ≤ c && c ≤ 0x37                 -- 0o
+    | 0x30 :: 0x78 :: _ => some (16, fun c => isDigit c || (0x61 ≤ c && c ≤ 0x66))  -- 0x
+    | 0x30 :: 0x62 :: _ => some (2, fun c => c == 0x30 || c == 0x31)                -- 0b
+    | 0x30 :: 0x6F :: _ => some (8, fun c => 0x30 ≤ c && c ≤ 0x37)                 -- 0o
     | _ => none
   match base with
-  | some digit =>
+  | some (radix, digit) =>
     let (ds, suffix) := (lexeme.drop 2).span fun c => digit c || c == underscore
-    if separatedOk ds && (suffix.isEmpty || suffixes.contains suffix) then some .laterInteger
+    if separatedOk ds && (suffix.isEmpty || suffixes.contains suffix) then
+      some (.integer (digitsValue radix (ds.filter (· != underscore))) false)
     else none
   | none =>
     let (ds, suffix) := lexeme.span fun c => isDigit c || c == underscore
@@ -329,8 +372,7 @@ def classifyInteger (lexeme : List Nat) : Option Tok :=
     if !separatedOk ds || !(suffix.isEmpty || suffixes.contains suffix) then none
     -- A leading zero is refused, so no literal reads as octal [SURF, ROW0].
     else if digits.length > 1 && digits.head? == some 0x30 then none
-    else if ds.contains underscore || !suffix.isEmpty then some .laterInteger
-    else some (.decimal (decimalValue digits))
+    else some (.integer (digitsValue 10 digits) (!ds.contains underscore && suffix.isEmpty))
 
 /-- INTERPRETATION 3. String escapes: `\n \t \r \0 \\ \"` and `\u{h…}` with one to six lowercase
 hex digits naming a scalar value [BAL item 11, LIT]. Returns whether the body (between the
@@ -364,19 +406,21 @@ def splitString : Bool → List Scalar → Option (List Nat × List Scalar)
 
 /-- After a `'`: a byte literal `'c'` (printable ASCII other than `'` and `\`), `'\e'` with one
 of the six escapes `\n \t \r \0 \\ \'` [LIT (a)], or `'\xhh'` (slice 2, lowercase) [BAL item 11];
-or a label `'name` [TOKEN-BALLOT slice 4]. Returns the rest, or `none` if malformed. -/
-def afterQuote (s : List Scalar) : Option (List Scalar) :=
+or a label `'name` [TOKEN-BALLOT slice 4]. Returns the token and the rest, or `none` if
+malformed. -/
+def afterQuote (s : List Scalar) : Option (Tok × List Scalar) :=
   let lowerHex (c : Nat) := isDigit c || (0x61 ≤ c && c ≤ 0x66)
   match s.map (·.code), s with
   | 0x5C :: e :: 0x27 :: _, _ :: _ :: _ :: rest =>
-    if e == 0x6E || e == 0x74 || e == 0x72 || e == 0x30 || e == 0x5C || e == 0x27 then some rest
+    if e == 0x6E || e == 0x74 || e == 0x72 || e == 0x30 || e == 0x5C || e == 0x27 then
+      some (.byte, rest)
     else none
   | 0x5C :: 0x78 :: h1 :: h2 :: 0x27 :: _, _ :: _ :: _ :: _ :: _ :: rest =>
-    if lowerHex h1 && lowerHex h2 then some rest else none
+    if lowerHex h1 && lowerHex h2 then some (.byte, rest) else none
   | c :: 0x27 :: _, _ :: _ :: rest =>
-    if 0x20 ≤ c && c ≤ 0x7E && c != 0x27 && c != 0x5C then some rest else none
+    if 0x20 ≤ c && c ≤ 0x7E && c != 0x27 && c != 0x5C then some (.byte, rest) else none
   | c :: _, _ =>
-    if identStart c then some (s.dropWhile fun x => identCont x.code) else none
+    if identStart c then some (.label, s.dropWhile fun x => identCont x.code) else none
   | _, _ => none
 
 /-- Tokenize decoded scalars; the error is the offset of the refusal. Every round consumes at
@@ -408,12 +452,12 @@ def lexLoop : Nat → List Scalar → List Token → Except Nat (List Token)
     else if c == 0x22 then
       match splitString false rest with
       | some (body, after) =>
-        if stringBody 0 0 0 body then lexLoop fuel after (⟨.laterLiteral, s.pos⟩ :: acc)
+        if stringBody 0 0 0 body then lexLoop fuel after (⟨.string, s.pos⟩ :: acc)
         else .error s.pos
       | none => .error s.pos
     else if c == 0x27 then
       match afterQuote rest with
-      | some after => lexLoop fuel after (⟨.laterLiteral, s.pos⟩ :: acc)
+      | some (tok, after) => lexLoop fuel after (⟨tok, s.pos⟩ :: acc)
       | none => .error s.pos
     else
       let codes := (s :: rest).map (·.code)
@@ -433,7 +477,8 @@ Atom    := INTEGER | IDENT | ( Expr )
 ```
 
 `+` associates to the left (INTERPRETATION: the grammar is a recognizer; for unsigned addition
-the outcome does not depend on association, only the trap location does). -/
+the outcome does not depend on association, only the trap location does). `INTEGER` is an integer
+token of any form; slice eligibility judges the form afterwards (`syntaxStage`). -/
 
 inductive Expr where
   | lit (value : Nat) (pos : Nat)
@@ -482,7 +527,7 @@ def parseAtom (eof : Nat) : Nat → Parse Expr
   | _, [] => .error eof
   | fuel + 1, t :: ts =>
     match t.tok with
-    | .decimal v => .ok (.lit v t.pos, ts)
+    | .integer v _ => .ok (.lit v t.pos, ts)
     | .ident n => .ok (.read n t.pos, ts)
     | .punct q =>
       if q == cs "(" then
@@ -560,7 +605,285 @@ def parse (eof : Nat) (ts : List Token) : Except Nat Program := do
     | t :: _ => .error t.pos
   | _ => .error (here eof r)
 
-/-! ## 5. Surface preparation [RP item 4, G0, A23, OD67, OD153, BAL Q1] -/
+/-! ## 5. Derivability in any slice [RP item 3, UNS, GR]
+
+A file the slice-0 grammar refuses is malformed only if no slice derives it. The decided
+grammar of every slice is the cumulative table [GR], read verbatim; `recognize` is a general
+context-free recognizer (Earley's, with nullable completion at prediction), so the answer does
+not depend on a property of the table such as LL(1). -/
+
+/-- The decided production table [GR], verbatim. -/
+def grammarText : String := include_str "../../docs/grammar/slices-0-11.grammar"
+
+/-- A symbol of the table: `@Name` is a nonterminal, any other word a terminal. -/
+inductive Sym where
+  | t (spelling : String)
+  | n (name : String)
+  deriving DecidableEq, Repr
+
+structure Rule where
+  lhs : String
+  rhs : List Sym
+  deriving DecidableEq, Repr
+
+def words (line : String) : List String := (line.splitOn " ").filter (· != "")
+
+/-- `[k]` with `k` decimal. -/
+def sectionHeader? (w : String) : Option Nat :=
+  match w.toList with
+  | '[' :: rest =>
+    match rest.reverse with
+    | ']' :: ds =>
+      if !ds.isEmpty && ds.all Char.isDigit then
+        some (ds.reverse.foldl (fun v c => 10 * v + (c.toNat - 0x30)) 0)
+      else none
+    | _ => none
+  | _ => none
+
+/-- The table's sections in order, or `none` if a line is neither blank, a `#` comment, the next
+section header nor a production `Lhs = symbols`. -/
+def parseTable (text : String) : Option (List (List Rule)) :=
+  let step (acc : Option (List (List Rule))) (line : String) : Option (List (List Rule)) :=
+    acc.bind fun secs =>
+      match words line with
+      | [] => some secs
+      | "#" :: _ => some secs
+      | [w] =>
+        if sectionHeader? w == some secs.length then some (secs ++ [[]]) else none
+      | lhs :: "=" :: rhs =>
+        match secs.reverse with
+        | last :: earlier =>
+          let sym (w : String) : Sym := if w.startsWith "@" then .n w else .t w
+          some ((last ++ [⟨"@" ++ lhs, rhs.map sym⟩]) :: earlier).reverse
+        | [] => none
+      | _ => none
+  (text.splitOn "\n").foldl step (some [])
+
+def table : List (List Rule) := (parseTable grammarText).getD []
+
+/-- The cumulative grammar of slice `k`: each section replaces the earlier rules of every
+left-hand side it mentions and adds the rest [GR, README]. -/
+def sliceRules (k : Nat) : List Rule :=
+  (table.take (k + 1)).foldl (fun acc sec =>
+    let lhss := sec.map (·.lhs)
+    acc.filter (fun r => !lhss.contains r.lhs) ++ sec) []
+
+/-- A compiled symbol: a terminal, or a nonterminal by index. -/
+inductive CSym where
+  | t (spelling : String)
+  | n (index : Nat)
+  deriving Inhabited
+
+/-- A grammar ready for recognition. Rule `i` has left side `lhs[i]` and right side `rhs[i]`;
+`dotBase[i] + d` numbers the dotted rule `(i, d)`. -/
+structure Grammar where
+  lhs : Array Nat
+  rhs : Array (Array CSym)
+  byLhs : Array (List Nat)
+  nullable : Array Bool
+  closer : Array Bool
+  start : Nat
+  dotBase : Array Nat
+  dots : Nat
+  deriving Inhabited
+
+/-- Generic-closing nonterminals (INTERPRETATION 5). -/
+def closers : List String := ["@TypeArgs", "@Generics", "@ImplTypeClose", "@ImplCapClose"]
+
+def compile (rules : List Rule) : Grammar :=
+  let names := ("@Program" :: rules.map (·.lhs) ++
+    rules.flatMap fun r => r.rhs.filterMap fun | .n s => some s | .t _ => none).eraseDups
+  let idx (s : String) : Nat := (names.findIdx? (· == s)).getD 0
+  let lhs := (rules.map fun r => idx r.lhs).toArray
+  let rhs := (rules.map fun r =>
+    (r.rhs.map fun | .t s => CSym.t s | .n s => CSym.n (idx s)).toArray).toArray
+  let byLhs := ((List.range names.length).map fun a =>
+    (List.range rules.length).filter fun i => lhs[i]! == a).toArray
+  -- Nullable nonterminals: the least fixed point, reached within one round per nonterminal.
+  let round (nul : Array Bool) : Array Bool :=
+    (List.range rules.length).foldl (fun acc i =>
+      if rhs[i]!.all (fun | .n a => acc[a]! | .t _ => false) then acc.set! lhs[i]! true
+      else acc) nul
+  let nullable := Nat.repeat round (names.length + 1) (Array.replicate names.length false)
+  let dotBase := (rules.foldl (fun (acc : List Nat × Nat) r => (acc.2 :: acc.1, acc.2 + r.rhs.length + 1))
+    ([], 0)).1.reverse.toArray
+  { lhs, rhs, byLhs, nullable,
+    closer := (names.map closers.contains).toArray,
+    start := 0, dotBase,
+    dots := rules.foldl (fun n r => n + r.rhs.length + 1) 0 }
+
+/-- The twelve cumulative grammars, slices 0 to 11. -/
+def grammars : Array Grammar := ((List.range 12).map fun k => compile (sliceRules k)).toArray
+
+/-- The recognizer's input: a token's terminal, or one half of a `>>` (INTERPRETATION 5). -/
+inductive Part where
+  | whole
+  | first
+  | second
+  deriving DecidableEq, Inhabited
+
+structure Sub where
+  terminal : String
+  pos : Nat
+  part : Part
+  deriving Inhabited
+
+/-- Primitive type keywords other than `u8`: the table's `PRIMITIVE` [BAL Q1]. -/
+def primitiveWords : List Name :=
+  ["i8", "i16", "i32", "i64", "u16", "u32", "u64", "bool", "Unit", "char"].map cs
+
+def nameString (n : Name) : String := n.foldl (fun s c => s.push (Char.ofNat c)) ""
+
+/-- The table's terminal for a token. -/
+def terminal : Tok → String
+  | .word w => if primitiveWords.contains w then "PRIMITIVE" else nameString w
+  | .wildcard => "WILDCARD"
+  | .ident _ => "IDENT"
+  | .integer _ _ => "INTEGER"
+  | .punct q => nameString q
+  | .byte => "BYTE"
+  | .string => "STRING"
+  | .label => "LABEL"
+
+/-- The recognizer's input for a terminal map `term` (`>>` as two halves). -/
+def subsWith (term : Tok → String) (toks : List Token) : Array Sub :=
+  (toks.flatMap fun t =>
+    if t.tok == .punct (cs ">>") then [⟨">>", t.pos, .first⟩, ⟨">>", t.pos + 1, .second⟩]
+    else [⟨term t.tok, t.pos, .whole⟩]).toArray
+
+/-- An Earley item: rule, dot, origin. -/
+structure Item where
+  rule : Nat
+  dot : Nat
+  origin : Nat
+  deriving Inhabited
+
+/-- One Earley set: its items in order of addition, the origins seen per dotted rule, the items
+waiting per nonterminal and the nonterminals predicted. -/
+structure Chart where
+  items : Array Item
+  seen : Array (List Nat)
+  waiting : Array (List Item)
+  predicted : Array Bool
+  deriving Inhabited
+
+def Chart.empty (g : Grammar) : Chart :=
+  ⟨#[], Array.replicate g.dots [], Array.replicate g.nullable.size [],
+    Array.replicate g.nullable.size false⟩
+
+def Chart.add (g : Grammar) (c : Chart) (it : Item) : Chart :=
+  let key := g.dotBase[it.rule]! + it.dot
+  if c.seen[key]!.contains it.origin then c
+  else
+    let c := { c with items := c.items.push it, seen := c.seen.modify key (it.origin :: ·) }
+    match g.rhs[it.rule]![it.dot]? with
+    | some (.n a) => { c with waiting := c.waiting.modify a (it :: ·) }
+    | _ => c
+
+/-- Close set `i` under prediction and completion, and scan its terminals into later sets. A set
+holds at most `g.dots * (i + 1)` items, which bounds the loop. -/
+def closeSet (g : Grammar) (subs : Array Sub) (sets : Array Chart) (i : Nat) : Array Chart :=
+  Id.run do
+    let mut sets := sets
+    let mut k := 0
+    for _ in [0:g.dots * (i + 1) + 1] do
+      if k ≥ sets[i]!.items.size then break
+      let it := sets[i]!.items[k]!
+      k := k + 1
+      match g.rhs[it.rule]![it.dot]? with
+      | none =>
+        -- Completion. An origin `i` completes a nullable nonterminal, already advanced over at
+        -- prediction.
+        if it.origin < i then
+          for w in sets[it.origin]!.waiting[g.lhs[it.rule]!]! do
+            sets := sets.modify i (·.add g { w with dot := w.dot + 1 })
+      | some (.n a) =>
+        if !sets[i]!.predicted[a]! then
+          sets := sets.modify i fun c => { c with predicted := c.predicted.set! a true }
+          for r in g.byLhs[a]! do
+            sets := sets.modify i (·.add g ⟨r, 0, i⟩)
+        if g.nullable[a]! then
+          sets := sets.modify i (·.add g { it with dot := it.dot + 1 })
+      | some (.t s) =>
+        match subs[i]? with
+        | none => pure ()
+        | some sub =>
+          let next := { it with dot := it.dot + 1 }
+          let closes := g.closer[g.lhs[it.rule]!]!
+          match sub.part with
+          | .whole => if s == sub.terminal then sets := sets.modify (i + 1) (·.add g next)
+          | .first =>
+            if s == ">>" then sets := sets.modify (i + 2) (·.add g next)
+            if s == ">" && closes then sets := sets.modify (i + 1) (·.add g next)
+          | .second => if s == ">" && closes then sets := sets.modify (i + 1) (·.add g next)
+    return sets
+
+/-- What one grammar does with the input. -/
+inductive Recognition where
+  /-- The grammar derives the whole input. -/
+  | derives
+  /-- It does not; `reach` is the longest prefix (in input positions) the grammar can extend to a
+  sentence: the position of the first unexpected token, or the input's length for its end. -/
+  | stops (reach : Nat)
+  deriving DecidableEq, Repr
+
+def recognize (g : Grammar) (subs : Array Sub) : Recognition := Id.run do
+  let n := subs.size
+  let mut sets := Array.replicate (n + 1) (Chart.empty g)
+  sets := sets.modify 0 fun c =>
+    g.byLhs[g.start]!.foldl (fun c r => c.add g ⟨r, 0, 0⟩)
+      { c with predicted := c.predicted.set! g.start true }
+  for i in [0:n + 1] do
+    sets := closeSet g subs sets i
+  let done := sets[n]!.items.any fun it =>
+    g.lhs[it.rule]! == g.start && it.dot == g.rhs[it.rule]!.size && it.origin == 0
+  if done then return .derives
+  return .stops ((List.range (n + 1)).foldl (fun m i => if sets[i]!.items.size > 0 then i else m) 0)
+/-- Over the grammars `gs` in order (slices 0, 1, …): the least slice deriving the input, or the
+furthest position any slice reaches. -/
+inductive AnySlice where
+  | least (slice : Nat)
+  | stops (reach : Nat)
+  deriving DecidableEq, Repr
+
+def anySlice (gs : Array Grammar) (subs : Array Sub) : AnySlice :=
+  (List.range gs.size).foldl (fun acc k =>
+    match acc with
+    | .least _ => acc
+    | .stops m =>
+      match recognize gs[k]! subs with
+      | .derives => .least k
+      | .stops j => .stops (max m j)) (.stops 0)
+
+/-- The first integer token of a later form. -/
+def firstLaterInteger (toks : List Token) : Option Nat :=
+  (toks.find? fun t => match t.tok with | .integer _ false => true | _ => false).map (·.pos)
+
+/-- The parser stage and slice eligibility [RP item 3, UNS] (INTERPRETATION 1), for grammars
+`gs` read through the terminal map `term`. The slice-0 grammar is `parse`; the other slices are
+consulted only when it refuses. -/
+def syntaxStageWith (gs : Array Grammar) (term : Tok → String) (eof : Nat) (toks : List Token) :
+    Except (Refusal × Nat) Program :=
+  match parse eof toks with
+  | .ok prog =>
+    match firstLaterInteger toks with
+    | some q => .error (.unsupportedLiteral 2, q)
+    | none => .ok prog
+  | .error p0 =>
+    let subs := subsWith term toks
+    match anySlice gs subs with
+    | .stops j => .error (.malformed, (subs[j]?.map (·.pos)).getD eof)
+    | .least k =>
+      match firstLaterInteger toks with
+      | some q => if q < p0 then .error (.unsupportedLiteral (max k 2), q)
+        else .error (.unsupported (max k 2), p0)
+      | none => .error (.unsupported k, p0)
+
+/-- The syntax stage of this semantics: the twelve grammars of [GR]. -/
+def syntaxStage : Nat → List Token → Except (Refusal × Nat) Program :=
+  syntaxStageWith grammars terminal
+
+/-! ## 6. Surface preparation [RP item 4, G0, A23, OD67, OD153, BAL Q1] -/
 
 /-- Builtin type names other than the primitive keywords (which lex as reserved words)
 [TOKEN-BALLOT "Builtin names by first consumer", last paragraph]. -/
@@ -611,7 +934,7 @@ def prepare (prog : Program) : Option (Refusal × Nat) :=
   if prog.name != cs "main" then some (.entryName, prog.nameAt)
   else prepareBody prog.close [] false prog.body
 
-/-! ## 6. Core checking [RP item 4, CS0, G0, NHT, OD62]
+/-! ## 7. Core checking [RP item 4, CS0, G0, NHT, OD62]
 
 Statements left to right. In each statement, the initializer's literals and (checked route)
 additions are judged in evaluation order; then a binder that no later statement reads is
@@ -654,7 +977,7 @@ def coreBody (route : Route) : List (Name × Nat) → List Stmt → Option (Refu
 
 def core (route : Route) (prog : Program) : Option (Refusal × Nat) := coreBody route [] prog.body
 
-/-! ## 7. Running an accepted program [CS0, TRAP, NHT]
+/-! ## 8. Running an accepted program [CS0, TRAP, NHT]
 
 `+` is checked: a sum above 255 ends the run in trap `overflow` at that `+`. -/
 
@@ -678,26 +1001,32 @@ def evalBody : List (Name × Nat) → List Stmt → Outcome
     | .ok v => .exit (UInt8.ofNat v)
     | .error pos => .trap pos
 
-/-! ## 8. The whole semantics -/
+/-! ## 9. The whole semantics -/
 
-/-- Source bytes to outcome, in stage order [RP]: encoding and tokens, syntax, surface
-preparation, Core checking, then the run. -/
-def run (route : Route) (src : List UInt8) : Outcome :=
+/-- The front end both routes share [RP item 1], in stage order: encoding and tokens, syntax and
+slice eligibility, surface preparation. -/
+def front (src : List UInt8) : Except (Refusal × Nat) Program :=
   match decode 0 src with
-  | .error pos => .refused .lexed pos
+  | .error pos => .error (.lexed, pos)
   | .ok scalars =>
     match lex scalars with
-    | .error pos => .refused .lexed pos
+    | .error pos => .error (.lexed, pos)
     | .ok toks =>
-      match parse src.length toks with
-      | .error pos => .refused .syntax pos
+      match syntaxStage src.length toks with
+      | .error r => .error r
       | .ok prog =>
         match prepare prog with
-        | some (why, pos) => .refused why pos
-        | none =>
-          match core route prog with
-          | some (why, pos) => .refused why pos
-          | none => evalBody [] prog.body
+        | some r => .error r
+        | none => .ok prog
+
+/-- Source bytes to outcome: the front end, Core checking on the route, then the run. -/
+def run (route : Route) (src : List UInt8) : Outcome :=
+  match front src with
+  | .error (why, pos) => .refused why pos
+  | .ok prog =>
+    match core route prog with
+    | some (why, pos) => .refused why pos
+    | none => evalBody [] prog.body
 
 /-- ASCII source text as bytes (the examples below are ASCII). -/
 def ascii (s : String) : List UInt8 := s.toList.map fun c => UInt8.ofNat c.toNat
@@ -705,10 +1034,18 @@ def ascii (s : String) : List UInt8 := s.toList.map fun c => UInt8.ofNat c.toNat
 end ConcreteChecks.IndependentSpec.Slice0
 
 -- Equation-lemma owner (ISS-0085; rule and gate in scripts/checks/compiler/import_fidelity.sh):
--- this module realizes the equation lemmas `Slice0Properties` uses, once. `eq_1` realizes every
--- `eq_<n>` and `eq_def`.
+-- this module realizes the equation lemmas `Slice0Properties` and `Agreement` use, once. `eq_1`
+-- realizes every `eq_<n>` and `eq_def`.
 #guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.Stmt.rhs.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.checkExpr.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.coreBody.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.evalBody.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.evalExpr.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.decode.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.decode.induct
+#guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.decode._sparseCasesOn_3.else_eq
+#guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.contIn.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.scalarAllowed.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.lookup.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.firstUnbound.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteChecks.IndependentSpec.Slice0.prepareBody.eq_1
