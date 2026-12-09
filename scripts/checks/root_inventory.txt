@@ -21,6 +21,7 @@ ConcreteSpecEvidence.lean
 ISSUES.tsv
 LICENSE
 Main.lean
+NOTICE
 README.md
 RETENTION.tsv
 ROADMAP.md

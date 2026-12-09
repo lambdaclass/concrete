@@ -1,0 +1,15 @@
+Concrete
+Licensed under the Apache License, Version 2.0 (LICENSE).
+
+Material adapted from NoCompiler
+--------------------------------
+
+Concrete/NativeImage/Elf64.lean adapts lean/NoCompiler/Deployment/ELF.lean from NoCompiler
+(https://github.com/h5i-dev/NoCompiler) at commit 3b788e97279253f0fe925c74255aa281d9b0831c,
+copyright the NoCompiler authors, licensed under the Apache License, Version 2.0. The file is
+modified; its header lists the changes. The copied parts are recorded in
+docs/project/research/2026-12-09-nocompiler/README.md ("Copied into Concrete").
+
+NoCompiler's NOTICE at that commit concerns GPL-3.0 material in its history, LGPL material in
+lean/LPS/ and Apache-2.0 files from google-deepmind/code-verification. None of that material is
+copied into Concrete.
