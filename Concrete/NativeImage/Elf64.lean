@@ -956,15 +956,6 @@ theorem parse_of_get {bytes : ByteArray} {get : Nat → Option UInt8} {n : Nat} 
   simp only [parse, hsize, parseWith_congr fields, parsed]
   rfl
 
-/-- A file that has a given size and agrees with a header prefix parses as that prefix does. -/
-theorem parse_of_prefix {bytes header : ByteArray} {n : Nat} {h : Headers}
-    (hsize : bytes.size = n)
-    (agree : ∀ i, i < max 64 (readLE header 32 8 + readLE header 56 2 * 56) →
-      bytes.data[i]? = header.data[i]?)
-    (parsed : parseWith p n (readLE header) = .ok h) :
-    parse p bytes = .ok ⟨bytes, p, h⟩ :=
-  parse_of_get hsize agree parsed
-
 /-- An accepted header prefix gives an accepted image for every file of that size that starts with
 it: the kernel decides the prefix's parse, and this lemma carries it to the whole file. -/
 theorem parse_ok_of_get {bytes : ByteArray} {get : Nat → Option UInt8} {n : Nat}
@@ -976,14 +967,6 @@ theorem parse_ok_of_get {bytes : ByteArray} {get : Nat → Option UInt8} {n : Na
   cases hp : parseWith p n (readLEFrom get) with
   | error e => simp [hp, Except.isOk, Except.toBool] at accepted
   | ok h => exact ⟨h, parse_of_get hsize agree hp, rfl⟩
-
-theorem parse_ok_of_prefix {bytes header : ByteArray} {n : Nat}
-    (hsize : bytes.size = n)
-    (hlen : max 64 (readLE header 32 8 + readLE header 56 2 * 56) ≤ header.size)
-    (agree : ∀ i, i < header.size → bytes.data[i]? = header.data[i]?)
-    (accepted : (parseWith p n (readLE header)).isOk = true) :
-    ∃ h, parse p bytes = .ok ⟨bytes, p, h⟩ ∧ parseWith p n (readLE header) = .ok h :=
-  parse_ok_of_get hsize (fun i hi => agree i (by simp only [readLE] at hlen; omega)) accepted
 
 end Soundness
 

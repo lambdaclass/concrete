@@ -99,7 +99,7 @@ Nothing was copied from `Image.lean`, `CodeBytes.lean`, `BindLinux.lean`, `Linux
 | the header checks of `parseElfHeaders` | `checkHeader` | class and data checked as two fields (NoCompiler reads them as one 2-byte field); `e_ident` version and `e_version` checked as in NoCompiler; the `count * 56 ≤ min page.size 65536` bound kept (it is `load_elf_phdrs`'s; round 1 dropped it, restored in round 2) |
 | `parseElfHeaders`, `parseElfWith`, `ElfHeaders` | `parseWith`, `parse`, `Headers`, `Image` | `Except Refusal`; entry, `AT_PHDR`, `PT_GNU_STACK`, `PT_PHDR` and `PT_TLS` rows recorded; no fixed entry alignment |
 | `Elf.segmentAt` (`reverse.find?`), `Elf.byte`, `Elf.readable`/`writable`/`executable` | `Image.segmentAt` (`find?`), `Segment.loadedByte`, `Image.byteAt`, `readableAt`/`writableAt`/`executableAt` | same Linux page rules; mapping order is irrelevant (proved) |
-| `parseElfHeaders_congr`, `programHeaders_congr`, `phdrDeclarationOk_congr`, `parseElfWith_congr`, `ElfHeaders.parsedFor` | `parseWith_congr`, `parse_of_get`, `parse_of_prefix`, `parse_ok_of_get`, `parse_ok_of_prefix` | re-proved for the new structure |
+| `parseElfHeaders_congr`, `programHeaders_congr`, `phdrDeclarationOk_congr`, `parseElfWith_congr`, `ElfHeaders.parsedFor` | `parseWith_congr`, `parse_of_get`, `parse_ok_of_get` | re-proved for the new structure |
 
 New in Concrete, with no NoCompiler counterpart: `LEBytes` and `LEBytes.get_ofByteArray` (byte
 strings as one little-endian number, for cheap kernel replay), `parseWith_segments`/`parse_segments`
