@@ -50,12 +50,20 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    `ZSTErasure/OperationProjection.RegisterRenaming.registerOpOutcome` proves
    the two-way fetched step for a retained operation with a register destination,
    from decoded operands through the resulting effects.
+   `ZSTErasure/OperationProjection.RegisterRenaming.retainedOpTrap` transports
+   `RegView.opTrap` at the decoded retained instruction, including its origin.
    `ZSTErasure/ControlProjection.RegisterRenaming.controlFlowOutcome` relates
    jumps and branches through the complete register parameter batch.
 
+   `ZSTErasure/Retained.RegisterRenaming.retainedCallEntry` transports the actual
+   operand reads and saves the advanced caller with the decoded destination
+   supplied by `retained_call_destination`. The callee parameter batch follows.
+
+   `ZSTErasure/Retained.RegisterRenaming.step_of_outcomes` lifts both outcome
+   modes to the actual `RegView.Step`, setting only the exhaustion bit when
+   placement exhausts.
+
    The retained-step proof still needs the following local obligations:
-   - Use `retained_call_destination` to save the decoded call destination.
-     Its witness comes from formation and the certificate.
    - `ZSTErasure/WriteProjection.RegisterRenaming.writeRegister` transports
      `Memory.Writes`, including its `StoresValue` check, for virtual destinations.
      `RegisterRenaming.registerParam` transports singleton register placement
@@ -68,10 +76,8 @@ output's formation and the account check (`pass_sound`). It is not registered ye
      for the placement.
    - Cover the remaining retained instructions: operations with place destinations,
      add-with-overflow, register and materialized destructures, assignments, lifetime
-     starts and ends, and synthetic transfers and loads. Transport located instruction
-     traps through `RegView.opTrap` as well as ordinary instruction outcomes.
-   - Lift exhausting outcomes to the actual exhaustion transition in `RegView.Step`.
-     Assemble the ranked stuttering simulation and prove target safety, finite
+     starts and ends, and synthetic transfers and loads.
+   - Assemble the ranked stuttering simulation and prove target safety, finite
      result matching, and infinite-trace matching.
 
 2. `theorem pass_postLang (released : pass language input = some (output, witness))

@@ -158,12 +158,12 @@ private theorem projectRows_preserved {V : Type} (renumber : PlaceId → Option 
     simp only [List.filterMap_cons, head, Option.map_some, rest]
 
 private theorem project_address_table {certificate : List ZSTComponent} {ssa : SSA lang profile}
-    (frame : MemoryFrame language.operands.Val) {locals graph} {block : SSABlock lang}
+    (frame : MemoryFrame language.operands.Val) {locals graph}
     (functionFound : AList.lookup ssa.functions frame.frame = some (locals, graph))
     (materialized : ∀ {root id}, AList.lookup frame.addressIds root = some id →
       ssa.regView.metaView.classAt frame.frame root = some .materialized)
     (omitted : ∀ {root}, root ∈ erasedRoots certificate frame.frame → AList.lookup frame.addressIds root = none) :
-    (frameImage certificate locals graph block frame).addressIds = frame.addressIds := by
+    projectRows (framePlaceImage certificate frame.frame locals graph) frame.addressIds = frame.addressIds := by
   apply projectRows_preserved
   rintro ⟨root, id⟩ member
   obtain ⟨address, found⟩ := AList.lookup_isSome_of_mem member
@@ -178,9 +178,9 @@ private theorem project_address_table {certificate : List ZSTComponent} {ssa : S
 frame. No register key can occur in this table. -/
 theorem frameImage_active_addresses {certificate : List ZSTComponent} {ssa : SSA lang profile}
     (valid : ZSTValid language ssa certificate) {q : MemoryRegisters language profile}
-    (reached : (SSA.Execution (language := language)).finite ssa q) {locals graph} {block : SSABlock lang}
+    (reached : (SSA.Execution (language := language)).finite ssa q) {locals graph}
     (functionFound : AList.lookup ssa.functions q.frame = some (locals, graph)) :
-    (frameImage certificate locals graph block q.toMemoryFrame).addressIds = q.addressIds :=
+    projectRows (framePlaceImage certificate q.frame locals graph) q.addressIds = q.addressIds :=
   project_address_table q.toMemoryFrame functionFound
     (address_materialized (show registerExecution.finite ssa.regView q from reached))
     (component_root_not_addressed valid reached)
@@ -190,9 +190,9 @@ theorem frameImage_caller_addresses {certificate : List ZSTComponent} {ssa : SSA
     (valid : ZSTValid language ssa certificate) {q : MemoryRegisters language profile}
     (reached : (SSA.Execution (language := language)).finite ssa q)
     {continuation : MemoryContinuation language.operands.Ty language.operands.Val}
-    (member : continuation ∈ q.callers) {locals graph} {block : SSABlock lang}
+    (member : continuation ∈ q.callers) {locals graph}
     (functionFound : AList.lookup ssa.functions continuation.caller.frame = some (locals, graph)) :
-    (frameImage certificate locals graph block continuation.caller).addressIds = continuation.caller.addressIds :=
+    projectRows (framePlaceImage certificate continuation.caller.frame locals graph) continuation.caller.addressIds = continuation.caller.addressIds :=
   project_address_table continuation.caller functionFound
     (caller_address_materialized (show registerExecution.finite ssa.regView q from reached) member)
     (caller_root_not_addressed valid reached member)
@@ -243,6 +243,57 @@ structure RegisterRenaming (certificate : List ZSTComponent) (ssa : SSA lang pro
   nextAddressId : target.nextAddressId = source.nextAddressId
   effects : target.effects = source.effects
   exhausted : target.resourceExhausted = source.resourceExhausted
+
+/-- On exhaustion the interpreter commits only the exhaustion bit on the
+original state, even if its partial outcome performed reads or writes. -/
+theorem RegisterRenaming.step_of_outcomes {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target)
+    (outcomes : ∀ exhausting,
+      (∀ after, ssa.regView.StepOutcome source after exhausting →
+        ∃ after', (erase certificate ssa).regView.StepOutcome target after' exhausting ∧
+          RegisterRenaming certificate ssa after after') ∧
+      (∀ after', (erase certificate ssa).regView.StepOutcome target after' exhausting →
+        ∃ after, ssa.regView.StepOutcome source after exhausting ∧
+          RegisterRenaming certificate ssa after after')) :
+    (∀ after, ssa.regView.Step source after →
+      ∃ after', (erase certificate ssa).regView.Step target after' ∧
+        RegisterRenaming certificate ssa after after') ∧
+    (∀ after', (erase certificate ssa).regView.Step target after' →
+      ∃ after, ssa.regView.Step source after ∧ RegisterRenaming certificate ssa after after') := by
+  have marked : RegisterRenaming certificate ssa
+      {source with resourceExhausted := true} {target with resourceExhausted := true} :=
+    ⟨related.frame, related.callers, related.bytes, related.ownership,
+      related.nextAddressId, related.effects, rfl⟩
+  cases running : source.resourceExhausted with
+  | true => simp [RegView.Step, related.exhausted, running]
+  | false =>
+    have running' := related.exhausted.trans running
+    constructor
+    · intro after step
+      cases exhausted : after.resourceExhausted with
+      | false =>
+        have ran := (show ssa.regView.StepOutcome source after false from
+          by simpa [RegView.Step, running, exhausted] using step)
+        obtain ⟨after', ran', image⟩ := (outcomes false).1 after ran
+        exact ⟨after', by simpa [RegView.Step, running', image.exhausted, exhausted] using ran', image⟩
+      | true =>
+        simp only [RegView.Step, running, exhausted, Bool.false_eq_true, ↓reduceIte] at step
+        obtain ⟨rfl, partialState, ran⟩ := step
+        obtain ⟨partialState', ran', _⟩ := (outcomes true).1 partialState ran
+        exact ⟨_, by simpa [RegView.Step, running'] using Exists.intro partialState' ran', marked⟩
+    · intro after' step
+      cases exhausted : after'.resourceExhausted with
+      | false =>
+        have ran' := (show (erase certificate ssa).regView.StepOutcome target after' false from
+          by simpa [RegView.Step, running', exhausted] using step)
+        obtain ⟨after, ran, image⟩ := (outcomes false).2 after' ran'
+        exact ⟨after, by simpa [RegView.Step, running, ← image.exhausted, exhausted] using ran, image⟩
+      | true =>
+        simp only [RegView.Step, running', exhausted, Bool.false_eq_true, ↓reduceIte] at step
+        obtain ⟨rfl, partialState', ran'⟩ := step
+        obtain ⟨partialState, ran, _⟩ := (outcomes true).2 partialState' ran'
+        exact ⟨_, by simpa [RegView.Step, running] using Exists.intro partialState ran, marked⟩
 
 private theorem FrameRenaming.addressKey {certificate : List ZSTComponent} {ssa : SSA lang profile}
     {source target : MemoryFrame language.operands.Val}
@@ -425,18 +476,7 @@ theorem RegisterRenaming.callCheckpoint {certificate : List ZSTComponent} {ssa :
     (found : AList.lookup ssa.functions callee = some (locals, graph))
     (entryFound : graph.blocks.toList.find? (·.id == graph.entry) = some entry) :
     RegisterRenaming certificate ssa
-      { toMemoryFrame := ⟨callee, graph.entry, 0, [], [], [], [], [], [], []⟩
-        bytes := source.bytes
-        ownership := source.ownership
-        nextAddressId := source.nextAddressId
-        effects := source.effects
-        callers := ⟨source.advance.toMemoryFrame, srcDst⟩ :: source.callers }
-      { toMemoryFrame := ⟨callee, graph.entry, 0, [], [], [], [], [], [], []⟩
-        bytes := target.bytes
-        ownership := target.ownership
-        nextAddressId := target.nextAddressId
-        effects := target.effects
-        callers := ⟨target.advance.toMemoryFrame, dstDst⟩ :: target.callers } := by
+      (Memory.CallAt.arrive callee graph.entry srcDst source) (Memory.CallAt.arrive callee graph.entry dstDst target) := by
   refine ⟨⟨⟨locals, graph, entry, found, entryFound, rfl⟩, ?_⟩, .cons saved related.callers,
     related.bytes, related.ownership, related.nextAddressId, related.effects, rfl⟩
   intro row member
@@ -961,5 +1001,60 @@ theorem retained_call_destination {certificate : List ZSTComponent} {ssa : SSA l
     cases declared : AList.lookup locals place.root with
     | none => simp [placeValid, declared] at placeCheck
     | some rootTy => exact ⟨rfl, framePlaceImage_of_local declared kept⟩
+
+/-- A retained call reads the same arguments in order, including moves.
+After the reads, the actual continuation saves the advanced caller frame
+and the destination decoded at the caller's register base. -/
+theorem RegisterRenaming.retainedCallEntry {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target)
+    {locals graph} (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == source.block) = some block)
+    {origin : Origin} {callee : FnId} {destination : Option (Sigma (SSADest language.operands.Ty))}
+    {args checks}
+    (fetch : block.body[source.instruction]? = some (.located origin (.call callee destination args checks)))
+    (retained : owner certificate source.frame (.located origin (.call callee destination args checks) : SSAOp lang) = none)
+    {calleeLocals calleeGraph} {entry : SSABlock lang}
+    (calleeFound : AList.lookup ssa.functions callee = some (calleeLocals, calleeGraph))
+    (entryFound : calleeGraph.blocks.toList.find? (·.id == calleeGraph.entry) = some entry) :
+    let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+    let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+    let leftBase := graphBase locals graph
+    let rightBase := graphBase projectedLocals projected
+    let leftDst := destination.map (fun d => ⟨d.1, decodeDest leftBase d.2⟩)
+    let rightDst := destination.map (fun d => ⟨d.1, decodeDest rightBase d.2⟩)
+    ReadRenaming certificate ssa
+      ((ssa.regView.metaView.readOperands (args.map (BIR.operand leftBase)) source).map
+        (fun (values, afterRead) => (values, Memory.CallAt.arrive callee calleeGraph.entry leftDst afterRead)))
+      (((erase certificate ssa).regView.metaView.readOperands (args.map (BIR.operand rightBase)) target).map
+        (fun (values, afterRead) => (values, Memory.CallAt.arrive callee calleeGraph.entry rightDst afterRead))) := by
+  dsimp only
+  have inGraph := List.mem_of_find?_eq_some blockFound
+  have reads := related.readSSAOperands valid formed found args (by
+    rintro ⟨ty, operand⟩ member reg eq
+    change operand = .value reg at eq
+    rw [eq] at member
+    exact retained_instruction_use formed found inGraph fetch retained
+      (List.mem_filterMap.mpr ⟨⟨ty, .value reg⟩, member, rfl⟩))
+  dsimp only at reads
+  generalize leftRun : ssa.regView.metaView.readOperands _ source = left at reads ⊢
+  generalize rightRun : (erase certificate ssa).regView.metaView.readOperands _ target = right at reads ⊢
+  rcases left with _ | ⟨value, afterRead⟩ <;> rcases right with _ | ⟨value', afterRead'⟩
+  · exact trivial
+  · exact False.elim reads
+  · exact False.elim reads
+  · obtain ⟨rfl, after⟩ := reads
+    have point := Memory.readOperands_frame leftRun
+    have advanced := after.advance (point.frame.symm ▸ found) (point.block.symm ▸ blockFound)
+      (point.instruction.symm ▸ fetch) (point.frame.symm ▸ retained)
+    refine ⟨rfl, after.callCheckpoint ⟨advanced.frame, ?_⟩ calleeFound entryFound⟩
+    intro callerLocals callerGraph callerFound
+    change AList.lookup ssa.functions afterRead.frame = some (callerLocals, callerGraph) at callerFound
+    rw [point.frame, found] at callerFound
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj callerFound)
+    change DestinationRenaming (framePlaceImage certificate afterRead.frame locals graph) _ _
+    rw [point.frame]
+    exact retained_call_destination formed found inGraph fetch retained
 
 end Concrete.SSA.ZSTErasure

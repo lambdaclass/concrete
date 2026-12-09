@@ -14,6 +14,67 @@ private theorem typedArgs_ssaReads {types : List language.operands.Ty}
   | nil => rfl
   | cons arg rest ih => simp only [Concrete.Memory.SSARenaming.typedArgs, Args.ssaReads, ih]
 
+private theorem ReadRenaming.trap_eq {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {left right : Option (List language.operands.Val × MemoryRegisters language profile)}
+    (reads : ReadRenaming certificate ssa left right) (opcode : Opcode)
+    (checks : List OperationCheck) :
+    (right.bind fun result => Memory.firstTrap opcode result.1 checks) =
+      (left.bind fun result => Memory.firstTrap opcode result.1 checks) := by
+  rcases left with _ | ⟨values, after⟩ <;> rcases right with _ | ⟨values', after'⟩
+  · rfl
+  · exact False.elim reads
+  · exact False.elim reads
+  · obtain ⟨rfl, _⟩ := reads
+    rfl
+
+/-- The decoded retained fetch emits the same trap and source origin. Both
+operators and calls use the actual ordered reads; other instructions have no
+instruction trap in the register view. -/
+theorem RegisterRenaming.retainedOpTrap {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target)
+    {locals graph} (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == source.block) = some block)
+    {op : SSAOp lang} (fetch : block.body[source.instruction]? = some op)
+    (retained : owner certificate source.frame op = none) :
+    let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+    let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+    (erase certificate ssa).regView.opTrap target
+      (decodeRegOp (graphBase projectedLocals projected) op) =
+        ssa.regView.opTrap source (decodeRegOp (graphBase locals graph) op) := by
+  let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+  let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+  let base := graphBase locals graph
+  let base' := graphBase projectedLocals projected
+  change (erase certificate ssa).regView.opTrap target (decodeRegOp base' op) =
+    ssa.regView.opTrap source (decodeRegOp base op)
+  cases op with
+  | synthetic site synthetic => cases synthetic <;> rfl
+  | located origin inst =>
+    have reads := related.readSSAOperands valid formed found inst.reads (by
+      rintro ⟨ty, operand⟩ member reg eq
+      change operand = .value reg at eq
+      rw [eq] at member
+      apply retained_instruction_use formed found (List.mem_of_find?_eq_some blockFound) fetch retained
+      cases inst with
+      | destructure => simp [SSAInst.reads] at member
+      | beginLifetime | endLifetime => simp [SSAInst.reads] at member
+      | op | call | addWithOverflow | assign =>
+        exact List.mem_filterMap.mpr ⟨⟨ty, .value reg⟩, member, rfl⟩)
+    cases inst with
+    | op dst impl args checks addresses =>
+      simp only [SSAInst.reads] at reads
+      simp only [decodeRegOp, decodeInst, RegView.opTrap, Memory.instructionTrap,
+        Concrete.Memory.SSARenaming.readArgs_eq_readOperands, Concrete.Memory.SSARenaming.typedArgs_decode,
+        typedArgs_ssaReads]
+      exact congrArg (Option.map (·, origin)) (ReadRenaming.trap_eq reads _ checks)
+    | call callee dst args checks =>
+      simp only [SSAInst.reads] at reads
+      simp only [decodeRegOp, decodeInst, RegView.opTrap, Memory.instructionTrap]
+      exact congrArg (Option.map (·, origin)) (ReadRenaming.trap_eq reads _ checks)
+    | addWithOverflow | assign | destructure | beginLifetime | endLifetime => rfl
+
 private theorem preparePosition (q : MemoryRegisters language profile)
     (operands : List (Sigma (MemoryPlace language.operands.Ty))) :
     let ready := Memory.prepareAddresses q operands
