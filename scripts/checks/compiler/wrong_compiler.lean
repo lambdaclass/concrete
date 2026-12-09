@@ -418,6 +418,43 @@ def observeCli (slot : FilePath) (name : String) : IO String := do
     | _ => parts := parts ++ [s!"{backend} unobserved"]
   return "; ".intercalate parts
 
+/-- The `x86_64-linux`-style target of the host, as `slice0_common.sh` selects it. -/
+def hostTarget (slot : FilePath) : IO String := do
+  let r ← sh slot "uname -s; uname -m"
+  match (lines r.out).map (·.trimAscii.toString) with
+  | "Linux" :: "x86_64" :: _ => pure "x86_64-linux"
+  | "Linux" :: "aarch64" :: _ => pure "aarch64-linux"
+  | "Darwin" :: "arm64" :: _ => pure "aarch64-macos"
+  | _ => throw (IO.userError s!"unsupported host {r.out}")
+
+/-- The witness rows through the narrow registered emitter (`slice0_bir.lean`, which imports
+`Concrete.Stages`, not the fixtures), as `tests.sh` runs a `con:` row's emit step. Used when
+`tests.sh rows` cannot run because the fixtures of the library `Concrete` fail to build. This
+is the emit step only (the BIR and Memory oracles against the row's expectation); the native
+step of `tests.sh` does not run. Each entry is a row whose emit does not succeed. -/
+def emitterRows (slot : FilePath) (m : Mutant) : IO (List String) := do
+  let rows := m.witnesses.filterMap fun | .row n src e => some (n, src, e) | .cli .. => none
+  if rows.isEmpty then return []
+  let dir := "wc-out/emitter"
+  let elaborate ← sh slot (bounded 900 (s!"mkdir -p {dir} && cp scripts/checks/compiler/slice0_bir.lean {dir}/Emitter.lean && " ++
+    s!"echo 'import Emitter' >{dir}/Run.lean && lake env lean -DwarningAsError=true --root={dir} -o {dir}/Emitter.olean {dir}/Emitter.lean"))
+  if elaborate.code != 0 then return [s!"emitter: does not elaborate: {clip 200 (tailLines 1 elaborate.out)}"]
+  let target ← hostTarget slot
+  let mut failures := []
+  for (name, _, expect) in rows do
+    let path := witnessPath name
+    let r ← sh slot (bounded 300 (s!"lake env bash -c 'LEAN_PATH=\"$1:$LEAN_PATH\" exec lean --run \"$1/Run.lean\" \"$\{@:2}\"' _ {dir} " ++
+      s!"source {path} {path} wc-out/row-{name} {target} {expect}"))
+    if r.code != 0 then
+      failures := failures ++ [s!"emitter {name}: {clip 200 (tailLines 1 r.out)}"]
+  return failures
+
+/-- A witness difference that is a refusal of the program (a validator or checker refusing at
+compile time) rather than a different observation of a built program. -/
+def isRefusal (difference : String) : Bool :=
+  (difference.splitOn ": refused ").length > 1 || (difference.splitOn "unexpected refusal").length > 1 ||
+    (difference.splitOn "compiler failure").length > 1
+
 def parseBuild (slot : FilePath) (log : String) : IO (List String × List String) := do
   let failing := (lines log).filterMap fun l =>
     if l.startsWith "✖" then
@@ -475,20 +512,26 @@ def runMutant (base slot out : FilePath) (m : Mutant) : IO Verdict := do
     let rows ← sh slot (bounded rowsLimit "bash scripts/checks/compiler/tests.sh rows")
     IO.FS.writeFile (logs / "rows.log") rows.out
     if timedOut rows then return incomplete "tests.sh rows" rowsLimit
+    -- `tests.sh` builds the library `Concrete` first, which holds the `Concrete.Certificate`
+    -- fixtures: when they fail, no row runs, so the rows neither pass nor stop the mutant.
+    let rowsRunnable := (rows.out.splitOn "slice0: lake build Concrete failed").length == 1
     let rowFails := (lines rows.out).filter fun l =>
       l.startsWith "FAIL " || (l.startsWith "slice0: " && (l.splitOn "failed").length > 1)
     let witnessFails := rowFails.filter fun l =>
       (l.splitOn "wc_").length > 1 || (l.splitOn "wrong_compiler/").length > 1
     let registeredFails := rowFails.filter fun l => !witnessFails.contains l
     rowsClean := rows.code == 0
-    rowsOk := rows.code == 0 || (registeredFails.isEmpty && !witnessFails.isEmpty)
+    rowsOk := !rowsRunnable || rows.code == 0 || (registeredFails.isEmpty && !witnessFails.isEmpty)
     rowsVerdict :=
-      if rows.code == 0 then "pass"
+      if !rowsRunnable then "not run (tests.sh builds the library Concrete, whose fixtures fail)"
+      else if rows.code == 0 then "pass"
       else if rowsOk then "pass (witness rows differ)"
       else if registeredFails.isEmpty then s!"FAIL (exit {rows.code}): {clip 200 (tailLines 1 rows.out)}"
       else s!"FAIL: {clip 200 (registeredFails.headD "")} (+{registeredFails.length - 1} more)"
     unless witnessFails.isEmpty do
       witness := [s!"rows: {clip 200 (witnessFails.headD "")}"]
+    unless rowsRunnable do
+      witness := witness ++ (← emitterRows slot m)
     let cli ← sh slot (bounded cliLimit "lake build concrete")
     if timedOut cli then return incomplete "lake build concrete" cliLimit
     if cli.code != 0 then throw (IO.userError s!"{m.id}: the CLI does not build\n{tailLines 20 cli.out}")
@@ -506,10 +549,12 @@ def runMutant (base slot out : FilePath) (m : Mutant) : IO Verdict := do
     else if !theoremOk then if sealOk then "killed: build" else "killed: seal + build"
     else
       -- The theorems admit the mutant: name every check that still stops it.
+      let refused := differs && witness.all isRefusal
       let stops := (if sealOk then [] else ["seal"]) ++ (if buildOk then [] else ["fixtures"]) ++
-        (if rowsOk then [] else ["rows"])
-      if stops.isEmpty then
-        if differs then "SURVIVOR" else "not stopped (no witness change)"
+        (if rowsOk then [] else ["rows"]) ++ (if refused then ["refusal"] else [])
+      if differs && !refused && rowsOk then
+        if stops.isEmpty then "SURVIVOR" else s!"SURVIVOR of the theorems, stopped only by {" + ".intercalate stops}"
+      else if stops.isEmpty then "not stopped (no witness change)"
       else s!"killed: {" + ".intercalate stops}{if differs || !rowsOk then "" else " (no witness change)"}"
   return { id := m.id, sealCheck := if sealOk then "pass" else "FAIL"
            build := if buildOk then "pass"
