@@ -147,9 +147,15 @@ constant it reaches is a scanned definition, a reviewed primitive, a constructor
 or a non-recursive case analysis, and anything else is reported, including `opaque` and `partial`
 constants, `while` and `repeat` loops, natively implemented constants and toolchain definitions
 not on the audit's reviewed lists. Every traversal, recursion and structural comparison it
-reaches must be a reviewed metered operation. Instance arguments are scanned like any other
-argument; a metered equality pays only for a dictionary built from reviewed instances whose
-`EqualityWork` it charges. The budget itself is encapsulated: the constructor and state-passing
+reaches must be a reviewed metered operation, except the constructions listed in the audit's
+header and tracked as ISS-0175, which are deliberately adversarial: the audit's threat model is
+accidental unmetered work an honest writer could write, and a hole weakens the resource bound
+without making a wrong theorem pass. Instance arguments are scanned like any other argument; a
+metered equality pays only for a dictionary built from reviewed instances whose `EqualityWork` it
+charges. A budgeted action held as data is reported, decided by the argument's type; the case
+analysis and projections of natively represented types, and a reviewed leaf or wrapper the
+compiler replaces (`@[csimp]`), are reported; a specification argument goes unscanned only where
+the compiler drops it or it is delayed by construction. The budget itself is encapsulated: the constructor and state-passing
 field of `SSARenamingCheck.CheckM` are private to `SSARenamingCheck/Work`, so no other module can
 build a check from a function (refunding, refilling or forging the budget), match on its
 constructor or read its field. Its eliminators and the runner `CheckM.run` remain public; the

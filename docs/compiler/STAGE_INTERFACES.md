@@ -302,8 +302,22 @@ recursive eliminators, equality dictionaries for recursive data, direct Nat
 Boolean equality and String equality on those paths. Instance and typeclass
 arguments are scanned like other arguments; a metered equality pays only for a
 dictionary built from reviewed instances whose `EqualityWork` it charges. A
-specification action built as data or dropped by a closure is reported, since
-`WorkM` is strict. Its exceptions name the declarations implementing metered
+budgeted action (`WorkM` or `CheckM`) held as data is reported wherever it is
+passed, decided by the argument's type: a structure field, a pair, `Sigma`, a
+list, `pure`, or a partial application of a constructor, also through a `let`.
+A specification action dropped by a closure is reported too, since `WorkM` is
+strict. The code the audit reads is the code that runs: the case analysis and
+projections of natively represented types (`Array`, `String`, `ByteArray` and
+the like, which compile to a native conversion) are reported, and so are a
+reviewed leaf or budget wrapper the compiler replaces through `@[csimp]`. The
+trust ban refuses every `@[csimp]`, `@[implemented_by]` and `@[extern]` in the
+three libraries outside a reviewed list, read from the environment. Where a
+metered operation or constructor takes a specification function, the argument
+goes unscanned only when that is mechanical: the compiler drops the parameter
+at a saturated call (read from the compiled declaration), or the argument is a
+literal lambda, a local or a partial application (whose operands are scanned)
+at a field whose projection is denied. Any other argument there is computed,
+and scanned. Its exceptions name the declarations implementing metered
 primitives, the listed checker loops and bounded constructor matches, runtime
 operations that bypass logical recursion, and the sealed binding-requirement
 evaluator after its separate reservation. The plants include a wrapper calling
@@ -311,7 +325,25 @@ an unmetered helper in the Work module, a recursive declaration nested under a
 reviewed name, and, reached only through `candidates`, a `partial def`, `while`
 and `repeat` loops, an `implemented_by` definition, an `opaque` constant, an
 unlisted toolchain definition, a native allocator, unpaid equality
-dictionaries and an inline instance dictionary.
+dictionaries, an inline instance dictionary, computed specification arguments
+(`WorkPlan.mk`, `ProgramRenaming.mk`, `DistinctKey.mk`, a partial application of
+a metered map, a search's acceptance test), held actions (a structure field,
+`Sigma`, a constructor partially applied through `id` or a `let`, a held check,
+an instance operand), case analysis and projection of arrays and strings, and
+replaced instances, leaves and wrappers.
+
+The audit's threat model is accidental unmetered work: what an honest writer of
+the checker, of discovery or of the specification could write without noticing
+that it is not paid for. It is tooling over reviewed sources, so a hole can
+weaken the compiler's resource bound but cannot make a wrong theorem pass
+(owner risk rule 2026-11-20). Constructions that are deliberately adversarial
+under that model pass it, and are accepted and tracked as ISS-0175: a custom
+`OfNat` instance at the numeral capacity of an empty array; an inline
+`EqualityWork` that charges nothing, passed beside a reviewed equality
+dictionary; an under-applied `Lean.Name.mkStrN`; work in a closed expression
+whose projection the audit reduces (evaluated once, independent of the input);
+extra arguments of an equality transport; and calls through a function-valued
+root parameter such as the carrier's operand evaluator.
 The remaining budget is encapsulated: `SSARenamingCheck.CheckM` is a structure whose
 constructor and state-passing field are private to the Work module, exposing only `Monad`,
 `tick`, `chargeCount`, `reject` and the runner `CheckM.run`. It has no state, exception or
