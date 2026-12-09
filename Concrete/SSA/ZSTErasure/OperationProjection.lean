@@ -523,4 +523,53 @@ theorem RegisterRenaming.retainedAssignStep {certificate : List ZSTComponent} {s
     simp only [decodeRegOp, decodeInst, RegView.opStep, Memory.InstructionStepWith, ↓reduceIte] at oldFetch newFetch
     exact ⟨fun ⟨state, ran⟩ => ((newFetch state).mp ran).elim,
       fun ⟨state, ran⟩ => ((oldFetch state).mp ran).elim⟩
+/-- Transport the fetched lifetime end through discharge, release of any
+backing storage, and the advance at the resulting checkpoint. -/
+theorem RegisterRenaming.retainedEndStep {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == source.block) = some block)
+    {origin : Origin} {root : PlaceId}
+    (fetch : block.body[source.instruction]? = some (.located origin (.endLifetime root)))
+    (retained : owner certificate source.frame (.located origin (.endLifetime root) : SSAOp lang) = none) :
+    (∀ after, ssa.regView.Step source after →
+      ∃ after', (erase certificate ssa).regView.Step target after' ∧
+        RegisterRenaming certificate ssa after after') ∧
+    (∀ after', (erase certificate ssa).regView.Step target after' →
+      ∃ after, ssa.regView.Step source after ∧ RegisterRenaming certificate ssa after after') := by
+  have checked := retained_instruction_localOk formed found (List.mem_of_find?_eq_some blockFound) fetch
+  have rootKept : root ∉ erasedRoots certificate source.frame :=
+    keptOperation_root_kept retained (by simp [SSAOp.placeRoots])
+  have declared : ∃ nominal, AList.lookup locals root = some nominal := by
+    cases lookup : AList.lookup locals root with
+    | none =>
+      simp [ssaOpLocalOk, SSAInst.checks, SSAInst.formationFacts, InstructionFacts.check,
+        InstructionAction.check, lookup] at checked
+    | some nominal => exact ⟨nominal, rfl⟩
+  obtain ⟨nominal, declared⟩ := declared
+  apply related.step_of_outcomes
+  · apply related.retainedOutcome found blockFound fetch retained false
+    simp only [decodeRegOp, decodeInst, RegView.opStep, Memory.InstructionStepWith,
+      Bool.false_eq_true, ↓reduceIte]
+    obtain ⟨forward, backward⟩ := related.endMaterialized formed found declared rootKept
+    have finish {left right : MemoryRegisters language profile}
+        (ran : ssa.regView.metaView.Ends source root left)
+        (image : RegisterRenaming certificate ssa left right) :
+        RegisterRenaming certificate ssa left.advance right.advance := by
+      have point := ran.frame
+      exact image.advance (point.1.symm ▸ found) (point.2.1.symm ▸ blockFound)
+        (point.2.2.1.symm ▸ fetch) (point.1.symm ▸ retained)
+    constructor
+    · rintro after ⟨left, ran, rfl⟩
+      obtain ⟨right, ran', image⟩ := forward left ran
+      exact ⟨_, ⟨right, ran', rfl⟩, finish ran image⟩
+    · rintro after' ⟨right, ran', rfl⟩
+      obtain ⟨left, ran, image⟩ := backward right ran'
+      exact ⟨_, ⟨left, ran, rfl⟩, finish ran image⟩
+  · obtain ⟨oldFetch, newFetch⟩ := related.retainedFetch found blockFound fetch retained true
+    simp only [decodeRegOp, decodeInst, RegView.opStep, Memory.InstructionStepWith, ↓reduceIte] at oldFetch newFetch
+    exact ⟨fun ⟨state, ran⟩ => ((newFetch state).mp ran).elim,
+      fun ⟨state, ran⟩ => ((oldFetch state).mp ran).elim⟩
 end Concrete.SSA.ZSTErasure

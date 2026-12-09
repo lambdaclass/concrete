@@ -515,7 +515,6 @@ private theorem RegisterRenaming.materializedAuthorization {certificate : List Z
   have unique (key : PlaceId) (hit : framePlaceImage certificate p.frame locals graph key = some place.root) :=
     framePlaceImage_kept_injective hit maps
   let renumber := framePlaceImage certificate p.frame locals graph
-  have fn : q.frame = p.frame := by simpa only [frameImage] using congrArg MemoryFrame.frame frame
   have access := erase_materialized_access (place := place) found frame declared kept
   have initBit : q.initialized.contains place.root = p.initialized.contains place.root :=
     (congrArg (fun f : MemoryFrame _ => f.initialized.contains place.root) frame).trans
@@ -564,10 +563,8 @@ private theorem RegisterRenaming.materializedAuthorization {certificate : List Z
       congr 1
       exact congrArg (List.foldl (fun depth (suffix : List FieldId) => max depth suffix.length) 0) below'
   have owners (status : Own.Status) :
-      new.ownerView q place.root ty status = old.ownerView p place.root ty status := by
-    unfold Memory.ownerView
-    rw [access.provenance, related.nextAddressId, related.ownership, fn,
-      erase_keptLocal_mutable formed found declared kept]
+      new.ownerView q place.root ty status = old.ownerView p place.root ty status :=
+    related.materializedOwnerView formed found declared kept ty status
   constructor
   · unfold Memory.mayInitialize
     dsimp only [slot]
@@ -762,4 +759,144 @@ theorem RegisterRenaming.writeMaterialized {certificate : List ZSTComponent} {ss
         intro physical
         obtain ⟨layout, layoutAt, zero⟩ := ran.2.1 physical
         exact ⟨layout, access.layout.symm.trans layoutAt, backing ▸ zero⟩
+/-- Ending a kept materialized root uses the same owner view, including the
+discharge check for any live remainder after field moves. -/
+theorem RegisterRenaming.canEndMaterialized {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (formed : ssa.RegisterFormation (language := language))
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (found : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {root : PlaceId} {ty : language.operands.Ty} (declared : AList.lookup locals root = some ty)
+    (kept : root ∉ erasedRoots certificate p.frame) :
+    (erase certificate ssa).regView.metaView.canEnd q root = ssa.regView.metaView.canEnd p root := by
+  let old := ssa.regView.metaView
+  let new := (erase certificate ssa).regView.metaView
+  obtain ⟨ls, cfg, block, found', _, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  let place : Place _ ty := ⟨root, []⟩
+  have access := erase_materialized_access (place := place) found frame declared kept
+  have maps := framePlaceImage_of_local (graph := graph) declared kept
+  let renumber := framePlaceImage certificate p.frame locals graph
+  have fn : q.frame = p.frame := by simpa only [frameImage] using congrArg MemoryFrame.frame frame
+  have initBit : q.initialized.contains root = p.initialized.contains root :=
+    (congrArg (fun f : MemoryFrame _ => f.initialized.contains root) frame).trans
+      (projectNames_contains renumber p.initialized maps (fun _ hit => framePlaceImage_kept_injective hit maps))
+  have paths : q.movedFields = projectRows renumber p.movedFields := congrArg MemoryFrame.movedFields frame
+  have moved : (q.movedFields.filterMap fun (key, path) => if key == root then some path else none) =
+      p.movedFields.filterMap (fun (key, path) => if key == root then some path else none) := by
+    rw [paths]
+    exact projectRows_selectedPaths renumber _ maps (fun _ hit => framePlaceImage_kept_injective hit maps) some
+  have owners (status : Own.Status) : new.ownerView q root ty status = old.ownerView p root ty status :=
+    related.materializedOwnerView formed found declared kept ty status
+  have oldTy : old.rootType p.frame root = some ty :=
+    Concrete.Memory.SSARenaming.registerType_of_local found declared
+  have oldClass : old.classAt p.frame root = some .materialized :=
+    Concrete.Memory.SSARenaming.registerClass_of_local found declared
+  obtain ⟨typed, classified⟩ := erase_keptLocal_metadata (certificate := certificate) found declared kept
+  have newTy : new.rootType q.frame root = some ty := fn.symm ▸ typed
+  have newClass : new.classAt q.frame root = some .materialized := fn.symm ▸ classified
+  change new.canEnd q root = old.canEnd p root
+  unfold Memory.canEnd Memory.endOwnerView
+  have backing : new.loadBacking q (ty := ty) ⟨⟨root, []⟩, .materialized⟩ =
+      old.loadBacking p (ty := ty) ⟨⟨root, []⟩, .materialized⟩ := access.loadBacking_eq related.bytes _
+  simp only [newTy, oldTy, Option.map_some, initBit, moved, newClass, oldClass, Option.any_some, backing, owners]
+  rfl
+
+private theorem RegisterRenaming.retireMaterialized {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (found : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {root : PlaceId} (maps : framePlaceImage certificate p.frame locals graph root = some root)
+    {bytes bytes' : Mem.Memory} (sameBytes : bytes' = bytes) :
+    RegisterRenaming certificate ssa {endedRoot p root with bytes} {endedRoot q root with bytes := bytes'} := by
+  obtain ⟨ls, cfg, block, found', blockFound, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  let renumber := framePlaceImage certificate p.frame locals graph
+  have unique (key : PlaceId) (hit : renumber key = some root) := framePlaceImage_kept_injective hit maps
+  have addresses : AList.lookup q.addressIds root = AList.lookup p.addressIds root :=
+    (congrArg (fun f : MemoryFrame _ => f.addressIds.lookup root) frame).trans
+      (framePlaceImage_lookup _ maps)
+  have provenance : ∀ row ∈ (endedRoot p root).addressIds, ∃ locals graph ty,
+      AList.lookup ssa.functions p.frame = some (locals, graph) ∧
+      AList.lookup locals row.1 = some ty ∧ row.1 ∉ erasedRoots certificate p.frame :=
+    fun row member => related.frame.addresses row (AList.mem_of_mem_erase root member)
+  refine ⟨⟨⟨locals, graph, block, found, blockFound, ?_⟩, provenance⟩,
+    related.callers, sameBytes, ?_, related.nextAddressId, related.effects, related.exhausted⟩
+  · change (endedRoot q root).toMemoryFrame = frameImage certificate locals graph block (endedRoot p root).toMemoryFrame
+    unfold endedRoot
+    dsimp only
+    simp only [← erase_eq_filter]
+    unfold frameImage
+    dsimp only
+    rw [projectNames_erase_kept _ _ maps unique, projectNames_erase_kept _ _ maps unique,
+      projectRows_erase_kept _ _ maps unique, projectRows_erase_kept _ _ maps unique,
+      projectRows_erase_kept _ _ maps unique, projectRows_erase_kept _ _ maps unique,
+      projectRows_erase_kept _ _ maps unique]
+    simp only [frame, frameImage]
+  · change (endedRoot q root).ownership = (endedRoot p root).ownership
+    unfold endedRoot
+    dsimp only
+    rw [addresses, related.ownership]
+
+/-- The actual end of a retained lifetime retires the projected key and, for
+backed storage, frees the same physical block in both executions. -/
+theorem RegisterRenaming.endMaterialized {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (formed : ssa.RegisterFormation (language := language))
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (found : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {root : PlaceId} {ty : language.operands.Ty} (declared : AList.lookup locals root = some ty)
+    (kept : root ∉ erasedRoots certificate p.frame) :
+    let old := ssa.regView.metaView
+    let new := (erase certificate ssa).regView.metaView
+    (∀ done, old.Ends p root done →
+      ∃ done', new.Ends q root done' ∧ RegisterRenaming certificate ssa done done') ∧
+    (∀ done', new.Ends q root done' →
+      ∃ done, old.Ends p root done ∧ RegisterRenaming certificate ssa done done') := by
+  let old := ssa.regView.metaView
+  let new := (erase certificate ssa).regView.metaView
+  obtain ⟨ls, cfg, block, found', _, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  have maps := framePlaceImage_of_local (graph := graph) declared kept
+  have fn : q.frame = p.frame := by simpa only [frameImage] using congrArg MemoryFrame.frame frame
+  have live : q.live.contains root = p.live.contains root :=
+    (congrArg (fun f : MemoryFrame _ => f.live.contains root) frame).trans
+      (projectNames_contains _ _ maps (fun _ hit => framePlaceImage_kept_injective hit maps))
+  have liveIff : root ∈ q.live ↔ root ∈ p.live := by simp only [← List.contains_iff_mem, live]
+  have oldClass : old.classAt p.frame root = some .materialized :=
+    Concrete.Memory.SSARenaming.registerClass_of_local found declared
+  have newClass : new.classAt q.frame root = some .materialized :=
+    fn.symm ▸ (erase_keptLocal_metadata found declared kept).2
+  have layout : new.layoutAt q.frame root = old.layoutAt p.frame root :=
+    fn.symm ▸ erase_layoutAt_kept certificate ssa p.frame root kept
+  have handles : AList.lookup q.materialized root = AList.lookup p.materialized root :=
+    (congrArg (fun f : MemoryFrame _ => f.materialized.lookup root) frame).trans
+      (framePlaceImage_lookup _ maps)
+  have canEnd := related.canEndMaterialized formed found declared kept
+  constructor
+  · intro done ran
+    obtain ⟨live, ready⟩ := ran.1
+    rcases ran.2 with ⟨virtual, _⟩ | ⟨_, ⟨shape, foundShape, zero, rfl⟩ | backed⟩
+    · cases oldClass.symm.trans virtual
+    · exact ⟨endedRoot q root, ⟨⟨liveIff.mpr live, canEnd.symm ▸ ready⟩,
+        .inr ⟨newClass, .inl ⟨shape, layout.trans foundShape, zero, rfl⟩⟩⟩,
+        related.retireMaterialized found maps related.bytes⟩
+    · obtain ⟨range, blockId, bytes, handle, id, free, rfl⟩ := backed
+      exact ⟨_, ⟨⟨liveIff.mpr live, canEnd.symm ▸ ready⟩,
+        .inr ⟨newClass, .inr ⟨range, blockId, bytes, handles.trans handle, id, related.bytes.symm ▸ free, rfl⟩⟩⟩,
+        related.retireMaterialized found maps rfl⟩
+  · intro done ran
+    obtain ⟨live, ready⟩ := ran.1
+    rcases ran.2 with ⟨virtual, _⟩ | ⟨_, ⟨shape, foundShape, zero, rfl⟩ | backed⟩
+    · cases newClass.symm.trans virtual
+    · exact ⟨endedRoot p root, ⟨⟨liveIff.mp live, canEnd ▸ ready⟩,
+        .inr ⟨oldClass, .inl ⟨shape, layout.symm.trans foundShape, zero, rfl⟩⟩⟩,
+        related.retireMaterialized found maps related.bytes⟩
+    · obtain ⟨range, blockId, bytes, handle, id, free, rfl⟩ := backed
+      exact ⟨_, ⟨⟨liveIff.mp live, canEnd ▸ ready⟩,
+        .inr ⟨oldClass, .inr ⟨range, blockId, bytes, handles.symm.trans handle, id, related.bytes ▸ free, rfl⟩⟩⟩,
+        related.retireMaterialized found maps rfl⟩
 end Concrete.SSA.ZSTErasure

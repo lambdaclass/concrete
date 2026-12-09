@@ -76,6 +76,8 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    retained materialized write and its storage postcondition by the declared place image.
    `ZSTErasure/OperationProjection.RegisterRenaming.retainedAssignStep` transports the
    fetched assignment through its read, write and cursor advance.
+   `ZSTErasure/OperationProjection.RegisterRenaming.retainedEndStep` transports retained
+   lifetime ends through discharge, release of backing storage and cursor advance.
 
    The retained-step proof still needs the following local obligations:
    - `ZSTErasure/WriteProjection.RegisterRenaming.writeRegister` transports
@@ -88,8 +90,7 @@ output's formation and the account check (`pass_sound`). It is not registered ye
      and use the saved `DestinationRenaming` from `CallerRenaming.returnCheckpoint`
      for the placement.
    - Cover the remaining retained instructions: operations with place destinations,
-     add-with-overflow, register and materialized destructures, lifetime
-     ends, and synthetic transfers.
+     add-with-overflow, register and materialized destructures, and synthetic transfers.
    - Assemble the ranked stuttering simulation and prove target safety, finite
      result matching, and infinite-trace matching.
 
@@ -97,8 +98,9 @@ output's formation and the account check (`pass_sound`). It is not registered ye
       (formed : SSA.WF (language := language) input) :
       PassPostLang (language := language) (k := .ssa) input output witness`
    from `pass_sound` and (1).
-3. Work bound: discovery, projection and validation charged against `profile.maxSSAWork`, with
-   exhaustion declining (`none`). Also a proof that every Slice 1 carrier `buildSSA` hands off on
+3. Work bound: replace discovery's repeated `closeStep` scans and appends with metered
+   linear or justified n log n work. Charge discovery, projection and validation against
+   `profile.maxSSAWork`, with exhaustion declining (`none`). Prove that every Slice 1 carrier `buildSSA` hands off on
    either route and profile fits the budget, or a proved bound at the existing `buildSSA`
    resource boundary.
 4. Registration once, immediately after `buildSSA`, in a Slice 1 pass bundle (the production

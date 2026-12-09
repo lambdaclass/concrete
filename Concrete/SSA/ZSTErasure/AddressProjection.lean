@@ -168,6 +168,29 @@ private theorem RegisterRenaming.moveMaterializedState
     unfold Memory.commitOwner
     rw [address, related.ownership]
 
+/-- A retained materialized key has the same address identity, owner status,
+and declared mutability in both views. -/
+theorem RegisterRenaming.materializedOwnerView {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (formed : ssa.RegisterFormation (language := language))
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (functionFound : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {root : PlaceId} {nominal : language.operands.Ty}
+    (declared : AList.lookup locals root = some nominal)
+    (kept : root ∉ erasedRoots certificate p.frame) (ty : language.operands.Ty) (status : Own.Status) :
+    (erase certificate ssa).regView.metaView.ownerView q root ty status =
+      ssa.regView.metaView.ownerView p root ty status := by
+  obtain ⟨ls, cfg, block, found, _, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found
+  rw [functionFound] at found
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found)
+  have maps := framePlaceImage_of_local (graph := graph) declared kept
+  have address : AList.lookup q.addressIds root = AList.lookup p.addressIds root :=
+    (congrArg (fun f : MemoryFrame _ => f.addressIds.lookup root) frame).trans (framePlaceImage_lookup _ maps)
+  have fn : q.frame = p.frame := by simpa only [frameImage] using congrArg MemoryFrame.frame frame
+  unfold Memory.ownerView
+  rw [address, related.nextAddressId, related.ownership, fn,
+    erase_keptLocal_mutable formed functionFound declared kept]
+
 /-- The actual materialized copy or move checks the same ownership permission
 and loads the same value. A move relates its two post-read checkpoints. -/
 theorem RegisterRenaming.readMaterialized {certificate : List ZSTComponent} {ssa : SSA lang profile}
@@ -180,19 +203,11 @@ theorem RegisterRenaming.readMaterialized {certificate : List ZSTComponent} {ssa
     let read : MemoryRead _ lang.literal ty := mode.toMemoryRead ⟨place, .materialized⟩
     ReadRenaming certificate ssa (ssa.regView.metaView.readValue p read)
       ((erase certificate ssa).regView.metaView.readValue q read) := by
-  obtain ⟨ls, cfg, block, found, _, frame⟩ := related.frame.image
-  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found
-  rw [functionFound] at found
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found)
   let old := ssa.regView.metaView
   let new := (erase certificate ssa).regView.metaView
   let slot : MemoryPlace _ ty := ⟨place, .materialized⟩
-  have access := erase_materialized_access (place := place) functionFound frame declared kept
-  have fn : q.frame = p.frame := by simpa only [frameImage] using congrArg MemoryFrame.frame frame
-  have owner : new.ownerView q place.root ty .owned = old.ownerView p place.root ty .owned := by
-    unfold Memory.ownerView
-    rw [access.provenance, related.nextAddressId, related.ownership, fn,
-      erase_keptLocal_mutable formed functionFound declared kept]
+  have owner : new.ownerView q place.root ty .owned = old.ownerView p place.root ty .owned :=
+    related.materializedOwnerView formed functionFound declared kept ty .owned
   have load : new.loadValue q slot = old.loadValue p slot :=
     related.loadMaterializedValue functionFound declared kept _
   cases mode with
