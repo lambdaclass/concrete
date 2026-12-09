@@ -435,6 +435,46 @@ This implements the [November 7 owner decision](#decided-2026-11-07-stack-random
    bound, refuse a budget one byte below it, and refuse an unanalyzable image. This qualifies
    the stack half of ISS-0155. Disposition `productionBIRSlots` separately to close the issue.
 
+<a id="interim-2026-12-09-stack-budget"></a>
+#### Interim coordinator ruling (2026-12-09): no enforcement before final-image decoding
+
+Until the static stack bound is derived from each backend's final linked binary (requires the ELF
+reader on `wip/image-checker-m1` and R-0754), the following interim rules govern Slices 0 and 1
+under the 2026-12-06 stack-budget amendment:
+
+1. **No premature acceptance or enforcement.** The compiler must **not** report a
+   `[policy] max-stack-bytes` budget as accepted or enforced on either LLVM or LCB. Neither
+   `concrete build --backend lcb` nor `concrete build --backend llvm` accepts or refuses a build
+   on the basis of LCB's pre-emission body-frame number alone.
+2. **Honest internal body-frame fact.** Keep the LCB `planFrame` analysis strictly as an internal
+   artifact-level fact ("LCB `concrete_body` body frame bytes", excluding return address, saved
+   frame pointer, `main`, `concrete_rt_write_all`, startup, and libc), never compared against the
+   user's `[policy] max-stack-bytes` budget as if it were the final linked image's stack bound.
+3. **Facts report `notEstablished` for both backends.** `concrete facts` and the driver's
+   structured per-backend stack facts (`Driver.lcbStackFact`, `Driver.llvmStackFact`) report the
+   whole-image `[policy] max-stack-bytes` budget as `notEstablished` for **both** LLVM and LCB.
+4. **`P_image_stack` isolation.** `P_image_stack` (`ImageTheorem.ImageStackAdequate` /
+   `LaunchReady`) must **not** be instantiated with the user's `[policy] max-stack-bytes` budget.
+   `Driver.productionProfile` and `ImageTheorem.Profile.maxImageStackBytes` stay fixed at the
+   8 MiB OS-provisioning allowance (`Driver.productionImageStackBytes`), while the manifest's
+   resolved policy budget (`Driver.imageStackBytesOf`) is carried separately in
+   `policyMaxStackBytes` on `Driver.Selection`, `Certificate.PreLinkCertificate`, and
+   `Certificate.RefusalStage.target`, bound in replay by `Certificate.ProjectMatches` alongside
+   `profile.maxImageStackBytes = Driver.productionImageStackBytes`.
+5. **Rule ID clarification.** `ConcreteSpec.Project.Manifest.MaxStackBytesAccepted@1` is the sole
+   registered rule named `MaxStackBytesAccepted@1` (the `MANIFEST-VALUE` rule for
+   `policy.max-stack-bytes` in `Concrete.toml`). Policy-clause stack comparison cites the
+   existing registered rule `ConcreteSpec.Project.ClauseAccepted@1` (specialized to
+   `Clause.maxStackBytes`).
+6. **CLI spelling proposal (unapproved).** Adding a per-source facts CLI form (such as
+   `concrete facts SOURCE.con [--backend llvm|lcb]`) is an owner decision and is **not** shipped
+   in this interim; it is listed as a proposal awaiting owner approval. Until decided,
+   `concrete facts` keeps its no-argument form.
+7. **Final round (after the image reader merges).** Decode each backend's final linked binary in
+   Lean to populate the whole-image bound covering `main`, `concrete_body`,
+   `concrete_rt_write_all`, and external-call entry depths, and turn on post-link enforcement and
+   the final-image refusal stage.
+
 ### Implementation (step 7c)
 
 `Driver.Project.decodeManifest` runs the bounded recognizer, `Manifest.pin?` and then

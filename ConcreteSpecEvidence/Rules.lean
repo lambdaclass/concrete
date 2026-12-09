@@ -826,16 +826,19 @@ theorem unknownRefused : RuleRefused ClauseAccepted
   unfold RuleRefused
   decide
 
-theorem maxStackBytesPolicyAccepted : RuleAccepted Project.MaxStackBytesAccepted (32, [], facts) := by
+theorem maxStackBytesPolicyAccepted :
+    RuleAccepted ClauseAccepted (⟨.maxStackBytes 32, []⟩, facts) := by
   unfold RuleAccepted
   decide
 
-theorem maxStackBytesPolicyRefused : RuleRefused Project.MaxStackBytesAccepted (31, [], facts) := by
+theorem maxStackBytesPolicyRefused :
+    RuleRefused ClauseAccepted (⟨.maxStackBytes 31, []⟩, facts) := by
   unfold RuleRefused
   decide
 
 theorem maxStackBytesPolicyUnknownRefused :
-    RuleRefused Project.MaxStackBytesAccepted (32, [], { facts with stackBytes := .unknown .function }) := by
+    RuleRefused ClauseAccepted
+      (⟨.maxStackBytes 32, []⟩, { facts with stackBytes := .unknown .function }) := by
   unfold RuleRefused
   decide
 
@@ -1251,9 +1254,9 @@ def registeredRuleExamples : List RuleExample :=
    ⟨``Project.ClauseAccepted, ``ProjectRegistry.clauseAccepted⟩,
    ⟨``Project.ClauseAccepted, ``ProjectRegistry.allocationRefused⟩,
    ⟨``Project.ClauseAccepted, ``ProjectRegistry.unknownRefused⟩,
-   ⟨``Project.MaxStackBytesAccepted, ``ProjectRegistry.maxStackBytesPolicyAccepted⟩,
-   ⟨``Project.MaxStackBytesAccepted, ``ProjectRegistry.maxStackBytesPolicyRefused⟩,
-   ⟨``Project.MaxStackBytesAccepted, ``ProjectRegistry.maxStackBytesPolicyUnknownRefused⟩,
+   ⟨``Project.ClauseAccepted, ``ProjectRegistry.maxStackBytesPolicyAccepted⟩,
+   ⟨``Project.ClauseAccepted, ``ProjectRegistry.maxStackBytesPolicyRefused⟩,
+   ⟨``Project.ClauseAccepted, ``ProjectRegistry.maxStackBytesPolicyUnknownRefused⟩,
    ⟨``Project.TableVersionsAccepted, ``ProjectRegistry.versionsAccepted⟩,
    ⟨``Project.TableVersionsAccepted, ``ProjectRegistry.policyVersionRefused⟩,
    ⟨``Project.TableVersionsAccepted, ``ProjectRegistry.assumptionsVersionRefused⟩,

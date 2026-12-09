@@ -5292,7 +5292,6 @@ ConcreteSpec.Project.Manifest.ssaWorkTicks?._sparseCasesOn_1.else_eq	propext
 ConcreteSpec.Project.Manifest.ssaWorkTicks?.eq_1	propext
 ConcreteSpec.Project.Manifest.ssaWorkTicks?.eq_2	propext
 ConcreteSpec.Project.Manifest.validate.eq_1	Classical.choice Quot.sound propext
-ConcreteSpec.Project.MaxStackBytesAccepted.eq_1	
 ConcreteSpec.Project.PinRefusal.missing.sizeOf_spec	
 ConcreteSpec.Project.PinRefusal.unsupported.inj	
 ConcreteSpec.Project.PinRefusal.unsupported.injEq	propext
@@ -5327,7 +5326,7 @@ ConcreteSpec.Project.assumptionDiff.eq_1
 ConcreteSpec.Project.assumptionDiff_mem	Quot.sound propext	+1 simp auxiliaries
 ConcreteSpec.Project.checkClause.eq_1	
 ConcreteSpec.Project.checkClause_correct	Quot.sound propext
-ConcreteSpec.Project.checkClause_maxStackBytes_correct	Quot.sound propext
+ConcreteSpec.Project.clauseRule.eq_1	
 ConcreteSpec.Project.instDecidableEqAssumptionDiff.decEq._proof_1	
 ConcreteSpec.Project.instDecidableEqAssumptionDiff.decEq._proof_2	
 ConcreteSpec.Project.instDecidableEqAssumptionDiff.decEq._proof_3	
@@ -5407,7 +5406,6 @@ ConcreteSpec.Project.instDecidableLanguagePinAccepted._aux_2.eq_1
 ConcreteSpec.Project.instDecidableLanguagePinAccepted._proof_1	
 ConcreteSpec.Project.instDecidableLanguagePinAccepted.eq_1	
 ConcreteSpec.Project.instDecidableLanguagePinAccepted.eq_2	
-ConcreteSpec.Project.maxStackBytesPolicyRule.eq_1	
 ConcreteSpec.Project.selectLanguage._sparseCasesOn_1.else_eq	propext
 ConcreteSpec.Project.selectLanguage._sparseCasesOn_2.else_eq	propext
 ConcreteSpec.Project.selectLanguage.eq_1	propext

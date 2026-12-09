@@ -89,7 +89,6 @@ def registeredRules : List RuleId :=
    ⟨``SourcePathSpan.OrderedOffsets, 2⟩,
    ⟨``SourcePathSpan.EndInSource, 2⟩, ⟨``SourcePathSpan.LineMatches, 2⟩,
    ⟨``SourcePathSpan.ColumnMatches, 2⟩, Project.languagePinRule, Project.clauseRule,
-   Project.maxStackBytesPolicyRule,
    Project.tableVersionRule, Project.Manifest.sizeRule, Project.Manifest.encodingRule,
    Project.Manifest.depthRule, Project.Manifest.syntaxRule, Project.Manifest.schemaItemRule,
    Project.Manifest.languageRulesVersionValueRule, Project.Manifest.ssaWorkTicksRule,

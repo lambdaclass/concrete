@@ -1,5 +1,7 @@
+import Lean.Elab.Command
 import ConcreteSpec.CoreEquations
 import Concrete.Parse
+import Concrete.Premises
 import Concrete.Slice0EndToEnd
 import Concrete.Driver.Registry
 import Concrete.Driver.Build
@@ -8,39 +10,51 @@ import ConcreteChecks.StageInterfaces.Slice0EndToEnd
 import ConcreteChecks.KernelRefl
 
 /-!
-# Registered-Producer Stack-Bound Controls (Round 2)
+# Registered-Producer Stack-Bound Controls (Round 3)
 
 Exercises `Concrete.Backend.StackBound`, `Concrete.Backend.StackBound.Slice0`, and
 `Concrete.Driver.Build` through the registered Slice 0 compiler pipeline (reusing
-`Concrete.Driver.KernelEval.runSparse`, `Driver.KernelEval.run_of_sparse`, and `Driver.run_erase`
-with no duplicate pipeline helpers), LCB's real `compileFunction (lcbFunctionJob output.body)`,
-the SCC-based O(|V| + |E|) call-graph analyzer, backend-parametric `FrameSizeSource`s, and
-`[policy] max-stack-bytes` driver enforcement / `concrete facts`.
+`Concrete.Driver.KernelEval.runSparse`, `Driver.KernelEval.run_of_sparse`, `Driver.run_erase`,
+and `ConcreteChecks.except_ok_of_isSome`), LCB's real `compileFunction (lcbFunctionJob output.body)`,
+the SCC-based expected-linear-time call-graph analyzer, backend-parametric `FrameSizeSource`s, and
+the 2026-12-09 interim Coordinator Ruling for `[policy] max-stack-bytes`.
 
 Controls covered:
-1. Registered Slice 0 programs (exact-bound acceptance + `Slice0MachineSoundness` vs 1-byte
-   over-limit refusal citing `MaxStackBytesAccepted@1` + 1-step MIR/assembly violation witness):
-   - `fn main() -> u8 { return 20 + 22; }` (32 B `.checked`, 64 B `.unchecked`, cross-route at 32 B)
+1. Registered Slice 0 internal LCB `concrete_body` body-frame controls (`analyzeSlice0BodyFrame`,
+   `Slice0BodyFrameSoundness`, and 1-step MIR/assembly tightness witnesses — strictly internal body
+   frame bytes excluding return address, saved frame pointer, `main`, `concrete_rt_write_all`,
+   startup, and libc; never compared against `[policy] max-stack-bytes`):
+   - `fn main() -> u8 { return 20 + 22; }` (32 B `.checked`, 64 B `.unchecked`)
    - `fn main() -> u8 { return 42; }` (0 B on both routes)
-   - `let a..c` multi-let phi-staging (64 B `.checked` with 63 B refusal, 192 B `.unchecked` with
-     4 phi-staging slots and 191 B refusal)
-2. Entry-order invariance & OD82 SCC controls (F1):
-   - Reviewer's `a ↔ b` reproducer (`a: .bounded 3`, `b: .forbidden`) from `a`, `b`, wrapper `[a, b]`,
+   - `let a..c` multi-let phi-staging (64 B `.checked`, 192 B `.unchecked` with 4 phi-staging slots)
+2. Entry-order invariance, OD82 SCC, and rule-ID controls:
+   - `a ↔ b` reproducer (`a: .bounded 3`, `b: .forbidden`) from `a`, `b`, wrapper `[a, b]`,
      wrapper `[b, a]`, wrapper `[a]`, and wrapper `[b]` — all yielding identical verdict & bound
    - Tight canonical `CallStack` witness on `a ↔ b` starting from `b`
    - Two-variant-in-same-SCC refusal (`.multipleComponentVariants`) from both entries
    - Distinct nested recursive SCCs (`{main}` calling `{f}`)
    - Unpermitted mutual recursion (`a ↔ b`, both `.forbidden`) from both entries
    - Direct self-recursion (forbidden & bounded), indirect, unresolved, foreign (unmodelled &
-     premise-isolated), duplicate function
-3. Linear-time scaling control (F5):
-   - 30-layer diamond chain (62 functions, 122 edges, `2^31` paths) verified fast by `decide`
-4. Backend-parametric `FrameSizeSource` controls (F2):
-   - `lcbPlanFrameSource`, synthetic `finalLinkedBinary "llvm"`, and fail-closed
-     `unavailableFrameSource "llvm"`
-5. Manifest `[policy] max-stack-bytes` → `Driver.imageStackBytesOf` → `enforceLCBInputBudget`
-   (accept vs exit-1 `POLICY` refusal citing `MaxStackBytesAccepted@1`) and `lcbStackFact` /
-   `llvmStackFact` (F4).
+     premise-isolated), duplicate function, and unique rule ID `ConcreteSpec.Project.ClauseAccepted@1`
+3. Expected-linear-time scaling controls (B1):
+   - 30-layer diamond chain (62 functions, 122 edges, `2^31` paths) verified by `decide +kernel`
+   - 4,000-function graphs (chain, ring SCC, star SCC, 2,000 chained 2-node SCCs, duplicate-at-end)
+     plus deterministic hash-index bucket-spread check on `buildFnIndex`
+4. Backend-parametric `FrameSizeSource` controls (F2 & F6b):
+   - Synthetic `finalLinkedBinary "llvm"` with distinct `callOverhead` and `foreignCallOverhead`
+   - Fail-closed `unavailableFrameSource "llvm"` and `unavailableFrameSource "lcb"`
+5. B2 interim Coordinator Ruling controls:
+   - `[policy] max-stack-bytes` (`1`, `31`, `32`, `8388608`, absent default) resolves via
+     `Driver.Project.resolve` / `Driver.imageStackBytesOf`;
+   - `Driver.productionProfile` keeps `maxImageStackBytes = Driver.productionImageStackBytes`
+     (`8388608`) on both LCB and LLVM (never instantiated with user `[policy] max-stack-bytes`);
+   - `Driver.build` succeeds on both LCB and LLVM (neither backend refuses or accepts a build on
+     the basis of LCB's 32-byte `planFrame` body-frame number alone);
+   - `Driver.lcbStackFact` and `Driver.llvmStackFact` BOTH report `status = "notEstablished"`,
+     `imageBoundBytes = none`, `policyStatus = "notEstablished"`, `accepted = false`, and
+     `rule = clauseRule` for every budget (`1`, `31`, `32`, `8388608`), while `lcbStackFact` keeps
+     `internalBodyFrameBytes = some 32` separate without comparing against budget;
+   - `Concrete.Premises.stackBudgetStatus ∈ Concrete.Premises.trustedBaseLines`.
 -/
 
 namespace ConcreteChecks.StageInterfaces.Backend.StackBound
@@ -51,13 +65,6 @@ open Concrete.Backend.StackBound
 open ConcreteSpec.Core ConcreteSpec.Core.SourcePathSpan ConcreteSpec.Project
 open ConcreteSpec.StageInterface ConcreteSpec.StageGrammar
 open LeanCompilerBackend.Verified
-
-/-- Extract an `.ok` witness from an `isSome` proof on `Except.toOption`. -/
-private theorem except_ok_of_isSome {ε α : Type} {x : Except ε α} (h : x.toOption.isSome = true) :
-    x = .ok (x.toOption.get h) := by
-  cases x with
-  | error _ => cases h
-  | ok _ => rfl
 
 /-- Extract the registered `Registry.pipeline` success directly from `Driver.KernelEval.runSparse`
 via `Driver.KernelEval.run_of_sparse` and `Driver.run_erase` (no duplicate `afterParse` chain). -/
@@ -80,47 +87,29 @@ private theorem pipeline_ok_of_sparse {profile : Profile} (passes : Passes slice
       rw [hRun] at hErase
       exact hErase.symm
 
-/-- Derive `checkLCBInputBudget` acceptance algebraically once `(planFrame output.body).frameBytes`
-is known, avoiding repeated kernel pipeline re-reduction. -/
-private theorem checkLCBInputBudget_ok_of_frameBytes {profile : Profile} {entry : FnId}
-    {output : LCBInput profile} {bound limit : Nat}
-    (hFrame : (planFrame output.body).frameBytes = bound) (hLe : bound ≤ limit) :
-    checkLCBInputBudget entry output limit = .ok ⟨entry, bound, limit, []⟩ := by
-  unfold checkLCBInputBudget checkSlice0Budget checkBudgetWithSource checkAnalysisBudget
-  rw [show analyzeWithSource lcbPlanFrameSource (slice0Skeleton entry output.body) entry =
-    .ok ⟨entry, bound, []⟩ by rw [← hFrame]; exact analyzeSlice0_eq entry output.body]
-  have hAcc : MaxStackBytesAccepted (limit, [], stackOnlyFacts entry (.ok ⟨entry, bound, []⟩)) := by
-    change (decide (bound ≤ limit) && true) = true
-    simp [hLe]
-  have hIsOk := (checkClause_maxStackBytes_correct limit []
-    (stackOnlyFacts entry (.ok ⟨entry, bound, []⟩))).mpr hAcc
-  cases hChk : checkClause ⟨.maxStackBytes limit, []⟩
-      (stackOnlyFacts entry (.ok ⟨entry, bound, []⟩)) with
-  | error e => simp [hChk, Except.isOk, Except.toBool] at hIsOk
-  | ok u => cases u; simp only [hChk]
+/-- Extract `Driver.build` success directly from `Driver.KernelEval.runSparse`. -/
+private theorem driverBuild_ok_of_sparse (backend : BackendKind) (target : Concrete.Backend.LCB.Target)
+    (ssaWork : Nat) (src : Source)
+    (h : ((Driver.KernelEval.runSparse
+        (Driver.production (Driver.productionProfile backend target ssaWork)) .checked src).bind
+          Except.toOption).isSome = true) :
+    Driver.build backend target ssaWork src =
+      .ok (((Driver.KernelEval.runSparse
+        (Driver.production (Driver.productionProfile backend target ssaWork)) .checked src).bind
+          Except.toOption).get h) := by
+  revert h
+  cases hSp : Driver.KernelEval.runSparse
+      (Driver.production (Driver.productionProfile backend target ssaWork)) .checked src with
+  | none => intro h; cases h
+  | some res =>
+    cases res with
+    | error _ => intro h; cases h
+    | ok out =>
+      intro _
+      rw [Driver.build_eq_run, Driver.KernelEval.run_of_sparse hSp]
+      rfl
 
-/-- Derive `checkLCBInputBudget` over-limit refusal algebraically once
-`(planFrame output.body).frameBytes` is known. -/
-private theorem checkLCBInputBudget_err_of_frameBytes {profile : Profile} {entry : FnId}
-    {output : LCBInput profile} {bound limit : Nat}
-    (hFrame : (planFrame output.body).frameBytes = bound) (hGt : limit < bound) :
-    ∃ refusal, checkLCBInputBudget entry output limit = .error refusal ∧
-      refusal.boundBytes = some bound ∧ refusal.analysisError = none ∧
-      refusal.ruleId = maxStackBytesPolicyRule := by
-  cases hRes : checkLCBInputBudget entry output limit with
-  | ok cert =>
-    obtain ⟨report, hAn, hCertEq, hLe, _, _⟩ := checkAnalysisBudget_ok hRes
-    rw [show analyzeWithSource lcbPlanFrameSource (slice0Skeleton entry output.body) entry =
-      .ok ⟨entry, bound, []⟩ by rw [← hFrame]; exact analyzeSlice0_eq entry output.body] at hAn
-    cases Except.ok.inj hAn
-    rw [hCertEq] at hLe
-    dsimp only at hLe
-    omega
-  | error refusal =>
-    obtain ⟨_, hBound, hErr, hRule, _, _, _⟩ := slice0_refusal_sound hRes
-    exact ⟨refusal, rfl, hFrame ▸ hBound, hErr, hRule⟩
-
-/-! ## 1. Registered Slice 0 Controls: `fn main() -> u8 { return 20 + 22; }` (32 B / 64 B) -/
+/-! ## 1. Registered Slice 0 Internal Body-Frame Controls: `fn main() -> u8 { return 20 + 22; }` (32 B / 64 B) -/
 
 section Add20_22
 
@@ -151,7 +140,7 @@ def addArtifact (route : Route) : FunctionArtifact :=
 theorem addCompiled (route : Route) :
     compileFunction (lcbFunctionJob (Slice0EndToEnd.output route).body) = .ok (addArtifact route) := by
   rw [← addFast_eq_output route]
-  exact except_ok_of_isSome (addCompiledFast_ok route)
+  exact ConcreteChecks.except_ok_of_isSome (addCompiledFast_ok route)
 
 set_option maxRecDepth 8192 in
 private theorem add_checked_frameBytes_fast :
@@ -171,87 +160,56 @@ theorem add_unchecked_frameBytes :
     (planFrame (Slice0EndToEnd.output .unchecked).body).frameBytes = 64 := by
   rw [← addFast_eq_output .unchecked]; exact add_unchecked_frameBytes_fast
 
-theorem add_checked_bound :
-    analyzeSlice0 slice0EntryId (Slice0EndToEnd.output .checked).body = .ok ⟨slice0EntryId, 32, []⟩ := by
-  rw [analyzeSlice0_eq, add_checked_frameBytes]
+theorem add_checked_body_frame_bound :
+    analyzeSlice0BodyFrame slice0EntryId (Slice0EndToEnd.output .checked).body =
+      .ok ⟨slice0EntryId, 32, []⟩ := by
+  rw [analyzeSlice0BodyFrame_eq, add_checked_frameBytes]
 
-theorem add_unchecked_bound :
-    analyzeSlice0 slice0EntryId (Slice0EndToEnd.output .unchecked).body = .ok ⟨slice0EntryId, 64, []⟩ := by
-  rw [analyzeSlice0_eq, add_unchecked_frameBytes]
+theorem add_unchecked_body_frame_bound :
+    analyzeSlice0BodyFrame slice0EntryId (Slice0EndToEnd.output .unchecked).body =
+      .ok ⟨slice0EntryId, 64, []⟩ := by
+  rw [analyzeSlice0BodyFrame_eq, add_unchecked_frameBytes]
 
-/-- Positive control (exact bound, `.checked`): `maxStackBytes = 32` is accepted. -/
-theorem add_checked_exact_accepted :
-    checkLCBInputBudget slice0EntryId (Slice0EndToEnd.output .checked) 32 =
-      .ok ⟨slice0EntryId, 32, 32, []⟩ :=
-  checkLCBInputBudget_ok_of_frameBytes add_checked_frameBytes (Nat.le_refl 32)
+/-- Internal body-frame machine soundness instantiated on the exact registered `.checked` output
+and LCB artifact (body frame bytes only; not a `[policy] max-stack-bytes` acceptance). -/
+theorem add_checked_body_frame_sound :
+    Slice0BodyFrameSoundness slice0EntryId (Slice0EndToEnd.output .checked).body
+      (addArtifact .checked) ⟨slice0EntryId, 32, []⟩ :=
+  lcbInput_body_frame_sound_lcb_machine (addCompiled .checked) add_checked_body_frame_bound
 
-/-- Soundness theorem instantiated on the exact registered `.checked` output and LCB artifact. -/
-theorem add_checked_exact_sound :
-    Slice0MachineSoundness slice0EntryId (Slice0EndToEnd.output .checked).body (addArtifact .checked) 32
-      ⟨slice0EntryId, 32, 32, []⟩ :=
-  lcbInput_sound_lcb_machine (addCompiled .checked) add_checked_exact_accepted
+/-- Body-frame tightness witness (1 byte below 32 B, `.checked`): both MIR and assembly exceed
+31 bytes of body frame depth in 1 step from every valid entry state. -/
+theorem add_checked_body_frame_tight_witness :
+    (∀ args s, Machine.EntryState (addArtifact .checked).code.stackMIR.parameters args
+        (addArtifact .checked).code.stackMIR.layout.frameBytes false s →
+      ∃ t, Machine.Step (Machine.stepMIR (addArtifact .checked).code.stackMIR) s t ∧
+        31 < stackDepth t.data) ∧
+    (∀ args s, Machine.EntryState (addArtifact .checked).code.assembly.parameters args
+        (addArtifact .checked).code.assembly.frameBytes true s →
+      ∃ t, Machine.Step (Machine.stepAssembly (addArtifact .checked).code.assembly) s t ∧
+        31 < stackDepth t.data) :=
+  slice0_body_frame_exceeds_witness (addCompiled .checked)
+    (by rw [add_checked_frameBytes]; omega)
 
-/-- Negative control (over-limit by 1 byte, `.checked`): the EXACT same registered output fails
-at `maxStackBytes = 31`, citing `MaxStackBytesAccepted@1`, refuting `MaxStackBytesAccepted`, and
-witnessing a 1-step MIR and assembly exceedance over 31 bytes. -/
-theorem add_checked_overlimit_witness :
-    ∃ refusal,
-      checkLCBInputBudget slice0EntryId (Slice0EndToEnd.output .checked) 31 = .error refusal ∧
-      31 < (planFrame (Slice0EndToEnd.output .checked).body).frameBytes ∧
-      refusal.boundBytes = some 32 ∧
-      refusal.ruleId = maxStackBytesPolicyRule ∧
-      validateRule refusal.ruleId = some registeredStackPolicyRule ∧
-      ¬ MaxStackBytesAccepted (31, [],
-          stackOnlyFacts slice0EntryId (analyzeSlice0 slice0EntryId (Slice0EndToEnd.output .checked).body)) ∧
-      (∀ args s, Machine.EntryState (addArtifact .checked).code.stackMIR.parameters args
-          (addArtifact .checked).code.stackMIR.layout.frameBytes false s →
-        ∃ t, Machine.Step (Machine.stepMIR (addArtifact .checked).code.stackMIR) s t ∧
-          31 < stackDepth t.data) ∧
-      (∀ args s, Machine.EntryState (addArtifact .checked).code.assembly.parameters args
-          (addArtifact .checked).code.assembly.frameBytes true s →
-        ∃ t, Machine.Step (Machine.stepAssembly (addArtifact .checked).code.assembly) s t ∧
-          31 < stackDepth t.data) := by
-  obtain ⟨refusal, hErr, hBound, _, _⟩ :=
-    checkLCBInputBudget_err_of_frameBytes add_checked_frameBytes (by omega : 31 < 32)
-  obtain ⟨hLt, _, _, hRule, hVal, hNot, hMach⟩ := slice0_refusal_sound hErr
-  obtain ⟨hMir, hAsm⟩ := hMach (addArtifact .checked) (addCompiled .checked)
-  exact ⟨refusal, hErr, hLt, hBound, hRule, hVal, hNot, hMir, hAsm⟩
+/-- Internal body-frame machine soundness instantiated on the exact registered `.unchecked` output. -/
+theorem add_unchecked_body_frame_sound :
+    Slice0BodyFrameSoundness slice0EntryId (Slice0EndToEnd.output .unchecked).body
+      (addArtifact .unchecked) ⟨slice0EntryId, 64, []⟩ :=
+  lcbInput_body_frame_sound_lcb_machine (addCompiled .unchecked) add_unchecked_body_frame_bound
 
-/-- Positive control (exact bound, `.unchecked`): `maxStackBytes = 64` is accepted and sound. -/
-theorem add_unchecked_exact_accepted :
-    checkLCBInputBudget slice0EntryId (Slice0EndToEnd.output .unchecked) 64 =
-      .ok ⟨slice0EntryId, 64, 64, []⟩ :=
-  checkLCBInputBudget_ok_of_frameBytes add_unchecked_frameBytes (Nat.le_refl 64)
-
-theorem add_unchecked_exact_sound :
-    Slice0MachineSoundness slice0EntryId (Slice0EndToEnd.output .unchecked).body (addArtifact .unchecked) 64
-      ⟨slice0EntryId, 64, 64, []⟩ :=
-  lcbInput_sound_lcb_machine (addCompiled .unchecked) add_unchecked_exact_accepted
-
-/-- Negative control (over-limit by 1 byte, `.unchecked`): `maxStackBytes = 63` is refused
-citing `MaxStackBytesAccepted@1`. -/
-theorem add_unchecked_overlimit_refused :
-    ∃ refusal,
-      checkLCBInputBudget slice0EntryId (Slice0EndToEnd.output .unchecked) 63 = .error refusal ∧
-      refusal.boundBytes = some 64 ∧
-      refusal.ruleId = maxStackBytesPolicyRule ∧
-      ¬ MaxStackBytesAccepted (63, [],
-          stackOnlyFacts slice0EntryId (analyzeSlice0 slice0EntryId (Slice0EndToEnd.output .unchecked).body)) := by
-  obtain ⟨refusal, hErr, hBound, _, hRule⟩ :=
-    checkLCBInputBudget_err_of_frameBytes add_unchecked_frameBytes (by omega : 63 < 64)
-  obtain ⟨_, _, _, _, _, hNot, _⟩ := slice0_refusal_sound hErr
-  exact ⟨refusal, hErr, hBound, hRule, hNot⟩
-
-/-- Cross-route budget separation: at 32 B, `.checked` (32 B) is accepted while `.unchecked`
-(64 B) is refused with `MaxStackBytesAccepted@1` on the exact same `.con` source. -/
-theorem add_unchecked_refused_at_32 :
-    ∃ refusal,
-      checkLCBInputBudget slice0EntryId (Slice0EndToEnd.output .unchecked) 32 = .error refusal ∧
-      refusal.boundBytes = some 64 ∧
-      refusal.ruleId = maxStackBytesPolicyRule := by
-  obtain ⟨refusal, hErr, hBound, _, hRule⟩ :=
-    checkLCBInputBudget_err_of_frameBytes add_unchecked_frameBytes (by omega : 32 < 64)
-  exact ⟨refusal, hErr, hBound, hRule⟩
+/-- Body-frame tightness witness (1 byte below 64 B, `.unchecked`): both MIR and assembly exceed
+63 bytes (and 32 bytes) of body frame depth in 1 step. -/
+theorem add_unchecked_body_frame_tight_witness :
+    (∀ args s, Machine.EntryState (addArtifact .unchecked).code.stackMIR.parameters args
+        (addArtifact .unchecked).code.stackMIR.layout.frameBytes false s →
+      ∃ t, Machine.Step (Machine.stepMIR (addArtifact .unchecked).code.stackMIR) s t ∧
+        63 < stackDepth t.data) ∧
+    (∀ args s, Machine.EntryState (addArtifact .unchecked).code.assembly.parameters args
+        (addArtifact .unchecked).code.assembly.frameBytes true s →
+      ∃ t, Machine.Step (Machine.stepAssembly (addArtifact .unchecked).code.assembly) s t ∧
+        63 < stackDepth t.data) :=
+  slice0_body_frame_exceeds_witness (addCompiled .unchecked)
+    (by rw [add_unchecked_frameBytes]; omega)
 
 end Add20_22
 
@@ -287,24 +245,23 @@ def constArtifact (route : Route) : FunctionArtifact :=
 
 theorem constCompiled (route : Route) :
     compileFunction (lcbFunctionJob (constOutput route).body) = .ok (constArtifact route) :=
-  except_ok_of_isSome (constCompiled_ok route)
+  ConcreteChecks.except_ok_of_isSome (constCompiled_ok route)
 
 set_option maxRecDepth 8192 in
 theorem const_frameBytes (route : Route) :
     (planFrame (constOutput route).body).frameBytes = 0 := by
   cases route <;> decide +kernel
 
-/-- Zero-frame exactness control: `return 42;` compiles to a 0-byte frame on both routes,
-passes even at `maxStackBytes = 0`, and meets `Slice0MachineSoundness`. -/
-theorem const_zero_frame_accepted (route : Route) :
-    checkLCBInputBudget slice0EntryId (constOutput route) 0 =
-      .ok ⟨slice0EntryId, 0, 0, []⟩ :=
-  checkLCBInputBudget_ok_of_frameBytes (const_frameBytes route) (Nat.le_refl 0)
+theorem const_zero_body_frame_bound (route : Route) :
+    analyzeSlice0BodyFrame slice0EntryId (constOutput route).body = .ok ⟨slice0EntryId, 0, []⟩ := by
+  rw [analyzeSlice0BodyFrame_eq, const_frameBytes route]
 
-theorem const_zero_frame_sound (route : Route) :
-    Slice0MachineSoundness slice0EntryId (constOutput route).body (constArtifact route) 0
-      ⟨slice0EntryId, 0, 0, []⟩ :=
-  lcbInput_sound_lcb_machine (constCompiled route) (const_zero_frame_accepted route)
+/-- Zero-frame exactness control: `return 42;` compiles to a 0-byte body frame on both routes
+and satisfies `Slice0BodyFrameSoundness`. -/
+theorem const_zero_body_frame_sound (route : Route) :
+    Slice0BodyFrameSoundness slice0EntryId (constOutput route).body (constArtifact route)
+      ⟨slice0EntryId, 0, []⟩ :=
+  lcbInput_body_frame_sound_lcb_machine (constCompiled route) (const_zero_body_frame_bound route)
 
 end ZeroFrame
 
@@ -344,7 +301,7 @@ def letArtifact (route : Route) : FunctionArtifact :=
 
 theorem letCompiled (route : Route) :
     compileFunction (lcbFunctionJob (letOutput route).body) = .ok (letArtifact route) :=
-  except_ok_of_isSome (letCompiled_ok route)
+  ConcreteChecks.except_ok_of_isSome (letCompiled_ok route)
 
 set_option maxRecDepth 16384 in
 /-- Unchecked lowering of `let3` allocates 19 value slots and 4 phi-staging slots in `planFrame`,
@@ -359,63 +316,47 @@ theorem let_checked_frameBytes :
     (planFrame (letOutput .checked).body).frameBytes = 64 := by
   decide +kernel
 
-theorem let_unchecked_exact_accepted :
-    checkLCBInputBudget slice0EntryId (letOutput .unchecked) 192 =
-      .ok ⟨slice0EntryId, 192, 192, []⟩ :=
-  checkLCBInputBudget_ok_of_frameBytes let_unchecked_has_phi_staging.2 (Nat.le_refl 192)
+theorem let_unchecked_body_frame_bound :
+    analyzeSlice0BodyFrame slice0EntryId (letOutput .unchecked).body =
+      .ok ⟨slice0EntryId, 192, []⟩ := by
+  rw [analyzeSlice0BodyFrame_eq, let_unchecked_has_phi_staging.2]
 
-theorem let_unchecked_exact_sound :
-    Slice0MachineSoundness slice0EntryId (letOutput .unchecked).body (letArtifact .unchecked) 192
-      ⟨slice0EntryId, 192, 192, []⟩ :=
-  lcbInput_sound_lcb_machine (letCompiled .unchecked) let_unchecked_exact_accepted
+theorem let_unchecked_body_frame_sound :
+    Slice0BodyFrameSoundness slice0EntryId (letOutput .unchecked).body (letArtifact .unchecked)
+      ⟨slice0EntryId, 192, []⟩ :=
+  lcbInput_body_frame_sound_lcb_machine (letCompiled .unchecked) let_unchecked_body_frame_bound
 
-theorem let_unchecked_overlimit_witness :
-    ∃ refusal,
-      checkLCBInputBudget slice0EntryId (letOutput .unchecked) 191 = .error refusal ∧
-      191 < (planFrame (letOutput .unchecked).body).frameBytes ∧
-      refusal.boundBytes = some 192 ∧
-      refusal.ruleId = maxStackBytesPolicyRule ∧
-      (∀ args s, Machine.EntryState (letArtifact .unchecked).code.assembly.parameters args
-          (letArtifact .unchecked).code.assembly.frameBytes true s →
-        ∃ t, Machine.Step (Machine.stepAssembly (letArtifact .unchecked).code.assembly) s t ∧
-          191 < stackDepth t.data) := by
-  obtain ⟨refusal, hErr, hBound, _, hRule⟩ :=
-    checkLCBInputBudget_err_of_frameBytes let_unchecked_has_phi_staging.2 (by omega : 191 < 192)
-  obtain ⟨hLt, _, _, _, _, _, hMach⟩ := slice0_refusal_sound hErr
-  obtain ⟨_, hAsm⟩ := hMach (letArtifact .unchecked) (letCompiled .unchecked)
-  exact ⟨refusal, hErr, hLt, hBound, hRule, hAsm⟩
+theorem let_unchecked_body_frame_tight_witness :
+    ∀ args s, Machine.EntryState (letArtifact .unchecked).code.assembly.parameters args
+        (letArtifact .unchecked).code.assembly.frameBytes true s →
+      ∃ t, Machine.Step (Machine.stepAssembly (letArtifact .unchecked).code.assembly) s t ∧
+        191 < stackDepth t.data :=
+  (slice0_body_frame_exceeds_witness (letCompiled .unchecked)
+    (by rw [let_unchecked_has_phi_staging.2]; omega)).2
 
-theorem let_checked_exact_accepted :
-    checkLCBInputBudget slice0EntryId (letOutput .checked) 64 =
-      .ok ⟨slice0EntryId, 64, 64, []⟩ :=
-  checkLCBInputBudget_ok_of_frameBytes let_checked_frameBytes (Nat.le_refl 64)
+theorem let_checked_body_frame_bound :
+    analyzeSlice0BodyFrame slice0EntryId (letOutput .checked).body =
+      .ok ⟨slice0EntryId, 64, []⟩ := by
+  rw [analyzeSlice0BodyFrame_eq, let_checked_frameBytes]
 
-theorem let_checked_exact_sound :
-    Slice0MachineSoundness slice0EntryId (letOutput .checked).body (letArtifact .checked) 64
-      ⟨slice0EntryId, 64, 64, []⟩ :=
-  lcbInput_sound_lcb_machine (letCompiled .checked) let_checked_exact_accepted
+theorem let_checked_body_frame_sound :
+    Slice0BodyFrameSoundness slice0EntryId (letOutput .checked).body (letArtifact .checked)
+      ⟨slice0EntryId, 64, []⟩ :=
+  lcbInput_body_frame_sound_lcb_machine (letCompiled .checked) let_checked_body_frame_bound
 
-/-- Negative control (F7: over-limit by 1 byte on `let .checked`): `64 B` fails at `63 B` with
-`MaxStackBytesAccepted@1` and 1-step MIR/assembly violation witnesses. -/
-theorem let_checked_overlimit_witness :
-    ∃ refusal,
-      checkLCBInputBudget slice0EntryId (letOutput .checked) 63 = .error refusal ∧
-      63 < (planFrame (letOutput .checked).body).frameBytes ∧
-      refusal.boundBytes = some 64 ∧
-      refusal.ruleId = maxStackBytesPolicyRule ∧
-      (∀ args s, Machine.EntryState (letArtifact .checked).code.stackMIR.parameters args
-          (letArtifact .checked).code.stackMIR.layout.frameBytes false s →
-        ∃ t, Machine.Step (Machine.stepMIR (letArtifact .checked).code.stackMIR) s t ∧
-          63 < stackDepth t.data) ∧
-      (∀ args s, Machine.EntryState (letArtifact .checked).code.assembly.parameters args
-          (letArtifact .checked).code.assembly.frameBytes true s →
-        ∃ t, Machine.Step (Machine.stepAssembly (letArtifact .checked).code.assembly) s t ∧
-          63 < stackDepth t.data) := by
-  obtain ⟨refusal, hErr, hBound, _, hRule⟩ :=
-    checkLCBInputBudget_err_of_frameBytes let_checked_frameBytes (by omega : 63 < 64)
-  obtain ⟨hLt, _, _, _, _, _, hMach⟩ := slice0_refusal_sound hErr
-  obtain ⟨hMir, hAsm⟩ := hMach (letArtifact .checked) (letCompiled .checked)
-  exact ⟨refusal, hErr, hLt, hBound, hRule, hMir, hAsm⟩
+/-- Body-frame tightness witness (1 byte below 64 B on `let .checked`): both MIR and assembly
+exceed 63 bytes of body frame depth in 1 step. -/
+theorem let_checked_body_frame_tight_witness :
+    (∀ args s, Machine.EntryState (letArtifact .checked).code.stackMIR.parameters args
+        (letArtifact .checked).code.stackMIR.layout.frameBytes false s →
+      ∃ t, Machine.Step (Machine.stepMIR (letArtifact .checked).code.stackMIR) s t ∧
+        63 < stackDepth t.data) ∧
+    (∀ args s, Machine.EntryState (letArtifact .checked).code.assembly.parameters args
+        (letArtifact .checked).code.assembly.frameBytes true s →
+      ∃ t, Machine.Step (Machine.stepAssembly (letArtifact .checked).code.assembly) s t ∧
+        63 < stackDepth t.data) :=
+  slice0_body_frame_exceeds_witness (letCompiled .checked)
+    (by rw [let_checked_frameBytes]; omega)
 
 end MultiLetPhi
 
@@ -444,8 +385,8 @@ OD82 measure `.bounded 3` and `b` is `.forbidden`, with exit `b → h`.
 * `maxInEdge({a, b}) = max(32 + 16, 48 + 16) = 64`
 * `maxExit({a, b}) = max(32, 48 + 16 + 16) = 80`
 * `compBound({a, b}) = 3 * 64 + 80 = 272` bytes
-Every entry order (`a`, `b`, `wrap [a, b]`, `wrap [b, a]`, `wrap [a]`, `wrap [b]`) MUST produce
-the exact same verdict and bound! -/
+Every entry order (`a`, `b`, `wrap [a, b]`, `wrap [b, a]`, `wrap [a]`, `wrap [b]`) produces
+the exact same verdict and bound. -/
 private def mutualOrderGraph : CallGraph :=
   { functions :=
       [ { id := fnA, frameBytes := 32, recursion := .bounded 3,
@@ -493,10 +434,9 @@ theorem f1_reproducer_budget_entry_b :
       .error ⟨⟨fnB, .maxStackBytes 271, .function, .contradicted⟩, some 272, none⟩ := by
   decide
 
-/-- Concrete dynamic `CallStack` entering `a ↔ b` at `b` (`b → a → b → a → b`? No, 3 in-SCC edges:
-`b → a → b → a` exiting to leaf, or `a → b → a → b → h`: 3 in-SCC edges + exit `b → h` =
-`48+16 + 32+16 + 48+16 + 32 = 208 ≤ 272` starting at `b`!) instantiating
-`checkStackBudget_callStack_sound` with canonical `SameSCC` `RespectsRecursion`. -/
+/-- Concrete dynamic `CallStack` entering `a ↔ b` at `b` (`b → a → b → a`, 3 in-SCC edges =
+`48+16 + 32+16 + 48+16 + 32 = 208 ≤ 272`) instantiating `checkStackBudget_callStack_sound` with
+canonical `SameSCC` `RespectsRecursion`. -/
 theorem f1_reproducer_callStack_from_b :
     let cs : CallStack :=
       .frame fnB 48 16 (.frame fnA 32 16 (.frame fnB 48 16 (.leaf fnA 32)))
@@ -614,7 +554,6 @@ theorem diamond_callStack_tight :
   have hVal : cs.Valid diamondGraph := by
     simp [cs, CallStack.Valid, diamondGraph, CallGraph.lookup, CallStack.root,
       fnMain, fnF, fnG, fnH, fnId]
-  -- Every node in `diamondGraph` is in its own singleton SCC, so `InSCCPrefix` can only have `k = 0`.
   have hNoOutH : ∀ u, DirectEdge diamondGraph fnH u → False := by
     intro u ⟨fn, ov, hLook, hCall⟩
     have hEq : fn = ⟨fnH, 64, .forbidden, []⟩ := by
@@ -667,7 +606,7 @@ theorem diamond_callStack_tight :
   exact ⟨rfl, hBound⟩
 
 /-- Direct recursion without variant permission is refused fail-closed citing
-`MaxStackBytesAccepted@1`. -/
+`ConcreteSpec.Project.ClauseAccepted@1` (`clauseRule`). -/
 private def forbiddenSelfRecGraph : CallGraph :=
   { functions :=
       [ { id := fnMain, frameBytes := 32, recursion := .forbidden,
@@ -681,10 +620,11 @@ theorem forbidden_self_rec_refused :
 
 theorem forbidden_self_rec_cites_rule :
     (StackBudgetRefusal.mk ⟨fnMain, .maxStackBytes 4096, .function, .unknown⟩ none
-      (some (.unboundedRecursion [fnMain]))).ruleId = maxStackBytesPolicyRule ∧
-    ¬ MaxStackBytesAccepted (4096, [],
+      (some (.unboundedRecursion [fnMain]))).ruleId = clauseRule ∧
+    validateRule clauseRule = some registeredStackPolicyRule ∧
+    ¬ ClauseAccepted (⟨.maxStackBytes 4096, []⟩,
         stackOnlyFacts fnMain (analyzeCallGraph forbiddenSelfRecGraph fnMain)) := by
-  refine ⟨rfl, ?_⟩
+  refine ⟨rfl, validateRule_stackPolicyRule, ?_⟩
   intro hAcc
   have hOk := (checkStackBudget_isOk_iff forbiddenSelfRecGraph fnMain 4096 []).mpr hAcc
   rw [forbidden_self_rec_refused] at hOk
@@ -827,7 +767,7 @@ theorem duplicate_fn_refused :
         some (.duplicateFunction fnMain)⟩ := by
   decide
 
-/-! ## 5. F5 Scaling Control: 30-Layer Diamond Chain (`2^31` Paths, Linear-Time Memoized DP) -/
+/-! ## 5. B1 Expected-Linear-Time Scaling Controls (Diamond Chain + 4,000-Function Graphs) -/
 
 /-- Build an `N`-layer diamond chain: `root (16)` → `(L_0, R_0)` → ... → `(L_{N-1}, R_{N-1})`
 → `sink (16)` with `2 * N + 2` nodes, `4 * N + 2` edges, and `2^(N + 1)` distinct call paths.
@@ -853,8 +793,8 @@ private def diamondChain (layers : Nat) : CallGraph :=
   { functions := rootNode :: ((List.range layers).flatMap layerNodes) ++ [sinkNode] }
 
 set_option maxRecDepth 16384 in
-/-- F5 control: 30-layer diamond chain (62 functions, 122 edges, `2^31 > 2.1 billion` paths)
-computes the exact bound `48 * 30 + 48 = 1488` bytes in O(|V| + |E|) time. -/
+/-- Exponential-path DAG control: 30-layer diamond chain (62 functions, 122 edges,
+`2^31 > 2.1 billion` paths) computes the exact bound `48 * 30 + 48 = 1488` bytes. -/
 theorem f5_diamond_chain_30_fast :
     analyzeCallGraph (diamondChain 30) fnMain = .ok ⟨fnMain, 1488, []⟩ ∧
     checkStackBudget (diamondChain 30) fnMain 1488 [] = .ok ⟨fnMain, 1488, 1488, []⟩ ∧
@@ -862,136 +802,261 @@ theorem f5_diamond_chain_30_fast :
       .error ⟨⟨fnMain, .maxStackBytes 1487, .function, .contradicted⟩, some 1488, none⟩ := by
   decide +kernel
 
-/-! ## 6. F2 Backend-Parametric `FrameSizeSource` Controls -/
+/-- Linear call chain of `n` functions (`c_0 → c_1 → ... → c_{n-1}`), each 16 B, 0 overhead.
+Exact bound = `16 * n`. -/
+private def chainGraph (n : Nat) : CallGraph :=
+  let fns := (List.range n).map fun i =>
+    { id := fnId s!"c_{i}", frameBytes := 16, recursion := .forbidden,
+      calls := if i + 1 < n then [.direct (fnId s!"c_{i + 1}") 0] else [] }
+  { functions := fns }
+
+/-- Single `n`-node cyclic ring SCC (`r_0 → r_1 → ... → r_{n-1} → r_0`) with `.bounded 5` on
+`r_0`, each 16 B, 0 overhead. Exact bound = `5 * 16 + 16 = 96`. -/
+private def ringGraph (n : Nat) : CallGraph :=
+  let fns := (List.range n).map fun i =>
+    { id := fnId s!"r_{i}", frameBytes := 16,
+      recursion := if i == 0 then .bounded 5 else .forbidden,
+      calls := [.direct (fnId s!"r_{(i + 1) % n}") 0] }
+  { functions := fns }
+
+/-- Single `n`-node star SCC: hub `s_0` (`.bounded 3`) calls all spokes `s_1..s_{n-1}`, and each
+spoke calls `s_0`; each 16 B, 0 overhead. Exact bound = `3 * 16 + 16 = 64`. -/
+private def starSCCGraph (n : Nat) : CallGraph :=
+  let hubCalls := (List.range (n - 1)).map fun j => .direct (fnId s!"s_{j + 1}") 0
+  let hub : FunctionSummary :=
+    { id := fnId "s_0", frameBytes := 16, recursion := .bounded 3, calls := hubCalls }
+  let spokes := (List.range (n - 1)).map fun j =>
+    { id := fnId s!"s_{j + 1}", frameBytes := 16, recursion := .forbidden,
+      calls := [.direct (fnId "s_0") 0] }
+  { functions := hub :: spokes }
+
+/-- `pairs` chained 2-node cyclic SCCs (`2 * pairs` functions total): each pair `(pa_i, pb_i)` has
+`pa_i` (`.bounded 1`, 8 B, calls `pb_i` with overhead 8) and `pb_i` (`.forbidden`, 8 B, calls
+`pa_i` with overhead 8 and `pa_{i+1}` with overhead 8 if `i + 1 < pairs`).
+Exact bound for `pairs ≥ 1` is `32 * pairs - 8`. -/
+private def disjointPairsGraph (pairs : Nat) : CallGraph :=
+  let fns := (List.range pairs).flatMap fun i =>
+    let a := fnId s!"pa_{i}"
+    let b := fnId s!"pb_{i}"
+    let next := if i + 1 < pairs then [.direct (fnId s!"pa_{i + 1}") 8] else []
+    [ { id := a, frameBytes := 8, recursion := .bounded 1, calls := [.direct b 8] }
+    , { id := b, frameBytes := 8, recursion := .forbidden, calls := .direct a 8 :: next } ]
+  { functions := fns }
+
+/-- `n` distinct functions followed by a duplicate of `c_0` at the end. -/
+private def dupAtEndGraph (n : Nat) : CallGraph :=
+  let base := (chainGraph n).functions
+  { functions := base ++ [{ id := fnId "c_0", frameBytes := 16, recursion := .forbidden, calls := [] }] }
+
+-- B1 large-graph control (4,000 functions across all four topologies + duplicate-at-end +
+-- deterministic hash-index bucket distribution check).
+open Lean Elab Command in
+run_cmd liftCoreM do
+  let n := 4000
+  let chain := chainGraph n
+  -- Deterministic hash-index verification on 4,000 functions: power-of-2 table >= 2*n,
+  -- total entries = n, and bounded max bucket chain (catches regression to a single bucket / list).
+  match buildFnIndex chain.functions.toArray with
+  | .error dup => throwError s!"B1 control: unexpected duplicate in chainGraph {n}: {dup.name.text}"
+  | .ok idx =>
+    let mut total := 0
+    let mut maxBucket := 0
+    for bk in idx.buckets do
+      total := total + bk.length
+      if bk.length > maxBucket then maxBucket := bk.length
+    unless idx.buckets.size == 8192 && total == n && maxBucket ≤ 12 do
+      throwError s!"B1 control: bad FnIndex spread (buckets={idx.buckets.size}, total={total}, maxBucket={maxBucket})"
+  unless analyzeCallGraph chain (fnId "c_0") == .ok ⟨fnId "c_0", 16 * n, []⟩ do
+    throwError s!"B1 control: chainGraph {n} returned wrong bound"
+  unless analyzeCallGraph (ringGraph n) (fnId "r_0") == .ok ⟨fnId "r_0", 96, []⟩ do
+    throwError s!"B1 control: ringGraph {n} returned wrong bound"
+  unless analyzeCallGraph (starSCCGraph n) (fnId "s_0") == .ok ⟨fnId "s_0", 64, []⟩ do
+    throwError s!"B1 control: starSCCGraph {n} returned wrong bound"
+  let pairs := 2000
+  unless analyzeCallGraph (disjointPairsGraph pairs) (fnId "pa_0") ==
+      .ok ⟨fnId "pa_0", 32 * pairs - 8, []⟩ do
+    throwError s!"B1 control: disjointPairsGraph {pairs} returned wrong bound"
+  unless analyzeCallGraph (dupAtEndGraph n) (fnId "c_0") == .error (.duplicateFunction (fnId "c_0")) do
+    throwError s!"B1 control: dupAtEndGraph {n} did not refuse duplicate"
+
+/-! ## 6. F2 & F6b Backend-Parametric `FrameSizeSource` Controls -/
 
 private def twoFnSkeleton : CallGraphSkeleton Nat :=
   { functions :=
       [ { id := fnMain, payload := 48, recursion := .forbidden, calls := [.direct fnH] }
       , { id := fnH, payload := 64, recursion := .forbidden, calls := [] } ] }
 
+private def foreignOverheadSkeleton : CallGraphSkeleton Nat :=
+  { functions :=
+      [ { id := fnMain, payload := 32, recursion := .forbidden,
+          calls := [.foreign "concrete_rt_write_all" (some (128, premForeign))] } ] }
+
 private def mockLinkedLLVMFrameSource : FrameSizeSource Nat where
   kind := .finalLinkedBinary "llvm"
   frameBytes := fun n => some n
   callOverhead := fun _ _ => 16
+  foreignCallOverhead := fun _ sym => if sym == "concrete_rt_write_all" then 24 else 8
   sourcePremises := []
 
-/-- Backend-parametric analyzer accepts a linked-binary `FrameSizeSource` (exact 128 B bound)
-and fails closed with `.missingFrameSize` on `unavailableFrameSource "llvm"`. -/
+/-- Backend-parametric analyzer accepts a linked-binary `FrameSizeSource` (exact 128 B direct
+bound), applies `foreignCallOverhead` (24 B, distinct from `callOverhead` 16 B, giving
+`32 + 24 + 128 = 184` B on `.foreign`, isolating F6b), and fails closed with `.missingFrameSize`
+on BOTH `unavailableFrameSource "llvm"` and `unavailableFrameSource "lcb"`. -/
 theorem f2_backend_parametric_sources :
     checkBudgetWithSource mockLinkedLLVMFrameSource twoFnSkeleton fnMain 128 [] =
       .ok ⟨fnMain, 128, 128, []⟩ ∧
     checkBudgetWithSource mockLinkedLLVMFrameSource twoFnSkeleton fnMain 127 [] =
       .error ⟨⟨fnMain, .maxStackBytes 127, .function, .contradicted⟩, some 128, none⟩ ∧
+    checkBudgetWithSource mockLinkedLLVMFrameSource foreignOverheadSkeleton fnMain 184 [premForeign] =
+      .ok ⟨fnMain, 184, 184, [premForeign]⟩ ∧
+    checkBudgetWithSource mockLinkedLLVMFrameSource foreignOverheadSkeleton fnMain 183 [premForeign] =
+      .error ⟨⟨fnMain, .maxStackBytes 183, .function, .contradicted⟩, some 184, none⟩ ∧
     checkBudgetWithSource (unavailableFrameSource "llvm") twoFnSkeleton fnMain 4096 [] =
+      .error ⟨⟨fnMain, .maxStackBytes 4096, .function, .unknown⟩, none,
+        some (.missingFrameSize fnMain)⟩ ∧
+    checkBudgetWithSource (unavailableFrameSource "lcb") twoFnSkeleton fnMain 4096 [] =
       .error ⟨⟨fnMain, .maxStackBytes 4096, .function, .unknown⟩, none,
         some (.missingFrameSize fnMain)⟩ := by
   decide
 
-/-! ## 7. F4 Manifest → Driver Enforcement → `concrete facts` Controls -/
+/-! ## 7. B2 Interim Coordinator Ruling Controls (`notEstablished` on Both Backends, `P_image_stack` Fixed at 8 MiB) -/
 
-private theorem lcbStackFact_of_frameBytes {profile : Profile} {output : LCBInput profile}
-    {bound budget : Nat} (hFrame : (planFrame output.body).frameBytes = bound) :
-    (Driver.lcbStackFact output budget).boundBytes = some bound ∧
-    (Driver.lcbStackFact output budget).accepted = decide (bound ≤ budget) ∧
-    (Driver.lcbStackFact output budget).rule = maxStackBytesPolicyRule := by
-  have hAn : analyzeSlice0 slice0EntryId output.body = .ok ⟨slice0EntryId, bound, []⟩ := by
-    rw [analyzeSlice0_eq, hFrame]
-  unfold Driver.lcbStackFact
-  dsimp only
-  rw [hAn]
-  by_cases hLe : bound ≤ budget
-  · rw [checkLCBInputBudget_ok_of_frameBytes hFrame hLe]
-    simp [hLe, stackPolicyRule]
-  · obtain ⟨ref, hErr, _, _, _⟩ :=
-      checkLCBInputBudget_err_of_frameBytes hFrame (by omega : budget < bound)
-    rw [hErr]
-    simp [hLe, stackPolicyRule]
-
-private theorem enforceLCBInputBudget_of_frameBytes_ok {profile : Profile} {output : LCBInput profile}
-    {bound budget : Nat} (hFrame : (planFrame output.body).frameBytes = bound) (hLe : bound ≤ budget) :
-    enforceLCBInputBudget output budget = .ok ⟨slice0EntryId, bound, budget, []⟩ := by
-  unfold enforceLCBInputBudget
-  rw [checkLCBInputBudget_ok_of_frameBytes hFrame hLe]
-
-private theorem enforceLCBInputBudget_of_frameBytes_err {profile : Profile} {output : LCBInput profile}
-    {bound budget : Nat} (hFrame : (planFrame output.body).frameBytes = bound) (hGt : budget < bound) :
-    ∃ r, enforceLCBInputBudget output budget = .error r ∧
-      r.exitCode = 1 ∧ r.code = "POLICY" ∧
-      (r.diagnosticAt maxStackBytesPolicyRule).isSome = true := by
-  obtain ⟨ref, hChk, _, _, _⟩ := checkLCBInputBudget_err_of_frameBytes hFrame hGt
-  cases hE : enforceLCBInputBudget output budget with
-  | ok c =>
-    have := enforceLCBInputBudget_ok hE
-    rw [hChk] at this; cases this
-  | error r =>
-    obtain ⟨hExit, hCode, hDiag, _, _⟩ := enforceLCBInputBudget_refusal hE
-    exact ⟨r, rfl, hExit, hCode, hDiag⟩
-
-private def manifest32 : ByteArray :=
-  "language-rules-version = \"0.1\"\n[policy]\nmax-stack-bytes = 32\n".toUTF8
+private def manifest1 : ByteArray :=
+  "language-rules-version = \"0.1\"\n[policy]\nmax-stack-bytes = 1\n".toUTF8
 
 private def manifest31 : ByteArray :=
   "language-rules-version = \"0.1\"\n[policy]\nmax-stack-bytes = 31\n".toUTF8
 
-/-- End-to-end F4 control: `[policy] max-stack-bytes` decoded by `Driver.Project.resolve` threads
-through `Driver.imageStackBytesOf` into `enforceLCBInputBudget` (accepting at 32 B, refusing at
-31 B with exit code `1`, `POLICY`, and `MaxStackBytesAccepted@1`), and into `lcbStackFact` /
-`llvmStackFact` for `concrete facts`. -/
-theorem f4_manifest_enforcement_and_facts :
-    (match Driver.Project.resolve (some manifest32) with
-     | .ok r => Driver.imageStackBytesOf r.settings = 32
+private def manifest32 : ByteArray :=
+  "language-rules-version = \"0.1\"\n[policy]\nmax-stack-bytes = 32\n".toUTF8
+
+private def manifest8M : ByteArray :=
+  "language-rules-version = \"0.1\"\n[policy]\nmax-stack-bytes = 8388608\n".toUTF8
+
+set_option maxRecDepth 8192 in
+private theorem prodLCBSparse_ok :
+    ((Driver.KernelEval.runSparse
+        (Driver.production (Driver.productionProfile .lcb .aarch64Macos Driver.productionSSAWork))
+        .checked Slice0EndToEnd.source).bind Except.toOption).isSome = true := by
+  decide +kernel
+
+set_option maxRecDepth 8192 in
+private theorem prodLLVMSparse_ok :
+    ((Driver.KernelEval.runSparse
+        (Driver.production (Driver.productionProfile .llvm .aarch64Macos Driver.productionSSAWork))
+        .checked Slice0EndToEnd.source).bind Except.toOption).isSome = true := by
+  decide +kernel
+
+/-- Both `Driver.build .lcb` and `Driver.build .llvm` succeed on `fn main() -> u8 { return 20 + 22; }`
+at the fixed 8 MiB OS-provisioning profile (`Driver.productionImageStackBytes`), never refusing
+or accepting on the basis of LCB's internal 32-byte `planFrame` body-frame size alone. -/
+theorem b2_both_backends_build_and_keep_8mib_profile :
+    (Driver.productionProfile .lcb .aarch64Macos Driver.productionSSAWork).maxImageStackBytes =
+      Driver.productionImageStackBytes ∧
+    (Driver.productionProfile .llvm .aarch64Macos Driver.productionSSAWork).maxImageStackBytes =
+      Driver.productionImageStackBytes ∧
+    Driver.productionImageStackBytes = 8 * 1024 * 1024 ∧
+    (Driver.build .lcb .aarch64Macos Driver.productionSSAWork Slice0EndToEnd.source).isOk = true ∧
+    (Driver.build .llvm .aarch64Macos Driver.productionSSAWork Slice0EndToEnd.source).isOk = true := by
+  have hLcb := driverBuild_ok_of_sparse .lcb .aarch64Macos Driver.productionSSAWork
+    Slice0EndToEnd.source prodLCBSparse_ok
+  have hLlvm := driverBuild_ok_of_sparse .llvm .aarch64Macos Driver.productionSSAWork
+    Slice0EndToEnd.source prodLLVMSparse_ok
+  refine ⟨rfl, rfl, rfl, ?_, ?_⟩
+  · rw [hLcb]; rfl
+  · rw [hLlvm]; rfl
+
+private theorem lcbStackFact_notEstablished_of_frameBytes {profile : Profile}
+    {output : LCBInput profile} {bodyFrame budget : Nat}
+    (hFrame : (planFrame output.body).frameBytes = bodyFrame) :
+    (Driver.lcbStackFact output budget).status = "notEstablished" ∧
+    (Driver.lcbStackFact output budget).imageBoundBytes = none ∧
+    (Driver.lcbStackFact output budget).internalBodyFrameBytes = some bodyFrame ∧
+    (Driver.lcbStackFact output budget).budgetBytes = budget ∧
+    (Driver.lcbStackFact output budget).policyStatus = "notEstablished" ∧
+    (Driver.lcbStackFact output budget).accepted = false ∧
+    (Driver.lcbStackFact output budget).rule = clauseRule := by
+  unfold Driver.lcbStackFact
+  simp [lcbBodyFrameBytes, hFrame, stackPolicyRule]
+
+private theorem llvmStackFact_notEstablished (budget : Nat) :
+    (Driver.llvmStackFact budget).status = "notEstablished" ∧
+    (Driver.llvmStackFact budget).imageBoundBytes = none ∧
+    (Driver.llvmStackFact budget).internalBodyFrameBytes = none ∧
+    (Driver.llvmStackFact budget).budgetBytes = budget ∧
+    (Driver.llvmStackFact budget).policyStatus = "notEstablished" ∧
+    (Driver.llvmStackFact budget).accepted = false ∧
+    (Driver.llvmStackFact budget).rule = clauseRule := by
+  unfold Driver.llvmStackFact
+  simp [stackPolicyRule]
+
+/-- End-to-end B2 control: `[policy] max-stack-bytes` (`1`, `31`, `32`, `8388608`) resolves via
+`Driver.Project.resolve` / `Driver.imageStackBytesOf`; BOTH `Driver.lcbStackFact` and
+`Driver.llvmStackFact` report `status = "notEstablished"`, `imageBoundBytes = none`,
+`policyStatus = "notEstablished"`, `accepted = false`, and `rule = clauseRule` across all four
+budgets (never accepting or refusing on LCB's 32-byte `internalBodyFrameBytes` alone); and
+`Concrete.Premises.stackBudgetStatus` is published in `Concrete.Premises.trustedBaseLines`. -/
+theorem b2_manifest_and_notEstablished_facts :
+    (match Driver.Project.resolve (some manifest1) with
+     | .ok r => Driver.imageStackBytesOf r.settings = 1
      | .error _ => False) ∧
     (match Driver.Project.resolve (some manifest31) with
      | .ok r => Driver.imageStackBytesOf r.settings = 31
      | .error _ => False) ∧
-    enforceLCBInputBudget (Slice0EndToEnd.output .checked) 32 =
-      .ok ⟨slice0EntryId, 32, 32, []⟩ ∧
-    (∃ r, enforceLCBInputBudget (Slice0EndToEnd.output .checked) 31 = .error r ∧
-      r.exitCode = 1 ∧ r.code = "POLICY" ∧
-      (r.diagnosticAt maxStackBytesPolicyRule).isSome = true) ∧
-    (Driver.lcbStackFact (Slice0EndToEnd.output .checked) 32).boundBytes = some 32 ∧
-    (Driver.lcbStackFact (Slice0EndToEnd.output .checked) 32).accepted = true ∧
-    (Driver.lcbStackFact (Slice0EndToEnd.output .checked) 31).boundBytes = some 32 ∧
-    (Driver.lcbStackFact (Slice0EndToEnd.output .checked) 31).accepted = false ∧
-    (Driver.lcbStackFact (Slice0EndToEnd.output .checked) 31).rule = maxStackBytesPolicyRule ∧
-    (Driver.llvmStackFact 32).status = "notEstablished" ∧
-    (Driver.llvmStackFact 32).boundBytes = none ∧
-    (Driver.llvmStackFact 32).accepted = false ∧
-    (Driver.llvmStackFact 32).rule = maxStackBytesPolicyRule := by
-  have hDec32 : Driver.Project.decodeManifest manifest32 =
-      .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 32⟩) := by
-    cbv
-  have hHash32 : (Driver.Project.ManifestIdentity.of? (some manifest32)).isSome = true := by
+    (match Driver.Project.resolve (some manifest32) with
+     | .ok r => Driver.imageStackBytesOf r.settings = 32
+     | .error _ => False) ∧
+    (match Driver.Project.resolve (some manifest8M) with
+     | .ok r => Driver.imageStackBytesOf r.settings = 8388608
+     | .error _ => False) ∧
+    (∀ budget ∈ [1, 31, 32, 8388608],
+      let fLcb := Driver.lcbStackFact (Slice0EndToEnd.output .checked) budget
+      let fLlvm := Driver.llvmStackFact budget
+      fLcb.status = "notEstablished" ∧ fLcb.imageBoundBytes = none ∧
+      fLcb.internalBodyFrameBytes = some 32 ∧ fLcb.policyStatus = "notEstablished" ∧
+      fLcb.accepted = false ∧ fLcb.rule = clauseRule ∧
+      fLlvm.status = "notEstablished" ∧ fLlvm.imageBoundBytes = none ∧
+      fLlvm.internalBodyFrameBytes = none ∧ fLlvm.policyStatus = "notEstablished" ∧
+      fLlvm.accepted = false ∧ fLlvm.rule = clauseRule) ∧
+    Concrete.Premises.stackBudgetStatus ∈ Concrete.Premises.trustedBaseLines := by
+  have hDec1 : Driver.Project.decodeManifest manifest1 =
+      .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 1⟩) := by cbv
+  have hHash1 : (Driver.Project.ManifestIdentity.of? (some manifest1)).isSome = true := by
     decide +kernel
   have hDec31 : Driver.Project.decodeManifest manifest31 =
-      .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 31⟩) := by
-    cbv
+      .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 31⟩) := by cbv
   have hHash31 : (Driver.Project.ManifestIdentity.of? (some manifest31)).isSome = true := by
     decide +kernel
-  have hRes32 : (match Driver.Project.resolve (some manifest32) with
-      | .ok r => Driver.imageStackBytesOf r.settings = 32
-      | .error _ => False) := by
-    obtain ⟨id32, hId32⟩ := Option.isSome_iff_exists.mp hHash32
-    rw [Driver.Project.resolve_ok hDec32 hId32]
-    rfl
+  have hDec32 : Driver.Project.decodeManifest manifest32 =
+      .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 32⟩) := by cbv
+  have hHash32 : (Driver.Project.ManifestIdentity.of? (some manifest32)).isSome = true := by
+    decide +kernel
+  have hDec8M : Driver.Project.decodeManifest manifest8M =
+      .ok (⟨0, 1⟩, ⟨some ⟨⟨0, 1⟩, ⟨25, 30⟩⟩, none, some 8388608⟩) := by cbv
+  have hHash8M : (Driver.Project.ManifestIdentity.of? (some manifest8M)).isSome = true := by
+    decide +kernel
+  have hRes1 : (match Driver.Project.resolve (some manifest1) with
+      | .ok r => Driver.imageStackBytesOf r.settings = 1 | .error _ => False) := by
+    obtain ⟨id1, hId1⟩ := Option.isSome_iff_exists.mp hHash1
+    rw [Driver.Project.resolve_ok hDec1 hId1]; rfl
   have hRes31 : (match Driver.Project.resolve (some manifest31) with
-      | .ok r => Driver.imageStackBytesOf r.settings = 31
-      | .error _ => False) := by
+      | .ok r => Driver.imageStackBytesOf r.settings = 31 | .error _ => False) := by
     obtain ⟨id31, hId31⟩ := Option.isSome_iff_exists.mp hHash31
-    rw [Driver.Project.resolve_ok hDec31 hId31]
-    rfl
-  have hFact32 := lcbStackFact_of_frameBytes (budget := 32) add_checked_frameBytes
-  have hFact31 := lcbStackFact_of_frameBytes (budget := 31) add_checked_frameBytes
-  have hLlvm : (Driver.llvmStackFact 32).status = "notEstablished" ∧
-      (Driver.llvmStackFact 32).boundBytes = none ∧
-      (Driver.llvmStackFact 32).accepted = false ∧
-      (Driver.llvmStackFact 32).rule = maxStackBytesPolicyRule := by
-    decide
-  exact ⟨hRes32, hRes31,
-    enforceLCBInputBudget_of_frameBytes_ok add_checked_frameBytes (Nat.le_refl 32),
-    enforceLCBInputBudget_of_frameBytes_err add_checked_frameBytes (by omega : 31 < 32),
-    hFact32.1, hFact32.2.1, hFact31.1, hFact31.2.1, hFact31.2.2,
-    hLlvm.1, hLlvm.2.1, hLlvm.2.2.1, hLlvm.2.2.2⟩
+    rw [Driver.Project.resolve_ok hDec31 hId31]; rfl
+  have hRes32 : (match Driver.Project.resolve (some manifest32) with
+      | .ok r => Driver.imageStackBytesOf r.settings = 32 | .error _ => False) := by
+    obtain ⟨id32, hId32⟩ := Option.isSome_iff_exists.mp hHash32
+    rw [Driver.Project.resolve_ok hDec32 hId32]; rfl
+  have hRes8M : (match Driver.Project.resolve (some manifest8M) with
+      | .ok r => Driver.imageStackBytesOf r.settings = 8388608 | .error _ => False) := by
+    obtain ⟨id8M, hId8M⟩ := Option.isSome_iff_exists.mp hHash8M
+    rw [Driver.Project.resolve_ok hDec8M hId8M]; rfl
+  refine ⟨hRes1, hRes31, hRes32, hRes8M, ?_, by simp [Concrete.Premises.trustedBaseLines]⟩
+  intro budget _
+  have hLcb := lcbStackFact_notEstablished_of_frameBytes (budget := budget) add_checked_frameBytes
+  have hLlvm := llvmStackFact_notEstablished budget
+  exact ⟨hLcb.1, hLcb.2.1, hLcb.2.2.1, hLcb.2.2.2.2.1, hLcb.2.2.2.2.2.1, hLcb.2.2.2.2.2.2,
+    hLlvm.1, hLlvm.2.1, hLlvm.2.2.1, hLlvm.2.2.2.2.1, hLlvm.2.2.2.2.2.1, hLlvm.2.2.2.2.2.2⟩
 
 end CallGraphControls
 

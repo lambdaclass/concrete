@@ -341,21 +341,30 @@ open ConcreteSpec.Core.Exec in
     match Project.resolve manifest with
     | .ok r =>
       some (r.version, Concrete.Driver.productionProfile .lcb .x86_64Linux
-        (Concrete.Driver.ssaWorkOf r.settings) (Concrete.Driver.imageStackBytesOf r.settings))
+        (Concrete.Driver.ssaWorkOf r.settings), Concrete.Driver.imageStackBytesOf r.settings)
     | .error _ => none
   let standalone := selected none
   expect "single-file mode selects the supported version and the default limits"
     (standalone.map (·.1) == some ConcreteSpec.Project.supportedLanguage &&
-      standalone.map (·.2.maxSSAWork) == some 64000000 &&
-      standalone.map (·.2.maxImageStackBytes) == some 8388608)
+      standalone.map (·.2.1.maxSSAWork) == some 64000000 &&
+      standalone.map (·.2.1.maxImageStackBytes) == some 8388608 &&
+      standalone.map (·.2.2) == some 8388608)
   for text in [pin, pin ++ "[budgets]\n", pin ++ "budgets = {}\n", key ++ "64000000\n",
       pin ++ "[policy]\n", pin ++ "policy = {}\n", pin ++ "[policy]\nmax-stack-bytes = 8388608\n"] do
     let chosen := selected (some text.toUTF8)
     expect s!"{repr text} selects the single-file version and profile"
       (chosen.isSome && chosen.map (·.1) == standalone.map (·.1) &&
-        chosen.map (·.2.maxSSAWork) == standalone.map (·.2.maxSSAWork) &&
-        chosen.map (·.2.maxBIRSlots) == standalone.map (·.2.maxBIRSlots) &&
-        chosen.map (·.2.maxImageStackBytes) == standalone.map (·.2.maxImageStackBytes))
+        chosen.map (·.2.1.maxSSAWork) == standalone.map (·.2.1.maxSSAWork) &&
+        chosen.map (·.2.1.maxBIRSlots) == standalone.map (·.2.1.maxBIRSlots) &&
+        chosen.map (·.2.1.maxImageStackBytes) == standalone.map (·.2.1.maxImageStackBytes) &&
+        chosen.map (·.2.2) == standalone.map (·.2.2))
+  -- Under the 2026-12-09 interim ruling, a custom `[policy] max-stack-bytes` updates
+  -- `Driver.imageStackBytesOf` while keeping `productionProfile.maxImageStackBytes` at 8 MiB
+  -- so `P_image_stack` is never instantiated with the user's policy budget.
+  let smallStack := selected (some (pin ++ "[policy]\nmax-stack-bytes = 32\n").toUTF8)
+  expect "custom policy.max-stack-bytes = 32 does not overwrite productionProfile.maxImageStackBytes (8 MiB)"
+    (smallStack.map (·.2.2) == some 32 &&
+      smallStack.map (·.2.1.maxImageStackBytes) == some 8388608)
   -- Every TOML string form of the canonical text is the pin.
   for quoted in ["'0.1'", "\"\"\"0.1\"\"\"", "'''0.1'''", "\"\\u0030.1\""] do
     expect s!"the pin {quoted} selects the supported version"
@@ -602,8 +611,9 @@ open ConcreteSpec.Core.Exec in
     | some e@(.schema (.maxStackBytes _ span)) =>
       expect s!"policy.max-stack-bytes = {bad} refused at whole value"
         (span == ⟨policyKey.utf8ByteSize, policyKey.utf8ByteSize + bad.utf8ByteSize⟩)
-      expect s!"policy.max-stack-bytes = {bad} cites MaxStackBytesAccepted@1"
-        ((render e).startsWith "MANIFEST-VALUE: Concrete.toml: `policy.max-stack-bytes` must be an integer from 1 to 9,223,372,036,854,775,807")
+      expect s!"policy.max-stack-bytes = {bad} cites Manifest.MaxStackBytesAccepted@1"
+        ((render e).startsWith "MANIFEST-VALUE: Concrete.toml: `policy.max-stack-bytes` must be an integer from 1 to 9,223,372,036,854,775,807" &&
+          ((render e).splitOn "[rule ConcreteSpec.Project.Manifest.MaxStackBytesAccepted@1, Concrete.toml").length > 1)
     | _ => expect s!"policy.max-stack-bytes = {bad} refused as MANIFEST-VALUE" false
   for badPolicy in [pin ++ "[policy]\nno-alloc = true\n", pin ++ "[policy]\nmax_stack_bytes = 4096\n",
       pin ++ "policy.no-alloc = true\n"] do

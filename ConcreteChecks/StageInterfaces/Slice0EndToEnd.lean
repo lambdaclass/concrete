@@ -28,13 +28,6 @@ abbrev profile : Profile := Concrete.Slice0EndToEnd.LCBProfile .aarch64Macos 8 4
 
 abbrev passes : Passes slice0 profile := Concrete.Slice0EndToEnd.passes profile
 
-universe u v in
-private theorem ok_of_isSome {ε : Type u} {α : Type v} {x : Except ε α} (h : x.toOption.isSome = true) :
-    x = .ok (x.toOption.get h) := by
-  cases x with
-  | error _ => cases h
-  | ok _ => rfl
-
 private theorem some_ok_of_isSome {ε α : Type} {x : Option (Except ε α)}
     (h : (x.bind (·.toOption)).isSome = true) :
     x = some (.ok ((x.bind (·.toOption)).get h)) := by
@@ -61,7 +54,8 @@ private theorem parsedSparse :
 def ast : Parsed ((sliceGrammar slice0).value (sliceGrammar slice0).start) :=
   ((Concrete.Parse.KernelEval.runEarlySparse stream.parserView).2.bind (·.toOption)).get parsedSparse
 
-private theorem lexRun : (registry passes).lexer.run source = .ok stream := ok_of_isSome lexed
+private theorem lexRun : (registry passes).lexer.run source = .ok stream :=
+  ConcreteChecks.except_ok_of_isSome lexed
 
 private theorem parseRun : (registry passes).parser.run stream = .ok ast :=
   Concrete.Parse.KernelEval.parserEntry_run_of_sparse (some_ok_of_isSome parsedSparse)
@@ -79,7 +73,7 @@ def output (route : Route) : LCBInput profile :=
   ((Registry.pipeline passes route).run source).toOption.get (compiled route)
 
 theorem ran (route : Route) : (Registry.pipeline passes route).run source = .ok (output route) :=
-  ok_of_isSome (compiled route)
+  ConcreteChecks.except_ok_of_isSome (compiled route)
 
 /-- The end-to-end theorem on the exact registered run of both routes. -/
 theorem refines (route : Route) :

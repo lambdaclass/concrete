@@ -220,25 +220,6 @@ def clauseRule : RuleId := ⟨``ClauseAccepted, 1⟩
 
 def PolicyRefusal.ruleId (_ : PolicyRefusal) : RuleId := clauseRule
 
-/-- Project stack-budget policy judgment for `[policy] max-stack-bytes`: `ClauseAccepted`
-specialized to `Clause.maxStackBytes`, requiring affirmative stack-bound evidence within the
-budget and only explicitly accepted premises. See R-0575, R-0576 and
-docs/decisions.md#amendment-2026-12-06-stack-budget. -/
-def MaxStackBytesAccepted (input : Nat × List PremiseId × FunctionFacts) : Prop :=
-  ClauseAccepted (⟨.maxStackBytes input.1, input.2.1⟩, input.2.2)
-
-instance (input : Nat × List PremiseId × FunctionFacts) :
-    Decidable (MaxStackBytesAccepted input) :=
-  inferInstanceAs (Decidable (ClauseAccepted _))
-
-theorem checkClause_maxStackBytes_correct (limit : Nat) (allowed : List PremiseId)
-    (facts : FunctionFacts) :
-    (checkClause ⟨.maxStackBytes limit, allowed⟩ facts).isOk = true ↔
-      MaxStackBytesAccepted (limit, allowed, facts) :=
-  checkClause_correct ⟨.maxStackBytes limit, allowed⟩ facts
-
-def maxStackBytesPolicyRule : RuleId := ⟨``MaxStackBytesAccepted, 1⟩
-
 /-- The mandatory clauses of R-0576, with an explicit set of permitted premises. Additional
 requirements can be conjoined by callers. -/
 def predictable (permitted : List PremiseId) : List Requirement :=
@@ -340,5 +321,4 @@ end ConcreteSpec.Project
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.selectLanguage.eq_def
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.checkClause.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.ClauseAccepted.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.MaxStackBytesAccepted.eq_1
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.maxStackBytesPolicyRule.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.clauseRule.eq_1

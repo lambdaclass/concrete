@@ -116,13 +116,14 @@ theorem imageStackBytesOf_default (pin : Option ConcreteSpec.Project.Manifest.Pi
 -- Realize the equation lemma here, its owner (`Concrete.Certificate` evaluates it in the kernel).
 #guard_msgs (drop info) in #print axioms imageStackBytesOf.eq_1
 
-/-- The profile of a `concrete build` for one backend at the selected native target, at the
-effective SSA work limit `ssaWork` (`ssaWorkOf`) and image stack budget `imageStackBytes`
-(`imageStackBytesOf`) of the project's manifest. -/
-abbrev productionProfile (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
-    (imageStackBytes : Nat := productionImageStackBytes) :
+/-- The profile of a `concrete build` for one backend at the selected native target and the
+effective SSA work limit `ssaWork` (`ssaWorkOf`). Its `maxImageStackBytes` stays fixed at the
+8 MiB OS-provisioning allowance (`productionImageStackBytes`) so `P_image_stack` is never
+instantiated with a user-chosen `[policy] max-stack-bytes` budget
+(2026-12-09 interim Coordinator Ruling under Amendment 2026-12-06). -/
+abbrev productionProfile (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat) :
     Profile :=
-  ⟨backend, target, productionBIRSlots, imageStackBytes, ssaWork⟩
+  ⟨backend, target, productionBIRSlots, productionImageStackBytes, ssaWork⟩
 
 /-! ## Typed run of the registered chain -/
 
@@ -457,28 +458,27 @@ def runFor {key : InstanceKey} (inst : ExecutableInstance key) (p : ProfileFor k
 
 /-- The registered checked-route output that `concrete build` writes for `backend`: the run
 of the Slice 0 checked instance of `backend` at the production profile. -/
-def build (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat) (input : Source)
-    (imageStackBytes : Nat := productionImageStackBytes) :
-    Except Refusal (BackendOutput (productionProfile backend target ssaWork imageStackBytes)) :=
+def build (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat) (input : Source) :
+    Except Refusal (BackendOutput (productionProfile backend target ssaWork)) :=
   (runFor (slice0Instance backend .checked)
-    ⟨productionProfile backend target ssaWork imageStackBytes, rfl⟩
+    ⟨productionProfile backend target ssaWork, rfl⟩
     input).mapError (Failure.toRefusal backend)
 
 /-- `build` runs the production bundle on the checked route. -/
 theorem build_eq_run (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
-    (input : Source) (imageStackBytes : Nat := productionImageStackBytes) :
-    build backend target ssaWork input imageStackBytes =
-      (run (production (productionProfile backend target ssaWork imageStackBytes)) .checked input).mapError
+    (input : Source) :
+    build backend target ssaWork input =
+      (run (production (productionProfile backend target ssaWork)) .checked input).mapError
         (Failure.toRefusal backend) := rfl
 
 /-- A successful LCB build is the output of a successful registered run. -/
 theorem build_lcb_ran {target : Backend.LCB.Target} {ssaWork : Nat}
-    {imageStackBytes : Nat} {input : Source}
-    {output : LCBInput (productionProfile .lcb target ssaWork imageStackBytes)}
-    (built : build .lcb target ssaWork input imageStackBytes = .ok output) :
-    run (production (productionProfile .lcb target ssaWork imageStackBytes)) .checked input = .ok output := by
-  rw [build_eq_run (imageStackBytes := imageStackBytes)] at built
-  cases ran : run (production (productionProfile .lcb target ssaWork imageStackBytes)) .checked input with
+    {input : Source}
+    {output : LCBInput (productionProfile .lcb target ssaWork)}
+    (built : build .lcb target ssaWork input = .ok output) :
+    run (production (productionProfile .lcb target ssaWork)) .checked input = .ok output := by
+  rw [build_eq_run] at built
+  cases ran : run (production (productionProfile .lcb target ssaWork)) .checked input with
   | error _ => rw [ran] at built; cases built
   | ok value => rw [ran] at built; cases built; rfl
 
@@ -840,17 +840,16 @@ theorem sourcePhaseOf_slice0 (backend : BackendKind) (input : Source) :
 /-- The target phase of `concrete build`: the selected Slice 0 checked instance of `backend` at
 the profile of `backend` on `target`. -/
 def finish (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
-    (admitted : Admitted (sliceLanguage slice0))
-    (imageStackBytes : Nat := productionImageStackBytes) :
-    Except Refusal (BackendOutput (productionProfile backend target ssaWork imageStackBytes)) :=
+    (admitted : Admitted (sliceLanguage slice0)) :
+    Except Refusal (BackendOutput (productionProfile backend target ssaWork)) :=
   finishOf (slice0Instance backend .checked)
-    ⟨productionProfile backend target ssaWork imageStackBytes, rfl⟩ admitted
+    ⟨productionProfile backend target ssaWork, rfl⟩ admitted
 
 /-- Running the source phase, then the target phase, is exactly `build`. -/
 theorem build_eq_phases (backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
-    (input : Source) (imageStackBytes : Nat := productionImageStackBytes) :
-    build backend target ssaWork input imageStackBytes =
-      (sourcePhase input).bind (fun admitted => finish backend target ssaWork admitted imageStackBytes) := by
+    (input : Source) :
+    build backend target ssaWork input =
+      (sourcePhase input).bind (fun admitted => finish backend target ssaWork admitted) := by
   rw [← sourcePhaseOf_slice0 backend]
   exact runFor_eq_phases _ (slice0Instance_uniform backend .checked) rfl _ _ input
 
@@ -991,13 +990,13 @@ theorem ClaimSelection.shared_phases_eq_run {Codec : Slice → Type} {slice : Sl
 /-- The LCB output of the CLI's two phases is the output of a successful registered run,
 so `run_refines` covers it. -/
 theorem finish_lcb_ran {target : Backend.LCB.Target} {ssaWork : Nat}
-    {imageStackBytes : Nat} {input : Source}
+    {input : Source}
     {admitted : Admitted (sliceLanguage slice0)}
-    {output : LCBInput (productionProfile .lcb target ssaWork imageStackBytes)}
+    {output : LCBInput (productionProfile .lcb target ssaWork)}
     (source : sourcePhase input = .ok admitted)
-    (finished : finish .lcb target ssaWork admitted imageStackBytes = .ok output) :
-    run (production (productionProfile .lcb target ssaWork imageStackBytes)) .checked input = .ok output :=
-  build_lcb_ran (by rw [build_eq_phases (imageStackBytes := imageStackBytes), source]; exact finished)
+    (finished : finish .lcb target ssaWork admitted = .ok output) :
+    run (production (productionProfile .lcb target ssaWork)) .checked input = .ok output :=
+  build_lcb_ran (by rw [build_eq_phases, source]; exact finished)
 
 /-! ## The failing stage of the target phase
 

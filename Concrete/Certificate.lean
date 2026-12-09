@@ -114,14 +114,21 @@ structure PreLinkCertificate where
   /-- The claim the build recorded: the key, the claim's statement, the format and the evidence
   version, by which replay selects the instance and the codec (`Driver.selectClaim`). -/
   claim : Driver.ClaimId
+  /-- The project's resolved `[policy] max-stack-bytes` budget (`Driver.imageStackBytesOf`),
+  recorded separately from `profile.maxImageStackBytes` (fixed at the 8 MiB OS-provisioning
+  allowance for `P_image_stack`; 2026-12-09 interim Coordinator Ruling under Amendment 2026-12-06). -/
+  policyMaxStackBytes : Nat := Driver.productionImageStackBytes
 
 /-- Where `concrete build`'s checked route refused: in the source phase, which is the same at
 every profile and backend (`Driver.front_production`, `Driver.Failure.toRefusal_fromFront`), or
 at a stage of the target phase (`Driver.TargetStage`) run at the selected registered profile,
-which fixes the backend, the target and every resource limit. -/
+which fixes the backend, the target and every resource limit, together with the project's
+resolved `[policy] max-stack-bytes` budget (`policyMaxStackBytes`, kept separate from
+`profile.maxImageStackBytes`). -/
 inductive RefusalStage where
   | shared
   | target (profile : Interfaces.Profile) (stage : Driver.TargetStage)
+      (policyMaxStackBytes : Nat := Driver.productionImageStackBytes)
 
 /-- A refused compilation's evidence binds the exact source, the stage and profile at which it
 refused, and the typed refusal. It has no successful BIR or image attachment. -/
@@ -528,9 +535,12 @@ output `output`. For Slice 0 this is the checked route of the production bundle,
 * The BIR slot bound is a lower bound by design: the run refuses a program whose frame exceeds it
   (`Driver.TargetStage.birSlots`), so a recorded bound below the frame has no carriers, but a
   certificate recording any bound the program still fits describes the same run and passes.
-* The image stack bound is bound exactly to the replayed project's `Driver.imageStackBytesOf`
-  by `ProjectMatches` (`docs/decisions.md#amendment-2026-12-06-stack-budget`), and constrains the
-  produced image (with `P_image_stack` and the receipt's image binding, ISS-0157). -/
+* The project's `[policy] max-stack-bytes` budget (`Driver.imageStackBytesOf`) is recorded
+  separately in `policyMaxStackBytes` and bound by `ProjectMatches`
+  (`docs/decisions.md#amendment-2026-12-06-stack-budget`), while `profile.maxImageStackBytes`
+  remains fixed at the 8 MiB OS-provisioning allowance (`Driver.productionImageStackBytes`) so
+  `P_image_stack` (`ImageStackAdequate`) is never instantiated with the user's policy budget
+  (2026-12-09 interim Coordinator Ruling). -/
 def InstanceRunAt {key : Driver.InstanceKey} (inst : Driver.ExecutableInstance key)
     (p : Driver.ProfileFor key.backend) (input : Stages.Input)
     (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage key.slice) p.val)
@@ -604,8 +614,9 @@ def RegistryLLVMPreLinkChecks {slice : ConcreteSpec.StageInterface.Slice} {route
   c.orderedLinkInputs = build.linkInputs.map (sel.codec.codec.hash .linkInput) ∧
   InstanceRunAt sel.inst sel.profile input bir output ∧
   ProjectMatches manifest c.identity.manifest c.identity.languageRules c.profile.maxSSAWork
-    c.profile.maxImageStackBytes ∧
-  c.claim = sel.claim
+    c.policyMaxStackBytes ∧
+  c.claim = sel.claim ∧
+  c.profile.maxImageStackBytes = Driver.productionImageStackBytes
 
 /-- LLVM pre-link replay at the shared selection: the certificate's recorded claim and the LLVM
 profile its recorded profile selects choose the instance and the codec from the registration
@@ -628,76 +639,80 @@ refusal is the CLI's source phase refusing (`Driver.sourcePhase`); a target-phas
 with a failure whose CLI refusal on the profile's backend is the refusal. -/
 def RegistryRefusalAt (input : Stages.Input) : RefusalStage → Refusal → Prop
   | .shared, refusal => Driver.sourcePhase input.stageSource = .error refusal
-  | .target profile stage, refusal => ∃ admitted failure,
+  | .target profile stage _, refusal => ∃ admitted failure,
     Driver.sourcePhase input.stageSource = .ok admitted ∧
     Driver.stagedAfterAdmission (Driver.production profile) admitted = .error (stage, failure) ∧
     failure.toRefusal profile.backend = refusal
 
 /-- The stages `concrete build --backend backend` on `target` at the effective SSA work limit
-`ssaWork` and image stack budget `imageStackBytes` can record: the source phase, or a target-phase
-stage at the production profile they select. -/
+`ssaWork` and resolved `[policy] max-stack-bytes` budget `policyStackBytes` can record: the
+source phase, or a target-phase stage at the production profile (whose `maxImageStackBytes`
+stays fixed at `Driver.productionImageStackBytes`) and `policyStackBytes`. -/
 def RefusalStage.Selects (backend : Interfaces.BackendKind) (target : Backend.LCB.Target)
-    (ssaWork : Nat) (imageStackBytes : Nat := Driver.productionImageStackBytes) :
+    (ssaWork : Nat) (policyStackBytes : Nat := Driver.productionImageStackBytes) :
     RefusalStage → Prop
   | .shared => True
-  | .target profile _ => profile = Driver.productionProfile backend target ssaWork imageStackBytes
+  | .target profile _ recordedPolicyStack =>
+    profile = Driver.productionProfile backend target ssaWork ∧
+    recordedPolicyStack = policyStackBytes
 
 /-- A replayed refusal at a stage `concrete build` selects is that build's refusal. -/
 theorem RegistryRefusalAt.build {input : Stages.Input} {stage : RefusalStage} {refusal : Refusal}
     {backend : Interfaces.BackendKind} {target : Backend.LCB.Target}
-    {ssaWork imageStackBytes : Nat}
+    {ssaWork policyStackBytes : Nat}
     (replayed : RegistryRefusalAt input stage refusal)
-    (selected : stage.Selects backend target ssaWork imageStackBytes) :
-    Driver.build backend target ssaWork input.stageSource imageStackBytes = .error refusal := by
-  rw [Driver.build_eq_phases (imageStackBytes := imageStackBytes)]
+    (selected : stage.Selects backend target ssaWork policyStackBytes) :
+    Driver.build backend target ssaWork input.stageSource = .error refusal := by
+  rw [Driver.build_eq_phases]
   cases stage with
   | shared =>
     change Driver.sourcePhase input.stageSource = .error refusal at replayed
     rw [replayed]; rfl
-  | target profile stage =>
-    change profile = Driver.productionProfile backend target ssaWork imageStackBytes at selected
-    subst selected
+  | target profile stage _ =>
+    obtain ⟨hProf, _⟩ := selected
+    subst hProf
     obtain ⟨admitted, failure, source, staged, rendered⟩ := replayed
     rw [source]
-    change (Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork imageStackBytes)) admitted).mapError (Driver.Failure.toRefusal backend) = _
+    change (Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork)) admitted).mapError (Driver.Failure.toRefusal backend) = _
     rw [Driver.afterAdmission_error_of_staged staged, ← rendered]
     rfl
 
 /-- Every refusal of `concrete build` replays at a stage that build selects. -/
 theorem RegistryRefusalAt.of_build {input : Stages.Input} {refusal : Refusal}
     {backend : Interfaces.BackendKind} {target : Backend.LCB.Target}
-    {ssaWork imageStackBytes : Nat}
-    (refused : Driver.build backend target ssaWork input.stageSource imageStackBytes = .error refusal) :
-    ∃ stage, stage.Selects backend target ssaWork imageStackBytes ∧
+    {ssaWork : Nat} (policyStackBytes : Nat := Driver.productionImageStackBytes)
+    (refused : Driver.build backend target ssaWork input.stageSource = .error refusal) :
+    ∃ stage, stage.Selects backend target ssaWork policyStackBytes ∧
       RegistryRefusalAt input stage refusal := by
-  rw [Driver.build_eq_phases (imageStackBytes := imageStackBytes)] at refused
+  rw [Driver.build_eq_phases] at refused
   cases source : Driver.sourcePhase input.stageSource with
   | error r =>
     rw [source] at refused; cases refused
     exact ⟨.shared, trivial, source⟩
   | ok admitted =>
     rw [source] at refused
-    change (Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork imageStackBytes)) admitted).mapError (Driver.Failure.toRefusal backend) = _ at refused
-    cases after : Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork imageStackBytes))
+    change (Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork)) admitted).mapError (Driver.Failure.toRefusal backend) = _ at refused
+    cases after : Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork))
         admitted with
     | ok _ => rw [after] at refused; cases refused
     | error failure =>
       rw [after] at refused; cases refused
       obtain ⟨stage, staged⟩ := Driver.afterAdmission_error_staged after
-      exact ⟨.target (Driver.productionProfile backend target ssaWork imageStackBytes) stage, rfl,
-        admitted, failure, source, staged, rfl⟩
+      exact ⟨.target (Driver.productionProfile backend target ssaWork) stage policyStackBytes,
+        ⟨rfl, rfl⟩, admitted, failure, source, staged, rfl⟩
 
 /-- A recorded refusal stage, manifest identity and language-rules version against the replayed
 project's `manifest`: the manifest resolves to that identity and version (the CLI resolves it
 before the source phase, so a source-phase refusal also requires a manifest the CLI accepts), and
-a target-phase stage's recorded profile has the project's effective SSA work limit and image stack
-budget (`ProjectMatches`). -/
+a target-phase stage binds its SSA work limit and `policyMaxStackBytes` via `ProjectMatches`
+while keeping `profile.maxImageStackBytes` at `Driver.productionImageStackBytes`. -/
 def RefusalStage.ProjectMatches (manifest : Option ByteArray)
     (identity : Driver.Project.ManifestIdentity) (version : ConcreteSpec.Project.LanguageRulesVersion) :
     RefusalStage → Prop
   | .shared => (manifestSelection manifest).map (fun s => (s.1, s.2.1)) = some (identity, version)
-  | .target profile _ =>
-    Certificate.ProjectMatches manifest identity version profile.maxSSAWork profile.maxImageStackBytes
+  | .target profile _ policyMaxStackBytes =>
+    Certificate.ProjectMatches manifest identity version profile.maxSSAWork policyMaxStackBytes ∧
+    profile.maxImageStackBytes = Driver.productionImageStackBytes
 
 /-- Refusal-certificate validation at the registered boundary: the schema version is the
 codec's, the identity is the input's and the context's, the graph is ordered, every node is a
@@ -762,8 +777,9 @@ def RegistryReceiptChecks {slice : ConcreteSpec.StageInterface.Slice} {route : I
   ReceiptGraphChecks r ∧
   InstanceRunAt sel.inst sel.profile input bir output ∧
   ProjectMatches manifest r.certificate.identity.manifest r.certificate.identity.languageRules
-    r.certificate.profile.maxSSAWork r.certificate.profile.maxImageStackBytes ∧
-  r.certificate.claim = sel.claim
+    r.certificate.profile.maxSSAWork r.certificate.policyMaxStackBytes ∧
+  r.certificate.claim = sel.claim ∧
+  r.certificate.profile.maxImageStackBytes = Driver.productionImageStackBytes
 
 /-- Receipt replay at the shared selection: the certificate's recorded claim and the LCB profile
 its recorded profile selects choose the instance and the codec from the registration
@@ -1011,7 +1027,8 @@ private def testPreLink : PreLinkCertificate :=
      ⟨1, .bir, .kernelChecked testEvidence, [0]⟩,
      ⟨2, .llvmPrint, .kernelChecked testEvidence, [1]⟩,
      ⟨3, .toolHandoffs, .driverAttested, [2]⟩],
-    testClaim .llvm⟩
+    testClaim .llvm,
+    Driver.productionImageStackBytes⟩
 
 private def substitutedBinary : ByteArray := "different executable".toUTF8
 
@@ -1269,7 +1286,8 @@ private theorem registeredReceiptChecks (input : Stages.Input)
   rw [output, Driver.production_eq] at erased
   refine ⟨⟨rfl, rfl, rfl, rfl, rfl⟩,
     ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
-    registeredToolsMatch .checked erased.symm assembled, ⟨rfl, rfl⟩, ?_, ⟨c, ran, rfl, rfl⟩, project, rfl⟩
+    registeredToolsMatch .checked erased.symm assembled, ⟨rfl, rfl⟩, ?_, ⟨c, ran, rfl, rfl⟩,
+    project, rfl, rfl⟩
   with_unfolding_all
     refine ⟨?_, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
     · simp [OrderedGraph, receiptOf, registeredReceipt, registeredCertificate, registeredPreLink,
@@ -1762,7 +1780,8 @@ input's identity, the module digests of the output's exact bytes (`LLVMInput.byt
 build's object and link-input digests. -/
 private def registeredLLVMCertificate (native : ImageTheorem.Profile) {profile : Interfaces.Profile}
     (input : Stages.Input) (bir : RegistryBIR profile) (output : Interfaces.LLVMInput profile)
-    (build : Premises.RegistryLLVMBuild) (manifest : Driver.Project.ManifestIdentity := .absent) :
+    (build : Premises.RegistryLLVMBuild) (manifest : Driver.Project.ManifestIdentity := .absent)
+    (policyStack : Nat := Driver.productionImageStackBytes) :
     PreLinkCertificate :=
   { testPreLink with
     profile := native
@@ -1774,27 +1793,29 @@ private def registeredLLVMCertificate (native : ImageTheorem.Profile) {profile :
     inputs := .llvm ⟨testCodec.hash .llvmModule (output.bytesAt .component),
       testCodec.hash .llvmModule (output.bytesAt .launcher), testEvidence,
       testCodec.hash .objectFile build.componentObject, testCodec.hash .objectFile build.launcherObject⟩
-    orderedLinkInputs := build.linkInputs.map (testCodec.hash .linkInput) }
+    orderedLinkInputs := build.linkInputs.map (testCodec.hash .linkInput)
+    policyMaxStackBytes := policyStack }
 
 open Interfaces in
-/-- **Positive LLVM pre-link witness at the registered boundary.** For every native profile,
-every project manifest that resolves to the manifest identity and the supported language-rules
-version, which the certificate records, and the SSA work limit the profile records, and every
-successful registered checked run on the LLVM profile it selects, the certificate at that
-profile of the run's BIR carrier, its output and the build passes the LLVM pre-link checks
-against the test context. -/
+/-- **Positive LLVM pre-link witness at the registered boundary.** For every native profile whose
+`maxImageStackBytes` stays at `Driver.productionImageStackBytes` (8 MiB OS provisioning), every
+project manifest that resolves to the recorded identity, version, SSA work limit and
+`policyMaxStackBytes`, and every successful registered checked run on the LLVM profile it selects,
+the certificate passes the LLVM pre-link checks against the test context. -/
 private theorem registeredLLVMPreLinkChecks (native : ImageTheorem.Profile) (input : Stages.Input)
     {manifest : Option ByteArray} {identity : Driver.Project.ManifestIdentity}
+    {policyStack : Nat}
     (project : ProjectMatches manifest identity ConcreteSpec.Project.supportedLanguage
-      native.maxSSAWork native.maxImageStackBytes)
+      native.maxSSAWork policyStack)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile native)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLLVMProfile native))
-      .checked input.stageSource = .ok c) :
+      .checked input.stageSource = .ok c)
+    (osStack : native.maxImageStackBytes = Driver.productionImageStackBytes := by rfl) :
     RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext input manifest
-      (registeredLLVMCertificate native input c.bir c.output registeredLLVMBuild identity) c.bir c.output
-      registeredLLVMBuild := by
+      (registeredLLVMCertificate native input c.bir c.output registeredLLVMBuild identity policyStack)
+      c.bir c.output registeredLLVMBuild := by
   refine ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, ⟨?_, ?_⟩, rfl, ⟨c, ran, rfl, rfl⟩,
-    project, rfl⟩
+    project, rfl, osStack⟩
   · change List.map _ (List.map _ native.tools) = native.tools
     rw [List.map_map]
     exact List.map_id _
@@ -1853,15 +1874,17 @@ open Interfaces in
 and profile select the build's instance and the registered codec, and pass the checks. -/
 example (native : ImageTheorem.Profile) (input : Stages.Input)
     {manifest : Option ByteArray} {identity : Driver.Project.ManifestIdentity}
+    {policyStack : Nat}
     (project : ProjectMatches manifest identity ConcreteSpec.Project.supportedLanguage
-      native.maxSSAWork native.maxImageStackBytes)
+      native.maxSSAWork policyStack)
+    (osStack : native.maxImageStackBytes = Driver.productionImageStackBytes)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile native)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLLVMProfile native))
       .checked input.stageSource = .ok c) :
     SelectedLLVMPreLinkChecks testClaims .checked testContext input manifest
-      (registeredLLVMCertificate native input c.bir c.output registeredLLVMBuild identity) c.bir c.output
-      registeredLLVMBuild :=
-  ⟨testSelection .llvm, rfl, registeredLLVMPreLinkChecks native input project ran⟩
+      (registeredLLVMCertificate native input c.bir c.output registeredLLVMBuild identity policyStack)
+      c.bir c.output registeredLLVMBuild :=
+  ⟨testSelection .llvm, rfl, registeredLLVMPreLinkChecks native input project ran osStack⟩
 
 /-- A certificate recording the registered claim at another evidence version is refused at the
 shared selection, whatever its other fields. -/
@@ -1883,7 +1906,7 @@ example (native : ImageTheorem.Profile) (input : Stages.Input)
       { registeredLLVMCertificate native input bir output registeredLLVMBuild with
         claim := testClaim .lcb }
       bir output registeredLLVMBuild :=
-  fun h => by cases h.2.2.2.2.2.2.2.2.2
+  fun h => by cases h.2.2.2.2.2.2.2.2.2.1
 
 /-- The LLVM pre-link check of the registered certificate with its LLVM inputs changed by `f`. -/
 private abbrev llvmChecksWith (native : ImageTheorem.Profile) (input : Stages.Input)
@@ -1983,27 +2006,27 @@ private theorem registeredRefusalChecks (input : Stages.Input) {manifest : Optio
 theorem RefusalStage.Selects.projectMatches {backend : Interfaces.BackendKind}
     {target : Backend.LCB.Target} {manifest : Option ByteArray}
     {identity : Driver.Project.ManifestIdentity}
-    {version : ConcreteSpec.Project.LanguageRulesVersion} {ssaWork imageStackBytes : Nat}
-    (resolved : Certificate.ProjectMatches manifest identity version ssaWork imageStackBytes) :
-    ∀ {stage : RefusalStage}, stage.Selects backend target ssaWork imageStackBytes →
+    {version : ConcreteSpec.Project.LanguageRulesVersion} {ssaWork policyStackBytes : Nat}
+    (resolved : Certificate.ProjectMatches manifest identity version ssaWork policyStackBytes) :
+    ∀ {stage : RefusalStage}, stage.Selects backend target ssaWork policyStackBytes →
       stage.ProjectMatches manifest identity version
   | .shared, _ => by
     change (manifestSelection manifest).map (fun s => (s.1, s.2.1)) = some (identity, version)
     rw [resolved]; rfl
-  | .target _ _, selected => by
-    change _ = _ at selected
-    subst selected
-    exact resolved
+  | .target _ _ _, selected => by
+    obtain ⟨hProf, hPolicy⟩ := selected
+    subst hProf; subst hPolicy
+    exact ⟨resolved, rfl⟩
 
-/-- Every refusal of `concrete build` on a project, at the effective SSA work limit and image stack
-budget its root manifest resolves to (`Driver.Project.resolve`, as the CLI runs it), has a
-certificate, recording the manifest identity and version that resolution gives and a stage that
-build selects, that passes the registered refusal checks against that manifest. -/
+/-- Every refusal of `concrete build` on a project, at the effective SSA work limit and resolved
+`[policy] max-stack-bytes` budget its root manifest resolves to (`Driver.Project.resolve`, as the
+CLI runs it), has a certificate, recording the manifest identity and version that resolution gives
+and a stage that build selects, that passes the registered refusal checks against that manifest. -/
 example (input : Stages.Input) (backend : Interfaces.BackendKind) (target : Backend.LCB.Target)
     {manifest : Option ByteArray} {resolution : Driver.Project.Resolution}
     (resolved : Driver.Project.resolve manifest = .ok resolution) {refusal : Refusal}
-    (refused : Driver.build backend target (Driver.ssaWorkOf resolution.settings) input.stageSource
-      (Driver.imageStackBytesOf resolution.settings) = .error refusal) :
+    (refused : Driver.build backend target (Driver.ssaWorkOf resolution.settings) input.stageSource =
+      .error refusal) :
     ∃ stage, stage.Selects backend target (Driver.ssaWorkOf resolution.settings)
         (Driver.imageStackBytesOf resolution.settings) ∧
       RegistryRefusalChecks testCodec testContext input manifest
@@ -2013,7 +2036,8 @@ example (input : Stages.Input) (backend : Interfaces.BackendKind) (target : Back
     unfold ProjectMatches manifestSelection
     rw [resolved, ← Driver.Project.resolve_supported resolved]
     rfl
-  obtain ⟨stage, selected, replayed⟩ := RegistryRefusalAt.of_build refused
+  obtain ⟨stage, selected, replayed⟩ :=
+    RegistryRefusalAt.of_build (Driver.imageStackBytesOf resolution.settings) refused
   exact ⟨stage, selected, registeredRefusalChecks input replayed (selected.projectMatches project)⟩
 
 /-- A refusal certificate naming another refusal than the replayed one at the same stage is
@@ -2027,7 +2051,7 @@ example (input : Stages.Input) {stage : RefusalStage} {refusal other : Refusal}
     change Driver.sourcePhase _ = _ at same replayed
     rw [replayed] at same
     exact differs (Except.error.inj same).symm
-  | target profile stage =>
+  | target profile stage _ =>
     obtain ⟨admitted, failure, source, staged, rendered⟩ := replayed
     obtain ⟨admitted', failure', source', staged', rendered'⟩ := same
     rw [source] at source'; cases source'
@@ -2101,7 +2125,7 @@ private theorem answerOneSlot :
 /-- The certificate of the zero-slot LLVM invocation's refusal at BIR construction passes. -/
 example : RegistryRefusalChecks testCodec testContext answerInput none
     (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal) :=
-  registeredRefusalChecks answerInput answerNoSlot projectMatches_standalone
+  registeredRefusalChecks answerInput answerNoSlot ⟨projectMatches_standalone, rfl⟩
 
 /-- A target-phase replay at a profile where the target phase succeeds fails. -/
 private theorem target_ok_not_replayed {profile : Interfaces.Profile} {stage : Driver.TargetStage}
@@ -2730,7 +2754,7 @@ private theorem answerRaisedNoSlot :
 example : RegistryRefusalChecks testCodec testContext answerInput raisedManifest
     (refusalCertificate answerInput (.target llvmRaisedNoSlot .birSlots) slotRefusal
       (recorded raisedManifest)) :=
-  registeredRefusalChecks answerInput answerRaisedNoSlot raisedManifest_project
+  registeredRefusalChecks answerInput answerRaisedNoSlot ⟨raisedManifest_project, rfl⟩
 
 /-- **Recorded limit only (refusal).** Recording the absent manifest and replayed against
 single-file mode it is refused, although the refusal replays at the recorded profile. -/
@@ -2739,7 +2763,7 @@ example : ¬ RegistryRefusalChecks testCodec testContext answerInput none
   fun h => projectMatches_standalone.ne (recordedIdentity := .absent)
     (recordedVersion := ConcreteSpec.Project.supportedLanguage)
     (recorded := Driver.productionSSAWork + 1) (by decide)
-    h.2.2.2.2.2
+    h.2.2.2.2.2.1
 
 /-- **Manifest limit only (refusal).** The default-limit refusal certificate, recording the raising
 manifest's identity, replayed against the raising manifest is refused. -/
@@ -2747,7 +2771,7 @@ example : ¬ RegistryRefusalChecks testCodec testContext answerInput raisedManif
     (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal (recorded raisedManifest)) :=
   fun h => raisedManifest_project.ne (recordedIdentity := recorded raisedManifest)
     (recordedVersion := ConcreteSpec.Project.supportedLanguage)
-    (recorded := Driver.productionSSAWork) (fun same => by simp at same) h.2.2.2.2.2
+    (recorded := Driver.productionSSAWork) (fun same => by simp at same) h.2.2.2.2.2.1
 
 /-- **Missing or unsupported pin (refusal).** The refusal certificate that passes against the
 raising manifest is refused when that manifest lacks its pin or pins version 0.2. -/
@@ -2757,8 +2781,8 @@ example : ¬ RegistryRefusalChecks testCodec testContext answerInput unpinnedRai
     ¬ RegistryRefusalChecks testCodec testContext answerInput unsupportedRaised
       (refusalCertificate answerInput (.target llvmRaisedNoSlot .birSlots) slotRefusal
         (recorded unsupportedRaised)) :=
-  ⟨fun h => ProjectMatches.refused unpinnedRaised_refused h.2.2.2.2.2,
-   fun h => ProjectMatches.refused unsupportedRaised_refused h.2.2.2.2.2⟩
+  ⟨fun h => ProjectMatches.refused unpinnedRaised_refused h.2.2.2.2.2.1,
+   fun h => ProjectMatches.refused unsupportedRaised_refused h.2.2.2.2.2.1⟩
 
 /-- **Recorded version only (refusal).** The zero-slot refusal certificate, which passes in
 single-file mode, is refused there once it records version 0.2. -/
@@ -2767,7 +2791,7 @@ example : ¬ RegistryRefusalChecks testCodec testContext answerInput none
       identity := { (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal).identity
         with languageRules := ⟨0, 2⟩ } } :=
   fun h => projectMatches_standalone.ne (recordedIdentity := .absent) (recordedVersion := ⟨0, 2⟩)
-    (recorded := Driver.productionSSAWork) (by decide) h.2.2.2.2.2
+    (recorded := Driver.productionSSAWork) (by decide) h.2.2.2.2.2.1
 
 /-- **Manifest bytes only (refusal).** The zero-slot refusal certificate recording the pin-only
 manifest's identity passes against it and is refused against its whitespace-only variant. -/
@@ -2775,9 +2799,9 @@ example : RegistryRefusalChecks testCodec testContext answerInput pinnedOnly
       (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal (recorded pinnedOnly)) ∧
     ¬ RegistryRefusalChecks testCodec testContext answerInput spacedOnly
       (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal (recorded pinnedOnly)) :=
-  ⟨registeredRefusalChecks answerInput answerNoSlot pinnedOnly_project,
+  ⟨registeredRefusalChecks answerInput answerNoSlot ⟨pinnedOnly_project, rfl⟩,
    fun h => spacedOnly_project.ne (fun same => pinnedOnly_ne_spaced (congrArg (·.1) same).symm)
-    h.2.2.2.2.2⟩
+    h.2.2.2.2.2.1⟩
 
 /-! A source-phase refusal: the CLI resolves the manifest before the source phase
 (`Driver.Project.checkInvocation` in `Main.lean`), so a source-phase refusal certificate is bound
@@ -2877,7 +2901,7 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} 
 example : ¬ RegistryRefusalChecks testCodec testContext answerInput pinnedOnly
     (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal tamperedDigest) :=
   fun h => pinnedOnly_project.ne (fun same => pinnedOnly_ne_tampered (congrArg (·.1) same))
-    h.2.2.2.2.2
+    h.2.2.2.2.2.1
 
 /-- **Tampered digest, project and single-file swaps and recorded version (shared source-phase
 refusal).** For every refusal: a certificate recording the tampered digest is refused against the
@@ -2912,9 +2936,9 @@ example : ¬ RegistryRefusalChecks testCodec testContext answerInput none
     ¬ RegistryRefusalChecks testCodec testContext answerInput pinnedOnly
       (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal) :=
   ⟨fun h => projectMatches_standalone.ne
-      (fun same => pinnedOnly_ne_absent (congrArg (·.1) same).symm) h.2.2.2.2.2,
+      (fun same => pinnedOnly_ne_absent (congrArg (·.1) same).symm) h.2.2.2.2.2.1,
    fun h => pinnedOnly_project.ne (fun same => pinnedOnly_ne_absent (congrArg (·.1) same))
-      h.2.2.2.2.2⟩
+      h.2.2.2.2.2.1⟩
 
 /-- **Tampered digest, whitespace-only substitution and project-to-single-file swap (LCB
 receipt).** For every BIR carrier and output, the receipt of a registered answer run whose
@@ -2945,21 +2969,27 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (asse
    fun h => projectMatches_standalone.ne
       (fun same => pinnedOnly_ne_absent (congrArg (·.1) same).symm) h.2.2.2.2.2.2.1⟩
 
-/-- **Tampered `maxImageStackBytes` only (LLVM pre-link, LCB receipt, target-stage refusal).**
-Per Amendment 2026-12-06 item 5, changing ONLY the recorded `maxImageStackBytes` (to 4096 instead
-of the standalone 8 MiB default, or vice versa against `customStackManifest`) is rejected on every
-profile-bearing replay path. -/
+/-- **Tampered `policyMaxStackBytes` only AND `P_image_stack` isolation (LLVM pre-link, LCB
+receipt, target-stage refusal).**
+1. Changing ONLY the recorded `policyMaxStackBytes` (4096 vs standalone 8 MiB, or vice versa
+   against `customStackManifest`, while keeping `profile.maxImageStackBytes = 8 MiB`) is rejected
+   on every profile-bearing replay path (Amendment 2026-12-06 item 5).
+2. Instantiating `profile.maxImageStackBytes` with the user's `[policy] max-stack-bytes` budget
+   (`4096`) — even when `policyMaxStackBytes = 4096` matches `customStackManifest` — is ALSO
+   rejected on every profile-bearing replay path, guaranteeing `P_image_stack` (`ImageStackAdequate`)
+   is never instantiated with the user's budget (2026-12-09 interim Coordinator Ruling). -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0
       (Premises.RegistryLLVMProfile { nativeProduction with maxImageStackBytes := 4096 })}
     {cDefault : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction}
     {cLcb : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
-    (bir : RegistryBIR (Premises.RegistryLCBProfile { sampleProfile with maxImageStackBytes := 4096 }))
-    (output : Interfaces.LCBInput
+    (bir4096 : RegistryBIR (Premises.RegistryLCBProfile { sampleProfile with maxImageStackBytes := 4096 }))
+    (output4096 : Interfaces.LCBInput
       (Premises.RegistryLCBProfile { sampleProfile with maxImageStackBytes := 4096 })) :
+    -- (1) Tampering only `policyMaxStackBytes` is rejected in both directions:
     ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput none
-        (registeredLLVMCertificate { nativeProduction with maxImageStackBytes := 4096 }
-          answerInput c.bir c.output registeredLLVMBuild)
-        c.bir c.output registeredLLVMBuild ∧
+        (registeredLLVMCertificate nativeProduction
+          answerInput cDefault.bir cDefault.output registeredLLVMBuild .absent 4096)
+        cDefault.bir cDefault.output registeredLLVMBuild ∧
     ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput customStackManifest
         (registeredLLVMCertificate nativeProduction
           answerInput cDefault.bir cDefault.output registeredLLVMBuild (recorded customStackManifest))
@@ -2967,14 +2997,33 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0
     ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
         (testNoteFormat answerImage) answerInput none
         (withCertificate answerInput cLcb.bir cLcb.output assembly
-          ({ · with profile := { sampleProfile with maxImageStackBytes := 4096 } }))
-        bir output (registeredBuild cLcb.output assembly) answerImage ∧
+          ({ · with policyMaxStackBytes := 4096 }))
+        cLcb.bir cLcb.output (registeredBuild cLcb.output assembly) answerImage ∧
     ¬ RegistryRefusalChecks testCodec testContext answerInput none
-        (refusalCertificate answerInput
-          (.target { llvmNoSlot with maxImageStackBytes := 4096 } .birSlots) slotRefusal) ∧
+        (refusalCertificate answerInput (.target llvmNoSlot .birSlots 4096) slotRefusal) ∧
     ¬ RegistryRefusalChecks testCodec testContext answerInput customStackManifest
         (refusalCertificate answerInput
-          (.target llvmNoSlot .birSlots) slotRefusal (recorded customStackManifest)) :=
+          (.target llvmNoSlot .birSlots) slotRefusal (recorded customStackManifest)) ∧
+    -- (2) Instantiating `profile.maxImageStackBytes` with the user's budget (4096) is rejected
+    -- even against `customStackManifest` where `policy.max-stack-bytes = 4096`:
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput customStackManifest
+        (registeredLLVMCertificate { nativeProduction with maxImageStackBytes := 4096 }
+          answerInput c.bir c.output registeredLLVMBuild (recorded customStackManifest) 4096)
+        c.bir c.output registeredLLVMBuild ∧
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
+        (testNoteFormat answerImage) answerInput customStackManifest
+        (withCertificate answerInput cLcb.bir cLcb.output assembly
+          ({ · with
+            identity := { (registeredCertificate answerInput cLcb.bir cLcb.output
+              (registeredBuild cLcb.output assembly)).identity with
+              manifest := recorded customStackManifest }
+            profile := { sampleProfile with maxImageStackBytes := 4096 }
+            policyMaxStackBytes := 4096 }))
+        bir4096 output4096 (registeredBuild cLcb.output assembly) answerImage ∧
+    ¬ RegistryRefusalChecks testCodec testContext answerInput customStackManifest
+        (refusalCertificate answerInput
+          (.target { llvmNoSlot with maxImageStackBytes := 4096 } .birSlots 4096)
+          slotRefusal (recorded customStackManifest)) :=
   ⟨fun h => projectMatches_standalone.ne (recordedIdentity := .absent)
       (recordedVersion := ConcreteSpec.Project.supportedLanguage)
       (recorded := Driver.productionSSAWork) (recordedStack := 4096) (by decide)
@@ -2991,12 +3040,21 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0
    fun h => projectMatches_standalone.ne (recordedIdentity := .absent)
       (recordedVersion := ConcreteSpec.Project.supportedLanguage)
       (recorded := Driver.productionSSAWork) (recordedStack := 4096) (by decide)
-      h.2.2.2.2.2,
+      h.2.2.2.2.2.1,
    fun h => customStackManifest_project.ne (recordedIdentity := recorded customStackManifest)
       (recordedVersion := ConcreteSpec.Project.supportedLanguage)
       (recorded := Driver.productionSSAWork) (recordedStack := Driver.productionImageStackBytes)
       (fun same => by simp [Driver.productionImageStackBytes] at same)
-      h.2.2.2.2.2⟩
+      h.2.2.2.2.2.1,
+   fun h => by
+      have hOs : (4096 : Nat) = Driver.productionImageStackBytes := h.2.2.2.2.2.2.2.2.2.2
+      simp [Driver.productionImageStackBytes] at hOs,
+   fun h => by
+      have hOs : (4096 : Nat) = Driver.productionImageStackBytes := h.2.2.2.2.2.2.2.2
+      simp [Driver.productionImageStackBytes] at hOs,
+   fun h => by
+      have hOs : (4096 : Nat) = Driver.productionImageStackBytes := h.2.2.2.2.2.2
+      simp [Driver.productionImageStackBytes] at hOs⟩
 
 /-- **Recorded limit only (LCB receipt).** A receipt of a registered answer run whose certificate
 records only a raised SSA work limit is refused against single-file mode, for every BIR carrier

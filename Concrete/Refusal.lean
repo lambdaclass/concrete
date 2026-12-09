@@ -161,8 +161,8 @@ inductive Refusal where
   /-- The SSA checker attempted tick `attempted`, the first beyond the effective
   `budgets.ssa-work-ticks` limit `limit` (`Profile.maxSSAWork`). -/
   | ssaWork (backend : String) (attempted limit : Nat)
-  /-- Pre-publication stack-budget policy refusal (`[policy] max-stack-bytes`,
-  `ConcreteSpec.Project.MaxStackBytesAccepted@1`, exit 1). -/
+  /-- Post-link / policy stack-budget refusal (`[policy] max-stack-bytes`,
+  `ConcreteSpec.Project.ClauseAccepted@1`, exit 1). -/
   | stackBudget (backend : String) (measured : Option Nat) (limit : Nat) (detail : String)
   | backendProfile (backend reason : String)
   | toolFailure (reason : String)
@@ -247,7 +247,7 @@ private def Refusal.reference : Refusal → Option (RegisteredRule × Diagnostic
     some (rule, .path loc.offset (min (loc.offset + 1) loc.stop))
   | .manifest detail => detail.reference.map fun (rule, span) => (rule, .manifest span)
   | .stackBudget backend .. =>
-    some (⟨ConcreteSpec.Project.maxStackBytesPolicyRule, by decide⟩, .policy backend)
+    some (⟨ConcreteSpec.Project.clauseRule, by decide⟩, .policy backend)
   | .missingLocation _ | .backendResource .. | .ssaWork .. | .backendProfile .. | .toolFailure _
   | .usageError _ | .internal _ => none
 
@@ -287,13 +287,13 @@ theorem Refusal.source_diagnosticAt_iff (cause : RefusalCause) (rule : RuleId) :
 theorem Refusal.stackBudget_diagnosticAt_iff (backend : String) (measured : Option Nat)
     (limit : Nat) (detail : String) (rule : RuleId) :
     ((Refusal.stackBudget backend measured limit detail).diagnosticAt rule).isSome = true ↔
-      rule = ConcreteSpec.Project.maxStackBytesPolicyRule := by
-  change (if ConcreteSpec.Project.maxStackBytesPolicyRule = rule then
+      rule = ConcreteSpec.Project.clauseRule := by
+  change (if ConcreteSpec.Project.clauseRule = rule then
       some ⟨.stackBudget backend measured limit detail,
-        ⟨ConcreteSpec.Project.maxStackBytesPolicyRule, by decide⟩⟩
+        ⟨ConcreteSpec.Project.clauseRule, by decide⟩⟩
     else (none : Option Diagnostic)).isSome = true ↔
-      rule = ConcreteSpec.Project.maxStackBytesPolicyRule
-  cases decEq ConcreteSpec.Project.maxStackBytesPolicyRule rule with
+      rule = ConcreteSpec.Project.clauseRule
+  cases decEq ConcreteSpec.Project.clauseRule rule with
   | isTrue same =>
     rw [ite_eq_left same]
     exact ⟨fun _ => same.symm, fun _ => rfl⟩

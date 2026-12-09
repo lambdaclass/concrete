@@ -20,3 +20,12 @@ elab "kernel_rfl" : tactic => withMainContext do
     mkAuxLemma [] equality proof
   goal.assign (mkConst lemma)
   replaceMainGoal []
+
+universe u v in
+/-- Extract an `.ok` witness from an `isSome` proof on `Except.toOption`. -/
+theorem ConcreteChecks.except_ok_of_isSome {ε : Type u} {α : Type v} {x : Except ε α}
+    (h : x.toOption.isSome = true) :
+    x = .ok (x.toOption.get h) := by
+  cases x with
+  | error _ => cases h
+  | ok _ => rfl
