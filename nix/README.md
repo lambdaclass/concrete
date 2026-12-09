@@ -128,8 +128,12 @@ input/output identities. The replay reruns the same plans.
 Run `nix build .#concrete .#checks.<system>.native-tool-policy` on the native
 host. Qualification first requires the installed `bin/concrete`, after Nix's
 fixup on that platform, to have the SHA-256 the package build's spawn audit
-recorded in the `fixtures` output (`packaged-concrete.audit.sha256`); a control
-changes one byte and requires the mismatch diagnostic. The package builds a second installation of the same entry point with a
+recorded in the `fixtures` output (`packaged-concrete.audit.sha256`). The writer
+and this reader share one record format (`Concrete.Artifact.Sha256.recordLine` and
+`parseRecord`), and the whole record must parse. A control changes one byte of
+the installed executable and requires the mismatch diagnostic; record controls
+drop or duplicate the executable's entry, or the final line feed, and require
+each rejection. The package builds a second installation of the same entry point with a
 digest anchored to writable copies of the pinned inputs. After a successful
 `check-native-policy`, it changes one input at a time and requires that command
 to identify the changed path. This covers the SDK stubs reached through

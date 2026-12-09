@@ -771,14 +771,17 @@ private def smoke (p : Policy) (fixtures work : FilePath) : IO Unit := do
           ensure ((baseline.find? (fun (k, _) => k == key)).map Prod.snd == some bytes)
             s!"different build directories changed {key}"
 
-/-- The digest the spawn audit recorded for the packaged executable. The record's lines are
-`<sha256>  <path>`, and exactly one names the audited `.lake/build/bin/packaged-concrete`. -/
+/-- The path suffix of the executable the spawn audit records (`AuditSpawn.audit`'s
+`root / ".lake/build/bin" / bin` for `packaged-concrete`). -/
+private def auditedExecutableSuffix : String := "/.lake/build/bin/packaged-concrete"
+
+/-- The digest the spawn audit recorded for the packaged executable. The whole record must parse
+in the shared format (`Concrete.Artifact.Sha256.parseRecord`, the format
+`ConcreteAudit.writeAuditRecord` writes), and exactly one entry names the audited executable. -/
 private def recordedExecutableDigest (record : String) : Except String String := do
-  let entries := (record.splitOn "\n").filter (·.endsWith "/.lake/build/bin/packaged-concrete")
-  let [line] := entries
+  let entries ← Concrete.Artifact.Sha256.parseRecord record
+  let [(digest, _)] := entries.filter (·.2.endsWith auditedExecutableSuffix)
     | throw "spawn-audit record must name the packaged executable exactly once"
-  let [digest, _] := line.splitOn "  " | throw "malformed spawn-audit record line"
-  unless validDigest digest do throw "invalid digest in spawn-audit record"
   return digest
 
 /-- The installed executable must be byte-identical to the one the spawn audit recorded, after
@@ -788,8 +791,9 @@ private def checkInstalledDigest (record : String) (installed : ByteArray) : Exc
   let some actual := hexDigest installed | throw "SHA-256 input too large"
   unless actual == recorded do throw "installed executable differs from the spawn-audit record"
 
-/-- Check the installed CLI against the package build's spawn-audit record. The control changes
-one byte of the installed bytes and keeps the record, so only the digest comparison can reject it. -/
+/-- Check the installed CLI against the package build's spawn-audit record. The first control
+changes one byte of the installed bytes and keeps the record, so only the digest comparison can
+reject it; the record controls keep the installed bytes and alter only the record. -/
 private def installedDigestControls (cli fixtures : FilePath) : IO Unit := do
   let record ← IO.FS.readFile (fixtures / "packaged-concrete.audit.sha256")
   let installed ← IO.FS.readBinFile cli
@@ -801,6 +805,21 @@ private def installedDigestControls (cli fixtures : FilePath) : IO Unit := do
     | .error e => some e
   ensure (diagnostic == some "installed executable differs from the spawn-audit record")
     "installed digest check accepted an altered executable"
+  -- Record controls on the real record with the real executable: dropping or duplicating the
+  -- executable's entry, or the final line feed, must each be rejected for that reason alone.
+  let lines := (record.splitOn "\n").dropLast
+  let (exeLines, others) := lines.partition (·.endsWith auditedExecutableSuffix)
+  let joined (ls : List String) := String.join (ls.map (· ++ "\n"))
+  let recordRejects (context altered diagnostic : String) : IO Unit :=
+    ensure (match checkInstalledDigest altered installed with
+        | .ok () => false
+        | .error e => e == diagnostic)
+      s!"installed digest check: {context} was not rejected with '{diagnostic}'"
+  let once := "spawn-audit record must name the packaged executable exactly once"
+  recordRejects "a record without the executable's entry" (joined others) once
+  recordRejects "a record naming the executable twice" (joined (lines ++ exeLines)) once
+  recordRejects "a record without its final line feed" (String.ofList record.toList.dropLast)
+    "digest record does not end with a line feed"
 
 private def qualify (attrsPath out : String) : IO Unit := do
   let attrs ← IO.ofExcept (Json.parse (← IO.FS.readFile attrsPath))
