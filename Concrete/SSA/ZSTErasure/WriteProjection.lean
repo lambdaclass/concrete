@@ -1,4 +1,4 @@
-import Concrete.SSA.ZSTErasure.Retained
+import Concrete.SSA.ZSTErasure.AddressProjection
 
 namespace Concrete.SSA.ZSTErasure
 
@@ -411,4 +411,355 @@ theorem RegisterRenaming.registerParam {certificate : List ZSTComponent} {ssa : 
           exact ⟨saved', .cons ((beginVirtual_iff sourceClass).mpr rfl) wrote (.nil _), related⟩
 
 
+private theorem projectRows_selectedPaths (renumber : PlaceId → Option PlaceId)
+    (rows : AList PlaceId (List FieldId)) {root : PlaceId}
+    (maps : renumber root = some root) (unique : ∀ key, renumber key = some root → key = root)
+    (select : List FieldId → Option (List FieldId)) :
+    (projectRows renumber rows).filterMap (fun (key, path) => if key == root then select path else none) =
+      rows.filterMap (fun (key, path) => if key == root then select path else none) := by
+  induction rows with
+  | nil => rfl
+  | cons row tail ih =>
+    obtain ⟨key, path⟩ := row
+    by_cases same : key = root
+    · subst key
+      cases picked : select path with
+      | none => simpa [projectRows, maps, List.filterMap_cons, picked] using ih
+      | some value => simpa [projectRows, maps, List.filterMap_cons, picked] using congrArg (value :: ·) ih
+    · cases hit : renumber key with
+      | none => simpa [projectRows, same, hit] using ih
+      | some translated =>
+        have distinct : translated ≠ root := fun eq => same (unique key (eq ▸ hit))
+        simpa [projectRows, same, distinct, hit] using ih
+
+private theorem projectRows_filterPaths (renumber : PlaceId → Option PlaceId)
+    (rows : AList PlaceId (List FieldId)) {root : PlaceId}
+    (maps : renumber root = some root) (unique : ∀ key, renumber key = some root → key = root)
+    (discard : List FieldId → Bool) :
+    projectRows renumber (rows.filter (fun (key, path) => key != root || !discard path)) =
+      (projectRows renumber rows).filter (fun (key, path) => key != root || !discard path) := by
+  induction rows with
+  | nil => rfl
+  | cons row tail ih =>
+    obtain ⟨key, path⟩ := row
+    by_cases same : key = root
+    · subst key
+      cases test : discard path <;> simpa [projectRows, maps, test] using ih
+    · cases hit : renumber key with
+      | none => simpa [projectRows, same, hit] using ih
+      | some translated =>
+        have distinct : translated ≠ root := fun eq => same (unique key (eq ▸ hit))
+        simpa [projectRows, same, distinct, hit] using congrArg ((translated, path) :: ·) ih
+
+private theorem RegisterRenaming.markMaterializedWritten {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (found : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {ty nominal : language.operands.Ty} (place : Place _ ty)
+    (declared : AList.lookup locals place.root = some nominal)
+    (kept : place.root ∉ erasedRoots certificate p.frame) (owners : Own.State) :
+    RegisterRenaming certificate ssa (Memory.markWritten p ⟨place, .materialized⟩ owners)
+      (Memory.markWritten q ⟨place, .materialized⟩ owners) := by
+  obtain ⟨ls, cfg, block, found', blockFound, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  have maps := framePlaceImage_of_local (graph := graph) declared kept
+  have unique (key : PlaceId) (hit : framePlaceImage certificate p.frame locals graph key = some place.root) :=
+    framePlaceImage_kept_injective hit maps
+  let renumber := framePlaceImage certificate p.frame locals graph
+  change renumber place.root = some place.root at maps
+  have init : q.initialized = p.initialized.filterMap renumber := congrArg MemoryFrame.initialized frame
+  have initBit := (congrArg (List.contains · place.root) init).trans
+    (projectNames_contains renumber p.initialized maps unique)
+  have init' : (if q.initialized.contains place.root then q.initialized else place.root :: q.initialized) =
+      (if p.initialized.contains place.root then p.initialized else place.root :: p.initialized).filterMap renumber := by
+    rw [initBit, init]
+    split
+    · rfl
+    · simp only [List.filterMap_cons, maps]
+  have addresses : AList.lookup q.addressIds place.root = AList.lookup p.addressIds place.root :=
+    (congrArg (fun f : MemoryFrame _ => f.addressIds.lookup place.root) frame).trans
+      (framePlaceImage_lookup _ maps)
+  refine ⟨⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.frame.addresses⟩,
+    related.callers, related.bytes, ?_, related.nextAddressId, related.effects, related.exhausted⟩
+  · unfold Memory.markWritten
+    dsimp only
+    rw [init']
+    rw [show q.movedFields = projectRows renumber p.movedFields from congrArg MemoryFrame.movedFields frame,
+      ← projectRows_filterPaths renumber p.movedFields maps unique place.path.isPrefixOf]
+    simp only [frameImage, frame, renumber]
+  · unfold Memory.markWritten Memory.commitOwner
+    dsimp only
+    rw [addresses, related.ownership]
+
+private theorem RegisterRenaming.materializedAuthorization {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (formed : ssa.RegisterFormation (language := language))
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (found : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {ty nominal : language.operands.Ty} (place : Place _ ty)
+    (declared : AList.lookup locals place.root = some nominal)
+    (kept : place.root ∉ erasedRoots certificate p.frame) (ceiling : Nat) :
+    let slot : MemoryPlace _ ty := ⟨place, .materialized⟩
+    let old := ssa.regView.metaView
+    let new := (erase certificate ssa).regView.metaView
+    new.mayInitialize q slot ceiling = old.mayInitialize p slot ceiling ∧
+      new.authorizeWrite q slot ceiling = old.authorizeWrite p slot ceiling := by
+  let slot : MemoryPlace _ ty := ⟨place, .materialized⟩
+  let old := ssa.regView.metaView
+  let new := (erase certificate ssa).regView.metaView
+  obtain ⟨ls, cfg, block, found', _, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  have maps := framePlaceImage_of_local (graph := graph) declared kept
+  have unique (key : PlaceId) (hit : framePlaceImage certificate p.frame locals graph key = some place.root) :=
+    framePlaceImage_kept_injective hit maps
+  let renumber := framePlaceImage certificate p.frame locals graph
+  have fn : q.frame = p.frame := by simpa only [frameImage] using congrArg MemoryFrame.frame frame
+  have access := erase_materialized_access (place := place) found frame declared kept
+  have initBit : q.initialized.contains place.root = p.initialized.contains place.root :=
+    (congrArg (fun f : MemoryFrame _ => f.initialized.contains place.root) frame).trans
+      (projectNames_contains renumber p.initialized maps unique)
+  have paths : q.movedFields = projectRows renumber p.movedFields := congrArg MemoryFrame.movedFields frame
+  have anyMoved (predicate : List FieldId → Bool) :
+      q.movedFields.any (fun row => row.1 == place.root && predicate row.2) =
+        p.movedFields.any (fun row => row.1 == place.root && predicate row.2) := by
+    rw [paths, projectRows_any _ _ _ maps unique]
+  have exactPath : q.movedFields.contains (place.root, place.path) =
+      p.movedFields.contains (place.root, place.path) := by
+    simp only [List.contains_eq_any_beq]
+    change q.movedFields.any (fun row => (place.root == row.1) && (place.path == row.2)) =
+      p.movedFields.any (fun row => (place.root == row.1) && (place.path == row.2))
+    have swap (key : PlaceId) : (place.root == key) = (key == place.root) := by
+      by_cases same : place.root = key
+      · simp [same]
+      · rw [beq_false_of_ne same, beq_false_of_ne (Ne.symm same)]
+    simpa only [swap] using anyMoved (fun path => place.path == path)
+  have remainder (allow : Bool) : new.discardRemainder q slot allow ceiling =
+      old.discardRemainder p slot allow ceiling := by
+    have below : (q.movedFields.filterMap fun (key, path) => if key == place.root then
+        (if place.path.isPrefixOf path then some (path.drop place.path.length) else none) else none) =
+        (p.movedFields.filterMap fun (key, path) => if key == place.root then
+        (if place.path.isPrefixOf path then some (path.drop place.path.length) else none) else none) := by
+      rw [paths]
+      exact projectRows_selectedPaths _ _ maps unique
+        (fun path => if place.path.isPrefixOf path then some (path.drop place.path.length) else none)
+    unfold Memory.discardRemainder
+    dsimp only
+    rw [show new.loadBacking q slot ceiling = old.loadBacking p slot ceiling from
+      access.loadBacking_eq related.bytes ceiling]
+    have below' : (q.movedFields.filterMap fun (key, path) => if key == place.root &&
+        place.path.isPrefixOf path then some (path.drop place.path.length) else none) =
+        (p.movedFields.filterMap fun (key, path) => if key == place.root &&
+        place.path.isPrefixOf path then some (path.drop place.path.length) else none) := by
+      have combine (key : PlaceId) (path : List FieldId) :
+          (if key == place.root then
+            (if place.path.isPrefixOf path then some (path.drop place.path.length) else none) else none) =
+          (if key == place.root && place.path.isPrefixOf path then some (path.drop place.path.length) else none) := by
+        cases key == place.root <;> rfl
+      simpa only [combine] using below
+    congr 2
+    · exact congrArg List.isEmpty below'
+    · funext value
+      congr 1
+      exact congrArg (List.foldl (fun depth (suffix : List FieldId) => max depth suffix.length) 0) below'
+  have owners (status : Own.Status) :
+      new.ownerView q place.root ty status = old.ownerView p place.root ty status := by
+    unfold Memory.ownerView
+    rw [access.provenance, related.nextAddressId, related.ownership, fn,
+      erase_keptLocal_mutable formed found declared kept]
+  constructor
+  · unfold Memory.mayInitialize
+    dsimp only [slot]
+    simp only [Bool.and_assoc]
+    rw [initBit, access.initialized, anyMoved (fun path => path != place.path && path.isPrefixOf place.path),
+      exactPath, remainder true]
+  · unfold Memory.authorizeWrite Memory.writeOwnerView
+    dsimp only [slot]
+    rw [initBit, anyMoved (fun path => path.isPrefixOf place.path), remainder false,
+      owners, remainder true]
+
+private theorem RegisterRenaming.storesMaterialized {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (found : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {ty nominal : language.operands.Ty} (place : Place _ ty)
+    (declared : AList.lookup locals place.root = some nominal)
+    (kept : place.root ∉ erasedRoots certificate p.frame) (value : language.operands.Val) (ceiling : Nat) :
+    (erase certificate ssa).regView.metaView.StoresValue q ⟨place, .materialized⟩ value ceiling ↔
+      ssa.regView.metaView.StoresValue p ⟨place, .materialized⟩ value ceiling := by
+  obtain ⟨ls, cfg, block, found', _, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  have access := erase_materialized_access (place := place) found frame declared kept
+  unfold Memory.StoresValue
+  dsimp only
+  rw [related.loadMaterializedValue found declared kept, access.zero, access.range, related.bytes]
+
+private theorem RegisterRenaming.installMaterializedValue {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (found : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {root : PlaceId} {ty : language.operands.Ty} (declared : AList.lookup locals root = some ty)
+    (kept : root ∉ erasedRoots certificate p.frame) (value : language.operands.Val) :
+    RegisterRenaming certificate ssa
+      {p with zeroValues := (root, value) :: p.zeroValues.erase root}
+      {q with zeroValues := (root, value) :: q.zeroValues.erase root} := by
+  obtain ⟨ls, cfg, block, found', blockFound, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  have maps := framePlaceImage_of_local (graph := graph) declared kept
+  have unique (key : PlaceId) (hit : framePlaceImage certificate p.frame locals graph key = some root) :=
+    framePlaceImage_kept_injective hit maps
+  refine ⟨⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.frame.addresses⟩,
+    related.callers, related.bytes, related.ownership, related.nextAddressId, related.effects, related.exhausted⟩
+  change {q.toMemoryFrame with zeroValues := (root, value) :: q.zeroValues.erase root} =
+    frameImage certificate locals graph block
+      {p.toMemoryFrame with zeroValues := (root, value) :: p.zeroValues.erase root}
+  have erased := projectRows_erase_kept _ p.zeroValues maps unique
+  simp only [frameImage, frame, projectRows, List.filterMap_cons, maps, Option.map_some]
+  exact congrArg (fun rows => { frameImage certificate locals graph block p.toMemoryFrame with
+    zeroValues := (root, value) :: rows }) erased.symm
+
+private theorem RegisterRenaming.writeMaterializedValue {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (formed : ssa.RegisterFormation (language := language))
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (found : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {ty nominal : language.operands.Ty} (place : Place _ ty)
+    (declared : AList.lookup locals place.root = some nominal)
+    (kept : place.root ∉ erasedRoots certificate p.frame) (value : language.operands.Val) (ceiling : Nat) :
+    Option.Rel (RegisterRenaming certificate ssa)
+      (ssa.regView.metaView.writeValue p ⟨place, .materialized⟩ value ceiling)
+      ((erase certificate ssa).regView.metaView.writeValue q ⟨place, .materialized⟩ value ceiling) := by
+  let slot : MemoryPlace _ ty := ⟨place, .materialized⟩
+  let old := ssa.regView.metaView
+  let new := (erase certificate ssa).regView.metaView
+  obtain ⟨ls, cfg, block, found', _, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  have access := erase_materialized_access (place := place) found frame declared kept
+  obtain ⟨canInitialize, authorize⟩ := related.materializedAuthorization formed found place declared kept ceiling
+  change Option.Rel _ (old.writeValue p slot value ceiling) (new.writeValue q slot value ceiling)
+  unfold Memory.writeValue
+  dsimp only [slot] at canInitialize authorize ⊢
+  rw [access.live, canInitialize, authorize]
+  split
+  · exact .none
+  · cases permission : old.authorizeWrite p slot ceiling with
+    | none => exact .none
+    | some owners =>
+      let left := Memory.markWritten p slot owners
+      let right := Memory.markWritten q slot owners
+      have marked := related.markMaterializedWritten found place declared kept owners
+      change Option.Rel _
+        (if old.zeroRoot left.frame place.root then _ else _)
+        (if new.zeroRoot right.frame place.root then _ else _)
+      rw [show new.zeroRoot right.frame place.root = old.zeroRoot left.frame place.root from access.zero]
+      split
+      · unfold Memory.replaceLocal
+        rw [show AList.lookup right.zeroValues place.root = AList.lookup left.zeroValues place.root from access.zeroValue]
+        split
+        · exact .some (marked.installMaterializedValue found declared kept value)
+        · simp only [bind_assoc, pure_bind]
+          change Option.Rel _
+            (do
+              let base ← AList.lookup left.zeroValues place.root
+              let stored ← language.replaceField base place.path value
+              some {left with zeroValues := (place.root, stored) :: left.zeroValues.erase place.root})
+            (do
+              let base ← AList.lookup left.zeroValues place.root
+              let stored ← language.replaceField base place.path value
+              some {right with zeroValues := (place.root, stored) :: right.zeroValues.erase place.root})
+          cases AList.lookup left.zeroValues place.root with
+          | none => exact .none
+          | some base =>
+            change Option.Rel _
+              (language.replaceField base place.path value >>= fun stored =>
+                some {left with zeroValues := (place.root, stored) :: left.zeroValues.erase place.root})
+              (language.replaceField base place.path value >>= fun stored =>
+                some {right with zeroValues := (place.root, stored) :: right.zeroValues.erase place.root})
+            cases language.replaceField base place.path value with
+            | none => exact .none
+            | some stored => exact .some (marked.installMaterializedValue found declared kept stored)
+      · rw [show new.rangeAt right place = old.rangeAt left place from access.range,
+          show right.bytes = left.bytes from related.bytes]
+        cases old.rangeAt left place with
+        | none => exact .none
+        | some range =>
+          cases Memory.byteRuns profile.memoryTarget ty value with
+          | none => exact .none
+          | some runs =>
+            change Option.Rel _
+              (Memory.storeRuns profile.memoryTarget ceiling range runs left.bytes >>= fun bytes => some {left with bytes})
+              (Memory.storeRuns profile.memoryTarget ceiling range runs left.bytes >>= fun bytes => some {right with bytes})
+            cases Memory.storeRuns profile.memoryTarget ceiling range runs left.bytes with
+            | none => exact .none
+            | some bytes =>
+              exact .some ⟨marked.frame, marked.callers, rfl, marked.ownership, marked.nextAddressId,
+                marked.effects, marked.exhausted⟩
+
+/-- A retained materialized write checks the same authorization, writes to the
+same projected key or byte range, and meets the complete storage postcondition. -/
+theorem RegisterRenaming.writeMaterialized {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (formed : ssa.RegisterFormation (language := language))
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (found : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {ty nominal : language.operands.Ty} {place : Place _ ty}
+    (declared : AList.lookup locals place.root = some nominal)
+    (kept : place.root ∉ erasedRoots certificate p.frame) (value : language.operands.Val) (ceiling : Nat) :
+    let slot : MemoryPlace _ ty := ⟨place, .materialized⟩
+    let old := ssa.regView.metaView
+    let new := (erase certificate ssa).regView.metaView
+    (∀ saved, old.Writes p slot value saved ceiling →
+      ∃ saved', new.Writes q slot value saved' ceiling ∧ RegisterRenaming certificate ssa saved saved') ∧
+    (∀ saved', new.Writes q slot value saved' ceiling →
+      ∃ saved, old.Writes p slot value saved ceiling ∧ RegisterRenaming certificate ssa saved saved') := by
+  dsimp only
+  obtain ⟨ls, cfg, block, found', _, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  have access := erase_materialized_access (place := place) found frame declared kept
+  have fn : q.frame = p.frame := by simpa only [frameImage] using congrArg MemoryFrame.frame frame
+  have maps := framePlaceImage_of_local (graph := graph) declared kept
+  have backing : AList.lookup q.materialized place.root = AList.lookup p.materialized place.root :=
+    (congrArg (fun f : MemoryFrame _ => f.materialized.lookup place.root) frame).trans
+      (framePlaceImage_lookup _ maps)
+  have stored {left right : MemoryRegisters language profile}
+      (image : RegisterRenaming certificate ssa left right) (sameFn : left.frame = p.frame) :=
+    image.storesMaterialized (sameFn.symm ▸ found) place declared (sameFn.symm ▸ kept) value ceiling
+  have writes := related.writeMaterializedValue formed found place declared kept value ceiling
+  constructor
+  · intro saved ran
+    have sameFn := (Concrete.Memory.SSARenaming.writesPoint ran).2.2.1
+    rw [ran.2.2.1] at writes
+    cases writeEq : (erase certificate ssa).regView.metaView.writeValue q ⟨place, .materialized⟩ value ceiling with
+    | none => rw [writeEq] at writes; cases writes
+    | some saved' =>
+      rw [writeEq] at writes
+      cases writes with
+      | some image =>
+        refine ⟨saved', ⟨⟨access.valid.trans ran.1.1, access.initialized.symm ▸ ran.1.2⟩,
+          ?_, writeEq, (stored image sameFn).mpr ran.2.2.2⟩, image⟩
+        intro physical
+        obtain ⟨layout, layoutAt, zero⟩ := ran.2.1 physical
+        exact ⟨layout, access.layout.trans layoutAt, backing.symm ▸ zero⟩
+  · intro saved' ran
+    rw [ran.2.2.1] at writes
+    cases writeEq : ssa.regView.metaView.writeValue p ⟨place, .materialized⟩ value ceiling with
+    | none => rw [writeEq] at writes; cases writes
+    | some saved =>
+      rw [writeEq] at writes
+      cases writes with
+      | some image =>
+        obtain ⟨_, _, _, _, _, nextFrame⟩ := image.frame.image
+        have sameFn : saved'.frame = saved.frame := by
+          simpa only [frameImage] using congrArg MemoryFrame.frame nextFrame
+        have sourceFn := sameFn.symm.trans ((Concrete.Memory.SSARenaming.writesPoint ran).2.2.1.trans fn)
+        refine ⟨saved, ⟨⟨access.valid.symm.trans ran.1.1, access.initialized ▸ ran.1.2⟩,
+          ?_, writeEq, (stored image sourceFn).mp ran.2.2.2⟩, image⟩
+        intro physical
+        obtain ⟨layout, layoutAt, zero⟩ := ran.2.1 physical
+        exact ⟨layout, access.layout.symm.trans layoutAt, backing ▸ zero⟩
 end Concrete.SSA.ZSTErasure

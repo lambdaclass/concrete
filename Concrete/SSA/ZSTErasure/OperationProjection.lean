@@ -452,4 +452,75 @@ theorem RegisterRenaming.retainedBeginStep {certificate : List ZSTComponent} {ss
     exact ⟨fun ⟨after', ran'⟩ => ⟨source, (old source).mpr (exhausts.mp ((new after').mp ran'))⟩,
       fun ⟨after, ran⟩ => ⟨target, (new target).mpr (exhausts.mpr ((old after).mp ran))⟩⟩
 
+/-- A fetched assignment reads its decoded operand, performs the materialized
+write at the read checkpoint, and advances. Assignment has no exhaustion mode. -/
+theorem RegisterRenaming.retainedAssignStep {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == source.block) = some block)
+    {origin : Origin} {ty : language.operands.Ty} {place : Place _ ty} {operand : SSARead _ lang.literal ty}
+    (fetch : block.body[source.instruction]? = some (.located origin (.assign place operand)))
+    (retained : owner certificate source.frame (.located origin (.assign place operand) : SSAOp lang) = none) :
+    (∀ after, ssa.regView.Step source after →
+      ∃ after', (erase certificate ssa).regView.Step target after' ∧
+        RegisterRenaming certificate ssa after after') ∧
+    (∀ after', (erase certificate ssa).regView.Step target after' →
+      ∃ after, ssa.regView.Step source after ∧ RegisterRenaming certificate ssa after after') := by
+  have inGraph := List.mem_of_find?_eq_some blockFound
+  have rootKept : place.root ∉ erasedRoots certificate source.frame :=
+    keptOperation_root_kept retained (by simp [SSAOp.placeRoots])
+  have checked := retained_instruction_localOk formed found inGraph fetch
+  have placeChecked : placeValid language locals place = true := by
+    simp only [ssaOpLocalOk, SSAInst.checks, List.all_nil, SSAInst.formationFacts,
+      InstructionFacts.check, InstructionAction.check, List.all_cons, OperandFact.check,
+      Bool.and_true, Bool.true_and, Bool.and_eq_true] at checked
+    exact checked.2
+  have declared : ∃ nominal, AList.lookup locals place.root = some nominal := by
+    cases lookup : AList.lookup locals place.root with
+    | none => simp [placeValid, lookup] at placeChecked
+    | some nominal => exact ⟨nominal, rfl⟩
+  obtain ⟨nominal, declared⟩ := declared
+  have operandDeclared : ∀ reg, operand = .value reg →
+      ⟨ty, reg⟩ ∈ graphDefs graph ∧ reg.id ∉ erasedRegisters certificate source.frame := by
+    intro reg eq
+    exact retained_instruction_use formed found inGraph fetch retained
+      (by simp [SSAOp.regUses, SSAInst.regUses, SSAInst.reads, eq])
+  have reads := related.readSSA valid formed found operand operandDeclared
+  let old := ssa.regView.metaView
+  let slot : MemoryPlace _ ty := ⟨place, .materialized⟩
+  have writes {value : language.operands.Val} {left right : MemoryRegisters language profile}
+      (ran : old.readValue source (BIR.registerRead (graphBase locals graph) operand) = some (value, left))
+      (image : RegisterRenaming certificate ssa left right) :=
+    let fn := (Memory.readValue_frame ran).frame
+    image.writeMaterialized formed (fn.symm ▸ found) (place := place) declared (fn.symm ▸ rootKept)
+      value profile.memoryTarget.addressCeiling
+  have finish {value : language.operands.Val} {left saved saved' : MemoryRegisters language profile}
+      (ran : old.readValue source (BIR.registerRead (graphBase locals graph) operand) = some (value, left))
+      (stored : old.Writes left slot value saved)
+      (image : RegisterRenaming certificate ssa saved saved') :
+      RegisterRenaming certificate ssa saved.advance saved'.advance := by
+    have readPoint := Memory.readValue_frame ran
+    have point := Concrete.Memory.SSARenaming.writesPoint stored
+    have frame := point.2.2.1.trans readPoint.frame
+    exact image.advance (frame.symm ▸ found) ((point.1.trans readPoint.block).symm ▸ blockFound)
+      ((point.2.1.trans readPoint.instruction).symm ▸ fetch) (frame.symm ▸ retained)
+  apply related.step_of_outcomes
+  · apply related.retainedOutcome found blockFound fetch retained false
+    simp only [decodeRegOp, decodeInst, RegView.opStep, Memory.InstructionStepWith,
+      Bool.false_eq_true, ↓reduceIte]
+    constructor
+    · rintro _ ⟨value, left, saved, ran, stored, rfl⟩
+      obtain ⟨right, ran', image⟩ := reads.forward ran
+      obtain ⟨saved', stored', savedImage⟩ := (writes ran image).1 _ stored
+      exact ⟨_, ⟨value, right, saved', ran', stored', rfl⟩, finish ran stored savedImage⟩
+    · rintro _ ⟨value, right, saved', ran', stored', rfl⟩
+      obtain ⟨left, ran, image⟩ := reads.backward ran'
+      obtain ⟨saved, stored, savedImage⟩ := (writes ran image).2 _ stored'
+      exact ⟨_, ⟨value, left, saved, ran, stored, rfl⟩, finish ran stored savedImage⟩
+  · obtain ⟨oldFetch, newFetch⟩ := related.retainedFetch found blockFound fetch retained true
+    simp only [decodeRegOp, decodeInst, RegView.opStep, Memory.InstructionStepWith, ↓reduceIte] at oldFetch newFetch
+    exact ⟨fun ⟨state, ran⟩ => ((newFetch state).mp ran).elim,
+      fun ⟨state, ran⟩ => ((oldFetch state).mp ran).elim⟩
 end Concrete.SSA.ZSTErasure

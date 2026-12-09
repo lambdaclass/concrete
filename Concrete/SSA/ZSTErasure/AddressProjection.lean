@@ -15,7 +15,8 @@ private theorem kept_local_image {certificate : List ZSTComponent} {fn : FnId}
     framePlaceImage_of_local declared kept
   exact ⟨image, fun _ hit => framePlaceImage_kept_injective hit image⟩
 
-private structure MaterializedAccess (old new : Memory lang profile)
+/-- Checks that depend on the declared key, layout and contents of a kept place. -/
+structure MaterializedAccess (old new : Memory lang profile)
     (p q : MemoryRegisters language profile) {ty : language.operands.Ty} (place : Place _ ty) : Prop where
   live : q.live.contains place.root = p.live.contains place.root
   initialized : Memory.initializedAt q place.root place.path = Memory.initializedAt p place.root place.path
@@ -26,7 +27,7 @@ private structure MaterializedAccess (old new : Memory lang profile)
   zeroValue : AList.lookup q.zeroValues place.root = AList.lookup p.zeroValues place.root
   valid : new.validPlace q ⟨place, .materialized⟩ = old.validPlace p ⟨place, .materialized⟩
 
-private theorem erase_materialized_access {certificate : List ZSTComponent} {ssa : SSA lang profile}
+theorem erase_materialized_access {certificate : List ZSTComponent} {ssa : SSA lang profile}
     {p q : MemoryRegisters language profile} {locals graph} {block : SSABlock lang}
     (functionFound : AList.lookup ssa.functions p.frame = some (locals, graph))
     (frame : q.toMemoryFrame = frameImage certificate locals graph block p.toMemoryFrame)
@@ -102,6 +103,16 @@ theorem erase_resolve_materialized {certificate : List ZSTComponent} {ssa : SSA 
   dsimp only
   rw [access.valid, access.live, access.initialized, access.provenance, access.zero, access.layout, access.range, bytes]
 
+theorem MaterializedAccess.loadBacking_eq {old new : Memory lang profile}
+    {p q : MemoryRegisters language profile} {ty : language.operands.Ty} {place : Place _ ty}
+    (access : MaterializedAccess old new p q place) (bytes : q.bytes = p.bytes) (ceiling : Nat) :
+    new.loadBacking q ⟨place, .materialized⟩ ceiling = old.loadBacking p ⟨place, .materialized⟩ ceiling := by
+  unfold Memory.loadBacking
+  dsimp only
+  rw [access.valid, access.live, access.zero, access.zeroValue]
+  unfold Memory.loadMaterialized
+  rw [access.range, bytes]
+
 /-- Loading a kept materialized place agrees at every byte ceiling, including
 field projection from a zero-sized root and decoding a physical byte range. -/
 theorem RegisterRenaming.loadMaterializedValue {certificate : List ZSTComponent} {ssa : SSA lang profile}
@@ -117,11 +128,8 @@ theorem RegisterRenaming.loadMaterializedValue {certificate : List ZSTComponent}
   rw [functionFound] at found
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found)
   have access := erase_materialized_access (place := place) functionFound frame declared kept
-  unfold Memory.loadValue Memory.loadBacking
-  dsimp only
-  rw [access.initialized, access.valid, access.live, access.zero, access.zeroValue]
-  unfold Memory.loadMaterialized
-  rw [access.range, related.bytes]
+  unfold Memory.loadValue
+  rw [access.initialized, access.loadBacking_eq related.bytes ceiling]
 
 /-- A materialized move either adds the same moved field to both frames or
 forgets a whole value and commits the same ownership transition. -/

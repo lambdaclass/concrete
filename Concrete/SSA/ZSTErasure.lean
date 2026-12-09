@@ -72,20 +72,23 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    that read through the synthetic load's register placement and cursor advance.
    `ZSTErasure/OperationProjection.RegisterRenaming.retainedBeginStep` transports
    retained lifetime starts through allocation, advancement and exhaustion.
+   `ZSTErasure/WriteProjection.RegisterRenaming.writeMaterialized` transports the
+   retained materialized write and its storage postcondition by the declared place image.
+   `ZSTErasure/OperationProjection.RegisterRenaming.retainedAssignStep` transports the
+   fetched assignment through its read, write and cursor advance.
 
    The retained-step proof still needs the following local obligations:
    - `ZSTErasure/WriteProjection.RegisterRenaming.writeRegister` transports
      `Memory.Writes`, including its `StoresValue` check, for virtual destinations.
      `RegisterRenaming.registerParam` transports singleton register placement
      and excludes exhaustion of a virtual destination.
-     Transport retained materialized writes using the declared place's key image.
-     Lift the lifetime and write rules
-     to `Memory.ParamOutcome`, proving the placement and exhaustion cases in both
+     Lift the lifetime and write rules to `Memory.ParamOutcome`, proving the
+     placement and exhaustion cases in both
      directions for returns. At return, transport `Memory.EndLocals`
      and use the saved `DestinationRenaming` from `CallerRenaming.returnCheckpoint`
      for the placement.
    - Cover the remaining retained instructions: operations with place destinations,
-     add-with-overflow, register and materialized destructures, assignments, lifetime
+     add-with-overflow, register and materialized destructures, lifetime
      ends, and synthetic transfers.
    - Assemble the ranked stuttering simulation and prove target safety, finite
      result matching, and infinite-trace matching.
