@@ -1,4 +1,4 @@
-import Concrete.Evidence.Wire
+import Concrete.Evidence.Tree
 import Concrete.Evidence.Digest
 import Concrete.Certificate
 
@@ -116,6 +116,7 @@ most the limit.
 namespace Concrete.Evidence.Codecs
 
 open Wire Codec
+open Wire.Canonical (nameParts nameOfParts nameOfParts_nameParts nameParts_nameOfParts)
 open Concrete.Interfaces
 
 /-- The largest receipt replay decodes, in bytes: 1 MiB. -/
@@ -123,29 +124,8 @@ def receiptLimit : Nat := 2 ^ 20
 
 /-! ## Component codecs -/
 
-/-- A Lean name, as its components from the root: a string component is tag `0`, a numeric one
-tag `1`. -/
-def nameParts : Lean.Name → List (String ⊕ Nat)
-  | .anonymous => []
-  | .str p s => .inl s :: nameParts p
-  | .num p n => .inr n :: nameParts p
-
-def nameOfParts : List (String ⊕ Nat) → Lean.Name
-  | [] => .anonymous
-  | .inl s :: parts => .str (nameOfParts parts) s
-  | .inr n :: parts => .num (nameOfParts parts) n
-
-theorem nameOfParts_nameParts (n : Lean.Name) : nameOfParts (nameParts n) = n := by
-  induction n with
-  | anonymous => rfl
-  | str p s ih => simp only [nameParts, nameOfParts, ih]
-  | num p k ih => simp only [nameParts, nameOfParts, ih]
-
-theorem nameParts_nameOfParts (parts : List (String ⊕ Nat)) : nameParts (nameOfParts parts) = parts := by
-  induction parts with
-  | nil => rfl
-  | cons part parts ih => cases part <;> simp only [nameOfParts, nameParts, ih]
-
+/-- A Lean name, as its components from the root (`Canonical.nameParts`): a string component is
+tag `0`, a numeric one tag `1`. -/
 def nameCodec : Codec Lean.Name :=
   (list (sum string nat)).map (fun parts => nameOfParts parts.reverse) (fun n => (nameParts n).reverse)
     (fun n => by rw [List.reverse_reverse, nameOfParts_nameParts])

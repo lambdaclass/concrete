@@ -1,9 +1,9 @@
 /-!
 # Canonical evidence wire format (R-0743 step 7d.4)
 
-Every value that distributed evidence records (a receipt, and in later rounds the BIR, LCB
-source-function, LCB job and trap-table carriers whose digests a certificate records, ISS-0160)
-is written in one binary format. A `Codec α` pairs an encoder with a prefix decoder and carries
+Every value that distributed evidence records or hashes (a receipt and its records, and the BIR,
+LCB source-function, LCB job, trap-table, LCB input and LLVM module carriers whose digests a
+certificate records, ISS-0160) is written in one binary format. A `Codec α` pairs an encoder with a prefix decoder and carries
 one proof obligation, `Codec.exact`:
 
   `decode bytes = some (a, rest) ↔ bytes = encode a ++ rest`.
@@ -36,6 +36,9 @@ and a list decoder runs at most once per input byte whatever count it reads.
   (`Codec.map`), or a partial bijection where only some composites denote a value
   (`Codec.ofPartial`): a slice index below the number of slices, a bit vector below its bound.
 * A digest is its fixed number of bytes with no length prefix (`Codec.fixed`).
+* A structured carrier (BIR, LCB function and job, trap table, LCB input, LLVM module) is a
+  canonical tree (`Concrete.Evidence.Tree`): one self-delimiting form for recursive and indexed
+  families, whose codec is a `Codec` like every other.
 
 Decoders are structural recursions over the byte list or over a count, with no `partial`
 definition, so the kernel evaluates them: `concrete verify`'s kernel replay decodes a receipt
