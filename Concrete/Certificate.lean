@@ -14,6 +14,11 @@ inductive DigestDomain where
   | source | compiler | spec | bir | llvmModule | lcbFunction | lcbJob | siteTable
   | runtimeInput | assembly | objectFile | linkInput | tool | executable | executableNote
   | preLinkCertificate | refusalCertificate | evidence | receipt
+  /-- The canonical encoding of a registered run's backend output carrier
+  (`Interfaces.BackendOutput`), which a receipt binds (`Concrete.Evidence.Receipt`). -/
+  | backendOutput
+  /-- A file of a published build directory, which a receipt lists by name. -/
+  | published
   deriving DecidableEq
 
 /-- The digest of exact bytes in a specific domain. The canonical encoding and digest
@@ -34,15 +39,18 @@ structure BuildIdentity where
   spec : Digest .spec
   sourcePath : String
   /-- The effective language-rules version the build selected (`Driver.Project.resolve`), recorded
-  in single-file mode as well. The versioned wire format encodes it as its canonical text
-  (`LanguageRulesVersion.canonical`, `"0.1"`), docs/decisions.md#decided-2026-12-06-language-rules-pin. -/
+  in single-file mode as well, typed (docs/decisions.md#decided-2026-12-06-language-rules-pin, item
+  5). The canonical wire format writes its major and minor components as numbers
+  (`Concrete.Evidence.Receipt.languageRulesCodec`); `"0.1"` is the text a manifest pins. -/
   languageRules : ConcreteSpec.Project.LanguageRulesVersion
   /-- The project's root manifest the build resolved (`Driver.Project.Resolution.identity`): the
   fixed marker `absent` in single-file mode, otherwise the domain-separated SHA-256 of the
   manifest's exact bytes (`Artifact.digest .manifest 0`, role `manifest`, slot 0), not of a
-  normalized form, so a change of whitespace or comments is another manifest. The versioned wire
-  format encodes `absent` as its own tag, distinct from every digest. -/
+  normalized form, so a change of whitespace or comments is another manifest. The canonical wire
+  format encodes `absent` as its own tag, distinct from every digest
+  (`Concrete.Evidence.Receipt.manifestCodec`). -/
   manifest : Driver.Project.ManifestIdentity
+  deriving DecidableEq
 
 /-- A resolved tool pin and its actual effective argument vector. -/
 structure PinnedInvocation where

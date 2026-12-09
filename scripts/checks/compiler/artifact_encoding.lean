@@ -53,7 +53,8 @@ def main : IO Unit := do
   check (PayloadRole.all.map PayloadRole.label ==
     ["source", "compiler", "spec", "bir", "llvm-module", "lcb-source", "lcb-job",
      "assembly", "backend-input", "tool-input", "runtime", "site-table", "target",
-     "lowering-path", "tool", "executable", "certificate", "facts", "manifest"])
+     "lowering-path", "tool", "executable", "certificate", "facts", "manifest", "object-file",
+     "link-input", "executable-note", "refusal-certificate", "evidence", "receipt", "published"])
     "payload label inventory changed"
   for kind in RecordKind.all do
     for other in RecordKind.all do

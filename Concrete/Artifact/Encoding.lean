@@ -70,6 +70,10 @@ inductive PayloadRole where
   /-- The exact bytes of a project's root `Concrete.toml`, recorded in a certificate's build
   identity (`Concrete.Driver.Project.ManifestIdentity`). -/
   | manifest
+  /-- Evidence payloads with no role above, one role per evidence digest domain
+  (`Concrete.Evidence.Receipt.domainRole`, injective): object files, link inputs, executable
+  notes, refusal certificates, kernel evidence, receipts and published files. -/
+  | objectFile | linkInput | executableNote | refusalCertificate | evidence | receipt | published
   deriving DecidableEq, Repr
 
 def PayloadRole.label : PayloadRole → String
@@ -92,11 +96,19 @@ def PayloadRole.label : PayloadRole → String
   | .certificate => "certificate"
   | .facts => "facts"
   | .manifest => "manifest"
+  | .objectFile => "object-file"
+  | .linkInput => "link-input"
+  | .executableNote => "executable-note"
+  | .refusalCertificate => "refusal-certificate"
+  | .evidence => "evidence"
+  | .receipt => "receipt"
+  | .published => "published"
 
 def PayloadRole.all : List PayloadRole :=
   [.source, .compiler, .spec, .bir, .llvmModule, .lcbSource, .lcbJob, .assembly,
    .backendInput, .toolInput, .runtime, .siteTable, .target, .loweringPath, .tool,
-   .executable, .certificate, .facts, .manifest]
+   .executable, .certificate, .facts, .manifest, .objectFile, .linkInput, .executableNote,
+   .refusalCertificate, .evidence, .receipt, .published]
 
 theorem PayloadRole.mem_all (role : PayloadRole) : role ∈ all := by
   cases role <;> decide
