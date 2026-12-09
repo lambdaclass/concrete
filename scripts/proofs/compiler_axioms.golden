@@ -1757,6 +1757,11 @@ Concrete.Driver.Reference.Replay.startupRefused.sizeOf_spec
 Concrete.Driver.Reference.Run.mk.inj	
 Concrete.Driver.Reference.Run.mk.injEq	propext
 Concrete.Driver.Reference.Run.mk.sizeOf_spec	
+Concrete.Driver.Slice1.registered_once	Classical.choice Quot.sound propext
+Concrete.Driver.Slice1.ssaPasses_run	Classical.choice Quot.sound propext
+Concrete.Driver.Slice1.trusted	Classical.choice Quot.sound propext
+Concrete.Driver.Slice1.validated	Classical.choice Quot.sound propext
+Concrete.Driver.Slice1.zst_exactAccount	Classical.choice Quot.sound propext
 Concrete.Driver.TargetStage.birSlots.sizeOf_spec	
 Concrete.Driver.TargetStage.emission.sizeOf_spec	
 Concrete.Driver.TargetStage.lowering.sizeOf_spec	
@@ -6035,6 +6040,9 @@ Concrete.RefusalCause.ofParseRefusal?_unsupported_nonDecimal	Quot.sound propext
 Concrete.RefusalCause.ofParseRefusal?_unsupported_production	Quot.sound propext
 Concrete.SSA.ZSTErasure.CallerRenaming.brecOn	
 Concrete.SSA.ZSTErasure.CallerRenaming.returnCheckpoint	Quot.sound propext
+Concrete.SSA.ZSTErasure.Claims.mk.inj	Classical.choice Quot.sound propext
+Concrete.SSA.ZSTErasure.Claims.mk.injEq	Classical.choice Quot.sound propext
+Concrete.SSA.ZSTErasure.Claims.mk.sizeOf_spec	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.ContinuationRenaming.destination	Quot.sound propext
 Concrete.SSA.ZSTErasure.ContinuationRenaming.frame	Quot.sound propext
 Concrete.SSA.ZSTErasure.DestRetained.decoded	Quot.sound propext
@@ -6152,6 +6160,12 @@ Concrete.SSA.ZSTErasure.RegisterRenaming.walk	Classical.choice Quot.sound propex
 Concrete.SSA.ZSTErasure.RegisterRenaming.writeMaterialized	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.writeRegister	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.zeroUnbacked	Quot.sound propext
+Concrete.SSA.ZSTErasure.Search.mk.inj	Classical.choice Quot.sound propext
+Concrete.SSA.ZSTErasure.Search.mk.injEq	Classical.choice Quot.sound propext
+Concrete.SSA.ZSTErasure.Search.mk.sizeOf_spec	Classical.choice Quot.sound propext
+Concrete.SSA.ZSTErasure.TrieState.mk.inj	
+Concrete.SSA.ZSTErasure.TrieState.mk.injEq	propext
+Concrete.SSA.ZSTErasure.TrieState.mk.sizeOf_spec	
 Concrete.SSA.ZSTErasure.address_materialized	Quot.sound propext
 Concrete.SSA.ZSTErasure.atEnd_of_safe_no_fetch	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.begin_stutters	Classical.choice Quot.sound propext
@@ -6173,6 +6187,7 @@ Concrete.SSA.ZSTErasure.destParamsAt_eq	propext
 Concrete.SSA.ZSTErasure.destructRoot_stutters	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.destructToken_stutters	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.dischargedRoot_canEnd	Quot.sound propext
+Concrete.SSA.ZSTErasure.discover.eq_1	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.emptyDestructure_noExhaust	Quot.sound propext
 Concrete.SSA.ZSTErasure.end_stutters	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.end_zero_step_iff	Quot.sound propext
@@ -6221,9 +6236,11 @@ Concrete.SSA.ZSTErasure.load_stutters	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.lookup_projectRows	Quot.sound propext
 Concrete.SSA.ZSTErasure.materialized_lookup_local	Quot.sound propext
 Concrete.SSA.ZSTErasure.moveLoad_noExhaust	Quot.sound propext
-Concrete.SSA.ZSTErasure.pass_buildBIR	Quot.sound propext
+Concrete.SSA.ZSTErasure.pass.eq_1	Classical.choice Quot.sound propext
+Concrete.SSA.ZSTErasure.pass_buildBIR	Classical.choice Quot.sound propext
+Concrete.SSA.ZSTErasure.pass_exhausted	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.pass_postLang	Classical.choice Quot.sound propext
-Concrete.SSA.ZSTErasure.pass_sound	Quot.sound propext	+1 simp auxiliaries
+Concrete.SSA.ZSTErasure.pass_sound	Classical.choice Quot.sound propext	+1 simp auxiliaries
 Concrete.SSA.ZSTErasure.placeImage.eq_1	propext
 Concrete.SSA.ZSTErasure.placeImage_of_local	propext
 Concrete.SSA.ZSTErasure.placeImage_of_register	Quot.sound propext
@@ -6262,6 +6279,9 @@ Concrete.SSA.ZSTErasure.source_return_of_safe	Classical.choice Quot.sound propex
 Concrete.SSA.ZSTErasure.source_step_at_erased_fetch	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.store_stutters	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.terminator_register_kept	Quot.sound propext
+Concrete.SSA.ZSTErasure.trieRead._proof_1	
+Concrete.SSA.ZSTErasure.trieRead._proof_2	
+Concrete.SSA.ZSTErasure.trieRead._proof_3	
 Concrete.SSA.ZSTErasure.virtual_not_addressed	Quot.sound propext
 Concrete.SSA.ZSTErasure.virtual_register_def	Quot.sound propext
 Concrete.SSA.checkHandoff.eq_1	Quot.sound propext
@@ -8202,6 +8222,7 @@ _private.Concrete.Driver.Registry.0.Concrete.Driver.mapError_mapError
 _private.Concrete.Driver.Registry.0.Concrete.Driver.next_run	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.tagged_bind	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.tagged_last	
+_private.Concrete.Driver.Slice1.0.Concrete.Driver.Slice1.ssaPasses_validated	Classical.choice Quot.sound propext
 _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.Rhs1.asAtom_inv	Quot.sound propext
 _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.Rhs1.bindTemp_inv	Quot.sound propext
 _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.State1Inv.emit_named	Quot.sound propext

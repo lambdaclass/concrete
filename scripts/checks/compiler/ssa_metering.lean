@@ -143,6 +143,10 @@ private def reviewedPrimitive (env : Environment) (name : Name) : Bool :=
      `instDistinctKeyNat, `instDistinctKeyOccurrence, `instDistinctKeyOrigin,
      `instDistinctKeyPlaceId
     ].any (fun op => name == ns ++ op)) ||
+  -- The Nat key encoder reserves its word and bit work before computing. It is the body of
+  -- the reviewed Nat, PlaceId and BlockId instances, which a caller projecting
+  -- `DistinctKey.pathM` reaches directly.
+  (owner == some (ns ++ `KeyIndex) && privateToUserName name == ns ++ `natKeyM) ||
   (owner == some `ConcreteSpec.Spec.Slice1Context &&
     privateToUserName name == `ConcreteSpec.PackedVars.keyAt) ||
   (owner == some `ConcreteSpec.Admission.Early &&
