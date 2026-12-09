@@ -1,6 +1,8 @@
 name: Export aarch64-linux slice-0 fixtures (exploratory)
 on:
   workflow_dispatch:
+  push:
+    branches: [wip/aarch64-fixture-export]
 jobs:
   export:
     runs-on: ubuntu-24.04-arm
