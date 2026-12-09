@@ -1114,22 +1114,22 @@ private theorem earlyProposal_descent_check :
 
 private theorem earlyProposal_cell_check :
     earlyProposalTree.allNodes (checkCellNode earlyLayout earlyRows earlyProposalTree) = true := by
-  decide
+  decide +kernel
 
 private theorem earlyProposal_pred_check :
     earlyProposalTree.allNodes (checkPredNode earlyLayout earlyRows earlyProposalTree) = true := by
-  decide
+  decide +kernel
 
 private theorem earlyProposal_closedNonCol_check :
-    checkClosedNonCol 0 earlyLayout earlyRows earlyProposalTree = true := by decide
+    checkClosedNonCol 0 earlyLayout earlyRows earlyProposalTree = true := by decide +kernel
 
 private theorem earlyProposal_closedCol_check :
     earlyProposalTree.allNodes (checkClosedColNode earlyLayout earlyRows earlyProposalTree) = true := by
-  decide
+  decide +kernel
 
 private theorem earlyProposal_justified_check :
     earlyProposalTree.allNodes (checkJustifiedNode 0 earlyLayout earlyRows earlyProposalTree) = true := by
-  decide
+  decide +kernel
 
 theorem earlyProposal_size :
     earlyProposal.size = earlyRawGrammar.layout.scratch + 1 := by
