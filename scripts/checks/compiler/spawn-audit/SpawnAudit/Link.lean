@@ -32,27 +32,47 @@ private def driverContextVar := "CONCRETE_AUDIT_DRIVER"
 private structure DriverContext where
   cc : String
   target : String
+  leanLibDirs : List FilePath
   leanCc : Option String
   previousContext : Option String
   deriving FromJson, ToJson
 
-private def recordingEnv (cc target : String) : IO (Array (String × Option String)) := do
-  let context : DriverContext := ⟨cc, target, ← IO.getEnv "LEAN_CC", ← IO.getEnv driverContextVar⟩
+private def recordingEnv (cc target : String) (leanLibDirs : List FilePath)
+    (leanCc : Option String) : IO (Array (String × Option String)) := do
+  let context : DriverContext := ⟨cc, target, leanLibDirs, leanCc, ← IO.getEnv driverContextVar⟩
   return #[("LEAN_CC", some (← IO.appPath).toString),
     (driverContextVar, some (toJson context).compress)]
+
+private def loaderPathDiagnostic :=
+  s!"{Lake.sharedLibPathEnvVar} contains a Lean shared-library directory"
+
+private def checkLoaderPath (leanLibDirs : List FilePath) : IO Unit := do
+  let path ← Lake.getSearchPath Lake.sharedLibPathEnvVar
+  -- The Linux loader also accepts semicolons as separators.
+  let path := if Platform.isLinux then path.flatMap fun dir =>
+    (dir.toString.splitOn ";").map FilePath.mk else path
+  for dir in path do
+    let resolved ← (IO.FS.realPath (if dir.toString.isEmpty then "." else dir)).toBaseIO
+    match resolved with
+    | .ok canonical =>
+      if leanLibDirs.contains canonical then
+        throw (IO.userError loaderPathDiagnostic)
+    | .error (.noFileOrDirectory ..) => pure ()
+    | .error error => throw error
 
 /-- Start the recorded build from the caller of `lake lean`. Lake's
 `prepareLeanCommand` augments the elaborator's environment with Lean's shared
 library path (`DYLD_LIBRARY_PATH` on macOS), which can load Lean's LLVM into Nix
 clang if a build is started from the elaborator. Lake's `compileO` inherits the
 build environment, and `compileExe` may also set `MACOSX_DEPLOYMENT_TARGET`.
-Inherit that command's environment and reverse only the recorder's overrides.
+Check the inherited loader path, then reverse only the recorder's overrides.
 For the audited link, snapshot Lake's response bytes and record their digest
 and the executable's digest after the driver succeeds. -/
 def runCompiler (args : List String) : IO UInt32 := do
   let some encoded ← IO.getEnv driverContextVar
     | throw (IO.userError "usage: audit-spawn ROOT | build TARGET")
   let context : DriverContext ← IO.ofExcept (Json.parse encoded >>= fromJson?)
+  checkLoaderPath context.leanLibDirs
   let invoke := fun args => do
     let child ← IO.Process.spawn {
       cmd := context.cc
@@ -87,7 +107,11 @@ normal module/object build, response generation and trace production. -/
 def buildAudited (target : String) (options extraTargets : Array String) : IO Unit := do
   unless target == "concrete" || target == "packaged-concrete" do
     throw (IO.userError s!"unknown audited executable {target}")
-  let some cc ← (do return (← IO.getEnv "LEAN_CC") <|> (← IO.getEnv "CONCRETE_SLICE0_CLANG"))
+  let install ← Lake.LeanInstall.get (← Lean.findSysroot) (collocated := true)
+  let leanLibDirs ← install.sharedLibPath.mapM IO.FS.realPath
+  checkLoaderPath leanLibDirs
+  let leanCc ← IO.getEnv "LEAN_CC"
+  let some cc := leanCc <|> (← IO.getEnv "CONCRETE_SLICE0_CLANG")
     | throw (IO.userError "missing pinned compiler for audited build")
   let exe := FilePath.mk ".lake/build/bin" / target
   for path in #[exe, receiptPath exe, exe.addExtension "trace"] do
@@ -95,7 +119,7 @@ def buildAudited (target : String) (options extraTargets : Array String) : IO Un
   let status ← (← IO.Process.spawn {
     cmd := "lake"
     args := #["--no-cache", "--fail-fast"] ++ options ++ #["build", target] ++ extraTargets
-    env := ← recordingEnv cc target
+    env := ← recordingEnv cc target leanLibDirs leanCc
   }).wait
   unless status == 0 && (← receiptPath exe |>.pathExists) do
     throw (IO.userError s!"Lake did not produce a recorded link for {target}")
@@ -105,6 +129,10 @@ Treat the loader path as inherited input and the deployment target as Lake's
 per-command override. Compare in memory so unrelated environment values stay out
 of logs and reproducible audit records. -/
 def checkDriverEnvironment : IO Unit := do
+  let sysroot ← Lean.findSysroot
+  let install ← Lake.LeanInstall.get sysroot (collocated := true)
+  let leanLibDirs ← install.sharedLibPath.mapM IO.FS.realPath
+  checkLoaderPath leanLibDirs
   let loaderPath := "/concrete-audit-nonexistent"
   let inherited := #[(Lake.sharedLibPathEnvVar, some loaderPath)]
   let command := #[("MACOSX_DEPLOYMENT_TARGET", some "99.0")]
@@ -114,18 +142,41 @@ def checkDriverEnvironment : IO Unit := do
     return (result.stdout.splitOn (String.singleton (Char.ofNat 0))).toArray.qsort (· < ·)
   let probeCmd := "env"
   let recorder ← IO.appPath
-  let direct ← probe probeCmd (inherited ++ command)
-  unless direct.contains s!"{Lake.sharedLibPathEnvVar}={loaderPath}" do
-    throw (IO.userError "direct driver did not receive the loader path control")
-  let recorderEnv := (← recordingEnv probeCmd "concrete") ++ command
-  let recorded ← probe recorder.toString (recorderEnv ++ inherited)
-  unless direct == recorded do
-    throw (IO.userError "recorded driver environment differs from direct invocation")
-  let augmented ← probe recorder.toString (recorderEnv ++
-    #[(Lake.sharedLibPathEnvVar, some s!"/concrete-audit-added:{loaderPath}")])
-  unless augmented != direct do
-    throw (IO.userError "driver environment comparison missed an added loader path")
+  for leanCc in [none, some probeCmd] do
+    let direct ← probe probeCmd (inherited ++ command ++ #[("LEAN_CC", leanCc)])
+    unless direct.contains s!"{Lake.sharedLibPathEnvVar}={loaderPath}" do
+      throw (IO.userError "direct driver did not receive the loader path control")
+    let recorderEnv := (← recordingEnv probeCmd "concrete" leanLibDirs leanCc) ++ command
+    let recorded ← probe recorder.toString (recorderEnv ++ inherited)
+    unless direct == recorded do
+      throw (IO.userError "recorded driver environment differs from direct invocation")
+    let augmented ← probe recorder.toString (recorderEnv ++
+      #[(Lake.sharedLibPathEnvVar, some s!"/concrete-audit-added:{loaderPath}")])
+    unless augmented != direct do
+      throw (IO.userError "driver environment comparison missed an added loader path")
   IO.println "ok   recorded driver preserves the direct compiler environment and detects loader path drift"
+
+  -- Use the same build command as Gate 9, with scratch outputs to check rejection
+  -- before any output removal. A different spelling also exercises canonicalization.
+  IO.FS.withTempDir fun cwd => do
+    let exe := cwd / ".lake/build/bin/concrete"
+    IO.FS.createDirAll (cwd / ".lake/build/bin")
+    let outputs := #[exe, receiptPath exe, exe.addExtension "trace"]
+    for path in outputs do IO.FS.writeFile path "loader control"
+    let planted := SearchPath.toString (install.sharedLibPath.map (· / "."))
+    let contaminated := #[(Lake.sharedLibPathEnvVar, some planted)]
+    let reject (label : String) (args : Array String) (env : Array (String × Option String)) := do
+      let result ← IO.Process.output { cmd := recorder.toString, args, env := env ++ contaminated, cwd }
+      unless result.exitCode == 1 &&
+          (result.stderr.splitOn "\n").contains s!"uncaught exception: {loaderPathDiagnostic}" do
+        throw (IO.userError s!"{label} did not reject Lean's loader path: {result.stderr}")
+      IO.println s!"ok   {label} rejects Lean's loader path"
+    reject "recorded build" #["build", "concrete"]
+      #[("LEAN_SYSROOT", some sysroot.toString), ("LEAN_CC", some probeCmd)]
+    for path in outputs do
+      unless (← IO.FS.readFile path) == "loader control" do
+        throw (IO.userError "recorded build touched outputs before rejecting Lean's loader path")
+    reject "recorded driver" #["-0"] (← recordingEnv probeCmd "concrete" leanLibDirs none)
 
 private def readResponse (contents : String) : Except String (Array String) := do
   let lines := (contents.splitOn "\n").dropLast
