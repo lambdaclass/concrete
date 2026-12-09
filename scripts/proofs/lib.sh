@@ -23,54 +23,12 @@ TMP="$(mktemp -d)" || { echo "FATAL: mktemp failed" >&2; exit 2; }
 trap 'rm -rf "$TMP"' EXIT
 export LC_ALL=C
 
-LAKE="$(type -P lake)" || { echo "error: $CHECK_NAME needs Lean's lake on PATH (elan)" >&2; exit 2; }
-PROOF_LEAN=lean
-
-require_project_version() {
-  local tool=$1
-  local executable=$2
-  local pattern=$3
-  local reported
-  if reported=$("$executable" --version 2>&1) &&
-     [[ "$reported" =~ $pattern ]] && [ "${BASH_REMATCH[1]}" = "$project_version" ]; then
-    return 0
-  fi
-  printf 'error: %s: project requires %s (Lean %s per lean-toolchain); %s reported: %s\n' \
-    "$CHECK_NAME" "$tool" "$project_version" "$executable" "${reported:-no version}" >&2
-  return 2
-}
-
-select_project_toolchain() {
-  local pin=$1
-  local project_version
-  local lean_path prefix bin
-  local lean_pattern='^Lean \(version ([^,[:space:]]+), [^[:cntrl:]]+\)$'
-  local lake_pattern='^Lake version [^[:space:]]+ \(Lean version ([^()[:space:]]+)\)$'
-  if [[ ! "$pin" =~ ^leanprover/lean4:v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-    echo "error: $CHECK_NAME: unsupported lean-toolchain pin: $pin" >&2
-    return 2
-  fi
-  project_version=${BASH_REMATCH[1]}
-  lean_path=$(type -P lean) || { echo "error: $CHECK_NAME needs Lean's lean on PATH" >&2; return 2; }
-  require_project_version lean "$lean_path" "$lean_pattern" || return 2
-  require_project_version lake "$LAKE" "$lake_pattern" || return 2
-  # Resolve elan's proxies to the installation while still in the project root.
-  # Lake uses its co-located Lean for builds. Queries name that executable directly.
-  if ! prefix=$("$lean_path" --print-prefix) || [[ "$prefix" != /* ]] ||
-     ! bin=$(realpath -e "$prefix/bin") ||
-     [ "$(realpath -e "$bin/lean")" != "$bin/lean" ] ||
-     [ "$(realpath -e "$bin/lake")" != "$bin/lake" ]; then
-    echo "error: $CHECK_NAME: could not locate the pinned Lean and Lake installation" >&2
-    return 2
-  fi
-  PROOF_LEAN="$bin/lean"
-  LAKE="$bin/lake"
-  require_project_version lean "$PROOF_LEAN" "$lean_pattern" || return 2
-  require_project_version lake "$LAKE" "$lake_pattern"
-}
-
 if [ -n "${PROOF_PROJECT_PIN:-}" ]; then
+  source "$PROOFS_DIR/project_toolchain.sh" || exit 2
   select_project_toolchain "$PROOF_PROJECT_PIN" || exit 2
+else
+  LAKE="$(type -P lake)" || { echo "error: $CHECK_NAME needs Lean's lake on PATH (elan)" >&2; exit 2; }
+  PROOF_LEAN=lean
 fi
 
 source_modules() {

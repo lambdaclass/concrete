@@ -60,7 +60,6 @@ ROOT_DIR="$(cd "$SELF_DIR/../.." && pwd)"
 cd "$ROOT_DIR"
 # Resolve once before any tool recipe changes directory or creates symlinks.
 TOOLS=$(realpath -m "${CONCRETE_EXT_TOOLS:-$HOME/.cache/concrete-ext}") || exit 2
-unset ELAN_TOOLCHAIN LEAN_PATH LEAN_SYSROOT LEAN LAKE_HOME LAKE_OVERRIDE_LEAN
 unset PROOF_ROOT_ENV
 target=${1:-both}
 if [ "$#" -gt 1 ] || [[ ! "$target" =~ ^(both|spec|compiler)$ ]]; then

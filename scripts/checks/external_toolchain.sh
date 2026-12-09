@@ -10,6 +10,12 @@ trap 'rm -rf "$TMP"' EXIT
 git_sandbox "$TMP/gitconfig"
 BOUNDED_PARENT="$TMP"
 source "$ROOT/scripts/checks/lib/bounded.sh"
+# Check the actual probe toolchain before compiling even the first fixture.
+CHECK_NAME=EXTERNAL-TOOLCHAIN
+PROJECT_PIN=$(cat "$ROOT/lean-toolchain")
+source "$ROOT/scripts/proofs/project_toolchain.sh"
+cd "$ROOT"
+select_project_toolchain "$PROJECT_PIN" || exit 2
 # Rebuild a tiny real root with and without its leaf. The module-local anchor
 # must survive loss of the import, including declarations from the private part.
 mkdir "$TMP/omission"
@@ -26,34 +32,34 @@ LEAN
   : > names
   printf 'Leaf\nEmpty\n' > modules
   printf 'def emptyMarker := 0\n' > Empty.lean
-  bounded_run 30 -- lean -o Empty.olean Empty.lean
-  bounded_run 30 -- lean -o Leaf.olean Leaf.lean
-  bounded_run 30 -- lean -o Root.olean Root.lean
-  bounded_run 30 -- lean Check.lean
-  bounded_run 30 -- lean --run "$ROOT/scripts/proofs/export_anchors.lean" names modules > before
+  bounded_run 30 -- "$PROOF_LEAN" -o Empty.olean Empty.lean
+  bounded_run 30 -- "$PROOF_LEAN" -o Leaf.olean Leaf.lean
+  bounded_run 30 -- "$PROOF_LEAN" -o Root.olean Root.lean
+  bounded_run 30 -- "$PROOF_LEAN" Check.lean
+  bounded_run 30 -- "$PROOF_LEAN" --run "$ROOT/scripts/proofs/export_anchors.lean" names modules > before
   grep -qxF $'Leaf\ts9:leafProof' before
   grep -qF 's11:hiddenProof' before
   grep -qxF $'Leaf\tdone:2' before
   grep -qxF $'Empty\tdone:0' before
   printf 'import Init\n' > Root.lean
-  bounded_run 30 -- lean -o Root.olean Root.lean
+  bounded_run 30 -- "$PROOF_LEAN" -o Root.olean Root.lean
   rc=0
-  bounded_run 30 -- lean Check.lean > omitted 2>&1 || rc=$?
+  bounded_run 30 -- "$PROOF_LEAN" Check.lean > omitted 2>&1 || rc=$?
   [ "$rc" = 1 ]
   grep -F 'Unknown identifier `leafProof`' omitted
-  bounded_run 30 -- lean --run "$ROOT/scripts/proofs/export_anchors.lean" names modules > after
+  bounded_run 30 -- "$PROOF_LEAN" --run "$ROOT/scripts/proofs/export_anchors.lean" names modules > after
   cmp before after
 
   printf 'Concrete.«a\tb»\n' > unsafe-name
   for inputs in 'unsafe-name modules' 'names unsafe-name'; do
     rc=0
-    bounded_run 30 -- lean --run "$ROOT/scripts/proofs/export_anchors.lean" $inputs > invalid 2>&1 || rc=$?
+    bounded_run 30 -- "$PROOF_LEAN" --run "$ROOT/scripts/proofs/export_anchors.lean" $inputs > invalid 2>&1 || rc=$?
     [ "$rc" = 1 ]
     grep -qF 'control character in anchor name' invalid
   done
 )
 mkdir -p "$TMP/source" "$TMP/bin" "$TMP/project/scripts/checks/lib" "$TMP/project/scripts/proofs"
-cp "$ROOT/scripts/proofs/"{external.sh,external.pins,lake_tool.sh,lib.sh,theorems.lean,export_anchors.lean,export_inventory.py} "$TMP/project/scripts/proofs/"
+cp "$ROOT/scripts/proofs/"{external.sh,external.pins,lake_tool.sh,lib.sh,project_toolchain.sh,theorems.lean,export_anchors.lean,export_inventory.py} "$TMP/project/scripts/proofs/"
 cp "$ROOT/scripts/checks/lib/"{gate_env.sh,git_sandbox.sh,has_match.sh,limits.sh} "$TMP/project/scripts/checks/lib/"
 cp "$ROOT/lean-toolchain" "$TMP/project/"
 # The driver compares the enumerated modules with the fixture's source inventory.
@@ -447,7 +453,9 @@ import sys
 s=Path(sys.argv[1]).read_text()
 a=s.index('mkdir -p "$TOOLS"'); b=s.index('# A pre-push', a)
 lock=s[a:b]; s=s[:a]+s[b:]
-s=s.replace('source scripts/proofs/lib.sh',lock+'source scripts/proofs/lib.sh')
+prepare = 'PROOF_PROJECT_PIN="$TOOLCHAIN" source scripts/proofs/lib.sh'
+assert s.count(prepare) == 1
+s = s.replace(prepare, lock + prepare)
 Path(sys.argv[2]).write_text(s)
 CONTROL
 run_driver 'CONTROL: caller lock held' 2
