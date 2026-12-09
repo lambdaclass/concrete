@@ -21,6 +21,23 @@ it changed. The roadmap cites a paper only when a row's design depends on it.
   AArch64 model, the ELF reader and binding proofs, the Linux system-call contract and
   reusable execution lemmas, and keeps Concrete's own target reference, effects and claim.
   This favours aarch64-linux as the first checked target.
+- **Hands-on with Concrete output (2026-12-09).** On the aarch64-linux slice-0 bodies that
+  Concrete's package build emits (`answer.con` and `trap.con`, LCB compatibility backend,
+  internal labels renamed to `.L` locals and instructions unchanged), NoCompiler's typed
+  checker proved memory safety and termination of `concrete_body` with only the standard
+  axioms in about two seconds. Its typed checker does not carry values through stack slots,
+  so it could not prove "returns 42" directly. Its equivalence prover did: the LCB body and
+  clang's `-O0` and `-O2` code for the same program were proved equivalent (total, assuming
+  the LCB signature) in 3 to 27 seconds, including the checked-overflow program. That run
+  reported native mode (`native_decide` axioms) despite `--kernel-only`; kernel-only
+  equivalence must be shown before Concrete relies on it.
+- **Plan: LLVM output proved through LCB.** Prove that the LCB image implements the source
+  semantics (R-0754), prove the LLVM image equivalent to the LCB image for every valid
+  input, and conclude that the LLVM image implements the source semantics without proving
+  LLVM. Equivalence alone is not correctness, since two backends can share a bug, and a
+  partial equivalence needs termination separately. The next demonstration is checked `u8`
+  addition over all 65,536 input pairs once a slice accepts arguments: both images return the
+  sum below 256 and reach Concrete's overflow trap at or above it.
 - **Bar audit (2026-12-08).** Codex and agy compared slice 0 with CakeML, CompCert, seL4
   translation validation, Vellvm, CertiCoq, Bedrock2/Rupicola, Fiat Crypto and SPARK. The
   largest gap was the final image: CakeML and seL4 reach checked machine code, while slice 0
