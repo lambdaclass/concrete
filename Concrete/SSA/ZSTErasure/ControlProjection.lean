@@ -1,4 +1,4 @@
-import Concrete.SSA.ZSTErasure.WriteProjection
+import Concrete.SSA.ZSTErasure.OperationProjection
 
 namespace Concrete.SSA.ZSTErasure
 
@@ -443,5 +443,187 @@ theorem RegisterRenaming.controlFlowOutcome {certificate : List ZSTComponent} {s
   · intro after step
     obtain ⟨after', ran, same⟩ := localStep.2 _ ((new after).mp step)
     exact ⟨after', (old after').mpr ran, same⟩
+
+private theorem callGraph {ssa : SSA lang profile} (fn : FnId) :
+    ssa.regView.metaView.graphAt fn = (AList.lookup ssa.functions fn).map (fun (locals, graph) =>
+      ⟨graph.entry, graph.blocks.map (decodedHeader (graphBase locals graph))⟩) := by
+  unfold SSA.regView registerView Memory.graphAt
+  simp only [List.map_map, Function.comp_def]
+  let decode (row : LocalTypes language.operands.Ty × SSAGraph lang) :
+      LocalTypes language.operands.Ty × MemoryGraph lang :=
+    let base := graphBase row.1 row.2
+    (row.1 ++ registerDecls base row.2, ⟨row.2.entry, row.2.blocks.map (decodedHeader base)⟩)
+  change (AList.lookup (AList.map decode ssa.functions) fn).map Prod.snd = _
+  rw [AList.lookup_map]
+  cases AList.lookup ssa.functions fn <;> rfl
+
+private theorem callEntryBlock {ssa : SSA lang profile} (formed : ssa.RegisterFormation (language := language))
+    {fn locals graph} (found : AList.lookup ssa.functions fn = some (locals, graph)) :
+    ∃ block, graph.blocks.toList.find? (·.id == graph.entry) = some block := by
+  have checked : (RegisterIR.ssa ssa).normalize.Formed language := formed
+  obtain ⟨_, _, _, _, _, ⟨entry, member, id, _⟩, _⟩ := checked.2.2.2.2.2.2.2.2.2.2
+    (fn, locals, normalizeSSAGraph graph) (List.mem_map_of_mem (AList.lookup_mem found))
+  simp only [normalizeSSAGraph] at member
+  obtain ⟨original, inGraph, rfl⟩ := List.mem_map.mp member
+  exact Option.isSome_iff_exists.mp (List.find?_isSome.mpr ⟨original, inGraph, beq_iff_eq.mpr id⟩)
+
+/-- A retained decoded call runs through operand moves, caller suspension and
+the entire register parameter batch of the callee's entry. -/
+private theorem RegisterRenaming.retainedCallStep {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target)
+    {locals graph} (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == source.block) = some block)
+    {origin : Origin} {callee : FnId} {dst : Option (Sigma (SSADest language.operands.Ty))}
+    {args checks}
+    (fetch : block.body[source.instruction]? = some (.located origin (.call callee dst args checks)))
+    (retained : owner certificate source.frame (.located origin (.call callee dst args checks) : SSAOp lang) = none)
+    (exhausting : Bool) :
+    let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+    let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+    let op : SSAOp lang := .located origin (.call callee dst args checks)
+    let left := decodeRegOp (graphBase locals graph) op
+    let right := decodeRegOp (graphBase projectedLocals projected) op
+    (∀ after, ssa.regView.opStep source after left exhausting →
+      ∃ after', (erase certificate ssa).regView.opStep target after' right exhausting ∧
+        RegisterRenaming certificate ssa after after') ∧
+    (∀ after', (erase certificate ssa).regView.opStep target after' right exhausting →
+      ∃ after, ssa.regView.opStep source after left exhausting ∧
+        RegisterRenaming certificate ssa after after') := by
+  let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+  let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+  let leftBase := graphBase locals graph
+  let rightBase := graphBase projectedLocals projected
+  let leftDst : Option (Sigma (MemoryPlace language.operands.Ty)) := dst.map (fun d => ⟨d.1, decodeDest leftBase d.2⟩)
+  let rightDst : Option (Sigma (MemoryPlace language.operands.Ty)) := dst.map (fun d => ⟨d.1, decodeDest rightBase d.2⟩)
+  let leftArgs := args.map (BIR.operand leftBase)
+  let rightArgs := args.map (BIR.operand rightBase)
+  let leftInst : MemoryInst lang := .call callee leftDst leftArgs checks
+  let rightInst : MemoryInst lang := .call callee rightDst rightArgs checks
+  let old := ssa.regView.metaView
+  let new := (erase certificate ssa).regView.metaView
+  change (∀ after, (old.instructionTrap source leftInst = none ∧ old.Call callee leftDst leftArgs source after exhausting) →
+      ∃ after', (new.instructionTrap target rightInst = none ∧ new.Call callee rightDst rightArgs target after' exhausting) ∧
+        RegisterRenaming certificate ssa after after') ∧
+    (∀ after', (new.instructionTrap target rightInst = none ∧ new.Call callee rightDst rightArgs target after' exhausting) →
+      ∃ after, (old.instructionTrap source leftInst = none ∧ old.Call callee leftDst leftArgs source after exhausting) ∧
+        RegisterRenaming certificate ssa after after')
+  have traps := related.retainedOpTrap valid formed found blockFound fetch retained
+  have noTrap : new.instructionTrap target rightInst = none ↔ old.instructionTrap source leftInst = none := by
+    change (new.instructionTrap target rightInst).map (·, origin) =
+      (old.instructionTrap source leftInst).map (·, origin) at traps
+    constructor <;> intro none
+    · rw [none] at traps
+      exact Option.map_eq_none_iff.mp traps.symm
+    · rw [none] at traps
+      exact Option.map_eq_none_iff.mp traps
+  have argsTypes : leftArgs.map Sigma.fst = rightArgs.map Sigma.fst := by
+    simp [leftArgs, rightArgs, List.map_map, BIR.operand, Function.comp_def]
+  cases calleeFound : AList.lookup ssa.functions callee with
+  | none =>
+    have missing : (erase certificate ssa).functions.lookup callee = none := by
+      let project (row : FnId × LocalTypes language.operands.Ty × SSAGraph lang) :=
+        (row.1, row.2.1.filter (fun entry => !(erasedRoots certificate row.1).contains entry.1),
+          {row.2.2 with blocks := row.2.2.blocks.map (eraseBlock certificate row.1)})
+      change AList.lookup (List.map project ssa.functions) callee = none
+      rw [Concrete.Memory.lookup_map_of_key project (fun _ => rfl), calleeFound]
+      rfl
+    have leftMissing : old.graphAt callee = none := by
+      rw [callGraph, calleeFound]
+      rfl
+    have rightMissing : new.graphAt callee = none := by
+      rw [callGraph, missing]
+      rfl
+    exact ⟨fun _ ⟨_, _, _, _, _, _, graph, _, _⟩ => by simp [leftMissing] at graph,
+      fun _ ⟨_, _, _, _, _, _, graph, _, _⟩ => by simp [rightMissing] at graph⟩
+  | some data =>
+    obtain ⟨calleeLocals, calleeGraph⟩ := data
+    obtain ⟨entry, entryFound⟩ := callEntryBlock formed calleeFound
+    let calleeProjected := {calleeGraph with blocks := calleeGraph.blocks.map (eraseBlock certificate callee)}
+    let projectedCalleeLocals := calleeLocals.filter (fun row => !(erasedRoots certificate callee).contains row.1)
+    let calleeBase := graphBase calleeLocals calleeGraph
+    let calleeBase' := graphBase projectedCalleeLocals calleeProjected
+    let calleeView : MemoryGraph lang := ⟨calleeGraph.entry, calleeGraph.blocks.map (decodedHeader calleeBase)⟩
+    let calleeView' : MemoryGraph lang := ⟨calleeGraph.entry, calleeProjected.blocks.map (decodedHeader calleeBase')⟩
+    have oldGraph : old.graphAt callee = some calleeView := Concrete.Memory.SSARenaming.registerGraph calleeFound
+    have newGraph : new.graphAt callee = some calleeView' :=
+      Concrete.Memory.SSARenaming.registerGraph (erase_function_lookup (certificate := certificate) calleeFound)
+    have oldEntry : calleeView.blocks.find? (·.id == calleeView.entry) = some (decodedHeader calleeBase entry) := by
+      simp only [calleeView, ← Array.find?_toList, Array.toList_map, List.find?_map]
+      change (calleeGraph.blocks.toList.find? (·.id == calleeGraph.entry)).map _ = _
+      rw [entryFound]
+      rfl
+    have newEntry : calleeView'.blocks.find? (·.id == calleeView'.entry) =
+        some (decodedHeader calleeBase' (eraseBlock certificate callee entry)) := by
+      simp only [calleeView', calleeProjected, ← Array.find?_toList, Array.toList_map, List.find?_map, List.map_map]
+      change (calleeGraph.blocks.toList.find? (·.id == calleeGraph.entry)).map _ = _
+      rw [entryFound]
+      rfl
+    have paramTypes : (decodedHeader calleeBase entry).params.map Sigma.fst =
+        (decodedHeader calleeBase' (eraseBlock certificate callee entry)).params.map Sigma.fst := by
+      simp [decodedHeader, eraseBlock, List.map_map, Function.comp_def]
+    have reads := related.retainedCallEntry valid formed found blockFound fetch retained calleeFound entryFound
+    have kept : ∀ r ∈ entry.params, r ∈ graphDefs calleeGraph ∧ r.2.id ∉ erasedRegisters certificate callee := by
+      intro r member
+      have inGraph := List.mem_of_find?_eq_some entryFound
+      exact ⟨List.mem_flatMap.mpr ⟨entry, inGraph, List.mem_append_left _ member⟩,
+        blockParameter_kept valid calleeFound inGraph member⟩
+    constructor
+    · rintro after ⟨trap, values, p, selectedGraph, selectedEntry, read, g, e, types, placed⟩
+      rw [oldGraph] at g
+      cases Option.some.inj g
+      rw [oldEntry] at e
+      cases Option.some.inj e
+      have eval : Option.map (fun (vs, q) => (vs, Memory.CallAt.arrive callee calleeGraph.entry leftDst q))
+          (old.readOperands leftArgs source) = some (values, Memory.CallAt.arrive callee calleeGraph.entry leftDst p) := by
+        rw [read]
+        rfl
+      obtain ⟨_, matched, image⟩ := reads.forward eval
+      obtain ⟨⟨_, q⟩, read', same⟩ := Option.map_eq_some_iff.mp matched
+      cases Prod.mk.inj same |>.1
+      cases Prod.mk.inj same |>.2
+      obtain ⟨after', placed', endpoint⟩ := (image.registerParams valid formed calleeFound entry.params
+        kept values exhausting).1 _ placed
+      exact ⟨after', ⟨noTrap.mpr trap, values, q, calleeView', _, read', newGraph, newEntry,
+        argsTypes.symm.trans (types.trans paramTypes), placed'⟩, endpoint⟩
+    · rintro after' ⟨trap, values, q, selectedGraph, selectedEntry, read', g, e, types, placed⟩
+      rw [newGraph] at g
+      cases Option.some.inj g
+      rw [newEntry] at e
+      cases Option.some.inj e
+      have eval : Option.map (fun (vs, p) => (vs, Memory.CallAt.arrive callee calleeGraph.entry rightDst p))
+          (new.readOperands rightArgs target) = some (values, Memory.CallAt.arrive callee calleeGraph.entry rightDst q) := by
+        rw [read']
+        rfl
+      obtain ⟨_, matched, image⟩ := reads.backward eval
+      obtain ⟨⟨_, p⟩, read, same⟩ := Option.map_eq_some_iff.mp matched
+      cases Prod.mk.inj same |>.1
+      cases Prod.mk.inj same |>.2
+      obtain ⟨after, placed', endpoint⟩ := (image.registerParams valid formed calleeFound entry.params
+        kept values exhausting).2 _ placed
+      exact ⟨after, ⟨noTrap.mp trap, values, p, calleeView, _, read, oldGraph, oldEntry,
+        argsTypes.trans (types.trans paramTypes.symm), placed'⟩, endpoint⟩
+
+/-- The fetched call preserves the relation at the actual endpoint after the
+callee's parameter batch. -/
+theorem RegisterRenaming.retainedCallOutcome {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target)
+    {locals graph} (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == source.block) = some block)
+    {origin : Origin} {callee : FnId} {dst : Option (Sigma (SSADest language.operands.Ty))}
+    {args checks}
+    (fetch : block.body[source.instruction]? = some (.located origin (.call callee dst args checks)))
+    (retained : owner certificate source.frame (.located origin (.call callee dst args checks) : SSAOp lang) = none)
+    (exhausting : Bool) :
+    (∀ after, ssa.regView.StepOutcome source after exhausting →
+      ∃ after', (erase certificate ssa).regView.StepOutcome target after' exhausting ∧
+        RegisterRenaming certificate ssa after after') ∧
+    (∀ after', (erase certificate ssa).regView.StepOutcome target after' exhausting →
+      ∃ after, ssa.regView.StepOutcome source after exhausting ∧ RegisterRenaming certificate ssa after after') :=
+  related.retainedOutcome found blockFound fetch retained exhausting
+    (related.retainedCallStep valid formed found blockFound fetch retained exhausting)
 
 end Concrete.SSA.ZSTErasure

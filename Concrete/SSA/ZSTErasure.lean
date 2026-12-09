@@ -57,7 +57,10 @@ output's formation and the account check (`pass_sound`). It is not registered ye
 
    `ZSTErasure/Retained.RegisterRenaming.retainedCallEntry` transports the actual
    operand reads and saves the advanced caller with the decoded destination
-   supplied by `retained_call_destination`. The callee parameter batch follows.
+   supplied by `retained_call_destination`.
+   `ZSTErasure/ControlProjection.RegisterRenaming.retainedCallOutcome` transports
+   the fetched call through the callee's entire entry parameter batch and rules
+   out exhaustion there because the parameters are virtual.
 
    `ZSTErasure/Retained.RegisterRenaming.step_of_outcomes` lifts both outcome
    modes to the actual `RegView.Step`, setting only the exhaustion bit when
@@ -71,7 +74,7 @@ output's formation and the account check (`pass_sound`). It is not registered ye
      Transport retained materialized reads (including field moves) and materialized
      writes using the declared place's key image. Lift the lifetime and write rules
      to `Memory.ParamOutcome`, proving the placement and exhaustion cases in both
-     directions for calls and returns. At return, transport `Memory.EndLocals`
+     directions for returns. At return, transport `Memory.EndLocals`
      and use the saved `DestinationRenaming` from `CallerRenaming.returnCheckpoint`
      for the placement.
    - Cover the remaining retained instructions: operations with place destinations,

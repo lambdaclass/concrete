@@ -115,6 +115,7 @@ theorem RegisterRenaming.registerOpStep {certificate : List ZSTComponent} {ssa :
     (∀ after, sourceStep after → ∃ after', targetStep after' ∧ RegisterRenaming certificate ssa after after') ∧
     (∀ after', targetStep after' → ∃ after, sourceStep after ∧ RegisterRenaming certificate ssa after after') := by
   let op : SSAOp lang := .located origin (.op (.reg reg) impl args checks addresses)
+  let inst := SSAInst.op (.reg reg) impl args checks addresses
   have inGraph := List.mem_of_find?_eq_some blockFound
   have declared : ∀ arg ∈ args.ssaReads, ∀ r, arg.2 = .value r →
       ⟨arg.1, r⟩ ∈ graphDefs graph ∧ r.id ∉ erasedRegisters certificate source.frame := by
@@ -226,6 +227,79 @@ theorem RegisterRenaming.registerOpStep {certificate : List ZSTComponent} {ssa :
     exact stores
 
 
+/-- The register view fetches a retained operation at both related cursors.
+A local transport rule for its decoded instruction therefore transports the
+actual outcomes at the two cursors. -/
+theorem RegisterRenaming.retainedOutcome {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == source.block) = some block)
+    {op : SSAOp lang} (fetch : block.body[source.instruction]? = some op)
+    (retained : owner certificate source.frame op = none) (exhausting : Bool)
+    (transport :
+      let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+      let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+      let left := decodeRegOp (graphBase locals graph) op
+      let right := decodeRegOp (graphBase projectedLocals projected) op
+      (∀ after, ssa.regView.opStep source after left exhausting →
+        ∃ after', (erase certificate ssa).regView.opStep target after' right exhausting ∧
+          RegisterRenaming certificate ssa after after') ∧
+      (∀ after', (erase certificate ssa).regView.opStep target after' right exhausting →
+        ∃ after, ssa.regView.opStep source after left exhausting ∧
+          RegisterRenaming certificate ssa after after')) :
+    (∀ after, ssa.regView.StepOutcome source after exhausting →
+      ∃ after', (erase certificate ssa).regView.StepOutcome target after' exhausting ∧
+        RegisterRenaming certificate ssa after after') ∧
+    (∀ after', (erase certificate ssa).regView.StepOutcome target after' exhausting →
+      ∃ after, ssa.regView.StepOutcome source after exhausting ∧ RegisterRenaming certificate ssa after after') := by
+  let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+  let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+  let base := graphBase locals graph
+  let base' := graphBase projectedLocals projected
+  obtain ⟨ls, cfg, blk, found', blockFound', image⟩ := related.frame.image
+  change AList.lookup ssa.functions source.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  change graph.blocks.toList.find? (·.id == source.block) = some blk at blockFound'
+  rw [blockFound] at blockFound'
+  cases Option.some.inj blockFound'
+  have frame : target.frame = source.frame := by simpa only [frameImage] using congrArg MemoryFrame.frame image
+  have blockId : target.block = source.block := by simpa only [frameImage] using congrArg MemoryFrame.block image
+  have pc := congrArg MemoryFrame.instruction image
+  have fetched := eraseBlock_fetch (certificate := certificate) fetch retained
+  have targetFetch : (eraseBlock certificate source.frame block).body[target.instruction]? =
+      some op := by
+    change target.instruction = projectedPC (fun op => (owner certificate source.frame op).isNone)
+      block.body source.instruction at pc
+    exact pc.symm ▸ fetched
+  have foundTarget : AList.lookup (erase certificate ssa).functions target.frame = some (projectedLocals, projected) :=
+    frame.symm ▸ erase_function_lookup found
+  have blockTarget : projected.blocks.toList.find? (·.id == target.block) =
+      some (eraseBlock certificate source.frame block) := by
+    rw [blockId]
+    change (graph.blocks.map (eraseBlock certificate source.frame)).toList.find? (·.id == source.block) = _
+    rw [Array.toList_map, List.find?_map]
+    change (graph.blocks.toList.find? (·.id == source.block)).map _ = _
+    rw [blockFound]
+    rfl
+  obtain ⟨body, header⟩ := registerView_block_lookup found blockFound
+  obtain ⟨body', header'⟩ := registerView_block_lookup foundTarget blockTarget
+  have old (after) : ssa.regView.StepOutcome source after exhausting ↔
+      ssa.regView.opStep source after (decodeRegOp base op) exhausting := by
+    simp [RegView.StepOutcome, body, header, List.getElem?_map, fetch, base]
+  have new (after) : (erase certificate ssa).regView.StepOutcome target after exhausting ↔
+      (erase certificate ssa).regView.opStep target after (decodeRegOp base' op) exhausting := by
+    simp [RegView.StepOutcome, body', header', List.getElem?_map, targetFetch, base']
+  obtain ⟨forward, backward⟩ := transport
+  refine ⟨?_, ?_⟩
+  · intro after step
+    obtain ⟨after', ran, same⟩ := forward after ((old after).mp step)
+    exact ⟨after', (new after').mpr ran, same⟩
+  · intro after step
+    obtain ⟨after', ran, same⟩ := backward after ((new after).mp step)
+    exact ⟨after', (old after').mpr ran, same⟩
+
 /-- The real view fetches the same retained register-result operation at its
 projected cursor, and both executions satisfy the same step outcome. -/
 theorem RegisterRenaming.registerOpOutcome {certificate : List ZSTComponent} {ssa : SSA lang profile}
@@ -246,55 +320,7 @@ theorem RegisterRenaming.registerOpOutcome {certificate : List ZSTComponent} {ss
         RegisterRenaming certificate ssa after after') ∧
     (∀ after', (erase certificate ssa).regView.StepOutcome target after' exhausting →
       ∃ after, ssa.regView.StepOutcome source after exhausting ∧ RegisterRenaming certificate ssa after after') := by
-  let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
-  let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
-  let inst := SSAInst.op (.reg reg) impl args checks addresses
-  let base := graphBase locals graph
-  let base' := graphBase projectedLocals projected
-  obtain ⟨ls, cfg, blk, found', blockFound', image⟩ := related.frame.image
-  change AList.lookup ssa.functions source.frame = some (ls, cfg) at found'
-  rw [found] at found'
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
-  change graph.blocks.toList.find? (·.id == source.block) = some blk at blockFound'
-  rw [blockFound] at blockFound'
-  cases Option.some.inj blockFound'
-  have frame : target.frame = source.frame := by simpa only [frameImage] using congrArg MemoryFrame.frame image
-  have blockId : target.block = source.block := by simpa only [frameImage] using congrArg MemoryFrame.block image
-  have pc := congrArg MemoryFrame.instruction image
-  have fetched := eraseBlock_fetch (certificate := certificate) fetch retained
-  have targetFetch : (eraseBlock certificate source.frame block).body[target.instruction]? =
-      some (.located origin inst) := by
-    change target.instruction = projectedPC (fun op => (owner certificate source.frame op).isNone)
-      block.body source.instruction at pc
-    exact pc.symm ▸ fetched
-  have foundTarget : AList.lookup (erase certificate ssa).functions target.frame = some (projectedLocals, projected) :=
-    frame.symm ▸ erase_function_lookup found
-  have blockTarget : projected.blocks.toList.find? (·.id == target.block) =
-      some (eraseBlock certificate source.frame block) := by
-    rw [blockId]
-    change (graph.blocks.map (eraseBlock certificate source.frame)).toList.find? (·.id == source.block) = _
-    rw [Array.toList_map, List.find?_map]
-    change (graph.blocks.toList.find? (·.id == source.block)).map _ = _
-    rw [blockFound]
-    rfl
-  obtain ⟨body, header⟩ := registerView_block_lookup found blockFound
-  obtain ⟨body', header'⟩ := registerView_block_lookup foundTarget blockTarget
-  have old (after) : ssa.regView.StepOutcome source after exhausting ↔
-      ssa.regView.metaView.InstructionStepWith source after false true (decodeInst base inst) exhausting := by
-    simp [RegView.StepOutcome, body, header, List.getElem?_map, fetch, decodeRegOp,
-      RegView.opStep, base, inst]
-  have new (after) : (erase certificate ssa).regView.StepOutcome target after exhausting ↔
-      (erase certificate ssa).regView.metaView.InstructionStepWith target after false true
-        (decodeInst base' inst) exhausting := by
-    simp [RegView.StepOutcome, body', header', List.getElem?_map, targetFetch, decodeRegOp,
-      RegView.opStep, base']
-  obtain ⟨forward, backward⟩ := related.registerOpStep valid formed found blockFound fetch retained exhausting
-  refine ⟨?_, ?_⟩
-  · intro after step
-    obtain ⟨after', ran, same⟩ := forward after ((old after).mp step)
-    exact ⟨after', (new after').mpr ran, same⟩
-  · intro after step
-    obtain ⟨after', ran, same⟩ := backward after ((new after).mp step)
-    exact ⟨after', (old after').mpr ran, same⟩
+  exact related.retainedOutcome found blockFound fetch retained exhausting
+    (by exact related.registerOpStep valid formed found blockFound fetch retained exhausting)
 
 end Concrete.SSA.ZSTErasure
