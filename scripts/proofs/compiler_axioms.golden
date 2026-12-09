@@ -1759,13 +1759,15 @@ Concrete.Driver.Reference.Run.mk.inj
 Concrete.Driver.Reference.Run.mk.injEq	propext
 Concrete.Driver.Reference.Run.mk.sizeOf_spec	
 Concrete.Driver.Slice1.registered_once	Classical.choice Quot.sound propext
+Concrete.Driver.Slice1.release_complete_of_covers	Classical.choice Quot.sound propext
+Concrete.Driver.Slice1.release_complete_of_supported	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.release_supported	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.ssaPasses_run	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.ssaStage_one_budget	Classical.choice Quot.sound propext
-Concrete.Driver.Slice1.ssaStage_one_budget._proof_1_1	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.trusted	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.validated	Classical.choice Quot.sound propext
 Concrete.Driver.Slice1.zst_certified	Classical.choice Quot.sound propext
+Concrete.Driver.Slice1.zst_exactAccount	Classical.choice Quot.sound propext
 Concrete.Driver.TargetStage.birSlots.sizeOf_spec	
 Concrete.Driver.TargetStage.emission.sizeOf_spec	
 Concrete.Driver.TargetStage.lowering.sizeOf_spec	
@@ -2974,6 +2976,7 @@ Concrete.Interfaces.MemoryTerm.promotionPlaces.eq_2
 Concrete.Interfaces.MemoryTerm.promotionPlaces.eq_3	
 Concrete.Interfaces.MemoryTerm.promotionPlaces.eq_4	
 Concrete.Interfaces.MemoryTerm.promotionPlaces.eq_5	
+Concrete.Interfaces.MeteredPass.certified_of_exactAccount	Quot.sound propext
 Concrete.Interfaces.MeteredPass.runOrIdentity.eq_1	Quot.sound propext
 Concrete.Interfaces.MeteredPass.toStage.eq_1	Quot.sound propext
 Concrete.Interfaces.MeteredPass.toStage_validated	Quot.sound propext
@@ -6287,10 +6290,12 @@ Concrete.SSA.ZSTErasure.lookup_projectRows	Quot.sound propext
 Concrete.SSA.ZSTErasure.materialized_lookup_local	Quot.sound propext
 Concrete.SSA.ZSTErasure.moveLoad_noExhaust	Quot.sound propext
 Concrete.SSA.ZSTErasure.pass_certified	Classical.choice Quot.sound propext
+Concrete.SSA.ZSTErasure.pass_exactAccount	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.pass_exhausted	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.pass_postLang	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.pass_proposal_failed	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.pass_spends	Classical.choice Quot.sound propext
+Concrete.SSA.ZSTErasure.pass_supported	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.placeImage.eq_1	propext
 Concrete.SSA.ZSTErasure.placeImage_of_local	propext
 Concrete.SSA.ZSTErasure.placeImage_of_register	Quot.sound propext
@@ -6315,6 +6320,7 @@ Concrete.SSA.ZSTErasure.readWholeMove	Quot.sound propext
 Concrete.SSA.ZSTErasure.refines	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.registerView_block_lookup	Quot.sound propext
 Concrete.SSA.ZSTErasure.registerView_body_inv	Quot.sound propext
+Concrete.SSA.ZSTErasure.releaseCovers_of_supported	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.release_buildBIR	Quot.sound propext
 Concrete.SSA.ZSTErasure.release_postLang	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.release_sound	Quot.sound propext	+1 simp auxiliaries
@@ -6333,6 +6339,7 @@ Concrete.SSA.ZSTErasure.source_return_of_safe	Classical.choice Quot.sound propex
 Concrete.SSA.ZSTErasure.source_step_at_erased_fetch	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.store_stutters	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.terminator_register_kept	Quot.sound propext
+Concrete.SSA.ZSTErasure.unsupportedOnlyErased_of_supported	Quot.sound propext
 Concrete.SSA.ZSTErasure.virtual_not_addressed	Quot.sound propext
 Concrete.SSA.ZSTErasure.virtual_register_def	Quot.sound propext
 Concrete.SSA.checkHandoff.eq_1	Quot.sound propext
@@ -8275,6 +8282,7 @@ _private.Concrete.Driver.Registry.0.Concrete.Driver.mapError_mapError
 _private.Concrete.Driver.Registry.0.Concrete.Driver.next_run	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.tagged_bind	
 _private.Concrete.Driver.Registry.0.Concrete.Driver.tagged_last	
+_private.Concrete.Driver.Slice1.0.Concrete.Driver.Slice1.buildSSA_formed	Classical.choice Quot.sound propext
 _private.Concrete.Driver.Slice1.0.Concrete.Driver.Slice1.ssaPasses_certified	Classical.choice Quot.sound propext
 _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.Rhs1.asAtom_inv	Quot.sound propext
 _private.Concrete.Frontend.Validate.0.Concrete.Frontend.Validate.Rhs1.bindTemp_inv	Quot.sound propext
