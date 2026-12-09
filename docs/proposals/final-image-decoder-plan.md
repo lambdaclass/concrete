@@ -51,7 +51,10 @@ decoder must not be derived from them.
    division and remainder: about 0.04 ms per byte measured, the walk included), proved equal to
    `Headers.codeByte` once per segment, and the walk over instructions is a flat `List.all` over
    the boundaries the certificate supplies, never a recursion nested once per byte or per
-   instruction.
+   instruction. Controls are tables decided by one theorem each, not one theorem per case: Lean
+   4.35 runs each `decide +kernel` theorem on a thread with a 1 GiB stack reservation, and the 77
+   of round 3's reader controls, run at once, exceeded the 64 GiB address-space cap of the CI
+   gates (`scripts/checks/lib/limits.sh`; round 4 made them six `List.all` tables).
 
 ## If the first target is aarch64-linux
 
