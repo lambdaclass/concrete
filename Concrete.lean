@@ -64,6 +64,7 @@ import Concrete.Theorem
 import Concrete.Certificate
 import Concrete.NativeImage.Elf64
 import Concrete.NativeImage.Census
+import Concrete.NativeImage.LinuxEntry
 
 import Concrete.Interfaces.Carriers
 import Concrete.SealedEquations.Interfaces.Carriers
