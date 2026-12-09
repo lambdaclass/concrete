@@ -29,13 +29,13 @@ That duplication is resolved as follows, and nothing else may be added beside th
   table, LCB input, LLVM modules) are written as canonical trees (`Concrete.Evidence.Tree`) by the
   fixed codecs of `Concrete.Evidence.Carriers` (ISS-0160); every carrier digest hashes that
   encoding (`Wire.Canonical.payload`), and no registration supplies a carrier encoder.
-  `Certificate.Codec`'s remaining encoder fields (`certificate`, `note`, `refusal`) are the places
-  the record codecs of the four schema records fill, composed from the codecs here; when they land
-  `Certificate.Codec` retires and no second encoder may be registered.
+  The four schema records are encoded by the fixed record codecs of `Concrete.Evidence.Records`,
+  composed from the codecs here; a registration supplies only an evidence reader
+  (`Certificate.ClaimEvidence`), never an encoder.
 * **Digest route: `Concrete.Evidence.Digest`.** One digest type (32 bytes, `Digest.codec` with no
-  length prefix) and one hash (`Digest.of`). `Certificate.Codec.hash`, a field any codec could
-  fill, is removed; every check compares a recorded digest with `Digest.of` of the payload. The
-  manifest identity uses the same route (`Driver.Project.ManifestIdentity.present`).
+  length prefix) and one hash (`Digest.of`). No registration supplies a hash; every check compares
+  a recorded digest with `Digest.of` of the payload. The manifest identity uses the same route
+  (`Driver.Project.ManifestIdentity.present`).
 * **Envelope: `envelope`.** A record file starts with the magic `concrete-evidence` and nothing
   else; the format version is the claim's (`ClaimId.format`), stored once, and replay's claim
   selection (`Driver.selectClaim`) refuses any format other than the registered codec's. The

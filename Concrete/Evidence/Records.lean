@@ -17,8 +17,8 @@ envelope (`Codecs.envelope`, the magic `concrete-evidence`) followed by the reco
 (`receiptFile`, `refusalFile`); a digest of a record (`Receipt.certificateDigest`, the note's
 certificate digest) hashes the record's encoding without the envelope (`Canonical.payload`).
 
-These codecs replace the encoder fields of `Certificate.Codec`: every check hashes these fixed
-encodings, and no registration can supply another.
+These codecs replaced the encoder fields of the retired `Certificate.Codec`: every check hashes these
+fixed encodings, and a registration supplies only an evidence reader (`Certificate.ClaimEvidence`).
 -/
 
 namespace Concrete.Evidence.Records
@@ -26,6 +26,12 @@ namespace Concrete.Evidence.Records
 open Wire Canonical
 open Concrete.Certificate Concrete.ImageTheorem
 open Concrete.Evidence (Digest DigestDomain)
+
+/-- The record format of this library's codecs: the format every claim records (`ClaimId.format`)
+and the schema version of every refusal certificate and executable note. A change to any record
+or carrier codec is a new format; replay's claim selection refuses every other
+(`Driver.selectClaim`, `Certificate.slice0Claims`). -/
+def format : Nat := 1
 
 /-! ## Components -/
 
