@@ -899,4 +899,66 @@ theorem RegisterRenaming.endMaterialized {certificate : List ZSTComponent} {ssa 
       exact ⟨_, ⟨⟨liveIff.mp live, canEnd ▸ ready⟩,
         .inr ⟨oldClass, .inr ⟨range, blockId, bytes, handles.symm.trans handle, id, related.bytes ▸ free, rfl⟩⟩⟩,
         related.retireMaterialized found maps rfl⟩
+
+/-- Opening a retained materialized parameter either reuses a live slot or
+starts the same allocation, and the write lands at the related checkpoint.
+This is one non-exhausting step of `Memory.WriteParams` at any ceiling. -/
+theorem RegisterRenaming.materializedParam {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (formed : ssa.RegisterFormation (language := language))
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (found : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {ty nominal : language.operands.Ty} {place : Place _ ty}
+    (declared : AList.lookup locals place.root = some nominal)
+    (kept : place.root ∉ erasedRoots certificate p.frame) (value : language.operands.Val) (ceiling : Nat) :
+    let slot : MemoryPlace _ ty := ⟨place, .materialized⟩
+    let old := ssa.regView.metaView
+    let new := (erase certificate ssa).regView.metaView
+    (∀ started stored, (if p.live.contains place.root then started = p
+        else old.Begins p place.root started ceiling) → old.Writes started slot value stored ceiling →
+      ∃ started' stored', (if q.live.contains place.root then started' = q
+        else new.Begins q place.root started' ceiling) ∧ new.Writes started' slot value stored' ceiling ∧
+        RegisterRenaming certificate ssa stored stored') ∧
+    (∀ started' stored', (if q.live.contains place.root then started' = q
+        else new.Begins q place.root started' ceiling) → new.Writes started' slot value stored' ceiling →
+      ∃ started stored, (if p.live.contains place.root then started = p
+        else old.Begins p place.root started ceiling) ∧ old.Writes started slot value stored ceiling ∧
+        RegisterRenaming certificate ssa stored stored') := by
+  obtain ⟨ls, cfg, block, found', _, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  have maps := framePlaceImage_of_local (graph := graph) declared kept
+  have live : q.live.contains place.root = p.live.contains place.root :=
+    (congrArg (fun f : MemoryFrame _ => f.live.contains place.root) frame).trans
+      (projectNames_contains _ _ maps (fun _ hit => framePlaceImage_kept_injective hit maps))
+  obtain ⟨beginForward, beginBackward⟩ := related.beginMaterialized found declared kept ceiling
+  have writeAt {left right : MemoryRegisters language profile}
+      (image : RegisterRenaming certificate ssa left right) (frameEq : left.frame = p.frame) :=
+    image.writeMaterialized formed (frameEq.symm ▸ found) (place := place) declared (frameEq.symm ▸ kept)
+      value ceiling
+  rw [live]
+  constructor
+  · intro started stored opened wrote
+    by_cases isLive : p.live.contains place.root = true
+    · simp only [isLive, ↓reduceIte] at opened ⊢
+      subst opened
+      obtain ⟨stored', wrote', image⟩ := (writeAt related rfl).1 _ wrote
+      exact ⟨q, stored', rfl, wrote', image⟩
+    · simp only [isLive, Bool.false_eq_true, ↓reduceIte] at opened ⊢
+      obtain ⟨started', opened', image⟩ := beginForward started opened
+      obtain ⟨stored', wrote', image'⟩ :=
+        (writeAt image (Concrete.Memory.SSARenaming.beginsPoint opened).2.2.1).1 _ wrote
+      exact ⟨started', stored', opened', wrote', image'⟩
+  · intro started' stored' opened' wrote'
+    by_cases isLive : p.live.contains place.root = true
+    · simp only [isLive, ↓reduceIte] at opened' ⊢
+      subst opened'
+      obtain ⟨stored, wrote, image⟩ := (writeAt related rfl).2 _ wrote'
+      exact ⟨p, stored, rfl, wrote, image⟩
+    · simp only [isLive, Bool.false_eq_true, ↓reduceIte] at opened' ⊢
+      obtain ⟨started, opened, image⟩ := beginBackward started' opened'
+      obtain ⟨stored, wrote, image'⟩ :=
+        (writeAt image (Concrete.Memory.SSARenaming.beginsPoint opened).2.2.1).2 _ wrote'
+      exact ⟨started, stored, opened, wrote, image'⟩
+
 end Concrete.SSA.ZSTErasure

@@ -78,15 +78,31 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    fetched assignment through its read, write and cursor advance.
    `ZSTErasure/OperationProjection.RegisterRenaming.retainedEndStep` transports retained
    lifetime ends through discharge, release of backing storage and cursor advance.
+   `ZSTErasure/WriteProjection.RegisterRenaming.materializedParam` transports one
+   opening and write of a retained materialized parameter at any ceiling.
+   `ZSTErasure/OperationProjection.RegisterRenaming.destParams` transports the
+   non-exhausting `Memory.ParamOutcome` of any batch of retained register or
+   materialized destinations (`DestRetained`) in both directions.
 
    The retained-step proof still needs the following local obligations:
    - `ZSTErasure/WriteProjection.RegisterRenaming.writeRegister` transports
      `Memory.Writes`, including its `StoresValue` check, for virtual destinations.
      `RegisterRenaming.registerParam` transports singleton register placement
      and excludes exhaustion of a virtual destination.
-     Lift the lifetime and write rules to `Memory.ParamOutcome`, proving the
-     placement and exhaustion cases in both
-     directions for returns. At return, transport `Memory.EndLocals`
+     The exhausting mode of `Memory.ParamOutcome` for a batch with materialized
+     destinations still needs
+     `(∃ s', new.ParamOutcome dst values target s' true) ↔ (∃ s, old.ParamOutcome src values source s true)`
+     (consumed through `RegisterRenaming.step_of_outcomes`). Its
+     `Memory.ParamSpaceFits` and `WriteParams` parts follow from the kept roots'
+     layouts, the equal bytes and `materializedParam` at `Memory.transferCeiling`.
+     Its `Memory.TransferCheckpoint` part needs, for the target-to-source
+     direction, the relation invariant
+     `∀ row ∈ source.materialized, row.1 ∉ erasedRoots certificate source.frame`
+     (a new `FrameRenaming` field, also on suspended frames). The erased silent
+     steps preserve it because an erased root's layout has size zero
+     (`ZSTErasure/Lifetime.componentRoot_metadata`), so its
+     `Memory.Begins` installs no handle.
+     At return, transport `Memory.EndLocals`
      and use the saved `DestinationRenaming` from `CallerRenaming.returnCheckpoint`
      for the placement.
    - Cover the remaining retained instructions: operations with place destinations,

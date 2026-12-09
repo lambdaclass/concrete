@@ -6069,6 +6069,7 @@ Concrete.SSA.ZSTErasure.RegisterRenaming.canEndMaterialized	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.controlBranch	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.controlEdge	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.controlFlowOutcome	Quot.sound propext
+Concrete.SSA.ZSTErasure.RegisterRenaming.destParams	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.effects	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.endMaterialized	Quot.sound propext	+1 simp auxiliaries
 Concrete.SSA.ZSTErasure.RegisterRenaming.exhausted	Quot.sound propext
@@ -6076,6 +6077,7 @@ Concrete.SSA.ZSTErasure.RegisterRenaming.forget	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.frame	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.loadMaterializedValue	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.materializedOwnerView	Quot.sound propext
+Concrete.SSA.ZSTErasure.RegisterRenaming.materializedParam	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.nextAddressId	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.operation	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.operationStore	Quot.sound propext
@@ -12459,6 +12461,7 @@ _private.Concrete.SSA.ZSTErasure.OperationProjection.0.Concrete.Interfaces.RegTe
 _private.Concrete.SSA.ZSTErasure.OperationProjection.0.Concrete.Interfaces.RegView.StepOutcome.match_1.eq_1	propext
 _private.Concrete.SSA.ZSTErasure.OperationProjection.0.Concrete.Interfaces.RegView.StepOutcome.match_1.eq_2	propext
 _private.Concrete.SSA.ZSTErasure.OperationProjection.0.Concrete.SSA.ZSTErasure.ReadRenaming.trap_eq	Quot.sound propext
+_private.Concrete.SSA.ZSTErasure.OperationProjection.0.Concrete.SSA.ZSTErasure.RegisterRenaming.destParam	Quot.sound propext
 _private.Concrete.SSA.ZSTErasure.OperationProjection.0.Concrete.SSA.ZSTErasure.preparePosition	propext
 _private.Concrete.SSA.ZSTErasure.OperationProjection.0.Concrete.SSA.ZSTErasure.typedArgs_ssaReads	propext
 _private.Concrete.SSA.ZSTErasure.ProjectedFrame.0.Concrete.Interfaces.Memory.terminalObservation.match_1.eq_1	propext
