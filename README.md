@@ -3,10 +3,10 @@
 [![CI](https://github.com/lambdaclass/concrete/actions/workflows/lean_action_ci.yml/badge.svg)](https://github.com/lambdaclass/concrete/actions/workflows/lean_action_ci.yml)
 [![license](https://img.shields.io/github/license/lambdaclass/concrete)](LICENSE)
 
-**Concrete is a fully proven systems programming language with no garbage collector, where you can
-know everything a program does: what it does, what it may touch, whether it can fail or stop, and
-what is proved about it.** Every unproven step is named as an explicit assumption, never silently
-trusted. This states the project's goal: each guarantee holds only as its evidence lands, compiler
+**The goal: Concrete is a fully proven systems programming language with no garbage collector,
+where you can know everything a program does: what it does, what it may touch, whether it can fail
+or stop, and what is proved about it.** Every unproven step is named as an explicit assumption,
+never silently trusted. This states the project's goal: each guarantee holds only as its evidence lands, compiler
 correctness and program correctness need separate proofs, and native claims remain conditional on
 their named assumptions ([decision](docs/decisions.md#decided-project-core-statement)).
 
@@ -45,7 +45,12 @@ not a current guarantee.
 **Status: early vertical slices.** `concrete build` runs the checked route of the registered
 Slice 0 pipeline with LLVM and LCB backends. The current registered LCB proof reaches
 `LCBInput` from parsed source and gives no guarantee about runtime resource exhaustion.
-The registered native-image proof is open for both backends. The planned conditional claim
+No registered image claim binds a build's files to its native image on either backend. For LCB,
+the step from the registered output to the image is proved under named LCB-path premises
+(`Concrete.Slice0EndToEnd.registered_lcb_image`), and no production native reference
+instantiates them. For LLVM, `Concrete.Chain.llvm_sourceImage` reaches the image from the
+written module pair under named LLVM-path premises, taking as a hypothesis the source-to-module
+correspondence that no theorem proves yet (ISS-0156). The planned conditional claim
 applies to the exact `llvm.exe` or `lcb.exe` bytes produced by the build for its target,
 under the named backend, toolchain and execution premises. Real machine code and OS execution
 remain outside the proved endpoints. The language specification remains provisional until the

@@ -97,10 +97,15 @@ See the [stack policy decision](../decisions.md#amendment-2026-12-06-stack-budge
 | LCB | The registered refinement theorem starts at parsed source and reaches `LCBInput`. | Declarative source spec to `LCBInput`. |
 | LLVM | The registered emitter theorem uses `P_registered_print` (`P_print` at the exact output). Source-to-module composition is open. | Declarative source spec to the LLVM module pair (`component.ll` and `launcher.ll`), with its registered premises. |
 
-The registered native-image proof is open for both backends, even under the
-premises below. On LCB, the step from `lcb_body.s` and `lcb_rt.ssa` to
-the linked image remains open. On LLVM, both the source-to-module composition
-and the step from the registered module pair to the linked image remain open.
+No registered image claim binds a build's files to its native image on either
+backend. On LCB, the step
+from the registered output (the `LCBInput` carrier, not the files `lcb_body.s`
+and `lcb_rt.ssa`) to the linked image is proved under the LCB premises below
+(`Concrete.Slice0EndToEnd.registered_lcb_image`), but no production native
+reference instantiates them. On LLVM, `Concrete.Chain.llvm_sourceImage` reaches
+the linked image from the written module pair under the LLVM premises below,
+taking as a hypothesis the source-to-module correspondence that no theorem
+proves yet (ISS-0156).
 The planned conditional claim applies to the exact linked `lcb.exe` or
 `llvm.exe` bytes produced by the build for its target (x86_64 Linux, AArch64
 Linux or Apple Silicon macOS), under the applicable named premises below.
