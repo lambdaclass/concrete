@@ -536,13 +536,12 @@ private def publicAdmissionEntry (name : Name) : Bool :=
    `ConcreteSpec.StageInterface.AdmissionInput.prepare,
    `ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface1].contains name
 
-private def returnsWorkPair (env : Environment) (name : Name) : Bool :=
-  (`ConcreteSpec).isPrefixOf (privateToUserName name) &&
-    match env.find? name with
-    | some (.defnInfo info) =>
-      let result := info.type.getForallBody
-      result.isAppOf `Prod && result.getAppArgs[1]?.any (·.isConstOf `Nat)
-    | _ => false
+private def returnsWorkPair (env : Environment) (name : Name) : MetaM Bool := do
+  unless (`ConcreteSpec).isPrefixOf (privateToUserName name) do return false
+  let some (.defnInfo info) := env.find? name | return false
+  forallTelescopeReducing info.type fun _ result => do
+    unless result.isAppOf `Prod do return false
+    return (← whnf result.getAppArgs[1]!).isConstOf `Nat
 
 private partial def traversals (names : List Name) (seen : NameSet := {}) (path : List Name := [])
     (strict : Bool := false) (mutation : Option Mutation := none) :
@@ -565,8 +564,8 @@ private partial def traversals (names : List Name) (seen : NameSet := {}) (path 
       continue
     if seen.contains name then continue
     seen := seen.insert name
-    if denied name || (strict && returnsWorkPair env name) ||
-        recursiveEliminator env name || equalityDictionary env name then
+    let workPair ← if strict then returnsWorkPair env name else pure false
+    if denied name || workPair || recursiveEliminator env name || equalityDictionary env name then
       findings := (name :: path).reverse :: findings
       continue
     if reviewedPrimitive env name || toolchainPrimitive name then continue
