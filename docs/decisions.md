@@ -48,21 +48,24 @@ Decided by the owner:
    the parts and the conditions on copying them.
 4. NoCompiler's equivalence checking is to be used to prove an LLVM image equivalent to the LCB
    image of the same program, so that the LCB image's proof transfers to the LLVM image. R-0754
-   plans this. Equivalence counts only alongside the LCB image's proof, never as correctness on
-   its own. The transfer counts only if the exact LLVM image gets every conclusion the checked
-   LCB image gets (launch from its entry point, safety and allowed effects on every prefix,
-   termination of every maximal run, inhabited launch and readiness), either by a whole-image
-   equivalence from the entry point that preserves effects at every step, or by an equivalence
-   of the compiled bodies composed through a proved linking lemma with direct checking of the
-   rest of the LLVM image (start-up, runtime and trap path). A body-only equivalence does not
-   suffice: NoCompiler's AArch64 equivalence relates finished runs of two functions, observes no
-   system calls and rejects `svc`, so it covers only the body part.
+   plans this.
+
+Conditions added in review (by the reviewers and the coordinator, not the owner's words), which
+R-0754 carries: equivalence counts only alongside the LCB image's proof, never as correctness on
+its own. The transfer counts only if the exact LLVM image gets every conclusion the checked LCB
+image gets (launch from its entry point, safety and allowed effects on every prefix, termination
+of every maximal run, inhabited launch and readiness), by one of two equivalence paths: a
+whole-image equivalence from the entry point that preserves effects on every observable prefix,
+or an equivalence of the compiled bodies composed through a proved linking lemma with direct
+checking of the rest of the LLVM image (start-up, runtime and trap path). A body-only
+equivalence does not suffice: NoCompiler's AArch64 equivalence relates finished runs of two
+functions, observes no system calls and rejects `svc`, so it covers only the body part.
 
 Open, not decided:
 
-- Which target the checker covers first, and whether slice 0 waits for the later targets. The
-  coordinator's record of the answer lists x86_64-linux first, then aarch64-linux, then
-  aarch64-macos. Starting with aarch64-linux is proposed, because NoCompiler's AArch64 model can
+- Which target the checker covers first, and (a question raised in review, not by the owner)
+  whether slice 0 waits for the later targets. The coordinator's record of the answer lists
+  x86_64-linux first, then aarch64-linux, then aarch64-macos. Starting with aarch64-linux is proposed, because NoCompiler's AArch64 model can
   be reused and NoCompiler has no Lean x86-64 ISA model; it awaits the owner.
 - Whether slice 0's Linux images drop libc for a direct-syscall start. Until the owner answers,
   static linking against pinned Nix musl (owner, 2026-12-07, verbatim: "i think i prefer static")
@@ -1900,7 +1903,7 @@ Links only; each item's text lives where it is linked.
 5. [Remaining language ideas after Slice 0](../ROADMAP.md#vertical-slices).
 6. [Boolean-to-integer conversion](../ISSUES.tsv) (ISS-0069).
 7. [Lean extraction subset, representation and assumptions](../ROADMAP.md#the-queue) (R-0495 / R-0574).
-8. [The final-image checker's first target, whether slice 0 waits for later targets, and slice 0's libc start-up](#decided-2026-12-09-final-image-checker) (R-0754).
+8. [The final-image checker's first target, whether slice 0 waits for later targets (raised in review), and slice 0's libc start-up](#decided-2026-12-09-final-image-checker) (R-0754).
 
 Resolved by the [November 25 decision](#decided-2026-11-25-freeze-and-grammar)
 

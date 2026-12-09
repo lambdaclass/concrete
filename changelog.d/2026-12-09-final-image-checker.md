@@ -11,3 +11,5 @@ it lands. The roadmap adds R-0755 for a later LLVM IR semantics and moves the im
 targets slice 0 requires out of R-0505. The first checked target, whether slice 0 waits for later
 targets, and slice 0's libc start-up remain open owner questions. The
 [research log](docs/project/RESEARCH_LOG.md#2026-12-09-final-image-checker) records the evaluation.
+The inputs, result files and commands of its NoCompiler hands-on run are archived in
+[docs/project/research/2026-12-09-nocompiler/](docs/project/research/2026-12-09-nocompiler/README.md).
