@@ -1,5 +1,4 @@
-import Std.Data.HashMap
-import Std.Data.HashSet
+import Std.Data.HashMap.Lemmas
 import Concrete.NativeImage.Elf64
 import Concrete.NativeImage.Census.X86_64
 import Concrete.NativeImage.Census.AArch64
@@ -93,11 +92,16 @@ def Insn.fallsThrough (i : Insn) : Bool :=
   | .next | .syscall | .indirectCall | .branch _ | .call _ => true
   | _ => false
 
+/-- A set of addresses. Compiler sources may import `Std.Data.HashMap.Lemmas` from the toolchain's
+`Std` and no other `Std` module (`scripts/proofs/lean_lex.py`, `compiler_header`), so a set is a
+map to `Unit`. -/
+abbrev AddrSet := Std.HashMap Nat Unit
+
 /-- Closure of `work` under direct flow and code constants, at most `fuel` steps. Returns the
 reached instruction addresses, the direct targets that are not instruction boundaries, and the
 work left when the fuel ran out (empty when the closure is complete). -/
 def closure (byAddr : Std.HashMap Nat Insn) :
-    Nat → List Nat → Std.HashSet Nat → List Nat → Std.HashSet Nat × List Nat × List Nat
+    Nat → List Nat → AddrSet → List Nat → AddrSet × List Nat × List Nat
   | 0, work, seen, stray => (seen, stray, work)
   | _ + 1, [], seen, stray => (seen, stray, [])
   | fuel + 1, a :: work, seen, stray =>
@@ -106,12 +110,12 @@ def closure (byAddr : Std.HashMap Nat Insn) :
       | none => closure byAddr fuel work seen (a :: stray)
       | some i =>
         let consts := i.constants.filter byAddr.contains
-        closure byAddr fuel (i.successors ++ consts ++ work) (seen.insert a) stray
+        closure byAddr fuel (i.successors ++ consts ++ work) (seen.insert a ()) stray
 
 /-- The number a system call at position `k` of a segment's instructions passes: walk back along
 fall-through while no other path can enter (`joins`), until an instruction sets the number
 register to a constant (`some`) or may change it (`none`). -/
-def syscallNumber (insns : Array Insn) (joins : Std.HashSet Nat) : Nat → Nat → Option Nat
+def syscallNumber (insns : Array Insn) (joins : AddrSet) : Nat → Nat → Option Nat
   | 0, _ => none
   | fuel + 1, k =>
     match k, insns[k]? with
@@ -136,7 +140,7 @@ structure Code where
 /-- What reachability found. -/
 structure Reach where
   /-- Addresses of the reachable instructions. -/
-  reachable : Std.HashSet Nat
+  reachable : AddrSet
   /-- Roots other than the entry: code constants of reachable instructions and data words that are
   instruction addresses. -/
   roots : Nat
@@ -193,8 +197,8 @@ def census (t : Target) (bytes : ByteArray) : Except Refusal ImageCensus := do
   let constRoots := reachList.flatMap fun i => i.constants.filter byAddr.contains
   let targets := reachList.flatMap fun i =>
     match i.flow with | .jump t | .branch t | .call t => [t] | _ => []
-  let joins : Std.HashSet Nat :=
-    (img.entry :: dataRoots ++ constRoots ++ targets).foldl (fun s a => s.insert a) {}
+  let joins : AddrSet :=
+    (img.entry :: dataRoots ++ constRoots ++ targets).foldl (fun s a => s.insert a ()) {}
   let syscalls := code.flatMap fun c =>
     let arr := c.insns.toArray
     (List.range arr.size).filterMap fun k =>
@@ -205,7 +209,7 @@ def census (t : Target) (bytes : ByteArray) : Except Refusal ImageCensus := do
         else none
       | none => none
   let indirect := reachList.filter fun i => i.flow == .indirectJump || i.flow == .indirectCall
-  let roots := ((dataRoots ++ constRoots).foldl (fun s a => s.insert a) ({} : Std.HashSet Nat)).size
+  let roots := ((dataRoots ++ constRoots).foldl (fun s a => s.insert a ()) ({} : AddrSet)).size
   return ⟨img.headers, code, ⟨reachable, roots, stray.reverse, incomplete, indirect, syscalls⟩⟩
 
 /-! ## Rendering -/
