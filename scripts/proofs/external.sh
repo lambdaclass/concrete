@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Toolchain isolation contract:
-# Project builds, population queries and exporter execution use the caller's Lake on PATH
-# and the caller's ELAN_HOME unchanged. ELAN_TOOLCHAIN and LEAN_PATH are cleared so the
-# project's lean-toolchain governs resolution.
+# Project builds, population queries and exporter execution use the verified Lean installation.
+# The caller's ELAN_HOME stays intact. Ambient overrides of toolchain and library resolution
+# are cleared, and both the PATH tools and the selected installation must match lean-toolchain.
 # Only pinned Lean tool builds use an identity-keyed cache-local ELAN_HOME, via CONCRETE_EXT_ELAN
 # (absolute Nix elan in .#extcheck; otherwise the caller's elan). No elan proxies are
 # added to PATH. nanoda is built with cargo, without changing the caller's ELAN_HOME.
@@ -60,7 +60,7 @@ ROOT_DIR="$(cd "$SELF_DIR/../.." && pwd)"
 cd "$ROOT_DIR"
 # Resolve once before any tool recipe changes directory or creates symlinks.
 TOOLS=$(realpath -m "${CONCRETE_EXT_TOOLS:-$HOME/.cache/concrete-ext}") || exit 2
-unset ELAN_TOOLCHAIN LEAN_PATH
+unset ELAN_TOOLCHAIN LEAN_PATH LEAN_SYSROOT LEAN LAKE_HOME LAKE_OVERRIDE_LEAN
 unset PROOF_ROOT_ENV
 target=${1:-both}
 if [ "$#" -gt 1 ] || [[ ! "$target" =~ ^(both|spec|compiler)$ ]]; then
@@ -68,7 +68,9 @@ if [ "$#" -gt 1 ] || [[ ! "$target" =~ ^(both|spec|compiler)$ ]]; then
   exit 2
 fi
 CHECK_NAME=PROOF-EXTERNAL
-source scripts/proofs/lib.sh
+TOOLCHAIN="$(cat lean-toolchain)" && [ -n "$TOOLCHAIN" ] \
+  || { echo "error: $CHECK_NAME: could not read lean-toolchain pin" >&2; exit 2; }
+PROOF_PROJECT_PIN="$TOOLCHAIN" source scripts/proofs/lib.sh
 ROOT_TMP=$TMP
 trap 'rm -rf "$ROOT_TMP"' EXIT
 mkdir -p "$TOOLS" && exec 9> "$TOOLS/.lock" && flock 9 \
@@ -83,7 +85,6 @@ git_sandbox || exit 2
 . scripts/proofs/external.pins
 EXPECT_FORMAT=3.1.0
 INV="python3 scripts/proofs/export_inventory.py"
-TOOLCHAIN="$(cat lean-toolchain)"
 
 . scripts/proofs/lake_tool.sh
 
@@ -213,7 +214,7 @@ check_export() {
       | sort -u > "$TMP/anchor-names.txt" \
       || { no "could not read specification and evidence theorem goldens"; finish; }
   fi
-  "$LAKE" env lean --run scripts/proofs/export_anchors.lean "$TMP/anchor-names.txt" "$TMP/anchor-modules.txt" > "$TMP/anchors.tsv" \
+  "$LAKE" env "$PROOF_LEAN" --run scripts/proofs/export_anchors.lean "$TMP/anchor-names.txt" "$TMP/anchor-modules.txt" > "$TMP/anchors.tsv" \
     || { no "could not encode theorem anchors"; finish; }
   awk -F '\t' -v expected="$(wc -l < "$TMP/anchor-names.txt")" '
     FILENAME == ARGV[1] { inventory[$0] = 1; next }
@@ -278,7 +279,7 @@ check_export() {
   [ -z "$MISSING" ] && ok "the stream covers the independent theorem anchors" \
     || { no "export missing independent anchors: $(head -c 300 <<< "$MISSING")"; finish; }
   printf '%s\n' $STANDARD_AXIOMS > "$TMP/standard-axioms.txt"
-  "$LAKE" env lean --run scripts/proofs/export_anchors.lean "$TMP/standard-axioms.txt" "$TMP/no-modules.txt" \
+  "$LAKE" env "$PROOF_LEAN" --run scripts/proofs/export_anchors.lean "$TMP/standard-axioms.txt" "$TMP/no-modules.txt" \
     | cut -f2 | sort -u > "$TMP/standard-axioms-enc.txt" \
     || { no "could not encode the standard axiom allowlist"; finish; }
   [ "$(wc -l < "$TMP/standard-axioms-enc.txt")" = "$(wc -l < "$TMP/standard-axioms.txt")" ] \

@@ -211,6 +211,11 @@ set -eu
 [ "$ELAN_HOME" = "$CALLER_ELAN_HOME" ] || { echo 'CONTROL: caller home changed' >&2; exit 94; }
 [ "${ELAN_TOOLCHAIN+x}" != x ]
 [ "${LEAN_PATH+x}" != x ]
+case "${0##*/} $*" in
+  'lean --version') echo "Lean (version ${FIXTURE_LEAN_VERSION:-$FIXTURE_PIN_VERSION}, fixture, Release)"; exit 0 ;;
+  'lake --version') echo "Lake version fixture (Lean version ${FIXTURE_LAKE_VERSION:-$FIXTURE_PIN_VERSION})"; exit 0 ;;
+  'lean --print-prefix') dirname "$CALLER_BIN"; exit 0 ;;
+esac
 mkdir -p "$FIXTURE_TOOLS"
 flock -n "$FIXTURE_TOOLS/.lock" true || { echo 'CONTROL: caller lock held' >&2; exit 95; }
 case "${0##*/} $*" in
@@ -221,6 +226,7 @@ case "${0##*/} $*" in
     # Stand in for the resolved imports with a setup specific to this source.
     printf '%s\n' "$2" ;;
   'lake env env '*)
+    [ "$6" = "$CALLER_BIN/lean" ]
     shift
     LEAN_PATH=/fixture/lake/search/path exec "$@" ;;
   'lean --setup='*)
@@ -291,13 +297,16 @@ case "${0##*/} $*" in
         printf 's12:ConcreteSpecs10:theorem000\tA\ns12:ConcreteSpecs10:theorem001\tB\n' ;;
       *) exit 91 ;;
     esac ;;
-  'lake env lean --run scripts/proofs/export_anchors.lean '*)
+  'lake env '*/bin/lean' --run scripts/proofs/export_anchors.lean '*)
+    [ "$2" = "$CALLER_BIN/lean" ]
+    shift; exec "$@" ;;
+  'lean --run scripts/proofs/export_anchors.lean '*)
     while IFS= read -r name; do
       IFS=. read -ra parts <<< "$name"
       printf '\t'
       for part in "${parts[@]}"; do printf 's%d:%s' "${#part}" "$part"; done
       printf '\n'
-    done < "$5"
+    done < "$3"
     while IFS= read -r module; do
       if [ "$module" = Concrete.CompilerOnly ]; then
         if [ "${FIXTURE_OMIT_MODULE_ANCHORS:-0}" = 1 ]; then continue; fi
@@ -305,7 +314,7 @@ case "${0##*/} $*" in
       else
         printf '%s\ts8:Concretes10:theorem000\n%s\tdone:1\n' "$module" "$module"
       fi
-    done < "$6" ;;
+    done < "$4" ;;
   'lake env '*/lean4export*) shift; exec "$@" ;;
   *) echo 'FAIL: ambient lake used for an external tool' >&2; exit 91 ;;
 esac
@@ -342,31 +351,22 @@ printf '%s\n' "$PWD" > "$RUST_MEASUREMENT"
 echo "rustc fixture ${FIXTURE_RUST_VERSION:-1} $location"
 CONTROL
 chmod +x "$TMP/bin/"*
-cat > "$TMP/check-path" <<'CONTROL'
-#!/usr/bin/env bash
-set -eu
-for tool in lake lean leanchecker; do
-  [ "$(command -v "$tool")" = "$CALLER_BIN/$tool" ] || {
-    echo "proxy shadows caller: $tool" >&2; exit 1;
-  }
-done
-CONTROL
-chmod +x "$TMP/check-path"
-ln -s lake "$TMP/bin/lean"
-ln -s lake "$TMP/bin/leanchecker"
-mkdir "$TMP/proxies"
-for tool in lake lean leanchecker; do ln -s "$TMP/bin/elan" "$TMP/proxies/$tool"; done
+cp "$TMP/bin/lake" "$TMP/bin/lean"
 export CALLER_BIN="$TMP/bin"
+FIXTURE_PIN_VERSION=$(sed 's|^leanprover/lean4:v||' "$ROOT/lean-toolchain")
+export FIXTURE_PIN_VERSION
 export FIXTURE_STREAM="$TMP/stream.ndjson"
 export FIXTURE_COMPILER_STREAM="$TMP/compiler.ndjson"
 export FIXTURE_ARTIFACT="$TMP/artifact"
-if PATH="$TMP/proxies:$TMP/bin:$PATH" bash "$TMP/check-path" > "$TMP/negative" 2>&1; then
-  echo 'FAIL: proxy-leak negative control accepted'; exit 1
-fi
-grep -qF 'proxy shadows caller: lake' "$TMP/negative"
-# Supply the caller PATH before entering Nix; checking inside observes Nix's additions.
+# Enter extcheck with the stubs already on PATH. Its own toolchain must win.
 rc=0
-PATH="$TMP/bin:$PATH" bounded_run 120 -- nix develop "$ROOT#extcheck" -c bash "$TMP/check-path" || rc=$?
+PATH="$TMP/bin:$PATH" bounded_run 120 -- nix develop "$ROOT#extcheck" -c bash -ec '
+  [ "$(type -P lean)" != "$CALLER_BIN/lean" ]
+  [ "$(type -P lake)" != "$CALLER_BIN/lake" ]
+  [ "$(lean --print-prefix)/bin/lake" -ef "$(type -P lake)" ]
+  [[ "$(lean --version)" == "Lean (version $FIXTURE_PIN_VERSION, "* ]]
+  [[ "$(lake --version)" == *" (Lean version $FIXTURE_PIN_VERSION)" ]]
+' || rc=$?
 if bounded_is_incomplete "$rc"; then bounded_gate_status; exit 1; fi
 [ "$rc" = 0 ]
 export PATH="$TMP/bin:$PATH"
@@ -419,6 +419,12 @@ run_driver() {
     cat "$TMP/out"; echo "FAIL: expected refusal at $diagnostic, rc=$rc"; exit 1
   fi
 }
+# Each version check must refuse before any project build or tool dispatch.
+FIXTURE_LEAN_VERSION=4.34.1 run_driver "project requires lean (Lean $FIXTURE_PIN_VERSION per lean-toolchain)" 2
+grep -qF 'version 4.34.1,' "$TMP/out"
+FIXTURE_LAKE_VERSION=4.34.1 run_driver "project requires lake (Lean $FIXTURE_PIN_VERSION per lean-toolchain)" 2
+grep -qF 'Lean version 4.34.1)' "$TMP/out"
+[ ! -e "$PHASE_LOG" ] && [ ! -e "$DISPATCH_LOG" ] && [ ! -e "$FIXTURE_TOOLS" ] || exit 1
 # Round-3 negative control: a global isolated home must fail the caller proxy.
 cp "$TMP/project/scripts/proofs/external.sh" "$TMP/driver"
 sed '/^CHECK_NAME=PROOF-EXTERNAL/i export ELAN_HOME="$TOOLS/elan"' "$TMP/driver" > "$TMP/project/scripts/proofs/external.sh"

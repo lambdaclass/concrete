@@ -178,9 +178,9 @@
           # External builders add Rust and a C linker, but no Lean/Lake proxy shims.
           # Nix elan supplies cache identity via --version; pinned Lean tool builds invoke it
           # by absolute path with an identity-keyed isolated home.
-          # The project's Lake and Lean remain those supplied by the caller.
+          # Project checks use the official Lean release pinned above.
           extcheck = pkgs.mkShell ({
-            packages = gatesUserland ++ [ pkgs.cargo pkgs.rustc ];
+            packages = [ leanRelease ] ++ gatesUserland ++ [ pkgs.cargo pkgs.rustc ];
             CONCRETE_EXT_ELAN = "${pkgs.elan}/bin/elan";
           } // gatesMarker);
 
