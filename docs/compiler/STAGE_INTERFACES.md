@@ -831,9 +831,11 @@ that execution, and `EmitsLCB` fixes that no call is reachable from the entry
 (`requiresLCBLinking = false`). `Concrete.Chain.lcb_sourceImage` composes it with
 `registered_refines` into the source program's correspondence with the image, and
 the chain composer concludes that correspondence with no LCB gap. The CLI builds a typed plan from the selected output.
-`Concrete.Native.lcb_tracedImage` supplies the handoff from an accepted trace under
-`P_build_orchestration`. The LLVM counterpart is `Concrete.Native.llvm_tracedImage`,
-which still consumes ISS-0156 and `P_print`. No production native reference is registered (ISS-0159).
+`Concrete.Native.lcb_handoffs` supplies the handoff from an accepted trace, which
+`P_build_orchestration` binds to the build's actual invocations, and
+`Concrete.Native.lcb_tracedImage` composes it into the source program's
+correspondence with the image. The LLVM counterpart is
+`Concrete.Native.llvm_tracedImage`, which still consumes ISS-0156 and `P_print`. No production native reference is registered (ISS-0159).
 The image premises of the LCB paths and the Lean kernel, compiler
 and runtime premises stay open beyond the theorem, as the catalog's
 `composed` entry lists. The LLVM profiles are outside the theorem. Their emitter
