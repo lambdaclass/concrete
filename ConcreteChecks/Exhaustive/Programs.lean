@@ -37,6 +37,10 @@ so an id names the same program for the same enumerator version and bound.
 
 Lexical failures (encoding, comments, string literals, unknown characters), other
 layouts and backend resource limits are outside this space.
+
+This space complements the seeded random corpus of `scripts/checks/compiler/diff_fuzz`,
+which samples larger programs, layouts and lexical defects and predicts each class
+with its own generator model rather than the specification.
 -/
 
 namespace Exhaustive

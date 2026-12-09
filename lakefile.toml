@@ -39,10 +39,3 @@ leanOptions = { warningAsError = true, autoImplicit = false }
 name = "concrete"
 root = "Main"
 leanOptions = { autoImplicit = false }
-
-# Exhaustive differential test of slice 0 (ConcreteChecks/Exhaustive/Main.lean): every enumerated
-# program through `concrete build` on both backends, compared with the specification's answer.
-[[lean_exe]]
-name = "slice0-exhaustive"
-root = "ConcreteChecks.Exhaustive.Main"
-leanOptions = { autoImplicit = false }

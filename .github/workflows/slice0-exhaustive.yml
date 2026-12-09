@@ -3,6 +3,7 @@
 # On demand only: every program of the enumerated slice-0 space (ConcreteChecks/Exhaustive/Programs.lean)
 # up to the `atoms` bound goes through `concrete build` on both backends; both native images run, and
 # each observation is compared with the specification's answer (ConcreteChecks/Exhaustive/Expect.lean).
+# The harness is ConcreteChecks/Exhaustive/Harness.lean, entered through scripts/checks/compiler/slice0_exhaustive.lean.
 # A shard fails on any MISMATCH or INFRA line; its log is uploaded either way. It never runs on a push,
 # pull request or merge group, so it gates no landing.
 #
@@ -72,10 +73,10 @@ jobs:
         uses: ./.github/actions/lake-packages
 
       - name: Build the compiler and the harness
-        run: nix develop --command env LEAN_NUM_THREADS=4 lake build concrete slice0-exhaustive
+        run: nix develop --command env LEAN_NUM_THREADS=4 lake build concrete ConcreteChecks.Exhaustive.Harness
 
       - name: Harness controls (planted wrong answers are mismatches)
-        run: nix develop --command .lake/build/bin/slice0-exhaustive selftest
+        run: nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean selftest
 
       - name: Run the shard
         env:
@@ -84,7 +85,7 @@ jobs:
           ATOMS: ${{ inputs.atoms }}
           JOBS: ${{ inputs.jobs }}
         run: |
-          nix develop --command .lake/build/bin/slice0-exhaustive run \
+          nix develop --command lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean run \
             --shard "$SHARD/$SHARDS" --atoms "$ATOMS" --jobs "$JOBS" --log "$RUNNER_TEMP/exhaustive"
 
       - name: Upload the shard log

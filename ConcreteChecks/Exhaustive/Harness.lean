@@ -2,19 +2,33 @@ import ConcreteChecks.Exhaustive.Expect
 import Std.Sync.Mutex
 
 /-!
-# `lake exe slice0-exhaustive`: differential run of the enumerated space
+# Slice 0 exhaustive harness: differential run of the enumerated space
 
 Builds every enumerated program with the real `concrete build` (both backends in one
 invocation, the checked route), runs both images, and compares with `Exhaustive.expect`.
-Run it inside `nix develop`, which supplies the native tool policy the CLI requires.
+The entry point is the script `scripts/checks/compiler/slice0_exhaustive.lean`, run from the
+repository root inside `nix develop` (which supplies the native tool policy the CLI requires)
+after `lake build concrete ConcreteChecks.Exhaustive.Harness`:
 
 ```
-slice0-exhaustive count [--atoms N]
-slice0-exhaustive show ID [--atoms N]
-slice0-exhaustive selftest [--concrete PATH]
-slice0-exhaustive run --shard I/N --log DIR [--atoms N] [--jobs J] [--seconds S]
+lake env lean --run scripts/checks/compiler/slice0_exhaustive.lean SUBCOMMAND ...
+```
+
+This module defines no top-level `main`, so it is not a second executable of the workspace:
+the import-fidelity census (scripts/checks/compiler/import_fidelity.sh, ISS-0085) refuses a
+second exported `main` beside the compiler's `Main.main`, and its owners pass imports every
+workspace module into one environment. The logic stays here, elaborated and checked by the
+default `lake build`; `lean --run` interprets it, which costs seconds per shard beside hours of
+builds (`count`, which runs `expect` on every program, takes 150 s at bound 4 interpreted
+against 6 s native; a shard runs `expect` only on its own ids). Subcommands:
+
+```
+count [--atoms N]
+show ID [--atoms N]
+selftest [--concrete PATH]
+run --shard I/N --log DIR [--atoms N] [--jobs J] [--seconds S]
     [--concrete PATH] [--work DIR]
-slice0-exhaustive summary DIR
+summary DIR
 ```
 
 `run` handles the ids `≡ I (mod N)` and appends one line per program to
@@ -326,15 +340,17 @@ def selftest (args : List String) : IO UInt32 := do
   IO.FS.removeDirAll work
   return if failures == 0 then 0 else 1
 
-end Exhaustive.Harness
-
+/-- The entry point of `scripts/checks/compiler/slice0_exhaustive.lean`. -/
 def main (args : List String) : IO UInt32 := do
   match args with
-  | "count" :: rest => Exhaustive.Harness.count rest
-  | "show" :: rest => Exhaustive.Harness.showCase rest
-  | "run" :: rest => Exhaustive.Harness.run rest
-  | "summary" :: rest => Exhaustive.Harness.summary rest
-  | "selftest" :: rest => Exhaustive.Harness.selftest rest
+  | "count" :: rest => count rest
+  | "show" :: rest => showCase rest
+  | "run" :: rest => run rest
+  | "summary" :: rest => summary rest
+  | "selftest" :: rest => selftest rest
   | _ =>
-    IO.eprintln "usage: slice0-exhaustive count|show ID|run|summary DIR|selftest (see the module header)"
+    IO.eprintln "usage: slice0_exhaustive.lean count|show ID|run|summary DIR|selftest \
+      (see ConcreteChecks/Exhaustive/Harness.lean)"
     return 2
+
+end Exhaustive.Harness
