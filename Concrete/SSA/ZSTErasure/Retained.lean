@@ -249,13 +249,15 @@ original state, even if its partial outcome performed reads or writes. -/
 theorem RegisterRenaming.step_of_outcomes {certificate : List ZSTComponent} {ssa : SSA lang profile}
     {source target : MemoryRegisters language profile}
     (related : RegisterRenaming certificate ssa source target)
-    (outcomes : ∀ exhausting,
-      (∀ after, ssa.regView.StepOutcome source after exhausting →
-        ∃ after', (erase certificate ssa).regView.StepOutcome target after' exhausting ∧
+    (normal :
+      (∀ after, ssa.regView.StepOutcome source after false →
+        ∃ after', (erase certificate ssa).regView.StepOutcome target after' false ∧
           RegisterRenaming certificate ssa after after') ∧
-      (∀ after', (erase certificate ssa).regView.StepOutcome target after' exhausting →
-        ∃ after, ssa.regView.StepOutcome source after exhausting ∧
-          RegisterRenaming certificate ssa after after')) :
+      (∀ after', (erase certificate ssa).regView.StepOutcome target after' false →
+        ∃ after, ssa.regView.StepOutcome source after false ∧
+          RegisterRenaming certificate ssa after after'))
+    (exhaustion : (∃ partialState, (erase certificate ssa).regView.StepOutcome target partialState true) ↔
+      (∃ partialState, ssa.regView.StepOutcome source partialState true)) :
     (∀ after, ssa.regView.Step source after →
       ∃ after', (erase certificate ssa).regView.Step target after' ∧
         RegisterRenaming certificate ssa after after') ∧
@@ -275,25 +277,23 @@ theorem RegisterRenaming.step_of_outcomes {certificate : List ZSTComponent} {ssa
       | false =>
         have ran := (show ssa.regView.StepOutcome source after false from
           by simpa [RegView.Step, running, exhausted] using step)
-        obtain ⟨after', ran', image⟩ := (outcomes false).1 after ran
+        obtain ⟨after', ran', image⟩ := normal.1 after ran
         exact ⟨after', by simpa [RegView.Step, running', image.exhausted, exhausted] using ran', image⟩
       | true =>
         simp only [RegView.Step, running, exhausted, Bool.false_eq_true, ↓reduceIte] at step
         obtain ⟨rfl, partialState, ran⟩ := step
-        obtain ⟨partialState', ran', _⟩ := (outcomes true).1 partialState ran
-        exact ⟨_, by simpa [RegView.Step, running'] using Exists.intro partialState' ran', marked⟩
+        exact ⟨_, by simpa [RegView.Step, running'] using exhaustion.mpr ⟨partialState, ran⟩, marked⟩
     · intro after' step
       cases exhausted : after'.resourceExhausted with
       | false =>
         have ran' := (show (erase certificate ssa).regView.StepOutcome target after' false from
           by simpa [RegView.Step, running', exhausted] using step)
-        obtain ⟨after, ran, image⟩ := (outcomes false).2 after' ran'
+        obtain ⟨after, ran, image⟩ := normal.2 after' ran'
         exact ⟨after, by simpa [RegView.Step, running, ← image.exhausted, exhausted] using ran, image⟩
       | true =>
         simp only [RegView.Step, running', exhausted, Bool.false_eq_true, ↓reduceIte] at step
         obtain ⟨rfl, partialState', ran'⟩ := step
-        obtain ⟨partialState, ran, _⟩ := (outcomes true).2 partialState' ran'
-        exact ⟨_, by simpa [RegView.Step, running] using Exists.intro partialState ran, marked⟩
+        exact ⟨_, by simpa [RegView.Step, running] using exhaustion.mp ⟨partialState', ran'⟩, marked⟩
 
 private theorem FrameRenaming.addressKey {certificate : List ZSTComponent} {ssa : SSA lang profile}
     {source target : MemoryFrame language.operands.Val}

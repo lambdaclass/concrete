@@ -70,6 +70,8 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    moves and whole-root ownership updates.
    `ZSTErasure/OperationProjection.RegisterRenaming.retainedLoadOutcome` lifts
    that read through the synthetic load's register placement and cursor advance.
+   `ZSTErasure/OperationProjection.RegisterRenaming.retainedBeginStep` transports
+   retained lifetime starts through allocation, advancement and exhaustion.
 
    The retained-step proof still needs the following local obligations:
    - `ZSTErasure/WriteProjection.RegisterRenaming.writeRegister` transports
@@ -84,7 +86,7 @@ output's formation and the account check (`pass_sound`). It is not registered ye
      for the placement.
    - Cover the remaining retained instructions: operations with place destinations,
      add-with-overflow, register and materialized destructures, assignments, lifetime
-     starts and ends, and synthetic transfers.
+     ends, and synthetic transfers.
    - Assemble the ranked stuttering simulation and prove target safety, finite
      result matching, and infinite-trace matching.
 

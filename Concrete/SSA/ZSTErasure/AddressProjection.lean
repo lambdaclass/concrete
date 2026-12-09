@@ -345,4 +345,126 @@ theorem RegisterRenaming.prepareAndResolve {certificate : List ZSTComponent} {ss
   obtain ⟨ty, declared, retain⟩ := kept actual included
   exact erase_resolve_materialized found image prepared.bytes declared (sourceFn.symm ▸ retain)
 
+private def openedMaterialized (p : MemoryRegisters language profile) (root : PlaceId)
+    (range : Option Hybrid.Range) (bytes : Mem.Memory) : MemoryRegisters language profile :=
+  {p with live := root :: p.live, bytes, materialized :=
+    match range with
+    | none => p.materialized
+    | some handle => (root, handle) :: p.materialized}
+
+private theorem RegisterRenaming.installLive {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (found : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {root : PlaceId} (maps : framePlaceImage certificate p.frame locals graph root = some root)
+    (range : Option Hybrid.Range) {bytes bytes'} (sameBytes : bytes' = bytes) :
+    RegisterRenaming certificate ssa (openedMaterialized p root range bytes) (openedMaterialized q root range bytes') := by
+  obtain ⟨ls, cfg, block, found', blockFound, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  refine ⟨⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.frame.addresses⟩,
+    related.callers, sameBytes, related.ownership, related.nextAddressId, related.effects, related.exhausted⟩
+  unfold openedMaterialized
+  cases range <;> dsimp only <;> simp only [frame, frameImage, projectRows,
+    List.filterMap_cons, maps, Option.map_some]
+
+/-- Starting a retained materialized lifetime installs the same handle and
+bytes, or only publishes liveness for a zero-sized allocation. -/
+theorem RegisterRenaming.beginMaterialized {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (found : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {root : PlaceId} {ty : language.operands.Ty}
+    (declared : AList.lookup locals root = some ty) (kept : root ∉ erasedRoots certificate p.frame)
+    (ceiling : Nat) :
+    let old := ssa.regView.metaView
+    let new := (erase certificate ssa).regView.metaView
+    (∀ done, old.Begins p root done ceiling →
+      ∃ done', new.Begins q root done' ceiling ∧ RegisterRenaming certificate ssa done done') ∧
+    (∀ done', new.Begins q root done' ceiling →
+      ∃ done, old.Begins p root done ceiling ∧ RegisterRenaming certificate ssa done done') := by
+  let old := ssa.regView.metaView
+  let new := (erase certificate ssa).regView.metaView
+  obtain ⟨ls, cfg, block, found', _, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  have maps := framePlaceImage_of_local (graph := graph) declared kept
+  have fn : q.frame = p.frame := by simpa only [frameImage] using congrArg MemoryFrame.frame frame
+  have live : q.live.contains root = p.live.contains root :=
+    (congrArg (fun f : MemoryFrame _ => f.live.contains root) frame).trans
+      (projectNames_contains _ _ maps (fun _ hit => framePlaceImage_kept_injective hit maps))
+  have absent : root ∉ q.live ↔ root ∉ p.live := by simp only [← List.contains_iff_mem, live]
+  have oldClass : old.classAt p.frame root = some .materialized :=
+    Concrete.Memory.SSARenaming.registerClass_of_local found declared
+  have newClass : new.classAt q.frame root = some .materialized :=
+    fn.symm ▸ (erase_keptLocal_metadata found declared kept).2
+  have layout : new.layoutAt q.frame root = old.layoutAt p.frame root :=
+    fn.symm ▸ erase_layoutAt_kept certificate ssa p.frame root kept
+  constructor
+  · intro done ran
+    rcases ran with ⟨fresh, ⟨virtual, _⟩ | ⟨_, shape, foundShape, zero | nonempty⟩⟩
+    · cases oldClass.symm.trans virtual
+    · obtain ⟨size, rfl⟩ := zero
+      exact ⟨_, ⟨absent.mpr fresh, .inr ⟨newClass, shape, layout.trans foundShape, .inl ⟨size, rfl⟩⟩⟩,
+        related.installLive found maps none related.bytes⟩
+    · obtain ⟨size, space, base, blockId, bytes, alloc, rfl⟩ := nonempty
+      exact ⟨_, ⟨absent.mpr fresh, .inr ⟨newClass, shape, layout.trans foundShape,
+        .inr ⟨size, space, base, blockId, bytes, related.bytes.symm ▸ alloc, rfl⟩⟩⟩,
+        related.installLive found maps (some ⟨⟨space, base, some blockId⟩, shape.size, shape.align⟩) rfl⟩
+  · intro done ran
+    rcases ran with ⟨fresh, ⟨virtual, _⟩ | ⟨_, shape, foundShape, zero | nonempty⟩⟩
+    · cases newClass.symm.trans virtual
+    · obtain ⟨size, rfl⟩ := zero
+      exact ⟨_, ⟨absent.mp fresh, .inr ⟨oldClass, shape, layout.symm.trans foundShape, .inl ⟨size, rfl⟩⟩⟩,
+        related.installLive found maps none related.bytes⟩
+    · obtain ⟨size, space, base, blockId, bytes, alloc, rfl⟩ := nonempty
+      exact ⟨_, ⟨absent.mp fresh, .inr ⟨oldClass, shape, layout.symm.trans foundShape,
+        .inr ⟨size, space, base, blockId, bytes, related.bytes ▸ alloc, rfl⟩⟩⟩,
+        related.installLive found maps (some ⟨⟨space, base, some blockId⟩, shape.size, shape.align⟩) rfl⟩
+
+/-- The widened probe and the ordinary allocation test agree on both sides.
+The exhausted outcome is therefore preserved even when the ordinary begin
+cannot construct an endpoint. -/
+theorem RegisterRenaming.beginMaterializedExhausted {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (found : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {root : PlaceId} {ty : language.operands.Ty}
+    (declared : AList.lookup locals root = some ty) (kept : root ∉ erasedRoots certificate p.frame) :
+    (erase certificate ssa).regView.metaView.BeginExhausted q root ↔
+      ssa.regView.metaView.BeginExhausted p root := by
+  let old := ssa.regView.metaView
+  let new := (erase certificate ssa).regView.metaView
+  obtain ⟨ls, cfg, block, found', _, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  have maps := framePlaceImage_of_local (graph := graph) declared kept
+  have fn : q.frame = p.frame := by simpa only [frameImage] using congrArg MemoryFrame.frame frame
+  have live : q.live.contains root = p.live.contains root :=
+    (congrArg (fun f : MemoryFrame _ => f.live.contains root) frame).trans
+      (projectNames_contains _ _ maps (fun _ hit => framePlaceImage_kept_injective hit maps))
+  have membership : (root ∈ q.live) = (root ∈ p.live) :=
+    propext (by simp only [← List.contains_iff_mem, live])
+  have oldClass : old.classAt p.frame root = some .materialized :=
+    Concrete.Memory.SSARenaming.registerClass_of_local found declared
+  have newClass : new.classAt q.frame root = some .materialized :=
+    fn.symm ▸ (erase_keptLocal_metadata found declared kept).2
+  have layout : new.layoutAt q.frame root = old.layoutAt p.frame root :=
+    fn.symm ▸ erase_layoutAt_kept certificate ssa p.frame root kept
+  have ceiling : new.transferCeiling q [root] = old.transferCeiling p [root] := by
+    simp only [Memory.transferCeiling, Memory.freshLayouts, Memory.freshLayoutsFrom,
+      membership, layout, oldClass, newClass]
+  have possible (limit : Nat) :
+      (∃ after, new.Begins q root after limit) ↔ (∃ after, old.Begins p root after limit) := by
+    obtain ⟨forward, backward⟩ := related.beginMaterialized found declared kept limit
+    exact ⟨fun ⟨done, ran⟩ => let ⟨other, ran', _⟩ := backward done ran; ⟨other, ran'⟩,
+      fun ⟨done, ran⟩ => let ⟨other, ran', _⟩ := forward done ran; ⟨other, ran'⟩⟩
+  change new.BeginExhausted q root ↔ old.BeginExhausted p root
+  have valid : new.BeginValid q root ↔ old.BeginValid p root := by
+    unfold Memory.BeginValid
+    rw [ceiling]
+    exact possible _
+  exact ⟨fun ran => ⟨valid.mp ran.valid, fun h => ran.unavailable ((possible _).mpr h)⟩,
+    fun ran => ⟨valid.mpr ran.valid, fun h => ran.unavailable ((possible _).mp h)⟩⟩
+
 end Concrete.SSA.ZSTErasure
