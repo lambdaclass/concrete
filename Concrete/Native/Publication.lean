@@ -12,15 +12,52 @@ structure Entry where
 
 abbrev Inventory := List String
 
+/-- A character a published file name may contain: a lowercase ASCII letter, a digit, `.`, `_` or
+`-`. -/
+def NameChar (c : Char) : Bool :=
+  ('a' ≤ c && c ≤ 'z') || ('0' ≤ c && c ≤ '9') || c == '.' || c == '_' || c == '-'
+
+/-- A published file name: one nonempty path component of `NameChar`s not starting with `.`. So
+it is never empty, `.` or `..`, never contains `/` (no subdirectory, absolute path or `./` alias)
+or NUL, and two distinct names never denote one entry, even on a file system that folds case or
+normalizes Unicode. Replay reads a published directory only by such names, which the backend's
+publication layout fixes, never by names read from evidence (`Concrete.Evidence.Codecs`). -/
+def SafeName (name : String) : Bool :=
+  match name.toList with
+  | [] => false
+  | c :: rest => c != '.' && NameChar c && rest.all NameChar
+
+/-- The expected inventory is of safe, distinct names, every entry is a regular file, and the
+entries' names are the expected names. -/
 def validate (expected : Inventory) (actual : List Entry) : Bool :=
-  actual.all (·.regular) && expected.mergeSort == (actual.map (·.name)).mergeSort
+  expected.all SafeName && decide expected.Nodup && actual.all (·.regular) &&
+    expected.mergeSort == (actual.map (·.name)).mergeSort
 
 theorem validate_inventory {expected : Inventory} {actual : List Entry}
     (valid : validate expected actual = true) :
     (∀ entry ∈ actual, entry.regular = true) ∧ (actual.map (·.name)).Perm expected := by
   simp only [validate, Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at valid
-  exact ⟨valid.1, (List.mergeSort_perm _ _).symm.trans
+  exact ⟨valid.1.2, (List.mergeSort_perm _ _).symm.trans
     (valid.2 ▸ List.mergeSort_perm _ _)⟩
+
+/-- A validated inventory names only safe, distinct files. -/
+theorem validate_safe {expected : Inventory} {actual : List Entry}
+    (valid : validate expected actual = true) :
+    (∀ name ∈ expected, SafeName name = true) ∧ expected.Nodup := by
+  simp only [validate, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at valid
+  exact ⟨valid.1.1.1, valid.1.1.2⟩
+
+-- The names of the registered plans are safe; empty, `.`, `..`, `/`, NUL, uppercase and
+-- non-ASCII names are not.
+example : ["component.ll", "launcher.ll", "component.o", "llvm.exe", "lcb_body.s", "lcb_rt.ssa",
+    "lcb_rt.s", "lcb.exe", "llvm.link.sha256", "lcb.trace", "runtime-premises.txt"].all SafeName := by
+  decide
+example : ["", ".", "..", "../outside", "./lcb.trace", "a/b", "/abs", "a\x00b", "LCB.exe",
+    "lcb.exé", ".hidden"].all (fun n => !SafeName n) := by decide
+-- A repeated name is refused even when the listing matches.
+example : validate ["lcb.trace", "lcb.trace"] [⟨"lcb.trace", true⟩, ⟨"lcb.trace", true⟩] = false := by
+  decide
+example : validate ["lcb.trace"] [⟨"lcb.trace", true⟩] = true := by decide +kernel
 
 /-- The accepted producer's inventory and the records that still need writing. -/
 structure Prepared where
