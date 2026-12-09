@@ -3,7 +3,9 @@ import ConcreteChecks.StageInterfaces.DriverRefusals
 
 /-!
 Controls for `Concrete.Driver.Refusals`: for each lexical, parser and surface rule, one program
-the production run refuses under that rule and a near-miss it accepts. Evidence comes from the
+the production run refuses under that rule, which the specification forbids under that rule
+alone (`forbids_unique`), and a near-miss it accepts; and programs with two surface violations,
+refused under the first in source order alone. Evidence comes from the
 driver's own run (the kernel evaluates the chain with the parser run taken from the certified
 sparse engine, `Driver.KernelEval.run_of_sparse`) and the module's theorems: the specification's
 verdict on a lexical refusal is `lexical_forbids` applied to the registered lexer's refusal, on a
@@ -113,11 +115,17 @@ private def sourceRuleSparse (route : Route) (text : String) : Option RuleId :=
   | _ => none
 
 /-- The production run refuses `text` with a failure whose source cause reports `rule`, and the
-specification forbids `text` under `rule`. -/
+specification forbids `text` under exactly `rule` and no other rule. -/
 def SurfaceRefusedUnder (route : Route) (text : String) (rule : RuleId) : Prop :=
   (∃ failure cause, Driver.run (Driver.production profile) route (sourceOf text) = .error failure ∧
     failure.sourceCause = some cause ∧ cause.rule = rule) ∧
-  Forbids route (sourceOf text) rule
+  Forbids route (sourceOf text) rule ∧ ∀ other, Forbids route (sourceOf text) other → other = rule
+
+/-- A rule the specification forbids `text` under is the only one (`forbids_unique`). -/
+private theorem only {route : Route} {text : String} {rule : RuleId}
+    (forbidden : Forbids route (sourceOf text) rule) :
+    Forbids route (sourceOf text) rule ∧ ∀ other, Forbids route (sourceOf text) other → other = rule :=
+  ⟨forbidden, fun _ other => forbids_unique other forbidden⟩
 
 /-- The run's reported rule, read off a sparse run. -/
 private theorem reported_of_sparse {route : Route} {text : String} {rule : RuleId}
@@ -147,7 +155,7 @@ private theorem surfaceRefusedUnder_of_sparse {route : Route} {text : String} {r
       split at prepared
       · rename_i cause refused
         cases prepared
-        exact surface_forbids rfl lexed (Parse.KernelEval.parserEntry_run_of_sparse parsed) refused
+        exact only (surface_forbids rfl lexed (Parse.KernelEval.parserEntry_run_of_sparse parsed) refused)
       · cases prepared
     · cases prepared
 
@@ -169,7 +177,7 @@ private theorem lexicalRefusedUnder {route : Route} {text : String} {issue : Lex
   split at lexed
   · rename_i issue' span refused
     cases lexed
-    exact lexical_forbids rfl refused notLimit
+    exact only (lexical_forbids rfl refused notLimit)
   · cases lexed
 
 /-- `text` is refused under the surface rule `rule` on both routes. -/
@@ -274,6 +282,26 @@ example : (SurfaceRefusedUnder .checked r"fn main() -> u8 { let x: u8 = 42; }"
   ⟨refusedBoth (by decide +kernel) (by decide +kernel) (by decide +kernel),
     acceptedBoth (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))
       (Driver.KernelEval.ok_of_sparse (backend := .lcb) (by decide +kernel))⟩
+
+-- Precedence within the surface stage: with two violations in one sum, the run reports the left
+-- operand's and the specification forbids the program under that rule alone; swapping the operands
+-- swaps the rule.
+example : (SurfaceRefusedUnder .checked r"fn main() -> u8 { return y + 42u8; }" ⟨``Slice0Rules.LocalBound, 1⟩ ∧
+      SurfaceRefusedUnder .unchecked r"fn main() -> u8 { return y + 42u8; }" ⟨``Slice0Rules.LocalBound, 1⟩) ∧
+    (SurfaceRefusedUnder .checked r"fn main() -> u8 { return 42u8 + y; }"
+        ⟨``Slice0Rules.ExpectedTypeLiteral, 1⟩ ∧
+      SurfaceRefusedUnder .unchecked r"fn main() -> u8 { return 42u8 + y; }"
+        ⟨``Slice0Rules.ExpectedTypeLiteral, 1⟩) :=
+  ⟨refusedBoth (by decide +kernel) (by decide +kernel) (by decide +kernel),
+    refusedBoth (by decide +kernel) (by decide +kernel) (by decide +kernel)⟩
+
+-- Precedence across statements: an unbound operand in a binding precedes a statement after the
+-- return.
+example : SurfaceRefusedUnder .checked r"fn main() -> u8 { let x: u8 = y; return x; return 7; }"
+      ⟨``Slice0Rules.LocalBound, 1⟩ ∧
+    SurfaceRefusedUnder .unchecked r"fn main() -> u8 { let x: u8 = y; return x; return 7; }"
+      ⟨``Slice0Rules.LocalBound, 1⟩ :=
+  refusedBoth (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 /-- The production run refuses `text` with a failure whose source cause reports `rule`, and the
 run's verdict holds. -/
