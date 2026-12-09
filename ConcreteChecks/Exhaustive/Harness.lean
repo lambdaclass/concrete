@@ -99,8 +99,9 @@ structure Run where
   ending : Ending
   stdout : ByteArray
   stderr : ByteArray
-  /-- A process of its group still held an output pipe after the group was killed. -/
-  lingering : Bool := false
+  /-- Its output pipes were still open after it ended (a process it started held them), so its
+  group was killed for that; the run then counts as timed out. -/
+  heldOpen : Bool := false
 
 /-- The ending recorded in `/proc/PID/stat` when `pid` is an unreaped zombie, else `none`.
 Field 52 (`exit_code`) is the wait status: the low seven bits are the terminating signal, or
@@ -150,17 +151,22 @@ def runProcess (cmd : String) (args : Array String) (cwd : FilePath) (timeoutMs 
   | .signaled s => unless reaped.toNat == 128 + s do
       throw (IO.userError s!"{cmd}: /proc reported signal {s}, wait reported {reaped}")
   | _ => pure ()
-  -- A process the child left behind may still hold a pipe: wait for both pipes until the
-  -- deadline, then kill the group (nonempty, so its id is not reused) and stop reading.
+  -- The pipes close when every process holding them has ended: wait until the deadline (one
+  -- second after a deadline kill). A process the child left behind may still hold them: then
+  -- kill the group (nonempty, so its id is not reused) and allow one second more. A process
+  -- that left the session can hold them past that; its pipes are abandoned, never waited on.
   let drained := fun _ : Unit => do return (← IO.hasFinished out) && (← IO.hasFinished err)
-  while !(← drained ()) && (← IO.monoMsNow) ≤ deadline do IO.sleep 5
-  if !(← drained ()) then
+  let now ← IO.monoMsNow
+  let drainBy := if ending == .timedOut then now + 1000 else deadline
+  while !(← drained ()) && (← IO.monoMsNow) ≤ drainBy do IO.sleep 5
+  let heldOpen := !(← drained ())
+  if heldOpen then
     killGroup pid
     ending := .timedOut
     let grace := (← IO.monoMsNow) + 1000
     while !(← drained ()) && (← IO.monoMsNow) ≤ grace do IO.sleep 5
-  unless ← drained () do return ⟨.timedOut, .empty, .empty, true⟩
-  return ⟨ending, ← IO.ofExcept out.get, ← IO.ofExcept err.get, false⟩
+    unless ← drained () do return ⟨.timedOut, .empty, .empty, true⟩
+  return ⟨ending, ← IO.ofExcept out.get, ← IO.ofExcept err.get, heldOpen⟩
 
 /-! ## Observations and verdicts -/
 
@@ -180,7 +186,7 @@ structure Observation where
   images : List (String × Run)
 
 def Run.summary (r : Run) : String :=
-  s!"{r.ending.render}/{r.stdout.size}/{r.stderr.size}{if r.lingering then "/lingering" else ""}"
+  s!"{r.ending.render}/{r.stdout.size}/{r.stderr.size}{if r.heldOpen then "/held-open" else ""}"
 
 def Observation.render (o : Observation) : String :=
   let build := s!"build={o.build.summary}"
@@ -624,9 +630,15 @@ def selftest (args : List String) : IO UInt32 := do
   let abrt ← runProcess "sleep" #["30"] work 20000 fun pid => killGroup pid "ABRT"
   check s!"a process killed by SIGABRT ends {abrt.ending.render}, not exit 134" (abrt.ending == .signaled 6)
   let began ← IO.monoMsNow
-  let group ← runProcess "timeout" #["60", "sleep", "60"] work 300
+  let group ← runProcess "find" #[".", "-maxdepth", "0", "-exec", "sleep", "60", ";"] work 300
   let took := (← IO.monoMsNow) - began
-  check s!"a deadline kills the whole group: {group.summary} after {took} ms" (group.ending == .timedOut && !group.lingering && took < 10000)
+  check s!"a deadline kills the whole group (find and its sleep): {group.summary} after {took} ms"
+    (group.ending == .timedOut && !group.heldOpen && took < 10000)
+  let began ← IO.monoMsNow
+  let escaped ← runProcess "setsid" #["-f", "sleep", "20"] work 300
+  let took := (← IO.monoMsNow) - began
+  check s!"a process that leaves the session holding the pipes does not hang the harness: {escaped.summary} after {took} ms"
+    (escaped.ending == .timedOut && escaped.heldOpen && took < 10000)
   let none_ ← observe { cfg with concrete := "true" } work ⟨.checked, accepted⟩
   check s!"a build that exits 0 without images is a mismatch: {none_.render}" (judge ea none_ == .mismatch)
   IO.FS.removeDirAll work
