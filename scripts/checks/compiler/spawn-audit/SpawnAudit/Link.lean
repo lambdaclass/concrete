@@ -125,7 +125,7 @@ private def deploymentTarget : IO (Option String) := do
 
 /-- Read Lake's real link command and the exact object hashes recorded by that build. -/
 private def checkTrace (data : Json) (command : String) (moduleName : Name)
-    (exe : FilePath) (objects : Array FilePath) (exeFlags : Array String)
+    (exe : FilePath) (objects : Array FilePath) (moduleFlags : Array String)
     (deployment : Option String) : IO Unit := do
   unless (data.getObjValAs? Bool "synthetic").toOption == some false &&
       (data.getObjValAs? String "schemaVersion").toOption == some "2025-09-10" do
@@ -142,11 +142,11 @@ private def checkTrace (data : Json) (command : String) (moduleName : Name)
       entries.getArr?.toOption
     let #[hit] := hits | throw (IO.userError s!"missing or ambiguous trace input {label}")
     return hit
-  checkPureInput inputs "LeanExe.exeOnlyLinkArgs" exeFlags
+  checkPureInput inputs "LeanExe.exeOnlyLinkArgs" (#[] : Array String)
   if let some version := deployment then
     checkPureInput inputs "MACOSX_DEPLOYMENT_TARGET" version
   let linkInfo ← child inputs s!"{moduleName}:linkInfo"
-  checkPureInput linkInfo "Module.moreLinkArgs" (#[] : Array String)
+  checkPureInput linkInfo "Module.moreLinkArgs" moduleFlags
   checkInput linkInfo "Module.moreLinkLibs" "Module.moreLinkLibs" Lake.Hash.nil
   let entries ← child linkInfo "Module.moreLinkObjs"
   unless entries.size == objects.size do throw (IO.userError "unexpected Lake link object count")
