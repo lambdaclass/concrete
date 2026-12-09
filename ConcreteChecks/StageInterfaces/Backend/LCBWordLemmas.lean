@@ -188,6 +188,7 @@ private def checkedAdd3Fn (a b : Int) (slot : Nat) : Source.Function where
     { phis := #[], instructions := #[], terminator := .ret (.local 1) }
   ]
 
+attribute [local irreducible] Array.set! in
 /-- Universal behavior theorem for `checkedAdd6Fn` via `checkedAdd_steps`: proves the emitted LCB
 function returns `exitWord (x + y).toNat` on in-range sums and `trapWord slot` on overflow. -/
 theorem checkedAdd6Fn_behavior {x y : Int} (hx : IntTy.u8.InRange x) (hy : IntTy.u8.InRange y)
