@@ -16,7 +16,7 @@ Exercises `Concrete.Backend.StackBound`, `Concrete.Backend.StackBound.Slice0`, a
 `Concrete.Driver.Build` through the registered Slice 0 compiler pipeline (reusing
 `Concrete.Driver.KernelEval.runSparse`, `Driver.KernelEval.run_of_sparse`, `Driver.run_erase`,
 and `ConcreteChecks.except_ok_of_isSome`), LCB's real `compileFunction (lcbFunctionJob output.body)`,
-the SCC-based expected-linear-time call-graph analyzer, backend-parametric `FrameSizeSource`s, and
+the SCC-based call-graph analyzer (linear on non-colliding identifiers), backend-parametric `FrameSizeSource`s, and
 the 2026-12-09 interim Coordinator Ruling for `[policy] max-stack-bytes`.
 
 Controls covered:
@@ -36,10 +36,13 @@ Controls covered:
    - Unpermitted mutual recursion (`a ↔ b`, both `.forbidden`) from both entries
    - Direct self-recursion (forbidden & bounded), indirect, unresolved, foreign (unmodelled &
      premise-isolated), duplicate function, and unique rule ID `ConcreteSpec.Project.ClauseAccepted@1`
-3. Expected-linear-time scaling controls (B1):
+3. Scaling controls (B1):
    - 30-layer diamond chain (62 functions, 122 edges, `2^31` paths) verified by `decide +kernel`
    - 4,000-function graphs (chain, ring SCC, star SCC, 2,000 chained 2-node SCCs, duplicate-at-end)
      plus deterministic hash-index bucket-spread check on `buildFnIndex`
+   - Growth check: best-of-3 analysis time on each topology at 4x size (16,000 functions; 8,000
+     pairs) must stay within 8x the time at 4,000 functions (2,000 pairs); linear growth gives
+     about 4x, a quadratic regression about 16x
 4. Backend-parametric `FrameSizeSource` controls (F2 & F6b):
    - Synthetic `finalLinkedBinary "llvm"` with distinct `callOverhead` and `foreignCallOverhead`
    - Fail-closed `unavailableFrameSource "llvm"` and `unavailableFrameSource "lcb"`
@@ -878,6 +881,47 @@ run_cmd liftCoreM do
     throwError s!"B1 control: disjointPairsGraph {pairs} returned wrong bound"
   unless analyzeCallGraph (dupAtEndGraph n) (fnId "c_0") == .error (.duplicateFunction (fnId "c_0")) do
     throwError s!"B1 control: dupAtEndGraph {n} did not refuse duplicate"
+
+/-- Best-of-`trials` wall-clock nanoseconds of `analyzeCallGraph` on the graph held in `ref`,
+throwing unless every run returns `expected`. Graph construction is outside the timed region, and
+reading the graph from an `IO.Ref` in each trial keeps the pure analysis inside the loop. -/
+private def bestAnalyzeNanos (label : String) (ref : IO.Ref CallGraph) (entry : FnId)
+    (expected : Except StackBoundError StackBoundReport) (trials : Nat) : IO Nat := do
+  let mut best : Option Nat := none
+  for _ in [0:trials] do
+    let g ← ref.get
+    let t0 ← IO.monoNanosNow
+    let ok := analyzeCallGraph g entry == expected
+    unless ok do throw (IO.userError s!"B1 growth control: {label} returned wrong result")
+    let t1 ← IO.monoNanosNow
+    let dt := t1 - t0
+    best := some (match best with | some b => min b dt | none => dt)
+  return best.getD 0
+
+/-- Fail if quadrupling the graph size multiplies the best-of-3 analysis time by more than 8.
+Linear growth gives about 4; a quadratic regression (a per-edge linear callee scan or
+quadratic SCC membership) gives about 16. -/
+private def checkLinearGrowth (label : String) (mk : Nat → CallGraph) (entry : FnId)
+    (expected : Nat → Except StackBoundError StackBoundReport) (n : Nat) : IO Unit := do
+  let small ← IO.mkRef (mk n)
+  let large ← IO.mkRef (mk (4 * n))
+  -- Force both graphs before timing.
+  unless (← small.get).functions.length > 0 && (← large.get).functions.length > 0 do
+    throw (IO.userError s!"B1 growth control: {label} built an empty graph")
+  let tSmall ← bestAnalyzeNanos s!"{label} n={n}" small entry (expected n) 3
+  let tLarge ← bestAnalyzeNanos s!"{label} n={4 * n}" large entry (expected (4 * n)) 3
+  unless tLarge ≤ 8 * max tSmall 1 do
+    throw (IO.userError
+      s!"B1 growth control: {label} time grew {tLarge}/{tSmall} ns from n={n} to n={4 * n} (limit 8x)")
+
+-- B1 growth control: time must scale linearly (4,000 → 16,000 functions; 2,000 → 8,000 pairs).
+open Lean Elab Command in
+run_cmd liftCoreM do
+  checkLinearGrowth "chainGraph" chainGraph (fnId "c_0") (fun n => .ok ⟨fnId "c_0", 16 * n, []⟩) 4000
+  checkLinearGrowth "ringGraph" ringGraph (fnId "r_0") (fun _ => .ok ⟨fnId "r_0", 96, []⟩) 4000
+  checkLinearGrowth "starSCCGraph" starSCCGraph (fnId "s_0") (fun _ => .ok ⟨fnId "s_0", 64, []⟩) 4000
+  checkLinearGrowth "disjointPairsGraph" disjointPairsGraph (fnId "pa_0")
+    (fun p => .ok ⟨fnId "pa_0", 32 * p - 8, []⟩) 2000
 
 /-! ## 6. F2 & F6b Backend-Parametric `FrameSizeSource` Controls -/
 

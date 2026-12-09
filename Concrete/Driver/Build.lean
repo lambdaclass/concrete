@@ -127,7 +127,11 @@ def selectBuild (source : FilePath) (backend : Option Interfaces.BackendKind)
 `"notEstablished"`, `imageBoundBytes` is `none`, and `accepted` is `false` on **both** LCB and
 LLVM. On LCB, `internalBodyFrameBytes` separately records LCB's pre-emission `planFrame` body
 frame size (excluding return address, saved frame pointer, `main`, `concrete_rt_write_all`,
-startup, and libc), never compared against `budgetBytes`. -/
+startup, and libc), never compared against `budgetBytes`.
+
+Staging for the image-level round: `lcbStackFact` and `llvmStackFact` have no production caller
+(not `selectBuild`, `Main` or `concrete facts`); only the controls in
+`ConcreteChecks/StageInterfaces/Backend/StackBound.lean` use them. -/
 structure BackendStackFact where
   backend : Interfaces.BackendKind
   sourceKind : String
@@ -195,32 +199,5 @@ def llvmStackFact (budgetBytes : Nat) : BackendStackFact :=
     detail
     openPremises := ["P_image_stack", "P_print", "P_toolchain[llvm]",
       "P_linker", "P_image_decode", "P_loader", "P_rt", "P_isa", "P_launch"] }
-
-/-- Project a build `Selection` to its per-backend stack facts (reporting `notEstablished` for
-every selected backend under the 2026-12-09 interim ruling). -/
-def stackFactsOfSelection (sel : Selection) : List BackendStackFact :=
-  (match sel.lcb with
-   | some ⟨output, _⟩ => [lcbStackFact output sel.policyMaxStackBytes]
-   | none => []) ++
-  (match sel.llvm with
-   | some _ => [llvmStackFact sel.policyMaxStackBytes]
-   | none => [])
-
-def BackendStackFact.renderLines (f : BackendStackFact) : List String :=
-  let backendName := match f.backend with | .lcb => "lcb" | .llvm => "llvm"
-  let boundText := match f.imageBoundBytes with
-    | some b => s!"{b} bytes"
-    | none => "notEstablished"
-  let bodyLine := match f.internalBodyFrameBytes with
-    | some b =>
-      [s!"stack-bound.{backendName}.internal-body-frame-bytes: {b} bytes (concrete_body pre-emission body frame only; excludes return address, saved frame pointer, main, concrete_rt_write_all, startup and libc; not compared against budget)"]
-    | none => []
-  [ s!"stack-bound.{backendName}.status: {f.status}"
-  , s!"stack-bound.{backendName}.source: {f.sourceKind}"
-  , s!"stack-bound.{backendName}.image-bound-bytes: {boundText}" ] ++
-  bodyLine ++
-  [ s!"stack-bound.{backendName}.budget-bytes: {f.budgetBytes}"
-  , s!"stack-bound.{backendName}.policy: {f.policyStatus} [rule {f.rule.name}@{f.rule.rev}] ({f.detail})"
-  , s!"stack-bound.{backendName}.open-premises: {", ".intercalate f.openPremises}" ]
 
 end Concrete.Driver

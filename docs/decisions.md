@@ -460,20 +460,31 @@ under the 2026-12-06 stack-budget amendment:
    resolved policy budget (`Driver.imageStackBytesOf`) is carried separately in
    `policyMaxStackBytes` on `Driver.Selection`, `Certificate.PreLinkCertificate`, and
    `Certificate.RefusalStage.target`, bound in replay by `Certificate.ProjectMatches` alongside
-   `profile.maxImageStackBytes = Driver.productionImageStackBytes`.
-5. **Rule ID clarification.** `ConcreteSpec.Project.Manifest.MaxStackBytesAccepted@1` is the sole
-   registered rule named `MaxStackBytesAccepted@1` (the `MANIFEST-VALUE` rule for
-   `policy.max-stack-bytes` in `Concrete.toml`). Policy-clause stack comparison cites the
-   existing registered rule `ConcreteSpec.Project.ClauseAccepted@1` (specialized to
-   `Clause.maxStackBytes`).
-6. **CLI spelling proposal (unapproved).** Adding a per-source facts CLI form (such as
-   `concrete facts SOURCE.con [--backend llvm|lcb]`) is an owner decision and is **not** shipped
-   in this interim; it is listed as a proposal awaiting owner approval. Until decided,
-   `concrete facts` keeps its no-argument form.
-7. **Final round (after the image reader merges).** Decode each backend's final linked binary in
+   `profile.maxImageStackBytes = Driver.productionImageStackBytes`. This suspends item 5 of the
+   2026-12-06 amendment above (passing the resolved `imageStackBytes` to
+   `Driver.productionProfile` and recording it in `ImageTheorem.Profile.maxImageStackBytes`)
+   until the image-level round. Until then, do not thread the user budget into the profile. This
+   ruling does not decide whether that round restores the threading or keeps
+   `policyMaxStackBytes` separate.
+5. **Final round (after the image reader merges).** Decode each backend's final linked binary in
    Lean to populate the whole-image bound covering `main`, `concrete_body`,
    `concrete_rt_write_all`, and external-call entry depths, and turn on post-link enforcement and
    the final-image refusal stage.
+
+##### Writer notes and proposals (not part of the coordinator ruling)
+
+These record choices made by the stack-analyzer writer while applying the ruling. The
+coordinator did not rule on them.
+
+1. **Rule ID clarification (writer's resolution).**
+   `ConcreteSpec.Project.Manifest.MaxStackBytesAccepted@1` is the sole registered rule named `MaxStackBytesAccepted@1` (the `MANIFEST-VALUE` rule for
+   `policy.max-stack-bytes` in `Concrete.toml`). Policy-clause stack comparison cites the
+   existing registered rule `ConcreteSpec.Project.ClauseAccepted@1` (specialized to
+   `Clause.maxStackBytes`).
+2. **CLI spelling proposal (unapproved).** Adding a per-source facts CLI form (such as
+   `concrete facts SOURCE.con [--backend llvm|lcb]`) is an owner decision and is **not** shipped
+   in this interim; it is listed as a proposal awaiting owner approval. Until decided,
+   `concrete facts` keeps its no-argument form.
 
 ### Implementation (step 7c)
 

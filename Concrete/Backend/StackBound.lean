@@ -2,7 +2,7 @@ import ConcreteSpec.Spec.ProjectPolicy
 import ConcreteSpec.Spec.Rules
 
 /-!
-# Static Stack-Bound Analyzer (Round 3: Expected Linear-Time Index, Honest Scope, SCC Condensation)
+# Static Stack-Bound Analyzer (Round 3: Hash Callee Index, Honest Scope, SCC Condensation)
 
 ## Design
 
@@ -45,7 +45,7 @@ and any `sourcePremises : List PremiseId`:
     profile's fixed 8 MiB OS-provisioning allowance (`Driver.productionImageStackBytes`) and is
     **never** instantiated with the user's `[policy] max-stack-bytes` budget.
 
-### 2. Expected-linear SCC call-graph analysis and OD82 one-measure-per-component recursion
+### 2. SCC call-graph analysis and OD82 one-measure-per-component recursion
 
 A call graph `CallGraph` consists of `FunctionSummary` nodes carrying:
 * `id : FnId` (unique across `g.functions`; duplicates fail closed with `.duplicateFunction`);
@@ -64,16 +64,24 @@ A call graph `CallGraph` consists of `FunctionSummary` nodes carrying:
 Per OD82 (`docs/decisions.md` bounded execution, ROADMAP Slice 5: "one function `#[variant]` or
 permission per recursive component"):
 1. `analyzeCallGraph g entry` builds a single `FnId → Nat` bucketed hash index (`buildFnIndex`,
-   load factor `≤ 0.5`) checking duplicates in one expected `O(|V|)` pass, runs iterative Tarjan's
-   algorithm over the subgraph reachable from `entry` in expected `O(|V| + |E|)` time,
-   bucket-collects each strongly connected component's members in canonical `g.functions` index
-   order, builds forward and backward spanning trees inside each multi-node SCC with shared
-   visited arrays, and validates the condensation certificate in expected `O(|V| + |E|)` time
-   (`certValid`). Validation proves exact SCC equivalence (`compOf u = compOf v ↔ SameSCC u v`)
+   load factor `≤ 0.5`) checking duplicates in one pass, runs iterative Tarjan's algorithm over
+   the subgraph reachable from `entry`, bucket-collects each strongly connected component's
+   members in canonical `g.functions` index order, builds forward and backward spanning trees
+   inside each multi-node SCC with shared visited arrays, and validates the condensation
+   certificate (`certValid`), each step in `O(|V| + |E|)` time under the cost model below.
+   Validation proves exact SCC equivalence (`compOf u = compOf v ↔ SameSCC u v`)
    and topological ordering (`u → v` implies `compOf v ≤ compOf u`, strictly `<` for acyclic
-   singletons). (Hash collisions can degrade worst-case lookup time without affecting soundness.)
-2. `evalComps` folds the condensation DAG bottom-up in expected `O(|V| + |E|)` time for bounded
-   premise sets (computing each node and component **once**, avoiding exponential blowup on
+   singletons).
+
+   Cost model. Every bound in this file that goes through `FnIndex` counts hashing and comparing
+   one identifier as unit cost and holds on **non-colliding identifiers**, i.e. when every bucket
+   chain has `O(1)` length. `hashFnId` is deterministic, unseeded FNV-1a, so the worst case is not
+   probabilistic: identifiers chosen to collide put all `|V|` functions in one bucket, making each
+   lookup `O(|V|)`, `buildFnIndex` `O(|V|^2)` and the whole analysis `O(|V| * (|V| + |E|))`.
+   Collisions affect only time, never the verdict or the bound (the proofs do not depend on
+   bucket placement).
+2. `evalComps` folds the condensation DAG bottom-up in `O(|V| + |E|)` time (same cost model) for
+   bounded premise sets (computing each node and component **once**, avoiding exponential blowup on
    diamond chains; with `|P|` distinct foreign premises propagating across edges, premise
    deduplication adds `O(|P|)` per premise-carrying edge):
    - **Trivial (acyclic) SCC** `{u}` (no self-loop):
@@ -270,7 +278,10 @@ def instantiateCallGraph {Fn : Type} (source : FrameSizeSource Fn)
         go rest ({ id := node.id, frameBytes := fb, recursion := node.recursion, calls } :: revAcc)
   go skeleton.functions []
 
-/-! ## 2. Expected O(|V| + |E|) Callee Index, SCC Condensation, Certificate Validation, and DP -/
+/-! ## 2. Callee Index, SCC Condensation, Certificate Validation, and DP
+
+All bounds below are `O(|V| + |E|)` on non-colliding identifiers; see the cost model in the
+module header for the `O(|V| * (|V| + |E|))` worst case under hash collisions. -/
 
 /-- Pure-Lean FNV-1a 64-bit hash over UTF-8 bytes (reducible in both kernel and runtime). -/
 def hashStr (init : UInt64) (s : String) : UInt64 :=
@@ -317,7 +328,8 @@ private theorem indexBucketCount_pos (n : Nat) : 0 < indexBucketCount n := by
         · exact ih (p * 2) (by omega)
     exact hGo 8 64 (by omega)
 
-/-- Prebuilt `FnId → Nat` bucketed hash index (load factor `≤ 0.5`, expected O(1) lookup). -/
+/-- Prebuilt `FnId → Nat` bucketed hash index (load factor `≤ 0.5`; O(1) lookup on non-colliding
+identifiers, O(|V|) worst case). -/
 structure FnIndex where
   buckets : Array (List (FnId × Nat))
   hPos : 0 < buckets.size
@@ -333,14 +345,15 @@ def FnIndex.findInChain (id : FnId) : List (FnId × Nat) → Option Nat
     if k.name == id.name && k == id then some v
     else findInChain id rest
 
-/-- Look up `id` in `idx` in expected O(1) time. -/
+/-- Look up `id` in `idx` in O(1) time on non-colliding identifiers (O(|V|) worst case; see the
+module header's cost model). -/
 def FnIndex.lookup (idx : FnIndex) (id : FnId) : Option Nat :=
   let b := FnIndex.bucketOf idx.buckets.size id
   have hb : b < idx.buckets.size := Nat.mod_lt _ idx.hPos
   FnIndex.findInChain id idx.buckets[b]
 
-/-- Build `FnIndex` over `fns` in one expected-O(|V|) pass, failing closed with `.error dup`
-on the first duplicate `FnId`. -/
+/-- Build `FnIndex` over `fns` in one pass (O(|V|) on non-colliding identifiers, O(|V|^2) worst
+case), failing closed with `.error dup` on the first duplicate `FnId`. -/
 def buildFnIndex (fns : Array FunctionSummary) : Except FnId FnIndex :=
   let cap := indexBucketCount fns.size
   let hCap : 0 < cap := indexBucketCount_pos fns.size
@@ -364,14 +377,15 @@ def buildFnIndex (fns : Array FunctionSummary) : Except FnId FnIndex :=
           go (i + 1) fuel' buckets' hSz'
   go 0 fns.size (Array.replicate cap []) Array.size_replicate
 
-/-- Return the first duplicate `FnId` in `g.functions`, if any, in expected O(|V|) time. -/
+/-- Return the first duplicate `FnId` in `g.functions`, if any, in O(|V|) time on non-colliding
+identifiers (O(|V|^2) worst case). -/
 def CallGraph.duplicateId? (g : CallGraph) : Option FnId :=
   match buildFnIndex g.functions.toArray with
   | .error dup => some dup
   | .ok _ => none
 
 /-- Check outgoing call sites of reachable node `idx` and resolve direct callees via `fnIdx`
-(expected O(outdeg)). -/
+(O(outdeg) on non-colliding identifiers). -/
 private def resolveNodeCalls (fns : Array FunctionSummary) (fnIdx : FnIndex) (idx : Nat) :
     Except StackBoundError (List Nat) :=
   match fns[idx]? with
@@ -388,8 +402,9 @@ private def resolveNodeCalls (fns : Array FunctionSummary) (fnIdx : FnIndex) (id
         | some j => go rest (j :: acc)
     go fn.calls []
 
-/-- Build resolved adjacency lists for nodes reachable from `entryIdx` in expected O(|V| + |E|)
-time, failing closed on unresolved callees, indirect calls, or unmodelled foreign calls. -/
+/-- Build resolved adjacency lists for nodes reachable from `entryIdx` in O(|V| + |E|) time
+on non-colliding identifiers, failing closed on unresolved callees, indirect calls, or
+unmodelled foreign calls. -/
 private def resolveReachable (fns : Array FunctionSummary) (fnIdx : FnIndex) (entryIdx : Nat) :
     Except StackBoundError (Array (List Nat) × Nat) :=
   let n := fns.size
@@ -594,8 +609,8 @@ private def buildCompMeta (adj revAdj : Array (List Nat)) (compOf : Array (Optio
     | _ =>
       buildCompMeta adj revAdj compOf comps (c + 1) fuel isCyc' fVis bVis fd fp bd bp
 
-/-- Build the SCC condensation certificate from `entryIdx` in expected O(|V| + |E|) time
-(hash-indexed callee resolution, linear Tarjan and shared-visited BFS). -/
+/-- Build the SCC condensation certificate from `entryIdx` in O(|V| + |E|) time on non-colliding
+identifiers (hash-indexed callee resolution, linear Tarjan and shared-visited BFS). -/
 private def buildCondensation (fns : Array FunctionSummary) (fnIdx : FnIndex) (entryIdx : Nat) :
     Except StackBoundError CondensationCert :=
   let n := fns.size
@@ -657,9 +672,9 @@ def markCompMembers (n : Nat) (comps : Array (List Nat)) : Option (Array Bool) :
   go 0 comps.size (Array.replicate n false)
 
 /-- Single pass over node `u`'s outgoing call sites in component `c`: verifies every site is
-valid, resolves direct callees via `fnIdx` (expected O(1) per edge), checks the topological
-condensation order (`cv ≤ c` if cyclic, `cv < c` if acyclic), and records valid forward and
-backward in-component spanning-tree edges into `fwdOk` / `bwdOk`. -/
+valid, resolves direct callees via `fnIdx` (O(1) per edge on non-colliding identifiers), checks
+the topological condensation order (`cv ≤ c` if cyclic, `cv < c` if acyclic), and records valid
+forward and backward in-component spanning-tree edges into `fwdOk` / `bwdOk`. -/
 def verifyNodeCalls (fnIdx : FnIndex) (cert : CondensationCert) (c : Nat) (cyclic : Bool)
     (u : Nat) : List CallSite → Array Bool → Array Bool → Option (Array Bool × Array Bool)
   | [], fwdOk, bwdOk => some (fwdOk, bwdOk)
@@ -705,8 +720,8 @@ def verifyCompMembers (fns : Array FunctionSummary) (fnIdx : FnIndex) (cert : Co
         | some (fwdOk', bwdOk') => verifyCompMembers fns fnIdx cert c cyclic us fwdOk' bwdOk'
     else none
 
-/-- Verify all components `0 .. m - 1` in one expected-O(|V| + |E|) sweep, accumulating forward
-and backward spanning-tree edge witnesses across all components. -/
+/-- Verify all components `0 .. m - 1` in one sweep (O(|V| + |E|) on non-colliding identifiers),
+accumulating forward and backward spanning-tree edge witnesses across all components. -/
 def verifyAllComps (fns : Array FunctionSummary) (fnIdx : FnIndex) (cert : CondensationCert) :
     Nat → Nat → Array Bool → Array Bool → Option (Array Bool × Array Bool)
   | _, 0, fwdOk, bwdOk => some (fwdOk, bwdOk)
@@ -719,9 +734,10 @@ def verifyAllComps (fns : Array FunctionSummary) (fnIdx : FnIndex) (cert : Conde
       | some (fwdOk', bwdOk') => verifyAllComps fns fnIdx cert (c + 1) fuel fwdOk' bwdOk'
     | _ => none
 
-/-- Expected-O(|V| + |E|) validator of a `CondensationCert` against `fns`, `fnIdx`, and `entry`
-(linear even on large SCCs and star graphs, using `markCompMembers` and single-pass spanning-tree
-edge verification rather than quadratic list membership or repeated adjacency scans).
+/-- Validator of a `CondensationCert` against `fns`, `fnIdx`, and `entry`, in O(|V| + |E|) on
+non-colliding identifiers (linear even on large SCCs and star graphs, using `markCompMembers`
+and single-pass spanning-tree edge verification rather than quadratic list membership or
+repeated adjacency scans).
 Acceptance guarantees:
 1. `entryIdx` is `entry` and belongs to `entryComp`;
 2. every component is nonempty, member lists are disjoint, and `compOf[u] = some c ↔ u ∈ comps[c]`;
@@ -766,8 +782,8 @@ def certValid (fns : Array FunctionSummary) (fnIdx : FnIndex) (entry : FnId)
             | _ => false
 
 /-- Fold one node's outgoing calls against already-computed downstream component bounds/premises
-using the prebuilt `fnIdx` (expected O(outdeg) for bounded premise sets), accumulating
-`(maxExitAfterFrame, maxInEdgeCost, premises)`. -/
+using the prebuilt `fnIdx` (O(outdeg) on non-colliding identifiers for bounded premise sets),
+accumulating `(maxExitAfterFrame, maxInEdgeCost, premises)`. -/
 def scanNodeCalls (fnIdx : FnIndex) (compOf : Array (Option Nat))
     (bounds : Array Nat) (prems : Array (List PremiseId)) (c frameBytes : Nat) :
     List CallSite → Nat → Nat → List PremiseId → Nat × Nat × List PremiseId
@@ -844,7 +860,7 @@ def evalOneComp (fns : Array FunctionSummary) (fnIdx : FnIndex) (cert : Condensa
     .ok (maxExit, compPrems)
 
 /-- Bottom-up topological DP over components `0 .. m - 1` (each node and edge processed once:
-expected O(|V| + |E|) time for bounded premise sets). -/
+O(|V| + |E|) time on non-colliding identifiers for bounded premise sets). -/
 def evalComps (fns : Array FunctionSummary) (fnIdx : FnIndex) (cert : CondensationCert) :
     Nat → Nat → Array Nat → Array (List PremiseId) →
     Except StackBoundError (Array Nat × Array (List PremiseId))
@@ -854,10 +870,11 @@ def evalComps (fns : Array FunctionSummary) (fnIdx : FnIndex) (cert : Condensati
     | .error e => .error e
     | .ok (cb, cp) => evalComps fns fnIdx cert (c + 1) fuel (bounds.push cb) (prems.push cp)
 
-/-- Compute the worst-case compile-time stack bound for `entry` over `g` in expected O(|V| + |E|)
-time for bounded premise sets (builds `FnIndex` once for duplicate detection and all callee
-lookups). Rejects duplicate functions, unresolved callees, indirect calls, unmodelled foreign
-calls, and any recursive SCC without exactly one declared `.bounded` measure (OD82). -/
+/-- Compute the worst-case compile-time stack bound for `entry` over `g` in O(|V| + |E|) time on
+non-colliding identifiers for bounded premise sets (builds `FnIndex` once for duplicate detection
+and all callee lookups). Rejects duplicate functions, unresolved callees, indirect calls,
+unmodelled foreign calls, and any recursive SCC without exactly one declared `.bounded` measure
+(OD82). -/
 def analyzeCallGraph (g : CallGraph) (entry : FnId) : Except StackBoundError StackBoundReport :=
   let fns := g.functions.toArray
   match buildFnIndex fns with
