@@ -4020,7 +4020,6 @@ Concrete.Interfaces.opcodeSignatureOk.eq_4	propext
 Concrete.Interfaces.opcodeSignatureOk.eq_5	propext
 Concrete.Interfaces.opcodeSignatureOk.eq_6	propext
 Concrete.Interfaces.parserEntry._proof_1	Quot.sound propext
-Concrete.Interfaces.parserEntry.congr_simp	Quot.sound propext
 Concrete.Interfaces.parserEntry_run_eq_error_iff	Quot.sound propext
 Concrete.Interfaces.parserEntry_run_eq_ok_iff	Quot.sound propext
 Concrete.Interfaces.parserEntry_run_eq_some	Quot.sound propext
@@ -8475,7 +8474,7 @@ _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.pending_ready	Class
 _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.prepare_pending	Quot.sound propext
 _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.run_eq	Classical.choice Quot.sound propext
 _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.run_of_parse	Classical.choice Quot.sound propext
-_private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.run_parse	Classical.choice Quot.sound propext	+3 simp auxiliaries
+_private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.run_parse	Classical.choice Quot.sound propext
 _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.step	
 _private.Concrete.Driver.Refusals.0.Concrete.Driver.Refusals.unsupported_of_trace	Classical.choice Quot.sound propext
 _private.Concrete.Driver.Registry.0.Concrete.Driver.Failure.erase.match_1.eq_1	
