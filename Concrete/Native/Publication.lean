@@ -47,11 +47,8 @@ theorem validate_safe {expected : Inventory} {actual : List Entry}
   simp only [validate, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at valid
   exact ⟨valid.1.1.1, valid.1.1.2⟩
 
--- The names of the registered plans are safe; empty, `.`, `..`, `/`, NUL, uppercase and
--- non-ASCII names are not.
-example : ["component.ll", "launcher.ll", "component.o", "llvm.exe", "lcb_body.s", "lcb_rt.ssa",
-    "lcb_rt.s", "lcb.exe", "llvm.link.sha256", "lcb.trace", "runtime-premises.txt"].all SafeName := by
-  decide
+-- Empty, `.`, `..`, `/`, NUL, uppercase and non-ASCII names are not safe. (Every name the
+-- compiler publishes is, for every selection: `Native.selectionPlans_names_safe`.)
 example : ["", ".", "..", "../outside", "./lcb.trace", "a/b", "/abs", "a\x00b", "LCB.exe",
     "lcb.exé", ".hidden"].all (fun n => !SafeName n) := by decide
 -- A repeated name is refused even when the listing matches.
