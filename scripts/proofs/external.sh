@@ -162,8 +162,8 @@ check_export() {
   if [ "$PROOF_PKG" = Concrete ]; then
     source_modules Concrete > "$TMP/anchor-modules.txt" \
       || { no "could not list Concrete source modules"; finish; }
-    { cut -f1 scripts/proofs/compiler_axioms.golden | sed '/^#/d'
-      awk '$1 == "theorem" && $2 ~ /^Concrete[.]/ { print $2 }' tests/golden/slice0_trusted_base.txt
+    { cut -f1 scripts/proofs/compiler_axioms.golden | sed '/^#/d' &&
+      awk '$1 == "theorem" && $2 ~ /^Concrete[.]/ { print $2 }' tests/golden/slice0_trusted_base.txt &&
       # The image theorem is named in the composed claim, outside the theorem ledger.
       sed -nE 's/^composed .*\[Concrete[.]Premises[.]Slice0LCBImage proved by ([^]]+)\].*/\1/p' tests/golden/slice0_trusted_base.txt
     } | sort -u > "$TMP/anchor-names.txt" \
