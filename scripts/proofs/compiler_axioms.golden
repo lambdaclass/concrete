@@ -6309,23 +6309,27 @@ Concrete.NativeImage.Elf64.HeaderFacts.tableInFile
 Concrete.NativeImage.Elf64.Headers.mk.inj	
 Concrete.NativeImage.Elf64.Headers.mk.injEq	propext
 Concrete.NativeImage.Elf64.Headers.mk.sizeOf_spec	
-Concrete.NativeImage.Elf64.Image.byteAt.eq_1	
-Concrete.NativeImage.Elf64.Image.codeByte.eq_1	
-Concrete.NativeImage.Elf64.Image.executableAt.eq_1	
-Concrete.NativeImage.Elf64.Image.fetch.eq_1	
-Concrete.NativeImage.Elf64.Image.fetch.eq_2	
-Concrete.NativeImage.Elf64.Image.fetch.eq_def	
+Concrete.NativeImage.Elf64.Image.byteAt_def	
+Concrete.NativeImage.Elf64.Image.codeByte_def	
+Concrete.NativeImage.Elf64.Image.entry.eq_1	
+Concrete.NativeImage.Elf64.Image.executableAt_def	
+Concrete.NativeImage.Elf64.Image.fetch_succ	
+Concrete.NativeImage.Elf64.Image.fetch_zero	
+Concrete.NativeImage.Elf64.Image.get.eq_1	
+Concrete.NativeImage.Elf64.Image.get_eq_of_agree	Quot.sound
 Concrete.NativeImage.Elf64.Image.mk.inj	
 Concrete.NativeImage.Elf64.Image.mk.injEq	propext
 Concrete.NativeImage.Elf64.Image.mk.sizeOf_spec	
 Concrete.NativeImage.Elf64.Image.page.eq_1	
 Concrete.NativeImage.Elf64.Image.readableAt.eq_1	
 Concrete.NativeImage.Elf64.Image.segmentAt.eq_1	
+Concrete.NativeImage.Elf64.Image.segmentAt_def	
 Concrete.NativeImage.Elf64.LEBytes.get_ofByteArray	Quot.sound propext
 Concrete.NativeImage.Elf64.LEBytes.get_ofList	Quot.sound propext	+1 simp auxiliaries
 Concrete.NativeImage.Elf64.LEBytes.mk.inj	
 Concrete.NativeImage.Elf64.LEBytes.mk.injEq	propext
 Concrete.NativeImage.Elf64.LEBytes.mk.sizeOf_spec	
+Concrete.NativeImage.Elf64.LEBytes.size_of_agree	propext
 Concrete.NativeImage.Elf64.PT_DYNAMIC.eq_1	
 Concrete.NativeImage.Elf64.PT_GNU_STACK.eq_1	
 Concrete.NativeImage.Elf64.PT_INTERP.eq_1	
@@ -6442,8 +6446,8 @@ Concrete.NativeImage.Elf64.byteAt_bss	Classical.choice Quot.sound propext
 Concrete.NativeImage.Elf64.byteAt_bss._proof_1_1	Quot.sound propext
 Concrete.NativeImage.Elf64.byteAt_bss._proof_1_2	Quot.sound propext
 Concrete.NativeImage.Elf64.byteAt_bss_page	Classical.choice Quot.sound propext
-Concrete.NativeImage.Elf64.byteAt_bss_page._proof_1_10	Quot.sound propext
 Concrete.NativeImage.Elf64.byteAt_bss_page._proof_1_6	Classical.choice Quot.sound propext
+Concrete.NativeImage.Elf64.byteAt_bss_page._proof_1_8	Quot.sound propext
 Concrete.NativeImage.Elf64.byteAt_bss_page._proof_1_9	Quot.sound propext
 Concrete.NativeImage.Elf64.byteAt_eq_none_iff	Quot.sound propext	+2 simp auxiliaries
 Concrete.NativeImage.Elf64.byteAt_file	Classical.choice Quot.sound propext
@@ -6473,11 +6477,11 @@ Concrete.NativeImage.Elf64.fetch_file	Classical.choice Quot.sound propext
 Concrete.NativeImage.Elf64.fetch_file._proof_1_1	Quot.sound propext
 Concrete.NativeImage.Elf64.fetch_file._proof_1_2	Quot.sound propext
 Concrete.NativeImage.Elf64.fetch_file._proof_1_3	Quot.sound propext
-Concrete.NativeImage.Elf64.fetch_file._proof_1_7	Quot.sound propext
-Concrete.NativeImage.Elf64.fetch_file._proof_1_8	Quot.sound propext
+Concrete.NativeImage.Elf64.fetch_file._proof_1_4	Quot.sound propext
+Concrete.NativeImage.Elf64.fetch_file._proof_1_5	Quot.sound propext
 Concrete.NativeImage.Elf64.fetch_some	Quot.sound propext
-Concrete.NativeImage.Elf64.fetch_some._proof_1_7	Quot.sound propext
-Concrete.NativeImage.Elf64.fetch_some._proof_1_8	Quot.sound propext
+Concrete.NativeImage.Elf64.fetch_some._proof_1_4	Quot.sound propext
+Concrete.NativeImage.Elf64.fetch_some._proof_1_5	Quot.sound propext
 Concrete.NativeImage.Elf64.firstOverlap._sparseCasesOn_1.else_eq	propext
 Concrete.NativeImage.Elf64.firstOverlap.eq_1	propext
 Concrete.NativeImage.Elf64.firstOverlap.eq_2	propext
@@ -6572,10 +6576,7 @@ Concrete.NativeImage.Elf64.parse_facts	Classical.choice Quot.sound propext
 Concrete.NativeImage.Elf64.parse_headers	propext
 Concrete.NativeImage.Elf64.parse_of_get	Quot.sound propext
 Concrete.NativeImage.Elf64.parse_of_get._proof_1_1	Quot.sound propext
-Concrete.NativeImage.Elf64.parse_of_prefix	Quot.sound propext
 Concrete.NativeImage.Elf64.parse_ok_of_get	Quot.sound propext
-Concrete.NativeImage.Elf64.parse_ok_of_prefix	Quot.sound propext
-Concrete.NativeImage.Elf64.parse_ok_of_prefix._proof_1_2	Quot.sound propext
 Concrete.NativeImage.Elf64.parse_pageEnd_lt	Classical.choice Quot.sound propext
 Concrete.NativeImage.Elf64.parse_pairwise_disjoint	Classical.choice Quot.sound propext
 Concrete.NativeImage.Elf64.parse_phdrAddress	Classical.choice Quot.sound propext
@@ -6599,7 +6600,6 @@ Concrete.NativeImage.Elf64.phdrAt.eq_1
 Concrete.NativeImage.Elf64.phdrLoad?_mem	Quot.sound propext
 Concrete.NativeImage.Elf64.phdrRowOk.eq_1	
 Concrete.NativeImage.Elf64.phdrRowOk.eq_2	
-Concrete.NativeImage.Elf64.readLE.eq_1	
 Concrete.NativeImage.Elf64.readLEFrom.eq_1	
 Concrete.NativeImage.Elf64.readLEFrom.eq_2	
 Concrete.NativeImage.Elf64.readLEFrom.eq_def	
@@ -6623,6 +6623,217 @@ Concrete.NativeImage.Elf64.single?_none	Classical.choice Quot.sound propext
 Concrete.NativeImage.Elf64.single?_some	Classical.choice Quot.sound propext	+2 simp auxiliaries
 Concrete.NativeImage.Elf64.tlsOk.eq_1	
 Concrete.NativeImage.Elf64.wxorx	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.AT_BASE.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_CLKTCK.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_EGID.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_ENTRY.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_EUID.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_EXECFN.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_FLAGS.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_GID.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_HWCAP.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_HWCAP2.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_IGNORE.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_MINSIGSTKSZ.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_NULL.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_PAGESZ.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_PHDR.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_PHENT.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_PHNUM.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_PLATFORM.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_RANDOM.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_RSEQ_ALIGN.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_RSEQ_FEATURE_SIZE.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_SECURE.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_SYSINFO_EHDR.eq_1	
+Concrete.NativeImage.LinuxEntry.AT_UID.eq_1	
+Concrete.NativeImage.LinuxEntry.Admissible.aboveSegments	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.alignShift	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.arch	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.argv	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.envp	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.execfn	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.frameFits	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.lowAligned	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.random	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.stringsFit	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.topAligned	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.topBelowLimit	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.values	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.vdso	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Admissible.x86Page	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.Arch.aarch64.sizeOf_spec	
+Concrete.NativeImage.LinuxEntry.Arch.ofNat_ctorIdx	
+Concrete.NativeImage.LinuxEntry.Arch.x86_64.sizeOf_spec	
+Concrete.NativeImage.LinuxEntry.Cell.data.inj	
+Concrete.NativeImage.LinuxEntry.Cell.data.injEq	propext
+Concrete.NativeImage.LinuxEntry.Cell.data.sizeOf_spec	
+Concrete.NativeImage.LinuxEntry.Cell.opaque.sizeOf_spec	
+Concrete.NativeImage.LinuxEntry.Cell.unmapped.sizeOf_spec	
+Concrete.NativeImage.LinuxEntry.EntryState.byte.eq_1	propext
+Concrete.NativeImage.LinuxEntry.EntryState.mk.inj	
+Concrete.NativeImage.LinuxEntry.EntryState.mk.injEq	propext
+Concrete.NativeImage.LinuxEntry.EntryState.mk.sizeOf_spec	
+Concrete.NativeImage.LinuxEntry.EntryState.read.eq_1	propext
+Concrete.NativeImage.LinuxEntry.EntryState.read.eq_2	propext
+Concrete.NativeImage.LinuxEntry.EntryState.read.eq_def	propext
+Concrete.NativeImage.LinuxEntry.Launch.cstr.eq_1	
+Concrete.NativeImage.LinuxEntry.Launch.mk.inj	
+Concrete.NativeImage.LinuxEntry.Launch.mk.injEq	propext
+Concrete.NativeImage.LinuxEntry.Launch.mk.sizeOf_spec	
+Concrete.NativeImage.LinuxEntry.Launch.starts.eq_1	
+Concrete.NativeImage.LinuxEntry.Launch.starts.eq_2	
+Concrete.NativeImage.LinuxEntry.Launch.starts.eq_def	
+Concrete.NativeImage.LinuxEntry.Launch.strings.eq_1	
+Concrete.NativeImage.LinuxEntry.Layout.args_top	
+Concrete.NativeImage.LinuxEntry.Layout.frame_le	
+Concrete.NativeImage.LinuxEntry.Layout.low_le_sp	
+Concrete.NativeImage.LinuxEntry.Layout.platform_top	
+Concrete.NativeImage.LinuxEntry.Layout.random	
+Concrete.NativeImage.LinuxEntry.Layout.random_platform	
+Concrete.NativeImage.LinuxEntry.Layout.sp_aligned	
+Concrete.NativeImage.LinuxEntry.Layout.top_le_args	
+Concrete.NativeImage.LinuxEntry.Vdso.contains.eq_1	
+Concrete.NativeImage.LinuxEntry.Vdso.mk.inj	
+Concrete.NativeImage.LinuxEntry.Vdso.mk.injEq	propext
+Concrete.NativeImage.LinuxEntry.Vdso.mk.sizeOf_spec	
+Concrete.NativeImage.LinuxEntry.argPtrs_length	propext
+Concrete.NativeImage.LinuxEntry.auxv.eq_1	
+Concrete.NativeImage.LinuxEntry.auxv_lookup	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.auxv_tags	propext
+Concrete.NativeImage.LinuxEntry.bytesLE.eq_1	
+Concrete.NativeImage.LinuxEntry.bytesLE.eq_2	
+Concrete.NativeImage.LinuxEntry.bytesLE.eq_def	
+Concrete.NativeImage.LinuxEntry.bytesLE_length	propext
+Concrete.NativeImage.LinuxEntry.cellAt.eq_1	propext
+Concrete.NativeImage.LinuxEntry.cellAt_stack	propext
+Concrete.NativeImage.LinuxEntry.cell_below_sp	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.cell_below_sp._proof_1_2	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.cell_entry	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.cell_of_byteAt	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.cell_phdr	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.cell_segment	Classical.choice Quot.sound propext	+2 simp auxiliaries
+Concrete.NativeImage.LinuxEntry.cell_segment._proof_1_5	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.cell_segment._proof_1_9	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.cell_stack	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.cell_stack._proof_1_2	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.cell_stack._proof_1_3	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.cell_stack._proof_1_4	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.cell_unmapped	propext
+Concrete.NativeImage.LinuxEntry.dlinfo.eq_1	
+Concrete.NativeImage.LinuxEntry.dlinfo.eq_2	
+Concrete.NativeImage.LinuxEntry.entryState.eq_1	propext
+Concrete.NativeImage.LinuxEntry.envPtrs_length	propext
+Concrete.NativeImage.LinuxEntry.flatMap_cstr_at	propext
+Concrete.NativeImage.LinuxEntry.flatMap_wordBytes_at	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.flatMap_wordBytes_at._proof_1_4	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.flatMap_wordBytes_length	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.flatMap_wordBytes_length._proof_1_4	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.frameWords.eq_1	
+Concrete.NativeImage.LinuxEntry.frameWords_lt	Classical.choice Quot.sound propext	+4 simp auxiliaries
+Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_10	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_11	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_12	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_13	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_14	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_15	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_3	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_4	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_43	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_5	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_7	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_8	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.instDecidableAdmissible._proof_1	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.instDecidableEqArch._proof_1	
+Concrete.NativeImage.LinuxEntry.instDecidableEqArch._proof_2	
+Concrete.NativeImage.LinuxEntry.instDecidableEqCell.decEq._proof_1	
+Concrete.NativeImage.LinuxEntry.instDecidableEqCell.decEq._proof_10	
+Concrete.NativeImage.LinuxEntry.instDecidableEqCell.decEq._proof_2	
+Concrete.NativeImage.LinuxEntry.instDecidableEqCell.decEq._proof_3	
+Concrete.NativeImage.LinuxEntry.instDecidableEqCell.decEq._proof_4	
+Concrete.NativeImage.LinuxEntry.instDecidableEqCell.decEq._proof_5	
+Concrete.NativeImage.LinuxEntry.instDecidableEqCell.decEq._proof_6	
+Concrete.NativeImage.LinuxEntry.instDecidableEqCell.decEq._proof_7	
+Concrete.NativeImage.LinuxEntry.instDecidableEqCell.decEq._proof_8	
+Concrete.NativeImage.LinuxEntry.instDecidableEqCell.decEq._proof_9	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_1	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_10	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_11	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_12	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_13	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_14	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_15	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_16	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_17	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_18	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_2	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_3	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_4	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_5	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_6	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_7	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_8	
+Concrete.NativeImage.LinuxEntry.instDecidableEqLaunch.decEq._proof_9	
+Concrete.NativeImage.LinuxEntry.instDecidableEqVdso.decEq._proof_1	
+Concrete.NativeImage.LinuxEntry.instDecidableEqVdso.decEq._proof_2	
+Concrete.NativeImage.LinuxEntry.instDecidableEqVdso.decEq._proof_3	
+Concrete.NativeImage.LinuxEntry.instDecidableEqVdso.decEq._proof_4	
+Concrete.NativeImage.LinuxEntry.launch.eq_1	propext
+Concrete.NativeImage.LinuxEntry.launch_eq	propext
+Concrete.NativeImage.LinuxEntry.launch_sp	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.NativeImage.LinuxEntry.launch_sp._proof_1_3	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.layout	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.layout._proof_1_1	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.layout._proof_1_2	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.layout._proof_1_3	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.layout._proof_1_4	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.layout._proof_1_5	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.layout._proof_1_6	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.layout._proof_1_7	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.leValue_bytesLE	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.leValue_wordBytes	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.lt_userLimit_of_segmentAt	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.read_arg	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.read_arg._proof_1_1	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.read_env	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.read_env._proof_1_1	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.read_execfn	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.read_execfn._proof_1_2	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.read_platform	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.read_platform._proof_1_2	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.read_random	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.read_random._proof_1_1	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.read_stack	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.read_stack._proof_1_6	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.read_stack._proof_1_7	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.sp_le_argStart	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.sp_le_argStart._proof_1_1	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.stackBytes.eq_1	
+Concrete.NativeImage.LinuxEntry.stackBytes_drop_args	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.stackBytes_drop_args._proof_1_3	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.stackBytes_drop_random	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.stackBytes_drop_random._proof_1_1	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.stackBytes_eq	propext
+Concrete.NativeImage.LinuxEntry.stackBytes_length	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.stackBytes_length._proof_1_3	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.starts_bounds	Classical.choice Quot.sound propext	+1 simp auxiliaries
+Concrete.NativeImage.LinuxEntry.starts_bounds._proof_1_8	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.starts_bounds._proof_1_9	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.starts_getElem	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.starts_getElem._proof_1_7	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.starts_length	propext
+Concrete.NativeImage.LinuxEntry.strings_length	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.strings_length._proof_1_3	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.vdsoAdmissible._sparseCasesOn_1.else_eq	propext
+Concrete.NativeImage.LinuxEntry.vdsoAdmissible.eq_1	propext
+Concrete.NativeImage.LinuxEntry.vdsoAdmissible.eq_2	propext
+Concrete.NativeImage.LinuxEntry.vdsoAdmissible.eq_3	propext
+Concrete.NativeImage.LinuxEntry.vdsoOk.eq_1	
+Concrete.NativeImage.LinuxEntry.vdsoOk_of_some	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.wordBytes.eq_1	
+Concrete.NativeImage.LinuxEntry.word_argc	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.word_frame	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.word_frame_mod	Classical.choice Quot.sound propext
 Concrete.NativePolicy.AuthorizedJob.spawnArgs.eq_1	Classical.choice Quot.sound propext
 Concrete.NativePolicy.AuthorizedJob.spawnArgs_dispatch	Classical.choice Quot.sound propext
 Concrete.NativePolicy.DarwinSDK.mk.inj	
@@ -12955,6 +13166,21 @@ _private.Concrete.NativeImage.Elf64.0.List.foldl_filterMap.match_1.eq_1
 _private.Concrete.NativeImage.Elf64.0.List.foldl_filterMap.match_1.eq_2	
 _private.Concrete.NativeImage.Elf64.0.Option.bind.match_1.eq_1	
 _private.Concrete.NativeImage.Elf64.0.Option.bind.match_1.eq_2	
+_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.EntryState.read.match_1.eq_1	
+_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.EntryState.read.match_1.eq_2	
+_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.Launch.starts.match_1.eq_1	
+_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.Launch.starts.match_1.eq_2	
+_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.bytesLE.match_1.eq_1	
+_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.bytesLE.match_1.eq_2	
+_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.instReprArch.repr.match_1.eq_1	
+_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.instReprArch.repr.match_1.eq_2	
+_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.vdsoAdmissible.match_1.eq_1	propext
+_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.vdsoAdmissible.match_1.eq_2	propext
+_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.vdsoAdmissible.match_1.eq_3	propext
+_private.Concrete.NativeImage.LinuxEntry.0.List.filter.match_1.eq_1	
+_private.Concrete.NativeImage.LinuxEntry.0.List.filter.match_1.eq_2	
+_private.Concrete.NativeImage.LinuxEntry.0.List.lookup.match_1.eq_1	
+_private.Concrete.NativeImage.LinuxEntry.0.List.lookup.match_1.eq_2	
 _private.Concrete.Origins.0.Concrete.Origins.validateLocation.match_1.eq_1	Quot.sound propext
 _private.Concrete.Origins.0.Concrete.Origins.validateLocation.match_1.eq_2	Quot.sound propext
 _private.Concrete.Parse.0.Concrete.Lex.lexStream.match_3.eq_1	Classical.choice Quot.sound propext
