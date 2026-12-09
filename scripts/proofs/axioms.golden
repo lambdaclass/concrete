@@ -7208,7 +7208,6 @@ ConcreteSpec.StageInterface.SurfacePreparation.firstRefusal.eq_1
 ConcreteSpec.StageInterface.SurfacePreparation.instDecidableEqPurpose._proof_1	
 ConcreteSpec.StageInterface.SurfacePreparation.instDecidableEqPurpose._proof_2	
 ConcreteSpec.StageInterface.SurfacePreparation.preparationChecks.eq_1	propext
-ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0.eq_1	propext
 ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0Reference.eq_1	propext
 ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0Work.eq_1	propext
 ConcreteSpec.StageInterface.SurfacePreparation.prepareSurface0Work_result	Classical.choice Quot.sound propext
@@ -8542,7 +8541,6 @@ ConcreteSpec.WorkM.except_pure
 ConcreteSpec.WorkM.except_pure_cost	
 ConcreteSpec.WorkM.except_throw	
 ConcreteSpec.WorkM.except_throw_cost	
-ConcreteSpec.WorkM.finish.eq_1	
 ConcreteSpec.WorkM.loop.eq_1	
 ConcreteSpec.WorkM.loop_cons	Quot.sound propext
 ConcreteSpec.WorkM.loop_nil	propext
