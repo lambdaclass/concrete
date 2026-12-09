@@ -302,22 +302,34 @@ recursive eliminators, equality dictionaries for recursive data, direct Nat
 Boolean equality and String equality on those paths. Instance and typeclass
 arguments are scanned like other arguments; a metered equality pays only for a
 dictionary built from reviewed instances whose `EqualityWork` it charges. A
-budgeted action (`WorkM` or `CheckM`) held as data is reported wherever it is
-passed, decided by the argument's type: a structure field, a pair, `Sigma`, a
-list, `pure`, or a partial application of a constructor, also through a `let`.
-A specification action dropped by a closure is reported too, since `WorkM` is
-strict. The code the audit reads is the code that runs: the case analysis and
+budgeted action (`WorkM` or `CheckM`) held as data is reported: passed to a
+constructor (a structure field, a pair, `Sigma`, a list, also partially applied
+or through a `let`), to any callee at a parameter its own type declares as a
+type variable or container (`WorkM.pure`, `CheckM.pure`, the `pure` of a
+`WorkPlan`, a generic project helper), to a toolchain function other than a
+monad runner or conditional, to a definition other than a reviewed primitive at
+a parameter typed by its own monad parameter, or among the operands of a
+delayed partial application; and so is any value whose type holds an action as
+data (`Option (WorkM α)`, `Except ε (WorkM α)`, a list of checks), however it
+is built, such as by mapping an action-returning function. A specification
+action is strict, so one bound by a `let` or a closure parameter that some path
+of its scope does not read is reported too: it must be run on every path or not
+created. The code the audit reads is the code that runs: the case analysis and
 projections of natively represented types (`Array`, `String`, `ByteArray` and
 the like, which compile to a native conversion) are reported, and so are a
-reviewed leaf or budget wrapper the compiler replaces through `@[csimp]`. The
+reviewed leaf, a per-site allowance or a budget wrapper the compiler replaces
+through `@[csimp]` (except the toolchain's tail-recursive `List.append` and
+`List.flatMap`, reviewed at their bounded allowances). The
 trust ban refuses every `@[csimp]`, `@[implemented_by]` and `@[extern]` in the
 three libraries outside a reviewed list, read from the environment. Where a
 metered operation or constructor takes a specification function, the argument
 goes unscanned only when that is mechanical: the compiler drops the parameter
 at a saturated call (read from the compiled declaration), or the argument is a
-literal lambda, a local or a partial application (whose operands are scanned)
-at a field whose projection is denied. Any other argument there is computed,
-and scanned. Its exceptions name the declarations implementing metered
+literal lambda, a local or a partial application (whose operands are scanned).
+At a constructor, the field's projection must be denied; at a reviewed
+operation's parameter, that the operation does not run a delayed argument
+unpaid rests on the operation's review, not on a mechanical check. Any other
+argument there is computed, and scanned. Its exceptions name the declarations implementing metered
 primitives, the listed checker loops and bounded constructor matches, runtime
 operations that bypass logical recursion, and the sealed binding-requirement
 evaluator after its separate reservation. The plants include a wrapper calling
@@ -329,8 +341,12 @@ dictionaries, an inline instance dictionary, computed specification arguments
 (`WorkPlan.mk`, `ProgramRenaming.mk`, `DistinctKey.mk`, a partial application of
 a metered map, a search's acceptance test), held actions (a structure field,
 `Sigma`, a constructor partially applied through `id` or a `let`, a held check,
-an instance operand), case analysis and projection of arrays and strings, and
-replaced instances, leaves and wrappers.
+an instance operand, generic project helpers, `WorkM.pure`, `CheckM.pure`, a
+`WorkPlan` `pure`, an operand of a delayed partial application), containers of
+actions built by `Option.map`, `Except.map` and `mapRows`, a strict action
+dropped on one branch of an `if`, of a `match` or of a callee, case analysis and
+projection of arrays and strings, and replaced instances, leaves, wrappers and
+per-site allowances.
 
 The audit's threat model is accidental unmetered work: what an honest writer of
 the checker, of discovery or of the specification could write without noticing
@@ -341,9 +357,16 @@ under that model pass it, and are accepted and tracked as ISS-0175: a custom
 `OfNat` instance at the numeral capacity of an empty array; an inline
 `EqualityWork` that charges nothing, passed beside a reviewed equality
 dictionary; an under-applied `Lean.Name.mkStrN`; work in a closed expression
-whose projection the audit reduces (evaluated once, independent of the input);
-extra arguments of an equality transport; and calls through a function-valued
-root parameter such as the carrier's operand evaluator.
+whose projection the audit reduces (a constant cost, independent of the input);
+extra arguments of an equality transport; calls through a function-valued root
+parameter such as the carrier's operand evaluator; an instance in a tree of
+instances whose value is a non-constructor constant application, or a
+multi-field instance with a value parameter whose unselected fields do work
+(only the selected field is scanned); and a `@[csimp]` attribute added in a
+project module to a theorem declared outside the three libraries (the trust
+ban selects `@[csimp]` entries by the theorem's module), with `Main.lean`,
+outside the three libraries, checked for `@[implemented_by]` and `@[extern]`
+only lexically.
 The remaining budget is encapsulated: `SSARenamingCheck.CheckM` is a structure whose
 constructor and state-passing field are private to the Work module, exposing only `Monad`,
 `tick`, `chargeCount`, `reject` and the runner `CheckM.run`. It has no state, exception or

@@ -196,10 +196,14 @@ header and tracked as ISS-0175, which are deliberately adversarial: the audit's 
 accidental unmetered work an honest writer could write, and a hole weakens the resource bound
 without making a wrong theorem pass. Instance arguments are scanned like any other argument; a
 metered equality pays only for a dictionary built from reviewed instances whose `EqualityWork` it
-charges. A budgeted action held as data is reported, decided by the argument's type; the case
-analysis and projections of natively represented types, and a reviewed leaf or wrapper the
-compiler replaces (`@[csimp]`), are reported; a specification argument goes unscanned only where
-the compiler drops it or it is delayed by construction. The budget itself is encapsulated: the
+charges. A budgeted action held as data is reported, decided by the callee and the declared type
+of the parameter that receives it, and so is any value whose type holds an action as data (such
+as a map of an action-returning function); a strict specification action that some path of its
+scope does not read is reported; the case analysis and projections of natively represented types,
+and a reviewed leaf, per-site allowance or wrapper the compiler replaces (`@[csimp]`), are
+reported; a specification argument goes unscanned only where the compiler drops it or it is
+delayed by construction (where a reviewed operation receives it, that the operation does not run
+it unpaid rests on review). The budget itself is encapsulated: the
 constructor, state-passing field and budget proof of `SSARenamingCheck.CheckM` are private to
 `SSARenamingCheck/Work`, so no other module can build a check from a function (refunding,
 refilling or forging the budget), match on its constructor or read its field. Its eliminators
