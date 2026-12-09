@@ -71,8 +71,8 @@ the file:
 - The stack is mapped before the segments (`setup_arg_pages`, line 1014) at a randomized
   `STACK_TOP`, below `TASK_SIZE`. A first `PT_LOAD` that overlaps it is refused
   (`MAP_FIXED_NOREPLACE`, line 1058); a later one replaces those stack pages (`MAP_FIXED`, line
-  1048). The start-up model must place the stack above every segment's `pageEnd` (an obligation
-  of the round that models the Linux entry state).
+  1048). The entry-state model (`LinuxEntry.Admissible.aboveSegments`) admits only launches whose
+  stack lies above every segment's `pageEnd`.
 - Mapping can fail for lack of memory or address space (`elf_load`, `vm_brk_flags`).
 - On arm64, a kernel with 16 or 64 KiB pages is a separate profile (`aarch64Linux16k`,
   `aarch64Linux64k`); an image accepted for 4 KiB pages can be refused there (incongruent offsets,

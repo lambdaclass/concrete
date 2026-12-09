@@ -2,10 +2,12 @@
 
 The eight images here are the inputs of the M1 opcode census and of the ELF64 reader controls
 ([ROADMAP R-0754](../../../ROADMAP.md#r-0754)). `scripts/checks/compiler/native_image_census.lean`
-checks `census-<target>.txt` and `ConcreteChecks/NativeImage/Fixtures.lean` against them. Each
-census golden records every image's SHA-256, program headers, `AT_PHDR` and `PT_TLS`, per-form
-instruction counts of the swept and of the reachable code, the reachable indirect transfers and the
-system call number at each reachable `syscall`/`svc` (or `unknown`).
+checks `census-<target>.txt` and `ConcreteChecks/NativeImage/Fixtures.lean` (each image whole, as
+`LEBytes`) against them. The kernel-checked reader, fetch and entry-state controls in
+`ConcreteChecks/NativeImage/` read the images through that file. Each census golden records
+every image's SHA-256, program headers, `AT_PHDR` and `PT_TLS`, per-form instruction counts of
+the swept and of the reachable code, the reachable indirect transfers and the system call number at
+each reachable `syscall`/`svc` (or `unknown`).
 
 | File | Program | Route | Backend |
 | --- | --- | --- | --- |

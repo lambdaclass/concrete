@@ -1,0 +1,93 @@
+# R-0754 round 4 plan: the checker's instruction decoder
+
+Status: plan, written in round 3 (2026-12-09). Nothing here is decided. The first checked target
+is still an open owner question ([R-0754](../../ROADMAP.md#r-0754),
+[record](../decisions.md#decided-2026-12-09-final-image-checker)), so the plan covers both choices.
+It answers the round-1 review's finding N2: the census decoders accept undefined x86 `0F` opcodes
+as forms (`Concrete/NativeImage/Census/X86_64.lean`, the `else some (true, .none)` arm of the
+`0F` table), so their "0 undecoded" count describes their tables, not the ISA, and the checker's
+decoder must not be derived from them.
+
+## What exists after round 3
+
+- The ELF64 reader (`Concrete/NativeImage/Elf64.lean`) and its load map over any byte source
+  (`Headers.byteAt`, `Headers.codeByte`).
+- The Linux v6.12 entry state, independent of the ISA (`Concrete/NativeImage/LinuxEntry.lean`):
+  the program counter, the stack pointer and the memory map, with the stack's words and strings
+  read back and the auxiliary vector tied to the reader's headers. Its admissible launches are
+  inhabited for all eight witness images (`ConcreteChecks/NativeImage/EntryControls.lean`).
+- The census (`Concrete/NativeImage/Census*.lean`), untrusted tooling: it fixed which encodings
+  the images contain (178 distinct x86-64 forms, 172 reachable; 98 aarch64 classes, 97 reachable)
+  and is cross-checked against `llvm-objdump`.
+- Measured kernel cost of whole-image fetches (`ConcreteChecks/NativeImage/FetchControls.lean`).
+
+## Rules for the decoder, on either target
+
+1. **Written from the architecture's specification, not from the census.** x86-64: the Intel SDM
+   volume 2 opcode maps and instruction pages (with the AMD APM where they differ). AArch64: the
+   Arm ARM (DDI 0487) encoding index, or the DeepMind model R-0754 allows copying. The decoder
+   module will import nothing from `Concrete.NativeImage.Census`, and the census check (a Lean
+   program, so no new shell) will fail if the decoder's source names `Census`.
+2. **Fails closed.** An encoding outside the decoder's subset, unallocated or reserved, decodes to
+   `none`, which the checker refuses. There is no catch-all arm. The subset is chosen from the
+   census's data (which forms occur, and which are reachable), but each form's length, operands
+   and constraints come from the specification.
+3. **Three-way agreement on the real images.** The census check compares, at every reachable
+   address, the checker decoder's instruction length and kind with the census's and with
+   `llvm-objdump`'s. A disagreement fails the check. The census stays untrusted; this only
+   makes its errors and the decoder's visible.
+4. **Structured output for the semantics.** The decoder returns an instruction with operands
+   (registers, immediates, memory operands with their address computation), the input of the ISA
+   semantics. Census form strings are not reused.
+5. **Proved properties.** The decoded length is within the ISA's bound (at most 15 bytes on
+   x86-64, exactly 4 on AArch64); the decoder reads only the bytes it returns as the instruction
+   (a congruence lemma over the byte source); and the bytes come from the loaded image
+   (`Elf64.fetch_file`). Fidelity to the hardware stays R-0746's (ISA fidelity), qualified by
+   differential tests against `llvm-objdump` and an executable reference.
+6. **Kernel cost.** Round 3 measured 0.6 ms per code byte for a kernel replay of a whole-image
+   fetch with a per-byte comparison: 0.22 ms of fetch (mostly the segment lookup) and 0.5 ms of
+   `UInt8` comparison. A 5296-byte `fetch` exceeds the kernel's recursion limit. The decoder
+   therefore reads bytes as `Nat` from a fetch local to the executable segment (`LEBytes`
+   division and remainder: about 0.04 ms per byte measured, the walk included), proved equal to
+   `Headers.codeByte` once per segment, and the walk over instructions is a flat `List.all` over
+   the boundaries the certificate supplies, never a recursion nested once per byte or per
+   instruction.
+
+## If the first target is aarch64-linux
+
+- Decoder: the copied DeepMind AArch64 model's decoder, after the trust-ban review R-0754
+  requires (no `native_decide`, `bv_decide`, metaprograms or options), restricted to the 97
+  reachable classes and extended to fail closed elsewhere. Fixed width makes the boundaries
+  trivial; the work is operand decoding and the unallocated-encoding test.
+- Registers at entry: `start_thread` (arch/arm64/include/asm/processor.h:288-306) zeroes every
+  general register and sets `pc` and `sp`; `flush_thread` (arch/arm64/kernel/process.c:283-)
+  resets the floating-point and SIMD state and `TPIDR_EL0` (`fpsimd_flush_thread`,
+  `tls_thread_flush`). These extend `LinuxEntry.EntryState`.
+- System calls: `svc #0` with the number in `x8`. The census gives every reachable `svc` a number
+  except musl's generic wrapper and one site reached by two paths.
+- Already settled by the reader: `PT_GNU_PROPERTY` is refused, so BTI is never enabled; the
+  images are linked for 64 KiB pages and accepted under all three page-size profiles.
+
+## If the first target is x86_64-linux
+
+- Decoder: new, from the SDM, for the 172 reachable forms: legacy prefixes, `REX`, the one-byte,
+  `0F`, `0F 38` and `0F 3A` maps, `ModRM`/`SIB` with RIP-relative addressing, and immediate widths
+  under `66` and `REX.W`. There is no Lean x86-64 model to copy, so the semantics, including flags,
+  is also new and is most of the round's work.
+- Registers at entry: `elf_common_init` (arch/x86/include/asm/elf.h:156-167) zeroes the general
+  registers other than `rax`, which holds `execve`'s return value 0, and the `fs` and `gs`
+  bases; `start_thread_common` (arch/x86/kernel/process_64.c:530-) sets `rip`, `rsp`, the
+  segment selectors and `rflags`, and the FPU starts in its init state.
+- System calls: `syscall` with the number in `rax` and arguments in `rdi`, `rsi`, `rdx`, `r10`,
+  `r8`, `r9`; `rcx` and `r11` are overwritten.
+
+## Carried obligations
+
+- The image theorem's launch premise is `LinuxEntry.Admissible`, whose `aboveSegments` field is
+  the obligation that the stack lies above every segment. A later theorem that consumes the entry
+  state takes it there, not as a separate premise.
+- `Admissible` over-approximates the kernel (it does not bound the total size of the strings, the
+  stack rlimit or the randomization range). That direction is sound for theorems about every
+  admissible launch. The readiness conditions of R-0754 done-when (1) still have to be shown
+  inhabited for every operating-system choice the model allows.
+- The program break and the vDSO's contents belong to the system-call model.

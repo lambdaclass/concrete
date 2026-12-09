@@ -24,3 +24,17 @@ builds (the host target's by rebuilding them, both Linux targets' in the Nix pac
 follows reachability from the entry, reports each system call's number, and is cross-checked
 against `llvm-objdump`. It fixes the x86-64 immediate length under `REX.W` and bare `REX` forms,
 and refuses unallocated AArch64 encodings instead of counting them as known.
+
+Round 3: `Concrete/NativeImage/LinuxEntry.lean` models the Linux v6.12 initial process state of an
+accepted image, apart from the ISA's registers: the program counter, the stack pointer and the
+memory map with the initial stack (`argc`, argument and environment pointers, the auxiliary vector,
+the random bytes, the platform string and the strings), the vDSO left opaque, and the segments as
+the reader loads them. A launch holds every choice the image cannot determine, and an admissible
+launch keeps the stack above every segment. Lemmas prove that the auxiliary vector carries the
+reader's `AT_PHDR`, `AT_PHNUM`, `AT_ENTRY` and page size, that the memory at `AT_PHDR` holds the
+parsed table, that the program counter is the executable entry, and that the stack holds those
+words and strings. The load map now reads any byte source, the fixtures hold each image whole as
+`LEBytes`, and kernel-checked controls show an admissible launch for all eight images and replay a
+whole-image instruction fetch (19 s for the eight; a `ByteArray` literal of one image does not
+elaborate without raising `maxRecDepth`). The round-4 decoder plan is
+[docs/proposals/final-image-decoder-plan.md](docs/proposals/final-image-decoder-plan.md).

@@ -98,20 +98,24 @@ Nothing was copied from `Image.lean`, `CodeBytes.lean`, `BindLinux.lean`, `Linux
 | `phdrDeclarationOk` | `phdrRowOk` | same field checks, on the recorded row |
 | the header checks of `parseElfHeaders` | `checkHeader` | class and data checked as two fields (NoCompiler reads them as one 2-byte field); `e_ident` version and `e_version` checked as in NoCompiler; the `count * 56 ≤ min page.size 65536` bound kept (it is `load_elf_phdrs`'s; round 1 dropped it, restored in round 2) |
 | `parseElfHeaders`, `parseElfWith`, `ElfHeaders` | `parseWith`, `parse`, `Headers`, `Image` | `Except Refusal`; entry, `AT_PHDR`, `PT_GNU_STACK`, `PT_PHDR` and `PT_TLS` rows recorded; no fixed entry alignment |
-| `Elf.segmentAt` (`reverse.find?`), `Elf.byte`, `Elf.readable`/`writable`/`executable` | `Image.segmentAt` (`find?`), `Segment.loadedByte`, `Image.byteAt`, `readableAt`/`writableAt`/`executableAt` | same Linux page rules; mapping order is irrelevant (proved) |
+| `Elf.segmentAt` (`reverse.find?`), `Elf.byte`, `Elf.readable`/`writable`/`executable` | `Headers.segmentAt` (`find?`), `Segment.loadedByte`, `Headers.byteAt`, `Headers.executableAt`, and their `Image` forms `Image.segmentAt`, `Image.byteAt`, `readableAt`/`writableAt`/`executableAt` | same Linux page rules; mapping order is irrelevant (proved); since round 3 the load map reads any byte source (`Image.get` for a `ByteArray`, `LEBytes.get` for the kernel-checked fixtures) |
 | `parseElfHeaders_congr`, `programHeaders_congr`, `phdrDeclarationOk_congr`, `parseElfWith_congr`, `ElfHeaders.parsedFor` | `parseWith_congr`, `parse_of_get`, `parse_ok_of_get` | re-proved for the new structure |
 
-New in Concrete, with no NoCompiler counterpart: `LEBytes` and `LEBytes.get_ofByteArray` (byte
-strings as one little-endian number, for cheap kernel replay), `parseWith_segments`/`parse_segments`
+New in Concrete, with no NoCompiler counterpart: `LEBytes`, `LEBytes.get_ofByteArray`,
+`LEBytes.ofChunks` and `LEBytes.size_of_agree` (byte strings as one little-endian number, for cheap
+kernel replay of whole images), `parseWith_segments`/`parse_segments`
 (the segments are exactly the file's `PT_LOAD` rows in order), `parse_segment_valid`,
 `parse_pairwise_disjoint`, `segmentAt_eq_some_iff`, `byteAt_eq_none_iff`, `byteAt_file`,
 `byteAt_bss`, `byteAt_bss_page`, `parse_entry`, `entry_executable`, `wxorx`, `parse_profile`,
 `parse_pageEnd_lt`, `parse_phnum`, `parse_phdrAddress`, `parse_phdr_bytes`, `parse_stack`,
-`parse_phdrRow`, `parse_tls`, and the instruction fetch `Image.codeByte`/`Image.fetch` with
+`parse_phdrRow`, `parse_tls`, and the instruction fetch `Headers.codeByte`/`Headers.fetch` (`Image.codeByte`/`Image.fetch`) with
 `codeByte_file`, `codeByte_some`, `fetch_file`, `fetch_some` and `entry_fetch`. NoCompiler's
 `bindCheck_sound` and `linuxCheck_inMem` (code bytes in the Linux model's memory) are not copied:
 they are stated over NoCompiler's ISA-specific memory types, and `fetch_file` is their ISA-free
 core here.
 
-Size: `Elf64.lean` is 1261 lines after round 2 (about 250 adapted from the 295 of `ELF.lean`, the rest new).
+Size: `Elf64.lean` is 1319 lines after round 3 (about 250 adapted from the 295 of `ELF.lean`, the rest new).
 These lines count against slice 0's size budget separately from Concrete's own, as R-0754 requires.
+The Linux entry state (`Concrete/NativeImage/LinuxEntry.lean`, round 3) is Concrete's own, written
+from the Linux v6.12 sources it cites; nothing in it comes from NoCompiler (in particular not from
+`Linux/Handoff.lean`).
