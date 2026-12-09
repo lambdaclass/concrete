@@ -236,11 +236,11 @@ theorem refines : SourceToLCB (declining lcbProfile.val) source output :=
 /-- The second registration's instance at the LCB checked key, through its own selection. -/
 theorem declining_selected : decliningSelect lcbKey = .ok decliningInstance := rfl
 
-/-- The test codec of the second registration: content-free encoders (digests are the one
-evidence hash, `Evidence.Digest.of`). The canonical codec is step 7d.4's (ISS-0160). -/
+/-- The test codec of the second registration: content-free record encoders (digests are the one
+evidence hash, `Evidence.Digest.of`; carriers are encoded by the fixed canonical codecs of
+`Evidence.Carriers`, ISS-0160). -/
 def codec : Certificate.ClaimCodec slice0 :=
-  ⟨⟨1, fun _ => .empty, fun _ => .empty, fun _ => .empty, fun _ => .empty,
-    fun _ => .empty, fun _ => .empty, fun _ _ => True⟩, fun b => ⟨#[b.functions.length.toUInt8]⟩⟩
+  ⟨⟨1, fun _ => .empty, fun _ => .empty, fun _ => .empty, fun _ _ => True⟩⟩
 
 /-- The selection build and replay share: the second registration's claim at the LCB checked key
 and the full profile (`Driver.selectClaim`). -/
@@ -367,9 +367,9 @@ theorem llvm_realized {target : Backend.LCB.Target} {maxSlots maxStack maxWork :
 -- Selection refuses a slice without a registered instance.
 example : (Driver.select ⟨slice1, .lcb, .checked⟩).toBool = false := by decide
 
-/-- The claim codec of the distinct slice: its BIR encoder reads that slice's BIR carrier. -/
-def slice1Codec : Certificate.ClaimCodec slice1 :=
-  ⟨codec.codec, fun b => ⟨#[b.functions.length.toUInt8]⟩⟩
+/-- The claim codec of the distinct slice. Its BIR carrier is encoded by the fixed canonical codec
+of that slice's lowering language (`Evidence.Carriers.bir slice1`). -/
+def slice1Codec : Certificate.ClaimCodec slice1 := ⟨codec.codec⟩
 
 /-- A registration with the CLI's instance selection and a claim for the distinct slice. -/
 def slice1Registration : Certificate.ClaimRegistry where

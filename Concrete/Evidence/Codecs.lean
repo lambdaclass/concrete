@@ -24,11 +24,13 @@ That duplication is resolved as follows, and nothing else may be added beside th
   restated the executable and module digests while admitting unsafe names.
 * **Codec family: `Concrete.Evidence.Wire`.** Every byte string evidence records or hashes is a
   `Wire.Codec` encoding, decoded canonically (`Codec.read_eq_some_iff`). This module holds the
-  codecs of the schema's component types. `Certificate.Codec`'s remaining encoder fields
-  (`lcbFunction`, `lcbJob`, `sites`, `certificate`, `note`, `refusal`, and the claim's BIR encoder
-  `ClaimCodec.bir`) are the places the canonical codecs fill: the carrier codecs are ISS-0160, and
-  the record codecs of the four schema records compose the codecs here. When they land the fields
-  become those fixed codecs and `Certificate.Codec` retires; no second encoder may be registered.
+  codecs of the schema's component types. The carriers (BIR, LCB source function and job, trap
+  table, LCB input, LLVM modules) are written as canonical trees (`Concrete.Evidence.Tree`) by the
+  fixed codecs of `Concrete.Evidence.Carriers` (ISS-0160); every carrier digest hashes that
+  encoding (`Wire.Canonical.payload`), and no registration supplies a carrier encoder.
+  `Certificate.Codec`'s remaining encoder fields (`certificate`, `note`, `refusal`) are the places
+  the record codecs of the four schema records fill, composed from the codecs here; when they land
+  `Certificate.Codec` retires and no second encoder may be registered.
 * **Digest route: `Concrete.Evidence.Digest`.** One digest type (32 bytes, `Digest.codec` with no
   length prefix) and one hash (`Digest.of`). `Certificate.Codec.hash`, a field any codec could
   fill, is removed; every check compares a recorded digest with `Digest.of` of the payload. The
