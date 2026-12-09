@@ -145,7 +145,8 @@ def SSAMeteringFixture.traverse (rows : List Nat) := rows.map Nat.succ
 LEAN
   build ssa-metering-helper "$work/ssa-metering-helper.log" bounded 60 \
     lake env lean --root="$work" -o "$work/SSAMeteringFixture.olean" "$metering_helper"
-  printf '%s\n' 'import Concrete.Memory.SSARenamingCheck.Program' 'import SSAMeteringFixture' >"$metering"
+  printf '%s\n' 'import Concrete.Memory.SSARenamingCheck.Program' 'import Concrete.SSA.ZSTErasure.Discovery' \
+    'import SSAMeteringFixture' >"$metering"
   cat scripts/checks/compiler/ssa_metering.lean >>"$metering"
   cat >>"$metering" <<'LEAN'
 

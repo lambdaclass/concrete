@@ -423,6 +423,7 @@ Generated case projections are listed separately in boundedDependency. -/
 private def reviewedRecursion (parent name : Name) : Bool :=
   let check := `Concrete.Memory.SSARenamingCheck
   let static := `Concrete.Memory.SSAStaticCheck
+  let zst := `Concrete.SSA.ZSTErasure
   let parent := privateToUserName parent
   (name == `List.brecOn &&
     (parent == `ConcreteSpec.NameTrie.indexDeclarationsWork ||
@@ -458,6 +459,13 @@ private def reviewedRecursion (parent name : Name) : Bool :=
   (name == `Nat.brecOn &&
     parent == `ConcreteSpec.StageInterface.earlyLiteralBytes) ||
   (parent == check ++ `flood && name == `Nat.brecOn) ||
+  -- Zero-sized discovery pays one tick per visited row, trie node or frontier entry.
+  (name == `List.brecOn &&
+    [`trieRead, `trieWrite, `scanOps, `scanBlocks, `seedRoots, `seedLinks, `reachRoots,
+     `reachTokens, `components, `memberRows, `fileActions, `replayActions, `rootStates,
+     `tokenStates, `claimTargets, `claimComponents, `functionsProposal
+    ].any (fun op => parent == zst ++ op)) ||
+  (name == `Nat.brecOn && [`expand, `claimFrom].any (fun op => parent == zst ++ op)) ||
   (parent == check ++ `argumentEvents && name == `Concrete.Interfaces.Args.brecOn)
 
 /-- Generated case projections consume one constructor. Plain-add
@@ -663,6 +671,7 @@ private partial def traversals (cache : DependencyCache) (names : List Name) (se
 private def audit (cache : DependencyCache) (plant : Option Name) : MetaM Unit := do
   let ns := `Concrete.Memory.SSARenamingCheck
   let roots := plant.elim [ns ++ `checkRenaming, ns ++ `checkProducerRenaming,
+    `Concrete.SSA.ZSTErasure.proposal,
     `ConcreteSpec.Admission.checkInput,
     `ConcreteSpec.Admission.checkInputWithWork,
     `ConcreteSpec.StageInterface.CoreInput.checkStatic,
