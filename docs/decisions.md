@@ -169,16 +169,22 @@ Open, not decided:
 
 - Which target the checker covers first, and (a question raised in review, not by the owner)
   whether slice 0 waits for the later targets. The coordinator's record of the answer lists
-  x86_64-linux first, then aarch64-linux, then aarch64-macos. Starting with aarch64-linux is proposed, because NoCompiler's AArch64 model can
-  be reused and NoCompiler has no Lean x86-64 ISA model; it awaits the owner.
+  x86_64-linux first, then aarch64-linux, then aarch64-macos. Starting with aarch64-linux is
+  proposed, because NoCompiler's AArch64 model can be reused and NoCompiler has no Lean x86-64
+  ISA model; it awaits the owner.
 - Whether slice 0's Linux images drop libc for a direct-syscall start. Until the owner answers,
   static linking against pinned Nix musl (owner, 2026-12-07, verbatim: "i think i prefer static")
   stays the baseline, and the checker covers the musl start-up code the image contains. R-0584
   and R-0621 keep their schedules.
 
-Claude recorded this as coordinator. Codex and agy reviewed the first roadmap draft, and Claude
-and agy reviewed the second; the revised R-0754, R-0755 and the edits to R-0299, R-0503, R-0505,
-R-0508, R-0578, R-0584, R-0702, R-0743, R-0746 and R-0749 address their findings. R-0754 fills the
+Claude recorded this as coordinator. The roadmap change had four review rounds: Codex and agy
+reviewed the first draft, Claude and agy the second and the third, and Claude and agy gave the
+closing review, which accepted it with non-blocking notes only (agy's third-round `total-left`
+finding was the last blocking one). The revised R-0754, R-0755 and the edits to R-0299, R-0503,
+R-0505, R-0508, R-0578, R-0584, R-0702, R-0743, R-0745, R-0746 and R-0749 address their findings.
+The closing review's notes were taken up after landing: the evidence archive gained the Concrete
+commit and build command, the LLVM IR inputs and the result-42 input, and R-0754 names the image's
+entry point instead of the ELF one. R-0754 fills the
 image-claim interfaces already in the tree (`TargetReference` and the `nativeReference` registry,
 `ImageClaim` and image-validated receipts, the premise catalog's `ImagePremiseUse`) and re-points
 the code's R-0505 owner references to itself when it lands.

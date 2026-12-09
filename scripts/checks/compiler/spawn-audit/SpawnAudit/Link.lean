@@ -219,6 +219,20 @@ def checkDriverEnvironment : IO Unit := do
       env := #[("LEAN_SYSROOT", some newlineRoot), ("LAKE_OVERRIDE_LEAN", some "true"),
         ("LEAN_CC", some probeCmd), (Lake.sharedLibPathEnvVar, none)]
     }
+    -- The gate's own entry point (`audit-spawn build concrete`), started inside the environment
+    -- Lake prepares for its subprocesses. No loader path is planted: Lake supplies it. `cwd` has
+    -- no lakefile, so `lake env` takes `Lake.Env.vars`, whose loader path is Lean's
+    -- `sharedLibPath` followed by the initial one; `lake lean` uses `Workspace.augmentedEnvVars`,
+    -- which inserts the workspace's library directories between the two. Both start with Lean's
+    -- library directories, the entries `checkLoaderPath` rejects. This control shows the
+    -- rejection fires on the loader path Lake really sets, so the guard rejects the build if the
+    -- gate's launch moves back under Lake; it does not observe how the gate launches the
+    -- recorder, which the gate's "recorded development link" step covers.
+    reject "recorded build started under lake env rejects Lean's loader path" loaderPathDiagnostic {
+      cmd := "lake", args := #["-d", cwd.toString, "env", recorder.toString, "build", "concrete"], cwd
+      env := #[("LEAN_CC", some probeCmd), (Lake.sharedLibPathEnvVar, none),
+        (driverContextVar, none)]
+    }
     for path in outputs do
       unless (← IO.FS.readFile path) == "loader control" do
         throw (IO.userError "recorded build touched outputs before rejecting Lean's loader path")
@@ -431,7 +445,7 @@ def verifyLink (moduleName : Name) (install : Lake.LeanInstall) (exe : FilePath)
 def writeAuditRecord (exe : FilePath) (files : Array FilePath) : IO Unit := do
   let mut record := #[]
   for file in files do
-    record := record.push s!"{← hashFile file}  {file}\n"
+    record := record.push (Concrete.Artifact.Sha256.recordLine (← hashFile file) file.toString)
   IO.FS.writeFile (exe.addExtension "audit.sha256") (String.join record.toList)
 
 end ConcreteAudit
