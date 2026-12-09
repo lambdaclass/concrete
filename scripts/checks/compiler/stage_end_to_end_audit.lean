@@ -1692,19 +1692,20 @@ private def mkConcretePasses (domW basePasses passesAtFn : Expr) : Expr :=
       mkProj ``PassFunctions 8 basePasses,
       passesAtFn])
 
-private def mkIRPassType (lang profile k : Expr) : MetaM Expr := do
+/-- The registered pass type at `k` (`PassAt`): metered at the SSA point, `IRPass` elsewhere. -/
+private def mkPassAtType (lang profile k : Expr) : MetaM Expr := do
   let langTy ← whnf (← inferType lang)
   let ty := langTy.getAppArgs[0]!
-  return mkAppN (mkConst ``IRPass) #[ty, lang, profile, k]
+  return mkAppN (mkConst ``PassAt) #[ty, lang, profile, k]
 
 private def mkPassesAtEmpty (lang profile : Expr) : MetaM Expr := do
   withLocalDeclD `k (mkConst ``IRPoint) fun k => do
-    let passTy ← mkIRPassType lang profile k
+    let passTy ← mkPassAtType lang profile k
     mkLambdaFVars #[k] (mkApp (mkConst ``List.nil [.zero]) passTy)
 
 private def mkPassesAtList (lang profile : Expr) (mirList memList ssaList birList : Expr) : MetaM Expr := do
   let motive ← withLocalDeclD `k (mkConst ``IRPoint) fun k => do
-    let passTy ← mkIRPassType lang profile k
+    let passTy ← mkPassAtType lang profile k
     mkLambdaFVars #[k] (mkApp (mkConst ``List [.zero]) passTy)
   withLocalDeclD `k (mkConst ``IRPoint) fun k =>
     mkLambdaFVars #[k] (mkAppN (mkConst ``IRPoint.casesOn [.succ .zero])
@@ -1750,10 +1751,10 @@ private partial def auditTopLevel (origin : Name) (expr : Expr) (pos : Bool := t
               pos allowTopPasses (fuel - 1) then
             return some hit
           if origin == ``Pipeline.endToEnd || origin == ``Pipeline.endToEnd_certified || origin == ``registeredLCBEndToEnd then
-            let mirTy ← mkIRPassType lang profile (mkConst ``IRPoint.mir)
-            let memTy ← mkIRPassType lang profile (mkConst ``IRPoint.memory)
-            let ssaTy ← mkIRPassType lang profile (mkConst ``IRPoint.ssa)
-            let birTy ← mkIRPassType lang profile (mkConst ``IRPoint.bir)
+            let mirTy ← mkPassAtType lang profile (mkConst ``IRPoint.mir)
+            let memTy ← mkPassAtType lang profile (mkConst ``IRPoint.memory)
+            let ssaTy ← mkPassAtType lang profile (mkConst ``IRPoint.ssa)
+            let birTy ← mkPassAtType lang profile (mkConst ``IRPoint.bir)
             let oneHit ←
               withLocalDeclD `pMir1 mirTy fun pMir1 =>
               withLocalDeclD `pMem1 memTy fun pMem1 =>
@@ -2028,6 +2029,13 @@ private theorem directPrefix_foldPasses {slice : Slice} {profile : Profile} {k :
   | nil => exact .done
   | cons _ _ ih => exact .next (Or.inr rfl) rfl ih
 
+private theorem directPrefix_foldMeteredPasses {slice : Slice} {profile : Profile}
+    (ps : List (MeteredPass (sliceLoweringLanguage slice) profile)) :
+    DirectPrefix (foldMeteredPasses (language := sliceLanguage slice) ps) := by
+  induction ps with
+  | nil => exact .done
+  | cons _ _ ih => exact .next (Or.inr rfl) rfl ih
+
 example (slice : Slice) (profile : Profile) (passes : Passes slice profile) (route : Route) :
     FixedTrust slice profile (Registry.pipeline passes route).pipeline := by
   obtain ⟨backend, target, slots, bytes, maxWork⟩ := profile
@@ -2038,6 +2046,7 @@ example (slice : Slice) (profile : Profile) (passes : Passes slice profile) (rou
       | apply FixedTrust.step (Or.inl rfl) rfl
       | apply FixedTrust.step (Or.inr rfl) rfl
       | apply fixedTrust_append (directPrefix_foldPasses _)
+      | apply fixedTrust_append (directPrefix_foldMeteredPasses _)
 
 -- Existing negative controls (preserved across the freeze schema upgrade).
 private abbrev Model := CoreLanguage

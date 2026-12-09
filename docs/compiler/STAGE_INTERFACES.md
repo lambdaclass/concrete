@@ -1747,8 +1747,10 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
   13362 `buildSSA` refuses. At 14087 discovery has 724 units left, the checker refuses it by its
   tick rule and the registered bundle keeps the carrier, so the feature scan refuses the BIR; at
   14088 the bundle releases the projection and emits.
-- `inFragment` and `consume_inFragment` decide `UnsupportedOnlyErased` on the generated
-  fragment; `consume_uncovered` shows the carrier without the projection is outside it.
+- `moveChain_inFragment` and `consume_inFragment` decide that the premise
+  `UnsupportedOnlyErased` of `Driver/Slice1.release_supported` holds for the certificate
+  discovered on the registered route; `consume_uncovered` decides that it fails for the empty
+  certificate.
 
 `ZSTErasure/Simulation.refines` proves the execution refinement by two-way finite stuttering, and
 `release_postLang` and `pass_postLang` the pass postcondition. `pass_exhausted` proves that the

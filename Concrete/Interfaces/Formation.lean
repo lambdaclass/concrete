@@ -1444,6 +1444,26 @@ private def typeWidthFeatures (language : CoreLanguage) (ty : language.operands.
   | some (.int intTy) => [.intWidth intTy]
   | _ => []
 
+/-- The feature of each cause form. Stated here by `rfl`, so that no equation lemma of
+`FeatureCause.feature` or `BackendPolicy.supportsFeature` is generated outside its owner. -/
+private theorem feature_width {profile : Profile} (ty : IntTy) (fn : FnId) (pos : FeaturePosition) :
+    (FeatureCause.unsupportedWidth (_profile := profile) ty fn pos).feature = .intWidth ty := rfl
+
+private theorem feature_operation {profile : Profile} (op : BackendPolicy.Operation) (fn : FnId)
+    (pos : FeaturePosition) :
+    (FeatureCause.unsupportedOperation (_profile := profile) op fn pos).feature = .operation op := rfl
+
+private theorem feature_storage {profile : Profile} (form : BackendPolicy.StorageForm) (fn : FnId)
+    (pos : FeaturePosition) :
+    (FeatureCause.unsupportedStorage (_profile := profile) form fn pos).feature = .storage form := rfl
+
+private theorem feature_call {profile : Profile} (form : BackendPolicy.CallForm)
+    (callee : Option FnId) (fn : FnId) (pos : FeaturePosition) :
+    (FeatureCause.unsupportedCall (_profile := profile) form callee fn pos).feature = .call form := rfl
+
+private theorem supportsFeature_call (policy : BackendPolicy.Profile) (form : BackendPolicy.CallForm) :
+    BackendPolicy.supportsFeature policy (.call form) = BackendPolicy.supportsCall policy form := rfl
+
 private theorem typeWidthCause_features {profile : Profile} (language : CoreLanguage) (fn : FnId)
     (pos : FeaturePosition) (ty : language.operands.Ty) :
     (typeWidthCause (profile := profile) language fn pos ty).map FeatureCause.feature =
@@ -1569,13 +1589,13 @@ private theorem instFeatureCandidates_features {language : CoreLanguage}
   | synthetic origin inst =>
     cases inst <;>
       simp only [instFeatureCandidates, List.map_append, List.map_map, Function.comp_def,
-        FeatureCause.feature, typeWidthCause_features, List.map_nil]
+        feature_storage, typeWidthCause_features, List.map_nil]
   | located origin inst =>
     cases inst with
     | call callee dst args checks => exact (notCall origin callee dst args checks rfl).elim
     | _ =>
       simp only [instFeatureCandidates, List.map_append, List.map_map, Function.comp_def,
-        FeatureCause.feature, List.map_flatMap, typeWidthCause_features, List.map_cons, List.map_nil,
+        feature_width, feature_operation, feature_storage, List.map_flatMap, typeWidthCause_features, List.map_cons, List.map_nil,
         apply_ite (List.map FeatureCause.feature)]
 
 /-- An unsupported candidate of an operation in a program whose reachability and function table
@@ -1607,11 +1627,11 @@ private theorem instFeatureCandidates_relocate {language : CoreLanguage}
             have supported : BackendPolicy.supportsCall profile.policyProfile .unreachableCall = true := by
               obtain ⟨backend, _⟩ := profile.policyProfile
               cases backend <;> rfl
-            simp only [Bool.not_false, ↓reduceIte, FeatureCause.feature,
-              BackendPolicy.supportsFeature, supported, Bool.true_eq_false] at unsupported
+            simp only [Bool.not_false, ↓reduceIte, feature_call, supportsFeature_call, supported,
+              Bool.true_eq_false] at unsupported
         refine ⟨_, List.mem_append_right _ List.mem_cons_self, ?_⟩
         simp only [reachable, reaches reachable, lookup callee, Bool.not_true, Bool.false_eq_true,
-          ↓reduceIte, FeatureCause.feature]
+          ↓reduceIte, feature_call]
       · obtain ⟨other, otherMember, feature⟩ := exists_feature_of_map_eq
           (others := (dst.toList.flatMap fun d => typeWidthCause language fn pos d.1) ++
             args.flatMap fun a => typeWidthCause language fn pos a.1)
