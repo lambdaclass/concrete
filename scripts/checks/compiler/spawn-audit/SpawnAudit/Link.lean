@@ -215,14 +215,15 @@ private def linkControls (args : Array String) (objects : Array FilePath) (flags
   check "object without audited module" "linked objects do not correspond one-to-one with audited modules"
     (#[extra.toString] ++ args)
 
-private def verifyLinkInputs (moduleName : Name) (install : Lake.LeanInstall) (exe response : FilePath)
+private def readReceipt (receipt : FilePath) : IO (String × String) :=
+  return ← IO.ofExcept <| Json.parse (← IO.FS.readFile receipt) >>= fromJson?
+
+private def verifyLinkInputs (moduleName : Name) (install : Lake.LeanInstall) (exe receipt : FilePath)
     (objects : Array FilePath) (packageFlags : Array String) : IO (Array String) := do
   let rsp := exe.addExtension "rsp"
   let trace := exe.addExtension "trace"
-  let receipt := receiptPath exe
-  let bytes ← IO.FS.readBinFile response
-  let (responseHash, exeHash) ← IO.ofExcept <|
-    Json.parse (← IO.FS.readFile receipt) >>= fromJson? (α := String × String)
+  let bytes ← IO.FS.readBinFile rsp
+  let (responseHash, exeHash) ← readReceipt receipt
   unless responseHash == (← digestHex (Concrete.Artifact.Sha256.Stream.empty.update bytes)) &&
       exeHash == (← hashFile exe) do
     throw (IO.userError "link response or executable differs from the producer record")
@@ -246,15 +247,21 @@ def verifyLink (moduleName : Name) (install : Lake.LeanInstall) (exe : FilePath)
     IO (Array FilePath) := do
   let rsp := exe.addExtension "rsp"
   let packageFlags := glibcStatic.toArray.flatMap fun path => #["-static-pie", s!"-L{path}"]
-  let args ← verifyLinkInputs moduleName install exe rsp objects packageFlags
+  let receipt := receiptPath exe
+  let args ← verifyLinkInputs moduleName install exe receipt objects packageFlags
   if runControls then
     let flags := packageFlags ++ #["-L", install.leanLibDir.toString] ++ install.linkStaticFlags
     linkControls args objects flags
-    let altered := exe.addExtension s!"control-{← IO.monoNanosNow}.rsp"
+    let altered := receipt.addExtension s!"control-{← IO.monoNanosNow}"
+    let (_, exeHash) ← readReceipt receipt
     let first :: second :: rest := (← IO.FS.readFile rsp).splitOn "\n"
       | throw (IO.userError "response control needs two linked objects")
+    let otherResponse := ("\n".intercalate (second :: first :: rest)).toUTF8
+    let otherHash ← digestHex (Concrete.Artifact.Sha256.Stream.empty.update otherResponse)
+    -- Keep Lake's real response, trace and executable unchanged. Changing just the
+    -- receipt's response digest isolates the link-time binding from the object-order check.
     try
-      IO.FS.writeFile altered ("\n".intercalate (second :: first :: rest))
+      IO.FS.writeFile altered (toJson (otherHash, exeHash)).compress
       let mismatch ← (verifyLinkInputs moduleName install exe altered objects packageFlags).toBaseIO
       let .error error := mismatch | throw (IO.userError "response mismatch control passed")
       unless toString error == "link response or executable differs from the producer record" do
@@ -262,7 +269,7 @@ def verifyLink (moduleName : Name) (install : Lake.LeanInstall) (exe : FilePath)
       IO.println "ok   link control: response differs from producer record"
     finally
       IO.FS.removeFile altered
-  return #[exe.addExtension "trace", rsp, receiptPath exe, exe]
+  return #[exe.addExtension "trace", rsp, receipt, exe]
 
 def writeAuditRecord (exe : FilePath) (files : Array FilePath) : IO Unit := do
   let mut record := #[]
