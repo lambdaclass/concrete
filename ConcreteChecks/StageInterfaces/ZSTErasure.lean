@@ -190,4 +190,44 @@ theorem moveChain_account :
         [(.instruction 0, [.instruction 6])])) := by
   rw [ssaOf_eq_sparse]; decide +kernel
 
+/-- For the carrier of the registered route modified by `mutate`, and the work beside it, what the
+release checks `release` no longer runs would say of a release: whether the input passes
+`SSA.checkHandoff`, whether the output does, and whether `checkAccountsForLang` accepts the
+returned account; `none` inside when the pass declines. -/
+def releasedChecks (route : Route) (bytes : ByteArray)
+    (mutate : SSA (sliceLoweringLanguage sliceOne) profile →
+      SSA (sliceLoweringLanguage sliceOne) profile) :
+    Option (Option (Bool × Bool × Bool)) :=
+  (ssaOf route bytes).map fun (ssa, remaining) =>
+    let input := mutate ssa
+    (Concrete.SSA.ZSTErasure.pass language input remaining).1.map fun (output, witness) =>
+      (Concrete.SSA.checkHandoff (language := language) input,
+        Concrete.SSA.checkHandoff (language := language) output,
+        checkAccountsForLang (language := language) (point := .ssa) input output witness)
+
+/-- `release` no longer runs `SSA.checkHandoff` or `checkAccountsForLang`; on every release of the
+registered route both accept, as `ZSTErasure/WF.erase_wf` and
+`ZSTErasure/Account.account_accountsFor` prove for every well-formed input. -/
+theorem released_checks_agree :
+    releasedChecks .checked consume id = some (some (true, true, true)) ∧
+      releasedChecks .checked moveChain id = some (some (true, true, true)) ∧
+      releasedChecks .unchecked moveChain id = some (some (true, true, true)) ∧
+      releasedChecks .checked twoStructs id = some (some (true, true, true)) ∧
+      releasedChecks .unchecked liveAtOverflow id = some (some (true, true, true)) := by
+  unfold releasedChecks
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> (rw [ssaOf_eq_sparse]; decide +kernel)
+
+/-- The carrier with its entry renamed to a function it does not define, so not well formed. -/
+def absentEntry (ssa : SSA (sliceLoweringLanguage sliceOne) profile) :
+    SSA (sliceLoweringLanguage sliceOne) profile :=
+  { ssa with entry := { ssa.entry with name := ⟨"absent"⟩ } }
+
+/-- **The formation premise of `release_sound` is needed.** With its entry renamed, `move-chain`
+is ill formed but its certificate still checks, so the pass releases an ill-formed projection
+(whose account still checks). With the output formation check restored in `release`, the pass
+declines here. -/
+theorem absentEntry_released_illFormed :
+    releasedChecks .checked moveChain absentEntry = some (some (false, false, true)) := by
+  unfold releasedChecks absentEntry; rw [ssaOf_eq_sparse]; decide +kernel
+
 end ConcreteChecks.StageInterfaces.ZSTErasureControls

@@ -26,11 +26,11 @@ When the BIR of the carrier `buildSSA` hands off lies in the fragment of the cer
 proposed (`SSA.ZSTErasure.UnsupportedOnlyErased`, a premise on that certificate, not a
 characterization of generated programs), a released erasure's output builds BIR through the
 registered `buildBIR` that is well formed and passes the backend feature scan
-(`release_supported`). For both outcomes,
-release and decline, the same holds when the discovered certificate covers the carrier's BIR
-(`SSA.ZSTErasure.ReleaseCovers`, `release_complete_of_covers`), and so whenever that BIR has no
-unsupported feature (`release_complete_of_supported`). That discovery covers every carrier of the
-erasable fragment (`SSA.ZSTErasure.ErasableFragment`) is header obligation 2 of `SSA.ZSTErasure`.
+(`release_supported`). For both outcomes, release and decline, the same holds when the discovered
+certificate covers the carrier's BIR (`SSA.ZSTErasure.ReleaseCovers`,
+`release_complete_of_covers`), and so whenever that BIR has no unsupported feature
+(`release_complete_of_supported`). That discovery covers every carrier of the erasable fragment
+(`SSA.ZSTErasure.ErasableFragment`) is header obligation 2 of `SSA.ZSTErasure`.
 -/
 
 namespace Concrete.Driver.Slice1

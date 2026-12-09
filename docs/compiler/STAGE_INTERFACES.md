@@ -1752,12 +1752,17 @@ registers it.
 - `account` maps kept located instructions to their input indices, maps boundary and trap
   occurrences to themselves, and eliminates removed located instructions with
   `.zeroSizedRepresentation`.
-- `release` releases the projection only when `checkZST`, `SSA.checkHandoff` and
-  `checkAccountsForLang` all pass. Otherwise it declines to the identity adapter. `pass` runs
-  discovery from the work `buildSSA` left and then `release`.
-- `release_sound` proves that a released output is the projection along a valid certificate, is
-  well formed, keeps the project, entry and declarations, invents no mutable local, and is
-  accounted for.
+- `release` releases the projection with its account only when `checkZST` passes. Otherwise it
+  declines to the identity adapter. It does not run `SSA.checkHandoff` or `checkAccountsForLang`.
+  `pass` runs discovery from the work `buildSSA` left and then `release`.
+- `ZSTErasure/WF.erase_wf` proves that the projection of a well-formed carrier along a valid
+  certificate is well formed. `ZSTErasure/Account.account_accountsFor` proves that, on such a
+  carrier, `account` returns some witness and that it satisfies `AccountsForLang` for the
+  projection. The proofs decompose into 32 lemmas, produced with automated provers
+  (Goedel-Prover-V3) and Claude helpers and kernel-checked.
+- `ZSTErasure/Release.release_sound` proves that a released output of a well-formed input is
+  the projection along a valid certificate, is well formed, keeps the project, entry and
+  declarations, invents no mutable local, and is accounted for.
 
 Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from bytes:
 
@@ -1766,6 +1771,11 @@ Controls (`ConcreteChecks/StageInterfaces/ZSTErasure.lean`) use carriers from by
   live-at-overflow program build BIR, pass the scan and emit.
 - The pass declines for a program without zero-sized roots and for an escaping token.
 - The `move-chain` account is checked exactly.
+- `released_checks_agree` decides that `SSA.checkHandoff` and `checkAccountsForLang`, which
+  `release` no longer runs, accept every release of the registered route.
+  `absentEntry_released_illFormed` decides that `move-chain` with its entry renamed, which is ill
+  formed but keeps a valid certificate, is released ill formed: the formation premise of
+  `release_sound` is needed.
 - On `move-chain` the renaming check spends 13363 units and discovery 725 of one budget. At
   13362 `buildSSA` refuses. At 14087 discovery has 724 units left, the checker refuses it by its
   tick rule and the registered bundle keeps the carrier, so the feature scan refuses the BIR; at
@@ -1787,7 +1797,8 @@ registered pass. `pass_exhausted` proves that the
 pass declines when discovery exhausts the budget. `buildSSA` hands the carrier with the work it
 left, and discovery runs from that work: `Driver/Slice1.ssaStage_one_budget` proves that the
 renaming check and discovery together spend at most `profile.maxSSAWork`; `release` is not
-metered. `Driver/Slice1.release_supported` proves that when the carrier's BIR is in the fragment
+metered. `Driver/Slice1.release_supported` proves that when the BIR of the carrier `buildSSA` hands off is
+in the fragment
 of the certificate discovery proposed (`UnsupportedOnlyErased`, a premise on that certificate) a
 released output builds BIR that is `BIR.WF` with `firstUnsupported = none`.
 `Driver/Slice1.release_complete_of_covers` proves the same for both outcomes, release and

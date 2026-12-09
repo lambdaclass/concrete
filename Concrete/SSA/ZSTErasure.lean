@@ -145,6 +145,10 @@ output's formation and the account from these theorems. Every caller already has
 theorems derive it from `buildSSA` (`Driver/Slice1.release_supported` now takes the
 `buildSSA` run that produced the carrier). `account` is `none` only on an input whose function
 names or block ids repeat (`account_isSome`); `release` keeps that case, which declines.
+Controls (`ConcreteChecks/StageInterfaces/ZSTErasure`): `released_checks_agree` decides that both
+dropped checks accept every release of the registered route; `absentEntry_released_illFormed`
+decides that an ill-formed input (the entry renamed) whose certificate checks is released ill
+formed, so the formation premise of `release_sound` is needed.
 The decomposition into 32 lemmas and its proofs were produced with automated provers
 (Goedel-Prover-V3) and Claude helpers against commit 1a0dafd5e and kernel-checked; the modules
 port them with shared helpers de-duplicated, and premises the proofs did not use removed.
@@ -208,11 +212,10 @@ operations all belong to components of `certificate` (`ErasedAt`).
 and `Driver/Slice1.release_supported` states it through the registered SSA passes and `buildBIR`
 (`(registry (passes profile)).buildBIR.run (output, left) = .ok bir`), for the carrier `buildSSA`
 hands off (`formed` follows from `buildSSA_wf`) and the certificate discovery proposes from the
-work beside it. `ZSTErasure/Release.release_buildBIR`
-proves `BIR.WF` on release from a well-formed input at the existing frame-slot boundary. The
-controls
-`moveChain_inFragment` and `consume_inFragment` check the premise on the registered route;
-`consume_uncovered` checks that it fails without a certificate.
+work beside it. `ZSTErasure/Release.release_buildBIR` proves `BIR.WF` on release from a
+well-formed input at the existing frame-slot boundary. The controls `moveChain_inFragment` and
+`consume_inFragment` check the premise on the registered route; `consume_uncovered` checks that it
+fails without a certificate.
 
 ## Checked, not proved: discovery metering
 
