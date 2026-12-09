@@ -11,13 +11,18 @@ git_sandbox "$TMP/gitconfig"
 BOUNDED_PARENT="$TMP"
 source "$ROOT/scripts/checks/lib/bounded.sh"
 mkdir -p "$TMP/source" "$TMP/bin" "$TMP/project/scripts/checks/lib" "$TMP/project/scripts/proofs"
-cp "$ROOT/scripts/proofs/"{external.sh,external.pins,lake_tool.sh,lib.sh,theorems.lean,export_inventory.py} "$TMP/project/scripts/proofs/"
+cp "$ROOT/scripts/proofs/"{external.sh,external.pins,lake_tool.sh,lib.sh,theorems.lean,export_anchors.lean,export_inventory.py} "$TMP/project/scripts/proofs/"
 cp "$ROOT/scripts/checks/lib/"{gate_env.sh,git_sandbox.sh,has_match.sh,limits.sh} "$TMP/project/scripts/checks/lib/"
 cp "$ROOT/lean-toolchain" "$TMP/project/"
 # The driver compares the enumerated modules with the fixture's source inventory.
 touch "$TMP/project/ConcreteSpecEvidence.lean" "$TMP/project/ConcreteSpec.lean" "$TMP/project/Concrete.lean"
 mkdir "$TMP/project/ConcreteSpecEvidence" "$TMP/project/ConcreteSpec" "$TMP/project/Concrete"
-touch "$TMP/project/ConcreteSpec/SpecificationOnly.lean"
+touch "$TMP/project/ConcreteSpec/SpecificationOnly.lean" "$TMP/project/Concrete/CompilerOnly.lean"
+printf 'ConcreteSpec.theorem000\t\n' > "$TMP/project/scripts/proofs/axioms.golden"
+printf 'ConcreteSpec.theorem100\t\n' > "$TMP/project/scripts/proofs/evidence_axioms.golden"
+printf 'Concrete.theorem100\t\n' > "$TMP/project/scripts/proofs/compiler_axioms.golden"
+mkdir -p "$TMP/project/tests/golden"
+printf 'theorem Concrete.theorem098 axioms:\n' > "$TMP/project/tests/golden/slice0_trusted_base.txt"
 git -C "$TMP/source" init -q
 cp "$TMP/project/lean-toolchain" "$TMP/source/lean-toolchain"
 mkdir "$TMP/source/src"
@@ -76,7 +81,8 @@ case "$0" in
 esac
 FIXTURE_NAMESPACE=ConcreteSpec
 [ "$PROOF_PKG" != Concrete ] || FIXTURE_NAMESPACE=Concrete
-echo "$kind-$(basename "$file")" >> "$PHASE_LOG"
+[ -s "$file" ] || exit 93
+echo "$kind-$(basename "$(dirname "$file")")-$(basename "$file")" >> "$PHASE_LOG"
 case "$file" in
   */swapped.ndjson)
     if [ "$kind" = conleche ]; then echo "type mismatch in theorem ${FIXTURE_NAMESPACE}.theorem001 "; else echo 'assertion failed: self.def_eq'; fi
@@ -150,10 +156,12 @@ case "${0##*/} $*" in
     if [ "$PROOF_PKG" = Concrete ]; then
       [ "${PROOF_ROOT_ENV:-}" = 1 ] || exit 91
       case "$PROOF_MODE" in
-        imported|environment) printf '%s\n' Concrete ;;
-        encoded|root-encoded)
+        imported|environment)
+          printf '%s\n' Concrete
+          if [ "${FIXTURE_OMIT_COMPILER:-0}" = 0 ]; then printf '%s\n' Concrete.CompilerOnly; fi ;;
+        encoded)
           for i in $(seq 0 100); do
-            if [ "$PROOF_MODE" = encoded ] && [ "${FIXTURE_OMIT_COMPILER:-0}" = 1 ] && [ "$i" = 100 ]; then
+            if { [ "${FIXTURE_OMIT_COMPILER:-0}" = 1 ] || [ "${FIXTURE_OMIT_MODULE_THEOREM:-0}" = 1 ]; } && [ "$i" = 99 ]; then
               continue
             fi
             printf 'Concrete.theorem%03d\ts8:Concretes10:theorem%03d\n' "$i" "$i"
@@ -163,6 +171,11 @@ case "${0##*/} $*" in
         *) exit 91 ;;
       esac
       exit 0
+    fi
+    if [[ "$2" == */control-* ]]; then
+      [ "${PROOF_ROOT_ENV:-}" != 1 ] || exit 91
+    else
+      [ "${PROOF_ROOT_ENV:-}" = 1 ] || exit 91
     fi
     case "$PROOF_MODE" in
       imported)
@@ -200,6 +213,17 @@ case "${0##*/} $*" in
         printf 's12:ConcreteSpecs10:theorem000\tA\ns12:ConcreteSpecs10:theorem001\tB\n' ;;
       *) exit 91 ;;
     esac ;;
+  'lake env lean --run scripts/proofs/export_anchors.lean '*)
+    while IFS= read -r name; do
+      case "$name" in
+        ConcreteSpec.theorem*) printf '\ts12:ConcreteSpecs10:%s\n' "${name#*.}" ;;
+        Concrete.theorem*) printf '\ts8:Concretes10:%s\n' "${name#*.}" ;;
+        *) exit 91 ;;
+      esac
+    done < "$5"
+    if grep -qxF Concrete.CompilerOnly "$6"; then
+      printf 'Concrete.CompilerOnly\ts8:Concretes10:theorem099\n'
+    fi ;;
   'lake env '*/lean4export*) shift; exec "$@" ;;
   *) echo 'FAIL: ambient lake used for an external tool' >&2; exit 91 ;;
 esac
@@ -299,7 +323,7 @@ run_driver() {
   local diagnostic=$1
   local expected_rc=${2:-1}
   local rc=0
-  (cd "$TMP/project/scripts" && bounded_run 30 -- bash proofs/external.sh) > "$TMP/out" 2>&1 || rc=$?
+  (cd "$TMP/project/scripts" && bounded_run 30 -- bash proofs/external.sh "${FIXTURE_TARGET:-both}") > "$TMP/out" 2>&1 || rc=$?
   if bounded_is_incomplete "$rc"; then bounded_gate_status; exit 1; fi
   if [ "$rc" != "$expected_rc" ] || ! grep -qF "$diagnostic" "$TMP/out"; then
     cat "$TMP/out"; echo "FAIL: expected refusal at $diagnostic, rc=$rc"; exit 1
@@ -339,9 +363,22 @@ rm -rf "$CONCRETE_EXT_TOOLS"
 # and Cargo must see a registry symlink that resolves to an existing directory.
 CONCRETE_EXT_TOOLS=../tools CONCRETE_EXT_ELAN=../bin/elan \
   run_driver 'con-leche runs as --verified --jobs=1 at every call site' 0
-# Check obligations by phase, without relying on the placement of source lines.
-for phase in project population-encoded exporter population-decls population-heads conleche-spec.ndjson nanoda-spec.ndjson conleche-compiler.ndjson nanoda-compiler.ndjson; do
+# Each checker sees the pristine and corrupted streams of each target separately.
+for phase in project population-encoded exporter population-decls population-heads; do
   grep -qxF "$phase" "$PHASE_LOG"
+done
+for target in spec compiler; do
+  for checker in conleche nanoda; do
+    for stream in "$target" swapped cut dropped; do
+      grep -qxF "$checker-$target-$stream.ndjson" "$PHASE_LOG"
+    done
+  done
+done
+for target in spec compiler; do
+  : > "$PHASE_LOG"
+  FIXTURE_TARGET="$target" run_driver 'PROOF-EXTERNAL:' 0
+  [ "$(grep -c '^exporter$' "$PHASE_LOG")" = 1 ]
+  grep -qxF "conleche-$target-$target.ndjson" "$PHASE_LOG"
 done
 printf 'lean4export\ncon-leche\nnanoda\n' > "$TMP/expected"
 cmp "$TMP/expected" "$DISPATCH_LOG"
@@ -357,19 +394,36 @@ FIXTURE_INCOMPLETE_ENUMERATOR=1 run_driver 'source modules outside the export th
 head -n -2 "$FIXTURE_STREAM" > "$TMP/spec-only.ndjson"
 : > "$PHASE_LOG"
 FIXTURE_OMIT_EVIDENCE=1 FIXTURE_STREAM="$TMP/spec-only.ndjson" \
-  run_driver 'theorems missing from the export selection: s12:ConcreteSpecs10:theorem100'
-! grep -qxF exporter "$PHASE_LOG"
+  run_driver 'export missing independent anchors: golden theorem s12:ConcreteSpecs10:theorem100'
+! grep -q '^conleche-' "$PHASE_LOG"
 # The gate refuses an entirely empty combined selection before calling the exporter.
-FIXTURE_EMPTY_SELECTION=1 run_driver 'theorems missing from the export selection:'
+FIXTURE_EMPTY_SELECTION=1 run_driver 'population: 0 rows'
 ! grep -qxF exporter "$PHASE_LOG"
 # A complete selection also cannot mask an exporter that drops the evidence theorem.
 FIXTURE_STREAM="$TMP/spec-only.ndjson" \
   run_driver 'theorems missing from the export: s12:ConcreteSpecs10:theorem100'
-# Compiler inventory and stream omissions are checked independently of the spec/evidence export.
-FIXTURE_OMIT_COMPILER=1 run_driver 'theorems missing from the export selection: s8:Concretes10:theorem100'
+# Losing a whole compiler module from the root also removes its theorem from the
+# selector. The source list stays complete and must reject that shared failure.
+: > "$PHASE_LOG"
+FIXTURE_TARGET=compiler FIXTURE_OMIT_COMPILER=1 \
+  run_driver 'source modules outside the export root: Concrete.CompilerOnly'
+! grep -qxF exporter "$PHASE_LOG"
+# If the root still reports the module but loses its theorem, the module-local
+# anchor must fail even when the selector and exporter agree.
+sed '/"str": "theorem099"/,+1d' "$FIXTURE_COMPILER_STREAM" > "$TMP/missing-module-theorem.ndjson"
+FIXTURE_TARGET=compiler FIXTURE_OMIT_MODULE_THEOREM=1 FIXTURE_COMPILER_STREAM="$TMP/missing-module-theorem.ndjson" \
+  run_driver 'export missing independent anchors: source module Concrete.CompilerOnly'
 head -n -2 "$FIXTURE_COMPILER_STREAM" > "$TMP/incomplete-compiler.ndjson"
 FIXTURE_COMPILER_STREAM="$TMP/incomplete-compiler.ndjson" \
   run_driver 'theorems missing from the export: s8:Concretes10:theorem100'
+# A failed compiler corruption generator must stop before either checker sees it.
+sed '/^import json, os, re, sys$/a if sys.argv[1].endswith("/compiler.ndjson"): sys.exit(7)' \
+  "$TMP/driver" > "$TMP/project/scripts/proofs/external.sh"
+: > "$PHASE_LOG"
+run_driver 'could not generate the cut export'
+grep -qxF 'conleche-spec-dropped.ndjson' "$PHASE_LOG"
+! grep -xE '(conleche|nanoda)-compiler-(cut|dropped)\.ndjson' "$PHASE_LOG"
+cp "$TMP/driver" "$TMP/project/scripts/proofs/external.sh"
 # A complete stream still fails when it declares an axiom outside the allowlist.
 {
   cat "$FIXTURE_COMPILER_STREAM"

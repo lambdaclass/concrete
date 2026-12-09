@@ -15,8 +15,6 @@ source): every constant in the selected library. The proof-integrity checks
   PROOF_MODE=encoded …
       one line per theorem: `<name as Lean writes it>\t<encoded name>` (encoding below). The first is
       what lean4export reads on its command line; the second is what the stream is compared by.
-  PROOF_MODE=root-encoded …
-      the same inventory read independently from the selected export root's import.
   PROOF_ROOT_ENV=1 …
       use the export root's environment for encoded, heads and environment modes. Importing evidence alongside
       Concrete can assign shared generated equations to a different module (ISS-0085).
@@ -206,9 +204,20 @@ def rowSafe : Name → Bool
     throwError s!"unknown PROOF_PKG '{pkgString}'"
   let pkg := Name.mkSimple pkgString
   let mode := (← IO.getEnv "PROOF_MODE").getD "theorems"
-  unless ["theorems", "encoded", "root-encoded", "constants", "modules", "generated", "imported", "environment", "decls", "heads",
+  unless ["theorems", "encoded", "constants", "modules", "generated", "imported", "environment", "decls", "heads",
       "examples"].contains mode do
     throwError s!"unknown PROOF_MODE '{mode}'"
+  let importRoot : IO Environment := do
+    let root := if pkg == `SpecAndEvidence then `ConcreteSpecEvidence else pkg
+    let arts ← match ← IO.getEnv "PROOF_SETUP" with
+      | some path => pure (← ModuleSetup.load path).importArts
+      | none => pure {}
+    importModules #[{ module := root }] {} (arts := arts)
+  let env ← if ["decls", "imported"].contains mode ||
+      ((← IO.getEnv "PROOF_ROOT_ENV") == some "1" &&
+        ["encoded", "heads", "environment"].contains mode) then
+    importRoot
+  else pure env
   -- Fail closed, once, before any mode writes a row: every constant and module name of the
   -- environment (the population, the axioms its constants depend on, the inductive heads of
   -- `heads`, the modules) must be writable. One check covers every mode.
@@ -218,24 +227,13 @@ def rowSafe : Name → Bool
   for m in env.header.moduleNames do
     unless rowSafe m do
       throwError s!"theorems.lean: a module name holds a control character: {repr (toString m)}"
-  let importRoot : IO Environment := do
-    let root := if pkg == `SpecAndEvidence then `ConcreteSpecEvidence else pkg
-    let arts ← match ← IO.getEnv "PROOF_SETUP" with
-      | some path => pure (← ModuleSetup.load path).importArts
-      | none => pure {}
-    importModules #[{ module := root }] {} (arts := arts)
-  let env ← if (← IO.getEnv "PROOF_ROOT_ENV") == some "1" &&
-      ["encoded", "heads", "environment"].contains mode then
-    importRoot
-  else pure env
   if mode == "decls" then
     let some path ← IO.getEnv "PROOF_NAMES" | throwError "PROOF_MODE=decls needs PROOF_NAMES"
     let some out ← IO.getEnv "PROOF_OUT" | throwError "PROOF_MODE=decls needs PROOF_OUT"
     let wanted : Std.HashSet String := Std.HashSet.ofList
       ((← IO.FS.lines path).toList.filter (· != ""))
-    let exported ← importRoot
     let mut found : Std.HashMap String (Name × ConstantInfo) := {}
-    for (n, ci) in exported.constants.map₁.toList ++ exported.constants.map₂.toList do
+    for (n, ci) in env.constants.map₁.toList ++ env.constants.map₂.toList do
       let s := enc n
       if wanted.contains s then
         if found.contains s then throwError s!"two constants encode as {s}"
@@ -259,20 +257,10 @@ def rowSafe : Name → Bool
         if s.startsWith "⟪example⟫" then
           rows := rows.push s!"{n}\t{" ".intercalate (((← collectAxioms n).map toString).qsort (· < ·)).toList}"
   else if mode == "imported" || mode == "environment" then
-    let closure ← if mode == "imported" then importRoot else pure env
-    for m in closure.header.moduleNames do
+    for m in env.header.moduleNames do
       if m.getRoot == pkg || (pkg == `SpecAndEvidence &&
           (m.getRoot == `ConcreteSpec || m.getRoot == `ConcreteSpecEvidence)) then
         rows := rows.push (nm m)
-  else if mode == "root-encoded" then
-    let root ← importRoot
-    for (n, ci) in root.constants.map₁.toList ++ root.constants.map₂.toList do
-      let some i := root.getModuleIdxFor? n | continue
-      let some m := root.header.moduleNames[i.toNat]? | continue
-      if m.getRoot == pkg && (ci matches .thmInfo _) then
-        unless rowSafe n do
-          throwError s!"theorems.lean: a constant name holds a control character: {repr (toString n)}"
-        rows := rows.push s!"{n}\t{enc n}"
   else
     let consts := env.constants.map₁.toList ++ env.constants.map₂.toList
     for (n, ci) in consts do

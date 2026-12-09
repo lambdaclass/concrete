@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -28,7 +29,13 @@ BUILD_OUTPUTS = ("artifact-name", "artifact-key", "artifact-sha256")
 PROOF_BUILD_ACTION_DIR = ".github/actions/proof-build"
 PROOF_BUILD_ACTION_USE = f"./{PROOF_BUILD_ACTION_DIR}"
 # Jobs that check the Lean build of this run instead of building their own.
-BUILD_READERS = frozenset({"spec", "proof-axioms", "proof-trust-ban", "kernel-replay", "external-recheck"})
+COMPILER_RECHECK = "external-recheck-compiler"
+COMPILER_RECHECK_NAME = "External re-check (compiler)"
+COMPILER_RECHECK_IF = "${{ github.event_name != 'pull_request' }}"
+BUILD_READERS = frozenset({
+    "spec", "proof-axioms", "proof-trust-ban", "kernel-replay",
+    "external-recheck-spec", COMPILER_RECHECK,
+})
 # An empty artifact name downloads every artifact of the run; the fallback makes a missing name fail.
 ARCHIVE_NAME_GUARD = "${{ inputs.artifact-name || 'missing-lake-build' }}"
 
@@ -90,6 +97,10 @@ def check_inventory(workflow, names):
     expanded = []
     for job_id in sorted(gate_ids):
         job = jobs[job_id]
+        if job_id == COMPILER_RECHECK and (
+            job["name"] != COMPILER_RECHECK_NAME or job.get("if") != COMPILER_RECHECK_IF
+        ):
+            raise ValueError(f"{job_id}: must skip only on pull requests")
         matrix = job.get("strategy", {}).get("matrix")
         if matrix is not None and (set(matrix) != {"include"} or not matrix["include"]):
             raise ValueError(f"{job_id}: use a nonempty include-only matrix")
@@ -160,7 +171,7 @@ def check_test_shards(workflow):
     return len(rows)
 
 
-def require_success(names, pages):
+def require_success(names, pages, event=None):
     conclusions = {}
     for page in pages:
         for job in page["jobs"]:
@@ -173,7 +184,10 @@ def require_success(names, pages):
 
     problems = [
         f"{name}: {conclusions.get(name, 'missing')}"
-        for name in names if conclusions.get(name) != "success"
+        for name in names if conclusions.get(name) != "success" and not (
+            event == "pull_request" and name == COMPILER_RECHECK_NAME
+            and conclusions.get(name) == "skipped"
+        )
     ]
     problems.extend(f"{name}: unlisted" for name in sorted(set(conclusions) - set(names)))
     if problems:
@@ -206,7 +220,8 @@ def check_build_wiring(workflow, proof_build_action):
         elif needs != [BUILD_JOB]:
             # Each reader reports on its own: a failure in another job must not skip it.
             problems.append(f"{WORKFLOW}: {job_id} must need only {BUILD_JOB}, not {', '.join(needs)}")
-        if "continue-on-error" in job or "if" in job:
+        expected_if = COMPILER_RECHECK_IF if job_id == COMPILER_RECHECK else None
+        if "continue-on-error" in job or job.get("if") != expected_if:
             problems.append(f"{WORKFLOW}: {job_id} reads the Lean build and must not be skippable or soft-fail")
         for step in restores:
             if "continue-on-error" in step or "if" in step:
@@ -1509,7 +1524,7 @@ def check_workflows(names):
     reader_control("a soft-failing restore step", "without a soft-fail",
                    lambda job, step: step.update({"continue-on-error": "true"}))
     reader_control("a conditional restore step", "without a soft-fail",
-                   lambda job, step: step.update({"if": "always()"}), job="external-recheck")
+                   lambda job, step: step.update({"if": "always()"}), job="external-recheck-spec")
     reader_control("a soft-failing reader job", "must not be skippable or soft-fail",
                    lambda job, step: job.update({"continue-on-error": "true"}), job="kernel-replay")
     reader_control("a restore fed another key", "must pass exactly",
@@ -1674,7 +1689,7 @@ def check_workflows(names):
 
     # Control: exclusion pattern in external tool cache key is also rejected.
     excluded_ext = copy.deepcopy(workflow)
-    ext_cache = next(step for step in excluded_ext["jobs"]["external-recheck"]["steps"]
+    ext_cache = next(step for step in excluded_ext["jobs"]["external-recheck-spec"]["steps"]
                      if step.get("uses", "").startswith("actions/cache@"))
     ext_cache["with"]["key"] = (
         "${{ runner.os }}-concrete-ext-${{ hashFiles('scripts/proofs/external.pins', '!scripts/proofs/external.pins') }}"
@@ -1707,7 +1722,7 @@ def check_workflows(names):
     )
 
     restore_keys_ext = copy.deepcopy(workflow)
-    ext_cache = next(step for step in restore_keys_ext["jobs"]["external-recheck"]["steps"]
+    ext_cache = next(step for step in restore_keys_ext["jobs"]["external-recheck-spec"]["steps"]
                      if step.get("uses", "").startswith("actions/cache@"))
     ext_cache["with"]["restore-keys"] = "${{ runner.os }}-concrete-ext-"
     expect_failure(
@@ -2405,13 +2420,23 @@ def check_workflows(names):
         changed = [dict(job, conclusion=conclusion) if job["name"] == name else job for job in jobs]
         expect_failure(require_success, f"{name}: {conclusion}", names, [{"jobs": changed}])
     expect_failure(require_success, f"{names[-1]}: missing", names, [{"jobs": jobs[:-1]}])
+    skipped_compiler = [{"jobs": [
+        dict(job, conclusion="skipped") if job["name"] == COMPILER_RECHECK_NAME else job
+        for job in jobs
+    ]}]
+    require_success(names, skipped_compiler, "pull_request")
+    expect_failure(require_success, f"{COMPILER_RECHECK_NAME}: skipped",
+                   names, skipped_compiler, "merge_group")
+    missing_compiler = [{"jobs": [job for job in jobs if job["name"] != COMPILER_RECHECK_NAME]}]
+    expect_failure(require_success, f"{COMPILER_RECHECK_NAME}: missing",
+                   names, missing_compiler, "pull_request")
 
 
 def main():
     names = gate_names()
     if sys.argv[1:] == ["verdict"]:
-        require_success(names, json.load(sys.stdin))
-        print(f"All {len(names)} landing gate jobs succeeded.")
+        require_success(names, json.load(sys.stdin), os.environ.get("GITHUB_EVENT_NAME"))
+        print("All applicable landing gate jobs succeeded.")
     elif not sys.argv[1:]:
         check_workflows(names)
     else:

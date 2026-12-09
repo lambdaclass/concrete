@@ -11,7 +11,9 @@ Oracle (GitHub-hosted fetch + smoke)
 Proof axioms
 Proof trust ban (sorry, native_decide)
 Kernel replay (leanchecker)
-External re-check (con-leche, nanoda)
+External re-check (spec and evidence)
+# The compiler job is skipped on pull_request and required on merge_group.
+External re-check (compiler)
 Tests (x86-64, gates)
 Tests (x86-64, rows)
 Tests (aarch64-macos, gates)

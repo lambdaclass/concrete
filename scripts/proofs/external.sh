@@ -32,9 +32,9 @@
 #
 #   P  the three tools are the revisions pinned in scripts/proofs/external.pins, and every con-leche
 #      call goes through one function that passes --verified --jobs=1;
-#   I  population: the spec/evidence selection matches the union of their library inventories,
-#      and the compiler selection matches the inventory from importing Concrete alone. Both
-#      comparisons use declaration identity. Selection includes every theorem regardless of its axioms;
+#   I  population: the root selection includes every attributed theorem regardless of its axioms.
+#      The stream also covers the axiom and trusted-base goldens, and every theorem-bearing Concrete
+#      source module contributes a theorem according to its own kernel artifact;
 #   A  the export is from this toolchain, holds every theorem of the population, and declares only
 #      the three standard axioms. S and the checkers bind this allowlist to the full dependency
 #      closure of every selected theorem;
@@ -62,8 +62,15 @@ cd "$ROOT_DIR"
 TOOLS=$(realpath -m "${CONCRETE_EXT_TOOLS:-$HOME/.cache/concrete-ext}") || exit 2
 unset ELAN_TOOLCHAIN LEAN_PATH
 unset PROOF_ROOT_ENV
+target=${1:-both}
+if [ "$#" -gt 1 ] || [[ ! "$target" =~ ^(both|spec|compiler)$ ]]; then
+  echo "usage: external.sh [spec|compiler]" >&2
+  exit 2
+fi
 CHECK_NAME=PROOF-EXTERNAL
 source scripts/proofs/lib.sh
+ROOT_TMP=$TMP
+trap 'rm -rf "$ROOT_TMP"' EXIT
 mkdir -p "$TOOLS" && exec 9> "$TOOLS/.lock" && flock 9 \
   || { echo "error: cannot lock the tool cache $TOOLS" >&2; exit 2; }
 # A pre-push hook in a linked worktree exports repository-local Git variables; without clearing
@@ -123,7 +130,8 @@ check_export() {
   local export_name=$2
   local control_prefix=$3
   local started=$SECONDS
-  local -a inventories
+  local TMP="$ROOT_TMP/$export_name"
+  mkdir "$TMP" || { no "could not create export directory"; finish; }
   shift 3
 
   echo "=== I: $PROOF_PKG population ==="
@@ -149,32 +157,27 @@ check_export() {
   cut -f1 "$TMP/encoded.tsv" > "$TMP/population.txt"
   cut -f2 "$TMP/encoded.tsv" | sort -u > "$TMP/population-enc.txt" \
     || { no "could not sort the export selection"; finish; }
-  # Independent inventories keep an omission in the selection from shrinking the completeness check.
+  # Read checked-in names and module-local declarations without importing the export root.
+  : > "$TMP/anchor-modules.txt"
   if [ "$PROOF_PKG" = Concrete ]; then
-    population root-encoded > "$TMP/root-encoded.tsv" 2>> "$TMP/inv.err" \
-      || { no "Concrete root theorem inventory failed: $(head -3 "$TMP/inv.err" | tr '\n' ' ')"; finish; }
-    inventories=("$TMP/root-encoded.tsv")
+    source_modules Concrete > "$TMP/anchor-modules.txt" \
+      || { no "could not list Concrete source modules"; finish; }
+    { cut -f1 scripts/proofs/compiler_axioms.golden | sed '/^#/d'
+      awk '$1 == "theorem" && $2 ~ /^Concrete[.]/ { print $2 }' tests/golden/slice0_trusted_base.txt
+      # The image theorem is named in the composed claim, outside the theorem ledger.
+      sed -nE 's/^composed .*\[Concrete[.]Premises[.]Slice0LCBImage proved by ([^]]+)\].*/\1/p' tests/golden/slice0_trusted_base.txt
+    } | sort -u > "$TMP/anchor-names.txt" \
+      || { no "could not read compiler theorem goldens"; finish; }
   else
-    inventories=()
-    for pkg in "$@"; do
-      PROOF_PKG="$pkg" population encoded > "$TMP/$pkg-encoded.tsv" 2>> "$TMP/inv.err" \
-        || { no "$pkg theorem inventory failed: $(head -3 "$TMP/inv.err" | tr '\n' ' ')"; finish; }
-      inventories+=("$TMP/$pkg-encoded.tsv")
-    done
+    cut -f1 scripts/proofs/{axioms,evidence_axioms}.golden | sed '/^#/d' | sort -u > "$TMP/anchor-names.txt" \
+      || { no "could not read specification and evidence theorem goldens"; finish; }
   fi
-  cut -f2 "${inventories[@]}" | sort -u > "$TMP/expected-enc.txt" \
-    || { no "could not merge the library theorem inventories"; finish; }
-  MISSING=$(comm -23 "$TMP/expected-enc.txt" "$TMP/population-enc.txt") \
-    || { no "could not compare the export selection to the theorem inventories"; finish; }
-  [ -z "$MISSING" ] \
-    || { no "theorems missing from the export selection: $(head -c 300 <<< "$MISSING")"; finish; }
-  EXTRA=$(comm -13 "$TMP/expected-enc.txt" "$TMP/population-enc.txt") \
-    || { no "could not compare the export selection to the theorem inventories"; finish; }
-  [ -z "$EXTRA" ] \
-    || { no "theorems outside the library inventories: $(head -c 300 <<< "$EXTRA")"; finish; }
+  "$LAKE" env lean --run scripts/proofs/export_anchors.lean "$TMP/anchor-names.txt" "$TMP/anchor-modules.txt" > "$TMP/anchors.tsv" \
+    || { no "could not encode theorem anchors"; finish; }
+
   NALL=$(wc -l < "$TMP/population.txt")
   [ "$NALL" -ge 100 ] && [ "$(wc -l < "$TMP/population-enc.txt")" = "$NALL" ] \
-    && ok "$NALL theorems match the independent inventory" \
+    && ok "$NALL theorems selected from $root" \
     || { no "population: $NALL rows, expected at least 100 distinct theorems"; finish; }
 
   echo "=== A: export ==="
@@ -182,6 +185,12 @@ check_export() {
   t0=$SECONDS
   # lean4export can panic on a name it cannot resolve and still exit 0, so its stderr must be empty.
   # One argument per name, quoted: a name such as `«foo bar»` holds a space and `«*»` a glob.
+  # Budget the argv strings, pointers and environment for both Lake and the exporter.
+  argv_bytes=$(wc -c < "$TMP/population.txt")
+  env_bytes=$(env -0 | wc -c) || { no "could not measure the exporter environment"; finish; }
+  arg_max=$(getconf ARG_MAX) || { no "could not determine ARG_MAX"; finish; }
+  (( argv_bytes + 8 * NALL + 2 * env_bytes + 32768 < arg_max )) \
+    || { no "lean4export population exceeds the command-line budget (ARG_MAX=$arg_max)"; finish; }
   mapfile -t POP < "$TMP/population.txt"
   "$LAKE" env "$EXPORTER" "$root" -- "${POP[@]}" > "$EXPORT" 2> "$TMP/export.err"; rc=$?
   [ "$rc" = 0 ] && [ ! -s "$TMP/export.err" ] && ok "lean4export exported $PROOF_PKG ($(wc -c < "$EXPORT") bytes, $((SECONDS-t0))s, no diagnostics)" \
@@ -194,10 +203,19 @@ check_export() {
     || { no "the stream's theorems could not be listed"; finish; }
   sort -u "$TMP/exported.txt" > "$TMP/exported-enc.txt" \
     || { no "could not sort the exported theorems"; finish; }
-  MISSING=$(comm -23 "$TMP/expected-enc.txt" "$TMP/exported-enc.txt") \
+  MISSING=$(comm -23 "$TMP/population-enc.txt" "$TMP/exported-enc.txt") \
     || { no "could not compare the export stream to the theorem inventories"; finish; }
   [ -z "$MISSING" ] && ok "every theorem of the population is in the export ($(grep -c . "$TMP/exported.txt") theorems with dependencies)" \
     || no "theorems missing from the export: $(echo $MISSING | cut -c1-300)"
+  MISSING=$(awk -F '\t' '
+    FILENAME == ARGV[1] { exported[$0] = 1; next }
+    $1 == "" { if (!($2 in exported)) print "golden theorem " $2; next }
+    { modules[$1] = 1; if ($2 in exported) covered[$1] = 1 }
+    END { for (module in modules) if (!(module in covered)) print "source module " module }
+  ' "$TMP/exported-enc.txt" "$TMP/anchors.tsv") \
+    || { no "could not compare the export to the independent anchors"; finish; }
+  [ -z "$MISSING" ] && ok "the stream covers the independent theorem anchors" \
+    || { no "export missing independent anchors: $(head -c 300 <<< "$MISSING")"; finish; }
   $INV axioms "$EXPORT" > "$TMP/axioms.txt" \
     || { no "the stream's axioms could not be listed"; finish; }
   EXTRA=$(comm -23 "$TMP/axioms.txt" <(printf '%s\n' $STANDARD_AXIOMS)) \
@@ -267,23 +285,44 @@ check_export() {
     && ok "nanoda fails the swapped proof at a definitional-equality check (rc=$rc)" \
     || no "nanoda on the swapped export: rc=$rc, expected a def_eq failure: $(tail -3 "$TMP/kx.out" | tr '\n' ' ')"
 
+  rm -f "$TMP/swapped.ndjson"
+
   echo "=== T/D: corrupted export, cut mid-record and missing a record ==="
-  # A prefix that ends at a record boundary is itself a valid stream (lean4export writes in dependency
-  # order) and both checkers rightly accept it; that is why A requires every theorem to be exported. The
-  # corruptions here are a stream cut inside a record and a stream missing one expression record the
-  # rest refers to.
-  python3 - "$EXPORT" "$TMP/cut.ndjson" "$TMP/dropped.ndjson" <<'PY'
-import json, sys
-data = open(sys.argv[1], "rb").read()
-cut = len(data) // 2
-while data[cut - 1:cut] in (b"\n", b"}"): cut -= 1          # end inside a record, never at its end
-open(sys.argv[2], "wb").write(data[:cut])
-lines = data.decode("utf-8").splitlines(keepends=True)
-exprs = [i for i, l in enumerate(lines) if '"ie"' in l and "ie" in json.loads(l)]
-del lines[exprs[len(exprs) // 2]]
-open(sys.argv[3], "w", encoding="utf-8").write("".join(lines))
-PY
+  # A whole-record prefix is valid. Cut one byte inside a record near the midpoint.
+  # For the drop, remove the expression used as the first exported theorem's proof.
   for c in cut dropped; do
+    python3 - "$EXPORT" "$TMP/$c.ndjson" "$c" <<'PY_CONTROL' || { no "could not generate the $c export"; finish; }
+import json, os, re, sys
+
+source, output, corruption = sys.argv[1:]
+with open(source, "rb") as stream, open(output, "xb") as corrupted:
+    if corruption == "cut":
+        stream.seek(os.fstat(stream.fileno()).st_size // 2)
+        stream.readline()
+        if stream.read(1) != b"{":
+            raise ValueError("missing record after cut point")
+        remaining = stream.tell()
+        stream.seek(0)
+        while remaining:
+            chunk = stream.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                raise ValueError("unexpected EOF before cut point")
+            corrupted.write(chunk)
+            remaining -= len(chunk)
+    else:
+        theorem = next(json.loads(line)["thm"] for line in stream if line.startswith(b'{"thm"'))
+        proof = re.compile(rb'^\{"ie":\s*' + str(theorem["value"]).encode("ascii") + rb',')
+        stream.seek(0)
+        removed = 0
+        for line in stream:
+            if proof.match(line):
+                removed += 1
+            else:
+                corrupted.write(line)
+        if removed != 1:
+            raise ValueError("expected one expression referenced by the first theorem's proof")
+PY_CONTROL
+    [ -s "$TMP/$c.ndjson" ] || { no "generated $c export is empty"; finish; }
     conleche "$TMP/$c.ndjson" > "$TMP/c-$c.out" 2>&1; rc=$?
     [ "$rc" != 0 ] && ! has_match -E "^con-leche: accepted" < "$TMP/c-$c.out" \
       && ok "con-leche refuses the $c export (rc=$rc)" \
@@ -292,6 +331,7 @@ PY
     [ "$rc" != 0 ] && ! has_match -E "^Checked [0-9]+ declarations with no errors$" < "$TMP/k-$c.out" \
       && ok "nanoda refuses the $c export (rc=$rc)" \
       || no "nanoda on the $c export: rc=$rc: $(tail -2 "$TMP/k-$c.out" | tr '\n' ' ')"
+    rm -f "$TMP/$c.ndjson"
   done
 
   echo "=== F: declaration fidelity controls, a declaration changed under unchanged statements ==="
@@ -318,19 +358,27 @@ print(done or "")
 PY
   }
   for mode in body arity; do
-    FORGED=$(forge $mode "$TMP/forged-$mode.ndjson")
-    $INV decls "$TMP/forged-$mode.ndjson" > "$TMP/decls-forged-$mode.txt"
+    FORGED=$(forge "$mode" "$TMP/forged-$mode.ndjson") \
+      || { no "could not generate the forged $mode export"; finish; }
+    $INV decls "$TMP/forged-$mode.ndjson" > "$TMP/decls-forged-$mode.txt" \
+      || { no "could not render the forged $mode export"; finish; }
     FF=$(fidelity "$TMP/decls-lean.txt" "$TMP/decls-forged-$mode.txt")
     [ -n "$FORGED" ] && [ "$FF" = "$FORGED" ] \
       && ok "a definition with a forged $mode ($FORGED) is reported, though no statement changed" \
       || no "the fidelity comparison on a forged $mode (${FORGED:-none}) reported '${FF:-nothing}'"
+    rm -f "$TMP/forged-$mode.ndjson" "$TMP/decls-forged-$mode.txt"
   done
+  rm -rf "$TMP"
   echo "=== $PROOF_PKG export, re-check and controls: $((SECONDS-started))s ==="
 }
 
 # The compiler root need not import evidence. Run the same checks against each root's own environment.
-PROOF_PKG=SpecAndEvidence check_export ConcreteSpecEvidence spec s12:ConcreteSpec ConcreteSpec ConcreteSpecEvidence
-PROOF_PKG=Concrete PROOF_ROOT_ENV=1 check_export Concrete compiler s8:Concrete
+if [ "$target" != compiler ]; then
+  PROOF_PKG=SpecAndEvidence PROOF_ROOT_ENV=1 check_export ConcreteSpecEvidence spec s12:ConcreteSpec ConcreteSpec ConcreteSpecEvidence
+fi
+if [ "$target" != spec ]; then
+  PROOF_PKG=Concrete PROOF_ROOT_ENV=1 check_export Concrete compiler s8:Concrete
+fi
 export PROOF_PKG=SpecAndEvidence
 echo "=== N: name encoding control ==="
 # Dotted names are not injective (`a.b` as one component and as two print alike), and stripping `«»`

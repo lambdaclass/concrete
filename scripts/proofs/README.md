@@ -12,8 +12,18 @@ imports `ConcreteSpec`. The specification's import boundary excludes evidence.
 The external check exports both theorem populations together and exports the
 compiler's `Concrete` theorem population separately. The two exports use their
 own root environments. Each includes private and generated theorems and all the
-declarations they depend on. Selecting every theorem keeps the population
-complete when the dependencies of a headline theorem change.
+declarations they depend on. Each stream must contain every theorem in its
+axiom goldens. The compiler stream must also contain the Slice 0 trusted-base
+theorems and at least one theorem from each theorem-bearing Concrete source
+module. The module check reads declarations directly from the per-module
+kernel artifacts, including private declarations and shared realizations.
+
+Run `bash scripts/proofs/external.sh spec` or
+`bash scripts/proofs/external.sh compiler` in `nix develop .#extcheck`.
+The default runs both. Each pass deletes its corruptions after their assertions
+and removes the pristine stream before the next pass starts. CI runs the two
+jobs in parallel after the Lean build on merge candidates. Pull requests run
+the spec and evidence job.
 
 On the December 8, 2026 Linux measurement with Lean 4.35.0 and
 `LEAN_NUM_THREADS=4`, the `Concrete` export selected 13,197 theorems and
