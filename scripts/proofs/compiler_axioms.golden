@@ -6333,20 +6333,20 @@ Concrete.NativeImage.Elf64.PT_GNU_STACK.eq_1
 Concrete.NativeImage.Elf64.PT_INTERP.eq_1	
 Concrete.NativeImage.Elf64.PT_LOAD.eq_1	
 Concrete.NativeImage.Elf64.PT_NULL.eq_1	
-Concrete.NativeImage.Elf64.ParseFacts.entry	propext
-Concrete.NativeImage.Elf64.ParseFacts.entryExecutable	propext
-Concrete.NativeImage.Elf64.ParseFacts.header	propext
-Concrete.NativeImage.Elf64.ParseFacts.overlap	propext
-Concrete.NativeImage.Elf64.ParseFacts.phdrRow	propext
-Concrete.NativeImage.Elf64.ParseFacts.phdrRowOk	propext
-Concrete.NativeImage.Elf64.ParseFacts.phnum	propext
-Concrete.NativeImage.Elf64.ParseFacts.phoff	propext
-Concrete.NativeImage.Elf64.ParseFacts.scan	propext
-Concrete.NativeImage.Elf64.ParseFacts.segments	propext
-Concrete.NativeImage.Elf64.ParseFacts.stack	propext
-Concrete.NativeImage.Elf64.ParseFacts.table	propext
-Concrete.NativeImage.Elf64.ParseFacts.tls	propext
-Concrete.NativeImage.Elf64.ParseFacts.tlsOk	propext
+Concrete.NativeImage.Elf64.ParseFacts.entry	
+Concrete.NativeImage.Elf64.ParseFacts.entryExecutable	
+Concrete.NativeImage.Elf64.ParseFacts.header	
+Concrete.NativeImage.Elf64.ParseFacts.overlap	
+Concrete.NativeImage.Elf64.ParseFacts.phdrRow	
+Concrete.NativeImage.Elf64.ParseFacts.phdrRowOk	
+Concrete.NativeImage.Elf64.ParseFacts.phnum	
+Concrete.NativeImage.Elf64.ParseFacts.phoff	
+Concrete.NativeImage.Elf64.ParseFacts.scan	
+Concrete.NativeImage.Elf64.ParseFacts.segments	
+Concrete.NativeImage.Elf64.ParseFacts.stack	
+Concrete.NativeImage.Elf64.ParseFacts.table	
+Concrete.NativeImage.Elf64.ParseFacts.tls	
+Concrete.NativeImage.Elf64.ParseFacts.tlsOk	
 Concrete.NativeImage.Elf64.Phdr.mk.inj	
 Concrete.NativeImage.Elf64.Phdr.mk.injEq	propext
 Concrete.NativeImage.Elf64.Phdr.mk.sizeOf_spec	
@@ -6462,6 +6462,7 @@ Concrete.NativeImage.Elf64.checkHeader_ok._proof_1_4	Quot.sound propext
 Concrete.NativeImage.Elf64.checkHeader_ok._proof_1_5	Quot.sound propext
 Concrete.NativeImage.Elf64.checkHeader_ok._proof_1_6	Quot.sound propext
 Concrete.NativeImage.Elf64.checkRow_ok	propext
+Concrete.NativeImage.Elf64.checkRow_type	propext
 Concrete.NativeImage.Elf64.codeByte_file	Classical.choice Quot.sound propext
 Concrete.NativeImage.Elf64.codeByte_file._proof_1_1	Quot.sound propext
 Concrete.NativeImage.Elf64.codeByte_some	
@@ -6480,12 +6481,12 @@ Concrete.NativeImage.Elf64.fetch_file._proof_1_5	Quot.sound propext
 Concrete.NativeImage.Elf64.fetch_some	Quot.sound propext
 Concrete.NativeImage.Elf64.fetch_some._proof_1_4	Quot.sound propext
 Concrete.NativeImage.Elf64.fetch_some._proof_1_5	Quot.sound propext
-Concrete.NativeImage.Elf64.firstOverlap._sparseCasesOn_1.else_eq	propext
-Concrete.NativeImage.Elf64.firstOverlap.eq_1	propext
-Concrete.NativeImage.Elf64.firstOverlap.eq_2	propext
-Concrete.NativeImage.Elf64.firstOverlap.eq_def	propext
+Concrete.NativeImage.Elf64.firstOverlap.eq_1	
+Concrete.NativeImage.Elf64.firstOverlap.eq_2	
+Concrete.NativeImage.Elf64.firstOverlap.eq_3	
+Concrete.NativeImage.Elf64.firstOverlap.eq_def	
 Concrete.NativeImage.Elf64.firstOverlap_none_pairwise	Quot.sound propext
-Concrete.NativeImage.Elf64.firstOverlap_none_pairwise._proof_1_4	Quot.sound propext
+Concrete.NativeImage.Elf64.firstOverlap_none_pairwise._proof_1_5	Quot.sound propext
 Concrete.NativeImage.Elf64.headerTableAddress_some	Quot.sound propext
 Concrete.NativeImage.Elf64.instDecidableEqHeaders.decEq._proof_1	
 Concrete.NativeImage.Elf64.instDecidableEqHeaders.decEq._proof_2	
@@ -6557,8 +6558,7 @@ Concrete.NativeImage.Elf64.leValue_div._proof_1_4	Quot.sound propext
 Concrete.NativeImage.Elf64.linuxPhdrAddr_eq	propext
 Concrete.NativeImage.Elf64.pageStart_le_pageEnd	Quot.sound propext
 Concrete.NativeImage.Elf64.pageStart_le_pageEnd._proof_1_1	Quot.sound propext
-Concrete.NativeImage.Elf64.parse.eq_1	propext
-Concrete.NativeImage.Elf64.parseWith._sparseCasesOn_3.else_eq	propext
+Concrete.NativeImage.Elf64.parse.eq_1	
 Concrete.NativeImage.Elf64.parseWith_congr	Quot.sound propext
 Concrete.NativeImage.Elf64.parseWith_congr._proof_1_1	Quot.sound propext
 Concrete.NativeImage.Elf64.parseWith_congr._proof_1_6	Quot.sound propext
@@ -6586,14 +6586,17 @@ Concrete.NativeImage.Elf64.parse_phdr_bytes._proof_1_3	Quot.sound propext
 Concrete.NativeImage.Elf64.parse_phdr_bytes._proof_1_4	Quot.sound propext
 Concrete.NativeImage.Elf64.parse_phnum	Classical.choice Quot.sound propext
 Concrete.NativeImage.Elf64.parse_profile	Classical.choice Quot.sound propext
+Concrete.NativeImage.Elf64.parse_row_types	Classical.choice Quot.sound propext
 Concrete.NativeImage.Elf64.parse_segment_valid	Classical.choice Quot.sound propext
 Concrete.NativeImage.Elf64.parse_segments	Classical.choice Quot.sound propext
 Concrete.NativeImage.Elf64.parse_stack	Classical.choice Quot.sound propext
 Concrete.NativeImage.Elf64.parse_tls	Classical.choice Quot.sound propext	+2 simp auxiliaries
 Concrete.NativeImage.Elf64.parse_tls._proof_1_10	Quot.sound propext
+Concrete.NativeImage.Elf64.parse_tls._proof_1_11	Quot.sound propext
 Concrete.NativeImage.Elf64.parse_tls._proof_1_7	Quot.sound propext
 Concrete.NativeImage.Elf64.parse_tls._proof_1_8	Quot.sound propext
 Concrete.NativeImage.Elf64.parse_tls._proof_1_9	Quot.sound propext
+Concrete.NativeImage.Elf64.parse_tls_row	Classical.choice Quot.sound propext
 Concrete.NativeImage.Elf64.phdrAt.eq_1	
 Concrete.NativeImage.Elf64.phdrLoad?_mem	Quot.sound propext
 Concrete.NativeImage.Elf64.phdrRowOk.eq_1	
@@ -6615,8 +6618,8 @@ Concrete.NativeImage.Elf64.rows.eq_2
 Concrete.NativeImage.Elf64.rows.eq_def	
 Concrete.NativeImage.Elf64.scan.eq_def	
 Concrete.NativeImage.Elf64.scan_ok	Quot.sound propext
+Concrete.NativeImage.Elf64.scan_rows	Quot.sound propext
 Concrete.NativeImage.Elf64.segmentAt_eq_some_iff	Classical.choice Quot.sound propext
-Concrete.NativeImage.Elf64.single?._sparseCasesOn_1.else_eq	propext
 Concrete.NativeImage.Elf64.single?_none	Classical.choice Quot.sound propext
 Concrete.NativeImage.Elf64.single?_some	Classical.choice Quot.sound propext	+2 simp auxiliaries
 Concrete.NativeImage.Elf64.tlsOk.eq_1	
@@ -6668,13 +6671,13 @@ Concrete.NativeImage.LinuxEntry.Cell.data.injEq	propext
 Concrete.NativeImage.LinuxEntry.Cell.data.sizeOf_spec	
 Concrete.NativeImage.LinuxEntry.Cell.opaque.sizeOf_spec	
 Concrete.NativeImage.LinuxEntry.Cell.unmapped.sizeOf_spec	
-Concrete.NativeImage.LinuxEntry.EntryState.byte.eq_1	propext
+Concrete.NativeImage.LinuxEntry.EntryState.byte.eq_1	
 Concrete.NativeImage.LinuxEntry.EntryState.mk.inj	
 Concrete.NativeImage.LinuxEntry.EntryState.mk.injEq	propext
 Concrete.NativeImage.LinuxEntry.EntryState.mk.sizeOf_spec	
-Concrete.NativeImage.LinuxEntry.EntryState.read.eq_1	propext
-Concrete.NativeImage.LinuxEntry.EntryState.read.eq_2	propext
-Concrete.NativeImage.LinuxEntry.EntryState.read.eq_def	propext
+Concrete.NativeImage.LinuxEntry.EntryState.read.eq_1	
+Concrete.NativeImage.LinuxEntry.EntryState.read.eq_2	
+Concrete.NativeImage.LinuxEntry.EntryState.read.eq_def	
 Concrete.NativeImage.LinuxEntry.Launch.cstr.eq_1	
 Concrete.NativeImage.LinuxEntry.Launch.mk.inj	
 Concrete.NativeImage.LinuxEntry.Launch.mk.injEq	propext
@@ -6822,10 +6825,9 @@ Concrete.NativeImage.LinuxEntry.starts_getElem._proof_1_7	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.starts_length	propext
 Concrete.NativeImage.LinuxEntry.strings_length	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.strings_length._proof_1_3	Quot.sound propext
-Concrete.NativeImage.LinuxEntry.vdsoAdmissible._sparseCasesOn_1.else_eq	propext
-Concrete.NativeImage.LinuxEntry.vdsoAdmissible.eq_1	propext
-Concrete.NativeImage.LinuxEntry.vdsoAdmissible.eq_2	propext
-Concrete.NativeImage.LinuxEntry.vdsoAdmissible.eq_3	propext
+Concrete.NativeImage.LinuxEntry.vdsoAdmissible.eq_1	
+Concrete.NativeImage.LinuxEntry.vdsoAdmissible.eq_2	
+Concrete.NativeImage.LinuxEntry.vdsoAdmissible.eq_3	
 Concrete.NativeImage.LinuxEntry.vdsoOk.eq_1	
 Concrete.NativeImage.LinuxEntry.vdsoOk_of_some	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.wordBytes.eq_1	
@@ -13133,18 +13135,19 @@ _private.Concrete.Native.Trace.0.Concrete.Native.localBytes.match_3.eq_1	propext
 _private.Concrete.Native.Trace.0.Concrete.Native.localBytes.match_3.eq_2	propext
 _private.Concrete.Native.Trace.0.Except.map.match_1.eq_1	
 _private.Concrete.Native.Trace.0.Except.map.match_1.eq_2	
-_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.firstOverlap.match_1.eq_1	propext
-_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.firstOverlap.match_1.eq_2	propext
+_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.firstOverlap.match_1.eq_1	
+_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.firstOverlap.match_1.eq_2	
+_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.firstOverlap.match_1.eq_3	
 _private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.headerTableAddress.match_1.eq_1	
 _private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.headerTableAddress.match_1.eq_2	
 _private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.leValue.match_1.eq_1	
 _private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.leValue.match_1.eq_2	
 _private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.parseWith.match_1.eq_1	
 _private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.parseWith.match_1.eq_2	
-_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.parseWith.match_3.eq_1	propext
-_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.parseWith.match_3.eq_2	propext
-_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.parseWith.match_6.eq_1	propext
-_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.parseWith.match_6.eq_2	propext
+_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.parseWith.match_3.eq_1	
+_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.parseWith.match_3.eq_2	
+_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.parseWith.match_5.eq_1	
+_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.parseWith.match_5.eq_2	
 _private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.phdrRowOk.match_1.eq_1	
 _private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.phdrRowOk.match_1.eq_2	
 _private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.readLEFrom.match_1.eq_1	
@@ -13153,9 +13156,9 @@ _private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.scan.match_1.eq
 _private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.scan.match_1.eq_2	
 _private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.scan.match_3.eq_1	
 _private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.scan.match_3.eq_2	
-_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.single?.match_1.eq_1	propext
-_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.single?.match_1.eq_2	propext
-_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.single?.match_1.eq_3	propext
+_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.single?.match_1.eq_1	
+_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.single?.match_1.eq_2	
+_private.Concrete.NativeImage.Elf64.0.Concrete.NativeImage.Elf64.single?.match_1.eq_3	
 _private.Concrete.NativeImage.Elf64.0.Except.map.match_1.eq_1	
 _private.Concrete.NativeImage.Elf64.0.Except.map.match_1.eq_2	
 _private.Concrete.NativeImage.Elf64.0.Except.toBool.match_1.eq_1	
@@ -13172,9 +13175,9 @@ _private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.bytes
 _private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.bytesLE.match_1.eq_2	
 _private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.instReprArch.repr.match_1.eq_1	
 _private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.instReprArch.repr.match_1.eq_2	
-_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.vdsoAdmissible.match_1.eq_1	propext
-_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.vdsoAdmissible.match_1.eq_2	propext
-_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.vdsoAdmissible.match_1.eq_3	propext
+_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.vdsoAdmissible.match_1.eq_1	
+_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.vdsoAdmissible.match_1.eq_2	
+_private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.vdsoAdmissible.match_1.eq_3	
 _private.Concrete.Origins.0.Concrete.Origins.validateLocation.match_1.eq_1	Quot.sound propext
 _private.Concrete.Origins.0.Concrete.Origins.validateLocation.match_1.eq_2	Quot.sound propext
 _private.Concrete.Parse.0.Concrete.Lex.lexStream.match_3.eq_1	Classical.choice Quot.sound propext
