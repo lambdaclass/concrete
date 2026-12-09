@@ -8,8 +8,9 @@ it changed. The roadmap cites a paper only when a row's design depends on it.
 
 - **ADOPT (copy selected parts) — [NoCompiler](https://github.com/h5i-dev/NoCompiler) v0.1.5 (Apache-2.0, Lean 4.35.0, the toolchain Concrete pins).**
   A typed-assembly framework whose Lean checkers prove memory safety and functional equivalence
-  of machine code for RV64 and AArch64, with experimental Thumb-2 equivalence that compares
-  finished runs at the ABI level. What its proofs give, as its source states them:
+  of machine code for RV64 and AArch64, with experimental Thumb-2 (Armv7E-M) support: a typed
+  memory-safety checker and an equivalence that compares finished runs at the ABI level. What its
+  proofs give, as its source states them:
   - The AArch64 function checker's soundness theorem (`Fn.check_soundIn`) gives safe execution
     that meets the function's signature and terminates, only for signatures not marked
     `partial` and under the entry, precondition, mapping (`Mapped`), protection (`Protected`)
@@ -19,9 +20,15 @@ it changed. The roadmap cites a paper only when a row's design depends on it.
     accepts, that the checked code words are the bytes its modeled Linux loader maps executable
     (`LinuxA64.loaded`). It is a proof about that supported image path under modeled loading,
     not about the kernel's loader.
-  - Kernel-only mode (`--kernel-only`) accepts only `propext`, `Classical.choice` and
-    `Quot.sound`. The default native mode uses `native_decide` and `bv_decide` and trusts Lean's
-    compiler and runtime.
+  - Its documentation states that kernel-only mode (`--kernel-only`) accepts only `propext`,
+    `Classical.choice` and `Quot.sound`, and that the default native mode uses `native_decide`
+    and `bv_decide` and trusts Lean's compiler and runtime. Our equivalence run below reported
+    native mode although `--kernel-only` was passed.
+  - Its equivalence is function-level. `PartialEquiv` relates finished runs of two functions and
+    says nothing about runs that do not finish; total equivalence adds termination and safety
+    from the typed checker. On AArch64 the observation has no system-call trace, and `svc` and
+    calls out of the image are rejected. Whole-program replacement needs two images identical
+    outside the replaced regions, with the same layout.
   - For Lean-proved results, the Rust components only propose certificates that a Lean checker,
     proved sound, re-checks. Rust-only "checker-accepted" verdicts trust the Rust code, and so do
     the whole-binary image scans that a replacement proof keeps as `checked-by-tool` hypotheses
@@ -30,38 +37,56 @@ it changed. The roadmap cites a paper only when a row's design depends on it.
     DeepMind AArch64 model rests on upstream's differential tests (LLVM, Unicorn, Sail), and
     NoCompiler's small AArch64 extension layer and its Thumb-2 model are tested against QEMU and
     LLVM.
-  - It has no x86-64 model. Its AArch64 Linux system-call contract admits `read`, `write`,
+  - It has no Lean x86-64 ISA model; its untrusted `analyze` toolkit decodes x86-64, but nothing
+    it computes enters a proof. Its AArch64 Linux system-call contract admits `read`, `write`,
     `exit` and `exit_group`, records neither delivered bytes nor file descriptors, and lets the
     process exit with any status. Its RV64 model does record a trace of reads, writes and exit.
 
   We built it from source on a CI server in an exploratory run whose log is not archived, so we
-  report no timings from it. R-0754 plans to copy the fitting parts (the DeepMind AArch64 model,
-  the ELF reader and its binding proof, the system-call contract's interface and reusable
-  execution lemmas) under the licence and trust-ban conditions it lists, and to keep Concrete's
-  own target reference, process-effect model, source claim and certificate format. Reusing the
+  report no build or benchmark timings from it. R-0754 plans to copy the fitting parts (the
+  DeepMind AArch64 model if the first target is aarch64-linux, the ELF reader and its binding
+  proof, the system-call contract's interface, reusable execution lemmas and, for the body part
+  of the LLVM transfer, the AArch64 relational checker) under the licence and trust-ban
+  conditions it lists, and to keep Concrete's own target reference, process-effect model,
+  source claim and certificate format. Reusing the
   AArch64 model is the reason aarch64-linux is proposed as the first checked target; the owner
   has not decided the first target.
-- **Hands-on with Concrete output (2026-12-09).** Scope: the assembly text of the
-  `concrete_body` function that Concrete's package build emits for the slice-0 programs
-  `answer.con` and `trap.con` on aarch64-linux (LCB compatibility backend), with internal labels
-  renamed to `.L` locals and instructions unchanged. These were function bodies, not linked
-  images, so no ELF binding, start-up code or runtime was checked. In kernel-only mode,
-  NoCompiler's typed checker proved memory safety and termination of the `answer.con` body
-  under its signature hypotheses, using only the three standard axioms. Its typed checker does
-  not carry values through stack slots, so it could not prove that the body returns 42. Its
-  equivalence prover related each LCB body to clang's `-O0` and `-O2` code compiled from
-  Concrete's LLVM output for the same program, including the checked-overflow trap program, as
-  total equivalence under the LCB body's signature. That equivalence run reported native mode
-  (`native_decide` axioms) although `--kernel-only` was passed, so these equivalences are not
-  kernel-checked; a kernel-only replay must succeed before Concrete relies on them. The logs are
-  not archived, so no timings are reported.
+- **Hands-on with Concrete output (2026-12-09).** The coordinator ran NoCompiler v0.1.5 on the
+  CI server concrete-ci-2; the logs are not archived in the repository. Scope: the assembly text
+  of the `concrete_body` function that Concrete's package build emits for the slice-0 programs
+  `answer.con` and `trap.con` on aarch64-linux (LCB backend), with internal labels renamed to `.L`
+  locals and instructions unchanged. These were function bodies, not linked images, so no ELF
+  binding, start-up code, runtime or trap rendering was checked.
+  - Typed safety: `safe prove --kernel-only` of the `answer.con` body proved in 2.1 s with only
+    `propext`, `Classical.choice` and `Quot.sound`. The theorem gives memory safety under the
+    signature's hypotheses; it gives termination only if that signature is not marked `partial`
+    (`Fn.check_soundIn` against `Fn.check_soundP`), and the signature used was not archived, so
+    termination is claimed only on that condition. It did not prove that
+    the body returns 42. The body keeps its values in 32-bit stack stores. NoCompiler's syntax
+    reference documents read-back only for an 8-byte store at a known stack offset; its checker
+    source also keeps 4-byte `str`/`ldr` slots but not 1- or 2-byte slots or pairs of w registers
+    through the stack. Which access stopped it was not isolated.
+  - Equivalence: `equiv prove --target aarch64 --kernel-only` of each LCB body against clang's
+    `-O0` and `-O2` code compiled from Concrete's LLVM output for the same program proved
+    total-left equivalence (total equivalence that needs only the left, LCB, signature to
+    type-check) for `answer.con` in about 3 s and for the checked-overflow trap program `trap.con`
+    in about 25 s. The reports gave mode `native` with `native_decide` axioms, so these
+    equivalences are not kernel-checked; a kernel-only replay must succeed before Concrete relies
+    on them. In v0.1.5 the global `--kernel-only` flag is removed before argument parsing and
+    `equiv prove` takes its proof mode from its own `--kernel` option
+    (`crates/nocompiler-rel/src/cli.rs`), which likely explains it; this was not rerun.
 - **Plan: LLVM images through the LCB image (owner direction, R-0754).** Prove that the LCB image
-  implements the source claim, prove the LLVM image of the same program equivalent to it on
-  every valid input, and conclude that the LLVM image implements the source claim without a
-  proof about LLVM. Equivalence alone is not correctness, since two backends can share a bug,
-  and a partial equivalence needs a separate termination proof. A later demonstration, once a
-  slice accepts input, is checked `u8` addition over all 65,536 input pairs: both images return
-  the sum below 256 and reach Concrete's overflow trap at or above it.
+  implements the source claim, prove the LLVM image of the same program equivalent to it, and
+  conclude that the LLVM image implements the source claim without a proof about LLVM. The
+  transfer counts only if the exact LLVM image gets every conclusion the LCB image gets (launch
+  from its entry point, safety and allowed effects on every prefix, termination of every maximal
+  run, inhabited launch and readiness): either a whole-image equivalence from the entry point
+  that preserves effects at every step, or the body equivalence above composed through a proved
+  linking lemma with direct checking of the LLVM image's start-up, runtime and trap path. The
+  body equivalences above are evidence for the body part only. Equivalence alone is not
+  correctness, since two backends can share a bug. A later demonstration, once a slice accepts
+  input, is checked `u8` addition over all 65,536 input pairs: both images return the sum below
+  256 and reach Concrete's overflow trap at or above it.
 - **Bar audit (2026-12-08).** Codex and agy compared slice 0 with CakeML, CompCert, seL4
   translation validation, Vellvm, CertiCoq, Bedrock2/Rupicola, Fiat Crypto and SPARK. The
   largest gap was the final image. CakeML's proof reaches machine code and seL4's translation

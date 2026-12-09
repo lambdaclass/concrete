@@ -49,21 +49,32 @@ Decided by the owner:
 4. NoCompiler's equivalence checking is to be used to prove an LLVM image equivalent to the LCB
    image of the same program, so that the LCB image's proof transfers to the LLVM image. R-0754
    plans this. Equivalence counts only alongside the LCB image's proof, never as correctness on
-   its own.
+   its own. The transfer counts only if the exact LLVM image gets every conclusion the checked
+   LCB image gets (launch from its entry point, safety and allowed effects on every prefix,
+   termination of every maximal run, inhabited launch and readiness), either by a whole-image
+   equivalence from the entry point that preserves effects at every step, or by an equivalence
+   of the compiled bodies composed through a proved linking lemma with direct checking of the
+   rest of the LLVM image (start-up, runtime and trap path). A body-only equivalence does not
+   suffice: NoCompiler's AArch64 equivalence relates finished runs of two functions, observes no
+   system calls and rejects `svc`, so it covers only the body part.
 
 Open, not decided:
 
 - Which target the checker covers first, and whether slice 0 waits for the later targets. The
   coordinator's record of the answer lists x86_64-linux first, then aarch64-linux, then
   aarch64-macos. Starting with aarch64-linux is proposed, because NoCompiler's AArch64 model can
-  be reused and NoCompiler has no x86-64 model; it awaits the owner.
+  be reused and NoCompiler has no Lean x86-64 ISA model; it awaits the owner.
 - Whether slice 0's Linux images drop libc for a direct-syscall start. Until the owner answers,
   static linking against pinned Nix musl (owner, 2026-12-07, verbatim: "i think i prefer static")
   stays the baseline, and the checker covers the musl start-up code the image contains. R-0584
   and R-0621 keep their schedules.
 
-Claude recorded this as coordinator. Codex and agy reviewed the first roadmap draft; the revised
-R-0754, R-0755 and the edits to R-0505, R-0584, R-0702, R-0743 and R-0746 address their findings.
+Claude recorded this as coordinator. Codex and agy reviewed the first roadmap draft, and Claude
+and agy reviewed the second; the revised R-0754, R-0755 and the edits to R-0299, R-0503, R-0505,
+R-0508, R-0578, R-0584, R-0702, R-0743, R-0746 and R-0749 address their findings. R-0754 fills the
+image-claim interfaces already in the tree (`TargetReference` and the `nativeReference` registry,
+`ImageClaim` and image-validated receipts, the premise catalog's `ImagePremiseUse`) and re-points
+the code's R-0505 owner references to itself when it lands.
 Slice 0's closure plan ([before-slice-1 agreement](#decided-2026-12-06-before-slice1), item 4)
 gains R-0754 as a closure condition.
 
@@ -228,8 +239,9 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
    Recover checked exit and unchecked trap witnesses on both backends and test that suppressing
    launch admission invalidates the intended claim.
 4. Close slice 0 on the exact candidate SHA. Slice 0 closes only after
-   [R-0754](../ROADMAP.md#r-0754)'s image checker meets its done-when for the first checked target
-   (amended 2026-12-09 by the [owner's decision](#decided-2026-12-09-final-image-checker)).
+   [R-0754](../ROADMAP.md#r-0754)'s image checker meets its done-when, for each target the owner
+   requires before slice 0 closes (amended 2026-12-09 by the
+   [owner's decision](#decided-2026-12-09-final-image-checker)).
    Check the merge-queue inventory. Extend the
    existing [external checker export](../scripts/proofs/external.sh) with explicit final compiler
    theorem roots for the published claims. Re-check them with the external checkers and verify
@@ -1888,7 +1900,7 @@ Links only; each item's text lives where it is linked.
 5. [Remaining language ideas after Slice 0](../ROADMAP.md#vertical-slices).
 6. [Boolean-to-integer conversion](../ISSUES.tsv) (ISS-0069).
 7. [Lean extraction subset, representation and assumptions](../ROADMAP.md#the-queue) (R-0495 / R-0574).
-8. [The final-image checker's first target and slice 0's libc start-up](#decided-2026-12-09-final-image-checker) (R-0754).
+8. [The final-image checker's first target, whether slice 0 waits for later targets, and slice 0's libc start-up](#decided-2026-12-09-final-image-checker) (R-0754).
 
 Resolved by the [November 25 decision](#decided-2026-11-25-freeze-and-grammar)
 
@@ -2989,8 +3001,9 @@ the philosophy and AGENTS.md cite these entries and restate none of them.
     `usize` or `isize` is added.
   - <a id="foundation-q8"></a>*Question 8*, [native image](proposals/FOUNDATION.md#q8): R-0505's later
     native-image closure and Q8.1's conditional endpoint stay. Amended 2026-12-09 by the
-    [owner's decision](#decided-2026-12-09-final-image-checker): the first checked target's image
-    theorem and checker move into slice 0 under R-0754; images the checker has not accepted keep
+    [owner's decision](#decided-2026-12-09-final-image-checker): the image theorem and checker move
+    into slice 0 under R-0754, for each target the owner requires before slice 0 closes (which
+    targets is open); images the checker has not accepted keep
     the conditional endpoint, and R-0505 keeps the later native-profile obligations.
   - <a id="foundation-q9"></a>*Question 9*, [trap kinds](proposals/FOUNDATION.md#q9): the trap kind names and
     their renderings are decided before the first slice that prints them.
