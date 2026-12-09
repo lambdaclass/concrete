@@ -55,6 +55,8 @@ def runCompiler (cc target : String) (args : List String) : IO UInt32 := do
 /-- Force Lake to link the target through the recording driver, retaining its
 normal module/object build, response generation and trace production. -/
 def buildAudited (target : String) (options extraTargets : Array String) : IO Unit := do
+  unless target == "concrete" || target == "packaged-concrete" do
+    throw (IO.userError s!"unknown audited executable {target}")
   let some cc ← (do return (← IO.getEnv "LEAN_CC") <|> (← IO.getEnv "CONCRETE_SLICE0_CLANG"))
     | throw (IO.userError "missing pinned compiler for audited build")
   let exe := FilePath.mk ".lake/build/bin" / target
