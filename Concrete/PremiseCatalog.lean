@@ -162,7 +162,7 @@ def image : ExternalPremise → ImagePremise
     [.declaration `Concrete.Native.run, .declaration `Concrete.Native.buildSelection,
       .declaration `Concrete.Native.publishNew, .declaration `Concrete.NativePolicy.verifyFiles,
       .declaration `Concrete.ImageTheorem.ToolResolver],
-    "the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs)", none⟩⟩
+    "the Lean runner records the actual native invocations and bytes; accepted traces establish the exact build handoffs (Concrete.Native.llvm_handoffs, Concrete.Native.lcb_handoffs). Pin reads assume store paths are not replaced during the build. Replacement or a stalled filesystem can make the sweep wait. Acceptance still requires the digest of the bytes read to match the pin.", none⟩⟩
   | .digestBinding => ⟨"digest binding", [.llvm, .lcbVerified, .lcbCompatibility], .residual,
     ⟨"P_digest_binding", .implementation, "Continuing artifact identity premise",
     [.declaration `Concrete.Certificate.Codec.hash, .declaration `Concrete.Native.check,

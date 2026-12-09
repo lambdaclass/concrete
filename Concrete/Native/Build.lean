@@ -108,7 +108,7 @@ def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
   toolIO "write the build records" do
     for build in built do
       writeNew (stage / s!"{build.backend}.link.sha256") (build.trace.inventory build.plan).toUTF8
-      writeNew (stage / s!"{build.backend}.trace") build.trace.render.toUTF8
+      writeNew (stage / s!"{build.backend}.trace") (build.trace.renderAccepted build.accepted).toUTF8
     writeNew (stage / "runtime-premises.txt") Premises.runtimeReceipt.toUTF8
   return built
 
