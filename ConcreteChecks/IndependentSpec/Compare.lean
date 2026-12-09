@@ -26,9 +26,12 @@ as `RuleId` values (declaration name and revision), not as rendered text.
 * `AcceptedEquivalent` (same accepted files, same exit status, same trap site) beyond the proved
   parts is tested, not proved: `acceptedAgree` holds on the build corpus (3,730 files, both
   routes, `#guard` on every build; 156 checked exits, 156 unchecked exits, 14 unchecked traps)
-  and was not yet rerun on the full corpus (`fullCorpus`) at this revision.
+  and on the full corpus (`fullCorpus`: 85,652 files, both routes; 324 checked exits, 324
+  unchecked exits, 526 unchecked traps; `#eval` run at commit f9b902e7a, 14 minutes, not on
+  every build). `sliceZeroAgrees` holds on both corpora.
 * Counts (file × route), build corpus: F1 84, F2 1,804, F3 264, F4 46, F5 10, F6 16, unexplained
-  0. Full corpus: not yet rerun at this revision.
+  0. Full corpus: F1 4,084, F2 21,662, F3 264, F4 46, F5 10, F6 16, unexplained 0; no
+  disagreement needed more than one finding.
 
 ## Findings
 
