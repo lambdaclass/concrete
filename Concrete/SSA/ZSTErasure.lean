@@ -11,7 +11,7 @@ component is closed under whole-root move links, and its claimed block typestate
 propagated from the entry block along successor edges. An exhausted budget proposes nothing.
 
 `pass` projects along the proposal and releases the projection only when the certificate, the
-output's formation and the account check (`pass_sound`). It is not registered yet.
+output's formation and the account check (`pass_sound`). `Driver/Slice1.passes` registers it.
 
 ## Proved: execution refinement (brief-v2 step 8, obligation 1)
 
@@ -141,6 +141,14 @@ and sets. Their work is `O(n log n)` in the carrier's size. Propagation is linea
 of the emitted certificate times the key width (the reason is stated in the module header). The
 SSA metering audit (`scripts/checks/compiler/ssa_metering.lean`) has `proposal` as a root.
 
+## Proved: Slice 1 registration (brief-v2 step 8, part of obligation 4)
+
+`Driver/Slice1.passes` is the Slice 1 bundle. It registers `pass` once, as the only intra-IR
+pass, at the SSA point (`registered_once`), so it runs on the carrier `buildSSA` hands off
+(`ssaPasses_run`). `zst_exactAccount` derives the pass postcondition from `pass_postLang`.
+Every edge of both routes is validated (`validated`) and, on an LCB profile, trusted
+(`trusted`).
+
 ## Remaining step 8 obligations (brief-v2 step 8)
 
 1. Work bound: charge projection (`erase`, `account`) and validation (`checkZSTComponent` in
@@ -148,11 +156,10 @@ SSA metering audit (`scripts/checks/compiler/ssa_metering.lean`) has `proposal` 
    `profile.maxSSAWork` in the same budget as `proposal`, with exhaustion declining (`none`).
    Prove that every Slice 1 carrier `buildSSA` hands off on either route and profile fits the
    budget, or a proved bound at the existing `buildSSA` resource boundary.
-2. Registration once, immediately after `buildSSA`, in a Slice 1 pass bundle (the production
-   bundle is Slice 0 only, `Driver.production`). Also release on the generated fragment, with
-   `BIR.WF` and `firstUnsupported = none` through `buildBIR` proved rather than controlled, and
-   receipt replay bound to the ordered endpoints. `ZSTErasure/Projection.pass_buildBIR` proves
-   `BIR.WF` on release at the existing frame-slot boundary.
+2. Release on the generated fragment through the registered bundle (`Driver/Slice1.passes`),
+   with `BIR.WF` and `firstUnsupported = none` through `buildBIR` proved rather than controlled,
+   and receipt replay bound to the ordered endpoints. `ZSTErasure/Projection.pass_buildBIR`
+   proves `BIR.WF` on release at the existing frame-slot boundary.
 -/
 
 namespace Concrete.SSA.ZSTErasure

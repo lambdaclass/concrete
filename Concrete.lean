@@ -73,6 +73,7 @@ import Concrete.SSA.ZSTErasure.OperationProjection
 import Concrete.SSA.ZSTErasure.ControlProjection
 import Concrete.SSA.ZSTErasure.ReturnProjection
 import Concrete.SSA.ZSTErasure.Simulation
+import Concrete.Driver.Slice1
 import Concrete.Stages
 import Concrete.Theorem
 import Concrete.Certificate
