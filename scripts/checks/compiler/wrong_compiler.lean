@@ -22,14 +22,18 @@ Usage, from the repository root inside `nix develop`, after `lake build` and `la
 
     lake env lean --run scripts/checks/compiler/wrong_compiler.lean --check
     lake env lean --run scripts/checks/compiler/wrong_compiler.lean --list
-    lake env lean --run scripts/checks/compiler/wrong_compiler.lean [--jobs N] [--out DIR] [ID...]
+    lake env lean --run scripts/checks/compiler/wrong_compiler.lean [--jobs N] [--out DIR] [--resume] [ID...]
 
 `--check` confirms, without building, that every mutant's site occurs exactly once at the
-checkout. A run keeps two scratch worktrees under `DIR` (default `/tmp/wrong-compiler`), resets
-each from the checkout's `HEAD` and its `.lake` before every mutant, and writes the logs and
-`results.tsv` under `DIR/results`. `--jobs` (default 2, at most 2 under CLAUDE.md's limit on
-concurrent heavy runs) is the number of mutants built at once. Every Lean process runs with
-`LEAN_NUM_THREADS=4`. The results table and its reading are in
+checkout. A run keeps two scratch worktrees under `DIR` (default `.lake/wrong-compiler`, excluded
+from the copy of `.lake`), resets each from the checkout's `HEAD` and its `.lake` before every
+mutant, and writes the logs and `results.tsv` under `DIR/results`. Every step is bounded
+(`timeout`, see `limits`); a step that times out makes the verdict `INCOMPLETE`, never a kill or a
+pass. `--resume` keeps the rows of an existing `results.tsv` whose verdict is final (not
+`INCOMPLETE` or `HARNESS ERROR`), reruns the rest, and reruns the pristine control only if no
+`control ok` row is kept; it is meant for an interrupted run at the same compiler sources.
+`--jobs` (default 2, at most 2 under CLAUDE.md's limit on concurrent heavy runs) is the number of
+mutants built at once. Every Lean process runs with `LEAN_NUM_THREADS=4`. The results table and its reading are in
 `docs/slice0/WRONG_COMPILER.md`.
 -/
 
@@ -319,6 +323,14 @@ def sh (cwd : FilePath) (script : String) : IO Run := do
 
 def quote (s : String) : String := "'" ++ s.replace "'" "'\\''" ++ "'"
 
+/-- Wall-clock bounds, in seconds, for the seal, the library build, the registered rows and the
+CLI build of one mutant. `timeout` exits 124 when it stops a step (137 after the kill grace). -/
+def limits : Nat × Nat × Nat × Nat := (300, 2700, 2700, 1200)
+
+def bounded (secs : Nat) (script : String) : String := s!"timeout -k 60 {secs} {script}"
+
+def timedOut (r : Run) : Bool := r.code == 124 || r.code == 137
+
 def occurrences (text pattern : String) : Nat :=
   if pattern.isEmpty then 0 else (text.length - (text.replace pattern "").length) / pattern.length
 
@@ -418,13 +430,19 @@ def parseBuild (slot : FilePath) (log : String) : IO (List String × List String
 def runMutant (base slot out : FilePath) (m : Mutant) : IO Verdict := do
   let logs := out / m.id
   IO.FS.createDirAll logs
-  let reset ← sh slot s!"git reset -q --hard HEAD && git clean -fdxq -e .lake && rsync -a --delete {quote (base / ".lake").toString}/ .lake/"
+  let reset ← sh slot s!"git reset -q --hard HEAD && git clean -fdxq -e .lake && rsync -a --delete --exclude /wrong-compiler {quote (base / ".lake").toString}/ .lake/"
   if reset.code != 0 then throw (IO.userError s!"{m.id}: reset failed\n{reset.out}")
   prepare slot m
-  let sealRun ← sh slot "bash scripts/checks/stage_interfaces.sh"
+  let (sealLimit, buildLimit, rowsLimit, cliLimit) := limits
+  let incomplete (step : String) (secs : Nat) : Verdict :=
+    { id := m.id, sealCheck := "?", build := "?", failing := [], errors := [], rows := "?",
+      witness := "?", verdict := s!"INCOMPLETE: {step} exceeded {secs} s" }
+  let sealRun ← sh slot (bounded sealLimit "bash scripts/checks/stage_interfaces.sh")
   IO.FS.writeFile (logs / "seal.log") sealRun.out
-  let build ← sh slot "lake build"
+  if timedOut sealRun then return incomplete "seal" sealLimit
+  let build ← sh slot (bounded buildLimit "lake build")
   IO.FS.writeFile (logs / "build.log") build.out
+  if timedOut build then return incomplete "lake build" buildLimit
   let (failing, errors) ← parseBuild slot build.out
   let sealOk := sealRun.code == 0
   let buildOk := build.code == 0
@@ -434,8 +452,9 @@ def runMutant (base slot out : FilePath) (m : Mutant) : IO Verdict := do
   let mut rowsClean := false
   let mut witness : List String := []
   if buildOk then
-    let rows ← sh slot "bash scripts/checks/compiler/tests.sh rows"
+    let rows ← sh slot (bounded rowsLimit "bash scripts/checks/compiler/tests.sh rows")
     IO.FS.writeFile (logs / "rows.log") rows.out
+    if timedOut rows then return incomplete "tests.sh rows" rowsLimit
     let rowFails := (lines rows.out).filter fun l =>
       l.startsWith "FAIL " || (l.startsWith "slice0: " && (l.splitOn "failed").length > 1)
     let witnessFails := rowFails.filter fun l =>
@@ -450,7 +469,8 @@ def runMutant (base slot out : FilePath) (m : Mutant) : IO Verdict := do
       else s!"FAIL: {clip 200 (registeredFails.headD "")} (+{registeredFails.length - 1} more)"
     unless witnessFails.isEmpty do
       witness := [s!"rows: {clip 200 (witnessFails.headD "")}"]
-    let cli ← sh slot "lake build concrete"
+    let cli ← sh slot (bounded cliLimit "lake build concrete")
+    if timedOut cli then return incomplete "lake build concrete" cliLimit
     if cli.code != 0 then throw (IO.userError s!"{m.id}: the CLI does not build\n{tailLines 20 cli.out}")
     for w in m.witnesses do
       if let .cli name _ expected := w then
@@ -527,34 +547,48 @@ def main (args : List String) : IO UInt32 := do
       IO.println s!"{m.id}\t{m.stage}\t{m.file}\t{m.intent}\t{m.expected}"
     return 0
   | _ =>
-    let rec options (jobs : Nat) (dir : FilePath) : List String → Except String (Nat × FilePath × List String)
+    let rec options (jobs : Nat) (dir : FilePath) (resume : Bool) :
+        List String → Except String (Nat × FilePath × Bool × List String)
       | "--jobs" :: n :: rest => match n.toNat? with
-        | some k => if 1 ≤ k ∧ k ≤ 2 then options k dir rest else .error "--jobs is 1 or 2"
+        | some k => if 1 ≤ k ∧ k ≤ 2 then options k dir resume rest else .error "--jobs is 1 or 2"
         | none => .error "--jobs takes a number"
-      | "--out" :: d :: rest => options jobs d rest
-      | ids => .ok (jobs, dir, ids)
-    let (jobs, dir, ids) ← IO.ofExcept (options 2 "/tmp/wrong-compiler" args)
+      | "--out" :: d :: rest => options jobs d resume rest
+      | "--resume" :: rest => options jobs dir true rest
+      | ids => .ok (jobs, dir, resume, ids)
+    let (jobs, dir, resume, ids) ← IO.ofExcept (options 2 (base / ".lake/wrong-compiler") false args)
     if (← check base) != 0 then return 2
     let unknown := ids.filter fun i => !(mutants.any (·.id == i))
     unless unknown.isEmpty do
       IO.eprintln s!"unknown mutants: {unknown}"; return 2
     -- The pristine control always runs first and alone.
-    let chosen := mutants.filter fun m => m.id != "pristine" && (ids.isEmpty || ids.contains m.id)
     let out := dir / "results"
     IO.FS.createDirAll out
-    IO.FS.writeFile (out / "results.tsv")
-      "id\tverdict\tseal\tbuild\tfailing modules\tfirst errors [enclosing declaration]\trows\twitness\n"
+    let header := "id\tverdict\tseal\tbuild\tfailing modules\tfirst errors [enclosing declaration]\trows\twitness\n"
+    -- `--resume`: keep the final rows of the previous run (the latest row of each mutant).
+    let previous ← if resume && (← (out / "results.tsv").pathExists) then
+        pure (((← IO.FS.readFile (out / "results.tsv")).splitOn "\n").drop 1) else pure []
+    let final := previous.filter fun l => match l.splitOn "\t" with
+      | id :: verdict :: _ => mutants.any (·.id == id) && !verdict.startsWith "INCOMPLETE" &&
+          verdict != "HARNESS ERROR" && verdict != "CONTROL FAILED"
+      | _ => false
+    let rowId (l : String) : String := (l.splitOn "\t").headD ""
+    let kept := final.filter fun l => (final.filter (rowId · == rowId l)).getLast? == some l
+    let keptIds := kept.map rowId
+    IO.FS.writeFile (out / "results.tsv") (header ++ String.join (kept.map (· ++ "\n")))
+    let chosen := mutants.filter fun m =>
+      m.id != "pristine" && (ids.isEmpty || ids.contains m.id) && !keptIds.contains m.id
     let slots := (List.range jobs).map fun k => dir / s!"slot{k + 1}"
     let rev ← sh base "git rev-parse HEAD"
     if rev.code != 0 then throw (IO.userError rev.out)
     for slot in slots do worktree base slot (rev.out.trimAscii.toString)
     let results ← IO.mkRef ([] : List Verdict)
-    let control ← IO.mkRef (mutants.filter (·.id == "pristine"))
-    worker base (slots.headD (dir / "slot1")) out control results
-    let some pristine := (← results.get).head? | return 2
-    if pristine.verdict != "control ok" then
-      IO.eprintln s!"the pristine control failed: {pristine.build} {pristine.rows} {pristine.witness}"
-      return 2
+    unless keptIds.contains "pristine" do
+      let control ← IO.mkRef (mutants.filter (·.id == "pristine"))
+      worker base (slots.headD (dir / "slot1")) out control results
+      let some pristine := (← results.get).head? | return 2
+      if pristine.verdict != "control ok" then
+        IO.eprintln s!"the pristine control failed: {pristine.build} {pristine.rows} {pristine.witness}"
+        return 2
     let queue ← IO.mkRef chosen
     let tasks ← slots.mapM fun slot => IO.asTask (worker base slot out queue results) .dedicated
     for t in tasks do
@@ -563,8 +597,8 @@ def main (args : List String) : IO UInt32 := do
       | .error e => throw e
     let all ← results.get
     let survivors := all.filter (·.verdict == "SURVIVOR")
-    IO.println s!"{all.length - 1} mutants: {survivors.length} survivors; results in {out / "results.tsv"}"
-    return if all.any (·.verdict == "HARNESS ERROR") then 2 else 0
+    IO.println s!"{all.length} run now, {kept.length} kept: {survivors.length} new survivors; results in {out / "results.tsv"}"
+    return if all.any (fun v => v.verdict == "HARNESS ERROR" || v.verdict.startsWith "INCOMPLETE") then 2 else 0
 
 end WrongCompiler
 
