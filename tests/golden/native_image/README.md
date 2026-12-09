@@ -59,5 +59,7 @@ Checks made when the images were committed:
   byte for byte (`nix/native-policy.nix` passes the directory). On aarch64-linux this compares the
   cross-linked aarch64 images with the native aarch64 toolchain's output.
 - `llvm-objdump` (LLVM 21, `$CONCRETE_SLICE0_LLVM`) cross-checks the census decoders on every
-  image: instruction boundaries and lengths, undecoded words, and one mnemonic per census form
-  (modulo AArch64 aliases). It runs as a subprocess of the test only.
+  image: inside the executable sections, the same instruction boundaries and lengths and the same
+  undecoded words; outside them, no reachable census instruction; and one instruction per census
+  form (on AArch64, an alias counts as the instructions it is an alias of). It runs as a
+  subprocess of the test only.

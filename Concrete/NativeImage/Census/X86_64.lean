@@ -147,7 +147,9 @@ def ModRM.md (m : ModRM) : Nat := m.byte / 64
 def ModRM.reg (m : ModRM) : Nat := m.byte / 8 % 8
 def ModRM.rm (m : ModRM) : Nat := m.byte % 8
 
-def modrmTail (get : Nat → Option Nat) (at_ : Nat) : Option ModRM := do
+/-- The `ModRM` operand at `at_`. With `REX.X` set, `SIB.index = 4` names `r12`; without it, no
+index. -/
+def modrmTail (get : Nat → Option Nat) (rexX : Bool) (at_ : Nat) : Option ModRM := do
   let m ← get at_
   let md := m / 64
   let rm := m % 8
@@ -156,7 +158,7 @@ def modrmTail (get : Nat → Option Nat) (at_ : Nat) : Option ModRM := do
     let sib ← get (at_ + 1)
     let base := sib % 8
     let index := (sib / 8) % 8
-    let idx := if index = 4 then "" else "+index"
+    let idx := if index = 4 ∧ !rexX then "" else "+index"
     if md = 0 ∧ base = 5 then return ⟨m, s!"m:sib-nobase{idx}+d32", 6, none⟩
     let disp := if md = 1 then 1 else if md = 2 then 4 else 0
     let d := if disp = 0 then "" else s!"+d{disp * 8}"
@@ -201,14 +203,34 @@ def flowOf (map : Map) (op : Nat) (reg : Nat) (next imm n : Nat) : Flow :=
     else .next
   | _ => .next
 
-/-- One-byte opcodes that read or write `rax` without naming it in `ModRM`: the accumulator forms
-of the ALU group, `cwde`/`cdq`, `lahf`, `moffs` moves, string and port I/O, `xlat`. -/
-def implicitRax (map : Map) (op reg : Nat) : Bool :=
+/-- Opcodes that read or write `rax` without naming it in `ModRM`: the accumulator forms of the ALU
+group, `cwde`/`cdq`, `lahf`, `moffs` moves, string and port I/O, `xlat`, `mul`/`div`; `syscall`,
+`rdtsc`, `rdmsr`, `rdpmc`, `sysenter`, `cpuid`, `cmpxchg`, `cmpxchg8b`; and every register form of
+`0f 01` (`monitor`, `mwait`, `xgetbv`, `rdpkru`, `wrpkru`, `rdtscp`, ...). -/
+def implicitRax (map : Map) (op : Nat) (m : Option ModRM) : Bool :=
+  let reg := (m.map ModRM.reg).getD 0
   match map with
   | .one => (op < 0x40 && (op % 8 = 4 || op % 8 = 5)) || op ∈ [0x98, 0x99, 0x9e, 0x9f, 0xa0, 0xa1,
       0xa2, 0xa3, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf, 0xd7, 0xe4, 0xe5, 0xe6, 0xe7,
       0xec, 0xed, 0xee, 0xef, 0x6c, 0x6d] || ((op = 0xf6 || op = 0xf7) && 4 ≤ reg)
-  | .twoByte => op ∈ [0x05, 0x31, 0x32, 0x33, 0xa2, 0xb0, 0xb1, 0x34] || (op = 0xc7 && reg = 1)
+  | .twoByte => op ∈ [0x05, 0x31, 0x32, 0x33, 0xa2, 0xb0, 0xb1, 0x34] || (op = 0xc7 && reg = 1) ||
+      (op = 0x01 && m.map ModRM.md == some 3)
+  | _ => false
+
+/-- Opcodes whose `ModRM.reg` names a byte register: the `r/m8, r8` and `r8, r/m8` forms of the ALU
+group, `test`, `xchg`, `mov`; `cmpxchg` and `xadd` on bytes. -/
+def byteReg (map : Map) (op : Nat) : Bool :=
+  match map with
+  | .one => (op < 0x40 && (op % 8 == 0 || op % 8 == 2)) || op ∈ [0x84, 0x86, 0x88, 0x8a]
+  | .twoByte => op == 0xb0 || op == 0xc0
+  | _ => false
+
+/-- Opcodes whose register-form `ModRM.rm` names a byte register: those of `byteReg`, the byte
+groups (`80`, `c0`, `c6`, `d0`, `d2`, `f6`, `fe`), `setcc`, `movzx`/`movsx` from a byte. -/
+def byteRm (map : Map) (op : Nat) : Bool :=
+  byteReg map op || match map with
+  | .one => op ∈ [0x80, 0xc0, 0xc6, 0xd0, 0xd2, 0xf6, 0xfe]
+  | .twoByte => (0x90 ≤ op && op < 0xa0) || op == 0xb6 || op == 0xbe
   | _ => false
 
 /-- Two-byte SSE opcodes whose `ModRM.reg` names an XMM register, never a general register (with
@@ -219,32 +241,40 @@ def xmmReg (map : Map) (op : Nat) : Bool :=
     (0x51 ≤ op && op < 0x80 && op != 0x77) || op == 0xc2 || op == 0xc6 ||
     (0xd1 ≤ op && op < 0x100 && op != 0xd7 && op != 0xf0 && op != 0xff))
 
-/-- The effect on `rax`. `mov $imm, %eax` (`b8`, `c7 /0` on `eax`) and `xor`/`sub` of `eax` with
-itself set it; any instruction naming register 0 in `ModRM` (in `reg` unless the opcode is a group
-or `reg` is an XMM register, in `rm` in register form) or in the opcode, any implicit `rax` use, any call and any system call
-may change it. -/
-def numberOf (map : Map) (op : Nat) (rex : Nat) (m : Option ModRM) (flow : Flow) (imm n : Nat) :
-    NumberEffect :=
+/-- The effect on `rax`. `mov $imm, %eax` (`b8`, `c7 /0` on `eax`) and a 32- or 64-bit `xor`/`sub`
+of `eax` with itself set it (with the `66` prefix they write `ax` only, and keep `rax`'s upper bits);
+any instruction naming `rax` in `ModRM` (register 0 in `reg` unless the opcode is a group or `reg`
+is an XMM register, in `rm` in register form; or `ah`, register 4 of a byte operand without a
+`REX` prefix) or in the opcode, any implicit `rax` use, any call and any system call may change it.
+`rex` is `none` without a `REX` prefix. -/
+def numberOf (map : Map) (op : Nat) (opsize16 : Bool) (rex : Option Nat) (m : Option ModRM)
+    (flow : Flow) (imm n : Nat) : NumberEffect :=
+  let noRex := rex.isNone
+  let rex := rex.getD 0
   let rexW := rex / 8 % 2 == 1
   let rexR := rex / 4 % 2 == 1
   let rexB := rex % 2 == 1
-  let raxInRm := match m with | some m => m.md == 3 && m.rm == 0 && !rexB | none => false
+  let raxInRm := match m with
+    | some m => m.md == 3 && (m.rm == 0 && !rexB || m.rm == 4 && noRex && byteRm map op)
+    | none => false
   -- For group opcodes `ModRM.reg` selects the instruction; it names a register otherwise.
   let raxInReg := match m with
-    | some m => !isGroup map op && !xmmReg map op && m.reg == 0 && !rexR
+    | some m => !isGroup map op && !xmmReg map op &&
+        (m.reg == 0 && !rexR || m.reg == 4 && noRex && byteReg map op)
     | none => false
   let sext := if rexW && n == 4 && 2 ^ 31 ≤ imm then imm + (2 ^ 64 - 2 ^ 32) else imm
   if map == .one && op == 0xb8 && !rexB && 4 ≤ n then .sets imm
   else if map == .one && op == 0xc7 && raxInRm && m.map ModRM.reg == some 0 && n == 4 then .sets sext
-  else if map == .one && (op == 0x31 || op == 0x33 || op == 0x29 || op == 0x2b) &&
+  else if map == .one && (op == 0x31 || op == 0x33 || op == 0x29 || op == 0x2b) && !opsize16 &&
       m.map ModRM.byte == some 0xc0 && !rexR && !rexB then .sets 0
   else match flow with
     | .call _ | .indirectCall | .syscall => .clobbers
     | _ =>
       let inOpcode : Bool := map == .one && (op % 8 == 0 && !rexB &&
           (0x50 ≤ op && op < 0x60 || 0xb0 ≤ op && op < 0xc0) ||
-          0x90 ≤ op && op < 0x98 && (op != 0x90 || rexB)) || map == .twoByte && op == 0xc8 && !rexB
-      if raxInRm || raxInReg || inOpcode || implicitRax map op ((m.map ModRM.reg).getD 0) then .clobbers
+          0x90 ≤ op && op < 0x98 && (op != 0x90 || rexB) || op == 0xb4 && noRex) ||
+          map == .twoByte && op == 0xc8 && !rexB
+      if raxInRm || raxInReg || inOpcode || implicitRax map op m then .clobbers
       else .keeps
 
 /-- Decode the instruction at `start`: its form, length, flow, computed addresses and effect on
@@ -270,13 +300,16 @@ def decode (get : Nat → Option Nat) (start : Nat) : Option Insn := do
   let (hasModRM, imm) ← entry
   let opsize16 := pfx.contains 0x66
   let addr32 := pfx.contains 0x67
-  let m ← if hasModRM then some <$> modrmTail get i else pure none
+  let rexX := match rex with | some r => r / 2 % 2 = 1 | none => false
+  let m ← if hasModRM then some <$> modrmTail get rexX i else pure none
   let reg := (m.map ModRM.reg).getD 0
   if map = .one ∧ op = 0x8f ∧ reg ≠ 0 then none -- XOP
   let tail := (m.map ModRM.tail).getD 0
   let n := immBytes imm opsize16 rexW addr32 reg
   let length := i + tail - start + n
   if 15 < length then none
+  -- Every byte of the instruction is present (a truncated displacement is not an instruction).
+  if !(List.range length).all fun k => (get (start + k)).isSome then none
   let immValue ← readLE get (i + tail) n
   let next := start + length
   let pfxText := String.intercalate "" (pfx.map fun p => hex2 p ++ " ")
@@ -300,7 +333,7 @@ def decode (get : Nat → Option Nat) (start : Nat) : Option Insn := do
     address := start, length, known := true, flow
     form := s!"{pfxText}{rexText}{map.render}{hex2 op}{digit}{operand}{immText}{xchg}"
     constants := rip.toList ++ absolute
-    number := numberOf map op (rex.getD 0) m flow immValue n }
+    number := numberOf map op opsize16 rex m flow immValue n }
 
 /-- Linear sweep over `[start, stop)`, at most `budget` instructions (the caller passes the byte
 count, which bounds them since every step consumes at least one byte). An undecodable byte is

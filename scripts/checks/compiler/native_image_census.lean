@@ -35,17 +35,24 @@ writes the rebuilt images first. The other target's images are compared with a f
 by the Nix package check of that target (`nix/QualifyPolicy.lean`, the `nix-package` CI job).
 
 **The decoders are cross-checked against `llvm-objdump`** (`$CONCRETE_SLICE0_LLVM/llvm-objdump`,
-LLVM 21, pinned by `nix develop`; run as a subprocess here, in a test, never by the compiler). On
-every address objdump disassembles, the census has an instruction of the same length; an encoding
-the census does not know is exactly one objdump does not know; `udf` agrees; and no census form
-covers two instructions: on x86-64 each form has exactly one objdump mnemonic, and on AArch64 at
-most one that is not an alias (objdump prints aliases such as `mov` for `orr`/`movz`, and LLVM 21
-ignores `-M no-aliases` for AArch64).
+LLVM 21, pinned by `nix develop`; run as a subprocess here, in a test, never by the compiler).
+Inside the executable sections objdump disassembles (`llvm-objdump -h`), the census and objdump
+have the same instruction boundaries and lengths; an encoding the census does not know is exactly
+one objdump does not know; `udf` agrees. The census also decodes the file bytes of executable
+segments outside those sections, which objdump does not print; none of them may be reachable. No
+census form covers two instructions: on x86-64 each form has exactly one objdump mnemonic, and on
+AArch64 all of a form's mnemonics name one instruction once each alias is read as the instructions
+it is an alias of (`a64Bases`; objdump prints aliases such as `mov` for `orr`/`movz`, and LLVM 21
+still prints some, such as `mov`, `lsr` and `sxtw`, under `-M no-aliases`).
 
 Controls run first, on altered copies of a real image of each target, and require the failure:
-a flipped code byte changes the census, a broken magic number is refused, and an unknown encoding
-planted at a reachable address is reported unknown. Decoder controls require that a bare `REX`
-prefix, `REX.B` on `90`, and `REX.W` with `66` on an immediate each change the form or length.
+a flipped code byte changes the census, a broken magic number is refused, an unknown encoding
+planted at a reachable address is reported unknown, and the objdump cross-check refuses a census
+instruction planted inside `.text` off objdump's boundaries and a reachable one planted outside the
+executable sections (an unreached one there passes). Decoder controls (`decoderControls`) each
+isolate one encoding rule: the form or length changes of `REX`, `REX.B`, `REX.X`, `REX.W` and `66`;
+truncated displacements; unallocated A64 words; and the number-register effects of the instructions
+the system-call number analysis must not misread (`mov`/`xor` of `eax` and `ax`, `ah`, `rdtscp`).
 -/
 
 open Concrete.NativeImage Concrete.NativeImage.Census Concrete.NativeImage.Elf64 System
@@ -125,12 +132,12 @@ def freshBuild (update : Bool) : IO Bool := do
     | IO.println s!"skip fresh build: this host builds neither census target; the nix-package job of each target builds and compares its images"
       return true
   let work ← IO.FS.createTempDir
-  let built ← (do
-    let answer ← buildProgram t policy "answer" .checked (work / "answer")
-    let trap ← buildProgram t policy "trap" .unchecked (work / "trap")
-    pure (answer.map (fun (b, x) => (imageName "answer" b, x)) ++
-      trap.map (fun (b, x) => (imageName "trap" b, x))))
-  IO.FS.removeDirAll work
+  let built ← try
+      let answer ← buildProgram t policy "answer" .checked (work / "answer")
+      let trap ← buildProgram t policy "trap" .unchecked (work / "trap")
+      pure (answer.map (fun (b, x) => (imageName "answer" b, x)) ++
+        trap.map (fun (b, x) => (imageName "trap" b, x)))
+    finally IO.FS.removeDirAll work
   let mut ok := true
   for (name, fresh) in built do
     let path := imageRoot / t.name / (name ++ ".exe")
@@ -200,16 +207,42 @@ def parseObjdump (t : Target) (text : String) : List ObjLine := Id.run do
 
 def isUnknownMnemonic (m : String) : Bool := m == "<unknown>" || m == "(bad)"
 
-/-- AArch64 mnemonics that are only aliases of another instruction (Arm ARM, alias conditions):
-a census form may print as one of these besides its base mnemonic. -/
-def a64Aliases : List String := ["mov", "mvn", "tst", "cmp", "cmn", "neg", "negs", "ngc", "ngcs",
-  "lsl", "lsr", "asr", "ror", "ubfx", "ubfiz", "sbfx", "sbfiz", "bfi", "bfxil", "bfc", "uxtb", "uxth",
-  "sxtb", "sxth", "sxtw", "cset", "csetm", "cinc", "cinv", "cneg", "mul", "mneg", "smull", "umull",
-  "smnegl", "umnegl", "nop", "yield", "wfe", "wfi", "sev", "sevl", "dc", "ic", "at", "tlbi",
-  "stadd", "staddl", "stclr", "stset", "steor", "dgh", "csdb", "bti", "paciasp", "autiasp"]
+/-- The A64 instructions an objdump mnemonic can name: an alias names the instructions it is an
+alias of (Arm ARM, each alias's "is preferred when" condition), any other mnemonic itself. -/
+def a64Bases (m : String) : List String :=
+  match m with
+  | "mov" => ["orr", "add", "movz", "movn", "umov", "ins", "dup"]
+  | "mvn" => ["orn"] | "tst" => ["ands"] | "cmp" => ["subs"] | "cmn" => ["adds"]
+  | "neg" => ["sub"] | "negs" => ["subs"] | "ngc" => ["sbc"] | "ngcs" => ["sbcs"]
+  | "lsl" => ["ubfm", "lslv"] | "lsr" => ["ubfm", "lsrv"] | "asr" => ["sbfm", "asrv"]
+  | "ror" => ["extr", "rorv"]
+  | "ubfx" | "ubfiz" | "uxtb" | "uxth" => ["ubfm"]
+  | "sbfx" | "sbfiz" | "sxtb" | "sxth" | "sxtw" => ["sbfm"]
+  | "bfi" | "bfxil" | "bfc" => ["bfm"]
+  | "cset" | "cinc" => ["csinc"] | "csetm" | "cinv" => ["csinv"] | "cneg" => ["csneg"]
+  | "mul" => ["madd"] | "mneg" => ["msub"] | "smull" => ["smaddl"] | "umull" => ["umaddl"]
+  | "smnegl" => ["smsubl"] | "umnegl" => ["umsubl"]
+  | "nop" | "yield" | "wfe" | "wfi" | "sev" | "sevl" | "dgh" | "csdb" | "bti" | "paciasp"
+  | "autiasp" => ["hint"]
+  | "dc" | "ic" | "at" | "tlbi" => ["sys"]
+  | "stadd" => ["ldadd"] | "staddl" => ["ldaddl"] | "stclr" => ["ldclr"] | "stset" => ["ldset"]
+  | "steor" => ["ldeor"]
+  | _ => [m]
 
-/-- Cross-check one image's census with objdump's disassembly. Returns the form → mnemonics
-observed, for the per-target functional check, or an error message. -/
+/-- The executable sections objdump disassembles, as `(address, size)`, from `llvm-objdump -h`
+rows `<idx> <name> <size> <vma> TEXT`. -/
+def parseTextSections (text : String) : List (Nat × Nat) :=
+  (text.splitOn "\n").filterMap fun line =>
+    match (line.splitOn " ").filter (!·.isEmpty) with
+    | [_, _, size, vma, "TEXT"] => do pure (← parseHex vma, ← parseHex size)
+    | _ => none
+
+/-- Cross-check one image's census with objdump's disassembly. Inside the executable sections
+objdump disassembles, the census and objdump have the same instruction boundaries, lengths and
+unknown words; the census decodes the file bytes of executable segments outside those sections too
+(padding, and headers a segment maps), which objdump does not print, and none of them may be
+reachable. Returns the form → mnemonics observed, for the per-target functional check, or an error
+message. -/
 def crossCheck (t : Target) (path : FilePath) (c : ImageCensus) :
     IO (Except String (List (String × String))) := do
   let some llvm ← IO.getEnv "CONCRETE_SLICE0_LLVM"
@@ -218,6 +251,18 @@ def crossCheck (t : Target) (path : FilePath) (c : ImageCensus) :
   if out.exitCode != 0 then return .error s!"llvm-objdump failed on {path}: {out.stderr}"
   let lines := parseObjdump t out.stdout
   if lines.isEmpty then return .error s!"llvm-objdump printed no instructions for {path}"
+  let headers ← IO.Process.output { cmd := s!"{llvm}/llvm-objdump", args := #["-h", path.toString] }
+  if headers.exitCode != 0 then return .error s!"llvm-objdump -h failed on {path}: {headers.stderr}"
+  let sections := parseTextSections headers.stdout
+  if sections.isEmpty then return .error s!"llvm-objdump -h lists no executable section in {path}"
+  let inSection (a : Nat) : Bool := sections.any fun (v, n) => v ≤ a && a < v + n
+  let objAddrs : Std.HashMap Nat Unit := lines.foldl (fun m l => m.insert l.address ()) {}
+  for i in c.insns do
+    if inSection i.address then
+      unless objAddrs.contains i.address do
+        return .error s!"{path}: the census has an instruction at {hex i.address} ({i.form}) inside an executable section where objdump has no boundary"
+    else if c.reach.reachable.contains i.address then
+      return .error s!"{path}: the reachable instruction at {hex i.address} ({i.form}) is outside every executable section, so objdump does not check it"
   let byAddr : Std.HashMap Nat Insn := c.insns.foldl (fun m i => m.insert i.address i) {}
   let mut pairs : Array (String × String) := #[]
   for l in lines do
@@ -232,7 +277,8 @@ def crossCheck (t : Target) (path : FilePath) (c : ImageCensus) :
     if i.known then pairs := pairs.push (i.form, l.mnemonic)
   return .ok pairs.toList
 
-/-- No census form covers two instructions (see the module comment). -/
+/-- No census form covers two instructions (see the module comment): on x86-64 every form prints
+as one mnemonic; on AArch64 the mnemonics of a form all name one instruction (`a64Bases`). -/
 def formsFunctional (t : Target) (pairs : List (String × String)) : List String := Id.run do
   let mut byForm : Std.HashMap String (List String) := {}
   for (f, m) in pairs do
@@ -240,10 +286,11 @@ def formsFunctional (t : Target) (pairs : List (String × String)) : List String
     unless ms.contains m do byForm := byForm.insert f (m :: ms)
   let mut bad : Array String := #[]
   for (f, ms) in byForm.toList do
-    let bases := match t with
-      | .x86_64Linux => ms
-      | .aarch64Linux => ms.filter (!a64Aliases.contains ·)
-    if 1 < bases.length then bad := bad.push s!"{f}: {", ".intercalate ms}"
+    let one : Bool := match t, ms with
+      | .x86_64Linux, _ => ms.length ≤ 1
+      | .aarch64Linux, [] => true
+      | .aarch64Linux, m :: rest => (a64Bases m).any fun b => rest.all fun m' => (a64Bases m').contains b
+    unless one do bad := bad.push s!"{f}: {", ".intercalate ms}"
   return bad.toList
 
 /-! ## Rendering -/
@@ -376,6 +423,9 @@ def x86Forms (b : List Nat) : List String :=
 def x86Length (b : List Nat) : Option Nat :=
   (X86_64.decode (fun i => b[i]?) 0).map (·.length)
 
+def x86Number (b : List Nat) : Option NumberEffect :=
+  (X86_64.decode (fun i => b[i]?) 0).map (·.number)
+
 /-- Decoder controls, each isolating one encoding rule. -/
 def decoderControls : List (String × Bool) := [
   ("a bare REX prefix changes the form (setb %sil vs setb %dh)",
@@ -394,7 +444,24 @@ def decoderControls : List (String × Bool) := [
     ((X86_64.decode (fun i => [0x0f, 0x29, 0x45, 0xd0][i]?) 0).map (·.number)) == some .keeps),
   ("mov %eax, %edi does not keep the number (reg names rax)",
     ((X86_64.decode (fun i => [0x89, 0xc7][i]?) 0).map (·.number)) != some .keeps),
-  ("mov w8, #0x5d sets the number", (AArch64.decode 0x52800ba8 0 []).number == .sets 0x5d)]
+  ("mov w8, #0x5d sets the number", (AArch64.decode 0x52800ba8 0 []).number == .sets 0x5d),
+  ("xor %eax, %eax sets the number; xor %ax, %ax keeps rax's upper bits, so it does not",
+    x86Number [0x31, 0xc0] == some (.sets 0) && x86Number [0x66, 0x31, 0xc0] == some .clobbers),
+  ("rdtscp (0f 01 f9) writes eax; invlpg (0f 01 /7, memory form) does not",
+    x86Number [0x0f, 0x01, 0xf9] == some .clobbers && x86Number [0x0f, 0x01, 0x39] == some .keeps),
+  ("mov $5, %ah changes the number, mov $5, %spl (REX) does not",
+    x86Number [0xb4, 5] == some .clobbers && x86Number [0x40, 0xb4, 5] == some .keeps),
+  ("mov %cl, %ah and mov %ah, %cl name rax; with a REX prefix (spl) they do not",
+    x86Number [0x88, 0xcc] == some .clobbers && x86Number [0x88, 0xe1] == some .clobbers &&
+    x86Number [0x40, 0x88, 0xcc] == some .keeps && x86Number [0x40, 0x88, 0xe1] == some .keeps),
+  ("REX.X makes SIB index 4 name r12", x86Forms [0x42, 0x8b, 0x04, 0x20] != x86Forms [0x40, 0x8b, 0x04, 0x20]),
+  ("a displacement past the end of the bytes is no instruction",
+    x86Length [0x89, 0x45] == none && x86Length [0x89, 0x45, 0] == some 3),
+  ("an unallocated 32-bit A64 move-wide (hw = 2) is unknown; the 64-bit one is not",
+    AArch64.classify 0x52c00028 == none && AArch64.classify 0xd2c00028 != none),
+  ("A64 aliases of one instruction share a form; of two instructions they do not",
+    formsFunctional .aarch64Linux [("f", "lsl"), ("f", "lsr"), ("f", "ubfx")] == [] &&
+    formsFunctional .aarch64Linux [("f", "lsl"), ("f", "asr")] != [])]
 
 /-- The census controls on the first image of a target (see the module comment). -/
 def imageControls (t : Target) : IO Bool := do
@@ -423,10 +490,29 @@ def imageControls (t : Target) : IO Bool := do
   let plantedOk := match census t planted with
     | .ok c' => c'.reachableInsns.any fun i => !i.known && i.address == c.headers.entry
     | .error _ => false
-  if flippedOk && refused && plantedOk then
-    IO.println s!"ok   {t.name} controls: a flipped code byte changes the census; a broken magic number is refused; an unknown encoding at the entry is reported"
+  -- The objdump cross-check: one planted census instruction, at a non-boundary inside `.text` or
+  -- outside every executable section (the first segment's address, where the ELF header is).
+  let plant (a : Nat) (reachable : Bool) : ImageCensus :=
+    let i : Insn :=
+      { address := a, length := 1, form := "control", known := true, flow := Flow.next
+        constants := [], number := NumberEffect.keeps }
+    let reach := if reachable then c.reach.reachable.insert a () else c.reach.reachable
+    { c with code := c.code ++ [⟨code.segment, [i]⟩], reach := { c.reach with reachable := reach } }
+  let refusedFor (r : Except String (List (String × String))) (reason : String) : Bool :=
+    match r with | .error e => 1 < (e.splitOn reason).length | .ok _ => false
+  let inner := (c.insns.find? fun i => c.headers.entry ≤ i.address && 2 ≤ i.length).map (·.address + 1)
+  let header := (c.headers.segments.head?.map (·.address)).getD 0
+  let baseline := (← crossCheck t path c) matches .ok _
+  let midSection ← match inner with
+    | some a => pure (refusedFor (← crossCheck t path (plant a false)) "where objdump has no boundary")
+    | none => pure false
+  let outsideUnreached := (← crossCheck t path (plant header false)) matches .ok _
+  let outsideReached := refusedFor (← crossCheck t path (plant header true)) "outside every executable section"
+  let crossOk := baseline && midSection && outsideUnreached && outsideReached
+  if flippedOk && refused && plantedOk && crossOk then
+    IO.println s!"ok   {t.name} controls: a flipped code byte changes the census; a broken magic number is refused; an unknown encoding at the entry is reported; the objdump cross-check refuses a census boundary inside .text that objdump lacks and a reachable instruction outside the executable sections, not an unreached one"
     return true
-  IO.eprintln s!"FAIL {t.name} controls: flipped byte changed the census: {flippedOk}; broken magic refused: {refused}; planted unknown reported: {plantedOk}"
+  IO.eprintln s!"FAIL {t.name} controls: flipped byte changed the census: {flippedOk}; broken magic refused: {refused}; planted unknown reported: {plantedOk}; cross-check (baseline, mid-section, outside unreached, outside reached): {baseline} {midSection} {outsideUnreached} {outsideReached}"
   return false
 
 def main (args : List String) : IO UInt32 := do

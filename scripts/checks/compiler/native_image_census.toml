@@ -12,4 +12,4 @@ path = "workspace/.lake/packages/lean-compiler-backend"
 [[lean_exe]]
 name = "native-image-census"
 root = "Main"
-leanOptions = { autoImplicit = false }
+leanOptions = { autoImplicit = false, warningAsError = true }

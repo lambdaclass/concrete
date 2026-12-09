@@ -11,12 +11,20 @@ encoding, the exception-generating immediate). Register numbers and immediate op
 SIMD and floating-point data-processing words are named by the word with `Rd` and `Rn` cleared,
 which over-splits them but never merges two instructions.
 
-This is census tooling, not the checker's decoder, and nothing here is trusted by a theorem. Each
-class function returns `none` for encodings it does not allocate; such words are reported as
-`unknown <word>` and counted as undecoded, so an unknown word can never pass as a class. Each word
-also reports its control flow, the addresses it computes (`adr`, `adrp` with a following `add`),
-and its effect on `x8` (the system-call number register). The census check cross-checks the
-classes against `llvm-objdump`.
+This is census tooling, not the checker's decoder, and nothing here is trusted by a theorem. A
+class function returns `none` for the unallocated encodings it checks for: the unallocated and SVE
+top-level groups, `udf` with a nonzero upper half, `opc = 01` and 32-bit `hw ≥ 2` move-wide words,
+system words outside the hint, barrier, PSTATE, `sys` and system-register forms, and the load/store
+and register data-processing combinations no class covers. Such words are reported as
+`unknown <word>` and counted as undecoded. The classes do not check every field, so some
+unallocated words still get a class name: exception-generation words with unallocated
+`opc`/`op2`/`LL`, unconditional-branch-register words with unallocated `opc`/`op2`/`op3`/`op4`,
+load/store words with unallocated `size`/`opc` combinations, and every `simd.fp` word. The census
+check catches each of those in an image: inside the executable sections it requires the census to
+call a word unknown exactly where `llvm-objdump` prints `<unknown>`, and no reachable word may lie
+outside those sections (`scripts/checks/compiler/native_image_census.lean`, `crossCheck`). Each
+word also reports its control flow, the addresses it computes (`adr`, `adrp` with a following
+`add`), and its effect on `x8` (the system-call number register).
 -/
 
 namespace Concrete.NativeImage.Census.AArch64
@@ -40,7 +48,10 @@ def dpImm (w : Nat) : Option String :=
   | 2 => some s!"addsub.imm sf={bits w 31 31} op={bits w 30 30} S={bits w 29 29} sh={bits w 22 22}"
   | 3 => some s!"addsub.imm-tags sf={bits w 31 31} op={bits w 30 30} S={bits w 29 29}"
   | 4 => some s!"logical.imm sf={bits w 31 31} opc={bin w 30 29} N={bits w 22 22}"
-  | 5 => if bits w 30 29 = 1 then none else some s!"movewide sf={bits w 31 31} opc={bin w 30 29}"
+  | 5 =>
+    -- `opc = 01` is unallocated, and so is a 32-bit move with `hw` 2 or 3 (a shift past bit 31).
+    if bits w 30 29 = 1 ∨ (bits w 31 31 = 0 ∧ 2 ≤ bits w 22 21) then none
+    else some s!"movewide sf={bits w 31 31} opc={bin w 30 29}"
   | 6 => some s!"bitfield sf={bits w 31 31} opc={bin w 30 29} N={bits w 22 22}"
   | _ => some s!"extract sf={bits w 31 31} op21={bin w 30 29} N={bits w 22 22} o0={bits w 21 21}"
 
