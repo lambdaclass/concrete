@@ -142,15 +142,24 @@ reports with its tick rule (`pass_exhausted`).
 ## Checked, not proved: discovery metering
 
 The SSA metering audit (`scripts/checks/compiler/ssa_metering.lean`) has `candidates` as a root
-under the same strict term discipline as the specification roots: every traversal, recursion
-and structural comparison it reaches must be a reviewed metered operation. The budget itself is
-encapsulated: `SSARenamingCheck.CheckM` is a structure whose constructor and state-passing field
-are private to `SSARenamingCheck/Work`, with no state, exception or control instance, so no code
-outside `Work` can read, refund, refill or fork the remaining budget (the audit's structural
-controls require every reviewer reproducer to fail to elaborate). The audit allows the runner
-`CheckM.run` only once in each budget wrapper, from the whole `profile.maxSSAWork`, and denies
-`CheckM`'s eliminators and projection elsewhere. Planted controls reach discovery only through
-`candidates`.
+under the same strict term discipline as the specification roots, over a closed world: every
+constant it reaches is a scanned definition, a reviewed primitive, a constructor, a type former
+or a non-recursive case analysis, and anything else is reported, including `opaque` and `partial`
+constants, `while` and `repeat` loops, natively implemented constants and toolchain definitions
+not on the audit's reviewed lists. Every traversal, recursion and structural comparison it
+reaches must be a reviewed metered operation. Instance arguments are scanned like any other
+argument; a metered equality pays only for a dictionary built from reviewed instances whose
+`EqualityWork` it charges. The budget itself is encapsulated: the constructor and state-passing
+field of `SSARenamingCheck.CheckM` are private to `SSARenamingCheck/Work`, so no other module can
+build a check from a function (refunding, refilling or forging the budget), match on its
+constructor or read its field. Its eliminators and the runner `CheckM.run` remain public; the
+audit reports the eliminators, constructor and projection outside `Work`, and its structural
+controls require every reviewer reproducer to fail to elaborate. Each budget wrapper has one
+pinned shape: a single `CheckM.run` of its check from `Profile.maxSSAWork profile`, where
+`profile` is the wrapper's own and only `Profile` parameter, as the wrapper's body or the only
+discriminant of its `match`, not under a lambda or `let`. Every other run of a check, a closure
+that runs one, and a run from an updated profile is reported. Planted controls reach discovery
+only through `candidates`.
 The asymptotic work of discovery (module header of `ZSTErasure/Discovery`) is an informal
 estimate, not a theorem.
 

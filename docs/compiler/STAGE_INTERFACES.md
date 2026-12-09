@@ -291,23 +291,38 @@ charge.
 
 The metering audit follows project and toolchain dependencies from both
 checker entry points and inspects executable callbacks supplied to the metered
-primitives. It reports named collection operations, recursive eliminators, and
-equality dictionaries for recursive data encountered on those paths. It also
-reports direct Nat Boolean equality and String equality on those paths. Its
-exceptions name the declarations implementing metered primitives, the listed
-checker loops and bounded constructor matches, runtime operations that bypass
-logical recursion, and the sealed binding-requirement evaluator after its
-separate reservation. The plants include a wrapper calling an unmetered helper
-in the Work module and a recursive declaration nested under a reviewed name.
+primitives. Its world is closed: each constant a root reaches is a scanned
+definition (project code, a match or no-confusion auxiliary, a projection
+function, or a reviewed toolchain definition), a reviewed primitive, a
+constructor, a type former or a non-recursive case analysis. Anything else is
+reported, including `opaque` and `partial` constants, `while` and `repeat`
+loops, natively implemented constants not on the reviewed list, axioms and
+unlisted toolchain definitions. It also reports named collection operations,
+recursive eliminators, equality dictionaries for recursive data, direct Nat
+Boolean equality and String equality on those paths. Instance and typeclass
+arguments are scanned like other arguments; a metered equality pays only for a
+dictionary built from reviewed instances whose `EqualityWork` it charges. A
+specification action built as data or dropped by a closure is reported, since
+`WorkM` is strict. Its exceptions name the declarations implementing metered
+primitives, the listed checker loops and bounded constructor matches, runtime
+operations that bypass logical recursion, and the sealed binding-requirement
+evaluator after its separate reservation. The plants include a wrapper calling
+an unmetered helper in the Work module, a recursive declaration nested under a
+reviewed name, and, reached only through `candidates`, a `partial def`, `while`
+and `repeat` loops, an `implemented_by` definition, an `opaque` constant, an
+unlisted toolchain definition, a native allocator, unpaid equality
+dictionaries and an inline instance dictionary.
 The remaining budget is encapsulated: `SSARenamingCheck.CheckM` is a structure whose
 constructor and state-passing field are private to the Work module, exposing only `Monad`,
 `tick`, `chargeCount`, `reject` and the runner `CheckM.run`. It has no state, exception or
-control instance, so metered code cannot refund, refill or fork the budget; the audit requires
-each reviewer reproducer (try/catch, `orElse`, `tryFinally`, state `set`/`modifyGet`, dictionary
-extraction, state-polymorphic runners and forgers) to fail to elaborate. It allows `CheckM.run`
-once per budget wrapper, from the whole `maxSSAWork`, and denies `CheckM`'s eliminators and
-projection elsewhere. Any other class projection is unfolded only through its instance field,
-after its operands are scanned.
+control instance, so metered code cannot refund, refill or fork the budget by constructing a
+check; the eliminators `CheckM.casesOn`, `rec` and `recOn` stay public, and the audit reports
+them outside the Work module. The audit requires each reviewer reproducer (try/catch, `orElse`,
+`tryFinally`, state `set`/`modifyGet`, dictionary extraction, state-polymorphic runners and
+forgers) to fail to elaborate. Each budget wrapper has one pinned shape: a single `CheckM.run`
+from its own `profile.maxSSAWork`, not under a lambda or `let`; any other run of a check,
+including one in a closure called twice, one from an updated profile and a runner handed to
+metered code, is reported.
 [Audit](../../scripts/checks/compiler/ssa_metering.lean)
 
 The default is a fixed 64,000,000 ticks. The 160-function benchmark uses
