@@ -6311,7 +6311,6 @@ Concrete.NativeImage.Elf64.Headers.mk.injEq	propext
 Concrete.NativeImage.Elf64.Headers.mk.sizeOf_spec	
 Concrete.NativeImage.Elf64.Image.byteAt_def	
 Concrete.NativeImage.Elf64.Image.codeByte_def	
-Concrete.NativeImage.Elf64.Image.entry.eq_1	
 Concrete.NativeImage.Elf64.Image.executableAt_def	
 Concrete.NativeImage.Elf64.Image.fetch_succ	
 Concrete.NativeImage.Elf64.Image.fetch_zero	
@@ -6322,7 +6321,6 @@ Concrete.NativeImage.Elf64.Image.mk.injEq	propext
 Concrete.NativeImage.Elf64.Image.mk.sizeOf_spec	
 Concrete.NativeImage.Elf64.Image.page.eq_1	
 Concrete.NativeImage.Elf64.Image.readableAt.eq_1	
-Concrete.NativeImage.Elf64.Image.segmentAt.eq_1	
 Concrete.NativeImage.Elf64.Image.segmentAt_def	
 Concrete.NativeImage.Elf64.LEBytes.get_ofByteArray	Quot.sound propext
 Concrete.NativeImage.Elf64.LEBytes.get_ofList	Quot.sound propext	+1 simp auxiliaries
@@ -6714,7 +6712,7 @@ Concrete.NativeImage.LinuxEntry.cell_of_byteAt	Classical.choice Quot.sound prope
 Concrete.NativeImage.LinuxEntry.cell_phdr	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.cell_segment	Classical.choice Quot.sound propext	+2 simp auxiliaries
 Concrete.NativeImage.LinuxEntry.cell_segment._proof_1_5	Quot.sound propext
-Concrete.NativeImage.LinuxEntry.cell_segment._proof_1_9	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.cell_segment._proof_1_8	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.cell_stack	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.cell_stack._proof_1_2	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.cell_stack._proof_1_3	Quot.sound propext
@@ -6736,13 +6734,13 @@ Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_11	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_12	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_13	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_14	Quot.sound propext
-Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_15	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_3	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_4	Quot.sound propext
-Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_43	Classical.choice Quot.sound propext
+Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_42	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_5	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_6	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_7	Quot.sound propext
-Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_8	Quot.sound propext
+Concrete.NativeImage.LinuxEntry.frameWords_lt._proof_1_9	Quot.sound propext
 Concrete.NativeImage.LinuxEntry.instDecidableAdmissible._proof_1	Classical.choice Quot.sound propext
 Concrete.NativeImage.LinuxEntry.instDecidableEqArch._proof_1	
 Concrete.NativeImage.LinuxEntry.instDecidableEqArch._proof_2	
@@ -13177,10 +13175,6 @@ _private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.instR
 _private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.vdsoAdmissible.match_1.eq_1	propext
 _private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.vdsoAdmissible.match_1.eq_2	propext
 _private.Concrete.NativeImage.LinuxEntry.0.Concrete.NativeImage.LinuxEntry.vdsoAdmissible.match_1.eq_3	propext
-_private.Concrete.NativeImage.LinuxEntry.0.List.filter.match_1.eq_1	
-_private.Concrete.NativeImage.LinuxEntry.0.List.filter.match_1.eq_2	
-_private.Concrete.NativeImage.LinuxEntry.0.List.lookup.match_1.eq_1	
-_private.Concrete.NativeImage.LinuxEntry.0.List.lookup.match_1.eq_2	
 _private.Concrete.Origins.0.Concrete.Origins.validateLocation.match_1.eq_1	Quot.sound propext
 _private.Concrete.Origins.0.Concrete.Origins.validateLocation.match_1.eq_2	Quot.sound propext
 _private.Concrete.Parse.0.Concrete.Lex.lexStream.match_3.eq_1	Classical.choice Quot.sound propext

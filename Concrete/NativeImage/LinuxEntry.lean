@@ -670,7 +670,7 @@ theorem auxv_lookup (a : Arch) (p : Profile) (h : Headers) (l : Launch) :
     (auxv a p h l).lookup AT_EXECFN = some l.execfnAddr ∧
     (auxv a p h l).lookup AT_PLATFORM = some (l.platformAddr a) := by
   cases a <;> cases hv : l.vdso <;> by_cases hm : l.minSigStackSize = 0 <;>
-    simp [auxv, dlinfo, hv, hm, List.lookup, AT_PHDR, AT_PHENT, AT_PHNUM, AT_PAGESZ, AT_ENTRY, AT_BASE,
+    simp [auxv, dlinfo, hv, hm, List.lookup_cons, AT_PHDR, AT_PHENT, AT_PHNUM, AT_PAGESZ, AT_ENTRY, AT_BASE,
       AT_RANDOM, AT_EXECFN, AT_PLATFORM, AT_SYSINFO_EHDR, AT_MINSIGSTKSZ, AT_IGNORE, AT_HWCAP,
       AT_CLKTCK, AT_FLAGS, AT_UID, AT_EUID, AT_GID, AT_EGID, AT_SECURE, AT_HWCAP2]
 
@@ -723,7 +723,8 @@ theorem cell_segment (ok : parse p bytes = .ok img) (adm : Admissible a p img.he
       omega
   have hat : img.headers.segmentAt p.pageSize addr = some s := by
     have := (segmentAt_eq_some_iff ok).mpr ⟨hs, hpage ▸ hc⟩
-    rwa [Image.segmentAt, hpage] at this
+    change img.headers.segmentAt img.page addr = some s at this
+    rwa [hpage] at this
   rw [launch_eq ok]
   simp only [entryState, cellAt, hvdso, hat]
   split
@@ -778,7 +779,8 @@ theorem cell_unmapped (ok : parse p bytes = .ok img) {addr : Nat}
   have hp := (parse_headers ok).2.2
   have hseg : img.headers.segmentAt p.pageSize addr = none := by
     rw [Image.byteAt_def, Option.map_eq_none_iff] at hnone
-    simpa [Image.segmentAt, Image.page, hp] using hnone
+    change img.headers.segmentAt img.page addr = none at hnone
+    simpa [Image.page, hp] using hnone
   rw [launch_eq ok]
   simp only [entryState, cellAt, hvdso, hseg]
   split
@@ -831,7 +833,7 @@ theorem frameWords_lt (ok : parse p bytes = .ok img) (adm : Admissible a p img.h
     rw [Image.executableAt_def] at hx
     cases hat : img.segmentAt img.entry with
     | none => simp [hat] at hx
-    | some s => have := lt_userLimit_of_segmentAt ok hat; simp only [Image.entry] at this; omega
+    | some s => have := (lt_userLimit_of_segmentAt ok hat : img.headers.entry < p.userLimit); omega
   have hargc : l.args.length < 2 ^ 64 := by
     have := adm.argv.2
     unfold Launch.args; split <;> simp <;> omega
