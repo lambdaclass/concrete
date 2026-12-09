@@ -11,8 +11,12 @@ payload (`digestInput_injective`). A payload path or its displayed representatio
 surrogate for the payload bytes.
 
 This module is the preimage layer of the one evidence hash route: `Concrete.Evidence.Digest`
-hashes each evidence domain in its own role (`DigestDomain.role`, injective), slot 0, with the
-value's canonical encoding (`Concrete.Evidence.Wire`) as payload, and owns the one digest type.
+hashes each evidence domain in its own role (`DigestDomain.role`, injective), slot 0, and owns
+the one digest type. The payload is a structured value's canonical encoding
+(`Concrete.Evidence.Wire`, `Concrete.Evidence.Tree`: carriers and records) or, for the domains
+that bind files (source, manifest, compiler, specification, LLVM modules, runtime input,
+assemblies, objects, link inputs, tools, executables), the file's exact bytes. `digestInput_size_lt`
+bounds the preimage of a payload below 2^60 bytes under SHA-256's message bound.
 The provisional record envelope this module used to define (`RecordKind`, `encode`) and its
 second digest type are removed: evidence records are written by `Concrete.Evidence.Codecs`
 (`envelope`).
@@ -205,5 +209,53 @@ theorem digestInput_injective {a b : PayloadRole} {i j : Nat} {x y : ByteArray}
   simp only [List.cons.injEq, and_true] at hf
   exact ⟨eq_of_mapped_eq (by decide) (PayloadRole.mem_all a) (PayloadRole.mem_all b)
     (String.toByteArray_inj.mp hf.1), decimal_injective hf.2.1, hf.2.2⟩
+
+
+private theorem utf8Encode_size_le (l : List Char) : l.utf8Encode.size ≤ 4 * l.length := by
+  induction l with
+  | nil => simp
+  | cons c l ih =>
+    rw [List.utf8Encode_cons, ByteArray.size_append, List.utf8Encode_singleton,
+      List.size_toByteArray, String.length_utf8EncodeChar, List.length_cons]
+    have := Char.utf8Size_le_four c
+    omega
+
+/-- The decimal header of a frame is at most four bytes per digit. -/
+private theorem decimal_size_le (n : Nat) : n.repr.toByteArray.size ≤ 4 * n.repr.length := by
+  rw [← String.utf8Encode_toList, String.length]
+  exact utf8Encode_size_le _
+
+private theorem appendFrames_size (out : ByteArray) (fields : List ByteArray) :
+    (appendFrames out fields).size =
+      out.size + (fields.map fun f => f.size.repr.toByteArray.size + 1 + f.size).sum := by
+  induction fields generalizing out with
+  | nil => simp [appendFrames]
+  | cons f fields ih =>
+    simp only [appendFrames, List.foldl_cons] at ih ⊢
+    rw [ih]
+    simp [appendFrame, frameHeader, ByteArray.size_append, ByteArray.size_push]
+    omega
+
+private theorem label_size_le (role : PayloadRole) : role.label.toByteArray.size ≤ 19 := by
+  cases role <;> decide
+
+/-- A digest preimage in slot 0 of a payload below `2^60` bytes is below `2^61` bytes, so SHA-256
+accepts it (`Sha256.hash_isSome_iff`). -/
+theorem digestInput_size_lt {payload : ByteArray} (role : PayloadRole) (small : payload.size < 2^60) :
+    (digestInput role 0 payload).size < 2^61 := by
+  have digits : payload.size.repr.length ≤ 19 :=
+    (Nat.length_repr_le_iff (by decide)).mpr (by omega)
+  have header := decimal_size_le payload.size
+  have labelDigits : role.label.toByteArray.size.repr.length ≤ 19 :=
+    (Nat.length_repr_le_iff (by decide)).mpr (by have := label_size_le role; omega)
+  have labelHeader := decimal_size_le role.label.toByteArray.size
+  have label := label_size_le role
+  unfold digestInput encodeDomain
+  rw [appendFrames_size]
+  simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
+  have fixed : ("Concrete/0-dev:".toByteArray.size + ("digest".toByteArray.size.repr.toByteArray.size + 1 +
+      "digest".toByteArray.size)) + ((0 : Nat).repr.toByteArray.size.repr.toByteArray.size + 1 +
+      (0 : Nat).repr.toByteArray.size) ≤ 64 := by decide
+  omega
 
 end Concrete.Artifact

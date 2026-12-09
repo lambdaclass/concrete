@@ -7,8 +7,10 @@ import ConcreteSpec.CoreEquations
 
 The checks of the evidence schema (`Concrete.Evidence.Schema`: the pre-link certificate, the
 refusal certificate, the executable note and the receipt; R-0743 step 7d.4, the decision and the
-kernel replay design are in `Concrete.Evidence.Codecs`). Every check compares a recorded digest
-with `Evidence.Digest.of` of the recomputed or read payload, the one hash route. Every carrier digest hashes the carrier's canonical encoding (`Wire.Canonical.payload`, through
+kernel replay design are in `Concrete.Evidence.Codecs`). Every check is the fail-closed equation
+`Evidence.Digest.sha d payload = some recorded` over the recomputed or read payload, the one hash
+route: a payload outside SHA-256's domain has no digest and fails every check. Every carrier
+digest hashes the carrier's canonical encoding (`Wire.Canonical.payload`, through
 the fixed carrier codecs of `Concrete.Evidence.Carriers`, ISS-0160), and every record digest or
 note hashes the record's canonical encoding (`Concrete.Evidence.Records`). No registration supplies
 an encoder: a claim registers only the reader of its kernel-checked evidence (`ClaimEvidence`),
@@ -19,7 +21,7 @@ namespace Concrete.Certificate
 
 open ImageTheorem
 
-open Concrete.Evidence (Digest DigestDomain)
+open Concrete.Evidence (Digest DigestDomain Sha256Collision)
 open Concrete.Evidence.Wire.Canonical (payload payload_injective payload_ne_of)
 
 /-- The registered Slice 0 BIR carrier at `profile` (`Driver.Carriers.bir`). -/
@@ -62,7 +64,7 @@ structure ReplayContext where
 def ToolPinsMatch (ctx : ReplayContext) (c : PreLinkCertificate) : Prop :=
   c.tools.map (·.invocation) = c.profile.tools ∧
   ∀ pin ∈ c.tools, ∃ bytes, ctx.resolve pin.invocation = some bytes ∧
-    pin.binary = Digest.of .tool bytes
+    Digest.sha .tool bytes = some pin.binary
 
 /-- IDs are global. Strictly backward references within the combined graph prove
 acyclicity; upstream evidence can reference only other upstream nodes. -/
@@ -181,13 +183,15 @@ def PreLinkToolsMatch (ctx : ReplayContext) (tools : NativeTools)
     (c : PreLinkCertificate) (output : Interfaces.LCBInput (Premises.RegistryLCBProfile c.profile))
     (build : Premises.RegistryLCBBuild) : Prop :=
   ToolPinsMatch ctx c ∧
-  c.orderedLinkInputs = build.linkInputs.map (Digest.of .linkInput) ∧
+  build.linkInputs.mapM (Digest.sha .linkInput) = some c.orderedLinkInputs ∧
   Premises.RegistryLCBHandoffs c.profile tools ctx.resolve output build
 
 /-- The note a certificate determines for an image of `backend`: in the library's record format,
-with the digest of the certificate's canonical encoding. -/
-def ExpectedNote (c : PreLinkCertificate) (backend : Backend) : ExecutableNote :=
-  ⟨Evidence.Records.format, Digest.of .preLinkCertificate (payload c),
+with the certificate's digest `certificate` (the receipt's, which `ReceiptEnvelope` checks against
+the certificate's canonical encoding). -/
+def ExpectedNote (c : PreLinkCertificate) (certificate : Digest .preLinkCertificate)
+    (backend : Backend) : ExecutableNote :=
+  ⟨Evidence.Records.format, certificate,
    c.identity.source, c.identity.compiler, c.identity.spec, c.bir,
    backend, c.profile.target, c.loweringPath⟩
 
@@ -200,13 +204,13 @@ structure NoteFormat where
 
 /-- The note, if any, is the certificate's expected note inserted into the exact linked
 image (`RegistryLCBBuild.image`) to give the published executable. -/
-def NoteMatches (format : NoteFormat) (c : PreLinkCertificate)
+def NoteMatches (format : NoteFormat) (c : PreLinkCertificate) (certificate : Digest .preLinkCertificate)
     (backend : Backend) (linked exe : ByteArray) (digest : Option (Digest .executableNote)) : Prop :=
   match digest with
   | none => exe = linked ∧ format.read exe none
   | some d =>
-    let bytes := payload (ExpectedNote c backend)
-    d = Digest.of .executableNote bytes ∧ format.read exe (some bytes) ∧
+    let bytes := payload (ExpectedNote c certificate backend)
+    Digest.sha .executableNote bytes = some d ∧ format.read exe (some bytes) ∧
     format.insertNonLoaded linked bytes exe
 
 /-- Note insertion preserves decoding, launch admission independently of stack
@@ -256,8 +260,9 @@ def ReceiptGraphChecks (r : Receipt) : Prop :=
 spec: source digest and path of the loaded input, compiler and spec digests. -/
 def IdentityMatches (ctx : ReplayContext)
     (input : Stages.Input) (identity : BuildIdentity) : Prop :=
-  identity.source = Digest.of .source input.source ∧ identity.sourcePath = input.path ∧
-  identity.compiler = Digest.of .compiler ctx.compiler ∧ identity.spec = Digest.of .spec ctx.spec
+  Digest.sha .source input.source = some identity.source ∧ identity.sourcePath = input.path ∧
+  Digest.sha .compiler ctx.compiler = some identity.compiler ∧
+  Digest.sha .spec ctx.spec = some identity.spec
 
 /-- The replayed project's selection: its root manifest's bytes (`none` in single-file mode)
 resolved by the compiler's own boundary (`Driver.Project.resolve`, the function `concrete build`
@@ -316,14 +321,14 @@ def RegistryInputsMatch {profile : Interfaces.Profile} (inputs : BackendInputs)
   match inputs with
   | .lcb i =>
     i.revision = build.revision ∧ i.compilerIdentity = build.compilerIdentity ∧
-    i.function = Digest.of .lcbFunction (payload output.body) ∧
-    i.job = Digest.of .lcbJob (payload (Backend.LCBJob.lcbFunctionJob output.body)) ∧
-    i.siteTable = Digest.of .siteTable (payload output.sites) ∧
-    i.runtimeInput = Digest.of .runtimeInput output.runtimeInput ∧
-    i.bodyAssembly = Digest.of .assembly build.bodyAssembly ∧
-    i.runtimeAssembly = Digest.of .assembly build.runtimeAssembly ∧
-    i.bodyObject = Digest.of .objectFile build.bodyObject ∧
-    i.runtimeObject = Digest.of .objectFile build.runtimeObject
+    Digest.sha .lcbFunction (payload output.body) = some i.function ∧
+    Digest.sha .lcbJob (payload (Backend.LCBJob.lcbFunctionJob output.body)) = some i.job ∧
+    Digest.sha .siteTable (payload output.sites) = some i.siteTable ∧
+    Digest.sha .runtimeInput output.runtimeInput = some i.runtimeInput ∧
+    Digest.sha .assembly build.bodyAssembly = some i.bodyAssembly ∧
+    Digest.sha .assembly build.runtimeAssembly = some i.runtimeAssembly ∧
+    Digest.sha .objectFile build.bodyObject = some i.bodyObject ∧
+    Digest.sha .objectFile build.runtimeObject = some i.runtimeObject
   | .llvm _ => False
 
 /-- The registered run whose carriers a certificate records: the run of the instance the
@@ -374,7 +379,7 @@ def PreLinkEnvelope {slice : ConcreteSpec.StageInterface.Slice} {profile : Inter
     (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage slice) profile)
     (output : Interfaces.LCBInput profile) (build : Premises.RegistryLCBBuild) : Prop :=
   c.claim.format = Evidence.Records.format ∧ IdentityMatches ctx input c.identity ∧
-  c.loweringPath = lcbPath c.profile.target ∧ c.bir = Digest.of .bir (payload bir) ∧
+  c.loweringPath = lcbPath c.profile.target ∧ Digest.sha .bir (payload bir) = some c.bir ∧
   RegistryInputsMatch c.inputs output build
 
 /-- The certificate's LLVM inputs are those of the exact registered LLVM output and its build:
@@ -385,10 +390,10 @@ def RegistryLLVMInputsMatch {profile : Interfaces.Profile} (inputs : BackendInpu
     (output : Interfaces.LLVMInput profile) (build : Premises.RegistryLLVMBuild) : Prop :=
   match inputs with
   | .llvm i =>
-    i.componentModule = Digest.of .llvmModule (output.bytesAt .component) ∧
-    i.launcherModule = Digest.of .llvmModule (output.bytesAt .launcher) ∧
-    i.componentObject = Digest.of .objectFile build.componentObject ∧
-    i.launcherObject = Digest.of .objectFile build.launcherObject
+    Digest.sha .llvmModule (output.bytesAt .component) = some i.componentModule ∧
+    Digest.sha .llvmModule (output.bytesAt .launcher) = some i.launcherModule ∧
+    Digest.sha .objectFile build.componentObject = some i.componentObject ∧
+    Digest.sha .objectFile build.launcherObject = some i.launcherObject
   | .lcb _ => False
 
 /-- Pre-link validation of an LLVM certificate at the registered LLVM run, independent of the
@@ -412,10 +417,10 @@ def RegistryLLVMPreLinkChecks {slice : ConcreteSpec.StageInterface.Slice} {route
     (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile c.profile))
     (build : Premises.RegistryLLVMBuild) : Prop :=
   c.claim.format = Evidence.Records.format ∧ IdentityMatches ctx input c.identity ∧
-  c.loweringPath = .llvm ∧ c.bir = Digest.of .bir (payload bir) ∧
+  c.loweringPath = .llvm ∧ Digest.sha .bir (payload bir) = some c.bir ∧
   RegistryLLVMInputsMatch c.inputs output build ∧
   ToolPinsMatch ctx c ∧
-  c.orderedLinkInputs = build.linkInputs.map (Digest.of .linkInput) ∧
+  build.linkInputs.mapM (Digest.sha .linkInput) = some c.orderedLinkInputs ∧
   InstanceRunAt sel.inst sel.profile input bir output ∧
   ProjectMatches manifest c.identity.manifest c.identity.languageRules c.profile.maxSSAWork ∧
   c.claim = sel.claim
@@ -534,8 +539,8 @@ pre-link certificate digest is that of the canonical encoding of the receipt's o
 and the replay commands and execution-trust list are the context's. -/
 def ReceiptEnvelope (ctx : ReplayContext) (exe : ByteArray) (r : Receipt) : Prop :=
   r.certificate.claim.format = Evidence.Records.format ∧
-  r.executable = Digest.of .executable exe ∧
-  r.certificateDigest = Digest.of .preLinkCertificate (payload r.certificate) ∧
+  Digest.sha .executable exe = some r.executable ∧
+  Digest.sha .preLinkCertificate (payload r.certificate) = some r.certificateDigest ∧
   r.replay = ctx.commands ∧
   r.executionTrust = ctx.executionTrust
 
@@ -565,7 +570,7 @@ def RegistryReceiptChecks {slice : ConcreteSpec.StageInterface.Slice} {route : I
   ReceiptEnvelope ctx exe r ∧
   PreLinkEnvelope ctx input r.certificate bir output build ∧
   PreLinkToolsMatch ctx tools r.certificate output build ∧
-  NoteMatches format r.certificate .lcb build.image exe r.note ∧
+  NoteMatches format r.certificate r.certificateDigest .lcb build.image exe r.note ∧
   ReceiptGraphChecks r ∧
   InstanceRunAt sel.inst sel.profile input bir output ∧
   ProjectMatches manifest r.certificate.identity.manifest r.certificate.identity.languageRules
@@ -606,8 +611,11 @@ example : ¬ OrderedGraph [⟨0, .frontend, .driverAttested, [0]⟩] := by
 
 section Sanity
 
+/-- The evidence digest the test graphs record (the test evidence reader accepts every one). -/
+private def testEvidence : Digest .evidence := Digest.of .evidence "test evidence".toUTF8
+
 private def revocationGraph : List EvidenceNode :=
-  [⟨0, .frontend, .kernelChecked Digest.refused, []⟩,
+  [⟨0, .frontend, .kernelChecked testEvidence, []⟩,
    ⟨1, .external .linker, .openPremise "linker", []⟩,
    ⟨2, .finalImage, .driverAttested, [1]⟩]
 
@@ -618,7 +626,7 @@ example : factsFromEvidence revocationGraph =
      ⟨.imageCorrespondence, .conditional, [2]⟩] := rfl
 
 example : StillAccepted linkerRevoked revocationGraph 0 := by
-  apply StillAccepted.node (n := ⟨0, .frontend, .kernelChecked Digest.refused, []⟩)
+  apply StillAccepted.node (n := ⟨0, .frontend, .kernelChecked testEvidence, []⟩)
   · exact List.Mem.head _
   · intro h
     cases h
@@ -653,17 +661,15 @@ example (graph : List EvidenceNode) (fact : Fact) (h : fact ∈ factsFromEvidenc
   split at found <;> cases found <;> simp
 
 example : (.external .imageStack : Obligation) ∈
-    ImageDependencies .llvm (.imageValidated .conditionalStack Digest.refused) := by decide
+    ImageDependencies .llvm (.imageValidated .conditionalStack testEvidence) := by decide
 
 example : (.external .imageStack : Obligation) ∉
-    ImageDependencies .llvm (.imageValidated .provedStack Digest.refused) := by decide
+    ImageDependencies .llvm (.imageValidated .provedStack testEvidence) := by decide
 
 example : .toolHandoffs ∉
-    ImageDependencies .llvm (.imageValidated .provedStack Digest.refused) := by decide
+    ImageDependencies .llvm (.imageValidated .provedStack testEvidence) := by decide
 
 open ImageTheorem.Sanity
-
-private def testEvidence : Digest .evidence := Digest.refused
 
 /-- The test evidence reader: it accepts every evidence digest, so these controls test the
 checks' other conjuncts (the evidence replay is ISS-0157). Encodings are fixed and not part of it. -/
@@ -688,13 +694,36 @@ private def testSelection (backend : Interfaces.BackendKind) {p : Driver.Profile
 private def testContext : ReplayContext :=
   ⟨"test compiler".toUTF8, "test spec".toUTF8, testResolve, [], []⟩
 
+/-- Every tool the sample profile pins has a digest. -/
+private theorem sampleTools_defined :
+    ∀ pin ∈ sampleProfile.tools, Digest.Defined .tool pin.tool.toUTF8 := by
+  decide +kernel
+
+/-- The sample profile's pins, each with the digest of the binary the test resolver resolves. -/
+private def samplePins : List PinnedInvocation :=
+  sampleProfile.tools.attach.map fun (pin : {p // p ∈ sampleProfile.tools}) =>
+    ⟨pin.1, Digest.of .tool pin.1.tool.toUTF8 (sampleTools_defined pin.1 pin.2)⟩
+
+/-- The sample pins pass the pin check against the test resolver. -/
+private theorem samplePins_match :
+    samplePins.map (·.invocation) = sampleProfile.tools ∧
+      ∀ pin ∈ samplePins, ∃ bytes, testResolve pin.invocation = some bytes ∧
+        Digest.sha .tool bytes = some pin.binary := by
+  refine ⟨by simp [samplePins], ?_⟩
+  intro pin member
+  obtain ⟨⟨invocation, _⟩, _, rfl⟩ := List.mem_map.mp member
+  exact ⟨invocation.tool.toUTF8, rfl, Digest.sha_of _⟩
+
+/-- The test certificate: test digests (`Digest.of` of literal payloads) where no run is replayed. -/
 private def testPreLink : PreLinkCertificate :=
-  ⟨⟨Digest.of .source answerInput.source, Digest.of .compiler testContext.compiler,
+  ⟨⟨Digest.of .source "test source".toUTF8, Digest.of .compiler testContext.compiler,
       Digest.of .spec testContext.spec, answerInput.path,
       ConcreteSpec.Project.supportedLanguage, .absent⟩,
-    sampleProfile, .llvm, Digest.refused,
-    .llvm ⟨Digest.refused, Digest.refused, testEvidence, Digest.refused, Digest.refused⟩,
-    [], sampleProfile.tools.map (fun pin => ⟨pin, Digest.of .tool pin.tool.toUTF8⟩),
+    sampleProfile, .llvm, Digest.of .bir "test bir".toUTF8,
+    .llvm ⟨Digest.of .llvmModule "test component".toUTF8, Digest.of .llvmModule "test launcher".toUTF8,
+      testEvidence, Digest.of .objectFile "test component object".toUTF8,
+      Digest.of .objectFile "test launcher object".toUTF8⟩,
+    [], samplePins,
     [⟨0, .frontend, .kernelChecked testEvidence, []⟩,
      ⟨1, .bir, .kernelChecked testEvidence, [0]⟩,
      ⟨2, .llvmPrint, .kernelChecked testEvidence, [1]⟩,
@@ -715,7 +744,7 @@ example : ToolPinsMatch substitutedContext substitutedPins := by
   refine ⟨rfl, ?_⟩
   intro pin member
   obtain ⟨invocation, _, rfl⟩ := List.mem_map.mp member
-  exact ⟨substitutedBinary, rfl, rfl⟩
+  exact ⟨substitutedBinary, rfl, Digest.sha_of _⟩
 
 private def testOpenNodes : List EvidenceNode :=
   ((ImageClaim.openPremises .llvm .provedStack).zipIdx 4).map fun (p, id) =>
@@ -747,11 +776,67 @@ private def registeredBuild
   ⟨pinnedLCBRevision.getD "", LeanCompilerBackend.Verified.compilerBuildIdentity, assembly.toUTF8,
     output.runtimeInput, answerImage, ⟨#[4]⟩, [answerImage, ⟨#[4]⟩], answerImage⟩
 
-private def registeredPreLink (build : Premises.RegistryLCBBuild) : PreLinkCertificate :=
+/-- The digests a producer records for a registered run and build, given as data. A positive
+witness takes the producer's equations (`RunDigests.LCB`, `RunDigests.LLVM`: `Digest.sha` of each
+payload is the recorded digest; a producer refuses a payload SHA-256 refuses, and every payload
+below 2^60 bytes has a digest, `Digest.defined_of_size`). A control holds whatever digests the
+fields it does not change record. -/
+private structure RunDigests where
+  source : Digest .source
+  bir : Digest .bir
+  function : Digest .lcbFunction
+  job : Digest .lcbJob
+  siteTable : Digest .siteTable
+  runtimeInput : Digest .runtimeInput
+  bodyAssembly : Digest .assembly
+  runtimeAssembly : Digest .assembly
+  componentModule : Digest .llvmModule
+  launcherModule : Digest .llvmModule
+  bodyObject : Digest .objectFile
+  runtimeObject : Digest .objectFile
+  componentObject : Digest .objectFile
+  launcherObject : Digest .objectFile
+  linkInputs : List (Digest .linkInput)
+  executable : Digest .executable
+  tool : ToolInvocation → Digest .tool
+
+open Interfaces in
+/-- The producer's digests of a registered LCB run of `input` and its build. -/
+private def RunDigests.LCB (ds : RunDigests) (input : Stages.Input) {profile : Interfaces.Profile}
+    (bir : RegistryBIR profile) (output : LCBInput profile) (build : Premises.RegistryLCBBuild) : Prop :=
+  Digest.sha .source input.source = some ds.source ∧
+  Digest.sha .bir (payload bir) = some ds.bir ∧
+  Digest.sha .lcbFunction (payload output.body) = some ds.function ∧
+  Digest.sha .lcbJob (payload (Backend.LCBJob.lcbFunctionJob output.body)) = some ds.job ∧
+  Digest.sha .siteTable (payload output.sites) = some ds.siteTable ∧
+  Digest.sha .runtimeInput output.runtimeInput = some ds.runtimeInput ∧
+  Digest.sha .assembly build.bodyAssembly = some ds.bodyAssembly ∧
+  Digest.sha .assembly build.runtimeAssembly = some ds.runtimeAssembly ∧
+  Digest.sha .objectFile build.bodyObject = some ds.bodyObject ∧
+  Digest.sha .objectFile build.runtimeObject = some ds.runtimeObject ∧
+  build.linkInputs.mapM (Digest.sha .linkInput) = some ds.linkInputs ∧
+  Digest.sha .executable build.image = some ds.executable
+
+open Interfaces in
+/-- The producer's digests of a registered LLVM run of `input` at the native profile `native`
+and its build. -/
+private def RunDigests.LLVM (ds : RunDigests) (native : ImageTheorem.Profile) (input : Stages.Input)
+    {profile : Interfaces.Profile} (bir : RegistryBIR profile) (output : LLVMInput profile)
+    (build : Premises.RegistryLLVMBuild) : Prop :=
+  Digest.sha .source input.source = some ds.source ∧
+  Digest.sha .bir (payload bir) = some ds.bir ∧
+  Digest.sha .llvmModule (output.bytesAt .component) = some ds.componentModule ∧
+  Digest.sha .llvmModule (output.bytesAt .launcher) = some ds.launcherModule ∧
+  Digest.sha .objectFile build.componentObject = some ds.componentObject ∧
+  Digest.sha .objectFile build.launcherObject = some ds.launcherObject ∧
+  build.linkInputs.mapM (Digest.sha .linkInput) = some ds.linkInputs ∧
+  ∀ pin ∈ native.tools, Digest.sha .tool pin.tool.toUTF8 = some (ds.tool pin)
+
+private def registeredPreLink (ds : RunDigests) : PreLinkCertificate :=
   { testPreLink with
     loweringPath := lcbPath sampleProfile.target
     claim := testClaim .lcb
-    orderedLinkInputs := build.linkInputs.map (Digest.of .linkInput) }
+    orderedLinkInputs := ds.linkInputs }
 
 open Interfaces in
 /-- Every successful registered run whose body the in-process assembler accepts has a build
@@ -760,11 +845,12 @@ private theorem registeredToolsMatch (route : Route) {input : ConcreteSpec.Stage
     {output : LCBInput (Premises.RegistryLCBProfile sampleProfile)}
     (_ran : (Registry.pipeline (Slice0EndToEnd.passes
       (Premises.RegistryLCBProfile sampleProfile)) route).run input = .ok output)
-    {assembly : String} (assembled : Backend.EmitLCB.assemble output = .ok assembly) :
-    PreLinkToolsMatch testContext testTools
-      (registeredPreLink (registeredBuild output assembly)) output
+    {assembly : String} (assembled : Backend.EmitLCB.assemble output = .ok assembly)
+    {ds : RunDigests}
+    (links : (registeredBuild output assembly).linkInputs.mapM (Digest.sha .linkInput) = some ds.linkInputs) :
+    PreLinkToolsMatch testContext testTools (registeredPreLink ds) output
       (registeredBuild output assembly) := by
-  refine ⟨⟨rfl, ?_⟩, rfl, ?_, rfl, ⟨assembly, assembled, rfl⟩,
+  refine ⟨samplePins_match, links, ?_, rfl, ⟨assembly, assembled, rfl⟩,
     ⟨sampleProfile.tools[2]'(by decide), _,
       (by rfl : sampleProfile.invocation .runtimeLowering (sampleProfile.tools[2]'(by decide))), rfl, rfl, by decide, rfl⟩,
     ⟨sampleProfile.tools[3]'(by decide), _,
@@ -773,15 +859,12 @@ private theorem registeredToolsMatch (route : Route) {input : ConcreteSpec.Stage
       (by rfl : sampleProfile.invocation .runtimeAssembler (sampleProfile.tools[4]'(by decide))), rfl, rfl, .inr ⟨by decide, rfl⟩⟩,
     ⟨sampleProfile.tools[5]'(by decide), _,
       (by rfl : sampleProfile.invocation .linker (sampleProfile.tools[5]'(by decide))), rfl, rfl, by decide, rfl, rfl⟩⟩
-  · intro pin member
-    obtain ⟨invocation, _, rfl⟩ := List.mem_map.mp member
-    exact ⟨invocation.tool.toUTF8, rfl, rfl⟩
   · change pinnedLCBRevision = some (pinnedLCBRevision.getD "")
     rw [pinnedRevision]
     rfl
 
-private def substitutedPinsFor (build : Premises.RegistryLCBBuild) : PreLinkCertificate :=
-  { registeredPreLink build with
+private def substitutedPinsFor (ds : RunDigests) : PreLinkCertificate :=
+  { registeredPreLink ds with
     tools := sampleProfile.tools.map fun pin => ⟨pin, Digest.of .tool substitutedBinary⟩ }
 
 open Interfaces in
@@ -789,14 +872,14 @@ open Interfaces in
 check, but the original handoff cannot attest the substituted binaries for any registered
 output and build. -/
 example (output : LCBInput (Premises.RegistryLCBProfile sampleProfile))
-    (build : Premises.RegistryLCBBuild) :
-    ToolPinsMatch substitutedContext (substitutedPinsFor build) ∧
-      ¬ PreLinkToolsMatch substitutedContext testTools (substitutedPinsFor build)
+    (build : Premises.RegistryLCBBuild) (ds : RunDigests) :
+    ToolPinsMatch substitutedContext (substitutedPinsFor ds) ∧
+      ¬ PreLinkToolsMatch substitutedContext testTools (substitutedPinsFor ds)
         output build := by
   refine ⟨⟨rfl, ?_⟩, ?_⟩
   · intro pin member
     obtain ⟨invocation, _, rfl⟩ := List.mem_map.mp member
-    exact ⟨substitutedBinary, rfl, rfl⟩
+    exact ⟨substitutedBinary, rfl, Digest.sha_of _⟩
   · rintro ⟨_, _, _, _, _, ⟨pin, binary, _, resolved, attested, isRuntime, _⟩, _⟩
     have sameBinary : substitutedBinary = pin.tool.toUTF8 :=
       (Option.some.inj resolved).trans attested
@@ -807,32 +890,35 @@ private def testNoteFormat (linked : ByteArray) : NoteFormat where
   read exe note := exe = (note.map (linked ++ ·)).getD linked
   insertNonLoaded linked note exe := exe = linked ++ note
 
-/-- The canonical encoding of the registered build's expected note. -/
-private abbrev expectedNoteBytes (build : Premises.RegistryLCBBuild) : ByteArray :=
-  payload (ExpectedNote (registeredPreLink build) .lcb)
+/-- The canonical encoding of the registered certificate's expected note, with certificate digest
+`cd`. -/
+private abbrev expectedNoteBytes (ds : RunDigests) (cd : Digest .preLinkCertificate) : ByteArray :=
+  payload (ExpectedNote (registeredPreLink ds) cd .lcb)
 
 open Interfaces in
-/-- The expected note inserted into the registered build's linked image matches. -/
+/-- The expected note inserted into the registered build's linked image, recorded with its
+digest, matches. -/
 example (output : LCBInput (Premises.RegistryLCBProfile sampleProfile))
-    (assembly : String) :
+    (assembly : String) (ds : RunDigests) (cd : Digest .preLinkCertificate)
+    {note : Digest .executableNote}
+    (noted : Digest.sha .executableNote (expectedNoteBytes ds cd) = some note) :
     let build := registeredBuild output assembly
-    NoteMatches (testNoteFormat build.image) (registeredPreLink build) .lcb build.image
-      (build.image ++ expectedNoteBytes build) (some (Digest.of .executableNote (expectedNoteBytes build))) :=
-  ⟨rfl, rfl, rfl⟩
+    NoteMatches (testNoteFormat build.image) (registeredPreLink ds) cd .lcb build.image
+      (build.image ++ expectedNoteBytes ds cd) (some note) :=
+  ⟨noted, rfl, rfl⟩
 
 open Interfaces in
 /-- The digest of another note (the same certificate's note for the other backend) does not
-match. -/
+match unless SHA-256 collides. -/
 example (output : LCBInput (Premises.RegistryLCBProfile sampleProfile))
-    (assembly : String) :
+    (assembly : String) (ds : RunDigests) (cd : Digest .preLinkCertificate)
+    {note : Digest .executableNote}
+    (recorded : Digest.sha .executableNote (payload (ExpectedNote (registeredPreLink ds) cd .llvm)) = some note) :
     let build := registeredBuild output assembly
-    NoteMatches (testNoteFormat build.image) (registeredPreLink build) .lcb build.image
-      (build.image ++ expectedNoteBytes build)
-      (some (Digest.of .executableNote (payload (ExpectedNote (registeredPreLink build) .llvm)))) →
-      Digest.Confusable .executableNote (payload (ExpectedNote (registeredPreLink build) .llvm))
-        (expectedNoteBytes build) := by
+    NoteMatches (testNoteFormat build.image) (registeredPreLink ds) cd .lcb build.image
+      (build.image ++ expectedNoteBytes ds cd) (some note) → Sha256Collision := by
   intro _ h
-  exact Digest.of_ne (payload_ne_of (·.backend) (fun same => by cases payload_injective same)) h.1
+  exact Digest.sha_ne (payload_ne_of (·.backend) (fun same => by cases payload_injective same)) recorded h.1
 
 private def wrongImage : ByteArray := ⟨#[43]⟩
 
@@ -844,10 +930,10 @@ private theorem append_ne_append {a b : ByteArray} (rest : ByteArray) (differ : 
 open Interfaces in
 /-- The expected note bound to an image other than the build's linked image does not match. -/
 example (output : LCBInput (Premises.RegistryLCBProfile sampleProfile))
-    (assembly : String) :
+    (assembly : String) (ds : RunDigests) (cd : Digest .preLinkCertificate) (note : Digest .executableNote) :
     let build := registeredBuild output assembly
-    ¬ NoteMatches (testNoteFormat build.image) (registeredPreLink build) .lcb build.image
-      (wrongImage ++ expectedNoteBytes build) (some (Digest.of .executableNote (expectedNoteBytes build))) := by
+    ¬ NoteMatches (testNoteFormat build.image) (registeredPreLink ds) cd .lcb build.image
+      (wrongImage ++ expectedNoteBytes ds cd) (some note) := by
   intro _ h
   exact append_ne_append _ (by decide : wrongImage ≠ answerImage) h.2.2
 
@@ -858,7 +944,7 @@ private def conditionalGraph (deps : List Nat) : List EvidenceNode :=
 
 private def conditionalReceipt (deps : List Nat) : Receipt :=
   ⟨Digest.of .executable answerImage, none, testPreLink,
-    Digest.of .preLinkCertificate (payload testPreLink),
+    Digest.of .preLinkCertificate "test certificate".toUTF8,
     .imageValidated .conditionalStack testEvidence, conditionalGraph deps,
     factsFromEvidence (testPreLink.evidenceGraph ++ conditionalGraph deps),
     ImageClaim.openPremises .llvm .conditionalStack, [], []⟩
@@ -905,43 +991,37 @@ private theorem conditionalPremisesLCB :
 the test context's, its BIR digest is the run's BIR carrier's, and its LCB inputs, including the
 trap-table digest, are the output's and the build's. The checked adapter and profile evidence are
 placeholders (ISS-0157). -/
-private def registeredCertificate {profile : Interfaces.Profile} (input : Stages.Input)
-    (bir : RegistryBIR profile) (output : Interfaces.LCBInput profile)
-    (build : Premises.RegistryLCBBuild) (manifest : Driver.Project.ManifestIdentity := .absent) :
-    PreLinkCertificate :=
-  { registeredPreLink build with
-    identity := ⟨Digest.of .source input.source, Digest.of .compiler testContext.compiler,
+private def registeredCertificate (input : Stages.Input) (build : Premises.RegistryLCBBuild)
+    (ds : RunDigests) (manifest : Driver.Project.ManifestIdentity := .absent) : PreLinkCertificate :=
+  { registeredPreLink ds with
+    identity := ⟨ds.source, Digest.of .compiler testContext.compiler,
       Digest.of .spec testContext.spec, input.path,
       ConcreteSpec.Project.supportedLanguage, manifest⟩
-    bir := Digest.of .bir (payload bir)
-    inputs := .lcb ⟨build.revision, build.compilerIdentity,
-      Digest.of .lcbFunction (payload output.body),
-      Digest.of .lcbJob (payload (Backend.LCBJob.lcbFunctionJob output.body)),
-      Digest.of .siteTable (payload output.sites),
-      Digest.of .runtimeInput output.runtimeInput, testEvidence, testEvidence,
-      Digest.of .assembly build.bodyAssembly, Digest.of .assembly build.runtimeAssembly,
-      Digest.of .objectFile build.bodyObject, Digest.of .objectFile build.runtimeObject⟩ }
+    bir := ds.bir
+    inputs := .lcb ⟨build.revision, build.compilerIdentity, ds.function, ds.job, ds.siteTable,
+      ds.runtimeInput, testEvidence, testEvidence, ds.bodyAssembly, ds.runtimeAssembly,
+      ds.bodyObject, ds.runtimeObject⟩ }
 
-/-- The receipt of a registered build: its certificate is the build's pre-link certificate,
-its executable the build's linked image (no note), its envelope the codec's and the context's,
+/-- The receipt of a registered build: its certificate is `c`, recorded with the digest `cd`, its
+executable digest the producer's (the build's linked image, no note), its envelope the context's,
 and its evidence graph the conditional-stack graph with every required dependency. -/
-private def registeredReceipt (c : PreLinkCertificate) (build : Premises.RegistryLCBBuild) : Receipt :=
+private def registeredReceipt (c : PreLinkCertificate) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
+    Receipt :=
   let graph := conditionalGraph [0, 4, 5, 6, 7, 8, 9, 10, 11]
-  ⟨Digest.of .executable build.image, none, c,
-    Digest.of .preLinkCertificate (payload c),
+  ⟨ds.executable, none, c, cd,
     .imageValidated .conditionalStack testEvidence, graph,
     factsFromEvidence (c.evidenceGraph ++ graph),
     ImageClaim.openPremises c.loweringPath .conditionalStack,
     receiptContext.executionTrust, receiptContext.commands⟩
 
-/-- The receipt of the registered build of `input`'s run, its certificate recording the manifest
-identity `manifest` (single-file mode's absent manifest unless given). -/
+/-- The receipt of the registered build of `input`'s run with the digests `ds` and the certificate
+digest `cd`, its certificate recording the manifest identity `manifest` (single-file mode's absent
+manifest unless given). -/
 private abbrev receiptOf (input : Stages.Input)
-    (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile))
-    (assembly : String) (manifest : Driver.Project.ManifestIdentity := .absent) : Receipt :=
-  registeredReceipt (registeredCertificate input bir output (registeredBuild output assembly) manifest)
-    (registeredBuild output assembly)
+    (assembly : String) (ds : RunDigests) (cd : Digest .preLinkCertificate)
+    (manifest : Driver.Project.ManifestIdentity := .absent) : Receipt :=
+  registeredReceipt (registeredCertificate input (registeredBuild output assembly) ds manifest) ds cd
 
 open Interfaces in
 /-- **Positive receipt witness at the registered boundary.** For every successful registered
@@ -950,7 +1030,8 @@ receipt and certificate envelopes (with the run's BIR carrier and output), tool-
 note and evidence-graph checks against the replay context, and its carriers are the registered
 run's at the certificate's profile; replayed against a project that resolves to the recorded
 manifest identity, the supported version and the receipt profile's limit, it passes the project
-binding too (single-file mode: `projectMatches_standalone`). -/
+binding too (single-file mode: `projectMatches_standalone`). Its digests are the producer's
+(`RunDigests.LCB`, and the certificate digest of the certificate's canonical encoding). -/
 private theorem registeredReceiptChecks (input : Stages.Input)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLCBProfile sampleProfile)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLCBProfile sampleProfile))
@@ -958,19 +1039,27 @@ private theorem registeredReceiptChecks (input : Stages.Input)
     {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly)
     {manifest : Option ByteArray} {identity : Driver.Project.ManifestIdentity}
     (project : ProjectMatches manifest identity ConcreteSpec.Project.supportedLanguage
-      sampleProfile.maxSSAWork) :
+      sampleProfile.maxSSAWork)
+    {ds : RunDigests} (digests : ds.LCB input c.bir c.output (registeredBuild c.output assembly))
+    {cd : Digest .preLinkCertificate}
+    (certified : Digest.sha .preLinkCertificate
+      (payload (registeredCertificate input (registeredBuild c.output assembly) ds identity)) = some cd) :
     RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools (testNoteFormat answerImage) input
-      manifest (receiptOf input c.bir c.output assembly identity) c.bir c.output
+      manifest (receiptOf input c.output assembly ds cd identity) c.bir c.output
       (registeredBuild c.output assembly) answerImage := by
+  obtain ⟨source, bir, function, job, sites, runtime, bodyAssembly, runtimeAssembly, bodyObject,
+    runtimeObject, links, executable⟩ := digests
   have output : Driver.run (Driver.production (Premises.RegistryLCBProfile sampleProfile))
       .checked input.stageSource = .ok c.output := by
     rw [← Driver.carriers_output, ran]; rfl
   have erased := Driver.run_erase (Driver.production (Premises.RegistryLCBProfile sampleProfile))
     .checked input.stageSource
   rw [output, Driver.production_eq] at erased
-  refine ⟨⟨rfl, rfl, rfl, rfl, rfl⟩,
-    ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
-    registeredToolsMatch .checked erased.symm assembled, ⟨rfl, rfl⟩, ?_, ⟨c, ran, rfl, rfl⟩, project, rfl⟩
+  refine ⟨⟨rfl, executable, certified, rfl, rfl⟩,
+    ⟨rfl, ⟨source, rfl, Digest.sha_of _, Digest.sha_of _⟩, rfl, bir, rfl, rfl, function, job, sites,
+      runtime, bodyAssembly, runtimeAssembly, bodyObject, runtimeObject⟩,
+    registeredToolsMatch .checked erased.symm assembled links, ⟨rfl, rfl⟩, ?_, ⟨c, ran, rfl, rfl⟩,
+    project, rfl⟩
   with_unfolding_all
     refine ⟨?_, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
     · simp [OrderedGraph, receiptOf, registeredReceipt, registeredCertificate, registeredPreLink,
@@ -990,13 +1079,16 @@ private theorem registeredReceiptChecks (input : Stages.Input)
 /-! Each envelope control changes one field of the registered receipt or of its certificate;
 every other conjunct of `RegistryReceiptChecks` is the positive witness's.
 
-Digests are the one evidence hash (`Evidence.Digest.of`, SHA-256), so a control that records the
-digest of another payload takes one of two forms. Over concrete payloads the kernel evaluates
-both digests and the control concludes the refusal outright. Over a payload given symbolically
-(a registered run's carrier, an arbitrary output) no evaluation is possible, and the control
-concludes `Digest.Confusable`: the substituted certificate passes only if SHA-256 collides or a
-payload is outside SHA-256's domain (`Digest.of_ne`), which is exactly what `P_digest_binding`
-names. A "refused" below means one of these two. -/
+The receipt's and the certificate's digests are data (`RunDigests`, the certificate digest `cd`):
+every control holds whatever digests the fields it does not change record, and with the
+producer's digests (`RunDigests.LCB` and the certificate's own digest) every other conjunct is the
+positive witness's. Digests are the one evidence hash (`Evidence.Digest.sha`, SHA-256, fail
+closed), so a control that records the digest of another payload takes one of two forms. Over
+concrete payloads the kernel evaluates both digests and the control concludes the refusal
+outright. Over a payload given symbolically (a registered run's carrier, an arbitrary output) no
+evaluation is possible, and the control records any digest `x` of the other payload and concludes
+`Sha256Collision`: the substituted certificate passes only if SHA-256 collides (`Digest.sha_ne`),
+which is exactly what `P_digest_binding` names. A "refused" below means one of these two. -/
 
 /-- The registered receipt check of `r` for the build of `input`'s run. -/
 private abbrev checksOf (input : Stages.Input)
@@ -1015,11 +1107,16 @@ example (input : Stages.Input)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLCBProfile sampleProfile)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLCBProfile sampleProfile))
       .checked input.stageSource = .ok c)
-    {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly) :
+    {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly)
+    {ds : RunDigests} (digests : ds.LCB input c.bir c.output (registeredBuild c.output assembly))
+    {cd : Digest .preLinkCertificate}
+    (certified : Digest.sha .preLinkCertificate
+      (payload (registeredCertificate input (registeredBuild c.output assembly) ds)) = some cd) :
     SelectedReceiptChecks testClaims .checked receiptContext testTools (testNoteFormat answerImage)
-      input none (receiptOf input c.bir c.output assembly) c.bir c.output
+      input none (receiptOf input c.output assembly ds cd) c.bir c.output
       (registeredBuild c.output assembly) answerImage :=
-  ⟨testSelection .lcb, rfl, registeredReceiptChecks input ran assembled projectMatches_standalone⟩
+  ⟨testSelection .lcb, rfl,
+    registeredReceiptChecks input ran assembled projectMatches_standalone digests certified⟩
 
 /-- Appending a byte changes the bytes. -/
 private theorem append_byte_ne (bytes : ByteArray) : bytes ++ ⟨#[0]⟩ ≠ bytes := by
@@ -1032,74 +1129,77 @@ private theorem append_byte_ne (bytes : ByteArray) : bytes ++ ⟨#[0]⟩ ≠ byt
 /-- The compiler digests of two different compiler identities differ (SHA-256, evaluated by the
 kernel). -/
 private theorem otherCompiler_ne :
-    Digest.of .compiler "other compiler".toUTF8 ≠ Digest.of .compiler "test compiler".toUTF8 := by
+    Digest.sha .compiler testContext.compiler ≠ some (Digest.of .compiler "other compiler".toUTF8) := by
   decide +kernel
 
 /-- An executable digest of other bytes than the published executable is refused. -/
 example (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     ¬ checksOf input bir output assembly
-      { receiptOf input bir output assembly with executable := Digest.of .executable wrongImage } := by
+      { receiptOf input output assembly ds cd with executable := Digest.of .executable wrongImage } := by
   intro h
-  exact (by decide +kernel : Digest.of .executable wrongImage ≠ Digest.of .executable answerImage) h.1.2.1
+  exact (by decide +kernel :
+    Digest.sha .executable answerImage ≠ some (Digest.of .executable wrongImage)) h.1.2.1
 
 /-- A pre-link certificate digest other than the receipt certificate's is refused. -/
 example (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String)
+    (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     checksOf input bir output assembly
-      { receiptOf input bir output assembly with certificateDigest := Digest.of .preLinkCertificate "other certificate".toUTF8 } →
-      Digest.Confusable .preLinkCertificate "other certificate".toUTF8
-        (payload (receiptOf input bir output assembly).certificate) := by
+      { receiptOf input output assembly ds cd with
+        certificateDigest := Digest.of .preLinkCertificate "other certificate".toUTF8 } →
+      Sha256Collision := by
   intro h
   -- A canonical record encoding starts with the tree tag of a node (`2`); the text starts with `o`.
-  have head : (payload (receiptOf input bir output assembly).certificate).data.toList.head? = some 2 := rfl
-  exact Digest.of_ne (fun same => by rw [← same] at head; exact absurd head (by decide)) h.1.2.2.1
+  have head : (payload (receiptOf input output assembly ds cd).certificate).data.toList.head? = some 2 := rfl
+  exact Digest.sha_ne (fun same => by rw [← same] at head; exact absurd head (by decide))
+    (Digest.sha_of _) h.1.2.2.1
 
 /-- Replay commands other than the context's are refused. -/
 example (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
-    ¬ checksOf input bir output assembly { receiptOf input bir output assembly with replay := [] } := by
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
+    ¬ checksOf input bir output assembly { receiptOf input output assembly ds cd with replay := [] } := by
   intro h
   have same : ([] : List ReplayCommand).length = receiptContext.commands.length :=
     congrArg List.length h.1.2.2.2.1
-  exact (by decide : (0 : Nat) ≠ sampleProfile.tools.length) same
+  simp [receiptContext, testPreLink, samplePins, sampleProfile] at same
 
 /-- An execution-trust list other than the context's is refused. -/
 example (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
-    ¬ checksOf input bir output assembly { receiptOf input bir output assembly with executionTrust := [] } := by
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
+    ¬ checksOf input bir output assembly { receiptOf input output assembly ds cd with executionTrust := [] } := by
   intro h
   exact List.cons_ne_nil _ _ h.1.2.2.2.2.symm
 
 /-- The registered build's receipt with its certificate changed by `f`. -/
 private abbrev withCertificate (input : Stages.Input)
-    (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String)
+    (ds : RunDigests) (cd : Digest .preLinkCertificate)
     (f : PreLinkCertificate → PreLinkCertificate) : Receipt :=
-  registeredReceipt (f (registeredCertificate input bir output (registeredBuild output assembly)))
-    (registeredBuild output assembly)
+  registeredReceipt (f (registeredCertificate input (registeredBuild output assembly) ds)) ds cd
 
 /-- A certificate whose claim records another format is refused by the receipt envelope and by
-the certificate's (the format is stored once, in the claim). -/
+the certificate's, each on its own (the format is stored once, in the claim). -/
 example (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
-    let r := withCertificate input bir output assembly
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
+    let r := withCertificate input output assembly ds cd
       (fun c => { c with claim := { c.claim with format := Evidence.Records.format + 1 } })
-    ¬ checksOf input bir output assembly r := by
-  intro _ h
-  exact Nat.succ_ne_self _ h.2.1.1
+    ¬ ReceiptEnvelope receiptContext answerImage r ∧
+      ¬ PreLinkEnvelope receiptContext input r.certificate bir output (registeredBuild output assembly) := by
+  intro _
+  exact ⟨fun h => Nat.succ_ne_self _ h.1, fun h => Nat.succ_ne_self _ h.1⟩
 
 /-- A certificate naming another source path than the input's is refused. -/
 example (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     ¬ checksOf input bir output assembly
-      (withCertificate input bir output assembly fun c =>
+      (withCertificate input output assembly ds cd fun c =>
         { c with identity := { c.identity with sourcePath := input.path ++ "x" } }) := by
   intro h
   have same : input.path ++ "x" = input.path := h.2.1.2.1.2.1
@@ -1109,9 +1209,9 @@ example (input : Stages.Input)
 /-- A certificate naming another compiler digest than the context's is refused. -/
 example (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     ¬ checksOf input bir output assembly
-      (withCertificate input bir output assembly fun c =>
+      (withCertificate input output assembly ds cd fun c =>
         { c with identity := { c.identity with compiler := Digest.of .compiler "other compiler".toUTF8 } }) := by
   intro h
   exact otherCompiler_ne h.2.1.2.1.2.2.1
@@ -1119,66 +1219,71 @@ example (input : Stages.Input)
 /-- A certificate whose lowering path is not the LCB path of its target is refused. -/
 example (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     ¬ checksOf input bir output assembly
-      (withCertificate input bir output assembly ({ · with loweringPath := .llvm })) := by
+      (withCertificate input output assembly ds cd ({ · with loweringPath := .llvm })) := by
   intro h
   exact (by decide : LoweringPath.llvm ≠ lcbPath sampleProfile.target) h.2.1.2.2.1
 
 /-- A certificate whose runtime-input digest is not the registered output's is refused. -/
 example (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) {x : Digest .runtimeInput}
+    (recorded : Digest.sha .runtimeInput (output.runtimeInput ++ ⟨#[0]⟩) = some x) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     checksOf input bir output assembly
-      (withCertificate input bir output assembly fun c => { c with inputs := match c.inputs with
-        | .lcb i => .lcb { i with runtimeInput := Digest.of .runtimeInput (output.runtimeInput ++ ⟨#[0]⟩) }
+      (withCertificate input output assembly ds cd fun c => { c with inputs := match c.inputs with
+        | .lcb i => .lcb { i with runtimeInput := x }
         | other => other }) →
-      Digest.Confusable .runtimeInput (output.runtimeInput ++ ⟨#[0]⟩) output.runtimeInput :=
-  fun h => Digest.of_ne (append_byte_ne _) h.2.1.2.2.2.2.2.2.2.2.2.1
+      Sha256Collision :=
+  fun h => Digest.sha_ne (append_byte_ne _) recorded h.2.1.2.2.2.2.2.2.2.2.2.1
 
 /-- A certificate whose BIR digest is not that of the run's BIR carrier is refused. -/
 example (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) {x : Digest .bir}
+    (recorded : Digest.sha .bir (payload bir ++ ⟨#[0]⟩) = some x) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     checksOf input bir output assembly
-      (withCertificate input bir output assembly ({ · with bir := Digest.of .bir (payload bir ++ ⟨#[0]⟩) })) →
-      Digest.Confusable .bir (payload bir ++ ⟨#[0]⟩) (payload bir) :=
-  fun h => Digest.of_ne (append_byte_ne _) h.2.1.2.2.2.1
+      (withCertificate input output assembly ds cd ({ · with bir := x })) →
+      Sha256Collision :=
+  fun h => Digest.sha_ne (append_byte_ne _) recorded h.2.1.2.2.2.1
 
 /-- A certificate whose trap-table digest is not that of the registered output's trap table is
 refused. -/
 example (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) {x : Digest .siteTable}
+    (recorded : Digest.sha .siteTable (payload output.sites ++ ⟨#[0]⟩) = some x) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     checksOf input bir output assembly
-      (withCertificate input bir output assembly fun c => { c with inputs := match c.inputs with
-        | .lcb i => .lcb { i with siteTable := Digest.of .siteTable (payload output.sites ++ ⟨#[0]⟩) }
+      (withCertificate input output assembly ds cd fun c => { c with inputs := match c.inputs with
+        | .lcb i => .lcb { i with siteTable := x }
         | other => other }) →
-      Digest.Confusable .siteTable (payload output.sites ++ ⟨#[0]⟩) (payload output.sites) :=
-  fun h => Digest.of_ne (append_byte_ne _) h.2.1.2.2.2.2.2.2.2.2.1
+      Sha256Collision :=
+  fun h => Digest.sha_ne (append_byte_ne _) recorded h.2.1.2.2.2.2.2.2.2.2.1
 
 /-- A certificate whose LCB source-function digest is not that of the registered output's body is
 refused. -/
 example (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) {x : Digest .lcbFunction}
+    (recorded : Digest.sha .lcbFunction (payload output.body ++ ⟨#[0]⟩) = some x) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     checksOf input bir output assembly
-      (withCertificate input bir output assembly fun c => { c with inputs := match c.inputs with
-        | .lcb i => .lcb { i with function := Digest.of .lcbFunction (payload output.body ++ ⟨#[0]⟩) }
+      (withCertificate input output assembly ds cd fun c => { c with inputs := match c.inputs with
+        | .lcb i => .lcb { i with function := x }
         | other => other }) →
-      Digest.Confusable .lcbFunction (payload output.body ++ ⟨#[0]⟩) (payload output.body) :=
-  fun h => Digest.of_ne (append_byte_ne _) h.2.1.2.2.2.2.2.2.1
+      Sha256Collision :=
+  fun h => Digest.sha_ne (append_byte_ne _) recorded h.2.1.2.2.2.2.2.2.1
 
 /-- A certificate whose LCB job digest is not that of the registered output's job is refused. -/
 example (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) {x : Digest .lcbJob}
+    (recorded : Digest.sha .lcbJob (payload (Backend.LCBJob.lcbFunctionJob output.body) ++ ⟨#[0]⟩) = some x) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     checksOf input bir output assembly
-      (withCertificate input bir output assembly fun c => { c with inputs := match c.inputs with
-        | .lcb i => .lcb { i with job := Digest.of .lcbJob (payload (Backend.LCBJob.lcbFunctionJob output.body) ++ ⟨#[0]⟩) }
+      (withCertificate input output assembly ds cd fun c => { c with inputs := match c.inputs with
+        | .lcb i => .lcb { i with job := x }
         | other => other }) →
-      Digest.Confusable .lcbJob (payload (Backend.LCBJob.lcbFunctionJob output.body) ++ ⟨#[0]⟩) (payload (Backend.LCBJob.lcbFunctionJob output.body)) :=
-  fun h => Digest.of_ne (append_byte_ne _) h.2.1.2.2.2.2.2.2.2.1
+      Sha256Collision :=
+  fun h => Digest.sha_ne (append_byte_ne _) recorded h.2.1.2.2.2.2.2.2.2.1
 
 /-! #### Substitution between registered carriers
 
@@ -1336,37 +1441,39 @@ have different entry counts. -/
 example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
     (ranOverflow : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource =
-      .ok overflow) (assembly : String) :
+      .ok overflow) (assembly : String) {x : Digest .bir}
+    (recorded : Digest.sha .bir (payload overflow.bir) = some x) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     checksOf answerInput answer.bir answer.output assembly
-      (withCertificate answerInput answer.bir answer.output assembly
-        ({ · with bir := Digest.of .bir (payload overflow.bir) })) →
-      Digest.Confusable .bir (payload overflow.bir) (payload answer.bir) := by
+      (withCertificate answerInput answer.output assembly ds cd
+        ({ · with bir := x })) →
+      Sha256Collision := by
   intro h
   obtain ⟨a, _, ranA, _, testA⟩ := answerPairLCB
   obtain ⟨o, _, ranO, _, testO⟩ := overflowPairLCB
-  cases carriers_unique ran ranA
-  cases carriers_unique ranOverflow ranO
+  obtain rfl := carriers_unique ran ranA
+  obtain rfl := carriers_unique ranOverflow ranO
   simp only [Bool.and_eq_true, beq_iff_eq] at testA testO
-  exact Digest.of_ne (payload_ne_of (·.sites) (sites_payload_ne (by omega))) h.2.1.2.2.2.1
+  exact Digest.sha_ne (payload_ne_of (·.sites) (sites_payload_ne (by simp only; omega))) recorded h.2.1.2.2.2.1
 
 /-- **Trap-table substitution.** The receipt of the registered answer run whose certificate
 records the trap-table digest of the registered overflow run's output is refused. -/
 example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
     (ranOverflow : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource =
-      .ok overflow) (assembly : String) :
+      .ok overflow) (assembly : String) {x : Digest .siteTable}
+    (recorded : Digest.sha .siteTable (payload overflow.output.sites) = some x) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     checksOf answerInput answer.bir answer.output assembly
-      (withCertificate answerInput answer.bir answer.output assembly fun c => { c with inputs := match c.inputs with
-        | .lcb i => .lcb { i with siteTable := Digest.of .siteTable (payload overflow.output.sites) }
+      (withCertificate answerInput answer.output assembly ds cd fun c => { c with inputs := match c.inputs with
+        | .lcb i => .lcb { i with siteTable := x }
         | other => other }) →
-      Digest.Confusable .siteTable (payload overflow.output.sites) (payload answer.output.sites) := by
+      Sha256Collision := by
   intro h
   obtain ⟨a, _, ranA, _, testA⟩ := answerPairLCB
   obtain ⟨o, _, ranO, _, testO⟩ := overflowPairLCB
-  cases carriers_unique ran ranA
-  cases carriers_unique ranOverflow ranO
+  obtain rfl := carriers_unique ran ranA
+  obtain rfl := carriers_unique ranOverflow ranO
   simp only [Bool.and_eq_true, beq_iff_eq] at testA testO
-  exact Digest.of_ne (sites_payload_ne (by omega)) h.2.1.2.2.2.2.2.2.2.2.1
+  exact Digest.sha_ne (sites_payload_ne (by simp only; omega)) recorded h.2.1.2.2.2.2.2.2.2.2.1
 
 /-! #### Content-sensitive substitutions
 
@@ -1411,17 +1518,18 @@ refused. -/
 example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
     (ranOther : Driver.carriers (Driver.production lcbSample) .checked answerOtherInput.stageSource =
-      .ok other) (assembly : String) :
+      .ok other) (assembly : String) {x : Digest .bir}
+    (recorded : Digest.sha .bir (payload other.bir) = some x) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     checksOf answerInput answer.bir answer.output assembly
-      (withCertificate answerInput answer.bir answer.output assembly
-        ({ · with bir := Digest.of .bir (payload other.bir) })) →
-      Digest.Confusable .bir (payload other.bir) (payload answer.bir) := by
+      (withCertificate answerInput answer.output assembly ds cd
+        ({ · with bir := x })) →
+      Sha256Collision := by
   intro h
   obtain ⟨a, b, ranA, ranB, test⟩ := answerPairLCB
-  cases carriers_unique ran ranA
-  cases carriers_unique ranOther ranB
+  obtain rfl := carriers_unique ran ranA
+  obtain rfl := carriers_unique ranOther ranB
   simp only [Bool.and_eq_true, decide_eq_true_eq] at test
-  exact Digest.of_ne (payload_ne_of (·.functions) (Ne.symm test.1.1.2)) h.2.1.2.2.2.1
+  exact Digest.sha_ne (payload_ne_of (·.functions) (Ne.symm test.1.1.2)) recorded h.2.1.2.2.2.1
 
 /-- **LCB source-function substitution.** The receipt of the registered answer run whose
 certificate records the LCB source-function digest of the registered run of `return 20 + 21` is
@@ -1429,37 +1537,38 @@ refused. -/
 example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
     (ranOther : Driver.carriers (Driver.production lcbSample) .checked answerOtherInput.stageSource =
-      .ok other) (assembly : String) :
+      .ok other) (assembly : String) {x : Digest .lcbFunction}
+    (recorded : Digest.sha .lcbFunction (payload other.output.body) = some x) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     checksOf answerInput answer.bir answer.output assembly
-      (withCertificate answerInput answer.bir answer.output assembly fun c => { c with inputs := match c.inputs with
-        | .lcb i => .lcb { i with function := Digest.of .lcbFunction (payload other.output.body) }
+      (withCertificate answerInput answer.output assembly ds cd fun c => { c with inputs := match c.inputs with
+        | .lcb i => .lcb { i with function := x }
         | other => other }) →
-      Digest.Confusable .lcbFunction (payload other.output.body) (payload answer.output.body) := by
+      Sha256Collision := by
   intro h
   obtain ⟨a, b, ranA, ranB, test⟩ := answerPairLCB
-  cases carriers_unique ran ranA
-  cases carriers_unique ranOther ranB
+  obtain rfl := carriers_unique ran ranA
+  obtain rfl := carriers_unique ranOther ranB
   simp only [Bool.and_eq_true, decide_eq_true_eq] at test
-  exact Digest.of_ne (Ne.symm test.1.2) h.2.1.2.2.2.2.2.2.1
+  exact Digest.sha_ne (Ne.symm test.1.2) recorded h.2.1.2.2.2.2.2.2.1
 
 /-- **LCB job substitution.** The receipt of the registered answer run whose certificate records
 the LCB job digest of the registered run of `return 20 + 21` is refused. -/
 example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
     (ranOther : Driver.carriers (Driver.production lcbSample) .checked answerOtherInput.stageSource =
-      .ok other) (assembly : String) :
+      .ok other) (assembly : String) {x : Digest .lcbJob}
+    (recorded : Digest.sha .lcbJob (payload (Backend.LCBJob.lcbFunctionJob other.output.body)) = some x) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     checksOf answerInput answer.bir answer.output assembly
-      (withCertificate answerInput answer.bir answer.output assembly fun c => { c with inputs := match c.inputs with
-        | .lcb i => .lcb { i with job := Digest.of .lcbJob (payload (Backend.LCBJob.lcbFunctionJob other.output.body)) }
+      (withCertificate answerInput answer.output assembly ds cd fun c => { c with inputs := match c.inputs with
+        | .lcb i => .lcb { i with job := x }
         | other => other }) →
-      Digest.Confusable .lcbJob (payload (Backend.LCBJob.lcbFunctionJob other.output.body))
-        (payload (Backend.LCBJob.lcbFunctionJob answer.output.body)) := by
+      Sha256Collision := by
   intro h
   obtain ⟨a, b, ranA, ranB, test⟩ := answerPairLCB
-  cases carriers_unique ran ranA
-  cases carriers_unique ranOther ranB
+  obtain rfl := carriers_unique ran ranA
+  obtain rfl := carriers_unique ranOther ranB
   simp only [Bool.and_eq_true, decide_eq_true_eq] at test
-  exact Digest.of_ne (Ne.symm test.2) h.2.1.2.2.2.2.2.2.2.1
+  exact Digest.sha_ne (Ne.symm test.2) recorded h.2.1.2.2.2.2.2.2.2.1
 
 /-- **BIR substitution by path (ISS-0160).** The receipt of the registered answer run whose
 certificate records the BIR digest of the registered run of the same text under another path,
@@ -1467,27 +1576,32 @@ whose trap table, instruction part and LCB source function are equal, is refused
 example {answer renamed : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
     (ranRenamed : Driver.carriers (Driver.production lcbSample) .checked answerRenamedInput.stageSource =
-      .ok renamed) (assembly : String) :
+      .ok renamed) (assembly : String) {x : Digest .bir}
+    (recorded : Digest.sha .bir (payload renamed.bir) = some x) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     checksOf answerInput answer.bir answer.output assembly
-      (withCertificate answerInput answer.bir answer.output assembly
-        ({ · with bir := Digest.of .bir (payload renamed.bir) })) →
-      Digest.Confusable .bir (payload renamed.bir) (payload answer.bir) := by
+      (withCertificate answerInput answer.output assembly ds cd
+        ({ · with bir := x })) →
+      Sha256Collision := by
   intro h
   obtain ⟨a, b, ranA, ranB, test⟩ := renamedPairLCB
-  cases carriers_unique ran ranA
-  cases carriers_unique ranRenamed ranB
+  obtain rfl := carriers_unique ran ranA
+  obtain rfl := carriers_unique ranRenamed ranB
   simp only [Bool.and_eq_true, decide_eq_true_eq] at test
-  exact Digest.of_ne (payload_ne_of (·.project) (Ne.symm test.2)) h.2.1.2.2.2.1
+  exact Digest.sha_ne (payload_ne_of (·.project) (Ne.symm test.2)) recorded h.2.1.2.2.2.1
 
-/-- The certificate of a registered build passes the envelope: claim format, identity, LCB
-lowering path, BIR digest and LCB inputs. -/
+/-- The certificate of a registered build with the producer's digests passes the envelope: claim
+format, identity, LCB lowering path, BIR digest and LCB inputs. -/
 private theorem registeredEnvelope (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String) :
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (assembly : String)
+    {ds : RunDigests} (digests : ds.LCB input bir output (registeredBuild output assembly)) :
     PreLinkEnvelope receiptContext input
-      (registeredCertificate input bir output (registeredBuild output assembly)) bir output
+      (registeredCertificate input (registeredBuild output assembly) ds) bir output
       (registeredBuild output assembly) :=
-  ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  let ⟨source, bir, function, job, sites, runtime, bodyAssembly, runtimeAssembly, bodyObject,
+    runtimeObject, _⟩ := digests
+  ⟨rfl, ⟨source, rfl, Digest.sha_of _, Digest.sha_of _⟩, rfl, bir, rfl, rfl, function, job, sites,
+    runtime, bodyAssembly, runtimeAssembly, bodyObject, runtimeObject⟩
 
 /-- **BIR substitution by a local's name (ISS-0160).** The certificate of the registered run with
 the local `first` that records the BIR digest of the registered run with the local `other`, whose
@@ -1495,28 +1609,29 @@ trap table and LCB source function are equal, is refused by the envelope. -/
 example {first other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .checked firstInput.stageSource = .ok first)
     (ranOther : Driver.carriers (Driver.production lcbSample) .checked otherLocalInput.stageSource =
-      .ok other) (assembly : String) :
+      .ok other) (assembly : String) {x : Digest .bir}
+    (recorded : Digest.sha .bir (payload other.bir) = some x) (ds : RunDigests) :
     PreLinkEnvelope receiptContext firstInput
-      ({ registeredCertificate firstInput first.bir first.output
-          (registeredBuild first.output assembly) with
-        bir := Digest.of .bir (payload other.bir) })
+      ({ registeredCertificate firstInput (registeredBuild first.output assembly) ds with
+        bir := x })
       first.bir first.output (registeredBuild first.output assembly) →
-      Digest.Confusable .bir (payload other.bir) (payload first.bir) := by
+      Sha256Collision := by
   intro h
   obtain ⟨a, b, ranA, ranB, test⟩ := localPairLCB
-  cases carriers_unique ran ranA
-  cases carriers_unique ranOther ranB
+  obtain rfl := carriers_unique ran ranA
+  obtain rfl := carriers_unique ranOther ranB
   simp only [Bool.and_eq_true, decide_eq_true_eq] at test
-  exact Digest.of_ne (payload_ne_of (·.functions) (Ne.symm test.2)) h.2.2.2.1
+  exact Digest.sha_ne (payload_ne_of (·.functions) (Ne.symm test.2)) recorded h.2.2.2.1
 
 /-- The registered unchecked overflow run's certificate passes the envelope. -/
 example : ∃ a : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample,
     Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource = .ok a ∧
-    ∀ assembly, PreLinkEnvelope receiptContext overflowInput
-      (registeredCertificate overflowInput a.bir a.output (registeredBuild a.output assembly))
-      a.bir a.output (registeredBuild a.output assembly) :=
+    ∀ assembly (ds : RunDigests), ds.LCB overflowInput a.bir a.output (registeredBuild a.output assembly) →
+      PreLinkEnvelope receiptContext overflowInput
+        (registeredCertificate overflowInput (registeredBuild a.output assembly) ds)
+        a.bir a.output (registeredBuild a.output assembly) :=
   let ⟨a, _, ranA, _, _⟩ := overflowPairLCB
-  ⟨a, ranA, registeredEnvelope overflowInput a.bir a.output⟩
+  ⟨a, ranA, fun assembly _ digests => registeredEnvelope overflowInput a.bir a.output assembly digests⟩
 
 /-- **Trap-table content substitution.** The certificate of the registered unchecked overflow
 run that records the trap-table digest of the registered unchecked run of `return 255 + 1`,
@@ -1524,22 +1639,21 @@ whose trap table has as many entries, is refused by the envelope. -/
 example {overflow other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource = .ok overflow)
     (ranOther : Driver.carriers (Driver.production lcbSample) .unchecked overflowOtherInput.stageSource =
-      .ok other) (assembly : String) :
+      .ok other) (assembly : String) {x : Digest .siteTable}
+    (recorded : Digest.sha .siteTable (payload other.output.sites) = some x) (ds : RunDigests) :
     PreLinkEnvelope receiptContext overflowInput
-      ({ registeredCertificate overflowInput overflow.bir overflow.output
-          (registeredBuild overflow.output assembly) with
-        inputs := match (registeredCertificate overflowInput overflow.bir overflow.output
-            (registeredBuild overflow.output assembly)).inputs with
-          | .lcb i => .lcb { i with siteTable := Digest.of .siteTable (payload other.output.sites) }
+      ({ registeredCertificate overflowInput (registeredBuild overflow.output assembly) ds with
+        inputs := match (registeredCertificate overflowInput (registeredBuild overflow.output assembly) ds).inputs with
+          | .lcb i => .lcb { i with siteTable := x }
           | inputs => inputs })
       overflow.bir overflow.output (registeredBuild overflow.output assembly) →
-      Digest.Confusable .siteTable (payload other.output.sites) (payload overflow.output.sites) := by
+      Sha256Collision := by
   intro h
   obtain ⟨a, b, ranA, ranB, test⟩ := overflowPairLCB
-  cases carriers_unique ran ranA
-  cases carriers_unique ranOther ranB
+  obtain rfl := carriers_unique ran ranA
+  obtain rfl := carriers_unique ranOther ranB
   simp only [Bool.and_eq_true, decide_eq_true_eq] at test
-  exact Digest.of_ne (Ne.symm test.1.2) h.2.2.2.2.2.2.2.2.1
+  exact Digest.sha_ne (Ne.symm test.1.2) recorded h.2.2.2.2.2.2.2.2.1
 
 /-- **BIR substitution between same-count trap tables.** The certificate of the registered
 unchecked overflow run that records the BIR digest of the registered unchecked run of
@@ -1547,19 +1661,19 @@ unchecked overflow run that records the BIR digest of the registered unchecked r
 example {overflow other : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource = .ok overflow)
     (ranOther : Driver.carriers (Driver.production lcbSample) .unchecked overflowOtherInput.stageSource =
-      .ok other) (assembly : String) :
+      .ok other) (assembly : String) {x : Digest .bir}
+    (recorded : Digest.sha .bir (payload other.bir) = some x) (ds : RunDigests) :
     PreLinkEnvelope receiptContext overflowInput
-      ({ registeredCertificate overflowInput overflow.bir overflow.output
-          (registeredBuild overflow.output assembly) with
-        bir := Digest.of .bir (payload other.bir) })
+      ({ registeredCertificate overflowInput (registeredBuild overflow.output assembly) ds with
+        bir := x })
       overflow.bir overflow.output (registeredBuild overflow.output assembly) →
-      Digest.Confusable .bir (payload other.bir) (payload overflow.bir) := by
+      Sha256Collision := by
   intro h
   obtain ⟨a, b, ranA, ranB, test⟩ := overflowPairLCB
-  cases carriers_unique ran ranA
-  cases carriers_unique ranOther ranB
+  obtain rfl := carriers_unique ran ranA
+  obtain rfl := carriers_unique ranOther ranB
   simp only [Bool.and_eq_true, decide_eq_true_eq] at test
-  exact Digest.of_ne (Ne.symm test.2) h.2.2.2.1
+  exact Digest.sha_ne (Ne.symm test.2) recorded h.2.2.2.1
 
 /-- **BIR trap-table part.** The certificate of the registered answer run that records the BIR
 digest of its own BIR carrier with only the trap table replaced by the registered overflow run's
@@ -1567,21 +1681,20 @@ is refused by the envelope. -/
 example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok answer)
     (ranOverflow : Driver.carriers (Driver.production lcbSample) .unchecked overflowInput.stageSource =
-      .ok overflow) (assembly : String) :
+      .ok overflow) (assembly : String) {x : Digest .bir}
+    (recorded : Digest.sha .bir (payload ({ answer.bir with sites := overflow.bir.sites } : RegistryBIR lcbSample)) = some x) (ds : RunDigests) :
     PreLinkEnvelope receiptContext answerInput
-      ({ registeredCertificate answerInput answer.bir answer.output
-          (registeredBuild answer.output assembly) with
-        bir := Digest.of .bir (payload ({ answer.bir with sites := overflow.bir.sites } : RegistryBIR lcbSample)) })
+      ({ registeredCertificate answerInput (registeredBuild answer.output assembly) ds with
+        bir := x })
       answer.bir answer.output (registeredBuild answer.output assembly) →
-      Digest.Confusable .bir (payload ({ answer.bir with sites := overflow.bir.sites } : RegistryBIR lcbSample))
-        (payload answer.bir) := by
+      Sha256Collision := by
   intro h
   obtain ⟨a, _, ranA, _, testA⟩ := answerPairLCB
   obtain ⟨o, _, ranO, _, testO⟩ := overflowPairLCB
-  cases carriers_unique ran ranA
-  cases carriers_unique ranOverflow ranO
+  obtain rfl := carriers_unique ran ranA
+  obtain rfl := carriers_unique ranOverflow ranO
   simp only [Bool.and_eq_true, beq_iff_eq] at testA testO
-  exact Digest.of_ne (payload_ne_of (·.sites) (sites_payload_ne (by simp only; omega))) h.2.2.2.1
+  exact Digest.sha_ne (payload_ne_of (·.sites) (sites_payload_ne (by simp only; omega))) recorded h.2.2.2.1
 
 /-! LLVM pre-link controls: the certificate of a registered LLVM output and build passes
 `RegistryLLVMPreLinkChecks`; changing any one of its four LLVM input digests is refused. -/
@@ -1595,21 +1708,18 @@ private def registeredLLVMBuild : Premises.RegistryLLVMBuild :=
 build: the test certificate with that profile and its tools pinned under the test resolver, the
 input's identity, the module digests of the output's exact bytes (`LLVMInput.bytesAt`), the
 build's object and link-input digests. -/
-private def registeredLLVMCertificate (native : ImageTheorem.Profile) {profile : Interfaces.Profile}
-    (input : Stages.Input) (bir : RegistryBIR profile) (output : Interfaces.LLVMInput profile)
-    (build : Premises.RegistryLLVMBuild) (manifest : Driver.Project.ManifestIdentity := .absent) :
-    PreLinkCertificate :=
+private def registeredLLVMCertificate (native : ImageTheorem.Profile) (input : Stages.Input)
+    (ds : RunDigests) (manifest : Driver.Project.ManifestIdentity := .absent) : PreLinkCertificate :=
   { testPreLink with
     profile := native
-    tools := native.tools.map fun pin => ⟨pin, Digest.of .tool pin.tool.toUTF8⟩
-    identity := ⟨Digest.of .source input.source, Digest.of .compiler testContext.compiler,
+    tools := native.tools.map fun pin => ⟨pin, ds.tool pin⟩
+    identity := ⟨ds.source, Digest.of .compiler testContext.compiler,
       Digest.of .spec testContext.spec, input.path,
       ConcreteSpec.Project.supportedLanguage, manifest⟩
-    bir := Digest.of .bir (payload bir)
-    inputs := .llvm ⟨Digest.of .llvmModule (output.bytesAt .component),
-      Digest.of .llvmModule (output.bytesAt .launcher), testEvidence,
-      Digest.of .objectFile build.componentObject, Digest.of .objectFile build.launcherObject⟩
-    orderedLinkInputs := build.linkInputs.map (Digest.of .linkInput) }
+    bir := ds.bir
+    inputs := .llvm ⟨ds.componentModule, ds.launcherModule, testEvidence, ds.componentObject,
+      ds.launcherObject⟩
+    orderedLinkInputs := ds.linkInputs }
 
 open Interfaces in
 /-- **Positive LLVM pre-link witness at the registered boundary.** For every native profile,
@@ -1623,18 +1733,20 @@ private theorem registeredLLVMPreLinkChecks (native : ImageTheorem.Profile) (inp
     (project : ProjectMatches manifest identity ConcreteSpec.Project.supportedLanguage native.maxSSAWork)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile native)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLLVMProfile native))
-      .checked input.stageSource = .ok c) :
+      .checked input.stageSource = .ok c)
+    {ds : RunDigests} (digests : ds.LLVM native input c.bir c.output registeredLLVMBuild) :
     RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext input manifest
-      (registeredLLVMCertificate native input c.bir c.output registeredLLVMBuild identity) c.bir c.output
-      registeredLLVMBuild := by
-  refine ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, ⟨rfl, rfl, rfl, rfl⟩, ⟨?_, ?_⟩, rfl, ⟨c, ran, rfl, rfl⟩,
+      (registeredLLVMCertificate native input ds identity) c.bir c.output registeredLLVMBuild := by
+  obtain ⟨source, bir, component, launcher, componentObject, launcherObject, links, tools⟩ := digests
+  refine ⟨rfl, ⟨source, rfl, Digest.sha_of _, Digest.sha_of _⟩, rfl, bir,
+    ⟨component, launcher, componentObject, launcherObject⟩, ⟨?_, ?_⟩, links, ⟨c, ran, rfl, rfl⟩,
     project, rfl⟩
   · change List.map _ (List.map _ native.tools) = native.tools
     rw [List.map_map]
     exact List.map_id _
   · intro pin member
-    obtain ⟨invocation, _, rfl⟩ := List.mem_map.mp member
-    exact ⟨invocation.tool.toUTF8, rfl, rfl⟩
+    obtain ⟨invocation, mem, rfl⟩ := List.mem_map.mp member
+    exact ⟨invocation.tool.toUTF8, rfl, tools invocation mem⟩
 
 /-! #### Shared claim and codec selection
 
@@ -1690,19 +1802,20 @@ example (native : ImageTheorem.Profile) (input : Stages.Input)
     (project : ProjectMatches manifest identity ConcreteSpec.Project.supportedLanguage native.maxSSAWork)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile native)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLLVMProfile native))
-      .checked input.stageSource = .ok c) :
+      .checked input.stageSource = .ok c)
+    {ds : RunDigests} (digests : ds.LLVM native input c.bir c.output registeredLLVMBuild) :
     SelectedLLVMPreLinkChecks testClaims .checked testContext input manifest
-      (registeredLLVMCertificate native input c.bir c.output registeredLLVMBuild identity) c.bir c.output
+      (registeredLLVMCertificate native input ds identity) c.bir c.output
       registeredLLVMBuild :=
-  ⟨testSelection .llvm, rfl, registeredLLVMPreLinkChecks native input project ran⟩
+  ⟨testSelection .llvm, rfl, registeredLLVMPreLinkChecks native input project ran digests⟩
 
 /-- A certificate recording the registered claim at another evidence version is refused at the
 shared selection, whatever its other fields. -/
 example (native : ImageTheorem.Profile) (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) :
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) (ds : RunDigests) :
     ¬ SelectedLLVMPreLinkChecks testClaims .checked testContext input none
-      { registeredLLVMCertificate native input bir output registeredLLVMBuild with
+      { registeredLLVMCertificate native input ds with
         claim := { testClaim .llvm with evidenceVersion := Driver.slice0EvidenceVersion + 1 } }
       bir output registeredLLVMBuild := by
   rintro ⟨_, selected, _⟩
@@ -1711,9 +1824,9 @@ example (native : ImageTheorem.Profile) (input : Stages.Input)
 /-- At a selection, a certificate recording another claim than the selected one is refused. -/
 example (native : ImageTheorem.Profile) (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) :
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) (ds : RunDigests) :
     ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext input none
-      { registeredLLVMCertificate native input bir output registeredLLVMBuild with
+      { registeredLLVMCertificate native input ds with
         claim := testClaim .lcb }
       bir output registeredLLVMBuild :=
   fun h => by cases h.2.2.2.2.2.2.2.2.2
@@ -1721,11 +1834,11 @@ example (native : ImageTheorem.Profile) (input : Stages.Input)
 /-- The LLVM pre-link check of the registered certificate with its LLVM inputs changed by `f`. -/
 private abbrev llvmChecksWith (native : ImageTheorem.Profile) (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native))
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) (ds : RunDigests)
     (f : LLVMInputs → LLVMInputs) : Prop :=
   RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext input none
-    { registeredLLVMCertificate native input bir output registeredLLVMBuild with
-      inputs := match (registeredLLVMCertificate native input bir output registeredLLVMBuild).inputs with
+    { registeredLLVMCertificate native input ds with
+      inputs := match (registeredLLVMCertificate native input ds).inputs with
         | .llvm i => .llvm (f i)
         | other => other }
     bir output registeredLLVMBuild
@@ -1733,63 +1846,81 @@ private abbrev llvmChecksWith (native : ImageTheorem.Profile) (input : Stages.In
 /-- An LLVM certificate whose BIR digest is not that of the run's BIR carrier is refused. -/
 example (native : ImageTheorem.Profile) (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) :
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) {x : Digest .bir}
+    (recorded : Digest.sha .bir (payload bir ++ ⟨#[0]⟩) = some x) (ds : RunDigests) :
     RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext input none
-      { registeredLLVMCertificate native input bir output registeredLLVMBuild with
-        bir := Digest.of .bir (payload bir ++ ⟨#[0]⟩) } bir output registeredLLVMBuild →
-      Digest.Confusable .bir (payload bir ++ ⟨#[0]⟩) (payload bir) :=
-  fun h => Digest.of_ne (append_byte_ne _) h.2.2.2.1
+      { registeredLLVMCertificate native input ds with
+        bir := x } bir output registeredLLVMBuild →
+      Sha256Collision :=
+  fun h => Digest.sha_ne (append_byte_ne _) recorded h.2.2.2.1
 
 /-- A component-module digest of other bytes than the output's component module is refused. -/
 example (native : ImageTheorem.Profile) (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) :
-    llvmChecksWith native input bir output
-      ({ · with componentModule := Digest.of .llvmModule (output.bytesAt .component ++ ⟨#[0]⟩) }) →
-      Digest.Confusable .llvmModule (output.bytesAt .component ++ ⟨#[0]⟩) (output.bytesAt .component) :=
-  fun h => Digest.of_ne (append_byte_ne _) h.2.2.2.2.1.1
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) {x : Digest .llvmModule}
+    (recorded : Digest.sha .llvmModule (output.bytesAt .component ++ ⟨#[0]⟩) = some x) (ds : RunDigests) :
+    llvmChecksWith native input bir output ds
+      ({ · with componentModule := x }) →
+      Sha256Collision :=
+  fun h => Digest.sha_ne (append_byte_ne _) recorded h.2.2.2.2.1.1
 
 /-- A launcher-module digest of other bytes than the output's launcher module is refused. -/
 example (native : ImageTheorem.Profile) (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) :
-    llvmChecksWith native input bir output
-      ({ · with launcherModule := Digest.of .llvmModule (output.bytesAt .launcher ++ ⟨#[0]⟩) }) →
-      Digest.Confusable .llvmModule (output.bytesAt .launcher ++ ⟨#[0]⟩) (output.bytesAt .launcher) :=
-  fun h => Digest.of_ne (append_byte_ne _) h.2.2.2.2.1.2.1
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) {x : Digest .llvmModule}
+    (recorded : Digest.sha .llvmModule (output.bytesAt .launcher ++ ⟨#[0]⟩) = some x) (ds : RunDigests) :
+    llvmChecksWith native input bir output ds
+      ({ · with launcherModule := x }) →
+      Sha256Collision :=
+  fun h => Digest.sha_ne (append_byte_ne _) recorded h.2.2.2.2.1.2.1
 
-/-- A component-object digest of other bytes than the build's component object is refused. -/
+/-- A component-object digest of other bytes than the build's component object is refused (the kernel
+evaluates both digests). -/
 example (native : ImageTheorem.Profile) (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) :
-    llvmChecksWith native input bir output
-      ({ · with componentObject := Digest.of .objectFile (registeredLLVMBuild.componentObject ++ ⟨#[0]⟩) }) →
-      Digest.Confusable .objectFile (registeredLLVMBuild.componentObject ++ ⟨#[0]⟩) (registeredLLVMBuild.componentObject) :=
-  fun h => Digest.of_ne (append_byte_ne _) h.2.2.2.2.1.2.2.1
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) (ds : RunDigests) :
+    ¬ llvmChecksWith native input bir output ds
+      ({ · with componentObject := Digest.of .objectFile (registeredLLVMBuild.componentObject ++ ⟨#[0]⟩) }) :=
+  fun h => (by decide +kernel : Digest.sha .objectFile registeredLLVMBuild.componentObject ≠
+    some (Digest.of .objectFile (registeredLLVMBuild.componentObject ++ ⟨#[0]⟩))) h.2.2.2.2.1.2.2.1
 
-/-- A launcher-object digest of other bytes than the build's launcher object is refused. -/
+/-- A launcher-object digest of other bytes than the build's launcher object is refused (the kernel
+evaluates both digests). -/
 example (native : ImageTheorem.Profile) (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) :
-    llvmChecksWith native input bir output
-      ({ · with launcherObject := Digest.of .objectFile (registeredLLVMBuild.launcherObject ++ ⟨#[0]⟩) }) →
-      Digest.Confusable .objectFile (registeredLLVMBuild.launcherObject ++ ⟨#[0]⟩) (registeredLLVMBuild.launcherObject) :=
-  fun h => Digest.of_ne (append_byte_ne _) h.2.2.2.2.1.2.2.2
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native)) (ds : RunDigests) :
+    ¬ llvmChecksWith native input bir output ds
+      ({ · with launcherObject := Digest.of .objectFile (registeredLLVMBuild.launcherObject ++ ⟨#[0]⟩) }) :=
+  fun h => (by decide +kernel : Digest.sha .objectFile registeredLLVMBuild.launcherObject ≠
+    some (Digest.of .objectFile (registeredLLVMBuild.launcherObject ++ ⟨#[0]⟩))) h.2.2.2.2.1.2.2.2
 
-/-- Swapping the two module digests is refused whenever the output's two modules differ. -/
+/-- Swapping the two module digests is refused whenever the output's two modules differ, unless
+SHA-256 collides: the launcher digest the producer records is then the component module's too. -/
 example (native : ImageTheorem.Profile) (input : Stages.Input)
     (bir : RegistryBIR (Premises.RegistryLLVMProfile native))
     (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile native))
-    (differ : output.bytesAt .component ≠ output.bytesAt .launcher) :
-    llvmChecksWith native input bir output
+    (differ : output.bytesAt .component ≠ output.bytesAt .launcher) (ds : RunDigests)
+    (launched : Digest.sha .llvmModule (output.bytesAt .launcher) = some ds.launcherModule) :
+    llvmChecksWith native input bir output ds
       (fun i => { i with componentModule := i.launcherModule, launcherModule := i.componentModule }) →
-      Digest.Confusable .llvmModule (output.bytesAt .launcher) (output.bytesAt .component) :=
-  fun h => Digest.of_ne (fun e => differ e.symm) h.2.2.2.2.1.1
+      Sha256Collision :=
+  fun h => Digest.sha_ne differ h.2.2.2.2.1.1 launched
 
-/-- The refusal certificate of `input` refusing with `refusal` at `stage`. -/
-private def refusalCertificate (input : Stages.Input) (stage : RefusalStage) (refusal : Refusal)
-    (manifest : Driver.Project.ManifestIdentity := .absent) : RefusalCertificate :=
-  ⟨Evidence.Records.format, ⟨Digest.of .source input.source, Digest.of .compiler testContext.compiler,
+/-- The source digest of a literal test input, its size decided by the kernel. -/
+private def sourceDigest (input : Stages.Input) (small : input.source.size < 2^60 := by decide +kernel) :
+    Digest .source :=
+  Digest.of .source input.source (Digest.defined_of_size small)
+
+/-- A literal test input's source digest is its producer's. -/
+private theorem sourceDigest_sha (input : Stages.Input) (small : input.source.size < 2^60 := by decide +kernel) :
+    Digest.sha .source input.source = some (sourceDigest input small) :=
+  Digest.sha_of _
+
+/-- The refusal certificate of `input`, recording the source digest `source`, refusing with
+`refusal` at `stage`. -/
+private def refusalCertificate (input : Stages.Input) (source : Digest .source) (stage : RefusalStage)
+    (refusal : Refusal) (manifest : Driver.Project.ManifestIdentity := .absent) : RefusalCertificate :=
+  ⟨Evidence.Records.format, ⟨source, Digest.of .compiler testContext.compiler,
     Digest.of .spec testContext.spec, input.path,
       ConcreteSpec.Project.supportedLanguage, manifest⟩, stage, refusal,
     [⟨0, .refusal, .kernelChecked testEvidence, []⟩]⟩
@@ -1807,11 +1938,12 @@ language-rules version and the stage's SSA work limit, gives a certificate recor
 passes the registered refusal checks. -/
 private theorem registeredRefusalChecks (input : Stages.Input) {manifest : Option ByteArray}
     {identity : Driver.Project.ManifestIdentity}
+    {source : Digest .source} (sourced : Digest.sha .source input.source = some source)
     {stage : RefusalStage} {refusal : Refusal} (replayed : RegistryRefusalAt input stage refusal)
     (project : stage.ProjectMatches manifest identity ConcreteSpec.Project.supportedLanguage) :
     RegistryRefusalChecks testEvidenceReader.evidence testContext input manifest
-      (refusalCertificate input stage refusal identity) := by
-  refine ⟨rfl, ⟨rfl, rfl, rfl, rfl⟩, singleRefusalOrdered,
+      (refusalCertificate input source stage refusal identity) := by
+  refine ⟨rfl, ⟨sourced, rfl, Digest.sha_of _, Digest.sha_of _⟩, singleRefusalOrdered,
     ⟨testEvidence, ⟨_, List.Mem.head _, rfl, rfl⟩, ⟨replayed, trivial⟩⟩, ?_, project⟩
   intro node member
   rcases List.mem_singleton.mp member with rfl
@@ -1842,23 +1974,23 @@ example (input : Stages.Input) (backend : Interfaces.BackendKind) (target : Back
     {manifest : Option ByteArray} {resolution : Driver.Project.Resolution}
     (resolved : Driver.Project.resolve manifest = .ok resolution) {refusal : Refusal}
     (refused : Driver.build backend target (Driver.ssaWorkOf resolution.settings) input.stageSource =
-      .error refusal) :
+      .error refusal) {source : Digest .source} (sourced : Digest.sha .source input.source = some source) :
     ∃ stage, stage.Selects backend target (Driver.ssaWorkOf resolution.settings) ∧
       RegistryRefusalChecks testEvidenceReader.evidence testContext input manifest
-        (refusalCertificate input stage refusal resolution.identity) := by
+        (refusalCertificate input source stage refusal resolution.identity) := by
   have project : ProjectMatches manifest resolution.identity ConcreteSpec.Project.supportedLanguage
       (Driver.ssaWorkOf resolution.settings) := by
     unfold ProjectMatches manifestSelection
     rw [resolved, ← Driver.Project.resolve_supported resolved]
     rfl
   obtain ⟨stage, selected, replayed⟩ := RegistryRefusalAt.of_build refused
-  exact ⟨stage, selected, registeredRefusalChecks input replayed (selected.projectMatches project)⟩
+  exact ⟨stage, selected, registeredRefusalChecks input sourced replayed (selected.projectMatches project)⟩
 
 /-- A refusal certificate naming another refusal than the replayed one at the same stage is
 refused. -/
 example (input : Stages.Input) {stage : RefusalStage} {refusal other : Refusal}
-    (replayed : RegistryRefusalAt input stage refusal) (differs : other ≠ refusal) :
-    ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext input none (refusalCertificate input stage other) := by
+    (replayed : RegistryRefusalAt input stage refusal) (differs : other ≠ refusal) (source : Digest .source) :
+    ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext input none (refusalCertificate input source stage other) := by
   rintro ⟨_, _, _, ⟨_, _, ⟨same, _⟩⟩, _⟩
   cases stage with
   | shared =>
@@ -1873,16 +2005,16 @@ example (input : Stages.Input) {stage : RefusalStage} {refusal other : Refusal}
     exact differs (rendered'.symm.trans rendered)
 
 /-- Another refusal-certificate schema version is refused. -/
-example (input : Stages.Input) (stage : RefusalStage) (refusal : Refusal) :
+example (input : Stages.Input) (stage : RefusalStage) (refusal : Refusal) (source : Digest .source) :
     ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext input none
-      { refusalCertificate input stage refusal with schemaVersion := Evidence.Records.format + 1 } :=
+      { refusalCertificate input source stage refusal with schemaVersion := Evidence.Records.format + 1 } :=
   fun h => Nat.succ_ne_self _ h.1
 
 /-- A refusal certificate naming another compiler digest than the context's is refused. -/
-example (input : Stages.Input) (stage : RefusalStage) (refusal : Refusal) :
+example (input : Stages.Input) (stage : RefusalStage) (refusal : Refusal) (source : Digest .source) :
     ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext input none
-      { refusalCertificate input stage refusal with
-        identity := { (refusalCertificate input stage refusal).identity with
+      { refusalCertificate input source stage refusal with
+        identity := { (refusalCertificate input source stage refusal).identity with
           compiler := Digest.of .compiler "other compiler".toUTF8 } } :=
   fun h => otherCompiler_ne h.2.1.2.2.1
 
@@ -1938,8 +2070,8 @@ private theorem answerOneSlot :
 
 /-- The certificate of the zero-slot LLVM invocation's refusal at BIR construction passes. -/
 example : RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput none
-    (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal) :=
-  registeredRefusalChecks answerInput answerNoSlot projectMatches_standalone
+    (refusalCertificate answerInput (sourceDigest answerInput) (.target llvmNoSlot .birSlots) slotRefusal) :=
+  registeredRefusalChecks answerInput (sourceDigest_sha answerInput) answerNoSlot projectMatches_standalone
 
 /-- A target-phase replay at a profile where the target phase succeeds fails. -/
 private theorem target_ok_not_replayed {profile : Interfaces.Profile} {stage : Driver.TargetStage}
@@ -1947,7 +2079,7 @@ private theorem target_ok_not_replayed {profile : Interfaces.Profile} {stage : D
     (ok : ∃ admitted output, Driver.sourcePhase answerInput.stageSource = .ok admitted ∧
       Driver.stagedAfterAdmission (Driver.production profile) admitted = .ok output) :
     ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput none
-      (refusalCertificate answerInput (.target profile stage) refusal) := by
+      (refusalCertificate answerInput (sourceDigest answerInput) (.target profile stage) refusal) := by
   rintro ⟨_, _, _, ⟨_, _, ⟨⟨admitted, _, source, staged, _⟩, _⟩⟩, _⟩
   obtain ⟨admitted', output, source', staged'⟩ := ok
   rw [source] at source'; cases source'
@@ -1956,7 +2088,7 @@ private theorem target_ok_not_replayed {profile : Interfaces.Profile} {stage : D
 /-- Stage only: the same refusal and profile recorded at another target-phase stage is refused. -/
 example (stage : Driver.TargetStage) (other : stage ≠ .birSlots) :
     ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput none
-      (refusalCertificate answerInput (.target llvmNoSlot stage) slotRefusal) := by
+      (refusalCertificate answerInput (sourceDigest answerInput) (.target llvmNoSlot stage) slotRefusal) := by
   rintro ⟨_, _, _, ⟨_, _, ⟨⟨admitted, _, source, staged, _⟩, _⟩⟩, _⟩
   obtain ⟨admitted', _, source', staged', _⟩ := answerNoSlot
   rw [source] at source'; cases source'
@@ -1966,7 +2098,7 @@ example (stage : Driver.TargetStage) (other : stage ≠ .birSlots) :
 /-- Stage only: the same refusal recorded at the source phase is refused (the source phase
 succeeds). -/
 example : ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput none
-    (refusalCertificate answerInput .shared slotRefusal) := by
+    (refusalCertificate answerInput (sourceDigest answerInput) .shared slotRefusal) := by
   rintro ⟨_, _, _, ⟨_, _, ⟨replayed, _⟩⟩, _⟩
   obtain ⟨_, _, source, _⟩ := answerNoSlot
   change Driver.sourcePhase _ = _ at replayed
@@ -1974,19 +2106,19 @@ example : ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answe
 
 /-- Profile only: the same refusal and stage recorded at the LLVM production profile is refused. -/
 example : ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput none
-    (refusalCertificate answerInput (.target llvmProduction .birSlots) slotRefusal) :=
+    (refusalCertificate answerInput (sourceDigest answerInput) (.target llvmProduction .birSlots) slotRefusal) :=
   target_ok_not_replayed answerLLVMProduction
 
 /-- Profile only, the resource limit alone: the same refusal and stage recorded at the LLVM
 profile whose slot bound is one instead of zero is refused. -/
 example : ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput none
-    (refusalCertificate answerInput (.target llvmOneSlot .birSlots) slotRefusal) :=
+    (refusalCertificate answerInput (sourceDigest answerInput) (.target llvmOneSlot .birSlots) slotRefusal) :=
   target_ok_not_replayed answerOneSlot
 
 /-- Profile only, the backend alone: the same refusal and stage recorded at the zero-slot LCB
 profile is refused (that profile's refusal names LCB). -/
 example : ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput none
-    (refusalCertificate answerInput (.target lcbNoSlot .birSlots) slotRefusal) := by
+    (refusalCertificate answerInput (sourceDigest answerInput) (.target lcbNoSlot .birSlots) slotRefusal) := by
   rintro ⟨_, _, _, ⟨_, _, ⟨⟨admitted, failure, source, staged, rendered⟩, _⟩⟩, _⟩
   obtain ⟨admitted', failure', source', staged', rendered'⟩ := answerLCBNoSlot
   rw [source] at source'; cases source'
@@ -2081,31 +2213,33 @@ private theorem answerOneSlotCarriers :
 selection: the kernel-evaluated run's BIR carrier and its ordered module bytes
 (`LLVMInput.bytesAt`) bind to the selected claim and codec. -/
 example : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction,
+    ∀ ds : RunDigests, ds.LLVM nativeProduction answerInput c.bir c.output registeredLLVMBuild →
     SelectedLLVMPreLinkChecks testClaims .checked testContext
-    answerInput none (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild)
+    answerInput none (registeredLLVMCertificate nativeProduction answerInput ds)
     c.bir c.output registeredLLVMBuild :=
   let ⟨c, _, ran, _, _⟩ := answerPairLLVM
-  ⟨c, testSelection .llvm, rfl,
-    registeredLLVMPreLinkChecks nativeProduction answerInput projectMatches_standalone ran⟩
+  ⟨c, fun _ digests => ⟨testSelection .llvm, rfl,
+    registeredLLVMPreLinkChecks nativeProduction answerInput projectMatches_standalone ran digests⟩⟩
 
 /-- **BIR carrier substitution (LLVM).** The certificate of the registered answer run that records
 the BIR digest of the registered overflow run's BIR carrier is refused. -/
 example {answer overflow : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction}
     (ran : Driver.carriers (Driver.production llvmProduction) .checked answerInput.stageSource = .ok answer)
     (ranOverflow : Driver.carriers (Driver.production llvmProduction) .unchecked overflowInput.stageSource =
-      .ok overflow) :
+      .ok overflow) {x : Digest .bir}
+    (recorded : Digest.sha .bir (payload overflow.bir) = some x) (ds : RunDigests) :
     RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput none
-      { registeredLLVMCertificate nativeProduction answerInput answer.bir answer.output registeredLLVMBuild with
-        bir := Digest.of .bir (payload overflow.bir) }
+      { registeredLLVMCertificate nativeProduction answerInput ds with
+        bir := x }
       answer.bir answer.output registeredLLVMBuild →
-      Digest.Confusable .bir (payload overflow.bir) (payload answer.bir) := by
+      Sha256Collision := by
   intro h
   obtain ⟨a, _, ranA, _, sizesA⟩ := answerPairLLVM
   obtain ⟨o, ranO, sizeO⟩ := overflowLLVMCarriers
-  cases carriers_unique ran ranA
-  cases carriers_unique ranOverflow ranO
+  obtain rfl := carriers_unique ran ranA
+  obtain rfl := carriers_unique ranOverflow ranO
   simp only [Bool.and_eq_true, beq_iff_eq] at sizesA sizeO
-  exact Digest.of_ne (payload_ne_of (·.sites) (sites_payload_ne (by omega))) h.2.2.2.1
+  exact Digest.sha_ne (payload_ne_of (·.sites) (sites_payload_ne (by omega))) recorded h.2.2.2.1
 
 /-- **BIR content substitution (LLVM).** The certificate of the registered answer run that
 records the BIR digest of the registered run of `return 20 + 21`, whose trap table is identical
@@ -2114,18 +2248,19 @@ count, fails this control. -/
 example {answer other : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction}
     (ran : Driver.carriers (Driver.production llvmProduction) .checked answerInput.stageSource = .ok answer)
     (ranOther : Driver.carriers (Driver.production llvmProduction) .checked answerOtherInput.stageSource =
-      .ok other) :
+      .ok other) {x : Digest .bir}
+    (recorded : Digest.sha .bir (payload other.bir) = some x) (ds : RunDigests) :
     RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput none
-      { registeredLLVMCertificate nativeProduction answerInput answer.bir answer.output registeredLLVMBuild with
-        bir := Digest.of .bir (payload other.bir) }
+      { registeredLLVMCertificate nativeProduction answerInput ds with
+        bir := x }
       answer.bir answer.output registeredLLVMBuild →
-      Digest.Confusable .bir (payload other.bir) (payload answer.bir) := by
+      Sha256Collision := by
   intro h
   obtain ⟨a, b, ranA, ranB, test⟩ := answerPairLLVM
-  cases carriers_unique ran ranA
-  cases carriers_unique ranOther ranB
+  obtain rfl := carriers_unique ran ranA
+  obtain rfl := carriers_unique ranOther ranB
   simp only [Bool.and_eq_true, decide_eq_true_eq] at test
-  exact Digest.of_ne (payload_ne_of (·.functions) (Ne.symm test.2)) h.2.2.2.1
+  exact Digest.sha_ne (payload_ne_of (·.functions) (Ne.symm test.2)) recorded h.2.2.2.1
 
 /-- The LLVM module header for a target, as `LLVMInput.bytesAt` renders it. -/
 private def llvmHeader (target : Backend.LCB.Target) : String :=
@@ -2161,29 +2296,30 @@ private theorem bytesAt_x86_ne_macos {p q : Interfaces.Profile} (x86 : p.backend
 
 /-- Profile only, the target alone: the certificate of a registered LLVM run at the production
 profile with only its recorded target changed to aarch64 macOS is refused, for every BIR
-carrier and output at the profile it then selects: its module digests are of bytes
-rendered for x86-64 Linux. -/
+carrier and output at the profile it then selects, unless SHA-256 collides: its module digests
+are the producer's, of bytes rendered for x86-64 Linux. -/
 example (input : Stages.Input)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile nativeProduction)}
     (_ran : Driver.carriers (Driver.production (Premises.RegistryLLVMProfile nativeProduction))
       .checked input.stageSource = .ok c)
     (bir : RegistryBIR (Premises.RegistryLLVMProfile nativeMacos))
-    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile nativeMacos)) :
+    (output : Interfaces.LLVMInput (Premises.RegistryLLVMProfile nativeMacos)) (ds : RunDigests)
+    (component : Digest.sha .llvmModule (c.output.bytesAt .component) = some ds.componentModule) :
     RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext input none
-      { registeredLLVMCertificate nativeProduction input c.bir c.output registeredLLVMBuild with
+      { registeredLLVMCertificate nativeProduction input ds with
         profile := nativeMacos } bir output registeredLLVMBuild →
-      Digest.Confusable .llvmModule (c.output.bytesAt .component) (output.bytesAt .component) :=
-  fun h => Digest.of_ne (bytesAt_x86_ne_macos rfl rfl c.output output .component .component)
-    h.2.2.2.2.1.1
+      Sha256Collision :=
+  fun h => Digest.sha_ne (bytesAt_x86_ne_macos rfl rfl c.output output .component .component)
+    component h.2.2.2.2.1.1
 
 /-- Profile only, the slot bound alone: the certificate of the registered answer run at the
 production profile with only its recorded slot bound changed to zero is refused for every BIR
 carrier and output, because the registered run at the zero-slot profile refuses. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction}
     (_ran : Driver.carriers (Driver.production llvmProduction) .checked answerInput.stageSource = .ok c)
-    (bir : RegistryBIR llvmNoSlot) (output : Interfaces.LLVMInput llvmNoSlot) :
+    (bir : RegistryBIR llvmNoSlot) (output : Interfaces.LLVMInput llvmNoSlot) (ds : RunDigests) :
     ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput none
-      { registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild with
+      { registeredLLVMCertificate nativeProduction answerInput ds with
         profile := nativeNoSlot } bir output registeredLLVMBuild := by
   intro h
   obtain ⟨run, ran, _⟩ := h.2.2.2.2.2.2.2.1
@@ -2192,20 +2328,21 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction}
 
 /-- The certificate of the registered one-slot answer run at the one-slot profile passes. -/
 example : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmOneSlot,
+    ∀ ds : RunDigests, ds.LLVM nativeOneSlot answerInput c.bir c.output registeredLLVMBuild →
     RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext
-    answerInput none (registeredLLVMCertificate nativeOneSlot answerInput c.bir c.output registeredLLVMBuild)
+    answerInput none (registeredLLVMCertificate nativeOneSlot answerInput ds)
     c.bir c.output registeredLLVMBuild :=
   let ⟨c, ran, _⟩ := answerOneSlotCarriers
-  ⟨c, registeredLLVMPreLinkChecks nativeOneSlot answerInput projectMatches_standalone ran⟩
+  ⟨c, fun _ digests => registeredLLVMPreLinkChecks nativeOneSlot answerInput projectMatches_standalone ran digests⟩
 
 /-- **The one-slot output with a zero-slot certificate.** The certificate of the registered
 answer run at the one-slot profile, with its recorded profile the zero-slot profile that the
 registered driver refuses, is refused for every BIR carrier and output. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmOneSlot}
     (_ran : Driver.carriers (Driver.production llvmOneSlot) .checked answerInput.stageSource = .ok c)
-    (bir : RegistryBIR llvmNoSlot) (output : Interfaces.LLVMInput llvmNoSlot) :
+    (bir : RegistryBIR llvmNoSlot) (output : Interfaces.LLVMInput llvmNoSlot) (ds : RunDigests) :
     ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput none
-      { registeredLLVMCertificate nativeOneSlot answerInput c.bir c.output registeredLLVMBuild with
+      { registeredLLVMCertificate nativeOneSlot answerInput ds with
         profile := nativeNoSlot } bir output registeredLLVMBuild := by
   intro h
   obtain ⟨run, ran, _⟩ := h.2.2.2.2.2.2.2.1
@@ -2389,19 +2526,20 @@ private theorem answerRaisedCarriers :
 
 /-- At the raised limit, against a manifest that selects it, the certificate passes. -/
 example : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised,
+    ∀ ds : RunDigests, ds.LLVM nativeRaised answerInput c.bir c.output registeredLLVMBuild →
     RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput raisedManifest
-      (registeredLLVMCertificate nativeRaised answerInput c.bir c.output registeredLLVMBuild
+      (registeredLLVMCertificate nativeRaised answerInput ds
         (recorded raisedManifest))
       c.bir c.output registeredLLVMBuild :=
   let ⟨c, ran, _⟩ := answerRaisedCarriers
-  ⟨c, registeredLLVMPreLinkChecks nativeRaised answerInput raisedManifest_project ran⟩
+  ⟨c, fun _ digests => registeredLLVMPreLinkChecks nativeRaised answerInput raisedManifest_project ran digests⟩
 
 /-- **Recorded limit only.** The same certificate recording single-file mode's absent manifest,
 replayed against single-file mode with the default limit, is refused although both limits admit the
 program. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised} :
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised} (ds : RunDigests) :
     ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput none
-      (registeredLLVMCertificate nativeRaised answerInput c.bir c.output registeredLLVMBuild)
+      (registeredLLVMCertificate nativeRaised answerInput ds)
       c.bir c.output registeredLLVMBuild :=
   fun h => projectMatches_standalone.ne (recordedIdentity := .absent)
     (recordedVersion := ConcreteSpec.Project.supportedLanguage)
@@ -2411,9 +2549,9 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised} :
 /-- **Manifest limit only.** The certificate of the registered answer run at the production profile,
 recording the raising manifest's identity, replayed against the raising manifest is refused,
 although that run passes against the default. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} :
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} (ds : RunDigests) :
     ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput raisedManifest
-      (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild
+      (registeredLLVMCertificate nativeProduction answerInput ds
         (recorded raisedManifest))
       c.bir c.output registeredLLVMBuild :=
   fun h => raisedManifest_project.ne (recordedIdentity := recorded raisedManifest)
@@ -2423,13 +2561,13 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} 
 /-- **Missing or unsupported pin.** The certificate that passes against the raising manifest is
 refused when that manifest lacks its pin or pins version 0.2, even recording that manifest's
 identity: the resolver refuses both. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised} :
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised} (ds : RunDigests) :
     ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput unpinnedRaised
-      (registeredLLVMCertificate nativeRaised answerInput c.bir c.output registeredLLVMBuild
+      (registeredLLVMCertificate nativeRaised answerInput ds
         (recorded unpinnedRaised))
       c.bir c.output registeredLLVMBuild ∧
     ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput unsupportedRaised
-      (registeredLLVMCertificate nativeRaised answerInput c.bir c.output registeredLLVMBuild
+      (registeredLLVMCertificate nativeRaised answerInput ds
         (recorded unsupportedRaised))
       c.bir c.output registeredLLVMBuild :=
   ⟨fun h => ProjectMatches.refused unpinnedRaised_refused h.2.2.2.2.2.2.2.2.1,
@@ -2438,11 +2576,10 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised} :
 /-- **Recorded version only.** The certificate of the registered answer run at the production
 profile, which passes in single-file mode, is refused there once it records version 0.2, although
 the program still compiles at the recorded profile. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} :
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} (ds : RunDigests) :
     ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput none
-      { registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild with
-        identity := { (registeredLLVMCertificate nativeProduction answerInput c.bir c.output
-          registeredLLVMBuild).identity with languageRules := ⟨0, 2⟩ } }
+      { registeredLLVMCertificate nativeProduction answerInput ds with
+        identity := { (registeredLLVMCertificate nativeProduction answerInput ds).identity with languageRules := ⟨0, 2⟩ } }
       c.bir c.output registeredLLVMBuild :=
   fun h => projectMatches_standalone.ne (recordedIdentity := .absent) (recordedVersion := ⟨0, 2⟩)
     (recorded := Driver.productionSSAWork) (by decide) h.2.2.2.2.2.2.2.2.1
@@ -2481,18 +2618,19 @@ private theorem pinnedOnly_ne_absent : recorded pinnedOnly ≠ .absent := by dec
 
 /-- The certificate recording the pin-only manifest's identity passes against that manifest. -/
 example : ∃ c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction,
+    ∀ ds : RunDigests, ds.LLVM nativeProduction answerInput c.bir c.output registeredLLVMBuild →
     RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput pinnedOnly
-      (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild
+      (registeredLLVMCertificate nativeProduction answerInput ds
         (recorded pinnedOnly))
       c.bir c.output registeredLLVMBuild :=
   let ⟨c, _, ran, _, _⟩ := answerPairLLVM
-  ⟨c, registeredLLVMPreLinkChecks nativeProduction answerInput pinnedOnly_project ran⟩
+  ⟨c, fun _ digests => registeredLLVMPreLinkChecks nativeProduction answerInput pinnedOnly_project ran digests⟩
 
 /-- **Manifest bytes only.** That certificate is refused against the whitespace-only variant, which
 selects the same version and limit: a different manifest. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} :
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} (ds : RunDigests) :
     ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput spacedOnly
-      (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild
+      (registeredLLVMCertificate nativeProduction answerInput ds
         (recorded pinnedOnly))
       c.bir c.output registeredLLVMBuild :=
   fun h => spacedOnly_project.ne (fun same => pinnedOnly_ne_spaced (congrArg (·.1) same).symm)
@@ -2500,13 +2638,13 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} 
 
 /-- **Absence only.** It is refused in single-file mode, and the single-file certificate, recording
 the absent manifest, is refused against the pin-only manifest: absence is bound. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} :
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} (ds : RunDigests) :
     ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput none
-      (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild
+      (registeredLLVMCertificate nativeProduction answerInput ds
         (recorded pinnedOnly))
       c.bir c.output registeredLLVMBuild ∧
     ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput pinnedOnly
-      (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild)
+      (registeredLLVMCertificate nativeProduction answerInput ds)
       c.bir c.output registeredLLVMBuild :=
   ⟨fun h => projectMatches_standalone.ne (fun same => pinnedOnly_ne_absent (congrArg (·.1) same).symm)
     h.2.2.2.2.2.2.2.2.1,
@@ -2526,14 +2664,14 @@ private theorem answerRaisedNoSlot :
 
 /-- A refusal recorded at the raised limit passes against a manifest that selects it. -/
 example : RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput raisedManifest
-    (refusalCertificate answerInput (.target llvmRaisedNoSlot .birSlots) slotRefusal
+    (refusalCertificate answerInput (sourceDigest answerInput) (.target llvmRaisedNoSlot .birSlots) slotRefusal
       (recorded raisedManifest)) :=
-  registeredRefusalChecks answerInput answerRaisedNoSlot raisedManifest_project
+  registeredRefusalChecks answerInput (sourceDigest_sha answerInput) answerRaisedNoSlot raisedManifest_project
 
 /-- **Recorded limit only (refusal).** Recording the absent manifest and replayed against
 single-file mode it is refused, although the refusal replays at the recorded profile. -/
 example : ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput none
-    (refusalCertificate answerInput (.target llvmRaisedNoSlot .birSlots) slotRefusal) :=
+    (refusalCertificate answerInput (sourceDigest answerInput) (.target llvmRaisedNoSlot .birSlots) slotRefusal) :=
   fun h => projectMatches_standalone.ne (recordedIdentity := .absent)
     (recordedVersion := ConcreteSpec.Project.supportedLanguage)
     (recorded := Driver.productionSSAWork + 1) (by decide)
@@ -2542,7 +2680,7 @@ example : ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answe
 /-- **Manifest limit only (refusal).** The default-limit refusal certificate, recording the raising
 manifest's identity, replayed against the raising manifest is refused. -/
 example : ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput raisedManifest
-    (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal (recorded raisedManifest)) :=
+    (refusalCertificate answerInput (sourceDigest answerInput) (.target llvmNoSlot .birSlots) slotRefusal (recorded raisedManifest)) :=
   fun h => raisedManifest_project.ne (recordedIdentity := recorded raisedManifest)
     (recordedVersion := ConcreteSpec.Project.supportedLanguage)
     (recorded := Driver.productionSSAWork) (fun same => by simp at same) h.2.2.2.2.2
@@ -2550,10 +2688,10 @@ example : ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answe
 /-- **Missing or unsupported pin (refusal).** The refusal certificate that passes against the
 raising manifest is refused when that manifest lacks its pin or pins version 0.2. -/
 example : ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput unpinnedRaised
-      (refusalCertificate answerInput (.target llvmRaisedNoSlot .birSlots) slotRefusal
+      (refusalCertificate answerInput (sourceDigest answerInput) (.target llvmRaisedNoSlot .birSlots) slotRefusal
         (recorded unpinnedRaised)) ∧
     ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput unsupportedRaised
-      (refusalCertificate answerInput (.target llvmRaisedNoSlot .birSlots) slotRefusal
+      (refusalCertificate answerInput (sourceDigest answerInput) (.target llvmRaisedNoSlot .birSlots) slotRefusal
         (recorded unsupportedRaised)) :=
   ⟨fun h => ProjectMatches.refused unpinnedRaised_refused h.2.2.2.2.2,
    fun h => ProjectMatches.refused unsupportedRaised_refused h.2.2.2.2.2⟩
@@ -2561,8 +2699,8 @@ example : ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answe
 /-- **Recorded version only (refusal).** The zero-slot refusal certificate, which passes in
 single-file mode, is refused there once it records version 0.2. -/
 example : ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput none
-    { refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal with
-      identity := { (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal).identity
+    { refusalCertificate answerInput (sourceDigest answerInput) (.target llvmNoSlot .birSlots) slotRefusal with
+      identity := { (refusalCertificate answerInput (sourceDigest answerInput) (.target llvmNoSlot .birSlots) slotRefusal).identity
         with languageRules := ⟨0, 2⟩ } } :=
   fun h => projectMatches_standalone.ne (recordedIdentity := .absent) (recordedVersion := ⟨0, 2⟩)
     (recorded := Driver.productionSSAWork) (by decide) h.2.2.2.2.2
@@ -2570,10 +2708,10 @@ example : ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answe
 /-- **Manifest bytes only (refusal).** The zero-slot refusal certificate recording the pin-only
 manifest's identity passes against it and is refused against its whitespace-only variant. -/
 example : RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput pinnedOnly
-      (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal (recorded pinnedOnly)) ∧
+      (refusalCertificate answerInput (sourceDigest answerInput) (.target llvmNoSlot .birSlots) slotRefusal (recorded pinnedOnly)) ∧
     ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput spacedOnly
-      (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal (recorded pinnedOnly)) :=
-  ⟨registeredRefusalChecks answerInput answerNoSlot pinnedOnly_project,
+      (refusalCertificate answerInput (sourceDigest answerInput) (.target llvmNoSlot .birSlots) slotRefusal (recorded pinnedOnly)) :=
+  ⟨registeredRefusalChecks answerInput (sourceDigest_sha answerInput) answerNoSlot pinnedOnly_project,
    fun h => spacedOnly_project.ne (fun same => pinnedOnly_ne_spaced (congrArg (·.1) same).symm)
     h.2.2.2.2.2⟩
 
@@ -2607,19 +2745,19 @@ its pin removed or changed to 0.2, even recording that manifest's identity, beca
 at resolving the invocation before the source phase runs. -/
 example : ∃ refusal,
     RegistryRefusalChecks testEvidenceReader.evidence testContext unknownLocalInput pinnedOnly
-      (refusalCertificate unknownLocalInput .shared refusal (recorded pinnedOnly)) ∧
+      (refusalCertificate unknownLocalInput (sourceDigest unknownLocalInput) .shared refusal (recorded pinnedOnly)) ∧
     ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext unknownLocalInput spacedOnly
-      (refusalCertificate unknownLocalInput .shared refusal (recorded pinnedOnly)) ∧
+      (refusalCertificate unknownLocalInput (sourceDigest unknownLocalInput) .shared refusal (recorded pinnedOnly)) ∧
     ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext unknownLocalInput unpinnedOnly
-      (refusalCertificate unknownLocalInput .shared refusal (recorded unpinnedOnly)) ∧
+      (refusalCertificate unknownLocalInput (sourceDigest unknownLocalInput) .shared refusal (recorded unpinnedOnly)) ∧
     ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext unknownLocalInput unsupportedOnly
-      (refusalCertificate unknownLocalInput .shared refusal (recorded unsupportedOnly)) := by
+      (refusalCertificate unknownLocalInput (sourceDigest unknownLocalInput) .shared refusal (recorded unsupportedOnly)) := by
   obtain ⟨refusal, source⟩ := unknownLocalRefused
   have shared : RefusalStage.ProjectMatches pinnedOnly (recorded pinnedOnly)
       ConcreteSpec.Project.supportedLanguage .shared := by
     change (manifestSelection pinnedOnly).map (fun s => (s.1, s.2.1)) = _
     rw [pinnedOnly_project]; rfl
-  refine ⟨refusal, registeredRefusalChecks unknownLocalInput source shared, ?_, ?_, ?_⟩
+  refine ⟨refusal, registeredRefusalChecks unknownLocalInput (sourceDigest_sha unknownLocalInput) source shared, ?_, ?_, ?_⟩
   · intro h
     have bound := h.2.2.2.2.2
     change (manifestSelection spacedOnly).map (fun s => (s.1, s.2.1)) = _ at bound
@@ -2657,14 +2795,14 @@ Each control changes only the recorded identity or version, so only `ProjectMatc
 
 /-- Thirty-two zero bytes recorded in place of the pin-only manifest's digest. -/
 private def tamperedDigest : Driver.Project.ManifestIdentity :=
-  .present Digest.refused
+  .present ⟨⟨Array.replicate 32 0⟩, rfl⟩
 
 private theorem pinnedOnly_ne_tampered : recorded pinnedOnly ≠ tamperedDigest := by decide +kernel
 
 /-- **Tampered digest (LLVM).** -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} :
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} (ds : RunDigests) :
     ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput pinnedOnly
-      (registeredLLVMCertificate nativeProduction answerInput c.bir c.output registeredLLVMBuild
+      (registeredLLVMCertificate nativeProduction answerInput ds
         tamperedDigest)
       c.bir c.output registeredLLVMBuild :=
   fun h => pinnedOnly_project.ne (fun same => pinnedOnly_ne_tampered (congrArg (·.1) same))
@@ -2672,7 +2810,7 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} 
 
 /-- **Tampered digest (target-stage refusal).** -/
 example : ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput pinnedOnly
-    (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal tamperedDigest) :=
+    (refusalCertificate answerInput (sourceDigest answerInput) (.target llvmNoSlot .birSlots) slotRefusal tamperedDigest) :=
   fun h => pinnedOnly_project.ne (fun same => pinnedOnly_ne_tampered (congrArg (·.1) same))
     h.2.2.2.2.2
 
@@ -2683,14 +2821,14 @@ recording the absent manifest is refused against the pin-only manifest; and one 
 0.2 is refused in single-file mode. -/
 example (refusal : Refusal) :
     ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext unknownLocalInput pinnedOnly
-      (refusalCertificate unknownLocalInput .shared refusal tamperedDigest) ∧
+      (refusalCertificate unknownLocalInput (sourceDigest unknownLocalInput) .shared refusal tamperedDigest) ∧
     ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext unknownLocalInput none
-      (refusalCertificate unknownLocalInput .shared refusal (recorded pinnedOnly)) ∧
+      (refusalCertificate unknownLocalInput (sourceDigest unknownLocalInput) .shared refusal (recorded pinnedOnly)) ∧
     ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext unknownLocalInput pinnedOnly
-      (refusalCertificate unknownLocalInput .shared refusal) ∧
+      (refusalCertificate unknownLocalInput (sourceDigest unknownLocalInput) .shared refusal) ∧
     ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext unknownLocalInput none
-      { refusalCertificate unknownLocalInput .shared refusal with
-        identity := { (refusalCertificate unknownLocalInput .shared refusal).identity
+      { refusalCertificate unknownLocalInput (sourceDigest unknownLocalInput) .shared refusal with
+        identity := { (refusalCertificate unknownLocalInput (sourceDigest unknownLocalInput) .shared refusal).identity
           with languageRules := ⟨0, 2⟩ } } :=
   ⟨fun h => sharedProjectMatches_ne pinnedOnly_project
       (fun same => pinnedOnly_ne_tampered (congrArg (·.1) same)) h.2.2.2.2.2,
@@ -2705,9 +2843,9 @@ example (refusal : Refusal) :
 recording the pin-only manifest is refused in single-file mode, and the one recording the absent
 manifest is refused against the pin-only manifest. -/
 example : ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput none
-      (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal (recorded pinnedOnly)) ∧
+      (refusalCertificate answerInput (sourceDigest answerInput) (.target llvmNoSlot .birSlots) slotRefusal (recorded pinnedOnly)) ∧
     ¬ RegistryRefusalChecks testEvidenceReader.evidence testContext answerInput pinnedOnly
-      (refusalCertificate answerInput (.target llvmNoSlot .birSlots) slotRefusal) :=
+      (refusalCertificate answerInput (sourceDigest answerInput) (.target llvmNoSlot .birSlots) slotRefusal) :=
   ⟨fun h => projectMatches_standalone.ne
       (fun same => pinnedOnly_ne_absent (congrArg (·.1) same).symm) h.2.2.2.2.2,
    fun h => pinnedOnly_project.ne (fun same => pinnedOnly_ne_absent (congrArg (·.1) same))
@@ -2719,20 +2857,20 @@ certificate records the tampered digest is refused against the pin-only manifest
 the pin-only manifest is refused against its whitespace-only variant and in single-file mode. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) :
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput pinnedOnly
-      (withCertificate answerInput c.bir c.output assembly
+      (withCertificate answerInput c.output assembly ds cd
         fun cert => { cert with identity := { cert.identity with manifest := tamperedDigest } })
       bir output (registeredBuild c.output assembly) answerImage ∧
     ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput spacedOnly
-      (withCertificate answerInput c.bir c.output assembly
+      (withCertificate answerInput c.output assembly ds cd
         fun cert => { cert with identity := { cert.identity with manifest := recorded pinnedOnly } })
       bir output (registeredBuild c.output assembly) answerImage ∧
     ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput none
-      (withCertificate answerInput c.bir c.output assembly
+      (withCertificate answerInput c.output assembly ds cd
         fun cert => { cert with identity := { cert.identity with manifest := recorded pinnedOnly } })
       bir output (registeredBuild c.output assembly) answerImage :=
   ⟨fun h => pinnedOnly_project.ne (fun same => pinnedOnly_ne_tampered (congrArg (·.1) same))
@@ -2749,10 +2887,10 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (asse
     (bir : RegistryBIR (Premises.RegistryLCBProfile
       { sampleProfile with maxSSAWork := Driver.productionSSAWork + 1 }))
     (output : Interfaces.LCBInput (Premises.RegistryLCBProfile
-      { sampleProfile with maxSSAWork := Driver.productionSSAWork + 1 })) :
+      { sampleProfile with maxSSAWork := Driver.productionSSAWork + 1 })) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput none
-      (withCertificate answerInput c.bir c.output assembly
+      (withCertificate answerInput c.output assembly ds cd
         ({ · with profile := { sampleProfile with maxSSAWork := Driver.productionSSAWork + 1 } }))
       bir output (registeredBuild c.output assembly) answerImage :=
   fun h => projectMatches_standalone.ne (recordedIdentity := .absent)
@@ -2763,10 +2901,10 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (asse
 /-- **Recorded version only (LCB receipt).** The receipt of a registered answer run, which passes
 in single-file mode (`registeredReceiptChecks`), is refused there once its certificate records
 version 0.2. -/
-example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String) :
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput none
-      (withCertificate answerInput c.bir c.output assembly
+      (withCertificate answerInput c.output assembly ds cd
         fun cert => { cert with identity := { cert.identity with languageRules := ⟨0, 2⟩ } })
       c.bir c.output (registeredBuild c.output assembly) answerImage :=
   fun h => projectMatches_standalone.ne (recordedIdentity := .absent) (recordedVersion := ⟨0, 2⟩)
@@ -2778,11 +2916,15 @@ example (input : Stages.Input)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLCBProfile sampleProfile)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLCBProfile sampleProfile))
       .checked input.stageSource = .ok c)
-    {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly) :
+    {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly)
+    {ds : RunDigests} (digests : ds.LCB input c.bir c.output (registeredBuild c.output assembly))
+    {cd : Digest .preLinkCertificate}
+    (certified : Digest.sha .preLinkCertificate (payload
+      (registeredCertificate input (registeredBuild c.output assembly) ds (recorded pinnedOnly))) = some cd) :
     RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools (testNoteFormat answerImage) input
-      pinnedOnly (receiptOf input c.bir c.output assembly (recorded pinnedOnly)) c.bir c.output
+      pinnedOnly (receiptOf input c.output assembly ds cd (recorded pinnedOnly)) c.bir c.output
       (registeredBuild c.output assembly) answerImage :=
-  registeredReceiptChecks input ran assembled pinnedOnly_project
+  registeredReceiptChecks input ran assembled pinnedOnly_project digests certified
 
 /-- **Missing or unsupported pin (LCB receipt).** That passing receipt, with the manifest changed
 only in its pin (removed, or requesting 0.2) and the recorded identity updated to the changed
@@ -2790,14 +2932,14 @@ manifest's, is refused for every BIR carrier and output: the limit and every oth
 still agree, and the resolver refuses both manifests at the pin gate. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) :
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput unpinnedOnly
-      (receiptOf answerInput c.bir c.output assembly (recorded unpinnedOnly))
+      (receiptOf answerInput c.output assembly ds cd (recorded unpinnedOnly))
       bir output (registeredBuild c.output assembly) answerImage ∧
     ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput unsupportedOnly
-      (receiptOf answerInput c.bir c.output assembly (recorded unsupportedOnly))
+      (receiptOf answerInput c.output assembly ds cd (recorded unsupportedOnly))
       bir output (registeredBuild c.output assembly) answerImage :=
   ⟨fun h => ProjectMatches.refused unpinnedOnly_refused h.2.2.2.2.2.2.1,
    fun h => ProjectMatches.refused unsupportedOnly_refused h.2.2.2.2.2.2.1⟩
@@ -2807,10 +2949,10 @@ single-file mode, is refused against the pin-only manifest, which selects the sa
 limit, for every BIR carrier and output. -/
 example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleProfile))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) :
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleProfile)) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput pinnedOnly
-      (receiptOf answerInput c.bir c.output assembly)
+      (receiptOf answerInput c.output assembly ds cd)
       bir output (registeredBuild c.output assembly) answerImage :=
   fun h => pinnedOnly_project.ne (fun same => pinnedOnly_ne_absent (congrArg (·.1) same))
     h.2.2.2.2.2.2.1
@@ -2835,10 +2977,10 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample}
     (_ran : Driver.carriers (Driver.production lcbSample) .checked answerInput.stageSource = .ok c)
     (assembly : String)
     (bir : RegistryBIR (Premises.RegistryLCBProfile sampleNoSlot))
-    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleNoSlot)) :
+    (output : Interfaces.LCBInput (Premises.RegistryLCBProfile sampleNoSlot)) (ds : RunDigests) (cd : Digest .preLinkCertificate) :
     ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
       (testNoteFormat answerImage) answerInput none
-      (withCertificate answerInput c.bir c.output assembly ({ · with profile := sampleNoSlot }))
+      (withCertificate answerInput c.output assembly ds cd ({ · with profile := sampleNoSlot }))
       bir output (registeredBuild c.output assembly) answerImage := by
   intro h
   obtain ⟨run, ran, _⟩ := h.2.2.2.2.2.1

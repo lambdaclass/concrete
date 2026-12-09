@@ -624,5 +624,34 @@ theorem hashChunks_eq_hash (chunks : List ByteArray) :
   · simpa only [hashStreaming, bound, ite_false] using hashStreaming_eq_hash msg
 
 
+private theorem serialize_fold (h : Array UInt32) :
+    serialize h = h.foldl (fun out x => out.push (x >>> 24).toUInt8 |>.push (x >>> 16).toUInt8
+      |>.push (x >>> 8).toUInt8 |>.push x.toUInt8) (ByteArray.emptyWithCapacity 32) := by
+  simp [serialize]
+
+private theorem serialize_size (h : Array UInt32) : (serialize h).size = 4 * h.size := by
+  rw [serialize_fold, ← Array.foldl_toList, ← Array.length_toList]
+  suffices ∀ (out : ByteArray) (xs : List UInt32),
+      (xs.foldl (fun out x => out.push (x >>> 24).toUInt8 |>.push (x >>> 16).toUInt8
+        |>.push (x >>> 8).toUInt8 |>.push x.toUInt8) out).size = out.size + 4 * xs.length by
+    have empty : (ByteArray.emptyWithCapacity 32).size = 0 := rfl
+    simpa [empty] using this (ByteArray.emptyWithCapacity 32) h.toList
+  intro out xs
+  induction xs generalizing out with
+  | nil => simp
+  | cons x xs ih => simp [ih, ByteArray.size_push]; omega
+
+/-- A SHA-256 value is 32 bytes. -/
+theorem hash_size {msg value : ByteArray} (h : hash msg = some value) : value.size = 32 := by
+  unfold hash at h
+  split at h
+  · cases h
+  · cases h
+    simp [hashBytes, serialize_size, blocks_size _ _ _ (by rfl : initial.size = 8)]
+
+/-- SHA-256 accepts exactly the messages below `2^61` bytes. -/
+theorem hash_isSome_iff {msg : ByteArray} : (hash msg).isSome ↔ msg.size < 2^61 := by
+  unfold hash
+  split <;> simp_all
 
 end Concrete.Artifact.Sha256

@@ -4,28 +4,31 @@ import Concrete.Evidence.Wire
 /-!
 # Evidence digests: one digest type and one hash route (R-0743 step 7d.4)
 
-Every digest distributed evidence records (the certificates and the receipt of
-`Concrete.Certificate`) is a `Digest d`: exactly 32 bytes, indexed by its domain `d`, and computed
-by exactly one function, `Digest.of`: SHA-256 (`Artifact.Sha256.hash`) over the domain-separated
-preimage `Artifact.digestInput d.role 0 payload`, proved injective in role, slot and payload
-(`Artifact.digestInput_injective`), with one payload role per domain (`DigestDomain.role`,
-injective). There is no second digest type, no hash field a codec could fill differently and no
-second preimage scheme: checks compare a recorded digest with `Digest.of` of the payload they
-recompute or read.
+Every digest the distributed evidence records (the certificates and the receipt of
+`Concrete.Evidence.Schema`) is a `Digest d`: exactly 32 bytes, indexed by its domain `d`, and
+computed by exactly one function, `Digest.sha`: SHA-256 (`Artifact.Sha256.hash`) over the
+domain-separated preimage `Artifact.digestInput d.role 0 payload`, proved injective in role, slot
+and payload (`Artifact.digestInput_injective`), with one payload role per domain
+(`DigestDomain.role`, injective). There is no second digest type, no hash field a codec could fill
+differently and no second preimage scheme inside the evidence records. (The native build's tool
+pins and its published `sha256sum` inventory are a separate, external format: raw hex SHA-256 of
+the tool and output bytes, `Native.Policy`, `Native.Build`; they are inputs of the native runner,
+not evidence digests, and replay relates them to the evidence only through the certificate's own
+`tool` and `executable` digests, which it checks by this route.)
 
-`Digest.of` is total so that a check is an equation between digests, with the same form at the
-producer and in replay. SHA-256 is defined only below 2^61 bytes; a payload it refuses gets the
-all-zero digest (`Digest.refused`), and `Digest.Defined` says the payload is within SHA-256's
-domain. The binding theorem (`Digest.of_eq`) therefore has three outcomes: the same domain and
-payload, a SHA-256 collision (`Sha256Collision`, the content of the catalog premise
-`P_digest_binding`), or a payload outside SHA-256's domain. Replay evaluates `Digest.Defined` on
-every payload it hashes (it is decidable), so the last outcome never reaches a replayed claim;
-the explicit evidence limits (`Concrete.Evidence.Limits`) are far below it.
+**Fail closed.** SHA-256 is defined only below 2^61 bytes, so `Digest.sha` is partial (`Option`).
+Every check is the equation `Digest.sha d payload = some recorded`: a payload outside SHA-256's
+domain has no digest and is refused by every check; no value stands for a refused hash.
+`Digest.defined_iff` characterizes the domain exactly (the preimage below 2^61 bytes, with the
+32-byte output length `Sha256.hash_size`), and `Digest.defined_of_size` gives it for every payload
+below 2^60 bytes, far above the evidence limits (`Codecs.receiptLimit`). The binding theorem
+(`Digest.binding`) has two outcomes for two checked payloads with equal digests: the same domain
+and payload, or a SHA-256 collision (`Sha256Collision`, the content of the catalog premise
+`P_digest_binding`).
 
 On the wire a digest is its 32 bytes with no length prefix (`Digest.codec`, over
 `Wire.Codec.fixed`): a 0-, 31- or 33-byte digest is not a digest and is refused by decoding.
 -/
-
 namespace Concrete.Evidence
 
 open Wire
@@ -90,87 +93,97 @@ instance {d : DigestDomain} : DecidableEq (Digest d) := fun a b =>
     .isTrue (by cases a; cases b; cases h; rfl)
   else .isFalse (fun e => h (e ▸ rfl))
 
-/-- The digest a payload outside SHA-256's domain gets: thirty-two zero bytes. -/
-def Digest.refused {d : DigestDomain} : Digest d := ⟨⟨Array.replicate 32 0⟩, rfl⟩
-
-/-- SHA-256 of `payload`'s preimage in domain `d`, when SHA-256 accepts it with a 32-byte value
-(the streaming implementation, equal to the specification by `Sha256.hashStreaming_eq_hash`). -/
+/-- **The one evidence hash.** SHA-256 of `payload`'s preimage in domain `d`, or `none` when
+SHA-256 refuses it (the streaming implementation, equal to the specification by
+`Sha256.hashStreaming_eq_hash`). Every check is `Digest.sha d payload = some recorded`. -/
 def Digest.sha (d : DigestDomain) (payload : ByteArray) : Option (Digest d) :=
   match Artifact.Sha256.hashStreaming (Artifact.digestInput d.role 0 payload) with
   | some value => if h : value.size = digestWidth then some ⟨value, h⟩ else none
   | none => none
 
-/-- **The one evidence hash.** The digest of `payload` in domain `d`. Irreducible to the
-elaborator, so that checking an equation between digests compares payloads instead of running
-SHA-256; the kernel evaluates it (`decide +kernel`). -/
-@[irreducible] def Digest.of (d : DigestDomain) (payload : ByteArray) : Digest d :=
-  (Digest.sha d payload).getD Digest.refused
-
-/-- `payload` is within SHA-256's domain, so its digest is a SHA-256 value. -/
+/-- `payload` is within SHA-256's domain, so it has a digest in domain `d`. -/
 def Digest.Defined (d : DigestDomain) (payload : ByteArray) : Prop :=
   (Digest.sha d payload).isSome = true
-
-instance (d : DigestDomain) (payload : ByteArray) : Decidable (Digest.Defined d payload) :=
-  inferInstanceAs (Decidable (_ = _))
 
 /-- Two distinct messages with the same SHA-256 value: what `P_digest_binding` assumes absent. -/
 def Sha256Collision : Prop :=
   ∃ m m' value, m ≠ m' ∧ Artifact.Sha256.hash m = some value ∧ Artifact.Sha256.hash m' = some value
 
-private theorem sha_hash {d : DigestDomain} {payload : ByteArray} {digest : Digest d}
-    (h : Digest.sha d payload = some digest) :
-    Artifact.Sha256.hash (Artifact.digestInput d.role 0 payload) = some digest.bytes := by
-  unfold Digest.sha at h
-  rw [Artifact.Sha256.hashStreaming_eq_hash] at h
+/-- `Digest.sha` is SHA-256 of the preimage, exactly. -/
+theorem Digest.sha_eq_some {d : DigestDomain} {payload : ByteArray} {digest : Digest d} :
+    Digest.sha d payload = some digest ↔
+      Artifact.Sha256.hash (Artifact.digestInput d.role 0 payload) = some digest.bytes := by
+  unfold Digest.sha
+  rw [Artifact.Sha256.hashStreaming_eq_hash]
   cases hh : Artifact.Sha256.hash (Artifact.digestInput d.role 0 payload) with
-  | none => rw [hh] at h; cases h
+  | none => simp
   | some value =>
-    rw [hh] at h
-    by_cases hs : value.size = digestWidth
-    · simp only [hs, ↓reduceDIte, Option.some.injEq] at h
-      cases h
-      rfl
-    · simp only [hs, ↓reduceDIte, reduceCtorEq] at h
+    have size : value.size = digestWidth := Artifact.Sha256.hash_size hh
+    simp only [size, ↓reduceDIte, Option.some.injEq]
+    constructor
+    · rintro rfl; rfl
+    · intro same; cases digest; cases same; rfl
 
-/-- A defined digest is the SHA-256 value. -/
-theorem Digest.of_of_defined {d : DigestDomain} {payload : ByteArray}
-    (defined : Digest.Defined d payload) : Digest.sha d payload = some (Digest.of d payload) := by
-  unfold Digest.Defined at defined
+/-- **The domain of the evidence hash**: a payload has a digest exactly when its preimage is
+below 2^61 bytes (SHA-256's message bound; every SHA-256 value is 32 bytes, `Sha256.hash_size`). -/
+theorem Digest.defined_iff {d : DigestDomain} {payload : ByteArray} :
+    Digest.Defined d payload ↔ (Artifact.digestInput d.role 0 payload).size < 2^61 := by
+  rw [← Artifact.Sha256.hash_isSome_iff]
+  unfold Digest.Defined
+  cases hh : Artifact.Sha256.hash (Artifact.digestInput d.role 0 payload) with
+  | none =>
+    cases hs : Digest.sha d payload with
+    | none => simp
+    | some g => rw [Digest.sha_eq_some, hh] at hs; cases hs
+  | some value =>
+    have size : value.size = digestWidth := Artifact.Sha256.hash_size hh
+    have : Digest.sha d payload = some ⟨value, size⟩ := Digest.sha_eq_some.mpr hh
+    simp [this]
+
+instance (d : DigestDomain) (payload : ByteArray) : Decidable (Digest.Defined d payload) :=
+  decidable_of_iff _ Digest.defined_iff.symm
+
+/-- Every payload below 2^60 bytes has a digest in every domain. -/
+theorem Digest.defined_of_size {d : DigestDomain} {payload : ByteArray}
+    (small : payload.size < 2^60) : Digest.Defined d payload :=
+  Digest.defined_iff.mpr (Artifact.digestInput_size_lt d.role small)
+
+/-- The digest of a payload SHA-256 accepts; a closed payload's definedness is decided by the kernel
+from its size (`Digest.defined_of_size`), without hashing. Irreducible to the elaborator, so that checking an equation
+between digests compares payloads instead of running SHA-256; the kernel evaluates it
+(`decide +kernel`). -/
+@[irreducible] def Digest.of (d : DigestDomain) (payload : ByteArray)
+    (defined : Digest.Defined d payload := by exact Digest.defined_of_size (by decide +kernel)) :
+    Digest d :=
+  (Digest.sha d payload).get defined
+
+/-- `Digest.of` is the hash's value: a recorded `Digest.of` passes the check. -/
+theorem Digest.sha_of {d : DigestDomain} {payload : ByteArray} (defined : Digest.Defined d payload) :
+    Digest.sha d payload = some (Digest.of d payload defined) := by
   unfold Digest.of
-  cases h : Digest.sha d payload with
-  | none => rw [h] at defined; cases defined
-  | some v => rfl
+  exact (Option.some_get defined).symm
 
-/-- **Digest binding.** Equal digests, in any domains, come from the same domain and payload,
-unless SHA-256 collides or one payload is outside SHA-256's domain. -/
-theorem Digest.of_eq {d d' : DigestDomain} {payload payload' : ByteArray}
-    (same : (Digest.of d payload).bytes = (Digest.of d' payload').bytes) :
-    (d = d' ∧ payload = payload') ∨ Sha256Collision ∨
-      ¬ Digest.Defined d payload ∨ ¬ Digest.Defined d' payload' := by
-  by_cases defined : Digest.Defined d payload
-  · by_cases defined' : Digest.Defined d' payload'
-    · have hh := sha_hash (Digest.of_of_defined defined)
-      have hh' := sha_hash (Digest.of_of_defined defined')
-      by_cases eq : Artifact.digestInput d.role 0 payload = Artifact.digestInput d'.role 0 payload'
-      · obtain ⟨roles, -, payloads⟩ := Artifact.digestInput_injective eq
-        exact .inl ⟨DigestDomain.role_injective roles, payloads⟩
-      · exact .inr (.inl ⟨_, _, _, eq, hh, same ▸ hh'⟩)
-    · exact .inr (.inr (.inr defined'))
-  · exact .inr (.inr (.inl defined))
+/-- **Digest binding.** Two checked payloads with equal digests, in any domains, are the same
+domain and payload, unless SHA-256 collides. -/
+theorem Digest.binding {d d' : DigestDomain} {payload payload' : ByteArray} {x : Digest d} {x' : Digest d'}
+    (checked : Digest.sha d payload = some x) (checked' : Digest.sha d' payload' = some x')
+    (same : x.bytes = x'.bytes) :
+    (d = d' ∧ payload = payload') ∨ Sha256Collision := by
+  have hh := Digest.sha_eq_some.mp checked
+  have hh' := Digest.sha_eq_some.mp checked'
+  by_cases eq : Artifact.digestInput d.role 0 payload = Artifact.digestInput d'.role 0 payload'
+  · obtain ⟨roles, -, payloads⟩ := Artifact.digestInput_injective eq
+    exact .inl ⟨DigestDomain.role_injective roles, payloads⟩
+  · exact .inr ⟨_, _, _, eq, hh, same ▸ hh'⟩
 
-/-- The digests of `payload` and `payload'` in domain `d` may fail to tell them apart: SHA-256
-collides, or one of them is outside SHA-256's domain. A substitution control concludes this
-from a check accepting the substituted digest. -/
-def Digest.Confusable (d : DigestDomain) (payload payload' : ByteArray) : Prop :=
-  Sha256Collision ∨ ¬ Digest.Defined d payload ∨ ¬ Digest.Defined d payload'
-
-/-- Digests of two distinct payloads in one domain are distinct, unless they are confusable:
-the form every substitution control takes. -/
-theorem Digest.of_ne {d : DigestDomain} {payload payload' : ByteArray} (differ : payload ≠ payload')
-    (same : Digest.of d payload = Digest.of d payload') : Digest.Confusable d payload payload' := by
-  rcases Digest.of_eq (congrArg Digest.bytes same) with ⟨-, eq⟩ | rest
+/-- One recorded digest passes the checks of two distinct payloads in one domain only through a
+SHA-256 collision: the form every substitution control takes. -/
+theorem Digest.sha_ne {d : DigestDomain} {payload payload' : ByteArray} {x : Digest d}
+    (differ : payload ≠ payload') (checked : Digest.sha d payload = some x)
+    (checked' : Digest.sha d payload' = some x) : Sha256Collision := by
+  rcases Digest.binding checked checked' rfl with ⟨-, eq⟩ | collision
   · exact absurd eq differ
-  · exact rest
+  · exact collision
 
 /-- A digest, as its 32 bytes with no length prefix. -/
 def Digest.codec (d : DigestDomain) : Codec (Digest d) :=
