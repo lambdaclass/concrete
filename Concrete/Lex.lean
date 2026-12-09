@@ -3122,7 +3122,8 @@ parser value, unless its digit run exceeds the scanner's limit. -/
 private theorem nextToken_complete {fileId : ConcreteSpec.Core.FileId} {input lexeme rest : List Nat}
     {value : TokenValue} (pos : Position) (token : Tokenizes input lexeme rest value) :
     (∃ scanned, nextToken fileId input pos = .ok (scanned, lexeme, rest) ∧
-      scanned.parserValue = value) ∨ DigitLimitRefusal (nextToken fileId input pos) := by
+      scanned.parserValue = value) ∨
+    value.kind = .integer ∧ DigitLimitRefusal (nextToken fileId input pos) := by
   cases token with
   | word ident =>
     refine .inl ⟨.parsed (wordValue (scalarText lexeme)), ?_, rfl⟩
@@ -3153,7 +3154,7 @@ private theorem nextToken_complete {fileId : ConcreteSpec.Core.FileId} {input le
       rw [finished]
       exact .inl ⟨_, rfl, rfl⟩
     | none =>
-      right
+      refine .inr ⟨rfl, ?_⟩
       have long : integerDigitLimit < digits.length := by
         have := boundedDigits_spec radix integerDigitLimit digitInput
         rw [bounded, scanDigits_complete hrun] at this
@@ -3403,7 +3404,7 @@ private theorem tokens_complete {fileId : ConcreteSpec.Core.FileId} {pos : Posit
             exact (notComment tail rfl).elim
           · simp only [tokens, Bool.false_and, Bool.false_eq_true, ↓reduceIte, space]
       rw [stepToken]
-      rcases nextToken_complete start token with ⟨scanned, scan, parsed⟩ | ⟨limit, span, scan⟩
+      rcases nextToken_complete start token with ⟨scanned, scan, parsed⟩ | ⟨-, limit, span, scan⟩
       · rw [scan]
         have shorter : rest.length ≤ fuel'' := by
           rw [split] at bound'
@@ -3484,6 +3485,90 @@ theorem lexes_relabel {src : ByteArray} {toks : List Token} {fileId : ConcreteSp
     Lexes src (toks.map fun token => { token with span := { token.span with fileId := other } }) other := by
   obtain ⟨cs, decodes, allowed, stream⟩ := h
   exact ⟨cs, decodes, allowed, tokenStream_relabel stream other⟩
+
+/-- An integer token is an integer literal read in the radix the scanner selects. -/
+private theorem tokenizes_integer {input lexeme rest : List Nat} {value : TokenValue}
+    (h : Tokenizes input lexeme rest value) (kind : value.kind = .integer) :
+    ∃ n ty, IntegerLiteral input ⟨lexeme, n, ty, rest⟩ ∧ value = .integer n (splitRadix input).1 ty := by
+  cases h with
+  | integer run accepted ident suffix =>
+    rw [splitRadix_of_integer run accepted ident suffix]
+    exact ⟨_, _, .intro rfl run accepted ident suffix, rfl⟩
+  | word =>
+    unfold wordValue at kind
+    split at kind
+    · cases kind
+    · rename_i entry found
+      exact ((show ∀ e ∈ wordTokens, e.2 ≠ .integer by decide) entry
+        (List.mem_of_find?_eq_some found) kind).elim
+  | punct _ member =>
+    exact ((show ∀ e ∈ punctuation, e.2 ≠ .integer by decide) _ member kind).elim
+  | string | byte | label => cases kind
+
+private theorem utf8_decodes_unique {bytes : List UInt8} {cs cs' : List Nat} (h : Utf8.Decodes bytes cs)
+    (h' : Utf8.Decodes bytes cs') : cs = cs' := by
+  have := (decodeUtf8_complete h).symm.trans (decodeUtf8_complete h')
+  exact Except.ok.inj this
+
+/-- Declarative tokens are unique: the spelling, remainder and parser value of the token at the
+front of an input are determined by the input. -/
+theorem tokenizes_unique {input lexeme lexeme' rest rest' : List Nat} {value value' : TokenValue}
+    (h : Tokenizes input lexeme rest value) (h' : Tokenizes input lexeme' rest' value') :
+    lexeme = lexeme' ∧ rest = rest' ∧ value = value' := by
+  rcases nextToken_complete (fileId := ⟨0⟩) {} h with ⟨s, scan, parsed⟩ | ⟨kind, limited⟩ <;>
+    rcases nextToken_complete (fileId := ⟨0⟩) {} h' with ⟨s', scan', parsed'⟩ | ⟨kind', limited'⟩
+  · rw [scan] at scan'
+    cases scan'
+    exact ⟨rfl, rfl, parsed.symm.trans parsed'⟩
+  · obtain ⟨_, _, limited'⟩ := limited'
+    rw [scan] at limited'
+    cases limited'
+  · obtain ⟨_, _, limited⟩ := limited
+    rw [scan'] at limited
+    cases limited
+  · obtain ⟨n, ty, literal, rfl⟩ := tokenizes_integer h kind
+    obtain ⟨n', ty', literal', rfl⟩ := tokenizes_integer h' kind'
+    cases integerLiteral_unique literal literal'
+    exact ⟨rfl, rfl, rfl⟩
+
+private theorem tokenStream_inv {fileId : ConcreteSpec.Core.FileId} {pos : Position} {input : List Nat}
+    {toks : List Token} (h : TokenStream fileId pos input toks) :
+    (Trivia input [] ∧ toks = []) ∨
+    ∃ taken remaining lexeme rest value tail, input = taken ++ remaining ∧ Trivia input remaining ∧
+      Tokenizes remaining lexeme rest value ∧
+      TokenStream fileId (lexeme.foldl Position.advance (taken.foldl Position.advance pos)) rest tail ∧
+      toks = ⟨value, (taken.foldl Position.advance pos).span
+        (lexeme.foldl Position.advance (taken.foldl Position.advance pos)) fileId⟩ :: tail := by
+  cases h with
+  | eof trivia => exact .inl ⟨trivia, rfl⟩
+  | cons trivia token stream => exact .inr ⟨_, _, _, _, _, _, rfl, trivia, token, stream, rfl⟩
+
+private theorem tokenStream_unique {fileId : ConcreteSpec.Core.FileId} {pos : Position}
+    {input : List Nat} {toks toks' : List Token} (h : TokenStream fileId pos input toks)
+    (h' : TokenStream fileId pos input toks') : toks = toks' := by
+  induction h generalizing toks' with
+  | eof trivia =>
+    rcases tokenStream_inv h' with ⟨-, rfl⟩ | ⟨_, remaining, _, _, _, _, -, trivia', token, -⟩
+    · rfl
+    · cases trivia_unique trivia trivia'
+      exact ((token_split token).2 (List.append_eq_nil_iff.mp (token_split token).1.symm).1).elim
+  | @cons pos taken remaining lexeme rest value tail trivia token _ ih =>
+    rcases tokenStream_inv h' with ⟨trivia', -⟩ | ⟨taken', remaining', lexeme', rest', value', tail',
+      same, trivia', token', stream', rfl⟩
+    · cases trivia_unique trivia trivia'
+      exact ((token_split token).2 (List.append_eq_nil_iff.mp (token_split token).1.symm).1).elim
+    · cases trivia_unique trivia trivia'
+      cases List.append_cancel_right same
+      obtain ⟨rfl, rfl, rfl⟩ := tokenizes_unique token token'
+      rw [ih stream']
+
+/-- **The lexical relation is deterministic**: a source derives at most one token list. -/
+theorem lexes_unique {src : ByteArray} {fileId : ConcreteSpec.Core.FileId} {toks toks' : List Token}
+    (h : Lexes src toks fileId) (h' : Lexes src toks' fileId) : toks = toks' := by
+  obtain ⟨cs, decodes, -, stream⟩ := h
+  obtain ⟨cs', decodes', -, stream'⟩ := h'
+  cases utf8_decodes_unique decodes decodes'
+  exact tokenStream_unique stream stream'
 end Concrete.Lex
 
 namespace Concrete.Lex
