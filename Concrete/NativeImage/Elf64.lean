@@ -541,14 +541,46 @@ structure Image where
 def parse (p : Profile) (bytes : ByteArray) : Except Refusal Image :=
   (parseWith p bytes.size (readLE bytes)).map fun h => ⟨bytes, p, h⟩
 
-/-! ## The loaded memory image -/
+/-! ## The loaded memory image
+
+The load map is defined over the accepted headers and any byte source `get` (the file's byte at
+each offset, `none` past its end), so the same definitions read a `ByteArray` (`Image.get`) or a
+compact `LEBytes` (`ConcreteChecks.NativeImage.Fixtures`); `Image.get_eq_of_agree` moves facts
+between the two. -/
 
 /-- The byte a mapped segment holds at `addr` (Linux page rules, see the module comment). -/
-def Segment.loadedByte (s : Segment) (bytes : ByteArray) (page addr : Nat) : UInt8 :=
+def Segment.loadedByte (s : Segment) (get : Nat → Option UInt8) (page addr : Nat) : UInt8 :=
   let offset := s.fileOffset - s.address % page + (addr - s.pageStart page)
   if s.fileSize ≠ 0 ∧ (s.fileSize = s.memorySize ∨ offset < s.fileOffset + s.fileSize) then
-    bytes.data[offset]?.getD 0
+    (get offset).getD 0
   else 0
+
+namespace Headers
+
+/-- The segment whose pages contain `addr`. -/
+def segmentAt (h : Headers) (page addr : Nat) : Option Segment :=
+  h.segments.find? (fun s => s.pagesContain page addr)
+
+/-- The loaded memory image: the byte at each mapped address, `none` where nothing is mapped. -/
+def byteAt (h : Headers) (page : Nat) (get : Nat → Option UInt8) (addr : Nat) : Option UInt8 :=
+  (h.segmentAt page addr).map fun s => s.loadedByte get page addr
+
+def executableAt (h : Headers) (page addr : Nat) : Bool := (h.segmentAt page addr).any Segment.executable
+
+/-- The byte an instruction fetch at `addr` reads: the loaded byte, where the address is mapped
+executable. -/
+def codeByte (h : Headers) (page : Nat) (get : Nat → Option UInt8) (addr : Nat) : Option UInt8 :=
+  if h.executableAt page addr then h.byteAt page get addr else none
+
+/-- The `n` bytes an instruction fetch at `addr` reads, if all are mapped executable. -/
+def fetch (h : Headers) (page : Nat) (get : Nat → Option UInt8) (addr : Nat) : Nat → Option (List UInt8)
+  | 0 => some []
+  | n + 1 => do
+    let b ← h.codeByte page get addr
+    let rest ← h.fetch page get (addr + 1) n
+    pure (b :: rest)
+
+end Headers
 
 namespace Image
 
@@ -556,30 +588,43 @@ def segments (img : Image) : List Segment := img.headers.segments
 def entry (img : Image) : Nat := img.headers.entry
 def page (img : Image) : Nat := img.profile.pageSize
 
-/-- The segment whose pages contain `addr`. -/
-def segmentAt (img : Image) (addr : Nat) : Option Segment :=
-  img.segments.find? (fun s => s.pagesContain img.page addr)
+/-- The file's byte at an offset. -/
+def get (img : Image) (i : Nat) : Option UInt8 := img.bytes.data[i]?
 
-/-- The loaded memory image: the byte at each mapped address, `none` where nothing is mapped. -/
-def byteAt (img : Image) (addr : Nat) : Option UInt8 :=
-  (img.segmentAt addr).map fun s => s.loadedByte img.bytes img.page addr
+def segmentAt (img : Image) (addr : Nat) : Option Segment := img.headers.segmentAt img.page addr
+def byteAt (img : Image) (addr : Nat) : Option UInt8 := img.headers.byteAt img.page img.get addr
 
 def readableAt (img : Image) (addr : Nat) : Bool := (img.segmentAt addr).any Segment.readable
 def writableAt (img : Image) (addr : Nat) : Bool := (img.segmentAt addr).any Segment.writable
-def executableAt (img : Image) (addr : Nat) : Bool := (img.segmentAt addr).any Segment.executable
+def executableAt (img : Image) (addr : Nat) : Bool := img.headers.executableAt img.page addr
 
-/-- The byte an instruction fetch at `addr` reads: the loaded byte, where the address is mapped
-executable. -/
-def codeByte (img : Image) (addr : Nat) : Option UInt8 :=
-  if img.executableAt addr then img.byteAt addr else none
+def codeByte (img : Image) (addr : Nat) : Option UInt8 := img.headers.codeByte img.page img.get addr
+def fetch (img : Image) (addr n : Nat) : Option (List UInt8) := img.headers.fetch img.page img.get addr n
 
-/-- The `n` bytes an instruction fetch at `addr` reads, if all are mapped executable. -/
-def fetch (img : Image) (addr : Nat) : Nat → Option (List UInt8)
-  | 0 => some []
-  | n + 1 => do
-    let b ← img.codeByte addr
-    let rest ← img.fetch (addr + 1) n
-    pure (b :: rest)
+theorem segmentAt_def (img : Image) (addr : Nat) :
+    img.segmentAt addr = img.segments.find? (fun s => s.pagesContain img.page addr) := rfl
+
+theorem byteAt_def (img : Image) (addr : Nat) :
+    img.byteAt addr = (img.segmentAt addr).map fun s => s.loadedByte img.get img.page addr := rfl
+
+theorem executableAt_def (img : Image) (addr : Nat) :
+    img.executableAt addr = (img.segmentAt addr).any Segment.executable := rfl
+
+theorem codeByte_def (img : Image) (addr : Nat) :
+    img.codeByte addr = if img.executableAt addr then img.byteAt addr else none := rfl
+
+theorem fetch_zero (img : Image) (addr : Nat) : img.fetch addr 0 = some [] := rfl
+
+theorem fetch_succ (img : Image) (addr n : Nat) :
+    img.fetch addr (n + 1) = (do
+      let b ← img.codeByte addr
+      let rest ← img.fetch (addr + 1) n
+      pure (b :: rest)) := rfl
+
+/-- Any byte source that agrees with the file gives the same load map and the same fetches. -/
+theorem get_eq_of_agree {img : Image} {get : Nat → Option UInt8}
+    (agree : ∀ i, img.bytes.data[i]? = get i) : img.get = get :=
+  funext agree
 
 end Image
 
@@ -1028,7 +1073,7 @@ theorem eq_of_pairwise_disjoint {page addr : Nat} :
 segment whose pages contain it, whatever order a loader maps them in. -/
 theorem segmentAt_eq_some_iff (ok : parse p bytes = .ok img) {addr : Nat} {s : Segment} :
     img.segmentAt addr = some s ↔ s ∈ img.segments ∧ s.pagesContain img.page addr = true := by
-  unfold Image.segmentAt
+  rw [Image.segmentAt_def]
   constructor
   · intro h
     have hc := List.find?_some h
@@ -1045,7 +1090,7 @@ theorem segmentAt_eq_some_iff (ok : parse p bytes = .ok img) {addr : Nat} {s : S
 
 theorem byteAt_eq_none_iff {addr : Nat} :
     img.byteAt addr = none ↔ ∀ s ∈ img.segments, s.pagesContain img.page addr = false := by
-  simp only [Image.byteAt, Option.map_eq_none_iff, Image.segmentAt, List.find?_eq_none]
+  simp only [Image.byteAt_def, Option.map_eq_none_iff, Image.segmentAt_def, List.find?_eq_none]
   constructor
   · intro h s hs
     simpa using h s hs
@@ -1072,7 +1117,7 @@ theorem byteAt_file (ok : parse p bytes = .ok img) {s : Segment} (hs : s ∈ img
   have hoff : s.fileOffset - s.address % p.pageSize + (addr - s.pageStart p.pageSize) =
       s.fileOffset + (addr - s.address) := by
     unfold Segment.pageStart; omega
-  simp only [Image.byteAt, hat, Option.map_some, Segment.loadedByte, hpage, hoff, hbytes]
+  simp only [Image.byteAt_def, hat, Option.map_some, Segment.loadedByte, hpage, hoff, Image.get, hbytes]
   have hne : s.fileSize ≠ 0 := by omega
   have hlt : s.fileOffset + (addr - s.address) < s.fileOffset + s.fileSize := by omega
   simp [hne, hlt, hin, ByteArray.getElem_eq_getElem_data]
@@ -1094,7 +1139,7 @@ theorem byteAt_bss_page (ok : parse p bytes = .ok img) {s : Segment} (hs : s ∈
   have hmod : s.address % p.pageSize ≤ s.fileOffset := by
     rw [v.congruent]; exact Nat.mod_le _ _
   have hle : s.address % p.pageSize ≤ s.address := Nat.mod_le _ _
-  simp only [Image.byteAt, hat, Option.map_some, Segment.loadedByte, hpage, Option.some.injEq]
+  simp only [Image.byteAt_def, hat, Option.map_some, Segment.loadedByte, hpage, Option.some.injEq]
   have hoff : ¬(s.fileOffset - s.address % p.pageSize + (addr - s.pageStart p.pageSize) <
       s.fileOffset + s.fileSize) := by
     unfold Segment.pageStart; omega
@@ -1165,13 +1210,14 @@ theorem entry_executable (ok : parse p bytes = .ok img) : img.executableAt img.e
   have v := parse_segment_valid ok s hs
   have hcontains : s.pagesContain img.page img.entry = true :=
     Segment.pagesContain_of_mem lo (by unfold Segment.endAddress; have := v.fileWithinMemory; omega)
-  simp [Image.executableAt, (segmentAt_eq_some_iff ok).mpr ⟨hs, hcontains⟩, hx]
+  simp [Image.executableAt_def, (segmentAt_eq_some_iff ok).mpr ⟨hs, hcontains⟩, hx]
 
 /-- No mapped address is both writable and executable. -/
 theorem wxorx (ok : parse p bytes = .ok img) (addr : Nat) :
     ¬(img.writableAt addr = true ∧ img.executableAt addr = true) := by
   intro ⟨hw, hx⟩
-  unfold Image.writableAt Image.executableAt at *
+  rw [Image.executableAt_def] at hx
+  unfold Image.writableAt at hw
   cases hat : img.segmentAt addr with
   | none => simp [hat] at hw
   | some s =>
@@ -1192,13 +1238,13 @@ theorem codeByte_file (ok : parse p bytes = .ok img) {s : Segment} (hs : s ∈ i
   have hcontains : s.pagesContain img.page addr = true :=
     Segment.pagesContain_of_mem lo (by unfold Segment.endAddress; have := v.fileWithinMemory; omega)
   have hexec : img.executableAt addr = true := by
-    simp [Image.executableAt, (segmentAt_eq_some_iff ok).mpr ⟨hs, hcontains⟩, hx]
-  exact ⟨hb, by simp [Image.codeByte, hexec, hbyte]⟩
+    simp [Image.executableAt_def, (segmentAt_eq_some_iff ok).mpr ⟨hs, hcontains⟩, hx]
+  exact ⟨hb, by simp [Image.codeByte_def, hexec, hbyte]⟩
 
 /-- A fetched byte is a loaded byte at an executable address. -/
 theorem codeByte_some {addr : Nat} {b : UInt8} (h : img.codeByte addr = some b) :
     img.executableAt addr = true ∧ img.byteAt addr = some b := by
-  unfold Image.codeByte at h
+  rw [Image.codeByte_def] at h
   split at h
   · exact ⟨by assumption, h⟩
   · contradiction
@@ -1207,9 +1253,9 @@ theorem codeByte_some {addr : Nat} {b : UInt8} (h : img.codeByte addr = some b) 
 theorem fetch_some {addr n : Nat} {l : List UInt8} (h : img.fetch addr n = some l) :
     l.length = n ∧ ∀ k, k < n → img.codeByte (addr + k) = l[k]? := by
   induction n generalizing addr l with
-  | zero => simp only [Image.fetch, Option.some.injEq] at h; subst h; simp
+  | zero => simp only [Image.fetch_zero, Option.some.injEq] at h; subst h; simp
   | succ n ih =>
-    simp only [Image.fetch, bind, Option.bind] at h
+    simp only [Image.fetch_succ, bind, Option.bind] at h
     cases hb : img.codeByte addr with
     | none => simp [hb] at h
     | some b =>
@@ -1240,7 +1286,7 @@ theorem fetch_file (ok : parse p bytes = .ok img) {s : Segment} (hs : s ∈ img.
     obtain ⟨hb, hbyte⟩ := codeByte_file ok hs hx lo (by omega)
     obtain ⟨rest, hrest, hlen, hget⟩ := ih (addr := addr + 1) (by omega) (by omega)
     refine ⟨bytes[s.fileOffset + (addr - s.address)] :: rest, ?_, by simp [hlen], ?_⟩
-    · simp [Image.fetch, hbyte, hrest]
+    · simp [Image.fetch_succ, hbyte, hrest]
     · intro k hk
       cases k with
       | zero => simp [ByteArray.getElem_eq_getElem_data]
