@@ -615,19 +615,34 @@ def runMutant (base slot out : FilePath) (m : Mutant) : IO Verdict := do
     -- `tests.sh` builds the library `Concrete` first, which holds the `Concrete.Certificate`
     -- fixtures: when they fail, no row runs, so the rows neither pass nor stop the mutant.
     let rowsRunnable := (rows.out.splitOn "slice0: lake build Concrete failed").length == 1
-    let rowFails := (lines rows.out).filter fun l =>
-      l.startsWith "FAIL " || (l.startsWith "slice0: " && (l.splitOn "failed").length > 1)
-    let witnessFails := rowFails.filter fun l =>
+    let failures (out : String) := (lines out).filter fun l =>
+      l.startsWith "FAIL " || (l.startsWith "slice0: " && (l.splitOn "failed").length > 1) ||
+        l.startsWith "tests/wrong_compiler/"
+    let isWitnessLine (l : String) : Bool :=
       (l.splitOn "wc_").length > 1 || (l.splitOn "wrong_compiler/").length > 1
-    let registeredFails := rowFails.filter fun l => !witnessFails.contains l
+    let witnessFails := (failures rows.out).filter isWitnessLine
+    let finished (out : String) : Bool := (out.splitOn "\ntests: ").length > 1
+    -- A witness row whose emit step fails stops `tests.sh` before the CLI cases and the
+    -- dual-route harness. The registered checks then run again alone, on the registered manifest.
+    let mut registered := rows
+    let mut rerun := false
+    if rowsRunnable && !finished rows.out && ((failures rows.out).all isWitnessLine) && !witnessFails.isEmpty then
+      let again ← sh slot (bounded rowsLimit "git checkout -q -- tests/manifest.tsv && bash scripts/checks/compiler/tests.sh rows")
+      IO.FS.writeFile (logs / "rows-registered.log") again.out
+      if timedOut again then return incomplete "tests.sh rows (registered rows alone)" rowsLimit
+      registered := again
+      rerun := true
+    let registeredFails := (failures registered.out).filter (!isWitnessLine ·)
     rowsClean := rows.code == 0
-    rowsOk := !rowsRunnable || rows.code == 0 || (registeredFails.isEmpty && !witnessFails.isEmpty)
+    rowsOk := !rowsRunnable || registered.code == 0 ||
+      (registeredFails.isEmpty && !witnessFails.isEmpty && finished registered.out)
+    let note := if rerun then " (tests.sh stopped at a witness row; registered rows rerun alone)" else ""
     rowsVerdict :=
       if !rowsRunnable then "not run (tests.sh builds the library Concrete, whose fixtures fail)"
       else if rows.code == 0 then "pass"
-      else if rowsOk then "pass (witness rows differ)"
-      else if registeredFails.isEmpty then s!"FAIL (exit {rows.code}): {clip 200 (tailLines 1 rows.out)}"
-      else s!"FAIL: {clip 200 (registeredFails.headD "")} (+{registeredFails.length - 1} more)"
+      else if rowsOk then s!"pass (witness rows differ){note}"
+      else if registeredFails.isEmpty then s!"FAIL (exit {registered.code}): {clip 200 (tailLines 1 registered.out)}{note}"
+      else s!"FAIL: {clip 200 (registeredFails.headD "")} (+{registeredFails.length - 1} more){note}"
     unless witnessFails.isEmpty do
       witness := [s!"rows: {clip 200 (witnessFails.headD "")}"]
     unless rowsRunnable do
