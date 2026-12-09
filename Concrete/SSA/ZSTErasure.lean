@@ -136,7 +136,7 @@ output's formation and the account check (`pass_sound`). `Driver/Slice1.passes` 
 
 `ZSTErasure/Discovery.proposal` computes the proposal in `SSARenamingCheck.CheckM`, and
 `candidates` runs it against `profile.maxSSAWork`. An exhausted budget proposes nothing, and
-`pass` then declines. The component search and the action bucketing use key indexes, buckets
+`pass` then declines (`pass_exhausted`). The component search and the action bucketing use key indexes, buckets
 and sets. Their work is `O(n log n)` in the carrier's size. Propagation is linear in the size
 of the emitted certificate times the key width (the reason is stated in the module header). The
 SSA metering audit (`scripts/checks/compiler/ssa_metering.lean`) has `proposal` as a root.
@@ -262,6 +262,17 @@ def pass (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty
         checkAccountsForLang (language := language) (point := .ssa) input output witness then
       some (output, witness)
     else none
+
+/-- **Budget decline**: when discovery exhausts `profile.maxSSAWork`, nothing is proposed and
+the pass declines, so the registered adapter keeps its input. -/
+theorem pass_exhausted {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
+    {profile : Profile} {input : SSA lang profile} {failure : Memory.SSARenamingCheck.CheckFailure}
+    (exhausted : (proposal language input).run profile.maxSSAWork = .error failure) :
+    pass language input = none := by
+  have none : candidates language input = [] := by
+    unfold candidates
+    rw [exhausted]
+  simp [pass, discover, none]
 
 /-- What a released projection satisfies: it is the projection along a valid certificate, it is
 well formed, it keeps the project, entry and declarations, it invents no mutable local, and the

@@ -1,12 +1,12 @@
-import Concrete.Driver.Registry
-import Concrete.SSA.ZSTErasure
+import Concrete.Driver.Slice1
 
 /-! Controls for the zero-sized representation certificate (brief-v2 step 7).
 
 Every SSA carrier here is the registered compiler's output for a Slice 1 program written as
-bytes: the certified lexer, the registered `sliceParser sliceOne` (evaluated through its proved
-sparse equivalent), the registered elaborator and admission, the route's lowering,
-`Memory.Validate.lowerMemory` and `Memory.ReferenceSSA.buildSSA`. Every certificate is the one
+bytes through the registered Slice 1 bundle (`Driver.Slice1.passes`): the certified lexer, the
+registered `sliceParser sliceOne` (evaluated through its proved sparse equivalent), the
+registered elaborator and admission, the route's lowering, `Memory.Validate.lowerMemory` and
+`Memory.ReferenceSSA.buildSSA`. Every certificate is the one
 candidate discovery (`Concrete.SSA.ZSTErasure.candidates`) proposes for the carrier it is checked against. A
 planted carrier is one edit of a generated carrier; the proposal for it is the producer's own,
 so a refusal is the checker's verdict on that edit. Certificate plants edit a generated
@@ -22,17 +22,8 @@ private abbrev L := sliceLoweringLanguage sliceOne
 private abbrev profile : Profile :=
   Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork
 
-/-- The registered Slice 1 stage functions, bundled as the Slice 0 production bundle is. -/
-private def passes : Passes sliceOne profile where
-  lex := Lex.lexStream
-  elaborate := IntegratedCore.elaborate sliceOne
-  checkCore := ConcreteSpec.Admission.checkInput
-  lowerCore := Core.LowerMIR.lowerCore
-  lowerUnchecked := Core.LowerMIR.lowerUnchecked
-  lowerMemory := Memory.Validate.lowerMemory
-  buildSSA := Memory.ReferenceSSA.buildSSA
-  buildBIR := BIR.Build.build
-  emit := Backend.ValidateEmit.emit (language := language)
+/-- The registered Slice 1 bundle. -/
+private abbrev passes : Passes sliceOne profile := Driver.Slice1.passes profile
 
 private def mkSource (bytes : ByteArray) : Source :=
   ⟨Project.singleton mainSourcePath (SourceText.ofBytes bytes.data.toList), ⟨0⟩, sliceOne⟩

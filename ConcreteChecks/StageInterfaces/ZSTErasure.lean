@@ -2,9 +2,11 @@ import ConcreteChecks.StageInterfaces.ZSTCertificate
 
 /-! Controls for the zero-sized representation projection (brief-v2 step 8, first part).
 
-Carriers come from bytes through the registered route (`ZSTCertificate.ssaOf`). The pass
-`ZSTErasure.pass` proposes its own certificate; `buildBIR`, the backend feature scan and `emit`
-are the registered stage functions. -/
+Carriers come from bytes through the registered route (`ZSTCertificate.ssaOf`). The projected
+carrier is the output of the registered SSA passes of the Slice 1 bundle
+(`Driver.Slice1.passes`), where `ZSTErasure.pass` proposes its own certificate; `buildBIR`, the
+backend feature scan and `emit` are the bundle's registered stages. Bypassing the registered SSA
+edge leaves the zero-sized root in place (`consume_unprojected_unsupported`). -/
 
 namespace ConcreteChecks.StageInterfaces.ZSTErasureControls
 
@@ -15,16 +17,7 @@ private abbrev language := sliceLanguage sliceOne
 private abbrev profile : Profile :=
   Driver.productionProfile .lcb .x86_64Linux Driver.productionSSAWork
 
-private def passes : Passes sliceOne profile where
-  lex := Lex.lexStream
-  elaborate := IntegratedCore.elaborate sliceOne
-  checkCore := ConcreteSpec.Admission.checkInput
-  lowerCore := Core.LowerMIR.lowerCore
-  lowerUnchecked := Core.LowerMIR.lowerUnchecked
-  lowerMemory := Memory.Validate.lowerMemory
-  buildSSA := Memory.ReferenceSSA.buildSSA
-  buildBIR := BIR.Build.build
-  emit := Backend.ValidateEmit.emit (language := language)
+private abbrev passes : Passes sliceOne profile := Driver.Slice1.passes profile
 
 /-- What happens downstream of a carrier: whether `buildBIR` succeeds, whether the backend
 feature scan finds nothing unsupported, and whether `emit` succeeds. -/
@@ -34,10 +27,13 @@ def downstream (ssa : SSA (sliceLoweringLanguage sliceOne) profile) : Bool × Bo
   | .ok bir => (true, (firstUnsupported (language := language) bir).isNone,
       ((registry passes).emit.run bir).toBool)
 
-/-- Downstream of the pass's output, if it releases one. -/
+/-- Downstream of the registered SSA passes, and whether the erasure released its output. -/
 def afterPass (route : Route) (bytes : ByteArray) : Option (Option (Bool × Bool × Bool)) :=
   (ssaOf route bytes).map fun ssa =>
-    (Concrete.SSA.ZSTErasure.pass language ssa).map fun (output, _) => downstream output
+    match (registry passes).ssaPasses.run ssa with
+    | .ok output =>
+      if (Concrete.SSA.ZSTErasure.pass language ssa).isSome then some (downstream output) else none
+    | .error _ => none
 
 /-- Downstream of the unprojected carrier. -/
 def withoutPass (route : Route) (bytes : ByteArray) : Option (Bool × Bool × Bool) :=
@@ -68,6 +64,23 @@ theorem twoStructs_projected_emits :
 theorem liveAtOverflow_projected_emits :
     afterPass .unchecked liveAtOverflow = some (some (true, true, true)) := by
   unfold afterPass; rw [ssaOf_eq_sparse]; decide +kernel
+
+/-- The SSA work budget of `starved` is below what discovery spends on `move-chain`. -/
+private abbrev starved : Profile := { profile with maxSSAWork := 10 }
+
+/-- The same carrier under the profile `starved`. -/
+private def starve (ssa : SSA (sliceLoweringLanguage sliceOne) profile) :
+    SSA (sliceLoweringLanguage sliceOne) starved :=
+  ⟨ssa.project, ssa.entry, ssa.signatures, ssa.functions, ssa.layouts, ssa.mutableLocals,
+    ssa.declarations⟩
+
+/-- Budget decline: under a budget discovery exhausts, the pass declines on the carrier it
+releases under the production budget (`moveChain_projected_emits`). -/
+theorem moveChain_budget_declined :
+    (ssaOf .checked moveChain).map (fun ssa =>
+      (((Concrete.SSA.ZSTErasure.proposal language (starve ssa)).run starved.maxSSAWork).toBool,
+        (Concrete.SSA.ZSTErasure.pass language (starve ssa)).isNone)) = some (false, true) := by
+  rw [ssaOf_eq_sparse]; decide +kernel
 
 /-- A program without zero-sized roots: the pass declines, and the adapter keeps the input. -/
 theorem addition_declined :
