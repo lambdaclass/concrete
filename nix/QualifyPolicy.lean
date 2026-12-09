@@ -714,7 +714,11 @@ private def auditLink (p : Policy) (job : Job) (image : FilePath)
     ensure (job.orderedInputs.map (·.path.toString) == opened)
       "Mach-O linker opened inputs outside the ordered plan"
 
-private def smoke (p : Policy) (fixtures work : FilePath) : IO Unit := do
+/-- `golden`: the committed images of this system (`tests/golden/native_image/<system>`), which the
+first directory's images must equal byte for byte. The opcode census and the ELF reader controls
+read those images (ROADMAP R-0754); this check ties them to a native build on their own system. -/
+private def smoke (p : Policy) (fixtures work : FilePath) (golden : Option FilePath) :
+    IO Unit := do
   let llvm := #["component", "launcher"]
   let lcb := #["lcb_body", "lcb_rt"]
   let mut baseline : Array (String × ByteArray) := #[]
@@ -762,6 +766,11 @@ private def smoke (p : Policy) (fixtures work : FilePath) : IO Unit := do
           else "concrete: trap: overflow at tests/slice0/trap.con:4:14 (site 2)\n"
         ensure (result.exitCode == expected && result.stdout.isEmpty && result.stderr == stderr)
           s!"{cwd / image}: expected exit {expected}, received {result.exitCode}: {result.stdout}{result.stderr}"
+        if let some g := golden then
+          if dir == "first" then
+            let committed := g / s!"{fixture}-{backend}.exe"
+            ensure ((← IO.FS.readBinFile (cwd / image)) == (← IO.FS.readBinFile committed))
+              s!"{cwd / image} differs from the committed {committed}"
       for name in inputs ++ ((llvm ++ lcb).map (· ++ ".o")) ++ #["llvm.exe", "lcb.exe"] do
         let key := fixture ++ "/" ++ name
         let bytes ← IO.FS.readBinFile (cwd / name)
@@ -792,8 +801,9 @@ private def qualify (attrsPath out : String) : IO Unit := do
       pure none
     catch e => pure (some e.toString)
     ensure (diagnostic == some "static ELF contains INTERP") "image inspection accepted a dynamic ELF"
-  smoke p (← path "fixtures") work
-  IO.FS.writeFile out s!"{target.name}: installed policy, substitution controls, and two-directory native builds passed\n"
+  let golden ← if target == .armDarwin then pure none else some <$> path "goldenImages"
+  smoke p (← path "fixtures") work golden
+  IO.FS.writeFile out s!"{target.name}: installed policy, substitution controls, and two-directory native builds passed{if golden.isSome then ", equal to the committed images" else ""}\n"
 
 def main (args : List String) : IO Unit := do
   let [attrsPath, out] := args | throw (IO.userError "usage: qualify-policy NIX_ATTRIBUTES OUTPUT")

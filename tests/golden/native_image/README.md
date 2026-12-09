@@ -1,9 +1,11 @@
-# Slice-0 native fixture images (R-0754 round 1)
+# Slice-0 native fixture images (R-0754)
 
 The eight images here are the inputs of the M1 opcode census and of the ELF64 reader controls
 ([ROADMAP R-0754](../../../ROADMAP.md#r-0754)). `scripts/checks/compiler/native_image_census.lean`
 checks `census-<target>.txt` and `ConcreteChecks/NativeImage/Fixtures.lean` against them. Each
-census golden records every image's SHA-256, program headers and per-form instruction counts.
+census golden records every image's SHA-256, program headers, `AT_PHDR` and `PT_TLS`, per-form
+instruction counts of the swept and of the reachable code, the reachable indirect transfers and the
+system call number at each reachable `syscall`/`svc` (or `unknown`).
 
 | File | Program | Route | Backend |
 | --- | --- | --- | --- |
@@ -42,9 +44,18 @@ Checks made when the images were committed:
   totals agree with objdump's mnemonic counts (for example `answer-lcb`: 29 `bl`, 42 `b`, 18
   `svc`, 4 `brk`, 28 `nop`, 6 `mrs`, 3 `dmb`, 2 `udf`).
 
-Open: the aarch64 images were linked by x86-64-hosted clang and lld, not by the native aarch64
-toolchain the aarch64 package uses. LLVM's output does not depend on the host, but nothing here
-compares these bytes with a native aarch64 build yet (ISS-XXXX: compare in the `nix-package`
-aarch64-linux job). Nothing checks either target's committed images against a fresh build of the
-current tree; a compiler or toolchain change leaves them as they are until regenerated
-(ISS-XXXX).
+## How they are kept current (round 2)
+
+- Host target: the census check rebuilds the four images of the host's target from
+  `tests/slice0/` through the build route (`Driver.loadRun` at the production profile, then
+  `Native.llvmPlan`/`Native.lcbPlan` run by `Native.runAccepted` under `CONCRETE_NATIVE_POLICY`)
+  and requires them byte-identical to the files here; `--update` rewrites them. On an x86-64 host
+  this covers `x86_64-linux/`.
+- Each Linux system's own native build: the Nix package check (`nix/QualifyPolicy.lean`, run by
+  `nix flake check` and the `nix-package` CI job on each system) requires the images its first
+  build directory links from the package's fixtures to equal `tests/golden/native_image/<system>/`
+  byte for byte (`nix/native-policy.nix` passes the directory). On aarch64-linux this compares the
+  cross-linked aarch64 images with the native aarch64 toolchain's output.
+- `llvm-objdump` (LLVM 21, `$CONCRETE_SLICE0_LLVM`) cross-checks the census decoders on every
+  image: instruction boundaries and lengths, undecoded words, and one mnemonic per census form
+  (modulo AArch64 aliases). It runs as a subprocess of the test only.

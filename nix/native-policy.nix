@@ -34,7 +34,7 @@ in {
       expectedTools = pkgs.llvmPackages_21.llvm;
       platform = pkgs.stdenv.hostPlatform;
       expectedSysroot = if platform.isLinux then pkgs.pkgsStatic.musl else pkgs.apple-sdk_15;
-    in pkgs.runCommand "concrete-native-tool-policy-check" {
+    in pkgs.runCommand "concrete-native-tool-policy-check" ({
       __structuredAttrs = true;
       nativeBuildInputs = [ (policyTool "QualifyPolicy" "qualify-policy") ];
       exportReferencesGraph = {
@@ -58,7 +58,14 @@ in {
       } // pkgs.lib.optionalAttrs platform.isDarwin {
         coreutils = "${pkgs.coreutils}";
       };
-    } ''
+    } // pkgs.lib.optionalAttrs platform.isLinux {
+      # The committed slice-0 images of this system, which the native build must reproduce
+      # (ROADMAP R-0754: the census reads them; this is where the other system's are rebuilt).
+      goldenImages = "${builtins.path {
+        path = ../tests/golden/native_image + "/${platform.system}";
+        name = "native-image-${platform.system}";
+      }}";
+    }) ''
       qualify-policy "$NIX_ATTRS_JSON_FILE" "''${outputs[out]}"
     '';
 }
