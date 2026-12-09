@@ -751,15 +751,18 @@ steps:
   is read (`Concrete.Driver.Project.checkInvocation`): no parent directory's manifest is merged, and
   no environment variable or command-line option changes what it means.
 * **Unknown and reserved items.** Every other table or key is unknown and refused
-  (`MANIFEST-KEY`), including empty tables. The root names in `reservedTables` (`policy`,
-  `assumptions`, `package`, `dependencies`, `workspace` and `tool`) are reserved: refused like any
-  unknown name by the step 7c schema. The stack-budget amendment adds `[policy] max-stack-bytes`
-  with its enforcement at slice 0 closure. Tool data, when a version
+  (`MANIFEST-KEY`), including empty tables. Under the stack-budget amendment
+  (`docs/decisions.md#amendment-2026-12-06-stack-budget`), `[policy]` is admitted in version `0.1`
+  with `policy.max-stack-bytes` as its sole admitted key; other `[policy]` keys and aliases such as
+  `policy.max_stack_bytes` are refused as `MANIFEST-KEY`. The remaining root names in
+  `reservedTables` (`assumptions`, `package`, `dependencies`, `workspace` and `tool`) stay reserved:
+  refused like any unknown name by the version `0.1` schema. Tool data, when a version
   defines it, may never change the program's meaning or its evidence.
 * **Spelling.** Keys are kebab-case, and each item has exactly one spelling: there are no aliases.
   The Lean names map each key to camel case: `language-rules-version` is `languageRulesVersionPath`,
-  `languageRulesVersion?` and `Settings.pin`, and `budgets.ssa-work-ticks` is `ssaWorkTicksPath`,
-  `ssaWorkTicks?` and `Settings.ssaWorkTicks`. -/
+  `languageRulesVersion?` and `Settings.pin`, `budgets.ssa-work-ticks` is `ssaWorkTicksPath`,
+  `ssaWorkTicks?` and `Settings.ssaWorkTicks`, and `policy.max-stack-bytes` is `maxStackBytesPath`,
+  `maxStackBytes?` and `Settings.maxStackBytes`. -/
 
 /-- The full key path of the language-rules pin. -/
 def languageRulesVersionPath : List String := ["language-rules-version"]
@@ -773,11 +776,21 @@ def ssaWorkTicksPath : List String := budgetsPath ++ ["ssa-work-ticks"]
 /-- The largest accepted SSA work limit, the portable signed 64-bit TOML integer ceiling. -/
 def ssaWorkTicksMax : Nat := 9223372036854775807
 
-/-- Root tables refused as unknown in step 7c, in every TOML form (a header, a dotted key or an
-inline table). The stack-budget amendment adds `[policy] max-stack-bytes` with its enforcement
-at slice 0 closure (docs/decisions.md#amendment-2026-12-06-stack-budget). -/
+/-- The full path of the policy table (`docs/decisions.md#amendment-2026-12-06-stack-budget`). -/
+def policyPath : List String := ["policy"]
+
+/-- The full key path of the image stack budget (`docs/decisions.md#amendment-2026-12-06-stack-budget`). -/
+def maxStackBytesPath : List String := policyPath ++ ["max-stack-bytes"]
+
+/-- The largest accepted image stack budget, the portable signed 64-bit TOML integer ceiling. -/
+def maxStackBytesMax : Nat := 9223372036854775807
+
+/-- Root tables still refused as unknown in version `0.1`, in every TOML form (a header, a dotted
+key or an inline table). `[policy]` is admitted by the stack-budget amendment
+(`docs/decisions.md#amendment-2026-12-06-stack-budget`) with `policy.max-stack-bytes` as its sole
+Slice 0 key. -/
 def reservedTables : List String :=
-  ["policy", "assumptions", "package", "dependencies", "workspace", "tool"]
+  ["assumptions", "package", "dependencies", "workspace", "tool"]
 
 /-- A table, by its full path (a header, or a key whose value is an inline table), an array of
 tables, by its full path (a `[[path]]` header), or a key assignment, by its full path. -/
@@ -787,22 +800,26 @@ inductive Item where
   | key (path : List String)
   deriving DecidableEq, Repr
 
-/-- The step 7c schema of language-rules version 0.1 has exactly the root key `language-rules-version`, the
-table `budgets` and the key `budgets.ssa-work-ticks`, and no array of tables: `[[budgets]]` is not
-the table. A value other than an inline table assigned to `budgets` is not the table either.
-Revision 3 judges arrays of tables, which revision 2's recognizer refused as malformed. Revision 2:
+/-- The version 0.1 schema has exactly the root key `language-rules-version`, the tables `budgets`
+and `policy`, and the keys `budgets.ssa-work-ticks` and `policy.max-stack-bytes`, and no array of
+tables: `[[budgets]]` and `[[policy]]` are not tables. A value other than an inline table assigned
+to `budgets` or `policy` is not the table either.
+Revision 4 admits `[policy]` and `policy.max-stack-bytes` per
+docs/decisions.md#amendment-2026-12-06-stack-budget.
+Revision 3 judged arrays of tables, which revision 2's recognizer refused as malformed. Revision 2:
 revision 1 also set `[policy]` and `[assumptions]` apart as pending and had no pin key.
 R-0603 and docs/decisions.md#decided-2026-12-06-language-rules-pin own the manifest schema. -/
 def SchemaItemKnown : Item → Prop
-  | .table path => path = budgetsPath
+  | .table path => path = budgetsPath ∨ path = policyPath
   | .arrayTable _ => False
-  | .key path => path = languageRulesVersionPath ∨ path = ssaWorkTicksPath
+  | .key path => path = languageRulesVersionPath ∨ path = ssaWorkTicksPath ∨ path = maxStackBytesPath
 
 instance (item : Item) : Decidable (SchemaItemKnown item) :=
   match item with
-  | .table path => inferInstanceAs (Decidable (path = budgetsPath))
+  | .table path => inferInstanceAs (Decidable (path = budgetsPath ∨ path = policyPath))
   | .arrayTable _ => inferInstanceAs (Decidable False)
-  | .key path => inferInstanceAs (Decidable (path = languageRulesVersionPath ∨ path = ssaWorkTicksPath))
+  | .key path =>
+    inferInstanceAs (Decidable (path = languageRulesVersionPath ∨ path = ssaWorkTicksPath ∨ path = maxStackBytesPath))
 
 /-- No reserved table is known to the version 0.1 schema, whether written as a table or a key. -/
 example : reservedTables.all (fun name => !decide (SchemaItemKnown (.table [name])) &&
@@ -841,9 +858,25 @@ def SSAWorkTicksAccepted (value : Value) : Prop := (ssaWorkTicks? value).isSome 
 instance (value : Value) : Decidable (SSAWorkTicksAccepted value) :=
   inferInstanceAs (Decidable (_ = true))
 
-def schemaItemRule : Core.RuleId := ⟨``SchemaItemKnown, 3⟩
+/-- The decoded image stack budget in bytes: a TOML integer from 1 through `maxStackBytesMax`,
+in any of its TOML forms (`integer?`). A negative integer, zero, a larger integer and every other
+value type, a float and a date-time included, have none. -/
+def maxStackBytes? : Value → Option Nat
+  | .integer n => if 1 ≤ n ∧ n ≤ maxStackBytesMax then some n.toNat else none
+  | _ => none
+
+/-- Version 0.1's value rule for `policy.max-stack-bytes`: an integer from 1 through
+`maxStackBytesMax` (`maxStackBytes?`). A refused value is `MANIFEST-VALUE` at the value's span.
+R-0603 and docs/decisions.md#amendment-2026-12-06-stack-budget own this rule. -/
+def MaxStackBytesAccepted (value : Value) : Prop := (maxStackBytes? value).isSome = true
+
+instance (value : Value) : Decidable (MaxStackBytesAccepted value) :=
+  inferInstanceAs (Decidable (_ = true))
+
+def schemaItemRule : Core.RuleId := ⟨``SchemaItemKnown, 4⟩
 def languageRulesVersionValueRule : Core.RuleId := ⟨``LanguageRulesVersionValueAccepted, 1⟩
 def ssaWorkTicksRule : Core.RuleId := ⟨``SSAWorkTicksAccepted, 1⟩
+def maxStackBytesRule : Core.RuleId := ⟨``MaxStackBytesAccepted, 1⟩
 
 /-- The first refusal of a recognized document's content: the pin gate's value refusal, or the
 selected schema's. -/
@@ -853,6 +886,8 @@ inductive SchemaError where
   | languageRulesVersion (value : Value) (span : ByteSpan)
   /-- `budgets.ssa-work-ticks` with a value of the wrong type or outside its range. -/
   | ssaWorkTicks (value : Value) (span : ByteSpan)
+  /-- `policy.max-stack-bytes` with a value of the wrong type or outside its range. -/
+  | maxStackBytes (value : Value) (span : ByteSpan)
   deriving DecidableEq, Repr
 
 /-- A decoded pin: the version it requests and the span of its value. -/
@@ -873,11 +908,12 @@ def pin? (doc : Document) : Except SchemaError (Option Pin) :=
     | some version => .ok (some ⟨version, entry.span⟩)
     | none => .error (.languageRulesVersion entry.value entry.span)
 
-/-- What a manifest determines, before the compiler's defaults: its pin (none in single-file mode)
-and its SSA work limit, if present. -/
+/-- What a manifest determines, before the compiler's defaults: its pin (none in single-file mode),
+its SSA work limit, and its image stack budget in bytes, if present. -/
 structure Settings where
   pin : Option Pin
   ssaWorkTicks : Option Nat
+  maxStackBytes : Option Nat
   deriving DecidableEq, Repr
 
 /-- A version's whole manifest schema: given the document's accepted pin, the settings the document
@@ -888,22 +924,28 @@ abbrev Schema := Pin → Document → Except SchemaError Settings
 array-of-tables header as an array of tables), then assignments in order. An assignment of an
 inline table is the table at its path, and the table's own assignments follow it as entries under
 that path; a known key's value is decoded before its form is considered, so an inline table, a
-float or a date-time assigned to `budgets.ssa-work-ticks` is a wrong value. -/
+float or a date-time assigned to `budgets.ssa-work-ticks` or `policy.max-stack-bytes` is a wrong
+value. -/
 def schemaV0_1 : Schema := fun pin doc => do
   for header in doc.tables do
     let item := if header.array then Item.arrayTable header.path else .table header.path
     unless decide (SchemaItemKnown item) do throw (.unknown item header.span)
   let mut ticks := none
+  let mut stackBytes := none
   for entry in doc.entries do
     if entry.path = languageRulesVersionPath then continue
     else if entry.path = ssaWorkTicksPath then
       match ssaWorkTicks? entry.value with
       | some n => ticks := some n
       | none => throw (.ssaWorkTicks entry.value entry.span)
+    else if entry.path = maxStackBytesPath then
+      match maxStackBytes? entry.value with
+      | some n => stackBytes := some n
+      | none => throw (.maxStackBytes entry.value entry.span)
     else
       let item := if entry.value = .inlineTable then Item.table entry.path else .key entry.path
       unless decide (SchemaItemKnown item) do throw (.unknown item entry.key)
-  return ⟨some pin, ticks⟩
+  return ⟨some pin, ticks, stackBytes⟩
 
 /-- The manifest schema of each language-rules version the compiler declares. A version selects
 its whole schema and defaults. -/
@@ -937,6 +979,7 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.SchemaItemKnown.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Settings.pin.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Settings.ssaWorkTicks.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Settings.maxStackBytes.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.SizeAccepted.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.SyntaxAccepted.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.Token.kind.eq_1
@@ -950,7 +993,6 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.document.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.dottedPrefixes.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.escape._sparseCasesOn_1.else_eq
-#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown._aux_1.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.instDecidableSchemaItemKnown.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.key.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.hex.eq_1
@@ -995,6 +1037,7 @@ end ConcreteSpec.Project.Manifest
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.quoted.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.ssaWorkTicks?._sparseCasesOn_1.else_eq
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.ssaWorkTicks?.eq_1
+#guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.maxStackBytes?.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.validate.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.valueSpan.eq_1
 #guard_msgs (drop info) in #print axioms ConcreteSpec.Project.Manifest.value.eq_1

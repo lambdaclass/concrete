@@ -286,8 +286,8 @@ open ConcreteSpec.Core.Exec in
   | .error _ => expect "a pinned manifest resolves" false
   IO.FS.writeFile path "language-rules-version = \"0.1\"\n[policy]\n[assumptions]\n"
   match ← Project.checkInvocation path with
-  | .error (.schema (.unknown (.table ["policy"]) _)) => pure ()
-  | _ => expect "the policy table is unknown in slice 0" false
+  | .error (.schema (.unknown (.table ["assumptions"]) _)) => pure ()
+  | _ => expect "the assumptions table is unknown in slice 0" false
   IO.FS.writeFile path "[policy]\n[assumptions]\n"
   match ← Project.checkInvocation path with
   | .error (.languagePin .missing _) => pure ()
@@ -340,13 +340,16 @@ open ConcreteSpec.Core.Exec in
   let selected := fun (manifest : Option ByteArray) =>
     match Project.resolve manifest with
     | .ok r =>
-      some (r.version, Concrete.Driver.productionProfile .lcb .x86_64Linux (Concrete.Driver.ssaWorkOf r.settings))
+      some (r.version, Concrete.Driver.productionProfile .lcb .x86_64Linux
+        (Concrete.Driver.ssaWorkOf r.settings) (Concrete.Driver.imageStackBytesOf r.settings))
     | .error _ => none
   let standalone := selected none
-  expect "single-file mode selects the supported version and the default limit"
+  expect "single-file mode selects the supported version and the default limits"
     (standalone.map (·.1) == some ConcreteSpec.Project.supportedLanguage &&
-      standalone.map (·.2.maxSSAWork) == some 64000000)
-  for text in [pin, pin ++ "[budgets]\n", pin ++ "budgets = {}\n", key ++ "64000000\n"] do
+      standalone.map (·.2.maxSSAWork) == some 64000000 &&
+      standalone.map (·.2.maxImageStackBytes) == some 8388608)
+  for text in [pin, pin ++ "[budgets]\n", pin ++ "budgets = {}\n", key ++ "64000000\n",
+      pin ++ "[policy]\n", pin ++ "policy = {}\n", pin ++ "[policy]\nmax-stack-bytes = 8388608\n"] do
     let chosen := selected (some text.toUTF8)
     expect s!"{repr text} selects the single-file version and profile"
       (chosen.isSome && chosen.map (·.1) == standalone.map (·.1) &&
@@ -529,7 +532,7 @@ open ConcreteSpec.Core.Exec in
     expect "an array of tables is cited at its first path segment" (span == ⟨pin.utf8ByteSize + 2, pin.utf8ByteSize + 9⟩)
     expect "an array of tables is named"
       ((render e).startsWith "MANIFEST-KEY: Concrete.toml has unknown array of tables '[[budgets]]' \
-        [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@3")
+        [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@4")
   | _ => expect "an array of tables is refused as unknown" false
   -- Arrays of tables follow TOML's definition rules: a second element may redefine what the first
   -- defined below the path, and the path may not also be a table or a key.
@@ -556,7 +559,7 @@ open ConcreteSpec.Core.Exec in
     expect "a misspelled key is cited at the key" (span.start == pin.utf8ByteSize + 10)
     expect "a misspelled key is named"
       ((render e).startsWith "MANIFEST-KEY: Concrete.toml has unknown key 'budgets.ssa-work-tick' \
-        [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@3")
+        [rule ConcreteSpec.Project.Manifest.SchemaItemKnown@4")
   | _ => expect "a misspelled key is refused" false
   match refusal (pin ++ "[budget]\nssa-work-ticks = 5\n") with
   | some (.schema (.unknown (.table ["budget"]) span)) =>
@@ -579,9 +582,45 @@ open ConcreteSpec.Core.Exec in
   | some (.schema (.ssaWorkTicks (.integer 0) span)) =>
     expect "an inline value is cited at its value" (span == ⟨pin.utf8ByteSize + 29, pin.utf8ByteSize + 30⟩)
   | _ => expect "an out-of-range inline value is refused" false
-  -- Every reserved table is refused as unknown in every TOML form until a version defines it.
+  -- `[policy] max-stack-bytes` (Amendment 2026-12-06): accepted in header, dotted-key, and inline
+  -- forms across the full TOML integer range 1..9223372036854775807; out-of-range and wrong types
+  -- fail as MANIFEST-VALUE citing MaxStackBytesAccepted@1; unknown policy keys and aliases fail
+  -- as MANIFEST-KEY citing SchemaItemKnown@4; 0.2 pin + `[policy] no-alloc = true` returns MANIFEST-PIN.
+  let stackBytesOf (text : String) : Option Nat :=
+    match resolved text with
+    | .ok r => r.settings.maxStackBytes
+    | .error _ => none
+  let policyKey := pin ++ "[policy]\nmax-stack-bytes = "
+  expect "accepts least max-stack-bytes" (stackBytesOf (policyKey ++ "1\n") == some 1)
+  expect "accepts 64-bit ceiling max-stack-bytes"
+    (stackBytesOf (policyKey ++ "9223372036854775807\n") == some 9223372036854775807)
+  for text in [policyKey ++ "4096\n", pin ++ "policy.max-stack-bytes = 4_096\n",
+      pin ++ "policy = { max-stack-bytes = 0x1000 }\n"] do
+    expect s!"{repr text} selects max-stack-bytes 4096" (stackBytesOf text == some 4096)
+  for bad in ["0", "-1", "9223372036854775808", "\"4096\"", "1.5", "true"] do
+    match refusal (policyKey ++ bad ++ "\n") with
+    | some e@(.schema (.maxStackBytes _ span)) =>
+      expect s!"policy.max-stack-bytes = {bad} refused at whole value"
+        (span == ⟨policyKey.utf8ByteSize, policyKey.utf8ByteSize + bad.utf8ByteSize⟩)
+      expect s!"policy.max-stack-bytes = {bad} cites MaxStackBytesAccepted@1"
+        ((render e).startsWith "MANIFEST-VALUE: Concrete.toml: `policy.max-stack-bytes` must be an integer from 1 to 9,223,372,036,854,775,807")
+    | _ => expect s!"policy.max-stack-bytes = {bad} refused as MANIFEST-VALUE" false
+  for badPolicy in [pin ++ "[policy]\nno-alloc = true\n", pin ++ "[policy]\nmax_stack_bytes = 4096\n",
+      pin ++ "policy.no-alloc = true\n"] do
+    match refusal badPolicy with
+    | some e@(.schema (.unknown (.key _) _)) =>
+      expect s!"{repr badPolicy} cites SchemaItemKnown@4"
+        (((render e).splitOn "SchemaItemKnown@4").length > 1)
+    | _ => expect s!"{repr badPolicy} refused as MANIFEST-KEY" false
+  match refusal (pin ++ "[[policy]]\n") with
+  | some (.schema (.unknown (.arrayTable ["policy"]) _)) => pure ()
+  | _ => expect "[[policy]] refused as unknown array of tables" false
+  match refusal "language-rules-version = \"0.2\"\n[policy]\nno-alloc = true\n" with
+  | some (.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 30⟩) => pure ()
+  | _ => expect "0.2 pin with [policy] no-alloc = true returns MANIFEST-PIN" false
+  -- Every remaining reserved table is refused as unknown in every TOML form until a version defines it.
   expect "the reserved tables" (Manifest.reservedTables ==
-    ["policy", "assumptions", "package", "dependencies", "workspace", "tool"])
+    ["assumptions", "package", "dependencies", "workspace", "tool"])
   for table in Manifest.reservedTables do
     match refusal (pin ++ s!"[{table}]\n") with
     | some e@(.schema (.unknown (.table [t]) _)) =>
@@ -606,7 +645,7 @@ open ConcreteSpec.Core.Exec in
   match Project.resolve none with
   | .ok r =>
     expect "single-file mode selects the supported version and no override, recording no manifest"
-      (r.version == ConcreteSpec.Project.supportedLanguage && r.settings == ⟨none, none⟩ &&
+      (r.version == ConcreteSpec.Project.supportedLanguage && r.settings == ⟨none, none, none⟩ &&
         r.identity == Project.ManifestIdentity.absent)
   | .error _ => expect "single-file mode resolves" false
 

@@ -1,9 +1,6 @@
-import Concrete.Backend.StackBound
-import ConcreteSpec.StageInterface
-import Concrete.Interfaces.Carriers
+import Concrete.Backend.StackBound.Slice0Check
 import Concrete.Backend.LCBJob
 import LeanCompilerBackend.Verified.Job
-import LeanCompilerBackend.Verified.Plans
 import LeanCompilerBackend.Verified.Machine
 import LeanCompilerBackend.Verified.FrameProofs
 import LeanCompilerBackend.Verified.EntryProofs
@@ -11,18 +8,42 @@ import LeanCompilerBackend.Verified.EntryProofs
 /-!
 # Slice 0 Stack-Bound Instantiation and LCB Machine-Semantics Soundness
 
-Instantiates `Concrete.Backend.StackBound` for Slice 0 (single LCB function, no calls) using LCB's
-own frame layout (`LeanCompilerBackend.Verified.planFrame`), proves dynamic stack-bound,
-memory-access containment, stack-entry provisioning, return restoration, and 1-step exactness
-against both `LeanCompilerBackend.Verified.Machine.stepMIR` and `Machine.stepAssembly`
-(`slice0_sound_lcb_machine`, `lcbInput_sound_lcb_machine`), and proves refusal soundness with a
-machine-level budget-violation witness (`slice0_refusal_sound`).
+Instantiates `Concrete.Backend.StackBound` for Slice 0 (single LCB function `concrete_body`, no
+calls) via the backend-parametric `lcbPlanFrameSource : FrameSizeSource Source.Function` backed by
+LCB's verified frame planner (`LeanCompilerBackend.Verified.planFrame`).
+
+## Scope and remaining premises
+
+* **What this module proves (`slice0_sound_lcb_machine`, `lcbInput_sound_lcb_machine`,
+  `slice0_refusal_sound`, `enforceLCBInputBudget_refusal`)**:
+  - `artifact.code.stackMIR.layout = planFrame f` and `artifact.code.assembly.frameBytes =
+    cert.boundBytes ≤ maxStackBytes`, 16-byte aligned and capped at `4080` bytes;
+  - `MaxStackBytesAccepted@1` (`ConcreteSpec.Project.MaxStackBytesAccepted`) holds on acceptance
+    and fails with `Refusal.stackBudget` (`POLICY`, exit `1`) on refusal;
+  - `entrySP_nonwrap`: pure arithmetic non-wraparound of `Machine.initial` whenever an aligned
+    `entrySP` satisfies `maxStackBytes ≤ entrySP < 2 ^ 64` (this is **not** OS stack provisioning);
+  - every non-stuck `Machine.Steps` execution of `Machine.stepMIR` and `Machine.stepAssembly`
+    preserves `stackDepth ≤ cert.boundBytes ≤ maxStackBytes`, keeps every `Machine.address` window
+    inside `[entrySP - cert.boundBytes, entrySP)`, restores `sp = entrySP` on return, and reaches
+    `stackDepth = cert.boundBytes` in `1` MIR / `≤ 1` assembly step (and strictly exceeds
+    `maxStackBytes` in `1` step whenever refused).
+* **What stays open beyond this module** (explicitly tracked in `Concrete.PremiseCatalog` and
+  ROADMAP):
+  1. **LCB no-stuck obligation** (open LCB C01 obligation: `Machine.enter`/`leave`/`address`
+     already guard `sp` and frame accesses along non-stuck `Machine.Steps`);
+  2. **Assembly-to-bytes and linking refinement** (`P_lcb_native` / `P_lcb_compatibility`,
+     `P_assembler`, `P_linker`, `P_image_decode`, `P_loader`, `P_isa`);
+  3. **Final linked binary bound on LLVM and LCB** (Amendment 2026-12-06 item 3, R-0754):
+     `lcbPlanFrameSource` covers only LCB `concrete_body` at the pre-emission boundary, not `main`,
+     `concrete_rt_write_all`, or LLVM objects. Whole-image stack adequacy and OS stack provisioning
+     stay covered by `P_image_stack`, `P_rt`, and `P_launch` until R-0754 connects the final-image
+     binary decoder (ELF parsing on `wip/image-checker-m1`).
 -/
 
 namespace Concrete.Backend.StackBound
 
 open ConcreteSpec.Core (FnId PremiseId RuleId RegisteredRule validateRule)
-open ConcreteSpec.Project (Clause ClauseAccepted clauseRule)
+open ConcreteSpec.Project (Clause ClauseAccepted MaxStackBytesAccepted maxStackBytesPolicyRule)
 open Concrete.Interfaces (Profile LCBInput)
 open Concrete.Backend.LCBJob (lcbFunctionJob)
 open LeanCompilerBackend (Width)
@@ -1068,46 +1089,7 @@ private theorem typedA64_validate_entry_subSP {asm : TypedA64.Function}
       blk.instructions[0]? = some (.subSP asm.frameBytes) :=
   typedA64_validate_entry_subSP_aux h hNonzero
 
-/-! ## 6. Slice 0 Specialization and Full LCB Machine-Semantics Soundness Theorem -/
-
-/-- Canonical entry function identity for Slice 0 (`ConcreteSpec.StageInterface.earlyEntry`). -/
-abbrev slice0EntryId : FnId := ConcreteSpec.StageInterface.earlyEntry
-
-/-- Per-function stack frame size directly from LCB's own frame layout (`planFrame`),
-never from BIR slot counts (ROADMAP R-0581). -/
-def lcbFrameBytes (f : Source.Function) : Nat := (planFrame f).frameBytes
-
-/-- Build the Slice 0 single-function leaf call graph for an LCB `Source.Function`. -/
-def slice0CallGraph (entry : FnId) (f : Source.Function) : CallGraph :=
-  { functions := [{ id := entry, frameBytes := lcbFrameBytes f, recursion := .forbidden, calls := [] }] }
-
-/-- Build the Slice 0 leaf call graph directly from a registered `LCBInput` handoff. -/
-def lcbInputCallGraph {profile : Profile} (entry : FnId) (output : LCBInput profile) : CallGraph :=
-  slice0CallGraph entry output.body
-
-/-- Compute the Slice 0 stack bound through the general `analyzeCallGraph` engine. -/
-def analyzeSlice0 (entry : FnId) (f : Source.Function) :
-    Except StackBoundError StackBoundReport :=
-  analyzeCallGraph (slice0CallGraph entry f) entry
-
-/-- Check a Slice 0 LCB body against `maxStackBytes` through `checkStackBudget`
-(zero premises required for the verified LCB body). -/
-def checkSlice0Budget (entry : FnId) (f : Source.Function) (maxStackBytes : Nat) :
-    Except StackBudgetRefusal StackBudgetCertificate :=
-  checkStackBudget (slice0CallGraph entry f) entry maxStackBytes []
-
-/-- Check a registered `LCBInput` handoff against `maxStackBytes` (defaulting to
-`profile.maxImageStackBytes`). -/
-def checkLCBInputBudget {profile : Profile} (entry : FnId) (output : LCBInput profile)
-    (maxStackBytes : Nat := profile.maxImageStackBytes) :
-    Except StackBudgetRefusal StackBudgetCertificate :=
-  checkStackBudget (lcbInputCallGraph entry output) entry maxStackBytes []
-
-/-- On a Slice 0 leaf function, `analyzeCallGraph` reduces exactly to `(planFrame f).frameBytes`
-with no premises. -/
-theorem analyzeSlice0_eq (entry : FnId) (f : Source.Function) :
-    analyzeSlice0 entry f = .ok ⟨entry, (planFrame f).frameBytes, []⟩ :=
-  analyzeCallGraph_singleton_leaf entry (planFrame f).frameBytes
+/-! ## 6. Slice 0 LCB Machine-Semantics Soundness Theorems -/
 
 /-- Exact 1-step attainment of `frameBytes` on `Machine.stepMIR` from any valid `EntryState`. -/
 private theorem stepMIR_entry_attains_bound {mir : StackMIR.Function}
@@ -1167,15 +1149,19 @@ private theorem stepAssembly_entry_attains_bound {asm : TypedA64.Function}
 
 /-- Complete soundness guarantee met by an accepted Slice 0 stack-bound certificate against
 LCB's real machine semantics (`LeanCompilerBackend.Verified.Machine.stepMIR` and
-`LeanCompilerBackend.Verified.Machine.stepAssembly`). -/
+`LeanCompilerBackend.Verified.Machine.stepAssembly`).
+
+See module header for the open premises beyond LCB's abstract machine (LCB no-stuck C01
+obligation, assembly-to-bytes/linking refinement, final-image decoder R-0754, and OS stack
+provisioning `P_image_stack` / `P_launch`). -/
 structure Slice0MachineSoundness (entry : FnId) (f : Source.Function)
     (artifact : FunctionArtifact) (maxStackBytes : Nat) (cert : StackBudgetCertificate) : Prop where
   /-- The bound equals LCB's allocated frame size, fits within `maxStackBytes`, and uses zero premises. -/
   bound_eq : cert.boundBytes = (planFrame f).frameBytes
   within_budget : cert.boundBytes ≤ maxStackBytes
   no_premises : cert.premises = []
-  /-- Specification policy clause `ClauseAccepted@1` holds for `max-stack-bytes`. -/
-  policy_accepted : ClauseAccepted (⟨.maxStackBytes maxStackBytes, []⟩,
+  /-- Specification policy judgment `MaxStackBytesAccepted@1` holds for `max-stack-bytes`. -/
+  policy_accepted : MaxStackBytesAccepted (maxStackBytes, [],
     stackOnlyFacts entry (analyzeSlice0 entry f))
   /-- Compiled MIR and typed AArch64 artifacts carry the exact planned frame layout,
   16-byte aligned and within LCB's frame cap. -/
@@ -1183,9 +1169,11 @@ structure Slice0MachineSoundness (entry : FnId) (f : Source.Function)
   asm_frameBytes : artifact.code.assembly.frameBytes = cert.boundBytes
   frame_aligned : cert.boundBytes % 16 = 0
   frame_cap : cert.boundBytes ≤ 4080
-  /-- Provisioning adequacy: any aligned caller stack of at least `maxStackBytes` bytes
-  passes `Machine.initial` for both `stackMIR` and `assembly` without underflow. -/
-  provisioning_adequate :
+  /-- Entry-SP non-wraparound arithmetic: any 16-byte-aligned `entrySP` satisfying
+  `maxStackBytes ≤ entrySP < 2 ^ 64` passes `Machine.initial` for both `stackMIR` and `assembly`
+  without unsigned underflow. This is purely arithmetic on LCB's abstract machine, not OS stack
+  provisioning (which remains covered by `P_image_stack` and `P_launch`). -/
+  entrySP_nonwrap :
     ∀ (args : Array Source.Value) (entrySP : Nat),
       f.parameters = args.map Source.Value.width →
       entrySP % 16 = 0 → maxStackBytes ≤ entrySP → entrySP < 2 ^ 64 →
@@ -1201,9 +1189,9 @@ structure Slice0MachineSoundness (entry : FnId) (f : Source.Function)
       Machine.EntryState artifact.code.assembly.parameters args
           artifact.code.assembly.frameBytes true
           (Machine.assemblyEntry (Machine.initialState args cert.boundBytes entrySP))
-  /-- Dynamic MIR soundness: every reachable MIR state stays within `cert.boundBytes` and
-  `maxStackBytes`, every memory access stays in `[entrySP - cert.boundBytes, entrySP)`,
-  every return restores `sp = entrySP`, and the state instantiates `analyzeCallGraph_sound`. -/
+  /-- Dynamic MIR soundness along non-stuck `Machine.Steps`: every reachable MIR state stays within
+  `cert.boundBytes` and `maxStackBytes`, every memory access stays in
+  `[entrySP - cert.boundBytes, entrySP)`, and every return restores `sp = entrySP`. -/
   mir_sound :
     ∀ (args : Array Source.Value) (s t : Machine.State) (n : Nat),
       Machine.EntryState artifact.code.stackMIR.parameters args
@@ -1216,9 +1204,7 @@ structure Slice0MachineSoundness (entry : FnId) (f : Source.Function)
       (∀ width offset idx, Machine.address t.data width offset = .ok idx →
         AccessWithinBound s.data.entrySP cert.boundBytes t.data width offset) ∧
       (∀ v d, Machine.stepMIR artifact.code.stackMIR t = .ok (.returned v d) →
-        d.sp = s.data.entrySP ∧ stackDepth d = 0) ∧
-      (CallStack.leaf entry (stackDepth t.data)).Valid (slice0CallGraph entry f) ∧
-      (CallStack.leaf entry (stackDepth t.data)).RespectsRecursion (slice0CallGraph entry f)
+        d.sp = s.data.entrySP ∧ stackDepth d = 0)
   /-- Dynamic typed-AArch64 assembly soundness: identical guarantee on `Machine.stepAssembly`. -/
   asm_sound :
     ∀ (args : Array Source.Value) (s t : Machine.State) (n : Nat),
@@ -1232,9 +1218,7 @@ structure Slice0MachineSoundness (entry : FnId) (f : Source.Function)
       (∀ width offset idx, Machine.address t.data width offset = .ok idx →
         AccessWithinBound s.data.entrySP cert.boundBytes t.data width offset) ∧
       (∀ v d, Machine.stepAssembly artifact.code.assembly t = .ok (.returned v d) →
-        d.sp = s.data.entrySP ∧ stackDepth d = 0) ∧
-      (CallStack.leaf entry (stackDepth t.data)).Valid (slice0CallGraph entry f) ∧
-      (CallStack.leaf entry (stackDepth t.data)).RespectsRecursion (slice0CallGraph entry f)
+        d.sp = s.data.entrySP ∧ stackDepth d = 0)
   /-- Exactness (tightness): `cert.boundBytes` is actually reached in 1 MIR step and `≤ 1`
   assembly step from every valid entry state. -/
   mir_exact :
@@ -1253,22 +1237,18 @@ structure Slice0MachineSoundness (entry : FnId) (f : Source.Function)
 /-- **Slice 0 Stack-Bound Soundness Theorem against LCB Machine Semantics.**
 Whenever LCB compiles `lcbFunctionJob f` to `artifact` and `checkSlice0Budget` accepts
 at `maxStackBytes`, `artifact.code.stackMIR` and `artifact.code.assembly` meet every dynamic,
-provisioning, containment, restoration, policy, and exactness guarantee in
-`Slice0MachineSoundness`. -/
+arithmetic non-wraparound, containment, restoration, policy (`MaxStackBytesAccepted@1`), and
+exactness guarantee in `Slice0MachineSoundness`. -/
 theorem slice0_sound_lcb_machine {entry : FnId} {f : Source.Function}
     {artifact : FunctionArtifact} {maxStackBytes : Nat} {cert : StackBudgetCertificate}
     (compiled : compileFunction (lcbFunctionJob f) = .ok artifact)
     (accepted : checkSlice0Budget entry f maxStackBytes = .ok cert) :
     Slice0MachineSoundness entry f artifact maxStackBytes cert := by
-  rcases cert with ⟨cEntry, cBound, cLimit, cPrems⟩
-  have hPolicy := checkStackBudget_matches_checkClause (slice0CallGraph entry f) entry maxStackBytes []
-  rw [show checkStackBudget (slice0CallGraph entry f) entry maxStackBytes [] =
-    .ok ⟨cEntry, cBound, cLimit, cPrems⟩ from accepted] at hPolicy
-  obtain ⟨_, _, hAn, hLe, _, _, hClause⟩ := hPolicy
-  rw [show analyzeCallGraph (slice0CallGraph entry f) entry =
+  obtain ⟨report, hAn, hCertEq, hLe, _, hPolicy⟩ := checkAnalysisBudget_ok accepted
+  rw [show analyzeWithSource lcbPlanFrameSource (slice0Skeleton entry f) entry =
     .ok ⟨entry, (planFrame f).frameBytes, []⟩ from analyzeSlice0_eq entry f] at hAn
-  simp only [Except.ok.injEq, StackBoundReport.mk.injEq] at hAn
-  rcases hAn with ⟨_, rfl, rfl⟩
+  cases Except.ok.inj hAn
+  subst hCertEq
   obtain ⟨_, hLow, hMirV, hSel, hAsmV⟩ := compileFunction_stages compiled
   obtain ⟨_, hMirParams, _, _, hMirLayout⟩ := stackMIR_lower_metadata hLow
   dsimp only [lcbFunctionJob] at hMirParams hMirLayout
@@ -1284,12 +1264,12 @@ theorem slice0_sound_lcb_machine {entry : FnId} {f : Source.Function}
     { bound_eq := rfl
       within_budget := hLe
       no_premises := rfl
-      policy_accepted := hClause
+      policy_accepted := hPolicy
       mir_layout := hMirLayout
       asm_frameBytes := hAsmFrameEq
       frame_aligned := hFAlign
       frame_cap := hFCap
-      provisioning_adequate := ?_
+      entrySP_nonwrap := ?_
       mir_sound := ?_
       asm_sound := ?_
       mir_exact := ?_
@@ -1308,32 +1288,22 @@ theorem slice0_sound_lcb_machine {entry : FnId} {f : Source.Function}
     have hInv' : StackInvariant s.data.entrySP (planFrame f).frameBytes t.data := by
       simpa [hMirLayout] using hInv
     obtain ⟨hDepthLe, hSpLo, hSpHi⟩ := hInv'.depth_le
-    refine ⟨hDepthLe, Nat.le_trans hDepthLe hLe, hInv'.1, hSpLo, hSpHi,
+    exact ⟨hDepthLe, Nat.le_trans hDepthLe hLe, hInv'.1, hSpLo, hSpHi,
       fun w off idx hA => hInv'.address_within (Nat.le_refl _) hA,
       fun v d hRet =>
         let ⟨_, hSpR, hDR⟩ := stepMIR_returned_stack hInv' hRet
-        ⟨hSpR, hDR⟩,
-      ⟨⟨entry, lcbFrameBytes f, .forbidden, []⟩, by simp [slice0CallGraph, CallGraph.lookup], hDepthLe⟩,
-      fun summary hL _ => by
-        simp [slice0CallGraph, CallGraph.lookup] at hL
-        subst hL
-        simp [CallStack.countBefore, RecursionPolicy.maxActivations]⟩
+        ⟨hSpR, hDR⟩⟩
   · intro args s t n hEnt hSteps
     have hInv0 := (entryState_stackInvariant hEnt).1
     have hInv := stepsAssembly_preserves_stackInvariant hInv0 hSteps
     have hInv' : StackInvariant s.data.entrySP (planFrame f).frameBytes t.data := by
       simpa [hAsmFrameEq] using hInv
     obtain ⟨hDepthLe, hSpLo, hSpHi⟩ := hInv'.depth_le
-    refine ⟨hDepthLe, Nat.le_trans hDepthLe hLe, hInv'.1, hSpLo, hSpHi,
+    exact ⟨hDepthLe, Nat.le_trans hDepthLe hLe, hInv'.1, hSpLo, hSpHi,
       fun w off idx hA => hInv'.address_within (Nat.le_refl _) hA,
       fun v d hRet =>
         let ⟨_, hSpR, hDR⟩ := stepAssembly_returned_stack hInv' hRet
-        ⟨hSpR, hDR⟩,
-      ⟨⟨entry, lcbFrameBytes f, .forbidden, []⟩, by simp [slice0CallGraph, CallGraph.lookup], hDepthLe⟩,
-      fun summary hL _ => by
-        simp [slice0CallGraph, CallGraph.lookup] at hL
-        subst hL
-        simp [CallStack.countBefore, RecursionPolicy.maxActivations]⟩
+        ⟨hSpR, hDR⟩⟩
   · intro args s hEnt
     simpa [hMirLayout] using stepMIR_entry_attains_bound hMirV hEnt
   · intro args s hEnt
@@ -1349,18 +1319,19 @@ theorem lcbInput_sound_lcb_machine {profile : Profile} {entry : FnId}
   slice0_sound_lcb_machine compiled accepted
 
 /-- **Slice 0 Refusal Soundness and Machine-Level Violation Witness.**
-Every Slice 0 budget refusal cites `ClauseAccepted@1`, reports the exact `planFrame` bound
-exceeding `maxStackBytes`, refutes `ClauseAccepted`, and (for any compiled artifact) witnesses
-a 1-step `stepMIR` and `stepAssembly` transition whose live stack depth strictly exceeds
+Every Slice 0 budget refusal cites `MaxStackBytesAccepted@1`, reports the exact `planFrame` bound
+exceeding `maxStackBytes`, refutes `MaxStackBytesAccepted`, and (for any compiled artifact)
+witnesses a 1-step `stepMIR` and `stepAssembly` transition whose live stack depth strictly exceeds
 `maxStackBytes`. -/
 theorem slice0_refusal_sound {entry : FnId} {f : Source.Function} {maxStackBytes : Nat}
     {refusal : StackBudgetRefusal}
     (refused : checkSlice0Budget entry f maxStackBytes = .error refusal) :
     maxStackBytes < (planFrame f).frameBytes ∧
-    refusal = .exceedsBudget entry (planFrame f).frameBytes maxStackBytes ∧
-    refusal.ruleId = clauseRule ∧
+    refusal.boundBytes = some (planFrame f).frameBytes ∧
+    refusal.analysisError = none ∧
+    refusal.ruleId = maxStackBytesPolicyRule ∧
     validateRule refusal.ruleId = some registeredStackPolicyRule ∧
-    ¬ ClauseAccepted (⟨.maxStackBytes maxStackBytes, []⟩,
+    ¬ MaxStackBytesAccepted (maxStackBytes, [],
       stackOnlyFacts entry (analyzeSlice0 entry f)) ∧
     (∀ artifact, compileFunction (lcbFunctionJob f) = .ok artifact →
       (∀ args s, Machine.EntryState artifact.code.stackMIR.parameters args
@@ -1371,16 +1342,36 @@ theorem slice0_refusal_sound {entry : FnId} {f : Source.Function} {maxStackBytes
           artifact.code.assembly.frameBytes true s →
         ∃ t, Machine.Step (Machine.stepAssembly artifact.code.assembly) s t ∧
           maxStackBytes < stackDepth t.data)) := by
-  have hPolicy := checkStackBudget_matches_checkClause (slice0CallGraph entry f) entry maxStackBytes []
-  rw [show checkStackBudget (slice0CallGraph entry f) entry maxStackBytes [] = .error refusal from refused] at hPolicy
-  obtain ⟨hRule, hValRule, _, hNotClause⟩ := hPolicy
-  unfold checkSlice0Budget checkStackBudget at refused
-  rw [show analyzeCallGraph (slice0CallGraph entry f) entry =
-    .ok ⟨entry, (planFrame f).frameBytes, []⟩ from analyzeSlice0_eq entry f] at refused
-  by_cases hGt : (planFrame f).frameBytes > maxStackBytes
-  · simp only [hGt, ↓reduceIte, Except.error.injEq] at refused
-    subst refused
-    refine ⟨hGt, rfl, hRule, hValRule, hNotClause, ?_⟩
+  have hNotAcc : ¬ MaxStackBytesAccepted (maxStackBytes, [],
+      stackOnlyFacts entry (analyzeSlice0 entry f)) := by
+    intro hAcc
+    have hOk := (checkAnalysisBudget_isOk_iff entry maxStackBytes [] (analyzeSlice0 entry f)).mpr hAcc
+    change (checkSlice0Budget entry f maxStackBytes).isOk = true at hOk
+    simp [refused, Except.isOk, Except.toBool] at hOk
+  have hGt : maxStackBytes < (planFrame f).frameBytes := by
+    by_cases hLe : (planFrame f).frameBytes ≤ maxStackBytes
+    · exfalso
+      apply hNotAcc
+      rw [analyzeSlice0_eq]
+      change (decide ((planFrame f).frameBytes ≤ maxStackBytes) && true) = true
+      simp [hLe]
+    · omega
+  have hRaw := refused
+  unfold checkSlice0Budget checkBudgetWithSource checkAnalysisBudget at hRaw
+  rw [show analyzeWithSource lcbPlanFrameSource (slice0Skeleton entry f) entry =
+    .ok ⟨entry, (planFrame f).frameBytes, []⟩ from analyzeSlice0_eq entry f] at hRaw
+  cases hChk : ConcreteSpec.Project.checkClause ⟨.maxStackBytes maxStackBytes, []⟩
+      (stackOnlyFacts entry (.ok ⟨entry, (planFrame f).frameBytes, []⟩)) with
+  | ok u =>
+    cases u
+    have hAcc := (ConcreteSpec.Project.checkClause_maxStackBytes_correct maxStackBytes []
+        (stackOnlyFacts entry (.ok ⟨entry, (planFrame f).frameBytes, []⟩))).mp
+      (by simp [hChk, Except.isOk, Except.toBool])
+    exact (hNotAcc (by simpa [analyzeSlice0_eq] using hAcc)).elim
+  | error polRef =>
+    simp only [hChk, Except.error.injEq] at hRaw
+    subst hRaw
+    refine ⟨hGt, rfl, rfl, rfl, validateRule_stackPolicyRule, hNotAcc, ?_⟩
     intro artifact compiled
     obtain ⟨_, hLow, hMirV, hSel, hAsmV⟩ := compileFunction_stages compiled
     obtain ⟨_, _, _, _, hMirLayout⟩ := stackMIR_lower_metadata hLow
@@ -1416,8 +1407,42 @@ theorem slice0_refusal_sound {entry : FnId} {f : Source.Function} {maxStackBytes
       unfold stackDepth
       dsimp only [t]
       omega
-  · simp only [hGt, ↓reduceIte, List.find?_nil] at refused
-    cases refused
+
+/-- Driver enforcement soundness: accepting `enforceLCBInputBudget` yields the full
+`Slice0MachineSoundness` guarantee on any compiled LCB artifact. -/
+theorem enforceLCBInputBudget_ok {profile : Profile} {output : LCBInput profile}
+    {maxStackBytes : Nat} {cert : StackBudgetCertificate}
+    (h : enforceLCBInputBudget output maxStackBytes = .ok cert) :
+    checkLCBInputBudget slice0EntryId output maxStackBytes = .ok cert := by
+  unfold enforceLCBInputBudget at h
+  cases hChk : checkLCBInputBudget slice0EntryId output maxStackBytes with
+  | error e => rw [hChk] at h; cases h
+  | ok c =>
+    rw [hChk] at h
+    cases Except.ok.inj h
+    rfl
+
+/-- Driver enforcement refusal soundness: every `enforceLCBInputBudget` refusal has exit code `1`,
+code `"POLICY"`, cites `ConcreteSpec.Project.MaxStackBytesAccepted@1`, and witnesses
+`maxStackBytes < (planFrame output.body).frameBytes`. -/
+theorem enforceLCBInputBudget_refusal {profile : Profile} {output : LCBInput profile}
+    {maxStackBytes : Nat} {r : Concrete.Refusal}
+    (h : enforceLCBInputBudget output maxStackBytes = .error r) :
+    r.exitCode = 1 ∧
+    r.code = "POLICY" ∧
+    (r.diagnosticAt maxStackBytesPolicyRule).isSome = true ∧
+    maxStackBytes < (planFrame output.body).frameBytes ∧
+    ¬ MaxStackBytesAccepted (maxStackBytes, [],
+      stackOnlyFacts slice0EntryId (analyzeSlice0 slice0EntryId output.body)) := by
+  unfold enforceLCBInputBudget at h
+  cases hChk : checkLCBInputBudget slice0EntryId output maxStackBytes with
+  | ok c => rw [hChk] at h; cases h
+  | error ref =>
+    rw [hChk] at h
+    cases Except.error.inj h
+    obtain ⟨hLt, _, _, _, _, hNotAcc, _⟩ := slice0_refusal_sound hChk
+    refine ⟨rfl, rfl, ?_, hLt, hNotAcc⟩
+    exact (Concrete.Refusal.stackBudget_diagnosticAt_iff ..).mpr rfl
 
 end Concrete.Backend.StackBound
 
@@ -1426,9 +1451,3 @@ end Concrete.Backend.StackBound
 #guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.stackDepth.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.AccessWithinBound.eq_1
 #guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.StackInvariant.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.lcbFrameBytes.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.slice0CallGraph.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.lcbInputCallGraph.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.analyzeSlice0.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.checkSlice0Budget.eq_1
-#guard_msgs (drop info) in #print axioms Concrete.Backend.StackBound.checkLCBInputBudget.eq_1

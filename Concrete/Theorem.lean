@@ -644,7 +644,7 @@ private def linkerPin : ToolInvocation :=
   ⟨.linker, "test-ld", "pinned", ["-o", "image"]⟩
 
 def sampleProfile : Profile :=
-  ⟨.aarch64Macos, 64, 4096, 64000000, [samplePin, launcherPin, runtimePin, bodyAssemblerPin, runtimeAssemblerPin, linkerPin]⟩
+  ⟨.aarch64Macos, 64, 8388608, 64000000, [samplePin, launcherPin, runtimePin, bodyAssemblerPin, runtimeAssemblerPin, linkerPin]⟩
 
 example : sampleProfile.invocation .llvmComponentObject samplePin := by rfl
 

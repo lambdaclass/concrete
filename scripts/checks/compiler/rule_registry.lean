@@ -38,13 +38,19 @@ example : ((Refusal.manifest .size).diagnosticAt {Manifest.sizeRule with rev := 
     true := by decide
 example : ((Refusal.manifest .size).diagnosticAt Manifest.depthRule).isNone = true :=
   by decide
-example : ((Refusal.manifest (.schema (.unknown (.table ["policy"]) ⟨1, 7⟩))).diagnosticAt
+example : ((Refusal.manifest (.schema (.unknown (.table ["assumptions"]) ⟨1, 12⟩))).diagnosticAt
     Manifest.sizeRule).isNone = true := by decide
 -- The slice 0 schema refusals cite their own rules, and a redefinition cites the syntax rule.
 example : ((Refusal.manifest (.schema (.unknown (.key ["budgets", "x"]) ⟨10, 11⟩))).diagnosticAt
     Manifest.schemaItemRule).isSome = true := by decide
 example : ((Refusal.manifest (.schema (.ssaWorkTicks (.integer 0) ⟨27, 28⟩))).diagnosticAt
     Manifest.ssaWorkTicksRule).isSome = true := by decide
+example : ((Refusal.manifest (.schema (.maxStackBytes (.integer 0) ⟨26, 27⟩))).diagnosticAt
+    Manifest.maxStackBytesRule).isSome = true := by decide
+example : ((Refusal.stackBudget "LCB" (some 64) 32 "").diagnosticAt
+    ConcreteSpec.Project.maxStackBytesPolicyRule).isSome = true := by decide
+example : ((Refusal.stackBudget "LCB" (some 64) 32 "").diagnostic
+    ``ConcreteSpec.Project.MaxStackBytesAccepted).isSome = true := by decide
 example : ((Refusal.manifest (.schema (.languageRulesVersion (.string "0.01") ⟨25, 31⟩))).diagnosticAt
     Manifest.languageRulesVersionValueRule).isSome = true := by decide
 example : ((Refusal.manifest (.invalid (.redefined ["budgets"] ⟨11, 18⟩))).diagnosticAt
@@ -68,13 +74,18 @@ example : (validateRule ⟨``Manifest.DepthAccepted, 3⟩).isSome ∧
 example : ⟨``Slice0Rules.AdmittedProduction, 2⟩ ∈ retiredRuleIds ∧
     ⟨``Manifest.DepthAccepted, 1⟩ ∈ retiredRuleIds ∧
     ⟨``Manifest.DepthAccepted, 2⟩ ∈ retiredRuleIds := by decide
--- The schema rule's accepted paths changed with the language-rules pin (2026-12-06), and it judges
--- arrays of tables from revision 3.
-example : (validateRule ⟨``Manifest.SchemaItemKnown, 3⟩).isSome ∧
+-- The schema rule's accepted paths changed with the language-rules pin (2026-12-06), judged
+-- arrays of tables from revision 3, and admitted `[policy]` / `policy.max-stack-bytes` from
+-- revision 4 (Amendment 2026-12-06).
+example : (validateRule ⟨``Manifest.SchemaItemKnown, 4⟩).isSome ∧
+    (validateRule ⟨``Manifest.SchemaItemKnown, 3⟩).isNone ∧
     (validateRule ⟨``Manifest.SchemaItemKnown, 2⟩).isNone ∧
     (validateRule ⟨``Manifest.SchemaItemKnown, 1⟩).isNone ∧
     ⟨``Manifest.SchemaItemKnown, 1⟩ ∈ retiredRuleIds ∧
-    ⟨``Manifest.SchemaItemKnown, 2⟩ ∈ retiredRuleIds := by decide
+    ⟨``Manifest.SchemaItemKnown, 2⟩ ∈ retiredRuleIds ∧
+    ⟨``Manifest.SchemaItemKnown, 3⟩ ∈ retiredRuleIds ∧
+    (validateRule ⟨``Manifest.MaxStackBytesAccepted, 1⟩).isSome ∧
+    (validateRule ⟨``ConcreteSpec.Project.MaxStackBytesAccepted, 1⟩).isSome := by decide
 -- The syntax rule accepts every TOML 1.0.0 integer form from revision 2 (2026-12-06), and the whole
 -- TOML 1.0.0 grammar (floats, date-times, arrays of tables) from revision 3.
 example : (validateRule ⟨``Manifest.SyntaxAccepted, 3⟩).isSome ∧

@@ -178,15 +178,17 @@ selection of `backend`'s checked key at the production profile the target select
 `build backend`: the two Slice 0 instances share their front end. This covers `concrete build`
 when it builds both backends from one source phase. -/
 theorem cliClaims_build (first backend : BackendKind) (target : Backend.LCB.Target) (ssaWork : Nat)
-    (input : Source)
+    (input : Source) (imageStackBytes : Nat := productionImageStackBytes)
     {src : ClaimSelection (fun _ => Unit) ⟨slice0, first, .checked⟩ (sourceProfile first)}
     {sel : ClaimSelection (fun _ => Unit) ⟨slice0, backend, .checked⟩
-      ⟨productionProfile backend target ssaWork, rfl⟩}
+      ⟨productionProfile backend target ssaWork imageStackBytes, rfl⟩}
     (selectedSource : selectClaim cliClaims ⟨slice0, first, .checked⟩ (sourceProfile first)
       (cliClaim ⟨slice0, first, .checked⟩) = .ok src)
     (selected : selectClaim cliClaims ⟨slice0, backend, .checked⟩
-      ⟨productionProfile backend target ssaWork, rfl⟩ (cliClaim ⟨slice0, backend, .checked⟩) = .ok sel) :
-    (src.sourcePhase input).bind sel.finish = build backend target ssaWork input := by
+      ⟨productionProfile backend target ssaWork imageStackBytes, rfl⟩
+      (cliClaim ⟨slice0, backend, .checked⟩) = .ok sel) :
+    (src.sourcePhase input).bind sel.finish =
+      build backend target ssaWork input imageStackBytes := by
   rw [cliClaims_select] at selectedSource selected
   obtain rfl := Except.ok.inj selectedSource
   obtain rfl := Except.ok.inj selected

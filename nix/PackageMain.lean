@@ -27,6 +27,12 @@ private def build (source dir : FilePath) (backend : Option Interfaces.BackendKi
   Driver.toolIO "verify the native tool policy" (verifyInstalledFiles policy)
   Native.buildInto policy dir selection
 
+private def factsSource (source : FilePath) (backend : Option Interfaces.BackendKind) :
+    ExceptT Refusal IO Unit := do
+  let target ← liftExcept ((Target.decode nativePolicyTarget).mapError Refusal.internal)
+  let report ← Driver.factsForSource source backend (pure target.lcb)
+  Driver.writeOutput "stdout" IO.getStdout ("\n".intercalate report.renderLines ++ "\n")
+
 private def dispatch (args : List String) : ExceptT Refusal IO Unit := do
   Driver.toolIO "check loader environment" do
     if nativePolicyTarget == "aarch64-darwin" then
@@ -41,6 +47,9 @@ private def dispatch (args : List String) : ExceptT Refusal IO Unit := do
   | ["help"] | ["--help"] => printLine usage
   | ["--version"] => printLine packageVersion
   | ["facts"] => printLine ("\n".intercalate Premises.trustedBaseLines)
+  | ["facts", source] => factsSource source none
+  | ["facts", source, "--backend", "llvm"] => factsSource source (some .llvm)
+  | ["facts", source, "--backend", "lcb"] => factsSource source (some .lcb)
   | ["check-native-policy"] =>
     Driver.toolIO "check the native tool policy" (installedPolicy >>= verifyInstalledFiles)
   | ["build", source, "-o", dir] => build source dir none

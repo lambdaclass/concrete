@@ -1189,12 +1189,22 @@ ConcreteSpec.Core.ProjectRegistry.encodingRefused	Classical.choice Quot.sound pr
 ConcreteSpec.Core.ProjectRegistry.function._proof_1	propext
 ConcreteSpec.Core.ProjectRegistry.languageRulesVersionAccepted	Classical.choice Quot.sound propext
 ConcreteSpec.Core.ProjectRegistry.languageRulesVersionRefused	Classical.choice Quot.sound propext
+ConcreteSpec.Core.ProjectRegistry.maxStackBytesAccepted	propext
+ConcreteSpec.Core.ProjectRegistry.maxStackBytesFloatRefused	propext
+ConcreteSpec.Core.ProjectRegistry.maxStackBytesPolicyAccepted	propext
+ConcreteSpec.Core.ProjectRegistry.maxStackBytesPolicyRefused	propext
+ConcreteSpec.Core.ProjectRegistry.maxStackBytesPolicyUnknownRefused	propext
+ConcreteSpec.Core.ProjectRegistry.maxStackBytesRefused	propext
 ConcreteSpec.Core.ProjectRegistry.missingPinRefused	
 ConcreteSpec.Core.ProjectRegistry.pinAccepted	
 ConcreteSpec.Core.ProjectRegistry.policyVersionRefused	
 ConcreteSpec.Core.ProjectRegistry.schemaArrayTableRefused	
 ConcreteSpec.Core.ProjectRegistry.schemaItemAccepted	
 ConcreteSpec.Core.ProjectRegistry.schemaItemRefused	
+ConcreteSpec.Core.ProjectRegistry.schemaMaxStackBytesAccepted	
+ConcreteSpec.Core.ProjectRegistry.schemaPolicyAccepted	
+ConcreteSpec.Core.ProjectRegistry.schemaPolicyArrayTableRefused	
+ConcreteSpec.Core.ProjectRegistry.schemaPolicyKeyRefused	
 ConcreteSpec.Core.ProjectRegistry.sizeAccepted	
 ConcreteSpec.Core.ProjectRegistry.sizeRefused	
 ConcreteSpec.Core.ProjectRegistry.ssaWorkTicksAccepted	propext

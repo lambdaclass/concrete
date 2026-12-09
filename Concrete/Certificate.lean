@@ -444,46 +444,52 @@ def IdentityMatches (codec : Codec) (ctx : ReplayContext)
 
 /-- The replayed project's selection: its root manifest's bytes (`none` in single-file mode)
 resolved by the compiler's own boundary (`Driver.Project.resolve`, the function `concrete build`
-runs before compilation), giving the manifest's identity, the selected language-rules version and
-the effective SSA work limit with the compiler's default applied (`Driver.ssaWorkOf`); none if the
-boundary refuses the manifest, for instance for a missing or unsupported pin. -/
+runs before compilation), giving the manifest's identity, the selected language-rules version,
+the effective SSA work limit (`Driver.ssaWorkOf`), and the effective image stack budget
+(`Driver.imageStackBytesOf`); none if the boundary refuses the manifest, for instance for a missing
+or unsupported pin. -/
 def manifestSelection (manifest : Option ByteArray) :
-    Option (Driver.Project.ManifestIdentity × ConcreteSpec.Project.LanguageRulesVersion × Nat) :=
+    Option (Driver.Project.ManifestIdentity × ConcreteSpec.Project.LanguageRulesVersion × Nat × Nat) :=
   (Driver.Project.resolve manifest).toOption.map fun r =>
-    (r.identity, r.version, Driver.ssaWorkOf r.settings)
+    (r.identity, r.version, Driver.ssaWorkOf r.settings, Driver.imageStackBytesOf r.settings)
 
-/-- A recorded manifest identity, language-rules version and SSA work limit are the replayed
-project's. A certificate recording another manifest, version or limit is refused even when the
-program would compile under both. -/
+/-- A recorded manifest identity, language-rules version, SSA work limit and image stack budget are
+the replayed project's. A certificate recording another manifest, version or limit is refused even
+when the program would compile under both (docs/decisions.md#amendment-2026-12-06-stack-budget). -/
 def ProjectMatches (manifest : Option ByteArray) (identity : Driver.Project.ManifestIdentity)
-    (version : ConcreteSpec.Project.LanguageRulesVersion) (ssaWork : Nat) : Prop :=
-  manifestSelection manifest = some (identity, version, ssaWork)
+    (version : ConcreteSpec.Project.LanguageRulesVersion) (ssaWork : Nat)
+    (imageStackBytes : Nat := Driver.productionImageStackBytes) : Prop :=
+  manifestSelection manifest = some (identity, version, ssaWork, imageStackBytes)
 
 instance (manifest : Option ByteArray) (identity : Driver.Project.ManifestIdentity)
-    (version : ConcreteSpec.Project.LanguageRulesVersion) (ssaWork : Nat) :
-    Decidable (ProjectMatches manifest identity version ssaWork) :=
+    (version : ConcreteSpec.Project.LanguageRulesVersion) (ssaWork imageStackBytes : Nat) :
+    Decidable (ProjectMatches manifest identity version ssaWork imageStackBytes) :=
   inferInstanceAs (Decidable (_ = _))
 
-/-- Single-file mode records the absent manifest, the supported version and the default SSA work
-limit. -/
+/-- Single-file mode records the absent manifest, the supported version, the default SSA work
+limit, and the default 8 MiB image stack budget. -/
 theorem projectMatches_standalone :
-    ProjectMatches none .absent ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork := rfl
+    ProjectMatches none .absent ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork
+      Driver.productionImageStackBytes := rfl
 
-/-- A project that selects `identity`, `version` and `limit` binds no other recorded triple. -/
+/-- A project that selects `identity`, `version`, `limit` and `stackLimit` binds no other recorded
+quadruple. -/
 theorem ProjectMatches.ne {manifest : Option ByteArray}
     {identity recordedIdentity : Driver.Project.ManifestIdentity}
-    {version recordedVersion : ConcreteSpec.Project.LanguageRulesVersion} {limit recorded : Nat}
-    (resolved : ProjectMatches manifest identity version limit)
-    (differs : (identity, version, limit) ≠ (recordedIdentity, recordedVersion, recorded)) :
-    ¬ ProjectMatches manifest recordedIdentity recordedVersion recorded := fun h =>
+    {version recordedVersion : ConcreteSpec.Project.LanguageRulesVersion}
+    {limit recorded stackLimit recordedStack : Nat}
+    (resolved : ProjectMatches manifest identity version limit stackLimit)
+    (differs : (identity, version, limit, stackLimit) ≠
+      (recordedIdentity, recordedVersion, recorded, recordedStack)) :
+    ¬ ProjectMatches manifest recordedIdentity recordedVersion recorded recordedStack := fun h =>
   differs (Option.some.inj (resolved.symm.trans h))
 
-/-- A manifest the boundary refuses binds no recorded identity, version and limit. -/
+/-- A manifest the boundary refuses binds no recorded identity, version, SSA limit or stack budget. -/
 theorem ProjectMatches.refused {manifest : Option ByteArray}
     {identity : Driver.Project.ManifestIdentity}
-    {version : ConcreteSpec.Project.LanguageRulesVersion} {ssaWork : Nat}
+    {version : ConcreteSpec.Project.LanguageRulesVersion} {ssaWork imageStackBytes : Nat}
     (refused : manifestSelection manifest = none) :
-    ¬ ProjectMatches manifest identity version ssaWork := by
+    ¬ ProjectMatches manifest identity version ssaWork imageStackBytes := by
   intro h
   unfold ProjectMatches at h
   rw [refused] at h
@@ -522,11 +528,9 @@ output `output`. For Slice 0 this is the checked route of the production bundle,
 * The BIR slot bound is a lower bound by design: the run refuses a program whose frame exceeds it
   (`Driver.TargetStage.birSlots`), so a recorded bound below the frame has no carriers, but a
   certificate recording any bound the program still fits describes the same run and passes.
-* The image stack bound is not read by the run at all: it only indexes the carriers' types, so this
-  check does not bind it, and a certificate recording any image stack bound passes with the same
-  run (`registeredLLVMPreLinkChecks` holds at every native profile). It constrains the produced
-  image, so it belongs to the image step (`Premises.Slice0LCBImage`'s stack premise
-  `P_image_stack` and the receipt's image binding, ISS-0157). -/
+* The image stack bound is bound exactly to the replayed project's `Driver.imageStackBytesOf`
+  by `ProjectMatches` (`docs/decisions.md#amendment-2026-12-06-stack-budget`), and constrains the
+  produced image (with `P_image_stack` and the receipt's image binding, ISS-0157). -/
 def InstanceRunAt {key : Driver.InstanceKey} (inst : Driver.ExecutableInstance key)
     (p : Driver.ProfileFor key.backend) (input : Stages.Input)
     (bir : Interfaces.BIR (Interfaces.sliceLoweringLanguage key.slice) p.val)
@@ -599,7 +603,8 @@ def RegistryLLVMPreLinkChecks {slice : ConcreteSpec.StageInterface.Slice} {route
   ToolPinsMatch sel.codec.codec ctx c ∧
   c.orderedLinkInputs = build.linkInputs.map (sel.codec.codec.hash .linkInput) ∧
   InstanceRunAt sel.inst sel.profile input bir output ∧
-  ProjectMatches manifest c.identity.manifest c.identity.languageRules c.profile.maxSSAWork ∧
+  ProjectMatches manifest c.identity.manifest c.identity.languageRules c.profile.maxSSAWork
+    c.profile.maxImageStackBytes ∧
   c.claim = sel.claim
 
 /-- LLVM pre-link replay at the shared selection: the certificate's recorded claim and the LLVM
@@ -629,64 +634,70 @@ def RegistryRefusalAt (input : Stages.Input) : RefusalStage → Refusal → Prop
     failure.toRefusal profile.backend = refusal
 
 /-- The stages `concrete build --backend backend` on `target` at the effective SSA work limit
-`ssaWork` can record: the source phase, or a target-phase stage at the production profile they
-select. -/
+`ssaWork` and image stack budget `imageStackBytes` can record: the source phase, or a target-phase
+stage at the production profile they select. -/
 def RefusalStage.Selects (backend : Interfaces.BackendKind) (target : Backend.LCB.Target)
-    (ssaWork : Nat) : RefusalStage → Prop
+    (ssaWork : Nat) (imageStackBytes : Nat := Driver.productionImageStackBytes) :
+    RefusalStage → Prop
   | .shared => True
-  | .target profile _ => profile = Driver.productionProfile backend target ssaWork
+  | .target profile _ => profile = Driver.productionProfile backend target ssaWork imageStackBytes
 
 /-- A replayed refusal at a stage `concrete build` selects is that build's refusal. -/
 theorem RegistryRefusalAt.build {input : Stages.Input} {stage : RefusalStage} {refusal : Refusal}
-    {backend : Interfaces.BackendKind} {target : Backend.LCB.Target} {ssaWork : Nat}
-    (replayed : RegistryRefusalAt input stage refusal) (selected : stage.Selects backend target ssaWork) :
-    Driver.build backend target ssaWork input.stageSource = .error refusal := by
-  rw [Driver.build_eq_phases]
+    {backend : Interfaces.BackendKind} {target : Backend.LCB.Target}
+    {ssaWork imageStackBytes : Nat}
+    (replayed : RegistryRefusalAt input stage refusal)
+    (selected : stage.Selects backend target ssaWork imageStackBytes) :
+    Driver.build backend target ssaWork input.stageSource imageStackBytes = .error refusal := by
+  rw [Driver.build_eq_phases (imageStackBytes := imageStackBytes)]
   cases stage with
   | shared =>
     change Driver.sourcePhase input.stageSource = .error refusal at replayed
     rw [replayed]; rfl
   | target profile stage =>
-    change profile = Driver.productionProfile backend target ssaWork at selected
+    change profile = Driver.productionProfile backend target ssaWork imageStackBytes at selected
     subst selected
     obtain ⟨admitted, failure, source, staged, rendered⟩ := replayed
     rw [source]
-    change (Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork)) admitted).mapError (Driver.Failure.toRefusal backend) = _
+    change (Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork imageStackBytes)) admitted).mapError (Driver.Failure.toRefusal backend) = _
     rw [Driver.afterAdmission_error_of_staged staged, ← rendered]
     rfl
 
 /-- Every refusal of `concrete build` replays at a stage that build selects. -/
 theorem RegistryRefusalAt.of_build {input : Stages.Input} {refusal : Refusal}
-    {backend : Interfaces.BackendKind} {target : Backend.LCB.Target} {ssaWork : Nat}
-    (refused : Driver.build backend target ssaWork input.stageSource = .error refusal) :
-    ∃ stage, stage.Selects backend target ssaWork ∧ RegistryRefusalAt input stage refusal := by
-  rw [Driver.build_eq_phases] at refused
+    {backend : Interfaces.BackendKind} {target : Backend.LCB.Target}
+    {ssaWork imageStackBytes : Nat}
+    (refused : Driver.build backend target ssaWork input.stageSource imageStackBytes = .error refusal) :
+    ∃ stage, stage.Selects backend target ssaWork imageStackBytes ∧
+      RegistryRefusalAt input stage refusal := by
+  rw [Driver.build_eq_phases (imageStackBytes := imageStackBytes)] at refused
   cases source : Driver.sourcePhase input.stageSource with
   | error r =>
     rw [source] at refused; cases refused
     exact ⟨.shared, trivial, source⟩
   | ok admitted =>
     rw [source] at refused
-    change (Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork)) admitted).mapError (Driver.Failure.toRefusal backend) = _ at refused
-    cases after : Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork))
+    change (Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork imageStackBytes)) admitted).mapError (Driver.Failure.toRefusal backend) = _ at refused
+    cases after : Driver.afterAdmission (Driver.production (Driver.productionProfile backend target ssaWork imageStackBytes))
         admitted with
     | ok _ => rw [after] at refused; cases refused
     | error failure =>
       rw [after] at refused; cases refused
       obtain ⟨stage, staged⟩ := Driver.afterAdmission_error_staged after
-      exact ⟨.target (Driver.productionProfile backend target ssaWork) stage, rfl,
+      exact ⟨.target (Driver.productionProfile backend target ssaWork imageStackBytes) stage, rfl,
         admitted, failure, source, staged, rfl⟩
 
 /-- A recorded refusal stage, manifest identity and language-rules version against the replayed
 project's `manifest`: the manifest resolves to that identity and version (the CLI resolves it
 before the source phase, so a source-phase refusal also requires a manifest the CLI accepts), and
-a target-phase stage's recorded profile has the project's effective SSA work limit
-(`ProjectMatches`). -/
+a target-phase stage's recorded profile has the project's effective SSA work limit and image stack
+budget (`ProjectMatches`). -/
 def RefusalStage.ProjectMatches (manifest : Option ByteArray)
     (identity : Driver.Project.ManifestIdentity) (version : ConcreteSpec.Project.LanguageRulesVersion) :
     RefusalStage → Prop
   | .shared => (manifestSelection manifest).map (fun s => (s.1, s.2.1)) = some (identity, version)
-  | .target profile _ => Certificate.ProjectMatches manifest identity version profile.maxSSAWork
+  | .target profile _ =>
+    Certificate.ProjectMatches manifest identity version profile.maxSSAWork profile.maxImageStackBytes
 
 /-- Refusal-certificate validation at the registered boundary: the schema version is the
 codec's, the identity is the input's and the context's, the graph is ordered, every node is a
@@ -751,7 +762,7 @@ def RegistryReceiptChecks {slice : ConcreteSpec.StageInterface.Slice} {route : I
   ReceiptGraphChecks r ∧
   InstanceRunAt sel.inst sel.profile input bir output ∧
   ProjectMatches manifest r.certificate.identity.manifest r.certificate.identity.languageRules
-    r.certificate.profile.maxSSAWork ∧
+    r.certificate.profile.maxSSAWork r.certificate.profile.maxImageStackBytes ∧
   r.certificate.claim = sel.claim
 
 /-- Receipt replay at the shared selection: the certificate's recorded claim and the LCB profile
@@ -1246,7 +1257,7 @@ private theorem registeredReceiptChecks (input : Stages.Input)
     {assembly : String} (assembled : Backend.EmitLCB.assemble c.output = .ok assembly)
     {manifest : Option ByteArray} {identity : Driver.Project.ManifestIdentity}
     (project : ProjectMatches manifest identity ConcreteSpec.Project.supportedLanguage
-      sampleProfile.maxSSAWork) :
+      sampleProfile.maxSSAWork sampleProfile.maxImageStackBytes) :
     RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools (testNoteFormat answerImage) input
       manifest (receiptOf input c.bir c.output assembly identity) c.bir c.output
       (registeredBuild c.output assembly) answerImage := by
@@ -1774,7 +1785,8 @@ profile of the run's BIR carrier, its output and the build passes the LLVM pre-l
 against the test context. -/
 private theorem registeredLLVMPreLinkChecks (native : ImageTheorem.Profile) (input : Stages.Input)
     {manifest : Option ByteArray} {identity : Driver.Project.ManifestIdentity}
-    (project : ProjectMatches manifest identity ConcreteSpec.Project.supportedLanguage native.maxSSAWork)
+    (project : ProjectMatches manifest identity ConcreteSpec.Project.supportedLanguage
+      native.maxSSAWork native.maxImageStackBytes)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile native)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLLVMProfile native))
       .checked input.stageSource = .ok c) :
@@ -1841,7 +1853,8 @@ open Interfaces in
 and profile select the build's instance and the registered codec, and pass the checks. -/
 example (native : ImageTheorem.Profile) (input : Stages.Input)
     {manifest : Option ByteArray} {identity : Driver.Project.ManifestIdentity}
-    (project : ProjectMatches manifest identity ConcreteSpec.Project.supportedLanguage native.maxSSAWork)
+    (project : ProjectMatches manifest identity ConcreteSpec.Project.supportedLanguage
+      native.maxSSAWork native.maxImageStackBytes)
     {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 (Premises.RegistryLLVMProfile native)}
     (ran : Driver.carriers (Driver.production (Premises.RegistryLLVMProfile native))
       .checked input.stageSource = .ok c) :
@@ -1965,14 +1978,14 @@ private theorem registeredRefusalChecks (input : Stages.Input) {manifest : Optio
   rcases List.mem_singleton.mp member with rfl
   rfl
 
-/-- A stage `concrete build` selects at the effective SSA work limit of `manifest`, recorded with
-the identity and version `manifest` resolves to, matches the project. -/
+/-- A stage `concrete build` selects at the effective SSA work limit and image stack budget of
+`manifest`, recorded with the identity and version `manifest` resolves to, matches the project. -/
 theorem RefusalStage.Selects.projectMatches {backend : Interfaces.BackendKind}
     {target : Backend.LCB.Target} {manifest : Option ByteArray}
     {identity : Driver.Project.ManifestIdentity}
-    {version : ConcreteSpec.Project.LanguageRulesVersion} {ssaWork : Nat}
-    (resolved : Certificate.ProjectMatches manifest identity version ssaWork) :
-    ∀ {stage : RefusalStage}, stage.Selects backend target ssaWork →
+    {version : ConcreteSpec.Project.LanguageRulesVersion} {ssaWork imageStackBytes : Nat}
+    (resolved : Certificate.ProjectMatches manifest identity version ssaWork imageStackBytes) :
+    ∀ {stage : RefusalStage}, stage.Selects backend target ssaWork imageStackBytes →
       stage.ProjectMatches manifest identity version
   | .shared, _ => by
     change (manifestSelection manifest).map (fun s => (s.1, s.2.1)) = some (identity, version)
@@ -1982,20 +1995,21 @@ theorem RefusalStage.Selects.projectMatches {backend : Interfaces.BackendKind}
     subst selected
     exact resolved
 
-/-- Every refusal of `concrete build` on a project, at the effective SSA work limit its root
-manifest resolves to (`Driver.Project.resolve`, as the CLI runs it), has a certificate, recording
-the manifest identity and version that resolution gives and a stage that build selects, that
-passes the registered refusal checks against that manifest. -/
+/-- Every refusal of `concrete build` on a project, at the effective SSA work limit and image stack
+budget its root manifest resolves to (`Driver.Project.resolve`, as the CLI runs it), has a
+certificate, recording the manifest identity and version that resolution gives and a stage that
+build selects, that passes the registered refusal checks against that manifest. -/
 example (input : Stages.Input) (backend : Interfaces.BackendKind) (target : Backend.LCB.Target)
     {manifest : Option ByteArray} {resolution : Driver.Project.Resolution}
     (resolved : Driver.Project.resolve manifest = .ok resolution) {refusal : Refusal}
-    (refused : Driver.build backend target (Driver.ssaWorkOf resolution.settings) input.stageSource =
-      .error refusal) :
-    ∃ stage, stage.Selects backend target (Driver.ssaWorkOf resolution.settings) ∧
+    (refused : Driver.build backend target (Driver.ssaWorkOf resolution.settings) input.stageSource
+      (Driver.imageStackBytesOf resolution.settings) = .error refusal) :
+    ∃ stage, stage.Selects backend target (Driver.ssaWorkOf resolution.settings)
+        (Driver.imageStackBytesOf resolution.settings) ∧
       RegistryRefusalChecks testCodec testContext input manifest
         (refusalCertificate input stage refusal resolution.identity) := by
   have project : ProjectMatches manifest resolution.identity ConcreteSpec.Project.supportedLanguage
-      (Driver.ssaWorkOf resolution.settings) := by
+      (Driver.ssaWorkOf resolution.settings) (Driver.imageStackBytesOf resolution.settings) := by
     unfold ProjectMatches manifestSelection
     rw [resolved, ← Driver.Project.resolve_supported resolved]
     rfl
@@ -2380,22 +2394,23 @@ private def recorded (manifest : Option ByteArray) : ManifestIdentity :=
 digest SHA-256 computes, binds its identity, the supported version and the effective limit, through
 the resolver (`Driver.Project.resolve_ok`). Controls evaluate the decoding (`cbv`) and the digest
 (`decide +kernel`) apart. -/
-private theorem projectMatches_of {bytes : ByteArray} {ticks : Option Nat}
+private theorem projectMatches_of {bytes : ByteArray} {ticks stack : Option Nat}
     (decodes : (Driver.Project.decodeManifest bytes).toOption.map
-      (fun d => (d.1, d.2.ssaWorkTicks)) = some (ConcreteSpec.Project.supportedLanguage, ticks))
+      (fun d => (d.1, d.2.ssaWorkTicks, d.2.maxStackBytes)) =
+        some (ConcreteSpec.Project.supportedLanguage, ticks, stack))
     (hashed : (Driver.Project.ManifestIdentity.of? (some bytes)).isSome = true) :
     ProjectMatches (some bytes) (recorded (some bytes)) ConcreteSpec.Project.supportedLanguage
-      (ticks.getD Driver.productionSSAWork) := by
+      (ticks.getD Driver.productionSSAWork) (stack.getD Driver.productionImageStackBytes) := by
   cases decoded : Driver.Project.decodeManifest bytes with
   | error _ => simp [decoded, Except.toOption] at decodes
   | ok d =>
     obtain ⟨version, settings⟩ := d
     simp only [decoded, Except.toOption, Option.map_some, Option.some.injEq, Prod.mk.injEq] at decodes
-    obtain ⟨rfl, ticksEq⟩ := decodes
+    obtain ⟨rfl, ticksEq, stackEq⟩ := decodes
     obtain ⟨identity, hash⟩ := Option.isSome_iff_exists.mp hashed
     unfold ProjectMatches manifestSelection recorded
     rw [Driver.Project.resolve_ok decoded hash, hash]
-    simp [Except.toOption, Driver.ssaWorkOf, ticksEq]
+    simp [Except.toOption, Driver.ssaWorkOf, Driver.imageStackBytesOf, ticksEq, stackEq]
 
 /-- A pinned root manifest whose remaining text is `rest`. -/
 private def pinned (rest : String) : Option ByteArray :=
@@ -2418,7 +2433,7 @@ private def raisedManifest : Option ByteArray := pinned "[budgets]\nssa-work-tic
 private theorem raisedManifest_project :
     ProjectMatches raisedManifest (recorded raisedManifest) ConcreteSpec.Project.supportedLanguage
       (Driver.productionSSAWork + 1) :=
-  projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (by cbv) (by decide +kernel)
+  projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (stack := none) (by cbv) (by decide +kernel)
 
 /-- The raised limit written through a dotted key and as an inline table: TOML 1.0.0 defines the
 same table, so both select the raised limit, as the header form does, and differ from it only in
@@ -2426,45 +2441,79 @@ the manifest identity. -/
 example : ProjectMatches (pinned "budgets.ssa-work-ticks = 64000001\n")
     (recorded (pinned "budgets.ssa-work-ticks = 64000001\n")) ConcreteSpec.Project.supportedLanguage
     (Driver.productionSSAWork + 1) :=
-  projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (by cbv) (by decide +kernel)
+  projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (stack := none) (by cbv) (by decide +kernel)
 example : ProjectMatches inlineRaised
     (recorded inlineRaised) ConcreteSpec.Project.supportedLanguage
     (Driver.productionSSAWork + 1) :=
-  projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (by cbv) (by decide +kernel)
+  projectMatches_of (ticks := some (Driver.productionSSAWork + 1)) (stack := none) (by cbv) (by decide +kernel)
 
-/-! A pin alone, an omitted key, an empty `[budgets]` table, written as a header or as an inline table,
-and the explicit default in each TOML integer form (decimal, with underscores, hexadecimal) give
-single-file mode's version and limit
-(`projectMatches_standalone`), so they select identical profiles; every TOML string form of the pin
-decodes to the same version. They differ from single-file mode only in the manifest identity they
-bind. The resolver refuses an empty manifest (no pin), a malformed or wrongly typed pin, an unknown
-table and an integer outside the TOML grammar, so none of them binds a certificate. Each is
-evaluated on its own. -/
+/-! A pin alone, an omitted key, an empty `[budgets]` or `[policy]` table, written as a header or
+as an inline table, and the explicit default in each TOML integer form (decimal, with underscores,
+hexadecimal) give single-file mode's version and limits (`projectMatches_standalone`), so they
+select identical profiles; every TOML string form of the pin decodes to the same version.
+`[policy] max-stack-bytes` in header, dotted-key and inline-table forms binds the effective image
+stack budget (`Driver.imageStackBytesOf`). They differ from single-file mode only in the manifest
+identity they bind. The resolver refuses an empty manifest (no pin), a malformed or wrongly typed
+pin, a reserved table (`[assumptions]`, `[tool]`, `[dependencies]`, `workspace`), an unknown
+`[policy]` key (`no-alloc`, alias `max_stack_bytes`), an array of tables (`[[policy]]`), and an
+integer outside the TOML grammar, so none of them binds a certificate. Each is evaluated on its own. -/
+
+private def inlinePolicyEmpty : Option ByteArray := pinned r#"policy = {}
+"#
+private def inlinePolicyStack : Option ByteArray := pinned r#"policy = { max-stack-bytes = 4096 }
+"#
+private def customStackManifest : Option ByteArray := pinned "[policy]\nmax-stack-bytes = 4096\n"
+
+private theorem customStackManifest_project :
+    ProjectMatches customStackManifest (recorded customStackManifest)
+      ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork 4096 :=
+  projectMatches_of (ticks := none) (stack := some 4096) (by cbv) (by decide +kernel)
 
 example : ProjectMatches (pinned "") (recorded (pinned "")) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := none) (by cbv) (by decide +kernel)
+    Driver.productionSSAWork := projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
 example : ProjectMatches (pinned "[budgets]\n") (recorded (pinned "[budgets]\n"))
     ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork :=
-  projectMatches_of (ticks := none) (by cbv) (by decide +kernel)
+  projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
+example : ProjectMatches (pinned "[policy]\n") (recorded (pinned "[policy]\n"))
+    ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork :=
+  projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
+example : ProjectMatches inlinePolicyEmpty (recorded inlinePolicyEmpty)
+    ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork :=
+  projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
+example : ProjectMatches (pinned "policy.max-stack-bytes = 4096\n")
+    (recorded (pinned "policy.max-stack-bytes = 4096\n")) ConcreteSpec.Project.supportedLanguage
+    Driver.productionSSAWork 4096 :=
+  projectMatches_of (ticks := none) (stack := some 4096) (by cbv) (by decide +kernel)
+example : ProjectMatches inlinePolicyStack (recorded inlinePolicyStack)
+    ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork 4096 :=
+  projectMatches_of (ticks := none) (stack := some 4096) (by cbv) (by decide +kernel)
+example : ProjectMatches (pinned "policy.max-stack-bytes = 8_388_608\n")
+    (recorded (pinned "policy.max-stack-bytes = 8_388_608\n")) ConcreteSpec.Project.supportedLanguage
+    Driver.productionSSAWork Driver.productionImageStackBytes :=
+  projectMatches_of (ticks := none) (stack := some 8388608) (by cbv) (by decide +kernel)
 example : ProjectMatches (pinned "budgets.ssa-work-ticks = 64000000\n")
     (recorded (pinned "budgets.ssa-work-ticks = 64000000\n")) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (by cbv) (by decide +kernel)
+    Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (stack := none) (by cbv) (by decide +kernel)
 example : ProjectMatches (pinned "budgets.ssa-work-ticks = 64_000_000\n")
     (recorded (pinned "budgets.ssa-work-ticks = 64_000_000\n")) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (by cbv) (by decide +kernel)
+    Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (stack := none) (by cbv) (by decide +kernel)
 example : ProjectMatches (pinned "budgets.ssa-work-ticks = 0x3D09000\n")
     (recorded (pinned "budgets.ssa-work-ticks = 0x3D09000\n")) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (by cbv) (by decide +kernel)
+    Driver.productionSSAWork := projectMatches_of (ticks := some 64000000) (stack := none) (by cbv) (by decide +kernel)
 example : ProjectMatches inlineEmpty (recorded inlineEmpty)
     ConcreteSpec.Project.supportedLanguage Driver.productionSSAWork :=
-  projectMatches_of (ticks := none) (by cbv) (by decide +kernel)
+  projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
 example : ProjectMatches (some "language-rules-version = '0.1'\n".toUTF8)
     (recorded (some "language-rules-version = '0.1'\n".toUTF8)) ConcreteSpec.Project.supportedLanguage
-    Driver.productionSSAWork := projectMatches_of (ticks := none) (by cbv) (by decide +kernel)
+    Driver.productionSSAWork := projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
 example : manifestSelection (some "".toUTF8) = none := by cbv
 example : manifestSelection (some "language-rules-version = \"0.01\"\n".toUTF8) = none := by cbv
 example : manifestSelection (some "language-rules-version = 1\n".toUTF8) = none := by cbv
-example : manifestSelection (pinned "[policy]\n") = none := by cbv
+example : manifestSelection (pinned "[assumptions]\n") = none := by cbv
+example : manifestSelection (pinned "[policy]\nno-alloc = true\n") = none := by cbv
+example : manifestSelection (pinned "[policy]\nmax_stack_bytes = 4096\n") = none := by cbv
+example : manifestSelection (pinned "[[policy]]\n") = none := by cbv
+example : manifestSelection (pinned "[policy]\nmax-stack-bytes = 0\n") = none := by cbv
 example : manifestSelection (pinned "[tool]\n") = none := by cbv
 example : manifestSelection inlineDependencies = none := by cbv
 example : manifestSelection (pinned "workspace.members = []\n") = none := by cbv
@@ -2517,6 +2566,11 @@ example : (match decodeManifest
     | .error (.schema (.ssaWorkTicks .localDate ⟨56, 66⟩)) => true
     | _ => false) = true := by cbv
 open Driver.Project (decodeManifest) in
+example : (match decodeManifest
+    "language-rules-version = \"0.2\"\n[policy]\nno-alloc = true\n".toUTF8 with
+    | .error (.languagePin (.unsupported ⟨0, 2⟩ ⟨0, 1⟩) ⟨25, 30⟩) => true
+    | _ => false) = true := by cbv
+open Driver.Project (decodeManifest) in
 example : (match decodeManifest "language-rules-version = \"0.1\"\n[[budgets]]\n".toUTF8 with
     | .error (.schema (.unknown (.arrayTable ["budgets"]) ⟨33, 40⟩)) => true
     | _ => false) = true := by cbv
@@ -2551,7 +2605,8 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmRaised} :
       c.bir c.output registeredLLVMBuild :=
   fun h => projectMatches_standalone.ne (recordedIdentity := .absent)
     (recordedVersion := ConcreteSpec.Project.supportedLanguage)
-    (recorded := Driver.productionSSAWork + 1) (by decide)
+    (recorded := Driver.productionSSAWork + 1)
+    (recordedStack := Driver.productionImageStackBytes) (by decide)
     h.2.2.2.2.2.2.2.2.1
 
 /-- **Manifest limit only.** The certificate of the registered answer run at the production profile,
@@ -2591,7 +2646,8 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction} 
           registeredLLVMBuild).identity with languageRules := ⟨0, 2⟩ } }
       c.bir c.output registeredLLVMBuild :=
   fun h => projectMatches_standalone.ne (recordedIdentity := .absent) (recordedVersion := ⟨0, 2⟩)
-    (recorded := Driver.productionSSAWork) (by decide) h.2.2.2.2.2.2.2.2.1
+    (recorded := Driver.productionSSAWork)
+    (recordedStack := Driver.productionImageStackBytes) (by decide) h.2.2.2.2.2.2.2.2.1
 
 /-! The identity controls replay the registered answer run's certificate at the production profile
 against the pin-only manifest `pinnedOnly`, its copy `spacedOnly` with one space before the line
@@ -2605,12 +2661,12 @@ private def spacedOnly : Option ByteArray := some "language-rules-version = \"0.
 private theorem pinnedOnly_project :
     ProjectMatches pinnedOnly (recorded pinnedOnly) ConcreteSpec.Project.supportedLanguage
       Driver.productionSSAWork :=
-  projectMatches_of (ticks := none) (by cbv) (by decide +kernel)
+  projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
 
 private theorem spacedOnly_project :
     ProjectMatches spacedOnly (recorded spacedOnly) ConcreteSpec.Project.supportedLanguage
       Driver.productionSSAWork :=
-  projectMatches_of (ticks := none) (by cbv) (by decide +kernel)
+  projectMatches_of (ticks := none) (stack := none) (by cbv) (by decide +kernel)
 
 /-- The pin-only manifest with only its pin changed: removed (the empty manifest), or requesting
 the unsupported version 0.2. Read past the pin gate, both would select the default limit, so the
@@ -2785,8 +2841,9 @@ example : ∃ refusal,
 /-- A shared-stage refusal certificate binds only the identity and version its project resolves to. -/
 private theorem sharedProjectMatches_ne {manifest : Option ByteArray}
     {identity recordedIdentity : Driver.Project.ManifestIdentity}
-    {version recordedVersion : ConcreteSpec.Project.LanguageRulesVersion} {limit : Nat}
-    (resolved : ProjectMatches manifest identity version limit)
+    {version recordedVersion : ConcreteSpec.Project.LanguageRulesVersion}
+    {limit stackLimit : Nat}
+    (resolved : ProjectMatches manifest identity version limit stackLimit)
     (differs : (identity, version) ≠ (recordedIdentity, recordedVersion)) :
     ¬ RefusalStage.ProjectMatches manifest recordedIdentity recordedVersion .shared := by
   intro h
@@ -2888,6 +2945,59 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (asse
    fun h => projectMatches_standalone.ne
       (fun same => pinnedOnly_ne_absent (congrArg (·.1) same).symm) h.2.2.2.2.2.2.1⟩
 
+/-- **Tampered `maxImageStackBytes` only (LLVM pre-link, LCB receipt, target-stage refusal).**
+Per Amendment 2026-12-06 item 5, changing ONLY the recorded `maxImageStackBytes` (to 4096 instead
+of the standalone 8 MiB default, or vice versa against `customStackManifest`) is rejected on every
+profile-bearing replay path. -/
+example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0
+      (Premises.RegistryLLVMProfile { nativeProduction with maxImageStackBytes := 4096 })}
+    {cDefault : Driver.Carriers ConcreteSpec.StageInterface.slice0 llvmProduction}
+    {cLcb : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (assembly : String)
+    (bir : RegistryBIR (Premises.RegistryLCBProfile { sampleProfile with maxImageStackBytes := 4096 }))
+    (output : Interfaces.LCBInput
+      (Premises.RegistryLCBProfile { sampleProfile with maxImageStackBytes := 4096 })) :
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput none
+        (registeredLLVMCertificate { nativeProduction with maxImageStackBytes := 4096 }
+          answerInput c.bir c.output registeredLLVMBuild)
+        c.bir c.output registeredLLVMBuild ∧
+    ¬ RegistryLLVMPreLinkChecks (sel := testSelection .llvm) testContext answerInput customStackManifest
+        (registeredLLVMCertificate nativeProduction
+          answerInput cDefault.bir cDefault.output registeredLLVMBuild (recorded customStackManifest))
+        cDefault.bir cDefault.output registeredLLVMBuild ∧
+    ¬ RegistryReceiptChecks (sel := testSelection .lcb) receiptContext testTools
+        (testNoteFormat answerImage) answerInput none
+        (withCertificate answerInput cLcb.bir cLcb.output assembly
+          ({ · with profile := { sampleProfile with maxImageStackBytes := 4096 } }))
+        bir output (registeredBuild cLcb.output assembly) answerImage ∧
+    ¬ RegistryRefusalChecks testCodec testContext answerInput none
+        (refusalCertificate answerInput
+          (.target { llvmNoSlot with maxImageStackBytes := 4096 } .birSlots) slotRefusal) ∧
+    ¬ RegistryRefusalChecks testCodec testContext answerInput customStackManifest
+        (refusalCertificate answerInput
+          (.target llvmNoSlot .birSlots) slotRefusal (recorded customStackManifest)) :=
+  ⟨fun h => projectMatches_standalone.ne (recordedIdentity := .absent)
+      (recordedVersion := ConcreteSpec.Project.supportedLanguage)
+      (recorded := Driver.productionSSAWork) (recordedStack := 4096) (by decide)
+      h.2.2.2.2.2.2.2.2.1,
+   fun h => customStackManifest_project.ne (recordedIdentity := recorded customStackManifest)
+      (recordedVersion := ConcreteSpec.Project.supportedLanguage)
+      (recorded := Driver.productionSSAWork) (recordedStack := Driver.productionImageStackBytes)
+      (fun same => by simp [Driver.productionImageStackBytes] at same)
+      h.2.2.2.2.2.2.2.2.1,
+   fun h => projectMatches_standalone.ne (recordedIdentity := .absent)
+      (recordedVersion := ConcreteSpec.Project.supportedLanguage)
+      (recorded := Driver.productionSSAWork) (recordedStack := 4096) (by decide)
+      h.2.2.2.2.2.2.1,
+   fun h => projectMatches_standalone.ne (recordedIdentity := .absent)
+      (recordedVersion := ConcreteSpec.Project.supportedLanguage)
+      (recorded := Driver.productionSSAWork) (recordedStack := 4096) (by decide)
+      h.2.2.2.2.2,
+   fun h => customStackManifest_project.ne (recordedIdentity := recorded customStackManifest)
+      (recordedVersion := ConcreteSpec.Project.supportedLanguage)
+      (recorded := Driver.productionSSAWork) (recordedStack := Driver.productionImageStackBytes)
+      (fun same => by simp [Driver.productionImageStackBytes] at same)
+      h.2.2.2.2.2⟩
+
 /-- **Recorded limit only (LCB receipt).** A receipt of a registered answer run whose certificate
 records only a raised SSA work limit is refused against single-file mode, for every BIR carrier
 and output at the profile it then selects. -/
@@ -2903,7 +3013,8 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (asse
       bir output (registeredBuild c.output assembly) answerImage :=
   fun h => projectMatches_standalone.ne (recordedIdentity := .absent)
     (recordedVersion := ConcreteSpec.Project.supportedLanguage)
-    (recorded := Driver.productionSSAWork + 1) (by decide)
+    (recorded := Driver.productionSSAWork + 1)
+    (recordedStack := Driver.productionImageStackBytes) (by decide)
     h.2.2.2.2.2.2.1
 
 /-- **Recorded version only (LCB receipt).** The receipt of a registered answer run, which passes
@@ -2916,7 +3027,8 @@ example {c : Driver.Carriers ConcreteSpec.StageInterface.slice0 lcbSample} (asse
         fun cert => { cert with identity := { cert.identity with languageRules := ⟨0, 2⟩ } })
       c.bir c.output (registeredBuild c.output assembly) answerImage :=
   fun h => projectMatches_standalone.ne (recordedIdentity := .absent) (recordedVersion := ⟨0, 2⟩)
-    (recorded := Driver.productionSSAWork) (by decide) h.2.2.2.2.2.2.1
+    (recorded := Driver.productionSSAWork)
+    (recordedStack := Driver.productionImageStackBytes) (by decide) h.2.2.2.2.2.2.1
 
 /-- The receipt of a registered answer run recording the pin-only manifest's identity passes against
 that manifest, at the receipt profile's default limit, which that manifest selects. -/

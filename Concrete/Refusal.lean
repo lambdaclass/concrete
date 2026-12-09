@@ -55,7 +55,7 @@ def ManifestRefusal.code : ManifestRefusal → String
   | .invalid (.depth _) => "MANIFEST-DEPTH"
   | .invalid (.malformed _) | .invalid (.redefined ..) => "MANIFEST-SYNTAX"
   | .schema (.unknown ..) => "MANIFEST-KEY"
-  | .schema (.languageRulesVersion ..) | .schema (.ssaWorkTicks ..) => "MANIFEST-VALUE"
+  | .schema (.languageRulesVersion ..) | .schema (.ssaWorkTicks ..) | .schema (.maxStackBytes ..) => "MANIFEST-VALUE"
   | .languagePin .. => "MANIFEST-PIN"
 
 /-- Manifest diagnostics cite the exact registered rule for the refusal. -/
@@ -69,6 +69,7 @@ private def ManifestRefusal.reference : ManifestRefusal → Option (RegisteredRu
   | .schema (.languageRulesVersion _ span) =>
     some (⟨Manifest.languageRulesVersionValueRule, by decide⟩, span)
   | .schema (.ssaWorkTicks _ span) => some (⟨Manifest.ssaWorkTicksRule, by decide⟩, span)
+  | .schema (.maxStackBytes _ span) => some (⟨Manifest.maxStackBytesRule, by decide⟩, span)
   | .languagePin _ span => some (⟨languagePinRule, by decide⟩, span)
   | .read _ => none
 
@@ -92,6 +93,9 @@ def ManifestRefusal.message : ManifestRefusal → String
   | .schema (.ssaWorkTicks value _) =>
     s!"Concrete.toml: `{dotted Manifest.ssaWorkTicksPath}` must be an integer from 1 to \
       {groupedDigits Manifest.ssaWorkTicksMax}, found {describeValue value}"
+  | .schema (.maxStackBytes value _) =>
+    s!"Concrete.toml: `{dotted Manifest.maxStackBytesPath}` must be an integer from 1 to \
+      {groupedDigits Manifest.maxStackBytesMax}, found {describeValue value}"
   | .languagePin .missing _ =>
     s!"Concrete.toml is missing required key '{dotted Manifest.languageRulesVersionPath}' \
       (supported value \"{supportedLanguage.canonical}\")"
@@ -157,6 +161,9 @@ inductive Refusal where
   /-- The SSA checker attempted tick `attempted`, the first beyond the effective
   `budgets.ssa-work-ticks` limit `limit` (`Profile.maxSSAWork`). -/
   | ssaWork (backend : String) (attempted limit : Nat)
+  /-- Pre-publication stack-budget policy refusal (`[policy] max-stack-bytes`,
+  `ConcreteSpec.Project.MaxStackBytesAccepted@1`, exit 1). -/
+  | stackBudget (backend : String) (measured : Option Nat) (limit : Nat) (detail : String)
   | backendProfile (backend reason : String)
   | toolFailure (reason : String)
   | manifest (refusal : ManifestRefusal)
@@ -169,6 +176,7 @@ def Refusal.code : Refusal → String
   | .path .. => "SYNTAX"
   | .missingLocation _ => "INTERNAL"
   | .backendResource .. | .ssaWork .. => "BACKEND-LIMIT"
+  | .stackBudget .. => "POLICY"
   | .backendProfile .. => "BACKEND-PROFILE"
   | .toolFailure _ => "TOOL-FAILURE"
   | .manifest refusal => refusal.code
@@ -178,7 +186,7 @@ def Refusal.code : Refusal → String
 def Refusal.exitCode : Refusal → UInt32
   | .source (.parser (.internal _) _) | .missingLocation _ => 4
   | .source (.lexical (.digitLimit _) _) => 2
-  | .source _ | .path .. | .manifest .. => 1
+  | .source _ | .path .. | .manifest .. | .stackBudget .. => 1
   | .backendResource .. | .ssaWork .. | .backendProfile .. | .toolFailure _ => 2
   | .usageError _ => 3
   | .internal _ => 4
@@ -202,6 +210,13 @@ def Refusal.message : Refusal → String
   | .ssaWork backend attempted limit =>
     s!"incomplete ({backend} backend: SSA checking: attempted tick {groupedDigits attempted} \
       exceeds `{".".intercalate Manifest.ssaWorkTicksPath}` = {groupedDigits limit} in `Concrete.toml`)"
+  | .stackBudget backend (some measured) limit detail =>
+    let extra := if detail.isEmpty then "" else s!" ({detail})"
+    s!"{backend} backend: static stack bound {groupedDigits measured} bytes exceeds \
+      `{".".intercalate Manifest.maxStackBytesPath}` = {groupedDigits limit} bytes{extra}"
+  | .stackBudget backend none limit detail =>
+    s!"{backend} backend: static stack bound not established ({detail}) against \
+      `{".".intercalate Manifest.maxStackBytesPath}` = {groupedDigits limit} bytes"
   | .backendProfile backend reason => s!"incomplete ({backend} backend: {reason})"
   | .toolFailure reason => s!"incomplete ({reason})"
   | .manifest refusal => refusal.message
@@ -221,6 +236,7 @@ private inductive DiagnosticLocation where
   | file (span : ConcreteSpec.StageInterface.FileSpan)
   | path (start stop : Nat)
   | manifest (span : Manifest.ByteSpan)
+  | policy (backend : String)
 
 private def Refusal.reference : Refusal → Option (RegisteredRule × DiagnosticLocation)
   | .source cause => some (cause.citation, .file cause.primary)
@@ -230,6 +246,8 @@ private def Refusal.reference : Refusal → Option (RegisteredRule × Diagnostic
     let rule : RegisteredRule := ⟨reason.ruleId, by cases reason <;> decide⟩
     some (rule, .path loc.offset (min (loc.offset + 1) loc.stop))
   | .manifest detail => detail.reference.map fun (rule, span) => (rule, .manifest span)
+  | .stackBudget backend .. =>
+    some (⟨ConcreteSpec.Project.maxStackBytesPolicyRule, by decide⟩, .policy backend)
   | .missingLocation _ | .backendResource .. | .ssaWork .. | .backendProfile .. | .toolFailure _
   | .usageError _ | .internal _ => none
 
@@ -242,6 +260,7 @@ def Refusal.render (r : Refusal) : String := Id.run do
     | .file s => s!", file {s.file.index}, bytes {s.startOffset}..{s.endOffset}"
     | .path start stop => s!", path, bytes {start}..{stop}"
     | .manifest span => s!", Concrete.toml, bytes {span.start}..{span.stop}"
+    | .policy backend => s!", {backend}"
   return s!"{base} [rule {rule.val.name}@{rule.val.rev}{whereAt}]"
 
 /-- A transported citation must equal the producer's exact rule and revision. -/
@@ -258,6 +277,23 @@ theorem Refusal.source_diagnosticAt_iff (cause : RefusalCause) (rule : RuleId) :
   change (if cause.rule = rule then some ⟨.source cause, cause.citation⟩ else (none : Option Diagnostic)).isSome =
     true ↔ rule = cause.rule
   cases decEq cause.rule rule with
+  | isTrue same =>
+    rw [ite_eq_left same]
+    exact ⟨fun _ => same.symm, fun _ => rfl⟩
+  | isFalse same =>
+    rw [ite_eq_right same]
+    exact ⟨nofun, fun h => (same h.symm).elim⟩
+
+theorem Refusal.stackBudget_diagnosticAt_iff (backend : String) (measured : Option Nat)
+    (limit : Nat) (detail : String) (rule : RuleId) :
+    ((Refusal.stackBudget backend measured limit detail).diagnosticAt rule).isSome = true ↔
+      rule = ConcreteSpec.Project.maxStackBytesPolicyRule := by
+  change (if ConcreteSpec.Project.maxStackBytesPolicyRule = rule then
+      some ⟨.stackBudget backend measured limit detail,
+        ⟨ConcreteSpec.Project.maxStackBytesPolicyRule, by decide⟩⟩
+    else (none : Option Diagnostic)).isSome = true ↔
+      rule = ConcreteSpec.Project.maxStackBytesPolicyRule
+  cases decEq ConcreteSpec.Project.maxStackBytesPolicyRule rule with
   | isTrue same =>
     rw [ite_eq_left same]
     exact ⟨fun _ => same.symm, fun _ => rfl⟩
