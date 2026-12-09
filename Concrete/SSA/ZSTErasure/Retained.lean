@@ -214,23 +214,35 @@ structure FrameRenaming (certificate : List ZSTComponent) (ssa : SSA lang profil
     AList.lookup ssa.functions source.frame = some (locals, graph) ∧
     AList.lookup locals row.1 = some ty ∧ row.1 ∉ erasedRoots certificate source.frame
 
-/-- A suspended destination is decoded in the caller's register namespace.
-The place has the same type, storage class, and field path on both sides. -/
-def DestinationRenaming (renumber : PlaceId → Option PlaceId) :
-    Option (Sigma (MemoryPlace language.operands.Ty)) →
-    Option (Sigma (MemoryPlace language.operands.Ty)) → Prop
-  | none, none => True
-  | some source, some target =>
-    target = ⟨source.1, {source.2 with logical := {source.2.logical with root := target.2.logical.root}}⟩ ∧
-    renumber source.2.logical.root = some target.2.logical.root
-  | _, _ => False
+/-- A destination survives the erasure: a register keeps its definition and
+a place has a declared retained root. -/
+def DestRetained (certificate : List ZSTComponent) (fn : FnId) (locals : LocalTypes language.operands.Ty)
+    (graph : SSAGraph lang) : Sigma (SSADest language.operands.Ty) → Prop
+  | ⟨ty, .reg v⟩ => ⟨ty, v⟩ ∈ graphDefs graph ∧ v.id ∉ erasedRegisters certificate fn
+  | ⟨_, .place p⟩ => (∃ nominal, AList.lookup locals p.root = some nominal) ∧ p.root ∉ erasedRoots certificate fn
+
+/-- The decoded destinations at one frame base. -/
+def destParamsAt (base : Nat) (dests : List (Sigma (SSADest language.operands.Ty))) :
+    List (Sigma (MemoryPlace language.operands.Ty)) :=
+  dests.map fun d => ⟨d.1, decodeDest base d.2⟩
+
+/-- A suspended destination is the decoded image, at the caller's two register
+bases, of the retained SSA destination of its call. -/
+def DestinationRenaming (certificate : List ZSTComponent) (fn : FnId)
+    (locals : LocalTypes language.operands.Ty) (graph : SSAGraph lang)
+    (source target : Option (Sigma (MemoryPlace language.operands.Ty))) : Prop :=
+  let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate fn)}
+  let projectedLocals := locals.filter (fun row => !(erasedRoots certificate fn).contains row.1)
+  ∃ dest : Option (Sigma (SSADest language.operands.Ty)),
+    (∀ d ∈ dest.toList, DestRetained certificate fn locals graph d) ∧
+    source.toList = destParamsAt (graphBase locals graph) dest.toList ∧
+    target.toList = destParamsAt (graphBase projectedLocals projected) dest.toList
 
 structure ContinuationRenaming (certificate : List ZSTComponent) (ssa : SSA lang profile)
     (source target : MemoryContinuation language.operands.Ty language.operands.Val) : Prop where
   frame : FrameRenaming certificate ssa source.caller target.caller
   destination : ∀ locals graph, AList.lookup ssa.functions source.caller.frame = some (locals, graph) →
-    DestinationRenaming (framePlaceImage certificate source.caller.frame locals graph)
-      source.destination target.destination
+    DestinationRenaming certificate source.caller.frame locals graph source.destination target.destination
 
 inductive CallerRenaming {α β : Type} (related : α → β → Prop) : List α → List β → Prop
   | nil : CallerRenaming related [] []
@@ -496,8 +508,7 @@ theorem CallerRenaming.returnCheckpoint {certificate : List ZSTComponent} {ssa :
     {ended ended' : MemoryRegisters language profile}
     (related : RegisterRenaming certificate ssa ended ended') :
     (∀ locals graph, AList.lookup ssa.functions source.caller.frame = some (locals, graph) →
-      DestinationRenaming (framePlaceImage certificate source.caller.frame locals graph)
-        source.destination target.destination) ∧
+      DestinationRenaming certificate source.caller.frame locals graph source.destination target.destination) ∧
     RegisterRenaming certificate ssa
       { toMemoryFrame := source.caller, bytes := ended.bytes, callers := sources, effects := ended.effects,
         ownership := ended.ownership, nextAddressId := ended.nextAddressId }
@@ -958,6 +969,33 @@ theorem retained_instruction_localOk {ssa : SSA lang profile}
   have blockCheck := blocks _ (List.mem_map_of_mem inGraph)
   exact (blockCheck.2.2.2.2 (op, pc) (List.mk_mem_zipIdx_iff_getElem?.mpr fetch)).1
 
+/-- Each destination of a retained fetched instruction survives the erasure.
+A register destination is a retained definition; a place destination names a
+root that formation declares and the certificate keeps. -/
+theorem retained_destination {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (formed : ssa.RegisterFormation (language := language))
+    {fn : FnId} {locals graph} (found : AList.lookup ssa.functions fn = some (locals, graph))
+    {block : SSABlock lang} (inGraph : block ∈ graph.blocks.toList)
+    {pc : Nat} {origin : Origin} {inst : SSAInst lang}
+    (fetch : block.body[pc]? = some (.located origin inst))
+    (retained : owner certificate fn (.located origin inst : SSAOp lang) = none)
+    {dest : Sigma (SSADest language.operands.Ty)}
+    (defines : ∀ v ∈ destDefs dest.2, v ∈ opDefs (.located origin inst : SSAOp lang))
+    (names : ∀ root ∈ dest.2.roots, root ∈ SSAOp.placeRoots (.located origin inst : SSAOp lang))
+    (checked : ∀ fact ∈ dest.2.formationOperands, fact ∈ inst.formationFacts.operands) :
+    DestRetained certificate fn locals graph dest := by
+  obtain ⟨ty, dest⟩ := dest
+  cases dest with
+  | reg v => exact retained_instruction_definition inGraph fetch retained (defines _ (by simp [destDefs]))
+  | place place =>
+    have kept := keptOperation_root_kept retained (names place.root (by simp [SSADest.roots]))
+    have localOk := retained_instruction_localOk formed found inGraph fetch
+    simp only [ssaOpLocalOk, Bool.and_eq_true, InstructionFacts.check, List.all_eq_true] at localOk
+    have placeOk := localOk.1.2.1 _ (checked (.place place) (by simp [SSADest.formationOperands]))
+    cases declared : AList.lookup locals place.root with
+    | none => simp [OperandFact.check, placeValid, declared] at placeOk
+    | some nominal => exact ⟨⟨nominal, declared⟩, kept⟩
+
 /-- Every register used at a retained fetched instruction has a surviving
 definition of the type of that use. -/
 theorem retained_instruction_use {certificate : List ZSTComponent} {ssa : SSA lang profile}
@@ -990,9 +1028,8 @@ theorem retained_terminator_use {certificate : List ZSTComponent} {ssa : SSA lan
   obtain ⟨site, definition, _⟩ := blockCheck.2.2.2.1 _ use
   exact ⟨definition_of_lookup definition, terminator_register_kept valid found inGraph use⟩
 
-/-- The actual decoder puts a retained call destination in the saved caller's
-namespace. Materialized paths retain their key and register destinations use
-the projected base. -/
+/-- The actual decoder saves a retained call destination as the decoded image
+of one retained SSA destination at the caller's two register bases. -/
 theorem retained_call_destination {certificate : List ZSTComponent} {ssa : SSA lang profile}
     (formed : ssa.RegisterFormation (language := language))
     {fn : FnId} {locals graph} (found : AList.lookup ssa.functions fn = some (locals, graph))
@@ -1003,41 +1040,24 @@ theorem retained_call_destination {certificate : List ZSTComponent} {ssa : SSA l
     (retained : owner certificate fn (.located origin (.call callee destination args checks) : SSAOp lang) = none) :
     let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate fn)}
     let projectedLocals := locals.filter (fun (root, _) => !(erasedRoots certificate fn).contains root)
-    DestinationRenaming (framePlaceImage certificate fn locals graph)
+    DestinationRenaming certificate fn locals graph
       (destination.map (fun d => ⟨d.1, decodeDest (graphBase locals graph) d.2⟩))
       (destination.map (fun d => ⟨d.1, decodeDest (graphBase projectedLocals projected) d.2⟩)) := by
-  rcases destination with _ | ⟨ty, dest⟩
-  · exact trivial
-  cases dest with
-  | reg reg =>
-    have left : reg.id ∉ erasedRegisters certificate fn := by
-      intro erased
-      obtain ⟨component, member, used⟩ := List.mem_flatMap.mp erased
-      obtain ⟨included, fnEq⟩ := List.mem_filter.mp member
-      have mentions : SSAOp.mentionsZST component
-        (.located origin (.call callee (some ⟨ty, SSADest.reg reg⟩) args checks) : SSAOp lang) = true := by
-        unfold SSAOp.mentionsZST
-        refine Bool.or_eq_true_iff.mpr (.inr (List.any_eq_true.mpr ⟨(reg.id, ty), ?_,
-          List.contains_iff_mem.mpr used⟩))
-        exact List.mem_append_left _ (by simp [SSAOp.defs, opDefs, destDefs])
-      exact List.find?_eq_none.mp retained component included (Bool.and_eq_true_iff.mpr ⟨fnEq, mentions⟩)
-    exact ⟨rfl, placeImage_of_register certificate fn _ _ reg left⟩
-  | place place =>
-    have checked := source_function_formation formed found
-    obtain ⟨_, _, _, _, _, _, _, _, blocks⟩ := checked
-    have blockCheck := blocks _ (List.mem_map_of_mem inGraph)
-    have instrCheck := (blockCheck.2.2.2.2 _ (List.mk_mem_zipIdx_iff_getElem?.mpr fetch)).1
-    have placeCheck : placeValid language locals place = true := by
-      simp only [ssaOpLocalOk, SSAInst.formationFacts, InstructionFacts.check,
-        Option.toList_some, List.flatMap_cons, SSADest.formationOperands, List.flatMap_nil,
-        List.append_nil, List.all_append, List.all_cons, OperandFact.check, List.all_nil,
-        Bool.and_true, Bool.and_eq_true] at instrCheck
-      exact instrCheck.2.1.2
-    have kept : place.root ∉ erasedRoots certificate fn :=
-      keptOperation_root_kept retained (by simp [SSAOp.placeRoots, SSADest.roots])
-    cases declared : AList.lookup locals place.root with
-    | none => simp [placeValid, declared] at placeCheck
-    | some rootTy => exact ⟨rfl, framePlaceImage_of_local declared kept⟩
+  refine ⟨destination, ?_, by cases destination <;> rfl, by cases destination <;> rfl⟩
+  intro d member
+  apply retained_destination formed found inGraph fetch retained
+  · intro v defined
+    cases destination with
+    | none => cases member
+    | some dest =>
+      obtain rfl := List.mem_singleton.mp member
+      exact defined
+  · intro root named
+    simp only [SSAOp.placeRoots]
+    exact List.mem_flatMap.mpr ⟨d, member, named⟩
+  · intro fact listed
+    simp only [SSAInst.formationFacts]
+    exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨d, member, listed⟩)
 
 /-- A retained call reads the same arguments in order, including moves.
 After the reads, the actual continuation saves the advanced caller frame
@@ -1090,7 +1110,7 @@ theorem RegisterRenaming.retainedCallEntry {certificate : List ZSTComponent} {ss
     change AList.lookup ssa.functions afterRead.frame = some (callerLocals, callerGraph) at callerFound
     rw [point.frame, found] at callerFound
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj callerFound)
-    change DestinationRenaming (framePlaceImage certificate afterRead.frame locals graph) _ _
+    change DestinationRenaming certificate afterRead.frame locals graph _ _
     rw [point.frame]
     exact retained_call_destination formed found inGraph fetch retained
 
