@@ -98,19 +98,22 @@ See the [stack policy decision](../decisions.md#amendment-2026-12-06-stack-budge
 | LLVM | The registered emitter theorem uses `P_registered_print` (`P_print` at the exact output). Source-to-module composition is open. | Declarative source spec to the LLVM module pair (`component.ll` and `launcher.ll`), with its registered premises. |
 
 No registered image claim binds a build's files to its native image on either
-backend. On LCB, the step
-from the registered output (the `LCBInput` carrier, not the files `lcb_body.s`
-and `lcb_rt.ssa`) to the linked image is proved under the LCB premises below
-(`Concrete.Slice0EndToEnd.registered_lcb_image`), but no production native
-reference instantiates them. On LLVM, `Concrete.Chain.llvm_sourceImage` reaches
-the linked image from the written module pair under the LLVM premises below,
-taking as a hypothesis the source-to-module correspondence that no theorem
-proves yet (ISS-0156).
+backend. On LCB, `Concrete.Slice0EndToEnd.registered_lcb_image` proves that the
+linked image of every build whose handoff consumes the registered output exactly
+(`Concrete.Premises.RegistryLCBHandoffs`) refines that output (the `LCBInput`
+carrier, not the files `lcb_body.s` and `lcb_rt.ssa`) under the LCB premises
+below. On LLVM, `Concrete.Chain.llvm_sourceImage` relates a source program's
+observations, not its traces, to the modeled process of a build's linked image.
+It takes as hypotheses source safety, the source-to-module behavioral
+correspondence that no theorem proves yet (ISS-0156) and the LLVM premises below
+at an `LLVMInput` carrier. It takes no build handoff, so it does not tie that
+carrier or image to the files a build writes. No production native reference
+instantiates the premises of either theorem.
 The planned conditional claim applies to the exact linked `lcb.exe` or
 `llvm.exe` bytes produced by the build for its target (x86_64 Linux, AArch64
 Linux or Apple Silicon macOS), under the applicable named premises below.
 Real machine code and OS execution remain outside the proved endpoints.
-See the [current registered theorem coverage](../../Concrete/README.md#the-end-to-end-theorem).
+See the [current registered theorem coverage](../../Concrete/README.md#the-source-to-lcb-theorem).
 Run `.lake/build/bin/concrete facts` for the current theorem coverage and premises.
 
 CI independently re-checks all theorems of `ConcreteSpec`,
@@ -140,7 +143,8 @@ declarations match Lean's environment.
   fidelity remains an open assumption. On macOS, the release must name
   `dyld` and `libSystem` fidelity explicitly.
 - `P_build_orchestration` binds the driver's actual invocations and retained
-  inputs to the build handoffs, including the current Bash and Python helpers.
+  inputs to the build handoffs: the Lean runner records the native invocations
+  and bytes, and accepted traces establish the exact handoffs.
   `P_digest_binding` covers collision resistance for replay digests and
   published artifact inventories.
 - The distributed tool relies on `P_lean_kernel`, `P_lean_compiler` and
