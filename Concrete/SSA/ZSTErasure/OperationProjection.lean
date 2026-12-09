@@ -1376,4 +1376,126 @@ theorem RegisterRenaming.retainedDestructureStep {certificate : List ZSTComponen
   related.retainedStep found blockFound fetch retained fun exhausting =>
     related.destructureOutcome valid formed found blockFound fetch retained exhausting
 
+/-- A retained synthetic transfer reads its operands in order, places them in
+its retained materialized destinations in either outcome mode, and advances. -/
+theorem RegisterRenaming.transferOutcome {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == source.block) = some block)
+    {site : CFGSite} {dests : List (Sigma (Place language.operands.Ty))}
+    {args : List (Sigma (SSARead language.operands.Ty lang.literal))}
+    (fetch : block.body[source.instruction]? = some (.synthetic site (.transfer dests args)))
+    (retained : owner certificate source.frame (.synthetic site (.transfer dests args) : SSAOp lang) = none)
+    (exhausting : Bool) :
+    let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+    let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+    let op : SSAOp lang := .synthetic site (.transfer dests args)
+    let left := decodeRegOp (graphBase locals graph) op
+    let right := decodeRegOp (graphBase projectedLocals projected) op
+    (∀ after, ssa.regView.opStep source after left exhausting →
+      ∃ after', (erase certificate ssa).regView.opStep target after' right exhausting ∧
+        (exhausting = false → RegisterRenaming certificate ssa after after')) ∧
+    (∀ after', (erase certificate ssa).regView.opStep target after' right exhausting →
+      ∃ after, ssa.regView.opStep source after left exhausting ∧
+        (exhausting = false → RegisterRenaming certificate ssa after after')) := by
+  have inGraph := List.mem_of_find?_eq_some blockFound
+  let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+  let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+  let base := graphBase locals graph
+  let base' := graphBase projectedLocals projected
+  let old := ssa.regView.metaView
+  let slots : List (Sigma (SSADest language.operands.Ty)) := dests.map fun d => ⟨d.1, .place d.2⟩
+  have localOk := retained_instruction_localOk formed found inGraph fetch
+  simp only [ssaOpLocalOk, Bool.and_eq_true, List.all_eq_true] at localOk
+  have kept : ∀ d ∈ slots, DestRetained certificate source.frame locals graph d := by
+    intro d member
+    obtain ⟨dest, listed, rfl⟩ := List.mem_map.mp member
+    have rootKept := keptOperation_root_kept retained (root := dest.2.root)
+      (List.mem_map_of_mem (f := fun d : Sigma (Place language.operands.Ty) => d.2.root) listed)
+    have placeOk := localOk.1.2 dest listed
+    cases declared : AList.lookup locals dest.2.root with
+    | none => simp [placeValid, declared] at placeOk
+    | some nominal => exact ⟨⟨nominal, declared⟩, rootKept⟩
+  have declaredArgs : ∀ arg ∈ args, ∀ reg, arg.2 = .value reg →
+      ⟨arg.1, reg⟩ ∈ graphDefs graph ∧ reg.id ∉ erasedRegisters certificate source.frame := by
+    rintro ⟨argTy, read⟩ member reg eq
+    change read = .value reg at eq
+    rw [eq] at member
+    exact retained_instruction_use formed found inGraph fetch retained
+      (List.mem_filterMap.mpr ⟨⟨argTy, .value reg⟩, member, rfl⟩)
+  have reads := related.readSSAOperands valid formed found args declaredArgs
+  have params (b : Nat) : (dests.map fun d =>
+      (⟨d.1, ⟨d.2, .materialized⟩⟩ : Sigma (MemoryPlace language.operands.Ty))) = destParamsAt b slots := by
+    simp only [slots, destParamsAt, List.map_map]
+    rfl
+  have types (b : Nat) : (args.map (BIR.operand (lang := lang) b)).map Sigma.fst = args.map Sigma.fst := by
+    simp only [List.map_map]
+    rfl
+  have placement {values : List language.operands.Val} {left right : MemoryRegisters language profile}
+      (ran : old.readOperands (args.map (BIR.operand base)) source = some (values, left))
+      (image : RegisterRenaming certificate ssa left right) :
+      let new := (erase certificate ssa).regView.metaView
+      (∀ saved, old.ParamOutcome (destParamsAt base slots) values left saved exhausting →
+        ∃ saved', new.ParamOutcome (destParamsAt base' slots) values right saved' exhausting ∧
+          (exhausting = false → RegisterRenaming certificate ssa saved saved')) ∧
+      (∀ saved', new.ParamOutcome (destParamsAt base' slots) values right saved' exhausting →
+        ∃ saved, old.ParamOutcome (destParamsAt base slots) values left saved exhausting ∧
+          (exhausting = false → RegisterRenaming certificate ssa saved saved')) := by
+    have fn := (Memory.readOperands_frame ran).frame
+    have placed := image.destOutcome valid formed (fn.symm ▸ found) _ (fn.symm ▸ kept) values exhausting
+    simp only [fn] at placed
+    exact placed
+  have finish {values : List language.operands.Val} {left saved saved' : MemoryRegisters language profile}
+      (ran : old.readOperands (args.map (BIR.operand base)) source = some (values, left))
+      (stored : old.ParamOutcome (destParamsAt base slots) values left saved exhausting)
+      (image : exhausting = false → RegisterRenaming certificate ssa saved saved') :
+      exhausting = false → RegisterRenaming certificate ssa saved.advance saved'.advance := by
+    intro normal
+    have first := Memory.readOperands_frame ran
+    have point := Concrete.Memory.SSARenaming.paramOutcomePoint stored
+    have frame := point.2.2.1.trans first.frame
+    exact (image normal).advance (frame.symm ▸ found) ((point.1.trans first.block).symm ▸ blockFound)
+      ((point.2.1.trans first.instruction).symm ▸ fetch) (frame.symm ▸ retained)
+  dsimp only
+  simp only [decodeRegOp, RegView.opStep]
+  constructor
+  · rintro _ ⟨values, left, saved, ran, typed, stored, rfl⟩
+    obtain ⟨right, run, image⟩ := reads.forward ran
+    rw [params] at stored
+    obtain ⟨saved', stored', savedImage⟩ := (placement ran image).1 _ stored
+    refine ⟨_, ⟨values, right, saved', run, (types _).trans ((types _).symm.trans typed), ?_, rfl⟩,
+      finish ran stored savedImage⟩
+    rw [params]
+    exact stored'
+  · rintro _ ⟨values, right, saved', run, typed, stored', rfl⟩
+    obtain ⟨left, ran, image⟩ := reads.backward run
+    rw [params] at stored'
+    obtain ⟨saved, stored, savedImage⟩ := (placement ran image).2 _ stored'
+    refine ⟨_, ⟨values, left, saved, ran, (types _).trans ((types _).symm.trans typed), ?_, rfl⟩,
+      finish ran stored savedImage⟩
+    rw [params]
+    exact stored
+
+/-- A fetched retained synthetic transfer transports through the actual
+register-view step, including exhaustion of its destinations. -/
+theorem RegisterRenaming.retainedTransferStep {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == source.block) = some block)
+    {site : CFGSite} {dests : List (Sigma (Place language.operands.Ty))}
+    {args : List (Sigma (SSARead language.operands.Ty lang.literal))}
+    (fetch : block.body[source.instruction]? = some (.synthetic site (.transfer dests args)))
+    (retained : owner certificate source.frame (.synthetic site (.transfer dests args) : SSAOp lang) = none) :
+    (∀ after, ssa.regView.Step source after →
+      ∃ after', (erase certificate ssa).regView.Step target after' ∧
+        RegisterRenaming certificate ssa after after') ∧
+    (∀ after', (erase certificate ssa).regView.Step target after' →
+      ∃ after, ssa.regView.Step source after ∧ RegisterRenaming certificate ssa after after') :=
+  related.retainedStep found blockFound fetch retained fun exhausting =>
+    related.transferOutcome valid formed found blockFound fetch retained exhausting
+
 end Concrete.SSA.ZSTErasure

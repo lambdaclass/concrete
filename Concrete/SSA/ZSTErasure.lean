@@ -57,7 +57,8 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    `RegisterRenaming.retainedStep` lifts a transport in both outcome modes to
    the actual step. `RegisterRenaming.retainedDestructureStep` transports
    register and materialized destructures through the aggregate read, the field
-   checks and the placement of every binding.
+   checks and the placement of every binding, and
+   `RegisterRenaming.retainedTransferStep` transports synthetic transfers.
    `ZSTErasure/OperationProjection.RegisterRenaming.retainedOpTrap` transports
    `RegView.opTrap` at the decoded retained instruction, including its origin.
    `ZSTErasure/ControlProjection.RegisterRenaming.controlFlowOutcome` relates
@@ -108,7 +109,6 @@ output's formation and the account check (`pass_sound`). It is not registered ye
      At return, transport `Memory.EndLocals`
      and use the saved `DestinationRenaming` from `CallerRenaming.returnCheckpoint`
      for the placement.
-   - Cover the remaining retained instruction: synthetic transfers.
    - Assemble the ranked stuttering simulation and prove target safety, finite
      result matching, and infinite-trace matching.
 
