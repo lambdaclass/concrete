@@ -124,20 +124,8 @@ theorem RegisterRenaming.registerOpStep {certificate : List ZSTComponent} {ssa :
     rw [eq] at member
     exact retained_instruction_use formed found inGraph fetch retained
       (List.mem_filterMap.mpr ⟨⟨argTy, .value r⟩, member, rfl⟩)
-  have defined : ⟨ty, reg⟩ ∈ graphDefs graph := by
-    apply List.mem_flatMap.mpr
-    exact ⟨block, inGraph, List.mem_append_right _ (List.mem_flatMap.mpr
-      ⟨op, List.mem_of_getElem? fetch, by simp [op, opDefs, destDefs]⟩)⟩
-  have kept : reg.id ∉ erasedRegisters certificate source.frame := by
-    intro erased
-    obtain ⟨component, member, used⟩ := List.mem_flatMap.mp erased
-    obtain ⟨included, fnEq⟩ := List.mem_filter.mp member
-    have mentions : SSAOp.mentionsZST component op = true := by
-      unfold SSAOp.mentionsZST
-      exact Bool.or_eq_true_iff.mpr (.inr (List.any_eq_true.mpr
-        ⟨(reg.id, ty), List.mem_append_left _ (by simp [op, SSAOp.defs, opDefs, destDefs]),
-          List.contains_iff_mem.mpr used⟩))
-    exact List.find?_eq_none.mp retained component included (Bool.and_eq_true_iff.mpr ⟨fnEq, mentions⟩)
+  have destination : ⟨ty, reg⟩ ∈ opDefs op := by simp [op, opDefs, destDefs]
+  obtain ⟨defined, kept⟩ := retained_instruction_definition inGraph fetch retained destination
   have addressDeclarations := retained_operation_addresses formed found inGraph fetch retained
   let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
   let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
@@ -322,5 +310,76 @@ theorem RegisterRenaming.registerOpOutcome {certificate : List ZSTComponent} {ss
       ∃ after, ssa.regView.StepOutcome source after exhausting ∧ RegisterRenaming certificate ssa after after') := by
   exact related.retainedOutcome found blockFound fetch retained exhausting
     (by exact related.registerOpStep valid formed found blockFound fetch retained exhausting)
+
+/-- A fetched synthetic load transports its materialized read, virtual
+parameter placement and cursor advancement in both directions. -/
+theorem RegisterRenaming.retainedLoadOutcome {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == source.block) = some block)
+    {site : CFGSite} {mode : ReadMode} {ty : language.operands.Ty}
+    {reg : SSAValue _ ty} {place : Place _ ty}
+    (fetch : block.body[source.instruction]? = some (.synthetic site (.load mode reg place)))
+    (retained : owner certificate source.frame (.synthetic site (.load mode reg place) : SSAOp lang) = none)
+    (exhausting : Bool) :
+    (∀ after, ssa.regView.StepOutcome source after exhausting →
+      ∃ after', (erase certificate ssa).regView.StepOutcome target after' exhausting ∧
+        RegisterRenaming certificate ssa after after') ∧
+    (∀ after', (erase certificate ssa).regView.StepOutcome target after' exhausting →
+      ∃ after, ssa.regView.StepOutcome source after exhausting ∧ RegisterRenaming certificate ssa after after') := by
+  apply related.retainedOutcome found blockFound fetch retained exhausting
+  let op : SSAOp lang := .synthetic site (.load mode reg place)
+  have inGraph := List.mem_of_find?_eq_some blockFound
+  have destination : ⟨ty, reg⟩ ∈ opDefs op := by simp [op, opDefs]
+  obtain ⟨defined, kept⟩ := retained_instruction_definition inGraph fetch retained destination
+  have placeChecked : placeValid language locals place = true :=
+    retained_instruction_localOk formed found inGraph fetch
+  have rootKept : place.root ∉ erasedRoots certificate source.frame :=
+    keptOperation_root_kept retained (by simp [SSAOp.placeRoots])
+  have declared : ∃ nominal, AList.lookup locals place.root = some nominal := by
+    cases lookup : AList.lookup locals place.root with
+    | none => simp [placeValid, lookup] at placeChecked
+    | some nominal => exact ⟨nominal, rfl⟩
+  obtain ⟨nominal, declared⟩ := declared
+  have reads := related.readMaterialized formed found declared rootKept mode
+  let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+  let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+  let old := ssa.regView.metaView
+  let new := (erase certificate ssa).regView.metaView
+  let read : MemoryRead _ lang.literal ty := mode.toMemoryRead ⟨place, .materialized⟩
+  have write {value : language.operands.Val} {left right : MemoryRegisters language profile}
+      (ran : old.readValue source read = some (value, left))
+      (image : RegisterRenaming certificate ssa left right) :=
+    image.registerParam valid formed ((Memory.readValue_frame ran).frame.symm ▸ found)
+      defined ((Memory.readValue_frame ran).frame.symm ▸ kept) value exhausting
+  have finish {value : language.operands.Val} {left saved saved' : MemoryRegisters language profile}
+      (ran : old.readValue source read = some (value, left))
+      (stored : old.ParamOutcome [⟨ty, BIR.register (graphBase locals graph) reg⟩]
+        [value] left saved exhausting)
+      (image : RegisterRenaming certificate ssa saved saved') :
+      RegisterRenaming certificate ssa saved.advance saved'.advance := by
+    have readPoint := Memory.readValue_frame ran
+    have point := Concrete.Memory.SSARenaming.paramOutcomePoint stored
+    have frame := point.2.2.1.trans readPoint.frame
+    exact image.advance (frame.symm ▸ found) ((point.1.trans readPoint.block).symm ▸ blockFound)
+      ((point.2.1.trans readPoint.instruction).symm ▸ fetch) (frame.symm ▸ retained)
+  simp only [decodeRegOp, RegView.opStep]
+  constructor
+  · rintro after ⟨value, left, saved, ran, stored, rfl⟩
+    obtain ⟨right, ran', image⟩ := reads.forward ran
+    have placeValue := write ran image
+    dsimp only at placeValue
+    simp only [(Memory.readValue_frame ran).frame] at placeValue
+    obtain ⟨saved', stored', savedImage⟩ := placeValue.1 _ stored
+    exact ⟨_, ⟨value, right, saved', ran', stored', rfl⟩, finish ran stored savedImage⟩
+  · rintro after ⟨value, right, saved', ran', stored', rfl⟩
+    obtain ⟨left, ran, image⟩ := reads.backward ran'
+    have placeValue := write ran image
+    dsimp only at placeValue
+    simp only [(Memory.readValue_frame ran).frame] at placeValue
+    obtain ⟨saved, stored, savedImage⟩ := placeValue.2 _ stored'
+    exact ⟨_, ⟨value, left, saved, ran, stored, rfl⟩, finish ran stored savedImage⟩
 
 end Concrete.SSA.ZSTErasure

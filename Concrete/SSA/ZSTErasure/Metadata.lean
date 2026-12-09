@@ -81,6 +81,30 @@ theorem erase_keptLocal_metadata {certificate : List ZSTComponent} {ssa : SSA la
   exact ⟨Concrete.Memory.SSARenaming.registerType_of_local located target,
     Concrete.Memory.SSARenaming.registerClass_of_local located target⟩
 
+/-- The added writable register keys on either side cannot affect a retained
+local's mutability. The erasure's mutable-root table also keeps that local. -/
+theorem erase_keptLocal_mutable {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (formed : ssa.RegisterFormation (language := language))
+    {fn : FnId} {locals graph} (functionFound : AList.lookup ssa.functions fn = some (locals, graph))
+    {root : PlaceId} {ty : language.operands.Ty} (declared : AList.lookup locals root = some ty)
+    (kept : root ∉ erasedRoots certificate fn) :
+    (((erase certificate ssa).regView.metaView.mutableLocals.lookup fn).getD []).contains root =
+      ((ssa.regView.metaView.mutableLocals.lookup fn).getD []).contains root := by
+  have unique := formed.formed.functionsNodup
+  have projectedUnique : (List.map Prod.fst (erase certificate ssa).functions).Nodup := by
+    simpa [erase, List.map_map, Function.comp_def] using unique
+  let retain (owner : FnId) (key : PlaceId) := !(erasedRoots certificate owner).contains key
+  have keep : retain fn root = true := by simpa [retain, List.contains_eq_mem] using kept
+  have target : AList.lookup (locals.filter (fun row => retain fn row.1)) root = some ty :=
+    (lookup_filterOnKeys locals (retain fn) root keep).trans declared
+  rw [Concrete.Memory.SSARenaming.registerMutable_of_local projectedUnique
+      (erase_function_lookup functionFound) target,
+    Concrete.Memory.SSARenaming.registerMutable_of_local unique functionFound declared]
+  change ((AList.lookup (List.map (fun row => (row.1, row.2.filter (retain row.1)))
+    ssa.mutableLocals) fn).getD []).contains root = _
+  rw [lookup_mapOnKeys ssa.mutableLocals (fun owner roots => roots.filter (retain owner)) fn]
+  cases AList.lookup ssa.mutableLocals fn <;> simp [keep]
+
 /-- Filtering the body keeps a retained register definition with its original type.
 The decoded register root changes by the difference between the two frame bases. -/
 theorem erase_keptRegister_class

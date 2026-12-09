@@ -921,6 +921,38 @@ private theorem source_function_formation {ssa : SSA lang profile} {fn : FnId} {
   exact checked.2.2.2.2.2.2.2.2.2.2 (fn, locals, normalizeSSAGraph graph)
     (List.mem_map_of_mem (AList.lookup_mem found))
 
+/-- The fetched instruction supplies both the declaration and retention of
+each of its decoded register destinations. -/
+theorem retained_instruction_definition {certificate : List ZSTComponent} {fn : FnId}
+    {graph : SSAGraph lang} {block : SSABlock lang} (inGraph : block ∈ graph.blocks.toList)
+    {pc : Nat} {op : SSAOp lang} (fetch : block.body[pc]? = some op)
+    (retained : owner certificate fn op = none) {ty : language.operands.Ty} {reg : SSAValue _ ty}
+    (defined : ⟨ty, reg⟩ ∈ opDefs op) :
+    ⟨ty, reg⟩ ∈ graphDefs graph ∧ reg.id ∉ erasedRegisters certificate fn := by
+  constructor
+  · exact List.mem_flatMap.mpr ⟨block, inGraph, List.mem_append_right _ (List.mem_flatMap.mpr
+      ⟨op, List.mem_of_getElem? fetch, defined⟩)⟩
+  · intro erased
+    obtain ⟨component, member, used⟩ := List.mem_flatMap.mp erased
+    obtain ⟨included, fnEq⟩ := List.mem_filter.mp member
+    have mentions : SSAOp.mentionsZST component op = true := by
+      unfold SSAOp.mentionsZST
+      exact Bool.or_eq_true_iff.mpr (.inr (List.any_eq_true.mpr
+        ⟨(reg.id, ty), List.mem_append_left _
+          (List.mem_map.mpr ⟨⟨ty, reg⟩, defined, rfl⟩), List.contains_iff_mem.mpr used⟩))
+    exact List.find?_eq_none.mp retained component included (Bool.and_eq_true_iff.mpr ⟨fnEq, mentions⟩)
+
+/-- Formation validates the local places at the actual fetch. -/
+theorem retained_instruction_localOk {ssa : SSA lang profile}
+    (formed : ssa.RegisterFormation (language := language))
+    {fn : FnId} {locals graph} (found : AList.lookup ssa.functions fn = some (locals, graph))
+    {block : SSABlock lang} (inGraph : block ∈ graph.blocks.toList)
+    {pc : Nat} {op : SSAOp lang} (fetch : block.body[pc]? = some op) :
+    ssaOpLocalOk language ssa.declarations profile.memoryTarget ssa.signatures locals op = true := by
+  obtain ⟨_, _, _, _, _, _, _, _, blocks⟩ := source_function_formation formed found
+  have blockCheck := blocks _ (List.mem_map_of_mem inGraph)
+  exact (blockCheck.2.2.2.2 (op, pc) (List.mk_mem_zipIdx_iff_getElem?.mpr fetch)).1
+
 /-- Every register used at a retained fetched instruction has a surviving
 definition of the type of that use. -/
 theorem retained_instruction_use {certificate : List ZSTComponent} {ssa : SSA lang profile}

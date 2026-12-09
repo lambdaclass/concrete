@@ -65,21 +65,26 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    `ZSTErasure/Retained.RegisterRenaming.step_of_outcomes` lifts both outcome
    modes to the actual `RegView.Step`, setting only the exhaustion bit when
    placement exhausts.
+   `ZSTErasure/AddressProjection.RegisterRenaming.readMaterialized` transports
+   retained materialized reads by their declared place images, including field
+   moves and whole-root ownership updates.
+   `ZSTErasure/OperationProjection.RegisterRenaming.retainedLoadOutcome` lifts
+   that read through the synthetic load's register placement and cursor advance.
 
    The retained-step proof still needs the following local obligations:
    - `ZSTErasure/WriteProjection.RegisterRenaming.writeRegister` transports
      `Memory.Writes`, including its `StoresValue` check, for virtual destinations.
      `RegisterRenaming.registerParam` transports singleton register placement
      and excludes exhaustion of a virtual destination.
-     Transport retained materialized reads (including field moves) and materialized
-     writes using the declared place's key image. Lift the lifetime and write rules
+     Transport retained materialized writes using the declared place's key image.
+     Lift the lifetime and write rules
      to `Memory.ParamOutcome`, proving the placement and exhaustion cases in both
      directions for returns. At return, transport `Memory.EndLocals`
      and use the saved `DestinationRenaming` from `CallerRenaming.returnCheckpoint`
      for the placement.
    - Cover the remaining retained instructions: operations with place destinations,
      add-with-overflow, register and materialized destructures, assignments, lifetime
-     starts and ends, and synthetic transfers and loads.
+     starts and ends, and synthetic transfers.
    - Assemble the ranked stuttering simulation and prove target safety, finite
      result matching, and infinite-trace matching.
 

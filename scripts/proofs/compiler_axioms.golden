@@ -5128,6 +5128,8 @@ Concrete.Memory.SSARenaming.registerControl_unique	Quot.sound propext
 Concrete.Memory.SSARenaming.registerGraph	Quot.sound propext
 Concrete.Memory.SSARenaming.registerJump_of_reads	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.registerMutable_of_def	Quot.sound propext
+Concrete.Memory.SSARenaming.registerMutable_of_local	Quot.sound propext
+Concrete.Memory.SSARenaming.registerMutable_of_local._proof_1_3	Quot.sound propext
 Concrete.Memory.SSARenaming.registerOperandValues_of_readOperands	Classical.choice Quot.sound propext
 Concrete.Memory.SSARenaming.registerParam_of_available	Quot.sound propext
 Concrete.Memory.SSARenaming.registerParams_of_coverage	Classical.choice Quot.sound propext	+1 simp auxiliaries
@@ -6059,6 +6061,7 @@ Concrete.SSA.ZSTErasure.RegisterRenaming.effects	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.exhausted	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.forget	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.frame	Quot.sound propext
+Concrete.SSA.ZSTErasure.RegisterRenaming.loadMaterializedValue	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.nextAddressId	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.operation	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.operationStore	Quot.sound propext
@@ -6066,6 +6069,7 @@ Concrete.SSA.ZSTErasure.RegisterRenaming.ownership	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.prepareAddresses	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.prepareAndResolve	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.readLiteral	Quot.sound propext
+Concrete.SSA.ZSTErasure.RegisterRenaming.readMaterialized	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.readOperands	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.readRegisterCopy	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.readRegisterMove	Quot.sound propext
@@ -6079,6 +6083,7 @@ Concrete.SSA.ZSTErasure.RegisterRenaming.registerParams	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.registerWriteReady	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.retainedCallEntry	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.retainedCallOutcome	Classical.choice Quot.sound propext
+Concrete.SSA.ZSTErasure.RegisterRenaming.retainedLoadOutcome	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.retainedOpTrap	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.retainedOutcome	Quot.sound propext
 Concrete.SSA.ZSTErasure.RegisterRenaming.step_of_outcomes	Quot.sound propext
@@ -6118,6 +6123,7 @@ Concrete.SSA.ZSTErasure.erase_initial_image._proof_1_1	Quot.sound propext
 Concrete.SSA.ZSTErasure.erase_initial_image._proof_1_2	Quot.sound propext
 Concrete.SSA.ZSTErasure.erase_initial_renaming	Classical.choice Quot.sound propext
 Concrete.SSA.ZSTErasure.erase_keptLocal_metadata	Quot.sound propext
+Concrete.SSA.ZSTErasure.erase_keptLocal_mutable	Quot.sound propext
 Concrete.SSA.ZSTErasure.erase_keptRegister_class	Quot.sound propext
 Concrete.SSA.ZSTErasure.erase_keptRegister_metadata	Quot.sound propext
 Concrete.SSA.ZSTErasure.erase_layoutAt_kept	Quot.sound propext
@@ -6165,6 +6171,8 @@ Concrete.SSA.ZSTErasure.readWholeMove	Quot.sound propext
 Concrete.SSA.ZSTErasure.registerView_block_lookup	Quot.sound propext
 Concrete.SSA.ZSTErasure.registerView_body_inv	Quot.sound propext
 Concrete.SSA.ZSTErasure.retained_call_destination	Quot.sound propext
+Concrete.SSA.ZSTErasure.retained_instruction_definition	Quot.sound propext
+Concrete.SSA.ZSTErasure.retained_instruction_localOk	Quot.sound propext
 Concrete.SSA.ZSTErasure.retained_instruction_use	Quot.sound propext
 Concrete.SSA.ZSTErasure.retained_operation_addresses	Quot.sound propext
 Concrete.SSA.ZSTErasure.retained_terminator_use	Quot.sound propext
@@ -11257,6 +11265,7 @@ _private.Concrete.Memory.SSARenamingSteps.0.Concrete.Memory.SSARenaming.write_de
 _private.Concrete.Memory.SSARenamingSteps.0.Concrete.Memory.SSARenaming.write_preserves_initialized_unique	Quot.sound propext
 _private.Concrete.Memory.SSARenamingSteps.0.Option.bind.match_1.eq_1	
 _private.Concrete.Memory.SSARenamingSteps.0.Option.bind.match_1.eq_2	
+_private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSARenaming.lookup_fold_registers	Quot.sound propext	+2 simp auxiliaries
 _private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.AddKind.checked.inj	
 _private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.AddKind.checked.injEq	propext
 _private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.AddKind.checked.sizeOf_spec	
@@ -11325,15 +11334,12 @@ _private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.instruc
 _private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.instructionRowsMetered._proof_2	
 _private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.instructionRowsMetered._proof_3	
 _private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.locatePairs.eq_1	Quot.sound propext
-_private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.lookup_fold_registers	Quot.sound propext	+2 simp auxiliaries
 _private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.matchFunctionAdds._proof_1	Quot.sound propext
 _private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.matchFunctionAdds._proof_2	Quot.sound propext
 _private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.matching_sound	Quot.sound propext
 _private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.mem_instructionRows	Quot.sound propext	+2 simp auxiliaries
 _private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.mem_keyedBucket	Quot.sound propext	+1 simp auxiliaries
 _private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.mem_reserveResidualFirst	Quot.sound propext
-_private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.mutable_of_local	Quot.sound propext
-_private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.mutable_of_local._proof_1_3	Quot.sound propext
 _private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.orderSources._proof_1	Quot.sound propext
 _private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.orderSources._proof_2	Quot.sound propext
 _private.Concrete.Memory.SSAStaticCheck.0.Concrete.Memory.SSAStaticCheck.orderSources._proof_3	Quot.sound propext
@@ -12364,6 +12370,16 @@ _private.Concrete.SSA.ZSTErasure.AddressIsolation.0.Concrete.SSA.ZSTErasure.reac
 _private.Concrete.SSA.ZSTErasure.AddressIsolation.0.Concrete.SSA.ZSTErasure.read_addresses	Quot.sound propext
 _private.Concrete.SSA.ZSTErasure.AddressIsolation.0.Concrete.SSA.ZSTErasure.registerView_allowedAddresses	Quot.sound propext
 _private.Concrete.SSA.ZSTErasure.AddressIsolation.0.Concrete.SSA.ZSTErasure.resolved_materialized	Quot.sound propext
+_private.Concrete.SSA.ZSTErasure.AddressProjection.0.Concrete.SSA.ZSTErasure.MaterializedAccess.initialized	Quot.sound propext
+_private.Concrete.SSA.ZSTErasure.AddressProjection.0.Concrete.SSA.ZSTErasure.MaterializedAccess.layout	Quot.sound propext
+_private.Concrete.SSA.ZSTErasure.AddressProjection.0.Concrete.SSA.ZSTErasure.MaterializedAccess.live	Quot.sound propext
+_private.Concrete.SSA.ZSTErasure.AddressProjection.0.Concrete.SSA.ZSTErasure.MaterializedAccess.provenance	Quot.sound propext
+_private.Concrete.SSA.ZSTErasure.AddressProjection.0.Concrete.SSA.ZSTErasure.MaterializedAccess.range	Quot.sound propext
+_private.Concrete.SSA.ZSTErasure.AddressProjection.0.Concrete.SSA.ZSTErasure.MaterializedAccess.valid	Quot.sound propext
+_private.Concrete.SSA.ZSTErasure.AddressProjection.0.Concrete.SSA.ZSTErasure.MaterializedAccess.zero	Quot.sound propext
+_private.Concrete.SSA.ZSTErasure.AddressProjection.0.Concrete.SSA.ZSTErasure.MaterializedAccess.zeroValue	Quot.sound propext
+_private.Concrete.SSA.ZSTErasure.AddressProjection.0.Concrete.SSA.ZSTErasure.RegisterRenaming.moveMaterializedState	Quot.sound propext
+_private.Concrete.SSA.ZSTErasure.AddressProjection.0.Concrete.SSA.ZSTErasure.erase_materialized_access	Quot.sound propext
 _private.Concrete.SSA.ZSTErasure.AddressProjection.0.Concrete.SSA.ZSTErasure.kept_local_image	Quot.sound propext
 _private.Concrete.SSA.ZSTErasure.AddressProjection.0.Concrete.SSA.ZSTErasure.option_mapM_eq	Quot.sound propext
 _private.Concrete.SSA.ZSTErasure.ControlProjection.0.Concrete.Interfaces.RegView.StepOutcome.match_1.eq_1	propext

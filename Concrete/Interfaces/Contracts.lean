@@ -992,7 +992,7 @@ def ownerView (memory : Memory lang profile) (state : MemoryRegisters language p
 
 /-- Commit the root status from the spec transition to an existing instrumented
 slot. A field transition only changes the interpreter's field liveness. -/
-private def commitOwner (state : MemoryRegisters language profile) (root : PlaceId)
+def commitOwner (state : MemoryRegisters language profile) (root : PlaceId)
     (owners : Own.State) : Own.State :=
   match AList.lookup state.addressIds root with
   | none => state.ownership

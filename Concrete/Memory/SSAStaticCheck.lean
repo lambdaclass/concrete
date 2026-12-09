@@ -62,6 +62,56 @@ theorem registerType_of_local {ssa : SSA lang profile} {fn locals graph}
   rw [AList.lookup_map, found]
   exact AList.lookup_append_some localType
 
+private theorem lookup_fold_registers (fn : FnId) (root : PlaceId) :
+    ∀ (rows : AList FnId (List PlaceId)) (table : AList FnId (List PlaceId)),
+      (∀ regs, (fn, regs) ∈ rows → root ∉ regs) →
+      ((AList.lookup (rows.foldl (fun acc (key, regs) =>
+        if regs.isEmpty then acc
+        else (key, regs ++ (AList.lookup acc key).getD []) :: AList.erase acc key) table) fn).getD []).contains root =
+      ((AList.lookup table fn).getD []).contains root
+  | [], _, _ => rfl
+  | (key, regs) :: rows, table, disjoint => by
+    simp only [List.foldl_cons]
+    rw [lookup_fold_registers fn root rows _ (fun rs h => disjoint rs (List.mem_cons_of_mem _ h))]
+    cases regs with
+    | nil => rfl
+    | cons reg regs =>
+      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, AList.lookup]
+      by_cases same : key = fn
+      · subst key
+        rw [ite_eq_left rfl]
+        exact Bool.eq_iff_iff.mpr (by
+          simp only [List.contains_iff_mem, Option.getD_some, List.mem_append]
+          exact or_iff_right (disjoint _ List.mem_cons_self))
+      · simp [same, Ne.symm same, AList.lookup_erase]
+
+/-- Decoding adds writable register keys above the declared local roots. -/
+theorem registerMutable_of_local {language : CoreLanguage}
+    {lang : LoweringLanguage language.operands.Ty} {s : SSA lang profile} {fn locals graph root ty}
+    (unique : (List.map Prod.fst s.functions).Nodup)
+    (found : AList.lookup s.functions fn = some (locals, graph))
+    (localType : AList.lookup locals root = some ty) :
+    ((AList.lookup s.regView.metaView.mutableLocals fn).getD []).contains root =
+      ((AList.lookup s.mutableLocals fn).getD []).contains root := by
+  let rows : AList FnId (List PlaceId) := List.map (fun (key, ls, g) =>
+    (key, List.map Prod.fst (registerDecls (graphBase ls g) g))) s.functions
+  have disjoint : ∀ regs, (fn, regs) ∈ rows → root ∉ regs := by
+    intro regs member
+    obtain ⟨⟨key, ls, g⟩, row, eq⟩ := List.mem_map.mp member
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj ((AList.lookup_of_mem unique row).symm.trans found))
+    intro hit
+    obtain ⟨_, register, rootEq⟩ := List.mem_map.mp hit
+    obtain ⟨⟨_, value⟩, _, rfl⟩ := List.mem_map.mp register
+    have below := local_lt_graphBase (g := g) (AList.lookup_mem localType)
+    change root.id < graphBase ls g at below
+    have ids := congrArg PlaceId.id rootEq
+    change graphBase ls g + value.id = root.id at ids
+    omega
+  have membership := lookup_fold_registers fn root rows s.mutableLocals disjoint
+  simpa only [rows, List.foldl_map, SSA.regView, registerView, List.isEmpty_map] using membership
+
+
 end Concrete.Memory.SSARenaming
 
 namespace Concrete.Memory.SSAStaticCheck
@@ -991,53 +1041,6 @@ def checkFrameCompat (m : Mem slice profile) (s : Reg slice profile) (fn : FnId)
           ((AList.lookup m.mutableLocals fn).getD []).contains root)
     else true
 
-private theorem lookup_fold_registers (fn : FnId) (root : PlaceId) :
-    ∀ (rows : AList FnId (List PlaceId)) (table : AList FnId (List PlaceId)),
-      (∀ regs, (fn, regs) ∈ rows → root ∉ regs) →
-      ((AList.lookup (rows.foldl (fun acc (key, regs) =>
-        if regs.isEmpty then acc
-        else (key, regs ++ (AList.lookup acc key).getD []) :: AList.erase acc key) table) fn).getD []).contains root =
-      ((AList.lookup table fn).getD []).contains root
-  | [], _, _ => rfl
-  | (key, regs) :: rows, table, disjoint => by
-    simp only [List.foldl_cons]
-    rw [lookup_fold_registers fn root rows _ (fun rs h => disjoint rs (List.mem_cons_of_mem _ h))]
-    cases regs with
-    | nil => rfl
-    | cons reg regs =>
-      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, AList.lookup]
-      by_cases same : key = fn
-      · subst key
-        rw [ite_eq_left rfl]
-        exact Bool.eq_iff_iff.mpr (by
-          simp only [List.contains_iff_mem, Option.getD_some, List.mem_append]
-          exact or_iff_right (disjoint _ List.mem_cons_self))
-      · simp [same, Ne.symm same, AList.lookup_erase]
-
-private theorem mutable_of_local {s : Reg slice profile} {fn locals graph root ty}
-    (unique : (List.map Prod.fst s.functions).Nodup)
-    (found : AList.lookup s.functions fn = some (locals, graph))
-    (localType : AList.lookup locals root = some ty) :
-    ((AList.lookup (s.regView (language := sliceLanguage slice)).metaView.mutableLocals fn).getD []).contains root =
-      ((AList.lookup s.mutableLocals fn).getD []).contains root := by
-  let rows : AList FnId (List PlaceId) := List.map (fun (key, ls, g) =>
-    (key, List.map Prod.fst (registerDecls (graphBase ls g) g))) s.functions
-  have disjoint : ∀ regs, (fn, regs) ∈ rows → root ∉ regs := by
-    intro regs member
-    obtain ⟨⟨key, ls, g⟩, row, eq⟩ := List.mem_map.mp member
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj ((AList.lookup_of_mem unique row).symm.trans found))
-    intro hit
-    obtain ⟨_, register, rootEq⟩ := List.mem_map.mp hit
-    obtain ⟨⟨_, value⟩, _, rfl⟩ := List.mem_map.mp register
-    have below := local_lt_graphBase (g := g) (AList.lookup_mem localType)
-    change root.id < graphBase ls g at below
-    have ids := congrArg PlaceId.id rootEq
-    change graphBase ls g + value.id = root.id at ids
-    omega
-  have membership := lookup_fold_registers fn root rows s.mutableLocals disjoint
-  simpa only [rows, List.foldl_map, SSA.regView, registerView, List.isEmpty_map] using membership
-
 private def checkFrameRows (site : Occurrence)
     {locals physical : LocalTypes EarlyTy} {classes : AList PlaceId StorageClass}
     {sourceMutable targetMutable : List PlaceId}
@@ -1107,7 +1110,7 @@ def checkFrameMetered (m : Mem slice profile) (s : Reg slice profile) (site : Oc
       change (AList.lookup s.layouts site.fn >>= _) = _
       rw [(checkHeader_iff m s).mp header |>.2.2.1],
     fun root ty d c => by
-      rw [mutable_of_local unique target.property (facts root ty d c).1]
+      rw [SSARenaming.registerMutable_of_local unique target.property (facts root ty d c).1]
       rw [← targetMutable.property, ← sourceMutable.property]
       exact (facts root ty d c).2⟩⟩
 

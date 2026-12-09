@@ -15,18 +15,25 @@ private theorem kept_local_image {certificate : List ZSTComponent} {fn : FnId}
     framePlaceImage_of_local declared kept
   exact ⟨image, fun _ hit => framePlaceImage_kept_injective hit image⟩
 
-/-- A retained materialized address resolves identically once the actual source
-checkpoint has been projected. This includes liveness, partial moves, address
-identity, layout and byte-range checks. -/
-theorem erase_resolve_materialized {certificate : List ZSTComponent} {ssa : SSA lang profile}
+private structure MaterializedAccess (old new : Memory lang profile)
+    (p q : MemoryRegisters language profile) {ty : language.operands.Ty} (place : Place _ ty) : Prop where
+  live : q.live.contains place.root = p.live.contains place.root
+  initialized : Memory.initializedAt q place.root place.path = Memory.initializedAt p place.root place.path
+  provenance : AList.lookup q.addressIds place.root = AList.lookup p.addressIds place.root
+  layout : new.layoutAt q.frame place.root = old.layoutAt p.frame place.root
+  range : new.rangeAt q place = old.rangeAt p place
+  zero : new.zeroRoot q.frame place.root = old.zeroRoot p.frame place.root
+  zeroValue : AList.lookup q.zeroValues place.root = AList.lookup p.zeroValues place.root
+  valid : new.validPlace q ⟨place, .materialized⟩ = old.validPlace p ⟨place, .materialized⟩
+
+private theorem erase_materialized_access {certificate : List ZSTComponent} {ssa : SSA lang profile}
     {p q : MemoryRegisters language profile} {locals graph} {block : SSABlock lang}
     (functionFound : AList.lookup ssa.functions p.frame = some (locals, graph))
     (frame : q.toMemoryFrame = frameImage certificate locals graph block p.toMemoryFrame)
-    (bytes : q.bytes = p.bytes) {ty : language.operands.Ty} {place : Place _ ty} {nominal : language.operands.Ty}
+    {ty : language.operands.Ty} {place : Place _ ty} {nominal : language.operands.Ty}
     (declared : AList.lookup locals place.root = some nominal)
     (kept : place.root ∉ erasedRoots certificate p.frame) :
-    (erase certificate ssa).regView.metaView.resolveAddress q false ⟨ty, ⟨place, .materialized⟩⟩ =
-      ssa.regView.metaView.resolveAddress p false ⟨ty, ⟨place, .materialized⟩⟩ := by
+    MaterializedAccess ssa.regView.metaView (erase certificate ssa).regView.metaView p q place := by
   let source := ssa.regView.metaView
   let target := (erase certificate ssa).regView.metaView
   let root := place.root
@@ -73,11 +80,137 @@ theorem erase_resolve_materialized {certificate : List ZSTComponent} {ssa : SSA 
     change decide (target.classAt p.frame root = some .materialized ∧ _) =
       decide (source.classAt p.frame root = some .materialized ∧ _)
     rw [targetClass, sourceClass, targetTy, sourceTy]
-  change target.resolveAddress q false ⟨ty, ⟨place, .materialized⟩⟩ =
-    source.resolveAddress p false ⟨ty, ⟨place, .materialized⟩⟩
+  have zeroValue : AList.lookup q.zeroValues root = AList.lookup p.zeroValues root := by
+    simpa only [frameImage] using (congrArg (fun f : MemoryFrame _ => AList.lookup f.zeroValues root) frame).trans
+      (framePlaceImage_lookup p.zeroValues fixed)
+  exact ⟨live, init, provenance, layout, range, zero, zeroValue, valid⟩
+
+/-- A retained materialized address resolves identically once the actual source
+checkpoint has been projected. This includes liveness, partial moves, address
+identity, layout and byte-range checks. -/
+theorem erase_resolve_materialized {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {p q : MemoryRegisters language profile} {locals graph} {block : SSABlock lang}
+    (functionFound : AList.lookup ssa.functions p.frame = some (locals, graph))
+    (frame : q.toMemoryFrame = frameImage certificate locals graph block p.toMemoryFrame)
+    (bytes : q.bytes = p.bytes) {ty : language.operands.Ty} {place : Place _ ty} {nominal : language.operands.Ty}
+    (declared : AList.lookup locals place.root = some nominal)
+    (kept : place.root ∉ erasedRoots certificate p.frame) :
+    (erase certificate ssa).regView.metaView.resolveAddress q false ⟨ty, ⟨place, .materialized⟩⟩ =
+      ssa.regView.metaView.resolveAddress p false ⟨ty, ⟨place, .materialized⟩⟩ := by
+  have access := erase_materialized_access (place := place) functionFound frame declared kept
   unfold Memory.resolveAddress
   dsimp only
-  rw [valid, live, init, provenance, zero, layout, range, bytes]
+  rw [access.valid, access.live, access.initialized, access.provenance, access.zero, access.layout, access.range, bytes]
+
+/-- Loading a kept materialized place agrees at every byte ceiling, including
+field projection from a zero-sized root and decoding a physical byte range. -/
+theorem RegisterRenaming.loadMaterializedValue {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (functionFound : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {ty nominal : language.operands.Ty} {place : Place _ ty}
+    (declared : AList.lookup locals place.root = some nominal)
+    (kept : place.root ∉ erasedRoots certificate p.frame) (ceiling : Nat) :
+    (erase certificate ssa).regView.metaView.loadValue q ⟨place, .materialized⟩ ceiling =
+      ssa.regView.metaView.loadValue p ⟨place, .materialized⟩ ceiling := by
+  obtain ⟨ls, cfg, block, found, _, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found
+  rw [functionFound] at found
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found)
+  have access := erase_materialized_access (place := place) functionFound frame declared kept
+  unfold Memory.loadValue Memory.loadBacking
+  dsimp only
+  rw [access.initialized, access.valid, access.live, access.zero, access.zeroValue]
+  unfold Memory.loadMaterialized
+  rw [access.range, related.bytes]
+
+/-- A materialized move either adds the same moved field to both frames or
+forgets a whole value and commits the same ownership transition. -/
+private theorem RegisterRenaming.moveMaterializedState
+    {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (functionFound : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {root : PlaceId} {nominal : language.operands.Ty}
+    (declared : AList.lookup locals root = some nominal)
+    (kept : root ∉ erasedRoots certificate p.frame)
+    (path : List FieldId) (owners : Own.State) :
+    RegisterRenaming certificate ssa
+      (if !path.isEmpty then {p with movedFields := (root, path) :: p.movedFields}
+        else {forgetWholeRead p root with ownership := Memory.commitOwner p root owners})
+      (if !path.isEmpty then {q with movedFields := (root, path) :: q.movedFields}
+        else {forgetWholeRead q root with ownership := Memory.commitOwner q root owners}) := by
+  obtain ⟨ls, cfg, block, found, blockFound, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found
+  rw [functionFound] at found
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found)
+  obtain ⟨mapped, _⟩ := kept_local_image (graph := graph) declared kept
+  split
+  · refine ⟨⟨⟨locals, graph, block, functionFound, blockFound, ?_⟩, related.frame.addresses⟩,
+      related.callers, related.bytes, related.ownership, related.nextAddressId, related.effects,
+      related.exhausted⟩
+    change {q.toMemoryFrame with movedFields := (root, path) :: q.movedFields} =
+      frameImage certificate locals graph block {p.toMemoryFrame with movedFields := (root, path) :: p.movedFields}
+    simp only [frame, frameImage, projectRows, List.filterMap_cons, mapped, Option.map_some]
+  · have forgotten := related.forget functionFound mapped
+    have address : AList.lookup q.addressIds root = AList.lookup p.addressIds root :=
+      (congrArg (fun f : MemoryFrame _ => f.addressIds.lookup root) frame).trans
+        (framePlaceImage_lookup _ mapped)
+    refine ⟨forgotten.frame, forgotten.callers, forgotten.bytes, ?_, forgotten.nextAddressId,
+      forgotten.effects, forgotten.exhausted⟩
+    change Memory.commitOwner q root owners = Memory.commitOwner p root owners
+    unfold Memory.commitOwner
+    rw [address, related.ownership]
+
+/-- The actual materialized copy or move checks the same ownership permission
+and loads the same value. A move relates its two post-read checkpoints. -/
+theorem RegisterRenaming.readMaterialized {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (formed : ssa.RegisterFormation (language := language))
+    {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
+    {locals graph} (functionFound : AList.lookup ssa.functions p.frame = some (locals, graph))
+    {ty nominal : language.operands.Ty} {place : Place _ ty}
+    (declared : AList.lookup locals place.root = some nominal)
+    (kept : place.root ∉ erasedRoots certificate p.frame) (mode : ReadMode) :
+    let read : MemoryRead _ lang.literal ty := mode.toMemoryRead ⟨place, .materialized⟩
+    ReadRenaming certificate ssa (ssa.regView.metaView.readValue p read)
+      ((erase certificate ssa).regView.metaView.readValue q read) := by
+  obtain ⟨ls, cfg, block, found, _, frame⟩ := related.frame.image
+  change AList.lookup ssa.functions p.frame = some (ls, cfg) at found
+  rw [functionFound] at found
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found)
+  let old := ssa.regView.metaView
+  let new := (erase certificate ssa).regView.metaView
+  let slot : MemoryPlace _ ty := ⟨place, .materialized⟩
+  have access := erase_materialized_access (place := place) functionFound frame declared kept
+  have fn : q.frame = p.frame := by simpa only [frameImage] using congrArg MemoryFrame.frame frame
+  have owner : new.ownerView q place.root ty .owned = old.ownerView p place.root ty .owned := by
+    unfold Memory.ownerView
+    rw [access.provenance, related.nextAddressId, related.ownership, fn,
+      erase_keptLocal_mutable formed functionFound declared kept]
+  have load : new.loadValue q slot = old.loadValue p slot :=
+    related.loadMaterializedValue functionFound declared kept _
+  cases mode with
+  | copy =>
+    change ReadRenaming certificate ssa (old.readValue p (.copy slot)) (new.readValue q (.copy slot))
+    simp only [Memory.readValue, show slot.logical.root = place.root from rfl, load, owner]
+    split
+    · exact trivial
+    · cases old.loadValue p slot
+      · exact trivial
+      · exact ⟨rfl, related⟩
+  | move =>
+    change ReadRenaming certificate ssa (old.readValue p (.move slot)) (new.readValue q (.move slot))
+    simp only [Memory.readValue, show slot.logical.root = place.root from rfl, load, owner]
+    cases Own.move (old.ownerView p place.root ty .owned).1 (old.ownerView p place.root ty .owned).2 with
+    | none => exact trivial
+    | some owners =>
+      cases old.loadValue p slot with
+      | none => exact trivial
+      | some value =>
+        have moved := related.moveMaterializedState functionFound declared kept place.path owners
+        by_cases field : !place.path.isEmpty
+        · simp only [slot, field, ↓reduceIte] at moved ⊢
+          exact ⟨rfl, moved⟩
+        · simp only [slot, field] at moved ⊢
+          exact ⟨rfl, moved⟩
 
 /-- The preparation pass installs exactly the same identities for a retained
 address list, in order, and preserves the relation at the prepared checkpoint. -/
@@ -161,14 +294,9 @@ theorem retained_operation_addresses {certificate : List ZSTComponent} {ssa : SS
     ∀ operand ∈ addresses, ∃ rootTy, AList.lookup locals operand.2.root = some rootTy ∧
       operand.2.root ∉ erasedRoots certificate fn := by
   let op : SSAOp lang := .located origin (.op destination impl args checks addresses)
-  have checked : (RegisterIR.ssa ssa).normalize.Formed language := formed
-  have graphCheck := checked.2.2.2.2.2.2.2.2.2.2
-    (fn, locals, normalizeSSAGraph graph) (List.mem_map_of_mem (AList.lookup_mem found))
-  obtain ⟨_, _, _, _, _, _, _, _, blocks⟩ := graphCheck
-  have blockCheck := blocks _ (List.mem_map_of_mem inGraph)
-  have opCheck := (blockCheck.2.2.2.2 (op, pc) (List.mk_mem_zipIdx_iff_getElem?.mpr fetch)).1
+  have opCheck := retained_instruction_localOk formed found inGraph fetch
   have places : addresses.all (fun p => placeValid language locals p.2) = true := by
-    simp only [op, ssaOpLocalOk, SSAInst.formationFacts, InstructionFacts.check, InstructionAction.check,
+    simp only [ssaOpLocalOk, SSAInst.formationFacts, InstructionFacts.check, InstructionAction.check,
       Bool.and_true, Bool.and_eq_true] at opCheck
     exact opCheck.2.2.2
   intro operand member
