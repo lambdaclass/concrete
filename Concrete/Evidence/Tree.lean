@@ -157,7 +157,10 @@ def codec : Codec Tree := ofRoundTrip encode read read_encode encode_ne_nil
 
 end Tree
 
-/-- A type written as a tree, with the round-trip law. -/
+/-- A type written as a tree, with the round-trip law. Instances are not specialized by the code
+generator: a carrier's instance is a deep composite, and specializing every caller to it would
+compile the whole composite into each. -/
+@[nospecialize]
 class Canonical (α : Type) where
   toTree : α → Tree
   ofTree : Tree → Option α
@@ -193,6 +196,17 @@ theorem read_encode [Canonical α] (a : α) : (codec α).read (encode a) = some 
 theorem read_eq_some_iff [Canonical α] {bytes : List UInt8} {a : α} :
     (codec α).read bytes = some a ↔ bytes = encode a :=
   (codec α).read_eq_some_iff
+
+/-- The bytes a digest of a value hashes: its canonical encoding. -/
+def payload [Canonical α] (a : α) : ByteArray := ⟨(encode a).toArray⟩
+
+theorem payload_injective [Canonical α] {a b : α} (h : payload a = payload b) : a = b :=
+  encode_injective (by simpa [payload] using congrArg (fun p : ByteArray => p.data.toList) h)
+
+/-- Values whose projections by `f` have different payloads have different payloads. -/
+theorem payload_ne_of [Canonical α] [Canonical β] (f : α → β) {a b : α}
+    (differ : payload (f a) ≠ payload (f b)) : payload a ≠ payload b :=
+  fun same => differ (congrArg (fun x => payload (f x)) (payload_injective same))
 
 /-- A finite enumeration, as `nat` of an index whose lookup in `values` gives the value back. -/
 @[reducible] def ofEnum (index : α → Nat) (values : List α) (lookup : ∀ a, values[index a]? = some a) :

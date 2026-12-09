@@ -64,6 +64,7 @@ import Concrete.Theorem
 import Concrete.Certificate
 import Concrete.Evidence.Wire
 import Concrete.Evidence.Tree
+import Concrete.Evidence.Carriers
 import Concrete.Evidence.Digest
 import Concrete.Evidence.Codecs
 
