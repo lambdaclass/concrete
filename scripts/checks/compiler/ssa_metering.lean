@@ -926,7 +926,9 @@ action []` is the constructor. A constructor holds its fields, including when pa
 (`WorkPlan.mk` holds the check it runs from its own bind, and is the one reviewed holder). A
 runner (`actionRunners`), a matcher or structural recursion (whose alternatives are scanned at
 the instantiated type) and a parameter (whose argument is scanned where it is supplied) do not
-hold it. Any other constant holds it at a parameter declared as data, whether it is a project
+hold it. A lambda applied in place, such as the class field a projection unfolds to, holds it
+unless its binder is declared as an action, since its body is scanned under that binder's type.
+Any other constant holds it at a parameter declared as data, whether it is a project
 definition, a reviewed primitive or a toolchain function: there the parameter has a type variable
 or a container type, so the callee's own scan sees no action, and a strict specification action is
 computed without its cost reaching the running total (`WorkM.pure`, `CheckM.pure`, the `pure` of a
@@ -951,6 +953,9 @@ private partial def holdsAction (env : Environment) (fn : Expr) (binder : Name)
     | .data => return true
     | .ownMonad => return !reviewedPrimitive env name
     | .action => return foreign env name && !reviewedPrimitive env name
+  -- A lambda applied in place (a class field the projection unfolds to, a beta-redex) is scanned
+  -- under its own binder types, like a project definition.
+  | .lam .. => return !(declared matches .action)
   | _ => return false
 
 /-- Whether a value of `type` holds a budgeted action inside data: an action occurs as a type
@@ -1127,9 +1132,9 @@ private partial def scan (term : Expr) (seen : List Name := []) : MetaM (List Na
         if reduced != term then return ← scan reduced seen
     let mut names ← scan fn seen
     let mut type ← inferType fn
-    -- Whether each parameter is declared, in the callee's own type, as an action
-    -- (`holdsAction`). A local or lambda head is followed as before.
-    let declaredActions ← if fn.consumeMData.isConst then
+    -- How each parameter is declared, in the callee's own type (`holdsAction`): for a constant
+    -- or a lambda applied in place. A local head is followed through its value.
+    let declaredActions ← if fn.consumeMData.isConst || fn.consumeMData.isLambda then
         forallBoundedTelescope type args.size fun params _ =>
           params.mapM fun param => do
             let declared ← param.fvarId!.getType
