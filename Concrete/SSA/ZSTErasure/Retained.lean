@@ -208,6 +208,11 @@ structure FrameRenaming (certificate : List ZSTComponent) (ssa : SSA lang profil
   addresses : ∀ row ∈ source.addressIds, ∃ locals graph ty,
     AList.lookup ssa.functions source.frame = some (locals, graph) ∧
     AList.lookup locals row.1 = some ty ∧ row.1 ∉ erasedRoots certificate source.frame
+  /-- Every backing handle names a declared retained root. An erased root has an
+  empty layout, so it never receives one. -/
+  materialized : ∀ row ∈ source.materialized, ∃ locals graph ty,
+    AList.lookup ssa.functions source.frame = some (locals, graph) ∧
+    AList.lookup locals row.1 = some ty ∧ row.1 ∉ erasedRoots certificate source.frame
 
 /-- A suspended destination is decoded in the caller's register namespace.
 The place has the same type, storage class, and field path on both sides. -/
@@ -389,7 +394,7 @@ theorem FrameRenaming.updateAddressed {certificate : List ZSTComponent} {ssa : S
       (fun root value => ((AList.lookup source.addressIds root).bind (AList.lookup values)).getD value)
       (fun root value => ((AList.lookup target.addressIds root).bind (AList.lookup values)).getD value)
       rows (fun key new mapped value => by rw [lookup key new mapped])
-  cases logical <;> refine ⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.addresses⟩
+  cases logical <;> refine ⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.addresses, related.materialized⟩
   · simp only [Memory.updateAddressed, Bool.false_eq_true, ↓reduceIte, frameImage]
     have table : target.zeroValues = projectRows renumber source.zeroValues :=
       congrArg MemoryFrame.zeroValues image
@@ -455,7 +460,7 @@ theorem RegisterRenaming.advance {certificate : List ZSTComponent} {ssa : SSA la
   change graph.blocks.toList.find? (·.id == source.block) = some body at blockFound'
   rw [blockFound] at blockFound'
   cases Option.some.inj blockFound'
-  refine ⟨⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.frame.addresses⟩,
+  refine ⟨⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.frame.addresses, related.frame.materialized⟩,
     related.callers, related.bytes, related.ownership, related.nextAddressId, related.effects,
     related.exhausted⟩
   have pc := projectedPC_advance (kept := fun ins => (owner certificate source.frame ins).isNone) fetch
@@ -477,10 +482,10 @@ theorem RegisterRenaming.callCheckpoint {certificate : List ZSTComponent} {ssa :
     (entryFound : graph.blocks.toList.find? (·.id == graph.entry) = some entry) :
     RegisterRenaming certificate ssa
       (Memory.CallAt.arrive callee graph.entry srcDst source) (Memory.CallAt.arrive callee graph.entry dstDst target) := by
-  refine ⟨⟨⟨locals, graph, entry, found, entryFound, rfl⟩, ?_⟩, .cons saved related.callers,
-    related.bytes, related.ownership, related.nextAddressId, related.effects, rfl⟩
-  intro row member
-  cases member
+  refine ⟨⟨⟨locals, graph, entry, found, entryFound, rfl⟩, ?_, ?_⟩, .cons saved related.callers,
+    related.bytes, related.ownership, related.nextAddressId, related.effects, rfl⟩ <;>
+  · intro row member
+    cases member
 
 /-- Restoring the caller before parameter placement restores its register base
 and pairs the two return destinations in that base. -/
@@ -734,7 +739,7 @@ theorem RegisterRenaming.forget {certificate : List ZSTComponent} {ssa : SSA lan
   change AList.lookup ssa.functions source.frame = some (ls, cfg) at found'
   rw [found] at found'
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
-  refine ⟨⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.frame.addresses⟩,
+  refine ⟨⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.frame.addresses, related.frame.materialized⟩,
     related.callers, related.bytes, related.ownership, related.nextAddressId, related.effects,
     related.exhausted⟩
   let renumber := framePlaceImage certificate source.frame locals graph

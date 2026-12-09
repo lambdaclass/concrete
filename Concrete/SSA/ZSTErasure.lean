@@ -80,28 +80,23 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    lifetime ends through discharge, release of backing storage and cursor advance.
    `ZSTErasure/WriteProjection.RegisterRenaming.materializedParam` transports one
    opening and write of a retained materialized parameter at any ceiling.
-   `ZSTErasure/OperationProjection.RegisterRenaming.destParams` transports the
-   non-exhausting `Memory.ParamOutcome` of any batch of retained register or
-   materialized destinations (`DestRetained`) in both directions.
+   `ZSTErasure/OperationProjection.RegisterRenaming.destWriteParams` transports
+   `Memory.WriteParams` of any batch of retained register or materialized
+   destinations (`DestRetained`) at any ceiling in both directions, and
+   `RegisterRenaming.destParams` is its non-exhausting `Memory.ParamOutcome` mode.
+   `RegisterRenaming.destParamsExhausted` proves the exhausting mode,
+   `(∃ s', new.ParamOutcome dst values target s' true) ↔ (∃ s, old.ParamOutcome src values source s true)`,
+   from the equal fresh layouts (`destFreshLayouts`), joint reservation test
+   (`destSpaceFits`), `Memory.TransferCheckpoint` (`RegisterRenaming.transferCheckpoint`)
+   and placements at `Memory.transferCeiling`. The checkpoint uses the relation's
+   handle invariant `FrameRenaming.materialized`: every source handle names a
+   declared retained root, on the active and every suspended frame.
 
    The retained-step proof still needs the following local obligations:
    - `ZSTErasure/WriteProjection.RegisterRenaming.writeRegister` transports
      `Memory.Writes`, including its `StoresValue` check, for virtual destinations.
      `RegisterRenaming.registerParam` transports singleton register placement
      and excludes exhaustion of a virtual destination.
-     The exhausting mode of `Memory.ParamOutcome` for a batch with materialized
-     destinations still needs
-     `(∃ s', new.ParamOutcome dst values target s' true) ↔ (∃ s, old.ParamOutcome src values source s true)`
-     (consumed through `RegisterRenaming.step_of_outcomes`). Its
-     `Memory.ParamSpaceFits` and `WriteParams` parts follow from the kept roots'
-     layouts, the equal bytes and `materializedParam` at `Memory.transferCeiling`.
-     Its `Memory.TransferCheckpoint` part needs, for the target-to-source
-     direction, the relation invariant
-     `∀ row ∈ source.materialized, row.1 ∉ erasedRoots certificate source.frame`
-     (a new `FrameRenaming` field, also on suspended frames). The erased silent
-     steps preserve it because an erased root's layout has size zero
-     (`ZSTErasure/Lifetime.componentRoot_metadata`), so its
-     `Memory.Begins` installs no handle.
      At return, transport `Memory.EndLocals`
      and use the saved `DestinationRenaming` from `CallerRenaming.returnCheckpoint`
      for the placement.

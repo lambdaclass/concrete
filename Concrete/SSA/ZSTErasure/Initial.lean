@@ -119,9 +119,9 @@ theorem erase_initial_renaming {certificate : List ZSTComponent} {ssa : SSA lang
   obtain ⟨locals, graph, block, found, blockFound, image⟩ :=
     erase_initial_image (certificate := certificate) formed safe
   obtain ⟨fn, blockId⟩ := entryState_at_function found
-  refine ⟨⟨⟨locals, graph, block, fn.symm ▸ found, blockId.symm ▸ blockFound, image⟩, ?_⟩,
-    .nil, rfl, rfl, rfl, rfl, rfl⟩
-  intro row member
-  exact (List.not_mem_nil member).elim
+  refine ⟨⟨⟨locals, graph, block, fn.symm ▸ found, blockId.symm ▸ blockFound, image⟩, ?_, ?_⟩,
+    .nil, rfl, rfl, rfl, rfl, rfl⟩ <;>
+  · intro row member
+    exact (List.not_mem_nil member).elim
 
 end Concrete.SSA.ZSTErasure

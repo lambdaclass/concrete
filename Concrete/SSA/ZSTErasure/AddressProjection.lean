@@ -152,7 +152,7 @@ private theorem RegisterRenaming.moveMaterializedState
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found)
   obtain ⟨mapped, _⟩ := kept_local_image (graph := graph) declared kept
   split
-  · refine ⟨⟨⟨locals, graph, block, functionFound, blockFound, ?_⟩, related.frame.addresses⟩,
+  · refine ⟨⟨⟨locals, graph, block, functionFound, blockFound, ?_⟩, related.frame.addresses, related.frame.materialized⟩,
       related.callers, related.bytes, related.ownership, related.nextAddressId, related.effects,
       related.exhausted⟩
     change {q.toMemoryFrame with movedFields := (root, path) :: q.movedFields} =
@@ -289,7 +289,8 @@ theorem RegisterRenaming.prepareAddresses {certificate : List ZSTComponent} {ssa
         · exact ⟨locals, graph, ty, functionFound, declared, retained⟩
         · exact related.frame.addresses row older
       have prepared : RegisterRenaming certificate ssa p' q' :=
-        ⟨⟨⟨locals, graph, block, functionFound, blockFound, projected⟩, newAddresses⟩,
+        ⟨⟨⟨locals, graph, block, functionFound, blockFound, projected⟩, newAddresses,
+          related.frame.materialized⟩,
           related.callers, related.bytes, related.ownership, congrArg (· + 1) related.nextAddressId,
           related.effects, related.exhausted⟩
       exact recur prepared functionFound (fun elt member => kept elt (List.mem_cons_of_mem _ member))
@@ -378,15 +379,25 @@ private def openedMaterialized (p : MemoryRegisters language profile) (root : Pl
 private theorem RegisterRenaming.installLive {certificate : List ZSTComponent} {ssa : SSA lang profile}
     {p q : MemoryRegisters language profile} (related : RegisterRenaming certificate ssa p q)
     {locals graph} (found : AList.lookup ssa.functions p.frame = some (locals, graph))
-    {root : PlaceId} (maps : framePlaceImage certificate p.frame locals graph root = some root)
+    {root : PlaceId} {ty : language.operands.Ty} (declared : AList.lookup locals root = some ty)
+    (kept : root ∉ erasedRoots certificate p.frame)
     (range : Option Hybrid.Range) {bytes bytes'} (sameBytes : bytes' = bytes) :
     RegisterRenaming certificate ssa (openedMaterialized p root range bytes) (openedMaterialized q root range bytes') := by
   obtain ⟨ls, cfg, block, found', blockFound, frame⟩ := related.frame.image
   change AList.lookup ssa.functions p.frame = some (ls, cfg) at found'
   rw [found] at found'
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
-  refine ⟨⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.frame.addresses⟩,
+  have maps := framePlaceImage_of_local (graph := graph) declared kept
+  refine ⟨⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.frame.addresses, ?_⟩,
     related.callers, sameBytes, related.ownership, related.nextAddressId, related.effects, related.exhausted⟩
+  rotate_left
+  · intro row member
+    cases range with
+    | none => exact related.frame.materialized row member
+    | some handle =>
+      rcases List.mem_cons.mp member with rfl | older
+      · exact ⟨locals, graph, ty, found, declared, kept⟩
+      · exact related.frame.materialized row older
   unfold openedMaterialized
   cases range <;> dsimp only <;> simp only [frame, frameImage, projectRows,
     List.filterMap_cons, maps, Option.map_some]
@@ -429,21 +440,21 @@ theorem RegisterRenaming.beginMaterialized {certificate : List ZSTComponent} {ss
     · cases oldClass.symm.trans virtual
     · obtain ⟨size, rfl⟩ := zero
       exact ⟨_, ⟨absent.mpr fresh, .inr ⟨newClass, shape, layout.trans foundShape, .inl ⟨size, rfl⟩⟩⟩,
-        related.installLive found maps none related.bytes⟩
+        related.installLive found declared kept none related.bytes⟩
     · obtain ⟨size, space, base, blockId, bytes, alloc, rfl⟩ := nonempty
       exact ⟨_, ⟨absent.mpr fresh, .inr ⟨newClass, shape, layout.trans foundShape,
         .inr ⟨size, space, base, blockId, bytes, related.bytes.symm ▸ alloc, rfl⟩⟩⟩,
-        related.installLive found maps (some ⟨⟨space, base, some blockId⟩, shape.size, shape.align⟩) rfl⟩
+        related.installLive found declared kept (some ⟨⟨space, base, some blockId⟩, shape.size, shape.align⟩) rfl⟩
   · intro done ran
     rcases ran with ⟨fresh, ⟨virtual, _⟩ | ⟨_, shape, foundShape, zero | nonempty⟩⟩
     · cases newClass.symm.trans virtual
     · obtain ⟨size, rfl⟩ := zero
       exact ⟨_, ⟨absent.mp fresh, .inr ⟨oldClass, shape, layout.symm.trans foundShape, .inl ⟨size, rfl⟩⟩⟩,
-        related.installLive found maps none related.bytes⟩
+        related.installLive found declared kept none related.bytes⟩
     · obtain ⟨size, space, base, blockId, bytes, alloc, rfl⟩ := nonempty
       exact ⟨_, ⟨absent.mp fresh, .inr ⟨oldClass, shape, layout.symm.trans foundShape,
         .inr ⟨size, space, base, blockId, bytes, related.bytes ▸ alloc, rfl⟩⟩⟩,
-        related.installLive found maps (some ⟨⟨space, base, some blockId⟩, shape.size, shape.align⟩) rfl⟩
+        related.installLive found declared kept (some ⟨⟨space, base, some blockId⟩, shape.size, shape.align⟩) rfl⟩
 
 /-- The widened probe and the ordinary allocation test agree on both sides.
 The exhausted outcome is therefore preserved even when the ordinary begin

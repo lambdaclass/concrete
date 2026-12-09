@@ -128,7 +128,7 @@ private theorem RegisterRenaming.relocate {certificate : List ZSTComponent} {ssa
   change AList.lookup ssa.functions source.frame = some (ls, cfg) at found'
   rw [found] at found'
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
-  refine ⟨⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.frame.addresses⟩, related.callers,
+  refine ⟨⟨⟨locals, graph, block, found, blockFound, ?_⟩, related.frame.addresses, related.frame.materialized⟩, related.callers,
     related.bytes, related.ownership, related.nextAddressId, related.effects, related.exhausted⟩
   change ({target.toMemoryFrame with block := dst, instruction := 0} : MemoryFrame _) =
     frameImage certificate locals graph block {source.toMemoryFrame with block := dst, instruction := 0}

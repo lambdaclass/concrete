@@ -586,32 +586,31 @@ def destParamsAt (base : Nat) (dests : List (Sigma (SSADest language.operands.Ty
     List (Sigma (MemoryPlace language.operands.Ty)) :=
   dests.map fun d => ⟨d.1, decodeDest base d.2⟩
 
-/-- One retained destination, opened and written at the default ceiling. -/
+/-- One retained destination, opened and written at any ceiling. -/
 private theorem RegisterRenaming.destParam {certificate : List ZSTComponent} {ssa : SSA lang profile}
     (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
     {source target : MemoryRegisters language profile}
     (related : RegisterRenaming certificate ssa source target) {locals graph}
     (found : AList.lookup ssa.functions source.frame = some (locals, graph))
     (dest : Sigma (SSADest language.operands.Ty)) (kept : DestRetained certificate source.frame locals graph dest)
-    (value : language.operands.Val) :
+    (value : language.operands.Val) (ceiling : Nat) :
     let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
     let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
     let src := destParamsAt (graphBase locals graph) [dest]
     let dst := destParamsAt (graphBase projectedLocals projected) [dest]
     let old := ssa.regView.metaView
     let new := (erase certificate ssa).regView.metaView
-    (∀ saved, old.WriteParams src [value] source saved false →
-      ∃ saved', new.WriteParams dst [value] target saved' false ∧ RegisterRenaming certificate ssa saved saved') ∧
-    (∀ saved', new.WriteParams dst [value] target saved' false →
-      ∃ saved, old.WriteParams src [value] source saved false ∧ RegisterRenaming certificate ssa saved saved') := by
+    (∀ saved, old.WriteParams src [value] source saved false ceiling →
+      ∃ saved', new.WriteParams dst [value] target saved' false ceiling ∧ RegisterRenaming certificate ssa saved saved') ∧
+    (∀ saved', new.WriteParams dst [value] target saved' false ceiling →
+      ∃ saved, old.WriteParams src [value] source saved false ceiling ∧ RegisterRenaming certificate ssa saved saved') := by
   obtain ⟨ty, dest⟩ := dest
   cases dest with
   | reg v =>
-    exact related.registerParam valid formed found kept.1 kept.2 value false
+    exact related.registerWriteParams valid formed found kept.1 kept.2 value ceiling
   | place pl =>
     obtain ⟨⟨nominal, declared⟩, rootKept⟩ := kept
-    obtain ⟨forward, backward⟩ := related.materializedParam formed found declared rootKept value
-      profile.memoryTarget.addressCeiling
+    obtain ⟨forward, backward⟩ := related.materializedParam formed found declared rootKept value ceiling
     constructor
     · intro saved ran
       cases ran with
@@ -625,6 +624,67 @@ private theorem RegisterRenaming.destParam {certificate : List ZSTComponent} {ss
         cases rest
         obtain ⟨_, saved, opened, wrote, image⟩ := backward _ _ opened' wrote'
         exact ⟨saved, .cons opened wrote (.nil _), image⟩
+
+/-- A batch of retained register or materialized destinations places the same
+values in order at any ceiling, relating every successive checkpoint. -/
+theorem RegisterRenaming.destWriteParams {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    (dests : List (Sigma (SSADest language.operands.Ty)))
+    (kept : ∀ d ∈ dests, DestRetained certificate source.frame locals graph d)
+    (values : List language.operands.Val) (ceiling : Nat) :
+    let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+    let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+    let src := destParamsAt (graphBase locals graph) dests
+    let dst := destParamsAt (graphBase projectedLocals projected) dests
+    let old := ssa.regView.metaView
+    let new := (erase certificate ssa).regView.metaView
+    (∀ saved, old.WriteParams src values source saved false ceiling →
+      ∃ saved', new.WriteParams dst values target saved' false ceiling ∧ RegisterRenaming certificate ssa saved saved') ∧
+    (∀ saved', new.WriteParams dst values target saved' false ceiling →
+      ∃ saved, old.WriteParams src values source saved false ceiling ∧ RegisterRenaming certificate ssa saved saved') := by
+  induction dests generalizing source target values with
+  | nil =>
+    constructor
+    · intro _ ran
+      cases ran
+      exact ⟨target, .nil _, related⟩
+    · intro _ ran
+      cases ran
+      exact ⟨source, .nil _, related⟩
+  | cons dest rest ih =>
+    have first := related.destParam valid formed found dest (kept dest List.mem_cons_self)
+    constructor
+    · intro _ ran
+      cases ran with
+      | @cons _ _ _ value tailValues _ _ _ _ _ _ opened wrote tail =>
+        have single := Memory.WriteParams.cons opened wrote (.nil _)
+        obtain ⟨saved, replay, same⟩ := (first value ceiling).1 _ single
+        have frame := (Concrete.Memory.SSARenaming.writeParamsPoint single).2.2.1
+        have restProof := ih same (frame.symm ▸ found)
+          (fun other mem => frame.symm ▸ kept other (List.mem_cons_of_mem _ mem)) tailValues
+        simp only [frame] at restProof
+        obtain ⟨next, finished, endpoint⟩ := restProof.1 _ tail
+        cases replay with
+        | cons opened' wrote' done =>
+          cases done
+          exact ⟨next, .cons opened' wrote' finished, endpoint⟩
+    · intro _ ran
+      cases ran with
+      | @cons _ _ _ value tailValues _ _ _ _ _ _ opened wrote tail =>
+        have single := Memory.WriteParams.cons opened wrote (.nil _)
+        obtain ⟨saved, replay, same⟩ := (first value ceiling).2 _ single
+        have frame := (Concrete.Memory.SSARenaming.writeParamsPoint replay).2.2.1
+        have restProof := ih same (frame.symm ▸ found)
+          (fun other mem => frame.symm ▸ kept other (List.mem_cons_of_mem _ mem)) tailValues
+        simp only [frame] at restProof
+        obtain ⟨next, finished, endpoint⟩ := restProof.2 _ tail
+        cases replay with
+        | cons opened' wrote' done =>
+          cases done
+          exact ⟨next, .cons opened' wrote' finished, endpoint⟩
 
 /-- A batch of retained register or materialized destinations places the same
 values in order, relating every successive checkpoint. This is the
@@ -646,46 +706,188 @@ theorem RegisterRenaming.destParams {certificate : List ZSTComponent} {ssa : SSA
     (∀ saved, old.ParamOutcome src values source saved false →
       ∃ saved', new.ParamOutcome dst values target saved' false ∧ RegisterRenaming certificate ssa saved saved') ∧
     (∀ saved', new.ParamOutcome dst values target saved' false →
-      ∃ saved, old.ParamOutcome src values source saved false ∧ RegisterRenaming certificate ssa saved saved') := by
-  induction dests generalizing source target values with
-  | nil =>
-    constructor
-    · intro _ ran
-      cases ran
-      exact ⟨target, .nil _, related⟩
-    · intro _ ran
-      cases ran
-      exact ⟨source, .nil _, related⟩
-  | cons dest rest ih =>
-    have first := related.destParam valid formed found dest (kept dest List.mem_cons_self)
-    constructor
-    · intro _ ran
-      cases ran with
-      | @cons _ _ _ value tailValues _ _ _ _ _ _ opened wrote tail =>
-        have single := Memory.WriteParams.cons opened wrote (.nil _)
-        obtain ⟨saved, replay, same⟩ := (first value).1 _ single
-        have frame := (Concrete.Memory.SSARenaming.paramOutcomePoint (mode := false) single).2.2.1
-        have restProof := ih same (frame.symm ▸ found)
-          (fun other mem => frame.symm ▸ kept other (List.mem_cons_of_mem _ mem)) tailValues
-        simp only [frame] at restProof
-        obtain ⟨next, finished, endpoint⟩ := restProof.1 _ tail
-        cases replay with
-        | cons opened' wrote' done =>
-          cases done
-          exact ⟨next, .cons opened' wrote' finished, endpoint⟩
-    · intro _ ran
-      cases ran with
-      | @cons _ _ _ value tailValues _ _ _ _ _ _ opened wrote tail =>
-        have single := Memory.WriteParams.cons opened wrote (.nil _)
-        obtain ⟨saved, replay, same⟩ := (first value).2 _ single
-        have frame := (Concrete.Memory.SSARenaming.paramOutcomePoint (mode := false) replay).2.2.1
-        have restProof := ih same (frame.symm ▸ found)
-          (fun other mem => frame.symm ▸ kept other (List.mem_cons_of_mem _ mem)) tailValues
-        simp only [frame] at restProof
-        obtain ⟨next, finished, endpoint⟩ := restProof.2 _ tail
-        cases replay with
-        | cons opened' wrote' done =>
-          cases done
-          exact ⟨next, .cons opened' wrote' finished, endpoint⟩
+      ∃ saved, old.ParamOutcome src values source saved false ∧ RegisterRenaming certificate ssa saved saved') :=
+  related.destWriteParams valid formed found dests kept values _
+
+private theorem freshLayoutsFrom_rename {X : Type} {old new : Memory lang profile} {fn : FnId}
+    (renumber : PlaceId → Option PlaceId)
+    (injective : ∀ {left right image}, renumber left = some image → renumber right = some image → left = right)
+    (src dst : X → PlaceId) (items : List X)
+    (pairs : ∀ x ∈ items, renumber (src x) = some (dst x) ∧
+      (new.classAt fn (dst x) = some .materialized ↔ old.classAt fn (src x) = some .materialized) ∧
+      (old.classAt fn (src x) = some .materialized → new.layoutAt fn (dst x) = old.layoutAt fn (src x)))
+    (live : List PlaceId) :
+    new.freshLayoutsFrom fn (live.filterMap renumber) (items.map dst) =
+      old.freshLayoutsFrom fn live (items.map src) := by
+  induction items generalizing live with
+  | nil => rfl
+  | cons item rest ih =>
+    obtain ⟨maps, classes, layouts⟩ := pairs item List.mem_cons_self
+    have tail := ih (fun x member => pairs x (List.mem_cons_of_mem _ member))
+    have member : (dst item ∈ live.filterMap renumber) ↔ (src item ∈ live) := by
+      simpa only [List.contains_iff_mem] using
+        (Bool.eq_iff_iff.mp (projectNames_contains renumber live maps (fun _ hit => injective hit maps)))
+    have extended : (dst item :: live.filterMap renumber) = (src item :: live).filterMap renumber := by
+      simp only [List.filterMap_cons, maps]
+    simp only [List.map_cons, Memory.freshLayoutsFrom]
+    by_cases present : src item ∈ live
+    · simp only [present, member.mpr present, ↓reduceIte]
+      exact tail live
+    · simp only [present, (not_congr member).mpr present, ↓reduceIte]
+      rw [extended, tail (src item :: live)]
+      by_cases physical : old.classAt fn (src item) = some .materialized
+      · simp only [physical, classes.mpr physical, ↓reduceIte, layouts physical]
+      · simp only [physical, (not_congr classes).mpr physical, ↓reduceIte]
+
+/-- Both sides reserve the same fresh layouts, in the same order, for a batch
+of retained destinations. Registers are virtual on both sides and retained
+roots keep their layout. -/
+theorem RegisterRenaming.destFreshLayouts {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    (dests : List (Sigma (SSADest language.operands.Ty)))
+    (kept : ∀ d ∈ dests, DestRetained certificate source.frame locals graph d) :
+    let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+    let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+    let src := destParamsAt (graphBase locals graph) dests
+    let dst := destParamsAt (graphBase projectedLocals projected) dests
+    (erase certificate ssa).regView.metaView.freshLayouts target (dst.map fun p => p.2.logical.root) =
+      ssa.regView.metaView.freshLayouts source (src.map fun p => p.2.logical.root) := by
+  obtain ⟨ls, cfg, block, found', _, image⟩ := related.frame.image
+  change AList.lookup ssa.functions source.frame = some (ls, cfg) at found'
+  rw [found] at found'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+  have fr : target.frame = source.frame := by
+    simpa only [frameImage] using congrArg MemoryFrame.frame image
+  have live : target.live = source.live.filterMap (framePlaceImage certificate source.frame locals graph) :=
+    congrArg MemoryFrame.live image
+  unfold Memory.freshLayouts destParamsAt
+  simp only [List.map_map, fr, live]
+  apply freshLayoutsFrom_rename _ (fun left right => framePlaceImage_kept_injective left right)
+  intro dest member
+  obtain ⟨ty, dest⟩ := dest
+  have retained := kept _ member
+  cases dest with
+  | reg v =>
+    obtain ⟨defined, regKept⟩ := retained
+    have oldClass := Concrete.Memory.SSARenaming.registerClass_of_def found defined
+    have newClass := (erase_keptRegister_metadata valid formed found defined regKept).2.1
+    refine ⟨placeImage_of_register certificate source.frame _ _ v regKept, ?_, ?_⟩
+    · simp only [Function.comp, decodeDest] at oldClass newClass ⊢
+      rw [oldClass, newClass]
+    · intro physical
+      simp only [Function.comp, decodeDest] at oldClass physical
+      rw [oldClass] at physical
+      cases physical
+  | place pl =>
+    obtain ⟨⟨nominal, declared⟩, rootKept⟩ := retained
+    refine ⟨framePlaceImage_of_local declared rootKept, ?_, fun _ => erase_layoutAt_kept certificate ssa _ _ rootKept⟩
+    simp only [Function.comp, decodeDest]
+    rw [Concrete.Memory.SSARenaming.registerClass_of_local found declared,
+      (erase_keptLocal_metadata found declared rootKept).2]
+
+/-- The joint reservation test agrees on both sides for retained destinations. -/
+theorem RegisterRenaming.destSpaceFits {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    (dests : List (Sigma (SSADest language.operands.Ty)))
+    (kept : ∀ d ∈ dests, DestRetained certificate source.frame locals graph d) (ceiling : Nat) :
+    let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+    let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+    let src := destParamsAt (graphBase locals graph) dests
+    let dst := destParamsAt (graphBase projectedLocals projected) dests
+    (erase certificate ssa).regView.metaView.ParamSpaceFits dst target ceiling ↔
+      ssa.regView.metaView.ParamSpaceFits src source ceiling := by
+  have fresh := related.destFreshLayouts valid formed found dests kept
+  dsimp only at fresh ⊢
+  unfold Memory.ParamSpaceFits
+  rw [fresh, related.bytes]
+
+/-- The transfer checkpoint agrees on both sides at every ceiling. Each
+target handle is the image of a source handle, and the relation's handle
+invariant gives every source handle a retained declared root. -/
+theorem RegisterRenaming.transferCheckpoint {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) (ceiling : Nat) :
+    (erase certificate ssa).regView.metaView.TransferCheckpoint target ceiling ↔
+      ssa.regView.metaView.TransferCheckpoint source ceiling := by
+  obtain ⟨locals, graph, block, found, _, image⟩ := related.frame.image
+  have fr : target.frame = source.frame := by
+    simpa only [frameImage] using congrArg MemoryFrame.frame image
+  have handles : target.materialized =
+      projectRows (framePlaceImage certificate source.frame locals graph) source.materialized :=
+    congrArg MemoryFrame.materialized image
+  have resident (key : PlaceId) (range : Hybrid.Range) (kept : key ∉ erasedRoots certificate source.frame) :
+      (erase certificate ssa).regView.metaView.resident target key range =
+        ssa.regView.metaView.resident source key range := by
+    unfold Memory.resident
+    rw [fr, erase_layoutAt_kept certificate ssa _ _ kept, related.bytes]
+  have identity : ∀ row ∈ source.materialized,
+      framePlaceImage certificate source.frame locals graph row.1 = some row.1 ∧
+        row.1 ∉ erasedRoots certificate source.frame := by
+    intro row member
+    obtain ⟨ls, cfg, ty, found', declared, kept⟩ := related.frame.materialized row member
+    rw [found] at found'
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found')
+    exact ⟨framePlaceImage_of_local declared kept, kept⟩
+  unfold Memory.TransferCheckpoint
+  rw [related.bytes]
+  refine and_congr_left fun _ => ⟨fun holds row member => ?_, fun holds row member => ?_⟩
+  · obtain ⟨maps, kept⟩ := identity row member
+    rw [← resident _ _ kept]
+    apply holds
+    rw [handles]
+    exact List.mem_filterMap.mpr ⟨row, member, by simp [maps]⟩
+  · rw [handles] at member
+    obtain ⟨⟨key, range⟩, inSource, renamed⟩ := List.mem_filterMap.mp member
+    obtain ⟨maps, kept⟩ := identity _ inSource
+    simp only [maps, Option.map_some, Option.some.injEq] at renamed
+    subst renamed
+    rw [resident _ _ kept]
+    exact holds _ inSource
+
+/-- The exhausting mode of `Memory.ParamOutcome`: a valid transfer without a
+joint placement at its checkpoint. Its partial endpoint is irrelevant. -/
+private theorem exhausted_iff {memory : Memory lang profile}
+    {params : List (Sigma (MemoryPlace language.operands.Ty))} {values}
+    {state : MemoryRegisters language profile} :
+    (∃ partialState, memory.ParamOutcome params values state partialState true) ↔
+      memory.ParamsValid params values state ∧ ¬ memory.ParamSpaceFits params state :=
+  ⟨fun ⟨_, failed⟩ => ⟨failed.2.1, failed.2.2⟩,
+    fun ⟨valid, absent⟩ => ⟨state, valid.exhausted_of_no_space absent⟩⟩
+
+/-- A batch of retained destinations exhausts on one side exactly when it
+exhausts on the other: both sides have the same checkpoint, the same budget
+for the complete transfer, the same placements and the same joint test. -/
+theorem RegisterRenaming.destParamsExhausted {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    (dests : List (Sigma (SSADest language.operands.Ty)))
+    (kept : ∀ d ∈ dests, DestRetained certificate source.frame locals graph d)
+    (values : List language.operands.Val) :
+    let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+    let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+    let src := destParamsAt (graphBase locals graph) dests
+    let dst := destParamsAt (graphBase projectedLocals projected) dests
+    (∃ saved', (erase certificate ssa).regView.metaView.ParamOutcome dst values target saved' true) ↔
+      (∃ saved, ssa.regView.metaView.ParamOutcome src values source saved true) := by
+  have fresh := related.destFreshLayouts valid formed found dests kept
+  have fits := related.destSpaceFits valid formed found dests kept profile.memoryTarget.addressCeiling
+  have writes := related.destWriteParams valid formed found dests kept values
+  dsimp only at fresh fits writes ⊢
+  rw [exhausted_iff, exhausted_iff]
+  unfold Memory.ParamsValid Memory.transferCeiling
+  rw [fresh, related.transferCheckpoint, fits]
+  refine and_congr_left fun _ => and_congr_right fun _ => ⟨fun ⟨saved', ran⟩ => ?_, fun ⟨saved, ran⟩ => ?_⟩
+  · obtain ⟨saved, ran', _⟩ := (writes _).2 saved' ran
+    exact ⟨saved, ran'⟩
+  · obtain ⟨saved', ran', _⟩ := (writes _).1 saved ran
+    exact ⟨saved', ran'⟩
 
 end Concrete.SSA.ZSTErasure
