@@ -71,9 +71,11 @@ structure Mutant where
   witnesses : List Witness := []
   /-- The theorem or check the catalogue expected to stop the mutant (the verdict is measured). -/
   expected : String
-  /-- For a control: the prefix its verdict must have, or the run fails (`CONTROL FAILED`). The
-  planted survivor must be reported `SURVIVOR`; the replay-difference control must be killed. -/
-  control : Option String := none
+  /-- For a control: the prefix its verdict must have and a text its witness observation must
+  contain, or the run fails (`CONTROL FAILED`). The planted survivor must be reported `SURVIVOR`
+  with the planted value; the replay-difference control must be killed by the replay comparison's
+  own refusal, not by an earlier check. -/
+  control : Option (String × String) := none
 
 /-! ## Witness programs -/
 
@@ -159,13 +161,15 @@ def inventoryDigestsInputs : Patch :=
 def replayComparisonDropped : Patch :=
   ⟨nativeBuild, "      unless build.trace.records.map (·.outputs) == again.trace.records.map (·.outputs) do\n        throw (.toolFailure s!\"{build.backend} native build differs from its pinned replay\")\n", ""⟩
 
-/-- The replay-difference plant: the in-process runtime lowering appends a newline to its output
-when it runs in the replay directory (`buildSelection` names it `.concrete-replay-…`), so the
-replay's runtime assembly differs from the build's while each run's retained files still match
-its own trace. Only the replay comparison can see it. -/
+/-- The replay-difference plant: when a process job's linked executable (`*.exe`) is read back in
+the replay directory (`buildSelection` names it `.concrete-replay-…`), one zero byte is appended
+to the file and to the bytes recorded for it. Each run's retained files still match its own
+trace, and trace acceptance does not pin a linker's output bytes, so only the comparison of the
+build with its replay can see it. (An in-process runtime-lowering plant is refused earlier, by
+trace acceptance: `job 1's output is not the pinned backend's lowering of its input`.) -/
 def replayDiffers : Patch :=
-  ⟨nativeRunner, "    | .ok lowered =>\n      ops.writeNew (stage / output) lowered\n",
-    "    | .ok lowered =>\n      let lowered := if (stage.toString.splitOn \"replay\").length > 1 then lowered ++ \"\\n\".toUTF8 else lowered\n      ops.writeNew (stage / output) lowered\n"⟩
+  ⟨nativeRunner, "  readOutput stage output :=\n    withContext s!\"read job output {output}\" (IO.FS.readBinFile (stage / output))\n",
+    "  readOutput stage output :=\n    withContext s!\"read job output {output}\" do\n      let bytes ← IO.FS.readBinFile (stage / output)\n      if (stage.toString.splitOn \"replay\").length > 1 && output.toString.endsWith \".exe\" then\n        IO.FS.writeBinFile (stage / output) (bytes.push 0)\n        return bytes.push 0\n      return bytes\n"⟩
 
 /-- The run-time check behind P2: both calls of `verifyRetained` (the replay's and the build's). -/
 def retainedCheckDropped : List Patch := [
@@ -318,12 +322,12 @@ def mutants : List Mutant := [
       "    | .scalar (.int t n) => .immediate (.natural (toBitsAtWidth (Width.ofCore t).bits (if n = 177 then 178 else n)))"⟩]
     witnesses := [lit177]
     expected := "nothing: no row or fixture uses 177 and P_print covers the LLVM component; must be SURVIVOR"
-    control := some "SURVIVOR" },
-  { id := "C2-replay-differs", stage := "control", intent := "planted: the replay's runtime lowering output gets an extra newline"
+    control := some ("SURVIVOR", "llvm exit 178") },
+  { id := "C2-replay-differs", stage := "control", intent := "planted: the replay's linked executables get one extra byte"
     patches := [replayDiffers]
     witnesses := [chain]
     expected := "the replay comparison (Native/Build.lean buildSelection) refuses every LCB build"
-    control := some "killed" },
+    control := some ("killed", "native build differs from its pinned replay") },
   -- LLVM emitter (P_print), aimed at shapes the rows miss.
   { id := "V3-llvm-overflow-signed", stage := "LLVM", intent := "an unsigned residual add calls the signed overflow intrinsic"
     patches := [⟨emitLLVM, "pair (.overflow .add t) [(i, lhs'), (i, rhs')]",
@@ -643,7 +647,9 @@ def runMutant (base slot out : FilePath) (m : Mutant) : IO Verdict := do
       | _, none => s!"killed: {" + ".intercalate stops}{if rowsOk then " (no witness change)" else ""}"
       | _, some e => s!"killed: {" + ".intercalate stops} (witness: {e})"
   let verdict := match m.control with
-    | some required => if verdict.startsWith required then verdict else s!"CONTROL FAILED: {verdict}"
+    | some (required, evidence) =>
+      if verdict.startsWith required && (witnessText.splitOn evidence).length > 1 then verdict
+      else s!"CONTROL FAILED: {verdict}"
     | none => verdict
   return { id := m.id, sealCheck := if sealOk then "pass" else "FAIL"
            build := if buildOk then "pass"
