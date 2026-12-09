@@ -6,8 +6,11 @@ its pinned LCB dependency) replaced by another. The runner applies one mutant at
 scratch worktree of the revision under test, then records what stops it:
 
 1. the seal (`scripts/checks/stage_interfaces.sh`), which pins 22 interface files byte for byte;
-2. `lake build` of the default targets: the compiler's theorems and the kernel-checked controls
-   of `ConcreteChecks` (a failing module and the declaration enclosing each reported error);
+2. `lake build` of the default targets: the compiler's theorems and the kernel-evaluated fixtures
+   of `Concrete.Certificate` and `ConcreteChecks` (a failing module and the declaration enclosing
+   each reported error). If it fails, the theorem build (`theoremTargets`, without the fixtures)
+   runs; a mutant that passes it goes on to steps 3 and 4, and its verdict names `fixtures` among
+   the checks that stop it (`killed: build` means the theorem build itself fails);
 3. `scripts/checks/compiler/tests.sh rows`: every row of `tests/manifest.tsv` through the
    registered emitter and both native backends, the CLI cases and the dual-route harness, with
    the mutant's witness rows appended after the registered rows;
@@ -16,6 +19,8 @@ scratch worktree of the revision under test, then records what stops it:
 
 A mutant whose library builds, that passes the seal and every registered row, and whose witness
 observation differs from the pristine one is a survivor: a finding that the theorems are too weak.
+A mutant stopped only by the seal or the fixtures is reported as such: those checks pin bytes and
+outputs of particular programs, so the theorems themselves admit it.
 The `pristine` entry is the positive control: no change, and every step above must pass.
 
 Usage, from the repository root inside `nix develop`, after `lake build` and `lake build concrete`:
@@ -327,6 +332,16 @@ def quote (s : String) : String := "'" ++ s.replace "'" "'\\''" ++ "'"
 CLI build of one mutant. `timeout` exits 124 when it stops a step (137 after the kill grace). -/
 def limits : Nat × Nat × Nat × Nat := (300, 2700, 2700, 1200)
 
+/-- The theorem build: the modules stating the headline theorems (the registered route's
+refinement `Slice0EndToEnd.registered_refines`, the CLI's `Driver.run_refines`, the native links
+of `Chain.NativeLinks`), the narrow emitter's `Concrete.Stages` and the CLI. The default targets
+add the kernel-evaluated fixtures (`Concrete.Certificate`, `ConcreteChecks`), which pin outputs
+of particular programs rather than prove a property of every program. When the default build
+fails and this one passes, the mutant is run through the rows and witnesses anyway, so the
+verdict says whether anything beyond the fixtures stops it. -/
+def theoremTargets : String :=
+  "Concrete.Stages Concrete.Slice0EndToEnd Concrete.Driver.Refines Concrete.Chain.NativeLinks concrete"
+
 def bounded (secs : Nat) (script : String) : String := s!"timeout -k 60 {secs} {script}"
 
 def timedOut (r : Run) : Bool := r.code == 124 || r.code == 137
@@ -446,12 +461,17 @@ def runMutant (base slot out : FilePath) (m : Mutant) : IO Verdict := do
   let (failing, errors) ← parseBuild slot build.out
   let sealOk := sealRun.code == 0
   let buildOk := build.code == 0
-  -- A library that does not build is already a kill; the rows and witnesses need the compiler.
-  let mut rowsVerdict := "not run (the library does not build)"
+  -- When the default targets fail, the theorem build decides whether the rows can still run.
+  let theoremOk ← if buildOk then pure true else do
+    let theorems ← sh slot (bounded buildLimit s!"lake build {theoremTargets}")
+    IO.FS.writeFile (logs / "theorem-build.log") theorems.out
+    if timedOut theorems then return incomplete "theorem build" buildLimit
+    pure (theorems.code == 0)
+  let mut rowsVerdict := "not run (the theorem build fails)"
   let mut rowsOk := false
   let mut rowsClean := false
   let mut witness : List String := []
-  if buildOk then
+  if theoremOk then
     let rows ← sh slot (bounded rowsLimit "bash scripts/checks/compiler/tests.sh rows")
     IO.FS.writeFile (logs / "rows.log") rows.out
     if timedOut rows then return incomplete "tests.sh rows" rowsLimit
@@ -478,18 +498,22 @@ def runMutant (base slot out : FilePath) (m : Mutant) : IO Verdict := do
         if observed != expected then
           witness := witness ++ [s!"{name}: {observed} (pristine: {expected})"]
   let differs := !witness.isEmpty
-  let witnessText := if witness.isEmpty then (if buildOk then "same" else "not run") else "; ".intercalate witness
+  let witnessText := if witness.isEmpty then (if theoremOk then "same" else "not run") else "; ".intercalate witness
   IO.FS.writeFile (logs / "witness.log") witnessText
   let verdict :=
     if m.id == "pristine" then
       if sealOk && buildOk && rowsClean && !differs then "control ok" else "CONTROL FAILED"
-    else if !buildOk then if sealOk then "killed: build" else "killed: seal + build"
-    else if !rowsOk then if sealOk then "killed: rows" else "killed: seal + rows"
-    else if !sealOk then if differs then "killed: seal only" else "killed: seal only (no witness change)"
-    else if differs then "SURVIVOR"
-    else "not stopped (no witness change)"
+    else if !theoremOk then if sealOk then "killed: build" else "killed: seal + build"
+    else
+      -- The theorems admit the mutant: name every check that still stops it.
+      let stops := (if sealOk then [] else ["seal"]) ++ (if buildOk then [] else ["fixtures"]) ++
+        (if rowsOk then [] else ["rows"])
+      if stops.isEmpty then
+        if differs then "SURVIVOR" else "not stopped (no witness change)"
+      else s!"killed: {" + ".intercalate stops}{if differs || !rowsOk then "" else " (no witness change)"}"
   return { id := m.id, sealCheck := if sealOk then "pass" else "FAIL"
-           build := if buildOk then "pass" else s!"FAIL ({failing.length} modules)"
+           build := if buildOk then "pass"
+             else s!"FAIL ({failing.length} modules; theorem build {if theoremOk then "passes" else "fails"})"
            failing, errors, rows := rowsVerdict, witness := witnessText, verdict }
 
 def tsvField (s : String) : String := (s.replace "\t" " ").replace "\n" " | "
