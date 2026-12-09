@@ -25,12 +25,23 @@ and removes the pristine stream before the next pass starts. CI runs the two
 jobs in parallel after the Lean build on merge candidates. Pull requests run
 the spec and evidence job.
 
-On the December 8, 2026 Linux measurement with Lean 4.35.0 and
-`LEAN_NUM_THREADS=4`, the `Concrete` export selected 13,197 theorems and
-contained 45,759 declarations, including 22,824 theorems. The 642,806,224-byte
-stream took 17 seconds to export. Sequential re-checks took 192 seconds for
-con-leche (`--verified --jobs=1`) and 45 seconds for nanoda. These are local
-measurements of the pristine export, before the corruption controls.
+The December 9, 2026 measurements used commit
+`4d0ec4fd0b52bf962e958ef6f6a78ff4b2e40c0a` on `fede-256gb` (Linux
+6.8.0-147-generic, x86-64, AMD Ryzen 9 9950X3D, 30 CPUs available), with Lean
+4.35.0, `LEAN_NUM_THREADS=4`, and warm build and checker caches. GNU time recorded
+elapsed time and peak process RSS for each complete invocation, including all
+controls.
+
+| Target | Selected theorems | Exported theorems | Export bytes | Elapsed (s) | Peak RSS (KiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Spec and evidence | 13,567 | 18,435 | 309,895,897 | 499.29 | 4,095,236 |
+| Compiler | 13,197 | 22,824 | 642,806,224 | 1,000.91 | 6,660,140 |
+
+The compiler stream covered 12,739 distinct golden names and all 146
+theorem-bearing modules among 154 Concrete source modules. Its pristine export
+took 20 seconds, followed by 207 seconds for con-leche and 46 seconds for
+nanoda. The CI jobs log their own elapsed time and peak RSS so queue runs can
+establish the GitHub-hosted cost.
 
 The governing owner decisions are 2026-11-08, “yes to 6 things”, item 2 (the
 axioms golden becomes a property check over standard axioms, with only named
