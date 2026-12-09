@@ -108,6 +108,19 @@ Real machine code and OS execution remain outside the proved endpoints.
 See the [current registered theorem coverage](../../Concrete/README.md#the-end-to-end-theorem).
 Run `.lake/build/bin/concrete facts` for the current theorem coverage and premises.
 
+Refusals are covered at the same driver entry. `Driver.Refusals.refusal_sound` classifies
+every refusal of the production run on either route: the source is outside slice 0, the
+specification forbids it under exactly the reported rule, the lexer or Core checker refuses it
+(the link from these two to their specification judgments is open), the scanner's digit limit is
+exceeded (a resource limit, not a language rule), or a backend stage refuses a program the front
+end accepts. `Driver.Refusals.refusal_complete` shows that every source forbidden under a parser
+rule (`Parsed@1`, `AdmittedProduction@3`, `DecimalLiteral@1`) or a surface rule (`EntryName@1`,
+`NamedBinding@1`, `FreshLocal@1`, `UnreservedLocal@2`, `LocalBound@1`, `ExpectedTypeLiteral@1`,
+`ReachableBody@1`, `Returns@1`) is refused, with a reported rule the specification also forbids it
+under. A parser violation is reported under exactly its rule; with several surface violations the
+first in source order is reported. Manifest refusals precede the driver entry and are not
+covered. The [module header](../../Concrete/Driver/Refusals.lean) lists the open links.
+
 CI independently re-checks all theorems of `ConcreteSpec`,
 `ConcreteSpecEvidence` and `Concrete` with con-leche in verified mode and
 nanoda. The [re-check](../../scripts/proofs/external.sh) includes every
