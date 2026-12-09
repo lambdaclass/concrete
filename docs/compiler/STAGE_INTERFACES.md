@@ -311,7 +311,7 @@ after its operands are scanned.
 [Audit](../../scripts/checks/compiler/ssa_metering.lean)
 
 The default is a fixed 64,000,000 ticks. The 160-function benchmark uses
-28,243,094 ticks and must stay within 48,000,000, leaving at least 25% headroom.
+28,505,182 ticks and must stay within 48,000,000, leaving at least 25% headroom.
 A project sets its limit with `[budgets] ssa-work-ticks` in the root `Concrete.toml`, an
 integer from 1 through 9,223,372,036,854,775,807
 ([decision](../decisions.md#decided-2026-12-06-ssa-work-ticks)), beside the required pin
@@ -339,15 +339,15 @@ per function. Chain measurements use one function with a live root.
 
 | Family | Size | Checker ticks |
 | --- | ---: | ---: |
-| Functions | 4 | 355,538 |
-| Functions | 32 | 4,353,790 |
-| Functions | 64 | 9,499,071 |
-| Functions | 128 | 20,987,732 |
-| Functions | 160 | 28,243,094 |
-| CFG chain | 32 | 36,623 |
-| CFG chain | 64 | 78,273 |
-| CFG chain | 128 | 171,507 |
-| CFG chain | 256 | 378,277 |
+| Functions | 4 | 373,728 |
+| Functions | 32 | 4,587,504 |
+| Functions | 64 | 9,975,945 |
+| Functions | 128 | 21,960,446 |
+| Functions | 160 | 28,505,182 |
+| CFG chain | 32 | 41,521 |
+| CFG chain | 64 | 88,162 |
+| CFG chain | 128 | 191,443 |
+| CFG chain | 256 | 418,436 |
 
 
 [Benchmark](../../scripts/proofs/ssa-cert-bench.sh)
