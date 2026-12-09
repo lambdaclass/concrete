@@ -754,9 +754,10 @@ private partial def instanceTree (term : Expr) : MetaM (Option (List Expr)) := d
     let env ← getEnv
     let some head := term.getAppFn.constName? | return none
     let some (.defnInfo info) := env.find? head | return none
-    -- The instance's value must be the code that runs (not `implemented_by`, `@[extern]` or
-    -- `@[csimp]`), as for every scanned definition.
-    unless isInstanceCore env head && (← classify env head) == .scanned do return none
+    -- The instance's value must be the code that runs: safe, and not `implemented_by`,
+    -- `@[extern]` or `@[csimp]`. Only its selected field runs, and that field is classified.
+    unless isInstanceCore env head && info.safety == .safe && !runtimeReplaced env head &&
+        !csimpReplaced env head do return none
     let direct ← lambdaTelescope info.value fun _ body => do
       return body.getAppFn.isConst && (body.find? (· matches .letE ..)).isNone
     unless direct do return none
