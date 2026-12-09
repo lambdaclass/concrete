@@ -82,7 +82,7 @@ theorem projectNames_contains (renumber : PlaceId → Option PlaceId)
     exact preimage key image ▸ member
   · exact fun member => ⟨source, member, mapped⟩
 
-private theorem projectRows_erase {V : Type} (renumber : PlaceId → Option PlaceId)
+theorem projectRows_erase {V : Type} (renumber : PlaceId → Option PlaceId)
     (table : AList PlaceId V) {root : PlaceId} (omitted : renumber root = none) :
     projectRows renumber (AList.erase table root) = projectRows renumber table := by
   induction table with
@@ -133,7 +133,7 @@ theorem projectNames_erase_kept (renumber : PlaceId → Option PlaceId)
         have distinct : translated ≠ target := fun eq => same (preimage key (eq ▸ mappedKey))
         simp [beq_false_of_ne same, beq_false_of_ne distinct, mappedKey, ih]
 
-private theorem projectRows_filter_removed {V : Type} (renumber : PlaceId → Option PlaceId)
+theorem projectRows_filter_removed {V : Type} (renumber : PlaceId → Option PlaceId)
     (table : AList PlaceId V) {root : PlaceId} (omitted : renumber root = none) :
     projectRows renumber (table.filter (fun item => item.1 != root)) = projectRows renumber table := by
   induction table with
@@ -146,7 +146,7 @@ private theorem projectRows_filter_removed {V : Type} (renumber : PlaceId → Op
     · simp [projectRows, equal, List.filterMap_cons] at ih ⊢
       rw [ih]
 
-private theorem projectValues_erase (renumber : PlaceId → Option PlaceId)
+theorem projectValues_erase (renumber : PlaceId → Option PlaceId)
     (values : List PlaceId) {root : PlaceId} (omitted : renumber root = none) :
     (values.erase root).filterMap renumber = values.filterMap renumber := by
   induction values with

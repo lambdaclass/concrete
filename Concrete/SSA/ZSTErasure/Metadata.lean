@@ -5,6 +5,7 @@ import Concrete.Memory.SSARenamingPlacement
 namespace Concrete.SSA.ZSTErasure
 
 open Concrete.Interfaces ConcreteSpec.Core ConcreteSpec.StageInterface
+open Concrete.Memory.SSARenaming (decodedHeader)
 
 variable {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty} {profile : Profile}
 
@@ -149,17 +150,13 @@ private theorem lookup_block_rows {A B : Type} (rows : List A) (keyOf : A → Bl
   | cons row rest ih =>
     by_cases same : keyOf row = id <;> simp [AList.lookup, same, ih]
 
-private def decodeHeader (base : Nat) (block : SSABlock lang) : MemoryBlock lang :=
-  ⟨block.id, block.params.map (fun p => ⟨p.1, BIR.register base p.2⟩), [],
-    lowerSSATerm base block.ending, block.boundaryOrigins⟩
-
 /-- A stored SSA block determines both metadata fetch and instruction fetch in the register view. -/
 theorem registerView_block_lookup {ssa : SSA lang profile} {q : MemoryRegisters language profile}
     {locals graph} (functionFound : AList.lookup ssa.functions q.frame = some (locals, graph))
     {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == q.block) = some block) :
     let base := graphBase locals graph
     ssa.regView.bodyAt q.frame q.block = some (block.body.map (decodeRegOp base)) ∧
-      ssa.regView.metaView.blockAt q = some (decodeHeader base block) := by
+      ssa.regView.metaView.blockAt q = some (decodedHeader base block) := by
   constructor
   · simp only [RegView.bodyAt, SSA.regView, registerView, List.map_map, Function.comp_def]
     change ((AList.lookup (AList.map (fun (ls, g) =>
@@ -172,13 +169,13 @@ theorem registerView_block_lookup {ssa : SSA lang profile} {q : MemoryRegisters 
   · simp only [Memory.blockAt, Memory.graphAt, SSA.regView, registerView, List.map_map, Function.comp_def]
     change ((AList.lookup (AList.map (fun (ls, g) =>
       (ls ++ registerDecls (graphBase ls g) g,
-        (⟨g.entry, g.blocks.map (decodeHeader (graphBase ls g))⟩ : MemoryGraph lang))) ssa.functions)
+        (⟨g.entry, g.blocks.map (decodedHeader (graphBase ls g))⟩ : MemoryGraph lang))) ssa.functions)
       q.frame).map Prod.snd).bind (fun g => g.blocks.find? (·.id == q.block)) = _
     rw [AList.lookup_map, functionFound]
-    change (graph.blocks.map (decodeHeader (graphBase locals graph))).find? (·.id == q.block) = _
+    change (graph.blocks.map (decodedHeader (graphBase locals graph))).find? (·.id == q.block) = _
     rw [← Array.find?_toList, Array.toList_map, List.find?_map]
     change (graph.blocks.toList.find? (·.id == q.block)).map
-      (decodeHeader (graphBase locals graph)) = _
+      (decodedHeader (graphBase locals graph)) = _
     rw [blockFound]
     rfl
 
@@ -198,8 +195,8 @@ private theorem registerView_hostedTrap {ssa : SSA lang profile} {q : MemoryRegi
   obtain ⟨body, header⟩ := registerView_block_lookup functionFound blockFound
   have fetch : (block.body.map (decodeRegOp (graphBase locals graph)))[q.instruction]? = none := by
     simp [atEnd]
-  have decodedTrap : (decodeHeader (graphBase locals graph) block).ending = .trap kind origin := by
-    simp [decodeHeader, ending, lowerSSATerm]
+  have decodedTrap : (decodedHeader (graphBase locals graph) block).ending = .trap kind origin := by
+    simp [decodedHeader, ending, lowerSSATerm]
   cases stopped : q.resourceExhausted with
   | true =>
     have observed : ssa.regView.terminalObservation q = some .resourceExhausted := by
@@ -345,9 +342,9 @@ theorem source_return_of_safe {ssa : SSA lang profile} {q : MemoryRegisters lang
   obtain ⟨body, header⟩ := registerView_block_lookup functionFound blockFound
   have fetch : (block.body.map (decodeRegOp (graphBase locals graph)))[q.instruction]? = none := by
     simp [atEnd]
-  have decodedRet : (decodeHeader (graphBase locals graph) block).ending =
+  have decodedRet : (decodedHeader (graphBase locals graph) block).ending =
       .ret (some (BIR.operand (graphBase locals graph) operand)) := by
-    simp [decodeHeader, ending, lowerSSATerm]
+    simp [decodedHeader, ending, lowerSSATerm]
   have noOutcome {next : MemoryRegisters language profile} {exhausting : Bool} :
       ¬ ssa.regView.StepOutcome q next exhausting := by
     intro ran

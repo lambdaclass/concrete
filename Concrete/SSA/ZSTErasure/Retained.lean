@@ -133,7 +133,7 @@ theorem terminator_register_kept {certificate : List ZSTComponent} {ssa : SSA la
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj found)
   exact ((checked.2.2.2.2.1 block blockFound).2.2 use referenced) belongs
 
-private theorem materialized_lookup_local {ssa : SSA lang profile} {fn : FnId} {locals graph}
+theorem materialized_lookup_local {ssa : SSA lang profile} {fn : FnId} {locals graph}
     (functionFound : AList.lookup ssa.functions fn = some (locals, graph)) {root : PlaceId}
     (materialized : ssa.regView.metaView.classAt fn root = some .materialized) :
     ∃ ty, AList.lookup locals root = some ty := by

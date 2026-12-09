@@ -367,26 +367,23 @@ theorem RegisterRenaming.controlBranch {certificate : List ZSTComponent} {ssa : 
       exact ⟨next, ⟨value, other, true, replay, decision, takes⟩, endpoint⟩
 
 
-/-- After the retained body, the real register views execute the same jump
-or branch and relate the resulting activation at the destination block. -/
-theorem RegisterRenaming.controlFlowOutcome {certificate : List ZSTComponent} {ssa : SSA lang profile}
-    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+/-- At the end of the retained body each related cursor runs the terminator
+decoded at its own frame base, in either outcome mode. -/
+theorem RegisterRenaming.terminatorFetch {certificate : List ZSTComponent} {ssa : SSA lang profile}
     {source target : MemoryRegisters language profile}
     (related : RegisterRenaming certificate ssa source target) {locals graph}
     (found : AList.lookup ssa.functions source.frame = some (locals, graph))
     {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == source.block) = some block)
-    (atEnd : source.instruction = block.body.length)
-    (flow : (∃ edge, block.ending = .jump edge) ∨ (∃ test yes no, block.ending = .branch test yes no))
-    (exhausting : Bool) :
-    (∀ after, ssa.regView.StepOutcome source after exhausting →
-      ∃ after', (erase certificate ssa).regView.StepOutcome target after' exhausting ∧
-        RegisterRenaming certificate ssa after after') ∧
-    (∀ after', (erase certificate ssa).regView.StepOutcome target after' exhausting →
-      ∃ after, ssa.regView.StepOutcome source after exhausting ∧ RegisterRenaming certificate ssa after after') := by
+    (atEnd : source.instruction = block.body.length) (exhausting : Bool) :
+    let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+    let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+    (∀ after, ssa.regView.StepOutcome source after exhausting ↔
+      ssa.regView.metaView.ControlStep source after (lowerSSATerm (graphBase locals graph) block.ending) exhausting) ∧
+    (∀ after', (erase certificate ssa).regView.StepOutcome target after' exhausting ↔
+      (erase certificate ssa).regView.metaView.ControlStep target after'
+        (lowerSSATerm (graphBase projectedLocals projected) block.ending) exhausting) := by
   let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
   let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
-  let base := graphBase locals graph
-  let base' := graphBase projectedLocals projected
   let targetBlock := eraseBlock certificate source.frame block
   obtain ⟨ls, cfg, blk, found', blockFound', image⟩ := related.frame.image
   change AList.lookup ssa.functions source.frame = some (ls, cfg) at found'
@@ -414,14 +411,33 @@ theorem RegisterRenaming.controlFlowOutcome {certificate : List ZSTComponent} {s
     rfl
   obtain ⟨body, header⟩ := registerView_block_lookup found blockFound
   obtain ⟨body', header'⟩ := registerView_block_lookup foundTarget blockTarget
-  have old (after) : ssa.regView.StepOutcome source after exhausting ↔
-      ssa.regView.metaView.ControlStep source after (lowerSSATerm base block.ending) exhausting := by
-    simp [RegView.StepOutcome, body, header, atEnd, base]
+  refine ⟨fun after => ?_, fun after => ?_⟩
+  · simp [RegView.StepOutcome, body, header, atEnd]
     rfl
-  have new (after) : (erase certificate ssa).regView.StepOutcome target after exhausting ↔
-      (erase certificate ssa).regView.metaView.ControlStep target after (lowerSSATerm base' block.ending) exhausting := by
-    simp [RegView.StepOutcome, body', header', atEnd', base', targetBlock, eraseBlock]
+  · simp [RegView.StepOutcome, body', header', atEnd', targetBlock, eraseBlock]
     rfl
+
+/-- After the retained body, the real register views execute the same jump
+or branch and relate the resulting activation at the destination block. -/
+theorem RegisterRenaming.controlFlowOutcome {certificate : List ZSTComponent} {ssa : SSA lang profile}
+    (valid : ZSTValid language ssa certificate) (formed : ssa.RegisterFormation (language := language))
+    {source target : MemoryRegisters language profile}
+    (related : RegisterRenaming certificate ssa source target) {locals graph}
+    (found : AList.lookup ssa.functions source.frame = some (locals, graph))
+    {block : SSABlock lang} (blockFound : graph.blocks.toList.find? (·.id == source.block) = some block)
+    (atEnd : source.instruction = block.body.length)
+    (flow : (∃ edge, block.ending = .jump edge) ∨ (∃ test yes no, block.ending = .branch test yes no))
+    (exhausting : Bool) :
+    (∀ after, ssa.regView.StepOutcome source after exhausting →
+      ∃ after', (erase certificate ssa).regView.StepOutcome target after' exhausting ∧
+        RegisterRenaming certificate ssa after after') ∧
+    (∀ after', (erase certificate ssa).regView.StepOutcome target after' exhausting →
+      ∃ after, ssa.regView.StepOutcome source after exhausting ∧ RegisterRenaming certificate ssa after after') := by
+  let projected := {graph with blocks := graph.blocks.map (eraseBlock certificate source.frame)}
+  let projectedLocals := locals.filter (fun row => !(erasedRoots certificate source.frame).contains row.1)
+  let base := graphBase locals graph
+  let base' := graphBase projectedLocals projected
+  obtain ⟨old, new⟩ := related.terminatorFetch found blockFound atEnd exhausting
   have inGraph := List.mem_of_find?_eq_some blockFound
   have localStep :
       (∀ after, ssa.regView.metaView.ControlStep source after (lowerSSATerm base block.ending) exhausting →

@@ -70,6 +70,7 @@ import Concrete.SSA.ZSTErasure.AddressProjection
 import Concrete.SSA.ZSTErasure.WriteProjection
 import Concrete.SSA.ZSTErasure.OperationProjection
 import Concrete.SSA.ZSTErasure.ControlProjection
+import Concrete.SSA.ZSTErasure.ReturnProjection
 import Concrete.Stages
 import Concrete.Theorem
 import Concrete.Certificate

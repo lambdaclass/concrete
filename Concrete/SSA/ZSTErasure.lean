@@ -101,14 +101,22 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    handle invariant `FrameRenaming.materialized`: every source handle names a
    declared retained root, on the active and every suspended frame.
 
-   The retained-step proof still needs the following local obligations:
-   - `ZSTErasure/WriteProjection.RegisterRenaming.writeRegister` transports
-     `Memory.Writes`, including its `StoresValue` check, for virtual destinations.
-     `RegisterRenaming.registerParam` transports singleton register placement
-     and excludes exhaustion of a virtual destination.
-     At return, transport `Memory.EndLocals`
-     and use the saved `DestinationRenaming` from `CallerRenaming.returnCheckpoint`
-     for the placement.
+   `ZSTErasure/WriteProjection.RegisterRenaming.writeRegister` transports
+   `Memory.Writes`, including its `StoresValue` check, for virtual destinations.
+   `RegisterRenaming.registerParam` transports singleton register placement
+   and excludes exhaustion of a virtual destination.
+   `ZSTErasure/ReturnProjection.RegisterRenaming.endLocals` transports
+   `Memory.EndLocals`: a projected key ends with the same released storage
+   (`RegisterRenaming.endMaterialized`, `RegisterRenaming.endRegister`) and an
+   omitted key ends silently (`RegisterRenaming.endDropped`).
+   `RegisterRenaming.returnOutcome` places the returned value at the saved
+   `DestinationRenaming` of `CallerRenaming.returnCheckpoint`. Backward, the
+   target release run is the transported source run by `Memory.EndLocals.unique`
+   and `RegisterRenaming.zeroUnbacked`. `RegisterRenaming.retainedReturnStep`
+   lifts it to the actual step in both outcome modes. Source safety and
+   reachability supply the source return and the unbacked zero-sized locals.
+
+   The retained-step proof still needs the following local obligation:
    - Assemble the ranked stuttering simulation and prove target safety, finite
      result matching, and infinite-trace matching.
 
