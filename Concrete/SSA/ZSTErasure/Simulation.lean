@@ -590,4 +590,13 @@ theorem refines {input : SSA lang profile} {certificate : List ZSTComponent}
   intro safe
   exact (eraseSimulation valid formed.1 safe).refines safe
 
+/-- A released projection satisfies the intra-IR pass postcondition at the SSA
+insertion point, including the execution refinement. -/
+theorem pass_postLang {input output : SSA lang profile} {witness : Account}
+    (released : pass language input = some (output, witness))
+    (formed : SSA.WF (language := language) input) :
+    PassPostLang (language := language) (k := .ssa) input output witness := by
+  obtain ⟨valid, rfl, outputFormed, project, entry, declarations, mutable, accounts⟩ := pass_sound released
+  exact ⟨outputFormed, project, entry, declarations, mutable, accounts, refines formed valid⟩
+
 end Concrete.SSA.ZSTErasure

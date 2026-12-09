@@ -129,18 +129,22 @@ output's formation and the account check (`pass_sound`). It is not registered ye
    equal effects, and `ProgRel.refines` gives the infinite traces and
    target safety.
 
-## Remaining step 8 obligations (brief-v2 step 8)
+## Proved: pass postcondition (brief-v2 step 8, obligation 2)
 
-1. `theorem pass_postLang (released : pass language input = some (output, witness))
+`ZSTErasure/Simulation.pass_postLang`:
+   `theorem pass_postLang (released : pass language input = some (output, witness))
       (formed : SSA.WF (language := language) input) :
       PassPostLang (language := language) (k := .ssa) input output witness`
    from `pass_sound` and `refines`.
-2. Work bound: replace discovery's repeated `closeStep` scans and appends with metered
+
+## Remaining step 8 obligations (brief-v2 step 8)
+
+1. Work bound: replace discovery's repeated `closeStep` scans and appends with metered
    linear or justified n log n work. Charge discovery, projection and validation against
    `profile.maxSSAWork`, with exhaustion declining (`none`). Prove that every Slice 1 carrier `buildSSA` hands off on
    either route and profile fits the budget, or a proved bound at the existing `buildSSA`
    resource boundary.
-3. Registration once, immediately after `buildSSA`, in a Slice 1 pass bundle (the production
+2. Registration once, immediately after `buildSSA`, in a Slice 1 pass bundle (the production
    bundle is Slice 0 only, `Driver.production`). Also release on the generated fragment, with
    `BIR.WF` and `firstUnsupported = none` through `buildBIR` proved rather than controlled, and
    receipt replay bound to the ordered endpoints. `ZSTErasure/Projection.pass_buildBIR` proves
@@ -327,8 +331,8 @@ def pass (language : CoreLanguage) {lang : LoweringLanguage language.operands.Ty
 
 /-- What a released projection satisfies: it is the projection along a valid certificate, it is
 well formed, it keeps the project, entry and declarations, it invents no mutable local, and the
-witness accounts for every occurrence. The execution refinement is the first remaining step 8
-obligation in the module header. -/
+witness accounts for every occurrence. `ZSTErasure/Simulation.pass_postLang` adds the
+execution refinement. -/
 theorem pass_sound {language : CoreLanguage} {lang : LoweringLanguage language.operands.Ty}
     {profile : Profile} {input output : SSA lang profile} {witness : Account}
     (released : pass language (lang := lang) (profile := profile) input = some (output, witness)) :
