@@ -74,8 +74,11 @@ def main (args : List String) : IO Unit := do
     let runnerWork := root / "runner-work"
     IO.FS.createDirAll runnerWork
     copy (root / "tests/slice0/answer.con") (runnerWork / "answer.con")
-    run (root / ".lake/build/bin/runner-controls").toString
-      #[system, (FilePath.mk policy / "tool-policy.json").toString] #[] (some runnerWork)
+    let runner := (root / ".lake/build/bin/runner-controls").toString
+    let runnerArgs := #[system, (FilePath.mk policy / "tool-policy.json").toString]
+    run "timeout" (#["--kill-after=5s", "30s", runner] ++ runnerArgs.push "fresh-pins")
+      #[] (some runnerWork)
+    run runner runnerArgs #[] (some runnerWork)
     let controlRoot := FilePath.mk fixtures / "substitution-inputs"
     let controlInstall := root / "substitution-install"
     let controls := (root / ".lake/build/bin/policy-controls").toString

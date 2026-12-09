@@ -112,12 +112,13 @@ def storeRoot (path : FilePath) : Except String FilePath := do
 def validDigest (s : String) : Bool :=
   s.length == 64 && s.toList.all fun c => "0123456789abcdef".contains c
 
-/-- The lowercase hexadecimal SHA-256 of `bytes` (`Artifact.Sha256.hash`), or `none` for an input
-beyond SHA-256's length bound. -/
+def digestHex (digest : ByteArray) : String :=
+  let hex := "0123456789abcdef".toList.toArray
+  String.ofList <| digest.data.toList.flatMap fun b => [hex[b.toNat / 16]!, hex[b.toNat % 16]!]
+
+/-- The lowercase hexadecimal SHA-256 of `bytes`, with SHA-256's length bound. -/
 def hexDigest (bytes : ByteArray) : Option String :=
-  (Artifact.Sha256.hash bytes).map fun digest =>
-    let hex := "0123456789abcdef".toList.toArray
-    String.ofList <| digest.data.toList.flatMap fun b => [hex[b.toNat / 16]!, hex[b.toNat % 16]!]
+  (Artifact.Sha256.hashStreaming bytes).map digestHex
 
 private def decodeIdentity (j : Json) : Except String Identity := do
   fields j ["path", "resolvedPath", "sha256"]

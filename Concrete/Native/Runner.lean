@@ -170,22 +170,75 @@ def Trace.files (trace : Trace) (plan : Plan) : List (FilePath × ByteArray) :=
 def Trace.inventory (plan : Plan) (trace : Trace) : String :=
   String.join ((trace.files plan).map fun (path, bytes) => s!"{hex bytes}  {path}\n")
 
+private def inputHex (reuse : Bool) (input : Input) (bytes : ByteArray) : String :=
+  match reuse, input with
+  | true, .pinned id => id.digest
+  | _, _ => hex bytes
+
+private def binaryHex (reuse : Bool) (r : Record) : String :=
+  match reuse, r.step.action with
+  | true, .process job => job.executable.identity.digest
+  | _, _ => hex r.binary
+
+private def launcherHex (reuse : Bool) (r : Record) : Option String :=
+  r.launcher.bind fun bytes =>
+    r.step.launcher.map fun id => s!"{id.path}={if reuse then id.digest else hex bytes}"
+
+private def renderRecord (reuse : Bool) (r : Record) : String :=
+  let json {α : Type} [Lean.ToJson α] (value : α) := (Lean.toJson value).compress
+  let (tool, revision) := r.step.tool
+  let inputs := (r.step.inputs.zip r.inputs).map fun (i, b) => s!"{i.path}={inputHex reuse i b}"
+  let outputs := (r.step.outputs.zip r.outputs).map fun (o, b) => s!"{o}={hex b}"
+  let env := match r.step.action with
+    | .process job => job.env.toList.map fun (k, v) => k ++ "=" ++ v
+    | .lowerRuntime .. => []
+  s!"job {r.step.role.name.replace " " "-"} tool={tool} revision={revision} sha256={binaryHex reuse r} " ++
+    s!"launcher={json (launcherHex reuse r)} argv={json r.step.arguments} env={json env} cwd=\".\" inputs={json inputs} outputs={json outputs} " ++
+    s!"exit={r.exitCode}\n"
+
 /-- One line per job: role, executable identity and digest, argv, environment, input and output
 digests and exit status. The stage directory, which a run renames into place, is written `.`. -/
 def Trace.render (trace : Trace) : String :=
-  let json {α : Type} [Lean.ToJson α] (value : α) := (Lean.toJson value).compress
-  String.join <| trace.records.map fun r =>
-    let (tool, revision) := r.step.tool
-    let inputs := (r.step.inputs.zip r.inputs).map fun (i, b) => s!"{i.path}={hex b}"
-    let outputs := (r.step.outputs.zip r.outputs).map fun (o, b) => s!"{o}={hex b}"
-    let env := match r.step.action with
-      | .process job => job.env.toList.map fun (k, v) => k ++ "=" ++ v
-      | .lowerRuntime .. => []
-    let launcher := match r.step.action, r.launcher with
-      | .process job, some bytes => job.launcher.map fun (id : Identity) => s!"{id.path}={hex bytes}"
-      | _, _ => none
-    s!"job {r.step.role.name.replace " " "-"} tool={tool} revision={revision} sha256={hex r.binary} " ++
-      s!"launcher={json launcher} argv={json r.step.arguments} env={json env} cwd=\".\" inputs={json inputs} outputs={json outputs} " ++
-      s!"exit={r.exitCode}\n"
+  String.join (trace.records.map (renderRecord false))
+
+/-- Render an accepted trace using the pin digests already checked against its recorded bytes. -/
+def Trace.renderAccepted (trace : Trace) {plan : Plan} (_ : check plan trace = .ok ()) : String :=
+  String.join (trace.records.map (renderRecord true))
+
+private theorem renderInputs_eq {avail : List (FilePath × ByteArray)} :
+    ∀ {inputs bytes}, OrderedInputs avail inputs bytes →
+      (inputs.zip bytes).map (fun (i, b) => s!"{i.path}={inputHex true i b}") =
+      (inputs.zip bytes).map (fun (i, b) => s!"{i.path}={inputHex false i b}")
+  | [], _, _ => rfl
+  | _ :: _, [], _ => rfl
+  | .local _ :: _, _ :: _, ⟨_, rest⟩ => by
+    simp only [List.zip_cons_cons, List.map_cons, renderInputs_eq rest]
+    rfl
+  | .pinned _ :: _, _ :: _, ⟨digest, rest⟩ => by
+    simp only [List.zip_cons_cons, List.map_cons, renderInputs_eq rest]
+    simp [inputHex, hex, digest]
+
+private theorem renderRecords_eq :
+    ∀ {avail steps records}, OrderedJobs avail steps records →
+      records.map (renderRecord true) = records.map (renderRecord false)
+  | _, [], [], _ => rfl
+  | _, [], _ :: _, h => False.elim h
+  | _, _ :: _, [], h => False.elim h
+  | _, s :: _, r :: _, ⟨step, _, _, binary, launcher, inputs, rest⟩ => by
+    subst s
+    have binaryEq : binaryHex true r = binaryHex false r := by
+      cases action : r.step.action <;> simp_all [binaryHex, hex]
+    have launcherEq : launcherHex true r = launcherHex false r := by
+      cases id : r.step.launcher <;> cases bytes : r.launcher <;>
+        simp_all [launcherHex, hex]
+    simp only [List.map_cons, renderRecords_eq rest, List.cons.injEq, and_true]
+    unfold renderRecord
+    rw [binaryEq, launcherEq, renderInputs_eq inputs]
+
+/-- Pin reuse preserves the rendered bytes of the very trace accepted by the checker. -/
+theorem Trace.renderAccepted_eq_render {plan : Plan} {trace : Trace}
+    (accepted : check plan trace = .ok ()) :
+    trace.renderAccepted accepted = trace.render := by
+  simp only [Trace.renderAccepted, Trace.render, renderRecords_eq (check_orderedJobs accepted)]
 
 end Concrete.Native

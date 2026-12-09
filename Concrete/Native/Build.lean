@@ -132,7 +132,7 @@ def buildSelection (p : Policy) (stage : FilePath) (selection : Selection) :
 def buildRecords (built : List AcceptedBuild) : List (FilePath × ByteArray) :=
   (built.flatMap fun build =>
     [(FilePath.mk s!"{build.backend}.link.sha256", (build.trace.inventory build.plan).toUTF8),
-     (FilePath.mk s!"{build.backend}.trace", build.trace.render.toUTF8)]) ++
+     (FilePath.mk s!"{build.backend}.trace", (build.trace.renderAccepted build.accepted).toUTF8)]) ++
     [(FilePath.mk "runtime-premises.txt", Premises.runtimeReceipt.toUTF8)]
 
 def occupiedPath (path : FilePath) : IO Bool := do

@@ -601,7 +601,7 @@ private def codeSignature (image : ByteArray) (start size : Nat) : IO Unit := do
     "invalid CodeDirectory hash table"
   for i in [:pages] do
     let offset := i * pageBytes
-    let some digest := Artifact.Sha256.hash (image.extract offset (min start (offset + pageBytes)))
+    let some digest := Artifact.Sha256.hashStreaming (image.extract offset (min start (offset + pageBytes)))
       | throw (IO.userError "Mach-O signature page exceeds SHA-256 limit")
     ensure (digest == directory.extract (hashes + i * 32) (hashes + (i + 1) * 32))
       s!"Mach-O signature page hash mismatch: {i}"
