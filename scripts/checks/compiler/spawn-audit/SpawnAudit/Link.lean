@@ -219,6 +219,15 @@ def checkDriverEnvironment : IO Unit := do
       env := #[("LEAN_SYSROOT", some newlineRoot), ("LAKE_OVERRIDE_LEAN", some "true"),
         ("LEAN_CC", some probeCmd), (Lake.sharedLibPathEnvVar, none)]
     }
+    -- The gate's own entry point (`audit-spawn build concrete`), started inside the environment
+    -- Lake prepares for its subprocesses (`lake env` applies the same augmented loader path as
+    -- `lake lean`). No loader path is planted: Lake supplies it, so this fails if the gate's
+    -- launch moves back under Lake.
+    reject "recorded build started under lake env rejects Lean's loader path" loaderPathDiagnostic {
+      cmd := "lake", args := #["-d", cwd.toString, "env", recorder.toString, "build", "concrete"], cwd
+      env := #[("LEAN_CC", some probeCmd), (Lake.sharedLibPathEnvVar, none),
+        (driverContextVar, none)]
+    }
     for path in outputs do
       unless (← IO.FS.readFile path) == "loader control" do
         throw (IO.userError "recorded build touched outputs before rejecting Lean's loader path")
