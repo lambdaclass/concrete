@@ -1360,6 +1360,131 @@ def straightAtoms : StraightExpr → List Atom
 
 abbrev ExprKeys (expr : StraightExpr) := AtomKeys (straightAtoms expr)
 
+def BindingKey (binder : Option Var) : Type :=
+  match binder with
+  | none => Unit
+  | some x => KeyFor x
+
+abbrev BindingKeys (binding : StraightBinding) :=
+  BindingKey binding.destination × ExprKeys binding.rhs
+
+def EndKey : StraightEnd → Type
+  | .ret atom _ => AtomKey atom.toCore
+  | .abort => Unit
+
+/-- The reference row and the keys for its binder and operands. Their indices
+tie every key to the occurrence whose numeric identity appears in diagnostics. -/
+structure PackedBinding where
+  located : LocatedStraightBinding
+  keys : BindingKeys located.statement
+
+/-- A packed body projects back to exactly the located syntax it was built from. -/
+structure PackedBody (body : StraightProgram) where
+  bindings : List PackedBinding
+  projection : bindings.map PackedBinding.located = body.bindings
+  ending : EndKey body.ending
+
+private def rawKey (x : Var) : WorkM (KeyFor x) :=
+  (IndexedContext.packVar x).attach.bind fun ⟨key, same⟩ =>
+    pure ⟨key, same ▸ IndexedContext.packVar_identity x⟩
+
+def packAtomKey (resolve : (x : Var) → WorkM (KeyFor x)) : (atom : Atom) → WorkM (AtomKey atom)
+  | .copy x | .move x => resolve x
+  | .int .. | .bool .. => pure ()
+
+def packAtomKeys (resolve : (x : Var) → WorkM (KeyFor x)) : (atoms : List Atom) → WorkM (AtomKeys atoms)
+  | [] => pure ()
+  | atom :: rest => (packAtomKey resolve atom).bind fun key =>
+    (packAtomKeys resolve rest).bind fun keys => pure (key, keys)
+
+private def packDestination (resolve : (x : Var) → WorkM (KeyFor x)) :
+    (binder : Option Var) → WorkM (BindingKey binder)
+  | none => pure ()
+  | some x => resolve x
+
+private def packBindingKeys (resolve : (x : Var) → WorkM (KeyFor x))
+    (binding : StraightBinding) : WorkM (BindingKeys binding) :=
+  (packDestination resolve binding.destination).bind fun key =>
+    (packAtomKeys resolve (straightAtoms binding.rhs)).bind fun atoms => pure (key, atoms)
+
+private def packEndKey (resolve : (x : Var) → WorkM (KeyFor x)) : (ending : StraightEnd) → WorkM (EndKey ending)
+  | .ret atom _ => packAtomKey resolve atom.toCore
+  | .abort => pure ()
+
+private def packBindings (resolve : (x : Var) → WorkM (KeyFor x))
+    (rows : List LocatedStraightBinding) : WorkM { packed : List PackedBinding // packed.map PackedBinding.located = rows } :=
+  match rows with
+  | [] => pure ⟨[], rfl⟩
+  | row :: rest =>
+    (WorkM.charge 1).bind fun _ =>
+      (packBindingKeys resolve row.statement).bind fun keys =>
+        (packBindings resolve rest).bind fun ⟨tail, projects⟩ =>
+          pure ⟨⟨row, keys⟩ :: tail, congrArg (row :: ·) projects⟩
+
+private def packBody (resolve : (x : Var) → WorkM (KeyFor x))
+    (body : StraightProgram) : WorkM (PackedBody body) :=
+  (packBindings resolve body.bindings).bind fun ⟨rows, projects⟩ =>
+    (packEndKey resolve body.ending).bind fun ending =>
+      pure ⟨rows, projects, ending⟩
+
+/-- Pack arbitrary numeric identities, including sparse and unbound identities.
+The adapter charges every conversion before returning the packed body. -/
+def StraightProgram.packRawWithWork (body : StraightProgram) : WorkM (PackedBody body) :=
+  packBody rawKey body
+
+private def atomEncodingCost : Atom → Nat
+  | .copy x | .move x => IndexedContext.keyBudget x
+  | .int .. | .bool .. => 0
+
+private def bindingEncodingCost (row : LocatedStraightBinding) : Nat :=
+  1 + (row.statement.destination.map IndexedContext.keyBudget).getD 0 +
+    ((straightAtoms row.statement.rhs).map atomEncodingCost).sum
+
+/-- One visit per binding and the encoder's exact charge at each variable
+occurrence, including the returning operand. -/
+def StraightProgram.rawPackingCost (body : StraightProgram) : Nat :=
+  (body.bindings.map bindingEncodingCost).sum +
+    match body.ending with
+    | .ret atom _ => atomEncodingCost atom.toCore
+    | .abort => 0
+
+private theorem rawAtom_cost (atom : Atom) :
+    (packAtomKey rawKey atom).cost = atomEncodingCost atom := by
+  cases atom <;> rfl
+
+private theorem rawAtoms_cost (atoms : List Atom) :
+    (packAtomKeys rawKey atoms).cost = (atoms.map atomEncodingCost).sum := by
+  induction atoms with
+  | nil => rfl
+  | cons atom rest ih =>
+    simp [packAtomKeys, WorkM.bind, WorkM.pure, Pure.pure, rawAtom_cost, ih]
+
+private theorem rawBinding_cost (row : LocatedStraightBinding) :
+    1 + (packBindingKeys rawKey row.statement).cost = bindingEncodingCost row := by
+  have binderCost (binder : Option Var) :
+      (packDestination rawKey binder).cost = (binder.map IndexedContext.keyBudget).getD 0 := by
+    cases binder <;> rfl
+  simp [packBindingKeys, bindingEncodingCost, WorkM.bind, WorkM.pure, Pure.pure, binderCost,
+    rawAtoms_cost, Nat.add_assoc]
+
+private theorem rawBindings_cost (rows : List LocatedStraightBinding) :
+    (packBindings rawKey rows).cost = (rows.map bindingEncodingCost).sum := by
+  induction rows with
+  | nil => rfl
+  | cons row rest ih =>
+    have head := rawBinding_cost row
+    simp only [packBindings, WorkM.bind, WorkM.charge, WorkM.pure, Pure.pure, ih, List.map_cons, List.sum_cons]
+    omega
+
+theorem StraightProgram.packRawWithWork_cost (body : StraightProgram) :
+    body.packRawWithWork.cost = body.rawPackingCost := by
+  suffices endCost : (packEndKey rawKey body.ending).cost =
+      (match body.ending with | .ret atom _ => atomEncodingCost atom.toCore | .abort => 0) by
+    simp [packRawWithWork, packBody, rawPackingCost, WorkM.bind, WorkM.pure, Pure.pure, rawBindings_cost, endCost]
+  cases body.ending with
+  | ret atom span => exact rawAtom_cost atom.toCore
+  | abort => rfl
+
 structure CoreInput (language : CoreLanguage) where
   project : Project
   slice : Slice
