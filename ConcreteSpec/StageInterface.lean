@@ -1341,6 +1341,25 @@ def MachineProgram.activeOperation {language : CoreLanguage} (payload : MachineP
   | .exec (.prim _ p args site), _ => some (site, .primitive p args)
   | _, _ => none
 
+/-- A canonical packed key aligned with the numeric occurrence used by the reference syntax. -/
+abbrev KeyFor (x : Var) := { key : PackedVar // key.identity = x }
+
+def AtomKey : Atom → Type
+  | .copy x | .move x => KeyFor x
+  | .int .. | .bool .. => Unit
+
+def AtomKeys : List Atom → Type
+  | [] => Unit
+  | atom :: rest => AtomKey atom × AtomKeys rest
+
+def straightAtoms : StraightExpr → List Atom
+  | .scalar (.atom atom) => [atom.toCore]
+  | .scalar (.add left right) => [left.toCore, right.toCore]
+  | .move x => [.move x]
+  | .construct _ => []
+
+abbrev ExprKeys (expr : StraightExpr) := AtomKeys (straightAtoms expr)
+
 structure CoreInput (language : CoreLanguage) where
   project : Project
   slice : Slice

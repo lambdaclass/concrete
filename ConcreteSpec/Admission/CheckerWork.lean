@@ -79,19 +79,11 @@ end ConcreteSpec
 namespace ConcreteSpec.IndexedContext
 open Admission (AtomTypeFailure Reason Fault)
 
-private abbrev KeyFor (x : Var) := { key : PackedVar // key.identity = x }
-
-private def AtomKey : Atom → Type
-  | .copy x | .move x => KeyFor x
-  | .int .. | .bool .. => Unit
+open StageInterface (KeyFor AtomKey AtomKeys)
 
 private def prepareAtomKey (vars : PackedVars) : (atom : Atom) → WorkM (AtomKey atom)
   | .copy x | .move x => vars.resolve x
   | .int .. | .bool .. => pure ()
-
-private def AtomKeys : List Atom → Type
-  | [] => Unit
-  | atom :: rest => AtomKey atom × AtomKeys rest
 
 private def prepareAtomKeys (vars : PackedVars) : (atoms : List Atom) → WorkM (AtomKeys atoms)
   | [] => pure ()
@@ -194,21 +186,15 @@ private def passFault {ε ε' α : Type} (convert : ε → ε') (result : WorkM 
     WorkM (Except ε' α) :=
   result.bind fun value => pure (value.mapError convert)
 
-open StageInterface (StraightExpr)
+open StageInterface (StraightExpr KeyFor AtomKey AtomKeys straightAtoms ExprKeys)
 
-private def straightAtoms : StraightExpr → List Atom
-  | .scalar (.atom atom) => [atom.toCore]
-  | .scalar (.add left right) => [left.toCore, right.toCore]
-  | .move x => [.move x]
-  | .construct _ => []
+open StageInterface (straightAtoms ExprKeys)
 
 private theorem straightAtoms_result (expr : StraightExpr) :
     straightAtoms expr = expr.toCore.atoms := by
   cases expr with
   | scalar scalar => cases scalar <;> rfl
   | move | construct => rfl
-
-private abbrev ExprKeys (expr : StraightExpr) := AtomKeys (straightAtoms expr)
 
 private def inferAddOperandWithWork (ctx : IndexedContext) (atom : Atom) (key : AtomKey atom) :
     WorkM (Except Reason IntTy) :=
@@ -895,24 +881,6 @@ private theorem key_index_budget (x : Var) (size : Nat) (fits : variableWidth x 
   unfold indexWidthBudget
   omega
 
-private theorem lookup_index_budget (ctx : IndexedContext) (x : Var) (size : Nat)
-    (fits : variableWidth x ≤ size) :
-    (ctx.lookupWithWork x).cost ≤ indexWidthBudget size + 6 * size := by
-  have charged := IndexedContext.lookupWithWork_bound ctx x
-  have key := key_index_budget x size fits
-  have len := IndexedContext.key_length x
-  have width : (x.id + 1).log2 + 1 ≤ size := fits
-  omega
-
-private theorem bind_index_budget (ctx : IndexedContext) (x : Var) (entry : Entry) (size : Nat)
-    (fits : variableWidth x ≤ size) :
-    (ctx.bindWithWork x entry).cost ≤ indexWidthBudget size + 8 * size := by
-  have charged := IndexedContext.bindWithWork_cost ctx x entry
-  have key := key_index_budget x size fits
-  have len := IndexedContext.key_length x
-  have width : (x.id + 1).log2 + 1 ≤ size := fits
-  omega
-
 end ConcreteSpec
 
 namespace ConcreteSpec.StageInterface
@@ -1038,7 +1006,7 @@ end ConcreteSpec.StageInterface
 
 namespace ConcreteSpec.IndexedContext
 
-open StageInterface (StraightExpr)
+open StageInterface (StraightExpr KeyFor AtomKey AtomKeys straightAtoms ExprKeys)
 
 private def intWidth (value : Int) : Nat := value.natAbs.log2 + 1
 
@@ -1198,27 +1166,6 @@ private theorem isCopy_cost (decls : StraightDeclIndex) (ty : Ty) :
     (ty.isCopyWithWork decls).cost = 1 := by
   cases ty <;> rfl
 
-private theorem lookup_unitBudget (ctx : IndexedContext) (x : Var) (size : Nat)
-    (fits : variableWidth x ≤ size) :
-    (ctx.lookupWithWork x).cost ≤ unitBudget size := by
-  have work := lookup_index_budget ctx x size fits
-  unfold unitBudget
-  omega
-
-private theorem bind_unitBudget (ctx : IndexedContext) (x : Var) (entry : Entry) (size : Nat)
-    (fits : variableWidth x ≤ size) :
-    (ctx.bindWithWork x entry).cost ≤ unitBudget size := by
-  have work := bind_index_budget ctx x entry size fits
-  unfold unitBudget
-  omega
-
-private theorem mark_unitBudget (ctx : IndexedContext) (x : Var) (moved : Bool) (entry : Entry)
-    (size : Nat) (fits : variableWidth x ≤ size) :
-    (ctx.markWithWork x moved entry).cost ≤ unitBudget size := by
-  rw [markWithWork_cost, ← bindWithWork_cost ctx x (entry.read moved)]
-  exact bind_unitBudget ctx x (entry.read moved) size fits
-
-
 private def atomWorkWidth : Atom → Nat
   | .int _ value => intWidth value
   | .bool _ => 1
@@ -1286,10 +1233,8 @@ private theorem useBinding_budget (decls : StraightDeclIndex) (ctx : IndexedCont
     simp only
     have copy := isCopy_cost decls entry.ty
     have mark : (ctx.markPackedWithWork packed.val moved entry).cost ≤ unitBudget size := by
-      have raw := mark_unitBudget ctx x moved entry size keysFit
-      rw [markWithWork_cost] at raw
-      rw [markPackedWithWork_cost]
-      rw [packed.val.canonical, packed.property]
+      rw [markPackedWithWork_cost, keyFor_width packed]
+      unfold unitBudget
       omega
     split
     · split <;> simp only <;> omega
