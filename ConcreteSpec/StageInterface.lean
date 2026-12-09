@@ -1240,6 +1240,15 @@ def StraightBinding.descriptor : StraightBinding → Own.Descriptor
 def StraightBinding.bound (b : StraightBinding) : Nat :=
   max ((b.destination.map (·.id + 1)).getD 0) b.rhs.variableBound
 
+def StraightEnd.variableBound : StraightEnd → Nat
+  | .ret atom _ => atomBound atom
+  | .abort => 0
+
+/-- Each variable occurrence is within the dense prefix built by source preparation. -/
+def StraightProgram.KeysCovered (p : StraightProgram) : Prop :=
+  (∀ row ∈ p.bindings, row.statement.bound ≤ p.bindings.length) ∧
+    p.ending.variableBound ≤ p.bindings.length
+
 def StraightProgram.freshBase (p : StraightProgram) : Nat :=
   p.bindings.foldr (fun b n => max b.statement.bound n)
     (match p.ending with | .ret a _ => atomBound a | .abort => 0)
@@ -1388,109 +1397,289 @@ private def rawKey (x : Var) : WorkM (KeyFor x) :=
   (IndexedContext.packVar x).attach.bind fun ⟨key, same⟩ =>
     pure ⟨key, same ▸ IndexedContext.packVar_identity x⟩
 
-def packAtomKey (resolve : (x : Var) → WorkM (KeyFor x)) : (atom : Atom) → WorkM (AtomKey atom)
-  | .copy x | .move x => resolve x
-  | .int .. | .bool .. => pure ()
+private def AtomEligible (eligible : Var → Prop) : Atom → Prop
+  | .copy x | .move x => eligible x
+  | .int .. | .bool .. => True
 
-def packAtomKeys (resolve : (x : Var) → WorkM (KeyFor x)) : (atoms : List Atom) → WorkM (AtomKeys atoms)
-  | [] => pure ()
-  | atom :: rest => (packAtomKey resolve atom).bind fun key =>
-    (packAtomKeys resolve rest).bind fun keys => pure (key, keys)
+private def DestinationEligible (eligible : Var → Prop) : Option Var → Prop
+  | some x => eligible x
+  | none => True
 
-private def packDestination (resolve : (x : Var) → WorkM (KeyFor x)) :
-    (binder : Option Var) → WorkM (BindingKey binder)
-  | none => pure ()
-  | some x => resolve x
+private def BindingEligible (eligible : Var → Prop) (binding : StraightBinding) : Prop :=
+  DestinationEligible eligible binding.destination ∧
+    ∀ atom ∈ straightAtoms binding.rhs, AtomEligible eligible atom
 
-private def packBindingKeys (resolve : (x : Var) → WorkM (KeyFor x))
-    (binding : StraightBinding) : WorkM (BindingKeys binding) :=
-  (packDestination resolve binding.destination).bind fun key =>
-    (packAtomKeys resolve (straightAtoms binding.rhs)).bind fun atoms => pure (key, atoms)
+private def EndEligible (eligible : Var → Prop) : StraightEnd → Prop
+  | .ret atom _ => AtomEligible eligible atom.toCore
+  | .abort => True
 
-private def packEndKey (resolve : (x : Var) → WorkM (KeyFor x)) : (ending : StraightEnd) → WorkM (EndKey ending)
-  | .ret atom _ => packAtomKey resolve atom.toCore
-  | .abort => pure ()
+private abbrev KeyProducer (eligible : Var → Prop) :=
+  (x : Var) → eligible x → WorkM (KeyFor x)
 
-private def packBindings (resolve : (x : Var) → WorkM (KeyFor x))
-    (rows : List LocatedStraightBinding) : WorkM { packed : List PackedBinding // packed.map PackedBinding.located = rows } :=
-  match rows with
-  | [] => pure ⟨[], rfl⟩
-  | row :: rest =>
-    (WorkM.charge 1).bind fun _ =>
-      (packBindingKeys resolve row.statement).bind fun keys =>
-        (packBindings resolve rest).bind fun ⟨tail, projects⟩ =>
-          pure ⟨⟨row, keys⟩ :: tail, congrArg (row :: ·) projects⟩
+private def packAtomKey {eligible : Var → Prop} (resolve : KeyProducer eligible) :
+    (atom : Atom) → AtomEligible eligible atom → WorkM (AtomKey atom)
+  | .copy x, valid | .move x, valid => resolve x valid
+  | .int .., _ | .bool .., _ => pure ()
 
-private def packBody (resolve : (x : Var) → WorkM (KeyFor x))
-    (body : StraightProgram) : WorkM (PackedBody body) :=
-  (packBindings resolve body.bindings).bind fun ⟨rows, projects⟩ =>
-    (packEndKey resolve body.ending).bind fun ending =>
-      pure ⟨rows, projects, ending⟩
+private def packAtomKeys {eligible : Var → Prop} (resolve : KeyProducer eligible) :
+    (atoms : List Atom) → (∀ atom ∈ atoms, AtomEligible eligible atom) → WorkM (AtomKeys atoms)
+  | [], _ => pure ()
+  | atom :: rest, valid => (packAtomKey resolve atom (valid atom List.mem_cons_self)).bind fun key =>
+    (packAtomKeys resolve rest (fun item included => valid item (List.mem_cons_of_mem _ included))).bind fun keys =>
+      pure (key, keys)
+
+private def packDestination {eligible : Var → Prop} (resolve : KeyProducer eligible) :
+    (binder : Option Var) → DestinationEligible eligible binder → WorkM (BindingKey binder)
+  | none, _ => pure ()
+  | some x, valid => resolve x valid
+
+private def packBindingKeys {eligible : Var → Prop} (resolve : KeyProducer eligible)
+    (binding : StraightBinding) (valid : BindingEligible eligible binding) : WorkM (BindingKeys binding) :=
+  (packDestination resolve binding.destination valid.1).bind fun key =>
+    (packAtomKeys resolve (straightAtoms binding.rhs) valid.2).bind fun atoms => pure (key, atoms)
+
+private def packEndKey {eligible : Var → Prop} (resolve : KeyProducer eligible) :
+    (ending : StraightEnd) → EndEligible eligible ending → WorkM (EndKey ending)
+  | .ret atom _, valid => packAtomKey resolve atom.toCore valid
+  | .abort, _ => pure ()
+
+private def packBindingsFrom {eligible : Var → Prop} (resolve : KeyProducer eligible) :
+    (rows : List LocatedStraightBinding) → (∀ row ∈ rows, BindingEligible eligible row.statement) →
+      WorkM (List PackedBinding) → WorkM (List PackedBinding)
+  | [], _, acc => acc.bind WorkM.reverse
+  | row :: rest, valid, acc =>
+    let next := acc.bind fun packed =>
+      (WorkM.charge 1).bind fun _ =>
+        (packBindingKeys resolve row.statement (valid row List.mem_cons_self)).bind fun keys =>
+          pure (⟨row, keys⟩ :: packed)
+    packBindingsFrom resolve rest (fun item included => valid item (List.mem_cons_of_mem _ included)) next
+
+private theorem packBindingsFrom_projection {eligible : Var → Prop} (resolve : KeyProducer eligible)
+    (rows : List LocatedStraightBinding) (valid : ∀ row ∈ rows, BindingEligible eligible row.statement)
+    (acc : WorkM (List PackedBinding)) :
+    (packBindingsFrom resolve rows valid acc).result.map PackedBinding.located =
+      acc.result.reverse.map PackedBinding.located ++ rows := by
+  induction rows generalizing acc with
+  | nil => simp [packBindingsFrom, WorkM.bind]
+  | cons row rest ih =>
+    simp [packBindingsFrom, ih, WorkM.bind, WorkM.pure, Pure.pure, List.reverse_cons, List.append_assoc]
+
+private def packBindings {eligible : Var → Prop} (resolve : KeyProducer eligible)
+    (rows : List LocatedStraightBinding) (valid : ∀ row ∈ rows, BindingEligible eligible row.statement) :
+    WorkM { packed : List PackedBinding // packed.map PackedBinding.located = rows } :=
+  (packBindingsFrom resolve rows valid (pure [])).attach.bind fun ⟨packed, produced⟩ =>
+    pure ⟨packed, produced ▸ by exact packBindingsFrom_projection resolve rows valid (pure [])⟩
+
+private def packBody {eligible : Var → Prop} (resolve : KeyProducer eligible)
+    (body : StraightProgram) (rows : ∀ row ∈ body.bindings, BindingEligible eligible row.statement)
+    (terminal : EndEligible eligible body.ending) : WorkM (PackedBody body) :=
+  (packBindings resolve body.bindings rows).bind fun ⟨packedRows, projects⟩ =>
+    (packEndKey resolve body.ending terminal).bind fun ending =>
+      pure ⟨packedRows, projects, ending⟩
 
 /-- Pack arbitrary numeric identities, including sparse and unbound identities.
 The adapter charges every conversion before returning the packed body. -/
 def StraightProgram.packRawWithWork (body : StraightProgram) : WorkM (PackedBody body) :=
-  packBody rawKey body
+  packBody (eligible := fun _ => True) (fun x _ => rawKey x) body
+    (fun row _ => ⟨by cases row.statement.destination <;> trivial, fun atom _ => by cases atom <;> trivial⟩)
+    (by cases body.ending with | abort => trivial | ret atom _ => cases atom <;> trivial)
 
-private def atomEncodingCost : Atom → Nat
-  | .copy x | .move x => IndexedContext.keyBudget x
+private def atomPackingCost (charge : Var → Nat) : Atom → Nat
+  | .copy x | .move x => charge x
   | .int .. | .bool .. => 0
 
-private def bindingEncodingCost (row : LocatedStraightBinding) : Nat :=
-  1 + (row.statement.destination.map IndexedContext.keyBudget).getD 0 +
-    ((straightAtoms row.statement.rhs).map atomEncodingCost).sum
+private def bindingPackingCost (charge : Var → Nat) (row : LocatedStraightBinding) : Nat :=
+  2 + (row.statement.destination.map charge).getD 0 +
+    ((straightAtoms row.statement.rhs).map (atomPackingCost charge)).sum
 
-/-- One visit per binding and the encoder's exact charge at each variable
+private def endingPackingCost (charge : Var → Nat) : StraightEnd → Nat
+  | .ret atom _ => atomPackingCost charge atom.toCore
+  | .abort => 0
+
+private def StraightProgram.packingCost (body : StraightProgram) (charge : Var → Nat) : Nat :=
+  (body.bindings.map (bindingPackingCost charge)).sum + endingPackingCost charge body.ending
+
+/-- One visit and one reversal tick per binding, plus the encoder's charge at each variable
 occurrence, including the returning operand. -/
 def StraightProgram.rawPackingCost (body : StraightProgram) : Nat :=
-  (body.bindings.map bindingEncodingCost).sum +
-    match body.ending with
-    | .ret atom _ => atomEncodingCost atom.toCore
-    | .abort => 0
+  body.packingCost IndexedContext.keyBudget
 
-private theorem rawAtom_cost (atom : Atom) :
-    (packAtomKey rawKey atom).cost = atomEncodingCost atom := by
-  cases atom <;> rfl
-
-private theorem rawAtoms_cost (atoms : List Atom) :
-    (packAtomKeys rawKey atoms).cost = (atoms.map atomEncodingCost).sum := by
-  induction atoms with
-  | nil => rfl
-  | cons atom rest ih =>
-    simp [packAtomKeys, WorkM.bind, WorkM.pure, Pure.pure, rawAtom_cost, ih]
-
-private theorem rawBinding_cost (row : LocatedStraightBinding) :
-    1 + (packBindingKeys rawKey row.statement).cost = bindingEncodingCost row := by
-  have binderCost (binder : Option Var) :
-      (packDestination rawKey binder).cost = (binder.map IndexedContext.keyBudget).getD 0 := by
-    cases binder <;> rfl
-  simp [packBindingKeys, bindingEncodingCost, WorkM.bind, WorkM.pure, Pure.pure, binderCost,
-    rawAtoms_cost, Nat.add_assoc]
-
-private theorem rawBindings_cost (rows : List LocatedStraightBinding) :
-    (packBindings rawKey rows).cost = (rows.map bindingEncodingCost).sum := by
-  induction rows with
-  | nil => rfl
-  | cons row rest ih =>
-    have head := rawBinding_cost row
-    simp only [packBindings, WorkM.bind, WorkM.charge, WorkM.pure, Pure.pure, ih, List.map_cons, List.sum_cons]
-    omega
+private theorem packBody_cost {eligible : Var → Prop} (resolve : KeyProducer eligible)
+    (charge : Var → Nat) (exactCost : ∀ x valid, (resolve x valid).cost = charge x)
+    (body : StraightProgram) (rows : ∀ row ∈ body.bindings, BindingEligible eligible row.statement)
+    (terminal : EndEligible eligible body.ending) :
+    (packBody resolve body rows terminal).cost = body.packingCost charge := by
+  have atomCost (atom : Atom) (valid : AtomEligible eligible atom) :
+      (packAtomKey resolve atom valid).cost = atomPackingCost charge atom := by
+    cases atom <;> first | exact exactCost _ _ | rfl
+  have atomsCost (atoms : List Atom) (valid : ∀ atom ∈ atoms, AtomEligible eligible atom) :
+      (packAtomKeys resolve atoms valid).cost = (atoms.map (atomPackingCost charge)).sum := by
+    induction atoms with
+    | nil => rfl
+    | cons atom rest ih =>
+      simp [packAtomKeys, WorkM.bind, WorkM.pure, Pure.pure, atomCost, ih]
+  have binderCost (binder : Option Var) (valid : DestinationEligible eligible binder) :
+      (packDestination resolve binder valid).cost = (binder.map charge).getD 0 := by
+    cases binder <;> first | exact exactCost _ _ | rfl
+  have rowsFromCost (rows : List LocatedStraightBinding) (valid : ∀ row ∈ rows, BindingEligible eligible row.statement)
+      (acc : WorkM (List PackedBinding)) :
+      (packBindingsFrom resolve rows valid acc).cost =
+        acc.cost + acc.result.length + (rows.map (bindingPackingCost charge)).sum := by
+    induction rows generalizing acc with
+    | nil => simp [packBindingsFrom, WorkM.bind]
+    | cons row rest ih =>
+      simp only [packBindingsFrom, ih, packBindingKeys, bindingPackingCost, WorkM.bind, WorkM.charge, WorkM.pure,
+        Pure.pure, binderCost, atomsCost, List.length_cons, List.map_cons, List.sum_cons]
+      omega
+  have rowsCost (rows : List LocatedStraightBinding) (valid : ∀ row ∈ rows, BindingEligible eligible row.statement) :
+      (packBindings resolve rows valid).cost = (rows.map (bindingPackingCost charge)).sum := by
+    simp [packBindings, WorkM.attach, WorkM.bind, WorkM.pure, Pure.pure, rowsFromCost]
+  have endCost (ending : StraightEnd) (valid : EndEligible eligible ending) :
+      (packEndKey resolve ending valid).cost = endingPackingCost charge ending := by
+    cases ending with
+    | ret atom _ => exact atomCost atom.toCore valid
+    | abort => rfl
+  simp [packBody, StraightProgram.packingCost, WorkM.bind, WorkM.pure, Pure.pure, rowsCost, endCost]
 
 theorem StraightProgram.packRawWithWork_cost (body : StraightProgram) :
-    body.packRawWithWork.cost = body.rawPackingCost := by
-  suffices endCost : (packEndKey rawKey body.ending).cost =
-      (match body.ending with | .ret atom _ => atomEncodingCost atom.toCore | .abort => 0) by
-    simp [packRawWithWork, packBody, rawPackingCost, WorkM.bind, WorkM.pure, Pure.pure, rawBindings_cost, endCost]
+    body.packRawWithWork.cost = body.rawPackingCost :=
+  packBody_cost _ _ (fun _ _ => rfl) _ _ _
+
+private theorem scalarAtom_eligible {atom : Slice0.Atom} {limit : Nat} (fits : atomBound atom ≤ limit) :
+    AtomEligible (fun x => x.id < limit) atom.toCore := by
+  cases atom
+  · trivial
+  · exact fits
+
+private theorem straightAtom_eligible {expr : StraightExpr} {limit : Nat}
+    (fits : expr.variableBound ≤ limit) (atom : Atom) (included : atom ∈ straightAtoms expr) :
+    AtomEligible (fun x => x.id < limit) atom := by
+  cases expr with
+  | scalar expr =>
+    cases expr with
+    | atom read =>
+      simp only [straightAtoms, List.mem_singleton] at included
+      subst atom
+      exact scalarAtom_eligible fits
+    | add left right =>
+      have both := Nat.max_le.mp fits
+      simp [straightAtoms] at included
+      rcases included with rfl | rfl
+      · exact scalarAtom_eligible both.1
+      · exact scalarAtom_eligible both.2
+  | move x =>
+    simp only [straightAtoms, List.mem_singleton] at included
+    subst atom
+    exact fits
+  | construct => contradiction
+
+private def StraightProgram.packDense (body : StraightProgram) (covered : body.KeysCovered)
+    (vars : PackedVars) (size : vars.keys.size = body.bindings.length) : WorkM (PackedBody body) :=
+  packBody (eligible := fun x => x.id < body.bindings.length)
+    (fun x fits => vars.get x (size ▸ fits)) body
+    (fun row included => by
+      obtain ⟨dest, operands⟩ := Nat.max_le.mp (covered.1 row included)
+      refine ⟨?_, fun atom mem => straightAtom_eligible operands atom mem⟩
+      generalize shape : row.statement.destination = destination at dest
+      cases destination
+      · trivial
+      · exact Nat.lt_of_succ_le dest)
+    (by
+      have fits := covered.2
+      cases shape : body.ending with
+      | ret atom _ => rw [shape] at fits; exact scalarAtom_eligible fits
+      | abort => trivial)
+
+private theorem StraightProgram.packDense_cost (body : StraightProgram) (covered : body.KeysCovered)
+    (vars : PackedVars) (size : vars.keys.size = body.bindings.length) :
+    (body.packDense covered vars size).cost ≤ 5 * body.bindings.length + 1 := by
+  have cost := packBody_cost (eligible := fun x => x.id < body.bindings.length)
+    (fun x fits => vars.get x (size ▸ fits)) (fun _ => 1) (fun _ _ => rfl) body
+  unfold packDense
+  rw [cost]
+  have rowsCost (rows : List LocatedStraightBinding) :
+      (rows.map (bindingPackingCost (fun _ => 1))).sum ≤ 5 * rows.length := by
+    induction rows with
+    | nil => decide
+    | cons row rest ih =>
+      have destination : (row.statement.destination.map (fun _ => 1)).getD 0 ≤ 1 := by
+        cases row.statement.destination <;> simp
+      have atomCost (atom : Atom) : atomPackingCost (fun _ => 1) atom ≤ 1 := by cases atom <;> simp [atomPackingCost]
+      have ops : ((straightAtoms row.statement.rhs).map (atomPackingCost (fun _ => 1))).sum ≤ 2 := by
+        cases eq : row.statement.rhs with
+        | scalar expr =>
+          cases expr with
+          | atom read =>
+            have head := atomCost read.toCore
+            simp only [straightAtoms, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
+            omega
+          | add left right =>
+            have lhs := atomCost left.toCore
+            have rhs := atomCost right.toCore
+            simp only [straightAtoms, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
+            omega
+        | move => simp [straightAtoms, atomPackingCost]
+        | construct => simp [straightAtoms]
+      simp only [List.length_cons, List.map_cons, List.sum_cons, bindingPackingCost]
+      omega
+  have rows := rowsCost body.bindings
+  unfold packingCost
   cases body.ending with
-  | ret atom span => exact rawAtom_cost atom.toCore
-  | abort => rfl
+  | ret atom _ => cases atom <;> simp [endingPackingCost, atomPackingCost, Slice0.Atom.toCore] <;> omega
+  | abort => exact Nat.le_trans (by simpa [endingPackingCost] using rows) (Nat.le_succ _)
+
+private theorem atomKey_eq (atom : Atom) (left right : AtomKey atom) : left = right := by
+  cases atom with
+  | int | bool => cases left; cases right; rfl
+  | copy | move => exact Subtype.ext (PackedVar.eq_of_identity (left.property.trans right.property.symm))
+
+private theorem atomKeys_eq (atoms : List Atom) (left right : AtomKeys atoms) : left = right := by
+  induction atoms with
+  | nil => cases left; cases right; rfl
+  | cons atom rest ih => exact Prod.ext (atomKey_eq atom left.1 right.1) (ih left.2 right.2)
+
+private theorem bindingKey_eq (binder : Option Var) (left right : BindingKey binder) : left = right := by
+  cases binder
+  · cases left; cases right; rfl
+  · exact Subtype.ext (PackedVar.eq_of_identity (left.property.trans right.property.symm))
+
+private theorem packedBindings_eq {left right : List PackedBinding}
+    (same : left.map PackedBinding.located = right.map PackedBinding.located) : left = right := by
+  induction left generalizing right with
+  | nil => cases right <;> simp_all
+  | cons head tail ih =>
+    cases right with
+    | nil => simp at same
+    | cons other rest =>
+      obtain ⟨head, leftKeys⟩ := head
+      obtain ⟨other, rightKeys⟩ := other
+      simp only [List.map_cons, List.cons.injEq] at same
+      obtain ⟨rfl, same⟩ := same
+      have keys : leftKeys = rightKeys :=
+        Prod.ext (bindingKey_eq _ leftKeys.1 rightKeys.1) (atomKeys_eq _ leftKeys.2 rightKeys.2)
+      rw [keys, ih same]
+
+instance (body : StraightProgram) : Subsingleton (PackedBody body) where
+  allEq left right := by
+    obtain ⟨leftRows, projectsL, leftEnd⟩ := left
+    obtain ⟨rightRows, projectsR, rightEnd⟩ := right
+    obtain rfl := packedBindings_eq (projectsL.trans projectsR.symm)
+    have endEq (ending : StraightEnd) (left right : EndKey ending) : left = right := by
+      cases ending with
+      | ret atom _ => exact atomKey_eq atom.toCore left right
+      | abort => cases left; cases right; rfl
+    cases endEq body.ending leftEnd rightEnd
+    rfl
+
+def Payload.Keys {language : CoreLanguage} : Payload language → Type
+  | .straightLine view _ => PackedBody view.located
+  | .integrated _ => Unit
 
 structure CoreInput (language : CoreLanguage) where
   project : Project
   slice : Slice
   payload : Payload language
-  /-- Source-generated keys in identity order. A raw Core input may supply an empty table. -/
-  packedVars : PackedVars := .empty
+  keys : payload.Keys
 
 def AdmissionView.buildPackedVars (view : AdmissionView) : WorkM PackedVars :=
   match view with
@@ -1504,7 +1693,8 @@ theorem AdmissionView.buildPackedVars_size (view : AdmissionView) :
 /-- The proof-facing projection of the source producer's Core carrier. -/
 def CoreInput.ofPrepared {language : CoreLanguage} (project : Project) (view : AdmissionView)
     (compatible : language = sliceLanguage view.slice) : CoreInput language :=
-  ⟨project, view.slice, .straightLine view compatible, view.buildPackedVars.result⟩
+  ⟨project, view.slice, .straightLine view compatible,
+    view.located.packRawWithWork.result⟩
 
 @[simp] theorem CoreInput.ofPrepared_slice {language : CoreLanguage} (project : Project)
     (view : AdmissionView) (compatible : language = sliceLanguage view.slice) :
@@ -1625,6 +1815,26 @@ theorem CoreInput.decode_iff {language} (i : CoreInput language) (v : AdmissionV
 theorem AdmissionView.unique {language} {i : CoreInput language} {v w : AdmissionView}
     (hv : v.Represents i) (hw : w.Represents i) : v = w :=
   Except.ok.inj (((i.decode_iff v).2 hv).symm.trans ((i.decode_iff w).2 hw))
+
+/-- Reject malformed payload tags and return the checked view with its own keys. -/
+def CoreInput.decodePacked {language} (input : CoreInput language) :
+    Except BridgeRefusal (Σ view : AdmissionView, PackedBody view.located) :=
+  let failure := if input.slice.val > 1 then BridgeRefusal.unsupportedSlice input.slice else .outsideFragment
+  match payloadEq : input.payload with
+  | .integrated _ => .error failure
+  | .straightLine view _eq =>
+    if input.slice = view.slice then
+      .ok ⟨view, Eq.mp (congrArg Payload.Keys payloadEq) input.keys⟩
+    else .error failure
+
+theorem CoreInput.decodePacked_projection {language} (input : CoreInput language) :
+    input.decodePacked.map Sigma.fst = input.decode := by
+  obtain ⟨project, slice, payload, keys⟩ := input
+  cases payload with
+  | integrated => rfl
+  | straightLine view eq =>
+    simp only [decodePacked, decode]
+    split <;> rfl
 
 def CoreInput.InFragment {language} (input : CoreInput language) : Prop :=
   ∃ view : AdmissionView, view.Represents input
@@ -2050,6 +2260,23 @@ private theorem relatedOccurrences_length (r : Admission.Refusal) :
   cases r
   case atPosition _ _ reason => cases reason <;> simp [relatedOccurrences]
   all_goals simp [relatedOccurrences]
+
+/-- Raw straight-line Core crosses the boundary by explicitly paying to pack
+every numeric occurrence. The slice tag is retained for structural validation. -/
+def CoreInput.packRawWithWork {language : CoreLanguage} (project : Project) (slice : Slice)
+    (view : AdmissionView) (compatible : language = sliceLanguage view.slice) : WorkM (CoreInput language) :=
+  view.locatedWithWork.attach.bind fun ⟨located, projected⟩ =>
+    located.packRawWithWork.bind fun packed =>
+      have same : view.located = located := view.locatedWithWork_result.symm.trans projected
+      pure ⟨project, slice, .straightLine view compatible, (same.symm ▸ packed : PackedBody view.located)⟩
+
+theorem CoreInput.packRawWithWork_cost {language : CoreLanguage} (project : Project) (slice : Slice)
+    (view : AdmissionView) (compatible : language = sliceLanguage view.slice) :
+    (CoreInput.packRawWithWork project slice view compatible).cost =
+      view.locatedWithWork.cost + view.located.rawPackingCost := by
+  change view.locatedWithWork.cost + (view.locatedWithWork.result.packRawWithWork.cost + 0) = _
+  rw [StraightProgram.packRawWithWork_cost, view.locatedWithWork_result, Nat.add_zero]
+
 
 /-- Render the primary and related occurrences from the same located view. -/
 def AdmissionView.renderWithWork (v : AdmissionView) (r : Admission.Refusal) :
@@ -3779,6 +4006,199 @@ theorem prepareSurface1_eq (src : Surface1.SourceProgram) (purpose : Purpose) :
 theorem prepareSurface1_purpose_indep (src : Surface1.SourceProgram) (p₁ p₂ : Purpose) :
     prepareSurface1 src p₁ = prepareSurface1 src p₂ := rfl
 
+private structure DenseState1 (s : State1) : Prop where
+  count : s.next ≤ s.bindings.length
+  rows : ∀ row ∈ s.bindings, row.statement.bound ≤ s.next
+
+private theorem DenseState1.emit (s : State1) (dense : DenseState1 s)
+    (statement : StraightBinding) (bound : statement.bound ≤ s.next)
+    (operation declaration : Surface0.Span) (operands : List Surface0.Span)
+    (name : ConstructName) (constructor : Option Surface0.Span) :
+    DenseState1 (s.emit statement operation declaration operands name constructor) := by
+  constructor
+  · simpa [State1.emit] using Nat.le_succ_of_le dense.count
+  · intro row included
+    rcases List.mem_cons.mp included with rfl | tail
+    · exact bound
+    · exact dense.rows row tail
+
+private theorem DenseState1.emitNamed (s : State1) (dense : DenseState1 s)
+    (ty : StraightType) (rhs : Rhs1) (bound : rhs.expr.variableBound ≤ s.next)
+    (nameSpan : Surface0.Span) (name : ConstructName) :
+    DenseState1 (s.fresh.2.emit (.bind (.name s.fresh.1) ty rhs.expr)
+      rhs.span nameSpan rhs.operands name rhs.constructorSpan) := by
+  constructor
+  · simpa [State1.fresh, State1.emit] using Nat.succ_le_succ dense.count
+  · intro row included
+    rcases List.mem_cons.mp included with rfl | tail
+    · change max (s.next + 1) rhs.expr.variableBound ≤ s.next + 1
+      exact Nat.max_le.mpr ⟨Nat.le_refl _, Nat.le_succ_of_le bound⟩
+    · exact Nat.le_succ_of_le (dense.rows row tail)
+
+private theorem Rhs1.bindTemp_dense (rhs : Rhs1) (s : State1) (dense : DenseState1 s)
+    (bound : rhs.expr.variableBound ≤ s.next) :
+    DenseState1 (rhs.bindTemp s).2 ∧ s.next ≤ (rhs.bindTemp s).2.next ∧
+      atomBound (rhs.bindTemp s).1.atom ≤ (rhs.bindTemp s).2.next :=
+  ⟨dense.emitNamed s .u8 rhs bound rhs.span (.unnamed none), Nat.le_succ _, Nat.le_refl _⟩
+
+private theorem Rhs1.asAtom_dense (rhs : Rhs1) (s : State1) (dense : DenseState1 s)
+    (bound : rhs.expr.variableBound ≤ s.next) :
+    DenseState1 (rhs.asAtom s).2 ∧ s.next ≤ (rhs.asAtom s).2.next ∧
+      atomBound (rhs.asAtom s).1.atom ≤ (rhs.asAtom s).2.next := by
+  rcases rhs with (⟨_⟩ | ⟨_, _, _⟩) | _ | _
+  · exact ⟨dense, Nat.le_refl _, bound⟩
+  all_goals exact Rhs1.bindTemp_dense _ s dense bound
+
+private theorem expr1Work_dense (resolve : String → WorkM (Option Var)) (s : State1)
+    (expr : Surface1.Expr) (dense : DenseState1 s)
+    (locals : ∀ name x, (resolve name).result = some x → x.id < s.next)
+    {rhs : Rhs1} {out : State1} (accepted : (expr1Work resolve s expr).result = .ok (rhs, out)) :
+    DenseState1 out ∧ s.next ≤ out.next ∧ rhs.expr.variableBound ≤ out.next := by
+  induction expr generalizing s rhs out with
+  | integer value suffix span =>
+    simp only [expr1Work, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at accepted
+    split at accepted
+    · contradiction
+    · cases accepted
+      exact ⟨dense, Nat.le_refl _, Nat.zero_le _⟩
+  | «local» name span =>
+    simp only [expr1Work, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at accepted
+    split at accepted
+    · rename_i x found
+      cases accepted
+      exact ⟨dense, Nat.le_refl _, locals name x found⟩
+    · contradiction
+  | move name _ span =>
+    simp only [expr1Work, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at accepted
+    split at accepted
+    · rename_i x found
+      cases accepted
+      exact ⟨dense, Nat.le_refl _, locals name x found⟩
+    · contradiction
+  | construct name span extent =>
+    cases accepted
+    exact ⟨dense, Nat.le_refl _, Nat.zero_le _⟩
+  | add left right site ihL ihR =>
+    simp only [expr1Work, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure] at accepted
+    cases foundL : (expr1Work resolve s left).result with
+    | error => simp [foundL] at accepted
+    | ok pair =>
+      obtain ⟨lhs, state⟩ := pair
+      have ⟨denseL, growthL, widthL⟩ := ihL s dense locals foundL
+      let step := if right.materialized then lhs.bindTemp state else lhs.asAtom state
+      have ⟨denseA, growthA, widthA⟩ : DenseState1 step.2 ∧ state.next ≤ step.2.next ∧
+          atomBound step.1.atom ≤ step.2.next := by
+        dsimp only [step]
+        split
+        · exact lhs.bindTemp_dense state denseL widthL
+        · exact lhs.asAtom_dense state denseL widthL
+      simp only [foundL] at accepted
+      cases foundR : (expr1Work resolve step.2 right).result with
+      | error =>
+        dsimp only [step] at foundR
+        simp [foundR] at accepted
+      | ok pair =>
+        obtain ⟨rhsR, stateR⟩ := pair
+        have ⟨denseR, growthR, widthR⟩ := ihR step.2 denseA
+          (fun name x found => Nat.lt_of_lt_of_le (locals name x found) (Nat.le_trans growthL growthA)) foundR
+        have ⟨denseB, growthB, widthB⟩ := rhsR.asAtom_dense stateR denseR widthR
+        dsimp only [step] at foundR
+        simp only [foundR, Except.ok.injEq, Prod.mk.injEq] at accepted
+        obtain ⟨rfl, rfl⟩ := accepted
+        refine ⟨denseB, Nat.le_trans growthL (Nat.le_trans growthA (Nat.le_trans growthR growthB)), ?_⟩
+        exact Nat.max_le.mpr ⟨Nat.le_trans widthA (Nat.le_trans growthR growthB), widthB⟩
+
+private theorem body1_dense (decls : List String) (declarations : List (Name × Surface0.Span))
+    (context : CoreContext) (closeBrace : Surface0.Span) (scope : Scope) (s : State1)
+    (body : List Surface1.Statement) (dense : DenseState1 s)
+    (locals : ∀ name x, scope.lookup name = some x → x.id < s.next)
+    {out : StraightProgram} (accepted : body1 decls declarations context closeBrace scope s body = .ok out) :
+    out.KeysCovered := by
+  induction body generalizing scope s with
+  | nil => simp [body1, body1Using, throw, throwThe, MonadExceptOf.throw] at accepted
+  | cons statement rest ih =>
+    change body1Using _ _ _ declarations context closeBrace scope s (statement :: rest) = .ok out at accepted
+    cases statement with
+    | bind name tail expr nameSpan rhsSpan span =>
+      cases tail with
+      | typed ty tySpan =>
+        simp only [body1Using, Bind.bind, Except.bind] at accepted
+        split at accepted
+        · contradiction
+        · rename_i binder _
+          split at accepted
+          · contradiction
+          · rename_i ty _
+            split at accepted
+            · contradiction
+            · rename_i pair lowered
+              obtain ⟨rhs, state⟩ := pair
+              have ⟨next, growth, bound⟩ := expr1Work_dense _ s expr dense locals lowered
+              cases binder with
+              | none =>
+                exact ih scope _ (next.emit state _ (by exact Nat.max_le.mpr ⟨Nat.zero_le _, bound⟩)
+                  _ _ _ _ _) (fun n x found => Nat.lt_of_lt_of_le (locals n x found) growth) accepted
+              | some written =>
+                apply ih _ _ (next.emitNamed state ty rhs bound nameSpan (.named ⟨written⟩)) _ accepted
+                intro n x found
+                simp only [List.lookup_cons] at found
+                split at found
+                · cases found
+                  exact Nat.lt_succ_self _
+                · exact Nat.lt_of_lt_of_le (locals n x found) (Nat.le_succ_of_le growth)
+      | destructure close =>
+        simp only [body1Using, Bind.bind, Except.bind] at accepted
+        split at accepted
+        · split at accepted
+          · contradiction
+          · rename_i pair lowered
+            obtain ⟨rhs, state⟩ := pair
+            have ⟨next, growth, bound⟩ := expr1Work_dense _ s expr dense locals lowered
+            exact ih scope _ (next.emit state _ (by exact Nat.max_le.mpr ⟨Nat.zero_le _, bound⟩)
+              _ _ _ _ _) (fun n x found => Nat.lt_of_lt_of_le (locals n x found) growth) accepted
+        · simp [throw, throwThe, MonadExceptOf.throw] at accepted
+    | ret expr valueSpan span =>
+      simp only [body1Using, Bind.bind, Except.bind] at accepted
+      split at accepted
+      · contradiction
+      · rename_i pair lowered
+        obtain ⟨rhs, state⟩ := pair
+        have ⟨next, _, bound⟩ := expr1Work_dense _ s expr dense locals lowered
+        have ⟨final, _, retBound⟩ := rhs.asAtom_dense state next bound
+        cases rest with
+        | cons => simp [throw, throwThe, MonadExceptOf.throw] at accepted
+        | nil =>
+          simp only [Pure.pure, Except.pure, Except.ok.injEq, WorkM.reverse_result] at accepted
+          subst out
+          exact ⟨fun row included => by
+              simpa only [List.length_reverse] using
+                Nat.le_trans (final.rows row (List.mem_reverse.mp included)) final.count,
+            by simpa only [StraightEnd.variableBound, List.length_reverse] using Nat.le_trans retBound final.count⟩
+    | call name written span =>
+      simp only [body1Using, Bind.bind, Except.bind, Pure.pure, Except.pure] at accepted
+      split at accepted
+      · cases rest with
+        | cons => simp [throw, throwThe, MonadExceptOf.throw] at accepted
+        | nil =>
+          simp only [Except.ok.injEq, WorkM.reverse_result] at accepted
+          subst out
+          exact ⟨fun row included => by
+              simpa only [List.length_reverse] using
+                Nat.le_trans (dense.rows row (List.mem_reverse.mp included)) dense.count,
+            Nat.zero_le _⟩
+      · simp [throw, throwThe, MonadExceptOf.throw] at accepted
+
+theorem prepareSurface1_keysCovered (source : Surface1.SourceProgram) {p : StraightProgram}
+    (h : (prepareSurface1WithWork source).result = .ok p) : p.KeysCovered := by
+  change prepareSurface1 source .admission = .ok p at h
+  rw [prepareSurface1_eq] at h
+  simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+  split at h
+  · contradiction
+  · split at h
+    · contradiction
+    · exact body1_dense _ _ _ _ [] {} _ ⟨Nat.le_refl _, by simp⟩ (by simp) h
+
 /-! ### Written refusal order
 
 `preparationChecks` lists every check Slice 1 preparation makes, in written order, with the
@@ -3960,6 +4380,7 @@ private structure StateWF (scope : Scope) (s : State) : Prop where
   below : ∀ b ∈ s.bindings, b.statement.x.id < s.next
   wellScoped : BindingsWellScoped [] s.bindings.reverse
   scopeBound : ∀ p ∈ scope, p.2 ∈ s.bindings.map (·.statement.x)
+  dense : s.next = s.bindings.length
 
 private theorem Rhs.bind_spec (rhs : Rhs) (scope : Scope) (s : State)
     (decl : Option Surface0.Span) (name : ConstructName)
@@ -3986,7 +4407,7 @@ private theorem Rhs.bind_spec (rhs : Rhs) (scope : Scope) (s : State)
   | atom a =>
     let b : LocatedBinding := ⟨⟨⟨s.next⟩, .atom a.atom⟩, a.span, decl.getD a.span, (), name⟩
     have hwf : StateWF scope { s with next := s.next + 1, bindings := b :: s.bindings } := by
-      refine ⟨?_, ?_, fun p hp => List.mem_cons_of_mem _ (hs.scopeBound p hp)⟩
+      refine ⟨?_, ?_, (fun p hp => List.mem_cons_of_mem _ (hs.scopeBound p hp)), by simp [hs.dense]⟩
       · intro b' hb'
         rcases List.mem_cons.mp hb' with rfl | hb'
         · exact Nat.lt_succ_self _
@@ -3997,7 +4418,7 @@ private theorem Rhs.bind_spec (rhs : Rhs) (scope : Scope) (s : State)
   | add l r site =>
     let b : LocatedBinding := ⟨⟨⟨s.next⟩, .add l.atom r.atom⟩, site, decl.getD site, (l.span, r.span), name⟩
     have hwf : StateWF scope { s with next := s.next + 1, bindings := b :: s.bindings } := by
-      refine ⟨?_, ?_, fun p hp => List.mem_cons_of_mem _ (hs.scopeBound p hp)⟩
+      refine ⟨?_, ?_, (fun p hp => List.mem_cons_of_mem _ (hs.scopeBound p hp)), by simp [hs.dense]⟩
       · intro b' hb'
         rcases List.mem_cons.mp hb' with rfl | hb'
         · exact Nat.lt_succ_self _
@@ -4176,6 +4597,7 @@ private theorem body_spec (scope : Scope) (s : State) (closeBrace : Surface0.Spa
     (hs : StateWF scope s) (hb : body scope s closeBrace stmts = .ok p) :
     BindingsWellScoped [] p.bindings ∧
     atomBoundIn (p.bindings.map (·.statement.x)) p.ret ∧
+    (∀ row ∈ p.bindings, row.statement.x.id < p.bindings.length) ∧
     p.literals = s.bindings.reverse.flatMap LocatedBinding.literals ++ bodyLiterals stmts := by
   induction stmts generalizing scope s with
   | nil =>
@@ -4201,12 +4623,12 @@ private theorem body_spec (scope : Scope) (s : State) (closeBrace : Surface0.Spa
                 Rhs.bind_spec rhs scope s₁ (some binding.span) (.named ⟨binding.name⟩) hwf₁ hbr
               have hwf₂' : StateWF ((binding.name, (rhs.bind s₁ (some binding.span) (.named ⟨binding.name⟩)).1.1) :: scope)
                   (rhs.bind s₁ (some binding.span) (.named ⟨binding.name⟩)).2 :=
-                ⟨hwf₂.below, hwf₂.wellScoped, fun q hq => by
+                ⟨hwf₂.below, hwf₂.wellScoped, (fun q hq => by
                   rcases List.mem_cons.mp hq with rfl | hq
                   · exact hxMem
-                  · exact hwf₂.scopeBound q hq⟩
-              obtain ⟨hwfP, hretP, hlitP⟩ := ih _ _ hwf₂' hb
-              refine ⟨hwfP, hretP, ?_⟩
+                  · exact hwf₂.scopeBound q hq), hwf₂.dense⟩
+              obtain ⟨hwfP, hretP, dense, hlitP⟩ := ih _ _ hwf₂' hb
+              refine ⟨hwfP, hretP, dense, ?_⟩
               rw [hlitP, hrev₂, hrev₁]
               simp only [List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.append_nil,
                 hlit₂, bodyLiterals, List.append_assoc]
@@ -4230,30 +4652,91 @@ private theorem body_spec (scope : Scope) (s : State) (closeBrace : Surface0.Spa
           subst hb
           obtain ⟨hwf₁, hbr, _, added₁, hrev₁, hlit₁, _⟩ := expr_spec scope s value hs he
           obtain ⟨hwf₂, hretBound, _, added₂, hrev₂, hlit₂, _⟩ := Rhs.asAtom_spec rhs scope s₁ hwf₁ hbr
-          refine ⟨hwf₂.wellScoped, ?_, ?_⟩
+          refine ⟨hwf₂.wellScoped, ?_, ?_, ?_⟩
           · apply atomBoundIn_mono _ hretBound
             intro v hv
             simp only [List.mem_map, List.mem_reverse] at hv ⊢
             exact hv
+          · intro row included
+            simpa only [List.length_reverse, ← hwf₂.dense] using hwf₂.below row (List.mem_reverse.mp included)
           · simp only [EarlyProgram.literals, hrev₂, hrev₁, List.flatMap_append, bodyLiterals,
               List.append_assoc, hlit₂]
             rw [hlit₁]
 
 /-- Left-to-right A-normalization preserves exact source-order literals and
 well-scopedness across arbitrary nesting on both sides of `+`. -/
-theorem prepareSurface0_spec (ast : Surface0.Program) (purpose : Purpose) {p : EarlyProgram}
+private theorem prepareSurface0_dense_spec (ast : Surface0.Program) (purpose : Purpose) {p : EarlyProgram}
     (h : prepareSurface0 ast purpose = .ok p) :
     BindingsWellScoped [] p.bindings ∧
     atomBoundIn (p.bindings.map (·.statement.x)) p.ret ∧
+    (∀ row ∈ p.bindings, row.statement.x.id < p.bindings.length) ∧
     p.literals = programLiterals ast := by
   rw [prepareSurface0_eq_reference] at h
   unfold prepareSurface0Reference at h
   by_cases hname : Slice0Rules.EntryName ast.name
   · simp only [hname, ↓reduceIte, Pure.pure, Except.pure, Bind.bind, Except.bind] at h
-    have hinit : StateWF [] {} := ⟨(fun _ hm => nomatch hm), trivial, (fun _ hm => nomatch hm)⟩
+    have hinit : StateWF [] {} := ⟨(fun _ hm => nomatch hm), trivial, (fun _ hm => nomatch hm), rfl⟩
     simpa [programLiterals] using body_spec [] {} ast.closeBrace ast.body hinit h
   · simp [hname, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw,
       Bind.bind, Except.bind] at h
+
+
+theorem prepareSurface0_spec (ast : Surface0.Program) (purpose : Purpose) {p : EarlyProgram}
+    (h : prepareSurface0 ast purpose = .ok p) :
+    BindingsWellScoped [] p.bindings ∧
+    atomBoundIn (p.bindings.map (·.statement.x)) p.ret ∧
+    p.literals = programLiterals ast := by
+  obtain ⟨wellScoped, ret, _, literals⟩ := prepareSurface0_dense_spec ast purpose h
+  exact ⟨wellScoped, ret, literals⟩
+
+private theorem atomBound_le_of_boundIn {limit : Nat} {bound : List Var} {atom : Slice0.Atom}
+    (valid : atomBoundIn bound atom) (ids : ∀ x ∈ bound, x.id < limit) :
+    atomBound atom ≤ limit := by
+  cases atom with
+  | lit => exact Nat.zero_le _
+  | var x => exact ids x valid
+
+private theorem wellScopedRows_bounds {limit : Nat} {bound : List Var} {rows : List LocatedBinding}
+    (wellScoped : BindingsWellScoped bound rows) (earlier : ∀ x ∈ bound, x.id < limit)
+    (binders : ∀ row ∈ rows, row.statement.x.id < limit) :
+    ∀ row ∈ rows, (StraightBinding.slice0 row.statement).bound ≤ limit := by
+  induction rows generalizing bound with
+  | nil => simp
+  | cons head tail ih =>
+    intro row member
+    obtain ⟨_, reads, rest⟩ := wellScoped
+    have id := binders head List.mem_cons_self
+    rcases List.mem_cons.mp member with rfl | later
+    · apply Nat.max_le.mpr
+      refine ⟨id, ?_⟩
+      change (StraightExpr.scalar row.statement.e).variableBound ≤ limit
+      cases expr : row.statement.e with
+      | atom atom =>
+        rw [expr] at reads
+        exact atomBound_le_of_boundIn reads earlier
+      | add left right =>
+        rw [expr] at reads
+        exact Nat.max_le.mpr ⟨atomBound_le_of_boundIn reads.1 earlier, atomBound_le_of_boundIn reads.2 earlier⟩
+    · exact ih rest (fun x included => by
+        rcases List.mem_cons.mp included with rfl | before
+        · exact id
+        · exact earlier x before)
+        (fun other included => binders other (List.mem_cons_of_mem _ included)) row later
+
+theorem prepareSurface0_keysCovered (ast : Surface0.Program) {p : EarlyProgram}
+    (h : (prepareSurface0Work ast).result = .ok p) :
+    (AdmissionView.zero p).located.KeysCovered := by
+  obtain ⟨wellScoped, ret, binders, _⟩ := prepareSurface0_dense_spec ast .admission h
+  constructor
+  · intro row included
+    obtain ⟨original, mem, rfl⟩ := List.mem_map.mp included
+    simp only [AdmissionView.located, List.length_map]
+    exact wellScopedRows_bounds wellScoped (by simp) binders original mem
+  · simp only [AdmissionView.located, StraightEnd.variableBound, List.length_map]
+    apply atomBound_le_of_boundIn ret
+    intro x included
+    obtain ⟨row, mem, rfl⟩ := List.mem_map.mp included
+    exact binders row mem
 
 private theorem find?_append_eq {α : Type} (p : α → Bool) (xs ys : List α) :
     (xs ++ ys).find? p = match xs.find? p with | some a => some a | none => ys.find? p := by
@@ -4674,25 +5157,85 @@ def AdmissionInput.slice {language} : AdmissionInput language → Slice
   | .core input => input.slice
   | .pending (slice := s) .. => s
 
+private def AdmissionView.packPreparedWithWork (view : AdmissionView) (covered : view.located.KeysCovered) :
+    WorkM (PackedBody view.located) :=
+  view.locatedWithWork.attach.bind fun ⟨located, projected⟩ =>
+    view.buildPackedVars.attach.bind fun ⟨vars, built⟩ =>
+      have same : view.located = located := view.locatedWithWork_result.symm.trans projected
+      have size : vars.keys.size = located.bindings.length :=
+        built ▸ same ▸ view.buildPackedVars_size
+      (located.packDense (same ▸ covered) vars size).bind fun packed =>
+        pure (same.symm ▸ packed)
+
+private theorem AdmissionView.packPreparedWithWork_bound (view : AdmissionView)
+    (covered : view.located.KeysCovered) :
+    (view.packPreparedWithWork covered).cost ≤ 13 * view.located.bindings.length + 1 := by
+  have location := view.locatedWithWork_work_le
+  have allocation : view.buildPackedVars.cost ≤ 3 * view.located.bindings.length := by
+    cases view <;> simpa [buildPackedVars, located] using PackedVars.build_budget _
+  have packed (located : StraightProgram) (same : view.located = located) :
+      (located.packDense (same ▸ covered) view.buildPackedVars.result
+        (same ▸ view.buildPackedVars_size)).cost ≤ 5 * view.located.bindings.length + 1 := by
+    subst located
+    exact view.located.packDense_cost covered view.buildPackedVars.result view.buildPackedVars_size
+  have total := packed _ view.locatedWithWork_result.symm
+  change view.locatedWithWork.cost + (view.buildPackedVars.cost + (_ + 0)) ≤ _
+  omega
+
+private def packPreparedResult {language : CoreLanguage} {α : Type} (project : Project)
+    (viewOf : α → AdmissionView) (compatible : ∀ body, language = sliceLanguage (viewOf body).slice)
+    (measured : WorkM (Except RefusalCause α))
+    (coverage : ∀ body, measured.result = .ok body → (viewOf body).located.KeysCovered) :
+    WorkM (Except RefusalCause (CoreInput language)) :=
+  measured.attach.bind fun
+    | ⟨.error issue, _⟩ => pure (.error issue)
+    | ⟨.ok body, accepted⟩ =>
+      let view := viewOf body
+      (view.packPreparedWithWork (coverage body accepted)).bind fun keys =>
+        pure (.ok ⟨project, view.slice, .straightLine view (compatible body), keys⟩)
+
+private theorem packPreparedResult_result {language : CoreLanguage} {α : Type} (project : Project)
+    (viewOf : α → AdmissionView) (compatible : ∀ body, language = sliceLanguage (viewOf body).slice)
+    (measured : WorkM (Except RefusalCause α))
+    (coverage : ∀ body, measured.result = .ok body → (viewOf body).located.KeysCovered) :
+    (packPreparedResult project viewOf compatible measured coverage).result =
+      measured.result.map (fun body => CoreInput.ofPrepared project (viewOf body) (compatible body)) := by
+  obtain ⟨prepared, spent⟩ := measured
+  cases prepared with
+  | error => rfl
+  | ok body =>
+    simp only [packPreparedResult, WorkM.attach, WorkM.bind, WorkM.pure, Pure.pure, CoreInput.ofPrepared, Except.map]
+    rw [Subsingleton.elim ((viewOf body).packPreparedWithWork (coverage body rfl)).result
+      (viewOf body).located.packRawWithWork.result]
+
+private theorem packPreparedResult_bound {language : CoreLanguage} {α : Type} (project : Project)
+    (viewOf : α → AdmissionView) (compatible : ∀ body, language = sliceLanguage (viewOf body).slice)
+    (measured : WorkM (Except RefusalCause α))
+    (coverage : ∀ body, measured.result = .ok body → (viewOf body).located.KeysCovered)
+    (rowCount : Except RefusalCause α → Nat) (refused : ∀ issue, rowCount (.error issue) = 0)
+    (counts : ∀ body, (viewOf body).located.bindings.length = rowCount (.ok body)) :
+    (packPreparedResult project viewOf compatible measured coverage).cost ≤
+      measured.cost + 13 * rowCount measured.result + 1 := by
+  obtain ⟨prepared, spent⟩ := measured
+  cases prepared with
+  | error issue => simp [packPreparedResult, WorkM.attach, WorkM.bind, WorkM.pure, Pure.pure, refused]
+  | ok body =>
+    have pack := (viewOf body).packPreparedWithWork_bound (coverage body rfl)
+    rw [counts] at pack
+    simp only [packPreparedResult, WorkM.attach, WorkM.bind, WorkM.pure, Pure.pure]
+    omega
+
 private def prepareZeroWithWork {language} (project : Project) (source : Surface0.Program)
     (eq : language = sliceLanguage slice0) : WorkM (Except RefusalCause (CoreInput language)) :=
-  (SurfacePreparation.prepareSurface0Work source).bind fun prepared =>
-    match prepared with
-    | .error issue => pure (.error issue)
-    | .ok body =>
-      let view := AdmissionView.zero body
-      view.buildPackedVars.bind fun vars =>
-        pure (.ok ⟨project, slice0, .straightLine view eq, vars⟩)
+  packPreparedResult project AdmissionView.zero (fun _ => eq)
+    (SurfacePreparation.prepareSurface0Work source)
+    (fun _ => SurfacePreparation.prepareSurface0_keysCovered source)
 
 private def prepareOneWithWork {language} (project : Project) (source : Surface1.SourceProgram)
     (eq : language = sliceLanguage sliceOne) : WorkM (Except RefusalCause (CoreInput language)) :=
-  (SurfacePreparation.prepareSurface1WithWork source).bind fun prepared =>
-    match prepared with
-    | .error issue => pure (.error issue)
-    | .ok body =>
-      let view := AdmissionView.one body
-      view.buildPackedVars.bind fun vars =>
-        pure (.ok ⟨project, sliceOne, .straightLine view eq, vars⟩)
+  packPreparedResult project AdmissionView.one (fun _ => eq)
+    (SurfacePreparation.prepareSurface1WithWork source)
+    (fun _ => SurfacePreparation.prepareSurface1_keysCovered source)
 
 private def prepareAdmission {language} : AdmissionInput language →
     WorkM (Except RefusalCause (CoreInput language))
@@ -4718,7 +5261,9 @@ theorem AdmissionInput.prepare_pending_zero {language} (project : Project) (ast 
     match (SurfacePreparation.prepareSurface0Work ast).result with
     | .error issue => .error issue
     | .ok body => .ok (CoreInput.ofPrepared project (.zero body) eq)
-  simp only [prepareZeroWithWork, WorkM.bind]
+  have result := packPreparedResult_result project AdmissionView.zero (fun _ => eq)
+    (SurfacePreparation.prepareSurface0Work ast) (fun _ => SurfacePreparation.prepareSurface0_keysCovered ast)
+  rw [prepareZeroWithWork, result]
   cases (SurfacePreparation.prepareSurface0Work ast).result <;> rfl
 
 theorem AdmissionInput.prepare_pending_one {language} (project : Project) (src : Surface1.SourceProgram)
@@ -4731,7 +5276,9 @@ theorem AdmissionInput.prepare_pending_one {language} (project : Project) (src :
     match (SurfacePreparation.prepareSurface1WithWork src).result with
     | .error issue => .error issue
     | .ok body => .ok (CoreInput.ofPrepared project (.one body) eq)
-  simp only [prepareOneWithWork, WorkM.bind]
+  have result := packPreparedResult_result project AdmissionView.one (fun _ => eq)
+    (SurfacePreparation.prepareSurface1WithWork src) (fun _ => SurfacePreparation.prepareSurface1_keysCovered src)
+  rw [prepareOneWithWork, result]
   cases (SurfacePreparation.prepareSurface1WithWork src).result <;> rfl
 
 private def source0ExprSize : Surface0.Expr → Nat
@@ -4816,10 +5363,10 @@ private theorem source1Statement_bound (statement : Surface1.Statement) :
     omega
 
 theorem AdmissionInput.prepareWithWork_bound {language} (input : AdmissionInput language) :
-    input.prepareWithWork.cost ≤ 4800 * input.preparationWorkSize := by
+    input.prepareWithWork.cost ≤ 18000 * input.preparationWorkSize := by
   cases input with
   | core =>
-    change 1 ≤ 4800
+    change 1 ≤ 18000
     decide
   | pending project source eq =>
     cases source with
@@ -4827,18 +5374,16 @@ theorem AdmissionInput.prepareWithWork_bound {language} (input : AdmissionInput 
       have scan := SurfacePreparation.prepareSurface0_work_le ast
       have body := source0Body_bound ast.body
       have rows := SurfacePreparation.prepareSurface0Work_result_rows ast
-      change 1 + (prepareZeroWithWork project ast eq).cost ≤ 4800 * (1 + (ast.body.map source0StatementSize).sum)
-      simp only [prepareZeroWithWork, WorkM.bind, Pure.pure, WorkM.pure]
-      cases accepted : (SurfacePreparation.prepareSurface0Work ast).result with
-      | error =>
-        change 1 + ((SurfacePreparation.prepareSurface0Work ast).cost + 0) ≤ _
-        omega
-      | ok program =>
-        have packed := PackedVars.build_budget program.bindings
-        simp only [accepted, SurfacePreparation.earlyResultRows] at rows
-        change 1 + ((SurfacePreparation.prepareSurface0Work ast).cost +
-          ((PackedVars.build program.bindings).cost + 0)) ≤ _
-        omega
+      change 1 + (prepareZeroWithWork project ast eq).cost ≤ 18000 * (1 + (ast.body.map source0StatementSize).sum)
+      have packed : (prepareZeroWithWork project ast eq).cost ≤
+          (SurfacePreparation.prepareSurface0Work ast).cost +
+            13 * SurfacePreparation.earlyResultRows (SurfacePreparation.prepareSurface0Work ast).result + 1 :=
+        packPreparedResult_bound project AdmissionView.zero (fun _ => eq)
+          (SurfacePreparation.prepareSurface0Work ast) (fun _ => SurfacePreparation.prepareSurface0_keysCovered ast)
+          SurfacePreparation.earlyResultRows (fun _ => rfl)
+          (fun _ => by simp [AdmissionView.located, SurfacePreparation.earlyResultRows])
+      omega
+
     | one src =>
       have scan := SurfacePreparation.prepareSurface1_work_le src
       have body (rows : List Surface1.Statement) :
@@ -4862,19 +5407,16 @@ theorem AdmissionInput.prepareWithWork_bound {language} (input : AdmissionInput 
       have bodyCost := body src.body
       have declarationCost := declarations src.decls
       have rows := SurfacePreparation.prepareSurface1WithWork_result_rows src
-      change 1 + (prepareOneWithWork project src eq).cost ≤ 4800 * (1 + (src.body.map source1StatementSize).sum +
+      change 1 + (prepareOneWithWork project src eq).cost ≤ 18000 * (1 + (src.body.map source1StatementSize).sum +
           (src.decls.map (fun decl => 1 + decl.name.utf8ByteSize)).sum)
-      simp only [prepareOneWithWork, WorkM.bind, Pure.pure, WorkM.pure]
-      cases accepted : (SurfacePreparation.prepareSurface1WithWork src).result with
-      | error =>
-        change 1 + ((SurfacePreparation.prepareSurface1WithWork src).cost + 0) ≤ _
-        omega
-      | ok program =>
-        have packed := PackedVars.build_budget program.bindings
-        simp only [accepted, SurfacePreparation.straightResultRows] at rows
-        change 1 + ((SurfacePreparation.prepareSurface1WithWork src).cost +
-          ((PackedVars.build program.bindings).cost + 0)) ≤ _
-        omega
+      have packed : (prepareOneWithWork project src eq).cost ≤
+          (SurfacePreparation.prepareSurface1WithWork src).cost +
+            13 * SurfacePreparation.straightResultRows (SurfacePreparation.prepareSurface1WithWork src).result + 1 :=
+        packPreparedResult_bound project AdmissionView.one (fun _ => eq)
+          (SurfacePreparation.prepareSurface1WithWork src) (fun _ => SurfacePreparation.prepareSurface1_keysCovered src)
+          SurfacePreparation.straightResultRows (fun _ => rfl)
+          (fun _ => by simp [AdmissionView.located, SurfacePreparation.straightResultRows])
+      omega
 
 theorem AdmissionInput.preparedSlice {language} (input : AdmissionInput language)
     {purpose output} (h : input.prepare purpose = .ok output) : output.slice = input.slice := by

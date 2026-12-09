@@ -1517,23 +1517,28 @@ Step 5, fourth part (round 11):
   Core retains the declaration index for struct lookups. Evidence emission
   consumes only positions and reverses its output once in `WorkM`. The diagnostic
   renderer budgets candidate identity widths. Preparation is bounded by
-  `4800 * preparationWorkSize`, including canonical key production for the
-  returned binding rows. The source handoff carries an array of keys in
-  identity order. Each increment shares the unchanged high bits and the
-  proved aggregate cost is at most three ticks per emitted binding.
-  For Core, let `n = admissionWorkSize`,
-  `U = 64 * n * (n.log2 + 2) + 80 * n + 80`, and
-  `F = 20 * (64 * (n.log2 + 2) + 160) * 65 + 24`.
-  The proved static bound is `n * F + 7 * U + 72 * n + 26`.
-  The proved checked bound is `n * F + 7 * U + 179 * n + 93`.
-  Both are O(n log n). Each operand occurrence carries one packed key across
-  its checking passes. A named binder shares one key between its novelty
-  check and insertion. Direct Core inputs encode identities outside the
-  carried array. For an input with an empty array, one literal bound to
-  `x.id = 2^k - 2`, and a return of `x`, the bits of `x.id + 1` are all
-  set. At each of Θ(log k) split levels the nonzero segments have combined
-  width Θ(k), so encoding charges Θ(k log k) ticks. The finishing pass
-  reuses stored keys.
+  `18000 * preparationWorkSize`, including key allocation and attachment.
+  The source producer proves that every binder and variable operand lies in
+  its dense allocation prefix. It builds the key array at an aggregate cost
+  of at most three ticks per emitted binding. It then attaches the canonical
+  keys to the located rows and returning operand. The packed body's
+  projection recovers the original located rows, including numeric
+  identities and spans.
+
+  Let `n = admissionWorkSize`, the sum of declaration and nominal-name byte
+  widths, variable and integer widths, and syntax overhead, including the
+  fixed scalar-width allowance. The proved static bound is
+  `106256 * n + 586` and the proved checked bound is `106363 * n + 653`.
+  These include the terminal operand and binding lookups, refusal rendering,
+  and, for the checked entry, evidence emission. The checker uses the
+  binder's key for both novelty and insertion and reuses the keys stored in
+  the context during finishing.
+
+  `CoreInput.packRawWithWork` adapts straight-line Core with arbitrary numeric
+  identities. Its exact charge is the located-view conversion, one visit and one reversal tick
+  per binding, and the sum of `IndexedContext.keyBudget` over variable
+  occurrences, including named binders and the terminal operand. This
+  adapter is separate from the registered source handoff and Core checking.
 
 #### 9. Slice 1 execution (brief-v2 step 6)
 

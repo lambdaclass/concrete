@@ -277,7 +277,7 @@ private theorem traceSafe_sound {language : CoreLanguage} (m : MachineProgram la
             | prim s _ _ => rw [hst] at s; cases s
 
 def mkCore (v : AdmissionView) : CoreInput (sliceLanguage v.slice) :=
-  ⟨fixtureProject, v.slice, .straightLine v rfl, .empty⟩
+  (CoreInput.ofPrepared fixtureProject v rfl)
 
 theorem mkCore_represents (v : AdmissionView) : v.Represents (mkCore v) :=
   ⟨rfl, rfl, rfl⟩

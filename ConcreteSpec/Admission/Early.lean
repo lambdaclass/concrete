@@ -9,10 +9,10 @@ namespace ConcreteSpec.StageInterface
 def CoreInput.checkStaticWithWork {language} (input : CoreInput language) :
     WorkM (Except AdmissionFailure Unit) :=
   WorkM.bind (WorkM.charge 2) fun _ =>
-    match input.decode with
+    match input.decodePacked with
     | .error refusal => pure (.error (.fragment refusal))
-    | .ok view =>
-      WorkM.bind (view.checkPositionsWithWork .runtime input.packedVars) fun checked =>
+    | .ok ⟨view, packed⟩ =>
+      WorkM.bind (view.checkPositionsWithWork .runtime packed) fun checked =>
         match checked with
         | .ok _ => pure (.ok ())
         | .error refusal =>
@@ -32,9 +32,12 @@ theorem CoreInput.checkStatic_eq {language} (input : CoreInput language) :
       pure ()) := by
   dsimp only [checkStaticWithWork, checkStatic, WorkM.finish, WorkM.bind, WorkM.charge,
     WorkM.pure, Except.mapError, Bind.bind, Except.bind, Pure.pure, Except.pure]
-  cases decoded : input.decode with
+  rw [← input.decodePacked_projection]
+  cases input.decodePacked with
   | error => rfl
-  | ok view =>
+  | ok carrier =>
+    obtain ⟨view, packed⟩ := carrier
+    simp only [Except.map]
     simp only [AdmissionView.checkPositionsWithWork_result, checkProgramIndexed_eq]
     cases checked : checkProgramWith .runtime view.program with
     | ok => rfl
@@ -571,8 +574,8 @@ private theorem packBatch_positions (program : Program) (result : Except Refusal
       result.map (List.map Discharge.position) := by
   cases result <;> rfl
 
-private theorem admitView_positions (view : AdmissionView) (vars : PackedVars) :
-    (view.checkPositionsWithWork .static vars).result =
+private theorem admitView_positions (view : AdmissionView) (packed : PackedBody view.located) :
+    (view.checkPositionsWithWork .static packed).result =
       (admitView view).map (fun batch => batch.discharges.map Discharge.position) := by
   simp only [admitView, admitViewWithWork, packBatch_positions, AdmissionView.checkIndexedWithWork_result,
     AdmissionView.checkPositionsWithWork_result]
@@ -580,10 +583,10 @@ private theorem admitView_positions (view : AdmissionView) (vars : PackedVars) :
 private def admitPositionsWithWork {language} (input : CoreInput language) :
     WorkM (Except AdmissionFailure (List Nat)) :=
   WorkM.bind (WorkM.charge 2) fun _ =>
-    match input.decode with
+    match input.decodePacked with
     | .error refusal => pure (.error (.fragment refusal))
-    | .ok view =>
-      WorkM.bind (view.checkPositionsWithWork .static input.packedVars) fun admitted =>
+    | .ok ⟨view, packed⟩ =>
+      WorkM.bind (view.checkPositionsWithWork .static packed) fun admitted =>
         match admitted with
         | .error refusal =>
           WorkM.bind (view.renderWithWork refusal) fun rendered =>
@@ -598,15 +601,32 @@ private theorem admitPositionsWithWork_result {language} (input : CoreInput lang
   unfold admitInput
   split
   · rename_i refusal decoded
-    simp [admitPositionsWithWork, decoded, WorkM.bind, WorkM.charge, WorkM.pure, Pure.pure, Except.map]
+    have projection := input.decodePacked_projection
+    cases tagged : input.decodePacked with
+    | error actual =>
+      rw [tagged, decoded] at projection
+      cases projection
+      simp [admitPositionsWithWork, tagged, WorkM.bind, WorkM.charge, WorkM.pure, Pure.pure, Except.map]
+    | ok carrier =>
+      rw [tagged, decoded] at projection
+      contradiction
   · rename_i view decoded
-    simp only [admitPositionsWithWork, decoded, WorkM.bind, WorkM.charge,
-      admitView_positions, AdmissionView.render]
-    cases admitView view with
-    | ok batch => rfl
-    | error refusal =>
-      simp only [Except.map]
-      cases (view.renderWithWork refusal).result <;> rfl
+    have projection := input.decodePacked_projection
+    cases tagged : input.decodePacked with
+    | error actual =>
+      rw [tagged, decoded] at projection
+      contradiction
+    | ok carrier =>
+      obtain ⟨actual, packed⟩ := carrier
+      rw [tagged, decoded] at projection
+      have same : actual = view := Except.ok.inj projection
+      subst actual
+      simp only [admitPositionsWithWork, tagged, WorkM.bind, WorkM.charge, admitView_positions]
+      cases admitView view with
+      | ok batch => rfl
+      | error refusal =>
+        simp only [Except.map, AdmissionView.render]
+        cases (view.renderWithWork refusal).result <;> rfl
 
 def checkInputWithWork {language} (input : CoreInput language) :
     WorkM (Except AdmissionFailure (StageInterface.Discharges language)) :=
@@ -654,27 +674,34 @@ namespace ConcreteSpec.StageInterface
 def staticEntryBudget (size : Nat) : Nat :=
   admissionWorkBudget size + 9 * size + 16
 
+theorem staticEntryBudget_closed (size : Nat) :
+    staticEntryBudget size = 106256 * size + 586 := by
+  rw [staticEntryBudget, admissionWorkBudget_closed]
+  omega
+
 theorem CoreInput.checkStaticWithWork_bound {language} (input : CoreInput language) :
     input.checkStaticWithWork.cost ≤ staticEntryBudget input.admissionWorkSize := by
   dsimp only [checkStaticWithWork, staticEntryBudget, WorkM.bind, WorkM.charge, WorkM.account,
     Pure.pure, WorkM.pure]
-  cases decoded : input.decode with
+  cases tagged : input.decodePacked with
   | error => simp only; omega
-  | ok view =>
+  | ok carrier =>
+    obtain ⟨view, packed⟩ := carrier
+    have decoded : input.decode = .ok view := by simp [← input.decodePacked_projection, tagged, Except.map]
     obtain ⟨_, _, payload⟩ := (input.decode_iff view).mp decoded
     have size : input.admissionWorkSize = view.workSize := by
       simp [CoreInput.admissionWorkSize, payload]
-    have check := view.checkPositionsWithWork_bound .runtime input.packedVars
+    have check := view.checkPositionsWithWork_bound .runtime packed
     have counts := view.workSize_cardinalities
     rw [size]
     simp only
     split
-    · change 2 + ((view.checkPositionsWithWork .runtime input.packedVars).cost + 0) ≤ _
+    · change 2 + ((view.checkPositionsWithWork .runtime packed).cost + 0) ≤ _
       omega
     · rename_i refusal failed
       have render := view.render_work_le refusal
       have width := view.destinationWidths_le_workSize
-      change 2 + ((view.checkPositionsWithWork .runtime input.packedVars).cost + ((view.renderWithWork refusal).cost + 0)) ≤ _
+      change 2 + ((view.checkPositionsWithWork .runtime packed).cost + ((view.renderWithWork refusal).cost + 0)) ≤ _
       omega
 
 end ConcreteSpec.StageInterface
@@ -692,6 +719,11 @@ private theorem admissionWorkSize_eq {language} {input : CoreInput language} {vi
 def checkedEntryBudget (size : Nat) : Nat :=
   admissionWorkBudget size + 116 * size + 83
 
+theorem checkedEntryBudget_closed (size : Nat) :
+    checkedEntryBudget size = 106363 * size + 653 := by
+  rw [checkedEntryBudget, admissionWorkBudget_closed]
+  omega
+
 private theorem admitPositionsWithWork_budget {language} (input : CoreInput language) :
     (admitPositionsWithWork input).cost ≤ admissionWorkBudget input.admissionWorkSize + 9 * input.admissionWorkSize + 16 := by
   dsimp only [admitPositionsWithWork, WorkM.bind, WorkM.charge, WorkM.account,
@@ -699,9 +731,10 @@ private theorem admitPositionsWithWork_budget {language} (input : CoreInput lang
   split
   · change 2 ≤ _
     omega
-  · rename_i view decoded
+  · rename_i view packed tagged
+    have decoded : input.decode = .ok view := by simp [← input.decodePacked_projection, tagged, Except.map]
     have size := admissionWorkSize_eq ((input.decode_iff view).mp decoded)
-    have scan := view.checkPositionsWithWork_bound .static input.packedVars
+    have scan := view.checkPositionsWithWork_bound .static packed
     have cardinalities := view.workSize_cardinalities
     rw [size]
     simp only
@@ -709,9 +742,9 @@ private theorem admitPositionsWithWork_budget {language} (input : CoreInput lang
     · rename_i refusal refused
       have render := view.render_work_le refusal
       have width := view.destinationWidths_le_workSize
-      change 2 + ((view.checkPositionsWithWork .static input.packedVars).cost + ((view.renderWithWork refusal).cost + 0)) ≤ _
+      change 2 + ((view.checkPositionsWithWork .static packed).cost + ((view.renderWithWork refusal).cost + 0)) ≤ _
       omega
-    · change 2 + ((view.checkPositionsWithWork .static input.packedVars).cost + 0) ≤ _
+    · change 2 + ((view.checkPositionsWithWork .static packed).cost + 0) ≤ _
       omega
 
 private theorem admitPositionsWithWork_success {language} {input : CoreInput language}
@@ -722,7 +755,8 @@ private theorem admitPositionsWithWork_success {language} {input : CoreInput lan
     Pure.pure, WorkM.pure] at ran
   split at ran
   · contradiction
-  · rename_i view decoded
+  · rename_i view packed tagged
+    have decoded : input.decode = .ok view := by simp [← input.decodePacked_projection, tagged, Except.map]
     have represented := (input.decode_iff view).mp decoded
     have size := admissionWorkSize_eq represented
     simp only at ran
@@ -730,13 +764,13 @@ private theorem admitPositionsWithWork_success {language} {input : CoreInput lan
     · split at ran <;> contradiction
     · rename_i evidence issued
       cases ran
-      refine ⟨view, represented, view.checkPositionsWithWork_count .static input.packedVars issued, ?_⟩
+      refine ⟨view, represented, view.checkPositionsWithWork_count .static packed issued, ?_⟩
       dsimp only [admitPositionsWithWork, WorkM.bind, WorkM.charge, WorkM.account,
         Pure.pure, WorkM.pure]
-      rw [decoded]
+      rw [tagged]
       simp only [issued]
-      change 2 + ((view.checkPositionsWithWork .static input.packedVars).cost + 0) ≤ _
-      have check := view.checkPositionsWithWork_bound .static input.packedVars
+      change 2 + ((view.checkPositionsWithWork .static packed).cost + 0) ≤ _
+      have check := view.checkPositionsWithWork_bound .static packed
       rw [size]
       omega
 
@@ -802,7 +836,7 @@ theorem checkInput_and_checkStatic_first_bad_literal
     (prepared : SurfacePreparation.prepareSurface0 ast purpose = .ok p)
     (firstBad : (SurfacePreparation.programLiterals ast).find?
       (fun lit => !IntTy.u8.inRange lit.1) = some (n, span)) :
-    let input : CoreInput (sliceLanguage slice0) := ⟨project, slice0, .straightLine (.zero p) rfl, .empty⟩
+    let input : CoreInput (sliceLanguage slice0) := CoreInput.ofPrepared project (.zero p) rfl
     ∃ causeStatic,
       input.checkStatic = .error (.refused causeStatic) ∧
       causeStatic.rule = ⟨``Core.Slice0Rules.LiteralTyped, 1⟩ ∧
@@ -818,7 +852,7 @@ theorem checkInput_and_checkStatic_first_bad_literal
     SurfacePreparation.prepareSurface0_checkProgramWith_first_bad_literal ast purpose prepared firstBad
   let causeStatic : RefusalCause := .core .slice0 (surfaceFileSpan span) [] reason
   have hdec : input.decode = .ok (.zero p) := by
-    simp [input, CoreInput.decode, AdmissionView.slice]
+    exact CoreInput.ofPrepared_decode project (.zero p) rfl
   have hcheckStatic : input.checkStatic = .error (.refused causeStatic) := by
     simp [causeStatic, CoreInput.checkStatic_eq, hdec, hrun,
       AdmissionView.failure, hren, Except.mapError, Bind.bind, Except.bind]
@@ -856,11 +890,11 @@ theorem checkInput_literalTyped_agrees_with_checkStatic
     (prepared : SurfacePreparation.prepareSurface0 ast purpose = .ok p)
     (firstBad : (SurfacePreparation.programLiterals ast).find?
       (fun lit => !IntTy.u8.inRange lit.1) = some (n, span))
-    (checked : checkInput (⟨project, slice0, .straightLine (.zero p) rfl, .empty⟩ :
+    (checked : checkInput (CoreInput.ofPrepared project (.zero p) rfl :
       CoreInput (sliceLanguage slice0)) = .error (.refused cause))
     (isLit : cause.rule = ⟨``Core.Slice0Rules.LiteralTyped, 1⟩) :
     cause.primary = surfaceFileSpan span ∧
-    (⟨project, slice0, .straightLine (.zero p) rfl, .empty⟩ : CoreInput (sliceLanguage slice0)).checkStatic =
+    (CoreInput.ofPrepared project (.zero p) rfl : CoreInput (sliceLanguage slice0)).checkStatic =
       .error (.refused cause) := by
   obtain ⟨causeStatic, hstatic, _, hprim, hcases⟩ :=
     checkInput_and_checkStatic_first_bad_literal project ast purpose prepared firstBad

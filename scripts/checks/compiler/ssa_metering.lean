@@ -429,7 +429,8 @@ private def reviewedRecursion (parent name : Name) : Bool :=
       parent == `ConcreteSpec.IndexedContext.snapshotRowsWithWork ||
       parent == `ConcreteSpec.StageInterface.convertCoreRowsFrom ||
       [`ConcreteSpec.IndexedContext.readAtomsWithWork,
-       `ConcreteSpec.IndexedContext.prepareAtomKeys,
+       `ConcreteSpec.StageInterface.packAtomKeys,
+       `ConcreteSpec.StageInterface.packBindingsFrom,
        `ConcreteSpec.IndexedContext.emitPendingWithWork,
        `ConcreteSpec.StageInterface.operandSpanWithWork,
        `ConcreteSpec.StageInterface.straightOperationsFrom,
@@ -520,7 +521,8 @@ private def boundedDependency (env : Environment) (parent name : Name) : Bool :=
   (parent == `ConcreteSpec.IndexedContext.permitsAdditionWithWork &&
     [`ConcreteSpec.instDecidableEqIntTy, `ConcreteSpec.IntTy.min, `ConcreteSpec.IntTy.max].contains name) ||
 
-  (parent == `ConcreteSpec.StageInterface.CoreInput.decode && name == `ConcreteSpec.Core.instDecidableEqSliceId) ||
+  ([`ConcreteSpec.StageInterface.CoreInput.decode, `ConcreteSpec.StageInterface.CoreInput.decodePacked].contains parent &&
+    name == `ConcreteSpec.Core.instDecidableEqSliceId) ||
   (name == `Array.push &&
     [`ConcreteSpec.StageInterface.AdmissionView.originTableWithWork,
      `ConcreteSpec.StageInterface.bindingOriginsFrom._f,
@@ -621,8 +623,7 @@ private partial def traversals (cache : DependencyCache) (names : List Name) (se
     -- These restrictions apply to each call edge, including previously visited encoders.
     if (operation == `ConcreteSpec.IndexedContext.keyWork &&
         caller != some `ConcreteSpec.IndexedContext.packVar) ||
-        (operation == `ConcreteSpec.IndexedContext.packVar &&
-          caller != some `ConcreteSpec.PackedVars.resolve) then
+        operation == `ConcreteSpec.IndexedContext.packVar then
       findings := (name :: path).reverse :: findings
       continue
     if boundedDependency env (path.head?.getD .anonymous) name ||

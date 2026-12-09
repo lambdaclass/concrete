@@ -54,7 +54,7 @@ abbrev earlyFixtureLanguage := sliceLanguage slice0
 private def returnViewCore (n : Nat) := AdmissionView.zero ⟨[], .lit n, ⟨18, 28, 1, 19, ⟨0⟩⟩, resultSpan⟩
 
 def elaboratedReturn (n : Nat) : CoreInput earlyFixtureLanguage :=
-  ⟨elaborationSource.project, early, .straightLine (returnViewCore n) rfl, .empty⟩
+  (CoreInput.packRawWithWork elaborationSource.project early (returnViewCore n) rfl).finish
 
 def pendingLiteral (n : Nat) : AdmissionInput earlyFixtureLanguage :=
   .pending elaborationSource.project (.zero (literalProgram n)) rfl

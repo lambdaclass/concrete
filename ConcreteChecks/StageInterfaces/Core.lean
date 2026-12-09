@@ -64,12 +64,12 @@ example (project : Project) (m : LoweringModels testLanguage testLowering testPr
 -- The program itself reaches an explicit trap after its table has been removed.
 example :
     let original := testCore tabProject (.abort testSite)
-    let core := {original with payload := .integrated {original.machineProgram with origins := []}}
+    let core := {original with payload := .integrated {original.machineProgram with origins := []}, keys := ()}
     (∃ state, Exec.Steps core.machineProgram.body core.machineProgram.initial [] state ∧
       state.final? = some (.trapped .abort testSite)) ∧ ¬ core.LocationsWF := by
   dsimp only
   let original := testCore tabProject (.abort testSite)
-  let core := {original with payload := .integrated {original.machineProgram with origins := []}}
+  let core := {original with payload := .integrated {original.machineProgram with origins := []}, keys := ()}
   let trapped : Exec.Config core.machineProgram.machine := {core.machineProgram.initial with ctrl := .trapped .abort testSite}
   have steps : Exec.Steps core.machineProgram.body core.machineProgram.initial [] trapped :=
     .step (l := .silent) (.silent rfl) (.refl trapped)
@@ -182,7 +182,7 @@ private def argLowering : LoweringLanguage argLanguage.operands.Ty :=
 
 private def argCore (project : Project) (body : Exec.Stmt (argLanguage.instrumented [])) : CoreInput argLanguage :=
   ⟨project, early, .integrated ⟨[], [], ⟨[(Exec.Demo.mainF, ⟨[], (), ⟨0⟩, body⟩)]⟩,
-    Exec.Demo.mainF, [(testSite, testOrigin), (callSite, callOrigin)]⟩, .empty⟩
+    Exec.Demo.mainF, [(testSite, testOrigin), (callSite, callOrigin)]⟩, ()⟩
 
 private def checkedArgCore (project : Project) : CoreInput argLanguage :=
   argCore project (.seq (.bind argTemp false testSite) (.call none callee [true] callSite))

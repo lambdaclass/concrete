@@ -67,7 +67,7 @@ theorem duplicate_refused : batch.validates [issued, issued] = false := by decid
 example (project : Core.SourcePathSpan.Project) :
     let view := additionView
     let input : StageInterface.CoreInput (StageInterface.sliceLanguage view.slice) :=
-      ⟨project, view.slice, .straightLine view rfl, .empty⟩
+      StageInterface.CoreInput.ofPrepared project view rfl
     let exactBatch := (admitInput input).toOption.get (by with_unfolding_all rfl)
     let origin := view.originAt 0
     let encoded := exactBatch.encode [issued]
@@ -380,9 +380,8 @@ private def slice0Project (src : String) : Project :=
 
 private def runBothRoutes (src : String) (prog : Surface0.Program) :
     Option ((RuleId × Nat × Nat) × (RuleId × Nat × Nat)) := do
-  let prepared ← (SurfacePreparation.prepareSurface0 prog).toOption
-  let input : CoreInput (sliceLanguage slice0) :=
-    ⟨slice0Project src, slice0, .straightLine (.zero prepared) rfl, .empty⟩
+  let input ← (AdmissionInput.pending (language := sliceLanguage slice0)
+    (slice0Project src) (.zero prog) rfl).prepare.toOption
   let checked ← match checkInput input with
     | .error (.refused c) => some (c.rule, c.primary.startOffset, c.primary.endOffset)
     | _ => none
@@ -501,12 +500,10 @@ theorem core_checking_nested_both_sides_and_mixed_controls :
     (match (AdmissionInput.pending (language := sliceLanguage slice0) (slice0Project sValidRight)
       (.zero pValidRight) rfl).prepare with
       | .ok input =>
-        let raw := { input with packedVars := PackedVars.empty }
-        match input.decode with
-        | .ok view =>
-          (checkInput input).isOk && input.checkStatic.isOk && raw.checkStatic.isOk &&
-            (input.packedVars.keys.size == 3) &&
-            decide (input.checkStaticWithWork.cost < raw.checkStaticWithWork.cost) &&
+        match input.decodePacked with
+        | .ok ⟨view, packed⟩ =>
+          (checkInput input).isOk && input.checkStatic.isOk &&
+            (packed.bindings.length == 3) &&
             decide (run view.program 10 = .done (.returned 6))
         | .error _ => false
       | .error _ => false) = true := by
@@ -522,20 +519,20 @@ theorem checkStatic_rich_controls (project : Project) :
     let overflowView : AdmissionView :=
       .zero ⟨[⟨⟨⟨0⟩, .add (.lit 200) (.lit 56)⟩, opSpan, declSpan, (mkSpan 30 33, mkSpan 36 38), .unnamed none⟩],
         .var ⟨0⟩, endSpan, endSpan⟩
-    let overflowInput : CoreInput (sliceLanguage slice0) := ⟨project, slice0, .straightLine overflowView rfl, .empty⟩
+    let overflowInput : CoreInput (sliceLanguage slice0) := (CoreInput.ofPrepared project overflowView rfl)
     let liveLinearView : AdmissionView :=
       .one ⟨[(token, declSpan)],
         [⟨.bind (.name x) (.nominal token) (.construct token), opSpan, declSpan, [], .unnamed none,
           some ctorSpan⟩],
         .ret (.lit 0) endSpan, endSpan⟩
-    let liveLinearInput : CoreInput (sliceLanguage sliceOne) := ⟨project, sliceOne, .straightLine liveLinearView rfl, .empty⟩
+    let liveLinearInput : CoreInput (sliceLanguage sliceOne) := (CoreInput.ofPrepared project liveLinearView rfl)
     let liveLinearReason := Refusal.atPosition 1 .operation (.liveLinearBinding x)
     let liveLinearCause := RefusalCause.core .returning (surfaceFileSpan endSpan)
       [(⟨"binding"⟩, surfaceFileSpan declSpan)] liveLinearReason
     let unknownStructView : AdmissionView :=
       .one ⟨[], [⟨.destructure token (.construct token), opSpan, declSpan, [], .unnamed none, some ctorSpan⟩],
         .ret (.lit 0) endSpan, endSpan⟩
-    let unknownStructInput : CoreInput (sliceLanguage sliceOne) := ⟨project, sliceOne, .straightLine unknownStructView rfl, .empty⟩
+    let unknownStructInput : CoreInput (sliceLanguage sliceOne) := (CoreInput.ofPrepared project unknownStructView rfl)
     let unknownStructReason := Refusal.atPosition 0 .constructorName (.unknownStruct token)
     let unknownStructCause := RefusalCause.core .returning (surfaceFileSpan ctorSpan) [] unknownStructReason
     overflowInput.checkStatic = .ok () ∧

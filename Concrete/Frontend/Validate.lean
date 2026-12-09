@@ -983,8 +983,8 @@ private theorem straightView_wf {project : Project} (v : AdmissionView)
     (hops : ∀ b ∈ v.located.bindings, SurfaceSpanBinds project b.operationSpan)
     (hend : SurfaceSpanBinds project v.located.endSpan)
     (hnames : StraightNamesValid v.located.bindings) :
-    CoreInput.LocationsWF (language := sliceLanguage v.slice) ⟨project, v.slice, .straightLine v rfl, .empty⟩ ∧
-    CoreInput.ArgumentsWF (language := sliceLanguage v.slice) ⟨project, v.slice, .straightLine v rfl, .empty⟩ := by
+    CoreInput.LocationsWF (language := sliceLanguage v.slice) (CoreInput.ofPrepared project v rfl) ∧
+    CoreInput.ArgumentsWF (language := sliceLanguage v.slice) (CoreInput.ofPrepared project v rfl) := by
   let sp : StraightProgram := v.located
   let n : Nat := sp.bindings.length
   have hspLen : sp.bindings.length = n := rfl

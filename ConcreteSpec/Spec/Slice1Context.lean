@@ -316,6 +316,13 @@ structure PackedVar where
 def IndexedContext.packVar (identity : Var) : WorkM PackedVar :=
   (keyWork identity).attach.bind fun ⟨encoded, same⟩ => pure ⟨identity, encoded, same.symm⟩
 
+theorem PackedVar.eq_of_identity {left right : PackedVar} (same : left.identity = right.identity) :
+    left = right := by
+  obtain ⟨left, leftKey, rfl⟩ := left
+  obtain ⟨right, rightKey, rfl⟩ := right
+  cases same
+  rfl
+
 @[simp] theorem IndexedContext.packVar_identity (identity : Var) :
     (packVar identity).result.identity = identity := rfl
 
@@ -468,25 +475,14 @@ theorem build_size {α : Type} (rows : List α) : (build rows).result.keys.size 
 private def keyAt (vars : PackedVars) (id : Nat) (inside : id < vars.keys.size) : PackedVar :=
   vars.keys[id]'inside
 
-/-- Retrieve the producer's key when present. Arbitrary direct Core identities
-are packed when crossing into the measured row, before any indexed check. -/
-def resolve (vars : PackedVars) (x : Var) : WorkM { key : PackedVar // key.identity = x } :=
+/-- Fetch a key proved present in the producer's dense allocation prefix. -/
+def get (vars : PackedVars) (x : Var) (inside : x.id < vars.keys.size) :
+    WorkM { key : PackedVar // key.identity = x } :=
   (WorkM.charge 1).bind fun _ =>
-    if h : x.id < vars.keys.size then
-      pure ⟨keyAt vars x.id h, by cases x; exact congrArg Var.mk (vars.ordered _ h)⟩
-    else
-      (packVar x).attach.bind fun ⟨key, produced⟩ => pure ⟨key, produced ▸ packVar_identity x⟩
+    pure ⟨keyAt vars x.id inside, by cases x; exact congrArg Var.mk (vars.ordered _ inside)⟩
 
-theorem resolve_present_cost (vars : PackedVars) (x : Var) (present : x.id < vars.keys.size) :
-    (vars.resolve x).cost = 1 := by
-  simp [resolve, present, WorkM.bind, WorkM.charge, Pure.pure, WorkM.pure]
-
-theorem resolve_bound (vars : PackedVars) (x : Var) : (vars.resolve x).cost ≤ keyBudget x + 1 := by
-  simp only [resolve, WorkM.bind, WorkM.charge]
-  split
-  · simp [Pure.pure, WorkM.pure]
-  · change 1 + (keyBudget x + 0) ≤ _
-    omega
+@[simp] theorem get_cost (vars : PackedVars) (x : Var) (inside : x.id < vars.keys.size) :
+    (vars.get x inside).cost = 1 := rfl
 
 end PackedVars
 

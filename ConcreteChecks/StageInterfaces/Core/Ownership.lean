@@ -91,8 +91,8 @@ example :
   with_unfolding_all exact ⟨rfl, rfl, rfl, rfl⟩
 
 private def retainedOwnerCore : CoreInput earlyFixtureLanguage :=
-  ⟨elaborationSource.project, early,  .straightLine (.zero
-    ⟨[⟨⟨⟨storeRoot.id⟩, .atom (.lit 42)⟩, resultSpan, resultSpan, (), .unnamed none⟩], .var ⟨storeRoot.id⟩, resultSpan, resultSpan⟩) rfl, .empty⟩
+  (CoreInput.packRawWithWork elaborationSource.project early (.zero
+    ⟨[⟨⟨⟨storeRoot.id⟩, .atom (.lit 42)⟩, resultSpan, resultSpan, (), .unnamed none⟩], .var ⟨storeRoot.id⟩, resultSpan, resultSpan⟩) rfl).finish
 
 private def retainedOwnerMIR (substituted : Bool) : MIR ownerFixtureLowering testProfile :=
   let dst : Place _ ownerFixtureType := ⟨storeRoot, []⟩
@@ -286,7 +286,7 @@ private def withMutableOwner (v : AdmissionView) (owner : ConcreteSpec.Var) :
     p.bindings 0
   ⟨fixtureProject, v.slice, .integrated
     ⟨ownership, p.decls, ⟨[(earlyEntry, ⟨[], .scalar (.int .u8), ⟨0⟩, body⟩)]⟩, earlyEntry,
-      p.bindingOrigins ++ [p.endingOrigin]⟩, .empty⟩
+      p.bindingOrigins ++ [p.endingOrigin]⟩, ()⟩
 
 /-- `v1` (site 1) is mutable; `v0` (site 0) is not. -/
 private abbrev mutableCore := withMutableOwner ownerPairView ⟨1⟩

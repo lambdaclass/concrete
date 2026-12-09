@@ -274,7 +274,8 @@ private def dropProducedOverflowCheck (core : Slice0Core) : Slice0Core :=
     match program.bindings with
     | [⟨⟨dest, .add (.lit a) (.lit b)⟩, op, decl, _, name⟩] =>
       let binding : LocatedBinding := ⟨⟨dest, .atom (.lit ((a + b) % 256))⟩, op, decl, (), name⟩
-      { core with payload := .straightLine (.zero { program with bindings := [binding] }) same }
+      let view := AdmissionView.zero { program with bindings := [binding] }
+      (CoreInput.packRawWithWork core.project core.slice view same).finish
     | _ => core
   | _ => core
 
@@ -310,5 +311,34 @@ theorem producedOverflowCheckRejected :
     (result := .returned 0 ByteArray.empty) rfl rfl rfl).2 _ |>.mpr rfl
   exact ⟨rfl, rfl, rfl, original.1, mutant,
     mutatedObservation (o := trapAt 0 30) rfl mutant (by intro same; cases same)⟩
+
+/-- Start with the registered parser and source handoff and change only the
+fresh binder's identity and the matching read. The raw adapter produces the
+packed evidence for that sparse Core input. -/
+private def sparseCore (width : Nat) :
+    Option (ConcreteSpec.WorkM (CoreInput (sliceLanguage slice0))) := do
+  let bytes := "fn main() -> u8 { let x: u8 = 1; return x; }".toUTF8
+  let project := (Concrete.Parse.sourceOfBytes bytes).project
+  let ast ← (Concrete.Parse.parseBytes bytes).toOption
+  let prepared ← (frontend.eligibility.run (pending project ast)).toOption
+  let .straightLine (.zero view) _ := prepared.payload | none
+  let [row] := view.bindings | none
+  let x : ConcreteSpec.Var := ⟨2 ^ width - 2⟩
+  let row := { row with statement := { row.statement with x := x } }
+  let sparse := { view with bindings := [row], ret := .var x }
+  return CoreInput.packRawWithWork project slice0 (.zero sparse) rfl
+
+#eval show IO Unit from do
+  for width in [16, 64, 256, 1024] do
+    let some adapted := sparseCore width | throw (IO.userError "sparse Core producer failed")
+    let input := adapted.finish
+    let n := input.admissionWorkSize
+    let static := input.checkStaticWithWork
+    let checked := ConcreteSpec.Admission.checkInputWithWork input
+    unless static.result.isOk && checked.result.isOk do
+      throw (IO.userError s!"sparse Core refused at identity width {width}")
+    unless static.cost ≤ 24 * n && checked.cost ≤ 24 * n do
+      throw (IO.userError s!"sparse Core charged {static.cost}/{checked.cost} at input width {n}")
+    IO.println s!"sparse Core width={n} raw adapter={adapted.cost} static={static.cost} checked={checked.cost}"
 
 end ConcreteChecks.StageInterfaces.Frontend.SourceCore
