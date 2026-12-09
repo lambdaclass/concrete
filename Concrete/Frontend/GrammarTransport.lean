@@ -158,4 +158,35 @@ theorem derivesTrace_transport {count : Nat} {g : SharedGrammar count} {slice : 
       exact ⟨(value', args'), _, .child tracedHead tracedTail⟩)
     h toks' rest' same sameRest
 
+/-- Every lexical token is the projection of a grammar token: the projection forgets only literal
+payloads, so any payload lifts it. -/
+theorem toSurface0Token_surjective (token : ConcreteSpec.Surface0.Token) :
+    ∃ lifted : SurfaceToken, toSurface0Token lifted = token := by
+  obtain ⟨value, ⟨start, stop, line, column, fileId⟩⟩ := token
+  let span : FileSpan := ⟨fileId, start, stop, line, column⟩
+  cases value with
+  | name text => exact ⟨{ value := .name text, span }, rfl⟩
+  | integer value radix suffix => exact ⟨{ value := .integer value radix suffix, span }, rfl⟩
+  | fixed kind plain =>
+    by_cases string : kind = .stringLiteral
+    · subst string; exact ⟨{ value := .stringLiteral [], span }, rfl⟩
+    by_cases byte : kind = .byteLiteral
+    · subst byte; exact ⟨{ value := .byteLiteral 0, span }, rfl⟩
+    by_cases label : kind = .label
+    · subst label; exact ⟨{ value := .label ⟨""⟩, span }, rfl⟩
+    have payload : Terminal.HasPayload kind = false := by
+      obtain ⟨notIdent, notInteger⟩ := plain
+      cases kind <;> first | rfl | contradiction
+    exact ⟨{ value := .fixed kind payload, span }, rfl⟩
+
+/-- Every lexical token list is the projection of a grammar token list. -/
+theorem lift_tokens (toks : List ConcreteSpec.Surface0.Token) :
+    ∃ lifted : List SurfaceToken, lifted.map toSurface0Token = toks := by
+  induction toks with
+  | nil => exact ⟨[], rfl⟩
+  | cons token rest ih =>
+    obtain ⟨head, same⟩ := toSurface0Token_surjective token
+    obtain ⟨tail, sameTail⟩ := ih
+    exact ⟨head :: tail, by rw [List.map_cons, same, sameTail]⟩
+
 end Concrete.Frontend.GrammarTransport
