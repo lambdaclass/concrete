@@ -2987,6 +2987,503 @@ theorem lexLossless_failure {src : ByteArray} {fileId : ConcreteSpec.Core.FileId
       exact tokens_failure _ _ _ _ _ (Nat.le_refl _) ht
     · contradiction
 
+
+/-! ## Scanner completeness
+
+`lexLossless_correct` is soundness: every scan satisfies the declarative lexical relation
+`Lexes`. `lexLossless_complete` is the converse up to the scanner's resource limit: a source with
+a `Lexes` derivation is scanned to exactly that token list, unless an integer digit run exceeds
+`integerDigitLimit` (`Slice0Rules.WithinLimit@1`). Every other scanner refusal therefore
+certifies that the source has no lexical derivation (`lexLossless_refuses_not_lexes`). -/
+
+/-- The scanner's resource refusal: an integer digit run exceeds its configured limit. -/
+def DigitLimitRefusal {α : Type} (result : Except Refusal α) : Prop :=
+  ∃ limit span, result = .error (.source (.lexical (.digitLimit limit) span))
+
+private theorem identifier_of_not_start {c : Nat} {cs : List Nat} (h : ¬ IdentStart c) :
+    identifier (c :: cs) = none := by
+  simp [identifier, h]
+
+private theorem splitRadix_of_not_zero {c : Nat} {cs : List Nat} (h : c ≠ 48) :
+    splitRadix (c :: cs) = (.decimal, c :: cs) := by
+  unfold splitRadix
+  split <;> simp_all
+
+private theorem boundedDigits_of_not_digit {c : Nat} {cs : List Nat} (h : ¬ BaseDigit .decimal c)
+    (budget : Nat) : boundedDigits .decimal budget (c :: cs) = some ([], c :: cs) := by
+  cases budget <;> simp [boundedDigits, h]
+
+private theorem finishIntegerDigits_nil (rest : List Nat) :
+    finishIntegerDigits .decimal ([], rest) = .ok none := by
+  simp [finishIntegerDigits]
+
+private theorem punctuationToken_of_head {c : Nat} {cs : List Nat}
+    (h : ∀ token ∈ punctuationScalars, token.head? ≠ some c) : punctuationToken (c :: cs) = none := by
+  have none : longestMatch punctuationScalars (c :: cs) = none := by
+    refine longestMatch_complete (.none fun token member nonempty rest same => ?_)
+    cases token with
+    | nil => exact nonempty rfl
+    | cons d ds =>
+      cases same
+      exact h _ member rfl
+  simp [punctuationToken, none]
+
+private theorem punct_of_head {c : Nat} {cs : List Nat}
+    (h : ∀ token ∈ punctuationScalars, token.head? ≠ some c) : punct (c :: cs) = none := by
+  simp [punct, punctuationToken_of_head h]
+
+private theorem punctuation_heads :
+    ∀ token ∈ punctuationScalars, ∀ d ds, token = d :: ds →
+      ¬ IdentStart d ∧ ¬ BaseDigit .decimal d ∧ d ≠ 34 ∧ d ≠ 39 := by
+  have heads : ∀ token ∈ punctuationScalars, ∀ d ∈ token.head?,
+      d ∈ ([40, 41, 123, 125, 45, 58, 61, 59, 43, 42, 47, 37] : List Nat) := by decide
+  intro token member d ds same
+  have listed := heads token member d (by simp [same])
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at listed
+  rcases listed with h | h | h | h | h | h | h | h | h | h | h | h <;> subst h <;>
+    simp [IdentStart, BaseDigit]
+
+private theorem quote_not_punct :
+    (∀ token ∈ punctuationScalars, token.head? ≠ some 34) ∧
+      ∀ token ∈ punctuationScalars, token.head? ≠ some 39 := by
+  constructor <;> intro token member same <;> cases token with
+  | nil => cases same
+  | cons d ds =>
+    cases same
+    first
+    | exact (punctuation_heads _ member _ _ rfl).2.2.1 rfl
+    | exact (punctuation_heads _ member _ _ rfl).2.2.2 rfl
+
+/-- On a single-quoted input the scanner reaches its byte-literal and label branches. -/
+private theorem nextToken_quote {fileId : ConcreteSpec.Core.FileId} {pos : Position} {cs : List Nat}
+    {lexeme rest : List Nat} :
+    (∀ {decoded}, byteLiteral (39 :: cs) = .ok (some (lexeme, decoded, rest)) →
+      nextToken fileId (39 :: cs) pos = .ok (.byteLiteral (UInt8.ofNat decoded), lexeme, rest)) ∧
+    (byteLiteral (39 :: cs) = .ok none → label (39 :: cs) = some (lexeme, rest) →
+      nextToken fileId (39 :: cs) pos = .ok (.label (scalarText lexeme.tail), lexeme, rest)) := by
+  unfold nextToken
+  rw [identifier_of_not_start (by simp [IdentStart])]
+  simp only [splitRadix_of_not_zero (show (39 : Nat) ≠ 48 by decide),
+    boundedDigits_of_not_digit (show ¬ BaseDigit .decimal 39 by simp [BaseDigit]),
+    finishIntegerDigits_nil, punct_of_head quote_not_punct.2]
+  refine ⟨fun byte => ?_, fun noByte named => ?_⟩
+  · rw [byte]; rfl
+  · rw [noByte]; dsimp only; rw [named]; rfl
+
+/-- A digit run longer than two digits keeps its leading-zero verdict on its first two digits. -/
+private theorem digitsAccepted_take_two {radix : Radix} {a b : Nat} {rest : List Nat}
+    (h : DigitsAccepted radix (a :: b :: rest)) : DigitsAccepted radix [a, b] := by
+  by_cases ha : a = 48
+  · subst ha
+    exact h
+  · simp [DigitsAccepted]
+
+private theorem digitRun_split {radix : Radix} {input digits rest : List Nat}
+    (h : DigitRun radix input digits rest) : input = digits ++ rest := by
+  induction h with
+  | stop => rfl
+  | cons _ _ ih => simp [ih]
+
+/-- An integer token's radix prefix is the one the scanner selects. -/
+private theorem splitRadix_of_integer {radix : Radix} {digitInput digits suffixInput suffix rest : List Nat}
+    {typeSuffix : Option ConcreteSpec.IntTy} (hrun : DigitRun radix digitInput digits suffixInput)
+    (hacc : DigitsAccepted radix digits) (hident : IdentBody suffixInput suffix rest)
+    (hsuffix : SuffixAccepted suffix typeSuffix) :
+    splitRadix (radix.basePrefix ++ digitInput) = (radix, digitInput) := by
+  have literal := integerLiteral_complete (IntegerLiteral.intro rfl hrun hacc hident hsuffix)
+  cases radix with
+  | binary | octal | hexadecimal => rfl
+  | decimal =>
+    cases digitInput with
+    | nil => rfl
+    | cons c tail =>
+      by_cases hc : c = 48
+      · subst c
+        cases tail with
+        | nil => rfl
+        | cons d rest =>
+          by_cases hb : d = 98
+          · subst d
+            exact (decimal_prefixed_refused (by decide) (by decide) (by decide) (by decide)
+              hrun hident hsuffix).elim
+          · by_cases ho : d = 111
+            · subst d
+              exact (decimal_prefixed_refused (by decide) (by decide) (by decide) (by decide)
+                hrun hident hsuffix).elim
+            · by_cases hx : d = 120
+              · subst d
+                exact (decimal_prefixed_refused (by decide) (by decide) (by decide) (by decide)
+                  hrun hident hsuffix).elim
+              · simp [splitRadix, hb, ho, hx, Radix.basePrefix]
+      · simp [Radix.basePrefix, splitRadix_of_not_zero hc]
+
+/-- **One-token completeness.** Every declarative token is scanned with its spelling, suffix and
+parser value, unless its digit run exceeds the scanner's limit. -/
+private theorem nextToken_complete {fileId : ConcreteSpec.Core.FileId} {input lexeme rest : List Nat}
+    {value : TokenValue} (pos : Position) (token : Tokenizes input lexeme rest value) :
+    (∃ scanned, nextToken fileId input pos = .ok (scanned, lexeme, rest) ∧
+      scanned.parserValue = value) ∨ DigitLimitRefusal (nextToken fileId input pos) := by
+  cases token with
+  | word ident =>
+    refine .inl ⟨.parsed (wordValue (scalarText lexeme)), ?_, rfl⟩
+    unfold nextToken
+    rw [identifier_complete ident]
+    rfl
+  | @integer radix digitInput digits suffixInput suffix rest ty hrun hacc hident hsuffix =>
+    have split := splitRadix_of_integer hrun hacc hident hsuffix
+    have notIdent : identifier (radix.basePrefix ++ digitInput) = none := by
+      cases radix with
+      | binary | octal | hexadecimal => exact identifier_of_not_start (by simp [IdentStart])
+      | decimal =>
+        cases hrun with
+        | stop => simp [DigitsAccepted] at hacc
+        | cons digit _ =>
+          exact identifier_of_not_start (by simp only [BaseDigit] at digit; simp only [IdentStart]; omega)
+    unfold nextToken
+    rw [notIdent]
+    simp only [split]
+    cases bounded : boundedDigits radix integerDigitLimit digitInput with
+    | some scanned =>
+      have scannedEq : scanned = (digits, suffixInput) :=
+        (boundedDigits_eq bounded).symm.trans (scanDigits_complete hrun)
+      subst scannedEq
+      have finished := integerDigits_complete hrun hacc hident hsuffix
+      rw [integerDigits, scanDigits_complete hrun] at finished
+      dsimp only
+      rw [finished]
+      exact .inl ⟨_, rfl, rfl⟩
+    | none =>
+      right
+      have long : integerDigitLimit < digits.length := by
+        have := boundedDigits_spec radix integerDigitLimit digitInput
+        rw [bounded, scanDigits_complete hrun] at this
+        split at this
+        · cases this
+        · rename_i over
+          exact Nat.lt_of_not_le over
+      have accepted : DigitsAccepted radix (digitInput.take 2) := by
+        rw [digitRun_split hrun]
+        match digits, hacc, long with
+        | a :: b :: tail, hacc, _ => exact digitsAccepted_take_two hacc
+      simp only [digitRunFailure, accepted, not_true, and_false, ite_false]
+      exact ⟨_, _, rfl⟩
+  | @string body spelling decoded rest bodyOk split =>
+    unfold nextToken
+    rw [identifier_of_not_start (by simp [IdentStart])]
+    simp only [splitRadix_of_not_zero (show (34 : Nat) ≠ 48 by decide),
+      boundedDigits_of_not_digit (show ¬ BaseDigit .decimal 34 by simp [BaseDigit]),
+      finishIntegerDigits_nil, punct_of_head quote_not_punct.1]
+    rw [stringBody_complete bodyOk]
+    refine .inl ⟨.stringLiteral (scalarText decoded), ?_, rfl⟩
+    rw [split]
+    dsimp only
+    rw [List.length_append, Nat.add_sub_cancel, List.take_left]
+    rfl
+  | byte literal =>
+    have scanned := byteLiteral_complete literal
+    cases literal <;> exact .inl ⟨_, nextToken_quote.1 scanned, rfl⟩
+  | label literal notByte =>
+    cases literal with
+    | @intro input name rest ident =>
+      have noByte : byteLiteral (39 :: input) = .ok none := by
+        cases ident with
+        | @intro c tail body rest start _ =>
+          have notQuoteEscape : c ≠ 92 := by rintro rfl; simp [IdentStart] at start
+          have raw : ByteRaw c := by simp only [IdentStart] at start; simp only [ByteRaw]; omega
+          unfold byteLiteral
+          split
+          · rename_i h; cases h; exact absurd rfl notQuoteEscape
+          · rename_i h; cases h; exact absurd rfl notQuoteEscape
+          · rename_i h; cases h; exact absurd rfl notQuoteEscape
+          · rename_i d tail' h
+            cases h
+            exact (notByte _ _ _ (.raw raw)).elim
+          · rfl
+      exact .inl ⟨_, nextToken_quote.2 noByte (label_complete (.intro ident)), rfl⟩
+  | punct longest member =>
+    have found := punctuation_of_longest longest member
+    cases longest with
+    | some table nonempty split _ =>
+      cases lexeme with
+      | nil => exact (nonempty rfl).elim
+      | cons d ds =>
+        subst split
+        obtain ⟨notStart, notDigit, -, -⟩ := punctuation_heads _ table d ds rfl
+        refine .inl ⟨.parsed (.fixed _ (punctuation_fixed member)), ?_, rfl⟩
+        unfold nextToken
+        rw [List.cons_append, identifier_of_not_start notStart]
+        simp only [splitRadix_of_not_zero (show d ≠ 48 by rintro rfl; simp [BaseDigit] at notDigit),
+          boundedDigits_of_not_digit notDigit, finishIntegerDigits_nil]
+        rw [← List.cons_append]
+        simp only [punct, found]
+        rfl
+
+/-- The parser tokens of the pieces the scanner has accumulated (in reverse). -/
+private abbrev accView (acc : List Piece) : List Token := acc.reverse.filterMap Piece.parserToken
+
+private theorem trivia_rest_length_le {input rest : List Nat} (h : Trivia input rest) :
+    rest.length ≤ input.length := by
+  induction h with
+  | stop => exact Nat.le_refl _
+  | whitespace _ _ ih => simp only [List.length_cons]; omega
+  | comment comment _ ih => have := lineComment_rest_length_lt comment; omega
+
+/-- The end of a maximal trivia run starts no further trivia. -/
+private theorem trivia_stop {input rest : List Nat} (h : Trivia input rest) :
+    (∀ c cs, rest = c :: cs → ¬ Whitespace c) ∧ ∀ cs, rest ≠ 47 :: 47 :: cs := by
+  induction h with
+  | stop _ notSpace notComment => exact ⟨notSpace, notComment⟩
+  | whitespace _ _ ih => exact ih
+  | comment _ _ ih => exact ih
+
+private theorem prefix_cons {c : Nat} {input taken rest : List Nat} (same : c :: input = taken ++ rest)
+    (shorter : rest.length ≤ input.length) : ∃ taken', taken = c :: taken' ∧ input = taken' ++ rest := by
+  cases taken with
+  | nil =>
+    subst same
+    simp at shorter
+    omega
+  | cons d taken' =>
+    cases same
+    exact ⟨taken', rfl, rfl⟩
+
+private theorem prefix_self {input taken : List Nat} (same : input = taken ++ input) : taken = [] := by
+  have := congrArg List.length same
+  simp only [List.length_append] at this
+  exact List.eq_nil_of_length_eq_zero (by omega)
+
+private theorem commentBody_prefix {input rest : List Nat} (h : CommentBody input rest) :
+    ∃ taken, input = taken ++ rest := by
+  induction h with
+  | eof | lf | cr => exact ⟨[], rfl⟩
+  | cons _ _ _ _ ih => obtain ⟨taken, rfl⟩ := ih; exact ⟨_ :: taken, rfl⟩
+
+private theorem trivia_prefix {input rest : List Nat} (h : Trivia input rest) :
+    ∃ taken, input = taken ++ rest := by
+  induction h with
+  | stop => exact ⟨[], rfl⟩
+  | whitespace _ _ ih => obtain ⟨taken, rfl⟩ := ih; exact ⟨_ :: taken, rfl⟩
+  | comment comment _ ih =>
+    obtain ⟨taken, rfl⟩ := ih
+    cases comment with
+    | intro body =>
+      obtain ⟨taken', rfl⟩ := commentBody_prefix body
+      exact ⟨47 :: 47 :: (taken' ++ taken), by simp⟩
+
+/-- In a line comment the scanner consumes the comment body up to its terminator. -/
+private theorem tokens_commentBody {fileId : ConcreteSpec.Core.FileId} {input rest : List Nat}
+    (h : CommentBody input rest) : ∀ (fuel : Nat) (pos : Position) (acc : List Piece) (taken : List Nat),
+    input = taken ++ rest → input.length ≤ fuel →
+    ∃ fuel' acc', rest.length ≤ fuel' ∧ accView acc' = accView acc ∧
+      tokens fileId fuel input pos true acc =
+        tokens fileId fuel' rest (taken.foldl Position.advance pos) true acc' := by
+  induction h with
+  | eof | lf | cr =>
+    intro fuel pos acc taken same bound
+    cases prefix_self same
+    exact ⟨fuel, acc, bound, rfl, rfl⟩
+  | @cons c input rest notLf notCr raw _ ih =>
+    intro fuel pos acc taken same bound
+    obtain ⟨taken', rfl, rfl⟩ := prefix_cons same (by
+      have := commentBody_rest_length_le ‹CommentBody input rest›; simp; omega)
+    cases fuel with
+    | zero => simp at bound
+    | succ fuel =>
+      obtain ⟨fuel', acc', bound', view, step⟩ :=
+        ih fuel (pos.advance c) (extendComment fileId pos (pos.advance c) acc) taken' rfl
+          (by simpa using bound)
+      refine ⟨fuel', acc', bound', view.trans (extendComment_view ..), ?_⟩
+      rw [List.foldl_cons, ← step]
+      simp [tokens, notLf, notCr, raw]
+
+/-- A comment ends at EOF or at a line break, where the scanner leaves comment mode. -/
+private theorem tokens_close {fileId : ConcreteSpec.Core.FileId} {input rest : List Nat}
+    (h : CommentBody input rest) (fuel : Nat) (pos : Position) (acc : List Piece) :
+    tokens fileId fuel rest pos true acc = tokens fileId fuel rest pos false acc := by
+  induction h with
+  | eof => cases fuel <;> rfl
+  | lf | cr => cases fuel <;> simp [tokens]
+  | cons _ _ _ _ ih => exact ih
+
+/-- The scanner consumes a maximal trivia run without emitting a parser token. -/
+private theorem tokens_trivia {fileId : ConcreteSpec.Core.FileId} {input rest : List Nat}
+    (h : Trivia input rest) : ∀ (fuel : Nat) (pos : Position) (acc : List Piece) (taken : List Nat),
+    input = taken ++ rest → input.length ≤ fuel →
+    ∃ fuel' acc', rest.length ≤ fuel' ∧ accView acc' = accView acc ∧
+      tokens fileId fuel input pos false acc =
+        tokens fileId fuel' rest (taken.foldl Position.advance pos) false acc' := by
+  induction h with
+  | stop =>
+    intro fuel pos acc taken same bound
+    cases prefix_self same
+    exact ⟨fuel, acc, bound, rfl, rfl⟩
+  | @whitespace c input rest space trivia ih =>
+    intro fuel pos acc taken same bound
+    obtain ⟨taken', rfl, rfl⟩ := prefix_cons same (trivia_rest_length_le trivia)
+    cases fuel with
+    | zero => simp at bound
+    | succ fuel =>
+      obtain ⟨fuel', acc', bound', view, step⟩ :=
+        ih fuel (pos.advance c) (recordSpace fileId pos (pos.advance c) acc) taken' rfl
+          (by simpa using bound)
+      refine ⟨fuel', acc', bound', view.trans (recordSpace_view ..), ?_⟩
+      rw [List.foldl_cons, ← step]
+      have : whitespace? c = true := (whitespace?_iff c).mpr space
+      simp [tokens, this]
+  | @comment input middle rest comment trivia ih =>
+    intro fuel pos acc taken same bound
+    cases comment with
+    | @intro body _ commentBody =>
+      obtain ⟨takenBody, rfl⟩ := commentBody_prefix commentBody
+      obtain ⟨takenMiddle, rfl⟩ := trivia_prefix trivia
+      have takenEq : taken = 47 :: 47 :: (takenBody ++ takenMiddle) := by
+        apply List.append_cancel_right (bs := rest)
+        rw [← same]
+        simp
+      subst takenEq
+      cases fuel with
+      | zero => simp at bound
+      | succ fuel =>
+        obtain ⟨fuel₁, acc₁, bound₁, view₁, step₁⟩ :=
+          tokens_commentBody commentBody fuel ((pos.advance 47).advance 47)
+            (.lineComment (pos.span ((pos.advance 47).advance 47) fileId) :: acc) takenBody rfl
+            (by simp at bound ⊢; omega)
+        obtain ⟨fuel₂, acc₂, bound₂, view₂, step₂⟩ :=
+          ih fuel₁ (takenBody.foldl Position.advance ((pos.advance 47).advance 47)) acc₁ takenMiddle rfl
+            bound₁
+        refine ⟨fuel₂, acc₂, bound₂, view₂.trans (view₁.trans (by simp [accView, Piece.parserToken])), ?_⟩
+        rw [List.foldl_cons, List.foldl_cons, List.foldl_append, ← step₂, ← tokens_close commentBody,
+          ← step₁]
+        simp [tokens, whitespace?, Whitespace]
+
+/-- **Stream completeness.** From a declarative token stream the scanner emits exactly its
+tokens, unless an integer digit run exceeds the scanner's limit. -/
+private theorem tokens_complete {fileId : ConcreteSpec.Core.FileId} {pos : Position}
+    {input : List Nat} {toks : List Token} (h : TokenStream fileId pos input toks) :
+    ∀ (fuel : Nat) (acc : List Piece), input.length ≤ fuel →
+    (∃ pieces, tokens fileId fuel input pos false acc = .ok pieces ∧
+      pieces.filterMap Piece.parserToken = accView acc ++ toks) ∨
+    DigitLimitRefusal (tokens fileId fuel input pos false acc) := by
+  induction h with
+  | @eof pos input trivia =>
+    intro fuel acc bound
+    obtain ⟨fuel', acc', -, view, step⟩ := tokens_trivia trivia fuel pos acc input (by simp) bound
+    refine .inl ⟨acc'.reverse, ?_, by simpa using view⟩
+    rw [step]
+    cases fuel' <;> rfl
+  | @cons pos taken remaining lexeme rest value toks trivia token _ ih =>
+    intro fuel acc bound
+    obtain ⟨fuel', acc', bound', view, step⟩ := tokens_trivia trivia fuel pos acc taken rfl bound
+    rw [step]
+    obtain ⟨notSpace, notComment⟩ := trivia_stop trivia
+    obtain ⟨split, nonempty⟩ := token_split token
+    obtain ⟨c, cs, same⟩ : ∃ c cs, remaining = c :: cs := by
+      cases lexeme with
+      | nil => exact (nonempty rfl).elim
+      | cons c cs => exact ⟨c, cs ++ rest, split⟩
+    let start := taken.foldl Position.advance pos
+    cases fuel' with
+    | zero => subst same; simp at bound'
+    | succ fuel'' =>
+      have stepToken : tokens fileId (fuel'' + 1) remaining start false acc' =
+          (do
+            let (value, lexeme, rest) ← nextToken fileId remaining start
+            tokens fileId fuel'' rest (lexeme.foldl Position.advance start) false
+              (.token value (start.span (lexeme.foldl Position.advance start) fileId) :: acc')) := by
+        subst same
+        have space : whitespace? c = false := by
+          cases hw : whitespace? c with
+          | false => rfl
+          | true => exact (notSpace c cs rfl ((whitespace?_iff c).mp hw)).elim
+        cases cs with
+        | nil => simp only [tokens, Bool.false_and, Bool.false_eq_true, ↓reduceIte, space]
+        | cons d tail =>
+          by_cases slash : c = 47 ∧ d = 47
+          · obtain ⟨rfl, rfl⟩ := slash
+            exact (notComment tail rfl).elim
+          · simp only [tokens, Bool.false_and, Bool.false_eq_true, ↓reduceIte, space]
+      rw [stepToken]
+      rcases nextToken_complete start token with ⟨scanned, scan, parsed⟩ | ⟨limit, span, scan⟩
+      · rw [scan]
+        have shorter : rest.length ≤ fuel'' := by
+          rw [split] at bound'
+          simp only [List.length_append] at bound'
+          have := List.length_pos_iff.mpr nonempty
+          omega
+        rcases ih fuel'' _ shorter with ⟨pieces, run, emitted⟩ | limited
+        · refine .inl ⟨pieces, run, ?_⟩
+          rw [emitted, accView, List.reverse_cons, List.filterMap_append, ← accView, view]
+          simp [Piece.parserToken, parsed, start]
+        · exact .inr limited
+      · rw [scan]
+        exact .inr ⟨limit, span, rfl⟩
+
+/-- **Scanner completeness.** A source with a lexical derivation is scanned to exactly that
+token list, unless an integer digit run exceeds the scanner's limit (`DigitLimitRefusal`, the
+resource rule `Slice0Rules.WithinLimit@1`). -/
+theorem lexLossless_complete {src : ByteArray} {fileId : ConcreteSpec.Core.FileId}
+    {toks : List Token} (h : Lexes src toks fileId) :
+    (∃ stream, lexLossless src fileId = .ok stream ∧ stream.parserView = toks) ∨
+      DigitLimitRefusal (lexLossless src fileId) := by
+  obtain ⟨cs, decodes, allowed, stream⟩ := h
+  have checked := checkSource_complete decodes allowed
+  unfold lexLossless
+  split
+  · rename_i e failed
+    rw [checked] at failed
+    cases failed
+  · rename_i cs' scanned
+    rw [checked] at scanned
+    cases scanned
+    rcases tokens_complete stream cs.length [] (Nat.le_refl _) with ⟨pieces, run, emitted⟩ | limited
+    · split
+      · rename_i e failed
+        rw [run] at failed
+        cases failed
+      · rename_i pieces' succeeded
+        rw [run] at succeeded
+        cases succeeded
+        exact .inl ⟨_, rfl, by simpa [LosslessStream.parserView] using emitted⟩
+    · obtain ⟨limit, span, run⟩ := limited
+      split
+      · rename_i e failed
+        rw [run] at failed
+        cases failed
+        exact .inr ⟨limit, span, rfl⟩
+      · rename_i pieces' succeeded
+        rw [run] at succeeded
+        cases succeeded
+
+/-- A scanner refusal other than the digit limit certifies that the source has no lexical
+derivation, for any file identifier recorded in its spans. -/
+theorem lexLossless_refuses_not_lexes {src : ByteArray} {fileId : ConcreteSpec.Core.FileId}
+    {issue : ConcreteSpec.StageInterface.LexIssue} {span : Span}
+    (refused : lexLossless src fileId = .error (.source (.lexical issue span)))
+    (notLimit : ∀ limit, issue ≠ .digitLimit limit) (toks : List Token) :
+    ¬ Lexes src toks fileId := fun lexes => by
+  rcases lexLossless_complete lexes with ⟨stream, scanned, -⟩ | ⟨limit, span', limited⟩
+  · rw [refused] at scanned
+    cases scanned
+  · rw [refused] at limited
+    cases limited
+    exact notLimit limit rfl
+
+private theorem tokenStream_relabel {fileId : ConcreteSpec.Core.FileId} {pos : Position}
+    {input : List Nat} {toks : List Token} (h : TokenStream fileId pos input toks)
+    (other : ConcreteSpec.Core.FileId) :
+    TokenStream other pos input
+      (toks.map fun token => { token with span := { token.span with fileId := other } }) := by
+  induction h with
+  | eof trivia => exact .eof trivia
+  | cons trivia token _ ih => exact .cons trivia token ih
+
+/-- Derivability under the lexical relation does not depend on the file identifier its spans
+record: relabelling every span gives a derivation for any other file. -/
+theorem lexes_relabel {src : ByteArray} {toks : List Token} {fileId : ConcreteSpec.Core.FileId}
+    (h : Lexes src toks fileId) (other : ConcreteSpec.Core.FileId) :
+    Lexes src (toks.map fun token => { token with span := { token.span with fileId := other } }) other := by
+  obtain ⟨cs, decodes, allowed, stream⟩ := h
+  exact ⟨cs, decodes, allowed, tokenStream_relabel stream other⟩
 end Concrete.Lex
 
 namespace Concrete.Lex

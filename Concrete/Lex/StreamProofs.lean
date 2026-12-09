@@ -48,6 +48,28 @@ private theorem flatten_group (xs : List RetainedPiece) : flatten (group xs) = x
   | nil => rfl
   | cons x xs ih => rw [show group (x::xs) = (group xs).prepend x by rfl,flatten_prepend,ih]
 
+/-- The registered stream's tokens are the scanner's token pieces, in source order. -/
+theorem retain_tokens (source : Source) (ref : LosslessStream) :
+    (retain source ref).tokens.toList =
+      (ref.pieces.attach.map (retainPiece ref)).filterMap Sum.getRight? := by
+  unfold retain
+  generalize ref.pieces.attach.map (retainPiece ref) = xs
+  conv => rhs; rw [← flatten_group xs]
+  obtain ⟨entries, trailing⟩ := group xs
+  have inlNone : ∀ pieces : List RawPiece,
+      (pieces.map (Sum.inl : RawPiece → RetainedPiece)).filterMap Sum.getRight? = [] := by
+    intro pieces
+    induction pieces with
+    | nil => rfl
+    | cons _ _ ih => exact ih
+  show (entries.map Prod.snd) = (entries.flatMap entryPieces ++ trailing.map Sum.inl).filterMap _
+  rw [List.filterMap_append, inlNone, List.append_nil]
+  induction entries with
+  | nil => rfl
+  | cons entry rest ih =>
+    rw [List.flatMap_cons, List.filterMap_append, ← ih, entryPieces, List.filterMap_append, inlNone]
+    rfl
+
 private theorem retainPiece_raw (stream : LosslessStream) (p : {x // x ∈ stream.pieces}) :
     raw (retainPiece stream p) =
       ⟨fileSpan p.val.span,stream.source.extract p.val.span.start p.val.span.stop⟩ := by
