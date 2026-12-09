@@ -34,6 +34,19 @@ example : string.read [2, 0xC0, 0xAF] = none ∧ string.read [1, 0xFF] = none :=
 -- A length beyond the input.
 example : string.read [3, 0x61] = none := by decide +kernel
 
+-- Text: a surrogate (ED A0 80), a scalar above U+10FFFF (F4 90 80 80) and a truncated sequence
+-- (E2 82) are refused; a four-byte scalar is accepted.
+example : string.read [3, 0xED, 0xA0, 0x80] = none ∧ string.read [4, 0xF4, 0x90, 0x80, 0x80] = none ∧
+    string.read [2, 0xE2, 0x82] = none := by decide +kernel
+example : string.read [4, 0xF0, 0x9F, 0x98, 0x80] = some (String.singleton (Char.ofNat 0x1F600)) := by decide +kernel
+
+-- Text: the kernel decodes an 8 KiB name in linear time (`utf8Decode`, structural), both one-byte
+-- and four-byte scalars, and refuses it when its last byte is invalid.
+example : (string.read (natBytes 8192 ++ List.replicate 8192 0x61)).isSome := by decide +kernel
+example : (string.read (natBytes 8192 ++ (List.replicate 2048 [0xF0, 0x9F, 0x98, 0x80]).flatten)).isSome := by
+  decide +kernel
+example : string.read (natBytes 8192 ++ List.replicate 8191 0x61 ++ [0xFF]) = none := by decide +kernel
+
 -- Bit vectors: values below the bound only.
 example : (bitVec 8).read [0xff, 0x01] = some 255 ∧ (bitVec 8).read [0x80, 0x02] = none := by
   decide +kernel

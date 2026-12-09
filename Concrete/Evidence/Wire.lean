@@ -34,15 +34,18 @@ and a list decoder runs at most once per input byte whatever count it reads.
   finite enumeration is its index in the enumeration's fixed list, as a natural number.
 * A structure or inductive type is written through a bijection with a composite of the above
   (`Codec.map`), or a partial bijection where only some composites denote a value
-  (`Codec.ofPartial`): a fixed-width digest, a bit vector below its bound.
+  (`Codec.ofPartial`): a slice index below the number of slices, a bit vector below its bound.
+* A digest is its fixed number of bytes with no length prefix (`Codec.fixed`).
 
-Decoders are structural recursions over the byte list or over a count, with no well-founded
-recursion and no `partial` definition, so the kernel evaluates them: `concrete verify`'s kernel
-replay decodes a receipt inside the kernel (`Concrete.Evidence.Receipt`).
+Decoders are structural recursions over the byte list or over a count, with no `partial`
+definition, so the kernel evaluates them: `concrete verify`'s kernel replay decodes a receipt
+inside the kernel (`Concrete.Evidence.Codecs`, "Kernel replay"). Text is validated structurally (`utf8Decode`, proved equal to `String.fromUTF8?`,
+whose own validator is well-founded recursion), in linear time. Byte strings and fixed-width fields are split with `List.take` and `List.drop`, so their
+length costs no stack and only their own bytes are inspected.
 
-This module has no notion of schema version: a record's codec writes its own version first
-(`Concrete.Evidence.Receipt.Receipt.codec`), and a new field is a new version, never an optional
-or skippable one, since a canonical decoder must refuse content it does not know.
+This module has no notion of schema version: a record stores its format once, in its claim
+(`Concrete.Evidence.Codecs.claimCodec`), and a new field is a new version, never an optional or
+skippable one, since a canonical decoder must refuse content it does not know.
 -/
 
 namespace Concrete.Evidence.Wire
@@ -117,6 +120,37 @@ theorem read_eq_none_of {c : Codec α} {bytes : List UInt8} (h : ∀ a, bytes �
   cases r : c.read bytes with
   | none => rfl
   | some a => exact absurd (c.read_eq_some_iff.1 r) (h a)
+
+/-! ## Explicit size limit
+
+An untrusted record is decoded only below an explicit byte limit (`readWithin`). Every value's
+encoding is nonempty, so the limit bounds everything a decoder reads: no list count, byte-string
+length or string length exceeds it, every number it reads has at most that many LEB128 bytes, so
+is below `128 ^ limit` (`natBytes_length_lt`), and every decoder's recursion depth is at most the
+limit. A schema states its own limit (`Concrete.Evidence.Codecs.receiptLimit`). -/
+
+/-- Decode a whole byte string of at most `limit` bytes. -/
+def readWithin (c : Codec α) (limit : Nat) (bytes : List UInt8) : Option α :=
+  if bytes.length ≤ limit then c.read bytes else none
+
+/-- **Bounded canonicity.** -/
+theorem readWithin_eq_some_iff (c : Codec α) {limit : Nat} {bytes : List UInt8} {a : α} :
+    c.readWithin limit bytes = some a ↔ bytes = c.encode a ∧ (c.encode a).length ≤ limit := by
+  unfold readWithin
+  split
+  · rename_i within
+    rw [c.read_eq_some_iff]
+    exact ⟨fun h => ⟨h, h ▸ within⟩, fun h => h.1⟩
+  · rename_i over
+    simp only [reduceCtorEq, false_iff, not_and]
+    rintro rfl
+    exact over
+
+/-- A byte string over the limit is refused, whatever it encodes. -/
+theorem readWithin_over (c : Codec α) {limit : Nat} {bytes : List UInt8} (over : limit < bytes.length) :
+    c.readWithin limit bytes = none := by
+  unfold readWithin
+  rw [ite_eq_right_iff.2 (fun h => absurd h (by omega))]
 
 /-! ## Combinators -/
 
@@ -205,6 +239,18 @@ theorem natBytes_eq (n : Nat) :
     split
     · rfl
     · rw [natBytesAux_fuel (by omega)]
+
+/-- A number whose encoding has `k` bytes is below `128 ^ k`: a byte limit is an integer limit. -/
+theorem natBytes_length_lt (n : Nat) : n < 128 ^ (natBytes n).length := by
+  induction n using Nat.strongRecOn with
+  | _ n ih =>
+    rw [natBytes_eq]
+    split
+    · simp only [List.length_singleton, Nat.pow_one]; omega
+    · rename_i big
+      have lt := ih (n / 128) (Nat.div_lt_self (by omega) (by decide))
+      simp only [List.length_cons, Nat.pow_succ]
+      omega
 
 /-- Decode canonical LEB128: a continuation byte must be followed by a nonzero remainder. -/
 def natDecode : List UInt8 → Option (Nat × List UInt8)
@@ -458,49 +504,260 @@ def array (c : Codec α) : Codec (Array α) :=
 
 /-! ### Byte strings and text -/
 
+/-- Split off exactly `n` bytes: `List.take` and `List.drop` run as loops (their tail-recursive
+implementations), so a long byte string costs no stack, and only `n` bytes are inspected. -/
+def takeExact (n : Nat) (bytes : List UInt8) : Option (List UInt8 × List UInt8) :=
+  if (bytes.take n).length = n then some (bytes.take n, bytes.drop n) else none
+
+theorem takeExact_eq_some_iff {n : Nat} {bytes pre rest : List UInt8} :
+    takeExact n bytes = some (pre, rest) ↔ pre.length = n ∧ bytes = pre ++ rest := by
+  unfold takeExact
+  constructor
+  · intro h
+    split at h
+    · rename_i len
+      cases h
+      exact ⟨len, (List.take_append_drop n bytes).symm⟩
+    · cases h
+  · rintro ⟨len, rfl⟩
+    subst len
+    simp
+
 /-- A byte string: its length, then its bytes. -/
-def bytes : Codec (List UInt8) := list byte
+def bytes : Codec (List UInt8) where
+  encode bs := natBytes bs.length ++ bs
+  decode input := match natDecode input with
+    | some (n, rest) => takeExact n rest
+    | none => none
+  exact input bs rest := by
+    constructor
+    · intro h
+      split at h
+      · rename_i n r dn
+        obtain ⟨len, rfl⟩ := takeExact_eq_some_iff.1 h
+        rw [natDecode_sound dn, len, List.append_assoc]
+      · cases h
+    · rintro rfl
+      rw [List.append_assoc]
+      change (match natDecode (natBytes bs.length ++ (bs ++ rest)) with
+        | some (n, rest) => takeExact n rest
+        | none => none) = _
+      rw [natDecode_complete]
+      exact takeExact_eq_some_iff.2 ⟨rfl, rfl⟩
+  nonempty bs h := nat.nonempty bs.length (List.append_eq_nil_iff.mp h).1
 
-private theorem concat_byte (bs : List UInt8) : concat byte bs = bs := by
-  induction bs with
-  | nil => rfl
-  | cons b bs ih => simp only [concat, List.flatMap_cons] at ih ⊢; rw [ih]; rfl
-
-theorem bytes_encode (bs : List UInt8) : bytes.encode bs = natBytes bs.length ++ bs := by
-  change natBytes bs.length ++ concat byte bs = _
-  rw [concat_byte]
+theorem bytes_encode (bs : List UInt8) : bytes.encode bs = natBytes bs.length ++ bs := rfl
 
 /-- A `ByteArray`, as a byte string. -/
 def byteArray : Codec ByteArray :=
   bytes.map (fun bs => ⟨bs.toArray⟩) (fun b => b.data.toList) (fun _ => rfl) (fun _ => rfl)
 
-/-- Text: its UTF-8 bytes, as a byte string. The decoder refuses invalid UTF-8. -/
-def string : Codec String :=
-  byteArray.ofPartial String.fromUTF8? String.toUTF8
-    (fun s => by simp [String.fromUTF8?, String.toUTF8_eq_toByteArray, s.isValidUTF8]; rfl)
-    (fun b s h => by
-      unfold String.fromUTF8? at h
-      split at h
-      · cases h; rfl
-      · cases h)
+/-! ### Text
 
-/-- Exactly `width` bytes, with no length prefix (a digest). -/
+UTF-8 is validated structurally: `utf8Step` reads one scalar with core's decoder
+(`ByteArray.utf8DecodeChar?`) from at most four bytes, and `utf8Decode` repeats it with an
+accumulator, so the kernel evaluates it in linear time without nesting. It is proved equal to
+`String.fromUTF8?` (`utf8Decode_eq_fromUTF8?`), whose validator is well-founded recursion. -/
+
+/-- One UTF-8 scalar at the front of `bytes`, read from at most four bytes. -/
+def utf8Step (bytes : List UInt8) : Option (Char × List UInt8) :=
+  match (ByteArray.mk (bytes.take 4).toArray).utf8DecodeChar? 0 with
+  | some c => some (c, bytes.drop c.utf8Size)
+  | none => none
+
+theorem utf8Step_sound {bytes rest : List UInt8} {c : Char} (h : utf8Step bytes = some (c, rest)) :
+    bytes = String.utf8EncodeChar c ++ rest := by
+  unfold utf8Step at h
+  split at h
+  · rename_i c' dec
+    cases h
+    have e := congrArg (fun b : ByteArray => b.data.toList) (ByteArray.eq_of_utf8DecodeChar?_eq_some dec)
+    simp only [ByteArray.toList_data_append, List.toList_data_toByteArray] at e
+    have len : (String.utf8EncodeChar c).length = c.utf8Size := String.length_utf8EncodeChar _
+    generalize ByteArray.data _ = X at e
+    have hb : bytes = String.utf8EncodeChar c ++ (X.toList ++ bytes.drop 4) := by
+      conv => lhs; rw [← List.take_append_drop 4 bytes]
+      rw [e, List.append_assoc]
+    rw [hb, ← len, List.drop_left]
+  · cases h
+
+theorem utf8Step_complete (c : Char) (rest : List UInt8) :
+    utf8Step (String.utf8EncodeChar c ++ rest) = some (c, rest) := by
+  have len : (String.utf8EncodeChar c).length = c.utf8Size := String.length_utf8EncodeChar _
+  have hle : (String.utf8EncodeChar c).length ≤ 4 := len ▸ c.utf8Size_le_four
+  have split : ByteArray.mk (List.take 4 (String.utf8EncodeChar c ++ rest)).toArray =
+      (String.utf8EncodeChar c).toByteArray ++
+        ByteArray.mk (rest.take (4 - (String.utf8EncodeChar c).length)).toArray := by
+    apply ByteArray.ext
+    simp [List.take_append, List.take_of_length_le hle, ByteArray.data_append]
+  unfold utf8Step
+  rw [split, ByteArray.utf8DecodeChar?_utf8EncodeChar_append]
+  simp only [← len, List.drop_left]
+
+/-- The scalars of `bytes`, at most `fuel` of them (each takes at least one byte). -/
+def utf8Chars : Nat → List UInt8 → Option (List Char)
+  | _, [] => some []
+  | 0, _ :: _ => none
+  | fuel + 1, b :: bs => match utf8Step (b :: bs) with
+    | some (c, rest) => (utf8Chars fuel rest).map (c :: ·)
+    | none => none
+
+theorem utf8Chars_sound {fuel : Nat} {bytes : List UInt8} {cs : List Char}
+    (h : utf8Chars fuel bytes = some cs) : bytes = cs.flatMap String.utf8EncodeChar := by
+  induction fuel generalizing bytes cs with
+  | zero =>
+    cases bytes with
+    | nil => cases h; rfl
+    | cons b bs => cases h
+  | succ fuel ih =>
+    cases bytes with
+    | nil => cases h; rfl
+    | cons b bs =>
+      simp only [utf8Chars] at h
+      split at h
+      · rename_i c rest step
+        cases hc : utf8Chars fuel rest with
+        | none => rw [hc] at h; cases h
+        | some cs' =>
+          rw [hc] at h
+          cases h
+          rw [utf8Step_sound step, ih hc, List.flatMap_cons]
+      · cases h
+
+theorem utf8Chars_complete (cs : List Char) {fuel : Nat}
+    (enough : (cs.flatMap String.utf8EncodeChar).length ≤ fuel) :
+    utf8Chars fuel (cs.flatMap String.utf8EncodeChar) = some cs := by
+  induction cs generalizing fuel with
+  | nil => cases fuel <;> rfl
+  | cons c cs ih =>
+    have pos : 0 < (String.utf8EncodeChar c).length := by
+      rw [String.length_utf8EncodeChar]; exact c.utf8Size_pos
+    rw [List.flatMap_cons] at enough ⊢
+    rw [List.length_append] at enough
+    obtain ⟨fuel, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
+    obtain ⟨b, bs, hbs⟩ : ∃ b bs, String.utf8EncodeChar c ++ cs.flatMap String.utf8EncodeChar = b :: bs := by
+      cases he : String.utf8EncodeChar c with
+      | nil => rw [he] at pos; simp at pos
+      | cons b bs => exact ⟨b, bs ++ _, rfl⟩
+    rw [hbs]
+    simp only [utf8Chars]
+    rw [← hbs, utf8Step_complete]
+    simp only [ih (fuel := fuel) (by omega), Option.map_some]
+
+/-- `utf8Chars` with an accumulator, the form the kernel evaluates. -/
+def utf8CharsAux : Nat → List UInt8 → List Char → Option (List Char)
+  | _, [], acc => some acc.reverse
+  | 0, _ :: _, _ => none
+  | fuel + 1, b :: bs, acc => match utf8Step (b :: bs) with
+    | some (c, rest) => utf8CharsAux fuel rest (c :: acc)
+    | none => none
+
+theorem utf8CharsAux_eq (fuel : Nat) (bytes : List UInt8) (acc : List Char) :
+    utf8CharsAux fuel bytes acc = (utf8Chars fuel bytes).map (acc.reverse ++ ·) := by
+  induction fuel generalizing bytes acc with
+  | zero => cases bytes <;> simp [utf8CharsAux, utf8Chars]
+  | succ fuel ih =>
+    cases bytes with
+    | nil => simp [utf8CharsAux, utf8Chars]
+    | cons b bs =>
+      simp only [utf8CharsAux, utf8Chars]
+      split
+      · rename_i c rest _
+        rw [ih]
+        cases utf8Chars fuel rest <;> simp
+      · rfl
+
+/-- The text whose UTF-8 bytes `bytes` are, if they are valid UTF-8. -/
+def utf8Decode (bytes : List UInt8) : Option String :=
+  (utf8CharsAux bytes.length bytes []).map String.ofList
+
+private theorem utf8Decode_eq (bytes : List UInt8) :
+    utf8Decode bytes = (utf8Chars bytes.length bytes).map String.ofList := by
+  unfold utf8Decode
+  rw [utf8CharsAux_eq]
+  cases utf8Chars bytes.length bytes <;> simp
+
+private theorem toUTF8_toList (s : String) :
+    s.toUTF8.data.toList = s.toList.flatMap String.utf8EncodeChar := by
+  have e : s.toUTF8 = s.toList.utf8Encode := by
+    conv => lhs; rw [← String.ofList_toList (s := s)]
+    simp [String.toUTF8_eq_toByteArray]
+  rw [e]; simp [List.utf8Encode]
+
+theorem utf8Decode_toUTF8 (s : String) : utf8Decode s.toUTF8.data.toList = some s := by
+  rw [utf8Decode_eq, toUTF8_toList,
+    utf8Chars_complete _ (Nat.le_refl _), Option.map_some, String.ofList_toList]
+
+theorem toUTF8_of_utf8Decode {bytes : List UInt8} {s : String} (h : utf8Decode bytes = some s) :
+    s.toUTF8.data.toList = bytes := by
+  rw [utf8Decode_eq] at h
+  cases hc : utf8Chars bytes.length bytes with
+  | none => rw [hc] at h; cases h
+  | some cs =>
+    rw [hc, Option.map_some, Option.some.injEq] at h
+    subst h
+    rw [utf8Chars_sound hc, toUTF8_toList, String.toList_ofList]
+
+/-- **The structural decoder is `String.fromUTF8?`.** -/
+theorem utf8Decode_eq_fromUTF8? (bytes : List UInt8) :
+    utf8Decode bytes = String.fromUTF8? ⟨bytes.toArray⟩ := by
+  cases h : utf8Decode bytes with
+  | some s =>
+    have e := toUTF8_of_utf8Decode h
+    have arr : (⟨bytes.toArray⟩ : ByteArray) = s.toByteArray := by
+      apply ByteArray.ext
+      apply Array.ext'
+      rw [← e, String.toUTF8_eq_toByteArray]
+    rw [arr]
+    unfold String.fromUTF8?
+    simp only [s.isValidUTF8, ↓reduceDIte]
+    rfl
+  | none =>
+    unfold String.fromUTF8?
+    split
+    · rename_i valid
+      exfalso
+      obtain ⟨m, hm⟩ := valid
+      have d : bytes = m.flatMap String.utf8EncodeChar := by
+        have := congrArg (fun b : ByteArray => b.data.toList) hm
+        simpa [List.utf8Encode] using this
+      have ok : utf8Decode bytes = some (String.ofList m) := by
+        rw [utf8Decode_eq, d, utf8Chars_complete _ (Nat.le_refl _), Option.map_some]
+      rw [h] at ok
+      cases ok
+    · rfl
+
+/-- Text: its UTF-8 bytes, as a byte string. The decoder refuses invalid UTF-8 (`utf8Decode`, equal
+to `String.fromUTF8?`). -/
+def string : Codec String :=
+  bytes.ofPartial utf8Decode (fun s => s.toUTF8.data.toList) utf8Decode_toUTF8
+    (fun _ _ h => toUTF8_of_utf8Decode h)
+
+/-- Exactly `width` bytes, with no length prefix (a digest). Decoding inspects only those bytes. -/
 def fixed (width : Nat) (pos : 0 < width) : Codec {bs : List UInt8 // bs.length = width} where
   encode bs := bs.val
-  decode bytes := if h : width ≤ bytes.length then
-      some (⟨bytes.take width, by simp [Nat.min_eq_left h]⟩, bytes.drop width)
-    else none
-  exact bytes bs rest := by
+  decode input := match h : takeExact width input with
+    | some (pre, rest) => some (⟨pre, (takeExact_eq_some_iff.1 h).1⟩, rest)
+    | none => none
+  exact input bs rest := by
     obtain ⟨bs, len⟩ := bs
     constructor
     · intro h
       split at h
-      · cases h
-        simp
+      · rename_i pre rest' taken
+        cases h
+        exact (takeExact_eq_some_iff.1 taken).2
       · cases h
     · rintro rfl
-      have : width ≤ (bs ++ rest).length := by simp [len]
-      simp [len]
+      split
+      · rename_i pre rest' taken
+        obtain ⟨len', same⟩ := takeExact_eq_some_iff.1 taken
+        have := List.append_inj same.symm (by rw [len, len'])
+        obtain ⟨rfl, rfl⟩ := this
+        rfl
+      · rename_i none
+        rw [takeExact_eq_some_iff.2 ⟨len, rfl⟩] at none
+        cases none
   nonempty bs h := by
     have := bs.property
     rw [h] at this
