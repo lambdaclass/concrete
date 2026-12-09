@@ -1,0 +1,179 @@
+import Concrete.Evidence.Refusals
+
+/-!
+# Record codecs of the evidence schema (R-0743 step 7d.4)
+
+The canonical codecs of the four schema records (`Concrete.Evidence.Schema`): the pre-link
+certificate, the refusal certificate, the executable note and the receipt. Each is a
+`Canonical.codec`, written by the rule of `Concrete.Evidence.Carriers`. The schema's component
+types that have their own codec (`Concrete.Evidence.Codecs`: a digest, a build identity, a backend
+profile, a claim, a target) are written as that codec's bytes (`Canonical.ofCodec`), so each keeps
+one encoding and its controls (`ConcreteChecks.Evidence.Codecs`) cover it here too.
+
+A record's fields are written in declaration order, except that the pre-link certificate writes
+its claim first: the claim carries the format (`ClaimId.format`), the one place a record stores its
+format version, so a reader finds the format at the start of the record. A record file is the
+envelope (`Codecs.envelope`, the magic `concrete-evidence`) followed by the record
+(`receiptFile`, `refusalFile`); a digest of a record (`Receipt.certificateDigest`, the note's
+certificate digest) hashes the record's encoding without the envelope (`Canonical.payload`).
+
+These codecs replace the encoder fields of `Certificate.Codec`: every check hashes these fixed
+encodings, and no registration can supply another.
+-/
+
+namespace Concrete.Evidence.Records
+
+open Wire Canonical
+open Concrete.Certificate Concrete.ImageTheorem
+open Concrete.Evidence (Digest DigestDomain)
+
+/-! ## Components -/
+
+instance (d : DigestDomain) : Canonical (Digest d) := ofCodec (Digest.codec d)
+instance : Canonical BuildIdentity := ofCodec Codecs.identityCodec
+instance : Canonical Interfaces.Profile := ofCodec Codecs.profileCodec
+instance : Canonical Driver.ClaimId := ofCodec Codecs.claimCodec
+instance : Canonical Backend.LCB.Target := ofCodec Codecs.targetCodec
+
+instance : Canonical Certificate.Backend := ofEnum (·.ctorIdx) [.llvm, .lcb] (fun b => by cases b <;> rfl)
+instance : Canonical LoweringPath :=
+  ofEnum (·.ctorIdx) [.llvm, .lcbVerified, .lcbCompatibility] (fun p => by cases p <;> rfl)
+instance : Canonical ToolRole :=
+  ofEnum (·.ctorIdx) [.llvmComponentObject, .llvmLauncherObject, .runtimeLowering, .bodyAssembler,
+    .runtimeAssembler, .linker] (fun r => by cases r <;> rfl)
+instance : Canonical ToolInvocation :=
+  ofEquiv (β := ToolRole × String × String × List String) (fun (r, t, v, a) => ⟨r, t, v, a⟩)
+    (fun i => (i.role, i.tool, i.revision, i.arguments)) (fun _ => rfl)
+/-- A certificate's native profile: target, BIR slot bound, image stack bound, SSA work limit,
+tool invocations. -/
+instance : Canonical ImageTheorem.Profile :=
+  ofEquiv (β := Backend.LCB.Target × Nat × Nat × Nat × List ToolInvocation)
+    (fun (t, s, k, w, i) => ⟨t, s, k, w, i⟩)
+    (fun p => (p.target, p.maxBIRSlots, p.maxImageStackBytes, p.maxSSAWork, p.tools)) (fun _ => rfl)
+instance : Canonical PinnedInvocation :=
+  ofEquiv (β := ToolInvocation × Digest .tool) (fun (i, b) => ⟨i, b⟩) (fun p => (p.invocation, p.binary))
+    (fun _ => rfl)
+instance : Canonical ExternalPremise :=
+  ofEnum (·.ctorIdx) [.llvmPrinter, .llvmModuleWellFormed, .llvmModuleSemantics, .llvmObject, .lcbNative,
+    .lcbCompatibility, .runtimeLowering, .assembler, .linkInputs, .linker, .decoder, .loader, .runtime,
+    .trapRendering, .imageStack, .launch, .osLiveness, .stderrProgress, .isa, .buildOrchestration,
+    .digestBinding] (fun p => by cases p <;> rfl)
+/-- An obligation: a fixed obligation is the left `nat` of its index; an external premise is the
+right. -/
+instance : Canonical Obligation :=
+  ofEquiv (β := Nat ⊕ ExternalPremise)
+    (fun | .inl k => ([.frontend, .bir, .llvmPrint, .lcbAdapter, .lcbProfile, .toolHandoffs, .finalImage,
+             .refusal][k]?).getD .refusal
+         | .inr p => .external p)
+    (fun | .frontend => .inl 0 | .bir => .inl 1 | .llvmPrint => .inl 2 | .lcbAdapter => .inl 3
+         | .lcbProfile => .inl 4 | .toolHandoffs => .inl 5 | .finalImage => .inl 6 | .refusal => .inl 7
+         | .external p => .inr p)
+    (fun o => by cases o <;> rfl)
+instance : Canonical EdgeEvidence :=
+  ofEquiv (β := Digest .evidence ⊕ Unit ⊕ String)
+    (fun | .inl d => .kernelChecked d | .inr (.inl ()) => .driverAttested | .inr (.inr n) => .openPremise n)
+    (fun | .kernelChecked d => .inl d | .driverAttested => .inr (.inl ()) | .openPremise n => .inr (.inr n))
+    (fun e => by cases e <;> rfl)
+instance : Canonical EvidenceNode :=
+  ofEquiv (β := Nat × Obligation × EdgeEvidence × List Nat) (fun (i, o, e, d) => ⟨i, o, e, d⟩)
+    (fun n => (n.id, n.obligation, n.evidence, n.dependencies)) (fun _ => rfl)
+instance : Canonical LLVMInputs :=
+  ofEquiv (β := Digest .llvmModule × Digest .llvmModule × Digest .evidence × Digest .objectFile ×
+      Digest .objectFile)
+    (fun (c, l, e, co, lo) => ⟨c, l, e, co, lo⟩)
+    (fun i => (i.componentModule, i.launcherModule, i.checkedCorrespondence, i.componentObject,
+      i.launcherObject)) (fun _ => rfl)
+instance : Canonical LCBInputs :=
+  ofEquiv (β := String × String × Digest .lcbFunction × Digest .lcbJob × Digest .siteTable ×
+      Digest .runtimeInput × Digest .evidence × Digest .evidence × Digest .assembly × Digest .assembly ×
+      Digest .objectFile × Digest .objectFile)
+    (fun (r, c, f, j, s, ri, a, p, ba, ra, bo, ro) => ⟨r, c, f, j, s, ri, a, p, ba, ra, bo, ro⟩)
+    (fun i => (i.revision, i.compilerIdentity, i.function, i.job, i.siteTable, i.runtimeInput,
+      i.checkedAdapter, i.checkedProfile, i.bodyAssembly, i.runtimeAssembly, i.bodyObject, i.runtimeObject))
+    (fun _ => rfl)
+instance : Canonical BackendInputs :=
+  ofEquiv (β := LLVMInputs ⊕ LCBInputs) (fun | .inl i => .llvm i | .inr i => .lcb i)
+    (fun | .llvm i => .inl i | .lcb i => .inr i) (fun i => by cases i <;> rfl)
+instance : Canonical Driver.TargetStage :=
+  ofEnum (·.ctorIdx) [.lowering, .birSlots, .emission] (fun s => by cases s <;> rfl)
+instance : Canonical RefusalStage :=
+  ofEquiv (β := Unit ⊕ (Interfaces.Profile × Driver.TargetStage))
+    (fun | .inl () => .shared | .inr (p, s) => .target p s)
+    (fun | .shared => .inl () | .target p s => .inr (p, s)) (fun s => by cases s <;> rfl)
+instance : Canonical ImageClaim :=
+  ofEnum (·.ctorIdx) [.conditionalStack, .provedStack] (fun c => by cases c <;> rfl)
+instance : Canonical ImageBinding :=
+  ofEquiv (β := Unit ⊕ (ImageClaim × Digest .evidence))
+    (fun | .inl () => .driverAttested | .inr (c, e) => .imageValidated c e)
+    (fun | .driverAttested => .inl () | .imageValidated c e => .inr (c, e)) (fun b => by cases b <;> rfl)
+instance : Canonical FactStatus :=
+  ofEnum (·.ctorIdx) [.established, .conditional, .refuted, .notEstablished, .notApplicable]
+    (fun s => by cases s <;> rfl)
+instance : Canonical FactJudgment :=
+  ofEnum (·.ctorIdx) [.sourceCorrespondence, .birCorrespondence, .llvmModuleCorrespondence,
+    .lcbAdapterCorrespondence, .lcbProfileValidation, .buildHandoffs, .imageCorrespondence]
+    (fun j => by cases j <;> rfl)
+instance : Canonical Fact :=
+  ofEquiv (β := FactJudgment × FactStatus × List Nat) (fun (j, s, d) => ⟨j, s, d⟩)
+    (fun f => (f.judgment, f.productionStatus, f.dependencies)) (fun _ => rfl)
+instance : Canonical ReplayCommand :=
+  ofEquiv (β := PinnedInvocation × String) (fun (i, w) => ⟨i, w⟩) (fun c => (c.invocation, c.workingDirectory))
+    (fun _ => rfl)
+
+/-! ## The four records -/
+
+/-- A pre-link certificate: its claim first, then identity, profile, lowering path, BIR digest,
+backend inputs, ordered link inputs, tools and evidence graph. -/
+instance : Canonical PreLinkCertificate :=
+  ofEquiv (β := Driver.ClaimId × BuildIdentity × ImageTheorem.Profile × LoweringPath × Digest .bir ×
+      BackendInputs × List (Digest .linkInput) × List PinnedInvocation × List EvidenceNode)
+    (fun (claim, i, p, l, b, inputs, link, tools, graph) => ⟨i, p, l, b, inputs, link, tools, graph, claim⟩)
+    (fun c => (c.claim, c.identity, c.profile, c.loweringPath, c.bir, c.inputs, c.orderedLinkInputs, c.tools,
+      c.evidenceGraph))
+    (fun _ => rfl)
+
+/-- A refusal certificate: schema version, identity, stage, typed refusal, evidence graph. -/
+instance : Canonical RefusalCertificate :=
+  ofEquiv (β := Nat × BuildIdentity × RefusalStage × Refusal × List EvidenceNode)
+    (fun (v, i, s, r, g) => ⟨v, i, s, r, g⟩)
+    (fun c => (c.schemaVersion, c.identity, c.stage, c.refusal, c.evidenceGraph)) (fun _ => rfl)
+
+/-- An executable note: schema version, then the certificate, source, compiler, specification and
+BIR digests, the backend, the target and the lowering path. -/
+instance : Canonical ExecutableNote :=
+  ofEquiv (β := Nat × Digest .preLinkCertificate × Digest .source × Digest .compiler × Digest .spec ×
+      Digest .bir × Certificate.Backend × Backend.LCB.Target × LoweringPath)
+    (fun (v, c, s, k, p, b, be, t, l) => ⟨v, c, s, k, p, b, be, t, l⟩)
+    (fun n => (n.schemaVersion, n.certificate, n.source, n.compiler, n.spec, n.bir, n.backend, n.target,
+      n.loweringPath))
+    (fun _ => rfl)
+
+/-- A receipt, its fields in declaration order. -/
+instance : Canonical Receipt :=
+  ofEquiv (β := Digest .executable × Option (Digest .executableNote) × PreLinkCertificate ×
+      Digest .preLinkCertificate × ImageBinding × List EvidenceNode × List Fact × List ExternalPremise ×
+      List String × List ReplayCommand)
+    (fun (e, n, c, d, b, g, f, o, t, r) => ⟨e, n, c, d, b, g, f, o, t, r⟩)
+    (fun r => (r.executable, r.note, r.certificate, r.certificateDigest, r.binding, r.evidenceGraph, r.facts,
+      r.openPremises, r.executionTrust, r.replay))
+    (fun _ => rfl)
+
+/-- The pre-link certificate's codec. -/
+abbrev preLinkCertificate : Codec PreLinkCertificate := codec _
+/-- The refusal certificate's codec. -/
+abbrev refusalCertificate : Codec RefusalCertificate := codec _
+/-- The executable note's codec. -/
+abbrev note : Codec ExecutableNote := codec _
+/-- The receipt's codec. -/
+abbrev receipt : Codec Receipt := codec _
+
+/-- A record file: the envelope, then the record. -/
+def file {α : Type} (c : Codec α) : Codec α :=
+  (Codec.pair Codecs.envelope c).map (·.2) ((), ·) (fun _ => rfl) (fun _ => rfl)
+
+/-- A receipt file. -/
+abbrev receiptFile : Codec Receipt := file receipt
+/-- A refusal certificate file. -/
+abbrev refusalFile : Codec RefusalCertificate := file refusalCertificate
+
+end Concrete.Evidence.Records

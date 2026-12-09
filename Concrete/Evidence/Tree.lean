@@ -250,6 +250,12 @@ instance : Canonical (List UInt8) where
     | _ => none
   ofTree_toTree _ := rfl
 
+/-- A type that has its own `Wire.Codec`, written as `bytes` of that codec's encoding: the same
+encoding framed as a byte string, so the type keeps exactly one encoding (the schema's component
+types, `Concrete.Evidence.Codecs`). -/
+@[reducible] def ofCodec (c : Codec α) : Canonical α :=
+  ofEmbedding (β := List UInt8) c.read c.encode c.read_encode
+
 instance : Canonical ByteArray := ofEquiv (β := List UInt8) (fun bs => ⟨bs.toArray⟩)
   (fun b => b.data.toList) (fun _ => rfl)
 
@@ -325,6 +331,11 @@ instance [Canonical α] [Canonical β] : Canonical (α ⊕ β) where
     | .node 1 [t] => (ofTree t).map .inr
     | _ => none
   ofTree_toTree s := by cases s <;> simp
+
+/-- An integer: a natural number on the left, `-(n + 1)` as `n` on the right. -/
+instance : Canonical Int :=
+  ofEquiv (β := Nat ⊕ Nat) (fun | .inl n => .ofNat n | .inr n => .negSucc n)
+    (fun | .ofNat n => .inl n | .negSucc n => .inr n) (fun i => by cases i <;> rfl)
 
 /-- A dependent pair: the index, then the value at that index. -/
 instance {β : α → Type} [Canonical α] [∀ a, Canonical (β a)] : Canonical (Sigma β) where

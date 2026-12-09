@@ -68,6 +68,8 @@ import Concrete.Evidence.Schema
 import Concrete.Evidence.Carriers
 import Concrete.Evidence.Digest
 import Concrete.Evidence.Codecs
+import Concrete.Evidence.Refusals
+import Concrete.Evidence.Records
 
 import Concrete.Interfaces.Carriers
 import Concrete.SealedEquations.Interfaces.Carriers
