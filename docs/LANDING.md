@@ -11,9 +11,11 @@ gh pr merge --repo lambdaclass/concrete <PR-number> --auto --match-head-commit <
 
 GitHub queues the PR once it meets the branch requirements. The `merge_group`
 run checks the candidate built on current `main` and any changes ahead of it.
-The required **Landing gates** job checks that every gate job and matrix leg listed in
-[required-checks.txt](../required-checks.txt) succeeded in that run attempt.
-A missing, skipped, neutral or otherwise unsuccessful gate blocks the merge.
+The required **Landing gates** job checks the applicable jobs and matrix legs listed in
+[required-checks.txt](../required-checks.txt) in that run attempt.
+The spec and evidence re-check is required on pull requests and merge candidates.
+The compiler re-check is skipped on pull requests and required on merge candidates.
+Every applicable gate must succeed.
 If retrying CI, rerun all jobs so the attempt contains every result. Resolve
 conflicts or failures on the WIP branch and requeue once it clears checks and
 review. Use `gh pr checks <PR-number>` for PR checks and

@@ -249,9 +249,9 @@ already handles, and what the host has to handle.
   exporter must match the project's toolchain to read its `.olean` files. External builds use
   `~/.cache/concrete-ext/elan-<identity>` as their isolated elan home, even if `ELAN_HOME` is set by the
   runner, only during pinned Lean tool builds. Project builds and queries retain the
-  caller’s ELAN_HOME unchanged. Ambient `ELAN_TOOLCHAIN` and `LEAN_PATH`
-  are cleared. The extcheck shell passes elan by absolute path without adding its
-  Lean/Lake proxies to PATH, preserving the caller’s toolchain. Nix elan can patch
+  caller’s ELAN_HOME unchanged and check Lean and Lake against `lean-toolchain` before
+  building. The extcheck shell supplies the pinned Lean release and passes elan by
+  absolute path for isolated tool builds. Nix elan can patch
   downloaded Linux binaries, so it must not modify shared `~/.elan`.
   These Nix-patched external toolchains are build dependencies, not receipt checker identities.
   The cache lives in the user's HOME, so each runner has its own. Old directories are never

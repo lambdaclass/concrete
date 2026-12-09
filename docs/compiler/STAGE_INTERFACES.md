@@ -643,6 +643,14 @@ validated lowering.
 
 `Concrete.Premises.all` supplies both this table and `concrete facts`.
 
+The required [external re-check](../../scripts/proofs/external.sh) checks every
+theorem of `Concrete`, including `Concrete.Slice0EndToEnd.registered_refines`,
+`Concrete.Driver.run_refines`, `Concrete.Slice0EndToEnd.registered_lcb_image` and
+the compiler theorems in the trusted-base inventory. It checks every theorem
+of `ConcreteSpec` and `ConcreteSpecEvidence` in a separate export. Both exports
+include all transitive declaration dependencies and are compared with Lean's
+environment before checking with con-leche in verified mode and nanoda.
+
 | Command | Active route | Registry cutover |
 |---|---|---|
 | `concrete build` | `Concrete.Driver.build`: the checked route of `Concrete.Driver.production` | R-0743 step 7c |

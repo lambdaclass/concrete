@@ -6,6 +6,7 @@ Paths are relative to `scripts/`.
 
 - `proofs/axioms.sh` Checks theorem dependencies against the allowed axioms and recorded inventories.
 - `proofs/external.sh` Rechecks Lean proof terms with independent implementations.
+- `proofs/export_anchors.lean` Reads independent theorem anchors from Lean module artifacts and encodes checked-in names.
 - `proofs/export_inventory.py` Checks that the export covers the declarations required for independent replay.
 - `proofs/imports.lean` Reads actual import dependencies from Lean’s built modules.
 - `proofs/imports.py` Checks compiled dependencies against the proof import policy.
@@ -100,7 +101,7 @@ Paths are relative to `scripts/`.
 - `checks/lib/limits.sh` Shares worker limits so Lean jobs avoid oversubscribing the host.
 - `checks/lib/retention.py` Checks retention rows and resolves which row governs each file.
 - `checks/lib/shell_assignments.py` Parses Bash to catch declarations whose initializers can read stale values.
-- `checks/lib/workflow_checks.py` Matches workflow job names to the gate inventory, checks dependency cache and retry wiring across workflows and local actions, and requires an explicit success from each landing job.
+- `checks/lib/workflow_checks.py` Matches workflow job names to the gate inventory, checks dependency cache and retry wiring across workflows and local actions, and checks each landing verdict against its event-specific requirements.
 - `checks/oracle_fetch.sh` Tests fetch failures so missing or corrupt oracle artifacts block CI.
 - `checks/retention_manifest.sh` Checks that all files have a governing retention row.
 - `checks/root_inventory.sh` Checks the permitted root layout so additions are deliberate.
