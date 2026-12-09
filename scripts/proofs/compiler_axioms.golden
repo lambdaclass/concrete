@@ -2331,10 +2331,6 @@ Concrete.Interfaces.FailureClass.incomplete.sizeOf_spec
 Concrete.Interfaces.FailureClass.internal.sizeOf_spec	
 Concrete.Interfaces.FailureClass.ofNat_ctorIdx	
 Concrete.Interfaces.FailureClass.refused.sizeOf_spec	
-Concrete.Interfaces.FeatureCause.feature.eq_1	
-Concrete.Interfaces.FeatureCause.feature.eq_2	
-Concrete.Interfaces.FeatureCause.feature.eq_3	
-Concrete.Interfaces.FeatureCause.feature.eq_4	
 Concrete.Interfaces.FeatureCause.rule._proof_1	Quot.sound propext
 Concrete.Interfaces.FeatureCause.rule._proof_2	Quot.sound propext
 Concrete.Interfaces.FeatureCause.rule._proof_3	Quot.sound propext
@@ -6549,10 +6545,6 @@ Concrete.registeredSlice0Frontend_refines	Classical.choice Quot.sound propext
 Concrete.registeredSlice0ParsedAdmitted_refines	Classical.choice Quot.sound propext
 Concrete.registeredSlice0Parsed_project	Classical.choice Quot.sound propext
 Concrete.registeredSlice0Parsed_refines	Classical.choice Quot.sound propext
-ConcreteSpec.Core.BackendPolicy.supportsFeature.eq_1	propext
-ConcreteSpec.Core.BackendPolicy.supportsFeature.eq_2	propext
-ConcreteSpec.Core.BackendPolicy.supportsFeature.eq_3	propext
-ConcreteSpec.Core.BackendPolicy.supportsFeature.eq_4	propext
 ConcreteSpec.Slice0Source.Execution._proof_1	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_2	Quot.sound propext
 ConcreteSpec.Slice0Source.Execution._proof_3	Quot.sound propext
@@ -9216,6 +9208,10 @@ _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.decidable_of_bool_i
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.decidable_of_bool_iff._proof_2	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.eliminationJustified_of_justifyStep	Quot.sound propext	+2 simp auxiliaries
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.exists_feature_of_map_eq	Quot.sound propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.feature_call	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.feature_operation	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.feature_storage	
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.feature_width	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.filter_length_le_and_eq	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.findSome?_map_option	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.flatMap_typeWidthCause_at	Quot.sound propext
@@ -9245,10 +9241,6 @@ _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.instFeatureCandidat
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.instFeatureCandidates_at	Quot.sound propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.instFeatureCandidates_features	Quot.sound propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.instFeatureCandidates_relocate	Classical.choice Quot.sound propext
-_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.instReprFeatureCause.repr.match_1.eq_1	
-_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.instReprFeatureCause.repr.match_1.eq_2	
-_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.instReprFeatureCause.repr.match_1.eq_3	
-_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.instReprFeatureCause.repr.match_1.eq_4	
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.isIntType.match_1.eq_1	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.isIntType.match_1.eq_2	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.justifiedEliminated_eq_steps	Quot.sound propext
@@ -9336,6 +9328,7 @@ _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.ssaOpLocalOk.match_
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.ssaOpLocalOk.match_5.eq_1	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.ssaOpLocalOk.match_5.eq_2	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.ssaOpLocalOk.match_5.eq_3	propext
+_private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.supportsFeature_call	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.termFeatureCandidates.eq_1	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.termFeatureCandidates.eq_2	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.termFeatureCandidates.eq_3	propext
@@ -9358,10 +9351,6 @@ _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.zstAction.match_1.e
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.zstAction.match_1.eq_6	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.zstAction.match_1.eq_7	propext
 _private.Concrete.Interfaces.Formation.0.Concrete.Interfaces.zstAction.match_1.eq_8	propext
-_private.Concrete.Interfaces.Formation.0.ConcreteSpec.Core.BackendPolicy.instReprFeature.repr.match_1.eq_1	
-_private.Concrete.Interfaces.Formation.0.ConcreteSpec.Core.BackendPolicy.instReprFeature.repr.match_1.eq_2	
-_private.Concrete.Interfaces.Formation.0.ConcreteSpec.Core.BackendPolicy.instReprFeature.repr.match_1.eq_3	
-_private.Concrete.Interfaces.Formation.0.ConcreteSpec.Core.BackendPolicy.instReprFeature.repr.match_1.eq_4	
 _private.Concrete.Interfaces.Formation.0.List.filter.match_1.eq_1	
 _private.Concrete.Interfaces.Formation.0.List.filter.match_1.eq_2	
 _private.Concrete.Interfaces.Formation.0.List.findSome?.match_1.eq_1	
