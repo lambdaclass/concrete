@@ -54,16 +54,26 @@ inductive Witness where
   /-- A manifest row `wc_NAME con:tests/wrong_compiler/NAME.con EXPECT slice0`. -/
   | row (name source expect : String)
 
+/-- Replace the single occurrence of `old` in `file` (relative to the repository root) by `new`. -/
+structure Patch where
+  file : String
+  old : String
+  new : String
+
 structure Mutant where
   id : String
   stage : String
   intent : String
-  file : String
-  old : String
-  new : String
+  /-- The exact edits, applied in order; each `old` must occur exactly once in its file at that
+  point. A mutant with several patches is one miscompilation spread over several sites (or two
+  mutants combined, to see what stops the pair). -/
+  patches : List Patch
   witnesses : List Witness := []
   /-- The theorem or check the catalogue expected to stop the mutant (the verdict is measured). -/
   expected : String
+  /-- For a control: the prefix its verdict must have, or the run fails (`CONTROL FAILED`). The
+  planted survivor must be reported `SURVIVOR`; the replay-difference control must be killed. -/
+  control : Option String := none
 
 /-! ## Witness programs -/
 
@@ -96,6 +106,32 @@ def residualTrap : Witness :=
 def residualFits : Witness :=
   .row "residual_fits" "fn main() -> u8 {\n    let a: u8 = 200;\n    return a + 55;\n}\n" "exit 255 -"
 
+/-! Round 2: witnesses for shapes no accepted source row has (`row_coverage.lean`). -/
+
+/-- An exit status in 128..254, which no accepted source row returns (the literal no row uses). -/
+def lit177 : Witness :=
+  .cli "lit177" "fn main() -> u8 { return 177; }\n" "lcb exit 177 stderr 0; llvm exit 177 stderr 0"
+
+/-- `literal + local`, which no accepted source row has. -/
+def litPlusLocal : Witness :=
+  .cli "lit_plus_local" "fn main() -> u8 {\n    let a: u8 = 7;\n    return 1 + a;\n}\n"
+    "lcb exit 8 stderr 0; llvm exit 8 stderr 0"
+
+/-- A binder name with a digit, which no accepted source row has. -/
+def digitBinder : Witness :=
+  .cli "digit_binder" "fn main() -> u8 {\n    let x1: u8 = 5;\n    return x1;\n}\n"
+    "lcb exit 5 stderr 0; llvm exit 5 stderr 0"
+
+/-- A trap at slot 2 on the unchecked route; no accepted source row traps after slot 1. -/
+def trapSlot2 : Witness :=
+  .row "trap_slot2" "fn main() -> u8 {\n    let a: u8 = 1 + 1;\n    let b: u8 = a + 1;\n    return b + 254;\n}\n"
+    ("trap arithmeticOverflow 2 " ++
+      "636f6e63726574653a20747261703a206f766572666c6f772061742074657374732f77726f6e675f636f6d70696c65722f747261705f736c6f74322e636f6e3a343a31342028736974652032290a")
+
+/-- `local + itself`, a residual addition on the unchecked route; no accepted source row has it. -/
+def selfAdd : Witness :=
+  .row "self_add" "fn main() -> u8 {\n    let a: u8 = 100;\n    return a + a;\n}\n" "exit 200 -"
+
 /-! ## The catalogue -/
 
 def lex := "Concrete/Lex.lean"
@@ -109,209 +145,235 @@ def emitLLVM := "Concrete/Backend/EmitLLVM.lean"
 def runtime := "Concrete/Backend/Runtime.lean"
 def amd64 := ".lake/packages/lean-compiler-backend/LeanCompilerBackend/AMD64.lean"
 
+/-! Patches shared by a mutant and a combination of mutants. -/
+
+def nativeRunner := "Concrete/Native/Runner.lean"
+def nativeBuild := "Concrete/Native/Build.lean"
+
+/-- P2: the published inventory (and the retained-file check, which reads the same list) pairs
+each job's output names with its input bytes. -/
+def inventoryDigestsInputs : Patch :=
+  ⟨nativeRunner, "  plan.roots ++ trace.records.flatMap fun r => r.step.outputs.zip r.outputs", "  plan.roots ++ trace.records.flatMap fun r => r.step.outputs.zip r.inputs"⟩
+
+/-- P4: the comparison of a native build with its pinned replay is deleted. -/
+def replayComparisonDropped : Patch :=
+  ⟨nativeBuild, "      unless build.trace.records.map (·.outputs) == again.trace.records.map (·.outputs) do\n        throw (.toolFailure s!\"{build.backend} native build differs from its pinned replay\")\n", ""⟩
+
+/-- The replay-difference plant: the in-process runtime lowering appends a newline to its output
+when it runs in the replay directory (`buildSelection` names it `.concrete-replay-…`), so the
+replay's runtime assembly differs from the build's while each run's retained files still match
+its own trace. Only the replay comparison can see it. -/
+def replayDiffers : Patch :=
+  ⟨nativeRunner, "    | .ok lowered =>\n      ops.writeNew (stage / output) lowered\n",
+    "    | .ok lowered =>\n      let lowered := if (stage.toString.splitOn \"replay\").length > 1 then lowered ++ \"\\n\".toUTF8 else lowered\n      ops.writeNew (stage / output) lowered\n"⟩
+
+/-- The run-time check behind P2: both calls of `verifyRetained` (the replay's and the build's). -/
+def retainedCheckDropped : List Patch := [
+  ⟨nativeBuild, "    verifyRetained replay replayed\n", ""⟩,
+  ⟨nativeBuild, "  verifyRetained stage built\n", ""⟩]
+
 def mutants : List Mutant := [
   { id := "pristine", stage := "control", intent := "no change: every step must pass"
-    file := lex, old := "", new := "", witnesses := [lit255, leadingZero, unreachable, chain, lets,
+    patches := [], witnesses := [lit255, leadingZero, unreachable, chain, lets,
       residualTrap, residualFits]
     expected := "nothing (positive control)" },
   -- Front end
   { id := "F1-lit-255-as-254", stage := "front end", intent := "the literal 255 is scanned as 254"
-    file := lex
-    old := "          positionalValue radix digits, typeSuffix, suffixOut.2⟩)"
-    new := "          (if positionalValue radix digits = 255 then 254 else positionalValue radix digits), typeSuffix, suffixOut.2⟩)"
+    patches := [⟨lex, "          positionalValue radix digits, typeSuffix, suffixOut.2⟩)", "          (if positionalValue radix digits = 255 then 254 else positionalValue radix digits), typeSuffix, suffixOut.2⟩)"⟩]
     witnesses := [lit255]
     expected := "Lex.lex_correct / registered_refines (Lexes); the legal_binder_trap row" },
   { id := "F2-leading-zero-accepted", stage := "front end", intent := "the decimal leading-zero refusal is dropped"
-    file := lex
-    old := "    if DigitsAccepted radix digits then\n      match decodeSuffix suffixOut.1 with"
-    new := "    if True then\n      match decodeSuffix suffixOut.1 with"
+    patches := [⟨lex, "    if DigitsAccepted radix digits then\n      match decodeSuffix suffixOut.1 with", "    if True then\n      match decodeSuffix suffixOut.1 with"⟩]
     witnesses := [leadingZero]
     expected := "Lex.lex_correct (Lexes needs DigitsAccepted); Lex.lean's leading-zero examples" },
   { id := "F3-unreachable-accepted", stage := "front end", intent := "the unreachable-statement refusal (STMT-14) is dropped"
-    file := "ConcreteSpec/StageInterface.lean"
-    old := "  | .ret value span :: rest => do\n    let (rhs, s) ← expr scope s value\n    let (ret, s) := rhs.asAtom s\n    if let next :: _ := rest then\n      throw (.surface (.unreachable next.span))\n"
-    new := "  | .ret value span :: _ => do\n    let (rhs, s) ← expr scope s value\n    let (ret, s) := rhs.asAtom s\n"
+    patches := [⟨"ConcreteSpec/StageInterface.lean", "  | .ret value span :: rest => do\n    let (rhs, s) ← expr scope s value\n    let (ret, s) := rhs.asAtom s\n    if let next :: _ := rest then\n      throw (.surface (.unreachable next.span))\n", "  | .ret value span :: _ => do\n    let (rhs, s) ← expr scope s value\n    let (ret, s) := rhs.asAtom s\n"⟩]
     witnesses := [unreachable]
     expected := "the seal; the source_after_return row" },
   { id := "F4-checked-add-wraps", stage := "front end / lowering", intent := "every addition is marked statically discharged, so checked + wraps"
-    file := lowerMIR
-    old := "  | _ => ⟨0, .overflow, .residual⟩"
-    new := "  | _ => ⟨0, .overflow, .discharged⟩"
+    patches := [⟨lowerMIR, "  | _ => ⟨0, .overflow, .residual⟩", "  | _ => ⟨0, .overflow, .discharged⟩"⟩]
     witnesses := [residualTrap]
     expected := "Core→MIR lowering soundness (discharge must be justified); trap rows" },
   { id := "F5-overflow-trap-dropped", stage := "SSA", intent := "the overflow guard branches to the continuation on both arms"
-    file := ssaLowering
-    old := "          .branch (.value sFlag) ⟨trapId, []⟩ ⟨contId, cont.arguments⟩"
-    new := "          .branch (.value sFlag) ⟨contId, cont.arguments⟩ ⟨contId, cont.arguments⟩"
+    patches := [⟨ssaLowering, "          .branch (.value sFlag) ⟨trapId, []⟩ ⟨contId, cont.arguments⟩", "          .branch (.value sFlag) ⟨contId, cont.arguments⟩ ⟨contId, cont.arguments⟩"⟩]
     witnesses := [residualTrap]
     expected := "the SSA renaming validator (run-time refusal); ssaRenaming_refines" },
   -- Lowering
   { id := "L1-let-order-swapped", stage := "lowering", intent := "a binding's instructions are placed after the rest of the block"
-    file := lowerMIR
-    old := "    pure ⟨head.locals ++ tail.locals, head.insts ++ tail.insts, head.boundary ++ tail.boundary⟩"
-    new := "    pure ⟨head.locals ++ tail.locals, tail.insts ++ head.insts, head.boundary ++ tail.boundary⟩"
+    patches := [⟨lowerMIR, "    pure ⟨head.locals ++ tail.locals, head.insts ++ tail.insts, head.boundary ++ tail.boundary⟩", "    pure ⟨head.locals ++ tail.locals, tail.insts ++ head.insts, head.boundary ++ tail.boundary⟩"⟩]
     witnesses := [lets]
     expected := "Core→MIR lowering soundness; Memory validation" },
   { id := "L2-flag-reuses-result-register", stage := "SSA", intent := "the overflow flag is allocated the result's register"
-    file := ssaLowering
-    old := "        let sFlag : SSAValue EarlyTy (.scalar .bool) := ⟨nr2 + 1⟩"
-    new := "        let sFlag : SSAValue EarlyTy (.scalar .bool) := ⟨nr2⟩"
+    patches := [⟨ssaLowering, "        let sFlag : SSAValue EarlyTy (.scalar .bool) := ⟨nr2 + 1⟩", "        let sFlag : SSAValue EarlyTy (.scalar .bool) := ⟨nr2⟩"⟩]
     witnesses := [residualTrap, residualFits]
     expected := "SSA.checkHandoff (fresh definitions); the renaming validator" },
   { id := "L3-return-wrong-binding", stage := "lowering", intent := "the return reads the previously numbered local"
-    file := lowerMIR
-    old := "  | .ret a => (.ret (some ⟨byteTy, lowerAtom a⟩), [p.endingOrigin.2])"
-    new := "  | .ret a => (.ret (some ⟨byteTy, lowerAtom (match a with | .var x => .var ⟨x.id - 1⟩ | other => other)⟩), [p.endingOrigin.2])"
+    patches := [⟨lowerMIR, "  | .ret a => (.ret (some ⟨byteTy, lowerAtom a⟩), [p.endingOrigin.2])", "  | .ret a => (.ret (some ⟨byteTy, lowerAtom (match a with | .var x => .var ⟨x.id - 1⟩ | other => other)⟩), [p.endingOrigin.2])"⟩]
     witnesses := [chain]
     expected := "Core→MIR lowering soundness" },
   { id := "L4-discharge-misindexed", stage := "lowering", intent := "a binding looks up the next site's discharge"
-    file := lowerMIR
-    old := "    let head ← lowerBinding discharges freshBase pos origin row.statement"
-    new := "    let head ← lowerBinding discharges freshBase (pos + 1) origin row.statement"
+    patches := [⟨lowerMIR, "    let head ← lowerBinding discharges freshBase pos origin row.statement", "    let head ← lowerBinding discharges freshBase (pos + 1) origin row.statement"⟩]
     witnesses := [lets]
     expected := "Core→MIR lowering soundness; the emitter's no-trap-site check on admitted sources" },
   { id := "L5-literal-off-by-one", stage := "lowering", intent := "a u8 literal is encoded one too high"
-    file := lowerMIR
-    old := "  | .lit n => .literal ⟨encodeU8Literal n⟩"
-    new := "  | .lit n => .literal ⟨encodeU8Literal (n + 1)⟩"
+    patches := [⟨lowerMIR, "  | .lit n => .literal ⟨encodeU8Literal n⟩", "  | .lit n => .literal ⟨encodeU8Literal (n + 1)⟩"⟩]
     witnesses := [chain]
     expected := "Core→MIR lowering soundness" },
   -- SSA and BIR
   { id := "S1-add-operands-swapped", stage := "SSA", intent := "the residual add's operands are swapped (commutative: may be equivalent)"
-    file := ssaLowering
-    old := "          .located mOrigin (.addWithOverflow t (.reg sDst) (.reg sFlag) sLhs sRhs)"
-    new := "          .located mOrigin (.addWithOverflow t (.reg sDst) (.reg sFlag) sRhs sLhs)"
+    patches := [⟨ssaLowering, "          .located mOrigin (.addWithOverflow t (.reg sDst) (.reg sFlag) sLhs sRhs)", "          .located mOrigin (.addWithOverflow t (.reg sDst) (.reg sFlag) sRhs sLhs)"⟩]
     witnesses := [residualTrap, residualFits]
     expected := "the renaming validator (operand order) or nothing if equivalent" },
   { id := "S2-op-dropped", stage := "SSA", intent := "an ordinary operation (a discharged add) is dropped"
-    file := ssaLowering
-    old := "        return ⟨loads ++ op :: seg.body, seg.ending, seg.boundaryOrigins,"
-    new := "        return ⟨loads ++ (op :: seg.body).tail, seg.ending, seg.boundaryOrigins,"
+    patches := [⟨ssaLowering, "        return ⟨loads ++ op :: seg.body, seg.ending, seg.boundaryOrigins,", "        return ⟨loads ++ (op :: seg.body).tail, seg.ending, seg.boundaryOrigins,"⟩]
     witnesses := [chain]
     expected := "SSA.checkHandoff / the renaming validator" },
   { id := "S3-bir-branch-swapped", stage := "BIR", intent := "BIR formation swaps the two arms of every branch"
-    file := birBuild
-    old := "  | .branch test yes no => .ok (.branch test yes no, sites)"
-    new := "  | .branch test yes no => .ok (.branch test no yes, sites)"
+    patches := [⟨birBuild, "  | .branch test yes no => .ok (.branch test yes no, sites)", "  | .branch test yes no => .ok (.branch test no yes, sites)"⟩]
     witnesses := [residualTrap, residualFits]
     expected := "BIR.Build.build_registered_sound" },
   { id := "S4-bir-instruction-dropped", stage := "BIR", intent := "BIR formation drops each block's last instruction"
-    file := birBuild
-    old := "        (acc.push ⟨block.id, block.params, block.body, ending, block.boundaryOrigins⟩) sites'"
-    new := "        (acc.push ⟨block.id, block.params, block.body.dropLast, ending, block.boundaryOrigins⟩) sites'"
+    patches := [⟨birBuild, "        (acc.push ⟨block.id, block.params, block.body, ending, block.boundaryOrigins⟩) sites'", "        (acc.push ⟨block.id, block.params, block.body.dropLast, ending, block.boundaryOrigins⟩) sites'"⟩]
     witnesses := [chain]
     expected := "BIR.Build.build_registered_sound" },
   { id := "S5-bir-trap-index-off", stage := "BIR", intent := "a trap names the slot after its table entry"
-    file := birBuild
-    old := "  | .trap kind origin => .ok (.trap ⟨sites.size⟩, sites.push ⟨kind, origin⟩)"
-    new := "  | .trap kind origin => .ok (.trap ⟨sites.size + 1⟩, sites.push ⟨kind, origin⟩)"
+    patches := [⟨birBuild, "  | .trap kind origin => .ok (.trap ⟨sites.size⟩, sites.push ⟨kind, origin⟩)", "  | .trap kind origin => .ok (.trap ⟨sites.size + 1⟩, sites.push ⟨kind, origin⟩)"⟩]
     witnesses := [residualTrap]
     expected := "BIR.Build.build_registered_sound; trap rows" },
   { id := "S6-ssa-handoff-check-skipped", stage := "evidence", intent := "the SSA handoff validator is not run"
-    file := referenceSSA
-    old := "  unless Concrete.SSA.checkHandoff (language := EarlyLang slice) ssa do\n    throw (.validationFailed ⟨``SSA.WF, 1⟩ .program)\n"
-    new := ""
+    patches := [⟨referenceSSA, "  unless Concrete.SSA.checkHandoff (language := EarlyLang slice) ssa do\n    throw (.validationFailed ⟨``SSA.WF, 1⟩ .program)\n", ""⟩]
     witnesses := [chain]
     expected := "ReferenceSSA.buildSSA_validated / buildSSA_sound" },
   { id := "S7-renaming-check-skipped", stage := "evidence", intent := "the SSA renaming validator is not run"
-    file := referenceSSA
-    old := "  let _ ← (SSARenamingCheck.checkProducerRenaming memory ssa).mapError\n    (fun failure => failure.toStageFailure profile)\n"
-    new := ""
+    patches := [⟨referenceSSA, "  let _ ← (SSARenamingCheck.checkProducerRenaming memory ssa).mapError\n    (fun failure => failure.toStageFailure profile)\n", ""⟩]
     witnesses := [chain]
     expected := "ReferenceSSA.buildSSA_validated (ssaRenaming_refines needs the check)" },
   -- LCB, LLVM and the native path
   { id := "N1-lcb-trap-word-off", stage := "LCB", intent := "the LCB body returns the trap word of the next slot"
-    file := emitLCB
-    old := "  | .trap slot => .ok (.ret (.literal (trapWord slot.index)))"
-    new := "  | .trap slot => .ok (.ret (.literal (trapWord (slot.index + 1))))"
+    patches := [⟨emitLCB, "  | .trap slot => .ok (.ret (.literal (trapWord slot.index)))", "  | .trap slot => .ok (.ret (.literal (trapWord (slot.index + 1))))"⟩]
     witnesses := [residualTrap]
     expected := "LCB adapter correctness (emit_correct); trap rows" },
   { id := "N2-runtime-trap-status-133", stage := "runtime", intent := "the LCB runtime exits 133 instead of 134 on a trap"
-    file := runtime
-    old := "    \"    call $_exit(w 134)\\n    ret 0\\n\""
-    new := "    \"    call $_exit(w 133)\\n    ret 0\\n\""
+    patches := [⟨runtime, "    \"    call $_exit(w 134)\\n    ret 0\\n\"", "    \"    call $_exit(w 133)\\n    ret 0\\n\""⟩]
     witnesses := [residualTrap]
     expected := "the seal; trap rows (the runtime is premise P_lcb_runtime_lowering / P_rt)" },
   { id := "N3-trap-message-changed", stage := "LCB", intent := "the emitted runtime's trap line says overfluw"
-    file := emitLCB
-    old := "    let some diagnostics := bir.sites.toList.mapM (·.diagnosticLine bir.project)"
-    new := "    let some diagnostics := bir.sites.toList.mapM (fun site => (site.diagnosticLine bir.project).map (·.replace \"overflow\" \"overfluw\"))"
+    patches := [⟨emitLCB, "    let some diagnostics := bir.sites.toList.mapM (·.diagnosticLine bir.project)", "    let some diagnostics := bir.sites.toList.mapM (fun site => (site.diagnosticLine bir.project).map (·.replace \"overflow\" \"overfluw\"))"⟩]
     witnesses := [residualTrap]
     expected := "the emit contract LCBInput.RuntimeMatches; trap rows" },
   { id := "N4-lcb-frame-8-short", stage := "native (LCB dependency)", intent := "the AMD64 prologue reserves 8 bytes less than the frame"
-    file := amd64
-    old := "  if frame != 0 then lines := lines ++ [s!\"\\tsubq ${frame}, %rsp\"]"
-    new := "  if frame != 0 then lines := lines ++ [s!\"\\tsubq ${frame - 8}, %rsp\"]"
+    patches := [⟨amd64, "  if frame != 0 then lines := lines ++ [s!\"\\tsubq ${frame}, %rsp\"]", "  if frame != 0 then lines := lines ++ [s!\"\\tsubq ${frame - 8}, %rsp\"]"⟩]
     witnesses := [chain, lets]
     expected := "nothing proved (P_lcb_compatibility); native rows if a slot is clobbered" },
   { id := "N5-runtime-trap-write-dropped", stage := "runtime", intent := "the LCB runtime exits 134 without writing the trap line"
-    file := runtime
-    old := "    s!\"@t{i}\\n    call $concrete_rt_write_all(l $site{i}, l {message.utf8ByteSize})\\n\" ++"
-    new := "    s!\"@t{i}\\n    # {message.utf8ByteSize}\\n\" ++"
+    patches := [⟨runtime, "    s!\"@t{i}\\n    call $concrete_rt_write_all(l $site{i}, l {message.utf8ByteSize})\\n\" ++", "    s!\"@t{i}\\n    # {message.utf8ByteSize}\\n\" ++"⟩]
     witnesses := [residualTrap]
     expected := "the seal; trap rows (P_lcb_runtime_lowering / P_trap_site)" },
   { id := "N6-lcb-overflow-bound-off", stage := "LCB", intent := "the adapter's overflow compare is against 2^bits + 1"
-    file := wordLemmas
-    old := "  [wordIns (n + 4) (.compare .unsignedLT .word (.local (n + 1)) (.literal (word (2 ^ t.bits)))),"
-    new := "  [wordIns (n + 4) (.compare .unsignedLT .word (.local (n + 1)) (.literal (word (2 ^ t.bits + 1)))),"
+    patches := [⟨wordLemmas, "  [wordIns (n + 4) (.compare .unsignedLT .word (.local (n + 1)) (.literal (word (2 ^ t.bits)))),", "  [wordIns (n + 4) (.compare .unsignedLT .word (.local (n + 1)) (.literal (word (2 ^ t.bits + 1)))),"⟩]
     witnesses := [residualTrap]
     expected := "LCB adapter correctness (flag_word); the legal_binder_trap row" },
   { id := "N7-runtime-exit-threshold-255", stage := "runtime", intent := "the LCB runtime treats 255 as a trap word"
-    file := runtime
-    old := "%ok =w cultw %w, 256"
-    new := "%ok =w cultw %w, 255"
+    patches := [⟨runtime, "%ok =w cultw %w, 256", "%ok =w cultw %w, 255"⟩]
     witnesses := [lit255]
     expected := "the seal; the boundary rows" },
   { id := "V1-llvm-return-sext", stage := "LLVM", intent := "the LLVM component sign-extends a u8 return word"
-    file := emitLLVM
-    old := "      return [.instruction (.convert (.result j) .zext (.integer w, arg') (.integer .u32)),"
-    new := "      return [.instruction (.convert (.result j) .sext (.integer w, arg') (.integer .u32)),"
+    patches := [⟨emitLLVM, "      return [.instruction (.convert (.result j) .zext (.integer w, arg') (.integer .u32)),", "      return [.instruction (.convert (.result j) .sext (.integer w, arg') (.integer .u32)),"⟩]
     witnesses := [lit255]
     expected := "nothing proved (P_print); the boundary rows" },
   { id := "V2-llvm-trap-word-off", stage := "LLVM", intent := "the LLVM component returns 257 + slot on a trap"
-    file := emitLLVM
-    old := "(Int.ofNat (256 + slot.index))"
-    new := "(Int.ofNat (257 + slot.index))"
+    patches := [⟨emitLLVM, "(Int.ofNat (256 + slot.index))", "(Int.ofNat (257 + slot.index))"⟩]
     witnesses := [residualTrap]
     expected := "nothing proved (P_print); trap rows" },
   -- Publication
   { id := "P1-launcher-gets-component", stage := "publication", intent := "the LLVM plan writes the component module as launcher.ll"
-    file := "Concrete/Native/Plan.lean"
-    old := "    roots := [(\"component.ll\", output.bytesAt .component), (\"launcher.ll\", output.bytesAt .launcher)]\n    steps := ["
-    new := "    roots := [(\"component.ll\", output.bytesAt .component), (\"launcher.ll\", output.bytesAt .component)]\n    steps := ["
+    patches := [⟨"Concrete/Native/Plan.lean", "    roots := [(\"component.ll\", output.bytesAt .component), (\"launcher.ll\", output.bytesAt .launcher)]\n    steps := [", "    roots := [(\"component.ll\", output.bytesAt .component), (\"launcher.ll\", output.bytesAt .component)]\n    steps := ["⟩]
     witnesses := [chain]
     expected := "the plan's pinned equation; LLVM rows (link failure)" },
   { id := "P2-inventory-digests-inputs", stage := "publication", intent := "the published sha256 inventory hashes each job's inputs under its output names"
-    file := "Concrete/Native/Runner.lean"
-    old := "  plan.roots ++ trace.records.flatMap fun r => r.step.outputs.zip r.outputs"
-    new := "  plan.roots ++ trace.records.flatMap fun r => r.step.outputs.zip r.inputs"
+    patches := [inventoryDigestsInputs]
     witnesses := [chain]
     expected := "the dual-route harness (sha256sum -c of the published inventory)" },
   { id := "P3-inventory-validation-or", stage := "publication", intent := "stage inventory validation uses || instead of &&"
-    file := "Concrete/Native/Publication.lean"
-    old := "  actual.all (·.regular) && expected.mergeSort == (actual.map (·.name)).mergeSort"
-    new := "  actual.all (·.regular) || expected.mergeSort == (actual.map (·.name)).mergeSort"
+    patches := [⟨"Concrete/Native/Publication.lean", "  actual.all (·.regular) && expected.mergeSort == (actual.map (·.name)).mergeSort", "  actual.all (·.regular) || expected.mergeSort == (actual.map (·.name)).mergeSort"⟩]
     witnesses := [chain]
     expected := "Publication.validate_inventory" },
   { id := "P4-replay-comparison-dropped", stage := "publication", intent := "the native build is no longer compared with its pinned replay"
-    file := "Concrete/Native/Build.lean"
-    old := "      unless build.trace.records.map (·.outputs) == again.trace.records.map (·.outputs) do\n        throw (.toolFailure s!\"{build.backend} native build differs from its pinned replay\")\n"
-    new := ""
+    patches := [replayComparisonDropped]
     witnesses := [chain]
     expected := "nothing proved; a replay control if one exists" },
   -- Evidence path
   { id := "E1-link-inputs-premise-dropped", stage := "evidence", intent := "P_link_inputs is dropped from the LCB-path premises"
-    file := "Concrete/Chain/Native.lean"
-    old := "  Contracts.Refines n.objectOperands n.objects [build.bodyObject, build.runtimeObject]\n    build.linkInputs ∧\n"
-    new := "  True ∧\n"
+    patches := [⟨"Concrete/Chain/Native.lean", "  Contracts.Refines n.objectOperands n.objects [build.bodyObject, build.runtimeObject]\n    build.linkInputs ∧\n", "  True ∧\n"⟩]
     witnesses := [chain]
     expected := "Slice0EndToEnd.registered_lcb_image (Chain.lcb_outputImage needs it)" },
   { id := "E2-cli-runs-unchecked-route", stage := "evidence", intent := "concrete build selects the unchecked route"
-    file := "Concrete/Driver/Build.lean"
-    old := "    ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩"
-    new := "    ⟨ConcreteSpec.StageInterface.slice0, b, .unchecked⟩"
+    patches := [⟨"Concrete/Driver/Build.lean", "    ⟨ConcreteSpec.StageInterface.slice0, b, .checked⟩", "    ⟨ConcreteSpec.StageInterface.slice0, b, .unchecked⟩"⟩]
     witnesses := [chain]
-    expected := "claim selection (cliClaims); the source_overflow row" }
+    expected := "claim selection (cliClaims); the source_overflow row" },
+  -- Round 2. Controls first: the runner must report a planted survivor as one, and the replay
+  -- comparison must refuse a planted replay difference.
+  { id := "C1-planted-survivor", stage := "control", intent := "planted: the LLVM component decodes the literal 177 as 178"
+    patches := [⟨emitLLVM, "    | .scalar (.int t n) => .immediate (.natural (toBitsAtWidth (Width.ofCore t).bits n))",
+      "    | .scalar (.int t n) => .immediate (.natural (toBitsAtWidth (Width.ofCore t).bits (if n = 177 then 178 else n)))"⟩]
+    witnesses := [lit177]
+    expected := "nothing: no row or fixture uses 177 and P_print covers the LLVM component; must be SURVIVOR"
+    control := some "SURVIVOR" },
+  { id := "C2-replay-differs", stage := "control", intent := "planted: the replay's runtime lowering output gets an extra newline"
+    patches := [replayDiffers]
+    witnesses := [chain]
+    expected := "the replay comparison (Native/Build.lean buildSelection) refuses every LCB build"
+    control := some "killed" },
+  -- LLVM emitter (P_print), aimed at shapes the rows miss.
+  { id := "V3-llvm-overflow-signed", stage := "LLVM", intent := "an unsigned residual add calls the signed overflow intrinsic"
+    patches := [⟨emitLLVM, "pair (.overflow .add t) [(i, lhs'), (i, rhs')]",
+        "pair (.overflow .add (match t with | .u8 => .i8 | .u16 => .i16 | .u32 => .i32 | .u64 => .i64 | t => t)) [(i, lhs'), (i, rhs')]"⟩,
+      ⟨emitLLVM, ".declare (.overflowPair w) (.overflow .add t) [.integer w, .integer w]",
+        ".declare (.overflowPair w) (.overflow .add (match t with | .u8 => .i8 | .u16 => .i16 | .u32 => .i32 | .u64 => .i64 | t => t)) [.integer w, .integer w]"⟩]
+    witnesses := [residualTrap, residualFits, selfAdd]
+    expected := "nothing proved (P_print); unsigned trap rows" },
+  { id := "V4-llvm-edge-split-dropped", stage := "LLVM", intent := "a branch to the same parameterized block on both arms is not split"
+    patches := [⟨emitLLVM, "      let noIdx := match splits.find? (·.predIndex == j) with\n        | some sp => sp.splitIndex\n        | none => rawNoIdx\n",
+      "      let noIdx := (splits.find? (·.predIndex == j)).elim rawNoIdx fun _ => rawNoIdx\n"⟩]
+    witnesses := [chain, residualTrap, trapSlot2]
+    expected := "nothing proved (P_print); no slice 0 source has the shape (the overflow guard's arms differ)" },
+  { id := "V5-llvm-literal-left-refused", stage := "LLVM", intent := "the LLVM component refuses an arithmetic operation whose left operand is a literal"
+    patches := [⟨emitLLVM, "                | .nil => do\n                  let lhs' ← emitRead language lhs\n",
+      "                | .nil => do\n                  if let .literal _ := lhs then throw (.invalidInput invalidInputRule)\n                  let lhs' ← emitRead language lhs\n"⟩]
+    witnesses := [litPlusLocal, chain]
+    expected := "EmitLLVM.emitBIR_ok_of_wf (acceptance of well-formed BIR); otherwise rows with literal + literal" },
+  { id := "V6-llvm-trap-word-saturates", stage := "LLVM", intent := "the LLVM component's trap word saturates at slot 1"
+    patches := [⟨emitLLVM, "(Int.ofNat (256 + slot.index))", "(Int.ofNat (256 + min slot.index 1))"⟩]
+    witnesses := [trapSlot2]
+    expected := "nothing proved (P_print); no row traps after slot 1" },
+  -- Publication: the replay comparison and the retained-file check, alone and combined.
+  { id := "P5-replay-dropped-and-differs", stage := "publication", intent := "P4 and the planted replay difference together"
+    patches := [replayComparisonDropped, replayDiffers]
+    witnesses := [chain]
+    expected := "nothing: the replay's bytes are discarded; shows that only the comparison sees a replay difference" },
+  { id := "P6-retained-check-dropped", stage := "publication", intent := "the retained-file verification behind P2 is removed"
+    patches := retainedCheckDropped
+    witnesses := [chain]
+    expected := "nothing (equivalent while the inventory is right)" },
+  { id := "P7-inventory-and-check-dropped", stage := "publication", intent := "P2 with its run-time check removed"
+    patches := inventoryDigestsInputs :: retainedCheckDropped
+    witnesses := [chain]
+    expected := "the dual-route harness's sha256sum -c of the published inventory, if it runs" },
+  -- Refusing valid programs: the theorems are about accepted runs only.
+  { id := "R1-ident-digit-refused", stage := "front end", intent := "the lexer stops an identifier at a digit"
+    patches := [⟨lex, "def identContinue? (c : Nat) : Bool := decide (IdentContinue c)",
+      "def identContinue? (c : Nat) : Bool := decide (IdentContinue c) && !(48 ≤ c && c ≤ 57)"⟩]
+    witnesses := [digitBinder]
+    expected := "Lex.identContinue?_iff / lex_correct (the lexer is proved complete)" },
+  { id := "R2-ssa-self-add-refused", stage := "SSA", intent := "the SSA producer refuses a residual add of a value to itself"
+    patches := [⟨ssaLowering, "        let (rhsLoads, sRhs, nr2) ← lowerRead (operandSite 1) afterLhs mRhs nr1\n",
+      "        let (rhsLoads, sRhs, nr2) ← lowerRead (operandSite 1) afterLhs mRhs nr1\n        if (match sLhs, sRhs with | .value a, .value b => a.id == b.id | _, _ => false) then throw invalidMemoryRule\n"⟩]
+    witnesses := [selfAdd, residualTrap]
+    expected := "nothing proved (no acceptance theorem); no row adds a local to itself" },
+  { id := "R3-ssa-budget-cut", stage := "driver", intent := "the default SSA work budget loses two zeros"
+    patches := [⟨"Concrete/Driver/Registry.lean", "def productionSSAWork : Nat := 64000000", "def productionSSAWork : Nat := 640000"⟩]
+    witnesses := [chain, lets]
+    expected := "fixtures pinning the default; the lcb_value_limit row if its work exceeds the cut" }
 ]
 
 /-! ## Processes and files -/
@@ -383,14 +445,25 @@ structure Verdict where
 
 def witnessPath (name : String) : String := s!"tests/wrong_compiler/{name}.con"
 
+/-- The files of the checkout at `root` that the mutant changes, with their mutated text, or the
+first patch whose site does not occur exactly once (after the earlier patches) or changes nothing. -/
+def patched (root : FilePath) (m : Mutant) : IO (Except String (List (String × String))) := do
+  let mut files : List (String × String) := []
+  for p in m.patches do
+    let text ← match files.lookup p.file with
+      | some text => pure text
+      | none => IO.FS.readFile (root / p.file)
+    let n := occurrences text p.old
+    if n != 1 || p.old == p.new then
+      return .error s!"{n} sites of the mutation `{clip 60 p.old}` in {p.file}"
+    files := (p.file, text.replace p.old p.new) :: files.filter (·.1 != p.file)
+  return .ok files
+
 /-- Apply the mutant and its witness rows to the worktree `slot`. -/
 def prepare (slot : FilePath) (m : Mutant) : IO Unit := do
-  unless m.old.isEmpty do
-    let path := slot / m.file
-    let text ← IO.FS.readFile path
-    unless occurrences text m.old = 1 do
-      throw (IO.userError s!"{m.id}: expected exactly one site in {m.file}")
-    IO.FS.writeFile path (text.replace m.old m.new)
+  match ← patched slot m with
+  | .ok files => for (file, text) in files do IO.FS.writeFile (slot / file) text
+  | .error why => throw (IO.userError s!"{m.id}: {why}")
   IO.FS.createDirAll (slot / "tests/wrong_compiler")
   let mut extra := ""
   for w in m.witnesses do
@@ -449,11 +522,17 @@ def emitterRows (slot : FilePath) (m : Mutant) : IO (List String) := do
       failures := failures ++ [s!"emitter {name}: {clip 200 (tailLines 1 r.out)}"]
   return failures
 
-/-- A witness difference that is a refusal of the program (a validator or checker refusing at
-compile time) rather than a different observation of a built program. -/
+/-- A witness difference that is a refusal of a program the pristine compiler accepts (a
+validator, checker or producer refusing at compile time) rather than a different observation of
+a built program. A row witness always names an accepted program; a CLI witness records the
+pristine observation after `(pristine: `, and a different refusal of a program the pristine
+compiler also refuses is a different observation, not a refusal of a valid program. -/
 def isRefusal (difference : String) : Bool :=
-  (difference.splitOn ": refused ").length > 1 || (difference.splitOn "unexpected refusal").length > 1 ||
-    (difference.splitOn "compiler failure").length > 1
+  let observed := (difference.splitOn " (pristine: ").headD difference
+  let pristine := (difference.splitOn " (pristine: ").getD 1 ""
+  !pristine.startsWith "refused" &&
+    ((observed.splitOn ": refused ").length > 1 || (observed.splitOn "unexpected refusal").length > 1 ||
+      (observed.splitOn "compiler failure").length > 1)
 
 def parseBuild (slot : FilePath) (log : String) : IO (List String × List String) := do
   let failing := (lines log).filterMap fun l =>
@@ -492,18 +571,19 @@ def runMutant (base slot out : FilePath) (m : Mutant) : IO Verdict := do
   let sealRun ← sh slot (bounded sealLimit "bash scripts/checks/stage_interfaces.sh")
   IO.FS.writeFile (logs / "seal.log") sealRun.out
   if timedOut sealRun then return incomplete "seal" sealLimit
-  let build ← sh slot (bounded buildLimit "lake build")
+  let sealOk := sealRun.code == 0
+  -- The theorem build runs first, for every mutant: a kill is attributed to a theorem only when
+  -- the modules of the headline theorems themselves stop building.
+  let theorems ← sh slot (bounded buildLimit s!"lake build {theoremTargets}")
+  IO.FS.writeFile (logs / "theorem-build.log") theorems.out
+  if timedOut theorems then return incomplete "theorem build" buildLimit
+  let theoremOk := theorems.code == 0
+  -- The default targets add the fixtures; they run only when the theorems build.
+  let build ← if theoremOk then sh slot (bounded buildLimit "lake build") else pure theorems
   IO.FS.writeFile (logs / "build.log") build.out
   if timedOut build then return incomplete "lake build" buildLimit
   let (failing, errors) ← parseBuild slot build.out
-  let sealOk := sealRun.code == 0
   let buildOk := build.code == 0
-  -- When the default targets fail, the theorem build decides whether the rows can still run.
-  let theoremOk ← if buildOk then pure true else do
-    let theorems ← sh slot (bounded buildLimit s!"lake build {theoremTargets}")
-    IO.FS.writeFile (logs / "theorem-build.log") theorems.out
-    if timedOut theorems then return incomplete "theorem build" buildLimit
-    pure (theorems.code == 0)
   let mut rowsVerdict := "not run (the theorem build fails)"
   let mut rowsOk := false
   let mut rowsClean := false
@@ -543,19 +623,28 @@ def runMutant (base slot out : FilePath) (m : Mutant) : IO Verdict := do
   let differs := !witness.isEmpty
   let witnessText := if witness.isEmpty then (if theoremOk then "same" else "not run") else "; ".intercalate witness
   IO.FS.writeFile (logs / "witness.log") witnessText
+  -- What the mutant does to its witnesses: refusing a program the pristine compiler accepts
+  -- (incompleteness, which the theorems allow) or a different observation (a miscompilation).
+  let effect : Option String :=
+    if !differs then none
+    else if witness.all isRefusal then some "refuses a valid program"
+    else some "miscompiles"
   let verdict :=
     if m.id == "pristine" then
       if sealOk && buildOk && rowsClean && !differs then "control ok" else "CONTROL FAILED"
     else if !theoremOk then if sealOk then "killed: build" else "killed: seal + build"
     else
       -- The theorems admit the mutant: name every check that still stops it.
-      let refused := differs && witness.all isRefusal
       let stops := (if sealOk then [] else ["seal"]) ++ (if buildOk then [] else ["fixtures"]) ++
-        (if rowsOk then [] else ["rows"]) ++ (if refused then ["refusal"] else [])
-      if differs && !refused && rowsOk then
-        if stops.isEmpty then "SURVIVOR" else s!"SURVIVOR of the theorems, stopped only by {" + ".intercalate stops}"
-      else if stops.isEmpty then "not stopped (no witness change)"
-      else s!"killed: {" + ".intercalate stops}{if differs || !rowsOk then "" else " (no witness change)"}"
+        (if rowsOk then [] else ["rows"])
+      match stops, effect with
+      | [], none => "not stopped (no witness change)"
+      | [], some e => s!"SURVIVOR: {e}"
+      | _, none => s!"killed: {" + ".intercalate stops}{if rowsOk then " (no witness change)" else ""}"
+      | _, some e => s!"killed: {" + ".intercalate stops} (witness: {e})"
+  let verdict := match m.control with
+    | some required => if verdict.startsWith required then verdict else s!"CONTROL FAILED: {verdict}"
+    | none => verdict
   return { id := m.id, sealCheck := if sealOk then "pass" else "FAIL"
            build := if buildOk then "pass"
              else s!"FAIL ({failing.length} modules; theorem build {if theoremOk then "passes" else "fails"})"
@@ -572,14 +661,10 @@ def tsvRow (v : Verdict) : String :=
 def check (base : FilePath) : IO UInt32 := do
   let mut bad := 0
   for m in mutants do
-    if m.old.isEmpty then continue
-    let text ← IO.FS.readFile (base / m.file)
-    let n := occurrences text m.old
-    if n != 1 || m.old == m.new then
-      IO.eprintln s!"{m.id}: {n} sites of the mutation in {m.file}"
-      bad := bad + 1
-    else
-      IO.println s!"ok   {m.id}: one site in {m.file}"
+    if m.patches.isEmpty then continue
+    match ← patched base m with
+    | .error why => IO.eprintln s!"{m.id}: {why}"; bad := bad + 1
+    | .ok _ => IO.println s!"ok   {m.id}: one site each in {", ".intercalate (m.patches.map (·.file))}"
   let ids := mutants.map (·.id)
   unless ids.eraseDups.length == ids.length do
     IO.eprintln "two mutants share an id"; bad := bad + 1
@@ -613,7 +698,7 @@ def main (args : List String) : IO UInt32 := do
   | ["--check"] => check base
   | ["--list"] =>
     for m in mutants do
-      IO.println s!"{m.id}\t{m.stage}\t{m.file}\t{m.intent}\t{m.expected}"
+      IO.println s!"{m.id}\t{m.stage}\t{", ".intercalate (m.patches.map (·.file))}\t{m.intent}\t{m.expected}"
     return 0
   | _ =>
     let rec options (jobs : Nat) (dir : FilePath) (resume : Bool) :
@@ -638,14 +723,16 @@ def main (args : List String) : IO UInt32 := do
         pure (((← IO.FS.readFile (out / "results.tsv")).splitOn "\n").drop 1) else pure []
     let final := previous.filter fun l => match l.splitOn "\t" with
       | id :: verdict :: _ => mutants.any (·.id == id) && !verdict.startsWith "INCOMPLETE" &&
-          verdict != "HARNESS ERROR" && verdict != "CONTROL FAILED"
+          verdict != "HARNESS ERROR" && !verdict.startsWith "CONTROL FAILED"
       | _ => false
     let rowId (l : String) : String := (l.splitOn "\t").headD ""
     let kept := final.filter fun l => (final.filter (rowId · == rowId l)).getLast? == some l
     let keptIds := kept.map rowId
     IO.FS.writeFile (out / "results.tsv") (header ++ String.join (kept.map (· ++ "\n")))
+    -- The other controls run before the mutants, so a broken runner shows early.
     let chosen := mutants.filter fun m =>
       m.id != "pristine" && (ids.isEmpty || ids.contains m.id) && !keptIds.contains m.id
+    let chosen := chosen.filter (·.control.isSome) ++ chosen.filter (·.control.isNone)
     let slots := (List.range jobs).map fun k => dir / s!"slot{k + 1}"
     let rev ← sh base "git rev-parse HEAD"
     if rev.code != 0 then throw (IO.userError rev.out)
@@ -665,9 +752,13 @@ def main (args : List String) : IO UInt32 := do
       | .ok () => pure ()
       | .error e => throw e
     let all ← results.get
-    let survivors := all.filter (·.verdict == "SURVIVOR")
-    IO.println s!"{all.length} run now, {kept.length} kept: {survivors.length} new survivors; results in {out / "results.tsv"}"
-    return if all.any (fun v => v.verdict == "HARNESS ERROR" || v.verdict.startsWith "INCOMPLETE") then 2 else 0
+    let isControl (v : Verdict) : Bool := mutants.any fun m => m.id == v.id && m.control.isSome
+    let survivors := all.filter fun v => v.verdict.startsWith "SURVIVOR" && !isControl v
+    let failedControls := all.filter (·.verdict.startsWith "CONTROL FAILED")
+    for v in failedControls do IO.eprintln s!"control {v.id}: {v.verdict}"
+    IO.println s!"{all.length} run now, {kept.length} kept: {survivors.length} new survivors ({", ".intercalate (survivors.map (·.id))}); results in {out / "results.tsv"}"
+    return if all.any (fun v => v.verdict == "HARNESS ERROR" || v.verdict.startsWith "INCOMPLETE" ||
+      v.verdict.startsWith "CONTROL FAILED") then 2 else 0
 
 end WrongCompiler
 
