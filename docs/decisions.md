@@ -14,6 +14,110 @@ the earlier behaviour, the answer below governs, and the code follows as its new
 
 The shape of Core was approved provisionally on 2026-11-05 ([stage A2a](#decided-2026-11-05)): it binds the design, and the owner freezes Core at stage A2c, after the four design theorems are proved against the proposed `Spec.lean` and the integration stage A2i (2026-11-06) is accepted (freeze timing revised to 0.1 on [2026-11-22](#decided-2026-11-22-roadmap-reordering)). The project and architecture decisions are recorded here too, [below](#decided-project).
 
+<a id="decided-2026-12-09-top-bar"></a>
+## Decided 2026-12-09 — Slice 0 meets the CakeML/seL4 bar
+
+Status: decided (the owner's directive, the ten items and their place in slice 0's closure); how
+each item is met (the rows' wording, including their done-when) and every rule under
+"Coordinator's proposals" are the coordinator's proposals, open to owner review and reviewed when
+each row lands; the questions under "Open" are not decided
+Source: owner
+
+Owner, 2026-12-09, verbatim: "slice 0 must meet the CakeML/seL4 standard, or whatever is best in
+formal verification". The owner approved adding the ten items below to slice 0's closure and
+starting them. This follows the [final-image checker decision](#decided-2026-12-09-final-image-checker)
+of the same day, which already made [R-0754](../ROADMAP.md#r-0754) a closure condition.
+
+Decided by the owner: slice 0 does not close before each of the ten items is met. The coordinator
+proposes that an item is met when its row's done-when holds.
+
+1. Exhaustive differential testing: every slice-0 program up to a size bound, built by both
+   backends, with the native runs compared with the specification
+   ([R-0756](../ROADMAP.md#r-0756); branch `wip/slice0-exhaustive`).
+2. A wrong-compiler test: a catalogue of realistic miscompilations, each stopped by a theorem or a
+   check; a miscompilation that nothing stops is a finding
+   ([R-0757](../ROADMAP.md#r-0757); branch `wip/slice0-wrong-compiler`).
+3. An independent second semantics written only from the decision records, proved or
+   exhaustively tested equal to the specification
+   ([R-0758](../ROADMAP.md#r-0758); branch `wip/slice0-independent-semantics`).
+4. Kernel-checked builds: `concrete verify` replays each build in the Lean kernel, so that no
+   compiler output depends on `P_lean_compiler`. `concrete verify` is planned and does not exist
+   today: the CLI has `build` and `facts` (and the packaged executable `check-native-policy`).
+   This sharpens the goal of step 7d.4 of [R-0743](../ROADMAP.md#r-0743)
+   ([amended 7d.4](#step-7d-implementation-and-whole-path-gate)).
+5. Refusal soundness and completeness: the compiler refuses exactly the programs the decided
+   rules forbid, each with its rule ID ([R-0759](../ROADMAP.md#r-0759)).
+6. Source-byte roots (labelled T4 in the owner's list) and parser fuzzing on random bytes and
+   malformed UTF-8 ([R-0760](../ROADMAP.md#r-0760)).
+7. ISA model conformance against real hardware: random instruction vectors on the aarch64
+   server, the Mac mini and an x86 host, compared with the Lean model, together with
+   [R-0754](../ROADMAP.md#r-0754) (an increment of [R-0746](../ROADMAP.md#r-0746)).
+8. A reproducible from-source toolchain: Lean and LLVM built from source through Nix on two
+   different hosts, byte-identical ([R-0761](../ROADMAP.md#r-0761)).
+9. More independent checkers on the final roots: lean4lean (Mario Carneiro's Lean kernel written
+   in Lean) and Lean's comparator tool (statement pinning in a sandbox), in addition to
+   `leanchecker`, con-leche and nanoda, with every checker run on two CPU architectures
+   ([R-0762](../ROADMAP.md#r-0762)).
+10. A generated one-page trust report (the end theorem in plain words, every premise, everything
+    trusted) and review by outside human experts before release
+    ([R-0763](../ROADMAP.md#r-0763)).
+
+The [before-slice-1 agreement](#decided-2026-12-06-before-slice1)'s closure item 4 gains these
+conditions.
+
+Coordinator's proposals (not the owner's words; open to owner review):
+
+- Tests are never counted as proofs. Items 1, 2, 6's fuzzing, 7 and 8 produce test evidence and
+  findings; they qualify named premises or find bugs, and the trust report lists them as tests.
+- Item 3 (R-0758): the owner's words allow "proved or exhaustively tested". Where the equality is
+  not a kernel-checked theorem, agreement on every program of R-0756's enumeration meets item 3
+  for closure; the row and the trust report then state that the equality is tested to that bound
+  and not proved, and the proof stays on R-0758 as later work. Item 3 counts as proved only where
+  the equality is a kernel-checked theorem.
+- Item 3 (R-0758), the independent-writer rule: the second semantics is written by a writer who
+  has not worked on `ConcreteSpec` or the compiler, from `docs/decisions.md`, the records it links
+  and the grammar under `docs/grammar`, without reading `ConcreteSpec`, the compiler or their
+  tests, and the files and commit the writer read are recorded. The rules' normative texts live in
+  Lean under `ConcreteSpec` ([Lean is the specification](#decided-project-lean-is-the-spec)), so
+  where a rule is stated only there, the gap is recorded as a finding and closed by a ruling added
+  to the decision record, which the writer then reads.
+- Item 4: the owner's words say that no compiler output depends on `P_lean_compiler`. The
+  coordinator reads this as covering each replayed output only. The `concrete` executable is
+  itself built by the Lean compiler, so `P_lean_compiler` stays for that executable and for a
+  build that has not been replayed; the Lean kernel (`P_lean_kernel`) and whatever reads the
+  compared bytes stay trusted.
+- Item 5 (R-0759): each budget the slice-0 `Concrete.toml` pin enforces becomes a decided rule with
+  its own ID, so that no-over-refusal can be stated. Today the post-link stack-budget refusal
+  ([amendment](#amendment-2026-12-06-stack-budget)) has no recorded rule ID; the IDs await a
+  ruling.
+- Item 6 (R-0760): a kernel-checked theorem that on every byte sequence the lexer and parser return
+  a result or a refusal with rule ID and location. In Lean `panic!` is a pure term that returns
+  `default`, so the theorem alone cannot exclude it; a trust-ban check that the front end contains
+  no `panic!`, `unreachable!` or default fallback accompanies the theorem.
+- The roadmap gives items 1–3, 5, 6 and 8–10 their own rows because no existing row owns them:
+  R-0698 and R-0272 sample programs, R-0577 compares outputs, not toolchains built from source,
+  and R-0702 covers only con-leche and nanoda. The rows depend on those rows and leave their
+  meaning unchanged.
+- The brief named "T-gap rows" as a possible home for item 6; no row or record in the repository
+  uses that label, so item 6 has its own row.
+
+Open, not decided:
+
+- Item 7 on the x86 host: an x86 host can only test an x86-64 model. No Lean x86-64 ISA model
+  exists today: LCB's verified first path covers only `aarch64-apple-darwin` leaf functions and
+  `x86_64-linux` goes through LCB's unverified compatibility backend, and NoCompiler has no Lean
+  x86-64 model. If the first checked target is aarch64-linux (the
+  [open target question](#decided-2026-12-09-final-image-checker)), the x86 run waits until an
+  x86-64 Lean model exists, which the x86_64-linux target would bring. It awaits the owner with
+  the target question.
+- Who the outside reviewers of item 10 are, and whether "before release" means before slice 0
+  closes or before the first release that publishes slice 0's claims. The roadmap places the
+  review before slice 0 closes, since the owner added it to closure; that placement is the
+  coordinator's reading.
+- R-0756's size bound. The coordinator proposes the largest bound whose full run fits the nightly
+  budget on the CI servers, recorded with its program count; any later change is reviewed.
+- R-0759's rule IDs for the budget refusals (see the proposal above).
+
 <a id="decided-2026-12-09-final-image-checker"></a>
 ## Decided 2026-12-09 — Slice 0 includes a Lean-proved checker of the exact final native image
 
@@ -191,6 +295,14 @@ external assembly from the verified LCB path, R-0505 discharges only the obligat
 validation covers on the selected profile, and the LLVM code generator and the remaining loader
 and OS obligations stay explicit premises. CI gate drivers may stay in Bash or Python as
 independent checks.
+Amended 2026-12-09 by the [owner's bar decision](#decided-2026-12-09-top-bar), item 4: the offline
+replay checker is a new `concrete verify` command (planned; it does not exist today), and it
+replays each build in the Lean kernel, re-running the registered compiler on the exact source by
+kernel evaluation and comparing the result with the exact published carrier bytes, so that the
+claim about a replayed output does not depend on `P_lean_compiler`. The owner's item says no
+compiler output depends on `P_lean_compiler`; the coordinator's reading, open to owner review, is
+that the premise stays for the `concrete` executable itself, which the Lean compiler builds, and
+for any output that has not been replayed.
 
 <a id="decided-2026-12-06-before-slice1"></a>
 ## Decided 2026-12-06 — Gates before slice 1 compiler work
@@ -246,7 +358,11 @@ landed cutover. References here to ISS-0155–ISS-0161 are pending the CLI cutov
 4. Close slice 0 on the exact candidate SHA. Slice 0 closes only after
    [R-0754](../ROADMAP.md#r-0754)'s image checker meets its done-when, for each target the owner
    requires before slice 0 closes (amended 2026-12-09 by the
-   [owner's decision](#decided-2026-12-09-final-image-checker)).
+   [owner's decision](#decided-2026-12-09-final-image-checker)), and only after
+   [R-0756](../ROADMAP.md#r-0756) to [R-0763](../ROADMAP.md#r-0763) and
+   [R-0746](../ROADMAP.md#r-0746)'s slice-0 hardware increment meet their done-whens and 7d.4's
+   kernel replay is in place (amended 2026-12-09 by the
+   [owner's bar decision](#decided-2026-12-09-top-bar)).
    Check the merge-queue inventory. Extend the
    existing [external checker export](../scripts/proofs/external.sh) with explicit final compiler
    theorem roots for the published claims. Re-check them with the external checkers and verify
@@ -1905,6 +2021,7 @@ Links only; each item's text lives where it is linked.
 6. [Boolean-to-integer conversion](../ISSUES.tsv) (ISS-0069).
 7. [Lean extraction subset, representation and assumptions](../ROADMAP.md#the-queue) (R-0495 / R-0574).
 8. [The final-image checker's first target, whether slice 0 waits for later targets (raised in review), and slice 0's libc start-up](#decided-2026-12-09-final-image-checker) (R-0754).
+9. [The x86 run of the hardware conformance increment, who the outside reviewers are and when they review, R-0756's size bound, R-0759's rule IDs for budget refusals, and the coordinator's proposals for the ten items](#decided-2026-12-09-top-bar) (R-0746, R-0756, R-0758, R-0759, R-0760, R-0763, R-0743).
 
 Resolved by the [November 25 decision](#decided-2026-11-25-freeze-and-grammar)
 
